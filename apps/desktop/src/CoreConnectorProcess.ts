@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
+import { readdirSync } from "node:fs";
 import { realpath, stat } from "node:fs/promises";
-import { basename, delimiter, dirname, isAbsolute } from "node:path";
+import { basename, delimiter, dirname, isAbsolute, join } from "node:path";
 import { homedir } from "node:os";
 import { ReadBuffer, serializeMessage } from "@modelcontextprotocol/sdk/shared/stdio.js";
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
@@ -40,6 +41,32 @@ async function identity(file: string) {
   return { path, stamp: hash(path, info.dev, info.ino, info.size, info.ctimeMs, info.mtimeMs) };
 }
 
+function extraUnixBinDirs(): string[] {
+  if (process.platform === "win32") return [];
+  const home = homedir();
+  const dirs = [
+    "/opt/homebrew/bin",
+    "/usr/local/bin",
+    join(home, ".local", "bin"),
+    join(home, ".volta", "bin"),
+    join(home, ".fnm", "current", "bin"),
+    join(home, ".local", "share", "mise", "shims"),
+    join(home, ".cargo", "bin"),
+  ];
+  if (process.env.NVM_BIN) {
+    dirs.unshift(process.env.NVM_BIN);
+  } else {
+    try {
+      const nvmDir = join(home, ".nvm", "versions", "node");
+      const versions = readdirSync(nvmDir).sort((a, b) => b.localeCompare(a, undefined, { numeric: true }));
+      if (versions[0]) dirs.push(join(nvmDir, versions[0], "bin"));
+    } catch {
+      // nvm not installed
+    }
+  }
+  return dirs;
+}
+
 export async function program(
   command: string,
   args: string[] = [],
@@ -50,15 +77,16 @@ export async function program(
   checkedEnv(env);
   ensure(configuredValue(command) && (isAbsolute(command) || !/[\\/]/.test(command)), "请配置可用的本地插件程序");
   ensure(args.length <= 64 && args.every(arg => configuredValue(arg) && arg.length <= 4096), "插件启动参数无效");
-  const dirs = [...expandSearchBinDirs(search), ...(process.env.PATH ?? "").split(delimiter), "/usr/bin", "/bin"];
+  const dirs = [...expandSearchBinDirs(search), ...extraUnixBinDirs(), ...(process.env.PATH ?? "").split(delimiter), "/usr/bin", "/bin"];
   const path = [...new Set(dirs.filter(dir => isAbsolute(dir) && !shellValue.test(dir)))].join(delimiter);
   const binary = await resolveExecutable(command, { PATH: path });
   ensure(binary && isAbsolute(binary), "找不到已安装的插件程序");
   const resolved = await identity(binary);
   const names = [basename(binary), basename(resolved.path)];
-  ensure(!names.some(n => blockedShell.test(n) || /\.(?:cmd|bat)$/i.test(n)),
-    "脉络不运行命令解释器或系统脚本，请配置具体的本地服务程序");
   const isRunner = names.some(n => packageRunner.test(n));
+  const allowWinRunnerBatch = process.platform === "win32" && isRunner && options.allowPackageRunners === true;
+  ensure(!names.some(n => blockedShell.test(n) || (!allowWinRunnerBatch && /\.(?:cmd|bat)$/i.test(n))),
+    "脉络不运行命令解释器或系统脚本，请配置具体的本地服务程序");
   if (isRunner) {
     ensure(options.allowPackageRunners === true, "脉络不运行安装器和命令解释器，请先安装并配置本地服务程序");
     // Block arbitrary shell subcommands via npx -c / --call / npm run-script
@@ -94,11 +122,12 @@ export async function program(
 }
 export type Program = Awaited<ReturnType<typeof program>>;
 
-function start(session: Session, spec: Program, args: string[]) {
+function start(session: Session, spec: Program, args: string[], commandSignal?: AbortSignal) {
   session.check();
   const detached = process.platform !== "win32";
+  const winCmdBatch = process.platform === "win32" && /\.(?:cmd|bat)$/i.test(spec.executable);
   const child = spawn(spec.executable, args, {
-    cwd: spec.cwd, env: spec.env, stdio: ["pipe", "pipe", "ignore"], shell: false, detached, windowsHide: true,
+    cwd: spec.cwd, env: spec.env, stdio: ["pipe", "pipe", "ignore"], shell: winCmdBatch, detached, windowsHide: true,
   });
   let stopped = false;
   const stop = () => {
@@ -112,14 +141,20 @@ function start(session: Session, spec: Program, args: string[]) {
     } else if (child.exitCode === null) child.kill("SIGKILL");
   };
   const dispose = session.onClose(stop);
-  child.once("close", () => { dispose(); stop(); });
+  const onCmdAbort = () => stop();
+  commandSignal?.addEventListener("abort", onCmdAbort, { once: true });
+  child.once("close", () => {
+    commandSignal?.removeEventListener("abort", onCmdAbort);
+    dispose();
+    stop();
+  });
   child.stdin.on("error", () => stop());
   return { child, stop };
 }
 
-export function cliOutput(session: Session, spec: Program, args: string[]) {
-  return session.call(() => new Promise<string>((resolve, reject) => {
-    const { child, stop } = start(session, spec, args);
+export function cliOutput(session: Session, spec: Program, args: string[], options?: { timeoutMs?: number; isolateTimeout?: boolean }) {
+  return session.call((cmdSignal) => new Promise<string>((resolve, reject) => {
+    const { child, stop } = start(session, spec, args, cmdSignal);
     const chunks: Buffer[] = [];
     let count = 0;
     child.stdin.end();
@@ -137,7 +172,7 @@ export function cliOutput(session: Session, spec: Program, args: string[]) {
       try { resolve(new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks))); }
       catch { reject(new ConnectorIssue("插件未返回完整的 UTF-8 内容")); }
     });
-  }));
+  }), options?.timeoutMs ?? 10_000, options?.isolateTimeout ?? false);
 }
 
 /** SDK framing with host-owned process lifetime. SDK's default stdio env cannot be narrowed. */

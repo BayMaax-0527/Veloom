@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { app, BrowserWindow, Menu, nativeImage, nativeTheme, Tray } from "electron";
+import { app, BrowserWindow, Menu, nativeImage, nativeTheme, session, Tray } from "electron";
 import {
   loadNativeAppIcon,
   loadNativeTrayIcon,
@@ -13,6 +13,17 @@ import { showQuickCaptureWindow } from "./QuickCaptureWindow.js";
 import { attachWindowStatePersistence, loadWindowState } from "./WindowState.js";
 
 const ALLOWED_WEBVIEW_PARTITIONS = new Set(["persist:veloom-browser"]);
+const hardenedWebviewPartitions = new Set<string>();
+
+function ensureHardenedGuestPartition(partitionName: string): void {
+  if (hardenedWebviewPartitions.has(partitionName)) return;
+  hardenedWebviewPartitions.add(partitionName);
+  const guestSession = session.fromPartition(partitionName);
+  guestSession.setPermissionRequestHandler((_webContents, _permission, callback) => {
+    callback(false);
+  });
+  guestSession.setPermissionCheckHandler(() => false);
+}
 
 export function createTrayIcon(appRoot: string): Electron.NativeImage {
   const loaded = loadNativeTrayIcon(nativeImage, appRoot, resolveSystemAppearance(nativeTheme));
@@ -298,6 +309,7 @@ export function createWindow(rt: MainRuntime): void {
     const resolvedPartition = ALLOWED_WEBVIEW_PARTITIONS.has(requestedPartition)
       ? requestedPartition
       : "persist:veloom-browser";
+    ensureHardenedGuestPartition(resolvedPartition);
     delete webPreferences.preload;
     Object.assign(webPreferences, {
       nodeIntegration: false,
@@ -317,6 +329,9 @@ export function createWindow(rt: MainRuntime): void {
   rt.mainWindow.webContents.on("did-attach-webview", (_event, guest) => {
     guest.on("will-attach-webview", (e) => e.preventDefault());
     guest.on("will-navigate", (e, url) => {
+      if (!isAllowedGuestUrl(url)) e.preventDefault();
+    });
+    guest.on("will-redirect", (e, url) => {
       if (!isAllowedGuestUrl(url)) e.preventDefault();
     });
     guest.setWindowOpenHandler(({ url }) => {

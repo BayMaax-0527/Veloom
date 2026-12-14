@@ -97,10 +97,12 @@ function row(fields: Fields, zone: string, method: string, clock: Clock): Row {
     return readDate(value,"UTC",clock).at;
   });
   const changed = stamps.find(Boolean) ?? 0;
+  const contentStamps = [stamps[0], stamps[2]].filter(Boolean);
+  const observed = contentStamps.length ? Math.max(...contentStamps) : stamps[1];
   const dt = one(fields,"DTSTART"), instance = one(fields,"RECURRENCE-ID");
   const status = method === "CANCEL" ? "CANCELLED" : one(fields,"STATUS")?.value.toUpperCase() ?? "";
   check(["","CONFIRMED","TENTATIVE","CANCELLED"].includes(status) && (dt || status === "CANCELLED"),"缺少有效的日程起始时间");
-  return { fields, sequence: Number(sequence), changed, observed: Math.max(...stamps), status, start: dt && readDate(dt,zone,clock),
+  return { fields, sequence: Number(sequence), changed, observed, status, start: dt && readDate(dt,zone,clock),
     instance: instance && readDate(instance,zone,clock) };
 }
 

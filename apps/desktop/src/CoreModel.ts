@@ -55,10 +55,10 @@ function reportedCharge(raw: unknown): CoreCharge | null {
   }
   if ("cost" in usage) {
     const cost = usage.cost;
-    if (cost && typeof cost === "object" && "amount" in cost && "currency" in cost) {
-      if ("cumulative" in cost && cost.cumulative) return null;
-      amounts.push(cost.amount);
-      currencies.push(cost.currency);
+    if (cost && typeof cost === "object" && !Array.isArray(cost)) {
+      const item = cost as Record<string, unknown>;
+      if ("amount" in item) amounts.push(item.amount);
+      if ("currency" in item) currencies.push(item.currency);
     } else amounts.push(cost);
   }
   if ("cost_amount" in usage) amounts.push(usage.cost_amount);
@@ -74,18 +74,32 @@ function reportedCharge(raw: unknown): CoreCharge | null {
   return { amount, currency };
 }
 
+function detectBase64ImageMime(base64: string): "image/jpeg" | "image/png" | "image/webp" | null {
+  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(base64)) return null;
+  if (base64.startsWith("/9j/")) return "image/jpeg";
+  if (base64.startsWith("iVBORw0KGgo")) return "image/png";
+  if (base64.startsWith("UklGR")) return "image/webp";
+  return null;
+}
+
+function isOpenAiReasoningModel(model: string): boolean {
+  const bare = model.trim().toLowerCase().split("/").pop() ?? "";
+  return /^(?:o[134](?:[-.]|$)|gpt-5(?:[-.]|$))/.test(bare);
+}
+
 function buildApiPayload(
   protocol: ApiProviderProfile["protocol"],
   model: string,
   request: Request,
   thoughtLevel?: string | null,
-  jpeg?: string
+  jpeg?: string,
+  imageMime: "image/jpeg" | "image/png" | "image/webp" = "image/jpeg"
 ): Record<string, unknown> {
   const maxTokens = jpeg ? 4096 : 8192;
   if (protocol === "anthropic") {
     const content: Array<Record<string, unknown>> = jpeg
       ? [
-          { type: "image", source: { type: "base64", media_type: "image/jpeg", data: jpeg } },
+          { type: "image", source: { type: "base64", media_type: imageMime, data: jpeg } },
           { type: "text", text: request.input },
         ]
       : [{ type: "text", text: request.input }];
@@ -101,21 +115,26 @@ function buildApiPayload(
   }
   if (protocol === "gemini") {
     const parts: Array<Record<string, unknown>> = jpeg
-      ? [{ inline_data: { mime_type: "image/jpeg", data: jpeg } }, { text: request.input }]
+      ? [{ inline_data: { mime_type: imageMime, data: jpeg } }, { text: request.input }]
       : [{ text: request.input }];
     const thinkingConfig = geminiThinkingConfig(model, thoughtLevel ?? null);
+    const budgetVal = typeof (thinkingConfig as { thinkingBudget?: number } | undefined)?.thinkingBudget === "number"
+      ? Math.max(0, Number((thinkingConfig as { thinkingBudget?: number }).thinkingBudget))
+      : /gemini-(?:2\.5|3)/i.test(model) ? 8192 : 0;
+    const geminiMaxOutput = budgetVal > 0 ? Math.max(maxTokens, budgetVal + maxTokens) : maxTokens;
     return {
       systemInstruction: { parts: [{ text: request.system }] },
       contents: [{ role: "user", parts }],
       generationConfig: {
-        maxOutputTokens: maxTokens,
+        maxOutputTokens: geminiMaxOutput,
         ...(thinkingConfig ? { thinkingConfig } : {}),
       },
     };
   }
   const content = jpeg
-    ? [{ type: "text", text: request.input }, { type: "image_url", image_url: { url: "data:image/jpeg;base64," + jpeg } }]
+    ? [{ type: "text", text: request.input }, { type: "image_url", image_url: { url: `data:${imageMime};base64,${jpeg}` } }]
     : request.input;
+  const openAiReasoning = isOpenAiReasoningModel(model);
   return {
     model,
     stream: false,
@@ -123,7 +142,9 @@ function buildApiPayload(
     ...(thoughtLevel && !["none", "off", "disabled"].includes(thoughtLevel.toLowerCase())
       ? { reasoning_effort: thoughtLevel }
       : {}),
-    max_tokens: maxTokens,
+    ...(openAiReasoning
+      ? { max_completion_tokens: Math.max(maxTokens, 16384) }
+      : { max_tokens: maxTokens }),
   };
 }
 
@@ -169,7 +190,12 @@ function parseApiReply(
   if (protocol === "gemini") {
     const meta = data?.usageMetadata;
     const inputTokens = count(meta?.promptTokenCount);
-    const outputTokens = count(meta?.candidatesTokenCount);
+    const candidateTokens = count(meta?.candidatesTokenCount);
+    const thoughtTokens = count(meta?.thoughtsTokenCount);
+    const outputTokens =
+      candidateTokens != null || thoughtTokens != null
+        ? (candidateTokens ?? 0) + (thoughtTokens ?? 0)
+        : undefined;
     const totalTokens = count(meta?.totalTokenCount) ??
       (inputTokens != null && outputTokens != null ? inputTokens + outputTokens : undefined);
     const candidate = Array.isArray(data?.candidates) ? data.candidates[0] : undefined;
@@ -244,16 +270,56 @@ export async function coreCompletion(
 ): Promise<ModelResponse> {
   signal.throwIfAborted();
   const { url, headers, protocol } = coreApiTarget(profile, model);
-  if (jpeg !== undefined) check(request.stage === "S1" && /^capture:(work|personal)$/.test(request.source ?? "") &&
-    jpeg.length <= 2800000 && /^\/9j\/[a-zA-Z0-9+/]+={0,2}$/.test(jpeg), "图片仅可用于本轮已授权收集的识别");
-  const payload = buildApiPayload(protocol, model, request, thoughtLevel, jpeg);
-  const response = await send(url.href, {
-    method: "POST", headers, signal, redirect: "error", credentials: "omit",
-    body: JSON.stringify(payload),
-  }).catch(() => {
+  let imageMime: "image/jpeg" | "image/png" | "image/webp" = "image/jpeg";
+  if (jpeg !== undefined) {
+    const detected = detectBase64ImageMime(jpeg);
+    check(
+      request.stage === "S1" &&
+        /^capture:(work|personal)$/.test(request.source ?? "") &&
+        jpeg.length <= 2800000 &&
+        detected !== null,
+      "图片仅可用于本轮已授权收集的识别"
+    );
+    imageMime = detected;
+  }
+  const payload = buildApiPayload(protocol, model, request, thoughtLevel, jpeg, imageMime);
+  const dispatchOnce = (bodyObj: Record<string, unknown>) =>
+    send(url.href, {
+      method: "POST", headers, signal, redirect: "error", credentials: "omit",
+      body: JSON.stringify(bodyObj),
+    }).catch(() => {
+      signal.throwIfAborted();
+      throw new Error("模型连接失败，请核对服务地址和网络");
+    });
+  let response = await dispatchOnce(payload);
+  if (
+    protocol === "openai-compatible" &&
+    !response.redirected &&
+    response.status === 400 &&
+    ("reasoning_effort" in payload || "max_completion_tokens" in payload || "max_tokens" in payload)
+  ) {
+    const errText = await response.text().catch(() => "");
     signal.throwIfAborted();
-    throw new Error("模型连接失败，请核对服务地址和网络");
-  });
+    const fallbackPayload: Record<string, unknown> = { ...payload };
+    let changed = false;
+    if ("reasoning_effort" in fallbackPayload && (/reasoning_effort|unknown|unrecognized|unsupported|extra|invalid/i.test(errText) || !errText)) {
+      delete fallbackPayload.reasoning_effort;
+      changed = true;
+    }
+    if ("max_tokens" in fallbackPayload && /max_completion_tokens|max_tokens/i.test(errText)) {
+      const limitVal = Number(fallbackPayload.max_tokens) || 8192;
+      delete fallbackPayload.max_tokens;
+      fallbackPayload.max_completion_tokens = Math.max(limitVal, 16384);
+      changed = true;
+    } else if ("max_completion_tokens" in fallbackPayload && /max_completion_tokens/i.test(errText)) {
+      fallbackPayload.max_tokens = jpeg ? 4096 : 8192;
+      delete fallbackPayload.max_completion_tokens;
+      changed = true;
+    }
+    if (changed) {
+      response = await dispatchOnce(fallbackPayload);
+    }
+  }
   if (response.redirected || !response.ok) {
     await response.body?.cancel().catch(() => {});
     check(!response.redirected, "模型服务发生重定向，已拒绝该响应");

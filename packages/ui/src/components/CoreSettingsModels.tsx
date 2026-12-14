@@ -85,8 +85,8 @@ function RoutePicker({ route, preferences, providers, current, options, defaultC
         disabled={saving || loading || !current?.ready} onChange={e => void change("model",e.target.value)}>
         <option value="">{loading ? "读取模型中…" : "使用该引擎默认模型"}</option>
         {model && !models.some(m => m.value === model) &&
-          <option value={model}>{model} · {loading ? "读取中" : "未在列表中"}</option>}
-        {models.map(m => <option key={m.value} value={m.value}>{m.name}</option>)}
+          <option value={model}>{model === "default" ? "引擎默认模型" : `${model} · ${loading ? "读取中" : "未在列表中"}`}</option>}
+        {models.map(m => <option key={m.value} value={m.value}>{m.value === "default" && m.name === "default" ? "引擎默认模型" : m.name}</option>)}
       </select>}
       {(!!provider || !light) && (levels.length > 0 || thought) && <select
         className="text-input vl-settings-select" style={{ minWidth:0, maxWidth:"100%" }} aria-label={prefix + "思考强度"} value={thought}

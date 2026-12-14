@@ -1,5 +1,7 @@
 // Runs in its own bounded thread. No file names, URLs, model input or private environment are supplied.
-import { posix } from "node:path";
+import { createRequire } from "node:module";
+import { dirname, join, posix } from "node:path";
+import { pathToFileURL } from "node:url";
 import { parentPort, workerData } from "node:worker_threads";
 import { crc32, inflateRawSync } from "node:zlib";
 import { DOMParser } from "@xmldom/xmldom";
@@ -31,7 +33,7 @@ interface Entry { size: number; compressed: number; offset: number; method: numb
  * Validate both ZIP headers and the real inflated size/CRC before attempting XML decoding. */
 class Parts {
   entries = new Map<string, Entry>();
-  budget = 12 * 1024 * 1024;
+  budget = 32 * 1024 * 1024;
   data: Buffer;
   constructor(data: Buffer) {
     this.data = data;
@@ -64,7 +66,8 @@ class Parts {
   }
   xml(name: string, root: string) {
     const entry = this.entries.get(name);
-    valid(entry && entry.size && entry.size <= 3 * 1024 * 1024 && entry.size <= this.budget);
+    const maxPartBytes = name.startsWith("xl/") ? 12 * 1024 * 1024 : 3 * 1024 * 1024;
+    valid(entry && entry.size && entry.size <= maxPartBytes && entry.size <= this.budget);
     this.budget -= entry.size;
     const bytes = this.data.subarray(entry.offset, entry.offset + entry.compressed);
     const raw = entry.method === 8 ? inflateRawSync(bytes, { maxOutputLength: entry.size }) : bytes;
@@ -163,9 +166,58 @@ function colNumberToLetters(col: number): string {
 function richString(el: Element) {
   return elements(el, "t").filter(t => (t.parentNode as Element)?.localName !== "rPh").map(t => t.textContent).join("");
 }
+function isExcelDateNumFmt(numFmtId: number, code?: string): boolean {
+  if ((numFmtId >= 14 && numFmtId <= 22) || (numFmtId >= 27 && numFmtId <= 36) ||
+      (numFmtId >= 45 && numFmtId <= 47) || (numFmtId >= 50 && numFmtId <= 58)) return true;
+  if (!code) return false;
+  const cleaned = code.replace(/"[^"]*"/g, "").replace(/\\./g, "").replace(/\[[^\]]*\]/g, "").toLowerCase();
+  return /[ymd]/.test(cleaned) && !/[#0?]/.test(cleaned.replace(/[ymdhsa/\-:.\s,]/g, ""));
+}
+
+function formatExcelDateSerial(raw: string): string | null {
+  const serial = Number(raw);
+  if (!Number.isFinite(serial) || serial < 1 || serial > 2958465) return null;
+  const wholeDays = Math.floor(serial);
+  const adjustedDays = wholeDays >= 60 ? wholeDays - 1 : wholeDays;
+  const dayMs = 86_400_000;
+  const baseUtc = Date.UTC(1899, 11, 31);
+  const fracMs = Math.round((serial - wholeDays) * dayMs);
+  const dt = new Date(baseUtc + adjustedDays * dayMs + fracMs);
+  if (!Number.isFinite(dt.getTime())) return null;
+  const iso = dt.toISOString();
+  return fracMs >= 60_000 ? `${iso.slice(0, 10)} ${iso.slice(11, 16)}` : iso.slice(0, 10);
+}
+
+function parseDateStyleIndexes(parts: Parts): Set<number> {
+  const dateStyles = new Set<number>();
+  if (!parts.entries.has("xl/styles.xml")) return dateStyles;
+  try {
+    const styles = parts.xml("xl/styles.xml", "styleSheet");
+    const customFmts = new Map<number, string>();
+    for (const fmt of elements(styles, "numFmt")) {
+      const id = Number(fmt.getAttribute("numFmtId"));
+      const code = fmt.getAttribute("formatCode") ?? "";
+      if (Number.isInteger(id)) customFmts.set(id, code);
+    }
+    const cellXfs = elements(styles, "cellXfs")[0];
+    if (cellXfs) {
+      elements(cellXfs, "xf").forEach((xf, idx) => {
+        const numFmtId = Number(xf.getAttribute("numFmtId"));
+        if (Number.isInteger(numFmtId) && isExcelDateNumFmt(numFmtId, customFmts.get(numFmtId))) {
+          dateStyles.add(idx);
+        }
+      });
+    }
+  } catch {
+    // ignore optional style parsing issues
+  }
+  return dateStyles;
+}
+
 function sheet(parts: Parts, out: Text) {
   const book = parts.xml("xl/workbook.xml", "workbook");
   const get = relationships(parts, "xl", "workbook.xml", /^xl\/worksheets\/sheet\d+\.xml$/);
+  const dateStyles = parseDateStyleIndexes(parts);
   const strings = parts.entries.has("xl/sharedStrings.xml")
     ? elements(parts.xml("xl/sharedStrings.xml", "sst"), "si").map(richString) : [];
   for (const tab of elements(book, "sheet")) {
@@ -210,7 +262,11 @@ function sheet(parts: Parts, out: Text) {
         } else if (type === "inlineStr") value = richString(cell);
         else if (type === "b") value = value === "1" ? "TRUE" : "FALSE";
         else if (type === "n") {
-          // Styled numeric cells retain their exact numeric value without invalidating verification
+          const styleIdx = Number(cell.getAttribute("s"));
+          if (Number.isInteger(styleIdx) && dateStyles.has(styleIdx)) {
+            const formattedDate = formatExcelDateSerial(value);
+            if (formattedDate) value = formattedDate;
+          }
         } else if (!["str","d"].includes(type)) { out.partial = true; continue; }
         if (value.trim()) values.push(id + "=" + value);
       }
@@ -254,9 +310,25 @@ function presentation(parts: Parts, out: Text) {
   }
 }
 
+function resolvePdfJsAssetUrls(): { cMapUrl?: string; cMapPacked?: boolean; standardFontDataUrl?: string } {
+  try {
+    const req = createRequire(import.meta.url);
+    const pkgDir = dirname(req.resolve("pdfjs-dist/package.json"));
+    const ensureSlash = (u: string) => (u.endsWith("/") ? u : `${u}/`);
+    return {
+      cMapUrl: ensureSlash(pathToFileURL(join(pkgDir, "cmaps")).href),
+      cMapPacked: true,
+      standardFontDataUrl: ensureSlash(pathToFileURL(join(pkgDir, "standard_fonts")).href),
+    };
+  } catch {
+    return {};
+  }
+}
+
 async function pdf(bytes: Uint8Array, out: Text) {
   const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
-  const job = pdfjs.getDocument({ data: bytes, stopAtErrors: true, disableFontFace: true, useSystemFonts: false,
+  const assets = resolvePdfJsAssetUrls();
+  const job = pdfjs.getDocument({ data: bytes, ...assets, stopAtErrors: true, disableFontFace: true, useSystemFonts: false,
     useWorkerFetch: false, useWasm: false, disableAutoFetch: true, disableStream: true, verbosity: 0, enableXfa: false });
   try {
     const doc = await job.promise;

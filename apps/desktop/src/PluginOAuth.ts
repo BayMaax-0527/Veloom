@@ -195,11 +195,12 @@ async function exchange(form: URLSearchParams, tokenEndpoint: string, fetchImpl:
   if (typeof doc.access_token !== "string" || !doc.access_token.trim() || (doc.token_type !== undefined && String(doc.token_type).toLowerCase() !== "bearer")) {
     throw new Error("授权响应缺少有效的 Bearer 令牌");
   }
-  const ttl = Number(doc.expires_in);
-  if (doc.expires_in !== undefined && (!Number.isFinite(ttl) || ttl < 0 || !Number.isSafeInteger(Math.round(ttl * 1000) + Date.now()))) {
+  const hasExpiry = doc.expires_in !== undefined && doc.expires_in !== null && doc.expires_in !== "";
+  const ttl = hasExpiry ? Number(doc.expires_in) : undefined;
+  if (ttl !== undefined && (!Number.isFinite(ttl) || ttl < 0 || !Number.isSafeInteger(Math.round(ttl * 1000) + Date.now()))) {
     throw new Error("访问令牌有效期无效");
   }
-  return { accessToken: doc.access_token, expiresAt: doc.expires_in === undefined ? undefined : Date.now() + ttl * 1000,
+  return { accessToken: doc.access_token, expiresAt: ttl === undefined ? undefined : Date.now() + ttl * 1000,
     refreshToken: typeof doc.refresh_token === "string" && doc.refresh_token ? doc.refresh_token : undefined };
 }
 

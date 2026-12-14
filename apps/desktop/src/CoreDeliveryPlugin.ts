@@ -34,17 +34,43 @@ export interface McpDispatchRequest {
   arguments: Record<string, unknown>;
 }
 
-function validateAndRenderDispatchArgv(
+export function cliDispatchRoute(plugin: PluginManifest, actionName: string): string {
+  const spec = plugin.dispatchActions?.find((a) => a.actionName === actionName);
+  check(plugin.enabled && plugin.cli?.command && spec, "目标 CLI 插件未启用或未声明该外发动作");
+  return hash("cli-route", plugin.id, plugin.cli.command, spec.actionName, spec.argsTemplate, spec.receiptPath ?? "");
+}
+
+export function mcpDispatchRoute(server: McpReadServer, toolName: string): string {
+  validateMcp(server);
+  verifyMcpToken(server);
+  check(
+    toolName.trim() &&
+      /^[A-Za-z0-9_.:/-]{1,128}$/.test(toolName) &&
+      !DANGEROUS_MCP_DISPATCH_TOOLS.test(toolName),
+    "该 MCP 工具不允许用于自动外发"
+  );
+  return hash("mcp-route", server.id, server.transport, server.url ?? server.command ?? "", toolName);
+}
+
+const SINGLE_PLACEHOLDER_TOKEN = /^\{\{(?:param\.)?([a-zA-Z0-9_]+)\}\}$/;
+const TEMPLATE_PLACEHOLDER = /\{\{(?:setting\.([a-zA-Z0-9_]+)|param\.([a-zA-Z0-9_]+)|([a-zA-Z0-9_]+))\}\}/g;
+const MAX_MCP_DISPATCH_RESPONSE_BYTES = 2 * 1024 * 1024;
+
+export function validateAndRenderDispatchArgv(
   spec: PluginDispatchActionSpec,
   params: Record<string, string | number | boolean>,
   settings: Record<string, string>,
   draftText?: string
 ): string[] {
   const effective: Record<string, string> = {};
+  const paramByName = new Map(spec.params.map((p) => [p.name, p]));
   for (const p of spec.params) {
     let raw = params[p.name];
     if (raw === undefined && spec.draftParam === p.name && draftText !== undefined) {
       raw = draftText;
+    }
+    if ((raw === undefined || raw === "") && !p.required && p.name === "profile" && configuredValue(settings.defaultProfile)) {
+      raw = settings.defaultProfile.trim();
     }
     if (raw === undefined || raw === "") {
       ensure(!p.required, `缺少必填参数：${p.label || p.name}`);
@@ -67,24 +93,36 @@ function validateAndRenderDispatchArgv(
     }
   }
   const argv: string[] = [];
-  for (const token of spec.argsTemplate) {
-    let rendered = token;
-    rendered = rendered.replace(/\{\{setting\.([a-zA-Z0-9_]+)\}\}/g, (_, key: string) => {
-      const val = settings[key];
-      ensure(configuredValue(val), `插件设置项 ${key} 未配置`);
-      return val;
-    });
-    rendered = rendered.replace(/\{\{param\.([a-zA-Z0-9_]+)\}\}/g, (_, key: string) => {
-      const val = effective[key];
-      ensure(val !== undefined, `插件执行参数 ${key} 未提供`);
-      return val;
-    });
-    rendered = rendered.replace(/\{\{([a-zA-Z0-9_]+)\}\}/g, (_, key: string) => {
-      const val = effective[key] ?? (key === "draft" ? draftText : undefined);
-      ensure(val !== undefined, `插件执行参数 ${key} 未提供`);
-      return val;
-    });
-    ensure(!rendered.includes("{{"), "插件执行模板存在未解析的占位符");
+  for (let i = 0; i < spec.argsTemplate.length; i += 1) {
+    const token = spec.argsTemplate[i];
+    if (token.startsWith("-") && i + 1 < spec.argsTemplate.length) {
+      const nextMatch = SINGLE_PLACEHOLDER_TOKEN.exec(spec.argsTemplate[i + 1]);
+      if (nextMatch) {
+        const keyName = nextMatch[1];
+        const pSpec = paramByName.get(keyName);
+        const resolvedVal = effective[keyName] ?? (keyName === "draft" ? draftText : undefined);
+        if (pSpec && !pSpec.required && (resolvedVal === undefined || resolvedVal === "")) {
+          i += 1;
+          continue;
+        }
+      }
+    }
+    const strippedTemplate = token.replace(TEMPLATE_PLACEHOLDER, "");
+    ensure(!strippedTemplate.includes("{{") && !strippedTemplate.includes("}}"), "插件执行模板存在未解析的占位符");
+    const rendered = token.replace(
+      TEMPLATE_PLACEHOLDER,
+      (_, settingKey?: string, paramKey?: string, bareKey?: string) => {
+        if (settingKey) {
+          const val = settings[settingKey];
+          ensure(configuredValue(val), `插件设置项 ${settingKey} 未配置`);
+          return val;
+        }
+        const k = (paramKey ?? bareKey)!;
+        const val = effective[k] ?? (k === "draft" ? draftText : undefined);
+        ensure(val !== undefined, `插件执行参数 ${k} 未提供`);
+        return val;
+      }
+    );
     ensure(!rendered.includes("\0"), "插件执行参数包含非法空字符");
     argv.push(rendered);
   }
@@ -133,11 +171,14 @@ export async function submitCliPluginDispatch(
     const raw = await cliOutput(session, proc, argv);
     const parsed = json(raw);
     const data = payload(parsed);
-    const receiptVal = spec.receiptPath
-      ? (pathValue(data, spec.receiptPath) ?? pathValue(parsed, spec.receiptPath) ?? field(data, spec.receiptPath))
-      : "";
-    const receiptId = receiptVal ? String(receiptVal).trim() : hash("cli-raw", raw).slice(0, 24);
-    ensure(receiptId.length > 0 && !SHELL_CONTROL_CHARS.test(receiptId), "插件未返回可核实的外发回执");
+    let receiptId: string;
+    if (spec.receiptPath?.trim()) {
+      const receiptVal = pathValue(data, spec.receiptPath) ?? pathValue(parsed, spec.receiptPath) ?? field(data, spec.receiptPath);
+      receiptId = receiptVal !== undefined && receiptVal !== null ? String(receiptVal).trim() : "";
+      ensure(receiptId.length > 0 && !SHELL_CONTROL_CHARS.test(receiptId), "插件未返回声明的外发回执字段");
+    } else {
+      receiptId = hash("cli-raw", raw).slice(0, 24);
+    }
     return {
       status: "accepted",
       result: hash("cli-dispatch", req.plugin.id, spec.actionName, receiptId, req.draftText ?? ""),
@@ -148,6 +189,26 @@ export async function submitCliPluginDispatch(
   } finally {
     session.close();
   }
+}
+
+function makeBoundedOriginPinnedFetch(
+  baseFetch: typeof fetch,
+  expectedOrigin: string,
+  sse: boolean
+): typeof fetch {
+  return (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const reqUrl = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+    ensure(new URL(reqUrl).origin === expectedOrigin, "MCP 外发请求越出已授权源站");
+    const res = await baseFetch(input, { ...init, credentials: "omit", redirect: "error" });
+    if (res.url) {
+      ensure(new URL(res.url).origin === expectedOrigin, "MCP 外发响应越出已授权源站");
+    }
+    if (!sse) {
+      const lenHeader = Number(res.headers.get("content-length") ?? "0");
+      ensure(!Number.isFinite(lenHeader) || lenHeader <= MAX_MCP_DISPATCH_RESPONSE_BYTES, "MCP 外发响应超出安全体积上限");
+    }
+    return res;
+  }) as typeof fetch;
 }
 
 /**
@@ -161,14 +222,7 @@ export async function submitMcpPluginDispatch(
   signal: AbortSignal
 ): Promise<Outcome> {
   signal.throwIfAborted();
-  validateMcp(req.server);
-  verifyMcpToken(req.server);
-  check(
-    req.toolName.trim() &&
-      /^[A-Za-z0-9_.:/-]{1,128}$/.test(req.toolName) &&
-      !DANGEROUS_MCP_DISPATCH_TOOLS.test(req.toolName),
-    "该 MCP 工具不允许用于自动外发"
-  );
+  mcpDispatchRoute(req.server, req.toolName);
 
   const session = new Session(signal, undefined, false);
   let dispatched = false;
@@ -183,8 +237,9 @@ export async function submitMcpPluginDispatch(
       }
       const url = new URL(req.server.url!);
       const sse = forceSse || resolvedMcpHttpMode(req.server) === "sse";
-      const fetchImpl = process.versions.electron ? (await import("./MainRuntime.js")).electronFetch : fetch;
-      const requestInit: RequestInit = { headers: req.server.headers, credentials: "omit", redirect: "manual" };
+      const rawFetch = process.versions.electron ? (await import("./MainRuntime.js")).electronFetch : fetch;
+      const fetchImpl = makeBoundedOriginPinnedFetch(rawFetch as typeof fetch, url.origin, sse);
+      const requestInit: RequestInit = { headers: req.server.headers, credentials: "omit", redirect: "error" };
       return sse
         ? new SSEClientTransport(url, { fetch: fetchImpl as never, requestInit })
         : new StreamableHTTPClientTransport(url, {

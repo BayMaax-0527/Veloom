@@ -125,6 +125,7 @@ export function registerPluginsIpc(rt: MainRuntime): void {
     }
     try {
       const plugins = await rt.configStore.importPluginFromDir(result.filePaths[0]);
+      await rt.loomCore?.sourceChanged?.("plugin");
       await closeAllLiveSessions(rt, { preserveActiveTurns: true });
       return { ok: true, plugins };
     } catch (err) {
@@ -141,6 +142,7 @@ export function registerPluginsIpc(rt: MainRuntime): void {
     }
     try {
       const imported = await rt.configStore.importSmartPluginFromDir(result.filePaths[0]);
+      await rt.loomCore?.sourceChanged?.("plugin");
       await closeAllLiveSessions(rt, { preserveActiveTurns: true });
       return { ok: true, kind: imported.kind, plugins: imported.plugins };
     } catch (err) {
@@ -150,6 +152,7 @@ export function registerPluginsIpc(rt: MainRuntime): void {
   ipcMain.handle("veloom:ext:createCliPlugin", async (_e, input: CliPluginCreateInput) => {
     try {
       const plugins = await rt.configStore.createOrUpdateCliPlugin(input);
+      await rt.loomCore?.sourceChanged?.("plugin");
       await closeAllLiveSessions(rt, { preserveActiveTurns: true });
       return { ok: true, plugins };
     } catch (err) {
@@ -160,6 +163,7 @@ export function registerPluginsIpc(rt: MainRuntime): void {
     try {
       const plugins = await rt.configStore.deleteUserPlugin(id);
       marketIndex.registrationChanged("installedPluginId", id);
+      await rt.loomCore?.sourceChanged?.("plugin");
       await revokeExtensionConnections(rt);
       return { ok: true, plugins };
     } catch (err) {
@@ -171,7 +175,8 @@ export function registerPluginsIpc(rt: MainRuntime): void {
     if (autoPluginId !== undefined) {
       const plugin = (await rt.configStore.listPlugins()).find((item) => item.id === autoPluginId);
       if (!plugin?.enabled || !plugin.cli?.command) throw new Error("插件已停用");
-      return probeLocalCliCommand(plugin.cli.command, plugin.cli.versionArgs, searchDirs);
+      const effectiveCmd = plugin.settings?.cliCommand?.trim() || plugin.cli.command;
+      return probeLocalCliCommand(effectiveCmd, plugin.cli.versionArgs, searchDirs);
     }
     return probeLocalCliCommand(command, versionArgs, searchDirs);
   });
@@ -570,6 +575,7 @@ export function registerPluginsIpc(rt: MainRuntime): void {
       if (spec.kind === "mcp_http" || spec.kind === "mcp_stdio") {
         const { server, created } = await registerMarketplaceMcp(spec, item.displayName, rt.configStore, confirm);
         marketIndex.itemChanged(item);
+        await rt.loomCore?.sourceChanged?.("plugin");
         if (created) await closeAllLiveSessions(rt, { preserveActiveTurns: true });
         const missing = spec.kind === "mcp_stdio" ? spec.envKeys?.filter((key) => !server.env?.[key]) : undefined;
         const authProbe: PluginAuthProbeResult = !server.enabled
@@ -594,6 +600,7 @@ export function registerPluginsIpc(rt: MainRuntime): void {
             if (!npmRes.ok) cliInstallError = npmRes.error;
           }
         }
+        await rt.loomCore?.sourceChanged?.("plugin");
         const pluginKey = `veloom:${installed.installedPluginId}`;
         const authProbe = await probePluginAuthState({ pluginKey, targetKind: "cli" }).catch(
           (error): PluginAuthProbeResult => ({ pluginKey, state: "needs_config", detail: String(error) })
@@ -607,6 +614,7 @@ export function registerPluginsIpc(rt: MainRuntime): void {
         const codex = spec.kind === "codex_plugin";
         await officialPluginAction(codex ? "codex" : "antigravity", codex ? "add" : "install", codex ? spec.pluginId : spec.target, confirm);
         marketIndex.itemChanged(item);
+        await rt.loomCore?.sourceChanged?.("plugin");
         await closeAllLiveSessions(rt, { preserveActiveTurns: true });
         syncProviderAfterLifecycleChange(rt, codex ? "codex" : "antigravity", { closeIdleSessions: false, warm: true });
         const authProbe = await probePluginAuthState({ pluginKey: item.id, targetKind: codex ? "codex_plugin" : "agy_plugin" })
@@ -618,6 +626,7 @@ export function registerPluginsIpc(rt: MainRuntime): void {
         await confirm();
         const imported = await rt.configStore.importSmartPluginFromDir(directory, directory);
         marketIndex.itemChanged(item);
+        await rt.loomCore?.sourceChanged?.("plugin");
         await closeAllLiveSessions(rt, { preserveActiveTurns: true });
         return { ok: true, installedPluginId: imported.importedPluginId, authProbe: { pluginKey: item.id, state: "ready", detail: "已导入并启用" } };
       }
@@ -649,10 +658,12 @@ export function registerPluginsIpc(rt: MainRuntime): void {
           marketIndex.externalPlugin(input.sourceKind, input.pluginId);
         });
         marketIndex.itemChanged(item);
+        await rt.loomCore?.sourceChanged?.("plugin");
         await revokeExtensionConnections(rt);
         syncProviderAfterLifecycleChange(rt, codex ? "codex" : "antigravity", { closeIdleSessions: false, warm: true });
         return { ok: true };
       }
+      await rt.loomCore?.sourceChanged?.("plugin");
       await revokeExtensionConnections(rt);
       return { ok: true };
     } catch (err) {
@@ -668,6 +679,7 @@ export function registerPluginsIpc(rt: MainRuntime): void {
         marketIndex.externalPlugin(input.sourceKind, input.pluginId);
       });
       marketIndex.itemChanged(item);
+      await rt.loomCore?.sourceChanged?.("plugin");
       if (input.enabled) await closeAllLiveSessions(rt, { preserveActiveTurns: true });
       else await revokeExtensionConnections(rt);
       syncProviderAfterLifecycleChange(rt, input.sourceKind, { closeIdleSessions: false, warm: true });
@@ -696,10 +708,15 @@ export function registerPluginsIpc(rt: MainRuntime): void {
   ipcMain.handle("veloom:ext:openPluginAuthWindow", async (_e, input: PluginAuthWindowOpenInput) => {
     try {
       if (!rt.pluginAuthManager) throw new Error("登录窗口管理器尚未就绪");
-      if (input.targetKind !== "mcp_oauth") return await rt.pluginAuthManager.openLoginAndMonitor(input);
-      if (!input.mcpServerId) throw new Error("请先登记需要授权的 HTTP MCP 服务");
-      const binding = await rt.configStore.getMcpAuthBinding(input.mcpServerId);
-      return await rt.pluginAuthManager.openLoginAndMonitor({ ...input, mcpUrl: binding.url }, binding);
+      const res = input.targetKind !== "mcp_oauth"
+        ? await rt.pluginAuthManager.openLoginAndMonitor(input)
+        : await (async () => {
+            if (!input.mcpServerId) throw new Error("请先登记需要授权的 HTTP MCP 服务");
+            const binding = await rt.configStore.getMcpAuthBinding(input.mcpServerId);
+            return rt.pluginAuthManager!.openLoginAndMonitor({ ...input, mcpUrl: binding.url }, binding);
+          })();
+      await rt.loomCore?.sourceChanged?.("plugin");
+      return res;
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : String(err) };
     }
@@ -707,6 +724,7 @@ export function registerPluginsIpc(rt: MainRuntime): void {
 
   ipcMain.handle("veloom:ext:clearMcpAuthToken", async (_e, mcpServerId: string) => {
     await rt.configStore.clearMcpAuthToken(mcpServerId);
+    await rt.loomCore?.sourceChanged?.("plugin");
     await revokeExtensionConnections(rt);
     return { ok: true };
   });

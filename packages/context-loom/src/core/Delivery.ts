@@ -53,6 +53,7 @@ type Entry = Omit<DeliveryReceipt, "detail" | "impact" | "amendment"> & Amendmen
   seal: string;
   grant: number;
   onlyIfPending?:true;
+  pluginDispatch?: true;
   signedVersion?: string;
   basis?: DeliveryBasis;
 };
@@ -63,8 +64,10 @@ function detail(e: Entry) {
     case "attempting": return "正在执行，请勿重复操作。";
     case "accepted": return "发信服务器已接受，尚未核对已发送邮件。不能据此认定对方已收到。";
     case "verified": return e.kind === "patch" ? "重新读取文件，内容与签发的修改一致。原件已保留。" :
+      e.pluginDispatch ? "插件外发已执行并取得远端回执。" :
       "已核对同一邮箱的已发送原文、收件人和原线程。尚无法确认对方收件。";
-    case "unknown": return e.kind === "draft" ? "发送结果未知。请核实原邮箱的已发送邮件，不会自动重发。" :
+    case "unknown": return e.pluginDispatch ? "插件外发结果未知。请在目标平台核实，不会自动重试。" :
+      e.kind === "draft" ? "发送结果未知。请核实原邮箱的已发送邮件，不会自动重发。" :
       "文件结果待核对。请查看原目录的 .veloom-original-" + e.ticket + " 备份或废纸篓，不会再次写入。";
     case "rejected": return "本次尝试未获接受，不会重试。请检查目标及设置后自行处理。";
     case "expired": return "授权已过期，请重新核对。";
@@ -201,6 +204,7 @@ export class DeliveryJournal {
     const e: Entry = { ticket: randomUUID(), item, kind, status: "authorized", ...window,
       updatedAt: iso(this.now), grant, action, source, origin, destination, seal, output, route: input.route,
       ...(window.onlyIfPending?{pendingSubject:m.pendingSubject}:{}),
+      ...(m.pluginDispatch?{pluginDispatch:true as const}:{}),
       signedVersion:signedVersion(this.db,m),
       ...(kind==="draft" && {signedText:textDigest(m.body)}) };
     return this.set(e, "authorized");
@@ -290,7 +294,15 @@ export class DeliveryJournal {
         case "finish": {
           if (e.status !== "attempting" || !e.nonce || command.nonce !== e.nonce) return { receipt: publicEntry(e) };
           if (command.status === "rejected") return this.set(e, "rejected");
-          if (!e.submitted || e.grant !== this.db.auth.revision || command.result !== e.output) return this.set(e, "unknown");
+          if (!e.submitted || e.grant !== this.db.auth.revision) return this.set(e, "unknown");
+          if (e.pluginDispatch) {
+            if (command.status === "accepted" && command.result && validDigest(command.result)) {
+              e.output = command.result;
+              return this.set(e, "verified");
+            }
+            return this.set(e, "unknown");
+          }
+          if (command.result !== e.output) return this.set(e, "unknown");
           if (command.status === "accepted" && e.kind === "draft") return this.set(e, "accepted");
           if (command.status === "verified" && e.kind === "patch") return this.set(e, "verified");
           return this.set(e, "unknown");

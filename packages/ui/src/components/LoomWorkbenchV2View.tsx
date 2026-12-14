@@ -85,7 +85,7 @@ function Coverage({ state, retry, children }: { state: CoreState; children?: Rea
       <RefreshCw size={13}/>只重试有缺口的来源</button>}
     {progress?.issues.map((issue,i) => <p className="lc-alert" key={i}>{issue}</p>)}
     <div className="lc-source-row">
-      <span>{options.provider} · {options.model || "未设置"}</span>
+      <span>{options.provider} · {!options.model || options.model === "default" ? "引擎默认模型" : options.model}</span>
       {!!progress && <p>最近一次共 {calls.length} 次调用 · {unknown ? "已知用量 " : ""}{tokens.toLocaleString()} tokens</p>}
       {calls.map((call,i) => <small key={i}>
         {call.stage} · {call.reported || "未返回型号"} · {Math.round(call.elapsedMs / 100) / 10} 秒
@@ -210,13 +210,19 @@ export function LoomWorkbenchV2View(props: LoomWorkbenchV2ViewProps) {
       navigate={navigate} settings={openSettings} refresh={onRunFastCycle} stop={stop}/>}
     {busy && <div className="lc-status" role="status"><LoaderCircle size={15} className="lc-rotate"/>
       {progress?.status === "running" ? progressText(progress) : "准备更新…"}</div>}
-    {attention && <div className="lc-status lc-gap" role="status">
+    {attention ? <div className="lc-status lc-gap" role="status">
       <span>{attention}</span>
       {options.scopeIssue && <button onClick={openSettings}>核对范围</button>}
-      {!!coverage.length && <LoomReadingSheet title="读取与处理范围" trigger={<button>查看详情</button>}>
+      {(coverage.length > 0 || Boolean(s.progress)) && <LoomReadingSheet title="读取与处理范围" trigger={<button>查看详情</button>}>
         {leave => <Coverage state={s} retry={retryGaps && (sources => { leave(); void retryGaps(sources); })}/>}
       </LoomReadingSheet>}
-    </div>}
+    </div> : (!busy && enabled && (coverage.length > 0 || Boolean(progress)) && <div className="lc-status" role="status">
+      <span>{progress && progress.status !== "completed" ? progressText(progress) :
+        `已核实 ${coverage.reduce((n, c) => n + c.received, 0)} 条原件`}</span>
+      <LoomReadingSheet title="读取与处理范围" trigger={<button>查看详情</button>}>
+        {leave => <Coverage state={s} retry={retryGaps && (sources => { leave(); void retryGaps(sources); })}/>}
+      </LoomReadingSheet>
+    </div>)}
     <div key="content" className="lc-scroll" ref={scroll}>
       <div className={"lc-wrap" + (id ? " is-reading" : "")}>
         {error && <div role="alert" className="lc-alert">{error}</div>}

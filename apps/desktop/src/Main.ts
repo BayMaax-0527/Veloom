@@ -105,8 +105,8 @@ async function start() {
   });
   if (service) {
     app.dock?.hide();
-    await applyServicePreferences(rt.cachedPreferences);
   }
+  await applyServicePreferences(rt.cachedPreferences);
   rt.openBrief = () => sendAppNavigate(rt,{tab:"todo",openBrief:true});
   await rt.loomCore.start(service).catch(error => console.error("脉络已暂停", error));
   if (service) {
@@ -308,7 +308,7 @@ async function shutDown(): Promise<void> {
       rt.pendingElicitations.delete(reqId);
       pending.resolve({ action: "cancel" });
     }
-    const closeMatterStore = rt.loomCore && settle(rt.loomCore.close(), "关闭脉络数据库");
+    const closeMatterStore = rt.loomCore && settle(rt.loomCore.close(), "关闭脉络数据库", 6500);
     const stopScheduler = rt.scheduler ? settle(rt.scheduler.stop(), "停止定时任务调度器") : Promise.resolve();
     const closeSessions = settle(closeAllLiveSessions(rt), "关闭活跃引擎会话");
     const disposeAuth = settle(rt.cliAgentAuth.disposeAll(), "清理 CLI 认证子进程");

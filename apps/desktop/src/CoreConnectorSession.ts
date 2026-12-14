@@ -11,6 +11,7 @@ export interface ConnectorHost {
   dataDir: string;
   bundledPluginsDir: string;
   extensionConnections?: AbortController;
+  db?: { listProjects?: () => Array<{ id: string; name: string; path: string }> };
   configStore: {
     listPlugins(): Promise<PluginManifest[]>;
     listMcpServers(): Promise<McpServerConfig[]>;
@@ -46,6 +47,7 @@ export interface Capability {
     profile?: string;
     profileFlag?: string;
     guides: SkillGuideEntry[];
+    verifyActor?: () => Promise<void>;
   };
   list(input: Query): Promise<unknown>;
   detail?(itemId: string, input: Query): Promise<unknown>;
@@ -97,7 +99,7 @@ export class Session {
   private readonly closeHandlers = new Set<() => void>();
   private reason?: ConnectorIssue;
   constructor(parent: AbortSignal, private readonly guard?: ConnectorGuard, metadata = false) {
-    this.deadline = AbortSignal.timeout(metadata ? 15_000 : 80_000);
+    this.deadline = AbortSignal.timeout(metadata ? 15_000 : 180_000);
     this.signal = AbortSignal.any([parent, this.deadline, this.controller.signal]);
     this.signal.addEventListener("abort", () => {
       for (const close of this.closeHandlers) close();
@@ -136,7 +138,7 @@ export class Session {
     this.check();
   }
   available(requests = 1) { return this.calls + requests <= 64; }
-  async call<T>(operation: (signal: AbortSignal) => Promise<T>, timeout = 10_000): Promise<T> {
+  async call<T>(operation: (signal: AbortSignal) => Promise<T>, timeout = 10_000, isolateTimeout = false): Promise<T> {
     await this.verify();
     if (!this.available()) {
       const reason = new ConnectorIssue("插件调用达到本轮限制");
@@ -144,20 +146,23 @@ export class Session {
       throw reason;
     }
     this.calls++;
-    return this.wait(operation, timeout);
+    return this.wait(operation, timeout, isolateTimeout);
   }
   /** Local configuration and authorization can also stall while a session is cancelled. */
-  async wait<T>(operation: (signal: AbortSignal) => Promise<T>, timeout = 10_000): Promise<T> {
+  async wait<T>(operation: (signal: AbortSignal) => Promise<T>, timeout = 10_000, isolateTimeout = false): Promise<T> {
     this.check();
     const timer = AbortSignal.timeout(timeout);
     const signal = AbortSignal.any([this.signal, timer]);
     let rejectAbort!: (error: ConnectorIssue) => void;
     const interrupted = new Promise<never>((_, reject) => { rejectAbort = reject; });
     const stop = () => {
-      const reason = this.reason ?? new ConnectorIssue(timer.aborted || this.deadline.aborted
-        ? "插件读取超时，尚未核实完整范围" : "插件读取已取消");
+      const singleCmdTimeout = isolateTimeout && timer.aborted && !this.deadline.aborted && !this.signal.aborted;
+      const reason = this.reason ?? new ConnectorIssue(singleCmdTimeout
+        ? "单条只读命令响应超时"
+        : timer.aborted || this.deadline.aborted
+          ? "插件读取超时，尚未核实完整范围" : "插件读取已取消");
       rejectAbort(reason);
-      this.close(reason);
+      if (!singleCmdTimeout) this.close(reason);
     };
     signal.addEventListener("abort", stop, { once: true });
     try {

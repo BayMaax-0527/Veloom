@@ -1,8 +1,8 @@
+import { randomUUID } from "node:crypto";
 import { constants } from "node:fs";
-import { copyFile, cp, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { copyFile, cp, mkdir, readdir, readFile, realpath, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, extname, join, relative, resolve } from "node:path";
-import { BrowserWindow, dialog, ipcMain, shell } from "electron";
+import { BrowserWindow, dialog, ipcMain, session, shell } from "electron";
 import { chooseChatAttachmentPaths } from "./ChatAttachmentPicker.js";
 import { projectCanvasFile } from "../../../packages/shared/src/CanvasState.js";
 import {
@@ -367,8 +367,14 @@ export function registerWorkspaceIpc(rt: MainRuntime): void {
       if (res.canceled || !res.filePath) {
         return { ok: false, canceled: true };
       }
-      const tempDir = await mkdtemp(join(tmpdir(), "veloom-pdf-export-"));
-      const tempHtmlPath = join(tempDir, "document.html");
+      const partitionName = `veloom-pdf-export-${randomUUID()}`;
+      const pdfSession = session.fromPartition(partitionName);
+      pdfSession.setPermissionRequestHandler((_wc, _perm, cb) => cb(false));
+      pdfSession.setPermissionCheckHandler(() => false);
+      pdfSession.webRequest.onBeforeRequest((details, callback) => {
+        const url = details.url || "";
+        callback({ cancel: !(url.startsWith("data:") || url === "about:blank") });
+      });
       const win = new BrowserWindow({
         show: false,
         width: 960,
@@ -378,12 +384,21 @@ export function registerWorkspaceIpc(rt: MainRuntime): void {
           contextIsolation: true,
           nodeIntegration: false,
           javascript: false,
-          partition: "veloom-pdf-export-ephemeral",
+          webSecurity: true,
+          allowRunningInsecureContent: false,
+          partition: partitionName,
         },
       });
       try {
-        await writeFile(tempHtmlPath, params.html, "utf8");
-        await win.loadFile(tempHtmlPath);
+        win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+        win.webContents.on("will-navigate", (event) => event.preventDefault());
+        win.webContents.on("will-redirect", (event) => event.preventDefault());
+        const cspTag = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:;">`;
+        const rawHtml = String(params.html ?? "");
+        const isolatedHtml = /<head[\s>]/i.test(rawHtml)
+          ? rawHtml.replace(/<head([\s>])/i, `<head$1${cspTag}`)
+          : `<!doctype html><html><head><meta charset="utf-8">${cspTag}</head><body>${rawHtml}</body></html>`;
+        await win.loadURL(`data:text/html;charset=utf-8;base64,${Buffer.from(isolatedHtml, "utf8").toString("base64")}`);
         const pdfBytes = await win.webContents.printToPDF({
           printBackground: true,
           pageSize: "A4",
@@ -395,7 +410,7 @@ export function registerWorkspaceIpc(rt: MainRuntime): void {
         return { ok: false, error: err instanceof Error ? err.message : String(err) };
       } finally {
         if (!win.isDestroyed()) win.destroy();
-        await rm(tempDir, { recursive: true, force: true }).catch(() => {}); // iron-rule-3-allow: atomic-temp
+        await pdfSession.clearStorageData().catch(() => {});
       }
     }
   );

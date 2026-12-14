@@ -152,20 +152,30 @@ export class DesktopLoom implements LoomCoreBridge, SnapshotPort {
     if (id) this.continuity.record("capture",domain,id);
   }
   conversationSaved(session:string,id:string) { this.continuity.record("chat",session,id); }
+  workspaceSaved(_filePath?: string) { this.continuity.nudgeWorkspace(); }
   // No unreviewed private text goes into another service's audio prompt.
   glossary(): string[] { return []; }
   async refresh() {
     await this.project();
   }
   usesReader(provider: string) { return this.readerIds.has(provider); }
-  async sourceChanged(kind: "chat" | "calendar" | "plugin", id?: string) {
+  async sourceChanged(kind: "chat" | "calendar" | "plugin" | "workspace", id?: string) {
     if (!this.connection || this.closing) return;
     this.inspection?.abort();
+    if (kind === "workspace") {
+      this.continuity.nudgeWorkspace();
+      return;
+    }
     const previous = await this.client.call("auth");
-    if (!previous.bindings.some(b => kind === "plugin" ? ["cli","mcp"].includes(b.category) :
-      b.category === kind && (!id || b.account === id))) return;
+    const matchesActiveBinding = previous.bindings.some(b => kind === "plugin" ? ["cli","mcp"].includes(b.category) :
+      b.category === kind && (!id || b.account === id));
+    if (!matchesActiveBinding) {
+      this.notify(kind + "-options");
+      return;
+    }
     const next = await findAccess(this.rt,previous.selection,previous.revision,false,previous);
     if (hash(previous.bindings) !== hash(next.auth.bindings)) await this.settingsChanged();
+    else this.notify(kind + "-options");
   }
   async mailAccountChanged(accountId:string) {
     if (!this.connection || this.closing) return;

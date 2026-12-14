@@ -136,8 +136,10 @@ function strictHeaders(raw: string) {
   return headers;
 }
 
-function singleAddress(value = "") {
-  const address = value.match(/^[^<>,;@\r\n]*<([^<>]+)>$/)?.[1] || value;
+export function singleAddress(value = "") {
+  const stripped = value.replace(/"(?:\\.|[^"\\])*"/g, " ").replace(/\([^()]*\)/g, " ").trim();
+  check(!/["():;,]/.test(stripped), "邮件标头中不是唯一的收件对象");
+  const address = (stripped.match(/^[^<>@]*<([^<>]+)>$/)?.[1] ?? stripped).trim().toLowerCase();
   check(mailbox(address), "邮件标头中不是唯一的收件对象");
   return address;
 }
@@ -190,9 +192,10 @@ export async function verifyMailSource(a: Account, b: Binding, refs: SourceCheck
       if (!thread) continue;
       const h = ref === m.refs[0] ? strictHeaders(raw) : parseMimeHeadersMap(raw.split(/\r?\n\r?\n/,1)[0]);
       if (ref === m.refs[0]) {
-        check(h.get("message-id") === thread.message && singleAddress(h.get("from")) === m.target &&
-          (!h.has("reply-to") || singleAddress(h.get("reply-to")) === m.target) &&
-          (!h.has("sender") || singleAddress(h.get("sender")) === m.target),
+        const expectedTarget = m.target.toLowerCase();
+        check(h.get("message-id") === thread.message && singleAddress(h.get("from")) === expectedTarget &&
+          (!h.has("reply-to") || singleAddress(h.get("reply-to")) === expectedTarget) &&
+          (!h.has("sender") || singleAddress(h.get("sender")) === expectedTarget),
           "原发件人、指定回复地址或线程不一致");
         anchors = threadAnchors(h,thread.message);
       }
@@ -217,11 +220,12 @@ export async function verifyMailSource(a: Account, b: Binding, refs: SourceCheck
   }
 }
 
-function readOutput(raw: string, expectedId: string) {
+function readOutput(raw: string, expectedId: string, allowStandalone = false) {
   const h = strictHeaders(raw);
   const parsed = parseRawMimeMessage(raw, 30000, "complete");
   const thread = h.get("in-reply-to");
-  check(h.get("message-id") === expectedId && thread && h.get("references") === thread &&
+  const validThread = thread ? h.get("references") === thread : (allowStandalone && !h.has("references"));
+  check(h.get("message-id") === expectedId && validThread &&
     !h.has("cc") && !h.has("bcc") && !h.has("reply-to") && !h.has("sender") &&
     /^text\/plain;\s*charset="?utf-8"?$/i.test(h.get("content-type") ?? "") &&
     /^base64$/i.test(h.get("content-transfer-encoding") ?? ""), "已发送邮件与签发对象无法一一核对");
@@ -229,7 +233,11 @@ function readOutput(raw: string, expectedId: string) {
   const text = Buffer.from(encoded, "base64").toString("utf8");
   check(parsed.textBody === text.trim() && Buffer.from(text).toString("base64") === encoded,
     "已发送邮件的正文不完整");
-  return mailOutput(singleAddress(h.get("from")), singleAddress(h.get("to")), parsed.subject, thread, text);
+  const fromAddr = singleAddress(h.get("from"));
+  const toAddr = singleAddress(h.get("to"));
+  return thread
+    ? mailOutput(fromAddr, toAddr, parsed.subject, thread, text)
+    : hash("mail-standalone", fromAddr, [toAddr], [], parsed.subject, text);
 }
 
 export async function verifyMailResult(a: Account, b: Binding, v: Verification, signal: AbortSignal) {
@@ -238,8 +246,76 @@ export async function verifyMailResult(a: Account, b: Binding, v: Verification, 
   return openMailbox(a,true,signal,async query => {
     const found = await search(query,"HEADER Message-ID " + imapQuote(id));
     check(found.length === 1, "原邮箱暂未找到唯一的发送回执，请稍后复查，不会重发");
-    return readOutput(await fetchUid(query,found[0]),id);
+    return readOutput(await fetchUid(query,found[0]),id,true);
   });
+}
+
+function shouldAutoAppendSent(a: Account): boolean {
+  const explicit = (a as Account & { appendSentCopy?: boolean }).appendSentCopy;
+  if (explicit === true) return true;
+  if (explicit === false || !a.imapHost) return false;
+  if (!a.imapTls && loopback(a.imapHost)) return false;
+  if (/^(?:gmail|outlook|office365|hotmail|icloud|yahoo)$/i.test(a.preset || "")) return false;
+  if (/(?:gmail\.com|googlemail\.com|outlook\.com|office365\.com|icloud\.com|mail\.me\.com)$/i.test(a.smtpHost)) return false;
+  return true;
+}
+
+export async function appendSentCopyBestEffort(
+  a: Account,
+  rawMessage: string,
+  messageId: string,
+  outerSignal: AbortSignal
+): Promise<boolean> {
+  const bounded = AbortSignal.any([outerSignal, AbortSignal.timeout(5000)]);
+  if (bounded.aborted || !a.imapHost) return false;
+  const socket = await connectSocket(a.imapHost, a.imapPort || 993, a.imapTls);
+  const close = () => socket.close();
+  bounded.addEventListener("abort", close, { once: true });
+  try {
+    let seq = 0;
+    const cmd = async (line: string) => {
+      bounded.throwIfAborted();
+      return imapCommand(socket, "S" + (++seq), line);
+    };
+    if (!/^\* OK(?: |$)/i.test(await socket.readLine())) return false;
+    const cred = mailSecret(a);
+    const loginRes = cred.mode === "xoauth2"
+      ? await cmd("AUTHENTICATE XOAUTH2 " + buildXoauth2Token(a.username, cred.secret))
+      : await cmd("LOGIN " + imapQuote(a.username) + " " + imapQuote(cred.secret));
+    if (loginRes.status !== "OK") return false;
+    const list = await cmd('LIST "" "*"');
+    if (list.status !== "OK") return false;
+    const names = list.lines.filter(line => /^\* LIST \([^)]*\\Sent(?:\s|\))/i.test(line));
+    const match = names[0]?.match(/(?:\s"([^"]+)"|\s([^\s"]+))$/);
+    if (names.length !== 1 || !match) return false;
+    const folder = match[1] || match[2];
+    if (/^(?:INBOX|Drafts|Trash)$/i.test(folder)) return false;
+    const sel = await cmd("SELECT " + imapQuote(folder));
+    if (sel.status !== "OK") return false;
+    const existing = await cmd("UID SEARCH HEADER Message-ID " + imapQuote(messageId));
+    if (existing.status === "OK") {
+      const searchLine = existing.lines.find(s => /^\* SEARCH(?: |$)/i.test(s));
+      if (searchLine && searchLine.trim().split(/\s+/).length > 2) return false;
+    }
+    const tag = "S" + (++seq);
+    const normalized = rawMessage.replace(/\r?\n/g, "\r\n");
+    const bytes = Buffer.byteLength(normalized, "utf8");
+    socket.write(`${tag} APPEND ${imapQuote(folder)} (\\Seen) {${bytes}}\r\n`);
+    const cont = await socket.readLine();
+    if (!cont.startsWith("+")) return false;
+    socket.write(normalized + "\r\n");
+    for (let i = 0; i < 32; i++) {
+      bounded.throwIfAborted();
+      const line = await socket.readLine();
+      if (line.startsWith(tag + " ")) return /^OK\b/i.test(line.slice(tag.length + 1));
+    }
+    return false;
+  } catch {
+    return false;
+  } finally {
+    bounded.removeEventListener("abort", close);
+    close();
+  }
 }
 
 // Require a complete CRLF-terminated reply for exactly one command. A disconnected
@@ -345,6 +421,7 @@ export async function submitReply(a: Account, b: Binding, m: DeliveryMaterial, t
     signal.throwIfAborted();
     sent = true;
     await smtp.expect(payload.replace(/(^|\r\n)\./g,"$1..") + "\r\n.",250);
+    if (shouldAutoAppendSent(a)) await appendSentCopyBestEffort(a, payload, id, signal);
     return { status: "accepted", result: m.output };
   } catch (error) {
     return { status: sent && !(error instanceof Refused) ? "unknown" : "rejected" };
@@ -436,6 +513,7 @@ export async function submitStandaloneMail(
     signal.throwIfAborted();
     sent = true;
     await smtp.expect(payload.replace(/(^|\r\n)\./g, "$1..") + "\r\n.", 250);
+    if (shouldAutoAppendSent(a)) await appendSentCopyBestEffort(a, payload, id, signal);
     return { status: "accepted", result: outputHash };
   } catch (error) {
     return { status: sent && !(error instanceof Refused) ? "unknown" : "rejected" };

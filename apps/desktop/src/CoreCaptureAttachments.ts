@@ -81,9 +81,17 @@ export class CaptureAttachments {
       try {
         const res = await this.options.visual(read.preview,AbortSignal.any([signal,AbortSignal.timeout(18000)]));
         signal.throwIfAborted();
-        const text = typeof res === "string" ? res : res.text;
+        const firstText = (typeof res === "string" ? res : res.text).trim();
         const incomplete = typeof res === "string" ? false : res.partial;
-        return { text, partial:pdf || incomplete, visual:true };
+        let merged = firstText;
+        if (pdf && read.text) {
+          const restMatch = /(?:^|\n\n)(第 [2-9]\d* 页\n[\s\S]*)$/.exec(read.text);
+          if (restMatch?.[1]) {
+            const pageOne = /^第 1 页\b/.test(firstText) ? firstText : `第 1 页\n${firstText}`;
+            merged = `${pageOne}\n\n${restMatch[1].trim()}`;
+          }
+        }
+        return { text: merged.slice(0, 128000), partial: pdf || incomplete || merged.length > 128000, visual: true };
       } catch { signal.throwIfAborted(); }
     }
     return { text:read.text,partial:read.partial };

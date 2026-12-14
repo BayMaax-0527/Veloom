@@ -78,9 +78,15 @@ export async function prepareCli(host: ConnectorHost, source: Omit<Instance,"loc
   const probe = trusted.cli?.authProbe;
   const versionArgs = trusted.cli?.versionArgs?.length ? trusted.cli.versionArgs : ["--version"];
   if (bundled) {
-    ensure(trusted.version === plugin.version && trusted.cli?.command === plugin.cli.command &&
-      probe?.authenticatedPath && probe.statusArgs?.length && trusted.cli.versionArgs?.length &&
-      hash(probe, trusted.cli.versionArgs) === hash(plugin.cli.authProbe, plugin.cli.versionArgs),
+    const trustedCommand = trusted.cli?.command?.trim() ?? "";
+    const pluginCommand = plugin.cli.command.trim();
+    const sameBaseCommand = trustedCommand === pluginCommand || basename(pluginCommand) === basename(trustedCommand);
+    const probeValid = probe
+      ? Boolean(probe.authenticatedPath && probe.statusArgs?.length && hash(probe) === hash(plugin.cli.authProbe))
+      : plugin.cli.authProbe === undefined;
+    ensure(trusted.version === plugin.version && sameBaseCommand && probeValid &&
+      Boolean(trusted.cli?.versionArgs?.length) &&
+      hash(trusted.cli?.versionArgs) === hash(plugin.cli.versionArgs),
       "插件程序、版本或账号检查声明未通过核对");
   }
   const settings = plugin.settings ?? {};
@@ -172,7 +178,8 @@ async function status(source: CliTarget, session: Session, profile: string) {
   const raw = json(await cliOutput(session, source.process, argv(source, probe.statusArgs, profile)));
   const data = payload(raw);
   const ok = pathValue(data, probe.authenticatedPath) ?? pathValue(raw, probe.authenticatedPath);
-  ensure(record(data) && ok === true && data.token_valid !== false && data.expired !== true,
+  const canAutoRefresh = record(data) && data.refresh_token_valid === true;
+  ensure(record(data) && ok === true && ((data.token_valid !== false && data.expired !== true) || canAutoRefresh),
     "账号未授权或授权过期，请先在前台登录");
   const profileId = field(data, "profile|profileId|profile_id");
   const user = field(data, "accountId|account_id|userId|user_id|openId|open_id|user.id|account");
@@ -264,6 +271,7 @@ export async function openCli(source: CliTarget, session: Session, selected?: st
           profile: profile || undefined,
           profileFlag,
           guides: source.skillGuides,
+          verifyActor,
         },
         async list() {
           return { items: [] };

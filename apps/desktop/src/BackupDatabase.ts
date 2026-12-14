@@ -1,11 +1,20 @@
 import { storedScheduleBlockReason } from "./TaskPermissions.js";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
+import { redactSensitiveText } from "./BackupConfig.js";
 import { BackupFileTransaction, existingFile, validateDatabaseLocation } from "./BackupFiles.js";
 import { migrateDatabase } from "./DatabaseSchema.js";
 import { trashFailedDatabase } from "./BackupTrash.js";
 
-const workspaceTables = ["projects", "scheduled_tasks"];
+const requiredWorkspaceTables = ["projects", "scheduled_tasks"];
+const optionalWorkspaceTables = [
+  "conversation_groups",
+  "project_org_prefs",
+  "scheduled_task_read_grants",
+  "sessions",
+  "messages",
+];
+const workspaceTables = [...requiredWorkspaceTables, ...optionalWorkspaceTables];
 
 type Value = string | number | null | { base64: string } | { int64: string };
 type Row = Record<string, Value>;
@@ -35,16 +44,55 @@ function withoutLegacySchedules(snapshot: Snapshot): number {
   return before.length - snapshot.tables.scheduled_tasks.length;
 }
 
-export function exportDatabase(root: string): Snapshot | undefined {
+function serializeRow(row: Record<string, unknown>): Row {
+  return Object.fromEntries(Object.entries(row).map(([key, value]) => [
+    key,
+    value instanceof Uint8Array
+      ? { base64: Buffer.from(value).toString("base64") }
+      : typeof value === "bigint"
+        ? { int64: value.toString() }
+        : (value as Value),
+  ]));
+}
+
+export function exportDatabase(root: string, options?: { includeAllConversations?: boolean }): Snapshot | undefined {
   const path = validateDatabaseLocation(root, "veloom.sqlite");
   if (!existingFile(path)) return undefined;
   const db = new DatabaseSync(path, { readOnly: true });
   try {
     db.exec("PRAGMA busy_timeout=3000; BEGIN");
-    const tables = readTables(db, workspaceTables);
+    const present = new Set(db.prepare("SELECT name FROM sqlite_schema WHERE type = 'table'").all().map((row) => String(row.name)));
+    const baseNames = ["projects", "scheduled_tasks", "conversation_groups", "project_org_prefs", "scheduled_task_read_grants"];
+    const tables = readTables(db, baseNames);
     // Older workspaces can predate scheduling. Never turn a missing projects table into an empty export.
     if (!Array.isArray(tables.projects)) throw new Error("工作区缺少项目数据表");
     tables.scheduled_tasks ??= [];
+    for (const opt of ["conversation_groups", "project_org_prefs", "scheduled_task_read_grants"]) {
+      tables[opt] ??= [];
+    }
+    if (present.has("sessions")) {
+      const sessionRows = options?.includeAllConversations
+        ? db.prepare("SELECT * FROM sessions").all()
+        : db.prepare("SELECT * FROM sessions WHERE loom_reference_enabled = 1").all();
+      tables.sessions = sessionRows.map((row) => serializeRow(row as Record<string, unknown>));
+      const sessionIds = new Set(tables.sessions.map((row) => String(row.id ?? "")).filter(Boolean));
+      if (present.has("messages") && sessionIds.size > 0) {
+        const placeholders = Array.from(sessionIds, () => "?").join(",");
+        const msgRows = db.prepare(`SELECT * FROM messages WHERE session_id IN (${placeholders})`).all(...sessionIds);
+        tables.messages = msgRows.map((raw) => {
+          const serialized = serializeRow(raw as Record<string, unknown>);
+          if (typeof serialized.content === "string") serialized.content = redactSensitiveText(serialized.content);
+          if (typeof serialized.thought === "string") serialized.thought = redactSensitiveText(serialized.thought);
+          if (typeof serialized.attachments_json === "string") serialized.attachments_json = redactSensitiveText(serialized.attachments_json);
+          return serialized;
+        });
+      } else {
+        tables.messages = [];
+      }
+    } else {
+      tables.sessions = [];
+      tables.messages = [];
+    }
     const snapshot = { tables };
     withoutLegacySchedules(snapshot);
     return snapshot;
@@ -126,8 +174,12 @@ export function readBackupDatabases(archive: ArchiveFiles) {
   const workspace = archive.get("state/workspace.json");
   if (!workspace) return { snapshot: undefined, skipped: 0 };
   const snapshot: Snapshot = JSON.parse(workspace.toString("utf8"));
-  if (snapshot.projectId !== undefined || !workspaceTables.every(name => Array.isArray(snapshot.tables?.[name]))) {
+  if (snapshot.projectId !== undefined || !requiredWorkspaceTables.every(name => Array.isArray(snapshot.tables?.[name]))) {
     throw new Error("项目数据库备份格式无效");
+  }
+  for (const opt of optionalWorkspaceTables) {
+    if (snapshot.tables[opt] === undefined) snapshot.tables[opt] = [];
+    else if (!Array.isArray(snapshot.tables[opt])) throw new Error("项目数据库备份格式无效");
   }
   const skipped = withoutLegacySchedules(snapshot);
   const validation = new DatabaseSync(":memory:");

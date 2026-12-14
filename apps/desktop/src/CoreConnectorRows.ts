@@ -54,7 +54,7 @@ function completeRecord(raw: unknown) {
 type Count = { received: number; total?: number };
 function pageResult(raw: unknown, cap: Capability, input: Query, count: Count) {
   const data = payload(raw);
-  const fallback = "items|results|records|messages|events|tasks";
+  const fallback = "items|results|records|messages|events|tasks|todos|minutes|files|pages|documents|docs|nodes|issues|pulls|commits|channels|users|contacts|calendars|emails|threads|rows|entries|list|notes";
   const roots = data === raw ? [raw] : [raw, data];
   let items: unknown[] | undefined;
   const cursors = new Set<string>();
@@ -115,7 +115,7 @@ function timeOf(raw: string) {
   let n: number;
   if (/^\d{10}(?:\d{3})?$/.test(raw)) n = Number(raw) * (raw.length === 10 ? 1000 : 1);
   else {
-    const iso = raw.match(/^(\d{4}-\d\d-\d\d)T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,3})?(?:Z|[+-]\d\d:?\d\d)$/i);
+    const iso = raw.match(/^(\d{4}-\d\d-\d\d)T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,9})?(?:Z|[+-]\d\d:?\d\d)$/i);
     ensure(iso && new Date(iso[1]).toISOString().slice(0, 10) === iso[1], "原件时间不可核实");
     n = Date.parse(raw);
   }

@@ -58,6 +58,7 @@ import { executeChatTurn } from "./MainTurnExecution.js";
 import { listQuickInboxDays, readQuickInboxDay } from "./QuickInbox.js";
 import { syncQuickCaptureWindowTheme } from "./QuickCaptureWindow.js";
 import { listSearchFiles } from "./DocumentSearch.js";
+import { isProtectedSensitiveFile } from "./SecurityRules.js";
 import { compactSessionHistory } from "./SettingsSystemIpc.js";
 import { coreProvider, observeChatInstances, sameCorePlanCredentials } from "./CoreProvider.js";
 
@@ -242,7 +243,7 @@ export function registerCoreIpc(rt: MainRuntime): void {
       await closeLiveSession(rt, sessionId);
     }
     const saved = rt.db.setSessionArchived(sessionId, archived);
-    if (archived) await rt.loomCore?.sourceChanged?.("chat",sessionId);
+    await rt.loomCore?.sourceChanged?.("chat",sessionId);
     return saved;
   });
 
@@ -301,7 +302,7 @@ export function registerCoreIpc(rt: MainRuntime): void {
       const { modeId, ...otherChanges } = patch;
       const applyLiveMode = Boolean(modeId && live?.client.isConnected && !providerChanged);
       let updatedSession = rt.db.updateSessionConfig(sessionId, applyLiveMode ? otherChanges : patch);
-      if (patch.loomReferenceEnabled === false) await rt.loomCore?.sourceChanged?.("chat",sessionId);
+      if (patch.loomReferenceEnabled !== undefined) await rt.loomCore?.sourceChanged?.("chat",sessionId);
       let config: ProviderConfigState | null = null;
       const projectPath = rt.db.getProject(current.projectId)?.path ?? rt.appRoot;
 
@@ -463,7 +464,7 @@ export function registerCoreIpc(rt: MainRuntime): void {
 
   ipcMain.handle(
     "veloom:chat:retryFromMessage",
-    async (_e, sessionId: string, messageId: string, editedText?: string) => {
+    async (_e, sessionId: string, messageId: string, editedText?: string, expected?: MatterTurnTarget) => {
       const messages = rt.db.listMessages(sessionId);
       const idx = messages.findIndex((m) => m.id === messageId);
       if (idx === -1) return { ok: false, error: "找不到目标消息" };
@@ -481,17 +482,38 @@ export function registerCoreIpc(rt: MainRuntime): void {
 
       const nextText = editedText !== undefined ? editedText.trim() : targetUser.content;
       const nextAttachments = targetUser.attachments;
-      if (nextAttachments?.some(a => a.kind === "loom_note") && !ownsLoomFrame(rt,_e)) {
+      const hasLoomNote = Boolean(nextAttachments?.some(a => a.kind === "loom_note"));
+      if (hasLoomNote && !ownsLoomFrame(rt,_e)) {
         return { ok: false, error: "请从主窗口操作脉络资料" };
       }
       if (!nextText && (!nextAttachments || nextAttachments.length === 0)) {
         return { ok: false, error: "消息内容不能为空" };
       }
+      let retryTarget = expected;
+      if (!retryTarget && hasLoomNote) {
+        const sess = rt.db.getSession(sessionId);
+        const state = await rt.loomCore?.overview?.().catch(() => undefined);
+        if (sess && state) {
+          let modelId = sess.modelId;
+          if (!modelId && isApiProviderId(sess.providerId)) {
+            const prof = (await rt.configStore.listApiProfiles().catch(() => []))
+              .find(p => p.id === extractApiProfileId(sess.providerId) && p.enabled);
+            modelId = prof?.defaultModel || prof?.models[0] || null;
+          }
+          retryTarget = {
+            projectId: sess.projectId,
+            providerId: sess.providerId,
+            modelId,
+            scopeRevision: state.options.revision,
+            ...(state.options.chatInstances?.[sess.providerId] ? { instanceId: state.options.chatInstances[sess.providerId] } : {}),
+          };
+        }
+      }
 
       return executeChatTurn(rt, sessionId, nextText, nextAttachments, {
         messages,
         fromIndex: messages.indexOf(targetUser),
-      });
+      }, retryTarget);
     }
   );
 
@@ -590,30 +612,37 @@ export function registerCoreIpc(rt: MainRuntime): void {
     const prevOverrides = JSON.stringify(rt.cachedPreferences.cliOverrides);
     const prevRuntimeEnv = JSON.stringify(rt.cachedPreferences.runtimeEnv);
     const prevInstallDir = rt.cachedPreferences.cliInstallDir ?? "";
+    const prevProxy = JSON.stringify(rt.cachedPreferences.networkProxy);
     const updated = await rt.configStore.setAppPreferences(patch,
       patch.globalShortcut === undefined ? undefined : (prefs) => prepareGlobalShortcut(prefs.globalShortcut));
     const previous = rt.cachedPreferences;
     rt.cachedPreferences = updated;
-    if (["loomBackgroundProviderId", "loomBackgroundModelId", "loomBackgroundThoughtLevel",
-      "loomLightProviderId", "loomLightModelId", "loomLightThoughtLevel", "defaultProviderId", "defaultModelId", "defaultThoughtLevel"]
-        .some(k => k in patch)) {
-      const profiles = await rt.configStore.listApiProfiles().catch(() => null);
-      if (!profiles || coreProvider(previous, profiles).engine !== coreProvider(updated, profiles).engine) {
-        await rt.loomCore.settingsChanged();
-      }
-    }
     await applyPreferencesSideEffects(updated, false);
     if (patch.theme !== undefined) syncQuickCaptureWindowTheme(rt);
-    if (
+    const cliEnvChanged =
       JSON.stringify(updated.cliOverrides) !== prevOverrides ||
       JSON.stringify(updated.runtimeEnv) !== prevRuntimeEnv ||
-      (updated.cliInstallDir ?? "") !== prevInstallDir
-    ) {
+      (updated.cliInstallDir ?? "") !== prevInstallDir;
+    const proxyChanged = JSON.stringify(updated.networkProxy) !== prevProxy;
+    if (cliEnvChanged) {
       rt.providerConfigCache.clear();
       invalidateProviderLaunchCache();
       invalidateProviderMentionCache();
       await closeAllLiveSessions(rt);
       warmAllReadyProvidersSilently(rt);
+    }
+    if (cliEnvChanged || proxyChanged) {
+      await rt.loomCore?.settingsChanged?.();
+    } else if (["loomBackgroundProviderId", "loomBackgroundModelId", "loomBackgroundThoughtLevel",
+      "loomLightProviderId", "loomLightModelId", "loomLightThoughtLevel", "defaultProviderId", "defaultModelId", "defaultThoughtLevel"]
+        .some(k => k in patch)) {
+      const [profiles, acpProviders] = await Promise.all([
+        rt.configStore.listApiProfiles().catch(() => null),
+        detectDesktopAcpProviders(rt).catch(() => []),
+      ]);
+      if (!profiles || coreProvider(previous, profiles, acpProviders).engine !== coreProvider(updated, profiles, acpProviders).engine) {
+        await rt.loomCore.settingsChanged();
+      }
     }
     return updated;
   });
@@ -698,7 +727,10 @@ export function registerCoreIpc(rt: MainRuntime): void {
 
         const project = rt.db.getProject(projectId);
         if (project) {
-          const files = await listSearchFiles(project.path);
+          const policy = await rt.configStore.getPermissionPolicy().catch(() => undefined);
+          const protectedPatterns = policy?.protectedFilePatterns;
+          const allFiles = await listSearchFiles(project.path);
+          const files = allFiles.filter((f) => !isProtectedSensitiveFile(f.relativePath, protectedPatterns).protected);
           const matchedFiles = q
             ? files.filter(
                 (f) => f.name.toLowerCase().includes(q) || f.relativePath.toLowerCase().includes(q)
@@ -728,6 +760,7 @@ export function registerCoreIpc(rt: MainRuntime): void {
               }).catch(() => null),
             ]);
             for (const hit of richHits) {
+              if (isProtectedSensitiveFile(hit.relativePath, protectedPatterns).protected) continue;
               if (seenFilePaths.has(hit.filePath)) {
                 const item = results.find((result) => result.kind === "file" && result.path === hit.filePath);
                 if (item) {
@@ -752,6 +785,7 @@ export function registerCoreIpc(rt: MainRuntime): void {
             if (contentRes) {
               let addedTextFiles = 0;
               for (const group of contentRes.files) {
+                if (isProtectedSensitiveFile(group.relativePath, protectedPatterns).protected) continue;
                 if (addedTextFiles >= 12) break;
                 const first = group.matches[0];
                 if (!first) continue;

@@ -1,9 +1,9 @@
 import { randomUUID } from "node:crypto";
-import { readFile, realpath, rename, unlink, writeFile } from "node:fs/promises";
+import { readFile, realpath, rename, stat, unlink, writeFile } from "node:fs/promises";
 import { dirname, extname, join } from "node:path";
-import JSZip from "jszip";
 import { withPathWriteLock } from "../../../packages/shared/src/DirectoryWriteLock.js";
 import { elements, OfficeWorkbookPackage, type SheetPart } from "./OfficeWorkbookPackage.js";
+import { loadBoundedOfficeZip, MAX_OFFICE_ARCHIVE_BYTES, readBoundedZipText, type ZipByteTracker } from "./SafeOfficeZip.js";
 import { WorkbookStyles, WorksheetCells } from "./OfficeWorksheetCells.js";
 import { deleteRows, updateStructuralFormulas } from "./OfficeWorksheetStructure.js";
 
@@ -82,6 +82,10 @@ export async function editXlsxInPlace(
 }
 
 async function editXlsxLocked(filePath: string, ops: XlsxEditOp[]): Promise<XlsxInPlaceEditResult> {
+  const info = await stat(filePath);
+  if (info.size > MAX_OFFICE_ARCHIVE_BYTES) {
+    throw new Error(`Excel 文件体积过大（${Math.round(info.size / (1024 * 1024))} MB），超出 32 MB 原地编辑安全上限`);
+  }
   const workbook = await OfficeWorkbookPackage.load(await readFile(filePath));
   const catalog = await workbook.xml(workbook.path);
   const styles = new WorkbookStyles(workbook);
@@ -433,22 +437,27 @@ export async function editDocxInPlace(
 }
 
 async function editDocxLocked(filePath: string, ops: DocxEditOp[]): Promise<DocxInPlaceEditResult> {
+  const info = await stat(filePath);
+  if (info.size > MAX_OFFICE_ARCHIVE_BYTES) {
+    throw new Error(`Word 文档体积过大（${Math.round(info.size / (1024 * 1024))} MB），超出 32 MB 原地编辑安全上限`);
+  }
   const rawBuf = await readFile(filePath);
-  const zip = await JSZip.loadAsync(rawBuf);
+  const zip = await loadBoundedOfficeZip(rawBuf);
   const docEntry = zip.file("word/document.xml");
   if (!docEntry) {
     throw new Error("无法识别的 .docx 文件结构（缺少 word/document.xml）");
   }
 
+  const tracker: ZipByteTracker = { totalUncompressedBytes: 0 };
   const xmlCache = new Map<string, string>();
-  xmlCache.set("word/document.xml", await docEntry.async("text"));
+  xmlCache.set("word/document.xml", await readBoundedZipText(docEntry, tracker));
 
   const headerFooterPaths = Object.keys(zip.files).filter((p) =>
     /^word\/(header|footer)\d*\.xml$/i.test(p)
   );
   for (const hfPath of headerFooterPaths) {
     const f = zip.file(hfPath);
-    if (f) xmlCache.set(hfPath, await f.async("text"));
+    if (f) xmlCache.set(hfPath, await readBoundedZipText(f, tracker));
   }
 
   let replacements = 0;

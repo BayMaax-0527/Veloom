@@ -40,7 +40,91 @@ export type ShellCommandDecision = {
   matchedRule?: string;
 };
 
-function splitShellSegments(command: string): {
+function extractBalancedDollarParen(command: string): string[] {
+  const results: string[] = [];
+  for (let i = 0; i < command.length - 1; i += 1) {
+    if (command[i] === "$" && command[i + 1] === "(") {
+      let depth = 1;
+      let inSingle = false;
+      let inDouble = false;
+      let escaped = false;
+      let j = i + 2;
+      for (; j < command.length && depth > 0; j += 1) {
+        const ch = command[j]!;
+        if (escaped) {
+          escaped = false;
+          continue;
+        }
+        if (ch === "\\" && !inSingle) {
+          escaped = true;
+          continue;
+        }
+        if (ch === "'" && !inDouble) {
+          inSingle = !inSingle;
+          continue;
+        }
+        if (ch === '"' && !inSingle) {
+          inDouble = !inDouble;
+          continue;
+        }
+        if (!inSingle && !inDouble) {
+          if (ch === "(") depth += 1;
+          else if (ch === ")") depth -= 1;
+        }
+      }
+      if (depth === 0) {
+        const inner = command.slice(i + 2, j - 1).trim();
+        const isArithmetic = command[i + 2] === "(" && inner.endsWith(")");
+        if (inner && !isArithmetic) {
+          results.push(inner);
+        } else if (isArithmetic) {
+          results.push(inner.slice(1, -1).trim());
+        }
+      }
+    }
+  }
+  return results;
+}
+
+function normalizeShellSegmentVariants(segment: string): string[] {
+  const variants = new Set<string>([segment]);
+  let rest = segment.trim();
+  while (rest) {
+    const assign = rest.match(/^[A-Za-z_][A-Za-z0-9_]*=(?:"[^"]*"|'[^']*'|[^\s]+)\s+/);
+    if (assign) {
+      rest = rest.slice(assign[0].length).trim();
+      if (rest) variants.add(rest);
+      continue;
+    }
+    const wrapper = rest.match(/^(?:command|builtin|exec|env|nohup)\s+(?:-[A-Za-z0-9-]+\s+)*/);
+    if (wrapper) {
+      rest = rest.slice(wrapper[0].length).trim();
+      if (rest) variants.add(rest);
+      continue;
+    }
+    break;
+  }
+  const spaceIdx = rest.search(/\s/);
+  const head = spaceIdx >= 0 ? rest.slice(0, spaceIdx) : rest;
+  const tail = spaceIdx >= 0 ? rest.slice(spaceIdx) : "";
+  const unquotedHead = head.replace(/["'\\]/g, "");
+  const unquotedTail = tail.replace(/["'\\]/g, "");
+  if (unquotedHead) {
+    variants.add(`${unquotedHead}${tail}`);
+    variants.add(`${unquotedHead}${unquotedTail}`);
+    const baseHead = basename(unquotedHead);
+    if (baseHead && baseHead !== unquotedHead) {
+      variants.add(`${baseHead}${tail}`);
+      variants.add(`${baseHead}${unquotedTail}`);
+    }
+  }
+  return [...variants];
+}
+
+function splitShellSegments(
+  command: string,
+  depth = 0
+): {
   segments: string[];
   hasSubshellOrRedirect: boolean;
 } {
@@ -91,8 +175,14 @@ function splitShellSegments(command: string): {
     }
 
     if (!inSingle && !inDouble) {
-      // Process substitution <(...) or >(...)
-      if ((ch === "<" || ch === ">") && next === "(") {
+      // Process substitution <(...), >(...), or zsh =(...)
+      if (
+        ((ch === "<" || ch === ">") && next === "(") ||
+        (ch === "=" && next === "(" && (i === 0 || /[\s;|&(]/.test(prev)))
+      ) {
+        hasSubshellOrRedirect = true;
+      }
+      if (ch === "(" || ch === ")") {
         hasSubshellOrRedirect = true;
       }
       // Output redirection / heredoc (>, >>, >|, &>, <<)
@@ -137,21 +227,18 @@ function splitShellSegments(command: string): {
   }
   pushCurrent();
 
-  // Extract embedded command substitutions $(...) and `...` so deny rules still catch them
-  if (hasSubshellOrRedirect) {
-    for (const match of command.matchAll(/\$\(([^()]+)\)/g)) {
-      const inner = match[1]?.trim();
-      if (inner) {
-        const nested = splitShellSegments(inner);
-        segments.push(...nested.segments);
-      }
+  // Recursively extract embedded command/process substitutions across nested parentheses
+  if (hasSubshellOrRedirect && depth < 6) {
+    for (const inner of extractBalancedDollarParen(command)) {
+      if (inner) segments.push(...splitShellSegments(inner, depth + 1).segments);
+    }
+    for (const procMatch of command.matchAll(/[<>=\s]\(([^()]+)\)/g)) {
+      const inner = procMatch[1]?.trim();
+      if (inner) segments.push(...splitShellSegments(inner, depth + 1).segments);
     }
     for (const match of command.matchAll(/`([^`]+)`/g)) {
       const inner = match[1]?.trim();
-      if (inner) {
-        const nested = splitShellSegments(inner);
-        segments.push(...nested.segments);
-      }
+      if (inner) segments.push(...splitShellSegments(inner, depth + 1).segments);
     }
   }
 
@@ -181,8 +268,10 @@ export function evaluateShellCommandPolicy(
       return { decision: "deny", matchedRule: trimmedRule };
     }
     for (const seg of segments) {
-      if (matchGlobPattern(seg, trimmedRule, true)) {
-        return { decision: "deny", matchedRule: trimmedRule };
+      for (const variant of normalizeShellSegmentVariants(seg)) {
+        if (matchGlobPattern(variant, trimmedRule, true)) {
+          return { decision: "deny", matchedRule: trimmedRule };
+        }
       }
     }
   }

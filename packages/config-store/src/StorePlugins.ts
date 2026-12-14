@@ -76,7 +76,13 @@ async function scanSkillsDir(dir: string, scope: SkillInfo["scope"]): Promise<Sk
     const entries = await readdir(dir, { withFileTypes: true });
     const skills: SkillInfo[] = [];
     for (const entry of entries) {
-      if (!entry.isDirectory()) continue;
+      let isDir = entry.isDirectory();
+      if (!isDir && entry.isSymbolicLink()) {
+        isDir = await stat(join(dir, entry.name))
+          .then((s) => s.isDirectory())
+          .catch(() => false);
+      }
+      if (!isDir) continue;
       const skillFile = join(dir, entry.name, "SKILL.md");
       try {
         const content = await readFile(skillFile, "utf8");
@@ -254,7 +260,7 @@ export async function listPluginsOp(ctx: StorePluginContext, includeMcpSecrets =
           : undefined;
       const cliConfig: PluginCliConfig | undefined = raw.cli?.command
         ? {
-            command: mergedSettings.cliCommand?.trim() || raw.cli.command.trim(),
+            command: raw.cli.command.trim(),
             versionArgs: Array.isArray(raw.cli.versionArgs)
               ? raw.cli.versionArgs.filter((a): a is string => typeof a === "string")
               : undefined,
@@ -346,13 +352,21 @@ export function togglePluginOp(ctx: StorePluginContext, id: string, enabled: boo
 
 export async function listSkillsOp(ctx: StorePluginContext, projectPath?: string): Promise<SkillInfo[]> {
   const home = homedir();
-  const dirs: Array<{ dir: string; scope: SkillInfo["scope"] }> = [
-    { dir: join(home, ".agents", "skills"), scope: "global" },
-    { dir: join(ctx.configDir, "skills"), scope: "global" },
-  ];
+  const dirs: Array<{ dir: string; scope: SkillInfo["scope"] }> = [];
   if (projectPath) {
-    dirs.push({ dir: join(projectPath, ".agents", "skills"), scope: "project" });
+    dirs.push(
+      { dir: join(projectPath, ".agents", "skills"), scope: "project" },
+      { dir: join(projectPath, ".claude", "skills"), scope: "project" },
+      { dir: join(projectPath, ".codex", "skills"), scope: "project" }
+    );
   }
+  dirs.push(
+    { dir: join(ctx.configDir, "skills"), scope: "global" },
+    { dir: join(home, ".agents", "skills"), scope: "global" },
+    { dir: join(home, ".claude", "skills"), scope: "global" },
+    { dir: join(home, ".codex", "skills"), scope: "global" },
+    { dir: join(home, ".gemini", "skills"), scope: "global" }
+  );
   const plugins = await ctx.listPlugins();
   const lists = await Promise.all(dirs.map(({ dir, scope }) => scanSkillsDir(dir, scope)));
   lists.push(...plugins.filter((plugin) => plugin.enabled).map((plugin) => plugin.skills ?? []));

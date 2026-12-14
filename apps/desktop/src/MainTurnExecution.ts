@@ -73,7 +73,7 @@ export async function executeChatTurn(
     const supplied = retry ? rt.db.getMessageAttachmentsForPrompt(retry.messages[retry.fromIndex])
       : Array.isArray(attachments) ? attachments : [];
     const handles = supplied.map(matterAttachmentHandle);
-    if (retry && handles.some(a => a.kind === "loom_note" && a.library)) {
+    if (retry && !expected && handles.some(a => a.kind === "loom_note" && a.library)) {
       throw new Error("历史消息没有保留原文档的接收授权，请在输入框中重新选择脉络资料。");
     }
     if (hasBrief(handles)) {
@@ -244,6 +244,7 @@ async function executeReservedChatTurn(
           onDraft: () => syncNewDraftsFromDisk(rt),
           onWrite: (writtenPath) => {
             markAppWritten(rt, writtenPath);
+            rt.loomCore?.workspaceSaved?.(writtenPath);
             turnWrittenFiles.push(relative(project.path, writtenPath));
           },
           signal,

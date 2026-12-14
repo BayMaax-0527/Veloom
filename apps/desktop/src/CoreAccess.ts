@@ -2,8 +2,9 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { lookupLimit } from "../../../packages/context-loom/src/core/Lookback.js";
 import { reviewOriginal } from "./CoreLookback.js";
 import { randomUUID } from "node:crypto";
-import { check, hash, requireItem, selectionSchema, type Authorization, type Binding, type Request, type ReadIndex, type ReadPage } from "../../../packages/context-loom/src/core/Contracts.js";
-import type { CoreOptions, CoreSelection } from "../../../packages/shared/src/LoomCoreTypes.js";
+import { check, hash, matchesReportedModel, requireItem, selectionSchema, type Authorization, type Binding, type Request, type ReadIndex, type ReadPage } from "../../../packages/context-loom/src/core/Contracts.js";
+import { PIPELINE_MAX_CALLS } from "../../../packages/context-loom/src/core/Pipeline.js";
+import type { CoreCall, CoreOptions, CoreSelection } from "../../../packages/shared/src/LoomCoreTypes.js";
 import type { MailAccountConfig } from "../../../packages/shared/src/OfficeConnectorTypes.js";
 import type { ProviderInfo } from "../../../packages/shared/src/Types.js";
 import { computeBudgetStatus } from "./SettingsSystemIpc.js";
@@ -28,10 +29,38 @@ import { coreRoute, observeChatInstances } from "./CoreProvider.js";
 import type { HostJob, HostResult } from "./CoreWire.js";
 
 const identityCache = new WeakMap<object, { expiresAt: number; value: DiscoveredIdentity | null }>();
+const acpProviderCache = new WeakMap<object, {
+  sig: string;
+  expiresAt: number;
+  value?: ProviderInfo[];
+  inFlight?: Promise<ProviderInfo[]>;
+}>();
+
+export function invalidateCoreAcpProviderCache(rt: MainRuntime): void {
+  acpProviderCache.delete(rt);
+}
 
 async function cachedAcpProviders(rt: MainRuntime): Promise<ProviderInfo[]> {
   if (!rt.cliAgentInstaller) return [];
-  return detectDesktopAcpProviders(rt, { onlyInstalledOrAdded: true, includeAuthStatus: false }).catch(() => []);
+  const sig = JSON.stringify([
+    rt.cachedPreferences?.cliOverrides ?? null,
+    rt.cachedPreferences?.hiddenCliProviders ?? null,
+    rt.cachedPreferences?.cliInstallDir ?? "",
+  ]);
+  const now = Date.now();
+  const hit = acpProviderCache.get(rt);
+  if (hit && hit.sig === sig) {
+    if (hit.value && hit.expiresAt > now) return hit.value;
+    if (hit.inFlight) return hit.inFlight;
+  }
+  const inFlight = detectDesktopAcpProviders(rt, { onlyInstalledOrAdded: true, includeAuthStatus: false })
+    .catch((): ProviderInfo[] => hit?.sig === sig && hit.value ? hit.value : [])
+    .then((list) => {
+      acpProviderCache.set(rt, { sig, expiresAt: Date.now() + 15_000, value: list });
+      return list;
+    });
+  acpProviderCache.set(rt, { sig, expiresAt: hit?.expiresAt ?? 0, value: hit?.sig === sig ? hit.value : undefined, inFlight });
+  return inFlight;
 }
 
 async function cachedSuggestedIdentity(
@@ -256,7 +285,9 @@ export class ReadSession {
   private readonly timer = setTimeout(() => this.close(), 15 * 60000).unref();
   private readonly days: CaptureReads = new Map();
   private readonly captureBudget = { images: 0, documents: 0, sent: 0, bytes: 0 };
+  private readonly pendingSourceCalls = new Map<string, CoreCall[]>();
   private visionCalls = 0;
+  private totalCalls = 0;
   constructor(private readonly rt: MainRuntime, readonly access: Access,
     private readonly captureIndex: CaptureIndex = new Map(),
     private readonly focus?: string[], private readonly trigger = "manual") {}
@@ -264,7 +295,19 @@ export class ReadSession {
     clearTimeout(this.timer);
     this.controller.abort();
     this.days.clear();
+    this.pendingSourceCalls.clear();
     for (const source of this.streams.keys()) this.release(source);
+  }
+  private recordSourceCall(source: string, call: CoreCall) {
+    const bucket = this.pendingSourceCalls.get(source) ?? [];
+    bucket.push(call);
+    this.pendingSourceCalls.set(source, bucket);
+  }
+  private drainSourceCalls(source: string): CoreCall[] | undefined {
+    const bucket = this.pendingSourceCalls.get(source);
+    if (!bucket?.length) return undefined;
+    this.pendingSourceCalls.delete(source);
+    return bucket;
   }
   private release(source: string, reader = this.streams.get(source)) {
     if (!reader || this.streams.get(source) !== reader) return;
@@ -283,7 +326,7 @@ export class ReadSession {
         mode,engine,exportOrigins:access.exportOrigins,budget:this.captureBudget,
         visual:mode === "vision" && !b.localOnly ? async (jpeg,part) => {
           check(++this.visionCalls <= 4, "本轮识图调用已达上限");
-          const response = await this.complete(visionRequest(b.source),part,jpeg);
+          const response = await this.complete(visionRequest(b.source),part,jpeg,false,b.source);
           await this.revalidate(part);
           return visionText(response);
         } : undefined,
@@ -305,7 +348,7 @@ export class ReadSession {
       const ownerName = access.auth.selection.name.trim() || access.options.suggestedIdentity?.name || undefined;
       return readConnector(rt, b, grant, until, signal, known, () => this.revalidate(signal), priority, {
         ownerName,
-        complete: (req, callSignal) => this.complete({ ...req, source: b.source }, callSignal),
+        complete: (req, callSignal) => this.complete({ ...req, source: b.source }, callSignal, undefined, false, b.source),
       });
     }
     const category = b.category;
@@ -379,7 +422,9 @@ export class ReadSession {
         reader.controller.signal.throwIfAborted();
         reader.cursor = next.done ? "" : next.value.next;
         if (!reader.cursor) this.release(source, reader);
-        return next.done ? null : next.value;
+        if (next.done) return null;
+        const s0Calls = this.drainSourceCalls(source);
+        return s0Calls ? { ...next.value, calls: [...(next.value.calls ?? []), ...s0Calls] } : next.value;
       } catch (error) {
         this.release(source, reader);
         signal.throwIfAborted();
@@ -397,9 +442,10 @@ export class ReadSession {
       check(source && (!this.focus || this.focus.includes(source)) && !auth.selection.paused?.includes(source) &&
         auth.bindings.some(b => b.source === source && !b.localOnly), "来源不允许交给初筛模型");
     } else check(!source, "不允许按来源改派关联或判断模型");
-    return this.complete(query.request,signal);
+    return this.complete(query.request,signal,undefined,true);
   }
-  private async complete(request: Request, signal: AbortSignal, jpeg?: string) {
+  private async complete(request: Request, signal: AbortSignal, jpeg?: string, skipPreRevalidate = false, s0Source?: string) {
+    check(++this.totalCalls <= PIPELINE_MAX_CALLS, "已达到单轮模型调用上限");
     const { stage,source } = request;
     const { rt,access,token } = this;
     const route = stage === "S1" ? selectedReader(access.routes,source) : coreRoute(access.routes.primary,stage);
@@ -428,20 +474,51 @@ export class ReadSession {
       return runCoreAcpCompletion(rt, targetRoute, req, callSignal, onUsage, img);
     };
     try {
-      return await coreEngineCompletion(route, request, signal, send, (result, charge) => {
+      const result = await coreEngineCompletion(route, request, signal, send, (res, charge) => {
         received = true;
         rt.db.recordUsageEvent({
           ...identity, durationMs: Date.now() - start,
-          inputTokens: result.inputTokens, outputTokens: result.outputTokens,
-          totalTokens: result.tokens, tokensReported: result.tokens != null,
+          inputTokens: res.inputTokens, outputTokens: res.outputTokens,
+          totalTokens: res.tokens, tokensReported: res.tokens != null,
           costAmount: charge?.amount ?? null, costCurrency: charge?.currency ?? null,
         });
-      }, () => this.revalidate(signal), jpeg, acpRunner);
+      }, skipPreRevalidate ? undefined : () => this.revalidate(signal), jpeg, acpRunner);
+      if (s0Source) {
+        const verifiedModel = matchesReportedModel(model, result.reported);
+        const rejectedReason = !verifiedModel ? "无法核实响应模型，已停止本次读取规划" : result.rejected;
+        this.recordSourceCall(s0Source, {
+          stage: "S0",
+          source: s0Source,
+          provider,
+          inputHash: request.hash,
+          model,
+          reported: result.reported.slice(0, 256),
+          attempt: 1,
+          elapsedMs: Date.now() - start,
+          tokens: result.tokens,
+          ...(rejectedReason ? { error: rejectedReason } : {}),
+        });
+        check(verifiedModel, "无法核实响应模型，已停止本次读取规划");
+      }
+      return result;
     } catch (error) {
       // A lost response may still incur a charge. Keep the existing cancellation semantics for
       // manual work, and never mistake an interrupted background call for a free retry.
       if (dispatched && !received && (automatic || !signal.aborted)) {
         rt.db.recordUsageEvent({ ...identity, durationMs: Date.now() - start, tokensReported: false });
+        if (s0Source) {
+          this.recordSourceCall(s0Source, {
+            stage: "S0",
+            source: s0Source,
+            provider,
+            inputHash: request.hash,
+            model,
+            reported: "",
+            attempt: 1,
+            elapsedMs: Date.now() - start,
+            error: error instanceof Error ? error.message.slice(0, 180) : "调用异常",
+          });
+        }
       }
       throw error;
     }

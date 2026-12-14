@@ -475,7 +475,7 @@ export class VeloomDatabase {
         modelId: source.modelId,
         thoughtLevel: source.thoughtLevel,
         modeId: source.modeId ?? null,
-        loomReferenceEnabled: Boolean(source.loomReferenceEnabled),
+        loomReferenceEnabled: false,
       });
       const insertStmt = this.db.prepare(
         `INSERT INTO messages (id, session_id, role, content, thought, tool_calls_json, blocks_json, attachments_json, image_payloads_json, provider_id, created_at, origin_message_id)

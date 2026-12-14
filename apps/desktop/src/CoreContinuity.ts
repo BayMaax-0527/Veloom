@@ -119,6 +119,12 @@ export class CoreContinuity {
       }).catch(() => {});
   }
 
+  nudgeWorkspace() {
+    if (!this.allowEvents || this.closed || this.rt.isQuitting || !this.status.running) return;
+    if (!this.bindings.some(b => b.category === "workspace")) return;
+    this.wake(2500);
+  }
+
   async control(op:"pause"|"resume"|"stop") {
     this.interrupt();
     if (this.revision < 0) return;

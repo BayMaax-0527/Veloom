@@ -31,6 +31,7 @@ export async function buildMcpServersForSession(
   const taskOfficeWrites = Boolean(
     task?.permissions.nativeAgent && task.permissions.projectWrites && !scheduleBlockReason(task)
   );
+  const policy = await rt.configStore.getPermissionPolicy().catch(() => null);
   const workspaceEnv = [
     { name: "ELECTRON_RUN_AS_NODE", value: "1" },
     { name: "VELOOM_WORKSPACE_NAME", value: project.name },
@@ -40,6 +41,9 @@ export async function buildMcpServersForSession(
     { name: "VELOOM_CANVAS_STATE_FILE", value: task ? "" : projectCanvasFile(rt.canvasRuntimeDir, project.path) },
     { name: "VELOOM_DRAFTS_DIR", value: task ? "" : rt.draftsDir },
     { name: "VELOOM_MCP_STATE_FILE", value: "" },
+    ...(policy?.protectedFilePatterns?.length
+      ? [{ name: "VELOOM_PROTECTED_FILE_PATTERNS", value: JSON.stringify(policy.protectedFilePatterns) }]
+      : []),
   ];
   const baseServers: acp.McpServer[] =
     !task || taskOfficeWrites

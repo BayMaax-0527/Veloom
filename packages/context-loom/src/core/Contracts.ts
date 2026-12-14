@@ -75,6 +75,7 @@ export interface Original {
   taskState?: { updated?: string; deadline?: string; assignee?: string };
   calendar?: { start: string; end: string; cancelled: boolean; allDay?: boolean; tentative?: boolean };
   mail?: { message: string; replyTo: string; recipient: string; direct: boolean; sentBySelf: boolean; standalone?: boolean };
+  dispatch?: { pluginId: string; actionName: string; targetLabel?: string; params?: Record<string, string | number | boolean> };
 }
 /** Content-free version hints for an overlapping listing. Never accept a hint without rechecking membership. */
 export type ReadIndex = Array<{ id: string; object: string; version: string; stamp?: string }> & {
@@ -87,6 +88,8 @@ export interface ReadPage {
   from: string;
   until: string;
   items: Original[];
+  /** S0 host-side LLM calls (e.g. autonomous CLI planning or capture vision) attributed to this page. */
+  calls?: import("../../../shared/src/LoomCoreTypes.js").CoreCall[];
   /** Supplementary capture listing only. The primary window always remains 30 days. */
   captureThrough?: number;
   captureIncomplete?: boolean;
@@ -199,7 +202,8 @@ export function clearIdentity(b: Binding) {
 }
 // The host is the only issuer of origin IDs. Equal prose from different objects is never a shared origin.
 export const originalKey = (o: StoredOriginal) => key(o.domain, o.origin, o.version, o.when, o.title, o.text,
-  o.mail ? [o.account, o.category, o.actor, o.mail] : null);
+  o.mail ? [o.account, o.category, o.actor, o.mail] : null,
+  ...(o.dispatch ? [o.dispatch] : []));
 export const date = (s: string) => {
   const value = Date.parse(s);
   if (!Number.isFinite(value)) throw new Error("时间缺少可核实的时点");
@@ -215,25 +219,37 @@ export const requireItem = <T>(item: T | undefined | null, error = "对象已变
 };
 export const unique = <T>(list: T[]) => [...new Set(list)];
 
-const MODEL_SNAPSHOT_SUFFIX_RE = /^(?:-(?:20\d{2}-?\d{2}-?\d{2}|v\d+(?:\.\d+)*|\d{3,4}|latest|preview|exp|stable)|[:@][A-Za-z0-9._-]{1,32})$/i;
+const MODEL_DOWNGRADE_TOKEN_RE = /(?:^|[-_.:@])(?:mini|nano|micro|lite|light|flash|haiku|small|tiny|air|fast|turbo|instant|distill|free)(?:$|[-_.:@\d])/i;
+const MODEL_SNAPSHOT_SUFFIX_RE = /^(?:-(?:20\d{2}-?\d{2}-?\d{2}|\d{2}-\d{2}|v\d+(?:\.\d+)*|\d{3,8}|latest|preview|exp|experimental|beta|rc\d*|stable|release|thinking|nothinking)|[:@][A-Za-z0-9._-]{1,48})+$/i;
+
+function normalizeModelIdentifier(value: string): string {
+  return value
+    .replace(/^(?:[a-z0-9._-]+\/)+/i, "")
+    .replace(/^(?:(?:us|eu|ap|global)\.)?(?:anthropic|amazon|meta|mistral|cohere|deepseek|google|openai)\./i, "")
+    .replace(/(\d)\.(\d)/g, "$1-$2");
+}
 
 /**
  * Verifies that the model name reported by an inference gateway legitimately matches
- * the requested model (allowing exact match, vendor path prefixes like `openai/` or `models/`,
- * and dated/version snapshot suffixes like `-2024-08-06`, while still rejecting model downgrade
+ * the requested model (allowing ACP `"default"`, vendor path prefixes, and single or
+ * multi-segment dated/version snapshot suffixes, while strictly rejecting model downgrade
  * substitutions such as `gpt-4o-mini` when `gpt-4o` was requested).
  */
 export function matchesReportedModel(requested: string, reported: string): boolean {
   const reqRaw = requested.trim().toLowerCase();
   const repRaw = reported.trim().toLowerCase();
   if (!reqRaw || !repRaw) return false;
+  if (reqRaw === "default" || reqRaw === "auto") {
+    return !/^(?:unknown|none|null|undefined|error|unavailable)$/i.test(repRaw);
+  }
   if (reqRaw === repRaw) return true;
-  const stripPrefix = (value: string) => value.replace(/^(?:models|openai|anthropic|google|deepseek|openrouter|azure)\//i, "");
-  const req = stripPrefix(reqRaw);
-  const rep = stripPrefix(repRaw);
+  const req = normalizeModelIdentifier(reqRaw);
+  const rep = normalizeModelIdentifier(repRaw);
+  if (!req || !rep) return false;
   if (req === rep) return true;
   if (rep.startsWith(req)) {
     const suffix = rep.slice(req.length);
+    if (MODEL_DOWNGRADE_TOKEN_RE.test(suffix)) return false;
     if (MODEL_SNAPSHOT_SUFFIX_RE.test(suffix)) return true;
   }
   return false;

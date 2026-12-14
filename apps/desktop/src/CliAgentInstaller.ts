@@ -1,11 +1,16 @@
-import { spawn, execFile, type ChildProcess } from "node:child_process";
+import { spawn, type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmod, lstat, mkdir, readdir, stat, symlink, unlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readdir, stat, unlink, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
-import { promisify } from "node:util";
 import { shell } from "electron";
 import { managedConnectorSearchDirs } from "./ManagedConnectorCli.js";
+import {
+  assertSafeArchiveDownloadUrl,
+  atomicReplaceSymlink,
+  safeExtractTarGzArchive,
+  safeExtractZipArchive,
+} from "./SafeArchiveExtract.js";
 import {
   CURATED_CLI_RECIPES,
   buildCuratedWithRegistryEnrichment,
@@ -29,7 +34,7 @@ import type {
 import { buildCliSpawnEnv, electronFetch, type MainRuntime } from "./MainRuntime.js";
 import { syncProviderAfterLifecycleChange } from "./AcpProviderLaunchSync.js";
 
-const execFileAsync = promisify(execFile);
+
 
 interface RunningInstall {
   child?: ChildProcess;
@@ -481,13 +486,17 @@ export class CliAgentInstaller {
       message: `正在下载官方预编译包…`,
     });
 
-    const response = await this.fetchImpl(option.binaryArchiveUrl!, { signal });
+    const safeArchiveUrl = assertSafeArchiveDownloadUrl(option.binaryArchiveUrl!);
+    const response = await this.fetchImpl(safeArchiveUrl, { signal });
     if (!response.ok) {
       throw new Error(`下载预编译包失败：HTTP ${response.status}`);
     }
     const buf = Buffer.from(await response.arrayBuffer());
+    if (buf.byteLength < 64 || /^\s*<(?:!doctype|html)\b/i.test(buf.subarray(0, 64).toString("utf8"))) {
+      throw new Error("下载的预编译包内容异常（非二进制归档）");
+    }
+    const actualSha = createHash("sha256").update(buf).digest("hex").toLowerCase();
     if (option.binarySha256) {
-      const actualSha = createHash("sha256").update(buf).digest("hex").toLowerCase();
       const expectedSha = option.binarySha256.trim().toLowerCase();
       if (actualSha !== expectedSha) {
         throw new Error(`SHA-256 校验失败（预期 ${expectedSha.slice(0, 12)}…，实际 ${actualSha.slice(0, 12)}…）`);
@@ -499,7 +508,7 @@ export class CliAgentInstaller {
       });
     }
 
-    const urlPath = new URL(option.binaryArchiveUrl!).pathname.toLowerCase();
+    const urlPath = new URL(safeArchiveUrl).pathname.toLowerCase();
     const archiveExt = urlPath.endsWith(".zip")
       ? ".zip"
       : urlPath.endsWith(".tar.gz") || urlPath.endsWith(".tgz")
@@ -514,25 +523,11 @@ export class CliAgentInstaller {
       message: "正在解压并配置可执行文件…",
     });
 
-    const assertSafeArchiveEntries = (listing: string) => {
-      for (const rawLine of listing.split(/\r?\n/)) {
-        const entryPath = rawLine.trim().replace(/\\/g, "/");
-        if (!entryPath) continue;
-        if (entryPath.startsWith("/") || /^[A-Za-z]:/.test(entryPath) || entryPath.split("/").includes("..")) {
-          throw new Error(`安全拦截：安装包内包含非法越界路径（${entryPath}）`);
-        }
-      }
-    };
-
     if (archiveExt === ".zip") {
-      const { stdout: listing } = await execFileAsync("unzip", ["-Z1", archivePath], { timeout: 20_000 });
-      assertSafeArchiveEntries(listing);
-      await execFileAsync("unzip", ["-o", archivePath, "-d", targetDir], { timeout: 60_000 });
+      await safeExtractZipArchive(archivePath, targetDir);
       await unlink(archivePath).catch(() => {}); // iron-rule-3-allow: atomic-temp
     } else if (archiveExt === ".tar.gz") {
-      const { stdout: listing } = await execFileAsync("tar", ["-tzf", archivePath], { timeout: 20_000 });
-      assertSafeArchiveEntries(listing);
-      await execFileAsync("tar", ["-xzf", archivePath, "-C", targetDir], { timeout: 60_000 });
+      await safeExtractTarGzArchive(archivePath, targetDir, { mergeIntoDest: true });
       await unlink(archivePath).catch(() => {}); // iron-rule-3-allow: atomic-temp
     }
 
@@ -554,11 +549,7 @@ export class CliAgentInstaller {
       const localBinDir = join(homedir(), ".local", "bin");
       await mkdir(localBinDir, { recursive: true }).catch(() => {});
       const linkPath = join(localBinDir, basename(resolvedBin));
-      const existing = await lstat(linkPath).catch(() => null);
-      if (!existing || existing.isSymbolicLink()) {
-        if (existing) await unlink(linkPath).catch(() => {}); // iron-rule-3-allow: atomic-temp
-        await symlink(resolvedBin, linkPath).catch(() => {});
-      }
+      await atomicReplaceSymlink(resolvedBin, linkPath);
     }
 
     return resolvedBin;

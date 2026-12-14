@@ -1,6 +1,7 @@
 import { posix } from "node:path";
 import { DOMParser, XMLSerializer } from "@xmldom/xmldom";
 import JSZip from "jszip";
+import { loadBoundedOfficeZip, readBoundedZipText, type ZipByteTracker } from "./SafeOfficeZip.js";
 
 const REL = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
 const SPREADSHEET_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.";
@@ -52,19 +53,28 @@ export interface SheetPart {
 export class OfficeWorkbookPackage {
   private readonly documents = new Map<string, Document>();
   private readonly dirty = new Set<string>();
+  private readonly tracker: ZipByteTracker;
   readonly sheets: SheetPart[] = [];
 
-  private constructor(readonly zip: JSZip, readonly path: string, private readonly propertiesPath?: string) {}
+  private constructor(
+    readonly zip: JSZip,
+    readonly path: string,
+    private readonly propertiesPath: string | undefined,
+    tracker: ZipByteTracker
+  ) {
+    this.tracker = tracker;
+  }
 
   static async load(buffer: Buffer): Promise<OfficeWorkbookPackage> {
-    const zip = await JSZip.loadAsync(buffer);
+    const zip = await loadBoundedOfficeZip(buffer);
+    const tracker: ZipByteTracker = { totalUncompressedBytes: 0 };
     const rootRels = zip.file("_rels/.rels");
     if (!rootRels) throw new Error("Excel 工作簿缺少文档关系");
-    const root = parse(await rootRels.async("text")).documentElement;
+    const root = parse(await readBoundedZipText(rootRels, tracker)).documentElement;
     const workbookRel = children(root, "Relationship").find((r) => r.getAttribute("Type")?.endsWith("/officeDocument"));
     if (!workbookRel) throw new Error("Excel 文件缺少工作簿");
     const properties = children(root, "Relationship").find((r) => r.getAttribute("Type")?.endsWith("/extended-properties"));
-    const book = new OfficeWorkbookPackage(zip, targetPath("", workbookRel), properties && targetPath("", properties));
+    const book = new OfficeWorkbookPackage(zip, targetPath("", workbookRel), properties && targetPath("", properties), tracker);
     const workbook = await book.xml(book.path);
     const rels = await book.xml(relPath(book.path));
     for (const entry of elements(workbook, "sheet")) {
@@ -81,7 +91,7 @@ export class OfficeWorkbookPackage {
     if (!doc) {
       const entry = this.zip.file(path);
       if (!entry) throw new Error(`Excel 工作簿缺少部件 ${path}`);
-      doc = parse(await entry.async("text"));
+      doc = parse(await readBoundedZipText(entry, this.tracker));
       this.documents.set(path, doc);
     }
     return doc.documentElement;

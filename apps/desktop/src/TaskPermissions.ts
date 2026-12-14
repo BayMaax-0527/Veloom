@@ -1,6 +1,8 @@
+import { relative } from "node:path";
 import type * as acp from "@agentclientprotocol/sdk";
 import { resolveProjectPath } from "../../../packages/shared/src/ProjectFiles.js";
-import type { ScheduledTaskPermissions, ScheduledTaskRecord } from "../../../packages/shared/src/Types.js";
+import type { PermissionPolicy, ScheduledTaskPermissions, ScheduledTaskRecord } from "../../../packages/shared/src/Types.js";
+import { evaluateShellCommandPolicy, isProtectedSensitiveFile } from "./SecurityRules.js";
 
 export function taskPermissions(input?: Partial<ScheduledTaskPermissions> | null): ScheduledTaskPermissions {
   return {
@@ -104,17 +106,75 @@ export function allowsScheduledTool(task: ScheduledTaskRecord, name: string, ext
   }
 }
 
-export async function scheduledAcpPermission(task: ScheduledTaskRecord, projectRoot: string, request: acp.RequestPermissionRequest): Promise<acp.RequestPermissionResponse> {
+function extractAcpShellCommand(call: acp.RequestPermissionRequest["toolCall"]): string {
+  const raw = call.rawInput;
+  if (typeof raw === "string" && raw.trim()) return raw.trim();
+  if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+    const rec = raw as Record<string, unknown>;
+    for (const key of ["command", "cmd", "Command", "Cmd", "shell_command", "shellCommand", "ShellCommand"]) {
+      const val = rec[key];
+      if (typeof val === "string" && val.trim()) return val.trim();
+      if (Array.isArray(val) && val.every((x) => typeof x === "string")) {
+        const joined = val.join(" ").trim();
+        if (joined) return joined;
+      }
+    }
+  }
+  return typeof call.title === "string" ? call.title.trim() : "";
+}
+
+function extractAcpCandidatePaths(call: acp.RequestPermissionRequest["toolCall"]): string[] {
+  const out = new Set<string>();
+  for (const loc of call.locations ?? []) {
+    if (typeof loc?.path === "string" && loc.path.trim()) out.add(loc.path.trim());
+  }
+  const raw = call.rawInput;
+  if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+    const rec = raw as Record<string, unknown>;
+    for (const key of ["path", "filePath", "file_path", "targetPath", "target_file", "file"]) {
+      const val = rec[key];
+      if (typeof val === "string" && val.trim()) out.add(val.trim());
+    }
+  }
+  return [...out];
+}
+
+export async function scheduledAcpPermission(
+  task: ScheduledTaskRecord,
+  projectRoot: string,
+  request: acp.RequestPermissionRequest,
+  permissionPolicy?: PermissionPolicy
+): Promise<acp.RequestPermissionResponse> {
   // The native engine has OS-level access. These decisions cover ACP permission requests.
   const call = request.toolCall;
-  const paths = (call.locations ?? []).map((location) => location.path);
+  const paths = extractAcpCandidatePaths(call);
+  const protectedPatterns = permissionPolicy?.protectedFilePatterns;
   let allowed = false;
   if (task.permissions.nativeAgent && !scheduleBlockReason(task)) {
     if (call.kind === "execute") {
-      allowed = task.permissions.commands;
+      if (task.permissions.commands) {
+        const cmdText = extractAcpShellCommand(call);
+        if (permissionPolicy) {
+          const verdict = cmdText ? evaluateShellCommandPolicy(cmdText, permissionPolicy) : { decision: "deny" as const };
+          allowed = verdict.decision !== "deny";
+        } else {
+          allowed = true;
+        }
+      }
     } else if (paths.length && (call.kind === "read" || (call.kind === "edit" && task.permissions.projectWrites))) {
-      allowed = (await Promise.all(paths.map((path) => resolveProjectPath(projectRoot, path, call.kind === "edit")
-        .then(() => true, () => false)))).every(Boolean);
+      const checks = await Promise.all(
+        paths.map(async (candidatePath) => {
+          if (isProtectedSensitiveFile(candidatePath, protectedPatterns).protected) return false;
+          try {
+            const resolved = await resolveProjectPath(projectRoot, candidatePath, call.kind === "edit");
+            const rel = relative(projectRoot, resolved);
+            return !isProtectedSensitiveFile(rel, protectedPatterns).protected;
+          } catch {
+            return false;
+          }
+        })
+      );
+      allowed = checks.every(Boolean);
     }
   }
   const option = allowed ? request.options.find((item) => item.kind === "allow_once") : undefined;

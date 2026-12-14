@@ -148,13 +148,38 @@ async function transportFor(target: McpTarget, session: Session, forceSse = fals
 
 const fixedInputs: Record<string, keyof Query> = {
   from: "from", fromIso: "from", startTime: "from", start_time: "from", since: "from", after: "from",
+  timeMin: "from", time_min: "from", updatedAfter: "from", updated_after: "from", createdAfter: "from", created_after: "from",
   until: "until", untilIso: "until", endTime: "until", end_time: "until", before: "until",
+  timeMax: "until", time_max: "until", updatedBefore: "until", updated_before: "until", createdBefore: "until", created_before: "until",
   cursor: "cursor", pageToken: "cursor", page_token: "cursor", next_cursor: "cursor",
   page: "page", metadataOnly: "metadataOnly",
 };
 const writes = /(?:^|[^a-z\d])(?:send|post|create|write|edit|update|patch|delete|remove|drop|archive|publish|reply|upload|invite|approve|reject|cancel|exec(?:ute)?|run|shell|mutate|modify|set|put|upsert|append|move|submit|merge|assign|deploy|grant|enable|disable|flush|purge|reset|import|dispatch|notify|transfer|pay|trigger|install|save|commit|push|trash|close|reopen|forward|share)(?:$|[^a-z\d])/i;
 const readOnlyNamePattern = /(?:^|[^a-z\d])(?:get|list|read|search|find|query|fetch|show|describe|inspect|lookup|browse|check|view|count|stat|status|me|whoami|profile|inbox|events|messages|files|docs|items|tasks|todos|calendar|contacts|recent)(?:$|[^a-z\d])/i;
 const dangerousArgName = /^(?:action|operation|method|command|cmd|mode|script|sql|mutation|tool|url|args|argv|shell|eval)$/i;
+
+function safeRequiredReadDefault(name: string, schema: unknown): string | number | boolean | undefined {
+  if (record(schema) && (typeof schema.default === "string" || typeof schema.default === "number" || typeof schema.default === "boolean")) {
+    if (typeof schema.default === "string" && (schema.default.length > 120 || writes.test(schema.default))) return undefined;
+    return schema.default;
+  }
+  const normalized = name.replace(/([a-z\d])([A-Z])/g, "$1_$2").toLowerCase();
+  if ((normalized === "calendar_id" || normalized === "calendar") && isSchemaType(schema, "string")) {
+    return "primary";
+  }
+  if ((normalized === "query" || normalized === "q" || normalized === "search" || normalized === "keyword") && isSchemaType(schema, "string")) {
+    return "";
+  }
+  if (
+    ["limit", "max_results", "page_size", "per_page", "count", "top", "size"].includes(normalized) &&
+    (isSchemaType(schema, "integer") || isSchemaType(schema, "number"))
+  ) {
+    const maxVal = record(schema) && typeof schema.maximum === "number" && schema.maximum > 0 ? Math.floor(schema.maximum) : 50;
+    const minVal = record(schema) && typeof schema.minimum === "number" && schema.minimum > 0 ? Math.ceil(schema.minimum) : 1;
+    return Math.max(minVal, Math.min(50, maxVal));
+  }
+  return undefined;
+}
 
 function isSchemaType(schema: unknown, expected: string): boolean {
   if (!record(schema)) return false;
@@ -173,8 +198,6 @@ function argumentsFor(tool: Tool, serverUsesReadOnlyAnnotations: boolean) {
   const normalizedName = tool.name.replace(/([a-z\d])([A-Z])/g, "$1_$2");
   const explicitlyReadOnly = tool.annotations?.readOnlyHint === true;
   const explicitlyNotReadOnly = tool.annotations?.readOnlyHint === false;
-  // When a server uses MCP readOnlyHint annotations on its tools, honor its annotations strictly;
-  // for real-world unannotated servers, infer read-only safely from tool name + non-destructive check.
   const inferredReadOnly = !serverUsesReadOnlyAnnotations && !explicitlyNotReadOnly && readOnlyNamePattern.test(normalizedName);
   ensure(
     (explicitlyReadOnly || inferredReadOnly) &&
@@ -188,13 +211,18 @@ function argumentsFor(tool: Tool, serverUsesReadOnlyAnnotations: boolean) {
     "工具的条件参数无法核对");
   const { properties = {}, required = [] } = schemaRoot;
   const input = new Map<keyof Query, string>();
+  const staticDefaults = new Map<string, string | number | boolean>();
   for (const [name, schema] of Object.entries(properties)) {
     const key = Object.hasOwn(fixedInputs, name) ? fixedInputs[name] : undefined;
     if (!key) {
       const defaultVal = record(schema) ? schema.default : undefined;
       const unsafeDefault = typeof defaultVal === "string" && writes.test(defaultVal);
-      ensure(!required.includes(name) && !writes.test(name) && !dangerousArgName.test(name) && !unsafeDefault,
-        "需要额外参数或未授权的默认操作");
+      ensure(!dangerousArgName.test(name) && !unsafeDefault, "需要额外参数或未授权的默认操作");
+      if (required.includes(name)) {
+        const fallbackDefault = safeRequiredReadDefault(name, schema);
+        ensure(fallbackDefault !== undefined, "需要额外参数或未授权的默认操作");
+        staticDefaults.set(name, fallbackDefault);
+      }
       continue;
     }
     const expected = key === "page" ? "integer" : key === "metadataOnly" ? "boolean" : "string";
@@ -204,7 +232,8 @@ function argumentsFor(tool: Tool, serverUsesReadOnlyAnnotations: boolean) {
       ensure(false, "工具参数类型或范围不明确");
     }
   }
-  ensure(required.every(name => [...input.values()].includes(name)) && !(input.has("page") && input.has("cursor")),
+  const coveredRequired = new Set([...input.values(), ...staticDefaults.keys()]);
+  ensure(required.every(name => coveredRequired.has(name)) && !(input.has("page") && input.has("cursor")),
     "无法确定工具的只读参数");
   const declaration = tool._meta?.["io.veloom/read"];
   ensure(declaration === undefined || record(declaration), "无法确认插件读取声明");
@@ -214,8 +243,11 @@ function argumentsFor(tool: Tool, serverUsesReadOnlyAnnotations: boolean) {
   const events = declaration?.metadataOnly === true && input.has("metadataOnly") && input.has("from") && input.has("until");
   return {
     account, hasExplicitDeclaration, events, numbered: input.has("page"), cursor: input.has("cursor"),
-    build: (q: Query) => Object.fromEntries([...input].flatMap(([key, name]) =>
-      key === "cursor" && !q.cursor && !required.includes(name) ? [] : [[name, q[key]]])),
+    build: (q: Query) => ({
+      ...Object.fromEntries(staticDefaults),
+      ...Object.fromEntries([...input].flatMap(([key, name]) =>
+        key === "cursor" && !q.cursor && !required.includes(name) ? [] : [[name, q[key]]])),
+    }),
   };
 }
 

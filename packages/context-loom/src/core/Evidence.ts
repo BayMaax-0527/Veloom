@@ -181,9 +181,9 @@ export function observations(db: CoreDatabase, at: string, focus?: string[], onl
       EXISTS (SELECT 1 FROM coverage c WHERE c.id=o.source AND json_extract(c.data,'$.status')='complete')))
     AND o.occurred<=?
     AND (? IS NULL OR o.id IN (SELECT origin FROM dependencies WHERE matter=?))
-    AND NOT EXISTS(SELECT 1 FROM blocks todo WHERE todo.parent=o.id AND todo.result IS NULL)
+    AND EXISTS(SELECT 1 FROM blocks done WHERE done.parent=o.id AND done.result IS NOT NULL)
     ORDER BY o.rowid`).iterate(db.meta<number>("generation"), JSON.stringify(retained), date(at)-30*dayMs, date(at),only ?? null,only ?? null);
-  const results = db.sql.prepare("SELECT result FROM blocks WHERE parent=? ORDER BY offset");
+  const results = db.sql.prepare("SELECT result FROM blocks WHERE parent=? AND result IS NOT NULL ORDER BY offset");
   for (const row of rows) {
     const original: StoredOriginal = JSON.parse(String(row.data));
     if (date(original.collected) > date(at)) continue;
@@ -239,19 +239,79 @@ export function contractNumber(f:Observation) {
 
 // Partition only after the writer has resolved the saved paragraphs. The legacy wrapper
 // is used to verify an earlier reading, never to grant permission for a new publication.
+type CanonicalScope = { ng: string; np: string; group: string; period: string };
+
 export function groupObservations(facts:Observation[], only?:string): Matter[] {
   const list = new Map<string, Matter>();
+  const contracts = new Map<Observation, string | null | undefined>();
+  const canonicalByTopic = new Map<string, CanonicalScope[]>();
+  const partialGroupsByTopic = new Map<string, Set<string>>();
+  const partialPeriodsByTopic = new Map<string, Set<string>>();
+  const rawGroupLabel = new Map<string, string>();
+  const rawPeriodLabel = new Map<string, string>();
+
   for (const f of facts) {
-    const { claim:{ topic, period, group }, original }=f;
-    const boundary = group && period ? "" : original.category === "mail" || original.category === "sent" ?
+    const num = contractNumber(f);
+    contracts.set(f, num);
+    if (num !== undefined) continue;
+    const nt = normalize(f.claim.topic);
+    if (nt.length < 3) continue;
+    const bucketKey = f.original.domain + "\0" + nt;
+    const ng = normalize(f.claim.group);
+    const np = normalize(f.claim.period);
+    if (ng) { partialGroupsByTopic.set(bucketKey, (partialGroupsByTopic.get(bucketKey) ?? new Set()).add(ng)); if (!rawGroupLabel.has(bucketKey)) rawGroupLabel.set(bucketKey, f.claim.group); }
+    if (np) { partialPeriodsByTopic.set(bucketKey, (partialPeriodsByTopic.get(bucketKey) ?? new Set()).add(np)); if (!rawPeriodLabel.has(bucketKey)) rawPeriodLabel.set(bucketKey, f.claim.period); }
+    if (ng && np) {
+      const arr = canonicalByTopic.get(bucketKey) ?? [];
+      if (!arr.some(s => s.ng === ng && s.np === np)) {
+        arr.push({ ng, np, group: f.claim.group, period: f.claim.period });
+        canonicalByTopic.set(bucketKey, arr);
+      }
+    }
+  }
+
+  for (const f of facts) {
+    const { claim:{ topic }, original } = f;
+    let { group, period } = f.claim;
+    let ng = normalize(group);
+    let np = normalize(period);
+    const nt = normalize(topic);
+    const number = contracts.get(f);
+    let hasResolvedScope = Boolean(ng && np);
+    if (!hasResolvedScope && number === undefined && nt.length >= 3) {
+      const bucketKey = original.domain + "\0" + nt;
+      const candidates = (canonicalByTopic.get(bucketKey) ?? []).filter(
+        s => (!ng || s.ng === ng) && (!np || s.np === np)
+      );
+      if (candidates.length === 1) {
+        ng = candidates[0].ng;
+        np = candidates[0].np;
+        group ||= candidates[0].group;
+        period ||= candidates[0].period;
+        hasResolvedScope = true;
+      } else if (!(canonicalByTopic.get(bucketKey)?.length) && nt.length >= 4) {
+        const gs = partialGroupsByTopic.get(bucketKey);
+        const ps = partialPeriodsByTopic.get(bucketKey);
+        if ((gs?.size ?? 0) <= 1 && (ps?.size ?? 0) <= 1 && ((gs?.size ?? 0) === 1 || (ps?.size ?? 0) === 1)) {
+          ng = gs ? [...gs][0] : "";
+          np = ps ? [...ps][0] : "";
+          group ||= rawGroupLabel.get(bucketKey) ?? "";
+          period ||= rawPeriodLabel.get(bucketKey) ?? "";
+          hasResolvedScope = true;
+        }
+      }
+    }
+    const boundary = (group && period) || hasResolvedScope ? "" : original.category === "mail" || original.category === "sent" ?
       key(original.account, original.mail?.replyTo || original.mail?.message || original.origin) : original.origin;
-    const number=contractNumber(f);
-    const subject=number===null ? ["ambiguous-contract",original.id,normalize(topic)] :
-      number ? ["contract",number,original.account] : normalize(topic);
-    const id = key(original.domain, normalize(group), normalize(period), subject, boundary);
+    const subject = number===null ? ["ambiguous-contract",original.id,nt] :
+      number ? ["contract",number,original.account] : nt;
+    const id = key(original.domain, ng, np, subject, boundary);
     if (only && id!==only) continue;
     if (!list.has(id)) list.set(id, { id, topic, period, group, facts: [] });
-    list.get(id)!.facts.push(f);
+    const entry = list.get(id)!;
+    if (!entry.group && group) entry.group = group;
+    if (!entry.period && period) entry.period = period;
+    entry.facts.push(f);
   }
   for (const m of list.values()) {
     m.facts.sort((a,b) => a.original.source.localeCompare(b.original.source) ||
@@ -267,15 +327,50 @@ export function matters(db: CoreDatabase, at: string, focus?: string[], only?:st
   return groupObservations(observations(db,at,focus,only),only);
 }
 
+function stripMentionAndHonorific(raw: string): string {
+  const cleaned = raw.trim().replace(/^[@＠]+/, "").trim();
+  const stripped = cleaned.replace(/(?:同学|老师|总|经理|主管|负责人|同事)$/, "").trim();
+  return normalize(stripped.length >= 2 ? stripped : cleaned);
+}
+
+function ownerNameAliases(ownerName: string): Set<string> {
+  const aliases = new Set<string>();
+  const full = stripMentionAndHonorific(ownerName);
+  if (full) aliases.add(full);
+  for (const part of ownerName.split(/[\/|｜,，()（）\[\]【】]+/)) {
+    const norm = stripMentionAndHonorific(part);
+    if (norm.length >= 2) aliases.add(norm);
+    const firstToken = part.trim().split(/\s+/)[0];
+    if (firstToken && /^[A-Za-z][A-Za-z0-9._-]{1,31}$/.test(firstToken)) {
+      aliases.add(normalize(firstToken));
+    }
+  }
+  return aliases;
+}
+
+function matchesOwnerIdentity(candidate: string, ownerName: string): boolean {
+  const trimmed = candidate.trim();
+  if (!trimmed || !ownerName.trim()) return false;
+  if (trimmed === ownerName.trim()) return true;
+  const aliases = ownerNameAliases(ownerName);
+  const exact = normalize(trimmed.replace(/^[@＠]+/, ""));
+  if (exact && aliases.has(exact)) return true;
+  const stripped = stripMentionAndHonorific(trimmed);
+  return stripped.length >= 2 && aliases.has(stripped);
+}
+
 export function responsible(f: Observation, me: CoreSelection) {
-  if (!me.name || f.claim.kind !== "request") return false;
+  if (!me.name || !me.name.trim() || f.claim.kind !== "request") return false;
   const { original: o, claim: c } = f;
   if (me.paused?.includes(o.source)) return false;
-  if (c.subject === "我" || c.subject === "本人") return (o.id.startsWith("hand:") || ownerSourceSelected(me,o)) && isSelfCommitment(f);
-  if (o.taskState?.assignee && o.taskState.assignee!==me.name) return false;
+  if (c.subject === "我" || c.subject === "本人" || /^(?:i|me|myself)$/i.test(c.subject.trim())) {
+    return (o.id.startsWith("hand:") || ownerSourceSelected(me,o)) && isSelfCommitment(f);
+  }
+  if (o.taskState?.assignee && !matchesOwnerIdentity(o.taskState.assignee, me.name)) return false;
   if (o.category === "sent" || o.category === "chat" || o.calendar?.cancelled || o.calendar?.tentative) return false;
   // A copied first-person statement mentioning the user's name is not an assignment to that name.
   if (o.category === "capture" && /(?:我|本人)(?:会|将|承诺|来|负责)/.test(c.quote)) return false;
   if (o.category === "mail" && !o.mail?.direct) return false;
-  return c.subject === me.name || (!!o.mail?.direct && (c.subject === "你" || c.subject === "您"));
+  return matchesOwnerIdentity(c.subject, me.name) ||
+    (!!o.mail?.direct && (c.subject === "你" || c.subject === "您" || /^you$/i.test(c.subject.trim())));
 }

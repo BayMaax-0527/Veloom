@@ -40,7 +40,7 @@ export function LoomConfigModal({ state, section, date, refreshSignal, onSaved, 
   const dirty = !sameScope(initial,form);
   const stale = options.revision !== state.options.revision;
   const modelLabel = (provider?: string,model?: string) =>
-    [options.engines?.find(e => e.id === provider)?.label,model].filter(Boolean).join(" · ");
+    [options.engines?.find(e => e.id === provider)?.label, model === "default" ? "引擎默认模型" : model].filter(Boolean).join(" · ");
 
   async function commit(item?: SourceOption) {
     if (committing.current || stale || (item && dirty)) return;

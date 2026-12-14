@@ -1,4 +1,6 @@
 import { lookup as dnsLookup } from "node:dns/promises";
+import { request as httpRequest } from "node:http";
+import { request as httpsRequest } from "node:https";
 import { isIP } from "node:net";
 import { relative } from "node:path";
 import type { ApiToolDefinition, ApiToolExecResult } from "../../../packages/acp-gateway/src/Index.js";
@@ -247,10 +249,11 @@ const defaultLookup: LookupAddressesFn = async (hostname) => {
  * Validates that a URL uses http/https and resolves exclusively to public
  * internet IP addresses (blocks localhost, RFC1918, link-local, metadata IPs).
  */
-export async function assertSafePublicHttpUrl(
+async function resolveSafePublicHttpTarget(
   rawUrl: string,
-  lookupImpl: LookupAddressesFn = defaultLookup
-): Promise<URL> {
+  lookupImpl: LookupAddressesFn = defaultLookup,
+  allowProxyDnsFallback = false
+): Promise<{ url: URL; pinnedAddress?: string }> {
   let parsed: URL;
   try {
     parsed = new URL(rawUrl.trim());
@@ -280,16 +283,20 @@ export async function assertSafePublicHttpUrl(
     if (isPrivateOrReservedIp(strippedHost)) {
       throw new Error(`出于安全限制，拒绝访问内网/保留 IP 地址：${strippedHost}`);
     }
-    return parsed;
+    return { url: parsed, pinnedAddress: strippedHost };
   }
 
   let resolved: Array<{ address: string }>;
   try {
     resolved = await lookupImpl(host);
   } catch (error) {
+    if (allowProxyDnsFallback) {
+      return { url: parsed };
+    }
     throw new Error(`域名解析失败 (${host})：${error instanceof Error ? error.message : String(error)}`);
   }
   if (!resolved.length) {
+    if (allowProxyDnsFallback) return { url: parsed };
     throw new Error(`域名未解析出有效地址：${host}`);
   }
   for (const entry of resolved) {
@@ -297,7 +304,75 @@ export async function assertSafePublicHttpUrl(
       throw new Error(`出于安全限制，域名「${host}」解析到内网/保留地址 (${entry.address})，已拒绝访问`);
     }
   }
-  return parsed;
+  return { url: parsed, pinnedAddress: resolved[0]!.address };
+}
+
+export async function assertSafePublicHttpUrl(
+  rawUrl: string,
+  lookupImpl: LookupAddressesFn = defaultLookup
+): Promise<URL> {
+  return (await resolveSafePublicHttpTarget(rawUrl, lookupImpl, false)).url;
+}
+
+async function pinnedDirectHttpGet(
+  targetUrl: URL,
+  pinnedAddress: string,
+  headers: Record<string, string>,
+  signal: AbortSignal,
+  maxBytes: number
+): Promise<{ status: number; headers: Headers; bodyText: string }> {
+  return new Promise((resolve, reject) => {
+    const isHttps = targetUrl.protocol === "https:";
+    const reqFn = isHttps ? httpsRequest : httpRequest;
+    const family = isIP(pinnedAddress) === 6 ? 6 : 4;
+    const req = reqFn(
+      targetUrl,
+      {
+        method: "GET",
+        headers,
+        ...(isHttps ? { servername: targetUrl.hostname.replace(/^\[|\]$/g, "") } : {}),
+        lookup: (_hostname, _opts, cb) => cb(null, pinnedAddress, family),
+        signal,
+      },
+      (res) => {
+        const status = res.statusCode ?? 0;
+        const respHeaders = new Headers();
+        for (const [k, v] of Object.entries(res.headers)) {
+          if (Array.isArray(v)) respHeaders.set(k, v.join(", "));
+          else if (typeof v === "string") respHeaders.set(k, v);
+        }
+        if (status >= 300 && status < 400) {
+          res.resume();
+          resolve({ status, headers: respHeaders, bodyText: "" });
+          return;
+        }
+        const chunks: Buffer[] = [];
+        let total = 0;
+        res.on("data", (chunk: Buffer | Uint8Array) => {
+          const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+          if (total + buf.byteLength > maxBytes) {
+            const slice = buf.subarray(0, Math.max(0, maxBytes - total));
+            if (slice.byteLength > 0) chunks.push(slice);
+            total = maxBytes;
+            res.destroy();
+            resolve({ status, headers: respHeaders, bodyText: Buffer.concat(chunks).toString("utf8") });
+            return;
+          }
+          chunks.push(buf);
+          total += buf.byteLength;
+        });
+        res.on("end", () => {
+          resolve({ status, headers: respHeaders, bodyText: Buffer.concat(chunks).toString("utf8") });
+        });
+        res.on("error", (err) => {
+          if (total >= maxBytes) return;
+          reject(err);
+        });
+      }
+    );
+    req.on("error", reject);
+    req.end();
+  });
 }
 
 function decodeHtmlEntities(input: string): string {
@@ -398,6 +473,8 @@ export async function fetchPublicWebPage(params: {
   maxChars?: number;
   fetchImpl?: typeof fetch;
   lookupImpl?: LookupAddressesFn;
+  pinResolvedIp?: boolean;
+  allowProxyDnsFallback?: boolean;
   signal?: AbortSignal;
 }): Promise<{
   url: string;
@@ -410,6 +487,10 @@ export async function fetchPublicWebPage(params: {
 }> {
   const fetchImpl = params.fetchImpl ?? fetch;
   const maxChars = Math.max(500, Math.min(24_000, Number(params.maxChars) || DEFAULT_WEB_FETCH_CHARS));
+  const reqHeaders = {
+    "User-Agent": "Veloom/1.0 (Local Workspace Reader)",
+    Accept: "text/html,text/plain,application/json,application/xml;q=0.9,*/*;q=0.1",
+  };
 
   const timeoutController = new AbortController();
   const timer = setTimeout(() => timeoutController.abort(new Error("网页读取超时 (15s)")), WEB_FETCH_TIMEOUT_MS);
@@ -418,19 +499,52 @@ export async function fetchPublicWebPage(params: {
     : timeoutController.signal;
 
   try {
-    let currentUrl = await assertSafePublicHttpUrl(params.url, params.lookupImpl);
-    let res: Response | null = null;
+    let target = await resolveSafePublicHttpTarget(
+      params.url,
+      params.lookupImpl,
+      Boolean(params.allowProxyDnsFallback)
+    );
+    let status = 0;
+    let respHeaders: Headers | null = null;
+    let rawText = "";
+    const usePinnedSocket = Boolean(params.pinResolvedIp && !params.allowProxyDnsFallback);
 
     for (let hop = 0; hop <= WEB_FETCH_MAX_REDIRECTS; hop += 1) {
-      res = await fetchImpl(currentUrl.href, {
+      if (usePinnedSocket && target.pinnedAddress) {
+        const pinnedRes = await pinnedDirectHttpGet(
+          target.url,
+          target.pinnedAddress,
+          reqHeaders,
+          combinedSignal,
+          WEB_FETCH_MAX_BYTES
+        );
+        status = pinnedRes.status;
+        respHeaders = pinnedRes.headers;
+        if (status >= 300 && status < 400) {
+          const location = respHeaders.get("location");
+          if (!location || hop === WEB_FETCH_MAX_REDIRECTS) {
+            throw new Error(`重定向次数过多或缺少目标地址 (${status})`);
+          }
+          const nextUrl = new URL(location, target.url).href;
+          target = await resolveSafePublicHttpTarget(
+            nextUrl,
+            params.lookupImpl,
+            Boolean(params.allowProxyDnsFallback)
+          );
+          continue;
+        }
+        rawText = pinnedRes.bodyText;
+        break;
+      }
+
+      const res = await fetchImpl(target.url.href, {
         method: "GET",
         redirect: "manual",
-        headers: {
-          "User-Agent": "Veloom/1.0 (Local Workspace Reader)",
-          Accept: "text/html,text/plain,application/json,application/xml;q=0.9,*/*;q=0.1",
-        },
+        headers: reqHeaders,
         signal: combinedSignal,
       });
+      status = res.status;
+      respHeaders = res.headers;
 
       if (res.status >= 300 && res.status < 400) {
         const location = res.headers.get("location");
@@ -438,27 +552,39 @@ export async function fetchPublicWebPage(params: {
         if (!location || hop === WEB_FETCH_MAX_REDIRECTS) {
           throw new Error(`重定向次数过多或缺少目标地址 (${res.status})`);
         }
-        const nextUrl = new URL(location, currentUrl).href;
-        currentUrl = await assertSafePublicHttpUrl(nextUrl, params.lookupImpl);
+        const nextUrl = new URL(location, target.url).href;
+        target = await resolveSafePublicHttpTarget(
+          nextUrl,
+          params.lookupImpl,
+          Boolean(params.allowProxyDnsFallback)
+        );
         continue;
+      }
+      if (res.ok) {
+        const ct = (res.headers.get("content-type") || "text/plain").split(";")[0].trim().toLowerCase();
+        if (!/^(text\/|application\/(json|xml|xhtml\+xml|javascript|ld\+json|rss\+xml|atom\+xml))/.test(ct)) {
+          await res.body?.cancel?.().catch(() => {});
+          throw new Error(`不支持的网页内容类型：${ct}（仅支持网页 HTML / 纯文本 / JSON / XML）`);
+        }
+        rawText = await readBoundedResponseText(res, WEB_FETCH_MAX_BYTES);
+      } else {
+        await res.body?.cancel?.().catch(() => {});
       }
       break;
     }
 
-    if (!res) throw new Error("未收到网页响应");
-    if (!res.ok) {
-      throw new Error(`网页请求失败 (HTTP ${res.status})`);
+    if (!respHeaders) throw new Error("未收到网页响应");
+    if (status < 200 || status >= 300) {
+      throw new Error(`网页请求失败 (HTTP ${status})`);
     }
 
-    const contentType = (res.headers.get("content-type") || "text/plain").split(";")[0].trim().toLowerCase();
+    const contentType = (respHeaders.get("content-type") || "text/plain").split(";")[0].trim().toLowerCase();
     if (
       !/^(text\/|application\/(json|xml|xhtml\+xml|javascript|ld\+json|rss\+xml|atom\+xml))/.test(contentType)
     ) {
-      await res.body?.cancel?.().catch(() => {});
       throw new Error(`不支持的网页内容类型：${contentType}（仅支持网页 HTML / 纯文本 / JSON / XML）`);
     }
 
-    const rawText = await readBoundedResponseText(res, WEB_FETCH_MAX_BYTES);
     let title = "";
     let readable = rawText.trim();
     if (contentType.includes("html")) {
@@ -472,8 +598,8 @@ export async function fetchPublicWebPage(params: {
 
     return {
       url: params.url,
-      finalUrl: currentUrl.href,
-      status: res.status,
+      finalUrl: target.url.href,
+      status,
       contentType,
       title,
       text: finalText,
@@ -488,6 +614,7 @@ export interface ExtraWorkspaceToolContext {
   projectRoot: string;
   permissionPolicy?: PermissionPolicy;
   fetchImpl?: typeof fetch;
+  proxyEnabled?: boolean;
   signal?: AbortSignal;
   permit: (request: ToolPermission) => Promise<boolean>;
   denied: () => ApiToolExecResult;
@@ -590,10 +717,15 @@ export async function executeExtraWorkspaceTool(
   if (name === "web_fetch") {
     const url = typeof args.url === "string" ? args.url.trim() : "";
     if (!url) return { outputText: "请提供有效的 http/https URL", isError: true };
+    const proxyActive = Boolean(
+      ctx.proxyEnabled || process.env.HTTPS_PROXY || process.env.HTTP_PROXY || process.env.ALL_PROXY
+    );
     const result = await fetchPublicWebPage({
       url,
       maxChars: typeof args.maxChars === "number" ? args.maxChars : undefined,
       fetchImpl: ctx.fetchImpl,
+      pinResolvedIp: !proxyActive,
+      allowProxyDnsFallback: proxyActive,
       signal: ctx.signal,
     });
     return {
