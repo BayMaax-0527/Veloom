@@ -28,3 +28,6 @@ export type {
 export * from "./OfficeConnectorTypes.js";
 export * from "./SpeechTypes.js";
 export * from "./ModelRegistry.js";
+export * from "./StructuredLogger.js";
+export * from "./LlmResilience.js";
+export * from "./IpcContract.js";

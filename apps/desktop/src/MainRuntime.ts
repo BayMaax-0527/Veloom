@@ -1,3 +1,4 @@
+import { sendTypedRendererEvent } from "./SecureIpcPush.js";
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import type { FSWatcher } from "node:fs";
@@ -272,26 +273,20 @@ export function createMainRuntime(appRoot: string): MainRuntime {
   };
   (rt as { terminalManager: TerminalSessionManager }).terminalManager = new TerminalSessionManager(
     (event) => {
-      if (rt.mainWindow && !rt.mainWindow.isDestroyed()) {
-        rt.mainWindow.webContents.send("veloom:terminal:event", event);
-      }
+      sendTypedRendererEvent(rt.mainWindow, "veloom:terminal:event", event);
     }
   );
   (rt as { cliAgentInstaller: CliAgentInstaller }).cliAgentInstaller = new CliAgentInstaller(
     rt,
     (event) => {
-      if (rt.mainWindow && !rt.mainWindow.isDestroyed()) {
-        rt.mainWindow.webContents.send("veloom:providers:cliInstallEvent", event);
-      }
+      sendTypedRendererEvent(rt.mainWindow, "veloom:providers:cliInstallEvent", event);
     },
     electronFetch
   );
   (rt as { cliAgentAuth: CliAgentAuthManager }).cliAgentAuth = new CliAgentAuthManager(
     rt,
     (event) => {
-      if (rt.mainWindow && !rt.mainWindow.isDestroyed()) {
-        rt.mainWindow.webContents.send("veloom:providers:cliAuthEvent", event);
-      }
+      sendTypedRendererEvent(rt.mainWindow, "veloom:providers:cliAuthEvent", event);
     },
     async () => {
       const { detectDesktopAcpProviders } = await import("./MainIpcCliAgents.js");

@@ -1,4 +1,3 @@
-import { execFileSync } from "node:child_process";
 import { mkdtempSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -11,11 +10,12 @@ import {
   type ReadPage,
 } from "../../packages/context-loom/src/core/Contracts.js";
 import { windowStart } from "../../packages/context-loom/src/core/Journal.js";
+import { moveToSystemTrash } from "../../packages/shared/src/SafeTrash.js";
 
 export function isolatedRoot(t: TestContext) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "veloom-core-")));
-  t.after(() => {
-    if (process.platform === "darwin") execFileSync("/usr/bin/trash", [root]);
+  t.after(async () => {
+    await moveToSystemTrash(root).catch(() => {});
   });
   return root;
 }

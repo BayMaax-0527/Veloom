@@ -1,3 +1,4 @@
+import { sendTypedRendererEvent } from "./SecureIpcPush.js";
 import { join } from "node:path";
 import { BrowserWindow, nativeTheme, screen } from "electron";
 import type { QuickInboxWindowContext } from "../../../packages/shared/src/Types.js";
@@ -54,9 +55,7 @@ function positionOnActiveDisplay(win: BrowserWindow): void {
 
 function pushContextToWindow(rt: MainRuntime, win: BrowserWindow, preferredProjectId?: string | null): void {
   void buildQuickInboxWindowContext(rt, preferredProjectId).then((ctx) => {
-    if (!win.isDestroyed()) {
-      win.webContents.send("veloom:quickInbox:context", ctx);
-    }
+    sendTypedRendererEvent(win, "veloom:quickInbox:context", ctx);
   });
 }
 

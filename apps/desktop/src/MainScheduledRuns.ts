@@ -1,3 +1,4 @@
+import { veloomLogger } from "./VeloomLogger.js";
 import { createHash } from "node:crypto";
 import { dirname, join } from "node:path";
 import { dialog, shell } from "electron";
@@ -43,7 +44,7 @@ export async function discardCollectionCheckpoint(rt: MainRuntime, taskId: strin
     const hash = createHash("sha256").update(taskId).digest("hex");
     await shell.trashItem(join(rt.dataDir, "dingtalk-collections", hash));
   } catch (error) {
-    console.warn("清理旧版采集缓存失败", error);
+    veloomLogger.warn("scheduler", "清理旧版采集缓存失败", { error });
   }
 }
 

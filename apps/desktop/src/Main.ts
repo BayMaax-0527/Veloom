@@ -88,7 +88,7 @@ else {
   });
   ready = app.whenReady().then(start);
   void ready.catch((error) => {
-    console.error("Veloom 启动失败", error);
+    veloomLogger.error("lifecycle", "Veloom 启动失败", { error });
     app.exit(1);
   });
 }
@@ -119,7 +119,7 @@ async function start() {
   }
   await applyServicePreferences(rt.cachedPreferences);
   rt.openBrief = () => sendAppNavigate(rt, { tab: "todo", openBrief: true });
-  await rt.loomCore.start(service).catch((error) => console.error("脉络已暂停", error));
+  await rt.loomCore.start(service).catch((error) => veloomLogger.error("loom", "脉络已暂停", { error }));
   if (service) {
     // Never bootstrap a background capability from a command line argument.
     if (!rt.loomCore.background.independent) {
@@ -139,7 +139,7 @@ async function start() {
         rt.refreshTray?.();
         await app.dock?.show();
       })().catch((error) => {
-        console.error("打开 Veloom 失败", error);
+        veloomLogger.error("lifecycle", "打开 Veloom 失败", { error });
         app.quit();
         throw error;
       }));
@@ -280,7 +280,7 @@ async function saveBeforeQuit(): Promise<boolean> {
     if (saved !== false) return true;
   } catch (error) {
     errorMessage = error instanceof Error ? error.message : String(error);
-    console.error("退出前保存更改失败", error);
+    veloomLogger.error("lifecycle", "退出前保存更改失败", { error });
   }
   if (!win.isDestroyed()) {
     if (disabledHere) win.setEnabled(true);
@@ -295,7 +295,7 @@ async function saveBeforeQuit(): Promise<boolean> {
         cancelId: 0,
       })
       .catch((error) => {
-        console.error("无法显示保存提示", error);
+        veloomLogger.error("lifecycle", "无法显示保存提示", { error });
         return { response: 0 };
       });
     if (response === 1) return true;
@@ -307,7 +307,9 @@ async function shutDown(): Promise<void> {
   clearInterval(serviceWatch);
   const continueAfterQuit = !service && !!rt.loomCore?.background.independent;
   const settle = (work: Promise<unknown>, label: string, ms?: number) =>
-    withQuitTimeout(work, label, ms).catch((error) => console.error(`${label}失败`, error));
+    withQuitTimeout(work, label, ms).catch((error) =>
+      veloomLogger.error("lifecycle", `${label}失败`, { error })
+    );
   try {
     stopBackgroundLoops?.();
     unregisterGlobalShortcuts();
@@ -342,7 +344,7 @@ async function shutDown(): Promise<void> {
     const disposeAuth = settle(rt.cliAgentAuth.disposeAll(), "清理 CLI 认证子进程");
     await Promise.all([closeMatterStore, stopScheduler, closeSessions, disposeAuth]);
   } catch (error) {
-    console.error("关闭 Veloom 时发生错误", error);
+    veloomLogger.error("lifecycle", "关闭 Veloom 时发生错误", { error });
   }
   await settle(rt.canvasUpdates, "等待画布更新完成", 2000);
   await shell.trashItem(rt.canvasRuntimeDir).catch(() => {});
@@ -350,7 +352,6 @@ async function shutDown(): Promise<void> {
     rt.db?.close();
   } catch (error) {
     veloomLogger.error("lifecycle", "关闭数据库失败", { error });
-    console.error("关闭数据库失败", error);
   }
   veloomLogger.info("lifecycle", "Veloom 主进程完成清理并退出", { continueAfterQuit, shutdownFromOS });
   await settle(flushVeloomLogger(), "刷新运行日志", 1500);
@@ -370,7 +371,7 @@ async function shutDown(): Promise<void> {
     try {
       app.relaunch({ args });
     } catch {
-      console.error("无法启动独立脉络服务，重新打开 Veloom 后可继续");
+      veloomLogger.error("loom", "无法启动独立脉络服务，重新打开 Veloom 后可继续");
     }
   }
   rt.shutdownComplete = true;

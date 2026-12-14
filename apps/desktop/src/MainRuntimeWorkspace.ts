@@ -1,3 +1,4 @@
+import { sendTypedRendererEvent } from "./SecureIpcPush.js";
 import { createHash } from "node:crypto";
 import { watch as fsWatch } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -18,15 +19,11 @@ import type {
 import type { MainRuntime } from "./MainRuntime.js";
 
 export function sendEvent(rt: MainRuntime, event: StreamEvent): void {
-  if (rt.mainWindow && !rt.mainWindow.isDestroyed()) {
-    rt.mainWindow.webContents.send("veloom:event", event);
-  }
+  sendTypedRendererEvent(rt.mainWindow, "veloom:event", event);
 }
 
 export function notifyLoom2Updated(rt: MainRuntime, projectId: string, reason: string): void {
-  if (rt.mainWindow && !rt.mainWindow.isDestroyed()) {
-    rt.mainWindow.webContents.send("veloom:loom2:updated", { projectId, reason });
-  }
+  sendTypedRendererEvent(rt.mainWindow, "veloom:loom2:updated", { projectId, reason });
   try {
     rt.refreshTray?.();
   } catch {

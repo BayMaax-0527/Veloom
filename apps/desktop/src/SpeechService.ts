@@ -17,6 +17,8 @@ import type {
 } from "../../../packages/shared/src/Types.js";
 import { SpeechInstaller } from "./SpeechInstaller.js";
 import { applyGlossaryCorrections, cleanSenseVoiceTranscript, encodePcm16Wav } from "./SpeechManifest.js";
+import { veloomLogger } from "./VeloomLogger.js";
+import { type WorkerHealthSnapshot, WorkerSupervisor } from "./WorkerSupervisor.js";
 
 const DEFAULT_SPEECH_PREFERENCES: SpeechPreferences = {
   engine: "local_sensevoice",
@@ -178,16 +180,61 @@ export class SpeechService {
   private worker: ChildProcess | null = null;
   private workerLanguage: SpeechLanguage | null = null;
   private workerTargetLanguage: SpeechLanguage | null = null;
+  private lastRequestedLanguage: SpeechLanguage = "auto";
   private workerReady = false;
   private workerInitPromise: Promise<void> | null = null;
   private workerIdleTimer: ReturnType<typeof setTimeout> | null = null;
   private rpcSeq = 1;
   private readonly pendingRpcs = new Map<number, PendingRpc>();
   private activeSession: ActiveSpeechSession | null = null;
+  private supervisor: WorkerSupervisor;
 
   constructor(host: SpeechServiceHost) {
     this.host = host;
     this.installer = new SpeechInstaller(host.dataDir, { fetchImpl: host.fetchImpl });
+    this.supervisor = this.createSupervisor();
+  }
+
+  private createSupervisor(): WorkerSupervisor {
+    return new WorkerSupervisor({
+      name: "SpeechWorker",
+      baseDelayMs: 500,
+      maxDelayMs: 5_000,
+      maxRestarts: 3,
+      windowMs: 120_000,
+      isFatalFault: (reason) =>
+        reason.includes("暂不支持离线语音运行时") ||
+        /ENOENT|MODULE_NOT_FOUND|Cannot find module/i.test(reason),
+      restart: async () => {
+        if (await this.installer.isReady()) {
+          await this.ensureWorkerReady(this.lastRequestedLanguage);
+        }
+      },
+      onPermanentFault: (reason) => {
+        veloomLogger.error("speech-worker", "离线语音推理子进程崩溃达阈值，已触发熔断保护", { reason });
+        if (this.activeSession?.engine === "local_sensevoice") {
+          this.host.emitSessionEvent({
+            type: "error",
+            sessionId: this.activeSession.id,
+            error: `本地语音引擎已进入熔断保护（${reason}）`,
+          });
+        }
+      },
+    });
+  }
+
+  getWorkerHealth(): WorkerHealthSnapshot {
+    return this.supervisor.getSnapshot();
+  }
+
+  resetWorkerSupervisor(): void {
+    this.supervisor.stop();
+    this.supervisor = this.createSupervisor();
+  }
+
+  reportWorkerCrash(reason: string): WorkerHealthSnapshot {
+    this.supervisor.reportCrash(reason);
+    return this.supervisor.getSnapshot();
   }
 
   private resolvePreferences(): SpeechPreferences {
@@ -222,6 +269,7 @@ export class SpeechService {
     const res = await this.installer.install(targetSource, (progress) => {
       this.host.emitInstallProgress(progress);
     });
+    this.resetWorkerSupervisor();
     const status = await this.getStatus();
     return { ...res, status };
   }
@@ -232,6 +280,7 @@ export class SpeechService {
 
   async uninstall() {
     this.disposeWorker();
+    this.resetWorkerSupervisor();
     const res = await this.installer.uninstall();
     const status = await this.getStatus();
     return { ...res, status };
@@ -322,6 +371,10 @@ export class SpeechService {
   }
 
   private async ensureWorkerReady(language: SpeechLanguage): Promise<void> {
+    if (this.supervisor.getSnapshot().circuitOpen) {
+      throw new Error("本地语音引擎连续异常已触发熔断保护，请检查语音包或重新安装后重试");
+    }
+    this.lastRequestedLanguage = language;
     if (
       this.worker &&
       this.workerReady &&
@@ -385,6 +438,7 @@ export class SpeechService {
 
       const failWorker = (reason: string) => {
         if (this.worker !== child) return;
+        const wasReady = this.workerReady;
         this.worker = null;
         this.workerReady = false;
         this.workerLanguage = null;
@@ -393,6 +447,9 @@ export class SpeechService {
           pending.reject(new Error(`本地语音引擎异常退出（${reason}）`));
         }
         this.pendingRpcs.clear();
+        if (wasReady) {
+          this.supervisor.reportCrash(reason);
+        }
       };
 
       child.on("error", (err) => {
@@ -469,6 +526,7 @@ export class SpeechService {
       }
       this.workerReady = true;
       this.workerLanguage = language;
+      this.supervisor.markRunning();
       this.touchWorkerIdleTimer();
     })();
     this.workerInitPromise = initPromise;
@@ -665,6 +723,7 @@ export class SpeechService {
   }
 
   dispose(): void {
+    this.supervisor.stop();
     this.installer.cancel();
     this.activeSession = null;
     this.disposeWorker();

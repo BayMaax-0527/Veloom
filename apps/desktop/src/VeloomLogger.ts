@@ -1,20 +1,18 @@
-import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { appendFile, mkdir, readdir, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { moveToSystemTrash } from "../../../packages/shared/src/SafeTrash.js";
-import { redactSensitiveText } from "./BackupConfig.js";
+import {
+  buildStructuredLogEntry,
+  createTraceId,
+  LOG_LEVEL_RANK,
+  type LogLevel,
+  redactSensitiveLogText,
+  type StructuredLogEntry,
+  setStructuredLogSink,
+} from "../../../packages/shared/src/StructuredLogger.js";
 
-export type LogLevel = "debug" | "info" | "warn" | "error";
-
-export interface StructuredLogEntry {
-  ts: string;
-  level: LogLevel;
-  area: string;
-  msg: string;
-  traceId?: string;
-  meta?: Record<string, unknown>;
-}
+export { createTraceId, type LogLevel, type StructuredLogEntry };
 
 export interface VeloomLoggerOptions {
   logsDir: string;
@@ -22,13 +20,6 @@ export interface VeloomLoggerOptions {
   maxFileBytes?: number;
   retentionDays?: number;
 }
-
-const LEVEL_RANK: Record<LogLevel, number> = {
-  debug: 10,
-  info: 20,
-  warn: 30,
-  error: 40,
-};
 
 const DEFAULT_MAX_FILE_BYTES = 10 * 1024 * 1024;
 const DEFAULT_RETENTION_DAYS = 14;
@@ -39,48 +30,11 @@ let activeConfig: Required<VeloomLoggerOptions> | null = null;
 let pendingLines: string[] = [];
 let writeChain: Promise<void> = Promise.resolve();
 
-export function createTraceId(): string {
-  return randomBytes(6).toString("hex");
-}
-
 function localDateStamp(now: Date = new Date()): string {
   const y = now.getFullYear();
   const m = String(now.getMonth() + 1).padStart(2, "0");
   const d = String(now.getDate()).padStart(2, "0");
   return `${y}-${m}-${d}`;
-}
-
-function redactMetaValue(value: unknown, depth = 0): unknown {
-  if (depth > 4) return "[MAX_DEPTH]";
-  if (value === null || value === undefined) return value;
-  if (typeof value === "string") return redactSensitiveText(value).slice(0, 600);
-  if (typeof value === "number" || typeof value === "boolean") return value;
-  if (value instanceof Error) {
-    return {
-      name: value.name,
-      message: redactSensitiveText(value.message).slice(0, 600),
-    };
-  }
-  if (Array.isArray(value)) {
-    return value.slice(0, 20).map((item) => redactMetaValue(item, depth + 1));
-  }
-  if (typeof value === "object") {
-    const out: Record<string, unknown> = {};
-    for (const [k, v] of Object.entries(value as Record<string, unknown>).slice(0, 30)) {
-      const normalized = k.replace(/[_-]/g, "").toLowerCase();
-      if (
-        /(?:apikey|password|passwd|token|secret|privatekey|authorization|authheader|bearer|cookie|credential)/.test(
-          normalized
-        )
-      ) {
-        out[k] = "[REDACTED]";
-      } else {
-        out[k] = redactMetaValue(v, depth + 1);
-      }
-    }
-    return out;
-  }
-  return redactSensitiveText(String(value)).slice(0, 300);
 }
 
 function resolveLogFileForWrite(cfg: Required<VeloomLoggerOptions>, dateStamp: string): string {
@@ -123,6 +77,20 @@ function enqueueDiskWrite(serializedLine: string): void {
       // Never recurse or crash host if disk logging fails transiently (e.g. disk full)
     });
 }
+
+function attachSharedSink(minLevel: LogLevel = "info"): void {
+  setStructuredLogSink(
+    (entry) => {
+      const effectiveMin = activeConfig?.minLevel ?? minLevel;
+      if (LOG_LEVEL_RANK[entry.level] < LOG_LEVEL_RANK[effectiveMin]) return;
+      enqueueDiskWrite(JSON.stringify(entry));
+    },
+    { minLevel }
+  );
+}
+
+// Attach pre-init buffering sink immediately so subpackage sharedLogger calls are captured from boot.
+attachSharedSink("info");
 
 export async function pruneExpiredLogFiles(
   logsDir: string,
@@ -168,6 +136,7 @@ export function initVeloomLogger(options: VeloomLoggerOptions): void {
     maxFileBytes: options.maxFileBytes ?? DEFAULT_MAX_FILE_BYTES,
     retentionDays: options.retentionDays ?? DEFAULT_RETENTION_DAYS,
   };
+  attachSharedSink(minLevel);
   try {
     mkdirSync(activeConfig.logsDir, { recursive: true, mode: 0o700 });
   } catch {
@@ -189,19 +158,10 @@ export function logRuntimeEvent(
   meta?: Record<string, unknown>,
   traceId?: string
 ): StructuredLogEntry | null {
-  const minRank = LEVEL_RANK[activeConfig?.minLevel ?? "info"];
-  if (LEVEL_RANK[level] < minRank) return null;
+  const minRank = LOG_LEVEL_RANK[activeConfig?.minLevel ?? "info"];
+  if (LOG_LEVEL_RANK[level] < minRank) return null;
 
-  const entry: StructuredLogEntry = {
-    ts: new Date().toISOString(),
-    level,
-    area: area.slice(0, 64),
-    msg: redactSensitiveText(message).slice(0, 1200),
-    ...(traceId ? { traceId } : {}),
-    ...(meta && Object.keys(meta).length > 0
-      ? { meta: redactMetaValue(meta) as Record<string, unknown> }
-      : {}),
-  };
+  const entry = buildStructuredLogEntry(level, area, message, meta, traceId);
   enqueueDiskWrite(JSON.stringify(entry));
   return entry;
 }
@@ -254,7 +214,7 @@ export function readRecentPersistedLogs(limit = 80, logsDirOverride?: string): S
                   ? parsed.level
                   : "info",
               area: typeof parsed.area === "string" ? parsed.area : "app",
-              msg: redactSensitiveText(parsed.msg),
+              msg: redactSensitiveLogText(parsed.msg),
               ...(typeof parsed.traceId === "string" ? { traceId: parsed.traceId } : {}),
               ...(parsed.meta && typeof parsed.meta === "object" ? { meta: parsed.meta } : {}),
             });
@@ -278,4 +238,5 @@ export function resetVeloomLoggerForTests(): void {
   activeConfig = null;
   pendingLines = [];
   writeChain = Promise.resolve();
+  attachSharedSink("info");
 }

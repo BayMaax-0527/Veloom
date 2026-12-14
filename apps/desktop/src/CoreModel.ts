@@ -1,6 +1,3 @@
-import type { CoreRoute } from "./CoreProvider.js";
-import type { ApiProviderProfile } from "../../../packages/shared/src/Types.js";
-import { coreApiTarget } from "./CoreEngineEndpoint.js";
 import {
   anthropicUsage,
   mapAnthropicBudget,
@@ -13,9 +10,35 @@ import {
   type ModelResponse,
   type Request,
 } from "../../../packages/context-loom/src/core/Contracts.js";
+import {
+  CircuitOpenError,
+  EndpointCircuitBreaker,
+  extractStructuredJson,
+  fetchWithResilience,
+} from "../../../packages/shared/src/LlmResilience.js";
+import { findModelSpec } from "../../../packages/shared/src/ModelRegistry.js";
+import type { ApiProviderProfile } from "../../../packages/shared/src/Types.js";
 import type { CoreAcpRunner, CoreCharge, CoreUsageReceipt } from "./CoreAcpModel.js";
+import { coreApiTarget } from "./CoreEngineEndpoint.js";
+import type { CoreRoute } from "./CoreProvider.js";
+import { veloomLogger } from "./VeloomLogger.js";
 
 const maxReplyBytes = 4 * 1024 * 1024;
+
+export interface CoreResilienceOptions {
+  maxRetries?: number;
+  breaker?: EndpointCircuitBreaker;
+  sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
+}
+
+export const coreEndpointCircuitBreaker = new EndpointCircuitBreaker({
+  failureThreshold: 5,
+  cooldownMs: 30_000,
+});
+
+export function resetCoreModelCircuitBreaker(endpoint?: string): void {
+  coreEndpointCircuitBreaker.reset(endpoint);
+}
 
 // Limit the non-streaming envelope as well as the requested completion. Never persist provider error bodies.
 async function readReply(response: Response, signal: AbortSignal) {
@@ -50,12 +73,40 @@ async function readReply(response: Response, signal: AbortSignal) {
     signal.removeEventListener("abort", stop);
     reader.releaseLock();
   }
+  let rawText: string;
   try {
-    return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks)));
+    rawText = new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks));
   } catch {
     throw new Error("模型响应不是完整的 JSON");
   }
+  try {
+    return JSON.parse(rawText);
+  } catch {
+    const repaired = extractStructuredJson<unknown>(rawText);
+    if (repaired.ok && repaired.value && typeof repaired.value === "object") {
+      return repaired.value;
+    }
+    throw new Error("模型响应不是完整的 JSON");
+  }
 }
+
+function normalizeStructuredReplyText(rawText: string): string {
+  const trimmed = rawText.trim();
+  if (!trimmed) return rawText;
+  try {
+    JSON.parse(trimmed);
+    return rawText;
+  } catch {
+    // Attempt light structural extraction only when fenced or trailing-comma JSON is detected.
+    if (!trimmed.includes("{") && !trimmed.includes("[")) return rawText;
+    const extracted = extractStructuredJson<unknown>(trimmed);
+    if (extracted.ok) {
+      return JSON.stringify(extracted.value);
+    }
+    return rawText;
+  }
+}
+
 const count = (value?: number) =>
   value != null && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
 
@@ -108,8 +159,16 @@ function detectBase64ImageMime(base64: string): "image/jpeg" | "image/png" | "im
 }
 
 function isOpenAiReasoningModel(model: string): boolean {
+  const spec = findModelSpec(model);
+  if (spec && spec.family === "openai") return spec.supportsReasoning;
   const bare = model.trim().toLowerCase().split("/").pop() ?? "";
   return /^(?:o[134](?:[-.]|$)|gpt-5(?:[-.]|$))/.test(bare);
+}
+
+function supportsGeminiReasoning(model: string): boolean {
+  const spec = findModelSpec(model);
+  if (spec && spec.family === "gemini") return spec.supportsReasoning;
+  return /gemini-(?:2\.5|3)/i.test(model);
 }
 
 function buildApiPayload(
@@ -146,7 +205,7 @@ function buildApiPayload(
     const budgetVal =
       typeof (thinkingConfig as { thinkingBudget?: number } | undefined)?.thinkingBudget === "number"
         ? Math.max(0, Number((thinkingConfig as { thinkingBudget?: number }).thinkingBudget))
-        : /gemini-(?:2\.5|3)/i.test(model)
+        : supportsGeminiReasoning(model)
           ? 8192
           : 0;
     const geminiMaxOutput = budgetVal > 0 ? Math.max(maxTokens, budgetVal + maxTokens) : maxTokens;
@@ -201,7 +260,7 @@ function parseApiReply(
       .map((b: any) => b.text)
       .join("");
     const result: ModelResponse = {
-      text,
+      text: normalizeStructuredReplyText(text),
       reported: typeof data?.model === "string" && data.model.length <= 256 ? data.model : "",
       tokens: count(usage?.totalTokens),
       inputTokens: count(usage?.inputTokens),
@@ -248,7 +307,7 @@ function parseApiReply(
     const reported =
       typeof data?.modelVersion === "string" && data.modelVersion.length <= 256 ? data.modelVersion : model;
     const result: ModelResponse = {
-      text,
+      text: normalizeStructuredReplyText(text),
       reported,
       tokens: totalTokens,
       inputTokens,
@@ -280,8 +339,9 @@ function parseApiReply(
     total_tokens: count(data?.usage?.total_tokens),
   });
   const choice = data?.choices?.[0];
+  const rawContent = typeof choice?.message?.content === "string" ? choice.message.content : "";
   const result: ModelResponse = {
-    text: typeof choice?.message?.content === "string" ? choice.message.content : "",
+    text: normalizeStructuredReplyText(rawContent),
     reported: typeof data?.model === "string" && data.model.length <= 256 ? data.model : "",
     tokens: count(usage?.totalTokens),
     inputTokens: count(usage?.inputTokens),
@@ -310,7 +370,7 @@ function parseApiReply(
   return { result, charge: reportedCharge(data?.usage) };
 }
 
-/** One completion, no tool loop, no redirects, no alternative provider or model. */
+/** One logical completion, no tool loop, no redirects, no alternative provider or model. */
 export async function coreCompletion(
   profile: ApiProviderProfile,
   model: string,
@@ -319,7 +379,8 @@ export async function coreCompletion(
   send: typeof fetch,
   onUsage?: CoreUsageReceipt,
   thoughtLevel?: string | null,
-  jpeg?: string
+  jpeg?: string,
+  resilience?: CoreResilienceOptions
 ): Promise<ModelResponse> {
   signal.throwIfAborted();
   const { url, headers, protocol } = coreApiTarget(profile, model);
@@ -336,19 +397,44 @@ export async function coreCompletion(
     imageMime = detected;
   }
   const payload = buildApiPayload(protocol, model, request, thoughtLevel, jpeg, imageMime);
-  const dispatchOnce = (bodyObj: Record<string, unknown>) =>
-    send(url.href, {
-      method: "POST",
-      headers,
-      signal,
-      redirect: "error",
-      credentials: "omit",
-      body: JSON.stringify(bodyObj),
-    }).catch(() => {
+  const maxRetries = Math.max(0, resilience?.maxRetries ?? 0);
+  const dispatchRequest = async (bodyObj: Record<string, unknown>): Promise<Response> => {
+    try {
+      return await fetchWithResilience({
+        fetchImpl: send,
+        url: url.href,
+        init: {
+          method: "POST",
+          headers,
+          signal,
+          redirect: "error",
+          credentials: "omit",
+          body: JSON.stringify(bodyObj),
+        },
+        providerName: profile.name || profile.id || protocol,
+        signal,
+        maxRetries,
+        breaker: resilience?.breaker,
+        sleep: resilience?.sleep,
+        onRetry: (info) => {
+          veloomLogger.warn("core-model", "脉络模型请求触发瞬时退避重试", {
+            stage: request.stage,
+            model,
+            attempt: info.attempt,
+            maxRetries: info.maxRetries,
+            delayMs: info.delayMs,
+            status: info.status,
+            reason: info.reason,
+          });
+        },
+      });
+    } catch (error) {
       signal.throwIfAborted();
+      if (error instanceof CircuitOpenError) throw error;
       throw new Error("模型连接失败，请核对服务地址和网络");
-    });
-  let response = await dispatchOnce(payload);
+    }
+  };
+  let response = await dispatchRequest(payload);
   if (
     protocol === "openai-compatible" &&
     !response.redirected &&
@@ -377,7 +463,7 @@ export async function coreCompletion(
       changed = true;
     }
     if (changed) {
-      response = await dispatchOnce(fallbackPayload);
+      response = await dispatchRequest(fallbackPayload);
     }
   }
   if (response.redirected || !response.ok) {
@@ -403,7 +489,8 @@ export async function coreEngineCompletion(
   onUsage?: CoreUsageReceipt,
   beforeSend?: () => Promise<void>,
   jpeg?: string,
-  acpRunner?: CoreAcpRunner
+  acpRunner?: CoreAcpRunner,
+  resilience?: CoreResilienceOptions
 ): Promise<ModelResponse> {
   signal.throwIfAborted();
   check(!route.unavailable, route.unavailable ?? "所选模型不可用");
@@ -419,5 +506,19 @@ export async function coreEngineCompletion(
   const { provider, profile, model, thoughtLevel } = route;
   check(profile && provider === "api:" + profile.id, "所选模型与接口实例不匹配");
   if (beforeSend) await beforeSend();
-  return coreCompletion(profile, model, request, signal, send, onUsage, thoughtLevel, jpeg);
+  const effectiveResilience: CoreResilienceOptions = resilience ?? {
+    maxRetries: 2,
+    breaker: coreEndpointCircuitBreaker,
+  };
+  return coreCompletion(
+    profile,
+    model,
+    request,
+    signal,
+    send,
+    onUsage,
+    thoughtLevel,
+    jpeg,
+    effectiveResilience
+  );
 }

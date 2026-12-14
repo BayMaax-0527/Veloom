@@ -1,3 +1,4 @@
+import { veloomLogger } from "./VeloomLogger.js";
 import { randomUUID } from "node:crypto";
 import { dirname, relative } from "node:path";
 import * as acp from "@agentclientprotocol/sdk";
@@ -547,7 +548,9 @@ export async function ensureLiveSession(
 
       if (ev.type === "tool_call_update") {
         if (ev.status === "completed") {
-          void syncNewDraftsFromDisk(rt).catch((error) => console.error("读取修订草稿失败", error));
+          void syncNewDraftsFromDisk(rt).catch((error) =>
+            veloomLogger.error("acp-session", "读取修订草稿失败", { error })
+          );
         }
         const running = findActiveRunningTool(entry.currentBlocks);
         if (running) {

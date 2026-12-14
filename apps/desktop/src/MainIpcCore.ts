@@ -1,6 +1,7 @@
+import { registerCoreSettingsIpc } from "./MainIpcSettings.js";
 import { mkdir, realpath, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
-import { dialog, nativeTheme, shell } from "electron";
+import { dialog } from "electron";
 import { z } from "zod";
 import {
   buildApiProviderInfo,
@@ -18,38 +19,28 @@ import { createTextFile, isExistingFile } from "../../../packages/shared/src/Pro
 import type {
   AcpProviderId,
   ApiProviderProfile,
-  AppPreferencesPatch,
-  PermissionPolicy,
   PromptAttachment,
   ProviderConfigState,
   ProviderId,
-  ThemePreference,
 } from "../../../packages/shared/src/Types.js";
 import { applyAcpMode, probeProviderConfig } from "./MainAcpSession.js";
-import { invalidateProviderLaunchCache } from "./AcpProviderLaunchRegistry.js";
-import { warmAllReadyProvidersSilently } from "./AcpProviderLaunchSync.js";
-import { invalidateProviderMentionCache, listProviderMentionContext } from "./ProviderMentionContext.js";
+import { listProviderMentionContext } from "./ProviderMentionContext.js";
 import { detectDesktopAcpProviders } from "./MainIpcCliAgents.js";
 import { registerSearchAndUsageIpc } from "./MainIpcSearchUsage.js";
 import { registerUsabilityIpc } from "./MainIpcUsability.js";
 import {
-  applyPreferencesSideEffects,
-  prepareGlobalShortcut,
   assertInsideProject,
   buildCliSpawnEnv,
   bumpSessionRevision,
   clearTurnPermissions,
-  closeAllLiveSessions,
   closeLiveSession,
   electronFetch,
   sendEvent,
   notifyLoom2Updated,
   type MainRuntime,
-  testNetworkProxy,
 } from "./MainRuntime.js";
 import { cleanupSessionCliScreenshots } from "./CliToolMediaStore.js";
 import { executeChatTurn } from "./MainTurnExecution.js";
-import { syncQuickCaptureWindowTheme } from "./QuickCaptureWindow.js";
 import { compactSessionHistory } from "./SettingsSystemIpc.js";
 import { coreProvider, observeChatInstances, sameCorePlanCredentials } from "./CoreProvider.js";
 import { createScopedIpcRegistrar } from "./SecureIpc.js";
@@ -683,125 +674,6 @@ export function registerCoreIpc(rt: MainRuntime): void {
     }
   );
 
-  handle("veloom:settings:getPermissionPolicy", () => rt.configStore.getPermissionPolicy());
-  handle("veloom:settings:setPermissionPolicy", async (_e, policy: Partial<PermissionPolicy>) => {
-    const updated = await rt.configStore.setPermissionPolicy(policy);
-    if (
-      policy.autoApproveProjectReads === false ||
-      policy.autoApproveProjectWrites === false ||
-      policy.requireConfirmForExternalWrites === true ||
-      policy.rememberSessionApprovals === false
-    ) {
-      for (const approvals of rt.apiSessionApprovedPermissions.values()) {
-        for (const key of approvals) {
-          if (policy.autoApproveProjectReads === false && key.startsWith('["read",')) approvals.delete(key);
-          if (
-            policy.autoApproveProjectWrites === false &&
-            (key.startsWith("edit::") || key.startsWith("office_edit::") || key.includes('"office_generate"'))
-          ) {
-            approvals.delete(key);
-          }
-        }
-      }
-      for (const entry of rt.liveSessions.values()) {
-        entry.approvedPermissionKeys.clear();
-      }
-    }
-    return updated;
-  });
-  handle("veloom:settings:clearSessionApprovals", () => {
-    let cleared = 0;
-    for (const entry of rt.liveSessions.values()) {
-      if (entry.approvedPermissionKeys.size > 0) {
-        entry.approvedPermissionKeys.clear();
-        cleared += 1;
-      }
-    }
-    cleared += rt.apiSessionApprovedPermissions.size;
-    rt.apiSessionApprovedPermissions.clear();
-    return { ok: true, clearedSessions: cleared };
-  });
-  handle("veloom:settings:getPreferences", () => rt.configStore.getAppPreferences());
-  handle("veloom:settings:setPreferences", async (_e, patch: AppPreferencesPatch) => {
-    const prevOverrides = JSON.stringify(rt.cachedPreferences.cliOverrides);
-    const prevRuntimeEnv = JSON.stringify(rt.cachedPreferences.runtimeEnv);
-    const prevInstallDir = rt.cachedPreferences.cliInstallDir ?? "";
-    const prevProxy = JSON.stringify(rt.cachedPreferences.networkProxy);
-    const updated = await rt.configStore.setAppPreferences(
-      patch,
-      patch.globalShortcut === undefined ? undefined : (prefs) => prepareGlobalShortcut(prefs.globalShortcut)
-    );
-    const previous = rt.cachedPreferences;
-    rt.cachedPreferences = updated;
-    await applyPreferencesSideEffects(updated, false);
-    if (patch.theme !== undefined) syncQuickCaptureWindowTheme(rt);
-    const cliEnvChanged =
-      JSON.stringify(updated.cliOverrides) !== prevOverrides ||
-      JSON.stringify(updated.runtimeEnv) !== prevRuntimeEnv ||
-      (updated.cliInstallDir ?? "") !== prevInstallDir;
-    const proxyChanged = JSON.stringify(updated.networkProxy) !== prevProxy;
-    if (cliEnvChanged) {
-      rt.providerConfigCache.clear();
-      invalidateProviderLaunchCache();
-      invalidateProviderMentionCache();
-      await closeAllLiveSessions(rt);
-      warmAllReadyProvidersSilently(rt);
-    }
-    if (cliEnvChanged || proxyChanged) {
-      await rt.loomCore?.settingsChanged?.();
-    } else if (
-      [
-        "loomBackgroundProviderId",
-        "loomBackgroundModelId",
-        "loomBackgroundThoughtLevel",
-        "loomLightProviderId",
-        "loomLightModelId",
-        "loomLightThoughtLevel",
-        "defaultProviderId",
-        "defaultModelId",
-        "defaultThoughtLevel",
-      ].some((k) => k in patch)
-    ) {
-      const [profiles, acpProviders] = await Promise.all([
-        rt.configStore.listApiProfiles().catch(() => null),
-        detectDesktopAcpProviders(rt).catch(() => []),
-      ]);
-      if (
-        !profiles ||
-        coreProvider(previous, profiles, acpProviders).engine !==
-          coreProvider(updated, profiles, acpProviders).engine
-      ) {
-        await rt.loomCore.settingsChanged();
-      }
-    }
-    return updated;
-  });
-  handle("veloom:settings:pickCliExecutable", async () => {
-    const result = await dialog.showOpenDialog({
-      title: "选择本机 CLI 可执行文件",
-      properties: ["openFile", "showHiddenFiles"],
-    });
-    if (result.canceled || result.filePaths.length === 0) return null;
-    return result.filePaths[0];
-  });
-  handle(
-    "veloom:settings:setThemeSource",
-    (_e, theme: ThemePreference) => {
-      const normalized: ThemePreference =
-        theme === "dark" || theme === "light" || theme === "system" ? theme : "system";
-      nativeTheme.themeSource = normalized;
-      syncQuickCaptureWindowTheme(rt);
-      return { ok: true, resolvedTheme: nativeTheme.shouldUseDarkColors ? "dark" : "light" };
-    },
-    { argsSchema: z.tuple([z.enum(["dark", "light", "system"])]) }
-  );
-  handle("veloom:settings:openDataDir", async () => {
-    await shell.openPath(rt.dataDir);
-    return { ok: true, path: rt.dataDir };
-  });
-  handle("veloom:settings:testProxy", async (_e, proxyUrl: string) => testNetworkProxy(proxyUrl), {
-    argsSchema: z.tuple([z.string()]),
-  });
-
+  registerCoreSettingsIpc(rt);
   registerSearchAndUsageIpc(rt);
 }

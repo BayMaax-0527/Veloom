@@ -1,3 +1,4 @@
+import { sendTypedRendererEvent } from "./SecureIpcPush.js";
 import { join } from "node:path";
 import { app, BrowserWindow, Menu, nativeImage, nativeTheme, session, Tray } from "electron";
 import { buildHostWindowCsp } from "../../../packages/shared/src/HtmlPreviewCsp.js";
@@ -153,9 +154,7 @@ export function sendAppNavigate(rt: MainRuntime, payload: AppNavigatePayload): v
   showMainWindow(rt);
   if (rt.mainWindow && !rt.mainWindow.isDestroyed()) {
     const dispatch = () => {
-      if (rt.mainWindow && !rt.mainWindow.isDestroyed()) {
-        rt.mainWindow.webContents.send("veloom:tray:navigate", payload);
-      }
+      sendTypedRendererEvent(rt.mainWindow, "veloom:tray:navigate", payload);
     };
     if (rt.mainWindow.webContents.isLoading()) {
       rt.mainWindow.webContents.once("did-finish-load", dispatch);

@@ -176,7 +176,9 @@ test("HtmlPreviewCsp strips author CSP meta tags and enforces strict host/srcDoc
 test("100% of parameterized desktop IPC channels have Zod argsSchema coverage", () => {
   const ipcFiles = [
     "apps/desktop/src/BackupIpc.ts",
+    "apps/desktop/src/CoreLoomIpc.ts",
     "apps/desktop/src/MainIpcCore.ts",
+    "apps/desktop/src/MainIpcSettings.ts",
     "apps/desktop/src/MainIpcSearchUsage.ts",
     "apps/desktop/src/MainIpcPlugins.ts",
     "apps/desktop/src/MainIpcPluginConnectors.ts",
@@ -224,10 +226,33 @@ test("100% of parameterized desktop IPC channels have Zod argsSchema coverage", 
     visit(sf);
   }
 
-  assert.deepEqual(
-    unvalidated,
-    [],
-    `Parameterized IPC channels missing Zod argsSchema: ${unvalidated.join(", ")}`
+  // Also AST-verify CoreLoomIpc.ts handle("<method>", core.<method>) registrations
+  {
+    const coreIpcSrc = readFileSync(join(REPO_ROOT, "apps/desktop/src/CoreLoomIpc.ts"), "utf8");
+    const coreSf = ts.createSourceFile("CoreLoomIpc.ts", coreIpcSrc, ts.ScriptTarget.ES2023, true);
+    const visitCore = (n: ts.Node) => {
+      if (ts.isCallExpression(n) && n.expression.getText(coreSf) === "handle") {
+        const arg0 = n.arguments[0];
+        if (arg0 && ts.isStringLiteral(arg0)) {
+          const fullCh = `veloom:core:${arg0.text}`;
+          if (!DEFAULT_IPC_ARGS_SCHEMAS[fullCh]) {
+            unvalidated.push(`CoreLoomIpc.ts:${fullCh}`);
+          }
+        }
+      }
+      ts.forEachChild(n, visitCore);
+    };
+    visitCore(coreSf);
+  }
+
+  assert.deepEqual(unvalidated, [], `IPC channels missing Zod argsSchema: ${unvalidated.join(", ")}`);
+
+  // Ban hollow z.looseObject({}) placeholders in IpcSchemas.ts
+  const ipcSchemasSrc = readFileSync(join(REPO_ROOT, "apps/desktop/src/IpcSchemas.ts"), "utf8");
+  assert.doesNotMatch(
+    ipcSchemasSrc,
+    /z\.looseObject\(\{\s*\}\)/,
+    "IpcSchemas.ts must not contain any hollow z.looseObject({}) placeholder schemas"
   );
   // Also confirm every parameterized CoreLoomIpc channel has a schema in DEFAULT_IPC_ARGS_SCHEMAS
   for (const coreCh of [

@@ -1,3 +1,5 @@
+import type { VeloomPushEventMap } from "../../../packages/shared/src/IpcContract.js";
+import { sendTypedRendererEvent } from "./SecureIpcPush.js";
 import { session, systemPreferences } from "electron";
 import { z } from "zod";
 import type {
@@ -13,13 +15,13 @@ import { hideQuickCaptureWindow } from "./QuickCaptureWindow.js";
 import { createScopedIpcRegistrar } from "./SecureIpc.js";
 import { SpeechService } from "./SpeechService.js";
 
-function broadcastSpeechChannel(rt: MainRuntime, channel: string, payload: unknown): void {
-  if (rt.mainWindow && !rt.mainWindow.isDestroyed()) {
-    rt.mainWindow.webContents.send(channel, payload);
-  }
-  if (rt.quickCaptureWindow && !rt.quickCaptureWindow.isDestroyed()) {
-    rt.quickCaptureWindow.webContents.send(channel, payload);
-  }
+function broadcastSpeechChannel<C extends "veloom:speech:installProgress" | "veloom:speech:event">(
+  rt: MainRuntime,
+  channel: C,
+  payload: VeloomPushEventMap[C]
+): void {
+  sendTypedRendererEvent(rt.mainWindow, channel, payload);
+  sendTypedRendererEvent(rt.quickCaptureWindow, channel, payload);
 }
 
 async function resolveMicPermission(

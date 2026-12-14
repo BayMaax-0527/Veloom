@@ -1,3 +1,4 @@
+import { runInlineAiRewriteAction } from "./UseChatInlineRewrite.js";
 import { createSendingSession } from "./ChatSendSession.js";
 import { useCallback, useRef, useState } from "react";
 import {
@@ -24,7 +25,6 @@ import type { WorkbenchTabs } from "../components/RightWorkbenchPane.js";
 import type { SpaceCategory } from "../components/SpaceView.js";
 import {
   addReference,
-  buildProjectReference,
   type AppNavTab,
   type InlineAiTaskState,
   type ProjectComposerCache,
@@ -32,7 +32,6 @@ import {
   type SpaceLocation,
 } from "./AppTypes.js";
 import { createChatSecondaryActions } from "./UseChatSecondaryActions.js";
-import { saveSessionDraft } from "./WorkspaceSessionStorage.js";
 import { useRejectedChatDraft, type MatterAccess, type SetChatAttachments } from "./UseMatterDrafts.js";
 import type { useChatText, useChatSessionMemory } from "./UseChatSessionMemory.js";
 import { hasChatPayload } from "../components/ComposerHelpers.js";
@@ -617,110 +616,31 @@ export function useChatActions(params: UseChatActionsParams) {
     }
   }
 
-  async function handleRunInlineAiRewrite(inputPayload: {
-    filePath: string;
-    label: string;
-    prompt: string;
-  }): Promise<{ requestId: string; sessionId: string } | null> {
-    const projectId = activeProjectId;
-    if (!projectId || !activeProject) {
-      flashSessionToast("请先选择一个项目");
-      return null;
-    }
-    const key = activeSessionId ?? `new:${projectId}`;
-    if (isStreaming || sending.current.has(key)) {
-      flashSessionToast("当前对话正在运行中，请稍候再发起改写");
-      return null;
-    }
-
-    const requestId = `rewrite-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-    sending.current.add(key);
-    setSendingKey(key);
-    let sessionId = activeSessionId;
-    const ref = buildProjectReference(activeProject, inputPayload.filePath);
-    const sentAttachments = ref ? [ref] : [];
-    try {
-      if (!sessionId) {
-        const created = await window.veloom.sessions.create(projectId, draftProviderId);
-        let finalSession = created;
-        if (
-          created.providerId !== draftProviderId ||
-          draftModelId ||
-          draftThoughtLevel ||
-          draftModeId ||
-          draftLoomRef
-        ) {
-          const res = await window.veloom.sessions.updateConfig(created.id, {
-            providerId: draftProviderId,
-            modelId: draftModelId,
-            thoughtLevel: draftThoughtLevel,
-            modeId: draftModeId,
-            loomReferenceEnabled: draftLoomRef,
-          });
-          finalSession = res.session;
-        }
-        if (displayedProjectId.current !== projectId || activeSessionRef.current !== null) return null;
-        setSessions((prev) => [finalSession, ...prev.filter((s) => s.id !== finalSession.id)]);
-        saveSessionDraft(projectId, null, "");
-        setActiveSessionId(finalSession.id);
-        activeSessionRef.current = finalSession.id;
-        sessionId = finalSession.id;
-        sending.current.add(sessionId);
-        setSendingKey(sessionId);
-      }
-
-      const optimisticUser: MessageRecord = {
-        id: `local-${Date.now()}`,
-        sessionId,
-        role: "user",
-        content: inputPayload.prompt,
-        thought: "",
-        toolCalls: [],
-        attachments: sentAttachments.length > 0 ? sentAttachments : undefined,
-        providerId: currentProviderId,
-        createdAt: new Date().toISOString(),
-      };
-      if (activeSessionRef.current === sessionId) {
-        setMessages((prev) => [...prev, optimisticUser]);
-      }
-
-      setInlineAiTasksByFile((prev) => ({
-        ...prev,
-        [inputPayload.filePath]: {
-          requestId,
-          filePath: inputPayload.filePath,
-          sessionId: sessionId!,
-          label: inputPayload.label,
-          phase: "running",
-          dismissed: false,
-        },
-      }));
-
-      const result = await window.veloom.chat.send(
-        sessionId,
-        inputPayload.prompt,
-        sentAttachments.length ? sentAttachments : undefined
-      );
-      if (!result.ok) {
-        throw new Error(result.error || "发送改写指令失败");
-      }
-      return { requestId, sessionId };
-    } catch (error) {
-      setInlineAiTasksByFile((prev) => {
-        const cur = prev[inputPayload.filePath];
-        if (!cur || cur.requestId !== requestId) return prev;
-        const next = { ...prev };
-        delete next[inputPayload.filePath];
-        return next;
-      });
-      flashSessionToast(error instanceof Error ? error.message : String(error));
-      return null;
-    } finally {
-      sending.current.delete(key);
-      if (sessionId) sending.current.delete(sessionId);
-      setSendingKey((previous) => (previous === key || previous === sessionId ? null : previous));
-    }
-  }
+  const handleRunInlineAiRewrite = (inputPayload: { filePath: string; label: string; prompt: string }) =>
+    runInlineAiRewriteAction(
+      {
+        activeProjectId,
+        activeProject,
+        activeSessionId,
+        isStreaming,
+        sendingRef: sending,
+        setSendingKey,
+        draftProviderId,
+        draftModelId,
+        draftThoughtLevel,
+        draftModeId,
+        draftLoomRef,
+        currentProviderId,
+        displayedProjectId,
+        activeSessionRef,
+        setSessions,
+        setActiveSessionId,
+        setMessages,
+        setInlineAiTasksByFile,
+        flashSessionToast,
+      },
+      inputPayload
+    );
 
   function handleOpenInlineAiReply(filePath: string) {
     const task = inlineAiTasksByFile[filePath];

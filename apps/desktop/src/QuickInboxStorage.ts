@@ -1,3 +1,4 @@
+import { veloomLogger } from "./VeloomLogger.js";
 import { createHash } from "node:crypto";
 import { lstatSync } from "node:fs";
 import { basename, extname, join, resolve } from "node:path";
@@ -166,7 +167,7 @@ export async function commitInboxFiles(changes: FileChange[]): Promise<void> {
       rolledBack = true;
     } finally {
       if ((committed || rolledBack) && !(await tx.cleanup(!committed))) {
-        console.warn("收集箱文件事务已结束，仍有暂存区未移入废纸篓");
+        veloomLogger.warn("quick-inbox", "收集箱文件事务已结束，仍有暂存区未移入废纸篓");
       }
     }
   }

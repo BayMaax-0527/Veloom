@@ -1,3 +1,4 @@
+import { sharedLogger } from "../../shared/src/StructuredLogger.js";
 import { createHash } from "node:crypto";
 import type { Dirent } from "node:fs";
 import {
@@ -251,7 +252,7 @@ async function migrateLegacyEnabledDingtalkIfNeeded(
     await cp(templateDir, targetDir, { recursive: true, force: false, errorOnExist: true });
   } catch (error) {
     if (!isExistingFile(error)) {
-      console.warn("旧版钉钉连接器自动迁移到用户插件目录失败", error);
+      sharedLogger.warn("config-store", "旧版钉钉连接器自动迁移到用户插件目录失败", { error });
     }
   }
 }
@@ -771,7 +772,7 @@ export function createOrUpdateCliPluginOp(
       } catch (error) {
         const code = (error as NodeJS.ErrnoException).code;
         if (code !== "ENOTEMPTY" && code !== "ENOENT")
-          console.warn("旧的 CLI 插件说明已停用，清理失败", error);
+          sharedLogger.warn("config-store", "旧的 CLI 插件说明已停用，清理失败", { error });
       }
     }
     return ctx.listPlugins();

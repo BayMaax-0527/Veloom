@@ -4,8 +4,6 @@ import type {
   AcpProviderId,
   ActiveCanvasState,
   AppPreferencesPatch,
-  CliAuthEvent,
-  CliInstallEvent,
   CliInstallRequest,
   DraftResolutionInput,
   ApiProviderProfile,
@@ -15,12 +13,31 @@ import type {
   PromptAttachment,
   ProviderId,
   ScheduledTaskInput,
-  StreamEvent,
-  TerminalEvent,
   ThemePreference,
   UsageRange,
+  IpcInvokeArgs,
+  IpcInvokeResult,
   VeloomApi,
+  VeloomPushChannel,
+  VeloomPushEventMap,
+  VeloomTypedInvokeChannel,
 } from "../../../packages/shared/src/Types.js";
+
+export function invokeContract<C extends VeloomTypedInvokeChannel>(
+  channel: C,
+  ...args: IpcInvokeArgs<C>
+): Promise<IpcInvokeResult<C>> {
+  return ipcRenderer.invoke(channel, ...args) as Promise<IpcInvokeResult<C>>;
+}
+
+function subscribePushEvent<C extends VeloomPushChannel>(
+  channel: C,
+  listener: (payload: VeloomPushEventMap[C]) => void
+): () => void {
+  const wrapped = (_event: Electron.IpcRendererEvent, payload: VeloomPushEventMap[C]) => listener(payload);
+  ipcRenderer.on(channel, wrapped);
+  return () => ipcRenderer.removeListener(channel, wrapped);
+}
 
 const api: VeloomApi = {
   providers: {
@@ -46,16 +63,8 @@ const api: VeloomApi = {
     setCliHidden: (providerId: string, hidden: boolean) =>
       ipcRenderer.invoke("veloom:providers:setCliHidden", providerId, Boolean(hidden)),
     pickCliInstallDir: () => ipcRenderer.invoke("veloom:providers:pickCliInstallDir"),
-    onCliInstallEvent: (listener: (event: CliInstallEvent) => void) => {
-      const wrapped = (_event: Electron.IpcRendererEvent, payload: CliInstallEvent) => listener(payload);
-      ipcRenderer.on("veloom:providers:cliInstallEvent", wrapped);
-      return () => ipcRenderer.removeListener("veloom:providers:cliInstallEvent", wrapped);
-    },
-    onCliAuthEvent: (listener: (event: CliAuthEvent) => void) => {
-      const wrapped = (_event: Electron.IpcRendererEvent, payload: CliAuthEvent) => listener(payload);
-      ipcRenderer.on("veloom:providers:cliAuthEvent", wrapped);
-      return () => ipcRenderer.removeListener("veloom:providers:cliAuthEvent", wrapped);
-    },
+    onCliInstallEvent: (listener) => subscribePushEvent("veloom:providers:cliInstallEvent", listener),
+    onCliAuthEvent: (listener) => subscribePushEvent("veloom:providers:cliAuthEvent", listener),
     listApiProfiles: () => ipcRenderer.invoke("veloom:providers:listApiProfiles"),
     upsertApiProfile: (profile: ApiProviderProfile) =>
       ipcRenderer.invoke("veloom:providers:upsertApiProfile", profile),
@@ -212,11 +221,7 @@ const api: VeloomApi = {
     resize: (id: string, cols: number, rows: number) =>
       ipcRenderer.invoke("veloom:terminal:resize", id, cols, rows),
     kill: (id: string) => ipcRenderer.invoke("veloom:terminal:kill", id),
-    onEvent: (listener: (event: TerminalEvent) => void) => {
-      const wrapped = (_event: Electron.IpcRendererEvent, payload: TerminalEvent) => listener(payload);
-      ipcRenderer.on("veloom:terminal:event", wrapped);
-      return () => ipcRenderer.removeListener("veloom:terminal:event", wrapped);
-    },
+    onEvent: (listener) => subscribePushEvent("veloom:terminal:event", listener),
   },
   schedules: {
     list: (projectId: string) => ipcRenderer.invoke("veloom:schedules:list", projectId),
@@ -286,11 +291,7 @@ const api: VeloomApi = {
       ipcRenderer.invoke("veloom:chat:respondPermission", requestId, optionId),
     respondElicitation: (requestId, decision, sessionId) =>
       ipcRenderer.invoke("veloom:chat:respondElicitation", requestId, decision, sessionId),
-    onEvent: (listener: (event: StreamEvent) => void) => {
-      const wrapped = (_event: Electron.IpcRendererEvent, payload: StreamEvent) => listener(payload);
-      ipcRenderer.on("veloom:event", wrapped);
-      return () => ipcRenderer.removeListener("veloom:event", wrapped);
-    },
+    onEvent: (listener) => subscribePushEvent("veloom:event", listener),
   },
   extensions: {
     listMcpServers: () => ipcRenderer.invoke("veloom:ext:listMcp"),

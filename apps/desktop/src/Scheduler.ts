@@ -1,3 +1,4 @@
+import { veloomLogger } from "./VeloomLogger.js";
 import {
   applyStreamEventToBlocks,
   extractLegacySummaryFromBlocks,
@@ -117,7 +118,7 @@ export class TaskScheduler {
           this.runTask(task.id, slot);
         }
       } catch (error) {
-        console.error("定时任务调度跳过异常任务", task.id, error);
+        veloomLogger.error("scheduler", "定时任务调度跳过异常任务", { taskId: task.id, error });
       }
     }
   }
@@ -157,7 +158,9 @@ export class TaskScheduler {
           this.releaseSlot();
         }
       })
-      .catch((error) => console.error("定时任务记录失败", error))
+      .catch((error) => {
+        veloomLogger.error("scheduler", "定时任务记录失败", { error });
+      })
       .finally(() => this.running.delete(task.id));
     this.running.set(taskId, { controller, completion });
     this.deps.onRunUpdated(taskId, run);

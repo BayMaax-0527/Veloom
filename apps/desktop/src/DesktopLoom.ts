@@ -1,3 +1,4 @@
+import { sendTypedRendererEvent } from "./SecureIpcPush.js";
 import { randomUUID } from "node:crypto";
 import { GLOBAL_LOOM_ID, type LoomActionItem } from "../../../packages/shared/src/LoomTypes.js";
 import type {
@@ -147,8 +148,7 @@ export class DesktopLoom implements LoomCoreBridge, SnapshotPort {
       (job, signal) => requireItem(this.current, "任务已停止").handle(job, signal),
       ({ token, progress }) => {
         if (this.closing || this.current?.token !== token) return;
-        const window = this.rt.mainWindow;
-        if (window && !window.isDestroyed()) window.webContents.send("veloom:core:progress", progress);
+        sendTypedRendererEvent(this.rt.mainWindow, "veloom:core:progress", progress);
       },
       (message) => {
         if (this.connection !== worker) return;

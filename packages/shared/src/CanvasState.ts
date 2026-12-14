@@ -1,3 +1,4 @@
+import { sharedLogger } from "./StructuredLogger.js";
 import { createHash, randomUUID } from "node:crypto";
 import { readdir, readFile } from "node:fs/promises";
 import { join, relative } from "node:path";
@@ -33,7 +34,8 @@ export async function readCanvasDrafts(dir: string, legacyFile?: string): Promis
       }
     } catch (error) {
       if (!isMissingFile(error) && !(error instanceof SyntaxError)) throw error;
-      if (error instanceof SyntaxError) console.error("旧草稿文件格式有误，原文件已保留");
+      if (error instanceof SyntaxError)
+        sharedLogger.error("canvas-state", "旧草稿文件格式有误，原文件已保留");
     }
   }
   const entries = await readdir(dir).catch((error: unknown) => {
@@ -51,14 +53,11 @@ export async function readCanvasDrafts(dir: string, legacyFile?: string): Promis
           if (parsed && typeof parsed.draftId === "string" && typeof parsed.createdAt === "string") {
             drafts.set(parsed.draftId, parsed as CanvasDraftRecord);
           } else {
-            console.warn(`跳过结构无效的草稿文件：${name}`);
+            sharedLogger.warn("canvas-state", `跳过结构无效的草稿文件：${name}`);
           }
         } catch (error) {
           if (!isMissingFile(error)) {
-            console.warn(
-              `跳过损坏的草稿文件 ${name}：`,
-              error instanceof Error ? error.message : String(error)
-            );
+            sharedLogger.warn("canvas-state", `跳过损坏的草稿文件 ${name}`, { error });
           }
         }
       })
