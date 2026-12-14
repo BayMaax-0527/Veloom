@@ -73,7 +73,7 @@ export function EditorMenu({
     const close = (e: PointerEvent) => {
       if (!isWithinCascadingGroup(e.target, root.current, menuGroupId)) setOpen(false);
     };
-    const escape = (e: KeyboardEvent) => {
+    const onEscape = (e: KeyboardEvent) => {
       if (e.key !== "Escape" || !root.current?.getClientRects().length || !(e.target instanceof Element)) return;
       const host = root.current.closest(MENU_HOST_SELECTOR);
       if (!host || e.target.closest(MENU_HOST_SELECTOR) !== host) return;
@@ -86,11 +86,11 @@ export function EditorMenu({
     };
     const onBlur = () => setOpen(false);
     document.addEventListener("pointerdown", close);
-    document.addEventListener("keydown", escape);
+    document.addEventListener("keydown", onEscape);
     window.addEventListener("blur", onBlur);
     return () => {
       document.removeEventListener("pointerdown", close);
-      document.removeEventListener("keydown", escape);
+      document.removeEventListener("keydown", onEscape);
       window.removeEventListener("blur", onBlur);
     };
   }, [open, menuGroupId, submenu.activeKey, submenu.closeSubmenuImmediate]);

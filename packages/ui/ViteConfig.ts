@@ -10,7 +10,7 @@ function resolveManualChunk(id: string): string | undefined {
   if (!normalized.includes("/node_modules/")) return undefined;
   if (normalized.includes("/node_modules/pdfjs-dist/")) return "vendor-pdf";
   if (normalized.includes("/node_modules/@xterm/")) return "vendor-terminal";
-  if (normalized.includes("/node_modules/@xyflow/") || normalized.includes("/node_modules/@dagrejs/")) {
+  if (normalized.includes("/node_modules/@xyflow/")) {
     return "vendor-flow";
   }
   if (normalized.includes("/node_modules/lucide-react/")) return "vendor-icons";

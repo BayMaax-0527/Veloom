@@ -264,7 +264,7 @@
 
 /* Indented Thought Body (DSH ReasoningRow .thinkBody: 22px indent, clean quiet prose) */
 .tl-thought-body {
-  padding: 4px 0 6px 22px;
+  padding: 4px 0 6px 24px;
   border: 0;
   background: transparent;
   white-space: pre-wrap;
@@ -279,7 +279,7 @@
 
 /* Indented Tool / Terminal / Diff Card (DSH TerminalBlock parity) */
 .tl-disc-body {
-  padding: 6px 0 6px 22px;
+  padding: 6px 0 6px 24px;
   min-width: 0;
 }
 
@@ -702,7 +702,7 @@
 }
 
 .tl-loom-recall-body {
-  margin: 4px 0 6px 22px;
+  margin: 4px 0 6px 24px;
   display: flex;
   flex-direction: column;
   gap: 6px;

@@ -1,0 +1,9 @@
+{
+  "name": "@veloom/context-loom",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./core/*": "./src/core/*.ts"
+  }
+}

@@ -228,10 +228,11 @@
     0 10px 24px -6px rgba(0, 0, 0, 0.44);
   --vl-modal-hl-bg: color-mix(in srgb, var(--vl-accent) 21%, transparent);
   --vl-modal-hl-ink: var(--vl-palette-blue-100);
-  --vl-modal-switch-off: #3c404a;
-  --vl-modal-switch-on: #4c74d4;
+  --vl-modal-switch-off: var(--vl-layer-3);
+  --vl-modal-switch-on: color-mix(in srgb, var(--vl-accent) 58%, var(--vl-bg));
   --vl-modal-green-ring: color-mix(in srgb, var(--vl-success-ink) 16%, transparent);
   --vl-switch-thumb-off: var(--vl-palette-gray-400);
+  --vl-kbd-shadow: 0 1px 0 rgba(0, 0, 0, 0.28);
 
   /* ── Component Tokens: Quick Chat Launcher & Panel (Dark) ── */
   --vl-quick-launcher-bg: var(--vl-palette-white);
@@ -243,14 +244,14 @@
     0 8px 22px -6px rgba(0, 0, 0, 0.36);
 
   /* ── Component Tokens: Unified Document & Canvas Stage (Dark) ── */
-  --vl-doc-stage-bg: #121316;
-  --vl-doc-paper-bg: #1d1e22;
+  --vl-doc-stage-bg: var(--vl-bg);
+  --vl-doc-paper-bg: var(--vl-layer-1);
   --vl-doc-paper-border: rgba(255, 255, 255, 0.085);
   --vl-doc-paper-shadow: 0 2px 12px rgba(0, 0, 0, 0.36);
-  --vl-canvas-stage-bg: #16171b;
+  --vl-canvas-stage-bg: var(--vl-bg);
   --vl-canvas-dot-color: rgba(255, 255, 255, 0.08);
   --vl-minimap-mask: rgba(0, 0, 0, 0.42);
-  --vl-statusbar-bg: #17181c;
+  --vl-statusbar-bg: var(--vl-side);
   --vl-html-frame-pad: var(--vl-space-3);
   --vl-html-frame-bg: var(--vl-doc-stage-bg);
   --vl-html-frame-radius: var(--vl-radius-md);

@@ -99,31 +99,36 @@ export async function writeMarkdown(dir: Directory, title: string, markdown: str
           (await handle.stat({ bigint:true })).ctimeNs !== born.ctimeNs) return uncertain;
         if (!allowed()) issue = "changed";
       }
-      if (issue) {
-        // Only recycle this exact empty reservation. Never touch a replacement, a link or
-        // another writer's contents even if it appeared under the same filename.
-        await handle.close();
-        if (!await dir.current()) return uncertain;
-        const current = await info(path);
-        if (!same(born, current) || current.ctimeNs !== born.ctimeNs || current.nlink !== 1n ||
-          current.size !== 0n || !current.isFile()) return uncertain;
-        await trashBackupPath(path);
-        return { status: "failed", issue };
+      let closed = false;
+      try {
+        if (issue) {
+          // Only recycle this exact empty reservation. Never touch a replacement, a link or
+          // another writer's contents even if it appeared under the same filename.
+          closed = true;
+          await handle.close();
+          if (!await dir.current()) return uncertain;
+          const current = await info(path);
+          if (!same(born, current) || current.ctimeNs !== born.ctimeNs || current.nlink !== 1n ||
+            current.size !== 0n || !current.isFile()) return uncertain;
+          await trashBackupPath(path);
+          return { status: "failed", issue };
+        }
+        await handle.writeFile(bytes);
+        await handle.sync();
+        if (!await intact(dir, path, handle, born, bytes.length)) return uncertain;
+        const verified = Buffer.alloc(bytes.length + 1);
+        const before = await handle.stat({ bigint: true });
+        const { bytesRead } = await handle.read(verified, 0, verified.length, 0);
+        if (bytesRead !== bytes.length || !verified.subarray(0, bytesRead).equals(bytes) ||
+          !await intact(dir, path, handle, born, bytes.length) ||
+          before.ctimeNs !== (await handle.stat({ bigint: true })).ctimeNs) return uncertain;
+      } finally {
+        if (!closed) {
+          closed = true;
+          await handle.close();
+        }
       }
-      await handle.writeFile(bytes);
-      await handle.sync();
-      if (!await intact(dir, path, handle, born, bytes.length)) return uncertain;
-      const verified = Buffer.alloc(bytes.length + 1);
-      const before = await handle.stat({ bigint: true });
-      const { bytesRead } = await handle.read(verified, 0, verified.length, 0);
-      if (bytesRead !== bytes.length || !verified.subarray(0, bytesRead).equals(bytes) ||
-        !await intact(dir, path, handle, born, bytes.length) ||
-        before.ctimeNs !== (await handle.stat({ bigint: true })).ctimeNs) return uncertain;
     } catch { return uncertain; }
-    finally {
-      try { await handle.close(); }
-      catch { return uncertain; }
-    }
     return { status: "written", file, sha256: createHash("sha256").update(bytes).digest("hex") };
   }
   return failed;

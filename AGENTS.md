@@ -6,7 +6,7 @@
 
 1. **单代码文件行数上限 ≤ 950 行**
    - 仓库内所有代码文件（`.ts`、`.tsx`、`.js`、`.jsx`、`.mjs`、`.cjs`、`.css`，不含 `node_modules/`、`dist/`、`release/` 等构建产物）**单个文件不得超过 950 行**。
-   - 建议在文件增长至 **850–900 行** 时即按职责拆分为内聚子模块或独立样式表，禁止堆砌超大单文件。
+   - 建议在文件增长至 **850–900 行** 时按领域职责拆分为内聚子模块或 `.module.css`，**禁止通过 `*Part2`/`*Refined`/`*Polish` 机械横切或补丁叠层**。
 2. **代码文件命名禁用 `-`，强制首字母大写（PascalCase，对齐如期 `evercalc-next`）**
    - 仓库内所有代码文件名中**严禁出现连字符 `-`**。
    - 文件主名必须采用单词或词组的**大驼峰（PascalCase）**形式（如 `Main.ts`、`PluginMarketplace.ts`、`Theme.css`、`ViteConfig.ts`、`Global.d.ts`、`AppIconsRegression.test.ts`、`Build.ts`）。
@@ -15,16 +15,23 @@
    - 协作者与 AI 代理在清理任何本地文件、目录、废弃产物或旧工作区目录时，**必须将其移入系统废纸篓**（macOS 使用 `/usr/bin/trash <path>`），**严禁使用 `rm`、`rm -rf`、`unlink` 等命令直接永久删除**。
    - Veloom 产品代码内面向用户文件/目录的所有删除与清理能力，同样必须调用系统废纸篓接口（如 Electron `shell.trashItem`），严禁直接永久删除用户数据。
 
+## 架构与视觉设计守卫（自动化强制）
+
+- **视觉设计系统守卫（`scripts/CheckVisualRules.ts`）**：强制三层 Token 单一真源（`packages/ui/src/styles/tokens/`）、禁止组件级 `[data-theme=...]` 补丁、禁止裸写 `#hex`/`rgba()` 与 Layer 1 `--vl-palette-*` 泄漏、禁止 CSS/TSX 幽灵变量、强制整数字阶/圆角/Z 轴/4-8px 网格与亮暗 39 项 WCAG AA（≥ 4.5:1）对比度。详见 [docs/FrontendConventions.md](docs/FrontendConventions.md)。
+- **架构边界守卫（`scripts/CheckArchRules.ts`）**：强制 Monorepo 单向依赖矩阵（底层包禁止反向依赖 `apps/desktop`、`packages/ui` 禁止导入 Node/Electron）、禁止新增运行时循环依赖、禁止新增 `*PartN`/`*Refined`/`*Polish` 补丁样式表。各 workspace 均拥有环境隔离的独立 `tsconfig.json`。
+- **通用静态检查（`biome.json`）**：单工具 Biome 2.6 统一负责 TS/TSX/CSS 语法、React Hooks 与核心无障碍检查，新增代码不得引入任何 Biome error。
+
 ## 强制校验入口
 
-每次提交前必须执行并通过以下校验：
+每次提交前必须执行并通过以下校验（本地已配置 `.githooks/pre-commit` 极速拦截，首次克隆可执行 `npm run prepare` 激活）：
 
 ```bash
-npm run check:rules     # 校验代码铁则（单文件 ≤ 950 行 + PascalCase 命名无 "-" + 禁止永久删除）
-npm run typecheck       # TypeScript 全量类型检查
+npm run check:rules     # 铁则 + 视觉设计系统（含 WCAG AA）+ 架构依赖边界守卫
+npm run lint            # Biome 静态分析（TS/TSX/React/A11y/CSS 零 error）
+npm run typecheck       # 全量及 7 个环境隔离 workspace TypeScript 类型检查
 npm run build           # 后端与前端完整构建
 npm run test:loom-eval  # 脉络离线回放与录制重放评测
-npm run test:audit      # 全量回归测试（内含铁则自动化守卫）
+npm run test:audit      # 全量回归测试（内含铁则/视觉/架构自动化守卫）
 ```
 
 ## 其他协作约束
@@ -32,4 +39,4 @@ npm run test:audit      # 全量回归测试（内含铁则自动化守卫）
 - 后续开发均基于最新 `main` 主支新建特性分支，完成后在主支完成审计、修复并合并。
 - 本地提交优先，未经用户明确要求不推送远端仓库。
 - 参考对标项目 `evercalc-next` 仅作只读参考，禁止修改。
-- 架构总纲、脉络设计定型与待办分别见 [docs/architecture.md](docs/architecture.md)、[docs/LoomDesign.md](docs/LoomDesign.md) 与 [docs/TODO.md](docs/TODO.md)。
+- 架构总纲、脉络设计定型、前端约定与待办分别见 [docs/architecture.md](docs/architecture.md)、[docs/LoomDesign.md](docs/LoomDesign.md)、[docs/FrontendConventions.md](docs/FrontendConventions.md) 与 [docs/TODO.md](docs/TODO.md)。

@@ -217,7 +217,7 @@ export function SettingsProvidersSection({
 
       {/* Top capsule switcher between ACP & Direct API (matching Loom config top tabs) */}
       <div className="vl-settings-subtab-bar">
-        <nav className="vl-loom-cfg-tabs" role="tablist" aria-label="模型服务通道类型">
+        <div className="vl-loom-cfg-tabs" role="tablist" aria-label="模型服务通道类型">
           <button
             type="button"
             role="tab"
@@ -245,7 +245,7 @@ export function SettingsProvidersSection({
               <span className="vl-subtab-count">{apiProfiles.length}</span>
             )}
           </button>
-        </nav>
+        </div>
 
         <div className="vl-settings-section-actions">
           {subTab === "acp" ? (

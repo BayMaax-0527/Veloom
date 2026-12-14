@@ -11,8 +11,8 @@ import {
   editXlsxInPlace,
   type DocxEditOp,
   type XlsxEditOp,
-} from "../../../apps/desktop/src/OfficeInPlaceEditor.js";
-import { isProtectedSensitiveFile } from "../../../apps/desktop/src/SecurityRules.js";
+} from "../../shared/src/OfficeInPlaceEditor.js";
+import { isProtectedSensitiveFile } from "../../shared/src/SecurityRules.js";
 import { requestOfficeWriteApproval } from "./OfficeWriteApproval.js";
 import { writeStateJson } from "../../shared/src/StateFiles.js";
 import { createUniqueProjectFile, resolveProjectPath } from "../../shared/src/ProjectFiles.js";

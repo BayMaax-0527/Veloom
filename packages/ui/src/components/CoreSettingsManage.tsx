@@ -44,13 +44,13 @@ export function CoreSettingsAutomation({
         </select>
       </div>
       <label className="vl-settings-row lc-toggle">
-        <input type="checkbox" role="switch" className="vl-switch" checked={settings.events} onChange={e => set({ events:e.target.checked })}/>
+        <input type="checkbox" role="switch" aria-checked={settings.events} className="vl-switch" checked={settings.events} onChange={e => set({ events:e.target.checked })}/>
         <span className="vl-setting-label">发现变化时更新<small>每 5 分钟检查支持此功能的来源，合并短时间内的变化。</small></span>
       </label>
     </CoreSettingsSection>
     <CoreSettingsSection title="运行方式" icon={Zap}>
       <label className="vl-settings-row lc-toggle">
-        <input type="checkbox" role="switch" className="vl-switch" checked={settings.independent} onChange={e => set({ independent:e.target.checked })}/>
+        <input type="checkbox" role="switch" aria-checked={settings.independent} className="vl-switch" checked={settings.independent} onChange={e => set({ independent:e.target.checked })}/>
         <span className="vl-setting-label">退出 Veloom 后继续运行
           <small>退出应用后另起独立后台进程，按已授权的范围和模型更新。开机自动启动需在{onOpenGeneralSettings ? (
             <button
@@ -71,7 +71,7 @@ export function CoreSettingsAutomation({
     </CoreSettingsSection>
     <CoreSettingsSection title="桌面提醒" icon={Bell}>
       <label className="vl-settings-row lc-toggle">
-        <input type="checkbox" role="switch" className="vl-switch" checked={settings.notifications} onChange={e => set({ notifications:e.target.checked })}/>
+        <input type="checkbox" role="switch" aria-checked={settings.notifications} className="vl-switch" checked={settings.notifications} onChange={e => set({ notifications:e.target.checked })}/>
         <span className="vl-setting-label">允许脉络发送桌面提醒<small>只提醒重要变化，合并重复消息，并与其他提醒共享间隔。</small></span>
       </label>
     </CoreSettingsSection>

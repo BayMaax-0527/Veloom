@@ -30,7 +30,7 @@
   /* ── Inks & Icons ── */
   --vl-ink: var(--vl-palette-gray-950);
   --vl-ink-2: var(--vl-palette-gray-600);
-  --vl-muted: var(--vl-palette-gray-500);
+  --vl-muted: var(--vl-palette-gray-550);
   --vl-caption: var(--vl-palette-gray-400);
   --vl-icon: var(--vl-palette-gray-600);
   --vl-icon-active: #242629;
@@ -88,6 +88,19 @@
   --vl-danger-soft: color-mix(in srgb, var(--vl-danger) 8%, var(--vl-bg));
   --vl-danger-border: color-mix(in srgb, var(--vl-danger) 28%, transparent);
   --vl-on-danger: var(--vl-palette-white);
+  --vl-on-vivid: var(--vl-palette-white);
+  --vl-on-modal-switch: var(--vl-palette-white);
+  --vl-on-light-highlight: var(--vl-palette-gray-950);
+  --vl-avatar-img-bg: var(--vl-palette-white);
+  --vl-media-stage-bg: var(--vl-palette-black);
+  --vl-paper-canvas-bg: var(--vl-palette-white);
+  --vl-paper-selection-stroke: var(--vl-palette-gray-950);
+  --vl-paper-selection-fill: rgba(15, 17, 21, 0.12);
+  --vl-pdf-hit-bg: rgba(250, 204, 21, 0.34);
+  --vl-pdf-hit-border: rgba(180, 130, 0, 0.45);
+  --vl-pdf-hit-active-bg: rgba(15, 17, 21, 0.24);
+  --vl-pdf-hit-active-ring: rgba(255, 255, 255, 0.75);
+  --vl-kbd-shadow: 0 1px 0 rgba(15, 17, 21, 0.06);
 
   /* ── Diff Colors ── */
   --vl-diff-add-bg: rgb(230, 244, 231);

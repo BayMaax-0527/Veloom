@@ -61,7 +61,10 @@ function laneIdentity(route: CoreRoute) {
     headers.get("api-key") || headers.get("x-auth-token");
   if (credential) return key(url.origin, credential);
   // A custom gateway may use its own header name. Keep matching identical header sets.
-  return Object.keys(route.profile.headers ?? {}).length ? key(url.origin, [...headers]) : route.provider;
+  if (!Object.keys(route.profile.headers ?? {}).length) return route.provider;
+  const pairs: Array<[string, string]> = [];
+  headers.forEach((value, name) => pairs.push([name, value]));
+  return key(url.origin, pairs);
 }
 
 export function routeReceipt(routes: ReadRoutes, bindings: Binding[]): RunOptions {

@@ -56,7 +56,7 @@
 
 /* An article remains stationary while reading its history or checking a source. */
 .lc .lc-index.lc-progress-list > :is(button,.lc-list-labels) { grid-template-columns: minmax(0,1fr) 106px 16px; }
-.lc .lc-detail.lc-tracked:not(.is-compact) { padding: 34px 12px; max-width: 744px; font-size: var(--vl-text-md); }
+.lc .lc-detail.lc-tracked:not(.is-compact) { padding: 32px 12px; max-width: 744px; font-size: var(--vl-text-md); }
 .lc .lc-tracked h1 { margin: 6px 0 24px; }
 .lc .lc-tracked > p:not(.vl-dialog-desc) { white-space: pre-line; margin: 0 0 14px; }
 .lc .lc-tracked strong { font-weight: 600; }
@@ -106,7 +106,7 @@
   .lc .lc-index.lc-progress-list > :is(button,.lc-list-labels) { grid-template-columns: minmax(0,1fr); }
 }
 
-.lc .lc-detail .lc-toolbar { gap: 6px 12px; padding-top: 8px; margin-bottom: 22px; }
+.lc .lc-detail .lc-toolbar { gap: 6px 12px; padding-top: 8px; margin-bottom: 24px; }
 .lc .lc-detail .lc-toolbar > small { margin-right: auto; }
 .lc .lc-detail .lc-toolbar > .lc-row { gap: 6px; }
 .lc .lc-detail .lc-toolbar .vl-modal-text-btn { padding-inline-start: 0; }

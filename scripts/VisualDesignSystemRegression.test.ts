@@ -17,9 +17,11 @@ test("all UI component CSS obeys design system guards (tokens, integer type scal
   );
 });
 
-test("Light and Dark semantic tokens pass WCAG AA contrast checks on all critical foreground/background pairs", () => {
+test("Light and Dark semantic tokens pass WCAG AA (>= 4.5:1) contrast checks on all critical foreground/background pairs", () => {
   const checks = checkThemeContrast(repoRoot);
-  assert.ok(checks.length >= 30, `Expected >= 30 contrast checks, got ${checks.length}`);
+  assert.ok(checks.length >= 39, `Expected >= 39 contrast checks, got ${checks.length}`);
+  const relaxed = checks.filter((c) => c.minRatio < 4.5);
+  assert.equal(relaxed.length, 0, "All semantic text/control contrast pairs must enforce >= 4.5:1 AA");
   const failures = checks.filter((c) => !c.pass);
   assert.equal(
     failures.length,

@@ -306,7 +306,7 @@
   border: none;
   outline: none;
   resize: none;
-  padding: 18px 22px;
+  padding: 18px 24px;
   background: var(--vl-bg);
   color: var(--vl-ink);
   font-family: var(--mono);

@@ -167,7 +167,7 @@
 }
 
 .vl-usage-panel {
-  padding: 20px 22px;
+  padding: 20px 24px;
   border-radius: var(--vl-radius-xl);
   background: var(--vl-layer-2);
   box-shadow: var(--vl-elevation-panel);
@@ -200,7 +200,7 @@
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 22px 20px;
+  padding: 24px 20px;
   border-radius: var(--vl-radius-lg);
   background: var(--vl-subtle);
   color: var(--vl-muted);

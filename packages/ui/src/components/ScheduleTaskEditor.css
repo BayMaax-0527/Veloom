@@ -322,7 +322,7 @@
   padding: 1px 6px;
   border-radius: var(--vl-radius-pill);
   corner-shape: round;
-  background: rgba(245, 158, 11, 0.16);
+  background: var(--vl-warn-soft);
   color: var(--vl-warn-label);
 }
 
@@ -419,7 +419,7 @@
   padding: 8px 10px 8px 12px;
   border-radius: var(--vl-radius-md);
   background: var(--vl-warn-soft);
-  border: var(--vl-border-width) solid rgba(245, 158, 11, 0.24);
+  border: var(--vl-border-width) solid var(--vl-warn-border);
 }
 
 .vl-sched-auth-copy {

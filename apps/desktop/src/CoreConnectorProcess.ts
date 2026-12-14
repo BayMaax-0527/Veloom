@@ -105,7 +105,7 @@ export async function program(
     // Block arbitrary shell subcommands via npx -c / --call / npm run-script
     ensure(!args.some(a => /^(?:-c|--call|exec|eval)$/i.test(a.trim())), "不允许通过包运行器执行任意 Shell 表达式");
   }
-  let script;
+  let script: Awaited<ReturnType<typeof identity>> | undefined;
   if (names.some(n => interpreter.test(n))) {
     if (args[0] === "-m" && args[1] && SAFE_MODULE_NAME.test(args[1])) {
       // Allow safe Python/runtime module launch (e.g. `python3 -m mcp_server_foo`) without inline code eval

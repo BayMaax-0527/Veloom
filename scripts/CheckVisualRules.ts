@@ -8,6 +8,8 @@ export interface VisualRuleViolation {
     | "undefined-token"
     | "no-component-dark-selector"
     | "no-hex-literal"
+    | "no-color-literal"
+    | "no-primitive-color-leak"
     | "font-size-scale"
     | "font-weight-scale"
     | "border-radius-scale"
@@ -234,11 +236,12 @@ export function checkThemeContrast(repoRoot: string): ContrastCheckResult[] {
     { theme: "light", fg: "--vl-success-ink", bg: "--vl-success-soft", minRatio: 4.5 },
     { theme: "light", fg: "--vl-warning-ink", bg: "--vl-warn-soft", minRatio: 4.5 },
     { theme: "light", fg: "--vl-tooltip-fg", bg: "--vl-tooltip-bg", minRatio: 4.5 },
-    { theme: "light", fg: "--vl-on-accent", bg: "--vl-accent", minRatio: 3.0 },
-    { theme: "light", fg: "--vl-accent", bg: "--vl-bg", minRatio: 3.0 },
-    { theme: "light", fg: "--vl-accent", bg: "--vl-accent-soft", minRatio: 3.0 },
-    { theme: "light", fg: "--vl-danger", bg: "--vl-danger-soft", minRatio: 3.0 },
-    { theme: "light", fg: "--vl-muted", bg: "--vl-bg", minRatio: 3.0 },
+    { theme: "light", fg: "--vl-on-accent", bg: "--vl-accent", minRatio: 4.5 },
+    { theme: "light", fg: "--vl-accent", bg: "--vl-bg", minRatio: 4.5 },
+    { theme: "light", fg: "--vl-accent", bg: "--vl-accent-soft", minRatio: 4.5 },
+    { theme: "light", fg: "--vl-danger", bg: "--vl-danger-soft", minRatio: 4.5 },
+    { theme: "light", fg: "--vl-muted", bg: "--vl-bg", minRatio: 4.5 },
+    { theme: "light", fg: "--vl-on-modal-switch", bg: "--vl-modal-switch-on", minRatio: 4.5 },
     // Dark theme AA checks
     { theme: "dark", fg: "--vl-ink", bg: "--vl-bg", minRatio: 4.5 },
     { theme: "dark", fg: "--vl-ink", bg: "--vl-side", minRatio: 4.5 },
@@ -258,6 +261,7 @@ export function checkThemeContrast(repoRoot: string): ContrastCheckResult[] {
     { theme: "dark", fg: "--vl-success-ink", bg: "--vl-success-soft", minRatio: 4.5 },
     { theme: "dark", fg: "--vl-warning-ink", bg: "--vl-warn-soft", minRatio: 4.5 },
     { theme: "dark", fg: "--vl-tooltip-fg", bg: "--vl-tooltip-bg", minRatio: 4.5 },
+    { theme: "dark", fg: "--vl-on-modal-switch", bg: "--vl-modal-switch-on", minRatio: 4.5 },
   ];
 
   const results: ContrastCheckResult[] = [];
@@ -287,7 +291,7 @@ export function checkVisualRules(repoRoot: string): VisualRulesReport {
   const allTs = walkFiles(uiSrc, new Set([".ts", ".tsx"]));
   const violations: VisualRuleViolation[] = [];
 
-  // 1. Collect every defined custom property across CSS and runtime TS/TSX
+  // 1. Collect every genuinely defined custom property across CSS and runtime TS/TSX setters
   const definedVars = new Set<string>();
   for (const file of allCss) {
     const clean = stripComments(readFileSync(file, "utf8"));
@@ -297,8 +301,23 @@ export function checkVisualRules(repoRoot: string): VisualRulesReport {
   }
   for (const file of allTs) {
     const src = readFileSync(file, "utf8");
-    for (const m of src.matchAll(/["'](--[a-zA-Z0-9_-]+)["']/g)) {
+    for (const m of src.matchAll(/setProperty\(\s*["'](--[a-zA-Z0-9_-]+)["']/g)) {
       definedVars.add(m[1]!);
+    }
+    for (const m of src.matchAll(/["'](--[a-zA-Z0-9_-]+)["']\s*:/g)) {
+      definedVars.add(m[1]!);
+    }
+  }
+
+  // 1b. Audit TSX/TS inline var(--...) references to block ghost tokens in React styles
+  for (const file of allTs) {
+    const rel = relative(repoRoot, file).replaceAll("\\", "/");
+    const src = readFileSync(file, "utf8");
+    for (const m of src.matchAll(/var\(\s*(--[a-zA-Z0-9_-]+)/g)) {
+      const tok = m[1]!;
+      if (!definedVars.has(tok)) {
+        violations.push({ file: rel, rule: "undefined-token", detail: `TS/TSX 引用了未定义的 CSS token: ${tok}` });
+      }
     }
   }
 
@@ -327,10 +346,17 @@ export function checkVisualRules(repoRoot: string): VisualRulesReport {
       });
     }
 
-    for (const m of clean.matchAll(/var\(\s*(--vl-[a-zA-Z0-9_-]+)/g)) {
+    for (const m of clean.matchAll(/var\(\s*(--[a-zA-Z0-9_-]+)/g)) {
       const tok = m[1]!;
       if (!definedVars.has(tok)) {
         violations.push({ file: rel, rule: "undefined-token", detail: `引用了未定义的 token: ${tok}` });
+      }
+      if (tok.startsWith("--vl-palette-")) {
+        violations.push({
+          file: rel,
+          rule: "no-primitive-color-leak",
+          detail: `组件样式禁止直引 Layer 1 原语色值 ${tok}，须使用语义 token`,
+        });
       }
       if (tok === "--vl-accent-blue" || tok === "--vl-accent-blue-hover" || tok === "--vl-accent-blue-soft") {
         violations.push({
@@ -375,9 +401,10 @@ export function checkVisualRules(repoRoot: string): VisualRulesReport {
           if (val !== "0" && val !== "-1" && val !== "auto" && !val.startsWith("var(--vl-z-")) {
             violations.push({ file: rel, rule: "z-index-scale", detail: `z-index 未使用 --vl-z-* 分层 token: z-index: ${val}` });
           }
-        } else if (SPACING_PROPS.has(prop) && !(val.includes("var(") && val.includes("calc("))) {
+        } else if (SPACING_PROPS.has(prop) && !(val.includes("calc(") && (val.includes("var(") || val.includes("clamp(")))) {
           for (const pm of val.matchAll(/(?<![.\d])(\d+(?:\.\d+)?)px\b/g)) {
-            if (ODD_SPACING_VALUES.has(pm[1]!)) {
+            const num = Number(pm[1]!);
+            if (ODD_SPACING_VALUES.has(pm[1]!) || (num > 19 && num % 4 !== 0)) {
               violations.push({ file: rel, rule: "spacing-grid", detail: `间距偏离 4/8 网格: ${prop}: ${val}` });
               break;
             }
@@ -389,6 +416,11 @@ export function checkVisualRules(repoRoot: string): VisualRulesReport {
           const hex = noUrl.match(/#[0-9a-fA-F]{3,8}\b/);
           if (hex) {
             violations.push({ file: rel, rule: "no-hex-literal", detail: `组件 CSS 禁止裸写色值 ${hex[0]} (${prop}: ${val})` });
+          } else {
+            const fnCol = noUrl.match(/\b(?:rgba?|hsla?)\([^)]+\)/i);
+            if (fnCol) {
+              violations.push({ file: rel, rule: "no-color-literal", detail: `组件 CSS 禁止裸写函数色值 ${fnCol[0]} (${prop}: ${val})` });
+            }
           }
         }
       }

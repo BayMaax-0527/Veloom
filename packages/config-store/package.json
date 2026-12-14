@@ -3,5 +3,9 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "main": "./src/Store.ts"
+  "main": "./src/Store.ts",
+  "exports": {
+    ".": "./src/Store.ts",
+    "./*": "./src/*.ts"
+  }
 }

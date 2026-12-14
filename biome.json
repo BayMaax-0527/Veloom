@@ -1,0 +1,118 @@
+{
+  "$schema": "./node_modules/@biomejs/biome/configuration_schema.json",
+  "vcs": {
+    "enabled": true,
+    "clientKind": "git",
+    "useIgnoreFile": true
+  },
+  "files": {
+    "ignoreUnknown": true,
+    "includes": [
+      "apps/**",
+      "packages/**",
+      "scripts/**",
+      "!**/dist",
+      "!**/release",
+      "!**/node_modules",
+      "!scripts/fixtures/**/*.json"
+    ]
+  },
+  "formatter": {
+    "enabled": true,
+    "indentStyle": "space",
+    "indentWidth": 2,
+    "lineWidth": 110
+  },
+  "javascript": {
+    "formatter": {
+      "quoteStyle": "double",
+      "semicolons": "always",
+      "trailingCommas": "es5"
+    }
+  },
+  "css": {
+    "parser": {
+      "cssModules": true
+    },
+    "linter": {
+      "enabled": true
+    }
+  },
+  "linter": {
+    "enabled": true,
+    "domains": {
+      "react": "recommended"
+    },
+    "rules": {
+      "preset": "recommended",
+      "a11y": {
+        "noAriaHiddenOnFocusable": "warn",
+        "noAutofocus": "off",
+        "noNoninteractiveTabindex": "warn",
+        "noStaticElementInteractions": "off",
+        "noSvgWithoutTitle": "off",
+        "useButtonType": "warn",
+        "useFocusableInteractive": "warn",
+        "useKeyWithClickEvents": "warn",
+        "useMediaCaption": "off",
+        "useSemanticElements": "off",
+        "useAriaPropsSupportedByRole": "warn"
+      },
+      "complexity": {
+        "noImportantStyles": "warn",
+        "useLiteralKeys": "off",
+        "useOptionalChain": "off"
+      },
+      "correctness": {
+        "noChildrenProp": "error",
+        "noComponentHookFactories": "warn",
+        "noInvalidDirectionInLinearGradient": "error",
+        "noInvalidPositionAtImportRule": "error",
+        "noUnknownFunction": "error",
+        "noUnknownProperty": "error",
+        "noUnknownUnit": "error",
+        "noUnsafeFinally": "error",
+        "noUnusedFunctionParameters": "off",
+        "noUnusedImports": "warn",
+        "noUnusedVariables": "warn",
+        "noVoidTypeReturn": "error",
+        "useExhaustiveDependencies": "warn",
+        "useHookAtTopLevel": "error"
+      },
+      "style": {
+        "noDescendingSpecificity": "off",
+        "noNonNullAssertion": "off",
+        "useImportType": "warn",
+        "useTemplate": "off"
+      },
+      "suspicious": {
+        "noArrayIndexKey": "off",
+        "noAssignInExpressions": "off",
+        "noConfusingVoidType": "off",
+        "noControlCharactersInRegex": "off",
+        "noDuplicateFontNames": "error",
+        "noDuplicateProperties": "error",
+        "noEmptyBlock": "error",
+        "noExplicitAny": "warn",
+        "noImplicitAnyLet": "error",
+        "noShadowRestrictedNames": "error",
+        "noShorthandPropertyOverrides": "error",
+        "useIterableCallbackReturn": "warn"
+      }
+    }
+  },
+  "overrides": [
+    {
+      "includes": ["scripts/**/*.test.ts", "scripts/fixtures/**"],
+      "linter": {
+        "rules": {
+          "correctness": {
+            "noChildrenProp": "off",
+            "noComponentHookFactories": "off",
+            "useYield": "off"
+          }
+        }
+      }
+    }
+  ]
+}

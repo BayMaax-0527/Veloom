@@ -87,6 +87,7 @@ function makeUsageSummary(range: UsageRange, projectId: string | null): UsageSta
     maxContextSize: 128000,
     avgDurationMs: 2400,
     chatTurns: 15,
+    loomTurns: 0,
     scheduleRuns: 3,
     costsByCurrency: { USD: 0.42 },
     costAmount: 0.42,
@@ -162,7 +163,7 @@ const welcomeCards: WelcomeLaunchpadCard[] = [
     id: "todos",
     title: "待办推进",
     headerMeta: "3 项",
-    headerTarget: { kind: "view", view: "todos" },
+    headerTarget: "todo",
     rows: [
       {
         id: "t1",
@@ -170,8 +171,8 @@ const welcomeCards: WelcomeLaunchpadCard[] = [
         meta: "今天",
         badge: "逾期",
         badgeTone: "danger",
-        target: { kind: "view", view: "todos" },
-        askPrompt: "帮我检查视觉规范字阶收敛方案",
+        target: { kind: "todo", actionId: "t1" },
+        chatPrompt: "帮我检查视觉规范字阶收敛方案",
       },
       {
         id: "t2",
@@ -179,7 +180,7 @@ const welcomeCards: WelcomeLaunchpadCard[] = [
         meta: "明天",
         badge: "优先",
         badgeTone: "accent",
-        target: { kind: "view", view: "todos" },
+        target: { kind: "todo", actionId: "t2" },
       },
     ],
   },
@@ -187,7 +188,7 @@ const welcomeCards: WelcomeLaunchpadCard[] = [
     id: "loom",
     title: "脉络脉动",
     headerMeta: "2 条",
-    headerTarget: { kind: "view", view: "loom" },
+    headerTarget: "loom",
     rows: [
       {
         id: "l1",
@@ -195,13 +196,13 @@ const welcomeCards: WelcomeLaunchpadCard[] = [
         meta: "2 小时前",
         badge: "文档",
         badgeTone: "neutral",
-        target: { kind: "view", view: "loom" },
+        target: { kind: "loom_doc", docId: "l1" },
       },
       {
         id: "l2",
         title: "季度设计审查汇报稿",
         meta: "昨天",
-        target: { kind: "view", view: "loom" },
+        target: { kind: "loom_doc", docId: "l2" },
       },
     ],
   },
@@ -209,7 +210,7 @@ const welcomeCards: WelcomeLaunchpadCard[] = [
     id: "schedule",
     title: "定时任务",
     headerMeta: "运行中",
-    headerTarget: { kind: "view", view: "schedules" },
+    headerTarget: "schedules",
     rows: [
       {
         id: "s1",
@@ -217,7 +218,7 @@ const welcomeCards: WelcomeLaunchpadCard[] = [
         meta: "09:00",
         badge: "正常",
         badgeTone: "accent",
-        target: { kind: "view", view: "schedules" },
+        target: { kind: "schedule_run", runId: "r1", taskId: "s1" },
       },
       {
         id: "s2",
@@ -225,7 +226,7 @@ const welcomeCards: WelcomeLaunchpadCard[] = [
         meta: "失败",
         badge: "失败",
         badgeTone: "danger",
-        target: { kind: "view", view: "schedules" },
+        target: { kind: "schedule_run", runId: "r2", taskId: "s2" },
       },
     ],
   },

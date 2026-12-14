@@ -89,7 +89,7 @@
   z-index: var(--vl-z-modal-nested);
   transform: translate(-50%, -50%);
   width: min(416px, calc(100vw - 36px));
-  padding: 22px 24px 20px;
+  padding: 24px 24px 20px;
   border-radius: var(--vl-radius-xl);
   border: var(--vl-border-width) solid var(--vl-float-stroke);
   background: var(--vl-modal-canvas, var(--vl-layer-2));
@@ -216,7 +216,7 @@
   width: 100%;
   height: 100%;
   border: 0;
-  background: var(--vl-palette-white);
+  background: var(--vl-paper-canvas-bg);
 }
 
 /* JSON Tree View */

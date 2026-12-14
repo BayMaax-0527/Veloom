@@ -231,7 +231,7 @@ export function ChatWelcomeHero({ app, composerSlot, onOpenAuthTarget }: ChatWel
           selected.citation.revision !== reference.library.revision) return;
 
       const ticket = visit.current;
-      let verified;
+      let verified: ReturnType<typeof verifiedWelcomeReference> | undefined;
       try {
         verified = verifiedWelcomeReference(row, await window.veloom.loom2.core.overview());
       } catch {

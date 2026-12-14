@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Fast (<1s) pre-commit guardrail: Iron/Visual/Arch rules + Biome error-level lint on staged files
+npm run --silent check:rules
+npx --no-install biome lint --staged --diagnostic-level=error --no-errors-on-unmatched

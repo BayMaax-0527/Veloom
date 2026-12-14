@@ -13,8 +13,11 @@
     "apps/*"
   ],
   "scripts": {
-    "check:rules": "tsx scripts/CheckIronRules.ts && tsx scripts/CheckVisualRules.ts",
-    "typecheck": "tsc --noEmit",
+    "check:rules": "tsx scripts/CheckIronRules.ts && tsx scripts/CheckVisualRules.ts && tsx scripts/CheckArchRules.ts",
+    "lint": "biome lint --diagnostic-level=error",
+    "lint:all": "biome lint --reporter=summary",
+    "format:check": "biome format",
+    "typecheck": "tsx scripts/TypecheckAll.ts",
     "test:loom-eval": "tsx --test scripts/loom-eval/*.test.ts",
     "test:audit": "tsx --test scripts/*Regression.test.ts",
     "build:backend": "tsx scripts/Build.ts",
@@ -22,6 +25,7 @@
     "build": "npm run build:backend && npm run build:ui",
     "start": "npm run build && electron .",
     "dev:ui": "vite --config packages/ui/ViteConfig.ts",
+    "prepare": "git config core.hooksPath .githooks || true",
     "m0:detect": "npm run build:backend && tsx scripts/M0Verify.ts --detect-only",
     "m0:agy": "npm run build:backend && tsx scripts/M0Verify.ts --provider antigravity",
     "m0:codex": "npm run build:backend && tsx scripts/M0Verify.ts --provider codex",
@@ -30,7 +34,6 @@
   "dependencies": {
     "@agentclientprotocol/codex-acp": "^2.12.1",
     "@agentclientprotocol/sdk": "^2.12.0",
-    "@dagrejs/dagre": "^3.1.4",
     "@lexical/list": "^0.48.0",
     "@lexical/rich-text": "^0.48.0",
     "@lexical/selection": "^0.48.0",
@@ -63,6 +66,7 @@
     "zod": "^4.0.0"
   },
   "devDependencies": {
+    "@biomejs/biome": "2.6.11",
     "@types/diff": "^7.0.2",
     "@types/node": "^22.15.0",
     "@types/react": "^19.2.0",

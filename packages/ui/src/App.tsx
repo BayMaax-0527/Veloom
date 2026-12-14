@@ -138,8 +138,7 @@ export function App() {
     });
   }, [
     activeProjectId,
-    app.setSettingsOpen,
-    app.setSettingsSection,
+    app.openSettings,
     loom.handleRunLoom2FastCycle,
     loom.focusTodoAction,
     nav.setNavTab,

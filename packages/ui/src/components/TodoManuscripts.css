@@ -16,7 +16,7 @@
 .lc-task-review h1:focus { outline: none; }
 .lc-task-review h1 { margin: 0 0 6px; font-size: var(--vl-text-3xl); }
 .lc-task-review .lc-task-author {
-  margin-top: 26px;
+  margin-top: 28px;
   border-top: var(--vl-border-width) solid var(--lc-rule);
   padding-top: 20px;
   font-size: var(--vl-text-xs);

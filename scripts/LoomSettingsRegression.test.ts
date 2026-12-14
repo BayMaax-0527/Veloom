@@ -148,7 +148,7 @@ test("C scheduling, independent process and desktop reminders are separate choic
   let patch: Partial<CoreSelection> = {};
   const node = CoreSettingsAutomation({ ...props,form,patch:value => { patch = value; } });
   const html = renderToStaticMarkup(node);
-  assert.doesNotMatch(html,/checked/);
+  assert.doesNotMatch(html, /\schecked=|aria-checked="true"/);
   assert.match(html,/value="manual" selected/);
   assert.match(html,/开机自动启动需在/);
   assert.match(html,/设置 → 常规/);

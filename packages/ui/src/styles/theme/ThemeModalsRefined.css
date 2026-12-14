@@ -32,7 +32,7 @@
   height: 60px;
   display: flex;
   align-items: center;
-  padding: 0 12px 0 22px;
+  padding: 0 12px 0 24px;
   font-size: var(--vl-text-lg);
   font-weight: 600;
   letter-spacing: -0.015em;
@@ -45,7 +45,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 0 22px 0 30px;
+  padding: 0 24px 0 32px;
   background: var(--vl-modal-canvas);
 }
 
@@ -134,7 +134,7 @@
 }
 
 .vl-settings-options {
-  padding: 2px 30px 26px;
+  padding: 2px 32px 28px;
   background: var(--vl-modal-canvas);
 }
 
@@ -298,7 +298,7 @@
   min-width: 220px;
   width: 220px;
   max-width: 220px;
-  padding: 0 30px 0 12px;
+  padding: 0 32px 0 12px;
   border-radius: var(--vl-radius-pill);
   corner-shape: round;
   border: var(--vl-border-width) solid var(--vl-capsule-stroke);
@@ -356,7 +356,7 @@
 .schedule-detail .vl-switch .vl-switch-thumb {
   width: 17px;
   height: 17px;
-  box-shadow: 0 1px 2.5px rgba(0, 0, 0, 0.22);
+  box-shadow: var(--vl-switch-thumb-shadow);
   transform: translateX(2px);
 }
 
@@ -388,7 +388,7 @@
 .vl-settings-panel .vl-shortcut-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  column-gap: 30px;
+  column-gap: 32px;
   row-gap: 0;
   padding: 6px 18px 8px;
   width: 100%;
@@ -424,7 +424,7 @@
   border: var(--vl-border-width) solid var(--vl-modal-stroke);
   background: var(--vl-modal-control);
   color: var(--vl-ink-2);
-  box-shadow: 0 1px 0 rgba(15, 17, 21, 0.06);
+  box-shadow: var(--vl-kbd-shadow);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -491,7 +491,7 @@
   color: var(--vl-on-danger);
   border-color: transparent;
   font-weight: 500;
-  box-shadow: 0 2px 8px rgba(236, 19, 19, 0.22);
+  box-shadow: 0 2px 8px color-mix(in srgb, var(--vl-danger) 22%, transparent);
 }
 
 .vl-modal-pill-btn.is-danger:hover:not(:disabled) {
@@ -526,7 +526,7 @@
 
 .vl-settings-panel .vl-settings-row .vl-modal-pill-btn.is-active-recording {
   background: var(--vl-accent-soft);
-  border-color: rgba(59, 111, 224, 0.28);
+  border-color: var(--vl-accent-border);
   color: var(--vl-accent);
   font-weight: 500;
 }
@@ -545,7 +545,7 @@
 }
 
 .vl-settings-panel select.text-input:not(.vl-settings-select) {
-  padding-right: 30px;
+  padding-right: 32px;
   appearance: none;
   -webkit-appearance: none;
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='13' height='13' viewBox='0 0 24 24' fill='none' stroke='%237b818c' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m7 15 5 5 5-5'/%3E%3Cpath d='m7 9 5-5 5 5'/%3E%3C/svg%3E");
@@ -740,7 +740,7 @@
   border: var(--vl-border-width) solid var(--vl-float-stroke);
   background: var(--vl-modal-canvas);
   box-shadow: var(--vl-modal-shadow);
-  padding: 22px 24px 22px;
+  padding: 24px 24px 24px;
 }
 
 .vl-dialog-title {

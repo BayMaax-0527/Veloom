@@ -109,7 +109,7 @@
 .lc-config .lc-source-choice .lc-bar > span { flex: 1 1 12em; min-width: 0; font-weight: 500; }
 .lc-config .lc-source-choice .lc-bar > span small { display: inline; margin-inline-start: 6px; }
 .lc-config .lc-source-choice > small { margin-top: 4px; }
-.lc-config .lc-child-choice { margin-inline-start: 25px; margin-top: 6px; font-size: var(--vl-text-xs); }
+.lc-config .lc-child-choice { margin-inline-start: 24px; margin-top: 6px; font-size: var(--vl-text-xs); }
 .lc-config .lc-child-choice label { font-weight: 400; }
 .lc-config .lc-settings-cost { margin: 0; font-size: var(--vl-text-xs); }
 .lc-config :is(.lc-settings-cost, .lc-warn, .lc-alert) { color: var(--lc-warn); }

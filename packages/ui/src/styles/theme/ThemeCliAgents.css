@@ -259,7 +259,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 18px 22px 14px;
+  padding: 18px 24px 14px;
   border-bottom: var(--vl-border-width) solid var(--vl-modal-hair);
 }
 
@@ -290,7 +290,7 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 10px;
-  padding: 12px 22px;
+  padding: 12px 24px;
   border-bottom: var(--vl-border-width) solid var(--vl-modal-hair);
 }
 
@@ -356,7 +356,7 @@
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 14px 22px 22px;
+  padding: 14px 24px 24px;
 }
 
 .vl-cli-catalog-list {
@@ -699,7 +699,7 @@
 .ec-engine-search-input {
   width: 100%;
   height: 28px;
-  padding: 0 26px 0 26px;
+  padding: 0 28px 0 28px;
   border: var(--vl-border-width) solid var(--vl-border-l2);
   border-radius: var(--vl-radius-sm);
   background: var(--vl-subtle);

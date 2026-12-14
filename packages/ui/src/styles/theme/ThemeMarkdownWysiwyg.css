@@ -516,7 +516,7 @@
 }
 
 .vl-selection-marker-chip[style] {
-  color: var(--vl-palette-gray-950);
+  color: var(--vl-on-light-highlight);
 }
 
 .vl-selection-ai-btn {

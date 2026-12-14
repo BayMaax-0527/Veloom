@@ -1,7 +1,7 @@
 @layer components {
 .lc-delivery {
   container: delivery / inline-size;
-  margin-block: 22px;
+  margin-block: 24px;
   padding-bottom: 16px;
   border-bottom: var(--vl-border-width) solid var(--lc-rule);
   line-height: 1.6;

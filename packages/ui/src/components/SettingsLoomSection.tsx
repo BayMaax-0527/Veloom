@@ -273,7 +273,7 @@ export function SettingsLoomSection({
       </header>
 
       <div className="vl-settings-subtab-bar">
-        <nav className="vl-loom-cfg-tabs" role="tablist" aria-label="脉络设置分类">
+        <div className="vl-loom-cfg-tabs" role="tablist" aria-label="脉络设置分类">
           {LOOM_TABS.map(([id, label]) => (
             <button
               key={id}
@@ -290,7 +290,7 @@ export function SettingsLoomSection({
               {label}
             </button>
           ))}
-        </nav>
+        </div>
       </div>
 
       {tab === "models" && (

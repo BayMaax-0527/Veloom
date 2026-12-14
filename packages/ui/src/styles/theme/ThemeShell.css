@@ -243,7 +243,7 @@
 }
 
 .vl-home-actions {
-  margin-bottom: 22px;
+  margin-bottom: 24px;
 }
 
 .vl-nav-row {
@@ -329,7 +329,7 @@
 .vl-search-input {
   width: 100%;
   height: 30px;
-  padding: 0 26px 0 28px;
+  padding: 0 28px 0 28px;
   border-radius: var(--vl-radius-sm);
   border: var(--vl-border-width) solid var(--vl-border-l3);
   background: var(--vl-bg);

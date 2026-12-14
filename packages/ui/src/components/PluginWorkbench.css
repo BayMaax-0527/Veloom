@@ -263,7 +263,7 @@
 }
 
 .vl-mp-scope-tag.is-warn {
-  background: rgba(245, 158, 11, 0.14);
+  background: var(--vl-warn-soft);
   color: var(--vl-warn-label);
 }
 
