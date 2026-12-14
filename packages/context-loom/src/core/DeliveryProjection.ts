@@ -30,8 +30,9 @@ function matchesOutput(r: VerifiedEntry, p: CoreProposal, o: StoredOriginal) {
     const action = hash("plugin-dispatch", o.source, o.dispatch.pluginId, o.dispatch.actionName, o.dispatch.params ?? {}, p.request);
     return r.pluginDispatch === true && r.action === action && r.signedText === textDigest(p.body);
   }
-  if (o.category === "mail" && !o.mail?.direct) {
+  if (o.category === "mail" && !o.mail?.direct && !o.mail?.sentBySelf) {
     const to = o.actor.trim().toLowerCase();
+    if (!to || to === o.account.trim().toLowerCase()) return false;
     const subject = o.title.trim();
     if (!(p.target === to + " · " + o.title + " · " + o.locator || p.target === to + " · " + subject)) return false;
     return r.action === hash("standalone-mail", o.account, to, subject, p.request) &&

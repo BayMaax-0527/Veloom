@@ -29,9 +29,9 @@ interface Work {
 }
 
 const MAX_ATTEMPTS = 2;
-export const PIPELINE_MAX_CALLS = 64;
+export const PIPELINE_MAX_CALLS = 40;
 const MAX_CALLS = PIPELINE_MAX_CALLS;
-const MAX_PAGES = 25;
+const MAX_PAGES = 15;
 const TIMEOUT_MS = 150000;
 
 function parse(text: string) {

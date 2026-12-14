@@ -2,7 +2,7 @@ import type { ConnectorChangeSet } from "../../../packages/shared/src/ConnectorR
 import { hash, key, type Binding, type Original, type ReadIndex, type ReadPage } from "../../../packages/context-loom/src/core/Contracts.js";
 import { dayMs, windowStart } from "../../../packages/context-loom/src/core/Journal.js";
 import { eventDigest } from "../../../packages/context-loom/src/core/ReadPlan.js";
-import { ConnectorIssue, ensure, record, type Capability, type Query, type RecordPaths, type Session } from "./CoreConnectorSession.js";
+import { ConnectorIssue, ensure, matchesSafePattern, record, type Capability, type Query, type RecordPaths, type Session } from "./CoreConnectorSession.js";
 
 export function pathValue(data: unknown, path: string) {
   for (const key of path.split(".")) {
@@ -226,7 +226,7 @@ async function original(row: Listed, cap: Capability, input: Query, binding: Bin
   const canAttachChatDispatch = Boolean(
     cap.chatDispatch &&
     chatTarget &&
-    new RegExp(cap.chatDispatch.chatIdPattern || "^[A-Za-z0-9._:+/=-]{2,128}$").test(chatTarget)
+    matchesSafePattern(cap.chatDispatch.chatIdPattern, chatTarget)
   );
   const dispatch: Original["dispatch"] = canAttachChatDispatch
     ? {

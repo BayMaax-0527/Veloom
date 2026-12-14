@@ -292,6 +292,7 @@ export function deliveryMaterial(journal: Journal, item: DeliverySelection, sign
       action = hash("plugin-dispatch", binding.source, d.pluginId, d.actionName, d.params ?? {}, p.request);
       output = hash("plugin-dispatch-preview", action, p.body);
     } else if (binding.category === "mail" && !target.mail?.direct) {
+      check(!target.mail?.sentBySelf, "不能对本人发出的邮件生成独立回信");
       const recipient = target.actor.trim().toLowerCase();
       check(mailbox(binding.account) && mailbox(recipient) && recipient !== binding.account.toLowerCase(),
         "无法确认独立发信的本人邮箱或唯一收件人");

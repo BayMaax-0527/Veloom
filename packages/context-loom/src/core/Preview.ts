@@ -301,11 +301,25 @@ export function validateDraft(ctx: Context, intent: Intent, raw: unknown, analys
     check(p.kind==="document" || !/已(?:经)?(?:发送|提交|上报|答复|回复|完成|交付|上传|发出|通知|抄送|签发|更新|修改|为您)|确认发送|(?:发送|提交|上报|交付|上传)完毕/.test(body), "预览不能声称已经执行");
     if (p.kind === "draft") {
       const pluginReply = canDispatchPluginReply(request.original);
-      const standaloneMailReply = !pluginReply && request.original.category === "mail" && !request.original.mail?.direct && Boolean(request.original.actor);
+      const actor = request.original.actor.trim().toLowerCase();
+      const standaloneMailReply =
+        !pluginReply &&
+        request.original.category === "mail" &&
+        !request.original.mail?.direct &&
+        !request.original.mail?.sentBySelf &&
+        Boolean(actor) &&
+        actor !== request.original.account.trim().toLowerCase();
       check(
         intent.target?.original.id === request.original.id &&
         p.targetRef === intent.target.view.id &&
-        (pluginReply || standaloneMailReply || Boolean(request.original.mail?.direct && request.original.mail.message && request.original.actor)),
+        (pluginReply ||
+          standaloneMailReply ||
+          Boolean(
+            request.original.mail?.direct &&
+            !request.original.mail.sentBySelf &&
+            request.original.mail.message &&
+            request.original.actor
+          )),
         "原线程或答复对象已失效"
       );
       check(!/将于|我(?:会|将)|我们(?:会|将)|保证|承诺|按时[提完]|届时|后续将|另行提交|尽快(?:补|安|提|回)|将[在尽按补]|会[在按补]/.test(body), "答复不得添加新的承诺");
@@ -381,6 +395,7 @@ export function sanitizeModelDraftOutput(raw: unknown, kind: CoreProposal["kind"
   const cleaned = record.body
     .trim()
     .replace(/^(?:尊敬的)?[^\n，,。:：!！]{0,16}(?:您好|你好)[，,:：!！]?\s*\n+/u, "")
+    .replace(/^(?:尊敬的)?[\u3400-\u9fffA-Za-z0-9]{1,8}(?:总|经理|主任|老师|先生|女士|同学|同事)[，,:：]\s*\n+/u, "")
     .replace(/^(?:尊敬的)?[\u3400-\u9fffA-Za-z0-9]{1,8}(?:总|经理|主任|老师|先生|女士|同学|同事)?[，,]\s*(?:您好|你好)[，,。:：!！]\s*/u, "")
     .replace(/\n+\s*(?:此致\s*\n*\s*敬礼|顺颂商祺|顺祝商祺|祝好|祝工作顺利|谢谢|Best regards|Regards|Thanks)[，,。！!.\s]*$/iu, "")
     .replace(/(?:我们|我)(?:会|将)按(照)?/gu, "按$1")

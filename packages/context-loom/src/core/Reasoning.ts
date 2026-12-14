@@ -599,9 +599,13 @@ export function judge(ctx: Context, analysis: Analysis, raw: unknown): Judgment 
       if (canDispatchPluginReply(target.original)) {
         // Verified CLI/MCP plugin dispatch target attached by S0 connector
       } else if (target.original.mail?.direct) {
-        if (!target.original.mail.message || !target.original.actor) { reasons.push("原邮件缺少可核实的回复位置"); continue; }
+        if (target.original.mail.sentBySelf || !target.original.mail.message || !target.original.actor) { reasons.push("原邮件缺少可核实的回复位置"); continue; }
       } else if (target.original.category === "mail") {
-        if (!target.original.actor) { reasons.push("原邮件缺少可核实的回复位置"); continue; }
+        const actor = target.original.actor.trim().toLowerCase();
+        if (target.original.mail?.sentBySelf || !actor || actor === target.original.account.trim().toLowerCase()) {
+          reasons.push("原邮件缺少可核实的回复位置");
+          continue;
+        }
       } else {
         throw new Error("必须回到本人收到的原邮件和同一请求");
       }

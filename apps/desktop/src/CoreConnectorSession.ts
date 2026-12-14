@@ -14,6 +14,20 @@ export interface ChatDispatchBindingSpec {
   chatIdPattern?: string;
 }
 
+const DEFAULT_CHAT_ID_RE = /^[A-Za-z0-9._:+/=-]{2,128}$/;
+const NESTED_QUANTIFIER_RE = /\([^)]*[+*][^)]*\)[+*?]/;
+
+export function matchesSafePattern(pattern: string | undefined, value: string): boolean {
+  if (!value || value.length > 256) return false;
+  if (!pattern) return DEFAULT_CHAT_ID_RE.test(value);
+  if (pattern.length > 128 || NESTED_QUANTIFIER_RE.test(pattern)) return false;
+  try {
+    return new RegExp(pattern).test(value);
+  } catch {
+    return false;
+  }
+}
+
 export interface ConnectorHost {
   dataDir: string;
   bundledPluginsDir: string;

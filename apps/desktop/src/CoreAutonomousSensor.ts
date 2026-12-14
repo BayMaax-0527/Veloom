@@ -11,7 +11,7 @@ import {
   type Request,
 } from "../../../packages/context-loom/src/core/Contracts.js";
 import { cliOutput, configuredValue, program, type Program } from "./CoreConnectorProcess.js";
-import { ConnectorIssue, record, type ConnectorHost, type Session } from "./CoreConnectorSession.js";
+import { ConnectorIssue, matchesSafePattern, record, type ConnectorHost, type Session } from "./CoreConnectorSession.js";
 
 export interface SkillGuideEntry {
   name: string;
@@ -493,7 +493,7 @@ function normalizeCommandOutputToOriginals(params: {
       const canDispatch = Boolean(
         isChatLike &&
         params.chatDispatch &&
-        new RegExp(params.chatDispatch.chatIdPattern || "^[A-Za-z0-9._:+/=-]{2,128}$").test(chatTarget)
+        matchesSafePattern(params.chatDispatch.chatIdPattern, chatTarget)
       );
       const dispatch: Original["dispatch"] = canDispatch
         ? {

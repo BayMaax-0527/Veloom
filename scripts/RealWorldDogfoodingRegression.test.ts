@@ -35,7 +35,7 @@ import { concisePlan } from "../packages/context-loom/src/core/Writing.js";
 import { openCli, prepareCli } from "../apps/desktop/src/CoreConnectorCli.js";
 import { cliOutput, program, safeConnectorCustomEnv } from "../apps/desktop/src/CoreConnectorProcess.js";
 import { readRows } from "../apps/desktop/src/CoreConnectorRows.js";
-import { bindingFor, Session } from "../apps/desktop/src/CoreConnectorSession.js";
+import { bindingFor, matchesSafePattern, Session } from "../apps/desktop/src/CoreConnectorSession.js";
 import { DesktopDelivery } from "../apps/desktop/src/CoreDelivery.js";
 import { projectBinding, readProject } from "../apps/desktop/src/CoreSources.js";
 import type { PluginManifest } from "../packages/shared/src/PluginMarketplaceTypes.js";
@@ -854,8 +854,15 @@ test("Barrier 4: Grounded workspace content patch succeeds end-to-end while ungr
   );
 });
 
-test("Barrier 5 & 3b: canonicalTopicStem merges cross-source topic variants, concisePlan merges multi-line wrapped sections, and PIPELINE_MAX_CALLS=64", () => {
-  assert.equal(PIPELINE_MAX_CALLS, 64);
+test("Barrier 5 & 3b: canonicalTopicStem merges cross-source topic variants, concisePlan merges multi-line wrapped sections, and budget/safety guards stay intact", () => {
+  assert.equal(PIPELINE_MAX_CALLS, 40);
+  assert.equal(matchesSafePattern("(a+)+$", "aaaaaaaa"), false, "ReDoS pattern must fail closed");
+  assert.equal(matchesSafePattern("[invalid", "cid_1"), false, "Invalid regex pattern must fail closed");
+  assert.equal(matchesSafePattern("^[A-Za-z0-9_]+$", "cid_1"), true);
+  assert.deepEqual(
+    sanitizeModelDraftOutput({ body: "王总：\n收到，我会按此口径整理。\n祝好" }, "draft"),
+    { body: "收到，按此口径整理。" }
+  );
   assert.equal(canonicalTopicStem("容灾演练方案"), "容灾演练");
   assert.equal(canonicalTopicStem("容灾演练会议纪要"), "容灾演练");
   assert.equal(canonicalTopicStem("容灾演练进展"), "容灾演练");
