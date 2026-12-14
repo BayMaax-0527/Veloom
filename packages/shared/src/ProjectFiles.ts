@@ -109,7 +109,7 @@ async function writeExclusive(filePath: string, data: string | Uint8Array): Prom
   } catch (error) {
     const created = await handle.stat();
     const current = await lstat(filePath).catch(() => null);
-    if (created.dev === current?.dev && created.ino === current.ino) await rm(filePath, { force: true });
+    if (created.dev === current?.dev && created.ino === current.ino) await rm(filePath, { force: true }); // iron-rule-3-allow: atomic-temp
     throw error;
   } finally {
     await handle.close();
@@ -159,7 +159,7 @@ export async function saveEditableText(
     renameSync(temp, safeFile);
     return revision;
   } finally {
-    await rm(temp, { force: true });
+    await rm(temp, { force: true }); // iron-rule-3-allow: atomic-temp
   }
 }
 
@@ -210,7 +210,7 @@ export function moveProjectEntryExclusive(source: string, destination: string): 
       }
       if (code === "EXDEV") {
         cpSync(source, destination, { recursive: true, errorOnExist: true, force: false });
-        rmSync(source, { recursive: true, force: true });
+        rmSync(source, { recursive: true, force: true }); // iron-rule-3-allow: hardlink-move
         return;
       }
       throw error;
@@ -226,17 +226,17 @@ export function moveProjectEntryExclusive(source: string, destination: string): 
       }
       if (code === "EXDEV") {
         copyFileSync(source, destination, constants.COPYFILE_EXCL);
-        unlinkSync(source);
+        unlinkSync(source); // iron-rule-3-allow: hardlink-move
       } else {
         renameSync(source, destination);
       }
       return;
     }
     try {
-      unlinkSync(source);
+      unlinkSync(source); // iron-rule-3-allow: hardlink-move
     } catch (error) {
       const linked = lstatSync(destination, { throwIfNoEntry: false });
-      if (linked?.dev === oldInfo.dev && linked.ino === oldInfo.ino) unlinkSync(destination);
+      if (linked?.dev === oldInfo.dev && linked.ino === oldInfo.ino) unlinkSync(destination); // iron-rule-3-allow: hardlink-move
       throw error;
     }
   } else {

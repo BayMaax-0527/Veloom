@@ -528,12 +528,12 @@ export class CliAgentInstaller {
       const { stdout: listing } = await execFileAsync("unzip", ["-Z1", archivePath], { timeout: 20_000 });
       assertSafeArchiveEntries(listing);
       await execFileAsync("unzip", ["-o", archivePath, "-d", targetDir], { timeout: 60_000 });
-      await unlink(archivePath).catch(() => {});
+      await unlink(archivePath).catch(() => {}); // iron-rule-3-allow: atomic-temp
     } else if (archiveExt === ".tar.gz") {
       const { stdout: listing } = await execFileAsync("tar", ["-tzf", archivePath], { timeout: 20_000 });
       assertSafeArchiveEntries(listing);
       await execFileAsync("tar", ["-xzf", archivePath, "-C", targetDir], { timeout: 60_000 });
-      await unlink(archivePath).catch(() => {});
+      await unlink(archivePath).catch(() => {}); // iron-rule-3-allow: atomic-temp
     }
 
     const cleanCmd = option.binaryCmd!.replace(/^\.\//, "");
@@ -556,7 +556,7 @@ export class CliAgentInstaller {
       const linkPath = join(localBinDir, basename(resolvedBin));
       const existing = await lstat(linkPath).catch(() => null);
       if (!existing || existing.isSymbolicLink()) {
-        if (existing) await unlink(linkPath).catch(() => {});
+        if (existing) await unlink(linkPath).catch(() => {}); // iron-rule-3-allow: atomic-temp
         await symlink(resolvedBin, linkPath).catch(() => {});
       }
     }

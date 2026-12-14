@@ -6,13 +6,10 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { ConfigStore } from "../packages/config-store/src/Store.js";
-import { LoomKernel, withSpaceSerialLock } from "../packages/context-loom/src/Index.js";
 import { readCanvasDrafts } from "../packages/shared/src/CanvasState.js";
-import type { ApiProviderProfile } from "../packages/shared/src/Types.js";
 import { exportSanitizedBackupBuffer, restoreSanitizedBackupBuffer } from "../apps/desktop/src/BackupArchive.js";
 import { inspectHostPathsForChat } from "../apps/desktop/src/ChatAttachments.js";
 import { VeloomDatabase } from "../apps/desktop/src/Database.js";
-import { createDirectApiLoomPhaseRunner } from "../apps/desktop/src/LoomRunner.js";
 import { discardGitFile, getGitDiff } from "../apps/desktop/src/ProjectDevtools.js";
 import { TaskScheduler } from "../apps/desktop/src/Scheduler.js";
 import {
@@ -106,39 +103,7 @@ test("Database forkSessionFromMessage updates FTS5, LIKE escapes %/_, and compac
   }
 });
 
-test("Direct API Loom phase runner throws on abort instead of silently succeeding", async () => {
-  const controller = new AbortController();
-  controller.abort(new Error("timeout"));
-  const profile: ApiProviderProfile = {
-    id: "p1",
-    name: "Test",
-    protocol: "openai-compatible",
-    baseUrl: "https://api.test/v1",
-    apiKey: "k",
-    models: ["m"],
-    defaultModel: "m",
-    enabled: true,
-  };
-  const runner = createDirectApiLoomPhaseRunner({
-    profile,
-    signal: controller.signal,
-    fetchImpl: (async () => new Response("", { status: 200 })) as typeof fetch,
-  });
-  await assert.rejects(
-    () =>
-      runner({
-        phase: "distill",
-        cycleRunId: "c1",
-        systemPrompt: "sys",
-        workingMemoryPrompt: "wm",
-        allowedTools: [],
-        executeTool: () => ({}),
-      }),
-    /timeout|abort|取消/i
-  );
-});
-
-test("readCanvasDrafts skips corrupt JSON files and Backup restores cleanly over empty default personal-workspace + Loom UNIQUE rows", async () => {
+test("readCanvasDrafts skips corrupt JSON files and Backup restores cleanly over empty default personal-workspace", async () => {
   const dir = makeTempDir("veloom-b2-backup-");
   try {
     // 1. Corrupt draft file must not crash startup
@@ -163,58 +128,21 @@ test("readCanvasDrafts skips corrupt JSON files and Backup restores cleanly over
     assert.equal(loaded.length, 1);
     assert.equal(loaded[0].draftId, "d1");
 
-    // 2. Backup restore reconciles empty auto-created personal-workspace + Loom slug/mirror_fingerprint UNIQUE conflicts
+    // 2. Backup restore reconciles empty auto-created personal-workspace with different UUID
     const src = join(dir, "src");
     const dst = join(dir, "dst");
     mkdirSync(join(dst, "personal-workspace"), { recursive: true });
     const sharedPersonalPath = join(dst, "personal-workspace");
     const srcDb = new VeloomDatabase(join(src, "veloom.sqlite"));
     const pSrc = srcDb.upsertProject("个人工作区", sharedPersonalPath);
-    const srcLoom = new LoomKernel({ dataRoot: src, projectId: "default" });
-    const srcEv = srcLoom.recordEvidence({
-      sourceKind: "chat_window",
-      sourceLocator: "test",
-      channelId: "chat",
-      isolationKey: "src-ev",
-      eventAt: "2026-12-09T00:00:00Z",
-      excerpt: "证据 1",
-    });
-    srcLoom.upsertDoc({
-      title: "核心规范",
-      role: "playbook",
-      body: "# 核心规范\n\n备份版本正文",
-      semanticSummary: "备份版本",
-      eventAt: "2026-12-09T00:00:00Z",
-      evidenceVersionIds: [srcEv.record.versionId],
-    });
-    srcLoom.close();
     srcDb.close();
 
     const { buffer } = await exportSanitizedBackupBuffer({ dataDir: src });
 
-    // Fresh reinstall target has an auto-created empty personal-workspace with different UUID + conflicting Loom doc slug
     const dstDb = new VeloomDatabase(join(dst, "veloom.sqlite"));
     const pDst = dstDb.upsertProject("个人工作区", sharedPersonalPath);
     assert.notEqual(pDst.id, pSrc.id);
     dstDb.close();
-    const dstLoom = new LoomKernel({ dataRoot: dst, projectId: "default" });
-    const dstEv = dstLoom.recordEvidence({
-      sourceKind: "chat_window",
-      sourceLocator: "test",
-      channelId: "chat",
-      isolationKey: "dst-ev",
-      eventAt: "2026-12-08T00:00:00Z",
-      excerpt: "证据 1",
-    });
-    dstLoom.upsertDoc({
-      title: "核心规范",
-      role: "playbook",
-      body: "# 核心规范\n\n本地冲突正文",
-      semanticSummary: "本地版本",
-      eventAt: "2026-12-08T00:00:00Z",
-      evidenceVersionIds: [dstEv.record.versionId],
-    });
-    dstLoom.close();
 
     const restored = await restoreSanitizedBackupBuffer({ dataDir: dst, zipBuffer: buffer });
     assert.equal(restored.ok, true, restored.error);
@@ -316,12 +244,6 @@ test("Security boundaries block probeCli shells/flags, non-HTTP electronFetch, s
     // Symlink escaping repo must be rejected
     symlinkSync(outside, join(repo, "escape.txt"));
     await assert.rejects(() => getGitDiff(repo, "escape.txt", false), /符号链接/);
-
-    // Re-entrant withSpaceSerialLock must not deadlock nested calls
-    const nestedVal = await withSpaceSerialLock("default", async () => {
-      return withSpaceSerialLock("default", async () => 42);
-    });
-    assert.equal(nestedVal, 42);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

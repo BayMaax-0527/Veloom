@@ -203,6 +203,7 @@ export async function ensureLiveSession(
   turnSignal?: AbortSignal
 ): Promise<LiveSessionEntry> {
   const revision = rt.liveSessionRevision;
+  const sessionRev = rt.sessionRevisions.get(sessionId) ?? 0;
   const sess = rt.db.getSession(sessionId);
   if (!sess) throw new Error("会话不存在");
   const project = rt.db.getProject(sess.projectId);
@@ -213,10 +214,14 @@ export async function ensureLiveSession(
   const configuredServers = await rt.configStore.listMcpServersWithAuth();
   const mcpHeaderKey = nativeMcpHeaderKey(configuredServers);
   const currentLaunchFingerprint = await computeRuntimeProviderFingerprint(rt, sess.providerId);
-  if (revision !== rt.liveSessionRevision) throw new Error("插件或会话配置已变更，请重新连接");
+  if (revision !== rt.liveSessionRevision || sessionRev !== (rt.sessionRevisions.get(sessionId) ?? 0)) {
+    throw new Error("插件或会话配置已变更，请重新连接");
+  }
   const existing = rt.liveSessions.get(sessionId);
+  const deferredReload = rt.deferredSessionReloads.has(sessionId);
   const baseMatch = Boolean(
     existing &&
+      !deferredReload &&
       existing.providerId === sess.providerId &&
       existing.client.isConnected &&
       existing.mcpHeaderKey === mcpHeaderKey
@@ -800,7 +805,9 @@ export async function ensureLiveSession(
     }
 
     if (turnSignal?.aborted) throw new Error("已手动停止生成");
-    if (revision !== rt.liveSessionRevision) throw new Error("插件或会话配置已变更，请重新连接");
+    if (revision !== rt.liveSessionRevision || sessionRev !== (rt.sessionRevisions.get(sessionId) ?? 0)) {
+      throw new Error("插件或会话配置已变更，请重新连接");
+    }
     if (!rt.db.getSession(sessionId)) throw new Error("会话已被删除");
     if (!staged) rt.db.updateSessionAcpId(sessionId, created.sessionId);
     turnSignal?.removeEventListener("abort", onStartupAbort);

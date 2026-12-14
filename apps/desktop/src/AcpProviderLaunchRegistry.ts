@@ -157,10 +157,79 @@ function compareVersionDesc(a: string, b: string): number {
 interface RawCodexPluginEntry {
   name?: string;
   id?: string;
+  pluginId?: string;
   enabled?: boolean;
   installed?: boolean;
   path?: string;
   installPath?: string;
+}
+
+export function parseEnabledCodexPluginNamesFromOutput(rawStdout: string): Set<string> | null {
+  const trimmed = String(rawStdout ?? "").trim();
+  let entries: RawCodexPluginEntry[] | null = null;
+  // Handle object JSON emitted by modern Codex CLI: { installed: [...], available?: [...] } or { plugins: [...] }
+  for (let idx = trimmed.indexOf("{"); idx >= 0; idx = trimmed.indexOf("{", idx + 1)) {
+    try {
+      const parsed = JSON.parse(trimmed.slice(idx)) as unknown;
+      if (isRecord(parsed)) {
+        const list = Array.isArray(parsed.installed)
+          ? parsed.installed
+          : Array.isArray(parsed.plugins)
+            ? parsed.plugins
+            : null;
+        if (list) {
+          entries = list as RawCodexPluginEntry[];
+          break;
+        }
+      }
+    } catch {
+      // continue scanning
+    }
+  }
+  if (!entries) {
+    entries = extractJsonArrayFromCliOutput<RawCodexPluginEntry>(trimmed);
+  }
+  if (!entries) return null;
+  const enabled = new Set<string>();
+  for (const item of entries) {
+    if (!item || item.enabled === false || item.installed === false) continue;
+    for (const candidate of [item.name, item.id, item.pluginId]) {
+      if (typeof candidate === "string" && candidate.trim()) {
+        const clean = candidate.trim().toLowerCase();
+        enabled.add(clean);
+        const short = clean.split("@")[0];
+        if (short) enabled.add(short);
+      }
+    }
+  }
+  return enabled;
+}
+
+async function readEnabledCodexPluginsFromConfigToml(codexHome: string): Promise<Set<string> | null> {
+  try {
+    const raw = await readFile(join(codexHome, "config.toml"), "utf8");
+    const enabled = new Set<string>();
+    let currentPlugin: string | null = null;
+    for (const line of raw.split(/\r?\n/)) {
+      const header = line.match(/^\s*\[plugins\.(?:"([^"]+)"|'([^']+)'|([A-Za-z0-9._@-]+))\]\s*$/);
+      if (header) {
+        currentPlugin = (header[1] || header[2] || header[3] || "").trim().toLowerCase();
+        continue;
+      }
+      if (/^\s*\[/.test(line)) {
+        currentPlugin = null;
+        continue;
+      }
+      if (currentPlugin && /^\s*enabled\s*=\s*true\b/i.test(line)) {
+        enabled.add(currentPlugin);
+        const short = currentPlugin.split("@")[0];
+        if (short) enabled.add(short);
+      }
+    }
+    return enabled.size > 0 ? enabled : null;
+  } catch {
+    return null;
+  }
 }
 
 async function listEnabledCodexPluginNames(
@@ -176,24 +245,12 @@ async function listEnabledCodexPluginNames(
       cwd,
       env: cleanSpawnEnv(env, { CODEX_HOME: codexHome }),
     });
-    const parsed = extractJsonArrayFromCliOutput<RawCodexPluginEntry>(String(stdout ?? ""));
-    if (!parsed) return null;
-    const enabled = new Set<string>();
-    for (const item of parsed) {
-      if (!item || item.enabled === false || item.installed === false) continue;
-      for (const candidate of [item.name, item.id]) {
-        if (typeof candidate === "string" && candidate.trim()) {
-          const clean = candidate.trim().toLowerCase();
-          enabled.add(clean);
-          const short = clean.split("@")[0];
-          if (short) enabled.add(short);
-        }
-      }
-    }
-    return enabled;
+    const parsed = parseEnabledCodexPluginNamesFromOutput(String(stdout ?? ""));
+    if (parsed) return parsed;
   } catch {
-    return null;
+    // Fall back to reading ~/.codex/config.toml enabled plugin sections
   }
+  return readEnabledCodexPluginsFromConfigToml(codexHome);
 }
 
 async function collectCodexPluginBinDirs(

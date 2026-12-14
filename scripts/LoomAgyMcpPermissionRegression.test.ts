@@ -1,16 +1,12 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { readFile } from "node:fs/promises";
 import test from "node:test";
 import type * as acp from "@agentclientprotocol/sdk";
 import { createAcpMcpApprovalTracker } from "../apps/desktop/src/AcpInteractions.js";
-import { createAcpLoomPhaseRunner } from "../apps/desktop/src/LoomRunner.js";
 import {
   describeDeniedPermissionRequest,
   matchScopedMcpPermissionRequest,
 } from "../apps/desktop/src/ScheduledAcpRelay.js";
-import { LoomKernel, runCoalaFastCycle } from "../packages/context-loom/src/Index.js";
 
 function makeReq(toolCall: acp.RequestPermissionRequest["toolCall"]): acp.RequestPermissionRequest {
   return {
@@ -313,176 +309,9 @@ test("createAcpMcpApprovalTracker resolves Antigravity PascalCase ServerName/Too
   assert.doesNotMatch(diag, /TOP_SECRET_VALUE/);
 });
 
-test("createAcpLoomPhaseRunner fails loud when all MCP permissions are denied and preserves pending fast-cycle units", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "vl-loom-perm-guard-"));
-  const projDir = join(dir, "proj");
-  const dataDir = join(dir, "data");
-  await mkdir(projDir, { recursive: true });
-  await mkdir(dataDir, { recursive: true });
-  await writeFile(join(dir, "mock-acp.mjs"), `
-    import readline from "node:readline";
-    const mode = process.argv[2];
-    let serverName = "";
-    let nextId = 1;
-    const pending = new Map();
-    const out = (msg) => process.stdout.write(JSON.stringify(msg) + "\\n");
-    const askPermission = (toolCall) => new Promise((resolve) => {
-      const id = nextId++;
-      pending.set(id, resolve);
-      out({
-        jsonrpc: "2.0",
-        id,
-        method: "session/request_permission",
-        params: {
-          sessionId: "sess-1",
-          toolCall,
-          options: [
-            { optionId: "allow_once", name: "Allow", kind: "allow_once" },
-            { optionId: "reject_once", name: "Deny", kind: "reject_once" },
-          ],
-        },
-      });
-    });
-    readline.createInterface({ input: process.stdin }).on("line", async (line) => {
-      if (!line.trim()) return;
-      const m = JSON.parse(line);
-      if (m.id != null && !m.method && pending.has(m.id)) {
-        const resolve = pending.get(m.id);
-        pending.delete(m.id);
-        resolve(m.result);
-        return;
-      }
-      if (m.method === "initialize") {
-        return out({ jsonrpc: "2.0", id: m.id, result: { protocolVersion: 1, agentCapabilities: {}, agentInfo: { name: "mock", version: "1" } } });
-      }
-      if (m.method === "session/new") {
-        serverName = m.params.mcpServers?.[0]?.name || "";
-        return out({ jsonrpc: "2.0", id: m.id, result: { sessionId: "sess-1", configOptions: [] } });
-      }
-      if (m.method === "session/prompt") {
-        if (mode === "all_denied") {
-          await askPermission({
-            toolCallId: "tc-1",
-            kind: "execute",
-            status: "pending",
-            title: "MCP Tool unknown",
-            rawInput: { unknown_srv: serverName, unknown_fn: "loom_upsert_doc", secret: "DO_NOT_LEAK" },
-          });
-        } else if (mode === "mixed_ok") {
-          const ok = await askPermission({
-            toolCallId: "tc-ok",
-            kind: "execute",
-            status: "pending",
-            title: "MCP snake call",
-            rawInput: { server_name: serverName, tool_name: "loom_list_clusters" },
-          });
-          if (ok?.outcome?.outcome === "selected") {
-            out({
-              jsonrpc: "2.0",
-              method: "session/update",
-              params: { sessionId: "sess-1", update: { sessionUpdate: "tool_call_update", toolCallId: "tc-ok", status: "completed" } },
-            });
-          }
-          // Subsequent rogue tool denial must NOT fail the phase when valid MCP calls already succeeded
-          await askPermission({
-            toolCallId: "tc-rogue",
-            kind: "execute",
-            status: "pending",
-            rawInput: { server_name: "foreign-server", tool_name: "loom_list_clusters" },
-          });
-        }
-        return out({ jsonrpc: "2.0", id: m.id, result: { stopReason: "end_turn" } });
-      }
-    });
-  `, "utf8");
-
-  const kernel = new LoomKernel({ dataRoot: dataDir, projectId: "default" });
-  try {
-    const baseOpts = {
-      providerId: "antigravity" as const,
-      command: process.execPath,
-      projectId: "default",
-      projectName: "测试项目",
-      projectRoot: projDir,
-      dataRoot: dataDir,
-      workspaceMcpScript: "",
-    };
-    const mkRunner = (mode: string) =>
-      createAcpLoomPhaseRunner({ ...baseOpts, args: [join(dir, "mock-acp.mjs"), mode] });
-
-    // 1. Clean abstain (0 permission requests) succeeds without false positive
-    const abstainRes = await mkRunner("clean_abstain")({
-      phase: "distill",
-      cycleRunId: "c-abstain",
-      systemPrompt: "",
-      workingMemoryPrompt: "",
-      allowedTools: ["loom_list_clusters"],
-      executeTool: () => null,
-    });
-    assert.equal(abstainRes.toolCallsExecuted, 0);
-
-    // 2. All-denied permissions fail loud inside runCoalaFastCycle and preserve pending units (distilled = 0)
-    const externalItem = {
-      sourceKey: "ext:test:item1",
-      sourceKind: "external_plugin" as const,
-      sourceLocator: "test://item/1",
-      channelId: "test",
-      isolationKey: "test:1",
-      eventAt: "2026-12-11T08:00:00.000Z",
-      excerpt: "测试重要待办更新内容",
-    };
-    await assert.rejects(
-      runCoalaFastCycle({
-        kernel,
-        runner: mkRunner("all_denied"),
-        externalPluginItems: [externalItem],
-        triggerSource: "scheduled_fast",
-      }),
-      (err: unknown) => {
-        const msg = err instanceof Error ? err.message : String(err);
-        assert.match(msg, /全部被拦截/);
-        assert.match(msg, /unknown_srv, unknown_fn, secret/);
-        assert.doesNotMatch(msg, /DO_NOT_LEAK/);
-        return true;
-      },
-    );
-    const pendingUnits = kernel.db
-      .prepare("SELECT distilled FROM loom_fast_units WHERE project_id = 'default'")
-      .all() as Array<{ distilled: number }>;
-    assert.equal(pendingUnits.length, 1);
-    assert.equal(pendingUnits[0].distilled, 0);
-    const openCycle = kernel.db
-      .prepare("SELECT status FROM loom_fast_cycles WHERE project_id = 'default'")
-      .get() as { status: string };
-    assert.equal(openCycle.status, "pending");
-
-    // 3. Subsequent retry with a compatible runner automatically resumes the preserved unit and finishes cleanly
-    const retryReport = await runCoalaFastCycle({
-      kernel,
-      runner: mkRunner("mixed_ok"),
-      externalPluginItems: [],
-      triggerSource: "scheduled_fast",
-    });
-    assert.equal(retryReport.skippedZeroToken, false);
-    assert.equal(retryReport.stage1DistillRuns, 1);
-    const doneCycle = kernel.db
-      .prepare("SELECT status FROM loom_fast_cycles WHERE project_id = 'default'")
-      .get() as { status: string };
-    assert.equal(doneCycle.status, "done");
-  } finally {
-    kernel.close();
-    await rm(dir, { recursive: true, force: true });
-  }
-});
-
 test("Product code contains zero occurrences of internal metaphor 蒸馏", async () => {
   const files = [
-    "packages/context-loom/src/CoalaRuntime.ts",
-    "packages/context-loom/src/FastCycleJournal.ts",
-    "packages/context-loom/src/Guardrails.ts",
-    "packages/context-loom/src/LoomPrompts.ts",
-    "packages/context-loom/src/SenseCollector.ts",
-    "apps/desktop/src/AgenticReadOnlySensor.ts",
+    "packages/context-loom/src/core/Pipeline.ts",
     "apps/desktop/src/MainScheduledRuns.ts",
     "packages/ui/src/components/UsageStatsDetails.tsx",
   ];

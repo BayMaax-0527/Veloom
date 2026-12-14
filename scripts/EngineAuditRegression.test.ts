@@ -4,7 +4,6 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { createRequire } from "node:module";
 import { test, type TestContext } from "node:test";
-import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
@@ -13,9 +12,8 @@ import ExcelJS from "exceljs";
 import { editDocxInPlace, editXlsxInPlace } from "../apps/desktop/src/OfficeInPlaceEditor.js";
 import { buildApiChatHistory, restoreChatImageAttachments } from "../apps/desktop/src/ChatImageHistory.js";
 import { VeloomDatabase } from "../apps/desktop/src/Database.js";
-import { createAcpLoomPhaseRunner } from "../apps/desktop/src/LoomRunner.js";
 import { resolveProjectPath } from "../packages/shared/src/ProjectFiles.js";
-import type { PromptAttachment, UsageInfo } from "../packages/shared/src/Types.js";
+import type { PromptAttachment } from "../packages/shared/src/Types.js";
 import { OFFICE_TOOL_NAMES, openOfficeWriteApproval } from "../packages/workspace-mcp/src/OfficeWriteApproval.js";
 import { buildWorkspaceMcp } from "./BuildWorkspaceMcp.js";
 
@@ -162,67 +160,4 @@ test("续问、重试和分支恢复持久化图片，旧附件仅回读可访�
   assert.equal(restored[1].dataBase64, undefined);
   access.authorizedLocalPaths.add(outside);
   assert.equal((await restoreChatImageAttachments(old, access))[1].dataBase64, Buffer.from("external").toString("base64"));
-});
-
-test("ACP 每阶段应用模型偏好、记录请求用量，并在引擎忽略取消时关闭会话", async (t) => {
-  const dir = await tempDirectory(t);
-  const trace = join(dir, "events.jsonl");
-  const script = join(dir, "agent.cjs");
-  await writeFile(script, `
-    const { createInterface } = require("node:readline");
-    const { appendFileSync } = require("node:fs");
-    const [file, slow] = process.argv.slice(2);
-    const log = (e) => appendFileSync(file, JSON.stringify(e) + "\\n");
-    let model = "default", effort = "low", phase;
-    const config = () => [["model", model], ["thought_level", effort]].map(([id, value]) => ({
-      id, category: id, name: id, type: "select", currentValue: value,
-      options: [value, id === "model" ? "chosen" : "high"].map((v) => ({ value: v, name: v }))
-    }));
-    createInterface({ input: process.stdin }).on("line", (line) => {
-      const m = JSON.parse(line);
-      const send = (result) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: m.id, result }) + "\\n");
-      if (m.method === "initialize") return send({ protocolVersion: m.params.protocolVersion, agentCapabilities: {}, authMethods: [] });
-      if (m.method === "session/new") {
-        phase = m.params.mcpServers[0].env.find((e) => e.name === "VELOOM_LOOM_PHASE").value;
-        return send({ sessionId: "fixture", configOptions: config() });
-      }
-      if (m.method === "session/set_config_option") {
-        if (m.params.configId === "model") model = m.params.value;
-        else effort = m.params.value;
-        return send({ configOptions: config() });
-      }
-      if (m.method === "session/cancel") return log({ cancel: true });
-      if (m.method === "session/prompt") {
-        log({ phase, model, effort, slow });
-        const done = () => { log({ finished: slow }); send({ stopReason: "end_turn", usage: { inputTokens: 8, outputTokens: 3, totalTokens: 11 } }); };
-        if (slow === "yes") setTimeout(done, 15_000); else done();
-      }
-    });
-  `);
-  const controller = new AbortController();
-  const receipts: UsageInfo[] = [];
-  const settings = { command: process.execPath, projectRoot: dir, dataRoot: dir, projectName: "项目", projectId: "fixture",
-    providerId: "codex" as const, modelId: "chosen", thoughtLevel: "high", workspaceMcpScript: "", signal: controller.signal,
-    onUsage: (usage: UsageInfo) => receipts.push(usage) };
-  const run = createAcpLoomPhaseRunner({ ...settings, args: [script, trace, "no"] });
-  const input = { cycleRunId: "fixture", systemPrompt: "", workingMemoryPrompt: "请核对", allowedTools: [], executeTool: () => null };
-  await run({ ...input, phase: "distill" });
-  await run({ ...input, phase: "reason" });
-  const events = async () => (await readFile(trace, "utf8")).trim().split("\n").map((line) => JSON.parse(line));
-  assert.deepEqual((await events()).filter((e) => e.phase).map((e) => [e.phase, e.model, e.effort]),
-    [["distill", "chosen", "high"], ["reason", "chosen", "high"]]);
-  assert.deepEqual(receipts.map((u) => u.totalTokens), [11, 11]);
-  const slow = createAcpLoomPhaseRunner({ ...settings, args: [script, trace, "yes"] });
-  const pending = assert.rejects(slow({ ...input, phase: "reason" }), { name: "AbortError" });
-  try {
-    const start = Date.now();
-    while (!(await events()).some((e) => e.slow === "yes") && Date.now() - start < 5000) await delay(10);
-    assert.ok((await events()).some((e) => e.slow === "yes"));
-  } finally {
-    controller.abort();
-    await pending;
-  }
-  const finished = await events();
-  assert.ok(finished.some((e) => e.cancel));
-  assert.equal(finished.some((e) => e.finished === "yes"), false);
 });

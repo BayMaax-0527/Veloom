@@ -8,12 +8,20 @@ interface McpTool {
 type CallState = "native" | "closed" | McpTool;
 
 function registeredTool(input: unknown, servers: ReadonlyMap<string, ReadonlySet<string>>): McpTool | undefined {
-  if (!input || typeof input !== "object" || !("server" in input) || !("tool" in input)) return;
-  const { server, tool } = input;
-  if (typeof server === "string" && typeof tool === "string" && servers.get(server)?.has(tool)) return { server, tool };
+  if (!input || typeof input !== "object" || Array.isArray(input)) return;
+  const rec = input as Record<string, unknown>;
+  if (readTrimmedString(rec, SHELL_COMMAND_KEYS)) return;
+  const server = readTrimmedString(rec, MCP_SERVER_KEYS);
+  const tool = readTrimmedString(rec, MCP_TOOL_KEYS);
+  if (server && tool && servers.get(server)?.has(tool)) return { server, tool };
 }
 
-/** The Codex adapter reports the MCP identity on start, then requests permission using only the call ID. */
+/**
+ * Guards scheduled ACP MCP relay approvals across all ACP providers:
+ * - Codex correlates a pending `tool_call` (`_meta.is_mcp_tool_call`) with a bare `request_permission`.
+ * - Antigravity / Claude / OpenCode send inline MCP metadata (`ServerName`/`ToolName`, `server_name`/`tool_name`, or `mcp__<server>__<tool>`).
+ * All paths fail-closed on shell commands, file locations, foreign servers, or unlisted tools.
+ */
 export function createScheduledAcpRelayGuard(providerId: string) {
   let boundSession: string | undefined;
   const servers = new Map<string, ReadonlySet<string>>();
@@ -29,18 +37,24 @@ export function createScheduledAcpRelayGuard(providerId: string) {
   }
 
   function observe({ sessionId, update }: acp.SessionNotification) {
-    if (providerId !== "codex" || sessionId !== boundSession) return;
+    if (sessionId !== boundSession) return;
     if (update.sessionUpdate !== "tool_call" && update.sessionUpdate !== "tool_call_update") return;
     const id = update.toolCallId;
     const previous = calls.get(id);
     if (update.sessionUpdate === "tool_call") {
       if (previous) {
         calls.set(id, "closed");
-      } else if (update._meta?.is_mcp_tool_call !== true) {
+      } else if (providerId === "codex" && update._meta?.is_mcp_tool_call !== true) {
         calls.set(id, "native");
       } else {
         const tool = registeredTool(update.rawInput, servers);
-        calls.set(id, id && tool && update.kind === "execute" && update.status === "in_progress" ? tool : "closed");
+        if (tool && id && update.kind === "execute" && (update.status === "in_progress" || update.status === "pending")) {
+          calls.set(id, tool);
+        } else if (update._meta?.is_mcp_tool_call === true) {
+          calls.set(id, "closed");
+        } else {
+          calls.set(id, "native");
+        }
       }
       return;
     }
@@ -58,16 +72,42 @@ export function createScheduledAcpRelayGuard(providerId: string) {
     const call = request.toolCall;
     const previous = request.sessionId === boundSession ? calls.get(call.toolCallId) : undefined;
     const marked = request._meta?.is_mcp_tool_approval === true;
+
+    // 1. Inline MCP permission check across bound scheduled servers (supports Antigravity / Claude / OpenCode / etc.)
+    if (request.sessionId === boundSession && servers.size > 0 && !marked) {
+      const hasInlineServer = Boolean(
+        call.rawInput &&
+          typeof call.rawInput === "object" &&
+          !Array.isArray(call.rawInput) &&
+          readTrimmedString(call.rawInput as Record<string, unknown>, MCP_SERVER_KEYS)
+      );
+      const titleStr = (call.title ?? "").trim();
+      const matchedServer = [...servers.entries()].find(([srvName, allowed]) => {
+        if (hasInlineServer || titleStr.startsWith(`mcp__${srvName}__`) || titleStr.startsWith(`${srvName}/`) || titleStr.startsWith(`${srvName}:`)) {
+          return matchScopedMcpPermissionRequest(request, srvName, allowed);
+        }
+        return false;
+      });
+      if (matchedServer) {
+        if (typeof previous === "object") calls.set(call.toolCallId, "closed");
+        const allow = request.options.find((option) => option.kind === "allow_once");
+        return allow ? { outcome: { outcome: "selected", optionId: allow.optionId } } : { outcome: { outcome: "cancelled" } };
+      }
+      if (hasInlineServer) {
+        // Explicitly targeted an unrecognized/foreign MCP server -> fail closed
+        return { outcome: { outcome: "cancelled" } };
+      }
+    }
+
     if (!marked && (!previous || previous === "native")) return;
     if (typeof previous === "object") calls.set(call.toolCallId, "closed");
 
-    // Uncorrelated (standalone) MCP prompts carry their own title/input. Only the
-    // adapter's correlated pending request can hand off to the desktop relay.
-    const correlated = marked && typeof previous === "object" && servers.get(previous.server)?.has(previous.tool)
+    // 2. Correlated pending request (Codex adapter pattern)
+    const correlated = (marked || providerId !== "codex") && typeof previous === "object" && servers.get(previous.server)?.has(previous.tool)
       && call.kind === "execute" && call.status === "pending"
       && call.rawInput == null && call.rawOutput == null && call.title == null && call.name == null
       && !call.locations?.length && !call.content?.length;
-    const allow = correlated && request.options.find((option) => option.kind === "allow_once" && option.optionId === "allow_once");
+    const allow = correlated && request.options.find((option) => option.kind === "allow_once" && (providerId !== "codex" || option.optionId === "allow_once"));
     return allow ? { outcome: { outcome: "selected", optionId: allow.optionId } } : { outcome: { outcome: "cancelled" } };
   }
 

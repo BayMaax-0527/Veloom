@@ -36,7 +36,7 @@ export async function openOfficeWriteApproval(approve: (path: string, signal: Ab
       server.closeAllConnections();
       await closed;
     }
-    if (privateDir) await rm(privateDir, { recursive: true, force: true });
+    if (privateDir) await rm(privateDir, { recursive: true, force: true }); // iron-rule-3-allow: atomic-temp
   };
   try {
     await new Promise<void>((resolve, reject) => {

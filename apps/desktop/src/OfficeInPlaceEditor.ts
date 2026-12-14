@@ -59,7 +59,7 @@ async function writeBufferAtomically(targetPath: string, data: Buffer): Promise<
     await writeFile(tmpPath, data);
     await rename(tmpPath, targetPath);
   } catch (err) {
-    await unlink(tmpPath).catch(() => {});
+    await unlink(tmpPath).catch(() => {}); // iron-rule-3-allow: atomic-temp
     throw err;
   }
 }

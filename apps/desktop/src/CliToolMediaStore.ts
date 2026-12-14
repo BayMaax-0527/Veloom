@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
-import { mkdir, readdir, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, realpath, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { extname, isAbsolute, join, resolve } from "node:path";
+import { moveToSystemTrash } from "../../../packages/shared/src/SafeTrash.js";
 import type { ImageStorageScope, ToolCallImagePreview } from "../../../packages/shared/src/Types.js";
 import { saveImageAssetToProject } from "./DocumentPromptCompiler.js";
 import { isContainedInside, isRealPathContainedInside, isSafeProviderDotDirId } from "./StdioMcpPathResolver.js";
@@ -388,7 +389,7 @@ export async function cleanupSessionCliScreenshots(
     candidates.add(join(resolveFallbackCliMediaBaseDir(pid, envOptions), safeSession));
   }
   await Promise.all(
-    [...candidates].map((dir) => rm(dir, { recursive: true, force: true }).catch(() => {}))
+    [...candidates].map((dir) => moveToSystemTrash(dir).catch(() => {}))
   );
 }
 
@@ -430,7 +431,7 @@ export async function pruneExpiredCliScreenshots(
       const full = join(root, entry.name);
       const latestMs = await getDirLatestActivityMs(full);
       if (latestMs > 0 && latestMs < cutoff) {
-        await rm(full, { recursive: true, force: true }).catch(() => {});
+        await moveToSystemTrash(full).catch(() => {});
       }
     }
   }

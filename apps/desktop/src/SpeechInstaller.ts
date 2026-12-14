@@ -4,6 +4,7 @@ import { createWriteStream } from "node:fs";
 import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
+import { moveToSystemTrash } from "../../../packages/shared/src/SafeTrash.js";
 import type {
   SpeechDownloadSource,
   SpeechInstallProgress,
@@ -92,7 +93,7 @@ export async function safeExtractNpmTarball(tgzPath: string, destDir: string): P
       throw new Error(`压缩包包含不安全路径条目：${line}`);
     }
   }
-  await rm(destDir, { recursive: true, force: true });
+  await rm(destDir, { recursive: true, force: true }); // iron-rule-3-allow: atomic-temp
   await mkdir(destDir, { recursive: true });
   await execFileAsync("tar", ["-xzf", tgzPath, "--strip-components=1", "-C", destDir], {
     timeout: 60_000,
@@ -299,7 +300,7 @@ export class SpeechInstaller {
       if (params.signal.aborted) throw new DOMException("下载已取消", "AbortError");
       let attemptBytes = 0;
       const partPath = `${params.destPath}.part`;
-      await rm(partPath, { force: true });
+      await rm(partPath, { force: true }); // iron-rule-3-allow: atomic-temp
       try {
         const res = await this.fetchImpl(candidate.url, {
           redirect: "follow",
@@ -374,7 +375,7 @@ export class SpeechInstaller {
         } catch (err) {
           out.off("error", onStreamError);
           out.destroy();
-          await rm(partPath, { force: true });
+          await rm(partPath, { force: true }); // iron-rule-3-allow: atomic-temp
           if (attemptBytes > 0) params.onChunk(-attemptBytes, candidate.sourceLabel);
           throw err;
         }
@@ -382,14 +383,14 @@ export class SpeechInstaller {
         if (params.expectedSha256Hex && hash) {
           const actual = hash.digest("hex");
           if (actual.toLowerCase() !== params.expectedSha256Hex.toLowerCase()) {
-            await rm(partPath, { force: true });
+            await rm(partPath, { force: true }); // iron-rule-3-allow: atomic-temp
             if (attemptBytes > 0) params.onChunk(-attemptBytes, candidate.sourceLabel);
             throw new Error(`SHA-256 校验未通过（文件可能损坏或被篡改）`);
           }
         } else if (integrity && hash) {
           const actualB64 = hash.digest("base64");
           if (actualB64 !== integrity.expectedBase64) {
-            await rm(partPath, { force: true });
+            await rm(partPath, { force: true }); // iron-rule-3-allow: atomic-temp
             if (attemptBytes > 0) params.onChunk(-attemptBytes, candidate.sourceLabel);
             throw new Error(`${integrity.algo.toUpperCase()} 完整性校验未通过`);
           }
@@ -501,7 +502,7 @@ export class SpeechInstaller {
           });
           emit({ state: "extracting", currentItem: `正在解压并校验 ${pkg.name}…`, sourceLabel: meta.sourceLabel }, true);
           await this.extractTarGz(tgzPath, pkg.destDir);
-          await rm(tgzPath, { force: true });
+          await rm(tgzPath, { force: true }); // iron-rule-3-allow: atomic-temp
         }
 
         // 2. Download & SHA-256 verify official Silero VAD + SenseVoiceSmall INT8 models
@@ -535,14 +536,14 @@ export class SpeechInstaller {
           installedAt: new Date().toISOString(),
         };
         await writeFile(paths.manifestPath, JSON.stringify(manifest, null, 2), "utf8");
-        await rm(paths.tmpDir, { recursive: true, force: true });
+        await rm(paths.tmpDir, { recursive: true, force: true }); // iron-rule-3-allow: atomic-temp
 
         emit({ state: "ready", currentItem: "本地离线语音引擎已就绪", sourceLabel: activeLabel }, true);
         this.progress = null;
         this.lastError = null;
         result = { ok: true };
       } catch (err) {
-        await rm(paths.tmpDir, { recursive: true, force: true }).catch(() => {});
+        await rm(paths.tmpDir, { recursive: true, force: true }).catch(() => {}); // iron-rule-3-allow: atomic-temp
         const isAbort = controller.signal.aborted || (err instanceof Error && err.name === "AbortError");
         if (isAbort) {
           this.progress = null;
@@ -576,7 +577,7 @@ export class SpeechInstaller {
     }
     const paths = this.getPaths();
     const freedBytes = await getDirectorySizeBytes(paths.rootDir);
-    await rm(paths.rootDir, { recursive: true, force: true });
+    await moveToSystemTrash(paths.rootDir);
     this.progress = null;
     this.lastError = null;
     return { ok: true, freedBytes };

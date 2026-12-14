@@ -6,13 +6,6 @@ import { join } from "node:path";
 import test from "node:test";
 import { parseIcsEvents } from "../apps/desktop/src/CalendarSense.js";
 import { clearRichTextSearchCache, searchWorkspaceRichDocs } from "../apps/desktop/src/FullTextIndexer.js";
-import { collectOptedInExternalSources } from "../apps/desktop/src/LoomExternalSense.js";
-import {
-  bindReviewedMailAccount,
-  buildNativeMailDispatchChannels,
-  executeNativeMailDispatch,
-  exportActionDeliverableToProject,
-} from "../apps/desktop/src/LoomDeliverableOps.js";
 import {
   buildRfc822Mail,
   decodeRfc2047Header,
@@ -20,15 +13,7 @@ import {
   sendSmtpMail,
   testMailConnection,
 } from "../apps/desktop/src/MailClient.js";
-import { readOfficePreviewData } from "../apps/desktop/src/OfficePreview.js";
 import { ConfigStore, type SecretCodec } from "../packages/config-store/src/Store.js";
-import {
-  collectWorkspaceFileDeltas,
-  DispatchRegistry,
-  LoomKernel,
-  normalizeSubtitleTranscript,
-  runCoalaFastCycle,
-} from "../packages/context-loom/src/Index.js";
 import { hasSameMailCredentialBinding } from "../packages/shared/src/OfficeConnectorTypes.js";
 import type { MailAccountConfig } from "../packages/shared/src/Types.js";
 
@@ -212,37 +197,6 @@ test("Pure-Node IMAP + SMTP client round-trips UTF-8 mail, UID cursors, and conn
   }
 });
 
-test("IMAP drains a backlog in ascending batches and retains its cursor on a failed FETCH", async (t) => {
-  const root = await mkdtemp(join(tmpdir(), "veloom-mail-backlog-"));
-  const store = new ConfigStore(root, join(root, "plugins"), createFakeCodec());
-  const kernel = new LoomKernel({ dataRoot: root, projectId: "inbox" });
-  const uids = Array.from({ length: 15 }, (_, i) => 101 + i);
-  const failures = new Set([104]);
-  const imap = await startMockImapServer("Subject: Fixture\r\nMessage-ID: <fixture@example.invalid>\r\n\r\nFixture body", uids, failures);
-  t.after(async () => { await imap.close(); kernel.close(); await rm(root, { recursive: true, force: true }); });
-  const account = await store.upsertMailAccount({
-    email: "fixture@example.invalid", name: "Fixture", preset: "custom", username: "fixture", password: "fixture",
-    imapHost: "127.0.0.1", imapPort: imap.port, imapTls: false, smtpHost: "", smtpPort: 465, smtpTls: true, enabled: true,
-  });
-  const key = `mail:${account.id}`;
-  kernel.setIngestCursor(key, "100");
-  const poll = () => collectOptedInExternalSources({ kernel, configStore: store, fetchImpl: fetch });
-  assert.equal((await poll()).length, 0);
-  assert.match((await store.listMailAccounts())[0].lastError ?? "", /UID 104/);
-  assert.equal(kernel.getIngestCursor(key)?.cursorValue, "100");
-  failures.clear();
-  for (const batch of [uids.slice(0, 10), uids.slice(10)]) {
-    const before = kernel.getIngestCursor(key)?.cursorValue;
-    const items = await poll();
-    assert.deepEqual(items.map((m) => Number(m.sourceKey.split(":").at(-1))), batch);
-    assert.equal(kernel.getIngestCursor(key)?.cursorValue, before);
-    await runCoalaFastCycle({ kernel, projectRoot: root, externalPluginItems: items, triggerSource: "post_chat",
-      runner: async () => ({ summaryText: "", toolCallsExecuted: 0 }) });
-    assert.equal(kernel.getIngestCursor(key)?.cursorValue, String(batch.at(-1)));
-  }
-  assert.deepEqual(await poll(), []);
-});
-
 test("ConfigStore encrypts mail passwords at rest and masks them from renderer", async () => {
   const dir = await realpath(await mkdtemp(join(tmpdir(), "veloom-mail-store-")));
   try {
@@ -328,145 +282,8 @@ test("ICS parser extracts unfolded events, attendees, and respects time window",
   assert.equal(events[0].attendees[0], "张三 <zhangsan@company.com>");
 });
 
-test("Native mail dispatch preserves approvalHash guardrails & deliverable export writes DOCX/PPTX/MD", async () => {
-  const dir = await realpath(await mkdtemp(join(tmpdir(), "veloom-loom-office-")));
-  const dataRoot = join(dir, ".data");
-  const smtp = await startMockSmtpServer();
-  const kernel = new LoomKernel({ dataRoot, projectId: "proj-office" });
-  try {
-    const account: MailAccountConfig = {
-      id: "mail-smtp",
-      name: "工作邮箱",
-      preset: "custom",
-      email: "owner@company.com",
-      imapHost: "127.0.0.1",
-      imapPort: 993,
-      imapTls: false,
-      smtpHost: "127.0.0.1",
-      smtpPort: smtp.port,
-      smtpTls: false,
-      username: "owner@company.com",
-      password: "secret",
-      hasPassword: true,
-      enabled: true,
-    };
-    const channels = buildNativeMailDispatchChannels([account]);
-    assert.equal(channels.length, 1);
-    assert.equal(channels[0].adapterKind, "native_channel");
-    assert.ok(channels[0].requiredParams?.includes("accountId"));
-    assert.ok(channels[0].description.includes(account.id));
-
-    const ev = kernel.recordEvidence({
-      sourceKind: "external_plugin",
-      sourceLocator: "mail://owner@company.com/INBOX#101",
-      channelId: "mail:mail-smtp",
-      isolationKey: "mail:101",
-      eventAt: new Date().toISOString(),
-      excerpt: "客户希望确认下周二方案评审时间与最终报价。",
-    });
-
-    const submitted = kernel.submitAction({
-      actionKind: "draft",
-      ownerPrincipal: "owner",
-      shortLabel: "回复客户方案评审邮件",
-      title: "回复客户确认 Q2 方案评审时间与报价",
-      reasoningView: {
-        goal: "尽快确认下周二方案评审与报价区间",
-        origin: "客户发来邮件询问下周二评审时间",
-        considerations: "会议临近，需明确报价与首年维保范围",
-        appliedRules: [],
-        risks: ["需同步确认维保起止日期"],
-        simulationCheck: "口径清晰无冲突",
-      },
-      compiledInferenceIds: [],
-      compiledAnchorIds: [],
-      evidenceVersionIds: [ev.record.versionId],
-      fingerprint: "fp-mail-reply-1",
-      aiDraftText: "您好，我们确认下周二上午 10 点进行方案评审，报价维持方案 A。",
-      dispatchPreview: {
-        adapterKind: "native_channel",
-        channelLabel: channels[0].channelLabel,
-        targetLabel: "client@partner.com",
-        actionName: "send_mail",
-        payload: {
-          accountId: account.id,
-          to: "client@partner.com",
-          subject: "Re: Q2 方案评审时间确认",
-        },
-        readableFields: [
-          { label: "收件人", value: "client@partner.com" },
-          { label: "主题", value: "Re: Q2 方案评审时间确认" },
-        ],
-      },
-    });
-    const original = kernel.saveDraftEdit({
-      actionId: submitted.actionId,
-      draftText: "您好，确认下周二上午 10:00 评审，报价采用方案 A（含首年维保）。",
-    });
-    assert.ok(original.approvalHash);
-
-    const registry = new DispatchRegistry();
-    const replacement = { ...account, id: "mail-replacement", email: "replacement@company.com" };
-    const attempt = (accounts: MailAccountConfig[]) => registry.executeAuthorizedDispatch({
-      kernel, actionId: original.actionId, providedApprovalHash: original.approvalHash!,
-      context: { projectRoot: dir, plugins: [], executeNativeChannel: (p) => executeNativeMailDispatch({ accounts, ...p }) },
-    });
-    for (const accounts of [[replacement], [{ ...account, enabled: false }, replacement], [account, replacement]]) {
-      const rejected = await attempt(accounts);
-      assert.equal(rejected.attempt.status, "failed");
-      assert.match(rejected.attempt.errorMessage ?? "", /重新选择/);
-      assert.equal(smtp.received.length, 0);
-    }
-    const preview = bindReviewedMailAccount(submitted.dispatchPreview, [replacement], replacement.id);
-    assert.equal(preview.payload.accountId, replacement.id);
-    assert.ok(preview.readableFields.some((field) => field.value.includes(replacement.email)));
-    const saved = kernel.saveDraftEdit({ actionId: original.actionId, draftText: original.draftText!, dispatchPreview: preview });
-    assert.notEqual(original.approvalHash, saved.approvalHash);
-    const dispatched = await registry.executeAuthorizedDispatch({
-      kernel,
-      actionId: saved.actionId,
-      providedApprovalHash: saved.approvalHash!,
-      context: {
-        projectRoot: dir,
-        plugins: [],
-        executeNativeChannel: (p) => executeNativeMailDispatch({ accounts: [replacement], ...p }),
-      },
-    });
-    assert.equal(dispatched.attempt.status, "dispatched");
-    assert.ok(dispatched.attempt.receiptId?.includes("@company.com"));
-    assert.equal(smtp.received.length, 1);
-    assert.match(smtp.received[0], /From: replacement@company\.com/);
-
-    // Export full proposal deliverables (.md, .docx, .pptx) from action card
-    const docxRes = await exportActionDeliverableToProject({
-      projectRoot: dir,
-      action: dispatched.action,
-      input: { actionId: saved.actionId, format: "docx" },
-    });
-    assert.equal(docxRes.ok, true);
-    assert.ok(docxRes.path?.endsWith(".docx"));
-    const docxPreview = await readOfficePreviewData(docxRes.path!, join(dir, ".cache"));
-    assert.equal(docxPreview.kind, "word");
-
-    const pptxRes = await exportActionDeliverableToProject({
-      projectRoot: dir,
-      action: dispatched.action,
-      input: { actionId: saved.actionId, format: "pptx" },
-    });
-    assert.equal(pptxRes.ok, true);
-    const pptPreview = await readOfficePreviewData(pptxRes.path!, join(dir, ".cache"));
-    assert.equal(pptPreview.kind, "ppt");
-  } finally {
-    kernel.close();
-    await smtp.close();
-    await rm(dir, { recursive: true, force: true });
-  }
-});
-
-test("VTT and SRT meeting transcripts are ingested natively as equal workspace files and indexed in full-text search", async () => {
+test("VTT and SRT meeting transcripts are indexed natively in full-text search", async () => {
   const dir = await realpath(await mkdtemp(join(tmpdir(), "veloom-transcript-")));
-  const dataRoot = join(dir, ".data");
-  const kernel = new LoomKernel({ dataRoot, projectId: "proj-transcript" });
   clearRichTextSearchCache();
   try {
     const vtt = [
@@ -475,13 +292,9 @@ test("VTT and SRT meeting transcripts are ingested natively as equal workspace f
       "00:00:01.000 --> 00:00:04.200",
       "<v 张明>本周五前必须完成方案初稿交付</v>",
       "",
-      "00:00:04.500 --> 00:00:07.800",
-      "<v 张明>本周五前必须完成方案初稿交付</v>",
-      "",
       "00:00:08.000 --> 00:00:12.000",
       "<v 李四>收到，我来同步星辰客户法务条款</v>",
     ].join("\n");
-
     const srt = [
       "1",
       "00:00:01,000 --> 00:00:03,500",
@@ -492,34 +305,14 @@ test("VTT and SRT meeting transcripts are ingested natively as equal workspace f
       "王五：报价维持方案A不变",
     ].join("\n");
 
-    const cleanedVtt = normalizeSubtitleTranscript(vtt);
-    assert.ok(!cleanedVtt.includes("WEBVTT"));
-    assert.ok(!cleanedVtt.includes("-->"));
-    assert.equal(cleanedVtt.split("\n").length, 2, "consecutive duplicate subtitle cues should deduplicate");
-    assert.match(cleanedVtt, /张明: 本周五前必须完成方案初稿交付/);
-    assert.match(cleanedVtt, /李四: 收到，我来同步星辰客户法务条款/);
-
-    const cleanedSrt = normalizeSubtitleTranscript(srt);
-    assert.ok(!cleanedSrt.includes("-->"));
-    assert.match(cleanedSrt, /报价维持方案A不变/);
-
     await writeFile(join(dir, "Q2启动会录音转写.vtt"), vtt, "utf8");
     await writeFile(join(dir, "客户沟通字幕.srt"), srt, "utf8");
 
-    const deltas = await collectWorkspaceFileDeltas(kernel, dir);
-    assert.equal(deltas.length, 2);
-    const vttDelta = deltas.find((d) => d.delta.sourceLocator === "workspace:Q2启动会录音转写.vtt")?.delta;
-    const srtDelta = deltas.find((d) => d.delta.sourceLocator === "workspace:客户沟通字幕.srt")?.delta;
-    assert.ok(vttDelta && vttDelta.sourceKind === "workspace_file");
-    assert.ok(srtDelta && srtDelta.sourceKind === "workspace_file");
-    assert.match(vttDelta.excerpt, /星辰客户法务条款/);
-    assert.ok(!vttDelta.excerpt.includes("-->"));
-    assert.match(srtDelta.excerpt, /报价维持方案A不变/);
-
     const hits = await searchWorkspaceRichDocs(dir, "星辰客户", { maxHits: 10, maxHitsPerFile: 2 });
     assert.ok(hits.some((h) => h.relativePath === "Q2启动会录音转写.vtt" && h.kindLabel === "字幕稿"));
+    const srtHits = await searchWorkspaceRichDocs(dir, "报价维持方案A", { maxHits: 10, maxHitsPerFile: 2 });
+    assert.ok(srtHits.some((h) => h.relativePath === "客户沟通字幕.srt" && h.kindLabel === "字幕稿"));
   } finally {
-    kernel.close();
     await rm(dir, { recursive: true, force: true });
   }
 });

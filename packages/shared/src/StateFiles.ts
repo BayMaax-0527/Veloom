@@ -9,7 +9,7 @@ export async function writeFileAtomically(path: string, content: string, mode = 
     await writeFile(temp, content, { flag: "wx", mode });
     await rename(temp, path);
   } finally {
-    await rm(temp, { force: true });
+    await rm(temp, { force: true }); // iron-rule-3-allow: atomic-temp
   }
 }
 

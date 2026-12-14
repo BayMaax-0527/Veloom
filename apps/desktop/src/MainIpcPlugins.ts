@@ -75,7 +75,7 @@ export function registerPluginsIpc(rt: MainRuntime): void {
     await rt.loomCore?.sourceChanged?.("plugin");
     marketIndex.registrationChanged("installedMcpId", id);
     if (revoke) await revokeExtensionConnections(rt);
-    else await closeAllLiveSessions(rt);
+    else await closeAllLiveSessions(rt, { preserveActiveTurns: true });
     return list;
   }
 
@@ -105,7 +105,7 @@ export function registerPluginsIpc(rt: MainRuntime): void {
     if (["veloom.context-loom","veloom.connector.mail","veloom.connector.calendar"].includes(id)) await rt.loomCore.settingsChanged();
     else await rt.loomCore?.sourceChanged?.("plugin");
     marketIndex.registrationChanged("installedPluginId", id);
-    if (enabled) await closeAllLiveSessions(rt);
+    if (enabled) await closeAllLiveSessions(rt, { preserveActiveTurns: true });
     else await revokeExtensionConnections(rt);
     return updated;
   });
@@ -125,7 +125,7 @@ export function registerPluginsIpc(rt: MainRuntime): void {
     }
     try {
       const plugins = await rt.configStore.importPluginFromDir(result.filePaths[0]);
-      await closeAllLiveSessions(rt);
+      await closeAllLiveSessions(rt, { preserveActiveTurns: true });
       return { ok: true, plugins };
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : String(err) };
@@ -141,7 +141,7 @@ export function registerPluginsIpc(rt: MainRuntime): void {
     }
     try {
       const imported = await rt.configStore.importSmartPluginFromDir(result.filePaths[0]);
-      await closeAllLiveSessions(rt);
+      await closeAllLiveSessions(rt, { preserveActiveTurns: true });
       return { ok: true, kind: imported.kind, plugins: imported.plugins };
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : String(err) };
@@ -150,7 +150,7 @@ export function registerPluginsIpc(rt: MainRuntime): void {
   ipcMain.handle("veloom:ext:createCliPlugin", async (_e, input: CliPluginCreateInput) => {
     try {
       const plugins = await rt.configStore.createOrUpdateCliPlugin(input);
-      await closeAllLiveSessions(rt);
+      await closeAllLiveSessions(rt, { preserveActiveTurns: true });
       return { ok: true, plugins };
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : String(err) };
@@ -529,7 +529,7 @@ export function registerPluginsIpc(rt: MainRuntime): void {
       const target = cliPluginArgument(typeof raw === "string" ? raw.trim() : "");
       await officialPluginAction("antigravity", "install", target, confirm);
       marketIndex.invalidate("antigravity");
-      await closeAllLiveSessions(rt);
+      await closeAllLiveSessions(rt, { preserveActiveTurns: true });
       syncProviderAfterLifecycleChange(rt, "antigravity", { closeIdleSessions: false, warm: true });
       return { ok: true };
     } catch (err) {
@@ -570,7 +570,7 @@ export function registerPluginsIpc(rt: MainRuntime): void {
       if (spec.kind === "mcp_http" || spec.kind === "mcp_stdio") {
         const { server, created } = await registerMarketplaceMcp(spec, item.displayName, rt.configStore, confirm);
         marketIndex.itemChanged(item);
-        if (created) await closeAllLiveSessions(rt);
+        if (created) await closeAllLiveSessions(rt, { preserveActiveTurns: true });
         const missing = spec.kind === "mcp_stdio" ? spec.envKeys?.filter((key) => !server.env?.[key]) : undefined;
         const authProbe: PluginAuthProbeResult = !server.enabled
           ? { pluginKey: item.id, state: "disabled", detail: "已登记该 MCP 服务，保留已有停用设置" }
@@ -584,7 +584,7 @@ export function registerPluginsIpc(rt: MainRuntime): void {
         await confirm();
         const installed = await rt.configStore.installConnectorTemplate(spec.templateName, spec.pluginId);
         marketIndex.itemChanged(item);
-        if (installed.created) await closeAllLiveSessions(rt);
+        if (installed.created) await closeAllLiveSessions(rt, { preserveActiveTurns: true });
         const searchDirs = rt.cliAgentInstaller.getSearchDirs();
         let cliInstallError: string | undefined;
         if (spec.npmPackage) {
@@ -607,7 +607,7 @@ export function registerPluginsIpc(rt: MainRuntime): void {
         const codex = spec.kind === "codex_plugin";
         await officialPluginAction(codex ? "codex" : "antigravity", codex ? "add" : "install", codex ? spec.pluginId : spec.target, confirm);
         marketIndex.itemChanged(item);
-        await closeAllLiveSessions(rt);
+        await closeAllLiveSessions(rt, { preserveActiveTurns: true });
         syncProviderAfterLifecycleChange(rt, codex ? "codex" : "antigravity", { closeIdleSessions: false, warm: true });
         const authProbe = await probePluginAuthState({ pluginKey: item.id, targetKind: codex ? "codex_plugin" : "agy_plugin" })
           .catch((error): PluginAuthProbeResult => ({ pluginKey: item.id, state: "error", detail: String(error) }));
@@ -618,7 +618,7 @@ export function registerPluginsIpc(rt: MainRuntime): void {
         await confirm();
         const imported = await rt.configStore.importSmartPluginFromDir(directory, directory);
         marketIndex.itemChanged(item);
-        await closeAllLiveSessions(rt);
+        await closeAllLiveSessions(rt, { preserveActiveTurns: true });
         return { ok: true, installedPluginId: imported.importedPluginId, authProbe: { pluginKey: item.id, state: "ready", detail: "已导入并启用" } };
       }
       return { ok: false, error: spec.kind === "manual" ? spec.reason : "不支持此安装方式" };
@@ -668,7 +668,7 @@ export function registerPluginsIpc(rt: MainRuntime): void {
         marketIndex.externalPlugin(input.sourceKind, input.pluginId);
       });
       marketIndex.itemChanged(item);
-      if (input.enabled) await closeAllLiveSessions(rt);
+      if (input.enabled) await closeAllLiveSessions(rt, { preserveActiveTurns: true });
       else await revokeExtensionConnections(rt);
       syncProviderAfterLifecycleChange(rt, input.sourceKind, { closeIdleSessions: false, warm: true });
       return { ok: true };

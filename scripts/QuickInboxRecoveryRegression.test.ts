@@ -15,7 +15,6 @@ import {
   promoteQuickInboxDayToProject, readQuickInboxDay, saveQuickInboxCapture,
 } from "../apps/desktop/src/QuickInbox.js";
 import { migrateQuickInbox } from "../apps/desktop/src/QuickInboxMigration.js";
-import { LoomKernel, runCoalaFastCycle } from "../packages/context-loom/src/Index.js";
 import { GLOBAL_LOOM_ID as globalId, type LoomSenseDeltaItem } from "../packages/shared/src/Types.js";
 
 const now = new Date(2026, 11, 8, 9, 30);
@@ -104,20 +103,20 @@ test("six screenshots and the frozen in-place image survive distillation, promot
   const first = await saveQuickInboxCapture({ dataDir, projectId: globalId, now, input: { images: screenshots, files: [{ path: image }] } });
   await writeFile(image, "modified image");
   const expected = [...screenshots.map(({ dataBase64 }) => dataBase64), selected.toString("base64")];
-  const kernel = new LoomKernel({ dataRoot: dataDir, projectId: globalId });
-  let savedEvidence: ReturnType<LoomKernel["readEvidence"]>[number];
-  try {
-    const report = await runCoalaFastCycle({
-      kernel, triggerSource: "post_chat", externalPluginItems: [legacyControl(first, "截图和外部图片")],
-      loadEvidenceImages: (ev) => loadQuickInboxEvidenceImages(dataDir, globalId, ev),
-      runner: async (request) => {
-        if (request.phase === "distill") assert.deepEqual(request.images?.map((img) => img.dataBase64), expected);
-        return { summaryText: "整理", toolCallsExecuted: 0 };
-      },
-    });
-    [savedEvidence] = kernel.readEvidence(report.recordedEvidenceIds);
-    await noQueue(dataDir);
-  } finally { kernel.close(); }
+  const delta = legacyControl(first, "截图和外部图片");
+  const evidence = {
+    ...delta,
+    versionId: "ev-test-1",
+    projectId: globalId,
+    mirrorFingerprint: "fp-test-1",
+    capturedAt: delta.eventAt,
+    actorPrincipal: delta.actorPrincipal ?? null,
+    isOwnerAction: Boolean(delta.isOwnerAction),
+    contentHash: "hash-test-1",
+    metadata: delta.metadata ?? {},
+  };
+  assert.deepEqual((await loadQuickInboxEvidenceImages(dataDir, globalId, evidence)).map((img) => img.dataBase64), expected);
+  await noQueue(dataDir);
   const saved = await promoteQuickInboxDayToProject({ dataDir, projectId: globalId, projectRoot: project, date });
   const links = [...(await readFile(saved.path, "utf8")).matchAll(/\]\(([^)]+\.png)\)/g)].map((m) => m[1]);
   assert.equal(links.length, 6);
@@ -129,24 +128,19 @@ test("six screenshots and the frozen in-place image survive distillation, promot
   assert.equal((await restoreSanitizedBackupBuffer({ dataDir: dest, zipBuffer: buffer })).ok, true);
   assert.deepEqual(await storedIds(dest), [local.receipt.entryId, first.receipt.entryId, second.receipt.entryId]);
   await noQueue(dest);
-  const restored = new LoomKernel({ dataRoot: dest, projectId: globalId });
-  try {
-    assert.deepEqual(restored.readEvidence([savedEvidence!.versionId]), [], "old Loom cache is excluded");
-    const evidence = savedEvidence!;
-    assert.ok(!String(evidence.metadata.rawFilePath).includes(root));
-    assert.equal(await readFile(join(dest, String(evidence.metadata.rawFilePath)), "utf8").then((md) => md.includes("尚未整理")), true);
-    assert.deepEqual((await loadQuickInboxEvidenceImages(dest, globalId, evidence)).map((item) => item.dataBase64), expected);
-    const reference = (evidence.metadata.imagePaths as string[])[0];
-    await writeFile(join(dest, reference), "wrong bytes");
-    // A corrupted/edited local snapshot must be skipped (never returned to LLM), without bricking future Loom cycles or backup exports.
-    assert.deepEqual(
-      (await loadQuickInboxEvidenceImages(dest, globalId, evidence)).map((item) => item.dataBase64),
-      expected.slice(1)
-    );
-    const exportAfterEdit = await exportSanitizedBackupBuffer({ dataDir: dest });
-    assert.ok(exportAfterEdit.buffer.length > 0);
-    assert.ok(exportAfterEdit.omittedCount >= 1);
-  } finally { restored.close(); }
+  assert.ok(!String(evidence.metadata!.rawFilePath).includes(root));
+  assert.equal(await readFile(join(dest, String(evidence.metadata!.rawFilePath)), "utf8").then((md) => md.includes("尚未整理")), true);
+  assert.deepEqual((await loadQuickInboxEvidenceImages(dest, globalId, evidence)).map((item) => item.dataBase64), expected);
+  const reference = (evidence.metadata!.imagePaths as string[])[0];
+  await writeFile(join(dest, reference), "wrong bytes");
+  // A corrupted/edited local snapshot must be skipped (never returned to LLM), without bricking future exports.
+  assert.deepEqual(
+    (await loadQuickInboxEvidenceImages(dest, globalId, evidence)).map((item) => item.dataBase64),
+    expected.slice(1)
+  );
+  const exportAfterEdit = await exportSanitizedBackupBuffer({ dataDir: dest });
+  assert.ok(exportAfterEdit.buffer.length > 0);
+  assert.ok(exportAfterEdit.omittedCount >= 1);
   await noQueue(dest);
   assert.equal((await restoreSanitizedBackupBuffer({ dataDir: dest, zipBuffer: buffer })).ok, true);
   assert.deepEqual(await storedIds(dest), [local.receipt.entryId, first.receipt.entryId, second.receipt.entryId]);

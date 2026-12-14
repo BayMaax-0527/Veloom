@@ -72,8 +72,55 @@ async function jsonResponse(res: Response): Promise<Record<string, unknown>> {
   return value as Record<string, unknown>;
 }
 
-function request(fetchImpl: typeof fetch, url: string | URL, init: RequestInit, signal?: AbortSignal) {
-  return fetchImpl(url.toString(), { ...init, redirect: "error", credentials: "omit", signal: signalFor(signal, 7000) });
+const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
+const MAX_OAUTH_REDIRECTS = 3;
+
+async function request(
+  fetchImpl: typeof fetch,
+  url: string | URL,
+  init: RequestInit,
+  signal?: AbortSignal,
+  resource?: URL
+): Promise<Response> {
+  let current = new URL(url.toString());
+  let method = (init.method ?? "GET").toUpperCase();
+  let body = init.body;
+  let headers = new Headers(init.headers);
+  const timeoutSignal = signalFor(signal, 7000);
+
+  for (let hop = 0; hop <= MAX_OAUTH_REDIRECTS; hop++) {
+    const res = await fetchImpl(current.href, {
+      ...init,
+      method,
+      body,
+      headers,
+      redirect: "manual",
+      credentials: "omit",
+      signal: timeoutSignal,
+    });
+    if (!REDIRECT_STATUSES.has(res.status)) return res;
+    const location = res.headers.get("location");
+    await res.body?.cancel().catch(() => {});
+    if (!location || hop === MAX_OAUTH_REDIRECTS) {
+      throw new Error(`授权服务重定向失败（HTTP ${res.status}）`);
+    }
+    const next = oauthUrl(new URL(location, current).href, resource ?? current);
+    if (next.origin !== current.origin) {
+      headers = new Headers(headers);
+      headers.delete("authorization");
+      headers.delete("cookie");
+      headers.delete("proxy-authorization");
+    }
+    if (res.status === 303 || ((res.status === 301 || res.status === 302) && method === "POST")) {
+      method = "GET";
+      body = undefined;
+      headers = new Headers(headers);
+      headers.delete("content-type");
+      headers.delete("content-length");
+    }
+    current = next;
+  }
+  throw new Error("授权服务重定向次数过多");
 }
 
 export async function discoverRemoteMcpOAuth(mcpUrl: string, fetchImpl: typeof fetch, signal?: AbortSignal,
