@@ -20,10 +20,11 @@
 每次提交前必须执行并通过以下校验：
 
 ```bash
-npm run check:rules   # 校验代码铁则（单文件 ≤ 950 行 + PascalCase 命名无 "-"）
-npm run typecheck     # TypeScript 全量类型检查
-npm run build         # 后端与前端完整构建
-npm run test:audit    # 全量回归测试（内含铁则自动化守卫）
+npm run check:rules     # 校验代码铁则（单文件 ≤ 950 行 + PascalCase 命名无 "-" + 禁止永久删除）
+npm run typecheck       # TypeScript 全量类型检查
+npm run build           # 后端与前端完整构建
+npm run test:loom-eval  # 脉络离线回放与录制重放评测
+npm run test:audit      # 全量回归测试（内含铁则自动化守卫）
 ```
 
 ## 其他协作约束
@@ -31,4 +32,4 @@ npm run test:audit    # 全量回归测试（内含铁则自动化守卫）
 - 后续开发均基于最新 `main` 主支新建特性分支，完成后在主支完成审计、修复并合并。
 - 本地提交优先，未经用户明确要求不推送远端仓库。
 - 参考对标项目 `evercalc-next` 仅作只读参考，禁止修改。
-- 架构总纲与待办分别见 [docs/architecture.md](docs/architecture.md) 与 [docs/TODO.md](docs/TODO.md)。
+- 架构总纲、脉络设计定型与待办分别见 [docs/architecture.md](docs/architecture.md)、[docs/LoomDesign.md](docs/LoomDesign.md) 与 [docs/TODO.md](docs/TODO.md)。
