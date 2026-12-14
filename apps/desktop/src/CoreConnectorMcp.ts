@@ -158,7 +158,11 @@ const writes = /(?:^|[^a-z\d])(?:send|post|create|write|edit|update|patch|delete
 const readOnlyNamePattern = /(?:^|[^a-z\d])(?:get|list|read|search|find|query|fetch|show|describe|inspect|lookup|browse|check|view|count|stat|status|me|whoami|profile|inbox|events|messages|files|docs|items|tasks|todos|calendar|contacts|recent)(?:$|[^a-z\d])/i;
 const dangerousArgName = /^(?:action|operation|method|command|cmd|mode|script|sql|mutation|tool|url|args|argv|shell|eval)$/i;
 
-function safeRequiredReadDefault(name: string, schema: unknown): string | number | boolean | undefined {
+function safeRequiredReadDefault(
+  name: string,
+  schema: unknown,
+  allowQueryFallback: boolean
+): string | number | boolean | undefined {
   if (record(schema) && (typeof schema.default === "string" || typeof schema.default === "number" || typeof schema.default === "boolean")) {
     if (typeof schema.default === "string" && (schema.default.length > 120 || writes.test(schema.default))) return undefined;
     return schema.default;
@@ -167,7 +171,11 @@ function safeRequiredReadDefault(name: string, schema: unknown): string | number
   if ((normalized === "calendar_id" || normalized === "calendar") && isSchemaType(schema, "string")) {
     return "primary";
   }
-  if ((normalized === "query" || normalized === "q" || normalized === "search" || normalized === "keyword") && isSchemaType(schema, "string")) {
+  if (
+    allowQueryFallback &&
+    (normalized === "query" || normalized === "q" || normalized === "search" || normalized === "keyword") &&
+    isSchemaType(schema, "string")
+  ) {
     return "";
   }
   if (
@@ -209,6 +217,8 @@ function argumentsFor(tool: Tool, serverUsesReadOnlyAnnotations: boolean) {
   const schemaRoot = tool.inputSchema ?? {};
   ensure(!rootConditional.some(key => Object.hasOwn(schemaRoot, key)) && !Object.hasOwn(schemaRoot, "default"),
     "工具的条件参数无法核对");
+  const hasExplicitReadMeta = tool._meta?.["io.veloom/read"] !== undefined;
+  const allowQueryFallback = !hasExplicitReadMeta && !serverUsesReadOnlyAnnotations;
   const { properties = {}, required = [] } = schemaRoot;
   const input = new Map<keyof Query, string>();
   const staticDefaults = new Map<string, string | number | boolean>();
@@ -219,7 +229,7 @@ function argumentsFor(tool: Tool, serverUsesReadOnlyAnnotations: boolean) {
       const unsafeDefault = typeof defaultVal === "string" && writes.test(defaultVal);
       ensure(!dangerousArgName.test(name) && !unsafeDefault, "需要额外参数或未授权的默认操作");
       if (required.includes(name)) {
-        const fallbackDefault = safeRequiredReadDefault(name, schema);
+        const fallbackDefault = safeRequiredReadDefault(name, schema, allowQueryFallback);
         ensure(fallbackDefault !== undefined, "需要额外参数或未授权的默认操作");
         staticDefaults.set(name, fallbackDefault);
       }

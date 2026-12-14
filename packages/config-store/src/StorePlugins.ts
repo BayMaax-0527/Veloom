@@ -260,7 +260,7 @@ export async function listPluginsOp(ctx: StorePluginContext, includeMcpSecrets =
           : undefined;
       const cliConfig: PluginCliConfig | undefined = raw.cli?.command
         ? {
-            command: raw.cli.command.trim(),
+            command: mergedSettings.cliCommand?.trim() || raw.cli.command.trim(),
             versionArgs: Array.isArray(raw.cli.versionArgs)
               ? raw.cli.versionArgs.filter((a): a is string => typeof a === "string")
               : undefined,

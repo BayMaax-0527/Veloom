@@ -7,7 +7,8 @@ import type { TaskOperation } from "../../../packages/context-loom/src/core/Task
 import type { BriefCommand } from "../../../packages/shared/src/LoomBrief.js";
 import { notifyLoom2Updated, showDesktopNotification, type MainRuntime } from "./MainRuntime.js";
 import { CoreWorkerClient } from "./CoreWorkerClient.js";
-import { budget, findAccess, type Access, ReadSession } from "./CoreAccess.js";
+import { budget, findAccess, invalidateCoreAcpProviderCache, type Access, ReadSession } from "./CoreAccess.js";
+import { closeCoreAcpPool } from "./CoreAcpModel.js";
 import type { CaptureIndex } from "./CoreCaptures.js";
 import { recheckSchema } from "../../../packages/context-loom/src/core/MatterRecheck.js";
 import type { ReviewTarget } from "./CoreWire.js";
@@ -139,6 +140,7 @@ export class DesktopLoom implements LoomCoreBridge, SnapshotPort {
     this.inspection?.abort();
     const drain = this.continuity.close();
     await this.delivery?.close();
+    await closeCoreAcpPool(this.rt).catch(() => {});
     await drain;
     await this.connection?.close();
     this.connection = undefined;
@@ -185,6 +187,7 @@ export class DesktopLoom implements LoomCoreBridge, SnapshotPort {
   }
   async settingsChanged() {
     invalidateCoreExports(this.rt);
+    invalidateCoreAcpProviderCache(this.rt);
     this.cachedActions = this.cachedActions.filter(a => a.origin === "user");
     try {
       this.inspection?.abort();
@@ -192,6 +195,7 @@ export class DesktopLoom implements LoomCoreBridge, SnapshotPort {
       this.continuity.interrupt();
       await this.delivery?.invalidate();
       await this.cancel();
+      await closeCoreAcpPool(this.rt).catch(() => {});
       await this.refresh();
     } catch { /* Storage failure must not prevent changing the application's own settings. */ }
     this.notify("settings");

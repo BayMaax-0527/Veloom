@@ -57,6 +57,7 @@ function reportedCharge(raw: unknown): CoreCharge | null {
     const cost = usage.cost;
     if (cost && typeof cost === "object" && !Array.isArray(cost)) {
       const item = cost as Record<string, unknown>;
+      if (item.cumulative || item.cost_type === "cumulative") return null;
       if ("amount" in item) amounts.push(item.amount);
       if ("currency" in item) currencies.push(item.currency);
     } else amounts.push(cost);

@@ -442,7 +442,7 @@ export class ReadSession {
       check(source && (!this.focus || this.focus.includes(source)) && !auth.selection.paused?.includes(source) &&
         auth.bindings.some(b => b.source === source && !b.localOnly), "来源不允许交给初筛模型");
     } else check(!source, "不允许按来源改派关联或判断模型");
-    return this.complete(query.request,signal,undefined,true);
+    return this.complete(query.request,signal);
   }
   private async complete(request: Request, signal: AbortSignal, jpeg?: string, skipPreRevalidate = false, s0Source?: string) {
     check(++this.totalCalls <= PIPELINE_MAX_CALLS, "已达到单轮模型调用上限");

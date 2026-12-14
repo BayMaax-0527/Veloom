@@ -212,7 +212,7 @@ export async function* readMailbox(account: MailAccountConfig, binding: Binding,
         const { bytes, when } = entry;
         if (when < date(from) || when > date(until)) continue;
         if (bytes > IMAP_LITERAL_KEEP_BYTES) {
-          if (!sent) {
+          if (!sent && bytes <= 10 * 1024 * 1024) {
             const partial = await imapCommand(
               socket,
               "A" + (++seq),

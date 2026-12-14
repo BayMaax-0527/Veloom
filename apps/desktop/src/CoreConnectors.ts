@@ -194,25 +194,14 @@ async function capabilities(target: Target, session: Session, account?: string) 
 function operation(rt: ConnectorHost, instance: string, signal: AbortSignal, metadata: boolean,
   grant?: ConnectorReadGrant, guard?: ConnectorGuard) {
   let pinned: string | undefined;
-  let pinnedLocal: string | undefined;
-  let pinnedIdentity: string | undefined;
   const session = new Session(signalFor(rt, signal), async () => {
     await guard?.();
     if (!grant && !pinned) return;
     const target = await current(rt, instance);
     if (grant) checkGrant(target, grant);
     if (pinned) {
-      ensure(target.kind === "mcp" && target.server.readAuth, "读取期间凭据已改变，已停止旧连接");
-      const currentHash = hash(target.local, target.server.headers?.Authorization);
-      if (currentHash !== pinned) {
-        const sameRenewableIdentity =
-          target.server.readAuth.renewable === true &&
-          Boolean(pinnedIdentity) &&
-          target.server.readAuth.identity === pinnedIdentity &&
-          target.local === pinnedLocal;
-        ensure(sameRenewableIdentity, "读取期间凭据已改变，已停止旧连接");
-        pinned = currentHash;
-      }
+      ensure(target.kind === "mcp" && target.server.readAuth &&
+        hash(target.local, target.server.headers?.Authorization) === pinned, "读取期间凭据已改变，已停止旧连接");
       verifyMcpToken(target.server);
     }
   }, metadata);
@@ -233,8 +222,6 @@ function operation(rt: ConnectorHost, instance: string, signal: AbortSignal, met
       target = fresh;
     }
     verifyMcpToken(target.server);
-    pinnedLocal = target.local;
-    pinnedIdentity = target.server.readAuth?.identity;
     pinned = hash(target.local, target.server.headers?.Authorization);
     return target;
   };

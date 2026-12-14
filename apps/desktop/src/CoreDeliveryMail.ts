@@ -254,7 +254,7 @@ function shouldAutoAppendSent(a: Account): boolean {
   const explicit = (a as Account & { appendSentCopy?: boolean }).appendSentCopy;
   if (explicit === true) return true;
   if (explicit === false || !a.imapHost) return false;
-  if (!a.imapTls && loopback(a.imapHost)) return false;
+  if (loopback(a.imapHost) || a.imapHost.trim().toLowerCase() === "localhost") return false;
   if (/^(?:gmail|outlook|office365|hotmail|icloud|yahoo)$/i.test(a.preset || "")) return false;
   if (/(?:gmail\.com|googlemail\.com|outlook\.com|office365\.com|icloud\.com|mail\.me\.com)$/i.test(a.smtpHost)) return false;
   return true;
