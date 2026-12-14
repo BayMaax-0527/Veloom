@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import { useState } from "react";
 import { AlertTriangle, CheckCircle2, ChevronDown, ChevronRight, Database, Loader2, RefreshCw, Terminal, XCircle } from "lucide-react";
 import type { OfficialCliUsageProbe, ProviderInfo, UsageStatsSummary } from "../../../shared/src/Types.js";
 import { formatCosts, formatReportedTokens, formatTokens, providerNames, RANGE_OPTIONS, refreshOfficialClis, useOfficialCliUsage } from "./UsageData.js";

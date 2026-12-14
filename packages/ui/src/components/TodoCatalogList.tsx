@@ -1,4 +1,5 @@
-import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import type React from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   CheckSquare, ChevronDown, ListFilter, Plus, RotateCcw, Search, Sparkles, Trash2, X,
 } from "lucide-react";

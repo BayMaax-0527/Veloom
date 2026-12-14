@@ -1,5 +1,5 @@
 import { CoreSettingsSection } from "./CoreSettingsSection.js";
-import React, { useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { CalendarDays, Folder, Inbox, Mail, MessagesSquare, Plug } from "lucide-react";
 import { connectorReadGrantSchema, type ConnectorReadGrant, type ConnectorReadOption } from "../../../shared/src/ConnectorReadTypes.js";
 import { formatIpcError } from "../app/ErrorMessages.js";

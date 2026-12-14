@@ -1,4 +1,4 @@
-import React from "react";
+import type React from "react";
 import { ChevronDown, ChevronUp, Search, Sparkles, X } from "lucide-react";
 import type { PdfRegionRect } from "../../../shared/src/Types.js";
 

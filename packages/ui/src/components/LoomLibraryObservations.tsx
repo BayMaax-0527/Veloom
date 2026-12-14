@@ -1,4 +1,4 @@
-import React from "react";
+
 import { ArrowUpRight, ShieldAlert } from "lucide-react";
 import type { LibraryDocument } from "../../../shared/src/LoomCoreTypes.js";
 import { targetFor, type Adoption, type LoomCatalog, type OpenLoomItem } from "./LoomCatalog.js";

@@ -1,4 +1,4 @@
-import React from "react";
+import type React from "react";
 import {
   ArrowLeft,
   Check,
@@ -14,11 +14,9 @@ import {
   Link2,
   Palette,
   Paperclip,
-  Pencil,
   Rainbow,
   Redo2,
   Rows3,
-  Save,
   Slash,
   Sparkles,
   Spline,

@@ -18,7 +18,7 @@
 ## 架构与视觉设计守卫（自动化强制）
 
 - **视觉设计系统守卫（`scripts/CheckVisualRules.ts`）**：强制三层 Token 单一真源（`packages/ui/src/styles/tokens/`）、禁止组件级 `[data-theme=...]` 补丁、禁止裸写 `#hex`/`rgba()` 与 Layer 1 `--vl-palette-*` 泄漏、禁止 CSS/TSX 幽灵变量、强制整数字阶/圆角/Z 轴/4-8px 网格与亮暗 39 项 WCAG AA（≥ 4.5:1）对比度。详见 [docs/FrontendConventions.md](docs/FrontendConventions.md)。
-- **架构边界守卫（`scripts/CheckArchRules.ts`）**：强制 Monorepo 单向依赖矩阵（底层包禁止反向依赖 `apps/desktop`、`packages/ui` 禁止导入 Node/Electron）、禁止新增运行时循环依赖、禁止新增 `*PartN`/`*Refined`/`*Polish` 补丁样式表、禁止在 `SecureIpc.ts` 之外裸调 `ipcMain.handle`/`handleOnce`、禁止 UI 组件直接导入非模块全局 CSS（`no-lazy-global-css`）。各 workspace 均拥有环境隔离的独立 `tsconfig.json`。
+- **架构边界守卫（`scripts/CheckArchRules.ts`）**：强制 Monorepo 单向依赖矩阵（底层包禁止反向依赖 `apps/desktop`、`packages/ui` 禁止导入 Node/Electron）、禁止新增运行时循环依赖、禁止新增 `*PartN`/`*Refined`/`*Polish`/`*DarkContrast` 补丁样式表、禁止在 `SecureIpc.ts` 之外裸调 `ipcMain.handle`/`handleOnce`/`on`/`once`、禁止 UI 组件直接导入非模块全局 CSS（`no-lazy-global-css`）。各 workspace 均拥有环境隔离的独立 `tsconfig.json`。
 - **中文正则燃尽守卫（`scripts/CheckRegexBaseline.ts`）**：通过 TypeScript AST 冻结 `apps/` 与 `packages/` 生产代码中中文启发式正则上限（`MAX_CJK_REGEX_BASELINE`），只允许随结构化模型/Prompt 演进单向下降，严禁新增反弹。
 - **通用静态检查（`biome.json`）**：单工具 Biome 2.6 统一负责 TS/TSX/CSS 语法、React Hooks 与核心无障碍检查，新增代码不得引入任何 Biome error。
 
@@ -34,7 +34,8 @@ npm run typecheck       # 全量及 7 个环境隔离 workspace TypeScript 类�
 npm run build           # 后端与前端完整构建
 npm run release:preflight # 发布环境、版本号与跨平台签名凭据预检
 npm run test:ui         # 前端原语与组件 Vitest + Testing Library 交互测试
-npm run visual:baseline # 无头 Electron 亮/暗 12 场景真实组件溢出与像素基线校验
+npm run test:e2e        # 真实构建产物 Electron 无头冒烟 E2E（Preload/窗口/退出）
+npm run visual:baseline # 无头 Electron 亮/暗 18 场景真实组件溢出、等高与像素基线校验
 npm run test:loom-eval  # 脉络离线回放与录制重放评测
 npm run test:audit      # 全量回归测试（内含铁则/视觉/架构自动化守卫）
 ```

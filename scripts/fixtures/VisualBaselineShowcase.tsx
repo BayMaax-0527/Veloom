@@ -1,4 +1,4 @@
-import React, { StrictMode, useState } from "react";
+import { StrictMode, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { Bell, CheckCircle2, Settings, Sparkles } from "lucide-react";
 import "../../packages/ui/src/styles/Theme.css";

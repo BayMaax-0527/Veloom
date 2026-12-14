@@ -1,4 +1,5 @@
-import React, { useEffect, useRef, useState } from "react";
+import type React from "react";
+import { useEffect, useRef, useState } from "react";
 import { AlertCircle, Blocks, Loader2 } from "lucide-react";
 import type { MarketplacePluginItem, MarketplaceSourceStatus } from "../../../shared/src/Types.js";
 

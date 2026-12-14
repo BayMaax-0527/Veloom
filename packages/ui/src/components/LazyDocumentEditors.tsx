@@ -1,4 +1,4 @@
-import React, { lazy, Suspense, type ComponentProps } from "react";
+import { lazy, Suspense, type ComponentProps } from "react";
 
 export { MarkdownEditor } from "./LazyMarkdownEditor.js";
 const MindMap = lazy(async () => ({ default: (await import("./MindMapCanvas.js")).MindMapCanvas }));

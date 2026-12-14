@@ -21,7 +21,7 @@ export interface RegexBaselineReport {
  * apps/ and packages/ production source files.
  * Goal: monotonically ratchet this number downward as structured prompts/models replace regex heuristics.
  */
-export const MAX_CJK_REGEX_BASELINE = 991;
+export const MAX_CJK_REGEX_BASELINE = 999;
 
 const CJK_RE = /[\u4e00-\u9fff]/;
 
@@ -44,6 +44,25 @@ function walkSourceFiles(dir: string, out: string[] = []): string[] {
   return out;
 }
 
+function containsCjkStringExpr(node: ts.Expression): boolean {
+  if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) {
+    return CJK_RE.test(node.text);
+  }
+  if (ts.isTemplateExpression(node)) {
+    if (CJK_RE.test(node.head.text)) return true;
+    return node.templateSpans.some(
+      (span) => CJK_RE.test(span.literal.text) || containsCjkStringExpr(span.expression)
+    );
+  }
+  if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.PlusToken) {
+    return containsCjkStringExpr(node.left) || containsCjkStringExpr(node.right);
+  }
+  if (ts.isParenthesizedExpression(node)) {
+    return containsCjkStringExpr(node.expression);
+  }
+  return false;
+}
+
 function countCjkRegexesInFile(fileName: string, content: string): number {
   const kind = fileName.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS;
   const sf = ts.createSourceFile(fileName, content, ts.ScriptTarget.ES2023, false, kind);
@@ -55,14 +74,13 @@ function countCjkRegexesInFile(fileName: string, content: string): number {
       return;
     }
     if (
-      ts.isNewExpression(node) &&
+      (ts.isNewExpression(node) || ts.isCallExpression(node)) &&
       ts.isIdentifier(node.expression) &&
       node.expression.text === "RegExp" &&
       node.arguments &&
       node.arguments.length >= 1
     ) {
-      const first = node.arguments[0]!;
-      if ((ts.isStringLiteral(first) || ts.isNoSubstitutionTemplateLiteral(first)) && CJK_RE.test(first.text)) {
+      if (containsCjkStringExpr(node.arguments[0]!)) {
         count += 1;
       }
     }

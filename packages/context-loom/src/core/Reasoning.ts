@@ -8,7 +8,7 @@ import { allowedCommitmentResult, inactiveAssignment, reviewOnly } from "./DutyI
 import { headingSatisfied, isContentPatchRequest, isFormatPatchRequest } from "./HeadingChange.js";
 import { awarenessPrompt, observedChanges } from "./Awareness.js";
 import { z } from "zod";
-import type { CoreChoice, CoreLink, CoreSelection, SourceCoverage } from "../../../shared/src/LoomCoreTypes.js";
+import type { CoreLink, CoreSelection, SourceCoverage } from "../../../shared/src/LoomCoreTypes.js";
 import { check, date, requireItem, unique, type StoredRevision } from "./Contracts.js";
 import { canDispatchPluginReply, decisionsFor, lacksBasis, needsSentCheck, obligation, pendingChoice, receiptFor, replied, replyRequest, requested,
   repeatsRoutine, resolvedByAuthority, routineRequest, supportingRequest } from "./Obligations.js";

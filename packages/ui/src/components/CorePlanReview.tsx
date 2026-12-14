@@ -1,4 +1,4 @@
-import React, { useRef, useState } from "react";
+import { useRef, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { X } from "lucide-react";
 import type { CoreDocument, CoreProposal } from "../../../shared/src/LoomCoreTypes.js";
@@ -36,7 +36,7 @@ export function CorePlanReview({doc,p,disabled}:{doc:CoreDocument;p:CoreProposal
         <Dialog.Content className="vl-dialog-content lc lc-modal lc-task-modal" aria-describedby={undefined}>
           <div className="lc-bar lc-modal-head">
             <Dialog.Title className="vl-dialog-title">本地指标报告</Dialog.Title>
-            <Dialog.Close asChild><button aria-label="关闭" className="vl-settings-close" disabled={busy}><X size={16}/></button></Dialog.Close>
+            <Dialog.Close asChild><button type="button" aria-label="关闭" className="vl-settings-close" disabled={busy}><X size={16}/></button></Dialog.Close>
           </div>
           <div className="lc-scroll">
             {busy && <p role="status">正在核对方案、原件和成果…</p>}

@@ -1,4 +1,4 @@
-import React from "react";
+
 import { ChevronDown, ChevronUp, Inbox, ListTodo, MessageCircle, Replace, RotateCcw, Sparkles, X } from "lucide-react";
 import type { HeadingItem } from "./MarkdownEditorHelpers.js";
 

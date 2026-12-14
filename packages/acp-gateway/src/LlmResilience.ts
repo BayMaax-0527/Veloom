@@ -171,7 +171,7 @@ export async function fetchWithResilience(options: ResilientFetchOptions): Promi
 }
 
 function sliceBalancedJsonContainer(input: string): string | null {
-  const start = input.search(/[\[{]/);
+  const start = input.search(/[[{]/);
   if (start < 0) return null;
   const stack: string[] = [];
   let inString = false;

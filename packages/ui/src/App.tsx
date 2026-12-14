@@ -1,5 +1,5 @@
-import React, { useEffect, useRef, useState } from "react";
-import type { LoomActionItem, ProviderId } from "../../shared/src/Types.js";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { LoomActionItem, } from "../../shared/src/Types.js";
 import { ErrorBoundary } from "./components/ErrorBoundary.js";
 import { FloatingToastViewport } from "./components/FloatingToast.js";
 import { buildTodoQuickContext, isOpenStatus } from "./components/TodoReviewHubHelpers.js";
@@ -159,8 +159,14 @@ export function App() {
     nav.askHere(ctx.text, undefined, ctx.label, { kind: "todo", actionId: ctx.actionId });
   }
 
+  const handleOpenBrief = useCallback(() => setBriefOpen(true), []);
+  const briefContextValue = useMemo(
+    () => ({ brief: loom.loom2Snapshot?.brief, open: handleOpenBrief }),
+    [loom.loom2Snapshot?.brief, handleOpenBrief]
+  );
+
   return (
-    <BriefContext.Provider value={{brief:loom.loom2Snapshot?.brief,open:()=>setBriefOpen(true)}}>
+    <BriefContext.Provider value={briefContextValue}>
     <MatterCorrectionProvider app={app}>
     <div
       className={`vl-shell ${nav.draggingSide ? "vl-resizing" : ""}`}
@@ -169,6 +175,7 @@ export function App() {
       data-rightbar-fullscreen={nav.rightbarFullscreen ? "true" : undefined}
       style={shellStyle}
     >
+      <ErrorBoundary variant="inline" resetKey={navTab} title="标题栏异常">
       <AppTitlebar
         navTab={navTab}
         sidebarCollapsed={nav.sidebarCollapsed}
@@ -230,6 +237,7 @@ export function App() {
           setShowRightPane(true);
         }}
       />
+      </ErrorBoundary>
 
       {/* Unified Single Left Sidebar — Permanent Global Navigation + Inline Project Tree + Footer */}
       <div className="vl-context-track" aria-hidden={nav.sidebarCollapsed}>
@@ -603,8 +611,14 @@ export function App() {
         )}
       </section>
 
-      {briefOpen && <CoreBriefPanel app={app} close={()=>setBriefOpen(false)}/>}
-      <AppModalsHost app={app} />
+      {briefOpen && (
+        <ErrorBoundary variant="panel" resetKey="brief-panel" title="脉络简报异常">
+          <CoreBriefPanel app={app} close={() => setBriefOpen(false)} />
+        </ErrorBoundary>
+      )}
+      <ErrorBoundary variant="inline" resetKey="modals-host" title="弹层视图异常">
+        <AppModalsHost app={app} />
+      </ErrorBoundary>
       <FloatingToastViewport scope="app" />
     </div>
     </MatterCorrectionProvider>

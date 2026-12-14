@@ -183,6 +183,7 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
         thoughtLevel: task.thoughtLevel,
         signal,
         fetchImpl: electronFetch,
+        breaker: rt.llmCircuitBreaker,
         systemPrompt: [`你是 Veloom 定时任务执行器。当前项目：${project.name}`, skillContext.prompt].filter(Boolean).join("\n\n"),
         messages: [{ role: "user", content: prompt }],
         tools: toolset.tools,

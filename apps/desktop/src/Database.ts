@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { mkdirSync } from "node:fs";
-import { dirname } from "node:path";
+import { existsSync, mkdirSync, renameSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type {
   ConversationGroup,
@@ -28,6 +28,7 @@ import {
   type FtsState,
 } from "./DatabaseSchema.js";
 import { migrateDatabase } from "./DatabaseMigrations.js";
+import { veloomLogger } from "./VeloomLogger.js";
 import { sanitizeFallbackSessionTitle } from "./SessionAutoTitle.js";
 import {
   createTaskRun as createTaskRunRow,
@@ -90,6 +91,38 @@ function buildExcerptSnippet(text: string, query: string, maxLen = 110): string 
   return `${prefix}${flat.slice(start, end)}${suffix}`;
 }
 
+export function verifyDatabaseIntegrity(db: DatabaseSync): { ok: boolean; detail: string } {
+  try {
+    const row = db.prepare("PRAGMA quick_check(1);").get() as Record<string, unknown> | undefined;
+    const result = row ? String(Object.values(row)[0] ?? "") : "";
+    return { ok: result.toLowerCase() === "ok", detail: result || "unknown" };
+  } catch (error) {
+    return { ok: false, detail: error instanceof Error ? error.message : String(error) };
+  }
+}
+
+/** Moves a corrupted SQLite file (and its WAL/SHM sidecars) into backups/corrupted/ without permanent deletion. */
+export function quarantineCorruptedDatabase(dbPath: string): string | null {
+  if (!dbPath || dbPath === ":memory:" || !existsSync(dbPath)) return null;
+  const quarantineDir = join(dirname(dbPath), "backups", "corrupted");
+  mkdirSync(quarantineDir, { recursive: true });
+  const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+  const target = join(quarantineDir, `${basename(dbPath)}.${stamp}.corrupt`);
+  renameSync(dbPath, target);
+  for (const suffix of ["-wal", "-shm"]) {
+    const sidecar = `${dbPath}${suffix}`;
+    if (existsSync(sidecar)) {
+      try {
+        renameSync(sidecar, `${target}${suffix}`);
+      } catch {
+        // ignore missing or locked sidecar
+      }
+    }
+  }
+  veloomLogger.error("db-integrity", "已隔离损坏的 SQLite 数据库文件", { dbPath, target });
+  return target;
+}
+
 export class VeloomDatabase {
   private readonly db: DatabaseSync;
   private readonly fts: FtsState;
@@ -101,7 +134,16 @@ export class VeloomDatabase {
     this.db = new DatabaseSync(dbPath);
     this.db.exec("PRAGMA busy_timeout = 5000;");
     this.db.exec("PRAGMA journal_mode = WAL;");
+    this.db.exec("PRAGMA synchronous = NORMAL;");
     this.db.exec("PRAGMA foreign_keys = ON;");
+    if (dbPath !== ":memory:") {
+      const check = verifyDatabaseIntegrity(this.db);
+      if (!check.ok) {
+        this.db.close();
+        veloomLogger.error("db-integrity", "主数据库完整性自检失败", { dbPath, detail: check.detail });
+        throw new Error(`本地数据库完整性校验失败（${check.detail}），请先使用备份恢复或隔离损坏库`);
+      }
+    }
     this.fts = migrateDatabase(this.db, dbPath);
   }
 

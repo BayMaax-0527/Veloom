@@ -1,13 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { flushAllAutoSaves } from "../components/AutoSaveRegistry.js";
 import { pushFloatingToast } from "../components/FloatingToast.js";
-import {
-  GLOBAL_LOOM_ID,
-  type FileEntry,
-  type LoomActionItem,
-  type LoomOverview,
-  type LoomRegistryState,
-  type PluginManifest,
+import type {
+  LoomActionItem,
+  LoomOverview,
+  LoomRegistryState,
+  PluginManifest,
 } from "../../../shared/src/Types.js";
 import { progressText, toSnapshot } from "../components/CoreOverview.js";
 import { buildLoomCatalog } from "../components/LoomCatalog.js";

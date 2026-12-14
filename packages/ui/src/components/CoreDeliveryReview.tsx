@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { X, AlertTriangle, CalendarClock, FilePenLine, Mail, RefreshCw } from "lucide-react";
 import type { CoreDocument, CoreProposal } from "../../../shared/src/LoomCoreTypes.js";
@@ -380,7 +380,7 @@ function Session({ doc,disabled,onRefresh,open:inspect,proposalIds,companionIds,
   }}>
     {untouched && selectedPreview && <small>{selectedPreview.kind === "draft" ? "尚未发送" : "尚未写入"}</small>}
     <Dialog.Trigger asChild>
-      <button className="vl-capsule-pill vl-capsule-neutral">
+      <button type="button" className="vl-capsule-pill vl-capsule-neutral">
         {needsReview && <AlertTriangle size={15} className="lc-warn"/>}{label}
       </button>
     </Dialog.Trigger>
@@ -389,7 +389,7 @@ function Session({ doc,disabled,onRefresh,open:inspect,proposalIds,companionIds,
       <Dialog.Content className="vl-dialog-content lc lc-modal lc-task-delivery" aria-describedby={undefined}>
         <div className="lc-bar lc-modal-head">
           <Dialog.Title tabIndex={-1} ref={title} className="vl-dialog-title">{open ? "签发前核对" : label}</Dialog.Title>
-          <Dialog.Close asChild><button disabled={writing} aria-label="关闭" className="vl-settings-close"><X size={16}/></button></Dialog.Close>
+          <Dialog.Close asChild><button type="button" disabled={writing} aria-label="关闭" className="vl-settings-close"><X size={16}/></button></Dialog.Close>
         </div>
         <div className="lc-scroll">{content}</div>
       </Dialog.Content>

@@ -36,7 +36,16 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
   }
 
   componentDidCatch(error: Error, info: React.ErrorInfo): void {
-    console.error(`[Veloom ErrorBoundary:${this.props.title || this.props.variant || "panel"}]`, error, info);
+    const scope = this.props.title || this.props.variant || "panel";
+    console.error(`[Veloom ErrorBoundary:${scope}]`, error, info);
+    void window.veloom?.diagnostics
+      ?.reportRendererError?.({
+        source: "error-boundary",
+        message: `[${scope}] ${error?.message || String(error)}`.slice(0, 1800),
+        stack: error?.stack?.slice(0, 3800),
+        componentStack: info?.componentStack?.slice(0, 3800),
+      })
+      .catch(() => {});
     this.props.onError?.(error, info);
   }
 

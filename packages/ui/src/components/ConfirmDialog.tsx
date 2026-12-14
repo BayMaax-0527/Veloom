@@ -1,5 +1,6 @@
-import React, { useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
+import { Button } from "../primitives/Button.js";
 
 export interface ConfirmDialogOptions {
   title: string;
@@ -70,16 +71,16 @@ export function ConfirmDialogHost() {
             </Dialog.Description>
           )}
           <div className="vl-confirm-actions">
-            <button type="button" className="vl-modal-text-btn" onClick={() => settle(false)}>
+            <Button variant="ghost" size="md" onClick={() => settle(false)}>
               {pending?.cancelLabel ?? "取消"}
-            </button>
-            <button
-              type="button"
-              className={pending?.tone === "danger" ? "vl-modal-pill-btn is-danger" : "vl-modal-pill-btn is-primary"}
+            </Button>
+            <Button
+              variant={pending?.tone === "danger" ? "danger" : "primary"}
+              size="md"
               onClick={() => settle(true)}
             >
               {pending?.confirmLabel ?? "确定"}
-            </button>
+            </Button>
           </div>
         </Dialog.Content>
       </Dialog.Portal>

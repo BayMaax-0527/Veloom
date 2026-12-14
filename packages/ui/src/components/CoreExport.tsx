@@ -1,4 +1,5 @@
-import React, { useLayoutEffect, useRef, useState } from "react";
+import type React from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { AlertTriangle, Check, Download, LoaderCircle, X } from "lucide-react";
 import type { CoreDocument, CoreProposal } from "../../../shared/src/LoomCoreTypes.js";

@@ -1,4 +1,4 @@
-import React from "react";
+import type React from "react";
 import { AuthAlertPill } from "../components/AuthAlertPill.js";
 import { ChatWelcomeHero } from "../components/ChatWelcomeHero.js";
 import { Composer } from "../components/Composer.js";
@@ -61,7 +61,8 @@ export function renderAppComposer(
   const visibleModel = currentModelId ?? currentProviderConfig?.currentModelId ?? null;
 
   return (
-    <Composer
+    <ErrorBoundary variant="inline" resetKey={activeSessionId ?? "composer"} title="输入栏异常">
+      <Composer
       variant={hero ? "hero" : "docked"}
       quickMode={quickMode}
       quickSourcesSlot={quickSlots?.sources}
@@ -140,6 +141,7 @@ export function renderAppComposer(
       onQueueSend={!inline ? chatMemory.enqueueFollowUp : undefined}
       onCancel={() => activeSessionId && void window.veloom.chat.cancel(activeSessionId)}
     />
+    </ErrorBoundary>
   );
 }
 

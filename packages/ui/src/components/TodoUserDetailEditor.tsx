@@ -1,4 +1,4 @@
-import React from "react";
+import type React from "react";
 import { CheckCircle2 } from "lucide-react";
 import type { LoomDomainScope } from "../../../shared/src/Types.js";
 import { TodoDuePicker } from "./TodoDuePicker.js";

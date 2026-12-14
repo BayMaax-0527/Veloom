@@ -1,4 +1,4 @@
-import React from "react";
+import type React from "react";
 import { BookOpen, Inbox, Layers, RefreshCw, Search, Settings2, Square, X } from "lucide-react";
 import type { CoreDocument } from "../../../shared/src/LoomCoreTypes.js";
 import { CoreExport } from "./CoreExport.js";
@@ -49,20 +49,20 @@ export function CoreToolbar(props: Props) {
             title={view === "docs" ? "搜索标题或正文" : "搜索标题、进展或决定"} value={search}
             onKeyDown={e => { if (e.key === "Escape") setSearch(""); }}
             onChange={e => setSearch(e.target.value)}/>
-          {search && <button className="vl-capsule-search-clear" title="清空搜索"
+          {search && <button type="button" className="vl-capsule-search-clear" title="清空搜索"
             aria-label="清空搜索" onClick={() => setSearch("")}><X size={13}/></button>}
         </div>
         {!!documents.length && <CoreExport documents={documents} toolbar disabled={busy}/>}
       </>}
       {view === "graph" && !props.actions && <>
-        <button aria-label="快速收集" title="快速收集" className="vl-capsule-pill vl-capsule-neutral vl-capsule-icon"
+        <button type="button" aria-label="快速收集" title="快速收集" className="vl-capsule-pill vl-capsule-neutral vl-capsule-icon"
           onClick={() => window.veloom.quickInbox.openWindow()}><Inbox size={16}/></button>
-        <button aria-label="脉络设置" title="脉络设置" className="vl-capsule-pill vl-capsule-neutral"
+        <button type="button" aria-label="脉络设置" title="脉络设置" className="vl-capsule-pill vl-capsule-neutral"
           onClick={props.settings}><Settings2 size={15}/>范围</button>
       </>}
-      {busy ? <button className="vl-capsule-pill vl-capsule-neutral" onClick={props.stop}>
+      {busy ? <button type="button" className="vl-capsule-pill vl-capsule-neutral" onClick={props.stop}>
         <Square size={13}/>停止</button> :
-        view === "graph" && props.canRun && <button className="vl-capsule-pill vl-capsule-primary" onClick={props.refresh}>
+        view === "graph" && props.canRun && <button type="button" className="vl-capsule-pill vl-capsule-primary" onClick={props.refresh}>
           <RefreshCw size={14}/>更新脉络</button>}
     </div>
   </div>;

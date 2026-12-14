@@ -1,4 +1,4 @@
-import React from "react";
+
 import { CoreSettingsSection } from "./CoreSettingsSection.js";
 import { Bell, Clock3, Layers3, Pause, Play, Zap } from "lucide-react";
 import type {

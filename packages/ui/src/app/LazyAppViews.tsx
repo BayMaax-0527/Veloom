@@ -1,4 +1,4 @@
-import React, { lazy, Suspense, type ComponentProps } from "react";
+import { lazy, Suspense, type ComponentProps } from "react";
 import { ErrorBoundary } from "../components/ErrorBoundary.js";
 
 const LazySpaceView = lazy(async () => ({

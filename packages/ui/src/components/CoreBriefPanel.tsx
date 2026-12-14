@@ -208,13 +208,13 @@ export function CoreBriefPanel({app,close}:{app:AppState; close:()=>void}) {
                 void window.veloom.loom2.core.arrange({op:"seen",id:current.readId,section:"changes"})
                   .catch(()=>setError("简报已展开，未能更新已读状态"));
               }}><summary>{heading} · {current.changes.length}{newChanges ? " · "+newChanges+" 项未读" : ""}</summary>
-              {current.changes.map(c=><button key={c.id} className="lb-item" onClick={()=>inspect(c.matter)}>
+              {current.changes.map(c=><button type="button" key={c.id} className="lb-item" onClick={()=>inspect(c.matter)}>
                 <b>{c.deadlineReview && "临期复核 · "}{c.title}</b><small>{c.detail}</small><Caution risk={c.risk}/></button>)}</details>}
             {!!current.later.length && <details className="lb-group"><summary>已搁置 · {current.later.length}</summary>
               {current.later.map(item=><div key={item.id} className="lb-line">
-                <button className="lb-item" onClick={()=>inspect(item.matter,item.proposal)}><b>{item.detail}</b>
+                <button type="button" className="lb-item" onClick={()=>inspect(item.matter,item.proposal)}><b>{item.detail}</b>
                   <small>{item.until ? "暂缓至 "+stamp(item.until) : "本次忽略"} · {item.title}</small><Caution risk={item.risk}/></button>
-                <button className="vl-modal-pill-btn" disabled={busy} onClick={()=>dispatch(item)}>恢复</button></div>)}</details>}
+                <button type="button" className="vl-modal-pill-btn" disabled={busy} onClick={()=>dispatch(item)}>恢复</button></div>)}</details>}
             {!refs.length && !current.conflicts.length && !current.changes.length && <p className="lc-secondary">暂时没有需要你处理的新变化。</p>}
           </>}
         </div>
@@ -230,13 +230,13 @@ export function CoreBriefPanel({app,close}:{app:AppState; close:()=>void}) {
                 if (!e.nativeEvent.isComposing && e.key==="Enter" && (e.metaKey||e.ctrlKey)) {e.preventDefault();void dispatch();}
               }}/>
             <div className="lc-bar"><small>暂缓一天或忽略本次。其他安排可带到对话。</small>
-              <button className="vl-modal-pill-btn is-primary lc-primary" disabled={!input.trim()||busy} onClick={()=>dispatch()}>安排<CornerDownLeft size={13}/></button></div>
+              <button type="button" className="vl-modal-pill-btn is-primary lc-primary" disabled={!input.trim()||busy} onClick={()=>dispatch()}>安排<CornerDownLeft size={13}/></button></div>
           </> : <>
             <p role="status">{resultText(reply)}
               {!!reply.references.length && <strong style={{display:"block"}}>{briefDestination(app)}</strong>}
             </p><Caution risk={!!hasRisk}/>
-            <div className="lc-bar"><button className="vl-modal-text-btn" disabled={busy} onClick={reset}>查看最新简报</button>
-              {!!reply.references.length && <button disabled={busy} className="vl-modal-pill-btn is-primary lc-primary" onClick={prepare}>带到新对话审核<ArrowRight size={14}/></button>}
+            <div className="lc-bar"><button type="button" className="vl-modal-text-btn" disabled={busy} onClick={reset}>查看最新简报</button>
+              {!!reply.references.length && <button type="button" disabled={busy} className="vl-modal-pill-btn is-primary lc-primary" onClick={prepare}>带到新对话审核<ArrowRight size={14}/></button>}
             </div>
           </>}
         </div>}

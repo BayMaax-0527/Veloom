@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { resolveModelContextWindow } from "../../shared/src/ModelRegistry.js";
 import type { UsageInfo } from "../../shared/src/Types.js";
 import { fetchWithResilience } from "./LlmResilience.js";
 import { geminiThinkingConfig } from "./GeminiThinking.js";
@@ -178,7 +179,7 @@ export async function runOpenAiCompatibleTurn(options: RunApiTurnOptions): Promi
           argumentsText: tc.function?.arguments || "{}",
         });
       });
-      roundUsage = openAiUsage(json.usage);
+      roundUsage = openAiUsage(json.usage, model);
       stopReason = choice?.finish_reason || "end_turn";
       finished = true;
     } else {
@@ -198,7 +199,7 @@ export async function runOpenAiCompatibleTurn(options: RunApiTurnOptions): Promi
           const msg = typeof errObj === "string" ? errObj : errObj.message || JSON.stringify(errObj);
           throw new Error(`${profile.name} 流式响应中断：${msg}`);
         }
-        const sample = openAiUsage(parsed.usage as OpenAiUsage | undefined);
+        const sample = openAiUsage(parsed.usage as OpenAiUsage | undefined, model);
         if (sample) {
           roundUsage = sample;
           callbacks?.onUsageProgress?.(sample);
@@ -502,7 +503,7 @@ export async function runAnthropicTurn(options: RunApiTurnOptions): Promise<{ st
           stopReason = delta.stop_reason;
         }
         snapshot = mergeAnthropicUsage(snapshot, parsed.usage as AnthropicUsage | undefined);
-        const sample = anthropicUsage(snapshot);
+        const sample = anthropicUsage(snapshot, model);
         if (sample) callbacks?.onUsageProgress?.(sample);
       } else if (type === "message_stop") {
         finished = true;
@@ -510,7 +511,7 @@ export async function runAnthropicTurn(options: RunApiTurnOptions): Promise<{ st
       }
     }
 
-    const roundUsage = anthropicUsage(snapshot);
+    const roundUsage = anthropicUsage(snapshot, model);
     if (roundUsage) callbacks?.onUsage?.(roundUsage);
     if (signal?.aborted) return { stopReason: "cancelled" };
     if (!finished) throw new Error(`${profile.name} 流式响应提前结束，未收到完成事件`);
@@ -718,7 +719,7 @@ export async function runGeminiTurn(options: RunApiTurnOptions): Promise<{ stopR
       if (typeof usageMeta?.totalTokenCount === "number" && usageMeta.totalTokenCount >= 0) {
         roundUsage = {
           used: usageMeta.totalTokenCount,
-          size: 1_000_000,
+          size: resolveModelContextWindow(model, 1_048_576),
           inputTokens: usageMeta.promptTokenCount,
           outputTokens: usageMeta.candidatesTokenCount,
           thoughtTokens: usageMeta.thoughtsTokenCount,

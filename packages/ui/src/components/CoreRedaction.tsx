@@ -1,4 +1,4 @@
-import React, { useLayoutEffect, useMemo, useState } from "react";
+import { useLayoutEffect, useMemo, useState } from "react";
 import { AlertTriangle } from "lucide-react";
 import { findRedactions, redactionPreview, redactionSummary } from "../../../shared/src/LoomRedaction.js";
 

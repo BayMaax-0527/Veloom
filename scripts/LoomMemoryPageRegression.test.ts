@@ -1,13 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { setUp, task, letter, names } from "./fixtures/CoreHarness.js";
-import { original, samples, workspace, mailbox, sent, noon } from "./fixtures/CoreSamples.js";
+import { setUp, task, } from "./fixtures/CoreHarness.js";
+import { original, samples, workspace, mailbox, noon } from "./fixtures/CoreSamples.js";
 import { makeSnapshot } from "../packages/context-loom/src/core/Snapshot.js";
 import { listTasks } from "../packages/context-loom/src/core/Tasks.js";
 import { Pipeline } from "../packages/context-loom/src/core/Pipeline.js";
 import { matters } from "../packages/context-loom/src/core/Evidence.js";
 import { decisionsFromNotes } from "../packages/context-loom/src/core/LibraryUnderstanding.js";
-import { searchCore } from "../apps/desktop/src/CoreSearch.js";
 
 test("a roster, minutes and a request produce one durable understanding with actor-specific deadlines", async t=>{
   const h=setUp(t);

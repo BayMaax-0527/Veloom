@@ -1,4 +1,4 @@
-import React, { useMemo } from "react";
+import { useMemo } from "react";
 import { diffChars } from "diff";
 import type { CoreDocument } from "../../../shared/src/LoomCoreTypes.js";
 import type { DocumentText } from "./CoreDocumentMerge.js";

@@ -2,18 +2,18 @@ import { type ChildProcess, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { delimiter, join } from "node:path";
 import { createInterface } from "node:readline";
-import {
-  type ApiProviderProfile,
-  type SpeechDownloadSource,
-  type SpeechEngineMode,
-  type SpeechInstallProgress,
-  type SpeechLanguage,
-  type SpeechPreferences,
-  type SpeechRuntimeStatus,
-  type SpeechSessionEvent,
-  type SpeechStartSessionInput,
-  type SpeechStartSessionResult,
-  type SpeechStopSessionResult,
+import type {
+  ApiProviderProfile,
+  SpeechDownloadSource,
+  SpeechEngineMode,
+  SpeechInstallProgress,
+  SpeechLanguage,
+  SpeechPreferences,
+  SpeechRuntimeStatus,
+  SpeechSessionEvent,
+  SpeechStartSessionInput,
+  SpeechStartSessionResult,
+  SpeechStopSessionResult,
 } from "../../../packages/shared/src/Types.js";
 import { SpeechInstaller } from "./SpeechInstaller.js";
 import {

@@ -1,6 +1,6 @@
 import { posix } from "node:path";
 import { DOMParser, XMLSerializer } from "@xmldom/xmldom";
-import JSZip from "jszip";
+import type JSZip from "jszip";
 import { loadBoundedOfficeZip, readBoundedZipText, type ZipByteTracker } from "./SafeOfficeZip.js";
 
 const REL = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";

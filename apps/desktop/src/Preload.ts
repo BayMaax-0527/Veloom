@@ -507,6 +507,9 @@ const api: VeloomApi = {
       return () => ipcRenderer.off("veloom:speech:event", wrapped);
     },
   },
+  diagnostics: {
+    reportRendererError: (payload) => ipcRenderer.invoke("veloom:diagnostics:reportRendererError", payload),
+  },
 };
 
 contextBridge.exposeInMainWorld("veloom", api);

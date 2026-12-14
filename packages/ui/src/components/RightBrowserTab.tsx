@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
   ArrowRight,
@@ -8,7 +8,6 @@ import {
   History,
   Loader2,
   RotateCw,
-  Trash2,
   X,
 } from "lucide-react";
 import type { PromptAttachment } from "../../../shared/src/Types.js";

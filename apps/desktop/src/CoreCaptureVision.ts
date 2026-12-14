@@ -1,4 +1,6 @@
 import { execFile } from "node:child_process";
+import { z } from "zod";
+import { extractStructuredJson } from "../../../packages/acp-gateway/src/LlmResilience.js";
 import { check, hash, type ModelResponse, type Request } from "../../../packages/context-loom/src/core/Contracts.js";
 
 export type VisualRead = (jpeg: string, signal: AbortSignal) => Promise<string | { text: string; partial: boolean }>;
@@ -112,11 +114,16 @@ export function visionRequest(source: string): Request {
   return { stage:"S1",source,system,input,hash:hash("S1",system,input) };
 }
 
+const visionResultSchema = z.object({
+  text: z.string(),
+  complete: z.literal(true),
+});
+
 export function visionText(response: ModelResponse): string {
-  check(!response.rejected && response.text.length <= 32768,"识图响应不可用");
-  const stripped = response.text.trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "").trim();
-  const result = JSON.parse(stripped);
-  check(result && result.complete === true && typeof result.text === "string" &&
-    result.text.trim() && result.text.length <= 12000 && !result.text.includes("\0"),"识图结果不完整");
-  return result.text.trim();
+  check(!response.rejected && response.text.length <= 32768, "识图响应不可用");
+  const parsed = extractStructuredJson(response.text, { schema: visionResultSchema });
+  check(parsed.ok, "识图结果不完整");
+  const text = parsed.value.text.trim();
+  check(Boolean(text) && text.length <= 12000 && !text.includes("\0"), "识图结果不完整");
+  return text;
 }

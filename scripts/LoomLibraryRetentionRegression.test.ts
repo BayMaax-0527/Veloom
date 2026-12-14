@@ -5,7 +5,7 @@ import { checkLibraryPayload, packLibrary } from "../packages/context-loom/src/c
 import { currentReferences } from "../packages/context-loom/src/core/LibraryLinks.js";
 import { maintainLibrary, reserveLibrary } from "../packages/context-loom/src/core/LibraryRetention.js";
 import { asReference, available, bindClaim, type CatalogHeader, type Content, documentId, type Entry, headers,
-  libraryHistory, limits, loadParts, manifest, type Manifest, paragraphText, projectDocument,
+  libraryHistory, limits, loadParts, manifest, type Manifest, projectDocument,
   type StoredClaim, writeVersion } from "../packages/context-loom/src/core/LibraryStorage.js";
 import { day, entries } from "../packages/context-loom/src/core/MemoryStore.js";
 import { setUp, task } from "./fixtures/CoreHarness.js";

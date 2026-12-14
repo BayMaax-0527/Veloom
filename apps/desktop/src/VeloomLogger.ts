@@ -69,7 +69,9 @@ function redactMetaValue(value: unknown, depth = 0): unknown {
     for (const [k, v] of Object.entries(value as Record<string, unknown>).slice(0, 30)) {
       const normalized = k.replace(/[_-]/g, "").toLowerCase();
       if (
-        /(?:apikey|password|token|secret|privatekey|authorization|cookie|credential)$/.test(normalized)
+        /(?:apikey|password|passwd|token|secret|privatekey|authorization|authheader|bearer|cookie|credential)/.test(
+          normalized
+        )
       ) {
         out[k] = "[REDACTED]";
       } else {

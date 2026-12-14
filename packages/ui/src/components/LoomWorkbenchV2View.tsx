@@ -1,5 +1,5 @@
 import { CoreNavigation, CoreToolbar } from "./CoreToolbar.js";
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { ChevronRight, LoaderCircle } from "lucide-react";
 import type { ProjectRecord } from "../../../shared/src/Types.js";
 import type { CoreProgress } from "../../../shared/src/LoomCoreTypes.js";
@@ -167,7 +167,7 @@ export function LoomWorkbenchV2View(props: LoomWorkbenchV2ViewProps) {
       <div className="lc lc-center">
         {props.loadError || "正在读取脉络…"}
         {props.loadError && (
-          <button className="vl-modal-pill-btn" onClick={onRefreshAll}>
+          <button type="button" className="vl-modal-pill-btn" onClick={onRefreshAll}>
             重试
           </button>
         )}
@@ -291,9 +291,9 @@ export function LoomWorkbenchV2View(props: LoomWorkbenchV2ViewProps) {
       {attention ? (
         <div className="lc-status lc-gap" role="status">
           <span>{attention}</span>
-          {options.scopeIssue && <button onClick={() => void openSettings("sources")}>核对范围</button>}
+          {options.scopeIssue && <button type="button" onClick={() => void openSettings("sources")}>核对范围</button>}
           {(coverage.length > 0 || Boolean(s.progress)) && (
-            <LoomReadingSheet title="读取与处理范围" trigger={<button>查看详情</button>}>
+            <LoomReadingSheet title="读取与处理范围" trigger={<button type="button">查看详情</button>}>
               {(leave) => (
                 <LoomCoverageCard
                   state={s}
@@ -319,7 +319,7 @@ export function LoomWorkbenchV2View(props: LoomWorkbenchV2ViewProps) {
                 ? progressText(progress)
                 : `已核实 ${coverage.reduce((n, c) => n + c.received, 0)} 条原件`}
             </span>
-            <LoomReadingSheet title="读取与处理范围" trigger={<button>查看详情</button>}>
+            <LoomReadingSheet title="读取与处理范围" trigger={<button type="button">查看详情</button>}>
               {(leave) => (
                 <LoomCoverageCard
                   state={s}
@@ -354,7 +354,7 @@ export function LoomWorkbenchV2View(props: LoomWorkbenchV2ViewProps) {
                   脉络会归纳邮件、工作区和速记中的信息，提前准备需要你审阅的内容。更新后，在「全景」的星图里查看关联，在「文档」里查阅和编辑记忆。
                 </p>
                 <p>默认手动更新，可按需开启定期或变化更新。文档保存在本机数据库，发送和修改原件需单独签发。</p>
-                <button
+                <button type="button"
                   className="vl-capsule-pill vl-capsule-primary"
                   disabled={pending}
                   onClick={() => (enabled ? void openSettings("sources") : void toggle())}
@@ -369,7 +369,7 @@ export function LoomWorkbenchV2View(props: LoomWorkbenchV2ViewProps) {
               {id && !editor && (
                 <div className="lc-empty">
                   <p role="status">内容已变化或不在当前读取范围内。</p>
-                  <button className="vl-modal-pill-btn" onClick={back}>
+                  <button type="button" className="vl-modal-pill-btn" onClick={back}>
                     返回
                   </button>
                 </div>
@@ -397,7 +397,7 @@ export function LoomWorkbenchV2View(props: LoomWorkbenchV2ViewProps) {
                           </div>
                         )}
                         {items.map((d) => (
-                          <button key={d.id} onClick={() => inspect(d.id)}>
+                          <button type="button" key={d.id} onClick={() => inspect(d.id)}>
                             <span>
                               <b>{d.title}</b>
                               <small>

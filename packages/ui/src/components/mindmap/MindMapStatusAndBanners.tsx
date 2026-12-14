@@ -1,4 +1,4 @@
-import React from "react";
+
 import { GitFork, Pencil, Trash2 } from "lucide-react";
 import { MINDMAP_LAYOUTS, type MindMapDocument } from "../../../../shared/src/Mindmap.js";
 import { getNodeFileRefs, type InteractionMode, type RelationSelection } from "./MindMapTypes.js";

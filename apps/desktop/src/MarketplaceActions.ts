@@ -117,7 +117,7 @@ export function systemCliProxy(pac: string) {
     const [kind, address] = directive.trim().split(/\s+/);
     if (kind?.toUpperCase() === "DIRECT") return undefined;
     const scheme = PAC_SCHEME[kind?.toUpperCase()];
-    if (scheme && address && !/[\/@?#]/.test(address)) {
+    if (scheme && address && !/[/@?#]/.test(address)) {
       try { return new URL(`${scheme}://${address}`).href.replace(/\/$/, ""); } catch { /* try the next PAC entry */ }
     }
   }

@@ -1,4 +1,4 @@
-import React from "react";
+
 import { ArrowUpRight, ChevronRight, CalendarDays } from "lucide-react";
 import type { CoreDocument, CoreLink, CoreProposal, EvidenceView } from "../../../shared/src/LoomCoreTypes.js";
 import { comparisonText, insightLabel, matterName, periodOf, sourceLabel, type Observation, type Panorama, type SourceLine } from "./CorePanorama.js";

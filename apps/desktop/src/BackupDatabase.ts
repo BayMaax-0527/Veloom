@@ -2,7 +2,7 @@ import { storedScheduleBlockReason } from "./TaskPermissions.js";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { redactSensitiveText } from "./BackupConfig.js";
-import { BackupFileTransaction, existingFile, validateDatabaseLocation } from "./BackupFiles.js";
+import { type BackupFileTransaction, existingFile, validateDatabaseLocation } from "./BackupFiles.js";
 import { migrateDatabase } from "./DatabaseMigrations.js";
 import { trashFailedDatabase } from "./BackupTrash.js";
 
@@ -10,7 +10,7 @@ const requiredWorkspaceTables = ["projects", "scheduled_tasks"];
 const optionalWorkspaceTables = [
   "conversation_groups",
   "project_org_prefs",
-  "scheduled_task_read_grants",
+  "scheduled_mcp_read_grants",
   "sessions",
   "messages",
 ];
@@ -62,12 +62,12 @@ export function exportDatabase(root: string, options?: { includeAllConversations
   try {
     db.exec("PRAGMA busy_timeout=3000; BEGIN");
     const present = new Set(db.prepare("SELECT name FROM sqlite_schema WHERE type = 'table'").all().map((row) => String(row.name)));
-    const baseNames = ["projects", "scheduled_tasks", "conversation_groups", "project_org_prefs", "scheduled_task_read_grants"];
+    const baseNames = ["projects", "scheduled_tasks", "conversation_groups", "project_org_prefs", "scheduled_mcp_read_grants"];
     const tables = readTables(db, baseNames);
     // Older workspaces can predate scheduling. Never turn a missing projects table into an empty export.
     if (!Array.isArray(tables.projects)) throw new Error("工作区缺少项目数据表");
     tables.scheduled_tasks ??= [];
-    for (const opt of ["conversation_groups", "project_org_prefs", "scheduled_task_read_grants"]) {
+    for (const opt of ["conversation_groups", "project_org_prefs", "scheduled_mcp_read_grants"]) {
       tables[opt] ??= [];
     }
     if (present.has("sessions")) {
@@ -176,6 +176,14 @@ export function readBackupDatabases(archive: ArchiveFiles) {
   const snapshot: Snapshot = JSON.parse(workspace.toString("utf8"));
   if (snapshot.projectId !== undefined || !requiredWorkspaceTables.every(name => Array.isArray(snapshot.tables?.[name]))) {
     throw new Error("项目数据库备份格式无效");
+  }
+  // Normalize legacy snapshots written with the misspelled "scheduled_task_read_grants" key.
+  if (Object.hasOwn(snapshot.tables, "scheduled_task_read_grants")) {
+    const legacy = snapshot.tables.scheduled_task_read_grants;
+    if (snapshot.tables.scheduled_mcp_read_grants === undefined && Array.isArray(legacy)) {
+      snapshot.tables.scheduled_mcp_read_grants = legacy;
+    }
+    delete snapshot.tables.scheduled_task_read_grants;
   }
   for (const opt of optionalWorkspaceTables) {
     if (snapshot.tables[opt] === undefined) snapshot.tables[opt] = [];

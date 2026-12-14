@@ -6,6 +6,7 @@ import { restoreSanitizedBackupBuffer } from "./BackupArchive.js";
 import { pausedRestore, runtimeArchive, saveUserArchive } from "./BackupRuntime.js";
 import { detectDesktopAcpProviders } from "./MainIpcCliAgents.js";
 import { createScopedIpcRegistrar } from "./SecureIpc.js";
+import { veloomLogger } from "./VeloomLogger.js";
 import {
   applyPreferencesSideEffects,
   clearTurnPermissions,
@@ -120,6 +121,7 @@ export function registerBackupIpc(rt: MainRuntime): void {
       appVersion: app.getVersion(),
       platform: `${process.platform}-${process.arch}`,
       nodeVersion: process.version,
+      electronVersion: process.versions.electron,
       keychainEncrypted: rt.configStore.isKeychainEncryptionActive(),
       providersSummary: [
         ...acpProviders.map((p) => ({ id: p.id, ready: p.ready, detail: p.authDetail || p.authStatus || undefined })),
@@ -138,8 +140,42 @@ export function registerBackupIpc(rt: MainRuntime): void {
         lastError: m.lastError,
       })),
       projectCount: rt.db.listProjects().length,
+      workerHealth: rt.loomCore?.workerHealth,
     });
     await writeFile(picked.filePath, report, "utf8");
     return { ok: true, savedPath: picked.filePath };
   }));
+
+  let rendererErrorWindowStart = Date.now();
+  let rendererErrorCount = 0;
+  const handleShared = createScopedIpcRegistrar(rt, "main-or-quick-capture");
+  handleShared(
+    "veloom:diagnostics:reportRendererError",
+    (
+      _event,
+      payload: {
+        source: "error-boundary" | "window-error" | "unhandled-rejection";
+        message: string;
+        stack?: string;
+        componentStack?: string;
+      }
+    ) => {
+      const now = Date.now();
+      if (now - rendererErrorWindowStart > 60_000) {
+        rendererErrorWindowStart = now;
+        rendererErrorCount = 0;
+      }
+      rendererErrorCount += 1;
+      if (rendererErrorCount > 30) {
+        return { ok: true, throttled: true };
+      }
+      appendRuntimeDiagnostic("error", `renderer:${payload.source}`, payload.message.slice(0, 400));
+      veloomLogger.error("renderer", payload.message.slice(0, 500), {
+        source: payload.source,
+        stack: payload.stack?.slice(0, 1200),
+        componentStack: payload.componentStack?.slice(0, 800),
+      });
+      return { ok: true };
+    }
+  );
 }

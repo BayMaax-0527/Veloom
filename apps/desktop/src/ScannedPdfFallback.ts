@@ -4,6 +4,7 @@ import { access, mkdir, readdir, readFile, stat, writeFile } from "node:fs/promi
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { promisify } from "node:util";
+import { platformAdapter } from "../../../packages/shared/src/PlatformAdapter.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -203,8 +204,7 @@ async function findBinary(candidates: string[], name: string): Promise<string | 
     if (await fileExists(p)) return p;
   }
   try {
-    const cmd = process.platform === "win32" ? "where" : "/usr/bin/which";
-    const { stdout } = await execFileAsync(cmd, [name], { timeout: 2000 });
+    const { stdout } = await execFileAsync(platformAdapter.whichCommand, [name], { timeout: 2000 });
     const found = stdout.trim().split(/\r?\n/)[0]?.trim();
     return found || null;
   } catch {

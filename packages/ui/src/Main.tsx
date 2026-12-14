@@ -13,6 +13,30 @@ if (isQuickCaptureWindow) {
   document.body.classList.add("vl-float-root");
 }
 
+window.addEventListener("error", (event) => {
+  const err = event.error instanceof Error ? event.error : null;
+  const message = err?.message || event.message || "Uncaught renderer error";
+  void window.veloom?.diagnostics
+    ?.reportRendererError?.({
+      source: "window-error",
+      message: message.slice(0, 1800),
+      stack: err?.stack?.slice(0, 3800),
+    })
+    .catch(() => {});
+});
+
+window.addEventListener("unhandledrejection", (event) => {
+  const reason = event.reason;
+  const message = reason instanceof Error ? reason.message : String(reason ?? "Unhandled rejection");
+  void window.veloom?.diagnostics
+    ?.reportRendererError?.({
+      source: "unhandled-rejection",
+      message: message.slice(0, 1800),
+      stack: reason instanceof Error ? reason.stack?.slice(0, 3800) : undefined,
+    })
+    .catch(() => {});
+});
+
 const rootEl = document.getElementById("root");
 if (rootEl) {
   createRoot(rootEl).render(

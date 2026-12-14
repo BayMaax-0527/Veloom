@@ -47,7 +47,7 @@ export function stripVeloomWrapperTags(raw: string): string {
 function normalizeForComparison(text: string): string {
   return text
     .toLowerCase()
-    .replace(/[\s，,。\.：:;；!！?？"'`~—\-_/\\()（）\[\]【】<>《》「」『』]+/g, "");
+    .replace(/[\s，,。.：:;；!！?？"'`~—\-_/\\()（）[\]【】<>《》「」『』]+/g, "");
 }
 
 function matchesCustomInstructionsLeak(candidate: string, customInstructions?: string | null): boolean {
@@ -96,10 +96,10 @@ export function sanitizeAutoSessionTitle(
     .replace(/^(?:对话)?标题\s*[:：]\s*/i, "")
     .replace(/^title\s*[:：]\s*/i, "")
     .replace(/\s+/g, " ")
-    .replace(/[。\.：:;；]+$/u, "")
+    .replace(/[。.：:;；]+$/u, "")
     .trim();
   cleaned = stripOuterWrappers(cleaned)
-    .replace(/[。\.：:;；]+$/u, "")
+    .replace(/[。.：:;；]+$/u, "")
     .trim();
 
   if (!cleaned || cleaned === "新对话") return null;

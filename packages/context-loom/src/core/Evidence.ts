@@ -2,7 +2,7 @@ import { mirrorSources } from "./ModelScope.js";
 import { z } from "zod";
 import type { CoreSelection, EvidenceView } from "../../../shared/src/LoomCoreTypes.js";
 import { type Block, check, date, type Grant, hash, key, originalKey, type Request, type StoredOriginal, unique } from "./Contracts.js";
-import { type CoreDatabase } from "./Database.js";
+import type { CoreDatabase } from "./Database.js";
 import { blockSize, dayMs, type Journal } from "./Journal.js";
 import { authoredByOwner, commitmentHint, isSelfCommitment, normalizeCommitment, ownerSourceSelected } from "./SelfCommitments.js";
 
@@ -382,7 +382,7 @@ function ownerNameAliases(ownerName: string): Set<string> {
   const aliases = new Set<string>();
   const full = stripMentionAndHonorific(ownerName);
   if (full) aliases.add(full);
-  for (const part of ownerName.split(/[\/|｜,，()（）\[\]【】]+/)) {
+  for (const part of ownerName.split(/[/|｜,，()（）[\]【】]+/)) {
     const norm = stripMentionAndHonorific(part);
     if (norm.length >= 2) aliases.add(norm);
     const firstToken = part.trim().split(/\s+/)[0];

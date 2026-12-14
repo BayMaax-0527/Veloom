@@ -67,7 +67,7 @@ export function Versions({ entries, head, onClose, restore, disabled }: {
   const section = useRef<HTMLElement>(null);
   useEffect(() => { section.current?.scrollIntoView({ block: "start" }); }, []);
   return <section className="lc-versions" ref={section}>
-    <div className="lc-bar"><b>历史版本与当前内容</b>{!restore && <button className="vl-modal-text-btn" onClick={onClose}>收起</button>}</div>
+    <div className="lc-bar"><b>历史版本与当前内容</b>{!restore && <button type="button" className="vl-modal-text-btn" onClick={onClose}>收起</button>}</div>
     <select className="vl-settings-select" value={index} aria-label="选择历史版本" disabled={disabled}
       onChange={e => setIndex(Number(e.target.value))}>
       {entries.map((v,i) => <option key={v.revision} value={i}>v{v.revision} · {label[v.author]} · {shortTime(v.createdAt)}{v.unresolvedDelivery ? " · 签发结果待核实" : ""} · {v.note}</option>)}
@@ -479,7 +479,7 @@ export function LoomWorkbenchV2DocDetail({ doc, catalog, onOpen, scopeRevision, 
             {error && <div role="alert" className="lc-alert">{error}</div>}
             {conflict && <div className="lc-document-conflict">
               {conflictPanel}
-              <button className="vl-modal-pill-btn" onClick={discardInput} disabled={save.saving || resolving}>放弃本次输入</button>
+              <button type="button" className="vl-modal-pill-btn" onClick={discardInput} disabled={save.saving || resolving}>放弃本次输入</button>
             </div>}
             {library.compactReview && <p className="lc-warn">正文较长，请在保留关键信息的前提下精简。</p>}
             {librarySensitive(library) && <p className="lc-alert"><b>可能含敏感信息，请核对外发范围</b> {doc.risk}</p>}
@@ -495,7 +495,7 @@ export function LoomWorkbenchV2DocDetail({ doc, catalog, onOpen, scopeRevision, 
           <Dialog.Content className="lc vl-dialog-content lc-reading-sheet" aria-describedby={undefined}>
             <header className="lc-bar">
               <Dialog.Title className="vl-dialog-title">{history ? "历史差异" : "文档来源"}</Dialog.Title>
-              <Dialog.Close asChild><button className="vl-settings-close" disabled={restoring}
+              <Dialog.Close asChild><button type="button" className="vl-settings-close" disabled={restoring}
                 aria-label={history ? "关闭历史" : "关闭来源"}><X size={16}/></button></Dialog.Close>
             </header>
             <div className="lc-scroll lc-reading-sources">
@@ -519,10 +519,10 @@ export function LoomWorkbenchV2DocDetail({ doc, catalog, onOpen, scopeRevision, 
           dirty ? "待保存" : save.lastSavedAt || head.revision === mergedRevision ? "已保存" : label[head.author]}</small>
         <div className="lc-row">
           <CoreExport contextLabel={isContext ? "判断" : undefined} documents={[{ ...doc, ...head }]} disabled={dirty || save.saving || !!draft || !!busy || restoring}/>
-          {conflict ? <button className="vl-modal-pill-btn" onClick={discardInput} disabled={save.saving || resolving}>放弃本次输入</button> :
-            <button className="vl-modal-pill-btn" disabled={restoring} onClick={toggleHistory} aria-pressed={!!history}><History size={14}/>历史差异</button>}
-          {editing && !conflict && <button className="vl-modal-pill-btn" disabled={save.saving || !dirty} onClick={() => save.flushNow()}><Save size={14}/>保存</button>}
-          {!historicalJudgment && <button className="vl-modal-pill-btn" onClick={toggleEditor} disabled={!!conflict || restoring} aria-pressed={editing}><Pencil size={14}/>{editing ? "阅读" : isContext && run && !!proposals.length ? "编辑判断" : "编辑"}</button>}
+          {conflict ? <button type="button" className="vl-modal-pill-btn" onClick={discardInput} disabled={save.saving || resolving}>放弃本次输入</button> :
+            <button type="button" className="vl-modal-pill-btn" disabled={restoring} onClick={toggleHistory} aria-pressed={!!history}><History size={14}/>历史差异</button>}
+          {editing && !conflict && <button type="button" className="vl-modal-pill-btn" disabled={save.saving || !dirty} onClick={() => save.flushNow()}><Save size={14}/>保存</button>}
+          {!historicalJudgment && <button type="button" className="vl-modal-pill-btn" onClick={toggleEditor} disabled={!!conflict || restoring} aria-pressed={editing}><Pencil size={14}/>{editing ? "阅读" : isContext && run && proposals.length ? "编辑判断" : "编辑"}</button>}
         </div>
         {error && <div className="lc-alert" role="alert">{error}</div>}
       </div>

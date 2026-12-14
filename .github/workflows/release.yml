@@ -34,6 +34,8 @@ jobs:
       - run: npm run typecheck
       - run: npm run build
       - run: npm run test:ui
+      - run: npm run test:e2e
+      - run: npm run visual:baseline
       - run: npm run test:loom-eval
       - run: npm run test:audit
 
@@ -58,6 +60,7 @@ jobs:
       CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
       WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
       WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+      AZURE_KEY_VAULT_URI: ${{ secrets.AZURE_KEY_VAULT_URI }}
       APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
       APPLE_ID: ${{ secrets.APPLE_ID }}
       APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
@@ -65,6 +68,8 @@ jobs:
       APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
       APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
       APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+      APPIMAGE_SIGNING_KEY: ${{ secrets.APPIMAGE_SIGNING_KEY }}
+      GPG_SIGNING_KEY: ${{ secrets.GPG_SIGNING_KEY }}
       VELOOM_UPDATE_FEED_URL: ${{ vars.VELOOM_UPDATE_FEED_URL }}
     steps:
       - uses: actions/checkout@v4
@@ -82,22 +87,17 @@ jobs:
           fi
           npx tsx scripts/VerifyReleaseEnv.ts --target "${{ matrix.target }}" $STRICT_FLAG
       - run: npm run build
-      - name: Package macOS arm64 desktop app
-        if: matrix.target == 'macos'
-        run: npx tsx scripts/PackageDesktop.ts
-      - name: Collect checksums
+      - name: Package desktop bundle (${{ matrix.target }}-${{ matrix.arch }})
         shell: bash
         run: |
-          mkdir -p release/checksums
-          if [[ "${{ matrix.target }}" == "macos" && -d "release" ]]; then
-            find release -maxdepth 2 -type f \( -name "*.dmg" -o -name "*.zip" -o -name "*.json" \) -print0 | xargs -0 shasum -a 256 > "release/checksums/sha256-${{ matrix.target }}-${{ matrix.arch }}.txt" || true
-          else
-            find dist -type f -print0 | xargs -0 sha256sum > "release/checksums/sha256-${{ matrix.target }}-${{ matrix.arch }}.txt" || true
+          STRICT_FLAG=""
+          if [[ "${{ github.ref_type }}" == "tag" || "${{ inputs.strict_signing }}" == "true" ]]; then
+            STRICT_FLAG="--strict"
           fi
+          npx tsx scripts/PackageRelease.ts --target "${{ matrix.target }}" --arch "${{ matrix.arch }}" --out "release/${{ matrix.target }}-${{ matrix.arch }}" $STRICT_FLAG
       - uses: actions/upload-artifact@v4
         with:
           name: veloom-${{ matrix.target }}-${{ matrix.arch }}
           path: |
-            release/checksums/
-            dist/
+            release/${{ matrix.target }}-${{ matrix.arch }}/
           retention-days: 14

@@ -18,7 +18,7 @@ const identity = (text: string) => normal(text).replace(/\s+/g, "");
 // An original may itself contain a task list, embedded image, code or link.
 // The library presents its content as text without turning it into active Markdown.
 export function inline(text: string) {
-  return line(text).replace(/[\\\[\]*_~\x60|<>{}#]/g, "\\$&")
+  return line(text).replace(/[\\[\]*_~\x60|<>{}#]/g, "\\$&")
     .replace(/^(?:[-+>!]|\d+[.)])(?= )/, "\\$&").replace(/&(?=[#a-zA-Z\d]+;)/g, "&amp;");
 }
 

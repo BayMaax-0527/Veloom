@@ -1,4 +1,4 @@
-import React, { useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { percentageResult } from "../../../shared/src/DeliveryComputation.js";
 import type { CoreDocument, EvidenceView } from "../../../shared/src/LoomCoreTypes.js";
 import type { DeliveryImpact, DeliveryReceipt } from "../../../shared/src/LoomDelivery.js";

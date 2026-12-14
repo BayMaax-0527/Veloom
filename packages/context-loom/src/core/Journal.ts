@@ -14,7 +14,7 @@ import { discardPulse,pulseCursor,pulsePriorities,resetPulse,settlePulse } from 
 import { maintainMemory, pruneMemory } from "./Memory.js";
 import { readPlan, selectedForRun } from "./ReadPlan.js";
 import { ageWindow, recordRetirements, windowStart, type StoredCoverage } from "./WindowAging.js";
-import { CoreDatabase } from "./Database.js";
+import type { CoreDatabase } from "./Database.js";
 import { confirmedSources, dependsOnRenewal, releaseHistory, withholdHistory } from "./RevisionAccess.js";
 
 const SIZE = 2800;

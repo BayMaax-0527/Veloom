@@ -27,7 +27,7 @@ export function computeSpeechRms(samples: ArrayLike<number>): number {
 export function computeMicFillRatio(rms: number): number {
   if (!Number.isFinite(rms) || rms <= SPEECH_MIC_FILL_NOISE_FLOOR) return 0;
   const normalized = (rms - SPEECH_MIC_FILL_NOISE_FLOOR) / 0.14;
-  return Math.max(0, Math.min(1, Math.pow(normalized, 0.72)));
+  return Math.max(0, Math.min(1, normalized ** 0.72));
 }
 
 export function shouldAutoStopForSilence(

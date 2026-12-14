@@ -183,7 +183,7 @@ function resolveColorValue(expr: string, tokens: Map<string, string>, baseBg: Rg
 function relativeLuminance(c: Rgba): number {
   const ch = (v: number) => {
     const n = v / 255;
-    return n <= 0.03928 ? n / 12.92 : Math.pow((n + 0.055) / 1.055, 2.4);
+    return n <= 0.03928 ? n / 12.92 : ((n + 0.055) / 1.055) ** 2.4;
   };
   return 0.2126 * ch(c.r) + 0.7152 * ch(c.g) + 0.0722 * ch(c.b);
 }

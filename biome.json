@@ -51,7 +51,7 @@
         "noNoninteractiveTabindex": "warn",
         "noStaticElementInteractions": "off",
         "noSvgWithoutTitle": "off",
-        "useButtonType": "warn",
+        "useButtonType": "error",
         "useFocusableInteractive": "warn",
         "useKeyWithClickEvents": "warn",
         "useMediaCaption": "off",
@@ -73,7 +73,7 @@
         "noUnknownUnit": "error",
         "noUnsafeFinally": "error",
         "noUnusedFunctionParameters": "off",
-        "noUnusedImports": "warn",
+        "noUnusedImports": "error",
         "noUnusedVariables": "warn",
         "noVoidTypeReturn": "error",
         "useExhaustiveDependencies": "warn",
@@ -82,7 +82,7 @@
       "style": {
         "noDescendingSpecificity": "off",
         "noNonNullAssertion": "off",
-        "useImportType": "warn",
+        "useImportType": "error",
         "useTemplate": "off"
       },
       "suspicious": {

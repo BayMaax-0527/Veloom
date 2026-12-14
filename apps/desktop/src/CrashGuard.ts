@@ -1,3 +1,4 @@
+import * as electron from "electron";
 import { app, dialog, shell, type BrowserWindow } from "electron";
 import { appendRuntimeDiagnostic } from "./BackupDiagnostics.js";
 import {
@@ -7,6 +8,7 @@ import {
   isBenignTransientError,
 } from "./CrashGuardPolicy.js";
 import type { MainRuntime } from "./MainRuntime.js";
+import { veloomLogger } from "./VeloomLogger.js";
 
 export {
   CrashReloadTracker,
@@ -26,16 +28,35 @@ export function installMainProcessCrashGuards(rt: MainRuntime): void {
   if (crashGuardsInstalled) return;
   crashGuardsInstalled = true;
 
+  if (process.env.VELOOM_SMOKE_TEST !== "1") {
+    try {
+      electron.crashReporter?.start({ uploadToServer: false });
+    } catch {
+      // ignore in headless/non-Electron test harnesses
+    }
+  }
+
+  app.on?.("child-process-gone", (_event, details) => {
+    const summary = `type=${details.type} reason=${details.reason} exitCode=${details.exitCode}`;
+    appendRuntimeDiagnostic("error", "child-process-gone", summary);
+    veloomLogger.error("child-process", "Electron 子进程异常退出", {
+      type: details.type,
+      reason: details.reason,
+      exitCode: details.exitCode,
+      serviceName: details.serviceName,
+    });
+  });
+
   process.on("unhandledRejection", (reason) => {
     const summary = formatErrorSummary(reason);
     appendRuntimeDiagnostic("error", "unhandledRejection", summary);
-    console.error("[Veloom][unhandledRejection]", reason);
+    veloomLogger.error("process", "未捕获的 Promise Rejection", { error: reason });
   });
 
   process.on("uncaughtException", (error, origin) => {
     const summary = `[${origin}] ${formatErrorSummary(error)}`;
     appendRuntimeDiagnostic("error", "uncaughtException", summary);
-    console.error("[Veloom][uncaughtException]", origin, error);
+    veloomLogger.error("process", "未捕获的主进程异常", { origin, error });
 
     if (isBenignTransientError(error) || rt.isQuitting) {
       return;

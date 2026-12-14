@@ -27,5 +27,3 @@ declare global {
     veloom: VeloomApi;
   }
 }
-
-export {};

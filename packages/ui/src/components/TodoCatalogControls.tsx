@@ -1,4 +1,4 @@
-import React from "react";
+
 import type { FileMenuItem } from "./FileActionMenu.js";
 import { Calendar, Check, Clock, Trash2, X } from "lucide-react";
 import type { LoomActionItem } from "../../../shared/src/Types.js";

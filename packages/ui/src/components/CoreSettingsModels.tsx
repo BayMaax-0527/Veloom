@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import type { AppPreferences, AppPreferencesPatch, ProviderConfigState, ProviderInfo } from "../../../shared/src/CoreTypes.js";
 import { thoughtLevelsForModel } from "../../../shared/src/CoreTypes.js";
 import { formatIpcError } from "../app/ErrorMessages.js";

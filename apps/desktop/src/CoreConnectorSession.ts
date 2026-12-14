@@ -1,4 +1,4 @@
-import { hash, key, type Binding } from "../../../packages/context-loom/src/core/Contracts.js";
+import { hash, key, } from "../../../packages/context-loom/src/core/Contracts.js";
 import type { McpReadFilter, McpReadServer } from "../../../packages/config-store/src/StoreMcp.js";
 import type { Renewal } from "../../../packages/config-store/src/StoreMcpRenewal.js";
 import { connectorReadGrantSchema, type ConnectorReadGrant, type ConnectorReadOption } from "../../../packages/shared/src/ConnectorReadTypes.js";

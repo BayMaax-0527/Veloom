@@ -75,19 +75,25 @@ export function createSpeechService(rt: MainRuntime): SpeechService {
 }
 
 export function registerSpeechIpc(rt: MainRuntime): void {
-  // Grant microphone ("media") permission strictly to Veloom's trusted host windows (never webview guests)
-  session.defaultSession.setPermissionRequestHandler((webContents, permission, callback) => {
-    const isTrustedHost =
+  const isTrustedHostWebContents = (webContents: Electron.WebContents | null): boolean => {
+    if (!webContents) return false;
+    return Boolean(
       (rt.mainWindow && !rt.mainWindow.isDestroyed() && webContents.id === rt.mainWindow.webContents.id) ||
-      (rt.quickCaptureWindow &&
-        !rt.quickCaptureWindow.isDestroyed() &&
-        webContents.id === rt.quickCaptureWindow.webContents.id);
-    if (isTrustedHost && (permission === "media" || permission === "clipboard-read" || permission === "clipboard-sanitized-write")) {
-      callback(true);
-      return;
-    }
-    callback(false);
+        (rt.quickCaptureWindow &&
+          !rt.quickCaptureWindow.isDestroyed() &&
+          webContents.id === rt.quickCaptureWindow.webContents.id)
+    );
+  };
+  const ALLOWED_HOST_PERMISSIONS = new Set(["media", "clipboard-read", "clipboard-sanitized-write"]);
+
+  // Grant microphone ("media") & clipboard permissions strictly to Veloom's trusted host windows (never webview guests)
+  session.defaultSession.setPermissionRequestHandler((webContents, permission, callback) => {
+    callback(isTrustedHostWebContents(webContents) && ALLOWED_HOST_PERMISSIONS.has(permission));
   });
+  session.defaultSession.setPermissionCheckHandler((webContents, permission) => {
+    return isTrustedHostWebContents(webContents) && ALLOWED_HOST_PERMISSIONS.has(permission);
+  });
+  session.defaultSession.setDevicePermissionHandler(() => false);
 
   const handleMain = createScopedIpcRegistrar(rt, "main-only");
   const handleShared = createScopedIpcRegistrar(rt, "main-or-quick-capture");

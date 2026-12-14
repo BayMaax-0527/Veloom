@@ -1,0 +1,165 @@
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { Popover } from "../primitives/Popover.js";
+import { createEmptyCoreState, installMockVeloomClient, VeloomClientProvider } from "../services/VeloomClient.js";
+import { BudgetNotice } from "./BudgetNotice.js";
+import { confirmAction, ConfirmDialogHost } from "./ConfirmDialog.js";
+import { ErrorBoundary } from "./ErrorBoundary.js";
+import { OnboardingWizard } from "./OnboardingWizard.js";
+
+afterEach(() => {
+  cleanup();
+});
+
+describe("Veloom production UI components (Wave 5)", () => {
+  it("ConfirmDialogHost renders primitive capsule buttons and resolves accept/cancel promises", async () => {
+    render(<ConfirmDialogHost />);
+
+    const pending = confirmAction({
+      title: "确认归档",
+      description: "归档后可随时在侧栏恢复",
+      confirmLabel: "归档",
+      cancelLabel: "取消",
+      tone: "danger",
+    });
+
+    const confirmBtn = await screen.findByRole("button", { name: "归档" });
+    expect(confirmBtn.hasAttribute("data-vl-primitive")).toBe(true);
+    fireEvent.click(confirmBtn);
+    await expect(pending).resolves.toBe(true);
+  });
+
+  it("ErrorBoundary catches render errors and forwards telemetry to diagnostics.reportRendererError", async () => {
+    const reportSpy = vi.fn(async () => ({ ok: true }));
+    const { restore } = installMockVeloomClient({
+      diagnostics: { reportRendererError: reportSpy },
+    });
+    const consoleSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    function Boom(): never {
+      throw new Error("boom-test-error");
+    }
+
+    try {
+      render(
+        <ErrorBoundary variant="panel" title="测试面板">
+          <Boom />
+        </ErrorBoundary>
+      );
+
+      expect(screen.getByRole("alert")).toBeTruthy();
+      expect(screen.getByText("测试面板")).toBeTruthy();
+      expect(reportSpy).toHaveBeenCalledTimes(1);
+      expect(reportSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          source: "error-boundary",
+          message: expect.stringContaining("boom-test-error"),
+        })
+      );
+    } finally {
+      consoleSpy.mockRestore();
+      restore();
+    }
+  });
+
+  it("OnboardingWizard loads overview via VeloomClient and resets to step 1 on reopen", async () => {
+    const baseState = createEmptyCoreState();
+    const overviewSpy = vi.fn(async () => ({
+      ...baseState,
+      options: {
+        ...baseState.options,
+        enabled: true,
+        revision: 2,
+        selection: {
+          ...baseState.options.selection,
+          name: "Alex",
+          role: "Lead",
+        },
+      },
+    }));
+    const { client, restore } = installMockVeloomClient({
+      loom2: { core: { overview: overviewSpy } },
+    });
+
+    try {
+      const baseProps = {
+        providers: [],
+        activeProject: null,
+        onOpenSettingsProviders: vi.fn(),
+        onPickProject: vi.fn(async () => {}),
+        onComplete: vi.fn(async () => {}),
+        onClose: vi.fn(),
+      };
+      const { rerender } = render(
+        <VeloomClientProvider client={client}>
+          <OnboardingWizard open={true} {...baseProps} />
+        </VeloomClientProvider>
+      );
+
+      await waitFor(() => expect(overviewSpy).toHaveBeenCalledTimes(1));
+      const step2Tab = screen.getByRole("tab", { name: "工作区" });
+      fireEvent.click(step2Tab);
+      expect(step2Tab.getAttribute("aria-selected")).toBe("true");
+
+      // Close and reopen -> step must reset cleanly to step 1
+      rerender(
+        <VeloomClientProvider client={client}>
+          <OnboardingWizard open={false} {...baseProps} />
+        </VeloomClientProvider>
+      );
+      rerender(
+        <VeloomClientProvider client={client}>
+          <OnboardingWizard open={true} {...baseProps} />
+        </VeloomClientProvider>
+      );
+
+      const step1Tab = await screen.findByRole("tab", { name: "AI 引擎" });
+      expect(step1Tab.getAttribute("aria-selected")).toBe("true");
+    } finally {
+      restore();
+    }
+  });
+
+  it("Popover portal mounts dialog into document.body outside overflow:hidden containers", () => {
+    const { container } = render(
+      <div style={{ overflow: "hidden" }} data-testid="clip-parent">
+        <Popover
+          open={true}
+          portal={true}
+          ariaLabel="Portal 浮层"
+          trigger={({ toggle, open: _open, ...aria }) => (
+            <button type="button" onClick={toggle} {...aria}>
+              打开
+            </button>
+          )}
+        >
+          <span>浮层正文</span>
+        </Popover>
+      </div>
+    );
+
+    const dialog = screen.getByRole("dialog", { name: "Portal 浮层" });
+    const clipParent = container.querySelector('[data-testid="clip-parent"]')!;
+    expect(clipParent.contains(dialog)).toBe(false);
+    expect(document.body.contains(dialog)).toBe(true);
+  });
+
+  it("BudgetNotice renders danger alert with primitive Icon when daily budget is exceeded", () => {
+    render(
+      <BudgetNotice
+        status={{
+          dailyLimitUsd: 5,
+          monthlyLimitUsd: 50,
+          todayUsd: 6.2,
+          monthUsd: 12.4,
+          todayUnverified: 0,
+          monthUnverified: 0,
+          dailyExceeded: true,
+          monthlyExceeded: false,
+          pauseBackgroundOnLimit: true,
+        }}
+      />
+    );
+    expect(screen.getByRole("alert").textContent).toContain("今日费用已达上限");
+  });
+});

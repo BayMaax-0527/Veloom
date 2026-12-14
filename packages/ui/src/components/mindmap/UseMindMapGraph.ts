@@ -1,4 +1,5 @@
-import React, { useCallback, useEffect, useMemo } from "react";
+import type React from "react";
+import { useCallback, useEffect, useMemo } from "react";
 import { useReactFlow, type Edge, type Node } from "@xyflow/react";
 import { buildLocalMediaUrl } from "../../../../shared/src/MediaPortals.js";
 import type { MindMapDocument, MindMapNode, MindMapRef } from "../../../../shared/src/Mindmap.js";

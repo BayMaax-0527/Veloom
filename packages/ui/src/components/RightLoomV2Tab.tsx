@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   Maximize2,
   Sparkles,
@@ -136,7 +136,7 @@ export function RightLoomV2DocTab({
       <span>{matter ? "脉络事项" : "脉络详情"}</span>
       {doc && isSensitiveMatter(doc) &&
         <span className="lc-urgent">可能含敏感信息</span>}
-      {(doc || matter) && onOpenInLoomMain && <button className="vl-modal-pill-btn" onClick={() => open(docId, anchor)}>
+      {(doc || matter) && onOpenInLoomMain && <button type="button" className="vl-modal-pill-btn" onClick={() => open(docId, anchor)}>
         <Maximize2 size={14}/>在脉络中查看
       </button>}
     </div>}

@@ -1,5 +1,4 @@
-import React, { useState } from "react";
-import { FolderOpen, RefreshCw } from "lucide-react";
+import { useState } from "react";
 import { LoomGraphIcon } from "./LoomGraphIcon.js";
 import type { LoomProfile, McpServerConfig, McpTestResult } from "../../../shared/src/Types.js";
 

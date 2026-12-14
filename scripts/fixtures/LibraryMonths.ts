@@ -1,5 +1,5 @@
 import type { TestContext } from "node:test";
-import { type Original, type Services } from "../../packages/context-loom/src/core/Contracts.js";
+import type { Original, Services } from "../../packages/context-loom/src/core/Contracts.js";
 import { dayMs, windowStart } from "../../packages/context-loom/src/core/Journal.js";
 import { setUp } from "./CoreHarness.js";
 import { fixtureModel } from "./CoreReplay.js";

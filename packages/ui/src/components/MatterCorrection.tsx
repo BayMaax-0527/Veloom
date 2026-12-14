@@ -1,4 +1,5 @@
-import React, { createContext, useContext, useLayoutEffect, useMemo, useRef, useState } from "react";
+import type React from "react";
+import { createContext, useContext, useLayoutEffect, useMemo, useRef, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import type { CoreDocument, CoreState } from "../../../shared/src/LoomCoreTypes.js";
 import type { MemoryInput } from "../../../shared/src/LoomMemoryTypes.js";

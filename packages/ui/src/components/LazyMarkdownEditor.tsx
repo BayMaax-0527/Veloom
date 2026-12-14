@@ -1,4 +1,4 @@
-import React, { lazy, Suspense, type ComponentProps } from "react";
+import { lazy, Suspense, type ComponentProps } from "react";
 
 const Markdown = lazy(async () => ({ default: (await import("./MarkdownEditor.js")).MarkdownEditor }));
 

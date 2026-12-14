@@ -256,7 +256,7 @@ export function checkMessage(ctx:Context,body:string,a:Artifact) {
   check(isMessage(a) && body.length<=360 && body.startsWith(a.focus) && body.includes(topic),
     "草稿须针对所引部门和同一工作，保留原文主题");
   const text=body.slice(a.focus.length).replaceAll(topic,"");
-  check(!/@|https?:|[【\[{<]|待填|请填写|我(?:们)?[将会]|保证|承诺|代为发送|已(?:经)?(?:通知|发送|发给|确认|完成|提交|上报|催促|澄清)|未交|尚未|逾期|追责|考核|务必|处罚|转发|抄送|保密|敏感|禁止|内部规则|\d|今天|明[日天]|后天|下周|本周|月底|周[一二三四五六日天]|(?:上午|下午|晚上)|点前|截止/.test(text) &&
+  check(!/@|https?:|[【[{<]|待填|请填写|我(?:们)?[将会]|保证|承诺|代为发送|已(?:经)?(?:通知|发送|发给|确认|完成|提交|上报|催促|澄清)|未交|尚未|逾期|追责|考核|务必|处罚|转发|抄送|保密|敏感|禁止|内部规则|\d|今天|明[日天]|后天|下周|本周|月底|周[一二三四五六日天]|(?:上午|下午|晚上)|点前|截止/.test(text) &&
     !/发给|发到|发至|发送|转交|转达|实名|私信|薪酬|身份证|银行|地址|电话|名单|联系方式|附件|密码|口令|单独联系|另请|另外|并请|审批|签发|盖章|付款|转账|汇款|授权|下单|签约|合同签署|准予|代办/.test(text),
     "草稿不能添加披露规则、期限、数量、联系方式、承诺或处理结果");
   // S1 can split an adjustment into a department and a metric from the

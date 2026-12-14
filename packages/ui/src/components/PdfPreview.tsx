@@ -1,18 +1,16 @@
 import { useEffectEvent } from "react";
 import type { SearchLocation } from "../../../shared/src/Types.js";
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type React from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
-  ChevronDown,
   ChevronLeft,
   ChevronRight,
-  ChevronUp,
   FileCheck2,
   FileText,
   Loader2,
   Search,
   Sparkles,
-  X,
   ZoomIn,
   ZoomOut,
 } from "lucide-react";

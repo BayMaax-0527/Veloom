@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { AlertTriangle, ChevronRight } from "lucide-react";
 import type { PluginAuthProbeResult } from "../../../shared/src/Types.js";
 

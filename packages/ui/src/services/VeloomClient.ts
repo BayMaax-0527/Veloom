@@ -404,6 +404,10 @@ export function createMockVeloomClient(overrides: VeloomClientOverrides = {}): V
       },
       overrides.speech
     ),
+    diagnostics: {
+      reportRendererError: async () => ({ ok: true }),
+      ...(overrides.diagnostics ?? {}),
+    },
   };
 }
 

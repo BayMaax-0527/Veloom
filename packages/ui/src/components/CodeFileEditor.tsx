@@ -1,4 +1,5 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type React from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
   Check,
@@ -9,7 +10,6 @@ import {
   FileCode2,
   ListTree,
   RefreshCw,
-  Save,
   Search,
   Sparkles,
   WrapText,
@@ -17,6 +17,7 @@ import {
   ZoomOut,
 } from "lucide-react";
 import { Compartment, EditorState } from "@codemirror/state";
+import { injectSrcDocCsp } from "../../../shared/src/HtmlPreviewCsp.js";
 import {
   Decoration,
   type DecorationSet,
@@ -709,7 +710,7 @@ export function CodeFileEditor({
             className="vl-html-preview-frame"
             title={`HTML 预览：${fileName}`}
             sandbox="allow-scripts"
-            srcDoc={draft}
+            srcDoc={injectSrcDocCsp(draft)}
           />
         ) : viewKind === "preview" && isSvg && svgDataUrl ? (
           <div className="dp-image-view vl-svg-preview-stage">

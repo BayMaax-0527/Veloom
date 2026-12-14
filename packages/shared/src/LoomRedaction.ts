@@ -36,7 +36,7 @@ const identity = /(?:身份证|证件)(?:号码?)?[ \t]*(?:[：:为是][ \t]*)?(
 const card = /(?:银行卡|信用卡|借记卡|储蓄卡|收款卡)(?:号码?)?[ \t]*(?:[：:为是][ \t]*)?([3-6](?:[ -]?\d){14,18})/g;
 const continuation = /^(?:[a-z\d_@*]|[.,，-]\d|[ \t]+\d|[ \t]*(?:万|亿|元|美元|人民币|人次|件|份|台|%|％))/i;
 // An opening Markdown emphasis marker is outside the address.
-const email = /(?<![a-z\d.!#$%&'*+\/=?^_{|}~@-])\*{0,2}([a-z\d_%+-][a-z\d._%+-]{0,63}@(?:[a-z\d](?:[a-z\d-]{0,61}[a-z\d])?\.)+[a-z]{2,63})(?![a-z\d_@-]|\.[a-z\d])/gi;
+const email = /(?<![a-z\d.!#$%&'*+/=?^_{|}~@-])\*{0,2}([a-z\d_%+-][a-z\d._%+-]{0,63}@(?:[a-z\d](?:[a-z\d-]{0,61}[a-z\d])?\.)+[a-z]{2,63})(?![a-z\d_@-]|\.[a-z\d])/gi;
 
 // A salary can identify an employee in a small team without a name. Keep the
 // amount's exact span only when the same record supplies both team and role.

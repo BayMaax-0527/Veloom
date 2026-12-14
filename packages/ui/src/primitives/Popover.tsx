@@ -1,4 +1,6 @@
-import React, { useCallback, useEffect, useId, useRef, useState } from "react";
+import type React from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import styles from "./Popover.module.css";
 
 export type PopoverAlign = "start" | "end";
@@ -10,6 +12,8 @@ export interface PopoverProps {
   onOpenChange?: (open: boolean) => void;
   align?: PopoverAlign;
   side?: PopoverSide;
+  /** Render the popover panel into document.body so overflow:hidden parents never clip it. */
+  portal?: boolean;
   ariaLabel?: string;
   trigger: (props: {
     open: boolean;
@@ -29,6 +33,7 @@ export function Popover({
   onOpenChange,
   align = "start",
   side = "bottom",
+  portal = true,
   ariaLabel,
   trigger,
   children,
@@ -38,7 +43,9 @@ export function Popover({
   const [uncontrolledOpen, setUncontrolledOpen] = useState(defaultOpen);
   const isOpen = controlledOpen !== undefined ? controlledOpen : uncontrolledOpen;
   const anchorRef = useRef<HTMLDivElement>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
   const panelId = useId();
+  const [portalStyle, setPortalStyle] = useState<React.CSSProperties | undefined>(undefined);
 
   const setOpen = useCallback(
     (next: boolean) => {
@@ -51,10 +58,49 @@ export function Popover({
   const close = useCallback(() => setOpen(false), [setOpen]);
   const toggle = useCallback(() => setOpen(!isOpen), [isOpen, setOpen]);
 
+  const updatePortalPosition = useCallback(() => {
+    if (!portal || !anchorRef.current) return;
+    const rect = anchorRef.current.getBoundingClientRect();
+    const gap = 6;
+    const vw = window.innerWidth || 1280;
+    const vh = window.innerHeight || 800;
+    const style: React.CSSProperties = {
+      position: "fixed",
+      right: "auto",
+      bottom: "auto",
+      margin: 0,
+    };
+    if (side === "top") {
+      style.bottom = Math.max(8, vh - rect.top + gap);
+      style.top = "auto";
+    } else {
+      style.top = Math.min(vh - 48, rect.bottom + gap);
+    }
+    if (align === "end") {
+      style.right = Math.max(8, vw - rect.right);
+      style.left = "auto";
+    } else {
+      style.left = Math.max(8, Math.min(rect.left, vw - 220));
+    }
+    setPortalStyle(style);
+  }, [portal, side, align]);
+
+  useLayoutEffect(() => {
+    if (!isOpen || !portal) return;
+    updatePortalPosition();
+    window.addEventListener("resize", updatePortalPosition);
+    window.addEventListener("scroll", updatePortalPosition, true);
+    return () => {
+      window.removeEventListener("resize", updatePortalPosition);
+      window.removeEventListener("scroll", updatePortalPosition, true);
+    };
+  }, [isOpen, portal, updatePortalPosition]);
+
   useEffect(() => {
     if (!isOpen) return;
     const onPointerDown = (event: PointerEvent) => {
-      if (!anchorRef.current?.contains(event.target as Node)) {
+      const target = event.target as Node;
+      if (!anchorRef.current?.contains(target) && !panelRef.current?.contains(target)) {
         setOpen(false);
       }
     };
@@ -76,12 +122,25 @@ export function Popover({
 
   const panelClasses = [
     styles.panel,
-    side === "top" ? styles.sideTop : styles.sideBottom,
-    align === "end" ? styles.alignEnd : styles.alignStart,
+    !portal ? (side === "top" ? styles.sideTop : styles.sideBottom) : "",
+    !portal ? (align === "end" ? styles.alignEnd : styles.alignStart) : "",
     panelClassName ?? "",
   ]
     .filter(Boolean)
     .join(" ");
+
+  const panelNode = isOpen ? (
+    <div
+      ref={panelRef}
+      id={panelId}
+      role="dialog"
+      aria-label={ariaLabel}
+      className={panelClasses}
+      style={portal ? portalStyle : undefined}
+    >
+      {typeof children === "function" ? children({ close }) : children}
+    </div>
+  ) : null;
 
   return (
     <div ref={anchorRef} className={[styles.anchor, className ?? ""].filter(Boolean).join(" ")}>
@@ -92,11 +151,7 @@ export function Popover({
         "aria-controls": panelId,
         "aria-haspopup": "dialog",
       })}
-      {isOpen ? (
-        <div id={panelId} role="dialog" aria-label={ariaLabel} className={panelClasses}>
-          {typeof children === "function" ? children({ close }) : children}
-        </div>
-      ) : null}
+      {portal && panelNode && typeof document !== "undefined" ? createPortal(panelNode, document.body) : panelNode}
     </div>
   );
 }

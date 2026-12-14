@@ -1,14 +1,8 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import {
   Eye,
-  Layers,
-  Maximize2,
-  RefreshCw,
-  Sparkles,
 } from "lucide-react";
-import { flushAllAutoSaves } from "./AutoSaveRegistry.js";
-import { confirmAction } from "./ConfirmDialog.js";
-import { MarkdownEditor } from "./LazyDocumentEditors.js";
+import { injectSrcDocCsp } from "../../../shared/src/HtmlPreviewCsp.js";
 import { ViewFilterStrip } from "./ViewFilterStrip.js";
 
 export function ArtifactPreviewTab({
@@ -84,7 +78,12 @@ export function ArtifactPreviewTab({
             {code}
           </pre>
         ) : lang === "html" ? (
-          <iframe className="vl-html-preview-frame" title={title} sandbox="allow-scripts" srcDoc={code} />
+          <iframe
+            className="vl-html-preview-frame"
+            title={title}
+            sandbox="allow-scripts"
+            srcDoc={injectSrcDocCsp(code)}
+          />
         ) : (
           <div className="dp-image-view vl-svg-preview-stage">
             <div className="dp-image-stage">

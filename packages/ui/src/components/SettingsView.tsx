@@ -1,4 +1,4 @@
-import React, { useCallback } from "react";
+import { useCallback } from "react";
 import type { CoreState } from "../../../shared/src/LoomCoreTypes.js";
 import type {
   AppPreferences,

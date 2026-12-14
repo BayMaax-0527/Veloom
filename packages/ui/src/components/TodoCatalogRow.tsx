@@ -1,4 +1,4 @@
-import React from "react";
+
 import { Check, CheckCircle2, CheckSquare, ChevronRight, Sparkles, Square } from "lucide-react";
 import type { CoreProposal } from "../../../shared/src/LoomCoreTypes.js";
 import type { LoomActionItem } from "../../../shared/src/Types.js";

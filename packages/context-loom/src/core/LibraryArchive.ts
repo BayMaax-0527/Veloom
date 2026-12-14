@@ -6,7 +6,7 @@ import type { Matter } from "./Evidence.js";
 import type { Journal } from "./Journal.js";
 import { importRecord, type Packed } from "./LibraryBackup.js";
 import { backupMark, bindClaim, documentId, loadParts, manifest, type Entry } from "./LibraryStorage.js";
-import { matchesOwnerKey, normalize, ownerKey } from "./MemoryStore.js";
+import { matchesOwnerKey, normalize, } from "./MemoryStore.js";
 import type { SnapshotBody } from "./Snapshot.js";
 
 type Saved = NonNullable<SnapshotBody["archivedEntries"]>[number];

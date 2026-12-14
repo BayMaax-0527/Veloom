@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Terminal as XTerm } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import "../styles/vendor/VendorXterm.css";
@@ -19,8 +19,10 @@ function readTerminalTheme() {
   const style = getComputedStyle(document.documentElement);
   const bg = style.getPropertyValue("--vl-bg").trim() || (isDark ? "#15171b" : "#ffffff");
   const fg = style.getPropertyValue("--vl-ink").trim() || (isDark ? "#e6e8ec" : "#0f1115");
-  const cursor = style.getPropertyValue("--vl-accent-blue").trim() || (isDark ? "#7aaaff" : "#4176e6");
-  const selection = isDark ? "rgba(122, 170, 255, 0.28)" : "rgba(65, 118, 230, 0.22)";
+  const cursor = style.getPropertyValue("--vl-accent").trim() || (isDark ? "#7aaaff" : "#4176e6");
+  const selection =
+    style.getPropertyValue("--vl-accent-soft").trim() ||
+    (isDark ? "rgba(122, 170, 255, 0.28)" : "rgba(65, 118, 230, 0.22)");
   return {
     background: bg,
     foreground: fg,

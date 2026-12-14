@@ -1,4 +1,5 @@
-import React, { useEffect, useState } from "react";
+import type React from "react";
+import { useEffect, useState } from "react";
 import { Check, Download, ImageOff, Loader2 } from "lucide-react";
 import type { ToolCallImagePreview } from "../../../shared/src/Types.js";
 

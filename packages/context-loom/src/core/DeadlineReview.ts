@@ -53,7 +53,7 @@ function explicit(f:Observation, {proposal:p,when}:Deadline, auth:Authorization)
   const i = text.indexOf(stamp);
   if (i<0 || i!==text.lastIndexOf(stamp) || !text.includes(p.due)) return false;
   const left = text.slice(0,i), right = text.slice(i+stamp.length);
-  if (/[\d.:\-+]$/.test(left) || /^[\d.:a-z+\-]/i.test(right) ||
+  if (/[\d.:\-+]$/.test(left) || /^[\d.:a-z+-]/i.test(right) ||
       !(/^\s*(?:以|之)?前/.test(right) || /(?:截止|截至|最迟)(?:时间|期限|日期)?(?:是|为|到|至|在|于)?[：:\s]*$/.test(left))) return false;
   const rest = left+right;
   if (/\d{4}[-年]\d{1,2}|\d{1,2}:\d{2}|明天|今天|下周|周[一二三四五六日天]|如果|若|除非|假如|可能|建议|考虑|暂定|原定|是否|取消|改期|延期|改为|更正|无需|不必|不再|作废|撤回|转交|已|[？?]/.test(rest)) return false;

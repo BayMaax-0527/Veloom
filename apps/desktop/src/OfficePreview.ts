@@ -6,6 +6,7 @@ import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import JSZip from "jszip";
 import mammoth from "mammoth";
+import { platformAdapter } from "../../../packages/shared/src/PlatformAdapter.js";
 import { moveToSystemTrash } from "../../../packages/shared/src/SafeTrash.js";
 import type {
   OfficePreviewData,
@@ -47,7 +48,7 @@ async function prunePreviewCache(cacheDir: string): Promise<void> {
   }
 }
 
-let cachedSofficePath: string | null | undefined = undefined;
+let cachedSofficePath: string | null | undefined ;
 
 async function findSofficeBinary(): Promise<string | null> {
   if (cachedSofficePath !== undefined) return cachedSofficePath;
@@ -73,8 +74,7 @@ async function findSofficeBinary(): Promise<string | null> {
     }
   }
   try {
-    const whichCmd = process.platform === "win32" ? "where" : "/usr/bin/which";
-    const { stdout } = await execFileAsync(whichCmd, ["soffice"], { timeout: 2500 });
+    const { stdout } = await execFileAsync(platformAdapter.whichCommand, ["soffice"], { timeout: 2500 });
     const found = stdout.trim().split(/\r?\n/)[0]?.trim();
     cachedSofficePath = found || null;
   } catch {

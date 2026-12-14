@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { FolderOpen } from "lucide-react";
 import { isMarkdownExt, isTextReviewableExt } from "../../../shared/src/AttachmentTypes.js";
 import type {

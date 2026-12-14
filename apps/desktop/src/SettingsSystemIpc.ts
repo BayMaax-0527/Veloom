@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
-import { readdir, realpath, stat } from "node:fs/promises";
-import { basename, join, resolve } from "node:path";
+import { readdir, stat } from "node:fs/promises";
+import { basename, join, } from "node:path";
 import { promisify } from "node:util";
 import { app, dialog, shell } from "electron";
 import { z } from "zod";
@@ -9,12 +9,12 @@ import {
   isApiProviderId,
   runApiTurn,
 } from "../../../packages/acp-gateway/src/Index.js";
-import {
-  type BudgetStatusSnapshot,
-  type RuntimeEnvProbeResult,
-  type RuntimeToolProbeItem,
-  type StorageBreakdownResult,
-  type UsageStatsSummary,
+import type {
+  BudgetStatusSnapshot,
+  RuntimeEnvProbeResult,
+  RuntimeToolProbeItem,
+  StorageBreakdownResult,
+  UsageStatsSummary,
 } from "../../../packages/shared/src/Types.js";
 import { backupSummary, runtimeArchive, saveAutoArchive } from "./BackupRuntime.js";
 import { appendRuntimeDiagnostic } from "./BackupDiagnostics.js";
@@ -450,6 +450,7 @@ export async function compactSessionHistory(
             executeTool: async () => ({ outputText: "" }),
             signal: abort.signal,
             fetchImpl: electronFetch,
+            breaker: rt.llmCircuitBreaker,
             callbacks: {
               onTextDelta: (d) => {
                 collected += d;

@@ -7,7 +7,7 @@ import ExcelJS from "exceljs";
 import { generateDocxBuffer, generatePptxBuffer } from "../packages/shared/src/OfficeDeliverables.js";
 import { projectBinding, projectSignals, readProject, verifyWorkspaceVersion } from "../apps/desktop/src/CoreSources.js";
 import { maxOfficeBytes, readOfficeText } from "../apps/desktop/src/CoreOffice.js";
-import { type ReadIndex, type ReadPage } from "../packages/context-loom/src/core/Contracts.js";
+import type { ReadIndex, ReadPage } from "../packages/context-loom/src/core/Contracts.js";
 import { dayMs } from "../packages/context-loom/src/core/Journal.js";
 import { isolatedRoot, noon } from "./fixtures/CoreSamples.js";
 

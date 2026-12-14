@@ -1,4 +1,5 @@
-import React, { Children, createContext, Fragment, isValidElement, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import type React from "react";
+import { Children, createContext, Fragment, isValidElement, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ChevronDown, ChevronRight, Ellipsis } from "lucide-react";
 import {
   CascadingSubmenuPortal,

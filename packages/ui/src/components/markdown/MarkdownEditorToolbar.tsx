@@ -1,4 +1,4 @@
-import React from "react";
+import type React from "react";
 import {
   AlignCenter,
   ArrowLeft,
@@ -28,7 +28,6 @@ import {
   Printer,
   Quote,
   Redo2,
-  Save,
   Search,
   Sparkles,
   Strikethrough,

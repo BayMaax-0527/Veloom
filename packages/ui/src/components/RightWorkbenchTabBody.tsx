@@ -1,4 +1,4 @@
-import React from "react";
+
 import {
   GLOBAL_LOOM_ID,
   type CanvasDraftRecord,
