@@ -9,7 +9,8 @@ export interface ArchRuleViolation {
     | "package-boundary"
     | "ui-no-node-import"
     | "runtime-import-cycle"
-    | "no-new-patch-css";
+    | "no-new-patch-css"
+    | "no-raw-ipc-handle";
   detail: string;
 }
 
@@ -153,8 +154,14 @@ function resolveSpecifierTarget(repoRoot: string, fromRel: string, specifier: st
   return { targetPkg: null, targetFile: null };
 }
 
-function extractImports(fileName: string, content: string): Array<{ specifier: string; isTypeOnly: boolean }> {
-  const out: Array<{ specifier: string; isTypeOnly: boolean }> = [];
+const SECURE_IPC_GATEWAY_FILE = "apps/desktop/src/SecureIpc.ts";
+
+function analyzeSourceFile(fileName: string, content: string): {
+  imports: Array<{ specifier: string; isTypeOnly: boolean }>;
+  rawIpcHandleLines: number[];
+} {
+  const imports: Array<{ specifier: string; isTypeOnly: boolean }> = [];
+  const rawIpcHandleLines: number[] = [];
   const kind = fileName.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS;
   const sf = ts.createSourceFile(fileName, content, ts.ScriptTarget.ES2023, false, kind);
 
@@ -171,7 +178,7 @@ function extractImports(fileName: string, content: string): Array<{ specifier: s
             clause.namedBindings.elements.length > 0 &&
             clause.namedBindings.elements.every((el) => el.isTypeOnly)
         );
-      out.push({ specifier: node.moduleSpecifier.text, isTypeOnly });
+      imports.push({ specifier: node.moduleSpecifier.text, isTypeOnly });
       return;
     }
     if (ts.isExportDeclaration(node) && node.moduleSpecifier && ts.isStringLiteral(node.moduleSpecifier)) {
@@ -183,23 +190,33 @@ function extractImports(fileName: string, content: string): Array<{ specifier: s
             node.exportClause.elements.length > 0 &&
             node.exportClause.elements.every((el) => el.isTypeOnly)
         );
-      out.push({ specifier: node.moduleSpecifier.text, isTypeOnly });
+      imports.push({ specifier: node.moduleSpecifier.text, isTypeOnly });
       return;
     }
-    if (
-      ts.isCallExpression(node) &&
-      node.expression.kind === ts.SyntaxKind.ImportKeyword &&
-      node.arguments.length === 1 &&
-      ts.isStringLiteral(node.arguments[0]!)
-    ) {
-      out.push({ specifier: node.arguments[0]!.text, isTypeOnly: false });
-      return;
+    if (ts.isCallExpression(node)) {
+      if (
+        node.expression.kind === ts.SyntaxKind.ImportKeyword &&
+        node.arguments.length === 1 &&
+        ts.isStringLiteral(node.arguments[0]!)
+      ) {
+        imports.push({ specifier: node.arguments[0]!.text, isTypeOnly: false });
+        return;
+      }
+      if (
+        ts.isPropertyAccessExpression(node.expression) &&
+        ts.isIdentifier(node.expression.expression) &&
+        node.expression.expression.text === "ipcMain" &&
+        (node.expression.name.text === "handle" || node.expression.name.text === "handleOnce")
+      ) {
+        const line = sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1;
+        rawIpcHandleLines.push(line);
+      }
     }
     ts.forEachChild(node, visit);
   };
 
   visit(sf);
-  return out;
+  return { imports, rawIpcHandleLines };
 }
 
 export function findStronglyConnectedCycles(graph: Map<string, string[]>): string[][] {
@@ -273,8 +290,16 @@ export function checkArchRules(repoRoot: string): ArchRulesReport {
     // ViteConfig.ts is a build-time Node script, not browser UI runtime code
     const isUiRuntime = rel.startsWith("packages/ui/src/");
     const content = readFileSync(file, "utf8");
-    const imports = extractImports(rel, content);
+    const { imports, rawIpcHandleLines } = analyzeSourceFile(rel, content);
     const runtimeDeps = new Set<string>();
+
+    if (rel.startsWith("apps/desktop/src/") && rel !== SECURE_IPC_GATEWAY_FILE && rawIpcHandleLines.length > 0) {
+      violations.push({
+        file: rel,
+        rule: "no-raw-ipc-handle",
+        detail: `禁止裸调 ipcMain.handle/handleOnce（行 ${rawIpcHandleLines.slice(0, 5).join(", ")}），必须统一经 SecureIpc.ts 的 createScopedIpcRegistrar/registerSecureIpc 注册`,
+      });
+    }
 
     for (const imp of imports) {
       if (isUiRuntime && !imp.isTypeOnly && NODE_OR_ELECTRON_SPECIFIER_RE.test(imp.specifier)) {

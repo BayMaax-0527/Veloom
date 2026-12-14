@@ -1,4 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
+import { veloomLogger } from "./VeloomLogger.js";
 
 export interface FtsState {
   available: boolean;
@@ -42,7 +43,7 @@ export function runTransaction<T>(db: DatabaseSync, fn: () => T): T {
   }
 }
 
-function initFtsIndex(db: DatabaseSync): FtsState {
+export function initFtsIndex(db: DatabaseSync): FtsState {
   const state: FtsState = { available: false, usesTrigram: false };
   try {
     const existing = db
@@ -95,7 +96,10 @@ function initFtsIndex(db: DatabaseSync): FtsState {
   return state;
 }
 
-export function migrateDatabase(db: DatabaseSync): FtsState {
+export const SCHEMA_V1_FINGERPRINT = "veloom-desktop-v1-baseline-and-legacy-columns";
+export const SCHEMA_V2_FINGERPRINT = "veloom-desktop-v2-scheduled-triggers-and-cleanup";
+
+export function applyBaselineSchemaAndLegacyColumns(db: DatabaseSync): void {
   db.exec(`
     CREATE TABLE IF NOT EXISTS projects (
       id TEXT PRIMARY KEY,
@@ -240,9 +244,6 @@ export function migrateDatabase(db: DatabaseSync): FtsState {
   if (!usageColumns.has("cumulative_cost_amount")) {
     db.exec("ALTER TABLE usage_events ADD COLUMN cumulative_cost_amount REAL");
   }
-  db.exec(`CREATE INDEX IF NOT EXISTS idx_usage_session_cost
-    ON usage_events(provider_id, cumulative_cost_session_id, cost_currency, cumulative_cost_amount)
-    WHERE cumulative_cost_session_id IS NOT NULL`);
 
   const cols = db.prepare("PRAGMA table_info(sessions)").all() as Array<{ name: string }>;
   const colNames = new Set(cols.map((c) => c.name));
@@ -315,19 +316,24 @@ export function migrateDatabase(db: DatabaseSync): FtsState {
   ]) {
     if (!taskColumns.has(column)) db.exec(`ALTER TABLE scheduled_tasks ADD COLUMN ${column} TEXT`);
   }
-  // Saving a task's configuration or disabling it revokes its connector grants in the same transaction.
-  db.exec(`CREATE TRIGGER IF NOT EXISTS revoke_scheduled_read_grants
-    AFTER UPDATE OF prompt, permissions_json, enabled ON scheduled_tasks
-    BEGIN DELETE FROM scheduled_mcp_read_grants WHERE task_id = NEW.id; END`);
+
   const runColumns = db.prepare("PRAGMA table_info(scheduled_task_runs)").all() as Array<{ name: string }>;
   if (!runColumns.some((col) => col.name === "scheduled_at")) {
     db.exec("ALTER TABLE scheduled_task_runs ADD COLUMN scheduled_at TEXT");
   }
+}
+
+export function applyScheduledTaskTriggersAndCleanup(db: DatabaseSync): void {
+  db.exec(`CREATE INDEX IF NOT EXISTS idx_usage_session_cost
+    ON usage_events(provider_id, cumulative_cost_session_id, cost_currency, cumulative_cost_amount)
+    WHERE cumulative_cost_session_id IS NOT NULL`);
+  // Saving a task's configuration or disabling it revokes its connector grants in the same transaction.
+  db.exec(`CREATE TRIGGER IF NOT EXISTS revoke_scheduled_read_grants
+    AFTER UPDATE OF prompt, permissions_json, enabled ON scheduled_tasks
+    BEGIN DELETE FROM scheduled_mcp_read_grants WHERE task_id = NEW.id; END`);
   db.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_task_run_slot ON scheduled_task_runs(task_id, scheduled_at)");
   db.prepare(`UPDATE scheduled_tasks SET enabled = 0
     WHERE dingtalk_json IS NULL AND prompt LIKE '使用本机 dws CLI（结合 dingtalk-* 技能）汇总我今天的重点待办、AI 听记摘要与关键群聊结论%'`).run();
-
-  return initFtsIndex(db);
 }
 
 export function indexMessageFts(
@@ -349,8 +355,8 @@ export function indexMessageFts(
       sess.project_id,
       content
     );
-  } catch {
-    // ignore FTS sync failure
+  } catch (error) {
+    veloomLogger.warn("db-fts", "FTS 索引写入失败", { messageId, sessionId, error });
   }
 }
 
@@ -359,8 +365,8 @@ export function deleteMessageFtsByIds(db: DatabaseSync, fts: FtsState, messageId
   try {
     const stmt = db.prepare("DELETE FROM messages_fts WHERE message_id = ?");
     for (const id of messageIds) stmt.run(id);
-  } catch {
-    // ignore FTS delete failure
+  } catch (error) {
+    veloomLogger.warn("db-fts", "FTS 按消息批量删除失败", { count: messageIds.length, error });
   }
 }
 
@@ -368,7 +374,7 @@ export function deleteSessionFts(db: DatabaseSync, fts: FtsState, sessionId: str
   if (!fts.available) return;
   try {
     db.prepare("DELETE FROM messages_fts WHERE session_id = ?").run(sessionId);
-  } catch {
-    // ignore
+  } catch (error) {
+    veloomLogger.warn("db-fts", "FTS 按会话清理失败", { sessionId, error });
   }
 }

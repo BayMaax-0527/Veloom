@@ -212,6 +212,11 @@ export class CoreContinuity {
     finally { if (controller === this.controller) this.controller = undefined; }
   }
 
+  async suspend() {
+    this.reset();
+    await this.ticking;
+  }
+
   async close() {
     this.closed = true;
     this.reset();

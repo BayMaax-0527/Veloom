@@ -1,26 +1,23 @@
-import { ipcMain, type IpcMainInvokeEvent } from "electron";
+import type { IpcMainInvokeEvent } from "electron";
 import type { LoomCoreBridge } from "../../../packages/shared/src/LoomCoreTypes.js";
-import { check } from "../../../packages/context-loom/src/core/Contracts.js";
 import type { TaskOperation } from "../../../packages/context-loom/src/core/Tasks.js";
 import type { MainRuntime } from "./MainRuntime.js";
+import { isTrustedIpcEvent, registerSecureIpc } from "./SecureIpc.js";
 
-export function ownsLoomFrame(rt: MainRuntime,event: IpcMainInvokeEvent) {
-  const owner = rt.mainWindow;
-  return !!owner && !owner.isDestroyed() && event.sender === owner.webContents &&
-    event.senderFrame === owner.webContents.mainFrame;
+export function ownsLoomFrame(rt: MainRuntime, event: IpcMainInvokeEvent) {
+  return isTrustedIpcEvent(rt, event, "main-only");
 }
 
 /** Foreground methods are explicitly registered. A signed delivery is reconstructed and confirmed in the host. */
 export function registerCoreLoomIpc(rt: MainRuntime) {
-  const guard = (event: IpcMainInvokeEvent) => {
-    check(ownsLoomFrame(rt,event), "该窗口不能访问脉络");
-  };
   const core = rt.loomCore;
   function handle<K extends keyof LoomCoreBridge>(name: K, fn: LoomCoreBridge[K]) {
-    ipcMain.handle("veloom:core:" + name, (event, ...args: unknown[]) => {
-      guard(event);
-      return Reflect.apply(fn, core, args);
-    });
+    registerSecureIpc(
+      rt,
+      "veloom:core:" + name,
+      (_event, ...args: unknown[]) => Reflect.apply(fn, core, args),
+      { scope: "main-only", denyMessage: "该窗口不能访问脉络" }
+    );
   }
   handle("overview", core.overview);
   handle("configure", core.configure);
@@ -46,8 +43,10 @@ export function registerCoreLoomIpc(rt: MainRuntime) {
   handle("decide", core.decide);
   handle("editPreview", core.editPreview);
   handle("checkPreview", core.checkPreview);
-  ipcMain.handle("veloom:core:manual", (event, command: TaskOperation) => {
-    guard(event);
-    return core.update(command);
-  });
+  registerSecureIpc(
+    rt,
+    "veloom:core:manual",
+    (_event, command: TaskOperation) => core.update(command),
+    { scope: "main-only", denyMessage: "该窗口不能访问脉络" }
+  );
 }

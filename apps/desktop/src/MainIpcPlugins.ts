@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
-import { dialog, ipcMain, nativeImage, shell } from "electron";
+import { dialog, nativeImage, shell } from "electron";
+import { z } from "zod";
 import { testMcpConnection } from "../../../packages/acp-gateway/src/McpBridge.js";
 import { testSingleCliProvider } from "../../../packages/acp-gateway/src/Index.js";
 import { hasSameMailCredentialBinding, normalizeMailConnection } from "../../../packages/shared/src/OfficeConnectorTypes.js";
@@ -51,8 +52,12 @@ import {
 } from "./PluginMarketplace.js";
 
 import type { OfficialBenchmarkSnapshot } from "./PluginMarketplaceOfficialSources.js";
+import { createScopedIpcRegistrar } from "./SecureIpc.js";
 
 export function registerPluginsIpc(rt: MainRuntime): void {
+  const handle = createScopedIpcRegistrar(rt, "main-only");
+  const idArg = z.tuple([z.string().min(1)]);
+  const idAndBoolArgs = z.tuple([z.string().min(1), z.boolean()]);
   const marketIndex = new MarketplaceActionIndex();
   const lastDiscoveredHostSignatures = new Map<string, string>();
   const pages = new Map<string, { sourceId: string; query: string; cursor: string; benchmark: OfficialBenchmarkSnapshot }>();
@@ -64,7 +69,7 @@ export function registerPluginsIpc(rt: MainRuntime): void {
     return token;
   }
 
-  ipcMain.handle("veloom:ext:listMcp", () => rt.configStore.listMcpServers());
+  handle("veloom:ext:listMcp", () => rt.configStore.listMcpServers());
 
   async function updateMcpRegistration(
     id: string,
@@ -79,28 +84,30 @@ export function registerPluginsIpc(rt: MainRuntime): void {
     return list;
   }
 
-  ipcMain.handle("veloom:ext:upsertMcp", (_e, srv: Omit<McpServerConfig, "source">) =>
+  handle("veloom:ext:upsertMcp", (_e, srv: Omit<McpServerConfig, "source">) =>
     updateMcpRegistration(srv.id, rt.configStore.upsertMcpServer(srv))
   );
-  ipcMain.handle("veloom:ext:deleteMcp", (_e, id: string) =>
-    updateMcpRegistration(id, rt.configStore.deleteMcpServer(id))
+  handle("veloom:ext:deleteMcp", (_e, id: string) =>
+    updateMcpRegistration(id, rt.configStore.deleteMcpServer(id)),
+    { argsSchema: idArg }
   );
-  ipcMain.handle("veloom:ext:toggleMcp", (_e, id: string, enabled: boolean) =>
-    updateMcpRegistration(id, rt.configStore.toggleMcpServer(id, enabled), !enabled)
+  handle("veloom:ext:toggleMcp", (_e, id: string, enabled: boolean) =>
+    updateMcpRegistration(id, rt.configStore.toggleMcpServer(id, enabled), !enabled),
+    { argsSchema: idAndBoolArgs }
   );
-  ipcMain.handle("veloom:ext:testMcp", async (_e, id: string): Promise<McpTestResult> => {
+  handle("veloom:ext:testMcp", async (_e, id: string): Promise<McpTestResult> => {
     const servers = await rt.configStore.listMcpServersWithAuth();
     const target = servers.find((s) => s.id === id);
     if (!target) {
       return { ok: false, latencyMs: 0, tools: [], error: "未找到该 MCP 服务配置" };
     }
     return testMcpConnection(target, electronFetch);
-  });
+  }, { argsSchema: idArg });
 
-  ipcMain.handle("veloom:ext:listPlugins", async () =>
+  handle("veloom:ext:listPlugins", async () =>
     (await rt.configStore.listPlugins()).map((plugin) => withTerminalLoginCommand(plugin, rt.dataDir))
   );
-  ipcMain.handle("veloom:ext:togglePlugin", async (_e, id: string, enabled: boolean) => {
+  handle("veloom:ext:togglePlugin", async (_e, id: string, enabled: boolean) => {
     const updated = await rt.configStore.togglePlugin(id, enabled);
     if (["veloom.context-loom","veloom.connector.mail","veloom.connector.calendar"].includes(id)) await rt.loomCore.settingsChanged();
     else await rt.loomCore?.sourceChanged?.("plugin");
@@ -108,14 +115,14 @@ export function registerPluginsIpc(rt: MainRuntime): void {
     if (enabled) await closeAllLiveSessions(rt, { preserveActiveTurns: true });
     else await revokeExtensionConnections(rt);
     return updated;
-  });
-  ipcMain.handle("veloom:ext:updatePluginSetting", async (_e, id: string, key: string, value: string) => {
+  }, { argsSchema: idAndBoolArgs });
+  handle("veloom:ext:updatePluginSetting", async (_e, id: string, key: string, value: string) => {
     if (id === "veloom.context-loom" && key === "loomDir") throw new Error("脉络仅保存在数据库中");
     const updated = await rt.configStore.updatePluginSetting(id, key, value);
     await rt.loomCore?.sourceChanged?.("plugin");
     return updated;
-  });
-  ipcMain.handle("veloom:ext:importPlugin", async () => {
+  }, { argsSchema: z.tuple([z.string().min(1), z.string().min(1), z.string()]) });
+  handle("veloom:ext:importPlugin", async () => {
     const result = await dialog.showOpenDialog({
       title: "选择包含 plugin.json 的本地插件目录",
       properties: ["openDirectory"],
@@ -132,7 +139,7 @@ export function registerPluginsIpc(rt: MainRuntime): void {
       return { ok: false, error: err instanceof Error ? err.message : String(err) };
     }
   });
-  ipcMain.handle("veloom:ext:importSmartPlugin", async () => {
+  handle("veloom:ext:importSmartPlugin", async () => {
     const result = await dialog.showOpenDialog({
       title: "选择本地插件目录（支持 plugin.json 或 SKILL.md 技能文件夹/技能集群）",
       properties: ["openDirectory"],
@@ -149,7 +156,7 @@ export function registerPluginsIpc(rt: MainRuntime): void {
       return { ok: false, error: err instanceof Error ? err.message : String(err) };
     }
   });
-  ipcMain.handle("veloom:ext:createCliPlugin", async (_e, input: CliPluginCreateInput) => {
+  handle("veloom:ext:createCliPlugin", async (_e, input: CliPluginCreateInput) => {
     try {
       const plugins = await rt.configStore.createOrUpdateCliPlugin(input);
       await rt.loomCore?.sourceChanged?.("plugin");
@@ -159,7 +166,7 @@ export function registerPluginsIpc(rt: MainRuntime): void {
       return { ok: false, error: err instanceof Error ? err.message : String(err) };
     }
   });
-  ipcMain.handle("veloom:ext:deletePlugin", async (_e, id: string) => {
+  handle("veloom:ext:deletePlugin", async (_e, id: string) => {
     try {
       const plugins = await rt.configStore.deleteUserPlugin(id);
       marketIndex.registrationChanged("installedPluginId", id);
@@ -169,8 +176,8 @@ export function registerPluginsIpc(rt: MainRuntime): void {
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : String(err) };
     }
-  });
-  ipcMain.handle("veloom:ext:probeCli", async (_e, command: string, versionArgs?: string[], autoPluginId?: string) => {
+  }, { argsSchema: idArg });
+  handle("veloom:ext:probeCli", async (_e, command: string, versionArgs?: string[], autoPluginId?: string) => {
     const searchDirs = rt.cliAgentInstaller.getSearchDirs();
     if (autoPluginId !== undefined) {
       const plugin = (await rt.configStore.listPlugins()).find((item) => item.id === autoPluginId);
@@ -180,7 +187,7 @@ export function registerPluginsIpc(rt: MainRuntime): void {
     }
     return probeLocalCliCommand(command, versionArgs, searchDirs);
   });
-  ipcMain.handle("veloom:ext:revealExtensionPath", async (_e, targetPath: string) => {
+  handle("veloom:ext:revealExtensionPath", async (_e, targetPath: string) => {
     const resolved = resolve(targetPath);
     const allowedRoots = [
       resolve(rt.bundledPluginsDir),
@@ -199,9 +206,9 @@ export function registerPluginsIpc(rt: MainRuntime): void {
     if (!allowed && !(await isDiscoveredHostSkillPath(resolved))) throw new Error("目标路径不在已授权插件或项目目录范围内");
     shell.showItemInFolder(resolved);
     return { ok: true };
-  });
-  ipcMain.handle("veloom:ext:listSkills", (_e, projectPath?: string) => rt.configStore.listSkills(projectPath));
-  ipcMain.handle("veloom:ext:importSkill", async () => {
+  }, { argsSchema: idArg });
+  handle("veloom:ext:listSkills", (_e, projectPath?: string) => rt.configStore.listSkills(projectPath));
+  handle("veloom:ext:importSkill", async () => {
     const result = await dialog.showOpenDialog({
       title: "选择包含 SKILL.md 的本地技能目录",
       properties: ["openDirectory"],
@@ -381,7 +388,7 @@ export function registerPluginsIpc(rt: MainRuntime): void {
     onAuthChanged: (result) => sendEvent(rt, { type: "plugin_auth_changed", result }),
   });
 
-  ipcMain.handle("veloom:ext:listMarketplace", async (_e, opts?: { forceRefresh?: boolean; query?: string }) => {
+  handle("veloom:ext:listMarketplace", async (_e, opts?: { forceRefresh?: boolean; query?: string }) => {
     const query = opts?.query?.trim() ?? "";
     const request = marketIndex.begin(JSON.stringify(["catalog", query]), !query && opts?.forceRefresh === true);
     const [sources, installedPlugins, installedMcpServers] = await Promise.all([
@@ -457,7 +464,7 @@ export function registerPluginsIpc(rt: MainRuntime): void {
     return catalog;
   });
 
-  ipcMain.handle("veloom:ext:loadMoreMarketplace", async (_e, input: { sourceId: string; cursor: string; query?: string }) => {
+  handle("veloom:ext:loadMoreMarketplace", async (_e, input: { sourceId: string; cursor: string; query?: string }) => {
     const request = marketIndex.begin(JSON.stringify(["page", input.sourceId, input.query?.trim() ?? "", input.cursor]));
     const source = (await rt.configStore.listMarketplaceSources()).find((s) => s.id === input.sourceId);
     if (!source?.enabled || source.kind !== "mcp_registry" || typeof input.cursor !== "string" || !input.cursor.trim()) {
@@ -489,9 +496,9 @@ export function registerPluginsIpc(rt: MainRuntime): void {
     return page;
   });
 
-  ipcMain.handle("veloom:ext:listMarketplaceSources", () => rt.configStore.listMarketplaceSources());
+  handle("veloom:ext:listMarketplaceSources", () => rt.configStore.listMarketplaceSources());
 
-  ipcMain.handle("veloom:ext:addMarketplaceSource", async (_e, input: { name?: string; url: string }) => {
+  handle("veloom:ext:addMarketplaceSource", async (_e, input: { name?: string; url: string }) => {
     try {
       const name = normalizeMarketplaceSourceName(input.url, input.name);
       const sources = await rt.configStore.addMarketplaceSource({ name, url: input.url });
@@ -501,17 +508,17 @@ export function registerPluginsIpc(rt: MainRuntime): void {
     }
   });
 
-  ipcMain.handle("veloom:ext:toggleMarketplaceSource", async (_e, id: string, enabled: boolean) => {
+  handle("veloom:ext:toggleMarketplaceSource", async (_e, id: string, enabled: boolean) => {
     const sources = await rt.configStore.toggleMarketplaceSource(id, enabled);
     marketIndex.invalidate(id);
     return sources;
-  });
+  }, { argsSchema: idAndBoolArgs });
 
-  ipcMain.handle("veloom:ext:removeMarketplaceSource", async (_e, id: string) => {
+  handle("veloom:ext:removeMarketplaceSource", async (_e, id: string) => {
     const sources = await rt.configStore.removeMarketplaceSource(id);
     marketIndex.invalidate(id);
     return sources;
-  });
+  }, { argsSchema: idArg });
 
   async function officialPluginAction(id: "codex" | "antigravity", verb: string, value: string, confirm: () => Promise<void>) {
     const argument = cliPluginArgument(value);
@@ -522,7 +529,7 @@ export function registerPluginsIpc(rt: MainRuntime): void {
     if (!result.ok) throw new Error(result.error || "官方 CLI 插件操作失败");
   }
 
-  ipcMain.handle("veloom:ext:installAntigravityPlugin", async (_e, raw: string) => {
+  handle("veloom:ext:installAntigravityPlugin", async (_e, raw: string) => {
     try {
       const confirm = async () => {
         const sources = await rt.configStore.listMarketplaceSources();
@@ -567,7 +574,7 @@ export function registerPluginsIpc(rt: MainRuntime): void {
     }
   }
 
-  ipcMain.handle("veloom:ext:installMarketplaceItem", async (_e, request: Pick<MarketplacePluginItem, "id" | "sourceId">) => {
+  handle("veloom:ext:installMarketplaceItem", async (_e, request: Pick<MarketplacePluginItem, "id" | "sourceId">) => {
     try {
       const { item, source } = marketIndex.installItem(request, await rt.configStore.listMarketplaceSources());
       const confirm = async () => marketIndex.confirmInstall(item, source, await rt.configStore.listMarketplaceSources());
@@ -636,7 +643,7 @@ export function registerPluginsIpc(rt: MainRuntime): void {
     }
   });
 
-  ipcMain.handle("veloom:ext:uninstallExternalPlugin", async (_e, input: {
+  handle("veloom:ext:uninstallExternalPlugin", async (_e, input: {
     sourceKind: MarketplaceSourceKind;
     pluginId: string;
     installedMcpId?: string;
@@ -671,7 +678,7 @@ export function registerPluginsIpc(rt: MainRuntime): void {
     }
   });
 
-  ipcMain.handle("veloom:ext:toggleExternalPlugin", async (_e, input: { sourceKind: "codex" | "antigravity"; pluginId: string; enabled: boolean }) => {
+  handle("veloom:ext:toggleExternalPlugin", async (_e, input: { sourceKind: "codex" | "antigravity"; pluginId: string; enabled: boolean }) => {
     try {
       if (input.sourceKind !== "antigravity") return { ok: false, error: "Codex CLI 暂不支持单独停用，请通过卸载或安装管理" };
       const item = marketIndex.externalPlugin(input.sourceKind, input.pluginId);
@@ -689,7 +696,7 @@ export function registerPluginsIpc(rt: MainRuntime): void {
     }
   });
 
-  ipcMain.handle(
+  handle(
     "veloom:ext:probePluginAuth",
     (
       _e,
@@ -705,7 +712,7 @@ export function registerPluginsIpc(rt: MainRuntime): void {
     ) => probePluginAuthState(input)
   );
 
-  ipcMain.handle("veloom:ext:openPluginAuthWindow", async (_e, input: PluginAuthWindowOpenInput) => {
+  handle("veloom:ext:openPluginAuthWindow", async (_e, input: PluginAuthWindowOpenInput) => {
     try {
       if (!rt.pluginAuthManager) throw new Error("登录窗口管理器尚未就绪");
       const res = input.targetKind !== "mcp_oauth"
@@ -722,23 +729,23 @@ export function registerPluginsIpc(rt: MainRuntime): void {
     }
   });
 
-  ipcMain.handle("veloom:ext:clearMcpAuthToken", async (_e, mcpServerId: string) => {
+  handle("veloom:ext:clearMcpAuthToken", async (_e, mcpServerId: string) => {
     await rt.configStore.clearMcpAuthToken(mcpServerId);
     await rt.loomCore?.sourceChanged?.("plugin");
     await revokeExtensionConnections(rt);
     return { ok: true };
-  });
+  }, { argsSchema: idArg });
 
-  ipcMain.handle("veloom:ext:listMailAccounts", () => rt.configStore.listMailAccounts());
-  ipcMain.handle("veloom:ext:upsertMailAccount", (_e, input: MailAccountUpsertInput) =>
+  handle("veloom:ext:listMailAccounts", () => rt.configStore.listMailAccounts());
+  handle("veloom:ext:upsertMailAccount", (_e, input: MailAccountUpsertInput) =>
     rt.configStore.upsertMailAccount(input).then(async result => { await rt.loomCore.mailAccountChanged(result.id); return result; })
   );
-  ipcMain.handle("veloom:ext:deleteMailAccount", async (_e, id: string) => {
+  handle("veloom:ext:deleteMailAccount", async (_e, id: string) => {
     await rt.configStore.deleteMailAccount(id);
     await rt.loomCore.mailAccountChanged(id);
     return { ok: true };
-  });
-  ipcMain.handle("veloom:ext:testMailAccount", async (_e, input: MailAccountUpsertInput) => {
+  }, { argsSchema: idArg });
+  handle("veloom:ext:testMailAccount", async (_e, input: MailAccountUpsertInput) => {
     let password = input.password?.trim() || "";
     if (!password && input.id) {
       const stored = await rt.configStore.listMailAccountsWithSecrets();
@@ -758,13 +765,13 @@ export function registerPluginsIpc(rt: MainRuntime): void {
     });
   });
 
-  ipcMain.handle("veloom:ext:listCalendarFeeds", () => rt.configStore.listCalendarFeeds());
-  ipcMain.handle("veloom:ext:upsertCalendarFeed", (_e, input: CalendarFeedUpsertInput) =>
+  handle("veloom:ext:listCalendarFeeds", () => rt.configStore.listCalendarFeeds());
+  handle("veloom:ext:upsertCalendarFeed", (_e, input: CalendarFeedUpsertInput) =>
     rt.configStore.upsertCalendarFeed(input).then(async item => { await rt.loomCore.sourceChanged("calendar",item.id); return item; })
   );
-  ipcMain.handle("veloom:ext:deleteCalendarFeed", async (_e, id: string) => {
+  handle("veloom:ext:deleteCalendarFeed", async (_e, id: string) => {
     await rt.configStore.deleteCalendarFeed(id);
     await rt.loomCore.sourceChanged("calendar",id);
     return { ok: true };
-  });
+  }, { argsSchema: idArg });
 }

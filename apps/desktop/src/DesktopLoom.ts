@@ -26,6 +26,8 @@ import { approvedTool, preserveChoices, removeSource } from "./CoreScope.js";
 import { confirmDelivery,confirmBatch } from "./CoreConfirm.js";
 import { verifyWorkspaceVersion } from "./CoreSources.js";
 import { migrateQuickInbox } from "./QuickInboxMigration.js";
+import { veloomLogger } from "./VeloomLogger.js";
+import { WorkerSupervisor, type WorkerHealthSnapshot } from "./WorkerSupervisor.js";
 
 export class DesktopLoom implements LoomCoreBridge, SnapshotPort {
   private readonly captureIndex: CaptureIndex = new Map();
@@ -50,9 +52,23 @@ export class DesktopLoom implements LoomCoreBridge, SnapshotPort {
   private backgroundOnly = false;
   private authorized = false;
   private controlling = false;
+  private started = false;
+  private readonly supervisor: WorkerSupervisor;
   cachedActions: LoomActionItem[] = [];
 
   constructor(readonly rt: MainRuntime) {
+    this.supervisor = new WorkerSupervisor({
+      name: "loom-core-worker",
+      restart: () => this.recoverWorker(),
+      onRecovered: () => {
+        this.notify("recovered");
+      },
+      onPermanentFault: (reason) => {
+        this.failure = reason;
+        void this.continuity.close().catch(() => {});
+        this.notify("unavailable");
+      },
+    });
     this.continuity = new CoreContinuity(rt,{
       access:() => this.access(),
       pulse:input => this.client.call("pulse",input),
@@ -63,6 +79,7 @@ export class DesktopLoom implements LoomCoreBridge, SnapshotPort {
     });
   }
   get background() { return this.continuity.status; }
+  get workerHealth(): WorkerHealthSnapshot { return this.supervisor.getSnapshot(); }
   private syncDelivery() {
     if (!this.authorized || this.failure || this.closing || this.controlling || this.rt.isQuitting ||
         this.background.pausedUntil || this.backgroundOnly && !(this.background.independent && this.background.running))
@@ -89,39 +106,76 @@ export class DesktopLoom implements LoomCoreBridge, SnapshotPort {
     return requireItem(this.connection, this.failure || "脉络未启动");
   }
 
-  async start(backgroundOnly = false) {
-    this.backgroundOnly = backgroundOnly;
-    // Quick inbox is a user-owned set of originals. No old Loom records, jobs or data roots are opened.
-    if (!backgroundOnly) await migrateQuickInbox(this.rt.dataDir).catch(() => console.warn("收集箱原件未完成整理，原始资料保留"));
-    this.connection = new CoreWorkerClient(this.rt.dataDir,
+  private async attachWorker(): Promise<void> {
+    const worker = new CoreWorkerClient(
+      this.rt.dataDir,
       (job, signal) => requireItem(this.current, "任务已停止").handle(job, signal),
       ({ token, progress }) => {
         if (this.closing || this.current?.token !== token) return;
         const window = this.rt.mainWindow;
         if (window && !window.isDestroyed()) window.webContents.send("veloom:core:progress", progress);
       },
-      message => {
+      (message) => {
+        if (this.connection !== worker) return;
         this.failure = message;
         this.clearReviews();
         this.delivery?.suspend();
-        void this.continuity.close().catch(() => {});
+        void this.continuity.suspend().catch(() => {});
         this.current?.close();
         this.connection = undefined;
         this.cachedActions = [];
         this.notify("unavailable");
-      });
-    try { this.exportOrigins = new Set(await this.client.call("exportOrigins")); }
-    catch (error) {
+        veloomLogger.warn("loom-worker", "脉络存储 Worker 异常中断", { message });
+        if (this.started && !this.closing && !this.rt.isQuitting) {
+          this.supervisor.reportCrash(message);
+        } else {
+          void this.continuity.close().catch(() => {});
+        }
+      }
+    );
+    this.connection = worker;
+    try {
+      this.exportOrigins = new Set(await worker.call("exportOrigins"));
+    } catch (error) {
       // A failed startup must not leave the reader available with an empty exclusion set.
-      const connection = this.connection;
-      this.connection = undefined;
+      if (this.connection === worker) this.connection = undefined;
       this.failure ||= "无法核实导出文件标识，已暂停读取";
-      await connection?.close().catch(() => {});
+      await worker.close().catch(() => {});
       throw error;
     }
-    this.delivery = new DesktopDelivery(this.rt,this.client,() => this.access(),confirmDelivery(this.rt),
-      () => { void this.changed("delivery"); },{ confirmBatch:confirmBatch(this.rt) });
+    if (this.closing || this.rt.isQuitting) {
+      if (this.connection === worker) this.connection = undefined;
+      await worker.close().catch(() => {});
+      return;
+    }
+    this.failure = "";
+    this.delivery = new DesktopDelivery(
+      this.rt,
+      worker,
+      () => this.access(),
+      confirmDelivery(this.rt),
+      () => { void this.changed("delivery"); },
+      { confirmBatch: confirmBatch(this.rt) }
+    );
+  }
+
+  private async recoverWorker(): Promise<void> {
+    if (this.closing || this.rt.isQuitting) return;
+    await this.delivery?.close().catch(() => {});
+    this.delivery = undefined;
+    await this.attachWorker();
+    if (this.closing || this.rt.isQuitting) return;
     await this.refresh();
+  }
+
+  async start(backgroundOnly = false) {
+    this.backgroundOnly = backgroundOnly;
+    // Quick inbox is a user-owned set of originals. No old Loom records, jobs or data roots are opened.
+    if (!backgroundOnly) await migrateQuickInbox(this.rt.dataDir).catch(() => console.warn("收集箱原件未完成整理，原始资料保留"));
+    await this.attachWorker();
+    await this.refresh();
+    this.started = true;
+    this.supervisor.markRunning();
   }
   async enterForeground() {
     this.backgroundOnly = false;
@@ -131,6 +185,7 @@ export class DesktopLoom implements LoomCoreBridge, SnapshotPort {
 
   async close() {
     this.closing = true;
+    this.supervisor.stop();
     this.clearReviews();
     invalidateCoreExports(this.rt);
     this.cachedActions = [];

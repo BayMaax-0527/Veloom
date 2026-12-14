@@ -48,6 +48,7 @@ import {
 } from "./QuickCaptureWindow.js";
 import { TaskScheduler } from "./Scheduler.js";
 import { createSpeechService, registerSpeechIpc } from "./SpeechIpc.js";
+import { flushVeloomLogger, initVeloomLogger, veloomLogger } from "./VeloomLogger.js";
 
 registerVeloomMediaSchemePrivileges();
 
@@ -90,6 +91,8 @@ else {
 
 async function start() {
   await mkdir(rt.dataDir, { recursive: true });
+  initVeloomLogger({ logsDir: join(rt.dataDir, "logs") });
+  veloomLogger.info("lifecycle", "Veloom 主进程启动", { service, platform: process.platform });
   rt.db = new VeloomDatabase(rt.dbPath);
   rt.loomCore = new DesktopLoom(rt);
   rt.configStore = new ConfigStore(
@@ -321,8 +324,11 @@ async function shutDown(): Promise<void> {
   try {
     rt.db?.close();
   } catch (error) {
+    veloomLogger.error("lifecycle", "关闭数据库失败", { error });
     console.error("关闭数据库失败", error);
   }
+  veloomLogger.info("lifecycle", "Veloom 主进程完成清理并退出", { continueAfterQuit, shutdownFromOS });
+  await settle(flushVeloomLogger(), "刷新运行日志", 1500);
   if (continueAfterQuit && !shutdownFromOS) {
     // Preserve the data root, never forward inspector ports, URLs, user commands or development flags.
     const root = app.getPath("userData");

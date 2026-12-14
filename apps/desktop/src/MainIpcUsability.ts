@@ -1,12 +1,14 @@
 import { realpath, writeFile } from "node:fs/promises";
 import { isAbsolute, join, relative, sep } from "node:path";
-import { dialog, ipcMain, shell } from "electron";
+import { dialog, shell } from "electron";
+import { z } from "zod";
 import { createUniqueProjectFile } from "../../../packages/shared/src/ProjectFiles.js";
 import { GLOBAL_LOOM_ID, type QuickInboxSubmitInput } from "../../../packages/shared/src/Types.js";
 import { appendRuntimeDiagnostic } from "./BackupDiagnostics.js";
 import { registerBackupIpc } from "./BackupIpc.js";
 import { generateChatWord } from "./ChatWordExport.js";
 import { type MainRuntime, notifyLoom2Updated } from "./MainRuntime.js";
+import { createScopedIpcRegistrar } from "./SecureIpc.js";
 import {
   buildQuickInboxWindowContext,
   hideQuickCaptureWindow,
@@ -32,13 +34,20 @@ function safeDocTitle(raw: string, fallback = "对话记录"): string {
 }
 
 export function registerUsabilityIpc(rt: MainRuntime): void {
-  ipcMain.handle("veloom:sessions:forkFromMessage", (_e, sessionId: string, messageId: string) => {
-    const forked = rt.db.forkSessionFromMessage(sessionId, messageId);
-    appendRuntimeDiagnostic("info", "chat", `Forked session ${sessionId} -> ${forked.id}`);
-    return forked;
-  });
+  const handle = createScopedIpcRegistrar(rt, "main-only");
+  const handleQuickCapture = createScopedIpcRegistrar(rt, "main-or-quick-capture");
 
-  ipcMain.handle(
+  handle(
+    "veloom:sessions:forkFromMessage",
+    (_e, sessionId: string, messageId: string) => {
+      const forked = rt.db.forkSessionFromMessage(sessionId, messageId);
+      appendRuntimeDiagnostic("info", "chat", `Forked session ${sessionId} -> ${forked.id}`);
+      return forked;
+    },
+    { argsSchema: z.tuple([z.string().min(1), z.string().min(1)]) }
+  );
+
+  handle(
     "veloom:sessions:exportDocx",
     async (_e, params: { sessionId: string; messageId?: string; saveToSpace?: boolean }) => {
       const sess = rt.db.getSession(params.sessionId);
@@ -77,31 +86,39 @@ export function registerUsabilityIpc(rt: MainRuntime): void {
   // -------------------------------------------------------------------------
   // Independent Floating Quick Inbox (originals only)
   // -------------------------------------------------------------------------
-  ipcMain.handle("veloom:quickInbox:openWindow", (_e, projectId?: string | null) => {
+  handle("veloom:quickInbox:openWindow", (_e, projectId?: string | null) => {
     showQuickCaptureWindow(rt, projectId);
     return { ok: true };
   });
 
-  ipcMain.handle("veloom:quickInbox:hideWindow", () => {
+  handleQuickCapture("veloom:quickInbox:hideWindow", () => {
     hideQuickCaptureWindow(rt);
     return { ok: true };
   });
 
-  ipcMain.handle("veloom:quickInbox:resizeWindow", (_e, height: number) => {
-    if (Number.isFinite(height)) resizeQuickCaptureWindow(rt, height);
-    return { ok: true };
-  });
+  handleQuickCapture(
+    "veloom:quickInbox:resizeWindow",
+    (_e, height: number) => {
+      if (Number.isFinite(height)) resizeQuickCaptureWindow(rt, height);
+      return { ok: true };
+    },
+    { argsSchema: z.tuple([z.number()]) }
+  );
 
-  ipcMain.handle("veloom:quickInbox:getContext", (_e, projectId?: string | null) =>
+  handleQuickCapture("veloom:quickInbox:getContext", (_e, projectId?: string | null) =>
     buildQuickInboxWindowContext(rt, projectId)
   );
 
-  ipcMain.handle("veloom:quickInbox:setActiveProject", (_e, projectId: string | null) => {
-    rt.activeProjectId = projectId || null;
-    return { ok: true };
-  });
+  handle(
+    "veloom:quickInbox:setActiveProject",
+    (_e, projectId: string | null) => {
+      rt.activeProjectId = projectId || null;
+      return { ok: true };
+    },
+    { argsSchema: z.tuple([z.string().nullable()]) }
+  );
 
-  ipcMain.handle("veloom:quickInbox:pickFiles", async () => {
+  handleQuickCapture("veloom:quickInbox:pickFiles", async () => {
     rt.quickCaptureKeepOpen = true;
     try {
       const parent = rt.quickCaptureWindow && !rt.quickCaptureWindow.isDestroyed() ? rt.quickCaptureWindow : undefined;
@@ -118,7 +135,7 @@ export function registerUsabilityIpc(rt: MainRuntime): void {
     }
   });
 
-  ipcMain.handle("veloom:quickInbox:submit", async (_e, input: QuickInboxSubmitInput) => {
+  handleQuickCapture("veloom:quickInbox:submit", async (_e, input: QuickInboxSubmitInput) => {
     const workspace =
       (input.projectId ? rt.db.getProject(input.projectId) : null) ??
       (rt.activeProjectId ? rt.db.getProject(rt.activeProjectId) : null) ??
@@ -140,15 +157,19 @@ export function registerUsabilityIpc(rt: MainRuntime): void {
     }
   });
 
-  ipcMain.handle("veloom:quickInbox:listDays", (_e, _projectId?: string) => {
+  handle("veloom:quickInbox:listDays", (_e, _projectId?: string) => {
     return listQuickInboxDays(rt.dataDir, GLOBAL_LOOM_ID);
   });
 
-  ipcMain.handle("veloom:quickInbox:readDay", (_e, _projectId: string, date: string) => {
-    return readQuickInboxDay(rt.dataDir, GLOBAL_LOOM_ID, date);
-  });
+  handle(
+    "veloom:quickInbox:readDay",
+    (_e, _projectId: string, date: string) => {
+      return readQuickInboxDay(rt.dataDir, GLOBAL_LOOM_ID, date);
+    },
+    { argsSchema: z.tuple([z.string(), z.string().min(1)]) }
+  );
 
-  ipcMain.handle("veloom:quickInbox:revealLocalPath", async (_e, _projectId: string, targetPath: string, date?: string) => {
+  handle("veloom:quickInbox:revealLocalPath", async (_e, _projectId: string, targetPath: string, date?: string) => {
     if (!targetPath?.trim()) return { ok: false };
     try {
       const realTarget = await realpath(targetPath);
@@ -170,7 +191,9 @@ export function registerUsabilityIpc(rt: MainRuntime): void {
     }
   });
 
-  ipcMain.handle("veloom:quickInbox:promoteDayToProject", async (_e, projectId: string, date: string) => {
+  handle(
+    "veloom:quickInbox:promoteDayToProject",
+    async (_e, projectId: string, date: string) => {
     const project =
       (projectId && projectId !== GLOBAL_LOOM_ID ? rt.db.getProject(projectId) : null) ??
       (rt.activeProjectId ? rt.db.getProject(rt.activeProjectId) : null) ??

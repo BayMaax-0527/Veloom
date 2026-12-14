@@ -1,4 +1,4 @@
-import { ipcMain } from "electron";
+import { z } from "zod";
 import { resolveProjectPath } from "../../../packages/shared/src/ProjectFiles.js";
 import type { ScheduledTaskInput } from "../../../packages/shared/src/Types.js";
 import { nextCronSlot, validateCronExpression } from "./Cron.js";
@@ -7,12 +7,18 @@ import type { MainRuntime } from "./MainRuntime.js";
 import { discardCollectionCheckpoint } from "./MainScheduledRuns.js";
 import { refreshTrayMenu } from "./MainWindow.js";
 import { approvedExternalPath } from "./ScheduledContext.js";
+import { createScopedIpcRegistrar } from "./SecureIpc.js";
 import { lacksNativeAuthorization, nativeAuthorizationMessage, scheduleBlockReason, taskPermissions } from "./TaskPermissions.js";
 
 export function registerLoomSchedulesIpc(rt: MainRuntime): void {
-  ipcMain.handle("veloom:schedules:list", (_e, projectId: string) => rt.db.listScheduledTasks(projectId));
+  const handle = createScopedIpcRegistrar(rt, "main-only");
+  const singleStringArg = z.tuple([z.string().min(1)]);
 
-  ipcMain.handle("veloom:schedules:upsert", async (_e, input: ScheduledTaskInput) => {
+  handle("veloom:schedules:list", (_e, projectId: string) => rt.db.listScheduledTasks(projectId), {
+    argsSchema: singleStringArg,
+  });
+
+  handle("veloom:schedules:upsert", async (_e, input: ScheduledTaskInput) => {
     const check = validateCronExpression(input.cron);
     if (!check.valid) throw new Error(check.error || "Cron 表达式无效");
     const project = rt.db.getProject(input.projectId);
@@ -41,43 +47,65 @@ export function registerLoomSchedulesIpc(rt: MainRuntime): void {
     return saved;
   });
 
-  ipcMain.handle("veloom:schedules:toggle", async (_e, taskId: string, enabled: boolean) => {
-    const task = rt.db.getScheduledTask(taskId);
-    if (enabled && task?.retiredReason) throw new Error(task.retiredReason);
-    if (enabled && task && lacksNativeAuthorization(task)) throw new Error(nativeAuthorizationMessage);
-    const updated = rt.db.toggleScheduledTask(taskId, enabled);
-    if (!enabled) await rt.scheduler.cancel(taskId);
-    refreshTrayMenu(rt);
-    return rt.db.getScheduledTask(taskId) ?? updated;
+  handle(
+    "veloom:schedules:toggle",
+    async (_e, taskId: string, enabled: boolean) => {
+      const task = rt.db.getScheduledTask(taskId);
+      if (enabled && task?.retiredReason) throw new Error(task.retiredReason);
+      if (enabled && task && lacksNativeAuthorization(task)) throw new Error(nativeAuthorizationMessage);
+      const updated = rt.db.toggleScheduledTask(taskId, enabled);
+      if (!enabled) await rt.scheduler.cancel(taskId);
+      refreshTrayMenu(rt);
+      return rt.db.getScheduledTask(taskId) ?? updated;
+    },
+    { argsSchema: z.tuple([z.string().min(1), z.boolean()]) }
+  );
+
+  handle(
+    "veloom:schedules:delete",
+    async (_e, taskId: string) => {
+      const task = rt.db.toggleScheduledTask(taskId, false);
+      await rt.scheduler.cancel(taskId);
+      rt.db.deleteScheduledTask(taskId);
+      if (task.dingtalk) await discardCollectionCheckpoint(rt, taskId);
+      refreshTrayMenu(rt);
+      return { ok: true };
+    },
+    { argsSchema: singleStringArg }
+  );
+
+  handle("veloom:schedules:runNow", (_e, taskId: string) => rt.scheduler.runTask(taskId), {
+    argsSchema: singleStringArg,
+  });
+  handle(
+    "veloom:schedules:cancelRun",
+    async (_e, taskId: string) => {
+      await rt.scheduler.cancel(taskId);
+      return { ok: true };
+    },
+    { argsSchema: singleStringArg }
+  );
+  handle(
+    "veloom:schedules:previewCron",
+    (_e, expression: string) => {
+      const check = validateCronExpression(expression);
+      return {
+        valid: check.valid,
+        error: check.error,
+        nextRunAt: check.valid ? nextCronSlot(expression) : null,
+      };
+    },
+    { argsSchema: z.tuple([z.string()]) }
+  );
+
+  handle("veloom:schedules:listRuns", (_e, taskId: string) => rt.db.listTaskRuns(taskId), {
+    argsSchema: singleStringArg,
   });
 
-  ipcMain.handle("veloom:schedules:delete", async (_e, taskId: string) => {
-    const task = rt.db.toggleScheduledTask(taskId, false);
-    await rt.scheduler.cancel(taskId);
-    rt.db.deleteScheduledTask(taskId);
-    if (task.dingtalk) await discardCollectionCheckpoint(rt, taskId);
-    refreshTrayMenu(rt);
-    return { ok: true };
-  });
-
-  ipcMain.handle("veloom:schedules:runNow", (_e, taskId: string) => rt.scheduler.runTask(taskId));
-  ipcMain.handle("veloom:schedules:cancelRun", async (_e, taskId: string) => {
-    await rt.scheduler.cancel(taskId);
-    return { ok: true };
-  });
-  ipcMain.handle("veloom:schedules:previewCron", (_e, expression: string) => {
-    const check = validateCronExpression(expression);
-    return {
-      valid: check.valid,
-      error: check.error,
-      nextRunAt: check.valid ? nextCronSlot(expression) : null,
-    };
-  });
-
-  ipcMain.handle("veloom:schedules:listRuns", (_e, taskId: string) => rt.db.listTaskRuns(taskId));
-
-  ipcMain.handle("veloom:schedules:listProjectRuns", (_e, projectId: string) =>
-    rt.db.listProjectTaskRuns(projectId)
+  handle(
+    "veloom:schedules:listProjectRuns",
+    (_e, projectId: string) => rt.db.listProjectTaskRuns(projectId),
+    { argsSchema: singleStringArg }
   );
 
   registerCoreLoomIpc(rt);
