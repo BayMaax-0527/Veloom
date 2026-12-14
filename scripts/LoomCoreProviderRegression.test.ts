@@ -52,7 +52,11 @@ const explicit = { loomBackgroundProviderId: "api:chosen", loomBackgroundModelId
 function fake(prefs: Partial<AppPreferences> = {}, initial = [primary, secondary]) {
   let profiles = initial;
   let resets = 0;
+  const mainFrame = {};
+  const webContents = { id: 1, mainFrame, send: () => {} };
+  const trustedEvent = { sender: webContents, senderFrame: mainFrame };
   const rt = {
+    mainWindow: { isDestroyed: () => false, webContents },
     cachedPreferences: { ...preferred, ...prefs },
     db: { listProjects: () => [], getUsageStats: () => ({ totals: { costsByCurrency: {} } }), recordUsageEvent() {} },
     providerConfigCache: new Map(),
@@ -73,9 +77,9 @@ function fake(prefs: Partial<AppPreferences> = {}, initial = [primary, secondary
   return {
     rt, handlers, resets: () => resets,
     access: () => findAccess(rt, emptySelection, 0, true),
-    set: (patch: Partial<AppPreferences>) => handlers.get("veloom:settings:setPreferences")!({}, patch),
+    set: (patch: Partial<AppPreferences>) => handlers.get("veloom:settings:setPreferences")!(trustedEvent, patch),
     profile: (action: "upsert" | "toggle" | "delete", ...args: unknown[]) =>
-      handlers.get("veloom:providers:" + action + "ApiProfile")!({}, ...args),
+      handlers.get("veloom:providers:" + action + "ApiProfile")!(trustedEvent, ...args),
   };
 }
 

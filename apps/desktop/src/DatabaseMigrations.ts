@@ -1,0 +1,292 @@
+import { createHash } from "node:crypto";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, statSync } from "node:fs";
+import { dirname, join } from "node:path";
+import type { DatabaseSync } from "node:sqlite";
+import { moveToSystemTrash } from "../../../packages/shared/src/SafeTrash.js";
+import {
+  applyBaselineSchemaAndLegacyColumns,
+  applyScheduledTaskTriggersAndCleanup,
+  initFtsIndex,
+  runTransaction,
+  SCHEMA_V1_FINGERPRINT,
+  SCHEMA_V2_FINGERPRINT,
+  type FtsState,
+} from "./DatabaseSchema.js";
+import { veloomLogger } from "./VeloomLogger.js";
+
+export interface DesktopMigrationStep {
+  version: number;
+  name: string;
+  checksumSource: string;
+  up: (db: DatabaseSync) => void;
+}
+
+export interface AppliedMigrationRecord {
+  version: number;
+  name: string;
+  checksum: string;
+  appliedAt: string;
+}
+
+export interface MigrationRunOptions {
+  dbPath?: string;
+  steps?: readonly DesktopMigrationStep[];
+  maxBackups?: number;
+}
+
+export interface MigrationRunReport {
+  fromVersion: number;
+  toVersion: number;
+  appliedVersions: number[];
+  backupPath: string | null;
+}
+
+const SCHEMA_MIGRATIONS_DDL = `
+  CREATE TABLE IF NOT EXISTS schema_migrations (
+    version INTEGER PRIMARY KEY,
+    name TEXT NOT NULL,
+    checksum TEXT NOT NULL,
+    applied_at TEXT NOT NULL
+  );
+`;
+
+export const DESKTOP_MIGRATIONS: readonly DesktopMigrationStep[] = [
+  {
+    version: 1,
+    name: "baseline_schema_and_legacy_columns",
+    checksumSource: SCHEMA_V1_FINGERPRINT,
+    up: applyBaselineSchemaAndLegacyColumns,
+  },
+  {
+    version: 2,
+    name: "scheduled_task_triggers_and_cleanup",
+    checksumSource: SCHEMA_V2_FINGERPRINT,
+    up: applyScheduledTaskTriggersAndCleanup,
+  },
+];
+
+export function computeMigrationChecksum(source: string): string {
+  return createHash("sha256").update(source, "utf8").digest("hex");
+}
+
+function hasExistingUserTables(db: DatabaseSync): boolean {
+  const row = db
+    .prepare("SELECT 1 AS present FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' LIMIT 1")
+    .get() as { present?: number } | undefined;
+  return Boolean(row?.present);
+}
+
+function hasMigrationsTable(db: DatabaseSync): boolean {
+  const row = db
+    .prepare("SELECT 1 AS present FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations' LIMIT 1")
+    .get() as { present?: number } | undefined;
+  return Boolean(row?.present);
+}
+
+export function getAppliedMigrations(db: DatabaseSync): AppliedMigrationRecord[] {
+  if (!hasMigrationsTable(db)) return [];
+  const rows = db
+    .prepare("SELECT version, name, checksum, applied_at FROM schema_migrations ORDER BY version ASC")
+    .all() as Array<{ version: number; name: string; checksum: string; applied_at: string }>;
+  return rows.map((row) => ({
+    version: Number(row.version),
+    name: String(row.name),
+    checksum: String(row.checksum),
+    appliedAt: String(row.applied_at),
+  }));
+}
+
+export function getDatabaseUserVersion(db: DatabaseSync): number {
+  const row = db.prepare("PRAGMA user_version").get() as { user_version?: number } | undefined;
+  return Number(row?.user_version ?? 0);
+}
+
+export function getMigrationBackupDir(dbPath: string): string {
+  return join(dirname(dbPath), "backups", "migrations");
+}
+
+export async function pruneMigrationBackups(backupDir: string, maxBackups = 5): Promise<number> {
+  if (!existsSync(backupDir) || maxBackups < 1) return 0;
+  const entries = readdirSync(backupDir)
+    .filter((name) => /^veloom-pre-v\d+-.+\.sqlite$/.test(name))
+    .sort();
+  if (entries.length <= maxBackups) return 0;
+
+  const toPrune = entries.slice(0, entries.length - maxBackups);
+  let trashed = 0;
+  for (const name of toPrune) {
+    const mainFile = join(backupDir, name);
+    await moveToSystemTrash(mainFile).catch((error) => {
+      veloomLogger.warn("db-migration", "清理过期迁移备份失败", { path: mainFile, error });
+    });
+    const walFile = `${mainFile}-wal`;
+    if (existsSync(walFile)) {
+      await moveToSystemTrash(walFile).catch(() => {});
+    }
+    trashed += 1;
+  }
+  return trashed;
+}
+
+function backupDatabaseBeforeMigration(
+  db: DatabaseSync,
+  dbPath: string,
+  fromVersion: number,
+  toVersion: number,
+  maxBackups: number
+): string | null {
+  if (!dbPath || dbPath === ":memory:" || !existsSync(dbPath)) return null;
+  try {
+    db.exec("PRAGMA wal_checkpoint(TRUNCATE);");
+  } catch (error) {
+    veloomLogger.warn("db-migration", "迁移前 WAL checkpoint 跳过", { error });
+  }
+
+  const backupDir = getMigrationBackupDir(dbPath);
+  mkdirSync(backupDir, { recursive: true });
+  const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+  let candidate = join(backupDir, `veloom-pre-v${toVersion}-${stamp}.sqlite`);
+  let seq = 1;
+  while (existsSync(candidate)) {
+    candidate = join(backupDir, `veloom-pre-v${toVersion}-${stamp}-${seq}.sqlite`);
+    seq += 1;
+  }
+
+  copyFileSync(dbPath, candidate);
+  const walPath = `${dbPath}-wal`;
+  if (existsSync(walPath)) {
+    try {
+      if (statSync(walPath).size > 0) {
+        copyFileSync(walPath, `${candidate}-wal`);
+      }
+    } catch {
+      // ignore transient wal stat race after truncate checkpoint
+    }
+  }
+
+  veloomLogger.info("db-migration", "数据库升级前已创建自动热备份", {
+    backupPath: candidate,
+    fromVersion,
+    toVersion,
+  });
+
+  void pruneMigrationBackups(backupDir, maxBackups).catch(() => {});
+  return candidate;
+}
+
+/**
+ * Executes pending desktop SQLite schema migrations transactionally with
+ * SHA-256 checksums, PRAGMA user_version tracking, and automatic pre-migration
+ * hot-backups for existing on-disk databases.
+ */
+export function runDesktopMigrations(
+  db: DatabaseSync,
+  options: MigrationRunOptions = {}
+): MigrationRunReport {
+  const steps = [...(options.steps ?? DESKTOP_MIGRATIONS)].sort((a, b) => a.version - b.version);
+  if (steps.length === 0) {
+    const ver = getDatabaseUserVersion(db);
+    return { fromVersion: ver, toVersion: ver, appliedVersions: [], backupPath: null };
+  }
+
+  for (let i = 1; i < steps.length; i += 1) {
+    if (steps[i]!.version <= steps[i - 1]!.version) {
+      throw new Error(`数据库迁移版本号不合法或重复：v${steps[i]!.version}`);
+    }
+  }
+
+  const hadUserTables = hasExistingUserTables(db);
+  const applied = getAppliedMigrations(db);
+  const appliedMap = new Map(applied.map((row) => [row.version, row]));
+  const maxAppliedVersion = applied.length > 0 ? applied[applied.length - 1]!.version : 0;
+  const latestVersion = steps[steps.length - 1]!.version;
+
+  if (maxAppliedVersion > latestVersion) {
+    throw new Error(
+      `数据库结构版本（v${maxAppliedVersion}）高于当前应用支持版本（v${latestVersion}），已拒绝打开以保护数据`
+    );
+  }
+
+  for (const step of steps) {
+    const existing = appliedMap.get(step.version);
+    if (!existing) continue;
+    const expectedChecksum = computeMigrationChecksum(step.checksumSource);
+    if (existing.checksum !== expectedChecksum) {
+      veloomLogger.warn("db-migration", "已执行迁移校验和与当前定义不一致", {
+        version: step.version,
+        name: step.name,
+        recordedChecksum: existing.checksum,
+        expectedChecksum,
+      });
+    }
+  }
+
+  const pending = steps.filter((step) => !appliedMap.has(step.version));
+  if (pending.length === 0) {
+    if (getDatabaseUserVersion(db) !== latestVersion) {
+      db.exec(`PRAGMA user_version = ${latestVersion}`);
+    }
+    return {
+      fromVersion: maxAppliedVersion,
+      toVersion: maxAppliedVersion,
+      appliedVersions: [],
+      backupPath: null,
+    };
+  }
+
+  let backupPath: string | null = null;
+  if (hadUserTables && options.dbPath && options.dbPath !== ":memory:") {
+    backupPath = backupDatabaseBeforeMigration(
+      db,
+      options.dbPath,
+      maxAppliedVersion,
+      pending[pending.length - 1]!.version,
+      options.maxBackups ?? 5
+    );
+  }
+
+  db.exec(SCHEMA_MIGRATIONS_DDL);
+
+  const insertMigration = db.prepare(
+    "INSERT INTO schema_migrations (version, name, checksum, applied_at) VALUES (?, ?, ?, ?)"
+  );
+  const appliedVersions: number[] = [];
+
+  for (const step of pending) {
+    const checksum = computeMigrationChecksum(step.checksumSource);
+    const appliedAt = new Date().toISOString();
+    try {
+      runTransaction(db, () => {
+        step.up(db);
+        insertMigration.run(step.version, step.name, checksum, appliedAt);
+        db.exec(`PRAGMA user_version = ${step.version}`);
+      });
+      appliedVersions.push(step.version);
+      veloomLogger.info("db-migration", `已应用数据库迁移 v${step.version}: ${step.name}`, {
+        version: step.version,
+        name: step.name,
+        checksum: checksum.slice(0, 12),
+      });
+    } catch (error) {
+      veloomLogger.error("db-migration", `数据库迁移 v${step.version} (${step.name}) 失败并已回滚`, {
+        version: step.version,
+        name: step.name,
+        backupPath,
+        error,
+      });
+      throw error;
+    }
+  }
+
+  return {
+    fromVersion: maxAppliedVersion,
+    toVersion: appliedVersions[appliedVersions.length - 1] ?? maxAppliedVersion,
+    appliedVersions,
+    backupPath,
+  };
+}
+
+export function migrateDatabase(db: DatabaseSync, dbPath?: string): FtsState {
+  runDesktopMigrations(db, { dbPath });
+  return initFtsIndex(db);
+}

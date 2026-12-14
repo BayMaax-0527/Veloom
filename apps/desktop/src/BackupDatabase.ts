@@ -3,7 +3,7 @@ import { dirname, isAbsolute, join, resolve } from "node:path";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { redactSensitiveText } from "./BackupConfig.js";
 import { BackupFileTransaction, existingFile, validateDatabaseLocation } from "./BackupFiles.js";
-import { migrateDatabase } from "./DatabaseSchema.js";
+import { migrateDatabase } from "./DatabaseMigrations.js";
 import { trashFailedDatabase } from "./BackupTrash.js";
 
 const requiredWorkspaceTables = ["projects", "scheduled_tasks"];

@@ -1,4 +1,5 @@
-import { dialog, ipcMain } from "electron";
+import { dialog } from "electron";
+import { z } from "zod";
 import {
   detectProviders,
   type DetectProvidersOptions,
@@ -8,6 +9,7 @@ import type {
   ProviderInfo,
 } from "../../../packages/shared/src/Types.js";
 import { buildCliSpawnEnv, type MainRuntime } from "./MainRuntime.js";
+import { createScopedIpcRegistrar } from "./SecureIpc.js";
 
 export async function detectDesktopAcpProviders(
   rt: MainRuntime,
@@ -24,52 +26,75 @@ export async function detectDesktopAcpProviders(
 }
 
 export function registerCliAgentIpc(rt: MainRuntime): void {
-  ipcMain.handle("veloom:providers:getCliCatalog", (_e, forceRefresh?: boolean) =>
+  const handle = createScopedIpcRegistrar(rt, "main-only");
+  const singleStringArg = z.tuple([z.string().min(1)]);
+
+  handle("veloom:providers:getCliCatalog", (_e, forceRefresh?: boolean) =>
     rt.cliAgentInstaller.getCatalog(Boolean(forceRefresh))
   );
 
-  ipcMain.handle("veloom:providers:installCli", async (_e, req: CliInstallRequest) => {
+  handle("veloom:providers:installCli", async (_e, req: CliInstallRequest) => {
     const res = await rt.cliAgentInstaller.installCli(req);
     await rt.loomCore?.settingsChanged?.();
     return res;
   });
 
-  ipcMain.handle("veloom:providers:cancelCliInstall", (_e, providerId: string) =>
-    rt.cliAgentInstaller.cancelInstall(providerId)
+  handle(
+    "veloom:providers:cancelCliInstall",
+    (_e, providerId: string) => rt.cliAgentInstaller.cancelInstall(providerId),
+    { argsSchema: singleStringArg }
   );
 
-  ipcMain.handle("veloom:providers:installCliAdapter", async (_e, providerId: string) => {
-    const res = await rt.cliAgentInstaller.installAdapter(providerId);
-    await rt.loomCore?.settingsChanged?.();
-    return res;
-  });
-
-  ipcMain.handle("veloom:providers:startCliAuth", (_e, providerId: string) =>
-    rt.cliAgentAuth.startAuth(providerId)
+  handle(
+    "veloom:providers:installCliAdapter",
+    async (_e, providerId: string) => {
+      const res = await rt.cliAgentInstaller.installAdapter(providerId);
+      await rt.loomCore?.settingsChanged?.();
+      return res;
+    },
+    { argsSchema: singleStringArg }
   );
 
-  ipcMain.handle("veloom:providers:sendCliAuthInput", (_e, sessionId: string, input: string) =>
-    rt.cliAgentAuth.sendInput(sessionId, input)
+  handle(
+    "veloom:providers:startCliAuth",
+    (_e, providerId: string) => rt.cliAgentAuth.startAuth(providerId),
+    { argsSchema: singleStringArg }
   );
 
-  ipcMain.handle("veloom:providers:cancelCliAuth", (_e, sessionId: string) =>
-    rt.cliAgentAuth.cancelAuth(sessionId)
+  handle(
+    "veloom:providers:sendCliAuthInput",
+    (_e, sessionId: string, input: string) => rt.cliAgentAuth.sendInput(sessionId, input),
+    { argsSchema: z.tuple([z.string().min(1), z.string()]) }
   );
 
-  ipcMain.handle("veloom:providers:checkCliAuth", async (_e, providerId: string) => {
-    const res = await rt.cliAgentAuth.checkAuth(providerId);
-    await rt.loomCore?.settingsChanged?.();
-    return res;
-  });
+  handle(
+    "veloom:providers:cancelCliAuth",
+    (_e, sessionId: string) => rt.cliAgentAuth.cancelAuth(sessionId),
+    { argsSchema: singleStringArg }
+  );
 
-  ipcMain.handle("veloom:providers:setCliHidden", async (_e, providerId: string, hidden: boolean) => {
-    const updated = await rt.configStore.setHiddenCliProvider(providerId, hidden);
-    rt.cachedPreferences = updated;
-    await rt.loomCore?.settingsChanged?.();
-    return updated;
-  });
+  handle(
+    "veloom:providers:checkCliAuth",
+    async (_e, providerId: string) => {
+      const res = await rt.cliAgentAuth.checkAuth(providerId);
+      await rt.loomCore?.settingsChanged?.();
+      return res;
+    },
+    { argsSchema: singleStringArg }
+  );
 
-  ipcMain.handle("veloom:providers:pickCliInstallDir", async () => {
+  handle(
+    "veloom:providers:setCliHidden",
+    async (_e, providerId: string, hidden: boolean) => {
+      const updated = await rt.configStore.setHiddenCliProvider(providerId, hidden);
+      rt.cachedPreferences = updated;
+      await rt.loomCore?.settingsChanged?.();
+      return updated;
+    },
+    { argsSchema: z.tuple([z.string().min(1), z.boolean()]) }
+  );
+
+  handle("veloom:providers:pickCliInstallDir", async () => {
     const result = await dialog.showOpenDialog({
       title: "选择 CLI Agent 安装目录",
       defaultPath: rt.cachedPreferences.cliInstallDir || rt.cliAgentInstaller.getDefaultCustomInstallDir(),

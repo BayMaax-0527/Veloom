@@ -52,6 +52,47 @@ CREATE TABLE personal (id TEXT PRIMARY KEY, data TEXT NOT NULL) STRICT;
 `;
 
 const extension = librarySchema + dutySchema;
+export const LATEST_CORE_SCHEMA_VERSION = 3;
+
+interface CoreSchemaMigration {
+  fromVersion: number;
+  toVersion: number;
+  layoutSql: string;
+  upgrade: (db: DatabaseSync) => void;
+}
+
+const CORE_SCHEMA_LAYOUTS: Readonly<Record<number, string>> = {
+  1: schema,
+  2: schema + extension,
+  3: schema + extension + authoredSchema,
+};
+
+const CORE_SCHEMA_MIGRATIONS: readonly CoreSchemaMigration[] = [
+  {
+    fromVersion: 1,
+    toVersion: 2,
+    layoutSql: CORE_SCHEMA_LAYOUTS[2],
+    upgrade(db) {
+      db.exec(extension);
+      // v1 has no paragraph pins. Do not reactivate a proposal or an edit
+      // ticket until the original facts have actually reached the library.
+      // Keep S1 receipts, personal tasks, authored history and delivery records.
+      db.exec(
+        "UPDATE matters SET state='pending',basis='' WHERE state IN ('current','pending');" +
+        "DELETE FROM work WHERE stage IN ('S2','S3','S4','recheck')"
+      );
+    },
+  },
+  {
+    fromVersion: 2,
+    toVersion: 3,
+    layoutSql: CORE_SCHEMA_LAYOUTS[3],
+    upgrade(db) {
+      db.exec(authoredSchema);
+    },
+  },
+];
+
 const blankAuth: Authorization = { revision: 0, selection: emptySelection, engine: "", bindings: [] };
 function prepare(root: string) {
   mkdirSync(root, { recursive: true, mode: 0o700 });
@@ -91,12 +132,12 @@ function prepare(root: string) {
 
 function verify(db: DatabaseSync) {
   const one = (sql: string) => Object.values(db.prepare(sql).get() ?? {})[0];
-  const version = one("PRAGMA user_version");
-  check(one("PRAGMA application_id") === applicationId && (version === 1 || version === 2 || version === 3),
+  const version = Number(one("PRAGMA user_version"));
+  const layout = CORE_SCHEMA_LAYOUTS[version];
+  check(one("PRAGMA application_id") === applicationId && typeof layout === "string",
     "脉络数据库版本不受支持，已停止写入");
   check(one("PRAGMA quick_check") === "ok" && !db.prepare("PRAGMA foreign_key_check").get(),
     "脉络数据库未通过完整性检查");
-  const layout=schema + (version===1?"":extension) + (version===3?authoredSchema:"");
   const found = db.prepare("SELECT id,value FROM meta").all();
   const meta = new Map(found.map(row => [row.id, JSON.parse(String(row.value))]));
   check(meta.get("format") === FORMAT && meta.get("schema") === hash(layout)
@@ -110,18 +151,14 @@ function verify(db: DatabaseSync) {
     expected.exec(layout);
     check(hash(definitions(db)) === hash(definitions(expected)), "脉络表结构异常，已停止写入");
     // Verify every legacy table before installing anything. An unknown or partial schema is never repaired silently.
-    if (version === 1) {
-      db.exec(extension);
-      // v1 has no paragraph pins. Do not reactivate a proposal or an edit
-      // ticket until the original facts have actually reached the library.
-      // Keep S1 receipts, personal tasks, authored history and delivery records.
-      db.exec("UPDATE matters SET state='pending',basis='' WHERE state IN ('current','pending');" +
-        "DELETE FROM work WHERE stage IN ('S2','S3','S4','recheck')");
-    }
-    if (version!==3) {
-      db.exec(authoredSchema);
-      db.prepare("UPDATE meta SET value=? WHERE id='schema'").run(JSON.stringify(hash(schema + extension + authoredSchema)));
-      db.exec("PRAGMA user_version=3");
+    let currentVersion = version;
+    while (currentVersion < LATEST_CORE_SCHEMA_VERSION) {
+      const step = CORE_SCHEMA_MIGRATIONS.find((migration) => migration.fromVersion === currentVersion);
+      check(step, "脉络数据库迁移路径缺失，已停止写入");
+      step.upgrade(db);
+      db.prepare("UPDATE meta SET value=? WHERE id='schema'").run(JSON.stringify(hash(step.layoutSql)));
+      db.exec(`PRAGMA user_version=${step.toVersion}`);
+      currentVersion = step.toVersion;
     }
   } finally {
     expected.close();

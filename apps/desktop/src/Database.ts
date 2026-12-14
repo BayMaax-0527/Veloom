@@ -24,10 +24,10 @@ import {
   deleteMessageFtsByIds,
   deleteSessionFts,
   indexMessageFts,
-  migrateDatabase,
   runTransaction,
   type FtsState,
 } from "./DatabaseSchema.js";
+import { migrateDatabase } from "./DatabaseMigrations.js";
 import { sanitizeFallbackSessionTitle } from "./SessionAutoTitle.js";
 import {
   createTaskRun as createTaskRunRow,
@@ -95,12 +95,14 @@ export class VeloomDatabase {
   private readonly fts: FtsState;
 
   constructor(dbPath: string) {
-    mkdirSync(dirname(dbPath), { recursive: true });
+    if (dbPath !== ":memory:") {
+      mkdirSync(dirname(dbPath), { recursive: true });
+    }
     this.db = new DatabaseSync(dbPath);
     this.db.exec("PRAGMA busy_timeout = 5000;");
     this.db.exec("PRAGMA journal_mode = WAL;");
     this.db.exec("PRAGMA foreign_keys = ON;");
-    this.fts = migrateDatabase(this.db);
+    this.fts = migrateDatabase(this.db, dbPath);
   }
 
   private mapSession(r: Record<string, unknown>): SessionRecord {

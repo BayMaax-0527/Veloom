@@ -1,6 +1,7 @@
 import { mkdir, realpath, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
-import { dialog, ipcMain, nativeTheme, shell } from "electron";
+import { dialog, nativeTheme, shell } from "electron";
+import { z } from "zod";
 import {
   buildApiProviderInfo,
   extractApiProfileId,
@@ -61,6 +62,7 @@ import { listSearchFiles } from "./DocumentSearch.js";
 import { isProtectedSensitiveFile } from "./SecurityRules.js";
 import { compactSessionHistory } from "./SettingsSystemIpc.js";
 import { coreProvider, observeChatInstances, sameCorePlanCredentials } from "./CoreProvider.js";
+import { createScopedIpcRegistrar } from "./SecureIpc.js";
 
 async function runSessionConfigUpdate<T>(rt: MainRuntime, sessionId: string, update: () => Promise<T>): Promise<T> {
   const previous = rt.sessionConfigUpdates.get(sessionId);
@@ -74,8 +76,13 @@ async function runSessionConfigUpdate<T>(rt: MainRuntime, sessionId: string, upd
 }
 
 export function registerCoreIpc(rt: MainRuntime): void {
+  const handle = createScopedIpcRegistrar(rt, "main-only");
+  const idArg = z.tuple([z.string().min(1)]);
+  const idAndBoolArgs = z.tuple([z.string().min(1), z.boolean()]);
+  const twoIdsArgs = z.tuple([z.string().min(1), z.string().min(1)]);
+
   registerUsabilityIpc(rt);
-  ipcMain.handle("veloom:providers:list", async () => {
+  handle("veloom:providers:list", async () => {
     const [acpProviders, apiProfiles] = await Promise.all([
       detectDesktopAcpProviders(rt, { onlyInstalledOrAdded: true, includeAuthStatus: true }),
       rt.configStore.listApiProfiles(),
@@ -83,7 +90,7 @@ export function registerCoreIpc(rt: MainRuntime): void {
     return [...acpProviders, ...apiProfiles.map(buildApiProviderInfo)];
   });
 
-  ipcMain.handle(
+  handle(
     "veloom:providers:testCli",
     async (_e, providerId: AcpProviderId, customPath?: string | null) => {
       const effectivePath =
@@ -105,7 +112,7 @@ export function registerCoreIpc(rt: MainRuntime): void {
     }
   );
 
-  ipcMain.handle("veloom:providers:getConfig", async (_e, providerId: ProviderId, sessionId: string | null, projectId?: string | null) => {
+  handle("veloom:providers:getConfig", async (_e, providerId: ProviderId, sessionId: string | null, projectId?: string | null) => {
     if (isApiProviderId(providerId)) {
       return probeProviderConfig(rt, providerId, rt.appRoot);
     }
@@ -120,14 +127,14 @@ export function registerCoreIpc(rt: MainRuntime): void {
     return probeProviderConfig(rt, providerId, cwd);
   });
 
-  ipcMain.handle(
+  handle(
     "veloom:providers:listMentionContext",
     async (_e, providerId: ProviderId, projectRoot?: string | null) => {
       return listProviderMentionContext(rt, providerId, projectRoot);
     }
   );
 
-  ipcMain.handle("veloom:providers:listApiProfiles", () => rt.configStore.listApiProfiles());
+  handle("veloom:providers:listApiProfiles", () => rt.configStore.listApiProfiles());
   async function changeApiProfile(id: string, save: () => Promise<ApiProviderProfile[]>) {
     const previous = await rt.configStore.listApiProfiles().catch(() => null);
     const updated = await save();
@@ -140,27 +147,27 @@ export function registerCoreIpc(rt: MainRuntime): void {
     } else if (changed) notifyLoom2Updated(rt,GLOBAL_LOOM_ID,"chat-instance");
     return updated;
   }
-  ipcMain.handle("veloom:providers:upsertApiProfile", (_e, profile: ApiProviderProfile) =>
+  handle("veloom:providers:upsertApiProfile", (_e, profile: ApiProviderProfile) =>
     changeApiProfile(profile.id, () => rt.configStore.upsertApiProfile(profile)));
-  ipcMain.handle("veloom:providers:deleteApiProfile", (_e, id: string) =>
-    changeApiProfile(id, () => rt.configStore.deleteApiProfile(id)));
-  ipcMain.handle("veloom:providers:toggleApiProfile", (_e, id: string, enabled: boolean) =>
-    changeApiProfile(id, () => rt.configStore.toggleApiProfile(id, enabled)));
-  ipcMain.handle("veloom:providers:testApiProfile", (_e, profile: ApiProviderProfile) =>
+  handle("veloom:providers:deleteApiProfile", (_e, id: string) =>
+    changeApiProfile(id, () => rt.configStore.deleteApiProfile(id)), { argsSchema: idArg });
+  handle("veloom:providers:toggleApiProfile", (_e, id: string, enabled: boolean) =>
+    changeApiProfile(id, () => rt.configStore.toggleApiProfile(id, enabled)), { argsSchema: idAndBoolArgs });
+  handle("veloom:providers:testApiProfile", (_e, profile: ApiProviderProfile) =>
     testApiProfile(profile, electronFetch)
   );
-  ipcMain.handle(
+  handle(
     "veloom:providers:fetchApiModels",
     (_e, profile: Pick<ApiProviderProfile, "protocol" | "baseUrl" | "apiKey" | "headers">) =>
       fetchApiModels(profile, electronFetch)
   );
-  ipcMain.handle("veloom:providers:securityStatus", () => ({
+  handle("veloom:providers:securityStatus", () => ({
     keychainEncrypted: rt.configStore.isKeychainEncryptionActive(),
   }));
 
-  ipcMain.handle("veloom:projects:list", () => rt.db.listProjects());
+  handle("veloom:projects:list", () => rt.db.listProjects());
 
-  ipcMain.handle("veloom:projects:pick", async () => {
+  handle("veloom:projects:pick", async () => {
     const result = await dialog.showOpenDialog({
       title: "选择本地项目文件夹",
       properties: ["openDirectory", "createDirectory"],
@@ -170,7 +177,7 @@ export function registerCoreIpc(rt: MainRuntime): void {
     return rt.db.upsertProject(basename(folderPath), folderPath);
   });
 
-  ipcMain.handle("veloom:projects:ensureDefault", async () => {
+  handle("veloom:projects:ensureDefault", async () => {
     const existing = rt.db.listProjects()[0];
     if (existing) return existing;
     const personalDir = join(rt.dataDir, "personal-workspace");
@@ -179,7 +186,7 @@ export function registerCoreIpc(rt: MainRuntime): void {
     return rt.db.upsertProject("个人工作区", normalizedDir);
   });
 
-  ipcMain.handle("veloom:projects:remove", async (_e, projectId: string) => {
+  handle("veloom:projects:remove", async (_e, projectId: string) => {
     for (const sess of rt.db.listSessions(projectId)) {
       rt.activeTurns.get(sess.id)?.abort(new Error("项目已隐藏"));
       clearTurnPermissions(rt, sess.id);
@@ -191,16 +198,16 @@ export function registerCoreIpc(rt: MainRuntime): void {
     rt.db.hideProject(projectId);
     await rt.loomCore.settingsChanged();
     return { ok: true };
-  });
+  }, { argsSchema: idArg });
 
-  ipcMain.handle("veloom:sessions:list", (_e, projectId: string, query?: string) => {
+  handle("veloom:sessions:list", (_e, projectId: string, query?: string) => {
     if (!query?.trim()) {
       rt.db.pruneDuplicateEmptySessions(projectId, new Set(rt.activeTurns.keys()));
     }
     return rt.db.listSessions(projectId, query);
-  });
+  }, { argsSchema: z.tuple([z.string().min(1), z.string().optional()]) });
 
-  ipcMain.handle("veloom:sessions:create", (_e, projectId: string, providerId: ProviderId, title?: string, mode?: "fresh") => {
+  handle("veloom:sessions:create", (_e, projectId: string, providerId: ProviderId, title?: string, mode?: "fresh") => {
     const normalizedTitle = title?.trim();
     if (mode==="fresh") return rt.db.createSession(projectId,providerId,normalizedTitle || "新对话");
     if (!normalizedTitle || normalizedTitle === "新对话") {
@@ -209,7 +216,7 @@ export function registerCoreIpc(rt: MainRuntime): void {
     return rt.db.createSession(projectId, providerId, normalizedTitle);
   });
 
-  ipcMain.handle("veloom:sessions:delete", async (_e, sessionId: string) => {
+  handle("veloom:sessions:delete", async (_e, sessionId: string) => {
     const sess = rt.db.getSession(sessionId);
     rt.activeTurns.get(sessionId)?.abort(new Error("对话已删除"));
     clearTurnPermissions(rt, sessionId);
@@ -224,18 +231,18 @@ export function registerCoreIpc(rt: MainRuntime): void {
     rt.db.deleteSession(sessionId);
     await rt.loomCore?.sourceChanged?.("chat", sessionId);
     return { ok: true };
-  });
+  }, { argsSchema: idArg });
 
-  ipcMain.handle("veloom:sessions:rename", (_e, sessionId: string, title: string) => {
+  handle("veloom:sessions:rename", (_e, sessionId: string, title: string) => {
     rt.autoTitleEligibleSessions.delete(sessionId);
     return rt.db.renameSession(sessionId, title);
-  });
+  }, { argsSchema: z.tuple([z.string().min(1), z.string()]) });
 
-  ipcMain.handle("veloom:sessions:setPinned", (_e, sessionId: string, pinned: boolean) =>
-    rt.db.setSessionPinned(sessionId, pinned)
+  handle("veloom:sessions:setPinned", (_e, sessionId: string, pinned: boolean) =>
+    rt.db.setSessionPinned(sessionId, pinned), { argsSchema: idAndBoolArgs }
   );
 
-  ipcMain.handle("veloom:sessions:setArchived", async (_e, sessionId: string, archived: boolean) => {
+  handle("veloom:sessions:setArchived", async (_e, sessionId: string, archived: boolean) => {
     if (archived) {
       rt.activeTurns.get(sessionId)?.abort(new Error("对话已归档"));
       clearTurnPermissions(rt, sessionId);
@@ -245,37 +252,42 @@ export function registerCoreIpc(rt: MainRuntime): void {
     const saved = rt.db.setSessionArchived(sessionId, archived);
     await rt.loomCore?.sourceChanged?.("chat",sessionId);
     return saved;
-  });
+  }, { argsSchema: idAndBoolArgs });
 
-  ipcMain.handle("veloom:sessions:moveToGroup", (_e, sessionId: string, groupId: string | null) =>
-    rt.db.moveSessionToGroup(sessionId, groupId)
+  handle("veloom:sessions:moveToGroup", (_e, sessionId: string, groupId: string | null) =>
+    rt.db.moveSessionToGroup(sessionId, groupId),
+    { argsSchema: z.tuple([z.string().min(1), z.string().nullable()]) }
   );
 
-  ipcMain.handle(
+  handle(
     "veloom:sessions:reorder",
     (_e, projectId: string, sourceSessionId: string, targetSessionId: string) =>
-      rt.db.reorderSessions(projectId, sourceSessionId, targetSessionId)
+      rt.db.reorderSessions(projectId, sourceSessionId, targetSessionId),
+    { argsSchema: z.tuple([z.string().min(1), z.string().min(1), z.string().min(1)]) }
   );
 
-  ipcMain.handle("veloom:sessions:getOrg", (_e, projectId: string) => rt.db.getOrganization(projectId));
+  handle("veloom:sessions:getOrg", (_e, projectId: string) => rt.db.getOrganization(projectId), {
+    argsSchema: idArg,
+  });
 
-  ipcMain.handle("veloom:sessions:updateOrg", (_e, projectId: string, patch) =>
+  handle("veloom:sessions:updateOrg", (_e, projectId: string, patch: Parameters<MainRuntime["db"]["updateOrganization"]>[1]) =>
     rt.db.updateOrganization(projectId, patch)
   );
 
-  ipcMain.handle("veloom:sessions:createGroup", (_e, projectId: string, name: string) =>
-    rt.db.createGroup(projectId, name)
+  handle("veloom:sessions:createGroup", (_e, projectId: string, name: string) =>
+    rt.db.createGroup(projectId, name), { argsSchema: z.tuple([z.string().min(1), z.string()]) }
   );
 
-  ipcMain.handle("veloom:sessions:renameGroup", (_e, projectId: string, groupId: string, name: string) =>
-    rt.db.renameGroup(projectId, groupId, name)
+  handle("veloom:sessions:renameGroup", (_e, projectId: string, groupId: string, name: string) =>
+    rt.db.renameGroup(projectId, groupId, name),
+    { argsSchema: z.tuple([z.string().min(1), z.string().min(1), z.string()]) }
   );
 
-  ipcMain.handle("veloom:sessions:removeGroup", (_e, projectId: string, groupId: string) =>
-    rt.db.removeGroup(projectId, groupId)
+  handle("veloom:sessions:removeGroup", (_e, projectId: string, groupId: string) =>
+    rt.db.removeGroup(projectId, groupId), { argsSchema: twoIdsArgs }
   );
 
-  ipcMain.handle(
+  handle(
     "veloom:sessions:updateConfig",
     async (
       _e,
@@ -359,13 +371,15 @@ export function registerCoreIpc(rt: MainRuntime): void {
     })
   );
 
-  ipcMain.handle("veloom:sessions:getMessages", (_e, sessionId: string) => rt.db.listMessages(sessionId));
+  handle("veloom:sessions:getMessages", (_e, sessionId: string) => rt.db.listMessages(sessionId), {
+    argsSchema: idArg,
+  });
 
-  ipcMain.handle("veloom:sessions:compact", async (_e, sessionId: string) =>
-    compactSessionHistory(rt, sessionId)
+  handle("veloom:sessions:compact", async (_e, sessionId: string) =>
+    compactSessionHistory(rt, sessionId), { argsSchema: idArg }
   );
 
-  ipcMain.handle(
+  handle(
     "veloom:sessions:exportMarkdown",
     async (_e, params: { sessionId: string; messageId?: string; saveToSpace?: boolean }) => {
       const sess = rt.db.getSession(params.sessionId);
@@ -451,7 +465,7 @@ export function registerCoreIpc(rt: MainRuntime): void {
     }
   );
 
-  ipcMain.handle(
+  handle(
     "veloom:chat:send",
     async (event, sessionId: string, text: string, attachments?: PromptAttachment[], expected?: MatterTurnTarget) => {
       if (Array.isArray(attachments) && attachments.some(a => a?.kind === "loom_note") &&
@@ -459,10 +473,11 @@ export function registerCoreIpc(rt: MainRuntime): void {
         return { ok: false, error: "请从主窗口重新选择脉络资料与对话模型" };
       }
       return executeChatTurn(rt, sessionId, text, attachments, undefined, expected);
-    }
+    },
+    { onDeny: () => ({ ok: false, error: "请从主窗口重新选择脉络资料与对话模型" }) }
   );
 
-  ipcMain.handle(
+  handle(
     "veloom:chat:retryFromMessage",
     async (_e, sessionId: string, messageId: string, editedText?: string, expected?: MatterTurnTarget) => {
       const messages = rt.db.listMessages(sessionId);
@@ -514,10 +529,11 @@ export function registerCoreIpc(rt: MainRuntime): void {
         messages,
         fromIndex: messages.indexOf(targetUser),
       }, retryTarget);
-    }
+    },
+    { onDeny: () => ({ ok: false, error: "请从主窗口操作脉络资料" }) }
   );
 
-  ipcMain.handle("veloom:chat:cancel", async (_e, sessionId: string) => {
+  handle("veloom:chat:cancel", async (_e, sessionId: string) => {
     const turn = rt.activeTurns.get(sessionId);
     turn?.abort(new Error("已手动停止生成"));
     clearTurnPermissions(rt, sessionId);
@@ -531,9 +547,9 @@ export function registerCoreIpc(rt: MainRuntime): void {
       }, 2600).unref();
     }
     return { ok: true };
-  });
+  }, { argsSchema: idArg });
 
-  ipcMain.handle("veloom:chat:respondPermission", (e, requestId: string, optionId: string | null) => {
+  handle("veloom:chat:respondPermission", (e, requestId: string, optionId: string | null) => {
     if (rt.mainWindow && !rt.mainWindow.isDestroyed() && e.sender.id !== rt.mainWindow.webContents.id) {
       return { ok: false };
     }
@@ -543,9 +559,9 @@ export function registerCoreIpc(rt: MainRuntime): void {
       resolver.resolve(optionId);
     }
     return { ok: true };
-  });
+  }, { argsSchema: z.tuple([z.string().min(1), z.string().nullable()]) });
 
-  ipcMain.handle(
+  handle(
     "veloom:chat:respondElicitation",
     (
       e,
@@ -569,8 +585,8 @@ export function registerCoreIpc(rt: MainRuntime): void {
     }
   );
 
-  ipcMain.handle("veloom:settings:getPermissionPolicy", () => rt.configStore.getPermissionPolicy());
-  ipcMain.handle("veloom:settings:setPermissionPolicy", async (_e, policy: Partial<PermissionPolicy>) => {
+  handle("veloom:settings:getPermissionPolicy", () => rt.configStore.getPermissionPolicy());
+  handle("veloom:settings:setPermissionPolicy", async (_e, policy: Partial<PermissionPolicy>) => {
     const updated = await rt.configStore.setPermissionPolicy(policy);
     if (
       policy.autoApproveProjectReads === false ||
@@ -595,7 +611,7 @@ export function registerCoreIpc(rt: MainRuntime): void {
     }
     return updated;
   });
-  ipcMain.handle("veloom:settings:clearSessionApprovals", () => {
+  handle("veloom:settings:clearSessionApprovals", () => {
     let cleared = 0;
     for (const entry of rt.liveSessions.values()) {
       if (entry.approvedPermissionKeys.size > 0) {
@@ -607,8 +623,8 @@ export function registerCoreIpc(rt: MainRuntime): void {
     rt.apiSessionApprovedPermissions.clear();
     return { ok: true, clearedSessions: cleared };
   });
-  ipcMain.handle("veloom:settings:getPreferences", () => rt.configStore.getAppPreferences());
-  ipcMain.handle("veloom:settings:setPreferences", async (_e, patch: AppPreferencesPatch) => {
+  handle("veloom:settings:getPreferences", () => rt.configStore.getAppPreferences());
+  handle("veloom:settings:setPreferences", async (_e, patch: AppPreferencesPatch) => {
     const prevOverrides = JSON.stringify(rt.cachedPreferences.cliOverrides);
     const prevRuntimeEnv = JSON.stringify(rt.cachedPreferences.runtimeEnv);
     const prevInstallDir = rt.cachedPreferences.cliInstallDir ?? "";
@@ -646,7 +662,7 @@ export function registerCoreIpc(rt: MainRuntime): void {
     }
     return updated;
   });
-  ipcMain.handle("veloom:settings:pickCliExecutable", async () => {
+  handle("veloom:settings:pickCliExecutable", async () => {
     const result = await dialog.showOpenDialog({
       title: "选择本机 CLI 可执行文件",
       properties: ["openFile", "showHiddenFiles"],
@@ -654,25 +670,25 @@ export function registerCoreIpc(rt: MainRuntime): void {
     if (result.canceled || result.filePaths.length === 0) return null;
     return result.filePaths[0];
   });
-  ipcMain.handle("veloom:settings:setThemeSource", (_e, theme: ThemePreference) => {
+  handle("veloom:settings:setThemeSource", (_e, theme: ThemePreference) => {
     const normalized: ThemePreference =
       theme === "dark" || theme === "light" || theme === "system" ? theme : "system";
     nativeTheme.themeSource = normalized;
     syncQuickCaptureWindowTheme(rt);
     return { ok: true, resolvedTheme: nativeTheme.shouldUseDarkColors ? "dark" : "light" };
-  });
-  ipcMain.handle("veloom:settings:openDataDir", async () => {
+  }, { argsSchema: z.tuple([z.enum(["dark", "light", "system"])]) });
+  handle("veloom:settings:openDataDir", async () => {
     await shell.openPath(rt.dataDir);
     return { ok: true, path: rt.dataDir };
   });
-  ipcMain.handle("veloom:settings:testProxy", async (_e, proxyUrl: string) =>
-    testNetworkProxy(proxyUrl)
+  handle("veloom:settings:testProxy", async (_e, proxyUrl: string) =>
+    testNetworkProxy(proxyUrl), { argsSchema: z.tuple([z.string()]) }
   );
 
-  ipcMain.handle("veloom:usage:getStats", (_e, range: UsageRange, projectId?: string | null) =>
+  handle("veloom:usage:getStats", (_e, range: UsageRange, projectId?: string | null) =>
     rt.db.getUsageStats(range, projectId ?? null)
   );
-  ipcMain.handle("veloom:usage:probeOfficialClis", async () => {
+  handle("veloom:usage:probeOfficialClis", async () => {
     const dynamicRecipes = await rt.cliAgentInstaller.loadCachedDynamicRecipes();
     return probeOfficialCliUsage(
       rt.appRoot,
@@ -686,7 +702,7 @@ export function registerCoreIpc(rt: MainRuntime): void {
     );
   });
 
-  ipcMain.handle(
+  handle(
     "veloom:search:global",
     async (_e, projectId: string | null, query: string): Promise<GlobalSearchItem[]> => {
       const q = query.trim().toLowerCase();

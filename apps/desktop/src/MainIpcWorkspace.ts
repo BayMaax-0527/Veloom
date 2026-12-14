@@ -2,7 +2,8 @@ import { randomUUID } from "node:crypto";
 import { constants } from "node:fs";
 import { copyFile, cp, mkdir, readdir, readFile, realpath, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, extname, join, relative, resolve } from "node:path";
-import { BrowserWindow, dialog, ipcMain, session, shell } from "electron";
+import { BrowserWindow, dialog, session, shell } from "electron";
+import { z } from "zod";
 import { chooseChatAttachmentPaths } from "./ChatAttachmentPicker.js";
 import { projectCanvasFile } from "../../../packages/shared/src/CanvasState.js";
 import {
@@ -52,12 +53,16 @@ import {
 import { moveProjectItems } from "./ProjectMoves.js";
 import { readSpreadsheetPreview } from "./Spreadsheet.js";
 import { walkProjectFiles } from "./WorkspaceTools.js";
+import { createScopedIpcRegistrar } from "./SecureIpc.js";
 
 export function registerWorkspaceIpc(rt: MainRuntime): void {
+  const handle = createScopedIpcRegistrar(rt, "main-only");
+  const pathArg = z.tuple([z.string().min(1)]);
+  const twoPathsArgs = z.tuple([z.string().min(1), z.string().min(1)]);
   const assertInside = (targetPath: string, projectRoot: string, allowMissing = false) =>
     assertInsideProject(rt, targetPath, projectRoot, allowMissing);
 
-  ipcMain.handle(
+  handle(
     "veloom:files:list",
     async (_e, dirPath: string, projectRoot: string, includeHidden = false): Promise<FileEntry[]> => {
       const safeDir = await assertInside(dirPath, projectRoot);
@@ -94,21 +99,22 @@ export function registerWorkspaceIpc(rt: MainRuntime): void {
     }
   );
 
-  ipcMain.handle(
+  handle(
     "veloom:files:listProjectFiles",
     async (_e, projectRoot: string, includeHidden = false): Promise<FileEntry[]> => {
       const safeRoot = await assertInside(projectRoot, projectRoot);
       const files = await walkProjectFiles(safeRoot, safeRoot, 0, [], Boolean(includeHidden));
       return files.sort((a, b) => naturalFileCollator.compare(a.relativePath, b.relativePath));
-    }
+    },
+    { argsSchema: z.tuple([z.string().min(1), z.boolean().optional()]) }
   );
 
-  ipcMain.handle("veloom:files:readText", async (_e, filePath: string, projectRoot: string) => {
+  handle("veloom:files:readText", async (_e, filePath: string, projectRoot: string) => {
     const safeFile = await assertInside(filePath, projectRoot);
     return readEditableText(safeFile);
-  });
+  }, { argsSchema: twoPathsArgs });
 
-  ipcMain.handle("veloom:files:readImageDataUrl", async (_e, filePath: string, projectRoot?: string | null) => {
+  handle("veloom:files:readImageDataUrl", async (_e, filePath: string, projectRoot?: string | null) => {
     const cliMedia = await readCliScreenshotDataUrl(filePath, {
       dataDir: rt.dataDir,
       codexHome: rt.cachedPreferences?.runtimeEnv?.customVars?.CODEX_HOME,
@@ -143,7 +149,7 @@ export function registerWorkspaceIpc(rt: MainRuntime): void {
     };
   });
 
-  ipcMain.handle(
+  handle(
     "veloom:files:promoteToolScreenshotToProject",
     async (_e, params: { sourcePath: string; projectRoot: string; fileName?: string }) => {
       return promoteCliScreenshotToProject({
@@ -160,7 +166,7 @@ export function registerWorkspaceIpc(rt: MainRuntime): void {
     }
   );
 
-  ipcMain.handle(
+  handle(
     "veloom:files:saveImageAsset",
     async (
       _e,
@@ -185,14 +191,14 @@ export function registerWorkspaceIpc(rt: MainRuntime): void {
     }
   );
 
-  ipcMain.handle("veloom:files:writeText", async (_e, filePath: string, projectRoot: string, content: string, expectedRevision: string) => {
+  handle("veloom:files:writeText", async (_e, filePath: string, projectRoot: string, content: string, expectedRevision: string) => {
     const root = registeredRoot(rt, projectRoot);
     const revision = await saveEditableText(root, filePath, content, expectedRevision);
     markAppWritten(rt, resolve(root, filePath));
     return { ok: true, revision };
-  });
+  }, { argsSchema: z.tuple([z.string().min(1), z.string().min(1), z.string(), z.string()]) });
 
-  ipcMain.handle("veloom:files:createText", async (_e, filePath: string, projectRoot: string, content: string) => {
+  handle("veloom:files:createText", async (_e, filePath: string, projectRoot: string, content: string) => {
     const safeFile = await assertInside(filePath, projectRoot, true);
     try {
       await createTextFile(safeFile, content);
@@ -201,9 +207,9 @@ export function registerWorkspaceIpc(rt: MainRuntime): void {
       throw error;
     }
     return { ok: true };
-  });
+  }, { argsSchema: z.tuple([z.string().min(1), z.string().min(1), z.string()]) });
 
-  ipcMain.handle("veloom:files:createDir", async (_e, dirPath: string, projectRoot: string) => {
+  handle("veloom:files:createDir", async (_e, dirPath: string, projectRoot: string) => {
     const safeDir = await assertInside(dirPath, projectRoot, true);
     try {
       await mkdir(safeDir);
@@ -212,20 +218,21 @@ export function registerWorkspaceIpc(rt: MainRuntime): void {
       throw error;
     }
     return { ok: true };
-  });
+  }, { argsSchema: twoPathsArgs });
 
-  ipcMain.handle("veloom:files:renameItem", async (_e, oldPath: string, newName: string, projectRoot: string) => {
+  handle("veloom:files:renameItem", async (_e, oldPath: string, newName: string, projectRoot: string) => {
     const newPath = await renameProjectItem(registeredRoot(rt, projectRoot), oldPath, newName);
     return { ok: true, newPath };
-  });
+  }, { argsSchema: z.tuple([z.string().min(1), z.string().min(1), z.string().min(1)]) });
 
-  ipcMain.handle(
+  handle(
     "veloom:files:moveItems",
     (_e, sourcePaths: string[], targetDir: string, projectRoot: string) =>
-      moveProjectItems(registeredRoot(rt, projectRoot), sourcePaths, targetDir)
+      moveProjectItems(registeredRoot(rt, projectRoot), sourcePaths, targetDir),
+    { argsSchema: z.tuple([z.array(z.string().min(1)), z.string().min(1), z.string().min(1)]) }
   );
 
-  ipcMain.handle(
+  handle(
     "veloom:files:duplicateItem",
     async (_e, sourcePath: string, projectRoot: string) => {
       const root = registeredRoot(rt, projectRoot);
@@ -251,19 +258,20 @@ export function registerWorkspaceIpc(rt: MainRuntime): void {
         await copyFile(safeSource, safeDest, constants.COPYFILE_EXCL);
       }
       return { ok: true, newPath: safeDest };
-    }
+    },
+    { argsSchema: twoPathsArgs }
   );
 
-  ipcMain.handle("veloom:files:deleteItem", async (_e, targetPath: string, projectRoot: string) => {
+  handle("veloom:files:deleteItem", async (_e, targetPath: string, projectRoot: string) => {
     const safeTarget = await assertInside(targetPath, projectRoot);
     if (resolve(safeTarget) === resolve(projectRoot)) {
       throw new Error("不能删除项目根目录");
     }
     await shell.trashItem(safeTarget);
     return { ok: true };
-  });
+  }, { argsSchema: twoPathsArgs });
 
-  ipcMain.handle("veloom:files:importFiles", async (_e, targetDir: string, projectRoot: string) => {
+  handle("veloom:files:importFiles", async (_e, targetDir: string, projectRoot: string) => {
     const result = await dialog.showOpenDialog({
       title: "导入文件到当前空间",
       properties: ["openFile", "multiSelections"],
@@ -289,9 +297,9 @@ export function registerWorkspaceIpc(rt: MainRuntime): void {
       }
     }
     return { imported };
-  });
+  }, { argsSchema: twoPathsArgs });
 
-  ipcMain.handle("veloom:files:revealInFinder", async (_e, targetPath: string, projectRoot: string) => {
+  handle("veloom:files:revealInFinder", async (_e, targetPath: string, projectRoot: string) => {
     try {
       const safeTarget = await assertInside(targetPath, projectRoot);
       shell.showItemInFolder(safeTarget);
@@ -304,9 +312,9 @@ export function registerWorkspaceIpc(rt: MainRuntime): void {
       shell.showItemInFolder(real);
       return { ok: true };
     }
-  });
+  }, { argsSchema: twoPathsArgs });
 
-  ipcMain.handle("veloom:files:openExternalUrl", async (_e, rawUrl: string) => {
+  handle("veloom:files:openExternalUrl", async (_e, rawUrl: string) => {
     try {
       const parsed = new URL(rawUrl);
       if (parsed.username || parsed.password) {
@@ -320,9 +328,9 @@ export function registerWorkspaceIpc(rt: MainRuntime): void {
       // ignore invalid URL
     }
     return { ok: false };
-  });
+  }, { argsSchema: z.tuple([z.string()]) });
 
-  ipcMain.handle(
+  handle(
     "veloom:files:saveExportFile",
     async (
       _e,
@@ -354,7 +362,7 @@ export function registerWorkspaceIpc(rt: MainRuntime): void {
     }
   );
 
-  ipcMain.handle(
+  handle(
     "veloom:files:exportHtmlToPdf",
     async (_e, params: { defaultFileName: string; html: string }) => {
       const res = await dialog.showSaveDialog({
@@ -415,28 +423,28 @@ export function registerWorkspaceIpc(rt: MainRuntime): void {
     }
   );
 
-  ipcMain.handle("veloom:files:readSpreadsheet", async (_e, filePath: string, projectRoot: string, target?: SpreadsheetSearchLocation) => {
+  handle("veloom:files:readSpreadsheet", async (_e, filePath: string, projectRoot: string, target?: SpreadsheetSearchLocation) => {
     const safeFile = await assertInside(filePath, projectRoot);
     return readSpreadsheetPreview(safeFile, target);
   });
 
-  ipcMain.handle("veloom:files:readOfficePreview", async (_e, filePath: string, projectRoot: string) => {
+  handle("veloom:files:readOfficePreview", async (_e, filePath: string, projectRoot: string) => {
     const safeFile = await assertInside(filePath, projectRoot);
     return readOfficePreviewData(safeFile, join(rt.dataDir, "preview-cache"));
-  });
+  }, { argsSchema: twoPathsArgs });
 
-  ipcMain.handle("veloom:files:watchFile", async (_e, filePath: string, projectRoot: string) => {
+  handle("veloom:files:watchFile", async (_e, filePath: string, projectRoot: string) => {
     const safeFile = await assertInside(filePath, projectRoot);
     watchProjectFile(rt, safeFile);
     return { ok: true };
-  });
+  }, { argsSchema: twoPathsArgs });
 
-  ipcMain.handle("veloom:files:unwatchFile", async () => {
+  handle("veloom:files:unwatchFile", async () => {
     stopActiveFileWatcher(rt);
     return { ok: true };
   });
 
-  ipcMain.handle("veloom:files:setActiveCanvas", (_e, projectRoot: string, canvas: ActiveCanvasState | null) => {
+  handle("veloom:files:setActiveCanvas", (_e, projectRoot: string, canvas: ActiveCanvasState | null) => {
     const update = rt.canvasUpdates.then(async () => {
       const root = registeredRoot(rt, projectRoot);
       const filePath = canvas ? await resolveProjectPath(root, canvas.filePath) : null;
@@ -448,24 +456,26 @@ export function registerWorkspaceIpc(rt: MainRuntime): void {
     return update.then(() => ({ ok: true }));
   });
 
-  ipcMain.handle("veloom:files:listDrafts", async (_e, projectRoot: string) => {
+  handle("veloom:files:listDrafts", async (_e, projectRoot: string) => {
     const root = registeredRoot(rt, projectRoot);
     const drafts = (await readDraftsFromDisk(rt)).filter((draft) => draftProjectRoot(rt, draft) === root);
     for (const d of drafts) rt.knownDraftIds.add(d.draftId);
     return drafts;
-  });
+  }, { argsSchema: pathArg });
 
-  ipcMain.handle("veloom:files:applyDraft", (_e, draftId: string, projectRoot: string) =>
-    resolveCanvasDraft(rt, { draftId, projectRoot, status: "applied" })
+  handle("veloom:files:applyDraft", (_e, draftId: string, projectRoot: string) =>
+    resolveCanvasDraft(rt, { draftId, projectRoot, status: "applied" }),
+    { argsSchema: twoPathsArgs }
   );
-  ipcMain.handle("veloom:files:resolveDraft", (_e, params: DraftResolutionInput) =>
+  handle("veloom:files:resolveDraft", (_e, params: DraftResolutionInput) =>
     resolveCanvasDraft(rt, params)
   );
-  ipcMain.handle("veloom:files:rejectDraft", (_e, draftId: string, projectRoot: string) =>
-    resolveCanvasDraft(rt, { draftId, projectRoot, status: "rejected" })
+  handle("veloom:files:rejectDraft", (_e, draftId: string, projectRoot: string) =>
+    resolveCanvasDraft(rt, { draftId, projectRoot, status: "rejected" }),
+    { argsSchema: twoPathsArgs }
   );
 
-  ipcMain.handle("veloom:files:pickExternalPaths", async () => {
+  handle("veloom:files:pickExternalPaths", async () => {
     const result = await dialog.showOpenDialog({
       title: "选择项目外参考文件或目录",
       properties: ["openFile", "openDirectory", "multiSelections"],
@@ -476,7 +486,7 @@ export function registerWorkspaceIpc(rt: MainRuntime): void {
     return paths;
   });
 
-  ipcMain.handle("veloom:files:pickLocalAttachments", async (_e, projectRoot?: string | null) => {
+  handle("veloom:files:pickLocalAttachments", async (_e, projectRoot?: string | null) => {
     const result = await chooseChatAttachmentPaths(process.platform, dialog);
     if (result.canceled || result.filePaths.length === 0) {
       return { attachments: [], warnings: [] };
@@ -492,7 +502,7 @@ export function registerWorkspaceIpc(rt: MainRuntime): void {
     });
   });
 
-  ipcMain.handle("veloom:files:inspectLocalPaths", async (_e, rawPaths: string[], projectRoot?: string | null) => {
+  handle("veloom:files:inspectLocalPaths", async (_e, rawPaths: string[], projectRoot?: string | null) => {
     if (!Array.isArray(rawPaths) || rawPaths.length === 0) {
       return { attachments: [], warnings: [] };
     }
@@ -508,7 +518,7 @@ export function registerWorkspaceIpc(rt: MainRuntime): void {
     });
   });
 
-  ipcMain.handle(
+  handle(
     "veloom:files:searchContent",
     async (_e, projectRoot: string, query: string, opts?: ProjectContentSearchOptions) => {
       const safeRoot = await assertInside(projectRoot, projectRoot);
@@ -516,7 +526,7 @@ export function registerWorkspaceIpc(rt: MainRuntime): void {
     }
   );
 
-  ipcMain.handle("veloom:files:generateOffice", async (_e, req: GenerateOfficeRequest) => {
+  handle("veloom:files:generateOffice", async (_e, req: GenerateOfficeRequest) => {
     try {
       const safeRoot = registeredRoot(rt, req.projectRoot);
       const saved = await writeOfficeDeliverableToProject({ ...req, projectRoot: safeRoot });
@@ -527,45 +537,45 @@ export function registerWorkspaceIpc(rt: MainRuntime): void {
     }
   });
 
-  ipcMain.handle("veloom:git:status", async (_e, projectRoot: string) => {
+  handle("veloom:git:status", async (_e, projectRoot: string) => {
     const safeRoot = await assertInside(projectRoot, projectRoot);
     return getGitStatus(safeRoot);
-  });
+  }, { argsSchema: pathArg });
 
-  ipcMain.handle("veloom:git:diff", async (_e, projectRoot: string, relativePath: string, staged = false) => {
+  handle("veloom:git:diff", async (_e, projectRoot: string, relativePath: string, staged = false) => {
     const safeRoot = await assertInside(projectRoot, projectRoot);
     return getGitDiff(safeRoot, relativePath, Boolean(staged));
-  });
+  }, { argsSchema: z.tuple([z.string().min(1), z.string().min(1), z.boolean().optional()]) });
 
-  ipcMain.handle("veloom:git:stage", async (_e, projectRoot: string, relativePath: string) => {
+  handle("veloom:git:stage", async (_e, projectRoot: string, relativePath: string) => {
     const safeRoot = await assertInside(projectRoot, projectRoot);
     return stageGitFile(safeRoot, relativePath);
-  });
+  }, { argsSchema: twoPathsArgs });
 
-  ipcMain.handle("veloom:git:unstage", async (_e, projectRoot: string, relativePath: string) => {
+  handle("veloom:git:unstage", async (_e, projectRoot: string, relativePath: string) => {
     const safeRoot = await assertInside(projectRoot, projectRoot);
     return unstageGitFile(safeRoot, relativePath);
-  });
+  }, { argsSchema: twoPathsArgs });
 
-  ipcMain.handle("veloom:git:discard", async (_e, projectRoot: string, relativePath: string, isUntracked: boolean) => {
+  handle("veloom:git:discard", async (_e, projectRoot: string, relativePath: string, isUntracked: boolean) => {
     const safeRoot = await assertInside(projectRoot, projectRoot);
     return discardGitFile(safeRoot, relativePath, Boolean(isUntracked), (targetPath) => shell.trashItem(targetPath));
-  });
+  }, { argsSchema: z.tuple([z.string().min(1), z.string().min(1), z.boolean()]) });
 
-  ipcMain.handle("veloom:terminal:create", async (_e, projectRoot: string, cols = 80, rows = 24) => {
+  handle("veloom:terminal:create", async (_e, projectRoot: string, cols: number = 80, rows: number = 24) => {
     const safeRoot = await assertInside(projectRoot, projectRoot);
     return rt.terminalManager.create(safeRoot, cols, rows);
-  });
+  }, { argsSchema: z.tuple([z.string().min(1), z.number().optional(), z.number().optional()]) });
 
-  ipcMain.handle("veloom:terminal:write", (_e, id: string, data: string) => ({
+  handle("veloom:terminal:write", (_e, id: string, data: string) => ({
     ok: rt.terminalManager.write(id, data),
-  }));
+  }), { argsSchema: z.tuple([z.string().min(1), z.string()]) });
 
-  ipcMain.handle("veloom:terminal:resize", (_e, id: string, cols: number, rows: number) => ({
+  handle("veloom:terminal:resize", (_e, id: string, cols: number, rows: number) => ({
     ok: rt.terminalManager.resize(id, cols, rows),
-  }));
+  }), { argsSchema: z.tuple([z.string().min(1), z.number(), z.number()]) });
 
-  ipcMain.handle("veloom:terminal:kill", (_e, id: string) => ({
+  handle("veloom:terminal:kill", (_e, id: string) => ({
     ok: rt.terminalManager.kill(id),
-  }));
+  }), { argsSchema: pathArg });
 }

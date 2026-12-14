@@ -1,10 +1,11 @@
 import { readFile, writeFile } from "node:fs/promises";
-import { app, dialog, ipcMain } from "electron";
+import { app, dialog } from "electron";
 import { GLOBAL_LOOM_ID } from "../../../packages/shared/src/LoomTypes.js";
 import { appendRuntimeDiagnostic, buildSanitizedDiagnosticsMarkdown } from "./BackupDiagnostics.js";
 import { restoreSanitizedBackupBuffer } from "./BackupArchive.js";
 import { pausedRestore, runtimeArchive, saveUserArchive } from "./BackupRuntime.js";
 import { detectDesktopAcpProviders } from "./MainIpcCliAgents.js";
+import { createScopedIpcRegistrar } from "./SecureIpc.js";
 import {
   applyPreferencesSideEffects,
   clearTurnPermissions,
@@ -52,7 +53,9 @@ function backupAction<T>(action: () => Promise<T>): () => Promise<T | { ok: fals
 }
 
 export function registerBackupIpc(rt: MainRuntime): void {
-  ipcMain.handle("veloom:settings:exportBackup", backupAction(async () => {
+  const handle = createScopedIpcRegistrar(rt, "main-only");
+
+  handle("veloom:settings:exportBackup", backupAction(async () => {
     const stamp = new Date().toISOString().slice(0, 10);
     const picked = await dialog.showSaveDialog({
       title: "导出脱敏配置与脉络备份 (.zip)",
@@ -68,7 +71,7 @@ export function registerBackupIpc(rt: MainRuntime): void {
     return { ok: true, savedPath, fileCount, omittedCount, notice };
   }));
 
-  ipcMain.handle("veloom:settings:restoreBackup", backupAction(async () => {
+  handle("veloom:settings:restoreBackup", backupAction(async () => {
     const picked = await dialog.showOpenDialog({
       title: "选择 Veloom 脱敏备份包 (.zip)",
       properties: ["openFile"],
@@ -97,7 +100,7 @@ export function registerBackupIpc(rt: MainRuntime): void {
     return res;
   }));
 
-  ipcMain.handle("veloom:settings:exportDiagnostics", backupAction(async () => {
+  handle("veloom:settings:exportDiagnostics", backupAction(async () => {
     const stamp = new Date().toISOString().slice(0, 10);
     const picked = await dialog.showSaveDialog({
       title: "导出脱敏诊断报告",

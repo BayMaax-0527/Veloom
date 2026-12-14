@@ -1,6 +1,7 @@
 import type { QuietHoursConfig } from "../../../packages/shared/src/CoreTypes.js";
 
 import { redactSensitiveText } from "./BackupConfig.js";
+import { logRuntimeEvent, readRecentPersistedLogs } from "./VeloomLogger.js";
 
 export { redactSensitiveText };
 export { exportSanitizedBackupBuffer, restoreSanitizedBackupBuffer } from "./BackupArchive.js";
@@ -20,15 +21,17 @@ export function appendRuntimeDiagnostic(
   area: string,
   message: string
 ): void {
+  const safeMsg = redactSensitiveText(message).slice(0, 1200);
   runtimeDiagnostics.push({
     at: new Date().toISOString(),
     level,
     area,
-    message: redactSensitiveText(message).slice(0, 1200),
+    message: safeMsg,
   });
   if (runtimeDiagnostics.length > MAX_DIAGNOSTIC_ENTRIES) {
     runtimeDiagnostics.splice(0, runtimeDiagnostics.length - MAX_DIAGNOSTIC_ENTRIES);
   }
+  logRuntimeEvent(level, area, safeMsg);
 }
 
 export function getRuntimeDiagnostics(): RuntimeDiagnosticEntry[] {
@@ -95,9 +98,21 @@ export function buildSanitizedDiagnosticsMarkdown(params: {
       : ["- 暂无"]),
     "",
     "## 近期运行诊断日志（已脱敏）",
-    ...(runtimeDiagnostics.length
-      ? runtimeDiagnostics.slice(-80).map((d) => `- [${d.at}] [${d.level.toUpperCase()}] (${d.area}) ${d.message}`)
-      : ["- 无异常日志"]),
+    ...(() => {
+      if (runtimeDiagnostics.length > 0) {
+        return runtimeDiagnostics
+          .slice(-80)
+          .map((d) => `- [${d.at}] [${d.level.toUpperCase()}] (${d.area}) ${d.message}`);
+      }
+      const persisted = readRecentPersistedLogs(80);
+      if (persisted.length > 0) {
+        return persisted.map(
+          (d) =>
+            `- [${d.ts}] [${d.level.toUpperCase()}] (${d.area})${d.traceId ? ` #${d.traceId}` : ""} ${d.msg}`
+        );
+      }
+      return ["- 无异常日志"];
+    })(),
     "",
   ];
   return redactSensitiveText(lines.join("\n"));

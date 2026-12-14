@@ -47,6 +47,7 @@ test("checkArchRules rejects reverse package dependencies, UI Node imports, new 
   write("packages/ui/src/styles/theme/ThemeNewPatchRefined.css", ".x { color: red; }\n");
   write("packages/shared/src/CycleA.ts", 'import { b } from "./CycleB.js";\nexport const a = b;\n');
   write("packages/shared/src/CycleB.ts", 'import { a } from "./CycleA.js";\nexport const b = a;\n');
+  write("apps/desktop/src/UnsafeIpc.ts", 'import { ipcMain } from "electron";\nipcMain.handle("veloom:unsafe", () => 1);\n');
 
   const report = checkArchRules(tempRoot);
   const rules = new Set(report.violations.map((v) => v.rule));
@@ -54,4 +55,5 @@ test("checkArchRules rejects reverse package dependencies, UI Node imports, new 
   assert.ok(rules.has("ui-no-node-import"), "Should reject node:fs in packages/ui/src");
   assert.ok(rules.has("no-new-patch-css"), "Should reject new *Refined.css patch stylesheet");
   assert.ok(rules.has("runtime-import-cycle"), "Should reject new runtime cycle");
+  assert.ok(rules.has("no-raw-ipc-handle"), "Should reject raw ipcMain.handle outside SecureIpc.ts");
 });

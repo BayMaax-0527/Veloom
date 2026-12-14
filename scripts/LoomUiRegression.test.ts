@@ -99,8 +99,11 @@ test("App shell wires unified single sidebar with Todo badge, manual todos, evid
   for (const token of ["core.decide", "core.checkPreview", "core.editPreview", "仅供审阅"]) {
     assert.ok(proposal.includes(token), token);
   }
+  const secureIpc = readSrc("apps/desktop/src/SecureIpc.ts");
   assert.ok(star.includes("core.inspect") && star.includes("doc.links") && star.includes("聚焦"));
-  assert.match(ipc, /senderFrame === owner\.webContents\.mainFrame/);
+  assert.match(ipc, /registerSecureIpc\(/);
+  assert.match(ipc, /scope:\s*"main-only"/);
+  assert.match(secureIpc, /event\.sender === wc && event\.senderFrame === wc\.mainFrame/);
   assert.doesNotMatch(ipc + preload, /authorizeAndDispatch|rewriteDoc|importLegacy|loom2:upsert|loom2:runCycle/);
   assert.match(sched, /loomWrites:\s*false/);
   assert.doesNotMatch(sched, /loomCycleMode|setLoomWrites/);

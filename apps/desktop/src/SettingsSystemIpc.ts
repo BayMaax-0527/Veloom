@@ -2,7 +2,8 @@ import { execFile } from "node:child_process";
 import { readdir, realpath, stat } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
 import { promisify } from "node:util";
-import { app, dialog, ipcMain, shell } from "electron";
+import { app, dialog, shell } from "electron";
+import { z } from "zod";
 import {
   extractApiProfileId,
   isApiProviderId,
@@ -25,6 +26,7 @@ import {
   showDesktopNotification,
 } from "./MainRuntime.js";
 import { sendAppNavigate } from "./MainWindow.js";
+import { createScopedIpcRegistrar } from "./SecureIpc.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -174,17 +176,23 @@ export async function runLocalAutoBackup(rt: MainRuntime): Promise<AutoBackupRes
 }
 
 export function registerSettingsSystemIpc(rt: MainRuntime): void {
-  ipcMain.handle("veloom:settings:pickDirectory", async (_e, title?: string) => {
-    const result = await dialog.showOpenDialog({
-      title: title?.trim() || "选择目录",
-      properties: ["openDirectory", "createDirectory"],
-    });
-    if (result.canceled || result.filePaths.length === 0) return null;
-    const picked = result.filePaths[0];
-    return picked;
-  });
+  const handle = createScopedIpcRegistrar(rt, "main-only");
 
-  ipcMain.handle("veloom:settings:getRuntimeEnvCheck", async (): Promise<RuntimeEnvProbeResult> => {
+  handle(
+    "veloom:settings:pickDirectory",
+    async (_e, title?: string) => {
+      const result = await dialog.showOpenDialog({
+        title: title?.trim() || "选择目录",
+        properties: ["openDirectory", "createDirectory"],
+      });
+      if (result.canceled || result.filePaths.length === 0) return null;
+      const picked = result.filePaths[0];
+      return picked;
+    },
+    { argsSchema: z.tuple([z.string().optional()]) }
+  );
+
+  handle("veloom:settings:getRuntimeEnvCheck", async (): Promise<RuntimeEnvProbeResult> => {
     const prefs = rt.cachedPreferences;
     const extraDirs = [
       ...(rt.cliAgentInstaller?.getSearchDirs?.() ?? []),
@@ -214,7 +222,7 @@ export function registerSettingsSystemIpc(rt: MainRuntime): void {
     };
   });
 
-  ipcMain.handle("veloom:settings:getStorageBreakdown", async (): Promise<StorageBreakdownResult & { lastBackupPartial: boolean }> => {
+  handle("veloom:settings:getStorageBreakdown", async (): Promise<StorageBreakdownResult & { lastBackupPartial: boolean }> => {
     const backupDir = join(rt.dataDir, "auto-backups");
     const [
       dbMain,
@@ -258,7 +266,7 @@ export function registerSettingsSystemIpc(rt: MainRuntime): void {
     };
   });
 
-  ipcMain.handle("veloom:settings:cleanupStorage", async () => {
+  handle("veloom:settings:cleanupStorage", async () => {
     try {
       const beforeCanvas = await dirSizeBytes(join(rt.dataDir, "canvas-runs"));
       const canvasRunsRoot = join(rt.dataDir, "canvas-runs");
@@ -282,8 +290,8 @@ export function registerSettingsSystemIpc(rt: MainRuntime): void {
     }
   });
 
-  ipcMain.handle("veloom:settings:runAutoBackupNow", () => runLocalAutoBackup(rt));
-  ipcMain.handle("veloom:settings:getBudgetStatus", () => computeBudgetStatus(rt));
+  handle("veloom:settings:runAutoBackupNow", () => runLocalAutoBackup(rt));
+  handle("veloom:settings:getBudgetStatus", () => computeBudgetStatus(rt));
 }
 
 const notifiedDueKeys = new Set<string>();

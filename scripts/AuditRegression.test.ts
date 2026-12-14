@@ -275,13 +275,21 @@ async function scheduleHandlers(db: VeloomDatabase, scheduler: TaskScheduler) {
     const { registerLoomSchedulesIpc } = await import("../apps/desktop/src/MainIpcLoomSchedules.js");
     const { runScheduledTask } = await import("../apps/desktop/src/MainScheduledRuns.js");
     const handlers: Map<string, (...args: unknown[]) => unknown> = (await import(electron)).handlers;
-    const runtime = { db, scheduler, loomCore: {} } as Parameters<typeof registerLoomSchedulesIpc>[0];
+    const mainFrame = {};
+    const webContents = { id: 1, mainFrame };
+    const trustedEvent = { sender: webContents, senderFrame: mainFrame };
+    const runtime = {
+      mainWindow: { isDestroyed: () => false, webContents },
+      db,
+      scheduler,
+      loomCore: {},
+    } as Parameters<typeof registerLoomSchedulesIpc>[0];
     registerLoomSchedulesIpc(runtime);
     return {
       async invoke(method: string, ...args: unknown[]) {
         const handler = handlers.get("veloom:schedules:" + method);
         assert.ok(handler, method);
-        return handler({}, ...args);
+        return handler(trustedEvent, ...args);
       },
       dispatch(task: ScheduledTaskRecord) {
         return runScheduledTask(runtime, { task } as Parameters<typeof runScheduledTask>[1]);

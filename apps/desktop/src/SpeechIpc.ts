@@ -1,4 +1,5 @@
-import { ipcMain, session, systemPreferences } from "electron";
+import { session, systemPreferences } from "electron";
+import { z } from "zod";
 import type {
   SpeechDownloadSource,
   SpeechInstallProgress,
@@ -9,6 +10,7 @@ import type {
 import { electronFetch, type MainRuntime } from "./MainRuntime.js";
 import { sendAppNavigate } from "./MainWindow.js";
 import { hideQuickCaptureWindow } from "./QuickCaptureWindow.js";
+import { createScopedIpcRegistrar } from "./SecureIpc.js";
 import { SpeechService } from "./SpeechService.js";
 
 function broadcastSpeechChannel(rt: MainRuntime, channel: string, payload: unknown): void {
@@ -87,40 +89,51 @@ export function registerSpeechIpc(rt: MainRuntime): void {
     callback(false);
   });
 
-  ipcMain.handle("veloom:speech:getStatus", () => rt.speechService.getStatus());
+  const handleMain = createScopedIpcRegistrar(rt, "main-only");
+  const handleShared = createScopedIpcRegistrar(rt, "main-or-quick-capture");
+  const sessionIdArg = z.tuple([z.string().min(1)]);
 
-  ipcMain.handle("veloom:speech:install", (_e, source?: SpeechDownloadSource) =>
+  handleShared("veloom:speech:getStatus", () => rt.speechService.getStatus());
+
+  handleMain("veloom:speech:install", (_e, source?: SpeechDownloadSource) =>
     rt.speechService.install(source)
   );
 
-  ipcMain.handle("veloom:speech:cancelInstall", () => {
+  handleMain("veloom:speech:cancelInstall", () => {
     rt.speechService.cancelInstall();
     return { ok: true };
   });
 
-  ipcMain.handle("veloom:speech:uninstall", () => rt.speechService.uninstall());
+  handleMain("veloom:speech:uninstall", () => rt.speechService.uninstall());
 
-  ipcMain.handle("veloom:speech:checkMicPermission", (_e, request = false) =>
+  handleShared("veloom:speech:checkMicPermission", (_e, request = false) =>
     resolveMicPermission(rt, Boolean(request))
   );
 
-  ipcMain.handle("veloom:speech:startSession", (_e, input?: SpeechStartSessionInput) =>
+  handleShared("veloom:speech:startSession", (_e, input?: SpeechStartSessionInput) =>
     rt.speechService.startSession(input)
   );
 
-  ipcMain.handle("veloom:speech:pushAudioChunk", (_e, sessionId: string, pcm16Base64: string) =>
-    rt.speechService.pushAudioChunk(sessionId, pcm16Base64)
+  handleShared(
+    "veloom:speech:pushAudioChunk",
+    (_e, sessionId: string, pcm16Base64: string) =>
+      rt.speechService.pushAudioChunk(sessionId, pcm16Base64),
+    { argsSchema: z.tuple([z.string().min(1), z.string()]) }
   );
 
-  ipcMain.handle("veloom:speech:stopSession", (_e, sessionId: string) =>
-    rt.speechService.stopSession(sessionId)
+  handleShared(
+    "veloom:speech:stopSession",
+    (_e, sessionId: string) => rt.speechService.stopSession(sessionId),
+    { argsSchema: sessionIdArg }
   );
 
-  ipcMain.handle("veloom:speech:cancelSession", (_e, sessionId: string) =>
-    rt.speechService.cancelSession(sessionId)
+  handleShared(
+    "veloom:speech:cancelSession",
+    (_e, sessionId: string) => rt.speechService.cancelSession(sessionId),
+    { argsSchema: sessionIdArg }
   );
 
-  ipcMain.handle("veloom:speech:openSettings", () => {
+  handleShared("veloom:speech:openSettings", () => {
     hideQuickCaptureWindow(rt);
     sendAppNavigate(rt, { settingsSection: "speech" });
     return { ok: true };
