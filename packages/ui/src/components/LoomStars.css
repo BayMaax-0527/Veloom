@@ -43,7 +43,7 @@
 .lc-sky:active { cursor: grabbing; }
 .lc-sky > p { position: absolute; inset: 45% 5% auto; color: var(--vl-ink-2); text-align: center; }
 .lc-stars :is([data-kind],[data-symbol]) { --tone: var(--vl-ink-2); }
-.lc-stars :is([data-kind=document],[data-symbol=document]) { --tone: var(--vl-accent); }
+.lc-stars :is([data-kind=document],[data-symbol=document]) { --tone: var(--vl-accent-blue); }
 .lc-stars :is([data-kind=task],[data-symbol=task]) { --tone: var(--vl-loom-draft); }
 .lc-stars :is([data-kind=matter],[data-symbol=matter]) { --tone: var(--vl-loom-decision); }
 .lc-stars :is([data-kind=draft],[data-symbol=draft],[data-kind=plan],[data-symbol=plan]) { --tone: var(--vl-loom-plan); }

@@ -341,7 +341,7 @@
   border-radius: 50%;
   corner-shape: round;
   background: var(--vl-accent-blue);
-  color: #ffffff;
+  color: var(--vl-on-accent);
   opacity: 0.5;
   box-shadow: var(--vl-elevation-prominent);
   cursor: pointer;

@@ -1,7 +1,5 @@
 import type { Extension } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
-import { HighlightStyle } from "@codemirror/language";
-import { tags } from "@lezer/highlight";
 import { javascript } from "@codemirror/lang-javascript";
 import { python } from "@codemirror/lang-python";
 import { json } from "@codemirror/lang-json";
@@ -19,16 +17,7 @@ import { vue } from "@codemirror/lang-vue";
 import { sass } from "@codemirror/lang-sass";
 import { less } from "@codemirror/lang-less";
 
-export const veloomHighlightStyle = HighlightStyle.define([
-  { tag: [tags.keyword, tags.modifier, tags.operatorKeyword], color: "var(--vl-syn-keyword)", fontWeight: "500" },
-  { tag: [tags.string, tags.special(tags.string), tags.attributeValue], color: "var(--vl-syn-string)" },
-  { tag: [tags.number, tags.bool, tags.null, tags.atom], color: "var(--vl-syn-number)" },
-  { tag: [tags.comment, tags.lineComment, tags.blockComment, tags.docComment], color: "var(--vl-syn-comment)", fontStyle: "italic" },
-  { tag: [tags.typeName, tags.className, tags.namespace, tags.tagName], color: "var(--vl-syn-type)" },
-  { tag: [tags.function(tags.variableName), tags.function(tags.propertyName)], color: "var(--vl-syn-fn)" },
-  { tag: [tags.propertyName, tags.attributeName], color: "var(--vl-syn-prop)" },
-  { tag: [tags.operator, tags.punctuation, tags.bracket], color: "var(--vl-syn-punct)" },
-]);
+export { veloomHighlightStyle } from "./CodeHighlightStyle.js";
 
 export const veloomEditorTheme = EditorView.theme({
   "&": {

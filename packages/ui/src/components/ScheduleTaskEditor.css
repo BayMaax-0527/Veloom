@@ -325,34 +325,7 @@
   color: var(--vl-warn-label);
 }
 
-/* Unified Calm Switches inside Schedule Drawer */
-.schedule-detail .vl-switch {
-  width: 36px;
-  height: 21px;
-  border-radius: 999px;
-  corner-shape: round;
-  border: 0;
-  padding: 0;
-  background: var(--vl-modal-switch-off);
-  flex-shrink: 0;
-  transition: background-color 150ms ease;
-}
-
-.schedule-detail .vl-switch[data-state="checked"] {
-  background: var(--vl-modal-switch-on);
-}
-
-.schedule-detail .vl-switch-thumb {
-  width: 17px;
-  height: 17px;
-  background: #ffffff !important;
-  box-shadow: 0 1px 2.5px rgba(0, 0, 0, 0.22);
-  transform: translateX(2px);
-}
-
-.schedule-detail .vl-switch[data-state="checked"] .vl-switch-thumb {
-  transform: translateX(17px);
-}
+/* Schedule Drawer 开关沿用 ThemeModalsRefined.css 的模态开关族规格 */
 
 /* Inner Hairline Disclosures */
 .vl-sched-inner-disclosure {

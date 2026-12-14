@@ -728,7 +728,10 @@ button.vl-capsule-identity:hover:not(:disabled) {
 }
 
 .right-pane .dp-subbar {
-  padding: 8px 10px 8px;
+  /* 基础规则固定 32px 高度；此处改为胶囊(28px)+上下 8px 留白，避免胶囊溢出 */
+  height: auto;
+  min-height: 44px;
+  padding: 8px 12px;
   border-bottom: 0;
   gap: 6px;
   background: var(--vl-bg);

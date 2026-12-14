@@ -129,7 +129,8 @@
   font-size: 12.5px;
 }
 
-/* ── 2. Centered Two-Column Modal Settings Overlay (SettingsRoot.module.css) ── */
+/* ── 2. Centered Two-Column Modal Settings Overlay (SettingsRoot.module.css) ──
+   结构与行为在此定义；尺寸、圆角、表面色与阴影统一由 ThemeModalsRefined.css 提供，避免两处取值互相覆盖 */
 .vl-settings-mask {
   position: fixed;
   inset: 0;
@@ -145,19 +146,11 @@
   transform: translate(-50%, -50%);
   z-index: 1010;
   display: grid;
-  grid-template-columns: 188px minmax(0, 1fr);
-  grid-template-rows: auto minmax(0, 1fr);
   grid-template-areas:
     "title header"
     "nav options";
-  width: min(860px, calc(100vw - 48px));
-  height: min(760px, calc(100vh - 48px));
-  border-radius: var(--vl-radius-panel);
   overflow: hidden;
   border: 0;
-  --vl-elevation-stroke-color: var(--vl-border-l4);
-  background: var(--vl-layer-2);
-  box-shadow: var(--vl-elevation-prominent);
   color: var(--vl-ink);
   animation: vl-modal-fade 180ms var(--vl-ease);
 }
@@ -169,20 +162,14 @@
 .vl-settings-nav-title {
   grid-area: title;
   margin: 0;
-  padding: 22px 12px 8px 24px;
   font-size: 16px;
   line-height: 24px;
-  font-weight: 500;
   color: var(--vl-ink);
 }
 
 .vl-settings-header {
   grid-area: header;
   display: flex;
-  align-items: flex-start;
-  justify-content: flex-end;
-  height: 54px;
-  padding: 20px 14px 8px 10px;
 }
 
 .vl-settings-close {
@@ -219,13 +206,11 @@
   min-height: 0;
   display: flex;
   flex-direction: column;
-  padding: 10px 12px 16px;
 }
 
 .vl-settings-nav-list {
   display: flex;
   flex-direction: column;
-  gap: 4px;
   flex: 1;
   min-height: 0;
   overflow-y: auto;
@@ -234,13 +219,8 @@
 .vl-settings-nav-cell {
   display: flex;
   align-items: center;
-  gap: 8px;
-  height: 40px;
-  padding: 9px 16px 9px 12px;
   border: 0;
-  border-radius: var(--vl-radius-md);
   background: transparent;
-  font-size: 14px;
   line-height: 22px;
   font-weight: 400;
   color: var(--vl-ink);
@@ -288,7 +268,6 @@
   grid-area: options;
   min-width: 0;
   min-height: 0;
-  padding: 0 28px 28px;
   overflow-y: auto;
 }
 
@@ -302,16 +281,13 @@
 
 .vl-settings-inner {
   width: 100%;
-  max-width: 680px;
   display: flex;
   flex-direction: column;
-  gap: 16px;
 }
 
 .vl-settings-stack {
   display: flex;
   flex-direction: column;
-  gap: 14px;
 }
 
 .vl-settings-page-head {
@@ -656,7 +632,7 @@
   border-radius: 999px;
   corner-shape: round;
   background: var(--vl-accent-blue);
-  color: #ffffff;
+  color: var(--vl-on-accent);
   transition: background 120ms ease, opacity 120ms ease;
 }
 

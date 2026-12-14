@@ -96,10 +96,11 @@
 .vl-code-block-body > [class^="_codeMirrorWrapper_"] {
   margin: 0 !important;
   padding: 0 !important;
-  border: 1px solid var(--vl-border-strong) !important;
-  border-radius: 9px !important;
+  /* 与预览态 .md-code-block 同一视觉：hairline 边框、--vl-radius-lg、--vl-code-bg */
+  border: var(--vl-border-width) solid var(--vl-border-l1) !important;
+  border-radius: var(--vl-radius-lg) !important;
   overflow: hidden;
-  background: var(--vl-subtle) !important;
+  background: var(--vl-code-bg) !important;
 }
 
 .vl-code-block-body > [class^="_codeMirrorWrapper_"] > [class^="_codeMirrorToolbar_"] {
@@ -107,16 +108,16 @@
 }
 
 .vl-code-block-body .cm-editor {
-  background: var(--vl-subtle) !important;
+  background: var(--vl-code-bg) !important;
   color: var(--vl-ink) !important;
   font-family: var(--mono);
-  font-size: 12.5px;
+  font-size: var(--vl-code-font-size);
 }
 
 .vl-code-block-body .cm-gutters {
-  background: var(--vl-side) !important;
-  color: var(--vl-muted) !important;
-  border-right: 1px solid var(--vl-border) !important;
+  background: var(--vl-code-bg) !important;
+  color: var(--vl-caption) !important;
+  border-right: var(--vl-border-width) solid var(--vl-border-l1) !important;
 }
 
 .vl-block-hover-tools {

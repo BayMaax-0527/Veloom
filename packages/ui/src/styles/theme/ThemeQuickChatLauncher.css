@@ -455,7 +455,7 @@ body:has(.vl-settings-mask, .vl-dialog-overlay, .vl-cli-dialog-mask, .cmdk-backd
 }
 
 [data-theme="dark"] .vl-quick-panel {
-  background: #1c1d21;
+  background: var(--vl-modal-canvas);
   box-shadow:
     0 0 0 0.5px rgba(255, 255, 255, 0.125),
     0 26px 64px -14px rgba(0, 0, 0, 0.66),
@@ -573,7 +573,7 @@ body:has(.vl-settings-mask, .vl-dialog-overlay, .vl-cli-dialog-mask, .cmdk-backd
 }
 
 [data-theme="dark"] .vl-quick-panel:not(.is-pinned) .chat-transcript-frame:has(.msg-row)::before {
-  background: linear-gradient(180deg, #1c1d21 0%, transparent 100%);
+  background: linear-gradient(180deg, var(--vl-modal-canvas) 0%, transparent 100%);
 }
 
 .vl-quick-panel .chat-scroll {

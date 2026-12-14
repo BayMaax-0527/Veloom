@@ -34,6 +34,7 @@ import {
 import { VeloomImageDialog, VeloomImageTools } from "./ImageControls.js";
 import { createVeloomLinkDialog } from "./LinkControls.js";
 import { VELOOM_CODE_LANGUAGES, VeloomCodeBlock } from "./CodeBlockSurface.js";
+import { veloomSyntaxHighlighting } from "../CodeHighlightStyle.js";
 import type { DocumentAiStatus } from "../DocumentAiStatusCapsule.js";
 import {
   SurfaceBridgeContext,
@@ -77,6 +78,9 @@ interface RichMarkdownSurfaceProps {
   onOpenLocalFile?: (filePath: string) => void;
   onOpenWebUrl?: (url: string) => void;
 }
+
+/** 富文本代码块的 CodeMirror 扩展：模块级常量，保持 MDXEditor 依赖数组引用稳定。 */
+const CODE_BLOCK_EXTENSIONS = [veloomSyntaxHighlighting];
 
 const veloomEditorUiPlugin = realmPlugin({
   init(realm) {
@@ -258,7 +262,10 @@ export const RichMarkdownSurface = forwardRef<RichMarkdownSurfaceHandle, RichMar
           defaultCodeBlockLanguage: "text",
           codeBlockEditorDescriptors: [{ priority: 2, match: () => true, Editor: VeloomCodeBlock }],
         }),
-        codeMirrorPlugin({ codeBlockLanguages: VELOOM_CODE_LANGUAGES }),
+        codeMirrorPlugin({
+          codeBlockLanguages: VELOOM_CODE_LANGUAGES,
+          codeMirrorExtensions: CODE_BLOCK_EXTENSIONS,
+        }),
         markdownShortcutPlugin(),
         searchPlugin(),
         richMarkdownPlugin(),

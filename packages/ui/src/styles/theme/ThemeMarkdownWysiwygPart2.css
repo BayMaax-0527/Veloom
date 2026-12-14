@@ -29,7 +29,9 @@
   box-shadow: none;
   background: transparent;
   color: var(--vl-ink);
-  font: 13.5px/28px inherit;
+  font-family: inherit;
+  font-size: 13.5px;
+  line-height: 28px;
   caret-color: var(--vl-accent-blue);
 }
 
@@ -72,17 +74,17 @@
 
 .vl-inline-rewrite-btn.vl-inline-rewrite-send {
   background: var(--vl-accent-blue);
-  color: #ffffff;
+  color: var(--vl-on-accent);
 }
 
 .vl-inline-rewrite-btn.vl-inline-rewrite-send:hover:not(:disabled) {
   background: var(--vl-accent-blue-hover);
-  color: #ffffff;
+  color: var(--vl-on-accent);
 }
 
 .vl-inline-rewrite-btn.vl-inline-rewrite-send:disabled {
   background: var(--vl-accent-blue);
-  color: #ffffff;
+  color: var(--vl-on-accent);
   opacity: 0.38;
   cursor: default;
 }

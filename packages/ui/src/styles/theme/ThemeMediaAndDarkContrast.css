@@ -144,37 +144,29 @@
   background: rgba(0, 0, 0, 0.62);
 }
 
-/* CodeMirror 6 inside Rich Markdown Editor — crisp dark contrast */
-[data-theme="dark"] .vl-code-block-body .cm-editor {
-  background: #1a1b1e !important;
-  color: #e4e6eb !important;
-}
-
+/* CodeMirror 6 inside Rich Markdown Editor — 暗色交互态走语义 token；
+   底色/字色由 ThemeMarkdownRevisions.css 的 --vl-code-bg 统一提供，语法色由 veloomSyntaxHighlighting(--vl-syn-*) 提供 */
 [data-theme="dark"] .vl-code-block-body .cm-content {
-  caret-color: #f4f4f5 !important;
+  caret-color: var(--vl-ink) !important;
 }
 
 [data-theme="dark"] .vl-code-block-body .cm-cursor,
 [data-theme="dark"] .vl-code-block-body .cm-dropCursor {
-  border-left-color: #f4f4f5 !important;
+  border-left-color: var(--vl-ink) !important;
 }
 
 [data-theme="dark"] .vl-code-block-body .cm-activeLine {
-  background-color: rgba(255, 255, 255, 0.045) !important;
+  background-color: var(--vl-hover) !important;
 }
 
 [data-theme="dark"] .vl-code-block-body .cm-activeLineGutter {
-  background-color: rgba(255, 255, 255, 0.06) !important;
+  background-color: var(--vl-hover) !important;
   color: var(--vl-ink) !important;
 }
 
 [data-theme="dark"] .vl-code-block-body .cm-selectionBackground,
 [data-theme="dark"] .vl-code-block-body .cm-editor.cm-focused .cm-selectionBackground {
-  background-color: rgba(255, 255, 255, 0.16) !important;
-}
-
-[data-theme="dark"] .vl-code-block-body .cm-line span {
-  filter: brightness(1.45) saturate(0.85);
+  background-color: var(--vl-selected) !important;
 }
 
 /* MDXEditor dark popups, tables & toolbar buttons */

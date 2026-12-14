@@ -74,6 +74,7 @@
   --vl-accent-blue: #4176e6;
   --vl-accent-blue-hover: #5686fe;
   --vl-accent-blue-soft: #edf3fe;
+  --vl-on-accent: #ffffff;
   --vl-success: #22c55e;
   --vl-success-ink: #15803d;
   --vl-success-soft: #e6faed;
@@ -276,6 +277,7 @@
   --vl-accent-blue: #7aaaff;
   --vl-accent-blue-hover: #5686fe;
   --vl-accent-blue-soft: #283142;
+  --vl-on-accent: #0f1115;
   --vl-success: #22c55e;
   --vl-success-ink: #4ade80;
   --vl-success-soft: #233c2c;

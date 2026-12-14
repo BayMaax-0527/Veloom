@@ -8,12 +8,12 @@
    ========================================================= */
 
 :root {
-  --vl-modal-canvas: #ffffff;
-  --vl-modal-rail: #f7f8fa;
+  --vl-modal-canvas: var(--vl-layer-1);
+  --vl-modal-rail: var(--vl-side);
   --vl-modal-group: #f8f9fb;
   --vl-modal-control: #ffffff;
   --vl-modal-row-active: #eef0f4;
-  --vl-modal-nav-active: #eaedf2;
+  --vl-modal-nav-active: var(--vl-nav-active);
   --vl-modal-hair: rgba(15, 17, 21, 0.068);
   --vl-modal-stroke: rgba(15, 17, 21, 0.095);
   --vl-modal-shadow:
@@ -28,12 +28,13 @@
 }
 
 [data-theme="dark"] {
-  --vl-modal-canvas: #1d1e22;
-  --vl-modal-rail: #17181c;
-  --vl-modal-group: #24262b;
-  --vl-modal-control: #2a2c32;
-  --vl-modal-row-active: #2d3038;
-  --vl-modal-nav-active: #2a2d34;
+  /* 暗色模态表面对齐核心中性层级（side < layer-1 < layer-2 < layer-3），不再使用独立的偏蓝灰色板 */
+  --vl-modal-canvas: var(--vl-layer-1);
+  --vl-modal-rail: var(--vl-side);
+  --vl-modal-group: var(--vl-layer-2);
+  --vl-modal-control: var(--vl-layer-3);
+  --vl-modal-row-active: var(--vl-hover-solid);
+  --vl-modal-nav-active: var(--vl-nav-active);
   --vl-modal-hair: rgba(255, 255, 255, 0.075);
   --vl-modal-stroke: rgba(255, 255, 255, 0.11);
   --vl-modal-shadow:
@@ -52,13 +53,8 @@
    ========================================================= */
 
 .vl-settings-mask {
-  background: rgba(15, 17, 21, 0.22);
   backdrop-filter: blur(8px);
   -webkit-backdrop-filter: blur(8px);
-}
-
-[data-theme="dark"] .vl-settings-mask {
-  background: rgba(0, 0, 0, 0.56);
 }
 
 .vl-settings-panel {
@@ -368,7 +364,8 @@
 /* Unified Calm Switch Tokens across Settings & Loom Config */
 .vl-settings-panel .switch-root,
 .vl-loom-cfg-panel .vl-switch,
-.vl-settings-panel .vl-switch {
+.vl-settings-panel .vl-switch,
+.schedule-detail .vl-switch {
   width: 36px;
   height: 21px;
   border-radius: 999px;
@@ -383,27 +380,40 @@
 .vl-loom-cfg-panel .vl-switch:checked,
 .vl-settings-panel .vl-switch:checked,
 .vl-loom-cfg-panel .vl-switch[data-state="checked"],
-.vl-settings-panel .vl-switch[data-state="checked"] {
+.vl-settings-panel .vl-switch[data-state="checked"],
+.schedule-detail .vl-switch[data-state="checked"] {
   background: var(--vl-modal-switch-on);
 }
 
 .vl-settings-panel .switch-thumb,
 .vl-loom-cfg-panel input.vl-switch::before,
 .vl-settings-panel input.vl-switch::before,
-.vl-loom-cfg-panel .vl-switch-thumb,
-.vl-settings-panel .vl-switch-thumb {
+.vl-loom-cfg-panel .vl-switch .vl-switch-thumb,
+.vl-settings-panel .vl-switch .vl-switch-thumb,
+.schedule-detail .vl-switch .vl-switch-thumb {
   width: 17px;
   height: 17px;
-  background: #ffffff !important;
   box-shadow: 0 1px 2.5px rgba(0, 0, 0, 0.22);
   transform: translateX(2px);
+}
+
+/* 模态开关族的滑块在亮/暗两种轨道上都保持白色（轨道色由 --vl-modal-switch-* 提供暗色值）；
+   选择器特异性需高于全局 `.vl-switch[data-state="checked"] .vl-switch-thumb`，故不再依赖 !important */
+.vl-settings-panel .switch-thumb,
+.vl-loom-cfg-panel input.vl-switch::before,
+.vl-settings-panel input.vl-switch::before,
+.vl-loom-cfg-panel .vl-switch[data-state] .vl-switch-thumb,
+.vl-settings-panel .vl-switch[data-state] .vl-switch-thumb,
+.schedule-detail .vl-switch[data-state] .vl-switch-thumb {
+  background: #ffffff;
 }
 
 .vl-settings-panel .switch-root[data-state="checked"] .switch-thumb,
 .vl-loom-cfg-panel input.vl-switch:checked::before,
 .vl-settings-panel input.vl-switch:checked::before,
 .vl-loom-cfg-panel .vl-switch[data-state="checked"] .vl-switch-thumb,
-.vl-settings-panel .vl-switch[data-state="checked"] .vl-switch-thumb {
+.vl-settings-panel .vl-switch[data-state="checked"] .vl-switch-thumb,
+.schedule-detail .vl-switch[data-state="checked"] .vl-switch-thumb {
   transform: translateX(17px);
 }
 

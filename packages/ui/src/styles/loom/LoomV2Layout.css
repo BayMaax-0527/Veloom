@@ -17,7 +17,7 @@
   border-radius: 999px;
   corner-shape: round;
   background: var(--vl-accent-blue);
-  color: #ffffff;
+  color: var(--vl-on-accent);
   font-size: 10px;
   font-weight: 600;
   line-height: 16px;
@@ -416,7 +416,7 @@
 
 .lv2-btn.accent {
   background: var(--vl-accent-blue);
-  color: #ffffff;
+  color: var(--vl-on-accent);
   border-color: transparent;
 }
 
