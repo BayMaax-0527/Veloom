@@ -11,6 +11,7 @@ import {
   buildGeminiUrl,
   buildOpenAiUrl,
   readErrorBody,
+  sanitizeApiBaseUrl,
   type ApiChatTurnMessage,
   type ApiToolDefinition,
   type ApiToolExecResult,
@@ -98,28 +99,45 @@ export function buildApiProviderConfigState(profile: ApiProviderProfile): Provid
 export async function fetchApiModels(
   profile: Pick<ApiProviderProfile, "protocol" | "baseUrl" | "apiKey" | "headers">,
   fetchImpl: typeof fetch = fetch
-): Promise<{ ok: boolean; models: string[]; error?: string }> {
+): Promise<{ ok: boolean; models: string[]; error?: string; normalizedBaseUrl?: string }> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 12000);
+  const rawTrimmed = profile.baseUrl.trim().replace(/\/+$/, "");
+  const sanitized = sanitizeApiBaseUrl(profile.baseUrl, profile.protocol);
+  const effectiveBase = sanitized.url || profile.baseUrl;
+  let normalizedBaseUrl = sanitized.stripped ? sanitized.url : undefined;
   try {
     if (profile.protocol === "openai-compatible") {
-      const url = buildOpenAiUrl(profile.baseUrl, "/models");
       const headers: Record<string, string> = { ...(profile.headers ?? {}) };
       if (profile.apiKey.trim()) headers.Authorization = `Bearer ${profile.apiKey.trim()}`;
-      const res = await fetchImpl(url, { method: "GET", headers, signal: controller.signal });
+      let url = buildOpenAiUrl(effectiveBase, "/models");
+      let res = await fetchImpl(url, { method: "GET", headers, signal: controller.signal });
+      if (res.status === 404 && effectiveBase && !/\/v\d+[a-z0-9-]*$/i.test(effectiveBase)) {
+        const v1Base = `${effectiveBase}/v1`;
+        const retryUrl = buildOpenAiUrl(v1Base, "/models");
+        if (retryUrl !== url) {
+          const retryRes = await fetchImpl(retryUrl, { method: "GET", headers, signal: controller.signal });
+          if (retryRes.ok) {
+            res = retryRes;
+            normalizedBaseUrl = v1Base;
+          }
+        }
+      }
       if (!res.ok) return { ok: false, models: [], error: await readErrorBody(res) };
       const json = (await res.json()) as { data?: Array<{ id?: string }> };
       const models = Array.from(
         new Set((json.data ?? []).map((item) => String(item.id ?? "").trim()).filter(Boolean))
       ).sort((a, b) => a.localeCompare(b));
-      return { ok: true, models };
+      return normalizedBaseUrl && normalizedBaseUrl !== rawTrimmed
+        ? { ok: true, models, normalizedBaseUrl }
+        : { ok: true, models };
     }
 
     const anthropic = profile.protocol === "anthropic";
     const key = profile.apiKey.trim();
     const url = new URL(anthropic
-      ? buildAnthropicUrl(profile.baseUrl, "/v1/models")
-      : buildGeminiUrl(profile.baseUrl, "/models", key));
+      ? buildAnthropicUrl(effectiveBase, "/v1/models")
+      : buildGeminiUrl(effectiveBase, "/models", key));
     const headers: Record<string, string> = {
       ...(anthropic ? { "anthropic-version": "2023-06-01" } : {}),
       ...profile.headers,
@@ -156,7 +174,9 @@ export async function fetchApiModels(
       cursors.add(next);
       url.searchParams.set(anthropic ? "after_id" : "pageToken", next);
     }
-    return { ok: true, models: [...models] };
+    return normalizedBaseUrl && normalizedBaseUrl !== rawTrimmed
+      ? { ok: true, models: [...models], normalizedBaseUrl }
+      : { ok: true, models: [...models] };
   } catch (err) {
     return {
       ok: false,

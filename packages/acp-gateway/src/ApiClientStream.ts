@@ -1,4 +1,5 @@
 import type {
+  ApiProtocol,
   ApiProviderProfile,
   ToolCallDiffPreview,
   ToolCallItem,
@@ -113,20 +114,53 @@ export function normalizeBaseUrl(raw: string, fallback: string): string {
   return clean;
 }
 
+export function sanitizeApiBaseUrl(
+  raw: string,
+  protocol: ApiProtocol
+): { url: string; stripped?: string } {
+  const clean = raw.trim().replace(/\/+$/, "");
+  if (!clean) return { url: "" };
+
+  const patterns =
+    protocol === "anthropic"
+      ? [/\/messages$/i, /\/models$/i]
+      : protocol === "gemini"
+        ? [/\/models\/[^/?#]+:(?:streamGenerateContent|generateContent)$/i, /\/models$/i]
+        : [
+            /\/chat\/completions$/i,
+            /\/responses$/i,
+            /\/completions$/i,
+            /\/audio\/transcriptions$/i,
+            /\/models$/i,
+          ];
+
+  for (const pattern of patterns) {
+    const match = clean.match(pattern);
+    if (match) {
+      const url = clean.slice(0, clean.length - match[0].length).replace(/\/+$/, "");
+      if (url) return { url, stripped: match[0] };
+    }
+  }
+  return { url: clean };
+}
+
 export function buildOpenAiUrl(baseUrl: string, path: string): string {
-  const base = normalizeBaseUrl(baseUrl, "https://api.openai.com/v1");
+  const sanitized = sanitizeApiBaseUrl(baseUrl, "openai-compatible").url;
+  const base = normalizeBaseUrl(sanitized, "https://api.openai.com/v1");
   if (base.endsWith(path)) return base;
   return `${base}${path}`;
 }
 
 export function buildAnthropicUrl(baseUrl: string, path: string): string {
-  const base = normalizeBaseUrl(baseUrl, "https://api.anthropic.com");
+  const sanitized = sanitizeApiBaseUrl(baseUrl, "anthropic").url;
+  const base = normalizeBaseUrl(sanitized, "https://api.anthropic.com");
   if (base.endsWith("/v1")) return `${base}${path.replace(/^\/v1/, "")}`;
   return `${base}${path}`;
 }
 
 export function buildGeminiUrl(baseUrl: string, path: string, apiKey: string): string {
-  const base = normalizeBaseUrl(baseUrl, "https://generativelanguage.googleapis.com/v1beta");
+  const sanitized = sanitizeApiBaseUrl(baseUrl, "gemini").url;
+  const base = normalizeBaseUrl(sanitized, "https://generativelanguage.googleapis.com/v1beta");
   const sep = path.includes("?") ? "&" : "?";
   const keyParam = apiKey ? `${sep}key=${encodeURIComponent(apiKey)}` : "";
   return `${base}${path}${keyParam}`;

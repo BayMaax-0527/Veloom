@@ -138,7 +138,7 @@ export function SettingsGeneralSection({
   return (
     <div className="vl-settings-stack">
       <header className="vl-settings-page-head">
-        <h2>常规与外观</h2>
+        <h2>常规</h2>
       </header>
 
       <section className="vl-settings-section">
@@ -373,6 +373,40 @@ export function SettingsGeneralSection({
                   </kbd>
                 </div>
               ))}
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section className="vl-settings-section">
+        <header>
+          <h3>默认偏好</h3>
+        </header>
+        <div className="vl-settings-list">
+          <div className="vl-settings-row">
+            <div>
+              <div className="vl-setting-label">快捷新建待办默认归属域</div>
+              <p>影响行内快捷新建、⌘K 即时创建与文档选区转待办时的默认分类。</p>
+            </div>
+            <div className="vl-segmented" role="tablist" aria-label="快捷新建待办默认归属域">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={(preferences.agent?.defaultTodoDomain ?? "work") === "work"}
+                className="vl-segmented-tab"
+                onClick={() => void onUpdatePreferences({ agent: { defaultTodoDomain: "work" } })}
+              >
+                <span>工作事项</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={preferences.agent?.defaultTodoDomain === "personal"}
+                className="vl-segmented-tab"
+                onClick={() => void onUpdatePreferences({ agent: { defaultTodoDomain: "personal" } })}
+              >
+                <span>个人事务</span>
+              </button>
             </div>
           </div>
         </div>

@@ -20,7 +20,8 @@ test("L4 UI and loom2 IPC contain zero hardcoded vendor names", () => {
     "packages/ui/src/components/LoomWorkbenchV2View.tsx",
     "packages/ui/src/components/LoomStarMapCanvas.tsx",
     "apps/desktop/src/CoreLoomIpc.ts",
-    "packages/ui/src/components/LoomConfigModal.tsx",
+    "packages/ui/src/components/SettingsLoomSection.tsx",
+    "packages/ui/src/components/LoomCoverageCard.tsx",
     "packages/ui/src/components/CoreProposalCard.tsx",
   ];
   const forbidden = /\b(dingtalk|feishu|slack|wecom|dws)\b|钉钉|飞书|企微/i;
@@ -77,13 +78,14 @@ test("App shell wires unified single sidebar with Todo badge, manual todos, evid
   for (const roleLabel of ["人物与组织", "事项与项目", "领域与知识", "案例与复盘", "方法与套路"]) {
     assert.ok(loomSideSrc.includes(roleLabel), `LoomSidebarV2 must include 5-role label ${roleLabel}`);
   }
-  const config = readSrc("packages/ui/src/components/LoomConfigModal.tsx");
+  const config = readSrc("packages/ui/src/components/SettingsLoomSection.tsx");
+  const coverageCard = readSrc("packages/ui/src/components/LoomCoverageCard.tsx");
   const proposal = readSrc("packages/ui/src/components/CoreProposalCard.tsx");
   const ipc = readSrc("apps/desktop/src/CoreLoomIpc.ts");
   const preload = readSrc("apps/desktop/src/Preload.ts");
   const star = readSrc("packages/ui/src/components/LoomStarMapCanvas.tsx");
   const sched = readSrc("packages/ui/src/components/ScheduleTaskEditor.tsx");
-  assert.ok(loomSrc.includes("读取与处理范围") && loomSrc.includes("onProgress"));
+  assert.ok((loomSrc + coverageCard).includes("读取与处理范围") && loomSrc.includes("onProgress"));
   assert.ok(loomSrc.includes("onSearchQueryChange") && loomSrc.includes("更新脉络"));
   assert.ok(config.includes("core.configure") && config.includes("我的姓名") && config.includes("需要遵守的规则"));
   for (const token of ["core.history", "core.edit", "历史差异", "useDebouncedAutoSave", "事项正文", "事项标题"]) {

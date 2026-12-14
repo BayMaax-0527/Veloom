@@ -17,7 +17,12 @@ import type {
 } from "../../../shared/src/Types.js";
 import type { ArtifactPreviewRequest, WorkbenchTabs } from "../components/RightWorkbenchPane.js";
 import type { ScheduleSidebarView } from "../components/SchedulesSidebar.js";
-import type { SettingsSection } from "../components/SettingsView.js";
+import type {
+  LoomSettingsSubTab,
+  ProvidersSubTab,
+  SettingsNavigateOptions,
+  SettingsSection,
+} from "../components/SettingsView.js";
 import {
   DEFAULT_ORG,
   FALLBACK_PROVIDER_LABELS,
@@ -48,6 +53,24 @@ export function useAppState() {
   const [onboardingOpen, setOnboardingOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsSection, setSettingsSection] = useState<SettingsSection>("general");
+  const [settingsProvidersTab, setSettingsProvidersTab] = useState<ProvidersSubTab>("acp");
+  const [settingsLoomTab, setSettingsLoomTab] = useState<LoomSettingsSubTab>("models");
+  const [settingsLoomDate, setSettingsLoomDate] = useState<string | undefined>(undefined);
+
+  const navigateSettings = useCallback((section: SettingsSection, opts?: SettingsNavigateOptions) => {
+    setSettingsSection(section);
+    if (opts?.providersTab) setSettingsProvidersTab(opts.providersTab);
+    if (opts?.loomTab) setSettingsLoomTab(opts.loomTab);
+    setSettingsLoomDate(opts?.loomDate);
+  }, []);
+
+  const openSettings = useCallback(
+    (section: SettingsSection, opts?: SettingsNavigateOptions) => {
+      navigateSettings(section, opts);
+      setSettingsOpen(true);
+    },
+    [navigateSettings]
+  );
 
   const openPaletteWith = useCallback((opts?: { mode?: "all" | "content"; query?: string }) => {
     setPaletteInitialMode(opts?.mode ?? "all");
@@ -667,6 +690,12 @@ export function useAppState() {
     setSettingsOpen,
     settingsSection,
     setSettingsSection,
+    settingsProvidersTab,
+    settingsLoomTab,
+    settingsLoomDate,
+    setSettingsLoomDate,
+    navigateSettings,
+    openSettings,
     prefs,
     ext,
     loom,

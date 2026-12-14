@@ -18,7 +18,7 @@ import { CoreSettingsModels, modelChoice } from "../packages/ui/src/components/C
 const hooks = registerHooks({ resolve(specifier,context,next) {
   return specifier.endsWith(".css") ? { url:"data:text/javascript,export default {};",shortCircuit:true } : next(specifier,context);
 } });
-const { LoomConfigModal } = await import("../packages/ui/src/components/LoomConfigModal.js").finally(() => hooks.deregister());
+const { SettingsLoomSection } = await import("../packages/ui/src/components/SettingsLoomSection.js").finally(() => hooks.deregister());
 
 const form: CoreSelection = { name:"演示",role:"负责人",projectIds:[],mailIds:[],captures:false,rules:"" };
 const grant: ConnectorReadGrant = { instance:"cli:" + "a".repeat(32),kind:"cli",account:"team",tool:"read.tasks",
@@ -151,7 +151,7 @@ test("C scheduling, independent process and desktop reminders are separate choic
   assert.doesNotMatch(html,/checked/);
   assert.match(html,/value="manual" selected/);
   assert.match(html,/开机自动启动需在/);
-  assert.match(html,/设置 → 常规与外观/);
+  assert.match(html,/设置 → 常规/);
   const inputs = elements(node).filter(i => i.type === "input");
   for (const [index,field] of ["events","independent","notifications"].entries()) {
     inputs[index].props.onChange!({ target:{ checked:true } });
@@ -193,13 +193,14 @@ test("D saved sources link one mailbox's inbox and sent. Pending edits gate clea
   assert.doesNotMatch(html,/家庭的初筛模型/);
 });
 
-test("D real modal flushes edits before sending clear to the host and keeps the dialog open on a cancelled confirmation", async t => {
+test("D embedded loom settings flushes edits before sending clear to the host and preserves state on a cancelled confirmation", async t => {
   const cleared: unknown[] = [];
-  let accept = false, refreshed = 0, closed = 0;
+  let accept = false, refreshed = 0, committed = 0;
   host(t,{ clearSource:async (...args: unknown[]) => { cleared.push(args); return { cleared:accept,matters:0 }; } });
-  const ui = capture(() => LoomConfigModal({
-    state:{ options,documents:[],actions:[],coverage:[] }, section:"manage", refreshSignal:1,
-    onSaved:async () => { refreshed++; },close:() => { closed++; },
+  const ui = capture(() => SettingsLoomSection({
+    loomState:{ options,documents:[],actions:[],coverage:[] }, initialTab:"manage", refreshSignal:1,
+    providers:[], preferences:DEFAULT_APP_PREFERENCES, onNotice() {}, async onUpdatePreferences() {},
+    onRefreshLoom:async () => { refreshed++; }, onCommitted:() => { committed++; },
   }));
   const clear = ui.find(e => e.type === CoreSettingsManage)!.props.clear!;
   const unsubscribe = registerAutoSaveFlush(async () => false,"loom");
@@ -207,12 +208,12 @@ test("D real modal flushes edits before sending clear to the host and keeps the 
   assert.deepEqual(cleared,[]);
   await clear(inbox);
   assert.deepEqual(cleared,[[inbox.source,7]]);
-  assert.equal(closed,0);
+  assert.equal(committed,0);
   assert.equal(refreshed,0);
   accept = true;
   await Promise.all([clear(inbox),clear(inbox)]);
   assert.equal(cleared.length,2,"one confirmation per user gesture");
-  assert.equal(closed,1);
+  assert.equal(committed,1);
   assert.equal(refreshed,1);
 });
 
@@ -239,19 +240,21 @@ test("C primary and optional screening choices never leak effort across engines,
 
 test("C source edits use a single pinned revision, keep a matching source assignment and omit out-of-scope busy-only readers", async t => {
   const updates: Array<{ form: CoreSelection; revision: number }> = [];
-  let closed = false;
+  let committed = false;
   host(t,{ configure:async (form: CoreSelection,revision: number) => { updates.push({ form, revision }); } });
   const field = { ...configured, readers:[...configured.readers!,{ source:calendar.source,provider:"api:other",model:"hidden" }] };
-  const modal = capture(() => LoomConfigModal({
-    state:{ options:{ ...options,selection:field },documents:[],actions:[],coverage:[] },section:"sources",refreshSignal:0,
-    onSaved:async () => {},close:() => { closed = true; },
+  const panel = capture(() => SettingsLoomSection({
+    loomState:{ options:{ ...options,selection:field },documents:[],actions:[],coverage:[] },
+    initialTab:"sources", refreshSignal:0, providers:[], preferences:DEFAULT_APP_PREFERENCES,
+    onNotice() {}, async onUpdatePreferences() {},
+    onRefreshLoom:async () => {}, onCommitted:() => { committed = true; },
   }));
-  const button = modal.find(node => node.type === "button" && node.props.children === "保存范围")!;
+  const button = panel.find(node => node.type === "button" && node.props.children === "保存范围")!;
   await Promise.all([button.props.onClick!(),button.props.onClick!()]);
   assert.equal(updates.length,1);
   assert.equal(updates[0].revision,options.revision);
   assert.ok(sameScope(updates[0].form,configured));
-  assert.equal(closed,true);
+  assert.equal(committed,true);
   const moved = settingsForSave({ ...configured,personalProjectIds:[],officeProjectIds:[],paused:[workspace.source],
     readers:[{ source:workspace.source,provider:"api:test",model:"two" }] },options);
   assert.deepEqual(moved.next.paused,[workspace.source]);

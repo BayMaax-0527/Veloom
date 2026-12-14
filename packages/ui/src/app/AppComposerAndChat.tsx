@@ -53,8 +53,6 @@ export function renderAppComposer(
     setQuickAttachments,
     quickSources,
     settingsOpen,
-    setSettingsOpen,
-    setSettingsSection,
     navTab,
   } = app;
   const canReference = activeSessionId ? activeSession?.id === activeSessionId &&
@@ -133,12 +131,10 @@ export function renderAppComposer(
       onSelectThoughtLevel={(level) => void actions.handleSelectThoughtLevel(level)}
       onSelectMode={(modeId) => void actions.handleSelectMode(modeId)}
       onOpenEngineSettings={() => {
-        setSettingsSection("engines");
-        setSettingsOpen(true);
+        app.openSettings("providers");
       }}
       onOpenSpeechSettings={() => {
-        setSettingsSection("speech");
-        setSettingsOpen(true);
+        app.openSettings("speech");
       }}
       onSend={() => void actions.handleSend(inline)}
       onQueueSend={!inline ? chatMemory.enqueueFollowUp : undefined}

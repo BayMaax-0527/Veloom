@@ -13,7 +13,13 @@ function localTime(value?: string) {
   return new Date(value).toLocaleString("zh-CN",{ month:"numeric",day:"numeric",hour:"2-digit",minute:"2-digit" });
 }
 
-export function CoreSettingsAutomation({ options,form,patch,status }: ScopeProps & { status?: BackgroundStatus }) {
+export function CoreSettingsAutomation({
+  options,
+  form,
+  patch,
+  status,
+  onOpenGeneralSettings,
+}: ScopeProps & { status?: BackgroundStatus; onOpenGeneralSettings?: () => void }) {
   const settings = form.automation ?? manualOnly;
   const set = (values: Partial<CoreAutomation>) => patch({ automation:{ ...settings,...values } });
   const disabled = !options.enabled;
@@ -46,7 +52,19 @@ export function CoreSettingsAutomation({ options,form,patch,status }: ScopeProps
       <label className="vl-settings-row lc-toggle">
         <input type="checkbox" role="switch" className="vl-switch" checked={settings.independent} onChange={e => set({ independent:e.target.checked })}/>
         <span className="vl-setting-label">退出 Veloom 后继续运行
-          <small>退出应用后另起独立后台进程，按已授权的范围和模型更新。开机自动启动需在「设置 → 常规与外观」另行开启。</small></span>
+          <small>退出应用后另起独立后台进程，按已授权的范围和模型更新。开机自动启动需在{onOpenGeneralSettings ? (
+            <button
+              type="button"
+              className="vl-inline-link-btn"
+              onClick={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                onOpenGeneralSettings();
+              }}
+            >
+              「设置 → 常规」
+            </button>
+          ) : "「设置 → 常规」"}另行开启。</small></span>
       </label>
       {settings.independent && !active && <small>尚未开启定期或变化更新。</small>}
       {(active || settings.independent) && <p className="lc-settings-cost">自动整理会调用所选模型，可能产生费用。定期更新按本机时间运行。</p>}

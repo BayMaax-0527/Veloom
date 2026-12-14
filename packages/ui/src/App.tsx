@@ -9,6 +9,7 @@ import { AppModalsHost } from "./app/AppModalsHost.js";
 import { AppQuickChat } from "./app/AppQuickChat.js";
 import { AppRightPaneHost } from "./app/AppRightPaneHost.js";
 import { AppTitlebar } from "./app/AppTitlebar.js";
+import { normalizeSettingsSection } from "./components/SettingsView.js";
 import { LOOM_OVERVIEW_PATH, buildProjectReference } from "./app/AppTypes.js";
 import {
   AppPluginsPage,
@@ -108,8 +109,7 @@ export function App() {
     if (!window.veloom?.loom2?.onTrayNavigate) return;
     return window.veloom.loom2.onTrayNavigate(async (payload) => {
       if (payload.settingsSection) {
-        app.setSettingsSection(payload.settingsSection as Parameters<typeof app.setSettingsSection>[0]);
-        app.setSettingsOpen(true);
+        app.openSettings(normalizeSettingsSection(payload.settingsSection));
         if (!payload.tab) return;
       }
       if (!payload.tab) return;
@@ -474,6 +474,9 @@ export function App() {
               onSearchQueryChange={(q) => loom.setLoomDocSearchQuery(q)}
               onPickProject={() => void actions.handlePickProject()}
               onOpenPlugins={() => nav.openPluginHome()}
+              onOpenLoomSettings={(tab, date) =>
+                app.openSettings("loom", { loomTab: tab ?? "sources", loomDate: date })
+              }
               onSubViewChange={(view) => loom.setLoomSubView(view)}
               onOpenStarMap={() => {
                 loom.setLoomSelectedDocId(null);

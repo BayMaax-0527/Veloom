@@ -1,5 +1,7 @@
 import React, { useCallback } from "react";
 import "./SettingsPanels.css";
+import "./SettingsProviders.css";
+import type { CoreState } from "../../../shared/src/LoomCoreTypes.js";
 import type {
   AppPreferences,
   AppPreferencesPatch,
@@ -9,19 +11,21 @@ import type {
 } from "../../../shared/src/Types.js";
 import { useFloatingToast } from "./FloatingToast.js";
 import { LightUsageSection } from "./LightUsageSection.js";
-import { SettingsAgentSection } from "./SettingsAgentSection.js";
+import { SettingsChatAgentSection } from "./SettingsChatAgentSection.js";
 import { SettingsDataStorageSection } from "./SettingsDataStorageSection.js";
 import { SettingsGeneralSection } from "./SettingsGeneralSection.js";
-import { SettingsModelsSection } from "./SettingsModelsSection.js";
+import { SettingsLoomSection, type LoomSettingsSubTab } from "./SettingsLoomSection.js";
 import { SettingsNetworkEnvSection } from "./SettingsNetworkEnvSection.js";
 import { SettingsNotificationsSection } from "./SettingsNotificationsSection.js";
+import { SettingsProvidersSection, type ProvidersSubTab } from "./SettingsProvidersSection.js";
 import { SettingsSecuritySection } from "./SettingsSecuritySection.js";
 import { SettingsSpeechSection } from "./SettingsSpeechSection.js";
 
 export type SettingsSection =
   | "general"
-  | "engines"
-  | "agent"
+  | "providers"
+  | "chat"
+  | "loom"
   | "speech"
   | "security"
   | "notifications"
@@ -29,9 +33,43 @@ export type SettingsSection =
   | "data"
   | "usage";
 
+export type { LoomSettingsSubTab, ProvidersSubTab };
+
+export interface SettingsNavigateOptions {
+  providersTab?: ProvidersSubTab;
+  loomTab?: LoomSettingsSubTab;
+  loomDate?: string;
+}
+
+export function normalizeSettingsSection(raw?: string | null): SettingsSection {
+  if (raw === "engines" || raw === "providers") return "providers";
+  if (raw === "agent" || raw === "chat") return "chat";
+  if (
+    raw === "general" ||
+    raw === "loom" ||
+    raw === "speech" ||
+    raw === "security" ||
+    raw === "notifications" ||
+    raw === "network" ||
+    raw === "data" ||
+    raw === "usage"
+  ) {
+    return raw;
+  }
+  return "general";
+}
+
 interface Props {
   inModal?: boolean;
   section: SettingsSection;
+  providersTab?: ProvidersSubTab;
+  loomTab?: LoomSettingsSubTab;
+  loomRequestedDate?: string;
+  loomState?: CoreState | null;
+  loomRefreshSignal?: number;
+  loomRunningCycle?: boolean;
+  onRefreshLoom?: () => Promise<void>;
+  onNavigateSection?: (section: SettingsSection, opts?: SettingsNavigateOptions) => void;
   themePreference: ThemePreference;
   onChangeThemePreference: (theme: ThemePreference) => void;
   preferences: AppPreferences;
@@ -46,6 +84,14 @@ interface Props {
 export function SettingsView({
   inModal = false,
   section,
+  providersTab = "acp",
+  loomTab = "models",
+  loomRequestedDate,
+  loomState = null,
+  loomRefreshSignal = 0,
+  loomRunningCycle = false,
+  onRefreshLoom,
+  onNavigateSection,
   themePreference,
   onChangeThemePreference,
   preferences,
@@ -64,6 +110,8 @@ export function SettingsView({
     [toast]
   );
 
+  const noopRefreshLoom = useCallback(async () => {}, []);
+
   return (
     <div className={inModal ? "vl-settings-page" : "ext-page"}>
       <div className={inModal ? "vl-settings-inner" : "ext-container"}>
@@ -78,8 +126,9 @@ export function SettingsView({
           />
         )}
 
-        {section === "engines" && (
-          <SettingsModelsSection
+        {section === "providers" && (
+          <SettingsProvidersSection
+            initialTab={providersTab}
             preferences={preferences}
             onUpdatePreferences={onUpdatePreferences}
             providers={providers}
@@ -88,10 +137,37 @@ export function SettingsView({
           />
         )}
 
-        {section === "agent" && (
-          <SettingsAgentSection
+        {section === "chat" && (
+          <SettingsChatAgentSection
+            preferences={preferences}
+            providers={providers}
+            onUpdatePreferences={onUpdatePreferences}
+            onOpenProviders={
+              onNavigateSection
+                ? (tab) => onNavigateSection("providers", tab ? { providersTab: tab } : undefined)
+                : undefined
+            }
+            onNotice={handleNotice}
+          />
+        )}
+
+        {section === "loom" && (
+          <SettingsLoomSection
+            initialTab={loomTab}
+            requestedDate={loomRequestedDate}
+            loomState={loomState}
+            refreshSignal={loomRefreshSignal}
+            runningCycle={loomRunningCycle}
+            providers={providers}
             preferences={preferences}
             onUpdatePreferences={onUpdatePreferences}
+            onRefreshLoom={onRefreshLoom ?? noopRefreshLoom}
+            onOpenProviders={
+              onNavigateSection ? () => onNavigateSection("providers") : undefined
+            }
+            onOpenGeneralSettings={
+              onNavigateSection ? () => onNavigateSection("general") : undefined
+            }
             onNotice={handleNotice}
           />
         )}
@@ -100,6 +176,11 @@ export function SettingsView({
           <SettingsSpeechSection
             preferences={preferences}
             onUpdatePreferences={onUpdatePreferences}
+            onOpenApiProviders={
+              onNavigateSection
+                ? () => onNavigateSection("providers", { providersTab: "api" })
+                : undefined
+            }
             onNotice={handleNotice}
           />
         )}
@@ -110,6 +191,11 @@ export function SettingsView({
           <SettingsNotificationsSection
             preferences={preferences}
             onUpdatePreferences={onUpdatePreferences}
+            onOpenLoomUpdates={
+              onNavigateSection
+                ? () => onNavigateSection("loom", { loomTab: "updates" })
+                : undefined
+            }
           />
         )}
 
