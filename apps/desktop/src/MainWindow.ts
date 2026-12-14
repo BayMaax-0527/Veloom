@@ -9,6 +9,7 @@ import {
 import { attachWindowResilience } from "./CrashGuard.js";
 import { isAllowedGuestUrl, registerVeloomMediaProtocol } from "./MediaSession.js";
 import { assertInsideProject, type MainRuntime, registeredRoot, sendEvent } from "./MainRuntime.js";
+import { platformAdapter } from "./PlatformAdapter.js";
 import { showQuickCaptureWindow } from "./QuickCaptureWindow.js";
 import { attachWindowStatePersistence, loadWindowState } from "./WindowState.js";
 
@@ -265,10 +266,9 @@ export function registerMediaProtocol(rt: MainRuntime): void {
 }
 
 export function createWindow(rt: MainRuntime): void {
-  const windowIcon =
-    process.platform !== "darwin"
-      ? loadNativeAppIcon(nativeImage, rt.appRoot, resolveSystemAppearance(nativeTheme)) ?? undefined
-      : undefined;
+  const windowIcon = platformAdapter.needsWindowIcon
+    ? loadNativeAppIcon(nativeImage, rt.appRoot, resolveSystemAppearance(nativeTheme)) ?? undefined
+    : undefined;
   const savedBounds = rt.dataDir ? loadWindowState(rt.dataDir) : { width: 1360, height: 860 };
   rt.mainWindow = new BrowserWindow({
     x: savedBounds.x,
@@ -279,8 +279,8 @@ export function createWindow(rt: MainRuntime): void {
     minHeight: 640,
     title: "Veloom",
     icon: windowIcon,
-    titleBarStyle: process.platform === "darwin" ? "hiddenInset" : "default",
-    trafficLightPosition: process.platform === "darwin" ? { x: 16, y: 18 } : undefined,
+    titleBarStyle: platformAdapter.titleBarStyle,
+    trafficLightPosition: platformAdapter.trafficLightPosition,
     backgroundColor: "#f7f7f7",
     webPreferences: {
       preload: join(rt.appRoot, "dist", "desktop", "preload.cjs"),

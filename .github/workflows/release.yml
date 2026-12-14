@@ -1,0 +1,103 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+  workflow_dispatch:
+    inputs:
+      strict_signing:
+        description: "Require code signing & notarization credentials"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run check:rules
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm run build
+      - run: npm run test:ui
+      - run: npm run test:loom-eval
+      - run: npm run test:audit
+
+  package:
+    needs: verify
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: macos
+            os: macos-15
+            arch: arm64
+          - target: windows
+            os: windows-latest
+            arch: x64
+          - target: linux
+            os: ubuntu-latest
+            arch: x64
+    runs-on: ${{ matrix.os }}
+    env:
+      CSC_LINK: ${{ secrets.CSC_LINK }}
+      CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+      WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+      WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+      APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+      APPLE_ID: ${{ secrets.APPLE_ID }}
+      APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+      APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+      APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+      APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+      VELOOM_UPDATE_FEED_URL: ${{ vars.VELOOM_UPDATE_FEED_URL }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Release preflight (${{ matrix.target }})
+        shell: bash
+        run: |
+          STRICT_FLAG=""
+          if [[ "${{ github.ref_type }}" == "tag" || "${{ inputs.strict_signing }}" == "true" ]]; then
+            STRICT_FLAG="--strict"
+          fi
+          npx tsx scripts/VerifyReleaseEnv.ts --target "${{ matrix.target }}" $STRICT_FLAG
+      - run: npm run build
+      - name: Package macOS arm64 desktop app
+        if: matrix.target == 'macos'
+        run: npx tsx scripts/PackageDesktop.ts
+      - name: Collect checksums
+        shell: bash
+        run: |
+          mkdir -p release/checksums
+          if [[ "${{ matrix.target }}" == "macos" && -d "release" ]]; then
+            find release -maxdepth 2 -type f \( -name "*.dmg" -o -name "*.zip" -o -name "*.json" \) -print0 | xargs -0 shasum -a 256 > "release/checksums/sha256-${{ matrix.target }}-${{ matrix.arch }}.txt" || true
+          else
+            find dist -type f -print0 | xargs -0 sha256sum > "release/checksums/sha256-${{ matrix.target }}-${{ matrix.arch }}.txt" || true
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: veloom-${{ matrix.target }}-${{ matrix.arch }}
+          path: |
+            release/checksums/
+            dist/
+          retention-days: 14

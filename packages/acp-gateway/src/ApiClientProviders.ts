@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { UsageInfo } from "../../shared/src/Types.js";
-import { fetchWithRetry } from "./ApiClientRetry.js";
+import { fetchWithResilience } from "./LlmResilience.js";
 import { geminiThinkingConfig } from "./GeminiThinking.js";
 import {
   anthropicUsage,
@@ -94,7 +94,7 @@ export async function runOpenAiCompatibleTurn(options: RunApiTurnOptions): Promi
 
     const fetchImpl = options.fetchImpl ?? fetch;
     const sendRequest = () =>
-      fetchWithRetry({
+      fetchWithResilience({
         fetchImpl,
         url,
         init: {
@@ -107,6 +107,7 @@ export async function runOpenAiCompatibleTurn(options: RunApiTurnOptions): Promi
         signal,
         maxRetries: options.maxRetries,
         sleep: options.retrySleep,
+        breaker: options.breaker,
         onRetry: (info) => {
           const sec = (info.delayMs / 1000).toFixed(1);
           callbacks?.onStage?.(
@@ -413,7 +414,7 @@ export async function runAnthropicTurn(options: RunApiTurnOptions): Promise<{ st
     }
 
     const fetchImpl = options.fetchImpl ?? fetch;
-    const res = await fetchWithRetry({
+    const res = await fetchWithResilience({
       fetchImpl,
       url,
       init: {
@@ -426,6 +427,7 @@ export async function runAnthropicTurn(options: RunApiTurnOptions): Promise<{ st
       signal,
       maxRetries: options.maxRetries,
       sleep: options.retrySleep,
+      breaker: options.breaker,
       onRetry: (info) => {
         const sec = (info.delayMs / 1000).toFixed(1);
         callbacks?.onStage?.(
@@ -655,7 +657,7 @@ export async function runGeminiTurn(options: RunApiTurnOptions): Promise<{ stopR
     }
 
     const fetchImpl = options.fetchImpl ?? fetch;
-    const res = await fetchWithRetry({
+    const res = await fetchWithResilience({
       fetchImpl,
       url,
       init: {
@@ -668,6 +670,7 @@ export async function runGeminiTurn(options: RunApiTurnOptions): Promise<{ stopR
       signal,
       maxRetries: options.maxRetries,
       sleep: options.retrySleep,
+      breaker: options.breaker,
       onRetry: (info) => {
         const sec = (info.delayMs / 1000).toFixed(1);
         callbacks?.onStage?.(
