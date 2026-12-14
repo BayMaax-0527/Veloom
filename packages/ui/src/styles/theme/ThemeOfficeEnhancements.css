@@ -8,8 +8,8 @@
 }
 
 .vl-capsule-accent {
-  background: var(--vl-accent-blue-soft);
-  color: var(--vl-accent-blue);
+  background: var(--vl-accent-soft);
+  color: var(--vl-accent);
   border-color: transparent;
 }
 
@@ -24,7 +24,7 @@
   gap: 8px;
   max-width: min(480px, 100%);
   padding: 8px;
-  border-radius: 12px;
+  border-radius: var(--vl-radius-md);
   border: var(--vl-border-width) solid var(--vl-border);
   background: var(--vl-surface);
 }
@@ -34,7 +34,7 @@
   border: 0;
   background: transparent;
   cursor: zoom-in;
-  border-radius: 8px;
+  border-radius: var(--vl-radius-sm);
   overflow: hidden;
   display: block;
 }
@@ -44,7 +44,7 @@
   max-width: 100%;
   max-height: 360px;
   object-fit: contain;
-  border-radius: 8px;
+  border-radius: var(--vl-radius-sm);
 }
 
 .tl-image-actions {
@@ -52,7 +52,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  font-size: 12px;
+  font-size: var(--vl-text-xs);
   color: var(--vl-muted);
 }
 
@@ -83,7 +83,7 @@ html.vl-float-root #root {
 .vl-float-card {
   display: flex;
   flex-direction: column;
-  border-radius: 14px;
+  border-radius: var(--vl-radius-lg);
   border: 1px solid var(--vl-border-strong);
   background: var(--vl-surface);
   color: var(--vl-ink);
@@ -93,8 +93,8 @@ html.vl-float-root #root {
 }
 
 .vl-float-card.is-dragging {
-  border-color: var(--vl-accent-blue);
-  box-shadow: inset 0 0 0 1.5px var(--vl-accent-blue);
+  border-color: var(--vl-accent);
+  box-shadow: inset 0 0 0 1.5px var(--vl-accent);
 }
 
 .vl-float-head {
@@ -102,7 +102,7 @@ html.vl-float-root #root {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 9px 10px 8px 12px;
+  padding: 8px 10px 8px 12px;
   border-bottom: var(--vl-border-width) solid var(--vl-border);
   -webkit-app-region: drag;
   user-select: none;
@@ -111,59 +111,9 @@ html.vl-float-root #root {
 .vl-float-head-left {
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 8px;
   min-width: 0;
   flex: 1;
-}
-
-.vl-float-mark {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 22px;
-  height: 22px;
-  border-radius: 7px;
-  background: var(--vl-accent-blue-soft);
-  color: var(--vl-accent-blue);
-  flex-shrink: 0;
-}
-
-.vl-float-space-select {
-  -webkit-app-region: no-drag;
-  max-width: 176px;
-  padding: 3px 8px;
-  border-radius: 7px;
-  border: var(--vl-border-width) solid var(--vl-border);
-  background: var(--vl-subtle);
-  color: var(--vl-ink);
-  font-size: 12.5px;
-  font-weight: 500;
-  cursor: pointer;
-  outline: none;
-}
-
-.vl-float-space-select:hover,
-.vl-float-space-select:focus-visible {
-  border-color: var(--vl-border-strong);
-  background: var(--vl-hover-solid);
-}
-
-.vl-float-space-empty {
-  font-size: 12.5px;
-  color: var(--vl-muted);
-}
-
-.vl-float-engine-pill {
-  font-size: 11px;
-  padding: 2px 8px;
-  border-radius: 999px;
-  corner-shape: round;
-  background: var(--vl-subtle);
-  color: var(--vl-ink-2);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  min-width: 0;
 }
 
 .vl-float-close {
@@ -173,7 +123,7 @@ html.vl-float-root #root {
   justify-content: center;
   width: 26px;
   height: 26px;
-  border-radius: 7px;
+  border-radius: var(--vl-radius-sm);
   border: 0;
   background: transparent;
   color: var(--vl-icon);
@@ -194,7 +144,7 @@ html.vl-float-root #root {
   color: var(--vl-ink);
   padding: 12px 14px 10px;
   font-family: inherit;
-  font-size: 14px;
+  font-size: var(--vl-text-md);
   line-height: 1.55;
   resize: none;
   outline: none;
@@ -221,18 +171,18 @@ html.vl-float-root #root {
   gap: 6px;
   max-width: 100%;
   padding: 4px 6px;
-  border-radius: 9px;
+  border-radius: var(--vl-radius-sm);
   border: var(--vl-border-width) solid var(--vl-border);
   background: var(--vl-subtle);
   color: var(--vl-ink);
-  font-size: 12px;
+  font-size: var(--vl-text-xs);
 }
 
 .vl-float-chip-thumb {
   width: 22px;
   height: 22px;
   object-fit: cover;
-  border-radius: 5px;
+  border-radius: var(--vl-radius-xs);
   border: var(--vl-border-width) solid var(--vl-border);
   flex-shrink: 0;
 }
@@ -252,10 +202,10 @@ html.vl-float-root #root {
 .vl-float-chip-tag {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
-  font-size: 11px;
+  gap: 4px;
+  font-size: var(--vl-text-2xs);
   padding: 1px 6px;
-  border-radius: 999px;
+  border-radius: var(--vl-radius-pill);
   corner-shape: round;
   border: var(--vl-border-width) solid var(--vl-border);
   background: var(--vl-surface);
@@ -266,10 +216,10 @@ html.vl-float-root #root {
 .vl-float-disposition-btn {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
-  font-size: 11px;
-  padding: 1px 7px;
-  border-radius: 999px;
+  gap: 4px;
+  font-size: var(--vl-text-2xs);
+  padding: 1px 8px;
+  border-radius: var(--vl-radius-pill);
   corner-shape: round;
   border: var(--vl-border-width) solid var(--vl-border);
   background: var(--vl-surface);
@@ -285,9 +235,9 @@ html.vl-float-root #root {
 }
 
 .vl-float-disposition-btn.is-copy {
-  background: var(--vl-accent-blue-soft);
-  border-color: var(--vl-accent-blue);
-  color: var(--vl-accent-blue);
+  background: var(--vl-accent-soft);
+  border-color: var(--vl-accent);
+  color: var(--vl-accent);
   font-weight: 500;
 }
 
@@ -297,7 +247,7 @@ html.vl-float-root #root {
   justify-content: center;
   width: 18px;
   height: 18px;
-  border-radius: 5px;
+  border-radius: var(--vl-radius-xs);
   border: 0;
   background: transparent;
   color: var(--vl-muted);
@@ -313,10 +263,10 @@ html.vl-float-root #root {
 .vl-float-error {
   margin: 0 12px 8px;
   padding: 6px 10px;
-  border-radius: 8px;
+  border-radius: var(--vl-radius-sm);
   background: var(--vl-danger-soft);
   color: var(--vl-danger);
-  font-size: 12px;
+  font-size: var(--vl-text-xs);
 }
 
 .vl-float-foot {
@@ -340,13 +290,13 @@ html.vl-float-root #root {
 .vl-float-attach-btn {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  padding: 5px 9px;
-  border-radius: 8px;
+  gap: 4px;
+  padding: 4px 8px;
+  border-radius: var(--vl-radius-sm);
   border: var(--vl-border-width) solid var(--vl-border);
   background: var(--vl-surface);
   color: var(--vl-ink-2);
-  font-size: 12px;
+  font-size: var(--vl-text-xs);
   cursor: pointer;
   white-space: nowrap;
   flex-shrink: 0;
@@ -358,7 +308,7 @@ html.vl-float-root #root {
 }
 
 .vl-float-hint {
-  font-size: 11.5px;
+  font-size: var(--vl-text-xs);
   color: var(--vl-muted);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -370,11 +320,11 @@ html.vl-float-root #root {
   align-items: center;
   gap: 6px;
   padding: 6px 12px;
-  border-radius: 9px;
+  border-radius: var(--vl-radius-sm);
   border: 0;
   background: var(--primary-bg);
   color: var(--primary-fg);
-  font-size: 12.5px;
+  font-size: var(--vl-text-xs);
   font-weight: 500;
   cursor: pointer;
   white-space: nowrap;
@@ -393,9 +343,9 @@ html.vl-float-root #root {
 
 .vl-float-submit kbd {
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  font-size: 10.5px;
+  font-size: var(--vl-text-2xs);
   padding: 1px 4px;
-  border-radius: 4px;
+  border-radius: var(--vl-radius-xs);
   opacity: 0.78;
 }
 
@@ -406,23 +356,17 @@ html.vl-float-root #root {
   gap: 10px;
 }
 
-.vl-inbox-day-pills {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
 .vl-inbox-day-pill {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
   padding: 4px 10px;
-  border-radius: 999px;
+  border-radius: var(--vl-radius-pill);
   corner-shape: round;
   border: var(--vl-border-width) solid var(--vl-border);
   background: var(--vl-subtle);
   color: var(--vl-ink-2);
-  font-size: 12px;
+  font-size: var(--vl-text-xs);
   cursor: pointer;
   transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
 }
@@ -433,19 +377,19 @@ html.vl-float-root #root {
 }
 
 .vl-inbox-day-pill.active {
-  background: var(--vl-accent-blue-soft);
-  border-color: var(--vl-accent-blue);
-  color: var(--vl-accent-blue);
+  background: var(--vl-accent-soft);
+  border-color: var(--vl-accent);
+  color: var(--vl-accent);
   font-weight: 500;
 }
 
 .vl-inbox-day-count {
-  font-size: 11px;
+  font-size: var(--vl-text-2xs);
   color: var(--vl-muted);
 }
 
 .vl-inbox-day-pill.active .vl-inbox-day-count {
-  color: var(--vl-accent-blue);
+  color: var(--vl-accent);
 }
 
 .vl-inbox-day-viewer {
@@ -453,7 +397,7 @@ html.vl-float-root #root {
   flex-direction: column;
   gap: 8px;
   padding: 10px 12px;
-  border-radius: 10px;
+  border-radius: var(--vl-radius-md);
   border: var(--vl-border-width) solid var(--vl-border);
   background: var(--vl-subtle);
 }
@@ -464,7 +408,7 @@ html.vl-float-root #root {
   justify-content: space-between;
   gap: 8px;
   flex-wrap: wrap;
-  font-size: 12.5px;
+  font-size: var(--vl-text-sm);
   color: var(--vl-ink);
 }
 
@@ -473,11 +417,11 @@ html.vl-float-root #root {
   max-height: 220px;
   overflow-y: auto;
   padding: 8px 10px;
-  border-radius: 8px;
+  border-radius: var(--vl-radius-sm);
   border: var(--vl-border-width) solid var(--vl-border);
   background: var(--vl-surface);
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  font-size: 12px;
+  font-size: var(--vl-text-xs);
   line-height: 1.55;
   color: var(--vl-ink);
   white-space: pre-wrap;
@@ -489,7 +433,7 @@ html.vl-float-root #root {
   flex-wrap: wrap;
   align-items: center;
   gap: 6px;
-  font-size: 11.5px;
+  font-size: var(--vl-text-xs);
   color: var(--vl-muted);
 }
 
@@ -498,12 +442,12 @@ html.vl-float-root #root {
   align-items: center;
   gap: 4px;
   padding: 2px 8px;
-  border-radius: 999px;
+  border-radius: var(--vl-radius-pill);
   corner-shape: round;
   border: var(--vl-border-width) solid var(--vl-border);
   background: var(--vl-surface);
   color: var(--vl-ink-2);
-  font-size: 11.5px;
+  font-size: var(--vl-text-xs);
   cursor: pointer;
 }
 
@@ -525,13 +469,13 @@ html.vl-float-root #root {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 5px 11px;
-  border-radius: 999px;
+  padding: 4px 12px;
+  border-radius: var(--vl-radius-pill);
   corner-shape: round;
   border: var(--vl-border-width) solid var(--vl-border);
   background: var(--vl-warn-soft);
   color: var(--vl-warn-label);
-  font-size: 12px;
+  font-size: var(--vl-text-xs);
   cursor: pointer;
   transition: opacity 0.14s ease;
 }
@@ -560,110 +504,23 @@ html.vl-float-root #root {
   justify-content: space-between;
   gap: 8px;
   padding: 6px 10px;
-  border-radius: 8px;
+  border-radius: var(--vl-radius-sm);
   background: var(--vl-subtle);
-  font-size: 12px;
+  font-size: var(--vl-text-xs);
   color: var(--vl-ink-2);
 }
 
 .vl-shortcut-item kbd {
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  font-size: 11px;
+  font-size: var(--vl-text-2xs);
   padding: 2px 6px;
-  border-radius: 5px;
+  border-radius: var(--vl-radius-xs);
   background: var(--vl-surface);
   border: var(--vl-border-width) solid var(--vl-border);
   color: var(--vl-ink);
 }
 
 /* Loom Config Dual-Pane Modal, Source Rows & Work/Personal Domain Isolation Controls */
-.vl-loom-doc-crumb {
-  font-size: 12.5px;
-  color: var(--vl-muted);
-  max-width: 280px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.vl-loom-more-wrap {
-  position: relative;
-}
-
-.vl-loom-more-menu {
-  position: absolute;
-  top: calc(100% + 6px);
-  right: 0;
-  min-width: 172px;
-  z-index: 40;
-}
-
-.vl-loom-src-info {
-  min-width: 0;
-  flex: 1;
-}
-
-.vl-loom-src-info .vl-setting-label {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
-}
-
-.vl-loom-src-info p {
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.vl-loom-src-controls {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  flex-shrink: 0;
-}
-
-.vl-loom-src-group {
-  display: flex;
-  flex-direction: column;
-}
-
-.vl-loom-src-drawer {
-  padding: 0 14px 12px;
-  border-top: var(--vl-border-width) solid var(--vl-border-l1);
-}
-
-.vl-loom-src-scope-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 0 14px 12px;
-}
-
-.vl-loom-inline-form {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 12px 14px 14px;
-  border-top: var(--vl-border-width) solid var(--vl-border-l1);
-  background: var(--vl-subtle);
-}
-
-.vl-loom-quick-rule {
-  padding: 10px 12px;
-  border-bottom: var(--vl-border-width) solid var(--vl-border-l1);
-}
-
-.vl-loom-quick-rule-bar {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.vl-loom-quick-rule-bar .lv2-input {
-  flex: 1;
-  min-width: 0;
-}
-
 .vl-settings-row.is-muted {
   opacity: 0.58;
 }
@@ -681,22 +538,22 @@ html.vl-float-root #root {
   display: inline-flex;
   align-items: center;
   padding: 2px;
-  border-radius: 999px;
+  border-radius: var(--vl-radius-pill);
   corner-shape: round;
   background: var(--vl-capsule-bg);
-  border: 0.5px solid var(--vl-capsule-stroke);
+  border: var(--vl-border-width) solid var(--vl-capsule-stroke);
   gap: 2px;
 }
 
 .vl-domain-toggle button,
 .vl-float-domain-toggle button {
-  padding: 2px 9px;
-  border-radius: 999px;
+  padding: 2px 8px;
+  border-radius: var(--vl-radius-pill);
   corner-shape: round;
   border: 0;
   background: transparent;
   color: var(--vl-ink-2);
-  font-size: 11.5px;
+  font-size: var(--vl-text-xs);
   font-weight: 400;
   line-height: 1.4;
   white-space: nowrap;
@@ -716,29 +573,3 @@ html.vl-float-root #root {
   color: var(--vl-ink);
   font-weight: 500;
 }
-
-.vl-domain-badge {
-  display: inline-flex;
-  align-items: center;
-  padding: 1px 6px;
-  border-radius: 999px;
-  corner-shape: round;
-  font-size: 10.5px;
-  font-weight: 500;
-  line-height: 1.4;
-  white-space: nowrap;
-}
-
-.vl-domain-badge.is-work {
-  background: var(--vl-subtle);
-  color: var(--vl-ink-2);
-  border: var(--vl-border-width) solid var(--vl-border);
-}
-
-.vl-domain-badge.is-personal {
-  background: var(--vl-accent-blue-soft);
-  color: var(--vl-accent-blue);
-  border: var(--vl-border-width) solid transparent;
-}
-
-

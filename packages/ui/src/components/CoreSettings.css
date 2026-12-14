@@ -1,15 +1,16 @@
+@layer components {
 /* Settings share the host's panel, capsule tabs, grouped rows and footer controls. */
 .lc-config {
   --lc-rule: var(--vl-modal-hair);
   --lc-warn: var(--vl-warning-ink);
   font: inherit;
-  font-size: 13px;
+  font-size: var(--vl-text-sm);
   line-height: 1.5;
   overflow-wrap: anywhere;
 }
 .lc-config .vl-loom-cfg-scroll { overscroll-behavior: contain; }
 .lc-config :where(button, summary, select, input, textarea):focus-visible {
-  outline: 2px solid var(--vl-accent-blue);
+  outline: 2px solid var(--vl-accent);
   outline-offset: 2px;
 }
 .lc-config .lc-settings-body {
@@ -24,7 +25,7 @@
 .lc-config .lc-settings-body[disabled] { opacity: .8; }
 .lc-config small, .lc-config .lc-settings-hint {
   display: block;
-  font-size: 12px;
+  font-size: var(--vl-text-xs);
   line-height: 1.55;
   font-weight: 400;
   color: var(--vl-ink-2);
@@ -33,7 +34,7 @@
 .lc-config .vl-settings-section > header h3 {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
+  gap: 8px;
   margin: 0;
 }
 .lc-config .vl-settings-list > :is(.lc-settings-hint, small, .lc-settings-cost) { padding: 10px 18px; }
@@ -49,8 +50,8 @@
   border: .5px solid var(--vl-modal-stroke);
   border-radius: var(--vl-radius-sm);
   box-sizing: border-box;
-  padding: 7px 11px;
-  font-size: 13px;
+  padding: 8px 12px;
+  font-size: var(--vl-text-sm);
   font-weight: 400;
   width: 100%;
   min-width: 0;
@@ -60,11 +61,11 @@
 .lc-config .lc-pair input { margin-top: 6px; }
 .lc-config input[type="search"] { width: calc(100% - 36px); margin: 6px 18px; }
 .lc-config :is(input, textarea)::placeholder { color: var(--vl-ink-2); }
-.lc-config .lc-config-intro { margin: 4px 3px -4px; }
-.lc-config .lc-config-intro strong { font-size: 14px; font-weight: 600; }
+.lc-config .lc-config-intro { margin: 4px 4px -4px; }
+.lc-config .lc-config-intro strong { font-size: var(--vl-text-md); font-weight: 600; }
 .lc-config .lc-config-intro small { margin-top: 4px; }
 .lc-config .vl-settings-list > :is(.lc-check, .lc-source-choice, .lc-managed) {
-  padding: 11px 18px;
+  padding: 12px 18px;
 }
 .lc-config .vl-settings-list > :is(.lc-check, .lc-source-choice, .lc-managed) + :is(.lc-check, .lc-source-choice, .lc-managed) {
   border-top: .5px solid var(--lc-rule);
@@ -74,7 +75,7 @@
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: 5px 12px;
+  gap: 4px 12px;
   min-height: 26px;
 }
 .lc-config .lc-check label {
@@ -108,14 +109,14 @@
 .lc-config .lc-source-choice .lc-bar > span { flex: 1 1 12em; min-width: 0; font-weight: 500; }
 .lc-config .lc-source-choice .lc-bar > span small { display: inline; margin-inline-start: 6px; }
 .lc-config .lc-source-choice > small { margin-top: 4px; }
-.lc-config .lc-child-choice { margin-inline-start: 25px; margin-top: 6px; font-size: 12px; }
+.lc-config .lc-child-choice { margin-inline-start: 25px; margin-top: 6px; font-size: var(--vl-text-xs); }
 .lc-config .lc-child-choice label { font-weight: 400; }
-.lc-config .lc-settings-cost { margin: 0; font-size: 12px; }
+.lc-config .lc-settings-cost { margin: 0; font-size: var(--vl-text-xs); }
 .lc-config :is(.lc-settings-cost, .lc-warn, .lc-alert) { color: var(--lc-warn); }
-.lc-config .lc-automation-state { padding: 0 3px; }
-.lc-config .lc-automation-state span { display: inline-flex; align-items: center; gap: 8px; font-weight: 550; }
+.lc-config .lc-automation-state { padding: 0 4px; }
+.lc-config .lc-automation-state span { display: inline-flex; align-items: center; gap: 8px; font-weight: 500; }
 .lc-config .lc-automation-state i { height: 7px; width: 7px; border-radius: 50%; background: var(--vl-muted); }
-.lc-config .lc-automation-state i[data-active=true] { background: var(--vl-accent-blue); }
+.lc-config .lc-automation-state i[data-active=true] { background: var(--vl-accent); }
 .lc-config .lc-toggle { cursor: pointer; }
 .lc-config .lc-toggle small { margin-top: 2px; }
 .lc-config input.vl-switch {
@@ -134,35 +135,36 @@
   corner-shape: round;
   transition: transform 150ms var(--vl-ease);
 }
-.lc-config .lc-managed > small { margin-top: 3px; }
+.lc-config .lc-managed > small { margin-top: 4px; }
 .lc-config .lc-source-actions { margin-top: 10px; }
 .lc-config .lc-source-actions .lc-clear { margin-inline-start: auto; color: var(--vl-danger); }
 .lc-config .lc-managed details { margin-top: 8px; }
-.lc-config .lc-managed summary { cursor: pointer; width: fit-content; color: var(--vl-ink-2); font-size: 12px; }
-.lc-config .lc-reader { margin-block: 7px; }
+.lc-config .lc-managed summary { cursor: pointer; width: fit-content; color: var(--vl-ink-2); font-size: var(--vl-text-xs); }
+.lc-config .lc-reader { margin-block: 8px; }
 .lc-config .lc-reader select { width: min(310px, 100%); }
-.lc-config .lc-alert { margin: 0 24px; font-size: 12px; overflow-y: auto; max-height: 6em; padding: 6px 0; }
+.lc-config .lc-alert { margin: 0 24px; font-size: var(--vl-text-xs); overflow-y: auto; max-height: 6em; padding: 6px 0; }
 .lc-config .lc-config-footer {
   border-top: .5px solid var(--lc-rule);
   display: flex;
   flex: none;
   justify-content: flex-end;
   align-items: center;
-  padding: 13px 24px;
+  padding: 12px 24px;
   gap: 10px;
 }
-.lc-config-footer .vl-modal-pill-btn { height: 32px; padding-inline: 16px; font-size: 13px; }
+.lc-config-footer .vl-modal-pill-btn { height: 32px; padding-inline: 16px; font-size: var(--vl-text-sm); }
 @media (max-width: 680px) {
   .lc-config .vl-loom-cfg-top { height: auto; grid-template-columns: minmax(0,1fr) auto; gap: 10px; padding: 12px 16px; }
   .lc-config .vl-loom-cfg-tabs { grid-column: 1 / -1; grid-row: 2; display: flex; }
-  .lc-config .vl-loom-cfg-tab { flex: 1; padding-inline: 4px; font-size: 12px; }
+  .lc-config .vl-loom-cfg-tab { flex: 1; padding-inline: 4px; font-size: var(--vl-text-xs); }
   .lc-config .vl-loom-cfg-scroll { padding: 16px; }
   .lc-config .lc-pair { grid-template-columns: minmax(0, 1fr); gap: 12px; }
 }
 @media (max-width: 420px) {
-  .lc-config .vl-loom-cfg-tabs { display: grid; grid-template-columns: repeat(2,1fr); border-radius: 15px; }
+  .lc-config .vl-loom-cfg-tabs { display: grid; grid-template-columns: repeat(2,1fr); border-radius: var(--vl-radius-lg); }
   .lc-config .vl-settings-row:not(.lc-toggle) { flex-wrap: wrap; gap: 8px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .lc-config input.vl-switch::before { transition: none; }
+}
 }

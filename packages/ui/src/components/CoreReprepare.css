@@ -1,3 +1,4 @@
+@layer components {
 .lc-proposal-actions:empty { display: none; }
 .lc-proposal-actions:not(:empty) { margin-top: 10px; }
 .lc-proposal-actions > :is(.lc-reprepare-review, [role="status"], .lc-alert) {
@@ -7,8 +8,8 @@
   margin: 2px 0 0;
 }
 .lc .lc-reprepare-review {
-  padding: 12px 0 4px; border-top: 1px solid var(--lc-rule);
-  font-size: 13px; line-height: 1.65;
+  padding: 12px 0 4px; border-top: var(--vl-border-width) solid var(--lc-rule);
+  font-size: var(--vl-text-sm); line-height: 1.65;
 }
 .lc .lc-reprepare-review > b { display: block; margin: 4px 0; }
 .lc .lc-reprepare-review > small.lc-reprepare-risk { color: var(--lc-warn); margin: 6px 0; }
@@ -20,7 +21,7 @@
 .lc .lc-plan-change .lc-row { flex-wrap: nowrap; }
 .lc .lc-plan-change .lc-bar { flex-wrap: nowrap; }
 .lc .lc-reprepare-review > small { display: block; }
-.lc .lc-plan-change { padding: 12px 0; border-top: 1px solid var(--lc-rule); }
+.lc .lc-plan-change { padding: 12px 0; border-top: var(--vl-border-width) solid var(--lc-rule); }
 .lc .lc-plan-change .lc-diff {
   padding: 0;
   margin: 8px 0 4px;
@@ -29,4 +30,5 @@
   overflow: visible;
   user-select: text;
 }
-.lc .lc-plan-change:last-of-type { margin-bottom: 14px; border-bottom: 1px solid var(--lc-rule); }
+.lc .lc-plan-change:last-of-type { margin-bottom: 14px; border-bottom: var(--vl-border-width) solid var(--lc-rule); }
+}

@@ -1,3 +1,4 @@
+@layer components {
 /* =========================================================
    ScheduleTaskEditor & ScheduleTiming — V3 Flat Grouped Form
    ========================================================= */
@@ -30,12 +31,12 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 0 3px;
+  padding: 0 4px;
 }
 
 .vl-sched-section-head h3 {
   margin: 0;
-  font-size: 12px;
+  font-size: var(--vl-text-xs);
   line-height: 18px;
   font-weight: 600;
   color: var(--vl-muted);
@@ -43,7 +44,7 @@
 }
 
 .vl-sched-section-meta {
-  font-size: 11.5px;
+  font-size: var(--vl-text-xs);
   color: var(--vl-caption);
   white-space: nowrap;
 }
@@ -57,13 +58,13 @@
 
 .vl-sched-tpl-pill {
   height: 28px;
-  padding: 0 11px;
-  border-radius: 999px;
+  padding: 0 12px;
+  border-radius: var(--vl-radius-pill);
   corner-shape: round;
-  border: 0.5px solid var(--vl-capsule-stroke);
+  border: var(--vl-border-width) solid var(--vl-capsule-stroke);
   background: var(--vl-modal-control);
   color: var(--vl-ink-2);
-  font-size: 12px;
+  font-size: var(--vl-text-xs);
   font-weight: 400;
   cursor: pointer;
   white-space: nowrap;
@@ -86,8 +87,8 @@
 /* Single-Layer Flat Grouped Surface */
 .vl-sched-group {
   background: var(--vl-modal-group);
-  border-radius: 15px;
-  border: 0.5px solid var(--vl-modal-hair);
+  border-radius: var(--vl-radius-lg);
+  border: var(--vl-border-width) solid var(--vl-modal-hair);
   overflow: hidden;
   display: flex;
   flex-direction: column;
@@ -98,7 +99,7 @@
 .vl-sched-switch-row,
 .vl-sched-tags-row,
 .vl-sched-note-row {
-  border-bottom: 0.5px solid var(--vl-modal-hair);
+  border-bottom: var(--vl-border-width) solid var(--vl-modal-hair);
 }
 
 .vl-sched-group > :last-child,
@@ -109,7 +110,7 @@
 .vl-sched-stack-row {
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 4px;
   padding: 12px 16px;
   transition: background-color 120ms ease;
 }
@@ -119,7 +120,7 @@
 }
 
 .vl-sched-stack-label {
-  font-size: 11.5px;
+  font-size: var(--vl-text-xs);
   font-weight: 500;
   color: var(--vl-muted);
 }
@@ -135,7 +136,7 @@
   background: transparent;
   color: var(--vl-ink);
   font-family: inherit;
-  font-size: 13.5px;
+  font-size: var(--vl-text-md);
   line-height: 1.5;
   outline: none;
 }
@@ -147,13 +148,13 @@
 .vl-sched-flush-textarea {
   resize: vertical;
   min-height: 76px;
-  font-size: 13px;
+  font-size: var(--vl-text-sm);
   line-height: 1.62;
 }
 
 .vl-sched-mono-input {
   font-family: var(--mono);
-  font-size: 12.5px;
+  font-size: var(--vl-text-xs);
   font-variant-numeric: tabular-nums;
 }
 
@@ -169,16 +170,16 @@
   justify-content: space-between;
   gap: 14px;
   min-height: 44px;
-  padding: 9px 16px;
-  font-size: 13px;
+  padding: 8px 16px;
+  font-size: var(--vl-text-sm);
 }
 
 .vl-sched-row-k {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
+  gap: 8px;
   color: var(--vl-ink-2);
-  font-size: 13px;
+  font-size: var(--vl-text-sm);
   font-weight: 400;
   flex-shrink: 0;
 }
@@ -198,7 +199,7 @@
 }
 
 .vl-sched-path strong {
-  font-size: 13px;
+  font-size: var(--vl-text-sm);
   font-weight: 500;
   color: var(--vl-ink);
   max-width: 100%;
@@ -208,7 +209,7 @@
 }
 
 .vl-sched-path small {
-  font-size: 11px;
+  font-size: var(--vl-text-2xs);
   color: var(--vl-muted);
   max-width: 100%;
   overflow: hidden;
@@ -219,10 +220,10 @@
 .vl-sched-inline-select {
   max-width: 64%;
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--vl-radius-sm);
   background: transparent;
   color: var(--vl-ink);
-  font-size: 13px;
+  font-size: var(--vl-text-sm);
   font-weight: 500;
   text-align: right;
   text-align-last: right;
@@ -249,12 +250,12 @@
 
 .vl-sched-time-input {
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--vl-radius-sm);
   padding: 4px 6px;
   background: transparent;
   color: var(--vl-ink);
   font-family: var(--mono);
-  font-size: 13px;
+  font-size: var(--vl-text-sm);
   font-weight: 500;
   font-variant-numeric: tabular-nums;
   outline: none;
@@ -270,7 +271,7 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  font-size: 12.5px;
+  font-size: var(--vl-text-xs);
   color: var(--vl-muted);
   font-variant-numeric: tabular-nums;
   text-align: right;
@@ -303,23 +304,23 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  font-size: 13px;
+  font-size: var(--vl-text-sm);
   font-weight: 500;
   color: var(--vl-ink);
 }
 
 .vl-sched-switch-copy p {
   margin: 2px 0 0;
-  font-size: 12px;
+  font-size: var(--vl-text-xs);
   line-height: 1.48;
   color: var(--vl-muted);
 }
 
 .vl-sched-req-tag {
-  font-size: 10.5px;
+  font-size: var(--vl-text-2xs);
   font-weight: 600;
   padding: 1px 6px;
-  border-radius: 999px;
+  border-radius: var(--vl-radius-pill);
   corner-shape: round;
   background: rgba(245, 158, 11, 0.16);
   color: var(--vl-warn-label);
@@ -329,7 +330,7 @@
 
 /* Inner Hairline Disclosures */
 .vl-sched-inner-disclosure {
-  border-bottom: 0.5px solid var(--vl-modal-hair);
+  border-bottom: var(--vl-border-width) solid var(--vl-modal-hair);
 }
 
 .vl-sched-disclosure-sum {
@@ -337,10 +338,10 @@
   align-items: center;
   gap: 8px;
   min-height: 42px;
-  padding: 9px 16px;
+  padding: 8px 16px;
   list-style: none;
   cursor: pointer;
-  font-size: 13px;
+  font-size: var(--vl-text-sm);
   font-weight: 400;
   color: var(--vl-ink);
   transition: background-color 120ms ease, color 120ms ease;
@@ -370,7 +371,7 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 12px;
+  font-size: var(--vl-text-xs);
   color: var(--vl-muted);
   font-weight: 400;
 }
@@ -386,7 +387,7 @@
 }
 
 .vl-sched-disclosure-body {
-  border-top: 0.5px solid var(--vl-modal-hair);
+  border-top: var(--vl-border-width) solid var(--vl-modal-hair);
   display: flex;
   flex-direction: column;
 }
@@ -394,7 +395,7 @@
 .vl-sched-tags-row,
 .vl-sched-note-row {
   padding: 10px 16px;
-  font-size: 12px;
+  font-size: var(--vl-text-xs);
   line-height: 1.5;
   color: var(--vl-muted);
 }
@@ -406,7 +407,7 @@
   flex-direction: column;
   gap: 10px;
   padding: 12px var(--schedule-gutter);
-  border-top: 0.5px solid var(--vl-modal-hair);
+  border-top: var(--vl-border-width) solid var(--vl-modal-hair);
   background: var(--vl-modal-canvas);
 }
 
@@ -416,17 +417,17 @@
   justify-content: space-between;
   gap: 10px;
   padding: 8px 10px 8px 12px;
-  border-radius: 12px;
+  border-radius: var(--vl-radius-md);
   background: var(--vl-warn-soft);
-  border: 0.5px solid rgba(245, 158, 11, 0.24);
+  border: var(--vl-border-width) solid rgba(245, 158, 11, 0.24);
 }
 
 .vl-sched-auth-copy {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
+  gap: 8px;
   min-width: 0;
-  font-size: 12px;
+  font-size: var(--vl-text-xs);
   line-height: 1.4;
   color: var(--vl-warn-label);
 }
@@ -452,7 +453,7 @@
 .vl-sched-perm-trigger {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
   max-width: 100%;
   padding: 0;
   margin: 0;
@@ -460,7 +461,7 @@
   background: transparent;
   color: var(--vl-ink-2);
   font: inherit;
-  font-size: 12px;
+  font-size: var(--vl-text-xs);
   line-height: 16px;
   font-weight: 400;
   cursor: pointer;
@@ -492,8 +493,8 @@
 
 .schedule-footer-actions .vl-modal-pill-btn {
   height: 32px;
-  padding: 0 15px;
-  font-size: 12.5px;
+  padding: 0 16px;
+  font-size: var(--vl-text-xs);
 }
 
 .schedule-footer-actions .vl-modal-pill-btn.is-primary:disabled {
@@ -505,7 +506,7 @@
 
 .vl-sched-block-hint {
   max-width: 100%;
-  font-size: 11.5px;
+  font-size: var(--vl-text-xs);
   line-height: 16px;
   color: var(--vl-muted);
   overflow: hidden;
@@ -515,6 +516,7 @@
 
 .schedule-editor-footer p {
   margin: 0;
-  font-size: 12px;
+  font-size: var(--vl-text-xs);
   overflow-wrap: anywhere;
+}
 }

@@ -59,8 +59,14 @@ export function useAppPreferences(params: {
   }, [theme, themePreference]);
 
   useEffect(() => {
-    document.documentElement.style.setProperty("--vl-content-font-size", `${preferences.contentFontSize}px`);
-    document.documentElement.style.setProperty("--vl-code-font-size", `${preferences.codeFontSize}px`);
+    document.documentElement.style.setProperty(
+      "--vl-content-font-size",
+      `calc(${preferences.contentFontSize}px * var(--vl-font-scale, 1))`
+    );
+    document.documentElement.style.setProperty(
+      "--vl-code-font-size",
+      `calc(${preferences.codeFontSize}px * var(--vl-font-scale, 1))`
+    );
   }, [preferences.contentFontSize, preferences.codeFontSize]);
 
   useEffect(() => {

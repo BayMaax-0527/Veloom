@@ -4,7 +4,7 @@
 .vl-turn-slot {
   position: absolute;
   inset: 0;
-  z-index: 7;
+  z-index: var(--vl-z-raised);
   pointer-events: none;
   container-type: inline-size;
 }
@@ -60,7 +60,7 @@
   height: 10px;
   padding: 0;
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--vl-radius-sm);
   background: transparent;
   cursor: pointer;
 }
@@ -72,7 +72,7 @@
   right: 0;
   width: 20px;
   height: 2px;
-  border-radius: 2px;
+  border-radius: var(--vl-radius-xs);
   background: var(--vl-border-l4);
   transform: translateY(-50%) scaleX(0.6);
   transform-origin: right center;
@@ -99,7 +99,7 @@
 
 .vl-turn-mark:focus-visible::before {
   transform: translateY(-50%) scaleX(1);
-  background: var(--vl-accent-blue);
+  background: var(--vl-accent);
 }
 
 .vl-turn-preview {
@@ -112,10 +112,10 @@
   max-height: var(--turn-preview-height);
   overflow: hidden;
   padding: 10px 12px;
-  border-radius: var(--vl-radius-lg, 16px);
+  border-radius: var(--vl-radius-lg);
   color: var(--vl-ink);
   background: var(--vl-layer-1);
-  border: 0.5px solid var(--vl-float-stroke);
+  border: var(--vl-border-width) solid var(--vl-float-stroke);
   box-shadow: var(--vl-float-shadow);
   pointer-events: none;
   animation: vlTurnPreviewIn 120ms ease-out;
@@ -130,7 +130,7 @@
 }
 
 .vl-turn-preview-prompt {
-  font-size: 13px;
+  font-size: var(--vl-text-sm);
   font-weight: 500;
   line-height: 18px;
   color: var(--vl-ink);
@@ -139,7 +139,7 @@
 
 .vl-turn-preview-response {
   margin-top: 4px;
-  font-size: 12px;
+  font-size: var(--vl-text-xs);
   line-height: 18px;
   color: var(--vl-muted);
   -webkit-line-clamp: 3;
@@ -190,8 +190,8 @@
   height: 64px;
   padding: 0;
   overflow: hidden;
-  border: 0.5px solid var(--vl-border-l2);
-  border-radius: var(--vl-radius-lg, 16px);
+  border: var(--vl-border-width) solid var(--vl-border-l2);
+  border-radius: var(--vl-radius-lg);
   background: var(--vl-hover);
   cursor: zoom-in;
   flex: none;
@@ -217,9 +217,9 @@
   min-width: 0;
   max-width: 240px;
   height: 50px;
-  padding: 0 11px;
-  border-radius: 14px;
-  border: 0.5px solid var(--vl-border-l2);
+  padding: 0 12px;
+  border-radius: var(--vl-radius-lg);
+  border: var(--vl-border-width) solid var(--vl-border-l2);
   background: var(--vl-card-fill);
   color: var(--vl-ink);
   text-align: left;
@@ -245,7 +245,7 @@
 }
 
 .msg-user-att-name {
-  font-size: 13px;
+  font-size: var(--vl-text-sm);
   font-weight: 500;
   line-height: 18px;
   color: var(--vl-ink);
@@ -255,7 +255,7 @@
 }
 
 .msg-user-att-meta {
-  font-size: 11px;
+  font-size: var(--vl-text-2xs);
   line-height: 14px;
   color: var(--vl-muted);
   overflow: hidden;
@@ -269,7 +269,7 @@
 .vl-drop-mask {
   position: fixed;
   inset: 0;
-  z-index: 1000;
+  z-index: var(--vl-z-overlay);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -306,7 +306,7 @@
 
 .vl-drop-title {
   margin-top: 16px;
-  font-size: 20px;
+  font-size: var(--vl-text-2xl);
   font-weight: 500;
   line-height: 28px;
   letter-spacing: -0.01em;
@@ -315,50 +315,10 @@
 
 .vl-drop-desc {
   margin-top: 10px;
-  font-size: 13.5px;
+  font-size: var(--vl-text-sm);
   line-height: 20px;
   color: var(--vl-muted);
   white-space: pre-wrap;
-}
-
-.vl-composer-toast {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  max-width: min(100%, 540px);
-  margin: 0 auto 8px;
-  padding: 6px 10px 6px 12px;
-  border-radius: 999px;
-  corner-shape: round;
-  background: var(--vl-layer-2);
-  color: var(--vl-ink);
-  font-size: 12.5px;
-  line-height: 18px;
-  border: 0.5px solid var(--vl-float-stroke);
-  box-shadow: var(--vl-float-shadow);
-  animation: vlDropMaskIn 140ms ease-out;
-}
-
-.vl-composer-toast > svg {
-  flex: none;
-  color: var(--vl-warn);
-}
-
-.vl-composer-toast-close {
-  display: inline-grid;
-  place-items: center;
-  width: 20px;
-  height: 20px;
-  border-radius: 50%;
-  corner-shape: round;
-  color: var(--vl-muted);
-  background: transparent;
-  flex: none;
-}
-
-.vl-composer-toast-close:hover {
-  background: var(--vl-hover);
-  color: var(--vl-ink);
 }
 
 .vl-att-rail-wrap {
@@ -411,8 +371,8 @@
   height: 64px;
   padding: 0;
   overflow: hidden;
-  border: 0.5px solid var(--vl-border-l2);
-  border-radius: var(--vl-radius-xl, 20px);
+  border: var(--vl-border-width) solid var(--vl-border-l2);
+  border-radius: var(--vl-radius-xl);
   background: var(--vl-hover);
   cursor: zoom-in;
 }
@@ -431,8 +391,8 @@
   width: 240px;
   height: 64px;
   padding: 0 12px;
-  border: 0.5px solid var(--vl-border-l2);
-  border-radius: var(--vl-radius-lg, 16px);
+  border: var(--vl-border-width) solid var(--vl-border-l2);
+  border-radius: var(--vl-radius-lg);
   background: var(--vl-card-fill);
   box-sizing: border-box;
   text-align: left;
@@ -451,9 +411,9 @@
   justify-content: center;
   width: 34px;
   height: 34px;
-  border-radius: 10px;
-  background: var(--vl-accent-blue-soft);
-  color: var(--vl-accent-blue);
+  border-radius: var(--vl-radius-md);
+  background: var(--vl-accent-soft);
+  color: var(--vl-accent);
 }
 
 .vl-att-file-icon.is-folder {
@@ -495,7 +455,7 @@
   white-space: nowrap;
   text-overflow: ellipsis;
   color: var(--vl-ink);
-  font-size: 13.5px;
+  font-size: var(--vl-text-sm);
   font-weight: 500;
   line-height: 20px;
 }
@@ -505,7 +465,7 @@
   white-space: nowrap;
   text-overflow: ellipsis;
   color: var(--vl-muted);
-  font-size: 12px;
+  font-size: var(--vl-text-xs);
   line-height: 15px;
 }
 
@@ -513,7 +473,7 @@
   position: absolute;
   top: 5px;
   right: 5px;
-  z-index: 2;
+  z-index: var(--vl-z-above);
   display: grid;
   place-items: center;
   width: 18px;
@@ -556,14 +516,14 @@
 .vl-att-arrow {
   position: absolute;
   top: 50%;
-  z-index: 3;
+  z-index: var(--vl-z-above);
   display: grid;
   place-items: center;
   width: 24px;
   height: 24px;
   padding: 0;
-  border: 0.5px solid var(--vl-capsule-stroke);
-  border-radius: 999px;
+  border: var(--vl-border-width) solid var(--vl-capsule-stroke);
+  border-radius: var(--vl-radius-pill);
   corner-shape: round;
   background: var(--vl-input-major);
   color: var(--vl-ink-2);
@@ -588,7 +548,7 @@
 .vl-lightbox {
   position: fixed;
   inset: 0;
-  z-index: 1100;
+  z-index: var(--vl-z-lightbox);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -609,7 +569,7 @@
   height: 36px;
   border-radius: 50%;
   corner-shape: round;
-  border: 0.5px solid var(--vl-border-l3);
+  border: var(--vl-border-width) solid var(--vl-border-l3);
   background: var(--vl-layer-2);
   color: var(--vl-ink);
   cursor: pointer;
@@ -623,14 +583,14 @@
   max-width: min(92vw, 1280px);
   max-height: 88vh;
   object-fit: contain;
-  border-radius: var(--vl-radius-lg, 16px);
+  border-radius: var(--vl-radius-lg);
   box-shadow: var(--vl-elevation-prominent);
 }
 
 .msg-user-edit-box {
   width: min(640px, 100%);
-  border: 0.5px solid var(--vl-border-l3);
-  border-radius: 12px;
+  border: var(--vl-border-width) solid var(--vl-border-l3);
+  border-radius: var(--vl-radius-md);
   background: var(--vl-surface);
   padding: 10px 12px;
   display: flex;
@@ -646,7 +606,7 @@
   border: none;
   outline: none;
   background: transparent;
-  font-size: 13.5px;
+  font-size: var(--vl-text-md);
   line-height: 1.55;
   color: var(--vl-ink);
 }

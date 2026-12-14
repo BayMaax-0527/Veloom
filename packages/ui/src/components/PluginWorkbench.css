@@ -1,11 +1,12 @@
+@layer components {
 .vl-plugins-workbench { min-width: 0; container-type: inline-size; }
 .vl-plugins-workbench .vl-plugins-container { padding: 8px clamp(16px, 3cqw, 36px) 40px; }
 .vl-plugins-workbench .vl-mp-card { position: relative; align-items: center; min-width: 0; }
 .vl-market-card-open { padding: 0; border: 0; background: none; text-align: left; }
-.vl-market-card-open::after { content: ""; position: absolute; inset: 0; border-radius: 10px; }
+.vl-market-card-open::after { content: ""; position: absolute; inset: 0; border-radius: var(--vl-radius-lg); }
 .vl-market-card-open:focus-visible { outline: none; }
 .vl-market-card-open:focus-visible::after { outline: 2px solid var(--vl-ink-2); outline-offset: -2px; }
-.vl-mp-card-action { position: relative; z-index: 1; flex: none; }
+.vl-mp-card-action { position: relative; z-index: var(--vl-z-base); flex: none; }
 .vl-plugins-workbench .vl-mp-card-desc { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 .vl-plugins-workbench .vl-detail-info-grid dd { overflow-wrap: anywhere; min-width: 0; }
 .vl-plugins-workbench .vl-detail-hero-left, .vl-detail-hero-meta { min-width: 0; }
@@ -13,12 +14,12 @@
 .vl-plugin-confirm { max-width: 400px; }
 .vl-plugins-workbench .vl-mp-scroll-sentinel { min-height: 40px; }
 .vl-plugins-workbench .vl-detail-config-actions { flex-wrap: wrap; }
-.vl-plugins-workbench .vl-field-hint { font-size: 12px; color: var(--vl-muted); line-height: 1.45; }
-.vl-plugins-workbench :focus-visible, .vl-plugins-sidebar :focus-visible { outline: 2px solid var(--vl-accent-blue); outline-offset: 2px; }
+.vl-plugins-workbench .vl-field-hint { font-size: var(--vl-text-xs); color: var(--vl-muted); line-height: 1.45; }
+.vl-plugins-workbench :focus-visible, .vl-plugins-sidebar :focus-visible { outline: 2px solid var(--vl-accent); outline-offset: 2px; }
 .vl-plugins-workbench .vl-capsule-search input:focus-visible { outline: none; }
 @container (max-width: 740px) {
   .vl-plugins-workbench .vl-mp-grid { grid-template-columns: minmax(0, 1fr); }
-  .vl-plugins-workbench .vl-mp-card { padding: 7px 10px; }
+  .vl-plugins-workbench .vl-mp-card { padding: 8px 10px; }
   .vl-plugins-workbench .vl-capsule-search { width: clamp(120px, 26cqw, 190px); }
   .vl-plugins-workbench .vl-detail-hero { flex-wrap: wrap; gap: 8px; }
 }
@@ -34,7 +35,7 @@
 .vl-plugins-workbench .vl-dropdown-anchored { max-width: min(305px, 84cqw); max-height: min(55vh, 390px); overflow: auto; }
 .vl-mp-dialog { max-width: calc(100vw - 32px); max-height: calc(100dvh - 40px); overflow-y: auto; }
 .vl-bundle-service + .vl-bundle-service { border-top: var(--vl-border-width) solid var(--vl-border); padding-top: 8px; }
-.vl-bundle-service p { color: var(--vl-ink-2); font-size: 12px; }
+.vl-bundle-service p { color: var(--vl-ink-2); font-size: var(--vl-text-xs); }
 
 /* ── Codex-aligned Skills Directory (Two-column cards, collapse disclosure, category pills) ── */
 .vl-skills-sections {
@@ -59,13 +60,13 @@
 }
 
 .vl-skills-head-action {
-  padding: 3px 9px;
+  padding: 4px 8px;
   border: 0;
-  border-radius: 999px;
+  border-radius: var(--vl-radius-pill);
   corner-shape: round;
   background: transparent;
   color: var(--vl-muted);
-  font-size: 12px;
+  font-size: var(--vl-text-xs);
   cursor: pointer;
   transition: background-color 120ms ease, color 120ms ease;
 }
@@ -77,14 +78,14 @@
 
 .vl-skills-section-head h2 {
   margin: 0;
-  font-size: 14px;
+  font-size: var(--vl-text-md);
   font-weight: 600;
   color: var(--vl-ink);
   letter-spacing: -0.01em;
 }
 
 .vl-skills-section-meta {
-  font-size: 12px;
+  font-size: var(--vl-text-xs);
   color: var(--vl-muted);
   font-variant-numeric: tabular-nums;
 }
@@ -95,7 +96,7 @@
   align-items: center;
   gap: 12px;
   padding: 10px 12px;
-  border-radius: 14px;
+  border-radius: var(--vl-radius-lg);
   min-width: 0;
   transition: background-color 120ms ease;
 }
@@ -112,7 +113,7 @@
 .vl-skill-icon-tile {
   width: 38px;
   height: 38px;
-  border-radius: 10px;
+  border-radius: var(--vl-radius-md);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -121,9 +122,6 @@
   box-shadow: inset 0 0 0 var(--vl-border-width) var(--vl-border-l2);
 }
 
-[data-theme="dark"] .vl-skill-icon-tile {
-  background: rgba(255, 255, 255, 0.06);
-}
 
 .vl-skill-card-body {
   flex: 1;
@@ -133,7 +131,7 @@
 .vl-skill-card-title {
   display: block;
   max-width: 100%;
-  font-size: 13.5px;
+  font-size: var(--vl-text-sm);
   font-weight: 500;
   color: var(--vl-ink);
   overflow: hidden;
@@ -144,7 +142,7 @@
 
 .vl-skill-card-desc {
   margin: 2px 0 0;
-  font-size: 12.5px;
+  font-size: var(--vl-text-xs);
   color: var(--vl-ink-2);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -180,13 +178,13 @@
 .vl-skill-disclosure-btn {
   align-self: flex-start;
   margin-top: 8px;
-  padding: 5px 8px;
+  padding: 4px 8px;
   margin-left: -4px;
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--vl-radius-sm);
   background: transparent;
   color: var(--vl-muted);
-  font-size: 12.5px;
+  font-size: var(--vl-text-sm);
   line-height: 1.4;
   cursor: pointer;
   transition: background-color 120ms ease, color 120ms ease;
@@ -215,15 +213,15 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 5px;
+  gap: 4px;
   height: 30px;
-  padding: 0 13px;
-  border-radius: 999px;
+  padding: 0 12px;
+  border-radius: var(--vl-radius-pill);
   corner-shape: round;
   border: 0;
   background: transparent;
   color: var(--vl-ink-2);
-  font-size: 13px;
+  font-size: var(--vl-text-sm);
   font-weight: 500;
   cursor: pointer;
   transition: background-color 120ms ease, color 120ms ease;
@@ -241,7 +239,7 @@
 }
 
 .vl-skills-tab-count {
-  font-size: 11.5px;
+  font-size: var(--vl-text-xs);
   font-weight: 400;
   color: var(--vl-muted);
   font-variant-numeric: tabular-nums;
@@ -253,10 +251,10 @@
 
 .vl-skills-empty-inline {
   padding: 20px 14px;
-  border-radius: 12px;
+  border-radius: var(--vl-radius-md);
   background: var(--vl-subtle);
   color: var(--vl-muted);
-  font-size: 12.5px;
+  font-size: var(--vl-text-xs);
 }
 
 /* ── Installed Plugin Group View (Marketplace Card Grid) ── */
@@ -266,7 +264,7 @@
 
 .vl-mp-scope-tag.is-warn {
   background: rgba(245, 158, 11, 0.14);
-  color: var(--vl-warn-label, #b45309);
+  color: var(--vl-warn-label);
 }
 
 .vl-installed-section-heading {
@@ -274,14 +272,15 @@
   align-items: center;
   gap: 8px;
   padding: 0 2px;
-  font-size: 14px;
+  font-size: var(--vl-text-md);
   font-weight: 600;
   color: var(--vl-ink);
 }
 
 .vl-installed-section-count {
-  font-size: 12px;
+  font-size: var(--vl-text-xs);
   font-weight: 500;
   color: var(--vl-muted);
   font-variant-numeric: tabular-nums;
+}
 }

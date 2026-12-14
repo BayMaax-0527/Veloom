@@ -25,7 +25,7 @@ import {
   thematicBreakPlugin,
   type MDXEditorMethods,
 } from "@mdxeditor/editor";
-import "@mdxeditor/editor/style.css";
+import "../../styles/vendor/VendorMdxEditor.css";
 import {
   isSafeDocumentUrl,
   resolveDocumentImagePreviewUrl,

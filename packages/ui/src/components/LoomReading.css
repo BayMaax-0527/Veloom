@@ -1,14 +1,15 @@
+@layer components {
 /* Follow the catalog page gutter all the way from the filter strip to the list.
    Only the reading area has a narrower, centered text column. */
 .lc-screen .lc-wrap { width: 100%; padding-top: 1px; padding-bottom: 36px; }
 .lc-screen .lc-wrap.is-reading { max-width: 900px; }
 .lc .lc-highlights {
-  border: 1px solid var(--lc-rule); border-radius: var(--vl-radius-md);
+  border: var(--vl-border-width) solid var(--lc-rule); border-radius: var(--vl-radius-md);
   padding: 12px 16px; margin: 0 0 14px;
 }
-.lc .lc-highlights h2 { display: flex; align-items: center; gap: 8px; font-size: 13px; }
-.lc .lc-highlights .lc-personal-lines strong { font-size: 13px; font-weight: 540; color: var(--vl-ink); }
-.lc .lc-highlights .lc-personal-lines button { font-size: 12px; color: var(--vl-loom-draft); }
+.lc .lc-highlights h2 { display: flex; align-items: center; gap: 8px; font-size: var(--vl-text-sm); }
+.lc .lc-highlights .lc-personal-lines strong { font-size: var(--vl-text-sm); font-weight: 500; color: var(--vl-ink); }
+.lc .lc-highlights .lc-personal-lines button { font-size: var(--vl-text-xs); color: var(--vl-loom-draft); }
 .lc .lc-highlights.is-brief {
   display: grid; grid-template-columns: auto minmax(0,1fr) auto; align-items: center; gap: 0 18px;
   min-height: 43px; padding: 6px 14px;
@@ -20,7 +21,7 @@
 .lc .is-brief .lc-personal-lines { gap: 4px 14px; align-items: center; }
 .lc .is-brief .lc-personal-lines button { gap: 8px; padding: 4px 6px; }
 @container (max-width: 720px) {
-  .lc .lc-highlights.is-brief { grid-template-columns: auto minmax(0,1fr); gap: 3px 8px; }
+  .lc .lc-highlights.is-brief { grid-template-columns: auto minmax(0,1fr); gap: 4px 8px; }
   .lc .is-brief .lc-as-of { grid-column: 1 / -1; grid-row: 2; }
 }
 .lc .lc-index { margin: 0; }
@@ -30,17 +31,17 @@
   width: 100%; padding: 10px 12px; border-bottom: .5px solid var(--vl-border-l1);
   text-align: start; line-height: 18px;
 }
-.lc .lc-index > .lc-list-labels { position: sticky; top: 0; z-index: 1; background: var(--vl-bg); }
+.lc .lc-index > .lc-list-labels { position: sticky; top: 0; z-index: var(--vl-z-base); background: var(--vl-bg); }
 .lc .lc-index > button { min-height: 62px; padding-block: 8px; }
 .lc .lc-index > button:hover { background: var(--vl-hover); }
 .lc .lc-index > button > small { display: block; }
 .lc .lc-index .lc-index-name { display: flex; align-items: center; gap: 12px; }
 .lc .lc-index-name > span { display: block; min-width: 0; }
 .lc .lc-index-name > svg { color: var(--vl-icon); }
-.lc .lc-index-name b { font-size: 13.5px; font-weight: 550; }
-.lc .lc-index-name em { font: inherit; font-size: 12px; color: var(--lc-warn); margin-left: 10px; }
+.lc .lc-index-name b { font-size: var(--vl-text-sm); font-weight: 500; }
+.lc .lc-index-name em { font: inherit; font-size: var(--vl-text-xs); color: var(--lc-warn); margin-left: 10px; }
 .lc .lc-index-name small {
-  display: block; margin-top: 3px; white-space: nowrap; overflow: hidden;
+  display: block; margin-top: 4px; white-space: nowrap; overflow: hidden;
   text-overflow: ellipsis; font-weight: 400; line-height: 18px;
 }
 @container (max-width: 715px) {
@@ -50,12 +51,12 @@
 @container (max-width: 510px) {
   .lc .lc-index > :is(button,.lc-list-labels) { grid-template-columns: minmax(0,1fr) 86px; padding-inline: 4px; }
   .lc .lc-index > :is(button,.lc-list-labels) > :is(:nth-child(2),svg) { display: none; }
-  .lc .lc-index .lc-index-name { gap: 7px; }
+  .lc .lc-index .lc-index-name { gap: 8px; }
 }
 
 /* An article remains stationary while reading its history or checking a source. */
 .lc .lc-index.lc-progress-list > :is(button,.lc-list-labels) { grid-template-columns: minmax(0,1fr) 106px 16px; }
-.lc .lc-detail.lc-tracked:not(.is-compact) { padding: 34px 12px; max-width: 744px; font-size: 15px; }
+.lc .lc-detail.lc-tracked:not(.is-compact) { padding: 34px 12px; max-width: 744px; font-size: var(--vl-text-md); }
 .lc .lc-tracked h1 { margin: 6px 0 24px; }
 .lc .lc-tracked > p:not(.vl-dialog-desc) { white-space: pre-line; margin: 0 0 14px; }
 .lc .lc-tracked strong { font-weight: 600; }
@@ -70,7 +71,7 @@
 }
 .lc-reading-sheet > .lc-bar { flex-wrap: nowrap; padding-inline: 24px 16px; }
 .lc-reading-sheet > .lc-bar .vl-dialog-title {
-  max-height: 4.5em; overflow-y: auto; margin: 0; color: var(--vl-ink); font-size: 15px;
+  max-height: 4.5em; overflow-y: auto; margin: 0; color: var(--vl-ink); font-size: var(--vl-text-lg);
 }
 .lc-reading-sheet > .lc-scroll { padding: 10px 24px 24px; }
 .lc-reading-sheet .lc-coverage { margin-top: 0; border: 0; padding: 0; }
@@ -90,10 +91,10 @@
 .lc .lc-matter-history li:not(:last-child)::after {
   content: ""; position: absolute; left: 0; width: 1px; top: 19px; bottom: -4px; background: var(--lc-rule);
 }
-.lc .lc-matter-history time { color: var(--vl-ink-2); font-size: 12px; }
-.lc .lc-matter-history p { white-space: pre-line; font-size: 14px; }
+.lc .lc-matter-history time { color: var(--vl-ink-2); font-size: var(--vl-text-xs); }
+.lc .lc-matter-history p { white-space: pre-line; font-size: var(--vl-text-md); }
 .lc .lc-matter-history button.lc-citation {
-  display: inline-flex; width: auto; padding: 3px 0; gap: 6px; font-size: 12px;
+  display: inline-flex; width: auto; padding: 4px 0; gap: 6px; font-size: var(--vl-text-xs);
   background: transparent; color: var(--lc-blue); text-align: start;
 }
 .lc .lc-matter-history button.lc-citation:hover { text-decoration: underline; }
@@ -105,27 +106,27 @@
   .lc .lc-index.lc-progress-list > :is(button,.lc-list-labels) { grid-template-columns: minmax(0,1fr); }
 }
 
-.lc .lc-detail .lc-toolbar { gap: 6px 12px; padding-top: 7px; margin-bottom: 22px; }
+.lc .lc-detail .lc-toolbar { gap: 6px 12px; padding-top: 8px; margin-bottom: 22px; }
 .lc .lc-detail .lc-toolbar > small { margin-right: auto; }
 .lc .lc-detail .lc-toolbar > .lc-row { gap: 6px; }
 .lc .lc-detail .lc-toolbar .vl-modal-text-btn { padding-inline-start: 0; }
 .lc .lc-detail .lc-summary { line-height: 1.7; }
-.lc .lc-detail .lc-proposal { padding: 19px 20px 12px; }
+.lc .lc-detail .lc-proposal { padding: 20px 20px 12px; }
 .lc .lc-proposal .lc-proposal-head { gap: 6px 10px; }
-.lc .lc-proposal .lc-proposal-head h3 { font-size: 17px; }
-.lc .lc-proposal-head + p { color: var(--vl-ink-2); font-size: 13px; }
-.lc .lc-proposal .lc-draft { font-size: 14px; background: var(--vl-side); line-height: 1.9; padding: 17px; margin: 15px 0; }
+.lc .lc-proposal .lc-proposal-head h3 { font-size: var(--vl-text-lg); }
+.lc .lc-proposal-head + p { color: var(--vl-ink-2); font-size: var(--vl-text-sm); }
+.lc .lc-proposal .lc-draft { font-size: var(--vl-text-md); background: var(--vl-side); line-height: 1.9; padding: 16px; margin: 16px 0; }
 .lc .lc-proposal .lc-plan-map[open] + .lc-draft { display: none; }
 .lc .lc-plan-text { display: none; }
 .lc .lc-plan-map[open] .lc-plan-text { display: inline; margin-left: 12px; color: var(--vl-loom-draft); }
 .lc .lc-plan-map[open] .lc-plan-tree { padding: 14px 4px 16px; }
-.lc .lc-plan-branch button { font-size: 13px; padding-block: 6px; }
+.lc .lc-plan-branch button { font-size: var(--vl-text-sm); padding-block: 6px; }
 .lc .lc-plan-branch > b { border-radius: var(--vl-radius-sm); }
 .lc .lc-proposal .lc-proposal-actions { margin: 8px 0 0; }
-.lc .lc-proposal > details:not(.lc-plan-map) { margin-top: 12px; padding-top: 5px; }
+.lc .lc-proposal > details:not(.lc-plan-map) { margin-top: 12px; padding-top: 4px; }
 .lc .lc-detail .lc-proposal + .lc-cited { margin: 16px 0 12px; }
 .lc .lc-detail .lc-proposal + .lc-cited h3 { margin-bottom: 6px; }
-.lc .lc-detail .lc-proposal + .lc-cited .lc-citation { padding: 7px 5px; border-radius: 0; border-color: var(--vl-border-l1); }
+.lc .lc-detail .lc-proposal + .lc-cited .lc-citation { padding: 8px 4px; border-radius: 0; border-color: var(--vl-border-l1); }
 .lc .lc-proposal + .lc-cited .lc-citation > span {
   display: grid; grid-template-columns: minmax(0, 34%) minmax(0,1fr); align-items: baseline; gap: 10px;
 }
@@ -134,7 +135,8 @@
 }
 @container (max-width: 560px) {
   .lc .lc-detail .lc-proposal { padding: 14px; }
-  .lc .lc-proposal + .lc-cited .lc-citation > span { grid-template-columns: minmax(0,1fr); gap: 3px; }
+  .lc .lc-proposal + .lc-cited .lc-citation > span { grid-template-columns: minmax(0,1fr); gap: 4px; }
   .lc .lc-detail .lc-toolbar { margin-bottom: 12px; }
   .lc .lc-plan-map[open] .lc-plan-tree { padding-inline: 0; }
+}
 }

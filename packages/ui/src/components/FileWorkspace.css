@@ -1,7 +1,8 @@
+@layer components {
 .file-action-menu-backdrop {
   position: fixed;
   inset: 0;
-  z-index: 94;
+  z-index: var(--vl-z-dropdown);
   background: transparent;
   -webkit-app-region: no-drag;
 }
@@ -13,13 +14,13 @@
   max-width: min(280px, calc(100vw - 16px));
   max-height: calc(100dvh - 16px);
   overflow-y: auto;
-  z-index: 95;
+  z-index: var(--vl-z-popover);
   -webkit-app-region: no-drag;
 }
 
 .file-action-menu .vl-menu-item:focus-visible {
   background: var(--vl-hover);
-  outline: 2px solid var(--vl-accent-blue);
+  outline: 2px solid var(--vl-accent);
   outline-offset: -2px;
 }
 
@@ -84,7 +85,7 @@
 
 .file-catalog .space-batch-bar .vl-capsule-pill {
   height: 28px;
-  font-size: 12px;
+  font-size: var(--vl-text-xs);
 }
 
 .file-catalog .vl-catalog-start {
@@ -175,10 +176,11 @@
 }
 .file-project-option small {
   color: var(--vl-ink-2);
-  font-size: 11px;
+  font-size: var(--vl-text-2xs);
 }
 .file-project-option strong { font-weight: 500; }
 
 .rft-root .rft-create-target > span { min-width: 0; overflow-wrap: anywhere; }
 .rft-root .create-map-bar input { min-width: 0; }
 .rft-row-wrap .rft-search-row { padding-inline-end: 30px; }
+}

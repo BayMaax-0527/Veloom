@@ -24,7 +24,7 @@ export const veloomEditorTheme = EditorView.theme({
     height: "100%",
     backgroundColor: "var(--vl-bg)",
     color: "var(--vl-ink)",
-    fontSize: "var(--vl-code-font-size, 12.5px)",
+    fontSize: "var(--vl-code-font-size)",
     fontFamily: "var(--mono)",
   },
   ".cm-scroller": {

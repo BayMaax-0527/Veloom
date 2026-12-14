@@ -3,223 +3,19 @@
  */
 
 /* ── Rail Notification Badge ── */
-.vl-rail-button {
-  position: relative;
-}
-
-.vl-rail-badge {
-  position: absolute;
-  top: 4px;
-  right: 4px;
-  min-width: 16px;
-  height: 16px;
-  padding: 0 4px;
-  border-radius: 999px;
-  corner-shape: round;
-  background: var(--vl-accent-blue);
-  color: var(--vl-on-accent);
-  font-size: 10px;
-  font-weight: 600;
-  line-height: 16px;
-  text-align: center;
-  box-shadow: 0 0 0 1.5px var(--vl-side);
-  pointer-events: none;
-}
-
 /* ── Shared Sidebar Shell (Todo & Loom V2 — aligned with Schedules/Plugins sidebars) ── */
-.lv2-sidebar {
-  display: flex;
-  flex-direction: column;
-  height: 100%;
-  min-height: 0;
-  padding: 14px 12px 12px;
-  gap: 10px;
-  color: var(--vl-ink);
-}
-
-.lv2-sidebar-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 0 4px;
-}
-
-.lv2-sidebar-title-group {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
-
-.lv2-sidebar-title {
-  font-size: 16px;
-  font-weight: 600;
-  letter-spacing: -0.015em;
-  color: var(--vl-ink);
-  display: flex;
-  align-items: center;
-  gap: 7px;
-}
-
-.lv2-sidebar-sub {
-  font-size: 11.5px;
-  color: var(--vl-muted);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.lv2-pill-count {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 18px;
-  height: 18px;
-  padding: 0 5px;
-  border-radius: 999px;
-  corner-shape: round;
-  background: var(--vl-accent-blue-soft);
-  color: var(--vl-accent-blue);
-  font-size: 11px;
-  font-weight: 600;
-}
-
-.lv2-segmented {
-  display: grid;
-  grid-auto-flow: column;
-  grid-auto-columns: 1fr;
-  background: var(--vl-subtle);
-  padding: 3px;
-  border-radius: var(--vl-radius-sm);
-  border: 0.5px solid var(--vl-border-l2);
-  gap: 2px;
-}
-
-.lv2-segmented button {
-  height: 26px;
-  padding: 0 4px;
-  border: none;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--vl-ink-2);
-  font-size: 12px;
-  font-weight: 500;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-  transition: background 140ms var(--vl-ease), color 140ms var(--vl-ease);
-}
-
-.lv2-segmented button:hover {
-  color: var(--vl-ink);
-}
-
-.lv2-segmented button[aria-pressed="true"] {
-  background: var(--vl-surface);
-  color: var(--vl-ink);
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
-}
-
-.lv2-search-box {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  height: 30px;
-  padding: 0 9px;
-  border-radius: var(--vl-radius-sm);
-  background: var(--vl-input-major);
-  border: 0.5px solid var(--vl-border-l2);
-  color: var(--vl-muted);
-}
-
-.lv2-search-box input {
-  flex: 1;
-  min-width: 0;
-  border: none;
-  outline: none;
-  background: transparent;
-  color: var(--vl-ink);
-  font-size: 12.5px;
-}
-
-.lv2-list {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding-right: 2px;
-}
-
-.lv2-list-item {
-  width: 100%;
-  text-align: left;
-  border: 0.5px solid transparent;
-  border-radius: var(--vl-radius-sm);
-  padding: 9px 10px;
-  background: transparent;
-  cursor: pointer;
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-  transition: background 140ms var(--vl-ease), border-color 140ms var(--vl-ease);
-  color: var(--vl-ink);
-}
-
-.lv2-list-item:hover {
-  background: var(--vl-hover);
-}
-
-.lv2-list-item.is-selected {
-  background: var(--vl-surface);
-  border-color: var(--vl-border-l3);
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
-}
-
-.lv2-list-item-top {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-}
-
-.lv2-list-item-title {
-  font-size: 13px;
-  font-weight: 500;
-  color: var(--vl-ink);
-  line-height: 1.35;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-}
-
-.lv2-list-item-meta {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 11px;
-  color: var(--vl-muted);
-  flex-wrap: wrap;
-}
-
 /* ── Tags & Status Badges ── */
 .lv2-badge {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 2px 7px;
-  border-radius: 999px;
+  padding: 2px 8px;
+  border-radius: var(--vl-radius-pill);
   corner-shape: round;
-  font-size: 11px;
+  font-size: var(--vl-text-2xs);
   font-weight: 500;
   line-height: 1.4;
-  border: 0.5px solid var(--vl-border-l2);
+  border: var(--vl-border-width) solid var(--vl-border-l2);
   background: var(--vl-subtle);
   color: var(--vl-ink-2);
   white-space: nowrap;
@@ -244,42 +40,15 @@
 }
 
 .lv2-badge.kind-todo {
-  background: var(--vl-accent-blue-soft);
+  background: var(--vl-accent-soft);
   border-color: rgba(65, 118, 230, 0.24);
-  color: var(--vl-accent-blue);
+  color: var(--vl-accent);
 }
 
 .lv2-badge.origin-user {
-  background: color-mix(in srgb, var(--vl-ink) 6%, transparent);
+  background: var(--vl-hover);
   border-color: var(--vl-border-l2);
-  color: var(--vl-ink-2);
-}
-
-[data-theme="dark"] .lv2-badge.origin-user {
-  background: rgba(255, 255, 255, 0.08);
-  border-color: rgba(255, 255, 255, 0.14);
   color: var(--vl-ink);
-}
-
-.vl-todo-origin-icon {
-  flex: none;
-  color: var(--vl-accent-blue);
-}
-
-.vl-todo-origin-icon.is-user {
-  color: var(--vl-ink-2);
-}
-
-.vl-todo-origin-icon.kind-decision {
-  color: var(--vl-loom-decision);
-}
-
-.vl-todo-origin-icon.kind-draft {
-  color: var(--vl-loom-draft);
-}
-
-.vl-todo-origin-icon.kind-plan {
-  color: var(--vl-loom-plan);
 }
 
 .lv2-badge.tone-warn {
@@ -301,9 +70,9 @@
 }
 
 .lv2-badge.tone-blue {
-  background: var(--vl-accent-blue-soft);
+  background: var(--vl-accent-soft);
   border-color: rgba(65, 118, 230, 0.24);
-  color: var(--vl-accent-blue);
+  color: var(--vl-accent);
 }
 
 /* ── Main Workbench Containers ── */
@@ -319,71 +88,15 @@
 }
 
 /* ── Capsule Identity Accents (reuses SpaceView .vl-catalog-toolbar) ── */
-.lv2-kind-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  corner-shape: round;
-  flex: none;
-  background: var(--vl-accent-blue);
-}
-
-.lv2-kind-dot.kind-decision {
-  background: var(--vl-loom-decision);
-}
-
-.lv2-kind-dot.kind-draft {
-  background: var(--vl-loom-draft);
-}
-
-.lv2-kind-dot.kind-plan {
-  background: var(--vl-loom-plan);
-}
-
-.lv2-kind-dot.kind-todo {
-  background: var(--vl-accent-blue);
-}
-
-.lv2-status-tone-success {
-  color: var(--vl-success-ink);
-  font-weight: 500;
-}
-
-.lv2-status-tone-blue {
-  color: var(--vl-accent-blue);
-  font-weight: 500;
-}
-
-.lv2-status-tone-danger {
-  color: var(--vl-danger);
-  font-weight: 500;
-}
-
-.lv2-scroll-body {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  padding: 10px 20px 32px;
-  container-type: inline-size;
-}
-
-.lv2-center-column {
-  max-width: 860px;
-  margin: 0 auto;
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-}
-
 /* ── Buttons ── */
 .lv2-btn {
   height: 32px;
-  padding: 0 13px;
+  padding: 0 12px;
   border-radius: var(--vl-radius-sm);
-  border: 0.5px solid var(--vl-border-l3);
+  border: var(--vl-border-width) solid var(--vl-border-l3);
   background: var(--vl-surface);
   color: var(--vl-ink);
-  font-size: 12.5px;
+  font-size: var(--vl-text-sm);
   font-weight: 500;
   cursor: pointer;
   display: inline-flex;
@@ -415,13 +128,13 @@
 }
 
 .lv2-btn.accent {
-  background: var(--vl-accent-blue);
+  background: var(--vl-accent);
   color: var(--vl-on-accent);
   border-color: transparent;
 }
 
 .lv2-btn.accent:hover:not(:disabled) {
-  background: var(--vl-accent-blue-hover);
+  background: var(--vl-accent-hover);
 }
 
 .lv2-btn.danger {
@@ -436,7 +149,7 @@
 
 .lv2-btn.danger-solid {
   background: var(--vl-danger);
-  color: #ffffff;
+  color: var(--vl-on-danger);
   border-color: transparent;
 }
 
@@ -457,16 +170,16 @@
 
 .lv2-btn.sm {
   height: 28px;
-  padding: 0 11px;
-  font-size: 12px;
+  padding: 0 12px;
+  font-size: var(--vl-text-xs);
 }
 
 .lv2-btn.pill {
   height: 32px;
   padding: 0 14px;
-  border-radius: 999px;
+  border-radius: var(--vl-radius-pill);
   corner-shape: round;
-  font-size: 12.5px;
+  font-size: var(--vl-text-sm);
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.03);
 }
 
@@ -478,7 +191,7 @@
 .lv2-legend-item:focus-visible,
 .lv2-role-pill:focus-visible,
 .lv2-collapsible-summary:focus-visible {
-  outline: 2px solid var(--vl-accent-blue);
+  outline: 2px solid var(--vl-accent);
   outline-offset: 2px;
 }
 
@@ -493,7 +206,7 @@
 /* ── Cards & Callouts ── */
 .lv2-card {
   background: var(--vl-surface);
-  border: 0.5px solid var(--vl-border-l3);
+  border: var(--vl-border-width) solid var(--vl-border-l3);
   border-radius: var(--vl-radius-md);
   padding: 16px 18px;
   display: flex;
@@ -506,20 +219,20 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  font-size: 13.5px;
+  font-size: var(--vl-text-sm);
   font-weight: 600;
   color: var(--vl-ink);
 }
 
 .lv2-callout {
   border-radius: var(--vl-radius-sm);
-  padding: 11px 14px;
-  font-size: 12.5px;
+  padding: 12px 14px;
+  font-size: var(--vl-text-sm);
   line-height: 1.55;
   display: flex;
   align-items: flex-start;
   gap: 10px;
-  border: 0.5px solid var(--vl-border-l2);
+  border: var(--vl-border-width) solid var(--vl-border-l2);
   background: var(--vl-subtle);
   color: var(--vl-ink-2);
 }
@@ -537,7 +250,7 @@
 }
 
 .lv2-callout.info {
-  background: var(--vl-accent-blue-soft);
+  background: var(--vl-accent-soft);
   border-color: rgba(65, 118, 230, 0.25);
   color: var(--vl-ink);
 }
@@ -551,11 +264,11 @@
 }
 
 .lv2-toast {
-  padding: 9px 13px;
+  padding: 8px 12px;
   border-radius: var(--vl-radius-sm);
   background: var(--vl-subtle);
-  border: 0.5px solid var(--vl-border-l3);
-  font-size: 12.5px;
+  border: var(--vl-border-width) solid var(--vl-border-l3);
+  font-size: var(--vl-text-sm);
   color: var(--vl-ink);
   display: flex;
   align-items: center;
@@ -564,36 +277,14 @@
 }
 
 /* ── Human Thought-Chain Grid ── */
-.lv2-thought-grid {
-  display: grid;
-  grid-template-columns: 1fr;
-  gap: 10px;
-}
-
 .lv2-thought-block {
-  padding: 11px 14px;
+  padding: 12px 14px;
   border-radius: var(--vl-radius-sm);
   background: var(--vl-subtle);
-  border: 0.5px solid var(--vl-border-l2);
+  border: var(--vl-border-width) solid var(--vl-border-l2);
   display: flex;
   flex-direction: column;
-  gap: 5px;
-}
-
-.lv2-thought-label {
-  font-size: 11.5px;
-  font-weight: 600;
-  color: var(--vl-muted);
-  display: flex;
-  align-items: center;
-  gap: 5px;
-}
-
-.lv2-thought-text {
-  font-size: 13px;
-  line-height: 1.6;
-  color: var(--vl-ink);
-  white-space: pre-wrap;
+  gap: 4px;
 }
 
 .lv2-chip-row {
@@ -614,7 +305,7 @@
   text-align: left;
   padding: 12px 14px;
   border-radius: var(--vl-radius-sm);
-  border: 0.5px solid var(--vl-border-l3);
+  border: var(--vl-border-width) solid var(--vl-border-l3);
   background: var(--vl-bg);
   cursor: pointer;
   display: flex;
@@ -625,16 +316,16 @@
 }
 
 .lv2-option-card:hover {
-  border-color: var(--vl-accent-blue);
+  border-color: var(--vl-accent);
 }
 
 .lv2-option-card.is-selected {
-  border-color: var(--vl-accent-blue);
-  background: var(--vl-accent-blue-soft);
+  border-color: var(--vl-accent);
+  background: var(--vl-accent-soft);
 }
 
 .lv2-option-quote {
-  font-size: 12.5px;
+  font-size: var(--vl-text-sm);
   line-height: 1.5;
   color: var(--vl-ink-2);
 }
@@ -644,11 +335,11 @@
   min-height: 150px;
   padding: 12px 14px;
   border-radius: var(--vl-radius-sm);
-  border: 0.5px solid var(--vl-border-l3);
+  border: var(--vl-border-width) solid var(--vl-border-l3);
   background: var(--vl-input-major);
   color: var(--vl-ink);
   font-family: var(--sans);
-  font-size: 13.5px;
+  font-size: var(--vl-text-md);
   line-height: 1.65;
   resize: vertical;
   outline: none;
@@ -660,45 +351,24 @@
 
 .lv2-textarea.mono {
   font-family: var(--mono);
-  font-size: 13px;
+  font-size: var(--vl-text-sm);
   min-height: 340px;
 }
 
 .lv2-input {
   width: 100%;
-  height: 33px;
+  height: var(--vl-control-lg);
   padding: 0 10px;
   border-radius: var(--vl-radius-sm);
-  border: 0.5px solid var(--vl-border-l3);
+  border: var(--vl-border-width) solid var(--vl-border-l3);
   background: var(--vl-input-major);
   color: var(--vl-ink);
-  font-size: 13px;
+  font-size: var(--vl-text-sm);
   outline: none;
 }
 
 .lv2-input:focus {
   border-color: var(--vl-border-strong);
-}
-
-.lv2-preview-table {
-  display: grid;
-  grid-template-columns: auto 1fr;
-  gap: 6px 14px;
-  font-size: 12.5px;
-  padding: 10px 12px;
-  border-radius: var(--vl-radius-sm);
-  background: var(--vl-subtle);
-  border: 0.5px solid var(--vl-border-l2);
-}
-
-.lv2-preview-key {
-  color: var(--vl-muted);
-  font-weight: 500;
-}
-
-.lv2-preview-val {
-  color: var(--vl-ink);
-  word-break: break-word;
 }
 
 .lv2-action-bar {
@@ -708,7 +378,7 @@
   gap: 10px;
   flex-wrap: wrap;
   padding-top: 8px;
-  border-top: 0.5px solid var(--vl-border-l2);
+  border-top: var(--vl-border-width) solid var(--vl-border-l2);
 }
 
 .lv2-action-group {

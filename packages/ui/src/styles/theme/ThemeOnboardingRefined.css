@@ -4,20 +4,16 @@
    ========================================================= */
 
 .vl-dialog-overlay.vl-onboarding-overlay {
-  background: rgba(15, 17, 21, 0.22);
+  background: var(--vl-mask);
   backdrop-filter: blur(8px);
   -webkit-backdrop-filter: blur(8px);
-}
-
-[data-theme="dark"] .vl-dialog-overlay.vl-onboarding-overlay {
-  background: rgba(0, 0, 0, 0.56);
 }
 
 .vl-dialog-content.vl-onboarding-modal {
   width: min(560px, calc(100vw - 48px));
   max-width: none;
   padding: 22px 26px 22px;
-  border-radius: 22px;
+  border-radius: var(--vl-radius-xl);
   background: var(--vl-modal-canvas);
   box-shadow: var(--vl-modal-shadow);
   border: 0;
@@ -35,23 +31,23 @@
   display: inline-flex;
   align-items: center;
   gap: 2px;
-  padding: 3px;
-  border-radius: 999px;
+  padding: 4px;
+  border-radius: var(--vl-radius-pill);
   corner-shape: round;
   background: var(--vl-capsule-bg);
-  border: 0.5px solid var(--vl-capsule-stroke);
+  border: var(--vl-border-width) solid var(--vl-capsule-stroke);
   box-shadow: var(--vl-capsule-shadow);
 }
 
 .vl-onboarding-step-pill {
   height: 27px;
-  padding: 0 11px 0 8px;
-  border-radius: 999px;
+  padding: 0 12px 0 8px;
+  border-radius: var(--vl-radius-pill);
   corner-shape: round;
   border: 0;
   background: transparent;
   color: var(--vl-ink-2);
-  font-size: 12.5px;
+  font-size: var(--vl-text-sm);
   font-weight: 400;
   display: inline-flex;
   align-items: center;
@@ -80,7 +76,7 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  font-size: 10.5px;
+  font-size: var(--vl-text-2xs);
   font-weight: 500;
   font-variant-numeric: tabular-nums;
   background: var(--vl-hover);
@@ -101,12 +97,12 @@
 .vl-onboarding-head {
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 4px;
 }
 
 .vl-onboarding-title {
   margin: 0;
-  font-size: 17px;
+  font-size: var(--vl-text-lg);
   line-height: 24px;
   font-weight: 600;
   letter-spacing: -0.02em;
@@ -115,15 +111,15 @@
 
 .vl-onboarding-desc {
   margin: 0;
-  font-size: 13px;
+  font-size: var(--vl-text-sm);
   line-height: 1.6;
   color: var(--vl-muted);
 }
 
 .vl-onboarding-group {
   background: var(--vl-modal-group);
-  border-radius: 15px;
-  border: 0.5px solid var(--vl-modal-hair);
+  border-radius: var(--vl-radius-lg);
+  border: var(--vl-border-width) solid var(--vl-modal-hair);
   overflow: hidden;
   display: flex;
   flex-direction: column;
@@ -139,7 +135,7 @@
   justify-content: space-between;
   gap: 14px;
   padding: 14px 16px;
-  border-bottom: 0.5px solid var(--vl-modal-hair);
+  border-bottom: var(--vl-border-width) solid var(--vl-modal-hair);
 }
 
 .vl-onboarding-row:last-child {
@@ -149,10 +145,10 @@
 .vl-onboarding-icon-badge {
   width: 36px;
   height: 36px;
-  border-radius: 10px;
+  border-radius: var(--vl-radius-md);
   background: var(--vl-modal-control);
-  border: 0.5px solid var(--vl-modal-hair);
-  box-shadow: 0 1px 2px rgba(15, 17, 21, 0.04);
+  border: var(--vl-border-width) solid var(--vl-modal-hair);
+  box-shadow: var(--vl-input-shadow);
   color: var(--vl-ink);
   display: inline-flex;
   align-items: center;
@@ -169,7 +165,7 @@
 }
 
 .vl-onboarding-row-title {
-  font-size: 13.5px;
+  font-size: var(--vl-text-sm);
   line-height: 1.4;
   font-weight: 500;
   color: var(--vl-ink);
@@ -177,7 +173,7 @@
 
 .vl-onboarding-row-sub {
   margin: 0;
-  font-size: 12px;
+  font-size: var(--vl-text-xs);
   line-height: 1.5;
   color: var(--vl-muted);
   overflow: hidden;
@@ -187,7 +183,7 @@
 
 .vl-onboarding-row-sub.is-mono {
   font-family: var(--mono);
-  font-size: 11.5px;
+  font-size: var(--vl-text-xs);
 }
 
 .vl-onboarding-ok {
@@ -197,10 +193,10 @@
 
 .vl-onboarding-row-btn {
   height: 32px;
-  padding: 0 13px;
-  font-size: 12.5px;
+  padding: 0 12px;
+  font-size: var(--vl-text-sm);
   font-weight: 400;
-  gap: 5px;
+  gap: 4px;
 }
 
 .vl-onboarding-row-btn.is-primary {
@@ -210,7 +206,7 @@
 .vl-onboarding-modal .vl-switch {
   width: 36px;
   height: 21px;
-  border-radius: 999px;
+  border-radius: var(--vl-radius-pill);
   corner-shape: round;
   border: 0;
   padding: 0;
@@ -229,7 +225,7 @@
   height: 17px;
   border-radius: 50%;
   corner-shape: round;
-  background: #ffffff;
+  background: var(--vl-switch-thumb-modal);
   box-shadow: 0 1px 2.5px rgba(0, 0, 0, 0.22);
   transform: translateX(2px);
   transition: transform 150ms ease;
@@ -243,24 +239,24 @@
   display: inline-flex;
   align-items: center;
   gap: 2px;
-  padding: 3px;
-  border-radius: 999px;
+  padding: 4px;
+  border-radius: var(--vl-radius-pill);
   corner-shape: round;
   background: var(--vl-capsule-bg);
-  border: 0.5px solid var(--vl-capsule-stroke);
+  border: var(--vl-border-width) solid var(--vl-capsule-stroke);
   box-shadow: var(--vl-capsule-shadow);
   flex-shrink: 0;
 }
 
 .vl-onboarding-seg-tab {
   height: 26px;
-  padding: 0 11px;
-  border-radius: 999px;
+  padding: 0 12px;
+  border-radius: var(--vl-radius-pill);
   corner-shape: round;
   border: 0;
   background: transparent;
   color: var(--vl-ink-2);
-  font-size: 12px;
+  font-size: var(--vl-text-xs);
   font-weight: 400;
   cursor: pointer;
   transition: background-color 130ms ease, color 130ms ease, box-shadow 130ms ease;
@@ -282,7 +278,7 @@
 .vl-onboarding-field {
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 4px;
   min-width: 0;
 }
 
@@ -291,7 +287,7 @@
 }
 
 .vl-onboarding-field > span {
-  font-size: 12px;
+  font-size: var(--vl-text-xs);
   line-height: 16px;
   font-weight: 500;
   color: var(--vl-ink-2);
@@ -301,13 +297,13 @@
   width: 100%;
   height: 36px;
   padding: 0 12px;
-  border-radius: 10px;
-  border: 0.5px solid var(--vl-modal-stroke);
+  border-radius: var(--vl-radius-md);
+  border: var(--vl-border-width) solid var(--vl-modal-stroke);
   background: var(--vl-modal-control);
   color: var(--vl-ink);
-  font-size: 13px;
+  font-size: var(--vl-text-sm);
   line-height: 20px;
-  box-shadow: 0 1px 2px rgba(15, 17, 21, 0.03);
+  box-shadow: var(--vl-input-shadow);
   transition: border-color 120ms ease, box-shadow 120ms ease;
 }
 
@@ -336,7 +332,7 @@
 .vl-onboarding-skip {
   height: 32px;
   padding: 0 8px;
-  font-size: 12.5px;
+  font-size: var(--vl-text-sm);
 }
 
 .vl-onboarding-footer-actions {
@@ -348,7 +344,7 @@
 .vl-onboarding-nav-btn {
   height: 34px;
   padding: 0 16px;
-  font-size: 13px;
+  font-size: var(--vl-text-sm);
   gap: 6px;
 }
 

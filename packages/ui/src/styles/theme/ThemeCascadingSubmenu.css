@@ -8,13 +8,13 @@
   max-width: min(320px, calc(100vw - 16px));
   max-height: min(360px, calc(100vh - 24px));
   padding: var(--vl-menu-padding, 4px);
-  border: 0.5px solid var(--vl-float-stroke);
-  border-radius: var(--vl-menu-radius, 14px);
+  border: var(--vl-border-width) solid var(--vl-float-stroke);
+  border-radius: var(--vl-menu-radius);
   background: var(--vl-menu-fill);
   backdrop-filter: blur(40px) saturate(150%);
   box-shadow: var(--vl-float-shadow);
   color: var(--vl-ink);
-  font-weight: var(--vl-menu-item-weight, 400);
+  font-weight: var(--vl-menu-item-weight);
   animation: vl-flyout-in 110ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 

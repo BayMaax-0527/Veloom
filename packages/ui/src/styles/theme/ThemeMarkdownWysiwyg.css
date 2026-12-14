@@ -55,7 +55,7 @@
 }
 
 .mdxeditor-popup-container {
-  z-index: 1250 !important;
+  z-index: var(--vl-z-menu-portal) !important;
   --basePageBg: var(--vl-surface);
   --baseBase: var(--vl-surface);
   --baseBgSubtle: var(--vl-subtle);
@@ -116,14 +116,14 @@
   padding: 0 !important;
   outline: none;
   color: var(--vl-ink);
-  font-size: var(--vl-content-font-size, 14px);
+  font-size: var(--vl-content-font-size);
   line-height: 1.72;
   overflow-wrap: anywhere;
   caret-color: var(--vl-ink);
 }
 
 .mde-root.compact .vl-mdx-page {
-  font-size: var(--vl-content-font-size, 14px);
+  font-size: var(--vl-content-font-size);
 }
 
 .vl-mdx-page ul {
@@ -145,7 +145,7 @@
 
 .vl-mdx-page li[role="checkbox"]::before {
   border-color: var(--vl-border-strong) !important;
-  border-radius: 4px !important;
+  border-radius: var(--vl-radius-xs) !important;
 }
 
 .vl-mdx-page li[role="checkbox"][aria-checked="true"]::before {
@@ -158,7 +158,7 @@
 }
 
 .vl-mdx-page h1 {
-  font-size: 19px;
+  font-size: var(--vl-text-2xl);
   font-weight: 600;
   line-height: 1.38;
   margin: 24px 0 12px;
@@ -166,7 +166,7 @@
 }
 
 .vl-mdx-page h2 {
-  font-size: 16.5px;
+  font-size: var(--vl-text-lg);
   font-weight: 600;
   line-height: 1.38;
   margin: 24px 0 12px;
@@ -174,7 +174,7 @@
 }
 
 .vl-mdx-page h3 {
-  font-size: 15px;
+  font-size: var(--vl-text-lg);
   font-weight: 600;
   line-height: 1.38;
   margin: 20px 0 10px;
@@ -184,7 +184,7 @@
 .vl-mdx-page h4,
 .vl-mdx-page h5,
 .vl-mdx-page h6 {
-  font-size: 14px;
+  font-size: var(--vl-text-md);
   font-weight: 600;
   line-height: 1.38;
   margin: 16px 0 8px;
@@ -224,8 +224,8 @@
 }
 
 .vl-mdx-page :not(pre) > code {
-  padding: 1px 5px;
-  border-radius: 4px;
+  padding: 1px 4px;
+  border-radius: var(--vl-radius-xs);
   border: var(--vl-border-width) solid var(--vl-border);
   background: var(--vl-subtle);
   font-family: var(--mono);
@@ -235,8 +235,8 @@
 .vl-mdx-page mark,
 .vl-markdown mark.md-highlight {
   padding: 0 0.14em;
-  border-radius: 3px;
-  background: #fae399;
+  border-radius: var(--vl-radius-xs);
+  background: var(--vl-md-hl-yellow);
   color: inherit;
 }
 
@@ -244,7 +244,7 @@
 .vl-markdown img.md-inline-image {
   max-width: 100%;
   height: auto;
-  border-radius: 7px;
+  border-radius: var(--vl-radius-sm);
   border: var(--vl-border-width) solid var(--vl-border);
   display: block;
   margin: 8px 0;
@@ -260,7 +260,7 @@
 .vl-mdx-page table :is(th, td):not([data-tool-cell]) {
   padding: 10px 14px;
   border: 0;
-  border-bottom: 0.5px solid var(--vl-border-l2);
+  border-bottom: var(--vl-border-width) solid var(--vl-border-l2);
   text-align: start;
 }
 
@@ -270,53 +270,52 @@
 
 .vl-mdx-page table th:not([data-tool-cell]) {
   background: transparent;
-  border-bottom: 0.5px solid var(--vl-border-l3);
-  font-size: 13px;
+  border-bottom: var(--vl-border-width) solid var(--vl-border-l3);
+  font-size: var(--vl-text-sm);
   font-weight: 600;
   color: var(--vl-ink);
 }
 
-/* Dark theme contrast adaptations for rich Markdown text/highlight colors */
-[data-theme="dark"] .vl-mdx-page mark,
-[data-theme="dark"] .vl-markdown mark.md-highlight,
-[data-theme="dark"] :is(.vl-mdx-page, .vl-markdown) :is([style*="background-color: #fae399"], [style*="background-color: rgb(250, 227, 153)"]) {
-  background-color: #745525 !important;
+/* Theme-adaptive contrast mapping for rich Markdown user text/highlight colors (tokens adapt Light/Dark) */
+.vl-mdx-page mark,
+.vl-markdown mark.md-highlight,
+:is(.vl-mdx-page, .vl-markdown) :is([style*="background-color: #fae399"], [style*="background-color: rgb(250, 227, 153)"]) {
+  background-color: var(--vl-md-hl-yellow) !important;
 }
-[data-theme="dark"] :is(.vl-mdx-page, .vl-markdown) :is([style*="background-color: #cef0d7"], [style*="background-color: rgb(206, 240, 215)"]) {
-  background-color: #274a36 !important;
+:is(.vl-mdx-page, .vl-markdown) :is([style*="background-color: #cef0d7"], [style*="background-color: rgb(206, 240, 215)"]) {
+  background-color: var(--vl-md-hl-green) !important;
 }
-[data-theme="dark"] :is(.vl-mdx-page, .vl-markdown) :is([style*="background-color: #d1e6ff"], [style*="background-color: rgb(209, 230, 255)"]) {
-  background-color: #284a71 !important;
+:is(.vl-mdx-page, .vl-markdown) :is([style*="background-color: #d1e6ff"], [style*="background-color: rgb(209, 230, 255)"]) {
+  background-color: var(--vl-md-hl-blue) !important;
 }
-[data-theme="dark"] :is(.vl-mdx-page, .vl-markdown) :is([style*="background-color: #f6d4e4"], [style*="background-color: rgb(246, 212, 228)"]) {
-  background-color: #60364e !important;
+:is(.vl-mdx-page, .vl-markdown) :is([style*="background-color: #f6d4e4"], [style*="background-color: rgb(246, 212, 228)"]) {
+  background-color: var(--vl-md-hl-pink) !important;
 }
-[data-theme="dark"] :is(.vl-mdx-page, .vl-markdown) :is([style*="background-color: #e8dcf8"], [style*="background-color: rgb(232, 220, 248)"]) {
-  background-color: #4d3a67 !important;
+:is(.vl-mdx-page, .vl-markdown) :is([style*="background-color: #e8dcf8"], [style*="background-color: rgb(232, 220, 248)"]) {
+  background-color: var(--vl-md-hl-purple) !important;
 }
-[data-theme="dark"] :is(.vl-mdx-page, .vl-markdown) :is([style*="color: #a92b3a"], [style*="color: rgb(169, 43, 58)"]) {
-  color: #fa97a2 !important;
+:is(.vl-mdx-page, .vl-markdown) :is([style*="color: #a92b3a"], [style*="color: rgb(169, 43, 58)"]) {
+  color: var(--vl-md-ink-red) !important;
 }
-[data-theme="dark"] :is(.vl-mdx-page, .vl-markdown) :is([style*="color: #8c4810"], [style*="color: rgb(140, 72, 16)"]) {
-  color: #f1af75 !important;
+:is(.vl-mdx-page, .vl-markdown) :is([style*="color: #8c4810"], [style*="color: rgb(140, 72, 16)"]) {
+  color: var(--vl-md-ink-orange) !important;
 }
-[data-theme="dark"] :is(.vl-mdx-page, .vl-markdown) :is([style*="color: #216347"], [style*="color: rgb(33, 99, 71)"]) {
-  color: #89d2a6 !important;
+:is(.vl-mdx-page, .vl-markdown) :is([style*="color: #216347"], [style*="color: rgb(33, 99, 71)"]) {
+  color: var(--vl-md-ink-green) !important;
 }
-[data-theme="dark"] :is(.vl-mdx-page, .vl-markdown) :is([style*="color: #23519f"], [style*="color: rgb(35, 81, 159)"]) {
-  color: #9abefd !important;
+:is(.vl-mdx-page, .vl-markdown) :is([style*="color: #23519f"], [style*="color: rgb(35, 81, 159)"]) {
+  color: var(--vl-md-ink-blue) !important;
 }
-[data-theme="dark"] :is(.vl-mdx-page, .vl-markdown) :is([style*="color: #693696"], [style*="color: rgb(105, 54, 150)"]) {
-  color: #d4abf9 !important;
+:is(.vl-mdx-page, .vl-markdown) :is([style*="color: #693696"], [style*="color: rgb(105, 54, 150)"]) {
+  color: var(--vl-md-ink-purple) !important;
 }
-[data-theme="dark"] :is(.vl-mdx-page, .vl-markdown) :is([style*="color: #525966"], [style*="color: rgb(82, 89, 102)"]) {
-  color: #bfc6d1 !important;
+:is(.vl-mdx-page, .vl-markdown) :is([style*="color: #525966"], [style*="color: rgb(82, 89, 102)"]) {
+  color: var(--vl-md-ink-gray) !important;
 }
 
-/* Rich Toolbar Menus & Popovers */
 .vl-rich-toolbar {
   position: relative;
-  z-index: 20;
+  z-index: var(--vl-z-sticky);
 }
 
 .vl-fmt-pill {
@@ -327,7 +326,7 @@
   width: auto;
   height: 26px;
   padding: 0 8px;
-  font-size: 12px;
+  font-size: var(--vl-text-xs);
   line-height: 1;
   white-space: nowrap;
   flex-shrink: 0;
@@ -347,7 +346,7 @@
   min-width: 142px;
   padding: var(--vl-menu-padding);
   border-radius: var(--vl-menu-radius);
-  border: 0.5px solid var(--vl-float-stroke);
+  border: var(--vl-border-width) solid var(--vl-float-stroke);
   background: var(--vl-menu-fill);
   backdrop-filter: blur(40px) saturate(150%);
   color: var(--vl-ink);
@@ -356,13 +355,7 @@
   display: flex;
   flex-direction: column;
   gap: 0;
-  z-index: 1220;
-}
-
-.vl-md-export-menu {
-  left: auto;
-  right: 0;
-  min-width: 172px;
+  z-index: var(--vl-z-popover);
 }
 
 .vl-rich-menu-head {
@@ -420,7 +413,7 @@
 .vl-color-dot {
   width: 12px;
   height: 12px;
-  border-radius: 999px;
+  border-radius: var(--vl-radius-pill);
   corner-shape: round;
   border: 1px solid var(--vl-border-strong);
   display: inline-block;
@@ -432,34 +425,21 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 2px 6px 2px 9px;
-  border-radius: 999px;
+  padding: 2px 6px 2px 8px;
+  border-radius: var(--vl-radius-pill);
   corner-shape: round;
   border: 1px solid var(--vl-border-strong);
   background: var(--vl-surface);
   color: var(--vl-ink);
-  font-size: 11.5px;
-}
-
-.vl-md-export-toast {
-  font-size: 11.5px;
-  color: var(--vl-ink-2);
-  background: var(--vl-subtle);
-  padding: 2px 8px;
-  border-radius: 999px;
-  corner-shape: round;
-  max-width: 180px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  font-size: var(--vl-text-xs);
 }
 
 /* Floating Selection Toolbar — aligned with EverCalc final editor-selection-surface */
 .vl-selection-float {
   --vl-sel-control: 28px;
   padding: 4px;
-  border-radius: 10px;
-  border: 0.5px solid var(--vl-float-stroke);
+  border-radius: var(--vl-radius-md);
+  border: var(--vl-border-width) solid var(--vl-float-stroke);
   background: var(--vl-layer-1);
   box-shadow: var(--vl-float-shadow);
 }
@@ -479,7 +459,7 @@
 }
 
 .vl-selection-float[data-layout="narrow"] .vl-selection-row {
-  gap: 3px;
+  gap: 4px;
 }
 
 .vl-selection-group {
@@ -492,15 +472,15 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 3px;
+  gap: 4px;
   min-width: var(--vl-sel-control);
   height: var(--vl-sel-control);
   padding: 0;
   border: 0;
-  border-radius: 7px;
+  border-radius: var(--vl-radius-sm);
   background: transparent;
   color: var(--vl-ink);
-  font-size: 12px;
+  font-size: var(--vl-text-xs);
   cursor: pointer;
   transition: background-color 120ms ease, color 120ms ease;
 }
@@ -532,11 +512,11 @@
   place-items: center;
   width: 20px;
   height: 20px;
-  border-radius: 4px;
+  border-radius: var(--vl-radius-xs);
 }
 
 .vl-selection-marker-chip[style] {
-  color: #292324;
+  color: var(--vl-palette-gray-950);
 }
 
 .vl-selection-ai-btn {
@@ -546,10 +526,10 @@
   height: var(--vl-sel-control);
   padding: 0 8px;
   border: 0;
-  border-radius: 7px;
+  border-radius: var(--vl-radius-sm);
   background: transparent;
   color: var(--vl-ink);
-  font-size: 12px;
+  font-size: var(--vl-text-xs);
   font-weight: 500;
   cursor: pointer;
   white-space: nowrap;
@@ -557,8 +537,8 @@
 }
 
 .vl-selection-ai-btn:hover {
-  background: color-mix(in srgb, var(--vl-accent-blue) 12%, transparent);
-  color: var(--vl-accent-blue);
+  background: color-mix(in srgb, var(--vl-accent) 12%, transparent);
+  color: var(--vl-accent);
 }
 
 .vl-rich-popover.is-align-end {

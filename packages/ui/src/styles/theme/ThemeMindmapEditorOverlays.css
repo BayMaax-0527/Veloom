@@ -48,7 +48,7 @@
 
 .mm-frame-label text {
   fill: var(--vl-muted);
-  font-size: 11px;
+  font-size: var(--vl-text-2xs);
   font-weight: 500;
   user-select: none;
 }
@@ -63,30 +63,30 @@
 .mm-caption-input {
   position: absolute;
   transform: translate(-50%, -50%);
-  z-index: 50;
+  z-index: var(--vl-z-dropdown);
   min-width: 100px;
   max-width: 190px;
   padding: 4px 8px;
-  border-radius: 7px;
+  border-radius: var(--vl-radius-sm);
   border: 1.5px solid var(--vl-ink);
   background: var(--vl-surface);
   color: var(--vl-ink);
-  font-size: 12px;
+  font-size: var(--vl-text-xs);
   text-align: center;
   outline: none;
-  box-shadow: var(--shadow-md);
+  box-shadow: var(--vl-elevation-prominent);
 }
 
 /* Floating Follow Toolbar for Selected Node(s) — aligned with EverCalc final FollowTools */
 .mm-follow-bar {
   position: absolute;
-  z-index: 40;
+  z-index: var(--vl-z-dropdown);
   display: inline-flex;
   align-items: center;
   gap: 2px;
   padding: 4px;
-  border-radius: 10px;
-  border: 0.5px solid var(--vl-float-stroke);
+  border-radius: var(--vl-radius-md);
+  border: var(--vl-border-width) solid var(--vl-float-stroke);
   background: var(--vl-layer-1);
   box-shadow: var(--vl-float-shadow);
   pointer-events: auto;
@@ -95,7 +95,7 @@
 
 .mm-follow-count {
   padding: 0 6px;
-  font-size: 11.5px;
+  font-size: var(--vl-text-xs);
   font-weight: 500;
   color: var(--vl-muted);
 }
@@ -109,10 +109,10 @@
   min-width: 28px;
   padding: 0 6px;
   border: none;
-  border-radius: 7px;
+  border-radius: var(--vl-radius-sm);
   background: transparent;
   color: var(--vl-ink);
-  font-size: 12px;
+  font-size: var(--vl-text-xs);
   cursor: pointer;
   transition: background-color 120ms ease, color 120ms ease;
 }
@@ -129,8 +129,8 @@
 
 .mm-follow-btn.mm-follow-ai-icon:hover:not(:disabled),
 .mm-follow-btn.mm-follow-ai-icon.active {
-  background: color-mix(in srgb, var(--vl-accent-blue) 12%, transparent);
-  color: var(--vl-accent-blue);
+  background: color-mix(in srgb, var(--vl-accent) 12%, transparent);
+  color: var(--vl-accent);
 }
 
 .mm-follow-btn:disabled {
@@ -155,7 +155,7 @@
   position: absolute;
   top: calc(100% + 6px);
   left: 0;
-  z-index: 60;
+  z-index: var(--vl-z-popover);
 }
 
 .mm-follow-pop.is-align-end {
@@ -174,7 +174,7 @@
 
 .mm-anchored-overlay {
   position: absolute;
-  z-index: 44;
+  z-index: var(--vl-z-dropdown);
   pointer-events: auto;
 }
 
@@ -185,10 +185,10 @@
   gap: 2px;
   width: max-content;
   height: max-content;
-  padding: 3px 6px;
-  border-radius: 999px;
+  padding: 4px 6px;
+  border-radius: var(--vl-radius-pill);
   corner-shape: round;
-  border: 0.5px solid var(--vl-capsule-stroke);
+  border: var(--vl-border-width) solid var(--vl-capsule-stroke);
   background: var(--vl-capsule-bg);
   box-shadow: var(--vl-capsule-shadow);
 }
@@ -201,11 +201,11 @@
   height: 22px;
   padding: 0 4px;
   border: none;
-  border-radius: 5px;
+  border-radius: var(--vl-radius-xs);
   background: transparent;
   text-align: center;
   font-family: var(--mono);
-  font-size: 11px;
+  font-size: var(--vl-text-2xs);
   color: var(--vl-ink-2);
   cursor: pointer;
 }
@@ -219,8 +219,8 @@
   width: 116px;
   height: 70px;
   overflow: hidden;
-  border-radius: 9px !important;
-  border: 0.5px solid var(--vl-float-stroke) !important;
+  border-radius: var(--vl-radius-sm) !important;
+  border: var(--vl-border-width) solid var(--vl-float-stroke) !important;
   background: var(--vl-surface) !important;
   box-shadow: var(--vl-capsule-shadow) !important;
   opacity: 0.88;
@@ -237,10 +237,10 @@
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  padding: 5px 12px;
+  padding: 4px 12px;
   border-top: var(--vl-border-width) solid var(--vl-border);
   background: var(--vl-side);
-  font-size: 11.5px;
+  font-size: var(--vl-text-xs);
   color: var(--vl-muted);
   flex-shrink: 0;
 }
@@ -262,12 +262,12 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 2px 7px;
+  padding: 2px 8px;
   border: 1px solid transparent;
-  border-radius: 6px;
+  border-radius: var(--vl-radius-sm);
   background: transparent;
   color: var(--vl-ink-2);
-  font-size: 11.5px;
+  font-size: var(--vl-text-xs);
   cursor: pointer;
 }
 
@@ -289,7 +289,7 @@
 .mm-modal-backdrop {
   position: fixed;
   inset: 0;
-  z-index: 1200;
+  z-index: var(--vl-z-overlay);
   background: rgba(0, 0, 0, 0.36);
   display: flex;
   align-items: center;
@@ -299,8 +299,8 @@
 
 .mm-modal-box {
   width: min(440px, 100%);
-  border-radius: 14px;
-  border: 0.5px solid var(--vl-float-stroke);
+  border-radius: var(--vl-radius-lg);
+  border: var(--vl-border-width) solid var(--vl-float-stroke);
   background: var(--vl-surface);
   color: var(--vl-ink);
   box-shadow: var(--vl-float-shadow);
@@ -330,7 +330,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  font-size: 12px;
+  font-size: var(--vl-text-xs);
   font-weight: 500;
   color: var(--vl-ink-2);
 }
@@ -346,13 +346,13 @@
 .mm-ref-chip {
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 8px;
   padding: 6px 8px;
-  border-radius: 8px;
+  border-radius: var(--vl-radius-sm);
   border: 1px solid var(--vl-border);
   background: var(--vl-subtle);
   color: var(--vl-ink);
-  font-size: 12px;
+  font-size: var(--vl-text-xs);
 }
 
 .mm-ref-chip-label {
@@ -369,14 +369,14 @@
   white-space: nowrap;
   color: var(--vl-muted);
   font-family: var(--mono);
-  font-size: 11px;
+  font-size: var(--vl-text-2xs);
 }
 
 .mm-ref-empty {
   padding: 10px;
-  border-radius: 8px;
+  border-radius: var(--vl-radius-sm);
   border: 1px dashed var(--vl-border);
   color: var(--vl-muted);
-  font-size: 12px;
+  font-size: var(--vl-text-xs);
   line-height: 1.5;
 }

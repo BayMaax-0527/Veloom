@@ -1,3 +1,4 @@
+@layer components {
 /* Use the shared capsule toolbar, including when batch selection replaces it. */
 .vl-todo-catalog-page .vl-catalog-start { flex: 0 0 auto; }
 .vl-todo-catalog-page .vl-catalog-actions {
@@ -28,7 +29,7 @@
 .vl-todo-record, .vl-todo-next {
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 4px;
   min-width: 0;
 }
 .vl-todo-record { flex: 1; }
@@ -52,4 +53,5 @@
 @container todo-catalog (max-width: 410px) {
   .vl-todo-catalog-page .vl-catalog-actions { flex-basis: 100%; }
   .vl-todo-catalog-page .lb-tip { display: none; }
+}
 }

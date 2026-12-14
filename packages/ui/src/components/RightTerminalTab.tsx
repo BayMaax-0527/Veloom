@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Terminal as XTerm } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
-import "@xterm/xterm/css/xterm.css";
+import "../styles/vendor/VendorXterm.css";
 import { Eraser, RotateCw, Terminal as TerminalIcon } from "lucide-react";
 import { ResponsiveToolbarActions, type ToolbarActionItem } from "./EditorTools.js";
 

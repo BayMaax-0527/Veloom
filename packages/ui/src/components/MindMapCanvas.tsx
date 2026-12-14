@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Background, MiniMap, ReactFlow, ReactFlowProvider, type Edge } from "@xyflow/react";
-import "@xyflow/react/dist/style.css";
+import "../styles/vendor/VendorXyFlow.css";
 import {
   getNodePathLabels,
   parseMindMapJson,

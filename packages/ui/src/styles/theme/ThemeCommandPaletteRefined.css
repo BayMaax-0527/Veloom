@@ -3,19 +3,15 @@
    ========================================================= */
 
 .cmdk-backdrop {
-  background: rgba(15, 17, 21, 0.22);
+  background: var(--vl-mask);
   backdrop-filter: blur(8px);
   -webkit-backdrop-filter: blur(8px);
   padding-top: 10vh;
 }
 
-[data-theme="dark"] .cmdk-backdrop {
-  background: rgba(0, 0, 0, 0.56);
-}
-
 .cmdk-dialog {
   width: min(680px, calc(100vw - 40px));
-  border-radius: 20px;
+  border-radius: var(--vl-radius-xl);
   border: 0;
   background: var(--vl-modal-canvas);
   box-shadow: var(--vl-modal-shadow);
@@ -25,14 +21,14 @@
   height: 60px;
   padding: 0 16px 0 20px;
   gap: 12px;
-  border-bottom: 0.5px solid var(--vl-modal-hair);
+  border-bottom: var(--vl-border-width) solid var(--vl-modal-hair);
 }
 
 .cmdk-input {
-  font-size: 16px;
+  font-size: var(--vl-text-lg);
   line-height: 24px;
   color: var(--vl-ink);
-  caret-color: var(--vl-accent-blue);
+  caret-color: var(--vl-accent);
 }
 
 .cmdk-input::placeholder {
@@ -59,11 +55,11 @@
   height: 26px;
   min-width: 28px;
   width: auto;
-  padding: 0 7px;
-  border-radius: 999px;
+  padding: 0 8px;
+  border-radius: var(--vl-radius-pill);
   corner-shape: round;
   font-family: var(--mono);
-  font-size: 11.5px;
+  font-size: var(--vl-text-xs);
   font-weight: 500;
   color: var(--vl-muted);
 }
@@ -75,12 +71,12 @@
 }
 
 .cmdk-mode-seg {
-  padding: 2.5px;
+  padding: 2px;
   gap: 2px;
-  border-radius: 999px;
+  border-radius: var(--vl-radius-pill);
   corner-shape: round;
   background: var(--vl-capsule-bg);
-  border: 0.5px solid var(--vl-capsule-stroke);
+  border: var(--vl-border-width) solid var(--vl-capsule-stroke);
   box-shadow: var(--vl-capsule-shadow);
   flex-shrink: 0;
 }
@@ -88,9 +84,9 @@
 .cmdk-mode-btn {
   height: 24px;
   padding: 0 10px;
-  border-radius: 999px;
+  border-radius: var(--vl-radius-pill);
   corner-shape: round;
-  font-size: 12px;
+  font-size: var(--vl-text-xs);
   font-weight: 400;
   color: var(--vl-ink-2);
 }
@@ -107,10 +103,10 @@
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 9px 18px;
+  padding: 8px 18px;
   background: var(--vl-danger-soft);
-  border-bottom: 0.5px solid var(--vl-modal-hair);
-  font-size: 12px;
+  border-bottom: var(--vl-border-width) solid var(--vl-modal-hair);
+  font-size: var(--vl-text-xs);
   color: var(--vl-danger);
 }
 
@@ -120,8 +116,8 @@
   justify-content: space-between;
   padding: 6px 10px 10px;
   margin-bottom: 4px;
-  border-bottom: 0.5px solid var(--vl-modal-hair);
-  font-size: 11.5px;
+  border-bottom: var(--vl-border-width) solid var(--vl-modal-hair);
+  font-size: var(--vl-text-xs);
   color: var(--vl-muted);
 }
 
@@ -135,8 +131,8 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 13px 10px 5px;
-  font-size: 11.5px;
+  padding: 12px 10px 4px;
+  font-size: var(--vl-text-xs);
   font-weight: 600;
   color: var(--vl-muted);
   text-transform: none;
@@ -151,9 +147,9 @@
 .cmdk-file-group-head {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
+  gap: 8px;
   min-width: 0;
-  font-size: 12px;
+  font-size: var(--vl-text-xs);
   font-weight: 400;
   color: var(--vl-muted);
 }
@@ -165,7 +161,7 @@
 
 .cmdk-item {
   padding: 10px 12px;
-  border-radius: 11px;
+  border-radius: var(--vl-radius-md);
   gap: 12px;
   transition: background-color 110ms ease;
 }
@@ -189,14 +185,14 @@
 }
 
 .cmdk-item-title {
-  font-size: 13.5px;
+  font-size: var(--vl-text-sm);
   font-weight: 500;
   line-height: 1.4;
 }
 
 .cmdk-item-sub,
 .cmdk-item-snippet {
-  font-size: 12px;
+  font-size: var(--vl-text-xs);
   color: var(--vl-muted);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -204,25 +200,25 @@
 }
 
 .cmdk-item-meta {
-  font-size: 11.5px;
+  font-size: var(--vl-text-xs);
   color: var(--vl-muted);
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
   white-space: nowrap;
   flex-shrink: 0;
 }
 
 .cmdk-item.is-content-hit {
   padding: 8px 12px;
-  border-radius: 10px;
+  border-radius: var(--vl-radius-md);
 }
 
 .cmdk-lineno {
   width: 38px;
   text-align: right;
   font-family: var(--mono);
-  font-size: 11.5px;
+  font-size: var(--vl-text-xs);
   color: var(--vl-caption);
   font-variant-numeric: tabular-nums;
   flex-shrink: 0;
@@ -234,7 +230,7 @@
 
 .cmdk-item-title.is-code {
   font-family: var(--mono);
-  font-size: 12.5px;
+  font-size: var(--vl-text-xs);
   font-weight: 400;
   color: var(--vl-ink-2);
 }
@@ -242,20 +238,20 @@
 .cmdk-hl {
   background: var(--vl-modal-hl-bg);
   color: var(--vl-modal-hl-ink);
-  padding: 1px 3px;
-  border-radius: 4px;
+  padding: 1px 4px;
+  border-radius: var(--vl-radius-xs);
   font-weight: 500;
 }
 
 .cmdk-footer {
   height: 40px;
   padding: 0 18px;
-  border-top: 0.5px solid var(--vl-modal-hair);
+  border-top: var(--vl-border-width) solid var(--vl-modal-hair);
   background: var(--vl-modal-rail);
   display: flex;
   align-items: center;
   justify-content: space-between;
-  font-size: 11.5px;
+  font-size: var(--vl-text-xs);
   color: var(--vl-muted);
 }
 
@@ -268,5 +264,5 @@
 .cmdk-footer-hint {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
 }

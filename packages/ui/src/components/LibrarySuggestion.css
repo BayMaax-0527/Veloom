@@ -1,3 +1,4 @@
+@layer components {
 .vl-library-hint {
   display: flex;
   align-items: flex-start;
@@ -5,7 +6,7 @@
   min-width: 0;
   margin: 0 0 6px;
   color: var(--vl-ink-2);
-  font-size: 12px;
+  font-size: var(--vl-text-xs);
   line-height: 1.55;
 }
 .vl-library-hint details { min-width: 0; flex: 1; }
@@ -14,9 +15,9 @@
   align-items: center;
   gap: 6px;
   min-height: 27px;
-  padding: 3px 6px;
+  padding: 4px 6px;
   border: 0;
-  border-radius: 7px;
+  border-radius: var(--vl-radius-sm);
   font: inherit;
   color: inherit;
   background: transparent;
@@ -35,9 +36,9 @@
 }
 .vl-library-hint summary:hover, .vl-library-hint button:hover { background: var(--vl-hover); }
 .vl-library-excerpt {
-  margin: 3px 0;
-  padding: 9px 12px;
-  border-radius: 9px;
+  margin: 4px 0;
+  padding: 8px 12px;
+  border-radius: var(--vl-radius-sm);
   background: var(--vl-subtle);
   overflow-wrap: anywhere;
 }
@@ -46,10 +47,11 @@
   overflow: auto;
   white-space: pre-wrap;
   margin: 0 0 6px;
-  font-size: 13px;
+  font-size: var(--vl-text-sm);
   color: var(--vl-ink);
   user-select: text;
 }
 .vl-library-excerpt > div { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; }
 .vl-library-excerpt span { flex: 1 1 170px; }
-.vl-library-excerpt button { color: var(--vl-accent-blue); font-weight: 500; }
+.vl-library-excerpt button { color: var(--vl-accent); font-weight: 500; }
+}

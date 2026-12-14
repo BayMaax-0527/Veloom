@@ -6,30 +6,7 @@
    - A4: Unified 28px full-bleed status bar across all viewers + smart V-orb clearance
    ========================================================= */
 
-:root {
-  --vl-doc-stage-bg: #f6f7f9;
-  --vl-doc-paper-bg: #ffffff;
-  --vl-doc-paper-border: rgba(15, 17, 21, 0.075);
-  --vl-doc-paper-shadow:
-    0 1px 3px rgba(15, 17, 21, 0.04),
-    0 6px 20px -10px rgba(15, 17, 21, 0.06);
-  --vl-canvas-stage-bg: #f7f8fa;
-  --vl-canvas-dot-color: rgba(15, 23, 42, 0.085);
-  --vl-minimap-mask: rgba(15, 23, 42, 0.08);
-  --vl-statusbar-bg: #f7f8fa;
-  --vl-statusbar-height: 28px;
-}
-
-[data-theme="dark"] {
-  --vl-doc-stage-bg: #121316;
-  --vl-doc-paper-bg: #1d1e22;
-  --vl-doc-paper-border: rgba(255, 255, 255, 0.085);
-  --vl-doc-paper-shadow: 0 2px 12px rgba(0, 0, 0, 0.36);
-  --vl-canvas-stage-bg: #16171b;
-  --vl-canvas-dot-color: rgba(255, 255, 255, 0.08);
-  --vl-minimap-mask: rgba(0, 0, 0, 0.42);
-  --vl-statusbar-bg: #17181c;
-}
+/* Document & canvas stage tokens live in styles/tokens/TokenSemanticLight.css & TokenSemanticDark.css */
 
 /* ── 0.5px Top Bar Seam ONLY When Header Transitions Into a Stage, Grid, Split, Outline, or Code Gutter ── */
 .office-wrap:has(.ppt-stage-scroll, .ppt-filmstrip) > .editor-header,
@@ -40,7 +17,7 @@
 .space-editor-page .file-view-toolbar,
 .right-pane .dp-root > .rp-subtoolbar,
 .right-pane .rb-root > .rp-subtoolbar {
-  border-bottom: 0.5px solid var(--vl-modal-hair);
+  border-bottom: var(--vl-border-width) solid var(--vl-modal-hair);
 }
 
 /* =========================================================
@@ -72,13 +49,13 @@
 
 .mde-textarea {
   padding: 20px 24px 48px;
-  font-size: var(--vl-code-font-size, 12.5px);
+  font-size: var(--vl-code-font-size);
 }
 
 .mde-root.compact .mde-textarea {
   scrollbar-gutter: stable both-edges;
   padding: 14px calc(28px - var(--vl-scrollbar-width, 8px)) 36px;
-  font-size: var(--vl-code-font-size, 12.5px);
+  font-size: var(--vl-code-font-size);
 }
 
 .mde-preview > .vl-markdown,
@@ -118,7 +95,7 @@
 .vl-mdx-outline {
   width: 100%;
   background: var(--vl-bg);
-  border-inline-end: 0.5px solid var(--vl-modal-hair);
+  border-inline-end: var(--vl-border-width) solid var(--vl-modal-hair);
 }
 
 /* Unified Sub-Bar & Banner Rails (20px Full-Page / 12px Compact) */
@@ -130,7 +107,7 @@
 .disk-conflict-banner,
 .mm-ai-review-panel {
   padding-inline: 20px;
-  border-bottom: 0.5px solid var(--vl-modal-hair);
+  border-bottom: var(--vl-border-width) solid var(--vl-modal-hair);
 }
 
 .right-pane :is(.mde-find-bar, .vl-rev-banner, .vl-rev-drawer, .vl-draft-recovery-banner, .mm-mode-banner, .disk-conflict-banner, .mm-ai-review-panel),
@@ -154,12 +131,6 @@
 }
 
 /* Loom Document Meta Bar & Identity Badge Polish */
-.lv2-doc-meta-strip {
-  background: var(--vl-bg);
-  padding: 7px 20px;
-  border-bottom: 0.5px solid var(--vl-modal-hair);
-}
-
 .mde-identity-badge {
   border: 0;
   background: var(--vl-modal-row-active);
@@ -183,14 +154,14 @@
 .word-block {
   position: relative;
   display: block;
-  padding: 5px 10px;
+  padding: 4px 10px;
   margin-inline: -10px;
-  border: 0.5px solid transparent;
-  border-radius: 8px;
+  border: var(--vl-border-width) solid transparent;
+  border-radius: var(--vl-radius-sm);
 }
 
 .word-sheet > .word-block:first-child {
-  margin-top: -5.5px;
+  margin-top: -6px;
 }
 
 .word-block-idx {
@@ -206,7 +177,7 @@
 }
 
 .office-wrap.compact .word-block {
-  padding: 5px 8px;
+  padding: 4px 8px;
   margin-inline: -8px;
 }
 
@@ -229,14 +200,14 @@
 }
 
 .word-para {
-  font-size: var(--vl-content-font-size, 14px);
+  font-size: var(--vl-content-font-size);
   line-height: 1.72;
 }
 
-.word-heading.level-1 { font-size: 19px; line-height: 1.38; }
-.word-heading.level-2 { font-size: 16.5px; line-height: 1.38; }
-.word-heading.level-3 { font-size: 15px; line-height: 1.38; }
-.word-heading.level-4 { font-size: 14px; line-height: 1.38; }
+.word-heading.level-1 { font-size: var(--vl-text-xl); line-height: 1.38; }
+.word-heading.level-2 { font-size: var(--vl-text-lg); line-height: 1.38; }
+.word-heading.level-3 { font-size: var(--vl-text-lg); line-height: 1.38; }
+.word-heading.level-4 { font-size: var(--vl-text-md); line-height: 1.38; }
 
 /* =========================================================
    1B. FIXED-PAGE / VISUAL ARTIFACT STAGE (PDF / PPT / Images / Video)
@@ -257,7 +228,7 @@
 }
 
 .dp-video-player {
-  border: 0.5px solid var(--vl-doc-paper-border);
+  border: var(--vl-border-width) solid var(--vl-doc-paper-border);
   box-shadow: var(--vl-doc-paper-shadow);
 }
 
@@ -273,9 +244,9 @@
 }
 
 .ppt-filmstrip {
-  padding: 7px 20px;
+  padding: 8px 20px;
   background: var(--vl-bg);
-  border-bottom: 0.5px solid var(--vl-modal-hair);
+  border-bottom: var(--vl-border-width) solid var(--vl-modal-hair);
 }
 
 .office-wrap.compact .ppt-filmstrip {
@@ -283,8 +254,8 @@
 }
 
 .ppt-thumb {
-  border: 0.5px solid var(--vl-modal-stroke);
-  border-radius: 8px;
+  border: var(--vl-border-width) solid var(--vl-modal-stroke);
+  border-radius: var(--vl-radius-sm);
   background: var(--vl-modal-control);
 }
 
@@ -294,14 +265,14 @@
   max-width: 820px;
   margin: 0 auto;
   background: var(--vl-doc-paper-bg);
-  border: 0.5px solid var(--vl-doc-paper-border);
-  border-radius: 14px;
+  border: var(--vl-border-width) solid var(--vl-doc-paper-border);
+  border-radius: var(--vl-radius-lg);
   box-shadow: var(--vl-doc-paper-shadow);
 }
 
 .office-wrap.compact .ppt-slide-card,
 .office-wrap.compact .ppt-notes-card {
-  border-radius: 12px;
+  border-radius: var(--vl-radius-md);
 }
 
 .office-wrap.compact .ppt-slide-card {
@@ -310,7 +281,7 @@
 }
 
 .ppt-block {
-  border: 0.5px solid var(--vl-modal-hair);
+  border: var(--vl-border-width) solid var(--vl-modal-hair);
   background: var(--vl-modal-group);
 }
 
@@ -321,20 +292,20 @@
 .pdf-canvas-box {
   margin: 0 auto;
   flex-shrink: 0;
-  border-radius: 8px;
-  border: 0.5px solid var(--vl-doc-paper-border);
+  border-radius: var(--vl-radius-sm);
+  border: var(--vl-border-width) solid var(--vl-doc-paper-border);
   box-shadow: var(--vl-doc-paper-shadow);
 }
 
 .pdf-region-box {
-  border: 1.5px dashed var(--vl-accent-blue);
-  background: var(--vl-accent-blue-soft);
+  border: 1.5px dashed var(--vl-accent);
+  background: var(--vl-accent-soft);
 }
 
 .pdf-search-bar {
-  padding: 7px 20px;
+  padding: 8px 20px;
   background: var(--vl-bg);
-  border-bottom: 0.5px solid var(--vl-modal-hair);
+  border-bottom: var(--vl-border-width) solid var(--vl-modal-hair);
 }
 
 .pdf-wrap.compact .pdf-search-bar {
@@ -351,95 +322,49 @@
 .dp-image-stage > img {
   margin: auto;
   flex-shrink: 0;
-  border-radius: 10px;
-  border: 0.5px solid var(--vl-doc-paper-border);
+  border-radius: var(--vl-radius-md);
+  border: var(--vl-border-width) solid var(--vl-doc-paper-border);
   box-shadow: var(--vl-doc-paper-shadow);
+}
+
+.vl-code-editor-body:has(> .vl-html-preview-frame),
+.dp-body:has(> .vl-html-preview-frame) {
+  padding: var(--vl-html-frame-pad);
+  background: var(--vl-html-frame-bg);
 }
 
 .vl-html-preview-frame {
-  border-radius: 0;
-  background: #ffffff;
-}
-
-[data-theme="dark"] .vl-code-editor-body:has(> .vl-html-preview-frame),
-[data-theme="dark"] .dp-body:has(> .vl-html-preview-frame) {
-  padding: 12px;
-  background: var(--vl-doc-stage-bg);
-}
-
-[data-theme="dark"] .vl-html-preview-frame {
-  border-radius: 12px;
-  border: 0.5px solid var(--vl-doc-paper-border);
-  box-shadow: var(--vl-doc-paper-shadow);
+  border: var(--vl-html-frame-border);
+  border-radius: var(--vl-html-frame-radius);
+  box-shadow: var(--vl-html-frame-shadow);
+  background: var(--vl-palette-white);
 }
 
 /* =========================================================
    2. UNIFIED SPATIAL CANVASES (MindMap & Loom Star Map)
    ========================================================= */
 
-.lv2-starmap-stage {
-  padding: 2px 20px 14px;
-  gap: 12px;
-}
-
-.lv2-starmap-canvas-wrap,
-.lv2-inspector {
-  border-radius: 16px;
-  border: 0.5px solid var(--vl-border-l2);
-}
-
-.lv2-starmap-canvas-wrap {
-  background-color: var(--vl-canvas-stage-bg);
-  background-image:
-    radial-gradient(ellipse 68% 58% at 50% 44%, rgba(65, 118, 230, 0.045), transparent 72%),
-    radial-gradient(circle, var(--vl-canvas-dot-color) 1px, transparent 1px);
-  background-size: 100% 100%, 20px 20px;
-  background-position: 0 0, 10px 10px;
-}
-
-[data-theme="dark"] .lv2-starmap-canvas-wrap {
-  background-color: var(--vl-canvas-stage-bg);
-  background-image:
-    radial-gradient(ellipse 68% 58% at 50% 44%, rgba(96, 165, 250, 0.065), transparent 72%),
-    radial-gradient(circle, var(--vl-canvas-dot-color) 1px, transparent 1px);
-  background-size: 100% 100%, 20px 20px;
-  background-position: 0 0, 10px 10px;
-}
-
-/* Unified Top-Right Zoom Dock on Both Spatial Canvases */
-.lv2-starmap-hud-top-right {
-  position: absolute;
-  top: 14px;
-  right: 14px;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  pointer-events: none;
-  z-index: 4;
-}
-
-.lv2-starmap-zoom-pct,
+/* Unified Top-Right Zoom Dock on MindMap Canvas */
 .mm-zoom-panel .mm-zoom-pct {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   min-width: 42px;
   height: 26px;
-  padding: 0 5px;
+  padding: 0 4px;
   border: 0;
-  border-radius: 999px;
+  border-radius: var(--vl-radius-pill);
   corner-shape: round;
   background: transparent;
   text-align: center;
   font-family: var(--mono);
-  font-size: 11.5px;
+  font-size: var(--vl-text-xs);
   font-variant-numeric: tabular-nums;
   color: var(--vl-ink-2);
   cursor: pointer;
   transition: background-color 120ms ease, color 120ms ease;
 }
 
-.lv2-starmap-zoom-pct:hover,
 .mm-zoom-panel .mm-zoom-pct:hover {
   background: var(--vl-hover);
   color: var(--vl-ink);
@@ -449,15 +374,15 @@
 .mm-wrap .mm-canvas {
   margin: 2px 20px 14px;
   width: auto;
-  border-radius: 16px;
-  border: 0.5px solid var(--vl-border-l2);
+  border-radius: var(--vl-radius-lg);
+  border: var(--vl-border-width) solid var(--vl-border-l2);
   background: var(--vl-canvas-stage-bg);
   overflow: hidden;
 }
 
 .mm-wrap.compact .mm-canvas {
   margin: 2px 12px 10px;
-  border-radius: 12px;
+  border-radius: var(--vl-radius-md);
 }
 
 .mm-canvas .react-flow__panel.mm-zoom-panel {
@@ -472,22 +397,22 @@
   height: 32px;
   padding: 0 4px;
   gap: 2px;
-  border-radius: 999px;
+  border-radius: var(--vl-radius-pill);
   corner-shape: round;
   background: var(--vl-capsule-bg);
-  border: 0.5px solid var(--vl-capsule-stroke);
+  border: var(--vl-border-width) solid var(--vl-capsule-stroke);
   box-shadow: var(--vl-capsule-shadow);
 }
 
 .mm-wrap.compact .mm-zoom-panel {
   height: 28px;
-  padding: 0 3px;
+  padding: 0 4px;
 }
 
 .mm-zoom-panel .vl-capsule-view-btn {
   width: 26px;
   height: 26px;
-  border-radius: 999px;
+  border-radius: var(--vl-radius-pill);
   corner-shape: round;
 }
 
@@ -499,7 +424,7 @@
 .mm-wrap.compact .mm-zoom-panel .mm-zoom-pct {
   height: 22px;
   min-width: 38px;
-  font-size: 11px;
+  font-size: var(--vl-text-2xs);
 }
 
 .mm-zoom-panel .vl-capsule-view-btn.active {
@@ -510,24 +435,24 @@
 /* Prevent Relation Banner from Overlapping Bottom-Left MiniMap */
 .mm-canvas > .mm-relation-tools {
   position: absolute;
-  z-index: 5;
+  z-index: var(--vl-z-above);
   left: 50%;
   right: auto;
   bottom: 14px;
   max-width: calc(100% - 24px);
   transform: translateX(-50%);
-  border-radius: 999px;
+  border-radius: var(--vl-radius-pill);
   corner-shape: round;
-  padding: 5px 12px;
-  border: 0.5px solid var(--vl-capsule-stroke);
+  padding: 4px 12px;
+  border: var(--vl-border-width) solid var(--vl-capsule-stroke);
   background: var(--vl-capsule-bg);
   box-shadow: var(--vl-capsule-shadow-hover);
 }
 
 .mm-canvas .react-flow__minimap.mm-minimap {
   margin: 14px !important;
-  border-radius: 10px !important;
-  border: 0.5px solid var(--vl-modal-stroke) !important;
+  border-radius: var(--vl-radius-md) !important;
+  border: var(--vl-border-width) solid var(--vl-modal-stroke) !important;
   background: var(--vl-doc-paper-bg) !important;
   box-shadow: var(--vl-capsule-shadow) !important;
   opacity: 0.92;
@@ -552,11 +477,11 @@
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  border-top: 0.5px solid var(--vl-modal-hair);
+  border-top: var(--vl-border-width) solid var(--vl-modal-hair);
   background: var(--vl-statusbar-bg);
   color: var(--vl-muted);
   font-family: var(--mono);
-  font-size: 11px;
+  font-size: var(--vl-text-2xs);
   font-variant-numeric: tabular-nums;
   line-height: 1;
   flex-shrink: 0;
@@ -594,7 +519,7 @@
 
 .selection-bar {
   padding: 6px 20px;
-  border-top: 0.5px solid var(--vl-modal-hair);
+  border-top: var(--vl-border-width) solid var(--vl-modal-hair);
 }
 
 /* Clear Floating Bottom-Right V-Orb ONLY Where Quick Chat Actually Mounts (Never inside .right-pane) */
@@ -632,7 +557,7 @@ body:has(.vl-quick-chat:not([data-pinned])) .vl-loom-doc-editor-stage .selection
 /* Spreadsheet Unified Top Search & Sticky Row Numbers */
 .sheet-table th,
 .sheet-table td {
-  border: 0.5px solid var(--vl-border-l2);
+  border: var(--vl-border-width) solid var(--vl-border-l2);
 }
 
 .sheet-table thead tr:first-child th {
@@ -647,14 +572,14 @@ body:has(.vl-quick-chat:not([data-pinned])) .vl-loom-doc-editor-stage .selection
   position: sticky;
   top: 0;
   left: 0;
-  z-index: 4;
+  z-index: var(--vl-z-above);
   background: var(--vl-statusbar-bg);
 }
 
 .sheet-table .sheet-rownum {
   position: sticky;
   left: 0;
-  z-index: 1;
+  z-index: var(--vl-z-base);
   background: var(--vl-statusbar-bg);
 }
 
@@ -682,7 +607,7 @@ body:has(.vl-quick-chat:not([data-pinned])) .vl-loom-doc-editor-stage .selection
 .sheet-footer .sheet-tabs {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
+  gap: 4px;
   min-width: 0;
   overflow-x: auto;
   scrollbar-width: none;
@@ -695,9 +620,9 @@ body:has(.vl-quick-chat:not([data-pinned])) .vl-loom-doc-editor-stage .selection
 .sheet-footer .sheet-tab {
   height: 20px;
   padding: 0 8px;
-  border-radius: 6px;
-  font-size: 11px;
-  border: 0.5px solid transparent;
+  border-radius: var(--vl-radius-sm);
+  font-size: var(--vl-text-2xs);
+  border: var(--vl-border-width) solid transparent;
 }
 
 .sheet-footer .sheet-tab.active {
@@ -709,7 +634,7 @@ body:has(.vl-quick-chat:not([data-pinned])) .vl-loom-doc-editor-stage .selection
 
 .sheet-footer .sheet-footer-meta {
   font-family: var(--mono);
-  font-size: 11px;
+  font-size: var(--vl-text-2xs);
   color: var(--vl-muted);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -720,7 +645,7 @@ body:has(.vl-quick-chat:not([data-pinned])) .vl-loom-doc-editor-stage .selection
 .sheet-footer .sheet-pager {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
+  gap: 4px;
   flex-shrink: 0;
 }
 
@@ -741,8 +666,8 @@ body:has(.vl-quick-chat:not([data-pinned])) .vl-loom-doc-editor-stage .selection
 
 .right-pane .mde-root > .vl-loom2-anchors-card {
   margin: 8px 12px 0;
-  border-radius: 12px;
-  border: 0.5px solid var(--vl-modal-hair);
+  border-radius: var(--vl-radius-md);
+  border: var(--vl-border-width) solid var(--vl-modal-hair);
   background: var(--vl-modal-group);
 }
 

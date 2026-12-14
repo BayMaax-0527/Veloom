@@ -219,7 +219,7 @@ export function SettingsNetworkEnvSection({
                 role="status"
                 style={{
                   fontSize: 12,
-                  color: proxyTestMsg.ok ? "var(--vl-success-ink, #16a34a)" : "var(--vl-danger, #dc2626)",
+                  color: proxyTestMsg.ok ? "var(--vl-success-ink)" : "var(--vl-danger)",
                 }}
               >
                 {proxyTestMsg.text}

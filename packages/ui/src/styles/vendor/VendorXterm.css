@@ -1,0 +1,2 @@
+@layer tokens, base, vendor, components, themes, overrides;
+@import "@xterm/xterm/css/xterm.css" layer(vendor);

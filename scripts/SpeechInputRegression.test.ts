@@ -514,6 +514,6 @@ test("SpeechVoiceCapsule renders space-style inline capsule without legacy statu
   assert.match(floatSrc, /<SpeechVoiceCapsule speech=\{speech\} size="panel"/);
 
   assert.match(cssSrc, /\.vl-speech-capsule\s*\{[\s\S]*width:\s*190px;/);
-  assert.match(cssSrc, /\.vl-speech-capsule-btn\.is-cancel\s*\{[\s\S]*background:\s*#fdecec;/);
-  assert.match(cssSrc, /\.vl-speech-capsule-btn\.is-confirm\s*\{[\s\S]*background:\s*#e6f9ed;/);
+  assert.match(cssSrc, /\.vl-speech-capsule-btn\.is-cancel\s*\{[\s\S]*background:\s*var\(--vl-danger-soft\);/);
+  assert.match(cssSrc, /\.vl-speech-capsule-btn\.is-confirm\s*\{[\s\S]*background:\s*var\(--vl-success-soft\);/);
 });

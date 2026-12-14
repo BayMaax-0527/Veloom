@@ -1,7 +1,7 @@
 /* CLI Agent (ACP) Discovery, One-Click Install & Browser Auth UI */
 
 .vl-cli-card {
-  border-bottom: 0.5px solid var(--vl-border-l2);
+  border-bottom: var(--vl-border-width) solid var(--vl-border-l2);
   padding: 2px 0;
 }
 
@@ -11,7 +11,7 @@
   gap: 8px;
   min-height: 40px;
   padding: 6px 4px;
-  border-radius: 8px;
+  border-radius: var(--vl-radius-sm);
   transition: background 0.14s ease;
 }
 
@@ -41,7 +41,7 @@
 
 .vl-cli-card-toggle small {
   color: var(--vl-ink-2);
-  font-size: 12px;
+  font-size: var(--vl-text-xs);
   white-space: nowrap;
 }
 
@@ -57,9 +57,9 @@
   align-items: center;
   gap: 4px;
   padding: 2px 8px;
-  border-radius: 999px;
+  border-radius: var(--vl-radius-pill);
   corner-shape: round;
-  font-size: 11px;
+  font-size: var(--vl-text-2xs);
   line-height: 1.4;
   white-space: nowrap;
   color: var(--vl-ink-2);
@@ -93,10 +93,10 @@
 .vl-cli-empty-channels {
   padding: 14px 12px;
   margin-block: 6px 10px;
-  border-radius: 10px;
+  border-radius: var(--vl-radius-md);
   background: var(--vl-subtle);
   color: var(--vl-ink-2);
-  font-size: 12.5px;
+  font-size: var(--vl-text-xs);
   line-height: 1.5;
 }
 
@@ -105,30 +105,23 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 7px 10px;
+  padding: 8px 10px;
   margin-bottom: 10px;
-  border-radius: 8px;
+  border-radius: var(--vl-radius-sm);
   background: var(--vl-subtle);
   color: var(--vl-ink-2);
-  font-size: 12px;
-}
-
-.vl-settings-add-row {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
-  margin-top: 8px;
+  font-size: var(--vl-text-xs);
 }
 
 /* Inline & Post-Install Browser Auth Panel */
 .vl-cli-auth-panel {
   margin: 4px 16px 14px;
   padding: 14px 16px;
-  border-radius: 12px;
-  border: 0.5px solid var(--vl-modal-hair, var(--vl-border-l3));
+  border-radius: var(--vl-radius-md);
+  border: var(--vl-border-width) solid var(--vl-modal-hair, var(--vl-border-l3));
   background: var(--vl-modal-control, var(--vl-card-fill));
   display: grid;
-  gap: 11px;
+  gap: 12px;
 }
 
 .vl-cli-auth-head {
@@ -141,15 +134,15 @@
 .vl-cli-auth-title {
   display: flex;
   align-items: center;
-  gap: 7px;
-  font-size: 13px;
+  gap: 8px;
+  font-size: var(--vl-text-sm);
   font-weight: 600;
   color: var(--vl-ink);
 }
 
 .vl-cli-auth-hint {
-  margin: 3px 0 0;
-  font-size: 12px;
+  margin: 4px 0 0;
+  font-size: var(--vl-text-xs);
   color: var(--vl-ink-2);
   line-height: 1.45;
 }
@@ -167,37 +160,37 @@
   justify-content: space-between;
   gap: 10px;
   padding: 10px 12px;
-  border-radius: 8px;
-  border: 0.5px solid var(--vl-border-l3);
-  background: var(--vl-accent-blue-soft);
+  border-radius: var(--vl-radius-sm);
+  border: var(--vl-border-width) solid var(--vl-border-l3);
+  background: var(--vl-accent-soft);
 }
 
 .vl-cli-device-label {
-  font-size: 11px;
+  font-size: var(--vl-text-2xs);
   color: var(--vl-ink-2);
 }
 
 .vl-cli-device-code {
   font-family: var(--mono);
-  font-size: 17px;
-  font-weight: 700;
+  font-size: var(--vl-text-lg);
+  font-weight: 600;
   letter-spacing: 0.08em;
-  color: var(--vl-accent-blue);
+  color: var(--vl-accent);
 }
 
 .vl-cli-auth-status {
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 8px;
   padding: 8px 10px;
-  border-radius: 8px;
-  font-size: 12px;
+  border-radius: var(--vl-radius-sm);
+  font-size: var(--vl-text-xs);
   line-height: 1.45;
 }
 
 .vl-cli-auth-status.is-info {
-  background: var(--vl-accent-blue-soft);
-  color: var(--vl-accent-blue);
+  background: var(--vl-accent-soft);
+  color: var(--vl-accent);
 }
 
 .vl-cli-auth-status.is-ok {
@@ -212,13 +205,13 @@
 
 .vl-cli-log-box {
   margin: 0;
-  padding: 9px 10px;
-  border-radius: 8px;
-  border: 0.5px solid var(--vl-border-l2);
+  padding: 8px 10px;
+  border-radius: var(--vl-radius-sm);
+  border: var(--vl-border-width) solid var(--vl-border-l2);
   background: var(--vl-code-bg);
   color: var(--vl-ink-2);
   font-family: var(--mono);
-  font-size: 11px;
+  font-size: var(--vl-text-2xs);
   line-height: 1.5;
   max-height: 150px;
   overflow: auto;
@@ -236,14 +229,10 @@
 .vl-cli-dialog-mask {
   position: fixed;
   inset: 0;
-  z-index: 1120;
-  background: rgba(15, 17, 21, 0.22);
+  z-index: var(--vl-z-modal-overlay-nested);
+  background: var(--vl-mask);
   backdrop-filter: blur(8px);
   -webkit-backdrop-filter: blur(8px);
-}
-
-[data-theme="dark"] .vl-cli-dialog-mask {
-  background: rgba(0, 0, 0, 0.56);
 }
 
 .vl-cli-dialog-panel {
@@ -251,12 +240,12 @@
   top: 50%;
   left: 50%;
   transform: translate(-50%, -50%);
-  z-index: 1130;
+  z-index: var(--vl-z-modal-nested);
   width: min(650px, calc(100vw - 48px));
   max-height: min(640px, calc(100vh - 48px));
   display: flex;
   flex-direction: column;
-  border-radius: 22px;
+  border-radius: var(--vl-radius-xl);
   border: 0;
   background: var(--vl-modal-canvas);
   color: var(--vl-ink);
@@ -271,12 +260,12 @@
   justify-content: space-between;
   gap: 12px;
   padding: 18px 22px 14px;
-  border-bottom: 0.5px solid var(--vl-modal-hair);
+  border-bottom: var(--vl-border-width) solid var(--vl-modal-hair);
 }
 
 .vl-cli-dialog-title {
   margin: 0;
-  font-size: 16px;
+  font-size: var(--vl-text-lg);
   line-height: 22px;
   font-weight: 600;
   letter-spacing: -0.015em;
@@ -284,8 +273,8 @@
 }
 
 .vl-cli-dialog-sub {
-  margin: 3px 0 0;
-  font-size: 12px;
+  margin: 4px 0 0;
+  font-size: var(--vl-text-xs);
   color: var(--vl-muted);
 }
 
@@ -302,22 +291,22 @@
   align-items: center;
   gap: 10px;
   padding: 12px 22px;
-  border-bottom: 0.5px solid var(--vl-modal-hair);
+  border-bottom: var(--vl-border-width) solid var(--vl-modal-hair);
 }
 
 .vl-cli-dialog-panel .vl-segmented {
-  padding: 3px;
+  padding: 4px;
   gap: 2px;
   background: var(--vl-capsule-bg);
-  border: 0.5px solid var(--vl-capsule-stroke);
+  border: var(--vl-border-width) solid var(--vl-capsule-stroke);
   box-shadow: var(--vl-capsule-shadow);
   filter: none;
 }
 
 .vl-cli-dialog-panel .vl-segmented-tab {
   height: 26px;
-  padding: 0 11px;
-  font-size: 12.5px;
+  padding: 0 12px;
+  font-size: var(--vl-text-sm);
   font-weight: 400;
   color: var(--vl-ink-2);
 }
@@ -346,14 +335,14 @@
 
 .vl-cli-search-wrap > input {
   width: 100%;
-  height: 33px;
+  height: var(--vl-control-lg);
   padding: 0 12px 0 32px;
-  border-radius: 999px;
+  border-radius: var(--vl-radius-pill);
   corner-shape: round;
-  border: 0.5px solid var(--vl-capsule-stroke);
+  border: var(--vl-border-width) solid var(--vl-capsule-stroke);
   background: var(--vl-modal-control);
   box-shadow: var(--vl-capsule-shadow);
-  font-size: 12.5px;
+  font-size: var(--vl-text-sm);
   color: var(--vl-ink);
 }
 
@@ -374,8 +363,8 @@
   display: flex;
   flex-direction: column;
   background: var(--vl-modal-group);
-  border-radius: 15px;
-  border: 0.5px solid var(--vl-modal-hair);
+  border-radius: var(--vl-radius-lg);
+  border: var(--vl-border-width) solid var(--vl-modal-hair);
   overflow: hidden;
 }
 
@@ -384,8 +373,8 @@
   align-items: center;
   justify-content: space-between;
   gap: 14px;
-  padding: 13px 16px;
-  border-bottom: 0.5px solid var(--vl-modal-hair);
+  padding: 12px 16px;
+  border-bottom: var(--vl-border-width) solid var(--vl-modal-hair);
   background: transparent;
   transition: background-color 0.14s ease;
 }
@@ -411,19 +400,19 @@
 }
 
 .vl-cli-catalog-name-row strong {
-  font-size: 13.5px;
+  font-size: var(--vl-text-sm);
   font-weight: 500;
   color: var(--vl-ink);
 }
 
 .vl-cli-catalog-vendor {
-  font-size: 11.5px;
+  font-size: var(--vl-text-xs);
   color: var(--vl-muted);
 }
 
 .vl-cli-catalog-desc {
   margin: 4px 0 0;
-  font-size: 12px;
+  font-size: var(--vl-text-xs);
   color: var(--vl-muted);
   line-height: 1.5;
 }
@@ -444,9 +433,9 @@
 }
 
 .vl-cli-install-card {
-  padding: 15px 16px;
-  border-radius: 15px;
-  border: 0.5px solid var(--vl-modal-hair);
+  padding: 16px 16px;
+  border-radius: var(--vl-radius-lg);
+  border: var(--vl-border-width) solid var(--vl-modal-hair);
   background: var(--vl-modal-group);
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -461,24 +450,24 @@
 .vl-cli-method-pills {
   display: inline-flex;
   flex-wrap: wrap;
-  gap: 3px;
-  padding: 3px;
-  border-radius: 999px;
+  gap: 4px;
+  padding: 4px;
+  border-radius: var(--vl-radius-pill);
   corner-shape: round;
   background: var(--vl-capsule-bg);
-  border: 0.5px solid var(--vl-capsule-stroke);
+  border: var(--vl-border-width) solid var(--vl-capsule-stroke);
   box-shadow: var(--vl-capsule-shadow);
 }
 
 .vl-cli-method-pill {
   height: 26px;
-  padding: 0 11px;
-  border-radius: 999px;
+  padding: 0 12px;
+  border-radius: var(--vl-radius-pill);
   corner-shape: round;
   border: 0;
   background: transparent;
   color: var(--vl-ink-2);
-  font-size: 12px;
+  font-size: var(--vl-text-xs);
   font-weight: 400;
   cursor: pointer;
   transition: background-color 130ms ease, color 130ms ease, box-shadow 130ms ease;
@@ -497,11 +486,11 @@
 
 .vl-cli-cmd-preview {
   padding: 8px 10px;
-  border-radius: 8px;
-  border: 0.5px solid var(--vl-border-l2);
+  border-radius: var(--vl-radius-sm);
+  border: var(--vl-border-width) solid var(--vl-border-l2);
   background: var(--vl-code-bg);
   font-family: var(--mono);
-  font-size: 11.5px;
+  font-size: var(--vl-text-xs);
   color: var(--vl-ink);
   max-width: 100%;
   overflow-x: auto;
@@ -528,7 +517,7 @@
   min-width: 0;
   width: 0;
   font-family: var(--mono);
-  font-size: 12px;
+  font-size: var(--vl-text-xs);
 }
 
 .vl-cli-done-banner {
@@ -536,10 +525,10 @@
   align-items: center;
   gap: 8px;
   padding: 10px 12px;
-  border-radius: 10px;
+  border-radius: var(--vl-radius-md);
   background: var(--vl-success-soft);
   color: var(--vl-success-ink);
-  font-size: 13px;
+  font-size: var(--vl-text-sm);
   font-weight: 500;
 }
 
@@ -572,7 +561,7 @@
   max-width: min(356px, calc(100% - 20px));
   max-height: min(360px, calc(100vh - 140px));
   overflow: hidden;
-  border: 0.5px solid var(--vl-float-stroke);
+  border: var(--vl-border-width) solid var(--vl-float-stroke);
   border-radius: var(--vl-menu-radius);
   background: var(--vl-menu-fill);
   backdrop-filter: blur(40px) saturate(150%);
@@ -640,13 +629,13 @@
   white-space: nowrap;
   text-align: right;
   color: var(--vl-ink-2);
-  font-size: 12.5px;
+  font-size: var(--vl-text-sm);
 }
 
 .ec-engine-inline-loading {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
 }
 
 .ec-engine-cell-chevron {
@@ -658,9 +647,9 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 2px 4px 5px;
+  padding: 2px 4px 4px;
   margin-bottom: 2px;
-  border-bottom: 0.5px solid var(--vl-border-l2);
+  border-bottom: var(--vl-border-width) solid var(--vl-border-l2);
 }
 
 .ec-engine-back-btn {
@@ -668,12 +657,12 @@
   align-items: center;
   gap: 2px;
   height: 26px;
-  padding: 0 6px 0 3px;
+  padding: 0 6px 0 4px;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--vl-radius-sm);
   background: transparent;
   color: var(--vl-ink-2);
-  font-size: 12px;
+  font-size: var(--vl-text-xs);
   cursor: pointer;
 }
 
@@ -688,7 +677,7 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 12px;
+  font-size: var(--vl-text-xs);
   font-weight: 500;
   color: var(--vl-ink-2);
 }
@@ -711,11 +700,11 @@
   width: 100%;
   height: 28px;
   padding: 0 26px 0 26px;
-  border: 0.5px solid var(--vl-border-l2);
-  border-radius: 7px;
+  border: var(--vl-border-width) solid var(--vl-border-l2);
+  border-radius: var(--vl-radius-sm);
   background: var(--vl-subtle);
   color: var(--vl-ink);
-  font-size: 12px;
+  font-size: var(--vl-text-xs);
   outline: none;
 }
 
@@ -813,7 +802,7 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 11px;
+  font-size: var(--vl-text-2xs);
   line-height: 15px;
   color: var(--vl-muted);
 }
@@ -827,20 +816,20 @@
 
 .ec-engine-empty {
   padding: 10px 8px;
-  font-size: 12px;
+  font-size: var(--vl-text-xs);
   color: var(--vl-muted);
 }
 
 .ec-engine-footer {
   flex: none;
-  margin-top: 3px;
-  padding-top: 3px;
-  border-top: 0.5px solid var(--vl-border-l2);
+  margin-top: 4px;
+  padding-top: 4px;
+  border-top: var(--vl-border-width) solid var(--vl-border-l2);
 }
 
 .ec-engine-manage-row {
   color: var(--vl-ink-2);
-  font-size: 12.5px;
+  font-size: var(--vl-text-sm);
   gap: 6px;
 }
 
@@ -873,14 +862,14 @@
 .api-preset-chip {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
 }
 
 .ec-engine-cell-brand {
   display: inline-flex;
   align-items: center;
   justify-content: flex-end;
-  gap: 5px;
+  gap: 4px;
   min-width: 0;
 }
 

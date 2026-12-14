@@ -1,0 +1,293 @@
+/* Veloom Design System — Layer 2 & 3: Light Semantic & Component Tokens */
+
+:root {
+  color-scheme: light;
+
+  /* ── Surfaces ── */
+  --vl-bg: var(--vl-palette-white);
+  --vl-side: var(--vl-palette-gray-50);
+  --vl-surface: var(--vl-palette-white);
+  --vl-layer-1: var(--vl-palette-white);
+  --vl-layer-2: var(--vl-palette-white);
+  --vl-layer-3: var(--vl-palette-white);
+  --vl-subtle: var(--vl-palette-gray-100);
+  --vl-module-bg: var(--vl-palette-gray-100);
+  --vl-selector-bg: var(--vl-palette-gray-100);
+  --vl-nav-active: var(--vl-palette-gray-200);
+  --vl-card-fill: var(--vl-palette-gray-25);
+  --vl-card-fill-hover: #f5f5f5;
+  --vl-card-tile-fill: rgba(255, 255, 255, 0.72);
+  --vl-card-tint: var(--vl-card-fill);
+  --vl-card-tint-hover: var(--vl-bg);
+  --vl-tile-bg: var(--vl-card-fill);
+  --vl-tile-bg-hover: var(--vl-card-fill-hover);
+  --vl-toast-bg: var(--vl-layer-1);
+  --vl-code-bg: var(--vl-palette-gray-50);
+  --vl-code-banner-bg: var(--vl-palette-gray-50);
+  --vl-inline-code-bg: var(--vl-palette-gray-25);
+  --vl-input-major: var(--vl-palette-white);
+
+  /* ── Inks & Icons ── */
+  --vl-ink: var(--vl-palette-gray-950);
+  --vl-ink-2: var(--vl-palette-gray-600);
+  --vl-muted: var(--vl-palette-gray-500);
+  --vl-caption: var(--vl-palette-gray-400);
+  --vl-icon: var(--vl-palette-gray-600);
+  --vl-icon-active: #242629;
+  --vl-label-inverted: var(--vl-palette-white);
+  --vl-button-contrast-fill: #323338;
+
+  /* ── Borders (4-tier hairline scale) ── */
+  --vl-border-l1: rgba(0, 0, 0, 0.04);
+  --vl-border-l2: rgba(0, 0, 0, 0.10);
+  --vl-border-l3: rgba(0, 0, 0, 0.12);
+  --vl-border-l4: rgba(0, 0, 0, 0.16);
+  --vl-border: var(--vl-border-l3);
+  --vl-border-strong: var(--vl-border-l4);
+
+  /* ── Interactive Fills (derived from ink so palettes adapt automatically) ── */
+  --vl-hover: color-mix(in srgb, var(--vl-ink) 5.5%, transparent);
+  --vl-hover-solid: var(--vl-palette-gray-150);
+  --vl-selected: color-mix(in srgb, var(--vl-ink) 9.5%, transparent);
+  --vl-hover-danger: color-mix(in srgb, var(--vl-danger) 6%, transparent);
+
+  /* ── Primary Monochrome & Color-Agnostic Accent Chain ── */
+  --primary-bg: var(--vl-palette-gray-950);
+  --primary-bg-hover: var(--vl-palette-gray-700);
+  --primary-fg: var(--vl-palette-white);
+  --vl-on-primary: var(--primary-fg);
+
+  --vl-accent: var(--vl-palette-blue-500);
+  --vl-accent-hover: color-mix(in srgb, var(--vl-accent) 82%, var(--vl-palette-white));
+  --vl-accent-soft: color-mix(in srgb, var(--vl-accent) 10%, var(--vl-bg));
+  --vl-accent-border: color-mix(in srgb, var(--vl-accent) 32%, transparent);
+  --vl-on-accent: var(--vl-palette-white);
+  --vl-link: var(--vl-accent);
+  --vl-focus-ring: var(--vl-accent);
+  --vl-selection-bg: color-mix(in srgb, var(--vl-accent) 22%, transparent);
+  --vl-bubble-user: var(--vl-accent-soft);
+
+  /* Backwards-compatible accent aliases */
+  --vl-accent-blue: var(--vl-accent);
+  --vl-accent-blue-hover: var(--vl-accent-hover);
+  --vl-accent-blue-soft: var(--vl-accent-soft);
+
+  /* ── Status Semantic Colors ── */
+  --vl-success: var(--vl-palette-green-500);
+  --vl-success-ink: var(--vl-palette-green-700);
+  --vl-success-soft: var(--vl-palette-green-50);
+  --vl-success-border: color-mix(in srgb, var(--vl-success) 32%, transparent);
+
+  --vl-warn: var(--vl-palette-amber-500);
+  --vl-warn-label: var(--vl-palette-amber-600);
+  --vl-warn-soft: var(--vl-palette-amber-50);
+  --vl-warning-ink: var(--vl-palette-amber-800);
+  --vl-warn-border: color-mix(in srgb, var(--vl-warn) 30%, transparent);
+
+  --vl-danger: var(--vl-palette-red-600);
+  --vl-danger-soft: color-mix(in srgb, var(--vl-danger) 8%, var(--vl-bg));
+  --vl-danger-border: color-mix(in srgb, var(--vl-danger) 28%, transparent);
+  --vl-on-danger: var(--vl-palette-white);
+
+  /* ── Diff Colors ── */
+  --vl-diff-add-bg: rgb(230, 244, 231);
+  --vl-diff-add-marker: rgb(1, 162, 65);
+  --vl-diff-del-bg: rgb(252, 230, 226);
+  --vl-diff-del-marker: rgb(186, 39, 35);
+
+  /* ── Categorical Sequence (Charts, Storage, Tabs, Mindmap) ── */
+  --vl-cat-1: #3b82f6;
+  --vl-cat-2: #10b981;
+  --vl-cat-3: #f59e0b;
+  --vl-cat-4: #8b5cf6;
+  --vl-cat-5: #ec4899;
+  --vl-cat-6: #06b6d4;
+  --vl-cat-7: #ef4444;
+  --vl-cat-8: #6366f1;
+
+  /* ── Right Pane Tab Kind Accents (Light) ── */
+  --vl-tab-kind-catalog: #23865c;
+  --vl-tab-kind-files: #e59a1a;
+  --vl-tab-kind-changes: #e05263;
+  --vl-tab-kind-terminal: #4f6df5;
+  --vl-tab-kind-loom: #7c3aed;
+  --vl-tab-kind-browser: #539cfa;
+
+  /* ── Loom & Todo Semantic Kind Accents (Light) ── */
+  --vl-loom-decision: var(--vl-palette-purple-700);
+  --vl-loom-decision-soft: rgba(109, 40, 217, 0.10);
+  --vl-loom-decision-border: rgba(109, 40, 217, 0.24);
+  --vl-loom-draft: var(--vl-palette-sky-600);
+  --vl-loom-draft-soft: rgba(37, 99, 235, 0.10);
+  --vl-loom-draft-border: rgba(37, 99, 235, 0.24);
+  --vl-loom-plan: var(--vl-palette-teal-700);
+  --vl-loom-plan-soft: rgba(15, 118, 110, 0.10);
+  --vl-loom-plan-border: rgba(15, 118, 110, 0.26);
+
+  /* ── CodeMirror Syntax Highlight Tokens (Light) ── */
+  --vl-syn-keyword: #8250df;
+  --vl-syn-string: #0a3069;
+  --vl-syn-number: #0550ae;
+  --vl-syn-comment: #6e7781;
+  --vl-syn-type: #953800;
+  --vl-syn-fn: #6639ba;
+  --vl-syn-prop: #116329;
+  --vl-syn-punct: #57606a;
+
+  /* ── Rich Markdown User Highlight & Ink Adaptations (Light = Identity) ── */
+  --vl-md-hl-yellow: #fae399;
+  --vl-md-hl-green: #cef0d7;
+  --vl-md-hl-blue: #d1e6ff;
+  --vl-md-hl-pink: #f6d4e4;
+  --vl-md-hl-purple: #e8dcf8;
+  --vl-md-ink-red: #a92b3a;
+  --vl-md-ink-orange: #8c4810;
+  --vl-md-ink-green: #216347;
+  --vl-md-ink-blue: #23519f;
+  --vl-md-ink-purple: #693696;
+  --vl-md-ink-gray: #525966;
+
+  /* ── Search Hit Highlight ── */
+  --vl-search-hit-bg: #f7d976;
+  --vl-search-hit-ink: #292418;
+
+  /* ── MindMap Node Ink Adaptations (Light = Identity) ── */
+  --vl-mm-ink-base: #22262b;
+  --vl-mm-ink-blue: #3466a4;
+  --vl-mm-ink-green: #246951;
+  --vl-mm-ink-purple: #7553a1;
+  --vl-mm-ink-red: #b3423a;
+  --vl-mm-ink-orange: #98551e;
+
+  /* ── Overlays, Menus, Scrollbars, Tooltip ── */
+  --vl-settings-card-fill: var(--vl-layer-2);
+  --vl-settings-card-stroke: var(--vl-border-l4);
+  --vl-menu-fill: rgba(248, 249, 250, 0.94);
+  --vl-mask: rgba(15, 17, 21, 0.22);
+  --vl-bg-mask-drop: rgba(255, 255, 255, 0.72);
+  --vl-scrollbar-thumb: var(--vl-palette-gray-250);
+  --vl-scrollbar-thumb-hover: #d4d4d4;
+
+  --vl-tooltip-bg: #1c1d21;
+  --vl-tooltip-fg: var(--vl-palette-white);
+  --vl-tooltip-border: rgba(255, 255, 255, 0.08);
+  --vl-tooltip-shadow: 0 4px 12px rgba(15, 17, 21, 0.18);
+
+  /* ── Capsule & Floating Surfaces ── */
+  --vl-capsule-bg: var(--vl-layer-1);
+  --vl-capsule-stroke: rgba(15, 17, 21, 0.09);
+  --vl-capsule-shadow-color: rgba(15, 17, 21, 0.07);
+  --vl-capsule-filter: drop-shadow(0 2px 4px var(--vl-capsule-shadow-color));
+  --vl-capsule-shadow:
+    0 1px 2px rgba(15, 17, 21, 0.05),
+    0 3px 10px -2px rgba(15, 17, 21, 0.07),
+    inset 0 1px 0 rgba(255, 255, 255, 0.92);
+  --vl-capsule-shadow-hover:
+    0 2px 4px rgba(15, 17, 21, 0.07),
+    0 5px 14px -3px rgba(15, 17, 21, 0.09),
+    inset 0 1px 0 rgba(255, 255, 255, 0.96);
+  --vl-capsule-primary-shadow:
+    0 1px 2px rgba(15, 17, 21, 0.16),
+    0 4px 12px -2px rgba(15, 17, 21, 0.20),
+    inset 0 1px 0 rgba(255, 255, 255, 0.16);
+  --vl-capsule-thumb-bg: var(--vl-nav-active);
+  --vl-capsule-thumb-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.72),
+    0 0 0 0.5px rgba(15, 17, 21, 0.05);
+
+  --vl-float-stroke: rgba(15, 17, 21, 0.065);
+  --vl-float-shadow:
+    0 2px 8px rgba(15, 17, 21, 0.045),
+    0 8px 24px -2px rgba(15, 17, 21, 0.08),
+    inset 0 1px 0 rgba(255, 255, 255, 0.92);
+  --vl-float-card-shadow:
+    0 0 0 0.5px rgba(15, 17, 21, 0.09),
+    0 18px 42px -12px rgba(15, 17, 21, 0.18),
+    0 4px 14px -4px rgba(15, 17, 21, 0.07);
+  --vl-input-shadow: inset 0 1px 2px rgba(15, 17, 21, 0.03);
+
+  /* ── 3-Tier Elevation System ── */
+  --vl-shadow-panel-a: rgba(0, 0, 0, 0.03);
+  --vl-shadow-panel-b: rgba(0, 0, 0, 0.02);
+  --vl-shadow-prominent-a: rgba(0, 0, 0, 0.04);
+  --vl-shadow-prominent-b: rgba(0, 0, 0, 0.05);
+  --vl-shadow-soft-a: rgba(0, 0, 0, 0.03);
+  --vl-shadow-soft-b: rgba(0, 0, 0, 0.03);
+  --vl-elevation-stroke-color: var(--vl-border-l4);
+  --vl-elevation-stroke: 0 0 0 0.5px var(--vl-elevation-stroke-color);
+  --vl-elevation-panel:
+    var(--vl-elevation-stroke), 0 3px 8px 0 var(--vl-shadow-panel-a), 0 0 16px 0 var(--vl-shadow-panel-b);
+  --vl-elevation-prominent:
+    var(--vl-elevation-stroke), 0 3px 8px 0 var(--vl-shadow-prominent-a), 0 0 20px 0 var(--vl-shadow-prominent-b);
+  --vl-elevation-soft:
+    var(--vl-elevation-stroke), 0 4px 16px 0 var(--vl-shadow-soft-a), 0 0 24px 0 var(--vl-shadow-soft-b);
+  --shadow-sm: var(--vl-elevation-soft);
+  --shadow-md: var(--vl-elevation-prominent);
+
+  /* ── Component Tokens: Refined Modal System (consolidated from ThemeModalsRefined) ── */
+  --vl-modal-canvas: var(--vl-layer-1);
+  --vl-modal-rail: var(--vl-side);
+  --vl-modal-group: var(--vl-palette-gray-75);
+  --vl-modal-control: var(--vl-palette-white);
+  --vl-modal-row-active: #eef0f4;
+  --vl-modal-nav-active: var(--vl-nav-active);
+  --vl-modal-hair: rgba(15, 17, 21, 0.068);
+  --vl-modal-stroke: rgba(15, 17, 21, 0.095);
+  --vl-modal-shadow:
+    0 0 0 0.5px rgba(15, 17, 21, 0.09),
+    0 28px 72px -14px rgba(15, 17, 21, 0.22),
+    0 8px 20px -6px rgba(15, 17, 21, 0.07);
+  --vl-modal-hl-bg: color-mix(in srgb, var(--vl-accent) 12%, transparent);
+  --vl-modal-hl-ink: var(--vl-palette-blue-800);
+  --vl-modal-switch-off: var(--vl-palette-gray-300);
+  --vl-modal-switch-on: #111318;
+  --vl-modal-green-ring: color-mix(in srgb, var(--vl-success) 16%, transparent);
+  --vl-switch-thumb-off: var(--vl-palette-white);
+  --vl-switch-thumb-modal: var(--vl-palette-white);
+  --vl-switch-thumb-shadow: 0 1px 2.5px rgba(0, 0, 0, 0.22);
+
+  /* ── Component Tokens: Quick Chat Launcher & Panel ── */
+  --vl-quick-launcher-bg: #161616;
+  --vl-quick-launcher-fg: var(--vl-palette-white);
+  --vl-quick-launcher-shadow: 0 4px 16px rgba(15, 17, 21, 0.16);
+  --vl-quick-panel-shadow:
+    0 0 0 0.5px rgba(15, 17, 21, 0.095),
+    0 20px 52px -14px rgba(15, 17, 21, 0.15),
+    0 6px 18px -6px rgba(15, 17, 21, 0.06);
+
+  /* ── Component Tokens: Unified Document & Canvas Stage (consolidated from ThemeUnifiedDocStage) ── */
+  --vl-doc-stage-bg: #f6f7f9;
+  --vl-doc-paper-bg: var(--vl-palette-white);
+  --vl-doc-paper-border: rgba(15, 17, 21, 0.075);
+  --vl-doc-paper-shadow:
+    0 1px 3px rgba(15, 17, 21, 0.04),
+    0 6px 20px -10px rgba(15, 17, 21, 0.06);
+  --vl-canvas-stage-bg: #f7f8fa;
+  --vl-canvas-dot-color: rgba(15, 23, 42, 0.085);
+  --vl-minimap-mask: rgba(15, 23, 42, 0.08);
+  --vl-statusbar-bg: #f7f8fa;
+  --vl-html-frame-pad: 0px;
+  --vl-html-frame-bg: transparent;
+  --vl-html-frame-radius: 0px;
+  --vl-html-frame-border: 0;
+  --vl-html-frame-shadow: none;
+  --vl-doc-ai-ready-signal: var(--vl-success-ink);
+
+  /* ── Legacy Semantic Aliases (backwards compatibility) ── */
+  --bg-canvas: var(--vl-bg);
+  --bg-surface: var(--vl-surface);
+  --bg-subtle: var(--vl-subtle);
+  --bg-hover: var(--vl-hover);
+  --bg-selected: var(--vl-selected);
+  --ink: var(--vl-ink);
+  --ink-2: var(--vl-ink-2);
+  --ink-3: var(--vl-muted);
+  --icon: var(--vl-icon);
+  --icon-active: var(--vl-icon-active);
+  --border: var(--vl-border);
+  --border-strong: var(--vl-border-strong);
+  --status-ready: var(--vl-success);
+  --running-blue: var(--vl-accent);
+  --danger: var(--vl-danger);
+  --danger-soft: var(--vl-danger-soft);
+}

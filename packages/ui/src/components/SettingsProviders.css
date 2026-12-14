@@ -1,3 +1,4 @@
+@layer components {
 /* =========================================================
    Unified Settings Navigation Groups, Top Capsule Sub-Tabs,
    Inline Direct API Vendor Picker & Embedded Loom Footer
@@ -16,7 +17,7 @@
 
 .vl-settings-nav-group-label {
   padding: 2px 12px 2px;
-  font-size: 11px;
+  font-size: var(--vl-text-2xs);
   font-weight: 500;
   letter-spacing: 0.02em;
   color: var(--vl-caption);
@@ -28,7 +29,7 @@
   width: 100%;
   box-sizing: border-box;
   height: 32px;
-  border-radius: 8px;
+  border-radius: var(--vl-radius-sm);
 }
 
 .vl-settings-subtab-bar {
@@ -40,8 +41,8 @@
 }
 
 .vl-subtab-count {
-  margin-left: 5px;
-  font-size: 11px;
+  margin-left: 4px;
+  font-size: var(--vl-text-2xs);
   font-weight: 500;
   font-variant-numeric: tabular-nums;
   color: var(--vl-muted);
@@ -67,7 +68,7 @@
 }
 
 .vl-api-inline-title {
-  font-size: 14px;
+  font-size: var(--vl-text-md);
   font-weight: 600;
   color: var(--vl-ink);
   margin-right: auto;
@@ -82,18 +83,18 @@
 }
 
 .vl-api-inline-brand strong {
-  font-size: 14px;
+  font-size: var(--vl-text-md);
   font-weight: 600;
   color: var(--vl-ink);
 }
 
 .vl-api-proto-pill {
-  font-size: 11px;
+  font-size: var(--vl-text-2xs);
   font-weight: 500;
   padding: 2px 8px;
-  border-radius: 999px;
+  border-radius: var(--vl-radius-pill);
   corner-shape: round;
-  border: 0.5px solid var(--vl-modal-hair);
+  border: var(--vl-border-width) solid var(--vl-modal-hair);
   background: var(--vl-modal-group);
   color: var(--vl-ink-2);
 }
@@ -101,12 +102,12 @@
 .vl-api-search-pill {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
+  gap: 8px;
   height: 32px;
   padding: 0 12px;
-  border-radius: 999px;
+  border-radius: var(--vl-radius-pill);
   corner-shape: round;
-  border: 0.5px solid var(--vl-capsule-stroke, var(--vl-modal-stroke));
+  border: var(--vl-border-width) solid var(--vl-capsule-stroke, var(--vl-modal-stroke));
   background: var(--vl-modal-control);
   box-shadow: var(--vl-capsule-shadow);
   color: var(--vl-muted);
@@ -131,7 +132,7 @@
   border: 0;
   background: transparent;
   color: var(--vl-ink);
-  font-size: 12.5px;
+  font-size: var(--vl-text-sm);
   outline: none;
 }
 
@@ -152,8 +153,8 @@
 }
 
 .vl-api-vendor-group-title {
-  padding: 0 3px;
-  font-size: 12px;
+  padding: 0 4px;
+  font-size: var(--vl-text-xs);
   font-weight: 600;
   color: var(--vl-ink-2);
 }
@@ -169,8 +170,8 @@
   align-items: center;
   gap: 10px;
   padding: 10px 12px;
-  border-radius: 12px;
-  border: 0.5px solid var(--vl-modal-hair);
+  border-radius: var(--vl-radius-md);
+  border: var(--vl-border-width) solid var(--vl-modal-hair);
   background: var(--vl-modal-group);
   color: var(--vl-ink);
   text-align: left;
@@ -192,7 +193,7 @@
 }
 
 .vl-api-vendor-card-body strong {
-  font-size: 13px;
+  font-size: var(--vl-text-sm);
   font-weight: 500;
   color: var(--vl-ink);
   overflow: hidden;
@@ -201,7 +202,7 @@
 }
 
 .vl-api-vendor-card-body small {
-  font-size: 11.5px;
+  font-size: var(--vl-text-xs);
   color: var(--vl-muted);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -213,14 +214,14 @@
   flex-direction: column;
   gap: 12px;
   padding: 16px 18px;
-  border-radius: 14px;
-  border: 0.5px solid var(--vl-modal-hair);
+  border-radius: var(--vl-radius-lg);
+  border: var(--vl-border-width) solid var(--vl-modal-hair);
   background: var(--vl-modal-group);
 }
 
 .vl-api-empty-lead {
   margin: 0;
-  font-size: 12.5px;
+  font-size: var(--vl-text-xs);
   color: var(--vl-ink-2);
 }
 
@@ -235,7 +236,7 @@
 
 .vl-api-card-model {
   font-family: var(--mono);
-  font-size: 11.5px;
+  font-size: var(--vl-text-xs);
   color: var(--vl-ink-2);
   max-width: 190px;
   overflow: hidden;
@@ -246,7 +247,7 @@
 .vl-api-form-col {
   flex-direction: column;
   align-items: stretch !important;
-  gap: 9px;
+  gap: 8px;
 }
 
 .vl-api-field-head {
@@ -259,14 +260,14 @@
 
 .vl-api-opt-tag {
   margin-left: 6px;
-  font-size: 11px;
+  font-size: var(--vl-text-2xs);
   font-weight: 400;
   color: var(--vl-muted);
 }
 
 .vl-api-url-preview {
   font-family: var(--mono);
-  font-size: 11.5px;
+  font-size: var(--vl-text-xs);
   color: var(--vl-muted);
   max-width: 300px;
   overflow: hidden;
@@ -275,14 +276,14 @@
 }
 
 .vl-api-field-tip {
-  font-size: 11.5px;
+  font-size: var(--vl-text-xs);
   color: var(--vl-muted);
 }
 
 .vl-api-url-hint {
   margin: 0;
-  font-size: 11.5px;
-  color: var(--vl-accent-blue);
+  font-size: var(--vl-text-xs);
+  color: var(--vl-accent);
 }
 
 .vl-api-selected-chips {
@@ -294,25 +295,25 @@
 .vl-api-model-chip {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
   height: 27px;
-  padding: 0 5px 0 7px;
-  border-radius: 999px;
+  padding: 0 4px 0 8px;
+  border-radius: var(--vl-radius-pill);
   corner-shape: round;
-  border: 0.5px solid var(--vl-modal-stroke, var(--vl-border-l2));
+  border: var(--vl-border-width) solid var(--vl-modal-stroke, var(--vl-border-l2));
   background: var(--vl-modal-control);
   color: var(--vl-ink);
-  font-size: 12px;
+  font-size: var(--vl-text-xs);
 }
 
 .vl-api-model-chip.is-default {
-  border-color: color-mix(in srgb, var(--vl-accent-blue) 45%, transparent);
-  background: color-mix(in srgb, var(--vl-accent-blue) 9%, var(--vl-modal-control));
+  border-color: color-mix(in srgb, var(--vl-accent) 45%, transparent);
+  background: color-mix(in srgb, var(--vl-accent) 9%, var(--vl-modal-control));
 }
 
 .vl-api-model-chip code {
   font-family: var(--mono);
-  font-size: 11.5px;
+  font-size: var(--vl-text-xs);
 }
 
 .vl-api-model-star {
@@ -334,7 +335,7 @@
 }
 
 .vl-api-model-star.is-active {
-  color: #d97706;
+  color: var(--vl-warn-label);
 }
 
 .vl-api-fetched-box {
@@ -342,8 +343,8 @@
   flex-direction: column;
   gap: 8px;
   padding: 10px 12px;
-  border-radius: 12px;
-  border: 0.5px solid var(--vl-modal-hair);
+  border-radius: var(--vl-radius-md);
+  border: var(--vl-border-width) solid var(--vl-modal-hair);
   background: var(--vl-modal-canvas);
 }
 
@@ -368,8 +369,8 @@
   align-items: center;
   gap: 8px;
   padding: 6px 8px;
-  border-radius: 8px;
-  border: 0.5px solid transparent;
+  border-radius: var(--vl-radius-sm);
+  border: var(--vl-border-width) solid transparent;
   background: transparent;
   color: var(--vl-ink-2);
   text-align: left;
@@ -391,7 +392,7 @@
 
 .vl-api-fetched-item code {
   font-family: var(--mono);
-  font-size: 11.5px;
+  font-size: var(--vl-text-xs);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -400,17 +401,17 @@
 .vl-api-fetched-check {
   width: 15px;
   height: 15px;
-  border-radius: 4px;
+  border-radius: var(--vl-radius-xs);
   border: 1px solid var(--vl-modal-stroke);
   display: inline-flex;
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  color: #fff;
+  color: var(--vl-palette-white);
 }
 
 .vl-api-fetched-item.is-checked .vl-api-fetched-check {
-  background: var(--vl-modal-switch-on, var(--vl-accent-blue));
+  background: var(--vl-modal-switch-on, var(--vl-accent));
   border-color: transparent;
 }
 
@@ -418,7 +419,7 @@
   grid-column: 1 / -1;
   padding: 12px 6px;
   text-align: center;
-  font-size: 12px;
+  font-size: var(--vl-text-xs);
   color: var(--vl-muted);
 }
 
@@ -429,7 +430,7 @@
 
 .vl-api-advanced > summary {
   padding: 12px 0;
-  font-size: 13px;
+  font-size: var(--vl-text-sm);
   font-weight: 500;
 }
 
@@ -443,7 +444,7 @@
 .vl-api-adv-field {
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 4px;
   min-width: 0;
 }
 
@@ -452,7 +453,7 @@
 }
 
 .vl-api-adv-field > span {
-  font-size: 12px;
+  font-size: var(--vl-text-xs);
   font-weight: 500;
   color: var(--vl-ink-2);
 }
@@ -473,8 +474,8 @@
 .vl-loom-embedded .vl-loom-inline-alert {
   margin: 0;
   padding: 8px 12px;
-  border-radius: 10px;
-  border: 0.5px solid color-mix(in srgb, var(--vl-warning-ink) 32%, transparent);
+  border-radius: var(--vl-radius-md);
+  border: var(--vl-border-width) solid color-mix(in srgb, var(--vl-warning-ink) 32%, transparent);
   background: color-mix(in srgb, var(--vl-warning-ink) 8%, transparent);
   display: flex;
   align-items: center;
@@ -486,20 +487,20 @@
   position: sticky;
   bottom: 0;
   margin-top: 4px;
-  padding: 11px 16px;
-  border-radius: 14px;
-  border: 0.5px solid var(--vl-capsule-stroke, var(--vl-modal-stroke));
+  padding: 12px 16px;
+  border-radius: var(--vl-radius-lg);
+  border: var(--vl-border-width) solid var(--vl-capsule-stroke, var(--vl-modal-stroke));
   background: var(--vl-modal-canvas);
   box-shadow: var(--vl-capsule-shadow);
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  z-index: 4;
+  z-index: var(--vl-z-above);
 }
 
 .vl-loom-sticky-state {
-  font-size: 12px;
+  font-size: var(--vl-text-xs);
   color: var(--vl-ink-2);
 }
 
@@ -514,7 +515,7 @@
   padding: 0 2px;
   border: 0;
   background: transparent;
-  color: var(--vl-accent-blue);
+  color: var(--vl-accent);
   font: inherit;
   cursor: pointer;
   text-decoration: none;
@@ -532,4 +533,5 @@
   .vl-api-advanced-grid {
     grid-template-columns: 1fr;
   }
+}
 }

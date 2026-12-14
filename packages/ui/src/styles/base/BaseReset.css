@@ -1,0 +1,130 @@
+/* Veloom Design System — Base Layer: Reset, Browser Surfaces & Accessibility */
+
+/* Smooth Apple-style squircle corners from evercalc-next corner-shape.css */
+@supports (corner-shape: superellipse(1.5)) {
+  :root {
+    --vl-corner-shape: superellipse(1.5);
+  }
+  *,
+  *::before,
+  *::after {
+    corner-shape: var(--vl-corner-shape);
+  }
+}
+
+/* Subtle pill scrollbars matching evercalc-next Scrollbars.css */
+*::-webkit-scrollbar {
+  width: var(--vl-scrollbar-width);
+  height: var(--vl-scrollbar-width);
+}
+*::-webkit-scrollbar-track,
+*::-webkit-scrollbar-corner {
+  background: transparent;
+}
+*::-webkit-scrollbar-thumb {
+  border: 2px solid transparent;
+  border-radius: var(--vl-radius-pill);
+  corner-shape: round;
+  background-color: transparent;
+  background-clip: content-box;
+}
+*:hover::-webkit-scrollbar-thumb {
+  background-color: var(--vl-scrollbar-thumb);
+}
+*::-webkit-scrollbar-thumb:hover,
+*::-webkit-scrollbar-thumb:active {
+  background-color: var(--vl-scrollbar-thumb-hover);
+}
+
+*, *::before, *::after {
+  box-sizing: border-box;
+}
+
+html, body, #root {
+  margin: 0;
+  padding: 0;
+  height: 100%;
+  width: 100%;
+  overflow: hidden;
+  background: var(--vl-side);
+  color: var(--vl-ink);
+  font-family: var(--sans);
+  font-size: var(--vl-text-md);
+  line-height: var(--vl-leading-snug);
+  -webkit-font-smoothing: antialiased;
+}
+
+button, input, textarea, select {
+  font: inherit;
+  color: inherit;
+}
+
+select, option {
+  background-color: var(--vl-surface);
+  color: var(--vl-ink);
+}
+
+button {
+  cursor: pointer;
+  border: none;
+  padding: 0;
+  background: transparent;
+  -webkit-app-region: no-drag;
+}
+
+button:disabled {
+  cursor: default;
+  opacity: 0.45;
+}
+
+::selection {
+  background: var(--vl-selection-bg);
+  color: var(--vl-ink);
+}
+
+input,
+textarea {
+  caret-color: var(--vl-accent);
+}
+
+:focus:not(:focus-visible) {
+  outline: none;
+}
+
+:is(button, a, [role="button"], [role="tab"], [role="menuitem"], summary):focus-visible {
+  outline: 2px solid var(--vl-focus-ring);
+  outline-offset: 2px;
+}
+
+input:is([type="checkbox"], [type="radio"], [type="range"]):focus-visible {
+  outline: 2px solid var(--vl-focus-ring);
+  outline-offset: 2px;
+}
+
+/* Text/search/select controls rely on calm container borders/shadows + caret, never sharp rectangles */
+:is(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]), textarea, select):focus,
+:is(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]), textarea, select):focus-visible {
+  outline: none;
+}
+
+.vl-settings-panel:focus,
+.vl-confirm-panel:focus {
+  outline: none;
+}
+
+@keyframes spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+.spin {
+  animation: spin 0.9s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

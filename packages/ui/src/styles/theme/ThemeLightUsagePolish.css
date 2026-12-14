@@ -2,159 +2,7 @@
    Lightweight Usage Section Inside Settings Modal
    ========================================================================== */
 
-.vl-light-usage-head {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 12px;
-}
-
-.vl-light-usage-controls {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  flex-wrap: wrap;
-}
-
-.vl-light-usage-kpis {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 10px;
-}
-
-.vl-light-kpi {
-  padding: 13px 15px;
-  border-radius: 14px;
-  background: var(--vl-settings-card-fill);
-  border: var(--vl-border-width) solid var(--vl-border-l3);
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.vl-light-kpi-label {
-  font-size: 11.5px;
-  color: var(--vl-muted);
-}
-
-.vl-light-kpi-val {
-  font-size: 20px;
-  font-weight: 600;
-  letter-spacing: -0.02em;
-  color: var(--vl-ink);
-  font-variant-numeric: tabular-nums;
-}
-
-.vl-light-kpi-sub {
-  font-size: 11.5px;
-  color: var(--vl-ink-2);
-}
-
-.vl-light-share-card {
-  padding: 14px 16px;
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-}
-
-.vl-light-share-bar {
-  display: flex;
-  width: 100%;
-  height: 9px;
-  border-radius: 999px;
-  corner-shape: round;
-  overflow: hidden;
-  background: var(--vl-subtle);
-  gap: 2px;
-}
-
-.vl-light-share-seg {
-  height: 100%;
-  border-radius: 999px;
-  corner-shape: round;
-  transition: transform 200ms ease, opacity 200ms ease;
-}
-
-.vl-light-share-empty-track {
-  width: 100%;
-  height: 100%;
-  background: var(--vl-subtle);
-}
-
-.vl-light-share-rows {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.vl-light-share-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-}
-
-.vl-light-share-left {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-width: 0;
-}
-
-.vl-light-dot {
-  width: 9px;
-  height: 9px;
-  border-radius: 999px;
-  corner-shape: round;
-  flex-shrink: 0;
-}
-
-.vl-light-share-name-wrap {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-}
-
-.vl-light-share-name {
-  font-size: 13px;
-  font-weight: 500;
-  color: var(--vl-ink);
-}
-
-.vl-light-share-status {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  font-size: 11.5px;
-  color: var(--vl-muted);
-}
-
-.vl-light-share-right {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  font-size: 12.5px;
-  font-variant-numeric: tabular-nums;
-  flex-shrink: 0;
-}
-
-.vl-light-share-tokens {
-  color: var(--vl-ink);
-  font-weight: 500;
-}
-
-.vl-light-share-turns {
-  color: var(--vl-muted);
-  font-size: 12px;
-}
-
-.vl-light-share-pct {
-  min-width: 38px;
-  text-align: right;
-  font-weight: 600;
-  color: var(--vl-ink);
-}
+/* KPI / share-bar / dot rules live in components/LightUsage.css */
 
 .vl-light-usage-empty {
   display: flex;
@@ -162,87 +10,8 @@
   justify-content: center;
   gap: 8px;
   padding: 20px 12px;
-  font-size: 12.5px;
+  font-size: var(--vl-text-xs);
   color: var(--vl-muted);
-}
-
-.vl-light-details-toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  border: 0;
-  background: transparent;
-  padding: 4px 2px;
-  color: var(--vl-ink-2);
-  font-size: 12.5px;
-  font-weight: 500;
-  cursor: pointer;
-}
-
-.vl-light-details-toggle:hover {
-  color: var(--vl-ink);
-}
-
-.vl-light-details-body {
-  padding: 12px 14px;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
-.vl-light-model-list {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.vl-light-model-row {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 64px 80px;
-  gap: 8px;
-  align-items: center;
-  font-size: 12.5px;
-}
-
-.vl-light-model-row .mono {
-  font-family: var(--mono);
-  font-size: 12px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.vl-light-model-row .muted {
-  color: var(--vl-muted);
-  text-align: right;
-}
-
-.vl-light-model-row .strong {
-  font-weight: 600;
-  text-align: right;
-  font-variant-numeric: tabular-nums;
-}
-
-.vl-light-cli-meta {
-  border-top: var(--vl-border-width) solid var(--vl-border-l2);
-  padding-top: 10px;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.vl-light-cli-line {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  font-size: 12px;
-  color: var(--vl-ink-2);
-}
-
-.vl-light-cli-line strong {
-  color: var(--vl-ink);
-  font-weight: 500;
 }
 
 /* Workspace navigation, chat and responsive workbench controls. */
@@ -260,7 +29,7 @@
 .vl-preserved-page[hidden] { display: none; }
 .vl-composer-context {
   position: relative;
-  z-index: 12;
+  z-index: var(--vl-z-raised);
   display: flex;
   align-items: center;
   gap: 8px;
@@ -278,7 +47,7 @@
 .vl-context-chip {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
   min-height: 28px;
   min-width: 0;
   max-width: min(280px, 100%);
@@ -287,7 +56,7 @@
   border-radius: var(--vl-radius-sm);
   background: transparent;
   color: var(--vl-ink);
-  font-size: 13px;
+  font-size: var(--vl-text-sm);
   line-height: 20px;
   font-weight: 500;
   white-space: nowrap;
@@ -331,9 +100,9 @@
 .vl-ref-menu {
   position: absolute;
   left: 0;
-  z-index: 32;
+  z-index: var(--vl-z-sticky);
   width: min(340px, calc(100vw - 48px));
-  border: 0.5px solid var(--vl-float-stroke);
+  border: var(--vl-border-width) solid var(--vl-float-stroke);
   border-radius: var(--vl-menu-radius);
   background: var(--vl-menu-fill);
   backdrop-filter: blur(40px) saturate(150%);
@@ -354,13 +123,13 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 9px 12px 6px;
-  font-size: 12px;
+  padding: 8px 12px 6px;
+  font-size: var(--vl-text-xs);
   font-weight: 500;
   color: var(--vl-muted);
 }
 .vl-ref-menu-badge {
-  font-size: 11px;
+  font-size: var(--vl-text-2xs);
   color: var(--vl-ink-2);
   font-variant-numeric: tabular-nums;
 }
@@ -372,7 +141,7 @@
   height: 30px;
   padding: 0 8px;
   border-radius: var(--vl-radius-sm);
-  border: 0.5px solid var(--vl-border-l2);
+  border: var(--vl-border-width) solid var(--vl-border-l2);
   background: var(--vl-bg);
   transition: border-color 120ms ease;
 }
@@ -388,7 +157,7 @@
   min-width: 0;
   border: 0;
   background: transparent;
-  font-size: 12.5px;
+  font-size: var(--vl-text-sm);
   color: var(--vl-ink);
 }
 .vl-ref-menu-search input::placeholder {
@@ -415,10 +184,10 @@
   padding: 0 8px 6px;
 }
 .vl-ref-menu-tabs button {
-  padding: 3px 8px;
-  border-radius: 999px;
+  padding: 4px 8px;
+  border-radius: var(--vl-radius-pill);
   corner-shape: round;
-  font-size: 11.5px;
+  font-size: var(--vl-text-xs);
   color: var(--vl-muted);
   background: transparent;
   transition: background 100ms ease, color 100ms ease;
@@ -489,7 +258,7 @@
   white-space: nowrap;
 }
 .vl-ref-menu-sub {
-  font-size: 11px;
+  font-size: var(--vl-text-2xs);
   line-height: 15px;
   color: var(--vl-muted);
   overflow: hidden;
@@ -507,7 +276,7 @@
 .vl-ref-menu-empty {
   padding: 18px 12px;
   text-align: center;
-  font-size: 12px;
+  font-size: var(--vl-text-xs);
   color: var(--vl-muted);
 }
 .vl-ref-menu-footer {
@@ -516,12 +285,12 @@
   justify-content: space-between;
   gap: 8px;
   padding: 6px 8px;
-  border-top: 0.5px solid var(--vl-border-l2);
+  border-top: var(--vl-border-width) solid var(--vl-border-l2);
 }
 .vl-ref-footer-btn {
   padding: 4px 10px;
   border-radius: var(--vl-radius-sm);
-  font-size: 12px;
+  font-size: var(--vl-text-xs);
   color: var(--vl-ink-2);
   background: transparent;
   transition: background 100ms ease, color 100ms ease;
@@ -540,7 +309,7 @@
 }
 .composer-popover-empty {
   padding: 12px 10px;
-  font-size: 12px;
+  font-size: var(--vl-text-xs);
   color: var(--vl-muted);
   text-align: center;
 }
@@ -551,12 +320,12 @@
 .composer-controls-right { flex: 0 1 auto; max-width: 100%; }
 .engine-picker { position: static; }
 .engine-trigger { max-width: 100%; }
-.engine-popover { bottom: 46px; right: 10px; width: min(356px, calc(100% - 20px)); max-height: min(44vh, 420px); overflow-y: auto; z-index: 6; }
+.engine-popover { bottom: 46px; right: 10px; width: min(356px, calc(100% - 20px)); max-height: min(44vh, 420px); overflow-y: auto; z-index: var(--vl-z-raised); }
 .composer-add { position: relative; }
 .composer-add-menu {
-  position: absolute; left: 0; bottom: calc(100% + 8px); z-index: 16;
+  position: absolute; left: 0; bottom: calc(100% + 8px); z-index: var(--vl-z-raised);
   display: flex; flex-direction: column; gap: 0; padding: var(--vl-menu-padding); width: max-content; min-width: 176px;
-  border: 0.5px solid var(--vl-float-stroke);
+  border: var(--vl-border-width) solid var(--vl-float-stroke);
   border-radius: var(--vl-menu-radius); background: var(--vl-menu-fill); backdrop-filter: blur(40px) saturate(150%);
   box-shadow: var(--vl-float-shadow); font-weight: var(--vl-menu-item-weight);
 }
@@ -583,11 +352,11 @@
   .composer-controls-right { max-width: calc(100% - 96px); }
 }
 @container (max-width: 340px) {
-  .lv2-composer-loom-switch { padding: 0 4px; gap: 5px; }
+  .lv2-composer-loom-switch { padding: 0 4px; gap: 4px; }
   .composer-controls-right { max-width: calc(100% - 82px); }
 }
 .msg-row .msg-actions-bar { opacity: 0; flex-wrap: wrap; }
 .msg-row:hover .msg-actions-bar, .msg-row:focus-within .msg-actions-bar,
 .msg-row:not(.user):not(:has(~ .msg-row:not(.user))) .msg-actions-bar { opacity: 1; }
-.msg-row:focus-visible, .msg-row[data-search-target] { outline: 1px solid var(--vl-accent-blue); outline-offset: 3px; border-radius: 8px; }
-::highlight(message-hit) { background: #f7d976; color: #292418; }
+.msg-row:focus-visible, .msg-row[data-search-target] { outline: 1px solid var(--vl-accent); outline-offset: 3px; border-radius: var(--vl-radius-sm); }
+::highlight(message-hit) { background: var(--vl-search-hit-bg); color: var(--vl-search-hit-ink); }

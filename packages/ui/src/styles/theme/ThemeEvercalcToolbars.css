@@ -1,6 +1,6 @@
 /* ── 4. Management Page Capsule Toolbars & Airy Tables (CatalogToolbar + ProjectAssets) ── */
 .vl-management-page {
-  font-size: 13px;
+  font-size: var(--vl-text-sm);
   line-height: 20px;
   color: var(--vl-ink);
 }
@@ -17,7 +17,7 @@
   background: var(--vl-bg);
   position: sticky;
   top: 0;
-  z-index: 12;
+  z-index: var(--vl-z-raised);
 }
 
 .vl-catalog-start,
@@ -51,7 +51,7 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 7px;
+  gap: 8px;
   padding: 0 var(--vl-capsule-inset);
   font-size: var(--vl-capsule-font-size);
   line-height: var(--vl-capsule-line-height);
@@ -79,7 +79,7 @@
 .vl-capsule-view,
 .vl-capsule-search {
   background: var(--vl-capsule-bg);
-  border: 0.5px solid var(--vl-capsule-stroke);
+  border: var(--vl-border-width) solid var(--vl-capsule-stroke);
   box-shadow: var(--vl-capsule-shadow);
   transition:
     background 140ms ease,
@@ -121,7 +121,7 @@
 .vl-capsule-count {
   flex: none;
   color: var(--vl-ink-2);
-  font-size: 12px;
+  font-size: var(--vl-text-xs);
   font-weight: 400;
   font-variant-numeric: tabular-nums;
 }
@@ -155,7 +155,7 @@ button.vl-capsule-identity:hover:not(:disabled) {
   background: var(--primary-bg);
   color: var(--primary-fg);
   border: 0;
-  padding-inline: 15px;
+  padding-inline: 16px;
   font-weight: 500;
   box-shadow: var(--vl-capsule-primary-shadow);
 }
@@ -201,7 +201,7 @@ button.vl-capsule-identity:hover:not(:disabled) {
   border: 0;
   outline: none;
   background: transparent;
-  font-size: 13px;
+  font-size: var(--vl-text-sm);
   line-height: 20px;
   color: var(--vl-ink);
 }
@@ -236,7 +236,7 @@ button.vl-capsule-identity:hover:not(:disabled) {
   display: inline-flex;
   align-items: center;
   gap: 2px;
-  padding: 3px;
+  padding: 4px;
 }
 
 .vl-capsule-view-btn {
@@ -266,11 +266,11 @@ button.vl-capsule-identity:hover:not(:disabled) {
   justify-content: center;
   gap: 6px;
   height: 28px;
-  padding: 0 11px;
-  border-radius: 14px;
+  padding: 0 12px;
+  border-radius: var(--vl-radius-lg);
   corner-shape: round;
   white-space: nowrap;
-  font-size: 13px;
+  font-size: var(--vl-text-sm);
   font-weight: 400;
   color: var(--vl-ink-2);
   transition: background 120ms ease, color 120ms ease;
@@ -290,7 +290,7 @@ button.vl-capsule-identity:hover:not(:disabled) {
 .loom-dir-capsule {
   max-width: 280px;
   color: var(--vl-ink-2);
-  font-size: 12px;
+  font-size: var(--vl-text-xs);
 }
 
 .loom-dir-capsule-text {
@@ -298,7 +298,7 @@ button.vl-capsule-identity:hover:not(:disabled) {
   overflow: hidden;
   text-overflow: ellipsis;
   font-family: var(--mono);
-  font-size: 11.5px;
+  font-size: var(--vl-text-xs);
 }
 
 /* Airy Space Asset Table (1:1 evercalc-next ProjectAssets.css) */
@@ -322,17 +322,17 @@ button.vl-capsule-identity:hover:not(:disabled) {
   grid-template-columns: minmax(180px, 2.3fr) minmax(80px, 0.7fr) minmax(112px, 0.9fr) 84px 168px;
   column-gap: 16px;
   align-items: center;
-  border-bottom: 0.5px solid var(--vl-border-l1);
+  border-bottom: var(--vl-border-width) solid var(--vl-border-l1);
 }
 
 .space-table-columns {
   position: sticky;
   top: 0;
-  z-index: 2;
+  z-index: var(--vl-z-above);
   padding: 10px 12px;
   background: var(--vl-layer-1);
   color: var(--vl-ink-2);
-  font-size: 12px;
+  font-size: var(--vl-text-xs);
   line-height: 18px;
   border-start-start-radius: var(--vl-radius-md);
   border-start-end-radius: var(--vl-radius-md);
@@ -388,7 +388,7 @@ button.vl-capsule-identity:hover:not(:disabled) {
 }
 
 .space-row-name {
-  font-size: 13.5px;
+  font-size: var(--vl-text-sm);
   line-height: 20px;
   font-weight: 500;
   color: var(--vl-ink);
@@ -398,7 +398,7 @@ button.vl-capsule-identity:hover:not(:disabled) {
 }
 
 .space-row-rel {
-  font-size: 12px;
+  font-size: var(--vl-text-xs);
   line-height: 18px;
   font-family: var(--mono);
   color: var(--vl-muted);
@@ -413,7 +413,7 @@ button.vl-capsule-identity:hover:not(:disabled) {
   border-radius: 0;
   background: transparent;
   color: var(--vl-ink-2);
-  font-size: 13px;
+  font-size: var(--vl-text-sm);
   line-height: 20px;
 }
 
@@ -421,7 +421,7 @@ button.vl-capsule-identity:hover:not(:disabled) {
 .space-row-size {
   width: auto;
   text-align: left;
-  font-size: 13px;
+  font-size: var(--vl-text-sm);
   line-height: 20px;
   color: var(--vl-ink-2);
   font-variant-numeric: tabular-nums;
@@ -441,32 +441,20 @@ button.vl-capsule-identity:hover:not(:disabled) {
 
 .space-grid-card {
   border-radius: var(--vl-radius-xl);
-  border: 0.5px solid var(--vl-settings-card-stroke);
+  border: var(--vl-border-width) solid var(--vl-settings-card-stroke);
   background: var(--vl-settings-card-fill);
 }
 
 /* ── 5. Editor Page Capsule Toolbars (MindMap, MarkdownEditor, Right Preview) ── */
 
 /* MindMap Canvas Toolbar -> 1:1 08-mindmap-canvas.png floating 36px capsules */
-.mm-toolbar {
-  padding: 6px 4px 10px;
-  border-bottom: 0;
-  background: transparent;
-  gap: 8px;
-}
-
-.mm-toolbar-left,
-.mm-toolbar-right {
-  gap: 8px;
-}
-
 .mm-btn-group {
   height: var(--vl-capsule-height);
-  padding: 3px 4px;
+  padding: 4px 4px;
   gap: 2px;
   border-radius: var(--vl-capsule-radius);
   corner-shape: round;
-  border: 0.5px solid var(--vl-capsule-stroke);
+  border: var(--vl-border-width) solid var(--vl-capsule-stroke);
   background: var(--vl-capsule-bg);
   filter: var(--vl-capsule-filter);
 }
@@ -474,8 +462,8 @@ button.vl-capsule-identity:hover:not(:disabled) {
 .mm-ico-btn {
   min-width: 28px;
   height: 28px;
-  padding: 0 7px;
-  border-radius: 999px;
+  padding: 0 8px;
+  border-radius: var(--vl-radius-pill);
   corner-shape: round;
   color: var(--vl-icon);
 }
@@ -487,13 +475,13 @@ button.vl-capsule-identity:hover:not(:disabled) {
 
 .mm-pill-btn {
   height: var(--vl-capsule-height);
-  padding: 0 13px;
+  padding: 0 12px;
   border-radius: var(--vl-capsule-radius);
   corner-shape: round;
-  border: 0.5px solid var(--vl-capsule-stroke);
+  border: var(--vl-border-width) solid var(--vl-capsule-stroke);
   background: var(--vl-capsule-bg);
   filter: var(--vl-capsule-filter);
-  font-size: 13.5px;
+  font-size: var(--vl-text-sm);
   line-height: 22px;
   color: var(--vl-ink);
 }
@@ -504,24 +492,14 @@ button.vl-capsule-identity:hover:not(:disabled) {
   border-color: var(--vl-capsule-stroke);
 }
 
-.mm-toolbar-right .btn-primary.mm-tool-btn {
-  height: var(--vl-capsule-height);
-  padding: 0 16px;
-  border-radius: var(--vl-capsule-radius);
-  corner-shape: round;
-  font-size: 13.5px;
-  font-weight: 500;
-  filter: var(--vl-capsule-filter);
-}
-
 .mm-canvas {
-  border: 0.5px solid var(--vl-border-l3);
+  border: var(--vl-border-width) solid var(--vl-border-l3);
   border-radius: var(--vl-radius-md);
   overflow: hidden;
 }
 
 .mm-menu-pop {
-  border: 0.5px solid var(--vl-float-stroke);
+  border: var(--vl-border-width) solid var(--vl-float-stroke);
   border-radius: var(--vl-menu-radius);
   background: var(--vl-menu-fill);
   backdrop-filter: blur(40px) saturate(150%);
@@ -535,76 +513,6 @@ button.vl-capsule-identity:hover:not(:disabled) {
 }
 
 /* Markdown Editor Toolbar -> floating capsule strip matching DocumentEditor.css */
-.mde-toolbar {
-  padding: 8px 16px 10px;
-  border-bottom: 0;
-  background: var(--vl-bg);
-  gap: 8px;
-}
-
-.mde-mode-group {
-  height: var(--vl-capsule-height);
-  padding: 3px;
-  gap: 2px;
-  border-radius: var(--vl-capsule-radius);
-  corner-shape: round;
-  border: 0.5px solid var(--vl-capsule-stroke);
-  background: var(--vl-capsule-bg);
-  filter: var(--vl-capsule-filter);
-}
-
-.mde-mode-btn {
-  height: 28px;
-  padding: 0 11px;
-  border-radius: 14px;
-  corner-shape: round;
-  font-size: 12.5px;
-  color: var(--vl-ink-2);
-}
-
-.mde-mode-btn.active {
-  background: var(--vl-nav-active);
-  color: var(--vl-ink);
-  font-weight: 500;
-  box-shadow: none;
-}
-
-.mde-toolbar-right {
-  gap: 6px;
-}
-
-.mde-toolbar-right > .icon-btn-sm,
-.mde-toolbar-right .vl-md-export-wrap > .icon-btn-sm {
-  width: var(--vl-capsule-height);
-  height: var(--vl-capsule-height);
-  border-radius: 50%;
-  corner-shape: round;
-  border: 0.5px solid var(--vl-capsule-stroke);
-  background: var(--vl-capsule-bg);
-  filter: var(--vl-capsule-filter);
-}
-
-.mde-toolbar-right > .icon-btn-sm:hover,
-.mde-toolbar-right .vl-md-export-wrap > .icon-btn-sm:hover {
-  background: color-mix(in srgb, var(--vl-capsule-bg), var(--vl-ink) 5%);
-}
-
-.mde-toolbar-right > .btn-primary.mm-tool-btn,
-.mde-toolbar-right > .btn-ghost.mm-tool-btn {
-  height: var(--vl-capsule-height);
-  padding: 0 14px;
-  border-radius: var(--vl-capsule-radius);
-  corner-shape: round;
-  font-size: 13px;
-  filter: var(--vl-capsule-filter);
-}
-
-.mde-toolbar-right > .btn-ghost.mm-tool-btn {
-  background: var(--vl-capsule-bg);
-  border: 0.5px solid var(--vl-capsule-stroke);
-  box-shadow: none;
-}
-
 /* Compact 28px Capsule Geometry inside Right Workbench Pane (1:1 SidebarToolbar.css) */
 .right-pane,
 .vl-quick-panel,
@@ -612,13 +520,14 @@ button.vl-capsule-identity:hover:not(:disabled) {
 .mm-wrap.compact,
 .office-wrap.compact,
 .pdf-wrap.compact,
-.sheet-wrap.compact {
-  --vl-capsule-height: 28px;
-  --vl-capsule-radius: 14px;
-  --vl-capsule-gap: 6px;
-  --vl-capsule-inset: 10px;
-  --vl-capsule-font-size: 12px;
-  --vl-capsule-line-height: 18px;
+.sheet-wrap.compact,
+.vl-json-tree-bar {
+  --vl-capsule-height: var(--vl-capsule-height-compact);
+  --vl-capsule-radius: var(--vl-radius-pill);
+  --vl-capsule-gap: var(--vl-space-1-5);
+  --vl-capsule-inset: var(--vl-space-2);
+  --vl-capsule-font-size: var(--vl-text-xs);
+  --vl-capsule-line-height: var(--vl-leading-snug);
 }
 
 .right-pane .vl-capsule-search,
@@ -675,9 +584,9 @@ button.vl-capsule-identity:hover:not(:disabled) {
 .pdf-wrap.compact .vl-capsule-tab,
 .sheet-wrap.compact .vl-capsule-tab {
   height: 22px;
-  padding: 0 9px;
-  border-radius: 11px;
-  font-size: 12px;
+  padding: 0 8px;
+  border-radius: var(--vl-radius-md);
+  font-size: var(--vl-text-xs);
 }
 
 .right-pane .vl-capsule-primary,
@@ -687,8 +596,8 @@ button.vl-capsule-identity:hover:not(:disabled) {
 .office-wrap.compact .vl-capsule-primary,
 .pdf-wrap.compact .vl-capsule-primary,
 .sheet-wrap.compact .vl-capsule-primary {
-  padding-inline: 11px;
-  font-size: 12px;
+  padding-inline: 12px;
+  font-size: var(--vl-text-xs);
 }
 
 .right-pane .vl-capsule-identity,
@@ -701,30 +610,15 @@ button.vl-capsule-identity:hover:not(:disabled) {
   padding-inline: 10px;
 }
 
-.mde-root.compact .mde-toolbar {
-  padding: 6px 10px 8px;
-}
-
-.mde-root.compact .mde-mode-btn {
-  height: 22px;
-  padding: 0 8px;
-  font-size: 11.5px;
-}
-
 .right-pane .mm-ico-btn {
   min-width: 22px;
   height: 22px;
-  padding: 0 5px;
+  padding: 0 4px;
 }
 
 .right-pane .mm-pill-btn {
-  padding: 0 9px;
-  font-size: 12px;
-}
-
-.right-pane .mm-toolbar-right .btn-primary.mm-tool-btn {
-  padding: 0 11px;
-  font-size: 12px;
+  padding: 0 8px;
+  font-size: var(--vl-text-xs);
 }
 
 .right-pane .dp-subbar {
@@ -742,12 +636,12 @@ button.vl-capsule-identity:hover:not(:disabled) {
   display: inline-flex;
   align-items: center;
   padding: 0 10px;
-  border-radius: 14px;
+  border-radius: var(--vl-radius-lg);
   corner-shape: round;
-  border: 0.5px solid var(--vl-capsule-stroke);
+  border: var(--vl-border-width) solid var(--vl-capsule-stroke);
   background: var(--vl-capsule-bg);
   filter: var(--vl-capsule-filter);
-  font-size: 12px;
+  font-size: var(--vl-text-xs);
   color: var(--vl-ink);
 }
 
@@ -756,7 +650,7 @@ button.vl-capsule-identity:hover:not(:disabled) {
   height: 28px;
   border-radius: 50%;
   corner-shape: round;
-  border: 0.5px solid var(--vl-capsule-stroke);
+  border: var(--vl-border-width) solid var(--vl-capsule-stroke);
   background: var(--vl-capsule-bg);
   filter: var(--vl-capsule-filter);
 }
@@ -764,16 +658,12 @@ button.vl-capsule-identity:hover:not(:disabled) {
 /* Pill-shaped preset chips inside Settings / Schedules */
 .api-preset-chip,
 .sched-preset-btn {
-  border-radius: 999px;
+  border-radius: var(--vl-radius-pill);
   corner-shape: round;
-  border: 0.5px solid var(--vl-border-l3);
+  border: var(--vl-border-width) solid var(--vl-border-l3);
 }
 
 /* Command Palette Modal aligned with 28px panel radius & prominent elevation */
-.cmdk-overlay {
-  background: var(--vl-mask);
-}
-
 .cmdk-dialog {
   border: 0;
   --vl-elevation-stroke-color: var(--vl-border-l4);
@@ -783,13 +673,8 @@ button.vl-capsule-identity:hover:not(:disabled) {
 }
 
 /* =========================================================
-   Dynamic Font Size Preferences & New P0 Settings Controls
+   Dynamic Font Size Preferences & Settings Controls
    ========================================================= */
-
-:root {
-  --vl-content-font-size: 14px;
-  --vl-code-font-size: 12px;
-}
 
 .msg-bubble-user,
 .vl-markdown,
@@ -818,23 +703,11 @@ button.vl-capsule-identity:hover:not(:disabled) {
   max-width: 248px;
   flex-shrink: 0;
   height: 32px;
-  font-size: 13px;
-}
-
-.vl-field-block {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
+  font-size: var(--vl-text-sm);
 }
 
 .vl-field-label {
-  font-size: 12px;
+  font-size: var(--vl-text-xs);
   font-weight: 500;
   color: var(--vl-ink-2);
-}
-
-.vl-cli-override-drawer {
-  margin-top: 10px;
-  padding-top: 10px;
-  border-top: 0.5px solid var(--vl-border-l2);
 }

@@ -80,7 +80,7 @@ export function ArtifactPreviewTab({
       </header>
       <div className="dp-body">
         {mode === "source" ? (
-          <pre className="file-preview-body" style={{ fontFamily: "var(--mono)", fontSize: "var(--vl-code-font-size, 12.5px)" }}>
+          <pre className="file-preview-body" style={{ fontFamily: "var(--mono)", fontSize: "var(--vl-code-font-size)" }}>
             {code}
           </pre>
         ) : lang === "html" ? (

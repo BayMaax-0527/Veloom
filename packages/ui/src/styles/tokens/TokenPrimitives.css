@@ -1,0 +1,179 @@
+/* Veloom Design System — Layer 1: Primitives & Geometry Scales */
+
+:root {
+  /* ── Raw Color Palette Primitives ── */
+  --vl-palette-white: #ffffff;
+  --vl-palette-black: #000000;
+
+  /* Neutral Bluish Gray Scale */
+  --vl-palette-gray-25: #fafafa;
+  --vl-palette-gray-50: #f9fafb;
+  --vl-palette-gray-75: #f8f9fb;
+  --vl-palette-gray-100: #f5f6f7;
+  --vl-palette-gray-150: #f1f3f5;
+  --vl-palette-gray-200: #ebeef2;
+  --vl-palette-gray-250: #e5e5e5;
+  --vl-palette-gray-300: #d5d9e0;
+  --vl-palette-gray-350: #cfd3d6;
+  --vl-palette-gray-400: #adb2b8;
+  --vl-palette-gray-500: #81858c;
+  --vl-palette-gray-600: #61666b;
+  --vl-palette-gray-650: #545557;
+  --vl-palette-gray-700: #43454a;
+  --vl-palette-gray-750: #353638;
+  --vl-palette-gray-800: #2c2c2e;
+  --vl-palette-gray-850: #232324;
+  --vl-palette-gray-900: #1b1b1c;
+  --vl-palette-gray-925: #151517;
+  --vl-palette-gray-950: #0f1115;
+
+  /* Brand & Semantic Hues */
+  --vl-palette-blue-400: #7aaaff;
+  --vl-palette-blue-500: #4176e6;
+  --vl-palette-blue-600: #5686fe;
+  --vl-palette-blue-800: #1e429f;
+  --vl-palette-blue-100: #dbeafe;
+
+  --vl-palette-green-400: #4ade80;
+  --vl-palette-green-500: #22c55e;
+  --vl-palette-green-700: #15803d;
+  --vl-palette-green-50: #e6faed;
+  --vl-palette-green-950: #233c2c;
+
+  --vl-palette-amber-300: #ffc58d;
+  --vl-palette-amber-400: #f7ad31;
+  --vl-palette-amber-500: #f59e0b;
+  --vl-palette-amber-600: #dd8629;
+  --vl-palette-amber-800: #874507;
+  --vl-palette-amber-50: #fef5e7;
+  --vl-palette-amber-950: #27241f;
+
+  --vl-palette-red-400: #f25a5a;
+  --vl-palette-red-600: #ec1313;
+
+  --vl-palette-purple-300: #c4b5fd;
+  --vl-palette-purple-700: #6d28d9;
+
+  --vl-palette-sky-300: #93c5fd;
+  --vl-palette-sky-600: #2563eb;
+
+  --vl-palette-teal-300: #5eead4;
+  --vl-palette-teal-700: #0f766e;
+
+  /* ── Spacing Scale (4/8px Grid) ── */
+  --vl-space-0-5: 2px;
+  --vl-space-1: 4px;
+  --vl-space-1-5: 6px;
+  --vl-space-2: 8px;
+  --vl-space-3: 12px;
+  --vl-space-4: 16px;
+  --vl-space-5: 20px;
+  --vl-space-6: 24px;
+  --vl-space-7: 28px;
+  --vl-space-8: 32px;
+  --vl-space-10: 40px;
+  --vl-space-12: 48px;
+
+  /* ── Unified Radius Scale ── */
+  --vl-radius-xs: 4px;
+  --vl-radius-sm: 8px;
+  --vl-radius-md: 12px;
+  --vl-radius-lg: 16px;
+  --vl-radius-xl: 20px;
+  --vl-radius-panel: 28px;
+  --vl-radius-pill: 999px;
+  --vl-workbench-radius: var(--vl-radius-lg);
+
+  /* ── Integer Type Scale (scalable via --vl-font-scale) ── */
+  --vl-font-scale: 1;
+  --vl-text-2xs: calc(11px * var(--vl-font-scale, 1));
+  --vl-text-xs: calc(12px * var(--vl-font-scale, 1));
+  --vl-text-sm: calc(13px * var(--vl-font-scale, 1));
+  --vl-text-md: calc(14px * var(--vl-font-scale, 1));
+  --vl-text-lg: calc(16px * var(--vl-font-scale, 1));
+  --vl-text-xl: calc(18px * var(--vl-font-scale, 1));
+  --vl-text-2xl: calc(20px * var(--vl-font-scale, 1));
+  --vl-text-3xl: calc(24px * var(--vl-font-scale, 1));
+
+  /* User reading & code font size preferences (compose with --vl-font-scale) */
+  --vl-content-font-size: var(--vl-text-md);
+  --vl-code-font-size: var(--vl-text-xs);
+
+  /* ── Typography Weights & Unitless Line Heights ── */
+  --vl-weight-regular: 400;
+  --vl-weight-medium: 500;
+  --vl-weight-semibold: 600;
+
+  --vl-leading-tight: 1.4;
+  --vl-leading-snug: 1.5;
+  --vl-leading-normal: 1.55;
+  --vl-leading-relaxed: 1.65;
+
+  --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Helvetica Neue", Helvetica, Arial, sans-serif;
+  --mono: "SF Mono", "JetBrains Mono", "Fira Code", Consolas, "Liberation Mono", Menlo, Courier, "PingFang SC", "Microsoft YaHei";
+
+  /* ── Control Heights & Layout Geometry ── */
+  --vl-control-xs: 20px;
+  --vl-control-sm: 24px;
+  --vl-control-md: 28px;
+  --vl-control-lg: 32px;
+  --vl-icon-button-size: var(--vl-control-md);
+
+  --vl-capsule-height: 36px;
+  --vl-capsule-height-compact: var(--vl-control-md);
+  --vl-capsule-radius: var(--vl-radius-pill);
+  --vl-capsule-gap: var(--vl-space-2);
+  --vl-capsule-inset: var(--vl-space-3);
+  --vl-capsule-font-size: var(--vl-text-sm);
+  --vl-capsule-line-height: var(--vl-leading-snug);
+
+  --vl-titlebar-height: 48px;
+  --vl-statusbar-height: 28px;
+  --vl-traffic-light-inset: 90px;
+  --vl-rail-width: 0px;
+  --vl-nav-inset: var(--vl-space-2);
+  --vl-chat-content-width: 748px;
+  --vl-composer-side-clearance: var(--vl-space-4);
+  --vl-border-width: 0.5px;
+  --vl-scrollbar-width: 8px;
+
+  /* ── Unified Action Menu Geometry ── */
+  --vl-menu-padding: var(--vl-space-1);
+  --vl-menu-radius: var(--vl-radius-lg);
+  --vl-menu-item-height: 30px;
+  --vl-menu-item-padding: 6px 8px;
+  --vl-menu-item-gap: var(--vl-space-2);
+  --vl-menu-item-radius: var(--vl-radius-sm);
+  --vl-menu-item-size: var(--vl-text-sm);
+  --vl-menu-item-leading: var(--vl-leading-snug);
+  --vl-menu-item-weight: var(--vl-weight-regular);
+  --vl-menu-label-padding: 6px 8px 4px;
+  --vl-menu-label-size: var(--vl-text-2xs);
+  --vl-menu-label-leading: var(--vl-leading-tight);
+  --vl-menu-sep-margin: 4px 8px;
+
+  /* ── Z-Index Semantic Ladder ── */
+  --vl-z-base: 1;
+  --vl-z-above: 2;
+  --vl-z-raised: 10;
+  --vl-z-sticky: 20;
+  --vl-z-chrome: 30;
+  --vl-z-dropdown: 100;
+  --vl-z-popover: 200;
+  --vl-z-overlay: 900;
+  --vl-z-modal: 1000;
+  --vl-z-modal-overlay-nested: 1050;
+  --vl-z-modal-nested: 1100;
+  --vl-z-modal-top: 1120;
+  --vl-z-lightbox: 1150;
+  --vl-z-menu-portal: 1200;
+  --vl-z-picker: 1260;
+  --vl-z-toast: 1400;
+  --vl-z-tooltip: 2000;
+
+  /* ── Motion Tokens ── */
+  --vl-ease: cubic-bezier(0.4, 0, 0.2, 1);
+  --vl-duration-fast: 100ms;
+  --vl-duration-normal: 140ms;
+  --vl-duration-slow: 200ms;
+}

@@ -2,10 +2,10 @@
 .vl-inline-rewrite-popover {
   box-sizing: border-box;
   width: min(384px, calc(100vw - 24px));
-  border-radius: 999px;
+  border-radius: var(--vl-radius-pill);
   corner-shape: round;
   background: var(--vl-input-major);
-  border: 0.5px solid var(--vl-float-stroke);
+  border: var(--vl-border-width) solid var(--vl-float-stroke);
   box-shadow: var(--vl-float-shadow);
 }
 
@@ -17,7 +17,7 @@
   gap: 4px;
   height: 38px;
   margin: 0;
-  padding: 0 6px 0 5px;
+  padding: 0 6px 0 4px;
 }
 
 .vl-inline-rewrite-field {
@@ -30,9 +30,9 @@
   background: transparent;
   color: var(--vl-ink);
   font-family: inherit;
-  font-size: 13.5px;
+  font-size: var(--vl-text-md);
   line-height: 28px;
-  caret-color: var(--vl-accent-blue);
+  caret-color: var(--vl-accent);
 }
 
 .vl-inline-rewrite-field:focus,
@@ -68,22 +68,22 @@
 }
 
 .vl-inline-rewrite-btn:focus-visible {
-  outline: 2px solid var(--vl-accent-blue);
+  outline: 2px solid var(--vl-accent);
   outline-offset: 1px;
 }
 
 .vl-inline-rewrite-btn.vl-inline-rewrite-send {
-  background: var(--vl-accent-blue);
+  background: var(--vl-accent);
   color: var(--vl-on-accent);
 }
 
 .vl-inline-rewrite-btn.vl-inline-rewrite-send:hover:not(:disabled) {
-  background: var(--vl-accent-blue-hover);
+  background: var(--vl-accent-hover);
   color: var(--vl-on-accent);
 }
 
 .vl-inline-rewrite-btn.vl-inline-rewrite-send:disabled {
-  background: var(--vl-accent-blue);
+  background: var(--vl-accent);
   color: var(--vl-on-accent);
   opacity: 0.38;
   cursor: default;
@@ -99,11 +99,11 @@
   position: absolute;
   bottom: calc(100% + 8px);
   left: 0;
-  z-index: 1260;
-  width: 236px;
+  z-index: var(--vl-z-picker);
+  width: min(236px, calc(100vw - 24px));
   padding: 8px;
   border-radius: var(--vl-menu-radius);
-  border: 0.5px solid var(--vl-float-stroke);
+  border: var(--vl-border-width) solid var(--vl-float-stroke);
   background: var(--vl-menu-fill);
   backdrop-filter: blur(40px) saturate(150%);
   box-shadow: var(--vl-float-shadow);
@@ -114,14 +114,14 @@
 }
 
 .vl-inline-rewrite-source-head {
-  font-size: 11px;
+  font-size: var(--vl-text-2xs);
   font-weight: 600;
   color: var(--vl-muted);
   padding: 0 4px;
 }
 
 .vl-inline-rewrite-source-meta {
-  font-size: 12.5px;
+  font-size: var(--vl-text-xs);
   font-weight: 500;
   color: var(--vl-ink);
   padding: 0 4px;
@@ -129,7 +129,7 @@
 }
 
 .vl-inline-rewrite-source-scope {
-  font-size: 11.5px;
+  font-size: var(--vl-text-xs);
   color: var(--vl-ink-2);
   padding: 0 4px;
 }
@@ -137,10 +137,10 @@
 .vl-inline-rewrite-source-excerpt {
   margin-top: 2px;
   padding: 6px 8px;
-  border-radius: 8px;
+  border-radius: var(--vl-radius-sm);
   background: var(--vl-subtle);
   color: var(--vl-ink-2);
-  font-size: 11.5px;
+  font-size: var(--vl-text-xs);
   line-height: 1.45;
   overflow-wrap: anywhere;
 }
@@ -177,7 +177,7 @@
 
 /* In-Place Document AI Modification Status Capsule (EverCalc PR #279 faa7b0aa1) */
 .vl-doc-ai-capsule {
-  --vl-ai-signal: var(--vl-accent-blue);
+  --vl-ai-signal: var(--vl-accent);
   --vl-ai-base: var(--vl-bg);
   display: inline-flex;
   flex: none;
@@ -185,33 +185,29 @@
   gap: 6px;
   box-sizing: border-box;
   height: 28px;
-  padding: 0 9px 0 8px;
+  padding: 0 8px 0 8px;
   white-space: nowrap;
   cursor: pointer;
   -webkit-app-region: no-drag;
   border: 1px solid color-mix(in srgb, var(--vl-ai-signal) 24%, var(--vl-border-l3));
-  border-radius: 999px;
+  border-radius: var(--vl-radius-pill);
   corner-shape: round;
   background: color-mix(in srgb, var(--vl-ai-signal) 7%, var(--vl-ai-base));
   color: var(--vl-ink);
-  font-size: 12px;
+  font-size: var(--vl-text-xs);
   font-weight: 500;
   line-height: 1;
   transition: background-color 180ms ease-out, border-color 180ms ease-out;
 }
 
 .vl-doc-ai-capsule.is-toolbar {
-  height: var(--vl-capsule-height, 32px);
-  padding: 0 11px 0 9px;
-  font-size: var(--vl-capsule-font-size, 12.5px);
+  height: var(--vl-capsule-height);
+  padding: 0 12px 0 8px;
+  font-size: var(--vl-capsule-font-size);
 }
 
 .vl-doc-ai-capsule[data-phase="ready"] {
-  --vl-ai-signal: var(--vl-success-ink);
-}
-
-[data-theme="dark"] .vl-doc-ai-capsule[data-phase="ready"] {
-  --vl-ai-signal: var(--vl-success);
+  --vl-ai-signal: var(--vl-doc-ai-ready-signal);
 }
 
 .vl-doc-ai-capsule[data-phase="reply"] {
@@ -308,7 +304,7 @@
 @keyframes vlHeadingFlash {
   0% {
     background: color-mix(in srgb, var(--vl-ink) 12%, transparent);
-    border-radius: 4px;
+    border-radius: var(--vl-radius-xs);
   }
   100% {
     background: transparent;
@@ -328,11 +324,11 @@
 .vl-markdown li.md-task-item {
   display: flex;
   align-items: flex-start;
-  gap: 7px;
+  gap: 8px;
 }
 
 .vl-markdown li.md-task-item .md-task-check {
-  margin-top: 5px;
+  margin-top: 4px;
   flex-shrink: 0;
 }
 
@@ -353,9 +349,9 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 7px 12px;
+  padding: 8px 12px;
   border-bottom: var(--vl-border-width) solid var(--vl-border);
   background: var(--vl-subtle);
   color: var(--vl-ink-2);
-  font-size: 12px;
+  font-size: var(--vl-text-xs);
 }

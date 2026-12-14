@@ -5,7 +5,7 @@
 
 /* Block handle overlay sits cleanly in the left margin gutter beside the paper */
 .vl-mdx-page > [data-editor-block-selected] {
-  border-radius: 6px;
+  border-radius: var(--vl-radius-sm);
   background: color-mix(in srgb, var(--vl-ink) 5%, transparent);
   outline: 1.5px solid var(--vl-border-strong);
   outline-offset: 2px;
@@ -13,7 +13,7 @@
 
 .vl-block-handle {
   position: absolute;
-  z-index: 12;
+  z-index: var(--vl-z-raised);
   display: flex;
   align-items: center;
 }
@@ -23,7 +23,7 @@
   height: 24px;
   padding: 0;
   border: none;
-  border-radius: 6px;
+  border-radius: var(--vl-radius-sm);
   background: transparent;
   color: var(--vl-muted);
   display: inline-flex;
@@ -68,7 +68,7 @@
   width: 22px;
   height: 22px;
   padding: 0;
-  border-radius: 999px;
+  border-radius: var(--vl-radius-pill);
   corner-shape: round;
   border: 1px solid var(--vl-border-strong);
   background: var(--vl-surface);
@@ -77,7 +77,7 @@
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  box-shadow: var(--shadow-sm);
+  box-shadow: var(--vl-elevation-soft);
   transition: background 120ms ease, color 120ms ease, border-color 120ms ease;
 }
 
@@ -124,13 +124,13 @@
   position: absolute;
   top: 6px;
   right: 6px;
-  z-index: 6;
+  z-index: var(--vl-z-raised);
   display: inline-flex;
   align-items: center;
   gap: 2px;
-  padding: 3px;
-  border-radius: 8px;
-  border: 0.5px solid var(--vl-float-stroke);
+  padding: 4px;
+  border-radius: var(--vl-radius-sm);
+  border: var(--vl-border-width) solid var(--vl-float-stroke);
   background: var(--vl-surface);
   box-shadow: var(--vl-capsule-shadow);
   opacity: 0;
@@ -151,7 +151,7 @@
 .vl-block-tool-pill {
   height: 24px;
   border: none;
-  border-radius: 6px;
+  border-radius: var(--vl-radius-sm);
   background: transparent;
   color: var(--vl-ink-2);
   display: inline-flex;
@@ -167,8 +167,8 @@
 }
 
 .vl-block-tool-pill {
-  padding: 0 7px;
-  font-size: 11.5px;
+  padding: 0 8px;
+  font-size: var(--vl-text-xs);
 }
 
 .vl-block-tool-btn:hover,
@@ -201,7 +201,7 @@
 }
 
 .vl-img-file-hint {
-  font-size: 11.5px;
+  font-size: var(--vl-text-xs);
   color: var(--vl-muted);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -211,27 +211,27 @@
 .vl-field-group {
   display: flex;
   flex-direction: column;
-  gap: 5px;
-  font-size: 12px;
+  gap: 4px;
+  font-size: var(--vl-text-xs);
   color: var(--vl-ink-2);
 }
 
 .vl-link-popover {
-  border-radius: 10px;
-  border: 0.5px solid var(--vl-float-stroke);
+  border-radius: var(--vl-radius-md);
+  border: var(--vl-border-width) solid var(--vl-float-stroke);
   background: var(--vl-surface);
   color: var(--vl-ink);
   box-shadow: var(--vl-float-shadow);
 }
 
 .vl-link-popover.is-edit {
-  width: 316px;
+  width: min(316px, calc(100vw - 24px));
   padding: 12px;
 }
 
 .vl-link-popover.is-preview {
   max-width: 360px;
-  padding: 4px 5px 4px 10px;
+  padding: 4px 4px 4px 10px;
 }
 
 .vl-link-form {
@@ -249,16 +249,16 @@
 .vl-link-preview-strip {
   display: flex;
   align-items: center;
-  gap: 3px;
+  gap: 4px;
 }
 
 .vl-link-preview-url {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
   max-width: 220px;
   margin-right: 6px;
-  font-size: 12px;
+  font-size: var(--vl-text-xs);
   color: var(--vl-ink);
   text-decoration: none;
   overflow: hidden;
@@ -285,7 +285,7 @@
   border-bottom: var(--vl-border-width) solid var(--vl-border-strong);
   background: var(--vl-subtle);
   color: var(--vl-ink);
-  font-size: 12px;
+  font-size: var(--vl-text-xs);
   flex-shrink: 0;
 }
 
@@ -293,15 +293,10 @@
    Track Changes (Revision Mode) Highlights, Margin Badges & Cards
    ========================================================= */
 ::highlight(veloom-revision) {
-  background-color: rgba(47, 110, 229, 0.16);
+  background-color: color-mix(in srgb, var(--vl-accent) 18%, transparent);
   text-decoration: underline;
-  text-decoration-color: rgba(47, 110, 229, 0.72);
+  text-decoration-color: color-mix(in srgb, var(--vl-accent) 76%, transparent);
   text-underline-offset: 3px;
-}
-
-[data-theme="dark"] ::highlight(veloom-revision) {
-  background-color: rgba(106, 160, 255, 0.22);
-  text-decoration-color: rgba(106, 160, 255, 0.8);
 }
 
 .vl-rev-banner {
@@ -314,7 +309,7 @@
   border-bottom: var(--vl-border-width) solid var(--vl-border-strong);
   background: color-mix(in srgb, var(--running-blue) 7%, var(--vl-surface));
   color: var(--vl-ink);
-  font-size: 12px;
+  font-size: var(--vl-text-xs);
   flex-shrink: 0;
 }
 
@@ -345,7 +340,7 @@
   bottom: 0;
   width: 34px;
   pointer-events: none;
-  z-index: 10;
+  z-index: var(--vl-z-raised);
 }
 
 .vl-rev-marker-btn {
@@ -358,16 +353,16 @@
   gap: 2px;
   min-width: 26px;
   height: 24px;
-  padding: 0 5px;
-  border-radius: 999px;
+  padding: 0 4px;
+  border-radius: var(--vl-radius-pill);
   corner-shape: round;
   border: 1px solid var(--vl-border-strong);
   background: var(--vl-surface);
   color: var(--running-blue);
-  font-size: 11px;
+  font-size: var(--vl-text-2xs);
   font-weight: 600;
   cursor: pointer;
-  box-shadow: var(--shadow-sm);
+  box-shadow: var(--vl-elevation-soft);
 }
 
 .vl-rev-marker-btn:hover,
@@ -382,8 +377,8 @@
   max-height: 340px;
   overflow-y: auto;
   padding: 8px;
-  border-radius: 11px;
-  border: 0.5px solid var(--vl-float-stroke);
+  border-radius: var(--vl-radius-md);
+  border: var(--vl-border-width) solid var(--vl-float-stroke);
   background: var(--vl-surface);
   color: var(--vl-ink);
   box-shadow: var(--vl-float-shadow);
@@ -393,13 +388,13 @@
 }
 
 .vl-rev-detail {
-  padding: 9px 10px;
-  border-radius: 8px;
+  padding: 8px 10px;
+  border-radius: var(--vl-radius-sm);
   border: 1px solid var(--vl-border);
   background: var(--vl-bg);
   display: flex;
   flex-direction: column;
-  gap: 7px;
+  gap: 8px;
 }
 
 .vl-rev-detail-head {
@@ -407,7 +402,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  font-size: 11.5px;
+  font-size: var(--vl-text-xs);
   font-weight: 600;
   color: var(--vl-muted);
 }
@@ -421,14 +416,14 @@
 .vl-rev-act-btn {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
+  gap: 4px;
   height: 24px;
-  padding: 0 7px;
-  border-radius: 6px;
+  padding: 0 8px;
+  border-radius: var(--vl-radius-sm);
   border: 1px solid var(--vl-border-strong);
   background: var(--vl-surface);
   color: var(--vl-ink);
-  font-size: 11.5px;
+  font-size: var(--vl-text-xs);
   cursor: pointer;
 }
 
@@ -445,7 +440,7 @@
 }
 
 .vl-rev-diff-text {
-  font-size: 12.5px;
+  font-size: var(--vl-text-xs);
   line-height: 1.65;
   white-space: pre-wrap;
   word-break: break-word;
@@ -454,27 +449,17 @@
 
 .vl-rev-diff-text ins {
   text-decoration: none;
-  background: rgba(33, 99, 71, 0.16);
-  color: #1a543b;
-  border-radius: 3px;
+  background: var(--vl-diff-add-bg);
+  color: var(--vl-diff-add-marker);
+  border-radius: var(--vl-radius-xs);
   padding: 0 2px;
 }
 
 .vl-rev-diff-text del {
-  background: rgba(207, 54, 45, 0.14);
-  color: #a92b3a;
-  border-radius: 3px;
+  background: var(--vl-diff-del-bg);
+  color: var(--vl-diff-del-marker);
+  border-radius: var(--vl-radius-xs);
   padding: 0 2px;
-}
-
-[data-theme="dark"] .vl-rev-diff-text ins {
-  background: rgba(74, 185, 130, 0.22);
-  color: #9de2be;
-}
-
-[data-theme="dark"] .vl-rev-diff-text del {
-  background: rgba(239, 106, 97, 0.22);
-  color: #f7a6a1;
 }
 
 .vl-rev-format-compare {
@@ -484,30 +469,25 @@
 }
 
 .vl-rev-fmt-label {
-  font-size: 11px;
+  font-size: var(--vl-text-2xs);
   color: var(--vl-muted);
 }
 
 .vl-rev-fmt-box {
   padding: 6px 8px;
-  border-radius: 6px;
+  border-radius: var(--vl-radius-sm);
   border: 1px solid var(--vl-border);
   background: var(--vl-subtle);
-  font-size: 12.5px;
+  font-size: var(--vl-text-sm);
 }
 
 /* =========================================================
    Inline AI Proposal Highlights, MindMap AI Diff, Context Bar & Browser Popovers
    ========================================================= */
 ::highlight(veloom-ai-proposal) {
-  background-color: rgba(17, 17, 17, 0.13);
+  background-color: color-mix(in srgb, var(--vl-ink) 14%, transparent);
   color: inherit;
-  text-decoration: underline wavy rgba(17, 17, 17, 0.55);
-}
-
-[data-theme="dark"] ::highlight(veloom-ai-proposal) {
-  background-color: rgba(244, 244, 245, 0.18);
-  text-decoration: underline wavy rgba(244, 244, 245, 0.65);
+  text-decoration: underline wavy color-mix(in srgb, var(--vl-ink) 56%, transparent);
 }
 
 .vl-rev-banner.ai-banner {
@@ -520,8 +500,8 @@
   color: var(--primary-fg);
   border-color: var(--primary-bg);
   font-weight: 600;
-  font-size: 10.5px;
-  gap: 3px;
+  font-size: var(--vl-text-2xs);
+  gap: 4px;
 }
 
 .vl-rev-marker-btn.ai-mark:hover {
@@ -529,12 +509,12 @@
 }
 
 .vl-ai-draft-rationale {
-  font-size: 12px;
+  font-size: var(--vl-text-xs);
   color: var(--vl-ink-2);
   padding: 6px 10px;
-  border-radius: 8px;
+  border-radius: var(--vl-radius-sm);
   background: var(--vl-subtle);
-  border: 0.5px solid var(--vl-border-l2);
+  border: var(--vl-border-width) solid var(--vl-border-l2);
   line-height: 1.5;
 }
 
@@ -555,7 +535,7 @@
   flex-direction: column;
   gap: 6px;
   flex-shrink: 0;
-  z-index: 12;
+  z-index: var(--vl-z-raised);
 }
 
 .mm-ai-review-head {
@@ -570,18 +550,18 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  font-size: 12.5px;
+  font-size: var(--vl-text-sm);
   color: var(--vl-ink);
 }
 
 .mm-ai-review-actions {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
 }
 
 .mm-ai-review-rationale {
-  font-size: 12px;
+  font-size: var(--vl-text-xs);
   color: var(--vl-muted);
   line-height: 1.45;
 }
@@ -593,7 +573,7 @@
   flex-direction: column;
   gap: 4px;
   padding: 6px;
-  border-radius: 8px;
+  border-radius: var(--vl-radius-sm);
   border: 1px solid var(--vl-border);
   background: var(--vl-bg);
 }
@@ -609,11 +589,11 @@
 .mm-ai-diff-item {
   display: flex;
   align-items: flex-start;
-  gap: 7px;
-  padding: 5px 6px;
-  border-radius: 6px;
+  gap: 8px;
+  padding: 4px 6px;
+  border-radius: var(--vl-radius-sm);
   cursor: pointer;
-  font-size: 12px;
+  font-size: var(--vl-text-xs);
   color: var(--vl-ink);
   transition: background 120ms ease;
 }
@@ -629,10 +609,10 @@
 }
 
 .mm-ai-diff-badge {
-  font-size: 10.5px;
+  font-size: var(--vl-text-2xs);
   font-weight: 600;
   padding: 1px 6px;
-  border-radius: 4px;
+  border-radius: var(--vl-radius-xs);
   border: 1px solid var(--vl-border-strong);
   background: var(--vl-subtle);
   color: var(--vl-ink);
@@ -665,7 +645,7 @@
 }
 
 .mm-ai-diff-note {
-  font-size: 11px;
+  font-size: var(--vl-text-2xs);
   color: var(--vl-muted);
   white-space: nowrap;
   overflow: hidden;
@@ -682,7 +662,7 @@
 
 /* Command Palette FTS5 Message Snippet */
 .cmdk-item-snippet {
-  font-size: 11.5px;
+  font-size: var(--vl-text-xs);
   color: var(--vl-ink-2);
   margin-top: 2px;
   overflow: hidden;
@@ -702,13 +682,13 @@
   right: 0;
   width: min(268px, calc(100vw - 24px));
   max-height: min(360px, 58vh);
-  border-radius: var(--vl-radius-lg, 14px);
-  border: 0.5px solid var(--vl-float-stroke);
+  border-radius: var(--vl-radius-lg);
+  border: var(--vl-border-width) solid var(--vl-float-stroke);
   background: var(--vl-menu-fill, var(--vl-surface));
   backdrop-filter: blur(40px) saturate(150%);
   color: var(--vl-ink);
   box-shadow: var(--vl-float-shadow);
-  z-index: 90;
+  z-index: var(--vl-z-popover);
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -716,9 +696,9 @@
 
 .rb-popover-head {
   padding: 8px 10px;
-  border-bottom: 0.5px solid var(--vl-border-l2);
+  border-bottom: var(--vl-border-width) solid var(--vl-border-l2);
   background: var(--vl-subtle);
-  font-size: 12px;
+  font-size: var(--vl-text-xs);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -726,7 +706,7 @@
 
 .rb-popover-search {
   padding: 6px 8px;
-  border-bottom: 0.5px solid var(--vl-border-l2);
+  border-bottom: var(--vl-border-width) solid var(--vl-border-l2);
 }
 
 .rb-popover-list {
@@ -743,7 +723,7 @@
   align-items: center;
   gap: 4px;
   padding: 2px 4px;
-  border-radius: 6px;
+  border-radius: var(--vl-radius-sm);
 }
 
 .rb-popover-item:hover {
@@ -771,7 +751,7 @@
 }
 
 .rb-popover-url {
-  font-size: 11px;
+  font-size: var(--vl-text-2xs);
   color: var(--vl-muted);
   font-family: var(--mono);
   overflow: hidden;
@@ -782,7 +762,7 @@
 .rb-popover-empty {
   padding: 18px 12px;
   text-align: center;
-  font-size: 12px;
+  font-size: var(--vl-text-xs);
   color: var(--vl-muted);
 }
 
@@ -795,7 +775,7 @@
 }
 
 .rb-start-section-label {
-  font-size: 11.5px;
+  font-size: var(--vl-text-xs);
   font-weight: 600;
   color: var(--vl-muted);
   text-align: left;

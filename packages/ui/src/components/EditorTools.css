@@ -1,3 +1,4 @@
+@layer components {
 /* Unified Floating Capsule Header for Document / MindMap / Preview Editors
    Full-page: 36px capsules, 2px 20px 10px padding (1:1 aligned with SpaceView .vl-catalog-toolbar)
    Compact right-pane (.right-pane / .compact): 28px capsules, 2px 12px 8px padding */
@@ -7,7 +8,7 @@
   align-items: center;
   gap: var(--vl-capsule-gap, 8px);
   position: relative;
-  z-index: 32;
+  z-index: var(--vl-z-sticky);
   flex: 0 0 auto;
   min-width: 0;
   min-height: calc(var(--vl-capsule-height, 36px) + 12px);
@@ -95,7 +96,7 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  min-height: var(--vl-capsule-height, 36px);
+  min-height: var(--vl-capsule-height);
 }
 
 .editor-rich-seat > .editor-tool-rail {
@@ -109,9 +110,9 @@
   gap: 2px;
   width: fit-content;
   max-width: 100%;
-  height: var(--vl-capsule-height, 36px);
-  padding: 3px 4px;
-  border-radius: var(--vl-capsule-radius, 18px);
+  height: var(--vl-capsule-height);
+  padding: 4px 4px;
+  border-radius: var(--vl-capsule-radius);
   corner-shape: round;
   box-sizing: border-box;
 }
@@ -149,9 +150,9 @@
   width: auto;
   padding: 0 8px;
   gap: 4px;
-  border-radius: 999px;
+  border-radius: var(--vl-radius-pill);
   corner-shape: round;
-  font-size: 12px;
+  font-size: var(--vl-text-xs);
   line-height: 1;
   font-weight: 400;
   filter: none;
@@ -211,7 +212,7 @@
 .editor-menu-trigger[data-active-indicator="true"],
 .editor-strip-more[data-active-indicator="true"] {
   position: relative;
-  color: var(--vl-accent-blue);
+  color: var(--vl-accent);
 }
 
 .editor-menu-trigger[data-active-indicator="true"]::after,
@@ -224,7 +225,7 @@
   height: 6px;
   border-radius: 50%;
   corner-shape: round;
-  background: var(--vl-accent-blue);
+  background: var(--vl-accent);
   pointer-events: none;
 }
 
@@ -278,19 +279,19 @@
   position: absolute;
   top: calc(100% - 2px);
   right: 20px;
-  z-index: 48;
+  z-index: var(--vl-z-dropdown);
   box-sizing: border-box;
   padding: var(--vl-menu-padding, 4px);
   min-width: 176px;
   width: min(236px, calc(100% - 24px));
   max-height: min(460px, 58vh);
   overflow-y: auto;
-  border: 0.5px solid var(--vl-float-stroke);
-  border-radius: var(--vl-menu-radius, 14px);
+  border: var(--vl-border-width) solid var(--vl-float-stroke);
+  border-radius: var(--vl-menu-radius);
   background: var(--vl-menu-fill, var(--vl-surface));
   backdrop-filter: blur(40px) saturate(150%);
   box-shadow: var(--vl-float-shadow);
-  font-weight: var(--vl-menu-item-weight, 400);
+  font-weight: var(--vl-menu-item-weight);
 }
 
 .right-pane .editor-popover,
@@ -342,14 +343,14 @@
   width: 100%;
   min-height: var(--vl-menu-item-height, 30px);
   height: auto;
-  padding: var(--vl-menu-item-padding, 5px 9px);
+  padding: var(--vl-menu-item-padding, 4px 8px);
   border: 0;
-  border-radius: var(--vl-menu-item-radius, 8px);
+  border-radius: var(--vl-menu-item-radius);
   background: transparent;
   color: var(--vl-ink);
-  font-size: var(--vl-menu-item-size, 12.5px);
+  font-size: var(--vl-menu-item-size);
   line-height: var(--vl-menu-item-leading, 18px);
-  font-weight: var(--vl-menu-item-weight, 400);
+  font-weight: var(--vl-menu-item-weight);
   text-align: start;
   filter: none;
   cursor: pointer;
@@ -374,7 +375,7 @@
 
 .editor-popover button.is-active,
 .vl-menu-submenu-flyout button.is-active {
-  color: var(--vl-accent-blue);
+  color: var(--vl-accent);
   font-weight: 500;
 }
 
@@ -428,9 +429,9 @@
 
 .editor-format-popover :is(.vl-rich-popover, .mm-menu-pop) {
   position: static;
-  margin: 2px 6px 5px;
+  margin: 2px 6px 4px;
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--vl-radius-sm);
   box-shadow: none;
   filter: none;
 }
@@ -446,7 +447,7 @@
 .editor-notice {
   padding: 4px 20px;
   color: var(--vl-ink-2);
-  font-size: 12px;
+  font-size: var(--vl-text-xs);
 }
 
 .right-pane .editor-notice,
@@ -472,9 +473,9 @@
 
 @container (max-width: 340px) {
   .office-single-header .editor-identity {
-    width: var(--vl-capsule-height, 28px);
-    min-width: var(--vl-capsule-height, 28px);
-    max-width: var(--vl-capsule-height, 28px);
+    width: var(--vl-capsule-height-compact);
+    min-width: var(--vl-capsule-height-compact);
+    max-width: var(--vl-capsule-height-compact);
     padding: 0;
     justify-content: center;
     border-radius: 50%;
@@ -489,9 +490,9 @@
    (preserving tooltip) so tools and primary Save pill stay crisp and never truncate filename to 3 chars */
 @container (max-width: 560px) {
   .editor-header:has(.editor-tool-rail, .editor-rich-seat) .editor-identity {
-    width: var(--vl-capsule-height, 28px);
-    min-width: var(--vl-capsule-height, 28px);
-    max-width: var(--vl-capsule-height, 28px);
+    width: var(--vl-capsule-height-compact);
+    min-width: var(--vl-capsule-height-compact);
+    max-width: var(--vl-capsule-height-compact);
     padding: 0;
     justify-content: center;
     border-radius: 50%;
@@ -508,7 +509,7 @@
 @container (max-width: 310px) {
   .right-pane .editor-header .vl-rta-primary > .vl-capsule-pill {
     padding: 0;
-    width: var(--vl-capsule-height, 28px);
+    width: var(--vl-capsule-height-compact);
     justify-content: center;
     border-radius: 50%;
     corner-shape: round;
@@ -533,7 +534,7 @@
     position: absolute;
     inset: 0 auto 0 0;
     width: min(195px, 76%);
-    z-index: 3;
+    z-index: var(--vl-z-above);
     background: var(--vl-surface);
   }
   .mde-root .mde-body.mode-split {
@@ -547,6 +548,7 @@
   }
   .mde-body.mode-split .mde-textarea {
     border-inline-end: 0;
-    border-bottom: 0.5px solid var(--vl-modal-hair);
+    border-bottom: var(--vl-border-width) solid var(--vl-modal-hair);
   }
+}
 }

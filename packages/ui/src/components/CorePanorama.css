@@ -1,6 +1,7 @@
+@layer components {
 /* A reading layer over the existing evidence map. No additional navigation or inbox. */
 .lc-highlights {
-  --lc-link-ink: var(--vl-accent-blue);
+  --lc-link-ink: var(--vl-accent);
   padding-bottom: 16px;
 }
 
@@ -9,7 +10,7 @@
 }
 
 .lc-highlights + .lc-map-head h2 {
-  font-size: 15px;
+  font-size: var(--vl-text-lg);
 }
 
 .lc .lc-as-of {
@@ -27,8 +28,8 @@
 
 .lc-highlight-label {
   color: var(--vl-ink-2);
-  font-size: 12px;
-  font-weight: 550;
+  font-size: var(--vl-text-xs);
+  font-weight: 500;
 }
 
 .lc-mine {
@@ -48,10 +49,10 @@
 }
 
 .lc-highlights button {
-  padding: 4px 3px;
+  padding: 4px 4px;
   min-height: 28px;
   background: transparent;
-  border-radius: 5px;
+  border-radius: var(--vl-radius-xs);
   text-align: start;
   min-width: 0;
   line-height: 1.55;
@@ -60,7 +61,7 @@
 
 .lc-personal-lines button {
   justify-content: flex-start;
-  gap: 7px;
+  gap: 8px;
   color: var(--lc-link-ink);
 }
 
@@ -75,15 +76,15 @@
 }
 
 .lc-personal-lines strong {
-  font-size: 14px;
-  font-weight: 620;
+  font-size: var(--vl-text-md);
+  font-weight: 600;
 }
 
 .lc-personal-lines span { flex-shrink: 0; max-width: 55%; }
 
 .lc-highlight-copy button {
   color: var(--vl-ink);
-  font-size: 13px;
+  font-size: var(--vl-text-sm);
   font-weight: 600;
   gap: 2px;
   vertical-align: baseline;
@@ -128,9 +129,9 @@
 }
 
 .lc-observations {
-  margin-top: 11px;
+  margin-top: 12px;
   padding-top: 12px;
-  border-top: 1px solid var(--lc-rule);
+  border-top: var(--vl-border-width) solid var(--lc-rule);
 }
 
 .lc-observations h3 {
@@ -148,7 +149,7 @@
 
 .lc-additional > summary {
   width: fit-content;
-  padding-block: 3px;
+  padding-block: 4px;
 }
 
 .lc-lane time {
@@ -171,7 +172,7 @@
     max-width: none;
   }
   .lc-citations details { text-align: start; }
-  .lc-citations { gap: 2px 7px; }
+  .lc-citations { gap: 2px 8px; }
 }
 
 @container (max-width: 420px) {
@@ -189,4 +190,5 @@
   .lc .lc-as-of {
     flex-basis: 100%;
   }
+}
 }

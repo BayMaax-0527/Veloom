@@ -1,35 +1,4 @@
 /* ── Loom V2 Quota Bar & Forms ── */
-.lv2-quota-bar {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-  padding: 9px 10px;
-  border-radius: var(--vl-radius-sm);
-  background: var(--vl-surface);
-  border: 0.5px solid var(--vl-border-l2);
-}
-
-.lv2-quota-track {
-  height: 5px;
-  border-radius: 999px;
-  corner-shape: round;
-  background: var(--vl-subtle);
-  overflow: hidden;
-}
-
-.lv2-quota-fill {
-  height: 100%;
-  border-radius: 999px;
-  corner-shape: round;
-  background: var(--vl-accent-blue);
-  transform-origin: left center;
-  transition: transform 200ms var(--vl-ease), opacity 200ms var(--vl-ease);
-}
-
-.lv2-quota-fill.is-high {
-  background: var(--vl-warn);
-}
-
 .lv2-form-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -40,7 +9,7 @@
   display: flex;
   flex-direction: column;
   gap: 4px;
-  font-size: 12px;
+  font-size: var(--vl-text-xs);
   color: var(--vl-ink-2);
 }
 
@@ -49,73 +18,17 @@
 }
 
 .lv2-rule-item {
-  padding: 11px 13px;
+  padding: 12px 12px;
   border-radius: var(--vl-radius-sm);
-  border: 0.5px solid var(--vl-border-l2);
+  border: var(--vl-border-width) solid var(--vl-border-l2);
   background: var(--vl-bg);
   display: flex;
   flex-direction: column;
-  gap: 7px;
+  gap: 8px;
 }
 
 .lv2-rule-item.is-disabled {
   opacity: 0.56;
-}
-
-.lv2-doc-pills {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.lv2-role-pill {
-  height: 26px;
-  padding: 0 10px;
-  border-radius: 999px;
-  corner-shape: round;
-  border: 0.5px solid var(--vl-border-l2);
-  background: var(--vl-surface);
-  color: var(--vl-ink-2);
-  font-size: 12px;
-  cursor: pointer;
-}
-
-.lv2-role-pill[aria-pressed="true"] {
-  background: var(--primary-bg);
-  color: var(--primary-fg);
-  border-color: transparent;
-}
-
-.lv2-sidebar-filter-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 4px 4px 2px;
-}
-
-.lv2-sidebar-filter-label {
-  font-size: 11.5px;
-  color: var(--vl-muted);
-  font-weight: 500;
-}
-
-.lv2-sidebar-filter-select {
-  height: 24px;
-  border-radius: 7px;
-  border: var(--vl-border-width) solid var(--vl-border-l2);
-  background: var(--vl-surface);
-  color: var(--vl-ink-2);
-  font-size: 11.5px;
-  padding: 0 6px;
-  cursor: pointer;
-  outline: none;
-}
-
-.lv2-sidebar-filter-select:hover,
-.lv2-sidebar-filter-select:focus-visible {
-  border-color: var(--vl-border-l3);
-  color: var(--vl-ink);
 }
 
 .lv2-empty-stage {
@@ -136,7 +49,7 @@
   justify-content: center;
   width: 64px;
   height: 64px;
-  border-radius: 18px;
+  border-radius: var(--vl-radius-lg);
   background: var(--vl-surface);
   border: var(--vl-border-width) solid var(--vl-border-l2);
   color: var(--vl-ink-2);
@@ -145,7 +58,7 @@
 
 .lv2-empty-stage h3 {
   margin: 0;
-  font-size: 16px;
+  font-size: var(--vl-text-lg);
   font-weight: 600;
   letter-spacing: -0.02em;
   color: var(--vl-ink);
@@ -154,61 +67,25 @@
 .lv2-empty-stage p {
   margin: 0;
   max-width: 420px;
-  font-size: 13px;
+  font-size: var(--vl-text-sm);
   line-height: 1.65;
   color: var(--vl-ink-2);
-}
-
-.lv2-empty-actions {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-wrap: wrap;
-  gap: 10px;
-  margin-top: 6px;
-}
-
-.lv2-drawer-panel {
-  border-top: 0.5px solid var(--vl-border-l2);
-  padding-top: 14px;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
-.lv2-mini-table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 12px;
-}
-
-.lv2-mini-table th,
-.lv2-mini-table td {
-  text-align: left;
-  padding: 7px 8px;
-  border-bottom: 0.5px solid var(--vl-border-l2);
-  vertical-align: top;
-}
-
-.lv2-mini-table th {
-  color: var(--vl-muted);
-  font-weight: 500;
 }
 
 /* ── Composer Per-Session Loom Inline Micro Switch ── */
 .lv2-composer-loom-switch {
   height: 28px;
   padding: 0 8px;
-  border-radius: 8px;
+  border-radius: var(--vl-radius-sm);
   border: 0;
   background: transparent;
   color: var(--vl-ink-2);
-  font-size: 13px;
+  font-size: var(--vl-text-sm);
   font-weight: 400;
   cursor: pointer;
   display: inline-flex;
   align-items: center;
-  gap: 7px;
+  gap: 8px;
   transition: background-color 120ms var(--vl-ease), color 120ms var(--vl-ease);
 }
 
@@ -234,7 +111,7 @@
 .lv2-composer-loom-switch-track {
   width: 26px;
   height: 15px;
-  border-radius: 999px;
+  border-radius: var(--vl-radius-pill);
   corner-shape: round;
   background: var(--vl-border-l3);
   position: relative;
@@ -250,18 +127,14 @@
   display: block;
   width: 11px;
   height: 11px;
-  border-radius: 999px;
+  border-radius: var(--vl-radius-pill);
   corner-shape: round;
-  background: #ffffff;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.18);
+  background: var(--vl-switch-thumb-off);
+  box-shadow: var(--vl-switch-thumb-shadow);
   position: absolute;
   top: 2px;
   left: 2px;
-  transition: transform 150ms var(--vl-ease), background-color 150ms var(--vl-ease);
-}
-
-[data-theme="dark"] .lv2-composer-loom-switch:not(.is-active) .lv2-composer-loom-switch-thumb {
-  background: #adb2b8;
+  transition: transform var(--vl-duration-normal) var(--vl-ease), background-color var(--vl-duration-normal) var(--vl-ease);
 }
 
 .lv2-composer-loom-switch.is-active .lv2-composer-loom-switch-thumb {
@@ -270,29 +143,6 @@
 }
 
 /* ── Loom Document Formatted Reading Surface ── */
-.lv2-doc-reader {
-  padding: 6px 4px 10px;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
-.lv2-doc-title {
-  margin: 0;
-  font-size: 20px;
-  font-weight: 600;
-  line-height: 1.35;
-  color: var(--vl-ink);
-  padding-bottom: 10px;
-  border-bottom: 0.5px solid var(--vl-border-l2);
-}
-
-.lv2-doc-markdown {
-  font-size: 14px;
-  line-height: 1.72;
-  color: var(--vl-ink);
-}
-
 /* ── Compact Flat Thought-Chain Brief & New Todo Polish Primitives ── */
 .lv2-action-heading {
   display: flex;
@@ -302,25 +152,18 @@
 
 .lv2-page-h2 {
   margin: 0;
-  font-size: 18px;
+  font-size: var(--vl-text-xl);
   font-weight: 600;
   letter-spacing: -0.015em;
   line-height: 1.38;
   color: var(--vl-ink);
 }
 
-.lv2-item-time,
-.lv2-meta-time {
-  font-size: 11.5px;
-  color: var(--vl-muted);
-  font-variant-numeric: tabular-nums;
-}
-
 .lv2-brief {
-  padding: 11px 14px;
+  padding: 12px 14px;
   border-radius: var(--vl-radius-md);
   background: var(--vl-subtle);
-  border: 0.5px solid var(--vl-border-l2);
+  border: var(--vl-border-width) solid var(--vl-border-l2);
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -335,34 +178,34 @@
 }
 
 .lv2-brief-title {
-  font-size: 12px;
+  font-size: var(--vl-text-xs);
   font-weight: 600;
   color: var(--vl-ink-2);
 }
 
 .lv2-brief-provenance {
-  font-size: 11.5px;
+  font-size: var(--vl-text-xs);
   color: var(--vl-muted);
   font-variant-numeric: tabular-nums;
 }
 
 .lv2-brief-line {
   margin: 0;
-  font-size: 13px;
+  font-size: var(--vl-text-sm);
   line-height: 1.55;
   color: var(--vl-ink);
 }
 
 .lv2-brief-sub {
   margin: 0;
-  font-size: 12.5px;
+  font-size: var(--vl-text-xs);
   line-height: 1.55;
   color: var(--vl-ink-2);
 }
 
 .lv2-brief-check {
   margin-top: 2px;
-  font-size: 12px;
+  font-size: var(--vl-text-xs);
   color: var(--vl-muted);
 }
 
@@ -379,13 +222,6 @@
   line-height: 1.5;
 }
 
-.lv2-title-cluster {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
 .lv2-field-head {
   display: flex;
   align-items: center;
@@ -395,7 +231,7 @@
 
 .lv2-mono-input {
   font-family: var(--mono);
-  font-size: 12px;
+  font-size: var(--vl-text-xs);
 }
 
 .lv2-textarea-compact {
@@ -404,94 +240,6 @@
 
 .lv2-textarea-mini {
   min-height: 62px;
-}
-
-.lv2-inline-select-label {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 12px;
-  color: var(--vl-muted);
-}
-
-.lv2-callout-icon {
-  flex-shrink: 0;
-  margin-top: 2px;
-}
-
-.lv2-muted-icon {
-  flex-shrink: 0;
-  color: var(--vl-muted);
-}
-
-.lv2-muted-note {
-  font-size: 12px;
-  color: var(--vl-muted);
-}
-
-.lv2-exec-summary {
-  margin: 0;
-  padding: 10px 12px;
-  border-radius: var(--vl-radius-sm);
-  background: var(--vl-subtle);
-  font-size: 13px;
-  line-height: 1.6;
-  color: var(--vl-ink);
-  white-space: pre-wrap;
-}
-
-.lv2-collapsible-card {
-  padding: 0;
-}
-
-.lv2-collapsible-summary {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 13px 18px;
-  cursor: pointer;
-  list-style: none;
-  font-size: 13.5px;
-  font-weight: 600;
-  color: var(--vl-ink);
-}
-
-.lv2-collapsible-summary::-webkit-details-marker {
-  display: none;
-}
-
-.lv2-collapsible-hint {
-  font-size: 12px;
-  font-weight: 400;
-  color: var(--vl-muted);
-}
-
-.lv2-collapsible-body {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  padding: 0 18px 16px;
-  border-top: 0.5px solid var(--vl-border-l2);
-  padding-top: 12px;
-}
-
-.lv2-secondary-bar {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 10px 14px;
-  border-radius: var(--vl-radius-md);
-  border: 0.5px solid var(--vl-border-l2);
-  background: var(--vl-subtle);
-}
-
-.lv2-secondary-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 8px;
 }
 
 .lv2-inline-confirm {
@@ -503,70 +251,12 @@
   padding: 10px 12px;
   border-radius: var(--vl-radius-sm);
   background: var(--vl-danger-soft);
-  border: 0.5px solid rgba(236, 19, 19, 0.24);
-  font-size: 12.5px;
+  border: var(--vl-border-width) solid rgba(236, 19, 19, 0.24);
+  font-size: var(--vl-text-sm);
   color: var(--vl-ink);
 }
 
 /* ── Patch Revision Diff & Execution Plan Surfaces ── */
-.lv2-diff-box {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  border-radius: var(--vl-radius-sm);
-  border: 0.5px solid var(--vl-border-l2);
-  background: var(--vl-bg);
-  padding: 10px 12px;
-}
-
-.lv2-diff-block {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  border-radius: 6px;
-  padding: 8px 10px;
-  font-family: var(--mono);
-  font-size: 12.5px;
-  line-height: 1.55;
-  white-space: pre-wrap;
-  word-break: break-word;
-}
-
-.lv2-diff-block.is-old {
-  background: rgba(239, 68, 68, 0.08);
-  border: 0.5px solid rgba(239, 68, 68, 0.22);
-  color: var(--vl-ink);
-}
-
-.lv2-diff-block.is-new {
-  background: rgba(16, 185, 129, 0.09);
-  border: 0.5px solid rgba(16, 185, 129, 0.24);
-  color: var(--vl-ink);
-}
-
-.lv2-diff-textarea {
-  width: 100%;
-  min-height: 64px;
-  padding: 6px 8px;
-  border-radius: 6px;
-  border: 0.5px solid rgba(16, 185, 129, 0.28);
-  background: var(--vl-input-major);
-  color: var(--vl-ink);
-  font-family: var(--mono);
-  font-size: 12.5px;
-  line-height: 1.55;
-  resize: vertical;
-  outline: none;
-}
-
-.lv2-diff-tag {
-  display: inline-block;
-  font-family: var(--sans);
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--vl-muted);
-}
-
 .lv2-plan-deliverables {
   display: flex;
   flex-direction: column;
@@ -591,61 +281,6 @@
   .lv2-plan-deliverable-row > .lv2-input:first-child {
     grid-column: 1 / -1;
   }
-}
-
-.lv2-select {
-  height: 32px;
-  padding: 0 10px;
-  border-radius: var(--vl-radius-sm);
-  border: 0.5px solid var(--vl-border-l3);
-  background: var(--vl-input-major);
-  color: var(--vl-ink);
-  font-size: 12.5px;
-  outline: none;
-}
-
-.lv2-select:focus {
-  border-color: var(--vl-border-strong);
-}
-
-.lv2-artifact-list {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.lv2-artifact-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 8px 11px;
-  border-radius: var(--vl-radius-sm);
-  border: 0.5px solid var(--vl-border-l2);
-  background: var(--vl-bg);
-}
-
-.lv2-artifact-meta {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-  font-size: 12.5px;
-  color: var(--vl-ink);
-}
-
-.lv2-artifact-path {
-  font-family: var(--mono);
-  font-size: 12px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.lv2-artifact-size {
-  font-size: 11.5px;
-  color: var(--vl-muted);
-  flex-shrink: 0;
 }
 
 @media (max-width: 960px) {

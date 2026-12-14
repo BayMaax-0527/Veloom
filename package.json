@@ -13,7 +13,7 @@
     "apps/*"
   ],
   "scripts": {
-    "check:rules": "tsx scripts/CheckIronRules.ts",
+    "check:rules": "tsx scripts/CheckIronRules.ts && tsx scripts/CheckVisualRules.ts",
     "typecheck": "tsc --noEmit",
     "test:loom-eval": "tsx --test scripts/loom-eval/*.test.ts",
     "test:audit": "tsx --test scripts/*Regression.test.ts",

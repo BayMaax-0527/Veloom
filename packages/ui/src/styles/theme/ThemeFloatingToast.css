@@ -11,12 +11,12 @@
 
 .vl-toast-viewport.is-app {
   position: fixed;
-  top: 56px;
+  top: calc(var(--vl-titlebar-height) + var(--vl-space-2));
   left: calc(
     50vw + (var(--vl-sidebar-width, 240px) - var(--vl-right-width, 0px)) / 2
   );
   transform: translateX(-50%);
-  z-index: 1400;
+  z-index: var(--vl-z-toast);
   max-width: min(
     560px,
     calc(100vw - var(--vl-sidebar-width, 240px) - var(--vl-right-width, 0px) - 32px)
@@ -28,7 +28,7 @@
   top: 52px;
   left: 50%;
   transform: translateX(-50%);
-  z-index: 160;
+  z-index: var(--vl-z-popover);
   max-width: calc(100% - 28px);
 }
 
@@ -38,19 +38,15 @@
   align-items: center;
   gap: 8px;
   max-width: 100%;
-  padding: 8px 10px 8px 13px;
-  border-radius: 14px;
-  background: var(--vl-layer-2);
-  border: 0.5px solid var(--vl-float-stroke);
+  padding: 8px 10px 8px 12px;
+  border-radius: var(--vl-radius-lg);
+  background: var(--vl-toast-bg);
+  border: var(--vl-border-width) solid var(--vl-float-stroke);
   box-shadow: var(--vl-float-shadow);
   color: var(--vl-ink);
-  font-size: 12.5px;
-  line-height: 18px;
-  animation: vl-toast-in 180ms cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-[data-theme="dark"] .vl-floating-toast {
-  background: var(--vl-layer-3);
+  font-size: var(--vl-text-sm);
+  line-height: var(--vl-leading-snug);
+  animation: vl-toast-in var(--vl-duration-slow) cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .vl-floating-toast.is-error {
@@ -82,13 +78,13 @@
 
 .vl-floating-toast-action {
   flex-shrink: 0;
-  padding: 2px 9px;
-  border: 0.5px solid var(--vl-float-stroke);
-  border-radius: 999px;
+  padding: 2px 8px;
+  border: var(--vl-border-width) solid var(--vl-float-stroke);
+  border-radius: var(--vl-radius-pill);
   corner-shape: round;
   background: var(--vl-subtle);
   color: var(--vl-ink);
-  font-size: 12px;
+  font-size: var(--vl-text-xs);
   font-weight: 500;
   cursor: pointer;
   transition: background-color 120ms ease;

@@ -104,10 +104,10 @@ export function SettingsDataStorageSection({
   const totalBytes = Math.max(1, storage?.totalBytes ?? 0);
   const segments = storage
     ? [
-        { label: "对话与账本数据库", bytes: storage.databaseBytes, color: "#3B82F6" },
-        { label: "个人脉络与快速收集", bytes: storage.loomBytes, color: "#10B981" },
-        { label: "草稿与运行缓存", bytes: storage.cacheAndDraftsBytes, color: "#F59E0B" },
-        { label: "本地自动备份", bytes: storage.backupsBytes, color: "#8B5CF6" },
+        { label: "对话与账本数据库", bytes: storage.databaseBytes, color: "var(--vl-cat-1)" },
+        { label: "个人脉络与快速收集", bytes: storage.loomBytes, color: "var(--vl-cat-2)" },
+        { label: "草稿与运行缓存", bytes: storage.cacheAndDraftsBytes, color: "var(--vl-cat-3)" },
+        { label: "本地自动备份", bytes: storage.backupsBytes, color: "var(--vl-cat-4)" },
       ]
     : [];
 
