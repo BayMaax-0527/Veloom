@@ -1,4 +1,4 @@
-import React from "react";
+
 import { Check, ChevronRight, MessageSquare } from "lucide-react";
 
 export type DocumentAiPhase = "running" | "ready" | "reply";

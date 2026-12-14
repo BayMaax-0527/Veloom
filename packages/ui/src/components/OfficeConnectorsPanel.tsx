@@ -1,4 +1,5 @@
-import React, { useCallback, useEffect, useState } from "react";
+import type React from "react";
+import { useCallback, useEffect, useState } from "react";
 import { saveBeforeLoomScopeChange } from "./LoomEditorSaves.js";
 import { Calendar, CheckCircle2, Mail, Plus, Trash2, Wifi } from "lucide-react";
 import {

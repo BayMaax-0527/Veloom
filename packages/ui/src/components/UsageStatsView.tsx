@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Activity, BarChart3, Cpu, Loader2, RefreshCw } from "lucide-react";
 import type { ProjectRecord, ProviderInfo, UsageRange } from "../../../shared/src/Types.js";
 import type { UsageScopeMode, UsageSidebarTab } from "./UsageStatsSidebar.js";

@@ -338,6 +338,7 @@ async function executeReservedChatTurn(
           maxToolRounds: brief ? 0 : rt.cachedPreferences.agent?.maxToolRounds ?? 12,
           signal,
           fetchImpl: matters ? matters.guard(electronFetch) : electronFetch,
+          breaker: rt.llmCircuitBreaker,
           callbacks: turnCallbacks,
         });
 

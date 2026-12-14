@@ -1,4 +1,4 @@
-import React, { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { History, X } from "lucide-react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { diffLines } from "diff";

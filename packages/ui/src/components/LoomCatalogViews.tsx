@@ -1,4 +1,4 @@
-import React from "react";
+import type React from "react";
 import { History, ArrowUpRight, BookOpen, ChevronRight, FileText, Layers } from "lucide-react";
 import type {
   CoreDocument, DocumentReference, TrackedMatter,
@@ -6,7 +6,7 @@ import type {
 import { memoryExcerpt } from "./CoreOverview.js";
 import { librarySensitive, libraryTitle } from "../../../shared/src/LibraryAccess.js";
 import {
-  findDocuments, findMatters, isOutput, paragraphTarget, statusLabel, targetFor,
+  type findDocuments, findMatters, isOutput, paragraphTarget, statusLabel, targetFor,
   type Adoption, type LoomCatalog, type OpenLoomItem, type Task,
 } from "./LoomCatalog.js";
 import { LoomReadingSheet } from "./LoomReadingSheet.js";

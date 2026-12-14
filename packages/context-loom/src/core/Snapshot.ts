@@ -4,7 +4,7 @@ import { checkLibraryPayload, libraryPayload, packLibrary, stageLibraryRestore }
 import { z } from "zod";
 import type { CoreDocument } from "../../../shared/src/LoomCoreTypes.js";
 import { authorityMap, authorizedRevision, check, clearIdentity, editSchema, hash, selectionSchema, type StoredRevision, unique } from "./Contracts.js";
-import { CoreDatabase, FORMAT } from "./Database.js";
+import { type CoreDatabase, FORMAT } from "./Database.js";
 import type { Journal } from "./Journal.js";
 import { readableRevision } from "./RevisionAccess.js";
 

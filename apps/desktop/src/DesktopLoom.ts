@@ -53,6 +53,7 @@ export class DesktopLoom implements LoomCoreBridge, SnapshotPort {
   private authorized = false;
   private controlling = false;
   private started = false;
+  private suspendPromise: Promise<void> = Promise.resolve();
   private readonly supervisor: WorkerSupervisor;
   cachedActions: LoomActionItem[] = [];
 
@@ -120,7 +121,7 @@ export class DesktopLoom implements LoomCoreBridge, SnapshotPort {
         this.failure = message;
         this.clearReviews();
         this.delivery?.suspend();
-        void this.continuity.suspend().catch(() => {});
+        this.suspendPromise = this.continuity.suspend().catch(() => {});
         this.current?.close();
         this.connection = undefined;
         this.cachedActions = [];
@@ -161,6 +162,7 @@ export class DesktopLoom implements LoomCoreBridge, SnapshotPort {
 
   private async recoverWorker(): Promise<void> {
     if (this.closing || this.rt.isQuitting) return;
+    await this.suspendPromise;
     await this.delivery?.close().catch(() => {});
     this.delivery = undefined;
     await this.attachWorker();
@@ -171,7 +173,11 @@ export class DesktopLoom implements LoomCoreBridge, SnapshotPort {
   async start(backgroundOnly = false) {
     this.backgroundOnly = backgroundOnly;
     // Quick inbox is a user-owned set of originals. No old Loom records, jobs or data roots are opened.
-    if (!backgroundOnly) await migrateQuickInbox(this.rt.dataDir).catch(() => console.warn("收集箱原件未完成整理，原始资料保留"));
+    if (!backgroundOnly) {
+      await migrateQuickInbox(this.rt.dataDir).catch((error) =>
+        veloomLogger.warn("loom-worker", "收集箱原件未完成整理，原始资料保留", { error })
+      );
+    }
     await this.attachWorker();
     await this.refresh();
     this.started = true;
@@ -179,7 +185,9 @@ export class DesktopLoom implements LoomCoreBridge, SnapshotPort {
   }
   async enterForeground() {
     this.backgroundOnly = false;
-    await migrateQuickInbox(this.rt.dataDir).catch(() => console.warn("收集箱原件未完成整理，原始资料保留"));
+    await migrateQuickInbox(this.rt.dataDir).catch((error) =>
+      veloomLogger.warn("loom-worker", "收集箱原件未完成整理，原始资料保留", { error })
+    );
     await this.refresh();
   }
 

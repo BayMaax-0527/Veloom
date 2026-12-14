@@ -33,9 +33,9 @@ const PERMANENT_DELETE_CALL_RE = /(?:\bfs\s*\.\s*|\b)(?:rm|rmSync|unlink|unlinkS
 const ALLOW_ATOMIC_TEMP_COMMENT = /iron-rule-3-allow:\s*(?:atomic-temp|hardlink-move)/;
 
 export function findPermanentDeleteViolations(relPath: string, content: string): IronRuleViolation[] {
-  // Enforce Iron Rule #3 strictly on all production source files under apps/ and packages/
-  if (!relPath.startsWith("apps/") && !relPath.startsWith("packages/")) return [];
-  if (relPath.endsWith(".test.ts") || relPath.endsWith(".d.ts")) return [];
+  // Enforce Iron Rule #3 strictly on all production source files and operational scripts
+  if (!relPath.startsWith("apps/") && !relPath.startsWith("packages/") && !relPath.startsWith("scripts/")) return [];
+  if (relPath.endsWith(".test.ts") || relPath.endsWith(".test.tsx") || relPath.endsWith(".d.ts")) return [];
   const violations: IronRuleViolation[] = [];
   const lines = content.split(/\r?\n/);
   for (let i = 0; i < lines.length; i++) {

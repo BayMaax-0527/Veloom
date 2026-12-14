@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import * as Switch from "@radix-ui/react-switch";
 import { FolderPlus, Plus, RotateCcw, ShieldAlert, X } from "lucide-react";
 import type { PermissionPolicy } from "../../../shared/src/Types.js";

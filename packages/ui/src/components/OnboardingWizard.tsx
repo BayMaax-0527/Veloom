@@ -1,10 +1,11 @@
-import React, { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import * as Switch from "@radix-ui/react-switch";
 import { ArrowUpRight, Check, CheckCircle2, Cpu, FolderOpen, Sparkles, UserCheck, X } from "lucide-react";
 import type { LoomDomainScope, ProjectRecord, ProviderInfo } from "../../../shared/src/Types.js";
 import type { CoreOptions } from "../../../shared/src/LoomCoreTypes.js";
 import { formatIpcError } from "../app/ErrorMessages.js";
+import { useVeloomClient } from "../services/VeloomClient.js";
 
 const emptyForm = { ownerName: "", role: "", rules: "" };
 
@@ -42,6 +43,7 @@ export function OnboardingWizard({
   onComplete,
   onClose,
 }: OnboardingWizardProps) {
+  const veloom = useVeloomClient();
   const [step, setStep] = useState<1 | 2 | 3>(1);
   const [form, setForm] = useState(emptyForm);
   const [loaded, setLoaded] = useState<CoreOptions | null>(null);
@@ -52,21 +54,27 @@ export function OnboardingWizard({
   const generation = useRef(0);
   const readyProviders = providers.filter((p) => p.ready);
 
+  const activeProjectId = activeProject?.id ?? null;
+
   useEffect(() => {
     const current = ++generation.current;
+    if (open) setStep(1);
     setLoaded(null);
     setForm(emptyForm);
     setError("");
     setSaving(false);
     if (open) {
-      void window.veloom.loom2.core.overview()
+      void veloom.loom2.core
+        .overview()
         .then(({ options }) => {
           if (current !== generation.current) return;
           const s = options.selection;
           setForm({ ownerName: s.name, role: s.role, rules: s.rules });
           setLoaded(options);
-          setIncludeWorkspaceInLoom(!!activeProject && s.projectIds.includes(activeProject.id));
-          setWorkspaceDomain(activeProject && s.personalProjectIds?.includes(activeProject.id) ? "personal" : "work");
+          setIncludeWorkspaceInLoom(Boolean(activeProjectId) && s.projectIds.includes(activeProjectId!));
+          setWorkspaceDomain(
+            activeProjectId && s.personalProjectIds?.includes(activeProjectId) ? "personal" : "work"
+          );
         })
         .catch((err) => {
           if (current === generation.current) setError(formatIpcError(err, "读取个人脉络身份卡失败"));
@@ -75,7 +83,7 @@ export function OnboardingWizard({
     return () => {
       generation.current++;
     };
-  }, [open, activeProject?.id]);
+  }, [open, activeProjectId, veloom]);
 
   async function handleFinish(skip = false) {
     const current = generation.current;
@@ -86,7 +94,7 @@ export function OnboardingWizard({
         const { selection } = loaded;
         const ids = (previous: string[], include: boolean) => !activeProject ? previous
           : [...previous.filter(id => id !== activeProject.id), ...(include ? [activeProject.id] : [])];
-        await window.veloom.loom2.core.configure({
+        await veloom.loom2.core.configure({
           ...selection, name: form.ownerName, role: form.role, rules: form.rules,
           projectIds: ids(selection.projectIds, includeWorkspaceInLoom),
           personalProjectIds: ids(selection.personalProjectIds ?? [], includeWorkspaceInLoom && workspaceDomain === "personal"),

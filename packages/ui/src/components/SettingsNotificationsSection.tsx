@@ -1,4 +1,4 @@
-import React from "react";
+
 import * as Switch from "@radix-ui/react-switch";
 import { ArrowUpRight } from "lucide-react";
 import type { AppPreferences, AppPreferencesPatch } from "../../../shared/src/Types.js";

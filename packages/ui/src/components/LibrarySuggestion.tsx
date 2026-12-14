@@ -1,4 +1,4 @@
-import React, { useDeferredValue, useEffect, useMemo, useState } from "react";
+import { useDeferredValue, useEffect, useMemo, useState } from "react";
 import { BookOpen, ChevronDown, X } from "lucide-react";
 import type { PromptAttachment } from "../../../shared/src/CoreTypes.js";
 import { libraryAttachment } from "../../../shared/src/LibraryAccess.js";

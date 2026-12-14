@@ -17,7 +17,7 @@ export function redactSensitiveText(input: string): string {
   return input
     .replace(/\b((?:https?|socks4|socks5h?):\/\/)([^/\s:@]+:[^/\s@]+@)/gi, "$1")
     .replace(/(Bearer\s+)[A-Za-z0-9._\-~+/=]{8,}/gi, "$1[REDACTED]")
-    .replace(/\b(sk-[A-Za-z0-9_\-]{10,}|AIza[0-9A-Za-z\-_]{16,}|gh[pousr]_[A-Za-z0-9]{16,}|xox[baprs]-[A-Za-z0-9-]{12,})\b/g, "[REDACTED_KEY]")
+    .replace(/\b(sk-[A-Za-z0-9_-]{10,}|AIza[0-9A-Za-z\-_]{16,}|gh[pousr]_[A-Za-z0-9]{16,}|xox[baprs]-[A-Za-z0-9-]{12,})\b/g, "[REDACTED_KEY]")
     .replace(/enc:v1:[A-Za-z0-9+/=]{8,}/g, "[REDACTED_ENCRYPTED]")
     .replace(/("(?:apiKey|password|encryptedPassword|accessToken|refreshToken|token|secret|authorization|cookie)"\s*:\s*)"[^"]*"/gi, '$1"[REDACTED]"');
 }

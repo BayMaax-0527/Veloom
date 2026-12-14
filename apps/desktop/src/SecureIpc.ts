@@ -1,5 +1,6 @@
 import { ipcMain, type BrowserWindow, type IpcMainInvokeEvent } from "electron";
 import type { z } from "zod";
+import { DEFAULT_IPC_ARGS_SCHEMAS } from "./IpcSchemas.js";
 import type { MainRuntime } from "./MainRuntime.js";
 import { createTraceId, veloomLogger } from "./VeloomLogger.js";
 
@@ -78,8 +79,9 @@ export function registerSecureIpc<TArgs extends unknown[], TResult>(
       throw new Error("请求参数包含非法键名");
     }
     let validatedArgs = rawArgs;
-    if (options.argsSchema) {
-      const parsed = options.argsSchema.safeParse(rawArgs);
+    const effectiveSchema = options.argsSchema ?? DEFAULT_IPC_ARGS_SCHEMAS[channel];
+    if (effectiveSchema) {
+      const parsed = effectiveSchema.safeParse(rawArgs);
       if (!parsed.success) {
         veloomLogger.warn(
           "ipc-validation",

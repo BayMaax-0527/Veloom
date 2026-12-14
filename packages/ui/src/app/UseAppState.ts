@@ -1,4 +1,5 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type React from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { insertWelcomePrompt } from "../components/ChatWelcomeLaunchpadModel.js";
 import { pushFloatingToast } from "../components/FloatingToast.js";
 import type {

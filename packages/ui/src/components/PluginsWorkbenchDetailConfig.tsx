@@ -1,4 +1,5 @@
-import React, { useEffect, useState } from "react";
+import type React from "react";
+import { useEffect, useState } from "react";
 import { Loader2, RefreshCw, Terminal } from "lucide-react";
 import {
   BUILTIN_CALENDAR_PLUGIN_ID,

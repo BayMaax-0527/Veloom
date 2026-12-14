@@ -1,5 +1,6 @@
 import { join } from "node:path";
 import { app, BrowserWindow, Menu, nativeImage, nativeTheme, session, Tray } from "electron";
+import { buildHostWindowCsp } from "../../../packages/shared/src/HtmlPreviewCsp.js";
 import {
   loadNativeAppIcon,
   loadNativeTrayIcon,
@@ -15,6 +16,36 @@ import { attachWindowStatePersistence, loadWindowState } from "./WindowState.js"
 
 const ALLOWED_WEBVIEW_PARTITIONS = new Set(["persist:veloom-browser"]);
 const hardenedWebviewPartitions = new Set<string>();
+let hostSessionCspInstalled = false;
+
+export function installHostSessionCsp(): void {
+  if (hostSessionCspInstalled) return;
+  hostSessionCspInstalled = true;
+  const devUrl = process.env.VELOOM_DEV_URL;
+  const cspHeader = buildHostWindowCsp({ devUrl });
+  let devOrigin: string | null = null;
+  if (devUrl) {
+    try {
+      devOrigin = new URL(devUrl).origin;
+    } catch {
+      devOrigin = null;
+    }
+  }
+  session.defaultSession.webRequest.onHeadersReceived((details, callback) => {
+    const isHostAsset =
+      details.url.startsWith("file://") || (devOrigin !== null && details.url.startsWith(devOrigin));
+    if (!isHostAsset) {
+      callback({ responseHeaders: details.responseHeaders });
+      return;
+    }
+    const headers: Record<string, string | string[]> = { ...(details.responseHeaders ?? {}) };
+    for (const key of Object.keys(headers)) {
+      if (key.toLowerCase() === "content-security-policy") delete headers[key];
+    }
+    headers["Content-Security-Policy"] = [cspHeader];
+    callback({ responseHeaders: headers });
+  });
+}
 
 function ensureHardenedGuestPartition(partitionName: string): void {
   if (hardenedWebviewPartitions.has(partitionName)) return;
@@ -266,6 +297,7 @@ export function registerMediaProtocol(rt: MainRuntime): void {
 }
 
 export function createWindow(rt: MainRuntime): void {
+  installHostSessionCsp();
   const windowIcon = platformAdapter.needsWindowIcon
     ? loadNativeAppIcon(nativeImage, rt.appRoot, resolveSystemAppearance(nativeTheme)) ?? undefined
     : undefined;

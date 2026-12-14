@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { Clock, MessageSquare, Trash2 } from "lucide-react";
 import { FileMenuButton } from "./FileActionMenu.js";
 import { GLOBAL_LOOM_ID, type LoomActionItem } from "../../../shared/src/Types.js";
@@ -60,7 +60,7 @@ function ManualDetail({ item, view }: { item: LoomActionItem; view: TodoReviewHu
     <div className="vl-catalog-toolbar" role="toolbar" aria-label="待办操作">
       <div className="vl-catalog-start"/>
       <div className="vl-catalog-actions">
-        {!isClosed && dirty && <button className="vl-capsule-pill vl-capsule-neutral" disabled={busy || savingUserTodo}
+        {!isClosed && dirty && <button type="button" className="vl-capsule-pill vl-capsule-neutral" disabled={busy || savingUserTodo}
           onClick={() => flushUserTodo()}>保存</button>}
         <FileMenuButton label="更多操作" className="vl-capsule-pill vl-capsule-neutral vl-capsule-icon" items={[
           ...isClosed ? [] : [{ label: snoozed ? "取消延后" : "延后一天", disabled: busy,
@@ -69,7 +69,7 @@ function ManualDetail({ item, view }: { item: LoomActionItem; view: TodoReviewHu
             icon: <MessageSquare size={15}/>, run: () => void submit("delegate") }] : [],
           { label: "删除", disabled: busy, danger: true, icon: <Trash2 size={15}/>, run: () => void submit("delete") },
         ]}/>
-        <button className="vl-capsule-pill vl-capsule-primary" disabled={busy} onClick={() => submit("toggle")}>{isClosed ? "重新打开" : "标记完成"}</button>
+        <button type="button" className="vl-capsule-pill vl-capsule-primary" disabled={busy} onClick={() => submit("toggle")}>{isClosed ? "重新打开" : "标记完成"}</button>
       </div>
     </div>
     {error && <div className="lc"><div className="lc-alert" role="alert">{error}</div></div>}

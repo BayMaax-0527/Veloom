@@ -138,10 +138,22 @@ export async function program(
 }
 export type Program = Awaited<ReturnType<typeof program>>;
 
+const WIN_CMD_META_RE = /[\r\n\0&|<>^%!"]/;
+
+/** Guard against CVE-2024-27980 style cmd.exe injection when launching .cmd/.bat shims on Windows. */
+export function assertSafeWinBatchArgs(args: readonly string[]): void {
+  for (const arg of args) {
+    if (WIN_CMD_META_RE.test(arg)) {
+      throw new ConnectorIssue("Windows 批处理插件参数包含不安全的命令元字符，已拒绝启动");
+    }
+  }
+}
+
 function start(session: Session, spec: Program, args: string[], commandSignal?: AbortSignal) {
   session.check();
   const detached = process.platform !== "win32";
   const winCmdBatch = process.platform === "win32" && /\.(?:cmd|bat)$/i.test(spec.executable);
+  if (winCmdBatch) assertSafeWinBatchArgs(args);
   const child = spawn(spec.executable, args, {
     cwd: spec.cwd, env: spec.env, stdio: ["pipe", "pipe", "pipe"], shell: winCmdBatch, detached, windowsHide: true,
   });

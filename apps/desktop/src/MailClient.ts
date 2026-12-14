@@ -316,7 +316,7 @@ const noBody: MimeBody = { plain: false, text: "" };
 
 function mimeParts(body: string, boundary: string, strict: boolean) {
   const parts: MimePart[] = [];
-  if (!/^[a-zA-Z\d'()+_,.\/:=? -]{1,70}$/.test(boundary) || boundary.endsWith(" ")) {
+  if (!/^[a-zA-Z\d'()+_,./:=? -]{1,70}$/.test(boundary) || boundary.endsWith(" ")) {
     if (strict) throw new Error("邮件分段边界缺失或无效");
     return parts;
   }

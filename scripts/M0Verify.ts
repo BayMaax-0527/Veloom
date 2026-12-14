@@ -1,8 +1,9 @@
-import { mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, realpath, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { AcpGatewaySession, detectProviders } from "../packages/acp-gateway/src/Index.js";
+import { moveToSystemTrash } from "../packages/shared/src/SafeTrash.js";
 import type { ProviderInfo } from "../packages/shared/src/Types.js";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -121,7 +122,7 @@ async function verifyProvider(provider: ProviderInfo, timeoutMs: number) {
     };
   } finally {
     await session.close();
-    await rm(tempDir, { recursive: true, force: true });
+    await moveToSystemTrash(tempDir).catch(() => {});
   }
 }
 

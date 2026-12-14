@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { type Services } from "../packages/context-loom/src/core/Contracts.js";
+import type { Services } from "../packages/context-loom/src/core/Contracts.js";
 import { setUp } from "./fixtures/CoreHarness.js";
 import { fixtureModel, replay } from "./fixtures/CoreReplay.js";
 import { mailbox, sent, original, samples, workspace } from "./fixtures/CoreSamples.js";

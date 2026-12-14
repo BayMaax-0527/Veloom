@@ -1,4 +1,4 @@
-import React from "react";
+import type React from "react";
 import styles from "./Badge.module.css";
 
 export type BadgeTone = "neutral" | "accent" | "success" | "warn" | "danger";

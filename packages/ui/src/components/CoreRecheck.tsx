@@ -1,4 +1,4 @@
-import React, { useRef, useState } from "react";
+import { useRef, useState } from "react";
 import type { CoreDocument, MatterRecheck } from "../../../shared/src/LoomCoreTypes.js";
 import { formatIpcError } from "../app/ErrorMessages.js";
 import { flushAllAutoSaves } from "./AutoSaveRegistry.js";

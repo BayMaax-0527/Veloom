@@ -1,4 +1,5 @@
-import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
+import type React from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Panel, ViewportPortal, useReactFlow, useViewport } from "@xyflow/react";
 import { Map as MapIcon, Minus, Plus, Scan } from "lucide-react";
 import type { MindMapDocument, MindMapEdgeStyle } from "../../../../shared/src/Mindmap.js";

@@ -1,4 +1,4 @@
-import React, { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { AlertTriangle, ArrowRight, BookOpen, Check, Download, FileText, History, MessageSquare, Network, Pencil, SpellCheck, X } from "lucide-react";
 import type { CoreDocument, CoreProposal, EvidenceView } from "../../../shared/src/LoomCoreTypes.js";
@@ -156,7 +156,7 @@ function ReviewTools({ task, p, catalog, open, onRefresh, controls, map, toggleM
         <Dialog.Content className="vl-dialog-content lc lc-modal lc-task-modal" aria-describedby={undefined}>
           <div className="lc-bar lc-modal-head">
             <Dialog.Title className="vl-dialog-title">{paneTitle[pane]}</Dialog.Title>
-            <Dialog.Close asChild><button aria-label="关闭" className="vl-settings-close" disabled={controls.busy}><X size={16}/></button></Dialog.Close>
+            <Dialog.Close asChild><button type="button" aria-label="关闭" className="vl-settings-close" disabled={controls.busy}><X size={16}/></button></Dialog.Close>
           </div>
           <div className="lc-scroll">
             {pane === "proof" && <Proof task={task} p={p} catalog={catalog} open={open} inspect={inspect}/>}
@@ -208,7 +208,7 @@ export function TodoManuscripts({ id, view, hold, open }: { id: string; view: Vi
   }
   if (!selected) return <div className="lv2-page lc lc-center">
     <p role="status">{view.loadError || "这条待办已更新或结束，原建议已撤下。"}</p>
-    {view.loadError && <button className="vl-modal-pill-btn" onClick={() => void view.onRefresh()}>重新读取</button>}
+    {view.loadError && <button type="button" className="vl-modal-pill-btn" onClick={() => void view.onRefresh()}>重新读取</button>}
   </div>;
   return <div className="lv2-page vl-management-page lc lc-screen lc-task-review">
     <CoreProposalCard key={selected.id} doc={doc ?? unavailableDocument(id)} proposal={selected}

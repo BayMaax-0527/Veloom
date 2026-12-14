@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { ArrowUpRight, ExternalLink, FolderInput, Inbox } from "lucide-react";
 import type { QuickInboxDayDetail, QuickInboxDaySummary } from "../../../shared/src/Types.js";
 import { useFloatingToast } from "./FloatingToast.js";

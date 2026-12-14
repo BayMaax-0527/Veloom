@@ -7,7 +7,7 @@ import { GLOBAL_LOOM_ID, type QuickInboxSubmitInput } from "../../../packages/sh
 import { appendRuntimeDiagnostic } from "./BackupDiagnostics.js";
 import { registerBackupIpc } from "./BackupIpc.js";
 import { generateChatWord } from "./ChatWordExport.js";
-import { type MainRuntime, notifyLoom2Updated } from "./MainRuntime.js";
+import type { MainRuntime, } from "./MainRuntime.js";
 import { createScopedIpcRegistrar } from "./SecureIpc.js";
 import {
   buildQuickInboxWindowContext,

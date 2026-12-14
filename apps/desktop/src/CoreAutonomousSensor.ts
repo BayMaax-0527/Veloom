@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { basename } from "node:path";
+import { extractStructuredJson } from "../../../packages/acp-gateway/src/LlmResilience.js";
 import type { PluginManifest, SkillInfo } from "../../../packages/shared/src/Types.js";
 import type { MailAccountConfig } from "../../../packages/shared/src/OfficeConnectorTypes.js";
 import {
@@ -243,18 +244,8 @@ export function skillGuidesFingerprint(guides: readonly SkillGuideEntry[]): stri
 }
 
 function parseJsonObjectLoose(raw: string): Record<string, unknown> | null {
-  const trimmed = raw.trim();
-  const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
-  const candidate = fenced ? fenced[1].trim() : trimmed;
-  const start = candidate.indexOf("{");
-  const end = candidate.lastIndexOf("}");
-  if (start < 0 || end <= start) return null;
-  try {
-    const parsed = JSON.parse(candidate.slice(start, end + 1));
-    return record(parsed) ? parsed : null;
-  } catch {
-    return null;
-  }
+  const res = extractStructuredJson<unknown>(raw);
+  return res.ok && record(res.value) ? res.value : null;
 }
 
 interface PlannedReadCommand {

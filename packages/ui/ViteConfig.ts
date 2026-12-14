@@ -17,8 +17,9 @@ function resolveManualChunk(id: string): string | undefined {
   if (normalized.includes("/node_modules/zod/")) return "vendor-validation";
   if (normalized.includes("/node_modules/@radix-ui/")) return "vendor-radix";
   if (
-    normalized.includes("/node_modules/marked/") ||
-    normalized.includes("/node_modules/diff/")
+    normalized.includes("/node_modules/diff/") ||
+    normalized.includes("/node_modules/mdast-util-") ||
+    normalized.includes("/node_modules/micromark-")
   ) {
     return "vendor-markdown";
   }

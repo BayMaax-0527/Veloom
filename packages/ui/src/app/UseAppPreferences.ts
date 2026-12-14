@@ -4,6 +4,7 @@ import type {
   AppPreferencesPatch,
   ThemePreference,
 } from "../../../shared/src/Types.js";
+import { useVeloomClient } from "../services/VeloomClient.js";
 import { DEFAULT_PREFERENCES } from "./AppTypes.js";
 
 export function useAppPreferences(params: {
@@ -11,6 +12,7 @@ export function useAppPreferences(params: {
   onToggleSettings: () => void;
 }) {
   const { onTogglePalette, onToggleSettings } = params;
+  const veloom = useVeloomClient();
 
   const [preferences, setPreferences] = useState<AppPreferences>(() => {
     try {
@@ -43,7 +45,7 @@ export function useAppPreferences(params: {
 
   useEffect(() => {
     document.documentElement.setAttribute("data-theme", theme);
-    void window.veloom.settings
+    void veloom.settings
       .setThemeSource(themePreference)
       .then((res) => {
         if (themePreference === "system" && res?.resolvedTheme) {
@@ -56,7 +58,7 @@ export function useAppPreferences(params: {
     } catch {
       // ignore storage errors
     }
-  }, [theme, themePreference]);
+  }, [theme, themePreference, veloom]);
 
   useEffect(() => {
     document.documentElement.style.setProperty(
@@ -83,19 +85,25 @@ export function useAppPreferences(params: {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [onTogglePalette, onToggleSettings]);
 
-  const handleUpdatePreferences = useCallback(async (patch: AppPreferencesPatch) => {
-    const saved = await window.veloom.settings.setPreferences(patch);
-    setPreferences(saved);
-    return saved;
-  }, []);
+  const handleUpdatePreferences = useCallback(
+    async (patch: AppPreferencesPatch) => {
+      const saved = await veloom.settings.setPreferences(patch);
+      setPreferences(saved);
+      return saved;
+    },
+    [veloom]
+  );
 
-  const handleChangeThemePreference = useCallback((next: ThemePreference) => {
-    setPreferences((prev) => ({ ...prev, theme: next }));
-    void window.veloom.settings
-      .setPreferences({ theme: next })
-      .then(setPreferences)
-      .catch(() => {});
-  }, []);
+  const handleChangeThemePreference = useCallback(
+    (next: ThemePreference) => {
+      setPreferences((prev) => ({ ...prev, theme: next }));
+      void veloom.settings
+        .setPreferences({ theme: next })
+        .then(setPreferences)
+        .catch(() => {});
+    },
+    [veloom]
+  );
 
   return {
     preferences,

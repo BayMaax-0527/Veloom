@@ -57,7 +57,6 @@ function parseSkillFrontmatter(markdown: string, fallbackName: string): { name: 
         if (/^[ \t]+/.test(lines[j])) {
           folded.push(lines[j].trim());
         } else if (lines[j].trim() === "") {
-          continue;
         } else {
           break;
         }

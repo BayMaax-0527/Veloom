@@ -1,5 +1,5 @@
 import { optionalGap } from "../../../shared/src/LoomBrief.js";
-import React, { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { CoreDocument } from "../../../shared/src/LoomCoreTypes.js";
 import type { MemoryInput, MemoryKind, MemoryView } from "../../../shared/src/LoomMemoryTypes.js";
 import { CoreRecheck } from "./CoreRecheck.js";

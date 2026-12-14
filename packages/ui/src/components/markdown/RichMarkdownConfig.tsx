@@ -1,4 +1,5 @@
-import React, { createContext } from "react";
+import type React from "react";
+import { createContext } from "react";
 import type { IconKey } from "@mdxeditor/editor";
 import {
   AlignCenter,

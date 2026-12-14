@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { TimePickerPopover } from "./TimePickerPopover.js";
 
 const FREQUENCIES = { daily: "每天", workdays: "工作日", weekly: "每周", hourly: "每小时", custom: "自定义 Cron" } as const;

@@ -5,7 +5,6 @@ import { z } from "zod";
 import { combinedIdentity, completeClaim, copied, groundedSentence, unverifiedStatus } from "./LibraryLanguage.js";
 import type { StoredOriginal } from "./Contracts.js";
 import { type Binding, check, hash, key, requireItem, type Request, unique } from "./Contracts.js";
-import type { CoreDatabase } from "./Database.js";
 import { prompt } from "./Evidence.js";
 import { inline, line, normal, references } from "./LibraryClaims.js";
 import type { LibraryDraft, LibraryPart } from "./LibraryDraft.js";

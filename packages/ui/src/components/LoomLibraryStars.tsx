@@ -1,4 +1,5 @@
-import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import type React from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { BookOpen, CircleCheck, FileText, FilePenLine, Layers, Lightbulb, List, ListTree, Network, Search, Pilcrow, Waypoints, ArrowLeft, ArrowUpRight, ChevronRight, Focus, Maximize2, Minimize2, Minus, Plus, Scan, X } from "lucide-react";
 import type { CoreDocument, EvidenceView } from "../../../shared/src/LoomCoreTypes.js";
 import { analysisLabel, targetFor, type LoomCatalog, type OpenLoomItem } from "./LoomCatalog.js";
@@ -250,7 +251,7 @@ export function LoomLibraryStars({graph:canvasGraph,catalog,open,focus,inspect,f
   return <section ref={frame} className={"lc-stars"+(large?" is-expanded":"")} aria-label="脉络星图" onKeyDown={key}>
     <header className="lc-bar">
       <div className="lc-row lc-star-heading">
-        {focused?<button className="lc-star-back" onClick={()=>focus(null)}><ArrowLeft size={14}/>回到全景</button>:<h2>脉络星图</h2>}
+        {focused?<button type="button" className="lc-star-back" onClick={()=>focus(null)}><ArrowLeft size={14}/>回到全景</button>:<h2>脉络星图</h2>}
         {center && <h2 className="lc-star-focus" title={center.label} aria-live="polite">{center.label}</h2>}
         {list && <div className="vl-capsule-search">
           <Search className="vl-capsule-search-icon" size={14}/>
@@ -263,11 +264,11 @@ export function LoomLibraryStars({graph:canvasGraph,catalog,open,focus,inspect,f
         {paths.size<shown.edges.length && <button type="button" className="lc-icon lc-star-paths" aria-label="显示全部连线"
           title={allLinks?"只显示主要连线":"显示全部连线"} aria-pressed={allLinks} onClick={()=>showAllLinks(!allLinks)}>
           <Waypoints aria-hidden size={16}/><span>全部连线</span></button>}
-        <button className="lc-icon" title="缩小" aria-label="缩小星图" onClick={()=>zoom(.8)} disabled={camera.zoom<=.45}><Minus size={15}/></button>
-        <button className="lc-star-scale" onClick={reset} title="复位星图">{Math.round(camera.zoom*100)}%</button>
-        <button className="lc-icon" title="放大" aria-label="放大星图" onClick={()=>zoom(1.25)} disabled={camera.zoom>=3.5}><Plus size={15}/></button>
-        <button className="lc-icon" title="适应画布" aria-label="复位星图" onClick={reset}><Scan size={15}/></button>
-        <button className="lc-icon" title={large?"还原":"展开星图"} aria-label={large?"还原星图":"展开星图"}
+        <button type="button" className="lc-icon" title="缩小" aria-label="缩小星图" onClick={()=>zoom(.8)} disabled={camera.zoom<=.45}><Minus size={15}/></button>
+        <button type="button" className="lc-star-scale" onClick={reset} title="复位星图">{Math.round(camera.zoom*100)}%</button>
+        <button type="button" className="lc-icon" title="放大" aria-label="放大星图" onClick={()=>zoom(1.25)} disabled={camera.zoom>=3.5}><Plus size={15}/></button>
+        <button type="button" className="lc-icon" title="适应画布" aria-label="复位星图" onClick={reset}><Scan size={15}/></button>
+        <button type="button" className="lc-icon" title={large?"还原":"展开星图"} aria-label={large?"还原星图":"展开星图"}
           onClick={()=>{expand(!large);reset();if(!large) frame.current?.scrollIntoView({block:"start"});}}>
           {large?<Minimize2 size={15}/>:<Maximize2 size={15}/>}
         </button>
@@ -312,19 +313,19 @@ export function LoomLibraryStars({graph:canvasGraph,catalog,open,focus,inspect,f
       </div>}
       {active && <aside key={active.id+relations} className="lc-star-inspector" data-left={left} aria-label="节点详情">
         <div className="lc-bar">
-          {relations ? <button className="lc-star-back" onClick={()=>setRelations(false)}><ArrowLeft size={14}/>返回</button> :
+          {relations ? <button type="button" className="lc-star-back" onClick={()=>setRelations(false)}><ArrowLeft size={14}/>返回</button> :
           <small><SymbolIcon node={active}/>{labels[active.kind]}{active.status && active.status!==labels[active.kind]?" · "+active.status:""}</small>}
-          <button className="lc-icon" aria-label="关闭节点详情" onClick={dismiss}><X size={15}/></button>
+          <button type="button" className="lc-icon" aria-label="关闭节点详情" onClick={dismiss}><X size={15}/></button>
         </div>
         <h3>{active.label}</h3>
         {!relations && <>
         {active.masked?<p className="lc-warn">可能含敏感信息，打开后查看。</p>:
           active.summary && active.summary!==active.label && <p>{active.summary}</p>}
         <div className="lc-row lc-star-actions">
-          <button className="vl-modal-pill-btn is-primary" onClick={e=>go(active,e.currentTarget)}>
+          <button type="button" className="vl-modal-pill-btn is-primary" onClick={e=>go(active,e.currentTarget)}>
             {active.kind==="observation"?"查看依据":"查看"+labels[active.kind]}<ArrowUpRight size={13}/>
           </button>
-          {active.focusId && active.id!==graph.focusId && <button onClick={()=>{setList(false);focus(active.focusId!);}}>
+          {active.focusId && active.id!==graph.focusId && <button type="button" onClick={()=>{setList(false);focus(active.focusId!);}}>
             <Focus size={14}/>聚焦</button>}
         </div>
         {analyses.map(({id,label,warning})=><button type="button" key={id}
@@ -340,7 +341,7 @@ export function LoomLibraryStars({graph:canvasGraph,catalog,open,focus,inspect,f
           <Network size={15}/><span>查看关联（{neighbors.length}）</span><ChevronRight size={14}/>
         </button>}
         </>}
-        {relations && neighbors.map(({node,relation,passages},i)=><button key={node.id+i} className="lc-star-neighbor"
+        {relations && neighbors.map(({node,relation,passages},i)=><button type="button" key={node.id+i} className="lc-star-neighbor"
           onClick={()=>choose(node,node.kind==="evidence"?passages?.[0]:undefined)}><SymbolIcon node={node}/><span><small>{relation || labels[node.kind]}</small>{node.label}</span>
           <ChevronRight size={14}/></button>)}
       </aside>}

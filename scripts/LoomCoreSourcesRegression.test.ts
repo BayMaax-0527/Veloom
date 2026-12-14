@@ -7,7 +7,7 @@ import { projectBinding, readProject, readCaptures, captureBinding, verifyWorksp
 import { saveQuickInboxCapture } from "../apps/desktop/src/QuickInbox.js";
 import { mailBinding, readMailbox } from "../apps/desktop/src/CoreMail.js";
 import { GLOBAL_LOOM_ID } from "../packages/shared/src/LoomTypes.js";
-import { type Services, type ReadPage, type ReadIndex, type StoredOriginal, type Request } from "../packages/context-loom/src/core/Contracts.js";
+import type { Services, ReadPage, ReadIndex, StoredOriginal, Request } from "../packages/context-loom/src/core/Contracts.js";
 import { CoreDatabase } from "../packages/context-loom/src/core/Database.js";
 import { dayMs, Journal } from "../packages/context-loom/src/core/Journal.js";
 import { Pipeline } from "../packages/context-loom/src/core/Pipeline.js";
@@ -15,7 +15,7 @@ import { batches, extractRequest } from "../packages/context-loom/src/core/Evide
 import { names, setUp } from "./fixtures/CoreHarness.js";
 import { fixtureModel } from "./fixtures/CoreReplay.js";
 import { mailboxServer } from "./fixtures/CoreMailbox.js";
-import { noon, samples, isolatedRoot, owner, workspace, original, page } from "./fixtures/CoreSamples.js";
+import { noon, samples, isolatedRoot, workspace, original, page } from "./fixtures/CoreSamples.js";
 
 const live = () => new AbortController().signal;
 const when = (age: number) => new Date(Date.parse(noon) - age * dayMs);

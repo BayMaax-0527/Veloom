@@ -1,7 +1,7 @@
 /** Only original synthetic materials live here. No judgments or review labels. */
 import { hash, iso, type Binding, type Original } from "../../packages/context-loom/src/core/Contracts.js";
 import { dayMs } from "../../packages/context-loom/src/core/Journal.js";
-import { type Archive, type HistoryPlan, type HistorySlice } from "../loom-eval/HistoryInput.js";
+import type { Archive, HistoryPlan, HistorySlice } from "../loom-eval/HistoryInput.js";
 import { fixtureModels } from "../loom-eval/HistoryModels.js";
 import { capture, mailbox, original, owner, samples, sent, workspace } from "./CoreSamples.js";
 

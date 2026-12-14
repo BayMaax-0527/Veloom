@@ -53,14 +53,6 @@ import type {
   FileEntry,
   GitDiffResult,
   GitStatusResult,
-  LoomNoteMeta,
-  LoomNoteMetadataUpdate,
-  LoomNoteWriteInput,
-  LoomOverview,
-  LoomProfile,
-  LoomRegistryState,
-  LoomSearchHit,
-  LoomTodoItem,
   OfficePreviewData,
   ProjectContentSearchOptions,
   ProjectContentSearchResult,
@@ -482,5 +474,13 @@ export interface VeloomApi {
     openSettings: () => Promise<{ ok: boolean }>;
     onInstallProgress: (listener: (progress: import("./SpeechTypes.js").SpeechInstallProgress) => void) => () => void;
     onSessionEvent: (listener: (event: import("./SpeechTypes.js").SpeechSessionEvent) => void) => () => void;
+  };
+  diagnostics?: {
+    reportRendererError: (payload: {
+      source: "error-boundary" | "window-error" | "unhandled-rejection";
+      message: string;
+      stack?: string;
+      componentStack?: string;
+    }) => Promise<{ ok: boolean; throttled?: boolean }>;
   };
 }

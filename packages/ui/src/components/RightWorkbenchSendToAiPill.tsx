@@ -1,4 +1,5 @@
-import React, { useEffect, useRef, useState } from "react";
+import type React from "react";
+import { useEffect, useRef, useState } from "react";
 import { Check, Link2, Loader2, SendHorizontal } from "lucide-react";
 import type { PromptAttachment } from "../../../shared/src/Types.js";
 import { pushFloatingToast } from "./FloatingToast.js";

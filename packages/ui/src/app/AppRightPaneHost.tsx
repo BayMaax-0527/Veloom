@@ -1,4 +1,4 @@
-import React from "react";
+
 import { RightWorkbenchPane } from "../components/RightWorkbenchPane.js";
 import { addReference } from "./AppTypes.js";
 import type { AppState } from "./UseAppState.js";

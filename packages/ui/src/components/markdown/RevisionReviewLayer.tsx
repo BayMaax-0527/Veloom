@@ -1,4 +1,5 @@
-import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import type React from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Check, CheckCheck, FileDiff, RotateCcw, Send, Sparkles, X } from "lucide-react";
 import type { CanvasDraftRecord } from "../../../../shared/src/Types.js";

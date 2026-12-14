@@ -1,4 +1,5 @@
-import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
+import type React from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Check, FilePenLine } from "lucide-react";
 import type { CoreDocument, CoreProposal, EvidenceView } from "../../../shared/src/LoomCoreTypes.js";
 import { formatIpcError } from "../app/ErrorMessages.js";
@@ -288,7 +289,7 @@ export function CoreProposalCard({ doc, proposal: p, run, busy, open, editing, s
     {p.kind === "decision" && !obsolete && <div className="lc-choices">
       {p.options.map((option, index) => <div key={index}>
         <b>{option.text}</b><p>{option.impact}</p>
-        <button className="vl-modal-pill-btn" aria-label={"按此口径准备预览 · "+option.text}
+        <button type="button" className="vl-modal-pill-btn" aria-label={"按此口径准备预览 · "+option.text}
           disabled={working || busy} onClick={() => choose(index)}><Check size={14}/>按此口径准备预览</button>
       </div>)}
     </div>}
@@ -309,17 +310,17 @@ export function CoreProposalCard({ doc, proposal: p, run, busy, open, editing, s
         <b>库中已有新版本</b>
         <div className="lc-draft">{p.body}</div>
         <p>请核对上方依据和当前输入。只有保留输入才会覆盖上面的库中版本。</p>
-        <button className="vl-modal-pill-btn" onClick={() => {
+        <button type="button" className="vl-modal-pill-btn" onClick={() => {
           version.current = doc.revision;
           ticket.current = null;
           void flushNow();
         }}>保留输入并保存</button>
       </> : <p>这项建议已失效，无法继续保存。你可以先复制仍需要的文字。</p>}
-      <button className="vl-modal-text-btn" onClick={discardInput}>放弃本次输入</button>
+      <button type="button" className="vl-modal-text-btn" onClick={discardInput}>放弃本次输入</button>
     </div>}
     {!review && <div className="lc-row lc-proposal-actions">
       {allowEdit && <>
-        <button className="vl-modal-pill-btn" disabled={working || (busy && !editing) || changed} onClick={() => void toggleEditor()}>
+        <button type="button" className="vl-modal-pill-btn" disabled={working || (busy && !editing) || changed} onClick={() => void toggleEditor()}>
           <FilePenLine size={14}/>{editing ? "保存并预览" : "编辑预览"}
         </button>
         {manuscript && !editing && !withdrawn && body === p.body &&
@@ -332,7 +333,7 @@ export function CoreProposalCard({ doc, proposal: p, run, busy, open, editing, s
     {error && <div role="alert" ref={failure} className="lc-alert">{error}</div>}
     {!review && (!obsolete || !!p.replacement) && !!refs.length && <details>
       <summary>{p.replacement ? "新预览的依据" : "这项判断的依据"} · {passages.length} 段原文</summary>
-      {passages.map(({first:e}) => <button className="lc-ref-line" key={e.id} onClick={() => open(e)}>
+      {passages.map(({first:e}) => <button type="button" className="lc-ref-line" key={e.id} onClick={() => open(e)}>
         {e.title} · {e.quote}
       </button>)}
     </details>}

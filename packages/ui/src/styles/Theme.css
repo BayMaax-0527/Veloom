@@ -3,8 +3,8 @@
 @import "./theme/ThemeTokens.css";
 @import "./theme/ThemeShell.css" layer(components);
 @import "./theme/ThemeWorkbench.css" layer(components);
-@import "./theme/ThemeWorkbenchPart3.css" layer(components);
 @import "./theme/ThemeWorkbenchPart2.css" layer(components);
+@import "./theme/ThemeWorkbenchPart3.css" layer(components);
 @import "./theme/ThemeMarkdownMindmapBase.css" layer(components);
 @import "./theme/ThemeLoomSidebarAndEditor.css" layer(components);
 @import "./theme/ThemeOfficeAndSchedules.css" layer(components);
@@ -45,5 +45,4 @@
 @import "./theme/ThemeUnifiedDocStage.css" layer(components);
 @import "./theme/ThemeChatWelcomeHero.css" layer(components);
 @import "./theme/ThemeCascadingSubmenu.css" layer(components);
-@import "../components/DatePickerPopover.css";
 @import "./ComponentStyles.css";

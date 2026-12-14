@@ -7,6 +7,7 @@ import { promisify } from "node:util";
 import { app, type BrowserWindow, net, session, type Tray } from "electron";
 import {
   type AcpGatewaySession,
+  EndpointCircuitBreaker,
   expandSearchBinDirs,
   getProxyTargetUrlForProvider,
 } from "../../../packages/acp-gateway/src/Index.js";
@@ -121,6 +122,7 @@ export interface MainRuntime {
   readonly terminalManager: TerminalSessionManager;
   readonly cliAgentInstaller: CliAgentInstaller;
   readonly cliAgentAuth: CliAgentAuthManager;
+  readonly llmCircuitBreaker: EndpointCircuitBreaker;
   mainWindow: BrowserWindow | null;
   quickCaptureWindow: BrowserWindow | null;
   quickCaptureKeepOpen: boolean;
@@ -245,6 +247,7 @@ export function createMainRuntime(appRoot: string): MainRuntime {
     terminalManager: null as unknown as TerminalSessionManager,
     cliAgentInstaller: null as unknown as CliAgentInstaller,
     cliAgentAuth: null as unknown as CliAgentAuthManager,
+    llmCircuitBreaker: new EndpointCircuitBreaker({ failureThreshold: 5, cooldownMs: 30_000 }),
     mainWindow: null,
     quickCaptureWindow: null,
     quickCaptureKeepOpen: false,

@@ -92,16 +92,17 @@ export const LEGACY_PATCH_CSS_FILES = new Set([
 ]);
 
 const PATCH_CSS_NAME_RE = /(?:Part\d+|Refined|Polish|DarkContrast)\.css$/;
-const NODE_OR_ELECTRON_SPECIFIER_RE = /^(?:node:|electron(?:\/|$)|fs(?:\/|$)|path(?:\/|$)|child_process$|os$|crypto$)/;
+const NODE_OR_ELECTRON_SPECIFIER_RE =
+  /^(?:node:|electron(?:\/|$)|(?:fs|path|child_process|os|crypto|url|util|http|https|net|stream|events|buffer|zlib|worker_threads|process|module)(?:\/|$))/;
 
-const WORKSPACE_PACKAGE_ALIAS_MAP: Record<string, string> = {
-  "@veloom/shared": "packages/shared",
-  "@veloom/config-store": "packages/config-store",
-  "@veloom/acp-gateway": "packages/acp-gateway",
-  "@veloom/context-loom": "packages/context-loom",
-  "@veloom/workspace-mcp": "packages/workspace-mcp",
-  "@veloom/ui": "packages/ui",
-  "@veloom/desktop": "apps/desktop",
+const WORKSPACE_PACKAGE_ALIAS_MAP: Record<string, { pkgPath: string; rootEntry: string }> = {
+  "@veloom/shared": { pkgPath: "packages/shared", rootEntry: "src/Types" },
+  "@veloom/config-store": { pkgPath: "packages/config-store", rootEntry: "src/Store" },
+  "@veloom/acp-gateway": { pkgPath: "packages/acp-gateway", rootEntry: "src/Index" },
+  "@veloom/context-loom": { pkgPath: "packages/context-loom", rootEntry: "src/Index" },
+  "@veloom/workspace-mcp": { pkgPath: "packages/workspace-mcp", rootEntry: "src/Server" },
+  "@veloom/ui": { pkgPath: "packages/ui", rootEntry: "src/Main" },
+  "@veloom/desktop": { pkgPath: "apps/desktop", rootEntry: "src/Main" },
 };
 
 function walkFiles(dir: string, exts: Set<string>, out: string[] = []): string[] {
@@ -128,14 +129,14 @@ function resolveSpecifierTarget(repoRoot: string, fromRel: string, specifier: st
   targetPkg: string | null;
   targetFile: string | null;
 } {
-  for (const [alias, pkgPath] of Object.entries(WORKSPACE_PACKAGE_ALIAS_MAP)) {
+  for (const [alias, meta] of Object.entries(WORKSPACE_PACKAGE_ALIAS_MAP)) {
     if (specifier === alias || specifier.startsWith(`${alias}/`)) {
       const subpath = specifier === alias ? "" : specifier.slice(alias.length + 1);
-      const base = subpath ? `${pkgPath}/src/${subpath.replace(/\.js$/, "")}` : `${pkgPath}/src/Types`;
+      const base = subpath ? `${meta.pkgPath}/src/${subpath.replace(/\.js$/, "")}` : `${meta.pkgPath}/${meta.rootEntry}`;
       for (const cand of [`${base}.ts`, `${base}.tsx`]) {
-        if (existsSync(join(repoRoot, cand))) return { targetPkg: pkgPath, targetFile: cand };
+        if (existsSync(join(repoRoot, cand))) return { targetPkg: meta.pkgPath, targetFile: cand };
       }
-      return { targetPkg: pkgPath, targetFile: null };
+      return { targetPkg: meta.pkgPath, targetFile: null };
     }
   }
 
@@ -208,7 +209,10 @@ function analyzeSourceFile(fileName: string, content: string): {
         ts.isPropertyAccessExpression(node.expression) &&
         ts.isIdentifier(node.expression.expression) &&
         node.expression.expression.text === "ipcMain" &&
-        (node.expression.name.text === "handle" || node.expression.name.text === "handleOnce")
+        (node.expression.name.text === "handle" ||
+          node.expression.name.text === "handleOnce" ||
+          node.expression.name.text === "on" ||
+          node.expression.name.text === "once")
       ) {
         const line = sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1;
         rawIpcHandleLines.push(line);

@@ -7,7 +7,7 @@ import { clearDuties, stageDuties } from "./Duties.js";
 import { recheckMatter } from "./MatterRecheck.js";
 import { reviewHint, reviewInput, reviewLookbacks, type LookbackRecord } from "./Lookback.js";
 import { reasoningEngine } from "./ModelScope.js";
-import type { CoreCall, CoreProgress, CoreProposal, CoreStage } from "../../../shared/src/LoomCoreTypes.js";
+import type { CoreCall, CoreProposal, CoreStage } from "../../../shared/src/LoomCoreTypes.js";
 import { check, date, type Grant, hash, iso, key, matchesReportedModel, type ModelResponse, readableError, type Request, type Services } from "./Contracts.js";
 import { eventDigest, readResource, routeKey, runLanes, selectedForRun } from "./ReadPlan.js";
 import { extractionWaves } from "./ExtractionOrder.js";
@@ -16,7 +16,7 @@ import { memoryRequest } from "./Memory.js";
 import { needsSentCheck } from "./Obligations.js";
 import { Documents } from "./Documents.js";
 import { acceptBlocks, batches, extractRequest, responsible } from "./Evidence.js";
-import { Journal } from "./Journal.js";
+import type { Journal } from "./Journal.js";
 import { draftRequest, needsPreview, prioritize, sanitizeModelDraftOutput, validateDraft } from "./Preview.js";
 import { type Analysis, analyze, analyzeRequest, checkedAnalysis, type Context, disposition, type Judgment, judge, judgeRequest } from "./Reasoning.js";
 

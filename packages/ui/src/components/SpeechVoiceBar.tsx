@@ -1,4 +1,4 @@
-import React, { useId } from "react";
+import { useId } from "react";
 import { ArrowRight, Check, Loader2, Mic, X } from "lucide-react";
 import {
   SPEECH_WAVE_BAR_COUNT,

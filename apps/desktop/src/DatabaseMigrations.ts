@@ -105,11 +105,20 @@ export function getMigrationBackupDir(dbPath: string): string {
   return join(dirname(dbPath), "backups", "migrations");
 }
 
+function parseBackupSortKey(name: string): { version: number; stamp: string } {
+  const m = /^veloom-pre-v(\d+)-(.+)\.sqlite$/.exec(name);
+  return { version: m ? Number(m[1]) : 0, stamp: m?.[2] ?? name };
+}
+
 export async function pruneMigrationBackups(backupDir: string, maxBackups = 5): Promise<number> {
   if (!existsSync(backupDir) || maxBackups < 1) return 0;
   const entries = readdirSync(backupDir)
     .filter((name) => /^veloom-pre-v\d+-.+\.sqlite$/.test(name))
-    .sort();
+    .sort((a, b) => {
+      const ka = parseBackupSortKey(a);
+      const kb = parseBackupSortKey(b);
+      return ka.stamp.localeCompare(kb.stamp) || ka.version - kb.version || a.localeCompare(b);
+    });
   if (entries.length <= maxBackups) return 0;
 
   const toPrune = entries.slice(0, entries.length - maxBackups);
@@ -152,15 +161,26 @@ function backupDatabaseBeforeMigration(
     seq += 1;
   }
 
-  copyFileSync(dbPath, candidate);
-  const walPath = `${dbPath}-wal`;
-  if (existsSync(walPath)) {
-    try {
-      if (statSync(walPath).size > 0) {
-        copyFileSync(walPath, `${candidate}-wal`);
+  // Prefer SQLite atomic VACUUM INTO for a self-contained snapshot without separate -wal/-shm files.
+  let usedVacuumInto = false;
+  try {
+    const escaped = candidate.replaceAll("'", "''");
+    db.exec(`VACUUM INTO '${escaped}';`);
+    usedVacuumInto = existsSync(candidate);
+  } catch (error) {
+    veloomLogger.warn("db-migration", "VACUUM INTO 不可用，回退到文件复制热备", { error });
+  }
+  if (!usedVacuumInto) {
+    copyFileSync(dbPath, candidate);
+    const walPath = `${dbPath}-wal`;
+    if (existsSync(walPath)) {
+      try {
+        if (statSync(walPath).size > 0) {
+          copyFileSync(walPath, `${candidate}-wal`);
+        }
+      } catch {
+        // ignore transient wal stat race after truncate checkpoint
       }
-    } catch {
-      // ignore transient wal stat race after truncate checkpoint
     }
   }
 

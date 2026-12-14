@@ -5,6 +5,7 @@ import { lstat, readFile, realpath, stat } from "node:fs/promises";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { promisify } from "node:util";
+import { platformAdapter } from "../../../packages/shared/src/PlatformAdapter.js";
 import { moveToSystemTrash } from "../../../packages/shared/src/SafeTrash.js";
 import type {
   GitDiffResult,
@@ -693,11 +694,10 @@ export class TerminalSessionManager {
 
   create(safeRoot: string, cols = 80, rows = 24): { id: string; shell: string; cwd: string } {
     const id = `term-${randomUUID().slice(0, 10)}`;
-    const shell = process.env.SHELL || (process.platform === "win32" ? "powershell.exe" : "/bin/zsh");
-    const pythonBin =
-      process.platform !== "win32"
-        ? findExecutable("python3", ["/usr/bin/python3", "/usr/local/bin/python3", "/opt/homebrew/bin/python3"])
-        : null;
+    const shell = platformAdapter.defaultShell();
+    const pythonBin = !platformAdapter.isWindows
+      ? findExecutable("python3", ["/usr/bin/python3", "/usr/local/bin/python3", "/opt/homebrew/bin/python3"])
+      : null;
 
     const usePtyBridge = Boolean(pythonBin);
     const cleanEnv = {
@@ -715,7 +715,7 @@ export class TerminalSessionManager {
           env: cleanEnv,
           stdio: ["pipe", "pipe", "pipe"],
         })
-      : spawn(shell, process.platform === "win32" ? [] : ["-i"], {
+      : spawn(shell, platformAdapter.isWindows ? [] : ["-i"], {
           cwd: safeRoot,
           env: cleanEnv,
           stdio: ["pipe", "pipe", "pipe"],
@@ -726,10 +726,9 @@ export class TerminalSessionManager {
     const session: LiveTerminal = { id, cwd: safeRoot, shell, usePtyBridge, child, decoder };
     this.sessions.set(id, session);
     if (!usePtyBridge) {
-      const hint =
-        process.platform === "win32"
-          ? "[提示] 当前处于基础管道终端模式，部分全屏交互式 CLI 可能受限。\r\n"
-          : "[提示] 未检测到 python3，当前以基础管道模式运行终端（无 PTY 窗口缩放与交互控制）。安装 Python 3 后重开终端即可启用完整 PTY。\r\n";
+      const hint = platformAdapter.isWindows
+        ? "[提示] 当前处于基础管道终端模式，部分全屏交互式 CLI 可能受限。\r\n"
+        : "[提示] 未检测到 python3，当前以基础管道模式运行终端（无 PTY 窗口缩放与交互控制）。安装 Python 3 后重开终端即可启用完整 PTY。\r\n";
       this.emit({ type: "data", id, data: hint });
     }
 

@@ -1,4 +1,4 @@
-import React from "react";
+
 import { AlertTriangle, CircleCheck, Clock3, FilePenLine, Mail, Search, Undo2 } from "lucide-react";
 import type { CoreDocument, CoreProposal } from "../../../shared/src/LoomCoreTypes.js";
 import type {

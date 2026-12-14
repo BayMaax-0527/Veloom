@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Compass, Sparkles } from "lucide-react";
 import { useFloatingToast } from "./FloatingToast.js";
 import type {

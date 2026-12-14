@@ -1,4 +1,4 @@
-import React from "react";
+
 import type { CoreDocument } from "../../../shared/src/LoomCoreTypes.js";
 
 const label = { risk:"风险", opportunity:"机会", problem:"问题", goal:"长期目标可能受影响" };
@@ -14,13 +14,13 @@ export function CoreContextNotes({doc,open}:{doc:CoreDocument;open(id:string):vo
     {notes?.map(item=><section className="lc-summary" key={item.kind+"."+item.refs.join(".")}>
       <b>{label[item.kind]}</b>
       <p>{item.note}</p>
-      <div className="lc-row">{item.refs.map((id,i)=><button key={id} onClick={()=>open(id)}>
+      <div className="lc-row">{item.refs.map((id,i)=><button type="button" key={id} onClick={()=>open(id)}>
         {notes.length === 1 && item.refs.length === 1 ? "查看依据" : "依据 " + (i+1)} · {facts.get(id)?.title.slice(0,32)}
       </button>)}</div>
     </section>)}
     {previous && facts.has(previous.request) && <section id="lc-lookback" className="lc-summary">
       <div className="lc-bar"><b>历史原件核对</b>
-        <button onClick={()=>open(previous.request)}>此次核对缘由</button>
+        <button type="button" onClick={()=>open(previous.request)}>此次核对缘由</button>
       </div>
       {previous.status === "matched" && previous.quote ? <>
         {previous.risk && <p className="lc-risk"><b>可能含敏感信息，请核对外发范围</b></p>}

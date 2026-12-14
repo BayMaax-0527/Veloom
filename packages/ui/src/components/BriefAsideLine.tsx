@@ -1,4 +1,4 @@
-import React,{useState} from "react";
+import {useState} from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { X } from "lucide-react";
 import type { BriefAside, BriefItem } from "../../../shared/src/LoomBrief.js";
@@ -57,7 +57,7 @@ function OptionalAnswer({doc,state,item,aside,question,busy,refresh,dismiss}:Pro
       <Dialog.Content className="vl-dialog-content lc lc-modal lb-supplement">
         <div className="lc-bar lc-modal-head">
           <Dialog.Title className="vl-dialog-title">补充说明</Dialog.Title>
-          <Dialog.Close asChild><button className="vl-settings-close" aria-label="关闭" disabled={answer.working}><X size={16}/></button></Dialog.Close>
+          <Dialog.Close asChild><button type="button" className="vl-settings-close" aria-label="关闭" disabled={answer.working}><X size={16}/></button></Dialog.Close>
         </div>
         <Dialog.Description className="vl-dialog-desc">{question}</Dialog.Description>
         <textarea aria-label="补充说明" rows={3} maxLength={240} value={answer.text} readOnly={answer.blocked}

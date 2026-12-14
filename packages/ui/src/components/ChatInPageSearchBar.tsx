@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { ChevronDown, ChevronUp, Search, X } from "lucide-react";
 import type { MessageRecord } from "../../../shared/src/Types.js";
 

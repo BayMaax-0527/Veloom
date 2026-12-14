@@ -6,9 +6,8 @@ import { judge, analyze, disposition, type Candidate } from "../packages/context
 import { obligation, replied, resolvedByAuthority, needsSentCheck } from "../packages/context-loom/src/core/Obligations.js";
 import { draftRequest, prioritize, validateDraft } from "../packages/context-loom/src/core/Preview.js";
 import { changeTask, listTasks } from "../packages/context-loom/src/core/Tasks.js";
-import { fixtureModel, replay } from "./fixtures/CoreReplay.js";
 import { letter, names, reply, setUp, task } from "./fixtures/CoreHarness.js";
-import { capture, mailbox, noon, original, owner, page, samples, sent, workspace } from "./fixtures/CoreSamples.js";
+import { capture, mailbox, noon, original, owner, samples, sent, workspace } from "./fixtures/CoreSamples.js";
 
 test("T1 single source vs combined evidence, original location, one decision, one bounded reply, sent and zero work replay", async t => {
   const h = setUp(t);

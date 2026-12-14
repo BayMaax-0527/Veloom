@@ -1,10 +1,11 @@
 import { execFile } from "node:child_process";
 import { existsSync, type Dirent } from "node:fs";
 import { mkdir, readdir, stat } from "node:fs/promises";
-import { basename, delimiter, dirname, extname, join, relative } from "node:path";
+import { dirname, extname, join, relative } from "node:path";
 import { promisify } from "node:util";
 import { ExternalMcpBridge, type ApiToolDefinition, type ApiToolExecResult } from "../../../packages/acp-gateway/src/Index.js";
 import { makeCanvasDraft, readActiveCanvas, writeCanvasDraft } from "../../../packages/shared/src/CanvasState.js";
+import { platformAdapter } from "../../../packages/shared/src/PlatformAdapter.js";
 import { createTextFile, isMissingFile, readEditableText, resolveProjectPath, saveEditableText } from "../../../packages/shared/src/ProjectFiles.js";
 import type {
   FileEntry,
@@ -544,14 +545,18 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
         signal?.throwIfAborted();
         await resolveProjectPath(projectRoot, runCwd);
         try {
-          const extraPath = (input.runtimeEnv?.extraPathDirs ?? []).filter(Boolean).join(delimiter);
-          const posixDefaults = process.platform === "win32" ? [] : ["/opt/homebrew/bin", "/usr/local/bin"];
-          const mergedPath = [extraPath, process.env.PATH ?? process.env.Path ?? "", ...posixDefaults]
+          const pathSep = platformAdapter.pathDelimiter;
+          const extraPath = (input.runtimeEnv?.extraPathDirs ?? []).filter(Boolean).join(pathSep);
+          const mergedPath = [
+            extraPath,
+            process.env.PATH ?? process.env.Path ?? "",
+            ...platformAdapter.extraSystemBinDirs(),
+          ]
             .filter(Boolean)
-            .join(delimiter);
+            .join(pathSep);
           let shellBin: string;
           let shellArgs: string[];
-          if (process.platform === "win32") {
+          if (platformAdapter.isWindows) {
             shellBin = process.env.COMSPEC || "cmd.exe";
             shellArgs = ["/d", "/s", "/c", command];
           } else if (existsSync("/bin/zsh")) {

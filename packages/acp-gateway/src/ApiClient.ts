@@ -110,7 +110,7 @@ export async function fetchApiModels(
     if (profile.protocol === "openai-compatible") {
       const headers: Record<string, string> = { ...(profile.headers ?? {}) };
       if (profile.apiKey.trim()) headers.Authorization = `Bearer ${profile.apiKey.trim()}`;
-      let url = buildOpenAiUrl(effectiveBase, "/models");
+      const url = buildOpenAiUrl(effectiveBase, "/models");
       let res = await fetchImpl(url, { method: "GET", headers, signal: controller.signal });
       if (res.status === 404 && effectiveBase && !/\/v\d+[a-z0-9-]*$/i.test(effectiveBase)) {
         const v1Base = `${effectiveBase}/v1`;

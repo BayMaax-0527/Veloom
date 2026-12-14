@@ -1,4 +1,4 @@
-import React, { createElement, StrictMode } from "react";
+import { createElement, StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { SettingsModal } from "../../packages/ui/src/components/SettingsModal.js";
 import { UsageStatsView } from "../../packages/ui/src/components/UsageStatsView.js";

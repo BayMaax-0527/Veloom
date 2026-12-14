@@ -33,7 +33,7 @@
 - **统一 Bridge 抽象**：优先通过 `packages/ui/src/services/VeloomClient.ts`（`useVeloomClient()` / `getVeloomClient()`）访问宿主 IPC，脱离 Electron 的单测与视觉基线统一使用 `createMockVeloomClient()` / `installMockVeloomClient()` 注入。
 - **组件单测与真实渲染基线**：
   - `npm run test:ui`（`Vitest` + `React Testing Library` + `happy-dom`）：毫秒级验证原语与脱离 Electron 的业务组件交互；
-  - `npm run visual:baseline`（无头 Electron）：针对亮/暗 12 个真实组件场景执行横向溢出、探针完整度与可选 `--compare <dir>` 像素级 Diff 回归。
+  - `npm run visual:baseline`（无头 Electron）：针对亮/暗 18 个真实组件场景执行横向溢出、探针完整度、引导三步等高与可选 `--compare <dir>` 像素级 Diff 回归。
 - 通用 TS/TSX/React Hooks/A11y/CSS 语法检查统一由根目录 `biome.json`（Biome 2.6）执行：提交前须保证 `npm run lint` 0 报错。
 - `packages/ui/tsconfig.json` 为严格纯 DOM 环境（禁用 Node 类型），`CheckArchRules.ts` 同时禁止渲染层导入 `node:*` 或 `electron` 运行时模块。
 - 新增跨包引用优先使用 `@veloom/shared/*` 等包别名，避免继续扩散深层 `../../` 相对路径。

@@ -67,18 +67,26 @@ export function buildSanitizedDiagnosticsMarkdown(params: {
   appVersion: string;
   platform: string;
   nodeVersion: string;
+  electronVersion?: string;
   keychainEncrypted: boolean;
   providersSummary: Array<{ id: string; ready: boolean; detail?: string }>;
   mcpSummary: Array<{ name: string; enabled: boolean; transport: string; hasAuth: boolean }>;
   mailSummary: Array<{ name: string; enabled: boolean; hasPassword: boolean; lastError?: string | null }>;
   projectCount: number;
+  workerHealth?: {
+    state: string;
+    restartsInWindow: number;
+    totalRestarts: number;
+    lastFault: string | null;
+    circuitOpen: boolean;
+  };
 }): string {
   const lines: string[] = [
     "# Veloom 脱敏诊断报告",
     "",
     `- 生成时间：${new Date().toISOString()}`,
     `- 应用版本：${params.appVersion}`,
-    `- 运行平台：${params.platform} · Node ${params.nodeVersion}`,
+    `- 运行平台：${params.platform} · Node ${params.nodeVersion}${params.electronVersion ? ` · Electron ${params.electronVersion}` : ""}`,
     `- 钥匙串加密状态：${params.keychainEncrypted ? "已启用" : "未启用"}`,
     `- 已管理本地空间数：${params.projectCount}`,
     "",
@@ -96,20 +104,36 @@ export function buildSanitizedDiagnosticsMarkdown(params: {
           (m) => `- ${m.name} enabled=${m.enabled} hasPassword=${m.hasPassword}${m.lastError ? ` error=${redactSensitiveText(m.lastError)}` : ""}`
         )
       : ["- 暂无"]),
+    ...(params.workerHealth
+      ? [
+          "",
+          "## 后台脉络 Worker 健康状态",
+          `- state=${params.workerHealth.state} circuitOpen=${params.workerHealth.circuitOpen} restartsInWindow=${params.workerHealth.restartsInWindow} totalRestarts=${params.workerHealth.totalRestarts}${params.workerHealth.lastFault ? ` lastFault=${redactSensitiveText(params.workerHealth.lastFault)}` : ""}`,
+        ]
+      : []),
     "",
     "## 近期运行诊断日志（已脱敏）",
     ...(() => {
-      if (runtimeDiagnostics.length > 0) {
-        return runtimeDiagnostics
-          .slice(-80)
-          .map((d) => `- [${d.at}] [${d.level.toUpperCase()}] (${d.area}) ${d.message}`);
+      const merged: Array<{ ts: string; line: string }> = [];
+      const seen = new Set<string>();
+      for (const d of runtimeDiagnostics.slice(-80)) {
+        const key = `${d.at}|${d.level}|${d.area}|${d.message}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        merged.push({ ts: d.at, line: `- [${d.at}] [${d.level.toUpperCase()}] (${d.area}) ${d.message}` });
       }
-      const persisted = readRecentPersistedLogs(80);
-      if (persisted.length > 0) {
-        return persisted.map(
-          (d) =>
-            `- [${d.ts}] [${d.level.toUpperCase()}] (${d.area})${d.traceId ? ` #${d.traceId}` : ""} ${d.msg}`
-        );
+      for (const d of readRecentPersistedLogs(80)) {
+        const key = `${d.ts}|${d.level}|${d.area}|${d.msg}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        merged.push({
+          ts: d.ts,
+          line: `- [${d.ts}] [${d.level.toUpperCase()}] (${d.area})${d.traceId ? ` #${d.traceId}` : ""} ${d.msg}`,
+        });
+      }
+      if (merged.length > 0) {
+        merged.sort((a, b) => a.ts.localeCompare(b.ts));
+        return merged.slice(-100).map((entry) => entry.line);
       }
       return ["- 无异常日志"];
     })(),

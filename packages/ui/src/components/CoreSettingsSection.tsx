@@ -1,4 +1,4 @@
-import React from "react";
+import type React from "react";
 import type { LucideIcon } from "lucide-react";
 
 /** Use the same grouped rows and captions as the desktop preferences panel. */

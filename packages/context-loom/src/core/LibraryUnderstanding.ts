@@ -1,5 +1,5 @@
 import type { CoreDocument, CoreProposal, DocumentReference, EvidenceView } from "../../../shared/src/LoomCoreTypes.js";
-import { hash, key, unique, type StoredRevision } from "./Contracts.js";
+import { unique, type StoredRevision } from "./Contracts.js";
 import type { CoreDatabase } from "./Database.js";
 import type { Matter } from "./Evidence.js";
 import { directNodes, sortedReferences } from "./LibraryLinks.js";

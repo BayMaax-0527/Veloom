@@ -56,7 +56,7 @@ export function rewriteFormulaReferences(formula: string, owner: string, sheet: 
       assertCellAddress(ref[3], ref[4]);
       if (ref[5]) assertCellAddress(ref[5], ref[6]);
       const sheetName = ref[1]?.replaceAll("''", "'") ?? ref[2];
-      if (sheetName && /[:\[\]]/.test(sheetName)) throw new Error("跨工作簿或多表区间引用需要在 Excel 中调整");
+      if (sheetName && /[:[\]]/.test(sheetName)) throw new Error("跨工作簿或多表区间引用需要在 Excel 中调整");
       if ((sheetName ?? owner).toLowerCase() === sheet.toLowerCase()) {
         const bang = ref[0].lastIndexOf("!");
         const prefix = sheetName && "newName" in change ? sheetQualifier(change.newName) : ref[0].slice(0, bang + 1);

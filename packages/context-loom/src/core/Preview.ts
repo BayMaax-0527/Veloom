@@ -323,7 +323,7 @@ export function validateDraft(ctx: Context, intent: Intent, raw: unknown, analys
         "原线程或答复对象已失效"
       );
       check(!/将于|我(?:会|将)|我们(?:会|将)|保证|承诺|按时[提完]|届时|后续将|另行提交|尽快(?:补|安|提|回)|将[在尽按补]|会[在按补]/.test(body), "答复不得添加新的承诺");
-      check(!/@|https?:|(?:^|[\s【\[])(?:姓名|称呼|签名|日期|对方|收件人)|[【\[{<]|名单(?:为|如下)|\d{11}/.test(body),
+      check(!/@|https?:|(?:^|[\s【[])(?:姓名|称呼|签名|日期|对方|收件人)|[【[{<]|名单(?:为|如下)|\d{11}/.test(body),
         "请去掉地址、名单与模板占位符");
       const persons = new Set([ctx.me.name, ...ctx.matter.facts.flatMap(f => {
         const named = f.claim.quote.matchAll(/(?:由|转交|交给)([\u3400-\u9fff]{2,4}?)(?:上传|负责|接替|提交|审核|签发)/g);

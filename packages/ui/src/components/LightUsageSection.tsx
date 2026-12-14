@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import * as Switch from "@radix-ui/react-switch";
 import { ChevronRight, Loader2, RefreshCw } from "lucide-react";
 import { BudgetNotice, budgetSubtotal } from "./BudgetNotice.js";

@@ -1,4 +1,4 @@
-import React from "react";
+
 import { Clock, CornerDownLeft, Pencil, X } from "lucide-react";
 import type { PromptAttachment } from "../../../shared/src/Types.js";
 

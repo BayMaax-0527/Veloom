@@ -1,4 +1,4 @@
-import React from "react";
+
 import type { ConnectorReadGrant } from "../../../shared/src/ConnectorReadTypes.js";
 import type {
   CoreAutomation, CoreOptions, CoreSelection, LoomDomain, ReadingEngine, SourceOption,

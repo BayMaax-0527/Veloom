@@ -1,4 +1,4 @@
-import React, { useId, useRef, useState, type FormEvent, type MouseEvent } from "react";
+import { useId, useRef, useState, type FormEvent, type MouseEvent } from "react";
 import { createPortal } from "react-dom";
 import {
   $isImageNode,

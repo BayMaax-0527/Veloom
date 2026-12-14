@@ -1,4 +1,5 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type React from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowDown, Check, Copy, GitFork, Pencil, ShieldAlert } from "lucide-react";
 import { getRenderableBlocks } from "../../../shared/src/Timeline.js";
 import type {
@@ -458,7 +459,7 @@ export function AppChatTimeline(props: AppChatTimelineProps) {
               <div className="perm-summary">{pendingPermission.summary}</div>
               <div className="perm-actions">
                 {pendingPermission.options.map((opt) => (
-                  <button
+                  <button type="button"
                     key={opt.optionId}
                     className={opt.kind.startsWith("allow") ? "btn-primary" : "btn-ghost"}
                     onClick={() => onPermissionDecision(opt.optionId)}
@@ -466,7 +467,7 @@ export function AppChatTimeline(props: AppChatTimelineProps) {
                     {opt.name}
                   </button>
                 ))}
-                <button className="btn-ghost" onClick={() => onPermissionDecision(null)}>
+                <button type="button" className="btn-ghost" onClick={() => onPermissionDecision(null)}>
                   取消本次
                 </button>
               </div>

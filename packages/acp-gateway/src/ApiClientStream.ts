@@ -1,3 +1,4 @@
+import { resolveModelContextWindow } from "../../shared/src/ModelRegistry.js";
 import type {
   ApiProtocol,
   ApiProviderProfile,
@@ -78,14 +79,14 @@ export interface AnthropicUsage {
   cache_creation_input_tokens?: number;
 }
 
-export function anthropicUsage(raw: AnthropicUsage): UsageInfo | undefined {
+export function anthropicUsage(raw: AnthropicUsage, modelId?: string | null): UsageInfo | undefined {
   if (typeof raw.input_tokens !== "number" && typeof raw.output_tokens !== "number") return undefined;
   const cached = raw.cache_read_input_tokens ?? 0;
   const input = (raw.input_tokens ?? 0) + cached + (raw.cache_creation_input_tokens ?? 0);
   const output = raw.output_tokens ?? 0;
   return {
     used: input + output,
-    size: 200000,
+    size: resolveModelContextWindow(modelId, 200_000),
     totalTokens: input + output,
     inputTokens: input,
     outputTokens: output,
@@ -93,7 +94,7 @@ export function anthropicUsage(raw: AnthropicUsage): UsageInfo | undefined {
   };
 }
 
-export function openAiUsage(raw?: OpenAiUsage | null): UsageInfo | undefined {
+export function openAiUsage(raw?: OpenAiUsage | null, modelId?: string | null): UsageInfo | undefined {
   if (!raw) return undefined;
   const { prompt_tokens: inputTokens, completion_tokens: outputTokens } = raw;
   const total =
@@ -101,7 +102,7 @@ export function openAiUsage(raw?: OpenAiUsage | null): UsageInfo | undefined {
   if (typeof total !== "number" || !Number.isFinite(total) || total < 0) return undefined;
   return {
     used: total,
-    size: 128000,
+    size: resolveModelContextWindow(modelId, 128_000),
     totalTokens: total,
     inputTokens,
     outputTokens,

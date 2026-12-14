@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import * as Switch from "@radix-ui/react-switch";
 import { ArrowUpRight, RefreshCw } from "lucide-react";
 import { GLOBAL_LOOM_ID } from "../../../shared/src/LoomTypes.js";

@@ -1,4 +1,4 @@
-import React from "react";
+import type React from "react";
 import { RefreshCw } from "lucide-react";
 import type { CoreState } from "../../../shared/src/LoomCoreTypes.js";
 import { hasSourceGap } from "./CoreOverview.js";

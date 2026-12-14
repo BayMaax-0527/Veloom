@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { AlertTriangle, ArrowRight, CalendarDays, ChevronRight, FileText, Inbox, Mail, MessageSquare, Plug, Send, X } from "lucide-react";
 import type { CoreDocument, CoreLink, CoreProposal, EvidenceView, SourceCoverage, SourceKind } from "../../../shared/src/LoomCoreTypes.js";
@@ -55,7 +55,7 @@ export function CoreEvidenceDialog({ doc, evidence, close, returnFocus }: {
       }}>
         <div className="lc-bar lc-modal-head">
           <Dialog.Title className="vl-dialog-title">{evidence.title}</Dialog.Title>
-          <Dialog.Close asChild><button aria-label="关闭原件" className="vl-settings-close"><X size={16}/></button></Dialog.Close>
+          <Dialog.Close asChild><button type="button" aria-label="关闭原件" className="vl-settings-close"><X size={16}/></button></Dialog.Close>
         </div>
         <div className="lc-secondary">{evidence.actor && evidence.actor + " · "}{shortTime(evidence.when)} · 已读版本 {evidence.version.slice(0, 8)}</div>
         <small>{evidence.positions.join(" · ")}</small>
@@ -170,7 +170,7 @@ export function LoomStarMapCanvas({ documents, sources, open, focused, focus, pr
 
   return <div className="lc-map" aria-label="脉络全景">
     {focusDoc && <div className="lc-bar lc-map-head">
-      <h2>聚焦事项</h2><button onClick={() => focus(null)}>回到全景</button>
+      <h2>聚焦事项</h2><button type="button" onClick={() => focus(null)}>回到全景</button>
     </div>}
     <CorePanoramaHighlights view={view} labels={relationLabel} open={open} inspect={inspect}/>
     {(!focusDoc || !highlights) && <div className="lc-bar lc-map-head">
@@ -199,7 +199,7 @@ export function LoomStarMapCanvas({ documents, sources, open, focused, focus, pr
             const background = period === "recent" && periodOf(e.when, view.at) === "background";
             const label = masked ? (src ? sourceLabel[src.category] : "原件") + " " + (i + 1) :
               src?.category === "sent" ? "已发送" : e.title;
-            return <button key={e.origin} title={label + (masked ? " · 在事项内查看" : " · 查看原件")}
+            return <button type="button" key={e.origin} title={label + (masked ? " · 在事项内查看" : " · 查看原件")}
               onClick={event => masked ? open(d.id, e.id) : inspect(d, e, event.currentTarget)}>
               <Icon size={15}/><span>{label}</span>{background && <small>背景</small>}<small>{group.length}</small>
             </button>;
@@ -212,20 +212,20 @@ export function LoomStarMapCanvas({ documents, sources, open, focused, focus, pr
             </>}</span>
             {latest ? <time dateTime={latest}>{periodName} · {shortTime(latest)}</time> : <span>原件时间待核实</span>}
           </div>
-          <button className="lc-link-title" onClick={() => open(d.id)}>
+          <button type="button" className="lc-link-title" onClick={() => open(d.id)}>
             {masked ? personal ? "查看个人事项" : "查看敏感事项" : matterName(d)}<ArrowRight size={15}/>
           </button>
           {!masked && <p>{judgmentText(d) || "判断待核实"}</p>}
           <div className="lc-row lc-minor">
-            <button onClick={() => open(d.id, d.evidence[0]?.id)}>{d.evidence.length} 条依据 · {d.links.length} 处关联</button>
-            {d.lookback && !masked && <button onClick={() => open(d.id, "lookback")}>
+            <button type="button" onClick={() => open(d.id, d.evidence[0]?.id)}>{d.evidence.length} 条依据 · {d.links.length} 处关联</button>
+            {d.lookback && !masked && <button type="button" onClick={() => open(d.id, "lookback")}>
               {d.lookback.status === "matched" ? "历史原件已核对" : "历史原件未核实"}
             </button>}
-            {current.length > 1 && !focusDoc && <button onClick={() => focus(d.id)}>聚焦</button>}
+            {current.length > 1 && !focusDoc && <button type="button" onClick={() => focus(d.id)}>聚焦</button>}
           </div>
         </div>
         <div className="lc-outcome">
-          {suggestions.map(p => <button key={p.id} onClick={() => open(d.id, p.id)}>
+          {suggestions.map(p => <button type="button" key={p.id} onClick={() => open(d.id, p.id)}>
             <b>{priorityLabel[p.priority] && <span className="lc-urgent">{priorityLabel[p.priority]} · </span>}{kindLabel[p.kind]}</b>
             {masked ? "在事项内查看" : p.title}
             {!masked && p.due && <small>{p.due}</small>}
@@ -263,7 +263,7 @@ export function EvidenceList({ doc, open, library }: { doc: CoreDocument; open(e
   const lookup = new Map(doc.evidence.map((f,i) => [f.id, { e: f, i: i + 1 }]));
   const tag = (id: string) => {
     const entry = lookup.get(id);
-    return entry && <button onClick={() => open(entry.e)} title={entry.e.quote}>
+    return entry && <button type="button" onClick={() => open(entry.e)} title={entry.e.quote}>
       {entry.i} · {entry.e.attribute} {entry.e.value}
     </button>;
   };
@@ -274,7 +274,7 @@ export function EvidenceList({ doc, open, library }: { doc: CoreDocument; open(e
       <p>{l.why}</p>
     </div>)}
     <div className="lc-list">
-      {passages.map(({first:e,ids}) => <button key={e.id} id={"lc-" + e.id} onClick={() => open(e)}>
+      {passages.map(({first:e,ids}) => <button type="button" key={e.id} id={"lc-" + e.id} onClick={() => open(e)}>
         <span className="lc-count">{ids.map((id,i) => <span key={id} id={i ? "lc-"+id : undefined}>
           {i ? "、" : ""}{lookup.get(id)?.i}
         </span>)}</span>

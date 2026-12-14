@@ -1,4 +1,4 @@
-import React, { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { CoreRevision } from "../../../shared/src/LoomCoreTypes.js";
 import {
   invalidMerge, planDocumentMerge, reviewedHead, type Choices, type DocumentMerge, type DocumentText,
