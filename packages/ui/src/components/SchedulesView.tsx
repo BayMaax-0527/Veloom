@@ -9,7 +9,6 @@ import type { ScheduleSidebarView } from "./SchedulesSidebar.js";
 import { confirmAction } from "./ConfirmDialog.js";
 import { useFloatingToast } from "./FloatingToast.js";
 import { ViewFilterStrip } from "./ViewFilterStrip.js";
-import "./SchedulesView.css";
 
 interface Props {
   project: ProjectRecord | null;

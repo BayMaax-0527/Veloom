@@ -25,10 +25,15 @@
 - `packages/ui/src/styles/Theme.css` 顶层锁定 6 个级联层：`@layer tokens, base, vendor, components, themes, overrides;`。
 - 第三方样式（MDXEditor、xterm、xyflow）必须经 `styles/vendor/Vendor*.css` 隔离至 `layer(vendor)`。
 - **禁止新建补丁样式表**：`scripts/CheckArchRules.ts` 禁止新增任何 `*PartN.css`、`*Refined.css`、`*Polish.css`、`*DarkContrast.css` 补丁文件。
-- **新组件样式隔离**：新增或重构的 UI 组件优先使用同目录 `ComponentName.module.css`（已获铁则 #2 `.module` 后缀放行），禁止在懒加载组件的全局样式中继续覆写 `.vl-segmented-tab`、`.vl-capsule-search`、`.vl-modal-pill-btn` 等共享类。
+- **禁止懒加载全局 CSS（`no-lazy-global-css`）**：所有历史全局组件样式统一经 `packages/ui/src/styles/ComponentStyles.css` 按固定顺序加载；除 `Main.tsx` 与 `styles/vendor/*.css` 外，任何组件 `.tsx` 禁止直接导入非模块 `.css`。新增或重构的 UI 组件必须使用同目录 `ComponentName.module.css`（已获铁则 #2 `.module` 后缀放行）。
 
-## 3. 组件与静态质量守卫
+## 3. 原语组件库、Bridge 抽象与测试回归
 
+- **原语组件优先**：`packages/ui/src/primitives/` 提供首批 8 个 CSS Modules 原语组件（`Button`、`Switch`、`Dialog`、`Tabs`、`Input`/`SearchInput`、`Popover`、`Badge`、`Icon`），全部纯消费 Layer 2 语义 Token 并内置键盘与 ARIA 无障碍支持。新页面与重构面板应优先复用原语组件，不再手写散装控件。
+- **统一 Bridge 抽象**：优先通过 `packages/ui/src/services/VeloomClient.ts`（`useVeloomClient()` / `getVeloomClient()`）访问宿主 IPC，脱离 Electron 的单测与视觉基线统一使用 `createMockVeloomClient()` / `installMockVeloomClient()` 注入。
+- **组件单测与真实渲染基线**：
+  - `npm run test:ui`（`Vitest` + `React Testing Library` + `happy-dom`）：毫秒级验证原语与脱离 Electron 的业务组件交互；
+  - `npm run visual:baseline`（无头 Electron）：针对亮/暗 12 个真实组件场景执行横向溢出、探针完整度与可选 `--compare <dir>` 像素级 Diff 回归。
 - 通用 TS/TSX/React Hooks/A11y/CSS 语法检查统一由根目录 `biome.json`（Biome 2.6）执行：提交前须保证 `npm run lint` 0 报错。
 - `packages/ui/tsconfig.json` 为严格纯 DOM 环境（禁用 Node 类型），`CheckArchRules.ts` 同时禁止渲染层导入 `node:*` 或 `electron` 运行时模块。
 - 新增跨包引用优先使用 `@veloom/shared/*` 等包别名，避免继续扩散深层 `../../` 相对路径。

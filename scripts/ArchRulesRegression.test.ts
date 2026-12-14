@@ -48,6 +48,8 @@ test("checkArchRules rejects reverse package dependencies, UI Node imports, new 
   write("packages/shared/src/CycleA.ts", 'import { b } from "./CycleB.js";\nexport const a = b;\n');
   write("packages/shared/src/CycleB.ts", 'import { a } from "./CycleA.js";\nexport const b = a;\n');
   write("apps/desktop/src/UnsafeIpc.ts", 'import { ipcMain } from "electron";\nipcMain.handle("veloom:unsafe", () => 1);\n');
+  write("packages/ui/src/components/BadLazyGlobal.tsx", 'import "./LegacyGlobal.css";\nexport const Bad = () => null;\n');
+  write("packages/ui/src/components/GoodScoped.tsx", 'import styles from "./GoodScoped.module.css";\nimport "../styles/vendor/VendorXterm.css";\nexport const Good = () => styles;\n');
 
   const report = checkArchRules(tempRoot);
   const rules = new Set(report.violations.map((v) => v.rule));
@@ -56,4 +58,9 @@ test("checkArchRules rejects reverse package dependencies, UI Node imports, new 
   assert.ok(rules.has("no-new-patch-css"), "Should reject new *Refined.css patch stylesheet");
   assert.ok(rules.has("runtime-import-cycle"), "Should reject new runtime cycle");
   assert.ok(rules.has("no-raw-ipc-handle"), "Should reject raw ipcMain.handle outside SecureIpc.ts");
+  assert.ok(rules.has("no-lazy-global-css"), "Should reject direct non-module global CSS import in UI component");
+  assert.ok(
+    !report.violations.some((v) => v.file.endsWith("GoodScoped.tsx")),
+    "Should allow *.module.css and styles/vendor/*.css imports in UI components"
+  );
 });

@@ -20,7 +20,6 @@ import {
 } from "./app/LazyAppViews.js";
 import { BriefContext, CoreBriefPanel } from "./components/CoreBriefPanel.js";
 import { MatterCorrectionProvider } from "./components/MatterCorrection.js";
-import "./components/MatterCorrection.css";
 import type { TodoListState } from "./components/TodoCatalogList.js";
 import { useAppState } from "./app/UseAppState.js";
 

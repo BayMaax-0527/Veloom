@@ -1,6 +1,4 @@
 import React, { useCallback } from "react";
-import "./SettingsPanels.css";
-import "./SettingsProviders.css";
 import type { CoreState } from "../../../shared/src/LoomCoreTypes.js";
 import type {
   AppPreferences,

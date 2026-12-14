@@ -1,5 +1,6 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import type { OfficialCliUsageProbe, ProviderInfo, UsageRange, UsageStatsSummary } from "../../../shared/src/Types.js";
+import { getVeloomClient } from "../services/VeloomClient.js";
 
 export const RANGE_OPTIONS: ReadonlyArray<{ id: UsageRange; label: string }> = [
   { id: "today", label: "今日" },
@@ -47,7 +48,7 @@ function readLedger(range: UsageRange, projectId: string | null) {
   const key = JSON.stringify([range, projectId]);
   let pending = pendingLedgerReads.get(key);
   if (!pending) {
-    pending = window.veloom.usage.getStats(range, projectId)
+    pending = getVeloomClient().usage.getStats(range, projectId)
       .finally(() => pendingLedgerReads.delete(key));
     pendingLedgerReads.set(key, pending);
   }
@@ -104,7 +105,7 @@ export async function refreshOfficialClis() {
   if (cliStatus.pending) return;
   setCliStatus({ ...cliStatus, pending: true, error: null });
   try {
-    const probes = await window.veloom.usage.probeOfficialClis();
+    const probes = await getVeloomClient().usage.probeOfficialClis();
     setCliStatus({ probes, pending: false, error: null });
   } catch (error) {
     setCliStatus({ ...cliStatus, pending: false, error: errorMessage(error) || "探测失败" });

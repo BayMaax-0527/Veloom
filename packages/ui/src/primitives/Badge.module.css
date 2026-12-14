@@ -1,0 +1,61 @@
+@layer components {
+  .badge {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--vl-space-1);
+    border: var(--vl-border-width) solid transparent;
+    border-radius: var(--vl-radius-pill);
+    corner-shape: round;
+    font-weight: var(--vl-weight-medium);
+    line-height: var(--vl-leading-tight);
+    white-space: nowrap;
+  }
+
+  .sizeSm {
+    padding: var(--vl-space-0-5) var(--vl-space-1-5);
+    font-size: var(--vl-text-2xs);
+  }
+
+  .sizeMd {
+    padding: var(--vl-space-1) var(--vl-space-2);
+    font-size: var(--vl-text-xs);
+  }
+
+  .toneNeutral {
+    background: var(--vl-subtle);
+    color: var(--vl-ink-2);
+    border-color: var(--vl-border-l2);
+  }
+
+  .toneAccent {
+    background: var(--vl-accent-soft);
+    color: var(--vl-accent);
+    border-color: var(--vl-accent-border);
+  }
+
+  .toneSuccess {
+    background: var(--vl-success-soft);
+    color: var(--vl-success-ink);
+    border-color: var(--vl-success-border);
+  }
+
+  .toneWarn {
+    background: var(--vl-warn-soft);
+    color: var(--vl-warning-ink);
+    border-color: var(--vl-warn-border);
+  }
+
+  .toneDanger {
+    background: var(--vl-danger-soft);
+    color: var(--vl-danger);
+    border-color: var(--vl-danger-border);
+  }
+
+  .dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: currentColor;
+    flex-shrink: 0;
+  }
+}

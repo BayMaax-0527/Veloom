@@ -6,7 +6,6 @@ import { formatIpcError } from "../app/ErrorMessages.js";
 import { useTodoAutoSave } from "./UseTodoAutoSave.js";
 import { confirmAction } from "./ConfirmDialog.js";
 import { TodoManuscripts } from "./TodoManuscripts.js";
-import "./TodoManuscripts.css";
 import { TodoCatalogList } from "./TodoCatalogList.js";
 import { extractUserTodoNotes, isOpenStatus, isActionSnoozed, resolveEditedTodoDueAt, todoDueParts, type TodoReviewHubViewProps } from "./TodoReviewHubHelpers.js";
 import { TodoManualCreateStage } from "./TodoReviewHubPanels.js";

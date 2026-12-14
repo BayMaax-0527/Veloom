@@ -5,7 +5,6 @@ import {
   isWithinCascadingGroup,
   useHoverSubmenuController,
 } from "./CascadingSubmenu.js";
-import "./EditorTools.css";
 
 interface EditorMenuContextValue {
   groupId: string;

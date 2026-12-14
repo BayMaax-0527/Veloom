@@ -1,0 +1,109 @@
+@layer components {
+  .overlay {
+    position: fixed;
+    inset: 0;
+    z-index: var(--vl-z-overlay);
+    background: var(--vl-mask);
+  }
+
+  .content {
+    position: fixed;
+    top: 50%;
+    left: 50%;
+    z-index: var(--vl-z-modal);
+    display: flex;
+    flex-direction: column;
+    width: min(520px, calc(100vw - 32px));
+    max-height: calc(100vh - 48px);
+    transform: translate(-50%, -50%);
+    border: var(--vl-border-width) solid var(--vl-modal-stroke);
+    border-radius: var(--vl-radius-lg);
+    background: var(--vl-modal-canvas);
+    color: var(--vl-ink);
+    box-shadow: var(--vl-modal-shadow);
+    outline: 0;
+    overflow: hidden;
+  }
+
+  .sizeSm {
+    width: min(400px, calc(100vw - 32px));
+  }
+
+  .sizeLg {
+    width: min(720px, calc(100vw - 32px));
+  }
+
+  .header {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: var(--vl-space-3);
+    padding: var(--vl-space-4) var(--vl-space-5) var(--vl-space-3);
+    border-bottom: 1px solid var(--vl-modal-hair);
+  }
+
+  .titleBlock {
+    display: flex;
+    flex-direction: column;
+    gap: var(--vl-space-1);
+    min-width: 0;
+  }
+
+  .title {
+    margin: 0;
+    font-size: var(--vl-text-lg);
+    font-weight: var(--vl-weight-semibold);
+    line-height: var(--vl-leading-tight);
+    color: var(--vl-ink);
+  }
+
+  .description {
+    margin: 0;
+    font-size: var(--vl-text-xs);
+    line-height: var(--vl-leading-snug);
+    color: var(--vl-ink-2);
+  }
+
+  .closeBtn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: var(--vl-control-md);
+    height: var(--vl-control-md);
+    padding: 0;
+    border: 0;
+    border-radius: var(--vl-radius-pill);
+    background: transparent;
+    color: var(--vl-icon);
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+
+  .closeBtn:hover {
+    background: var(--vl-hover);
+    color: var(--vl-ink);
+  }
+
+  .closeBtn:focus-visible {
+    outline: 2px solid var(--vl-focus-ring);
+    outline-offset: 2px;
+  }
+
+  .body {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+    padding: var(--vl-space-4) var(--vl-space-5);
+    font-size: var(--vl-text-sm);
+    line-height: var(--vl-leading-normal);
+  }
+
+  .footer {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: var(--vl-space-2);
+    padding: var(--vl-space-3) var(--vl-space-5);
+    border-top: 1px solid var(--vl-modal-hair);
+  }
+}

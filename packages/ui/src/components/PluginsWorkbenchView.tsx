@@ -32,7 +32,6 @@ import { PluginsWorkbenchCatalog } from "./PluginsWorkbenchCatalog.js";
 import { PluginsWorkbenchDetail } from "./PluginsWorkbenchDetail.js";
 import { PluginsWorkbenchDialogs } from "./PluginsWorkbenchDialogs.js";
 import { ViewFilterStrip, type ViewFilterItem } from "./ViewFilterStrip.js";
-import "./PluginWorkbench.css";
 
 interface PluginsWorkbenchViewProps {
   activeView: PluginsNavView;

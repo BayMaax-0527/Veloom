@@ -9,7 +9,6 @@ import { isMindMapFileName } from "../../../shared/src/AttachmentTypes.js";
 import { thoughtLevelsForModel } from "../../../shared/src/CoreTypes.js";
 import { useDebouncedAutoSave } from "./AutoSaveRegistry.js";
 import { ScheduleTiming } from "./ScheduleTiming.js";
-import "./ScheduleTaskEditor.css";
 
 const PERMISSIONS = [
   {

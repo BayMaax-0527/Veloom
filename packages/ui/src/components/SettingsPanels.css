@@ -255,7 +255,7 @@
   border-bottom: 0;
 }
 
-.vl-settings-section > header p {
+.vl-settings-page .vl-settings-section > header p {
   margin: 2px 0 0;
   font-size: var(--vl-text-xs);
   color: var(--vl-ink-2);

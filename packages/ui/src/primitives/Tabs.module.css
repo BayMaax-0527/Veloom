@@ -1,0 +1,112 @@
+@layer components {
+  .root {
+    display: flex;
+    flex-direction: column;
+    gap: var(--vl-space-3);
+  }
+
+  /* Faithful to Veloom floating capsule segmented bar (.vl-capsule-seg / .vl-segmented) */
+  .list {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--vl-space-0-5);
+    width: fit-content;
+    max-width: 100%;
+    border-radius: var(--vl-radius-pill);
+    corner-shape: round;
+    background: var(--vl-capsule-bg);
+    border: var(--vl-border-width) solid var(--vl-capsule-stroke);
+    box-shadow: var(--vl-capsule-shadow);
+    box-sizing: border-box;
+    transition:
+      box-shadow var(--vl-duration-normal) var(--vl-ease),
+      border-color var(--vl-duration-normal) var(--vl-ease);
+  }
+
+  .list:hover {
+    box-shadow: var(--vl-capsule-shadow-hover);
+  }
+
+  .listCapsule {
+    height: var(--vl-capsule-height);
+    padding: var(--vl-space-1);
+  }
+
+  .listCompact {
+    height: var(--vl-control-lg);
+    padding: var(--vl-space-0-5);
+  }
+
+  .trigger {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: var(--vl-space-1);
+    height: 100%;
+    border: 0;
+    border-radius: var(--vl-radius-pill);
+    corner-shape: round;
+    background: transparent;
+    color: var(--vl-ink-2);
+    font-family: inherit;
+    font-weight: var(--vl-weight-regular);
+    line-height: var(--vl-leading-tight);
+    white-space: nowrap;
+    cursor: pointer;
+    transition:
+      background-color var(--vl-duration-fast) var(--vl-ease),
+      color var(--vl-duration-fast) var(--vl-ease),
+      box-shadow var(--vl-duration-fast) var(--vl-ease),
+      transform var(--vl-duration-fast) var(--vl-ease);
+  }
+
+  .triggerCapsule {
+    padding: 0 var(--vl-space-3);
+    font-size: var(--vl-text-sm);
+  }
+
+  .triggerCompact {
+    padding: 0 var(--vl-space-2);
+    font-size: var(--vl-text-xs);
+  }
+
+  .trigger:hover:not(:disabled) {
+    color: var(--vl-ink);
+    background: var(--vl-hover);
+  }
+
+  .trigger:active:not(:disabled) {
+    transform: scale(0.965);
+  }
+
+  .trigger[data-state="active"] {
+    background: var(--vl-capsule-thumb-bg);
+    color: var(--vl-ink);
+    font-weight: var(--vl-weight-medium);
+    box-shadow: var(--vl-capsule-thumb-shadow);
+  }
+
+  .trigger[data-state="active"]:hover:not(:disabled) {
+    background: var(--vl-capsule-thumb-bg);
+  }
+
+  .trigger:focus-visible {
+    outline: 2px solid var(--vl-focus-ring);
+    outline-offset: 2px;
+  }
+
+  .trigger:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+
+  .content {
+    outline: 0;
+  }
+
+  .content:focus-visible {
+    outline: 2px solid var(--vl-focus-ring);
+    outline-offset: 2px;
+    border-radius: var(--vl-radius-sm);
+  }
+}

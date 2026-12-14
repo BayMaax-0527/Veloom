@@ -1,0 +1,36 @@
+@layer components {
+  .anchor {
+    position: relative;
+    display: inline-flex;
+  }
+
+  .panel {
+    position: absolute;
+    z-index: var(--vl-z-popover);
+    min-width: 180px;
+    padding: var(--vl-space-2);
+    border: var(--vl-border-width) solid var(--vl-float-stroke);
+    border-radius: var(--vl-radius-md);
+    background: var(--vl-menu-fill);
+    color: var(--vl-ink);
+    box-shadow: var(--vl-float-shadow);
+    font-size: var(--vl-text-sm);
+    line-height: var(--vl-leading-snug);
+  }
+
+  .sideBottom {
+    top: calc(100% + var(--vl-space-1-5));
+  }
+
+  .sideTop {
+    bottom: calc(100% + var(--vl-space-1-5));
+  }
+
+  .alignStart {
+    left: 0;
+  }
+
+  .alignEnd {
+    right: 0;
+  }
+}
