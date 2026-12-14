@@ -1,8 +1,8 @@
 # 脉络连续历史回放
 
-> 历史回放按当时的判断和行动建议评分。它不验证记忆正文的归纳质量、段落身份、星图定位或真实模型的持续表现。当前开发版见[显性记忆与星图验收](LoomLibraryVerification.md)。
+> 历史回放按当时的判断和行动建议评分。它不验证记忆正文的归纳质量、段落身份、星图定位或真实模型的持续表现。完整架构与定型见[脉络设计总纲](LoomDesign.md)。
 
-[核心重构计划](LoomCorePlan.md) 的讨论 48、50 要求普通模型独立合格，并按连续真实历史复核。这里提供离线回归、只读副本回放和分组核验。**所有报告均为 `formalRelease: false`**。合成样例、录制响应和测试替身都不能证明真实模型的效果、实际节省的工时或已获得正式放行。
+[脉络设计总纲](LoomDesign.md) 的讨论 48、50 要求普通模型独立合格，并按连续真实历史复核。这里提供离线回归、只读副本回放和分组核验。**所有报告均为 `formalRelease: false`**。合成样例、录制响应和测试替身都不能证明真实模型的效果、实际节省的工时或已获得正式放行。
 
 ## 本地运行
 
@@ -15,7 +15,7 @@ node_modules/.bin/tsx scripts/loom-eval/HistoryReplay.ts --group ordinary --deta
 node_modules/.bin/tsx scripts/loom-eval/HistoryReplay.ts --notifications disabled --details
 ```
 
-上述命令用固定回答模拟各档模型，检验的是处理顺序、隔离、增量、行动与提醒。各组名称只表示预定分工。真实普通模型经受权宿主使用合成原件的观察另见[开发验收](LoomNextVerification.md)。
+上述命令用固定回答模拟各档模型，检验的是处理顺序、隔离、增量、行动与提醒。各组名称只表示预定分工。整体设计与正式放行条件见[脉络设计总纲](LoomDesign.md)。
 
 不指定 `--group` 时逐组启动互相独立的新库。`ordinary` 全程普通模型，`mixed` 的 S1 使用同一普通模型、S2 至 S4 使用高智力模型，`high` 全程高智力模型。各组单独列出失败、未验和达标状态。旧内核缺少按来源签发的模型授权时，混合组报告 `unsupported / mixed-unavailable`，不得把普通模型的回答改报成高智力型号。
 
