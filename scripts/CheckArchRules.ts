@@ -10,7 +10,8 @@ export interface ArchRuleViolation {
     | "ui-no-node-import"
     | "runtime-import-cycle"
     | "no-new-patch-css"
-    | "no-raw-ipc-handle";
+    | "no-raw-ipc-handle"
+    | "no-lazy-global-css";
   detail: string;
 }
 
@@ -155,6 +156,7 @@ function resolveSpecifierTarget(repoRoot: string, fromRel: string, specifier: st
 }
 
 const SECURE_IPC_GATEWAY_FILE = "apps/desktop/src/SecureIpc.ts";
+const UI_ENTRY_STYLESHEET_OWNER = "packages/ui/src/Main.tsx";
 
 function analyzeSourceFile(fileName: string, content: string): {
   imports: Array<{ specifier: string; isTypeOnly: boolean }>;
@@ -309,6 +311,25 @@ export function checkArchRules(repoRoot: string): ArchRulesReport {
           detail: `渲染层禁止直接导入 Node/Electron 运行时模块: "${imp.specifier}"`,
         });
         continue;
+      }
+
+      if (
+        isUiRuntime &&
+        rel !== UI_ENTRY_STYLESHEET_OWNER &&
+        imp.specifier.endsWith(".css") &&
+        !imp.specifier.endsWith(".module.css")
+      ) {
+        const normalizedCssTarget = imp.specifier.startsWith(".")
+          ? posix.normalize(posix.join(posix.dirname(rel), imp.specifier))
+          : imp.specifier;
+        const isVendorLayerCss = normalizedCssTarget.startsWith("packages/ui/src/styles/vendor/");
+        if (!isVendorLayerCss) {
+          violations.push({
+            file: rel,
+            rule: "no-lazy-global-css",
+            detail: `组件层禁止直接导入非模块全局样式 "${imp.specifier}"（会引发懒加载级联竞态）；请改用 *.module.css，或由 styles/ComponentStyles.css 统一按序托管`,
+          });
+        }
       }
 
       const { targetPkg, targetFile } = resolveSpecifierTarget(repoRoot, rel, imp.specifier);

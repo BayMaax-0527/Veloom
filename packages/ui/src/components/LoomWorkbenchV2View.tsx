@@ -24,8 +24,6 @@ import { buildLoomCatalog, findDocuments, type LoomCatalog } from "./LoomCatalog
 import { DocumentList, MatterDetail, MatterHistory, MatterList } from "./LoomCatalogViews.js";
 import { LoomReadingSheet } from "./LoomReadingSheet.js";
 import type { LoomSettingsSubTab } from "./SettingsLoomSection.js";
-import "./LoomCore.css";
-import "./CorePanorama.css";
 
 export { LoomSidebarV2 };
 export type { LoomDocCategoryFilter, LoomSidebarV2Props, LoomWorkspaceSnapshot };

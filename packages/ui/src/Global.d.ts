@@ -17,6 +17,11 @@ export interface ElectronWebviewElement extends HTMLElement {
   capturePage(): Promise<{ toDataURL(): string }>;
 }
 
+declare module "*.module.css" {
+  const classes: Readonly<Record<string, string>>;
+  export default classes;
+}
+
 declare global {
   interface Window {
     veloom: VeloomApi;

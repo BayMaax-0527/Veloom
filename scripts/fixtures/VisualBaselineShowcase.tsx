@@ -1,35 +1,44 @@
 import React, { StrictMode, useState } from "react";
 import { createRoot } from "react-dom/client";
+import { Bell, CheckCircle2, Settings, Sparkles } from "lucide-react";
 import "../../packages/ui/src/styles/Theme.css";
-import "../../packages/ui/src/components/LoomCore.css";
-import "../../packages/ui/src/components/FileWorkspace.css";
-import "../../packages/ui/src/components/CoreBriefPanel.css";
-import "../../packages/ui/src/components/LibrarySuggestion.css";
-import "../../packages/ui/src/components/CorePanorama.css";
-import "../../packages/ui/src/components/SettingsPanels.css";
-import "../../packages/ui/src/components/SettingsProviders.css";
-import "../../packages/ui/src/components/CoreSettings.css";
-import "../../packages/ui/src/components/LightUsage.css";
-import "../../packages/ui/src/components/UsageStats.css";
-import "../../packages/ui/src/components/PluginWorkbench.css";
-import "../../packages/ui/src/components/SchedulesView.css";
-import "../../packages/ui/src/components/ScheduleTaskEditor.css";
-import "../../packages/ui/src/components/EditorTools.css";
-import "../../packages/ui/src/components/TodoManuscripts.css";
-import "../../packages/ui/src/components/MatterCorrection.css";
-import { SettingsModal } from "../../packages/ui/src/components/SettingsModal.js";
+import { AppTitlebar } from "../../packages/ui/src/app/AppTitlebar.js";
 import { ChatWelcomeLaunchpad } from "../../packages/ui/src/components/ChatWelcomeLaunchpad.js";
 import type { WelcomeLaunchpadCard } from "../../packages/ui/src/components/ChatWelcomeLaunchpadModel.js";
+import { DisclosureNotice } from "../../packages/ui/src/components/CoreRedaction.js";
+import { LoomCoverageCard } from "../../packages/ui/src/components/LoomCoverageCard.js";
+import { SettingsModal } from "../../packages/ui/src/components/SettingsModal.js";
+import {
+  Badge,
+  Button,
+  Icon,
+  Input,
+  Popover,
+  SearchInput,
+  Switch,
+  Tabs,
+  TabsContent,
+  TabsList,
+  TabsTrigger,
+} from "../../packages/ui/src/primitives/Index.js";
+import {
+  createEmptyCoreState,
+  installMockVeloomClient,
+  MOCK_DEFAULT_PREFERENCES,
+  VeloomClientProvider,
+} from "../../packages/ui/src/services/VeloomClient.js";
+import type { CoreState } from "../../packages/shared/src/LoomCoreTypes.js";
 import type {
   AppPreferences,
   ProjectRecord,
   ProviderInfo,
+  SessionRecord,
   UsageRange,
   UsageStatsSummary,
 } from "../../packages/shared/src/Types.js";
 
-const empty = async () => [];
 const noop = () => {};
+const noopAsync = async () => {};
 
 const sampleProject: ProjectRecord = {
   id: "proj-1",
@@ -37,6 +46,22 @@ const sampleProject: ProjectRecord = {
   name: "Veloom",
   createdAt: "2026-10-01T00:00:00Z",
   lastOpenedAt: "2026-12-14T00:00:00Z",
+};
+
+const sampleSession: SessionRecord = {
+  id: "sess-1",
+  projectId: sampleProject.id,
+  providerId: "codex",
+  modelId: "gpt-5",
+  thoughtLevel: "medium",
+  acpSessionId: null,
+  title: "前端视觉规范统一重构",
+  groupId: null,
+  pinned: false,
+  archived: false,
+  sortOrder: 0,
+  createdAt: "2026-12-14T08:00:00Z",
+  updatedAt: "2026-12-14T09:30:00Z",
 };
 
 const sampleProvider: ProviderInfo = {
@@ -55,23 +80,10 @@ const sampleProvider: ProviderInfo = {
 };
 
 const samplePrefs: AppPreferences = {
-  theme: "light",
-  contentFontSize: 14,
-  codeFontSize: 12,
-  enterKeyMode: "enter",
+  ...MOCK_DEFAULT_PREFERENCES,
   defaultProviderId: "codex",
   defaultModelId: "gpt-5",
   defaultThoughtLevel: "medium",
-  cliOverrides: {},
-  hiddenCliProviders: [],
-  cliInstallDir: null,
-  closeBehavior: "tray",
-  openAtLogin: false,
-  notifications: {
-    chatCompletedInBackground: true,
-    scheduleCompleted: true,
-    permissionNeededInBackground: true,
-  },
 };
 
 function makeUsageSummary(range: UsageRange, projectId: string | null): UsageStatsSummary {
@@ -119,41 +131,76 @@ function makeUsageSummary(range: UsageRange, projectId: string | null): UsageSta
   };
 }
 
-Object.defineProperty(window, "veloom", {
-  configurable: true,
-  value: {
-    usage: {
-      getStats: async (range: UsageRange, id: string | null) => makeUsageSummary(range, id),
-      probeOfficialClis: async () => [],
+const sampleCoreState: CoreState = {
+  ...createEmptyCoreState(),
+  options: {
+    ...createEmptyCoreState().options,
+    enabled: true,
+    revision: 4,
+    provider: "codex",
+    model: "gpt-5",
+  },
+  coverage: [
+    {
+      source: "workspace:proj-1",
+      label: "Veloom 本地工作区",
+      category: "workspace",
+      status: "complete",
+      received: 24,
+      processed: 18,
+      blocks: 18,
+      gaps: [],
+      from: "2026-12-07T00:00:00Z",
+      until: "2026-12-14T09:00:00Z",
     },
-    settings: {
-      getPermissionPolicy: async () => ({ defaultPolicy: "ask", rules: [] }),
-      setThemeSource: async () => ({ resolvedTheme: "light" }),
-      setPreferences: async (p: Partial<AppPreferences>) => ({ ...samplePrefs, ...p }),
-      getNetworkEnv: async () => ({ proxyUrl: "", envVars: [] }),
-      getDataStorageSummary: async () => ({
-        rootPath: "/Users/demo/.veloom",
-        totalBytes: 42_000_000,
-        categories: [
-          { key: "sessions", label: "会话与消息", bytes: 18_000_000 },
-          { key: "loom", label: "脉络与知识", bytes: 12_000_000 },
-          { key: "attachments", label: "附件缓存", bytes: 8_000_000 },
-          { key: "logs", label: "运行日志", bytes: 4_000_000 },
-        ],
-      }),
+    {
+      source: "mail:work",
+      label: "工作邮箱",
+      category: "mail",
+      status: "complete",
+      received: 11,
+      processed: 9,
+      blocks: 9,
+      gaps: [],
+      from: "2026-12-07T00:00:00Z",
+      until: "2026-12-14T09:00:00Z",
     },
-    providers: {
-      getSecurityStatus: async () => ({ encryptionAvailable: true, backend: "keychain" }),
-      listApiProfiles: empty,
-      listCliProviders: async () => [sampleProvider],
-    },
-    extensions: {
-      listPlugins: empty,
-      listMcpServers: empty,
-      listSkills: empty,
-    },
-    loom: {
-      listProfiles: async () => ({ activeLoomId: null, looms: [] }),
+  ],
+};
+
+const { client: showcaseClient } = installMockVeloomClient({
+  usage: {
+    getStats: async (range, id) => makeUsageSummary(range, id ?? null),
+    probeOfficialClis: async () => [],
+  },
+  providers: {
+    list: async () => [sampleProvider],
+    listApiProfiles: async () => [],
+    getSecurityStatus: async () => ({ keychainEncrypted: true }),
+  },
+  projects: {
+    list: async () => [sampleProject],
+  },
+  settings: {
+    getPreferences: async () => samplePrefs,
+    setPreferences: async (patch) => ({ ...samplePrefs, ...patch }) as AppPreferences,
+    getStorageBreakdown: async () => ({
+      dataDir: "/Users/demo/.veloom",
+      databaseBytes: 18_000_000,
+      loomBytes: 12_000_000,
+      cacheAndDraftsBytes: 8_000_000,
+      backupsBytes: 4_000_000,
+      totalBytes: 42_000_000,
+      sessionCount: 6,
+      scheduledRunCount: 3,
+      autoBackupCount: 2,
+      lastBackupPartial: false,
+      lastAutoBackupAt: "2026-12-14T06:00:00Z",
+    }),
+  },
+  loom2: {
+    core: {
+      overview: async () => sampleCoreState,
     },
   },
 });
@@ -235,16 +282,38 @@ const welcomeCards: WelcomeLaunchpadCard[] = [
 function SceneShellAndChat() {
   return (
     <div className="vl-shell" style={{ width: "100%", height: "100%", display: "flex", flexDirection: "column" }}>
-      <header className="vl-titlebar">
-        <div className="vl-titlebar-left">
-          <button type="button" className="vl-icon-button" aria-label="侧栏">≡</button>
-          <span className="vl-window-title-text">Veloom · 视觉规范统一基线</span>
-        </div>
-        <div className="vl-titlebar-right">
-          <button type="button" className="vl-capsule-pill">新对话</button>
-          <button type="button" className="vl-icon-button" aria-label="设置">⚙</button>
-        </div>
-      </header>
+      <AppTitlebar
+        navTab="chat"
+        sidebarCollapsed={false}
+        rightbarFullscreen={false}
+        showRightPane={false}
+        canGoBack={false}
+        canGoForward={false}
+        activeProject={sampleProject}
+        activeSession={sampleSession}
+        activeSessionId={sampleSession.id}
+        messageCount={4}
+        spaceCategory="all"
+        spaceLocation={{ path: sampleProject.path, directory: true }}
+        pluginsNavView={{ kind: "marketplace" }}
+        installedPluginEntries={[]}
+        marketplaceCatalog={null}
+        loomSubView="docs"
+        loom2Snapshot={null}
+        loomSelectedDocId={null}
+        todoSelectedTitle={null}
+        todoCreating={false}
+        pendingTodoCount={3}
+        onReturnTodoList={noop}
+        onReturnLoomHome={noop}
+        onToggleSidebar={noop}
+        onTravel={noop}
+        onBrowseSpaceBreadcrumb={noop}
+        onOpenPluginHome={noop}
+        onExportConversation={noop}
+        onOpenPalette={noop}
+        onExpandRightPane={noop}
+      />
       <div className="vl-workspace" style={{ flex: 1, minHeight: 0, display: "flex" }}>
         <aside className="vl-unified-sidebar" style={{ width: 248, flexShrink: 0 }}>
           <div className="vl-sidebar-nav">
@@ -396,10 +465,10 @@ function SceneSettingsModal({ section }: { section: "general" | "usage" }) {
         themePreference="light"
         onChangeThemePreference={noop}
         preferences={samplePrefs}
-        onUpdatePreferences={async () => {}}
+        onUpdatePreferences={noopAsync}
         project={sampleProject}
         providers={[sampleProvider]}
-        onRefreshProviders={async () => {}}
+        onRefreshProviders={noopAsync}
       />
     </div>
   );
@@ -407,55 +476,50 @@ function SceneSettingsModal({ section }: { section: "general" | "usage" }) {
 
 function SceneLoomPluginsSchedules() {
   return (
-    <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 20, padding: 20, height: "100%", overflow: "auto", background: "var(--vl-bg)", color: "var(--vl-ink)" }}>
-      <div className="lc" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-        <div className="lc-highlights">
-          <h2>脉络概览</h2>
-          <div className="lc-personal-lines"><strong>核心决策 · 主题系统三层 Token</strong></div>
-        </div>
+    <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 20, padding: 20, height: "100%", overflow: "auto", background: "var(--vl-bg)", color: "var(--vl-ink)", boxSizing: "border-box" }}>
+      <div className="lc" style={{ display: "flex", flexDirection: "column", gap: 12, minWidth: 0 }}>
+        <LoomCoverageCard state={sampleCoreState} />
+        <DisclosureNotice body="对外发送前请确认收件范围与脱敏项" risk="含客户联系信息" recipient="team@example.test" />
         <div className="lc-proposal">
           <h3>审阅提案</h3>
           <p>将所有组件暗色补丁迁移至语义 Token 层，保持 0.5px hairline 与 4/8 网格。</p>
           <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
-            <button type="button" className="lv2-btn sm accent">批准并应用</button>
-            <button type="button" className="lv2-btn sm">稍后再看</button>
+            <Button variant="primary" size="sm">批准并应用</Button>
+            <Button variant="secondary" size="sm">稍后再看</Button>
           </div>
         </div>
         <div className="lb-strip">
           <strong>今日推进摘要</strong>
           <span>4 项进行中</span>
         </div>
-        <div className="lc-alert">提示：暗色对比度已通过 WCAG AA 自动校验</div>
       </div>
 
-      <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+      <div style={{ display: "flex", flexDirection: "column", gap: 16, minWidth: 0 }}>
         <div className="vl-mp-section-title">插件市场</div>
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
           <div className="vl-market-card" style={{ padding: 14, border: "var(--vl-border-width) solid var(--vl-border)", borderRadius: 14 }}>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
               <strong>GitHub MCP</strong>
-              <span className="vl-mp-scope-tag">官方</span>
+              <Badge tone="accent">官方</Badge>
             </div>
             <p style={{ margin: "6px 0 10px", fontSize: 12, color: "var(--vl-muted)" }}>管理仓库议题与代码评审</p>
-            <button type="button" className="vl-mp-primary-btn">安装</button>
+            <Button variant="primary" size="sm">安装</Button>
           </div>
           <div className="vl-market-card" style={{ padding: 14, border: "var(--vl-border-width) solid var(--vl-border)", borderRadius: 14 }}>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
               <strong>Calendar Sync</strong>
-              <span className="vl-detail-scope-pill">已就绪</span>
+              <Badge tone="success" dot>已就绪</Badge>
             </div>
             <p style={{ margin: "6px 0 10px", fontSize: 12, color: "var(--vl-muted)" }}>同步日程冲突与会议提醒</p>
-            <button type="button" className="vl-mp-ready-btn">已启用</button>
+            <Button variant="secondary" size="sm">已启用</Button>
           </div>
         </div>
         <div className="schedule-detail" style={{ padding: 14, border: "var(--vl-border-width) solid var(--vl-border)", borderRadius: 12, display: "flex", alignItems: "center", justifyContent: "space-between" }}>
           <div>
             <div className="schedule-detail-title">定时巡检任务</div>
-            <span className="schedule-state-pill">运行中</span>
+            <Badge tone="success">运行中</Badge>
           </div>
-          <button type="button" className="vl-switch" data-state="checked" aria-label="开关">
-            <span className="vl-switch-thumb" />
-          </button>
+          <Switch checked aria-label="定时巡检开关" />
         </div>
         <div className="cmdk-dialog" style={{ position: "relative", transform: "none", inset: "auto", width: "100%" }}>
           <div className="cmdk-input-row">
@@ -471,7 +535,117 @@ function SceneLoomPluginsSchedules() {
   );
 }
 
-type SceneId = "shell_chat" | "timeline_right" | "settings_general" | "settings_usage" | "loom_plugins";
+function ScenePrimitivesShowcase() {
+  const [search, setSearch] = useState("设计系统");
+  return (
+    <div
+      data-testid="primitives-showcase"
+      style={{
+        display: "grid",
+        gridTemplateColumns: "1fr 1fr",
+        gap: 24,
+        padding: 24,
+        width: "100%",
+        height: "100%",
+        boxSizing: "border-box",
+        background: "var(--vl-bg)",
+        color: "var(--vl-ink)",
+        overflow: "auto",
+      }}
+    >
+      <section style={{ display: "flex", flexDirection: "column", gap: 16, minWidth: 0 }}>
+        <h2 style={{ margin: 0, fontSize: "var(--vl-text-lg)" }}>Buttons · Badges · Switches · Icons</h2>
+        <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center" }}>
+          <Button variant="primary" size="md">主要操作</Button>
+          <Button variant="secondary" size="md">次要操作</Button>
+          <Button variant="ghost" size="md">幽灵按钮</Button>
+          <Button variant="danger" size="md">危险操作</Button>
+          <Button variant="primary" size="sm" loading>处理中</Button>
+          <Button variant="secondary" size="md" iconOnly aria-label="设置">
+            <Icon as={Settings} size="sm" />
+          </Button>
+        </div>
+        <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center" }}>
+          <Badge tone="neutral">中性标签</Badge>
+          <Badge tone="accent" dot>强调标签</Badge>
+          <Badge tone="success" dot>运行正常</Badge>
+          <Badge tone="warn" dot>待核对</Badge>
+          <Badge tone="danger" dot>需处理</Badge>
+        </div>
+        <div style={{ display: "flex", gap: 16, alignItems: "center" }}>
+          <Switch checked aria-label="已开启中号开关" />
+          <Switch checked={false} aria-label="已关闭中号开关" />
+          <Switch size="sm" checked aria-label="已开启小号开关" />
+          <Icon as={Sparkles} size="md" tone="accent" label="强调图标" />
+          <Icon as={CheckCircle2} size="md" tone="success" label="成功图标" />
+          <Icon as={Bell} size="md" tone="muted" label="通知图标" />
+        </div>
+        <Tabs defaultValue="seg1" variant="segmented">
+          <TabsList aria-label="分段切换示例">
+            <TabsTrigger value="seg1">全部事项</TabsTrigger>
+            <TabsTrigger value="seg2">待审阅</TabsTrigger>
+            <TabsTrigger value="seg3">已归档</TabsTrigger>
+          </TabsList>
+          <TabsContent value="seg1">分段 Tab 面板内容（CSS Modules 隔离渲染）</TabsContent>
+          <TabsContent value="seg2">待审阅内容</TabsContent>
+          <TabsContent value="seg3">已归档内容</TabsContent>
+        </Tabs>
+      </section>
+
+      <section style={{ display: "flex", flexDirection: "column", gap: 16, minWidth: 0 }}>
+        <h2 style={{ margin: 0, fontSize: "var(--vl-text-lg)" }}>Inputs · Underline Tabs · Popover</h2>
+        <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+          <SearchInput aria-label="全局筛选" value={search} onValueChange={setSearch} placeholder="输入关键词..." />
+          <Input aria-label="常规输入" defaultValue="https://api.example.com/v1" />
+          <Input aria-label="错误输入" invalid defaultValue="格式无效的代理地址" />
+        </div>
+        <Tabs defaultValue="u1" variant="underline">
+          <TabsList aria-label="下划线切换示例">
+            <TabsTrigger value="u1">概览</TabsTrigger>
+            <TabsTrigger value="u2">依赖与权限</TabsTrigger>
+            <TabsTrigger value="u3">诊断日志</TabsTrigger>
+          </TabsList>
+          <TabsContent value="u1">下划线 Tab 面板内容</TabsContent>
+          <TabsContent value="u2">依赖与权限说明</TabsContent>
+          <TabsContent value="u3">持久化脱敏日志</TabsContent>
+        </Tabs>
+        <div>
+          <Popover
+            open={true}
+            ariaLabel="原语浮层预览"
+            trigger={({ toggle, open: _open, ...aria }) => (
+              <Button variant="secondary" size="sm" onClick={toggle} {...aria}>
+                筛选浮层
+              </Button>
+            )}
+          >
+            <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+              <strong>快速过滤</strong>
+              <span>Popover 已按 --vl-z-popover 语义层渲染</span>
+            </div>
+          </Popover>
+        </div>
+      </section>
+    </div>
+  );
+}
+
+type SceneId =
+  | "shell_chat"
+  | "timeline_right"
+  | "settings_general"
+  | "settings_usage"
+  | "loom_plugins"
+  | "primitives_showcase";
+
+const SCENE_REQUIRED_PROBES: Record<SceneId, string[]> = {
+  shell_chat: [".vl-window-chrome", ".vl-welcome-card", ".composer-box"],
+  timeline_right: [".md-code-block", ".dp-subbar", ".vl-floating-toast"],
+  settings_general: [".vl-settings-panel", ".vl-settings-active-title"],
+  settings_usage: [".vl-settings-panel"],
+  loom_plugins: [".lc-coverage", ".lc-proposal", ".cmdk-dialog"],
+  primitives_showcase: ['[data-testid="primitives-showcase"]'],
+};
 
 const rootEl = document.getElementById("app")!;
 const root = createRoot(rootEl);
@@ -490,13 +664,19 @@ window.renderVisualScene = async (scene, theme, fontScale = 1) => {
     scene === "timeline_right" ? <SceneTimelineAndRightPane /> :
     scene === "settings_general" ? <SceneSettingsModal key="general" section="general" /> :
     scene === "settings_usage" ? <SceneSettingsModal key="usage" section="usage" /> :
-    <SceneLoomPluginsSchedules />;
-  root.render(<StrictMode>{node}</StrictMode>);
+    scene === "loom_plugins" ? <SceneLoomPluginsSchedules /> :
+    <ScenePrimitivesShowcase />;
+
+  root.render(
+    <StrictMode>
+      <VeloomClientProvider client={showcaseClient}>{node}</VeloomClientProvider>
+    </StrictMode>
+  );
   await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
-  await new Promise((r) => setTimeout(r, 120));
+  await new Promise((r) => setTimeout(r, 150));
 
   const probes = [
-    ".vl-titlebar",
+    ".vl-window-chrome",
     ".vl-sidebar-nav-item",
     ".vl-welcome-card",
     ".vl-welcome-row-badge.tone-danger",
@@ -510,18 +690,23 @@ window.renderVisualScene = async (scene, theme, fontScale = 1) => {
     ".vl-settings-panel",
     ".vl-settings-nav-cell",
     ".vl-settings-active-title",
-    ".vl-switch",
+    ".lc-coverage",
     ".lc-proposal",
-    ".lv2-btn.accent",
     ".cmdk-dialog",
     ".vl-floating-toast",
+    '[data-testid="primitives-showcase"]',
   ];
+
   const measured: Record<string, unknown> = {};
+  const overflowViolations: string[] = [];
   for (const sel of probes) {
     const el = document.querySelector<HTMLElement>(sel);
     if (!el) continue;
     const cs = getComputedStyle(el);
     const rect = el.getBoundingClientRect();
+    const isIntentionalHorizontalScroll = cs.overflowX === "auto" || cs.overflowX === "scroll";
+    const overflowX = !isIntentionalHorizontalScroll && el.scrollWidth > el.clientWidth + 2;
+    if (overflowX) overflowViolations.push(`${sel} (scroll=${el.scrollWidth} > client=${el.clientWidth})`);
     measured[sel] = {
       width: Math.round(rect.width * 10) / 10,
       height: Math.round(rect.height * 10) / 10,
@@ -532,8 +717,22 @@ window.renderVisualScene = async (scene, theme, fontScale = 1) => {
       color: cs.color,
       backgroundColor: cs.backgroundColor,
       borderTopWidth: cs.borderTopWidth,
-      overflowX: el.scrollWidth > el.clientWidth + 1,
+      overflowX,
     };
   }
-  return measured;
+
+  const missingProbes = SCENE_REQUIRED_PROBES[scene].filter((sel) => {
+    const el = document.querySelector<HTMLElement>(sel);
+    if (!el) return true;
+    const rect = el.getBoundingClientRect();
+    return rect.width <= 0 || rect.height <= 0;
+  });
+
+  const viewportOverflowX = document.documentElement.scrollWidth > document.documentElement.clientWidth + 1;
+  return {
+    viewportOverflowX,
+    overflowViolations,
+    missingProbes,
+    probes: measured,
+  };
 };

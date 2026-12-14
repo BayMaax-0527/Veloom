@@ -1,0 +1,445 @@
+import React, { createContext, useContext } from "react";
+import type {
+  AppPreferences,
+  BudgetStatusSnapshot,
+  PermissionPolicy,
+  RuntimeEnvProbeResult,
+  StorageBreakdownResult,
+  UsageRange,
+  UsageStatsSummary,
+  VeloomApi,
+} from "../../../shared/src/Types.js";
+import type { CoreState } from "../../../shared/src/LoomCoreTypes.js";
+
+let injectedClient: VeloomApi | null = null;
+
+function readGlobalBridge(): VeloomApi | null {
+  if (typeof window === "undefined") return null;
+  const candidate = (window as { veloom?: VeloomApi }).veloom;
+  return candidate ?? null;
+}
+
+export function tryGetVeloomClient(): VeloomApi | null {
+  return injectedClient ?? readGlobalBridge();
+}
+
+export function getVeloomClient(): VeloomApi {
+  const client = tryGetVeloomClient();
+  if (!client) {
+    throw new Error("Veloom IPC Bridge 尚未注入，请在 Electron 宿主或测试 Mock 环境中调用");
+  }
+  return client;
+}
+
+export function setVeloomClient(client: VeloomApi | null): void {
+  injectedClient = client;
+}
+
+export function resetVeloomClient(): void {
+  injectedClient = null;
+}
+
+const VeloomClientContext = createContext<VeloomApi | null>(null);
+
+export interface VeloomClientProviderProps {
+  client?: VeloomApi | null;
+  children: React.ReactNode;
+}
+
+export function VeloomClientProvider({ client, children }: VeloomClientProviderProps) {
+  const resolved = client ?? tryGetVeloomClient();
+  return React.createElement(VeloomClientContext.Provider, { value: resolved }, children);
+}
+
+export function useVeloomClient(): VeloomApi {
+  const fromContext = useContext(VeloomClientContext);
+  if (fromContext) return fromContext;
+  return getVeloomClient();
+}
+
+export type VeloomClientOverrides = {
+  [K in keyof VeloomApi]?: K extends "loom2"
+    ? Partial<Omit<VeloomApi["loom2"], "core">> & { core?: Partial<VeloomApi["loom2"]["core"]> }
+    : Partial<VeloomApi[K]>;
+};
+
+export const MOCK_DEFAULT_PREFERENCES: AppPreferences = {
+  theme: "light",
+  contentFontSize: 14,
+  codeFontSize: 12,
+  enterKeyMode: "enter",
+  defaultProviderId: null,
+  defaultModelId: null,
+  defaultThoughtLevel: null,
+  cliOverrides: {},
+  hiddenCliProviders: [],
+  cliInstallDir: null,
+  closeBehavior: "tray",
+  openAtLogin: false,
+  notifications: {
+    chatCompletedInBackground: true,
+    scheduleCompleted: true,
+    permissionNeededInBackground: true,
+  },
+};
+
+export const MOCK_DEFAULT_PERMISSION_POLICY: PermissionPolicy = {
+  autoApproveProjectReads: true,
+  autoApproveProjectWrites: false,
+  requireConfirmForShell: true,
+  requireConfirmForExternalWrites: true,
+  rememberSessionApprovals: true,
+  shellAllowPatterns: [],
+  shellDenyPatterns: [],
+  protectedFilePatterns: [],
+};
+
+export function createEmptyUsageSummary(range: UsageRange = "7d", projectId: string | null = null): UsageStatsSummary {
+  const zeroRollup = {
+    reportedTokenTurns: 0,
+    costsByCurrency: {},
+    costAmount: null,
+    costCurrency: null,
+  };
+  return {
+    range,
+    projectId,
+    totals: {
+      ...zeroRollup,
+      turns: 0,
+      chatTurns: 0,
+      loomTurns: 0,
+      scheduleRuns: 0,
+      inputTokens: 0,
+      outputTokens: 0,
+      thoughtTokens: 0,
+      cachedTokens: 0,
+      totalTokens: 0,
+      maxContextUsed: 0,
+      maxContextSize: 0,
+      avgDurationMs: 0,
+    },
+    cliOnlyTotals: {
+      ...zeroRollup,
+      turns: 0,
+      totalTokens: 0,
+    },
+    localActivity: {
+      totalSessions: 0,
+      totalMessages: 0,
+      assistantMessages: 0,
+      totalScheduledRuns: 0,
+      succeededScheduledRuns: 0,
+      failedScheduledRuns: 0,
+    },
+    byProvider: [],
+    byModel: [],
+    daily: [],
+    recentEvents: [],
+  };
+}
+
+export function createEmptyCoreState(): CoreState {
+  return {
+    options: {
+      enabled: false,
+      revision: 0,
+      provider: "",
+      model: "",
+      projects: [],
+      mail: [],
+      selection: {
+        name: "",
+        role: "",
+        projectIds: [],
+        mailIds: [],
+        calendarIds: [],
+        chatIds: [],
+        captures: false,
+        rules: "",
+      },
+    },
+    documents: [],
+    actions: [],
+    coverage: [],
+  };
+}
+
+function makeNamespaceProxy<T extends object>(
+  defaults: Partial<T>,
+  overrides?: Partial<T>
+): T {
+  const merged = { ...defaults, ...(overrides ?? {}) } as Record<string, unknown>;
+  return new Proxy(merged, {
+    get(target, prop, receiver) {
+      if (typeof prop === "string" && prop in target) {
+        return Reflect.get(target, prop, receiver);
+      }
+      if (typeof prop === "symbol") {
+        return Reflect.get(target, prop, receiver);
+      }
+      const key = String(prop);
+      if (key.startsWith("on")) {
+        return () => () => {};
+      }
+      if (key.startsWith("list")) {
+        return async () => [];
+      }
+      return async () => ({ ok: true });
+    },
+  }) as T;
+}
+
+const DEFAULT_RUNTIME_ENV: RuntimeEnvProbeResult = {
+  appVersion: "0.1.0-mock",
+  platform: "darwin",
+  arch: "arm64",
+  electronVersion: "44.0.0",
+  nodeVersion: "v24.0.0",
+  proxySummary: "跟随系统网络",
+  tools: [],
+};
+
+const DEFAULT_STORAGE_BREAKDOWN: StorageBreakdownResult & { lastBackupPartial?: boolean } = {
+  dataDir: "/tmp/veloom-mock",
+  databaseBytes: 0,
+  loomBytes: 0,
+  cacheAndDraftsBytes: 0,
+  backupsBytes: 0,
+  totalBytes: 0,
+  sessionCount: 0,
+  scheduledRunCount: 0,
+  autoBackupCount: 0,
+  lastBackupPartial: false,
+  lastAutoBackupAt: null,
+};
+
+const DEFAULT_BUDGET_STATUS: BudgetStatusSnapshot = {
+  todayUsd: 0,
+  monthUsd: 0,
+  dailyLimitUsd: null,
+  monthlyLimitUsd: null,
+  dailyExceeded: false,
+  monthlyExceeded: false,
+  pauseBackgroundOnLimit: false,
+};
+
+/**
+ * Builds a complete, type-safe mock VeloomApi so React UI components, hooks,
+ * Vitest suites, and visual baselines can execute detached from Electron.
+ */
+export function createMockVeloomClient(overrides: VeloomClientOverrides = {}): VeloomApi {
+  let currentPrefs: AppPreferences = { ...MOCK_DEFAULT_PREFERENCES };
+  let currentPolicy: PermissionPolicy = { ...MOCK_DEFAULT_PERMISSION_POLICY };
+
+  const coreBridge = makeNamespaceProxy<VeloomApi["loom2"]["core"]>(
+    {
+      overview: async () => createEmptyCoreState(),
+      history: async () => [],
+      deliveryList: async () => [],
+    },
+    overrides.loom2?.core
+  );
+
+  return {
+    providers: makeNamespaceProxy<VeloomApi["providers"]>(
+      {
+        list: async () => [],
+        listApiProfiles: async () => [],
+        getSecurityStatus: async () => ({ keychainEncrypted: true }),
+        getCliCatalog: async () => ({
+          items: [],
+          registryStatus: "cache",
+          registryUpdatedAt: null,
+          registryAgentCount: 0,
+          defaultCustomInstallDir: "/tmp/veloom-cli",
+          currentInstallDir: null,
+        }),
+        onCliInstallEvent: () => () => {},
+        onCliAuthEvent: () => () => {},
+      },
+      overrides.providers
+    ),
+    projects: makeNamespaceProxy<VeloomApi["projects"]>(
+      {
+        list: async () => [],
+        pickAndOpen: async () => null,
+        remove: async () => ({ ok: true }),
+      },
+      overrides.projects
+    ),
+    files: makeNamespaceProxy<VeloomApi["files"]>(
+      {
+        list: async () => [],
+        listProjectFiles: async () => [],
+        listDrafts: async () => [],
+        pickExternalPaths: async () => [],
+        pickLocalAttachments: async () => ({ attachments: [], warnings: [] }),
+        inspectLocalPaths: async () => ({ attachments: [], warnings: [] }),
+        resolveDroppedFiles: async () => ({ attachments: [], warnings: [] }),
+      },
+      overrides.files
+    ),
+    git: makeNamespaceProxy<VeloomApi["git"]>(
+      {
+        status: async () => ({ isRepo: false, branch: "", ahead: 0, behind: 0, files: [] }),
+      },
+      overrides.git
+    ),
+    terminal: makeNamespaceProxy<VeloomApi["terminal"]>(
+      {
+        onEvent: () => () => {},
+      },
+      overrides.terminal
+    ),
+    schedules: makeNamespaceProxy<VeloomApi["schedules"]>(
+      {
+        list: async () => [],
+        listRuns: async () => [],
+        listProjectRuns: async () => [],
+        previewCron: async () => ({ valid: true, nextRunAt: null }),
+      },
+      overrides.schedules
+    ),
+    sessions: makeNamespaceProxy<VeloomApi["sessions"]>(
+      {
+        list: async () => [],
+        getMessages: async () => [],
+        getOrganization: async () => ({ grouped: true, order: "updated", archive: "hide", groups: [] }),
+      },
+      overrides.sessions
+    ),
+    chat: makeNamespaceProxy<VeloomApi["chat"]>(
+      {
+        send: async () => ({ ok: true }),
+        cancel: async () => ({ ok: true }),
+        respondPermission: async () => ({ ok: true }),
+        respondElicitation: async () => ({ ok: true }),
+        onEvent: () => () => {},
+      },
+      overrides.chat
+    ),
+    extensions: makeNamespaceProxy<VeloomApi["extensions"]>(
+      {
+        listMcpServers: async () => [],
+        listPlugins: async () => [],
+        listSkills: async () => [],
+        listMarketplaceSources: async () => [],
+        listMailAccounts: async () => [],
+        listCalendarFeeds: async () => [],
+        listMarketplace: async () => ({
+          items: [],
+          discoveredInstalled: [],
+          sources: [],
+          fetchedAt: new Date().toISOString(),
+        }),
+      },
+      overrides.extensions
+    ),
+    settings: makeNamespaceProxy<VeloomApi["settings"]>(
+      {
+        getPreferences: async () => currentPrefs,
+        setPreferences: async (patch) => {
+          currentPrefs = {
+            ...currentPrefs,
+            ...patch,
+            notifications: { ...currentPrefs.notifications, ...(patch.notifications ?? {}) },
+          } as AppPreferences;
+          return currentPrefs;
+        },
+        getPermissionPolicy: async () => currentPolicy,
+        setPermissionPolicy: async (patch) => {
+          currentPolicy = { ...currentPolicy, ...patch };
+          return currentPolicy;
+        },
+        setThemeSource: async (theme) => ({
+          ok: true,
+          resolvedTheme: theme === "dark" ? "dark" : "light",
+        }),
+        getRuntimeEnvCheck: async () => DEFAULT_RUNTIME_ENV,
+        getStorageBreakdown: async () => DEFAULT_STORAGE_BREAKDOWN,
+        getBudgetStatus: async () => DEFAULT_BUDGET_STATUS,
+        pickDirectory: async () => null,
+        pickCliExecutable: async () => null,
+      },
+      overrides.settings
+    ),
+    usage: makeNamespaceProxy<VeloomApi["usage"]>(
+      {
+        getStats: async (range, projectId) => createEmptyUsageSummary(range, projectId ?? null),
+        probeOfficialClis: async () => [],
+      },
+      overrides.usage
+    ),
+    search: makeNamespaceProxy<VeloomApi["search"]>(
+      {
+        global: async () => [],
+      },
+      overrides.search
+    ),
+    loom2: makeNamespaceProxy<VeloomApi["loom2"]>(
+      {
+        core: coreBridge,
+        onUpdated: () => () => {},
+        onProgress: () => () => {},
+        onTrayNavigate: () => () => {},
+      },
+      overrides.loom2 ? { ...overrides.loom2, core: coreBridge } : undefined
+    ),
+    quickInbox: makeNamespaceProxy<VeloomApi["quickInbox"]>(
+      {
+        listDays: async () => [],
+        readDay: async () => null,
+        pickFiles: async () => [],
+        getDroppedFilePaths: () => [],
+        onContext: () => () => {},
+      },
+      overrides.quickInbox
+    ),
+    speech: makeNamespaceProxy<VeloomApi["speech"]>(
+      {
+        checkMicPermission: async () => ({ status: "granted", granted: true }),
+        onInstallProgress: () => () => {},
+        onSessionEvent: () => () => {},
+      },
+      overrides.speech
+    ),
+  };
+}
+
+/**
+ * Installs a mock VeloomApi into both VeloomClient and window.veloom (when present)
+ * and returns a clean restore callback for test teardown.
+ */
+export function installMockVeloomClient(overrides: VeloomClientOverrides = {}): {
+  client: VeloomApi;
+  restore: () => void;
+} {
+  const client = createMockVeloomClient(overrides);
+  const prevInjected = injectedClient;
+  const hasWindow = typeof window !== "undefined";
+  const prevDescriptor = hasWindow ? Object.getOwnPropertyDescriptor(window, "veloom") : undefined;
+
+  setVeloomClient(client);
+  if (hasWindow) {
+    Object.defineProperty(window, "veloom", {
+      configurable: true,
+      writable: true,
+      value: client,
+    });
+  }
+
+  return {
+    client,
+    restore: () => {
+      setVeloomClient(prevInjected);
+      if (hasWindow) {
+        if (prevDescriptor) {
+          Object.defineProperty(window, "veloom", prevDescriptor);
+        } else {
+          delete (window as { veloom?: VeloomApi }).veloom;
+        }
+      }
+    },
+  };
+}

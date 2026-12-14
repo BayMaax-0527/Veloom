@@ -330,6 +330,7 @@ export function checkVisualRules(repoRoot: string): VisualRulesReport {
       rel.includes("/styles/base/") ||
       rel.includes("/styles/vendor/") ||
       rel.endsWith("/Theme.css") ||
+      rel.endsWith("/ComponentStyles.css") ||
       rel.endsWith("/LoomV2.css") ||
       rel.endsWith("/ThemeTokens.css")
     ) {

@@ -20,7 +20,6 @@ import { pushFloatingToast } from "./FloatingToast.js";
 import { LoomCoverageCard } from "./LoomCoverageCard.js";
 import { saveBeforeLoomScopeChange } from "./LoomEditorSaves.js";
 import { QuickInboxHistoryCard } from "./QuickInboxHistoryCard.js";
-import "./CoreSettings.css";
 
 export type LoomSettingsSubTab = "models" | "sources" | "manage" | "updates" | "records";
 

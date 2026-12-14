@@ -1,0 +1,106 @@
+@layer components {
+  .wrapper {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--vl-space-1-5);
+    width: 100%;
+    border: 1px solid var(--vl-border);
+    border-radius: var(--vl-radius-sm);
+    background: var(--vl-input-major);
+    box-shadow: var(--vl-input-shadow);
+    color: var(--vl-ink);
+    transition:
+      border-color var(--vl-duration-fast) var(--vl-ease),
+      box-shadow var(--vl-duration-fast) var(--vl-ease);
+  }
+
+  .wrapper:focus-within {
+    border-color: var(--vl-focus-ring);
+    outline: 2px solid var(--vl-accent-soft);
+    outline-offset: 0;
+  }
+
+  .pill {
+    border-radius: var(--vl-radius-pill);
+  }
+
+  .invalid {
+    border-color: var(--vl-danger);
+  }
+
+  .disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+  }
+
+  .sizeSm {
+    height: var(--vl-control-sm);
+    padding: 0 var(--vl-space-2);
+  }
+
+  .sizeMd {
+    height: var(--vl-control-md);
+    padding: 0 var(--vl-space-3);
+  }
+
+  .sizeLg {
+    height: var(--vl-control-lg);
+    padding: 0 var(--vl-space-3);
+  }
+
+  .field {
+    flex: 1;
+    min-width: 0;
+    width: 100%;
+    border: 0;
+    outline: 0;
+    background: transparent;
+    color: var(--vl-ink);
+    font-family: inherit;
+    font-size: var(--vl-text-sm);
+    line-height: var(--vl-leading-tight);
+  }
+
+  .sizeSm .field {
+    font-size: var(--vl-text-xs);
+  }
+
+  .field::placeholder {
+    color: var(--vl-muted);
+  }
+
+  .field:disabled {
+    cursor: not-allowed;
+  }
+
+  .slot {
+    display: inline-flex;
+    align-items: center;
+    color: var(--vl-muted);
+    flex-shrink: 0;
+  }
+
+  .clearBtn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: var(--vl-control-xs);
+    height: var(--vl-control-xs);
+    padding: 0;
+    border: 0;
+    border-radius: var(--vl-radius-pill);
+    background: transparent;
+    color: var(--vl-muted);
+    cursor: pointer;
+  }
+
+  .clearBtn:hover {
+    background: var(--vl-hover);
+    color: var(--vl-ink);
+  }
+
+  .clearBtn:focus-visible {
+    outline: 2px solid var(--vl-focus-ring);
+    outline-offset: 1px;
+  }
+}

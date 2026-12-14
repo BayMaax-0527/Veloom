@@ -1,0 +1,33 @@
+@layer components {
+  .icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    line-height: 1;
+  }
+
+  .toneInherit {
+    color: inherit;
+  }
+
+  .toneDefault {
+    color: var(--vl-icon);
+  }
+
+  .toneMuted {
+    color: var(--vl-muted);
+  }
+
+  .toneAccent {
+    color: var(--vl-accent);
+  }
+
+  .toneDanger {
+    color: var(--vl-danger);
+  }
+
+  .toneSuccess {
+    color: var(--vl-success-ink);
+  }
+}

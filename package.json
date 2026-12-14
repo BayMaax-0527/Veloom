@@ -18,8 +18,10 @@
     "lint:all": "biome lint --reporter=summary",
     "format:check": "biome format",
     "typecheck": "tsx scripts/TypecheckAll.ts",
+    "test:ui": "vitest run --config packages/ui/VitestConfig.ts",
     "test:loom-eval": "tsx --test scripts/loom-eval/*.test.ts",
     "test:audit": "tsx --test scripts/*Regression.test.ts",
+    "visual:baseline": "tsx scripts/CaptureVisualBaseline.ts",
     "build:backend": "tsx scripts/Build.ts",
     "build:ui": "vite build --config packages/ui/ViteConfig.ts",
     "build": "npm run build:backend && npm run build:ui",
@@ -67,6 +69,7 @@
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.11",
+    "@testing-library/react": "^16.3.3",
     "@types/diff": "^7.0.2",
     "@types/node": "^22.15.0",
     "@types/react": "^19.2.0",
@@ -74,8 +77,10 @@
     "@vitejs/plugin-react": "^6.3.0",
     "electron": "^44.11.1",
     "esbuild": "^0.28.2",
+    "happy-dom": "^21.0.4",
     "tsx": "^4.23.15",
     "typescript": "^5.8.3",
-    "vite": "^8.4.0"
+    "vite": "^8.4.0",
+    "vitest": "^5.1.2"
   }
 }

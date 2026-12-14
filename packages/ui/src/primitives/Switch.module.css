@@ -1,0 +1,66 @@
+@layer components {
+  .root {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    flex-shrink: 0;
+    padding: var(--vl-space-0-5);
+    border: 0;
+    border-radius: var(--vl-radius-pill);
+    background: var(--vl-modal-switch-off);
+    cursor: pointer;
+    transition: background-color var(--vl-duration-normal) var(--vl-ease);
+  }
+
+  .root[data-state="checked"] {
+    background: var(--vl-modal-switch-on);
+  }
+
+  .root:focus-visible {
+    outline: 2px solid var(--vl-focus-ring);
+    outline-offset: 2px;
+  }
+
+  .root:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+
+  .sizeSm {
+    width: 30px;
+    height: 18px;
+  }
+
+  .sizeMd {
+    width: 36px;
+    height: 20px;
+  }
+
+  .thumb {
+    display: block;
+    border-radius: var(--vl-radius-pill);
+    background: var(--vl-switch-thumb-off);
+    box-shadow: var(--vl-switch-thumb-shadow);
+    transition: transform var(--vl-duration-normal) var(--vl-ease);
+  }
+
+  .sizeSm .thumb {
+    width: 14px;
+    height: 14px;
+    transform: translateX(0);
+  }
+
+  .sizeSm .thumb[data-state="checked"] {
+    transform: translateX(12px);
+  }
+
+  .sizeMd .thumb {
+    width: 16px;
+    height: 16px;
+    transform: translateX(0);
+  }
+
+  .sizeMd .thumb[data-state="checked"] {
+    transform: translateX(16px);
+  }
+}
