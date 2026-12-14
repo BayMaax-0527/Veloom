@@ -33,7 +33,7 @@ export const DialogContent = React.forwardRef<HTMLDivElement, DialogContentProps
           {children}
           {showCloseButton ? (
             <RadixDialog.Close asChild>
-              <button type="button" className={styles.closeBtn} aria-label={closeLabel}>
+              <button type="button" data-vl-primitive="dialog-close" className={styles.closeBtn} aria-label={closeLabel}>
                 <X size={16} strokeWidth={1.75} aria-hidden="true" />
               </button>
             </RadixDialog.Close>
@@ -61,7 +61,7 @@ export function DialogHeader({
       <div className={styles.titleBlock}>{children}</div>
       {showClose ? (
         <RadixDialog.Close asChild>
-          <button type="button" className={styles.closeBtn} aria-label={closeLabel}>
+          <button type="button" data-vl-primitive="dialog-close" className={styles.closeBtn} aria-label={closeLabel}>
             <X size={16} strokeWidth={1.75} aria-hidden="true" />
           </button>
         </RadixDialog.Close>

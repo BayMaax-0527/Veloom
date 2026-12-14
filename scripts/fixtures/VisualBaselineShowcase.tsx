@@ -554,14 +554,15 @@ function ScenePrimitivesShowcase() {
       }}
     >
       <section style={{ display: "flex", flexDirection: "column", gap: 16, minWidth: 0 }}>
-        <h2 style={{ margin: 0, fontSize: "var(--vl-text-lg)" }}>Buttons · Badges · Switches · Icons</h2>
+        <h2 style={{ margin: 0, fontSize: "var(--vl-text-lg)" }}>Capsule Buttons · Badges · Switches · Icons</h2>
         <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center" }}>
-          <Button variant="primary" size="md">主要操作</Button>
-          <Button variant="secondary" size="md">次要操作</Button>
+          <Button variant="primary" size="lg">主要操作</Button>
+          <Button variant="secondary" size="lg">次要胶囊</Button>
+          <Button variant="accent" size="md">强调操作</Button>
           <Button variant="ghost" size="md">幽灵按钮</Button>
           <Button variant="danger" size="md">危险操作</Button>
           <Button variant="primary" size="sm" loading>处理中</Button>
-          <Button variant="secondary" size="md" iconOnly aria-label="设置">
+          <Button variant="secondary" size="lg" iconOnly aria-label="设置">
             <Icon as={Settings} size="sm" />
           </Button>
         </div>
@@ -580,32 +581,32 @@ function ScenePrimitivesShowcase() {
           <Icon as={CheckCircle2} size="md" tone="success" label="成功图标" />
           <Icon as={Bell} size="md" tone="muted" label="通知图标" />
         </div>
-        <Tabs defaultValue="seg1" variant="segmented">
-          <TabsList aria-label="分段切换示例">
+        <Tabs defaultValue="seg1" variant="capsule">
+          <TabsList aria-label="标准胶囊分段示例">
             <TabsTrigger value="seg1">全部事项</TabsTrigger>
             <TabsTrigger value="seg2">待审阅</TabsTrigger>
             <TabsTrigger value="seg3">已归档</TabsTrigger>
           </TabsList>
-          <TabsContent value="seg1">分段 Tab 面板内容（CSS Modules 隔离渲染）</TabsContent>
+          <TabsContent value="seg1">标准胶囊分段 Tab 面板（36px 悬浮胶囊 + 柔色滑块）</TabsContent>
           <TabsContent value="seg2">待审阅内容</TabsContent>
           <TabsContent value="seg3">已归档内容</TabsContent>
         </Tabs>
       </section>
 
       <section style={{ display: "flex", flexDirection: "column", gap: 16, minWidth: 0 }}>
-        <h2 style={{ margin: 0, fontSize: "var(--vl-text-lg)" }}>Inputs · Underline Tabs · Popover</h2>
+        <h2 style={{ margin: 0, fontSize: "var(--vl-text-lg)" }}>Capsule Search · Compact Tabs · Popover</h2>
         <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-          <SearchInput aria-label="全局筛选" value={search} onValueChange={setSearch} placeholder="输入关键词..." />
+          <SearchInput aria-label="全局筛选" size="lg" value={search} onValueChange={setSearch} placeholder="输入关键词..." />
           <Input aria-label="常规输入" defaultValue="https://api.example.com/v1" />
           <Input aria-label="错误输入" invalid defaultValue="格式无效的代理地址" />
         </div>
-        <Tabs defaultValue="u1" variant="underline">
-          <TabsList aria-label="下划线切换示例">
+        <Tabs defaultValue="u1" variant="compact">
+          <TabsList aria-label="紧凑胶囊分段示例">
             <TabsTrigger value="u1">概览</TabsTrigger>
             <TabsTrigger value="u2">依赖与权限</TabsTrigger>
             <TabsTrigger value="u3">诊断日志</TabsTrigger>
           </TabsList>
-          <TabsContent value="u1">下划线 Tab 面板内容</TabsContent>
+          <TabsContent value="u1">紧凑胶囊分段 Tab 面板（32px 设置/弹窗内嵌密度）</TabsContent>
           <TabsContent value="u2">依赖与权限说明</TabsContent>
           <TabsContent value="u3">持久化脱敏日志</TabsContent>
         </Tabs>

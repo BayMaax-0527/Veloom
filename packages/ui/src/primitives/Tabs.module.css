@@ -5,92 +5,97 @@
     gap: var(--vl-space-3);
   }
 
-  .listSegmented {
+  /* Faithful to Veloom floating capsule segmented bar (.vl-capsule-seg / .vl-segmented) */
+  .list {
     display: inline-flex;
     align-items: center;
     gap: var(--vl-space-0-5);
-    padding: var(--vl-space-0-5);
-    border: 1px solid var(--vl-border-l2);
-    border-radius: var(--vl-radius-pill);
-    background: var(--vl-selector-bg);
     width: fit-content;
+    max-width: 100%;
+    border-radius: var(--vl-radius-pill);
+    corner-shape: round;
+    background: var(--vl-capsule-bg);
+    border: var(--vl-border-width) solid var(--vl-capsule-stroke);
+    box-shadow: var(--vl-capsule-shadow);
+    box-sizing: border-box;
+    transition:
+      box-shadow var(--vl-duration-normal) var(--vl-ease),
+      border-color var(--vl-duration-normal) var(--vl-ease);
   }
 
-  .listUnderline {
-    display: flex;
-    align-items: center;
-    gap: var(--vl-space-4);
-    border-bottom: 1px solid var(--vl-border-l2);
+  .list:hover {
+    box-shadow: var(--vl-capsule-shadow-hover);
   }
 
-  .triggerSegmented {
+  .listCapsule {
+    height: var(--vl-capsule-height);
+    padding: var(--vl-space-1);
+  }
+
+  .listCompact {
+    height: var(--vl-control-lg);
+    padding: var(--vl-space-0-5);
+  }
+
+  .trigger {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    gap: var(--vl-space-1-5);
-    height: var(--vl-control-sm);
-    padding: 0 var(--vl-space-3);
+    gap: var(--vl-space-1);
+    height: 100%;
     border: 0;
     border-radius: var(--vl-radius-pill);
+    corner-shape: round;
     background: transparent;
     color: var(--vl-ink-2);
     font-family: inherit;
-    font-size: var(--vl-text-xs);
-    font-weight: var(--vl-weight-medium);
+    font-weight: var(--vl-weight-regular);
     line-height: var(--vl-leading-tight);
+    white-space: nowrap;
     cursor: pointer;
     transition:
       background-color var(--vl-duration-fast) var(--vl-ease),
-      color var(--vl-duration-fast) var(--vl-ease);
+      color var(--vl-duration-fast) var(--vl-ease),
+      box-shadow var(--vl-duration-fast) var(--vl-ease),
+      transform var(--vl-duration-fast) var(--vl-ease);
   }
 
-  .triggerSegmented:hover:not(:disabled) {
-    color: var(--vl-ink);
+  .triggerCapsule {
+    padding: 0 var(--vl-space-3);
+    font-size: var(--vl-text-sm);
   }
 
-  .triggerSegmented[data-state="active"] {
-    background: var(--vl-surface);
+  .triggerCompact {
+    padding: 0 var(--vl-space-2);
+    font-size: var(--vl-text-xs);
+  }
+
+  .trigger:hover:not(:disabled) {
     color: var(--vl-ink);
+    background: var(--vl-hover);
+  }
+
+  .trigger:active:not(:disabled) {
+    transform: scale(0.965);
+  }
+
+  .trigger[data-state="active"] {
+    background: var(--vl-capsule-thumb-bg);
+    color: var(--vl-ink);
+    font-weight: var(--vl-weight-medium);
     box-shadow: var(--vl-capsule-thumb-shadow);
   }
 
-  .triggerUnderline {
-    position: relative;
-    display: inline-flex;
-    align-items: center;
-    gap: var(--vl-space-1-5);
-    padding: var(--vl-space-2) var(--vl-space-0-5);
-    border: 0;
-    border-bottom: 2px solid transparent;
-    background: transparent;
-    color: var(--vl-ink-2);
-    font-family: inherit;
-    font-size: var(--vl-text-sm);
-    font-weight: var(--vl-weight-medium);
-    line-height: var(--vl-leading-tight);
-    cursor: pointer;
-    transition:
-      color var(--vl-duration-fast) var(--vl-ease),
-      border-color var(--vl-duration-fast) var(--vl-ease);
+  .trigger[data-state="active"]:hover:not(:disabled) {
+    background: var(--vl-capsule-thumb-bg);
   }
 
-  .triggerUnderline:hover:not(:disabled) {
-    color: var(--vl-ink);
-  }
-
-  .triggerUnderline[data-state="active"] {
-    color: var(--vl-accent);
-    border-bottom-color: var(--vl-accent);
-  }
-
-  .triggerSegmented:focus-visible,
-  .triggerUnderline:focus-visible {
+  .trigger:focus-visible {
     outline: 2px solid var(--vl-focus-ring);
     outline-offset: 2px;
   }
 
-  .triggerSegmented:disabled,
-  .triggerUnderline:disabled {
+  .trigger:disabled {
     opacity: 0.45;
     cursor: not-allowed;
   }

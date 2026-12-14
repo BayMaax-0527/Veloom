@@ -4,19 +4,28 @@
     align-items: center;
     justify-content: center;
     gap: var(--vl-space-1-5);
-    border: 1px solid transparent;
+    border: var(--vl-border-width) solid transparent;
     border-radius: var(--vl-radius-pill);
+    corner-shape: round;
     font-family: inherit;
-    font-weight: var(--vl-weight-medium);
+    font-weight: var(--vl-weight-regular);
     line-height: var(--vl-leading-tight);
     white-space: nowrap;
+    flex-shrink: 0;
     cursor: pointer;
     user-select: none;
+    box-sizing: border-box;
     transition:
-      background-color var(--vl-duration-fast) var(--vl-ease),
-      border-color var(--vl-duration-fast) var(--vl-ease),
-      color var(--vl-duration-fast) var(--vl-ease),
-      opacity var(--vl-duration-fast) var(--vl-ease);
+      background-color var(--vl-duration-normal) var(--vl-ease),
+      border-color var(--vl-duration-normal) var(--vl-ease),
+      color var(--vl-duration-normal) var(--vl-ease),
+      box-shadow var(--vl-duration-normal) var(--vl-ease),
+      opacity var(--vl-duration-fast) var(--vl-ease),
+      transform var(--vl-duration-fast) var(--vl-ease);
+  }
+
+  .button:active:not(:disabled) {
+    transform: scale(0.975);
   }
 
   .button:focus-visible {
@@ -25,71 +34,99 @@
   }
 
   .button:disabled {
-    opacity: 0.48;
+    opacity: 0.45;
     cursor: not-allowed;
     pointer-events: none;
   }
 
   .sizeSm {
-    height: var(--vl-control-sm);
-    padding: 0 var(--vl-space-2);
+    height: var(--vl-control-md);
+    padding: 0 var(--vl-space-3);
     font-size: var(--vl-text-xs);
+    gap: var(--vl-space-1);
   }
 
   .sizeMd {
-    height: var(--vl-control-md);
+    height: var(--vl-control-lg);
     padding: 0 var(--vl-space-3);
     font-size: var(--vl-text-sm);
+    gap: var(--vl-space-1-5);
   }
 
   .sizeLg {
-    height: var(--vl-control-lg);
+    height: var(--vl-capsule-height);
     padding: 0 var(--vl-space-4);
-    font-size: var(--vl-text-sm);
+    font-size: var(--vl-capsule-font-size);
+    gap: var(--vl-space-2);
   }
 
   .iconOnly {
     padding: 0;
+    gap: 0;
+    border-radius: 50%;
+    corner-shape: round;
+    aspect-ratio: 1;
   }
 
   .iconOnly.sizeSm {
-    width: var(--vl-control-sm);
-  }
-
-  .iconOnly.sizeMd {
     width: var(--vl-control-md);
   }
 
-  .iconOnly.sizeLg {
+  .iconOnly.sizeMd {
     width: var(--vl-control-lg);
   }
 
+  .iconOnly.sizeLg {
+    width: var(--vl-capsule-height);
+  }
+
+  /* Faithful to Veloom monochrome high-contrast capsule (.vl-capsule-primary / .vl-modal-pill-btn.is-primary) */
   .variantPrimary {
-    background: var(--vl-accent);
-    color: var(--vl-on-accent);
-    border-color: var(--vl-accent);
+    background: var(--primary-bg);
+    color: var(--primary-fg);
+    border-color: transparent;
+    font-weight: var(--vl-weight-medium);
+    box-shadow: var(--vl-capsule-primary-shadow);
   }
 
   .variantPrimary:hover:not(:disabled) {
-    background: var(--vl-accent-hover);
-    border-color: var(--vl-accent-hover);
+    background: var(--primary-bg-hover);
+    border-color: transparent;
+    box-shadow: var(--vl-capsule-primary-shadow);
   }
 
+  /* Faithful to Veloom Liquid Glass neutral capsule (.vl-capsule-neutral / .vl-modal-pill-btn) */
   .variantSecondary {
-    background: var(--vl-surface);
+    background: var(--vl-capsule-bg);
     color: var(--vl-ink);
-    border-color: var(--vl-border);
+    border-color: var(--vl-capsule-stroke);
+    box-shadow: var(--vl-capsule-shadow);
   }
 
   .variantSecondary:hover:not(:disabled) {
-    background: var(--vl-hover);
-    border-color: var(--vl-border-strong);
+    background: color-mix(in srgb, var(--vl-capsule-bg), var(--vl-ink) 3.5%);
+    border-color: var(--vl-border-l3);
+    box-shadow: var(--vl-capsule-shadow-hover);
+  }
+
+  .variantAccent {
+    background: var(--vl-accent);
+    color: var(--vl-on-accent);
+    border-color: transparent;
+    font-weight: var(--vl-weight-medium);
+    box-shadow: var(--vl-capsule-primary-shadow);
+  }
+
+  .variantAccent:hover:not(:disabled) {
+    background: var(--vl-accent-hover);
+    border-color: transparent;
   }
 
   .variantGhost {
     background: transparent;
     color: var(--vl-ink-2);
     border-color: transparent;
+    box-shadow: none;
   }
 
   .variantGhost:hover:not(:disabled) {
@@ -97,16 +134,18 @@
     color: var(--vl-ink);
   }
 
+  /* Faithful to .vl-modal-pill-btn.is-danger */
   .variantDanger {
-    background: var(--vl-danger-soft);
-    color: var(--vl-danger);
-    border-color: var(--vl-danger-border);
+    background: var(--vl-danger);
+    color: var(--vl-on-danger);
+    border-color: transparent;
+    font-weight: var(--vl-weight-medium);
+    box-shadow: 0 2px 8px color-mix(in srgb, var(--vl-danger) 22%, transparent);
   }
 
   .variantDanger:hover:not(:disabled) {
-    background: var(--vl-danger);
-    color: var(--vl-on-danger);
-    border-color: var(--vl-danger);
+    opacity: 0.9;
+    border-color: transparent;
   }
 
   .spinner {

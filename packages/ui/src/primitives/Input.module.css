@@ -4,27 +4,45 @@
     align-items: center;
     gap: var(--vl-space-1-5);
     width: 100%;
-    border: 1px solid var(--vl-border);
+    border: var(--vl-border-width) solid var(--vl-border);
     border-radius: var(--vl-radius-sm);
     background: var(--vl-input-major);
     box-shadow: var(--vl-input-shadow);
     color: var(--vl-ink);
+    box-sizing: border-box;
     transition:
       border-color var(--vl-duration-fast) var(--vl-ease),
-      box-shadow var(--vl-duration-fast) var(--vl-ease);
+      box-shadow var(--vl-duration-normal) var(--vl-ease);
   }
 
   .wrapper:focus-within {
-    border-color: var(--vl-focus-ring);
-    outline: 2px solid var(--vl-accent-soft);
-    outline-offset: 0;
+    border-color: var(--vl-border-strong);
+    box-shadow: var(--vl-capsule-shadow-hover);
   }
 
+  /* Faithful to Veloom floating search capsule (.vl-capsule-search) */
   .pill {
     border-radius: var(--vl-radius-pill);
+    corner-shape: round;
+    background: var(--vl-capsule-bg);
+    border-color: var(--vl-capsule-stroke);
+    box-shadow: var(--vl-capsule-shadow);
+  }
+
+  .pill:hover:not(.disabled) {
+    box-shadow: var(--vl-capsule-shadow-hover);
+  }
+
+  .pill:focus-within {
+    border-color: var(--vl-border-strong);
+    box-shadow: var(--vl-capsule-shadow-hover);
   }
 
   .invalid {
+    border-color: var(--vl-danger);
+  }
+
+  .invalid:focus-within {
     border-color: var(--vl-danger);
   }
 
@@ -34,17 +52,17 @@
   }
 
   .sizeSm {
-    height: var(--vl-control-sm);
-    padding: 0 var(--vl-space-2);
-  }
-
-  .sizeMd {
     height: var(--vl-control-md);
     padding: 0 var(--vl-space-3);
   }
 
-  .sizeLg {
+  .sizeMd {
     height: var(--vl-control-lg);
+    padding: 0 var(--vl-space-3);
+  }
+
+  .sizeLg {
+    height: var(--vl-capsule-height);
     padding: 0 var(--vl-space-3);
   }
 

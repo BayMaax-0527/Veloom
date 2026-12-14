@@ -22,7 +22,7 @@ export const Switch = React.forwardRef<HTMLButtonElement, SwitchProps>(function 
     .join(" ");
 
   return (
-    <RadixSwitch.Root ref={ref} className={classes} {...rest}>
+    <RadixSwitch.Root ref={ref} data-vl-primitive="switch" className={classes} {...rest}>
       <RadixSwitch.Thumb className={styles.thumb} />
     </RadixSwitch.Root>
   );

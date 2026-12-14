@@ -1,7 +1,7 @@
 import React from "react";
 import styles from "./Button.module.css";
 
-export type ButtonVariant = "primary" | "secondary" | "ghost" | "danger";
+export type ButtonVariant = "primary" | "secondary" | "accent" | "ghost" | "danger";
 export type ButtonSize = "sm" | "md" | "lg";
 
 export interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
@@ -14,6 +14,7 @@ export interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElemen
 const VARIANT_CLASS: Record<ButtonVariant, string> = {
   primary: styles.variantPrimary,
   secondary: styles.variantSecondary,
+  accent: styles.variantAccent,
   ghost: styles.variantGhost,
   danger: styles.variantDanger,
 };
@@ -52,6 +53,7 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(function 
     <button
       ref={ref}
       type={type}
+      data-vl-primitive="button"
       className={classes}
       disabled={disabled || loading}
       aria-busy={loading || undefined}

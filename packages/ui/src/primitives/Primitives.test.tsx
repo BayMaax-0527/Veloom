@@ -77,9 +77,9 @@ describe("Veloom UI Primitives", () => {
     expect(onChange).toHaveBeenCalledWith(true);
   });
 
-  it("Tabs switches panels and updates aria-selected in segmented and underline modes", () => {
+  it("Tabs switches panels and updates aria-selected in capsule and compact modes", () => {
     render(
-      <Tabs defaultValue="general" variant="segmented">
+      <Tabs defaultValue="general" variant="capsule">
         <TabsList aria-label="设置分组">
           <TabsTrigger value="general">通用</TabsTrigger>
           <TabsTrigger value="security">安全</TabsTrigger>

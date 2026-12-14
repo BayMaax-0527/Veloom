@@ -16,7 +16,7 @@
     width: min(520px, calc(100vw - 32px));
     max-height: calc(100vh - 48px);
     transform: translate(-50%, -50%);
-    border: 1px solid var(--vl-modal-stroke);
+    border: var(--vl-border-width) solid var(--vl-modal-stroke);
     border-radius: var(--vl-radius-lg);
     background: var(--vl-modal-canvas);
     color: var(--vl-ink);

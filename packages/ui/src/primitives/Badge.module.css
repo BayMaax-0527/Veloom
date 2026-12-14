@@ -3,8 +3,9 @@
     display: inline-flex;
     align-items: center;
     gap: var(--vl-space-1);
-    border: 1px solid transparent;
+    border: var(--vl-border-width) solid transparent;
     border-radius: var(--vl-radius-pill);
+    corner-shape: round;
     font-weight: var(--vl-weight-medium);
     line-height: var(--vl-leading-tight);
     white-space: nowrap;

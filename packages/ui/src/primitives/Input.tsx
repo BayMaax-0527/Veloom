@@ -53,6 +53,7 @@ export const Input = React.forwardRef<HTMLInputElement, InputProps>(function Inp
       ) : null}
       <input
         ref={ref}
+        data-vl-primitive="input"
         className={[styles.field, className ?? ""].filter(Boolean).join(" ")}
         disabled={disabled}
         aria-invalid={invalid || undefined}
@@ -87,6 +88,7 @@ export const SearchInput = React.forwardRef<HTMLInputElement, SearchInputProps>(
         value && !disabled ? (
           <button
             type="button"
+            data-vl-primitive="input-clear"
             className={styles.clearBtn}
             aria-label={clearLabel}
             onClick={() => onValueChange("")}
