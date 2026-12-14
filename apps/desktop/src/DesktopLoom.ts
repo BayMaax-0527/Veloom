@@ -44,6 +44,7 @@ export class DesktopLoom implements LoomCoreBridge, SnapshotPort {
   private failure = "";
   private opening = false;
   private closing = false;
+  private accessInFlight?: Promise<Access>;
   private epoch = 0;
   private backgroundOnly = false;
   private authorized = false;
@@ -187,7 +188,16 @@ export class DesktopLoom implements LoomCoreBridge, SnapshotPort {
   }
 
   /** Source identity changes can only reduce access. A fresh, explicit selection is required to expand it. */
-  private async access(): Promise<Access> {
+  private access(): Promise<Access> {
+    if (this.accessInFlight) return this.accessInFlight;
+    const pending = this.resolveAccess().finally(() => {
+      if (this.accessInFlight === pending) this.accessInFlight = undefined;
+    });
+    this.accessInFlight = pending;
+    return pending;
+  }
+
+  private async resolveAccess(): Promise<Access> {
     const previous = await this.client.call("auth");
     const access = await findAccess(this.rt, previous.selection, previous.revision, false, previous);
     if (hash(previous.bindings) !== hash(access.auth.bindings) ||
@@ -592,9 +602,16 @@ export class DesktopLoom implements LoomCoreBridge, SnapshotPort {
   // Backup callbacks execute while the configuration store is locked. Never re-enter that lock.
   async snapshot() { return this.client.call("backup"); }
   async restore(value: CoreBackup) {
-    const result = await this.client.call("restore", value);
-    this.epoch++;
-    this.clearReviews();
-    return result;
+    this.delivery?.suspend();
+    try {
+      await this.delivery?.invalidate();
+      await this.stopRun("cancel").catch(() => {});
+      const result = await this.client.call("restore", value);
+      this.epoch++;
+      this.clearReviews();
+      return result;
+    } finally {
+      this.syncDelivery();
+    }
   }
 }

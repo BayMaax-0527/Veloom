@@ -38,7 +38,10 @@ export class CoreWorkerClient {
     finally { this.calls.delete(job.id); }
     if (this.fault || controller.signal.aborted) return;
     try { this.worker.postMessage(reply); }
-    catch { this.worker.postMessage({ type: "answer", id: job.id, error: "服务响应无法传递，已保留断点" }); }
+    catch {
+      try { this.worker.postMessage({ type: "answer", id: job.id, error: "服务响应无法传递，已保留断点" }); }
+      catch { /* Worker already exited or closed port */ }
+    }
   }
 
   private fail(reason: string) {
@@ -67,8 +70,16 @@ export class CoreWorkerClient {
   async close() {
     if (this.stopping) return this.stopping;
     if (this.fault) return;
-    const done = this.call("stop");
-    this.stopping = done.finally(async () => { await this.worker.terminate(); });
+    for (const handler of this.calls.values()) handler.abort();
+    this.calls.clear();
+    const done = this.call("stop").catch(() => {});
+    const timeout = new Promise<void>((resolve) => {
+      const t = setTimeout(resolve, 5000);
+      t.unref?.();
+    });
+    this.stopping = Promise.race([done, timeout]).finally(async () => {
+      await this.worker.terminate().catch(() => {});
+    });
     return this.stopping;
   }
 }

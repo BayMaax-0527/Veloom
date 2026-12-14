@@ -236,9 +236,12 @@ async function run(job: Job) {
     }
     case "stop": {
       stopping = true;
-      cancel(false);
-      try { await active?.finished; }
-      finally { db.close(); }
+      try {
+        cancel(false);
+        await active?.finished;
+      } finally {
+        db.close();
+      }
       return;
     }
   }

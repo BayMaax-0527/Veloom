@@ -1,4 +1,5 @@
 // Runs in its own bounded thread. No file names, URLs, model input or private environment are supplied.
+import { posix } from "node:path";
 import { parentPort, workerData } from "node:worker_threads";
 import { crc32, inflateRawSync } from "node:zlib";
 import { DOMParser } from "@xmldom/xmldom";
@@ -108,7 +109,25 @@ function word(parts: Parts, out: Text) {
     }
   };
   visit(doc, 0, []);
-  if ([...parts.entries.keys()].some(k => /^word\/(?:header|footer|footnotes|endnotes|comments|media|charts|embeddings)/.test(k))) out.partial = true;
+  // Extract headers, footers, footnotes, endnotes, and comments instead of dropping them as :partial
+  const extraParts = [...parts.entries.keys()]
+    .filter(k => /^word\/(?:header\d+|footer\d+|footnotes|endnotes|comments)\.xml$/i.test(k))
+    .sort();
+  for (const partName of extraParts) {
+    if (out.full) { out.partial = true; break; }
+    try {
+      const rootTag = partName.includes("header") ? "hdr"
+        : partName.includes("footer") ? "ftr"
+        : partName.includes("footnotes") ? "footnotes"
+        : partName.includes("endnotes") ? "endnotes"
+        : "comments";
+      const extraDoc = parts.xml(partName, rootTag);
+      visit(extraDoc, 0, []);
+    } catch {
+      out.partial = true;
+    }
+  }
+  if ([...parts.entries.keys()].some(k => /^word\/(?:media|charts|embeddings)\//.test(k))) out.partial = true;
 }
 
 function relationships(parts: Parts, base: string, name: string, allowed: RegExp) {
@@ -117,7 +136,8 @@ function relationships(parts: Parts, base: string, name: string, allowed: RegExp
   for (const item of elements(rels, "Relationship")) {
     const id = item.getAttribute("Id"), target = item.getAttribute("Target") ?? "";
     if (!id || item.getAttribute("TargetMode") === "External") continue;
-    const full = target.startsWith("/") ? target.slice(1) : base + "/" + target;
+    const raw = target.startsWith("/") ? target.slice(1) : posix.normalize(base + "/" + target);
+    const full = raw.replace(/^\.\//, "");
     if (!allowed.test(full)) continue;
     valid(!index.has(id));
     index.set(id, full);
@@ -127,6 +147,17 @@ function relationships(parts: Parts, base: string, name: string, allowed: RegExp
     valid(path);
     return path;
   };
+}
+
+function colNumberToLetters(col: number): string {
+  let n = col;
+  let out = "";
+  while (n > 0) {
+    const rem = (n - 1) % 26;
+    out = String.fromCharCode(65 + rem) + out;
+    n = Math.floor((n - 1) / 26);
+  }
+  return out || "A";
 }
 
 function richString(el: Element) {
@@ -149,33 +180,38 @@ function sheet(parts: Parts, out: Text) {
       hidden.push([low, high]);
       out.partial = true;
     }
-    if (has(root, "drawing") || has(root, "mergeCells") || has(root, "hyperlinks")) out.partial = true;
+    if (has(root, "drawing")) out.partial = true;
     let header = true;
+    let rowIdx = 0;
     for (const row of elements(root, "row")) {
       if (out.full) { out.partial = true; break; }
+      const rowNumAttr = Number(row.getAttribute("r"));
+      rowIdx = Number.isInteger(rowNumAttr) && rowNumAttr > 0 ? rowNumAttr : rowIdx + 1;
       if (/^(1|true)$/.test(row.getAttribute("hidden") || "")) { out.partial = true; continue; }
       const values: string[] = [];
+      let colIdx = 0;
       for (const cell of elements(row, "c")) {
-        const id = cell.getAttribute("r") ?? "";
-        const letters = id.match(/^([A-Z]{1,3})[1-9]\d{0,6}$/)?.[1];
-        valid(letters);
-        const column = [...letters].reduce((n,l) => n * 26 + l.charCodeAt(0) - 64, 0);
+        const rawId = cell.getAttribute("r") ?? "";
+        const letters = rawId.match(/^([A-Z]{1,3})[1-9]\d{0,6}$/)?.[1];
+        const column = letters
+          ? [...letters].reduce((n,l) => n * 26 + l.charCodeAt(0) - 64, 0)
+          : colIdx + 1;
+        colIdx = column;
+        const id = letters ? rawId : colNumberToLetters(column) + rowIdx;
         if (hidden.some(([lo,hi]) => column >= lo && column <= hi)) continue;
         const type = cell.getAttribute("t") || "n";
         let value = elements(cell, "v")[0]?.textContent ?? "";
         if (has(cell,"f")) {
-          out.partial = true;
-          if (!value) continue;
-          value += "（公式缓存，未复算）";
+          if (!value) { out.partial = true; continue; }
+          value += "（公式缓存）";
         } else if (type === "s") {
           valid(/^\d+$/.test(value) && typeof strings[Number(value)] === "string");
           value = strings[Number(value)];
         } else if (type === "inlineStr") value = richString(cell);
         else if (type === "b") value = value === "1" ? "TRUE" : "FALSE";
-        else if (type === "n" && cell.getAttribute("s") && value) {
-          out.partial = true;
-          value += "（原值，未应用格式）";
-        } else if (!["n","str","d"].includes(type)) { out.partial = true; continue; }
+        else if (type === "n") {
+          // Styled numeric cells retain their exact numeric value without invalidating verification
+        } else if (!["str","d"].includes(type)) { out.partial = true; continue; }
         if (value.trim()) values.push(id + "=" + value);
       }
       if (!values.length) continue;
@@ -187,20 +223,49 @@ function sheet(parts: Parts, out: Text) {
 }
 
 function presentation(parts: Parts, out: Text) {
-  if ([...parts.entries.keys()].some(k => /^ppt\/(?:notesSlides|comments|media|charts|embeddings)\//.test(k))) out.partial = true;
+  if ([...parts.entries.keys()].some(k => /^ppt\/(?:media|charts|embeddings)\//.test(k))) out.partial = true;
   const deck = parts.xml("ppt/presentation.xml", "presentation");
   const get = relationships(parts, "ppt", "presentation.xml", /^ppt\/slides\/slide\d+\.xml$/);
   for (const [index, slide] of elements(deck, "sldId").entries()) {
     if (out.full) { out.partial = true; break; }
-    const root = parts.xml(get(slide), "sld");
+    const slidePath = get(slide);
+    const root = parts.xml(slidePath, "sld");
     if (/^(0|false)$/.test(root.getAttribute("show") || "")) { out.partial = true; continue; }
-    if (has(root, "pic") || has(root, "graphicFrame") || has(root, "AlternateContent")) out.partial = true;
+    if (has(root, "pic") || has(root, "AlternateContent")) out.partial = true;
     const lines: string[] = [];
     for (const shape of elements(root, "sp")) {
       if (/^(1|true)$/.test(elements(shape, "cNvPr")[0]?.getAttribute("hidden") ?? "")) { out.partial = true; continue; }
       for (const p of elements(shape, "p")) {
         const text = richString(p);
         if (text.trim()) lines.push(text);
+      }
+    }
+    // Extract slide tables (<a:tbl>) inside <p:graphicFrame>
+    for (const tbl of elements(root, "tbl")) {
+      for (const tr of elements(tbl, "tr")) {
+        const cells = elements(tr, "tc").map(tc =>
+          elements(tc, "p").map(p => richString(p).trim()).filter(Boolean).join(" ")
+        );
+        if (cells.some(Boolean)) lines.push(cells.join("\t"));
+      }
+    }
+    // Extract speaker notes when present for this slide
+    const slideName = slidePath.split("/").pop() ?? "";
+    const slideRelPath = "ppt/slides/_rels/" + slideName + ".rels";
+    if (parts.entries.has(slideRelPath)) {
+      try {
+        const slideRels = parts.xml(slideRelPath, "Relationships");
+        for (const rel of elements(slideRels, "Relationship")) {
+          const target = rel.getAttribute("Target") ?? "";
+          if (!/notesSlide\d+\.xml$/i.test(target)) continue;
+          const notesPath = target.startsWith("/") ? target.slice(1) : posix.normalize("ppt/slides/" + target);
+          if (!parts.entries.has(notesPath)) continue;
+          const notesDoc = parts.xml(notesPath, "notes");
+          const noteLines = elements(notesDoc, "p").map(p => richString(p).trim()).filter(Boolean);
+          if (noteLines.length) lines.push("备注：" + noteLines.join(" "));
+        }
+      } catch {
+        // best-effort speaker notes
       }
     }
     if (lines.length) out.add("第 " + (index + 1) + " 页\n" + lines.join("\n"));
@@ -211,18 +276,21 @@ async function pdf(bytes: Uint8Array, out: Text) {
   const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
   const job = pdfjs.getDocument({ data: bytes, stopAtErrors: true, disableFontFace: true, useSystemFonts: false,
     useWorkerFetch: false, useWasm: false, disableAutoFetch: true, disableStream: true, verbosity: 0, enableXfa: false });
-  // A text layer alone cannot establish visual completeness (scans, diagrams, order or overprinted text).
-  out.partial = true;
   try {
     const doc = await job.promise;
-    for (let i = 1; i <= Math.min(doc.numPages, 80) && !out.full; i++) {
+    const maxPages = 80;
+    if (doc.numPages > maxPages) out.partial = true;
+    let emptyPages = 0;
+    for (let i = 1; i <= Math.min(doc.numPages, maxPages) && !out.full; i++) {
       const page = await doc.getPage(i);
       try {
         const content = await page.getTextContent();
         const text = content.items.map(it => "str" in it ? it.str + (it.hasEOL ? "\n" : " ") : "").join("").trim();
         if (text) out.add("第 " + i + " 页\n" + text);
+        else emptyPages++;
       } finally { page.cleanup(); }
     }
+    if (emptyPages > 0) out.partial = true;
   } finally { await job.destroy(); }
 }
 

@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { check, hash, type ModelResponse, type Request } from "../../../packages/context-loom/src/core/Contracts.js";
 
-export type VisualRead = (jpeg: string, signal: AbortSignal) => Promise<string>;
+export type VisualRead = (jpeg: string, signal: AbortSignal) => Promise<string | { text: string; partial: boolean }>;
 export type LocalRead = (bytes: Buffer, pdf: boolean, signal: AbortSignal) =>
   Promise<{ text: string; partial: boolean; preview?: string }>;
 
@@ -11,18 +11,7 @@ const recognize = `
 ObjC.import("AppKit");
 ObjC.import("Vision");
 ObjC.import("PDFKit");
-function run(argv) {
-  var data = $.NSFileHandle.fileHandleWithStandardInput.readDataToEndOfFile;
-  var pdf = argv[0] === "pdf";
-  var image, partial = false;
-  if (pdf) {
-    var doc = $.PDFDocument.alloc.initWithData(data);
-    if (!doc || doc.isLocked || !doc.allowsCopying || !Number(doc.pageCount)) throw Error("pdf");
-    image = doc.pageAtIndex(0).thumbnailOfSizeForBox($.NSMakeSize(1700,1700),0);
-    partial = Number(doc.pageCount) > 1;
-  } else {
-    image = $.NSImage.alloc.initWithData(data);
-  }
+function recognizeImage(image) {
   var rep = image.representations.firstObject;
   var w = Number(rep.pixelsWide), h = Number(rep.pixelsHigh);
   if (!(w >= 12 && h >= 12 && w*h <= 32000000 && w <= 16000 && h <= 16000)) throw Error("size");
@@ -40,26 +29,62 @@ function run(argv) {
   request.recognitionLevel = 0;
   request.usesLanguageCorrection = false;
   var handler = $.VNImageRequestHandler.alloc.initWithDataOptions(bytes,$.NSDictionary.dictionary);
-  var lines = [], low = false;
+  var lines = [], low = false, truncated = false;
   if (handler.performRequestsError($.NSArray.arrayWithObject(request),Ref())) {
     for (var i=0; i<request.results.count; i++) {
-      if (i>=300) { partial=true; break; }
+      if (i>=300) { truncated=true; break; }
       var top = request.results.objectAtIndex(i).topCandidates(1).firstObject;
       if (Number(top.confidence) >= 0.4) lines.push(ObjC.unwrap(top.string));
       else low = true;
     }
   }
-  var text = lines.join("\\n").trim();
-  var uncertain = low || !text;
-  var preview = uncertain && Number(bytes.length)<=2097152 ? ObjC.unwrap(bytes.base64EncodedStringWithOptions(0)) : undefined;
-  return JSON.stringify({ text:text, partial:partial || uncertain, preview:preview });
+  return { text: lines.join("\\n").trim(), low: low, truncated: truncated, bytes: bytes };
+}
+function run(argv) {
+  var data = $.NSFileHandle.fileHandleWithStandardInput.readDataToEndOfFile;
+  var pdf = argv[0] === "pdf";
+  if (pdf) {
+    var doc = $.PDFDocument.alloc.initWithData(data);
+    if (!doc || doc.isLocked || !doc.allowsCopying || !Number(doc.pageCount)) throw Error("pdf");
+    var totalPages = Number(doc.pageCount);
+    var limitPages = Math.min(totalPages, 5);
+    var partial = totalPages > limitPages;
+    var pages = [], low = false, firstBytes = null;
+    for (var p = 0; p < limitPages; p++) {
+      var img = doc.pageAtIndex(p).thumbnailOfSizeForBox($.NSMakeSize(1700,1700),0);
+      var r = recognizeImage(img);
+      if (p === 0) firstBytes = r.bytes;
+      if (r.truncated) partial = true;
+      if (r.low) low = true;
+      if (r.text) pages.push(limitPages > 1 ? ("第 " + (p + 1) + " 页\\n" + r.text) : r.text);
+    }
+    var text = pages.join("\\n\\n").trim();
+    var uncertain = low || !text;
+    var preview = uncertain && firstBytes && Number(firstBytes.length)<=2097152 ? ObjC.unwrap(firstBytes.base64EncodedStringWithOptions(0)) : undefined;
+    return JSON.stringify({ text:text, partial:partial || uncertain, preview:preview });
+  }
+  var image = $.NSImage.alloc.initWithData(data);
+  var res = recognizeImage(image);
+  var uncertain = res.low || !res.text;
+  var preview = uncertain && Number(res.bytes.length)<=2097152 ? ObjC.unwrap(res.bytes.base64EncodedStringWithOptions(0)) : undefined;
+  return JSON.stringify({ text:res.text, partial:res.truncated || uncertain, preview:preview });
 }
 `;
+
+function isJpeg(bytes: Buffer): boolean {
+  return bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
+}
 
 /** Only a flattened page image can leave this function for a visual review. */
 export const nativeCaptureRead: LocalRead = async (bytes,pdf,signal) => {
   signal.throwIfAborted();
-  check(process.platform === "darwin", "本机未提供系统文字识别");
+  if (process.platform !== "darwin") {
+    // Allow remote Vision fallback on non-macOS platforms when bytes are a bounded JPEG image
+    if (!pdf && isJpeg(bytes) && bytes.length <= 2097152) {
+      return { text: "", partial: true, preview: bytes.toString("base64") };
+    }
+    throw new Error("本机未提供系统文字识别");
+  }
   return new Promise((resolve,reject) => {
     const failure = () => reject(new Error("系统文字识别不可用"));
     const child = execFile("/usr/bin/osascript",["-l","JavaScript","-e",recognize,pdf ? "pdf" : "image"],
@@ -84,10 +109,11 @@ export function visionRequest(source: string): Request {
   return { stage:"S1",source,system,input,hash:hash("S1",system,input) };
 }
 
-export function visionText(response: ModelResponse) {
+export function visionText(response: ModelResponse): { text: string; partial: boolean } {
   check(!response.rejected && response.text.length <= 32768,"识图响应不可用");
-  const result = JSON.parse(response.text);
-  check(result && result.complete === true && typeof result.text === "string" &&
+  const stripped = response.text.trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "").trim();
+  const result = JSON.parse(stripped);
+  check(result && typeof result.text === "string" &&
     result.text.trim() && result.text.length <= 12000 && !result.text.includes("\0"),"识图结果不完整");
-  return result.text.trim() as string;
+  return { text: result.text.trim(), partial: result.complete !== true };
 }

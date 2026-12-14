@@ -48,7 +48,8 @@ function route(prefs: Preferences, profiles: readonly ApiProviderProfile[], prov
 }
 
 export function coreProvider(prefs: Preferences, profiles: readonly ApiProviderProfile[]): CorePlan {
-  const provider = prefs.loomBackgroundProviderId || prefs.defaultProviderId;
+  const autoFallback = profiles.find((p) => p.enabled && !p.credentialsUnavailable);
+  const provider = prefs.loomBackgroundProviderId || prefs.defaultProviderId || (autoFallback ? "api:" + autoFallback.id : null);
   const primary = route(prefs, profiles, provider ?? "",
     prefs.loomBackgroundProviderId ? prefs.loomBackgroundModelId : prefs.defaultModelId, prefs.loomBackgroundThoughtLevel);
   if (!prefs.loomLightProviderId) return { ...primary, provider };

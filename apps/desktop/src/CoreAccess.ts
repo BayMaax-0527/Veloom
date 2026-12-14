@@ -212,6 +212,8 @@ export class ReadSession {
   private readonly expires = Date.now() + 15 * 60000;
   private readonly timer = setTimeout(() => this.close(), 15 * 60000).unref();
   private readonly days: CaptureReads = new Map();
+  private readonly captureBudget = { images: 0, documents: 0, sent: 0, bytes: 0 };
+  private visionCalls = 0;
   constructor(private readonly rt: MainRuntime, readonly access: Access,
     private readonly captureIndex: CaptureIndex = new Map(),
     private readonly focus?: string[], private readonly trigger = "manual") {}
@@ -235,8 +237,9 @@ export class ReadSession {
       const mode = access.auth.selection.captureAttachments;
       const engine = access.auth.models?.readers[b.source];
       return readCaptures(b,rt.dataDir,until,signal,known,this.captureIndex,this.days,{
-        mode,engine,exportOrigins:access.exportOrigins,
+        mode,engine,exportOrigins:access.exportOrigins,budget:this.captureBudget,
         visual:mode === "vision" && !b.localOnly ? async (jpeg,part) => {
+          check(++this.visionCalls <= 4, "本轮识图调用已达上限");
           const response = await this.complete(visionRequest(b.source),part,jpeg);
           await this.revalidate(part);
           return visionText(response);

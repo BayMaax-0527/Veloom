@@ -61,7 +61,8 @@ function RoutePicker({ route, preferences, providers, current, options, defaultC
     catch (error) { onNotice(formatIpcError(error,"未能保存脉络的模型选择")); }
     finally { setSaving(false); }
   };
-  const restricted = current && (current.kind !== "api" || current.protocol !== "api-openai");
+  const effectiveProvider = current ?? (!light && !provider ? providers.find(p => p.id === preferences.defaultProviderId) : undefined);
+  const restricted = Boolean(effectiveProvider && !effectiveProvider.ready);
   return <div className="vl-settings-row lc-model-row" style={{ flexWrap:"wrap" }}>
     <div style={{ flexBasis:180 }}>
       <div className="vl-setting-label">{light ? "脉络初筛模型（可选）" : "脉络整理模型"}</div>

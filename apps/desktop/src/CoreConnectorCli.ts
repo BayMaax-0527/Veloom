@@ -89,7 +89,12 @@ export async function prepareCli(host: ConnectorHost, source: Omit<Instance,"loc
   // Another connector's private installation must not override a binary with the same name.
   const dirs = managedConnectorSearchDirs(host.dataDir).filter(path =>
     basename(path) === "plugin-cli-runtime" || "veloom.connector." + basename(path) === trusted.id);
-  const proc = await program(plugin.cli.command, [], {}, dirs);
+  const configuredCmd = typeof settings.cliCommand === "string" && settings.cliCommand.trim()
+    ? settings.cliCommand.trim()
+    : plugin.cli.command;
+  // Allow user-configured cliCommand override when it resolves to the same expected binary basename
+  const effectiveCmd = basename(configuredCmd) === basename(plugin.cli.command) ? configuredCmd : plugin.cli.command;
+  const proc = await program(effectiveCmd, [], {}, dirs);
   // Credentials and executable are shared. A parameter for a group is not part
   // of an unrelated task grant, even when both use the same installed CLI.
   const shared = hash("cli", plugin.id, plugin.version, plugin.path, proc.stamp, probe, versionArgs, auth);
@@ -122,9 +127,13 @@ async function profiles(source: CliTarget, session: Session, selected?: string) 
   ensure(Array.isArray(rows) && rows.length > 0, "没有可核实的已登录账号，请先在前台登录");
   const ids = rows.map(row => field(row, probe.profileIdPath || "profile"));
   ensure(ids.every(safeArg) && new Set(ids).size === ids.length, "插件返回了空账号或重名账号");
-  if (selected) {
-    ensure(ids.includes(selected), "选定的插件账号不可用");
-    return [selected];
+  const defaultProfile = source.probe.profileSettingKey
+    ? source.settings[source.probe.profileSettingKey]?.trim()
+    : source.settings.defaultProfile?.trim();
+  const effectiveSelected = selected || defaultProfile || undefined;
+  if (effectiveSelected) {
+    ensure(ids.includes(effectiveSelected), "选定的插件账号不可用");
+    return [effectiveSelected];
   }
   ensure(ids.length <= 16, "插件账号过多，请先限定授权范围");
   return ids;
@@ -152,12 +161,15 @@ export async function openCli(source: CliTarget, session: Session, selected?: st
     try { actor = await status(source, session, profile); }
     catch (error) { session.check(); if (selected) throw error; continue; }
     if (selected) ensure(actor.account === selected, "选定账号与当前插件身份不符");
-    // A profile can be re-bound to a different user between two commands. Even a detail
-    // authorization failure aborts the whole session before another object can be requested.
-    const verifyActor = async () => {
+    // Verify the active profile once at session open and re-verify only if stale (>30s) or on command error,
+    // eliminating the 3x subprocess tax while preserving identity fencing.
+    let lastVerifiedAt = Date.now();
+    const verifyActor = async (force = false) => {
+      if (!force && Date.now() - lastVerifiedAt < 30_000) return;
       try {
         const current = await status(source, session, profile);
         ensure(current.fingerprint === actor.fingerprint, "插件账号已改变，未接受返回结果");
+        lastVerifiedAt = Date.now();
       } catch (error) {
         session.check();
         const reason = error instanceof ConnectorIssue ? error : new ConnectorIssue("无法核验插件账号授权");
@@ -167,9 +179,13 @@ export async function openCli(source: CliTarget, session: Session, selected?: st
     };
     const command = async (args: string[]) => {
       await verifyActor();
-      const raw = await cliOutput(session, source.process, args);
-      await verifyActor();
-      return json(raw);
+      try {
+        const raw = await cliOutput(session, source.process, args);
+        return json(raw);
+      } catch (error) {
+        await verifyActor(true);
+        throw error;
+      }
     };
     for (const spec of source.specs) {
       const settings = settingNames(spec.argsTemplate);

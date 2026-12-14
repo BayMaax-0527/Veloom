@@ -50,7 +50,11 @@ export type Scope = Pick<Entry, ScopeKeys>;
 export type Scene = Scope & { facts: EvidenceView[]; newest: number; oldest: number };
 type Target = Pick<CoreDocument, "id" | "domain" | "period" | "group" | "topic">;
 export const normalize = (s: string) => s.normalize("NFKC").replace(/\s+/g, "").toLowerCase();
-export const ownerKey = ({ selection }: Authorization) => key(selection.name.trim(), selection.role.trim());
+export const ownerKey = ({ selection }: Authorization) => key(normalize(selection.name));
+export const legacyOwnerKey = ({ selection }: Authorization) => key(selection.name.trim(), selection.role.trim());
+export function matchesOwnerKey(stored: string, auth: Authorization): boolean {
+  return stored === ownerKey(auth) || stored === legacyOwnerKey(auth);
+}
 export const human = (item: Entry) => item.kind !== "idea" && item.kind !== "collaborator" && item.kind !== "case";
 export const entryKey = (v: Pick<Entry, "scene" | "id">) => entryPrefix + v.scene + ":" + v.id;
 

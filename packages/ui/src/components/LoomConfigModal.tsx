@@ -105,7 +105,7 @@ export function LoomConfigModal({ state, section, date, refreshSignal, onSaved, 
             {options.scopeIssue && <div className="lc-alert">{options.scopeIssue}</div>}
             <CoreSettingsSection title="整理模型">
                 <div className="vl-settings-row"><div>
-                  <div className="vl-setting-label">{options.model ? modelLabel(options.provider,options.model) : "尚未选择"}</div>
+                  <div className="vl-setting-label">{options.model || options.provider ? modelLabel(options.provider,options.model || "默认模型") : "尚未选择"}</div>
                   {options.lightModel && <p>初筛模型 · {modelLabel(options.lightProvider,options.lightModel)}</p>}
                   <p>除仅在本机比对忙闲的日历外，更新时会把授权材料、身份和规则交给所选模型。可在「设置 → 模型与引擎」中调整。</p>
                   {options.unavailable && <small className="lc-warn">{options.unavailable}</small>}

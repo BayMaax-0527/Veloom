@@ -43,22 +43,43 @@ export async function runLanes<T>(input: readonly T[], resource: (v:T) => string
   run: (item:T) => Promise<void>, width = 3) {
   const queue = [...input];
   const locks = new Set<string>();
+  const waiters: Array<() => void> = [];
   let failure: { error: unknown } | undefined;
+  const wakeAll = () => {
+    while (waiters.length) waiters.shift()?.();
+  };
+  const waitForUnlock = () => new Promise<void>((resolve) => {
+    if (signal.aborted || failure || locks.size === 0) { resolve(); return; }
+    const done = () => {
+      signal.removeEventListener("abort", done);
+      resolve();
+    };
+    signal.addEventListener("abort", done, { once: true });
+    waiters.push(done);
+  });
   async function lane() {
     while (queue.length && !failure) {
       signal.throwIfAborted();
       const index = queue.findIndex(item => !locks.has(resource(item)));
-      if (index < 0) return;
+      if (index < 0) {
+        if (locks.size === 0) break;
+        await waitForUnlock();
+        continue;
+      }
       const [item] = queue.splice(index, 1);
       const id = resource(item);
       locks.add(id);
       try { await run(item); }
       catch (error) { failure ??= { error }; }
-      finally { locks.delete(id); }
+      finally {
+        locks.delete(id);
+        wakeAll();
+      }
     }
   }
   // Drain all running reads before a caller can advance the phase or release the grant.
   const done = await Promise.allSettled(Array.from({ length: Math.min(width, input.length) }, lane));
+  wakeAll();
   if (failure) throw failure.error;
   const problem = done.find(r => r.status === "rejected");
   if (problem?.status === "rejected") throw problem.reason;

@@ -2,7 +2,7 @@ import type { CoreRoute } from "./CoreProvider.js";
 import type { ApiProviderProfile } from "../../../packages/shared/src/Types.js";
 import { coreApiTarget } from "./CoreEngineEndpoint.js";
 import { openAiUsage } from "../../../packages/acp-gateway/src/ApiClientStream.js";
-import { check, type ModelResponse, type Request } from "../../../packages/context-loom/src/core/Contracts.js";
+import { check, matchesReportedModel, type ModelResponse, type Request } from "../../../packages/context-loom/src/core/Contracts.js";
 
 const maxReplyBytes = 4 * 1024 * 1024;
 
@@ -123,7 +123,7 @@ export async function coreCompletion(
     tokens: count(usage?.totalTokens), inputTokens: count(usage?.inputTokens), outputTokens: count(usage?.outputTokens),
   };
   const tools = choice?.message?.tool_calls;
-  if (result.reported !== model) {
+  if (!matchesReportedModel(model, result.reported)) {
     result.text = "";
     result.rejected = "无法核实响应模型，已保留断点";
   } else if (!Array.isArray(data?.choices) || data.choices.length !== 1 || !result.text.trim() ||

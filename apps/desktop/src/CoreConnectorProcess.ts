@@ -11,7 +11,8 @@ import { ConnectorIssue, ensure, type Session } from "./CoreConnectorSession.js"
 const limit = 2 * 1024 * 1024;
 const shellOrInstaller = /^(?:bash|sh|zsh|fish|dash|cmd|powershell|pwsh|env|sudo|osascript|npx|npm|bunx|uv|uvx|pipx|yarn|pnpm|xargs|open|curl|wget|ssh|rundll32|wscript|cscript|mshta)(?:\.(?:exe|cmd|bat))?$/i;
 const interpreter = /^(?:node(?:js)?|python(?:\d(?:\.\d+)?)?|ruby|perl|bun|deno)(?:\.exe)?$/i;
-const unsafeEnv = /^(?:__proto__|prototype|constructor|PATH|PATHEXT|HOME|USERPROFILE|SHELL|COMSPEC|BASH_ENV|ENV|NODE_.*|LD_.*|DYLD_.*|ELECTRON_.*|PYTHON.*|RUBY.*|PERL.*|NPM_.*|GIT_.*|.*_PROXY)$/i;
+const unsafeEnv = /^(?:__proto__|prototype|constructor|PATH|PATHEXT|HOME|USERPROFILE|SHELL|COMSPEC|BASH_ENV|ENV|NODE_.*|LD_.*|DYLD_.*|ELECTRON_.*|PYTHON.*|RUBY.*|PERL.*|NPM_.*|GIT_.*)$/i;
+const PROXY_ENV_KEYS = ["HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "no_proxy", "all_proxy"] as const;
 const shellValue = /[\0\r\n]|\$\{|\{\{|^enc:v1:|^•+$|^\(\)/;
 
 export function configuredValue(value: unknown) {
@@ -56,6 +57,9 @@ export async function program(command: string, args: string[] = [], env: Record<
       "系统工具不可作为本地插件服务启动");
   }
   const base: NodeJS.ProcessEnv = { PATH: path, HOME: homedir(), LANG: "en_US.UTF-8" };
+  for (const key of PROXY_ENV_KEYS) {
+    if (process.env[key]) base[key] = process.env[key];
+  }
   if (process.platform === "win32") {
     for (const name of ["USERPROFILE", "APPDATA", "LOCALAPPDATA", "SYSTEMROOT", "TEMP"]) {
       if (process.env[name]) base[name] = process.env[name];

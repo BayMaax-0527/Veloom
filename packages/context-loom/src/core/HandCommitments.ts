@@ -41,7 +41,7 @@ export function recordPromises(db:CoreDatabase,document:string,before:Paragraph[
     db.run("DELETE FROM hand_commitments WHERE document=? AND anchor=?",document,anchor);
     const index=after.findIndex(p=>p.id===anchor);
     const p=after[index];
-    if (restoring || !p?.human || !contextSafe(after,index) || !/(?:我|本人)(?:答应|会|将|来|负责|承诺)/.test(p.text)) continue;
+    if (restoring || !p?.human || !contextSafe(after,index) || !/(?:(?:我|本人)(?:答应|会|将|来|负责|承诺|保证|去)|(?:^|\b)I(?:'ll|\s+will|\s+promise\s+to|\s+am\s+going\s+to)\b)/i.test(p.text)) continue;
     const allowed:Record<string,string>=prior?.owner===owner?JSON.parse(prior.sentences):{};
     const sentences=Object.fromEntries(lines(p.text).filter(k=>allowed[k] || !existing.has(k)).map(k=>[k,allowed[k] ?? at]));
     if (Object.keys(sentences).length) db.run("INSERT INTO hand_commitments VALUES(?,?,?,?,?,?,?)",
@@ -66,13 +66,17 @@ export function handwritten(db:CoreDatabase,m:Reading,refs:DocumentReference[],h
     if (!proof || proof.owner!==owner) continue;
     const direct=refs.filter(r=>r.id===ref.id).flatMap(r=>r.refs);
     const base=external.find(e=>!e.origin.startsWith("hand:") && (p.refs.length?p.refs:direct).includes(e.id));
-    const b=base && db.auth.bindings.find(b=>b.source===base.source && !b.localOnly && !db.auth.selection.paused?.includes(b.source));
-    if (!b) continue;
+    const fallbackBinding=db.auth.bindings.find(b=>!b.localOnly && !db.auth.selection.paused?.includes(b.source));
+    const b=(base && db.auth.bindings.find(b=>b.source===base.source && !b.localOnly && !db.auth.selection.paused?.includes(b.source))) ?? fallbackBinding;
+    const scopeSource = b?.source ?? "local:hand";
+    const scopeCategory = b?.category ?? "capture";
+    const scopeAccount = b?.account ?? owner;
+    const scopeDomain = b?.domain ?? "work";
     const allowed:Record<string,string>=JSON.parse(proof.sentences);
     const origin=key("local",owner,ref.id,p.id);
     const version=hash(origin,p.revision,p.digest);
-    const original:StoredOriginal={id:"hand:"+key(origin,version),source:b.source,category:b.category,
-      account:b.account,domain:b.domain,object:origin,origin,version,title:"记忆正文",actor:"本人编辑",
+    const original:StoredOriginal={id:"hand:"+key(origin,version),source:scopeSource,category:scopeCategory,
+      account:scopeAccount,domain:scopeDomain,object:origin,origin,version,title:"记忆正文",actor:"本人编辑",
       locator:"记忆正文 · 第"+p.revision+"版段落",text:p.text,when:proof.authored,collected:proof.authored};
     for (const f of localPromises(original,m)) {
       const since=allowed[sentenceKey(f.claim.quote)];

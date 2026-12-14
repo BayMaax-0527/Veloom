@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { sanitizePermissionPolicy } from "../../../packages/config-store/src/StoreHelpers.js";
 
 export const backupConfigFiles = new Set([
   "preferences.json", "permission-policy.json", "plugin-marketplaces.json", "mcp.json",
@@ -135,7 +136,24 @@ export function restoreConfig(name: string, data: Buffer, existing?: Buffer, tok
   }
   if (name === "preferences.json") fields(safe);
   let result = safe;
-  if (name === "api-providers.json") {
+  if (name === "permission-policy.json") {
+    const incoming = sanitizePermissionPolicy(fields(safe));
+    if (local && typeof local === "object" && !Array.isArray(local)) {
+      const cur = sanitizePermissionPolicy(fields(local));
+      // Never silently weaken stricter local confirmation/deny guardrails from an unsigned backup ZIP.
+      result = {
+        ...incoming,
+        autoApproveProjectWrites: incoming.autoApproveProjectWrites && cur.autoApproveProjectWrites,
+        requireConfirmForShell: incoming.requireConfirmForShell || cur.requireConfirmForShell,
+        autoApproveExternalMcpReads: incoming.autoApproveExternalMcpReads && cur.autoApproveExternalMcpReads,
+        requireConfirmForExternalWrites: incoming.requireConfirmForExternalWrites || cur.requireConfirmForExternalWrites,
+        shellDenyPatterns: [...new Set([...(cur.shellDenyPatterns ?? []), ...(incoming.shellDenyPatterns ?? [])])],
+        protectedFilePatterns: [...new Set([...(cur.protectedFilePatterns ?? []), ...(incoming.protectedFilePatterns ?? [])])],
+      };
+    } else {
+      result = incoming;
+    }
+  } else if (name === "api-providers.json") {
     result = { profiles: mergeAccounts(fields(safe).profiles, fields(local ?? {}).profiles ?? [], (item, old) => {
       checkBinding(item, old, ["protocol", "baseUrl"], "模型");
       const { requiresKey, requiredHeaders, ...profile } = item;

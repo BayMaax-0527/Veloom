@@ -8,7 +8,7 @@ import { recheckMatter } from "./MatterRecheck.js";
 import { reviewHint, reviewInput, reviewLookbacks, type LookbackRecord } from "./Lookback.js";
 import { reasoningEngine } from "./ModelScope.js";
 import type { CoreCall, CoreProgress, CoreProposal, CoreStage } from "../../../shared/src/LoomCoreTypes.js";
-import { check, date, type Grant, hash, iso, key, type ModelResponse, readableError, type Request, type Services } from "./Contracts.js";
+import { check, date, type Grant, hash, iso, key, matchesReportedModel, type ModelResponse, readableError, type Request, type Services } from "./Contracts.js";
 import { eventDigest, readResource, routeKey, runLanes, selectedForRun } from "./ReadPlan.js";
 import { extractionWaves } from "./ExtractionOrder.js";
 import { mixedHeads } from "./WindowAging.js";
@@ -94,7 +94,7 @@ export class Pipeline {
       entry.tokens = answer.tokens;
       timed.throwIfAborted();
       await this.authorize(stage);
-      check(answer.reported === entry.model, "无法核实响应模型，已保留断点");
+      check(matchesReportedModel(entry.model, answer.reported), "无法核实响应模型，已保留断点");
       check(!answer.rejected, answer.rejected || "模型输出不完整");
       return validate(parse(answer.text));
     } catch (e) {
