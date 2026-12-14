@@ -7,6 +7,7 @@ import { check, date, hash, key, originalKey, requireItem, unique, type Authoriz
 import type { CoreDatabase } from "./Database.js";
 import { disclosure, markDisclosures, ownerProhibitsMail } from "./Disclosure.js";
 import { outputProof } from "./Duties.js";
+import { isContentPatchRequest, isFormatPatchRequest } from "./HeadingChange.js";
 import { dayMs, type Journal } from "./Journal.js";
 import { currentReferences } from "./LibraryLinks.js";
 import type { StoredClaim } from "./LibraryStorage.js";
@@ -138,10 +139,15 @@ export function safeLine(value: string) {
   return !!value.trim() && value.trim() === value && !hidden.test(value) && !/[\r\n\t\u2028\u2029]/.test(value);
 }
 
-export function fileTarget(body: string) {
+export function fileTarget(body: string, allowContentUpdate = false) {
   const parts = body.split("\n+ ");
   check(body.startsWith("− ") && parts.length === 2, "修改对比不明确，不能提交");
   const before = parts[0].slice(2), after = parts[1];
+  if (allowContentUpdate) {
+    check(before !== after && before.trim().length > 0 && after.trim().length > 0 &&
+      before.length <= 4000 && after.length <= 4000, "内容修改范围不明确或超出限制");
+    return { before, after };
+  }
   // Recognize standard Markdown structural/inline formatting (headings, blockquotes,
   // list bullets, paired bold/italic/code spans) without altering words, numbers or math.
   const plain = (s: string) => s.split(/\r?\n/).map(line => line
@@ -286,6 +292,7 @@ export function deliveryMaterial(journal: Journal, item: DeliverySelection, sign
       action = hash("plugin-dispatch", binding.source, d.pluginId, d.actionName, d.params ?? {}, p.request);
       output = hash("plugin-dispatch-preview", action, p.body);
     } else if (binding.category === "mail" && !target.mail?.direct) {
+      check(!target.mail?.sentBySelf, "不能对本人发出的邮件生成独立回信");
       const recipient = target.actor.trim().toLowerCase();
       check(mailbox(binding.account) && mailbox(recipient) && recipient !== binding.account.toLowerCase(),
         "无法确认独立发信的本人邮箱或唯一收件人");
@@ -319,8 +326,28 @@ export function deliveryMaterial(journal: Journal, item: DeliverySelection, sign
   } else {
     check(target.category === "workspace" && target.object === target.locator && target.object === p.target &&
       safeLine(p.target) && !isAbsolute(p.target) && !p.target.split(/[\\/]/).some(s => !s || s.startsWith(".")) &&
-      /\.(?:md|mdx|txt|rst|csv|tsv)$/i.test(p.target), "只能修改原工作区内可核实的纯文本文件");
-    patch = fileTarget(p.body);
+      /\.(?:md|mdx|txt|rst|csv|tsv|json)$/i.test(p.target), "只能修改原工作区内可核实的纯文本文件");
+    const targetStem = target.title.replace(/\.[a-z0-9]+$/i, "");
+    const citedEvidence = unique(p.refs).map(id => requireItem(doc.evidence.find(e => e.id === id), "依据缺失"));
+    const authorizedContentPatch = Boolean(targetStem) && citedEvidence.some(e =>
+      e.type === "request" && e.quote.includes(targetStem) &&
+      !isFormatPatchRequest(e.quote) && isContentPatchRequest(e.quote)
+    );
+    patch = fileTarget(p.body, authorizedContentPatch);
+    if (authorizedContentPatch) {
+      const extractTokens = (s: string) => s.normalize("NFKC").replace(/(\d),(?=\d{3})/g, "$1")
+        .match(/\d{4}-\d{2}-\d{2}|(?:\d{4}年)?\d{1,2}月\d{1,2}[日号]|\d+(?:\.\d+)?/g) ?? [];
+      const allowedTokens = new Set([
+        patch.before,
+        doc.topic,
+        doc.period,
+        ...citedEvidence.flatMap(e => [e.quote, e.value]),
+        ...(doc.decisions ?? []),
+      ].flatMap(extractTokens));
+      for (const tok of extractTokens(patch.after)) {
+        check(allowedTokens.has(tok), "文件修改包含未在所引依据中核实的数值或日期 " + tok);
+      }
+    }
     check(!p.edited, "文件对比已变化，请重新生成");
     from = binding.label;
     to = target.locator;

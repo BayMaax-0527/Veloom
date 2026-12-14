@@ -1,5 +1,5 @@
 import { date, key, type StoredOriginal, type StoredRevision } from "./Contracts.js";
-import type { Matter, Observation } from "./Evidence.js";
+import { matchesOwnerIdentity, type Matter, type Observation } from "./Evidence.js";
 import type { Analysis, Context } from "./Reasoning.js";
 
 type Ruling = NonNullable<StoredRevision["decision"]>;
@@ -61,7 +61,7 @@ export function pendingChoice(ctx: Context, analysis: Analysis) {
   const choices = new Map<string, string>();
   for (const f of ctx.matter.facts) {
     const { claim: c, original: o } = f;
-    if (c.kind !== "open" || c.subject !== name || !analysis.support.includes(f.view.id) ||
+    if (c.kind !== "open" || !matchesOwnerIdentity(c.subject, name) || !analysis.support.includes(f.view.id) ||
         o.category === "sent" || o.category === "chat" || o.category === "mail" && !o.mail?.direct ||
         o.calendar?.cancelled || o.calendar?.tentative || c.quote !== o.text.slice(c.start, c.end)) continue;
     const { text, start, ambiguous } = part(f);
@@ -70,15 +70,19 @@ export function pendingChoice(ctx: Context, analysis: Analysis) {
     const line = tidy(text).replace(/[。;!]$/, "");
     if (/如果|假设|假如|可能|建议|据说|传闻|拟由|暂不|撤回|取消|不再|[?？]/.test(line)) continue;
     const assignment = line.split(/[,:]/).at(-1)!;
-    if (!assignment.startsWith("由" + person) ||
-        !/^(?:最终)?(?:决定|拍板|判定|裁定|定夺)$/.test(assignment.slice(person.length + 1))) continue;
+    const subjectLabel = tidy(c.subject.replace(/^[@＠]+/, ""));
+    const candidateNames = [...new Set([person, subjectLabel].filter(Boolean))];
+    if (!candidateNames.some(lbl => assignment.startsWith("由" + lbl) &&
+        /^(?:最终)?(?:决定|拍板|判定|裁定|定夺)$/.test(assignment.slice(lbl.length + 1)))) continue;
     // Only lift an already verified open question. The issue and its unresolved
     // status must be verbatim, and neither a longer name nor a new request may follow.
     for (const note of analysis.unknowns) {
-      const parts = tidy(note).replace(/。$/, "").split(",待" + person);
-      if (parts.length !== 2 || !/^(?:明确|确认|决定|拍板|判定|裁定|定夺)$/.test(parts[1])) continue;
-      if (c.attribute.length >= 2 && parts[0].includes(tidy(c.attribute)) && /尚未|未定|待定|待决|待确认/.test(parts[0]) &&
-          line.endsWith(parts[0] + "," + assignment)) choices.set(note, f.view.id);
+      for (const lbl of candidateNames) {
+        const parts = tidy(note).replace(/。$/, "").split(",待" + lbl);
+        if (parts.length !== 2 || !/^(?:明确|确认|决定|拍板|判定|裁定|定夺)$/.test(parts[1])) continue;
+        if (c.attribute.length >= 2 && parts[0].includes(tidy(c.attribute)) && /尚未|未定|待定|待决|待确认/.test(parts[0]) &&
+            line.endsWith(parts[0] + "," + assignment)) choices.set(note, f.view.id);
+      }
     }
   }
   if (choices.size !== 1) return;
@@ -239,8 +243,20 @@ export function replied(m: Matter, ask: Observation) {
   return !!receiptFor(m,ask);
 }
 
+export function canDispatchPluginReply(original: StoredOriginal): boolean {
+  return (original.category === "cli" || original.category === "mcp") &&
+    Boolean(original.dispatch?.pluginId?.trim() && original.dispatch?.actionName?.trim());
+}
+
 export function replyRequest(ask: Observation) {
-  return !ask.original.id.startsWith("hand:") && ask.original.category === "mail" && /回复|回信|回邮|答复|回函|回覆|邮件确认|请.{0,16}(?:确认|反馈|告知|答复)|\b(?:reply|respond|confirm)\b/i.test(requested(ask));
+  if (ask.original.id.startsWith("hand:")) return false;
+  if (ask.original.category === "mail") {
+    return /回复|回信|回邮|答复|回函|回覆|邮件确认|请.{0,16}(?:确认|反馈|告知|答复)|\b(?:reply|respond|confirm)\b/i.test(requested(ask));
+  }
+  if (canDispatchPluginReply(ask.original)) {
+    return /回复|回信|答复|回覆|群里回|群内回|同步|告知|反馈|请.{0,20}(?:确认|反馈|告知|答复|回复|同步)|\b(?:reply|respond|confirm|acknowledge)\b/i.test(requested(ask));
+  }
+  return false;
 }
 
 export function needsSentCheck(ctx: Context, ask: Observation) {
@@ -316,6 +332,6 @@ export function supportingRequest(ctx: Context, ask: Observation, basis: Observa
   if (ask.original.category === "mail" || !/决定|拍板|取舍|选定|选择/.test(ask.claim.quote)) return;
   const wanted = requested(ask);
   return basis.find(f => f.original.category === "mail" && f.original.mail?.direct &&
-    f.claim.kind === "request" && (f.claim.subject === ctx.me.name || /^(你|您)$/.test(f.claim.subject)) &&
+    f.claim.kind === "request" && (matchesOwnerIdentity(f.claim.subject, ctx.me.name) || /^(你|您|you)$/i.test(f.claim.subject.trim())) &&
     !part(f).ambiguous && sameSubject(f,wanted) && identifiesRequest(ctx.matter,f,wanted));
 }

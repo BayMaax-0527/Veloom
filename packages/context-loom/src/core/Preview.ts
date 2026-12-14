@@ -4,13 +4,13 @@ import { acceptsArtifact, collectionProgress, messageProof, artifactTitle, check
 import { checkPlanProgress, progressRules } from "./ArtifactStatus.js";
 import { checkCurrentDate, revisedDeadline } from "./RevisedDeadlines.js";
 import { allowedCommitmentResult, taskIdentity } from "./DutyIdentity.js";
-import { headingDepth, requestedHeading } from "./HeadingChange.js";
+import { headingDepth, isContentPatchRequest, isFormatPatchRequest, requestedHeading } from "./HeadingChange.js";
 import { z } from "zod";
 import { disclosure } from "./Disclosure.js";
 import type { CoreProposal } from "../../../shared/src/LoomCoreTypes.js";
 import { check, key, unique } from "./Contracts.js";
 import {
-  authorityFor, decisionsFor, lacksBasis, obligation, parsedAmounts, requested, resolvedByAuthority, withoutAmounts,
+  authorityFor, canDispatchPluginReply, decisionsFor, lacksBasis, obligation, parsedAmounts, requested, resolvedByAuthority, withoutAmounts,
 } from "./Obligations.js";
 import { prompt, type Observation } from "./Evidence.js";
 import { type Analysis, type Candidate, type Context, type Judgment, cited, fact, grounded, supports } from "./Reasoning.js";
@@ -61,7 +61,8 @@ export function prioritize(ctx: Context, analysis: Analysis, judgment: Judgment,
       if (ruling && !refs.includes(ruling.view.id)) refs.push(ruling.view.id);
     }
     const label = target ? (kind === "draft" ?
-      target.original.actor + " · " + target.original.title + " · " + target.original.locator : target.original.locator) : "";
+      ((canDispatchPluginReply(target.original) ? (target.original.dispatch!.targetLabel?.trim() || target.original.locator) : target.original.actor) +
+        " · " + target.original.title + " · " + target.original.locator) : target.original.locator) : "";
     const material = [m.topic, c.title, c.why, ...c.options.flatMap(o => [o.text, o.impact]),
       ...m.facts.filter(f => refs.includes(f.view.id)).flatMap(f => [f.claim.quote, f.original.title])].join("\n");
     const risk = c.risk.trim() || disclosure(material, ctx.me.rules, kind !== "patch");
@@ -114,12 +115,16 @@ export function draftRequest(ctx: Context, analysis: Analysis, intent: Intent) {
   const resolved=new Set(changes.map(c=>fact(ctx.matter,c.fact)));
   const change=p.kind==="patch" ? undefined : revisedDeadline(ctx,analysis,request);
   const hand=p.kind==="plan" && ctx.planEdit?.id===p.id ? ctx.planEdit : undefined;
+  const contentPatch = p.kind === "patch" && !isFormatPatchRequest(operation) && isContentPatchRequest(operation);
   const inputs = p.kind === "document" ? {
     kind:p.kind, form:writingForm(request,artifact?.purpose), subject:ctx.matter.topic, period:ctx.matter.period,
     materials:unique(writingFacts(analysis,selected,ctx.at).map(f=>requested(f))),
-  } : p.kind === "patch" ? {
+  } : p.kind === "patch" ? (contentPatch ? {
     kind:p.kind, task:operation, original:excerpt ?? "",
-  } : p.kind === "draft" && chosen ? {
+    materials:unique(selected.map(f=>f.claim.quote)), decisions,
+  } : {
+    kind:p.kind, task:operation, original:excerpt ?? "",
+  }) : p.kind === "draft" && chosen ? {
     kind: p.kind, subject: ctx.matter.topic, decisions, approved,
     requiredAmounts: unique(parsedAmounts(chosen).map(q => q.amount + q.unit)),
   } : changes.length ? {
@@ -140,7 +145,9 @@ export function draftRequest(ctx: Context, analysis: Analysis, intent: Intent) {
     ...(p.kind==="document" || p.kind==="plan" ? [] : [
     "draft 只写简洁的原邮件答复正文。保留实际采纳的数量、各分项和纳入或排除口径。不得调换各分项与数量，不复述他人任务，不请求重新确认，不添加承诺。before 和 after 填空串。",
     "若有 decisions，它是本人已确认的回复口径。若有 approved，只转述其中已核准的口径，不代替审批者发言，不反推其他明细。优先逐字沿用其中关键短句，仅调整语气。requiredAmounts 中每个数字及单位都必须出现在 body，包括不计入或单列的分项数量。不得省略分项，也不能把数字移到 risk。",
-    "patch 只做明确的格式调整。before 必须为原文件中唯一且连续的最小原文，after 为对应替换，不改变任何事实、数字或措辞。调整标题级别时只给已有标题的完整一行，只改开头井号的数量。body 填空串。"]),
+    contentPatch
+      ? "patch 做有依据的局部内容更新。before 必须为原文件中唯一且连续的最小原文，after 为依据 materials 或 decisions 更新后的对应文本，不得混入未核实的数字、日期或承诺。body 填空串。"
+      : "patch 只做明确的格式调整。before 必须为原文件中唯一且连续的最小原文，after 为对应替换，不改变任何事实、数字或措辞。调整标题级别时只给已有标题的完整一行，只改开头井号的数量。body 填空串。"]),
     ...(changes.length ? [progressRules] : []),
     ...(change ? ["currentDue 是已核实的当前期限，留空表示时间待核实。不要沿用原指派中的旧日期，也不要替本人承诺期限。"] : []),
     ...(hand ? ["planEdit 是本人已保存的方案，before 是修改前的版本。沿用 planEdit.body，逐字保留不受影响的部分。只调整与本人这次修改直接相关的目标、路径、需决定或风险，不要把删掉的安排补回来。修改内容不构成外发、承诺或执行授权。",
@@ -246,13 +253,27 @@ export function validateDraft(ctx: Context, intent: Intent, raw: unknown, analys
     const original = intent.target?.original.text;
     check(!body && original && before.trim() && original.includes(before) && original.indexOf(before) === original.lastIndexOf(before),
       "局部修改必须引用文件中唯一的原文");
-    check(before !== after && plain(before) === plain(after) && plain(before), "格式预览不能改动文字、数字或事实");
     const operation = requested(request);
-    const level = headingDepth(operation);
-    if (level) {
-      const target = requestedHeading(original,operation,intent.target!.original.title);
-      check(target && before === target.line, "必须引用唯一指定的完整标题行");
-      check(after === before.replace(/^( {0,3})#+/, "$1" + "#".repeat(level)), "仅允许调整所要求的标题级别");
+    if (!isFormatPatchRequest(operation) && isContentPatchRequest(operation)) {
+      check(before !== after && after.trim().length > 0 && before.length <= 2000 && after.length <= 2000,
+        "内容更新必须提供明确且有界的替换文本");
+      grounded(after, [...sources, before]);
+      const allowedAmounts = [...sources, before].flatMap(parsedAmounts);
+      const beforeAmounts = parsedAmounts(before);
+      for (const n of parsedAmounts(after)) {
+        if (beforeAmounts.some(b => b.amount === n.amount && b.unit === n.unit)) continue;
+        check(allowedAmounts.some(a => a.amount === n.amount && a.unit === n.unit),
+          "文件更新不能混入材料中未核实的数量或变更单位");
+      }
+      if (!result.risk) result.risk = "将修改工作区文件实质内容，签发前请核对差异";
+    } else {
+      check(before !== after && plain(before) === plain(after) && plain(before), "格式预览不能改动文字、数字或事实");
+      const level = headingDepth(operation);
+      if (level) {
+        const target = requestedHeading(original,operation,intent.target!.original.title);
+        check(target && before === target.line, "必须引用唯一指定的完整标题行");
+        check(after === before.replace(/^( {0,3})#+/, "$1" + "#".repeat(level)), "仅允许调整所要求的标题级别");
+      }
     }
     body = "− " + before + "\n+ " + after;
   } else {
@@ -279,9 +300,28 @@ export function validateDraft(ctx: Context, intent: Intent, raw: unknown, analys
     } else grounded(body,sources);
     check(p.kind==="document" || !/已(?:经)?(?:发送|提交|上报|答复|回复|完成|交付|上传|发出|通知|抄送|签发|更新|修改|为您)|确认发送|(?:发送|提交|上报|交付|上传)完毕/.test(body), "预览不能声称已经执行");
     if (p.kind === "draft") {
-      check(intent.target?.original.id === request.original.id && request.original.mail?.direct &&
-        request.original.mail.message && request.original.actor && p.targetRef === intent.target.view.id,
-        "原线程或答复对象已失效");
+      const pluginReply = canDispatchPluginReply(request.original);
+      const actor = request.original.actor.trim().toLowerCase();
+      const standaloneMailReply =
+        !pluginReply &&
+        request.original.category === "mail" &&
+        !request.original.mail?.direct &&
+        !request.original.mail?.sentBySelf &&
+        Boolean(actor) &&
+        actor !== request.original.account.trim().toLowerCase();
+      check(
+        intent.target?.original.id === request.original.id &&
+        p.targetRef === intent.target.view.id &&
+        (pluginReply ||
+          standaloneMailReply ||
+          Boolean(
+            request.original.mail?.direct &&
+            !request.original.mail.sentBySelf &&
+            request.original.mail.message &&
+            request.original.actor
+          )),
+        "原线程或答复对象已失效"
+      );
       check(!/将于|我(?:会|将)|我们(?:会|将)|保证|承诺|按时[提完]|届时|后续将|另行提交|尽快(?:补|安|提|回)|将[在尽按补]|会[在按补]/.test(body), "答复不得添加新的承诺");
       check(!/@|https?:|(?:^|[\s【\[])(?:姓名|称呼|签名|日期|对方|收件人)|[【\[{<]|名单(?:为|如下)|\d{11}/.test(body),
         "请去掉地址、名单与模板占位符");
@@ -340,4 +380,25 @@ export function validateDraft(ctx: Context, intent: Intent, raw: unknown, analys
   }
   return { ...p, ...(result.planReasons ? {planReasons:result.planReasons}:{}),
     risk: unique([p.risk, result.risk].map(s => s.replace(/。+$/, "")).filter(Boolean)).join("。"), body, state: "preview" };
+}
+
+/**
+ * Strips polite conversational wrappers (opening salutations, closing sign-offs,
+ * and first-person phrasing "我会按"/"我们将按" -> "按") produced by real LLMs on
+ * `draft` outputs before strict `validateDraft` verification, without relaxing
+ * any grounding, commitment, date, or quantity invariants.
+ */
+export function sanitizeModelDraftOutput(raw: unknown, kind: CoreProposal["kind"]): unknown {
+  if (kind !== "draft" || !raw || typeof raw !== "object" || !("body" in raw)) return raw;
+  const record = raw as Record<string, unknown>;
+  if (typeof record.body !== "string") return raw;
+  const cleaned = record.body
+    .trim()
+    .replace(/^(?:尊敬的)?[^\n，,。:：!！]{0,16}(?:您好|你好)[，,:：!！]?\s*\n+/u, "")
+    .replace(/^(?:尊敬的)?[\u3400-\u9fffA-Za-z0-9]{1,8}(?:总|经理|主任|老师|先生|女士|同学|同事)[，,:：]\s*\n+/u, "")
+    .replace(/^(?:尊敬的)?[\u3400-\u9fffA-Za-z0-9]{1,8}(?:总|经理|主任|老师|先生|女士|同学|同事)?[，,]\s*(?:您好|你好)[，,。:：!！]\s*/u, "")
+    .replace(/\n+\s*(?:此致\s*\n*\s*敬礼|顺颂商祺|顺祝商祺|祝好|祝工作顺利|谢谢|Best regards|Regards|Thanks)[，,。！!.\s]*$/iu, "")
+    .replace(/(?:我们|我)(?:会|将)按(照)?/gu, "按$1")
+    .trim();
+  return cleaned === record.body ? raw : { ...record, body: cleaned };
 }

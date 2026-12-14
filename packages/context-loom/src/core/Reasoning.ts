@@ -5,12 +5,12 @@ import { progressRules } from "./ArtifactStatus.js";
 import { applyDeadline, revisedDeadline } from "./RevisedDeadlines.js";
 import { isSelfCommitment } from "./SelfCommitments.js";
 import { allowedCommitmentResult, inactiveAssignment, reviewOnly } from "./DutyIdentity.js";
-import { headingSatisfied } from "./HeadingChange.js";
+import { headingSatisfied, isContentPatchRequest, isFormatPatchRequest } from "./HeadingChange.js";
 import { awarenessPrompt, observedChanges } from "./Awareness.js";
 import { z } from "zod";
 import type { CoreChoice, CoreLink, CoreSelection, SourceCoverage } from "../../../shared/src/LoomCoreTypes.js";
 import { check, date, requireItem, unique, type StoredRevision } from "./Contracts.js";
-import { decisionsFor, lacksBasis, needsSentCheck, obligation, pendingChoice, receiptFor, replied, replyRequest, requested,
+import { canDispatchPluginReply, decisionsFor, lacksBasis, needsSentCheck, obligation, pendingChoice, receiptFor, replied, replyRequest, requested,
   repeatsRoutine, resolvedByAuthority, routineRequest, supportingRequest } from "./Obligations.js";
 import { contractNumber, type Matter, type Observation, prompt, responsible } from "./Evidence.js";
 
@@ -456,7 +456,20 @@ export function judgeRequest(ctx: Context, analysis: Analysis) {
     const ask=fact(matter,n), form=writingForm(ask);
     return form && (isSelfCommitment(ask) || !["周报","月报","通知"].includes(form) || /对外|公开发布/.test(requested(ask)));
   }) && "文种仅作参考。本人明确要写、或本人已承诺提交的简短内部文稿，材料完整且可逐句核对、审核返工成本低，可给无目标 document。对外发布、关键事实不确定或出错代价高时只给 plan，不能试制。";
-  return prompt("S3", [rules,guidance,awareness,promises,separate,timing,composition,progress.length && progressRules].filter(Boolean).join("\n")+readingRules(ctx), { ...material(ctx),
+  const pluginReply=myRequests.some(n=>{
+    const ask=fact(matter,n);
+    return canDispatchPluginReply(ask.original) && replyRequest(ask);
+  }) && "来自插件或群聊（source 为 cli 或 mcp）且明确要求回复或确认的请求同样可用 draft，target 填该请求所在的插件消息事实编号。";
+  const contentPatch=myRequests.some(n=>{
+    const ask=fact(matter,n);
+    if (isSelfCommitment(ask) || !isContentPatchRequest(requested(ask))) return false;
+    return matter.facts.some(f=>{
+      if (f.original.category!=="workspace" || !/\.(?:mdx?|txt|csv|tsv|rst|json)$/i.test(f.original.locator)) return false;
+      const stem=f.original.title.replace(/\.[a-z0-9]+$/i,"");
+      return Boolean(stem) && requested(ask).includes(stem);
+    });
+  }) && "明确要求将工作区指定纯文本文件的内容或数值更新为已核实口径时，用 patch，target 填工作区目标文件中的事实编号。";
+  return prompt("S3", [rules,guidance,awareness,promises,separate,timing,composition,pluginReply,contentPatch,progress.length && progressRules].filter(Boolean).join("\n")+readingRules(ctx), { ...material(ctx),
     ...(awareness && me.role ? { role:me.role } : {}), summary: analysis.summary, unknowns: analysis.unknowns,
     calculations: analysis.calculations.length ? "核算在正文单独展示。判断与理由只写有原文依据的数字，不写运算结果。" : "",
     myRequests, answered, unchecked, decided, missing,
@@ -581,19 +594,34 @@ export function judge(ctx: Context, analysis: Analysis, raw: unknown): Judgment 
     if (action.kind === "draft") {
       check(replyRequest(ask), "原文未明确要求回复，不能准备回信");
       const target = fact(m, action.target);
-      check(target.original.id === ask.original.id && target.original.mail?.direct &&
-        obligation(target) === obligation(ask), "必须回到本人收到的原邮件和同一请求");
-      if (!target.original.mail.message || !target.original.actor) { reasons.push("原邮件缺少可核实的回复位置"); continue; }
+      check(target.original.id === ask.original.id && obligation(target) === obligation(ask),
+        "必须回到本人收到的原邮件和同一请求");
+      if (canDispatchPluginReply(target.original)) {
+        // Verified CLI/MCP plugin dispatch target attached by S0 connector
+      } else if (target.original.mail?.direct) {
+        if (target.original.mail.sentBySelf || !target.original.mail.message || !target.original.actor) { reasons.push("原邮件缺少可核实的回复位置"); continue; }
+      } else if (target.original.category === "mail") {
+        const actor = target.original.actor.trim().toLowerCase();
+        if (target.original.mail?.sentBySelf || !actor || actor === target.original.account.trim().toLowerCase()) {
+          reasons.push("原邮件缺少可核实的回复位置");
+          continue;
+        }
+      } else {
+        throw new Error("必须回到本人收到的原邮件和同一请求");
+      }
     } else if (action.kind === "patch") {
       const target = fact(m, action.target).original;
-      check(target.category === "workspace" && /\.(?:mdx?|txt|csv|tsv|rst)$/i.test(target.locator), "只能预览授权工作区内的纯文本修改");
+      check(target.category === "workspace" && /\.(?:mdx?|txt|csv|tsv|rst|json)$/i.test(target.locator), "只能预览授权工作区内的纯文本修改");
       const filename = target.title.replace(/\.[a-z0-9]+$/i, "");
       const matches = unique(m.facts.filter(f => f.original.category === "workspace" &&
         f.original.title === target.title).map(f => f.original.id));
-      check(filename && requested(ask).includes(filename) && matches.length === 1,
+      const askText = requested(ask);
+      check(filename && askText.includes(filename) && matches.length === 1,
         "无法唯一核对请求中的目标文件");
-      check(/格式|排版|标题|加粗|斜体|缩进|列表/.test(requested(ask)), "没有要求修改格式的明确依据");
-      if (headingSatisfied(target.text,requested(ask),target.title)) {
+      const formatOnly = isFormatPatchRequest(askText);
+      const contentEdit = isContentPatchRequest(askText);
+      check(formatOnly || contentEdit, "没有要求修改格式或更新文件内容的明确依据");
+      if (formatOnly && headingSatisfied(target.text,askText,target.title)) {
         formatted.push(ask,fact(m,action.target));
         continue;
       }

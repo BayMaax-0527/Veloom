@@ -14,8 +14,9 @@ import {
   type SecretCodec,
 } from "./StoreHelpers.js";
 
-interface StoredMailAccount extends Omit<MailAccountConfig, "password" | "hasPassword"> {
+interface StoredMailAccount extends Omit<MailAccountConfig, "password" | "oauthAccessToken" | "hasPassword"> {
   encryptedPassword?: string;
+  encryptedOauthAccessToken?: string;
 }
 
 export interface StoreConnectorsContext {
@@ -26,6 +27,10 @@ export interface StoreConnectorsContext {
 }
 
 function toPublicMailAccount(item: StoredMailAccount): MailAccountConfig {
+  const isXoauth2 = item.authType === "xoauth2";
+  const hasCred = isXoauth2
+    ? Boolean(item.encryptedOauthAccessToken || item.encryptedPassword)
+    : Boolean(item.encryptedPassword);
   return {
     id: item.id,
     name: item.name,
@@ -39,7 +44,8 @@ function toPublicMailAccount(item: StoredMailAccount): MailAccountConfig {
     smtpTls: item.smtpTls,
     username: item.username,
     password: "",
-    hasPassword: Boolean(item.encryptedPassword),
+    ...(item.authType ? { authType: item.authType } : {}),
+    hasPassword: hasCred,
     enabled: item.enabled,
     domainScope: item.domainScope === "personal" ? "personal" : "work",
     lastSyncAt: item.lastSyncAt ?? null,
@@ -59,6 +65,9 @@ export async function listMailAccountsOp(
     return {
       ...pub,
       password: item.encryptedPassword ? decryptSecret(ctx.secretCodec, item.encryptedPassword) : "",
+      ...(item.encryptedOauthAccessToken
+        ? { oauthAccessToken: decryptSecret(ctx.secretCodec, item.encryptedOauthAccessToken) }
+        : {}),
     };
   });
 }
@@ -72,17 +81,25 @@ export async function upsertMailAccountOp(
     const safeList = Array.isArray(list) ? list : [];
     const existingIdx = input.id ? safeList.findIndex((x) => x.id === input.id) : -1;
     const prev = existingIdx >= 0 ? safeList[existingIdx] : null;
+    const sameBinding = Boolean(prev && hasSameMailCredentialBinding(prev, input));
     const nextEncrypted =
       input.password && input.password.trim()
         ? encryptSecret(ctx.secretCodec, input.password.trim())
-        : prev && hasSameMailCredentialBinding(prev, input) ? prev.encryptedPassword : undefined;
+        : sameBinding ? prev!.encryptedPassword : undefined;
+    const nextEncryptedOauth =
+      input.oauthAccessToken && input.oauthAccessToken.trim()
+        ? encryptSecret(ctx.secretCodec, input.oauthAccessToken.trim())
+        : sameBinding ? prev!.encryptedOauthAccessToken : undefined;
+    const nextAuthType = input.authType ?? prev?.authType;
 
     const record: StoredMailAccount = {
       id: prev?.id ?? input.id ?? `mail-${randomUUID().slice(0, 8)}`,
       name: input.name.trim() || input.email.trim(),
       preset: input.preset,
       ...normalizeMailConnection(input),
+      ...(nextAuthType ? { authType: nextAuthType } : {}),
       encryptedPassword: nextEncrypted,
+      ...(nextEncryptedOauth ? { encryptedOauthAccessToken: nextEncryptedOauth } : {}),
       enabled: Boolean(input.enabled),
       domainScope: input.domainScope === "personal" ? "personal" : prev?.domainScope === "personal" && input.domainScope === undefined ? "personal" : "work",
       lastSyncAt: prev?.lastSyncAt ?? null,

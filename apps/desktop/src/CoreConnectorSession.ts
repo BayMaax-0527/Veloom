@@ -7,10 +7,32 @@ import type { SkillInfo } from "../../../packages/shared/src/Types.js";
 import type { Program } from "./CoreConnectorProcess.js";
 import type { SkillGuideEntry } from "./CoreAutonomousSensor.js";
 
+export interface ChatDispatchBindingSpec {
+  pluginId: string;
+  actionName: string;
+  profile?: string;
+  chatIdPattern?: string;
+}
+
+const DEFAULT_CHAT_ID_RE = /^[A-Za-z0-9._:+/=-]{2,128}$/;
+const NESTED_QUANTIFIER_RE = /\([^)]*[+*][^)]*\)[+*?]/;
+
+export function matchesSafePattern(pattern: string | undefined, value: string): boolean {
+  if (!value || value.length > 256) return false;
+  if (!pattern) return DEFAULT_CHAT_ID_RE.test(value);
+  if (pattern.length > 128 || NESTED_QUANTIFIER_RE.test(pattern)) return false;
+  try {
+    return new RegExp(pattern).test(value);
+  } catch {
+    return false;
+  }
+}
+
 export interface ConnectorHost {
   dataDir: string;
   bundledPluginsDir: string;
   extensionConnections?: AbortController;
+  cachedPreferences?: { runtimeEnv?: { customVars?: Record<string, string> } };
   db?: { listProjects?: () => Array<{ id: string; name: string; path: string }> };
   configStore: {
     listPlugins(): Promise<PluginManifest[]>;
@@ -38,6 +60,7 @@ export interface Capability {
   numbered: boolean;
   cursor: boolean;
   scope?: string;
+  chatDispatch?: ChatDispatchBindingSpec;
   /** Include any independent auth probes required by the next command. */
   cost?: number;
   /** Present for Skill-guided autonomous read-only CLI collection capabilities. */
@@ -47,6 +70,7 @@ export interface Capability {
     profile?: string;
     profileFlag?: string;
     guides: SkillGuideEntry[];
+    chatDispatch?: ChatDispatchBindingSpec;
     verifyActor?: () => Promise<void>;
   };
   list(input: Query): Promise<unknown>;

@@ -99,7 +99,7 @@ export async function fileRoute(ctx: FileContext, ref: SourceCheck) {
 
 export async function verifyFileResult(ctx: FileContext, v: Verification) {
   const locator = requireItem(v.locator);
-  check(/\.(?:md|mdx|txt|rst|csv|tsv)$/i.test(locator), "原文件位置不一致");
+  check(/\.(?:md|mdx|txt|rst|csv|tsv|json)$/i.test(locator), "原文件位置不一致");
   const path = await checkedPath(ctx,locator);
   const current = snapshot(path);
   check(fileDestination(ctx,locator,current.withBom) === v.route, "原文件位置或编码标记不一致");

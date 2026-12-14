@@ -100,6 +100,7 @@
         { "name": "text", "type": "string", "required": true, "maxLength": 4000, "label": "消息正文" },
         { "name": "profile", "type": "string", "required": false, "pattern": "^[A-Za-z0-9._:@/-]{1,128}$", "label": "组织账号 Profile" }
       ],
+      "draftParam": "text",
       "argsTemplate": ["chat", "+messages-send", "--as", "user", "--chat-id", "{{chatId}}", "--text", "{{text}}", "--profile", "{{profile}}", "--wait-delivery", "--yes", "-f", "json"],
       "receiptPath": "openMessageId"
     },

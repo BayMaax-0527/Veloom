@@ -17,7 +17,7 @@ import { needsSentCheck } from "./Obligations.js";
 import { Documents } from "./Documents.js";
 import { acceptBlocks, batches, extractRequest, responsible } from "./Evidence.js";
 import { Journal } from "./Journal.js";
-import { draftRequest, needsPreview, prioritize, validateDraft } from "./Preview.js";
+import { draftRequest, needsPreview, prioritize, sanitizeModelDraftOutput, validateDraft } from "./Preview.js";
 import { type Analysis, analyze, analyzeRequest, checkedAnalysis, type Context, disposition, type Judgment, judge, judgeRequest } from "./Reasoning.js";
 
 interface Work {
@@ -387,7 +387,7 @@ export class Pipeline {
         try {
           const draftSummary=ctx.historyCheck?.reference ? { ...summary,summary:"" } : summary;
           previews.push(await this.cached(w, intent.proposal.id, draftRequest(ctx, draftSummary, intent),
-            raw => validateDraft(ctx, intent, raw, summary),prior=>prior.id===intent.proposal.id &&
+            raw => validateDraft(ctx, intent, sanitizeModelDraftOutput(raw, intent.proposal.kind), summary),prior=>prior.id===intent.proposal.id &&
               prior.state==="preview" && prior.body && !prior.edited ? {...intent.proposal,state:"preview" as const,
                 body:prior.body,risk:[...new Set([intent.proposal.risk,prior.risk].flatMap(v=>v.split("。")).filter(Boolean))].join("。")}:undefined));
         } catch (error) {

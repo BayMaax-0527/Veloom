@@ -2,7 +2,7 @@ import type { ConnectorChangeSet } from "../../../packages/shared/src/ConnectorR
 import { hash, key, type Binding, type Original, type ReadIndex, type ReadPage } from "../../../packages/context-loom/src/core/Contracts.js";
 import { dayMs, windowStart } from "../../../packages/context-loom/src/core/Journal.js";
 import { eventDigest } from "../../../packages/context-loom/src/core/ReadPlan.js";
-import { ConnectorIssue, ensure, record, type Capability, type Query, type RecordPaths, type Session } from "./CoreConnectorSession.js";
+import { ConnectorIssue, ensure, matchesSafePattern, record, type Capability, type Query, type RecordPaths, type Session } from "./CoreConnectorSession.js";
 
 export function pathValue(data: unknown, path: string) {
   for (const key of path.split(".")) {
@@ -222,8 +222,26 @@ async function original(row: Listed, cap: Capability, input: Query, binding: Bin
   ensure(text.trim() && text.length <= 256000 && !text.includes("\0") && title.length <= 512 && actor.length <= 256,
     "正文缺失、含二进制或超出读取限制");
   const clean = [title, actor, text].map(value => value.replace(secretUrl, "[签名链接已省略]"));
+  const chatTarget = thread || cap.scope || "";
+  const canAttachChatDispatch = Boolean(
+    cap.chatDispatch &&
+    chatTarget &&
+    matchesSafePattern(cap.chatDispatch.chatIdPattern, chatTarget)
+  );
+  const dispatch: Original["dispatch"] = canAttachChatDispatch
+    ? {
+        pluginId: cap.chatDispatch!.pluginId,
+        actionName: cap.chatDispatch!.actionName,
+        targetLabel: clean[0] || binding.label,
+        params: {
+          chatId: chatTarget,
+          ...(cap.chatDispatch!.profile ? { profile: cap.chatDispatch!.profile } : {}),
+        },
+      }
+    : undefined;
   return {
     ...(row.taskState?{taskState:row.taskState}:{}),
+    ...(dispatch?{dispatch}:{}),
     object, origin: key(binding.source, id, thread), version: hash(object, when, revision, detailVersion, thread, clean, stamp), stamp,
     title: clean[0], actor: clean[1], text: clean[2], when, locator: binding.label + " · " + id,
   } satisfies Original;

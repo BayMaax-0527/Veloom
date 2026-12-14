@@ -2,12 +2,13 @@ import type { CoreDocument, CoreProposal } from "../../../shared/src/LoomCoreTyp
 import type { DeliveryReceipt } from "../../../shared/src/LoomDelivery.js";
 import { hash, key, originalKey, type Binding, type StoredOriginal, type StoredRevision } from "./Contracts.js";
 import type { CoreDatabase } from "./Database.js";
+import { textDigest } from "./DeliveryAmendment.js";
 import { applyPatch, deliverySelection, fileTarget, mailOutput, ticketId, type DeliveryMaterial } from "./DeliveryMaterial.js";
 import { readableRevision } from "./RevisionAccess.js";
 
 type VerifiedEntry = Pick<DeliveryReceipt, "ticket" | "proof"> &
   Pick<DeliveryMaterial, "item" | "kind" | "action" | "source" | "origin" | "destination" | "output"> &
-  { route: string; nonce: string; submitted: boolean };
+  { route: string; nonce: string; submitted: boolean; pluginDispatch?: true; signedText?: string };
 
 // A later note can change the document revision without changing the signed action.
 // Compare the actual result, including the full file or the exact mail envelope and body.
@@ -16,13 +17,28 @@ function matchesOutput(r: VerifiedEntry, p: CoreProposal, o: StoredOriginal) {
     if (o.category !== "workspace" || p.edited || p.target !== o.object || o.locator !== o.object ||
         r.action !== hash("patch", o.source, o.object, o.version)) return false;
     try {
-      return r.output === hash("file-result", applyPatch(o.text, fileTarget(p.body)));
+      return r.output === hash("file-result", applyPatch(o.text, fileTarget(p.body, true)));
     } catch {
       // A stale or malformed diff must remain visible to the normal invalidation path.
       return false;
     }
   }
-  if (p.kind !== "draft" || o.category !== "mail" || !o.mail?.direct || o.mail.sentBySelf ||
+  if (p.kind !== "draft") return false;
+  if ((o.category === "cli" || o.category === "mcp") && o.dispatch) {
+    const to = o.dispatch.targetLabel?.trim() || o.locator;
+    if (!(p.target === to || p.target === to + " · " + o.title + " · " + o.locator || p.target === o.locator)) return false;
+    const action = hash("plugin-dispatch", o.source, o.dispatch.pluginId, o.dispatch.actionName, o.dispatch.params ?? {}, p.request);
+    return r.pluginDispatch === true && r.action === action && r.signedText === textDigest(p.body);
+  }
+  if (o.category === "mail" && !o.mail?.direct && !o.mail?.sentBySelf) {
+    const to = o.actor.trim().toLowerCase();
+    if (!to || to === o.account.trim().toLowerCase()) return false;
+    const subject = o.title.trim();
+    if (!(p.target === to + " · " + o.title + " · " + o.locator || p.target === to + " · " + subject)) return false;
+    return r.action === hash("standalone-mail", o.account, to, subject, p.request) &&
+      r.output === hash("mail-standalone", o.account, [to], [], subject, p.body);
+  }
+  if (o.category !== "mail" || !o.mail?.direct || o.mail.sentBySelf ||
       o.origin !== key(o.account, o.mail.message) || p.target !== o.actor + " · " + o.title + " · " + o.locator ||
       r.action !== hash("reply", o.account, o.actor, o.mail.message, p.request)) return false;
   const subject = /^re:/i.test(o.title) ? o.title : "Re: " + o.title;

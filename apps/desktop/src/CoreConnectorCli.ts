@@ -1,10 +1,10 @@
 import { readFile, readdir, realpath, stat } from "node:fs/promises";
 import { basename, isAbsolute, join, relative, sep } from "node:path";
 import { hash } from "../../../packages/context-loom/src/core/Contracts.js";
-import type { PluginCliAuthProbeSpec, PluginManifest, PluginSenseSourceSpec } from "../../../packages/shared/src/PluginMarketplaceTypes.js";
+import type { PluginCliAuthProbeSpec, PluginDispatchActionSpec, PluginManifest, PluginSenseSourceSpec } from "../../../packages/shared/src/PluginMarketplaceTypes.js";
 import { managedConnectorSearchDirs } from "./ManagedConnectorCli.js";
 import { buildDeclarativeSenseArgv } from "./PluginCliAuth.js";
-import { cliOutput, configuredValue, program, type Program } from "./CoreConnectorProcess.js";
+import { cliOutput, configuredValue, program, safeConnectorCustomEnv, type Program } from "./CoreConnectorProcess.js";
 import { field, pathValue, payload } from "./CoreConnectorRows.js";
 import {
   loadSkillGuidesForCli,
@@ -12,7 +12,8 @@ import {
   type SkillGuideEntry,
 } from "./CoreAutonomousSensor.js";
 import {
-  ConnectorIssue, ensure, json, option, record, type Capability, type ConnectorHost, type Instance, type Query, type Session,
+  ConnectorIssue, ensure, json, option, record,
+  type Capability, type ChatDispatchBindingSpec, type ConnectorHost, type Instance, type Query, type Session,
 } from "./CoreConnectorSession.js";
 
 export const AUTONOMOUS_SKILLS_TOOL = "autonomous_skills";
@@ -20,9 +21,11 @@ export const AUTONOMOUS_SKILLS_TOOL = "autonomous_skills";
 type ReadSpec = PluginSenseSourceSpec & { metadataArgsTemplate?: string[] };
 export interface CliTarget extends Instance {
   kind: "cli";
+  pluginId: string;
   process: Program;
   commandBase: string;
   specs: ReadSpec[];
+  chatDispatchAction?: { actionName: string; chatIdPattern?: string };
   skillGuides: SkillGuideEntry[];
   scopes: ReadonlyMap<string, string>;
   settings: Record<string,string>;
@@ -121,7 +124,18 @@ export async function prepareCli(host: ConnectorHost, source: Omit<Instance,"loc
     : plugin.cli.command;
   // Allow user-configured cliCommand override when it resolves to the same expected binary basename
   const effectiveCmd = basename(configuredCmd) === basename(plugin.cli.command) ? configuredCmd : plugin.cli.command;
-  const proc = await program(effectiveCmd, [], {}, dirs);
+  const customEnv = safeConnectorCustomEnv(host.cachedPreferences?.runtimeEnv?.customVars);
+  const proc = await program(effectiveCmd, [], customEnv, dirs);
+  const dispatchSpecs: PluginDispatchActionSpec[] = bundled
+    ? (trusted.dispatchActions ?? [])
+    : (plugin.dispatchActions ?? []);
+  const chatAction = dispatchSpecs.find(d => {
+    const names = d.params.map(p => p.name);
+    const reqs = d.params.filter(p => p.required).map(p => p.name);
+    const draftField = d.draftParam || (names.includes("text") ? "text" : "");
+    return names.includes("chatId") && Boolean(draftField) && reqs.every(r => r === "chatId" || r === draftField);
+  });
+  const chatIdParam = chatAction?.params.find(p => p.name === "chatId");
   // Credentials and executable are shared. A parameter for a group is not part
   // of an unrelated task grant, even when both use the same installed CLI.
   const shared = hash("cli", plugin.id, plugin.version, plugin.path, proc.stamp, probe ?? null, versionArgs, auth);
@@ -130,7 +144,8 @@ export async function prepareCli(host: ConnectorHost, source: Omit<Instance,"loc
     scopes.set(AUTONOMOUS_SKILLS_TOOL, hash(shared, AUTONOMOUS_SKILLS_TOOL, skillGuidesFingerprint(skillGuides)));
   }
   return {
-    ...source, kind: "cli", process: proc, commandBase: basename(plugin.cli.command),
+    ...source, kind: "cli", pluginId: plugin.id, process: proc, commandBase: basename(plugin.cli.command),
+    ...(chatAction ? { chatDispatchAction: { actionName: chatAction.actionName, chatIdPattern: chatIdParam?.pattern } } : {}),
     settings: selectedSettings(keys), probe, specs, skillGuides, versionArgs,
     local: hash([...scopes]), scopes,
   };
@@ -234,8 +249,18 @@ export async function openCli(source: CliTarget, session: Session, selected?: st
       const seen = option({ ...source, local: source.scopes.get(spec.senseId)! }, spec.senseId,
         actor.account, [version, actor.fingerprint, spec], events, spec.label);
       const scope = spec.threadPath && settings.length === 1 ? source.settings[settings[0]] : undefined;
+      const chatDispatch: ChatDispatchBindingSpec | undefined =
+        source.chatDispatchAction && spec.threadPath
+          ? {
+              pluginId: source.pluginId,
+              actionName: source.chatDispatchAction.actionName,
+              ...(profile ? { profile } : {}),
+              ...(source.chatDispatchAction.chatIdPattern ? { chatIdPattern: source.chatDispatchAction.chatIdPattern } : {}),
+            }
+          : undefined;
       capabilities.push({
-        option: seen, paths: spec, scope, cost: 3, maxPages: Math.min(10, Math.max(1, spec.maxPages ?? 5)),
+        option: seen, paths: spec, scope, ...(chatDispatch ? { chatDispatch } : {}),
+        cost: 3, maxPages: Math.min(10, Math.max(1, spec.maxPages ?? 5)),
         cursor: supports(spec.argsTemplate, "cursor"), numbered: !!spec.numberedPageArg,
         async list(input) {
           const template = input.metadataOnly ? spec.metadataArgsTemplate : spec.argsTemplate;
@@ -258,6 +283,14 @@ export async function openCli(source: CliTarget, session: Session, selected?: st
         false,
         `技能自主只读采集（${source.skillGuides.length} 项技能）`
       );
+      const autoChatDispatch: ChatDispatchBindingSpec | undefined = source.chatDispatchAction
+        ? {
+            pluginId: source.pluginId,
+            actionName: source.chatDispatchAction.actionName,
+            ...(profile ? { profile } : {}),
+            ...(source.chatDispatchAction.chatIdPattern ? { chatIdPattern: source.chatDispatchAction.chatIdPattern } : {}),
+          }
+        : undefined;
       capabilities.push({
         option: seen,
         paths: {},
@@ -271,6 +304,7 @@ export async function openCli(source: CliTarget, session: Session, selected?: st
           profile: profile || undefined,
           profileFlag,
           guides: source.skillGuides,
+          ...(autoChatDispatch ? { chatDispatch: autoChatDispatch } : {}),
           verifyActor,
         },
         async list() {
