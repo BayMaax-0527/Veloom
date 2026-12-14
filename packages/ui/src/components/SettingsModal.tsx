@@ -7,12 +7,13 @@ import {
   Cpu,
   Database,
   Globe,
+  MessageSquare,
   Mic,
   ShieldCheck,
   SlidersHorizontal,
-  Sparkles,
   X,
 } from "lucide-react";
+import type { CoreState } from "../../../shared/src/LoomCoreTypes.js";
 import type {
   AppPreferences,
   AppPreferencesPatch,
@@ -20,13 +21,28 @@ import type {
   ProviderInfo,
   ThemePreference,
 } from "../../../shared/src/Types.js";
-import { SettingsView, type SettingsSection } from "./SettingsView.js";
+import { LoomGraphIcon } from "./LoomGraphIcon.js";
+import {
+  SettingsView,
+  type LoomSettingsSubTab,
+  type ProvidersSubTab,
+  type SettingsNavigateOptions,
+  type SettingsSection,
+} from "./SettingsView.js";
 
 interface SettingsModalProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   section: SettingsSection;
   onChangeSection: (section: SettingsSection) => void;
+  providersTab?: ProvidersSubTab;
+  loomTab?: LoomSettingsSubTab;
+  loomRequestedDate?: string;
+  loomState?: CoreState | null;
+  loomRefreshSignal?: number;
+  loomRunningCycle?: boolean;
+  onRefreshLoom?: () => Promise<void>;
+  onNavigateSection?: (section: SettingsSection, opts?: SettingsNavigateOptions) => void;
   themePreference: ThemePreference;
   onChangeThemePreference: (next: ThemePreference) => void;
   preferences: AppPreferences;
@@ -39,27 +55,57 @@ interface SettingsModalProps {
   onReopenOnboarding?: () => void;
 }
 
-const NAV_ITEMS: ReadonlyArray<{
+type NavIcon = React.ComponentType<{ size?: number }>;
+
+interface NavItem {
   id: SettingsSection;
   label: string;
-  Icon: typeof SlidersHorizontal;
-}> = [
-  { id: "general", label: "常规与外观", Icon: SlidersHorizontal },
-  { id: "engines", label: "模型与引擎", Icon: Cpu },
-  { id: "agent", label: "Agent 与脉络", Icon: Sparkles },
-  { id: "speech", label: "语音输入", Icon: Mic },
-  { id: "security", label: "权限与安全", Icon: ShieldCheck },
-  { id: "notifications", label: "通知与提醒", Icon: Bell },
-  { id: "network", label: "网络与环境", Icon: Globe },
-  { id: "data", label: "数据与存储", Icon: Database },
-  { id: "usage", label: "用量与预算", Icon: BarChart3 },
+  Icon: NavIcon;
+}
+
+const NAV_GROUPS: ReadonlyArray<{ label: string; items: ReadonlyArray<NavItem> }> = [
+  {
+    label: "基础",
+    items: [
+      { id: "general", label: "常规", Icon: SlidersHorizontal },
+      { id: "providers", label: "模型服务", Icon: Cpu },
+    ],
+  },
+  {
+    label: "能力",
+    items: [
+      { id: "chat", label: "对话与 Agent", Icon: MessageSquare },
+      { id: "loom", label: "脉络", Icon: LoomGraphIcon },
+      { id: "speech", label: "语音输入", Icon: Mic },
+    ],
+  },
+  {
+    label: "系统",
+    items: [
+      { id: "security", label: "权限与安全", Icon: ShieldCheck },
+      { id: "notifications", label: "通知与提醒", Icon: Bell },
+      { id: "network", label: "网络与环境", Icon: Globe },
+      { id: "data", label: "数据与存储", Icon: Database },
+      { id: "usage", label: "用量与预算", Icon: BarChart3 },
+    ],
+  },
 ];
+
+const ALL_NAV_ITEMS: ReadonlyArray<NavItem> = NAV_GROUPS.flatMap((g) => g.items);
 
 export function SettingsModal({
   open,
   onOpenChange,
   section,
   onChangeSection,
+  providersTab,
+  loomTab,
+  loomRequestedDate,
+  loomState,
+  loomRefreshSignal,
+  loomRunningCycle,
+  onRefreshLoom,
+  onNavigateSection,
   themePreference,
   onChangeThemePreference,
   preferences,
@@ -76,9 +122,17 @@ export function SettingsModal({
 
   useLayoutEffect(() => {
     optionsRef.current?.scrollTo({ top: 0 });
-  }, [section]);
+  }, [section, loomTab, providersTab]);
 
-  const activeNavItem = NAV_ITEMS.find((item) => item.id === section) ?? NAV_ITEMS[0];
+  const activeNavItem = ALL_NAV_ITEMS.find((item) => item.id === section) ?? ALL_NAV_ITEMS[0];
+
+  const handleNavigate = (next: SettingsSection, opts?: SettingsNavigateOptions) => {
+    if (onNavigateSection) {
+      onNavigateSection(next, opts);
+    } else {
+      onChangeSection(next);
+    }
+  };
 
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
@@ -124,23 +178,28 @@ export function SettingsModal({
 
           <nav className="vl-settings-nav" aria-label="设置导航">
             <div className="vl-settings-nav-list">
-              {NAV_ITEMS.map(({ id, label, Icon }) => {
-                const active = section === id;
-                return (
-                  <button
-                    key={id}
-                    type="button"
-                    className={`vl-settings-nav-cell ${active ? "active" : ""}`}
-                    aria-current={active ? "page" : undefined}
-                    onClick={() => onChangeSection(id)}
-                  >
-                    <span className="vl-settings-nav-icon">
-                      <Icon size={15} />
-                    </span>
-                    <span className="vl-settings-nav-label">{label}</span>
-                  </button>
-                );
-              })}
+              {NAV_GROUPS.map((group) => (
+                <div className="vl-settings-nav-group" key={group.label}>
+                  <div className="vl-settings-nav-group-label">{group.label}</div>
+                  {group.items.map(({ id, label, Icon }) => {
+                    const active = section === id;
+                    return (
+                      <button
+                        key={id}
+                        type="button"
+                        className={`vl-settings-nav-cell ${active ? "active" : ""}`}
+                        aria-current={active ? "page" : undefined}
+                        onClick={() => handleNavigate(id)}
+                      >
+                        <span className="vl-settings-nav-icon">
+                          <Icon size={15} />
+                        </span>
+                        <span className="vl-settings-nav-label">{label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              ))}
             </div>
             {onOpenPlugins && (
               <div className="vl-settings-nav-shortcut-wrap">
@@ -165,6 +224,14 @@ export function SettingsModal({
             <SettingsView
               inModal
               section={section}
+              providersTab={providersTab}
+              loomTab={loomTab}
+              loomRequestedDate={loomRequestedDate}
+              loomState={loomState}
+              loomRefreshSignal={loomRefreshSignal}
+              loomRunningCycle={loomRunningCycle}
+              onRefreshLoom={onRefreshLoom}
+              onNavigateSection={handleNavigate}
               themePreference={themePreference}
               onChangeThemePreference={onChangeThemePreference}
               preferences={preferences}

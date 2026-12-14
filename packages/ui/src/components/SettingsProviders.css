@@ -1,0 +1,535 @@
+/* =========================================================
+   Unified Settings Navigation Groups, Top Capsule Sub-Tabs,
+   Inline Direct API Vendor Picker & Embedded Loom Footer
+   ========================================================= */
+
+.vl-settings-nav-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 100%;
+}
+
+.vl-settings-nav-group + .vl-settings-nav-group {
+  margin-top: 10px;
+}
+
+.vl-settings-nav-group-label {
+  padding: 2px 12px 2px;
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  color: var(--vl-caption);
+  user-select: none;
+}
+
+.vl-settings-nav-group .vl-settings-nav-cell,
+.vl-settings-nav-shortcut-wrap .vl-settings-nav-cell {
+  width: 100%;
+  box-sizing: border-box;
+  height: 32px;
+  border-radius: 8px;
+}
+
+.vl-settings-subtab-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.vl-subtab-count {
+  margin-left: 5px;
+  font-size: 11px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  color: var(--vl-muted);
+}
+
+.vl-loom-cfg-tab.active .vl-subtab-count {
+  color: var(--vl-ink-2);
+}
+
+/* Inline API Vendor Picker & Progressive Form */
+.vl-api-inline-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.vl-api-inline-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.vl-api-inline-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--vl-ink);
+  margin-right: auto;
+}
+
+.vl-api-inline-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-right: auto;
+  min-width: 0;
+}
+
+.vl-api-inline-brand strong {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--vl-ink);
+}
+
+.vl-api-proto-pill {
+  font-size: 11px;
+  font-weight: 500;
+  padding: 2px 8px;
+  border-radius: 999px;
+  corner-shape: round;
+  border: 0.5px solid var(--vl-modal-hair);
+  background: var(--vl-modal-group);
+  color: var(--vl-ink-2);
+}
+
+.vl-api-search-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 999px;
+  corner-shape: round;
+  border: 0.5px solid var(--vl-capsule-stroke, var(--vl-modal-stroke));
+  background: var(--vl-modal-control);
+  box-shadow: var(--vl-capsule-shadow);
+  color: var(--vl-muted);
+  min-width: 220px;
+  transition: border-color 140ms ease, box-shadow 140ms ease;
+}
+
+.vl-api-search-pill:focus-within {
+  border-color: var(--vl-border-l4);
+  box-shadow: var(--vl-capsule-shadow-hover);
+}
+
+.vl-api-search-pill.is-compact {
+  flex: 1 1 200px;
+  min-width: 140px;
+  height: 30px;
+}
+
+.vl-api-search-pill input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: var(--vl-ink);
+  font-size: 12.5px;
+  outline: none;
+}
+
+.vl-api-search-pill input::placeholder {
+  color: var(--vl-caption);
+}
+
+.vl-api-vendor-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.vl-api-vendor-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.vl-api-vendor-group-title {
+  padding: 0 3px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--vl-ink-2);
+}
+
+.vl-api-vendor-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.vl-api-vendor-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 0.5px solid var(--vl-modal-hair);
+  background: var(--vl-modal-group);
+  color: var(--vl-ink);
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 140ms ease, border-color 140ms ease, box-shadow 140ms ease;
+}
+
+.vl-api-vendor-card:hover {
+  background: var(--vl-modal-control);
+  border-color: var(--vl-capsule-stroke, var(--vl-modal-stroke));
+  box-shadow: var(--vl-capsule-shadow);
+}
+
+.vl-api-vendor-card-body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.vl-api-vendor-card-body strong {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--vl-ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vl-api-vendor-card-body small {
+  font-size: 11.5px;
+  color: var(--vl-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vl-api-empty-launch {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px 18px;
+  border-radius: 14px;
+  border: 0.5px solid var(--vl-modal-hair);
+  background: var(--vl-modal-group);
+}
+
+.vl-api-empty-lead {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--vl-ink-2);
+}
+
+.vl-api-empty-launch .vl-api-vendor-card {
+  background: var(--vl-modal-canvas);
+}
+
+.vl-api-empty-more {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.vl-api-card-model {
+  font-family: var(--mono);
+  font-size: 11.5px;
+  color: var(--vl-ink-2);
+  max-width: 190px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vl-api-form-col {
+  flex-direction: column;
+  align-items: stretch !important;
+  gap: 9px;
+}
+
+.vl-api-field-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.vl-api-opt-tag {
+  margin-left: 6px;
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--vl-muted);
+}
+
+.vl-api-url-preview {
+  font-family: var(--mono);
+  font-size: 11.5px;
+  color: var(--vl-muted);
+  max-width: 300px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vl-api-field-tip {
+  font-size: 11.5px;
+  color: var(--vl-muted);
+}
+
+.vl-api-url-hint {
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--vl-accent-blue);
+}
+
+.vl-api-selected-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.vl-api-model-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 27px;
+  padding: 0 5px 0 7px;
+  border-radius: 999px;
+  corner-shape: round;
+  border: 0.5px solid var(--vl-modal-stroke, var(--vl-border-l2));
+  background: var(--vl-modal-control);
+  color: var(--vl-ink);
+  font-size: 12px;
+}
+
+.vl-api-model-chip.is-default {
+  border-color: color-mix(in srgb, var(--vl-accent-blue) 45%, transparent);
+  background: color-mix(in srgb, var(--vl-accent-blue) 9%, var(--vl-modal-control));
+}
+
+.vl-api-model-chip code {
+  font-family: var(--mono);
+  font-size: 11.5px;
+}
+
+.vl-api-model-star {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  corner-shape: round;
+  color: var(--vl-muted);
+  cursor: pointer;
+  transition: color 120ms ease, background-color 120ms ease;
+}
+
+.vl-api-model-star:hover {
+  background: var(--vl-hover);
+  color: var(--vl-ink);
+}
+
+.vl-api-model-star.is-active {
+  color: #d97706;
+}
+
+.vl-api-fetched-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 0.5px solid var(--vl-modal-hair);
+  background: var(--vl-modal-canvas);
+}
+
+.vl-api-fetched-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.vl-api-fetched-list {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+  max-height: 196px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.vl-api-fetched-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  border: 0.5px solid transparent;
+  background: transparent;
+  color: var(--vl-ink-2);
+  text-align: left;
+  cursor: pointer;
+  min-width: 0;
+  transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+
+.vl-api-fetched-item:hover {
+  background: var(--vl-hover);
+  color: var(--vl-ink);
+}
+
+.vl-api-fetched-item.is-checked {
+  background: var(--vl-modal-group);
+  border-color: var(--vl-modal-hair);
+  color: var(--vl-ink);
+}
+
+.vl-api-fetched-item code {
+  font-family: var(--mono);
+  font-size: 11.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vl-api-fetched-check {
+  width: 15px;
+  height: 15px;
+  border-radius: 4px;
+  border: 1px solid var(--vl-modal-stroke);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  color: #fff;
+}
+
+.vl-api-fetched-item.is-checked .vl-api-fetched-check {
+  background: var(--vl-modal-switch-on, var(--vl-accent-blue));
+  border-color: transparent;
+}
+
+.vl-api-fetched-empty {
+  grid-column: 1 / -1;
+  padding: 12px 6px;
+  text-align: center;
+  font-size: 12px;
+  color: var(--vl-muted);
+}
+
+.vl-api-advanced {
+  border-bottom: 0;
+  padding: 0 18px;
+}
+
+.vl-api-advanced > summary {
+  padding: 12px 0;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.vl-api-advanced-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 12px;
+  padding: 2px 0 14px;
+}
+
+.vl-api-adv-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+
+.vl-api-adv-field.is-full {
+  grid-column: 1 / -1;
+}
+
+.vl-api-adv-field > span {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--vl-ink-2);
+}
+
+.vl-api-adv-field textarea {
+  width: 100%;
+  font-family: var(--mono);
+}
+
+.vl-api-inline-footer {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 8px;
+}
+
+/* Embedded Loom Settings inside SettingsModal */
+.vl-loom-embedded .vl-loom-inline-alert {
+  margin: 0;
+  padding: 8px 12px;
+  border-radius: 10px;
+  border: 0.5px solid color-mix(in srgb, var(--vl-warning-ink) 32%, transparent);
+  background: color-mix(in srgb, var(--vl-warning-ink) 8%, transparent);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.vl-loom-sticky-footer {
+  position: sticky;
+  bottom: 0;
+  margin-top: 4px;
+  padding: 11px 16px;
+  border-radius: 14px;
+  border: 0.5px solid var(--vl-capsule-stroke, var(--vl-modal-stroke));
+  background: var(--vl-modal-canvas);
+  box-shadow: var(--vl-capsule-shadow);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  z-index: 4;
+}
+
+.vl-loom-sticky-state {
+  font-size: 12px;
+  color: var(--vl-ink-2);
+}
+
+.vl-loom-sticky-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.vl-inline-link-btn {
+  display: inline;
+  padding: 0 2px;
+  border: 0;
+  background: transparent;
+  color: var(--vl-accent-blue);
+  font: inherit;
+  cursor: pointer;
+  text-decoration: none;
+}
+
+.vl-inline-link-btn:hover {
+  text-decoration: underline;
+}
+
+@media (max-width: 720px) {
+  .vl-api-vendor-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .vl-api-fetched-list,
+  .vl-api-advanced-grid {
+    grid-template-columns: 1fr;
+  }
+}

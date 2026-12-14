@@ -97,7 +97,7 @@ export interface VeloomApi {
     testApiProfile: (profile: ApiProviderProfile) => Promise<ApiTestResult>;
     fetchApiModels: (
       profile: Pick<ApiProviderProfile, "protocol" | "baseUrl" | "apiKey" | "headers">
-    ) => Promise<{ ok: boolean; models: string[]; error?: string }>;
+    ) => Promise<{ ok: boolean; models: string[]; error?: string; normalizedBaseUrl?: string }>;
     getSecurityStatus: () => Promise<{ keychainEncrypted: boolean }>;
   };
   projects: {

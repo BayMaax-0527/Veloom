@@ -8,7 +8,16 @@ import { DEFAULT_APP_PREFERENCES } from "../packages/config-store/src/StoreHelpe
 import { emptySelection, hash } from "../packages/context-loom/src/core/Contracts.js";
 import type { ApiProviderProfile, AppPreferences, ProviderInfo } from "../packages/shared/src/Types.js";
 import { buildApiProviderInfo } from "../packages/acp-gateway/src/ApiClient.js";
-import { SettingsModelsSection } from "../packages/ui/src/components/SettingsModelsSection.js";
+const cssHooks = registerHooks({
+  resolve(specifier, context, next) {
+    return specifier.endsWith(".css")
+      ? { url: "data:text/javascript,export default {};", shortCircuit: true }
+      : next(specifier, context);
+  },
+});
+const { SettingsLoomSection } = await import(
+  "../packages/ui/src/components/SettingsLoomSection.js"
+).finally(() => cssHooks.deregister());
 
 // The real IPC handlers and access checks run against in-memory preferences and a fake Electron transport.
 async function desktop() {
@@ -147,9 +156,15 @@ test("T7 other instances and unused model lists do not interrupt an active run. 
 });
 
 function controls(providers: ProviderInfo[]) {
-  const html = renderToStaticMarkup(createElement(SettingsModelsSection, {
-    preferences: { ...preferred, ...explicit, loomBackgroundModelId: "custom" }, providers,
-    onNotice() {}, async onRefreshProviders() {}, async onUpdatePreferences() {},
+  const html = renderToStaticMarkup(createElement(SettingsLoomSection, {
+    initialTab: "models",
+    loomState: null,
+    refreshSignal: 0,
+    preferences: { ...preferred, ...explicit, loomBackgroundModelId: "custom" },
+    providers,
+    onNotice() {},
+    async onRefreshLoom() {},
+    async onUpdatePreferences() {},
   }));
   return [...html.matchAll(/<select[^>]+aria-label="后台脉络整理(?:引擎|模型)"[^>]*>.*?<\/select>/g)].map(m => m[0]);
 }

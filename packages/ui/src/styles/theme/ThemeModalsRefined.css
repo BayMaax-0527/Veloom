@@ -381,6 +381,7 @@
 
 .vl-settings-panel .switch-root[data-state="checked"],
 .vl-loom-cfg-panel .vl-switch:checked,
+.vl-settings-panel .vl-switch:checked,
 .vl-loom-cfg-panel .vl-switch[data-state="checked"],
 .vl-settings-panel .vl-switch[data-state="checked"] {
   background: var(--vl-modal-switch-on);
@@ -388,6 +389,7 @@
 
 .vl-settings-panel .switch-thumb,
 .vl-loom-cfg-panel input.vl-switch::before,
+.vl-settings-panel input.vl-switch::before,
 .vl-loom-cfg-panel .vl-switch-thumb,
 .vl-settings-panel .vl-switch-thumb {
   width: 17px;
@@ -399,6 +401,7 @@
 
 .vl-settings-panel .switch-root[data-state="checked"] .switch-thumb,
 .vl-loom-cfg-panel input.vl-switch:checked::before,
+.vl-settings-panel input.vl-switch:checked::before,
 .vl-loom-cfg-panel .vl-switch[data-state="checked"] .vl-switch-thumb,
 .vl-settings-panel .vl-switch[data-state="checked"] .vl-switch-thumb {
   transform: translateX(17px);

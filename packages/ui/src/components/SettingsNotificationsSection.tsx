@@ -1,16 +1,19 @@
 import React from "react";
 import * as Switch from "@radix-ui/react-switch";
+import { ArrowUpRight } from "lucide-react";
 import type { AppPreferences, AppPreferencesPatch } from "../../../shared/src/Types.js";
 import { TimePickerPopover } from "./TimePickerPopover.js";
 
 interface SettingsNotificationsSectionProps {
   preferences: AppPreferences;
   onUpdatePreferences: (patch: AppPreferencesPatch) => Promise<AppPreferences | void>;
+  onOpenLoomUpdates?: () => void;
 }
 
 export function SettingsNotificationsSection({
   preferences,
   onUpdatePreferences,
+  onOpenLoomUpdates,
 }: SettingsNotificationsSectionProps) {
   return (
     <div className="vl-settings-stack">
@@ -93,10 +96,19 @@ export function SettingsNotificationsSection({
           </div>
           <div className="vl-settings-row">
             <div>
-              <div className="vl-setting-label">脉络简报</div>
-              <p>提醒默认关闭，可在「脉络设置 → 更新与提醒」单独开启。桌面只显示重要变化的数量。</p>
-              <p>各来源合并提醒，两次提醒至少间隔 3 小时，24 小时内最多 2 次。</p>
+              <div className="vl-setting-label">脉络简报提醒</div>
+              <p>默认关闭，可在「脉络 → 更新与提醒」单独开启。桌面只显示重要变化的数量，各来源合并提醒（至少间隔 3 小时，24 小时内最多 2 次）。</p>
             </div>
+            {onOpenLoomUpdates && (
+              <button
+                type="button"
+                className="vl-modal-pill-btn"
+                onClick={onOpenLoomUpdates}
+              >
+                <span>前往设置</span>
+                <ArrowUpRight size={12} />
+              </button>
+            )}
           </div>
         </div>
       </section>

@@ -104,7 +104,8 @@
   white-space: nowrap;
 }
 
-.vl-loom-cfg-panel .vl-settings-row-empty {
+.vl-loom-cfg-panel .vl-settings-row-empty,
+.vl-loom-embedded .vl-settings-row-empty {
   padding: 15px 18px;
   font-size: 12.5px;
   line-height: 1.55;
@@ -479,11 +480,13 @@
 }
 
 /* Records Tab — Borderless Day Strip & Semantic-Dot Feedback Timeline */
-.vl-loom-cfg-panel .vl-inbox-history {
+.vl-loom-cfg-panel .vl-inbox-history,
+.vl-loom-embedded .vl-inbox-history {
   gap: 0;
 }
 
-.vl-loom-cfg-panel .vl-inbox-day-strip {
+.vl-loom-cfg-panel .vl-inbox-day-strip,
+.vl-loom-embedded .vl-inbox-day-strip {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
@@ -492,11 +495,13 @@
   border-bottom: 0.5px solid var(--vl-modal-hair);
 }
 
-.vl-loom-cfg-panel .vl-inbox-day-strip:last-child {
+.vl-loom-cfg-panel .vl-inbox-day-strip:last-child,
+.vl-loom-embedded .vl-inbox-day-strip:last-child {
   border-bottom: 0;
 }
 
-.vl-loom-cfg-panel .vl-inbox-day-pill {
+.vl-loom-cfg-panel .vl-inbox-day-pill,
+.vl-loom-embedded .vl-inbox-day-pill {
   height: 29px;
   padding: 0 12px;
   border-radius: 999px;
@@ -508,12 +513,14 @@
   font-variant-numeric: tabular-nums;
 }
 
-.vl-loom-cfg-panel .vl-inbox-day-pill:hover {
+.vl-loom-cfg-panel .vl-inbox-day-pill:hover,
+.vl-loom-embedded .vl-inbox-day-pill:hover {
   background: var(--vl-hover);
   color: var(--vl-ink);
 }
 
-.vl-loom-cfg-panel .vl-inbox-day-pill.active {
+.vl-loom-cfg-panel .vl-inbox-day-pill.active,
+.vl-loom-embedded .vl-inbox-day-pill.active {
   background: var(--vl-capsule-bg);
   border-color: var(--vl-capsule-stroke);
   color: var(--vl-ink);
@@ -521,29 +528,34 @@
   box-shadow: var(--vl-capsule-shadow);
 }
 
-.vl-loom-cfg-panel .vl-inbox-day-count {
+.vl-loom-cfg-panel .vl-inbox-day-count,
+.vl-loom-embedded .vl-inbox-day-count {
   font-size: 11.5px;
   color: var(--vl-caption);
 }
 
-.vl-loom-cfg-panel .vl-inbox-day-pill.active .vl-inbox-day-count {
+.vl-loom-cfg-panel .vl-inbox-day-pill.active .vl-inbox-day-count,
+.vl-loom-embedded .vl-inbox-day-pill.active .vl-inbox-day-count {
   color: var(--vl-muted);
 }
 
-.vl-loom-cfg-panel .vl-inbox-day-viewer {
+.vl-loom-cfg-panel .vl-inbox-day-viewer,
+.vl-loom-embedded .vl-inbox-day-viewer {
   border: 0;
   border-radius: 0;
   background: transparent;
   padding: 14px 18px 16px;
 }
 
-.vl-loom-cfg-panel .vl-inbox-day-actions {
+.vl-loom-cfg-panel .vl-inbox-day-actions,
+.vl-loom-embedded .vl-inbox-day-actions {
   display: inline-flex;
   align-items: center;
   gap: 4px;
 }
 
-.vl-loom-cfg-panel .vl-inbox-day-body {
+.vl-loom-cfg-panel .vl-inbox-day-body,
+.vl-loom-embedded .vl-inbox-day-body {
   background: transparent;
   border: 0;
   padding: 0;

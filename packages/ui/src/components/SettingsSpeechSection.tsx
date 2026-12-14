@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import * as Switch from "@radix-ui/react-switch";
 import {
+  ArrowUpRight,
   CheckCircle2,
   Cloud,
   Cpu,
@@ -29,6 +29,7 @@ import { formatSpeechBytes } from "./SpeechVoiceBar.js";
 interface SettingsSpeechSectionProps {
   preferences: AppPreferences;
   onUpdatePreferences: (patch: AppPreferencesPatch) => Promise<AppPreferences | void>;
+  onOpenApiProviders?: () => void;
   onNotice?: (message: string | null) => void;
 }
 
@@ -44,6 +45,7 @@ const LANGUAGE_OPTIONS: ReadonlyArray<{ value: SpeechLanguage; label: string }> 
 export function SettingsSpeechSection({
   preferences,
   onUpdatePreferences,
+  onOpenApiProviders,
   onNotice,
 }: SettingsSpeechSectionProps) {
   const speechPref = preferences.speech ?? {
@@ -370,21 +372,6 @@ export function SettingsSpeechSection({
               ))}
             </select>
           </div>
-
-          <div className="vl-settings-row">
-            <div>
-              <div className="vl-setting-label">脉络术语词表增强</div>
-              <p>暂不可用。语音识别不会读取个人脉络中的内容。</p>
-            </div>
-            <Switch.Root
-              className="switch-root"
-              aria-label="脉络术语词表增强"
-              checked={false}
-              disabled
-            >
-              <Switch.Thumb className="switch-thumb" />
-            </Switch.Root>
-          </div>
         </div>
       </section>
 
@@ -524,8 +511,14 @@ export function SettingsSpeechSection({
 
       {speechPref.engine === "cloud_api" && (
         <section className="vl-settings-section">
-          <header>
+          <header style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
             <h3>云端直连配置</h3>
+            {onOpenApiProviders && (
+              <button type="button" className="vl-modal-text-btn" onClick={onOpenApiProviders}>
+                <span>前往模型服务</span>
+                <ArrowUpRight size={12} />
+              </button>
+            )}
           </header>
           <div className="vl-settings-list">
             <div className="vl-settings-row">
@@ -533,8 +526,8 @@ export function SettingsSpeechSection({
                 <div className="vl-setting-label">复用 API 配置文件</div>
                 <p>
                   {status && status.cloudProfiles.length > 0
-                    ? "自动复用你在「模型与引擎」中已启用的 OpenAI / Gemini 密钥，无需重复填写"
-                    : "尚未检测到可用的 OpenAI 或 Gemini API 配置，请先在「模型与引擎」添加"}
+                    ? "自动复用你在「模型服务 → 直连 API」中已启用的 OpenAI / Gemini 密钥，无需重复填写"
+                    : "尚未检测到可用的 OpenAI 或 Gemini API 配置，请先在「模型服务 → 直连 API」添加"}
                 </p>
               </div>
               <select

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { buildApiProviderConfigState, fetchApiModels, runApiTurn } from "../packages/acp-gateway/src/ApiClient.js";
+import { sanitizeApiBaseUrl } from "../packages/acp-gateway/src/ApiClientStream.js";
 import { thoughtLevelsForModel, type ApiProviderProfile } from "../packages/shared/src/CoreTypes.js";
 
 const gemini: ApiProviderProfile = {
@@ -107,3 +108,66 @@ for (const protocol of ["anthropic", "gemini"] as const) {
     assert.deepEqual(failed.models, []);
   });
 }
+
+test("fetchApiModels sanitizes pasted endpoint paths and retries /v1/models on OpenAI-compatible 404", async () => {
+  assert.deepEqual(sanitizeApiBaseUrl("https://api.deepseek.com/v1/chat/completions/", "openai-compatible"), {
+    url: "https://api.deepseek.com/v1",
+    stripped: "/chat/completions",
+  });
+  assert.deepEqual(sanitizeApiBaseUrl("https://api.anthropic.com/v1/messages", "anthropic"), {
+    url: "https://api.anthropic.com/v1",
+    stripped: "/messages",
+  });
+  assert.deepEqual(
+    sanitizeApiBaseUrl("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent", "gemini"),
+    {
+      url: "https://generativelanguage.googleapis.com/v1beta",
+      stripped: "/models/gemini-2.5-flash:generateContent",
+    }
+  );
+
+  const attempted: string[] = [];
+  const recovered = await fetchApiModels(
+    {
+      protocol: "openai-compatible",
+      baseUrl: "https://relay.example.test",
+      apiKey: "secret",
+    },
+    async (input) => {
+      const u = String(input);
+      attempted.push(u);
+      if (u === "https://relay.example.test/models") {
+        return new Response("Not Found", { status: 404 });
+      }
+      if (u === "https://relay.example.test/v1/models") {
+        return Response.json({ data: [{ id: "model-b" }, { id: "model-a" }] });
+      }
+      return new Response("unexpected", { status: 500 });
+    }
+  );
+  assert.deepEqual(attempted, ["https://relay.example.test/models", "https://relay.example.test/v1/models"]);
+  assert.deepEqual(recovered, {
+    ok: true,
+    models: ["model-a", "model-b"],
+    normalizedBaseUrl: "https://relay.example.test/v1",
+  });
+
+  const strippedCalls: string[] = [];
+  const stripped = await fetchApiModels(
+    {
+      protocol: "openai-compatible",
+      baseUrl: "https://api.deepseek.com/v1/chat/completions",
+      apiKey: "secret",
+    },
+    async (input) => {
+      strippedCalls.push(String(input));
+      return Response.json({ data: [{ id: "deepseek-chat" }] });
+    }
+  );
+  assert.deepEqual(strippedCalls, ["https://api.deepseek.com/v1/models"]);
+  assert.deepEqual(stripped, {
+    ok: true,
+    models: ["deepseek-chat"],
+    normalizedBaseUrl: "https://api.deepseek.com/v1",
+  });
+});

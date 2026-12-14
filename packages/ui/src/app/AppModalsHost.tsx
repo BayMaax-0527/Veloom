@@ -38,6 +38,12 @@ export function AppModalsHost({ app }: { app: AppState }) {
     setSettingsOpen,
     settingsSection,
     setSettingsSection,
+    settingsProvidersTab,
+    settingsLoomTab,
+    settingsLoomDate,
+    setSettingsLoomDate,
+    navigateSettings,
+    openSettings,
     providers,
     previewMessageImage,
     setPreviewMessageImage,
@@ -138,16 +144,31 @@ export function AppModalsHost({ app }: { app: AppState }) {
         },
       },
       {
-        id: "open-settings-agent",
-        label: "打开设置：Agent 与脉络",
-        subtitle: "配置全局指令、自动上下文压缩、最大工具步数与脉络策略",
-        keywords: "agent instructions compact loom rounds 指令 压缩 步数 脉络",
+        id: "open-settings-providers",
+        label: "打开设置：模型服务（ACP / API）",
+        subtitle: "管理本机 CLI 引擎授权与直连大模型 API 通道",
+        keywords: "provider engine model cli acp api key 模型 服务 引擎 接口",
         icon: "settings",
         group: "快捷动作",
-        onRun: () => {
-          setSettingsSection("agent");
-          setSettingsOpen(true);
-        },
+        onRun: () => openSettings("providers"),
+      },
+      {
+        id: "open-settings-agent",
+        label: "打开设置：对话与 Agent",
+        subtitle: "配置默认对话模型、全局指令、自动上下文压缩与工具步数上限",
+        keywords: "agent chat instructions compact rounds 对话 指令 压缩 步数",
+        icon: "settings",
+        group: "快捷动作",
+        onRun: () => openSettings("chat"),
+      },
+      {
+        id: "open-settings-loom",
+        label: "打开设置：脉络",
+        subtitle: "配置脉络整理模型、身份规则、授权读取范围、更新与提醒",
+        keywords: "loom sources scope automation reminder 脉络 来源 范围 提醒",
+        icon: "settings",
+        group: "快捷动作",
+        onRun: () => openSettings("loom"),
       },
     ];
 
@@ -200,6 +221,7 @@ export function AppModalsHost({ app }: { app: AppState }) {
     nav.openPluginHome,
     nav.selectProject,
     nav.setNavTab,
+    openSettings,
     prefs,
     projects,
     providers,
@@ -338,10 +360,7 @@ export function AppModalsHost({ app }: { app: AppState }) {
         open={onboardingOpen}
         providers={providers}
         activeProject={activeProject}
-        onOpenSettingsProviders={() => {
-          setSettingsSection("engines");
-          setSettingsOpen(true);
-        }}
+        onOpenSettingsProviders={() => openSettings("providers")}
         onPickProject={actions.handlePickProject}
         onComplete={async () => {
           await prefs.handleUpdatePreferences({ onboardingCompleted: true });
@@ -352,9 +371,23 @@ export function AppModalsHost({ app }: { app: AppState }) {
 
       <SettingsModal
         open={settingsOpen}
-        onOpenChange={setSettingsOpen}
+        onOpenChange={(open) => {
+          setSettingsOpen(open);
+          if (!open) setSettingsLoomDate(undefined);
+        }}
         section={settingsSection}
         onChangeSection={setSettingsSection}
+        providersTab={settingsProvidersTab}
+        loomTab={settingsLoomTab}
+        loomRequestedDate={settingsLoomDate}
+        loomState={loom.loom2Snapshot}
+        loomRefreshSignal={loom.loom2RefreshSignal}
+        loomRunningCycle={loom.loom2RunningCycle}
+        onRefreshLoom={async () => {
+          await loom.refreshLoom2State(activeProjectId);
+          loom.setLoom2RefreshSignal((n) => n + 1);
+        }}
+        onNavigateSection={navigateSettings}
         themePreference={prefs.themePreference}
         onChangeThemePreference={prefs.handleChangeThemePreference}
         preferences={prefs.preferences}
