@@ -9,7 +9,7 @@ import { AppModalsHost } from "./app/AppModalsHost.js";
 import { AppQuickChat } from "./app/AppQuickChat.js";
 import { AppRightPaneHost } from "./app/AppRightPaneHost.js";
 import { AppTitlebar } from "./app/AppTitlebar.js";
-import { normalizeSettingsSection } from "./components/SettingsView.js";
+import { normalizeSettingsSection } from "./components/SettingsSectionMeta.js";
 import { LOOM_OVERVIEW_PATH, buildProjectReference } from "./app/AppTypes.js";
 import {
   AppPluginsPage,

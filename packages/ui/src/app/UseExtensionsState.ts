@@ -5,7 +5,7 @@ import type {
   PluginManifest,
   SkillInfo,
 } from "../../../shared/src/Types.js";
-import { buildInstalledPluginEntries } from "../components/PluginsWorkbenchView.js";
+import { buildInstalledPluginEntries } from "../components/PluginPresentation.js";
 import { MarketplaceCatalog } from "../MarketplaceCatalog.js";
 import type { AppNavTab } from "./AppTypes.js";
 

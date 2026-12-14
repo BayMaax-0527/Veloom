@@ -26,6 +26,7 @@ import {
   showDesktopNotification,
 } from "./MainRuntime.js";
 import { sendAppNavigate } from "./MainWindow.js";
+import { platformAdapter } from "./PlatformAdapter.js";
 import { createScopedIpcRegistrar } from "./SecureIpc.js";
 
 const execFileAsync = promisify(execFile);
@@ -76,7 +77,7 @@ async function probeSingleTool(
   try {
     const [verRes, whichRes] = await Promise.all([
       execFileAsync(spec.command, spec.args, { timeout: 3500, env }),
-      execFileAsync(process.platform === "win32" ? "where" : "which", [spec.command], {
+      execFileAsync(platformAdapter.whichCommand, [spec.command], {
         timeout: 2500,
         env,
       }).catch(() => ({ stdout: "" })),

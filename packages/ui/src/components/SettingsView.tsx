@@ -18,43 +18,15 @@ import { SettingsNotificationsSection } from "./SettingsNotificationsSection.js"
 import { SettingsProvidersSection, type ProvidersSubTab } from "./SettingsProvidersSection.js";
 import { SettingsSecuritySection } from "./SettingsSecuritySection.js";
 import { SettingsSpeechSection } from "./SettingsSpeechSection.js";
+import { normalizeSettingsSection, type SettingsSection } from "./SettingsSectionMeta.js";
 
-export type SettingsSection =
-  | "general"
-  | "providers"
-  | "chat"
-  | "loom"
-  | "speech"
-  | "security"
-  | "notifications"
-  | "network"
-  | "data"
-  | "usage";
-
+export { normalizeSettingsSection, type SettingsSection };
 export type { LoomSettingsSubTab, ProvidersSubTab };
 
 export interface SettingsNavigateOptions {
   providersTab?: ProvidersSubTab;
   loomTab?: LoomSettingsSubTab;
   loomDate?: string;
-}
-
-export function normalizeSettingsSection(raw?: string | null): SettingsSection {
-  if (raw === "engines" || raw === "providers") return "providers";
-  if (raw === "agent" || raw === "chat") return "chat";
-  if (
-    raw === "general" ||
-    raw === "loom" ||
-    raw === "speech" ||
-    raw === "security" ||
-    raw === "notifications" ||
-    raw === "network" ||
-    raw === "data" ||
-    raw === "usage"
-  ) {
-    return raw;
-  }
-  return "general";
 }
 
 interface Props {

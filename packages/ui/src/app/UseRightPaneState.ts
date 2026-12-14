@@ -1,0 +1,125 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { ProjectRecord, ScheduledTaskRecord } from "../../../shared/src/Types.js";
+import type { ArtifactPreviewRequest, WorkbenchTabs } from "../components/RightWorkbenchPane.js";
+import type { ScheduleSidebarView } from "../components/SchedulesSidebar.js";
+import type { AppNavTab } from "./AppTypes.js";
+
+export function useRightPaneState(activeProjectId: string | null) {
+  const [scheduleView, setScheduleView] = useState<ScheduleSidebarView>("all");
+  const [scheduleTasks, setScheduleTasks] = useState<ScheduledTaskRecord[]>([]);
+  const [selectedScheduleTaskId, setSelectedScheduleTaskId] = useState<string | null>(null);
+  const [selectedScheduleRunId, setSelectedScheduleRunId] = useState<string | null>(null);
+  const [scheduleCreateSignal, setScheduleCreateSignal] = useState(0);
+
+  useEffect(() => {
+    setSelectedScheduleRunId(null);
+  }, [activeProjectId]);
+
+  const [showRightPane, setShowRightPane] = useState(false);
+  const [requestedFilePath, setRequestedFilePath] = useState<string | null>(null);
+  const [requestedFileLine, setRequestedFileLine] = useState<number | null>(null);
+  const [requestedWebUrl, setRequestedWebUrl] = useState<string | null>(null);
+  const [requestedArtifact, setRequestedArtifact] = useState<ArtifactPreviewRequest | null>(null);
+  const rightTabsByProject = useRef(new Map<string, WorkbenchTabs>());
+
+  const saveRightTabs = useCallback(
+    (state: WorkbenchTabs) => {
+      if (activeProjectId) rightTabsByProject.current.set(activeProjectId, state);
+    },
+    [activeProjectId]
+  );
+
+  return {
+    scheduleView,
+    setScheduleView,
+    scheduleTasks,
+    setScheduleTasks,
+    selectedScheduleTaskId,
+    setSelectedScheduleTaskId,
+    selectedScheduleRunId,
+    setSelectedScheduleRunId,
+    scheduleCreateSignal,
+    setScheduleCreateSignal,
+    showRightPane,
+    setShowRightPane,
+    requestedFilePath,
+    setRequestedFilePath,
+    requestedFileLine,
+    setRequestedFileLine,
+    requestedWebUrl,
+    setRequestedWebUrl,
+    requestedArtifact,
+    setRequestedArtifact,
+    rightTabsByProject,
+    saveRightTabs,
+  };
+}
+
+export function useRightPaneHandlers(opts: {
+  activeProject: ProjectRecord | null;
+  setNavTab: (tab: AppNavTab) => Promise<boolean>;
+  openSpaceFile: (absPath: string) => void;
+  setShowRightPane: React.Dispatch<React.SetStateAction<boolean>>;
+  setRequestedFilePath: React.Dispatch<React.SetStateAction<string | null>>;
+  setRequestedFileLine: React.Dispatch<React.SetStateAction<number | null>>;
+  setRequestedWebUrl: React.Dispatch<React.SetStateAction<string | null>>;
+  setRequestedArtifact: React.Dispatch<React.SetStateAction<ArtifactPreviewRequest | null>>;
+}) {
+  const {
+    activeProject,
+    setNavTab,
+    openSpaceFile,
+    setShowRightPane,
+    setRequestedFilePath,
+    setRequestedFileLine,
+    setRequestedWebUrl,
+    setRequestedArtifact,
+  } = opts;
+
+  const handleOpenLocalFile = useCallback(
+    async (filePath: string, line?: number) => {
+      if (!(await setNavTab("chat"))) return;
+      setShowRightPane(true);
+      setRequestedFilePath(filePath);
+      setRequestedFileLine(line ?? null);
+    },
+    [setNavTab, setShowRightPane, setRequestedFilePath, setRequestedFileLine]
+  );
+
+  const handleOpenWebUrl = useCallback(
+    async (url: string) => {
+      if (!(await setNavTab("chat"))) return;
+      setShowRightPane(true);
+      setRequestedWebUrl(url);
+    },
+    [setNavTab, setShowRightPane, setRequestedWebUrl]
+  );
+
+  const handlePreviewArtifact = useCallback(
+    async (lang: "html" | "svg", code: string) => {
+      if (!(await setNavTab("chat"))) return;
+      setShowRightPane(true);
+      setRequestedArtifact({ lang, code, seq: Date.now() });
+    },
+    [setNavTab, setShowRightPane, setRequestedArtifact]
+  );
+
+  const handleOpenArtifactInSpace = useCallback(
+    (relOrAbsPath: string) => {
+      if (!activeProject || !relOrAbsPath.trim()) return;
+      const trimmed = relOrAbsPath.trim();
+      const absPath = trimmed.startsWith("/")
+        ? trimmed
+        : `${activeProject.path.replace(/\/$/, "")}/${trimmed.replace(/^\/+/, "")}`;
+      openSpaceFile(absPath);
+    },
+    [activeProject, openSpaceFile]
+  );
+
+  return {
+    handleOpenLocalFile,
+    handleOpenWebUrl,
+    handlePreviewArtifact,
+    handleOpenArtifactInSpace,
+  };
+}

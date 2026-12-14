@@ -14,6 +14,14 @@ function resolveManualChunk(id: string): string | undefined {
     return "vendor-flow";
   }
   if (normalized.includes("/node_modules/lucide-react/")) return "vendor-icons";
+  if (normalized.includes("/node_modules/zod/")) return "vendor-validation";
+  if (normalized.includes("/node_modules/@radix-ui/")) return "vendor-radix";
+  if (
+    normalized.includes("/node_modules/marked/") ||
+    normalized.includes("/node_modules/diff/")
+  ) {
+    return "vendor-markdown";
+  }
   if (
     normalized.includes("/node_modules/react/") ||
     normalized.includes("/node_modules/react-dom/") ||

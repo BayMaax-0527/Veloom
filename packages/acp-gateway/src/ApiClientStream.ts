@@ -59,6 +59,7 @@ export interface RunApiTurnOptions {
   maxToolRounds?: number;
   maxRetries?: number;
   retrySleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
+  breaker?: import("./LlmResilience.js").EndpointCircuitBreaker;
   fetchImpl?: typeof fetch;
 }
 

@@ -1,0 +1,124 @@
+import { useCallback, useRef, useState } from "react";
+import type { PromptAttachment } from "../../../shared/src/Types.js";
+import { mergePromptAttachments } from "../components/ComposerHelpers.js";
+import { pushFloatingToast } from "../components/FloatingToast.js";
+import type { SettingsSection } from "../components/SettingsSectionMeta.js";
+import type {
+  LoomSettingsSubTab,
+  ProvidersSubTab,
+  SettingsNavigateOptions,
+} from "../components/SettingsView.js";
+
+export function useOverlayModals() {
+  const [inboxRequest, setInboxRequest] = useState<{ date: string } | null>(null);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [paletteInitialMode, setPaletteInitialMode] = useState<"all" | "content">("all");
+  const [paletteInitialQuery, setPaletteInitialQuery] = useState("");
+  const [onboardingOpen, setOnboardingOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsSection, setSettingsSection] = useState<SettingsSection>("general");
+  const [settingsProvidersTab, setSettingsProvidersTab] = useState<ProvidersSubTab>("acp");
+  const [settingsLoomTab, setSettingsLoomTab] = useState<LoomSettingsSubTab>("models");
+  const [settingsLoomDate, setSettingsLoomDate] = useState<string | undefined>(undefined);
+  const [quickOpen, setQuickOpen] = useState(false);
+  const [quickShowTranscript, setQuickShowTranscript] = useState(false);
+  const [quickPinned, setQuickPinned] = useState(false);
+  const [previewMessageImage, setPreviewMessageImage] = useState<{ src: string; alt: string } | null>(null);
+
+  const navigateSettings = useCallback((section: SettingsSection, opts?: SettingsNavigateOptions) => {
+    setSettingsSection(section);
+    if (opts?.providersTab) setSettingsProvidersTab(opts.providersTab);
+    if (opts?.loomTab) setSettingsLoomTab(opts.loomTab);
+    setSettingsLoomDate(opts?.loomDate);
+  }, []);
+
+  const openSettings = useCallback(
+    (section: SettingsSection, opts?: SettingsNavigateOptions) => {
+      navigateSettings(section, opts);
+      setSettingsOpen(true);
+    },
+    [navigateSettings]
+  );
+
+  const openPaletteWith = useCallback((opts?: { mode?: "all" | "content"; query?: string }) => {
+    setPaletteInitialMode(opts?.mode ?? "all");
+    setPaletteInitialQuery(opts?.query ?? "");
+    setPaletteOpen(true);
+  }, []);
+
+  const togglePalette = useCallback(() => {
+    setPaletteInitialMode("all");
+    setPaletteInitialQuery("");
+    setPaletteOpen((open) => !open);
+  }, []);
+
+  const toggleSettings = useCallback(() => setSettingsOpen((open) => !open), []);
+
+  return {
+    inboxRequest,
+    setInboxRequest,
+    paletteOpen,
+    setPaletteOpen,
+    paletteInitialMode,
+    paletteInitialQuery,
+    openPaletteWith,
+    togglePalette,
+    onboardingOpen,
+    setOnboardingOpen,
+    settingsOpen,
+    setSettingsOpen,
+    settingsSection,
+    setSettingsSection,
+    settingsProvidersTab,
+    settingsLoomTab,
+    settingsLoomDate,
+    setSettingsLoomDate,
+    navigateSettings,
+    openSettings,
+    toggleSettings,
+    quickOpen,
+    setQuickOpen,
+    quickShowTranscript,
+    setQuickShowTranscript,
+    quickPinned,
+    setQuickPinned,
+    previewMessageImage,
+    setPreviewMessageImage,
+  };
+}
+
+export function useQuickChatDropHandler(opts: {
+  activeProjectPath: string | undefined;
+  quickAttachments: PromptAttachment[];
+  setQuickAttachments: (next: PromptAttachment[]) => void;
+  setQuickOpen: React.Dispatch<React.SetStateAction<boolean>>;
+}) {
+  const { activeProjectPath, quickAttachments, setQuickAttachments, setQuickOpen } = opts;
+  const quickAttachmentsRef = useRef(quickAttachments);
+  quickAttachmentsRef.current = quickAttachments;
+
+  return useCallback(
+    async (files: FileList | File[], extraPaths: string[] = []) => {
+      const arr = Array.from(files ?? []);
+      if (arr.length === 0 && extraPaths.length === 0) return;
+      setQuickOpen(true);
+      if (typeof window.veloom?.files?.resolveDroppedFiles !== "function") return;
+      try {
+        const res = await window.veloom.files.resolveDroppedFiles(arr, activeProjectPath, extraPaths);
+        const merged = mergePromptAttachments(quickAttachmentsRef.current, res.attachments ?? [], res.warnings ?? []);
+        quickAttachmentsRef.current = merged.nextAttachments;
+        setQuickAttachments(merged.nextAttachments);
+        if (merged.added.length > 0) {
+          pushFloatingToast(`已附带 ${merged.added.length} 份文件到快捷对话`, { tone: "success" });
+        } else if (merged.warning) {
+          pushFloatingToast(merged.warning, { tone: "error" });
+        }
+      } catch (err) {
+        pushFloatingToast(err instanceof Error ? err.message : "添加文件到快捷对话失败", {
+          tone: "error",
+        });
+      }
+    },
+    [activeProjectPath, setQuickAttachments, setQuickOpen]
+  );
+}

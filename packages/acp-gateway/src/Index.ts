@@ -19,6 +19,18 @@ export {
   type RetryEventInfo,
 } from "./ApiClientRetry.js";
 export {
+  CircuitOpenError,
+  EndpointCircuitBreaker,
+  extractStructuredJson,
+  fetchWithResilience,
+  normalizeEndpointKey,
+  type CircuitBreakerOptions,
+  type CircuitBreakerStatus,
+  type CircuitStateSnapshot,
+  type ResilientFetchOptions,
+  type StructuredJsonResult,
+} from "./LlmResilience.js";
+export {
   iterateSseEvents,
   mergeAnthropicUsage,
   normalizeStrictAlternationMessages,

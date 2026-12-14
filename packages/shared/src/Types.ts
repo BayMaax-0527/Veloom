@@ -27,3 +27,4 @@ export type {
 } from "./QuickInboxTypes.js";
 export * from "./OfficeConnectorTypes.js";
 export * from "./SpeechTypes.js";
+export * from "./ModelRegistry.js";

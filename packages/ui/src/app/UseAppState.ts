@@ -1,5 +1,4 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { mergePromptAttachments } from "../components/ComposerHelpers.js";
 import { insertWelcomePrompt } from "../components/ChatWelcomeLaunchpadModel.js";
 import { pushFloatingToast } from "../components/FloatingToast.js";
 import type {
@@ -12,17 +11,8 @@ import type {
   ProviderConfigState,
   ProviderId,
   ProviderInfo,
-  ScheduledTaskRecord,
   SessionRecord,
 } from "../../../shared/src/Types.js";
-import type { ArtifactPreviewRequest, WorkbenchTabs } from "../components/RightWorkbenchPane.js";
-import type { ScheduleSidebarView } from "../components/SchedulesSidebar.js";
-import type {
-  LoomSettingsSubTab,
-  ProvidersSubTab,
-  SettingsNavigateOptions,
-  SettingsSection,
-} from "../components/SettingsView.js";
 import {
   DEFAULT_ORG,
   FALLBACK_PROVIDER_LABELS,
@@ -32,6 +22,7 @@ import {
   type AppNavTab,
   type InlineAiTaskState,
 } from "./AppTypes.js";
+import { useAppKeyboardShortcuts } from "./UseAppKeyboardShortcuts.js";
 import { useAppNavigation } from "./UseAppNavigation.js";
 import { useAppPreferences } from "./UseAppPreferences.js";
 import { useChatActions } from "./UseChatActions.js";
@@ -41,50 +32,18 @@ import { useChatStreamEvents } from "./UseChatStreamEvents.js";
 import { useExtensionsState } from "./UseExtensionsState.js";
 import { useLoomState } from "./UseLoomState.js";
 import { useMatterDrafts } from "./UseMatterDrafts.js";
+import { useOverlayModals, useQuickChatDropHandler } from "./UseOverlayModals.js";
+import { useRightPaneHandlers, useRightPaneState } from "./UseRightPaneState.js";
 import { useWorkspaceBootstrap } from "./UseWorkspaceBootstrap.js";
 import { loadPersistedWorkspace, patchPersistedWorkspace } from "./WorkspaceSessionStorage.js";
 
 export function useAppState() {
   const [navTab, selectTab] = useState<AppNavTab>(() => loadPersistedWorkspace().navTab ?? "chat");
-  const [inboxRequest, setInboxRequest] = useState<{ date: string } | null>(null);
-  const [paletteOpen, setPaletteOpen] = useState(false);
-  const [paletteInitialMode, setPaletteInitialMode] = useState<"all" | "content">("all");
-  const [paletteInitialQuery, setPaletteInitialQuery] = useState("");
-  const [onboardingOpen, setOnboardingOpen] = useState(false);
-  const [settingsOpen, setSettingsOpen] = useState(false);
-  const [settingsSection, setSettingsSection] = useState<SettingsSection>("general");
-  const [settingsProvidersTab, setSettingsProvidersTab] = useState<ProvidersSubTab>("acp");
-  const [settingsLoomTab, setSettingsLoomTab] = useState<LoomSettingsSubTab>("models");
-  const [settingsLoomDate, setSettingsLoomDate] = useState<string | undefined>(undefined);
-
-  const navigateSettings = useCallback((section: SettingsSection, opts?: SettingsNavigateOptions) => {
-    setSettingsSection(section);
-    if (opts?.providersTab) setSettingsProvidersTab(opts.providersTab);
-    if (opts?.loomTab) setSettingsLoomTab(opts.loomTab);
-    setSettingsLoomDate(opts?.loomDate);
-  }, []);
-
-  const openSettings = useCallback(
-    (section: SettingsSection, opts?: SettingsNavigateOptions) => {
-      navigateSettings(section, opts);
-      setSettingsOpen(true);
-    },
-    [navigateSettings]
-  );
-
-  const openPaletteWith = useCallback((opts?: { mode?: "all" | "content"; query?: string }) => {
-    setPaletteInitialMode(opts?.mode ?? "all");
-    setPaletteInitialQuery(opts?.query ?? "");
-    setPaletteOpen(true);
-  }, []);
-
-  const togglePalette = useCallback(() => {
-    setPaletteInitialMode("all");
-    setPaletteInitialQuery("");
-    setPaletteOpen((open) => !open);
-  }, []);
-  const toggleSettings = useCallback(() => setSettingsOpen((open) => !open), []);
-  const prefs = useAppPreferences({ onTogglePalette: togglePalette, onToggleSettings: toggleSettings });
+  const overlays = useOverlayModals();
+  const prefs = useAppPreferences({
+    onTogglePalette: overlays.togglePalette,
+    onToggleSettings: overlays.toggleSettings,
+  });
 
   const [providers, setProviders] = useState<ProviderInfo[]>([]);
   const [projects, setProjects] = useState<ProjectRecord[]>([]);
@@ -123,22 +82,7 @@ export function useAppState() {
 
   const { input, edit: setInput, restore: restoreText } = useChatText(activeProjectId, activeSessionId);
   const { input: actualQuickInput, edit: updateQuickInput, restore: restoreQuickText } = useChatText(activeProjectId, activeSessionId, true);
-  const [quickOpen, setQuickOpen] = useState(false);
-  const [quickShowTranscript, setQuickShowTranscript] = useState(false);
-  const [quickPinned, setQuickPinned] = useState(false);
-  const [previewMessageImage, setPreviewMessageImage] = useState<{ src: string; alt: string } | null>(null);
-
-  const [scheduleView, setScheduleView] = useState<ScheduleSidebarView>("all");
-  const [scheduleTasks, setScheduleTasks] = useState<ScheduledTaskRecord[]>([]);
-  const [selectedScheduleTaskId, setSelectedScheduleTaskId] = useState<string | null>(null);
-  const [selectedScheduleRunId, setSelectedScheduleRunId] = useState<string | null>(null);
-  const [scheduleCreateSignal, setScheduleCreateSignal] = useState(0);
-
-  useEffect(() => {
-    setSelectedScheduleRunId(null);
-  }, [activeProjectId]);
-
-  const [showRightPane, setShowRightPane] = useState(false);
+  const rightPane = useRightPaneState(activeProjectId);
 
   useEffect(() => {
     patchPersistedWorkspace({ navTab });
@@ -148,12 +92,6 @@ export function useAppState() {
     if (activeProjectId) patchPersistedWorkspace({ lastProjectId: activeProjectId });
   }, [activeProjectId]);
 
-  const [requestedFilePath, setRequestedFilePath] = useState<string | null>(null);
-  const [requestedFileLine, setRequestedFileLine] = useState<number | null>(null);
-  const [requestedWebUrl, setRequestedWebUrl] = useState<string | null>(null);
-  const [requestedArtifact, setRequestedArtifact] = useState<ArtifactPreviewRequest | null>(null);
-
-  const rightTabsByProject = useRef(new Map<string, WorkbenchTabs>());
   const pendingJumpSessionIdRef = useRef<string | null>(null);
   const pendingJumpScheduleTaskIdRef = useRef<string | null>(null);
   const activeSessionRef = useRef<string | null>(null);
@@ -234,8 +172,6 @@ export function useAppState() {
     if (quickSuggestion) dismissQuick();
     updateQuickInput(prev => typeof change==="function" ? change(prev || quickSuggestion || "") : change);
   }, [updateQuickInput,quickSuggestion,dismissQuick]);
-  const quickAttachmentsRef = useRef(quickAttachments);
-  quickAttachmentsRef.current = quickAttachments;
 
   const stream = useChatStreamEvents({
     activeProjectId,
@@ -247,12 +183,12 @@ export function useAppState() {
     refreshLoomOverview: loom.refreshLoomOverview,
     reloadExtensions: ext.reloadExtensions,
     setDrafts,
-    setShowRightPane,
+    setShowRightPane: rightPane.setShowRightPane,
     setSystemTheme: prefs.setSystemTheme,
     setProviderConfigs,
     setSessions,
     setMessages,
-    setRequestedWebUrl,
+    setRequestedWebUrl: rightPane.setRequestedWebUrl,
     setPluginAuthProbes: ext.setPluginAuthProbes,
     setInlineAiTasksByFile,
     setErrorText,
@@ -334,17 +270,17 @@ export function useAppState() {
     confirmDiscardLoomDirty: loom.confirmDiscardLoomDirty,
     handleSelectLoom: loom.handleSelectLoom,
     openLoomFile: loom.openLoomFile,
-    scheduleView,
-    setScheduleView,
-    selectedScheduleTaskId,
-    setSelectedScheduleTaskId,
+    scheduleView: rightPane.scheduleView,
+    setScheduleView: rightPane.setScheduleView,
+    selectedScheduleTaskId: rightPane.selectedScheduleTaskId,
+    setSelectedScheduleTaskId: rightPane.setSelectedScheduleTaskId,
     pendingJumpScheduleTaskIdRef,
     catalog: ext.catalog,
     marketplaceQuery: ext.marketplace.query,
-    showRightPane,
-    setShowRightPane,
-    setRequestedFilePath,
-    setRequestedWebUrl,
+    showRightPane: rightPane.showRightPane,
+    setShowRightPane: rightPane.setShowRightPane,
+    setRequestedFilePath: rightPane.setRequestedFilePath,
+    setRequestedWebUrl: rightPane.setRequestedWebUrl,
     input,
     setInput,
     attachments,
@@ -355,12 +291,12 @@ export function useAppState() {
     setQuickAttachments,
     quickSources,
     setQuickSources,
-    quickOpen,
-    setQuickOpen,
-    quickShowTranscript,
-    setQuickShowTranscript,
-    quickPinned,
-    setQuickPinned,
+    quickOpen: overlays.quickOpen,
+    setQuickOpen: overlays.setQuickOpen,
+    quickShowTranscript: overlays.quickShowTranscript,
+    setQuickShowTranscript: overlays.setQuickShowTranscript,
+    quickPinned: overlays.quickPinned,
+    setQuickPinned: overlays.setQuickPinned,
     setInlineAiTasksByFile,
     flashSessionToast,
   });
@@ -391,7 +327,7 @@ export function useAppState() {
   });
 
   useWorkspaceBootstrap({
-    setOnboardingOpen,
+    setOnboardingOpen: overlays.setOnboardingOpen,
     activeProjectId,
     activeProjectPath,
     searchQuery,
@@ -410,8 +346,8 @@ export function useAppState() {
     setProjects,
     setLoomRegistry: loom.setLoomRegistry,
     setActiveProjectId,
-    setScheduleTasks,
-    setSelectedScheduleTaskId,
+    setScheduleTasks: rightPane.setScheduleTasks,
+    setSelectedScheduleTaskId: rightPane.setSelectedScheduleTaskId,
     setDrafts,
     setErrorText,
     setProviderConfigs,
@@ -502,9 +438,9 @@ export function useAppState() {
     quickSources,
     setQuickSources,
     quickPrompt: nav.quickPrompt,
-    setQuickOpen,
-    setQuickShowTranscript,
-    setQuickPinned,
+    setQuickOpen: overlays.setQuickOpen,
+    setQuickShowTranscript: overlays.setQuickShowTranscript,
+    setQuickPinned: overlays.setQuickPinned,
     inlineAiTasksByFile,
     setInlineAiTasksByFile,
     pendingPermission,
@@ -515,8 +451,8 @@ export function useAppState() {
     setMessageTarget,
     setShowJumpBottom: scroll.setShowJumpBottom,
     stickToBottomRef: scroll.stickToBottomRef,
-    setShowRightPane,
-    setRequestedFilePath,
+    setShowRightPane: rightPane.setShowRightPane,
+    setRequestedFilePath: rightPane.setRequestedFilePath,
     setNavTab: nav.setNavTab,
     saveBeforeProjectChange: nav.saveBeforeProjectChange,
     recordVisit: nav.recordVisit,
@@ -525,62 +461,26 @@ export function useAppState() {
     setLoomSelectedDocId: loom.setLoomSelectedDocId,
     setLoomHighlightedAnchorId: loom.setLoomHighlightedAnchorId,
     setLoomDocReturnTarget: loom.setLoomDocReturnTarget,
-    setInboxRequest,
+    setInboxRequest: overlays.setInboxRequest,
     setLoomSubView: loom.setLoomSubView,
     setSelectedTodoActionId: loom.setSelectedTodoActionId,
     focusTodoAction: loom.focusTodoAction,
     setTodoFilter: loom.setTodoFilter,
-    rightTabsByProject,
+    rightTabsByProject: rightPane.rightTabsByProject,
     spacesByProject: nav.spacesByProject,
     composerByProject: nav.composerByProject,
   });
 
-  const handleOpenLocalFile = useCallback(
-    async (filePath: string, line?: number) => {
-      if (!(await nav.setNavTab("chat"))) return;
-      setShowRightPane(true);
-      setRequestedFilePath(filePath);
-      setRequestedFileLine(line ?? null);
-    },
-    [nav.setNavTab]
-  );
-
-  const handleOpenWebUrl = useCallback(
-    async (url: string) => {
-      if (!(await nav.setNavTab("chat"))) return;
-      setShowRightPane(true);
-      setRequestedWebUrl(url);
-    },
-    [nav.setNavTab]
-  );
-
-  const handlePreviewArtifact = useCallback(
-    async (lang: "html" | "svg", code: string) => {
-      if (!(await nav.setNavTab("chat"))) return;
-      setShowRightPane(true);
-      setRequestedArtifact({ lang, code, seq: Date.now() });
-    },
-    [nav.setNavTab]
-  );
-
-  const handleOpenArtifactInSpace = useCallback(
-    (relOrAbsPath: string) => {
-      if (!activeProject || !relOrAbsPath.trim()) return;
-      const trimmed = relOrAbsPath.trim();
-      const absPath = trimmed.startsWith("/")
-        ? trimmed
-        : `${activeProject.path.replace(/\/$/, "")}/${trimmed.replace(/^\/+/, "")}`;
-      nav.openSpaceFile(absPath);
-    },
-    [activeProject, nav.openSpaceFile]
-  );
-
-  const saveRightTabs = useCallback(
-    (state: WorkbenchTabs) => {
-      if (activeProjectId) rightTabsByProject.current.set(activeProjectId, state);
-    },
-    [activeProjectId]
-  );
+  const rightPaneHandlers = useRightPaneHandlers({
+    activeProject,
+    setNavTab: nav.setNavTab,
+    openSpaceFile: nav.openSpaceFile,
+    setShowRightPane: rightPane.setShowRightPane,
+    setRequestedFilePath: rightPane.setRequestedFilePath,
+    setRequestedFileLine: rightPane.setRequestedFileLine,
+    setRequestedWebUrl: rightPane.setRequestedWebUrl,
+    setRequestedArtifact: rightPane.setRequestedArtifact,
+  });
 
   const thisProjectDrafts = useMemo(
     () =>
@@ -605,30 +505,12 @@ export function useAppState() {
     [inlineAiStatusByFile]
   );
 
-  const handleDropFilesToQuick = useCallback(
-    async (files: FileList | File[], extraPaths: string[] = []) => {
-      const arr = Array.from(files ?? []);
-      if (arr.length === 0 && extraPaths.length === 0) return;
-      setQuickOpen(true);
-      if (typeof window.veloom?.files?.resolveDroppedFiles !== "function") return;
-      try {
-        const res = await window.veloom.files.resolveDroppedFiles(arr, activeProjectPath, extraPaths);
-        const merged = mergePromptAttachments(quickAttachmentsRef.current, res.attachments ?? [], res.warnings ?? []);
-        quickAttachmentsRef.current = merged.nextAttachments;
-        setQuickAttachments(merged.nextAttachments);
-        if (merged.added.length > 0) {
-          pushFloatingToast(`已附带 ${merged.added.length} 份文件到快捷对话`, { tone: "success" });
-        } else if (merged.warning) {
-          pushFloatingToast(merged.warning, { tone: "error" });
-        }
-      } catch (err) {
-        pushFloatingToast(err instanceof Error ? err.message : "添加文件到快捷对话失败", {
-          tone: "error",
-        });
-      }
-    },
-    [activeProjectPath, setQuickAttachments]
-  );
+  const handleDropFilesToQuick = useQuickChatDropHandler({
+    activeProjectPath,
+    quickAttachments,
+    setQuickAttachments,
+    setQuickOpen: overlays.setQuickOpen,
+  });
 
   const activeEngineLabel = useMemo(() => {
     const matched = providers.find((p) => p.id === currentProviderId);
@@ -645,57 +527,28 @@ export function useAppState() {
     "--vl-right-width": nav.rightbarDocked || nav.quickDocked ? `${nav.columns.right}px` : "0px",
   } as React.CSSProperties;
 
-  // Desktop keyboard shortcuts suite (⌘N, ⌘1-⌘6, ⌘\, ⌘⇧L)
-  useEffect(() => {
-    const NAV_TABS: AppNavTab[] = ["chat", "todo", "space", "loom", "schedules", "plugins"];
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (!(e.metaKey || e.ctrlKey)) return;
-      const key = e.key.toLowerCase();
-      if (!e.shiftKey && !e.altKey && key === "n") {
-        e.preventDefault();
-        void actions.handleNewSession();
-      } else if (!e.shiftKey && !e.altKey && key === "\\") {
-        e.preventDefault();
-        if (navTab === "chat") setShowRightPane((v) => !v);
-      } else if (e.shiftKey && !e.altKey && key === "f") {
-        e.preventDefault();
-        openPaletteWith({ mode: activeProject ? "content" : "all" });
-      } else if (e.shiftKey && !e.altKey && key === "l") {
-        e.preventDefault();
-        void window.veloom.quickInbox?.openWindow(activeProjectId);
-      } else if (!e.shiftKey && !e.altKey && key >= "1" && key <= "6") {
-        const target = NAV_TABS[Number(key) - 1];
-        if (target) {
-          e.preventDefault();
-          nav.setNavTab(target);
-        }
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [nav, actions, navTab, activeProject, openPaletteWith]);
+  useAppKeyboardShortcuts({
+    navTab,
+    activeProject,
+    activeProjectId,
+    setNavTab: nav.setNavTab,
+    setShowRightPane: rightPane.setShowRightPane,
+    handleNewSession: actions.handleNewSession,
+    openPaletteWith: overlays.openPaletteWith,
+  });
+
+  const {
+    togglePalette: _togglePalette,
+    toggleSettings: _toggleSettings,
+    quickOpen: _quickOpen,
+    quickShowTranscript: _quickShowTranscript,
+    quickPinned: _quickPinned,
+    ...publicOverlays
+  } = overlays;
 
   return {
     navTab,
-    paletteOpen,
-    setPaletteOpen,
-    paletteInitialMode,
-    paletteInitialQuery,
-    openPaletteWith,
-    inboxRequest,
-    setInboxRequest,
-    onboardingOpen,
-    setOnboardingOpen,
-    settingsOpen,
-    setSettingsOpen,
-    settingsSection,
-    setSettingsSection,
-    settingsProvidersTab,
-    settingsLoomTab,
-    settingsLoomDate,
-    setSettingsLoomDate,
-    navigateSettings,
-    openSettings,
+    ...publicOverlays,
     prefs,
     ext,
     loom,
@@ -761,37 +614,8 @@ export function useAppState() {
     setQuickAttachments,
     quickSources,
     setQuickSources,
-    setQuickOpen,
-    setQuickShowTranscript,
-    setQuickPinned,
-    previewMessageImage,
-    setPreviewMessageImage,
-    scheduleView,
-    setScheduleView,
-    scheduleTasks,
-    setScheduleTasks,
-    selectedScheduleTaskId,
-    setSelectedScheduleTaskId,
-    selectedScheduleRunId,
-    setSelectedScheduleRunId,
-    scheduleCreateSignal,
-    setScheduleCreateSignal,
-    showRightPane,
-    setShowRightPane,
-    requestedFilePath,
-    setRequestedFilePath,
-    requestedFileLine,
-    setRequestedFileLine,
-    requestedWebUrl,
-    setRequestedWebUrl,
-    requestedArtifact,
-    setRequestedArtifact,
-    rightTabsByProject,
-    saveRightTabs,
-    handleOpenLocalFile,
-    handleOpenWebUrl,
-    handlePreviewArtifact,
-    handleOpenArtifactInSpace,
+    ...rightPane,
+    ...rightPaneHandlers,
     handleDropFilesToQuick,
     getProviderLabel,
     shellStyle,

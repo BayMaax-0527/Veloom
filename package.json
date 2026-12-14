@@ -13,7 +13,8 @@
     "apps/*"
   ],
   "scripts": {
-    "check:rules": "tsx scripts/CheckIronRules.ts && tsx scripts/CheckVisualRules.ts && tsx scripts/CheckArchRules.ts",
+    "check:rules": "tsx scripts/CheckIronRules.ts && tsx scripts/CheckVisualRules.ts && tsx scripts/CheckArchRules.ts && tsx scripts/CheckRegexBaseline.ts",
+    "check:regex": "tsx scripts/CheckRegexBaseline.ts --report",
     "lint": "biome lint --diagnostic-level=error",
     "lint:all": "biome lint --reporter=summary",
     "format:check": "biome format",
@@ -25,6 +26,7 @@
     "build:backend": "tsx scripts/Build.ts",
     "build:ui": "vite build --config packages/ui/ViteConfig.ts",
     "build": "npm run build:backend && npm run build:ui",
+    "release:preflight": "tsx scripts/VerifyReleaseEnv.ts",
     "start": "npm run build && electron .",
     "dev:ui": "vite --config packages/ui/ViteConfig.ts",
     "prepare": "git config core.hooksPath .githooks || true",
