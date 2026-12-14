@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Fast (<1s) pre-commit guardrail: Iron/Visual/Arch rules + Biome error-level lint on staged files
+# Ensure Homebrew / standard macOS Node paths are available when triggered from GUI Git clients
+export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
+
+# Fast (<1s) pre-commit guardrail: Iron/Visual/Arch rules + Biome format & error-level lint on staged files
 npm run --silent check:rules
+npx --no-install biome format --staged --no-errors-on-unmatched
 npx --no-install biome lint --staged --diagnostic-level=error --no-errors-on-unmatched

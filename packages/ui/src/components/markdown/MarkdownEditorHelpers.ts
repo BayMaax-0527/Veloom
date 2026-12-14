@@ -95,17 +95,10 @@ export function applyTextareaChange(source: string, text: string): string {
   }
   const lineEnd = source.match(/\r\n|\r|\n/)?.[0] ?? "\n";
   const inserted = text.slice(start, newEnd).replace(/\n/g, lineEnd);
-  return (
-    source.slice(0, sourceOffset(source, start)) +
-    inserted +
-    source.slice(sourceOffset(source, oldEnd))
-  );
+  return source.slice(0, sourceOffset(source, start)) + inserted + source.slice(sourceOffset(source, oldEnd));
 }
 
-export function resolveMode(
-  requested: MarkdownEditorMode,
-  isMarkdown: boolean
-): MarkdownEditorMode {
+export function resolveMode(requested: MarkdownEditorMode, isMarkdown: boolean): MarkdownEditorMode {
   if (!isMarkdown) {
     return requested === "preview" ? "preview" : "edit";
   }
@@ -133,11 +126,7 @@ export function computeRelativeMarkdownHref(
   const fromParts = baseDir.split("/").filter(Boolean);
   const toParts = normTarget.split("/").filter(Boolean);
   let common = 0;
-  while (
-    common < fromParts.length &&
-    common < toParts.length &&
-    fromParts[common] === toParts[common]
-  ) {
+  while (common < fromParts.length && common < toParts.length && fromParts[common] === toParts[common]) {
     common += 1;
   }
   const ups = Array.from({ length: fromParts.length - common }, () => "..");

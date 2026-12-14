@@ -31,7 +31,9 @@ body:has(.vl-settings-mask, .vl-dialog-overlay, .vl-cli-dialog-mask, .cmdk-backd
   color: var(--vl-quick-launcher-fg);
   cursor: pointer;
   transform: translateX(24px);
-  transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1) 1200ms, box-shadow 180ms ease;
+  transition:
+    transform 220ms cubic-bezier(0.22, 1, 0.36, 1) 1200ms,
+    box-shadow 180ms ease;
   box-shadow: var(--vl-quick-launcher-shadow);
 }
 
@@ -44,7 +46,9 @@ body:has(.vl-settings-mask, .vl-dialog-overlay, .vl-cli-dialog-mask, .cmdk-backd
 
 .vl-quick-launcher.is-drop-active {
   transform: translateX(-14px) scale(1.06);
-  box-shadow: 0 0 0 3px var(--vl-accent), var(--vl-elevation-prominent);
+  box-shadow:
+    0 0 0 3px var(--vl-accent),
+    var(--vl-elevation-prominent);
 }
 
 .vl-quick-launcher:focus-visible {
@@ -64,7 +68,8 @@ body:has(.vl-settings-mask, .vl-dialog-overlay, .vl-cli-dialog-mask, .cmdk-backd
 }
 
 @keyframes vl-quick-pulse {
-  0%, 100% {
+  0%,
+  100% {
     transform: scale(0.98);
     opacity: 0.72;
   }
@@ -204,7 +209,9 @@ body:has(.vl-settings-mask, .vl-dialog-overlay, .vl-cli-dialog-mask, .cmdk-backd
   color: var(--vl-ink-2);
   cursor: pointer;
   flex-shrink: 0;
-  transition: background-color 120ms ease, color 120ms ease;
+  transition:
+    background-color 120ms ease,
+    color 120ms ease;
 }
 
 .vl-quick-bar-icon-btn:hover:not(:disabled),

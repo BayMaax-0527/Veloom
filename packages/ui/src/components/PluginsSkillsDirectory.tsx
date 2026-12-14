@@ -1,13 +1,6 @@
 import type React from "react";
 import { useEffect, useMemo, useState } from "react";
-import {
-  Check,
-  FolderOpen,
-  FolderPlus,
-  Search,
-  Sparkles,
-  X,
-} from "lucide-react";
+import { Check, FolderOpen, FolderPlus, Search, Sparkles, X } from "lucide-react";
 import type { SkillInfo } from "../../../shared/src/Types.js";
 import type { InstalledPluginEntry } from "./PluginsSidebar.js";
 
@@ -166,18 +159,37 @@ function SkillEmblem({ name }: { name: string }) {
   if (/(?:doc|wiki|guide|minutes|markdown|loom|note|book|read)/.test(low)) {
     return (
       <svg viewBox="0 0 28 28" width="22" height="22" fill="none" aria-hidden="true">
-        <path d="M4.5 7.5C4.5 6.4 5.4 5.5 6.5 5.5H11.5C12.9 5.5 14 6.6 14 8V21.5C14 20.4 12.9 19.5 11.5 19.5H6.5C5.4 19.5 4.5 18.6 4.5 17.5V7.5Z" fill="#FFF7ED" stroke="#C2410C" strokeWidth="1.7" />
-        <path d="M23.5 7.5C23.5 6.4 22.6 5.5 21.5 5.5H16.5C15.1 5.5 14 6.6 14 8V21.5C14 20.4 15.1 19.5 16.5 19.5H21.5C22.6 19.5 23.5 18.6 23.5 17.5V7.5Z" fill="#FFEDD5" stroke="#C2410C" strokeWidth="1.7" />
+        <path
+          d="M4.5 7.5C4.5 6.4 5.4 5.5 6.5 5.5H11.5C12.9 5.5 14 6.6 14 8V21.5C14 20.4 12.9 19.5 11.5 19.5H6.5C5.4 19.5 4.5 18.6 4.5 17.5V7.5Z"
+          fill="#FFF7ED"
+          stroke="#C2410C"
+          strokeWidth="1.7"
+        />
+        <path
+          d="M23.5 7.5C23.5 6.4 22.6 5.5 21.5 5.5H16.5C15.1 5.5 14 6.6 14 8V21.5C14 20.4 15.1 19.5 16.5 19.5H21.5C22.6 19.5 23.5 18.6 23.5 17.5V7.5Z"
+          fill="#FFEDD5"
+          stroke="#C2410C"
+          strokeWidth="1.7"
+        />
       </svg>
     );
   }
 
-  if (/(?:debug|a11y|cookie|lcp|memory|troubleshoot|devtools|code[-_ ]?review|review[-_ ]?agent|security)/.test(low)) {
+  if (
+    /(?:debug|a11y|cookie|lcp|memory|troubleshoot|devtools|code[-_ ]?review|review[-_ ]?agent|security)/.test(
+      low
+    )
+  ) {
     return (
       <svg viewBox="0 0 28 28" width="22" height="22" fill="none" aria-hidden="true">
         <ellipse cx="14" cy="15.5" rx="5.5" ry="6.8" fill="#E2E8F0" stroke="#334155" strokeWidth="1.8" />
         <path d="M11 9.5C11 7.8 12.3 6.5 14 6.5C15.7 6.5 17 7.8 17 9.5" stroke="#334155" strokeWidth="1.8" />
-        <path d="M14 9.5V22M8.5 13.5H5.5M8.8 17.8H6M19.5 13.5H22.5M19.2 17.8H22" stroke="#334155" strokeWidth="1.7" strokeLinecap="round" />
+        <path
+          d="M14 9.5V22M8.5 13.5H5.5M8.8 17.8H6M19.5 13.5H22.5M19.2 17.8H22"
+          stroke="#334155"
+          strokeWidth="1.7"
+          strokeLinecap="round"
+        />
       </svg>
     );
   }
@@ -186,7 +198,13 @@ function SkillEmblem({ name }: { name: string }) {
     return (
       <svg viewBox="0 0 28 28" width="22" height="22" fill="none" aria-hidden="true">
         <rect x="3.5" y="6" width="21" height="16" rx="4" fill="#3B82F6" />
-        <path d="M5.5 8.5L14 15.2L22.5 8.5" stroke="#FFFFFF" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+        <path
+          d="M5.5 8.5L14 15.2L22.5 8.5"
+          stroke="#FFFFFF"
+          strokeWidth="2"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
       </svg>
     );
   }
@@ -205,7 +223,13 @@ function SkillEmblem({ name }: { name: string }) {
   if (/(?:creator|installer|migrate|plugin|custom|workflow)/.test(low)) {
     return (
       <svg viewBox="0 0 28 28" width="22" height="22" fill="none" aria-hidden="true">
-        <path d="M6 19.5L17.8 7.7C18.6 6.9 19.9 6.9 20.7 7.7L21.8 8.8C22.6 9.6 22.6 10.9 21.8 11.7L10 23.5L5 24.5L6 19.5Z" fill="#FACC15" stroke="#CA8A04" strokeWidth="1.5" strokeLinejoin="round" />
+        <path
+          d="M6 19.5L17.8 7.7C18.6 6.9 19.9 6.9 20.7 7.7L21.8 8.8C22.6 9.6 22.6 10.9 21.8 11.7L10 23.5L5 24.5L6 19.5Z"
+          fill="#FACC15"
+          stroke="#CA8A04"
+          strokeWidth="1.5"
+          strokeLinejoin="round"
+        />
         <path d="M16.5 9L20.5 13" stroke="#CA8A04" strokeWidth="1.5" />
       </svg>
     );
@@ -307,7 +331,13 @@ export function PluginsSkillsDirectory({
       tabs.push({ id: "project", label: "项目", count: directory.project.length });
     }
     return tabs;
-  }, [directory.all.length, directory.personal.length, directory.plugin.length, directory.project.length, hasProject]);
+  }, [
+    directory.all.length,
+    directory.personal.length,
+    directory.plugin.length,
+    directory.project.length,
+    hasProject,
+  ]);
 
   const activeCategoryItems =
     activeCategory === "all"
@@ -324,9 +354,7 @@ export function PluginsSkillsDirectory({
 
   function renderSkillCard(skill: DirectorySkillItem) {
     const canReveal = Boolean(skill.path);
-    const titleTooltip = skill.sourceLabel
-      ? `${skill.name} · 来自「${skill.sourceLabel}」`
-      : skill.name;
+    const titleTooltip = skill.sourceLabel ? `${skill.name} · 来自「${skill.sourceLabel}」` : skill.name;
 
     return (
       <article

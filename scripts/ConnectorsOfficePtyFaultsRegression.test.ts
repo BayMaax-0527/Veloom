@@ -7,7 +7,11 @@ import test from "node:test";
 import JSZip from "jszip";
 import { ConfigStore } from "../packages/config-store/src/Store.js";
 import { buildRfc822Mail, fetchRecentInboxMessages } from "../apps/desktop/src/MailClient.js";
-import { decodeXmlEntities, normalizePptxTargetPath, readPptxSlides } from "../apps/desktop/src/OfficePreview.js";
+import {
+  decodeXmlEntities,
+  normalizePptxTargetPath,
+  readPptxSlides,
+} from "../apps/desktop/src/OfficePreview.js";
 import { parseDelimitedRows } from "../apps/desktop/src/Spreadsheet.js";
 
 function makeTempDir(prefix: string): string {
@@ -148,7 +152,9 @@ test("ConfigStore clears permanently revoked OAuth refreshToken on invalid_grant
       },
       async () => {
         refreshCalls += 1;
-        const err = new Error("服务返回 HTTP 400 (invalid_grant)") as Error & { oauthPermanentError?: string };
+        const err = new Error("服务返回 HTTP 400 (invalid_grant)") as Error & {
+          oauthPermanentError?: string;
+        };
         err.oauthPermanentError = "invalid_grant";
         throw err;
       }

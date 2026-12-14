@@ -23,10 +23,17 @@ export function observeNotice(journal: Journal, documents: CoreDocument[]) {
   const after = briefProjection(journal, documents, at);
   const stateHash = noticeStateHash(journal.db.sql);
   return {
-    enabled: !!auth.selection.automation?.notifications, allowed: backgroundAllowed(auth),
-    candidates: alerts.map(id => key("reminder", id)).sort(), notify: brief.notify, claimed,
-    repeatClaims, notifyAfter: after.brief.notify, remaining: after.alerts.length,
-    repeatChangedState: reserved !== stateHash, beforeHash, stateHash,
+    enabled: !!auth.selection.automation?.notifications,
+    allowed: backgroundAllowed(auth),
+    candidates: alerts.map((id) => key("reminder", id)).sort(),
+    notify: brief.notify,
+    claimed,
+    repeatClaims,
+    notifyAfter: after.brief.notify,
+    remaining: after.alerts.length,
+    repeatChangedState: reserved !== stateHash,
+    beforeHash,
+    stateHash,
   };
 }
 export type NoticeObservation = ReturnType<typeof observeNotice>;

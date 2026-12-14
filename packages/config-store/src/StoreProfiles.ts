@@ -40,7 +40,9 @@ export async function getPermissionPolicyOp(
   } catch (error) {
     if (isEnoentError(error)) return sanitizePermissionPolicy(null);
     if (throwOnCorrupt) {
-      throw new Error(`读取权限策略文件失败，为避免覆盖现有配置已取消保存：${error instanceof Error ? error.message : String(error)}`);
+      throw new Error(
+        `读取权限策略文件失败，为避免覆盖现有配置已取消保存：${error instanceof Error ? error.message : String(error)}`
+      );
     }
     return sanitizePermissionPolicy(null);
   }
@@ -72,7 +74,9 @@ export async function getAppPreferencesOp(
   } catch (error) {
     if (isEnoentError(error)) return sanitizePreferences(null);
     if (throwOnCorrupt) {
-      throw new Error(`读取偏好配置文件失败，为避免清空现有配置已取消保存：${error instanceof Error ? error.message : String(error)}`);
+      throw new Error(
+        `读取偏好配置文件失败，为避免清空现有配置已取消保存：${error instanceof Error ? error.message : String(error)}`
+      );
     }
     return sanitizePreferences(null);
   }
@@ -155,7 +159,9 @@ export function setAppPreferencesOp(
       ...current,
       ...patch,
       defaultModesByProvider: nextDefaultModes,
-      notifications: patch.notifications ? { ...current.notifications, ...patch.notifications } : current.notifications,
+      notifications: patch.notifications
+        ? { ...current.notifications, ...patch.notifications }
+        : current.notifications,
       quietHours: patch.quietHours
         ? {
             enabled: patch.quietHours.enabled ?? current.quietHours?.enabled ?? false,
@@ -176,11 +182,11 @@ export function setAppPreferencesOp(
             customVars:
               patch.runtimeEnv.customVars !== undefined
                 ? patch.runtimeEnv.customVars
-                : current.runtimeEnv?.customVars ?? {},
+                : (current.runtimeEnv?.customVars ?? {}),
             extraPathDirs:
               patch.runtimeEnv.extraPathDirs !== undefined
                 ? patch.runtimeEnv.extraPathDirs
-                : current.runtimeEnv?.extraPathDirs ?? [],
+                : (current.runtimeEnv?.extraPathDirs ?? []),
           }
         : current.runtimeEnv,
       autoBackup: patch.autoBackup ? { ...current.autoBackup!, ...patch.autoBackup } : current.autoBackup,
@@ -204,14 +210,13 @@ export function setAppPreferencesOp(
             inputDeviceId:
               patch.speech.inputDeviceId !== undefined
                 ? patch.speech.inputDeviceId
-                : current.speech?.inputDeviceId ?? null,
+                : (current.speech?.inputDeviceId ?? null),
             cloudProfileId:
               patch.speech.cloudProfileId !== undefined
                 ? patch.speech.cloudProfileId
-                : current.speech?.cloudProfileId ?? null,
+                : (current.speech?.cloudProfileId ?? null),
             cloudModel: patch.speech.cloudModel ?? current.speech?.cloudModel ?? "",
-            injectLoomGlossary:
-              patch.speech.injectLoomGlossary ?? current.speech?.injectLoomGlossary ?? true,
+            injectLoomGlossary: patch.speech.injectLoomGlossary ?? current.speech?.injectLoomGlossary ?? true,
           }
         : current.speech,
       cliOverrides: nextCliOverrides,
@@ -243,11 +248,13 @@ async function saveApiProfiles(
 
 /** Preserve the difference between intentional keyless access and an unreadable saved credential. */
 export function decodeApiProfile(profile: ApiProviderProfile, codec?: SecretCodec): ApiProviderProfile {
-  const apiKey = decryptSecret(codec,profile.apiKey);
-  const headers = decryptRecord(codec,profile.headers);
-  const missing = profile.credentialsUnavailable || (profile.apiKey && !apiKey) ||
-    Object.entries(profile.headers ?? {}).some(([key,v]) => Boolean(v) && !headers?.[key]);
-  return { ...profile, apiKey, headers, ...(missing ? { credentialsUnavailable:true } : {}) };
+  const apiKey = decryptSecret(codec, profile.apiKey);
+  const headers = decryptRecord(codec, profile.headers);
+  const missing =
+    profile.credentialsUnavailable ||
+    (profile.apiKey && !apiKey) ||
+    Object.entries(profile.headers ?? {}).some(([key, v]) => Boolean(v) && !headers?.[key]);
+  return { ...profile, apiKey, headers, ...(missing ? { credentialsUnavailable: true } : {}) };
 }
 
 export async function readApiProfilesOp(
@@ -266,20 +273,25 @@ export async function readApiProfilesOp(
         protocol: p.protocol === "anthropic" || p.protocol === "gemini" ? p.protocol : "openai-compatible",
         baseUrl: String(p.baseUrl ?? "").trim(),
         apiKey: String(p.apiKey ?? ""),
-        ...(p.credentialsUnavailable === true ? { credentialsUnavailable:true } : {}),
+        ...(p.credentialsUnavailable === true ? { credentialsUnavailable: true } : {}),
         defaultModel: String(p.defaultModel ?? "").trim(),
         models: Array.isArray(p.models) ? p.models.map((m) => String(m).trim()).filter(Boolean) : [],
-        thoughtLevels: Array.isArray(p.thoughtLevels) ? p.thoughtLevels.map((t) => String(t).trim()).filter(Boolean) : undefined,
+        thoughtLevels: Array.isArray(p.thoughtLevels)
+          ? p.thoughtLevels.map((t) => String(t).trim()).filter(Boolean)
+          : undefined,
         enabled: p.enabled !== false,
         headers: p.headers && typeof p.headers === "object" ? p.headers : undefined,
       })
     );
   if (preserveSecrets) return list;
-  const decoded = list.map(profile => decodeApiProfile(profile,secretCodec));
+  const decoded = list.map((profile) => decodeApiProfile(profile, secretCodec));
   const hasPlaintext = list.some((profile) =>
-    [profile.apiKey, ...Object.values(profile.headers ?? {})].some((value) => value && !String(value).startsWith(ENCRYPTED_PREFIX))
+    [profile.apiKey, ...Object.values(profile.headers ?? {})].some(
+      (value) => value && !String(value).startsWith(ENCRYPTED_PREFIX)
+    )
   );
-  if (secretCodec?.isAvailable() && hasPlaintext) await saveApiProfiles(apiProvidersPath, secretCodec, list).catch(() => {});
+  if (secretCodec?.isAvailable() && hasPlaintext)
+    await saveApiProfiles(apiProvidersPath, secretCodec, list).catch(() => {});
   return decoded;
 }
 
@@ -308,7 +320,8 @@ export function upsertApiProfileOp(
     const normalized: ApiProviderProfile = {
       id: cleanId,
       name: cleanName,
-      protocol: input.protocol === "anthropic" || input.protocol === "gemini" ? input.protocol : "openai-compatible",
+      protocol:
+        input.protocol === "anthropic" || input.protocol === "gemini" ? input.protocol : "openai-compatible",
       baseUrl: input.baseUrl.trim().replace(/\/+$/, ""),
       apiKey: input.apiKey.trim(),
       defaultModel,
@@ -367,7 +380,9 @@ export async function readMarketplaceSourcesOp(
   marketplacesPath: string
 ): Promise<MarketplaceSourceConfig[]> {
   const current = await readJson<{ sources?: MarketplaceSourceConfig[] }>(marketplacesPath);
-  const parsed = current ?? (await readJson<{ sources?: MarketplaceSourceConfig[] }>(join(configDir, "marketplaces.json")));
+  const parsed =
+    current ??
+    (await readJson<{ sources?: MarketplaceSourceConfig[] }>(join(configDir, "marketplaces.json")));
   const saved = Array.isArray(parsed?.sources) ? parsed.sources : [];
   const byId = new Map<string, MarketplaceSourceConfig>();
   for (const base of DEFAULT_MARKETPLACE_SOURCES) {

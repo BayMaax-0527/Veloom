@@ -108,7 +108,10 @@ test("ACP catalog deduplicates flagship vendors and enriches curated binary inst
   );
 
   assert.equal(CURATED_CLI_RECIPES.length, 7);
-  assert.equal(CURATED_CLI_RECIPES.some((r) => r.id === "gemini"), false);
+  assert.equal(
+    CURATED_CLI_RECIPES.some((r) => r.id === "gemini"),
+    false
+  );
   const agyExtras = curatedInstallExtras.get("antigravity") ?? [];
   assert.equal(agyExtras.length, 1);
   assert.equal(agyExtras[0].kind, "binary_archive");
@@ -236,7 +239,11 @@ test("detectProviders resolves custom install directories, omits uninstalled CLI
     assert.equal(cline.ready, true);
     assert.equal(cline.hidden, false);
     assert.deepEqual(cline.launchArgs, ["--acp"]);
-    assert.equal(detected.some((p) => p.id === "gemini"), false, "retired gemini CLI must never resurface");
+    assert.equal(
+      detected.some((p) => p.id === "gemini"),
+      false,
+      "retired gemini CLI must never resurface"
+    );
 
     // Verify every entry returned with onlyInstalledOrAdded is installed or explicitly added
     for (const p of detected) {
@@ -317,21 +324,9 @@ test("parseAuthSignals strips ANSI/OSC escapes, captures official OAuth URL & de
 test("probeCliAuthStatus classifies official codex and claude login status accurately", async () => {
   const workDir = await mkdtemp(join(tmpdir(), "veloom-cli-auth-probe-"));
   try {
-    const codexLoggedIn = await makeMockExecutable(
-      workDir,
-      "codex-ok",
-      'echo "Logged in using ChatGPT"'
-    );
-    const codexLoggedOut = await makeMockExecutable(
-      workDir,
-      "codex-no",
-      'echo "Not logged in" >&2; exit 1'
-    );
-    const claudeLoggedOut = await makeMockExecutable(
-      workDir,
-      "claude-no",
-      'echo \'{"loggedIn": false}\''
-    );
+    const codexLoggedIn = await makeMockExecutable(workDir, "codex-ok", 'echo "Logged in using ChatGPT"');
+    const codexLoggedOut = await makeMockExecutable(workDir, "codex-no", 'echo "Not logged in" >&2; exit 1');
+    const claudeLoggedOut = await makeMockExecutable(workDir, "claude-no", "echo '{\"loggedIn\": false}'");
 
     const resOk = await probeCliAuthStatus({
       id: "codex",

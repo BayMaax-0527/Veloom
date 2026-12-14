@@ -100,7 +100,15 @@ function extractMcpIdentity(
   let argumentsPreview: string | undefined;
 
   if (isRecord(rawInput)) {
-    for (const key of ["server", "serverName", "ServerName", "server_name", "mcpServer", "mcp_server", "McpServer"]) {
+    for (const key of [
+      "server",
+      "serverName",
+      "ServerName",
+      "server_name",
+      "mcpServer",
+      "mcp_server",
+      "McpServer",
+    ]) {
       const val = rawInput[key];
       if (typeof val === "string" && val.trim()) {
         server = val.trim();
@@ -169,7 +177,8 @@ export function createAcpMcpApprovalTracker() {
     const existing = calls.get(id);
     const metaMcp = isRecord(update._meta) && update._meta.is_mcp_tool_call === true;
     const hasNativeShellOrLoc =
-      hasShellCommandInput(update.rawInput) || (Array.isArray(update.locations) && update.locations.length > 0);
+      hasShellCommandInput(update.rawInput) ||
+      (Array.isArray(update.locations) && update.locations.length > 0);
     if (!metaMcp && hasNativeShellOrLoc) {
       return;
     }
@@ -207,7 +216,9 @@ export function createAcpMcpApprovalTracker() {
     const correlated = Boolean(server && tool);
 
     const readableHint = (call?.content ?? [])
-      .map((item) => (item?.type === "content" && item.content?.type === "text" ? item.content.text.trim() : ""))
+      .map((item) =>
+        item?.type === "content" && item.content?.type === "text" ? item.content.text.trim() : ""
+      )
       .filter(Boolean)
       .join("\n");
 
@@ -277,10 +288,20 @@ export function summarizeNativePermission(params: acp.RequestPermissionRequest):
   const isSensitiveNativeKind = kind === "execute" || kind === "edit" || kind === "delete" || kind === "move";
 
   if (!isSensitiveNativeKind) {
-    if (title === "veloom_get_canvas_selection" || title === "mcp.veloom-workspace.veloom_get_canvas_selection") {
-      return { title: "读取当前工作台选区", kind, summary: "允许 AI 读取你在 Veloom 中打开的文件与选中段落。" };
+    if (
+      title === "veloom_get_canvas_selection" ||
+      title === "mcp.veloom-workspace.veloom_get_canvas_selection"
+    ) {
+      return {
+        title: "读取当前工作台选区",
+        kind,
+        summary: "允许 AI 读取你在 Veloom 中打开的文件与选中段落。",
+      };
     }
-    if (title === "veloom_propose_mindmap_edit" || title === "mcp.veloom-workspace.veloom_propose_mindmap_edit") {
+    if (
+      title === "veloom_propose_mindmap_edit" ||
+      title === "mcp.veloom-workspace.veloom_propose_mindmap_edit"
+    ) {
       return {
         title: "提交思维导图修订建议",
         kind,
@@ -288,12 +309,19 @@ export function summarizeNativePermission(params: acp.RequestPermissionRequest):
       };
     }
     if (title === "veloom_propose_edit" || title === "mcp.veloom-workspace.veloom_propose_edit") {
-      return { title: "提交修订草稿", kind, summary: "允许 AI 向 Veloom 提交待审修订草稿（不会直接覆盖原文件）。" };
+      return {
+        title: "提交修订草稿",
+        kind,
+        summary: "允许 AI 向 Veloom 提交待审修订草稿（不会直接覆盖原文件）。",
+      };
     }
   }
 
   if (kind === "edit" || kind === "delete" || kind === "move") {
-    const locPaths = (tc?.locations ?? []).map((l) => l.path).filter(Boolean).slice(0, 3);
+    const locPaths = (tc?.locations ?? [])
+      .map((l) => l.path)
+      .filter(Boolean)
+      .slice(0, 3);
     const detail = locPaths.length > 0 ? `\n目标路径：${locPaths.join("、")}` : "";
     return { title, kind, summary: `AI 请求修改、移动或删除本地文件，请确认是否放行。${detail}` };
   }
@@ -338,9 +366,7 @@ export function evaluateInteractiveAcpPermission(input: {
     // External MCP approvals must never be evaluated as shell commands (Codex correlated MCP approvals
     // omit toolCall.title/rawInput and would otherwise hit empty-shell deny).
     const allowRemember =
-      !hasProtectedFile &&
-      mcpApproval.permKey !== null &&
-      policy.requireConfirmForExternalWrites === false;
+      !hasProtectedFile && mcpApproval.permKey !== null && policy.requireConfirmForExternalWrites === false;
     if (
       allowOpt &&
       allowRemember &&
@@ -409,7 +435,10 @@ export function evaluateInteractiveAcpPermission(input: {
 }
 
 function isPrivateOrLocalHostname(hostname: string): boolean {
-  const host = hostname.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.$/, "");
+  const host = hostname
+    .toLowerCase()
+    .replace(/^\[|\]$/g, "")
+    .replace(/\.$/, "");
   if (
     !host ||
     host === "localhost" ||
@@ -475,16 +504,19 @@ function parseEnumOptions(raw: unknown, enumNames?: unknown): ElicitationEnumOpt
         value: item.const,
         label: typeof item.title === "string" && item.title.trim() ? item.title.trim() : item.const,
         description:
-          typeof item.description === "string" && item.description.trim() ? item.description.trim() : undefined,
+          typeof item.description === "string" && item.description.trim()
+            ? item.description.trim()
+            : undefined,
       });
     }
   }
   return out.length > 0 ? out : undefined;
 }
 
-function parseSchemaFields(
-  schema: acp.ElicitationSchema | undefined
-): { fields: ElicitationFieldSpec[]; unsupportedRequired: string[] } {
+function parseSchemaFields(schema: acp.ElicitationSchema | undefined): {
+  fields: ElicitationFieldSpec[];
+  unsupportedRequired: string[];
+} {
   const props = schema?.properties;
   if (!isRecord(props)) return { fields: [], unsupportedRequired: [] };
   const requiredSet = new Set(Array.isArray(schema?.required) ? schema.required : []);
@@ -501,18 +533,29 @@ function parseSchemaFields(
     const rawProp: Record<string, unknown> = rawPropInput;
 
     let type = typeof rawProp.type === "string" ? rawProp.type : "";
-    if (!type && (Array.isArray(rawProp.enum) || Array.isArray(rawProp.oneOf) || Array.isArray(rawProp.anyOf))) {
+    if (
+      !type &&
+      (Array.isArray(rawProp.enum) || Array.isArray(rawProp.oneOf) || Array.isArray(rawProp.anyOf))
+    ) {
       const inferred = parseEnumOptions(rawProp.oneOf ?? rawProp.anyOf ?? rawProp.enum, rawProp.enumNames);
       if (inferred && inferred.length > 0) type = "string";
     }
-    if (type !== "string" && type !== "number" && type !== "integer" && type !== "boolean" && type !== "array") {
+    if (
+      type !== "string" &&
+      type !== "number" &&
+      type !== "integer" &&
+      type !== "boolean" &&
+      type !== "array"
+    ) {
       if (requiredSet.has(name)) unsupportedRequired.push(name);
       continue;
     }
 
     const title = typeof rawProp.title === "string" && rawProp.title.trim() ? rawProp.title.trim() : name;
     const description =
-      typeof rawProp.description === "string" && rawProp.description.trim() ? rawProp.description.trim() : undefined;
+      typeof rawProp.description === "string" && rawProp.description.trim()
+        ? rawProp.description.trim()
+        : undefined;
     const meta = isRecord(rawProp._meta) ? rawProp._meta : undefined;
     const codexMeta = meta && isRecord(meta.codex) ? meta.codex : undefined;
     const secret = codexMeta?.isSecret === true || meta?.secret === true;
@@ -536,8 +579,10 @@ function parseSchemaFields(
       ) {
         field.format = rawProp.format;
       }
-      if (typeof rawProp.minLength === "number" && Number.isFinite(rawProp.minLength)) field.minLength = rawProp.minLength;
-      if (typeof rawProp.maxLength === "number" && Number.isFinite(rawProp.maxLength)) field.maxLength = rawProp.maxLength;
+      if (typeof rawProp.minLength === "number" && Number.isFinite(rawProp.minLength))
+        field.minLength = rawProp.minLength;
+      if (typeof rawProp.maxLength === "number" && Number.isFinite(rawProp.maxLength))
+        field.maxLength = rawProp.maxLength;
       if (typeof rawProp.pattern === "string" && isSafeElicitationPattern(rawProp.pattern)) {
         field.pattern = rawProp.pattern;
       }
@@ -546,17 +591,22 @@ function parseSchemaFields(
         parseEnumOptions(rawProp.anyOf) ??
         parseEnumOptions(rawProp.enum, rawProp.enumNames);
     } else if (type === "number" || type === "integer") {
-      if (typeof rawProp.default === "number" && Number.isFinite(rawProp.default)) field.defaultValue = rawProp.default;
-      if (typeof rawProp.minimum === "number" && Number.isFinite(rawProp.minimum)) field.minimum = rawProp.minimum;
-      if (typeof rawProp.maximum === "number" && Number.isFinite(rawProp.maximum)) field.maximum = rawProp.maximum;
+      if (typeof rawProp.default === "number" && Number.isFinite(rawProp.default))
+        field.defaultValue = rawProp.default;
+      if (typeof rawProp.minimum === "number" && Number.isFinite(rawProp.minimum))
+        field.minimum = rawProp.minimum;
+      if (typeof rawProp.maximum === "number" && Number.isFinite(rawProp.maximum))
+        field.maximum = rawProp.maximum;
     } else if (type === "boolean") {
       if (typeof rawProp.default === "boolean") field.defaultValue = rawProp.default;
     } else if (type === "array") {
       if (Array.isArray(rawProp.default)) {
         field.defaultValue = rawProp.default.filter((v): v is string => typeof v === "string");
       }
-      if (typeof rawProp.minItems === "number" && Number.isFinite(rawProp.minItems)) field.minItems = rawProp.minItems;
-      if (typeof rawProp.maxItems === "number" && Number.isFinite(rawProp.maxItems)) field.maxItems = rawProp.maxItems;
+      if (typeof rawProp.minItems === "number" && Number.isFinite(rawProp.minItems))
+        field.minItems = rawProp.minItems;
+      if (typeof rawProp.maxItems === "number" && Number.isFinite(rawProp.maxItems))
+        field.maxItems = rawProp.maxItems;
       if (isRecord(rawProp.items)) {
         field.options =
           parseEnumOptions(rawProp.items.anyOf) ??
@@ -573,7 +623,12 @@ function parseSchemaFields(
 
 export type ParsedElicitationResult =
   | { ok: true; payload: ElicitationRequestPayload }
-  | { ok: false; reason: "unsafe_url" | "unsupported_mode" | "invalid_schema"; rawUrl?: string; detail?: string };
+  | {
+      ok: false;
+      reason: "unsafe_url" | "unsupported_mode" | "invalid_schema";
+      rawUrl?: string;
+      detail?: string;
+    };
 
 export function parseAcpElicitationRequest(
   params: acp.CreateElicitationRequest,
@@ -590,7 +645,9 @@ export function parseAcpElicitationRequest(
   const message = (params.message || "").trim() || "代理需要你确认或补充信息以继续执行。";
 
   if (params.mode === "form" && "requestedSchema" in params) {
-    const schema = isRecord(params.requestedSchema) ? (params.requestedSchema as acp.ElicitationSchema) : undefined;
+    const schema = isRecord(params.requestedSchema)
+      ? (params.requestedSchema as acp.ElicitationSchema)
+      : undefined;
     const { fields, unsupportedRequired } = parseSchemaFields(schema);
     if (unsupportedRequired.length > 0) {
       return {
@@ -603,7 +660,9 @@ export function parseAcpElicitationRequest(
       (typeof schema?.title === "string" && schema.title.trim()) ||
       (toolLabel ? `需要你补充信息：${toolLabel}` : "需要你补充信息");
     const description =
-      typeof schema?.description === "string" && schema.description.trim() ? schema.description.trim() : undefined;
+      typeof schema?.description === "string" && schema.description.trim()
+        ? schema.description.trim()
+        : undefined;
     return {
       ok: true,
       payload: {
@@ -626,7 +685,9 @@ export function parseAcpElicitationRequest(
       return { ok: false, reason: "unsafe_url", rawUrl };
     }
     const elicitationId =
-      "elicitationId" in params && typeof params.elicitationId === "string" ? params.elicitationId : undefined;
+      "elicitationId" in params && typeof params.elicitationId === "string"
+        ? params.elicitationId
+        : undefined;
     return {
       ok: true,
       payload: {

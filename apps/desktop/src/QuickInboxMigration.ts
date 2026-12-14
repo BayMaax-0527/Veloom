@@ -2,8 +2,18 @@ import { extname, resolve } from "node:path";
 import { GLOBAL_LOOM_ID } from "../../../packages/shared/src/LoomTypes.js";
 import { readDirectory, readOptional, resolveUnder, type FileChange } from "./BackupFiles.js";
 import {
-  commitInboxFiles, dayEntries, inboxArchiveName, inboxAsset, inboxAssetDigest, inboxDate, managedAsset, mapDayAssets, matchesInboxAsset,
-  plannedFile, validInboxScope, withInboxLock,
+  commitInboxFiles,
+  dayEntries,
+  inboxArchiveName,
+  inboxAsset,
+  inboxAssetDigest,
+  inboxDate,
+  managedAsset,
+  mapDayAssets,
+  matchesInboxAsset,
+  plannedFile,
+  validInboxScope,
+  withInboxLock,
 } from "./QuickInboxStorage.js";
 
 type Archive = Map<string, Buffer>;
@@ -11,21 +21,34 @@ const globalPrefix = `inbox/${GLOBAL_LOOM_ID}/`;
 const migrationMarker = ".merged-to-global-v1";
 
 function scopes(root: string) {
-  return readDirectory(resolveUnder(root, "inbox", true)).filter((entry) =>
-    entry.isDirectory() && validInboxScope(entry.name));
+  return readDirectory(resolveUnder(root, "inbox", true)).filter(
+    (entry) => entry.isDirectory() && validInboxScope(entry.name)
+  );
 }
 
-function collectScope(root: string, scope: string, archive: Archive, includeRecords: boolean, omitted?: string[]): void {
+function collectScope(
+  root: string,
+  scope: string,
+  archive: Archive,
+  includeRecords: boolean,
+  omitted?: string[]
+): void {
   const prefix = `inbox/${scope}/`;
   const collectFile = (rel: string) => {
     const name = prefix + rel;
     const contents = readOptional(resolveUnder(root, name));
     if (!contents) {
-      if (omitted) { omitted.push(name); return; }
+      if (omitted) {
+        omitted.push(name);
+        return;
+      }
       throw new Error(`收集记录已变更：${name}`);
     }
     if (inboxAsset(rel) && !matchesInboxAsset(rel, contents)) {
-      if (omitted) { omitted.push(name); return; }
+      if (omitted) {
+        omitted.push(name);
+        return;
+      }
       throw new Error(`收集图片内容与快照指纹不匹配：${name}`);
     }
     archive.set(name, contents);
@@ -52,14 +75,17 @@ export function pendingInboxDays(root: string, inWindow: (filename: string) => b
       if (name === GLOBAL_LOOM_ID) return false;
       const path = resolveUnder(root, "inbox/" + name, true);
       if (readOptional(resolveUnder(path, migrationMarker))?.toString("utf8") === "1\n") return false;
-      return readDirectory(path).some(entry => inWindow(entry.name));
+      return readDirectory(path).some((entry) => inWindow(entry.name));
     });
-  } catch { return true; }
+  } catch {
+    return true;
+  }
 }
 
 export function collectInboxForBackup(root: string, archive: Archive, omitted: string[] = []): void {
   for (const { name } of scopes(root)) {
-    const migrated = name !== GLOBAL_LOOM_ID && !!readOptional(resolveUnder(root, `inbox/${name}/${migrationMarker}`));
+    const migrated =
+      name !== GLOBAL_LOOM_ID && !!readOptional(resolveUnder(root, `inbox/${name}/${migrationMarker}`));
     collectScope(root, name, archive, !migrated, omitted);
   }
   // Keep content-addressed links, so another export stays partial until a full restore repairs
@@ -67,12 +93,15 @@ export function collectInboxForBackup(root: string, archive: Archive, omitted: s
   const missing = new Set(omitted);
   for (const [name, contents] of archive) {
     if (!inboxArchiveName(name) || !name.endsWith(".md")) continue;
-    const [,scope,leaf] = name.split("/");
+    const [, scope, leaf] = name.split("/");
     const text = contents.toString("utf8");
-    const cleaned = mapDayAssets(text, leaf.slice(0,10), rel => {
+    const cleaned = mapDayAssets(text, leaf.slice(0, 10), (rel) => {
       const path = "inbox/" + scope + "/" + rel;
       if (archive.has(path)) return rel;
-      if (!missing.has(path)) { missing.add(path); omitted.push(path); }
+      if (!missing.has(path)) {
+        missing.add(path);
+        omitted.push(path);
+      }
       return inboxAssetDigest(rel) ? rel : "图片未包含在备份中";
     });
     if (cleaned !== text) archive.set(name, Buffer.from(cleaned));
@@ -92,8 +121,8 @@ export function readInboxArchive(archive: Archive, omitted: ReadonlySet<string> 
   }
   for (const [name, contents] of archive) {
     if (!inboxArchiveName(name) || !name.endsWith(".md")) continue;
-    const [,scope,leaf] = name.split("/");
-    mapDayAssets(contents.toString("utf8"), leaf.slice(0,10), rel => {
+    const [, scope, leaf] = name.split("/");
+    mapDayAssets(contents.toString("utf8"), leaf.slice(0, 10), (rel) => {
       const path = "inbox/" + scope + "/" + rel;
       if (!assetMap.has(path) && !(inboxAssetDigest(rel) && omitted.has(path))) {
         throw new Error("收集记录所引用的图片未包含在备份中");
@@ -124,7 +153,11 @@ export function planInboxMerge(root: string, archive: Archive, prepared = readIn
     else {
       const known = new Set(dayEntries(current, true).map((entry) => entry.id));
       const additions = entries.filter(({ id }) => !known.has(id));
-      if (additions.length) changes.set(dest, plannedFile(root, dest, [current, ...additions.map(({ body }) => body)].join("\n")));
+      if (additions.length)
+        changes.set(
+          dest,
+          plannedFile(root, dest, [current, ...additions.map(({ body }) => body)].join("\n"))
+        );
     }
   }
   return { changes: [...changes.values()], assetMap };

@@ -13,9 +13,14 @@ export interface ZipByteTracker {
  * Loads an OOXML (`.docx` / `.xlsx` / `.pptx`) ZIP buffer while enforcing archive size,
  * entry count, and path safety limits before any entry decompression occurs.
  */
-export async function loadBoundedOfficeZip(buffer: Buffer, maxArchiveBytes = MAX_OFFICE_ARCHIVE_BYTES): Promise<JSZip> {
+export async function loadBoundedOfficeZip(
+  buffer: Buffer,
+  maxArchiveBytes = MAX_OFFICE_ARCHIVE_BYTES
+): Promise<JSZip> {
   if (buffer.byteLength > maxArchiveBytes) {
-    throw new Error(`Office 文档体积过大（${Math.round(buffer.byteLength / (1024 * 1024))} MB），超出安全处理上限`);
+    throw new Error(
+      `Office 文档体积过大（${Math.round(buffer.byteLength / (1024 * 1024))} MB），超出安全处理上限`
+    );
   }
   const zip = await JSZip.loadAsync(buffer);
   const names = Object.keys(zip.files);
@@ -69,7 +74,11 @@ export async function readBoundedZipText(
       const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
       entryBytes += buf.byteLength;
       if (entryBytes > maxEntryBytes) {
-        fail(new Error(`Office 部件「${entry.name}」解压体积超过 ${Math.round(maxEntryBytes / (1024 * 1024))} MB 安全上限`));
+        fail(
+          new Error(
+            `Office 部件「${entry.name}」解压体积超过 ${Math.round(maxEntryBytes / (1024 * 1024))} MB 安全上限`
+          )
+        );
         return;
       }
       if (tracker) {

@@ -240,11 +240,7 @@ export const CURATED_DOMESTIC_OFFICIAL_CATALOG: ReadonlyArray<CuratedPluginSeed>
       kind: "mcp_stdio",
       command: "npx",
       args: ["-y", "alibabacloud-direct-mail-mcp"],
-      envKeys: [
-        "ALIBABA_CLOUD_ACCESS_KEY_ID",
-        "ALIBABA_CLOUD_ACCESS_KEY_SECRET",
-        "ALIYUN_DM_REGION_ID",
-      ],
+      envKeys: ["ALIBABA_CLOUD_ACCESS_KEY_ID", "ALIBABA_CLOUD_ACCESS_KEY_SECRET", "ALIYUN_DM_REGION_ID"],
       serverName: "阿里云邮件推送",
     },
     featured: true,
@@ -382,10 +378,7 @@ export const CURATED_DOMESTIC_OFFICIAL_CATALOG: ReadonlyArray<CuratedPluginSeed>
       "https://t3.gstatic.com/faviconV2?client=SOCIAL&type=FAVICON&fallback_opts=TYPE,SIZE,URL&url=https%3A%2F%2Fopen.alipay.com&size=128",
     ],
     homepageUrl: "https://www.npmjs.com/package/@alipay/mcp-server-alipay",
-    defaultPrompts: [
-      "查询支付宝商户订单号对应的交易状态与实付金额",
-      "核对这笔异常订单的支付宝退款进度",
-    ],
+    defaultPrompts: ["查询支付宝商户订单号对应的交易状态与实付金额", "核对这笔异常订单的支付宝退款进度"],
     installSpec: {
       kind: "mcp_stdio",
       command: "npx",

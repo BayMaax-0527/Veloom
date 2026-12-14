@@ -1,7 +1,12 @@
 import { open } from "node:fs/promises";
 import type { ApiChatTurnMessage } from "../../../packages/acp-gateway/src/Index.js";
 import type { MessageRecord, PromptAttachment } from "../../../packages/shared/src/Types.js";
-import { inferImageMimeType, MAX_CHAT_IMAGE_BYTES, MAX_CHAT_IMAGE_BASE64_LENGTH, MAX_CHAT_IMAGES_PER_MESSAGE } from "./ChatAttachments.js";
+import {
+  inferImageMimeType,
+  MAX_CHAT_IMAGE_BYTES,
+  MAX_CHAT_IMAGE_BASE64_LENGTH,
+  MAX_CHAT_IMAGES_PER_MESSAGE,
+} from "./ChatAttachments.js";
 import { resolveAuthorizedReadableFile } from "./DocumentPromptExtractors.js";
 import { isChatMention } from "./ChatMentionReferences.js";
 
@@ -36,7 +41,10 @@ export function normalizeSupportedVisionMime(raw?: string | null): string | null
   return SUPPORTED_VISION_MIMES.has(lower) ? lower : null;
 }
 
-export async function restoreChatImageAttachments(items: PromptAttachment[], access: ImageAccess): Promise<PromptAttachment[]> {
+export async function restoreChatImageAttachments(
+  items: PromptAttachment[],
+  access: ImageAccess
+): Promise<PromptAttachment[]> {
   const restored: PromptAttachment[] = [];
   let imageCount = 0;
   for (const item of items) {
@@ -59,7 +67,8 @@ export async function restoreChatImageAttachments(items: PromptAttachment[], acc
       continue;
     }
     const source = item.path || item.relativePath;
-    const file = source && await resolveAuthorizedReadableFile({ ...access, rawTarget: source, baseDir: null });
+    const file =
+      source && (await resolveAuthorizedReadableFile({ ...access, rawTarget: source, baseDir: null }));
     const mimeType = file && normalizeSupportedVisionMime(inferImageMimeType(file.readablePath));
     if (file && mimeType) {
       const handle = await open(file.readablePath, "r").catch(() => null);
@@ -98,10 +107,7 @@ function clipHistoricalText(text: string, maxChars: number): string {
   return `${text.slice(0, head)}\n…（历史消息过长，已折叠中间部分）…\n${tail > 0 ? text.slice(-tail) : ""}`;
 }
 
-function summarizeNonImageAttachments(
-  attachments: PromptAttachment[],
-  pastedLimit: number
-): string[] {
+function summarizeNonImageAttachments(attachments: PromptAttachment[], pastedLimit: number): string[] {
   const parts: string[] = [];
   for (const att of attachments) {
     if (att.kind === "pasted_text" && att.previewText) {
@@ -163,7 +169,10 @@ export async function buildApiChatHistory(
   const maxTotalChars = Math.max(4_000, budget?.maxTotalChars ?? DEFAULT_MAX_HISTORY_CHARS);
   const maxSingleMsgChars = Math.max(1_000, budget?.maxMessageChars ?? DEFAULT_MAX_SINGLE_MSG_CHARS);
   const maxHistoricalImages = Math.max(0, budget?.maxHistoricalImages ?? DEFAULT_MAX_HISTORICAL_IMAGES);
-  const maxRecentImageMessages = Math.max(0, budget?.maxRecentImageMessages ?? DEFAULT_MAX_RECENT_IMAGE_MESSAGES);
+  const maxRecentImageMessages = Math.max(
+    0,
+    budget?.maxRecentImageMessages ?? DEFAULT_MAX_RECENT_IMAGE_MESSAGES
+  );
   const maxOlderRefChars = Math.max(400, budget?.maxOlderRefChars ?? DEFAULT_MAX_OLDER_REF_CHARS);
 
   const candidates = messages.slice(-maxMessages);
@@ -217,9 +226,7 @@ export async function buildApiChatHistory(
         ageFromEnd >= 4 ? maxOlderRefChars : Math.min(maxSingleMsgChars, 6_000)
       );
       if (nonImageParts.length > 0) {
-        content = content
-          ? `${nonImageParts.join("\n\n")}\n\n${content}`
-          : nonImageParts.join("\n\n");
+        content = content ? `${nonImageParts.join("\n\n")}\n\n${content}` : nonImageParts.join("\n\n");
       }
 
       if (msgAttachments.some((item) => item.kind === "image")) {
@@ -244,14 +251,21 @@ export async function buildApiChatHistory(
             content = `${content}\n[另有 ${omittedCount} 张历史图片附件未重复发送]`.trim();
           }
         } else {
-          const names = imgAttachments.map((img) => img.name || "图片").slice(0, 3).join("、");
-          content = `${content}\n[历史图片附件已省略：${names}${imgAttachments.length > 3 ? ` 等 ${imgAttachments.length} 张` : ""}]`.trim();
+          const names = imgAttachments
+            .map((img) => img.name || "图片")
+            .slice(0, 3)
+            .join("、");
+          content =
+            `${content}\n[历史图片附件已省略：${names}${imgAttachments.length > 3 ? ` 等 ${imgAttachments.length} 张` : ""}]`.trim();
         }
       }
 
       if (restoreMentions && msgAttachments.some(isChatMention)) {
         const references = await restoreMentions(msgAttachments.filter(isChatMention), true);
-        let body = references.map((item) => item.resolvedReferenceText).filter(Boolean).join("\n\n");
+        let body = references
+          .map((item) => item.resolvedReferenceText)
+          .filter(Boolean)
+          .join("\n\n");
         if (body) {
           const refLimit = ageFromEnd >= 4 ? maxOlderRefChars : Math.min(maxSingleMsgChars, 6_000);
           if (body.length > refLimit) {

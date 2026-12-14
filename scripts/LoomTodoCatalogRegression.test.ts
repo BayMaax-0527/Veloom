@@ -25,8 +25,14 @@ const renderer = `
   const noop=()=>{};
 `;
 
-test("One row counts only its ready outputs, responds to edits and withdrawals, and restores the sorted list",desktopOptions,async t=>{
-  const result=await exerciseDesktop(t, renderer+`
+test(
+  "One row counts only its ready outputs, responds to edits and withdrawals, and restores the sorted list",
+  desktopOptions,
+  async (t) => {
+    const result = await exerciseDesktop(
+      t,
+      renderer +
+        `
     window.exercise=async()=>{
       const listState={current:null};
       let opened,reads=0,runs=0;
@@ -61,12 +67,27 @@ test("One row counts only its ready outputs, responds to edits and withdrawals, 
       await tap(text("重试"));
       return {initial,opened,changed,restored,reads,runs};
     }
-  `);
-  assert.deepEqual(result,{initial:true,opened:"primary",changed:true,restored:true,reads:1,runs:0});
-});
+  `
+    );
+    assert.deepEqual(result, {
+      initial: true,
+      opened: "primary",
+      changed: true,
+      restored: true,
+      reads: 1,
+      runs: 0,
+    });
+  }
+);
 
-test("A brief goes directly to the current duty and cannot open a replaced revision",desktopOptions,async t=>{
-  const result=await exerciseDesktop(t, renderer+`
+test(
+  "A brief goes directly to the current duty and cannot open a replaced revision",
+  desktopOptions,
+  async (t) => {
+    const result = await exerciseDesktop(
+      t,
+      renderer +
+        `
     window.exercise=async()=>{
       const calls=[];
       const item={id:"first",matter:review.id,revision:review.revision,proposal:"primary",title:review.title,
@@ -85,6 +106,8 @@ test("A brief goes directly to the current duty and cannot open a replaced revis
       await tap(get(".lb-line .lb-item"));
       return {simple,calls,stale:!!get(".lb-panel [role=alert]")};
     }
-  `);
-  assert.deepEqual(result,{simple:true,calls:["todo","primary","closed"],stale:true});
-});
+  `
+    );
+    assert.deepEqual(result, { simple: true, calls: ["todo", "primary", "closed"], stale: true });
+  }
+);

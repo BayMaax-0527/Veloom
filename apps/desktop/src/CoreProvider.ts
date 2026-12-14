@@ -1,15 +1,25 @@
 import { randomUUID } from "node:crypto";
 import { coreApiTarget } from "./CoreEngineEndpoint.js";
 import { check, hash, type Request } from "../../../packages/context-loom/src/core/Contracts.js";
-import type { ApiProviderProfile, AppPreferences, ProviderInfo } from "../../../packages/shared/src/CoreTypes.js";
+import type {
+  ApiProviderProfile,
+  AppPreferences,
+  ProviderInfo,
+} from "../../../packages/shared/src/CoreTypes.js";
 
-type Preferences = Pick<AppPreferences, "defaultProviderId" | "defaultModelId" | "defaultThoughtLevel" |
-  "loomBackgroundProviderId" | "loomBackgroundModelId"> & {
-    loomBackgroundThoughtLevel?: string | null;
-    loomLightProviderId?: string | null;
-    loomLightModelId?: string | null;
-    loomLightThoughtLevel?: string | null;
-  };
+type Preferences = Pick<
+  AppPreferences,
+  | "defaultProviderId"
+  | "defaultModelId"
+  | "defaultThoughtLevel"
+  | "loomBackgroundProviderId"
+  | "loomBackgroundModelId"
+> & {
+  loomBackgroundThoughtLevel?: string | null;
+  loomLightProviderId?: string | null;
+  loomLightModelId?: string | null;
+  loomLightThoughtLevel?: string | null;
+};
 
 /** Host only. The worker receives the selected model IDs and the engine identity, never a route. */
 export interface CoreRoute {
@@ -22,12 +32,19 @@ export interface CoreRoute {
   engine: string;
   unavailable?: string;
 }
-type CorePlan = Omit<CoreRoute, "provider"> & { provider: string | null; primaryEngine?: string; light?: CoreRoute };
+type CorePlan = Omit<CoreRoute, "provider"> & {
+  provider: string | null;
+  primaryEngine?: string;
+  light?: CoreRoute;
+};
 
 function unavailableApi(profile: ApiProviderProfile | undefined, model: string) {
   if (!profile) return "所选模型接口不可用，请在设置中核对启用状态和实例，未自动切换模型。";
-  try { coreApiTarget(profile, model); }
-  catch (error) { return error instanceof Error ? error.message : "请核对模型接口配置"; }
+  try {
+    coreApiTarget(profile, model);
+  } catch (error) {
+    return error instanceof Error ? error.message : "请核对模型接口配置";
+  }
 }
 
 function unavailableAcp(provider: string, acpProvider: ProviderInfo | undefined) {
@@ -41,13 +58,25 @@ function unavailableAcp(provider: string, acpProvider: ProviderInfo | undefined)
 }
 
 /** A model list is a picker, not a whitelist. Effort follows the default only for that exact instance and model. */
-function route(prefs: Preferences, profiles: readonly ApiProviderProfile[], provider: string,
-  modelId?: string | null, effort?: string | null, acpProviders?: readonly ProviderInfo[]): CoreRoute {
+function route(
+  prefs: Preferences,
+  profiles: readonly ApiProviderProfile[],
+  provider: string,
+  modelId?: string | null,
+  effort?: string | null,
+  acpProviders?: readonly ProviderInfo[]
+): CoreRoute {
   if (!provider) {
-    return { provider: "", model: "", thoughtLevel: null, engine: hash("", "", null), unavailable: "请在设置中选择脉络引擎和模型" };
+    return {
+      provider: "",
+      model: "",
+      thoughtLevel: null,
+      engine: hash("", "", null),
+      unavailable: "请在设置中选择脉络引擎和模型",
+    };
   }
   if (!provider.startsWith("api:")) {
-    const acpProvider = acpProviders?.find(p => p.id === provider);
+    const acpProvider = acpProviders?.find((p) => p.id === provider);
     const model = modelId?.trim() || "default";
     const matches = provider === prefs.defaultProviderId && (!modelId || modelId === prefs.defaultModelId);
     const thoughtLevel = effort || (matches ? prefs.defaultThoughtLevel : null);
@@ -71,16 +100,25 @@ function route(prefs: Preferences, profiles: readonly ApiProviderProfile[], prov
       unavailable: unavailableAcp(provider, acpProvider),
     };
   }
-  const candidates = profiles.filter(p => "api:" + p.id === provider);
+  const candidates = profiles.filter((p) => "api:" + p.id === provider);
   // Snapshot the selected credentials. An in-place edit must not also rewrite the previous grant.
   const item = candidates.length === 1 && candidates[0].enabled ? candidates[0] : undefined;
   const profile = item && { ...item, headers: item.headers && { ...item.headers } };
   const fallback = profile?.defaultModel || profile?.models[0] || "";
   const model = modelId || fallback;
-  const matches = provider && model && provider === prefs.defaultProviderId && model === (prefs.defaultModelId || fallback);
+  const matches =
+    provider && model && provider === prefs.defaultProviderId && model === (prefs.defaultModelId || fallback);
   const thoughtLevel = effort || (matches ? prefs.defaultThoughtLevel : null);
   const engine = hash(provider, model, thoughtLevel, profile?.enabled, profile?.baseUrl, profile?.protocol);
-  return { provider, kind: "api", profile, model, thoughtLevel, engine, unavailable: unavailableApi(profile, model) };
+  return {
+    provider,
+    kind: "api",
+    profile,
+    model,
+    thoughtLevel,
+    engine,
+    unavailable: unavailableApi(profile, model),
+  };
 }
 
 export function coreProvider(
@@ -88,17 +126,40 @@ export function coreProvider(
   profiles: readonly ApiProviderProfile[],
   acpProviders?: readonly ProviderInfo[]
 ): CorePlan {
-  const autoFallback = prefs.defaultProviderId === undefined
-    ? profiles.find((p) => p.enabled && !p.credentialsUnavailable)
-    : undefined;
-  const provider = prefs.loomBackgroundProviderId || prefs.defaultProviderId || (autoFallback ? "api:" + autoFallback.id : null);
-  const primary = route(prefs, profiles, provider ?? "",
+  const autoFallback =
+    prefs.defaultProviderId === undefined
+      ? profiles.find((p) => p.enabled && !p.credentialsUnavailable)
+      : undefined;
+  const provider =
+    prefs.loomBackgroundProviderId ||
+    prefs.defaultProviderId ||
+    (autoFallback ? "api:" + autoFallback.id : null);
+  const primary = route(
+    prefs,
+    profiles,
+    provider ?? "",
     prefs.loomBackgroundProviderId ? prefs.loomBackgroundModelId : prefs.defaultModelId,
-    prefs.loomBackgroundThoughtLevel, acpProviders);
+    prefs.loomBackgroundThoughtLevel,
+    acpProviders
+  );
   if (!prefs.loomLightProviderId) return { ...primary, provider };
-  const light = route(prefs, profiles, prefs.loomLightProviderId, prefs.loomLightModelId, prefs.loomLightThoughtLevel, acpProviders);
+  const light = route(
+    prefs,
+    profiles,
+    prefs.loomLightProviderId,
+    prefs.loomLightModelId,
+    prefs.loomLightThoughtLevel,
+    acpProviders
+  );
   const unavailable = primary.unavailable ?? (light.unavailable && "初筛模型不可用。" + light.unavailable);
-  return { ...primary, provider, light, primaryEngine: primary.engine, engine: hash(primary.engine, light.engine), unavailable };
+  return {
+    ...primary,
+    provider,
+    light,
+    primaryEngine: primary.engine,
+    engine: hash(primary.engine, light.engine),
+    unavailable,
+  };
 }
 
 export function coreRoute(plan: CorePlan, stage: Request["stage"]): CoreRoute {
@@ -114,25 +175,28 @@ export function sameCorePlanCredentials(a: CorePlan, b: CorePlan) {
 
 // Credentials are compared in the host only. They must never be part of the stored engine key.
 export function sameCoreCredentials(a?: ApiProviderProfile, b?: ApiProviderProfile) {
-  return hash(a?.apiKey, a?.headers, a?.credentialsUnavailable) === hash(b?.apiKey, b?.headers, b?.credentialsUnavailable);
+  return (
+    hash(a?.apiKey, a?.headers, a?.credentialsUnavailable) ===
+    hash(b?.apiKey, b?.headers, b?.credentialsUnavailable)
+  );
 }
 
 // A saved provider ID can outlive a change of server or account. Only opaque, per-process
 // IDs go to the composer. No credentials, digests, or chat instances belong in the Loom DB.
 type Connection = { signature: string; id: string };
-const connections = new WeakMap<object,Map<string,Connection>>();
+const connections = new WeakMap<object, Map<string, Connection>>();
 export function observeChatInstances(host: object, profiles: readonly ApiProviderProfile[]) {
   const prior = connections.get(host);
-  const active = new Map<string,Connection>();
+  const active = new Map<string, Connection>();
   for (const profile of profiles) {
     if (!profile.enabled || profile.credentialsUnavailable) continue;
     const provider = "api:" + profile.id;
-    const signature = hash(profile.protocol,profile.baseUrl,profile.apiKey,profile.headers);
+    const signature = hash(profile.protocol, profile.baseUrl, profile.apiKey, profile.headers);
     const previous = prior?.get(provider);
-    active.set(provider, previous?.signature === signature ? previous : { signature, id:randomUUID() });
+    active.set(provider, previous?.signature === signature ? previous : { signature, id: randomUUID() });
   }
-  const changed = prior && (prior.size !== active.size || [...active].some(([k,v]) => prior.get(k) !== v));
-  connections.set(host,active);
-  const ids = Object.fromEntries([...active].map(([k,v]) => [k,v.id]));
+  const changed = prior && (prior.size !== active.size || [...active].some(([k, v]) => prior.get(k) !== v));
+  connections.set(host, active);
+  const ids = Object.fromEntries([...active].map(([k, v]) => [k, v.id]));
   return { ids, changed };
 }

@@ -11,11 +11,10 @@ export type TrashPathFn = (absPath: string) => Promise<void>;
  * instead of permanently deleting it (Veloom Iron Rule #3).
  * Returns true if the path existed and was moved to Trash, false if already absent.
  */
-export async function moveToSystemTrash(
-  targetPath: string,
-  trashFn?: TrashPathFn
-): Promise<boolean> {
-  const exists = await stat(targetPath).then(() => true).catch(() => false);
+export async function moveToSystemTrash(targetPath: string, trashFn?: TrashPathFn): Promise<boolean> {
+  const exists = await stat(targetPath)
+    .then(() => true)
+    .catch(() => false);
   if (!exists) return false;
 
   if (trashFn) {

@@ -1,4 +1,3 @@
-
 import { Clock, History } from "lucide-react";
 import type { ProjectRecord, ScheduledTaskRecord } from "../../../shared/src/Types.js";
 

@@ -191,13 +191,20 @@ export function RightWorkbenchPane({
   const openOrFocusChanges = useCallback((subTab: "git" | "drafts" = "git", replaceGuideId?: string) => {
     const existing = tabsRef.current.find((t) => t.kind === "changes");
     const targetId = existing?.id ?? "changes";
-    const changesTab: RightTabItem = { id: "changes", kind: "changes", title: "变更审阅", initialSubTab: subTab };
+    const changesTab: RightTabItem = {
+      id: "changes",
+      kind: "changes",
+      title: "变更审阅",
+      initialSubTab: subTab,
+    };
     setTabs((prev) => {
       if (prev.some((t) => t.kind === "changes")) {
         const updated = prev.map((t) => (t.kind === "changes" ? { ...t, initialSubTab: subTab } : t));
         return replaceGuideId ? updated.filter((t) => t.id !== replaceGuideId) : updated;
       }
-      return replaceGuideId ? prev.map((t) => (t.id === replaceGuideId ? changesTab : t)) : [...prev, changesTab];
+      return replaceGuideId
+        ? prev.map((t) => (t.id === replaceGuideId ? changesTab : t))
+        : [...prev, changesTab];
     });
     setActiveTabId(targetId);
   }, []);
@@ -212,20 +219,31 @@ export function RightWorkbenchPane({
     setActiveTabId(id);
   }, []);
 
-  const openLoom2DocInTab = useCallback((docId: string, title: string, replaceGuideId?: string, anchor?: string) => {
-    const tabId = `loom2_doc:${docId}`;
-    const nextTab: RightTabItem = { id: tabId, kind: "loom2_doc", docId, anchor, title: title.slice(0, 32), dirty: false };
-    setTabs((prev) => {
-      if (prev.some((t) => t.id === tabId)) {
-        // Retain the mounted editor and its dirty flag. Opening by title clears the old hit.
-        const next = prev.map(t => t.kind === "loom2_doc" && t.id === tabId
-          ? { ...t, anchor, anchorSeq: (t.anchorSeq ?? 0) + 1 } : t);
-        return replaceGuideId ? next.filter(t => t.id !== replaceGuideId) : next;
-      }
-      return replaceGuideId ? prev.map((t) => (t.id === replaceGuideId ? nextTab : t)) : [...prev, nextTab];
-    });
-    setActiveTabId(tabId);
-  }, []);
+  const openLoom2DocInTab = useCallback(
+    (docId: string, title: string, replaceGuideId?: string, anchor?: string) => {
+      const tabId = `loom2_doc:${docId}`;
+      const nextTab: RightTabItem = {
+        id: tabId,
+        kind: "loom2_doc",
+        docId,
+        anchor,
+        title: title.slice(0, 32),
+        dirty: false,
+      };
+      setTabs((prev) => {
+        if (prev.some((t) => t.id === tabId)) {
+          // Retain the mounted editor and its dirty flag. Opening by title clears the old hit.
+          const next = prev.map((t) =>
+            t.kind === "loom2_doc" && t.id === tabId ? { ...t, anchor, anchorSeq: (t.anchorSeq ?? 0) + 1 } : t
+          );
+          return replaceGuideId ? next.filter((t) => t.id !== replaceGuideId) : next;
+        }
+        return replaceGuideId ? prev.map((t) => (t.id === replaceGuideId ? nextTab : t)) : [...prev, nextTab];
+      });
+      setActiveTabId(tabId);
+    },
+    []
+  );
 
   const openLoom2ActionInTab = useCallback((actionId: string, title: string, replaceGuideId?: string) => {
     const tabId = `loom2_action:${actionId}`;
@@ -251,7 +269,13 @@ export function RightWorkbenchPane({
   }, []);
 
   const openFileInTab = useCallback(
-    (entry: FileEntry, mode: MarkdownEditorMode = "preview", replaceActiveGuide = false, targetLine?: number, location?: SearchLocation) => {
+    (
+      entry: FileEntry,
+      mode: MarkdownEditorMode = "preview",
+      replaceActiveGuide = false,
+      targetLine?: number,
+      location?: SearchLocation
+    ) => {
       if (entry.isDirectory) return;
       const tabId = `preview:${entry.path}`;
       const lineSeq = targetLine ? Date.now() : undefined;
@@ -259,7 +283,11 @@ export function RightWorkbenchPane({
         const existing = prev.find((t) => t.id === tabId);
         if (existing) {
           if ((targetLine || location) && existing.kind === "preview") {
-            return prev.map((t) => (t.id === tabId && t.kind === "preview" ? { ...t, targetLine, lineSeq, location: location && { ...location } } : t));
+            return prev.map((t) =>
+              t.id === tabId && t.kind === "preview"
+                ? { ...t, targetLine, lineSeq, location: location && { ...location } }
+                : t
+            );
           }
           return prev;
         }
@@ -302,7 +330,8 @@ export function RightWorkbenchPane({
   useEffect(() => {
     if (!requestedArtifact) return;
     const id = `artifact:${requestedArtifact.seq}`;
-    const title = requestedArtifact.title || (requestedArtifact.lang === "svg" ? "SVG 预览" : "HTML 原型预览");
+    const title =
+      requestedArtifact.title || (requestedArtifact.lang === "svg" ? "SVG 预览" : "HTML 原型预览");
     const nextTab: RightTabItem = {
       id,
       kind: "artifact",
@@ -405,7 +434,13 @@ export function RightWorkbenchPane({
           if (isDirectory && t.entry.path.startsWith(prefix)) {
             const updatedPath = `${newPath.replace(/\/+$/, "")}/${t.entry.path.slice(prefix.length)}`;
             const nextEntry = buildFileEntryFromPath(updatedPath, projectRoot);
-            return { ...t, id: `preview:${updatedPath}`, title: nextEntry.name, entry: nextEntry, dirty: false };
+            return {
+              ...t,
+              id: `preview:${updatedPath}`,
+              title: nextEntry.name,
+              entry: nextEntry,
+              dirty: false,
+            };
           }
           return t;
         })
@@ -415,38 +450,35 @@ export function RightWorkbenchPane({
     [projectRoot]
   );
 
-  const handleFileDeleted = useCallback(
-    (targetPath: string, isDirectory: boolean) => {
-      const prefix = `${targetPath.replace(/\/+$/, "")}/`;
-      const matchesDeleted = (t: RightTabItem) => {
-        if (t.kind !== "preview") return false;
-        return !isDirectory ? t.entry.path === targetPath : t.entry.path.startsWith(prefix);
-      };
-      const snapshot = tabsRef.current;
-      const remaining = snapshot.filter((t) => !matchesDeleted(t));
-      if (remaining.length === snapshot.length) return;
-      for (const t of snapshot) {
-        if (t.kind === "preview" && matchesDeleted(t)) {
-          clearEditorDraft(t.entry.path, "md");
-          clearEditorDraft(t.entry.path, "map");
-        }
+  const handleFileDeleted = useCallback((targetPath: string, isDirectory: boolean) => {
+    const prefix = `${targetPath.replace(/\/+$/, "")}/`;
+    const matchesDeleted = (t: RightTabItem) => {
+      if (t.kind !== "preview") return false;
+      return !isDirectory ? t.entry.path === targetPath : t.entry.path.startsWith(prefix);
+    };
+    const snapshot = tabsRef.current;
+    const remaining = snapshot.filter((t) => !matchesDeleted(t));
+    if (remaining.length === snapshot.length) return;
+    for (const t of snapshot) {
+      if (t.kind === "preview" && matchesDeleted(t)) {
+        clearEditorDraft(t.entry.path, "md");
+        clearEditorDraft(t.entry.path, "map");
       }
-      if (remaining.length === 0) {
-        const g = createGuideTab();
-        setTabs([g]);
-        setActiveTabId(g.id);
-        return;
-      }
-      setTabs((prev) => {
-        const filtered = prev.filter((t) => !matchesDeleted(t));
-        return filtered.length > 0 ? filtered : [createGuideTab()];
-      });
-      if (!remaining.some((t) => t.id === activeTabIdRef.current)) {
-        setActiveTabId(remaining[0].id);
-      }
-    },
-    []
-  );
+    }
+    if (remaining.length === 0) {
+      const g = createGuideTab();
+      setTabs([g]);
+      setActiveTabId(g.id);
+      return;
+    }
+    setTabs((prev) => {
+      const filtered = prev.filter((t) => !matchesDeleted(t));
+      return filtered.length > 0 ? filtered : [createGuideTab()];
+    });
+    if (!remaining.some((t) => t.id === activeTabIdRef.current)) {
+      setActiveTabId(remaining[0].id);
+    }
+  }, []);
 
   const handleUpdateTabTitle = useCallback((tabId: string, nextTitle: string) => {
     setTabs((prev) => prev.map((t) => (t.id === tabId ? { ...t, title: nextTitle } : t)));
@@ -485,30 +517,46 @@ export function RightWorkbenchPane({
 
   const pendingDrafts = drafts.filter((d) => d.status === "pending");
   // Cached project tabs are navigation hints. Never re-expose an old title after a scope change.
-  const visibleTabs = tabs.map(tab => {
+  const visibleTabs = tabs.map((tab) => {
     if (tab.kind === "loom_note") return { ...tab, title: "旧版引用已停用" };
     if (tab.kind === "loom2_doc") {
       const doc = loomCatalog?.library.get(tab.docId);
       const matter = loomCatalog?.matters.get(tab.docId);
-      const title = loomCatalog?.contexts.get(tab.docId)?.title || loom2Docs.find(d => d.docId === tab.docId)?.title || "脉络详情";
-      return { ...tab, title: doc ? libraryTitle(doc) : matter ? safeCaption(matter.title, "敏感事项") :
-        matterCaption(safeCaption(title, "脉络详情")) };
+      const title =
+        loomCatalog?.contexts.get(tab.docId)?.title ||
+        loom2Docs.find((d) => d.docId === tab.docId)?.title ||
+        "脉络详情";
+      return {
+        ...tab,
+        title: doc
+          ? libraryTitle(doc)
+          : matter
+            ? safeCaption(matter.title, "敏感事项")
+            : matterCaption(safeCaption(title, "脉络详情")),
+      };
     }
-    if (tab.kind === "loom2_action") return { ...tab,
-      title: safeCaption(loom2Actions.find(a => a.actionId === tab.actionId)?.title || "待办", "敏感待办").slice(0, 32) };
+    if (tab.kind === "loom2_action")
+      return {
+        ...tab,
+        title: safeCaption(
+          loom2Actions.find((a) => a.actionId === tab.actionId)?.title || "待办",
+          "敏感待办"
+        ).slice(0, 32),
+      };
     return tab;
   });
   const activeTab = visibleTabs.find((t) => t.id === activeTabId) ?? null;
-  const allowReference = activeTab?.kind === "loom2_doc" ? loomCatalog === undefined ?
-    loom2Docs.some(d => d.docId === activeTab.docId) :
-    !!loomCatalog?.chatDocuments.has(activeTab.docId)
-    : activeTab?.kind !== "loom2_action" || loom2Actions.some(a => a.actionId === activeTab.actionId && a.origin === "user");
+  const allowReference =
+    activeTab?.kind === "loom2_doc"
+      ? loomCatalog === undefined
+        ? loom2Docs.some((d) => d.docId === activeTab.docId)
+        : !!loomCatalog?.chatDocuments.has(activeTab.docId)
+      : activeTab?.kind !== "loom2_action" ||
+        loom2Actions.some((a) => a.actionId === activeTab.actionId && a.origin === "user");
   const activePreviewPath = activeTab?.kind === "preview" ? activeTab.entry.path : null;
   const activeLoom2DocId = activeTab?.kind === "loom2_doc" ? activeTab.docId : null;
   const activeLoom2ActionId = activeTab?.kind === "loom2_action" ? activeTab.actionId : null;
-  const externalDrafts = pendingDrafts.filter(
-    (d) => !activePreviewPath || d.filePath !== activePreviewPath
-  );
+  const externalDrafts = pendingDrafts.filter((d) => !activePreviewPath || d.filePath !== activePreviewPath);
 
   return (
     <aside
@@ -551,59 +599,59 @@ export function RightWorkbenchPane({
           )}
 
           {/* Tab Content Host (keepMounted for live browser, preview editors, catalog, and file tree) */}
-        <RightWorkbenchTabBody
-          tabs={visibleTabs}
-          activeTabId={activeTabId}
-          visible={visible}
-          projectId={projectId}
-          projectRoot={projectRoot}
-          projectName={projectName}
-          loom2Docs={loom2Docs}
-          loomCatalog={loomCatalog}
-          loom2Actions={loom2Actions}
-          pendingDrafts={pendingDrafts}
-          activePreviewPath={activePreviewPath}
-          activeLoom2DocId={activeLoom2DocId}
-          activeLoom2ActionId={activeLoom2ActionId}
-          fileChangedSignal={fileChangedSignal}
-          inlineAiStatusByFile={inlineAiStatusByFile}
-          onRefreshLoom2={onRefreshLoom2}
-          onRefreshDrafts={onRefreshDrafts}
-          onOpenLoom2DocInMain={onOpenLoom2DocInMain}
-          onOpenTodoActionInMain={onOpenTodoActionInMain}
-          onInlineAiRewrite={onInlineAiRewrite}
-          onOpenInlineAiReply={onOpenInlineAiReply}
-          onAskAiForSelection={onAskAiForSelection}
-          onAttachFileToChat={onAttachFileToChat}
-          onAttachImageToChat={onAttachImageToChat}
-          onOpenInSpace={onOpenInSpace}
-          onOpenFiles={openOrFocusFiles}
-          onOpenCatalog={openOrFocusCatalog}
-          onOpenBrowser={openBrowserTab}
-          onOpenChanges={openOrFocusChanges}
-          onOpenTerminal={openTerminalTab}
-          onOpenLoom2Doc={openLoom2DocInTab}
-          onOpenLoom2Action={openLoom2ActionInTab}
-          onOpenGlobalSearch={onOpenGlobalSearch}
-          onOpenFile={openFileInTab}
-          onFileRenamed={handleFileRenamed}
-          onFileDeleted={handleFileDeleted}
-          onSetTabDirty={setTabDirty}
-          onUpdateTabTitle={handleUpdateTabTitle}
-          onUpdateBrowserUrl={handleUpdateBrowserUrl}
-          onApplyDraft={handleApplyDraft}
-          onRejectDraft={handleRejectDraft}
-          onRegisterActiveTabSendAction={registerActiveTabSendAction}
-        />
+          <RightWorkbenchTabBody
+            tabs={visibleTabs}
+            activeTabId={activeTabId}
+            visible={visible}
+            projectId={projectId}
+            projectRoot={projectRoot}
+            projectName={projectName}
+            loom2Docs={loom2Docs}
+            loomCatalog={loomCatalog}
+            loom2Actions={loom2Actions}
+            pendingDrafts={pendingDrafts}
+            activePreviewPath={activePreviewPath}
+            activeLoom2DocId={activeLoom2DocId}
+            activeLoom2ActionId={activeLoom2ActionId}
+            fileChangedSignal={fileChangedSignal}
+            inlineAiStatusByFile={inlineAiStatusByFile}
+            onRefreshLoom2={onRefreshLoom2}
+            onRefreshDrafts={onRefreshDrafts}
+            onOpenLoom2DocInMain={onOpenLoom2DocInMain}
+            onOpenTodoActionInMain={onOpenTodoActionInMain}
+            onInlineAiRewrite={onInlineAiRewrite}
+            onOpenInlineAiReply={onOpenInlineAiReply}
+            onAskAiForSelection={onAskAiForSelection}
+            onAttachFileToChat={onAttachFileToChat}
+            onAttachImageToChat={onAttachImageToChat}
+            onOpenInSpace={onOpenInSpace}
+            onOpenFiles={openOrFocusFiles}
+            onOpenCatalog={openOrFocusCatalog}
+            onOpenBrowser={openBrowserTab}
+            onOpenChanges={openOrFocusChanges}
+            onOpenTerminal={openTerminalTab}
+            onOpenLoom2Doc={openLoom2DocInTab}
+            onOpenLoom2Action={openLoom2ActionInTab}
+            onOpenGlobalSearch={onOpenGlobalSearch}
+            onOpenFile={openFileInTab}
+            onFileRenamed={handleFileRenamed}
+            onFileDeleted={handleFileDeleted}
+            onSetTabDirty={setTabDirty}
+            onUpdateTabTitle={handleUpdateTabTitle}
+            onUpdateBrowserUrl={handleUpdateBrowserUrl}
+            onApplyDraft={handleApplyDraft}
+            onRejectDraft={handleRejectDraft}
+            onRegisterActiveTabSendAction={registerActiveTabSendAction}
+          />
 
-        {/* Unified EverCalc-style Left-Edge Floating "Send to AI" Pill (replaces inconsistent per-tab top AI buttons) */}
-        <RightWorkbenchSendToAiPill
-          activeTab={allowReference ? activeTab : null}
-          activeTabId={activeTabId}
-          tabSendActionRef={tabSendActionRef}
-          onAskAiForSelection={onAskAiForSelection}
-          onAttachFileToChat={onAttachFileToChat}
-        />
+          {/* Unified EverCalc-style Left-Edge Floating "Send to AI" Pill (replaces inconsistent per-tab top AI buttons) */}
+          <RightWorkbenchSendToAiPill
+            activeTab={allowReference ? activeTab : null}
+            activeTabId={activeTabId}
+            tabSendActionRef={tabSendActionRef}
+            onAskAiForSelection={onAskAiForSelection}
+            onAttachFileToChat={onAttachFileToChat}
+          />
         </div>
       </ToastScopeProvider>
     </aside>

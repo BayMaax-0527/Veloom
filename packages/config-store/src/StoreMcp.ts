@@ -1,7 +1,14 @@
 import { randomUUID } from "node:crypto";
 import { writeStateJson } from "../../shared/src/StateFiles.js";
 import type { McpServerConfig, PluginManifest } from "../../shared/src/Types.js";
-import { canRenew, grantIdentity, matchesResource, renewOnce, validToken, type Renewal } from "./StoreMcpRenewal.js";
+import {
+  canRenew,
+  grantIdentity,
+  matchesResource,
+  renewOnce,
+  validToken,
+  type Renewal,
+} from "./StoreMcpRenewal.js";
 import {
   ENCRYPTED_PREFIX,
   decryptRecord,
@@ -51,7 +58,9 @@ export async function writeMcpFile(
   for (const [key, cfg] of Object.entries(data.mcpServers)) {
     encryptedServers[key] = {
       ...cfg,
-      ...(cfg.headers && Object.keys(cfg.headers).length ? { headers: encryptRecord(secretCodec, cfg.headers) } : {}),
+      ...(cfg.headers && Object.keys(cfg.headers).length
+        ? { headers: encryptRecord(secretCodec, cfg.headers) }
+        : {}),
       ...(cfg.env && Object.keys(cfg.env).length ? { env: encryptRecord(secretCodec, cfg.env) } : {}),
     };
   }
@@ -63,7 +72,11 @@ export async function readMcpTokens(mcpTokensPath: string): Promise<TokenVault> 
   return Object.assign(Object.create(null), parsed?.tokens ?? {});
 }
 
-export async function invalidateMcpGrants(mcpTokensPath: string, ids: string[], keepSaved = false): Promise<void> {
+export async function invalidateMcpGrants(
+  mcpTokensPath: string,
+  ids: string[],
+  keepSaved = false
+): Promise<void> {
   const tokens = await readMcpTokens(mcpTokensPath);
   const found = ids.filter((id) => Object.hasOwn(tokens, id));
   if (!found.length) return;
@@ -91,7 +104,11 @@ async function findMcpAuthTarget(ctx: StoreMcpContext, id: string, includeHeader
     httpEndpoint(config.url, true);
   if (!url) throw new Error("请先登记并启用该 HTTP MCP 服务");
   const resourceHeaders =
-    includeHeaders && config ? (registered ? decryptRecord(ctx.secretCodec, config.headers) : config.headers) : undefined;
+    includeHeaders && config
+      ? registered
+        ? decryptRecord(ctx.secretCodec, config.headers)
+        : config.headers
+      : undefined;
   return { url, resourceHeaders };
 }
 
@@ -136,27 +153,50 @@ export function setMcpOAuthGrantOp(
   });
 }
 
-async function refreshStoredGrant(ctx: StoreMcpContext, id: string, entry: VaultEntry, grant: McpOAuthGrant,
-  signal: AbortSignal): Promise<Renewal> {
+async function refreshStoredGrant(
+  ctx: StoreMcpContext,
+  id: string,
+  entry: VaultEntry,
+  grant: McpOAuthGrant,
+  signal: AbortSignal
+): Promise<Renewal> {
   const unchanged = async () => {
     const tokens = await readMcpTokens(ctx.mcpTokensPath);
     const current = tokens[id];
-    if (!current || typeof current === "string" || current.secret !== entry.secret ||
-        current.generation !== entry.generation || current.url !== entry.url ||
-        (await findMcpAuthTarget(ctx, id)).url !== entry.url || signal.aborted) return;
+    if (
+      !current ||
+      typeof current === "string" ||
+      current.secret !== entry.secret ||
+      current.generation !== entry.generation ||
+      current.url !== entry.url ||
+      (await findMcpAuthTarget(ctx, id)).url !== entry.url ||
+      signal.aborted
+    )
+      return;
     return tokens;
   };
   try {
-    if (!ctx.refreshMcpGrant || !canRenew(entry, grant) || !await ctx.serialize(unchanged)) return "changed";
+    if (!ctx.refreshMcpGrant || !canRenew(entry, grant) || !(await ctx.serialize(unchanged)))
+      return "changed";
     signal.throwIfAborted();
     // Network waits must not hold the configuration lock; logout can win at any point.
     const next = await ctx.refreshMcpGrant({ ...grant }, signal);
     if (signal.aborted) return "changed";
-    if (!validToken(next.accessToken) || (next.refreshToken !== undefined && !validToken(next.refreshToken)) ||
-        (next.expiresAt !== undefined && (!Number.isFinite(next.expiresAt) || next.expiresAt <= Date.now())) ||
-        (["tokenEndpoint", "clientId", "resource"] as const).some(k => next[k] !== undefined && next[k] !== grant[k])) return "later";
-    const rotated = { ...grant, accessToken: next.accessToken, expiresAt: next.expiresAt,
-      refreshToken: next.refreshToken ?? grant.refreshToken };
+    if (
+      !validToken(next.accessToken) ||
+      (next.refreshToken !== undefined && !validToken(next.refreshToken)) ||
+      (next.expiresAt !== undefined && (!Number.isFinite(next.expiresAt) || next.expiresAt <= Date.now())) ||
+      (["tokenEndpoint", "clientId", "resource"] as const).some(
+        (k) => next[k] !== undefined && next[k] !== grant[k]
+      )
+    )
+      return "later";
+    const rotated = {
+      ...grant,
+      accessToken: next.accessToken,
+      expiresAt: next.expiresAt,
+      refreshToken: next.refreshToken ?? grant.refreshToken,
+    };
     return await ctx.serialize(async (): Promise<Renewal> => {
       const tokens = await unchanged();
       if (!tokens || signal.aborted) return "changed";
@@ -192,14 +232,19 @@ async function refreshStoredGrant(ctx: StoreMcpContext, id: string, entry: Vault
   }
 }
 
-export async function renewMcpServerForReadOp(ctx: StoreMcpContext, id: string, identity: string, signal: AbortSignal): Promise<Renewal> {
+export async function renewMcpServerForReadOp(
+  ctx: StoreMcpContext,
+  id: string,
+  identity: string,
+  signal: AbortSignal
+): Promise<Renewal> {
   signal.throwIfAborted();
   const due = await ctx.serialize(async () => {
-    const servers = await readRegisteredMcpServersOp(ctx, "read", candidate => candidate === id);
-    const matches = servers.filter(s => s.id === id && s.enabled && s.readAuth?.identity === identity);
+    const servers = await readRegisteredMcpServersOp(ctx, "read", (candidate) => candidate === id);
+    const matches = servers.filter((s) => s.id === id && s.enabled && s.readAuth?.identity === identity);
     if (matches.length !== 1) return;
     const auth = matches[0].readAuth!;
-    if (!auth.due) return matches[0].hasAuthToken ? "ready" as const : undefined;
+    if (!auth.due) return matches[0].hasAuthToken ? ("ready" as const) : undefined;
     const entry = (await readMcpTokens(ctx.mcpTokensPath))[id];
     if (!entry || typeof entry === "string" || !entry.secret) return;
     const grant = unsealGrant(ctx.secretCodec, entry);
@@ -208,8 +253,13 @@ export async function renewMcpServerForReadOp(ctx: StoreMcpContext, id: string, 
   });
   signal.throwIfAborted();
   if (!due || due === "ready") return due ?? "changed";
-  return renewOnce(ctx.configDir, id, due.entry,
-    shared => refreshStoredGrant(ctx, id, due.entry, due.grant, shared), signal);
+  return renewOnce(
+    ctx.configDir,
+    id,
+    due.entry,
+    (shared) => refreshStoredGrant(ctx, id, due.entry, due.grant, shared),
+    signal
+  );
 }
 
 export async function listMcpServersWithAuthOp(ctx: StoreMcpContext): Promise<McpServerConfig[]> {
@@ -224,8 +274,11 @@ export async function listMcpServersWithAuthOp(ctx: StoreMcpContext): Promise<Mc
           : [];
       });
     });
-    await Promise.all(due.map(({ id, entry, grant }) => renewOnce(ctx.configDir, id, entry,
-      signal => refreshStoredGrant(ctx, id, entry, grant, signal))));
+    await Promise.all(
+      due.map(({ id, entry, grant }) =>
+        renewOnce(ctx.configDir, id, entry, (signal) => refreshStoredGrant(ctx, id, entry, grant, signal))
+      )
+    );
   }
   return ctx.serialize(() => readRegisteredMcpServersOp(ctx, "connection"));
 }
@@ -233,10 +286,11 @@ export async function listMcpServersWithAuthOp(ctx: StoreMcpContext): Promise<Mc
 export async function readRegisteredMcpServersOp(
   ctx: StoreMcpContext,
   mode: "public" | "connection" | "marketplace" | "read",
-  select?: McpReadFilter,
+  select?: McpReadFilter
 ): Promise<McpReadServer[]> {
   const includeHeaders = mode !== "public";
-  const selected = (id: string, source: McpServerConfig["source"]) => mode === "read" && (!select || select(id, source));
+  const selected = (id: string, source: McpServerConfig["source"]) =>
+    mode === "read" && (!select || select(id, source));
   const keychainActive = Boolean(ctx.secretCodec?.isAvailable());
   const [file, tokens, plugins] = await Promise.all([
     readMcpFile(ctx.mcpFilePath),
@@ -246,7 +300,11 @@ export async function readRegisteredMcpServersOp(
   let migrateConfig = false;
   let migrateTokens = false;
   const servers: McpServerConfig[] = Object.entries(file.mcpServers).map(([id, cfg]) => {
-    if ([...Object.values(cfg.env ?? {}), ...Object.values(cfg.headers ?? {})].some((value) => value && !value.startsWith(ENCRYPTED_PREFIX))) {
+    if (
+      [...Object.values(cfg.env ?? {}), ...Object.values(cfg.headers ?? {})].some(
+        (value) => value && !value.startsWith(ENCRYPTED_PREFIX)
+      )
+    ) {
       migrateConfig = true;
     }
     const reveal = mode === "connection" || selected(id, "user");
@@ -256,7 +314,10 @@ export async function readRegisteredMcpServersOp(
       name: typeof cfg.name === "string" && cfg.name.trim() ? cfg.name.trim() : id,
       transport: cfg.transport ?? (cfg.url ? "http" : "stdio"),
       args: cfg.args ?? [],
-      headers: reveal || mode === "marketplace" ? decryptRecord(ctx.secretCodec, cfg.headers) : maskRecord(cfg.headers),
+      headers:
+        reveal || mode === "marketplace"
+          ? decryptRecord(ctx.secretCodec, cfg.headers)
+          : maskRecord(cfg.headers),
       env: (reveal ? decryptRecord(ctx.secretCodec, cfg.env) : maskRecord(cfg.env)) ?? {},
       enabled: cfg.enabled !== false,
       source: "user",
@@ -264,7 +325,8 @@ export async function readRegisteredMcpServersOp(
   });
   const registered = new Set(servers.map((server) => server.id));
   for (const plugin of plugins.filter((plugin) => plugin.enabled)) {
-    for (const server of plugin.mcpServers ?? []) if (server.enabled && !registered.has(server.id)) servers.push(server);
+    for (const server of plugin.mcpServers ?? [])
+      if (server.enabled && !registered.has(server.id)) servers.push(server);
   }
   const result = servers.map((row): McpReadServer => {
     // Reject any untrusted field of the same name in a hand-edited configuration.
@@ -274,9 +336,19 @@ export async function readRegisteredMcpServersOp(
     let entry = tokens[id];
     const scoped = selected(id, server.source);
     if (mode === "read" && !scoped) {
-      return { ...server, headers: maskRecord(server.headers), env: maskRecord(server.env),
-        hasOAuthToken: Boolean(url && entry && (typeof entry === "string" || (entry.url === url && (entry.secret || entry.legacyToken)))),
-        hasAuthToken: !!Object.entries(server.headers ?? {}).some(([name, v]) => name.toLowerCase() === "authorization" && v) };
+      return {
+        ...server,
+        headers: maskRecord(server.headers),
+        env: maskRecord(server.env),
+        hasOAuthToken: Boolean(
+          url &&
+            entry &&
+            (typeof entry === "string" || (entry.url === url && (entry.secret || entry.legacyToken)))
+        ),
+        hasAuthToken: !!Object.entries(server.headers ?? {}).some(
+          ([name, v]) => name.toLowerCase() === "authorization" && v
+        ),
+      };
     }
     if (url && typeof entry === "string") {
       tokens[id] = entry = { url, generation: randomUUID(), legacyToken: entry };
@@ -290,21 +362,48 @@ export async function readRegisteredMcpServersOp(
         migrateTokens = true;
       }
     }
-    const hasOAuthToken = !!(url && entry && typeof entry !== "string" && entry.url === url && (entry.secret || entry.legacyToken));
-    const accessToken = grant && (grant.expiresAt === undefined || (Number.isFinite(grant.expiresAt) && grant.expiresAt > Date.now()))
-      ? grant.accessToken : "";
+    const hasOAuthToken = !!(
+      url &&
+      entry &&
+      typeof entry !== "string" &&
+      entry.url === url &&
+      (entry.secret || entry.legacyToken)
+    );
+    const accessToken =
+      grant &&
+      (grant.expiresAt === undefined || (Number.isFinite(grant.expiresAt) && grant.expiresAt > Date.now()))
+        ? grant.accessToken
+        : "";
     let readAuth: McpReadServer["readAuth"];
-    if (scoped && hasOAuthToken && entry && typeof entry !== "string" && entry.generation && grant &&
-        validToken(grant.accessToken) && matchesResource(entry, grant)) {
+    if (
+      scoped &&
+      hasOAuthToken &&
+      entry &&
+      typeof entry !== "string" &&
+      entry.generation &&
+      grant &&
+      validToken(grant.accessToken) &&
+      matchesResource(entry, grant)
+    ) {
       const renewable = !!ctx.refreshMcpGrant && canRenew(entry, grant);
-      readAuth = { identity: grantIdentity(id, server.source, entry, grant), expiresAt: grant.expiresAt, renewable,
-        due: renewable && grant.expiresAt !== undefined && Number.isFinite(grant.expiresAt) && grant.expiresAt <= Date.now() + 30_000 };
+      readAuth = {
+        identity: grantIdentity(id, server.source, entry, grant),
+        expiresAt: grant.expiresAt,
+        renewable,
+        due:
+          renewable &&
+          grant.expiresAt !== undefined &&
+          Number.isFinite(grant.expiresAt) &&
+          grant.expiresAt <= Date.now() + 30_000,
+      };
     }
     let headers = server.headers;
     // A configured static Authorization value must never substitute for the
     // selected OAuth user, including when the keychain is locked or renewal fails.
     if ((mode === "connection" && accessToken) || (scoped && hasOAuthToken)) {
-      headers = Object.fromEntries(Object.entries(headers ?? {}).filter(([key]) => key.toLowerCase() !== "authorization"));
+      headers = Object.fromEntries(
+        Object.entries(headers ?? {}).filter(([key]) => key.toLowerCase() !== "authorization")
+      );
       if (accessToken && (!scoped || readAuth)) headers.Authorization = "Bearer " + accessToken;
     }
     return {
@@ -313,9 +412,15 @@ export async function readRegisteredMcpServersOp(
       env: mode === "marketplace" ? maskRecord(server.env) : server.env,
       ...(readAuth ? { readAuth } : {}),
       hasOAuthToken,
-      hasAuthToken: scoped && hasOAuthToken ? !!(readAuth && accessToken) : Boolean(
-        accessToken || Object.entries(server.headers ?? {}).some(([key, value]) => key.toLowerCase() === "authorization" && value)
-      ),
+      hasAuthToken:
+        scoped && hasOAuthToken
+          ? !!(readAuth && accessToken)
+          : Boolean(
+              accessToken ||
+                Object.entries(server.headers ?? {}).some(
+                  ([key, value]) => key.toLowerCase() === "authorization" && value
+                )
+            ),
     };
   });
   if (migrateConfig && keychainActive) await writeMcpFile(ctx.mcpFilePath, ctx.secretCodec, file);
@@ -331,9 +436,13 @@ export function writeMcpServerOp(
   return ctx.serialize(async () => {
     const file = await readMcpFile(ctx.mcpFilePath);
     const key = server.id.trim() || server.name.trim();
-    if (!key || ["__proto__", "prototype", "constructor"].includes(key)) throw new Error("MCP Server 名称无效");
+    if (!key || ["__proto__", "prototype", "constructor"].includes(key))
+      throw new Error("MCP Server 名称无效");
     const previous = Object.hasOwn(file.mcpServers, key) ? file.mcpServers[key] : undefined;
-    if ((insertOnly && previous) || (!previous && (await ctx.listPlugins()).some((plugin) => plugin.mcpServers?.some((s) => s.id === key)))) {
+    if (
+      (insertOnly && previous) ||
+      (!previous && (await ctx.listPlugins()).some((plugin) => plugin.mcpServers?.some((s) => s.id === key)))
+    ) {
       throw new Error("MCP Server 标识已被占用");
     }
     const transport = previous?.transport ?? (previous?.url ? "http" : "stdio");
@@ -342,20 +451,34 @@ export function writeMcpServerOp(
       transport === server.transport &&
       (server.transport === "http"
         ? !!httpEndpoint(previous.url) && httpEndpoint(previous.url) === httpEndpoint(server.url)
-        : previous.command === server.command && JSON.stringify(previous.args ?? []) === JSON.stringify(server.args ?? []));
-    const headers = server.transport === "http" ? mergeMcpSecrets(ctx.secretCodec, server.headers, sameTarget ? previous?.headers : undefined) : undefined;
+        : previous.command === server.command &&
+          JSON.stringify(previous.args ?? []) === JSON.stringify(server.args ?? []));
+    const headers =
+      server.transport === "http"
+        ? mergeMcpSecrets(ctx.secretCodec, server.headers, sameTarget ? previous?.headers : undefined)
+        : undefined;
     const env = mergeMcpSecrets(ctx.secretCodec, server.env, sameTarget ? previous?.env : undefined);
     const headersChanged = server.transport === "http" && !sameRecord(previous?.headers, headers);
     if (!sameTarget || headersChanged) await invalidateMcpGrants(ctx.mcpTokensPath, [key]);
-    else if (previous?.enabled !== false && server.enabled === false) await invalidateMcpGrants(ctx.mcpTokensPath, [key], true);
+    else if (previous?.enabled !== false && server.enabled === false)
+      await invalidateMcpGrants(ctx.mcpTokensPath, [key], true);
     const displayName = server.name?.trim();
-    const preservedName = displayName && displayName !== key ? displayName : (!displayName && previous?.name ? previous.name : undefined);
+    const preservedName =
+      displayName && displayName !== key
+        ? displayName
+        : !displayName && previous?.name
+          ? previous.name
+          : undefined;
     file.mcpServers[key] = {
       ...(preservedName ? { name: preservedName } : {}),
       transport: server.transport,
-      ...(server.transport === "stdio" ? { command: server.command ?? "", args: server.args ?? [] } : {
-        url: server.url ?? "", headers, httpMode: server.httpMode ?? (sameTarget ? previous?.httpMode : undefined),
-      }),
+      ...(server.transport === "stdio"
+        ? { command: server.command ?? "", args: server.args ?? [] }
+        : {
+            url: server.url ?? "",
+            headers,
+            httpMode: server.httpMode ?? (sameTarget ? previous?.httpMode : undefined),
+          }),
       env,
       enabled: server.enabled,
     };
@@ -375,11 +498,16 @@ export function deleteMcpServerOp(ctx: StoreMcpContext, id: string): Promise<Mcp
   });
 }
 
-export function toggleMcpServerOp(ctx: StoreMcpContext, id: string, enabled: boolean): Promise<McpServerConfig[]> {
+export function toggleMcpServerOp(
+  ctx: StoreMcpContext,
+  id: string,
+  enabled: boolean
+): Promise<McpServerConfig[]> {
   return ctx.serialize(async () => {
     const file = await readMcpFile(ctx.mcpFilePath);
     if (file.mcpServers[id]) {
-      if (file.mcpServers[id].enabled !== false && !enabled) await invalidateMcpGrants(ctx.mcpTokensPath, [id], true);
+      if (file.mcpServers[id].enabled !== false && !enabled)
+        await invalidateMcpGrants(ctx.mcpTokensPath, [id], true);
       file.mcpServers[id].enabled = enabled;
       await writeMcpFile(ctx.mcpFilePath, ctx.secretCodec, file);
     }

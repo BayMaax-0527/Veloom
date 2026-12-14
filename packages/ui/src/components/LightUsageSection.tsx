@@ -12,11 +12,26 @@ import type {
   UsageRange,
   UsageStatsSummary,
 } from "../../../shared/src/Types.js";
-import { OfficialCliDiagnostics, UsageLedgerDetails, UsagePerformance, UsageTrend } from "./UsageStatsDetails.js";
-import { formatCosts, formatReportedTokens, formatTokens, providerNames, RANGE_OPTIONS, useUsageLedger } from "./UsageData.js";
+import {
+  OfficialCliDiagnostics,
+  UsageLedgerDetails,
+  UsagePerformance,
+  UsageTrend,
+} from "./UsageStatsDetails.js";
+import {
+  formatCosts,
+  formatReportedTokens,
+  formatTokens,
+  providerNames,
+  RANGE_OPTIONS,
+  useUsageLedger,
+} from "./UsageData.js";
 
 const ENGINE_COLORS: Record<string, string> = {
-  antigravity: "#3B82F6", codex: "#10B981", claude: "#D97706", gemini: "#8B5CF6",
+  antigravity: "#3B82F6",
+  codex: "#10B981",
+  claude: "#D97706",
+  gemini: "#8B5CF6",
 };
 const API_COLORS = ["#0891B2", "#DB2777", "#6366F1", "#0D9488", "#EA580C"];
 
@@ -34,21 +49,30 @@ function EngineUsage({ stats, providers }: { stats: UsageStatsSummary; providers
     const available = new Map(providers.filter((p) => p.ready && !p.hidden).map((p) => [p.id, p]));
     const ids = new Set<ProviderId>([...available.keys(), ...usageById.keys()]);
     const denominator = metric === "tokens" ? stats.totals.totalTokens : stats.totals.turns;
-    return Array.from(ids).sort().map((id, index) => {
-      const data = usageById.get(id);
-      const turns = data?.turns ?? 0;
-      const reported = data?.reportedTokenTurns ?? 0;
-      const tokens = data?.totalTokens ?? 0;
-      const value = metric === "tokens" ? tokens : turns;
-      const hasData = metric === "tokens" ? reported > 0 : turns > 0;
-      const share = denominator > 0 && hasData ? (100 * value) / denominator : null;
-      return {
-        id, data, turns, reported, tokens, value, share,
-        label: names[id] || id,
-        status: !available.has(id) ? "历史引擎" : id.startsWith("api:") ? "API 已配置" : "CLI 与适配器可用",
-        color: ENGINE_COLORS[id] || API_COLORS[index % API_COLORS.length],
-      };
-    }).sort((a, b) => b.value - a.value || b.turns - a.turns || a.label.localeCompare(b.label));
+    return Array.from(ids)
+      .sort()
+      .map((id, index) => {
+        const data = usageById.get(id);
+        const turns = data?.turns ?? 0;
+        const reported = data?.reportedTokenTurns ?? 0;
+        const tokens = data?.totalTokens ?? 0;
+        const value = metric === "tokens" ? tokens : turns;
+        const hasData = metric === "tokens" ? reported > 0 : turns > 0;
+        const share = denominator > 0 && hasData ? (100 * value) / denominator : null;
+        return {
+          id,
+          data,
+          turns,
+          reported,
+          tokens,
+          value,
+          share,
+          label: names[id] || id,
+          status: !available.has(id) ? "历史引擎" : id.startsWith("api:") ? "API 已配置" : "CLI 与适配器可用",
+          color: ENGINE_COLORS[id] || API_COLORS[index % API_COLORS.length],
+        };
+      })
+      .sort((a, b) => b.value - a.value || b.turns - a.turns || a.label.localeCompare(b.label));
   }, [stats, providers, metric]);
 
   return (
@@ -56,8 +80,22 @@ function EngineUsage({ stats, providers }: { stats: UsageStatsSummary; providers
       <header className="vl-light-section-head">
         <h3>各引擎用量占比</h3>
         <div className="vl-segmented" role="group" aria-label="占比口径">
-          <button type="button" className="vl-segmented-tab" aria-pressed={metric === "tokens"} onClick={() => setMetric("tokens")}>已上报 Tokens</button>
-          <button type="button" className="vl-segmented-tab" aria-pressed={metric === "turns"} onClick={() => setMetric("turns")}>执行轮次</button>
+          <button
+            type="button"
+            className="vl-segmented-tab"
+            aria-pressed={metric === "tokens"}
+            onClick={() => setMetric("tokens")}
+          >
+            已上报 Tokens
+          </button>
+          <button
+            type="button"
+            className="vl-segmented-tab"
+            aria-pressed={metric === "turns"}
+            onClick={() => setMetric("turns")}
+          >
+            执行轮次
+          </button>
         </div>
       </header>
       <div className="vl-light-card">
@@ -69,9 +107,15 @@ function EngineUsage({ stats, providers }: { stats: UsageStatsSummary; providers
           </p>
           {rows.some((row) => row.share !== null && row.share > 0) && (
             <div className="vl-light-share-bar" aria-hidden="true">
-              {rows.filter((row) => row.share !== null && row.share > 0).map((row) => (
-                <span key={row.id} className="vl-light-share-seg" style={{ width: `${row.share}%`, backgroundColor: row.color }} />
-              ))}
+              {rows
+                .filter((row) => row.share !== null && row.share > 0)
+                .map((row) => (
+                  <span
+                    key={row.id}
+                    className="vl-light-share-seg"
+                    style={{ width: `${row.share}%`, backgroundColor: row.color }}
+                  />
+                ))}
             </div>
           )}
         </div>
@@ -82,13 +126,25 @@ function EngineUsage({ stats, providers }: { stats: UsageStatsSummary; providers
             {rows.map((row) => (
               <li key={row.id} className="vl-light-engine">
                 <span className="vl-light-dot" style={{ backgroundColor: row.color }} aria-hidden="true" />
-                <div className="vl-light-engine-name"><strong>{row.label}</strong><small>{row.status}</small></div>
-                <div className="vl-light-engine-counts">
-                  <span>{row.reported ? `${formatTokens(row.tokens)} Tokens` : formatReportedTokens(row.tokens, row.data)}</span>
-                  <small>{row.turns ? `${row.turns} 轮 · ${row.reported} 轮已上报` : "无执行记录"}</small>
-                  {row.data && Object.keys(row.data.costsByCurrency).length > 0 && <small>{formatCosts(row.data.costsByCurrency)}</small>}
+                <div className="vl-light-engine-name">
+                  <strong>{row.label}</strong>
+                  <small>{row.status}</small>
                 </div>
-                <strong className="vl-light-share-pct" aria-label={row.share === null ? "无可计算的占比" : `占比 ${formatShare(row.share)}`}>
+                <div className="vl-light-engine-counts">
+                  <span>
+                    {row.reported
+                      ? `${formatTokens(row.tokens)} Tokens`
+                      : formatReportedTokens(row.tokens, row.data)}
+                  </span>
+                  <small>{row.turns ? `${row.turns} 轮 · ${row.reported} 轮已上报` : "无执行记录"}</small>
+                  {row.data && Object.keys(row.data.costsByCurrency).length > 0 && (
+                    <small>{formatCosts(row.data.costsByCurrency)}</small>
+                  )}
+                </div>
+                <strong
+                  className="vl-light-share-pct"
+                  aria-label={row.share === null ? "无可计算的占比" : `占比 ${formatShare(row.share)}`}
+                >
                   {formatShare(row.share)}
                 </strong>
               </li>
@@ -124,7 +180,7 @@ export function LightUsageSection({
     preferences?.budget?.monthlyLimitUsd ? String(preferences.budget.monthlyLimitUsd) : ""
   );
   const projectMissing = projectOnly && !project;
-  const ledger = useUsageLedger(range, projectOnly ? project?.id ?? null : null, !projectMissing);
+  const ledger = useUsageLedger(range, projectOnly ? (project?.id ?? null) : null, !projectMissing);
   const { stats } = ledger;
 
   useEffect(() => {
@@ -143,7 +199,12 @@ export function LightUsageSection({
 
   useEffect(() => {
     void refreshBudget();
-  }, [refreshBudget, preferences?.budget?.dailyLimitUsd, preferences?.budget?.monthlyLimitUsd, preferences?.budget?.pauseBackgroundOnLimit]);
+  }, [
+    refreshBudget,
+    preferences?.budget?.dailyLimitUsd,
+    preferences?.budget?.monthlyLimitUsd,
+    preferences?.budget?.pauseBackgroundOnLimit,
+  ]);
 
   const commitBudgetField = async (field: "dailyLimitUsd" | "monthlyLimitUsd", raw: string) => {
     if (!onUpdatePreferences) return;
@@ -160,13 +221,34 @@ export function LightUsageSection({
         <div className="vl-light-usage-filters">
           <div className="vl-segmented" role="group" aria-label="统计时间范围">
             {RANGE_OPTIONS.map((opt) => (
-              <button key={opt.id} type="button" aria-pressed={range === opt.id} className="vl-segmented-tab" onClick={() => setRange(opt.id)}>{opt.label}</button>
+              <button
+                key={opt.id}
+                type="button"
+                aria-pressed={range === opt.id}
+                className="vl-segmented-tab"
+                onClick={() => setRange(opt.id)}
+              >
+                {opt.label}
+              </button>
             ))}
           </div>
           <div className="vl-segmented" role="group" aria-label="项目范围">
-            <button type="button" aria-pressed={!projectOnly} className="vl-segmented-tab" onClick={() => setProjectOnly(false)}>全部项目</button>
-            <button type="button" aria-pressed={projectOnly} className="vl-segmented-tab vl-light-project" disabled={!project}
-              title={project?.path || "未打开项目"} onClick={() => setProjectOnly(true)}>
+            <button
+              type="button"
+              aria-pressed={!projectOnly}
+              className="vl-segmented-tab"
+              onClick={() => setProjectOnly(false)}
+            >
+              全部项目
+            </button>
+            <button
+              type="button"
+              aria-pressed={projectOnly}
+              className="vl-segmented-tab vl-light-project"
+              disabled={!project}
+              title={project?.path || "未打开项目"}
+              onClick={() => setProjectOnly(true)}
+            >
               <span>{project?.name || "当前项目"}</span>
             </button>
           </div>
@@ -185,25 +267,47 @@ export function LightUsageSection({
         </button>
       </div>
 
-      {projectMissing && <p className="vl-light-notice" role="status">请先选择项目，或切换到全部项目。</p>}
-      {ledger.loading && <p className="vl-light-usage-empty" role="status"><Loader2 size={15} className="spin" />正在读取本地账本…</p>}
-      {ledger.error && <p className="error-banner" role="alert">无法读取本地账本。{ledger.error}</p>}
+      {projectMissing && (
+        <p className="vl-light-notice" role="status">
+          请先选择项目，或切换到全部项目。
+        </p>
+      )}
+      {ledger.loading && (
+        <p className="vl-light-usage-empty" role="status">
+          <Loader2 size={15} className="spin" />
+          正在读取本地账本…
+        </p>
+      )}
+      {ledger.error && (
+        <p className="error-banner" role="alert">
+          无法读取本地账本。{ledger.error}
+        </p>
+      )}
       {stats && (
         <>
           <dl className="vl-light-usage-kpis">
             <div className="vl-light-kpi">
               <dt>已上报 Tokens</dt>
               <dd>{formatReportedTokens(stats.totals.totalTokens, stats.totals)}</dd>
-              <small>{stats.totals.reportedTokenTurns
-                ? `输入 ${formatTokens(stats.totals.inputTokens)} · 输出 ${formatTokens(stats.totals.outputTokens)}`
-                : stats.totals.turns ? "引擎未返回 Token 用量" : "本范围暂无执行记录"}</small>
+              <small>
+                {stats.totals.reportedTokenTurns
+                  ? `输入 ${formatTokens(stats.totals.inputTokens)} · 输出 ${formatTokens(stats.totals.outputTokens)}`
+                  : stats.totals.turns
+                    ? "引擎未返回 Token 用量"
+                    : "本范围暂无执行记录"}
+              </small>
             </div>
             <div className="vl-light-kpi">
-              <dt>执行轮次</dt><dd>{stats.totals.turns.toLocaleString()}</dd>
-              <small>对话 {stats.totals.chatTurns} · 定时 {stats.totals.scheduleRuns} · 脉络 {stats.totals.loomTurns}</small>
+              <dt>执行轮次</dt>
+              <dd>{stats.totals.turns.toLocaleString()}</dd>
+              <small>
+                对话 {stats.totals.chatTurns} · 定时 {stats.totals.scheduleRuns} · 脉络{" "}
+                {stats.totals.loomTurns}
+              </small>
             </div>
             <div className="vl-light-kpi">
-              <dt>已上报费用</dt><dd>{formatCosts(stats.totals.costsByCurrency) || (stats.totals.turns ? "未上报" : "—")}</dd>
+              <dt>已上报费用</dt>
+              <dd>{formatCosts(stats.totals.costsByCurrency) || (stats.totals.turns ? "未上报" : "—")}</dd>
               <small>按协议返回的币种累计</small>
             </div>
           </dl>
@@ -215,7 +319,9 @@ export function LightUsageSection({
         <section className="vl-settings-section">
           <header>
             <h3>费用预算预警与后台护栏（USD）</h3>
-            <p>统计全部项目已上报的美元费用。未上报金额或其他币种不计入。留空表示不限额。已发出的请求仍可能产生费用。</p>
+            <p>
+              统计全部项目已上报的美元费用。未上报金额或其他币种不计入。留空表示不限额。已发出的请求仍可能产生费用。
+            </p>
           </header>
           <div className="vl-settings-list">
             <BudgetNotice status={budgetStatus} />
@@ -225,7 +331,9 @@ export function LightUsageSection({
                 <p>{budgetSubtotal(budgetStatus, "daily")}</p>
               </div>
               <div className="vl-budget-field">
-                <span className="vl-budget-prefix" aria-hidden="true">$</span>
+                <span className="vl-budget-prefix" aria-hidden="true">
+                  $
+                </span>
                 <input
                   type="text"
                   inputMode="decimal"
@@ -248,7 +356,9 @@ export function LightUsageSection({
                 <p>{budgetSubtotal(budgetStatus, "monthly")}</p>
               </div>
               <div className="vl-budget-field">
-                <span className="vl-budget-prefix" aria-hidden="true">$</span>
+                <span className="vl-budget-prefix" aria-hidden="true">
+                  $
+                </span>
                 <input
                   type="text"
                   inputMode="decimal"
@@ -268,7 +378,9 @@ export function LightUsageSection({
             <div className="vl-settings-row">
               <div>
                 <div className="vl-setting-label">超额时自动暂停后台任务</div>
-                <p>达限后暂停脉络模型调用与定时任务。设限期间有脉络费用未计入时，仅暂停脉络自动更新。手动对话不受影响。</p>
+                <p>
+                  达限后暂停脉络模型调用与定时任务。设限期间有脉络费用未计入时，仅暂停脉络自动更新。手动对话不受影响。
+                </p>
               </div>
               <Switch.Root
                 className="switch-root"
@@ -290,18 +402,33 @@ export function LightUsageSection({
           <h3>明细与本机诊断</h3>
         </header>
         <div className="vl-light-disclosure-group">
-          <details className="vl-light-disclosure" onToggle={(event) => setShowDetails(event.currentTarget.open)}>
-            <summary><ChevronRight size={14} className="vl-light-disclosure-chevron" /><span>趋势与账本明细</span></summary>
+          <details
+            className="vl-light-disclosure"
+            onToggle={(event) => setShowDetails(event.currentTarget.open)}
+          >
+            <summary>
+              <ChevronRight size={14} className="vl-light-disclosure-chevron" />
+              <span>趋势与账本明细</span>
+            </summary>
             {showDetails && stats && (
               <div className="vl-light-detail-panels">
                 <UsageTrend stats={stats} />
                 <UsagePerformance stats={stats} defaultOpen />
-                <UsageLedgerDetails stats={stats} providers={providers} includeModelsAndEvents hideProviderTable />
+                <UsageLedgerDetails
+                  stats={stats}
+                  providers={providers}
+                  includeModelsAndEvents
+                  hideProviderTable
+                />
               </div>
             )}
           </details>
           <details className="vl-light-disclosure">
-            <summary><ChevronRight size={14} className="vl-light-disclosure-chevron" /><span>本机官方 CLI 状态</span><small>此设备</small></summary>
+            <summary>
+              <ChevronRight size={14} className="vl-light-disclosure-chevron" />
+              <span>本机官方 CLI 状态</span>
+              <small>此设备</small>
+            </summary>
             <div className="vl-light-detail-panels">
               <OfficialCliDiagnostics />
             </div>

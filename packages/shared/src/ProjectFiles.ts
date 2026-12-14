@@ -1,5 +1,18 @@
 import { createHash, randomUUID } from "node:crypto";
-import { type Stats, constants, copyFileSync, cpSync, linkSync, lstatSync, mkdirSync, readdirSync, renameSync, rmSync, rmdirSync, unlinkSync } from "node:fs";
+import {
+  type Stats,
+  constants,
+  copyFileSync,
+  cpSync,
+  linkSync,
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  renameSync,
+  rmSync,
+  rmdirSync,
+  unlinkSync,
+} from "node:fs";
 import { lstat, mkdir, open, realpath, rm } from "node:fs/promises";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
@@ -7,7 +20,10 @@ const MAX_EDITABLE_BYTES = 8 * 1024 * 1024;
 const noFollow = constants.O_NOFOLLOW ?? 0;
 
 export function sanitizeProjectDirName(projectId: string): string {
-  const cleaned = projectId.trim().replace(/[^a-zA-Z0-9._-]+/g, "_").replace(/^_+|_+$/g, "");
+  const cleaned = projectId
+    .trim()
+    .replace(/[^a-zA-Z0-9._-]+/g, "_")
+    .replace(/^_+|_+$/g, "");
   if (!cleaned) throw new Error("无效的 projectId，无法定位项目目录");
   return cleaned;
 }
@@ -20,14 +36,18 @@ export function isExistingFile(error: unknown): boolean {
   return (error as NodeJS.ErrnoException)?.code === "EEXIST";
 }
 
-export async function resolveProjectPath(rootPath: string, targetPath: string, allowMissing = false): Promise<string> {
+export async function resolveProjectPath(
+  rootPath: string,
+  targetPath: string,
+  allowMissing = false
+): Promise<string> {
   const root = resolve(rootPath);
   const target = resolve(root, targetPath);
   const local = relative(root, target);
   if (local === ".." || local.startsWith(`..${sep}`) || isAbsolute(local)) {
     throw new Error("访问路径超出当前项目目录授权范围");
   }
-  if (await realpath(root) !== root || !(await lstat(root)).isDirectory()) {
+  if ((await realpath(root)) !== root || !(await lstat(root)).isDirectory()) {
     throw new Error("项目根目录已变更，请重新打开实际目录");
   }
   let current = root;
@@ -70,7 +90,8 @@ async function readSnapshot(filePath: string, maxBytes: number) {
   try {
     const info = await file.stat();
     if (!info.isFile()) throw new Error("只能编辑普通文件");
-    if (info.size > maxBytes) throw new Error(`文件超过 ${maxBytes / (1024 * 1024)} MiB 编辑上限，请使用外部编辑器`);
+    if (info.size > maxBytes)
+      throw new Error(`文件超过 ${maxBytes / (1024 * 1024)} MiB 编辑上限，请使用外部编辑器`);
     const buffer = Buffer.alloc(info.size);
     let offset = 0;
     while (offset < buffer.length) {
@@ -91,12 +112,19 @@ async function readSnapshot(filePath: string, maxBytes: number) {
   }
 }
 
-export async function readEditableText(filePath: string, maxBytes = MAX_EDITABLE_BYTES): Promise<TextFileSnapshot> {
+export async function readEditableText(
+  filePath: string,
+  maxBytes = MAX_EDITABLE_BYTES
+): Promise<TextFileSnapshot> {
   const { content, size, revision } = await readSnapshot(filePath, maxBytes);
   return { content, size, revision };
 }
 
-export async function createTextFile(filePath: string, content: string, maxBytes = MAX_EDITABLE_BYTES): Promise<string> {
+export async function createTextFile(
+  filePath: string,
+  content: string,
+  maxBytes = MAX_EDITABLE_BYTES
+): Promise<string> {
   const data = textBuffer(content, maxBytes);
   await writeExclusive(filePath, data);
   return revisionOf(data);
@@ -116,7 +144,11 @@ async function writeExclusive(filePath: string, data: string | Uint8Array): Prom
   }
 }
 
-export async function createUniqueProjectFile(root: string, requestedPath: string, data: string | Uint8Array): Promise<string> {
+export async function createUniqueProjectFile(
+  root: string,
+  requestedPath: string,
+  data: string | Uint8Array
+): Promise<string> {
   const target = await resolveProjectPath(root, requestedPath, true);
   await mkdir(dirname(target), { recursive: true });
   const ext = extname(target);
@@ -134,7 +166,11 @@ export async function createUniqueProjectFile(root: string, requestedPath: strin
 }
 
 export async function saveEditableText(
-  rootPath: string, filePath: string, content: string, expectedRevision: string, maxBytes = MAX_EDITABLE_BYTES
+  rootPath: string,
+  filePath: string,
+  content: string,
+  expectedRevision: string,
+  maxBytes = MAX_EDITABLE_BYTES
 ): Promise<string> {
   if (!expectedRevision) throw new Error("缺少文件版本，请重新读取后保存");
   const target = await resolveProjectPath(rootPath, filePath);
@@ -163,7 +199,11 @@ export async function saveEditableText(
   }
 }
 
-export async function renameProjectItem(rootPath: string, sourcePath: string, newName: string): Promise<string> {
+export async function renameProjectItem(
+  rootPath: string,
+  sourcePath: string,
+  newName: string
+): Promise<string> {
   const source = await resolveProjectPath(rootPath, sourcePath);
   if (source === resolve(rootPath)) throw new Error("不能重命名项目根目录");
   const cleaned = newName.trim().replace(/[\\/:*?"<>|]/g, "-");
@@ -179,7 +219,8 @@ export async function renameProjectItem(rootPath: string, sourcePath: string, ne
     const oldName = basename(source).normalize("NFC");
     const newSpelling = cleaned.normalize("NFC");
     const actualNames = readdirSync(parent).map((name) => name.normalize("NFC"));
-    const caseOnly = oldName.toLowerCase() === newSpelling.toLowerCase() && !actualNames.includes(newSpelling);
+    const caseOnly =
+      oldName.toLowerCase() === newSpelling.toLowerCase() && !actualNames.includes(newSpelling);
     if (!sameEntry || !caseOnly) throw new Error("目标名称已存在");
     renameSync(source, destination);
     return destination;
@@ -199,7 +240,11 @@ export function moveProjectEntryExclusive(source: string, destination: string): 
       renameSync(source, destination);
     } catch (error) {
       const code = (error as NodeJS.ErrnoException).code ?? "";
-      try { rmdirSync(destination); } catch { /* preserve anything added to the reservation */ }
+      try {
+        rmdirSync(destination);
+      } catch {
+        /* preserve anything added to the reservation */
+      }
       if (["EPERM", "EACCES", "EEXIST", "ENOTEMPTY"].includes(code)) {
         // Windows / some network filesystems reject rename onto an existing empty dir
         if (lstatSync(destination, { throwIfNoEntry: false })) {

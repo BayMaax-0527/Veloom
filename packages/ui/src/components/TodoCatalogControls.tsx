@@ -1,4 +1,3 @@
-
 import type { FileMenuItem } from "./FileActionMenu.js";
 import { Calendar, Check, Clock, Trash2, X } from "lucide-react";
 import type { LoomActionItem } from "../../../shared/src/Types.js";
@@ -44,8 +43,10 @@ export function sortTodoActions(actions: LoomActionItem[], sortMode: TodoSortMod
 }
 
 export function todoScheduleItems(
-  item: LoomActionItem, nowMs: number, onSetDueDate: (dueAt: string | null) => void,
-  onSnooze: (until: string | null) => void,
+  item: LoomActionItem,
+  nowMs: number,
+  onSetDueDate: (dueAt: string | null) => void,
+  onSnooze: (until: string | null) => void
 ): FileMenuItem[] {
   const due = (preset: "today" | "tomorrow" | "friday") => {
     const time = todoDueParts(item.dueAt).time;
@@ -53,27 +54,45 @@ export function todoScheduleItems(
     onSetDueDate(time ? resolveEditedTodoDueAt(item.dueAt, date, time) : date + "T23:59:59");
   };
   const items: FileMenuItem[] = [
-    { label: "今天截止", icon: <Calendar size={14}/>, run: () => due("today") },
-    { label: "明天截止", icon: <Calendar size={14}/>, run: () => due("tomorrow") },
+    { label: "今天截止", icon: <Calendar size={14} />, run: () => due("today") },
+    { label: "明天截止", icon: <Calendar size={14} />, run: () => due("tomorrow") },
   ];
   const now = new Date(nowMs);
   const day = now.getDay();
-  if (day !== 4 && day !== 5) items.push({
-    label: day === 0 || day === 6 ? "下周五截止" : "本周五截止",
-    icon: <Calendar size={14}/>, run: () => due("friday"),
-  });
-  if (item.dueAt) items.push({ label: "清除截止时间", icon: <X size={14}/>, run: () => onSetDueDate(null) });
+  if (day !== 4 && day !== 5)
+    items.push({
+      label: day === 0 || day === 6 ? "下周五截止" : "本周五截止",
+      icon: <Calendar size={14} />,
+      run: () => due("friday"),
+    });
+  if (item.dueAt) items.push({ label: "清除截止时间", icon: <X size={14} />, run: () => onSetDueDate(null) });
   items.push(null);
-  if (isActionSnoozed(item, nowMs)) items.push({
-    label: "恢复到待处理", icon: <Clock size={14}/>, run: () => onSnooze(null),
-  });
+  if (isActionSnoozed(item, nowMs))
+    items.push({
+      label: "恢复到待处理",
+      icon: <Clock size={14} />,
+      run: () => onSnooze(null),
+    });
   if (now.getHours() < 18) {
     const evening = new Date(nowMs);
     evening.setHours(18, 0, 0, 0);
-    items.push({ label: "延后到今天 18:00", icon: <Clock size={14}/>, run: () => onSnooze(evening.toISOString()) });
+    items.push({
+      label: "延后到今天 18:00",
+      icon: <Clock size={14} />,
+      run: () => onSnooze(evening.toISOString()),
+    });
   }
-  items.push({ label: "延后到明天 09:00", icon: <Clock size={14}/>, run: () => onSnooze(computeSnoozeUntilIso("tomorrow_morning")) });
-  if (day !== 0) items.push({ label: "延后到下周一 09:00", icon: <Clock size={14}/>, run: () => onSnooze(computeSnoozeUntilIso("next_week")) });
+  items.push({
+    label: "延后到明天 09:00",
+    icon: <Clock size={14} />,
+    run: () => onSnooze(computeSnoozeUntilIso("tomorrow_morning")),
+  });
+  if (day !== 0)
+    items.push({
+      label: "延后到下周一 09:00",
+      icon: <Clock size={14} />,
+      run: () => onSnooze(computeSnoozeUntilIso("next_week")),
+    });
   return items;
 }
 
@@ -103,29 +122,36 @@ export function TodoBatchBar({
   return (
     <div className="vl-catalog-toolbar vl-todo-batch-actions" role="toolbar" aria-label="批量管理待办">
       <span className="vl-capsule-count">已选 {selectedCount} 项</span>
-      <button type="button" className="vl-capsule-pill vl-capsule-neutral" disabled={busy} onClick={onToggleSelectAll}>
+      <button
+        type="button"
+        className="vl-capsule-pill vl-capsule-neutral"
+        disabled={busy}
+        onClick={onToggleSelectAll}
+      >
         {allSelected ? "取消全选" : "全选"}
       </button>
-      {canComplete && <>
-        <button
-          type="button"
-          className="vl-capsule-pill vl-capsule-neutral"
-          disabled={busy || selectedCount === 0}
-          onClick={onBatchComplete}
-        >
-          <Check size={14} />
-          <span>批量完成</span>
-        </button>
-        <button
-          type="button"
-          className="vl-capsule-pill vl-capsule-neutral"
-          disabled={busy || selectedCount === 0}
-          onClick={onBatchSnoozeTomorrow}
-        >
-          <Clock size={14} />
-          <span>延后到明天</span>
-        </button>
-      </>}
+      {canComplete && (
+        <>
+          <button
+            type="button"
+            className="vl-capsule-pill vl-capsule-neutral"
+            disabled={busy || selectedCount === 0}
+            onClick={onBatchComplete}
+          >
+            <Check size={14} />
+            <span>批量完成</span>
+          </button>
+          <button
+            type="button"
+            className="vl-capsule-pill vl-capsule-neutral"
+            disabled={busy || selectedCount === 0}
+            onClick={onBatchSnoozeTomorrow}
+          >
+            <Clock size={14} />
+            <span>延后到明天</span>
+          </button>
+        </>
+      )}
       <button
         type="button"
         className="vl-capsule-pill vl-capsule-neutral vl-todo-delete-pill"

@@ -31,17 +31,26 @@ test("CLI creation keeps the existing plugin and detects normalized non-Latin na
   const chinese = { ...first, name: "团队 Ａ" };
   const parallel = await Promise.allSettled([
     store.createOrUpdateCliPlugin(chinese),
-    new ConfigStore(join(dir, "config"), join(dir, "bundled"))
-      .createOrUpdateCliPlugin({ ...chinese, name: "团队 A", command: "second" }),
+    new ConfigStore(join(dir, "config"), join(dir, "bundled")).createOrUpdateCliPlugin({
+      ...chinese,
+      name: "团队 A",
+      command: "second",
+    }),
   ]);
   assert.equal(parallel.filter((item) => item.status === "fulfilled").length, 1);
   const plugins = await store.createOrUpdateCliPlugin({ ...chinese, name: "其他 A" });
   assert.equal(new Set(plugins.map((item) => item.id)).size, 3);
 
   await writeFile(join(dirname(guidePath), "notes.md"), "local notes");
-  const edited = (await store.createOrUpdateCliPlugin({
-    ...first, id: plugin.id, name: "Renamed CLI", instructions: "", command: "new-command",
-  })).find((item) => item.id === plugin.id)!;
+  const edited = (
+    await store.createOrUpdateCliPlugin({
+      ...first,
+      id: plugin.id,
+      name: "Renamed CLI",
+      instructions: "",
+      command: "new-command",
+    })
+  ).find((item) => item.id === plugin.id)!;
   assert.equal(edited.name, "Renamed CLI");
   assert.equal(edited.cli?.command, "new-command");
   assert.equal(edited.enabled, false);
@@ -63,13 +72,29 @@ test("an old CLI manifest can replace or clear its generated guide without re-en
   const old = join(pluginDir, "skills", "legacy", "SKILL.md");
   await mkdir(dirname(old), { recursive: true });
   await writeFile(old, "old instructions");
-  await writeFile(join(pluginDir, "plugin.json"), JSON.stringify({
-    id, name: "旧工具", description: "", category: "connector", version: "1.0.0", defaultEnabled: true,
-    cli: { command: "old-cli", hint: "本机 CLI（old-cli）" }, skills: ["skills/legacy"], mcpServers: [],
-  }));
+  await writeFile(
+    join(pluginDir, "plugin.json"),
+    JSON.stringify({
+      id,
+      name: "旧工具",
+      description: "",
+      category: "connector",
+      version: "1.0.0",
+      defaultEnabled: true,
+      cli: { command: "old-cli", hint: "本机 CLI（old-cli）" },
+      skills: ["skills/legacy"],
+      mcpServers: [],
+    })
+  );
   const store = new ConfigStore(config, join(dir, "bundled"));
   await store.togglePlugin(id, false);
-  const input = { id, name: "旧工具", description: "", command: "new-cli", instructions: "updated instructions" };
+  const input = {
+    id,
+    name: "旧工具",
+    description: "",
+    command: "new-cli",
+    instructions: "updated instructions",
+  };
   const [updated] = await store.createOrUpdateCliPlugin(input);
   assert.equal(updated.enabled, false);
   assert.match(await readFile(updated.skills![0].path, "utf8"), /updated instructions/);
@@ -91,7 +116,13 @@ test("a predictable invalid move or overlapping source selection leaves all sour
   const child = join(parent, "child.md");
   await Promise.all([mkdir(target), mkdir(parent), writeFile(file, "first")]);
   await writeFile(child, "child");
-  for (const paths of [[file, target], [file, root], [file, join(root, "missing")], [file, parent, child], [file, child, parent]]) {
+  for (const paths of [
+    [file, target],
+    [file, root],
+    [file, join(root, "missing")],
+    [file, parent, child],
+    [file, child, parent],
+  ]) {
     await assert.rejects(moveProjectItems(root, paths, target));
     assert.equal(await readFile(file, "utf8"), "first");
     assert.equal(await readFile(child, "utf8"), "child");
@@ -108,15 +139,20 @@ test("concurrent moves keep every same-name file and directory under a distinct 
     await writeFile(join(dir, "album", "contents"), String(index));
     await writeFile(join(dir, "note.md"), String(index));
   }
-  const [first, second] = await Promise.all([a, b].map((dir) => moveProjectItems(root, [
-    join(dir, "note.md"), join(dir, "note.md"), join(dir, "album"),
-  ], target)));
+  const [first, second] = await Promise.all(
+    [a, b].map((dir) =>
+      moveProjectItems(root, [join(dir, "note.md"), join(dir, "note.md"), join(dir, "album")], target)
+    )
+  );
   assert.equal(first.error, undefined);
   assert.equal(second.error, undefined);
   assert.equal(new Set([...first.moved, ...second.moved].map((item) => item.to)).size, 4);
   for (const [index, result] of [first, second].entries()) {
     for (const { from, to } of result.moved) {
-      assert.equal(await readFile(basename(from) === "album" ? join(to, "contents") : to, "utf8"), String(index));
+      assert.equal(
+        await readFile(basename(from) === "album" ? join(to, "contents") : to, "utf8"),
+        String(index)
+      );
     }
   }
   assert.equal(await readFile(join(target, "note.md"), "utf8"), "2");

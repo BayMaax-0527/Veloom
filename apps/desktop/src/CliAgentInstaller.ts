@@ -34,8 +34,6 @@ import type {
 import { buildCliSpawnEnv, electronFetch, type MainRuntime } from "./MainRuntime.js";
 import { syncProviderAfterLifecycleChange } from "./AcpProviderLaunchSync.js";
 
-
-
 interface RunningInstall {
   child?: ChildProcess;
   abortController: AbortController;
@@ -86,7 +84,9 @@ export class CliAgentInstaller {
       forceRefresh,
       fetchImpl: this.fetchImpl,
     });
-    const { curatedInstallExtras, curatedIconUrls, dynamicRecipes } = buildCuratedWithRegistryEnrichment(registry.agents);
+    const { curatedInstallExtras, curatedIconUrls, dynamicRecipes } = buildCuratedWithRegistryEnrichment(
+      registry.agents
+    );
     this.cachedDynamicRecipes = dynamicRecipes;
 
     const detected = await detectProviders(this.rt.appRoot, this.rt.cachedPreferences.cliOverrides, {
@@ -204,7 +204,9 @@ export class CliAgentInstaller {
     }
   }
 
-  async installAdapter(providerId: string): Promise<{ ok: boolean; provider?: ProviderInfo; error?: string }> {
+  async installAdapter(
+    providerId: string
+  ): Promise<{ ok: boolean; provider?: ProviderInfo; error?: string }> {
     const recipe = getCuratedCliRecipe(providerId);
     if (!recipe?.adapterPackage) {
       return { ok: false, error: `引擎 ${providerId} 无需额外 ACP 适配器` };
@@ -247,7 +249,9 @@ export class CliAgentInstaller {
     }
   }
 
-  async installCli(req: CliInstallRequest): Promise<{ ok: boolean; provider?: ProviderInfo; error?: string }> {
+  async installCli(
+    req: CliInstallRequest
+  ): Promise<{ ok: boolean; provider?: ProviderInfo; error?: string }> {
     const providerId = req.providerId.trim();
     if (!providerId) return { ok: false, error: "未指定要安装的 CLI 引擎" };
     if (this.running.has(providerId)) {
@@ -288,7 +292,9 @@ export class CliAgentInstaller {
 
       const useCustomDir = req.scope === "custom" && option.supportsCustomDir;
       const customDir = useCustomDir
-        ? req.customDir?.trim() || this.rt.cachedPreferences.cliInstallDir?.trim() || this.getDefaultCustomInstallDir()
+        ? req.customDir?.trim() ||
+          this.rt.cachedPreferences.cliInstallDir?.trim() ||
+          this.getDefaultCustomInstallDir()
         : null;
 
       if (useCustomDir && customDir && customDir !== this.rt.cachedPreferences.cliInstallDir) {
@@ -313,13 +319,13 @@ export class CliAgentInstaller {
       this.onEvent({
         providerId,
         phase: "starting",
-        message: customDir
-          ? `准备安装 ${item.label} 至 ${customDir}…`
-          : `准备全局安装 ${item.label}…`,
+        message: customDir ? `准备安装 ${item.label} 至 ${customDir}…` : `准备全局安装 ${item.label}…`,
       });
 
       if (option.kind === "npm_global" || option.kind === "npm_dir") {
-        const pkgs = [option.packageName, option.adapterPackage].filter((p): p is string => Boolean(p?.trim()));
+        const pkgs = [option.packageName, option.adapterPackage].filter((p): p is string =>
+          Boolean(p?.trim())
+        );
         if (pkgs.length === 0) throw new Error("缺少 npm 包名");
         if (customDir) {
           await mkdir(customDir, { recursive: true });
@@ -390,11 +396,14 @@ export class CliAgentInstaller {
           await this.installAdapterBestEffort(providerId, entry, option.adapterPackage, env, overridePatch);
         }
       } else if (option.kind === "binary_archive") {
-        if (!option.binaryArchiveUrl || !option.binaryArchiveUrl.startsWith("https://") || !option.binaryCmd) {
+        if (
+          !option.binaryArchiveUrl ||
+          !option.binaryArchiveUrl.startsWith("https://") ||
+          !option.binaryCmd
+        ) {
           throw new Error("预编译二进制配置不完整");
         }
-        const baseTargetDir =
-          customDir ?? join(homedir(), ".local", "share", "veloom", "cli-agents");
+        const baseTargetDir = customDir ?? join(homedir(), ".local", "share", "veloom", "cli-agents");
         const installedBinPath = await this.installBinaryArchive(
           providerId,
           option,
@@ -404,7 +413,9 @@ export class CliAgentInstaller {
         );
         const curated = getCuratedCliRecipe(providerId);
         const binName = basename(installedBinPath);
-        const isAdapterOnly = Boolean(curated?.adapterPackage && binName !== curated.id && /acp/i.test(binName));
+        const isAdapterOnly = Boolean(
+          curated?.adapterPackage && binName !== curated.id && /acp/i.test(binName)
+        );
         if (!isAdapterOnly) {
           overridePatch.cliPath = installedBinPath;
         }
@@ -456,9 +467,16 @@ export class CliAgentInstaller {
       message: `正在补齐官方 ACP 适配器 ${adapterPackage}…`,
     });
     try {
-      await this.runSpawned(providerId, entry, "npm", ["install", "-g", "--no-audit", "--no-fund", adapterPackage], env);
+      await this.runSpawned(
+        providerId,
+        entry,
+        "npm",
+        ["install", "-g", "--no-audit", "--no-fund", adapterPackage],
+        env
+      );
     } catch {
-      const fallbackDir = this.rt.cachedPreferences.cliInstallDir?.trim() || this.getDefaultCustomInstallDir();
+      const fallbackDir =
+        this.rt.cachedPreferences.cliInstallDir?.trim() || this.getDefaultCustomInstallDir();
       await mkdir(fallbackDir, { recursive: true });
       await this.runSpawned(
         providerId,
@@ -499,7 +517,9 @@ export class CliAgentInstaller {
     if (option.binarySha256) {
       const expectedSha = option.binarySha256.trim().toLowerCase();
       if (actualSha !== expectedSha) {
-        throw new Error(`SHA-256 校验失败（预期 ${expectedSha.slice(0, 12)}…，实际 ${actualSha.slice(0, 12)}…）`);
+        throw new Error(
+          `SHA-256 校验失败（预期 ${expectedSha.slice(0, 12)}…，实际 ${actualSha.slice(0, 12)}…）`
+        );
       }
       this.onEvent({
         providerId,
@@ -679,9 +699,7 @@ export class CliAgentInstaller {
           resolvePromise();
         } else {
           const reason = tailLog.trim().split(/\r?\n/).slice(-3).join(" | ");
-          rejectPromise(
-            new Error(reason || `${command} 退出异常 (${signal ?? code})`)
-          );
+          rejectPromise(new Error(reason || `${command} 退出异常 (${signal ?? code})`));
         }
       });
     });

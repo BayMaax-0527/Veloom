@@ -11,11 +11,7 @@ import {
   PanelRight,
   Search,
 } from "lucide-react";
-import type {
-  MarketplaceCatalogResponse,
-  ProjectRecord,
-  SessionRecord,
-} from "../../../shared/src/Types.js";
+import type { MarketplaceCatalogResponse, ProjectRecord, SessionRecord } from "../../../shared/src/Types.js";
 import { FileMenuButton } from "../components/FileActionMenu.js";
 import type { LoomSubView, LoomWorkspaceSnapshot } from "../components/LoomWorkbenchV2View.js";
 import type { InstalledPluginEntry, PluginsNavView } from "../components/PluginsSidebar.js";
@@ -216,18 +212,22 @@ export function AppTitlebar(props: AppTitlebarProps) {
             <Inbox size={16} strokeWidth={1.75} />
           </button>
         )}
-        {sidebarCollapsed && !rightbarFullscreen && pendingTodoCount > 0 && navTab !== "todo" && onOpenTodo && (
-          <button
-            type="button"
-            className="vl-icon-button vl-titlebar-todo-btn"
-            data-tooltip={`待办（${pendingTodoCount} 条待处理）`}
-            aria-label={`打开待办（${pendingTodoCount} 条待处理）`}
-            onClick={onOpenTodo}
-          >
-            <ListTodo size={16} strokeWidth={1.75} />
-            <span className="vl-titlebar-todo-dot" aria-hidden="true" />
-          </button>
-        )}
+        {sidebarCollapsed &&
+          !rightbarFullscreen &&
+          pendingTodoCount > 0 &&
+          navTab !== "todo" &&
+          onOpenTodo && (
+            <button
+              type="button"
+              className="vl-icon-button vl-titlebar-todo-btn"
+              data-tooltip={`待办（${pendingTodoCount} 条待处理）`}
+              aria-label={`打开待办（${pendingTodoCount} 条待处理）`}
+              onClick={onOpenTodo}
+            >
+              <ListTodo size={16} strokeWidth={1.75} />
+              <span className="vl-titlebar-todo-dot" aria-hidden="true" />
+            </button>
+          )}
         <div className="vl-window-history">
           <button
             type="button"
@@ -302,7 +302,11 @@ export function AppTitlebar(props: AppTitlebarProps) {
                         {item.label}
                       </button>
                     ) : (
-                      <span className="vl-bc-current" title={item.title} aria-current={isLast ? "page" : undefined}>
+                      <span
+                        className="vl-bc-current"
+                        title={item.title}
+                        aria-current={isLast ? "page" : undefined}
+                      >
                         {item.label}
                       </span>
                     )}

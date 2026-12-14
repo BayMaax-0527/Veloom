@@ -10,7 +10,7 @@ registerHooks({
       return {
         format: "module",
         shortCircuit: true,
-        source: 'export default new Proxy({}, { get: (_t, prop) => String(prop) });',
+        source: "export default new Proxy({}, { get: (_t, prop) => String(prop) });",
       };
     }
     return nextLoad(url, context);

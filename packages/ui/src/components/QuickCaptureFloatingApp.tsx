@@ -65,7 +65,9 @@ export function QuickCaptureFloatingApp() {
   const textRevision = useRef(0);
   const saving = useRef(false);
   const successTimer = useRef<number | undefined>(undefined);
-  const markEdited = () => { draftRevision.current++; };
+  const markEdited = () => {
+    draftRevision.current++;
+  };
   useEffect(() => () => window.clearTimeout(successTimer.current), []);
 
   const stageRef = useRef<HTMLDivElement | null>(null);
@@ -104,13 +106,18 @@ export function QuickCaptureFloatingApp() {
       requestAnimationFrame(() => textareaRef.current?.focus());
     };
 
-    void window.veloom.quickInbox.getContext().then(applyContext).catch(() => {});
+    void window.veloom.quickInbox
+      .getContext()
+      .then(applyContext)
+      .catch(() => {});
     const off = window.veloom.quickInbox.onContext(applyContext);
     return off;
   }, []);
 
-  const activeWorkspacePath = ctx.activeWorkspacePath ?? ctx.projects.find((p) => p.id === ctx.activeProjectId)?.path ?? null;
-  const activeWorkspaceName = ctx.activeWorkspaceName ?? ctx.projects.find((p) => p.id === ctx.activeProjectId)?.name ?? null;
+  const activeWorkspacePath =
+    ctx.activeWorkspacePath ?? ctx.projects.find((p) => p.id === ctx.activeProjectId)?.path ?? null;
+  const activeWorkspaceName =
+    ctx.activeWorkspaceName ?? ctx.projects.find((p) => p.id === ctx.activeProjectId)?.name ?? null;
 
   useEffect(() => {
     setFiles((prev) =>
@@ -277,10 +284,12 @@ export function QuickCaptureFloatingApp() {
       }
       if (textRevision.current === submittedTextRevision) setText("");
       setImages((current) => current.filter((item) => !submittedImages.has(item.id)));
-      setFiles((current) => current.filter((item) => {
-        const sent = submittedFiles.get(item.id);
-        return !sent || item.copyToProject !== sent.copyToProject || item.inWorkspace !== sent.inWorkspace;
-      }));
+      setFiles((current) =>
+        current.filter((item) => {
+          const sent = submittedFiles.get(item.id);
+          return !sent || item.copyToProject !== sent.copyToProject || item.inWorkspace !== sent.inWorkspace;
+        })
+      );
       setError(null);
       setSuccessNote("已保存到本机收集箱。授权后，更新脉络时会整理文字。");
       successTimer.current = window.setTimeout(() => {
@@ -296,7 +305,9 @@ export function QuickCaptureFloatingApp() {
   }
 
   const isSpeechCapsuleActive = speech.phase === "recording" || speech.phase === "finalizing";
-  const canSubmit = Boolean((text.trim() || images.length > 0 || files.length > 0) && !submitting && !speech.active);
+  const canSubmit = Boolean(
+    (text.trim() || images.length > 0 || files.length > 0) && !submitting && !speech.active
+  );
 
   return (
     <div
@@ -317,9 +328,14 @@ export function QuickCaptureFloatingApp() {
           <div className="vl-float-head-left">
             <Sparkles size={14} className="vl-float-head-icon" aria-hidden="true" />
             <span className="vl-float-head-title">快捷收集</span>
-            <span className="vl-float-head-dot-sep" aria-hidden="true">·</span>
+            <span className="vl-float-head-dot-sep" aria-hidden="true">
+              ·
+            </span>
             <span className="vl-float-engine-status" title="原件存入本机收集箱，允许读取后可手动更新脉络">
-              <span className={`vl-float-status-dot${ctx.activeEngineLabel ? " is-ready" : ""}`} aria-hidden="true" />
+              <span
+                className={`vl-float-status-dot${ctx.activeEngineLabel ? " is-ready" : ""}`}
+                aria-hidden="true"
+              />
               <span>{ctx.activeEngineLabel || "暂存本机"}</span>
             </span>
           </div>
@@ -329,14 +345,20 @@ export function QuickCaptureFloatingApp() {
               <button
                 type="button"
                 className={domainScope === "work" ? "is-active" : undefined}
-                onClick={() => { markEdited(); setDomainScope("work"); }}
+                onClick={() => {
+                  markEdited();
+                  setDomainScope("work");
+                }}
               >
                 工作
               </button>
               <button
                 type="button"
                 className={domainScope === "personal" ? "is-active" : undefined}
-                onClick={() => { markEdited(); setDomainScope("personal"); }}
+                onClick={() => {
+                  markEdited();
+                  setDomainScope("personal");
+                }}
               >
                 个人
               </button>
@@ -360,7 +382,11 @@ export function QuickCaptureFloatingApp() {
           autoFocus
           placeholder="记录灵感、链接、⌘V 粘贴截图，或拖入本地文件…"
           value={text}
-          onChange={(e) => { markEdited(); textRevision.current++; setText(e.target.value); }}
+          onChange={(e) => {
+            markEdited();
+            textRevision.current++;
+            setText(e.target.value);
+          }}
           onKeyDown={(e) => {
             if ((e.metaKey || e.ctrlKey) && e.key === "Enter" && canSubmit) {
               e.preventDefault();
@@ -390,7 +416,10 @@ export function QuickCaptureFloatingApp() {
                   className="vl-float-chip-remove"
                   data-tooltip="移除截图"
                   aria-label="移除截图"
-                  onClick={() => { markEdited(); setImages((prev) => prev.filter((item) => item.id !== img.id)); }}
+                  onClick={() => {
+                    markEdited();
+                    setImages((prev) => prev.filter((item) => item.id !== img.id));
+                  }}
                 >
                   <X size={12} />
                 </button>
@@ -430,7 +459,9 @@ export function QuickCaptureFloatingApp() {
                     }}
                   >
                     <FolderInput size={11} />
-                    <span>{file.copyToProject ? `复制入 ${activeWorkspaceName ?? "工作区"}` : "留在原地"}</span>
+                    <span>
+                      {file.copyToProject ? `复制入 ${activeWorkspaceName ?? "工作区"}` : "留在原地"}
+                    </span>
                   </button>
                 )}
                 <button
@@ -438,7 +469,10 @@ export function QuickCaptureFloatingApp() {
                   className="vl-float-chip-remove"
                   data-tooltip="移除文件"
                   aria-label="移除文件"
-                  onClick={() => { markEdited(); setFiles((prev) => prev.filter((item) => item.id !== file.id)); }}
+                  onClick={() => {
+                    markEdited();
+                    setFiles((prev) => prev.filter((item) => item.id !== file.id));
+                  }}
                 >
                   <X size={12} />
                 </button>
@@ -476,7 +510,9 @@ export function QuickCaptureFloatingApp() {
             ) : (
               <>
                 <SpeechMicButton speech={speech} withLabel disabled={submitting} />
-                <span className="vl-float-hint">按天存至本机 · 归入「{domainScope === "personal" ? "个人" : "工作"}」</span>
+                <span className="vl-float-hint">
+                  按天存至本机 · 归入「{domainScope === "personal" ? "个人" : "工作"}」
+                </span>
               </>
             )}
           </div>

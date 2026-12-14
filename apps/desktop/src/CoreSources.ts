@@ -2,7 +2,17 @@ import { createHash } from "node:crypto";
 import { constants } from "node:fs";
 import { lstat, open, readdir, realpath } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { type Binding, check, date, hash, iso, key, type Original, type ReadIndex, type ReadPage } from "../../../packages/context-loom/src/core/Contracts.js";
+import {
+  type Binding,
+  check,
+  date,
+  hash,
+  iso,
+  key,
+  type Original,
+  type ReadIndex,
+  type ReadPage,
+} from "../../../packages/context-loom/src/core/Contracts.js";
 import { dayMs, windowStart } from "../../../packages/context-loom/src/core/Journal.js";
 import { eventDigest } from "../../../packages/context-loom/src/core/ReadPlan.js";
 import { homedir } from "node:os";
@@ -12,7 +22,8 @@ import { resolveProjectPath } from "../../../packages/shared/src/ProjectFiles.js
 import { maxOfficeBytes, officeStamp, officeTypes, officeWarning, readOfficeText } from "./CoreOffice.js";
 export { captureBinding, readCaptures } from "./CoreCaptures.js";
 
-const blocked = /^(?:\.|node_modules$|looms?$|loom2$|loom-core$|VeloomLoom$|veloom-data$|backups?$|auto-backups$|dist$|build$|release$|coverage$|target$|vendor$|secrets?(?:\.|$)|credentials?(?:\.|$)|veloom-backup-|脉络备份)/i;
+const blocked =
+  /^(?:\.|node_modules$|looms?$|loom2$|loom-core$|VeloomLoom$|veloom-data$|backups?$|auto-backups$|dist$|build$|release$|coverage$|target$|vendor$|secrets?(?:\.|$)|credentials?(?:\.|$)|veloom-backup-|脉络备份)/i;
 const supported = /\.(?:md|mdx|txt|csv|tsv|rst|json|vmap)$/i;
 const unsupportedDocument = /\.(?:docx?|xlsx?|pptx?|pdf|eml)$/i;
 const maxCandidates = 5000;
@@ -21,9 +32,11 @@ const normalize = (s: string) => s.normalize("NFKC");
 const disallowed = (s: string) => blocked.test(normalize(s)) || isLoomExport(s);
 const legacyNames = new Set(["summary.md", "index.md", "loom.sqlite"]);
 function oldFolder(names: string[]) {
-  const lower = names.map(name => normalize(name).toLowerCase());
-  return lower.some(n => n === "loom.sqlite") ||
-    (lower.includes("notes") && lower.some(n => legacyNames.has(n)));
+  const lower = names.map((name) => normalize(name).toLowerCase());
+  return (
+    lower.some((n) => n === "loom.sqlite") ||
+    (lower.includes("notes") && lower.some((n) => legacyNames.has(n)))
+  );
 }
 
 /** Reject just the known legacy root (and descendants), never the ordinary project that contains it. */
@@ -33,7 +46,7 @@ export function excludedLocation(path: string, configured = "") {
   if (!isAbsolute(location)) return false;
   const canonical = (s: string) => {
     const normal = normalize(resolve(s));
-    return ["darwin","win32"].includes(process.platform) ? normal.toLowerCase() : normal;
+    return ["darwin", "win32"].includes(process.platform) ? normal.toLowerCase() : normal;
   };
   const rel = relative(canonical(location), canonical(path));
   return rel !== ".." && !rel.startsWith(".." + sep) && !isAbsolute(rel);
@@ -48,34 +61,65 @@ async function legacyChild(path: string) {
     const root = dirname(child);
     const markers = name === "notes" ? [...legacyNames, "SUMMARY.md", "INDEX.md"] : ["loom.sqlite"];
     for (const marker of markers) {
-      try { await lstat(join(root, marker)); return true; }
-      catch (e) { if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e; }
+      try {
+        await lstat(join(root, marker));
+        return true;
+      } catch (e) {
+        if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
+      }
     }
   }
   return false;
 }
 
-export async function projectBinding(project: { id: string; path: string; name: string }, domain: Binding["domain"] = "work", excludedRoot = "", includeOffice = false): Promise<Binding> {
+export async function projectBinding(
+  project: { id: string; path: string; name: string },
+  domain: Binding["domain"] = "work",
+  excludedRoot = "",
+  includeOffice = false
+): Promise<Binding> {
   const root = await resolveProjectPath(project.path, project.path);
-  check(!excludedLocation(root, excludedRoot) && !await legacyChild(root), "不能把旧版脉络专用目录作为来源");
+  check(
+    !excludedLocation(root, excludedRoot) && !(await legacyChild(root)),
+    "不能把旧版脉络专用目录作为来源"
+  );
   const stat = await lstat(root);
   const parts = root.split(sep);
-  check(!parts.some((name, i) => disallowed(name) &&
-    !(name === "veloom-data" && parts[i + 1] === "personal-workspace")),
-    "不能把脉络数据或备份作为来源");
-  const nestedExclusion = excludedRoot && excludedLocation(excludedRoot.startsWith("~/") ?
-    join(homedir(), excludedRoot.slice(2)) : excludedRoot, root);
+  check(
+    !parts.some(
+      (name, i) => disallowed(name) && !(name === "veloom-data" && parts[i + 1] === "personal-workspace")
+    ),
+    "不能把脉络数据或备份作为来源"
+  );
+  const nestedExclusion =
+    excludedRoot &&
+    excludedLocation(
+      excludedRoot.startsWith("~/") ? join(homedir(), excludedRoot.slice(2)) : excludedRoot,
+      root
+    );
   const base = hash(project.id, root, stat.dev, stat.ino, domain, nestedExclusion ? excludedRoot : "");
   // Existing selections keep their text-only fingerprint. Expanded access always needs an explicit new grant.
   const fingerprint = includeOffice ? hash(base, "read-office") : base;
-  return { source: "workspace:" + key(fingerprint), category: "workspace", label: project.name,
-    account: project.id, domain, fingerprint, clearScope:key(root,stat.dev,stat.ino) };
+  return {
+    source: "workspace:" + key(fingerprint),
+    category: "workspace",
+    label: project.name,
+    account: project.id,
+    domain,
+    fingerprint,
+    clearScope: key(root, stat.dev, stat.ino),
+  };
 }
 function fileStamp(stat: { dev: number; ino: number; size: number; mtimeMs: number; ctimeMs: number }) {
   return hash(stat.dev, stat.ino, stat.size, stat.mtimeMs, stat.ctimeMs);
 }
 
-async function fileContent(root: string, path: string, officeSignal?: AbortSignal, exportOrigins?: ReadonlySet<string>) {
+async function fileContent(
+  root: string,
+  path: string,
+  officeSignal?: AbortSignal,
+  exportOrigins?: ReadonlySet<string>
+) {
   const office = !!officeSignal && officeTypes.test(path);
   check(!path.split(/[\\/]/).some(disallowed) && (supported.test(path) || office), "文件不在允许读取的范围");
   const abs = await resolveProjectPath(root, path);
@@ -83,19 +127,35 @@ async function fileContent(root: string, path: string, officeSignal?: AbortSigna
   try {
     const info = await handle.stat();
     check(!isExportedFile(info, exportOrigins), "不能把脉络导出副本作为来源");
-    check(info.isFile() && info.nlink === 1 && info.size <= (office ? maxOfficeBytes : maxFileBytes), "文件过大、类型不受支持或含硬链接");
+    check(
+      info.isFile() && info.nlink === 1 && info.size <= (office ? maxOfficeBytes : maxFileBytes),
+      "文件过大、类型不受支持或含硬链接"
+    );
     const { buffer, bytesRead } = await handle.read(Buffer.alloc(info.size + 1), 0, info.size + 1, 0);
     const final = await handle.stat();
     const current = await lstat(abs);
-    check(bytesRead === info.size && current.ino === info.ino && current.dev === info.dev &&
-      final.mtimeMs === info.mtimeMs && final.size === info.size && await realpath(abs) === abs, "文件在读取中已改变");
+    check(
+      bytesRead === info.size &&
+        current.ino === info.ino &&
+        current.dev === info.dev &&
+        final.mtimeMs === info.mtimeMs &&
+        final.size === info.size &&
+        (await realpath(abs)) === abs,
+      "文件在读取中已改变"
+    );
     const raw = buffer.subarray(0, bytesRead);
-    check(fileStamp(final) === fileStamp(info) && fileStamp(current) === fileStamp(info), "读取时文件版本改变");
+    check(
+      fileStamp(final) === fileStamp(info) && fileStamp(current) === fileStamp(info),
+      "读取时文件版本改变"
+    );
     if (office) {
       const { text, partial } = await readOfficeText(path, raw, officeSignal);
       const stamp = officeStamp + fileStamp(info) + (partial ? ":partial" : "");
       const version = hash(stamp, createHash("sha256").update(raw).digest("hex"), text);
-      check(fileStamp(await lstat(await resolveProjectPath(root, path))) === fileStamp(info), "解码期间文件已改变");
+      check(
+        fileStamp(await lstat(await resolveProjectPath(root, path))) === fileStamp(info),
+        "解码期间文件已改变"
+      );
       return { text, when: iso(info.mtimeMs), version, stamp, origin: key("file", info.dev, info.ino) };
     }
     let text: string;
@@ -106,42 +166,108 @@ async function fileContent(root: string, path: string, officeSignal?: AbortSigna
       text = new TextDecoder("gb18030", { fatal: true }).decode(raw);
     }
     check(!text.includes("\0"), "二进制内容");
-    return { text, when: iso(info.mtimeMs), version: hash(text, fileStamp(info)), stamp: fileStamp(info),
-      origin: key("file", info.dev, info.ino) };
-  } finally { await handle.close(); }
+    return {
+      text,
+      when: iso(info.mtimeMs),
+      version: hash(text, fileStamp(info)),
+      stamp: fileStamp(info),
+      origin: key("file", info.dev, info.ino),
+    };
+  } finally {
+    await handle.close();
+  }
 }
 
-export async function verifyWorkspaceVersion(project: { id: string; name: string; path: string }, source: string,
-  path: string, version: string, domain: Binding["domain"] = "work", excludedRoot = "", includeOffice = false,
-  exportOrigins?: ReadonlySet<string>) {
-  return !!await verifiedWorkspaceFile(project, source, path, version, domain, excludedRoot, includeOffice, exportOrigins);
+export async function verifyWorkspaceVersion(
+  project: { id: string; name: string; path: string },
+  source: string,
+  path: string,
+  version: string,
+  domain: Binding["domain"] = "work",
+  excludedRoot = "",
+  includeOffice = false,
+  exportOrigins?: ReadonlySet<string>
+) {
+  return !!(await verifiedWorkspaceFile(
+    project,
+    source,
+    path,
+    version,
+    domain,
+    excludedRoot,
+    includeOffice,
+    exportOrigins
+  ));
 }
 
-export async function verifiedWorkspaceFile(project: { id: string; name: string; path: string }, source: string,
-  path: string, version: string, domain: Binding["domain"] = "work", excludedRoot = "", includeOffice = false,
-  exportOrigins?: ReadonlySet<string>) {
-  return checkWorkspaceFile(project,source,path,version,domain,excludedRoot,includeOffice,exportOrigins,false);
+export async function verifiedWorkspaceFile(
+  project: { id: string; name: string; path: string },
+  source: string,
+  path: string,
+  version: string,
+  domain: Binding["domain"] = "work",
+  excludedRoot = "",
+  includeOffice = false,
+  exportOrigins?: ReadonlySet<string>
+) {
+  return checkWorkspaceFile(
+    project,
+    source,
+    path,
+    version,
+    domain,
+    excludedRoot,
+    includeOffice,
+    exportOrigins,
+    false
+  );
 }
 
 // Office decoding is only for validating a citation. It never widens the set
 // of files that can be returned as patch targets.
-export async function verifyWorkspaceExcerpt(project:Project, source:string, path:string, version:string,
-  domain:Binding["domain"], excludedRoot:string, includeOffice:boolean, exportOrigins?:ReadonlySet<string>) {
-  const file=await checkWorkspaceFile(project,source,path,version,domain,excludedRoot,includeOffice,exportOrigins,true);
+export async function verifyWorkspaceExcerpt(
+  project: Project,
+  source: string,
+  path: string,
+  version: string,
+  domain: Binding["domain"],
+  excludedRoot: string,
+  includeOffice: boolean,
+  exportOrigins?: ReadonlySet<string>
+) {
+  const file = await checkWorkspaceFile(
+    project,
+    source,
+    path,
+    version,
+    domain,
+    excludedRoot,
+    includeOffice,
+    exportOrigins,
+    true
+  );
   return file?.text;
 }
 
-async function checkWorkspaceFile(project:Project, source:string, path:string, version:string,
-  domain:Binding["domain"], excludedRoot:string, includeOffice:boolean, exportOrigins:ReadonlySet<string>|undefined,
-  readOffice:boolean) {
+async function checkWorkspaceFile(
+  project: Project,
+  source: string,
+  path: string,
+  version: string,
+  domain: Binding["domain"],
+  excludedRoot: string,
+  includeOffice: boolean,
+  exportOrigins: ReadonlySet<string> | undefined,
+  readOffice: boolean
+) {
   try {
     const binding = await projectBinding(project, domain, excludedRoot, includeOffice);
     // Only the original text formats can be patch targets, even in an Office-enabled workspace.
-    const office=readOffice && includeOffice && officeTypes.test(path);
-    if (!office && !supported.test(path) || path.split(/[\\/]/).some(disallowed)) return;
+    const office = readOffice && includeOffice && officeTypes.test(path);
+    if ((!office && !supported.test(path)) || path.split(/[\\/]/).some(disallowed)) return;
     const target = await resolveProjectPath(project.path, path);
     if (target === resolve(project.path)) return;
-    if (excludedLocation(target, excludedRoot) || await legacyChild(target)) return;
+    if (excludedLocation(target, excludedRoot) || (await legacyChild(target))) return;
     const root = await resolveProjectPath(project.path, project.path);
     for (let dir = dirname(target); ; dir = dirname(dir)) {
       if (oldFolder(await readdir(dir))) return;
@@ -149,21 +275,42 @@ async function checkWorkspaceFile(project:Project, source:string, path:string, v
       if (dir === dirname(dir)) return;
     }
     if (binding.source !== source || isAbsolute(path) || path.split(/[\\/]/).includes("..")) return;
-    const original = await fileContent(project.path, path, office ? AbortSignal.timeout(12000) : undefined, exportOrigins);
+    const original = await fileContent(
+      project.path,
+      path,
+      office ? AbortSignal.timeout(12000) : undefined,
+      exportOrigins
+    );
     if (original.version === version) return original;
-  } catch { return; }
+  } catch {
+    return;
+  }
 }
 
 type Project = { id: string; name: string; path: string };
-async function scanProject(binding: Binding, project: Project, until: string, signal: AbortSignal, excludedRoot: string,
-  includeOffice: boolean, metadata: boolean, exportOrigins?: ReadonlySet<string>) {
+async function scanProject(
+  binding: Binding,
+  project: Project,
+  until: string,
+  signal: AbortSignal,
+  excludedRoot: string,
+  includeOffice: boolean,
+  metadata: boolean,
+  exportOrigins?: ReadonlySet<string>
+) {
   signal.throwIfAborted();
   const currentBinding = await projectBinding(project, binding.domain, excludedRoot, includeOffice);
-  check(currentBinding.source === binding.source && currentBinding.account === binding.account &&
-    currentBinding.category === binding.category && currentBinding.fingerprint === binding.fingerprint, "项目根目录、授权范围或账户已改变");
+  check(
+    currentBinding.source === binding.source &&
+      currentBinding.account === binding.account &&
+      currentBinding.category === binding.category &&
+      currentBinding.fingerprint === binding.fingerprint,
+    "项目根目录、授权范围或账户已改变"
+  );
   const from = metadata ? iso(date(until) - 7 * dayMs) : windowStart(until);
   const files: { path: string; time: number; stamp: string }[] = [];
-  let scanned = 0, skippedCount = 0;
+  let scanned = 0,
+    skippedCount = 0;
   const gaps: string[] = [];
   // Skipped links and unsupported documents cost no metadata lookups. Bound their diagnostic text too.
   const skipped = (gap: string) => {
@@ -171,23 +318,33 @@ async function scanProject(binding: Binding, project: Project, until: string, si
   };
   const walk = async (dir: string, depth: number) => {
     signal.throwIfAborted();
-    if (depth > 10) { gaps.push("目录层级超过本轮限制"); return; }
+    if (depth > 10) {
+      gaps.push("目录层级超过本轮限制");
+      return;
+    }
     const current = await resolveProjectPath(project.path, dir);
     const entries = await readdir(current, { withFileTypes: true });
-    if (oldFolder(entries.map(e => e.name))) {
+    if (oldFolder(entries.map((e) => e.name))) {
       const folder = depth === 0 ? "所选目录" : relative(project.path, dir);
       skipped(folder + " · 疑似旧版脉络目录，未读取");
       return;
     }
-    const relevant = entries.filter(e => e.isDirectory() || e.isSymbolicLink() ||
-      (e.isFile() && (supported.test(e.name) || unsupportedDocument.test(e.name))));
+    const relevant = entries.filter(
+      (e) =>
+        e.isDirectory() ||
+        e.isSymbolicLink() ||
+        (e.isFile() && (supported.test(e.name) || unsupportedDocument.test(e.name)))
+    );
     for (const e of relevant.sort((a, b) => a.name.localeCompare(b.name))) {
       signal.throwIfAborted();
       if (disallowed(e.name) || e.name.startsWith("~$")) continue;
       const path = join(dir, e.name);
       if (excludedLocation(path, excludedRoot)) continue;
       const rel = relative(project.path, path);
-      if (e.isSymbolicLink()) { if (!metadata) skipped(rel + " · 不跟随链接"); continue; }
+      if (e.isSymbolicLink()) {
+        if (!metadata) skipped(rel + " · 不跟随链接");
+        continue;
+      }
       if (e.isFile() && !supported.test(e.name) && !(includeOffice && officeTypes.test(e.name))) {
         if (!metadata) skipped(rel + " · 此格式暂未读取");
         continue;
@@ -197,21 +354,31 @@ async function scanProject(binding: Binding, project: Project, until: string, si
         return;
       }
       if (e.isDirectory()) {
-        try { await walk(path, depth + 1); }
-        catch { signal.throwIfAborted(); gaps.push(rel + " · 子目录未能读取"); }
+        try {
+          await walk(path, depth + 1);
+        } catch {
+          signal.throwIfAborted();
+          gaps.push(rel + " · 子目录未能读取");
+        }
         if (scanned > maxCandidates) return;
       } else {
         try {
           const stat = await lstat(await resolveProjectPath(project.path, rel));
           if (stat.mtimeMs >= date(from) && stat.mtimeMs <= date(until)) {
             if (isExportedFile(stat, exportOrigins)) continue;
-            if (!stat.isFile() || stat.nlink !== 1 || stat.size > (officeTypes.test(rel) ? maxOfficeBytes : maxFileBytes)) {
+            if (
+              !stat.isFile() ||
+              stat.nlink !== 1 ||
+              stat.size > (officeTypes.test(rel) ? maxOfficeBytes : maxFileBytes)
+            ) {
               skipped(rel + " · 文件过大、链接或非常规文件");
               continue;
             }
             files.push({ path: rel, time: stat.mtimeMs, stamp: fileStamp(stat) });
           }
-        } catch { gaps.push(rel + " · 目录项已变化"); }
+        } catch {
+          gaps.push(rel + " · 目录项已变化");
+        }
       }
     }
   };
@@ -222,28 +389,68 @@ async function scanProject(binding: Binding, project: Project, until: string, si
 }
 
 /** Trigger hints are opaque metadata, never content or proof of a completed read. */
-export async function projectSignals(binding: Binding, project: Project, until: string, signal: AbortSignal,
-  excludedRoot = "", includeOffice = false, exportOrigins?: ReadonlySet<string>) {
-  const { files, gaps } = await scanProject(binding, project, until, signal, excludedRoot, includeOffice, true, exportOrigins);
-  const changes = files.map(f => ({
-    object: key(binding.source, f.path), version: key(binding.source, f.stamp), when: iso(f.time),
+export async function projectSignals(
+  binding: Binding,
+  project: Project,
+  until: string,
+  signal: AbortSignal,
+  excludedRoot = "",
+  includeOffice = false,
+  exportOrigins?: ReadonlySet<string>
+) {
+  const { files, gaps } = await scanProject(
+    binding,
+    project,
+    until,
+    signal,
+    excludedRoot,
+    includeOffice,
+    true,
+    exportOrigins
+  );
+  const changes = files.map((f) => ({
+    object: key(binding.source, f.path),
+    version: key(binding.source, f.stamp),
+    when: iso(f.time),
   }));
-  return gaps.length ? { changes, status: "limited" as const, reason: "部分目录或文件的变化未核实" } :
-    { changes, status: "complete" as const };
+  return gaps.length
+    ? { changes, status: "limited" as const, reason: "部分目录或文件的变化未核实" }
+    : { changes, status: "complete" as const };
 }
 
-export async function* readProject(binding: Binding, project: Project, until: string,
-  signal: AbortSignal, known: ReadIndex = [], excludedRoot = "", includeOffice = false,
-  exportOrigins?: ReadonlySet<string>, priority?: string[]): AsyncGenerator<ReadPage> {
-  const { files, gaps, skippedCount, from } = await scanProject(binding, project, until, signal, excludedRoot,
-    includeOffice, false, exportOrigins);
-  const reuse = new Map(known.map(entry => [entry.object, entry]));
+export async function* readProject(
+  binding: Binding,
+  project: Project,
+  until: string,
+  signal: AbortSignal,
+  known: ReadIndex = [],
+  excludedRoot = "",
+  includeOffice = false,
+  exportOrigins?: ReadonlySet<string>,
+  priority?: string[]
+): AsyncGenerator<ReadPage> {
+  const { files, gaps, skippedCount, from } = await scanProject(
+    binding,
+    project,
+    until,
+    signal,
+    excludedRoot,
+    includeOffice,
+    false,
+    exportOrigins
+  );
+  const reuse = new Map(known.map((entry) => [entry.object, entry]));
   const matches = new Set<string>();
   if (priority?.length) {
     const hints = new Set(priority);
     for (const file of files) {
-      if (file.time > date(until) - 7 * dayMs && hints.has(eventDigest(binding.source,
-        key(binding.source, file.path), key(binding.source, file.stamp)))) matches.add(file.path);
+      if (
+        file.time > date(until) - 7 * dayMs &&
+        hints.has(
+          eventDigest(binding.source, key(binding.source, file.path), key(binding.source, file.stamp))
+        )
+      )
+        matches.add(file.path);
     }
     files.sort((a, b) => Number(matches.has(b.path)) - Number(matches.has(a.path)));
   }
@@ -264,26 +471,46 @@ export async function* readProject(binding: Binding, project: Project, until: st
         const previous = reuse.get(path);
         const office = includeOffice && officeTypes.test(path);
         const expected = office ? officeStamp + stamp : stamp;
-        if (stat.nlink === 1 && stat.isFile() && previous &&
-            (previous.stamp === expected || (office && previous.stamp === expected + ":partial"))) {
+        if (
+          stat.nlink === 1 &&
+          stat.isFile() &&
+          previous &&
+          (previous.stamp === expected || (office && previous.stamp === expected + ":partial"))
+        ) {
           if (previous.stamp !== expected) gaps.push(officeWarning(path));
           unchanged.push(previous.id);
           if (matches.has(path)) matched.push(previous.id);
           continue;
         }
         const o = await fileContent(project.path, path, office ? signal : undefined, exportOrigins);
-        check(o.stamp === expected || (office && o.stamp === expected + ":partial"), "文件在分页读取期间已变化");
+        check(
+          o.stamp === expected || (office && o.stamp === expected + ":partial"),
+          "文件在分页读取期间已变化"
+        );
         if (o.stamp !== expected) gaps.push(officeWarning(path));
         if (!o.text.trim()) continue;
         items.push({ ...o, object: path, title: basename(path), actor: "", locator: path });
         if (matches.has(path)) matched.push(key(binding.source, binding.fingerprint, path, o.version));
-      } catch { signal.throwIfAborted(); gaps.push(path + " · 文件未完整读取"); }
+      } catch {
+        signal.throwIfAborted();
+        gaps.push(path + " · 文件未完整读取");
+      }
     }
     signal.throwIfAborted();
     const next = offset + 16 < files.length ? "file:" + (offset + 16) : "";
-    yield { source: binding.source, fingerprint: binding.fingerprint, from, until, cursor, next,
-      items, unchanged, ...(matched.length ? { priority: matched } : {}),
-      gaps: uniqueGaps(gaps, Math.max(0, skippedCount - 20)), complete: !next && !gaps.length };
+    yield {
+      source: binding.source,
+      fingerprint: binding.fingerprint,
+      from,
+      until,
+      cursor,
+      next,
+      items,
+      unchanged,
+      ...(matched.length ? { priority: matched } : {}),
+      gaps: uniqueGaps(gaps, Math.max(0, skippedCount - 20)),
+      complete: !next && !gaps.length,
+    };
     cursor = next;
   }
 }

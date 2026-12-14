@@ -6,7 +6,10 @@ import {
   type LoomActionItem,
   type LoomDocSummaryCard,
 } from "../packages/shared/src/Types.js";
-import { buildWelcomeLaunchpadCards, type WelcomeProjectRun } from "../packages/ui/src/components/ChatWelcomeLaunchpadModel.js";
+import {
+  buildWelcomeLaunchpadCards,
+  type WelcomeProjectRun,
+} from "../packages/ui/src/components/ChatWelcomeLaunchpadModel.js";
 
 function makeAction(overrides: Partial<LoomActionItem>): LoomActionItem {
   return {
@@ -113,8 +116,18 @@ test("launchpad card builder stays empty on cold start and builds prioritized di
     }),
   ];
   const docs: LoomDocSummaryCard[] = [
-    makeDoc({ docId: "doc-cold", title: "旧归档", temperature: "cold", updatedAt: "2026-12-10T07:00:00.000Z" }),
-    makeDoc({ docId: "doc-superseded", title: "已替代旧版", lifecycle: "superseded", updatedAt: "2026-12-10T07:10:00.000Z" }),
+    makeDoc({
+      docId: "doc-cold",
+      title: "旧归档",
+      temperature: "cold",
+      updatedAt: "2026-12-10T07:00:00.000Z",
+    }),
+    makeDoc({
+      docId: "doc-superseded",
+      title: "已替代旧版",
+      lifecycle: "superseded",
+      updatedAt: "2026-12-10T07:10:00.000Z",
+    }),
     makeDoc({ docId: "doc-new", title: "年度组织盘点", updatedAt: "2026-12-10T07:20:00.000Z" }),
   ];
   const runs: WelcomeProjectRun[] = [

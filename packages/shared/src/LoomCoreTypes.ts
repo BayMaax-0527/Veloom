@@ -91,7 +91,7 @@ export interface CoreOptions {
   /** Best-effort read-only owner identity discovered from configured plugins or mail accounts. */
   suggestedIdentity?: { name: string; role?: string; email?: string; source: string };
   /** Ephemeral, opaque connection IDs for explicitly queued chat references. */
-  chatInstances?: Record<string,string>;
+  chatInstances?: Record<string, string>;
 }
 export interface SourceCoverage {
   source: string;
@@ -142,7 +142,7 @@ export interface CoreProposal {
   id: string;
   /** A duty survives the preparation or withdrawal of an individual deliverable. */
   taskId?: string;
-  artifact?: { purpose:"催交" | "澄清" | "周报" | "月报" | "通知" | "方案"; focus:string; proof:string };
+  artifact?: { purpose: "催交" | "澄清" | "周报" | "月报" | "通知" | "方案"; focus: string; proof: string };
   documentRefs?: DocumentReference[];
   kind: "decision" | "draft" | "document" | "plan" | "todo" | "patch";
   title: string;
@@ -157,7 +157,7 @@ export interface CoreProposal {
   edited: boolean;
   replacement?: string;
   /** Only shown alongside the checked replacement of the same plan. */
-  planReasons?: Array<{section:string;why:string}>;
+  planReasons?: Array<{ section: string; why: string }>;
   previousRevision?: number;
   /** An advisory view never contains authorization or outbound arguments. */
   state: "pending" | "preview" | "changed";
@@ -193,10 +193,10 @@ export interface CoreLookback {
 }
 /** Bound to a specific saved head, grant and original reading. No refresh of the source. */
 export interface MatterRecheck {
-  id:string;
-  revision:number;
-  scope:number;
-  readAt:string;
+  id: string;
+  revision: number;
+  scope: number;
+  readAt: string;
 }
 /** A dependency pins a paragraph version, independent of title, position or other paragraphs. */
 export interface DocumentReference {
@@ -233,21 +233,29 @@ export interface CoreDocument extends CoreRevision {
 }
 /** A retractable inference linked to the exact supporting paragraphs. Never evidence or a task. */
 export interface LibraryObservation {
-  id:string;
-  status:"risk"|"reduced";
-  note:string;
-  limit:string;
-  refs:DocumentReference[];
-  counter:DocumentReference[];
-  risk?:string;
+  id: string;
+  status: "risk" | "reduced";
+  note: string;
+  limit: string;
+  refs: DocumentReference[];
+  counter: DocumentReference[];
+  risk?: string;
 }
 /** Explicit memory. A document has no actionable proposals or authority to send anything. */
 export interface LibraryDocument extends CoreDocument {
   archivedAt?: string;
   role: import("./LoomTypes.js").LoomDocRole;
   paragraphs: Array<{
-    id: string; revision: number; digest: string; text: string; human: boolean; refs: string[];
-    period?: string; topic?: string; pattern?: boolean; members?: string[];
+    id: string;
+    revision: number;
+    digest: string;
+    text: string;
+    human: boolean;
+    refs: string[];
+    period?: string;
+    topic?: string;
+    pattern?: boolean;
+    members?: string[];
   }>;
   matterIds: string[];
   /** Judgment IDs with active links to these paragraphs, including work with no tracked matter. */
@@ -321,12 +329,19 @@ export interface CoreChange {
 /** During conflict resolution revision is the reviewed head, resolutionBase the original edit baseline. */
 export type CoreEdit = CoreChange & { title: string; body: string; resolutionBase?: number };
 export type CoreDecision = CoreChange & { proposal: string; choice: number };
-export type CorePreviewEdit = CoreChange & { proposal: string } &
-  ({ body: string } | { reprepare: true; accept?: number[] } | { adjustPlan: true });
+export type CorePreviewEdit = CoreChange & { proposal: string } & (
+    | { body: string }
+    | { reprepare: true; accept?: number[] }
+    | { adjustPlan: true }
+  );
 export interface LoomCoreBridge extends LoomDeliveryBridge {
-  planWork(input:import("./LoomPlanWork.js").PlanWorkRequest):Promise<import("./LoomPlanWork.js").PlanWorkReview>;
-  exportDocuments(input: import("./LoomExport.js").ExportRequest): Promise<import("./LoomExport.js").ExportResult>;
-  arrange(input: import("./LoomBrief.js").BriefCommand):Promise<import("./LoomBrief.js").BriefReply>;
+  planWork(
+    input: import("./LoomPlanWork.js").PlanWorkRequest
+  ): Promise<import("./LoomPlanWork.js").PlanWorkReview>;
+  exportDocuments(
+    input: import("./LoomExport.js").ExportRequest
+  ): Promise<import("./LoomExport.js").ExportResult>;
+  arrange(input: import("./LoomBrief.js").BriefCommand): Promise<import("./LoomBrief.js").BriefReply>;
   clearSource(source: string, revision: number): Promise<{ cleared: boolean; matters: number }>;
   remember(input: import("./LoomMemoryTypes.js").MemoryInput): Promise<void>;
   overview(): Promise<CoreState>;

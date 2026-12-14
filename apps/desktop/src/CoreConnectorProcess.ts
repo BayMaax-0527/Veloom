@@ -10,13 +10,32 @@ import { expandSearchBinDirs, resolveExecutable } from "../../../packages/acp-ga
 import { ConnectorIssue, ensure, type Session } from "./CoreConnectorSession.js";
 
 const limit = 2 * 1024 * 1024;
-const blockedShell = /^(?:bash|sh|zsh|fish|dash|cmd|powershell|pwsh|env|sudo|osascript|xargs|open|curl|wget|ssh|rundll32|wscript|cscript|mshta)(?:\.(?:exe|cmd|bat))?$/i;
+const blockedShell =
+  /^(?:bash|sh|zsh|fish|dash|cmd|powershell|pwsh|env|sudo|osascript|xargs|open|curl|wget|ssh|rundll32|wscript|cscript|mshta)(?:\.(?:exe|cmd|bat))?$/i;
 const packageRunner = /^(?:npx|npm|bunx|uv|uvx|pipx|yarn|pnpm)(?:\.(?:exe|cmd|bat))?$/i;
 const interpreter = /^(?:node(?:js)?|python(?:\d(?:\.\d+)?)?|ruby|perl|bun|deno)(?:\.exe)?$/i;
-const unsafeEnv = /^(?:__proto__|prototype|constructor|PATH|PATHEXT|HOME|USERPROFILE|SHELL|COMSPEC|BASH_ENV|ENV|NODE_.*|LD_.*|DYLD_.*|ELECTRON_.*|PYTHON.*|RUBY.*|PERL.*|NPM_.*|GIT_.*)$/i;
-const PROXY_ENV_KEYS = ["HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "no_proxy", "all_proxy"] as const;
-const SAFE_INHERITED_ENV_KEYS = ["DWS_DISABLE_KEYCHAIN", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "SSL_CERT_FILE", "SSL_CERT_DIR", "NODE_EXTRA_CA_CERTS"] as const;
-const SAFE_CUSTOM_CONNECTOR_ENV_RE = /^(?:DWS_DISABLE_KEYCHAIN|DWS_[A-Z0-9_]+|LARK_[A-Z0-9_]+|FEISHU_[A-Z0-9_]+|WECOM_[A-Z0-9_]+|XDG_CONFIG_HOME|XDG_DATA_HOME|SSL_CERT_FILE|SSL_CERT_DIR|NODE_EXTRA_CA_CERTS)$/;
+const unsafeEnv =
+  /^(?:__proto__|prototype|constructor|PATH|PATHEXT|HOME|USERPROFILE|SHELL|COMSPEC|BASH_ENV|ENV|NODE_.*|LD_.*|DYLD_.*|ELECTRON_.*|PYTHON.*|RUBY.*|PERL.*|NPM_.*|GIT_.*)$/i;
+const PROXY_ENV_KEYS = [
+  "HTTP_PROXY",
+  "HTTPS_PROXY",
+  "NO_PROXY",
+  "ALL_PROXY",
+  "http_proxy",
+  "https_proxy",
+  "no_proxy",
+  "all_proxy",
+] as const;
+const SAFE_INHERITED_ENV_KEYS = [
+  "DWS_DISABLE_KEYCHAIN",
+  "XDG_CONFIG_HOME",
+  "XDG_DATA_HOME",
+  "SSL_CERT_FILE",
+  "SSL_CERT_DIR",
+  "NODE_EXTRA_CA_CERTS",
+] as const;
+const SAFE_CUSTOM_CONNECTOR_ENV_RE =
+  /^(?:DWS_DISABLE_KEYCHAIN|DWS_[A-Z0-9_]+|LARK_[A-Z0-9_]+|FEISHU_[A-Z0-9_]+|WECOM_[A-Z0-9_]+|XDG_CONFIG_HOME|XDG_DATA_HOME|SSL_CERT_FILE|SSL_CERT_DIR|NODE_EXTRA_CA_CERTS)$/;
 const shellValue = /[\0\r\n]|\$\{|\{\{|^enc:v1:|^•+$|^\(\)/;
 const SAFE_MODULE_NAME = /^[a-zA-Z_][a-zA-Z0-9_.-]{0,120}$/;
 
@@ -41,8 +60,10 @@ export function safeConnectorCustomEnv(customVars?: Record<string, string> | nul
 export function checkedEnv(env: Record<string, string> = {}) {
   const seen = new Set<string>();
   for (const [key, value] of Object.entries(env)) {
-    ensure(/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(key) && !unsafeEnv.test(key) && !seen.has(key.toLowerCase()),
-      "插件启动环境不符合只读要求");
+    ensure(
+      /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(key) && !unsafeEnv.test(key) && !seen.has(key.toLowerCase()),
+      "插件启动环境不符合只读要求"
+    );
     ensure(configuredValue(value), "插件启动环境未配置完整，请在插件设置中补齐");
     seen.add(key.toLowerCase());
   }
@@ -88,28 +109,46 @@ export async function program(
   options: ProgramOptions = {}
 ) {
   checkedEnv(env);
-  ensure(configuredValue(command) && (isAbsolute(command) || !/[\\/]/.test(command)), "请配置可用的本地插件程序");
-  ensure(args.length <= 64 && args.every(arg => configuredValue(arg) && arg.length <= 4096), "插件启动参数无效");
-  const dirs = [...expandSearchBinDirs(search), ...extraUnixBinDirs(), ...(process.env.PATH ?? "").split(delimiter), "/usr/bin", "/bin"];
-  const path = [...new Set(dirs.filter(dir => isAbsolute(dir) && !shellValue.test(dir)))].join(delimiter);
+  ensure(
+    configuredValue(command) && (isAbsolute(command) || !/[\\/]/.test(command)),
+    "请配置可用的本地插件程序"
+  );
+  ensure(
+    args.length <= 64 && args.every((arg) => configuredValue(arg) && arg.length <= 4096),
+    "插件启动参数无效"
+  );
+  const dirs = [
+    ...expandSearchBinDirs(search),
+    ...extraUnixBinDirs(),
+    ...(process.env.PATH ?? "").split(delimiter),
+    "/usr/bin",
+    "/bin",
+  ];
+  const path = [...new Set(dirs.filter((dir) => isAbsolute(dir) && !shellValue.test(dir)))].join(delimiter);
   const binary = await resolveExecutable(command, { PATH: path });
   ensure(binary && isAbsolute(binary), "找不到已安装的插件程序");
   const resolved = await identity(binary);
   const names = [basename(binary), basename(resolved.path)];
-  const isRunner = names.some(n => packageRunner.test(n));
-  const allowWinRunnerBatch = process.platform === "win32" && isRunner && options.allowPackageRunners === true;
-  ensure(!names.some(n => blockedShell.test(n) || (!allowWinRunnerBatch && /\.(?:cmd|bat)$/i.test(n))),
-    "脉络不运行命令解释器或系统脚本，请配置具体的本地服务程序");
+  const isRunner = names.some((n) => packageRunner.test(n));
+  const allowWinRunnerBatch =
+    process.platform === "win32" && isRunner && options.allowPackageRunners === true;
+  ensure(
+    !names.some((n) => blockedShell.test(n) || (!allowWinRunnerBatch && /\.(?:cmd|bat)$/i.test(n))),
+    "脉络不运行命令解释器或系统脚本，请配置具体的本地服务程序"
+  );
   if (isRunner) {
     ensure(options.allowPackageRunners === true, "脉络不运行安装器和命令解释器，请先安装并配置本地服务程序");
     // Block arbitrary shell subcommands via npx -c / --call / npm run-script
-    ensure(!args.some(a => /^(?:-c|--call|exec|eval)$/i.test(a.trim())), "不允许通过包运行器执行任意 Shell 表达式");
+    ensure(
+      !args.some((a) => /^(?:-c|--call|exec|eval)$/i.test(a.trim())),
+      "不允许通过包运行器执行任意 Shell 表达式"
+    );
   }
   let script: Awaited<ReturnType<typeof identity>> | undefined;
-  if (names.some(n => interpreter.test(n))) {
+  if (names.some((n) => interpreter.test(n))) {
     if (args[0] === "-m" && args[1] && SAFE_MODULE_NAME.test(args[1])) {
       // Allow safe Python/runtime module launch (e.g. `python3 -m mcp_server_foo`) without inline code eval
-      ensure(!args.some(a => /^(?:-c|-e|--eval)$/i.test(a)), "不允许执行内联解释器代码");
+      ensure(!args.some((a) => /^(?:-c|-e|--eval)$/i.test(a)), "不允许执行内联解释器代码");
     } else {
       ensure(args[0] && isAbsolute(args[0]), "本地插件需要指定固定的脚本文件或模块名");
       script = await identity(args[0]);
@@ -117,8 +156,10 @@ export async function program(
     }
   } else if (!isRunner) {
     const physical = resolved.path.replaceAll("\\", "/");
-    ensure(!/^(?:\/(?:usr\/)?s?bin|\/System|[A-Z]:\/Windows\/(?:System32|SysWOW64))\//i.test(physical),
-      "系统工具不可作为本地插件服务启动");
+    ensure(
+      !/^(?:\/(?:usr\/)?s?bin|\/System|[A-Z]:\/Windows\/(?:System32|SysWOW64))\//i.test(physical),
+      "系统工具不可作为本地插件服务启动"
+    );
   }
   const base: NodeJS.ProcessEnv = { PATH: path, HOME: homedir(), LANG: "en_US.UTF-8" };
   for (const key of PROXY_ENV_KEYS) {
@@ -134,7 +175,13 @@ export async function program(
   }
   // No inherited API keys, injected runtime arguments, workspace cwd or proxy credentials.
   const cwd = dirname(script?.path ?? resolved.path);
-  return { executable: resolved.path, args, cwd, env: { ...base, ...env }, stamp: hash(resolved.stamp, script?.stamp, args, env, path) };
+  return {
+    executable: resolved.path,
+    args,
+    cwd,
+    env: { ...base, ...env },
+    stamp: hash(resolved.stamp, script?.stamp, args, env, path),
+  };
 }
 export type Program = Awaited<ReturnType<typeof program>>;
 
@@ -155,7 +202,12 @@ function start(session: Session, spec: Program, args: string[], commandSignal?: 
   const winCmdBatch = process.platform === "win32" && /\.(?:cmd|bat)$/i.test(spec.executable);
   if (winCmdBatch) assertSafeWinBatchArgs(args);
   const child = spawn(spec.executable, args, {
-    cwd: spec.cwd, env: spec.env, stdio: ["pipe", "pipe", "pipe"], shell: winCmdBatch, detached, windowsHide: true,
+    cwd: spec.cwd,
+    env: spec.env,
+    stdio: ["pipe", "pipe", "pipe"],
+    shell: winCmdBatch,
+    detached,
+    windowsHide: true,
   });
   let stopped = false;
   const stop = () => {
@@ -166,7 +218,11 @@ function start(session: Session, spec: Program, args: string[], commandSignal?: 
     child.stderr.destroy();
     // Kill our own isolated group, including a launcher still waiting on a child.
     if (detached && child.pid) {
-      try { process.kill(-child.pid, "SIGKILL"); } catch { /* already exited */ }
+      try {
+        process.kill(-child.pid, "SIGKILL");
+      } catch {
+        /* already exited */
+      }
     } else if (child.exitCode === null) child.kill("SIGKILL");
   };
   const dispose = session.onClose(stop);
@@ -183,7 +239,12 @@ function start(session: Session, spec: Program, args: string[], commandSignal?: 
 
 const KEYCHAIN_FAILURE_RE = /keychain|keyring|file-?dek|\bdek\b|decrypt|secret\s*service|钥匙串|解密/i;
 
-function runCliOnce(session: Session, spec: Program, args: string[], cmdSignal: AbortSignal): Promise<{ stdout: string; stderr: string }> {
+function runCliOnce(
+  session: Session,
+  spec: Program,
+  args: string[],
+  cmdSignal: AbortSignal
+): Promise<{ stdout: string; stderr: string }> {
   return new Promise((resolve, reject) => {
     const { child, stop } = start(session, spec, args, cmdSignal);
     const chunks: Buffer[] = [];
@@ -199,7 +260,10 @@ function runCliOnce(session: Session, spec: Program, args: string[], cmdSignal: 
         session.take(chunk.length);
         ensure((count += chunk.length) <= limit, "插件单次返回超过限制");
         chunks.push(chunk);
-      } catch (error) { stop(); reject(error); }
+      } catch (error) {
+        stop();
+        reject(error);
+      }
     });
     child.stderr.on("data", (chunk: Buffer) => {
       if (errCount >= 4096) return;
@@ -207,7 +271,7 @@ function runCliOnce(session: Session, spec: Program, args: string[], cmdSignal: 
       errChunks.push(chunk.length <= room ? chunk : chunk.subarray(0, room));
       errCount += Math.min(chunk.length, room);
     });
-    child.once("close", code => {
+    child.once("close", (code) => {
       const stderr = Buffer.concat(errChunks).toString("utf8");
       if (code !== 0) {
         const issue = new ConnectorIssue("只读命令未成功完成，请核对插件和账号授权") as ConnectorIssue & {
@@ -219,8 +283,11 @@ function runCliOnce(session: Session, spec: Program, args: string[], cmdSignal: 
         reject(issue);
         return;
       }
-      try { resolve({ stdout: new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks)), stderr }); }
-      catch { reject(new ConnectorIssue("插件未返回完整的 UTF-8 内容")); }
+      try {
+        resolve({ stdout: new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks)), stderr });
+      } catch {
+        reject(new ConnectorIssue("插件未返回完整的 UTF-8 内容"));
+      }
     });
   });
 }
@@ -231,27 +298,31 @@ export function cliOutput(
   args: string[],
   options?: { timeoutMs?: number; isolateTimeout?: boolean; allowKeychainFallback?: boolean }
 ) {
-  return session.call(async (cmdSignal) => {
-    try {
-      return (await runCliOnce(session, spec, args, cmdSignal)).stdout;
-    } catch (err) {
-      const meta = err as { stderr?: string; hadStdout?: boolean } | null;
-      const stderr = meta?.stderr ?? "";
-      const isDws = /^dws(?:\.exe)?$/i.test(basename(spec.executable));
-      if (
-        options?.allowKeychainFallback !== false &&
-        isDws &&
-        !spec.env.DWS_DISABLE_KEYCHAIN &&
-        !cmdSignal.aborted &&
-        !meta?.hadStdout &&
-        KEYCHAIN_FAILURE_RE.test(stderr)
-      ) {
-        const fallbackSpec: Program = { ...spec, env: { ...spec.env, DWS_DISABLE_KEYCHAIN: "1" } };
-        return (await runCliOnce(session, fallbackSpec, args, cmdSignal)).stdout;
+  return session.call(
+    async (cmdSignal) => {
+      try {
+        return (await runCliOnce(session, spec, args, cmdSignal)).stdout;
+      } catch (err) {
+        const meta = err as { stderr?: string; hadStdout?: boolean } | null;
+        const stderr = meta?.stderr ?? "";
+        const isDws = /^dws(?:\.exe)?$/i.test(basename(spec.executable));
+        if (
+          options?.allowKeychainFallback !== false &&
+          isDws &&
+          !spec.env.DWS_DISABLE_KEYCHAIN &&
+          !cmdSignal.aborted &&
+          !meta?.hadStdout &&
+          KEYCHAIN_FAILURE_RE.test(stderr)
+        ) {
+          const fallbackSpec: Program = { ...spec, env: { ...spec.env, DWS_DISABLE_KEYCHAIN: "1" } };
+          return (await runCliOnce(session, fallbackSpec, args, cmdSignal)).stdout;
+        }
+        throw err;
       }
-      throw err;
-    }
-  }, options?.timeoutMs ?? 10_000, options?.isolateTimeout ?? false);
+    },
+    options?.timeoutMs ?? 10_000,
+    options?.isolateTimeout ?? false
+  );
 }
 
 /** SDK framing with host-owned process lifetime. SDK's default stdio env cannot be narrowed. */
@@ -260,7 +331,7 @@ export function stdio(session: Session, spec: Program): Transport {
   const buffer = new ReadBuffer({ maxBufferSize: limit });
   const transport: Transport = {
     async start() {
-      const { child, stop } = running = start(session, spec, spec.args);
+      const { child, stop } = (running = start(session, spec, spec.args));
       const fail = () => {
         transport.onerror?.(new ConnectorIssue("本地服务返回无效或超出限制"));
         stop();
@@ -271,12 +342,18 @@ export function stdio(session: Session, spec: Program): Transport {
         try {
           session.take(chunk.length);
           buffer.append(chunk);
-          for (let message = buffer.readMessage(); message; message = buffer.readMessage()) transport.onmessage?.(message);
-        } catch { fail(); }
+          for (let message = buffer.readMessage(); message; message = buffer.readMessage())
+            transport.onmessage?.(message);
+        } catch {
+          fail();
+        }
       });
       await new Promise<void>((resolve, reject) => {
         child.once("spawn", resolve);
-        child.once("error", () => { fail(); reject(new ConnectorIssue("无法启动本地服务")); });
+        child.once("error", () => {
+          fail();
+          reject(new ConnectorIssue("无法启动本地服务"));
+        });
       });
     },
     async send(message) {
@@ -284,7 +361,9 @@ export function stdio(session: Session, spec: Program): Transport {
       const input = running?.child.stdin;
       ensure(input && input.writable, "本地服务连接已断开");
       await new Promise<void>((resolve, reject) => {
-        input.write(serializeMessage(message), error => error ? reject(new ConnectorIssue("插件连接中断")) : resolve());
+        input.write(serializeMessage(message), (error) =>
+          error ? reject(new ConnectorIssue("插件连接中断")) : resolve()
+        );
       });
     },
     async close() {

@@ -11,15 +11,8 @@ import {
   isSpreadsheetExt,
   isTextReviewableExt,
 } from "../../../packages/shared/src/AttachmentTypes.js";
-import {
-  parseMindMapJson,
-  serializeMindMapToPlaybook,
-} from "../../../packages/shared/src/Mindmap.js";
-import {
-  formatByteSize,
-  formatHomeShortPath,
-  inferImageMimeType,
-} from "./ChatAttachments.js";
+import { parseMindMapJson, serializeMindMapToPlaybook } from "../../../packages/shared/src/Mindmap.js";
+import { formatByteSize, formatHomeShortPath, inferImageMimeType } from "./ChatAttachments.js";
 import { extractOfficePlainText } from "./OfficePreview.js";
 import { formatSpreadsheetExcerpt } from "./Spreadsheet.js";
 
@@ -45,11 +38,7 @@ export interface CompiledPromptAttachment {
 export interface ImageCollector {
   images: CompiledPromptImage[];
   addDataUrl(dataUrl: string, label: string): number | null;
-  addLocalPath(
-    rawTarget: string,
-    label: string,
-    baseDir: string | null
-  ): Promise<number | null>;
+  addLocalPath(rawTarget: string, label: string, baseDir: string | null): Promise<number | null>;
 }
 
 export interface LinkedFileInfo {

@@ -85,27 +85,46 @@ const get = <T>(db: DatabaseSync, name: string): T => {
 
 function inspect(root: string) {
   const file = databasePath(root);
-  check(resolve(root) === realpathSync(root) && dirname(root) === realpathSync(tmpdir()) &&
-    /^veloom-history-[A-Za-z0-9]{6}$/.test(basename(root)) && lstatSync(root).isDirectory() &&
-    lstatSync(join(root, CORE_DIRECTORY)).isDirectory() && lstatSync(file).isFile() &&
-    lstatSync(file).nlink === 1, "仅允许打开隔离的回放数据库");
+  check(
+    resolve(root) === realpathSync(root) &&
+      dirname(root) === realpathSync(tmpdir()) &&
+      /^veloom-history-[A-Za-z0-9]{6}$/.test(basename(root)) &&
+      lstatSync(root).isDirectory() &&
+      lstatSync(join(root, CORE_DIRECTORY)).isDirectory() &&
+      lstatSync(file).isFile() &&
+      lstatSync(file).nlink === 1,
+    "仅允许打开隔离的回放数据库"
+  );
   return new DatabaseSync(file, { readOnly: true });
 }
 
 function readState(db: DatabaseSync, root: string, plan: HistoryPlan, group: Group) {
   const state = get<Checkpoint>(db, key);
   check(state.notifications === "enabled" || state.notifications === "disabled", "缺少通知回放设置");
-  check(state.group === group && state.archive === hash(plan) && state.folder === basename(root) &&
-    get(db, "instance") === state.instance && Number.isSafeInteger(state.done) &&
-    state.done >= 0 && state.done <= plan.days.length, "不能跨组、跨副本或跨实例续跑");
+  check(
+    state.group === group &&
+      state.archive === hash(plan) &&
+      state.folder === basename(root) &&
+      get(db, "instance") === state.instance &&
+      Number.isSafeInteger(state.done) &&
+      state.done >= 0 &&
+      state.done <= plan.days.length,
+    "不能跨组、跨副本或跨实例续跑"
+  );
   return state;
 }
 
 /** Each distinct projection is stored once. Old projections must still match the sealed day, even
  * after the kernel trims earlier originals. Never put original text or review labels in stdout. */
-function verifyChain(db: DatabaseSync, state: Checkpoint, plan: HistoryPlan,
-  visit?: (day: SealedDay, documents: CoreDocument[]) => void) {
-  let seal = "", requests = 0, chars = 0;
+function verifyChain(
+  db: DatabaseSync,
+  state: Checkpoint,
+  plan: HistoryPlan,
+  visit?: (day: SealedDay, documents: CoreDocument[]) => void
+) {
+  let seal = "",
+    requests = 0,
+    chars = 0;
   let inbox = hash(null);
   function count(calls: Attempt[]) {
     for (const call of calls) {
@@ -116,11 +135,13 @@ function verifyChain(db: DatabaseSync, state: Checkpoint, plan: HistoryPlan,
   }
   for (let n = 1; n <= state.done; n++) {
     const day = get<SealedDay>(db, prefix + n);
-    check(day.day === n && day.until === plan.days[n - 1].until && day.sliceHash === plan.days[n - 1].digest,
-      "封存日期与原件不一致");
+    check(
+      day.day === n && day.until === plan.days[n - 1].until && day.sliceHash === plan.days[n - 1].digest,
+      "封存日期与原件不一致"
+    );
     check(day.notice?.enabled === (state.notifications === "enabled"), "已封存的通知设置已改变");
     inbox = day.notice.stateHash;
-    const docs = day.docs.map(digest => {
+    const docs = day.docs.map((digest) => {
       const document = get<CoreDocument>(db, prefix + digest);
       check(hash(document) === digest, "已封存的判断发生变化");
       return document;
@@ -136,15 +157,28 @@ function verifyChain(db: DatabaseSync, state: Checkpoint, plan: HistoryPlan,
 }
 
 /** Local review only. No model receives this handle or a directory name. */
-export function readHistory(run: Receipt, plan: HistoryPlan, visit: (day: SealedDay, documents: CoreDocument[]) => void) {
+export function readHistory(
+  run: Receipt,
+  plan: HistoryPlan,
+  visit: (day: SealedDay, documents: CoreDocument[]) => void
+) {
   const db = inspect(run.root);
   try {
     const state = readState(db, run.root, plan, run.group);
-    check(state.seal === run.seal && state.done === run.done && state.outcome === run.outcome && state.notifications === run.notifications &&
-      state.transport === run.transport && state.reason === run.reason, "回放凭证已经变化");
+    check(
+      state.seal === run.seal &&
+        state.done === run.done &&
+        state.outcome === run.outcome &&
+        state.notifications === run.notifications &&
+        state.transport === run.transport &&
+        state.reason === run.reason,
+      "回放凭证已经变化"
+    );
     verifyChain(db, state, plan, visit);
     return state.pending;
-  } finally { db.close(); }
+  } finally {
+    db.close();
+  }
 }
 
 /** claimNotice normally owns its own transaction. While sealing a day only, join that synchronous
@@ -155,8 +189,11 @@ class ReplayDatabase extends CoreDatabase {
   sealDay<T>(action: () => T): T {
     return super.tx(() => {
       this.sealing = true;
-      try { return action(); }
-      finally { this.sealing = false; }
+      try {
+        return action();
+      } finally {
+        this.sealing = false;
+      }
     });
   }
   override tx<T>(action: () => T): T {
@@ -177,30 +214,56 @@ export class HistoryStore {
       try {
         const state = readState(prior, resume, plan, source.group);
         check(state.notifications === notifications, "续跑不能切换通知设置");
-        check(state.modelSource === source.identity && state.transport === source.kind &&
-          state.outcome === "paused", "模型、组别或断点状态错误");
+        check(
+          state.modelSource === source.identity &&
+            state.transport === source.kind &&
+            state.outcome === "paused",
+          "模型、组别或断点状态错误"
+        );
         verifyChain(prior, state, plan);
-      } finally { prior.close(); }
+      } finally {
+        prior.close();
+      }
     }
     this.root = resume ?? mkdtempSync(join(realpathSync(tmpdir()), "veloom-history-"));
     this.db = new ReplayDatabase(this.root);
     try {
-      this.state = resume ? readState(this.db.sql, this.root, plan, source.group) : {
-        group: source.group, archive: hash(plan), transport: source.kind, modelSource: source.identity,
-        instance: this.db.meta<string>("instance"), folder: basename(this.root), done: 0,
-        outcome: "paused", seal: "", used: 0, chars: 0, notifications,
-      };
+      this.state = resume
+        ? readState(this.db.sql, this.root, plan, source.group)
+        : {
+            group: source.group,
+            archive: hash(plan),
+            transport: source.kind,
+            modelSource: source.identity,
+            instance: this.db.meta<string>("instance"),
+            folder: basename(this.root),
+            done: 0,
+            outcome: "paused",
+            seal: "",
+            used: 0,
+            chars: 0,
+            notifications,
+          };
       if (resume) {
         check(this.state.notifications === notifications, "续跑不能切换通知设置");
         verifyChain(this.db.sql, this.state, plan);
-        check(this.state.outcome === "paused" && this.state.modelSource === source.identity &&
-          this.state.transport === source.kind && !this.state.pending?.calls.some(c => !c.verified),
-          "上次调用结果未知，不能自动重发");
+        check(
+          this.state.outcome === "paused" &&
+            this.state.modelSource === source.identity &&
+            this.state.transport === source.kind &&
+            !this.state.pending?.calls.some((c) => !c.verified),
+          "上次调用结果未知，不能自动重发"
+        );
       } else this.flush();
-    } catch (error) { this.db.close(); throw error; }
+    } catch (error) {
+      this.db.close();
+      throw error;
+    }
   }
 
-  flush() { this.db.set(key, this.state); }
+  flush() {
+    this.db.set(key, this.state);
+  }
 
   pending(day: number): Pending {
     check(day === this.state.done + 1, "不能跳过未封存日期");
@@ -210,20 +273,37 @@ export class HistoryStore {
     return this.state.pending;
   }
 
-  save(day: Omit<SealedDay, "notice">, documents: CoreDocument[], last: boolean, reserve: () => NoticeObservation) {
-    check(day.day === this.state.done + 1 && this.state.pending?.day === day.day &&
-      day.status !== "running" && day.calls.every(c => c.verified), "不能封存越序或未核验的结果");
+  save(
+    day: Omit<SealedDay, "notice">,
+    documents: CoreDocument[],
+    last: boolean,
+    reserve: () => NoticeObservation
+  ) {
+    check(
+      day.day === this.state.done + 1 &&
+        this.state.pending?.day === day.day &&
+        day.status !== "running" &&
+        day.calls.every((c) => c.verified),
+      "不能封存越序或未核验的结果"
+    );
     const next = this.db.sealDay(() => {
       const notice = reserve();
       check(notice.enabled === (this.state.notifications === "enabled"), "通知状态与回放模式不符");
       const sealed: SealedDay = { ...day, notice };
       const checkpoint: Checkpoint = {
-        ...this.state, seal: hash(this.state.seal, sealed), done: day.day, pending: undefined,
+        ...this.state,
+        seal: hash(this.state.seal, sealed),
+        done: day.day,
+        pending: undefined,
         outcome: last ? "complete" : "paused",
       };
       for (const [i, doc] of documents.entries()) {
         check(hash(doc) === day.docs[i], "当日输出在封存前改变");
-        this.db.run("INSERT OR IGNORE INTO meta(id,value) VALUES(?,?)", prefix + day.docs[i], JSON.stringify(doc));
+        this.db.run(
+          "INSERT OR IGNORE INTO meta(id,value) VALUES(?,?)",
+          prefix + day.docs[i],
+          JSON.stringify(doc)
+        );
       }
       this.db.run("INSERT INTO meta(id,value) VALUES(?,?)", prefix + day.day, JSON.stringify(sealed));
       this.db.set(key, checkpoint);

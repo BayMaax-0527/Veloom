@@ -60,11 +60,7 @@ function renderPaintedTextSvg(node: MindMapNode, b: MindMapBox, defaultInk: stri
   return lines
     .map((line, lineIdx) => {
       let x = b.x - line.reduce((acc, item) => acc + item.w, 0) / 2;
-      const y =
-        b.y +
-        (node.image ? 35 : 0) +
-        (lineIdx - (lines.length - 1) / 2) * 21 +
-        fontSize * 0.35;
+      const y = b.y + (node.image ? 35 : 0) + (lineIdx - (lines.length - 1) / 2) * 21 + fontSize * 0.35;
       return line
         .map(({ ch, w, color, highlight }) => {
           const left = x;
@@ -92,8 +88,7 @@ export function resolveMindMapImageAbsPath(
   if (!clean || clean.includes("\\") || clean.startsWith("/")) return null;
   const normRoot = projectRoot.replace(/\/+$/, "");
   const preferDocDir = clean.startsWith("./") || clean.startsWith("../");
-  const baseDir =
-    preferDocDir && filePath ? filePath.replace(/\/[^/]+$/, "") : normRoot;
+  const baseDir = preferDocDir && filePath ? filePath.replace(/\/[^/]+$/, "") : normRoot;
   const combined = `${baseDir}/${clean}`.split("/");
   const stack: string[] = [];
   for (const seg of combined) {
@@ -234,7 +229,11 @@ async function rasterizeSvg(svg: { w: number; h: number; xml: string }): Promise
     img.src = url;
     await img.decode();
     const canvas = document.createElement("canvas");
-    const scale = Math.min(2, 7200 / Math.max(svg.w, svg.h), Math.sqrt(18_000_000 / Math.max(1, svg.w * svg.h)));
+    const scale = Math.min(
+      2,
+      7200 / Math.max(svg.w, svg.h),
+      Math.sqrt(18_000_000 / Math.max(1, svg.w * svg.h))
+    );
     canvas.width = Math.max(1, Math.ceil(svg.w * scale));
     canvas.height = Math.max(1, Math.ceil(svg.h * scale));
     const ctx = canvas.getContext("2d");
@@ -250,11 +249,7 @@ async function rasterizeSvg(svg: { w: number; h: number; xml: string }): Promise
 
 function canvasToBlob(canvas: HTMLCanvasElement, type: string, quality?: number): Promise<Blob> {
   return new Promise((resolve, reject) => {
-    canvas.toBlob(
-      (blob) => (blob ? resolve(blob) : reject(new Error("无法读取画布图像"))),
-      type,
-      quality
-    );
+    canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error("无法读取画布图像"))), type, quality);
   });
 }
 
@@ -362,7 +357,9 @@ export async function exportMindMapToFile(
       .map((n) => {
         const items: string[] = [];
         if (n.url) {
-          items.push(`<a target="_blank" rel="noopener noreferrer" href="${escapeXml(n.url)}">${escapeXml(n.url)}</a>`);
+          items.push(
+            `<a target="_blank" rel="noopener noreferrer" href="${escapeXml(n.url)}">${escapeXml(n.url)}</a>`
+          );
         }
         if (n.filePath) {
           items.push(`<code>${escapeXml(n.filePath)}</code>`);
@@ -370,7 +367,9 @@ export async function exportMindMapToFile(
         for (const ref of n.refs ?? []) {
           if (ref.target === n.url || ref.target === n.filePath) continue;
           if (ref.kind === "url") {
-            items.push(`<a target="_blank" rel="noopener noreferrer" href="${escapeXml(ref.target)}">${escapeXml(ref.label || ref.target)}</a>`);
+            items.push(
+              `<a target="_blank" rel="noopener noreferrer" href="${escapeXml(ref.target)}">${escapeXml(ref.label || ref.target)}</a>`
+            );
           } else {
             items.push(`<code>${escapeXml(ref.label ? `${ref.label} (${ref.target})` : ref.target)}</code>`);
           }

@@ -21,7 +21,11 @@ import {
   Sun,
 } from "lucide-react";
 import { LoomGraphIcon } from "./LoomGraphIcon.js";
-import type { GlobalSearchItem, ProjectContentSearchResult, SearchLocation } from "../../../shared/src/Types.js";
+import type {
+  GlobalSearchItem,
+  ProjectContentSearchResult,
+  SearchLocation,
+} from "../../../shared/src/Types.js";
 import type { RecentPaletteRecord } from "../app/WorkspaceSessionStorage.js";
 
 export type PaletteActionIcon =
@@ -154,7 +158,8 @@ function resultGroup(entry: PaletteEntry) {
   if (entry.groupOverride) return entry.groupOverride;
   if (entry.item.kind === "todo") return "决策待办";
   if (entry.item.kind === "file") return "工作区文件";
-  if (entry.item.kind === "loom_note") return entry.item.targetId.startsWith("doc:") ? "脉络文档" : "脉络事项";
+  if (entry.item.kind === "loom_note")
+    return entry.item.targetId.startsWith("doc:") ? "脉络文档" : "脉络事项";
   if (entry.item.kind === "quick_inbox") return "快速收集";
   return "历史对话";
 }
@@ -253,7 +258,8 @@ export function CommandPalette({
   const globalResolved =
     globalResult?.query === query &&
     globalResult.projectId === projectId &&
-    globalResult.loomName === loomName && globalResult.loomRefreshSignal === loomRefreshSignal;
+    globalResult.loomName === loomName &&
+    globalResult.loomRefreshSignal === loomRefreshSignal;
   const globalFailed = globalResolved && globalResult.items === null;
   const globalLoading = !globalResolved;
 
@@ -272,13 +278,14 @@ export function CommandPalette({
   const searchError =
     mode === "content"
       ? contentFailed
-        ? contentState?.error ?? "搜索失败"
+        ? (contentState?.error ?? "搜索失败")
         : null
       : globalFailed
-        ? globalResult?.error ?? "搜索失败"
+        ? (globalResult?.error ?? "搜索失败")
         : null;
-  const contentResult = mode === "content" && !contentIdle && contentResolved ? contentState?.data ?? null : null;
-  const searchItems = mode === "all" && globalResolved ? globalResult?.items ?? [] : [];
+  const contentResult =
+    mode === "content" && !contentIdle && contentResolved ? (contentState?.data ?? null) : null;
+  const searchItems = mode === "all" && globalResolved ? (globalResult?.items ?? []) : [];
 
   useEffect(() => {
     if (!open) return;
@@ -335,27 +342,30 @@ export function CommandPalette({
     }
 
     setGlobalResult(null);
-    const timer = window.setTimeout(() => {
-      void window.veloom.search
-        .global(projectId, query)
-        .then((items) => {
-          if (!cancelled) {
-            setGlobalResult({ projectId, loomName, loomRefreshSignal, query, items, error: null });
-          }
-        })
-        .catch((err) => {
-          if (!cancelled) {
-            setGlobalResult({
-              projectId,
-              loomName,
-              loomRefreshSignal,
-              query,
-              items: null,
-              error: err instanceof Error ? err.message : String(err),
-            });
-          }
-        });
-    }, query ? 90 : 0);
+    const timer = window.setTimeout(
+      () => {
+        void window.veloom.search
+          .global(projectId, query)
+          .then((items) => {
+            if (!cancelled) {
+              setGlobalResult({ projectId, loomName, loomRefreshSignal, query, items, error: null });
+            }
+          })
+          .catch((err) => {
+            if (!cancelled) {
+              setGlobalResult({
+                projectId,
+                loomName,
+                loomRefreshSignal,
+                query,
+                items: null,
+                error: err instanceof Error ? err.message : String(err),
+              });
+            }
+          });
+      },
+      query ? 90 : 0
+    );
 
     return () => {
       cancelled = true;
@@ -398,7 +408,8 @@ export function CommandPalette({
             trimmedLine && hlEnd > hlStart && hlStart >= 0 && hlEnd <= trimmedLine.length
               ? [hlStart, hlEnd]
               : undefined;
-          const isProseHit = location.kind !== "line" || /\.(md|markdown|txt|docx|pdf|pptx|vmap)$/i.test(fileName);
+          const isProseHit =
+            location.kind !== "line" || /\.(md|markdown|txt|docx|pdf|pptx|vmap)$/i.test(fileName);
           out.push({
             kind: "search",
             id: `content:${group.filePath}:${match.line}:${match.column}:${locator}`,
@@ -597,7 +608,8 @@ export function CommandPalette({
             if (targetEl && targetEl !== inputRef.current && targetEl.tagName === "BUTTON") return;
             e.preventDefault();
             const picked = entries[activeIndex];
-            if (loading && (mode === "content" || (query.trim() && !parseInstantCommand(query.trim())))) return;
+            if (loading && (mode === "content" || (query.trim() && !parseInstantCommand(query.trim()))))
+              return;
             if (picked) runEntry(picked);
           }
         }}
@@ -706,120 +718,119 @@ export function CommandPalette({
               </span>
             </div>
           )}
-          {entries.length === 0 ? (
-            !failed && (
-              <div className="cmdk-empty">
-                {loading
-                  ? "检索中…"
-                  : mode === "content" && !query.trim()
-                    ? "输入关键词跨文件检索代码、配置、Markdown、Office 与导图正文"
-                    : mode === "content"
-                      ? `在「${projectName || "当前项目"}」中未找到「${query.trim()}」`
-                      : "未找到匹配的对话、文档或命令"}
-              </div>
-            )
-          ) : (
-            entries.map((entry, idx) => {
-              const isSelected = idx === activeIndex;
-              const item = entry.kind === "search" ? entry.item : null;
-              const action = entry.kind === "action" ? entry.action : null;
-              const recent = entry.kind === "recent" ? entry.recent : null;
-              const group = resultGroup(entry);
-              const isContentHit = entry.kind === "search" && Boolean(entry.lineTag);
-              const showGroupHead = idx === 0 || resultGroup(entries[idx - 1]) !== group;
-              const fileParts = entry.kind === "search" && entry.fileRelPath ? splitRelativePath(entry.fileRelPath) : null;
-              const metaLabel = action?.badge ?? (item ? searchKindMeta(item) : null);
+          {entries.length === 0
+            ? !failed && (
+                <div className="cmdk-empty">
+                  {loading
+                    ? "检索中…"
+                    : mode === "content" && !query.trim()
+                      ? "输入关键词跨文件检索代码、配置、Markdown、Office 与导图正文"
+                      : mode === "content"
+                        ? `在「${projectName || "当前项目"}」中未找到「${query.trim()}」`
+                        : "未找到匹配的对话、文档或命令"}
+                </div>
+              )
+            : entries.map((entry, idx) => {
+                const isSelected = idx === activeIndex;
+                const item = entry.kind === "search" ? entry.item : null;
+                const action = entry.kind === "action" ? entry.action : null;
+                const recent = entry.kind === "recent" ? entry.recent : null;
+                const group = resultGroup(entry);
+                const isContentHit = entry.kind === "search" && Boolean(entry.lineTag);
+                const showGroupHead = idx === 0 || resultGroup(entries[idx - 1]) !== group;
+                const fileParts =
+                  entry.kind === "search" && entry.fileRelPath ? splitRelativePath(entry.fileRelPath) : null;
+                const metaLabel = action?.badge ?? (item ? searchKindMeta(item) : null);
 
-              return (
-                <React.Fragment key={entry.id}>
-                  {showGroupHead && (
-                    <div
-                      className={`cmdk-group${idx === 0 && mode === "content" ? " is-after-summary" : ""}`}
-                      role="presentation"
-                    >
-                      {fileParts ? (
-                        <>
-                          <span className="cmdk-file-group-head">
-                            <FileText size={13} />
-                            <span>
-                              {fileParts.dir}
-                              <strong>{fileParts.name}</strong>
+                return (
+                  <React.Fragment key={entry.id}>
+                    {showGroupHead && (
+                      <div
+                        className={`cmdk-group${idx === 0 && mode === "content" ? " is-after-summary" : ""}`}
+                        role="presentation"
+                      >
+                        {fileParts ? (
+                          <>
+                            <span className="cmdk-file-group-head">
+                              <FileText size={13} />
+                              <span>
+                                {fileParts.dir}
+                                <strong>{fileParts.name}</strong>
+                              </span>
                             </span>
-                          </span>
-                          <span>{entry.kind === "search" ? entry.fileMatchCount : ""}</span>
-                        </>
-                      ) : (
-                        <span>{group}</span>
-                      )}
-                    </div>
-                  )}
-                  <button
-                    id={"palette-result-" + idx}
-                    type="button"
-                    role="option"
-                    aria-selected={isSelected}
-                    tabIndex={-1}
-                    className={`cmdk-item${isContentHit ? " is-content-hit" : ""}${isSelected ? " active" : ""}`}
-                    onMouseMove={() => setActiveIndex(idx)}
-                    onClick={() => runEntry(entry)}
-                  >
-                    {isContentHit && entry.kind === "search" ? (
-                      <span className="cmdk-lineno">{entry.lineTag}</span>
-                    ) : (
-                      <span className="cmdk-item-icon">
-                        {action ? (
-                          <ActionIcon icon={action.icon} theme={theme} />
-                        ) : recent ? (
-                          <RecentIcon kind={recent.kind} />
-                        ) : item?.kind === "todo" ? (
-                          <CheckSquare size={16} />
-                        ) : item?.kind === "quick_inbox" ? (
-                          <Inbox size={16} />
-                        ) : item?.kind === "file" ? (
-                          <FileText size={16} />
-                        ) : item?.kind === "loom_note" ? (
-                          <LoomGraphIcon size={16} />
+                            <span>{entry.kind === "search" ? entry.fileMatchCount : ""}</span>
+                          </>
                         ) : (
-                          <MessageSquare size={16} />
+                          <span>{group}</span>
+                        )}
+                      </div>
+                    )}
+                    <button
+                      id={"palette-result-" + idx}
+                      type="button"
+                      role="option"
+                      aria-selected={isSelected}
+                      tabIndex={-1}
+                      className={`cmdk-item${isContentHit ? " is-content-hit" : ""}${isSelected ? " active" : ""}`}
+                      onMouseMove={() => setActiveIndex(idx)}
+                      onClick={() => runEntry(entry)}
+                    >
+                      {isContentHit && entry.kind === "search" ? (
+                        <span className="cmdk-lineno">{entry.lineTag}</span>
+                      ) : (
+                        <span className="cmdk-item-icon">
+                          {action ? (
+                            <ActionIcon icon={action.icon} theme={theme} />
+                          ) : recent ? (
+                            <RecentIcon kind={recent.kind} />
+                          ) : item?.kind === "todo" ? (
+                            <CheckSquare size={16} />
+                          ) : item?.kind === "quick_inbox" ? (
+                            <Inbox size={16} />
+                          ) : item?.kind === "file" ? (
+                            <FileText size={16} />
+                          ) : item?.kind === "loom_note" ? (
+                            <LoomGraphIcon size={16} />
+                          ) : (
+                            <MessageSquare size={16} />
+                          )}
+                        </span>
+                      )}
+                      <span className="cmdk-item-texts">
+                        <span
+                          className={`cmdk-item-title${isContentHit && entry.kind === "search" && !entry.isProseHit ? " is-code" : ""}`}
+                        >
+                          {isContentHit && entry.kind === "search"
+                            ? renderHighlightedText(
+                                item?.title ?? "",
+                                trimmedQuery,
+                                entry.highlightRange,
+                                caseSensitive
+                              )
+                            : renderHighlightedText(
+                                action?.label ?? recent?.title ?? item?.title ?? "",
+                                mode === "all" ? trimmedQuery : "",
+                                undefined,
+                                false
+                              )}
+                        </span>
+                        {!isContentHit && (
+                          <span className="cmdk-item-sub">
+                            {action?.subtitle ?? recent?.subtitle ?? item?.subtitle}
+                          </span>
+                        )}
+                        {item?.snippet && (
+                          <span className="cmdk-item-snippet">
+                            {renderHighlightedText(item.snippet, trimmedQuery)}
+                          </span>
                         )}
                       </span>
-                    )}
-                    <span className="cmdk-item-texts">
-                      <span
-                        className={`cmdk-item-title${isContentHit && entry.kind === "search" && !entry.isProseHit ? " is-code" : ""}`}
-                      >
-                        {isContentHit && entry.kind === "search"
-                          ? renderHighlightedText(
-                              item?.title ?? "",
-                              trimmedQuery,
-                              entry.highlightRange,
-                              caseSensitive
-                            )
-                          : renderHighlightedText(
-                              action?.label ?? recent?.title ?? item?.title ?? "",
-                              mode === "all" ? trimmedQuery : "",
-                              undefined,
-                              false
-                            )}
-                      </span>
-                      {!isContentHit && (
-                        <span className="cmdk-item-sub">
-                          {action?.subtitle ?? recent?.subtitle ?? item?.subtitle}
-                        </span>
-                      )}
-                      {item?.snippet && (
-                        <span className="cmdk-item-snippet">
-                          {renderHighlightedText(item.snippet, trimmedQuery)}
-                        </span>
-                      )}
-                    </span>
-                    {!isContentHit && metaLabel && <span className="cmdk-item-meta">{metaLabel}</span>}
-                    {isSelected && <kbd className="cmdk-kbd-cap">↵</kbd>}
-                  </button>
-                </React.Fragment>
-              );
-            })
-          )}
+                      {!isContentHit && metaLabel && <span className="cmdk-item-meta">{metaLabel}</span>}
+                      {isSelected && <kbd className="cmdk-kbd-cap">↵</kbd>}
+                    </button>
+                  </React.Fragment>
+                );
+              })}
         </div>
 
         <div className="cmdk-footer">

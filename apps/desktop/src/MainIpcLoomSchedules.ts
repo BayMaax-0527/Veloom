@@ -8,7 +8,12 @@ import { discardCollectionCheckpoint } from "./MainScheduledRuns.js";
 import { refreshTrayMenu } from "./MainWindow.js";
 import { approvedExternalPath } from "./ScheduledContext.js";
 import { createScopedIpcRegistrar } from "./SecureIpc.js";
-import { lacksNativeAuthorization, nativeAuthorizationMessage, scheduleBlockReason, taskPermissions } from "./TaskPermissions.js";
+import {
+  lacksNativeAuthorization,
+  nativeAuthorizationMessage,
+  scheduleBlockReason,
+  taskPermissions,
+} from "./TaskPermissions.js";
 
 export function registerLoomSchedulesIpc(rt: MainRuntime): void {
   const handle = createScopedIpcRegistrar(rt, "main-only");
@@ -24,7 +29,8 @@ export function registerLoomSchedulesIpc(rt: MainRuntime): void {
     const project = rt.db.getProject(input.projectId);
     if (!project) throw new Error("项目不存在");
     const existing = input.id ? rt.db.getScheduledTask(input.id) : null;
-    if (input.id && (!existing || existing.projectId !== project.id)) throw new Error("定时任务不存在于当前项目");
+    if (input.id && (!existing || existing.projectId !== project.id))
+      throw new Error("定时任务不存在于当前项目");
     if (existing && rt.scheduler.isRunning(existing.id)) throw new Error("请等任务结束后再修改配置");
     const reason = existing?.retiredReason ?? scheduleBlockReason(input);
     if (reason) throw new Error(reason);

@@ -5,18 +5,22 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test, type TestContext } from "node:test";
 import JSZip from "jszip";
-import { exportSanitizedBackupBuffer, restoreSanitizedBackupBuffer } from "../apps/desktop/src/BackupDiagnostics.js";
+import {
+  exportSanitizedBackupBuffer,
+  restoreSanitizedBackupBuffer,
+} from "../apps/desktop/src/BackupDiagnostics.js";
 import { VeloomDatabase } from "../apps/desktop/src/Database.js";
 import { ConfigStore } from "../packages/config-store/src/Store.js";
 
 async function temp(t: TestContext) {
   return isolatedRoot(t);
 }
-const store = (root: string) => new ConfigStore(join(root, "config"), join(root, "bundled"), {
-  isAvailable: () => true,
-  encrypt: (value) => Buffer.from(value).toString("base64"),
-  decrypt: (value) => Buffer.from(value, "base64").toString("utf8"),
-});
+const store = (root: string) =>
+  new ConfigStore(join(root, "config"), join(root, "bundled"), {
+    isAvailable: () => true,
+    encrypt: (value) => Buffer.from(value).toString("base64"),
+    decrypt: (value) => Buffer.from(value, "base64").toString("utf8"),
+  });
 const restore = (zipBuffer: Buffer, dataDir: string) => restoreSanitizedBackupBuffer({ zipBuffer, dataDir });
 
 test("restore rejects unreadable archives and records before pausing live work", async (t) => {
@@ -26,7 +30,10 @@ test("restore rejects unreadable archives and records before pausing live work",
   zip.file("manifest.json", JSON.stringify({ schema: "veloom-backup-v2", files, fileCount: files.length }));
   zip.file(files[0], "{");
   const invalidJson = await zip.generateAsync({ type: "nodebuffer" });
-  zip.file(files[0], JSON.stringify({ tables: { projects: [{ id: "broken", path: 10 }], scheduled_tasks: [] } }));
+  zip.file(
+    files[0],
+    JSON.stringify({ tables: { projects: [{ id: "broken", path: 10 }], scheduled_tasks: [] } })
+  );
   const invalidRecord = await zip.generateAsync({ type: "nodebuffer" });
   let pauses = 0;
   for (const zipBuffer of [Buffer.from("incomplete zip"), invalidJson, invalidRecord]) {
@@ -60,17 +67,29 @@ test("backup reads live WAL, restores project IDs and ordinary schedules, exclud
   const db = new VeloomDatabase(join(src, "veloom.sqlite"));
   const project = db.upsertProject("样本项目", join(root, "workspace"));
   try {
-    const task = db.upsertScheduledTask({ name: "已暂停", projectId: project.id, enabled: false,
-      cron: "0 9 * * *", providerId: "codex", prompt: "样本规则" });
-    const active = db.upsertScheduledTask({ name: "已启用", projectId: project.id, enabled: true,
-      cron: "0 10 * * *", providerId: "codex", prompt: "另一个样本" });
+    const task = db.upsertScheduledTask({
+      name: "已暂停",
+      projectId: project.id,
+      enabled: false,
+      cron: "0 9 * * *",
+      providerId: "codex",
+      prompt: "样本规则",
+    });
+    const active = db.upsertScheduledTask({
+      name: "已启用",
+      projectId: project.id,
+      enabled: true,
+      cron: "0 10 * * *",
+      providerId: "codex",
+      prompt: "另一个样本",
+    });
     db.createSession(project.id, "codex", "不在配置备份范围的本机会话");
     await seedLegacyLoomDb(src, project.id, "本机样本");
     await writeFile(join(src, "looms", project.id, "docs", "legacy.md"), "# 证据样本\n正文文本", "utf8");
     await store(src).setAppPreferences({ theme: "dark" });
     const { buffer } = await exportSanitizedBackupBuffer({ dataDir: src });
     const zip = await JSZip.loadAsync(buffer);
-    assert.equal(Object.keys(zip.files).filter(x => /^looms?2?\//.test(x)).length, 0);
+    assert.equal(Object.keys(zip.files).filter((x) => /^looms?2?\//.test(x)).length, 0);
     assert.doesNotMatch(await zip.file("state/workspace.json")!.async("string"), /不在配置备份范围/);
 
     const conflict = join(root, "conflict");
@@ -110,7 +129,7 @@ test("backup reads live WAL, restores project IDs and ordinary schedules, exclud
   }
 });
 
-test("mixed backups omit legacy databases, old directories and queued Loom tasks without disturbing preferences", async t => {
+test("mixed backups omit legacy databases, old directories and queued Loom tasks without disturbing preferences", async (t) => {
   const root = await temp(t);
   for (const schema of ["veloom-backup-v2", "veloom-backup-v1"]) {
     const dir = join(root, schema);
@@ -121,16 +140,22 @@ test("mixed backups omit legacy databases, old directories and queued Loom tasks
       "loom2/old/doc.md": "legacy",
       "looms/global/records.json": "incompatible",
       "looms/global/docs/old.md": "legacy",
-      "state/workspace.json": JSON.stringify({ tables: { projects: [], scheduled_tasks: [{ loom_json: "{}", enabled: 1 }] } }),
+      "state/workspace.json": JSON.stringify({
+        tables: { projects: [], scheduled_tasks: [{ loom_json: "{}", enabled: 1 }] },
+      }),
     };
     for (const [name, body] of Object.entries(entries)) zip.file(name, body);
-    zip.file("manifest.json", JSON.stringify({ schema, files: Object.keys(entries), fileCount: Object.keys(entries).length }));
+    zip.file(
+      "manifest.json",
+      JSON.stringify({ schema, files: Object.keys(entries), fileCount: Object.keys(entries).length })
+    );
     const res = await restore(await zip.generateAsync({ type: "nodebuffer" }), dir);
     assert.equal(res.ok, true, res.error);
     assert.match(res.notice!, /跳过旧版/);
     if (schema.endsWith("v2")) assert.match(res.notice!, /1 个任务/);
     assert.equal((await store(dir).getAppPreferences()).theme, "dark");
-    for (const name of ["looms", "loom2", "config/looms.json"]) await assert.rejects(stat(join(dir, name)), { code: "ENOENT" });
+    for (const name of ["looms", "loom2", "config/looms.json"])
+      await assert.rejects(stat(join(dir, name)), { code: "ENOENT" });
   }
 });
 
@@ -140,24 +165,65 @@ test("credential-free export preserves locally bound API, mail, MCP and private 
   const dst = join(root, "fresh");
   const origin = store(src);
   const target = store(dst);
-  const api = { id: "a", name: "同名服务", protocol: "openai-compatible" as const, enabled: true, defaultModel: "example",
-    models: ["example"], apiKey: "test-local-api-value", baseUrl: "https://api.example.invalid/v1", headers: { Foo: "test-local-header" } };
+  const api = {
+    id: "a",
+    name: "同名服务",
+    protocol: "openai-compatible" as const,
+    enabled: true,
+    defaultModel: "example",
+    models: ["example"],
+    apiKey: "test-local-api-value",
+    baseUrl: "https://api.example.invalid/v1",
+    headers: { Foo: "test-local-header" },
+  };
   await origin.upsertApiProfile(api);
-  const mail = { id: "mail", name: "测试帐号", preset: "custom" as const, enabled: true, email: "sample@example.invalid",
-    username: "sample", imapHost: "mail.example.invalid", imapPort: 993, imapTls: true, smtpHost: "mail.example.invalid",
-    smtpPort: 465, smtpTls: true, password: "test-local-mail-value" };
+  const mail = {
+    id: "mail",
+    name: "测试帐号",
+    preset: "custom" as const,
+    enabled: true,
+    email: "sample@example.invalid",
+    username: "sample",
+    imapHost: "mail.example.invalid",
+    imapPort: 993,
+    imapTls: true,
+    smtpHost: "mail.example.invalid",
+    smtpPort: 465,
+    smtpTls: true,
+    password: "test-local-mail-value",
+  };
   await origin.upsertMailAccount(mail);
-  const calendar = { id: "feed", name: "私有日历", sourceKind: "ics_url" as const, enabled: true,
-    location: "https://calendar.example.invalid/private/fixture.ics" };
+  const calendar = {
+    id: "feed",
+    name: "私有日历",
+    sourceKind: "ics_url" as const,
+    enabled: true,
+    location: "https://calendar.example.invalid/private/fixture.ics",
+  };
   await origin.upsertCalendarFeed(calendar);
-  await origin.upsertMcpServer({ id: "fixture", name: "fixture", transport: "http", url: "https://mcp.example.invalid",
-    enabled: true, env: { LOCAL: "test-local-env" }, headers: { Foo: "test-mcp-header" } });
+  await origin.upsertMcpServer({
+    id: "fixture",
+    name: "fixture",
+    transport: "http",
+    url: "https://mcp.example.invalid",
+    enabled: true,
+    env: { LOCAL: "test-local-env" },
+    headers: { Foo: "test-mcp-header" },
+  });
   await origin.setMcpAuthToken("fixture", "test-local-oauth-value");
   const { buffer } = await exportSanitizedBackupBuffer({ dataDir: src });
   const zip = await JSZip.loadAsync(buffer);
   for (const file of Object.values(zip.files).filter((item) => !item.dir)) {
     const contents = await file.async("string");
-    for (const value of [api.apiKey, api.headers.Foo, mail.password, calendar.location, "test-mcp-header", "test-local-env", "test-local-oauth-value"]) {
+    for (const value of [
+      api.apiKey,
+      api.headers.Foo,
+      mail.password,
+      calendar.location,
+      "test-mcp-header",
+      "test-local-env",
+      "test-local-oauth-value",
+    ]) {
       assert.ok(!contents.includes(value), file.name);
     }
   }
@@ -167,7 +233,10 @@ test("credential-free export preserves locally bound API, mail, MCP and private 
   assert.equal((await origin.listApiProfiles())[0].apiKey, api.apiKey);
   assert.equal((await origin.listMailAccountsWithSecrets())[0].password, mail.password);
   assert.equal((await origin.listCalendarFeeds())[0].location, calendar.location);
-  assert.equal((await origin.listMcpServersWithAuth())[0].headers?.Authorization, "Bearer test-local-oauth-value");
+  assert.equal(
+    (await origin.listMcpServersWithAuth())[0].headers?.Authorization,
+    "Bearer test-local-oauth-value"
+  );
   assert.equal((await origin.listMcpServersWithAuth())[0].env?.LOCAL, "test-local-env");
 
   await target.upsertApiProfile({ ...api, id: "different", apiKey: "other-account-value" });
@@ -182,7 +251,11 @@ test("credential-free export preserves locally bound API, mail, MCP and private 
   assert.deepEqual([feed.location, feed.enabled], ["", false]);
   assert.match(feed.lastError ?? "", /重新填写/);
 
-  await target.upsertApiProfile({ ...api, baseUrl: "https://other.example.invalid", apiKey: "different-endpoint" });
+  await target.upsertApiProfile({
+    ...api,
+    baseUrl: "https://other.example.invalid",
+    apiKey: "different-endpoint",
+  });
   const changed = await restore(buffer, dst);
   assert.equal(changed.ok, false);
   assert.match(changed.error ?? "", /标识冲突/);
@@ -194,7 +267,10 @@ test("all 402 portable skill files round-trip including large and executable ass
   const fixture = join(root, "sample-skill");
   await mkdir(fixture);
   await writeFile(join(fixture, "SKILL.md"), "# 本地技能");
-  await writeFile(join(fixture, "Account.json"), JSON.stringify({ apiKey: "fixture-key-local", profile: "样本" }));
+  await writeFile(
+    join(fixture, "Account.json"),
+    JSON.stringify({ apiKey: "fixture-key-local", profile: "样本" })
+  );
   for (let i = 0; i < 398; i++) await writeFile(join(fixture, `ref-${i}.md`), `样本 ${i}`);
   await writeFile(join(fixture, "run.sh"), "#!/bin/sh\necho sample\n");
   await chmod(join(fixture, "run.sh"), 0o700);
@@ -210,7 +286,10 @@ test("all 402 portable skill files round-trip including large and executable ass
   assert.equal(manifest.files.length, 402);
   assert.deepEqual(manifest.omitted, ["config/skills/sample-skill/.env"]);
   assert.equal(zip.file("config/skills/sample-skill/.env"), null);
-  assert.doesNotMatch(await zip.file("config/skills/sample-skill/Account.json")!.async("string"), /fixture-key-local/);
+  assert.doesNotMatch(
+    await zip.file("config/skills/sample-skill/Account.json")!.async("string"),
+    /fixture-key-local/
+  );
   const dst = join(root, "restored");
   const result = await restore(buffer, dst);
   assert.equal(result.ok, true, result.error);
@@ -218,7 +297,10 @@ test("all 402 portable skill files round-trip including large and executable ass
   assert.equal((await readdir(skill)).length, 402);
   assert.equal((await stat(join(skill, "large.dat"))).size, 15 * 1024 * 1024 + 1);
   assert.ok((await stat(join(skill, "run.sh"))).mode & 0o100);
-  assert.deepEqual(JSON.parse(await readFile(join(skill, "Account.json"), "utf8")), { apiKey: "", profile: "样本" });
+  assert.deepEqual(JSON.parse(await readFile(join(skill, "Account.json"), "utf8")), {
+    apiKey: "",
+    profile: "样本",
+  });
 });
 
 test("invalid archives, path conflicts and existing links preserve every target and allow a later valid restore", async (t) => {
@@ -271,7 +353,12 @@ test("v1 restores only documented configuration, re-sanitizing archived credenti
   const root = await temp(t);
   const zip = new JSZip();
   zip.file("manifest.json", JSON.stringify({ schema: "veloom-backup-v1", sanitized: true, fileCount: 2 }));
-  zip.file("config/calendar-feeds.json", JSON.stringify([{ id: "sample", sourceKind: "ics_url", location: "https://fixture.invalid/private", enabled: true }]));
+  zip.file(
+    "config/calendar-feeds.json",
+    JSON.stringify([
+      { id: "sample", sourceKind: "ics_url", location: "https://fixture.invalid/private", enabled: true },
+    ])
+  );
   zip.file("config/private.json", JSON.stringify({ unrelated: true }));
   const result = await restore(await zip.generateAsync({ type: "nodebuffer" }), root);
   assert.equal(result.ok, true, result.error);
@@ -293,7 +380,10 @@ test("backup restore preserves damaged preferences byte for byte and refuses unr
   await writeFile(providers, "{");
   assert.equal((await restore(buffer, root)).ok, false);
   assert.deepEqual(await readFile(prefs), damaged);
-  assert.equal((await readdir(dir)).some((name) => name.includes(".damaged-")), false);
+  assert.equal(
+    (await readdir(dir)).some((name) => name.includes(".damaged-")),
+    false
+  );
 
   await writeFile(providers, JSON.stringify({ profiles: [] }));
   assert.equal((await restore(buffer, root)).ok, true);

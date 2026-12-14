@@ -9,7 +9,11 @@ interface QuickInboxHistoryCardProps {
   requestedDate?: string | null;
 }
 
-export function QuickInboxHistoryCard({ projectId, refreshSignal = 0, requestedDate }: QuickInboxHistoryCardProps) {
+export function QuickInboxHistoryCard({
+  projectId,
+  refreshSignal = 0,
+  requestedDate,
+}: QuickInboxHistoryCardProps) {
   const [days, setDays] = useState<QuickInboxDaySummary[]>([]);
   const [selectedDate, setSelectedDate] = useState<string | null>(requestedDate ?? null);
   const [detail, setDetail] = useState<QuickInboxDayDetail | null>(null);
@@ -86,7 +90,8 @@ export function QuickInboxHistoryCard({ projectId, refreshSignal = 0, requestedD
       <div className="vl-settings-list">
         {days.length === 0 ? (
           <div className="vl-settings-row-empty">
-            暂无本地收集记录。随时按下 ⌥Space 唤起独立悬浮窗，丢入想法、截图或本地文件后，原件按天保存在本机，允许读取后可在脉络中手动更新。
+            暂无本地收集记录。随时按下 ⌥Space
+            唤起独立悬浮窗，丢入想法、截图或本地文件后，原件按天保存在本机，允许读取后可在脉络中手动更新。
           </div>
         ) : (
           <div className="vl-inbox-history">
@@ -117,7 +122,9 @@ export function QuickInboxHistoryCard({ projectId, refreshSignal = 0, requestedD
                     <button
                       type="button"
                       className="vl-modal-text-btn"
-                      onClick={() => void window.veloom.quickInbox.revealLocalPath(projectId, detail.filePath, detail.date)}
+                      onClick={() =>
+                        void window.veloom.quickInbox.revealLocalPath(projectId, detail.filePath, detail.date)
+                      }
                     >
                       <span>访达打开</span>
                       <ArrowUpRight size={12} />
@@ -147,7 +154,9 @@ export function QuickInboxHistoryCard({ projectId, refreshSignal = 0, requestedD
                           type="button"
                           className="vl-inbox-ext-link"
                           title={extPath}
-                          onClick={() => void window.veloom.quickInbox.revealLocalPath(projectId, extPath, detail.date)}
+                          onClick={() =>
+                            void window.veloom.quickInbox.revealLocalPath(projectId, extPath, detail.date)
+                          }
                         >
                           <ExternalLink size={11} />
                           <span>{name}</span>

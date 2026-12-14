@@ -1,5 +1,12 @@
 import { XMLSerializer } from "@xmldom/xmldom";
-import { append, children, element, elements, remove, type OfficeWorkbookPackage } from "./OfficeWorkbookPackage.js";
+import {
+  append,
+  children,
+  element,
+  elements,
+  remove,
+  type OfficeWorkbookPackage,
+} from "./OfficeWorkbookPackage.js";
 import type { XlsxCellScalar } from "./OfficeInPlaceEditor.js";
 
 export function address(ref: string): { column: number; row: number } {
@@ -14,7 +21,7 @@ export function address(ref: string): { column: number; row: number } {
 
 function letters(n: number): string {
   let result = "";
-  for (; n > 0; n = Math.floor((n - 1) / 26)) result = String.fromCharCode(65 + (n - 1) % 26) + result;
+  for (; n > 0; n = Math.floor((n - 1) / 26)) result = String.fromCharCode(65 + ((n - 1) % 26)) + result;
   return result;
 }
 
@@ -30,7 +37,9 @@ export class WorksheetCells {
   private maxRow = 0;
   constructor(private readonly root: Element) {
     const mergeList = children(root, "mergeCells")[0];
-    this.merges = mergeList ? children(mergeList, "mergeCell").map((m) => m.getAttribute("ref")!.split(":").map(address)) : [];
+    this.merges = mergeList
+      ? children(mergeList, "mergeCell").map((m) => m.getAttribute("ref")!.split(":").map(address))
+      : [];
     this.data = children(root, "sheetData")[0];
     if (!this.data) throw new Error("Excel 工作表缺少 sheetData");
     let last = 0;
@@ -70,7 +79,10 @@ export class WorksheetCells {
     if (!row) {
       row = element(this.data, "row");
       row.setAttribute("r", String(number));
-      const next = number > this.lastRow ? null : children(this.data, "row").find((r) => Number(r.getAttribute("r")) > number);
+      const next =
+        number > this.lastRow
+          ? null
+          : children(this.data, "row").find((r) => Number(r.getAttribute("r")) > number);
       this.data.insertBefore(row, next ?? null);
       this.byRow.set(number, row);
       this.lastRow = Math.max(this.lastRow, number);
@@ -121,15 +133,29 @@ export class WorksheetCells {
   setCell(ref: string, value?: XlsxCellScalar, formula?: string): void {
     let point = address(ref);
     for (const [start, end] of this.merges) {
-      if (end && point.row >= start.row && point.row <= end.row && point.column >= start.column && point.column <= end.column) {
+      if (
+        end &&
+        point.row >= start.row &&
+        point.row <= end.row &&
+        point.column >= start.column &&
+        point.column <= end.column
+      ) {
         point = start;
         break;
       }
     }
     const cell = this.cell(this.row(point.row), point.column);
     const previous = children(cell, "f")[0];
-    if (previous?.getAttribute("t") === "shared" && previous.hasAttribute("ref") &&
-        elements(this.root, "f").some((f) => f !== previous && f.getAttribute("t") === "shared" && f.getAttribute("si") === previous.getAttribute("si"))) {
+    if (
+      previous?.getAttribute("t") === "shared" &&
+      previous.hasAttribute("ref") &&
+      elements(this.root, "f").some(
+        (f) =>
+          f !== previous &&
+          f.getAttribute("t") === "shared" &&
+          f.getAttribute("si") === previous.getAttribute("si")
+      )
+    ) {
       throw new Error("该单元格是共享公式的起点，无法单独替换");
     }
     assign(cell, value, formula);
@@ -173,14 +199,19 @@ function assign(cell: Element, value?: XlsxCellScalar, formula?: string, literal
   cell.removeAttribute("t");
   const before = children(cell, "extLst")[0] ?? null;
   const insert = (name: string) => cell.insertBefore(element(cell, name), before);
-  const expression = typeof formula === "string" && formula.trim() ? formula.trim().replace(/^=/, "")
-    : !literal && typeof value === "string" && value.length > 1 && value[0] === "=" ? value.slice(1) : undefined;
+  const expression =
+    typeof formula === "string" && formula.trim()
+      ? formula.trim().replace(/^=/, "")
+      : !literal && typeof value === "string" && value.length > 1 && value[0] === "="
+        ? value.slice(1)
+        : undefined;
   if (expression !== undefined) {
     insert("f").textContent = expression;
   } else if (typeof value === "string") {
     cell.setAttribute("t", "inlineStr");
     const t = append(insert("is"), "t");
-    if (/^\s|\s$/.test(value)) t.setAttributeNS("http://www.w3.org/XML/1998/namespace", "xml:space", "preserve");
+    if (/^\s|\s$/.test(value))
+      t.setAttributeNS("http://www.w3.org/XML/1998/namespace", "xml:space", "preserve");
     t.textContent = value.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, "");
   } else if (typeof value === "boolean") {
     cell.setAttribute("t", "b");

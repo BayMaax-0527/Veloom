@@ -98,7 +98,8 @@ export function openAiUsage(raw?: OpenAiUsage | null, modelId?: string | null): 
   if (!raw) return undefined;
   const { prompt_tokens: inputTokens, completion_tokens: outputTokens } = raw;
   const total =
-    raw.total_tokens ?? (inputTokens !== undefined && outputTokens !== undefined ? inputTokens + outputTokens : undefined);
+    raw.total_tokens ??
+    (inputTokens !== undefined && outputTokens !== undefined ? inputTokens + outputTokens : undefined);
   if (typeof total !== "number" || !Number.isFinite(total) || total < 0) return undefined;
   return {
     used: total,
@@ -116,10 +117,7 @@ export function normalizeBaseUrl(raw: string, fallback: string): string {
   return clean;
 }
 
-export function sanitizeApiBaseUrl(
-  raw: string,
-  protocol: ApiProtocol
-): { url: string; stripped?: string } {
+export function sanitizeApiBaseUrl(raw: string, protocol: ApiProtocol): { url: string; stripped?: string } {
   const clean = raw.trim().replace(/\/+$/, "");
   if (!clean) return { url: "" };
 
@@ -168,10 +166,7 @@ export function buildGeminiUrl(baseUrl: string, path: string, apiKey: string): s
   return `${base}${path}${keyParam}`;
 }
 
-export function mergeAnthropicUsage(
-  prev: AnthropicUsage,
-  incoming?: AnthropicUsage | null
-): AnthropicUsage {
+export function mergeAnthropicUsage(prev: AnthropicUsage, incoming?: AnthropicUsage | null): AnthropicUsage {
   if (!incoming || typeof incoming !== "object") return prev;
   const next: AnthropicUsage = { ...prev };
   if (typeof incoming.input_tokens === "number") next.input_tokens = incoming.input_tokens;
@@ -327,7 +322,9 @@ export async function* iterateSseEvents(
   let completedNormally = false;
 
   const separatorRe = /\r?\n\r?\n/;
-  const stopReading = () => { void reader.cancel(signal?.reason).catch(() => {}); };
+  const stopReading = () => {
+    void reader.cancel(signal?.reason).catch(() => {});
+  };
   signal?.addEventListener("abort", stopReading, { once: true });
 
   try {

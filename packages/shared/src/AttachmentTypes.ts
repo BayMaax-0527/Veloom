@@ -17,14 +17,7 @@ export type AttachmentKind =
   | "other";
 
 export type AttachmentPickerCategory =
-  | "all"
-  | "markdown"
-  | "mindmap"
-  | "office"
-  | "spreadsheet"
-  | "code"
-  | "media"
-  | "other";
+  "all" | "markdown" | "mindmap" | "office" | "spreadsheet" | "code" | "media" | "other";
 
 export const MARKDOWN_EXTS = new Set([".md", ".markdown"]);
 export const PDF_EXTS = new Set([".pdf"]);

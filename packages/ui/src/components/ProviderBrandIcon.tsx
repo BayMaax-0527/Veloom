@@ -98,12 +98,7 @@ function BuiltInBrandSvg({
               gradientUnits={g.gradientUnits}
             >
               {g.stops.map((stop, idx) => (
-                <stop
-                  key={idx}
-                  offset={stop.offset}
-                  stopColor={stop.color}
-                  stopOpacity={stop.opacity}
-                />
+                <stop key={idx} offset={stop.offset} stopColor={stop.color} stopOpacity={stop.opacity} />
               ))}
             </linearGradient>
           ))}
@@ -111,25 +106,10 @@ function BuiltInBrandSvg({
       )}
       {spec.shapes.map((shape, idx) => {
         if (shape.kind === "circle") {
-          return (
-            <circle
-              key={idx}
-              cx={shape.cx}
-              cy={shape.cy}
-              r={shape.r}
-              fill={shape.fill}
-            />
-          );
+          return <circle key={idx} cx={shape.cx} cy={shape.cy} r={shape.r} fill={shape.fill} />;
         }
         const fill = shape.gradKey ? `url(#vl-brand-${uid}-${shape.gradKey})` : shape.fill;
-        return (
-          <path
-            key={idx}
-            d={shape.d}
-            fill={fill}
-            fillRule={shape.fillRule}
-          />
-        );
+        return <path key={idx} d={shape.d} fill={fill} fillRule={shape.fillRule} />;
       })}
     </svg>
   );
@@ -168,9 +148,7 @@ export function ProviderBrandIcon({
           : null
     );
 
-  const rawRemoteUrl =
-    explicitIconUrl ??
-    (provider && "iconUrl" in provider ? provider.iconUrl : null);
+  const rawRemoteUrl = explicitIconUrl ?? (provider && "iconUrl" in provider ? provider.iconUrl : null);
   const remoteUrl = resolvedBrand ? null : sanitizeRemoteIconUrl(rawRemoteUrl);
   const remoteLoaded = useRemoteIconLoaded(remoteUrl);
 
@@ -182,7 +160,9 @@ export function ProviderBrandIcon({
     const maskCss = `url("${remoteUrl}")`;
     return (
       <span
-        className={className ? `vl-brand-icon vl-brand-remote-icon ${className}` : "vl-brand-icon vl-brand-remote-icon"}
+        className={
+          className ? `vl-brand-icon vl-brand-remote-icon ${className}` : "vl-brand-icon vl-brand-remote-icon"
+        }
         style={{
           width: size,
           height: size,
@@ -195,11 +175,11 @@ export function ProviderBrandIcon({
   }
 
   const isApi =
-    kind === "api" ||
-    provider?.kind === "api" ||
-    Boolean(provider?.id && provider.id.startsWith("api:"));
+    kind === "api" || provider?.kind === "api" || Boolean(provider?.id && provider.id.startsWith("api:"));
 
-  const fallbackClass = className ? `vl-brand-icon vl-brand-fallback ${className}` : "vl-brand-icon vl-brand-fallback";
+  const fallbackClass = className
+    ? `vl-brand-icon vl-brand-fallback ${className}`
+    : "vl-brand-icon vl-brand-fallback";
   return isApi ? (
     <KeyRound size={size} className={fallbackClass} aria-hidden="true" />
   ) : (

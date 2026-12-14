@@ -63,7 +63,10 @@ export function ConfirmDialogHost() {
     >
       <Dialog.Portal>
         <Dialog.Overlay className="vl-confirm-mask" />
-        <Dialog.Content className="vl-confirm-panel" aria-describedby={pending?.description ? "vl-confirm-desc" : undefined}>
+        <Dialog.Content
+          className="vl-confirm-panel"
+          aria-describedby={pending?.description ? "vl-confirm-desc" : undefined}
+        >
           <Dialog.Title className="vl-confirm-title">{pending?.title ?? ""}</Dialog.Title>
           {pending?.description && (
             <Dialog.Description id="vl-confirm-desc" className="vl-confirm-desc">

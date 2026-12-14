@@ -206,7 +206,12 @@ test("P0: Native shell execute permissions retain deny/allow rules without regre
 
   const safeShell: acp.RequestPermissionRequest = {
     sessionId: "sess-1",
-    toolCall: { toolCallId: "sh-git", kind: "execute", title: "git status", rawInput: { command: "git status" } },
+    toolCall: {
+      toolCallId: "sh-git",
+      kind: "execute",
+      title: "git status",
+      rawInput: { command: "git status" },
+    },
     options: CODEX_MCP_OPTIONS,
   };
   assert.deepEqual(
@@ -256,7 +261,12 @@ test("P1: parseAcpElicitationRequest and buildAcpElicitationResponse handle form
         scopes: {
           type: "array",
           title: "权限范围",
-          items: { anyOf: [{ const: "read", title: "只读" }, { const: "click", title: "点击" }] },
+          items: {
+            anyOf: [
+              { const: "read", title: "只读" },
+              { const: "click", title: "点击" },
+            ],
+          },
         },
       },
     },
@@ -278,7 +288,14 @@ test("P1: parseAcpElicitationRequest and buildAcpElicitationResponse handle form
 
   const wireAccept = buildAcpElicitationResponse(parsedForm.payload, {
     action: "accept",
-    content: { app: "Safari", retries: 3.9, remember: true, token: "", scopes: ["read", "click"], extra: "drop-me" },
+    content: {
+      app: "Safari",
+      retries: 3.9,
+      remember: true,
+      token: "",
+      scopes: ["read", "click"],
+      extra: "drop-me",
+    },
   });
   assert.deepEqual(wireAccept, {
     action: "accept",
@@ -335,7 +352,11 @@ test("P2: extractToolOutputs extracts screenshots from both ACP content and Code
     })),
     {
       type: "content",
-      content: { type: "image", mimeType: "image/png", data: "A".repeat(MAX_TOOL_OUTPUT_IMAGE_BASE64_CHARS + 10) },
+      content: {
+        type: "image",
+        mimeType: "image/png",
+        data: "A".repeat(MAX_TOOL_OUTPUT_IMAGE_BASE64_CHARS + 10),
+      },
     },
     {
       type: "content",
@@ -350,7 +371,11 @@ test("P2: extractToolOutputs extracts screenshots from both ACP content and Code
     [
       {
         type: "content",
-        content: { type: "image", mimeType: "image/png", data: "A".repeat(MAX_TOOL_OUTPUT_IMAGE_BASE64_CHARS + 10) },
+        content: {
+          type: "image",
+          mimeType: "image/png",
+          data: "A".repeat(MAX_TOOL_OUTPUT_IMAGE_BASE64_CHARS + 10),
+        },
       },
     ],
     undefined
@@ -363,7 +388,12 @@ test("P2: extractToolOutputs extracts screenshots from both ACP content and Code
   blocks = applyStreamEventToBlocks(blocks, {
     type: "tool_call",
     sessionId: "sess-1",
-    tool: { toolCallId: "t1", title: "mcp.computer-use.get_app_state", kind: "execute", status: "in_progress" },
+    tool: {
+      toolCallId: "t1",
+      title: "mcp.computer-use.get_app_state",
+      kind: "execute",
+      status: "in_progress",
+    },
   });
   blocks = applyStreamEventToBlocks(blocks, {
     type: "tool_call_update",
@@ -563,8 +593,26 @@ test("CodexMcpPathOverrides resolves relative Codex MCP paths, plugin caches, an
     chmodSync(cuaBin, 0o755);
 
     // 2. plugin-cached relative MCP tool (latest version 2.0.0 should beat 1.0.0)
-    const pluginV1 = join(codexHome, "plugins", "cache", "openai-bundled", "demo-tool", "1.0.0", "bin", "run");
-    const pluginV2 = join(codexHome, "plugins", "cache", "openai-bundled", "demo-tool", "2.0.0", "bin", "run");
+    const pluginV1 = join(
+      codexHome,
+      "plugins",
+      "cache",
+      "openai-bundled",
+      "demo-tool",
+      "1.0.0",
+      "bin",
+      "run"
+    );
+    const pluginV2 = join(
+      codexHome,
+      "plugins",
+      "cache",
+      "openai-bundled",
+      "demo-tool",
+      "2.0.0",
+      "bin",
+      "run"
+    );
     mkdirSync(join(pluginV1, ".."), { recursive: true });
     mkdirSync(join(pluginV2, ".."), { recursive: true });
     writeFileSync(pluginV1, "#!/bin/sh\nexit 0\n", "utf8");
@@ -589,7 +637,8 @@ test("CodexMcpPathOverrides resolves relative Codex MCP paths, plugin caches, an
           enabled: true,
           transport: {
             type: "stdio",
-            command: "./Codex Computer Use.app/Contents/SharedSupport/SkyComputerUseClient.app/Contents/MacOS/SkyComputerUseClient",
+            command:
+              "./Codex Computer Use.app/Contents/SharedSupport/SkyComputerUseClient.app/Contents/MacOS/SkyComputerUseClient",
             args: ["mcp"],
             cwd: ".",
             env: null,
@@ -640,7 +689,10 @@ test("CodexMcpPathOverrides resolves relative Codex MCP paths, plugin caches, an
     assert.equal(overrides["computer-use"]?.env?.CODEX_SQLITE_HOME, codexHome);
 
     assert.equal(overrides["demo-tool"]?.command, pluginV2);
-    assert.equal(overrides["demo-tool"]?.cwd, join(codexHome, "plugins", "cache", "openai-bundled", "demo-tool", "2.0.0"));
+    assert.equal(
+      overrides["demo-tool"]?.cwd,
+      join(codexHome, "plugins", "cache", "openai-bundled", "demo-tool", "2.0.0")
+    );
 
     assert.equal(overrides["headroom"]?.command, headroomBin);
     assert.deepEqual(overrides["headroom"]?.args, ["mcp", "serve"]);

@@ -112,7 +112,12 @@ export function syncSystemIconsForCurrentAppearance(rt: MainRuntime): void {
 export function showMainWindow(rt: MainRuntime): void {
   if (rt.isQuitting) return;
   if (rt.openInteractive) {
-    void rt.openInteractive().then(() => { if (!rt.isQuitting) showMainWindow(rt); }).catch(() => {});
+    void rt
+      .openInteractive()
+      .then(() => {
+        if (!rt.isQuitting) showMainWindow(rt);
+      })
+      .catch(() => {});
     return;
   }
   if (!rt.mainWindow || rt.mainWindow.isDestroyed()) {
@@ -137,7 +142,12 @@ export interface AppNavigatePayload {
 
 export function sendAppNavigate(rt: MainRuntime, payload: AppNavigatePayload): void {
   if (rt.openInteractive) {
-    void rt.openInteractive().then(() => { if (!rt.isQuitting) sendAppNavigate(rt,payload); }).catch(() => {});
+    void rt
+      .openInteractive()
+      .then(() => {
+        if (!rt.isQuitting) sendAppNavigate(rt, payload);
+      })
+      .catch(() => {});
     return;
   }
   showMainWindow(rt);
@@ -173,31 +183,35 @@ export function refreshTrayMenu(rt: MainRuntime): void {
   let topTodos: Array<{ actionId: string; title: string; domainScope: "work" | "personal" }> = [];
   try {
     if (rt.loomCore) {
-        const nowMs = Date.now();
-        const openStatuses = new Set([
-          "pending",
-          "draft_saved",
-          "plan_saved",
-          "executing",
-          "awaiting_review",
-          "issued",
-          "unknown",
-        ]);
-        const open = rt.loomCore.cachedActions.filter((a) => {
-          if (!openStatuses.has(a.status)) return false;
-          if (a.snoozedUntil && Date.parse(a.snoozedUntil) > nowMs) return false;
-          return true;
-        });
-        for (const item of open) {
-          if (item.domainScope === "personal") personalCount += 1;
-          else workCount += 1;
-        }
-        topTodos = open.slice(0, 3).map((item) => ({
-          actionId: item.actionId,
-          title: item.domainScope === "personal" ? "个人事项" :
-            item.reasoningView.risks.length ? "含敏感信息的事项" : item.title,
-          domainScope: item.domainScope === "personal" ? "personal" : "work",
-        }));
+      const nowMs = Date.now();
+      const openStatuses = new Set([
+        "pending",
+        "draft_saved",
+        "plan_saved",
+        "executing",
+        "awaiting_review",
+        "issued",
+        "unknown",
+      ]);
+      const open = rt.loomCore.cachedActions.filter((a) => {
+        if (!openStatuses.has(a.status)) return false;
+        if (a.snoozedUntil && Date.parse(a.snoozedUntil) > nowMs) return false;
+        return true;
+      });
+      for (const item of open) {
+        if (item.domainScope === "personal") personalCount += 1;
+        else workCount += 1;
+      }
+      topTodos = open.slice(0, 3).map((item) => ({
+        actionId: item.actionId,
+        title:
+          item.domainScope === "personal"
+            ? "个人事项"
+            : item.reasoningView.risks.length
+              ? "含敏感信息的事项"
+              : item.title,
+        domainScope: item.domainScope === "personal" ? "personal" : "work",
+      }));
     }
   } catch {
     // The rest of the tray remains available.
@@ -212,62 +226,74 @@ export function refreshTrayMenu(rt: MainRuntime): void {
     // ignore dock badge error
   }
   const todoHeader =
-    totalTodos > 0
-      ? `待处理待办：工作 ${workCount} · 个人 ${personalCount}`
-      : "待处理待办：暂无待拍板事项";
+    totalTodos > 0 ? `待处理待办：工作 ${workCount} · 个人 ${personalCount}` : "待处理待办：暂无待拍板事项";
 
   const bg = rt.loomCore?.background;
-  const control = (op: "pause"|"resume"|"stop") => {
-    void rt.loomCore.controlBackground(op).then(() => {
-      if (op === "stop" && rt.openInteractive) app.quit();
-    }).catch(() => showMainWindow(rt));
+  const control = (op: "pause" | "resume" | "stop") => {
+    void rt.loomCore
+      .controlBackground(op)
+      .then(() => {
+        if (op === "stop" && rt.openInteractive) app.quit();
+      })
+      .catch(() => showMainWindow(rt));
   };
-  const tools: Electron.MenuItemConstructorOptions[] = bg && (bg.independent || bg.running || bg.issue) ? [
-    { label: bg.issue || (bg.independent ? "脉络独立运行中" : "脉络随应用运行"), enabled:false },
-    { label: bg.running ? "暂停脉络一小时" : "恢复脉络", enabled: bg.running || !!bg.pausedUntil,
-      click: () => control(bg.running ? "pause" : "resume") },
-    { label: "停止脉络后台运行", click: () => control("stop") },
-    { type: "separator" },
-  ] : [];
-  const template: Electron.MenuItemConstructorOptions[] = rt.openInteractive ? [
-    { label: "打开 Veloom", click: () => showMainWindow(rt) },
-    { label: "查看脉络简报", click: () => sendAppNavigate(rt,{ tab:"todo",openBrief:true }) },
-    { type:"separator" }, ...tools,
-    { label:"退出后台进程",click:() => app.quit() },
-  ] : [
-    ...tools,
-    { label:"查看脉络简报", click: () => sendAppNavigate(rt,{ tab:"todo",openBrief:true }) },
-    { label: todoHeader, click: () => sendTrayNavigate(rt, { tab: "todo" }) },
-    ...topTodos.map((t) => ({
-      label: `  [${t.domainScope === "personal" ? "个人" : "工作"}] ${t.title.length > 26 ? `${t.title.slice(0, 25)}…` : t.title}`,
-      click: () => sendTrayNavigate(rt, { tab: "todo", actionId: t.actionId }),
-    })),
-    { type: "separator" },
-    { label: "打开快速收集浮窗", click: () => showQuickCaptureWindow(rt) },
-    { label: "立即更新脉络", click: () => sendTrayNavigate(rt, { tab: "loom", runCycle: true }) },
-    { label: `后台定时任务（${enabledCount} 个已启用）`, enabled: false },
-    { type: "separator" },
-    { label: "打开 Veloom 主窗口", click: () => showMainWindow(rt) },
-    {
-      label: "隐藏窗口到菜单栏",
-      click: () => {
-        if (rt.mainWindow && !rt.mainWindow.isDestroyed()) rt.mainWindow.hide();
-      },
-    },
-    { type: "separator" },
-    {
-      label: bg?.independent ? "退出 Veloom，保留脉络后台运行" : "退出 Veloom",
-      click: () => {
-        rt.isQuitting = true;
-        app.quit();
-      },
-    },
-  ];
+  const tools: Electron.MenuItemConstructorOptions[] =
+    bg && (bg.independent || bg.running || bg.issue)
+      ? [
+          { label: bg.issue || (bg.independent ? "脉络独立运行中" : "脉络随应用运行"), enabled: false },
+          {
+            label: bg.running ? "暂停脉络一小时" : "恢复脉络",
+            enabled: bg.running || !!bg.pausedUntil,
+            click: () => control(bg.running ? "pause" : "resume"),
+          },
+          { label: "停止脉络后台运行", click: () => control("stop") },
+          { type: "separator" },
+        ]
+      : [];
+  const template: Electron.MenuItemConstructorOptions[] = rt.openInteractive
+    ? [
+        { label: "打开 Veloom", click: () => showMainWindow(rt) },
+        { label: "查看脉络简报", click: () => sendAppNavigate(rt, { tab: "todo", openBrief: true }) },
+        { type: "separator" },
+        ...tools,
+        { label: "退出后台进程", click: () => app.quit() },
+      ]
+    : [
+        ...tools,
+        { label: "查看脉络简报", click: () => sendAppNavigate(rt, { tab: "todo", openBrief: true }) },
+        { label: todoHeader, click: () => sendTrayNavigate(rt, { tab: "todo" }) },
+        ...topTodos.map((t) => ({
+          label: `  [${t.domainScope === "personal" ? "个人" : "工作"}] ${t.title.length > 26 ? `${t.title.slice(0, 25)}…` : t.title}`,
+          click: () => sendTrayNavigate(rt, { tab: "todo", actionId: t.actionId }),
+        })),
+        { type: "separator" },
+        { label: "打开快速收集浮窗", click: () => showQuickCaptureWindow(rt) },
+        { label: "立即更新脉络", click: () => sendTrayNavigate(rt, { tab: "loom", runCycle: true }) },
+        { label: `后台定时任务（${enabledCount} 个已启用）`, enabled: false },
+        { type: "separator" },
+        { label: "打开 Veloom 主窗口", click: () => showMainWindow(rt) },
+        {
+          label: "隐藏窗口到菜单栏",
+          click: () => {
+            if (rt.mainWindow && !rt.mainWindow.isDestroyed()) rt.mainWindow.hide();
+          },
+        },
+        { type: "separator" },
+        {
+          label: bg?.independent ? "退出 Veloom，保留脉络后台运行" : "退出 Veloom",
+          click: () => {
+            rt.isQuitting = true;
+            app.quit();
+          },
+        },
+      ];
   const menu = Menu.buildFromTemplate(template);
   rt.tray.setToolTip(
-    rt.openInteractive ? "Veloom · 脉络后台服务" : totalTodos > 0
-      ? `Veloom · 待办 ${totalTodos} 条（工作 ${workCount} / 个人 ${personalCount}）`
-      : `Veloom（${enabledCount} 个定时任务已启用）`
+    rt.openInteractive
+      ? "Veloom · 脉络后台服务"
+      : totalTodos > 0
+        ? `Veloom · 待办 ${totalTodos} 条（工作 ${workCount} / 个人 ${personalCount}）`
+        : `Veloom（${enabledCount} 个定时任务已启用）`
   );
   rt.tray.setContextMenu(menu);
 }
@@ -299,7 +325,7 @@ export function registerMediaProtocol(rt: MainRuntime): void {
 export function createWindow(rt: MainRuntime): void {
   installHostSessionCsp();
   const windowIcon = platformAdapter.needsWindowIcon
-    ? loadNativeAppIcon(nativeImage, rt.appRoot, resolveSystemAppearance(nativeTheme)) ?? undefined
+    ? (loadNativeAppIcon(nativeImage, rt.appRoot, resolveSystemAppearance(nativeTheme)) ?? undefined)
     : undefined;
   const savedBounds = rt.dataDir ? loadWindowState(rt.dataDir) : { width: 1360, height: 860 };
   rt.mainWindow = new BrowserWindow({

@@ -57,8 +57,17 @@ async function inspectCodexPluginDir(params: {
   sourceName: string;
   resizeIconPng?: IconResizer;
 }): Promise<MarketplacePluginItem> {
-  const { pluginDir, pluginId, fallbackName, marketplaceName, installed, enabled, sourceId, sourceName, resizeIconPng } =
-    params;
+  const {
+    pluginDir,
+    pluginId,
+    fallbackName,
+    marketplaceName,
+    installed,
+    enabled,
+    sourceId,
+    sourceName,
+    resizeIconPng,
+  } = params;
   const manifest =
     (await readJsonSafe<RawCodexPluginJson>(join(pluginDir, ".codex-plugin", "plugin.json"), pluginDir)) ??
     (await readJsonSafe<RawCodexPluginJson>(join(pluginDir, "plugin.json"), pluginDir)) ??
@@ -87,7 +96,8 @@ async function inspectCodexPluginDir(params: {
     cleanText(manifest.description).split(/\r?\n/)[0]?.slice(0, 140) ||
     `${displayName} 插件`;
   const longDescription = cleanText(manifest.interface?.longDescription) || cleanText(manifest.description);
-  const developer = cleanText(manifest.interface?.developerName) || cleanText(manifest.author?.name) || marketplaceName;
+  const developer =
+    cleanText(manifest.interface?.developerName) || cleanText(manifest.author?.name) || marketplaceName;
   const category = cleanText(manifest.interface?.category) || cleanText(params.category) || "Codex 插件";
   const resolvedName = cleanText(manifest.name, fallbackName);
   const logoUrl =
@@ -124,7 +134,13 @@ async function inspectCodexPluginDir(params: {
         : undefined,
     installed,
     enabled: installed ? enabled !== false : undefined,
-    authState: installed ? (enabled === false ? "disabled" : hasAppJson ? "needs_login" : "ready") : undefined,
+    authState: installed
+      ? enabled === false
+        ? "disabled"
+        : hasAppJson
+          ? "needs_login"
+          : "ready"
+      : undefined,
     authHint: hasAppJson ? "依赖 Codex / ChatGPT 账号托管授权" : undefined,
     logoUrl,
     brandColor: cleanText(manifest.interface?.brandColor) || undefined,
@@ -290,7 +306,10 @@ export async function discoverCodexMarketplace(params: {
         ),
       }))
   );
-  const entries = new Map<string, { entry: CodexListingEntry; installed: boolean; market?: CodexMarketplace }>();
+  const entries = new Map<
+    string,
+    { entry: CodexListingEntry; installed: boolean; market?: CodexMarketplace }
+  >();
   const errors: string[] = [];
   function collect(list: CodexListing, market?: CodexMarketplace) {
     const keys = installedOnly ? (["installed"] as const) : (["available", "installed"] as const);
@@ -341,7 +360,11 @@ export async function discoverCodexMarketplace(params: {
     }
   }
 
-  const cacheRoot = join(env?.CODEX_HOME || process.env.CODEX_HOME || join(homedir(), ".codex"), "plugins", "cache");
+  const cacheRoot = join(
+    env?.CODEX_HOME || process.env.CODEX_HOME || join(homedir(), ".codex"),
+    "plugins",
+    "cache"
+  );
   for (const { entry, market, installed } of entries.values()) {
     const id = `codex:${entry.pluginId}`;
     const marketplaceName =
@@ -411,7 +434,11 @@ export async function discoverCodexMarketplace(params: {
       ...detail,
       installed,
       enabled: installed ? entry.enabled !== false : undefined,
-      authState: !installed ? undefined : entry.enabled === false ? "disabled" : detail.authState ?? "ready",
+      authState: !installed
+        ? undefined
+        : entry.enabled === false
+          ? "disabled"
+          : (detail.authState ?? "ready"),
       version: cleanText(entry.version) || detail.version,
       engineScope: "codex",
       installSpec: fallback.installSpec,
@@ -419,7 +446,10 @@ export async function discoverCodexMarketplace(params: {
   }
   const all = [...byId.values()]
     .map(ensurePopularityScore)
-    .sort((a, b) => (b.popularityScore ?? 0) - (a.popularityScore ?? 0) || a.displayName.localeCompare(b.displayName));
+    .sort(
+      (a, b) =>
+        (b.popularityScore ?? 0) - (a.popularityScore ?? 0) || a.displayName.localeCompare(b.displayName)
+    );
   return {
     available: global.ok || listings.some((s) => s.result.ok) || all.length > 0,
     items: all,
@@ -447,7 +477,12 @@ export async function discoverAntigravityPlugins(params: {
   installedItems: MarketplacePluginItem[];
   error?: string;
 }> {
-  const res = await execCliJson<RawAgyPluginEntry[]>(params.agyCommand, ["plugin", "list", "--json"], 4000, params.env);
+  const res = await execCliJson<RawAgyPluginEntry[]>(
+    params.agyCommand,
+    ["plugin", "list", "--json"],
+    4000,
+    params.env
+  );
   if (!res.ok || !Array.isArray(res.data)) {
     return { available: false, items: [], installedItems: [], error: res.ok ? undefined : res.error };
   }
@@ -476,7 +511,11 @@ export async function discoverAntigravityPlugins(params: {
     const displayName = cleanText(manifest?.displayName) || entry.name;
     const shortDescription = cleanText(manifest?.description) || `${displayName}（Antigravity 插件）`;
     const logoUrl = dir
-      ? await resolvePluginLogoUrl(dir, [cleanText(manifest?.logo), cleanText(manifest?.icon)], params.resizeIconPng)
+      ? await resolvePluginLogoUrl(
+          dir,
+          [cleanText(manifest?.logo), cleanText(manifest?.icon)],
+          params.resizeIconPng
+        )
       : cleanText(manifest?.logo) || undefined;
     items.push({
       id: `agy:${entry.name}`,
@@ -497,7 +536,9 @@ export async function discoverAntigravityPlugins(params: {
       authState: entry.enabled === false ? "disabled" : "ready",
       logoUrl,
       defaultPrompts: Array.isArray(manifest?.suggestedPrompts)
-        ? (manifest.suggestedPrompts as unknown[]).filter((s): s is string => typeof s === "string").slice(0, 4)
+        ? (manifest.suggestedPrompts as unknown[])
+            .filter((s): s is string => typeof s === "string")
+            .slice(0, 4)
         : undefined,
       skills: skills.length > 0 ? skills : (entry.skills ?? []).map((s) => ({ name: s, description: "" })),
       installSpec: {
@@ -511,11 +552,20 @@ export async function discoverAntigravityPlugins(params: {
   return { available: true, items, installedItems: items };
 }
 
-export async function discoverClaudeInstalledPlugins(resizeIconPng?: IconResizer, userDir = homedir()): Promise<MarketplacePluginItem[]> {
+export async function discoverClaudeInstalledPlugins(
+  resizeIconPng?: IconResizer,
+  userDir = homedir()
+): Promise<MarketplacePluginItem[]> {
   const pluginsRoot = join(userDir, ".claude", "plugins");
-  const raw = await readJsonSafe<Record<string, unknown>>(join(pluginsRoot, "installed_plugins.json"), pluginsRoot);
+  const raw = await readJsonSafe<Record<string, unknown>>(
+    join(pluginsRoot, "installed_plugins.json"),
+    pluginsRoot
+  );
   if (!raw || typeof raw !== "object") return [];
-  const pluginMap = (raw.plugins && typeof raw.plugins === "object" ? raw.plugins : raw) as Record<string, unknown>;
+  const pluginMap = (raw.plugins && typeof raw.plugins === "object" ? raw.plugins : raw) as Record<
+    string,
+    unknown
+  >;
   const items: MarketplacePluginItem[] = [];
   for (const [pluginKey, val] of Object.entries(pluginMap)) {
     const records = Array.isArray(val) ? val : val && typeof val === "object" ? [val] : [];
@@ -526,7 +576,10 @@ export async function discoverClaudeInstalledPlugins(resizeIconPng?: IconResizer
     const installPath = cleanText(latest.installPath);
     if (!installPath || !(await pathExists(installPath))) continue;
     const manifest =
-      (await readJsonSafe<Record<string, unknown>>(join(installPath, ".claude-plugin", "plugin.json"), installPath)) ??
+      (await readJsonSafe<Record<string, unknown>>(
+        join(installPath, ".claude-plugin", "plugin.json"),
+        installPath
+      )) ??
       (await readJsonSafe<Record<string, unknown>>(join(installPath, "plugin.json"), installPath)) ??
       {};
     const baseName = cleanText(manifest.name) || pluginKey.split("@")[0] || pluginKey;
@@ -551,7 +604,10 @@ export async function discoverClaudeInstalledPlugins(resizeIconPng?: IconResizer
       sourceName: "Claude Code 本机已装",
       sourceKind: "claude",
       engineScope: "claude",
-      capabilities: [...(skills.length ? (["skill"] as const) : []), ...(hasMcpJson ? (["mcp"] as const) : [])],
+      capabilities: [
+        ...(skills.length ? (["skill"] as const) : []),
+        ...(hasMcpJson ? (["mcp"] as const) : []),
+      ],
       capabilityLabels: ["Claude Code 插件"],
       installed: true,
       enabled: latest.enabled !== false,
@@ -565,20 +621,28 @@ export async function discoverClaudeInstalledPlugins(resizeIconPng?: IconResizer
   return items;
 }
 
-export async function discoverGeminiInstalledPlugins(resizeIconPng?: IconResizer, userDir = homedir()): Promise<MarketplacePluginItem[]> {
+export async function discoverGeminiInstalledPlugins(
+  resizeIconPng?: IconResizer,
+  userDir = homedir()
+): Promise<MarketplacePluginItem[]> {
   const extRoot = join(userDir, ".gemini", "extensions");
   const entries = await readdir(extRoot, { withFileTypes: true }).catch(() => []);
   const items: MarketplacePluginItem[] = [];
   for (const dirEntry of entries) {
     if (!dirEntry.isDirectory() || dirEntry.name.startsWith(".")) continue;
     const extDir = join(extRoot, dirEntry.name);
-    const manifest = await readJsonSafe<Record<string, unknown>>(join(extDir, "gemini-extension.json"), extDir);
+    const manifest = await readJsonSafe<Record<string, unknown>>(
+      join(extDir, "gemini-extension.json"),
+      extDir
+    );
     if (!manifest) continue;
     const name = cleanText(manifest.name, dirEntry.name);
     const displayName = cleanText(manifest.displayName) || name;
     const skills = await scanSkillsInsideDir(extDir);
     const hasMcp = Boolean(
-      manifest.mcpServers && typeof manifest.mcpServers === "object" && Object.keys(manifest.mcpServers).length > 0
+      manifest.mcpServers &&
+        typeof manifest.mcpServers === "object" &&
+        Object.keys(manifest.mcpServers).length > 0
     );
     const logoUrl = await resolvePluginLogoUrl(
       extDir,
@@ -614,11 +678,14 @@ export async function discoverGeminiInstalledPlugins(resizeIconPng?: IconResizer
 export async function isDiscoveredHostSkillPath(target: string, userDir = homedir()): Promise<boolean> {
   const normalizedTarget = resolve(target);
   const catalogs = await Promise.all([
-    discoverClaudeInstalledPlugins(undefined, userDir), discoverGeminiInstalledPlugins(undefined, userDir),
+    discoverClaudeInstalledPlugins(undefined, userDir),
+    discoverGeminiInstalledPlugins(undefined, userDir),
   ]);
-  return catalogs.flat().some(
-    (item) =>
-      (item.installPath ? resolve(item.installPath) === normalizedTarget : false) ||
-      Boolean(item.skills?.some((skill) => skill.path && resolve(skill.path) === normalizedTarget))
-  );
+  return catalogs
+    .flat()
+    .some(
+      (item) =>
+        (item.installPath ? resolve(item.installPath) === normalizedTarget : false) ||
+        Boolean(item.skills?.some((skill) => skill.path && resolve(skill.path) === normalizedTarget))
+    );
 }

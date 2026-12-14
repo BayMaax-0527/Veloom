@@ -51,8 +51,14 @@ function render() {
 }
 `;
 
-test("Todo keeps proposal tools in the top toolbar and corrects the selected draft only", desktopOptions, async t => {
-  const result = await exerciseDesktop(t, renderer + `
+test(
+  "Todo keeps proposal tools in the top toolbar and corrects the selected draft only",
+  desktopOptions,
+  async (t) => {
+    const result = await exerciseDesktop(
+      t,
+      renderer +
+        `
     window.exercise = async () => {
       render(); await wait();
       const range = () => [...document.querySelectorAll('[role=tab]')].map(el => el.dataset.manuscript);
@@ -80,15 +86,29 @@ test("Todo keeps proposal tools in the top toolbar and corrects the selected dra
       const noSwitch = range().length === 0;
       return { tabs, topOnly, mapOnly, single, precise, isolated, noSwitch, changes: changes.map(x => [x.kind,x.id,x.proposal,x.text]) };
     };
-  `);
-  assert.deepEqual(result, {
-    tabs: ["plan","north","south","west"], topOnly: true, mapOnly: true, single: true, precise: true, isolated: true, noSwitch: true,
-    changes: [["correction","budget","west","西区实际已完成核对。"]],
-  });
-});
+  `
+    );
+    assert.deepEqual(result, {
+      tabs: ["plan", "north", "south", "west"],
+      topOnly: true,
+      mapOnly: true,
+      single: true,
+      precise: true,
+      isolated: true,
+      noSwitch: true,
+      changes: [["correction", "budget", "west", "西区实际已完成核对。"]],
+    });
+  }
+);
 
-test("Todo preview survives scope loss privately and saves back to the original draft", desktopOptions, async t => {
-  const result = await exerciseDesktop(t, renderer + `
+test(
+  "Todo preview survives scope loss privately and saves back to the original draft",
+  desktopOptions,
+  async (t) => {
+    const result = await exerciseDesktop(
+      t,
+      renderer +
+        `
     window.exercise = async () => {
       render(); await wait();
       query('[data-manuscript=south]').click(); await wait();
@@ -106,12 +126,27 @@ test("Todo preview survives scope loss privately and saves back to the original 
       return { focus, hidden, held, restored, saved: !editor() && query('#lc-south .lc-draft')?.textContent === text,
         edits: edits.map(e => [e.id,e.revision,e.proposal,e.body === text]) };
     };
-  `);
-  assert.deepEqual(result, { focus: true, hidden: true, held: true, restored: true, saved: true, edits: [["budget",1,"south",true]] });
-});
+  `
+    );
+    assert.deepEqual(result, {
+      focus: true,
+      hidden: true,
+      held: true,
+      restored: true,
+      saved: true,
+      edits: [["budget", 1, "south", true]],
+    });
+  }
+);
 
-test("A quoted task title can differ from the lead output. Signing is confined to this duty", desktopOptions, async t => {
-  const result = await exerciseDesktop(t, renderer + `
+test(
+  "A quoted task title can differ from the lead output. Signing is confined to this duty",
+  desktopOptions,
+  async (t) => {
+    const result = await exerciseDesktop(
+      t,
+      renderer +
+        `
     window.exercise = async () => {
       const title = "汇总各区本季正式预算";
       state.actions[0].title = title;
@@ -131,6 +166,8 @@ test("A quoted task title can differ from the lead output. Signing is confined t
       const ownOnly = sheet.innerText.includes("north@example.invalid") && !sheet.innerText.includes("other@example.invalid");
       return { notSent, canCorrect, ownOnly, writes: changes.length + edits.length };
     };
-  `);
-  assert.deepEqual(result, { notSent: true, canCorrect: true, ownOnly: true, writes: 0 });
-});
+  `
+    );
+    assert.deepEqual(result, { notSent: true, canCorrect: true, ownOnly: true, writes: 0 });
+  }
+);

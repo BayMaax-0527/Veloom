@@ -1,13 +1,7 @@
 import { dialog } from "electron";
 import { z } from "zod";
-import {
-  detectProviders,
-  type DetectProvidersOptions,
-} from "../../../packages/acp-gateway/src/Index.js";
-import type {
-  CliInstallRequest,
-  ProviderInfo,
-} from "../../../packages/shared/src/Types.js";
+import { detectProviders, type DetectProvidersOptions } from "../../../packages/acp-gateway/src/Index.js";
+import type { CliInstallRequest, ProviderInfo } from "../../../packages/shared/src/Types.js";
 import { buildCliSpawnEnv, type MainRuntime } from "./MainRuntime.js";
 import { createScopedIpcRegistrar } from "./SecureIpc.js";
 
@@ -55,11 +49,9 @@ export function registerCliAgentIpc(rt: MainRuntime): void {
     { argsSchema: singleStringArg }
   );
 
-  handle(
-    "veloom:providers:startCliAuth",
-    (_e, providerId: string) => rt.cliAgentAuth.startAuth(providerId),
-    { argsSchema: singleStringArg }
-  );
+  handle("veloom:providers:startCliAuth", (_e, providerId: string) => rt.cliAgentAuth.startAuth(providerId), {
+    argsSchema: singleStringArg,
+  });
 
   handle(
     "veloom:providers:sendCliAuthInput",
@@ -67,11 +59,9 @@ export function registerCliAgentIpc(rt: MainRuntime): void {
     { argsSchema: z.tuple([z.string().min(1), z.string()]) }
   );
 
-  handle(
-    "veloom:providers:cancelCliAuth",
-    (_e, sessionId: string) => rt.cliAgentAuth.cancelAuth(sessionId),
-    { argsSchema: singleStringArg }
-  );
+  handle("veloom:providers:cancelCliAuth", (_e, sessionId: string) => rt.cliAgentAuth.cancelAuth(sessionId), {
+    argsSchema: singleStringArg,
+  });
 
   handle(
     "veloom:providers:checkCliAuth",

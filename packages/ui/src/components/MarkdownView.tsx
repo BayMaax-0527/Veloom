@@ -53,11 +53,7 @@ function CodeBlock({
   const [copied, setCopied] = useState(false);
   const lowerLang = (lang || "").trim().toLowerCase();
   const artifactLang: "html" | "svg" | null =
-    lowerLang === "html" || lowerLang === "htm"
-      ? "html"
-      : lowerLang === "svg"
-        ? "svg"
-        : null;
+    lowerLang === "html" || lowerLang === "htm" ? "html" : lowerLang === "svg" ? "svg" : null;
 
   function handleCopy() {
     void navigator.clipboard?.writeText(code).then(() => {
@@ -232,7 +228,11 @@ function renderInlineNodes(
     switch (node.type) {
       case "text":
         if (ctx.trackSourcePositions && node.position) {
-          return <span key={key} data-md-start={node.position.start.offset} data-md-end={node.position.end.offset}>{node.value}</span>;
+          return (
+            <span key={key} data-md-start={node.position.start.offset} data-md-end={node.position.end.offset}>
+              {node.value}
+            </span>
+          );
         }
         return <React.Fragment key={key}>{node.value}</React.Fragment>;
       case "break":
@@ -254,8 +254,14 @@ function renderInlineNodes(
         const href = link.url || "";
         const children = renderInlineNodes(link.children as Nodes[], key, ctx) || href;
         if (ctx.passive) {
-          const literal = link.children.length === 1 && link.children[0].type === "text" && link.children[0].value === href;
-          return <span key={key}>{children}{literal || !href ? "" : " (" + href + ")"}</span>;
+          const literal =
+            link.children.length === 1 && link.children[0].type === "text" && link.children[0].value === href;
+          return (
+            <span key={key}>
+              {children}
+              {literal || !href ? "" : " (" + href + ")"}
+            </span>
+          );
         }
         const localTarget = parseFileHref(href, ctx.documentFilePath, ctx.projectRoot);
         if (localTarget && ctx.onOpenLocalFile) {
@@ -357,9 +363,7 @@ function renderInlineNodes(
         }
         if ("children" in node && Array.isArray(node.children)) {
           return (
-            <React.Fragment key={key}>
-              {renderInlineNodes(node.children as Nodes[], key, ctx)}
-            </React.Fragment>
+            <React.Fragment key={key}>{renderInlineNodes(node.children as Nodes[], key, ctx)}</React.Fragment>
           );
         }
         return null;
@@ -386,12 +390,15 @@ function renderBlockNodes(nodes: Nodes[], keyPrefix: string, ctx: RenderContext)
       case "paragraph":
         return <p key={key}>{renderInlineNodes(node.children as Nodes[], key, ctx)}</p>;
       case "blockquote":
-        return (
-          <blockquote key={key}>{renderBlockNodes(node.children as Nodes[], key, ctx)}</blockquote>
-        );
+        return <blockquote key={key}>{renderBlockNodes(node.children as Nodes[], key, ctx)}</blockquote>;
       case "code": {
         const c = node as MdastCode;
-        if (ctx.passive) return <pre key={key}><code>{c.value}</code></pre>;
+        if (ctx.passive)
+          return (
+            <pre key={key}>
+              <code>{c.value}</code>
+            </pre>
+          );
         return (
           <CodeBlock
             key={key}
@@ -438,10 +445,7 @@ function renderBlockNodes(nodes: Nodes[], keyPrefix: string, ctx: RenderContext)
         const tbl = node as MdastTable;
         const aligns = tbl.align ?? [];
         const [headRow, ...bodyRows] = tbl.children;
-        const colCount = Math.max(
-          headRow?.children.length ?? 0,
-          ...bodyRows.map((r) => r.children.length)
-        );
+        const colCount = Math.max(headRow?.children.length ?? 0, ...bodyRows.map((r) => r.children.length));
         const tableWrapClass = colCount >= 4 ? "md-table-wrap md-table-wide" : "md-table-wrap md-table-fill";
         return (
           <div className={tableWrapClass} key={key} tabIndex={colCount >= 4 ? 0 : undefined}>
@@ -495,12 +499,18 @@ function renderBlockNodes(nodes: Nodes[], keyPrefix: string, ctx: RenderContext)
         );
       }
       case "definition":
-        return ctx.passive ? <p key={key}>[{node.label}] {node.url}</p> : null;
+        return ctx.passive ? (
+          <p key={key}>
+            [{node.label}] {node.url}
+          </p>
+        ) : null;
       case "html":
         return <p key={key}>{node.value}</p>;
       default:
         if ("children" in node && Array.isArray(node.children)) {
-          return <React.Fragment key={key}>{renderBlockNodes(node.children as Nodes[], key, ctx)}</React.Fragment>;
+          return (
+            <React.Fragment key={key}>{renderBlockNodes(node.children as Nodes[], key, ctx)}</React.Fragment>
+          );
         }
         return null;
     }
@@ -521,7 +531,7 @@ export function MarkdownBlocks({ content, ...ctx }: RenderContext & { content: s
 export function MarkdownView({ className = "", trailingCursor = false, ...props }: MarkdownViewProps) {
   return (
     <div className={`vl-markdown ${className}`}>
-      <MarkdownBlocks {...props}/>
+      <MarkdownBlocks {...props} />
       {trailingCursor && <span className="stream-caret" aria-hidden="true" />}
     </div>
   );

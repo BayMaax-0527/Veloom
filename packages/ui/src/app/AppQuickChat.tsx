@@ -1,16 +1,6 @@
 import type React from "react";
 import { useState } from "react";
-import {
-  CheckSquare,
-  ChevronRight,
-  Expand,
-  FileText,
-  Minimize2,
-  Pin,
-  PinOff,
-  Wand2,
-  X,
-} from "lucide-react";
+import { CheckSquare, ChevronRight, Expand, FileText, Minimize2, Pin, PinOff, Wand2, X } from "lucide-react";
 import type {
   ProviderConfigState,
   ProviderId,
@@ -215,11 +205,7 @@ export function AppQuickChat(props: AppQuickChatProps) {
           <VeloomBrandMark size={24} className="vl-quick-launcher-mark" />
         </button>
       ) : !quickTranscriptActive ? (
-        <section
-          id="vl-quick-conversation"
-          className="vl-quick-bar-shell"
-          aria-label="快捷对话"
-        >
+        <section id="vl-quick-conversation" className="vl-quick-bar-shell" aria-label="快捷对话">
           {renderComposer(true, false, "bar", {
             sources: renderQuickSources(true),
             options: (
@@ -276,7 +262,9 @@ export function AppQuickChat(props: AppQuickChatProps) {
               if (!headerSubtitle) return null;
               return (
                 <>
-                  <span className="vl-quick-header-dot" aria-hidden="true">·</span>
+                  <span className="vl-quick-header-dot" aria-hidden="true">
+                    ·
+                  </span>
                   <span className="vl-quick-source-name" title={headerSubtitle}>
                     {headerSubtitle}
                   </span>
@@ -334,9 +322,7 @@ export function AppQuickChat(props: AppQuickChatProps) {
           </header>
           {renderTimeline(true)}
           {renderQuickSources(false)}
-          <div className="vl-quick-composer-seat">
-            {renderComposer(true, false, "panel")}
-          </div>
+          <div className="vl-quick-composer-seat">{renderComposer(true, false, "panel")}</div>
         </aside>
       )}
     </div>

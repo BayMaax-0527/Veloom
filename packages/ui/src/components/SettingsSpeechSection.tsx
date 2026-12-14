@@ -184,21 +184,40 @@ export function SettingsSpeechSection({
       });
       openedStream = stream;
       if (isStale()) {
-        for (const t of stream.getTracks()) { try { t.stop(); } catch { /* ignore */ } }
+        for (const t of stream.getTracks()) {
+          try {
+            t.stop();
+          } catch {
+            /* ignore */
+          }
+        }
         return;
       }
       await loadMicInfo(false);
       if (isStale()) {
-        for (const t of stream.getTracks()) { try { t.stop(); } catch { /* ignore */ } }
+        for (const t of stream.getTracks()) {
+          try {
+            t.stop();
+          } catch {
+            /* ignore */
+          }
+        }
         return;
       }
       const AudioCtx =
-        window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       const ctx = new AudioCtx();
       createdCtx = ctx;
       if (ctx.state === "suspended") await ctx.resume().catch(() => {});
       if (isStale()) {
-        for (const t of stream.getTracks()) { try { t.stop(); } catch { /* ignore */ } }
+        for (const t of stream.getTracks()) {
+          try {
+            t.stop();
+          } catch {
+            /* ignore */
+          }
+        }
         void ctx.close().catch(() => {});
         return;
       }
@@ -232,7 +251,13 @@ export function SettingsSpeechSection({
       testRafRef.current = window.requestAnimationFrame(tick);
     } catch (err) {
       if (openedStream) {
-        for (const t of openedStream.getTracks()) { try { t.stop(); } catch { /* ignore */ } }
+        for (const t of openedStream.getTracks()) {
+          try {
+            t.stop();
+          } catch {
+            /* ignore */
+          }
+        }
       }
       if (createdCtx) void createdCtx.close().catch(() => {});
       stopMicTest();
@@ -313,7 +338,10 @@ export function SettingsSpeechSection({
     <div className="vl-settings-stack">
       <header className="vl-settings-page-head">
         <h2>语音输入</h2>
-        <p>所有语音运行时与模型均不随安装包分发，按需从官方源直连下载并自动校验完整性，也可免下载直连已有云端 API。</p>
+        <p>
+          所有语音运行时与模型均不随安装包分发，按需从官方源直连下载并自动校验完整性，也可免下载直连已有云端
+          API。
+        </p>
       </header>
 
       <section className="vl-settings-section">
@@ -435,7 +463,8 @@ export function SettingsSpeechSection({
                       {progress.percent}%
                       {progress.totalBytes > 0 &&
                         ` · ${formatSpeechBytes(progress.downloadedBytes)} / ${formatSpeechBytes(progress.totalBytes)}`}
-                      {progress.speedBytesPerSec > 0 && ` · ${formatSpeechBytes(progress.speedBytesPerSec)}/s`}
+                      {progress.speedBytesPerSec > 0 &&
+                        ` · ${formatSpeechBytes(progress.speedBytesPerSec)}/s`}
                     </span>
                   </div>
                   <div className="vl-speech-progress-track">
@@ -465,7 +494,11 @@ export function SettingsSpeechSection({
                   disabled={busyAction !== null}
                   onClick={() => void handleUninstall()}
                 >
-                  {busyAction === "uninstall" ? <Loader2 size={12} className="vl-speech-spin" /> : <Trash2 size={12} />}
+                  {busyAction === "uninstall" ? (
+                    <Loader2 size={12} className="vl-speech-spin" />
+                  ) : (
+                    <Trash2 size={12} />
+                  )}
                   <span>卸载并释放空间</span>
                 </button>
               ) : (
@@ -617,7 +650,10 @@ export function SettingsSpeechSection({
           <div className="vl-settings-row">
             <div style={{ flex: 1, minWidth: 0 }}>
               <div className="vl-setting-label">麦克风电平测试</div>
-              <p>{micTestError || (testingMic ? "请对着麦克风说话，观察下方实时音量条" : "检测当前麦克风是否能正常采集声音")}</p>
+              <p>
+                {micTestError ||
+                  (testingMic ? "请对着麦克风说话，观察下方实时音量条" : "检测当前麦克风是否能正常采集声音")}
+              </p>
               {testingMic && (
                 <div className="vl-speech-mic-meter-wrap" aria-label="麦克风实时音量">
                   <Volume2 size={13} style={{ color: "var(--vl-muted)", flexShrink: 0 }} />

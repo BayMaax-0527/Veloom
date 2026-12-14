@@ -93,19 +93,39 @@ function matchBrandByUrl(rawUrl?: string | null): ProviderBrandId | null {
   if (hostMatches(host, "openai.com") || hostMatches(host, "openai.azure.com")) return "openai";
   if (hostMatches(host, "anthropic.com") || hostMatches(host, "claude.ai")) return "anthropic";
   if (hostMatches(host, "antigravity.google")) return "antigravity";
-  if (hostMatches(host, "googleapis.com") || hostMatches(host, "ai.google.dev") || hostMatches(host, "gemini.google.com")) {
+  if (
+    hostMatches(host, "googleapis.com") ||
+    hostMatches(host, "ai.google.dev") ||
+    hostMatches(host, "gemini.google.com")
+  ) {
     return "gemini";
   }
-  if (hostMatches(host, "dashscope.aliyuncs.com") || hostMatches(host, "dashscope-intl.aliyuncs.com") || hostMatches(host, "qwen.ai")) {
+  if (
+    hostMatches(host, "dashscope.aliyuncs.com") ||
+    hostMatches(host, "dashscope-intl.aliyuncs.com") ||
+    hostMatches(host, "qwen.ai")
+  ) {
     return "qwen";
   }
-  if (hostMatches(host, "moonshot.cn") || hostMatches(host, "moonshot.ai") || hostMatches(host, "kimi.com")) return "kimi";
+  if (hostMatches(host, "moonshot.cn") || hostMatches(host, "moonshot.ai") || hostMatches(host, "kimi.com"))
+    return "kimi";
   if (hostMatches(host, "openrouter.ai")) return "openrouter";
-  if (hostMatches(host, "bigmodel.cn") || hostMatches(host, "zhipuai.cn") || hostMatches(host, "z.ai")) return "zhipu";
-  if (hostMatches(host, "minimax.chat") || hostMatches(host, "minimaxi.com") || hostMatches(host, "minimax.io")) return "minimax";
+  if (hostMatches(host, "bigmodel.cn") || hostMatches(host, "zhipuai.cn") || hostMatches(host, "z.ai"))
+    return "zhipu";
+  if (
+    hostMatches(host, "minimax.chat") ||
+    hostMatches(host, "minimaxi.com") ||
+    hostMatches(host, "minimax.io")
+  )
+    return "minimax";
   if (hostMatches(host, "x.ai") || hostMatches(host, "grok.com")) return "xai";
   if (hostMatches(host, "mistral.ai")) return "mistral";
-  if (hostMatches(host, "volces.com") || hostMatches(host, "volcengine.com") || hostMatches(host, "doubao.com")) return "doubao";
+  if (
+    hostMatches(host, "volces.com") ||
+    hostMatches(host, "volcengine.com") ||
+    hostMatches(host, "doubao.com")
+  )
+    return "doubao";
   if (hostMatches(host, "siliconflow.cn") || hostMatches(host, "siliconflow.com")) return "siliconcloud";
   if (hostMatches(host, "hunyuan.cloud.tencent.com")) return "hunyuan";
   if (hostMatches(host, "xf-yun.com") || hostMatches(host, "xfyun.cn")) return "spark";
@@ -114,7 +134,10 @@ function matchBrandByUrl(rawUrl?: string | null): ProviderBrandId | null {
   if (hostMatches(host, "opencode.ai")) return "opencode";
   if (hostMatches(host, "cursor.com") || hostMatches(host, "cursor.sh")) return "cursor";
   if (hostMatches(host, "ollama.com") || hostMatches(host, "ollama.ai")) return "ollama";
-  if ((host === "localhost" || host === "127.0.0.1" || host === "::1" || host === "[::1]") && port === "11434") {
+  if (
+    (host === "localhost" || host === "127.0.0.1" || host === "::1" || host === "[::1]") &&
+    port === "11434"
+  ) {
     return "ollama";
   }
   return null;
@@ -191,7 +214,9 @@ export function matchBrandByModelId(modelId?: string | null): ProviderBrandId | 
  * or a direct Model API profile. Returns `null` when no built-in brand matches
  * (in which case callers can fall back to ACP Registry `iconUrl` or generic icon).
  */
-export function resolveProviderBrand(input: ProviderBrandInput | ProviderInfo | null | undefined): ProviderBrandId | null {
+export function resolveProviderBrand(
+  input: ProviderBrandInput | ProviderInfo | null | undefined
+): ProviderBrandId | null {
   if (!input) return null;
 
   const id = (input.id ?? "").trim().toLowerCase();

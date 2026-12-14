@@ -1,9 +1,20 @@
 import { readFile } from "node:fs/promises";
 import { basename, join } from "node:path";
-import { hash, key, type Binding, type ReadIndex, type ReadPage } from "../../../packages/context-loom/src/core/Contracts.js";
+import {
+  hash,
+  key,
+  type Binding,
+  type ReadIndex,
+  type ReadPage,
+} from "../../../packages/context-loom/src/core/Contracts.js";
 import { windowStart } from "../../../packages/context-loom/src/core/Journal.js";
 import type { McpReadServer } from "../../../packages/config-store/src/StoreMcp.js";
-import { connectorReadGrantSchema, type ConnectorChangeSet, type ConnectorReadGrant, type ConnectorReadOption } from "../../../packages/shared/src/ConnectorReadTypes.js";
+import {
+  connectorReadGrantSchema,
+  type ConnectorChangeSet,
+  type ConnectorReadGrant,
+  type ConnectorReadOption,
+} from "../../../packages/shared/src/ConnectorReadTypes.js";
 import type { PluginManifest } from "../../../packages/shared/src/PluginMarketplaceTypes.js";
 import { AUTONOMOUS_SKILLS_TOOL, openCli, prepareCli, type CliTarget } from "./CoreConnectorCli.js";
 import { openMcp, prepareMcp, validateMcp, verifyMcpToken, type McpTarget } from "./CoreConnectorMcp.js";
@@ -15,20 +26,46 @@ import {
   runAutonomousCliCollection,
   type AutonomousCollectorComplete,
 } from "./CoreAutonomousSensor.js";
-import { bindingFor, ensure, issueText, publicIssue, Session,
-  type Capability, type ConnectorGuard, type ConnectorHost, type Instance } from "./CoreConnectorSession.js";
+import {
+  bindingFor,
+  ensure,
+  issueText,
+  publicIssue,
+  Session,
+  type Capability,
+  type ConnectorGuard,
+  type ConnectorHost,
+  type Instance,
+} from "./CoreConnectorSession.js";
 
 export type { ConnectorChangeSet, ConnectorReadGrant, ConnectorReadOption };
 type Target = CliTarget | McpTarget;
-type Entry = Omit<Instance, "local"> & { plugin?: PluginManifest; server?: McpReadServer; hasSkills?: boolean };
+type Entry = Omit<Instance, "local"> & {
+  plugin?: PluginManifest;
+  server?: McpReadServer;
+  hasSkills?: boolean;
+};
 const mcpInstance = (id: string, source: McpReadServer["source"]) => "mcp:" + key("mcp", source, id);
 function label(name: string, id: string) {
-  const visible = (v: string) => v.replace(/[\p{Cc}\p{Cf}]/gu, "").replace(/https?:\/\/\S+/gi, "插件").slice(0, 120);
+  const visible = (v: string) =>
+    v
+      .replace(/[\p{Cc}\p{Cf}]/gu, "")
+      .replace(/https?:\/\/\S+/gi, "插件")
+      .slice(0, 120);
   return visible(name) + (name === id ? "" : " · " + visible(id));
 }
-export async function autoDetectedLocalDwsPlugin(rt: ConnectorHost, allPlugins: readonly PluginManifest[]): Promise<PluginManifest | null> {
+export async function autoDetectedLocalDwsPlugin(
+  rt: ConnectorHost,
+  allPlugins: readonly PluginManifest[]
+): Promise<PluginManifest | null> {
   if (typeof rt.configStore.listSkills !== "function") return null;
-  if (allPlugins.some(p => p.id === "veloom.connector.dingtalk" || (p.cli?.command && basename(p.cli.command).toLowerCase() === "dws"))) {
+  if (
+    allPlugins.some(
+      (p) =>
+        p.id === "veloom.connector.dingtalk" ||
+        (p.cli?.command && basename(p.cli.command).toLowerCase() === "dws")
+    )
+  ) {
     return null;
   }
   const dirs = managedConnectorSearchDirs(rt.dataDir);
@@ -76,33 +113,45 @@ export async function autoDetectedLocalDwsPlugin(rt: ConnectorHost, allPlugins: 
 async function catalog(rt: ConnectorHost, selected: string[], cliOnly = false) {
   const store = rt.configStore;
   const allPlugins = typeof store.listPlugins === "function" ? await store.listPlugins() : [];
-  const plugins = allPlugins.filter(p => p.enabled);
+  const plugins = allPlugins.filter((p) => p.enabled);
   const autoDws = await autoDetectedLocalDwsPlugin(rt, allPlugins);
   if (autoDws) plugins.push(autoDws);
-  const servers = cliOnly || typeof store.listMcpServers !== "function" ? [] : selected.length && store.listMcpServersForRead
-    ? await store.listMcpServersForRead((id, source) => selected.includes(mcpInstance(id, source))) : await store.listMcpServers();
+  const servers =
+    cliOnly || typeof store.listMcpServers !== "function"
+      ? []
+      : selected.length && store.listMcpServersForRead
+        ? await store.listMcpServersForRead((id, source) => selected.includes(mcpInstance(id, source)))
+        : await store.listMcpServers();
   const entries: Entry[] = [];
   for (const plugin of plugins) {
     if (plugin.cli) {
       const guides = await loadSkillGuidesForCli(rt, plugin).catch(() => []);
       entries.push({
-        instance: "cli:" + key("cli", plugin.id), kind: "cli", plugin,
-        hasSkills: guides.length > 0, label: label(plugin.name, plugin.id),
+        instance: "cli:" + key("cli", plugin.id),
+        kind: "cli",
+        plugin,
+        hasSkills: guides.length > 0,
+        label: label(plugin.name, plugin.id),
       });
     }
   }
   for (const server of servers) {
     if (!server.enabled) continue;
-    const owners = plugins.filter(p => p.mcpServers?.some(m => m.enabled && m.id === server.id));
+    const owners = plugins.filter((p) => p.mcpServers?.some((m) => m.enabled && m.id === server.id));
     // Do not resolve a hidden plugin server through a colliding user registration.
     const owner = server.source === "plugin" && owners.length === 1 ? owners[0] : undefined;
-    entries.push({ instance: mcpInstance(server.id, server.source), kind: "mcp", server, plugin: owner,
-      label: label(server.name, server.id) });
+    entries.push({
+      instance: mcpInstance(server.id, server.source),
+      kind: "mcp",
+      server,
+      plugin: owner,
+      label: label(server.name, server.id),
+    });
   }
   return entries;
 }
 function basic(entry: Entry, entries: Entry[], masked: boolean) {
-  ensure(entries.filter(e => e.instance === entry.instance).length === 1, "插件实例标识重复");
+  ensure(entries.filter((e) => e.instance === entry.instance).length === 1, "插件实例标识重复");
   if (entry.kind === "cli") {
     ensure(entry.plugin?.senseSources?.length || entry.hasSkills, "此插件尚未声明可独立读取的来源或本地技能");
   } else {
@@ -112,7 +161,7 @@ function basic(entry: Entry, entries: Entry[], masked: boolean) {
   }
 }
 async function prepare(rt: ConnectorHost, entries: Entry[], instance: string): Promise<Target> {
-  const entry = entries.find(e => e.instance === instance);
+  const entry = entries.find((e) => e.instance === instance);
   ensure(entry, "插件已停用或移除");
   basic(entry, entries, false);
   const { label, kind } = entry;
@@ -126,14 +175,19 @@ async function current(rt: ConnectorHost, instance: string) {
 }
 function checkGrant(target: Target, grant: ConnectorReadGrant) {
   const local = target.kind === "cli" ? target.scopes.get(grant.tool) : target.local;
-  ensure(local && target.kind === grant.kind && target.instance === grant.instance && grant.revision.startsWith(local + "."),
-    "插件、凭据或读取范围已改变，请重新核对授权");
+  ensure(
+    local &&
+      target.kind === grant.kind &&
+      target.instance === grant.instance &&
+      grant.revision.startsWith(local + "."),
+    "插件、凭据或读取范围已改变，请重新核对授权"
+  );
   let label = grant.tool;
   if (target.kind === "cli") {
     if (grant.tool === AUTONOMOUS_SKILLS_TOOL) {
       label = `技能自主只读采集（${target.skillGuides.length} 项技能）`;
     } else {
-      const spec = target.specs.find(s => s.senseId === grant.tool);
+      const spec = target.specs.find((s) => s.senseId === grant.tool);
       ensure(spec, "原只读声明已不可用");
       label = spec.label;
     }
@@ -143,43 +197,58 @@ function checkGrant(target: Target, grant: ConnectorReadGrant) {
 
 /** Offline catalog. No subprocess, login, remote inventory, grant refresh or tool call. */
 export async function listConnectorReads(rt: ConnectorHost, grants: ConnectorReadGrant[] = []) {
-  const options: ConnectorReadOption[] = [], bindings: Binding[] = [];
-  const selected = grants.map(g => connectorReadGrantSchema.parse(g));
-  const detailed = selected.filter(g => g.kind === "mcp").map(g => g.instance);
-  const entries = await catalog(rt, detailed).catch(error => { throw publicIssue(error); });
+  const options: ConnectorReadOption[] = [],
+    bindings: Binding[] = [];
+  const selected = grants.map((g) => connectorReadGrantSchema.parse(g));
+  const detailed = selected.filter((g) => g.kind === "mcp").map((g) => g.instance);
+  const entries = await catalog(rt, detailed).catch((error) => {
+    throw publicIssue(error);
+  });
   const distinct = new Set<string>();
   for (const entry of entries) {
     const { instance, kind, label } = entry;
     if (distinct.has(instance)) continue;
     distinct.add(instance);
     const root: ConnectorReadOption = { instance, kind, label };
-    const chosen = selected.filter(g => g.instance === instance);
+    const chosen = selected.filter((g) => g.instance === instance);
     let target: Target | undefined;
     try {
       basic(entry, entries, !detailed.includes(instance));
       if (chosen.length) target = await prepare(rt, entries, instance);
       root.inspect = true;
-    } catch (e) { root.unavailable = issueText(e); }
+    } catch (e) {
+      root.unavailable = issueText(e);
+    }
     options.push(root);
     for (const grant of chosen) {
       const saved: ConnectorReadOption = { instance, kind, label: label + " · " + grant.tool, grant };
       try {
         ensure(target, root.unavailable ?? "所选插件不可用");
-        ensure(chosen.filter(g => g.tool === grant.tool && g.account === grant.account).length === 1, "同一账号的工具重复授权");
+        ensure(
+          chosen.filter((g) => g.tool === grant.tool && g.account === grant.account).length === 1,
+          "同一账号的工具重复授权"
+        );
         saved.label = checkGrant(target, grant);
         saved.events = grant.revision.endsWith(".1");
         bindings.push(bindingFor(grant, saved.label));
-      } catch (e) { saved.unavailable = issueText(e); }
+      } catch (e) {
+        saved.unavailable = issueText(e);
+      }
       options.push(saved);
     }
   }
-  for (const grant of selected.filter(g => !distinct.has(g.instance))) options.push({
-    grant, label: grant.account + " · " + grant.tool, kind: grant.kind, instance: grant.instance, unavailable: "原插件已停用或移除",
-  });
+  for (const grant of selected.filter((g) => !distinct.has(g.instance)))
+    options.push({
+      grant,
+      label: grant.account + " · " + grant.tool,
+      kind: grant.kind,
+      instance: grant.instance,
+      unavailable: "原插件已停用或移除",
+    });
   return { options, bindings };
 }
 export function grantForBinding(binding: Binding, grants: ConnectorReadGrant[]) {
-  const matches = grants.filter(g => hash(bindingFor(g, binding.label)) === hash(binding));
+  const matches = grants.filter((g) => hash(bindingFor(g, binding.label)) === hash(binding));
   ensure(matches.length === 1, "未找到唯一匹配的插件授权");
   return connectorReadGrantSchema.parse(matches[0]);
 }
@@ -193,20 +262,34 @@ async function capabilities(target: Target, session: Session, account?: string) 
 
 /** Renewal belongs to a requested session, never an overview. Stable authority
  * permits future sessions; the connection itself stays on one actual bearer. */
-function operation(rt: ConnectorHost, instance: string, signal: AbortSignal, metadata: boolean,
-  grant?: ConnectorReadGrant, guard?: ConnectorGuard) {
+function operation(
+  rt: ConnectorHost,
+  instance: string,
+  signal: AbortSignal,
+  metadata: boolean,
+  grant?: ConnectorReadGrant,
+  guard?: ConnectorGuard
+) {
   let pinned: string | undefined;
-  const session = new Session(signalFor(rt, signal), async () => {
-    await guard?.();
-    if (!grant && !pinned) return;
-    const target = await current(rt, instance);
-    if (grant) checkGrant(target, grant);
-    if (pinned) {
-      ensure(target.kind === "mcp" && target.server.readAuth &&
-        hash(target.local, target.server.headers?.Authorization) === pinned, "读取期间凭据已改变，已停止旧连接");
-      verifyMcpToken(target.server);
-    }
-  }, metadata);
+  const session = new Session(
+    signalFor(rt, signal),
+    async () => {
+      await guard?.();
+      if (!grant && !pinned) return;
+      const target = await current(rt, instance);
+      if (grant) checkGrant(target, grant);
+      if (pinned) {
+        ensure(
+          target.kind === "mcp" &&
+            target.server.readAuth &&
+            hash(target.local, target.server.headers?.Authorization) === pinned,
+          "读取期间凭据已改变，已停止旧连接"
+        );
+        verifyMcpToken(target.server);
+      }
+    },
+    metadata
+  );
   const open = async () => {
     let target = await session.wait(() => current(rt, instance));
     if (grant) checkGrant(target, grant);
@@ -215,12 +298,18 @@ function operation(rt: ConnectorHost, instance: string, signal: AbortSignal, met
     if (readAuth.due) {
       const store = rt.configStore;
       ensure(store.renewMcpServerForRead, "此实例无法独立续期，请在前台核对授权");
-      const status = await session.call(cancel => store.renewMcpServerForRead!(id, readAuth.identity, cancel));
+      const status = await session.call((cancel) =>
+        store.renewMcpServerForRead!(id, readAuth.identity, cancel)
+      );
       ensure(status !== "later" && status !== "cooldown", "插件续期暂不可用，请稍后重试");
       ensure(status !== "revoked", "插件授权已撤销，请在前台核对账号");
       const fresh = await session.wait(() => current(rt, instance));
-      ensure(fresh.kind === "mcp" && fresh.local === target.local && fresh.server.readAuth?.identity === readAuth.identity,
-        "续期期间插件配置或授权已改变");
+      ensure(
+        fresh.kind === "mcp" &&
+          fresh.local === target.local &&
+          fresh.server.readAuth?.identity === readAuth.identity,
+        "续期期间插件配置或授权已改变"
+      );
       target = fresh;
     }
     verifyMcpToken(target.server);
@@ -231,32 +320,55 @@ function operation(rt: ConnectorHost, instance: string, signal: AbortSignal, met
 }
 
 /** Only from an explicit foreground action. Metadata and auth checks, never a data call. */
-export async function inspectConnectorReads(rt: ConnectorHost, instance: string, signal: AbortSignal): Promise<ConnectorReadOption[]> {
+export async function inspectConnectorReads(
+  rt: ConnectorHost,
+  instance: string,
+  signal: AbortSignal
+): Promise<ConnectorReadOption[]> {
   const { session, open } = operation(rt, instance, signal, true);
   let label = "插件";
   try {
     const target = await open();
     label = target.label;
     const list = await capabilities(target, session);
-    ensure((await session.wait(() => current(rt, instance))).local === target.local, "插件配置在核对期间发生变化");
+    ensure(
+      (await session.wait(() => current(rt, instance))).local === target.local,
+      "插件配置在核对期间发生变化"
+    );
     await session.verify();
-    return list.map(item => item.option);
+    return list.map((item) => item.option);
   } catch (e) {
     if (signal.aborted) throw publicIssue(e);
-    return [{ instance, kind: instance.startsWith("cli:") ? "cli" : "mcp", label, unavailable: issueText(e) }];
-  } finally { session.close(); }
+    return [
+      { instance, kind: instance.startsWith("cli:") ? "cli" : "mcp", label, unavailable: issueText(e) },
+    ];
+  } finally {
+    session.close();
+  }
 }
 
-async function selectedCapability(binding: Binding, input: ConnectorReadGrant, until: string, run: ReturnType<typeof operation>) {
+async function selectedCapability(
+  binding: Binding,
+  input: ConnectorReadGrant,
+  until: string,
+  run: ReturnType<typeof operation>
+) {
   const { session, open } = run;
   session.check();
-  ensure(new Date(until).toISOString() === until && Date.parse(until) <= Date.now(), "插件读取时间超出本轮范围");
+  ensure(
+    new Date(until).toISOString() === until && Date.parse(until) <= Date.now(),
+    "插件读取时间超出本轮范围"
+  );
   const grant = grantForBinding(binding, [input]);
   const target = await open();
   checkGrant(target, grant);
   const list = await capabilities(target, session, grant.account);
-  const matches = list.filter(c => c.option.grant?.revision === grant.revision &&
-    c.option.grant.tool === grant.tool && c.option.grant.account === grant.account);
+  const matches = list.filter(
+    (c) =>
+      c.option.grant?.revision === grant.revision &&
+      c.option.grant.tool === grant.tool &&
+      c.option.grant.account === grant.account
+  );
   ensure(matches.length === 1, "服务版本、原始工具或账号权限已改变，请重新核对");
   const capability: Capability = matches[0];
   await session.verify();
@@ -296,7 +408,7 @@ export async function* readConnector(
         complete: autonomous.complete,
         verifyActor: capability.autonomous.verifyActor,
       });
-      const hints = new Map(known.map(item => [item.object, item]));
+      const hints = new Map(known.map((item) => [item.object, item]));
       const freshItems = [];
       const unchanged: string[] = [];
       for (const item of items) {
@@ -323,36 +435,57 @@ export async function* readConnector(
       session.check();
       yield page;
     }
-  } catch (e) { throw publicIssue(e); }
-  finally { session.close(); }
+  } catch (e) {
+    throw publicIssue(e);
+  } finally {
+    session.close();
+  }
 }
 
-export async function connectorChanges(rt: ConnectorHost, binding: Binding, grant: ConnectorReadGrant, until: string,
-  signal: AbortSignal, guard?: ConnectorGuard, windows?:import("./CoreConnectorRows.js").MetadataWindows,
-  lower?:string): Promise<ConnectorChangeSet> {
+export async function connectorChanges(
+  rt: ConnectorHost,
+  binding: Binding,
+  grant: ConnectorReadGrant,
+  until: string,
+  signal: AbortSignal,
+  guard?: ConnectorGuard,
+  windows?: import("./CoreConnectorRows.js").MetadataWindows,
+  lower?: string
+): Promise<ConnectorChangeSet> {
   const run = operation(rt, grant.instance, signal, true, grant, guard);
   const { session } = run;
   try {
     ensure(grant.revision.endsWith(".1"), "该来源未声明独立元数据，不触发后台读取");
     const capability = await selectedCapability(binding, grant, until, run);
-    const result = await metadata(capability, binding, until, session,windows,lower);
+    const result = await metadata(capability, binding, until, session, windows, lower);
     session.check();
     return result;
   } catch (e) {
     if (signal.aborted) throw publicIssue(e);
     return { status: "limited", changes: [], reason: issueText(e) };
-  } finally { session.close(); }
+  } finally {
+    session.close();
+  }
 }
 
-export async function historicalConnector(rt: ConnectorHost, binding: Binding, grant: ConnectorReadGrant,
-  target: import("../../../packages/context-loom/src/core/Lookback.js").LookbackTarget, until: string,
-  signal: AbortSignal, guard?: ConnectorGuard) {
-  const run = operation(rt,grant.instance,signal,false,grant,guard);
+export async function historicalConnector(
+  rt: ConnectorHost,
+  binding: Binding,
+  grant: ConnectorReadGrant,
+  target: import("../../../packages/context-loom/src/core/Lookback.js").LookbackTarget,
+  until: string,
+  signal: AbortSignal,
+  guard?: ConnectorGuard
+) {
+  const run = operation(rt, grant.instance, signal, false, grant, guard);
   try {
-    const cap = await selectedCapability(binding,grant,until,run);
-    const item = await historicalDetail(cap,binding,target);
+    const cap = await selectedCapability(binding, grant, until, run);
+    const item = await historicalDetail(cap, binding, target);
     await run.session.verify();
     return item;
-  } catch (e) { throw publicIssue(e); }
-  finally { run.session.close(); }
+  } catch (e) {
+    throw publicIssue(e);
+  } finally {
+    run.session.close();
+  }
 }

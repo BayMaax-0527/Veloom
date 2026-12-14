@@ -31,11 +31,7 @@ function preferredScrollBehavior(): ScrollBehavior {
     : "smooth";
 }
 
-export function ChatTurnNavigator({
-  items,
-  scrollContainerRef,
-  onJumpToTurn,
-}: ChatTurnNavigatorProps) {
+export function ChatTurnNavigator({ items, scrollContainerRef, onJumpToTurn }: ChatTurnNavigatorProps) {
   const [activeTurn, setActiveTurn] = useState<number | null>(() =>
     items.length > 0 ? items[items.length - 1].turn : null
   );
@@ -68,9 +64,7 @@ export function ChatTurnNavigator({
 
     let chosen = items[0].turn;
     for (const item of items) {
-      const el = scroller.querySelector<HTMLElement>(
-        `[data-turn-anchor="${CSS.escape(item.messageId)}"]`
-      );
+      const el = scroller.querySelector<HTMLElement>(`[data-turn-anchor="${CSS.escape(item.messageId)}"]`);
       if (!el) continue;
       const top = el.getBoundingClientRect().top;
       if (top <= anchorY) {
@@ -138,9 +132,7 @@ export function ChatTurnNavigator({
     (item: ChatTurnRailItem) => {
       const scroller = scrollContainerRef.current;
       if (scroller) {
-        const el = scroller.querySelector<HTMLElement>(
-          `[data-turn-anchor="${CSS.escape(item.messageId)}"]`
-        );
+        const el = scroller.querySelector<HTMLElement>(`[data-turn-anchor="${CSS.escape(item.messageId)}"]`);
         if (el) {
           el.scrollIntoView({ behavior: preferredScrollBehavior(), block: "start" });
         }
@@ -214,12 +206,8 @@ export function ChatTurnNavigator({
             className="vl-turn-preview"
             style={{ "--turn-preview-center": `${previewCenterY}px` } as CSSProperties}
           >
-            <div className="vl-turn-preview-prompt">
-              {preview.prompt || `第 ${preview.turn} 轮对话`}
-            </div>
-            {preview.response && (
-              <div className="vl-turn-preview-response">{preview.response}</div>
-            )}
+            <div className="vl-turn-preview-prompt">{preview.prompt || `第 ${preview.turn} 轮对话`}</div>
+            {preview.response && <div className="vl-turn-preview-response">{preview.response}</div>}
           </div>
         )}
       </nav>

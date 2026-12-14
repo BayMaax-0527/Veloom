@@ -46,7 +46,9 @@ interface Props {
   onMoveToGroup: (sessionId: string, groupId: string | null) => Promise<void>;
   onDeleteSession: (sessionId: string) => Promise<void>;
   onReorderSession: (sourceId: string, targetId: string) => Promise<void>;
-  onUpdateOrganization: (patch: Partial<Pick<ConversationOrganization, "grouped" | "order" | "archive">>) => Promise<void>;
+  onUpdateOrganization: (
+    patch: Partial<Pick<ConversationOrganization, "grouped" | "order" | "archive">>
+  ) => Promise<void>;
   onCreateGroup: (name: string) => Promise<void>;
   onRenameGroup: (groupId: string, name: string) => Promise<void>;
   onRemoveGroup: (groupId: string) => Promise<void>;
@@ -65,7 +67,13 @@ function buildSections(sessions: SessionRecord[], org: ConversationOrganization)
   const pinned = rows.filter((s) => s.pinned && !s.archived);
   const rest = rows.filter((s) => !(s.pinned && !s.archived));
 
-  const sections: Array<{ id: string; name: string; isCustomGroup?: boolean; group?: ConversationGroup; rows: SessionRecord[] }> = [];
+  const sections: Array<{
+    id: string;
+    name: string;
+    isCustomGroup?: boolean;
+    group?: ConversationGroup;
+    rows: SessionRecord[];
+  }> = [];
   if (pinned.length > 0) {
     sections.push({ id: "pinned", name: "置顶", rows: pinned });
   }
@@ -106,8 +114,18 @@ export function ConversationSidebar(props: Props) {
   const [projectMenuOpen, setProjectMenuOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [orgMenuOpen, setOrgMenuOpen] = useState(false);
-  const [openRowMenu, setOpenRowMenu] = useState<{ id: string; top?: number; bottom?: number; left: number } | null>(null);
-  const [openGroupMenu, setOpenGroupMenu] = useState<{ id: string; top?: number; bottom?: number; left: number } | null>(null);
+  const [openRowMenu, setOpenRowMenu] = useState<{
+    id: string;
+    top?: number;
+    bottom?: number;
+    left: number;
+  } | null>(null);
+  const [openGroupMenu, setOpenGroupMenu] = useState<{
+    id: string;
+    top?: number;
+    bottom?: number;
+    left: number;
+  } | null>(null);
   const openRowMenuId = openRowMenu?.id ?? null;
   const openGroupMenuId = openGroupMenu?.id ?? null;
 
@@ -122,7 +140,9 @@ export function ConversationSidebar(props: Props) {
     return { top: rect.bottom + 4, left };
   }
 
-  const [groupModal, setGroupModal] = useState<{ mode: "create" | "edit"; group?: ConversationGroup } | null>(null);
+  const [groupModal, setGroupModal] = useState<{ mode: "create" | "edit"; group?: ConversationGroup } | null>(
+    null
+  );
   const [groupName, setGroupName] = useState("");
   const [renameModal, setRenameModal] = useState<SessionRecord | null>(null);
   const [renameValue, setRenameValue] = useState("");
@@ -232,12 +252,7 @@ export function ConversationSidebar(props: Props) {
 
       {/* Primary action: New conversation */}
       <div className="vl-home-actions">
-        <button
-          type="button"
-          className="vl-nav-row"
-          disabled={!activeProject}
-          onClick={props.onNewSession}
-        >
+        <button type="button" className="vl-nav-row" disabled={!activeProject} onClick={props.onNewSession}>
           <SquarePen size={17} />
           <span>新建对话</span>
         </button>
@@ -504,7 +519,10 @@ export function ConversationSidebar(props: Props) {
                     e.dataTransfer.effectAllowed = "move";
                   }}
                   onDragOver={(e) => {
-                    if (organization.order === "manual" && Array.from(e.dataTransfer.types).includes("application/x-veloom-session")) {
+                    if (
+                      organization.order === "manual" &&
+                      Array.from(e.dataTransfer.types).includes("application/x-veloom-session")
+                    ) {
                       e.preventDefault();
                       e.dataTransfer.dropEffect = "move";
                     }
@@ -544,7 +562,8 @@ export function ConversationSidebar(props: Props) {
                             setOpenRowMenu(null);
                           } else {
                             const estimatedH =
-                              168 + (organization.groups.length > 0 ? 48 + organization.groups.length * 32 : 0);
+                              168 +
+                              (organization.groups.length > 0 ? 48 + organization.groups.length * 32 : 0);
                             const pos = computePortalMenuPos(e.currentTarget, estimatedH);
                             setOpenRowMenu({ id: item.id, ...pos });
                           }

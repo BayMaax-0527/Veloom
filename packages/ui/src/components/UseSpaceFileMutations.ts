@@ -87,7 +87,14 @@ export function createSpaceFileMutations(ctx: SpaceFileMutationsInput) {
         await refreshFiles();
         const rel = fullPath.slice(projectRoot.length).replace(/^\/+/, "");
         await openEntry(
-          { name: fileName, path: fullPath, relativePath: rel, isDirectory: false, size: starter.length, ext: ".md" },
+          {
+            name: fileName,
+            path: fullPath,
+            relativePath: rel,
+            isDirectory: false,
+            size: starter.length,
+            ext: ".md",
+          },
           "rich"
         );
         return;

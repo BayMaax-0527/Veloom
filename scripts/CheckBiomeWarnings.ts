@@ -56,8 +56,7 @@ export function checkBiomeWarnings(
   };
 }
 
-const isMainEntry =
-  process.argv[1] && resolve(process.argv[1]) === resolve(fileURLToPath(import.meta.url));
+const isMainEntry = process.argv[1] && resolve(process.argv[1]) === resolve(fileURLToPath(import.meta.url));
 
 if (isMainEntry) {
   const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");

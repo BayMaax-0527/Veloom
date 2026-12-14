@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { MarketplacePluginItem, McpServerConfig, PluginManifest, ProviderInfo } from "../packages/shared/src/Types.js";
+import type {
+  MarketplacePluginItem,
+  McpServerConfig,
+  PluginManifest,
+  ProviderInfo,
+} from "../packages/shared/src/Types.js";
 import {
   buildInstalledPluginEntries,
   buildInstalledPluginGroups,
@@ -10,13 +15,35 @@ import {
 import type { InstalledPluginEntry } from "../packages/ui/src/components/PluginsSidebar.js";
 
 test("market cards attach MCP metadata only to the server explicitly marked installed", () => {
-  const item: MarketplacePluginItem = { id: "registry:docs", name: "docs", displayName: "资料库", shortDescription: "搜索", category: "知识与文档",
-    sourceId: "registry", sourceName: "Registry", sourceKind: "mcp_registry", engineScope: "all", capabilities: ["mcp"], installed: true,
-    installedMcpId: "installed", installSpec: { kind: "mcp_http", url: "https://test.invalid/mcp" } };
+  const item: MarketplacePluginItem = {
+    id: "registry:docs",
+    name: "docs",
+    displayName: "资料库",
+    shortDescription: "搜索",
+    category: "知识与文档",
+    sourceId: "registry",
+    sourceName: "Registry",
+    sourceKind: "mcp_registry",
+    engineScope: "all",
+    capabilities: ["mcp"],
+    installed: true,
+    installedMcpId: "installed",
+    installSpec: { kind: "mcp_http", url: "https://test.invalid/mcp" },
+  };
   const mcpServers: McpServerConfig[] = ["manual-same-name", "installed"].map((id) => ({
-    id, name: "docs", url: "https://test.invalid/mcp", transport: "http", enabled: true, source: "user",
+    id,
+    name: "docs",
+    url: "https://test.invalid/mcp",
+    transport: "http",
+    enabled: true,
+    source: "user",
   }));
-  const entries = buildInstalledPluginEntries({ plugins: [], mcpServers, authProbes: {}, catalog: {items: [item], sources: [], discoveredInstalled: [], fetchedAt: ""} });
+  const entries = buildInstalledPluginEntries({
+    plugins: [],
+    mcpServers,
+    authProbes: {},
+    catalog: { items: [item], sources: [], discoveredInstalled: [], fetchedAt: "" },
+  });
   assert.equal(entries[0].marketplaceItem, undefined);
   assert.equal(entries[0].sourceName, "本机配置");
   assert.equal(entries[0].authState, "checking");
@@ -78,10 +105,62 @@ test("CLI plugins use one unified presentation and auth probe lifecycle without 
 
 test("buildInstalledPluginGroups groups universal plugins and only configured ready CLIs", () => {
   const providers = [
-    { id: "antigravity", label: "Antigravity", vendor: "Google", protocol: "acp-native", kind: "acp", cliInstalled: true, cliPath: "/usr/local/bin/agy", cliVersion: "1.0", adapterAvailable: true, launchCommand: "agy", launchArgs: [], ready: true },
-    { id: "codex", label: "Codex", vendor: "OpenAI", protocol: "acp-adapter", kind: "acp", cliInstalled: true, cliPath: "/usr/local/bin/codex", cliVersion: "1.0", adapterAvailable: true, launchCommand: "codex-acp", launchArgs: [], ready: true },
-    { id: "claude", label: "Claude Code", vendor: "Anthropic", protocol: "acp-adapter", kind: "acp", cliInstalled: false, cliPath: null, cliVersion: null, adapterAvailable: false, launchCommand: null, launchArgs: [], ready: false },
-    { id: "api:openai", label: "OpenAI API", vendor: "OpenAI", protocol: "api-openai", kind: "api", cliInstalled: false, cliPath: null, cliVersion: null, adapterAvailable: true, launchCommand: null, launchArgs: [], ready: true },
+    {
+      id: "antigravity",
+      label: "Antigravity",
+      vendor: "Google",
+      protocol: "acp-native",
+      kind: "acp",
+      cliInstalled: true,
+      cliPath: "/usr/local/bin/agy",
+      cliVersion: "1.0",
+      adapterAvailable: true,
+      launchCommand: "agy",
+      launchArgs: [],
+      ready: true,
+    },
+    {
+      id: "codex",
+      label: "Codex",
+      vendor: "OpenAI",
+      protocol: "acp-adapter",
+      kind: "acp",
+      cliInstalled: true,
+      cliPath: "/usr/local/bin/codex",
+      cliVersion: "1.0",
+      adapterAvailable: true,
+      launchCommand: "codex-acp",
+      launchArgs: [],
+      ready: true,
+    },
+    {
+      id: "claude",
+      label: "Claude Code",
+      vendor: "Anthropic",
+      protocol: "acp-adapter",
+      kind: "acp",
+      cliInstalled: false,
+      cliPath: null,
+      cliVersion: null,
+      adapterAvailable: false,
+      launchCommand: null,
+      launchArgs: [],
+      ready: false,
+    },
+    {
+      id: "api:openai",
+      label: "OpenAI API",
+      vendor: "OpenAI",
+      protocol: "api-openai",
+      kind: "api",
+      cliInstalled: false,
+      cliPath: null,
+      cliVersion: null,
+      adapterAvailable: true,
+      launchCommand: null,
+      launchArgs: [],
+      ready: true,
+    },
   ] as ProviderInfo[];
 
   const base = {
@@ -97,14 +176,32 @@ test("buildInstalledPluginGroups groups universal plugins and only configured re
   };
   const entries: InstalledPluginEntry[] = [
     { ...base, key: "veloom:cal", displayName: "日历", engineScope: "all" },
-    { ...base, key: "ext:agy-gmail", displayName: "Gmail", sourceKind: "antigravity", engineScope: "antigravity" },
-    { ...base, key: "ext:codex-chrome", displayName: "Chrome", sourceKind: "codex", engineScope: "codex", authState: "needs_login" },
+    {
+      ...base,
+      key: "ext:agy-gmail",
+      displayName: "Gmail",
+      sourceKind: "antigravity",
+      engineScope: "antigravity",
+    },
+    {
+      ...base,
+      key: "ext:codex-chrome",
+      displayName: "Chrome",
+      sourceKind: "codex",
+      engineScope: "codex",
+      authState: "needs_login",
+    },
     { ...base, key: "ext:codex-docs", displayName: "Documents", sourceKind: "codex", engineScope: "codex" },
   ];
 
   const groups = buildInstalledPluginGroups(entries, providers);
   assert.deepEqual(
-    groups.map((g) => ({ id: g.id, label: g.label, count: g.entries.length, needsActionCount: g.needsActionCount })),
+    groups.map((g) => ({
+      id: g.id,
+      label: g.label,
+      count: g.entries.length,
+      needsActionCount: g.needsActionCount,
+    })),
     [
       { id: "common", label: "通用插件", count: 1, needsActionCount: 0 },
       { id: "antigravity", label: "Antigravity", count: 1, needsActionCount: 0 },

@@ -1,13 +1,6 @@
 import type React from "react";
 import { useMemo } from "react";
-import {
-  BookMarked,
-  Briefcase,
-  Layers,
-  Lightbulb,
-  Users,
-  Wrench,
-} from "lucide-react";
+import { BookMarked, Briefcase, Layers, Lightbulb, Users, Wrench } from "lucide-react";
 import { LoomGraphIcon } from "./LoomGraphIcon.js";
 import type { LoomDocRole, ProjectRecord } from "../../../shared/src/Types.js";
 import type { LoomSubView, LoomWorkspaceSnapshot } from "./LoomWorkbenchV2View.js";

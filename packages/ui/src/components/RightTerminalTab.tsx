@@ -104,7 +104,10 @@ export function RightTerminalTab({
     termRef.current = term;
     fitRef.current = fit;
 
-    const earlyEvents = new Map<string, Array<{ type: "data"; data: string } | { type: "exit"; exitCode: number }>>();
+    const earlyEvents = new Map<
+      string,
+      Array<{ type: "data"; data: string } | { type: "exit"; exitCode: number }>
+    >();
     const applyTerminalEvent = (ev: { type: "data"; data: string } | { type: "exit"; exitCode: number }) => {
       if (ev.type === "data") {
         term.write(ev.data);

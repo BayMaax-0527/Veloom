@@ -16,7 +16,9 @@ test("a project from an existing database retains its history and scheduled sett
     try {
       old.exec(`CREATE TABLE projects (id TEXT PRIMARY KEY, name TEXT NOT NULL, path TEXT NOT NULL UNIQUE,
         created_at TEXT NOT NULL, last_opened_at TEXT NOT NULL)`);
-      old.prepare("INSERT INTO projects VALUES (?, ?, ?, ?, ?)").run("old", "原项目名", dir, created, created);
+      old
+        .prepare("INSERT INTO projects VALUES (?, ?, ?, ?, ?)")
+        .run("old", "原项目名", dir, created, created);
     } finally {
       old.close();
     }
@@ -25,7 +27,13 @@ test("a project from an existing database retains its history and scheduled sett
     assert.equal(project.id, "old");
     const session = db.createSession(project.id, "codex", "会话");
     const message = db.addMessage({ sessionId: session.id, role: "user", content: "历史记录" });
-    const input = { projectId: project.id, name: "已启用", cron: "0 9 * * *", prompt: "报告", providerId: "codex" } as const;
+    const input = {
+      projectId: project.id,
+      name: "已启用",
+      cron: "0 9 * * *",
+      prompt: "报告",
+      providerId: "codex",
+    } as const;
     const enabled = db.upsertScheduledTask({ ...input, enabled: true });
     const disabled = db.upsertScheduledTask({ ...input, name: "已停用", enabled: false });
     db.grantScheduledRead(enabled.id, "read-note");
@@ -40,15 +48,24 @@ test("a project from an existing database retains its history and scheduled sett
     assert.deepEqual(db.listProjects(), []);
     assert.equal(db.listProjects({ includeHidden: true })[0]?.id, project.id);
     assert.deepEqual(db.searchMessages("历史记录"), []);
-    assert.deepEqual(db.listAllEnabledScheduledTasks().map((t) => t.id), [enabled.id]);
+    assert.deepEqual(
+      db.listAllEnabledScheduledTasks().map((t) => t.id),
+      [enabled.id]
+    );
     const reopened = db.upsertProject("目录名", dir);
     assert.equal(reopened.id, project.id);
     assert.equal(reopened.name, project.name);
     assert.equal(reopened.createdAt, created);
     assert.deepEqual(db.listProjects(), [reopened]);
     assert.equal(db.listSessions(project.id)[0]?.id, session.id);
-    assert.deepEqual(db.listMessages(session.id).map((m) => [m.id, m.content]), [[message.id, message.content]]);
-    assert.deepEqual(db.searchMessages("历史记录").map((hit) => hit.messageId), [message.id]);
+    assert.deepEqual(
+      db.listMessages(session.id).map((m) => [m.id, m.content]),
+      [[message.id, message.content]]
+    );
+    assert.deepEqual(
+      db.searchMessages("历史记录").map((hit) => hit.messageId),
+      [message.id]
+    );
     assert.equal(db.getScheduledTask(enabled.id)?.enabled, true);
     assert.equal(db.getScheduledTask(disabled.id)?.enabled, false);
     assert.equal(db.listTaskRuns(enabled.id)[0]?.output, "报告内容");
@@ -76,9 +93,18 @@ test("global search selects the newest match per session before limiting FTS and
 
     // FTS case folds Ä; SQLite LIKE only folds ASCII. A literal '%' exercises the substring path.
     for (const query of ["äpfel", "%"]) {
-      assert.deepEqual(db.searchMessages(query, large.id, 10).map((h) => h.messageId), [lastId, singleHit.id]);
-      assert.deepEqual(db.searchMessages(query, small.id, 10).map((h) => h.sessionId), [single.id, crowded.id]);
-      assert.deepEqual(db.searchMessages(query, large.id, 1).map((h) => h.sessionId), [crowded.id]);
+      assert.deepEqual(
+        db.searchMessages(query, large.id, 10).map((h) => h.messageId),
+        [lastId, singleHit.id]
+      );
+      assert.deepEqual(
+        db.searchMessages(query, small.id, 10).map((h) => h.sessionId),
+        [single.id, crowded.id]
+      );
+      assert.deepEqual(
+        db.searchMessages(query, large.id, 1).map((h) => h.sessionId),
+        [crowded.id]
+      );
     }
   } finally {
     db.close();

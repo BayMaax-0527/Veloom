@@ -13,11 +13,7 @@ export const Switch = React.forwardRef<HTMLButtonElement, SwitchProps>(function 
   { size = "md", className, ...rest },
   ref
 ) {
-  const classes = [
-    styles.root,
-    size === "sm" ? styles.sizeSm : styles.sizeMd,
-    className ?? "",
-  ]
+  const classes = [styles.root, size === "sm" ? styles.sizeSm : styles.sizeMd, className ?? ""]
     .filter(Boolean)
     .join(" ");
 

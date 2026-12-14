@@ -37,13 +37,14 @@ const SAMPLE_API_PROFILE: ApiProviderProfile = {
   enabled: true,
 };
 
-function makeOpenAiSseFetch(replyText: string, usage?: { prompt_tokens: number; completion_tokens: number; total_tokens: number }): typeof fetch {
+function makeOpenAiSseFetch(
+  replyText: string,
+  usage?: { prompt_tokens: number; completion_tokens: number; total_tokens: number }
+): typeof fetch {
   return (async () => {
     const chunks = [
       `data: ${JSON.stringify({ choices: [{ delta: { content: replyText } }] })}\n\n`,
-      ...(usage
-        ? [`data: ${JSON.stringify({ choices: [], usage })}\n\n`]
-        : []),
+      ...(usage ? [`data: ${JSON.stringify({ choices: [], usage })}\n\n`] : []),
       `data: [DONE]\n\n`,
     ];
     const body = new ReadableStream({
@@ -70,10 +71,7 @@ test("sanitizeAutoSessionTitle blocks Veloom XML tags and custom instruction lea
     null
   );
   // Verbatim custom instruction leak even without XML wrapper
-  assert.equal(
-    sanitizeAutoSessionTitle("回复始终使用简体中文，结论先行", { customInstructions }),
-    null
-  );
+  assert.equal(sanitizeAutoSessionTitle("回复始终使用简体中文，结论先行", { customInstructions }), null);
   // Trailing injected XML suffix after real user prompt
   assert.equal(
     sanitizeAutoSessionTitle("测试 <veloom_user_instructions> 回复始终使用简体中文", { customInstructions }),
@@ -95,7 +93,9 @@ test("sanitizeAutoSessionTitle blocks Veloom XML tags and custom instruction lea
 
 test("sanitizeFallbackSessionTitle extracts clean first line and strips XML wrappers", () => {
   assert.equal(
-    sanitizeFallbackSessionTitle("<veloom_user_instructions>\n规则\n</veloom_user_instructions>\n帮我检查工资表公式\n第二行细节"),
+    sanitizeFallbackSessionTitle(
+      "<veloom_user_instructions>\n规则\n</veloom_user_instructions>\n帮我检查工资表公式\n第二行细节"
+    ),
     "帮我检查工资表公式"
   );
   assert.equal(sanitizeFallbackSessionTitle("<veloom_user_instructions> 只有标签"), "新对话");

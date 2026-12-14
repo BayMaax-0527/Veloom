@@ -216,11 +216,13 @@ export class ConfigStore {
   async loomSwitches() {
     const state = await readPluginState(this.pluginStatePath);
     const excluded = state.settings["veloom.context-loom"]?.loomDir;
-    return { enabled: state.enabled["veloom.context-loom"] === true,
+    return {
+      enabled: state.enabled["veloom.context-loom"] === true,
       // One-way exclusion only. Never resolve old data, expose the path in a manifest or import a registry.
       excludedRoot: typeof excluded === "string" ? excluded.trim() : "",
       calendarEnabled: state.enabled["veloom.connector.calendar"] !== false,
-      mailEnabled: state.enabled["veloom.connector.mail"] !== false };
+      mailEnabled: state.enabled["veloom.connector.mail"] !== false,
+    };
   }
 
   listPlugins(includeMcpSecrets = false): Promise<PluginManifest[]> {
@@ -323,7 +325,13 @@ export class ConfigStore {
   }
 
   toggleApiProfile(id: string, enabled: boolean): Promise<ApiProviderProfile[]> {
-    return toggleApiProfileOp(this.apiProvidersPath, this.secretCodec, (op) => this.serialize(op), id, enabled);
+    return toggleApiProfileOp(
+      this.apiProvidersPath,
+      this.secretCodec,
+      (op) => this.serialize(op),
+      id,
+      enabled
+    );
   }
 
   listMarketplaceSources(): Promise<MarketplaceSourceConfig[]> {
@@ -335,7 +343,13 @@ export class ConfigStore {
   }
 
   toggleMarketplaceSource(id: string, enabled: boolean): Promise<MarketplaceSourceConfig[]> {
-    return toggleMarketplaceSourceOp(this.configDir, this.marketplacesPath, (op) => this.serialize(op), id, enabled);
+    return toggleMarketplaceSourceOp(
+      this.configDir,
+      this.marketplacesPath,
+      (op) => this.serialize(op),
+      id,
+      enabled
+    );
   }
 
   removeMarketplaceSource(id: string): Promise<MarketplaceSourceConfig[]> {
@@ -382,7 +396,10 @@ export class ConfigStore {
     return upsertCalendarFeedOp(this.connectorsContext(), input);
   }
 
-  updateCalendarFeedStatus(id: string, patch: { lastSyncAt?: string | null; lastError?: string | null }): Promise<void> {
+  updateCalendarFeedStatus(
+    id: string,
+    patch: { lastSyncAt?: string | null; lastError?: string | null }
+  ): Promise<void> {
     return updateCalendarFeedStatusOp(this.connectorsContext(), id, patch);
   }
 

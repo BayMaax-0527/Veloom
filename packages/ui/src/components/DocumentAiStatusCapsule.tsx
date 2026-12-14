@@ -1,4 +1,3 @@
-
 import { Check, ChevronRight, MessageSquare } from "lucide-react";
 
 export type DocumentAiPhase = "running" | "ready" | "reply";
@@ -47,12 +46,7 @@ export function DocumentAiStatusCapsule({
         ? `下一处 · 余 ${count} 处`
         : `查看 ${Math.max(1, count)} 处修改`;
   }
-  const actionTitle =
-    phase === "ready"
-      ? next && !local
-        ? "查看下一处修改"
-        : "查看修改"
-      : "查看对话";
+  const actionTitle = phase === "ready" ? (next && !local ? "查看下一处修改" : "查看修改") : "查看对话";
 
   const handleClick = () => {
     if (phase === "ready" && onBrowseChanges) {

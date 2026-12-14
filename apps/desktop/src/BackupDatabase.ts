@@ -28,41 +28,77 @@ interface Snapshot {
 type ArchiveFiles = Map<string, Buffer>;
 
 function readTables(db: DatabaseSync, names: string[]): Tables {
-  const present = new Set(db.prepare("SELECT name FROM sqlite_schema WHERE type = 'table'").all().map((row) => row.name));
-  return Object.fromEntries(names.filter((name) => present.has(name)).map((table) => {
-    const rows = db.prepare(`SELECT * FROM ${table}`).all();
-    return [table, rows.map((row) => Object.fromEntries(Object.entries(row).map(([key, value]) => [
-      key, value instanceof Uint8Array ? { base64: Buffer.from(value).toString("base64") }
-        : typeof value === "bigint" ? { int64: value.toString() } : value,
-    ])))];
-  }));
+  const present = new Set(
+    db
+      .prepare("SELECT name FROM sqlite_schema WHERE type = 'table'")
+      .all()
+      .map((row) => row.name)
+  );
+  return Object.fromEntries(
+    names
+      .filter((name) => present.has(name))
+      .map((table) => {
+        const rows = db.prepare(`SELECT * FROM ${table}`).all();
+        return [
+          table,
+          rows.map((row) =>
+            Object.fromEntries(
+              Object.entries(row).map(([key, value]) => [
+                key,
+                value instanceof Uint8Array
+                  ? { base64: Buffer.from(value).toString("base64") }
+                  : typeof value === "bigint"
+                    ? { int64: value.toString() }
+                    : value,
+              ])
+            )
+          ),
+        ];
+      })
+  );
 }
 
 function withoutLegacySchedules(snapshot: Snapshot): number {
   const before = snapshot.tables.scheduled_tasks;
-  snapshot.tables.scheduled_tasks = before.filter(row => !storedScheduleBlockReason(row));
+  snapshot.tables.scheduled_tasks = before.filter((row) => !storedScheduleBlockReason(row));
   return before.length - snapshot.tables.scheduled_tasks.length;
 }
 
 function serializeRow(row: Record<string, unknown>): Row {
-  return Object.fromEntries(Object.entries(row).map(([key, value]) => [
-    key,
-    value instanceof Uint8Array
-      ? { base64: Buffer.from(value).toString("base64") }
-      : typeof value === "bigint"
-        ? { int64: value.toString() }
-        : (value as Value),
-  ]));
+  return Object.fromEntries(
+    Object.entries(row).map(([key, value]) => [
+      key,
+      value instanceof Uint8Array
+        ? { base64: Buffer.from(value).toString("base64") }
+        : typeof value === "bigint"
+          ? { int64: value.toString() }
+          : (value as Value),
+    ])
+  );
 }
 
-export function exportDatabase(root: string, options?: { includeAllConversations?: boolean }): Snapshot | undefined {
+export function exportDatabase(
+  root: string,
+  options?: { includeAllConversations?: boolean }
+): Snapshot | undefined {
   const path = validateDatabaseLocation(root, "veloom.sqlite");
   if (!existingFile(path)) return undefined;
   const db = new DatabaseSync(path, { readOnly: true });
   try {
     db.exec("PRAGMA busy_timeout=3000; BEGIN");
-    const present = new Set(db.prepare("SELECT name FROM sqlite_schema WHERE type = 'table'").all().map((row) => String(row.name)));
-    const baseNames = ["projects", "scheduled_tasks", "conversation_groups", "project_org_prefs", "scheduled_mcp_read_grants"];
+    const present = new Set(
+      db
+        .prepare("SELECT name FROM sqlite_schema WHERE type = 'table'")
+        .all()
+        .map((row) => String(row.name))
+    );
+    const baseNames = [
+      "projects",
+      "scheduled_tasks",
+      "conversation_groups",
+      "project_org_prefs",
+      "scheduled_mcp_read_grants",
+    ];
     const tables = readTables(db, baseNames);
     // Older workspaces can predate scheduling. Never turn a missing projects table into an empty export.
     if (!Array.isArray(tables.projects)) throw new Error("工作区缺少项目数据表");
@@ -78,12 +114,17 @@ export function exportDatabase(root: string, options?: { includeAllConversations
       const sessionIds = new Set(tables.sessions.map((row) => String(row.id ?? "")).filter(Boolean));
       if (present.has("messages") && sessionIds.size > 0) {
         const placeholders = Array.from(sessionIds, () => "?").join(",");
-        const msgRows = db.prepare(`SELECT * FROM messages WHERE session_id IN (${placeholders})`).all(...sessionIds);
+        const msgRows = db
+          .prepare(`SELECT * FROM messages WHERE session_id IN (${placeholders})`)
+          .all(...sessionIds);
         tables.messages = msgRows.map((raw) => {
           const serialized = serializeRow(raw as Record<string, unknown>);
-          if (typeof serialized.content === "string") serialized.content = redactSensitiveText(serialized.content);
-          if (typeof serialized.thought === "string") serialized.thought = redactSensitiveText(serialized.thought);
-          if (typeof serialized.attachments_json === "string") serialized.attachments_json = redactSensitiveText(serialized.attachments_json);
+          if (typeof serialized.content === "string")
+            serialized.content = redactSensitiveText(serialized.content);
+          if (typeof serialized.thought === "string")
+            serialized.thought = redactSensitiveText(serialized.thought);
+          if (typeof serialized.attachments_json === "string")
+            serialized.attachments_json = redactSensitiveText(serialized.attachments_json);
           return serialized;
         });
       } else {
@@ -112,18 +153,26 @@ function decode(value: Value): SQLInputValue {
 
 function applyTables(db: DatabaseSync, names: string[], snapshot: Snapshot, dataRoot?: string): void {
   const { tables } = snapshot;
-  if (Object.keys(tables).some((name) => !names.includes(name))) throw new Error("备份包含本版本不支持的数据表");
+  if (Object.keys(tables).some((name) => !names.includes(name)))
+    throw new Error("备份包含本版本不支持的数据表");
   const defaultPersonalWorkspacePath = dataRoot ? resolve(join(dataRoot, "personal-workspace")) : null;
   for (const table of names) {
     if (!Array.isArray(tables[table])) throw new Error(`备份缺少数据表 ${table}`);
     if (tables[table].length === 0) continue;
     const schema = db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string; pk: number }>;
     const first = tables[table][0];
-    if (!first || typeof first !== "object" || Object.keys(first).some((key) => !schema.some((col) => col.name === key))) {
+    if (
+      !first ||
+      typeof first !== "object" ||
+      Object.keys(first).some((key) => !schema.some((col) => col.name === key))
+    ) {
       throw new Error(`备份包含不受支持的 ${table} 字段`);
     }
     const columns = schema.map((col) => col.name).filter((key) => Object.hasOwn(first, key));
-    const pk = schema.filter((col) => col.pk).sort((a, b) => a.pk - b.pk).map((col) => col.name);
+    const pk = schema
+      .filter((col) => col.pk)
+      .sort((a, b) => a.pk - b.pk)
+      .map((col) => col.name);
     if (pk.some((col) => !columns.includes(col))) throw new Error(`备份缺少 ${table} 的主键`);
     const fields = columns.filter((col) => !pk.includes(col));
     const values = columns.map(() => "?").join(",");
@@ -137,7 +186,12 @@ function applyTables(db: DatabaseSync, names: string[], snapshot: Snapshot, data
     }
     const insert = db.prepare(query);
     for (const row of tables[table]) {
-      if (!row || typeof row !== "object" || Object.keys(row).length !== columns.length || columns.some((key) => !Object.hasOwn(row, key))) {
+      if (
+        !row ||
+        typeof row !== "object" ||
+        Object.keys(row).length !== columns.length ||
+        columns.some((key) => !Object.hasOwn(row, key))
+      ) {
         throw new Error(`备份中的 ${table} 记录缺少字段`);
       }
       if (table === "projects") {
@@ -145,9 +199,9 @@ function applyTables(db: DatabaseSync, names: string[], snapshot: Snapshot, data
         const decodedId = decode(row.id);
         const local = db.prepare("SELECT path FROM projects WHERE id = ?").get(decodedId);
         if (local && local.path !== row.path) throw new Error("项目标识已绑定到本机其他目录");
-        const localByPath = db.prepare("SELECT id, path FROM projects WHERE path = ? AND id != ?").get(row.path, decodedId) as
-          | { id?: string; path?: string }
-          | undefined;
+        const localByPath = db
+          .prepare("SELECT id, path FROM projects WHERE path = ? AND id != ?")
+          .get(row.path, decodedId) as { id?: string; path?: string } | undefined;
         if (localByPath?.id) {
           const isEmptyDefaultWorkspace =
             defaultPersonalWorkspacePath !== null &&
@@ -165,7 +219,7 @@ function applyTables(db: DatabaseSync, names: string[], snapshot: Snapshot, data
         const local = db.prepare("SELECT project_id FROM scheduled_tasks WHERE id = ?").get(decode(row.id));
         if (local && local.project_id !== row.project_id) throw new Error("定时规则标识已绑定到其他项目");
       }
-      insert.run(...columns.map(key => decode(row[key])));
+      insert.run(...columns.map((key) => decode(row[key])));
     }
   }
 }
@@ -174,7 +228,10 @@ export function readBackupDatabases(archive: ArchiveFiles) {
   const workspace = archive.get("state/workspace.json");
   if (!workspace) return { snapshot: undefined, skipped: 0 };
   const snapshot: Snapshot = JSON.parse(workspace.toString("utf8"));
-  if (snapshot.projectId !== undefined || !requiredWorkspaceTables.every(name => Array.isArray(snapshot.tables?.[name]))) {
+  if (
+    snapshot.projectId !== undefined ||
+    !requiredWorkspaceTables.every((name) => Array.isArray(snapshot.tables?.[name]))
+  ) {
     throw new Error("项目数据库备份格式无效");
   }
   // Normalize legacy snapshots written with the misspelled "scheduled_task_read_grants" key.
@@ -218,7 +275,9 @@ export class BackupDatabaseTransaction {
     applyTables(db, workspaceTables, inputs.snapshot, root);
   }
 
-  commit(): void { this.pending?.db.exec("COMMIT"); }
+  commit(): void {
+    this.pending?.db.exec("COMMIT");
+  }
 
   async close(failed: boolean): Promise<void> {
     if (!this.pending) return;

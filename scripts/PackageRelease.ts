@@ -1,18 +1,14 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import {
-  cpSync,
-  existsSync,
-  mkdirSync,
-  readdirSync,
-  readFileSync,
-  statSync,
-  writeFileSync,
-} from "node:fs";
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { checkContent, desktopAssets, requireFile } from "./PackageDesktopAssets.js";
-import { detectDefaultReleaseTarget, type ReleaseTarget, verifyReleaseReadiness } from "./VerifyReleaseEnv.js";
+import {
+  detectDefaultReleaseTarget,
+  type ReleaseTarget,
+  verifyReleaseReadiness,
+} from "./VerifyReleaseEnv.js";
 
 const scriptPath = fileURLToPath(import.meta.url);
 const repoRoot = resolve(dirname(scriptPath), "..");
@@ -59,7 +55,9 @@ function sha256File(filePath: string): string {
 }
 
 function walkFiles(dir: string, out: string[] = []): string[] {
-  for (const entry of readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+  for (const entry of readdirSync(dir, { withFileTypes: true }).sort((a, b) =>
+    a.name.localeCompare(b.name)
+  )) {
     const full = join(dir, entry.name);
     if (entry.isDirectory()) walkFiles(full, out);
     else if (entry.isFile()) out.push(full);

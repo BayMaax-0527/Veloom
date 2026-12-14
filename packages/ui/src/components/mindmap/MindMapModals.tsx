@@ -244,11 +244,7 @@ export function MindMapModals(props: MindMapModalsProps) {
           {dialog.kind === "fileView" && (
             <>
               {editing && (
-                <button
-                  type="button"
-                  className="btn-ghost"
-                  onClick={() => onManageFileRefs(dialog.nodeId)}
-                >
+                <button type="button" className="btn-ghost" onClick={() => onManageFileRefs(dialog.nodeId)}>
                   管理资料
                 </button>
               )}

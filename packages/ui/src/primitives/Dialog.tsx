@@ -9,40 +9,42 @@ export const DialogClose = RadixDialog.Close;
 
 export type DialogSize = "sm" | "md" | "lg";
 
-export interface DialogContentProps
-  extends React.ComponentPropsWithoutRef<typeof RadixDialog.Content> {
+export interface DialogContentProps extends React.ComponentPropsWithoutRef<typeof RadixDialog.Content> {
   size?: DialogSize;
   showCloseButton?: boolean;
   closeLabel?: string;
 }
 
-export const DialogContent = React.forwardRef<HTMLDivElement, DialogContentProps>(
-  function DialogContent(
-    { size = "md", showCloseButton = false, closeLabel = "关闭弹窗", className, children, ...rest },
-    ref
-  ) {
-    const sizeClass = size === "sm" ? styles.sizeSm : size === "lg" ? styles.sizeLg : "";
-    return (
-      <RadixDialog.Portal>
-        <RadixDialog.Overlay className={styles.overlay} />
-        <RadixDialog.Content
-          ref={ref}
-          className={[styles.content, sizeClass, className ?? ""].filter(Boolean).join(" ")}
-          {...rest}
-        >
-          {children}
-          {showCloseButton ? (
-            <RadixDialog.Close asChild>
-              <button type="button" data-vl-primitive="dialog-close" className={styles.closeBtn} aria-label={closeLabel}>
-                <X size={16} strokeWidth={1.75} aria-hidden="true" />
-              </button>
-            </RadixDialog.Close>
-          ) : null}
-        </RadixDialog.Content>
-      </RadixDialog.Portal>
-    );
-  }
-);
+export const DialogContent = React.forwardRef<HTMLDivElement, DialogContentProps>(function DialogContent(
+  { size = "md", showCloseButton = false, closeLabel = "关闭弹窗", className, children, ...rest },
+  ref
+) {
+  const sizeClass = size === "sm" ? styles.sizeSm : size === "lg" ? styles.sizeLg : "";
+  return (
+    <RadixDialog.Portal>
+      <RadixDialog.Overlay className={styles.overlay} />
+      <RadixDialog.Content
+        ref={ref}
+        className={[styles.content, sizeClass, className ?? ""].filter(Boolean).join(" ")}
+        {...rest}
+      >
+        {children}
+        {showCloseButton ? (
+          <RadixDialog.Close asChild>
+            <button
+              type="button"
+              data-vl-primitive="dialog-close"
+              className={styles.closeBtn}
+              aria-label={closeLabel}
+            >
+              <X size={16} strokeWidth={1.75} aria-hidden="true" />
+            </button>
+          </RadixDialog.Close>
+        ) : null}
+      </RadixDialog.Content>
+    </RadixDialog.Portal>
+  );
+});
 
 export interface DialogHeaderProps extends React.HTMLAttributes<HTMLDivElement> {
   showClose?: boolean;
@@ -61,7 +63,12 @@ export function DialogHeader({
       <div className={styles.titleBlock}>{children}</div>
       {showClose ? (
         <RadixDialog.Close asChild>
-          <button type="button" data-vl-primitive="dialog-close" className={styles.closeBtn} aria-label={closeLabel}>
+          <button
+            type="button"
+            data-vl-primitive="dialog-close"
+            className={styles.closeBtn}
+            aria-label={closeLabel}
+          >
             <X size={16} strokeWidth={1.75} aria-hidden="true" />
           </button>
         </RadixDialog.Close>

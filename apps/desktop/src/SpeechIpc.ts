@@ -40,7 +40,11 @@ async function resolveMicPermission(
         return { status: next, granted: granted || next === "granted" };
       } finally {
         rt.quickCaptureKeepOpen = false;
-        if (rt.quickCaptureWindow && !rt.quickCaptureWindow.isDestroyed() && rt.quickCaptureWindow.isVisible()) {
+        if (
+          rt.quickCaptureWindow &&
+          !rt.quickCaptureWindow.isDestroyed() &&
+          rt.quickCaptureWindow.isVisible()
+        ) {
           rt.quickCaptureWindow.focus();
         }
       }
@@ -69,8 +73,7 @@ export function createSpeechService(rt: MainRuntime): SpeechService {
     listApiProfiles: () => rt.configStore.listApiProfiles(),
     emitInstallProgress: (progress: SpeechInstallProgress) =>
       broadcastSpeechChannel(rt, "veloom:speech:installProgress", progress),
-    emitSessionEvent: (event: SpeechSessionEvent) =>
-      broadcastSpeechChannel(rt, "veloom:speech:event", event),
+    emitSessionEvent: (event: SpeechSessionEvent) => broadcastSpeechChannel(rt, "veloom:speech:event", event),
   });
 }
 
@@ -122,8 +125,7 @@ export function registerSpeechIpc(rt: MainRuntime): void {
 
   handleShared(
     "veloom:speech:pushAudioChunk",
-    (_e, sessionId: string, pcm16Base64: string) =>
-      rt.speechService.pushAudioChunk(sessionId, pcm16Base64),
+    (_e, sessionId: string, pcm16Base64: string) => rt.speechService.pushAudioChunk(sessionId, pcm16Base64),
     { argsSchema: z.tuple([z.string().min(1), z.string()]) }
   );
 

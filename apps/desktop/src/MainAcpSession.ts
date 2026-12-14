@@ -1,10 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { dirname, relative } from "node:path";
 import * as acp from "@agentclientprotocol/sdk";
-import {
-  AcpGatewaySession,
-  extractProviderConfigState,
-} from "../../../packages/acp-gateway/src/Index.js";
+import { AcpGatewaySession, extractProviderConfigState } from "../../../packages/acp-gateway/src/Index.js";
 import { detectDesktopAcpProviders } from "./MainIpcCliAgents.js";
 import { resolveProjectPath } from "../../../packages/shared/src/ProjectFiles.js";
 import { applyStreamEventToBlocks } from "../../../packages/shared/src/Timeline.js";
@@ -33,7 +30,10 @@ import {
 import { computeRuntimeProviderFingerprint } from "./AcpProviderLaunchSync.js";
 import { invalidateProviderMentionCache } from "./ProviderMentionContext.js";
 import type { ToolPermission } from "./ExternalToolPermissions.js";
-import { openOfficeWriteApproval, OFFICE_TOOL_NAMES } from "../../../packages/workspace-mcp/src/OfficeWriteApproval.js";
+import {
+  openOfficeWriteApproval,
+  OFFICE_TOOL_NAMES,
+} from "../../../packages/workspace-mcp/src/OfficeWriteApproval.js";
 import { createScheduledAcpRelayGuard } from "./ScheduledAcpRelay.js";
 import { sanitizeAutoSessionTitle } from "./SessionAutoTitle.js";
 import { nativeMcpHeaderKey } from "./MarketplaceActions.js";
@@ -109,7 +109,9 @@ export async function requestDirectPermission(
       }
     }
     if (params.kind === "execute") {
-      const cmd = params.permKey.startsWith("execute::") ? params.permKey.slice("execute::".length) : params.title;
+      const cmd = params.permKey.startsWith("execute::")
+        ? params.permKey.slice("execute::".length)
+        : params.title;
       const verdict = evaluateShellCommandPolicy(cmd, policy);
       if (verdict.decision === "deny") return false;
       if (verdict.decision === "allow") return true;
@@ -117,7 +119,12 @@ export async function requestDirectPermission(
   }
   const approvedSet = rt.apiSessionApprovedPermissions.get(sessionId) ?? new Set<string>();
   const skipRemember = isMcpCall && !params.isReadOnly && policy.requireConfirmForExternalWrites !== false;
-  if (!params.onceOnly && !skipRemember && policy.rememberSessionApprovals && approvedSet.has(params.permKey)) {
+  if (
+    !params.onceOnly &&
+    !skipRemember &&
+    policy.rememberSessionApprovals &&
+    approvedSet.has(params.permKey)
+  ) {
     return true;
   }
 
@@ -130,12 +137,19 @@ export async function requestDirectPermission(
     summary: params.summary,
     options: [
       { optionId: "allow_once", name: "本次允许", kind: "allow_once" },
-      ...(params.onceOnly ? [] : [{ optionId: "allow_always", name: "本会话同类操作始终允许", kind: "allow_always" }]),
+      ...(params.onceOnly
+        ? []
+        : [{ optionId: "allow_always", name: "本会话同类操作始终允许", kind: "allow_always" }]),
       { optionId: "reject", name: "拒绝", kind: "reject_once" },
     ],
   };
 
-  sendEvent(rt, { type: "turn_stage", sessionId, stage: "waiting_permission", label: `等待你的确认：${params.title}` });
+  sendEvent(rt, {
+    type: "turn_stage",
+    sessionId,
+    stage: "waiting_permission",
+    label: `等待你的确认：${params.title}`,
+  });
   sendEvent(rt, { type: "permission_request", sessionId, request: payload });
   if (
     rt.cachedPreferences.notifications.permissionNeededInBackground &&
@@ -172,11 +186,21 @@ export async function requestDirectPermission(
       approvedSet.add(params.permKey);
       rt.apiSessionApprovedPermissions.set(sessionId, approvedSet);
     }
-    sendEvent(rt, { type: "turn_stage", sessionId, stage: "tooling", label: `已确认，继续执行：${params.title}` });
+    sendEvent(rt, {
+      type: "turn_stage",
+      sessionId,
+      stage: "tooling",
+      label: `已确认，继续执行：${params.title}`,
+    });
     return true;
   }
 
-  sendEvent(rt, { type: "turn_stage", sessionId, stage: "waiting_response", label: "已拒绝该操作，等待模型继续…" });
+  sendEvent(rt, {
+    type: "turn_stage",
+    sessionId,
+    stage: "waiting_response",
+    label: "已拒绝该操作，等待模型继续…",
+  });
   return false;
 }
 
@@ -185,7 +209,12 @@ export async function applyAcpMode(entry: LiveSessionEntry, desiredMode: string)
   const config = entry.configState;
   if (config.modeSource === "config_option" && config.modeConfigId) {
     const response = await entry.client.setConfigOption(config.modeConfigId, desiredMode);
-    entry.configState = extractProviderConfigState(entry.providerId, response.configOptions, undefined, config);
+    entry.configState = extractProviderConfigState(
+      entry.providerId,
+      response.configOptions,
+      undefined,
+      config
+    );
   } else if (config.modeSource === "session_mode") {
     await entry.client.setMode(desiredMode);
     entry.configState = { ...entry.configState, currentModeId: desiredMode };
@@ -253,7 +282,10 @@ export async function ensureLiveSession(
   }
 
   if (existing) {
-    if (existing.providerId === sess.providerId && existing.effectiveLaunchSignature !== preparedLaunch.effectiveSignature) {
+    if (
+      existing.providerId === sess.providerId &&
+      existing.effectiveLaunchSignature !== preparedLaunch.effectiveSignature
+    ) {
       invalidateProviderLaunchCache(sess.providerId);
       invalidateProviderMentionCache(sess.providerId);
     }
@@ -300,7 +332,12 @@ export async function ensureLiveSession(
         mcpTracker.observe(update, client.sessionId);
       }
       if (ev.type === "config_option_update") {
-        entry.configState = extractProviderConfigState(entry.providerId, ev.configOptions, undefined, entry.configState);
+        entry.configState = extractProviderConfigState(
+          entry.providerId,
+          ev.configOptions,
+          undefined,
+          entry.configState
+        );
         if (rt.liveSessions.get(sessionId) === entry && entry.configState.currentModeId) {
           try {
             const updated = rt.db.updateSessionConfig(sessionId, { modeId: entry.configState.currentModeId });
@@ -331,12 +368,19 @@ export async function ensureLiveSession(
       }
 
       if (ev.type === "available_commands_update") {
-        entry.nativeCommands = new Set(ev.commands.map((command) => command.name.replace(/^\/+/, "").toLowerCase()));
+        entry.nativeCommands = new Set(
+          ev.commands.map((command) => command.name.replace(/^\/+/, "").toLowerCase())
+        );
         entry.configState = {
           ...entry.configState,
           commands: ev.commands,
         };
-        sendEvent(rt, { type: "commands_updated", sessionId, providerId: entry.providerId, commands: ev.commands });
+        sendEvent(rt, {
+          type: "commands_updated",
+          sessionId,
+          providerId: entry.providerId,
+          commands: ev.commands,
+        });
         return;
       }
 
@@ -384,7 +428,8 @@ export async function ensureLiveSession(
               url: rawStreamEvent.url,
               alt: rawStreamEvent.alt,
               envOptions: mediaEnvOptions,
-              assertInsideProject: (target, root, allowMissing) => resolveProjectPath(root, target, allowMissing),
+              assertInsideProject: (target, root, allowMissing) =>
+                resolveProjectPath(root, target, allowMissing),
               onProjectFileWritten: (absPath) => {
                 markAppWritten(rt, absPath);
                 const rel = relative(project.path, absPath);
@@ -423,7 +468,11 @@ export async function ensureLiveSession(
         pendingToolImages = { toolCallId: streamEvent.tool.toolCallId, images: streamEvent.tool.images };
         const { images: _drop, ...cleanTool } = streamEvent.tool;
         streamEvent = { ...streamEvent, tool: cleanTool };
-      } else if (streamEvent.type === "tool_call_update" && streamEvent.images && streamEvent.images.length > 0) {
+      } else if (
+        streamEvent.type === "tool_call_update" &&
+        streamEvent.images &&
+        streamEvent.images.length > 0
+      ) {
         pendingToolImages = { toolCallId: streamEvent.toolCallId, images: streamEvent.images };
         const { images: _drop, ...cleanUpdate } = streamEvent;
         streamEvent = cleanUpdate;
@@ -453,7 +502,11 @@ export async function ensureLiveSession(
 
       if (entry.inTurn) {
         entry.currentBlocks = applyStreamEventToBlocks(entry.currentBlocks, streamEvent);
-        if ((ev.type === "tool_call" || ev.type === "tool_call_update") && ev.kind === "edit" && Array.isArray(ev.locations)) {
+        if (
+          (ev.type === "tool_call" || ev.type === "tool_call_update") &&
+          ev.kind === "edit" &&
+          Array.isArray(ev.locations)
+        ) {
           for (const loc of ev.locations) {
             if (loc?.path) {
               const rel = relative(project.path, loc.path);
@@ -527,7 +580,10 @@ export async function ensureLiveSession(
       if (!mcpApproval && locations.length > 0) {
         scoped = await Promise.all(
           locations.map(async (location) => {
-            const inProject = await resolveProjectPath(project.path, location.path, true).then(() => true, () => false);
+            const inProject = await resolveProjectPath(project.path, location.path, true).then(
+              () => true,
+              () => false
+            );
             if (inProject) return true;
             return (params.toolCall.kind ?? "other") === "read"
               ? isPathInsideTrustedExternalDirs(location.path, policy.trustedExternalReadDirs)
@@ -647,7 +703,12 @@ export async function ensureLiveSession(
       const requestId = randomUUID();
       const rawToolCallId = "toolCallId" in params ? params.toolCallId : null;
       const toolCallId = typeof rawToolCallId === "string" ? rawToolCallId : null;
-      const parsed = parseAcpElicitationRequest(params, requestId, sessionId, mcpTracker.getToolMeta(toolCallId));
+      const parsed = parseAcpElicitationRequest(
+        params,
+        requestId,
+        sessionId,
+        mcpTracker.getToolMeta(toolCallId)
+      );
       if (!parsed.ok) {
         if (parsed.reason === "unsafe_url") {
           sendEvent(rt, {
@@ -730,10 +791,17 @@ export async function ensureLiveSession(
       if (!turn || !entry.inTurn || turn.signal.aborted) return false;
       const path = await resolveProjectPath(project.path, target, true);
       const signal = AbortSignal.any([turn.signal, disconnected]);
-      return requestDirectPermission(rt, sessionId, {
-        kind: "edit", title: "生成 Office 文件", summary: relative(project.path, path),
-        permKey: `edit::office::${path}`,
-      }, signal);
+      return requestDirectPermission(
+        rt,
+        sessionId,
+        {
+          kind: "edit",
+          title: "生成 Office 文件",
+          summary: relative(project.path, path),
+          permKey: `edit::office::${path}`,
+        },
+        signal
+      );
     });
     entry.closeOfficeApproval = approval.close;
     const mcpServers = await buildMcpServersForSession(
@@ -758,7 +826,13 @@ export async function ensureLiveSession(
       return false;
     });
     if (unsupported.length) {
-      sendEvent(rt, { type: "notice", sessionId, severity: "warning", title: "引擎不支持部分 MCP 传输方式", description: unsupported.join("、") });
+      sendEvent(rt, {
+        type: "notice",
+        sessionId,
+        severity: "warning",
+        title: "引擎不支持部分 MCP 传输方式",
+        description: unsupported.join("、"),
+      });
     }
     const created = await client.createSession({
       cwd: project.path,
@@ -766,12 +840,10 @@ export async function ensureLiveSession(
       additionalDirectories,
     });
     officeGuard.bind(created.sessionId, "veloom-workspace", OFFICE_TOOL_NAMES);
-    entry.configState = extractProviderConfigState(
-      sess.providerId,
-      created.configOptions,
-      created.modes,
-      { ...entry.configState, commands: entry.configState.commands ?? scope.state?.commands }
-    );
+    entry.configState = extractProviderConfigState(sess.providerId, created.configOptions, created.modes, {
+      ...entry.configState,
+      commands: entry.configState.commands ?? scope.state?.commands,
+    });
     if (entry.nativeCommands.size === 0 && entry.configState.commands?.length) {
       entry.nativeCommands = new Set(
         entry.configState.commands.map((command) => command.name.replace(/^\/+/, "").toLowerCase())
@@ -779,10 +851,19 @@ export async function ensureLiveSession(
     }
 
     // Sync persisted model, thinking level, and official ACP authorization mode into the newly launched session
-    if (sess.modelId && entry.configState.modelConfigId && sess.modelId !== entry.configState.currentModelId) {
+    if (
+      sess.modelId &&
+      entry.configState.modelConfigId &&
+      sess.modelId !== entry.configState.currentModelId
+    ) {
       try {
         const updated = await client.setConfigOption(entry.configState.modelConfigId, sess.modelId);
-        entry.configState = extractProviderConfigState(sess.providerId, updated.configOptions, undefined, entry.configState);
+        entry.configState = extractProviderConfigState(
+          sess.providerId,
+          updated.configOptions,
+          undefined,
+          entry.configState
+        );
       } catch {
         // keep default if model no longer exists
       }
@@ -794,13 +875,22 @@ export async function ensureLiveSession(
     ) {
       try {
         const updated = await client.setConfigOption(entry.configState.thoughtConfigId, sess.thoughtLevel);
-        entry.configState = extractProviderConfigState(sess.providerId, updated.configOptions, undefined, entry.configState);
+        entry.configState = extractProviderConfigState(
+          sess.providerId,
+          updated.configOptions,
+          undefined,
+          entry.configState
+        );
       } catch {
         // keep default if thought level not valid for selected model
       }
     }
-    const desiredModeId = sess.modeId ?? rt.cachedPreferences.defaultModesByProvider?.[sess.providerId] ?? null;
-    if (desiredModeId && (entry.configState.modeSource !== null || (entry.configState.modes?.length ?? 0) > 0)) {
+    const desiredModeId =
+      sess.modeId ?? rt.cachedPreferences.defaultModesByProvider?.[sess.providerId] ?? null;
+    if (
+      desiredModeId &&
+      (entry.configState.modeSource !== null || (entry.configState.modes?.length ?? 0) > 0)
+    ) {
       await applyAcpMode(entry, desiredModeId);
     }
 

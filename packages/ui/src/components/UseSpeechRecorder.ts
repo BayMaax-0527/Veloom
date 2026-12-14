@@ -91,7 +91,11 @@ function joinSpeechSegments(parts: readonly string[]): string {
   return out;
 }
 
-function spliceTranscript(prefix: string, transcript: string, suffix: string): { text: string; caret: number } {
+function spliceTranscript(
+  prefix: string,
+  transcript: string,
+  suffix: string
+): { text: string; caret: number } {
   const clean = transcript.trim();
   if (!clean) {
     return { text: `${prefix}${suffix}`, caret: prefix.length };
@@ -150,7 +154,8 @@ export function useSpeechRecorder({
   onNotice,
   onError,
 }: UseSpeechRecorderOptions): SpeechRecorderController {
-  const available = typeof window !== "undefined" && typeof window.veloom?.speech?.startSession === "function";
+  const available =
+    typeof window !== "undefined" && typeof window.veloom?.speech?.startSession === "function";
 
   const [phase, setPhase] = useState<SpeechRecorderPhase>("idle");
   const [elapsedSec, setElapsedSec] = useState(0);
@@ -206,7 +211,10 @@ export function useSpeechRecorder({
     try {
       const next = await window.veloom.speech.getStatus();
       setStatus(next);
-      if (next.progress && (next.state === "downloading" || next.state === "extracting" || next.state === "verifying")) {
+      if (
+        next.progress &&
+        (next.state === "downloading" || next.state === "extracting" || next.state === "verifying")
+      ) {
         setInstallProgress(next.progress);
       } else if (next.state === "ready" || next.state === "not_installed") {
         setInstallProgress(null);
@@ -441,7 +449,11 @@ export function useSpeechRecorder({
     const cleanupDetached = async () => {
       if (openedStream) {
         for (const track of openedStream.getTracks()) {
-          try { track.stop(); } catch { /* ignore */ }
+          try {
+            track.stop();
+          } catch {
+            /* ignore */
+          }
         }
         openedStream = null;
       }
@@ -520,7 +532,9 @@ export function useSpeechRecorder({
         return;
       }
 
-      const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       const audioCtx = new AudioCtx();
       createdAudioCtx = audioCtx;
       if (audioCtx.state === "suspended") {
@@ -559,7 +573,8 @@ export function useSpeechRecorder({
 
       const el = textareaRef?.current;
       const currentVal = valueRef.current;
-      const startPos = el && document.activeElement === el ? (el.selectionStart ?? currentVal.length) : currentVal.length;
+      const startPos =
+        el && document.activeElement === el ? (el.selectionStart ?? currentVal.length) : currentVal.length;
       const endPos = el && document.activeElement === el ? (el.selectionEnd ?? startPos) : startPos;
       anchorRef.current = {
         prefix: currentVal.slice(0, startPos),

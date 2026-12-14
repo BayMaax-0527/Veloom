@@ -94,7 +94,10 @@ export const MOCK_DEFAULT_PERMISSION_POLICY: PermissionPolicy = {
   protectedFilePatterns: [],
 };
 
-export function createEmptyUsageSummary(range: UsageRange = "7d", projectId: string | null = null): UsageStatsSummary {
+export function createEmptyUsageSummary(
+  range: UsageRange = "7d",
+  projectId: string | null = null
+): UsageStatsSummary {
   const zeroRollup = {
     reportedTokenTurns: 0,
     costsByCurrency: {},
@@ -165,10 +168,7 @@ export function createEmptyCoreState(): CoreState {
   };
 }
 
-function makeNamespaceProxy<T extends object>(
-  defaults: Partial<T>,
-  overrides?: Partial<T>
-): T {
+function makeNamespaceProxy<T extends object>(defaults: Partial<T>, overrides?: Partial<T>): T {
   const merged = { ...defaults, ...(overrides ?? {}) } as Record<string, unknown>;
   return new Proxy(merged, {
     get(target, prop, receiver) {

@@ -112,8 +112,7 @@ export interface DraftResolutionInput {
 }
 
 export type DraftResolution =
-  | { ok: true; updatedContent?: string; revision?: string }
-  | { ok: false; error: string };
+  { ok: true; updatedContent?: string; revision?: string } | { ok: false; error: string };
 
 export interface SpreadsheetSheetPreview {
   rowOffset?: number;
@@ -219,8 +218,15 @@ export interface ScheduledTaskPermissions {
   loomWrites: boolean;
 }
 
-export interface ScheduledLoomTarget { id: string; dir: string; cycleMode?: "fast" | "slow" }
-export interface DingTalkScheduleSource { profile: string; groupId: string | null }
+export interface ScheduledLoomTarget {
+  id: string;
+  dir: string;
+  cycleMode?: "fast" | "slow";
+}
+export interface DingTalkScheduleSource {
+  profile: string;
+  groupId: string | null;
+}
 
 export interface ScheduledTaskRecord {
   id: string;
@@ -345,8 +351,7 @@ export interface GitDiffResult {
 }
 
 export type TerminalEvent =
-  | { type: "data"; id: string; data: string }
-  | { type: "exit"; id: string; exitCode: number };
+  { type: "data"; id: string; data: string } | { type: "exit"; id: string; exitCode: number };
 
 export type StreamEvent =
   | { type: "turn_started"; sessionId: string; providerId: ProviderId; startedAt: number }

@@ -8,10 +8,17 @@ import { build } from "esbuild";
 import { desktopOptions, exerciseDesktop } from "./fixtures/ReactDesktop.js";
 import { isolatedRoot } from "./fixtures/CoreSamples.js";
 
-test("D24 the isolated Electron renderer verifies the real chart and rejects an empty drawing",desktopOptions,async t=>{
-  const root=isolatedRoot(t);
-  const out=join(root,"Report.cjs");
-  await build({stdin:{resolveDir:process.cwd(),loader:"ts",contents:`
+test(
+  "D24 the isolated Electron renderer verifies the real chart and rejects an empty drawing",
+  desktopOptions,
+  async (t) => {
+    const root = isolatedRoot(t);
+    const out = join(root, "Report.cjs");
+    await build({
+      stdin: {
+        resolveDir: process.cwd(),
+        loader: "ts",
+        contents: `
     import { app } from "electron";
     import { report } from "./apps/desktop/src/CorePlanOutput";
     import { renderPlanReport } from "./apps/desktop/src/CorePlanHost";
@@ -26,15 +33,41 @@ test("D24 the isolated Electron renderer verifies the real chart and rejects an 
       console.log("CHECK "+JSON.stringify({result,wrong}));
       app.quit();
     }).catch(e=>{ console.error(e); app.exit(1); });
-  `},platform:"node",bundle:true,format:"cjs",outfile:out,external:["electron"],logLevel:"silent"});
-  const result=await promisify(execFile)(createRequire(import.meta.url)("electron") as string,
-    ["--use-mock-keychain","--user-data-dir="+root,"--disable-background-networking","--host-resolver-rules=MAP * ~NOTFOUND",out],
-    {cwd:root,timeout:35000,env:{...process.env,HOME:root,CFFIXED_USER_HOME:root,TMPDIR:root}});
-  assert.match(result.stdout, /CHECK {"result":true,"wrong":false}/);
-});
+  `,
+      },
+      platform: "node",
+      bundle: true,
+      format: "cjs",
+      outfile: out,
+      external: ["electron"],
+      logLevel: "silent",
+    });
+    const result = await promisify(execFile)(
+      createRequire(import.meta.url)("electron") as string,
+      [
+        "--use-mock-keychain",
+        "--user-data-dir=" + root,
+        "--disable-background-networking",
+        "--host-resolver-rules=MAP * ~NOTFOUND",
+        out,
+      ],
+      {
+        cwd: root,
+        timeout: 35000,
+        env: { ...process.env, HOME: root, CFFIXED_USER_HOME: root, TMPDIR: root },
+      }
+    );
+    assert.match(result.stdout, /CHECK {"result":true,"wrong":false}/);
+  }
+);
 
-test("D24 a plan uses the existing capsule and a separate review dialog for approval, location and acceptance",desktopOptions,async t=>{
-  const result=await exerciseDesktop<{ops:string[];accepted:boolean}>(t,`
+test(
+  "D24 a plan uses the existing capsule and a separate review dialog for approval, location and acceptance",
+  desktopOptions,
+  async (t) => {
+    const result = await exerciseDesktop<{ ops: string[]; accepted: boolean }>(
+      t,
+      `
     import React from "react";
     import { createRoot } from "react-dom/client";
     import { CorePlanReview } from "./packages/ui/src/components/CorePlanReview";
@@ -72,6 +105,8 @@ test("D24 a plan uses the existing capsule and a separate review dialog for appr
       await hit("确认验收");
       return {ops,accepted:document.body.innerText.includes("已验收")};
     };
-  `);
-  assert.deepEqual(result,{ops:["review","produce","reveal","accept"],accepted:true});
-});
+  `
+    );
+    assert.deepEqual(result, { ops: ["review", "produce", "reveal", "accept"], accepted: true });
+  }
+);

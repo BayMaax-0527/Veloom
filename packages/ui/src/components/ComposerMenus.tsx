@@ -105,20 +105,22 @@ export function ComposerContextBar({
     const q = refQuery.trim().toLowerCase();
     if (!q) return allFileCandidates.slice(0, 80);
     return allFileCandidates
-      .filter((item) => item.name.toLowerCase().includes(q) || (item.relativePath ?? "").toLowerCase().includes(q))
+      .filter(
+        (item) => item.name.toLowerCase().includes(q) || (item.relativePath ?? "").toLowerCase().includes(q)
+      )
       .slice(0, 80);
   }, [allFileCandidates, refCategory, refQuery]);
 
   const totalRefCandidates = allLoomCandidates.length + allFileCandidates.length;
 
   function isReferenceSelected(opt: MentionOption): boolean {
-    return attachments.some(a => attachmentDedupKey(a) === attachmentDedupKey(opt));
+    return attachments.some((a) => attachmentDedupKey(a) === attachmentDedupKey(opt));
   }
 
   function handleToggleReference(opt: MentionOption) {
     const exists = isReferenceSelected(opt);
     if (exists) {
-      onChangeAttachments(attachments.filter(a => attachmentDedupKey(a) !== attachmentDedupKey(opt)));
+      onChangeAttachments(attachments.filter((a) => attachmentDedupKey(a) !== attachmentDedupKey(opt)));
     } else {
       onChangeAttachments([
         ...attachments,
@@ -136,18 +138,13 @@ export function ComposerContextBar({
   }
 
   function handleClearReferences() {
-    onChangeAttachments(attachments.filter(a => !refAttachments.includes(a)));
+    onChangeAttachments(attachments.filter((a) => !refAttachments.includes(a)));
   }
 
   return (
     <div className="vl-composer-context">
       {!projectRoot ? (
-        <button
-          type="button"
-          className="vl-context-chip"
-          onClick={onPickProject}
-          disabled={!onPickProject}
-        >
+        <button type="button" className="vl-context-chip" onClick={onPickProject} disabled={!onPickProject}>
           <FolderOpen size={15} />
           <span className="vl-context-chip-label">选择空间…</span>
           <ChevronDown size={12} className="vl-context-chevron" />
@@ -255,9 +252,7 @@ export function ComposerContextBar({
               <div className="vl-ref-menu-list">
                 {filteredRefLoom.length === 0 && filteredRefFiles.length === 0 ? (
                   <div className="vl-ref-menu-empty">
-                    {refQuery.trim()
-                      ? "没有匹配的文件或脉络文档"
-                      : "当前空间暂无可引用的文件或脉络文档"}
+                    {refQuery.trim() ? "没有匹配的文件或脉络文档" : "当前空间暂无可引用的文件或脉络文档"}
                   </div>
                 ) : (
                   <>
@@ -394,9 +389,7 @@ export function ComposerAutocompletePopover({
     return order
       .map((sec) => ({
         ...sec,
-        entries: mentionOptions
-          .map((opt, idx) => ({ opt, idx }))
-          .filter(({ opt }) => opt.kind === sec.kind),
+        entries: mentionOptions.map((opt, idx) => ({ opt, idx })).filter(({ opt }) => opt.kind === sec.kind),
       }))
       .filter((sec) => sec.entries.length > 0);
   }, [mode, mentionOptions]);
@@ -409,7 +402,8 @@ export function ComposerAutocompletePopover({
     const skillItems = slashOptions
       .map((opt, idx) => ({ opt, idx }))
       .filter(({ opt }) => opt.category === "skill");
-    const sections: Array<{ key: string; label: string; entries: Array<{ opt: SlashOption; idx: number }> }> = [];
+    const sections: Array<{ key: string; label: string; entries: Array<{ opt: SlashOption; idx: number }> }> =
+      [];
     if (commands.length > 0) sections.push({ key: "command", label: "引擎内置命令", entries: commands });
     if (skillItems.length > 0) sections.push({ key: "skill", label: "技能", entries: skillItems });
     return sections;
@@ -439,9 +433,7 @@ export function ComposerAutocompletePopover({
       }}
     >
       <span className="composer-popover-icon">{renderMentionIcon(opt)}</span>
-      <span className="composer-popover-title">
-        {opt.isDirectory ? `${opt.name}/` : opt.name}
-      </span>
+      <span className="composer-popover-title">{opt.isDirectory ? `${opt.name}/` : opt.name}</span>
       {opt.subtitle && opt.subtitle !== opt.name && (
         <span className="composer-popover-sub">{opt.subtitle}</span>
       )}

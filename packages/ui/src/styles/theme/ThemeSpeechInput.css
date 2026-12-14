@@ -43,7 +43,11 @@
   color: var(--vl-muted);
   cursor: pointer;
   flex-shrink: 0;
-  transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease, box-shadow 120ms ease;
+  transition:
+    background-color 120ms ease,
+    color 120ms ease,
+    border-color 120ms ease,
+    box-shadow 120ms ease;
 }
 
 .vl-speech-mic-btn.is-compact {
@@ -194,7 +198,10 @@
   corner-shape: round;
   cursor: pointer;
   flex-shrink: 0;
-  transition: background-color 120ms ease, transform 120ms cubic-bezier(0.32, 0.72, 0, 1), opacity 120ms ease;
+  transition:
+    background-color 120ms ease,
+    transform 120ms cubic-bezier(0.32, 0.72, 0, 1),
+    opacity 120ms ease;
 }
 
 .vl-speech-capsule.is-bar .vl-speech-capsule-btn,
@@ -298,7 +305,9 @@
   font-weight: 500;
   cursor: pointer;
   flex-shrink: 0;
-  transition: box-shadow 120ms ease, background-color 120ms ease;
+  transition:
+    box-shadow 120ms ease,
+    background-color 120ms ease;
 }
 
 .vl-speech-notice-link:hover {

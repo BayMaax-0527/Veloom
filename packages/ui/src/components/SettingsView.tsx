@@ -132,12 +132,8 @@ export function SettingsView({
             preferences={preferences}
             onUpdatePreferences={onUpdatePreferences}
             onRefreshLoom={onRefreshLoom ?? noopRefreshLoom}
-            onOpenProviders={
-              onNavigateSection ? () => onNavigateSection("providers") : undefined
-            }
-            onOpenGeneralSettings={
-              onNavigateSection ? () => onNavigateSection("general") : undefined
-            }
+            onOpenProviders={onNavigateSection ? () => onNavigateSection("providers") : undefined}
+            onOpenGeneralSettings={onNavigateSection ? () => onNavigateSection("general") : undefined}
             onNotice={handleNotice}
           />
         )}
@@ -147,9 +143,7 @@ export function SettingsView({
             preferences={preferences}
             onUpdatePreferences={onUpdatePreferences}
             onOpenApiProviders={
-              onNavigateSection
-                ? () => onNavigateSection("providers", { providersTab: "api" })
-                : undefined
+              onNavigateSection ? () => onNavigateSection("providers", { providersTab: "api" }) : undefined
             }
             onNotice={handleNotice}
           />
@@ -162,9 +156,7 @@ export function SettingsView({
             preferences={preferences}
             onUpdatePreferences={onUpdatePreferences}
             onOpenLoomUpdates={
-              onNavigateSection
-                ? () => onNavigateSection("loom", { loomTab: "updates" })
-                : undefined
+              onNavigateSection ? () => onNavigateSection("loom", { loomTab: "updates" }) : undefined
             }
           />
         )}

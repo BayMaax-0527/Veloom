@@ -175,9 +175,13 @@ export function parseMindMapJson(raw: string, fallbackTitle = "思维导图"): M
       const list = parsed.nodes as Array<Record<string, unknown>>;
       for (const item of list) {
         if (!item || typeof item.id !== "string") continue;
-        const legacyData = item.data && typeof item.data === "object" ? item.data as Record<string, unknown> : {};
+        const legacyData =
+          item.data && typeof item.data === "object" ? (item.data as Record<string, unknown>) : {};
         const note = item.note ?? legacyData.note;
-        const label = String(item.text ?? item.label ?? legacyData.label ?? "未命名主题").slice(0, MINDMAP_MAX_TEXT_LENGTH);
+        const label = String(item.text ?? item.label ?? legacyData.label ?? "未命名主题").slice(
+          0,
+          MINDMAP_MAX_TEXT_LENGTH
+        );
         const parentId = typeof item.parent === "string" ? item.parent : null;
         if (parentId === null && !rootId) rootId = item.id;
         const refs = sanitizeRefs(item.refs);
@@ -189,7 +193,8 @@ export function parseMindMapJson(raw: string, fallbackTitle = "思维导图"): M
           parentId,
           children: [],
           note: typeof note === "string" && note ? note : undefined,
-          branchLabel: typeof item.branchLabel === "string" && item.branchLabel ? item.branchLabel : undefined,
+          branchLabel:
+            typeof item.branchLabel === "string" && item.branchLabel ? item.branchLabel : undefined,
           url: typeof item.url === "string" && item.url ? item.url : legacyUrl,
           filePath: typeof item.filePath === "string" && item.filePath ? item.filePath : legacyFile,
           image: typeof item.image === "string" && item.image ? item.image : undefined,
@@ -225,7 +230,8 @@ export function parseMindMapJson(raw: string, fallbackTitle = "思维导图"): M
           parentId: typeof item.parentId === "string" ? item.parentId : null,
           children: Array.isArray(item.children) ? item.children.map(String) : [],
           note: typeof item.note === "string" && item.note ? item.note : undefined,
-          branchLabel: typeof item.branchLabel === "string" && item.branchLabel ? item.branchLabel : undefined,
+          branchLabel:
+            typeof item.branchLabel === "string" && item.branchLabel ? item.branchLabel : undefined,
           url: typeof item.url === "string" && item.url ? item.url : legacyUrl,
           filePath: typeof item.filePath === "string" && item.filePath ? item.filePath : legacyFile,
           image: typeof item.image === "string" && item.image ? item.image : undefined,
@@ -271,11 +277,7 @@ export function parseMindMapJson(raw: string, fallbackTitle = "思维导图"): M
             .filter((f) => f && typeof f.id === "string" && Array.isArray(f.ids))
             .map((f) => {
               const rawName =
-                typeof f.name === "string"
-                  ? f.name
-                  : typeof f.label === "string"
-                    ? f.label
-                    : "";
+                typeof f.name === "string" ? f.name : typeof f.label === "string" ? f.label : "";
               return {
                 id: String(f.id),
                 name: rawName.trim().slice(0, 60),
@@ -406,17 +408,13 @@ export function serializeMindMapToPlaybook(
         lines.push(`${indent}  - ${customMarker}`);
       } else {
         const alt = (n.imageName || "节点图片").replace(/[[\]]/g, "");
-        lines.push(
-          includeImageData ? `${indent}  - ![${alt}](${n.image})` : `${indent}  - 图片：${alt}`
-        );
+        lines.push(includeImageData ? `${indent}  - ![${alt}](${n.image})` : `${indent}  - 图片：${alt}`);
       }
     }
     for (const ref of n.refs ?? []) {
       if (ref.target === n.url || ref.target === n.filePath) continue;
       const kindLabel = ref.kind === "file" ? "文件" : ref.kind === "loom_note" ? "脉络文档" : "链接";
-      lines.push(
-        `${indent}  - 引用[${kindLabel}]：${ref.label || ref.target} (${ref.target})`
-      );
+      lines.push(`${indent}  - 引用[${kindLabel}]：${ref.label || ref.target} (${ref.target})`);
     }
     for (const childId of n.children ?? []) {
       visit(childId, depth + 1);
@@ -466,9 +464,7 @@ export function serializeMindMapToPlaybook(
     }
   }
 
-  const visibleFrames = isScoped
-    ? doc.frames.filter((f) => f.ids.some((id) => visited.has(id)))
-    : doc.frames;
+  const visibleFrames = isScoped ? doc.frames.filter((f) => f.ids.some((id) => visited.has(id))) : doc.frames;
   if (visibleFrames.length > 0) {
     lines.push("", "## 外框分组", "");
     for (const f of visibleFrames) {
@@ -553,9 +549,10 @@ export function diffMindMapDocuments(base: MindMapDocument, proposed: MindMapDoc
     if (!pNode) continue;
 
     if (!base.nodes[id] && id !== proposed.rootId) {
-      const parentId = pNode.parentId && (base.nodes[pNode.parentId] || proposed.nodes[pNode.parentId])
-        ? pNode.parentId
-        : base.rootId;
+      const parentId =
+        pNode.parentId && (base.nodes[pNode.parentId] || proposed.nodes[pNode.parentId])
+          ? pNode.parentId
+          : base.rootId;
       const parentLabel = base.nodes[parentId]?.label ?? proposed.nodes[parentId]?.label ?? "根节点";
       items.push({
         id: nextId("add"),
@@ -619,7 +616,10 @@ export function diffMindMapDocuments(base: MindMapDocument, proposed: MindMapDoc
         items.push({
           id: nextId("del"),
           kind: "delete_node",
-          summary: subCount > 0 ? `删除节点「${bNode.label}」（含 ${subCount} 个子节点）` : `删除节点「${bNode.label}」`,
+          summary:
+            subCount > 0
+              ? `删除节点「${bNode.label}」（含 ${subCount} 个子节点）`
+              : `删除节点「${bNode.label}」`,
           nodeId: id,
           oldLabel: bNode.label,
         });
@@ -676,15 +676,17 @@ export function parseMindMapDraftItems(base: MindMapDocument, replacement: strin
       const pendingLabels = new Map<string, string>();
       let seq = 0;
 
-      const resolveNodeLabel = (id: string): string =>
-        base.nodes[id]?.label ?? pendingLabels.get(id) ?? id;
+      const resolveNodeLabel = (id: string): string => base.nodes[id]?.label ?? pendingLabels.get(id) ?? id;
 
       for (const rawOp of parsed.ops as Array<Record<string, unknown>>) {
         if (!rawOp || typeof rawOp !== "object") continue;
         const op = String(rawOp.op ?? "");
         if (op === "add_node") {
-          const parentId = typeof rawOp.parentId === "string" && rawOp.parentId ? rawOp.parentId : base.rootId;
-          const label = String(rawOp.label ?? rawOp.text ?? "").trim().slice(0, MINDMAP_MAX_TEXT_LENGTH);
+          const parentId =
+            typeof rawOp.parentId === "string" && rawOp.parentId ? rawOp.parentId : base.rootId;
+          const label = String(rawOp.label ?? rawOp.text ?? "")
+            .trim()
+            .slice(0, MINDMAP_MAX_TEXT_LENGTH);
           if (!label) continue;
           const nodeId =
             typeof rawOp.id === "string" && rawOp.id.trim()
@@ -765,7 +767,10 @@ export function parseMindMapDraftItems(base: MindMapDocument, replacement: strin
           const from = typeof rawOp.from === "string" ? rawOp.from : "";
           const to = typeof rawOp.to === "string" ? rawOp.to : "";
           if (!from || !to || from === to) continue;
-          const label = typeof rawOp.label === "string" && rawOp.label.trim() ? rawOp.label.trim().slice(0, 60) : undefined;
+          const label =
+            typeof rawOp.label === "string" && rawOp.label.trim()
+              ? rawOp.label.trim().slice(0, 60)
+              : undefined;
           items.push({
             id: `op-link-${++seq}`,
             kind: "add_link",
@@ -850,7 +855,12 @@ export function applySelectedMindMapDiffs(
         ...nodes[item.nodeId],
         note: item.note?.trim() ? item.note.slice(0, MINDMAP_MAX_NOTE_LENGTH) : undefined,
       };
-    } else if (item.kind === "delete_node" && item.nodeId && item.nodeId !== base.rootId && nodes[item.nodeId]) {
+    } else if (
+      item.kind === "delete_node" &&
+      item.nodeId &&
+      item.nodeId !== base.rootId &&
+      nodes[item.nodeId]
+    ) {
       const tempDoc: MindMapDocument = { ...base, nodes, links, frames };
       const toRemove = collectBranchIds(tempDoc, [item.nodeId]);
       const parentId = nodes[item.nodeId]?.parentId;

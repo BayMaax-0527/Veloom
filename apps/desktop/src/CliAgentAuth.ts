@@ -123,7 +123,8 @@ export class CliAgentAuthManager {
 
     try {
       const initResult = await acpClient.connect();
-      const rawMethods = ((initResult as unknown as { authMethods?: unknown[] })?.authMethods ?? []) as Array<{
+      const rawMethods = ((initResult as unknown as { authMethods?: unknown[] })?.authMethods ??
+        []) as Array<{
         id?: string;
         methodId?: string;
         type?: string;

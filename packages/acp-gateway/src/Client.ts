@@ -24,11 +24,7 @@ import {
   formatCompactUnknown,
 } from "./ClientOutputs.js";
 
-export {
-  MAX_TOOL_OUTPUT_IMAGES,
-  MAX_TOOL_OUTPUT_IMAGE_BASE64_CHARS,
-  extractToolOutputs,
-};
+export { MAX_TOOL_OUTPUT_IMAGES, MAX_TOOL_OUTPUT_IMAGE_BASE64_CHARS, extractToolOutputs };
 
 function flattenSelectOptions(options: unknown): SelectOption[] {
   if (!Array.isArray(options)) return [];
@@ -84,7 +80,8 @@ export function extractProviderConfigState(
     modes = modesState.availableModes.map((m) => ({
       value: m.id,
       name: m.name || m.id,
-      description: typeof m.description === "string" && m.description.trim() ? m.description.trim() : undefined,
+      description:
+        typeof m.description === "string" && m.description.trim() ? m.description.trim() : undefined,
     }));
   } else if (previous?.modeSource === "session_mode" && previous.modes && previous.modes.length > 0) {
     modeConfigId = null;
@@ -387,7 +384,10 @@ function normalizeUpdate(params: acp.SessionNotification): NormalizedAcpEvent {
 
     case "compaction_update": {
       const summary = Array.isArray(update.summary)
-        ? update.summary.map((b) => extractContentBlockText(b)).filter(Boolean).join("\n")
+        ? update.summary
+            .map((b) => extractContentBlockText(b))
+            .filter(Boolean)
+            .join("\n")
         : undefined;
       return {
         type: "compaction_update",
@@ -476,7 +476,9 @@ export class AcpGatewaySession {
     this.child = child;
     child.on("error", (error) => lifecycle.abort(error));
     // Use "close" rather than "exit" so stdout finishes draining final JSON-RPC responses before aborting
-    child.once("close", (code, signal) => lifecycle.abort(new Error(`ACP process exited (${signal ?? code})`)));
+    child.once("close", (code, signal) =>
+      lifecycle.abort(new Error(`ACP process exited (${signal ?? code})`))
+    );
     child.stdin.on("error", (error) => lifecycle.abort(error));
     child.stderr.setEncoding("utf8");
     child.stderr.on("data", (chunk: string) => this.onStderr(chunk));
@@ -503,7 +505,7 @@ export class AcpGatewaySession {
           const combinedSignal =
             reqSignal && this.lifecycle?.signal
               ? AbortSignal.any([reqSignal, this.lifecycle.signal])
-              : reqSignal ?? this.lifecycle?.signal;
+              : (reqSignal ?? this.lifecycle?.signal);
           return await this.onPermission(params, combinedSignal);
         }
         return { outcome: { outcome: "cancelled" } };
@@ -514,7 +516,7 @@ export class AcpGatewaySession {
           const combinedSignal =
             reqSignal && this.lifecycle?.signal
               ? AbortSignal.any([reqSignal, this.lifecycle.signal])
-              : reqSignal ?? this.lifecycle?.signal;
+              : (reqSignal ?? this.lifecycle?.signal);
           return await this.onElicitation(context.params, combinedSignal);
         }
         return { action: "cancel" };
@@ -525,11 +527,15 @@ export class AcpGatewaySession {
 
     this.connection = app.connect(stream);
     try {
-      this.initializeResult = await this.waitForRequest(this.connection.agent.request(acp.methods.agent.initialize, {
-        protocolVersion: acp.PROTOCOL_VERSION,
-        clientInfo: { name: "veloom", version: "0.1.0" },
-        clientCapabilities: buildAcpClientCapabilities(Boolean(this.onElicitation)),
-      }), "ACP initialize", 15_000);
+      this.initializeResult = await this.waitForRequest(
+        this.connection.agent.request(acp.methods.agent.initialize, {
+          protocolVersion: acp.PROTOCOL_VERSION,
+          clientInfo: { name: "veloom", version: "0.1.0" },
+          clientCapabilities: buildAcpClientCapabilities(Boolean(this.onElicitation)),
+        }),
+        "ACP initialize",
+        15_000
+      );
       return this.initializeResult;
     } catch (error) {
       await this.close();
@@ -600,11 +606,15 @@ export class AcpGatewaySession {
     if (!this.connection || !this.sessionId) {
       throw new Error("ACP session not created");
     }
-    return await this.waitForRequest(this.connection.agent.request(acp.methods.agent.session.setConfigOption, {
-      sessionId: this.sessionId,
-      configId,
-      value,
-    }), "ACP session configuration", 10_000);
+    return await this.waitForRequest(
+      this.connection.agent.request(acp.methods.agent.session.setConfigOption, {
+        sessionId: this.sessionId,
+        configId,
+        value,
+      }),
+      "ACP session configuration",
+      10_000
+    );
   }
 
   async setMode(modeId: string): Promise<acp.SetSessionModeResponse> {
@@ -622,7 +632,12 @@ export class AcpGatewaySession {
   }
 
   async applySessionPreferences(
-    prefs: { providerId: ProviderId; modelId?: string | null; thoughtLevel?: string | null; modeId?: string | null },
+    prefs: {
+      providerId: ProviderId;
+      modelId?: string | null;
+      thoughtLevel?: string | null;
+      modeId?: string | null;
+    },
     options: acp.NewSessionResponse["configOptions"],
     modes?: acp.NewSessionResponse["modes"]
   ): Promise<ProviderConfigState> {
@@ -740,7 +755,11 @@ export class AcpGatewaySession {
       child.once("exit", () => {
         clearTimeout(timer);
         if (process.platform !== "win32") {
-          try { process.kill(-pid, "SIGKILL"); } catch { /* group already empty */ }
+          try {
+            process.kill(-pid, "SIGKILL");
+          } catch {
+            /* group already empty */
+          }
         }
         resolve();
       });

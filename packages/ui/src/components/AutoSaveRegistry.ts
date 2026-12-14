@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
-export type AutoSaveScope = "todo" | "loom" | "space" | "workbench" | "loomPane" | "schedule" | "settings" | "default";
+export type AutoSaveScope =
+  "todo" | "loom" | "space" | "workbench" | "loomPane" | "schedule" | "settings" | "default";
 
 type FlushHandler = () => Promise<boolean>;
 const flushHandlers = new Map<FlushHandler, AutoSaveScope>();
@@ -8,10 +9,15 @@ const pendingFlushes = new Map<Promise<boolean>, AutoSaveScope>();
 
 export function registerAutoSaveFlush(handler: FlushHandler, scope: AutoSaveScope = "default"): () => void {
   flushHandlers.set(handler, scope);
-  return () => { flushHandlers.delete(handler); };
+  return () => {
+    flushHandlers.delete(handler);
+  };
 }
 
-export function trackPendingAutoSaveFlush(work: Promise<boolean>, scope: AutoSaveScope = "default"): Promise<boolean> {
+export function trackPendingAutoSaveFlush(
+  work: Promise<boolean>,
+  scope: AutoSaveScope = "default"
+): Promise<boolean> {
   pendingFlushes.set(work, scope);
   const cleanup = () => {
     pendingFlushes.delete(work);
@@ -78,8 +84,11 @@ export function useDebouncedAutoSave(options: UseDebouncedAutoSaveOptions) {
           const snapshot = latest.current;
           savedKey = snapshot.changeKey;
           await snapshot.onSave();
-        } while (latest.current.dirty && latest.current.enabled !== false &&
-          !Object.is(latest.current.changeKey, savedKey));
+        } while (
+          latest.current.dirty &&
+          latest.current.enabled !== false &&
+          !Object.is(latest.current.changeKey, savedKey)
+        );
         if (mounted.current) setLastSavedAt(Date.now());
         return true;
       } catch (error) {
@@ -96,7 +105,10 @@ export function useDebouncedAutoSave(options: UseDebouncedAutoSaveOptions) {
   }, [clearTimer]);
 
   useEffect(() => {
-    if (enabled && autoEnabled && dirty) timer.current = window.setTimeout(() => { void flushNow(); }, delayMs);
+    if (enabled && autoEnabled && dirty)
+      timer.current = window.setTimeout(() => {
+        void flushNow();
+      }, delayMs);
     return clearTimer;
   }, [enabled, autoEnabled, dirty, changeKey, delayMs, clearTimer, flushNow]);
 

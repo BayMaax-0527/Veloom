@@ -30,7 +30,17 @@ test("Git uses paths relative to the open workspace and reads NUL-delimited Unic
     await writeFile(join(root, path), "base\n");
   }
   await git("add", ".");
-  await git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgSign=false", "commit", "-qm", "fixture");
+  await git(
+    "-c",
+    "user.name=Test",
+    "-c",
+    "user.email=test@example.invalid",
+    "-c",
+    "commit.gpgSign=false",
+    "commit",
+    "-qm",
+    "fixture"
+  );
   await git("mv", "项目/旧名.txt", "项目/新名.txt");
   await appendFile(join(sub, "中文.txt"), "index\n");
   await git("add", "项目/中文.txt");
@@ -63,12 +73,18 @@ test("both text engines return each occurrence, preserve UTF-16 positions and ha
   const plain = await searchProjectContent(root, "标");
   assert.equal(plain.totalMatches, 3);
   const hits = plain.files[0].matches;
-  assert.deepEqual(hits.map((h) => h.column), [391, 393, 1]);
+  assert.deepEqual(
+    hits.map((h) => h.column),
+    [391, 393, 1]
+  );
   assert.ok(hits.every((h) => h.text.slice(h.matchStart, h.matchEnd) === "标"));
   const fallback = await searchProjectContent(root, "(?=标)", { regex: true, glob: "*.txt" });
   assert.equal(fallback.totalMatches, 3);
   assert.ok(fallback.files[0].matches.every((h) => h.matchStart === h.matchEnd));
-  assert.deepEqual(fallback.files[0].matches.map((h) => h.column), [391, 393, 1]);
+  assert.deepEqual(
+    fallback.files[0].matches.map((h) => h.column),
+    [391, 393, 1]
+  );
 });
 
 test("Office literal, regex, filename filters and project budgets share occurrence counts", async (t) => {
@@ -81,7 +97,10 @@ test("Office literal, regex, filename filters and project budgets share occurren
     assert.equal(result.totalMatches, 10);
     assert.equal(result.truncated, false);
   }
-  assert.equal((await searchProjectContent(root, "t.ke[n]", { regex: true, glob: "**/*.docx" })).totalMatches, 10);
+  assert.equal(
+    (await searchProjectContent(root, "t.ke[n]", { regex: true, glob: "**/*.docx" })).totalMatches,
+    10
+  );
   assert.equal((await searchProjectContent(root, "token", { caseSensitive: true })).totalMatches, 9);
   assert.equal((await searchProjectContent(root, "token", { glob: "*.md" })).totalMatches, 0);
   assert.ok((await searchProjectContent(root, "TAILMARK")).files[0].matches[0].location?.kind === "word");
@@ -108,8 +127,12 @@ test("workbook search indexes actual cells on all sheets with stable one-based c
   fourth.getCell("BA402").value = "FAR_CELL";
   await workbook.xlsx.writeFile(file);
   for (const [query, sheet, row, column] of [
-    ["FIRST", "首页", 1, 1], ["LATESTROW", "首页", 26, 1], ["LATESTCOL", "首页", 2, 15],
-    ["LOCATE_ME", "交付表", 3, 2], ["FOURTH", "末表", 1, 1], ["FAR_CELL", "末表", 402, 53],
+    ["FIRST", "首页", 1, 1],
+    ["LATESTROW", "首页", 26, 1],
+    ["LATESTCOL", "首页", 2, 15],
+    ["LOCATE_ME", "交付表", 3, 2],
+    ["FOURTH", "末表", 1, 1],
+    ["FAR_CELL", "末表", 402, 53],
   ] as const) {
     const target = { kind: "spreadsheet" as const, sheet, row, column };
     const global = await searchWorkspaceRichDocs(root, query);
@@ -117,7 +140,10 @@ test("workbook search indexes actual cells on all sheets with stable one-based c
     assert.deepEqual(global[0]?.location, target);
     assert.deepEqual(right.files[0]?.matches[0]?.location, target);
     const focused = (await readSpreadsheetPreview(file, target)).sheets.find((s) => s.name === sheet)!;
-    assert.equal(focused.rows[row - 1 - (focused.rowOffset ?? 0)]?.[column - 1 - (focused.columnOffset ?? 0)], query);
+    assert.equal(
+      focused.rows[row - 1 - (focused.rowOffset ?? 0)]?.[column - 1 - (focused.columnOffset ?? 0)],
+      query
+    );
     assert.ok(focused.rows.length <= 200 && focused.rows[0].length <= 40);
   }
   assert.equal((await searchWorkspaceRichDocs(root, "行省略")).length, 0);
@@ -142,27 +168,45 @@ test("PDF text search retains the actual page number after page 20", async (t) =
   const pageCount = 21;
   const objects = [
     "<< /Type /Catalog /Pages 2 0 R >>",
-    "<< /Type /Pages /Count 21 /Kids [" + Array.from({ length: pageCount }, (_, i) => (4 + 2 * i) + " 0 R").join(" ") + "] >>",
+    "<< /Type /Pages /Count 21 /Kids [" +
+      Array.from({ length: pageCount }, (_, i) => 4 + 2 * i + " 0 R").join(" ") +
+      "] >>",
     "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
   ];
   for (let i = 0; i < pageCount; i++) {
     const body = "BT /F1 11 Tf 30 80 Td (auditpage" + (i + 1) + "token) Tj ET";
-    objects.push("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 120] /Resources << /Font << /F1 3 0 R >> >> /Contents " + (5 + 2 * i) + " 0 R >>");
+    objects.push(
+      "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 120] /Resources << /Font << /F1 3 0 R >> >> /Contents " +
+        (5 + 2 * i) +
+        " 0 R >>"
+    );
     objects.push("<< /Length " + body.length + " >>\nstream\n" + body + "\nendstream");
   }
   let pdf = "%PDF-1.4\n";
   const offsets = ["0000000000 65535 f "];
   objects.forEach((object, i) => {
     offsets.push(String(pdf.length).padStart(10, "0") + " 00000 n ");
-    pdf += (i + 1) + " 0 obj\n" + object + "\nendobj\n";
+    pdf += i + 1 + " 0 obj\n" + object + "\nendobj\n";
   });
   const xref = pdf.length;
-  pdf += "xref\n0 " + offsets.length + "\n" + offsets.join("\n") + "\ntrailer\n<< /Size " + offsets.length + " /Root 1 0 R >>\nstartxref\n" + xref + "\n%%EOF";
+  pdf +=
+    "xref\n0 " +
+    offsets.length +
+    "\n" +
+    offsets.join("\n") +
+    "\ntrailer\n<< /Size " +
+    offsets.length +
+    " /Root 1 0 R >>\nstartxref\n" +
+    xref +
+    "\n%%EOF";
   await writeFile(join(root, "pages.pdf"), pdf, "ascii");
   for (const page of [1, 21]) {
     const query = "auditpage" + page + "token";
     assert.deepEqual((await searchWorkspaceRichDocs(root, query))[0]?.location, { kind: "pdf", page });
-    assert.deepEqual((await searchProjectContent(root, query)).files[0]?.matches[0]?.location, { kind: "pdf", page });
+    assert.deepEqual((await searchProjectContent(root, query)).files[0]?.matches[0]?.location, {
+      kind: "pdf",
+      page,
+    });
   }
 });
 

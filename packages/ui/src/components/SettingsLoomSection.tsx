@@ -34,9 +34,7 @@ const LOOM_TABS: ReadonlyArray<readonly [LoomSettingsSubTab, string]> = [
 function buildInitialSelection(options: CoreState["options"]): CoreSelection {
   return {
     ...options.selection,
-    paused:
-      options.selection.paused ??
-      options.sources?.filter((s) => s.paused).map((s) => s.source),
+    paused: options.selection.paused ?? options.sources?.filter((s) => s.paused).map((s) => s.source),
   };
 }
 
@@ -141,7 +139,13 @@ export function SettingsLoomSection({
 
   // Keep pinned snapshot automatically synchronized when user has no unsaved edits
   useEffect(() => {
-    if (loomState && options && options.revision !== loomState.options.revision && !dirty && !committing.current) {
+    if (
+      loomState &&
+      options &&
+      options.revision !== loomState.options.revision &&
+      !dirty &&
+      !committing.current
+    ) {
       const nextInit = buildInitialSelection(loomState.options);
       setPinnedOptions(loomState.options);
       setInitialForm(nextInit);
@@ -167,8 +171,7 @@ export function SettingsLoomSection({
     setError("");
   }
 
-  const patch = (value: Partial<CoreSelection>) =>
-    setForm((old) => (old ? { ...old, ...value } : old));
+  const patch = (value: Partial<CoreSelection>) => setForm((old) => (old ? { ...old, ...value } : old));
 
   const modelLabel = (provider?: string, model?: string) =>
     [
@@ -295,17 +298,15 @@ export function SettingsLoomSection({
       {tab === "models" && (
         <>
           <section className="vl-settings-section">
-            <header style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+            <header
+              style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}
+            >
               <div>
                 <h3>脉络整理与初筛模型</h3>
                 <p>整理模型负责跨来源关联、推演与草稿；可选的初筛模型用于并行提取各来源事实。</p>
               </div>
               {onOpenProviders && (
-                <button
-                  type="button"
-                  className="vl-modal-text-btn"
-                  onClick={onOpenProviders}
-                >
+                <button type="button" className="vl-modal-text-btn" onClick={onOpenProviders}>
                   <span>管理模型服务</span>
                   <ArrowUpRight size={12} />
                 </button>
@@ -420,9 +421,7 @@ export function SettingsLoomSection({
             </>
           )}
 
-          {tab === "manage" && (
-            <CoreSettingsManage {...scope} dirty={dirty} clear={(item) => commit(item)} />
-          )}
+          {tab === "manage" && <CoreSettingsManage {...scope} dirty={dirty} clear={(item) => commit(item)} />}
 
           {tab === "sources" && (
             <>
@@ -492,7 +491,8 @@ export function SettingsLoomSection({
               <div className="lc-config-intro">
                 <strong>允许读取</strong>
                 <small>
-                  近 7 天深入整理，往前至 30 天了解概况。更早只按明确线索核对曾读过的原件。工作和个人分开归纳。取消勾选并保存后，相关判断和预览随即停用。
+                  近 7 天深入整理，往前至 30
+                  天了解概况。更早只按明确线索核对曾读过的原件。工作和个人分开归纳。取消勾选并保存后，相关判断和预览随即停用。
                 </small>
               </div>
               <CoreSettingsSources {...scope} />
@@ -514,11 +514,7 @@ export function SettingsLoomSection({
                       <small className="lc-warn">{scope.options.unavailable}</small>
                     )}
                   </div>
-                  <button
-                    type="button"
-                    className="vl-modal-pill-btn"
-                    onClick={() => setTab("models")}
-                  >
+                  <button type="button" className="vl-modal-pill-btn" onClick={() => setTab("models")}>
                     <span>调整模型</span>
                   </button>
                 </div>
@@ -529,9 +525,7 @@ export function SettingsLoomSection({
       )}
 
       {savePlan?.lost && (
-        <div className="lc-alert vl-loom-inline-alert">
-          部分原有来源已不可用。保存时将移除这些授权。
-        </div>
+        <div className="lc-alert vl-loom-inline-alert">部分原有来源已不可用。保存时将移除这些授权。</div>
       )}
       {stale && (
         <div className="lc-alert vl-loom-inline-alert" role="alert">
@@ -554,12 +548,7 @@ export function SettingsLoomSection({
           </span>
           <div className="vl-loom-sticky-actions">
             {dirty && (
-              <button
-                type="button"
-                className="vl-modal-text-btn"
-                disabled={saving}
-                onClick={resetDraft}
-              >
+              <button type="button" className="vl-modal-text-btn" disabled={saving} onClick={resetDraft}>
                 放弃修改
               </button>
             )}

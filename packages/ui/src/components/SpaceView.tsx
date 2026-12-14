@@ -271,7 +271,8 @@ export function SpaceView({
   }, [category]);
 
   useEffect(() => {
-    if (!active || !projectRoot || !directoryRequest || handledDirectory.current === directoryRequest.seq) return;
+    if (!active || !projectRoot || !directoryRequest || handledDirectory.current === directoryRequest.seq)
+      return;
     handledDirectory.current = directoryRequest.seq;
     const { relativePath } = directoryRequest;
     if (relativePath.startsWith("/") || relativePath.split("/").includes("..")) {
@@ -367,7 +368,11 @@ export function SpaceView({
   }, [category, searchQuery, dirEntries, allProjectFiles, sortBy, sortDir]);
 
   const openEntry = useCallback(
-    async (entry: FileEntry, mode: MarkdownEditorMode = "preview", reason: "open" | "reload" | "watch" = "open") => {
+    async (
+      entry: FileEntry,
+      mode: MarkdownEditorMode = "preview",
+      reason: "open" | "reload" | "watch" = "open"
+    ) => {
       if (!projectRoot) return false;
       if (entry.isDirectory) return returnToDirectory(entry.path);
       if (openFile?.path === entry.path && reason === "open") return true;
@@ -452,7 +457,7 @@ export function SpaceView({
       cat === "mindmap" || cat === "spreadsheet"
         ? cat
         : cat === "office"
-          ? officeData?.kind ?? "office"
+          ? (officeData?.kind ?? "office")
           : isMarkdownExt(openFile.ext)
             ? "markdown"
             : canReviewDraftFile(openFile.ext) || isTextReviewableExt(openFile.ext)
@@ -582,7 +587,9 @@ export function SpaceView({
   });
 
   function toggleSelectPath(filePath: string) {
-    setSelectedPaths((prev) => (prev.includes(filePath) ? prev.filter((p) => p !== filePath) : [...prev, filePath]));
+    setSelectedPaths((prev) =>
+      prev.includes(filePath) ? prev.filter((p) => p !== filePath) : [...prev, filePath]
+    );
   }
 
   const breadcrumbs = useMemo(() => {
@@ -624,7 +631,10 @@ export function SpaceView({
           <div className="empty-state" style={{ marginTop: 64 }}>
             <span className="empty-badge">空间</span>
             <h2>先打开一个本地项目文件夹</h2>
-            <p>空间直接映射你的本地项目目录，可随时新建、预览、编辑与管理 Markdown 文档、思维导图、表格和各类文件。</p>
+            <p>
+              空间直接映射你的本地项目目录，可随时新建、预览、编辑与管理 Markdown
+              文档、思维导图、表格和各类文件。
+            </p>
             <button type="button" className="btn-primary" onClick={onPickProject}>
               <FolderOpen size={14} />
               选择本地项目文件夹
@@ -770,7 +780,9 @@ export function SpaceView({
         onDelete={(entry) => void handleDelete(entry)}
         onBatchDelete={() => void handleBatchDelete()}
         onBatchOfficeAction={officeHandlers.handleBatchOfficeAction}
-        onConvertEntryToOffice={(entry, format) => void officeHandlers.handleConvertEntryToOffice(entry, format)}
+        onConvertEntryToOffice={(entry, format) =>
+          void officeHandlers.handleConvertEntryToOffice(entry, format)
+        }
         onSetContextMenu={setContextMenu}
         onAttachEntryToChat={onAttachEntryToChat}
       />

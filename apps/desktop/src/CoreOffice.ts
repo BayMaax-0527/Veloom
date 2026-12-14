@@ -21,8 +21,12 @@ export async function readOfficeText(path: string, bytes: Buffer, signal: AbortS
   const source = import.meta.url.endsWith(".ts") ? "./CoreOfficeWorker.ts" : "./CoreOfficeWorker.js";
   const data = Uint8Array.from(bytes);
   const worker = new Worker(new URL(source, import.meta.url), {
-    name: "VeloomOfficeRead", env: {}, execArgv: [], resourceLimits: { maxOldGenerationSizeMb: 128 },
-    workerData: { type: ext, bytes: data }, transferList: [data.buffer],
+    name: "VeloomOfficeRead",
+    env: {},
+    execArgv: [],
+    resourceLimits: { maxOldGenerationSizeMb: 128 },
+    workerData: { type: ext, bytes: data },
+    transferList: [data.buffer],
   });
   const timed = AbortSignal.any([signal, AbortSignal.timeout(12000)]);
   let abort: () => void;
@@ -34,10 +38,16 @@ export async function readOfficeText(path: string, bytes: Buffer, signal: AbortS
       abort = () => reject(timed.reason);
       worker.once("error", fail);
       worker.once("exit", fail);
-      worker.once("message", result => {
+      worker.once("message", (result) => {
         if (timed.aborted) return abort();
-        if (typeof result?.text !== "string" || !result.text.trim() || result.text.includes("\0") ||
-            result.text.length > 128000 || typeof result.partial !== "boolean") return fail();
+        if (
+          typeof result?.text !== "string" ||
+          !result.text.trim() ||
+          result.text.includes("\0") ||
+          result.text.length > 128000 ||
+          typeof result.partial !== "boolean"
+        )
+          return fail();
         resolve({ text: result.text, partial: result.partial });
       });
       timed.addEventListener("abort", abort, { once: true });

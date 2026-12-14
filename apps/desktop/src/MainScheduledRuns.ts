@@ -27,7 +27,12 @@ import { buildScheduledPrompt } from "./ScheduledContext.js";
 import { openScheduledMcp } from "./ScheduledMcp.js";
 import type { ScheduledRunContext } from "./Scheduler.js";
 import { loadSkillContext } from "./SkillContext.js";
-import { lacksNativeAuthorization, nativeAuthorizationMessage, scheduledAcpPermission, scheduleBlockReason } from "./TaskPermissions.js";
+import {
+  lacksNativeAuthorization,
+  nativeAuthorizationMessage,
+  scheduledAcpPermission,
+  scheduleBlockReason,
+} from "./TaskPermissions.js";
 import { acpTurnEvent, apiTurnEvents } from "./TurnEvents.js";
 import { buildApiWorkspaceToolset } from "./WorkspaceTools.js";
 import { isBackgroundPausedByBudget } from "./SecurityRules.js";
@@ -87,7 +92,9 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
   const permissionPolicy = await rt.configStore.getPermissionPolicy();
   if (isApiProviderId(task.providerId)) {
     const profileId = extractApiProfileId(task.providerId);
-    const profile = (await rt.configStore.listApiProfiles()).find((item) => item.id === profileId && item.enabled);
+    const profile = (await rt.configStore.listApiProfiles()).find(
+      (item) => item.id === profileId && item.enabled
+    );
     if (!profile) throw new Error(`未找到已启用的 API 模型配置「${profileId}」`);
     let tokensReported = false;
     let accInput = 0;
@@ -111,7 +118,12 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
         maxUsed = u.used;
         maxSize = u.size;
       }
-      if (u.cost && typeof u.cost.amount === "number" && Number.isFinite(u.cost.amount) && u.cost.amount > 0) {
+      if (
+        u.cost &&
+        typeof u.cost.amount === "number" &&
+        Number.isFinite(u.cost.amount) &&
+        u.cost.amount > 0
+      ) {
         accCostAmount += u.cost.amount;
         accCostCurrency = u.cost.currency || accCostCurrency || "USD";
       }
@@ -158,7 +170,8 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
       draftsDir: rt.draftsDir,
       signal,
       listMcpServers: () => rt.configStore.listMcpServersWithAuth(),
-      confirmExternal: (request, callSignal) => confirmScheduledExternal(rt, task, request, callSignal ?? signal),
+      confirmExternal: (request, callSignal) =>
+        confirmScheduledExternal(rt, task, request, callSignal ?? signal),
       skills: skillContext.skills,
       onDraft: () => syncNewDraftsFromDisk(rt),
       onWrite: (writtenPath) => {
@@ -184,7 +197,9 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
         signal,
         fetchImpl: electronFetch,
         breaker: rt.llmCircuitBreaker,
-        systemPrompt: [`你是 Veloom 定时任务执行器。当前项目：${project.name}`, skillContext.prompt].filter(Boolean).join("\n\n"),
+        systemPrompt: [`你是 Veloom 定时任务执行器。当前项目：${project.name}`, skillContext.prompt]
+          .filter(Boolean)
+          .join("\n\n"),
         messages: [{ role: "user", content: prompt }],
         tools: toolset.tools,
         executeTool: toolset.executeTool,
@@ -228,7 +243,8 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
     onPermission: async (params) =>
       signal.aborted
         ? { outcome: { outcome: "cancelled" } }
-        : relayGuard.permission(params) ?? scheduledAcpPermission(task, project.path, params, permissionPolicy),
+        : (relayGuard.permission(params) ??
+          scheduledAcpPermission(task, project.path, params, permissionPolicy)),
     onEvent: (event, update) => {
       if (update) relayGuard.observe(update);
       if (event.type === "usage_update") lastUsage = event.usage;
@@ -238,7 +254,9 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
   });
   let guardedMcp: Awaited<ReturnType<typeof openScheduledMcp>> | undefined;
   let abortClose: Promise<void> | undefined;
-  const stop = () => { abortClose = client.close(); };
+  const stop = () => {
+    abortClose = client.close();
+  };
   signal.addEventListener("abort", stop, { once: true });
   try {
     await client.connect();
@@ -274,8 +292,14 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
       allowLoom: false,
       native: true,
     });
-    const directories = [...new Set([...additionalDirectories, ...skillContext.skills.map((skill) => dirname(skill.path))])];
-    const created = await client.createSession({ cwd: project.path, mcpServers: servers, additionalDirectories: directories });
+    const directories = [
+      ...new Set([...additionalDirectories, ...skillContext.skills.map((skill) => dirname(skill.path))]),
+    ];
+    const created = await client.createSession({
+      cwd: project.path,
+      mcpServers: servers,
+      additionalDirectories: directories,
+    });
     if (workspaceServer) {
       const tools: string[] = [];
       if (task.permissions.projectWrites) tools.push(...OFFICE_TOOL_NAMES);

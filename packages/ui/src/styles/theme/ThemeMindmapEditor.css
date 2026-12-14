@@ -37,7 +37,9 @@
   font-size: var(--vl-text-xs);
   cursor: pointer;
   white-space: nowrap;
-  transition: background 120ms ease, color 120ms ease;
+  transition:
+    background 120ms ease,
+    color 120ms ease;
 }
 
 .mm-ico-btn:hover:not(:disabled) {
@@ -68,7 +70,9 @@
   font-size: var(--vl-text-xs);
   cursor: pointer;
   white-space: nowrap;
-  transition: background 120ms ease, border-color 120ms ease;
+  transition:
+    background 120ms ease,
+    border-color 120ms ease;
 }
 
 .mm-pill-btn:hover:not(:disabled),
@@ -245,7 +249,10 @@
   gap: 4px;
   text-align: center;
   box-shadow: var(--vl-elevation-soft);
-  transition: box-shadow 120ms ease, border-color 120ms ease, background 120ms ease;
+  transition:
+    box-shadow 120ms ease,
+    border-color 120ms ease,
+    background 120ms ease;
   user-select: none;
 }
 
@@ -270,7 +277,8 @@
 
 .mm-topic.depth-2 {
   border-radius: var(--vl-radius-sm);
-  border: 1px solid color-mix(in srgb, var(--mm-branch-ink, var(--vl-border-strong)) 32%, var(--vl-border-strong));
+  border: 1px solid
+    color-mix(in srgb, var(--mm-branch-ink, var(--vl-border-strong)) 32%, var(--vl-border-strong));
   background: var(--vl-surface);
   font-size: var(--vl-text-sm);
 }
@@ -378,7 +386,10 @@
   box-shadow: var(--vl-elevation-soft);
   z-index: var(--vl-z-above);
   opacity: 0;
-  transition: opacity 120ms ease, background 120ms ease, color 120ms ease;
+  transition:
+    opacity 120ms ease,
+    background 120ms ease,
+    color 120ms ease;
 }
 
 .mm-fold-btn.dir-right {
@@ -434,7 +445,9 @@
   justify-content: center;
   cursor: pointer;
   opacity: 0;
-  transition: opacity 120ms ease, background 120ms ease;
+  transition:
+    opacity 120ms ease,
+    background 120ms ease;
   z-index: var(--vl-z-above);
 }
 

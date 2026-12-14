@@ -28,9 +28,19 @@ test("buildSlashOptions separates CLI built-in commands from skills and deduplic
     { name: "chrome-devtools", description: "Uses Chrome DevTools via MCP" },
   ];
   const localSkills: SkillInfo[] = [
-    { name: "impeccable", description: "Local impeccable skill", path: "/skills/impeccable/SKILL.md", scope: "global" },
+    {
+      name: "impeccable",
+      description: "Local impeccable skill",
+      path: "/skills/impeccable/SKILL.md",
+      scope: "global",
+    },
     { name: "pdf", description: "Local pdf skill", path: "/skills/pdf/SKILL.md", scope: "global" },
-    { name: "veloom-extra", description: "Project skill", path: "/proj/.agents/skills/veloom-extra/SKILL.md", scope: "project" },
+    {
+      name: "veloom-extra",
+      description: "Project skill",
+      path: "/proj/.agents/skills/veloom-extra/SKILL.md",
+      scope: "project",
+    },
   ];
 
   assert.equal(normalizeSlashCommandKey("/$pdf:pdf"), "pdf");
@@ -58,32 +68,69 @@ test("buildSlashOptions separates CLI built-in commands from skills and deduplic
 test("buildMentionOptions aggregates 5 groups cleanly and removes workspace files already listed as rules", () => {
   const options = buildMentionOptions("", {
     loom: [
-      { id: "loom2:d1", kind: "loom_note", name: "Q3 规划", subtitle: "事项与项目", path: "/loom/docs/q3.md", relativePath: "docs/q3.md" },
+      {
+        id: "loom2:d1",
+        kind: "loom_note",
+        name: "Q3 规划",
+        subtitle: "事项与项目",
+        path: "/loom/docs/q3.md",
+        relativePath: "docs/q3.md",
+      },
     ],
     rules: [
-      { id: "rule:agents", kind: "rule", name: "AGENTS.md", subtitle: "AGENTS.md", path: "/ws/AGENTS.md", relativePath: "AGENTS.md", sourceLabel: "工作区规则" },
+      {
+        id: "rule:agents",
+        kind: "rule",
+        name: "AGENTS.md",
+        subtitle: "AGENTS.md",
+        path: "/ws/AGENTS.md",
+        relativePath: "AGENTS.md",
+        sourceLabel: "工作区规则",
+      },
     ],
     plugins: [
-      { id: "plugin:agy:gmail", kind: "plugin", name: "Gmail", subtitle: "Read and send Gmail", pluginId: "agy:gmail", sourceLabel: "Antigravity 本机已装" },
+      {
+        id: "plugin:agy:gmail",
+        kind: "plugin",
+        name: "Gmail",
+        subtitle: "Read and send Gmail",
+        pluginId: "agy:gmail",
+        sourceLabel: "Antigravity 本机已装",
+      },
     ],
     conversations: [
-      { id: "conversation:s1", kind: "conversation", name: "昨日周会复盘", subtitle: "历史对话 · 2026-12-07", sessionId: "s1", sourceLabel: "历史对话" },
+      {
+        id: "conversation:s1",
+        kind: "conversation",
+        name: "昨日周会复盘",
+        subtitle: "历史对话 · 2026-12-07",
+        sessionId: "s1",
+        sourceLabel: "历史对话",
+      },
     ],
     files: [
-      { id: "file:/ws/AGENTS.md", kind: "file", name: "AGENTS.md", subtitle: "AGENTS.md", path: "/ws/AGENTS.md", relativePath: "AGENTS.md" },
-      { id: "file:/ws/README.md", kind: "file", name: "README.md", subtitle: "README.md", path: "/ws/README.md", relativePath: "README.md" },
+      {
+        id: "file:/ws/AGENTS.md",
+        kind: "file",
+        name: "AGENTS.md",
+        subtitle: "AGENTS.md",
+        path: "/ws/AGENTS.md",
+        relativePath: "AGENTS.md",
+      },
+      {
+        id: "file:/ws/README.md",
+        kind: "file",
+        name: "README.md",
+        subtitle: "README.md",
+        path: "/ws/README.md",
+        relativePath: "README.md",
+      },
     ],
   });
 
   assert.deepEqual(
     options.map((o) => `${o.kind}:${o.name}`),
-    [
-      "loom_note:Q3 规划",
-      "rule:AGENTS.md",
-      "plugin:Gmail",
-      "conversation:昨日周会复盘",
-      "file:README.md",
-    ]
+    ["loom_note:Q3 规划", "rule:AGENTS.md", "plugin:Gmail", "conversation:昨日周会复盘", "file:README.md"]
   );
 
   // Deduplicating attachments across conversation / plugin / rule kinds

@@ -91,7 +91,8 @@ export function verifyReleaseReadiness(options: ReleasePreflightOptions = {}): R
     }
   }
 
-  const rawTag = options.expectedTag ?? (env.GITHUB_REF_NAME?.startsWith("v") ? env.GITHUB_REF_NAME : undefined);
+  const rawTag =
+    options.expectedTag ?? (env.GITHUB_REF_NAME?.startsWith("v") ? env.GITHUB_REF_NAME : undefined);
   if (rawTag && version) {
     const expected = `v${version}`;
     if (rawTag !== expected) {
@@ -130,7 +131,8 @@ export function verifyReleaseReadiness(options: ReleasePreflightOptions = {}): R
     notarizationReady = hasAppleIdNotary || hasApiKeyNotary;
 
     if (!signedReady) {
-      const msg = "macOS signing credentials not configured (CSC_LINK + CSC_KEY_PASSWORD or APPLE_SIGNING_IDENTITY)";
+      const msg =
+        "macOS signing credentials not configured (CSC_LINK + CSC_KEY_PASSWORD or APPLE_SIGNING_IDENTITY)";
       if (strict) errors.push(msg);
       else warnings.push(msg);
     }
@@ -154,7 +156,9 @@ export function verifyReleaseReadiness(options: ReleasePreflightOptions = {}): R
   } else {
     signedReady = hasNonEmpty(env, "APPIMAGE_SIGNING_KEY") || hasNonEmpty(env, "GPG_SIGNING_KEY");
     if (!signedReady) {
-      warnings.push("Linux package signing key (APPIMAGE_SIGNING_KEY / GPG_SIGNING_KEY) is optional and not set");
+      warnings.push(
+        "Linux package signing key (APPIMAGE_SIGNING_KEY / GPG_SIGNING_KEY) is optional and not set"
+      );
     }
   }
 

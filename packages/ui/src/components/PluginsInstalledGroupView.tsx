@@ -76,13 +76,7 @@ export function PluginsInstalledGroupView({
     const q = search.trim().toLowerCase();
     if (!q) return group.entries;
     return group.entries.filter((entry) => {
-      const hay = [
-        entry.displayName,
-        entry.name,
-        entry.shortDescription,
-        entry.category,
-        entry.sourceName,
-      ]
+      const hay = [entry.displayName, entry.name, entry.shortDescription, entry.category, entry.sourceName]
         .join(" ")
         .toLowerCase();
       return hay.includes(q);
@@ -279,7 +273,11 @@ export function PluginsInstalledGroupView({
 
       <div className="vl-plugins-container">
         {loadingCatalog && group.kind === "cli" && group.entries.length === 0 && !search.trim() ? (
-          <div className="vl-mp-skeleton-stage" role="status" aria-label={`正在同步 ${group.label} 已安装插件`}>
+          <div
+            className="vl-mp-skeleton-stage"
+            role="status"
+            aria-label={`正在同步 ${group.label} 已安装插件`}
+          >
             <div className="vl-mp-skeleton-caption">正在同步 {group.label} 已安装插件…</div>
             <div className="vl-mp-skeleton-grid" aria-hidden="true">
               {Array.from({ length: 4 }).map((_, idx) => (

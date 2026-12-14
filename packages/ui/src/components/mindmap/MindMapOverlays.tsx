@@ -3,13 +3,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Panel, ViewportPortal, useReactFlow, useViewport } from "@xyflow/react";
 import { Map as MapIcon, Minus, Plus, Scan } from "lucide-react";
 import type { MindMapDocument, MindMapEdgeStyle } from "../../../../shared/src/Mindmap.js";
-import {
-  branchColor,
-  crossPath,
-  frameBounds,
-  type MindMapBox,
-  type MindMapGeometry,
-} from "./Layout.js";
+import { branchColor, crossPath, frameBounds, type MindMapBox, type MindMapGeometry } from "./Layout.js";
 import type { CanvasApi } from "./MindMapTypes.js";
 
 export function LinkPreviewOverlay({
@@ -122,9 +116,7 @@ export function FramesAndTimelineOverlay({
 
         {decorations.length > 0 && (
           <g className="mm-timeline-spine">
-            <path
-              d={`M${root.x + root.w / 2},0 H${decorations[decorations.length - 1].x + 24}`}
-            />
+            <path d={`M${root.x + root.w / 2},0 H${decorations[decorations.length - 1].x + 24}`} />
             {decorations.map((dec) => (
               <circle
                 key={dec.id}
@@ -158,10 +150,10 @@ export function CaptionFloatingInput({ api }: { api: CanvasApi }) {
 
   const initialValue =
     relation.kind === "frame"
-      ? doc.frames.find((f) => f.id === relation.id)?.name ?? ""
+      ? (doc.frames.find((f) => f.id === relation.id)?.name ?? "")
       : relation.kind === "link"
-        ? doc.links.find((l) => l.id === relation.id)?.label ?? ""
-        : doc.nodes[relation.id]?.branchLabel ?? "";
+        ? (doc.links.find((l) => l.id === relation.id)?.label ?? "")
+        : (doc.nodes[relation.id]?.branchLabel ?? "");
 
   return (
     <input

@@ -1,5 +1,13 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -7,16 +15,27 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import { exportDatabase, readBackupDatabases } from "../apps/desktop/src/BackupDatabase.js";
-import { appendRuntimeDiagnostic, buildSanitizedDiagnosticsMarkdown } from "../apps/desktop/src/BackupDiagnostics.js";
+import {
+  appendRuntimeDiagnostic,
+  buildSanitizedDiagnosticsMarkdown,
+} from "../apps/desktop/src/BackupDiagnostics.js";
 import { visionText } from "../apps/desktop/src/CoreCaptureVision.js";
 import { assertSafeWinBatchArgs } from "../apps/desktop/src/CoreConnectorProcess.js";
-import { quarantineCorruptedDatabase, VeloomDatabase, verifyDatabaseIntegrity } from "../apps/desktop/src/Database.js";
+import {
+  quarantineCorruptedDatabase,
+  VeloomDatabase,
+  verifyDatabaseIntegrity,
+} from "../apps/desktop/src/Database.js";
 import { pruneMigrationBackups } from "../apps/desktop/src/DatabaseMigrations.js";
 import { DEFAULT_IPC_ARGS_SCHEMAS } from "../apps/desktop/src/IpcSchemas.js";
 import { flushVeloomLogger, initVeloomLogger, veloomLogger } from "../apps/desktop/src/VeloomLogger.js";
 import { anthropicUsage, openAiUsage } from "../packages/acp-gateway/src/ApiClientStream.js";
 import { geminiThinkingConfig } from "../packages/acp-gateway/src/GeminiThinking.js";
-import { buildHostWindowCsp, injectSrcDocCsp, SRC_DOC_PREVIEW_CSP } from "../packages/shared/src/HtmlPreviewCsp.js";
+import {
+  buildHostWindowCsp,
+  injectSrcDocCsp,
+  SRC_DOC_PREVIEW_CSP,
+} from "../packages/shared/src/HtmlPreviewCsp.js";
 import { resolveModelThoughtLevels } from "../packages/shared/src/ModelRegistry.js";
 import { moveToSystemTrash } from "../packages/shared/src/SafeTrash.js";
 import { MAX_BIOME_WARNINGS_BASELINE, parseBiomeSummaryOutput } from "./CheckBiomeWarnings.js";
@@ -160,6 +179,7 @@ test("100% of parameterized desktop IPC channels have Zod argsSchema coverage", 
     "apps/desktop/src/MainIpcCore.ts",
     "apps/desktop/src/MainIpcSearchUsage.ts",
     "apps/desktop/src/MainIpcPlugins.ts",
+    "apps/desktop/src/MainIpcPluginConnectors.ts",
     "apps/desktop/src/MainIpcWorkspace.ts",
     "apps/desktop/src/MainIpcUsability.ts",
     "apps/desktop/src/MainIpcCliAgents.ts",
@@ -204,7 +224,11 @@ test("100% of parameterized desktop IPC channels have Zod argsSchema coverage", 
     visit(sf);
   }
 
-  assert.deepEqual(unvalidated, [], `Parameterized IPC channels missing Zod argsSchema: ${unvalidated.join(", ")}`);
+  assert.deepEqual(
+    unvalidated,
+    [],
+    `Parameterized IPC channels missing Zod argsSchema: ${unvalidated.join(", ")}`
+  );
   // Also confirm every parameterized CoreLoomIpc channel has a schema in DEFAULT_IPC_ARGS_SCHEMAS
   for (const coreCh of [
     "veloom:core:configure",
@@ -272,15 +296,30 @@ test("Wave 5 structural budgets, Biome warning ceiling, and PackageRelease CLI p
   assert.equal(parseBiomeSummaryOutput("Found 480 warnings.\nFound 0 errors.").warnings, 480);
   assert.ok(MAX_BIOME_WARNINGS_BASELINE <= 510);
 
-  const parsedArgs = parsePackageReleaseArgs(["--target", "windows", "--arch", "x64", "--strict", "--dry-run"]);
+  const parsedArgs = parsePackageReleaseArgs([
+    "--target",
+    "windows",
+    "--arch",
+    "x64",
+    "--strict",
+    "--dry-run",
+  ]);
   assert.equal(parsedArgs.target, "windows");
   assert.equal(parsedArgs.arch, "x64");
   assert.equal(parsedArgs.strict, true);
   assert.equal(parsedArgs.dryRun, true);
 
-  const composerLines = readFileSync(join(REPO_ROOT, "packages/ui/src/components/Composer.tsx"), "utf8").split("\n").length;
-  const chatActionsLines = readFileSync(join(REPO_ROOT, "packages/ui/src/app/UseChatActions.ts"), "utf8").split("\n").length;
-  const mainIpcCoreLines = readFileSync(join(REPO_ROOT, "apps/desktop/src/MainIpcCore.ts"), "utf8").split("\n").length;
+  const composerLines = readFileSync(
+    join(REPO_ROOT, "packages/ui/src/components/Composer.tsx"),
+    "utf8"
+  ).split("\n").length;
+  const chatActionsLines = readFileSync(
+    join(REPO_ROOT, "packages/ui/src/app/UseChatActions.ts"),
+    "utf8"
+  ).split("\n").length;
+  const mainIpcCoreLines = readFileSync(join(REPO_ROOT, "apps/desktop/src/MainIpcCore.ts"), "utf8").split(
+    "\n"
+  ).length;
   assert.ok(composerLines < 820, `Composer.tsx expected < 820 lines, got ${composerLines}`);
   assert.ok(chatActionsLines < 800, `UseChatActions.ts expected < 800 lines, got ${chatActionsLines}`);
   assert.ok(mainIpcCoreLines < 720, `MainIpcCore.ts expected < 720 lines, got ${mainIpcCoreLines}`);

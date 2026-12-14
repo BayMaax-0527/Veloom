@@ -1,141 +1,298 @@
 import { CoreSettingsSection } from "./CoreSettingsSection.js";
 import { useRef, useState } from "react";
 import { CalendarDays, Folder, Inbox, Mail, MessagesSquare, Plug } from "lucide-react";
-import { connectorReadGrantSchema, type ConnectorReadGrant, type ConnectorReadOption } from "../../../shared/src/ConnectorReadTypes.js";
+import {
+  connectorReadGrantSchema,
+  type ConnectorReadGrant,
+  type ConnectorReadOption,
+} from "../../../shared/src/ConnectorReadTypes.js";
 import { formatIpcError } from "../app/ErrorMessages.js";
 import {
-  chooseCalendar, chooseChat, chooseGrant, chooseProject, DomainPicker, grantIdentity, selectId, type ScopeProps,
+  chooseCalendar,
+  chooseChat,
+  chooseGrant,
+  chooseProject,
+  DomainPicker,
+  grantIdentity,
+  selectId,
+  type ScopeProps,
 } from "./CoreSettingsScope.js";
 
-function WorkspaceSources({ form,options,patch }: ScopeProps) {
-  return <>
-    <CoreSettingsSection title="工作区" icon={Folder}>
-      <p className="lc-settings-hint">读取 Markdown、纯文本和表格文本。跳过链接、隐藏目录和备份。</p>
-      {!options.projects.length && <small>还没有可选的工作区，请先在空间中打开一个文件夹。</small>}
-      {options.projects.map(p => {
-        const checked = form.projectIds.includes(p.id);
-        const office = !!form.officeProjectIds?.includes(p.id);
-        return <div key={p.id} className="lc-source-choice">
-          <div className="lc-check">
-            <label title={p.path}><input type="checkbox" checked={checked}
-              onChange={e => patch(chooseProject(form,p.id,e.target.checked))}/><span>{p.name}<small>{p.path}</small></span></label>
-            {checked && <DomainPicker label={p.name} domain={form.personalProjectIds?.includes(p.id) ? "personal" : "work"}
-              change={d => patch({ personalProjectIds:selectId(form.personalProjectIds,p.id,d === "personal") })}/>}
+function WorkspaceSources({ form, options, patch }: ScopeProps) {
+  return (
+    <>
+      <CoreSettingsSection title="工作区" icon={Folder}>
+        <p className="lc-settings-hint">读取 Markdown、纯文本和表格文本。跳过链接、隐藏目录和备份。</p>
+        {!options.projects.length && <small>还没有可选的工作区，请先在空间中打开一个文件夹。</small>}
+        {options.projects.map((p) => {
+          const checked = form.projectIds.includes(p.id);
+          const office = !!form.officeProjectIds?.includes(p.id);
+          return (
+            <div key={p.id} className="lc-source-choice">
+              <div className="lc-check">
+                <label title={p.path}>
+                  <input
+                    type="checkbox"
+                    checked={checked}
+                    onChange={(e) => patch(chooseProject(form, p.id, e.target.checked))}
+                  />
+                  <span>
+                    {p.name}
+                    <small>{p.path}</small>
+                  </span>
+                </label>
+                {checked && (
+                  <DomainPicker
+                    label={p.name}
+                    domain={form.personalProjectIds?.includes(p.id) ? "personal" : "work"}
+                    change={(d) =>
+                      patch({ personalProjectIds: selectId(form.personalProjectIds, p.id, d === "personal") })
+                    }
+                  />
+                )}
+              </div>
+              {checked && (
+                <div className="lc-check lc-child-choice">
+                  <label>
+                    <input
+                      type="checkbox"
+                      aria-label={p.name + "读取 Office 和 PDF 正文"}
+                      checked={office}
+                      onChange={(e) =>
+                        patch({ officeProjectIds: selectId(form.officeProjectIds, p.id, e.target.checked) })
+                      }
+                    />
+                    <span>
+                      也读取 Word、Excel、PPT 和 PDF 正文
+                      {office && <small>仅提取可读文字。图片、公式和复杂版式可能不完整。</small>}
+                    </span>
+                  </label>
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </CoreSettingsSection>
+      <CoreSettingsSection title="邮箱" icon={Mail}>
+        <p className="lc-settings-hint">只读收件箱和已发送。邮件可能包含附件，仅归纳正文，不改变已读状态。</p>
+        {!options.mail.length && <small>可在插件的邮箱设置里添加账户。</small>}
+        {options.mail.map((m) => (
+          <div className="lc-check" key={m.id}>
+            <label>
+              <input
+                type="checkbox"
+                disabled={!!m.unavailable}
+                checked={!m.unavailable && form.mailIds.includes(m.id)}
+                onChange={(e) => patch({ mailIds: selectId(form.mailIds, m.id, e.target.checked) })}
+              />
+              <span>
+                {m.name} · {m.email}
+                {m.unavailable && <small>{m.unavailable}</small>}
+              </span>
+            </label>
           </div>
-          {checked && <div className="lc-check lc-child-choice">
-            <label><input type="checkbox" aria-label={p.name + "读取 Office 和 PDF 正文"} checked={office}
-              onChange={e => patch({ officeProjectIds:selectId(form.officeProjectIds,p.id,e.target.checked) })}/>
-              <span>也读取 Word、Excel、PPT 和 PDF 正文
-                {office && <small>仅提取可读文字。图片、公式和复杂版式可能不完整。</small>}</span></label>
-          </div>}
-        </div>;
-      })}
-    </CoreSettingsSection>
-    <CoreSettingsSection title="邮箱" icon={Mail}>
-      <p className="lc-settings-hint">只读收件箱和已发送。邮件可能包含附件，仅归纳正文，不改变已读状态。</p>
-      {!options.mail.length && <small>可在插件的邮箱设置里添加账户。</small>}
-      {options.mail.map(m => <div className="lc-check" key={m.id}>
-        <label><input type="checkbox" disabled={!!m.unavailable} checked={!m.unavailable && form.mailIds.includes(m.id)}
-          onChange={e => patch({ mailIds:selectId(form.mailIds,m.id,e.target.checked) })}/>
-          <span>{m.name} · {m.email}{m.unavailable && <small>{m.unavailable}</small>}</span></label>
-      </div>)}
-    </CoreSettingsSection>
-    <CoreSettingsSection title="快速收集" icon={Inbox}>
-      <div className="lc-check"><label><input type="checkbox" checked={form.captures}
-        onChange={e => patch({ captures:e.target.checked, captureAttachments:undefined })}/>工作和个人速记</label>
-        {form.captures && <select className="vl-settings-select" aria-label="快速收集读取范围"
-          value={form.captureAttachments ?? "text"} onChange={e => patch({ captureAttachments:
-            e.target.value === "vision" ? "vision" : e.target.value === "local" ? "local" : undefined })}>
-          <option value="text">仅文字</option>
-          <option value="local">本机提取附件文字</option>
-          <option value="vision">必要时允许模型识图</option>
-        </select>}
-      </div>
-      {form.captures && <p className="lc-settings-hint">超过 30 天的未归纳速记会分批补入记忆，保留记录原时间。</p>}
-      {form.captures && form.captureAttachments && <p className="lc-settings-hint">
-        速记和附件提取的文字会交给所选模型归纳。{form.captureAttachments === "vision"
-          ? "本机读不清时，允许将图片或扫描页发送给该来源的初筛模型。"
-          : "原图和扫描页仅在本机读取。"}
-      </p>}
-    </CoreSettingsSection>
-  </>;
+        ))}
+      </CoreSettingsSection>
+      <CoreSettingsSection title="快速收集" icon={Inbox}>
+        <div className="lc-check">
+          <label>
+            <input
+              type="checkbox"
+              checked={form.captures}
+              onChange={(e) => patch({ captures: e.target.checked, captureAttachments: undefined })}
+            />
+            工作和个人速记
+          </label>
+          {form.captures && (
+            <select
+              className="vl-settings-select"
+              aria-label="快速收集读取范围"
+              value={form.captureAttachments ?? "text"}
+              onChange={(e) =>
+                patch({
+                  captureAttachments:
+                    e.target.value === "vision" ? "vision" : e.target.value === "local" ? "local" : undefined,
+                })
+              }
+            >
+              <option value="text">仅文字</option>
+              <option value="local">本机提取附件文字</option>
+              <option value="vision">必要时允许模型识图</option>
+            </select>
+          )}
+        </div>
+        {form.captures && (
+          <p className="lc-settings-hint">超过 30 天的未归纳速记会分批补入记忆，保留记录原时间。</p>
+        )}
+        {form.captures && form.captureAttachments && (
+          <p className="lc-settings-hint">
+            速记和附件提取的文字会交给所选模型归纳。
+            {form.captureAttachments === "vision"
+              ? "本机读不清时，允许将图片或扫描页发送给该来源的初筛模型。"
+              : "原图和扫描页仅在本机读取。"}
+          </p>
+        )}
+      </CoreSettingsSection>
+    </>
+  );
 }
 
-function CalendarSources({ form,options,patch }: ScopeProps) {
+function CalendarSources({ form, options, patch }: ScopeProps) {
   const calendars = options.calendars ?? [];
-  const kind = (name: string) => name === "macos_calendar" ? "系统日历" : name === "ics_file" ? "日历文件" : "订阅日历";
-  return <>
-    <CoreSettingsSection title="日历" icon={CalendarDays}>
-      {calendars.length ? <p className="lc-settings-hint">查看最近 30 天和未来 7 天的日程。仅比对忙闲时，时段留在本机。</p> :
-        <small>可在插件的日历设置中添加文件、订阅或已授权的系统日历。</small>}
-      {calendars.map(c => {
-        const checked = !!form.calendarIds?.includes(c.id);
-        const busy = !!form.busyCalendarIds?.includes(c.id);
-        return <div className="lc-source-choice" key={c.id}>
-          <div className="lc-check">
-            <label><input type="checkbox" checked={checked}
-              onChange={e => patch(chooseCalendar(form,c.id,e.target.checked,c.domain === "personal"))}/>
-              <span>{c.name}<small>{c.domain === "personal" ? "个人" : "工作"} · {kind(c.kind)}</small></span></label>
-            {checked && <select className="vl-settings-select" aria-label={c.name + "读取方式"} value={busy ? "busy" : "detail"}
-              onChange={e => patch(chooseCalendar(form,c.id,true,e.target.value === "busy"))}>
-              <option value="busy">只在本机比对忙闲</option><option value="detail">交给模型整理详情</option>
-            </select>}
-          </div>
-          {checked && !busy && c.domain === "personal" &&
-            <p className="lc-warn lc-child-choice">此个人日历的标题、地点和描述等内容会交给所选模型。</p>}
-        </div>;
-      })}
-      {calendars.some(c => c.kind === "macos_calendar") && <small>系统日历须已有读取权限，且完整名称仅对应一本日历。</small>}
-    </CoreSettingsSection>
-  </>;
+  const kind = (name: string) =>
+    name === "macos_calendar" ? "系统日历" : name === "ics_file" ? "日历文件" : "订阅日历";
+  return (
+    <>
+      <CoreSettingsSection title="日历" icon={CalendarDays}>
+        {calendars.length ? (
+          <p className="lc-settings-hint">查看最近 30 天和未来 7 天的日程。仅比对忙闲时，时段留在本机。</p>
+        ) : (
+          <small>可在插件的日历设置中添加文件、订阅或已授权的系统日历。</small>
+        )}
+        {calendars.map((c) => {
+          const checked = !!form.calendarIds?.includes(c.id);
+          const busy = !!form.busyCalendarIds?.includes(c.id);
+          return (
+            <div className="lc-source-choice" key={c.id}>
+              <div className="lc-check">
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={checked}
+                    onChange={(e) =>
+                      patch(chooseCalendar(form, c.id, e.target.checked, c.domain === "personal"))
+                    }
+                  />
+                  <span>
+                    {c.name}
+                    <small>
+                      {c.domain === "personal" ? "个人" : "工作"} · {kind(c.kind)}
+                    </small>
+                  </span>
+                </label>
+                {checked && (
+                  <select
+                    className="vl-settings-select"
+                    aria-label={c.name + "读取方式"}
+                    value={busy ? "busy" : "detail"}
+                    onChange={(e) => patch(chooseCalendar(form, c.id, true, e.target.value === "busy"))}
+                  >
+                    <option value="busy">只在本机比对忙闲</option>
+                    <option value="detail">交给模型整理详情</option>
+                  </select>
+                )}
+              </div>
+              {checked && !busy && c.domain === "personal" && (
+                <p className="lc-warn lc-child-choice">此个人日历的标题、地点和描述等内容会交给所选模型。</p>
+              )}
+            </div>
+          );
+        })}
+        {calendars.some((c) => c.kind === "macos_calendar") && (
+          <small>系统日历须已有读取权限，且完整名称仅对应一本日历。</small>
+        )}
+      </CoreSettingsSection>
+    </>
+  );
 }
 
-function ConversationSources({ form,options,patch }: ScopeProps) {
-  const [search,setSearch] = useState("");
+function ConversationSources({ form, options, patch }: ScopeProps) {
+  const [search, setSearch] = useState("");
   const chats = options.chats ?? [];
   const needle = search.trim().toLocaleLowerCase();
-  const visible = chats.filter(c => !needle || (c.name + " " + (options.projects.find(p => p.id === c.projectId)?.name ?? ""))
-    .toLocaleLowerCase().includes(needle));
-  return <>
-    <CoreSettingsSection title="对话" icon={MessagesSquare}>
-      <p className="lc-settings-hint">仅列出开启了脉络的对话。勾选后只读取你输入的文字，排除模型回复和附件。</p>
-      {chats.length > 8 && <input type="search" aria-label="查找对话" placeholder="按对话或工作区名称查找"
-        value={search} onChange={e => setSearch(e.target.value)}/>}
-      {!visible.length && <small>{needle ? "没有匹配的对话。" : "当前没有符合条件的对话。"}</small>}
-      {visible.map(c => {
-        const chosen = !!form.chatIds?.includes(c.id);
-        const project = options.projects.find(p => p.id === c.projectId);
-        return <div key={c.id} className="lc-check">
-          <label><input type="checkbox" checked={chosen} onChange={e => {
-            const checked = e.target.checked;
-            const value = chooseChat(form,c.id,checked);
-            if (checked && form.personalProjectIds?.includes(c.projectId)) value.personalChatIds = selectId(value.personalChatIds,c.id,true);
-            patch(value);
-          }}/><span>{c.name || "未命名对话"}{project && <small>{project.name}</small>}</span></label>
-          {chosen && <DomainPicker label={c.name} domain={form.personalChatIds?.includes(c.id) ? "personal" : "work"}
-            change={d => patch({ personalChatIds:selectId(form.personalChatIds,c.id,d === "personal") })}/>}
-        </div>;
-      })}
-    </CoreSettingsSection>
-  </>;
+  const visible = chats.filter(
+    (c) =>
+      !needle ||
+      (c.name + " " + (options.projects.find((p) => p.id === c.projectId)?.name ?? ""))
+        .toLocaleLowerCase()
+        .includes(needle)
+  );
+  return (
+    <>
+      <CoreSettingsSection title="对话" icon={MessagesSquare}>
+        <p className="lc-settings-hint">
+          仅列出开启了脉络的对话。勾选后只读取你输入的文字，排除模型回复和附件。
+        </p>
+        {chats.length > 8 && (
+          <input
+            type="search"
+            aria-label="查找对话"
+            placeholder="按对话或工作区名称查找"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+          />
+        )}
+        {!visible.length && <small>{needle ? "没有匹配的对话。" : "当前没有符合条件的对话。"}</small>}
+        {visible.map((c) => {
+          const chosen = !!form.chatIds?.includes(c.id);
+          const project = options.projects.find((p) => p.id === c.projectId);
+          return (
+            <div key={c.id} className="lc-check">
+              <label>
+                <input
+                  type="checkbox"
+                  checked={chosen}
+                  onChange={(e) => {
+                    const checked = e.target.checked;
+                    const value = chooseChat(form, c.id, checked);
+                    if (checked && form.personalProjectIds?.includes(c.projectId))
+                      value.personalChatIds = selectId(value.personalChatIds, c.id, true);
+                    patch(value);
+                  }}
+                />
+                <span>
+                  {c.name || "未命名对话"}
+                  {project && <small>{project.name}</small>}
+                </span>
+              </label>
+              {chosen && (
+                <DomainPicker
+                  label={c.name}
+                  domain={form.personalChatIds?.includes(c.id) ? "personal" : "work"}
+                  change={(d) =>
+                    patch({ personalChatIds: selectId(form.personalChatIds, c.id, d === "personal") })
+                  }
+                />
+              )}
+            </div>
+          );
+        })}
+      </CoreSettingsSection>
+    </>
+  );
 }
 
 export function inspectedGrants(base: ConnectorReadOption, rows: ConnectorReadOption[]) {
-  const matching = rows.filter(row => row.instance === base.instance && row.kind === base.kind &&
-    (!row.grant || (connectorReadGrantSchema.safeParse(row.grant).success && row.grant.instance === base.instance && row.grant.kind === base.kind)));
+  const matching = rows.filter(
+    (row) =>
+      row.instance === base.instance &&
+      row.kind === base.kind &&
+      (!row.grant ||
+        (connectorReadGrantSchema.safeParse(row.grant).success &&
+          row.grant.instance === base.instance &&
+          row.grant.kind === base.kind))
+  );
   if (matching.length !== rows.length) throw new Error("插件实例已变化，请重新打开设置核对。");
-  const ids = matching.flatMap(row => row.grant ? [grantIdentity(row.grant)] : []);
+  const ids = matching.flatMap((row) => (row.grant ? [grantIdentity(row.grant)] : []));
   if (new Set(ids).size !== ids.length) throw new Error("同一账户的工具版本不唯一，请重新检查。");
   return matching;
 }
 
-function Connector({ base,defaults,form,patch,ambiguous }: ScopeProps & {
-  base: ConnectorReadOption; defaults: ConnectorReadOption[]; ambiguous: boolean;
+function Connector({
+  base,
+  defaults,
+  form,
+  patch,
+  ambiguous,
+}: ScopeProps & {
+  base: ConnectorReadOption;
+  defaults: ConnectorReadOption[];
+  ambiguous: boolean;
 }) {
   // Discovery is an explicit foreground action. It can populate choices but can never grant a read.
-  const [results,setResults] = useState<ConnectorReadOption[]>();
-  const [pending,setPending] = useState(false);
-  const [error,setError] = useState("");
+  const [results, setResults] = useState<ConnectorReadOption[]>();
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState("");
   const inFlight = useRef(false);
   const inspect = async () => {
     if (inFlight.current) return;
@@ -144,64 +301,126 @@ function Connector({ base,defaults,form,patch,ambiguous }: ScopeProps & {
     setResults([]);
     setError("");
     try {
-      const checked = inspectedGrants(base,await window.veloom.loom2.core.inspectConnector(base.instance));
+      const checked = inspectedGrants(base, await window.veloom.loom2.core.inspectConnector(base.instance));
       setResults(checked);
       if (!checked.length) setError("没有可用的只读工具，请核对插件设置和登录状态。");
-    } catch (e) { setError(formatIpcError(e,"未能检查这项连接")); }
-    finally { inFlight.current = false; setPending(false); }
+    } catch (e) {
+      setError(formatIpcError(e, "未能检查这项连接"));
+    } finally {
+      inFlight.current = false;
+      setPending(false);
+    }
   };
 
-  const granted = form.connectors?.filter(g => g.instance === base.instance) ?? [];
-  const catalog = new Map<string,{ grant: ConnectorReadGrant; issue?: string }>();
+  const granted = form.connectors?.filter((g) => g.instance === base.instance) ?? [];
+  const catalog = new Map<string, { grant: ConnectorReadGrant; issue?: string }>();
   for (const row of results ?? []) {
-    if (row.grant) catalog.set(grantIdentity(row.grant),{ grant:row.grant,issue:row.unavailable });
+    if (row.grant) catalog.set(grantIdentity(row.grant), { grant: row.grant, issue: row.unavailable });
   }
-  for (const old of granted) if (!catalog.has(grantIdentity(old))) {
-    const prior = defaults.find(r => r.grant && grantIdentity(r.grant) === grantIdentity(old));
-    catalog.set(grantIdentity(old),{ grant:old,issue:results ? "本次未能核实，仍可移除" : prior?.unavailable });
-  }
+  for (const old of granted)
+    if (!catalog.has(grantIdentity(old))) {
+      const prior = defaults.find((r) => r.grant && grantIdentity(r.grant) === grantIdentity(old));
+      catalog.set(grantIdentity(old), {
+        grant: old,
+        issue: results ? "本次未能核实，仍可移除" : prior?.unavailable,
+      });
+    }
   const title = base.label + (ambiguous ? " · " + base.instance.slice(-6) : "");
-  const notes = [...new Set((results ?? defaults).filter(r => !r.grant && r.unavailable).map(r => r.unavailable))];
-  return <div className="lc-source-choice">
-    <div className="lc-bar">
-      <span>{title} <small>{base.kind.toUpperCase()}{base.events ? " · 支持变化检查" : ""}</small></span>
-      {defaults.some(row => row.inspect || row.grant) && <button type="button" className="vl-modal-pill-btn" onClick={inspect} disabled={pending}
-        aria-label={"检查 " + title + " 的账户与工具"}>{pending ? "检查中…" : results ? "重新检查" : "检查账户与工具"}</button>}
+  const notes = [
+    ...new Set((results ?? defaults).filter((r) => !r.grant && r.unavailable).map((r) => r.unavailable)),
+  ];
+  return (
+    <div className="lc-source-choice">
+      <div className="lc-bar">
+        <span>
+          {title}{" "}
+          <small>
+            {base.kind.toUpperCase()}
+            {base.events ? " · 支持变化检查" : ""}
+          </small>
+        </span>
+        {defaults.some((row) => row.inspect || row.grant) && (
+          <button
+            type="button"
+            className="vl-modal-pill-btn"
+            onClick={inspect}
+            disabled={pending}
+            aria-label={"检查 " + title + " 的账户与工具"}
+          >
+            {pending ? "检查中…" : results ? "重新检查" : "检查账户与工具"}
+          </button>
+        )}
+      </div>
+      {notes.map((note) => (
+        <small key={note}>{note}</small>
+      ))}
+      {error && (
+        <small role="alert" className="lc-warn">
+          {error}
+        </small>
+      )}
+      {[...catalog].map(([id, { grant, issue }]) => {
+        const chosen = granted.find((g) => grantIdentity(g) === id);
+        const changed = chosen && chosen.revision !== grant.revision;
+        const label = grant.account + " · " + grant.tool;
+        return (
+          <div key={id} className="lc-check lc-child-choice">
+            <label>
+              <input
+                type="checkbox"
+                checked={!!chosen}
+                disabled={pending || (!!issue && !chosen)}
+                onChange={(e) => patch(chooseGrant(form, grant, e.target.checked))}
+              />
+              <span>
+                {label}
+                {issue && <small>{issue}</small>}
+                {changed && <small>工具版本已变化，请取消后重新勾选以更新授权。</small>}
+              </span>
+            </label>
+            {chosen && (
+              <DomainPicker
+                label={title + " " + label}
+                domain={chosen.domain}
+                change={(domain) => patch(chooseGrant(form, chosen, true, domain))}
+              />
+            )}
+          </div>
+        );
+      })}
     </div>
-    {notes.map(note => <small key={note}>{note}</small>)}
-    {error && <small role="alert" className="lc-warn">{error}</small>}
-    {[...catalog].map(([id,{ grant,issue }]) => {
-      const chosen = granted.find(g => grantIdentity(g) === id);
-      const changed = chosen && chosen.revision !== grant.revision;
-      const label = grant.account + " · " + grant.tool;
-      return <div key={id} className="lc-check lc-child-choice">
-        <label><input type="checkbox" checked={!!chosen} disabled={pending || (!!issue && !chosen)}
-          onChange={e => patch(chooseGrant(form,grant,e.target.checked))}/>
-          <span>{label}{issue && <small>{issue}</small>}{changed && <small>工具版本已变化，请取消后重新勾选以更新授权。</small>}</span></label>
-        {chosen && <DomainPicker label={title + " " + label} domain={chosen.domain}
-          change={domain => patch(chooseGrant(form,chosen,true,domain))}/>}
-      </div>;
-    })}
-  </div>;
+  );
 }
 
 export function CoreSettingsSources(props: ScopeProps) {
-  const groups = new Map<string,ConnectorReadOption[]>();
+  const groups = new Map<string, ConnectorReadOption[]>();
   for (const row of props.options.connectors ?? []) {
     const list = groups.get(row.instance) ?? [];
     list.push(row);
-    groups.set(row.instance,list);
+    groups.set(row.instance, list);
   }
   const choices = [...groups.values()];
-  return <>
-    <WorkspaceSources {...props}/>
-    <CalendarSources {...props}/>
-    <ConversationSources {...props}/>
-    <CoreSettingsSection title="插件和 MCP" icon={Plug}>
-      {choices.length ? <p className="lc-settings-hint">点击检查后才会连接插件。按账户和工具勾选，保存后才允许读取。</p> :
-        <small>没有可选的 CLI 或 MCP 只读连接。</small>}
-      {choices.map(rows => <Connector {...props} key={rows[0].instance} base={rows[0]} defaults={rows}
-        ambiguous={choices.some(other => other !== rows && other[0].label === rows[0].label)}/>)}
-    </CoreSettingsSection>
-  </>;
+  return (
+    <>
+      <WorkspaceSources {...props} />
+      <CalendarSources {...props} />
+      <ConversationSources {...props} />
+      <CoreSettingsSection title="插件和 MCP" icon={Plug}>
+        {choices.length ? (
+          <p className="lc-settings-hint">点击检查后才会连接插件。按账户和工具勾选，保存后才允许读取。</p>
+        ) : (
+          <small>没有可选的 CLI 或 MCP 只读连接。</small>
+        )}
+        {choices.map((rows) => (
+          <Connector
+            {...props}
+            key={rows[0].instance}
+            base={rows[0]}
+            defaults={rows}
+            ambiguous={choices.some((other) => other !== rows && other[0].label === rows[0].label)}
+          />
+        ))}
+      </CoreSettingsSection>
+    </>
+  );
 }

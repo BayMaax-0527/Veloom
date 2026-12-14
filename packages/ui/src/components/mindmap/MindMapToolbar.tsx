@@ -35,11 +35,7 @@ import { DocumentAiStatusCapsule, type DocumentAiStatus } from "../DocumentAiSta
 import { EditorToolStrip, ResponsiveToolbarActions, type ToolbarActionItem } from "../EditorTools.js";
 import type { MindMapExportFormat } from "./Export.js";
 import { MINDMAP_HIGHLIGHTS, MINDMAP_INK_COLORS } from "./Layout.js";
-import {
-  LAYOUT_ICONS,
-  MINDMAP_TOOL_PRIORITY,
-  type InteractionMode,
-} from "./MindMapTypes.js";
+import { LAYOUT_ICONS, MINDMAP_TOOL_PRIORITY, type InteractionMode } from "./MindMapTypes.js";
 
 export interface MindMapToolbarProps {
   fileName: string;

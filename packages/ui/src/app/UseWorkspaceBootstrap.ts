@@ -105,10 +105,7 @@ export function useWorkspaceBootstrap(params: UseWorkspaceBootstrapParams): void
           ? savedPrefs.defaultProviderId
           : null;
       const firstReady =
-        preferredReady ??
-        visibleProvs.find((p) => p.ready)?.id ??
-        visibleProvs[0]?.id ??
-        "antigravity";
+        preferredReady ?? visibleProvs.find((p) => p.ready)?.id ?? visibleProvs[0]?.id ?? "antigravity";
       setDraftProviderId(firstReady);
       if (preferredReady) {
         setDraftModelId(savedPrefs.defaultModelId);
@@ -121,11 +118,19 @@ export function useWorkspaceBootstrap(params: UseWorkspaceBootstrapParams): void
         const matched = savedProjectId ? projs.find((p) => p.id === savedProjectId) : null;
         setActiveProjectId(matched?.id ?? projs[0].id);
       }
-      if (persistedPrefs && !persistedPrefs.onboardingCompleted && (!projs.length || !provs.some((p) => p.ready))) {
+      if (
+        persistedPrefs &&
+        !persistedPrefs.onboardingCompleted &&
+        (!projs.length || !provs.some((p) => p.ready))
+      ) {
         setOnboardingOpen(true);
       }
-    })().catch((err) => { if (active) setErrorText(String(err)); });
-    return () => { active = false; };
+    })().catch((err) => {
+      if (active) setErrorText(String(err));
+    });
+    return () => {
+      active = false;
+    };
   }, []);
 
   // Schedules for active project
@@ -157,7 +162,8 @@ export function useWorkspaceBootstrap(params: UseWorkspaceBootstrapParams): void
   const prevConfigProjectRef = useRef<string | null | undefined>(undefined);
   useEffect(() => {
     const prov = providers.find((p) => p.id === currentProviderId);
-    const projectChanged = prevConfigProjectRef.current !== undefined && prevConfigProjectRef.current !== activeProjectId;
+    const projectChanged =
+      prevConfigProjectRef.current !== undefined && prevConfigProjectRef.current !== activeProjectId;
     prevConfigProjectRef.current = activeProjectId;
     if (!prov?.ready || projectChanged) {
       setProviderConfigs((prev) => {

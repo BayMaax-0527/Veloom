@@ -9,11 +9,17 @@ const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
 test("all UI component CSS obeys design system guards (tokens, integer type scale, weights, radii, 4/8 spacing, z-index, zero dark overrides)", () => {
   const report = checkVisualRules(repoRoot);
-  assert.ok(report.scannedCssFiles >= 60, `Expected >= 60 component CSS files, got ${report.scannedCssFiles}`);
+  assert.ok(
+    report.scannedCssFiles >= 60,
+    `Expected >= 60 component CSS files, got ${report.scannedCssFiles}`
+  );
   assert.equal(
     report.violations.length,
     0,
-    report.violations.slice(0, 20).map((v) => `[${v.rule}] ${v.file}: ${v.detail}`).join("\n")
+    report.violations
+      .slice(0, 20)
+      .map((v) => `[${v.rule}] ${v.file}: ${v.detail}`)
+      .join("\n")
   );
 });
 
@@ -41,10 +47,25 @@ test("CSS cascade layers, vendor wrappers, accent derivation chain, and font-sca
 
   const { light, dark } = loadThemeTokens(repoRoot);
   // Accent derivation chain: soft / hover / border / focus-ring / link / selection all derive from --vl-accent
-  for (const [mode, map] of [["light", light], ["dark", dark]] as const) {
-    assert.match(map.get("--vl-accent-soft") ?? "", /var\(--vl-accent\)/, `${mode} --vl-accent-soft must derive from --vl-accent`);
-    assert.match(map.get("--vl-accent-hover") ?? "", /var\(--vl-accent\)/, `${mode} --vl-accent-hover must derive from --vl-accent`);
-    assert.match(map.get("--vl-accent-border") ?? "", /var\(--vl-accent\)/, `${mode} --vl-accent-border must derive from --vl-accent`);
+  for (const [mode, map] of [
+    ["light", light],
+    ["dark", dark],
+  ] as const) {
+    assert.match(
+      map.get("--vl-accent-soft") ?? "",
+      /var\(--vl-accent\)/,
+      `${mode} --vl-accent-soft must derive from --vl-accent`
+    );
+    assert.match(
+      map.get("--vl-accent-hover") ?? "",
+      /var\(--vl-accent\)/,
+      `${mode} --vl-accent-hover must derive from --vl-accent`
+    );
+    assert.match(
+      map.get("--vl-accent-border") ?? "",
+      /var\(--vl-accent\)/,
+      `${mode} --vl-accent-border must derive from --vl-accent`
+    );
     assert.equal(map.get("--vl-focus-ring"), "var(--vl-accent)");
     assert.equal(map.get("--vl-link"), "var(--vl-accent)");
     assert.match(map.get("--vl-selection-bg") ?? "", /var\(--vl-accent\)/);

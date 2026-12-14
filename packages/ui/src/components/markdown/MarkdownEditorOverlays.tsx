@@ -1,5 +1,14 @@
-
-import { ChevronDown, ChevronUp, Inbox, ListTodo, MessageCircle, Replace, RotateCcw, Sparkles, X } from "lucide-react";
+import {
+  ChevronDown,
+  ChevronUp,
+  Inbox,
+  ListTodo,
+  MessageCircle,
+  Replace,
+  RotateCcw,
+  Sparkles,
+  X,
+} from "lucide-react";
 import type { HeadingItem } from "./MarkdownEditorHelpers.js";
 
 export interface MarkdownDraftRecoveryBannerProps {
@@ -191,7 +200,8 @@ export function MarkdownRevisionExitModal({
           </button>
         </div>
         <div className="mm-modal-body">
-          当前仍有 <strong>{pendingCount}</strong> 处尚未逐条处理的修订。关闭修订模式后，当前正文修改会保留在草稿中，仅清除修订标记。
+          当前仍有 <strong>{pendingCount}</strong>{" "}
+          处尚未逐条处理的修订。关闭修订模式后，当前正文修改会保留在草稿中，仅清除修订标记。
         </div>
         <div className="mm-modal-foot">
           <button type="button" className="btn-ghost" onClick={onCancel}>
@@ -294,13 +304,7 @@ export function MarkdownStatusBar({
   dirty,
   saving = false,
 }: MarkdownStatusBarProps) {
-  const statusText = saving
-    ? "保存中…"
-    : dirty
-      ? "待自动保存…"
-      : readOnly
-        ? "只读预览"
-        : "已自动保存";
+  const statusText = saving ? "保存中…" : dirty ? "待自动保存…" : readOnly ? "只读预览" : "已自动保存";
   return (
     <div className="mde-statusbar">
       <span>

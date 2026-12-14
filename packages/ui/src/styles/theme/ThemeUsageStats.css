@@ -90,7 +90,9 @@
   font-size: var(--vl-text-sm);
   font-weight: 400;
   color: var(--vl-ink-2);
-  transition: background 120ms ease, color 120ms ease;
+  transition:
+    background 120ms ease,
+    color 120ms ease;
 }
 
 .vl-floating-seg-btn:hover {
@@ -254,7 +256,9 @@
   border-radius: var(--vl-radius-sm) var(--vl-radius-sm) var(--vl-radius-xs) var(--vl-radius-xs);
   background: transparent;
   transform-origin: bottom center;
-  transition: transform 220ms ease, background 150ms ease;
+  transition:
+    transform 220ms ease,
+    background 150ms ease;
 }
 
 .vl-usage-bar-fill.has-val {

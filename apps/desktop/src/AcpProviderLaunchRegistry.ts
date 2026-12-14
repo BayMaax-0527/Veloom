@@ -89,7 +89,11 @@ function getProviderEpoch(providerId: string): number {
 
 function bumpProviderEpoch(providerId?: string): void {
   if (!providerId) {
-    for (const id of new Set([...resolutionCacheByProvider.keys(), ...providerCacheEpochs.keys(), ...adapters.keys()])) {
+    for (const id of new Set([
+      ...resolutionCacheByProvider.keys(),
+      ...providerCacheEpochs.keys(),
+      ...adapters.keys(),
+    ])) {
       providerCacheEpochs.set(id, getProviderEpoch(id) + 1);
     }
     return;
@@ -151,7 +155,10 @@ function compareVersionDesc(a: string, b: string): number {
   const aCore = aBase.split("-")[0] ?? aBase;
   const bCore = bBase.split("-")[0] ?? bBase;
   if (aCore === bCore && aPre !== bPre) return aPre ? 1 : -1;
-  return bCore.localeCompare(aCore, undefined, { numeric: true }) || bBase.localeCompare(aBase, undefined, { numeric: true });
+  return (
+    bCore.localeCompare(aCore, undefined, { numeric: true }) ||
+    bBase.localeCompare(aBase, undefined, { numeric: true })
+  );
 }
 
 interface RawCodexPluginEntry {
@@ -297,7 +304,10 @@ async function collectCodexPluginBinDirs(
   return dirs;
 }
 
-function resolveCodexHome(opts: ProviderFingerprintOptions, env?: Record<string, string | undefined>): string {
+function resolveCodexHome(
+  opts: ProviderFingerprintOptions,
+  env?: Record<string, string | undefined>
+): string {
   const home = opts.homeDir ?? homedir();
   return resolve(opts.codexHome || env?.CODEX_HOME || process.env.CODEX_HOME || join(home, ".codex"));
 }
@@ -409,7 +419,10 @@ const antigravityAdapter: AcpProviderLaunchAdapter = {
         let hasNativeBinary = false;
         if (pluginName && isSafeSegment(pluginName)) {
           const perPluginBin = join(pluginBinRoot, pluginName);
-          if ((await isExistingDir(perPluginBin)) && (await isRealPathContainedInside(pluginBinRoot, perPluginBin))) {
+          if (
+            (await isExistingDir(perPluginBin)) &&
+            (await isRealPathContainedInside(pluginBinRoot, perPluginBin))
+          ) {
             binDirs.push(perPluginBin);
             hasNativeBinary = true;
           }
@@ -436,7 +449,9 @@ const antigravityAdapter: AcpProviderLaunchAdapter = {
         }
         if (
           pluginName &&
-          (hasNativeBinary || inspectedOfficialCount > 0 || (Array.isArray(entry.mcpServers) && entry.mcpServers.length > 0))
+          (hasNativeBinary ||
+            inspectedOfficialCount > 0 ||
+            (Array.isArray(entry.mcpServers) && entry.mcpServers.length > 0))
         ) {
           officialNames.push(pluginName);
         }
@@ -449,7 +464,10 @@ const antigravityAdapter: AcpProviderLaunchAdapter = {
 
     const configFiles = [
       { file: join(geminiRoot, "config", "mcp_config.json"), baseDir: join(geminiRoot, "config") },
-      { file: join(geminiRoot, "antigravity-cli", "settings.json"), baseDir: join(geminiRoot, "antigravity-cli") },
+      {
+        file: join(geminiRoot, "antigravity-cli", "settings.json"),
+        baseDir: join(geminiRoot, "antigravity-cli"),
+      },
     ];
     for (const { file, baseDir } of configFiles) {
       const doc = extractOnlyMcpServersDoc(await readJsonSafeBounded(file, geminiRoot));
@@ -525,7 +543,11 @@ const claudeAdapter: AcpProviderLaunchAdapter = {
           if (typeof r.installPath !== "string" || !r.installPath.trim()) return false;
           const scope = typeof r.scope === "string" ? r.scope.trim().toLowerCase() : "user";
           if (scope === "user" || !scope) return true;
-          if ((scope === "project" || scope === "local") && typeof r.projectPath === "string" && normalizedProjectPath) {
+          if (
+            (scope === "project" || scope === "local") &&
+            typeof r.projectPath === "string" &&
+            normalizedProjectPath
+          ) {
             return resolve(r.projectPath) === normalizedProjectPath;
           }
           return false;
@@ -642,7 +664,12 @@ const genericFallbackAdapter: AcpProviderLaunchAdapter = {
       { dir: join(dotDir, "plugins"), root: dotDir },
       { dir: join(dotDir, "extensions"), root: dotDir },
       ...(ctx.provider.installDir && isAbsolute(ctx.provider.installDir)
-        ? [{ dir: join(ctx.provider.installDir, providerId, "plugins"), root: join(ctx.provider.installDir, providerId) }]
+        ? [
+            {
+              dir: join(ctx.provider.installDir, providerId, "plugins"),
+              root: join(ctx.provider.installDir, providerId),
+            },
+          ]
         : []),
     ];
     for (const { dir: container, root } of pluginContainers) {
@@ -754,7 +781,9 @@ export async function prepareInteractiveProviderLaunch(
     codexHome: ctx.baseEnv.CODEX_HOME,
     installDir: ctx.provider.installDir,
   };
-  const fingerprint = await computeProviderLaunchFingerprint(ctx.provider.id, fingerprintOptions).catch(() => "");
+  const fingerprint = await computeProviderLaunchFingerprint(ctx.provider.id, fingerprintOptions).catch(
+    () => ""
+  );
   const homeKey = ctx.homeDir ? resolve(ctx.homeDir) : "";
   const codexHomeKey = ctx.baseEnv.CODEX_HOME ? resolve(ctx.baseEnv.CODEX_HOME) : "";
   const projectKey = ctx.projectPath ? resolve(ctx.projectPath) : "";

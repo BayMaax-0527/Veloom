@@ -168,9 +168,10 @@ export function extractGithubRegistryMeta(
     return { topics: [] };
   }
 
-  const stars = typeof gh.stargazerCount === "number" && Number.isFinite(gh.stargazerCount)
-    ? Math.max(0, Math.floor(gh.stargazerCount))
-    : undefined;
+  const stars =
+    typeof gh.stargazerCount === "number" && Number.isFinite(gh.stargazerCount)
+      ? Math.max(0, Math.floor(gh.stargazerCount))
+      : undefined;
   const preferredRaw = cleanText(gh.preferredImage);
   const preferredImage =
     preferredRaw &&
@@ -180,9 +181,7 @@ export function extractGithubRegistryMeta(
       : undefined;
   const avatarRaw = cleanText(gh.ownerAvatarUrl);
   const ownerAvatarUrl = avatarRaw && isSafeRemoteOrDataIcon(avatarRaw) ? avatarRaw : undefined;
-  const topics = Array.isArray(gh.topics)
-    ? gh.topics.map((t) => cleanText(t)).filter(Boolean)
-    : [];
+  const topics = Array.isArray(gh.topics) ? gh.topics.map((t) => cleanText(t)).filter(Boolean) : [];
 
   return {
     stargazerCount: stars,
@@ -263,7 +262,11 @@ async function runPooled<T, R>(items: T[], limit: number, fn: (item: T) => Promi
   return results;
 }
 
-async function fetchJsonWithTimeout(fetchImpl: typeof fetch, url: string, timeoutMs: number): Promise<unknown | null> {
+async function fetchJsonWithTimeout(
+  fetchImpl: typeof fetch,
+  url: string,
+  timeoutMs: number
+): Promise<unknown | null> {
   try {
     const res = await fetchImpl(url, {
       headers: { Accept: "application/json", "User-Agent": "Veloom-Desktop/0.1" },
@@ -335,98 +338,108 @@ async function fetchOpenAiOfficialOpenMcps(
   const plugins = (raw as { plugins?: unknown[] }).plugins;
   if (!Array.isArray(plugins)) return [];
 
-  const entries = plugins.filter(
-    (p): p is Record<string, unknown> => Boolean(p && typeof p === "object" && cleanText((p as Record<string, unknown>).name))
+  const entries = plugins.filter((p): p is Record<string, unknown> =>
+    Boolean(p && typeof p === "object" && cleanText((p as Record<string, unknown>).name))
   );
 
-  const resolved = await runPooled(entries, FETCH_CONCURRENCY, async (entry): Promise<MarketplacePluginItem | null> => {
-    const slug = cleanText(entry.name);
-    const source = entry.source as { path?: string } | undefined;
-    const relPath = cleanText(source?.path).replace(/^\.\//, "");
-    if (!relPath || relPath.includes("..")) return null;
+  const resolved = await runPooled(
+    entries,
+    FETCH_CONCURRENCY,
+    async (entry): Promise<MarketplacePluginItem | null> => {
+      const slug = cleanText(entry.name);
+      const source = entry.source as { path?: string } | undefined;
+      const relPath = cleanText(source?.path).replace(/^\.\//, "");
+      if (!relPath || relPath.includes("..")) return null;
 
-    // Fetch .mcp.json first — if a plugin has no open MCP server, skip it cleanly (never fabricate a stub).
-    const mcpJson = await fetchJsonWithTimeout(
-      fetchImpl,
-      `${OPENAI_OFFICIAL_PLUGIN_RAW_BASE}/${relPath}/.mcp.json`,
-      4000
-    );
-    const installSpec = parseOpenAiMcpJsonToInstallSpec(mcpJson, slug);
-    if (!installSpec) return null;
+      // Fetch .mcp.json first — if a plugin has no open MCP server, skip it cleanly (never fabricate a stub).
+      const mcpJson = await fetchJsonWithTimeout(
+        fetchImpl,
+        `${OPENAI_OFFICIAL_PLUGIN_RAW_BASE}/${relPath}/.mcp.json`,
+        4000
+      );
+      const installSpec = parseOpenAiMcpJsonToInstallSpec(mcpJson, slug);
+      if (!installSpec) return null;
 
-    const pluginJson = (await fetchJsonWithTimeout(
-      fetchImpl,
-      `${OPENAI_OFFICIAL_PLUGIN_RAW_BASE}/${relPath}/.codex-plugin/plugin.json`,
-      4000
-    )) as Record<string, unknown> | null;
+      const pluginJson = (await fetchJsonWithTimeout(
+        fetchImpl,
+        `${OPENAI_OFFICIAL_PLUGIN_RAW_BASE}/${relPath}/.codex-plugin/plugin.json`,
+        4000
+      )) as Record<string, unknown> | null;
 
-    const iface = (pluginJson?.interface as Record<string, unknown> | undefined) ?? {};
-    const author = (pluginJson?.author as { name?: string; url?: string } | undefined) ?? {};
-    const displayName =
-      cleanText(iface.displayName) ||
-      slug
-        .split(/[-_]+/)
-        .map((w) => (w ? w[0].toUpperCase() + w.slice(1) : ""))
-        .join(" ");
-    const shortDescription =
-      cleanText(iface.shortDescription) ||
-      cleanText(pluginJson?.description) ||
-      `${displayName} 官方 MCP 服务`;
-    const longDescription = cleanText(iface.longDescription) || cleanText(pluginJson?.description) || undefined;
-    const homepageUrl = httpUrl(pluginJson?.homepage) || httpUrl(author.url) || undefined;
-    const brandColor = /^#[0-9a-f]{3,8}$/i.test(cleanText(iface.brandColor))
-      ? cleanText(iface.brandColor)
-      : undefined;
-    const category = mapOfficialCategory(cleanText(entry.category) || cleanText(iface.category), slug, shortDescription);
-    const developer = cleanText(iface.developerName) || cleanText(author.name) || displayName;
-    const defaultPrompts = Array.isArray(iface.defaultPrompt)
-      ? iface.defaultPrompt.map((p) => cleanText(p)).filter(Boolean).slice(0, 3)
-      : undefined;
-    const rawLogo = cleanText(iface.logo);
-    const logoUrl = rawLogo
-      ? isSafeRemoteOrDataIcon(rawLogo)
-        ? rawLogo
-        : !rawLogo.includes("..")
-          ? `${OPENAI_OFFICIAL_PLUGIN_RAW_BASE}/${relPath}/${rawLogo.replace(/^\.\//, "")}`
-          : undefined
-      : undefined;
+      const iface = (pluginJson?.interface as Record<string, unknown> | undefined) ?? {};
+      const author = (pluginJson?.author as { name?: string; url?: string } | undefined) ?? {};
+      const displayName =
+        cleanText(iface.displayName) ||
+        slug
+          .split(/[-_]+/)
+          .map((w) => (w ? w[0].toUpperCase() + w.slice(1) : ""))
+          .join(" ");
+      const shortDescription =
+        cleanText(iface.shortDescription) ||
+        cleanText(pluginJson?.description) ||
+        `${displayName} 官方 MCP 服务`;
+      const longDescription =
+        cleanText(iface.longDescription) || cleanText(pluginJson?.description) || undefined;
+      const homepageUrl = httpUrl(pluginJson?.homepage) || httpUrl(author.url) || undefined;
+      const brandColor = /^#[0-9a-f]{3,8}$/i.test(cleanText(iface.brandColor))
+        ? cleanText(iface.brandColor)
+        : undefined;
+      const category = mapOfficialCategory(
+        cleanText(entry.category) || cleanText(iface.category),
+        slug,
+        shortDescription
+      );
+      const developer = cleanText(iface.developerName) || cleanText(author.name) || displayName;
+      const defaultPrompts = Array.isArray(iface.defaultPrompt)
+        ? iface.defaultPrompt
+            .map((p) => cleanText(p))
+            .filter(Boolean)
+            .slice(0, 3)
+        : undefined;
+      const rawLogo = cleanText(iface.logo);
+      const logoUrl = rawLogo
+        ? isSafeRemoteOrDataIcon(rawLogo)
+          ? rawLogo
+          : !rawLogo.includes("..")
+            ? `${OPENAI_OFFICIAL_PLUGIN_RAW_BASE}/${relPath}/${rawLogo.replace(/^\.\//, "")}`
+            : undefined
+        : undefined;
 
-    slugs.add(slug.toLowerCase());
-    const d1 = homepageUrl ? normalizeApexDomain(homepageUrl) : null;
-    if (d1) domains.add(d1);
-    const d2 = installSpec.kind === "mcp_http" ? normalizeApexDomain(installSpec.url) : null;
-    if (d2) domains.add(d2);
+      slugs.add(slug.toLowerCase());
+      const d1 = homepageUrl ? normalizeApexDomain(homepageUrl) : null;
+      if (d1) domains.add(d1);
+      const d2 = installSpec.kind === "mcp_http" ? normalizeApexDomain(installSpec.url) : null;
+      if (d2) domains.add(d2);
 
-    return {
-      id: `official:${slug}`,
-      name: slug,
-      displayName,
-      shortDescription,
-      longDescription,
-      version: cleanText(pluginJson?.version) || undefined,
-      developer,
-      category,
-      sourceId: "mcp-registry",
-      sourceName: VELOOM_CATALOG_SOURCE_NAME,
-      sourceKind: "mcp_registry",
-      engineScope: "all",
-      capabilities: ["mcp"],
-      capabilityLabels: [
-        installSpec.kind === "mcp_http" ? "Remote MCP" : "Local MCP (stdio)",
-      ],
-      installed: false,
-      logoUrl,
-      brandColor,
-      homepageUrl,
-      defaultPrompts: defaultPrompts?.length ? defaultPrompts : undefined,
-      installSpec:
-        installSpec.kind === "mcp_http"
-          ? { ...installSpec, serverName: displayName }
-          : installSpec.kind === "mcp_stdio"
+      return {
+        id: `official:${slug}`,
+        name: slug,
+        displayName,
+        shortDescription,
+        longDescription,
+        version: cleanText(pluginJson?.version) || undefined,
+        developer,
+        category,
+        sourceId: "mcp-registry",
+        sourceName: VELOOM_CATALOG_SOURCE_NAME,
+        sourceKind: "mcp_registry",
+        engineScope: "all",
+        capabilities: ["mcp"],
+        capabilityLabels: [installSpec.kind === "mcp_http" ? "Remote MCP" : "Local MCP (stdio)"],
+        installed: false,
+        logoUrl,
+        brandColor,
+        homepageUrl,
+        defaultPrompts: defaultPrompts?.length ? defaultPrompts : undefined,
+        installSpec:
+          installSpec.kind === "mcp_http"
             ? { ...installSpec, serverName: displayName }
-            : installSpec,
-    };
-  });
+            : installSpec.kind === "mcp_stdio"
+              ? { ...installSpec, serverName: displayName }
+              : installSpec,
+      };
+    }
+  );
 
   return resolved.filter((item): item is MarketplacePluginItem => item !== null);
 }
@@ -455,8 +468,12 @@ export async function loadOfficialBenchmarkSnapshot(params: {
     fetchJsonWithTimeout(params.fetchImpl, CLAUDE_OFFICIAL_MARKETPLACE_URL, 8000),
   ]);
 
-  const hasValidOpenAi = Boolean(openaiRaw && typeof openaiRaw === "object" && Array.isArray((openaiRaw as { plugins?: unknown }).plugins));
-  const hasValidClaude = Boolean(claudeRaw && typeof claudeRaw === "object" && Array.isArray((claudeRaw as { plugins?: unknown }).plugins));
+  const hasValidOpenAi = Boolean(
+    openaiRaw && typeof openaiRaw === "object" && Array.isArray((openaiRaw as { plugins?: unknown }).plugins)
+  );
+  const hasValidClaude = Boolean(
+    claudeRaw && typeof claudeRaw === "object" && Array.isArray((claudeRaw as { plugins?: unknown }).plugins)
+  );
 
   if (!hasValidOpenAi && !hasValidClaude) {
     return cached && cached.version === BENCHMARK_CACHE_VERSION ? cached : emptyOfficialBenchmarkSnapshot();

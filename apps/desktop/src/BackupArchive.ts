@@ -2,22 +2,41 @@ import { randomUUID } from "node:crypto";
 import { lstatSync } from "node:fs";
 import { basename } from "node:path";
 import JSZip from "jszip";
-import { backupConfigFiles, excludedBackupPart, restoreConfig, sanitizeConfig, sanitizeSkill } from "./BackupConfig.js";
+import {
+  backupConfigFiles,
+  excludedBackupPart,
+  restoreConfig,
+  sanitizeConfig,
+  sanitizeSkill,
+} from "./BackupConfig.js";
 import { BackupDatabaseTransaction, exportDatabase, readBackupDatabases } from "./BackupDatabase.js";
 import {
-  BackupFileTransaction, backupRoots, readDirectory, readOptional, resolveUnder, safeSegment,
+  BackupFileTransaction,
+  backupRoots,
+  readDirectory,
+  readOptional,
+  resolveUnder,
+  safeSegment,
 } from "./BackupFiles.js";
 
-import {
-  collectInboxForBackup, planInboxMerge, readInboxArchive,
-} from "./QuickInboxMigration.js";
+import { collectInboxForBackup, planInboxMerge, readInboxArchive } from "./QuickInboxMigration.js";
 import { inboxArchiveName, withInboxLock } from "./QuickInboxStorage.js";
 
-import { parseSnapshot, type CoreBackup, type SnapshotPort } from "../../../packages/context-loom/src/core/Snapshot.js";
+import {
+  parseSnapshot,
+  type CoreBackup,
+  type SnapshotPort,
+} from "../../../packages/context-loom/src/core/Snapshot.js";
 
-interface Locations { dataDir: string; configDir?: string; core?: SnapshotPort }
+interface Locations {
+  dataDir: string;
+  configDir?: string;
+  core?: SnapshotPort;
+}
 const snapshotName = "state/matters.json";
-const obsolete = (name: string) => /^(?:looms|loom2)\//.test(name) || name === "config/looms.json" ||
+const obsolete = (name: string) =>
+  /^(?:looms|loom2)\//.test(name) ||
+  name === "config/looms.json" ||
   /^inbox\/[a-zA-Z0-9._-]+\/pending\.json$/.test(name);
 type Archive = Map<string, Buffer>;
 
@@ -28,13 +47,21 @@ function allowedName(name: string, legacy: boolean): boolean {
   if (obsolete(name)) return true;
   if (parts[0] === "config") {
     if (parts.length === 2) return backupConfigFiles.has(parts[1]);
-    return (parts[1] === "skills" || parts[1] === "plugins") && parts.length >= 4 && !parts.slice(2).some(excludedBackupPart);
+    return (
+      (parts[1] === "skills" || parts[1] === "plugins") &&
+      parts.length >= 4 &&
+      !parts.slice(2).some(excludedBackupPart)
+    );
   }
   return !legacy && (inboxArchiveName(name) || name === "state/workspace.json" || name === snapshotName);
 }
 
 function collectSkills(
-  archive: Archive, root: string, rel: string, omitted: string[], executable: Set<string>,
+  archive: Archive,
+  root: string,
+  rel: string,
+  omitted: string[],
+  executable: Set<string>
 ): void {
   const dir = resolveUnder(root, rel, true);
   for (const entry of readDirectory(dir)) {
@@ -60,13 +87,14 @@ function omissions(core: CoreBackup | undefined, missing: boolean) {
   const notes: string[] = [];
   if (sealed) notes.push(sealed + " 项尚未解锁的历史");
   if (restricted) notes.push(restricted + " 个未授权的版本");
-  if (library) notes.push(library.documents + " 份记忆文档中未授权或尚未解锁的 " + library.versions + " 个版本");
+  if (library)
+    notes.push(library.documents + " 份记忆文档中未授权或尚未解锁的 " + library.versions + " 个版本");
   return notes.length ? "本次未包含" + notes.join("、") + "。这些内容无法从本次备份恢复，请保留原备份" : "";
 }
 
 function missingInboxFiles(names: unknown): Set<string> {
   if (!Array.isArray(names)) return new Set();
-  return new Set(names.filter(name => typeof name === "string" && inboxArchiveName(name)));
+  return new Set(names.filter((name) => typeof name === "string" && inboxArchiveName(name)));
 }
 
 const inboxNotice = "备份未包含全部收集箱原件，请保留此前的完整备份";
@@ -89,7 +117,11 @@ async function exportLockedBackup(params: Locations) {
   const executable = new Set<string>();
   for (const name of backupConfigFiles) {
     const data = readOptional(resolveUnder(roots.config, name));
-    if (data) archive.set(`config/${name}`, Buffer.from(JSON.stringify(sanitizeConfig(name, JSON.parse(data.toString("utf8"))), null, 2)));
+    if (data)
+      archive.set(
+        `config/${name}`,
+        Buffer.from(JSON.stringify(sanitizeConfig(name, JSON.parse(data.toString("utf8"))), null, 2))
+      );
   }
   collectSkills(archive, roots.config, "skills", omitted, executable);
   collectSkills(archive, roots.config, "plugins", omitted, executable);
@@ -104,18 +136,33 @@ async function exportLockedBackup(params: Locations) {
     }
   }
   collectInboxForBackup(roots.data, archive, omitted);
-  const notice = [omissions(core, omitted.includes(snapshotName)), missingInboxFiles(omitted).size && inboxNotice]
-    .filter(Boolean).join("。");
+  const notice = [
+    omissions(core, omitted.includes(snapshotName)),
+    missingInboxFiles(omitted).size && inboxNotice,
+  ]
+    .filter(Boolean)
+    .join("。");
   const workspace = exportDatabase(roots.data);
   if (workspace) archive.set("state/workspace.json", Buffer.from(JSON.stringify(workspace)));
   const zip = new JSZip();
   for (const [name, contents] of archive) {
     zip.file(name, contents, { unixPermissions: executable.has(name) ? 0o100700 : 0o100600 });
   }
-  zip.file("manifest.json", JSON.stringify({
-    schema: "veloom-backup-v2", createdAt: new Date().toISOString(), sanitized: true,
-    files: [...archive.keys()], fileCount: archive.size, omitted,
-  }, null, 2));
+  zip.file(
+    "manifest.json",
+    JSON.stringify(
+      {
+        schema: "veloom-backup-v2",
+        createdAt: new Date().toISOString(),
+        sanitized: true,
+        files: [...archive.keys()],
+        fileCount: archive.size,
+        omitted,
+      },
+      null,
+      2
+    )
+  );
   const buffer = await zip.generateAsync({ type: "nodebuffer", compression: "DEFLATE", platform: "UNIX" });
   return { buffer, fileCount: archive.size, omittedCount: omitted.length, ...(notice ? { notice } : {}) };
 }
@@ -128,14 +175,18 @@ async function readArchive(buffer: Buffer) {
     throw new Error("备份 ZIP 已损坏或不完整，请重新选择文件", { cause });
   }
   const manifestEntry = zip.file("manifest.json");
-  if (!manifestEntry || manifestEntry.unsafeOriginalName !== "manifest.json") throw new Error("缺少有效的 manifest.json");
+  if (!manifestEntry || manifestEntry.unsafeOriginalName !== "manifest.json")
+    throw new Error("缺少有效的 manifest.json");
   const manifest = JSON.parse(await manifestEntry.async("string"));
   const legacy = manifest?.schema === "veloom-backup-v1";
   if (!legacy && manifest?.schema !== "veloom-backup-v2") throw new Error("不支持的备份格式版本");
   const names: unknown = legacy
-    ? Object.values(zip.files).filter((item) => !item.dir && item.name === item.unsafeOriginalName && allowedName(item.name, true)).map((item) => item.name)
+    ? Object.values(zip.files)
+        .filter((item) => !item.dir && item.name === item.unsafeOriginalName && allowedName(item.name, true))
+        .map((item) => item.name)
     : manifest.files;
-  if (!Array.isArray(names) || (!legacy && manifest.fileCount !== names.length)) throw new Error("备份文件清单不完整");
+  if (!Array.isArray(names) || (!legacy && manifest.fileCount !== names.length))
+    throw new Error("备份文件清单不完整");
   const archive: Archive = new Map();
   let skipped = 0;
   const normalized = new Set<string>();
@@ -150,11 +201,20 @@ async function readArchive(buffer: Buffer) {
     if (typeof item.unixPermissions === "number" && (item.unixPermissions & 0o170000) === 0o120000) {
       throw new Error(`备份文件包含符号链接：${name}`);
     }
-    if (name.startsWith("config/skills/") && typeof item.unixPermissions === "number" && (item.unixPermissions & 0o111)) executable.add(name);
-    if (obsolete(name)) { skipped++; continue; }
+    if (
+      name.startsWith("config/skills/") &&
+      typeof item.unixPermissions === "number" &&
+      item.unixPermissions & 0o111
+    )
+      executable.add(name);
+    if (obsolete(name)) {
+      skipped++;
+      continue;
+    }
     archive.set(name, await item.async("nodebuffer"));
   }
-  const coreMissing = !archive.has(snapshotName) && Array.isArray(manifest.omitted) && manifest.omitted.includes(snapshotName);
+  const coreMissing =
+    !archive.has(snapshotName) && Array.isArray(manifest.omitted) && manifest.omitted.includes(snapshotName);
   const inboxMissing = missingInboxFiles(manifest.omitted);
   for (const name of inboxMissing) {
     if (zip.file(name)) throw new Error("收集箱原件同时列为已备份和未备份");
@@ -162,7 +222,12 @@ async function readArchive(buffer: Buffer) {
   return { archive, executable, skipped, coreMissing, inboxMissing };
 }
 
-interface RestoreResult { ok: boolean; restoredFiles: number; error?: string; notice?: string }
+interface RestoreResult {
+  ok: boolean;
+  restoredFiles: number;
+  error?: string;
+  notice?: string;
+}
 type ApplyRestore = (skipCore?: boolean) => Promise<RestoreResult>;
 
 export async function restoreSanitizedBackupBuffer(
@@ -171,7 +236,9 @@ export async function restoreSanitizedBackupBuffer(
 ): Promise<RestoreResult> {
   try {
     const { archive, executable, skipped, coreMissing, inboxMissing } = await readArchive(params.zipBuffer);
-    const core = archive.has(snapshotName) ? parseSnapshot(JSON.parse(archive.get(snapshotName)!.toString("utf8"))) : undefined;
+    const core = archive.has(snapshotName)
+      ? parseSnapshot(JSON.parse(archive.get(snapshotName)!.toString("utf8")))
+      : undefined;
     archive.delete(snapshotName);
     const notices: string[] = [];
     const omitted = coreMissing ? "所选备份未包含脉络" : omissions(core, false);
@@ -179,35 +246,45 @@ export async function restoreSanitizedBackupBuffer(
     const snapshots = readBackupDatabases(archive);
     const inbox = readInboxArchive(archive, inboxMissing);
     if (inboxMissing.size) notices.push(inboxNotice);
-    if (skipped || snapshots.skipped) notices.push(`已跳过旧版脉络的 ${skipped} 个文件和 ${snapshots.skipped} 个任务`);
+    if (skipped || snapshots.skipped)
+      notices.push(`已跳过旧版脉络的 ${skipped} 个文件和 ${snapshots.skipped} 个任务`);
     for (const [name, contents] of archive) {
       if (name.startsWith("config/") && backupConfigFiles.has(name.slice(7))) {
         restoreConfig(name.slice(7), contents);
       }
     }
-    return await withRuntimePaused((skipCore = false) => withInboxLock(params.dataDir, async () => {
-      const result = await restoreLockedBackup(params, archive, executable, snapshots, inbox);
-      if (result.notice) notices.push(result.notice);
-      if (skipCore) notices.push("脉络服务未能暂停，未恢复脉络");
-      else if (core && params.core) {
-        try {
-          const notice = await params.core.restore(core);
-          if (notice) notices.push(notice);
-          if (!notice.includes("未覆盖")) result.restoredFiles++;
-        } catch {
-          notices.push("其他数据已恢复，脉络暂不可用，未覆盖本机数据");
-        }
-      } else if (core) notices.push("未连接脉络写入服务，未恢复脉络");
-      return { ...result, ...(notices.length ? { notice: notices.join("。") } : {}) };
-    }));
+    return await withRuntimePaused((skipCore = false) =>
+      withInboxLock(params.dataDir, async () => {
+        const result = await restoreLockedBackup(params, archive, executable, snapshots, inbox);
+        if (result.notice) notices.push(result.notice);
+        if (skipCore) notices.push("脉络服务未能暂停，未恢复脉络");
+        else if (core && params.core) {
+          try {
+            const notice = await params.core.restore(core);
+            if (notice) notices.push(notice);
+            if (!notice.includes("未覆盖")) result.restoredFiles++;
+          } catch {
+            notices.push("其他数据已恢复，脉络暂不可用，未覆盖本机数据");
+          }
+        } else if (core) notices.push("未连接脉络写入服务，未恢复脉络");
+        return { ...result, ...(notices.length ? { notice: notices.join("。") } : {}) };
+      })
+    );
   } catch (error) {
-    return { ok: false, restoredFiles: 0, error: `恢复失败：${error instanceof Error ? error.message : String(error)}` };
+    return {
+      ok: false,
+      restoredFiles: 0,
+      error: `恢复失败：${error instanceof Error ? error.message : String(error)}`,
+    };
   }
 }
 
 async function restoreLockedBackup(
-  params: Locations, archive: Archive, executable: Set<string>,
-  snapshots: ReturnType<typeof readBackupDatabases>, inbox: ReturnType<typeof readInboxArchive>
+  params: Locations,
+  archive: Archive,
+  executable: Set<string>,
+  snapshots: ReturnType<typeof readBackupDatabases>,
+  inbox: ReturnType<typeof readInboxArchive>
 ) {
   const roots = backupRoots(params.dataDir, params.configDir);
   const { changes } = planInboxMerge(roots.data, archive, inbox);
@@ -223,8 +300,13 @@ async function restoreLockedBackup(
       const configFile = restoreConfig(rel, contents, readOptional(dest), vault);
       restored = configFile.contents;
       if (configFile.damagedOriginal) {
-        changes.push({ root, rel: `${rel}.damaged-${randomUUID()}`, contents: configFile.damagedOriginal,
-          executable: false, createOnly: true });
+        changes.push({
+          root,
+          rel: `${rel}.damaged-${randomUUID()}`,
+          contents: configFile.damagedOriginal,
+          executable: false,
+          createOnly: true,
+        });
       }
     } else if (config) {
       const local = readOptional(dest);
@@ -254,6 +336,9 @@ async function restoreLockedBackup(
       if (committed || rolledBack) clean = await files.cleanup(!committed);
     }
   }
-  return { ok: true, restoredFiles: archive.size,
-    notice: clean ? undefined : "恢复已提交，部分暂存区未能移入废纸篓" };
+  return {
+    ok: true,
+    restoredFiles: archive.size,
+    notice: clean ? undefined : "恢复已提交，部分暂存区未能移入废纸篓",
+  };
 }

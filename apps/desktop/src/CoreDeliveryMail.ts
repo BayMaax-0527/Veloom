@@ -2,11 +2,26 @@ import net from "node:net";
 import tls from "node:tls";
 import { once } from "node:events";
 import { check, hash, key, type Binding } from "../../../packages/context-loom/src/core/Contracts.js";
-import { mailbox, mailOutput, type DeliveryMaterial, type SourceCheck } from "../../../packages/context-loom/src/core/DeliveryMaterial.js";
+import {
+  mailbox,
+  mailOutput,
+  type DeliveryMaterial,
+  type SourceCheck,
+} from "../../../packages/context-loom/src/core/DeliveryMaterial.js";
 import type { DeliveryOutcome, Verification } from "../../../packages/context-loom/src/core/Delivery.js";
-import { normalizeMailConnection, type MailAccountConfig } from "../../../packages/shared/src/OfficeConnectorTypes.js";
+import {
+  normalizeMailConnection,
+  type MailAccountConfig,
+} from "../../../packages/shared/src/OfficeConnectorTypes.js";
 import { mailBinding, parseOriginal } from "./CoreMail.js";
-import { buildRfc822Mail, connectSocket, imapCommand, imapQuote, parseMimeHeadersMap, parseRawMimeMessage } from "./MailClient.js";
+import {
+  buildRfc822Mail,
+  connectSocket,
+  imapCommand,
+  imapQuote,
+  parseMimeHeadersMap,
+  parseRawMimeMessage,
+} from "./MailClient.js";
 
 type Account = MailAccountConfig;
 export type SubmitGate = () => Promise<void>;
@@ -26,16 +41,32 @@ export function buildXoauth2Token(username: string, accessToken: string): string
 
 export function checkAccount(a: Account, b: Binding) {
   const cred = mailSecret(a);
-  check((b.category === "mail" || b.category === "sent") && a.enabled && (a.hasPassword || cred.mode === "xoauth2") &&
-    a.username && cred.secret && !/[\r\n\0]/.test(a.username + cred.secret) && a.imapHost &&
-    (a.imapTls || loopback(a.imapHost)) && mailBinding(a,b.category).source === b.source &&
-    mailbox(a.email) && a.email.toLowerCase() === b.account, "原邮箱账户或读取授权已改变");
+  check(
+    (b.category === "mail" || b.category === "sent") &&
+      a.enabled &&
+      (a.hasPassword || cred.mode === "xoauth2") &&
+      a.username &&
+      cred.secret &&
+      !/[\r\n\0]/.test(a.username + cred.secret) &&
+      a.imapHost &&
+      (a.imapTls || loopback(a.imapHost)) &&
+      mailBinding(a, b.category).source === b.source &&
+      mailbox(a.email) &&
+      a.email.toLowerCase() === b.account,
+    "原邮箱账户或读取授权已改变"
+  );
 }
 
 export function mailRoute(a: Account, b: Binding) {
-  checkAccount(a,b);
-  check(b.category === "mail" && a.smtpHost && Number.isInteger(a.smtpPort) && a.smtpPort > 0 &&
-    a.smtpPort <= 65535, "原邮箱未配置可核实的发信服务");
+  checkAccount(a, b);
+  check(
+    b.category === "mail" &&
+      a.smtpHost &&
+      Number.isInteger(a.smtpPort) &&
+      a.smtpPort > 0 &&
+      a.smtpPort <= 65535,
+    "原邮箱未配置可核实的发信服务"
+  );
   return hash("smtp", b.fingerprint, a.id, normalizeMailConnection(a));
 }
 
@@ -47,15 +78,19 @@ function uid(value: string) {
   return value;
 }
 
-async function openMailbox<T>(a: Account, sent: boolean, signal: AbortSignal,
-  use: (query: Command, namespace: string) => Promise<T>) {
+async function openMailbox<T>(
+  a: Account,
+  sent: boolean,
+  signal: AbortSignal,
+  use: (query: Command, namespace: string) => Promise<T>
+) {
   signal.throwIfAborted();
   const socket = await connectSocket(a.imapHost, a.imapPort || 993, a.imapTls);
   const close = () => socket.close();
   signal.addEventListener("abort", close, { once: true });
   try {
     let seq = 0;
-    const query: Command = async line => {
+    const query: Command = async (line) => {
       signal.throwIfAborted();
       const reply = await imapCommand(socket, "D" + ++seq, line);
       check(reply.status === "OK", "未取得邮箱只读核验结果");
@@ -72,7 +107,7 @@ async function openMailbox<T>(a: Account, sent: boolean, signal: AbortSignal,
     let folder = "INBOX";
     if (sent) {
       const list = await query('LIST "" "*"');
-      const names = list.lines.filter(line => /^\* LIST \([^)]*\\Sent(?:\s|\))/i.test(line));
+      const names = list.lines.filter((line) => /^\* LIST \([^)]*\\Sent(?:\s|\))/i.test(line));
       const match = names[0]?.match(/(?:\s"([^"]+)"|\s([^\s"]+))$/);
       check(names.length === 1 && match, "无法确认唯一的已发送目录");
       folder = match[1] || match[2];
@@ -91,24 +126,35 @@ async function openMailbox<T>(a: Account, sent: boolean, signal: AbortSignal,
 
 async function fetchUid(query: Command, id: string) {
   const { lines, literals } = await query("UID FETCH " + uid(id) + " (UID BODY.PEEK[])");
-  const n = lines.findIndex(line => /^\*\s+\d+\s+FETCH\s+\(.*\bBODY\[\]\s+\{\d+\}$/i.test(line));
-  const response = n >= 0 ? lines.slice(n, n+2).join(" ") : "";
+  const n = lines.findIndex((line) => /^\*\s+\d+\s+FETCH\s+\(.*\bBODY\[\]\s+\{\d+\}$/i.test(line));
+  const response = n >= 0 ? lines.slice(n, n + 2).join(" ") : "";
   const ids = Array.from(response.matchAll(/\bUID\s+(\d+)\b/gi));
-  check(ids.length === 1 && ids[0][1] === id && literals.length === 1 &&
-    Number(response.match(/\{(\d+)\}/)?.[1]) === Buffer.byteLength(literals[0]) &&
-    !literals[0].includes("\ufffd"), "原邮件定位或内容无法核实");
+  check(
+    ids.length === 1 &&
+      ids[0][1] === id &&
+      literals.length === 1 &&
+      Number(response.match(/\{(\d+)\}/)?.[1]) === Buffer.byteLength(literals[0]) &&
+      !literals[0].includes("\ufffd"),
+    "原邮件定位或内容无法核实"
+  );
   return literals[0];
 }
 
 /** A historical check may fetch one previously read UID. Never list messages or search for substitutes. */
-export async function historicalMail(a: Account, b: Binding, object: string, version: string, signal: AbortSignal) {
-  checkAccount(a,b);
+export async function historicalMail(
+  a: Account,
+  b: Binding,
+  object: string,
+  version: string,
+  signal: AbortSignal
+) {
+  checkAccount(a, b);
   const id = uid(object.split("/").at(-1) ?? "");
   return openMailbox(a, b.category === "sent", signal, async (query, namespace) => {
     check(object === namespace + "/" + id, "原邮箱目录已经变化");
-    const raw = await fetchUid(query,id);
+    const raw = await fetchUid(query, id);
     check(Buffer.byteLength(raw) <= 512000, "邮件过大，停止本次核对");
-    const original = parseOriginal(raw,b,namespace,Number(id));
+    const original = parseOriginal(raw, b, namespace, Number(id));
     check(original.object === object && original.version === version, "原邮件版本已变化");
     return original;
   });
@@ -118,18 +164,33 @@ async function search(query: Command, criteria: string) {
   const result = await query("UID SEARCH " + criteria);
   // Folder counters can arrive unsolicited. Do not discard a second damaged SEARCH
   // line, an error or an unsupported response and then trust a partial UID set.
-  const rows = result.lines.filter(s => !/^\* \d{1,10} (?:EXISTS|RECENT|EXPUNGE)$/i.test(s));
-  check(!result.literals.length && rows.length === 1 && rows[0].length <= 512 &&
-    /^\* SEARCH(?: \d+)* *$/i.test(rows[0]), "无法完整核实邮件记录");
+  const rows = result.lines.filter((s) => !/^\* \d{1,10} (?:EXISTS|RECENT|EXPUNGE)$/i.test(s));
+  check(
+    !result.literals.length &&
+      rows.length === 1 &&
+      rows[0].length <= 512 &&
+      /^\* SEARCH(?: \d+)* *$/i.test(rows[0]),
+    "无法完整核实邮件记录"
+  );
   const ids = rows[0].trim().split(/\s+/).slice(2).map(uid);
   check(ids.length <= 32 && new Set(ids).size === ids.length, "邮件回执存在多义，请在原邮箱核实");
   return ids;
 }
 
 function strictHeaders(raw: string) {
-  const head = raw.split(/\r?\n\r?\n/,1)[0];
-  const headers = parseMimeHeadersMap(head,true);
-  for (const key of ["from","to","sender","reply-to","message-id","subject","references","in-reply-to","content-type"]) {
+  const head = raw.split(/\r?\n\r?\n/, 1)[0];
+  const headers = parseMimeHeadersMap(head, true);
+  for (const key of [
+    "from",
+    "to",
+    "sender",
+    "reply-to",
+    "message-id",
+    "subject",
+    "references",
+    "in-reply-to",
+    "content-type",
+  ]) {
     check((head.match(new RegExp("^" + key + "\\s*:", "gim")) ?? []).length <= 1, "邮件身份或标题不唯一");
   }
   check(!/^Resent-/im.test(head), "重发邮件需要手动确认回复对象");
@@ -137,7 +198,10 @@ function strictHeaders(raw: string) {
 }
 
 export function singleAddress(value = "") {
-  const stripped = value.replace(/"(?:\\.|[^"\\])*"/g, " ").replace(/\([^()]*\)/g, " ").trim();
+  const stripped = value
+    .replace(/"(?:\\.|[^"\\])*"/g, " ")
+    .replace(/\([^()]*\)/g, " ")
+    .trim();
   check(!/["():;,]/.test(stripped), "邮件标头中不是唯一的收件对象");
   const address = (stripped.match(/^[^<>@]*<([^<>]+)>$/)?.[1] ?? stripped).trim().toLowerCase();
   check(mailbox(address), "邮件标头中不是唯一的收件对象");
@@ -146,75 +210,107 @@ export function singleAddress(value = "") {
 
 // Only the signed original and its unambiguous immediate parent are anchors. A sibling
 // can address the parent instead of replying to the specific message we plan to answer.
-function threadAnchors(headers: Map<string,string>, message: string) {
+function threadAnchors(headers: Map<string, string>, message: string) {
   const ambiguous = "原来信的上级邮件不明确，请在原邮箱核实";
-  const valid = (id: string) => id.startsWith("<") && id.endsWith(">") && mailbox(id.slice(1,-1));
+  const valid = (id: string) => id.startsWith("<") && id.endsWith(">") && mailbox(id.slice(1, -1));
   check(valid(message), "原邮件标识无法核实");
   const parse = (field: string) => {
     const value = headers.get(field);
     if (value === undefined) return [];
     check(value.length <= 8192, ambiguous);
     const ids = value.split(/[ \t]+/);
-    check(ids.length <= 32 && ids.every(id => valid(id) && id.toLowerCase() !== message.toLowerCase()), ambiguous);
+    check(
+      ids.length <= 32 && ids.every((id) => valid(id) && id.toLowerCase() !== message.toLowerCase()),
+      ambiguous
+    );
     return ids;
   };
-  const direct = parse("in-reply-to"), last = parse("references").at(-1);
+  const direct = parse("in-reply-to"),
+    last = parse("references").at(-1);
   check(direct.length <= 1 && (!direct.length || !last || direct[0] === last), ambiguous);
   const parent = direct[0] ?? last;
-  return parent ? [message,parent] : [message];
+  return parent ? [message, parent] : [message];
 }
 
 // A single read-only query covers both headers. Compare only against the immutable
 // inbox UIDs whose exact versions are signed and were just fetched. No follow-up
 // bodies, date sweeps or subject-based guesses are allowed.
 async function verifyThread(query: Command, anchors: string[], reviewed: Set<string>) {
-  const fields = anchors.map(id => "OR HEADER In-Reply-To " + imapQuote(id) + " HEADER References " + imapQuote(id));
-  const ids = await search(query,fields.length === 1 ? fields[0] : "OR " + fields.join(" "));
-  check(ids.length === reviewed.size && ids.every(id => reviewed.has(id)),
-    "原邮件线程有新来信或无法完整核实，请先更新脉络");
+  const fields = anchors.map(
+    (id) => "OR HEADER In-Reply-To " + imapQuote(id) + " HEADER References " + imapQuote(id)
+  );
+  const ids = await search(query, fields.length === 1 ? fields[0] : "OR " + fields.join(" "));
+  check(
+    ids.length === reviewed.size && ids.every((id) => reviewed.has(id)),
+    "原邮件线程有新来信或无法完整核实，请先更新脉络"
+  );
 }
 
 /** Validate only the cited UIDs and the relevant thread. No recent-inbox sweep or fallback sender. */
-export async function verifyMailSource(a: Account, b: Binding, refs: SourceCheck[], m: DeliveryMaterial, signal: AbortSignal) {
-  checkAccount(a,b);
+export async function verifyMailSource(
+  a: Account,
+  b: Binding,
+  refs: SourceCheck[],
+  m: DeliveryMaterial,
+  signal: AbortSignal
+) {
+  checkAccount(a, b);
   check(!m.mail || m.refs[0]?.source === m.source, "原邮件来源不一致");
   const thread = m.source === b.source ? m.mail : undefined;
-  if (thread) check(b.category === "mail" && refs.length && refs[0] === m.refs[0] &&
-    refs.every(ref => m.refs.includes(ref)), "原邮件定位不一致");
-  await openMailbox(a,b.category === "sent",signal,async (query, namespace) => {
+  if (thread)
+    check(
+      b.category === "mail" &&
+        refs.length &&
+        refs[0] === m.refs[0] &&
+        refs.every((ref) => m.refs.includes(ref)),
+      "原邮件定位不一致"
+    );
+  await openMailbox(a, b.category === "sent", signal, async (query, namespace) => {
     let anchors: string[] = [];
     const reviewed = new Set<string>();
     for (const ref of refs) {
       const id = uid(ref.object.split("/").at(-1) ?? "");
-      check(ref.source === b.source && ref.object === namespace + "/" + id && ref.stamp, "邮箱目录版本已改变");
-      const raw = await fetchUid(query,id);
-      check(hash(ref.stamp,raw) === ref.version, "原邮件版本已改变");
+      check(
+        ref.source === b.source && ref.object === namespace + "/" + id && ref.stamp,
+        "邮箱目录版本已改变"
+      );
+      const raw = await fetchUid(query, id);
+      check(hash(ref.stamp, raw) === ref.version, "原邮件版本已改变");
       if (!thread) continue;
-      const h = ref === m.refs[0] ? strictHeaders(raw) : parseMimeHeadersMap(raw.split(/\r?\n\r?\n/,1)[0]);
+      const h = ref === m.refs[0] ? strictHeaders(raw) : parseMimeHeadersMap(raw.split(/\r?\n\r?\n/, 1)[0]);
       if (ref === m.refs[0]) {
         const expectedTarget = m.target.toLowerCase();
-        check(h.get("message-id") === thread.message && singleAddress(h.get("from")) === expectedTarget &&
-          (!h.has("reply-to") || singleAddress(h.get("reply-to")) === expectedTarget) &&
-          (!h.has("sender") || singleAddress(h.get("sender")) === expectedTarget),
-          "原发件人、指定回复地址或线程不一致");
-        anchors = threadAnchors(h,thread.message);
+        check(
+          h.get("message-id") === thread.message &&
+            singleAddress(h.get("from")) === expectedTarget &&
+            (!h.has("reply-to") || singleAddress(h.get("reply-to")) === expectedTarget) &&
+            (!h.has("sender") || singleAddress(h.get("sender")) === expectedTarget),
+          "原发件人、指定回复地址或线程不一致"
+        );
+        anchors = threadAnchors(h, thread.message);
       }
       // IMAP HEADER is a case-insensitive substring search. Keep the angle brackets
       // to avoid partial matches and apply the same predicate to signed references.
-      if (["in-reply-to","references"].some(field =>
-        anchors.some(anchor => h.get(field)?.toLowerCase().includes(anchor.toLowerCase())))) reviewed.add(id);
+      if (
+        ["in-reply-to", "references"].some((field) =>
+          anchors.some((anchor) => h.get(field)?.toLowerCase().includes(anchor.toLowerCase()))
+        )
+      )
+        reviewed.add(id);
     }
-    if (thread) await verifyThread(query,anchors,reviewed);
+    if (thread) await verifyThread(query, anchors, reviewed);
   });
   if (thread) {
     check(mailBinding(a, "sent").source === thread.sentSource, "原邮箱的已发送范围已变化");
-    await openMailbox(a,true,signal,async (query, namespace) => {
-      const ids = await search(query,"HEADER In-Reply-To " + imapQuote(thread.message));
+    await openMailbox(a, true, signal, async (query, namespace) => {
+      const ids = await search(query, "HEADER In-Reply-To " + imapQuote(thread.message));
       check(ids.length === thread.knownReplies.length, "原邮件的回复情况已变化，请先更新脉络");
       for (const id of ids) {
-        const raw = await fetchUid(query,id);
-        check(thread.knownReplies.includes(hash(namespace + "/" + id, hash(m.refs[0].stamp,raw))),
-          "原邮件已有未核实的新回复");
+        const raw = await fetchUid(query, id);
+        check(
+          thread.knownReplies.includes(hash(namespace + "/" + id, hash(m.refs[0].stamp, raw))),
+          "原邮件已有未核实的新回复"
+        );
       }
     });
   }
@@ -224,15 +320,24 @@ function readOutput(raw: string, expectedId: string, allowStandalone = false) {
   const h = strictHeaders(raw);
   const parsed = parseRawMimeMessage(raw, 30000, "complete");
   const thread = h.get("in-reply-to");
-  const validThread = thread ? h.get("references") === thread : (allowStandalone && !h.has("references"));
-  check(h.get("message-id") === expectedId && validThread &&
-    !h.has("cc") && !h.has("bcc") && !h.has("reply-to") && !h.has("sender") &&
-    /^text\/plain;\s*charset="?utf-8"?$/i.test(h.get("content-type") ?? "") &&
-    /^base64$/i.test(h.get("content-transfer-encoding") ?? ""), "已发送邮件与签发对象无法一一核对");
+  const validThread = thread ? h.get("references") === thread : allowStandalone && !h.has("references");
+  check(
+    h.get("message-id") === expectedId &&
+      validThread &&
+      !h.has("cc") &&
+      !h.has("bcc") &&
+      !h.has("reply-to") &&
+      !h.has("sender") &&
+      /^text\/plain;\s*charset="?utf-8"?$/i.test(h.get("content-type") ?? "") &&
+      /^base64$/i.test(h.get("content-transfer-encoding") ?? ""),
+    "已发送邮件与签发对象无法一一核对"
+  );
   const encoded = raw.slice(raw.search(/\r?\n\r?\n/)).replace(/[ \t\r\n]/g, "");
   const text = Buffer.from(encoded, "base64").toString("utf8");
-  check(parsed.textBody === text.trim() && Buffer.from(text).toString("base64") === encoded,
-    "已发送邮件的正文不完整");
+  check(
+    parsed.textBody === text.trim() && Buffer.from(text).toString("base64") === encoded,
+    "已发送邮件的正文不完整"
+  );
   const fromAddr = singleAddress(h.get("from"));
   const toAddr = singleAddress(h.get("to"));
   return thread
@@ -241,12 +346,12 @@ function readOutput(raw: string, expectedId: string, allowStandalone = false) {
 }
 
 export async function verifyMailResult(a: Account, b: Binding, v: Verification, signal: AbortSignal) {
-  check(mailRoute(a,b) === v.route, "原邮箱设置已变化");
-  const id = msgId(v.ticket,b.account);
-  return openMailbox(a,true,signal,async query => {
-    const found = await search(query,"HEADER Message-ID " + imapQuote(id));
+  check(mailRoute(a, b) === v.route, "原邮箱设置已变化");
+  const id = msgId(v.ticket, b.account);
+  return openMailbox(a, true, signal, async (query) => {
+    const found = await search(query, "HEADER Message-ID " + imapQuote(id));
     check(found.length === 1, "原邮箱暂未找到唯一的发送回执，请稍后复查，不会重发");
-    return readOutput(await fetchUid(query,found[0]),id,true);
+    return readOutput(await fetchUid(query, found[0]), id, true);
   });
 }
 
@@ -256,7 +361,10 @@ function shouldAutoAppendSent(a: Account): boolean {
   if (explicit === false || !a.imapHost) return false;
   if (loopback(a.imapHost) || a.imapHost.trim().toLowerCase() === "localhost") return false;
   if (/^(?:gmail|outlook|office365|hotmail|icloud|yahoo)$/i.test(a.preset || "")) return false;
-  if (/(?:gmail\.com|googlemail\.com|outlook\.com|office365\.com|icloud\.com|mail\.me\.com)$/i.test(a.smtpHost)) return false;
+  if (
+    /(?:gmail\.com|googlemail\.com|outlook\.com|office365\.com|icloud\.com|mail\.me\.com)$/i.test(a.smtpHost)
+  )
+    return false;
   return true;
 }
 
@@ -275,17 +383,18 @@ export async function appendSentCopyBestEffort(
     let seq = 0;
     const cmd = async (line: string) => {
       bounded.throwIfAborted();
-      return imapCommand(socket, "S" + (++seq), line);
+      return imapCommand(socket, "S" + ++seq, line);
     };
     if (!/^\* OK(?: |$)/i.test(await socket.readLine())) return false;
     const cred = mailSecret(a);
-    const loginRes = cred.mode === "xoauth2"
-      ? await cmd("AUTHENTICATE XOAUTH2 " + buildXoauth2Token(a.username, cred.secret))
-      : await cmd("LOGIN " + imapQuote(a.username) + " " + imapQuote(cred.secret));
+    const loginRes =
+      cred.mode === "xoauth2"
+        ? await cmd("AUTHENTICATE XOAUTH2 " + buildXoauth2Token(a.username, cred.secret))
+        : await cmd("LOGIN " + imapQuote(a.username) + " " + imapQuote(cred.secret));
     if (loginRes.status !== "OK") return false;
     const list = await cmd('LIST "" "*"');
     if (list.status !== "OK") return false;
-    const names = list.lines.filter(line => /^\* LIST \([^)]*\\Sent(?:\s|\))/i.test(line));
+    const names = list.lines.filter((line) => /^\* LIST \([^)]*\\Sent(?:\s|\))/i.test(line));
     const match = names[0]?.match(/(?:\s"([^"]+)"|\s([^\s"]+))$/);
     if (names.length !== 1 || !match) return false;
     const folder = match[1] || match[2];
@@ -294,10 +403,10 @@ export async function appendSentCopyBestEffort(
     if (sel.status !== "OK") return false;
     const existing = await cmd("UID SEARCH HEADER Message-ID " + imapQuote(messageId));
     if (existing.status === "OK") {
-      const searchLine = existing.lines.find(s => /^\* SEARCH(?: |$)/i.test(s));
+      const searchLine = existing.lines.find((s) => /^\* SEARCH(?: |$)/i.test(s));
       if (searchLine && searchLine.trim().split(/\s+/).length > 2) return false;
     }
-    const tag = "S" + (++seq);
+    const tag = "S" + ++seq;
     const normalized = rawMessage.replace(/\r?\n/g, "\r\n");
     const bytes = Buffer.byteLength(normalized, "utf8");
     socket.write(`${tag} APPEND ${imapQuote(folder)} (\\Seen) {${bytes}}\r\n`);
@@ -334,30 +443,30 @@ function conversation(socket: net.Socket, signal: AbortSignal) {
     data += chunk.toString("utf8");
     if (data.length > 32000 || /\r[^\n]|(?:^|[^\r])\n/.test(data)) return error();
     if (!data.endsWith("\r\n")) return;
-    const lines = data.slice(0,-2).split("\r\n");
-    if (lines.some(s => !/^\d{3}[ -]/.test(s) || s.slice(0,3) !== lines[0].slice(0,3))) return error();
+    const lines = data.slice(0, -2).split("\r\n");
+    if (lines.some((s) => !/^\d{3}[ -]/.test(s) || s.slice(0, 3) !== lines[0].slice(0, 3))) return error();
     if (lines.at(-1)?.[3] === "-") return;
-    if (lines.slice(0,-1).some(s => s[3] !== "-")) return error();
+    if (lines.slice(0, -1).some((s) => s[3] !== "-")) return error();
     const current = awaiting;
     awaiting = undefined;
     data = "";
     current.done(lines);
   };
-  signal.addEventListener("abort",error,{ once: true });
-  socket.on("close",error).on("error",error).on("data",receive);
+  signal.addEventListener("abort", error, { once: true });
+  socket.on("close", error).on("error", error).on("data", receive);
   return {
     detach() {
-      socket.off("close",error).off("error",error).off("data",receive);
-      signal.removeEventListener("abort",error);
+      socket.off("close", error).off("error", error).off("data", receive);
+      signal.removeEventListener("abort", error);
     },
     async expect(command: string | null, code: number) {
       signal.throwIfAborted();
       check(!closing && !awaiting && !socket.destroyed, "发信连接不可用");
-      const lines = await new Promise<string[]>((done,fail) => {
+      const lines = await new Promise<string[]>((done, fail) => {
         awaiting = { done, fail };
         if (command !== null) socket.write(command + "\r\n");
       });
-      if (Number(lines[0].slice(0,3)) !== code) {
+      if (Number(lines[0].slice(0, 3)) !== code) {
         if (/^[45]/.test(lines[0])) throw new Refused();
         throw new Error("未收到完整的发信回执");
       }
@@ -369,38 +478,61 @@ class Refused extends Error {}
 
 /** Exactly one RFC 5322 plain-text reply. The only recipient is the original author.
  * No API here accepts cc/bcc, file paths, arbitrary headers or an attachment payload. */
-export async function submitReply(a: Account, b: Binding, m: DeliveryMaterial, ticket: string,
-  permit: SubmitGate, signal: AbortSignal): Promise<Outcome> {
-  check(mailRoute(a,b) && m.mail && b.account === m.from && mailbox(m.target), "原邮箱或收件人不可用");
-  const id = msgId(ticket,m.from);
-  const generated = buildRfc822Mail({ from: m.from, to: m.target, subject: m.subject, body: m.body,
-    inReplyTo: m.mail.message, references: m.mail.message });
+export async function submitReply(
+  a: Account,
+  b: Binding,
+  m: DeliveryMaterial,
+  ticket: string,
+  permit: SubmitGate,
+  signal: AbortSignal
+): Promise<Outcome> {
+  check(mailRoute(a, b) && m.mail && b.account === m.from && mailbox(m.target), "原邮箱或收件人不可用");
+  const id = msgId(ticket, m.from);
+  const generated = buildRfc822Mail({
+    from: m.from,
+    to: m.target,
+    subject: m.subject,
+    body: m.body,
+    inReplyTo: m.mail.message,
+    references: m.mail.message,
+  });
   const payload = generated.rawMessage.replace("Message-ID: " + generated.messageId, "Message-ID: " + id);
-  check(readOutput(payload,id) === m.output && payload.split("\r\n").every(line => Buffer.byteLength(line) < 998),
-    "实际邮件内容与审阅稿不一致");
+  check(
+    readOutput(payload, id) === m.output &&
+      payload.split("\r\n").every((line) => Buffer.byteLength(line) < 998),
+    "实际邮件内容与审阅稿不一致"
+  );
   signal.throwIfAborted();
-  const tlsEndpoint = { host:a.smtpHost, servername:net.isIP(a.smtpHost) ? undefined : a.smtpHost, rejectUnauthorized:true };
+  const tlsEndpoint = {
+    host: a.smtpHost,
+    servername: net.isIP(a.smtpHost) ? undefined : a.smtpHost,
+    rejectUnauthorized: true,
+  };
   let socket: net.Socket = a.smtpTls
-    ? tls.connect({ ...tlsEndpoint,port:a.smtpPort })
+    ? tls.connect({ ...tlsEndpoint, port: a.smtpPort })
     : net.connect({ host: a.smtpHost, port: a.smtpPort });
-  let smtp = conversation(socket,signal);
+  let smtp = conversation(socket, signal);
   let sent = false;
   try {
-    await smtp.expect(null,220);
-    let capabilities = await smtp.expect("EHLO veloom.local",250);
+    await smtp.expect(null, 220);
+    let capabilities = await smtp.expect("EHLO veloom.local", 250);
     const upgrade = /^250[ -]STARTTLS\s*$/im.test(capabilities);
     // An explicit local relay may be plaintext-only. If it advertises STARTTLS,
     // require the upgrade and certificate validation before any authentication.
     if (!a.smtpTls && (upgrade || !loopback(a.smtpHost))) {
       check(upgrade, "发信服务未提供安全连接");
-      await smtp.expect("STARTTLS",220);
+      await smtp.expect("STARTTLS", 220);
       smtp.detach();
-      socket = tls.connect({ ...tlsEndpoint,socket });
-      smtp = conversation(socket,signal);
-      await once(socket,"secureConnect",{ signal });
-      capabilities = await smtp.expect("EHLO veloom.local",250);
+      socket = tls.connect({ ...tlsEndpoint, socket });
+      smtp = conversation(socket, signal);
+      await once(socket, "secureConnect", { signal });
+      capabilities = await smtp.expect("EHLO veloom.local", 250);
     }
-    const auth = capabilities.match(/^250[ -]AUTH\s+([^\r\n]+)/im)?.[1].toUpperCase().split(/\s+/) ?? [];
+    const auth =
+      capabilities
+        .match(/^250[ -]AUTH\s+([^\r\n]+)/im)?.[1]
+        .toUpperCase()
+        .split(/\s+/) ?? [];
     const encode = (value: string) => Buffer.from(value).toString("base64");
     const cred = mailSecret(a);
     if (cred.mode === "xoauth2") {
@@ -414,13 +546,13 @@ export async function submitReply(a: Account, b: Binding, m: DeliveryMaterial, t
       await smtp.expect(encode(a.username), 334);
       await smtp.expect(encode(cred.secret), 235);
     }
-    await smtp.expect("MAIL FROM:<" + m.from + ">",250);
-    await smtp.expect("RCPT TO:<" + m.target + ">",250);
-    await smtp.expect("DATA",354);
+    await smtp.expect("MAIL FROM:<" + m.from + ">", 250);
+    await smtp.expect("RCPT TO:<" + m.target + ">", 250);
+    await smtp.expect("DATA", 354);
     await permit();
     signal.throwIfAborted();
     sent = true;
-    await smtp.expect(payload.replace(/(^|\r\n)\./g,"$1..") + "\r\n.",250);
+    await smtp.expect(payload.replace(/(^|\r\n)\./g, "$1..") + "\r\n.", 250);
     if (shouldAutoAppendSent(a)) await appendSentCopyBestEffort(a, payload, id, signal);
     return { status: "accepted", result: m.output };
   } catch (error) {
@@ -452,11 +584,23 @@ export async function submitStandaloneMail(
   signal: AbortSignal
 ): Promise<Outcome> {
   const cred = mailSecret(a);
-  check(a.enabled && a.smtpHost && Number.isInteger(a.smtpPort) && a.smtpPort > 0 && a.smtpPort <= 65535 &&
-    a.username && cred.secret && !/[\r\n\0]/.test(a.username + cred.secret), "发信账户配置或凭据不完整");
-  check(mailbox(input.from) && input.from.toLowerCase() === a.email.toLowerCase(), "发件人地址与授权邮箱不符");
-  const toList = [...new Set(input.to.map(s => s.trim()).filter(Boolean))];
-  const ccList = [...new Set((input.cc ?? []).map(s => s.trim()).filter(Boolean))];
+  check(
+    a.enabled &&
+      a.smtpHost &&
+      Number.isInteger(a.smtpPort) &&
+      a.smtpPort > 0 &&
+      a.smtpPort <= 65535 &&
+      a.username &&
+      cred.secret &&
+      !/[\r\n\0]/.test(a.username + cred.secret),
+    "发信账户配置或凭据不完整"
+  );
+  check(
+    mailbox(input.from) && input.from.toLowerCase() === a.email.toLowerCase(),
+    "发件人地址与授权邮箱不符"
+  );
+  const toList = [...new Set(input.to.map((s) => s.trim()).filter(Boolean))];
+  const ccList = [...new Set((input.cc ?? []).map((s) => s.trim()).filter(Boolean))];
   check(toList.length > 0 && toList.every(mailbox) && ccList.every(mailbox), "收件人或抄送邮箱地址无效");
   check(input.subject.trim() && !/[\r\n\0]/.test(input.subject) && input.body.trim(), "邮件主题或正文无效");
   const id = msgId(ticket, input.from);
@@ -472,7 +616,11 @@ export async function submitStandaloneMail(
   const payload = generated.rawMessage.replace("Message-ID: " + generated.messageId, "Message-ID: " + id);
   const outputHash = hash("mail-standalone", input.from, toList, ccList, input.subject, input.body);
   signal.throwIfAborted();
-  const tlsEndpoint = { host: a.smtpHost, servername: net.isIP(a.smtpHost) ? undefined : a.smtpHost, rejectUnauthorized: true };
+  const tlsEndpoint = {
+    host: a.smtpHost,
+    servername: net.isIP(a.smtpHost) ? undefined : a.smtpHost,
+    rejectUnauthorized: true,
+  };
   let socket: net.Socket = a.smtpTls
     ? tls.connect({ ...tlsEndpoint, port: a.smtpPort })
     : net.connect({ host: a.smtpHost, port: a.smtpPort });
@@ -491,7 +639,11 @@ export async function submitStandaloneMail(
       await once(socket, "secureConnect", { signal });
       capabilities = await smtp.expect("EHLO veloom.local", 250);
     }
-    const auth = capabilities.match(/^250[ -]AUTH\s+([^\r\n]+)/im)?.[1].toUpperCase().split(/\s+/) ?? [];
+    const auth =
+      capabilities
+        .match(/^250[ -]AUTH\s+([^\r\n]+)/im)?.[1]
+        .toUpperCase()
+        .split(/\s+/) ?? [];
     const encode = (value: string) => Buffer.from(value).toString("base64");
     if (cred.mode === "xoauth2") {
       check(auth.includes("XOAUTH2"), "发信服务不支持 XOAUTH2 认证");

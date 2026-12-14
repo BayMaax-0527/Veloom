@@ -2,11 +2,7 @@ import assert from "node:assert/strict";
 import { dirname, resolve } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import {
-  MAX_CODE_FILE_LINES,
-  checkIronRules,
-  isValidCodeFileName,
-} from "./CheckIronRules.js";
+import { MAX_CODE_FILE_LINES, checkIronRules, isValidCodeFileName } from "./CheckIronRules.js";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 

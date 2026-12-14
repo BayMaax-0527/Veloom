@@ -79,11 +79,12 @@ export function pushFloatingToast(rawText: string, opts?: FloatingToastOptions):
   const tone: ToastTone = opts?.tone ?? "info";
   const scope: ToastScope = opts?.scope ?? "app";
   const durationMs =
-    opts?.durationMs ??
-    (opts?.action ? 5200 : tone === "error" ? ERROR_DURATION_MS : DEFAULT_DURATION_MS);
+    opts?.durationMs ?? (opts?.action ? 5200 : tone === "error" ? ERROR_DURATION_MS : DEFAULT_DURATION_MS);
 
   // Deduplicate identical active message in the same scope by refreshing its timer
-  const existing = storeItems.find((item) => item.scope === scope && item.text === text && item.tone === tone);
+  const existing = storeItems.find(
+    (item) => item.scope === scope && item.text === text && item.tone === tone
+  );
   if (existing) {
     existing.durationMs = durationMs;
     existing.createdAt = Date.now();
@@ -120,13 +121,7 @@ export function pushFloatingToast(rawText: string, opts?: FloatingToastOptions):
 
 const ToastScopeContext = createContext<ToastScope>("app");
 
-export function ToastScopeProvider({
-  scope,
-  children,
-}: {
-  scope: ToastScope;
-  children: React.ReactNode;
-}) {
+export function ToastScopeProvider({ scope, children }: { scope: ToastScope; children: React.ReactNode }) {
   return <ToastScopeContext.Provider value={scope}>{children}</ToastScopeContext.Provider>;
 }
 
@@ -176,11 +171,7 @@ export function FloatingToastViewport({ scope }: { scope: ToastScope }) {
   if (items.length === 0) return null;
 
   return (
-    <div
-      className={`vl-toast-viewport is-${scope}`}
-      aria-live="polite"
-      aria-relevant="additions text"
-    >
+    <div className={`vl-toast-viewport is-${scope}`} aria-live="polite" aria-relevant="additions text">
       {items.map((item) => (
         <div
           key={item.id}

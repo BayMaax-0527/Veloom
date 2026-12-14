@@ -148,12 +148,16 @@ export class WorkerSupervisor {
     this.state = "restarting";
     this.nextRetryAt = nowMs + delayMs;
 
-    veloomLogger.warn("worker-supervisor", `Worker [${this.name}] 异常退出，将在 ${delayMs}ms 后尝试第 ${attempt} 次恢复`, {
-      name: this.name,
-      attempt,
-      delayMs,
-      reason,
-    });
+    veloomLogger.warn(
+      "worker-supervisor",
+      `Worker [${this.name}] 异常退出，将在 ${delayMs}ms 后尝试第 ${attempt} 次恢复`,
+      {
+        name: this.name,
+        attempt,
+        delayMs,
+        reason,
+      }
+    );
 
     this.retryTimer = setTimeout(() => {
       this.retryTimer = null;

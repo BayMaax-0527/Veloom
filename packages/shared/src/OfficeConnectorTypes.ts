@@ -2,13 +2,7 @@ export const BUILTIN_MAIL_PLUGIN_ID = "veloom.connector.mail";
 export const BUILTIN_CALENDAR_PLUGIN_ID = "veloom.connector.calendar";
 
 export type MailProviderPreset =
-  | "gmail"
-  | "outlook"
-  | "aliyun_ent"
-  | "tencent_ent"
-  | "qq"
-  | "netease_163"
-  | "custom";
+  "gmail" | "outlook" | "aliyun_ent" | "tencent_ent" | "qq" | "netease_163" | "custom";
 
 export interface MailAccountConfig {
   id: string;
@@ -64,7 +58,8 @@ export interface MailConnectionTestResult {
   error?: string;
 }
 
-type MailConnectionSettings = Pick<MailAccountConfig,
+type MailConnectionSettings = Pick<
+  MailAccountConfig,
   "email" | "username" | "imapHost" | "imapPort" | "imapTls" | "smtpHost" | "smtpPort" | "smtpTls"
 >;
 
@@ -82,7 +77,10 @@ export function normalizeMailConnection(input: MailConnectionSettings): MailConn
   };
 }
 
-export function hasSameMailCredentialBinding(saved: MailConnectionSettings, input: MailConnectionSettings): boolean {
+export function hasSameMailCredentialBinding(
+  saved: MailConnectionSettings,
+  input: MailConnectionSettings
+): boolean {
   return JSON.stringify(normalizeMailConnection(saved)) === JSON.stringify(normalizeMailConnection(input));
 }
 
@@ -96,17 +94,21 @@ export function eligibleMailSenders(
   domainScope?: "work" | "personal"
 ): MailAccountConfig[] {
   if (plugins && !plugins.some((p) => p.id === BUILTIN_MAIL_PLUGIN_ID && p.enabled)) return [];
-  return accounts.filter((account) =>
-    canDispatchMail(account) && (!domainScope || (account.domainScope ?? "work") === domainScope)
+  return accounts.filter(
+    (account) => canDispatchMail(account) && (!domainScope || (account.domainScope ?? "work") === domainScope)
   );
 }
 
 export function formatMailSender(account: MailAccountConfig): string {
-  return account.name && account.name !== account.email ? `${account.name} <${account.email}>` : account.email;
+  return account.name && account.name !== account.email
+    ? `${account.name} <${account.email}>`
+    : account.email;
 }
 
 export function isNativeMailPreview(preview?: { adapterKind: string; actionName: string } | null): boolean {
-  return preview?.adapterKind === "native_channel" && ["send_mail", "reply_mail"].includes(preview.actionName);
+  return (
+    preview?.adapterKind === "native_channel" && ["send_mail", "reply_mail"].includes(preview.actionName)
+  );
 }
 
 export type CalendarSourceKind = "ics_url" | "ics_file" | "macos_calendar";

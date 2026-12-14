@@ -407,7 +407,7 @@
   color: var(--vl-ink-2);
 }
 
-.vl-settings-panel .vl-shortcut-item:nth-last-child(-n+2) {
+.vl-settings-panel .vl-shortcut-item:nth-last-child(-n + 2) {
   border-bottom: 0;
 }
 
@@ -450,7 +450,11 @@
   flex-shrink: 0;
   cursor: pointer;
   box-shadow: var(--vl-capsule-shadow);
-  transition: background-color 120ms ease, border-color 120ms ease, box-shadow 120ms ease, opacity 120ms ease;
+  transition:
+    background-color 120ms ease,
+    border-color 120ms ease,
+    box-shadow 120ms ease,
+    opacity 120ms ease;
 }
 
 .vl-modal-pill-btn svg {
@@ -496,7 +500,7 @@
 
 .vl-modal-pill-btn.is-danger:hover:not(:disabled) {
   border-color: transparent;
-  opacity: 0.90;
+  opacity: 0.9;
 }
 
 .vl-modal-pill-btn.is-concentric {
@@ -541,7 +545,9 @@
   color: var(--vl-ink);
   font-size: var(--vl-text-xs);
   box-shadow: var(--vl-input-shadow);
-  transition: border-color 120ms ease, box-shadow 120ms ease;
+  transition:
+    border-color 120ms ease,
+    box-shadow 120ms ease;
 }
 
 .vl-settings-panel select.text-input:not(.vl-settings-select) {
@@ -564,7 +570,9 @@
   font-size: var(--vl-text-xs);
   line-height: 1.55;
   box-shadow: var(--vl-input-shadow);
-  transition: border-color 120ms ease, box-shadow 120ms ease;
+  transition:
+    border-color 120ms ease,
+    box-shadow 120ms ease;
 }
 
 .vl-settings-panel .text-input:not(.vl-settings-select):focus,
@@ -635,7 +643,10 @@
   gap: 4px;
   white-space: nowrap;
   cursor: pointer;
-  transition: background-color 120ms ease, color 120ms ease, opacity 120ms ease;
+  transition:
+    background-color 120ms ease,
+    color 120ms ease,
+    opacity 120ms ease;
 }
 
 .vl-modal-text-btn:hover:not(:disabled) {
@@ -764,7 +775,9 @@
   color: var(--vl-ink);
   font-size: var(--vl-text-sm);
   box-shadow: var(--vl-input-shadow);
-  transition: border-color 120ms ease, box-shadow 120ms ease;
+  transition:
+    border-color 120ms ease,
+    box-shadow 120ms ease;
 }
 
 .vl-dialog-content .text-input:focus {
@@ -804,7 +817,7 @@
   .vl-settings-panel .vl-shortcut-grid {
     grid-template-columns: 1fr;
   }
-  .vl-settings-panel .vl-shortcut-item:nth-last-child(-n+2) {
+  .vl-settings-panel .vl-shortcut-item:nth-last-child(-n + 2) {
     border-bottom: var(--vl-border-width) solid var(--vl-modal-hair);
   }
   .vl-settings-panel .vl-shortcut-item:last-child {

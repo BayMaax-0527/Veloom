@@ -67,13 +67,22 @@ import type {
 export interface VeloomApi {
   providers: {
     list: () => Promise<ProviderInfo[]>;
-    getConfig: (providerId: ProviderId, sessionId?: string | null, projectId?: string | null) => Promise<ProviderConfigState>;
-    listMentionContext: (providerId: ProviderId, projectRoot?: string | null) => Promise<ProviderMentionContext>;
+    getConfig: (
+      providerId: ProviderId,
+      sessionId?: string | null,
+      projectId?: string | null
+    ) => Promise<ProviderConfigState>;
+    listMentionContext: (
+      providerId: ProviderId,
+      projectRoot?: string | null
+    ) => Promise<ProviderMentionContext>;
     testCli: (providerId: AcpProviderId, customPath?: string | null) => Promise<CliTestResult>;
     getCliCatalog: (forceRefresh?: boolean) => Promise<CliCatalogResponse>;
     installCli: (req: CliInstallRequest) => Promise<{ ok: boolean; provider?: ProviderInfo; error?: string }>;
     cancelCliInstall: (providerId: string) => Promise<{ ok: boolean }>;
-    installCliAdapter: (providerId: string) => Promise<{ ok: boolean; provider?: ProviderInfo; error?: string }>;
+    installCliAdapter: (
+      providerId: string
+    ) => Promise<{ ok: boolean; provider?: ProviderInfo; error?: string }>;
     startCliAuth: (providerId: string) => Promise<CliAuthStartResult>;
     sendCliAuthInput: (sessionId: string, input: string) => Promise<{ ok: boolean }>;
     cancelCliAuth: (sessionId: string) => Promise<{ ok: boolean }>;
@@ -101,7 +110,10 @@ export interface VeloomApi {
   files: {
     list: (dirPath: string, projectRoot: string, includeHidden?: boolean) => Promise<FileEntry[]>;
     listProjectFiles: (projectRoot: string, includeHidden?: boolean) => Promise<FileEntry[]>;
-    readText: (filePath: string, projectRoot: string) => Promise<import("./ProjectFiles.js").TextFileSnapshot>;
+    readText: (
+      filePath: string,
+      projectRoot: string
+    ) => Promise<import("./ProjectFiles.js").TextFileSnapshot>;
     readImageDataUrl: (
       filePath: string,
       projectRoot?: string | null
@@ -118,19 +130,25 @@ export interface VeloomApi {
       projectRoot: string;
       fileName?: string;
     }) => Promise<{ path: string; relativePath: string; markdownPath: string }>;
-    writeText: (filePath: string, projectRoot: string, content: string, expectedRevision: string) => Promise<{ ok: true; revision: string }>;
+    writeText: (
+      filePath: string,
+      projectRoot: string,
+      content: string,
+      expectedRevision: string
+    ) => Promise<{ ok: true; revision: string }>;
     createText: (filePath: string, projectRoot: string, content: string) => Promise<{ ok: true }>;
     createDir: (dirPath: string, projectRoot: string) => Promise<{ ok: boolean }>;
-    renameItem: (oldPath: string, newName: string, projectRoot: string) => Promise<{ ok: boolean; newPath: string }>;
+    renameItem: (
+      oldPath: string,
+      newName: string,
+      projectRoot: string
+    ) => Promise<{ ok: boolean; newPath: string }>;
     moveItems: (
       sourcePaths: string[],
       targetDir: string,
       projectRoot: string
     ) => Promise<{ moved: Array<{ from: string; to: string }>; error?: string }>;
-    duplicateItem: (
-      sourcePath: string,
-      projectRoot: string
-    ) => Promise<{ ok: boolean; newPath: string }>;
+    duplicateItem: (sourcePath: string, projectRoot: string) => Promise<{ ok: boolean; newPath: string }>;
     deleteItem: (targetPath: string, projectRoot: string) => Promise<{ ok: boolean }>;
     importFiles: (targetDir: string, projectRoot: string) => Promise<{ imported: string[] }>;
     revealInFinder: (targetPath: string, projectRoot: string) => Promise<{ ok: boolean }>;
@@ -145,7 +163,11 @@ export interface VeloomApi {
       defaultFileName: string;
       html: string;
     }) => Promise<{ ok: boolean; savedPath?: string; canceled?: boolean; error?: string }>;
-    readSpreadsheet: (filePath: string, projectRoot: string, target?: SpreadsheetSearchLocation) => Promise<SpreadsheetPreviewData>;
+    readSpreadsheet: (
+      filePath: string,
+      projectRoot: string,
+      target?: SpreadsheetSearchLocation
+    ) => Promise<SpreadsheetPreviewData>;
     readOfficePreview: (filePath: string, projectRoot: string) => Promise<OfficePreviewData>;
     generateOffice: (params: {
       projectRoot: string;
@@ -166,7 +188,10 @@ export interface VeloomApi {
     rejectDraft: (draftId: string, projectRoot: string) => Promise<DraftResolution>;
     pickExternalPaths: () => Promise<string[]>;
     pickLocalAttachments: (projectRoot?: string | null) => Promise<LocalAttachmentIntakeResult>;
-    inspectLocalPaths: (rawPaths: string[], projectRoot?: string | null) => Promise<LocalAttachmentIntakeResult>;
+    inspectLocalPaths: (
+      rawPaths: string[],
+      projectRoot?: string | null
+    ) => Promise<LocalAttachmentIntakeResult>;
     resolveDroppedFiles: (
       files: File[],
       projectRoot?: string | null,
@@ -186,7 +211,11 @@ export interface VeloomApi {
     discard: (projectRoot: string, relativePath: string, isUntracked: boolean) => Promise<{ ok: boolean }>;
   };
   terminal: {
-    create: (projectRoot: string, cols?: number, rows?: number) => Promise<{ id: string; shell: string; cwd: string }>;
+    create: (
+      projectRoot: string,
+      cols?: number,
+      rows?: number
+    ) => Promise<{ id: string; shell: string; cwd: string }>;
     write: (id: string, data: string) => Promise<{ ok: boolean }>;
     resize: (id: string, cols: number, rows: number) => Promise<{ ok: boolean }>;
     kill: (id: string) => Promise<{ ok: boolean }>;
@@ -199,19 +228,30 @@ export interface VeloomApi {
     delete: (taskId: string) => Promise<{ ok: boolean }>;
     runNow: (taskId: string) => Promise<{ ok: boolean; runId?: string; error?: string }>;
     cancelRun: (taskId: string) => Promise<{ ok: boolean }>;
-    previewCron: (expression: string) => Promise<{ valid: boolean; error?: string; nextRunAt: string | null }>;
+    previewCron: (
+      expression: string
+    ) => Promise<{ valid: boolean; error?: string; nextRunAt: string | null }>;
     listRuns: (taskId: string) => Promise<ScheduledTaskRunRecord[]>;
     listProjectRuns: (projectId: string) => Promise<Array<ScheduledTaskRunRecord & { taskName: string }>>;
   };
   sessions: {
     list: (projectId: string, query?: string) => Promise<SessionRecord[]>;
-    create: (projectId: string, providerId: ProviderId, title?: string, mode?: "fresh") => Promise<SessionRecord>;
+    create: (
+      projectId: string,
+      providerId: ProviderId,
+      title?: string,
+      mode?: "fresh"
+    ) => Promise<SessionRecord>;
     delete: (sessionId: string) => Promise<{ ok: boolean }>;
     rename: (sessionId: string, title: string) => Promise<SessionRecord>;
     setPinned: (sessionId: string, pinned: boolean) => Promise<SessionRecord>;
     setArchived: (sessionId: string, archived: boolean) => Promise<SessionRecord>;
     moveToGroup: (sessionId: string, groupId: string | null) => Promise<SessionRecord>;
-    reorder: (projectId: string, sourceSessionId: string, targetSessionId: string) => Promise<SessionRecord[]>;
+    reorder: (
+      projectId: string,
+      sourceSessionId: string,
+      targetSessionId: string
+    ) => Promise<SessionRecord[]>;
     getOrganization: (projectId: string) => Promise<ConversationOrganization>;
     updateOrganization: (
       projectId: string,
@@ -240,15 +280,22 @@ export interface VeloomApi {
       messageId?: string;
       saveToSpace?: boolean;
     }) => Promise<{ ok: boolean; savedPath?: string; canceled?: boolean; error?: string }>;
-    exportDocx: (params: {
-      sessionId: string;
-      messageId?: string;
-      saveToSpace?: boolean;
-    }) => Promise<{ ok: boolean; savedPath?: string; relativePath?: string; canceled?: boolean; error?: string }>;
+    exportDocx: (params: { sessionId: string; messageId?: string; saveToSpace?: boolean }) => Promise<{
+      ok: boolean;
+      savedPath?: string;
+      relativePath?: string;
+      canceled?: boolean;
+      error?: string;
+    }>;
     forkFromMessage: (sessionId: string, messageId: string) => Promise<SessionRecord>;
   };
   chat: {
-    send: (sessionId: string, text: string, attachments?: PromptAttachment[], expected?: MatterTurnTarget) => Promise<{ ok: boolean; error?: string }>;
+    send: (
+      sessionId: string,
+      text: string,
+      attachments?: PromptAttachment[],
+      expected?: MatterTurnTarget
+    ) => Promise<{ ok: boolean; error?: string }>;
     retryFromMessage: (
       sessionId: string,
       messageId: string,
@@ -287,12 +334,11 @@ export interface VeloomApi {
     revealExtensionPath: (targetPath: string) => Promise<{ ok: boolean }>;
     listSkills: (projectPath?: string) => Promise<SkillInfo[]>;
     importSkillFolder: () => Promise<{ ok: boolean; skills?: SkillInfo[]; error?: string }>;
-    listMarketplace: (opts?: { forceRefresh?: boolean; query?: string }) => Promise<MarketplaceCatalogResponse>;
-    loadMoreMarketplace: (input: {
-      sourceId: string;
-      cursor: string;
+    listMarketplace: (opts?: {
+      forceRefresh?: boolean;
       query?: string;
-    }) => Promise<{
+    }) => Promise<MarketplaceCatalogResponse>;
+    loadMoreMarketplace: (input: { sourceId: string; cursor: string; query?: string }) => Promise<{
       ok: boolean;
       items: MarketplacePluginItem[];
       nextCursor: string | null;
@@ -365,14 +411,37 @@ export interface VeloomApi {
     pickDirectory: (title?: string) => Promise<string | null>;
     setThemeSource: (theme: ThemePreference) => Promise<{ ok: boolean; resolvedTheme: "light" | "dark" }>;
     openDataDir: () => Promise<{ ok: boolean; path: string }>;
-    exportBackup: () => Promise<{ ok: boolean; savedPath?: string; fileCount?: number; omittedCount?: number; notice?: string; canceled?: boolean; error?: string }>;
-    restoreBackup: () => Promise<{ ok: boolean; restoredFiles?: number; notice?: string; canceled?: boolean; error?: string }>;
+    exportBackup: () => Promise<{
+      ok: boolean;
+      savedPath?: string;
+      fileCount?: number;
+      omittedCount?: number;
+      notice?: string;
+      canceled?: boolean;
+      error?: string;
+    }>;
+    restoreBackup: () => Promise<{
+      ok: boolean;
+      restoredFiles?: number;
+      notice?: string;
+      canceled?: boolean;
+      error?: string;
+    }>;
     exportDiagnostics: () => Promise<{ ok: boolean; savedPath?: string; canceled?: boolean; error?: string }>;
     testProxy: (proxyUrl: string) => Promise<{ ok: boolean; latencyMs: number; error?: string }>;
     getRuntimeEnvCheck: () => Promise<import("./CoreTypes.js").RuntimeEnvProbeResult>;
-    getStorageBreakdown: () => Promise<import("./CoreTypes.js").StorageBreakdownResult & { lastBackupPartial?: boolean }>;
+    getStorageBreakdown: () => Promise<
+      import("./CoreTypes.js").StorageBreakdownResult & { lastBackupPartial?: boolean }
+    >;
     cleanupStorage: () => Promise<{ ok: boolean; freedBytes: number; prunedRuns: number; error?: string }>;
-    runAutoBackupNow: () => Promise<{ ok: boolean; savedPath?: string; fileCount?: number; totalCopies?: number; notice?: string; error?: string }>;
+    runAutoBackupNow: () => Promise<{
+      ok: boolean;
+      savedPath?: string;
+      fileCount?: number;
+      totalCopies?: number;
+      notice?: string;
+      error?: string;
+    }>;
     getBudgetStatus: () => Promise<import("./CoreTypes.js").BudgetStatusSnapshot>;
   };
   usage: {
@@ -395,7 +464,10 @@ export interface VeloomApi {
         actionId: string;
         suppressCategory?: { audience: string; channel: string; docKind: string; statement: string };
       }
-    ) => Promise<{ action: import("./LoomTypes.js").LoomActionItem; createdRule: import("./LoomTypes.js").LoomUserRule | null }>;
+    ) => Promise<{
+      action: import("./LoomTypes.js").LoomActionItem;
+      createdRule: import("./LoomTypes.js").LoomUserRule | null;
+    }>;
     deleteAction: (projectId: string, actionId: string) => Promise<{ deleted: boolean }>;
     createManualTodo: (input: {
       title: string;
@@ -438,7 +510,9 @@ export interface VeloomApi {
     openWindow: (projectId?: string | null) => Promise<{ ok: boolean }>;
     hideWindow: () => Promise<{ ok: boolean }>;
     resizeWindow: (height: number) => Promise<{ ok: boolean }>;
-    getContext: (projectId?: string | null) => Promise<import("./QuickInboxTypes.js").QuickInboxWindowContext>;
+    getContext: (
+      projectId?: string | null
+    ) => Promise<import("./QuickInboxTypes.js").QuickInboxWindowContext>;
     setActiveProject: (projectId: string | null) => Promise<{ ok: boolean }>;
     pickFiles: () => Promise<string[]>;
     getDroppedFilePaths: (files: File[]) => string[];
@@ -446,21 +520,34 @@ export interface VeloomApi {
       input: import("./QuickInboxTypes.js").QuickInboxSubmitInput
     ) => Promise<import("./QuickInboxTypes.js").QuickInboxSubmitResult>;
     listDays: (projectId?: string) => Promise<import("./QuickInboxTypes.js").QuickInboxDaySummary[]>;
-    readDay: (projectId: string, date: string) => Promise<import("./QuickInboxTypes.js").QuickInboxDayDetail | null>;
+    readDay: (
+      projectId: string,
+      date: string
+    ) => Promise<import("./QuickInboxTypes.js").QuickInboxDayDetail | null>;
     revealLocalPath: (projectId: string, targetPath: string, date?: string) => Promise<{ ok: boolean }>;
     promoteDayToProject: (
       projectId: string,
       date: string
     ) => Promise<{ ok: boolean; path?: string; relativePath?: string; error?: string }>;
-    onContext: (listener: (ctx: import("./QuickInboxTypes.js").QuickInboxWindowContext) => void) => () => void;
+    onContext: (
+      listener: (ctx: import("./QuickInboxTypes.js").QuickInboxWindowContext) => void
+    ) => () => void;
   };
   speech: {
     getStatus: () => Promise<import("./SpeechTypes.js").SpeechRuntimeStatus>;
-    install: (
-      source?: import("./SpeechTypes.js").SpeechDownloadSource
-    ) => Promise<{ ok: boolean; status?: import("./SpeechTypes.js").SpeechRuntimeStatus; error?: string; canceled?: boolean }>;
+    install: (source?: import("./SpeechTypes.js").SpeechDownloadSource) => Promise<{
+      ok: boolean;
+      status?: import("./SpeechTypes.js").SpeechRuntimeStatus;
+      error?: string;
+      canceled?: boolean;
+    }>;
     cancelInstall: () => Promise<{ ok: boolean }>;
-    uninstall: () => Promise<{ ok: boolean; freedBytes?: number; status?: import("./SpeechTypes.js").SpeechRuntimeStatus; error?: string }>;
+    uninstall: () => Promise<{
+      ok: boolean;
+      freedBytes?: number;
+      status?: import("./SpeechTypes.js").SpeechRuntimeStatus;
+      error?: string;
+    }>;
     checkMicPermission: (request?: boolean) => Promise<{
       status: import("./SpeechTypes.js").SpeechMicrophonePermission;
       granted: boolean;
@@ -472,7 +559,9 @@ export interface VeloomApi {
     stopSession: (sessionId: string) => Promise<import("./SpeechTypes.js").SpeechStopSessionResult>;
     cancelSession: (sessionId: string) => Promise<{ ok: boolean }>;
     openSettings: () => Promise<{ ok: boolean }>;
-    onInstallProgress: (listener: (progress: import("./SpeechTypes.js").SpeechInstallProgress) => void) => () => void;
+    onInstallProgress: (
+      listener: (progress: import("./SpeechTypes.js").SpeechInstallProgress) => void
+    ) => () => void;
     onSessionEvent: (listener: (event: import("./SpeechTypes.js").SpeechSessionEvent) => void) => () => void;
   };
   diagnostics?: {

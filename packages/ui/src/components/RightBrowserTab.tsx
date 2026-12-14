@@ -132,7 +132,7 @@ export function RightBrowserTab({
 }: RightBrowserTabProps) {
   const webviewRef = useRef<ElectronWebviewElement | null>(null);
   const [committedUrl, setCommittedUrl] = useState<string>(() =>
-    initialUrl ? normalizeBrowserAddress(initialUrl) ?? "" : ""
+    initialUrl ? (normalizeBrowserAddress(initialUrl) ?? "") : ""
   );
   const [addressInput, setAddressInput] = useState<string>(committedUrl);
   const [pageTitle, setPageTitle] = useState<string>("");
@@ -256,7 +256,11 @@ export function RightBrowserTab({
       syncHistory();
     };
     const handleFailLoad = (ev: Event) => {
-      const detail = ev as unknown as { errorCode?: number; errorDescription?: string; isMainFrame?: boolean };
+      const detail = ev as unknown as {
+        errorCode?: number;
+        errorDescription?: string;
+        isMainFrame?: boolean;
+      };
       if (detail.isMainFrame === false || detail.errorCode === -3) return; // ignore subframe / ERR_ABORTED
       setLoading(false);
       setErrorMsg(detail.errorDescription ? `页面加载失败：${detail.errorDescription}` : "页面加载失败");
@@ -366,7 +370,11 @@ export function RightBrowserTab({
         flashToast("截图失败，请稍后重试");
         return;
       }
-      const rawTitle = (wv.getTitle?.() || pageTitle || getHostLabel(wv.getURL?.() || addressInput || committedUrl))
+      const rawTitle = (
+        wv.getTitle?.() ||
+        pageTitle ||
+        getHostLabel(wv.getURL?.() || addressInput || committedUrl)
+      )
         .replace(/[\\/:*?"<>|]/g, "-")
         .slice(0, 32);
       onAttachImageToChat({
@@ -387,9 +395,7 @@ export function RightBrowserTab({
   const filteredHistory = useMemo(() => {
     const q = historyFilter.trim().toLowerCase();
     if (!q) return history;
-    return history.filter(
-      (h) => h.title.toLowerCase().includes(q) || h.url.toLowerCase().includes(q)
-    );
+    return history.filter((h) => h.title.toLowerCase().includes(q) || h.url.toLowerCase().includes(q));
   }, [history, historyFilter]);
 
   const browserToolbarItems: ToolbarActionItem[] = [
@@ -473,7 +479,11 @@ export function RightBrowserTab({
             navigateTo(addressInput);
           }}
         >
-          {loading ? <Loader2 size={13} className="spin vl-capsule-search-icon" /> : <Globe size={13} className="vl-capsule-search-icon" />}
+          {loading ? (
+            <Loader2 size={13} className="spin vl-capsule-search-icon" />
+          ) : (
+            <Globe size={13} className="vl-capsule-search-icon" />
+          )}
           <input
             className="rb-address-input"
             aria-label="网页地址或搜索词"
@@ -557,7 +567,8 @@ export function RightBrowserTab({
             </div>
             <h3>内置工作台浏览器</h3>
             <p>
-              在上方地址栏输入网址或搜索词，即可预览公网页面或本地 <code>localhost</code> 服务；支持提取网页正文、截图附入对话与历史记录。
+              在上方地址栏输入网址或搜索词，即可预览公网页面或本地 <code>localhost</code>{" "}
+              服务；支持提取网页正文、截图附入对话与历史记录。
             </p>
 
             <div className="rb-start-section">

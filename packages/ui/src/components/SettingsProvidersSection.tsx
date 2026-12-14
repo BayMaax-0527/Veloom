@@ -34,7 +34,16 @@ import { SettingsCliAuthPanel } from "./SettingsCliAuthPanel.js";
 
 export type ProvidersSubTab = "acp" | "api";
 
-const QUICK_START_VENDOR_IDS = ["deepseek", "qwen", "zhipu", "openai", "anthropic", "gemini", "openrouter", "ollama"];
+const QUICK_START_VENDOR_IDS = [
+  "deepseek",
+  "qwen",
+  "zhipu",
+  "openai",
+  "anthropic",
+  "gemini",
+  "openrouter",
+  "ollama",
+];
 
 interface SettingsProvidersSectionProps {
   initialTab?: ProvidersSubTab;
@@ -88,10 +97,7 @@ export function SettingsProvidersSection({
 
   useEffect(() => {
     let active = true;
-    void Promise.all([
-      window.veloom.providers.listApiProfiles(),
-      window.veloom.providers.getSecurityStatus(),
-    ])
+    void Promise.all([window.veloom.providers.listApiProfiles(), window.veloom.providers.getSecurityStatus()])
       .then(([profiles, security]) => {
         if (active) {
           setApiProfiles(profiles);
@@ -153,7 +159,7 @@ export function SettingsProvidersSection({
       const pathArg =
         overridePath !== undefined
           ? overridePath.trim() || null
-          : preferences.cliOverrides[providerId]?.cliPath ?? null;
+          : (preferences.cliOverrides[providerId]?.cliPath ?? null);
       const res = await window.veloom.providers.testCli(providerId, pathArg);
       setAcpCliTestResults((prev) => ({ ...prev, [providerId]: res }));
     } finally {
@@ -177,9 +183,7 @@ export function SettingsProvidersSection({
     await onRefreshProviders();
     setCliPathDrafts((prev) => ({ ...prev, [providerId]: trimmed }));
     onNotice(
-      trimmed
-        ? `已更新 ${providerId} 可执行路径并重新探测。`
-        : `已恢复 ${providerId} 自动探测 PATH。`
+      trimmed ? `已更新 ${providerId} 可执行路径并重新探测。` : `已恢复 ${providerId} 自动探测 PATH。`
     );
   }
 
@@ -205,9 +209,9 @@ export function SettingsProvidersSection({
     }
   }
 
-  const quickStartVendors = QUICK_START_VENDOR_IDS
-    .map((id) => API_VENDOR_CATALOG.find((v) => v.id === id))
-    .filter((v): v is ApiVendorPreset => Boolean(v));
+  const quickStartVendors = QUICK_START_VENDOR_IDS.map((id) =>
+    API_VENDOR_CATALOG.find((v) => v.id === id)
+  ).filter((v): v is ApiVendorPreset => Boolean(v));
 
   return (
     <div className="vl-settings-stack">
@@ -241,9 +245,7 @@ export function SettingsProvidersSection({
             onClick={() => setSubTab("api")}
           >
             直连 API
-            {apiProfiles.length > 0 && (
-              <span className="vl-subtab-count">{apiProfiles.length}</span>
-            )}
+            {apiProfiles.length > 0 && <span className="vl-subtab-count">{apiProfiles.length}</span>}
           </button>
         </div>
 
@@ -296,7 +298,8 @@ export function SettingsProvidersSection({
           <div className="vl-provider-cards">
             {visibleAcpProviders.length === 0 && (
               <div className="vl-cli-empty-channels">
-                本机暂未检测到已安装的 CLI Agent。点击右上角「添加 CLI」即可从官方与 ACP 生态目录一键安装并完成浏览器登录授权，或切换到「直连 API」接入云端大模型。
+                本机暂未检测到已安装的 CLI Agent。点击右上角「添加 CLI」即可从官方与 ACP
+                生态目录一键安装并完成浏览器登录授权，或切换到「直连 API」接入云端大模型。
               </div>
             )}
 
@@ -330,9 +333,7 @@ export function SettingsProvidersSection({
                       type="button"
                       className="vl-cli-card-toggle"
                       aria-expanded={isExpanded}
-                      onClick={() =>
-                        setExpandedCliIds((prev) => ({ ...prev, [p.id]: !prev[p.id] }))
-                      }
+                      onClick={() => setExpandedCliIds((prev) => ({ ...prev, [p.id]: !prev[p.id] }))}
                     >
                       <span className={`vl-cred-dot ${dotClass}`} />
                       <ProviderBrandIcon provider={p} size={15} className="vl-engine-brand" />
@@ -408,9 +409,7 @@ export function SettingsProvidersSection({
                         {p.cliPath || "未找到可执行文件"}
                         {p.cliVersion && ` · ${p.cliVersion}`}
                       </p>
-                      {p.installDir && (
-                        <p className="vl-engine-path">安装目录：{p.installDir}</p>
-                      )}
+                      {p.installDir && <p className="vl-engine-path">安装目录：{p.installDir}</p>}
                       <label className="vl-field-label" htmlFor={`cli-path-${acpId}`}>
                         可执行文件路径
                       </label>
@@ -421,9 +420,7 @@ export function SettingsProvidersSection({
                           id={`cli-path-${acpId}`}
                           placeholder={`留空则自动探测系统 PATH（如 /opt/homebrew/bin/${acpId === "antigravity" ? "agy" : acpId}）`}
                           value={draftPath}
-                          onChange={(e) =>
-                            setCliPathDrafts((prev) => ({ ...prev, [p.id]: e.target.value }))
-                          }
+                          onChange={(e) => setCliPathDrafts((prev) => ({ ...prev, [p.id]: e.target.value }))}
                           onBlur={() => {
                             if (draftPath.trim() !== savedOverride.trim()) {
                               void handleSaveCliPathOverride(acpId, draftPath);
@@ -510,8 +507,8 @@ export function SettingsProvidersSection({
         </section>
       )}
 
-      {subTab === "api" && (
-        apiFormOpen ? (
+      {subTab === "api" &&
+        (apiFormOpen ? (
           <SettingsApiProfileForm
             key={formSessionKey}
             initialProfile={editingProfile}
@@ -564,11 +561,7 @@ export function SettingsProvidersSection({
                   ))}
                 </div>
                 <div className="vl-api-empty-more">
-                  <button
-                    type="button"
-                    className="vl-modal-text-btn"
-                    onClick={() => openNewApiForm(null)}
-                  >
+                  <button type="button" className="vl-modal-text-btn" onClick={() => openNewApiForm(null)}>
                     <Plus size={12} />
                     <span>查看全部 20+ 厂商或接入自定义兼容网关</span>
                   </button>
@@ -613,7 +606,9 @@ export function SettingsProvidersSection({
                           <strong>{prof.name}</strong>
                           {primaryModel && <small className="vl-api-card-model">{primaryModel}</small>}
                           {prof.models.length > 1 && <small>共 {prof.models.length} 个</small>}
-                          {targetProviderId === `api:${prof.id}` && <span className="pill-tag">默认对话</span>}
+                          {targetProviderId === `api:${prof.id}` && (
+                            <span className="pill-tag">默认对话</span>
+                          )}
                           <ChevronRight size={14} className={`vl-cli-chevron ${isExpanded ? "open" : ""}`} />
                         </button>
 
@@ -643,7 +638,9 @@ export function SettingsProvidersSection({
                             aria-label={`启用 ${prof.name}`}
                             checked={prof.enabled}
                             onCheckedChange={async (checked) => {
-                              setApiProfiles(await window.veloom.providers.toggleApiProfile(prof.id, checked));
+                              setApiProfiles(
+                                await window.veloom.providers.toggleApiProfile(prof.id, checked)
+                              );
                               await onRefreshProviders();
                             }}
                           >
@@ -719,8 +716,7 @@ export function SettingsProvidersSection({
               </div>
             )}
           </section>
-        )
-      )}
+        ))}
 
       <SettingsCliAddDialog
         open={cliAddOpen}

@@ -1,6 +1,10 @@
 type ThinkingConfig = { thinkingBudget: number } | { thinkingLevel: string };
 
-const budgets = new Map([["low", 1024], ["medium", 8192], ["high", 16384]]);
+const budgets = new Map([
+  ["low", 1024],
+  ["medium", 8192],
+  ["high", 16384],
+]);
 const standard = ["low", "medium", "high"];
 const withMinimal = ["minimal", ...standard];
 const withExtraHigh = [...standard, "xhigh"];
@@ -21,10 +25,13 @@ const nativeLevels = new Map<string, string[]>([
 export function geminiThinkingConfig(modelId: string, choice: string | null): ThinkingConfig | undefined {
   if (!choice) return undefined;
   const level = choice.trim().toLowerCase();
-  const model = modelId.toLowerCase().replace(/^models\//, "")
+  const model = modelId
+    .toLowerCase()
+    .replace(/^models\//, "")
     .replace(/-(?:(?:preview|exp)(?:-\d+)*|latest|\d{3})$/, "");
   if (["gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.5-pro"].includes(model)) {
-    if (model !== "gemini-2.5-pro" && ["off", "none", "disabled"].includes(level)) return { thinkingBudget: 0 };
+    if (model !== "gemini-2.5-pro" && ["off", "none", "disabled"].includes(level))
+      return { thinkingBudget: 0 };
     const budget = budgets.get(level);
     return budget === undefined ? undefined : { thinkingBudget: budget };
   }

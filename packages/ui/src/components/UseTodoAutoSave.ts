@@ -1,8 +1,5 @@
 import { useRef } from "react";
-import type {
-  LoomActionItem,
-  LoomDomainScope,
-} from "../../../shared/src/Types.js";
+import type { LoomActionItem, LoomDomainScope } from "../../../shared/src/Types.js";
 import { useDebouncedAutoSave } from "./AutoSaveRegistry.js";
 import { resolveEditedTodoDueAt } from "./TodoReviewHubHelpers.js";
 
@@ -45,7 +42,14 @@ export function useTodoAutoSave(params: UseTodoAutoSaveParams) {
 
   const userSave = useDebouncedAutoSave({
     dirty: params.userEditDirty,
-    changeKey: JSON.stringify([params.action?.actionId, params.editTitle, params.editDomain, params.editDueDate, params.editDueTime, params.editNotes]),
+    changeKey: JSON.stringify([
+      params.action?.actionId,
+      params.editTitle,
+      params.editDomain,
+      params.editDueDate,
+      params.editDueTime,
+      params.editNotes,
+    ]),
     enabled: Boolean(params.action && params.isUserEditableTodo && !params.isClosed),
     autoEnabled: Boolean(params.editTitle.trim()),
     delayMs: 650,

@@ -28,7 +28,11 @@ export function AuthAlertPill({ refreshSignal = 0, pluginAuthProbes, onOpenTarge
         const next: AuthAlertItem[] = [];
         for (const mail of mails) {
           if (mail.enabled && mail.lastError) {
-            next.push({ id: `mail:${mail.id}`, label: mail.name || mail.email, target: { kind: "loom_connectors" } });
+            next.push({
+              id: `mail:${mail.id}`,
+              label: mail.name || mail.email,
+              target: { kind: "loom_connectors" },
+            });
           }
         }
         setMailAlerts(next);

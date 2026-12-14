@@ -157,7 +157,9 @@
   border-radius: var(--vl-radius-sm);
   border: 1px solid transparent;
   cursor: pointer;
-  transition: background 100ms ease, border-color 100ms ease;
+  transition:
+    background 100ms ease,
+    border-color 100ms ease;
 }
 
 .word-block:hover {
@@ -190,10 +192,18 @@
   line-height: 1.4;
 }
 
-.word-heading.level-1 { font-size: var(--vl-text-xl); }
-.word-heading.level-2 { font-size: var(--vl-text-lg); }
-.word-heading.level-3 { font-size: var(--vl-text-lg); }
-.word-heading.level-4 { font-size: var(--vl-text-sm); }
+.word-heading.level-1 {
+  font-size: var(--vl-text-xl);
+}
+.word-heading.level-2 {
+  font-size: var(--vl-text-lg);
+}
+.word-heading.level-3 {
+  font-size: var(--vl-text-lg);
+}
+.word-heading.level-4 {
+  font-size: var(--vl-text-sm);
+}
 
 .word-para {
   font-size: var(--vl-text-sm);

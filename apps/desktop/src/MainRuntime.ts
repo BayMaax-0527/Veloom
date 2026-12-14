@@ -270,11 +270,13 @@ export function createMainRuntime(appRoot: string): MainRuntime {
     extensionConnections: new AbortController(),
     cachedPreferences: DEFAULT_APP_PREFERENCES,
   };
-  (rt as { terminalManager: TerminalSessionManager }).terminalManager = new TerminalSessionManager((event) => {
-    if (rt.mainWindow && !rt.mainWindow.isDestroyed()) {
-      rt.mainWindow.webContents.send("veloom:terminal:event", event);
+  (rt as { terminalManager: TerminalSessionManager }).terminalManager = new TerminalSessionManager(
+    (event) => {
+      if (rt.mainWindow && !rt.mainWindow.isDestroyed()) {
+        rt.mainWindow.webContents.send("veloom:terminal:event", event);
+      }
     }
-  });
+  );
   (rt as { cliAgentInstaller: CliAgentInstaller }).cliAgentInstaller = new CliAgentInstaller(
     rt,
     (event) => {
@@ -331,7 +333,8 @@ export async function engineSpawnEnv(rt: MainRuntime, provider: Pick<ProviderInf
     ...customVars,
     ...buildCliSpawnEnv(provider.cliPath, searchDirs, customPath),
   };
-  const destination = providerProxyTargets[provider.id] ?? getProxyTargetUrlForProvider(provider.id) ?? undefined;
+  const destination =
+    providerProxyTargets[provider.id] ?? getProxyTargetUrlForProvider(provider.id) ?? undefined;
   const proxyKeys = ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"];
   if (destination && !proxyKeys.some((key) => process.env[key])) {
     const pac = await session.defaultSession.resolveProxy(destination).catch(() => "");
@@ -464,25 +467,32 @@ export async function probeLocalCliCommand(
 ): Promise<CliProbeResult> {
   const checked = validateCliProbeRequest(command, versionArgs);
   if (!checked.ok) {
-    return { command: (command ?? "").trim(), installed: false, cliPath: null, version: null, error: checked.error };
+    return {
+      command: (command ?? "").trim(),
+      installed: false,
+      cliPath: null,
+      version: null,
+      error: checked.error,
+    };
   }
   const clean = checked.command;
   const args = checked.versionArgs;
   const pathSep = platformAdapter.pathDelimiter;
   const extraPaths = Array.from(
-    new Set([
-      ...expandSearchBinDirs(extraSearchDirs),
-      ...platformAdapter.extraSystemBinDirs(),
-    ])
+    new Set([...expandSearchBinDirs(extraSearchDirs), ...platformAdapter.extraSystemBinDirs()])
   );
-  const mergedPath = Array.from(new Set([...extraPaths, ...(process.env.PATH ? process.env.PATH.split(pathSep) : [])]))
+  const mergedPath = Array.from(
+    new Set([...extraPaths, ...(process.env.PATH ? process.env.PATH.split(pathSep) : [])])
+  )
     .filter(Boolean)
     .join(pathSep);
   const env = { ...process.env, PATH: mergedPath };
 
   let cliPath: string | null = null;
   if (isAbsolute(clean)) {
-    const ok = await stat(clean).then((s) => s.isFile()).catch(() => false);
+    const ok = await stat(clean)
+      .then((s) => s.isFile())
+      .catch(() => false);
     if (ok) cliPath = clean;
   } else {
     try {
@@ -493,7 +503,9 @@ export async function probeLocalCliCommand(
       outer: for (const dir of extraPaths) {
         for (const name of names) {
           const candidate = join(dir, name);
-          const ok = await stat(candidate).then((s) => s.isFile()).catch(() => false);
+          const ok = await stat(candidate)
+            .then((s) => s.isFile())
+            .catch(() => false);
           if (ok) {
             cliPath = candidate;
             break outer;
@@ -504,7 +516,13 @@ export async function probeLocalCliCommand(
   }
 
   if (!cliPath) {
-    return { command: clean, installed: false, cliPath: null, version: null, error: `本机未检测到命令 ${clean}` };
+    return {
+      command: clean,
+      installed: false,
+      cliPath: null,
+      version: null,
+      error: `本机未检测到命令 ${clean}`,
+    };
   }
 
   let version: string | null = null;

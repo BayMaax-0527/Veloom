@@ -232,7 +232,7 @@ export function useMarkdownSourceOps({
       const target =
         nodes[index] && nodes[index].textContent?.trim() === item.text
           ? nodes[index]
-          : nodes.find((el) => el.textContent?.trim() === item.text) ?? nodes[index];
+          : (nodes.find((el) => el.textContent?.trim() === item.text) ?? nodes[index]);
       if (!target) return;
       target.scrollIntoView({ behavior: "smooth", block: "center" });
       target.tabIndex = -1;
@@ -325,7 +325,11 @@ export function useMarkdownSourceOps({
     const el = textareaRef.current;
     if (!el) return;
     const selected = el.value.slice(el.selectionStart, el.selectionEnd);
-    selectedSource.current = { text: selected.trim(), start: el.selectionStart + selected.length - selected.trimStart().length, body: draft };
+    selectedSource.current = {
+      text: selected.trim(),
+      start: el.selectionStart + selected.length - selected.trimStart().length,
+      body: draft,
+    };
     updateSelection(selected);
   }
 
@@ -344,7 +348,8 @@ export function useMarkdownSourceOps({
     if (text && selection?.rangeCount) {
       const range = selection.getRangeAt(0);
       const container = range.startContainer;
-      const element = container.nodeType === Node.TEXT_NODE ? container.parentElement : container as Element;
+      const element =
+        container.nodeType === Node.TEXT_NODE ? container.parentElement : (container as Element);
       const leaf = element?.closest<HTMLElement>("[data-md-start]");
       if (leaf && previewRef.current?.contains(leaf) && leaf.contains(range.endContainer)) {
         const prefix = range.cloneRange();
@@ -352,7 +357,8 @@ export function useMarkdownSourceOps({
         prefix.setEnd(range.startContainer, range.startOffset);
         const base = Number(leaf.dataset.mdStart) + headerLength;
         const end = Number(leaf.dataset.mdEnd) + headerLength;
-        const start = base + prefix.toString().length + range.toString().length - range.toString().trimStart().length;
+        const start =
+          base + prefix.toString().length + range.toString().length - range.toString().trimStart().length;
         if (draft.slice(base, end) === leaf.textContent && draft.slice(start, start + text.length) === text) {
           selectedSource.current = { text, start, body: draft };
         }

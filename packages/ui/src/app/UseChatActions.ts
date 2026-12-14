@@ -1,6 +1,11 @@
 import { createSendingSession } from "./ChatSendSession.js";
 import { useCallback, useRef, useState } from "react";
-import { briefTurnIssue, hasBrief, matterAttachmentHandle, type MatterTurnTarget } from "../../../shared/src/MatterAttachment.js";
+import {
+  briefTurnIssue,
+  hasBrief,
+  matterAttachmentHandle,
+  type MatterTurnTarget,
+} from "../../../shared/src/MatterAttachment.js";
 import type {
   AppPreferences,
   CanvasDraftRecord,
@@ -101,7 +106,9 @@ export interface UseChatActionsParams {
   setDrafts: React.Dispatch<React.SetStateAction<CanvasDraftRecord[]>>;
   setErrorText: React.Dispatch<React.SetStateAction<string | null>>;
   setSessionToast: React.Dispatch<React.SetStateAction<string | null>>;
-  setMessageTarget: React.Dispatch<React.SetStateAction<{ sessionId: string; id: string; query: string } | null>>;
+  setMessageTarget: React.Dispatch<
+    React.SetStateAction<{ sessionId: string; id: string; query: string } | null>
+  >;
   setShowJumpBottom: React.Dispatch<React.SetStateAction<boolean>>;
   stickToBottomRef: React.MutableRefObject<boolean>;
   setShowRightPane: React.Dispatch<React.SetStateAction<boolean>>;
@@ -241,15 +248,21 @@ export function useChatActions(params: UseChatActionsParams) {
     setProviders(provs);
     const activeProv = provs.find((p) => p.id === currentProviderId);
     if (activeProv?.ready) {
-      const cfg = await window.veloom.providers.getConfig(currentProviderId, activeSessionId, activeProjectId);
+      const cfg = await window.veloom.providers.getConfig(
+        currentProviderId,
+        activeSessionId,
+        activeProjectId
+      );
       setProviderConfigs((prev) => ({ ...prev, [currentProviderId]: cfg }));
     }
   }, [activeProjectId, activeSessionId, currentProviderId, setProviderConfigs, setProviders]);
 
   const handleToggleLoomReference = useCallback(async (): Promise<boolean> => {
     if (isStreaming) return false;
-    const forgetHint = () => setAttachments(list => list.some(a => a.library?.anchor)
-      ? list.filter(a => !a.library?.anchor) : list);
+    const forgetHint = () =>
+      setAttachments((list) =>
+        list.some((a) => a.library?.anchor) ? list.filter((a) => !a.library?.anchor) : list
+      );
     if (!activeSessionId) {
       if (draftLoomRef) forgetHint();
       setDraftLoomRef((v) => !v);
@@ -280,7 +293,17 @@ export function useChatActions(params: UseChatActionsParams) {
       setErrorText(reason instanceof Error ? reason.message : String(reason));
       return false;
     }
-  }, [activeSessionId, draftLoomRef, isStreaming, sessions, setAttachments, setDraftLoomRef, setErrorText, setSessions, setSessionToast]);
+  }, [
+    activeSessionId,
+    draftLoomRef,
+    isStreaming,
+    sessions,
+    setAttachments,
+    setDraftLoomRef,
+    setErrorText,
+    setSessions,
+    setSessionToast,
+  ]);
 
   async function handlePickProject() {
     if (!(await saveBeforeProjectChange())) return;
@@ -313,13 +336,16 @@ export function useChatActions(params: UseChatActionsParams) {
     try {
       if (!(await setNavTab("chat"))) return;
       const preferredProvider =
-        preferences.defaultProviderId && providers.some((p) => p.id === preferences.defaultProviderId && p.ready)
+        preferences.defaultProviderId &&
+        providers.some((p) => p.id === preferences.defaultProviderId && p.ready)
           ? preferences.defaultProviderId
           : currentProviderId;
       const preferredModel =
         preferredProvider === preferences.defaultProviderId ? preferences.defaultModelId : currentModelId;
       const preferredThought =
-        preferredProvider === preferences.defaultProviderId ? preferences.defaultThoughtLevel : currentThoughtLevel;
+        preferredProvider === preferences.defaultProviderId
+          ? preferences.defaultThoughtLevel
+          : currentThoughtLevel;
       const preferredMode =
         preferences.defaultModesByProvider?.[preferredProvider] ??
         (preferredProvider === currentProviderId ? currentModeId : null);
@@ -416,26 +442,36 @@ export function useChatActions(params: UseChatActionsParams) {
   }
 
   async function handleSend(inline = false) {
-    if (displayedProjectId.current !== activeProjectId || activeSessionRef.current !== activeSessionId) return;
+    if (displayedProjectId.current !== activeProjectId || activeSessionRef.current !== activeSessionId)
+      return;
     if (activeSessionId && params.activeSession?.projectId !== activeProjectId) return;
     const text = (inline ? quickPrompt() : input || matterSuggestion || "").trim();
-    const sentAttachments = (inline
-      ? quickSources.reduce((list, source) => addReference(list, source.reference), quickAttachments)
-      : attachments).map(matterAttachmentHandle);
+    const sentAttachments = (
+      inline
+        ? quickSources.reduce((list, source) => addReference(list, source.reference), quickAttachments)
+        : attachments
+    ).map(matterAttachmentHandle);
     const brief = hasBrief(sentAttachments);
-    if (sentAttachments.some(a => a.library?.anchor) && (sentAttachments.length !== 1 ||
+    if (
+      sentAttachments.some((a) => a.library?.anchor) &&
+      (sentAttachments.length !== 1 ||
         !(activeSessionId ? params.activeSession?.loomReferenceEnabled : draftLoomRef) ||
-        !params.access.instances?.[currentProviderId])) {
+        !params.access.instances?.[currentProviderId])
+    ) {
       flashSessionToast("请单独引用所选段落，并核对当前模型及脉络开关。也可移除段落，继续发送。");
       return;
     }
     if (brief) {
-      const issue = briefTurnIssue(sentAttachments,currentProviderId) ||
+      const issue =
+        briefTurnIssue(sentAttachments, currentProviderId) ||
         (inline && quickSources.length ? "简报只处理选中的事项，请先移除其他对话资料。" : "");
-      if (issue) { flashSessionToast(issue); return; }
+      if (issue) {
+        flashSessionToast(issue);
+        return;
+      }
     }
     const todoSource = inline ? quickSources.find((s) => s.kind === "todo" && s.actionId) : undefined;
-    const hasMatter = sentAttachments.some(item => item.kind === "loom_note");
+    const hasMatter = sentAttachments.some((item) => item.kind === "loom_note");
     let expected: MatterTurnTarget | undefined;
     let started = false;
     let stopWatching: (() => void) | undefined;
@@ -454,7 +490,8 @@ export function useChatActions(params: UseChatActionsParams) {
     const initialKey = activeSessionId ?? "new:" + (activeProjectId ?? "personal");
     let projectId = activeProjectId;
     if (isStreaming || sending.current.has(initialKey)) return;
-    if (!hasChatPayload(inline ? quickInput : text, sentAttachments, inline ? quickSources : undefined)) return;
+    if (!hasChatPayload(inline ? quickInput : text, sentAttachments, inline ? quickSources : undefined))
+      return;
     if (!projectId && !inline) return;
     sending.current.add(initialKey);
     setSendingKey(initialKey);
@@ -475,13 +512,23 @@ export function useChatActions(params: UseChatActionsParams) {
           return;
         }
         const instanceId = params.access.instances?.[currentProviderId];
-        expected = { projectId, providerId: currentProviderId, modelId: params.visibleModelId,
-          scopeRevision: params.access.revision, ...(instanceId && {instanceId}) };
+        expected = {
+          projectId,
+          providerId: currentProviderId,
+          modelId: params.visibleModelId,
+          scopeRevision: params.access.revision,
+          ...(instanceId && { instanceId }),
+        };
       }
       if (!sessionId || brief) {
-        const finalSession = await createSendingSession(params,projectId,brief,todoSource);
-        if (displayedProjectId.current !== activeProjectId || activeSessionRef.current !== activeSessionId ||
-          finalSession.projectId !== projectId || (expected && !params.access.allows(sentAttachments))) return;
+        const finalSession = await createSendingSession(params, projectId, brief, todoSource);
+        if (
+          displayedProjectId.current !== activeProjectId ||
+          activeSessionRef.current !== activeSessionId ||
+          finalSession.projectId !== projectId ||
+          (expected && !params.access.allows(sentAttachments))
+        )
+          return;
         if (ensuredProject) {
           activeProjectPathRef.current = ensuredProject.path;
           displayedProjectId.current = ensuredProject.id;
@@ -516,36 +563,51 @@ export function useChatActions(params: UseChatActionsParams) {
         createdAt: new Date().toISOString(),
       };
       optimisticId = optimisticUser.id;
-      setMessages((prev) => brief ? [optimisticUser] : [...prev, optimisticUser]);
+      setMessages((prev) => (brief ? [optimisticUser] : [...prev, optimisticUser]));
       setMessageTarget(null);
       stickToBottomRef.current = true;
       setShowJumpBottom(false);
-      changeInput(previous => previous === (inline ? quickInput : input) ? "" : previous);
+      changeInput((previous) => (previous === (inline ? quickInput : input) ? "" : previous));
       changeAttachments([]);
       if (inline) {
         setQuickSources([]);
         setQuickShowTranscript(true);
       }
       setErrorText(null);
-      stopWatching = window.veloom.chat.onEvent(event => {
+      stopWatching = window.veloom.chat.onEvent((event) => {
         if (event.type === "turn_started" && event.sessionId === sessionId) started = true;
         if (event.type === "turn_released" && event.sessionId === sessionId) stopWatching?.();
       });
       const result = expected
         ? await window.veloom.chat.send(sessionId, text, sentAttachments, expected)
-        : await window.veloom.chat.send(sessionId, text, sentAttachments.length ? sentAttachments : undefined);
+        : await window.veloom.chat.send(
+            sessionId,
+            text,
+            sentAttachments.length ? sentAttachments : undefined
+          );
       if (!result.ok) throw new Error(result.error || "发送失败");
     } catch (error) {
-      if ((displayedProjectId.current === projectId || displayedProjectId.current === activeProjectId) && activeSessionRef.current === sessionId) {
+      if (
+        (displayedProjectId.current === projectId || displayedProjectId.current === activeProjectId) &&
+        activeSessionRef.current === sessionId
+      ) {
         setErrorText(error instanceof Error ? error.message : String(error));
-        if (optimisticId) setMessages(previous => previous.filter(m => m.id !== optimisticId));
+        if (optimisticId) setMessages((previous) => previous.filter((m) => m.id !== optimisticId));
       }
       if (optimisticId && !started) {
         // The desktop may discover a revoked grant before the UI receives its change event.
         if (expected && activeSessionRef.current === sessionId) await params.refreshMatterAccess();
-        recoverChatDraft({ projectId, sessionId, inline, expected, access: params.access, text: inline ? quickInput : input,
+        recoverChatDraft({
+          projectId,
+          sessionId,
+          inline,
+          expected,
+          access: params.access,
+          text: inline ? quickInput : input,
           suggestion: inline ? undefined : matterSuggestion,
-          attachments: inline ? quickAttachments.map(matterAttachmentHandle) : sentAttachments, sources: inline ? quickSources : [] });
+          attachments: inline ? quickAttachments.map(matterAttachmentHandle) : sentAttachments,
+          sources: inline ? quickSources : [],
+        });
       }
     } finally {
       stopWatching?.();

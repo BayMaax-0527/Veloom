@@ -70,11 +70,17 @@ test("resolveTrustedExternalPath canonicalizes intermediate directory symlinks f
     await symlink(secrets, join(shared, "public"));
 
     const rawAttempt = join(shared, "public", "config.txt");
-    assert.equal(isProtectedSensitiveFile(rawAttempt, DEFAULT_PERMISSION_POLICY.protectedFilePatterns).protected, false);
+    assert.equal(
+      isProtectedSensitiveFile(rawAttempt, DEFAULT_PERMISSION_POLICY.protectedFilePatterns).protected,
+      false
+    );
 
     const canonical = await resolveTrustedExternalPath(rawAttempt, [shared], root);
     assert.equal(canonical, join(secrets, "config.txt"));
-    assert.equal(isProtectedSensitiveFile(canonical!, DEFAULT_PERMISSION_POLICY.protectedFilePatterns).protected, true);
+    assert.equal(
+      isProtectedSensitiveFile(canonical!, DEFAULT_PERMISSION_POLICY.protectedFilePatterns).protected,
+      true
+    );
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -144,7 +150,15 @@ test("Office OOXML, MindMap update_node, BackupConfig skill JSON, and fallback C
     const xlsxBuf = await generateXlsxBuffer({
       title: "财务测试",
       sheets: [
-        { name: "History", headers: ["项目", "金额"], rows: [["A", 10], ["B", 20], ["合计", "=SUM(B2:B3)"]] },
+        {
+          name: "History",
+          headers: ["项目", "金额"],
+          rows: [
+            ["A", 10],
+            ["B", 20],
+            ["合计", "=SUM(B2:B3)"],
+          ],
+        },
         { name: "'Summary'", headers: ["项"], rows: [["ok"]] },
       ],
     });
@@ -154,13 +168,23 @@ test("Office OOXML, MindMap update_node, BackupConfig skill JSON, and fallback C
     const editedZip = await JSZip.loadAsync(await (await import("node:fs/promises")).readFile(xlsxPath));
     const wbXml = await editedZip.file("xl/workbook.xml")!.async("text");
     assert.match(wbXml, /fullCalcOnLoad="1"/);
-    await assert.rejects(() => editXlsxInPlace(xlsxPath, [{ op: "bogus_op" } as unknown as Parameters<typeof editXlsxInPlace>[1][number]]));
+    await assert.rejects(() =>
+      editXlsxInPlace(xlsxPath, [
+        { op: "bogus_op" } as unknown as Parameters<typeof editXlsxInPlace>[1][number],
+      ])
+    );
 
     // 2. PPTX: empty two_column side has valid <a:p>, notesSlide has back-rels, control chars stripped
     const pptBuf = await generatePptxBuffer({
       title: "演示\x0b标题",
       slides: [
-        { layout: "two_column", title: "对比", leftTitle: "左列", leftBullets: ["要点\x0b一"], rightBullets: [] },
+        {
+          layout: "two_column",
+          title: "对比",
+          leftTitle: "左列",
+          leftBullets: ["要点\x0b一"],
+          rightBullets: [],
+        },
         { layout: "bullets", title: "备注页", bullets: ["正文"], notes: "演讲\x0b备注" },
       ],
     });
@@ -188,13 +212,19 @@ test("Office OOXML, MindMap update_node, BackupConfig skill JSON, and fallback C
     ]);
     assert.equal(docxRes.replacements, 1);
     assert.equal(docxRes.appendedParagraphs, 1);
-    const nextDocXml = await (await JSZip.loadAsync(await (await import("node:fs/promises")).readFile(docxPath)))
+    const nextDocXml = await (
+      await JSZip.loadAsync(await (await import("node:fs/promises")).readFile(docxPath))
+    )
       .file("word/document.xml")!
       .async("text");
     assert.ok(nextDocXml.includes("REPLACEDOK"));
     assert.equal(nextDocXml.includes("\x0b"), false);
     assert.ok(nextDocXml.includes("<w:pPr><w:sectPr/></w:pPr>"));
-    assert.ok(nextDocXml.endsWith("<w:p><w:r><w:t xml:space=\"preserve\">末尾段落</w:t></w:r></w:p></w:body></w:document>"));
+    assert.ok(
+      nextDocXml.endsWith(
+        '<w:p><w:r><w:t xml:space="preserve">末尾段落</w:t></w:r></w:p></w:body></w:document>'
+      )
+    );
 
     // 4. MindMap update_node preserves url/filePath-only edits
     const baseMap = createDefaultMindMap("主题");
@@ -207,7 +237,10 @@ test("Office OOXML, MindMap update_node, BackupConfig skill JSON, and fallback C
     assert.equal(draftItems[0]!.url, "https://example.com/spec");
 
     // 5. BackupConfig sanitizeSkill tolerates non-object env/headers arrays
-    const scrubbed = sanitizeSkill("meta.json", Buffer.from(JSON.stringify({ env: ["NODE_ENV"], headers: ["X-Test"] })));
+    const scrubbed = sanitizeSkill(
+      "meta.json",
+      Buffer.from(JSON.stringify({ env: ["NODE_ENV"], headers: ["X-Test"] }))
+    );
     assert.deepEqual(JSON.parse(scrubbed.toString("utf8")), { env: ["NODE_ENV"], headers: ["X-Test"] });
 
     // 6. pruneExpiredCliScreenshots prunes cli-media/<provider>/<session> at session level, preserving recent sessions
@@ -251,7 +284,10 @@ test("Quick Chat expand/collapse, instant hover tooltips, and /compact slash com
   assert.match(navSrc, /setQuickShowTranscript\(true\);\s*setQuickOpen\(true\);/);
 
   // Titlebar Minimize2 button is dedicated strictly to collapsing back to Quick Chat; compact removed from titlebar
-  assert.match(titlebarSrc, /aria-label="折叠回快捷对话"[\s\S]*onClick=\{onCollapseToQuickChat\}[\s\S]*<Minimize2/);
+  assert.match(
+    titlebarSrc,
+    /aria-label="折叠回快捷对话"[\s\S]*onClick=\{onCollapseToQuickChat\}[\s\S]*<Minimize2/
+  );
   assert.doesNotMatch(titlebarSrc, /压缩/);
 
   // Quick Chat header buttons carry instant optical hover tooltips (data-tooltip) backed by GlobalOpticalTooltip portal
@@ -265,7 +301,10 @@ test("Quick Chat expand/collapse, instant hover tooltips, and /compact slash com
 
   // /compact is always available in slash commands (even for Direct API engines with empty availableCommands)
   const directApiSlash = buildSlashOptions("comp", [], [], []);
-  assert.equal(directApiSlash.some((o) => o.name === "compact" && o.category === "command"), true);
+  assert.equal(
+    directApiSlash.some((o) => o.name === "compact" && o.category === "command"),
+    true
+  );
   assert.match(chatActionsSrc, /\^\\\/compact\$/);
   assert.match(chatActionsSrc, /await handleCompactSession\(\);/);
 });

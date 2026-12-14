@@ -8,7 +8,9 @@
   border: 1px solid var(--vl-border);
   background: var(--vl-side);
   color: var(--vl-muted);
-  transition: border-color 120ms ease, box-shadow 120ms ease;
+  transition:
+    border-color 120ms ease,
+    box-shadow 120ms ease;
 }
 
 .mm-ref-search:focus-within {

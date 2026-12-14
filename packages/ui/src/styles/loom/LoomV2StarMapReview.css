@@ -86,7 +86,9 @@
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  transition: background-color 120ms var(--vl-ease), color 120ms var(--vl-ease);
+  transition:
+    background-color 120ms var(--vl-ease),
+    color 120ms var(--vl-ease);
 }
 
 .lv2-composer-loom-switch:hover:not(:disabled) {
@@ -134,7 +136,9 @@
   position: absolute;
   top: 2px;
   left: 2px;
-  transition: transform var(--vl-duration-normal) var(--vl-ease), background-color var(--vl-duration-normal) var(--vl-ease);
+  transition:
+    transform var(--vl-duration-normal) var(--vl-ease),
+    background-color var(--vl-duration-normal) var(--vl-ease);
 }
 
 .lv2-composer-loom-switch.is-active .lv2-composer-loom-switch-thumb {

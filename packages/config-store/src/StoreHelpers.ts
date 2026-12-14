@@ -100,8 +100,25 @@ export const DEFAULT_PERMISSION_POLICY: import("../../shared/src/Types.js").Perm
   requireConfirmForShell: true,
   rememberSessionApprovals: true,
   shellAllowPatterns: ["ls *", "pwd", "cat *", "head *", "tail *", "git status*", "git diff*", "git log*"],
-  shellDenyPatterns: ["rm -rf /*", "rm -rf ~*", "sudo *", "mkfs*", "dd if=*", "git push --force*", "git push -f*"],
-  protectedFilePatterns: [".env", ".env.*", "*.pem", "*.key", "id_rsa", "id_ed25519", "*credentials*", "*secret*"],
+  shellDenyPatterns: [
+    "rm -rf /*",
+    "rm -rf ~*",
+    "sudo *",
+    "mkfs*",
+    "dd if=*",
+    "git push --force*",
+    "git push -f*",
+  ],
+  protectedFilePatterns: [
+    ".env",
+    ".env.*",
+    "*.pem",
+    "*.key",
+    "id_rsa",
+    "id_ed25519",
+    "*credentials*",
+    "*secret*",
+  ],
   autoApproveExternalMcpReads: false,
   requireConfirmForExternalWrites: true,
   trustedExternalReadDirs: [],
@@ -111,9 +128,7 @@ function sanitizeStringList(list: unknown, maxItems = 64): string[] {
   if (!Array.isArray(list)) return [];
   return Array.from(
     new Set(
-      list
-        .map((v) => (typeof v === "string" ? v.trim() : ""))
-        .filter((v) => v.length > 0 && v.length <= 240)
+      list.map((v) => (typeof v === "string" ? v.trim() : "")).filter((v) => v.length > 0 && v.length <= 240)
     )
   ).slice(0, maxItems);
 }
@@ -238,19 +253,25 @@ export function isLocalCliManifest(manifest: RawPluginJson): boolean {
 }
 
 export function maskRecord(rec?: Record<string, string>): Record<string, string> | undefined {
-  return rec && Object.fromEntries(Object.entries(rec).map(([key, value]) => [key, value ? MASKED_SECRET : ""]));
+  return (
+    rec && Object.fromEntries(Object.entries(rec).map(([key, value]) => [key, value ? MASKED_SECRET : ""]))
+  );
 }
 
 export function sameRecord(left?: Record<string, string>, right?: Record<string, string>): boolean {
   const entries = Object.entries(left ?? {});
-  return entries.length === Object.keys(right ?? {}).length && entries.every(([key, value]) => right?.[key] === value);
+  return (
+    entries.length === Object.keys(right ?? {}).length &&
+    entries.every(([key, value]) => right?.[key] === value)
+  );
 }
 
 export function httpEndpoint(value?: string, forOAuth = false): string | undefined {
   try {
     const url = new URL(value || "");
     if (!/^https?:$/.test(url.protocol) || url.username || url.password || url.hash) return undefined;
-    const local = url.hostname === "localhost" || url.hostname === "[::1]" || /^127\.\d+\.\d+\.\d+$/.test(url.hostname);
+    const local =
+      url.hostname === "localhost" || url.hostname === "[::1]" || /^127\.\d+\.\d+\.\d+$/.test(url.hostname);
     return forOAuth && url.protocol === "http:" && !local ? undefined : url.href;
   } catch {
     return undefined;
@@ -322,7 +343,9 @@ export function decryptRecord(
   rec?: Record<string, string>
 ): Record<string, string> | undefined {
   if (!rec || !Object.keys(rec).length) return undefined;
-  return Object.fromEntries(Object.entries(rec).map(([key, value]) => [key, decryptSecret(secretCodec, String(value ?? ""))]));
+  return Object.fromEntries(
+    Object.entries(rec).map(([key, value]) => [key, decryptSecret(secretCodec, String(value ?? ""))])
+  );
 }
 
 export function mergeMcpSecrets(
@@ -352,7 +375,10 @@ export function sealGrant(secretCodec: SecretCodec | undefined, grant: McpOAuthG
   return ENCRYPTED_PREFIX + secretCodec.encrypt(JSON.stringify(grant));
 }
 
-export function unsealGrant(secretCodec: SecretCodec | undefined, entry: VaultEntry): McpOAuthGrant | undefined {
+export function unsealGrant(
+  secretCodec: SecretCodec | undefined,
+  entry: VaultEntry
+): McpOAuthGrant | undefined {
   if (entry.secret && entry.secret.startsWith(ENCRYPTED_PREFIX)) {
     try {
       const value = JSON.parse(decryptSecret(secretCodec, entry.secret)) as McpOAuthGrant;
@@ -368,12 +394,15 @@ export function unsealGrant(secretCodec: SecretCodec | undefined, entry: VaultEn
   return undefined;
 }
 
-export function sanitizeCliOverrideEntry(raw: CliOverrideConfig | null | undefined): CliOverrideConfig | null {
+export function sanitizeCliOverrideEntry(
+  raw: CliOverrideConfig | null | undefined
+): CliOverrideConfig | null {
   if (!raw || typeof raw !== "object") return null;
   const out: CliOverrideConfig = {};
   if (typeof raw.cliPath === "string" && raw.cliPath.trim()) out.cliPath = raw.cliPath.trim();
   if (typeof raw.installDir === "string" && raw.installDir.trim()) out.installDir = raw.installDir.trim();
-  if (typeof raw.launchCommand === "string" && raw.launchCommand.trim()) out.launchCommand = raw.launchCommand.trim();
+  if (typeof raw.launchCommand === "string" && raw.launchCommand.trim())
+    out.launchCommand = raw.launchCommand.trim();
   if (Array.isArray(raw.launchArgs)) {
     const cleanArgs = raw.launchArgs.map((item) => String(item ?? "").trim()).filter(Boolean);
     if (cleanArgs.length > 0) out.launchArgs = cleanArgs;
@@ -382,9 +411,14 @@ export function sanitizeCliOverrideEntry(raw: CliOverrideConfig | null | undefin
   if (typeof raw.label === "string" && raw.label.trim()) out.label = raw.label.trim();
   if (typeof raw.vendor === "string" && raw.vendor.trim()) out.vendor = raw.vendor.trim();
   if (raw.protocol === "acp-native" || raw.protocol === "acp-adapter") out.protocol = raw.protocol;
-  if (raw.catalogSource === "curated" || raw.catalogSource === "acp_registry") out.catalogSource = raw.catalogSource;
+  if (raw.catalogSource === "curated" || raw.catalogSource === "acp_registry")
+    out.catalogSource = raw.catalogSource;
   if (typeof raw.website === "string" && raw.website.trim()) out.website = raw.website.trim();
-  if (typeof raw.iconUrl === "string" && raw.iconUrl.trim().startsWith("https://") && raw.iconUrl.trim().length <= 512) {
+  if (
+    typeof raw.iconUrl === "string" &&
+    raw.iconUrl.trim().startsWith("https://") &&
+    raw.iconUrl.trim().length <= 512
+  ) {
     out.iconUrl = raw.iconUrl.trim();
   }
   if (typeof raw.description === "string" && raw.description.trim()) out.description = raw.description.trim();
@@ -395,8 +429,11 @@ export function sanitizeCliOverrideEntry(raw: CliOverrideConfig | null | undefin
 }
 
 export function sanitizePreferences(raw: Partial<AppPreferences> | null | undefined): AppPreferences {
-  const theme = raw?.theme === "light" || raw?.theme === "dark" || raw?.theme === "system" ? raw.theme : "system";
-  const contentFontSize = [13, 14, 15, 16].includes(Number(raw?.contentFontSize)) ? Number(raw?.contentFontSize) : 14;
+  const theme =
+    raw?.theme === "light" || raw?.theme === "dark" || raw?.theme === "system" ? raw.theme : "system";
+  const contentFontSize = [13, 14, 15, 16].includes(Number(raw?.contentFontSize))
+    ? Number(raw?.contentFontSize)
+    : 14;
   const codeFontSize = [11, 12, 13, 14].includes(Number(raw?.codeFontSize)) ? Number(raw?.codeFontSize) : 12;
   const enterKeyMode = raw?.enterKeyMode === "cmd_enter" ? "cmd_enter" : "enter";
   const closeBehavior = raw?.closeBehavior === "quit" ? "quit" : "tray";
@@ -439,15 +476,25 @@ export function sanitizePreferences(raw: Partial<AppPreferences> | null | undefi
       typeof raw?.defaultProviderId === "string" && raw.defaultProviderId.trim()
         ? (raw.defaultProviderId.trim() as AppPreferences["defaultProviderId"])
         : null,
-    defaultModelId: typeof raw?.defaultModelId === "string" && raw.defaultModelId.trim() ? raw.defaultModelId.trim() : null,
+    defaultModelId:
+      typeof raw?.defaultModelId === "string" && raw.defaultModelId.trim() ? raw.defaultModelId.trim() : null,
     defaultThoughtLevel:
-      typeof raw?.defaultThoughtLevel === "string" && raw.defaultThoughtLevel.trim() ? raw.defaultThoughtLevel.trim() : null,
+      typeof raw?.defaultThoughtLevel === "string" && raw.defaultThoughtLevel.trim()
+        ? raw.defaultThoughtLevel.trim()
+        : null,
     defaultModesByProvider,
     defaultLoomReferenceEnabled: Boolean(raw?.defaultLoomReferenceEnabled),
-    loomBackgroundThoughtLevel: typeof raw?.loomBackgroundThoughtLevel === "string" ? raw.loomBackgroundThoughtLevel.trim() || null : null,
-    loomLightProviderId: typeof raw?.loomLightProviderId === "string" ? raw.loomLightProviderId.trim() as AppPreferences["loomLightProviderId"] || null : null,
+    loomBackgroundThoughtLevel:
+      typeof raw?.loomBackgroundThoughtLevel === "string"
+        ? raw.loomBackgroundThoughtLevel.trim() || null
+        : null,
+    loomLightProviderId:
+      typeof raw?.loomLightProviderId === "string"
+        ? (raw.loomLightProviderId.trim() as AppPreferences["loomLightProviderId"]) || null
+        : null,
     loomLightModelId: typeof raw?.loomLightModelId === "string" ? raw.loomLightModelId.trim() || null : null,
-    loomLightThoughtLevel: typeof raw?.loomLightThoughtLevel === "string" ? raw.loomLightThoughtLevel.trim() || null : null,
+    loomLightThoughtLevel:
+      typeof raw?.loomLightThoughtLevel === "string" ? raw.loomLightThoughtLevel.trim() || null : null,
     loomBackgroundProviderId:
       typeof raw?.loomBackgroundProviderId === "string" && raw.loomBackgroundProviderId.trim()
         ? (raw.loomBackgroundProviderId.trim() as AppPreferences["loomBackgroundProviderId"])
@@ -461,9 +508,7 @@ export function sanitizePreferences(raw: Partial<AppPreferences> | null | undefi
         ? (raw.summaryProviderId.trim() as AppPreferences["summaryProviderId"])
         : null,
     summaryModelId:
-      typeof raw?.summaryModelId === "string" && raw.summaryModelId.trim()
-        ? raw.summaryModelId.trim()
-        : null,
+      typeof raw?.summaryModelId === "string" && raw.summaryModelId.trim() ? raw.summaryModelId.trim() : null,
     closeBehavior,
     openAtLogin: Boolean(raw?.openAtLogin),
     notifications: {
@@ -500,9 +545,7 @@ export function sanitizePreferences(raw: Partial<AppPreferences> | null | undefi
     },
     agent: {
       customInstructions:
-        typeof raw?.agent?.customInstructions === "string"
-          ? raw.agent.customInstructions.slice(0, 6000)
-          : "",
+        typeof raw?.agent?.customInstructions === "string" ? raw.agent.customInstructions.slice(0, 6000) : "",
       autoCompactEnabled: raw?.agent?.autoCompactEnabled !== false,
       autoCompactThresholdPercent: (() => {
         const n = Number(raw?.agent?.autoCompactThresholdPercent);

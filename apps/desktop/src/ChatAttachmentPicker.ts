@@ -1,4 +1,9 @@
-import type { MessageBoxOptions, MessageBoxReturnValue, OpenDialogOptions, OpenDialogReturnValue } from "electron";
+import type {
+  MessageBoxOptions,
+  MessageBoxReturnValue,
+  OpenDialogOptions,
+  OpenDialogReturnValue,
+} from "electron";
 
 export async function chooseChatAttachmentPaths(
   platform: NodeJS.Platform,

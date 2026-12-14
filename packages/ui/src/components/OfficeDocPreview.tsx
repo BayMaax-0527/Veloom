@@ -24,7 +24,17 @@ import { ViewFilterStrip } from "./ViewFilterStrip.js";
 const LazyPdf = React.lazy(async () => ({ default: (await import("./PdfPreview.js")).PdfPreview }));
 
 function PdfPreview(props: ComponentProps<typeof LazyPdf>) {
-  return <React.Suspense fallback={<div className="dp-placeholder" role="status">正在加载 PDF…</div>}><LazyPdf {...props} /></React.Suspense>;
+  return (
+    <React.Suspense
+      fallback={
+        <div className="dp-placeholder" role="status">
+          正在加载 PDF…
+        </div>
+      }
+    >
+      <LazyPdf {...props} />
+    </React.Suspense>
+  );
 }
 
 export interface OfficeAnchorPayload {
@@ -84,8 +94,10 @@ export function OfficeDocPreview({
   const selectedElement = useRef<HTMLDivElement>(null);
   const notifyAnchor = useEffectEvent(onAnchorChange);
   useEffect(() => {
-    const word = location?.kind === "word" ? data.wordBlocks?.find((b) => b.index === location.block) : undefined;
-    const slide = location?.kind === "ppt" ? data.pptSlides?.find((s) => s.slideNumber === location.slide) : undefined;
+    const word =
+      location?.kind === "word" ? data.wordBlocks?.find((b) => b.index === location.block) : undefined;
+    const slide =
+      location?.kind === "ppt" ? data.pptSlides?.find((s) => s.slideNumber === location.slide) : undefined;
     const block = location?.kind === "ppt" ? slide?.blocks.find((b) => b.id === location.blockId) : undefined;
     setViewMode(word || slide ? "structured" : data.kind === "pdf" || data.pdfBase64 ? "pdf" : "structured");
     setSelectedWordBlock(word ?? null);
@@ -94,7 +106,13 @@ export function OfficeDocPreview({
     setSelectedSlideBlock(block ?? null);
     setAnchorWholeSlide(Boolean(slide && !block));
     if (word) notifyAnchor({ kind: "word", paragraphIndex: word.index, selectedText: word.text });
-    else if (slide) notifyAnchor({ kind: "ppt", slideNumber: slide.slideNumber, slideBlockId: block?.id, selectedText: block?.text ?? slide.notes });
+    else if (slide)
+      notifyAnchor({
+        kind: "ppt",
+        slideNumber: slide.slideNumber,
+        slideBlockId: block?.id,
+        selectedText: block?.text ?? slide.notes,
+      });
     else notifyAnchor(null);
     const frame = requestAnimationFrame(() => selectedElement.current?.scrollIntoView({ block: "center" }));
     return () => cancelAnimationFrame(frame);
@@ -215,7 +233,10 @@ export function OfficeDocPreview({
                 <ArrowLeft size={15} />
               </button>
             )}
-            <span className="vl-capsule-pill vl-capsule-identity editor-identity" title={filePath || relativePath}>
+            <span
+              className="vl-capsule-pill vl-capsule-identity editor-identity"
+              title={filePath || relativePath}
+            >
               <FileText size={14} />
               <strong>{displayName}</strong>
             </span>
@@ -429,7 +450,10 @@ export function OfficeDocPreview({
               <ArrowLeft size={15} />
             </button>
           )}
-          <span className="vl-capsule-pill vl-capsule-identity editor-identity" title={filePath || relativePath}>
+          <span
+            className="vl-capsule-pill vl-capsule-identity editor-identity"
+            title={filePath || relativePath}
+          >
             <Presentation size={14} />
             <strong>{displayName}</strong>
           </span>

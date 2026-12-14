@@ -54,10 +54,19 @@
   margin-bottom: 0;
 }
 
-.vl-markdown h1 { font-size: var(--vl-text-2xl); }
-.vl-markdown h2 { font-size: var(--vl-text-lg); }
-.vl-markdown h3 { font-size: var(--vl-text-lg); }
-.vl-markdown h4 { font-size: var(--vl-text-md); margin: 16px 0 8px; }
+.vl-markdown h1 {
+  font-size: var(--vl-text-2xl);
+}
+.vl-markdown h2 {
+  font-size: var(--vl-text-lg);
+}
+.vl-markdown h3 {
+  font-size: var(--vl-text-lg);
+}
+.vl-markdown h4 {
+  font-size: var(--vl-text-md);
+  margin: 16px 0 8px;
+}
 
 .vl-markdown p {
   margin: 12px 0;
@@ -176,7 +185,9 @@
   color: var(--vl-muted);
   padding: 2px 8px;
   border-radius: var(--vl-radius-sm);
-  transition: background 100ms ease, color 100ms ease;
+  transition:
+    background 100ms ease,
+    color 100ms ease;
 }
 
 .md-code-copy:hover {
@@ -557,7 +568,9 @@
   border-radius: var(--vl-radius-xs);
   color: var(--vl-muted);
   flex-shrink: 0;
-  transition: background-color 110ms ease, color 110ms ease;
+  transition:
+    background-color 110ms ease,
+    color 110ms ease;
 }
 
 .sched-ext-tag > button:hover {

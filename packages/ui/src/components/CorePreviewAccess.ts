@@ -5,16 +5,29 @@ import { noteReadText } from "./CoreDocumentAccess.js";
 /** An editor can outlive a temporarily missing projection. Only the same readable
  * source versions and original saved text may make its full input visible again. */
 export function previewIdentity(doc: CoreDocument, proposal: CoreProposal) {
-  const refs = proposal.refs.map(id => {
-    const entry = doc.evidence.find(e => e.id === id);
+  const refs = proposal.refs.map((id) => {
+    const entry = doc.evidence.find((e) => e.id === id);
     return [id, entry?.source, entry?.origin, entry?.version, entry?.start, entry?.end];
   });
-  return JSON.stringify([doc.id, doc.domain, proposal.id, proposal.title, proposal.kind, proposal.request,
-    proposal.target, proposal.targetRef, refs]);
+  return JSON.stringify([
+    doc.id,
+    doc.domain,
+    proposal.id,
+    proposal.title,
+    proposal.kind,
+    proposal.request,
+    proposal.target,
+    proposal.targetRef,
+    refs,
+  ]);
 }
 
 export function usePreviewAccess(
-  doc: CoreDocument, p: CoreProposal, scope: number | undefined, dirty: boolean, hidden: boolean,
+  doc: CoreDocument,
+  p: CoreProposal,
+  scope: number | undefined,
+  dirty: boolean,
+  hidden: boolean
 ) {
   const [checked, setChecked] = useState(scope);
   const [held, setHeld] = useState(false);
@@ -34,7 +47,12 @@ export function usePreviewAccess(
     for (const e of doc.evidence) noteReadText(read.current, { title: e.title, body: e.quote });
   }, [dirty, hidden, paused, scope, doc.revision, p.body, p.title]);
   return {
-    paused, seen: read.current, hold: () => setHeld(true),
-    resume: () => { setChecked(scope); setHeld(false); },
+    paused,
+    seen: read.current,
+    hold: () => setHeld(true),
+    resume: () => {
+      setChecked(scope);
+      setHeld(false);
+    },
   };
 }

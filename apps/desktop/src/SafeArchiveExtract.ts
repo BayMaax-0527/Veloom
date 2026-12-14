@@ -25,7 +25,8 @@ export function assertSafeArchiveDownloadUrl(rawUrl: string, registryBaseUrl?: s
   if (parsed.protocol === "http:" && registryBaseUrl) {
     try {
       const reg = new URL(registryBaseUrl);
-      const isLoopback = reg.hostname === "127.0.0.1" || reg.hostname === "localhost" || reg.hostname === "::1";
+      const isLoopback =
+        reg.hostname === "127.0.0.1" || reg.hostname === "localhost" || reg.hostname === "::1";
       if (isLoopback && parsed.origin === reg.origin) {
         return parsed.toString();
       }
@@ -153,7 +154,10 @@ export async function safeExtractZipArchive(zipPath: string, destDir: string): P
   await mkdir(parentDir, { recursive: true });
   const stageDir = await mkdtemp(join(parentDir, ".veloom-stage-zip-"));
   try {
-    await execFileAsync("unzip", ["-o", zipPath, "-d", stageDir], { timeout: 60_000, maxBuffer: 8 * 1024 * 1024 });
+    await execFileAsync("unzip", ["-o", zipPath, "-d", stageDir], {
+      timeout: 60_000,
+      maxBuffer: 8 * 1024 * 1024,
+    });
     await verifyExtractedTreeNoSymlinkEscape(stageDir);
     await mkdir(destDir, { recursive: true });
     const items = await readdir(stageDir);

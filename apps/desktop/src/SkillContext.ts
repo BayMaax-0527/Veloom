@@ -20,28 +20,41 @@ export async function loadSkillContext(
   for (const plugin of plugins) {
     const needsCli = Boolean(plugin.cli?.command);
     const needsMcp = plugin.mcpServersCount > 0;
-    const usable = plugin.id === "veloom.context-loom"
-      ? options.allowLoom !== false
-      : (!needsCli && !needsMcp) || (needsCli && options.allowCommands) || (needsMcp && options.allowExternalMcp !== false);
+    const usable =
+      plugin.id === "veloom.context-loom"
+        ? options.allowLoom !== false
+        : (!needsCli && !needsMcp) ||
+          (needsCli && options.allowCommands) ||
+          (needsMcp && options.allowExternalMcp !== false);
     if (!plugin.enabled || !usable) for (const skill of plugin.skills ?? []) unavailable.add(skill.path);
   }
   const seen = new Set<string>();
-  const skills = [...available].sort((a, b) => scopeOrder[a.scope] - scopeOrder[b.scope]).filter((skill) => {
-    const name = skill.name.toLowerCase();
-    if (unavailable.has(skill.path) || seen.has(name)) return false;
-    seen.add(name);
-    return true;
-  });
+  const skills = [...available]
+    .sort((a, b) => scopeOrder[a.scope] - scopeOrder[b.scope])
+    .filter((skill) => {
+      const name = skill.name.toLowerCase();
+      if (unavailable.has(skill.path) || seen.has(name)) return false;
+      seen.add(name);
+      return true;
+    });
   const cli = options.allowCommands ? plugins.filter((plugin) => plugin.enabled && plugin.cli?.command) : [];
   if (!skills.length && !cli.length) return { skills, prompt: null };
   const lines = ["<veloom_active_skills>"];
-  for (const plugin of cli) lines.push(`CLI · ${plugin.name} (${plugin.cli!.command}) · ${plugin.description}`);
+  for (const plugin of cli)
+    lines.push(`CLI · ${plugin.name} (${plugin.cli!.command}) · ${plugin.description}`);
   if (skills.length) {
-    lines.push(options.native ? "下列已启用技能可按所列路径读取规则。" : "使用 veloom_read_skill 按名称读取对应的完整规则。");
-    for (const skill of skills) lines.push(`- ${skill.name} · ${skill.description}${options.native ? ` · ${skill.path}` : ""}`);
+    lines.push(
+      options.native
+        ? "下列已启用技能可按所列路径读取规则。"
+        : "使用 veloom_read_skill 按名称读取对应的完整规则。"
+    );
+    for (const skill of skills)
+      lines.push(`- ${skill.name} · ${skill.description}${options.native ? ` · ${skill.path}` : ""}`);
     const selectedName = /^\s*\/([^\s/]+)/u.exec(text)?.[1];
-    const selected = selectedName && skills.find((skill) => skill.name.toLowerCase() === selectedName.toLowerCase());
-    if (selected) lines.push(`当前选用技能「${selected.name}」`, await readSkillInstructions(skills, selected.name));
+    const selected =
+      selectedName && skills.find((skill) => skill.name.toLowerCase() === selectedName.toLowerCase());
+    if (selected)
+      lines.push(`当前选用技能「${selected.name}」`, await readSkillInstructions(skills, selected.name));
   }
   lines.push("</veloom_active_skills>");
   return { skills, prompt: lines.join("\n") };

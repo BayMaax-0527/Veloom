@@ -59,7 +59,13 @@ test("AutoSaveRegistry.flushAllAutoSaves propagates failed unmount flush result"
 test("Leaving Todo only creates a chat or changes project after the latest save succeeds", async (t) => {
   const effects: string[] = [];
   let finishSave!: (ok: boolean) => void;
-  const unregister = registerAutoSaveFlush(() => new Promise(resolve => { finishSave = resolve; }), "todo");
+  const unregister = registerAutoSaveFlush(
+    () =>
+      new Promise((resolve) => {
+        finishSave = resolve;
+      }),
+    "todo"
+  );
   t.after(unregister);
   const previousWindow = Object.getOwnPropertyDescriptor(globalThis, "window");
   const create = async () => {
@@ -83,8 +89,8 @@ test("Leaving Todo only creates a chat or changes project after the latest save 
       activeProjectId: "first",
       setQuickOpen: () => {},
       setSearchQuery: () => {},
-      selectTab: tab => effects.push("tab:" + tab),
-      setActiveProjectId: id => effects.push("project:" + id),
+      selectTab: (tab) => effects.push("tab:" + tab),
+      setActiveProjectId: (id) => effects.push("project:" + id),
     };
     const nav = useAppNavigation(navigationParams as UseAppNavigationParams);
     selectProject = nav.selectProject;
@@ -98,7 +104,7 @@ test("Leaving Todo only creates a chat or changes project after the latest save 
       currentProviderId: "codex",
       setMessageTarget: () => {},
       setSessions: () => {},
-      setActiveSessionId: id => effects.push("session:" + id),
+      setActiveSessionId: (id) => effects.push("session:" + id),
     };
     newSession = useChatActions(chatParams as UseChatActionsParams).handleNewSession;
     return null;
@@ -146,7 +152,10 @@ test("DocumentPreviewTab syncs revisionRef/lastSelfSaveAtRef on AI draft accept 
 test("Space only discards a draft after accepting the current disk snapshot", () => {
   const stage = readSource("packages/ui/src/components/SpaceViewEditorStage.tsx");
   const space = readSource("packages/ui/src/components/SpaceView.tsx");
-  const acceptIdx = space.indexOf("if (sequence !== readSequence.current) return false;", space.indexOf("const snapshot = text ?"));
+  const acceptIdx = space.indexOf(
+    "if (sequence !== readSequence.current) return false;",
+    space.indexOf("const snapshot = text ?")
+  );
   const clearIdx = space.indexOf("if (snapshot) clearEditorDraft(");
   assert.ok(acceptIdx > 0 && clearIdx > acceptIdx && clearIdx < space.indexOf("setDiskReloadVersion((v)"));
   assert.doesNotMatch(stage, /clearEditorDraft/);

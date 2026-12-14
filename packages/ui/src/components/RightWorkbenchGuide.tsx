@@ -405,7 +405,9 @@ export function RightWorkbenchGuide({
                 <span className="rp-guide-tile-top">
                   <Sparkles size={16} strokeWidth={1.75} />
                 </span>
-                <span className="rp-guide-tile-label">{loom2Docs[0].docId.startsWith("doc:") ? "脉络文档" : "脉络事项"}</span>
+                <span className="rp-guide-tile-label">
+                  {loom2Docs[0].docId.startsWith("doc:") ? "脉络文档" : "脉络事项"}
+                </span>
               </button>
             )}
           </div>

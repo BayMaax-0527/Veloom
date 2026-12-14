@@ -7,7 +7,10 @@ import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { ConfigStore } from "../packages/config-store/src/Store.js";
 import { readCanvasDrafts } from "../packages/shared/src/CanvasState.js";
-import { exportSanitizedBackupBuffer, restoreSanitizedBackupBuffer } from "../apps/desktop/src/BackupArchive.js";
+import {
+  exportSanitizedBackupBuffer,
+  restoreSanitizedBackupBuffer,
+} from "../apps/desktop/src/BackupArchive.js";
 import { inspectHostPathsForChat } from "../apps/desktop/src/ChatAttachments.js";
 import { VeloomDatabase } from "../apps/desktop/src/Database.js";
 import { discardGitFile, getGitDiff } from "../apps/desktop/src/ProjectDevtools.js";
@@ -42,7 +45,11 @@ test("Scheduler tick survives duplicate (task_id, scheduled_at) slot after backu
 
     // Simulate backup restore rolling back last_scheduled_at while local scheduled_task_runs retains slot
     const raw = new DatabaseSync(join(dir, "veloom.sqlite"));
-    raw.prepare("UPDATE scheduled_tasks SET last_scheduled_at = NULL, schedule_since = '2026-12-31T00:00:00.000Z', last_run_status = 'running' WHERE id = ?").run(task.id);
+    raw
+      .prepare(
+        "UPDATE scheduled_tasks SET last_scheduled_at = NULL, schedule_since = '2026-12-31T00:00:00.000Z', last_run_status = 'running' WHERE id = ?"
+      )
+      .run(task.id);
     raw.close();
 
     // recoverInterruptedTaskRuns must reset orphan last_run_status='running' too
@@ -80,14 +87,20 @@ test("Database forkSessionFromMessage updates FTS5, LIKE escapes %/_, and compac
 
     const forked = db.forkSessionFromMessage(sess.id, m2.id);
     const hits = db.searchMessages("独特锚点关键词", project.id, 10);
-    assert.ok(hits.some((h) => h.sessionId === forked.id), "forked session must be indexed in FTS5");
+    assert.ok(
+      hits.some((h) => h.sessionId === forked.id),
+      "forked session must be indexed in FTS5"
+    );
 
     // Escaped LIKE must not treat % as wildcard matching unrelated sessions
     const s2 = db.createSession(project.id, "api:x", "无关会话");
     db.addMessage({ sessionId: s2.id, role: "user", content: "完全不包含百分号的内容" });
     const pctHits = db.listSessions(project.id, "%");
     assert.deepEqual(new Set(pctHits.map((s) => s.id)), new Set([sess.id, forked.id]));
-    assert.equal(pctHits.some((s) => s.id === s2.id), false);
+    assert.equal(
+      pctHits.some((s) => s.id === s2.id),
+      false
+    );
 
     // Compaction with explicit compactedMessageIds keeps newly arrived m3 + m4 untouched
     const m4 = db.addMessage({ sessionId: sess.id, role: "assistant", content: "新到达的回复" });
@@ -199,9 +212,19 @@ test("Security boundaries block probeCli shells/flags, non-HTTP electronFetch, s
     writeFileSync(dbFile, "sqlite");
     writeFileSync(normalFile, "hello");
 
-    assert.equal(isBlockedSensitiveHostPath({ realTargetPath: dbFile, dataDir, allowedDataSubdirs: [wsDir] }).blocked, true);
-    assert.equal(isBlockedSensitiveHostPath({ realTargetPath: secretEnv, dataDir, allowedDataSubdirs: [wsDir] }).blocked, true);
-    assert.equal(isBlockedSensitiveHostPath({ realTargetPath: normalFile, dataDir, allowedDataSubdirs: [wsDir] }).blocked, false);
+    assert.equal(
+      isBlockedSensitiveHostPath({ realTargetPath: dbFile, dataDir, allowedDataSubdirs: [wsDir] }).blocked,
+      true
+    );
+    assert.equal(
+      isBlockedSensitiveHostPath({ realTargetPath: secretEnv, dataDir, allowedDataSubdirs: [wsDir] }).blocked,
+      true
+    );
+    assert.equal(
+      isBlockedSensitiveHostPath({ realTargetPath: normalFile, dataDir, allowedDataSubdirs: [wsDir] })
+        .blocked,
+      false
+    );
 
     const authSet = new Set<string>();
     const intake = await inspectHostPathsForChat({

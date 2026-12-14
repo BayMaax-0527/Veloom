@@ -21,7 +21,7 @@ function mapScheduledTask(r: Record<string, unknown>): ScheduledTaskRecord {
       return [];
     }
   };
-  const parseRecord = <T,>(raw: unknown): T | null => {
+  const parseRecord = <T>(raw: unknown): T | null => {
     try {
       const parsed: unknown = JSON.parse(String(raw ?? "null"));
       return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as T) : null;
@@ -131,10 +131,12 @@ function saveSchedule(db: DatabaseSync, input: ScheduledTaskInput): ScheduledTas
   if (!prompt) throw new Error("任务指令不能为空");
 
   const existing = input.id ? getScheduledTask(db, input.id) : null;
-  if (input.id && (!existing || existing.projectId !== input.projectId)) throw new Error("定时任务不存在于当前项目");
+  if (input.id && (!existing || existing.projectId !== input.projectId))
+    throw new Error("定时任务不存在于当前项目");
   if (existing?.retiredReason) throw new Error(existing.retiredReason);
   const id = existing?.id ?? randomUUID();
-  const since = existing && existing.cron === cron && existing.enabled === input.enabled ? existing.scheduleSince : now;
+  const since =
+    existing && existing.cron === cron && existing.enabled === input.enabled ? existing.scheduleSince : now;
   db.prepare(
     `INSERT INTO scheduled_tasks (
        id, project_id, name, cron, enabled, provider_id, model_id, thought_level, prompt, mindmap_path,
@@ -183,12 +185,17 @@ export function toggleScheduledTask(db: DatabaseSync, taskId: string, enabled: b
 
 export function hasScheduledReadGrant(db: DatabaseSync, taskId: string, toolKey: string): boolean {
   return Boolean(
-    db.prepare("SELECT 1 FROM scheduled_mcp_read_grants WHERE task_id = ? AND tool_key = ?").get(taskId, toolKey)
+    db
+      .prepare("SELECT 1 FROM scheduled_mcp_read_grants WHERE task_id = ? AND tool_key = ?")
+      .get(taskId, toolKey)
   );
 }
 
 export function grantScheduledRead(db: DatabaseSync, taskId: string, toolKey: string): void {
-  db.prepare("INSERT OR IGNORE INTO scheduled_mcp_read_grants(task_id, tool_key) VALUES (?, ?)").run(taskId, toolKey);
+  db.prepare("INSERT OR IGNORE INTO scheduled_mcp_read_grants(task_id, tool_key) VALUES (?, ?)").run(
+    taskId,
+    toolKey
+  );
 }
 
 export function deleteScheduledTask(db: DatabaseSync, taskId: string): void {
@@ -204,7 +211,10 @@ export function createTaskRun(
   return runTransaction(db, () => {
     const current = getScheduledTask(db, task.id);
     if (
-      !current || current.retiredReason || scheduleBlockReason(task) || pendingUntil != null ||
+      !current ||
+      current.retiredReason ||
+      scheduleBlockReason(task) ||
+      pendingUntil != null ||
       (scheduledAt &&
         (!current.enabled ||
           scheduledAt <= current.scheduleSince ||
@@ -212,12 +222,16 @@ export function createTaskRun(
     ) {
       return null;
     }
-    if (db.prepare("SELECT 1 FROM scheduled_task_runs WHERE task_id = ? AND status = 'running'").get(task.id)) {
+    if (
+      db.prepare("SELECT 1 FROM scheduled_task_runs WHERE task_id = ? AND status = 'running'").get(task.id)
+    ) {
       return null;
     }
     if (
       scheduledAt &&
-      db.prepare("SELECT 1 FROM scheduled_task_runs WHERE task_id = ? AND scheduled_at = ?").get(task.id, scheduledAt)
+      db
+        .prepare("SELECT 1 FROM scheduled_task_runs WHERE task_id = ? AND scheduled_at = ?")
+        .get(task.id, scheduledAt)
     ) {
       // Slot was already recorded (e.g. after backup restore rolled back last_scheduled_at); advance watermark safely
       db.prepare(

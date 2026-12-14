@@ -67,19 +67,29 @@ export interface LoomWorkbenchV2ViewProps {
 }
 
 export function LoomWorkbenchV2View(props: LoomWorkbenchV2ViewProps) {
-  const { snapshot: s, selectedDocId, subView, onRefreshAll, runningCycle, onRunFastCycle, searchQuery } = props;
+  const {
+    snapshot: s,
+    selectedDocId,
+    subView,
+    onRefreshAll,
+    runningCycle,
+    onRunFastCycle,
+    searchQuery,
+  } = props;
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
   const [live, setLive] = useState<CoreProgress>();
   const [editingId, setEditingId] = useState<string>();
   const scroll = useRef<HTMLDivElement>(null);
-  const catalog = useMemo(() => (s ? props.catalog ?? buildLoomCatalog(s) : undefined), [s, props.catalog]);
+  const catalog = useMemo(() => (s ? (props.catalog ?? buildLoomCatalog(s)) : undefined), [s, props.catalog]);
   const files = useMemo(
     () =>
       catalog && subView === "docs" && !selectedDocId
         ? findDocuments(catalog, searchQuery).filter(
             ({ doc }) =>
-              !props.activeRoleFilter || props.activeRoleFilter === "all" || doc.role === props.activeRoleFilter
+              !props.activeRoleFilter ||
+              props.activeRoleFilter === "all" ||
+              doc.role === props.activeRoleFilter
           )
         : [],
     [catalog, searchQuery, props.activeRoleFilter, subView, selectedDocId]
@@ -194,9 +204,16 @@ export function LoomWorkbenchV2View(props: LoomWorkbenchV2ViewProps) {
             : "graph";
   const q = searchQuery.trim().toLowerCase();
   const items = catalog.legacy
-    ? documents.filter((d) => !q || [d.title, d.body, d.conclusion, d.group].join(" ").toLowerCase().includes(q))
+    ? documents.filter(
+        (d) => !q || [d.title, d.body, d.conclusion, d.group].join(" ").toLowerCase().includes(q)
+      )
     : [];
-  const attention = !busy && enabled ? (coverage.length ? progressWarning(s, catalog.legacy ? "事项" : "判断") : options.scopeIssue) : "";
+  const attention =
+    !busy && enabled
+      ? coverage.length
+        ? progressWarning(s, catalog.legacy ? "事项" : "判断")
+        : options.scopeIssue
+      : "";
   async function stop() {
     try {
       await window.veloom.loom2.core.cancel();
@@ -291,7 +308,11 @@ export function LoomWorkbenchV2View(props: LoomWorkbenchV2ViewProps) {
       {attention ? (
         <div className="lc-status lc-gap" role="status">
           <span>{attention}</span>
-          {options.scopeIssue && <button type="button" onClick={() => void openSettings("sources")}>核对范围</button>}
+          {options.scopeIssue && (
+            <button type="button" onClick={() => void openSettings("sources")}>
+              核对范围
+            </button>
+          )}
           {(coverage.length > 0 || Boolean(s.progress)) && (
             <LoomReadingSheet title="读取与处理范围" trigger={<button type="button">查看详情</button>}>
               {(leave) => (
@@ -353,8 +374,11 @@ export function LoomWorkbenchV2View(props: LoomWorkbenchV2ViewProps) {
                 <p>
                   脉络会归纳邮件、工作区和速记中的信息，提前准备需要你审阅的内容。更新后，在「全景」的星图里查看关联，在「文档」里查阅和编辑记忆。
                 </p>
-                <p>默认手动更新，可按需开启定期或变化更新。文档保存在本机数据库，发送和修改原件需单独签发。</p>
-                <button type="button"
+                <p>
+                  默认手动更新，可按需开启定期或变化更新。文档保存在本机数据库，发送和修改原件需单独签发。
+                </p>
+                <button
+                  type="button"
                   className="vl-capsule-pill vl-capsule-primary"
                   disabled={pending}
                   onClick={() => (enabled ? void openSettings("sources") : void toggle())}

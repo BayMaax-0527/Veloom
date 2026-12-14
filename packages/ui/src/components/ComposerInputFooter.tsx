@@ -1,6 +1,11 @@
 import type React from "react";
 import { ArrowUp, CornerDownLeft, Square } from "lucide-react";
-import type { EnterKeyMode, ProviderConfigState, ProviderId, ProviderInfo } from "../../../shared/src/Types.js";
+import type {
+  EnterKeyMode,
+  ProviderConfigState,
+  ProviderId,
+  ProviderInfo,
+} from "../../../shared/src/Types.js";
 import { ComposerAddMenu } from "./ComposerMenus.js";
 import { EnginePicker } from "./EnginePicker.js";
 import { SpeechMicButton, SpeechVoiceCapsule } from "./SpeechVoiceBar.js";
@@ -231,7 +236,9 @@ export function ComposerStandardInput(
         ref={textareaRef}
         className="composer-textarea"
         aria-label="对话输入"
-        placeholder={placeholder ?? (projectRoot ? "描述任务，@ 引用文件，/ 选择技能…" : "选择空间后开始对话…")}
+        placeholder={
+          placeholder ?? (projectRoot ? "描述任务，@ 引用文件，/ 选择技能…" : "选择空间后开始对话…")
+        }
         value={value}
         onChange={(e) => onInputChange(e.target.value, e.target.selectionStart ?? e.target.value.length)}
         onSelect={(e) => onCaretChange((e.target as HTMLTextAreaElement).selectionStart ?? 0)}
@@ -272,7 +279,9 @@ export function ComposerStandardInput(
               </span>
             </button>
           )}
-          {!acceptDocumentDrop && dragActive && <span className="composer-path">松开鼠标以添加文件或文件夹</span>}
+          {!acceptDocumentDrop && dragActive && (
+            <span className="composer-path">松开鼠标以添加文件或文件夹</span>
+          )}
         </div>
 
         <div className={`composer-controls-right${isSpeechCapsuleActive ? " is-speech-active" : ""}`}>

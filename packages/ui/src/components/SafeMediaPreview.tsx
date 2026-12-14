@@ -6,7 +6,11 @@ import type { ToolCallImagePreview } from "../../../shared/src/Types.js";
 const SAFE_RASTER_MIME_RE = /^image\/(?:png|jpeg|jpg|webp|gif)$/i;
 const SAFE_DATA_RASTER_URL_RE = /^data:image\/(?:png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=\s]+$/i;
 
-export function toSafeRasterInlineSrc(img: { mimeType?: string; dataBase64?: string; url?: string }): string | null {
+export function toSafeRasterInlineSrc(img: {
+  mimeType?: string;
+  dataBase64?: string;
+  url?: string;
+}): string | null {
   const rawData = typeof img.dataBase64 === "string" ? img.dataBase64.trim() : "";
   if (rawData) {
     if (rawData.toLowerCase().startsWith("data:")) {
@@ -136,12 +140,7 @@ function ToolImageItem({
             <span>截图不可用</span>
           </span>
         ) : (
-          <img
-            src={src}
-            alt={alt}
-            loading="lazy"
-            onError={() => setImgBroken(true)}
-          />
+          <img src={src} alt={alt} loading="lazy" onError={() => setImgBroken(true)} />
         )}
       </button>
       {(canPromote || savedRel) && (
@@ -259,11 +258,7 @@ export function ConversationImageCard({
         <span>{savedRel ? `已存入 ${savedRel}` : alt}</span>
         <div className="tl-image-actions-btns">
           {savedRel && savedFilePath && onOpenLocalFile && (
-            <button
-              type="button"
-              className="btn-ghost btn-sm"
-              onClick={() => onOpenLocalFile(savedFilePath)}
-            >
+            <button type="button" className="btn-ghost btn-sm" onClick={() => onOpenLocalFile(savedFilePath)}>
               在工作台查看
             </button>
           )}
@@ -272,7 +267,10 @@ export function ConversationImageCard({
               type="button"
               className="btn-ghost btn-sm"
               onClick={() => {
-                if (block.localPath && typeof window.veloom?.files?.promoteToolScreenshotToProject === "function") {
+                if (
+                  block.localPath &&
+                  typeof window.veloom?.files?.promoteToolScreenshotToProject === "function"
+                ) {
                   void window.veloom.files
                     .promoteToolScreenshotToProject({ sourcePath: block.localPath, projectRoot })
                     .then((res) => {
@@ -281,7 +279,11 @@ export function ConversationImageCard({
                     })
                     .catch(() => {});
                 } else if (block.dataBase64) {
-                  const ext = block.mimeType?.includes("jpeg") ? "jpg" : block.mimeType?.includes("webp") ? "webp" : "png";
+                  const ext = block.mimeType?.includes("jpeg")
+                    ? "jpg"
+                    : block.mimeType?.includes("webp")
+                      ? "webp"
+                      : "png";
                   void window.veloom.files
                     .saveImageAsset({
                       projectRoot,

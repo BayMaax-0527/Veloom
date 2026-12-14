@@ -14,7 +14,12 @@ import type {
 import { runTransaction } from "./DatabaseSchema.js";
 
 function usageSource(value: unknown): UsageSource {
-  return value === "schedule" || value === "loom_manual" || value === "loom_auto" || value === "loom_post_chat" ? value : "chat";
+  return value === "schedule" ||
+    value === "loom_manual" ||
+    value === "loom_auto" ||
+    value === "loom_post_chat"
+    ? value
+    : "chat";
 }
 
 function emptyUsageRollup(): UsageRollup {
@@ -31,7 +36,7 @@ function addUsageReceipt(
   tokensReported: boolean,
   amount: number | null,
   currency: string | null,
-  compensation?: Record<string, number>,
+  compensation?: Record<string, number>
 ) {
   if (tokensReported) rollup.reportedTokenTurns += 1;
   if (amount === null || !currency) return;
@@ -40,13 +45,17 @@ function addUsageReceipt(
   // Use compensated summation for the budget totals, keeping sub-cent charges intact.
   const adjusted = amount - (compensation?.[currency] ?? 0);
   sums[currency] = previous + adjusted;
-  if (compensation) compensation[currency] = (sums[currency] - previous) - adjusted;
+  if (compensation) compensation[currency] = sums[currency] - previous - adjusted;
   const singleCurrency = Object.keys(sums).length === 1;
   rollup.costCurrency = singleCurrency ? currency : null;
   rollup.costAmount = singleCurrency ? sums[currency] : null;
 }
 
-export function recordUsageEvent(db: DatabaseSync, input: UsageEventInput, createdAtOverride?: string): string {
+export function recordUsageEvent(
+  db: DatabaseSync,
+  input: UsageEventInput,
+  createdAtOverride?: string
+): string {
   const id = randomUUID();
   const createdAt = createdAtOverride ?? new Date().toISOString();
   const validCount = (n?: number | null): n is number =>
@@ -61,7 +70,9 @@ export function recordUsageEvent(db: DatabaseSync, input: UsageEventInput, creat
     : inputTokens + outputTokens + thoughtTokens;
   const reported =
     input.tokensReported ??
-    [input.totalTokens, input.inputTokens, input.outputTokens, input.thoughtTokens, input.cachedTokens].some(validCount);
+    [input.totalTokens, input.inputTokens, input.outputTokens, input.thoughtTokens, input.cachedTokens].some(
+      validCount
+    );
   const contextUsed = safeInt(input.contextUsed);
   const contextSize = safeInt(input.contextSize);
   const durationMs = safeInt(input.durationMs);
@@ -333,7 +344,9 @@ export function getUsageStats(
     sessParams.push(projectId);
   }
   const sessRow = db
-    .prepare(`SELECT COUNT(*) AS cnt FROM sessions ${sessWhere.length ? `WHERE ${sessWhere.join(" AND ")}` : ""}`)
+    .prepare(
+      `SELECT COUNT(*) AS cnt FROM sessions ${sessWhere.length ? `WHERE ${sessWhere.join(" AND ")}` : ""}`
+    )
     .get(...sessParams) as { cnt: number };
 
   const msgWhere: string[] = [];
@@ -383,7 +396,9 @@ export function getUsageStats(
     }))
     .sort((a, b) => b.totalTokens - a.totalTokens || b.turns - a.turns);
 
-  const byModel = Array.from(modelMap.values()).sort((a, b) => b.totalTokens - a.totalTokens || b.turns - a.turns);
+  const byModel = Array.from(modelMap.values()).sort(
+    (a, b) => b.totalTokens - a.totalTokens || b.turns - a.turns
+  );
 
   const daily = Array.from(dailyMap.values()).sort((a, b) => a.date.localeCompare(b.date));
 

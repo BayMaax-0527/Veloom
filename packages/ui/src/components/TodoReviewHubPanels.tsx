@@ -1,22 +1,7 @@
 import { useState } from "react";
-import {
-  AlertTriangle,
-  Check,
-  FilePenLine,
-  FolderOpen,
-  Plus,
-  ShieldAlert,
-} from "lucide-react";
-import type {
-  LoomActionItem,
-  LoomDispatchAuditRecord,
-  LoomDomainScope,
-} from "../../../shared/src/Types.js";
-import {
-  extractUserTodoNotes,
-  isUserOrigin,
-  resolveEditedTodoDueAt,
-} from "./TodoReviewHubHelpers.js";
+import { AlertTriangle, Check, FilePenLine, FolderOpen, Plus, ShieldAlert } from "lucide-react";
+import type { LoomActionItem, LoomDispatchAuditRecord, LoomDomainScope } from "../../../shared/src/Types.js";
+import { extractUserTodoNotes, isUserOrigin, resolveEditedTodoDueAt } from "./TodoReviewHubHelpers.js";
 import { TodoUserDetailEditor } from "./TodoUserDetailEditor.js";
 
 export interface TodoNoticeState {
@@ -33,7 +18,8 @@ export function TodoNoProjectEmptyState({ onPickProject }: { onPickProject: () =
         <FolderOpen size={28} />
         <h3>请先打开一个项目空间</h3>
         <p>
-          Veloom 的「待办」与「脉络」按空间严格隔离。打开本地项目后，AI 会在后台自动整理本空间的决策建议、预制草稿与人工待办。
+          Veloom 的「待办」与「脉络」按空间严格隔离。打开本地项目后，AI
+          会在后台自动整理本空间的决策建议、预制草稿与人工待办。
         </p>
         <button type="button" className="lv2-btn primary" onClick={onPickProject}>
           打开项目文件夹
@@ -60,7 +46,6 @@ export function TodoManualCreateStage({
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState<string | null>(null);
 
-
   async function handleSubmit() {
     const cleanTitle = title.trim();
     if (!cleanTitle || saving) return;
@@ -81,28 +66,72 @@ export function TodoManualCreateStage({
     }
   }
 
-  return <form className="lv2-page vl-management-page"
-    onSubmit={event => { event.preventDefault(); void handleSubmit(); }}
-    onKeyDown={event => {
-      if (event.key === "Escape" && !event.defaultPrevented && !event.nativeEvent.isComposing && !saving) onCancel();
-    }}>
-    <div className="vl-catalog-toolbar" role="toolbar" aria-label="新建待办">
-      <div className="vl-catalog-start"/>
-      <div className="vl-catalog-actions">
-        <button type="button" className="vl-capsule-pill vl-capsule-neutral" disabled={saving} onClick={onCancel}>取消</button>
-        <button type="submit" className="vl-capsule-pill vl-capsule-primary" disabled={saving || !title.trim()}>
-          <Plus size={14}/>{saving ? "创建中…" : "创建待办"}
-        </button>
+  return (
+    <form
+      className="lv2-page vl-management-page"
+      onSubmit={(event) => {
+        event.preventDefault();
+        void handleSubmit();
+      }}
+      onKeyDown={(event) => {
+        if (event.key === "Escape" && !event.defaultPrevented && !event.nativeEvent.isComposing && !saving)
+          onCancel();
+      }}
+    >
+      <div className="vl-catalog-toolbar" role="toolbar" aria-label="新建待办">
+        <div className="vl-catalog-start" />
+        <div className="vl-catalog-actions">
+          <button
+            type="button"
+            className="vl-capsule-pill vl-capsule-neutral"
+            disabled={saving}
+            onClick={onCancel}
+          >
+            取消
+          </button>
+          <button
+            type="submit"
+            className="vl-capsule-pill vl-capsule-primary"
+            disabled={saving || !title.trim()}
+          >
+            <Plus size={14} />
+            {saving ? "创建中…" : "创建待办"}
+          </button>
+        </div>
       </div>
-    </div>
-    {err && <div className="lc"><div role="alert" className="lc-alert">{err}</div></div>}
-    <div className="lc-scroll"><div className="lc-wrap">
-      <TodoUserDetailEditor creating title={title} domain={domain} dueDate={dueDate} dueTime={time} notes={notes}
-        dirty={!!title.trim()} busy={saving} isClosed={false} onChangeTitle={setTitle} onChangeDomain={setDomain}
-        onChangeDueDate={date => { setDueDate(date); if (!date) setTime(""); }} onChangeDueTime={setTime}
-        onChangeNotes={setNotes} onSaveShortcut={() => void handleSubmit()}/>
-    </div></div>
-  </form>;
+      {err && (
+        <div className="lc">
+          <div role="alert" className="lc-alert">
+            {err}
+          </div>
+        </div>
+      )}
+      <div className="lc-scroll">
+        <div className="lc-wrap">
+          <TodoUserDetailEditor
+            creating
+            title={title}
+            domain={domain}
+            dueDate={dueDate}
+            dueTime={time}
+            notes={notes}
+            dirty={!!title.trim()}
+            busy={saving}
+            isClosed={false}
+            onChangeTitle={setTitle}
+            onChangeDomain={setDomain}
+            onChangeDueDate={(date) => {
+              setDueDate(date);
+              if (!date) setTime("");
+            }}
+            onChangeDueTime={setTime}
+            onChangeNotes={setNotes}
+            onSaveShortcut={() => void handleSubmit()}
+          />
+        </div>
+      </div>
+    </form>
+  );
 }
 
 interface TodoActionBriefAndAlertsProps {
@@ -236,7 +265,8 @@ export function TodoActionBriefAndAlerts({
               <div className="lv2-brief-head">
                 <span className="lv2-brief-title">起因与目的</span>
                 <span className="lv2-brief-provenance">
-                  采纳 {action.compiledAnchorIds.length} 处文档段落 · {action.evidenceVersionIds.length} 条事实来源
+                  采纳 {action.compiledAnchorIds.length} 处文档段落 · {action.evidenceVersionIds.length}{" "}
+                  条事实来源
                 </span>
               </div>
               <p className="lv2-brief-line">
@@ -277,23 +307,26 @@ export function TodoActionBriefAndAlerts({
           <AlertTriangle size={16} style={{ flexShrink: 0, marginTop: 2 }} />
           <div className="lv2-callout-body">
             <strong>依据已变动，原授权摘要已失效</strong>
-            <span>{action.staleReason || "关联的脉络文档或推演节点发生过修改，请重新复核内容后再确认或执行。"}</span>
+            <span>
+              {action.staleReason || "关联的脉络文档或推演节点发生过修改，请重新复核内容后再确认或执行。"}
+            </span>
           </div>
         </div>
       )}
 
       {/* Human-edit Soft Protection Conflict Transparency */}
-      {action.reasoningView.humanEditConflictNotes && action.reasoningView.humanEditConflictNotes.length > 0 && (
-        <div className="lv2-callout warn">
-          <ShieldAlert size={16} style={{ flexShrink: 0, marginTop: 2 }} />
-          <div className="lv2-callout-body">
-            <strong>注意：本条推演与你之前的文档改写存在冲突</strong>
-            {action.reasoningView.humanEditConflictNotes.map((note, idx) => (
-              <span key={idx}>{note}</span>
-            ))}
+      {action.reasoningView.humanEditConflictNotes &&
+        action.reasoningView.humanEditConflictNotes.length > 0 && (
+          <div className="lv2-callout warn">
+            <ShieldAlert size={16} style={{ flexShrink: 0, marginTop: 2 }} />
+            <div className="lv2-callout-body">
+              <strong>注意：本条推演与你之前的文档改写存在冲突</strong>
+              {action.reasoningView.humanEditConflictNotes.map((note, idx) => (
+                <span key={idx}>{note}</span>
+              ))}
+            </div>
           </div>
-        </div>
-      )}
+        )}
 
       {/* Unknown Dispatch Lock Reconciliation */}
       {action.status === "unknown" && (
@@ -381,7 +414,9 @@ export function TodoDecisionCard({
                 className={`lv2-option-card${selected ? " is-selected" : ""}`}
                 onClick={() => onSelectOption(opt.optionId)}
               >
-                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 6 }}>
+                <div
+                  style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 6 }}
+                >
                   <strong style={{ fontSize: 13.5 }}>{opt.label}</strong>
                   {selected && <Check size={14} style={{ color: "var(--vl-accent-blue)" }} />}
                 </div>

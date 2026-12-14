@@ -4,24 +4,9 @@ import { fileURLToPath } from "node:url";
 
 export const MAX_CODE_FILE_LINES = 950;
 
-export const CODE_EXTENSIONS = new Set([
-  ".ts",
-  ".tsx",
-  ".js",
-  ".jsx",
-  ".mjs",
-  ".cjs",
-  ".css",
-]);
+export const CODE_EXTENSIONS = new Set([".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".css"]);
 
-const IGNORED_DIRS = new Set([
-  ".git",
-  "node_modules",
-  "dist",
-  "release",
-  "assets",
-  "public",
-]);
+const IGNORED_DIRS = new Set([".git", "node_modules", "dist", "release", "assets", "public"]);
 
 export interface IronRuleViolation {
   file: string;
@@ -34,7 +19,8 @@ const ALLOW_ATOMIC_TEMP_COMMENT = /iron-rule-3-allow:\s*(?:atomic-temp|hardlink-
 
 export function findPermanentDeleteViolations(relPath: string, content: string): IronRuleViolation[] {
   // Enforce Iron Rule #3 strictly on all production source files and operational scripts
-  if (!relPath.startsWith("apps/") && !relPath.startsWith("packages/") && !relPath.startsWith("scripts/")) return [];
+  if (!relPath.startsWith("apps/") && !relPath.startsWith("packages/") && !relPath.startsWith("scripts/"))
+    return [];
   if (relPath.endsWith(".test.ts") || relPath.endsWith(".test.tsx") || relPath.endsWith(".d.ts")) return [];
   const violations: IronRuleViolation[] = [];
   const lines = content.split(/\r?\n/);
@@ -140,8 +126,7 @@ export function checkIronRules(repoRoot: string): IronRuleReport {
   return { totalFiles, maxLinesSeen, maxLinesFile, violations };
 }
 
-const isMainEntry =
-  process.argv[1] && resolve(process.argv[1]) === resolve(fileURLToPath(import.meta.url));
+const isMainEntry = process.argv[1] && resolve(process.argv[1]) === resolve(fileURLToPath(import.meta.url));
 
 if (isMainEntry) {
   const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");

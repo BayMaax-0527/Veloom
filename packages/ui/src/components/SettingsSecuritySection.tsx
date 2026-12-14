@@ -3,9 +3,35 @@ import * as Switch from "@radix-ui/react-switch";
 import { FolderPlus, Plus, RotateCcw, ShieldAlert, X } from "lucide-react";
 import type { PermissionPolicy } from "../../../shared/src/Types.js";
 
-const DEFAULT_SHELL_ALLOW = ["ls *", "pwd", "cat *", "head *", "tail *", "git status*", "git diff*", "git log*"];
-const DEFAULT_SHELL_DENY = ["rm -rf /*", "rm -rf ~*", "sudo *", "mkfs*", "dd if=*", "git push --force*", "git push -f*"];
-const DEFAULT_PROTECTED_FILES = [".env", ".env.*", "*.pem", "*.key", "id_rsa", "id_ed25519", "*credentials*", "*secret*"];
+const DEFAULT_SHELL_ALLOW = [
+  "ls *",
+  "pwd",
+  "cat *",
+  "head *",
+  "tail *",
+  "git status*",
+  "git diff*",
+  "git log*",
+];
+const DEFAULT_SHELL_DENY = [
+  "rm -rf /*",
+  "rm -rf ~*",
+  "sudo *",
+  "mkfs*",
+  "dd if=*",
+  "git push --force*",
+  "git push -f*",
+];
+const DEFAULT_PROTECTED_FILES = [
+  ".env",
+  ".env.*",
+  "*.pem",
+  "*.key",
+  "id_rsa",
+  "id_ed25519",
+  "*credentials*",
+  "*secret*",
+];
 
 interface SettingsSecuritySectionProps {
   onNotice: (message: string | null) => void;
@@ -78,7 +104,12 @@ function RuleTagEditor({
             }
           }}
         />
-        <button type="button" className="vl-modal-pill-btn" disabled={disabled || !draft.trim()} onClick={addRule}>
+        <button
+          type="button"
+          className="vl-modal-pill-btn"
+          disabled={disabled || !draft.trim()}
+          onClick={addRule}
+        >
           <Plus size={13} />
           <span>添加</span>
         </button>
@@ -244,7 +275,10 @@ export function SettingsSecuritySection({ onNotice }: SettingsSecuritySectionPro
       <section className="vl-settings-section">
         <header>
           <h3>Shell 命令规则</h3>
-          <p>支持通配符 <code>*</code>；黑名单优先级最高，即便是串联命令（<code>&amp;&amp;</code> / <code>;</code> / <code>|</code>）也会逐段校验。</p>
+          <p>
+            支持通配符 <code>*</code>；黑名单优先级最高，即便是串联命令（<code>&amp;&amp;</code> /{" "}
+            <code>;</code> / <code>|</code>）也会逐段校验。
+          </p>
         </header>
         <div className="vl-settings-list">
           <div className="vl-settings-row" style={{ flexDirection: "column", alignItems: "stretch", gap: 8 }}>
@@ -259,7 +293,9 @@ export function SettingsSecuritySection({ onNotice }: SettingsSecuritySectionPro
               tone="danger"
               disabled={!policy || saving}
               onChange={(next) => void updatePolicy({ shellDenyPatterns: next })}
-              onReset={() => void updatePolicy({ shellDenyPatterns: DEFAULT_SHELL_DENY }, "已恢复默认 Shell 黑名单")}
+              onReset={() =>
+                void updatePolicy({ shellDenyPatterns: DEFAULT_SHELL_DENY }, "已恢复默认 Shell 黑名单")
+              }
             />
           </div>
 
@@ -271,7 +307,9 @@ export function SettingsSecuritySection({ onNotice }: SettingsSecuritySectionPro
               ariaLabel="新增 Shell 自动放行规则"
               disabled={!policy || saving}
               onChange={(next) => void updatePolicy({ shellAllowPatterns: next })}
-              onReset={() => void updatePolicy({ shellAllowPatterns: DEFAULT_SHELL_ALLOW }, "已恢复默认 Shell 白名单")}
+              onReset={() =>
+                void updatePolicy({ shellAllowPatterns: DEFAULT_SHELL_ALLOW }, "已恢复默认 Shell 白名单")
+              }
             />
           </div>
         </div>
@@ -295,7 +333,10 @@ export function SettingsSecuritySection({ onNotice }: SettingsSecuritySectionPro
               disabled={!policy || saving}
               onChange={(next) => void updatePolicy({ protectedFilePatterns: next })}
               onReset={() =>
-                void updatePolicy({ protectedFilePatterns: DEFAULT_PROTECTED_FILES }, "已恢复默认敏感文件保护列表")
+                void updatePolicy(
+                  { protectedFilePatterns: DEFAULT_PROTECTED_FILES },
+                  "已恢复默认敏感文件保护列表"
+                )
               }
             />
           </div>
@@ -361,7 +402,9 @@ export function SettingsSecuritySection({ onNotice }: SettingsSecuritySectionPro
                       disabled={saving}
                       onClick={() =>
                         void updatePolicy({
-                          trustedExternalReadDirs: (policy?.trustedExternalReadDirs ?? []).filter((d) => d !== dir),
+                          trustedExternalReadDirs: (policy?.trustedExternalReadDirs ?? []).filter(
+                            (d) => d !== dir
+                          ),
                         })
                       }
                     >

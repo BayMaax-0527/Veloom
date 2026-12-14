@@ -1,10 +1,21 @@
 import { useEffect, useState } from "react";
 import { TimePickerPopover } from "./TimePickerPopover.js";
 
-const FREQUENCIES = { daily: "每天", workdays: "工作日", weekly: "每周", hourly: "每小时", custom: "自定义 Cron" } as const;
+const FREQUENCIES = {
+  daily: "每天",
+  workdays: "工作日",
+  weekly: "每周",
+  hourly: "每小时",
+  custom: "自定义 Cron",
+} as const;
 const WEEKDAYS = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"];
 type Frequency = keyof typeof FREQUENCIES;
-interface Timing { frequency: Frequency; hour: string; minute: string; weekday: number }
+interface Timing {
+  frequency: Frequency;
+  hour: string;
+  minute: string;
+  weekday: number;
+}
 
 function parseTiming(cron: string): Timing {
   const fallback: Timing = { frequency: "custom", hour: "09", minute: "00", weekday: 1 };
@@ -37,7 +48,11 @@ export function scheduleFrequencyLabel(cron: string): string {
 
 type Preview = Awaited<ReturnType<Window["veloom"]["schedules"]["previewCron"]>>;
 
-export function ScheduleTiming({ cron, onChange, onValidityChange }: {
+export function ScheduleTiming({
+  cron,
+  onChange,
+  onValidityChange,
+}: {
   cron: string;
   onChange: (value: string) => void;
   onValidityChange: (value: string | null) => void;
@@ -52,7 +67,8 @@ export function ScheduleTiming({ cron, onChange, onValidityChange }: {
     let active = true;
     const delayMs = custom ? 140 : 0;
     const run = () => {
-      void window.veloom.schedules.previewCron(cron)
+      void window.veloom.schedules
+        .previewCron(cron)
         .catch(() => ({ valid: false, error: "暂时无法预览运行时间", nextRunAt: null }))
         .then((result) => {
           if (!active) return;
@@ -62,10 +78,15 @@ export function ScheduleTiming({ cron, onChange, onValidityChange }: {
     };
     if (delayMs === 0) {
       run();
-      return () => { active = false; };
+      return () => {
+        active = false;
+      };
     }
     const timer = window.setTimeout(run, delayMs);
-    return () => { active = false; window.clearTimeout(timer); };
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
   }, [cron, custom, onValidityChange]);
 
   const nextRunText = !current
@@ -73,7 +94,12 @@ export function ScheduleTiming({ cron, onChange, onValidityChange }: {
     : !current.valid
       ? current.error || "Cron 格式无效"
       : current.nextRunAt
-        ? new Date(current.nextRunAt).toLocaleString("zh-CN", { month: "long", day: "numeric", hour: "2-digit", minute: "2-digit" })
+        ? new Date(current.nextRunAt).toLocaleString("zh-CN", {
+            month: "long",
+            day: "numeric",
+            hour: "2-digit",
+            minute: "2-digit",
+          })
         : "未找到下次触发时间";
 
   return (
@@ -93,7 +119,11 @@ export function ScheduleTiming({ cron, onChange, onValidityChange }: {
               if (value !== "custom") onChange(cronFromTiming({ ...timing, frequency: value }));
             }}
           >
-            {Object.entries(FREQUENCIES).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+            {Object.entries(FREQUENCIES).map(([value, label]) => (
+              <option key={value} value={value}>
+                {label}
+              </option>
+            ))}
           </select>
         </label>
 
@@ -103,9 +133,15 @@ export function ScheduleTiming({ cron, onChange, onValidityChange }: {
             <select
               className="vl-sched-inline-select"
               value={timing.weekday}
-              onChange={(event) => onChange(cronFromTiming({ ...timing, weekday: Number(event.target.value) }))}
+              onChange={(event) =>
+                onChange(cronFromTiming({ ...timing, weekday: Number(event.target.value) }))
+              }
             >
-              {WEEKDAYS.map((label, index) => <option key={label} value={index}>{label}</option>)}
+              {WEEKDAYS.map((label, index) => (
+                <option key={label} value={index}>
+                  {label}
+                </option>
+              ))}
             </select>
           </label>
         )}
@@ -129,7 +165,11 @@ export function ScheduleTiming({ cron, onChange, onValidityChange }: {
               value={Number(timing.minute)}
               onChange={(event) => onChange(cronFromTiming({ ...timing, minute: event.target.value }))}
             >
-              {Array.from({ length: 60 }, (_, i) => <option key={i} value={i}>{String(i).padStart(2, "0")} 分</option>)}
+              {Array.from({ length: 60 }, (_, i) => (
+                <option key={i} value={i}>
+                  {String(i).padStart(2, "0")} 分
+                </option>
+              ))}
             </select>
           </label>
         ) : (
@@ -148,7 +188,11 @@ export function ScheduleTiming({ cron, onChange, onValidityChange }: {
 
         <div className="vl-sched-row vl-sched-next-row">
           <span className="vl-sched-row-k">下次触发</span>
-          <span className="vl-sched-next-val" role="status" data-invalid={current?.valid === false || undefined}>
+          <span
+            className="vl-sched-next-val"
+            role="status"
+            data-invalid={current?.valid === false || undefined}
+          >
             <span
               className={`vl-dot ${!current ? "is-muted" : current.valid ? "is-green" : "is-amber"}`}
               aria-hidden="true"

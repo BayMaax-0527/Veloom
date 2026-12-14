@@ -207,7 +207,11 @@ test("extractStructuredJson repairs fenced/prose-wrapped JSON, trailing commas, 
 
 test("CheckRegexBaseline enforces the frozen CJK regex burn-down ceiling", () => {
   const live = checkRegexBaseline(REPO_ROOT, MAX_CJK_REGEX_BASELINE);
-  assert.equal(live.exceeded, false, `Expected <= ${MAX_CJK_REGEX_BASELINE} CJK regexes, got ${live.totalCjkRegexes}`);
+  assert.equal(
+    live.exceeded,
+    false,
+    `Expected <= ${MAX_CJK_REGEX_BASELINE} CJK regexes, got ${live.totalCjkRegexes}`
+  );
   assert.ok(live.scannedFiles > 400);
   assert.ok(live.topFiles.length > 0);
 
@@ -230,7 +234,11 @@ test("PlatformAdapter normalizes darwin, win32, and linux behaviors deterministi
 
   const win = createPlatformAdapter(
     "win32",
-    { LOCALAPPDATA: "C:\\Users\\t\\AppData\\Local", APPDATA: "C:\\Users\\t\\AppData\\Roaming", COMSPEC: "cmd.exe" },
+    {
+      LOCALAPPDATA: "C:\\Users\\t\\AppData\\Local",
+      APPDATA: "C:\\Users\\t\\AppData\\Roaming",
+      COMSPEC: "cmd.exe",
+    },
     "C:\\Users\\t"
   );
   assert.equal(win.isWindows, true);
@@ -251,11 +259,17 @@ test("PlatformAdapter normalizes darwin, win32, and linux behaviors deterministi
   assert.equal(linux.whichCommand, "which");
   assert.equal(linux.supportsLoginItemSettings, false);
   assert.equal(
-    linux.supportsSecureKeyring({ isEncryptionAvailable: () => true, getSelectedStorageBackend: () => "basic_text" }),
+    linux.supportsSecureKeyring({
+      isEncryptionAvailable: () => true,
+      getSelectedStorageBackend: () => "basic_text",
+    }),
     false
   );
   assert.equal(
-    linux.supportsSecureKeyring({ isEncryptionAvailable: () => true, getSelectedStorageBackend: () => "gnome_libsecret" }),
+    linux.supportsSecureKeyring({
+      isEncryptionAvailable: () => true,
+      getSelectedStorageBackend: () => "gnome_libsecret",
+    }),
     true
   );
   assert.equal(linux.defaultShell(), "/bin/bash");
@@ -269,7 +283,12 @@ test("VerifyReleaseEnv validates semver, strict signing credentials, HTTPS feed 
   assert.ok(devReport.warnings.length > 0);
 
   // Strict macOS fails without signing/notarization env vars
-  const strictMacFail = verifyReleaseReadiness({ repoRoot: REPO_ROOT, target: "macos", strict: true, env: {} });
+  const strictMacFail = verifyReleaseReadiness({
+    repoRoot: REPO_ROOT,
+    target: "macos",
+    strict: true,
+    env: {},
+  });
   assert.equal(strictMacFail.status, "failed");
   assert.ok(strictMacFail.errors.length >= 2);
 
@@ -320,8 +339,12 @@ test("VerifyReleaseEnv validates semver, strict signing credentials, HTTPS feed 
 });
 
 test("Wave 4 structural budgets: MainRuntime, UseAppState, and UI index chunk stay within bounds", () => {
-  const mainRuntimeLines = readFileSync(join(REPO_ROOT, "apps/desktop/src/MainRuntime.ts"), "utf8").split("\n").length;
-  const useAppStateLines = readFileSync(join(REPO_ROOT, "packages/ui/src/app/UseAppState.ts"), "utf8").split("\n").length;
+  const mainRuntimeLines = readFileSync(join(REPO_ROOT, "apps/desktop/src/MainRuntime.ts"), "utf8").split(
+    "\n"
+  ).length;
+  const useAppStateLines = readFileSync(join(REPO_ROOT, "packages/ui/src/app/UseAppState.ts"), "utf8").split(
+    "\n"
+  ).length;
 
   assert.ok(mainRuntimeLines < 600, `MainRuntime.ts should stay < 600 lines (got ${mainRuntimeLines})`);
   assert.ok(useAppStateLines < 650, `UseAppState.ts should stay < 650 lines (got ${useAppStateLines})`);

@@ -38,11 +38,7 @@ import {
   type PluginsNavView,
 } from "./PluginsSidebar.js";
 import { BundleService, LoomPluginTools } from "./PluginBundleTools.js";
-import {
-  ActionMenu,
-  manualReason,
-  type ActivePluginDetail,
-} from "./PluginsWorkbenchHelpers.js";
+import { ActionMenu, manualReason, type ActivePluginDetail } from "./PluginsWorkbenchHelpers.js";
 import { PluginsWorkbenchDetailConfig } from "./PluginsWorkbenchDetailConfig.js";
 
 export interface PluginsWorkbenchDetailProps {
@@ -190,11 +186,8 @@ export function PluginsWorkbenchDetail({
 
     const entry = activeDetail.entry;
     const probe = authProbes[entry.key];
-    const effectiveState: PluginAuthState = !entry.enabled
-      ? "disabled"
-      : probe?.state ?? entry.authState;
-    const isChecking =
-      checkingAuth.has(entry.key) && checkingAuth.get(entry.key) === (probe ?? null);
+    const effectiveState: PluginAuthState = !entry.enabled ? "disabled" : (probe?.state ?? entry.authState);
+    const isChecking = checkingAuth.has(entry.key) && checkingAuth.get(entry.key) === (probe ?? null);
     const isLogging = loggingInKey === entry.key;
 
     if (!entry.enabled) {
@@ -481,11 +474,7 @@ export function PluginsWorkbenchDetail({
                   : "is-warn"
             }`}
           >
-            {activeProbe.state === "ready" ? (
-              <CheckCircle2 size={14} />
-            ) : (
-              <AlertCircle size={14} />
-            )}
+            {activeProbe.state === "ready" ? <CheckCircle2 size={14} /> : <AlertCircle size={14} />}
             <span>
               {activeProbe.accountLabel ? `${activeProbe.accountLabel} · ` : ""}
               {activeProbe.detail}

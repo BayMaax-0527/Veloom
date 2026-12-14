@@ -1,5 +1,10 @@
 import type { z } from "zod";
-import { fetchWithRetry, isRetryableFetchError, isRetryableHttpStatus, type FetchWithRetryParams } from "./ApiClientRetry.js";
+import {
+  fetchWithRetry,
+  isRetryableFetchError,
+  isRetryableHttpStatus,
+  type FetchWithRetryParams,
+} from "./ApiClientRetry.js";
 
 export type CircuitBreakerStatus = "closed" | "open" | "half_open";
 
@@ -234,8 +239,7 @@ function stripTrailingCommasOutsideStrings(input: string): string {
 }
 
 export type StructuredJsonResult<T> =
-  | { ok: true; value: T; repaired: boolean }
-  | { ok: false; error: string };
+  { ok: true; value: T; repaired: boolean } | { ok: false; error: string };
 
 /**
  * Deterministic structured JSON extractor & light repair middleware for LLM

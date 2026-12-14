@@ -1,10 +1,6 @@
 import { useCallback } from "react";
 import { buildBatchOfficePrompt } from "../../../shared/src/OfficeBatchPrompts.js";
-import type {
-  BatchOfficeActionKind,
-  FileEntry,
-  ProjectRecord,
-} from "../../../shared/src/Types.js";
+import type { BatchOfficeActionKind, FileEntry, ProjectRecord } from "../../../shared/src/Types.js";
 
 function stemOf(name: string): string {
   return name.replace(/\.[^.]+$/, "") || "文档";
@@ -66,14 +62,8 @@ export function useSpaceOfficeHandlers(params: {
   clearSelection: () => void;
   onOpenFullChat?: (promptText: string, filePath?: string, extraFilePaths?: string[]) => void;
 }) {
-  const {
-    project,
-    selectedFileEntries,
-    refreshFiles,
-    setStatusMessage,
-    clearSelection,
-    onOpenFullChat,
-  } = params;
+  const { project, selectedFileEntries, refreshFiles, setStatusMessage, clearSelection, onOpenFullChat } =
+    params;
 
   const handleBatchOfficeAction = useCallback(
     (action: BatchOfficeActionKind) => {

@@ -40,7 +40,6 @@ export function TodoUserDetailEditor({
   onChangeNotes,
   onSaveShortcut,
 }: TodoUserDetailEditorProps) {
-
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
       e.preventDefault();
@@ -49,18 +48,16 @@ export function TodoUserDetailEditor({
   };
 
   return (
-    <section
-      className="vl-todo-doc-sheet"
-      aria-label="编辑待办详情"
-      onKeyDown={handleKeyDown}
-    >
+    <section className="vl-todo-doc-sheet" aria-label="编辑待办详情" onKeyDown={handleKeyDown}>
       <input
-        type="text" autoFocus={creating}
+        type="text"
+        autoFocus={creating}
         className="vl-todo-doc-title-input"
         aria-label="待办标题"
         placeholder="输入待办标题…"
         disabled={isClosed || busy}
-        value={title} maxLength={500}
+        value={title}
+        maxLength={500}
         onChange={(e) => onChangeTitle(e.target.value)}
       />
 
@@ -89,8 +86,14 @@ export function TodoUserDetailEditor({
 
         <div className="vl-todo-doc-meta-item">
           <span className="vl-todo-doc-meta-label">截止</span>
-          <TodoDuePicker date={dueDate} time={dueTime} disabled={busy} closed={isClosed}
-            onDate={onChangeDueDate} onTime={onChangeDueTime}/>
+          <TodoDuePicker
+            date={dueDate}
+            time={dueTime}
+            disabled={busy}
+            closed={isClosed}
+            onDate={onChangeDueDate}
+            onTime={onChangeDueTime}
+          />
         </div>
       </div>
 
@@ -99,22 +102,25 @@ export function TodoUserDetailEditor({
         aria-label="待办说明与备注"
         disabled={isClosed || busy}
         placeholder="添加待办说明、关键背景或跟进记录…"
-        value={notes} maxLength={120000}
+        value={notes}
+        maxLength={120000}
         onChange={(e) => onChangeNotes(e.target.value)}
       />
 
-      {!creating && <div className="vl-todo-doc-foot">
-        {isClosed ? (
-          <span className="vl-todo-doc-status is-done">
-            <CheckCircle2 size={13} />
-            该待办已完成归档
-          </span>
-        ) : (
-          <span className="vl-todo-doc-status">
-            {saving ? "保存中…" : dirty ? "待自动保存…" : "已自动保存"}
-          </span>
-        )}
-      </div>}
+      {!creating && (
+        <div className="vl-todo-doc-foot">
+          {isClosed ? (
+            <span className="vl-todo-doc-status is-done">
+              <CheckCircle2 size={13} />
+              该待办已完成归档
+            </span>
+          ) : (
+            <span className="vl-todo-doc-status">
+              {saving ? "保存中…" : dirty ? "待自动保存…" : "已自动保存"}
+            </span>
+          )}
+        </div>
+      )}
     </section>
   );
 }

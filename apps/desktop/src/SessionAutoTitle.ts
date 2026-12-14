@@ -45,9 +45,7 @@ export function stripVeloomWrapperTags(raw: string): string {
 }
 
 function normalizeForComparison(text: string): string {
-  return text
-    .toLowerCase()
-    .replace(/[\s，,。.：:;；!！?？"'`~—\-_/\\()（）[\]【】<>《》「」『』]+/g, "");
+  return text.toLowerCase().replace(/[\s，,。.：:;；!！?？"'`~—\-_/\\()（）[\]【】<>《》「」『』]+/g, "");
 }
 
 function matchesCustomInstructionsLeak(candidate: string, customInstructions?: string | null): boolean {
@@ -122,7 +120,9 @@ export function assemblePromptContentBlocks(params: {
   // from the beginning of the first user turn never see Veloom's internal XML wrappers.
   const userText =
     params.text.trim() ||
-    (imageBlocks.length > 0 ? "请结合附带的图片内容进行说明与处理。" : "请结合附带的参考内容进行说明与处理。");
+    (imageBlocks.length > 0
+      ? "请结合附带的图片内容进行说明与处理。"
+      : "请结合附带的参考内容进行说明与处理。");
   const injectedParts: string[] = [];
   if (refLines.length > 0) {
     injectedParts.push(`<veloom_referenced_context>\n${refLines.join("\n\n")}\n</veloom_referenced_context>`);
@@ -167,7 +167,7 @@ function buildAutoTitleUserPrompt(params: {
     parts.push(`用户首轮提问：\n${userExcerpt}`);
   }
   const attNames = (params.attachments ?? [])
-    .filter(a => a.kind !== "loom_note")
+    .filter((a) => a.kind !== "loom_note")
     .slice(0, 4)
     .map((a) => (a.kind === "image" ? `[图片] ${a.name}` : a.name))
     .filter(Boolean);
@@ -175,8 +175,9 @@ function buildAutoTitleUserPrompt(params: {
     parts.push(`附带文件：${attNames.join("、")}`);
   }
   // A separate title request must not replay a matter label echoed in the model's answer.
-  const assistantExcerpt = params.attachments?.some(a => a.kind === "loom_note")
-    ? "" : params.assistantText.trim().slice(0, EXCERPT_MAX_CHARS);
+  const assistantExcerpt = params.attachments?.some((a) => a.kind === "loom_note")
+    ? ""
+    : params.assistantText.trim().slice(0, EXCERPT_MAX_CHARS);
   if (assistantExcerpt) {
     parts.push(`助手首轮回复摘要：\n${assistantExcerpt}`);
   }
@@ -207,7 +208,7 @@ export async function generateApiAutoSessionTitle(
 ): Promise<GenerateApiAutoSessionTitleResult> {
   const startedAt = Date.now();
   const modelId = params.modelId || params.profile.defaultModel || params.profile.models[0] || null;
-  const onlyMatter = params.attachments?.length && params.attachments.every(a => a.kind === "loom_note");
+  const onlyMatter = params.attachments?.length && params.attachments.every((a) => a.kind === "loom_note");
   if (!modelId || (onlyMatter && !stripVeloomWrapperTags(params.userText).trim())) {
     return { title: null, usage: null, durationMs: 0 };
   }

@@ -2,7 +2,18 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { lookupLimit } from "../../../packages/context-loom/src/core/Lookback.js";
 import { reviewOriginal } from "./CoreLookback.js";
 import { randomUUID } from "node:crypto";
-import { check, hash, matchesReportedModel, requireItem, selectionSchema, type Authorization, type Binding, type Request, type ReadIndex, type ReadPage } from "../../../packages/context-loom/src/core/Contracts.js";
+import {
+  check,
+  hash,
+  matchesReportedModel,
+  requireItem,
+  selectionSchema,
+  type Authorization,
+  type Binding,
+  type Request,
+  type ReadIndex,
+  type ReadPage,
+} from "../../../packages/context-loom/src/core/Contracts.js";
 import { PIPELINE_MAX_CALLS } from "../../../packages/context-loom/src/core/Pipeline.js";
 import type { CoreCall, CoreOptions, CoreSelection } from "../../../packages/shared/src/LoomCoreTypes.js";
 import type { MailAccountConfig } from "../../../packages/shared/src/OfficeConnectorTypes.js";
@@ -20,7 +31,12 @@ import { runCoreAcpCompletion } from "./CoreAcpModel.js";
 import { planReaders, sameReaders, selectedReader } from "./CoreRoutes.js";
 import { chatBinding, readChat } from "./CoreChatSource.js";
 import { calendarBinding, readCalendar } from "./CoreCalendar.js";
-import { autoDetectedLocalDwsPlugin, grantForBinding, listConnectorReads, readConnector } from "./CoreConnectors.js";
+import {
+  autoDetectedLocalDwsPlugin,
+  grantForBinding,
+  listConnectorReads,
+  readConnector,
+} from "./CoreConnectors.js";
 import { discoverOwnerIdentity, type DiscoveredIdentity } from "./CoreAutonomousSensor.js";
 import { program, safeConnectorCustomEnv } from "./CoreConnectorProcess.js";
 import { managedConnectorSearchDirs } from "./ManagedConnectorCli.js";
@@ -29,12 +45,15 @@ import { coreRoute, observeChatInstances } from "./CoreProvider.js";
 import type { HostJob, HostResult } from "./CoreWire.js";
 
 const identityCache = new WeakMap<object, { expiresAt: number; value: DiscoveredIdentity | null }>();
-const acpProviderCache = new WeakMap<object, {
-  sig: string;
-  expiresAt: number;
-  value?: ProviderInfo[];
-  inFlight?: Promise<ProviderInfo[]>;
-}>();
+const acpProviderCache = new WeakMap<
+  object,
+  {
+    sig: string;
+    expiresAt: number;
+    value?: ProviderInfo[];
+    inFlight?: Promise<ProviderInfo[]>;
+  }
+>();
 
 export function invalidateCoreAcpProviderCache(rt: MainRuntime): void {
   acpProviderCache.delete(rt);
@@ -54,12 +73,17 @@ async function cachedAcpProviders(rt: MainRuntime): Promise<ProviderInfo[]> {
     if (hit.inFlight) return hit.inFlight;
   }
   const inFlight = detectDesktopAcpProviders(rt, { onlyInstalledOrAdded: true, includeAuthStatus: false })
-    .catch((): ProviderInfo[] => hit?.sig === sig && hit.value ? hit.value : [])
+    .catch((): ProviderInfo[] => (hit?.sig === sig && hit.value ? hit.value : []))
     .then((list) => {
       acpProviderCache.set(rt, { sig, expiresAt: Date.now() + 15_000, value: list });
       return list;
     });
-  acpProviderCache.set(rt, { sig, expiresAt: hit?.expiresAt ?? 0, value: hit?.sig === sig ? hit.value : undefined, inFlight });
+  acpProviderCache.set(rt, {
+    sig,
+    expiresAt: hit?.expiresAt ?? 0,
+    value: hit?.sig === sig ? hit.value : undefined,
+    inFlight,
+  });
   return inFlight;
 }
 
@@ -69,9 +93,10 @@ export async function cachedSuggestedIdentity(
 ): Promise<DiscoveredIdentity | null> {
   const hit = identityCache.get(rt);
   if (hit && hit.expiresAt > Date.now()) return hit.value;
-  const allPlugins = typeof rt.configStore.listPlugins === "function"
-    ? await rt.configStore.listPlugins().catch(() => [])
-    : [];
+  const allPlugins =
+    typeof rt.configStore.listPlugins === "function"
+      ? await rt.configStore.listPlugins().catch(() => [])
+      : [];
   const autoDws = await autoDetectedLocalDwsPlugin(rt, allPlugins).catch(() => null);
   const plugins = autoDws ? [...allPlugins, autoDws] : allPlugins;
   const customEnv = safeConnectorCustomEnv(rt.cachedPreferences?.runtimeEnv?.customVars);
@@ -97,33 +122,57 @@ export function eligibleProject(dataDir: string, path: string) {
   const appData = dirname(dataDir);
   if (within(path, appData) || dirname(resolve(path)) === resolve(path)) return false;
   if (within(appData, path) && !within(join(dataDir, "personal-workspace"), path)) return false;
-  return !resolve(path).split(sep).some(n =>
-    /^(?:\.|node_modules$|looms?$|loom2$|loom-core$|VeloomLoom$|backups?$|auto-backups$|veloom-backup-)/i.test(n.normalize("NFKC")));
+  return !resolve(path)
+    .split(sep)
+    .some((n) =>
+      /^(?:\.|node_modules$|looms?$|loom2$|loom-core$|VeloomLoom$|backups?$|auto-backups$|veloom-backup-)/i.test(
+        n.normalize("NFKC")
+      )
+    );
 }
 
-export async function findAccess(rt: MainRuntime, selection: CoreSelection, revision: number, explicit: boolean,
-  previous?: Authorization) {
+export async function findAccess(
+  rt: MainRuntime,
+  selection: CoreSelection,
+  revision: number,
+  explicit: boolean,
+  previous?: Authorization
+) {
   const requested = selectionSchema.parse(selection);
   const prefs = rt.cachedPreferences;
-  const [profiles, accounts, { enabled, mailEnabled, calendarEnabled, excludedRoot }, acpProviders] = await Promise.all([
-    rt.configStore.listApiProfiles(), rt.configStore.listMailAccounts(), rt.configStore.loomSwitches(),
-    cachedAcpProviders(rt),
-  ]);
+  const [profiles, accounts, { enabled, mailEnabled, calendarEnabled, excludedRoot }, acpProviders] =
+    await Promise.all([
+      rt.configStore.listApiProfiles(),
+      rt.configStore.listMailAccounts(),
+      rt.configStore.loomSwitches(),
+      cachedAcpProviders(rt),
+    ]);
   const [feeds, discovery, suggestedIdentity] = await Promise.all([
     calendarEnabled ? rt.configStore.listCalendarFeeds() : [],
-    enabled ?
-      listConnectorReads(rt, requested.connectors) : { options: [], bindings: [] },
+    enabled ? listConnectorReads(rt, requested.connectors) : { options: [], bindings: [] },
     enabled && !requested.name.trim() ? cachedSuggestedIdentity(rt, accounts) : Promise.resolve(null),
   ]);
-  const calendars = feeds.filter(f => f.enabled).map(f => ({
-    id:f.id, name:f.name, kind:f.sourceKind, domain:f.domainScope ?? "work" as const,
-  }));
-  const chats = enabled ? rt.db.matterChatOptions?.() ?? [] : [];
-  const projects = rt.db.listProjects().filter(p => eligibleProject(rt.dataDir, p.path) && !excludedLocation(p.path, excludedRoot))
+  const calendars = feeds
+    .filter((f) => f.enabled)
+    .map((f) => ({
+      id: f.id,
+      name: f.name,
+      kind: f.sourceKind,
+      domain: f.domainScope ?? ("work" as const),
+    }));
+  const chats = enabled ? (rt.db.matterChatOptions?.() ?? []) : [];
+  const projects = rt.db
+    .listProjects()
+    .filter((p) => eligibleProject(rt.dataDir, p.path) && !excludedLocation(p.path, excludedRoot))
     .map(({ id, name, path }) => ({ id, name, path }));
-  const mail = accounts.filter(a => mailEnabled && a.enabled).map(({ id, name, email, hasPassword }) => ({
-    id, name, email, ...(!hasPassword ? { unavailable: "请在邮箱设置中补充密码或授权码" } : {}),
-  }));
+  const mail = accounts
+    .filter((a) => mailEnabled && a.enabled)
+    .map(({ id, name, email, hasPassword }) => ({
+      id,
+      name,
+      email,
+      ...(!hasPassword ? { unavailable: "请在邮箱设置中补充密码或授权码" } : {}),
+    }));
   const bindings: Binding[] = [];
   const missing: string[] = [];
   const absent = (kind: string) => {
@@ -134,55 +183,110 @@ export async function findAccess(rt: MainRuntime, selection: CoreSelection, revi
   // an account with changed server credentials must be explicitly selected again.
   const selected: CoreSelection = { ...requested, projectIds: [], mailIds: [] };
   const admit = (items: Binding[]) => {
-    if (previous && items.some(b => !previous.bindings.some(x => x.source === b.source &&
-        x.category === b.category && x.fingerprint === b.fingerprint && x.domain === b.domain && x.account === b.account))) {
+    if (
+      previous &&
+      items.some(
+        (b) =>
+          !previous.bindings.some(
+            (x) =>
+              x.source === b.source &&
+              x.category === b.category &&
+              x.fingerprint === b.fingerprint &&
+              x.domain === b.domain &&
+              x.account === b.account
+          )
+      )
+    ) {
       absent("来源身份已改变");
       return false;
     }
     bindings.push(...items);
     return true;
   };
-  const { personalProjectIds = [], officeProjectIds = [], busyCalendarIds = [], personalChatIds = [] } = requested;
-  check(officeProjectIds.every(id => requested.projectIds.includes(id)), "文档读取须在授权项目内");
-  check(busyCalendarIds.every(id => requested.calendarIds?.includes(id)), "忙闲时段须在授权日历内");
-  check(personalChatIds.every(id => requested.chatIds?.includes(id)), "个人对话须在授权范围内");
-  check(personalProjectIds.every(id => requested.projectIds.includes(id)), "个人项目须在授权范围内");
+  const {
+    personalProjectIds = [],
+    officeProjectIds = [],
+    busyCalendarIds = [],
+    personalChatIds = [],
+  } = requested;
+  check(
+    officeProjectIds.every((id) => requested.projectIds.includes(id)),
+    "文档读取须在授权项目内"
+  );
+  check(
+    busyCalendarIds.every((id) => requested.calendarIds?.includes(id)),
+    "忙闲时段须在授权日历内"
+  );
+  check(
+    personalChatIds.every((id) => requested.chatIds?.includes(id)),
+    "个人对话须在授权范围内"
+  );
+  check(
+    personalProjectIds.every((id) => requested.projectIds.includes(id)),
+    "个人项目须在授权范围内"
+  );
   for (const id of requested.projectIds) {
-    const project = projects.find(item => item.id === id);
-    if (!project) { absent("项目"); continue; }
-    try {
-      const binding = await projectBinding(project, personalProjectIds.includes(id) ? "personal" : "work", excludedRoot, officeProjectIds.includes(id));
-      if (admit([binding])) selected.projectIds.push(id);
+    const project = projects.find((item) => item.id === id);
+    if (!project) {
+      absent("项目");
+      continue;
     }
-    catch { absent("项目 " + project.name); }
+    try {
+      const binding = await projectBinding(
+        project,
+        personalProjectIds.includes(id) ? "personal" : "work",
+        excludedRoot,
+        officeProjectIds.includes(id)
+      );
+      if (admit([binding])) selected.projectIds.push(id);
+    } catch {
+      absent("项目 " + project.name);
+    }
   }
   for (const id of requested.mailIds) {
-    const account = accounts.find(a => mailEnabled && a.id === id && a.enabled);
-    if (!account) { absent("邮箱"); continue; }
-    if (!account.hasPassword) { absent("邮箱凭据"); continue; }
+    const account = accounts.find((a) => mailEnabled && a.id === id && a.enabled);
+    if (!account) {
+      absent("邮箱");
+      continue;
+    }
+    if (!account.hasPassword) {
+      absent("邮箱凭据");
+      continue;
+    }
     if (admit([mailBinding(account, "mail"), mailBinding(account, "sent")])) selected.mailIds.push(id);
   }
-  if (requested.officeProjectIds) selected.officeProjectIds = officeProjectIds.filter(id => selected.projectIds.includes(id));
+  if (requested.officeProjectIds)
+    selected.officeProjectIds = officeProjectIds.filter((id) => selected.projectIds.includes(id));
   if (requested.calendarIds) {
     selected.calendarIds = [];
     for (const id of requested.calendarIds) {
-      const feed = feeds.find(f => f.id === id && f.enabled);
-      if (!feed) { absent("日历"); continue; }
+      const feed = feeds.find((f) => f.id === id && f.enabled);
+      if (!feed) {
+        absent("日历");
+        continue;
+      }
       try {
-        const binding = calendarBinding(feed,busyCalendarIds.includes(id) ? "busy" : "details");
+        const binding = calendarBinding(feed, busyCalendarIds.includes(id) ? "busy" : "details");
         if (admit([binding])) selected.calendarIds.push(id);
-      } catch { absent("日历 " + feed.name); }
+      } catch {
+        absent("日历 " + feed.name);
+      }
     }
-    if (requested.busyCalendarIds) selected.busyCalendarIds = busyCalendarIds.filter(id => selected.calendarIds!.includes(id));
+    if (requested.busyCalendarIds)
+      selected.busyCalendarIds = busyCalendarIds.filter((id) => selected.calendarIds!.includes(id));
   }
   if (requested.chatIds) {
     selected.chatIds = [];
     for (const id of requested.chatIds) {
-      if (!chats.some(c => c.id === id)) { absent("对话"); continue; }
-      const b = chatBinding(rt.db,id,personalChatIds.includes(id) ? "personal" : "work");
+      if (!chats.some((c) => c.id === id)) {
+        absent("对话");
+        continue;
+      }
+      const b = chatBinding(rt.db, id, personalChatIds.includes(id) ? "personal" : "work");
       if (admit([b])) selected.chatIds.push(id);
     }
-    if (requested.personalChatIds) selected.personalChatIds = personalChatIds.filter(id => selected.chatIds!.includes(id));
+    if (requested.personalChatIds)
+      selected.personalChatIds = personalChatIds.filter((id) => selected.chatIds!.includes(id));
   }
   if (requested.connectors) {
     selected.connectors = [];
@@ -192,64 +296,118 @@ export async function findAccess(rt: MainRuntime, selection: CoreSelection, revi
     }
     if (discovery.bindings.length !== requested.connectors.length) absent("插件账号、版本或授权");
   }
-  if (requested.personalProjectIds) selected.personalProjectIds = personalProjectIds.filter(id => selected.projectIds.includes(id));
-  check(!requested.captureAttachments || requested.captures,"附件识别须在速记授权范围内");
-  if (requested.captures) selected.captures = admit([
-    captureBinding("work",requested.captureAttachments),captureBinding("personal",requested.captureAttachments),
-  ]);
+  if (requested.personalProjectIds)
+    selected.personalProjectIds = personalProjectIds.filter((id) => selected.projectIds.includes(id));
+  check(!requested.captureAttachments || requested.captures, "附件识别须在速记授权范围内");
+  if (requested.captures)
+    selected.captures = admit([
+      captureBinding("work", requested.captureAttachments),
+      captureBinding("personal", requested.captureAttachments),
+    ]);
   bindings.sort((a, b) => a.source.localeCompare(b.source));
   if (requested.paused) {
-    const ids = pairedTargets(bindings, requested.paused.filter(s => bindings.some(b => b.source === s))).sort();
+    const ids = pairedTargets(
+      bindings,
+      requested.paused.filter((s) => bindings.some((b) => b.source === s))
+    ).sort();
     selected.paused = ids;
     if (explicit) requested.paused = ids;
   }
   if (requested.readers) {
-    selected.readers = requested.readers.filter(r => bindings.some(b => !b.localOnly && b.source === r.source));
+    selected.readers = requested.readers.filter((r) =>
+      bindings.some((b) => !b.localOnly && b.source === r.source)
+    );
     if (explicit) requested.readers = selected.readers;
   }
   const routes = planReaders(prefs, profiles, requested, bindings, acpProviders);
   const { provider, profile, model, thoughtLevel, light } = routes.primary;
   const automation = requested.automation;
   const automaticEngine = explicit
-    ? automation && (automation.events || automation.cadence !== "manual" || automation.notifications) ? routes.engine : undefined
+    ? automation && (automation.events || automation.cadence !== "manual" || automation.notifications)
+      ? routes.engine
+      : undefined
     : previous?.automaticEngine;
-  const auth: Authorization = { selection: requested, revision, engine: routes.engine, models: routes.models, bindings,
-    ...(automaticEngine ? { automaticEngine } : {}) };
-  const scopeIssue = missing.length ? missing.length + " 个来源已离线、移除或身份改变。已暂停读取，请核对并重新保存范围。" : undefined;
+  const auth: Authorization = {
+    selection: requested,
+    revision,
+    engine: routes.engine,
+    models: routes.models,
+    bindings,
+    ...(automaticEngine ? { automaticEngine } : {}),
+  };
+  const scopeIssue = missing.length
+    ? missing.length + " 个来源已离线、移除或身份改变。已暂停读取，请核对并重新保存范围。"
+    : undefined;
   const unavailable = !enabled ? "脉络扩展已停用" : routes.primary.unavailable;
-  const sourceSelection = (b:Binding) => {
-    if (b.category==="cli" || b.category==="mcp") {
-      const grant = grantForBinding(b,selected.connectors ?? []);
-      return { selectionId:grant.instance,tool:grant.tool };
+  const sourceSelection = (b: Binding) => {
+    if (b.category === "cli" || b.category === "mcp") {
+      const grant = grantForBinding(b, selected.connectors ?? []);
+      return { selectionId: grant.instance, tool: grant.tool };
     }
     const kind = b.category;
-    if (kind==="mail" || kind==="sent") return { selectionId:accounts.find(a => mailBinding(a,kind).source===b.source)?.id };
-    return { selectionId:kind==="capture" ? "captures" : b.account };
+    if (kind === "mail" || kind === "sent")
+      return { selectionId: accounts.find((a) => mailBinding(a, kind).source === b.source)?.id };
+    return { selectionId: kind === "capture" ? "captures" : b.account };
   };
-  const sources = bindings.map(b => ({
+  const sources = bindings.map((b) => ({
     ...sourceSelection(b),
-    source:b.source, category:b.category, label:b.label, account:b.account, domain:b.domain,
-    paused:selected.paused?.includes(b.source), localOnly:b.localOnly,
-    canSignal: ["workspace","chat","capture"].includes(b.category) ||
+    source: b.source,
+    category: b.category,
+    label: b.label,
+    account: b.account,
+    domain: b.domain,
+    paused: selected.paused?.includes(b.source),
+    localOnly: b.localOnly,
+    canSignal:
+      ["workspace", "chat", "capture"].includes(b.category) ||
       ((b.category === "cli" || b.category === "mcp") &&
-        grantForBinding(b,selected.connectors ?? []).revision.endsWith(".1")),
-    unavailable:routes.approved.get(b.source)?.unavailable,
+        grantForBinding(b, selected.connectors ?? []).revision.endsWith(".1")),
+    unavailable: routes.approved.get(b.source)?.unavailable,
   }));
   const engines = [
-    ...profiles.filter(p => p.enabled && !p.credentialsUnavailable)
-      .map(p => ({ id:"api:" + p.id, label:p.name, models:[...new Set([p.defaultModel, ...p.models].filter(Boolean))] })),
-    ...acpProviders.filter(p => p.ready).map(p => {
-      const cached = rt.providerConfigCache?.anyState?.(p.id) ?? null;
-      const cachedModels = cached?.models?.map((m: { value: string }) => m.value).filter(Boolean) ?? [];
-      const models = [...new Set([...cachedModels, ...(cached?.currentModelId ? [cached.currentModelId] : []), "default"])];
-      return { id: p.id, label: p.label, models };
-    }),
+    ...profiles
+      .filter((p) => p.enabled && !p.credentialsUnavailable)
+      .map((p) => ({
+        id: "api:" + p.id,
+        label: p.name,
+        models: [...new Set([p.defaultModel, ...p.models].filter(Boolean))],
+      })),
+    ...acpProviders
+      .filter((p) => p.ready)
+      .map((p) => {
+        const cached = rt.providerConfigCache?.anyState?.(p.id) ?? null;
+        const cachedModels = cached?.models?.map((m: { value: string }) => m.value).filter(Boolean) ?? [];
+        const models = [
+          ...new Set([
+            ...cachedModels,
+            ...(cached?.currentModelId ? [cached.currentModelId] : []),
+            "default",
+          ]),
+        ];
+        return { id: p.id, label: p.label, models };
+      }),
   ];
-  const chatInstances = observeChatInstances(rt,profiles).ids;
-  const options: CoreOptions = { chatInstances, enabled, provider: provider ?? "", model, projects, mail,
-    calendars, chats, connectors:discovery.options, sources, engines, lightModel: light?.model, lightProvider:light?.provider,
-    selection: selected, revision, unavailable, scopeIssue,
-    ...(suggestedIdentity ? { suggestedIdentity } : {}) };
+  const chatInstances = observeChatInstances(rt, profiles).ids;
+  const options: CoreOptions = {
+    chatInstances,
+    enabled,
+    provider: provider ?? "",
+    model,
+    projects,
+    mail,
+    calendars,
+    chats,
+    connectors: discovery.options,
+    sources,
+    engines,
+    lightModel: light?.model,
+    lightProvider: light?.provider,
+    selection: selected,
+    revision,
+    unavailable,
+    scopeIssue,
+    ...(suggestedIdentity ? { suggestedIdentity } : {}),
+  };
   return { options, auth, enabled, missing, profile, provider, thoughtLevel, routes, excludedRoot };
 }
 export type Access = Awaited<ReturnType<typeof findAccess>> & { exportOrigins?: ReadonlySet<string> };
@@ -258,15 +416,23 @@ export class CoreBudgetError extends Error {}
 
 export function budget(rt: MainRuntime, automatic = true) {
   const preferences = rt.cachedPreferences.budget;
-  if (!preferences?.pauseBackgroundOnLimit ||
-      !((preferences.dailyLimitUsd ?? 0) > 0 || (preferences.monthlyLimitUsd ?? 0) > 0)) return;
+  if (
+    !preferences?.pauseBackgroundOnLimit ||
+    !((preferences.dailyLimitUsd ?? 0) > 0 || (preferences.monthlyLimitUsd ?? 0) > 0)
+  )
+    return;
   let status: ReturnType<typeof computeBudgetStatus>;
-  try { status = computeBudgetStatus(rt); }
-  catch { throw new CoreBudgetError("无法核对账本中的预算限额，请查看用量与预算"); }
+  try {
+    status = computeBudgetStatus(rt);
+  } catch {
+    throw new CoreBudgetError("无法核对账本中的预算限额，请查看用量与预算");
+  }
   if (isBackgroundPausedByBudget(status)) throw new CoreBudgetError("已达预算上限，请核对用量与预算");
   if (automatic && status.loomBudgetGap) {
     const period = status.loomBudgetGap === "daily" ? "今日" : "近 30 天";
-    throw new CoreBudgetError(period + "有脉络费用无法计入美元预算，无法核实剩余限额。已暂停自动更新，仍可手动更新。");
+    throw new CoreBudgetError(
+      period + "有脉络费用无法计入美元预算，无法核实剩余限额。已暂停自动更新，仍可手动更新。"
+    );
   }
 }
 
@@ -291,9 +457,13 @@ export class ReadSession {
   private readonly pendingSourceCalls = new Map<string, CoreCall[]>();
   private visionCalls = 0;
   private totalCalls = 0;
-  constructor(private readonly rt: MainRuntime, readonly access: Access,
+  constructor(
+    private readonly rt: MainRuntime,
+    readonly access: Access,
     private readonly captureIndex: CaptureIndex = new Map(),
-    private readonly focus?: string[], private readonly trigger = "manual") {}
+    private readonly focus?: string[],
+    private readonly trigger = "manual"
+  ) {}
   close() {
     clearTimeout(this.timer);
     this.controller.abort();
@@ -317,56 +487,91 @@ export class ReadSession {
     this.streams.delete(source);
     // Closing an async iterator alone waits for a blocked next(). Abort its underlying socket first.
     reader.controller.abort();
-    void reader.pages.then(pages => pages.return(undefined)).catch(() => {});
+    void reader.pages.then((pages) => pages.return(undefined)).catch(() => {});
   }
-  private async stream(b: Binding, until: string, signal: AbortSignal, known: ReadIndex, priority?: string[]) {
+  private async stream(
+    b: Binding,
+    until: string,
+    signal: AbortSignal,
+    known: ReadIndex,
+    priority?: string[]
+  ) {
     const { rt, access } = this;
     check(Date.parse(until) <= Date.now(), "超出授权时点");
     if (b.category === "capture") {
       const mode = access.auth.selection.captureAttachments;
       const engine = access.auth.models?.readers[b.source];
-      return readCaptures(b,rt.dataDir,until,signal,known,this.captureIndex,this.days,{
-        mode,engine,exportOrigins:access.exportOrigins,budget:this.captureBudget,
-        visual:mode === "vision" && !b.localOnly ? async (jpeg,part) => {
-          check(++this.visionCalls <= 4, "本轮识图调用已达上限");
-          const response = await this.complete(visionRequest(b.source),part,jpeg,false,b.source);
-          await this.revalidate(part);
-          return visionText(response);
-        } : undefined,
+      return readCaptures(b, rt.dataDir, until, signal, known, this.captureIndex, this.days, {
+        mode,
+        engine,
+        exportOrigins: access.exportOrigins,
+        budget: this.captureBudget,
+        visual:
+          mode === "vision" && !b.localOnly
+            ? async (jpeg, part) => {
+                check(++this.visionCalls <= 4, "本轮识图调用已达上限");
+                const response = await this.complete(visionRequest(b.source), part, jpeg, false, b.source);
+                await this.revalidate(part);
+                return visionText(response);
+              }
+            : undefined,
       });
     }
     if (b.category === "workspace") {
-      const project = requireItem(access.options.projects.find(p => p.id === b.account));
-      return readProject(b, project, until, signal, known, access.excludedRoot,
-        access.auth.selection.officeProjectIds?.includes(project.id), access.exportOrigins, priority);
+      const project = requireItem(access.options.projects.find((p) => p.id === b.account));
+      return readProject(
+        b,
+        project,
+        until,
+        signal,
+        known,
+        access.excludedRoot,
+        access.auth.selection.officeProjectIds?.includes(project.id),
+        access.exportOrigins,
+        priority
+      );
     }
     if (b.category === "calendar") {
       const feeds = await rt.configStore.listCalendarFeeds();
-      const feed = requireItem(feeds.find(f => f.enabled && f.id === b.account), "日历选择已改变");
-      return readCalendar(feed,b,until,signal,known);
+      const feed = requireItem(
+        feeds.find((f) => f.enabled && f.id === b.account),
+        "日历选择已改变"
+      );
+      return readCalendar(feed, b, until, signal, known);
     }
-    if (b.category === "chat") return readChat(rt.db,b,until,signal,known);
+    if (b.category === "chat") return readChat(rt.db, b, until, signal, known);
     if (b.category === "cli" || b.category === "mcp") {
-      const grant = grantForBinding(b,access.auth.selection.connectors ?? []);
-      const ownerName = access.auth.selection.name.trim() || access.options.suggestedIdentity?.name || undefined;
+      const grant = grantForBinding(b, access.auth.selection.connectors ?? []);
+      const ownerName =
+        access.auth.selection.name.trim() || access.options.suggestedIdentity?.name || undefined;
       return readConnector(rt, b, grant, until, signal, known, () => this.revalidate(signal), priority, {
         ownerName,
-        complete: (req, callSignal) => this.complete({ ...req, source: b.source }, callSignal, undefined, false, b.source),
+        complete: (req, callSignal) =>
+          this.complete({ ...req, source: b.source }, callSignal, undefined, false, b.source),
       });
     }
     const category = b.category;
     const accounts = await rt.configStore.listMailAccountsWithSecrets();
-    const account = requireItem(accounts.find((a: MailAccountConfig) => a.enabled &&
-      mailBinding(a, category).source === b.source), "邮箱已撤权");
+    const account = requireItem(
+      accounts.find((a: MailAccountConfig) => a.enabled && mailBinding(a, category).source === b.source),
+      "邮箱已撤权"
+    );
     signal.throwIfAborted();
     return readMailbox(account, b, until, signal, known);
   }
   private async revalidate(signal: AbortSignal) {
     signal.throwIfAborted();
-    const { rt, access: {auth} } = this;
+    const {
+      rt,
+      access: { auth },
+    } = this;
     const current = await findAccess(rt, auth.selection, auth.revision, false, auth);
     signal.throwIfAborted();
-    if (current.options.unavailable || hash(current.auth) !== hash(auth) || !sameReaders(this.access.routes,current.routes)) {
+    if (
+      current.options.unavailable ||
+      hash(current.auth) !== hash(auth) ||
+      !sameReaders(this.access.routes, current.routes)
+    ) {
       // A restored configuration cannot revalidate a capability that has already been revoked.
       this.close();
       throw new Error("身份、范围或模型配置已经改变，旧授权失效");
@@ -384,35 +589,56 @@ export class ReadSession {
     if (query.kind === "check") return;
     if (query.kind === "lookback") {
       const { binding, target, until } = query;
-      const selected = requireItem(auth.bindings.find(b => b.source === binding.source && hash(b) === hash(binding)),
-        "历史原件不在当前授权内");
-      check(!selected.localOnly && !auth.selection.paused?.includes(selected.source) &&
-        (!this.focus || this.focus.includes(selected.source)), "来源已暂停或不在本轮范围");
+      const selected = requireItem(
+        auth.bindings.find((b) => b.source === binding.source && hash(b) === hash(binding)),
+        "历史原件不在当前授权内"
+      );
+      check(
+        !selected.localOnly &&
+          !auth.selection.paused?.includes(selected.source) &&
+          (!this.focus || this.focus.includes(selected.source)),
+        "来源已暂停或不在本轮范围"
+      );
       check(this.reviewed.size < lookupLimit && !this.reviewed.has(target.origin), "已达到本轮定向核对上限");
       this.reviewed.add(target.origin);
-      const part = AbortSignal.any([signal,AbortSignal.timeout(10000)]);
-      const result = await reviewOriginal(rt,access,selected,target,until,part,() => this.revalidate(part));
+      const part = AbortSignal.any([signal, AbortSignal.timeout(10000)]);
+      const result = await reviewOriginal(rt, access, selected, target, until, part, () =>
+        this.revalidate(part)
+      );
       await this.revalidate(part);
       return result;
     }
     if (query.kind === "pull") {
       const { binding, until } = query;
       const source = binding.source;
-      const selected = requireItem(auth.bindings.find(b => b.source === source && hash(b) === hash(binding)),
-        "来源不在授权范围");
-      check(!auth.selection.paused?.includes(source) && (!this.focus || this.focus.includes(source)), "该来源已暂停或不在本轮范围");
+      const selected = requireItem(
+        auth.bindings.find((b) => b.source === source && hash(b) === hash(binding)),
+        "来源不在授权范围"
+      );
+      check(
+        !auth.selection.paused?.includes(source) && (!this.focus || this.focus.includes(source)),
+        "该来源已暂停或不在本轮范围"
+      );
       let reader = this.streams.get(source);
       if (!reader) {
         check(!query.cursor, "分页读取缺少起始页");
         const controller = new AbortController();
-        check(!query.priority || query.priority.length <= 32 && query.priority.every(id => /^[a-f0-9]{32}$/.test(id)),
-          "事件线索格式错误");
+        check(
+          !query.priority ||
+            (query.priority.length <= 32 && query.priority.every((id) => /^[a-f0-9]{32}$/.test(id))),
+          "事件线索格式错误"
+        );
         const pages = this.stream(selected, until, controller.signal, query.known ?? [], query.priority);
         reader = { controller, pages, until, cursor: "", busy: false };
         this.streams.set(source, reader);
       }
-      check(!reader.busy && reader.cursor === query.cursor && until === reader.until &&
-        (!query.cursor || query.known === undefined && query.priority === undefined), "读取凭证与当前分页不匹配");
+      check(
+        !reader.busy &&
+          reader.cursor === query.cursor &&
+          until === reader.until &&
+          (!query.cursor || (query.known === undefined && query.priority === undefined)),
+        "读取凭证与当前分页不匹配"
+      );
       reader.busy = true;
       // A worker timeout belongs to this source only. Cancelling the whole run still closes every reader.
       const stop = () => this.release(source, reader);
@@ -437,28 +663,48 @@ export class ReadSession {
         signal.removeEventListener("abort", stop);
       }
     }
-    check(query.kind === "infer" && ["S1", "S2", "S3", "S4"].includes(query.request?.stage) &&
-      query.request.hash === hash(query.request.stage, query.request.system, query.request.input),
-      "推理请求与当前阶段或输入不匹配");
+    check(
+      query.kind === "infer" &&
+        ["S1", "S2", "S3", "S4"].includes(query.request?.stage) &&
+        query.request.hash === hash(query.request.stage, query.request.system, query.request.input),
+      "推理请求与当前阶段或输入不匹配"
+    );
     const { source, stage } = query.request;
     if (stage === "S1" && (source || auth.bindings.length)) {
-      check(source && (!this.focus || this.focus.includes(source)) && !auth.selection.paused?.includes(source) &&
-        auth.bindings.some(b => b.source === source && !b.localOnly), "来源不允许交给初筛模型");
+      check(
+        source &&
+          (!this.focus || this.focus.includes(source)) &&
+          !auth.selection.paused?.includes(source) &&
+          auth.bindings.some((b) => b.source === source && !b.localOnly),
+        "来源不允许交给初筛模型"
+      );
     } else check(!source, "不允许按来源改派关联或判断模型");
-    return this.complete(query.request,signal);
+    return this.complete(query.request, signal);
   }
-  private async complete(request: Request, signal: AbortSignal, jpeg?: string, skipPreRevalidate = false, s0Source?: string) {
+  private async complete(
+    request: Request,
+    signal: AbortSignal,
+    jpeg?: string,
+    skipPreRevalidate = false,
+    s0Source?: string
+  ) {
     check(++this.totalCalls <= PIPELINE_MAX_CALLS, "已达到单轮模型调用上限");
-    const { stage,source } = request;
-    const { rt,access,token } = this;
-    const route = stage === "S1" ? selectedReader(access.routes,source) : coreRoute(access.routes.primary,stage);
+    const { stage, source } = request;
+    const { rt, access, token } = this;
+    const route =
+      stage === "S1" ? selectedReader(access.routes, source) : coreRoute(access.routes.primary, stage);
     const { model, provider } = route;
     const automatic = this.trigger !== "manual" && this.trigger !== "retry";
     budget(rt, automatic);
     const start = Date.now();
-    const identity = { providerId: provider, modelId: model, sessionId: "loom:" + token,
-      source: automatic ? "loom_auto" : "loom_manual" } as const;
-    let dispatched = false, received = false;
+    const identity = {
+      providerId: provider,
+      modelId: model,
+      sessionId: "loom:" + token,
+      source: automatic ? "loom_auto" : "loom_manual",
+    } as const;
+    let dispatched = false,
+      received = false;
     const send: typeof fetch = (url, init) => {
       // Check again after asynchronous authorization, immediately before the actual dispatch.
       budget(rt, automatic);
@@ -477,15 +723,28 @@ export class ReadSession {
       return runCoreAcpCompletion(rt, targetRoute, req, callSignal, onUsage, img);
     };
     try {
-      const result = await coreEngineCompletion(route, request, signal, send, (res, charge) => {
-        received = true;
-        rt.db.recordUsageEvent({
-          ...identity, durationMs: Date.now() - start,
-          inputTokens: res.inputTokens, outputTokens: res.outputTokens,
-          totalTokens: res.tokens, tokensReported: res.tokens != null,
-          costAmount: charge?.amount ?? null, costCurrency: charge?.currency ?? null,
-        });
-      }, skipPreRevalidate ? undefined : () => this.revalidate(signal), jpeg, acpRunner);
+      const result = await coreEngineCompletion(
+        route,
+        request,
+        signal,
+        send,
+        (res, charge) => {
+          received = true;
+          rt.db.recordUsageEvent({
+            ...identity,
+            durationMs: Date.now() - start,
+            inputTokens: res.inputTokens,
+            outputTokens: res.outputTokens,
+            totalTokens: res.tokens,
+            tokensReported: res.tokens != null,
+            costAmount: charge?.amount ?? null,
+            costCurrency: charge?.currency ?? null,
+          });
+        },
+        skipPreRevalidate ? undefined : () => this.revalidate(signal),
+        jpeg,
+        acpRunner
+      );
       if (s0Source) {
         const verifiedModel = matchesReportedModel(model, result.reported);
         const rejectedReason = !verifiedModel ? "无法核实响应模型，已停止本次读取规划" : result.rejected;

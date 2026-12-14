@@ -88,7 +88,12 @@ export const DEFAULT_IPC_ARGS_SCHEMAS: Readonly<Record<string, z.ZodTypeAny>> = 
       baseUrl: z.string(),
     }),
   ]),
-  "veloom:sessions:create": z.tuple([nonEmptyStr, nonEmptyStr, z.string().optional(), z.enum(["fresh"]).optional()]),
+  "veloom:sessions:create": z.tuple([
+    nonEmptyStr,
+    nonEmptyStr,
+    z.string().optional(),
+    z.enum(["fresh"]).optional(),
+  ]),
   "veloom:sessions:updateOrg": z.tuple([nonEmptyStr, looseObj]),
   "veloom:sessions:updateConfig": z.tuple([nonEmptyStr, looseObj]),
   "veloom:sessions:exportMarkdown": z.tuple([

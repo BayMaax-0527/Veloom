@@ -60,7 +60,9 @@ export function useAppState() {
     if (resolved) pushFloatingToast(resolved);
   }, []);
   const [errorText, setErrorText] = useState<string | null>(null);
-  const [messageTarget, setMessageTarget] = useState<{ sessionId: string; id: string; query: string } | null>(null);
+  const [messageTarget, setMessageTarget] = useState<{ sessionId: string; id: string; query: string } | null>(
+    null
+  );
   const [drafts, setDrafts] = useState<CanvasDraftRecord[]>([]);
   const [inlineAiTasksByFile, setInlineAiTasksByFile] = useState<Record<string, InlineAiTaskState>>({});
 
@@ -69,7 +71,9 @@ export function useAppState() {
   const [draftThoughtLevel, setDraftThoughtLevel] = useState<string | null>(null);
   const [draftModeId, setDraftModeId] = useState<string | null>(null);
   const [draftLoomRef, setDraftLoomRef] = useState<boolean>(false);
-  const [providerConfigs, setProviderConfigs] = useState<Partial<Record<ProviderId, ProviderConfigState>>>({});
+  const [providerConfigs, setProviderConfigs] = useState<Partial<Record<ProviderId, ProviderConfigState>>>(
+    {}
+  );
   const [loadingConfig, setLoadingConfig] = useState(false);
 
   // Sync draft defaults when preferences load or change (only affects unsent draft before session creation)
@@ -82,7 +86,11 @@ export function useAppState() {
   }, [draftProviderId, prefs.preferences.defaultModesByProvider]);
 
   const { input, edit: setInput, restore: restoreText } = useChatText(activeProjectId, activeSessionId);
-  const { input: actualQuickInput, edit: updateQuickInput, restore: restoreQuickText } = useChatText(activeProjectId, activeSessionId, true);
+  const {
+    input: actualQuickInput,
+    edit: updateQuickInput,
+    restore: restoreQuickText,
+  } = useChatText(activeProjectId, activeSessionId, true);
   const rightPane = useRightPaneState(activeProjectId);
 
   useEffect(() => {
@@ -150,10 +158,13 @@ export function useAppState() {
   const recordVisitRef = useRef<() => void>(() => {});
   const navigateRef = useRef<(tab: AppNavTab) => void>(() => {});
 
-  const handleSelectChatWithPrompt = useCallback((promptText: string) => {
-    setInput(promptText);
-    navigateRef.current("chat");
-  }, [setInput]);
+  const handleSelectChatWithPrompt = useCallback(
+    (promptText: string) => {
+      setInput(promptText);
+      navigateRef.current("chat");
+    },
+    [setInput]
+  );
 
   const loom = useLoomState({
     activeProjectId,
@@ -164,15 +175,31 @@ export function useAppState() {
     setSessionToast,
   });
 
-  const { access, attachments, setAttachments, suggestion, dismiss, quickAttachments, setQuickAttachments, quickSuggestion, dismissQuick, quickSources, setQuickSources } =
-    useMatterDrafts(activeProjectId, activeSessionId, loom.loom2Snapshot);
+  const {
+    access,
+    attachments,
+    setAttachments,
+    suggestion,
+    dismiss,
+    quickAttachments,
+    setQuickAttachments,
+    quickSuggestion,
+    dismissQuick,
+    quickSources,
+    setQuickSources,
+  } = useMatterDrafts(activeProjectId, activeSessionId, loom.loom2Snapshot);
   // The editable suggestion belongs to the live selection, never to the persisted text draft.
   const matterSuggestion = input ? undefined : suggestion;
   const quickInput = actualQuickInput || quickSuggestion || "";
-  const setQuickInput = useCallback<typeof updateQuickInput>(change => {
-    if (quickSuggestion) dismissQuick();
-    updateQuickInput(prev => typeof change==="function" ? change(prev || quickSuggestion || "") : change);
-  }, [updateQuickInput,quickSuggestion,dismissQuick]);
+  const setQuickInput = useCallback<typeof updateQuickInput>(
+    (change) => {
+      if (quickSuggestion) dismissQuick();
+      updateQuickInput((prev) =>
+        typeof change === "function" ? change(prev || quickSuggestion || "") : change
+      );
+    },
+    [updateQuickInput, quickSuggestion, dismissQuick]
+  );
 
   const stream = useChatStreamEvents({
     activeProjectId,
@@ -199,14 +226,18 @@ export function useAppState() {
     void window.veloom.quickInbox?.setActiveProject(activeProjectId).catch(() => {});
   }, [activeProjectId]);
 
-  const activeLiveTurn = activeSessionId ? stream.liveTurns[activeSessionId] ?? null : null;
+  const activeLiveTurn = activeSessionId ? (stream.liveTurns[activeSessionId] ?? null) : null;
   const isStreaming = activeLiveTurn !== null;
   const streamingSessionId = useMemo(() => Object.keys(stream.liveTurns)[0] ?? null, [stream.liveTurns]);
-  const pendingPermission = activeSessionId ? stream.pendingPermissionsBySession[activeSessionId]?.[0] ?? null : null;
-  const pendingElicitationQueue = activeSessionId ? stream.pendingElicitationsBySession[activeSessionId] ?? [] : [];
+  const pendingPermission = activeSessionId
+    ? (stream.pendingPermissionsBySession[activeSessionId]?.[0] ?? null)
+    : null;
+  const pendingElicitationQueue = activeSessionId
+    ? (stream.pendingElicitationsBySession[activeSessionId] ?? [])
+    : [];
   const pendingElicitation = pendingElicitationQueue[0] ?? null;
   const pendingElicitationCount = pendingElicitationQueue.length;
-  const activeUsage = activeSessionId ? stream.sessionUsages[activeSessionId] ?? null : null;
+  const activeUsage = activeSessionId ? (stream.sessionUsages[activeSessionId] ?? null) : null;
 
   const handleElicitationDecision = useCallback(
     async (requestId: string, decision: ElicitationDecisionPayload) => {
@@ -254,8 +285,8 @@ export function useAppState() {
     loomHighlightedAnchorId: loom.loomHighlightedAnchorId,
     setLoomHighlightedAnchorId: loom.setLoomHighlightedAnchorId,
     loomDocReturnTarget: loom.loomDocReturnTarget,
-    loomFocusedCoreId: loom.loomStarMapMode==="focus" ? loom.loomFocusedCoreId : null,
-    restoreLoomFocus: id => {
+    loomFocusedCoreId: loom.loomStarMapMode === "focus" ? loom.loomFocusedCoreId : null,
+    restoreLoomFocus: (id) => {
       loom.setLoomStarMapMode(id ? "focus" : "panorama");
       loom.setLoomFocusedCoreId(id);
     },
@@ -305,15 +336,30 @@ export function useAppState() {
   recordVisitRef.current = nav.recordVisit;
   navigateRef.current = nav.setNavTab;
 
-  const editInput = useCallback<typeof setInput>(change => {
-    if (activeSessionRef.current !== activeSessionId || nav.displayedProjectId.current !== activeProjectId) return;
-    if (suggestion) dismiss();
-    setInput(prev => typeof change === "function" ? change(prev || matterSuggestion || "") : change);
-  }, [activeSessionId, activeProjectId, nav.displayedProjectId, matterSuggestion, suggestion, dismiss, setInput]);
-  const insertChatPrompt = useCallback((prompt: string, note?: PromptAttachment) => {
-    if (note) setAttachments(prev => addReference(prev, note), input ? undefined : prompt);
-    else editInput(insertWelcomePrompt(input, prompt));
-  }, [input, editInput, setAttachments]);
+  const editInput = useCallback<typeof setInput>(
+    (change) => {
+      if (activeSessionRef.current !== activeSessionId || nav.displayedProjectId.current !== activeProjectId)
+        return;
+      if (suggestion) dismiss();
+      setInput((prev) => (typeof change === "function" ? change(prev || matterSuggestion || "") : change));
+    },
+    [
+      activeSessionId,
+      activeProjectId,
+      nav.displayedProjectId,
+      matterSuggestion,
+      suggestion,
+      dismiss,
+      setInput,
+    ]
+  );
+  const insertChatPrompt = useCallback(
+    (prompt: string, note?: PromptAttachment) => {
+      if (note) setAttachments((prev) => addReference(prev, note), input ? undefined : prompt);
+      else editInput(insertWelcomePrompt(input, prompt));
+    },
+    [input, editInput, setAttachments]
+  );
 
   const scroll = useChatScroll({
     navTab,
@@ -363,7 +409,7 @@ export function useAppState() {
   const activeAvailableCommands =
     activeSessionId && stream.commandsBySession[activeSessionId]?.providerId === currentProviderId
       ? stream.commandsBySession[activeSessionId]!.commands
-      : currentProviderConfig?.commands ?? [];
+      : (currentProviderConfig?.commands ?? []);
   const hasNativeCompactCommand =
     !currentProviderId.startsWith("api:") &&
     activeAvailableCommands.some((cmd) => cmd.name.trim().replace(/^\/+/, "").toLowerCase() === "compact");

@@ -1,9 +1,5 @@
 import type React from "react";
-import type {
-  ConversationOrganization,
-  ProjectRecord,
-  SessionRecord,
-} from "../../../shared/src/Types.js";
+import type { ConversationOrganization, ProjectRecord, SessionRecord } from "../../../shared/src/Types.js";
 import { UnifiedSidebar } from "../components/UnifiedSidebar.js";
 import type { AppNavTab } from "./AppTypes.js";
 

@@ -10,11 +10,7 @@ import {
 import { useEditorDraft } from "../EditorDrafts.js";
 import { useDebouncedAutoSave, type AutoSaveScope } from "../AutoSaveRegistry.js";
 import { exportMindMapToFile, type MindMapExportFormat } from "./Export.js";
-import {
-  makeId,
-  type InteractionMode,
-  type RelationSelection,
-} from "./MindMapTypes.js";
+import { makeId, type InteractionMode, type RelationSelection } from "./MindMapTypes.js";
 
 export interface UseMindMapDocumentParams {
   filePath: string;
@@ -66,13 +62,21 @@ export function useMindMapDocument(params: UseMindMapDocumentParams) {
   const [noteId, setNoteId] = useState<string | null>(null);
   const noteChangedRef = useRef(false);
   const [relation, setRelation] = useState<RelationSelection | null>(null);
-  const inlineField = typing ? "node:" + typing.id : relation?.point ? relation.kind + ":" + relation.id : null;
-  useLayoutEffect(() => { textStart.current = null; }, [inlineField]);
+  const inlineField = typing
+    ? "node:" + typing.id
+    : relation?.point
+      ? relation.kind + ":" + relation.id
+      : null;
+  useLayoutEffect(() => {
+    textStart.current = null;
+  }, [inlineField]);
   const [mode, setMode] = useState<InteractionMode>(null);
   const [exporting, setExporting] = useState(false);
   const imageTargetIdRef = useRef<string | null>(null);
 
-  useEffect(() => { setEditMode(initialMode); }, [initialMode]);
+  useEffect(() => {
+    setEditMode(initialMode);
+  }, [initialMode]);
   useEffect(() => {
     if (disk.current === rawContent) return;
     disk.current = rawContent;
@@ -98,22 +102,28 @@ export function useMindMapDocument(params: UseMindMapDocumentParams) {
   const primaryNodeId = selected[0] ?? doc.rootId;
   const primaryNode: MindMapNode | null = doc.nodes[primaryNodeId] ?? doc.nodes[doc.rootId] ?? null;
 
-  const remember = useCallback((next: MindMapDocument) => {
-    liveDoc.current = next;
-    setDoc(next);
-    recovery.record(JSON.stringify(next, null, 2));
-    setDirty(true);
-  }, [recovery.record]);
+  const remember = useCallback(
+    (next: MindMapDocument) => {
+      liveDoc.current = next;
+      setDoc(next);
+      recovery.record(JSON.stringify(next, null, 2));
+      setDirty(true);
+    },
+    [recovery.record]
+  );
 
-  const commitDoc = useCallback((next: MindMapDocument, recordHistory = true) => {
-    const previous = liveDoc.current;
-    if (next === previous) return;
-    if (recordHistory) {
-      setPast((p) => [...p.slice(-29), previous]);
-      setFuture([]);
-    }
-    remember({ ...next, updatedAt: new Date().toISOString() });
-  }, [remember]);
+  const commitDoc = useCallback(
+    (next: MindMapDocument, recordHistory = true) => {
+      const previous = liveDoc.current;
+      if (next === previous) return;
+      if (recordHistory) {
+        setPast((p) => [...p.slice(-29), previous]);
+        setFuture([]);
+      }
+      remember({ ...next, updatedAt: new Date().toISOString() });
+    },
+    [remember]
+  );
 
   const updateNode = useCallback(
     (base: MindMapDocument, nodeId: string, updater: (n: MindMapNode) => MindMapNode): MindMapDocument => {
@@ -129,17 +139,20 @@ export function useMindMapDocument(params: UseMindMapDocumentParams) {
     []
   );
 
-  const changeInlineText = useCallback((next: MindMapDocument) => {
-    const first = !textStart.current;
-    if (first) textStart.current = { doc: liveDoc.current, dirty, future };
-    commitDoc(next, first);
-  }, [commitDoc, dirty, future]);
+  const changeInlineText = useCallback(
+    (next: MindMapDocument) => {
+      const first = !textStart.current;
+      if (first) textStart.current = { doc: liveDoc.current, dirty, future };
+      commitDoc(next, first);
+    },
+    [commitDoc, dirty, future]
+  );
 
   const cancelInlineText = useCallback(() => {
     const start = textStart.current;
     if (!start) return;
     textStart.current = null;
-    setPast((history) => history[history.length - 1] === start.doc ? history.slice(0, -1) : history);
+    setPast((history) => (history[history.length - 1] === start.doc ? history.slice(0, -1) : history));
     setFuture(start.future);
     if (start.dirty) {
       remember(start.doc);
@@ -312,7 +325,8 @@ export function useMindMapDocument(params: UseMindMapDocumentParams) {
     const nextFrames = doc.frames
       .map((f) => ({ ...f, ids: f.ids.filter((id) => !dropped.has(id)) }))
       .filter((f) => f.ids.length >= 2);
-    const fallbackSel = primaryNode?.parentId && !dropped.has(primaryNode.parentId) ? primaryNode.parentId : doc.rootId;
+    const fallbackSel =
+      primaryNode?.parentId && !dropped.has(primaryNode.parentId) ? primaryNode.parentId : doc.rootId;
 
     commitDoc({ ...doc, nodes: nextNodes, links: nextLinks, frames: nextFrames });
     setSelected([fallbackSel]);
@@ -381,30 +395,42 @@ export function useMindMapDocument(params: UseMindMapDocumentParams) {
     [doc.nodes, flushTypingToDoc, commitDoc, setNotice]
   );
 
-  const changeCaption = useCallback((text: string) => {
-    if (!relation?.point) return;
-    const base = liveDoc.current;
-    const label = text.trim().slice(0, 60);
-    if (relation.kind === "frame") {
-      const frame = base.frames.find((f) => f.id === relation.id);
-      if (frame && frame.name !== label) {
-        changeInlineText({ ...base, frames: base.frames.map((f) => f === frame ? { ...f, name: label } : f) });
+  const changeCaption = useCallback(
+    (text: string) => {
+      if (!relation?.point) return;
+      const base = liveDoc.current;
+      const label = text.trim().slice(0, 60);
+      if (relation.kind === "frame") {
+        const frame = base.frames.find((f) => f.id === relation.id);
+        if (frame && frame.name !== label) {
+          changeInlineText({
+            ...base,
+            frames: base.frames.map((f) => (f === frame ? { ...f, name: label } : f)),
+          });
+        }
+      } else if (relation.kind === "link") {
+        const link = base.links.find((l) => l.id === relation.id);
+        if (link && (link.label ?? "") !== label) {
+          changeInlineText({
+            ...base,
+            links: base.links.map((l) => (l === link ? { ...l, label: label || undefined } : l)),
+          });
+        }
+      } else if ((base.nodes[relation.id]?.branchLabel ?? "") !== label) {
+        changeInlineText(updateNode(base, relation.id, (n) => ({ ...n, branchLabel: label || undefined })));
       }
-    } else if (relation.kind === "link") {
-      const link = base.links.find((l) => l.id === relation.id);
-      if (link && (link.label ?? "") !== label) {
-        changeInlineText({ ...base, links: base.links.map((l) => l === link ? { ...l, label: label || undefined } : l) });
-      }
-    } else if ((base.nodes[relation.id]?.branchLabel ?? "") !== label) {
-      changeInlineText(updateNode(base, relation.id, (n) => ({ ...n, branchLabel: label || undefined })));
-    }
-  }, [relation, changeInlineText, updateNode]);
+    },
+    [relation, changeInlineText, updateNode]
+  );
 
-  const finishCaption = useCallback((cancel: boolean) => {
-    if (cancel) cancelInlineText();
-    textStart.current = null;
-    setRelation((current) => current ? { ...current, point: null } : current);
-  }, [cancelInlineText]);
+  const finishCaption = useCallback(
+    (cancel: boolean) => {
+      if (cancel) cancelInlineText();
+      textStart.current = null;
+      setRelation((current) => (current ? { ...current, point: null } : current));
+    },
+    [cancelInlineText]
+  );
 
   const removeActiveRelation = useCallback(() => {
     if (!relation || relation.kind === "branch") return;

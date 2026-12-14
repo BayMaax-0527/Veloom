@@ -1,9 +1,33 @@
 import type React from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import * as Switch from "@radix-ui/react-switch";
-import { CalendarClock, CheckCircle2, Clock, History, Play, Plus, RefreshCw, Search, Square, Trash2, X, XCircle } from "lucide-react";
-import type { ProjectRecord, ProviderId, ProviderInfo, ScheduledTaskRecord, ScheduledTaskRunRecord } from "../../../shared/src/Types.js";
-import { ScheduleRunDetails, ScheduleTaskHistory, RUN_LABELS, formatScheduleTime } from "./ScheduleRunDetails.js";
+import {
+  CalendarClock,
+  CheckCircle2,
+  Clock,
+  History,
+  Play,
+  Plus,
+  RefreshCw,
+  Search,
+  Square,
+  Trash2,
+  X,
+  XCircle,
+} from "lucide-react";
+import type {
+  ProjectRecord,
+  ProviderId,
+  ProviderInfo,
+  ScheduledTaskRecord,
+  ScheduledTaskRunRecord,
+} from "../../../shared/src/Types.js";
+import {
+  ScheduleRunDetails,
+  ScheduleTaskHistory,
+  RUN_LABELS,
+  formatScheduleTime,
+} from "./ScheduleRunDetails.js";
 import { ScheduleTaskEditor } from "./ScheduleTaskEditor.js";
 import { scheduleFrequencyLabel } from "./ScheduleTiming.js";
 import type { ScheduleSidebarView } from "./SchedulesSidebar.js";
@@ -36,21 +60,44 @@ interface Props {
 const FILTERS = { all: "全部", enabled: "已启用", paused: "已暂停" } as const;
 type StatusFilter = keyof typeof FILTERS;
 type ProjectRun = ScheduledTaskRunRecord & { taskName: string };
-type Panel = { kind: "new" } | { kind: "task"; id: string; tab: "edit" | "runs" } | { kind: "run"; run: ProjectRun };
+type Panel =
+  { kind: "new" } | { kind: "task"; id: string; tab: "edit" | "runs" } | { kind: "run"; run: ProjectRun };
 
 export function SchedulesView(props: Props) {
   if (!props.project) {
-    return <section className="space-page schedule-page"><div className="schedule-empty">
-      <CalendarClock size={38} strokeWidth={1.3} />
-      <h2>先打开一个本地项目</h2><p>定时任务与运行记录保存在对应项目中。</p>
-    </div></section>;
+    return (
+      <section className="space-page schedule-page">
+        <div className="schedule-empty">
+          <CalendarClock size={38} strokeWidth={1.3} />
+          <h2>先打开一个本地项目</h2>
+          <p>定时任务与运行记录保存在对应项目中。</p>
+        </div>
+      </section>
+    );
   }
   return <ScheduleWorkspace key={props.project.id} {...props} project={props.project} />;
 }
 
 function ScheduleWorkspace({
-  project, providers, defaultProviderId, defaultModelId, defaultThoughtLevel, backgroundProviderId, backgroundModelId, activeView, onSelectView, selectedTaskId, selectedRunId, createSignal,
-  latestRunUpdate, loomEnabled = false, onTasksChange, onClearSelection, onOpenLocalFile, onOpenLoom, onDistillRunToLoom,
+  project,
+  providers,
+  defaultProviderId,
+  defaultModelId,
+  defaultThoughtLevel,
+  backgroundProviderId,
+  backgroundModelId,
+  activeView,
+  onSelectView,
+  selectedTaskId,
+  selectedRunId,
+  createSignal,
+  latestRunUpdate,
+  loomEnabled = false,
+  onTasksChange,
+  onClearSelection,
+  onOpenLocalFile,
+  onOpenLoom,
+  onDistillRunToLoom,
 }: Props & { project: ProjectRecord }) {
   const [tasks, setTasks] = useState<ScheduledTaskRecord[]>([]);
   const [runs, setRuns] = useState<ProjectRun[]>([]);
@@ -83,33 +130,54 @@ function ScheduleWorkspace({
   const history = activeView === "history";
   const currentEvent = latestRunUpdate?.run.projectId === project.id ? latestRunUpdate.run : undefined;
   const activeTask = panel?.kind === "task" ? tasks.find((task) => task.id === panel.id) : undefined;
-  const activeRun = panel?.kind === "run" ? runs.find((run) => run.id === panel.run.id) ?? panel.run : undefined;
+  const activeRun =
+    panel?.kind === "run" ? (runs.find((run) => run.id === panel.run.id) ?? panel.run) : undefined;
   const providerLabels = new Map(providers.map((provider) => [provider.id, provider.label]));
   const query = search.trim().toLowerCase();
-  const visibleTasks = tasks.filter((task) => (filter === "all" || task.enabled === (filter === "enabled"))
-    && [task.name, task.prompt, task.cron, scheduleFrequencyLabel(task.cron)].some((value) => value.toLowerCase().includes(query)));
-  const visibleRuns = runs.filter((run) => [run.taskName, run.output, run.error ?? "", RUN_LABELS[run.status]].some((value) => value.toLowerCase().includes(query)));
+  const visibleTasks = tasks.filter(
+    (task) =>
+      (filter === "all" || task.enabled === (filter === "enabled")) &&
+      [task.name, task.prompt, task.cron, scheduleFrequencyLabel(task.cron)].some((value) =>
+        value.toLowerCase().includes(query)
+      )
+  );
+  const visibleRuns = runs.filter((run) =>
+    [run.taskName, run.output, run.error ?? "", RUN_LABELS[run.status]].some((value) =>
+      value.toLowerCase().includes(query)
+    )
+  );
 
   useEffect(() => {
     alive.current = true;
-    return () => { alive.current = false; requestVersion.current++; };
+    return () => {
+      alive.current = false;
+      requestVersion.current++;
+    };
   }, []);
   const refresh = useCallback(async () => {
     const version = ++requestVersion.current;
     try {
-      const [taskList, historyList] = await Promise.all([window.veloom.schedules.list(project.id), window.veloom.schedules.listProjectRuns(project.id)]);
+      const [taskList, historyList] = await Promise.all([
+        window.veloom.schedules.list(project.id),
+        window.veloom.schedules.listProjectRuns(project.id),
+      ]);
       if (!alive.current || requestVersion.current !== version) return;
       setTasks(taskList);
       setRuns(historyList);
       onTasksChange?.(taskList);
       setLoaded(true);
       setLoadError("");
-      setPanel((current) => current?.kind === "task" && !taskList.some((task) => task.id === current.id) ? null : current);
+      setPanel((current) =>
+        current?.kind === "task" && !taskList.some((task) => task.id === current.id) ? null : current
+      );
     } catch (reason) {
-      if (alive.current && requestVersion.current === version) setLoadError(reason instanceof Error ? reason.message : String(reason));
+      if (alive.current && requestVersion.current === version)
+        setLoadError(reason instanceof Error ? reason.message : String(reason));
     }
   }, [project.id, onTasksChange]);
-  useEffect(() => { void refresh(); }, [refresh, currentEvent]);
+  useEffect(() => {
+    void refresh();
+  }, [refresh, currentEvent]);
 
   useEffect(() => {
     if (activeView !== priorView.current) {
@@ -124,21 +192,28 @@ function ScheduleWorkspace({
     }
   }, [activeView, createSignal]);
   useEffect(() => {
-    if (!selectedTaskId) { previousSelection.current = null; return; }
+    if (!selectedTaskId) {
+      previousSelection.current = null;
+      return;
+    }
     if (previousSelection.current !== selectedTaskId && tasks.some((task) => task.id === selectedTaskId)) {
       previousSelection.current = selectedTaskId;
       setPanel({ kind: "task", id: selectedTaskId, tab: "edit" });
     }
   }, [selectedTaskId, tasks]);
   useEffect(() => {
-    if (!selectedRunId) { previousRunSelection.current = null; return; }
+    if (!selectedRunId) {
+      previousRunSelection.current = null;
+      return;
+    }
     const matched = runs.find((run) => run.id === selectedRunId);
     if (previousRunSelection.current !== selectedRunId && matched) {
       previousRunSelection.current = selectedRunId;
       setPanel({ kind: "run", run: matched });
     }
   }, [selectedRunId, runs]);
-  const panelIdentity = panel?.kind === "task" ? panel.id : panel?.kind === "run" ? panel.run.id : panel?.kind;
+  const panelIdentity =
+    panel?.kind === "task" ? panel.id : panel?.kind === "run" ? panel.run.id : panel?.kind;
   useEffect(() => {
     if (panelIdentity && panelIdentity !== "new") closeButton.current?.focus({ preventScroll: true });
   }, [panelIdentity]);
@@ -178,16 +253,24 @@ function ScheduleWorkspace({
         case "run": {
           const res = await window.veloom.schedules.runNow(task.id);
           if (!res.ok) throw new Error(res.error || "任务触发失败");
-          if (alive.current) setPanel((current) => current === panel ? { kind: "task", id: task.id, tab: "runs" } : current);
+          if (alive.current)
+            setPanel((current) => (current === panel ? { kind: "task", id: task.id, tab: "runs" } : current));
           break;
         }
-        case "stop": await window.veloom.schedules.cancelRun(task.id); break;
-        case "toggle": await window.veloom.schedules.toggle(task.id, !task.enabled); break;
-        case "delete": await window.veloom.schedules.delete(task.id); break;
+        case "stop":
+          await window.veloom.schedules.cancelRun(task.id);
+          break;
+        case "toggle":
+          await window.veloom.schedules.toggle(task.id, !task.enabled);
+          break;
+        case "delete":
+          await window.veloom.schedules.delete(task.id);
+          break;
       }
       if (alive.current) await refresh();
     } catch (reason) {
-      if (alive.current) setFeedback({ error: true, message: reason instanceof Error ? reason.message : String(reason) });
+      if (alive.current)
+        setFeedback({ error: true, message: reason instanceof Error ? reason.message : String(reason) });
     } finally {
       activeActions.current.delete(task.id);
       if (alive.current) setBusyIds(new Set(activeActions.current));
@@ -203,27 +286,50 @@ function ScheduleWorkspace({
       await window.veloom.files.createDir(dir, project.path).catch((reason) => {
         if (!String(reason).includes("目标名称已存在")) throw reason;
       });
-      await window.veloom.files.createText(path, project.path, `# ${name}\n\n> 执行时间：${formatScheduleTime(run.startedAt)} · 引擎：${run.providerId}\n\n${run.output}\n`);
+      await window.veloom.files.createText(
+        path,
+        project.path,
+        `# ${name}\n\n> 执行时间：${formatScheduleTime(run.startedAt)} · 引擎：${run.providerId}\n\n${run.output}\n`
+      );
       if (alive.current) {
         setFeedback({ message: `已保存至 定时产出/${safeName}-${stamp}.md` });
         onOpenLocalFile?.(path);
       }
     } catch (reason) {
-      if (alive.current) setFeedback({ error: true, message: `保存失败 · ${reason instanceof Error ? reason.message : String(reason)}` });
+      if (alive.current)
+        setFeedback({
+          error: true,
+          message: `保存失败 · ${reason instanceof Error ? reason.message : String(reason)}`,
+        });
     }
   }
-  const runActions = { onSaveOutput: saveOutput, onOpenLocalFile, onOpenLoom: loomEnabled ? onOpenLoom : undefined,
-    onDistill: loomEnabled ? onDistillRunToLoom : undefined };
-  const openNew = (event: React.MouseEvent<HTMLButtonElement>) => openPanel({ kind: "new" }, event.currentTarget);
+  const runActions = {
+    onSaveOutput: saveOutput,
+    onOpenLocalFile,
+    onOpenLoom: loomEnabled ? onOpenLoom : undefined,
+    onDistill: loomEnabled ? onDistillRunToLoom : undefined,
+  };
+  const openNew = (event: React.MouseEvent<HTMLButtonElement>) =>
+    openPanel({ kind: "new" }, event.currentTarget);
   const title = history ? "运行记录" : "定时任务";
   const hasPanel = panel?.kind === "new" || Boolean(activeTask || activeRun);
   const compactSearch = hasPanel && !searchExpanded && !search.trim();
   const searchLabel = history ? "搜索运行记录" : "搜索任务";
   return (
     <section className="space-page vl-management-page schedule-page" aria-label="定时任务工作区">
-      <div className="schedule-shell" data-panel={hasPanel || undefined} onKeyDown={(event) => {
-        if (hasPanel && event.key === "Escape" && !event.defaultPrevented && !(event.target instanceof HTMLSelectElement)) closePanel();
-      }}>
+      <div
+        className="schedule-shell"
+        data-panel={hasPanel || undefined}
+        onKeyDown={(event) => {
+          if (
+            hasPanel &&
+            event.key === "Escape" &&
+            !event.defaultPrevented &&
+            !(event.target instanceof HTMLSelectElement)
+          )
+            closePanel();
+        }}
+      >
         <div className="schedule-list-pane">
           <div
             className="vl-catalog-toolbar schedule-toolbar"
@@ -345,24 +451,78 @@ function ScheduleWorkspace({
               </button>
             </div>
           </div>
-          {loadError && <div className="schedule-alert schedule-error" role="alert"><span>加载失败 · {loadError}</span><button type="button" className="schedule-text-action" onClick={() => void refresh()}>重试</button></div>}
+          {loadError && (
+            <div className="schedule-alert schedule-error" role="alert">
+              <span>加载失败 · {loadError}</span>
+              <button type="button" className="schedule-text-action" onClick={() => void refresh()}>
+                重试
+              </button>
+            </div>
+          )}
           <div className="schedule-list-scroll">
-            {!loaded && !loadError ? <div className="schedule-empty" role="status">正在加载{title}…</div>
-            : !(history ? visibleRuns : visibleTasks).length ? !loadError && <div className="schedule-empty">
-              {history ? <History size={42} strokeWidth={1.3} /> : <CalendarClock size={42} strokeWidth={1.3} />}
-              <h3>{query ? "没有匹配的结果" : history ? "暂无运行记录" : filter === "all" ? "暂无定时任务" : `没有${FILTERS[filter]}的任务`}</h3>
-              {query ? <button type="button" className="vl-modal-pill-btn" onClick={() => setSearch("")}>清空搜索</button> :
-                !history && <button type="button" className="vl-modal-pill-btn" onClick={openNew}>新建定时任务</button>}
-            </div> : history ? (
+            {!loaded && !loadError ? (
+              <div className="schedule-empty" role="status">
+                正在加载{title}…
+              </div>
+            ) : !(history ? visibleRuns : visibleTasks).length ? (
+              !loadError && (
+                <div className="schedule-empty">
+                  {history ? (
+                    <History size={42} strokeWidth={1.3} />
+                  ) : (
+                    <CalendarClock size={42} strokeWidth={1.3} />
+                  )}
+                  <h3>
+                    {query
+                      ? "没有匹配的结果"
+                      : history
+                        ? "暂无运行记录"
+                        : filter === "all"
+                          ? "暂无定时任务"
+                          : `没有${FILTERS[filter]}的任务`}
+                  </h3>
+                  {query ? (
+                    <button type="button" className="vl-modal-pill-btn" onClick={() => setSearch("")}>
+                      清空搜索
+                    </button>
+                  ) : (
+                    !history && (
+                      <button type="button" className="vl-modal-pill-btn" onClick={openNew}>
+                        新建定时任务
+                      </button>
+                    )
+                  )}
+                </div>
+              )
+            ) : history ? (
               <ul className="schedule-rows" aria-label="项目运行记录">
-                {visibleRuns.map((run) => <li key={run.id}>
-                  <button type="button" className="schedule-list-row" aria-expanded={activeRun?.id === run.id} onClick={(event) => openPanel({ kind: "run", run }, event.currentTarget)}>
-                    {run.status === "failed" ? <XCircle size={18} /> : run.status === "succeeded" ? <CheckCircle2 size={18} /> : <Clock size={18} />}
-                    <span className="schedule-row-copy"><strong>{run.taskName}</strong><span className="schedule-row-meta">
-                      <span className="schedule-status" data-status={run.status}>{RUN_LABELS[run.status]}</span><span>{formatScheduleTime(run.startedAt)}</span>
-                    </span></span>
-                  </button>
-                </li>)}
+                {visibleRuns.map((run) => (
+                  <li key={run.id}>
+                    <button
+                      type="button"
+                      className="schedule-list-row"
+                      aria-expanded={activeRun?.id === run.id}
+                      onClick={(event) => openPanel({ kind: "run", run }, event.currentTarget)}
+                    >
+                      {run.status === "failed" ? (
+                        <XCircle size={18} />
+                      ) : run.status === "succeeded" ? (
+                        <CheckCircle2 size={18} />
+                      ) : (
+                        <Clock size={18} />
+                      )}
+                      <span className="schedule-row-copy">
+                        <strong>{run.taskName}</strong>
+                        <span className="schedule-row-meta">
+                          <span className="schedule-status" data-status={run.status}>
+                            {RUN_LABELS[run.status]}
+                          </span>
+                          <span>{formatScheduleTime(run.startedAt)}</span>
+                        </span>
+                      </span>
+                    </button>
+                  </li>
+                ))}
               </ul>
             ) : (
               <ul className="schedule-rows" aria-label="项目定时任务">
@@ -370,104 +530,195 @@ function ScheduleWorkspace({
                   const running = task.lastRunStatus === "running";
                   const busy = busyIds.has(task.id);
                   const retired = Boolean(task.retiredReason);
-                  return <li key={task.id} className="schedule-task-row" data-selected={activeTask?.id === task.id || undefined}>
-                    <button type="button" className="schedule-list-row" aria-expanded={activeTask?.id === task.id} aria-label={`${retired ? "查看" : "编辑"} ${task.name}`}
-                      onClick={(event) => openPanel({ kind: "task", id: task.id, tab: "edit" }, event.currentTarget)}>
-                      <Clock size={18} />
-                      <span className="schedule-row-copy"><strong>{task.name}</strong>
-                        <span className="schedule-row-meta">
-                          <span className={task.enabled && !retired ? "schedule-state-pill is-on" : "schedule-state-pill"} title={task.retiredReason}>
-                            {retired ? "已停用" : task.enabled ? "已启用" : "已暂停"}
+                  return (
+                    <li
+                      key={task.id}
+                      className="schedule-task-row"
+                      data-selected={activeTask?.id === task.id || undefined}
+                    >
+                      <button
+                        type="button"
+                        className="schedule-list-row"
+                        aria-expanded={activeTask?.id === task.id}
+                        aria-label={`${retired ? "查看" : "编辑"} ${task.name}`}
+                        onClick={(event) =>
+                          openPanel({ kind: "task", id: task.id, tab: "edit" }, event.currentTarget)
+                        }
+                      >
+                        <Clock size={18} />
+                        <span className="schedule-row-copy">
+                          <strong>{task.name}</strong>
+                          <span className="schedule-row-meta">
+                            <span
+                              className={
+                                task.enabled && !retired ? "schedule-state-pill is-on" : "schedule-state-pill"
+                              }
+                              title={task.retiredReason}
+                            >
+                              {retired ? "已停用" : task.enabled ? "已启用" : "已暂停"}
+                            </span>
+                            <span>{scheduleFrequencyLabel(task.cron)}</span>
                           </span>
-                          <span>{scheduleFrequencyLabel(task.cron)}</span>
+                          <span className="schedule-row-meta">
+                            <span>最近运行 {formatScheduleTime(task.lastRunAt)}</span>
+                            {task.lastRunStatus && (
+                              <span className="schedule-status" data-status={task.lastRunStatus}>
+                                {RUN_LABELS[task.lastRunStatus]}
+                              </span>
+                            )}
+                            {!retired &&
+                              !task.providerId.startsWith("api:") &&
+                              !task.permissions.nativeAgent && (
+                                <span className="schedule-warn-pill">待授权本机引擎</span>
+                              )}
+                          </span>
                         </span>
-                        <span className="schedule-row-meta"><span>最近运行 {formatScheduleTime(task.lastRunAt)}</span>{task.lastRunStatus && <span className="schedule-status" data-status={task.lastRunStatus}>{RUN_LABELS[task.lastRunStatus]}</span>}
-                          {!retired && !task.providerId.startsWith("api:") && !task.permissions.nativeAgent && <span className="schedule-warn-pill">待授权本机引擎</span>}
-                        </span>
-                      </span>
-                    </button>
-                    <div className="schedule-row-actions">
-                      <button type="button" className="icon-btn-sm" disabled={busy || (retired && !running)} title={running ? "停止" : task.retiredReason ?? "立即运行"} aria-label={`${running ? "停止" : "立即运行"} ${task.name}`}
-                        onClick={(event) => { opener.current = event.currentTarget; void taskAction(task, running ? "stop" : "run"); }}>{running ? <Square size={13} /> : <Play size={14} />}</button>
-                      <button type="button" className="icon-btn-sm" title="运行记录" aria-label={`查看 ${task.name} 的运行记录`}
-                        onClick={(event) => openPanel({ kind: "task", id: task.id, tab: "runs" }, event.currentTarget)}><History size={15} /></button>
-                      <Switch.Root className="switch-root" checked={task.enabled} disabled={busy || (retired && !task.enabled)}
-                        title={task.enabled ? `暂停 ${task.name}` : task.retiredReason ?? `启用 ${task.name}`} aria-label={`启用 ${task.name}`}
-                        onCheckedChange={() => void taskAction(task, "toggle")}><Switch.Thumb className="switch-thumb" /></Switch.Root>
-                    </div>
-                  </li>;
+                      </button>
+                      <div className="schedule-row-actions">
+                        <button
+                          type="button"
+                          className="icon-btn-sm"
+                          disabled={busy || (retired && !running)}
+                          title={running ? "停止" : (task.retiredReason ?? "立即运行")}
+                          aria-label={`${running ? "停止" : "立即运行"} ${task.name}`}
+                          onClick={(event) => {
+                            opener.current = event.currentTarget;
+                            void taskAction(task, running ? "stop" : "run");
+                          }}
+                        >
+                          {running ? <Square size={13} /> : <Play size={14} />}
+                        </button>
+                        <button
+                          type="button"
+                          className="icon-btn-sm"
+                          title="运行记录"
+                          aria-label={`查看 ${task.name} 的运行记录`}
+                          onClick={(event) =>
+                            openPanel({ kind: "task", id: task.id, tab: "runs" }, event.currentTarget)
+                          }
+                        >
+                          <History size={15} />
+                        </button>
+                        <Switch.Root
+                          className="switch-root"
+                          checked={task.enabled}
+                          disabled={busy || (retired && !task.enabled)}
+                          title={
+                            task.enabled ? `暂停 ${task.name}` : (task.retiredReason ?? `启用 ${task.name}`)
+                          }
+                          aria-label={`启用 ${task.name}`}
+                          onCheckedChange={() => void taskAction(task, "toggle")}
+                        >
+                          <Switch.Thumb className="switch-thumb" />
+                        </Switch.Root>
+                      </div>
+                    </li>
+                  );
                 })}
               </ul>
             )}
           </div>
         </div>
-        {hasPanel && <aside className="schedule-detail" aria-label={activeRun ? "运行详情" : activeTask ? "任务详情" : "新建定时任务"}>
-          <header className="schedule-detail-header">
-            <h2 className="schedule-detail-title" title={activeRun?.taskName ?? activeTask?.name}>
-              {activeRun?.taskName ?? activeTask?.name ?? "新建定时任务"}
-            </h2>
-            <div className="schedule-detail-actions">
-              {activeTask && panel?.kind === "task" && (
-                <ViewFilterStrip
-                  ariaLabel="任务详情"
-                  items={[
-                    {
-                      id: "edit",
-                      label: "配置",
-                      active: panel.tab === "edit",
-                      onSelect: () => setPanel({ ...panel, tab: "edit" }),
-                    },
-                    {
-                      id: "runs",
-                      label: "记录",
-                      active: panel.tab === "runs",
-                      onSelect: () => setPanel({ ...panel, tab: "runs" }),
-                    },
-                  ]}
-                />
-              )}
-              {activeTask && (
+        {hasPanel && (
+          <aside
+            className="schedule-detail"
+            aria-label={activeRun ? "运行详情" : activeTask ? "任务详情" : "新建定时任务"}
+          >
+            <header className="schedule-detail-header">
+              <h2 className="schedule-detail-title" title={activeRun?.taskName ?? activeTask?.name}>
+                {activeRun?.taskName ?? activeTask?.name ?? "新建定时任务"}
+              </h2>
+              <div className="schedule-detail-actions">
+                {activeTask && panel?.kind === "task" && (
+                  <ViewFilterStrip
+                    ariaLabel="任务详情"
+                    items={[
+                      {
+                        id: "edit",
+                        label: "配置",
+                        active: panel.tab === "edit",
+                        onSelect: () => setPanel({ ...panel, tab: "edit" }),
+                      },
+                      {
+                        id: "runs",
+                        label: "记录",
+                        active: panel.tab === "runs",
+                        onSelect: () => setPanel({ ...panel, tab: "runs" }),
+                      },
+                    ]}
+                  />
+                )}
+                {activeTask && (
+                  <button
+                    type="button"
+                    className="vl-settings-close"
+                    disabled={busyIds.has(activeTask.id)}
+                    aria-label="删除定时任务"
+                    title="删除定时任务"
+                    onClick={() => void taskAction(activeTask, "delete")}
+                  >
+                    <Trash2 size={15} />
+                  </button>
+                )}
                 <button
+                  ref={closeButton}
                   type="button"
                   className="vl-settings-close"
-                  disabled={busyIds.has(activeTask.id)}
-                  aria-label="删除定时任务"
-                  title="删除定时任务"
-                  onClick={() => void taskAction(activeTask, "delete")}
+                  aria-label="关闭详情，返回列表"
+                  title="关闭详情 (Esc)"
+                  onClick={closePanel}
                 >
-                  <Trash2 size={15} />
+                  <X size={16} />
                 </button>
-              )}
-              <button
-                ref={closeButton}
-                type="button"
-                className="vl-settings-close"
-                aria-label="关闭详情，返回列表"
-                title="关闭详情 (Esc)"
-                onClick={closePanel}
-              >
-                <X size={16} />
-              </button>
-            </div>
-          </header>
-          {(panel?.kind === "new" || activeTask) && <ScheduleTaskEditor key={activeTask?.id ?? "new"}
-            task={activeTask} project={project} providers={providers} backgroundProviderId={backgroundProviderId} backgroundModelId={backgroundModelId} defaultProviderId={defaultProviderId} defaultModelId={defaultModelId} defaultThoughtLevel={defaultThoughtLevel}
-            hidden={panel?.kind === "task" && panel.tab === "runs"}
-            onCancel={closePanel} onSaved={(saved, opts) => {
-              if (!alive.current) return;
-              if (opts?.auto) {
-                setTasks((prev) => prev.map((t) => (t.id === saved.id ? saved : t)));
-                return;
-              }
-              setPanel((current) => current === panel ? null : current);
-              setFeedback({ message: `已创建定时任务「${saved.name}」` });
-              void refresh();
-            }} />}
-          {panel?.kind === "task" && panel.tab === "runs" && activeTask && <ScheduleTaskHistory key={`runs-${activeTask.id}`} task={activeTask}
-            latestRun={currentEvent?.taskId === activeTask.id ? currentEvent : undefined} providers={providerLabels} {...runActions} />}
-          {activeRun && <div className="schedule-history-scroll"><ScheduleRunDetails run={activeRun} name={activeRun.taskName}
-            retiredReason={tasks.find((task) => task.id === activeRun.taskId)?.retiredReason} providerLabel={providerLabels.get(activeRun.providerId)} {...runActions} /></div>}
-        </aside>}
+              </div>
+            </header>
+            {(panel?.kind === "new" || activeTask) && (
+              <ScheduleTaskEditor
+                key={activeTask?.id ?? "new"}
+                task={activeTask}
+                project={project}
+                providers={providers}
+                backgroundProviderId={backgroundProviderId}
+                backgroundModelId={backgroundModelId}
+                defaultProviderId={defaultProviderId}
+                defaultModelId={defaultModelId}
+                defaultThoughtLevel={defaultThoughtLevel}
+                hidden={panel?.kind === "task" && panel.tab === "runs"}
+                onCancel={closePanel}
+                onSaved={(saved, opts) => {
+                  if (!alive.current) return;
+                  if (opts?.auto) {
+                    setTasks((prev) => prev.map((t) => (t.id === saved.id ? saved : t)));
+                    return;
+                  }
+                  setPanel((current) => (current === panel ? null : current));
+                  setFeedback({ message: `已创建定时任务「${saved.name}」` });
+                  void refresh();
+                }}
+              />
+            )}
+            {panel?.kind === "task" && panel.tab === "runs" && activeTask && (
+              <ScheduleTaskHistory
+                key={`runs-${activeTask.id}`}
+                task={activeTask}
+                latestRun={currentEvent?.taskId === activeTask.id ? currentEvent : undefined}
+                providers={providerLabels}
+                {...runActions}
+              />
+            )}
+            {activeRun && (
+              <div className="schedule-history-scroll">
+                <ScheduleRunDetails
+                  run={activeRun}
+                  name={activeRun.taskName}
+                  retiredReason={tasks.find((task) => task.id === activeRun.taskId)?.retiredReason}
+                  providerLabel={providerLabels.get(activeRun.providerId)}
+                  {...runActions}
+                />
+              </div>
+            )}
+          </aside>
+        )}
       </div>
     </section>
   );

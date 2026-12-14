@@ -48,7 +48,7 @@ async function prunePreviewCache(cacheDir: string): Promise<void> {
   }
 }
 
-let cachedSofficePath: string | null | undefined ;
+let cachedSofficePath: string | null | undefined;
 
 async function findSofficeBinary(): Promise<string | null> {
   if (cachedSofficePath !== undefined) return cachedSofficePath;
@@ -88,9 +88,7 @@ async function tryConvertOfficeToPdfBase64(filePath: string, cacheDir: string): 
   if (!soffice) return null;
   try {
     const info = await stat(filePath);
-    const key = createHash("sha1")
-      .update(`${filePath}:${info.mtimeMs}:${info.size}`)
-      .digest("hex");
+    const key = createHash("sha1").update(`${filePath}:${info.mtimeMs}:${info.size}`).digest("hex");
     await mkdir(cacheDir, { recursive: true });
     const cachedPdf = join(cacheDir, `${key}.pdf`);
     try {
@@ -312,7 +310,9 @@ function parseMammothHtmlToBlocks(html: string): WordBlockPreview[] {
   return blocks;
 }
 
-export async function readWordBlocks(filePath: string): Promise<{ blocks: WordBlockPreview[]; warnings: string[] }> {
+export async function readWordBlocks(
+  filePath: string
+): Promise<{ blocks: WordBlockPreview[]; warnings: string[] }> {
   const ext = extname(filePath).toLowerCase();
   const warnings: string[] = [];
 
@@ -398,7 +398,8 @@ function extractBoxFromXml(xmlFragment: string, slideW: number, slideH: number):
   const y = clamp01(Number(yRaw) / slideH);
   const w = clamp01(Number(cxRaw) / slideW);
   const h = clamp01(Number(cyRaw) / slideH);
-  if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(w) || !Number.isFinite(h)) return undefined;
+  if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(w) || !Number.isFinite(h))
+    return undefined;
   if (w < 0.02 || h < 0.02) return undefined;
   return { x, y, w, h };
 }
@@ -617,7 +618,11 @@ export async function* readPdfPages(filePath: string, maxPages = Infinity) {
     for (let number = 1; number <= Math.min(doc.numPages, maxPages); number++) {
       const page = await doc.getPage(number);
       const content = await page.getTextContent();
-      const text = content.items.map((item) => "str" in item ? item.str : "").join(" ").replace(/\s+/g, " ").trim();
+      const text = content.items
+        .map((item) => ("str" in item ? item.str : ""))
+        .join(" ")
+        .replace(/\s+/g, " ")
+        .trim();
       page.cleanup();
       yield { number, text, totalPages: doc.numPages };
     }
@@ -678,7 +683,10 @@ export async function extractOfficePlainText(
       const { slides } = await readPptxSlides(filePath);
       if (slides.length === 0) return null;
       const parts = slides.map((slide) => {
-        const body = slide.blocks.map((b) => b.text).filter(Boolean).join("\n");
+        const body = slide.blocks
+          .map((b) => b.text)
+          .filter(Boolean)
+          .join("\n");
         const noteLine = slide.notes ? `\n演讲备注：${slide.notes}` : "";
         return `### 第 ${slide.slideNumber} 页：${slide.title}${body ? `\n${body}` : ""}${noteLine}`;
       });

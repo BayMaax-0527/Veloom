@@ -2,13 +2,21 @@ import { realpathSync } from "node:fs";
 import { z } from "zod";
 import { coreCompletion } from "../../apps/desktop/src/CoreModel.js";
 import { sameCoreCredentials } from "../../apps/desktop/src/CoreProvider.js";
-import { check, date, hash, type ModelResponse, type Request } from "../../packages/context-loom/src/core/Contracts.js";
+import {
+  check,
+  date,
+  hash,
+  type ModelResponse,
+  type Request,
+} from "../../packages/context-loom/src/core/Contracts.js";
 import type { ApiProviderProfile } from "../../packages/shared/src/CoreTypes.js";
 import { replay } from "../fixtures/CoreReplay.js";
 import { fileName, id, readJsonFile, type Group, type HistoryPlan, type Route } from "./HistoryInput.js";
 
 export function selectModel(plan: HistoryPlan, group: Group, stage: Request["stage"]): Route {
-  return group === "ordinary" || (group === "mixed" && stage === "S1") ? plan.models.ordinary : plan.models.high;
+  return group === "ordinary" || (group === "mixed" && stage === "S1")
+    ? plan.models.ordinary
+    : plan.models.high;
 }
 
 export interface ModelSource {
@@ -16,7 +24,13 @@ export interface ModelSource {
   group: Group;
   identity: string;
   assertPlan(input: HistoryPlan, requested: Group): void;
-  infer(day: number, ordinal: number, route: Route, request: Request, signal: AbortSignal): Promise<ModelResponse>;
+  infer(
+    day: number,
+    ordinal: number,
+    route: Route,
+    request: Request,
+    signal: AbortSignal
+  ): Promise<ModelResponse>;
   finishDay?(day: number, count: number): void;
 }
 
@@ -28,14 +42,18 @@ export const fixtureModels = {
 export function offlineModel(plan: HistoryPlan, group: Group): ModelSource {
   check(plan.material === "synthetic" && hash(plan.models) === hash(fixtureModels), "替身仅接受指定合成样例");
   return {
-    kind: "fixture", group, identity: hash(group, fixtureModels),
+    kind: "fixture",
+    group,
+    identity: hash(group, fixtureModels),
     assertPlan(input, requested) {
-      check(requested === group && input.material === "synthetic" && hash(input.models) === hash(fixtureModels),
-        "合成替身的模型或副本不符");
+      check(
+        requested === group && input.material === "synthetic" && hash(input.models) === hash(fixtureModels),
+        "合成替身的模型或副本不符"
+      );
     },
     async infer(_day, _index, route, request, signal) {
       signal.throwIfAborted();
-      const fixture = Object.values(fixtureModels).find(m => hash(m) === hash(route));
+      const fixture = Object.values(fixtureModels).find((m) => hash(m) === hash(route));
       check(fixture, "合成模型未绑定");
       // This double supplies no token or currency measurement.
       return { reported: fixture.model, text: JSON.stringify(replay(request)) };
@@ -46,19 +64,33 @@ export function offlineModel(plan: HistoryPlan, group: Group): ModelSource {
 const sha = z.string().regex(/^[0-9a-f]{64}$/);
 const count = z.number().int().nonnegative().optional();
 const record = z.strictObject({
-  requestHash: sha, stage: z.enum(["S1", "S2", "S3", "S4"]), routeHash: sha, source: id.optional(),
+  requestHash: sha,
+  stage: z.enum(["S1", "S2", "S3", "S4"]),
+  routeHash: sha,
+  source: id.optional(),
   response: z.strictObject({
-    text: z.string().max(4 * 1024 * 1024), reported: id, rejected: z.string().max(500).optional(),
-    tokens: count, inputTokens: count, outputTokens: count,
+    text: z.string().max(4 * 1024 * 1024),
+    reported: id,
+    rejected: z.string().max(500).optional(),
+    tokens: count,
+    inputTokens: count,
+    outputTokens: count,
   }),
 });
 
 /** Recording folders and their manifests are specific to one group. Open at most one day, on demand. */
 export function recordedModel(path: string, plan: HistoryPlan, group: Group): ModelSource {
   const root = realpathSync(path);
-  const manifest = z.strictObject({ archive: sha, group: id, days: z.array(sha) }).safeParse(readJsonFile(root, "Plan.json"));
-  check(manifest.success && manifest.data.archive === hash(plan) && manifest.data.group === group &&
-    manifest.data.days.length === plan.days.length, "录制模型不属于当前组或时段");
+  const manifest = z
+    .strictObject({ archive: sha, group: id, days: z.array(sha) })
+    .safeParse(readJsonFile(root, "Plan.json"));
+  check(
+    manifest.success &&
+      manifest.data.archive === hash(plan) &&
+      manifest.data.group === group &&
+      manifest.data.days.length === plan.days.length,
+    "录制模型不属于当前组或时段"
+  );
   const { days } = manifest.data;
   let active = 0;
   let calls: Array<z.infer<typeof record>> = [];
@@ -70,7 +102,9 @@ export function recordedModel(path: string, plan: HistoryPlan, group: Group): Mo
     active = day;
   }
   return {
-    kind: "recording", group, identity: hash(manifest.data),
+    kind: "recording",
+    group,
+    identity: hash(manifest.data),
     assertPlan(input, requested) {
       check(requested === group && hash(input) === manifest.data.archive, "录制组或副本不符");
     },
@@ -79,8 +113,14 @@ export function recordedModel(path: string, plan: HistoryPlan, group: Group): Mo
       load(day);
       const item = calls[ordinal];
       const source = (request as Request & { source?: string }).source;
-      check(item && item.stage === request.stage && item.source === source && item.routeHash === hash(route) &&
-        item.requestHash === request.hash, "录制请求与本次材料、阶段、来源或型号不符");
+      check(
+        item &&
+          item.stage === request.stage &&
+          item.source === source &&
+          item.routeHash === hash(route) &&
+          item.requestHash === request.hash,
+        "录制请求与本次材料、阶段、来源或型号不符"
+      );
       return item.response;
     },
     finishDay(day, count) {
@@ -110,17 +150,32 @@ export interface HistoryPermit {
 export async function approvedApi(plan: HistoryPlan, permit: HistoryPermit): Promise<ModelSource> {
   const { group, authorization, archive, expires, send } = permit;
   const endpoints = new Map(permit.endpoints);
-  const allowed = () => check(authorization && archive === hash(plan) && permit.archive === archive &&
-    permit.group === group && permit.authorization === authorization && permit.expires === expires &&
-    permit.send === send && endpoints.size === permit.endpoints.size &&
-    [...endpoints].every(([provider, url]) => permit.endpoints.get(provider) === url) &&
-    Date.now() < date(expires), "本次历史模型授权不匹配或已失效");
+  const allowed = () =>
+    check(
+      authorization &&
+        archive === hash(plan) &&
+        permit.archive === archive &&
+        permit.group === group &&
+        permit.authorization === authorization &&
+        permit.expires === expires &&
+        permit.send === send &&
+        endpoints.size === permit.endpoints.size &&
+        [...endpoints].every(([provider, url]) => permit.endpoints.get(provider) === url) &&
+        Date.now() < date(expires),
+      "本次历史模型授权不匹配或已失效"
+    );
   allowed();
   async function locate(route: Route) {
-    const matches = (await permit.profiles()).filter(p => "api:" + p.id === route.provider);
+    const matches = (await permit.profiles()).filter((p) => "api:" + p.id === route.provider);
     const item = matches[0];
-    check(matches.length === 1 && item.enabled && item.protocol === "openai-compatible" && !item.credentialsUnavailable &&
-      endpoints.get(route.provider) === item.baseUrl, "获准的模型实例或地址不可用");
+    check(
+      matches.length === 1 &&
+        item.enabled &&
+        item.protocol === "openai-compatible" &&
+        !item.credentialsUnavailable &&
+        endpoints.get(route.provider) === item.baseUrl,
+      "获准的模型实例或地址不可用"
+    );
     return structuredClone(item);
   }
   const selected = new Map<string, ApiProviderProfile>();
@@ -129,7 +184,9 @@ export async function approvedApi(plan: HistoryPlan, permit: HistoryPermit): Pro
     if (!selected.has(route.provider)) selected.set(route.provider, await locate(route));
   }
   return {
-    kind: "approved-api", group, identity: hash(group, authorization, archive, [...endpoints].sort()),
+    kind: "approved-api",
+    group,
+    identity: hash(group, authorization, archive, [...endpoints].sort()),
     assertPlan(input, requested) {
       check(requested === group && hash(input) === archive, "获准模型组或副本不符");
       allowed();
@@ -142,8 +199,15 @@ export async function approvedApi(plan: HistoryPlan, permit: HistoryPermit): Pro
       await permit.checkBudget(route, signal);
       check(profile && sameCoreCredentials(profile, await locate(route)), "获准的模型凭据已变更");
       allowed();
-      const response = await coreCompletion(profile, route.model, request, signal, send,
-        ({ inputTokens, outputTokens, tokens }) => permit.usage(route, { inputTokens, outputTokens, tokens }), route.thoughtLevel);
+      const response = await coreCompletion(
+        profile,
+        route.model,
+        request,
+        signal,
+        send,
+        ({ inputTokens, outputTokens, tokens }) => permit.usage(route, { inputTokens, outputTokens, tokens }),
+        route.thoughtLevel
+      );
       check(sameCoreCredentials(profile, await locate(route)), "模型响应期间凭据已变更");
       allowed();
       signal.throwIfAborted();

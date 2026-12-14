@@ -48,9 +48,7 @@ export function SpreadsheetPreview(props: Props) {
   const { data, target, filePath, projectRoot } = props;
   const sheet = data.sheets.find((item) => item.name === target?.sheet);
   const needsWindow = Boolean(
-    target &&
-      sheet &&
-      (target.row > sheet.rows.length || target.column > (sheet.rows[0]?.length ?? 0))
+    target && sheet && (target.row > sheet.rows.length || target.column > (sheet.rows[0]?.length ?? 0))
   );
   const [manualWindow, setManualWindow] = useState<{
     source: SpreadsheetPreviewData;
@@ -447,7 +445,13 @@ function SpreadsheetGrid({
               <Sparkles size={12} />
               <span>{askLabel}</span>
             </button>
-            <button type="button" className="icon-btn-sm" onClick={clearSelection} title="清除选区" aria-label="清除选区">
+            <button
+              type="button"
+              className="icon-btn-sm"
+              onClick={clearSelection}
+              title="清除选区"
+              aria-label="清除选区"
+            >
               <X size={13} />
             </button>
           </div>
@@ -521,7 +525,10 @@ function SpreadsheetGrid({
                 onClick={() => {
                   const step = Math.max(1, sheet.rows.length);
                   const targetStart = Math.min(Math.max(0, sheet.totalRows - step), rowOffset + step);
-                  const targetRow = Math.min(sheet.totalRows, Math.max(step + 1, targetStart + Math.ceil(step / 2)));
+                  const targetRow = Math.min(
+                    sheet.totalRows,
+                    Math.max(step + 1, targetStart + Math.ceil(step / 2))
+                  );
                   onLoadWindow(sheet.name, targetRow, columnOffset + 1);
                 }}
               >

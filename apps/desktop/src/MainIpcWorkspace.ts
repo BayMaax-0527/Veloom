@@ -38,10 +38,7 @@ import {
   watchProjectFile,
 } from "./MainRuntime.js";
 import { readOfficePreviewData } from "./OfficePreview.js";
-import {
-  writeOfficeDeliverableToProject,
-  type GenerateOfficeRequest,
-} from "./OfficeWorkspaceOps.js";
+import { writeOfficeDeliverableToProject, type GenerateOfficeRequest } from "./OfficeWorkspaceOps.js";
 import {
   discardGitFile,
   getGitDiff,
@@ -109,10 +106,14 @@ export function registerWorkspaceIpc(rt: MainRuntime): void {
     { argsSchema: z.tuple([z.string().min(1), z.boolean().optional()]) }
   );
 
-  handle("veloom:files:readText", async (_e, filePath: string, projectRoot: string) => {
-    const safeFile = await assertInside(filePath, projectRoot);
-    return readEditableText(safeFile);
-  }, { argsSchema: twoPathsArgs });
+  handle(
+    "veloom:files:readText",
+    async (_e, filePath: string, projectRoot: string) => {
+      const safeFile = await assertInside(filePath, projectRoot);
+      return readEditableText(safeFile);
+    },
+    { argsSchema: twoPathsArgs }
+  );
 
   handle("veloom:files:readImageDataUrl", async (_e, filePath: string, projectRoot?: string | null) => {
     const cliMedia = await readCliScreenshotDataUrl(filePath, {
@@ -191,39 +192,55 @@ export function registerWorkspaceIpc(rt: MainRuntime): void {
     }
   );
 
-  handle("veloom:files:writeText", async (_e, filePath: string, projectRoot: string, content: string, expectedRevision: string) => {
-    const root = registeredRoot(rt, projectRoot);
-    const revision = await saveEditableText(root, filePath, content, expectedRevision);
-    markAppWritten(rt, resolve(root, filePath));
-    return { ok: true, revision };
-  }, { argsSchema: z.tuple([z.string().min(1), z.string().min(1), z.string(), z.string()]) });
+  handle(
+    "veloom:files:writeText",
+    async (_e, filePath: string, projectRoot: string, content: string, expectedRevision: string) => {
+      const root = registeredRoot(rt, projectRoot);
+      const revision = await saveEditableText(root, filePath, content, expectedRevision);
+      markAppWritten(rt, resolve(root, filePath));
+      return { ok: true, revision };
+    },
+    { argsSchema: z.tuple([z.string().min(1), z.string().min(1), z.string(), z.string()]) }
+  );
 
-  handle("veloom:files:createText", async (_e, filePath: string, projectRoot: string, content: string) => {
-    const safeFile = await assertInside(filePath, projectRoot, true);
-    try {
-      await createTextFile(safeFile, content);
-    } catch (error) {
-      if (isExistingFile(error)) throw new Error("目标名称已存在");
-      throw error;
-    }
-    return { ok: true };
-  }, { argsSchema: z.tuple([z.string().min(1), z.string().min(1), z.string()]) });
+  handle(
+    "veloom:files:createText",
+    async (_e, filePath: string, projectRoot: string, content: string) => {
+      const safeFile = await assertInside(filePath, projectRoot, true);
+      try {
+        await createTextFile(safeFile, content);
+      } catch (error) {
+        if (isExistingFile(error)) throw new Error("目标名称已存在");
+        throw error;
+      }
+      return { ok: true };
+    },
+    { argsSchema: z.tuple([z.string().min(1), z.string().min(1), z.string()]) }
+  );
 
-  handle("veloom:files:createDir", async (_e, dirPath: string, projectRoot: string) => {
-    const safeDir = await assertInside(dirPath, projectRoot, true);
-    try {
-      await mkdir(safeDir);
-    } catch (error) {
-      if (isExistingFile(error)) throw new Error("目标名称已存在");
-      throw error;
-    }
-    return { ok: true };
-  }, { argsSchema: twoPathsArgs });
+  handle(
+    "veloom:files:createDir",
+    async (_e, dirPath: string, projectRoot: string) => {
+      const safeDir = await assertInside(dirPath, projectRoot, true);
+      try {
+        await mkdir(safeDir);
+      } catch (error) {
+        if (isExistingFile(error)) throw new Error("目标名称已存在");
+        throw error;
+      }
+      return { ok: true };
+    },
+    { argsSchema: twoPathsArgs }
+  );
 
-  handle("veloom:files:renameItem", async (_e, oldPath: string, newName: string, projectRoot: string) => {
-    const newPath = await renameProjectItem(registeredRoot(rt, projectRoot), oldPath, newName);
-    return { ok: true, newPath };
-  }, { argsSchema: z.tuple([z.string().min(1), z.string().min(1), z.string().min(1)]) });
+  handle(
+    "veloom:files:renameItem",
+    async (_e, oldPath: string, newName: string, projectRoot: string) => {
+      const newPath = await renameProjectItem(registeredRoot(rt, projectRoot), oldPath, newName);
+      return { ok: true, newPath };
+    },
+    { argsSchema: z.tuple([z.string().min(1), z.string().min(1), z.string().min(1)]) }
+  );
 
   handle(
     "veloom:files:moveItems",
@@ -247,7 +264,11 @@ export function registerWorkspaceIpc(rt: MainRuntime): void {
       const stem = ext ? base.slice(0, -ext.length) : base;
       let dest = join(parent, `${stem}-副本${ext}`);
       let suffix = 2;
-      while (await stat(dest).then(() => true).catch(() => false)) {
+      while (
+        await stat(dest)
+          .then(() => true)
+          .catch(() => false)
+      ) {
         dest = join(parent, `${stem}-副本${suffix}${ext}`);
         suffix += 1;
       }
@@ -262,73 +283,89 @@ export function registerWorkspaceIpc(rt: MainRuntime): void {
     { argsSchema: twoPathsArgs }
   );
 
-  handle("veloom:files:deleteItem", async (_e, targetPath: string, projectRoot: string) => {
-    const safeTarget = await assertInside(targetPath, projectRoot);
-    if (resolve(safeTarget) === resolve(projectRoot)) {
-      throw new Error("不能删除项目根目录");
-    }
-    await shell.trashItem(safeTarget);
-    return { ok: true };
-  }, { argsSchema: twoPathsArgs });
+  handle(
+    "veloom:files:deleteItem",
+    async (_e, targetPath: string, projectRoot: string) => {
+      const safeTarget = await assertInside(targetPath, projectRoot);
+      if (resolve(safeTarget) === resolve(projectRoot)) {
+        throw new Error("不能删除项目根目录");
+      }
+      await shell.trashItem(safeTarget);
+      return { ok: true };
+    },
+    { argsSchema: twoPathsArgs }
+  );
 
-  handle("veloom:files:importFiles", async (_e, targetDir: string, projectRoot: string) => {
-    const result = await dialog.showOpenDialog({
-      title: "导入文件到当前空间",
-      properties: ["openFile", "multiSelections"],
-    });
-    if (result.canceled || result.filePaths.length === 0) {
-      return { imported: [] };
-    }
-    const safeTargetDir = await assertInside(targetDir, projectRoot);
-    const imported: string[] = [];
-    for (const src of result.filePaths) {
-      const base = basename(src);
-      const ext = extname(base);
-      const stem = ext ? base.slice(0, -ext.length) : base;
-      for (let suffix = 0; ; suffix += 1) {
-        const dest = join(safeTargetDir, suffix === 0 ? base : `${stem}-${suffix}${ext}`);
-        try {
-          await copyFile(src, dest, constants.COPYFILE_EXCL);
-          imported.push(dest);
-          break;
-        } catch (error) {
-          if (!isExistingFile(error)) throw error;
+  handle(
+    "veloom:files:importFiles",
+    async (_e, targetDir: string, projectRoot: string) => {
+      const result = await dialog.showOpenDialog({
+        title: "导入文件到当前空间",
+        properties: ["openFile", "multiSelections"],
+      });
+      if (result.canceled || result.filePaths.length === 0) {
+        return { imported: [] };
+      }
+      const safeTargetDir = await assertInside(targetDir, projectRoot);
+      const imported: string[] = [];
+      for (const src of result.filePaths) {
+        const base = basename(src);
+        const ext = extname(base);
+        const stem = ext ? base.slice(0, -ext.length) : base;
+        for (let suffix = 0; ; suffix += 1) {
+          const dest = join(safeTargetDir, suffix === 0 ? base : `${stem}-${suffix}${ext}`);
+          try {
+            await copyFile(src, dest, constants.COPYFILE_EXCL);
+            imported.push(dest);
+            break;
+          } catch (error) {
+            if (!isExistingFile(error)) throw error;
+          }
         }
       }
-    }
-    return { imported };
-  }, { argsSchema: twoPathsArgs });
+      return { imported };
+    },
+    { argsSchema: twoPathsArgs }
+  );
 
-  handle("veloom:files:revealInFinder", async (_e, targetPath: string, projectRoot: string) => {
-    try {
-      const safeTarget = await assertInside(targetPath, projectRoot);
-      shell.showItemInFolder(safeTarget);
-      return { ok: true };
-    } catch {
-      const real = await realpath(targetPath);
-      if (!rt.authorizedChatLocalPaths.has(real)) {
-        throw new Error("目标路径不在当前项目或已授权本地附件范围内");
-      }
-      shell.showItemInFolder(real);
-      return { ok: true };
-    }
-  }, { argsSchema: twoPathsArgs });
-
-  handle("veloom:files:openExternalUrl", async (_e, rawUrl: string) => {
-    try {
-      const parsed = new URL(rawUrl);
-      if (parsed.username || parsed.password) {
-        return { ok: false };
-      }
-      if (parsed.protocol === "http:" || parsed.protocol === "https:") {
-        await shell.openExternal(parsed.href);
+  handle(
+    "veloom:files:revealInFinder",
+    async (_e, targetPath: string, projectRoot: string) => {
+      try {
+        const safeTarget = await assertInside(targetPath, projectRoot);
+        shell.showItemInFolder(safeTarget);
+        return { ok: true };
+      } catch {
+        const real = await realpath(targetPath);
+        if (!rt.authorizedChatLocalPaths.has(real)) {
+          throw new Error("目标路径不在当前项目或已授权本地附件范围内");
+        }
+        shell.showItemInFolder(real);
         return { ok: true };
       }
-    } catch {
-      // ignore invalid URL
-    }
-    return { ok: false };
-  }, { argsSchema: z.tuple([z.string()]) });
+    },
+    { argsSchema: twoPathsArgs }
+  );
+
+  handle(
+    "veloom:files:openExternalUrl",
+    async (_e, rawUrl: string) => {
+      try {
+        const parsed = new URL(rawUrl);
+        if (parsed.username || parsed.password) {
+          return { ok: false };
+        }
+        if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+          await shell.openExternal(parsed.href);
+          return { ok: true };
+        }
+      } catch {
+        // ignore invalid URL
+      }
+      return { ok: false };
+    },
+    { argsSchema: z.tuple([z.string()]) }
+  );
 
   handle(
     "veloom:files:saveExportFile",
@@ -362,82 +399,92 @@ export function registerWorkspaceIpc(rt: MainRuntime): void {
     }
   );
 
+  handle("veloom:files:exportHtmlToPdf", async (_e, params: { defaultFileName: string; html: string }) => {
+    const res = await dialog.showSaveDialog({
+      title: "导出 PDF 文档",
+      defaultPath: params.defaultFileName.endsWith(".pdf")
+        ? params.defaultFileName
+        : `${params.defaultFileName}.pdf`,
+      filters: [{ name: "PDF 文档", extensions: ["pdf"] }],
+    });
+    if (res.canceled || !res.filePath) {
+      return { ok: false, canceled: true };
+    }
+    const partitionName = `veloom-pdf-export-${randomUUID()}`;
+    const pdfSession = session.fromPartition(partitionName);
+    pdfSession.setPermissionRequestHandler((_wc, _perm, cb) => cb(false));
+    pdfSession.setPermissionCheckHandler(() => false);
+    pdfSession.webRequest.onBeforeRequest((details, callback) => {
+      const url = details.url || "";
+      callback({ cancel: !(url.startsWith("data:") || url === "about:blank") });
+    });
+    const win = new BrowserWindow({
+      show: false,
+      width: 960,
+      height: 1200,
+      webPreferences: {
+        sandbox: true,
+        contextIsolation: true,
+        nodeIntegration: false,
+        javascript: false,
+        webSecurity: true,
+        allowRunningInsecureContent: false,
+        partition: partitionName,
+      },
+    });
+    try {
+      win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+      win.webContents.on("will-navigate", (event) => event.preventDefault());
+      win.webContents.on("will-redirect", (event) => event.preventDefault());
+      const cspTag = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:;">`;
+      const rawHtml = String(params.html ?? "");
+      const isolatedHtml = /<head[\s>]/i.test(rawHtml)
+        ? rawHtml.replace(/<head([\s>])/i, `<head$1${cspTag}`)
+        : `<!doctype html><html><head><meta charset="utf-8">${cspTag}</head><body>${rawHtml}</body></html>`;
+      await win.loadURL(
+        `data:text/html;charset=utf-8;base64,${Buffer.from(isolatedHtml, "utf8").toString("base64")}`
+      );
+      const pdfBytes = await win.webContents.printToPDF({
+        printBackground: true,
+        pageSize: "A4",
+        margins: { top: 0.6, bottom: 0.6, left: 0.6, right: 0.6 },
+      });
+      await writeFile(res.filePath, pdfBytes);
+      return { ok: true, savedPath: res.filePath };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    } finally {
+      if (!win.isDestroyed()) win.destroy();
+      await pdfSession.clearStorageData().catch(() => {});
+    }
+  });
+
   handle(
-    "veloom:files:exportHtmlToPdf",
-    async (_e, params: { defaultFileName: string; html: string }) => {
-      const res = await dialog.showSaveDialog({
-        title: "导出 PDF 文档",
-        defaultPath: params.defaultFileName.endsWith(".pdf")
-          ? params.defaultFileName
-          : `${params.defaultFileName}.pdf`,
-        filters: [{ name: "PDF 文档", extensions: ["pdf"] }],
-      });
-      if (res.canceled || !res.filePath) {
-        return { ok: false, canceled: true };
-      }
-      const partitionName = `veloom-pdf-export-${randomUUID()}`;
-      const pdfSession = session.fromPartition(partitionName);
-      pdfSession.setPermissionRequestHandler((_wc, _perm, cb) => cb(false));
-      pdfSession.setPermissionCheckHandler(() => false);
-      pdfSession.webRequest.onBeforeRequest((details, callback) => {
-        const url = details.url || "";
-        callback({ cancel: !(url.startsWith("data:") || url === "about:blank") });
-      });
-      const win = new BrowserWindow({
-        show: false,
-        width: 960,
-        height: 1200,
-        webPreferences: {
-          sandbox: true,
-          contextIsolation: true,
-          nodeIntegration: false,
-          javascript: false,
-          webSecurity: true,
-          allowRunningInsecureContent: false,
-          partition: partitionName,
-        },
-      });
-      try {
-        win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
-        win.webContents.on("will-navigate", (event) => event.preventDefault());
-        win.webContents.on("will-redirect", (event) => event.preventDefault());
-        const cspTag = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:;">`;
-        const rawHtml = String(params.html ?? "");
-        const isolatedHtml = /<head[\s>]/i.test(rawHtml)
-          ? rawHtml.replace(/<head([\s>])/i, `<head$1${cspTag}`)
-          : `<!doctype html><html><head><meta charset="utf-8">${cspTag}</head><body>${rawHtml}</body></html>`;
-        await win.loadURL(`data:text/html;charset=utf-8;base64,${Buffer.from(isolatedHtml, "utf8").toString("base64")}`);
-        const pdfBytes = await win.webContents.printToPDF({
-          printBackground: true,
-          pageSize: "A4",
-          margins: { top: 0.6, bottom: 0.6, left: 0.6, right: 0.6 },
-        });
-        await writeFile(res.filePath, pdfBytes);
-        return { ok: true, savedPath: res.filePath };
-      } catch (err) {
-        return { ok: false, error: err instanceof Error ? err.message : String(err) };
-      } finally {
-        if (!win.isDestroyed()) win.destroy();
-        await pdfSession.clearStorageData().catch(() => {});
-      }
+    "veloom:files:readSpreadsheet",
+    async (_e, filePath: string, projectRoot: string, target?: SpreadsheetSearchLocation) => {
+      const safeFile = await assertInside(filePath, projectRoot);
+      return readSpreadsheetPreview(safeFile, target);
     }
   );
 
-  handle("veloom:files:readSpreadsheet", async (_e, filePath: string, projectRoot: string, target?: SpreadsheetSearchLocation) => {
-    const safeFile = await assertInside(filePath, projectRoot);
-    return readSpreadsheetPreview(safeFile, target);
-  });
+  handle(
+    "veloom:files:readOfficePreview",
+    async (_e, filePath: string, projectRoot: string) => {
+      const safeFile = await assertInside(filePath, projectRoot);
+      return readOfficePreviewData(safeFile, join(rt.dataDir, "preview-cache"));
+    },
+    { argsSchema: twoPathsArgs }
+  );
 
-  handle("veloom:files:readOfficePreview", async (_e, filePath: string, projectRoot: string) => {
-    const safeFile = await assertInside(filePath, projectRoot);
-    return readOfficePreviewData(safeFile, join(rt.dataDir, "preview-cache"));
-  }, { argsSchema: twoPathsArgs });
-
-  handle("veloom:files:watchFile", async (_e, filePath: string, projectRoot: string) => {
-    const safeFile = await assertInside(filePath, projectRoot);
-    watchProjectFile(rt, safeFile);
-    return { ok: true };
-  }, { argsSchema: twoPathsArgs });
+  handle(
+    "veloom:files:watchFile",
+    async (_e, filePath: string, projectRoot: string) => {
+      const safeFile = await assertInside(filePath, projectRoot);
+      watchProjectFile(rt, safeFile);
+      return { ok: true };
+    },
+    { argsSchema: twoPathsArgs }
+  );
 
   handle("veloom:files:unwatchFile", async () => {
     stopActiveFileWatcher(rt);
@@ -456,22 +503,28 @@ export function registerWorkspaceIpc(rt: MainRuntime): void {
     return update.then(() => ({ ok: true }));
   });
 
-  handle("veloom:files:listDrafts", async (_e, projectRoot: string) => {
-    const root = registeredRoot(rt, projectRoot);
-    const drafts = (await readDraftsFromDisk(rt)).filter((draft) => draftProjectRoot(rt, draft) === root);
-    for (const d of drafts) rt.knownDraftIds.add(d.draftId);
-    return drafts;
-  }, { argsSchema: pathArg });
+  handle(
+    "veloom:files:listDrafts",
+    async (_e, projectRoot: string) => {
+      const root = registeredRoot(rt, projectRoot);
+      const drafts = (await readDraftsFromDisk(rt)).filter((draft) => draftProjectRoot(rt, draft) === root);
+      for (const d of drafts) rt.knownDraftIds.add(d.draftId);
+      return drafts;
+    },
+    { argsSchema: pathArg }
+  );
 
-  handle("veloom:files:applyDraft", (_e, draftId: string, projectRoot: string) =>
-    resolveCanvasDraft(rt, { draftId, projectRoot, status: "applied" }),
+  handle(
+    "veloom:files:applyDraft",
+    (_e, draftId: string, projectRoot: string) =>
+      resolveCanvasDraft(rt, { draftId, projectRoot, status: "applied" }),
     { argsSchema: twoPathsArgs }
   );
-  handle("veloom:files:resolveDraft", (_e, params: DraftResolutionInput) =>
-    resolveCanvasDraft(rt, params)
-  );
-  handle("veloom:files:rejectDraft", (_e, draftId: string, projectRoot: string) =>
-    resolveCanvasDraft(rt, { draftId, projectRoot, status: "rejected" }),
+  handle("veloom:files:resolveDraft", (_e, params: DraftResolutionInput) => resolveCanvasDraft(rt, params));
+  handle(
+    "veloom:files:rejectDraft",
+    (_e, draftId: string, projectRoot: string) =>
+      resolveCanvasDraft(rt, { draftId, projectRoot, status: "rejected" }),
     { argsSchema: twoPathsArgs }
   );
 
@@ -506,7 +559,9 @@ export function registerWorkspaceIpc(rt: MainRuntime): void {
     if (!Array.isArray(rawPaths) || rawPaths.length === 0) {
       return { attachments: [], warnings: [] };
     }
-    const bounded = rawPaths.filter((p): p is string => typeof p === "string" && p.trim().length > 0).slice(0, 50);
+    const bounded = rawPaths
+      .filter((p): p is string => typeof p === "string" && p.trim().length > 0)
+      .slice(0, 50);
     const policy = await rt.configStore.getPermissionPolicy().catch(() => null);
     return inspectHostPathsForChat({
       rawPaths: bounded,
@@ -537,45 +592,83 @@ export function registerWorkspaceIpc(rt: MainRuntime): void {
     }
   });
 
-  handle("veloom:git:status", async (_e, projectRoot: string) => {
-    const safeRoot = await assertInside(projectRoot, projectRoot);
-    return getGitStatus(safeRoot);
-  }, { argsSchema: pathArg });
+  handle(
+    "veloom:git:status",
+    async (_e, projectRoot: string) => {
+      const safeRoot = await assertInside(projectRoot, projectRoot);
+      return getGitStatus(safeRoot);
+    },
+    { argsSchema: pathArg }
+  );
 
-  handle("veloom:git:diff", async (_e, projectRoot: string, relativePath: string, staged = false) => {
-    const safeRoot = await assertInside(projectRoot, projectRoot);
-    return getGitDiff(safeRoot, relativePath, Boolean(staged));
-  }, { argsSchema: z.tuple([z.string().min(1), z.string().min(1), z.boolean().optional()]) });
+  handle(
+    "veloom:git:diff",
+    async (_e, projectRoot: string, relativePath: string, staged = false) => {
+      const safeRoot = await assertInside(projectRoot, projectRoot);
+      return getGitDiff(safeRoot, relativePath, Boolean(staged));
+    },
+    { argsSchema: z.tuple([z.string().min(1), z.string().min(1), z.boolean().optional()]) }
+  );
 
-  handle("veloom:git:stage", async (_e, projectRoot: string, relativePath: string) => {
-    const safeRoot = await assertInside(projectRoot, projectRoot);
-    return stageGitFile(safeRoot, relativePath);
-  }, { argsSchema: twoPathsArgs });
+  handle(
+    "veloom:git:stage",
+    async (_e, projectRoot: string, relativePath: string) => {
+      const safeRoot = await assertInside(projectRoot, projectRoot);
+      return stageGitFile(safeRoot, relativePath);
+    },
+    { argsSchema: twoPathsArgs }
+  );
 
-  handle("veloom:git:unstage", async (_e, projectRoot: string, relativePath: string) => {
-    const safeRoot = await assertInside(projectRoot, projectRoot);
-    return unstageGitFile(safeRoot, relativePath);
-  }, { argsSchema: twoPathsArgs });
+  handle(
+    "veloom:git:unstage",
+    async (_e, projectRoot: string, relativePath: string) => {
+      const safeRoot = await assertInside(projectRoot, projectRoot);
+      return unstageGitFile(safeRoot, relativePath);
+    },
+    { argsSchema: twoPathsArgs }
+  );
 
-  handle("veloom:git:discard", async (_e, projectRoot: string, relativePath: string, isUntracked: boolean) => {
-    const safeRoot = await assertInside(projectRoot, projectRoot);
-    return discardGitFile(safeRoot, relativePath, Boolean(isUntracked), (targetPath) => shell.trashItem(targetPath));
-  }, { argsSchema: z.tuple([z.string().min(1), z.string().min(1), z.boolean()]) });
+  handle(
+    "veloom:git:discard",
+    async (_e, projectRoot: string, relativePath: string, isUntracked: boolean) => {
+      const safeRoot = await assertInside(projectRoot, projectRoot);
+      return discardGitFile(safeRoot, relativePath, Boolean(isUntracked), (targetPath) =>
+        shell.trashItem(targetPath)
+      );
+    },
+    { argsSchema: z.tuple([z.string().min(1), z.string().min(1), z.boolean()]) }
+  );
 
-  handle("veloom:terminal:create", async (_e, projectRoot: string, cols: number = 80, rows: number = 24) => {
-    const safeRoot = await assertInside(projectRoot, projectRoot);
-    return rt.terminalManager.create(safeRoot, cols, rows);
-  }, { argsSchema: z.tuple([z.string().min(1), z.number().optional(), z.number().optional()]) });
+  handle(
+    "veloom:terminal:create",
+    async (_e, projectRoot: string, cols: number = 80, rows: number = 24) => {
+      const safeRoot = await assertInside(projectRoot, projectRoot);
+      return rt.terminalManager.create(safeRoot, cols, rows);
+    },
+    { argsSchema: z.tuple([z.string().min(1), z.number().optional(), z.number().optional()]) }
+  );
 
-  handle("veloom:terminal:write", (_e, id: string, data: string) => ({
-    ok: rt.terminalManager.write(id, data),
-  }), { argsSchema: z.tuple([z.string().min(1), z.string()]) });
+  handle(
+    "veloom:terminal:write",
+    (_e, id: string, data: string) => ({
+      ok: rt.terminalManager.write(id, data),
+    }),
+    { argsSchema: z.tuple([z.string().min(1), z.string()]) }
+  );
 
-  handle("veloom:terminal:resize", (_e, id: string, cols: number, rows: number) => ({
-    ok: rt.terminalManager.resize(id, cols, rows),
-  }), { argsSchema: z.tuple([z.string().min(1), z.number(), z.number()]) });
+  handle(
+    "veloom:terminal:resize",
+    (_e, id: string, cols: number, rows: number) => ({
+      ok: rt.terminalManager.resize(id, cols, rows),
+    }),
+    { argsSchema: z.tuple([z.string().min(1), z.number(), z.number()]) }
+  );
 
-  handle("veloom:terminal:kill", (_e, id: string) => ({
-    ok: rt.terminalManager.kill(id),
-  }), { argsSchema: pathArg });
+  handle(
+    "veloom:terminal:kill",
+    (_e, id: string) => ({
+      ok: rt.terminalManager.kill(id),
+    }),
+    { argsSchema: pathArg }
+  );
 }

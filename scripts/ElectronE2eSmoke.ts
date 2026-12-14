@@ -45,7 +45,9 @@ async function main() {
 
     const combined = `${stdout}\n${stderr}`;
     if (!stdout.includes("VELOOM_SMOKE_READY")) {
-      throw new Error(`Electron E2E smoke did not emit VELOOM_SMOKE_READY.\nSTDOUT:\n${stdout}\nSTDERR:\n${stderr}`);
+      throw new Error(
+        `Electron E2E smoke did not emit VELOOM_SMOKE_READY.\nSTDOUT:\n${stdout}\nSTDERR:\n${stderr}`
+      );
     }
     if (combined.includes("VELOOM_SMOKE_START_FAILED") || combined.includes("[uncaughtException]")) {
       throw new Error(`Electron E2E smoke detected fatal startup error:\n${combined}`);

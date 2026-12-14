@@ -25,11 +25,17 @@
   max-width: 100%;
 }
 @container todo-catalog (max-width: 920px) {
-  .vl-todo-catalog-page .vl-catalog-toolbar:has(.vl-capsule-seg) .vl-catalog-actions { flex: 1 0 100%; }
-  .vl-todo-catalog-page .vl-catalog-actions .vl-capsule-search { flex: 1 1 128px; }
+  .vl-todo-catalog-page .vl-catalog-toolbar:has(.vl-capsule-seg) .vl-catalog-actions {
+    flex: 1 0 100%;
+  }
+  .vl-todo-catalog-page .vl-catalog-actions .vl-capsule-search {
+    flex: 1 1 128px;
+  }
 }
 @container todo-catalog (max-width: 548px) {
-  .vl-todo-catalog-page .vl-catalog-actions .vl-capsule-search { flex-basis: 100%; }
+  .vl-todo-catalog-page .vl-catalog-actions .vl-capsule-search {
+    flex-basis: 100%;
+  }
 }
 
 .vl-todo-catalog-page .vl-capsule-identity {
@@ -57,7 +63,9 @@
   border-radius: var(--vl-radius-sm);
   cursor: pointer;
   text-align: left;
-  transition: background 120ms ease, color 120ms ease;
+  transition:
+    background 120ms ease,
+    color 120ms ease;
 }
 
 .vl-todo-row-time.is-clickable:hover {
@@ -145,7 +153,10 @@
   color: transparent;
   cursor: pointer;
   flex-shrink: 0;
-  transition: border-color 120ms ease, background-color 120ms ease, color 120ms ease;
+  transition:
+    border-color 120ms ease,
+    background-color 120ms ease,
+    color 120ms ease;
 }
 
 .vl-todo-row-check:hover:not(:disabled) {
@@ -425,7 +436,11 @@
   font-size: var(--vl-text-xs);
   font-weight: 400;
   cursor: pointer;
-  transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease, box-shadow 120ms ease;
+  transition:
+    background-color 120ms ease,
+    color 120ms ease,
+    border-color 120ms ease,
+    box-shadow 120ms ease;
 }
 
 .vl-todo-preset-chip:hover {

@@ -248,7 +248,9 @@ button.vl-capsule-identity:hover:not(:disabled) {
   border-radius: 50%;
   corner-shape: round;
   color: var(--vl-icon);
-  transition: background 100ms ease, color 100ms ease;
+  transition:
+    background 100ms ease,
+    color 100ms ease;
 }
 
 .vl-capsule-view-btn:hover {
@@ -273,7 +275,9 @@ button.vl-capsule-identity:hover:not(:disabled) {
   font-size: var(--vl-text-sm);
   font-weight: 400;
   color: var(--vl-ink-2);
-  transition: background 120ms ease, color 120ms ease;
+  transition:
+    background 120ms ease,
+    color 120ms ease;
 }
 
 .vl-capsule-tab:hover {

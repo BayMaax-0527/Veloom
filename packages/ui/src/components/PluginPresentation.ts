@@ -112,7 +112,8 @@ const BUILTIN_PLUGIN_BRANDING: Record<string, { brandColor: string; logoUrl: str
 export function readArgs(text: string): string[] {
   if (!text.trim()) return [];
   const args: unknown = JSON.parse(text);
-  if (!Array.isArray(args) || !args.every((arg) => typeof arg === "string")) throw new Error("参数请填写 JSON 字符串数组，例如 [\"--port\", \"8080\"]");
+  if (!Array.isArray(args) || !args.every((arg) => typeof arg === "string"))
+    throw new Error('参数请填写 JSON 字符串数组，例如 ["--port", "8080"]');
   return args;
 }
 
@@ -140,7 +141,12 @@ export function normalizeUnifiedCategory(rawCat: string): string {
   if (/design|creativ|media|image|video|audio|visual|设计|影音|媒体|创意/.test(low)) return "设计与媒体";
   if (/doc|wiki|knowledge|note|research|education|writing|文档|知识|笔记|研究/.test(low)) return "知识与文档";
   if (/dev|code|coding|engineer|git|terminal|build|test|开发|代码|编程/.test(low)) return "开发与代码";
-  if (/productiv|comm|collab|office|mail|calendar|crm|sales|support|business|market|办公|工作效率|协作/.test(low)) return "协作与办公";
+  if (
+    /productiv|comm|collab|office|mail|calendar|crm|sales|support|business|market|办公|工作效率|协作/.test(
+      low
+    )
+  )
+    return "协作与办公";
   if (/data|analytic|sql|finance|payment|数据|分析|金融/.test(low)) return "数据与数据库";
   if (/search|web|news|travel|map|搜索|联网|地理/.test(low)) return "搜索与联网";
   return "其他工具";
@@ -169,7 +175,7 @@ export function buildInstalledPluginEntries(params: {
     const probe = authProbes[key] ?? (matchedMarket ? authProbes[matchedMarket.id] : undefined);
     const defaultAuthState: PluginAuthState = !p.enabled
       ? "disabled"
-      : probe?.state ?? (p.cli ? "checking" : "ready");
+      : (probe?.state ?? (p.cli ? "checking" : "ready"));
     const builtinBrand = BUILTIN_PLUGIN_BRANDING[p.id];
     entries.push({
       key,
@@ -186,12 +192,11 @@ export function buildInstalledPluginEntries(params: {
       sourceKind: "veloom",
       engineScope: p.engineScope ?? "all",
       capabilities: p.capabilities?.length ? p.capabilities : ["skill"],
-      capabilityLabels:
-        matchedMarket?.capabilityLabels ?? [
-          ...(p.skillsCount > 0 ? ["Skill"] : []),
-          ...(p.mcpServersCount > 0 ? ["MCP"] : []),
-          ...(p.cli ? ["本机 CLI"] : []),
-        ],
+      capabilityLabels: matchedMarket?.capabilityLabels ?? [
+        ...(p.skillsCount > 0 ? ["Skill"] : []),
+        ...(p.mcpServersCount > 0 ? ["MCP"] : []),
+        ...(p.cli ? ["本机 CLI"] : []),
+      ],
       enabled: p.enabled,
       authState: defaultAuthState,
       authHint: probe?.detail,
@@ -219,12 +224,15 @@ export function buildInstalledPluginEntries(params: {
     const probe = authProbes[key] ?? (matchedMeta ? authProbes[matchedMeta.id] : undefined);
     const defaultAuthState: PluginAuthState = !srv.enabled
       ? "disabled"
-      : probe?.state ??
-        (srv.transport === "http" && matchedMeta?.installSpec.kind === "mcp_http" && matchedMeta.installSpec.authRequired && !srv.hasAuthToken
+      : (probe?.state ??
+        (srv.transport === "http" &&
+        matchedMeta?.installSpec.kind === "mcp_http" &&
+        matchedMeta.installSpec.authRequired &&
+        !srv.hasAuthToken
           ? "needs_login"
           : srv.transport === "stdio" && srv.env && Object.values(srv.env).some((v) => !v)
             ? "needs_config"
-            : "checking");
+            : "checking"));
 
     entries.push({
       key,
@@ -241,7 +249,9 @@ export function buildInstalledPluginEntries(params: {
       sourceKind: "mcp",
       engineScope: "all",
       capabilities: ["mcp"],
-      capabilityLabels: matchedMeta?.capabilityLabels ?? [srv.transport === "http" ? "Remote MCP" : "Local MCP"],
+      capabilityLabels: matchedMeta?.capabilityLabels ?? [
+        srv.transport === "http" ? "Remote MCP" : "Local MCP",
+      ],
       enabled: srv.enabled,
       authState: defaultAuthState,
       authHint: probe?.detail,

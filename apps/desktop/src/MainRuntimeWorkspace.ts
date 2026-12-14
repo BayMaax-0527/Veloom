@@ -3,7 +3,11 @@ import { watch as fsWatch } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { shell } from "electron";
 import { readCanvasDrafts, writeCanvasDraft } from "../../../packages/shared/src/CanvasState.js";
-import { readEditableText, resolveProjectPath, saveEditableText } from "../../../packages/shared/src/ProjectFiles.js";
+import {
+  readEditableText,
+  resolveProjectPath,
+  saveEditableText,
+} from "../../../packages/shared/src/ProjectFiles.js";
 import { applyTextReplacement } from "../../../packages/shared/src/TextDrafts.js";
 import type {
   CanvasDraftRecord,
@@ -115,15 +119,22 @@ export function readDraftsFromDisk(rt: MainRuntime): Promise<CanvasDraftRecord[]
 export function draftProjectRoot(rt: MainRuntime, draft: CanvasDraftRecord): string | null {
   if (draft.projectRoot) return draft.projectRoot;
   if (!isAbsolute(draft.filePath)) return null;
-  return rt.db.listProjects().map((project) => resolve(project.path))
-    .filter((root) => {
-      const path = relative(root, draft.filePath);
-      return path && !isAbsolute(path) && path !== ".." && !path.startsWith(`..${sep}`);
-    })
-    .sort((a, b) => b.length - a.length)[0] ?? null;
+  return (
+    rt.db
+      .listProjects()
+      .map((project) => resolve(project.path))
+      .filter((root) => {
+        const path = relative(root, draft.filePath);
+        return path && !isAbsolute(path) && path !== ".." && !path.startsWith(`..${sep}`);
+      })
+      .sort((a, b) => b.length - a.length)[0] ?? null
+  );
 }
 
-export async function resolveCanvasDraft(rt: MainRuntime, params: DraftResolutionInput): Promise<DraftResolution> {
+export async function resolveCanvasDraft(
+  rt: MainRuntime,
+  params: DraftResolutionInput
+): Promise<DraftResolution> {
   if (rt.resolvingDrafts.has(params.draftId)) return { ok: false, error: "正在处理该草稿" };
   rt.resolvingDrafts.add(params.draftId);
   try {
@@ -145,7 +156,8 @@ export async function resolveCanvasDraft(rt: MainRuntime, params: DraftResolutio
         throw new Error("旧草稿缺少原文件版本，请重新生成后再采纳");
       }
       if (params.nextContent !== undefined) {
-        if (params.expectedRevision !== snapshot.revision) throw new Error("编辑器中的版本已过期，请重新读取");
+        if (params.expectedRevision !== snapshot.revision)
+          throw new Error("编辑器中的版本已过期，请重新读取");
         updatedContent = params.nextContent;
       } else if (target.kind === "mindmap") {
         throw new Error("请在思维导图中选择要采纳的修订");

@@ -224,7 +224,8 @@ function MindMapInner({
 
   const focusedNode = useRef<typeof searchLocation>(undefined);
   useEffect(() => {
-    if (!searchLocation || focusedNode.current === searchLocation || !doc.nodes[searchLocation.nodeId]) return;
+    if (!searchLocation || focusedNode.current === searchLocation || !doc.nodes[searchLocation.nodeId])
+      return;
     focusedNode.current = searchLocation;
     const ancestors: Record<string, boolean> = {};
     let parentId = doc.nodes[searchLocation.nodeId].parentId;
@@ -238,7 +239,12 @@ function MindMapInner({
 
   const revealedNode = useRef<typeof searchLocation>(undefined);
   useEffect(() => {
-    if (!searchLocation || revealedNode.current === searchLocation || !graph.geometry.boxes.has(searchLocation.nodeId)) return;
+    if (
+      !searchLocation ||
+      revealedNode.current === searchLocation ||
+      !graph.geometry.boxes.has(searchLocation.nodeId)
+    )
+      return;
     const timer = window.setTimeout(() => {
       revealedNode.current = searchLocation;
       void graph.flow.fitView({ nodes: [{ id: searchLocation.nodeId }], maxZoom: 1.15, duration: 160 });
@@ -383,7 +389,13 @@ function MindMapInner({
         onExport={(format) => void handleExport(format)}
         onOpenKeysDialog={() => setDialog({ kind: "keys" })}
         onAskHere={onAskHere}
-        onCreateFromMap={onCreateFromMap ? () => { void triggerCreateFromMap(undefined); } : undefined}
+        onCreateFromMap={
+          onCreateFromMap
+            ? () => {
+                void triggerCreateFromMap(undefined);
+              }
+            : undefined
+        }
       />
 
       <MindMapRecoveryAndModeBanners

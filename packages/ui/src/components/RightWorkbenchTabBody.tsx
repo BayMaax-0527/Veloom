@@ -1,4 +1,3 @@
-
 import {
   GLOBAL_LOOM_ID,
   type CanvasDraftRecord,
@@ -61,7 +60,13 @@ interface RightWorkbenchTabBodyProps {
   onOpenLoom2Doc: (docId: string, title: string, replaceGuideId?: string, anchor?: string) => void;
   onOpenLoom2Action: (actionId: string, title: string, replaceGuideId?: string) => void;
   onOpenGlobalSearch?: (query?: string) => void;
-  onOpenFile: (entry: FileEntry, mode?: MarkdownEditorMode, replaceActiveGuide?: boolean, targetLine?: number, location?: SearchLocation) => void;
+  onOpenFile: (
+    entry: FileEntry,
+    mode?: MarkdownEditorMode,
+    replaceActiveGuide?: boolean,
+    targetLine?: number,
+    location?: SearchLocation
+  ) => void;
   onFileRenamed: (oldPath: string, newPath: string, isDirectory: boolean) => void;
   onFileDeleted: (targetPath: string, isDirectory: boolean) => void;
   onSetTabDirty: (tabId: string, dirty: boolean) => void;
@@ -209,9 +214,7 @@ export function RightWorkbenchTabBody({
         }
 
         if (tab.kind === "loom_note") {
-          return (
-            <LoomNoteRightTab key={tab.id} active={isTabActive} onOpenCatalog={() => onOpenCatalog()} />
-          );
+          return <LoomNoteRightTab key={tab.id} active={isTabActive} onOpenCatalog={() => onOpenCatalog()} />;
         }
 
         if (tab.kind === "changes") {

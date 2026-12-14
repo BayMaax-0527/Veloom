@@ -1,5 +1,3 @@
-
-
 export interface LoomGraphIconProps {
   size?: number;
   strokeWidth?: number;
@@ -10,11 +8,7 @@ export interface LoomGraphIconProps {
  * Custom radial constellation / star-graph icon (`graph-star`) for Veloom Loom
  * and its Star Map views, tuned on Lucide's 24x24 optical grid for crisp 12-16px legibility.
  */
-export function LoomGraphIcon({
-  size = 16,
-  strokeWidth = 1.8,
-  className,
-}: LoomGraphIconProps) {
+export function LoomGraphIcon({ size = 16, strokeWidth = 1.8, className }: LoomGraphIconProps) {
   return (
     <svg
       xmlns="http://www.w3.org/2000/svg"

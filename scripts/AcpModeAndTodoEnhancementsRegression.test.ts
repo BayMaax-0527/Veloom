@@ -166,7 +166,13 @@ test("TodoReviewHubHelpers classifies user manual todos vs AI suggestions cleanl
   assert.ok(quickCtx.text.includes("用户自建待办"));
   assert.ok(quickCtx.text.includes("附带最新报价单附件"));
 
-  const aiAction: LoomActionItem = { ...base, actionId: "ai-1", actionKind: "decision", origin: "ai", title: "确认合同审批人" };
+  const aiAction: LoomActionItem = {
+    ...base,
+    actionId: "ai-1",
+    actionKind: "decision",
+    origin: "ai",
+    title: "确认合同审批人",
+  };
   assert.equal(isUserOrigin(aiAction), false);
   assert.equal(getOriginBadgeLabel(aiAction), "AI 建议");
   assert.equal(getDetailIdentityLabel(aiAction), "AI 决策建议");

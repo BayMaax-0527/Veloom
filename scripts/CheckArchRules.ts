@@ -107,8 +107,15 @@ const WORKSPACE_PACKAGE_ALIAS_MAP: Record<string, { pkgPath: string; rootEntry: 
 
 function walkFiles(dir: string, exts: Set<string>, out: string[] = []): string[] {
   if (!existsSync(dir)) return out;
-  for (const entry of readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
-    if (entry.name === "node_modules" || entry.name === "dist" || entry.name === "release" || entry.name === ".git") {
+  for (const entry of readdirSync(dir, { withFileTypes: true }).sort((a, b) =>
+    a.name.localeCompare(b.name)
+  )) {
+    if (
+      entry.name === "node_modules" ||
+      entry.name === "dist" ||
+      entry.name === "release" ||
+      entry.name === ".git"
+    ) {
       continue;
     }
     const full = join(dir, entry.name);
@@ -125,14 +132,20 @@ export function packageOf(relPath: string): string | null {
   return candidate in ALLOWED_PACKAGE_DEPS ? candidate : null;
 }
 
-function resolveSpecifierTarget(repoRoot: string, fromRel: string, specifier: string): {
+function resolveSpecifierTarget(
+  repoRoot: string,
+  fromRel: string,
+  specifier: string
+): {
   targetPkg: string | null;
   targetFile: string | null;
 } {
   for (const [alias, meta] of Object.entries(WORKSPACE_PACKAGE_ALIAS_MAP)) {
     if (specifier === alias || specifier.startsWith(`${alias}/`)) {
       const subpath = specifier === alias ? "" : specifier.slice(alias.length + 1);
-      const base = subpath ? `${meta.pkgPath}/src/${subpath.replace(/\.js$/, "")}` : `${meta.pkgPath}/${meta.rootEntry}`;
+      const base = subpath
+        ? `${meta.pkgPath}/src/${subpath.replace(/\.js$/, "")}`
+        : `${meta.pkgPath}/${meta.rootEntry}`;
       for (const cand of [`${base}.ts`, `${base}.tsx`]) {
         if (existsSync(join(repoRoot, cand))) return { targetPkg: meta.pkgPath, targetFile: cand };
       }
@@ -159,7 +172,10 @@ function resolveSpecifierTarget(repoRoot: string, fromRel: string, specifier: st
 const SECURE_IPC_GATEWAY_FILE = "apps/desktop/src/SecureIpc.ts";
 const UI_ENTRY_STYLESHEET_OWNER = "packages/ui/src/Main.tsx";
 
-function analyzeSourceFile(fileName: string, content: string): {
+function analyzeSourceFile(
+  fileName: string,
+  content: string
+): {
   imports: Array<{ specifier: string; isTypeOnly: boolean }>;
   rawIpcHandleLines: number[];
 } {
@@ -282,7 +298,8 @@ export function checkArchRules(repoRoot: string): ArchRulesReport {
       violations.push({
         file: rel,
         rule: "no-new-patch-css",
-        detail: "禁止新建 *PartN/*Refined/*Polish/*DarkContrast 补丁样式表，请改用领域 *.module.css 或组件内聚样式",
+        detail:
+          "禁止新建 *PartN/*Refined/*Polish/*DarkContrast 补丁样式表，请改用领域 *.module.css 或组件内聚样式",
       });
     }
   }
@@ -299,7 +316,11 @@ export function checkArchRules(repoRoot: string): ArchRulesReport {
     const { imports, rawIpcHandleLines } = analyzeSourceFile(rel, content);
     const runtimeDeps = new Set<string>();
 
-    if (rel.startsWith("apps/desktop/src/") && rel !== SECURE_IPC_GATEWAY_FILE && rawIpcHandleLines.length > 0) {
+    if (
+      rel.startsWith("apps/desktop/src/") &&
+      rel !== SECURE_IPC_GATEWAY_FILE &&
+      rawIpcHandleLines.length > 0
+    ) {
       violations.push({
         file: rel,
         rule: "no-raw-ipc-handle",
@@ -377,8 +398,7 @@ export function checkArchRules(repoRoot: string): ArchRulesReport {
   };
 }
 
-const isMainEntry =
-  process.argv[1] && resolve(process.argv[1]) === resolve(fileURLToPath(import.meta.url));
+const isMainEntry = process.argv[1] && resolve(process.argv[1]) === resolve(fileURLToPath(import.meta.url));
 
 if (isMainEntry) {
   const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");

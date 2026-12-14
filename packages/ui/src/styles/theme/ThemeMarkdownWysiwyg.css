@@ -279,19 +279,24 @@
 /* Theme-adaptive contrast mapping for rich Markdown user text/highlight colors (tokens adapt Light/Dark) */
 .vl-mdx-page mark,
 .vl-markdown mark.md-highlight,
-:is(.vl-mdx-page, .vl-markdown) :is([style*="background-color: #fae399"], [style*="background-color: rgb(250, 227, 153)"]) {
+:is(.vl-mdx-page, .vl-markdown)
+  :is([style*="background-color: #fae399"], [style*="background-color: rgb(250, 227, 153)"]) {
   background-color: var(--vl-md-hl-yellow) !important;
 }
-:is(.vl-mdx-page, .vl-markdown) :is([style*="background-color: #cef0d7"], [style*="background-color: rgb(206, 240, 215)"]) {
+:is(.vl-mdx-page, .vl-markdown)
+  :is([style*="background-color: #cef0d7"], [style*="background-color: rgb(206, 240, 215)"]) {
   background-color: var(--vl-md-hl-green) !important;
 }
-:is(.vl-mdx-page, .vl-markdown) :is([style*="background-color: #d1e6ff"], [style*="background-color: rgb(209, 230, 255)"]) {
+:is(.vl-mdx-page, .vl-markdown)
+  :is([style*="background-color: #d1e6ff"], [style*="background-color: rgb(209, 230, 255)"]) {
   background-color: var(--vl-md-hl-blue) !important;
 }
-:is(.vl-mdx-page, .vl-markdown) :is([style*="background-color: #f6d4e4"], [style*="background-color: rgb(246, 212, 228)"]) {
+:is(.vl-mdx-page, .vl-markdown)
+  :is([style*="background-color: #f6d4e4"], [style*="background-color: rgb(246, 212, 228)"]) {
   background-color: var(--vl-md-hl-pink) !important;
 }
-:is(.vl-mdx-page, .vl-markdown) :is([style*="background-color: #e8dcf8"], [style*="background-color: rgb(232, 220, 248)"]) {
+:is(.vl-mdx-page, .vl-markdown)
+  :is([style*="background-color: #e8dcf8"], [style*="background-color: rgb(232, 220, 248)"]) {
   background-color: var(--vl-md-hl-purple) !important;
 }
 :is(.vl-mdx-page, .vl-markdown) :is([style*="color: #a92b3a"], [style*="color: rgb(169, 43, 58)"]) {
@@ -482,7 +487,9 @@
   color: var(--vl-ink);
   font-size: var(--vl-text-xs);
   cursor: pointer;
-  transition: background-color 120ms ease, color 120ms ease;
+  transition:
+    background-color 120ms ease,
+    color 120ms ease;
 }
 
 .vl-selection-btn.is-dropdown {
@@ -533,7 +540,9 @@
   font-weight: 500;
   cursor: pointer;
   white-space: nowrap;
-  transition: background-color 120ms ease, color 120ms ease;
+  transition:
+    background-color 120ms ease,
+    color 120ms ease;
 }
 
 .vl-selection-ai-btn:hover {

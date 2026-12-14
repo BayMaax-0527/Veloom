@@ -13,13 +13,13 @@ export interface ExportRequest {
 }
 
 export type ExportIssue = "changed" | "credentials" | "unavailable" | "destination" | "unverified";
-export type ExportItem = ExportSelection & (
-  | { status: "written"; file: string; sha256: string }
-  | { status: "failed"; issue: ExportIssue; file?: string }
-);
+export type ExportItem = ExportSelection &
+  (
+    | { status: "written"; file: string; sha256: string }
+    | { status: "failed"; issue: ExportIssue; file?: string }
+  );
 export type ExportResult =
-  | { canceled: true; items: [] }
-  | { canceled: false; folder: string; items: ExportItem[] };
+  { canceled: true; items: [] } | { canceled: false; folder: string; items: ExportItem[] };
 
 /** A revision must resolve to exactly one visible document, in both list and host views. */
 export function exportableDocuments(documents: CoreDocument[]) {
@@ -36,11 +36,19 @@ export function exportableDocuments(documents: CoreDocument[]) {
 /** A single, current saved preview. Never export a reply, a patch, or a proposed replacement. */
 export function exportableProposal(doc: CoreDocument, id: string) {
   if (!id || doc.status !== "current" || doc.pendingStage) return;
-  const matches = doc.proposals.filter(p => p.id === id);
+  const matches = doc.proposals.filter((p) => p.id === id);
   const [p] = matches;
-  if (matches.length !== 1 || p.state !== "preview" || (p.kind !== "document" && p.kind !== "plan") ||
-      p.target !== "" || p.targetRef !== undefined || p.replacement !== undefined ||
-      !p.title.trim() || !p.body.trim()) return;
+  if (
+    matches.length !== 1 ||
+    p.state !== "preview" ||
+    (p.kind !== "document" && p.kind !== "plan") ||
+    p.target !== "" ||
+    p.targetRef !== undefined ||
+    p.replacement !== undefined ||
+    !p.title.trim() ||
+    !p.body.trim()
+  )
+    return;
   return p;
 }
 

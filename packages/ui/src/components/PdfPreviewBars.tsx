@@ -137,7 +137,8 @@ export function PdfAnchorSelectionBar({
     <div className="selection-bar">
       <div className="pdf-anchor-summary">
         <strong>
-          第 {anchor.pageNumber} 页{anchor.regionRect ? ` · 区域 ${formatRectPct(anchor.regionRect)}` : "（整页）"}
+          第 {anchor.pageNumber} 页
+          {anchor.regionRect ? ` · 区域 ${formatRectPct(anchor.regionRect)}` : "（整页）"}
         </strong>
         {anchor.extractedText && (
           <span className="pdf-anchor-excerpt">{anchor.extractedText.slice(0, 120)}</span>

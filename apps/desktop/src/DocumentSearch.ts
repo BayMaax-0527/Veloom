@@ -30,7 +30,12 @@ export async function listSearchFiles(root: string): Promise<SearchFile[]> {
       const path = join(dir, entry.name);
       if (entry.isDirectory()) directories.push(path);
       else if (entry.isFile()) {
-        files.push({ path, relativePath: relative(root, path).split(sep).join("/"), name: entry.name, ext: extname(entry.name).toLowerCase() });
+        files.push({
+          path,
+          relativePath: relative(root, path).split(sep).join("/"),
+          name: entry.name,
+          ext: extname(entry.name).toLowerCase(),
+        });
       }
     }
   }
@@ -50,7 +55,10 @@ export function createSearchPattern(query: string, options: ProjectContentSearch
 }
 
 export function createGlobFilter(input?: string): (file: SearchFile) => boolean {
-  const patterns = (input ?? "").split(",").map((g) => g.trim()).filter(Boolean);
+  const patterns = (input ?? "")
+    .split(",")
+    .map((g) => g.trim())
+    .filter(Boolean);
   const defaultMatch = patterns.every((g) => g.startsWith("!"));
   return (file) => {
     let included = defaultMatch;

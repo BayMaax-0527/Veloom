@@ -3,7 +3,11 @@ import { createHash } from "node:crypto";
 import { open, readdir, realpath, stat } from "node:fs/promises";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { promisify } from "node:util";
-import { resolvedMcpHttpMode, TENCENT_LOCATION_MCP_URL, tencentLocationEndpoint } from "../../../packages/shared/src/PluginMarketplaceTypes.js";
+import {
+  resolvedMcpHttpMode,
+  TENCENT_LOCATION_MCP_URL,
+  tencentLocationEndpoint,
+} from "../../../packages/shared/src/PluginMarketplaceTypes.js";
 import type {
   MarketplaceInstallSpec,
   MarketplacePluginItem,
@@ -47,7 +51,10 @@ export function marketplaceRoot(sourcePath: string): string {
   return dir;
 }
 
-export async function resolveMarketplaceLocalDirectory(sourceUrl: string, directory: string): Promise<string> {
+export async function resolveMarketplaceLocalDirectory(
+  sourceUrl: string,
+  directory: string
+): Promise<string> {
   if (!sourceUrl || /^[a-z][a-z0-9+.-]*:\/\//i.test(sourceUrl)) throw new Error("需要本地市场源");
   const root = await realpath(marketplaceRoot(sourceUrl));
   const target = await realpath(directory);
@@ -98,7 +105,10 @@ export function marketplaceMcpIdentity(spec: MarketplaceInstallSpec | McpServerC
   if (spec.transport === "http") {
     const url = httpUrl(spec.url);
     const configured = tencentLocationEndpoint(url ?? undefined);
-    if (configured && spec.id === marketplaceMcpInstallId({ kind: "mcp_http", url: TENCENT_LOCATION_MCP_URL })) {
+    if (
+      configured &&
+      spec.id === marketplaceMcpInstallId({ kind: "mcp_http", url: TENCENT_LOCATION_MCP_URL })
+    ) {
       // The built-in card keeps the same registration when its owner supplies the required key.
       configured.searchParams.delete("key");
       return JSON.stringify(["http", configured.href]);
@@ -140,7 +150,10 @@ export function marketplaceMcpMatches(spec: McpInstallSpec, server: McpServerCon
   return Object.entries(spec.headers).every(([name, value]) => configured.get(name.toLowerCase()) === value);
 }
 
-export function parseSkillFrontmatter(markdown: string, fallbackName: string): { name: string; description: string } {
+export function parseSkillFrontmatter(
+  markdown: string,
+  fallbackName: string
+): { name: string; description: string } {
   const match = /^---\r?\n([\s\S]*?)\r?\n---/.exec(markdown);
   if (!match) return { name: fallbackName, description: "" };
   const body = match[1];
@@ -333,7 +346,10 @@ function dedupeIconUrls(urls: Array<string | undefined | null>, max = 5): string
   return out;
 }
 
-export function resolveRegistryIconUrls(srv: Record<string, unknown>, remoteUrl?: string): {
+export function resolveRegistryIconUrls(
+  srv: Record<string, unknown>,
+  remoteUrl?: string
+): {
   logoUrl?: string;
   logoFallbacks?: string[];
 } {
@@ -356,15 +372,20 @@ export function resolveRegistryIconUrls(srv: Record<string, unknown>, remoteUrl?
 
   const repo = srv.repository as { url?: string } | undefined;
   const srvMeta = srv._meta as Record<string, unknown> | undefined;
-  const ghMeta = (srvMeta?.["io.modelcontextprotocol.registry/publisher-provided"] as Record<string, unknown> | undefined)
-    ?.github as Record<string, unknown> | undefined;
+  const ghMeta = (
+    srvMeta?.["io.modelcontextprotocol.registry/publisher-provided"] as Record<string, unknown> | undefined
+  )?.github as Record<string, unknown> | undefined;
   const websiteUrl = cleanText(srv.websiteUrl) || cleanText(ghMeta?.homepageUrl);
   const repoUrl = cleanText(repo?.url);
   const rawName = cleanText(srv.name);
 
   // 2) GitHub publisher organization avatar (CDN-hosted crisp square PNG, guaranteed fast & reliable)
   const preferredImg = cleanText(ghMeta?.preferredImage);
-  if (preferredImg && isSafeRemoteOrDataIcon(preferredImg) && !/opengraph\.githubassets\.com/i.test(preferredImg)) {
+  if (
+    preferredImg &&
+    isSafeRemoteOrDataIcon(preferredImg) &&
+    !/opengraph\.githubassets\.com/i.test(preferredImg)
+  ) {
     candidates.push(preferredImg);
   }
   const ownerAvatar = cleanText(ghMeta?.ownerAvatarUrl);
@@ -591,7 +612,10 @@ export async function runExternalPluginCliAction(params: {
     return { ok: true, stdout: stdout.trim() };
   } catch (err) {
     const stderr =
-      err && typeof err === "object" && "stderr" in err && typeof (err as { stderr?: unknown }).stderr === "string"
+      err &&
+      typeof err === "object" &&
+      "stderr" in err &&
+      typeof (err as { stderr?: unknown }).stderr === "string"
         ? (err as { stderr: string }).stderr.trim()
         : "";
     return {

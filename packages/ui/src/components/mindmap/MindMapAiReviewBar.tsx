@@ -51,20 +51,11 @@ export function MindMapAiReviewBar(props: MindMapAiReviewBarProps) {
         </div>
         <div className="mm-ai-review-actions">
           {parsedDiffItems.length > 0 && (
-            <button
-              type="button"
-              className="btn-ghost mm-tool-btn"
-              onClick={onToggleExpanded}
-            >
+            <button type="button" className="btn-ghost mm-tool-btn" onClick={onToggleExpanded}>
               <span>{aiReviewExpanded ? "收起明细" : "展开明细"}</span>
             </button>
           )}
-          <button
-            type="button"
-            className="btn-ghost mm-tool-btn"
-            disabled={applyingDraft}
-            onClick={onReject}
-          >
+          <button type="button" className="btn-ghost mm-tool-btn" disabled={applyingDraft} onClick={onReject}>
             <X size={11} />
             <span>拒绝</span>
           </button>
@@ -86,9 +77,7 @@ export function MindMapAiReviewBar(props: MindMapAiReviewBarProps) {
         </div>
       </div>
 
-      {activeAiDraft.rationale && (
-        <div className="mm-ai-review-rationale">{activeAiDraft.rationale}</div>
-      )}
+      {activeAiDraft.rationale && <div className="mm-ai-review-rationale">{activeAiDraft.rationale}</div>}
 
       {aiReviewExpanded && parsedDiffItems.length > 0 && (
         <div className="mm-ai-review-list">
@@ -100,11 +89,7 @@ export function MindMapAiReviewBar(props: MindMapAiReviewBarProps) {
             >
               全选
             </button>
-            <button
-              type="button"
-              className="mm-status-link"
-              onClick={() => onSelectDiffIds(new Set())}
-            >
+            <button type="button" className="mm-status-link" onClick={() => onSelectDiffIds(new Set())}>
               全不选
             </button>
           </div>
@@ -149,9 +134,7 @@ export function MindMapAiReviewBar(props: MindMapAiReviewBarProps) {
                 <span className={`mm-ai-diff-badge kind-${item.kind}`}>{kindLabel}</span>
                 <div className="mm-ai-diff-body">
                   <div className="mm-ai-diff-summary">{item.summary}</div>
-                  {item.note && (
-                    <div className="mm-ai-diff-note">批注：{item.note.slice(0, 120)}</div>
-                  )}
+                  {item.note && <div className="mm-ai-diff-note">批注：{item.note.slice(0, 120)}</div>}
                 </div>
               </label>
             );

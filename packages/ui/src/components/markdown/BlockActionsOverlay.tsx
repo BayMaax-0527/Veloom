@@ -102,9 +102,7 @@ function getBlockStyle(node: LexicalNode): string | null {
 function convertBlockNode(node: LexicalNode, targetFormat: string): void {
   if (!$isElementNode(node) || !getBlockStyle(node)) return;
   if (targetFormat === "code") {
-    node
-      .replace($createCodeBlockNode({ code: node.getTextContent(), language: "text" }))
-      .selectNext();
+    node.replace($createCodeBlockNode({ code: node.getTextContent(), language: "text" })).selectNext();
     return;
   }
   const selection = node.select(0, node.getChildrenSize());
@@ -119,11 +117,7 @@ function convertBlockNode(node: LexicalNode, targetFormat: string): void {
   }
 }
 
-export function BlockActionsOverlay({
-  onCopyBlockLink,
-}: {
-  onCopyBlockLink?: (anchor: string) => void;
-}) {
+export function BlockActionsOverlay({ onCopyBlockLink }: { onCopyBlockLink?: (anchor: string) => void }) {
   const editor = useCellValue(rootEditor$);
   const wrapper = useCellValue(contentEditableWrapperElement$);
   const [hovered, setHovered] = useState<HTMLElement | null>(null);
@@ -232,7 +226,11 @@ export function BlockActionsOverlay({
     if (!selected) return;
     const onDown = (e: MouseEvent) => {
       const target = e.target as HTMLElement | null;
-      if (target?.closest(".vl-block-handle") || isWithinCascadingGroup(e.target, blockMenuRef.current, menuGroupId)) return;
+      if (
+        target?.closest(".vl-block-handle") ||
+        isWithinCascadingGroup(e.target, blockMenuRef.current, menuGroupId)
+      )
+        return;
       closeMenu();
     };
     const onKey = (e: KeyboardEvent) => {
@@ -250,7 +248,14 @@ export function BlockActionsOverlay({
       document.removeEventListener("mousedown", onDown);
       document.removeEventListener("keydown", onKey);
     };
-  }, [selected, editor, wrapper, convertSubmenu.activeKey, convertSubmenu.closeSubmenuImmediate, menuGroupId]);
+  }, [
+    selected,
+    editor,
+    wrapper,
+    convertSubmenu.activeKey,
+    convertSubmenu.closeSubmenuImmediate,
+    menuGroupId,
+  ]);
 
   // Track handle position relative to wrapper
   useLayoutEffect(() => {
@@ -345,10 +350,7 @@ export function BlockActionsOverlay({
   return (
     <>
       {createPortal(
-        <div
-          className="vl-block-handle"
-          style={{ top: handlePos.top, left: handlePos.left }}
-        >
+        <div className="vl-block-handle" style={{ top: handlePos.top, left: handlePos.left }}>
           <button
             ref={handleBtnRef}
             type="button"

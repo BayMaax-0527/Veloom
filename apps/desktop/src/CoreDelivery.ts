@@ -1,26 +1,64 @@
 import { randomUUID } from "node:crypto";
 import { resolve } from "node:path";
 import type {
-  DeliveryBatch, DeliveryBatchResult, DeliveryIssue, DeliveryReceipt, DeliveryReview, DeliverySelection, LoomDeliveryBridge,
+  DeliveryBatch,
+  DeliveryBatchResult,
+  DeliveryIssue,
+  DeliveryReceipt,
+  DeliveryReview,
+  DeliverySelection,
+  LoomDeliveryBridge,
 } from "../../../packages/shared/src/LoomDelivery.js";
 import type { CoreSelection } from "../../../packages/shared/src/LoomCoreTypes.js";
 import type { MailAccountConfig } from "../../../packages/shared/src/OfficeConnectorTypes.js";
 import type { McpReadServer } from "../../../packages/config-store/src/StoreMcp.js";
 import type { PluginManifest } from "../../../packages/shared/src/PluginMarketplaceTypes.js";
-import { check, date, iso, key, requireItem, type Authorization, type Binding } from "../../../packages/context-loom/src/core/Contracts.js";
+import {
+  check,
+  date,
+  iso,
+  key,
+  requireItem,
+  type Authorization,
+  type Binding,
+} from "../../../packages/context-loom/src/core/Contracts.js";
 import type { DeliveryCommand, DeliveryResult } from "../../../packages/context-loom/src/core/Delivery.js";
 import {
-  checkDeliveryAccess, checkWindow, deliveryBatch, deliveryIssue, deliverySelection, maxWindow, safeLine, ticketId,
-  type DeliveryMaterial, type WindowSpec,
+  checkDeliveryAccess,
+  checkWindow,
+  deliveryBatch,
+  deliveryIssue,
+  deliverySelection,
+  maxWindow,
+  safeLine,
+  ticketId,
+  type DeliveryMaterial,
+  type WindowSpec,
 } from "../../../packages/context-loom/src/core/DeliveryMaterial.js";
 import { mailBinding } from "./CoreMail.js";
 import {
-  fileRoute, submitPatch, verifyCapture, verifyFileResult, verifyFileSource,
-  type DeliveryProject, type FileContext, type Trash,
+  fileRoute,
+  submitPatch,
+  verifyCapture,
+  verifyFileResult,
+  verifyFileSource,
+  type DeliveryProject,
+  type FileContext,
+  type Trash,
 } from "./CoreDeliveryFile.js";
-import { mailRoute, submitReply, submitStandaloneMail, verifyMailResult, verifyMailSource, type Outcome } from "./CoreDeliveryMail.js";
 import {
-  cliDispatchRoute, mcpDispatchRoute, submitCliPluginDispatch, submitMcpPluginDispatch,
+  mailRoute,
+  submitReply,
+  submitStandaloneMail,
+  verifyMailResult,
+  verifyMailSource,
+  type Outcome,
+} from "./CoreDeliveryMail.js";
+import {
+  cliDispatchRoute,
+  mcpDispatchRoute,
+  submitCliPluginDispatch,
+  submitMcpPluginDispatch,
 } from "./CoreDeliveryPlugin.js";
 
 import { autoDetectedLocalDwsPlugin } from "./CoreConnectors.js";
@@ -33,7 +71,9 @@ type Runtime = {
   configStore: {
     listMailAccountsWithSecrets(): Promise<MailAccountConfig[]>;
     listPlugins?(): Promise<PluginManifest[]>;
-    listMcpServers?(): Promise<import("../../../packages/shared/src/PluginMarketplaceTypes.js").McpServerConfig[]>;
+    listMcpServers?(): Promise<
+      import("../../../packages/shared/src/PluginMarketplaceTypes.js").McpServerConfig[]
+    >;
     listSkills?(projectPath?: string): Promise<SkillInfo[]>;
     listMcpServersWithSecrets?(): Promise<McpReadServer[]>;
   };
@@ -49,29 +89,54 @@ export type DeliveryAccess = {
 export type ConfirmDelivery = (review: DeliveryReview, window: WindowSpec) => Promise<boolean>;
 export type ConfirmDeliveryBatch = (reviews: DeliveryReview[], window: WindowSpec) => Promise<boolean>;
 type ReviewToken = { item: DeliverySelection; seal: string; route: string; expiresAt: string };
-type Options = { now?: () => number; trash?: Trash; written?: (path: string) => void; confirmBatch?: ConfirmDeliveryBatch };
+type Options = {
+  now?: () => number;
+  trash?: Trash;
+  written?: (path: string) => void;
+  confirmBatch?: ConfirmDeliveryBatch;
+};
 
 const noGrant = "授权已改变，请重新核实来源和预览";
 const stale = "预览、内容或执行目标已变化，请重新审阅";
 const limit = 32;
 
 function files(access: DeliveryAccess, binding: Binding): FileContext {
-  const project = requireItem(access.options.projects.find(p => p.id === binding.account), noGrant);
+  const project = requireItem(
+    access.options.projects.find((p) => p.id === binding.account),
+    noGrant
+  );
   const office = !!access.options.selection.officeProjectIds?.includes(project.id);
-  check(binding.category === "workspace" && access.options.selection.projectIds.includes(project.id) &&
-    safeLine(project.path), noGrant);
-  return { binding, project:{ ...project }, office, excludedRoot: access.excludedRoot, exportOrigins: access.exportOrigins };
+  check(
+    binding.category === "workspace" &&
+      access.options.selection.projectIds.includes(project.id) &&
+      safeLine(project.path),
+    noGrant
+  );
+  return {
+    binding,
+    project: { ...project },
+    office,
+    excludedRoot: access.excludedRoot,
+    exportOrigins: access.exportOrigins,
+  };
 }
 
 function selected(access: DeliveryAccess, source: string) {
-  return requireItem(access.auth.bindings.find(b => b.source === source), noGrant);
+  return requireItem(
+    access.auth.bindings.find((b) => b.source === source),
+    noGrant
+  );
 }
 
 function remote(accounts: MailAccountConfig[], access: DeliveryAccess, binding: Binding) {
   const kind = binding.category;
   check(kind === "mail" || kind === "sent", noGrant);
-  const matches = accounts.filter(a => a.enabled && access.options.selection.mailIds.includes(a.id) &&
-    mailBinding(a,kind).source === binding.source);
+  const matches = accounts.filter(
+    (a) =>
+      a.enabled &&
+      access.options.selection.mailIds.includes(a.id) &&
+      mailBinding(a, kind).source === binding.source
+  );
   check(matches.length === 1, "无法确认唯一的原邮箱");
   return { ...matches[0] };
 }
@@ -79,8 +144,8 @@ function remote(accounts: MailAccountConfig[], access: DeliveryAccess, binding: 
 /** Holds only short-lived review digests. Native confirmation, transport credentials and
  * timers are main-process capabilities. Renderer operations never accept internal commands. */
 export class DesktopDelivery implements LoomDeliveryBridge {
-  private readonly reviews = new Map<string,ReviewToken>();
-  private readonly active = new Map<string,{ cancel: AbortController; result: Promise<DeliveryReceipt> }>();
+  private readonly reviews = new Map<string, ReviewToken>();
+  private readonly active = new Map<string, { cancel: AbortController; result: Promise<DeliveryReceipt> }>();
   private epoch = new AbortController();
   private confirming = false;
   private closed = false;
@@ -91,62 +156,87 @@ export class DesktopDelivery implements LoomDeliveryBridge {
   private readonly now: () => number;
   private readonly trash: Trash;
 
-  constructor(private readonly rt: Runtime, private readonly writer: Writer,
-    private readonly access: () => Promise<DeliveryAccess>, private readonly confirm: ConfirmDelivery,
-    private readonly changed: () => void, private readonly options: Options = {}) {
+  constructor(
+    private readonly rt: Runtime,
+    private readonly writer: Writer,
+    private readonly access: () => Promise<DeliveryAccess>,
+    private readonly confirm: ConfirmDelivery,
+    private readonly changed: () => void,
+    private readonly options: Options = {}
+  ) {
     this.now = options.now ?? Date.now;
-    this.trash = options.trash ?? (async path => (await import("electron")).shell.trashItem(path));
+    this.trash = options.trash ?? (async (path) => (await import("electron")).shell.trashItem(path));
   }
 
-  private call(command: DeliveryCommand) { return this.writer.call("delivery",command); }
-  private async receipt(command: DeliveryCommand) { return requireItem((await this.call(command)).receipt); }
+  private call(command: DeliveryCommand) {
+    return this.writer.call("delivery", command);
+  }
+  private async receipt(command: DeliveryCommand) {
+    return requireItem((await this.call(command)).receipt);
+  }
   private notify() {
     if (!this.closed) {
-      try { this.changed(); } catch { /* The durable receipt already owns this outcome. */ }
+      try {
+        this.changed();
+      } catch {
+        /* The durable receipt already owns this outcome. */
+      }
     }
   }
   private async scope(signal: AbortSignal, revision?: number) {
     check(!this.closed && !signal.aborted, noGrant);
     const access = await this.access();
-    check(access.enabled && !signal.aborted && (revision === undefined || access.auth.revision === revision), noGrant);
+    check(
+      access.enabled && !signal.aborted && (revision === undefined || access.auth.revision === revision),
+      noGrant
+    );
     return access;
   }
 
   private async route(m: DeliveryMaterial, signal: AbortSignal, checkSources = false) {
-    const access = await this.scope(signal,m.grant);
-    const sources = m.refs.map(r => r.source);
+    const access = await this.scope(signal, m.grant);
+    const sources = m.refs.map((r) => r.source);
     if (m.mail) sources.push(m.mail.sentSource);
     if (m.standaloneMail) sources.push(m.standaloneMail.sentSource);
-    checkDeliveryAccess(access.auth,sources);
-    const binding = selected(access,m.source);
-    const mail = m.refs.some(r => ["mail","sent"].includes(selected(access,r.source).category)) || Boolean(m.standaloneMail);
+    checkDeliveryAccess(access.auth, sources);
+    const binding = selected(access, m.source);
+    const mail =
+      m.refs.some((r) => ["mail", "sent"].includes(selected(access, r.source).category)) ||
+      Boolean(m.standaloneMail);
     const accounts = mail ? await this.rt.configStore.listMailAccountsWithSecrets() : [];
     signal.throwIfAborted();
     for (const source of new Set(sources)) {
-      const b = selected(access,source);
+      const b = selected(access, source);
       if (b.category === "capture") check(access.options.selection.captures, noGrant);
-      if (b.category === "workspace") files(access,b);
-      if (b.category === "mail" || b.category === "sent") remote(accounts,access,b);
-      if (b.category === "calendar") check(access.options.selection.calendarIds?.includes(b.account), noGrant);
+      if (b.category === "workspace") files(access, b);
+      if (b.category === "mail" || b.category === "sent") remote(accounts, access, b);
+      if (b.category === "calendar")
+        check(access.options.selection.calendarIds?.includes(b.account), noGrant);
       if (b.category === "chat") check(access.options.selection.chatIds?.includes(b.account), noGrant);
       if (b.category === "cli" || b.category === "mcp") {
-        check(access.options.selection.connectors?.some(g => g.kind === b.category && g.instance === b.resource), noGrant);
+        check(
+          access.options.selection.connectors?.some(
+            (g) => g.kind === b.category && g.instance === b.resource
+          ),
+          noGrant
+        );
       }
     }
     if (checkSources) {
-      for (const source of new Set(m.refs.map(ref => ref.source))) {
-        checkDeliveryAccess((await this.scope(signal,m.grant)).auth,sources);
-        const b = selected(access,source);
-        const refs = m.refs.filter(ref => ref.source === source);
+      for (const source of new Set(m.refs.map((ref) => ref.source))) {
+        checkDeliveryAccess((await this.scope(signal, m.grant)).auth, sources);
+        const b = selected(access, source);
+        const refs = m.refs.filter((ref) => ref.source === source);
         switch (b.category) {
-          case "mail": case "sent":
-            await verifyMailSource(remote(accounts,access,b), b, refs, m, signal);
+          case "mail":
+          case "sent":
+            await verifyMailSource(remote(accounts, access, b), b, refs, m, signal);
             break;
           case "workspace":
-            for (const ref of refs) await verifyFileSource(files(access,b),ref);
+            for (const ref of refs) await verifyFileSource(files(access, b), ref);
             break;
           case "capture":
-            for (const ref of refs) verifyCapture(this.rt.dataDir,b,ref);
+            for (const ref of refs) verifyCapture(this.rt.dataDir, b, ref);
             break;
           case "calendar":
           case "chat":
@@ -154,39 +244,56 @@ export class DesktopDelivery implements LoomDeliveryBridge {
           case "mcp":
             // Supporting cross-source context citations: confirm binding remains authorized and unpaused
             // while the actual mutation target (mail reply / workspace patch / plugin action) is strictly verified.
-            check(refs.every(ref => ref.source === b.source && !!ref.version), "引用来源核验信息不完整");
+            check(
+              refs.every((ref) => ref.source === b.source && !!ref.version),
+              "引用来源核验信息不完整"
+            );
             break;
-          default: throw new Error("该来源尚不支持执行前核验");
+          default:
+            throw new Error("该来源尚不支持执行前核验");
         }
         signal.throwIfAborted();
       }
     }
     if (m.kind === "patch") {
-      const ctx = files(access,binding);
-      if (!checkSources) await verifyFileSource(ctx,m.refs[0]);
-      return { kind:"patch" as const, route:await fileRoute(ctx,m.refs[0]), ctx, target:resolve(ctx.project.path,m.target) };
+      const ctx = files(access, binding);
+      if (!checkSources) await verifyFileSource(ctx, m.refs[0]);
+      return {
+        kind: "patch" as const,
+        route: await fileRoute(ctx, m.refs[0]),
+        ctx,
+        target: resolve(ctx.project.path, m.target),
+      };
     }
     if (m.pluginDispatch) {
       if (m.pluginDispatch.kind === "cli") {
         const expectedInstance = "cli:" + key("cli", m.pluginDispatch.pluginId);
         check(
           binding.category === "cli" &&
-          (binding.resource === expectedInstance || binding.resource === m.pluginDispatch.pluginId),
+            (binding.resource === expectedInstance || binding.resource === m.pluginDispatch.pluginId),
           noGrant
         );
         const allPlugins = (await this.rt.configStore.listPlugins?.()) ?? [];
-        let plugin = allPlugins.find(p => p.id === m.pluginDispatch!.pluginId && p.enabled);
-        if (!plugin && this.rt.bundledPluginsDir && this.rt.configStore.listPlugins && this.rt.configStore.listMcpServers) {
-          const autoDws = await autoDetectedLocalDwsPlugin({
-            dataDir: this.rt.dataDir,
-            bundledPluginsDir: this.rt.bundledPluginsDir,
-            cachedPreferences: this.rt.cachedPreferences,
-            configStore: {
-              listPlugins: () => this.rt.configStore.listPlugins!(),
-              listMcpServers: () => this.rt.configStore.listMcpServers!(),
-              listSkills: this.rt.configStore.listSkills?.bind(this.rt.configStore),
+        let plugin = allPlugins.find((p) => p.id === m.pluginDispatch!.pluginId && p.enabled);
+        if (
+          !plugin &&
+          this.rt.bundledPluginsDir &&
+          this.rt.configStore.listPlugins &&
+          this.rt.configStore.listMcpServers
+        ) {
+          const autoDws = await autoDetectedLocalDwsPlugin(
+            {
+              dataDir: this.rt.dataDir,
+              bundledPluginsDir: this.rt.bundledPluginsDir,
+              cachedPreferences: this.rt.cachedPreferences,
+              configStore: {
+                listPlugins: () => this.rt.configStore.listPlugins!(),
+                listMcpServers: () => this.rt.configStore.listMcpServers!(),
+                listSkills: this.rt.configStore.listSkills?.bind(this.rt.configStore),
+              },
             },
-          }, allPlugins).catch(() => null);
+            allPlugins
+          ).catch(() => null);
           if (autoDws?.id === m.pluginDispatch.pluginId) plugin = autoDws;
         }
         const verifiedPlugin = requireItem(plugin, "目标 CLI 插件未启用");
@@ -201,10 +308,11 @@ export class DesktopDelivery implements LoomDeliveryBridge {
       check(binding.category === "mcp", noGrant);
       const servers = (await this.rt.configStore.listMcpServersWithSecrets?.()) ?? [];
       const server = requireItem(
-        servers.find(s =>
-          s.id === m.pluginDispatch!.pluginId &&
-          s.enabled &&
-          (binding.resource === "mcp:" + key("mcp", s.source, s.id) || binding.resource === s.id)
+        servers.find(
+          (s) =>
+            s.id === m.pluginDispatch!.pluginId &&
+            s.enabled &&
+            (binding.resource === "mcp:" + key("mcp", s.source, s.id) || binding.resource === s.id)
         ),
         "目标 MCP 服务未启用"
       );
@@ -216,24 +324,43 @@ export class DesktopDelivery implements LoomDeliveryBridge {
         target: m.target,
       };
     }
-    const account = remote(accounts,access,binding);
+    const account = remote(accounts, access, binding);
     if (m.standaloneMail) {
-      return { kind:"standalone-mail" as const, route:mailRoute(account,binding), account, binding, target:m.target };
+      return {
+        kind: "standalone-mail" as const,
+        route: mailRoute(account, binding),
+        account,
+        binding,
+        target: m.target,
+      };
     }
-    return { kind:"draft" as const, route:mailRoute(account,binding), account, binding, target:m.target };
+    return { kind: "draft" as const, route: mailRoute(account, binding), account, binding, target: m.target };
   }
 
   private async preview(item: DeliverySelection, signal: AbortSignal) {
     await this.scope(signal);
-    const m = requireItem((await this.call({ op:"review", item })).material);
-    const { route, target } = await this.route(m,signal);
+    const m = requireItem((await this.call({ op: "review", item })).material);
+    const { route, target } = await this.route(m, signal);
     check(!signal.aborted, noGrant);
     return { m, route, target };
   }
 
   private display(m: DeliveryMaterial, target: string, reviewId: string, expiresAt: string): DeliveryReview {
     const { item, kind, title, from, subject, thread, body, risk } = m;
-    return { ...(m.pendingSubject?{pendingSubject:m.pendingSubject}:{}), item: { ...item }, kind, title, from, subject, target, ...(thread ? { thread } : {}), body, risk, reviewId, expiresAt };
+    return {
+      ...(m.pendingSubject ? { pendingSubject: m.pendingSubject } : {}),
+      item: { ...item },
+      kind,
+      title,
+      from,
+      subject,
+      target,
+      ...(thread ? { thread } : {}),
+      body,
+      risk,
+      reviewId,
+      expiresAt,
+    };
   }
 
   async deliveryReview(input: DeliverySelection): Promise<DeliveryReview> {
@@ -241,33 +368,51 @@ export class DesktopDelivery implements LoomDeliveryBridge {
     const item = deliverySelection.safeParse(input);
     check(item.success, "只能选择当前事项的指定版本和预览");
     const signal = this.epoch.signal;
-    const { m, route, target } = await this.preview(item.data,signal);
-    const reviewId = randomUUID(), expiresAt = iso(this.now() + 5 * 60000);
+    const { m, route, target } = await this.preview(item.data, signal);
+    const reviewId = randomUUID(),
+      expiresAt = iso(this.now() + 5 * 60000);
     if (this.reviews.size >= limit) this.reviews.delete(this.reviews.keys().next().value!);
-    this.reviews.set(reviewId,{ item:item.data, route, seal:m.seal, expiresAt });
-    return this.display(m,target,reviewId,expiresAt);
+    this.reviews.set(reviewId, { item: item.data, route, seal: m.seal, expiresAt });
+    return this.display(m, target, reviewId, expiresAt);
   }
 
-  private window(input: Pick<DeliveryIssue,"notBefore" | "expiresAt" | "onlyIfPending">) {
-    const now = this.now(), start = input.notBefore ? date(input.notBefore) : now;
-    const window = { ...(input.onlyIfPending?{onlyIfPending:true as const}:{}), notBefore:iso(start), expiresAt:input.expiresAt ?? iso(Math.min(now + maxWindow,start + 10 * 60000)) };
-    checkWindow(window,now);
+  private window(input: Pick<DeliveryIssue, "notBefore" | "expiresAt" | "onlyIfPending">) {
+    const now = this.now(),
+      start = input.notBefore ? date(input.notBefore) : now;
+    const window = {
+      ...(input.onlyIfPending ? { onlyIfPending: true as const } : {}),
+      notBefore: iso(start),
+      expiresAt: input.expiresAt ?? iso(Math.min(now + maxWindow, start + 10 * 60000)),
+    };
+    checkWindow(window, now);
     return window;
   }
 
   private async firstReview(reviewId: string, review: ReviewToken, signal: AbortSignal) {
     check(date(review.expiresAt) > this.now(), "审阅已过期");
-    const first = await this.preview(review.item,signal);
+    const first = await this.preview(review.item, signal);
     check(first.m.seal === review.seal && first.route === review.route && !signal.aborted, stale);
-    return this.display(first.m,first.target,reviewId,review.expiresAt);
+    return this.display(first.m, first.target, reviewId, review.expiresAt);
   }
 
   private async authorize(review: ReviewToken, target: string, window: WindowSpec, signal: AbortSignal) {
     check(!signal.aborted && this.now() < date(review.expiresAt), "授权已撤回或审阅超时");
-    const current = await this.preview(review.item,signal);
-    check(!signal.aborted && current.m.seal === review.seal && current.route === review.route &&
-      current.target === target && this.now() < date(review.expiresAt), stale);
-    return this.receipt({ op:"authorize", item:review.item, seal:review.seal, route:review.route, window });
+    const current = await this.preview(review.item, signal);
+    check(
+      !signal.aborted &&
+        current.m.seal === review.seal &&
+        current.route === review.route &&
+        current.target === target &&
+        this.now() < date(review.expiresAt),
+      stale
+    );
+    return this.receipt({
+      op: "authorize",
+      item: review.item,
+      seal: review.seal,
+      route: review.route,
+      window,
+    });
   }
 
   async deliveryIssue(raw: DeliveryIssue) {
@@ -282,12 +427,14 @@ export class DesktopDelivery implements LoomDeliveryBridge {
     this.confirming = true;
     let receipt: DeliveryReceipt;
     try {
-      const view = await this.firstReview(input.reviewId,review,signal);
-      check(!window.onlyIfPending || view.pendingSubject,"无法核实该收件人的待交记录");
-      check(await this.confirm(structuredClone(view),{ ...window }) === true, "已取消签发");
-      receipt = await this.authorize(review,view.target,window,signal);
-    } finally { this.confirming = false; }
-    if (signal.aborted) return this.receipt({ op:"revoke", ticket:receipt.ticket });
+      const view = await this.firstReview(input.reviewId, review, signal);
+      check(!window.onlyIfPending || view.pendingSubject, "无法核实该收件人的待交记录");
+      check((await this.confirm(structuredClone(view), { ...window })) === true, "已取消签发");
+      receipt = await this.authorize(review, view.target, window, signal);
+    } finally {
+      this.confirming = false;
+    }
+    if (signal.aborted) return this.receipt({ op: "revoke", ticket: receipt.ticket });
     this.notify();
     if (date(receipt.notBefore) <= this.now()) return this.execute(receipt);
     this.schedule();
@@ -299,16 +446,19 @@ export class DesktopDelivery implements LoomDeliveryBridge {
   async deliveryBatch(raw: DeliveryBatch) {
     const input = deliveryBatch.safeParse(raw);
     check(input.success, "同一事项请一次选择 1 至 8 项不同的预览和一个执行时段");
-    const confirm = requireItem(this.options.confirmBatch,"当前客户端尚不支持批量签发");
+    const confirm = requireItem(this.options.confirmBatch, "当前客户端尚不支持批量签发");
     check(!this.confirming, "请先完成上一项签发");
     const { reviewIds } = input.data;
     const window = this.window(input.data);
     const signal = this.epoch.signal;
-    const current = reviewIds.flatMap(id => this.reviews.get(id)?.item ?? []);
-    check(new Set(current.map(item => item.id)).size <= 1 &&
-      new Set(current.map(item => item.proposal)).size === current.length, "只能共同签发同一事项的不同预览");
-    const rows: DeliveryBatchResult[] = reviewIds.map(reviewId => ({ reviewId }));
-    const entries = rows.map(row => ({ row, review:this.reviews.get(row.reviewId) }));
+    const current = reviewIds.flatMap((id) => this.reviews.get(id)?.item ?? []);
+    check(
+      new Set(current.map((item) => item.id)).size <= 1 &&
+        new Set(current.map((item) => item.proposal)).size === current.length,
+      "只能共同签发同一事项的不同预览"
+    );
+    const rows: DeliveryBatchResult[] = reviewIds.map((reviewId) => ({ reviewId }));
+    const entries = rows.map((row) => ({ row, review: this.reviews.get(row.reviewId) }));
     for (const id of reviewIds) this.reviews.delete(id);
     this.confirming = true;
     try {
@@ -316,24 +466,39 @@ export class DesktopDelivery implements LoomDeliveryBridge {
       for (const { row, review } of entries) {
         try {
           const token = requireItem(review);
-          const view = await this.firstReview(row.reviewId,token,signal);
-          check(!window.onlyIfPending || view.pendingSubject,"缺少可核实的待交依据");
-          ready.push({ row, review:token, view });
-        } catch { row.error = "该项审阅已失效，请重新核实。"; }
+          const view = await this.firstReview(row.reviewId, token, signal);
+          check(!window.onlyIfPending || view.pendingSubject, "缺少可核实的待交依据");
+          ready.push({ row, review: token, view });
+        } catch {
+          row.error = "该项审阅已失效，请重新核实。";
+        }
       }
       if (!ready.length) return rows;
-      const approved = !signal.aborted && await confirm(ready.map(r => structuredClone(r.view)),{ ...window });
+      const approved =
+        !signal.aborted &&
+        (await confirm(
+          ready.map((r) => structuredClone(r.view)),
+          { ...window }
+        ));
       for (const { row, review, view } of ready) {
-        if (approved !== true || signal.aborted) { row.error = "该项未签发。"; continue; }
-        try { row.receipt = await this.authorize(review,view.target,window,signal); }
-        catch { row.error = "该项未能确认签发，请核对执行记录和当前预览。"; }
+        if (approved !== true || signal.aborted) {
+          row.error = "该项未签发。";
+          continue;
+        }
+        try {
+          row.receipt = await this.authorize(review, view.target, window, signal);
+        } catch {
+          row.error = "该项未能确认签发，请核对执行记录和当前预览。";
+        }
       }
-    } finally { this.confirming = false; }
+    } finally {
+      this.confirming = false;
+    }
     this.notify();
     for (const row of rows) {
       if (!row.receipt) continue;
       try {
-        if (signal.aborted) row.receipt = await this.receipt({ op:"revoke", ticket:row.receipt.ticket });
+        if (signal.aborted) row.receipt = await this.receipt({ op: "revoke", ticket: row.receipt.ticket });
         else if (date(row.receipt.notBefore) <= this.now()) row.receipt = await this.execute(row.receipt);
       } catch {
         delete row.receipt;
@@ -346,12 +511,12 @@ export class DesktopDelivery implements LoomDeliveryBridge {
 
   async deliveryList() {
     if (this.closed || !(await this.access()).enabled) return [];
-    return requireItem((await this.call({ op:"list" })).list);
+    return requireItem((await this.call({ op: "list" })).list);
   }
 
   async deliveryRevoke(ticket: string) {
     ticketId.parse(ticket);
-    const result = await this.receipt({ op:"revoke", ticket });
+    const result = await this.receipt({ op: "revoke", ticket });
     if (result.status === "revoked") this.active.get(ticket)?.cancel.abort();
     this.notify();
     this.schedule();
@@ -360,23 +525,25 @@ export class DesktopDelivery implements LoomDeliveryBridge {
 
   async deliveryVerify(ticket: string) {
     ticketId.parse(ticket);
-    const signal = AbortSignal.any([this.epoch.signal,AbortSignal.timeout(30000)]);
-    const v = requireItem((await this.call({ op:"verification",ticket })).verification);
+    const signal = AbortSignal.any([this.epoch.signal, AbortSignal.timeout(30000)]);
+    const v = requireItem((await this.call({ op: "verification", ticket })).verification);
     const access = await this.scope(signal);
-    checkDeliveryAccess(access.auth,v.sources);
-    const b = selected(access,v.source);
+    checkDeliveryAccess(access.auth, v.sources);
+    const b = selected(access, v.source);
     let result: string;
     try {
       if (v.kind === "draft") {
-        const account = remote(await this.rt.configStore.listMailAccountsWithSecrets(),access,b);
-        result = await verifyMailResult(account,b,v,signal);
+        const account = remote(await this.rt.configStore.listMailAccountsWithSecrets(), access, b);
+        result = await verifyMailResult(account, b, v, signal);
       } else {
-        result = await verifyFileResult(files(access,b),v);
+        result = await verifyFileResult(files(access, b), v);
       }
-    } catch { throw new Error("暂未找到可确认的原始成品，请在原位置核实。不会重复执行。"); }
-    checkDeliveryAccess((await this.scope(signal,access.auth.revision)).auth,v.sources);
+    } catch {
+      throw new Error("暂未找到可确认的原始成品，请在原位置核实。不会重复执行。");
+    }
+    checkDeliveryAccess((await this.scope(signal, access.auth.revision)).auth, v.sources);
     check(result === v.output, "成品与签发内容不符，请在原位置核实。不会重复执行。");
-    const receipt = await this.receipt({ op:"verified",ticket,route:v.route,result });
+    const receipt = await this.receipt({ op: "verified", ticket, route: v.route, result });
     this.notify();
     return receipt;
   }
@@ -386,63 +553,80 @@ export class DesktopDelivery implements LoomDeliveryBridge {
     const existing = this.active.get(ticket);
     if (existing) return existing.result;
     const cancel = new AbortController();
-    const timeout = AbortSignal.timeout(Math.max(1,Math.min(60000,date(expiresAt) - this.now())));
-    const signal = AbortSignal.any([this.epoch.signal,cancel.signal,timeout]);
-    check(!this.suspended && !this.closed,noGrant);
-    const result = this.attempt(ticket,signal).finally(() => {
+    const timeout = AbortSignal.timeout(Math.max(1, Math.min(60000, date(expiresAt) - this.now())));
+    const signal = AbortSignal.any([this.epoch.signal, cancel.signal, timeout]);
+    check(!this.suspended && !this.closed, noGrant);
+    const result = this.attempt(ticket, signal).finally(() => {
       this.active.delete(ticket);
       this.notify();
     });
-    this.active.set(ticket,{ cancel,result });
+    this.active.set(ticket, { cancel, result });
     return result;
   }
 
   private async attempt(ticket: string, signal: AbortSignal): Promise<DeliveryReceipt> {
-    const prepared = await this.call({ op:"prepare",ticket });
+    const prepared = await this.call({ op: "prepare", ticket });
     if (prepared.receipt) return prepared.receipt;
     const m = requireItem(prepared.material);
-    const seal = m.seal, route = requireItem(prepared.route);
+    const seal = m.seal,
+      route = requireItem(prepared.route);
     let target: Awaited<ReturnType<typeof this.route>>;
     try {
-      target = await this.route(m,signal,true);
+      target = await this.route(m, signal, true);
       check(target.route === route && !signal.aborted, stale);
     } catch {
-      return this.receipt({ op:"changed",ticket });
+      return this.receipt({ op: "changed", ticket });
     }
-    const claimed = await this.call({ op:"claim",ticket,seal,route });
+    const claimed = await this.call({ op: "claim", ticket, seal, route });
     const nonce = claimed.nonce;
     if (!nonce) return requireItem(claimed.receipt);
     let submitted = false;
     const permit = async () => {
       // Recheck after network waits too. No access, edit or recipient change may race
       // the DATA body or the final local write. The writer accepts this nonce once.
-      const live = await this.route(m,signal,true);
+      const live = await this.route(m, signal, true);
       const sameMailCred = (a: MailAccountConfig, b: MailAccountConfig) =>
         a.password === b.password && a.oauthAccessToken === b.oauthAccessToken;
-      check(live.route === route && live.target === target.target &&
-        !((target.kind === "draft" || target.kind === "standalone-mail") &&
-          (live.kind === "draft" || live.kind === "standalone-mail") &&
-          !sameMailCred(target.account, live.account)), stale);
+      check(
+        live.route === route &&
+          live.target === target.target &&
+          !(
+            (target.kind === "draft" || target.kind === "standalone-mail") &&
+            (live.kind === "draft" || live.kind === "standalone-mail") &&
+            !sameMailCred(target.account, live.account)
+          ),
+        stale
+      );
       signal.throwIfAborted();
-      const grant = await this.call({ op:"permit",ticket,seal,route,nonce });
+      const grant = await this.call({ op: "permit", ticket, seal, route, nonce });
       check(grant.nonce === nonce && !submitted, noGrant);
       submitted = true;
     };
     let out: Outcome;
     try {
       if (target.kind === "draft" || target.kind === "standalone-mail") {
-        const current = await this.route(m,signal);
-        check(current.kind === target.kind && current.route === route &&
-          current.account.password === target.account.password &&
-          current.account.oauthAccessToken === target.account.oauthAccessToken, stale);
+        const current = await this.route(m, signal);
+        check(
+          current.kind === target.kind &&
+            current.route === route &&
+            current.account.password === target.account.password &&
+            current.account.oauthAccessToken === target.account.oauthAccessToken,
+          stale
+        );
       }
       signal.throwIfAborted();
       if (target.kind === "draft") {
-        out = await submitReply(target.account,target.binding,m,ticket,permit,signal);
+        out = await submitReply(target.account, target.binding, m, ticket, permit, signal);
       } else if (target.kind === "standalone-mail") {
         out = await submitStandaloneMail(
           target.account,
-          { from: m.from, to: m.standaloneMail!.to, cc: m.standaloneMail!.cc, subject: m.subject, body: m.body },
+          {
+            from: m.from,
+            to: m.standaloneMail!.to,
+            cc: m.standaloneMail!.cc,
+            subject: m.subject,
+            body: m.body,
+          },
           ticket,
           permit,
           signal
@@ -471,14 +655,18 @@ export class DesktopDelivery implements LoomDeliveryBridge {
           signal
         );
       } else {
-        out = await submitPatch(target.ctx,m,ticket,permit,signal,this.trash);
+        out = await submitPatch(target.ctx, m, ticket, permit, signal, this.trash);
       }
     } catch {
       out = { status: submitted ? "unknown" : "rejected" };
     }
-    const done = await this.receipt({ op:"finish",ticket,nonce,...out });
+    const done = await this.receipt({ op: "finish", ticket, nonce, ...out });
     if (done.status === "verified" && target.kind === "patch") {
-      try { this.options.written?.(target.target); } catch { /* The verified file is authoritative. */ }
+      try {
+        this.options.written?.(target.target);
+      } catch {
+        /* The verified file is authoritative. */
+      }
     }
     return done;
   }
@@ -505,20 +693,29 @@ export class DesktopDelivery implements LoomDeliveryBridge {
     if (!this.started || this.closed) return;
     clearTimeout(this.timer);
     const clock = ++this.clock;
-    void this.call({ op:"list" }).then(({ list }) => {
-      if (clock !== this.clock || this.closed) return;
-      const next = list?.filter(r => r.status === "authorized").sort((a,b) => date(a.notBefore) - date(b.notBefore))[0];
-      if (!next) return;
-      this.timer = setTimeout(() => {
+    void this.call({ op: "list" })
+      .then(({ list }) => {
         if (clock !== this.clock || this.closed) return;
-        void this.execute(next)
-          .catch(() => { /* execute error is surfaced via receipt or notify */ })
-          .finally(() => {
-            this.notify();
-            if (!this.closed && !this.suspended) this.schedule();
-          });
-      },Math.max(0,date(next.notBefore) - this.now())).unref();
-    }).catch(() => this.notify());
+        const next = list
+          ?.filter((r) => r.status === "authorized")
+          .sort((a, b) => date(a.notBefore) - date(b.notBefore))[0];
+        if (!next) return;
+        this.timer = setTimeout(
+          () => {
+            if (clock !== this.clock || this.closed) return;
+            void this.execute(next)
+              .catch(() => {
+                /* execute error is surfaced via receipt or notify */
+              })
+              .finally(() => {
+                this.notify();
+                if (!this.closed && !this.suspended) this.schedule();
+              });
+          },
+          Math.max(0, date(next.notBefore) - this.now())
+        ).unref();
+      })
+      .catch(() => this.notify());
   }
 
   async invalidate() {
@@ -527,7 +724,7 @@ export class DesktopDelivery implements LoomDeliveryBridge {
     this.epoch.abort();
     this.epoch = new AbortController();
     this.reviews.clear();
-    await this.call({ op:"invalidate" });
+    await this.call({ op: "invalidate" });
   }
 
   async close() {
@@ -536,6 +733,6 @@ export class DesktopDelivery implements LoomDeliveryBridge {
     clearTimeout(this.timer);
     this.epoch.abort();
     this.reviews.clear();
-    await Promise.allSettled([...this.active.values()].map(job => job.result));
+    await Promise.allSettled([...this.active.values()].map((job) => job.result));
   }
 }

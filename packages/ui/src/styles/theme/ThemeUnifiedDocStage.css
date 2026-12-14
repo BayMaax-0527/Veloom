@@ -110,8 +110,18 @@
   border-bottom: var(--vl-border-width) solid var(--vl-modal-hair);
 }
 
-.right-pane :is(.mde-find-bar, .vl-rev-banner, .vl-rev-drawer, .vl-draft-recovery-banner, .mm-mode-banner, .disk-conflict-banner, .mm-ai-review-panel),
-.mde-root.compact :is(.mde-find-bar, .vl-rev-banner, .vl-rev-drawer, .vl-draft-recovery-banner, .disk-conflict-banner),
+.right-pane
+  :is(
+    .mde-find-bar,
+    .vl-rev-banner,
+    .vl-rev-drawer,
+    .vl-draft-recovery-banner,
+    .mm-mode-banner,
+    .disk-conflict-banner,
+    .mm-ai-review-panel
+  ),
+.mde-root.compact
+  :is(.mde-find-bar, .vl-rev-banner, .vl-rev-drawer, .vl-draft-recovery-banner, .disk-conflict-banner),
 .mm-wrap.compact :is(.mm-mode-banner, .mm-ai-review-panel) {
   padding-inline: 12px;
 }
@@ -204,10 +214,22 @@
   line-height: 1.72;
 }
 
-.word-heading.level-1 { font-size: var(--vl-text-xl); line-height: 1.38; }
-.word-heading.level-2 { font-size: var(--vl-text-lg); line-height: 1.38; }
-.word-heading.level-3 { font-size: var(--vl-text-lg); line-height: 1.38; }
-.word-heading.level-4 { font-size: var(--vl-text-md); line-height: 1.38; }
+.word-heading.level-1 {
+  font-size: var(--vl-text-xl);
+  line-height: 1.38;
+}
+.word-heading.level-2 {
+  font-size: var(--vl-text-lg);
+  line-height: 1.38;
+}
+.word-heading.level-3 {
+  font-size: var(--vl-text-lg);
+  line-height: 1.38;
+}
+.word-heading.level-4 {
+  font-size: var(--vl-text-md);
+  line-height: 1.38;
+}
 
 /* =========================================================
    1B. FIXED-PAGE / VISUAL ARTIFACT STAGE (PDF / PPT / Images / Video)
@@ -362,7 +384,9 @@
   font-variant-numeric: tabular-nums;
   color: var(--vl-ink-2);
   cursor: pointer;
-  transition: background-color 120ms ease, color 120ms ease;
+  transition:
+    background-color 120ms ease,
+    color 120ms ease;
 }
 
 .mm-zoom-panel .mm-zoom-pct:hover {

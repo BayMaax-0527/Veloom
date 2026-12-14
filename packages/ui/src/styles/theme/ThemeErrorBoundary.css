@@ -101,7 +101,10 @@
   font-size: var(--vl-text-sm);
   font-weight: 500;
   cursor: pointer;
-  transition: background-color 120ms ease, box-shadow 140ms ease, opacity 120ms ease;
+  transition:
+    background-color 120ms ease,
+    box-shadow 140ms ease,
+    opacity 120ms ease;
 }
 
 .vl-error-boundary-btn:hover {

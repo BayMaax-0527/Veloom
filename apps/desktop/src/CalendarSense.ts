@@ -16,12 +16,7 @@ export interface ParsedCalendarEvent {
 }
 
 function unescapeIcsText(raw: string): string {
-  return raw
-    .replace(/\\n/gi, "\n")
-    .replace(/\\,/g, ",")
-    .replace(/\\;/g, ";")
-    .replace(/\\\\/g, "\\")
-    .trim();
+  return raw.replace(/\\n/gi, "\n").replace(/\\,/g, ",").replace(/\\;/g, ";").replace(/\\\\/g, "\\").trim();
 }
 
 const WINDOWS_TIMEZONE_MAP: Record<string, string> = {
@@ -32,7 +27,7 @@ const WINDOWS_TIMEZONE_MAP: Record<string, string> = {
   "korea standard time": "Asia/Seoul",
   "india standard time": "Asia/Kolkata",
   "aus eastern standard time": "Australia/Sydney",
-  "utc": "Etc/UTC",
+  utc: "Etc/UTC",
   "gmt standard time": "Europe/London",
   "w. europe standard time": "Europe/Berlin",
   "central europe standard time": "Europe/Budapest",
@@ -56,8 +51,13 @@ function zonedIcsInstant(wallTime: string, timeZone: string, strict = false): st
   try {
     formatter = new Intl.DateTimeFormat("en-GB", {
       timeZone: resolveIanaTimeZone(timeZone),
-      hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit",
-      hour: "2-digit", minute: "2-digit", second: "2-digit",
+      hourCycle: "h23",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
     });
   } catch {
     if (strict) return null;
@@ -67,7 +67,10 @@ function zonedIcsInstant(wallTime: string, timeZone: string, strict = false): st
   }
   const offsetAt = (instant: number) => {
     const parts = Object.fromEntries(formatter.formatToParts(instant).map((p) => [p.type, p.value]));
-    return Date.parse(`${parts.year}-${parts.month}-${parts.day}T${parts.hour}:${parts.minute}:${parts.second}Z`) - instant;
+    return (
+      Date.parse(`${parts.year}-${parts.month}-${parts.day}T${parts.hour}:${parts.minute}:${parts.second}Z`) -
+      instant
+    );
   };
   // RFC 5545 uses the first occurrence in a fold and the pre-transition offset in a gap.
   const margin = 36 * 3600_000;
@@ -105,8 +108,12 @@ function parseIcsWallParts(raw: string): EmbeddedZoneObservance["dtStart"] | nul
   const m = /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z?$/.exec(raw.trim());
   if (!m) return null;
   return {
-    year: Number(m[1]), month: Number(m[2]), day: Number(m[3]),
-    hour: Number(m[4]), minute: Number(m[5]), second: Number(m[6]),
+    year: Number(m[1]),
+    month: Number(m[2]),
+    day: Number(m[3]),
+    hour: Number(m[4]),
+    minute: Number(m[5]),
+    second: Number(m[6]),
   };
 }
 
@@ -127,7 +134,8 @@ function embeddedTimezones(icsText: string): Map<string, EmbeddedTimezone> {
   for (const match of icsText.matchAll(/^BEGIN:VTIMEZONE\r?$[\s\S]*?^END:VTIMEZONE\r?$/gim)) {
     let tzid = "";
     const observances: EmbeddedZoneObservance[] = [];
-    let current: { dtstart?: string; from?: string; to?: string; rrule?: string; rdates: string[] } | null = null;
+    let current: { dtstart?: string; from?: string; to?: string; rrule?: string; rdates: string[] } | null =
+      null;
     let valid = true;
     for (const rawLine of match[0].split(/\r?\n/)) {
       const line = rawLine.trim();
@@ -144,7 +152,13 @@ function embeddedTimezones(icsText: string): Map<string, EmbeddedTimezone> {
           if (!dtStart || offsetFromSec === null || offsetToSec === null) {
             valid = false;
           } else {
-            observances.push({ dtStart, offsetFromSec, offsetToSec, rrule: current.rrule, rdates: current.rdates });
+            observances.push({
+              dtStart,
+              offsetFromSec,
+              offsetToSec,
+              rrule: current.rrule,
+              rdates: current.rdates,
+            });
           }
           current = null;
         }
@@ -178,11 +192,7 @@ function embeddedIcsInstant(wallTime: string, zone: EmbeddedTimezone): string | 
   if (!Number.isFinite(wallMs)) return null;
   const targetYear = Number(wallTime.slice(0, 4));
   const transitions: Array<{ instantMs: number; prevSec: number; nextSec: number }> = [];
-  const pushWallTransition = (
-    p: EmbeddedZoneObservance["dtStart"],
-    prevSec: number,
-    nextSec: number
-  ) => {
+  const pushWallTransition = (p: EmbeddedZoneObservance["dtStart"], prevSec: number, nextSec: number) => {
     const localMs = Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second);
     transitions.push({ instantMs: localMs - prevSec * 1000, prevSec, nextSec });
   };
@@ -206,7 +216,14 @@ function embeddedIcsInstant(wallTime: string, zone: EmbeddedTimezone): string | 
         const byDayMatch = parts.BYDAY ? /^([+-]?\d+)?(SU|MO|TU|WE|TH|FR|SA)$/.exec(parts.BYDAY) : null;
         const untilParts = parts.UNTIL ? parseIcsWallParts(parts.UNTIL) : null;
         const untilMs = untilParts
-          ? Date.UTC(untilParts.year, untilParts.month - 1, untilParts.day, untilParts.hour, untilParts.minute, untilParts.second)
+          ? Date.UTC(
+              untilParts.year,
+              untilParts.month - 1,
+              untilParts.day,
+              untilParts.hour,
+              untilParts.minute,
+              untilParts.second
+            )
           : Infinity;
         const startYear = Math.max(obs.dtStart.year, targetYear - 2);
         const alignedStart =
@@ -219,7 +236,14 @@ function embeddedIcsInstant(wallTime: string, zone: EmbeddedTimezone): string | 
             day = nthWeekdayDay(year, month, ICS_WEEKDAY[byDayMatch[2]], Number(byDayMatch[1] ?? "1"));
           }
           if (!day) continue;
-          const localMs = Date.UTC(year, month - 1, day, obs.dtStart.hour, obs.dtStart.minute, obs.dtStart.second);
+          const localMs = Date.UTC(
+            year,
+            month - 1,
+            day,
+            obs.dtStart.hour,
+            obs.dtStart.minute,
+            obs.dtStart.second
+          );
           const instantMs = localMs - obs.offsetFromSec * 1000;
           if (instantMs <= untilMs) {
             transitions.push({ instantMs, prevSec: obs.offsetFromSec, nextSec: obs.offsetToSec });
@@ -244,7 +268,7 @@ export function calendarClock(unfolded: string) {
   const zones = embeddedTimezones(unfolded);
   return (wall: number, timeZone: string): number => {
     if (timeZone === "UTC") return wall;
-    const value = new Date(wall).toISOString().slice(0,19);
+    const value = new Date(wall).toISOString().slice(0, 19);
     if (!timeZone) return Date.parse(value);
     const zone = zones.get(timeZone);
     const instant = zone ? embeddedIcsInstant(value, zone) : zonedIcsInstant(value, timeZone, true);
@@ -286,7 +310,12 @@ function parseIcsDate(raw: string, timeZone?: string, zones?: Map<string, Embedd
   return Number.isNaN(fallback.getTime()) ? null : fallback.toISOString();
 }
 
-export function parseIcsEvents(icsText: string, nowMs = Date.now(), windowHoursBack = 24, windowHoursForward = 72): ParsedCalendarEvent[] {
+export function parseIcsEvents(
+  icsText: string,
+  nowMs = Date.now(),
+  windowHoursBack = 24,
+  windowHoursForward = 72
+): ParsedCalendarEvent[] {
   // RFC 5545 line unfolding (CRLF/LF followed by single space or tab)
   const unfolded = icsText.replace(/\r?\n[ \t]/g, "");
   const zones = embeddedTimezones(unfolded);
@@ -364,29 +393,33 @@ export function parseIcsEvents(icsText: string, nowMs = Date.now(), windowHoursB
 
 async function readMacOsCalendarEvents(calendarFilter: string): Promise<ParsedCalendarEvent[]> {
   if (process.platform !== "darwin") throw new Error("当前系统无法读取 macOS 日历");
-  const safeFilter = calendarFilter.trim().replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/[\r\n]+/g, " ");
+  const safeFilter = calendarFilter
+    .trim()
+    .replace(/\\/g, "\\\\")
+    .replace(/"/g, '\\"')
+    .replace(/[\r\n]+/g, " ");
   const script = [
-    'set nowDate to current date',
-    'set startDate to nowDate - (1 * days)',
-    'set endDate to nowDate + (3 * days)',
-    'set outLines to {}',
+    "set nowDate to current date",
+    "set startDate to nowDate - (1 * days)",
+    "set endDate to nowDate + (3 * days)",
+    "set outLines to {}",
     'tell application "Calendar"',
-    '  repeat with cal in calendars',
+    "  repeat with cal in calendars",
     safeFilter ? `    if (name of cal) contains "${safeFilter}" then` : "    if true then",
-    '      set evs to (every event of cal whose start date >= startDate and start date <= endDate)',
-    '      repeat with ev in evs',
-    '        set s to summary of ev',
+    "      set evs to (every event of cal whose start date >= startDate and start date <= endDate)",
+    "      repeat with ev in evs",
+    "        set s to summary of ev",
     '        if s is missing value then set s to ""',
-    '        set st to (start date of ev) as «class isot» as string',
-    '        set uidVal to uid of ev',
+    "        set st to (start date of ev) as «class isot» as string",
+    "        set uidVal to uid of ev",
     '        if uidVal is missing value then set uidVal to ""',
     '        set end of outLines to (uidVal & "\t" & st & "\t" & s)',
-    '      end repeat',
-    '    end if',
-    '  end repeat',
-    'end tell',
-    'set AppleScript\'s text item delimiters to linefeed',
-    'return outLines as string',
+    "      end repeat",
+    "    end if",
+    "  end repeat",
+    "end tell",
+    "set AppleScript's text item delimiters to linefeed",
+    "return outLines as string",
   ].join("\n");
   const { stdout } = await execFileAsync("osascript", ["-e", script], { timeout: 8_000 });
   return stdout

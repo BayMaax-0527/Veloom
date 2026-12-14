@@ -24,7 +24,11 @@ import {
   isOsPathDropTransfer,
 } from "./ChatAttachments.js";
 import { ChatCorrection } from "./MatterCorrection.js";
-import { ComposerQuickBarRow, ComposerStandardInput, type ComposerInputAreaProps } from "./ComposerInputFooter.js";
+import {
+  ComposerQuickBarRow,
+  ComposerStandardInput,
+  type ComposerInputAreaProps,
+} from "./ComposerInputFooter.js";
 import { useFloatingToast } from "./FloatingToast.js";
 import {
   MAX_IMAGES_PER_MESSAGE,
@@ -44,10 +48,7 @@ import {
   type MentionOption,
   type SlashOption,
 } from "./ComposerHelpers.js";
-import {
-  ComposerAutocompletePopover,
-  ComposerContextBar,
-} from "./ComposerMenus.js";
+import { ComposerAutocompletePopover, ComposerContextBar } from "./ComposerMenus.js";
 import { SpeechInlineOverlays } from "./SpeechVoiceBar.js";
 import { useSpeechRecorder } from "./UseSpeechRecorder.js";
 
@@ -267,8 +268,12 @@ export function Composer({
   useEffect(() => {
     if ((!atTrigger && !refMenuOpen) || !projectRoot) return;
     let current = true;
-    void window.veloom.files.listProjectFiles(projectRoot).then(list => { if (current) setProjectFiles(list); });
-    return () => { current = false; };
+    void window.veloom.files.listProjectFiles(projectRoot).then((list) => {
+      if (current) setProjectFiles(list);
+    });
+    return () => {
+      current = false;
+    };
   }, [Boolean(atTrigger), refMenuOpen, projectRoot]);
 
   useEffect(() => {
@@ -288,7 +293,10 @@ export function Composer({
   }, [providerId, projectRoot]);
 
   const allLoomCandidates = useMemo(
-    () => loomReferenceEnabled ? buildLoomMentionCandidates(loomDocs, loomSpaceDir, loomEnabled, loomOverview, libraryState) : [],
+    () =>
+      loomReferenceEnabled
+        ? buildLoomMentionCandidates(loomDocs, loomSpaceDir, loomEnabled, loomOverview, libraryState)
+        : [],
     [loomDocs, loomSpaceDir, loomEnabled, loomOverview, loomReferenceEnabled, libraryState]
   );
 
@@ -338,11 +346,7 @@ export function Composer({
     [slashTrigger, availableCommands, skills, providerPluginSkillNames]
   );
 
-  const activePopoverMode: "at" | "slash" | null = atTrigger
-    ? "at"
-    : slashTrigger
-      ? "slash"
-      : null;
+  const activePopoverMode: "at" | "slash" | null = atTrigger ? "at" : slashTrigger ? "slash" : null;
 
   useEffect(() => {
     setHighlightIdx(0);
@@ -558,10 +562,7 @@ export function Composer({
     }
 
     if (e.key === "Enter") {
-      const shouldSend =
-        enterKeyMode === "cmd_enter"
-          ? e.metaKey || e.ctrlKey
-          : !e.shiftKey && !e.altKey;
+      const shouldSend = enterKeyMode === "cmd_enter" ? e.metaKey || e.ctrlKey : !e.shiftKey && !e.altKey;
       if (shouldSend) {
         e.preventDefault();
         if (isStreaming) {
@@ -625,8 +626,7 @@ export function Composer({
     }
   }
 
-  const hasPayload = Boolean(projectRoot || quickMode) &&
-    hasChatPayload(value, attachments, contextSources);
+  const hasPayload = Boolean(projectRoot || quickMode) && hasChatPayload(value, attachments, contextSources);
   const canSend = !sending && !speech.active && hasPayload;
   const canQueue = Boolean(onQueueSend) && isStreaming && !speech.active && hasPayload;
 
@@ -733,10 +733,17 @@ export function Composer({
 
         {quickSourcesSlot}
         {!activePopoverMode && loomEnabled && loomReferenceEnabled && librarySuggestion}
-        {quickMode && loomEnabled && loomReferenceEnabled && contextSources?.map(source =>
-          source.kind === "loom" && source.reference?.kind === "loom_note" &&
-          !attachments.some(a => a.id === source.reference!.id) &&
-          <ChatCorrection key={source.reference.id} item={source.reference} showTitle/>)}
+        {quickMode &&
+          loomEnabled &&
+          loomReferenceEnabled &&
+          contextSources?.map(
+            (source) =>
+              source.kind === "loom" &&
+              source.reference?.kind === "loom_note" &&
+              !attachments.some((a) => a.id === source.reference!.id) && (
+                <ChatCorrection key={source.reference.id} item={source.reference} showTitle />
+              )
+          )}
 
         <ComposerAttachmentRail
           allowCorrection={loomEnabled && loomReferenceEnabled}

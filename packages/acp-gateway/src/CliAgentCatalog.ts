@@ -9,10 +9,7 @@ export const ACP_REGISTRY_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
  * Retired CLI Agent IDs that are no longer supported (e.g. Gemini CLI now redirects
  * into Antigravity) and must not resurface from dynamic ACP Registry pulls or stale overrides.
  */
-export const RETIRED_ACP_REGISTRY_IDS: ReadonlySet<string> = new Set([
-  "gemini",
-  "gemini-cli",
-]);
+export const RETIRED_ACP_REGISTRY_IDS: ReadonlySet<string> = new Set(["gemini", "gemini-cli"]);
 
 export interface CliLoginCommandSpec {
   args: string[];
@@ -313,7 +310,9 @@ export const CURATED_CLI_RECIPES: ReadonlyArray<CuratedCliRecipe> = [
     website: "https://opencode.ai",
     repository: "https://github.com/sst/opencode",
     loginHint: "点击“登录授权”将运行官方 opencode auth login 引导完成授权",
-    loginCommands: [{ args: ["auth", "login"], label: "官方账号登录 (opencode auth login)", interactive: true }],
+    loginCommands: [
+      { args: ["auth", "login"], label: "官方账号登录 (opencode auth login)", interactive: true },
+    ],
     installOptions: [
       {
         id: "opencode-npm",
@@ -376,7 +375,10 @@ function guessBinNameFromPackage(pkgSpec: string, fallbackId: string): string {
 }
 
 function normalizeBinaryCmdName(cmd: string, fallbackId: string): string {
-  const clean = cmd.trim().replace(/^\.\//, "").replace(/\.exe$/i, "");
+  const clean = cmd
+    .trim()
+    .replace(/^\.\//, "")
+    .replace(/\.exe$/i, "");
   const parts = clean.split(/[\\/]/).filter(Boolean);
   return parts[parts.length - 1] || fallbackId;
 }
@@ -506,11 +508,7 @@ export function buildCuratedWithRegistryEnrichment(
         : uvxSpec?.package
           ? guessBinNameFromPackage(uvxSpec.package, rawId)
           : rawId;
-    const launchArgs =
-      npxSpec?.args ??
-      binTarget?.args ??
-      uvxSpec?.args ??
-      [];
+    const launchArgs = npxSpec?.args ?? binTarget?.args ?? uvxSpec?.args ?? [];
     const vendor =
       Array.isArray(agent.authors) && agent.authors.length > 0
         ? String(agent.authors[0]).trim()
@@ -555,13 +553,15 @@ export async function readCachedAcpRegistry(cachePath?: string): Promise<AcpRegi
   }
 }
 
-export async function fetchDynamicAcpRegistry(options: {
-  cachePath?: string;
-  forceRefresh?: boolean;
-  fetchImpl?: typeof fetch;
-  timeoutMs?: number;
-  registryUrl?: string;
-} = {}): Promise<AcpRegistryFetchResult> {
+export async function fetchDynamicAcpRegistry(
+  options: {
+    cachePath?: string;
+    forceRefresh?: boolean;
+    fetchImpl?: typeof fetch;
+    timeoutMs?: number;
+    registryUrl?: string;
+  } = {}
+): Promise<AcpRegistryFetchResult> {
   const {
     cachePath,
     forceRefresh = false,
@@ -573,7 +573,12 @@ export async function fetchDynamicAcpRegistry(options: {
   const cached = await readCachedAcpRegistry(cachePath);
   if (cached && !forceRefresh) {
     const ageMs = Date.now() - Date.parse(cached.fetchedAt);
-    if (Number.isFinite(ageMs) && ageMs >= 0 && ageMs < ACP_REGISTRY_CACHE_TTL_MS && cached.agents.length > 0) {
+    if (
+      Number.isFinite(ageMs) &&
+      ageMs >= 0 &&
+      ageMs < ACP_REGISTRY_CACHE_TTL_MS &&
+      cached.agents.length > 0
+    ) {
       return {
         status: "cache",
         updatedAt: cached.fetchedAt,
@@ -646,13 +651,15 @@ export async function fetchDynamicAcpRegistry(options: {
 }
 
 export function stripAnsiAndControls(raw: string): string {
-  return raw
-    // OSC sequences (e.g. OSC-8 hyperlinks)
-    .replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, "")
-    // CSI ANSI color/cursor sequences
-    .replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, "")
-    // Other single-char ESC sequences
-    .replace(/\x1b[@-Z\\-_]/g, "");
+  return (
+    raw
+      // OSC sequences (e.g. OSC-8 hyperlinks)
+      .replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, "")
+      // CSI ANSI color/cursor sequences
+      .replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, "")
+      // Other single-char ESC sequences
+      .replace(/\x1b[@-Z\\-_]/g, "")
+  );
 }
 
 export function isSafeExternalAuthUrl(rawUrl: string): boolean {
@@ -686,9 +693,10 @@ export function parseAuthSignals(rawChunk: string): { authUrl: string | null; de
 
   let deviceCode: string | null = null;
   // Look for explicit device/one-time code prompts first
-  const contextualCode = /(?:one[- ]?time\s+code|device\s+code|enter\s+(?:the\s+)?code|user\s+code|verification\s+code|授权码|验证码)[^\nA-Z0-9]{0,24}([A-Z0-9]{4}-[A-Z0-9]{4,5})\b/i.exec(
-    clean
-  );
+  const contextualCode =
+    /(?:one[- ]?time\s+code|device\s+code|enter\s+(?:the\s+)?code|user\s+code|verification\s+code|授权码|验证码)[^\nA-Z0-9]{0,24}([A-Z0-9]{4}-[A-Z0-9]{4,5})\b/i.exec(
+      clean
+    );
   if (contextualCode?.[1]) {
     deviceCode = contextualCode[1].toUpperCase();
   } else {

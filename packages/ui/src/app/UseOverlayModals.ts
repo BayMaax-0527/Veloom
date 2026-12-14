@@ -105,7 +105,11 @@ export function useQuickChatDropHandler(opts: {
       if (typeof window.veloom?.files?.resolveDroppedFiles !== "function") return;
       try {
         const res = await window.veloom.files.resolveDroppedFiles(arr, activeProjectPath, extraPaths);
-        const merged = mergePromptAttachments(quickAttachmentsRef.current, res.attachments ?? [], res.warnings ?? []);
+        const merged = mergePromptAttachments(
+          quickAttachmentsRef.current,
+          res.attachments ?? [],
+          res.warnings ?? []
+        );
         quickAttachmentsRef.current = merged.nextAttachments;
         setQuickAttachments(merged.nextAttachments);
         if (merged.added.length > 0) {

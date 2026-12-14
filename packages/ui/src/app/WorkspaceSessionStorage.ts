@@ -112,7 +112,10 @@ export function makeSessionDraftKey(projectId: string | null, sessionId: string 
 }
 
 export function loadSessionDraft(projectId: string | null, sessionId: string | null): string {
-  const map = readJson<Record<string, { text: string; updatedAt: number; projectId?: string | null }>>(SESSION_DRAFTS_KEY);
+  const map =
+    readJson<Record<string, { text: string; updatedAt: number; projectId?: string | null }>>(
+      SESSION_DRAFTS_KEY
+    );
   if (!map || typeof map !== "object") return "";
   const entry = map[makeSessionDraftKey(projectId, sessionId)];
   if (entry?.projectId !== undefined && entry.projectId !== projectId) return "";
@@ -120,7 +123,10 @@ export function loadSessionDraft(projectId: string | null, sessionId: string | n
 }
 
 export function saveSessionDraft(projectId: string | null, sessionId: string | null, text: string): void {
-  const map = readJson<Record<string, { text: string; updatedAt: number; projectId?: string | null }>>(SESSION_DRAFTS_KEY) ?? {};
+  const map =
+    readJson<Record<string, { text: string; updatedAt: number; projectId?: string | null }>>(
+      SESSION_DRAFTS_KEY
+    ) ?? {};
   const key = makeSessionDraftKey(projectId, sessionId);
   if (!text) {
     if (key in map) {
@@ -150,9 +156,15 @@ function paletteHint(item: RecentPaletteRecord): RecentPaletteRecord {
 function paletteHints() {
   const list = readJson<RecentPaletteRecord[]>(RECENT_ITEMS_KEY);
   if (!Array.isArray(list)) return [];
-  const safe = list.filter(x => x && typeof x.id === "string" && typeof x.title === "string" && typeof x.targetId === "string")
-    .slice(0, 12).map(paletteHint);
-  if (list.some(item => (item?.kind === "loom" || item?.kind === "todo") && (item.title || item.subtitle))) {
+  const safe = list
+    .filter(
+      (x) => x && typeof x.id === "string" && typeof x.title === "string" && typeof x.targetId === "string"
+    )
+    .slice(0, 12)
+    .map(paletteHint);
+  if (
+    list.some((item) => (item?.kind === "loom" || item?.kind === "todo") && (item.title || item.subtitle))
+  ) {
     writeJson(RECENT_ITEMS_KEY, safe);
   }
   return safe;
@@ -161,24 +173,45 @@ function paletteHints() {
 type PaletteState = Pick<CoreState, "documents" | "actions"> & Partial<CoreState>;
 
 export function loadRecentPaletteItems(state?: PaletteState | null): RecentPaletteRecord[] {
-  const full = state?.options && state.coverage ? { ...state, options: state.options, coverage: state.coverage } : null;
+  const full =
+    state?.options && state.coverage ? { ...state, options: state.options, coverage: state.coverage } : null;
   const library = full ? accessibleLibrary(full, "search") : [];
   const matters = full ? accessibleMatters(full, library) : [];
-  return paletteHints().flatMap(item => {
+  return paletteHints().flatMap((item) => {
     if (item.kind === "loom") {
       if (state?.options?.enabled === false) return [];
       if (item.targetId?.startsWith("doc:") || item.targetId?.startsWith("track:")) {
         const isDoc = item.targetId.startsWith("doc:");
-        const found = (isDoc ? library : matters).find(d => d.id === item.targetId);
-        return found ? [{ ...item, title: safeCaption(found.title, isDoc ? "敏感文档" : "敏感事项"), subtitle: isDoc ? "脉络文档" : "脉络事项" }] : [];
+        const found = (isDoc ? library : matters).find((d) => d.id === item.targetId);
+        return found
+          ? [
+              {
+                ...item,
+                title: safeCaption(found.title, isDoc ? "敏感文档" : "敏感事项"),
+                subtitle: isDoc ? "脉络文档" : "脉络事项",
+              },
+            ]
+          : [];
       }
-      const doc = state?.documents.find(d => d.id === item.targetId && d.status === "current");
+      const doc = state?.documents.find((d) => d.id === item.targetId && d.status === "current");
       return doc ? [{ ...item, title: safeCaption(doc.title, "查看判断"), subtitle: "脉络 · 事项" }] : [];
     }
     if (item.kind === "todo") {
-      const task = state?.actions.find(a => a.actionId === item.targetId && a.status !== "deleted" &&
-        (state.options?.enabled !== false || a.origin === "user"));
-      return task ? [{ ...item, title: safeCaption(task.title, "敏感待办"), subtitle: task.origin === "user" ? "自建待办" : "脉络 · AI 建议" }] : [];
+      const task = state?.actions.find(
+        (a) =>
+          a.actionId === item.targetId &&
+          a.status !== "deleted" &&
+          (state.options?.enabled !== false || a.origin === "user")
+      );
+      return task
+        ? [
+            {
+              ...item,
+              title: safeCaption(task.title, "敏感待办"),
+              subtitle: task.origin === "user" ? "自建待办" : "脉络 · AI 建议",
+            },
+          ]
+        : [];
     }
     return [item];
   });

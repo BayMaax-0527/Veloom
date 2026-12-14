@@ -1,13 +1,7 @@
 import type { ProviderInfo } from "./CoreTypes.js";
 
 export type CliInstallMethodKind =
-  | "npm_global"
-  | "npm_dir"
-  | "brew"
-  | "script"
-  | "binary_archive"
-  | "uvx"
-  | "manual";
+  "npm_global" | "npm_dir" | "brew" | "script" | "binary_archive" | "uvx" | "manual";
 
 export interface CliInstallOption {
   id: string;

@@ -317,7 +317,10 @@ async function compileMindMapAttachment(params: {
 
   const displayName = att.relativePath || att.name;
   const scopeLabel = isBranchScoped
-    ? `所选分支（${validNodeIds.map((id) => doc.nodes[id]?.label || id).slice(0, 3).join("、")}${validNodeIds.length > 3 ? " 等" : ""}）`
+    ? `所选分支（${validNodeIds
+        .map((id) => doc.nodes[id]?.label || id)
+        .slice(0, 3)
+        .join("、")}${validNodeIds.length > 3 ? " 等" : ""}）`
     : "整张导图";
   const imageSuffix = collector.images.length > 0 ? ` · 已提取 ${collector.images.length} 张图片` : "";
   const header = `[思维导图素材: ${displayName} (${att.path}) · 范围: ${scopeLabel} · 共 ${scopeCount} 节点${imageSuffix}]`;
@@ -673,14 +676,18 @@ export async function compileFileAttachmentForPrompt(params: {
         const header = `[${insideProject ? "空间 PDF 文件" : "本地 PDF 文件"} · 扫描件/图片型 PDF] ${displayName}（共 ${fallback.totalPages || assessment.totalPages || "未知"} 页，路径：${att.path}）`;
         const parts: string[] = [header];
         if (fallback.ocrText) {
-          parts.push(`以下为自动 OCR 识别文本（前 ${Math.min(fallback.totalPages || pageBudget, pageBudget)} 页）：\n\`\`\`\n${fallback.ocrText}\n\`\`\``);
+          parts.push(
+            `以下为自动 OCR 识别文本（前 ${Math.min(fallback.totalPages || pageBudget, pageBudget)} 页）：\n\`\`\`\n${fallback.ocrText}\n\`\`\``
+          );
         } else if (assessment.extractedText) {
           parts.push(`提取到的少量文本层内容：\n\`\`\`\n${assessment.extractedText}\n\`\`\``);
         }
         if (imageLines.length > 0) {
           parts.push(`<attached_visual_images>\n${imageLines.join("\n")}\n</attached_visual_images>`);
         } else if (!fallback.ocrText) {
-          parts.push("（注：该 PDF 为扫描件/图片型文档，未能提取文本层且当前环境未生成页面渲染图；建议在右侧预览中框选关键区域发给 AI，或开启具备视觉识别的环境。）");
+          parts.push(
+            "（注：该 PDF 为扫描件/图片型文档，未能提取文本层且当前环境未生成页面渲染图；建议在右侧预览中框选关键区域发给 AI，或开启具备视觉识别的环境。）"
+          );
         }
         return {
           textRef: parts.join("\n\n"),

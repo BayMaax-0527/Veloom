@@ -103,7 +103,10 @@
   align-items: center;
   justify-content: center;
   gap: 6px;
-  transition: background 140ms var(--vl-ease), border-color 140ms var(--vl-ease), opacity 140ms var(--vl-ease);
+  transition:
+    background 140ms var(--vl-ease),
+    border-color 140ms var(--vl-ease),
+    opacity 140ms var(--vl-ease);
   white-space: nowrap;
 }
 
@@ -311,7 +314,9 @@
   display: flex;
   flex-direction: column;
   gap: 6px;
-  transition: border-color 140ms var(--vl-ease), background 140ms var(--vl-ease);
+  transition:
+    border-color 140ms var(--vl-ease),
+    background 140ms var(--vl-ease);
   color: var(--vl-ink);
 }
 

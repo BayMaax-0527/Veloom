@@ -1,7 +1,11 @@
 import { readFile, stat } from "node:fs/promises";
 import { extname } from "node:path";
 import ExcelJS from "exceljs";
-import type { SpreadsheetPreviewData, SpreadsheetSearchLocation, SpreadsheetSheetPreview } from "../../../packages/shared/src/Types.js";
+import type {
+  SpreadsheetPreviewData,
+  SpreadsheetSearchLocation,
+  SpreadsheetSheetPreview,
+} from "../../../packages/shared/src/Types.js";
 import { loadBoundedOfficeZip, readBoundedZipText, type ZipByteTracker } from "./SafeOfficeZip.js";
 
 const MAX_ROWS = 200;
@@ -184,16 +188,24 @@ export async function readSpreadsheetPreview(
   const sheets: SpreadsheetSheetPreview[] = [];
   let truncated = false;
 
-  function preview(name: string, totalRows: number, totalCols: number, getCell: (row: number, col: number) => string) {
+  function preview(
+    name: string,
+    totalRows: number,
+    totalCols: number,
+    getCell: (row: number, col: number) => string
+  ) {
     const focus = target?.sheet === name ? target : undefined;
     const offset = (size: number, limit: number, index = 1) =>
-      Number.isSafeInteger(index) && index > limit ? Math.min(Math.max(0, size - limit), index - Math.ceil(limit / 2)) : 0;
+      Number.isSafeInteger(index) && index > limit
+        ? Math.min(Math.max(0, size - limit), index - Math.ceil(limit / 2))
+        : 0;
     const rowOffset = offset(totalRows, MAX_ROWS, focus?.row);
     const columnOffset = offset(totalCols, MAX_COLS, focus?.column);
     const rows: string[][] = [];
     for (let r = rowOffset; r < Math.min(totalRows, rowOffset + MAX_ROWS); r++) {
       const cells: string[] = [];
-      for (let c = columnOffset; c < Math.min(totalCols, columnOffset + MAX_COLS); c++) cells.push(getCell(r, c));
+      for (let c = columnOffset; c < Math.min(totalCols, columnOffset + MAX_COLS); c++)
+        cells.push(getCell(r, c));
       rows.push(cells);
     }
     sheets.push({ name, rows, totalRows, totalCols, rowOffset, columnOffset });
@@ -207,7 +219,9 @@ export async function readSpreadsheetPreview(
   } else {
     const workbook = await readWorkbook(filePath);
     for (const sheet of workbook.worksheets) {
-      preview(sheet.name, sheet.rowCount, sheet.columnCount, (r, c) => formatExcelCell(sheet.getCell(r + 1, c + 1)));
+      preview(sheet.name, sheet.rowCount, sheet.columnCount, (r, c) =>
+        formatExcelCell(sheet.getCell(r + 1, c + 1))
+      );
     }
   }
   return { sheets, truncated };
@@ -217,10 +231,7 @@ export async function readSpreadsheetPreview(
  * Format a compact, bounded Markdown-friendly table preview of an Excel / CSV / TSV file
  * for inclusion in prompt compilation.
  */
-export async function formatSpreadsheetExcerpt(
-  filePath: string,
-  maxChars = 2800
-): Promise<string | null> {
+export async function formatSpreadsheetExcerpt(filePath: string, maxChars = 2800): Promise<string | null> {
   try {
     const data = await readSpreadsheetPreview(filePath);
     if (!data.sheets.length) return null;
@@ -232,7 +243,11 @@ export async function formatSpreadsheetExcerpt(
       const rowLines: string[] = [head];
       const previewRows = sheet.rows.slice(0, 25);
       for (const row of previewRows) {
-        const cleaned = row.slice(0, 14).map((c) => String(c ?? "").replace(/[\r\n|]+/g, " ").trim());
+        const cleaned = row.slice(0, 14).map((c) =>
+          String(c ?? "")
+            .replace(/[\r\n|]+/g, " ")
+            .trim()
+        );
         if (cleaned.every((c) => !c)) continue;
         rowLines.push(`| ${cleaned.join(" | ")} |`);
       }

@@ -37,7 +37,9 @@
   line-height: 20px;
   font-weight: 400;
   text-align: left;
-  transition: background-color 110ms ease, color 110ms ease;
+  transition:
+    background-color 110ms ease,
+    color 110ms ease;
 }
 
 .vl-sidebar-nav-item > svg {
@@ -102,8 +104,15 @@
 }
 
 @keyframes vl-sidebar-pulse {
-  0%, 100% { opacity: 0.38; transform: scale(0.9); }
-  50% { opacity: 1; transform: scale(1.1); }
+  0%,
+  100% {
+    opacity: 0.38;
+    transform: scale(0.9);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.1);
+  }
 }
 
 /* ── Middle Projects & Sessions Tree ── */
@@ -252,7 +261,10 @@
   color: var(--vl-muted);
   font-size: var(--vl-text-xs);
   text-align: left;
-  transition: background-color 110ms ease, color 110ms ease, border-color 110ms ease;
+  transition:
+    background-color 110ms ease,
+    color 110ms ease,
+    border-color 110ms ease;
 }
 
 .vl-project-empty-btn:hover {
@@ -384,7 +396,9 @@
   flex: 0 1 auto;
   min-width: 0;
   box-sizing: border-box;
-  transition: box-shadow 160ms ease, border-color 140ms ease;
+  transition:
+    box-shadow 160ms ease,
+    border-color 140ms ease;
 }
 
 .vl-capsule-seg:hover {
@@ -445,7 +459,13 @@
 
 .vl-capsule-seg-track[data-overflow-left="true"][data-overflow-right="true"] {
   mask-image: linear-gradient(to right, transparent 0%, #000 20px, #000 calc(100% - 20px), transparent 100%);
-  -webkit-mask-image: linear-gradient(to right, transparent 0%, #000 20px, #000 calc(100% - 20px), transparent 100%);
+  -webkit-mask-image: linear-gradient(
+    to right,
+    transparent 0%,
+    #000 20px,
+    #000 calc(100% - 20px),
+    transparent 100%
+  );
 }
 
 .vl-capsule-seg-thumb {
@@ -512,7 +532,9 @@
 .vl-capsule-seg-btn > svg {
   flex-shrink: 0;
   opacity: 0.76;
-  transition: opacity 150ms ease, color 150ms ease;
+  transition:
+    opacity 150ms ease,
+    color 150ms ease;
 }
 
 .vl-capsule-seg-btn:hover {

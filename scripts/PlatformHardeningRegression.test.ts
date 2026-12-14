@@ -26,10 +26,7 @@ import {
   editXlsxInPlace,
   replaceTextInWordXml,
 } from "../apps/desktop/src/OfficeInPlaceEditor.js";
-import {
-  assessPdfTextLayer,
-  extractScannedPdfFallback,
-} from "../apps/desktop/src/ScannedPdfFallback.js";
+import { assessPdfTextLayer, extractScannedPdfFallback } from "../apps/desktop/src/ScannedPdfFallback.js";
 import { allowsScheduledTool } from "../apps/desktop/src/TaskPermissions.js";
 import { buildApiWorkspaceToolset } from "../apps/desktop/src/WorkspaceTools.js";
 import {
@@ -126,9 +123,15 @@ test("Direct API retry handles 429 Retry-After, 529 overload, and network drops 
   assert.equal(parseRetryAfterMs("2"), 2000);
   assert.equal(parseRetryAfterMs("999"), 20_000);
   assert.ok(computeBackoffDelayMs(1, null, 0, 0) >= 1000);
-  assert.equal(isContextOverflowError(new Error("400 context_length_exceeded: maximum context length")), true);
+  assert.equal(
+    isContextOverflowError(new Error("400 context_length_exceeded: maximum context length")),
+    true
+  );
   assert.equal(isContextOverflowError(new Error("prompt is too long: 210000 tokens")), true);
-  assert.equal(isContextOverflowError(new Error("input token count exceeds the maximum number of tokens")), true);
+  assert.equal(
+    isContextOverflowError(new Error("input token count exceeds the maximum number of tokens")),
+    true
+  );
   assert.equal(isContextOverflowError(new Error("401 invalid_api_key")), false);
 
   // Non-retryable 401 must fail immediately on first attempt
@@ -306,8 +309,14 @@ test("buildApiChatHistory preserves latest summary & recent turns while bounding
       }
     );
 
-    assert.ok(history.some((m) => m.content.includes("预算上限 50 万")), "must retain latest system summary");
-    assert.ok(history[history.length - 1].content.includes("第 10 轮回复"), "must keep most recent turn intact");
+    assert.ok(
+      history.some((m) => m.content.includes("预算上限 50 万")),
+      "must retain latest system summary"
+    );
+    assert.ok(
+      history[history.length - 1].content.includes("第 10 轮回复"),
+      "must keep most recent turn intact"
+    );
     const totalImages = history.reduce((sum, m) => sum + (m.images?.length ?? 0), 0);
     assert.equal(totalImages, 2, "must cap historical images to budget");
     assert.ok(
@@ -372,9 +381,13 @@ test("Direct API workspace tools: edit_project_file, search_project_files, and S
     () =>
       fetchPublicWebPage({
         url: "https://public.example.com/jump",
-        lookupImpl: async (h) => (h === "public.example.com" ? [{ address: "93.184.216.34" }] : [{ address: "127.0.0.1" }]),
+        lookupImpl: async (h) =>
+          h === "public.example.com" ? [{ address: "93.184.216.34" }] : [{ address: "127.0.0.1" }],
         fetchImpl: (async () =>
-          new Response("", { status: 302, headers: { location: "http://127.0.0.1:9222/json" } })) as typeof fetch,
+          new Response("", {
+            status: 302,
+            headers: { location: "http://127.0.0.1:9222/json" },
+          })) as typeof fetch,
       }),
     /安全限制/
   );
@@ -438,7 +451,13 @@ test("Direct API workspace tools: edit_project_file, search_project_files, and S
   // Scheduled task permissions contract
   const baseTask = {
     externalPaths: [],
-    permissions: { projectWrites: false, commands: false, externalMcp: false, nativeAgent: false, loomWrites: false },
+    permissions: {
+      projectWrites: false,
+      commands: false,
+      externalMcp: false,
+      nativeAgent: false,
+      loomWrites: false,
+    },
   } as unknown as ScheduledTaskRecord;
   assert.equal(allowsScheduledTool(baseTask, "search_project_files"), true);
   assert.equal(allowsScheduledTool(baseTask, "edit_project_file"), false);
@@ -493,7 +512,7 @@ test("In-place Office editors modify existing .xlsx and .docx while preserving s
 
     // 2. Word (.docx) in-place edit handling split <w:t> runs + headers + XML escaping
     const splitXml =
-      '<w:p><w:r><w:rPr><w:b/></w:rPr><w:t>{{</w:t></w:r><w:r><w:t>合同</w:t></w:r><w:r><w:t>金额}}</w:t></w:r></w:p>';
+      "<w:p><w:r><w:rPr><w:b/></w:rPr><w:t>{{</w:t></w:r><w:r><w:t>合同</w:t></w:r><w:r><w:t>金额}}</w:t></w:r></w:p>";
     const xmlReplaced = replaceTextInWordXml(splitXml, "{{合同金额}}", "¥120,000 & 税费", true);
     assert.equal(xmlReplaced.count, 1);
     assert.ok(xmlReplaced.xml.includes("<w:b/>"), "bold run property must survive replacement");
@@ -546,7 +565,10 @@ test("In-place Office editors modify existing .xlsx and .docx while preserving s
     const hdrAfter = await checkZip.file("word/header1.xml")!.async("text");
     assert.ok(hdrAfter.includes("星河科技有限公司"), "header placeholder must be replaced");
     const docAfter = await checkZip.file("word/document.xml")!.async("text");
-    assert.ok(docAfter.indexOf("补充条款") < docAfter.lastIndexOf("<w:sectPr"), "appended paragraph must precede sectPr");
+    assert.ok(
+      docAfter.indexOf("补充条款") < docAfter.lastIndexOf("<w:sectPr"),
+      "appended paragraph must precede sectPr"
+    );
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -554,7 +576,11 @@ test("In-place Office editors modify existing .xlsx and .docx while preserving s
 
 test("Scanned PDF detection and multimodal/OCR fallback compile real image-only PDFs cleanly", async () => {
   const normal = assessPdfTextLayer([
-    { number: 1, totalPages: 2, text: "这是一份包含完整文字层的正式业务文档，用于验证非扫描 PDF 不会被误判为扫描件。" },
+    {
+      number: 1,
+      totalPages: 2,
+      text: "这是一份包含完整文字层的正式业务文档，用于验证非扫描 PDF 不会被误判为扫描件。",
+    },
     { number: 2, totalPages: 2, text: "第二页同样包含充分的业务条款、数据说明与里程碑安排。" },
   ]);
   assert.equal(normal.isLikelyScanned, false);
@@ -574,7 +600,11 @@ test("Scanned PDF detection and multimodal/OCR fallback compile real image-only 
 
     const fallback = await extractScannedPdfFallback(pdfPath, { maxPages: 2, cacheDir });
     if (process.platform === "darwin") {
-      assert.notEqual(fallback.method, "none", "macOS must render scanned PDF page via swift_vision/pdftoppm/sips/qlmanage");
+      assert.notEqual(
+        fallback.method,
+        "none",
+        "macOS must render scanned PDF page via swift_vision/pdftoppm/sips/qlmanage"
+      );
       assert.ok(fallback.images.length >= 1, "must produce at least one rendered page image");
       assert.ok(fallback.images[0].data.length > 100);
     }
@@ -613,7 +643,7 @@ test("Excel structural edits preserve qualified ranges and reject unresolvable r
     const summary = book.addWorksheet("Summary");
     summary.getCell("A1").value = { formula: "SUM(数据!$A$2:A4)", result: 90 };
     summary.getCell("B1").value = { formula: 'IF(数据!A3>0,"数据!A2","")' };
-    summary.getCell("D1").value = { formula: "SUMIFS(数据!$A$2:A4,数据!$A$2:A4,\">10\")" };
+    summary.getCell("D1").value = { formula: 'SUMIFS(数据!$A$2:A4,数据!$A$2:A4,">10")' };
     await book.xlsx.writeFile(path);
     await editXlsxInPlace(path, [
       { op: "rename_sheet", sheet: "数据", newName: "Jon's Data" },
@@ -622,33 +652,49 @@ test("Excel structural edits preserve qualified ranges and reject unresolvable r
     const restored = new ExcelJS.Workbook();
     await restored.xlsx.readFile(path);
     assert.equal(restored.getWorksheet("Summary")!.getCell("A1").formula, "SUM('Jon''s Data'!$A$1:A3)");
-    assert.equal(restored.getWorksheet("Summary")!.getCell("B1").formula, "IF('Jon''s Data'!A2>0,\"数据!A2\",\"\")");
-    assert.equal(restored.getWorksheet("Summary")!.getCell("D1").formula, "SUMIFS('Jon''s Data'!$A$1:A3,'Jon''s Data'!$A$1:A3,\">10\")");
+    assert.equal(
+      restored.getWorksheet("Summary")!.getCell("B1").formula,
+      "IF('Jon''s Data'!A2>0,\"数据!A2\",\"\")"
+    );
+    assert.equal(
+      restored.getWorksheet("Summary")!.getCell("D1").formula,
+      "SUMIFS('Jon''s Data'!$A$1:A3,'Jon''s Data'!$A$1:A3,\">10\")"
+    );
     const original = readFileSync(path);
     // Deleting row 2 destroys single-cell reference 'Jon''s Data'!A2 in B1 -> must reject atomically
-    await assert.rejects(editXlsxInPlace(path, [
-      { op: "set_cell", sheet: "Summary", cell: "C1", value: 123 },
-      { op: "delete_rows", sheet: "Jon's Data", startRow: 2, count: 1 },
-    ]), /引用的单元格将被删除/);
+    await assert.rejects(
+      editXlsxInPlace(path, [
+        { op: "set_cell", sheet: "Summary", cell: "C1", value: 123 },
+        { op: "delete_rows", sheet: "Jon's Data", startRow: 2, count: 1 },
+      ]),
+      /引用的单元格将被删除/
+    );
     assert.deepEqual(readFileSync(path), original);
     // Deleting all rows covered by range $A$1:A3 must also reject atomically
-    await assert.rejects(editXlsxInPlace(path, [
-      { op: "set_cell", sheet: "Summary", cell: "B1", value: null },
-      { op: "delete_rows", sheet: "Jon's Data", startRow: 1, count: 3 },
-    ]), /引用的单元格将被删除/);
+    await assert.rejects(
+      editXlsxInPlace(path, [
+        { op: "set_cell", sheet: "Summary", cell: "B1", value: null },
+        { op: "delete_rows", sheet: "Jon's Data", startRow: 1, count: 3 },
+      ]),
+      /引用的单元格将被删除/
+    );
     assert.deepEqual(readFileSync(path), original);
-    await assert.rejects(editXlsxInPlace(path, [
-      { op: "set_cell", sheet: "Summary", cell: "C1", formula: 'INDIRECT("A1")' },
-      { op: "rename_sheet", sheet: "Jon's Data", newName: "New" },
-    ]), /无法安全调整/);
+    await assert.rejects(
+      editXlsxInPlace(path, [
+        { op: "set_cell", sheet: "Summary", cell: "C1", formula: 'INDIRECT("A1")' },
+        { op: "rename_sheet", sheet: "Jon's Data", newName: "New" },
+      ]),
+      /无法安全调整/
+    );
     assert.deepEqual(readFileSync(path), original);
     // Deleting boundary row 1 of range $A$1:A3 shrinks the range like Excel ($A$1:A2) while shifting A2 -> A1
-    await editXlsxInPlace(path, [
-      { op: "delete_rows", sheet: "Jon's Data", startRow: 1, count: 1 },
-    ]);
+    await editXlsxInPlace(path, [{ op: "delete_rows", sheet: "Jon's Data", startRow: 1, count: 1 }]);
     await restored.xlsx.readFile(path);
     assert.equal(restored.getWorksheet("Summary")!.getCell("A1").formula, "SUM('Jon''s Data'!$A$1:A2)");
-    assert.equal(restored.getWorksheet("Summary")!.getCell("B1").formula, "IF('Jon''s Data'!A1>0,\"数据!A2\",\"\")");
+    assert.equal(
+      restored.getWorksheet("Summary")!.getCell("B1").formula,
+      "IF('Jon''s Data'!A1>0,\"数据!A2\",\"\")"
+    );
     await editXlsxInPlace(path, [
       { op: "set_cell", sheet: "Summary", cell: "A1", value: null },
       { op: "set_cell", sheet: "Summary", cell: "B1", value: null },

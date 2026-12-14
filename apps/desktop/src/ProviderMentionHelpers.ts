@@ -16,7 +16,9 @@ export function findProviderRule(
   selectedId?: string
 ): ProviderMentionRuleItem | undefined {
   const absolutePath = resolve(filePath);
-  return rules.find((rule) => rule.path === absolutePath && (selectedId === undefined || rule.id === selectedId));
+  return rules.find(
+    (rule) => rule.path === absolutePath && (selectedId === undefined || rule.id === selectedId)
+  );
 }
 
 export function normalizePluginDedupKey(raw: string): string {
@@ -46,9 +48,9 @@ export function dedupeMentionPlugins(items: MentionPluginCandidate[]): ProviderM
     }
     const previous = merged.get(key);
     const skills = [...new Set([...(previous?.skillNames ?? []), ...(item.skillNames ?? [])])];
-    const keepDescription = previous?.description && (
-      previous.description.length >= item.description.length || previous.description.includes("（")
-    );
+    const keepDescription =
+      previous?.description &&
+      (previous.description.length >= item.description.length || previous.description.includes("（"));
     merged.set(key, {
       ...(previous ?? item),
       description: keepDescription ? previous.description : item.description,
@@ -102,7 +104,8 @@ async function maybePushRuleFile(
   const allowedRoot = await realpath(baseRoot).catch(() => null);
   if (!canon || !allowedRoot) return false;
   const relativeTarget = relative(allowedRoot, canon);
-  if (relativeTarget === ".." || relativeTarget.startsWith(`..${sep}`) || isAbsolute(relativeTarget)) return false;
+  if (relativeTarget === ".." || relativeTarget.startsWith(`..${sep}`) || isAbsolute(relativeTarget))
+    return false;
   if (seen.has(canon)) return false;
   const info = await stat(canon).catch(() => null);
   if (!info?.isFile() || !info.size) return false;
@@ -186,9 +189,7 @@ function getProviderGlobalRuleSpecs(
   };
 }
 
-export async function scanAntigravityPluginsFallback(
-  home = homedir()
-): Promise<ProviderMentionPluginItem[]> {
+export async function scanAntigravityPluginsFallback(home = homedir()): Promise<ProviderMentionPluginItem[]> {
   const pluginsRoot = join(home, ".gemini", "config", "plugins");
   const entries = await readdir(pluginsRoot, { withFileTypes: true }).catch(() => []);
   const out: ProviderMentionPluginItem[] = [];
@@ -202,7 +203,8 @@ export async function scanAntigravityPluginsFallback(
     } catch {
       continue;
     }
-    const name = typeof manifest?.name === "string" && manifest.name.trim() ? manifest.name.trim() : entry.name;
+    const name =
+      typeof manifest?.name === "string" && manifest.name.trim() ? manifest.name.trim() : entry.name;
     const displayName =
       typeof manifest?.displayName === "string" && manifest.displayName.trim()
         ? manifest.displayName.trim()
@@ -212,9 +214,7 @@ export async function scanAntigravityPluginsFallback(
         ? manifest.description.trim()
         : `${displayName}（Antigravity 插件）`;
     const skillDirs = await readdir(join(dir, "skills"), { withFileTypes: true }).catch(() => []);
-    const skillNames = skillDirs
-      .filter((d) => d.isDirectory() && !d.name.startsWith("."))
-      .map((d) => d.name);
+    const skillNames = skillDirs.filter((d) => d.isDirectory() && !d.name.startsWith(".")).map((d) => d.name);
     out.push({
       id: `plugin:agy:${name}`,
       name,

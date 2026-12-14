@@ -37,11 +37,27 @@ export interface VisualRulesReport {
 }
 
 const SPACING_PROPS = new Set([
-  "padding", "padding-top", "padding-right", "padding-bottom", "padding-left",
-  "padding-inline", "padding-inline-start", "padding-inline-end", "padding-block",
-  "margin", "margin-top", "margin-right", "margin-bottom", "margin-left",
-  "margin-inline", "margin-inline-start", "margin-inline-end", "margin-block",
-  "gap", "row-gap", "column-gap",
+  "padding",
+  "padding-top",
+  "padding-right",
+  "padding-bottom",
+  "padding-left",
+  "padding-inline",
+  "padding-inline-start",
+  "padding-inline-end",
+  "padding-block",
+  "margin",
+  "margin-top",
+  "margin-right",
+  "margin-bottom",
+  "margin-left",
+  "margin-inline",
+  "margin-inline-start",
+  "margin-inline-end",
+  "margin-block",
+  "gap",
+  "row-gap",
+  "column-gap",
 ]);
 
 const ODD_SPACING_VALUES = new Set(["2.5", "3", "5", "5.5", "7", "9", "11", "13", "15", "17", "19"]);
@@ -52,7 +68,9 @@ function stripComments(css: string): string {
 }
 
 function walkFiles(dir: string, exts: Set<string>, out: string[] = []): string[] {
-  for (const entry of readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+  for (const entry of readdirSync(dir, { withFileTypes: true }).sort((a, b) =>
+    a.name.localeCompare(b.name)
+  )) {
     if (entry.name === "node_modules" || entry.name === "dist" || entry.name === ".git") continue;
     const full = join(dir, entry.name);
     if (entry.isDirectory()) walkFiles(full, exts, out);
@@ -316,7 +334,11 @@ export function checkVisualRules(repoRoot: string): VisualRulesReport {
     for (const m of src.matchAll(/var\(\s*(--[a-zA-Z0-9_-]+)/g)) {
       const tok = m[1]!;
       if (!definedVars.has(tok)) {
-        violations.push({ file: rel, rule: "undefined-token", detail: `TS/TSX 引用了未定义的 CSS token: ${tok}` });
+        violations.push({
+          file: rel,
+          rule: "undefined-token",
+          detail: `TS/TSX 引用了未定义的 CSS token: ${tok}`,
+        });
       }
     }
   }
@@ -386,27 +408,50 @@ export function checkVisualRules(repoRoot: string): VisualRulesReport {
 
         if (prop === "font-size") {
           if (!val.startsWith("var(") && !val.endsWith("em") && val !== "inherit" && val !== "0") {
-            violations.push({ file: rel, rule: "font-size-scale", detail: `字号未走整数字阶 token: font-size: ${val}` });
+            violations.push({
+              file: rel,
+              rule: "font-size-scale",
+              detail: `字号未走整数字阶 token: font-size: ${val}`,
+            });
           }
         } else if (prop === "font-weight") {
           if (!ALLOWED_WEIGHTS.has(val) && !val.startsWith("var(")) {
-            violations.push({ file: rel, rule: "font-weight-scale", detail: `非标准字重（仅允许 400/500/600）: font-weight: ${val}` });
+            violations.push({
+              file: rel,
+              rule: "font-weight-scale",
+              detail: `非标准字重（仅允许 400/500/600）: font-weight: ${val}`,
+            });
           }
         } else if (prop === "border-radius") {
           const parts = val.split(/\s+/);
           const bad = parts.find((p) => p !== "0" && p !== "50%" && p !== "inherit" && !p.startsWith("var("));
           if (bad) {
-            violations.push({ file: rel, rule: "border-radius-scale", detail: `圆角未走阶梯 token: border-radius: ${val}` });
+            violations.push({
+              file: rel,
+              rule: "border-radius-scale",
+              detail: `圆角未走阶梯 token: border-radius: ${val}`,
+            });
           }
         } else if (prop === "z-index") {
           if (val !== "0" && val !== "-1" && val !== "auto" && !val.startsWith("var(--vl-z-")) {
-            violations.push({ file: rel, rule: "z-index-scale", detail: `z-index 未使用 --vl-z-* 分层 token: z-index: ${val}` });
+            violations.push({
+              file: rel,
+              rule: "z-index-scale",
+              detail: `z-index 未使用 --vl-z-* 分层 token: z-index: ${val}`,
+            });
           }
-        } else if (SPACING_PROPS.has(prop) && !(val.includes("calc(") && (val.includes("var(") || val.includes("clamp(")))) {
+        } else if (
+          SPACING_PROPS.has(prop) &&
+          !(val.includes("calc(") && (val.includes("var(") || val.includes("clamp(")))
+        ) {
           for (const pm of val.matchAll(/(?<![.\d])(\d+(?:\.\d+)?)px\b/g)) {
             const num = Number(pm[1]!);
             if (ODD_SPACING_VALUES.has(pm[1]!) || (num > 19 && num % 4 !== 0)) {
-              violations.push({ file: rel, rule: "spacing-grid", detail: `间距偏离 4/8 网格: ${prop}: ${val}` });
+              violations.push({
+                file: rel,
+                rule: "spacing-grid",
+                detail: `间距偏离 4/8 网格: ${prop}: ${val}`,
+              });
               break;
             }
           }
@@ -416,11 +461,19 @@ export function checkVisualRules(repoRoot: string): VisualRulesReport {
           const noUrl = val.replace(/url\([^)]*\)/g, "");
           const hex = noUrl.match(/#[0-9a-fA-F]{3,8}\b/);
           if (hex) {
-            violations.push({ file: rel, rule: "no-hex-literal", detail: `组件 CSS 禁止裸写色值 ${hex[0]} (${prop}: ${val})` });
+            violations.push({
+              file: rel,
+              rule: "no-hex-literal",
+              detail: `组件 CSS 禁止裸写色值 ${hex[0]} (${prop}: ${val})`,
+            });
           } else {
             const fnCol = noUrl.match(/\b(?:rgba?|hsla?)\([^)]+\)/i);
             if (fnCol) {
-              violations.push({ file: rel, rule: "no-color-literal", detail: `组件 CSS 禁止裸写函数色值 ${fnCol[0]} (${prop}: ${val})` });
+              violations.push({
+                file: rel,
+                rule: "no-color-literal",
+                detail: `组件 CSS 禁止裸写函数色值 ${fnCol[0]} (${prop}: ${val})`,
+              });
             }
           }
         }
@@ -443,8 +496,7 @@ export function checkVisualRules(repoRoot: string): VisualRulesReport {
   return { scannedCssFiles, violations, contrastChecks };
 }
 
-const isMainEntry =
-  process.argv[1] && resolve(process.argv[1]) === resolve(fileURLToPath(import.meta.url));
+const isMainEntry = process.argv[1] && resolve(process.argv[1]) === resolve(fileURLToPath(import.meta.url));
 
 if (isMainEntry) {
   const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");

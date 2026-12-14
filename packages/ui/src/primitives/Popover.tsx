@@ -151,7 +151,9 @@ export function Popover({
         "aria-controls": panelId,
         "aria-haspopup": "dialog",
       })}
-      {portal && panelNode && typeof document !== "undefined" ? createPortal(panelNode, document.body) : panelNode}
+      {portal && panelNode && typeof document !== "undefined"
+        ? createPortal(panelNode, document.body)
+        : panelNode}
     </div>
   );
 }

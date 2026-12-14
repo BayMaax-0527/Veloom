@@ -26,11 +26,7 @@ import {
   Wrench,
 } from "lucide-react";
 import { ToolImagesGrid } from "./SafeMediaPreview.js";
-import type {
-  TimelineBlock,
-  ToolCallDiffPreview,
-  ToolCallItem,
-} from "../../../shared/src/Types.js";
+import type { TimelineBlock, ToolCallDiffPreview, ToolCallItem } from "../../../shared/src/Types.js";
 
 export interface DeliverableFileItem {
   path: string;
@@ -113,13 +109,12 @@ function countDiffLines(diffs: ToolCallDiffPreview[]): { added: number; removed:
   return { added, removed };
 }
 
-export function extractDeliverables(blocks: TimelineBlock[], projectRoot?: string | null): DeliverableFileItem[] {
+export function extractDeliverables(
+  blocks: TimelineBlock[],
+  projectRoot?: string | null
+): DeliverableFileItem[] {
   const map = new Map<string, DeliverableFileItem>();
-  const normalizedRoot = projectRoot
-    ? projectRoot.endsWith("/")
-      ? projectRoot
-      : `${projectRoot}/`
-    : null;
+  const normalizedRoot = projectRoot ? (projectRoot.endsWith("/") ? projectRoot : `${projectRoot}/`) : null;
 
   const isInsideWorkspace = (p: string): boolean => {
     if (!p || !p.startsWith("/")) return false;
@@ -218,13 +213,7 @@ function ToolKindIcon({ kind }: { kind: string }) {
 }
 
 /** DSH-aligned frameless 24px ReasoningRow with idle-icon -> hover-chevron swap */
-export function ThoughtBlockView({
-  text,
-  isActiveTrailing,
-}: {
-  text: string;
-  isActiveTrailing: boolean;
-}) {
+export function ThoughtBlockView({ text, isActiveTrailing }: { text: string; isActiveTrailing: boolean }) {
   const [userExpanded, setUserExpanded] = useState<boolean | null>(null);
   const expanded = userExpanded !== null ? userExpanded : isActiveTrailing;
   const preview = useMemo(() => extractThoughtSummary(text), [text]);
@@ -248,9 +237,7 @@ export function ThoughtBlockView({
             {expanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
           </span>
         </span>
-        <span className="tl-disc-title">
-          {isActiveTrailing ? "思考中" : "思考过程"}
-        </span>
+        <span className="tl-disc-title">{isActiveTrailing ? "思考中" : "思考过程"}</span>
         {preview && !expanded && (
           <>
             <span className="tl-disc-sep" aria-hidden="true" />
@@ -291,7 +278,9 @@ function EditDiffCardView({
   const [expanded, setExpanded] = useState(isCompactDiff);
   const isRunning = tool.status === "in_progress" || tool.status === "pending";
   const isFailed = tool.status === "failed";
-  const hasDetails = Boolean(diffs.length > 0 || tool.outputPreview || tool.inputPreview || toolImages.length > 0);
+  const hasDetails = Boolean(
+    diffs.length > 0 || tool.outputPreview || tool.inputPreview || toolImages.length > 0
+  );
 
   return (
     <div className="tl-tool-row-wrap" data-status={tool.status} data-expanded={expanded ? "true" : undefined}>
@@ -319,9 +308,7 @@ function EditDiffCardView({
               </span>
             )}
           </span>
-          <span className="tl-disc-title">
-            {formatToolActionLabel(tool.kind || "edit", tool.status)}
-          </span>
+          <span className="tl-disc-title">{formatToolActionLabel(tool.kind || "edit", tool.status)}</span>
           <span className="tl-disc-sep" aria-hidden="true" />
           <span className="tl-disc-detail">
             {primaryPath ? formatRelPath(primaryPath, projectRoot) : tool.title}
@@ -498,9 +485,7 @@ export function ToolBlockView({
                   {loc.line ? `:${loc.line}` : ""}
                 </button>
               ))}
-              {tool.locations.length > 2 && (
-                <span className="tl-tool-loc">+{tool.locations.length - 2}</span>
-              )}
+              {tool.locations.length > 2 && <span className="tl-tool-loc">+{tool.locations.length - 2}</span>}
             </span>
           )}
           {toolImages.length > 0 && (
@@ -532,7 +517,9 @@ export function ToolBlockView({
         <div className="tl-disc-body">
           <div className="tl-term-card">
             {tool.inputPreview && (
-              <div className={`tl-term-header${tool.outputPreview || toolImages.length > 0 ? " has-body" : ""}`}>
+              <div
+                className={`tl-term-header${tool.outputPreview || toolImages.length > 0 ? " has-body" : ""}`}
+              >
                 <span
                   className={`tl-term-state-dot${isRunning ? " is-running" : isFailed ? " is-error" : " is-done"}`}
                   aria-hidden="true"
@@ -627,11 +614,7 @@ export function PlanBlockView({
   );
 }
 
-export function CompactionBlockView({
-  block,
-}: {
-  block: Extract<TimelineBlock, { type: "compaction" }>;
-}) {
+export function CompactionBlockView({ block }: { block: Extract<TimelineBlock, { type: "compaction" }> }) {
   const [expanded, setExpanded] = useState(false);
   const running = block.status === "in_progress";
   const hasDetail = Boolean(block.summary || block.error);
@@ -655,9 +638,7 @@ export function CompactionBlockView({
             </span>
           )}
         </span>
-        <span className="tl-disc-title">
-          {running ? "正在压缩会话上下文…" : "已完成上下文压缩"}
-        </span>
+        <span className="tl-disc-title">{running ? "正在压缩会话上下文…" : "已完成上下文压缩"}</span>
         {block.summary && !expanded && (
           <>
             <span className="tl-disc-sep" aria-hidden="true" />

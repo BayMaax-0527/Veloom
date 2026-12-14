@@ -214,7 +214,9 @@
 
 .vl-welcome-card-chevron {
   opacity: 0.52;
-  transition: transform 150ms ease, opacity 150ms ease;
+  transition:
+    transform 150ms ease,
+    opacity 150ms ease;
 }
 
 .vl-welcome-card-head:hover .vl-welcome-card-chevron {
@@ -249,7 +251,9 @@
   color: var(--vl-ink-2);
   text-align: left;
   cursor: pointer;
-  transition: background-color var(--vl-duration-normal) ease, color var(--vl-duration-normal) ease;
+  transition:
+    background-color var(--vl-duration-normal) ease,
+    color var(--vl-duration-normal) ease;
 }
 
 .vl-welcome-row-shell:hover .vl-welcome-row,
@@ -326,7 +330,10 @@
   opacity: 0;
   pointer-events: none;
   cursor: pointer;
-  transition: opacity 130ms ease, background-color 130ms ease, color 130ms ease;
+  transition:
+    opacity 130ms ease,
+    background-color 130ms ease,
+    color 130ms ease;
 }
 
 .vl-welcome-row-shell:hover .vl-welcome-row-ask,
@@ -363,7 +370,10 @@
   font-size: var(--vl-text-xs);
   font-weight: 400;
   cursor: pointer;
-  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease,
+    color 140ms ease;
 }
 
 .vl-welcome-compact-pill:hover {

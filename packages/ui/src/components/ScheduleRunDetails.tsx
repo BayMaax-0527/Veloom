@@ -8,7 +8,12 @@ export const RUN_LABELS = { running: "运行中", succeeded: "已完成", failed
 
 export function formatScheduleTime(iso: string | null) {
   if (!iso) return "从未运行";
-  return new Date(iso).toLocaleString("zh-CN", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" });
+  return new Date(iso).toLocaleString("zh-CN", {
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
 }
 
 interface RunActions {
@@ -24,28 +29,73 @@ interface RunDetailProps extends RunActions {
   providerLabel?: string;
 }
 
-export function ScheduleRunDetails({ run, name, retiredReason, providerLabel, onSaveOutput, onOpenLocalFile, onOpenLoom, onDistill }: RunDetailProps) {
+export function ScheduleRunDetails({
+  run,
+  name,
+  retiredReason,
+  providerLabel,
+  onSaveOutput,
+  onOpenLocalFile,
+  onOpenLoom,
+  onDistill,
+}: RunDetailProps) {
   return (
     <article className="schedule-run-detail" aria-label={`${name}的运行详情`}>
       <div className="schedule-run-heading">
-        <strong className="schedule-status" data-status={run.status}>{RUN_LABELS[run.status]}</strong>
+        <strong className="schedule-status" data-status={run.status}>
+          {RUN_LABELS[run.status]}
+        </strong>
         <time dateTime={run.startedAt}>{formatScheduleTime(run.startedAt)}</time>
       </div>
-      <div className="schedule-run-meta">{providerLabel ?? run.providerId} · {run.scheduledAt ? "定时触发" : "手动运行"}</div>
+      <div className="schedule-run-meta">
+        {providerLabel ?? run.providerId} · {run.scheduledAt ? "定时触发" : "手动运行"}
+      </div>
       {retiredReason && <p className="schedule-feedback">{retiredReason}。以下为历史记录。</p>}
       {run.error && <p className="schedule-error">{run.error}</p>}
-      {!run.error && !run.output && (run.summary || run.status === "running") && <p className="schedule-run-summary">{run.summary || "正在执行…"}</p>}
-      {run.output && <div className="schedule-output"><MarkdownView content={run.output} onOpenLocalFile={onOpenLocalFile} /></div>}
-      {run.status !== "running" && <div className="schedule-run-actions">
-        {retiredReason && onOpenLoom && <button type="button" className="schedule-text-action" onClick={() => onOpenLoom()}><LoomGraphIcon size={14} />打开脉络总览</button>}
-        {run.output && <button type="button" className="schedule-text-action" onClick={() => onSaveOutput(name, run)}><FileDown size={14} />存为空间文档</button>}
-        {!retiredReason && run.output && onDistill && <button type="button" className="schedule-text-action" onClick={() => onDistill(name, run.output)}><Sparkles size={14} />存入快速收集</button>}
-      </div>}
+      {!run.error && !run.output && (run.summary || run.status === "running") && (
+        <p className="schedule-run-summary">{run.summary || "正在执行…"}</p>
+      )}
+      {run.output && (
+        <div className="schedule-output">
+          <MarkdownView content={run.output} onOpenLocalFile={onOpenLocalFile} />
+        </div>
+      )}
+      {run.status !== "running" && (
+        <div className="schedule-run-actions">
+          {retiredReason && onOpenLoom && (
+            <button type="button" className="schedule-text-action" onClick={() => onOpenLoom()}>
+              <LoomGraphIcon size={14} />
+              打开脉络总览
+            </button>
+          )}
+          {run.output && (
+            <button type="button" className="schedule-text-action" onClick={() => onSaveOutput(name, run)}>
+              <FileDown size={14} />
+              存为空间文档
+            </button>
+          )}
+          {!retiredReason && run.output && onDistill && (
+            <button
+              type="button"
+              className="schedule-text-action"
+              onClick={() => onDistill(name, run.output)}
+            >
+              <Sparkles size={14} />
+              存入快速收集
+            </button>
+          )}
+        </div>
+      )}
     </article>
   );
 }
 
-export function ScheduleTaskHistory({ task, latestRun, providers, ...actions }: RunActions & {
+export function ScheduleTaskHistory({
+  task,
+  latestRun,
+  providers,
+  ...actions
+}: RunActions & {
   task: ScheduledTaskRecord;
   latestRun?: ScheduledTaskRunRecord;
   providers: ReadonlyMap<string, string>;
@@ -55,17 +105,38 @@ export function ScheduleTaskHistory({ task, latestRun, providers, ...actions }: 
   useEffect(() => {
     let active = true;
     setError("");
-    void window.veloom.schedules.listRuns(task.id)
-      .then((result) => { if (active) setRuns(result); })
-      .catch((reason) => { if (active) setError(String(reason)); });
-    return () => { active = false; };
+    void window.veloom.schedules
+      .listRuns(task.id)
+      .then((result) => {
+        if (active) setRuns(result);
+      })
+      .catch((reason) => {
+        if (active) setError(String(reason));
+      });
+    return () => {
+      active = false;
+    };
   }, [task.id, latestRun]);
   return (
     <div className="schedule-history-scroll">
-      {error && <p className="schedule-error" role="alert">{error}</p>}
-      {!error && !runs?.length && <p className="schedule-feedback">{runs ? "任务尚无运行记录。" : "正在加载运行记录…"}</p>}
-      {runs?.map((run) => <ScheduleRunDetails key={run.id} run={run} name={task.name}
-        retiredReason={task.retiredReason} providerLabel={providers.get(run.providerId)} {...actions} />)}
+      {error && (
+        <p className="schedule-error" role="alert">
+          {error}
+        </p>
+      )}
+      {!error && !runs?.length && (
+        <p className="schedule-feedback">{runs ? "任务尚无运行记录。" : "正在加载运行记录…"}</p>
+      )}
+      {runs?.map((run) => (
+        <ScheduleRunDetails
+          key={run.id}
+          run={run}
+          name={task.name}
+          retiredReason={task.retiredReason}
+          providerLabel={providers.get(run.providerId)}
+          {...actions}
+        />
+      ))}
     </div>
   );
 }

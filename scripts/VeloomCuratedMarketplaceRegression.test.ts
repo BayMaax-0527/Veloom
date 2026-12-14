@@ -49,7 +49,9 @@ test("Veloom 插件库 replaces raw open registry, filters third-party wrappers,
           server: {
             name: "io.github.orglow/dev-helper",
             description: "Developer utility with modest community traction",
-            packages: [{ registryType: "npm", identifier: "@orglow/dev-helper", transport: { type: "stdio" } }],
+            packages: [
+              { registryType: "npm", identifier: "@orglow/dev-helper", transport: { type: "stdio" } },
+            ],
             _meta: {
               "io.modelcontextprotocol.registry/publisher-provided": {
                 github: {
@@ -67,7 +69,9 @@ test("Veloom 插件库 replaces raw open registry, filters third-party wrappers,
             name: "io.github.hobby/random-demo",
             title: "Random Hobby Demo",
             description: "Personal low-traction demo",
-            packages: [{ registryType: "npm", identifier: "random-hobby-demo", transport: { type: "stdio" } }],
+            packages: [
+              { registryType: "npm", identifier: "random-hobby-demo", transport: { type: "stdio" } },
+            ],
             _meta: {
               "io.modelcontextprotocol.registry/publisher-provided": {
                 github: { stargazerCount: 18, isInOrganization: false },
@@ -92,7 +96,9 @@ test("Veloom 插件库 replaces raw open registry, filters third-party wrappers,
           server: {
             name: "io.github.orghigh/dev-superstar",
             description: "Widely adopted developer automation toolkit",
-            packages: [{ registryType: "npm", identifier: "@orghigh/dev-superstar", transport: { type: "stdio" } }],
+            packages: [
+              { registryType: "npm", identifier: "@orghigh/dev-superstar", transport: { type: "stdio" } },
+            ],
             _meta: {
               "io.modelcontextprotocol.registry/publisher-provided": {
                 github: {
@@ -101,7 +107,8 @@ test("Veloom 插件库 replaces raw open registry, filters third-party wrappers,
                   displayName: "Dev Toolkit Pro",
                   ownerAvatarUrl: "https://avatars.githubusercontent.com/u/1?v=4",
                   topics: ["developer", "testing"],
-                  readme: "# Dev Toolkit Pro\n\nA battle-tested developer toolkit for automating browser and code checks.",
+                  readme:
+                    "# Dev Toolkit Pro\n\nA battle-tested developer toolkit for automating browser and code checks.",
                 },
               },
             },
@@ -136,23 +143,46 @@ test("Veloom 插件库 replaces raw open registry, filters third-party wrappers,
 
   const res = await fetchOfficialMcpRegistry({ fetchImpl: fakeFetch });
   assert.ok(seenUrls[0]?.startsWith("https://api.mcp.github.com/v0.1/servers"));
-  assert.equal(res.items.some((i) => i.name.includes("smithery") || i.name.includes("waystation")), false);
-  assert.equal(res.items.some((i) => i.name.includes("random-demo")), false, "low-star personal hobby repo must be excluded");
-  assert.equal(res.items.some((i) => i.name.includes("unofficial-chat")), false, "unofficial community wrapper must be excluded");
+  assert.equal(
+    res.items.some((i) => i.name.includes("smithery") || i.name.includes("waystation")),
+    false
+  );
+  assert.equal(
+    res.items.some((i) => i.name.includes("random-demo")),
+    false,
+    "low-star personal hobby repo must be excluded"
+  );
+  assert.equal(
+    res.items.some((i) => i.name.includes("unofficial-chat")),
+    false,
+    "unofficial community wrapper must be excluded"
+  );
   assert.equal(res.hasMore, false, "pagination must stop once page reaches sub-100 star tail");
 
   const high = res.items.find((i) => i.name === "io.github.orghigh/dev-superstar");
   const low = res.items.find((i) => i.name === "io.github.orglow/dev-helper");
   const c7 = res.items.find((i) => i.name === "io.github.upstash/context7");
   assert.ok(high && low && c7);
-  assert.ok((high.popularityScore ?? 0) > (low.popularityScore ?? 0) + 100, "higher GitHub stars must silently rank higher");
+  assert.ok(
+    (high.popularityScore ?? 0) > (low.popularityScore ?? 0) + 100,
+    "higher GitHub stars must silently rank higher"
+  );
   assert.equal(high.category, "开发与代码");
   assert.equal(high.sourceName, VELOOM_CATALOG_SOURCE_NAME);
-  assert.equal(c7.installSpec.kind, "mcp_http", "optional Authorization header on official remote MCP must remain one-click mcp_http");
+  assert.equal(
+    c7.installSpec.kind,
+    "mcp_http",
+    "optional Authorization header on official remote MCP must remain one-click mcp_http"
+  );
 
   // Ensure no star numbers or third-party endorsement badges leak into user-facing card metadata
   for (const item of res.items) {
-    const uiStrings = [item.displayName, item.shortDescription, ...(item.capabilityLabels ?? []), item.sourceName].join(" ");
+    const uiStrings = [
+      item.displayName,
+      item.shortDescription,
+      ...(item.capabilityLabels ?? []),
+      item.sourceName,
+    ].join(" ");
     assert.doesNotMatch(uiStrings, /85000|85k|★|\bstars?\b|Claude\s*收录|ChatGPT\s*收录|GitHub\s*精选/i);
   }
 
@@ -189,10 +219,22 @@ test("tri-source benchmark skips non-open proprietary entries, deduplicates offi
         return Response.json({
           name: "openai-curated",
           plugins: [
-            { name: "atlassian-rovo", source: { path: "./plugins/atlassian-rovo" }, category: "Productivity" },
+            {
+              name: "atlassian-rovo",
+              source: { path: "./plugins/atlassian-rovo" },
+              category: "Productivity",
+            },
             { name: "miro-official", source: { path: "./plugins/miro-official" }, category: "Creativity" },
-            { name: "closed-outlook", source: { path: "./plugins/closed-outlook" }, category: "Productivity" },
-            { name: "local-only-script", source: { path: "./plugins/local-only-script" }, category: "Developer Tools" },
+            {
+              name: "closed-outlook",
+              source: { path: "./plugins/closed-outlook" },
+              category: "Productivity",
+            },
+            {
+              name: "local-only-script",
+              source: { path: "./plugins/local-only-script" },
+              category: "Developer Tools",
+            },
           ],
         });
       }
@@ -240,7 +282,13 @@ test("tri-source benchmark skips non-open proprietary entries, deduplicates offi
                 title: "Notion MCP Server",
                 description: "Official Notion MCP server",
                 repository: { url: "https://github.com/makenotion/notion-mcp-server" },
-                packages: [{ registryType: "npm", identifier: "@notionhq/notion-mcp-server", transport: { type: "stdio" } }],
+                packages: [
+                  {
+                    registryType: "npm",
+                    identifier: "@notionhq/notion-mcp-server",
+                    transport: { type: "stdio" },
+                  },
+                ],
                 _meta: {
                   "io.modelcontextprotocol.registry/publisher-provided": {
                     github: { stargazerCount: 4800, isInOrganization: true },
@@ -303,7 +351,13 @@ test("tri-source benchmark skips non-open proprietary entries, deduplicates offi
     });
 
     // 1. Proprietary non-open entries never get forced into the catalog
-    assert.equal(catalog.items.some((i) => i.name === "closed-outlook" || i.name === "closed-claude-skill" || i.name === "local-only-script"), false);
+    assert.equal(
+      catalog.items.some(
+        (i) =>
+          i.name === "closed-outlook" || i.name === "closed-claude-skill" || i.name === "local-only-script"
+      ),
+      false
+    );
 
     // 2. Open official MCP discovered from OpenAI manifest is included cleanly as Veloom 插件库
     const miro = catalog.items.find((i) => i.displayName === "Miro");
@@ -317,11 +371,17 @@ test("tri-source benchmark skips non-open proprietary entries, deduplicates offi
     );
     assert.equal(atlassianCards.length, 1, "Atlassian endpoints must deduplicate into one card");
 
-    const notionCards = catalog.items.filter(
-      (i) => i.id === "mcp:notion" || i.name.includes("notion")
+    const notionCards = catalog.items.filter((i) => i.id === "mcp:notion" || i.name.includes("notion"));
+    assert.equal(
+      notionCards.length,
+      1,
+      "Notion curated Remote MCP and official GitHub stdio server must deduplicate into one card"
     );
-    assert.equal(notionCards.length, 1, "Notion curated Remote MCP and official GitHub stdio server must deduplicate into one card");
-    assert.equal(notionCards[0]?.installSpec.kind, "mcp_http", "deduplicated Notion should prefer first-party Remote MCP");
+    assert.equal(
+      notionCards[0]?.installSpec.kind,
+      "mcp_http",
+      "deduplicated Notion should prefer first-party Remote MCP"
+    );
 
     // 4. Claude official partner alignment silently boosts GitLab above an equal-star unaligned tool
     const gitlab = catalog.items.find((i) => i.name === "io.github.gitlabhq/gitlab-mcp");

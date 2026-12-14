@@ -34,8 +34,13 @@ export function markdownToDocxSections(markdown: string): DocxSectionSpec[] {
   };
 
   function beginBlock(kind: "paragraphs" | "bullets" | "table" | "callout") {
-    if ((kind !== "paragraphs" && current.paragraphs?.length) ||
-        (kind !== "bullets" && current.bullets?.length) || current.table || current.callout) flushCurrent();
+    if (
+      (kind !== "paragraphs" && current.paragraphs?.length) ||
+      (kind !== "bullets" && current.bullets?.length) ||
+      current.table ||
+      current.callout
+    )
+      flushCurrent();
   }
 
   let inFence = false;
@@ -135,9 +140,11 @@ export function markdownToPptxSlides(markdown: string, fallbackTitle: string): P
     for (let start = 0; start < points.length; start += 12) {
       const page = points.slice(start, start + 12);
       const mid = Math.ceil(page.length / 2);
-      slides.push(page.length <= 6
-        ? { layout: "bullets", title, bullets: page }
-        : { layout: "two_column", title, leftBullets: page.slice(0, mid), rightBullets: page.slice(mid) });
+      slides.push(
+        page.length <= 6
+          ? { layout: "bullets", title, bullets: page }
+          : { layout: "two_column", title, leftBullets: page.slice(0, mid), rightBullets: page.slice(mid) }
+      );
     }
     points = [];
   }
@@ -156,6 +163,7 @@ export function markdownToPptxSlides(markdown: string, fallbackTitle: string): P
     }
   }
   flushPoints();
-  if (!sections.length) slides.push({ layout: "summary", title, bullets: ["暂无正文内容，请补充章节标题与要点。"] });
+  if (!sections.length)
+    slides.push({ layout: "summary", title, bullets: ["暂无正文内容，请补充章节标题与要点。"] });
   return { title: deckTitle, date: new Date().toISOString().slice(0, 10), slides };
 }

@@ -24,8 +24,9 @@ export async function syncRuntimeAfterBackupRestore(rt: MainRuntime): Promise<st
   await revokeExtensionConnections(rt);
   rt.db.recoverInterruptedTaskRuns();
   let notice: string | undefined;
-  try { await rt.loomCore.refresh(); }
-  catch {
+  try {
+    await rt.loomCore.refresh();
+  } catch {
     rt.loomCore.cachedActions = [];
     notice = "脉络暂不可用，请在服务恢复后检查读取范围";
   }
@@ -56,95 +57,120 @@ function backupAction<T>(action: () => Promise<T>): () => Promise<T | { ok: fals
 export function registerBackupIpc(rt: MainRuntime): void {
   const handle = createScopedIpcRegistrar(rt, "main-only");
 
-  handle("veloom:settings:exportBackup", backupAction(async () => {
-    const stamp = new Date().toISOString().slice(0, 10);
-    const picked = await dialog.showSaveDialog({
-      title: "导出脱敏配置与脉络备份 (.zip)",
-      defaultPath: `veloom-backup-${stamp}.zip`,
-      filters: [{ name: "Veloom 脱敏备份包", extensions: ["zip"] }],
-    });
-    if (picked.canceled || !picked.filePath) return { ok: false, canceled: true };
-    const archive = await runtimeArchive(rt);
-    const { savedPath, notice } = await saveUserArchive(picked.filePath, archive);
-    const { fileCount, omittedCount } = archive;
-    appendRuntimeDiagnostic(notice ? "warn" : "info", "backup",
-      "Exported sanitized backup (" + fileCount + " files)" + (notice ? " with omissions" : ""));
-    return { ok: true, savedPath, fileCount, omittedCount, notice };
-  }));
+  handle(
+    "veloom:settings:exportBackup",
+    backupAction(async () => {
+      const stamp = new Date().toISOString().slice(0, 10);
+      const picked = await dialog.showSaveDialog({
+        title: "导出脱敏配置与脉络备份 (.zip)",
+        defaultPath: `veloom-backup-${stamp}.zip`,
+        filters: [{ name: "Veloom 脱敏备份包", extensions: ["zip"] }],
+      });
+      if (picked.canceled || !picked.filePath) return { ok: false, canceled: true };
+      const archive = await runtimeArchive(rt);
+      const { savedPath, notice } = await saveUserArchive(picked.filePath, archive);
+      const { fileCount, omittedCount } = archive;
+      appendRuntimeDiagnostic(
+        notice ? "warn" : "info",
+        "backup",
+        "Exported sanitized backup (" + fileCount + " files)" + (notice ? " with omissions" : "")
+      );
+      return { ok: true, savedPath, fileCount, omittedCount, notice };
+    })
+  );
 
-  handle("veloom:settings:restoreBackup", backupAction(async () => {
-    const picked = await dialog.showOpenDialog({
-      title: "选择 Veloom 脱敏备份包 (.zip)",
-      properties: ["openFile"],
-      filters: [{ name: "Veloom 备份包", extensions: ["zip"] }],
-    });
-    if (picked.canceled || picked.filePaths.length === 0) return { ok: false, canceled: true };
-    const buf = await readFile(picked.filePaths[0]);
-    const res = await restoreSanitizedBackupBuffer({ zipBuffer: buf, dataDir: rt.dataDir, core: rt.loomCore }, async (apply) => {
-      for (const [sid, controller] of rt.activeTurns) {
-        controller.abort(new Error("正在恢复备份，已停止进行中的对话"));
-        clearTurnPermissions(rt, sid);
+  handle(
+    "veloom:settings:restoreBackup",
+    backupAction(async () => {
+      const picked = await dialog.showOpenDialog({
+        title: "选择 Veloom 脱敏备份包 (.zip)",
+        properties: ["openFile"],
+        filters: [{ name: "Veloom 备份包", extensions: ["zip"] }],
+      });
+      if (picked.canceled || picked.filePaths.length === 0) return { ok: false, canceled: true };
+      const buf = await readFile(picked.filePaths[0]);
+      const res = await restoreSanitizedBackupBuffer(
+        { zipBuffer: buf, dataDir: rt.dataDir, core: rt.loomCore },
+        async (apply) => {
+          for (const [sid, controller] of rt.activeTurns) {
+            controller.abort(new Error("正在恢复备份，已停止进行中的对话"));
+            clearTurnPermissions(rt, sid);
+          }
+          await rt.scheduler?.stop();
+          try {
+            return await pausedRestore(rt, () => closeAllLiveSessions(rt), apply);
+          } catch (error) {
+            rt.scheduler?.start();
+            throw error;
+          }
+        }
+      );
+      if (res.ok) {
+        const notice = await syncRuntimeAfterBackupRestore(rt);
+        if (notice) res.notice = [res.notice, notice].filter(Boolean).join("。");
+        appendRuntimeDiagnostic("info", "backup", `Restored backup (${res.restoredFiles} files)`);
       }
-      await rt.scheduler?.stop();
-      try {
-        return await pausedRestore(rt, () => closeAllLiveSessions(rt), apply);
-      } catch (error) {
-        rt.scheduler?.start();
-        throw error;
-      }
-    });
-    if (res.ok) {
-      const notice = await syncRuntimeAfterBackupRestore(rt);
-      if (notice) res.notice = [res.notice, notice].filter(Boolean).join("。");
-      appendRuntimeDiagnostic("info", "backup", `Restored backup (${res.restoredFiles} files)`);
-    }
-    return res;
-  }));
+      return res;
+    })
+  );
 
-  handle("veloom:settings:exportDiagnostics", backupAction(async () => {
-    const stamp = new Date().toISOString().slice(0, 10);
-    const picked = await dialog.showSaveDialog({
-      title: "导出脱敏诊断报告",
-      defaultPath: `veloom-diagnostics-${stamp}.md`,
-      filters: [{ name: "Markdown 报告", extensions: ["md"] }],
-    });
-    if (picked.canceled || !picked.filePath) return { ok: false, canceled: true };
+  handle(
+    "veloom:settings:exportDiagnostics",
+    backupAction(async () => {
+      const stamp = new Date().toISOString().slice(0, 10);
+      const picked = await dialog.showSaveDialog({
+        title: "导出脱敏诊断报告",
+        defaultPath: `veloom-diagnostics-${stamp}.md`,
+        filters: [{ name: "Markdown 报告", extensions: ["md"] }],
+      });
+      if (picked.canceled || !picked.filePath) return { ok: false, canceled: true };
 
-    const [acpProviders, apiProfiles, mcpServers, mailAccounts] = await Promise.all([
-      detectDesktopAcpProviders(rt, { onlyInstalledOrAdded: true, includeAuthStatus: false }).catch(() => []),
-      rt.configStore.listApiProfiles().catch(() => []),
-      rt.configStore.listMcpServers().catch(() => []),
-      rt.configStore.listMailAccounts().catch(() => []),
-    ]);
+      const [acpProviders, apiProfiles, mcpServers, mailAccounts] = await Promise.all([
+        detectDesktopAcpProviders(rt, { onlyInstalledOrAdded: true, includeAuthStatus: false }).catch(
+          () => []
+        ),
+        rt.configStore.listApiProfiles().catch(() => []),
+        rt.configStore.listMcpServers().catch(() => []),
+        rt.configStore.listMailAccounts().catch(() => []),
+      ]);
 
-    const report = buildSanitizedDiagnosticsMarkdown({
-      appVersion: app.getVersion(),
-      platform: `${process.platform}-${process.arch}`,
-      nodeVersion: process.version,
-      electronVersion: process.versions.electron,
-      keychainEncrypted: rt.configStore.isKeychainEncryptionActive(),
-      providersSummary: [
-        ...acpProviders.map((p) => ({ id: p.id, ready: p.ready, detail: p.authDetail || p.authStatus || undefined })),
-        ...apiProfiles.map((p) => ({ id: `api:${p.id}`, ready: p.enabled && Boolean(p.defaultModel), detail: p.protocol })),
-      ],
-      mcpSummary: mcpServers.map((m) => ({
-        name: m.name,
-        enabled: m.enabled,
-        transport: m.transport,
-        hasAuth: Boolean(m.hasAuthToken || m.hasOAuthToken),
-      })),
-      mailSummary: mailAccounts.map((m) => ({
-        name: m.name,
-        enabled: m.enabled,
-        hasPassword: m.hasPassword,
-        lastError: m.lastError,
-      })),
-      projectCount: rt.db.listProjects().length,
-      workerHealth: rt.loomCore?.workerHealth,
-    });
-    await writeFile(picked.filePath, report, "utf8");
-    return { ok: true, savedPath: picked.filePath };
-  }));
+      const report = buildSanitizedDiagnosticsMarkdown({
+        appVersion: app.getVersion(),
+        platform: `${process.platform}-${process.arch}`,
+        nodeVersion: process.version,
+        electronVersion: process.versions.electron,
+        keychainEncrypted: rt.configStore.isKeychainEncryptionActive(),
+        providersSummary: [
+          ...acpProviders.map((p) => ({
+            id: p.id,
+            ready: p.ready,
+            detail: p.authDetail || p.authStatus || undefined,
+          })),
+          ...apiProfiles.map((p) => ({
+            id: `api:${p.id}`,
+            ready: p.enabled && Boolean(p.defaultModel),
+            detail: p.protocol,
+          })),
+        ],
+        mcpSummary: mcpServers.map((m) => ({
+          name: m.name,
+          enabled: m.enabled,
+          transport: m.transport,
+          hasAuth: Boolean(m.hasAuthToken || m.hasOAuthToken),
+        })),
+        mailSummary: mailAccounts.map((m) => ({
+          name: m.name,
+          enabled: m.enabled,
+          hasPassword: m.hasPassword,
+          lastError: m.lastError,
+        })),
+        projectCount: rt.db.listProjects().length,
+        workerHealth: rt.loomCore?.workerHealth,
+      });
+      await writeFile(picked.filePath, report, "utf8");
+      return { ok: true, savedPath: picked.filePath };
+    })
+  );
 
   let rendererErrorWindowStart = Date.now();
   let rendererErrorCount = 0;

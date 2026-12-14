@@ -26,18 +26,12 @@ const { SettingsProvidersSection } = await import(
 const { SettingsChatAgentSection } = await import(
   "../packages/ui/src/components/SettingsChatAgentSection.js"
 );
-const { SettingsGeneralSection } = await import(
-  "../packages/ui/src/components/SettingsGeneralSection.js"
-);
-const { SettingsSpeechSection } = await import(
-  "../packages/ui/src/components/SettingsSpeechSection.js"
-);
+const { SettingsGeneralSection } = await import("../packages/ui/src/components/SettingsGeneralSection.js");
+const { SettingsSpeechSection } = await import("../packages/ui/src/components/SettingsSpeechSection.js");
 const { SettingsNotificationsSection } = await import(
   "../packages/ui/src/components/SettingsNotificationsSection.js"
 );
-const { SettingsApiProfileForm } = await import(
-  "../packages/ui/src/components/SettingsApiProfileForm.js"
-);
+const { SettingsApiProfileForm } = await import("../packages/ui/src/components/SettingsApiProfileForm.js");
 hooks.deregister();
 
 test("normalizeSettingsSection maps legacy section ids and preserves all redesigned sections", () => {
@@ -115,7 +109,10 @@ test("SettingsGeneralSection owns default todo domain; Speech removes dead gloss
 
   const speechHtml = renderToStaticMarkup(
     createElement(SettingsSpeechSection, {
-      preferences: { ...DEFAULT_APP_PREFERENCES, speech: { ...DEFAULT_APP_PREFERENCES.speech!, engine: "cloud_api" } },
+      preferences: {
+        ...DEFAULT_APP_PREFERENCES,
+        speech: { ...DEFAULT_APP_PREFERENCES.speech!, engine: "cloud_api" },
+      },
       onUpdatePreferences: async () => {},
       onOpenApiProviders: () => {},
     })

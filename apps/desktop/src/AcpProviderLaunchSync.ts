@@ -6,11 +6,7 @@ import {
   prepareInteractiveProviderLaunch,
 } from "./AcpProviderLaunchRegistry.js";
 import { detectDesktopAcpProviders } from "./MainIpcCliAgents.js";
-import {
-  closeLiveSession,
-  engineSpawnEnv,
-  type MainRuntime,
-} from "./MainRuntime.js";
+import { closeLiveSession, engineSpawnEnv, type MainRuntime } from "./MainRuntime.js";
 import { invalidateProviderMentionCache } from "./ProviderMentionContext.js";
 
 const STARTUP_SCAN_DELAY_MS = 1_500;
@@ -29,10 +25,7 @@ export async function computeRuntimeProviderFingerprint(
   }).catch(() => "");
 }
 
-export async function closeIdleLiveSessionsForProvider(
-  rt: MainRuntime,
-  providerId: string
-): Promise<void> {
+export async function closeIdleLiveSessionsForProvider(rt: MainRuntime, providerId: string): Promise<void> {
   const targets: string[] = [];
   for (const [sessionId, entry] of rt.liveSessions.entries()) {
     if (entry.providerId === providerId && !rt.activeTurns.has(sessionId)) {
@@ -54,10 +47,7 @@ async function warmResolvedProvider(rt: MainRuntime, provider: ProviderInfo): Pr
   });
 }
 
-export async function warmProviderLaunchSilently(
-  rt: MainRuntime,
-  providerId: string
-): Promise<void> {
+export async function warmProviderLaunchSilently(rt: MainRuntime, providerId: string): Promise<void> {
   if (!providerId || isApiProviderId(providerId)) return;
   try {
     const providers = await detectDesktopAcpProviders(rt, { onlyInstalledOrAdded: false });

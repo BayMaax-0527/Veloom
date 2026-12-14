@@ -21,13 +21,7 @@ export interface LinkActionsCallbacks {
   onOpenLocalFile?: (filePath: string) => void;
 }
 
-function LinkEditForm({
-  link,
-  onClose,
-}: {
-  link: EditLinkDialog;
-  onClose: () => void;
-}) {
+function LinkEditForm({ link, onClose }: { link: EditLinkDialog; onClose: () => void }) {
   const [url, setUrl] = useState(link.url);
   const [text, setText] = useState(link.text);
   const [invalid, setInvalid] = useState(false);
@@ -74,7 +68,9 @@ function LinkEditForm({
           />
         </label>
       )}
-      {invalid && <div className="mm-modal-error">请输入有效的链接地址（https://、mailto: 或相对路径）。</div>}
+      {invalid && (
+        <div className="mm-modal-error">请输入有效的链接地址（https://、mailto: 或相对路径）。</div>
+      )}
       <div className="vl-link-form-actions">
         <button type="button" className="btn-ghost mm-tool-btn" onClick={onClose}>
           取消
@@ -234,10 +230,7 @@ export function createVeloomLinkDialog(callbacks?: LinkActionsCallbacks) {
     const rect = link.rectangle;
     const width = link.type === "edit" ? 316 : 340;
     const left = Math.max(12, Math.min(window.innerWidth - width - 12, rect.left));
-    const top = Math.min(
-      window.innerHeight - (link.type === "edit" ? 190 : 54),
-      rect.top + rect.height + 6
-    );
+    const top = Math.min(window.innerHeight - (link.type === "edit" ? 190 : 54), rect.top + rect.height + 6);
 
     return createPortal(
       <div

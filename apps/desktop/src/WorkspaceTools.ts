@@ -3,10 +3,24 @@ import { existsSync, type Dirent } from "node:fs";
 import { mkdir, readdir, stat } from "node:fs/promises";
 import { dirname, extname, join, relative } from "node:path";
 import { promisify } from "node:util";
-import { ExternalMcpBridge, type ApiToolDefinition, type ApiToolExecResult } from "../../../packages/acp-gateway/src/Index.js";
-import { makeCanvasDraft, readActiveCanvas, writeCanvasDraft } from "../../../packages/shared/src/CanvasState.js";
+import {
+  ExternalMcpBridge,
+  type ApiToolDefinition,
+  type ApiToolExecResult,
+} from "../../../packages/acp-gateway/src/Index.js";
+import {
+  makeCanvasDraft,
+  readActiveCanvas,
+  writeCanvasDraft,
+} from "../../../packages/shared/src/CanvasState.js";
 import { platformAdapter } from "../../../packages/shared/src/PlatformAdapter.js";
-import { createTextFile, isMissingFile, readEditableText, resolveProjectPath, saveEditableText } from "../../../packages/shared/src/ProjectFiles.js";
+import {
+  createTextFile,
+  isMissingFile,
+  readEditableText,
+  resolveProjectPath,
+  saveEditableText,
+} from "../../../packages/shared/src/ProjectFiles.js";
 import type {
   FileEntry,
   McpServerConfig,
@@ -52,8 +66,11 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
   const { projectRoot, projectName, canvasFile, task, signal } = input;
   await resolveProjectPath(projectRoot, projectRoot);
   const mcpBridge = new ExternalMcpBridge(input.mcpFetch);
-  const connectorSignal = input.mcpSignal && signal ? AbortSignal.any([input.mcpSignal, signal]) : input.mcpSignal ?? signal;
-  const closeConnectors = () => { void mcpBridge.dispose(); };
+  const connectorSignal =
+    input.mcpSignal && signal ? AbortSignal.any([input.mcpSignal, signal]) : (input.mcpSignal ?? signal);
+  const closeConnectors = () => {
+    void mcpBridge.dispose();
+  };
   connectorSignal?.addEventListener("abort", closeConnectors, { once: true });
   let mcpTools: ApiToolDefinition[] = [];
   let mcpWarnings: string[] = [];
@@ -98,7 +115,8 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
     {
       name: "write_project_file",
       kind: "edit",
-      description: "Create or overwrite a UTF-8 text file inside the current project directory (requires user confirmation).",
+      description:
+        "Create or overwrite a UTF-8 text file inside the current project directory (requires user confirmation).",
       inputSchema: {
         type: "object",
         properties: {
@@ -117,7 +135,10 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
       inputSchema: {
         type: "object",
         properties: {
-          path: { type: "string", description: "Output relative path inside the project (e.g. reports/Q2-方案.docx)" },
+          path: {
+            type: "string",
+            description: "Output relative path inside the project (e.g. reports/Q2-方案.docx)",
+          },
           title: { type: "string", description: "Document title" },
           subtitle: { type: "string", description: "Optional subtitle" },
           author: { type: "string", description: "Optional author or team name" },
@@ -157,7 +178,10 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
       inputSchema: {
         type: "object",
         properties: {
-          path: { type: "string", description: "Output relative path inside the project (e.g. reports/预算对比.xlsx)" },
+          path: {
+            type: "string",
+            description: "Output relative path inside the project (e.g. reports/预算对比.xlsx)",
+          },
           creator: { type: "string", description: "Optional author name" },
           sheets: {
             type: "array",
@@ -189,11 +213,18 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
       inputSchema: {
         type: "object",
         properties: {
-          path: { type: "string", description: "Output relative path inside the project (e.g. slides/周汇报.pptx)" },
+          path: {
+            type: "string",
+            description: "Output relative path inside the project (e.g. slides/周汇报.pptx)",
+          },
           title: { type: "string", description: "Deck title" },
           subtitle: { type: "string", description: "Optional deck subtitle" },
           author: { type: "string", description: "Optional author name" },
-          markdown: { type: "string", description: "Optional Markdown outline to convert automatically into slides if slides array is omitted" },
+          markdown: {
+            type: "string",
+            description:
+              "Optional Markdown outline to convert automatically into slides if slides array is omitted",
+          },
           slides: {
             type: "array",
             description: "Structured slides array",
@@ -230,7 +261,10 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
       inputSchema: {
         type: "object",
         properties: {
-          command: { type: "string", description: "Shell command line to execute inside the project directory" },
+          command: {
+            type: "string",
+            description: "Shell command line to execute inside the project directory",
+          },
           cwd: { type: "string", description: "Optional relative subdirectory inside the project" },
         },
         required: ["command"],
@@ -302,15 +336,19 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
   ];
 
   tools.push(...mcpTools);
-  if (input.skills?.length) tools.push({
-    name: "veloom_read_skill", kind: "read", description: "Read the instructions of an enabled skill by its catalog name.",
-    inputSchema: { type: "object", properties: { name: { type: "string" } }, required: ["name"] },
-  });
+  if (input.skills?.length)
+    tools.push({
+      name: "veloom_read_skill",
+      kind: "read",
+      description: "Read the instructions of an enabled skill by its catalog name.",
+      inputSchema: { type: "object", properties: { name: { type: "string" } }, required: ["name"] },
+    });
   if (task?.externalPaths.length) {
     tools.push({
       name: "read_external_reference",
       kind: "read",
-      description: "Read a selected external reference by its absolute file path, within this task's authorized selection.",
+      description:
+        "Read a selected external reference by its absolute file path, within this task's authorized selection.",
       inputSchema: {
         type: "object",
         properties: { path: { type: "string" } },
@@ -319,12 +357,16 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
     });
   }
 
-  const exposedTools = task ? tools.filter((tool) => allowsScheduledTool(task, tool.name, mcpBridge.hasTool(tool.name))) : tools;
+  const exposedTools = task
+    ? tools.filter((tool) => allowsScheduledTool(task, tool.name, mcpBridge.hasTool(tool.name)))
+    : tools;
   const allowedTools = new Map(exposedTools.map((tool) => [tool.name, tool]));
-  const resolveProjectTarget = (path: string, allowMissing = false) => resolveProjectPath(projectRoot, path, allowMissing);
-  const permit = (request: ToolPermission) => input.authorize ? input.authorize(request, signal) : Promise.resolve(Boolean(task));
+  const resolveProjectTarget = (path: string, allowMissing = false) =>
+    resolveProjectPath(projectRoot, path, allowMissing);
+  const permit = (request: ToolPermission) =>
+    input.authorize ? input.authorize(request, signal) : Promise.resolve(Boolean(task));
   const denied = () => ({ outputText: "操作未获用户授权", isError: true });
-  const clipped = (text: string) => text.length > 24_000 ? `${text.slice(0, 24_000)}\n…（已截断）` : text;
+  const clipped = (text: string) => (text.length > 24_000 ? `${text.slice(0, 24_000)}\n…（已截断）` : text);
 
   const executeTool = async (name: string, args: Record<string, unknown>): Promise<ApiToolExecResult> => {
     const tool = allowedTools.get(name);
@@ -333,7 +375,9 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
       signal?.throwIfAborted();
       if (mcpBridge.hasTool(name)) {
         return await callExternalTool(mcpBridge, name, args, {
-          scheduled: Boolean(task), authorize: task ? input.confirmExternal : input.authorize, signal: connectorSignal,
+          scheduled: Boolean(task),
+          authorize: task ? input.confirmExternal : input.authorize,
+          signal: connectorSignal,
         });
       }
       const canvasRead = name === "veloom_get_canvas_selection";
@@ -344,10 +388,13 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
         else if (name === "web_fetch") {
           source = typeof args.url === "string" && args.url.trim() ? args.url.trim() : "public web";
         } else if (name === "veloom_read_skill") {
-          source = input.skills?.find((skill) => skill.name.toLowerCase() === String(args.name).toLowerCase())?.path ?? projectRoot;
+          source =
+            input.skills?.find((skill) => skill.name.toLowerCase() === String(args.name).toLowerCase())
+              ?.path ?? projectRoot;
         }
         const approved = await permit({
-          kind: tool.kind, title: name === "web_fetch" ? `读取网页内容` : `读取工作区 · ${name}`,
+          kind: tool.kind,
+          title: name === "web_fetch" ? `读取网页内容` : `读取工作区 · ${name}`,
           summary: `来源：${source}\n${JSON.stringify(args, null, 2)}`,
           permKey: JSON.stringify(["read", projectRoot, source, name, args]),
           // Outbound network requests (`web_fetch`) are NOT local project reads and must not bypass confirmation via `autoApproveProjectReads`.
@@ -374,12 +421,19 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
       if (name === "list_project_files") {
         const sub = await resolveProjectTarget(typeof args.subdir === "string" ? args.subdir : ".");
         const files = await walkProjectFiles(projectRoot, sub);
-        return { outputText: JSON.stringify(files.slice(0, 160).map((file) => ({ path: file.relativePath, size: file.size }))) };
+        return {
+          outputText: JSON.stringify(
+            files.slice(0, 160).map((file) => ({ path: file.relativePath, size: file.size }))
+          ),
+        };
       }
 
       if (name === "read_project_file") {
         const rawPath = String(args.path ?? "");
-        const protectedCheck = isProtectedSensitiveFile(rawPath, input.permissionPolicy?.protectedFilePatterns);
+        const protectedCheck = isProtectedSensitiveFile(
+          rawPath,
+          input.permissionPolicy?.protectedFilePatterns
+        );
         if (protectedCheck.protected) {
           return {
             outputText: `拒绝读取敏感文件（命中保护规则「${protectedCheck.matchedRule}」；可在设置 → 权限与安全中调整）`,
@@ -398,25 +452,36 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
           if (!trustedRealPath) throw err;
           targetPath = trustedRealPath;
         }
-        const resolvedCheck = isProtectedSensitiveFile(targetPath, input.permissionPolicy?.protectedFilePatterns);
+        const resolvedCheck = isProtectedSensitiveFile(
+          targetPath,
+          input.permissionPolicy?.protectedFilePatterns
+        );
         if (resolvedCheck.protected) {
           return {
             outputText: `拒绝读取敏感文件（命中保护规则「${resolvedCheck.matchedRule}」）`,
             isError: true,
           };
         }
-        return { outputText: clipped((await readEditableText(targetPath)).content), locations: [{ path: targetPath }] };
+        return {
+          outputText: clipped((await readEditableText(targetPath)).content),
+          locations: [{ path: targetPath }],
+        };
       }
 
       if (name === "read_external_reference" && task) {
-        return { outputText: clipped(await readExternalReference(task.externalPaths, String(args.path ?? ""))) };
+        return {
+          outputText: clipped(await readExternalReference(task.externalPaths, String(args.path ?? ""))),
+        };
       }
 
       if (name === "write_project_file") {
         if (typeof args.path !== "string" || !args.path.trim() || typeof args.content !== "string") {
           return { outputText: "请提供文件路径和完整文本", isError: true };
         }
-        const protectedCheck = isProtectedSensitiveFile(args.path, input.permissionPolicy?.protectedFilePatterns);
+        const protectedCheck = isProtectedSensitiveFile(
+          args.path,
+          input.permissionPolicy?.protectedFilePatterns
+        );
         if (protectedCheck.protected) {
           return {
             outputText: `拒绝写入受保护敏感文件（命中规则「${protectedCheck.matchedRule}」；可在设置 → 权限与安全中调整）`,
@@ -436,11 +501,15 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
           throw error;
         });
         const label = relative(projectRoot, path);
-        if (!await permit({
-          kind: "edit", title: `写入文件：${label}`,
-          summary: `AI 请求写入项目文件「${label}」`,
-          permKey: `edit::${label}`,
-        })) return denied();
+        if (
+          !(await permit({
+            kind: "edit",
+            title: `写入文件：${label}`,
+            summary: `AI 请求写入项目文件「${label}」`,
+            permKey: `edit::${label}`,
+          }))
+        )
+          return denied();
         signal?.throwIfAborted();
         if (previous) {
           await saveEditableText(projectRoot, path, args.content, previous.revision);
@@ -453,25 +522,42 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
         return {
           outputText: JSON.stringify({ ok: true, path, bytes: Buffer.byteLength(args.content) }),
           locations: [{ path }],
-          diffs: [{ path, oldText: previous?.content.slice(0, 3000) ?? null, newText: args.content.slice(0, 3000) }],
+          diffs: [
+            { path, oldText: previous?.content.slice(0, 3000) ?? null, newText: args.content.slice(0, 3000) },
+          ],
         };
       }
 
-      if (name === "veloom_generate_docx" || name === "veloom_generate_xlsx" || name === "veloom_generate_pptx") {
-        const format = name === "veloom_generate_docx" ? "docx" : name === "veloom_generate_xlsx" ? "xlsx" : "pptx";
+      if (
+        name === "veloom_generate_docx" ||
+        name === "veloom_generate_xlsx" ||
+        name === "veloom_generate_pptx"
+      ) {
+        const format =
+          name === "veloom_generate_docx" ? "docx" : name === "veloom_generate_xlsx" ? "xlsx" : "pptx";
         const relPath = String(args.path ?? "").trim();
         if (!relPath) return { outputText: "请提供输出文件路径 path", isError: true };
         const rawProt = isProtectedSensitiveFile(relPath, input.permissionPolicy?.protectedFilePatterns);
         if (rawProt.protected) {
-          return { outputText: `拒绝写入受保护敏感文件（命中规则「${rawProt.matchedRule}」）`, isError: true };
+          return {
+            outputText: `拒绝写入受保护敏感文件（命中规则「${rawProt.matchedRule}」）`,
+            isError: true,
+          };
         }
         const resolvedOfficeTarget = await resolveProjectTarget(relPath, true);
-        const resolvedProt = isProtectedSensitiveFile(resolvedOfficeTarget, input.permissionPolicy?.protectedFilePatterns);
+        const resolvedProt = isProtectedSensitiveFile(
+          resolvedOfficeTarget,
+          input.permissionPolicy?.protectedFilePatterns
+        );
         if (resolvedProt.protected) {
-          return { outputText: `拒绝写入受保护敏感文件（命中规则「${resolvedProt.matchedRule}」）`, isError: true };
+          return {
+            outputText: `拒绝写入受保护敏感文件（命中规则「${resolvedProt.matchedRule}」）`,
+            isError: true,
+          };
         }
         const normalizedRel = relative(projectRoot, resolvedOfficeTarget);
-        const label = format === "docx" ? "Word (.docx)" : format === "xlsx" ? "Excel (.xlsx)" : "PowerPoint (.pptx)";
+        const label =
+          format === "docx" ? "Word (.docx)" : format === "xlsx" ? "Excel (.xlsx)" : "PowerPoint (.pptx)";
         if (
           !(await permit({
             kind: "edit",
@@ -535,13 +621,18 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
           }
         }
         const runCwd =
-          typeof args.cwd === "string" && args.cwd.trim() ? await resolveProjectTarget(args.cwd.trim()) : projectRoot;
-        if (!await permit({
-          kind: "execute",
-          title: `执行命令：${command.slice(0, 72)}`,
-          summary: `AI 请求在「${relative(projectRoot, runCwd) || "."}」执行 Shell 命令：\n${command}`,
-          permKey: `execute::${command}`,
-        })) return denied();
+          typeof args.cwd === "string" && args.cwd.trim()
+            ? await resolveProjectTarget(args.cwd.trim())
+            : projectRoot;
+        if (
+          !(await permit({
+            kind: "execute",
+            title: `执行命令：${command.slice(0, 72)}`,
+            summary: `AI 请求在「${relative(projectRoot, runCwd) || "."}」执行 Shell 命令：\n${command}`,
+            permKey: `execute::${command}`,
+          }))
+        )
+          return denied();
         signal?.throwIfAborted();
         await resolveProjectPath(projectRoot, runCwd);
         try {
@@ -590,7 +681,9 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
             .filter(Boolean)
             .join("\n\n");
           const clipped =
-            merged.length > 20_000 ? `${merged.slice(0, 20_000)}\n…（输出已截断，共 ${merged.length} 字符）` : merged;
+            merged.length > 20_000
+              ? `${merged.slice(0, 20_000)}\n…（输出已截断，共 ${merged.length} 字符）`
+              : merged;
           return { outputText: clipped || "（命令执行成功，无输出）" };
         } catch (err) {
           const e = err as { stdout?: string; stderr?: string; message?: string; code?: number };
@@ -598,7 +691,7 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
             `命令执行退出码：${e.code ?? "error"}`,
             e.stdout?.trim() ? `[stdout]\n${e.stdout.trim()}` : "",
             e.stderr?.trim() ? `[stderr]\n${e.stderr.trim()}` : "",
-            !e.stdout && !e.stderr ? e.message ?? String(err) : "",
+            !e.stdout && !e.stderr ? (e.message ?? String(err)) : "",
           ]
             .filter(Boolean)
             .join("\n\n");
@@ -619,19 +712,24 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
           return { outputText: "请提供修订文本", isError: true };
         }
         const active = await readActiveCanvas(canvasFile);
-        const candidateFile = typeof args.filePath === "string" && args.filePath.trim()
-          ? args.filePath.trim()
-          : typeof args.targetId === "string" && args.targetId.trim()
-            ? args.targetId.trim()
-            : active?.filePath ?? "";
+        const candidateFile =
+          typeof args.filePath === "string" && args.filePath.trim()
+            ? args.filePath.trim()
+            : typeof args.targetId === "string" && args.targetId.trim()
+              ? args.targetId.trim()
+              : (active?.filePath ?? "");
         if (candidateFile) {
           const prot = isProtectedSensitiveFile(candidateFile, input.permissionPolicy?.protectedFilePatterns);
           if (prot.protected) {
-            return { outputText: `拒绝读取或提议修改受保护敏感文件（命中规则「${prot.matchedRule}」）`, isError: true };
+            return {
+              outputText: `拒绝读取或提议修改受保护敏感文件（命中规则「${prot.matchedRule}」）`,
+              isError: true,
+            };
           }
         }
         const draft = await makeCanvasDraft({
-          projectRoot, canvas: active,
+          projectRoot,
+          canvas: active,
           filePath: typeof args.filePath === "string" ? args.filePath : undefined,
           targetId: typeof args.targetId === "string" ? args.targetId : undefined,
           originalText: typeof args.originalText === "string" ? args.originalText : undefined,
@@ -639,25 +737,39 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
           rationale: typeof args.rationale === "string" ? args.rationale : "",
           kind: mindmap ? "mindmap" : "text",
         });
-        if (isProtectedSensitiveFile(draft.filePath, input.permissionPolicy?.protectedFilePatterns).protected) {
+        if (
+          isProtectedSensitiveFile(draft.filePath, input.permissionPolicy?.protectedFilePatterns).protected
+        ) {
           return { outputText: "拒绝提议修改受保护敏感文件", isError: true };
         }
         await writeCanvasDraft(input.draftsDir, draft);
         await input.onDraft();
-        return { outputText: JSON.stringify({ ok: true, draft: { draftId: draft.draftId, kind: draft.kind, status: draft.status } }) };
+        return {
+          outputText: JSON.stringify({
+            ok: true,
+            draft: { draftId: draft.draftId, kind: draft.kind, status: draft.status },
+          }),
+        };
       }
-
 
       return { outputText: `未知工具：${name}`, isError: true };
     } catch (error) {
       if (signal?.aborted) throw error;
-      return { outputText: `工具执行失败：${error instanceof Error ? error.message : String(error)}`, isError: true };
+      return {
+        outputText: `工具执行失败：${error instanceof Error ? error.message : String(error)}`,
+        isError: true,
+      };
     }
   };
-  return { tools: exposedTools, executeTool, dispose: async () => {
-    connectorSignal?.removeEventListener("abort", closeConnectors);
-    await mcpBridge.dispose();
-  }, mcpWarnings };
+  return {
+    tools: exposedTools,
+    executeTool,
+    dispose: async () => {
+      connectorSignal?.removeEventListener("abort", closeConnectors);
+      await mcpBridge.dispose();
+    },
+    mcpWarnings,
+  };
 }
 
 export async function walkProjectFiles(
@@ -705,4 +817,3 @@ export async function walkProjectFiles(
   }
   return acc;
 }
-

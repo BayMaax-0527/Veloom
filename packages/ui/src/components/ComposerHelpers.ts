@@ -16,9 +16,14 @@ export const MAX_IMAGES_PER_MESSAGE = 10;
 export const MAX_IMAGE_BYTES = 15 * 1024 * 1024;
 
 /** A bare matter ID is context only. Clearing its instructions must disable send and queue. */
-export function hasChatPayload(text: string, attachments: readonly PromptAttachment[], sources: readonly QuickSourceItem[] = []) {
+export function hasChatPayload(
+  text: string,
+  attachments: readonly PromptAttachment[],
+  sources: readonly QuickSourceItem[] = []
+) {
   if (text.trim()) return true;
-  if (attachments.some(item => item.kind === "loom_note") || sources.some(item => item.kind === "loom")) return false;
+  if (attachments.some((item) => item.kind === "loom_note") || sources.some((item) => item.kind === "loom"))
+    return false;
   return attachments.length > 0 || sources.length > 0;
 }
 
@@ -113,7 +118,11 @@ export function formatLoomRoleLabel(role: string): string {
 }
 
 export function normalizeSlashCommandKey(rawName: string): string {
-  const clean = rawName.trim().replace(/^[/$]+/, "").trim().toLowerCase();
+  const clean = rawName
+    .trim()
+    .replace(/^[/$]+/, "")
+    .trim()
+    .toLowerCase();
   if (!clean) return "";
   const colonIdx = clean.indexOf(":");
   if (colonIdx > 0) {
@@ -125,7 +134,10 @@ export function normalizeSlashCommandKey(rawName: string): string {
 }
 
 export function formatSlashDisplayName(rawName: string): string {
-  const clean = rawName.trim().replace(/^[/$]+/, "").trim();
+  const clean = rawName
+    .trim()
+    .replace(/^[/$]+/, "")
+    .trim();
   const colonIdx = clean.indexOf(":");
   if (colonIdx > 0) {
     const left = clean.slice(0, colonIdx);
@@ -199,17 +211,28 @@ export function buildLoomMentionCandidates(
   state?: CoreState | null
 ): MentionOption[] {
   if (!loomEnabled || state?.options.enabled === false) return [];
-  const library: MentionOption[] = state ? accessibleLibrary(state).map(doc => {
-    const attachment = libraryAttachment(doc);
-    const caution = attachment.sourceLabel === "可能含敏感信息" ? " · 可能含敏感信息" : "";
-    return { ...attachment, kind: "loom_note", subtitle: "文档 · " + formatLoomRoleLabel(doc.role) + caution };
-  }) : [];
+  const library: MentionOption[] = state
+    ? accessibleLibrary(state).map((doc) => {
+        const attachment = libraryAttachment(doc);
+        const caution = attachment.sourceLabel === "可能含敏感信息" ? " · 可能含敏感信息" : "";
+        return {
+          ...attachment,
+          kind: "loom_note",
+          subtitle: "文档 · " + formatLoomRoleLabel(doc.role) + caution,
+        };
+      })
+    : [];
   // Previously selected IDs still resolve from their own authorized projection, while new
   // choices favor the saved document. Do not make a hidden judgment a second path to it.
   if (state?.library !== undefined) return library;
-  return loomDocs.filter(doc => !/^(doc|track):/.test(doc.docId)).map(doc => ({
-    id: "loom2:" + doc.docId, kind: "loom_note" as const, name: doc.title, subtitle: formatLoomRoleLabel(doc.role),
-  }));
+  return loomDocs
+    .filter((doc) => !/^(doc|track):/.test(doc.docId))
+    .map((doc) => ({
+      id: "loom2:" + doc.docId,
+      kind: "loom_note" as const,
+      name: doc.title,
+      subtitle: formatLoomRoleLabel(doc.role),
+    }));
 }
 
 export function buildFileMentionCandidates(
@@ -311,10 +334,7 @@ export function buildProviderMentionCandidates(
   return { rules, plugins, conversations, pluginSkillNames };
 }
 
-export function buildMentionOptions(
-  rawQuery: string,
-  groups: MentionCandidateGroups
-): MentionOption[] {
+export function buildMentionOptions(rawQuery: string, groups: MentionCandidateGroups): MentionOption[] {
   const q = rawQuery.trim().toLowerCase();
   const isSearching = Boolean(q);
   const seenIds = new Set<string>();
@@ -386,7 +406,8 @@ export function buildSlashOptions(
     dedup.set(key, {
       name: rawClean,
       displayName,
-      description: (cmd.description || "").replace(/\s+/g, " ").trim() || (isSkill ? "CLI 已加载技能" : "引擎内置命令"),
+      description:
+        (cmd.description || "").replace(/\s+/g, " ").trim() || (isSkill ? "CLI 已加载技能" : "引擎内置命令"),
       hint: cmd.hint?.trim() || undefined,
       category: isSkill ? "skill" : "command",
       source: isSkill ? "skill" : "acp",
@@ -447,9 +468,7 @@ export function mergePromptAttachments(
 ): { added: PromptAttachment[]; nextAttachments: PromptAttachment[]; warning: string | null } {
   const existingImages = current.filter((a) => a.kind === "image").length;
   let nextImages = existingImages;
-  const existingKeys = new Set(
-    current.filter((a) => a.kind !== "image").map((a) => attachmentDedupKey(a))
-  );
+  const existingKeys = new Set(current.filter((a) => a.kind !== "image").map((a) => attachmentDedupKey(a)));
 
   const added: PromptAttachment[] = [];
   const extraWarnings = [...warnings];

@@ -10,15 +10,35 @@ import { Client as McpClient } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { AcpGatewaySession, testApiProfile } from "../packages/acp-gateway/src/Index.js";
 import { ConfigStore } from "../packages/config-store/src/Store.js";
-import { makeCanvasDraft, projectCanvasFile, readActiveCanvas, readCanvasDrafts, writeCanvasDraft } from "../packages/shared/src/CanvasState.js";
+import {
+  makeCanvasDraft,
+  projectCanvasFile,
+  readActiveCanvas,
+  readCanvasDrafts,
+  writeCanvasDraft,
+} from "../packages/shared/src/CanvasState.js";
 import { writeStateJson } from "../packages/shared/src/StateFiles.js";
-import { createTextFile, readEditableText, renameProjectItem, resolveProjectPath, saveEditableText } from "../packages/shared/src/ProjectFiles.js";
+import {
+  createTextFile,
+  readEditableText,
+  renameProjectItem,
+  resolveProjectPath,
+  saveEditableText,
+} from "../packages/shared/src/ProjectFiles.js";
 import { applyTextReplacement } from "../packages/shared/src/TextDrafts.js";
-import type { ApiProviderProfile, ScheduledTaskInput, ScheduledTaskRecord } from "../packages/shared/src/Types.js";
+import type {
+  ApiProviderProfile,
+  ScheduledTaskInput,
+  ScheduledTaskRecord,
+} from "../packages/shared/src/Types.js";
 import { latestCronSlot, validateCronExpression } from "../apps/desktop/src/Cron.js";
 import { VeloomDatabase } from "../apps/desktop/src/Database.js";
 import { TaskScheduler } from "../apps/desktop/src/Scheduler.js";
-import { allowsScheduledTool, scheduledAcpPermission, storedScheduleBlockReason } from "../apps/desktop/src/TaskPermissions.js";
+import {
+  allowsScheduledTool,
+  scheduledAcpPermission,
+  storedScheduleBlockReason,
+} from "../apps/desktop/src/TaskPermissions.js";
 import { readExternalReference } from "../apps/desktop/src/ScheduledContext.js";
 import { buildApiWorkspaceToolset } from "../apps/desktop/src/WorkspaceTools.js";
 
@@ -30,8 +50,14 @@ async function fixture(t: TestContext) {
 
 function profile(id: string, baseUrl = "http://127.0.0.1") {
   return {
-    id, name: id, baseUrl, apiKey: "fixture-only", protocol: "openai-compatible",
-    defaultModel: "fixture-model", models: ["fixture-model"], enabled: true,
+    id,
+    name: id,
+    baseUrl,
+    apiKey: "fixture-only",
+    protocol: "openai-compatible",
+    defaultModel: "fixture-model",
+    models: ["fixture-model"],
+    enabled: true,
   } satisfies ApiProviderProfile;
 }
 
@@ -94,7 +120,10 @@ test("drafts are revision-bound and concurrent proposals retain both records", a
   const second = await makeCanvasDraft({ projectRoot: root, canvas, replacement: "updated", rationale: "" });
   const store = join(root, ".drafts");
   await Promise.all([writeCanvasDraft(store, first), writeCanvasDraft(store, second)]);
-  assert.deepEqual(new Set((await readCanvasDrafts(store)).map((draft) => draft.draftId)), new Set([first.draftId, second.draftId]));
+  assert.deepEqual(
+    new Set((await readCanvasDrafts(store)).map((draft) => draft.draftId)),
+    new Set([first.draftId, second.draftId])
+  );
   assert.equal(first.baseRevision, revision);
   assert.equal(first.projectRoot, root);
   assert.equal(applyTextReplacement(canvas.selectedText, first.originalText, first.replacement), "$&");
@@ -112,21 +141,46 @@ test("a retry changes the stored suffix only after both replacement messages can
   t.after(() => db.close());
   const project = db.upsertProject("Fixture", dir);
   const session = db.createSession(project.id, "api:fixture");
-  const message = (role: "user" | "assistant", content: string) => ({ sessionId: session.id, role, content, providerId: session.providerId });
-  const before = [message("user", "prefix-user"), message("assistant", "prefix-answer"),
-    message("user", "old-question"), message("assistant", "old-answer")].map((input) => db.addMessage(input));
-  const args = { expectedIds: before.map((m) => m.id), fromIndex: 2,
-    user: message("user", "updated-question"), assistant: message("assistant", "updated-answer") };
-  assert.throws(() => db.replaceTurnFrom({ ...args, assistant: { ...args.assistant, sessionId: "missing" } }));
-  assert.deepEqual(db.listMessages(session.id).map((m) => m.id), args.expectedIds);
+  const message = (role: "user" | "assistant", content: string) => ({
+    sessionId: session.id,
+    role,
+    content,
+    providerId: session.providerId,
+  });
+  const before = [
+    message("user", "prefix-user"),
+    message("assistant", "prefix-answer"),
+    message("user", "old-question"),
+    message("assistant", "old-answer"),
+  ].map((input) => db.addMessage(input));
+  const args = {
+    expectedIds: before.map((m) => m.id),
+    fromIndex: 2,
+    user: message("user", "updated-question"),
+    assistant: message("assistant", "updated-answer"),
+  };
+  assert.throws(() =>
+    db.replaceTurnFrom({ ...args, assistant: { ...args.assistant, sessionId: "missing" } })
+  );
+  assert.deepEqual(
+    db.listMessages(session.id).map((m) => m.id),
+    args.expectedIds
+  );
   assert.throws(() => db.replaceTurnFrom({ ...args, expectedIds: [] }), /已更新/);
   db.replaceTurnFrom(args);
-  assert.deepEqual(db.listMessages(session.id).map((m) => m.content), ["prefix-user", "prefix-answer", "updated-question", "updated-answer"]);
+  assert.deepEqual(
+    db.listMessages(session.id).map((m) => m.content),
+    ["prefix-user", "prefix-answer", "updated-question", "updated-answer"]
+  );
 });
 
 test("ACP child launch errors reject normally", async (t) => {
   const root = await fixture(t);
-  const child = new AcpGatewaySession({ command: process.execPath, cwd: join(root, "missing"), args: ["--version"] });
+  const child = new AcpGatewaySession({
+    command: process.execPath,
+    cwd: join(root, "missing"),
+    args: ["--version"],
+  });
   await assert.rejects(child.connect(), /ENOENT/);
   assert.equal(child.isConnected, false);
   await child.close();
@@ -135,7 +189,9 @@ test("ACP child launch errors reject normally", async (t) => {
 test("an ACP permission request with no callback is cancelled", async (t) => {
   const root = await fixture(t);
   const agent = join(root, "agent.cjs");
-  await writeFile(agent, `
+  await writeFile(
+    agent,
+    `
     const rl = require("node:readline").createInterface({ input: process.stdin });
     function send(value) { process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...value }) + "\\n"); }
     let prompt;
@@ -155,7 +211,8 @@ test("an ACP permission request with no callback is cancelled", async (t) => {
         send({ id: prompt, result: { stopReason: cancelled ? "end_turn" : "cancelled" } });
       }
     });
-  `);
+  `
+  );
   const child = new AcpGatewaySession({ command: process.execPath, cwd: root, args: [agent] });
   t.after(() => child.close());
   await child.connect();
@@ -167,9 +224,18 @@ test("Cron rejects any invalid member and applies OR to restricted date and week
   assert.equal(validateCronExpression("*,99 9 * * 1").valid, false);
   assert.equal(validateCronExpression("0 9 * * 1,,2").valid, false);
   assert.equal(validateCronExpression("0 9 20 * 1").valid, true);
-  assert.equal(latestCronSlot("0 9 20 * 1", new Date("2026-12-07T09:07:00Z"), "UTC"), "2026-12-07T09:00:00.000Z");
-  assert.equal(latestCronSlot("0 9 20 * 1", new Date("2026-12-20T10:00:00Z"), "UTC"), "2026-12-20T09:00:00.000Z");
-  assert.equal(latestCronSlot("0 9 * * 7", new Date("2026-12-20T09:00:00Z"), "UTC"), "2026-12-20T09:00:00.000Z");
+  assert.equal(
+    latestCronSlot("0 9 20 * 1", new Date("2026-12-07T09:07:00Z"), "UTC"),
+    "2026-12-07T09:00:00.000Z"
+  );
+  assert.equal(
+    latestCronSlot("0 9 20 * 1", new Date("2026-12-20T10:00:00Z"), "UTC"),
+    "2026-12-20T09:00:00.000Z"
+  );
+  assert.equal(
+    latestCronSlot("0 9 * * 7", new Date("2026-12-20T09:00:00Z"), "UTC"),
+    "2026-12-20T09:00:00.000Z"
+  );
 });
 
 test("scheduler reserves before launch, records failures and deduplicates restarts", async (t) => {
@@ -178,7 +244,12 @@ test("scheduler reserves before launch, records failures and deduplicates restar
   t.after(() => db.close());
   const project = db.upsertProject("Fixture", dir);
   const task = db.upsertScheduledTask({
-    projectId: project.id, name: "Example", cron: "* * * * *", enabled: true, providerId: "api:fixture", prompt: "run",
+    projectId: project.id,
+    name: "Example",
+    cron: "* * * * *",
+    enabled: true,
+    providerId: "api:fixture",
+    prompt: "run",
   });
   let attempts = 0;
   const deps = {
@@ -220,18 +291,35 @@ test("retired collection never dispatches or advances, previously recorded windo
   t.after(() => db.close());
   const project = db.upsertProject("Fixture", dir);
   const format: ScheduledTaskInput = {
-    projectId: project.id, name: "Collection", cron: "* * * * *", enabled: true, providerId: "api:fixture", prompt: "summarize",
+    projectId: project.id,
+    name: "Collection",
+    cron: "* * * * *",
+    enabled: true,
+    providerId: "api:fixture",
+    prompt: "summarize",
   };
   assert.throws(() => db.upsertScheduledTask(format, { id: "loom-a", dir }), /停用/);
   const original = db.upsertScheduledTask(format);
   const raw = db["db"];
-  raw.prepare("UPDATE scheduled_tasks SET loom_json=?, dingtalk_json=?, collection_cursor=? WHERE id=?").run(
-    JSON.stringify({ id: "loom-a", dir }), JSON.stringify({ profile: "corp:fixture", groupId: null }),
-    original.scheduleSince, original.id
-  );
+  raw
+    .prepare("UPDATE scheduled_tasks SET loom_json=?, dingtalk_json=?, collection_cursor=? WHERE id=?")
+    .run(
+      JSON.stringify({ id: "loom-a", dir }),
+      JSON.stringify({ profile: "corp:fixture", groupId: null }),
+      original.scheduleSince,
+      original.id
+    );
   const task = db.getScheduledTask(original.id)!;
   let dispatched = 0;
-  const scheduler = new TaskScheduler({ db, execute: async () => { dispatched++; }, onRunUpdated: () => { dispatched++; } });
+  const scheduler = new TaskScheduler({
+    db,
+    execute: async () => {
+      dispatched++;
+    },
+    onRunUpdated: () => {
+      dispatched++;
+    },
+  });
   const end = new Date(Date.parse(task.scheduleSince) + 60_000);
   const rejected = scheduler.runTask(task.id);
   assert.equal(rejected.ok, false);
@@ -242,9 +330,12 @@ test("retired collection never dispatches or advances, previously recorded windo
   assert.equal(db.getScheduledTask(task.id)?.collectionPendingUntil, null);
   assert.equal(db.createTaskRun(task, null, end.toISOString()), null);
   // Only pre-existing run rows can be completed. The reservation API must reject legacy work.
-  const historicalRun = raw.prepare(`INSERT INTO scheduled_task_runs (id, task_id, project_id, provider_id, status, started_at)
+  const historicalRun =
+    raw.prepare(`INSERT INTO scheduled_task_runs (id, task_id, project_id, provider_id, status, started_at)
     VALUES (?, ?, ?, ?, 'running', ?)`);
-  raw.prepare("UPDATE scheduled_tasks SET collection_pending_until=? WHERE id=?").run(end.toISOString(), task.id);
+  raw
+    .prepare("UPDATE scheduled_tasks SET collection_pending_until=? WHERE id=?")
+    .run(end.toISOString(), task.id);
   historicalRun.run("failed", task.id, task.projectId, task.providerId, task.scheduleSince);
   db.finishTaskRun("failed", task.id, { status: "failed", output: "", summary: "partial response" });
   const pending = db.getScheduledTask(task.id)!;
@@ -254,8 +345,12 @@ test("retired collection never dispatches or advances, previously recorded windo
   assert.equal(scheduler.runTask(task.id).ok, false);
   assert.equal(db.getScheduledTask(task.id)?.collectionPendingUntil, end.toISOString());
   historicalRun.run("done", task.id, task.projectId, task.providerId, task.scheduleSince);
-  db.finishTaskRun("done", task.id, { status: "succeeded", output: "", summary: "ok",
-    collectionCursor: pending.collectionPendingUntil! });
+  db.finishTaskRun("done", task.id, {
+    status: "succeeded",
+    output: "",
+    summary: "ok",
+    collectionCursor: pending.collectionPendingUntil!,
+  });
   assert.equal(db.getScheduledTask(task.id)?.collectionPendingUntil, null);
   assert.equal(db.getScheduledTask(task.id)?.collectionCursor, end.toISOString());
   assert.equal(dispatched, 0);
@@ -263,14 +358,18 @@ test("retired collection never dispatches or advances, previously recorded windo
 
 // Register the production IPC handlers without starting Electron, a model or a connector.
 async function scheduleHandlers(db: VeloomDatabase, scheduler: TaskScheduler) {
-  const electron = "data:text/javascript," + encodeURIComponent(`
+  const electron =
+    "data:text/javascript," +
+    encodeURIComponent(`
     export const handlers = new Map(), ipcMain = { handle: (key, handler) => handlers.set(key, handler) };
     export let app, dialog, shell, BrowserWindow, Menu, nativeImage, nativeTheme, Tray, globalShortcut, net,
       Notification, safeStorage, session, screen, protocol, systemPreferences;
   `);
-  const hooks = registerHooks({ resolve(specifier, context, next) {
-    return specifier === "electron" ? { url: electron, shortCircuit: true } : next(specifier, context);
-  } });
+  const hooks = registerHooks({
+    resolve(specifier, context, next) {
+      return specifier === "electron" ? { url: electron, shortCircuit: true } : next(specifier, context);
+    },
+  });
   try {
     const { registerLoomSchedulesIpc } = await import("../apps/desktop/src/MainIpcLoomSchedules.js");
     const { runScheduledTask } = await import("../apps/desktop/src/MainScheduledRuns.js");
@@ -304,19 +403,38 @@ test("schedule boundary rejects retired and malformed rules through IPC, startup
   const db = new VeloomDatabase(":memory:");
   const project = db.upsertProject("Fixture", "/fixture");
   const input: ScheduledTaskInput = {
-    name: "Ordinary", cron: "* * * * *", projectId: project.id, prompt: "定时汇总本地文档",
-    providerId: "api:fixture", enabled: true,
-    permissions: { projectWrites: true, externalMcp: true, nativeAgent: true, commands: true, loomWrites: false },
+    name: "Ordinary",
+    cron: "* * * * *",
+    projectId: project.id,
+    prompt: "定时汇总本地文档",
+    providerId: "api:fixture",
+    enabled: true,
+    permissions: {
+      projectWrites: true,
+      externalMcp: true,
+      nativeAgent: true,
+      commands: true,
+      loomWrites: false,
+    },
   };
-  const legacyTemplate = "使用本机 dws CLI（结合 dingtalk-* 技能）汇总我今天的重点待办、AI 听记摘要与关键群聊结论，输出简报。";
+  const legacyTemplate =
+    "使用本机 dws CLI（结合 dingtalk-* 技能）汇总我今天的重点待办、AI 听记摘要与关键群聊结论，输出简报。";
   const cases = [
     ["loom_json", '{"id":"old","dir":"/fixture","cycleMode":"slow"}'],
     ["dingtalk_json", '{"profile":"corp","groupId":null}'],
-    ["loom_json", "{"], ["loom_json", "null"], ["loom_json", "[]"], ["loom_json", ""],
-    ["dingtalk_json", "bad"], ["dingtalk_json", "false"],
-    ["permissions_json", '{"loomWrites":true}'], ["permissions_json", '{"loomWrites":"true"}'],
-    ["permissions_json", '{"loomWrites":'], ["permissions_json", "[]"], ["permissions_json", "null"],
-    ["collection_cursor", "2026-12-01"], ["collection_pending_until", "2026-12-02"],
+    ["loom_json", "{"],
+    ["loom_json", "null"],
+    ["loom_json", "[]"],
+    ["loom_json", ""],
+    ["dingtalk_json", "bad"],
+    ["dingtalk_json", "false"],
+    ["permissions_json", '{"loomWrites":true}'],
+    ["permissions_json", '{"loomWrites":"true"}'],
+    ["permissions_json", '{"loomWrites":'],
+    ["permissions_json", "[]"],
+    ["permissions_json", "null"],
+    ["collection_cursor", "2026-12-01"],
+    ["collection_pending_until", "2026-12-02"],
     ["prompt", legacyTemplate],
   ];
   const raw = db["db"];
@@ -326,21 +444,38 @@ test("schedule boundary rejects retired and malformed rules through IPC, startup
     assert.equal(db.createTaskRun(original, null, null), null, "stale, previously eligible snapshot");
     const task = db.getScheduledTask(original.id)!;
     assert.match(task.retiredReason ?? "", /停用/, column + value);
-    assert.ok(Object.values(task.permissions).every(value => value === false));
-    assert.equal(storedScheduleBlockReason(raw.prepare("SELECT * FROM scheduled_tasks WHERE id=?").get(task.id)!), task.retiredReason);
+    assert.ok(Object.values(task.permissions).every((value) => value === false));
+    assert.equal(
+      storedScheduleBlockReason(raw.prepare("SELECT * FROM scheduled_tasks WHERE id=?").get(task.id)!),
+      task.retiredReason
+    );
     return task;
   });
   let launches = 0;
   let updates = 0;
   const scheduler = new TaskScheduler({
-    db, now: () => new Date(Date.parse(retired.at(-1)!.scheduleSince) + 600_000),
-    execute: async () => { launches++; }, onRunUpdated: () => { updates++; },
+    db,
+    now: () => new Date(Date.parse(retired.at(-1)!.scheduleSince) + 600_000),
+    execute: async () => {
+      launches++;
+    },
+    onRunUpdated: () => {
+      updates++;
+    },
   });
-  t.after(async () => { await scheduler.stop(); db.close(); });
+  t.after(async () => {
+    await scheduler.stop();
+    db.close();
+  });
   const ipc = await scheduleHandlers(db, scheduler);
   for (const flags of [
-    { loomId: "legacy" }, { loom: { id: "old" } }, { loomCycleMode: "fast" }, { permissions: { loomWrites: true } },
-    { permissions: { loomWrites: "false" } }, { dingtalk: {} }, { prompt: legacyTemplate },
+    { loomId: "legacy" },
+    { loom: { id: "old" } },
+    { loomCycleMode: "fast" },
+    { permissions: { loomWrites: true } },
+    { permissions: { loomWrites: "false" } },
+    { dingtalk: {} },
+    { prompt: legacyTemplate },
   ]) {
     await assert.rejects(ipc.invoke("upsert", { ...input, ...flags }), /停用/);
   }
@@ -349,9 +484,9 @@ test("schedule boundary rejects retired and malformed rules through IPC, startup
   await yieldTurn();
   assert.equal(launches, 0);
   scheduler.start();
-  const listed = await ipc.invoke("list", project.id) as ScheduledTaskRecord[];
+  const listed = (await ipc.invoke("list", project.id)) as ScheduledTaskRecord[];
   assert.equal(listed.length, retired.length);
-  assert.ok(listed.every(task => !task.enabled && task.retiredReason));
+  assert.ok(listed.every((task) => !task.enabled && task.retiredReason));
   for (const task of retired) {
     const cleaned = { ...input, id: task.id, enabled: false };
     await assert.rejects(ipc.invoke("upsert", cleaned), /停用/);
@@ -366,36 +501,54 @@ test("schedule boundary rejects retired and malformed rules through IPC, startup
     assert.equal(allowsScheduledTool(task, "list_project_files"), false);
     assert.equal(allowsScheduledTool(task, "write_project_file"), false);
     assert.equal(allowsScheduledTool(task, "fixture", true), false);
-    assert.equal((await scheduledAcpPermission(task, project.path, {
-      sessionId: "fixture", options: [{ optionId: "yes", kind: "allow_once", name: "allow" }],
-      toolCall: { toolCallId: "cmd", kind: "execute", title: "fixture" },
-    })).outcome.outcome, "cancelled");
+    assert.equal(
+      (
+        await scheduledAcpPermission(task, project.path, {
+          sessionId: "fixture",
+          options: [{ optionId: "yes", kind: "allow_once", name: "allow" }],
+          toolCall: { toolCallId: "cmd", kind: "execute", title: "fixture" },
+        })
+      ).outcome.outcome,
+      "cancelled"
+    );
   }
   assert.equal(launches, 0);
   assert.equal(updates, 0);
   let connectorProbes = 0;
   const tools = await buildApiWorkspaceToolset({
-    task: retired[2], projectRoot: process.cwd(), projectName: project.name, draftsDir: "/fixture",
-    listMcpServers: async () => { connectorProbes++; return []; },
-    onDraft: async () => {}, onWrite: () => {},
+    task: retired[2],
+    projectRoot: process.cwd(),
+    projectName: project.name,
+    draftsDir: "/fixture",
+    listMcpServers: async () => {
+      connectorProbes++;
+      return [];
+    },
+    onDraft: async () => {},
+    onWrite: () => {},
   });
   try {
     assert.equal(connectorProbes, 0);
     assert.equal(tools.tools.length, 0);
     assert.equal((await tools.executeTool("list_project_files", {})).isError, true);
-  } finally { await tools.dispose(); }
+  } finally {
+    await tools.dispose();
+  }
   await ipc.invoke("toggle", retired[0].id, false);
   await ipc.invoke("delete", retired[0].id);
   assert.equal(db.getScheduledTask(retired[0].id), null);
 
-  const saved = await ipc.invoke("upsert", { ...input, prompt: "整理钉钉任务中的脉络信息" }) as ScheduledTaskRecord;
+  const saved = (await ipc.invoke("upsert", {
+    ...input,
+    prompt: "整理钉钉任务中的脉络信息",
+  })) as ScheduledTaskRecord;
   assert.equal(saved.retiredReason, undefined);
   assert.deepEqual(saved.permissions, input.permissions);
   assert.equal(allowsScheduledTool(saved, "write_project_file"), true);
   assert.equal(allowsScheduledTool(saved, "fixture", true), true);
   await ipc.invoke("toggle", saved.id, false);
   await ipc.invoke("toggle", saved.id, true);
-  assert.equal((await ipc.invoke("runNow", saved.id) as { ok: boolean }).ok, true);
+  assert.equal(((await ipc.invoke("runNow", saved.id)) as { ok: boolean }).ok, true);
   await yieldTurn();
   assert.equal(launches, 1);
   assert.equal(db.listTaskRuns(saved.id)[0]?.status, "succeeded");
@@ -406,20 +559,36 @@ test("schedule boundary preserves ordinary API and authorized native jobs and re
   const db = new VeloomDatabase(":memory:");
   const project = db.upsertProject("Fixture", "/fixture");
   const input: ScheduledTaskInput = {
-    projectId: project.id, name: "Ordinary", cron: "* * * * *", enabled: true, providerId: "api:fixture", prompt: "Read",
+    projectId: project.id,
+    name: "Ordinary",
+    cron: "* * * * *",
+    enabled: true,
+    providerId: "api:fixture",
+    prompt: "Read",
   };
   const api = db.upsertScheduledTask(input);
-  const native = db.upsertScheduledTask({ ...input, providerId: "codex", permissions: { nativeAgent: true } });
+  const native = db.upsertScheduledTask({
+    ...input,
+    providerId: "codex",
+    permissions: { nativeAgent: true },
+  });
   const noGrant = db.upsertScheduledTask({ ...input, providerId: "codex" });
   const race = db.upsertScheduledTask({ ...input, enabled: false });
   db["db"].prepare("UPDATE scheduled_tasks SET permissions_json=NULL WHERE id=?").run(api.id);
   db.grantScheduledRead(native.id, "fixture-tool");
   const launches: string[] = [];
   const scheduler = new TaskScheduler({
-    db, now: () => new Date(Date.parse(race.scheduleSince) + 600_000),
-    execute: async ({ task }) => { launches.push(task.id); }, onRunUpdated: () => {},
+    db,
+    now: () => new Date(Date.parse(race.scheduleSince) + 600_000),
+    execute: async ({ task }) => {
+      launches.push(task.id);
+    },
+    onRunUpdated: () => {},
   });
-  t.after(async () => { await scheduler.stop(); db.close(); });
+  t.after(async () => {
+    await scheduler.stop();
+    db.close();
+  });
   scheduler.start();
   await yieldTurn();
   scheduler.tick();
@@ -443,28 +612,49 @@ test("scheduled toolset exposes scoped reads and honours explicit writes", async
   t.after(() => db.close());
   const project = db.upsertProject("Fixture", root);
   const input: ScheduledTaskInput = {
-    projectId: project.id, name: "read", cron: "0 9 * * *", enabled: true, providerId: "api:fixture", prompt: "read notes",
+    projectId: project.id,
+    name: "read",
+    cron: "0 9 * * *",
+    enabled: true,
+    providerId: "api:fixture",
+    prompt: "read notes",
   };
   const task = db.upsertScheduledTask(input);
   await writeFile(join(root, "note.md"), "original");
   let mcpProbes = 0;
   const options = {
-    projectRoot: root, projectName: "Fixture", draftsDir: root,
-    onWrite: () => {}, onDraft: async () => {},
-    listMcpServers: async () => { mcpProbes += 1; return []; },
+    projectRoot: root,
+    projectName: "Fixture",
+    draftsDir: root,
+    onWrite: () => {},
+    onDraft: async () => {},
+    listMcpServers: async () => {
+      mcpProbes += 1;
+      return [];
+    },
   };
   const tools = await buildApiWorkspaceToolset({ ...options, task });
   t.after(() => tools.dispose());
-  assert.deepEqual(tools.tools.map((tool) => tool.name), ["list_project_files", "read_project_file", "search_project_files"]);
+  assert.deepEqual(
+    tools.tools.map((tool) => tool.name),
+    ["list_project_files", "read_project_file", "search_project_files"]
+  );
   assert.equal(mcpProbes, 0);
   assert.equal((await tools.executeTool("read_project_file", { path: "note.md" })).outputText, "original");
-  assert.equal((await tools.executeTool("write_project_file", { path: "note.md", content: "new" })).isError, true);
+  assert.equal(
+    (await tools.executeTool("write_project_file", { path: "note.md", content: "new" })).isError,
+    true
+  );
   assert.equal((await tools.executeTool("veloom_get_canvas_selection", {})).isError, true);
   const writer = await buildApiWorkspaceToolset({
-    ...options, task: db.upsertScheduledTask({ ...input, id: task.id, permissions: { projectWrites: true } }),
+    ...options,
+    task: db.upsertScheduledTask({ ...input, id: task.id, permissions: { projectWrites: true } }),
   });
   t.after(() => writer.dispose());
-  assert.equal((await writer.executeTool("write_project_file", { path: "note.md", content: "authorized" })).isError, undefined);
+  assert.equal(
+    (await writer.executeTool("write_project_file", { path: "note.md", content: "authorized" })).isError,
+    undefined
+  );
   assert.equal(await readFile(join(root, "note.md"), "utf8"), "authorized");
 });
 
@@ -478,9 +668,14 @@ test("config writes serialize and enabled plugin MCP declarations register", asy
   assert.deepEqual((await one.listApiProfiles()).map((item) => item.id).sort(), ["a", "b"]);
   const plugin = join(root, "raw");
   await mkdir(plugin);
-  await writeFile(join(plugin, "plugin.json"), JSON.stringify({
-    id: "test.tooling", name: "Fixture", mcpServers: [{ name: "sample", transport: "stdio", command: "node" }],
-  }));
+  await writeFile(
+    join(plugin, "plugin.json"),
+    JSON.stringify({
+      id: "test.tooling",
+      name: "Fixture",
+      mcpServers: [{ name: "sample", transport: "stdio", command: "node" }],
+    })
+  );
   await one.importPluginFromDir(plugin);
   const [server] = await two.listMcpServers();
   assert.equal(server.source, "plugin");
@@ -523,8 +718,19 @@ test("workspace MCP reports an empty canvas and proposes a draft from real fixtu
   const empty = await client.callTool({ name: "veloom_get_canvas_selection" });
   assert.deepEqual(JSON.parse((empty.content as Array<{ text: string }>)[0].text).activeCanvas, null);
   const revision = await createTextFile(filePath, "test source");
-  await writeStateJson(canvas, { activeCanvas: { filePath, targetId: "real-fixture", kind: "markdown", selectedText: "test source", revision } });
-  const proposed = await client.callTool({ name: "veloom_propose_edit", arguments: { targetId: "real-fixture", replacement: "updated" } });
+  await writeStateJson(canvas, {
+    activeCanvas: {
+      filePath,
+      targetId: "real-fixture",
+      kind: "markdown",
+      selectedText: "test source",
+      revision,
+    },
+  });
+  const proposed = await client.callTool({
+    name: "veloom_propose_edit",
+    arguments: { targetId: "real-fixture", replacement: "updated" },
+  });
   assert.notEqual(proposed.isError, true);
   const draft = JSON.parse(await readFile(state, "utf8"));
   assert.equal(draft.targetId, "real-fixture");

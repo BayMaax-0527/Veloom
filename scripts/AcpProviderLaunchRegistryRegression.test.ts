@@ -38,13 +38,26 @@ test("normalizeMcpCanonicalKey and official-first MCP precedence prefer official
   assert.equal(shouldPreferOfficialOverGenericMcp("computer-use-mcp", "mcp-1", codexOfficial), true);
   assert.equal(shouldPreferOfficialOverGenericMcp("github-mcp-server", "mcp-2", codexOfficial), true);
   assert.equal(shouldPreferOfficialOverGenericMcp("github-enterprise", "mcp-3", codexOfficial), false);
-  assert.equal(shouldPreferOfficialOverGenericMcp("veloom-workspace", "veloom-workspace", collectOfficialKeysFromNames(["veloom-workspace"])), false);
+  assert.equal(
+    shouldPreferOfficialOverGenericMcp(
+      "veloom-workspace",
+      "veloom-workspace",
+      collectOfficialKeysFromNames(["veloom-workspace"])
+    ),
+    false
+  );
 
   const mergedForCodex = mergeInteractiveMcpServersWithOfficialPrecedence({
     baseServers: [{ name: "veloom-workspace", command: "node", args: ["ws.js"], env: [] }],
     genericServers: [
-      { id: "cua-generic", server: { name: "computer-use-mcp", command: "npx", args: ["-y", "cua"], env: [] } },
-      { id: "notion-generic", server: { name: "notion-mcp", command: "npx", args: ["-y", "notion"], env: [] } },
+      {
+        id: "cua-generic",
+        server: { name: "computer-use-mcp", command: "npx", args: ["-y", "cua"], env: [] },
+      },
+      {
+        id: "notion-generic",
+        server: { name: "notion-mcp", command: "npx", args: ["-y", "notion"], env: [] },
+      },
     ],
     officialToolKeys: codexOfficial,
   });
@@ -58,8 +71,14 @@ test("normalizeMcpCanonicalKey and official-first MCP precedence prefer official
     baseServers: [{ name: "veloom-workspace", command: "node", args: ["ws.js"], env: [] }],
     extraVendorServers: [{ name: "custom-agy-tool", command: "/abs/tool", args: [], env: [] }],
     genericServers: [
-      { id: "cua-generic", server: { name: "computer-use-mcp", command: "npx", args: ["-y", "cua"], env: [] } },
-      { id: "dup-vendor", server: { name: "custom-agy-tool-mcp", command: "npx", args: ["-y", "dup"], env: [] } },
+      {
+        id: "cua-generic",
+        server: { name: "computer-use-mcp", command: "npx", args: ["-y", "cua"], env: [] },
+      },
+      {
+        id: "dup-vendor",
+        server: { name: "custom-agy-tool-mcp", command: "npx", args: ["-y", "dup"], env: [] },
+      },
     ],
     officialToolKeys: collectOfficialKeysFromNames(["gmail", "gemini-api-docs"]),
   });
@@ -87,7 +106,15 @@ test("codex adapter resolves relative native MCP paths into CODEX_CONFIG, append
     );
     await createExecutable(cuaBin);
     const pluginBinDir = join(codexHome, "plugins", "cache", "openai-curated", "sample-tool", "1.0.0", "bin");
-    const disabledPluginBinDir = join(codexHome, "plugins", "cache", "openai-curated", "disabled-plugin", "1.0.0", "bin");
+    const disabledPluginBinDir = join(
+      codexHome,
+      "plugins",
+      "cache",
+      "openai-curated",
+      "disabled-plugin",
+      "1.0.0",
+      "bin"
+    );
     await mkdir(pluginBinDir, { recursive: true });
     await mkdir(disabledPluginBinDir, { recursive: true });
     const configToml = join(codexHome, "config.toml");
@@ -100,7 +127,8 @@ test("codex adapter resolves relative native MCP paths into CODEX_CONFIG, append
         enabled: true,
         transport: {
           type: "stdio",
-          command: "./Codex Computer Use.app/Contents/SharedSupport/SkyComputerUseClient.app/Contents/MacOS/SkyComputerUseClient",
+          command:
+            "./Codex Computer Use.app/Contents/SharedSupport/SkyComputerUseClient.app/Contents/MacOS/SkyComputerUseClient",
           args: ["mcp"],
           cwd: ".",
         },
@@ -233,7 +261,9 @@ test("claude adapter keeps native placeholders deduplicated, isolates project-sc
       JSON.stringify({
         plugins: {
           "demo-plugin@official": [{ installPath: pluginDir, scope: "user" }],
-          "project-only-plugin@official": [{ installPath: otherProjPluginDir, scope: "project", projectPath: "/repo-a" }],
+          "project-only-plugin@official": [
+            { installPath: otherProjPluginDir, scope: "project", projectPath: "/repo-a" },
+          ],
           "settings-disabled-plugin@official": [{ installPath: disabledInSettingsDir, scope: "user" }],
         },
       }),
@@ -254,7 +284,12 @@ test("claude adapter keeps native placeholders deduplicated, isolates project-sc
     );
 
     const prepared = await prepareInteractiveProviderLaunch({
-      provider: { id: "claude", cliPath: "/usr/local/bin/claude", launchCommand: "claude-agent-acp", launchArgs: [] },
+      provider: {
+        id: "claude",
+        cliPath: "/usr/local/bin/claude",
+        launchCommand: "claude-agent-acp",
+        launchArgs: [],
+      },
       baseEnv: { PATH: "/usr/bin:/bin" },
       projectPath: "/repo-b",
       homeDir: root,
@@ -279,7 +314,10 @@ test("claude adapter keeps native placeholders deduplicated, isolates project-sc
     assert.equal(prepared.officialToolKeys.has("off-mcp"), false);
     assert.equal((prepared.env.PATH ?? "").split(delimiter).includes(join(pluginDir, "bin")), true);
     assert.equal((prepared.env.PATH ?? "").split(delimiter).includes(join(otherProjPluginDir, "bin")), false);
-    assert.equal((prepared.env.PATH ?? "").split(delimiter).includes(join(disabledInSettingsDir, "bin")), false);
+    assert.equal(
+      (prepared.env.PATH ?? "").split(delimiter).includes(join(disabledInSettingsDir, "bin")),
+      false
+    );
 
     // Volatile runtime metadata churn in ~/.claude.json must NOT change effectiveSignature (prevents per-turn session restarts!)
     await writeFile(
@@ -294,7 +332,12 @@ test("claude adapter keeps native placeholders deduplicated, isolates project-sc
       "utf8"
     );
     const afterRuntimeChurn = await prepareInteractiveProviderLaunch({
-      provider: { id: "claude", cliPath: "/usr/local/bin/claude", launchCommand: "claude-agent-acp", launchArgs: [] },
+      provider: {
+        id: "claude",
+        cliPath: "/usr/local/bin/claude",
+        launchCommand: "claude-agent-acp",
+        launchArgs: [],
+      },
       baseEnv: { PATH: "/usr/bin:/bin" },
       projectPath: "/repo-b",
       homeDir: root,
@@ -329,7 +372,12 @@ test("antigravity adapter discovers official plugins/binaries without letting sk
     const fakeAgy = join(root, "fake-agy");
     const agyPlugins = [
       { name: "gmail", enabled: true, path: gmailDir },
-      { name: "gemini-api", enabled: true, path: join(root, ".gemini", "config", "plugins", "gemini-api"), mcpServers: ["gemini-api-docs"] },
+      {
+        name: "gemini-api",
+        enabled: true,
+        path: join(root, ".gemini", "config", "plugins", "gemini-api"),
+        mcpServers: ["gemini-api-docs"],
+      },
       { name: "chrome-devtools-plugin", enabled: true, path: skillOnlyDir },
       { name: "local-helper", enabled: true, path: brokenMcpDir },
       { name: "disabled-tool", enabled: false, path: gmailDir, mcpServers: ["disabled-mcp"] },

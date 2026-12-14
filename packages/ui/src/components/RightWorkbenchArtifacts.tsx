@@ -1,7 +1,5 @@
 import { useEffect, useState } from "react";
-import {
-  Eye,
-} from "lucide-react";
+import { Eye } from "lucide-react";
 import { injectSrcDocCsp } from "../../../shared/src/HtmlPreviewCsp.js";
 import { ViewFilterStrip } from "./ViewFilterStrip.js";
 
@@ -74,7 +72,10 @@ export function ArtifactPreviewTab({
       </header>
       <div className="dp-body">
         {mode === "source" ? (
-          <pre className="file-preview-body" style={{ fontFamily: "var(--mono)", fontSize: "var(--vl-code-font-size)" }}>
+          <pre
+            className="file-preview-body"
+            style={{ fontFamily: "var(--mono)", fontSize: "var(--vl-code-font-size)" }}
+          >
             {code}
           </pre>
         ) : lang === "html" ? (
@@ -95,7 +96,9 @@ export function ArtifactPreviewTab({
       <footer className="vl-viewer-statusbar">
         <span className="vl-viewer-statusbar-left">
           <Eye size={12} />
-          <span>{lang.toUpperCase()} · {mode === "source" ? "源码视图" : "可视化预览"}</span>
+          <span>
+            {lang.toUpperCase()} · {mode === "source" ? "源码视图" : "可视化预览"}
+          </span>
         </span>
         <span className="vl-viewer-statusbar-right">只读预览</span>
       </footer>
@@ -110,7 +113,12 @@ interface LoomNoteRightTabProps {
 
 export function LoomNoteRightTab({ onOpenCatalog, active }: LoomNoteRightTabProps) {
   if (!active) return null;
-  return <div className="vl-empty"><p>此旧版引用已停止使用。</p>
-    <button className="vl-btn" type="button" onClick={onOpenCatalog}>选择当前事项</button>
-  </div>;
+  return (
+    <div className="vl-empty">
+      <p>此旧版引用已停止使用。</p>
+      <button className="vl-btn" type="button" onClick={onOpenCatalog}>
+        选择当前事项
+      </button>
+    </div>
+  );
 }

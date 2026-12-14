@@ -67,7 +67,10 @@ export function unwrapStandardEnvelope(parsed: unknown): { payload: unknown; met
 export function pickFirstString(obj: Record<string, unknown>, paths: Array<string | undefined>): string {
   for (const rawPath of paths) {
     if (!rawPath) continue;
-    for (const p of rawPath.split("|").map((s) => s.trim()).filter(Boolean)) {
+    for (const p of rawPath
+      .split("|")
+      .map((s) => s.trim())
+      .filter(Boolean)) {
       const val = p.includes(".") ? getByDotPath(obj, p) : obj[p];
       if (typeof val === "string" && val.trim()) return val.trim();
       if (typeof val === "number" && Number.isFinite(val)) return String(val);
@@ -173,7 +176,9 @@ export async function probeDeclarativeCliAuth(params: {
       const raw = JSON.parse(stdout.trim()) as unknown;
       const { payload } = unwrapStandardEnvelope(raw);
       const list =
-        (spec.profileItemsPath ? getByDotPath(raw, spec.profileItemsPath) ?? getByDotPath(payload, spec.profileItemsPath) : null) ??
+        (spec.profileItemsPath
+          ? (getByDotPath(raw, spec.profileItemsPath) ?? getByDotPath(payload, spec.profileItemsPath))
+          : null) ??
         getByDotPath(payload, "profiles") ??
         (Array.isArray(payload) ? payload : []);
       if (Array.isArray(list)) {
@@ -221,7 +226,7 @@ export async function probeDeclarativeCliAuth(params: {
     const raw = JSON.parse(stdout.trim()) as unknown;
     const { payload } = unwrapStandardEnvelope(raw);
     const authVal = spec.authenticatedPath
-      ? getByDotPath(raw, spec.authenticatedPath) ?? getByDotPath(payload, spec.authenticatedPath)
+      ? (getByDotPath(raw, spec.authenticatedPath) ?? getByDotPath(payload, spec.authenticatedPath))
       : getByDotPath(payload, "authenticated");
     const tokenInvalid =
       payload &&

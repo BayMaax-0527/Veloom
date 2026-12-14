@@ -1,11 +1,7 @@
 import { useEffect, useState } from "react";
 import * as Switch from "@radix-ui/react-switch";
 import { Keyboard, Monitor, Moon, Sparkles, Sun } from "lucide-react";
-import type {
-  AppPreferences,
-  AppPreferencesPatch,
-  ThemePreference,
-} from "../../../shared/src/Types.js";
+import type { AppPreferences, AppPreferencesPatch, ThemePreference } from "../../../shared/src/Types.js";
 import { formatIpcError } from "../app/ErrorMessages.js";
 
 function formatAcceleratorLabel(accel: string | null | undefined): string {
@@ -320,7 +316,15 @@ export function SettingsGeneralSection({
                 当前 {formatAcceleratorLabel(preferences.globalShortcut)} · 全局一键唤起，原件按天留存本机
               </p>
             </div>
-            <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap", justifyContent: "flex-end" }}>
+            <div
+              style={{
+                display: "flex",
+                alignItems: "center",
+                gap: 6,
+                flexWrap: "wrap",
+                justifyContent: "flex-end",
+              }}
+            >
               <div className="vl-segmented" role="tablist" aria-label="快速收集独立浮窗快捷键">
                 {[
                   { label: "⌥Space", value: "Alt+Space", mono: true },

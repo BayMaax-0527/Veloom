@@ -1,14 +1,10 @@
 import { execFile } from "node:child_process";
 import { readdir, stat } from "node:fs/promises";
-import { basename, join, } from "node:path";
+import { basename, join } from "node:path";
 import { promisify } from "node:util";
 import { app, dialog, shell } from "electron";
 import { z } from "zod";
-import {
-  extractApiProfileId,
-  isApiProviderId,
-  runApiTurn,
-} from "../../../packages/acp-gateway/src/Index.js";
+import { extractApiProfileId, isApiProviderId, runApiTurn } from "../../../packages/acp-gateway/src/Index.js";
 import type {
   BudgetStatusSnapshot,
   RuntimeEnvProbeResult,
@@ -114,8 +110,12 @@ function reportedUsd(totals: UsageStatsSummary["totals"]) {
 
 function atLimit(amount: number | null, limit: number | null) {
   // Compare the full subtotal (including sub-cent charges), not a rounded display value.
-  return amount !== null && limit !== null && limit > 0 &&
-    (amount >= limit || limit - amount <= Number.EPSILON * limit);
+  return (
+    amount !== null &&
+    limit !== null &&
+    limit > 0 &&
+    (amount >= limit || limit - amount <= Number.EPSILON * limit)
+  );
 }
 
 export function computeBudgetStatus(rt: MainRuntime): BudgetStatusSnapshot {
@@ -124,18 +124,32 @@ export function computeBudgetStatus(rt: MainRuntime): BudgetStatusSnapshot {
   const monthlyLimitUsd = budget?.monthlyLimitUsd ?? null;
   const today = rt.db.getUsageStats("today", null).totals;
   const month = rt.db.getUsageStats("30d", null).totals;
-  const todayUsd = reportedUsd(today), monthUsd = reportedUsd(month);
+  const todayUsd = reportedUsd(today),
+    monthUsd = reportedUsd(month);
   const pauseBackgroundOnLimit = Boolean(budget?.pauseBackgroundOnLimit);
   const dailyExceeded = atLimit(todayUsd, dailyLimitUsd);
   const monthlyExceeded = atLimit(monthUsd, monthlyLimitUsd);
   // A missing invoice is not evidence of overspend. Only pause new automatic Loom
   // work when the user enabled the guard and this period contains unverified Loom costs.
-  const loomBudgetGap = !pauseBackgroundOnLimit || dailyExceeded || monthlyExceeded ? undefined :
-    (dailyLimitUsd ?? 0) > 0 && today.loomUsdUnverifiedTurns ? "daily" :
-    (monthlyLimitUsd ?? 0) > 0 && month.loomUsdUnverifiedTurns ? "monthly" : undefined;
+  const loomBudgetGap =
+    !pauseBackgroundOnLimit || dailyExceeded || monthlyExceeded
+      ? undefined
+      : (dailyLimitUsd ?? 0) > 0 && today.loomUsdUnverifiedTurns
+        ? "daily"
+        : (monthlyLimitUsd ?? 0) > 0 && month.loomUsdUnverifiedTurns
+          ? "monthly"
+          : undefined;
   return {
-    todayUsd, monthUsd, todayUnverified: today.usdUnverifiedTurns, monthUnverified: month.usdUnverifiedTurns,
-    dailyLimitUsd, monthlyLimitUsd, dailyExceeded, monthlyExceeded, pauseBackgroundOnLimit, loomBudgetGap,
+    todayUsd,
+    monthUsd,
+    todayUnverified: today.usdUnverifiedTurns,
+    monthUnverified: month.usdUnverifiedTurns,
+    dailyLimitUsd,
+    monthlyLimitUsd,
+    dailyExceeded,
+    monthlyExceeded,
+    pauseBackgroundOnLimit,
+    loomBudgetGap,
   };
 }
 
@@ -157,13 +171,19 @@ export async function runLocalAutoBackup(rt: MainRuntime): Promise<AutoBackupRes
       const archive = await runtimeArchive(rt);
       const { fileCount } = archive;
       const { savedPath, filename, notice, totalCopies } = await saveAutoArchive(
-        rt.dataDir, archive, rt.cachedPreferences.autoBackup?.maxCopies ?? 5);
+        rt.dataDir,
+        archive,
+        rt.cachedPreferences.autoBackup?.maxCopies ?? 5
+      );
       const nowIso = new Date().toISOString();
       rt.cachedPreferences = await rt.configStore.setAppPreferences({
         autoBackup: { lastBackupAt: nowIso },
       });
-      appendRuntimeDiagnostic(notice ? "warn" : "info", "backup",
-        "Auto-backup saved " + filename + " (" + fileCount + " files)" + (notice ? " " + notice : ""));
+      appendRuntimeDiagnostic(
+        notice ? "warn" : "info",
+        "backup",
+        "Auto-backup saved " + filename + " (" + fileCount + " files)" + (notice ? " " + notice : "")
+      );
       return { ok: true, savedPath, fileCount, totalCopies, notice };
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
@@ -209,9 +229,7 @@ export function registerSettingsSystemIpc(rt: MainRuntime): void {
       ? prefs.networkProxy.url.replace(/\b((?:https?|socks4|socks5h?):\/\/)([^/\s:@]+:[^/\s@]+@)/gi, "$1***@")
       : "";
     const proxySummary =
-      prefs.networkProxy?.enabled && sanitizedProxyUrl
-        ? `自定义代理：${sanitizedProxyUrl}`
-        : "跟随系统网络";
+      prefs.networkProxy?.enabled && sanitizedProxyUrl ? `自定义代理：${sanitizedProxyUrl}` : "跟随系统网络";
     return {
       appVersion: app.getVersion(),
       platform: process.platform,
@@ -223,49 +241,52 @@ export function registerSettingsSystemIpc(rt: MainRuntime): void {
     };
   });
 
-  handle("veloom:settings:getStorageBreakdown", async (): Promise<StorageBreakdownResult & { lastBackupPartial: boolean }> => {
-    const backupDir = join(rt.dataDir, "auto-backups");
-    const [
-      dbMain,
-      dbWal,
-      dbShm,
-      loomsBytes,
-      inboxBytes,
-      draftsBytes,
-      canvasBytes,
-      previewCacheBytes,
-      backupsBytes,
-      autoBackupFiles,
-    ] = await Promise.all([
-      fileSizeBytes(rt.dbPath),
-      fileSizeBytes(`${rt.dbPath}-wal`),
-      fileSizeBytes(`${rt.dbPath}-shm`),
-      dirSizeBytes(join(rt.dataDir, "loom-core")),
-      dirSizeBytes(join(rt.dataDir, "inbox")),
-      dirSizeBytes(rt.draftsDir),
-      dirSizeBytes(join(rt.dataDir, "canvas-runs")),
-      dirSizeBytes(join(rt.dataDir, "preview-cache")),
-      dirSizeBytes(backupDir),
-      backupSummary(rt.dataDir).catch(() => ({ count: 0, partial: false })),
-    ]);
-    const databaseBytes = dbMain + dbWal + dbShm;
-    const loomBytes = loomsBytes + inboxBytes;
-    const cacheAndDraftsBytes = draftsBytes + canvasBytes + previewCacheBytes;
-    const allStats = rt.db.getUsageStats("all", null);
-    return {
-      dataDir: rt.dataDir,
-      databaseBytes,
-      loomBytes,
-      cacheAndDraftsBytes,
-      backupsBytes,
-      totalBytes: databaseBytes + loomBytes + cacheAndDraftsBytes + backupsBytes,
-      sessionCount: allStats.localActivity.totalSessions,
-      scheduledRunCount: allStats.localActivity.totalScheduledRuns,
-      autoBackupCount: autoBackupFiles.count,
-      lastBackupPartial: autoBackupFiles.partial,
-      lastAutoBackupAt: rt.cachedPreferences.autoBackup?.lastBackupAt ?? null,
-    };
-  });
+  handle(
+    "veloom:settings:getStorageBreakdown",
+    async (): Promise<StorageBreakdownResult & { lastBackupPartial: boolean }> => {
+      const backupDir = join(rt.dataDir, "auto-backups");
+      const [
+        dbMain,
+        dbWal,
+        dbShm,
+        loomsBytes,
+        inboxBytes,
+        draftsBytes,
+        canvasBytes,
+        previewCacheBytes,
+        backupsBytes,
+        autoBackupFiles,
+      ] = await Promise.all([
+        fileSizeBytes(rt.dbPath),
+        fileSizeBytes(`${rt.dbPath}-wal`),
+        fileSizeBytes(`${rt.dbPath}-shm`),
+        dirSizeBytes(join(rt.dataDir, "loom-core")),
+        dirSizeBytes(join(rt.dataDir, "inbox")),
+        dirSizeBytes(rt.draftsDir),
+        dirSizeBytes(join(rt.dataDir, "canvas-runs")),
+        dirSizeBytes(join(rt.dataDir, "preview-cache")),
+        dirSizeBytes(backupDir),
+        backupSummary(rt.dataDir).catch(() => ({ count: 0, partial: false })),
+      ]);
+      const databaseBytes = dbMain + dbWal + dbShm;
+      const loomBytes = loomsBytes + inboxBytes;
+      const cacheAndDraftsBytes = draftsBytes + canvasBytes + previewCacheBytes;
+      const allStats = rt.db.getUsageStats("all", null);
+      return {
+        dataDir: rt.dataDir,
+        databaseBytes,
+        loomBytes,
+        cacheAndDraftsBytes,
+        backupsBytes,
+        totalBytes: databaseBytes + loomBytes + cacheAndDraftsBytes + backupsBytes,
+        sessionCount: allStats.localActivity.totalSessions,
+        scheduledRunCount: allStats.localActivity.totalScheduledRuns,
+        autoBackupCount: autoBackupFiles.count,
+        lastBackupPartial: autoBackupFiles.partial,
+        lastAutoBackupAt: rt.cachedPreferences.autoBackup?.lastBackupAt ?? null,
+      };
+    }
+  );
 
   handle("veloom:settings:cleanupStorage", async () => {
     try {
@@ -287,7 +308,12 @@ export function registerSettingsSystemIpc(rt: MainRuntime): void {
       );
       return { ok: true, freedBytes, prunedRuns };
     } catch (error) {
-      return { ok: false, freedBytes: 0, prunedRuns: 0, error: error instanceof Error ? error.message : String(error) };
+      return {
+        ok: false,
+        freedBytes: 0,
+        prunedRuns: 0,
+        error: error instanceof Error ? error.message : String(error),
+      };
     }
   });
 
@@ -318,28 +344,29 @@ export function startSettingsMaintenanceLoop(rt: MainRuntime): () => void {
     // 2) Todo due-date desktop reminder (due within next 2 hours, once per day per todo)
     if (prefs.notifications?.todoDueReminder !== false) {
       try {
-          const actions = await rt.loomCore.actions();
-          const now = Date.now();
-          const twoHours = 2 * 60 * 60 * 1000;
-          const dayStamp = new Date().toISOString().slice(0, 10);
-          for (const key of notifiedDueKeys) {
-            if (!key.endsWith(`:${dayStamp}`)) notifiedDueKeys.delete(key);
+        const actions = await rt.loomCore.actions();
+        const now = Date.now();
+        const twoHours = 2 * 60 * 60 * 1000;
+        const dayStamp = new Date().toISOString().slice(0, 10);
+        for (const key of notifiedDueKeys) {
+          if (!key.endsWith(`:${dayStamp}`)) notifiedDueKeys.delete(key);
+        }
+        for (const item of actions) {
+          if (item.status !== "pending" && item.status !== "draft_saved" && item.status !== "plan_saved")
+            continue;
+          if (!item.dueAt) continue;
+          if (item.snoozedUntil && Date.parse(item.snoozedUntil) > now) continue;
+          const dueMs = Date.parse(item.dueAt);
+          if (!Number.isFinite(dueMs)) continue;
+          if (dueMs >= now - 15 * 60 * 1000 && dueMs <= now + twoHours) {
+            const dedupeKey = `${item.actionId}:${dayStamp}`;
+            if (notifiedDueKeys.has(dedupeKey)) continue;
+            notifiedDueKeys.add(dedupeKey);
+            showDesktopNotification("待办即将到期", item.title, () =>
+              sendAppNavigate(rt, { tab: "todo", actionId: item.actionId })
+            );
           }
-          for (const item of actions) {
-            if (item.status !== "pending" && item.status !== "draft_saved" && item.status !== "plan_saved") continue;
-            if (!item.dueAt) continue;
-            if (item.snoozedUntil && Date.parse(item.snoozedUntil) > now) continue;
-            const dueMs = Date.parse(item.dueAt);
-            if (!Number.isFinite(dueMs)) continue;
-            if (dueMs >= now - 15 * 60 * 1000 && dueMs <= now + twoHours) {
-              const dedupeKey = `${item.actionId}:${dayStamp}`;
-              if (notifiedDueKeys.has(dedupeKey)) continue;
-              notifiedDueKeys.add(dedupeKey);
-              showDesktopNotification("待办即将到期", item.title, () =>
-                sendAppNavigate(rt, { tab: "todo", actionId: item.actionId })
-              );
-            }
-          }
+        }
       } catch {
         // ignore transient kernel access errors
       }
@@ -388,10 +415,7 @@ export async function compactSessionHistory(
     const toCompact = allMessages.slice(0, allMessages.length - keepRecent);
     const toCompactIds = toCompact.map((m) => m.id);
     const buildExtractiveFallback = (): string => {
-      const lines: string[] = [
-        `### 对话上下文压缩摘要（已压缩 ${toCompact.length} 条历史消息）`,
-        "",
-      ];
+      const lines: string[] = [`### 对话上下文压缩摘要（已压缩 ${toCompact.length} 条历史消息）`, ""];
       for (const m of toCompact) {
         const who = m.role === "user" ? "用户" : m.role === "assistant" ? "助手" : "背景摘要";
         const body = (m.content || "").replace(/\s+/g, " ").trim();
@@ -417,10 +441,9 @@ export async function compactSessionHistory(
           : profiles.find((p) => p.enabled));
 
       if (targetProfile) {
-        const targetModelId =
-          preferredSummaryProfile
-            ? prefs.summaryModelId || targetProfile.defaultModel
-            : isApiProviderId(sess.providerId)
+        const targetModelId = preferredSummaryProfile
+          ? prefs.summaryModelId || targetProfile.defaultModel
+          : isApiProviderId(sess.providerId)
             ? sess.modelId || targetProfile.defaultModel
             : targetProfile.defaultModel;
         const transcript = toCompact
@@ -445,7 +468,9 @@ export async function compactSessionHistory(
             maxToolRounds: 0,
             systemPrompt:
               "你是对话上下文压缩专家。请将历史对话浓缩为简明清晰的中文 Markdown 摘要（包含：核心目标、已达成结论、涉及文件路径与关键代码/数据事实、待跟进事项），控制在 500 字以内，不要客套。",
-            messages: [{ role: "user", content: `请压缩以下 ${toCompact.length} 条对话记录：\n\n${transcript}` }],
+            messages: [
+              { role: "user", content: `请压缩以下 ${toCompact.length} 条对话记录：\n\n${transcript}` },
+            ],
             tools: [],
             executeTool: async () => ({ outputText: "" }),
             signal: abort.signal,

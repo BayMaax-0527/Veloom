@@ -41,7 +41,7 @@
   --vl-border-l1: rgba(255, 255, 255, 0.06);
   --vl-border-l2: rgba(255, 255, 255, 0.12);
   --vl-border-l3: rgba(255, 255, 255, 0.16);
-  --vl-border-l4: rgba(255, 255, 255, 0.20);
+  --vl-border-l4: rgba(255, 255, 255, 0.2);
   --vl-border: var(--vl-border-l3);
   --vl-border-strong: var(--vl-border-l4);
 
@@ -168,31 +168,23 @@
 
   /* ── Capsule & Floating Surfaces (Dark: stroke + surface elevation) ── */
   --vl-capsule-stroke: rgba(255, 255, 255, 0.12);
-  --vl-capsule-shadow-color: rgba(0, 0, 0, 0.30);
+  --vl-capsule-shadow-color: rgba(0, 0, 0, 0.3);
   --vl-capsule-shadow:
-    0 1px 2px rgba(0, 0, 0, 0.34),
-    0 4px 12px -2px rgba(0, 0, 0, 0.42),
+    0 1px 2px rgba(0, 0, 0, 0.34), 0 4px 12px -2px rgba(0, 0, 0, 0.42),
     inset 0 1px 0 rgba(255, 255, 255, 0.08);
   --vl-capsule-shadow-hover:
-    0 2px 5px rgba(0, 0, 0, 0.42),
-    0 6px 16px -3px rgba(0, 0, 0, 0.50),
-    inset 0 1px 0 rgba(255, 255, 255, 0.13);
+    0 2px 5px rgba(0, 0, 0, 0.42), 0 6px 16px -3px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.13);
   --vl-capsule-primary-shadow:
-    0 1px 3px rgba(0, 0, 0, 0.36),
-    0 4px 12px -2px rgba(0, 0, 0, 0.44),
+    0 1px 3px rgba(0, 0, 0, 0.36), 0 4px 12px -2px rgba(0, 0, 0, 0.44),
     inset 0 1px 0 rgba(255, 255, 255, 0.32);
-  --vl-capsule-thumb-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.12),
-    0 1px 2px rgba(0, 0, 0, 0.26);
+  --vl-capsule-thumb-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12), 0 1px 2px rgba(0, 0, 0, 0.26);
 
-  --vl-float-stroke: rgba(255, 255, 255, 0.10);
+  --vl-float-stroke: rgba(255, 255, 255, 0.1);
   --vl-float-shadow:
-    0 2px 8px rgba(0, 0, 0, 0.34),
-    0 12px 32px -4px rgba(0, 0, 0, 0.50),
+    0 2px 8px rgba(0, 0, 0, 0.34), 0 12px 32px -4px rgba(0, 0, 0, 0.5),
     inset 0 1px 0 rgba(255, 255, 255, 0.07);
   --vl-float-card-shadow:
-    0 0 0 0.5px rgba(255, 255, 255, 0.10),
-    0 20px 44px -10px rgba(0, 0, 0, 0.72),
+    0 0 0 0.5px rgba(255, 255, 255, 0.1), 0 20px 44px -10px rgba(0, 0, 0, 0.72),
     0 6px 16px -4px rgba(0, 0, 0, 0.44);
   --vl-input-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.18);
 
@@ -200,14 +192,15 @@
   --vl-shadow-panel-a: rgba(0, 0, 0, 0.34);
   --vl-shadow-panel-b: rgba(0, 0, 0, 0.22);
   --vl-shadow-prominent-a: rgba(0, 0, 0, 0.44);
-  --vl-shadow-prominent-b: rgba(0, 0, 0, 0.30);
-  --vl-shadow-soft-a: rgba(0, 0, 0, 0.30);
-  --vl-shadow-soft-b: rgba(0, 0, 0, 0.20);
+  --vl-shadow-prominent-b: rgba(0, 0, 0, 0.3);
+  --vl-shadow-soft-a: rgba(0, 0, 0, 0.3);
+  --vl-shadow-soft-b: rgba(0, 0, 0, 0.2);
   --vl-elevation-stroke-color: var(--vl-border-l3);
   --vl-elevation-panel:
     var(--vl-elevation-stroke), 0 4px 12px 0 var(--vl-shadow-panel-a), 0 0 20px 0 var(--vl-shadow-panel-b);
   --vl-elevation-prominent:
-    var(--vl-elevation-stroke), 0 8px 24px 0 var(--vl-shadow-prominent-a), 0 0 28px 0 var(--vl-shadow-prominent-b);
+    var(--vl-elevation-stroke), 0 8px 24px 0 var(--vl-shadow-prominent-a),
+    0 0 28px 0 var(--vl-shadow-prominent-b);
   --vl-elevation-soft:
     var(--vl-elevation-stroke), 0 6px 18px 0 var(--vl-shadow-soft-a), 0 0 24px 0 var(--vl-shadow-soft-b);
   --shadow-sm: var(--vl-elevation-soft);
@@ -223,8 +216,7 @@
   --vl-modal-hair: rgba(255, 255, 255, 0.075);
   --vl-modal-stroke: rgba(255, 255, 255, 0.11);
   --vl-modal-shadow:
-    0 0 0 0.5px rgba(255, 255, 255, 0.12),
-    0 32px 78px -14px rgba(0, 0, 0, 0.70),
+    0 0 0 0.5px rgba(255, 255, 255, 0.12), 0 32px 78px -14px rgba(0, 0, 0, 0.7),
     0 10px 24px -6px rgba(0, 0, 0, 0.44);
   --vl-modal-hl-bg: color-mix(in srgb, var(--vl-accent) 21%, transparent);
   --vl-modal-hl-ink: var(--vl-palette-blue-100);
@@ -239,8 +231,7 @@
   --vl-quick-launcher-fg: #161616;
   --vl-quick-launcher-shadow: 0 4px 18px rgba(0, 0, 0, 0.44);
   --vl-quick-panel-shadow:
-    0 0 0 0.5px rgba(255, 255, 255, 0.125),
-    0 26px 64px -14px rgba(0, 0, 0, 0.66),
+    0 0 0 0.5px rgba(255, 255, 255, 0.125), 0 26px 64px -14px rgba(0, 0, 0, 0.66),
     0 8px 22px -6px rgba(0, 0, 0, 0.36);
 
   /* ── Component Tokens: Unified Document & Canvas Stage (Dark) ── */

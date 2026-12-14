@@ -387,7 +387,6 @@ export function estimateModelCostUsd(
   const uncachedInput = totalInput - cached;
   const output = Math.max(0, usage.outputTokens);
   const cachedRate = pricing.cachedInput ?? pricing.input;
-  const usd =
-    (uncachedInput * pricing.input + cached * cachedRate + output * pricing.output) / 1_000_000;
+  const usd = (uncachedInput * pricing.input + cached * cachedRate + output * pricing.output) / 1_000_000;
   return Number.isFinite(usd) ? Math.round(usd * 1_000_000) / 1_000_000 : null;
 }

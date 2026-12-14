@@ -50,7 +50,7 @@ export function resolveSteadyThumbUpdate(
   nextX: number,
   nextW: number,
   shouldAnimate: boolean,
-  activeChanged: boolean,
+  activeChanged: boolean
 ): ThumbRect {
   if (cur.visible && cur.x === nextX && cur.w === nextW) {
     return cur;
@@ -65,7 +65,7 @@ export function resolveSteadyThumbUpdate(
  */
 export function shouldStartCrossRemountGlide(
   previous: StoredThumbSnapshot | undefined,
-  activeId: string,
+  activeId: string
 ): previous is StoredThumbSnapshot {
   return Boolean(previous && previous.activeId !== activeId && previous.w > 0);
 }
@@ -95,7 +95,10 @@ export function ViewFilterStrip({ ariaLabel, groupKey, items, className }: ViewF
   const activeIdRef = useRef(activeId);
   activeIdRef.current = activeId;
   const layoutSignature = items
-    .map((item) => `${item.id}:${item.active ? 1 : 0}:${item.label ?? ""}:${item.count ?? ""}:${item.warnDot ? 1 : 0}`)
+    .map(
+      (item) =>
+        `${item.id}:${item.active ? 1 : 0}:${item.label ?? ""}:${item.count ?? ""}:${item.warnDot ? 1 : 0}`
+    )
     .join("|");
 
   const syncOverflow = useCallback(() => {
@@ -343,9 +346,7 @@ export function ViewFilterStrip({ ariaLabel, groupKey, items, className }: ViewF
                 {IconComp && <IconComp size={item.label ? 13 : 15} />}
                 {item.label && <span>{item.label}</span>}
                 {item.warnDot && <span className="vl-capsule-seg-warn" aria-hidden="true" />}
-                {typeof item.count === "number" && (
-                  <span className="vl-capsule-seg-count">{item.count}</span>
-                )}
+                {typeof item.count === "number" && <span className="vl-capsule-seg-count">{item.count}</span>}
               </button>
             </React.Fragment>
           );

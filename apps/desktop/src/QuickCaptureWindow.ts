@@ -22,9 +22,8 @@ export async function buildQuickInboxWindowContext(
   preferredProjectId?: string | null
 ): Promise<QuickInboxWindowContext> {
   const projects = (rt.db?.listProjects() ?? []).map((p) => ({ id: p.id, name: p.name, path: p.path }));
-  const validPreferred = preferredProjectId && projects.some((p) => p.id === preferredProjectId)
-    ? preferredProjectId
-    : null;
+  const validPreferred =
+    preferredProjectId && projects.some((p) => p.id === preferredProjectId) ? preferredProjectId : null;
   const activeProjectId =
     validPreferred ??
     (rt.activeProjectId && projects.some((p) => p.id === rt.activeProjectId) ? rt.activeProjectId : null) ??
@@ -36,7 +35,9 @@ export async function buildQuickInboxWindowContext(
     activeProjectId,
     activeWorkspaceName: activeWorkspace?.name ?? null,
     activeWorkspacePath: activeWorkspace?.path ?? null,
-    activeEngineLabel: rt.cachedPreferences.loomBackgroundProviderId ? rt.cachedPreferences.loomBackgroundModelId ?? null : rt.cachedPreferences.defaultModelId ?? null,
+    activeEngineLabel: rt.cachedPreferences.loomBackgroundProviderId
+      ? (rt.cachedPreferences.loomBackgroundModelId ?? null)
+      : (rt.cachedPreferences.defaultModelId ?? null),
     theme: resolveEffectiveTheme(rt),
   };
 }

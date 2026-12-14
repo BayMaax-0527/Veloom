@@ -1,10 +1,21 @@
 import { readFile, readdir, realpath, stat } from "node:fs/promises";
 import { basename, isAbsolute, join, relative, sep } from "node:path";
 import { hash } from "../../../packages/context-loom/src/core/Contracts.js";
-import type { PluginCliAuthProbeSpec, PluginDispatchActionSpec, PluginManifest, PluginSenseSourceSpec } from "../../../packages/shared/src/PluginMarketplaceTypes.js";
+import type {
+  PluginCliAuthProbeSpec,
+  PluginDispatchActionSpec,
+  PluginManifest,
+  PluginSenseSourceSpec,
+} from "../../../packages/shared/src/PluginMarketplaceTypes.js";
 import { managedConnectorSearchDirs } from "./ManagedConnectorCli.js";
 import { buildDeclarativeSenseArgv } from "./PluginCliAuth.js";
-import { cliOutput, configuredValue, program, safeConnectorCustomEnv, type Program } from "./CoreConnectorProcess.js";
+import {
+  cliOutput,
+  configuredValue,
+  program,
+  safeConnectorCustomEnv,
+  type Program,
+} from "./CoreConnectorProcess.js";
 import { field, pathValue, payload } from "./CoreConnectorRows.js";
 import {
   loadSkillGuidesForCli,
@@ -12,8 +23,17 @@ import {
   type SkillGuideEntry,
 } from "./CoreAutonomousSensor.js";
 import {
-  ConnectorIssue, ensure, json, option, record,
-  type Capability, type ChatDispatchBindingSpec, type ConnectorHost, type Instance, type Query, type Session,
+  ConnectorIssue,
+  ensure,
+  json,
+  option,
+  record,
+  type Capability,
+  type ChatDispatchBindingSpec,
+  type ConnectorHost,
+  type Instance,
+  type Query,
+  type Session,
 } from "./CoreConnectorSession.js";
 
 export const AUTONOMOUS_SKILLS_TOOL = "autonomous_skills";
@@ -28,7 +48,7 @@ export interface CliTarget extends Instance {
   chatDispatchAction?: { actionName: string; chatIdPattern?: string };
   skillGuides: SkillGuideEntry[];
   scopes: ReadonlyMap<string, string>;
-  settings: Record<string,string>;
+  settings: Record<string, string>;
   probe?: PluginCliAuthProbeSpec;
   versionArgs: string[];
 }
@@ -39,22 +59,32 @@ function inside(root: string, path: string) {
 }
 /** Match against a host-shipped template when one exists; otherwise allow user-installed
  * enabled CLI plugins that have installed Skills or valid read declarations. */
-async function trustedSource(host: ConnectorHost, plugin: PluginManifest): Promise<{ manifest: PluginManifest; bundled: boolean }> {
+async function trustedSource(
+  host: ConnectorHost,
+  plugin: PluginManifest
+): Promise<{ manifest: PluginManifest; bundled: boolean }> {
   const matches: PluginManifest[] = [];
   try {
     const bundled = await realpath(host.bundledPluginsDir);
     const templates = join(bundled, "templates");
-    const files = plugin.bundled ? [plugin.path] : (await readdir(templates, { withFileTypes: true }).catch(() => []))
-      .filter(d => d.isDirectory()).map(d => join(templates, d.name, "plugin.json"));
+    const files = plugin.bundled
+      ? [plugin.path]
+      : (await readdir(templates, { withFileTypes: true }).catch(() => []))
+          .filter((d) => d.isDirectory())
+          .map((d) => join(templates, d.name, "plugin.json"));
     for (const file of files) {
       try {
         const actual = await realpath(file);
         if (!inside(bundled, actual) || (await stat(actual)).size > 256000) continue;
         const source = JSON.parse(await readFile(actual, "utf8")) as PluginManifest;
         if (source.id === plugin.id) matches.push(source);
-      } catch { /* Missing or malformed declarations are not authority. */ }
+      } catch {
+        /* Missing or malformed declarations are not authority. */
+      }
     }
-  } catch { /* Bundled directory unavailable in test or custom environment */ }
+  } catch {
+    /* Bundled directory unavailable in test or custom environment */
+  }
   if (matches.length === 1) return { manifest: matches[0], bundled: true };
   if (matches.length > 1) ensure(false, "未找到唯一的内置只读插件声明");
   // User-installed enabled CLI plugin with matching installed skills (non-bundled)
@@ -66,88 +96,142 @@ function safeArg(value: unknown): value is string {
   return configuredValue(value) && (value as string).length <= 1024 && !/^[-@]|\s$|^\s/.test(value as string);
 }
 function settingNames(argv: string[]) {
-  return argv.flatMap(arg => [...arg.matchAll(/\{\{setting\.([a-zA-Z0-9_]+)\}\}/g)].map(match => match[1]));
+  return argv.flatMap((arg) =>
+    [...arg.matchAll(/\{\{setting\.([a-zA-Z0-9_]+)\}\}/g)].map((match) => match[1])
+  );
 }
 function supports(args: string[], name: string) {
-  return args.some(arg => arg.includes("{{" + name + "}}"));
+  return args.some((arg) => arg.includes("{{" + name + "}}"));
 }
-export async function prepareCli(host: ConnectorHost, source: Omit<Instance,"local">, plugin: PluginManifest): Promise<CliTarget> {
+export async function prepareCli(
+  host: ConnectorHost,
+  source: Omit<Instance, "local">,
+  plugin: PluginManifest
+): Promise<CliTarget> {
   ensure(plugin.enabled && plugin.cli?.command, "插件没有声明可读取的程序");
   const [{ manifest: trusted, bundled }, skillGuides] = await Promise.all([
     trustedSource(host, plugin),
     loadSkillGuidesForCli(host, plugin),
   ]);
-  ensure((plugin.senseSources?.length ?? 0) > 0 || skillGuides.length > 0, "插件没有声明可读取的来源或匹配的本地技能");
+  ensure(
+    (plugin.senseSources?.length ?? 0) > 0 || skillGuides.length > 0,
+    "插件没有声明可读取的来源或匹配的本地技能"
+  );
   const probe = trusted.cli?.authProbe;
   const versionArgs = trusted.cli?.versionArgs?.length ? trusted.cli.versionArgs : ["--version"];
   if (bundled) {
     const trustedCommand = trusted.cli?.command?.trim() ?? "";
     const pluginCommand = plugin.cli.command.trim();
-    const sameBaseCommand = trustedCommand === pluginCommand || basename(pluginCommand) === basename(trustedCommand);
+    const sameBaseCommand =
+      trustedCommand === pluginCommand || basename(pluginCommand) === basename(trustedCommand);
     const probeValid = probe
-      ? Boolean(probe.authenticatedPath && probe.statusArgs?.length && hash(probe) === hash(plugin.cli.authProbe))
+      ? Boolean(
+          probe.authenticatedPath && probe.statusArgs?.length && hash(probe) === hash(plugin.cli.authProbe)
+        )
       : plugin.cli.authProbe === undefined;
-    ensure(trusted.version === plugin.version && sameBaseCommand && probeValid &&
-      Boolean(trusted.cli?.versionArgs?.length) &&
-      hash(trusted.cli?.versionArgs) === hash(plugin.cli.versionArgs),
-      "插件程序、版本或账号检查声明未通过核对");
+    ensure(
+      trusted.version === plugin.version &&
+        sameBaseCommand &&
+        probeValid &&
+        Boolean(trusted.cli?.versionArgs?.length) &&
+        hash(trusted.cli?.versionArgs) === hash(plugin.cli.versionArgs),
+      "插件程序、版本或账号检查声明未通过核对"
+    );
   }
   const settings = plugin.settings ?? {};
-  const selectedSettings = (keys: Iterable<string>) => Object.fromEntries([...keys].map(k => [k, settings[k] ?? ""]));
-  const keys = new Set<string>(probe ? settingNames([...probe.statusArgs, ...probe.profileListArgs ?? []]) : []);
+  const selectedSettings = (keys: Iterable<string>) =>
+    Object.fromEntries([...keys].map((k) => [k, settings[k] ?? ""]));
+  const keys = new Set<string>(
+    probe ? settingNames([...probe.statusArgs, ...(probe.profileListArgs ?? [])]) : []
+  );
   if (probe?.profileSettingKey) keys.add(probe.profileSettingKey);
   const auth = selectedSettings(keys);
-  const inputs = new Map<string, Record<string,string>>();
+  const inputs = new Map<string, Record<string, string>>();
   const specs: ReadSpec[] = [];
   const declarations: ReadSpec[] = bundled ? (trusted.senseSources ?? []) : [];
   for (const spec of declarations) {
-    const selected = (plugin.senseSources ?? []).filter(other => other.senseId === spec.senseId);
+    const selected = (plugin.senseSources ?? []).filter((other) => other.senseId === spec.senseId);
     if (selected.length !== 1 || hash(selected[0]) !== hash(spec)) continue;
-    const operations = [spec.argsTemplate, spec.detailArgsTemplate, spec.metadataArgsTemplate]
-      .filter((args): args is string[] => !!args?.length);
-    const required = [...spec.requiredSettings ?? [], ...operations.flatMap(settingNames)];
-    if (!required.every(key => safeArg(settings[key]))) continue;
-    if (probe?.profileListArgs?.length &&
-        (!supports(probe.statusArgs, "profile") || operations.some(args => !supports(args,"profile")))) continue;
+    const operations = [spec.argsTemplate, spec.detailArgsTemplate, spec.metadataArgsTemplate].filter(
+      (args): args is string[] => !!args?.length
+    );
+    const required = [...(spec.requiredSettings ?? []), ...operations.flatMap(settingNames)];
+    if (!required.every((key) => safeArg(settings[key]))) continue;
+    if (
+      probe?.profileListArgs?.length &&
+      (!supports(probe.statusArgs, "profile") || operations.some((args) => !supports(args, "profile")))
+    )
+      continue;
     if (spec.detailArgsTemplate?.length && !supports(spec.detailArgsTemplate, "itemId")) continue;
     if (spec.numberedPageArg && !/^--[a-z0-9-]+$/i.test(spec.numberedPageArg)) continue;
     for (const key of required) keys.add(key);
     inputs.set(spec.senseId, selectedSettings(required));
     specs.push(spec);
   }
-  ensure(specs.length > 0 || skillGuides.length > 0, "没有范围完整且与内置声明一致的只读来源，请核对插件设置");
+  ensure(
+    specs.length > 0 || skillGuides.length > 0,
+    "没有范围完整且与内置声明一致的只读来源，请核对插件设置"
+  );
   // Another connector's private installation must not override a binary with the same name.
-  const dirs = managedConnectorSearchDirs(host.dataDir).filter(path =>
-    basename(path) === "plugin-cli-runtime" || "veloom.connector." + basename(path) === trusted.id);
-  const configuredCmd = typeof settings.cliCommand === "string" && settings.cliCommand.trim()
-    ? settings.cliCommand.trim()
-    : plugin.cli.command;
+  const dirs = managedConnectorSearchDirs(host.dataDir).filter(
+    (path) => basename(path) === "plugin-cli-runtime" || "veloom.connector." + basename(path) === trusted.id
+  );
+  const configuredCmd =
+    typeof settings.cliCommand === "string" && settings.cliCommand.trim()
+      ? settings.cliCommand.trim()
+      : plugin.cli.command;
   // Allow user-configured cliCommand override when it resolves to the same expected binary basename
-  const effectiveCmd = basename(configuredCmd) === basename(plugin.cli.command) ? configuredCmd : plugin.cli.command;
+  const effectiveCmd =
+    basename(configuredCmd) === basename(plugin.cli.command) ? configuredCmd : plugin.cli.command;
   const customEnv = safeConnectorCustomEnv(host.cachedPreferences?.runtimeEnv?.customVars);
   const proc = await program(effectiveCmd, [], customEnv, dirs);
   const dispatchSpecs: PluginDispatchActionSpec[] = bundled
     ? (trusted.dispatchActions ?? [])
     : (plugin.dispatchActions ?? []);
-  const chatAction = dispatchSpecs.find(d => {
-    const names = d.params.map(p => p.name);
-    const reqs = d.params.filter(p => p.required).map(p => p.name);
+  const chatAction = dispatchSpecs.find((d) => {
+    const names = d.params.map((p) => p.name);
+    const reqs = d.params.filter((p) => p.required).map((p) => p.name);
     const draftField = d.draftParam || (names.includes("text") ? "text" : "");
-    return names.includes("chatId") && Boolean(draftField) && reqs.every(r => r === "chatId" || r === draftField);
+    return (
+      names.includes("chatId") && Boolean(draftField) && reqs.every((r) => r === "chatId" || r === draftField)
+    );
   });
-  const chatIdParam = chatAction?.params.find(p => p.name === "chatId");
+  const chatIdParam = chatAction?.params.find((p) => p.name === "chatId");
   // Credentials and executable are shared. A parameter for a group is not part
   // of an unrelated task grant, even when both use the same installed CLI.
-  const shared = hash("cli", plugin.id, plugin.version, plugin.path, proc.stamp, probe ?? null, versionArgs, auth);
-  const scopes = new Map(specs.map(spec => [spec.senseId, hash(shared, spec, inputs.get(spec.senseId))]));
+  const shared = hash(
+    "cli",
+    plugin.id,
+    plugin.version,
+    plugin.path,
+    proc.stamp,
+    probe ?? null,
+    versionArgs,
+    auth
+  );
+  const scopes = new Map(specs.map((spec) => [spec.senseId, hash(shared, spec, inputs.get(spec.senseId))]));
   if (skillGuides.length > 0) {
-    scopes.set(AUTONOMOUS_SKILLS_TOOL, hash(shared, AUTONOMOUS_SKILLS_TOOL, skillGuidesFingerprint(skillGuides)));
+    scopes.set(
+      AUTONOMOUS_SKILLS_TOOL,
+      hash(shared, AUTONOMOUS_SKILLS_TOOL, skillGuidesFingerprint(skillGuides))
+    );
   }
   return {
-    ...source, kind: "cli", pluginId: plugin.id, process: proc, commandBase: basename(plugin.cli.command),
-    ...(chatAction ? { chatDispatchAction: { actionName: chatAction.actionName, chatIdPattern: chatIdParam?.pattern } } : {}),
-    settings: selectedSettings(keys), probe, specs, skillGuides, versionArgs,
-    local: hash([...scopes]), scopes,
+    ...source,
+    kind: "cli",
+    pluginId: plugin.id,
+    process: proc,
+    commandBase: basename(plugin.cli.command),
+    ...(chatAction
+      ? { chatDispatchAction: { actionName: chatAction.actionName, chatIdPattern: chatIdParam?.pattern } }
+      : {}),
+    settings: selectedSettings(keys),
+    probe,
+    specs,
+    skillGuides,
+    versionArgs,
+    local: hash([...scopes]),
+    scopes,
   };
 }
 
@@ -156,10 +240,22 @@ function argv(source: CliTarget, args: string[], profile?: string, input?: Query
   if (itemId !== undefined) ensure(safeArg(itemId), "详情编号不能作为只读参数");
   if (input?.cursor) ensure(safeArg(input.cursor), "分页游标不能作为只读参数");
   if (supports(args, "profile")) ensure(safeArg(profile), "请明确选择授权账号");
-  ensure(args.every(arg => !arg.replace(/\{\{(?:profile|fromIso|untilIso|itemId|cursor|page|setting\.[a-zA-Z0-9_]+)\}\}/g, "").includes("{{")),
-    "插件读取参数未识别");
+  ensure(
+    args.every(
+      (arg) =>
+        !arg
+          .replace(/\{\{(?:profile|fromIso|untilIso|itemId|cursor|page|setting\.[a-zA-Z0-9_]+)\}\}/g, "")
+          .includes("{{")
+    ),
+    "插件读取参数未识别"
+  );
   return buildDeclarativeSenseArgv(args, {
-    fromIso: input?.from, untilIso: input?.until, page: input?.page, cursor: input?.cursor, profile, itemId,
+    fromIso: input?.from,
+    untilIso: input?.until,
+    page: input?.page,
+    cursor: input?.cursor,
+    profile,
+    itemId,
     settings: source.settings,
   });
 }
@@ -169,9 +265,9 @@ async function profiles(source: CliTarget, session: Session, selected?: string) 
   const response = json(await cliOutput(session, source.process, argv(source, probe.profileListArgs)));
   const data = payload(response);
   const path = probe.profileItemsPath || "profiles";
-  const rows = Array.isArray(data) ? data : pathValue(data, path) ?? pathValue(response, path);
+  const rows = Array.isArray(data) ? data : (pathValue(data, path) ?? pathValue(response, path));
   ensure(Array.isArray(rows) && rows.length > 0, "没有可核实的已登录账号，请先在前台登录");
-  const ids = rows.map(row => field(row, probe.profileIdPath || "profile"));
+  const ids = rows.map((row) => field(row, probe.profileIdPath || "profile"));
   ensure(ids.every(safeArg) && new Set(ids).size === ids.length, "插件返回了空账号或重名账号");
   const defaultProfile = probe.profileSettingKey
     ? source.settings[probe.profileSettingKey]?.trim()
@@ -194,8 +290,10 @@ async function status(source: CliTarget, session: Session, profile: string) {
   const data = payload(raw);
   const ok = pathValue(data, probe.authenticatedPath) ?? pathValue(raw, probe.authenticatedPath);
   const canAutoRefresh = record(data) && data.refresh_token_valid === true;
-  ensure(record(data) && ok === true && ((data.token_valid !== false && data.expired !== true) || canAutoRefresh),
-    "账号未授权或授权过期，请先在前台登录");
+  ensure(
+    record(data) && ok === true && ((data.token_valid !== false && data.expired !== true) || canAutoRefresh),
+    "账号未授权或授权过期，请先在前台登录"
+  );
   const profileId = field(data, "profile|profileId|profile_id");
   const user = field(data, "accountId|account_id|userId|user_id|openId|open_id|user.id|account");
   const tenant = field(data, "tenantId|tenant_id|tenant_key|corpId|corp_id");
@@ -219,8 +317,13 @@ export async function openCli(source: CliTarget, session: Session, selected?: st
   const profileFlag = inferProfileFlag(source.probe);
   for (const profile of await profiles(source, session, selected)) {
     let actor: Awaited<ReturnType<typeof status>>;
-    try { actor = await status(source, session, profile); }
-    catch (error) { session.check(); if (selected) throw error; continue; }
+    try {
+      actor = await status(source, session, profile);
+    } catch (error) {
+      session.check();
+      if (selected) throw error;
+      continue;
+    }
     if (selected) ensure(actor.account === selected, "选定账号与当前插件身份不符");
     const verifyActor = async () => {
       try {
@@ -244,10 +347,18 @@ export async function openCli(source: CliTarget, session: Session, selected?: st
     for (const spec of source.specs) {
       const settings = settingNames(spec.argsTemplate);
       const metadata = spec.metadataArgsTemplate ?? [];
-      const events = supports(metadata, "fromIso") && supports(metadata, "untilIso") &&
-        settings.every(key => settingNames(metadata).includes(key));
-      const seen = option({ ...source, local: source.scopes.get(spec.senseId)! }, spec.senseId,
-        actor.account, [version, actor.fingerprint, spec], events, spec.label);
+      const events =
+        supports(metadata, "fromIso") &&
+        supports(metadata, "untilIso") &&
+        settings.every((key) => settingNames(metadata).includes(key));
+      const seen = option(
+        { ...source, local: source.scopes.get(spec.senseId)! },
+        spec.senseId,
+        actor.account,
+        [version, actor.fingerprint, spec],
+        events,
+        spec.label
+      );
       const scope = spec.threadPath && settings.length === 1 ? source.settings[settings[0]] : undefined;
       const chatDispatch: ChatDispatchBindingSpec | undefined =
         source.chatDispatchAction && spec.threadPath
@@ -255,13 +366,20 @@ export async function openCli(source: CliTarget, session: Session, selected?: st
               pluginId: source.pluginId,
               actionName: source.chatDispatchAction.actionName,
               ...(profile ? { profile } : {}),
-              ...(source.chatDispatchAction.chatIdPattern ? { chatIdPattern: source.chatDispatchAction.chatIdPattern } : {}),
+              ...(source.chatDispatchAction.chatIdPattern
+                ? { chatIdPattern: source.chatDispatchAction.chatIdPattern }
+                : {}),
             }
           : undefined;
       capabilities.push({
-        option: seen, paths: spec, scope, ...(chatDispatch ? { chatDispatch } : {}),
-        cost: 3, maxPages: Math.min(10, Math.max(1, spec.maxPages ?? 5)),
-        cursor: supports(spec.argsTemplate, "cursor"), numbered: !!spec.numberedPageArg,
+        option: seen,
+        paths: spec,
+        scope,
+        ...(chatDispatch ? { chatDispatch } : {}),
+        cost: 3,
+        maxPages: Math.min(10, Math.max(1, spec.maxPages ?? 5)),
+        cursor: supports(spec.argsTemplate, "cursor"),
+        numbered: !!spec.numberedPageArg,
         async list(input) {
           const template = input.metadataOnly ? spec.metadataArgsTemplate : spec.argsTemplate;
           ensure(template?.length, "该插件未声明只读变化元数据");
@@ -269,8 +387,9 @@ export async function openCli(source: CliTarget, session: Session, selected?: st
           if (spec.numberedPageArg) args.push(spec.numberedPageArg, String(input.page));
           return command(args);
         },
-        detail: spec.detailArgsTemplate?.length ? (id, input) =>
-          command(argv(source, spec.detailArgsTemplate!, profile, input, id)) : undefined,
+        detail: spec.detailArgsTemplate?.length
+          ? (id, input) => command(argv(source, spec.detailArgsTemplate!, profile, input, id))
+          : undefined,
       });
     }
     if (source.skillGuides.length > 0 && source.scopes.has(AUTONOMOUS_SKILLS_TOOL)) {
@@ -288,7 +407,9 @@ export async function openCli(source: CliTarget, session: Session, selected?: st
             pluginId: source.pluginId,
             actionName: source.chatDispatchAction.actionName,
             ...(profile ? { profile } : {}),
-            ...(source.chatDispatchAction.chatIdPattern ? { chatIdPattern: source.chatDispatchAction.chatIdPattern } : {}),
+            ...(source.chatDispatchAction.chatIdPattern
+              ? { chatIdPattern: source.chatDispatchAction.chatIdPattern }
+              : {}),
           }
         : undefined;
       capabilities.push({

@@ -36,7 +36,9 @@ export function extractContentBlockText(block?: acp.ContentBlock | null): string
   return "";
 }
 
-export function extractLocations(locations?: acp.ToolCallLocation[] | null): ToolCallLocationItem[] | undefined {
+export function extractLocations(
+  locations?: acp.ToolCallLocation[] | null
+): ToolCallLocationItem[] | undefined {
   if (!Array.isArray(locations) || locations.length === 0) return undefined;
   const result: ToolCallLocationItem[] = [];
   for (const loc of locations) {
@@ -63,7 +65,10 @@ export function formatCompactUnknown(value: unknown, maxChars: number): string |
 }
 
 export function extractSafeToolImage(
-  block: { type?: unknown; data?: unknown; uri?: unknown; url?: unknown; mimeType?: unknown; alt?: unknown } | null | undefined,
+  block:
+    | { type?: unknown; data?: unknown; uri?: unknown; url?: unknown; mimeType?: unknown; alt?: unknown }
+    | null
+    | undefined,
   images: ToolCallImagePreview[],
   textParts: string[]
 ): boolean {
@@ -75,7 +80,8 @@ export function extractSafeToolImage(
   }
 
   const rawDataField = typeof block.data === "string" ? block.data : "";
-  const rawUrlField = typeof block.uri === "string" ? block.uri : typeof block.url === "string" ? block.url : "";
+  const rawUrlField =
+    typeof block.uri === "string" ? block.uri : typeof block.url === "string" ? block.url : "";
 
   if (rawDataField.length > MAX_TOOL_OUTPUT_IMAGE_BASE64_CHARS + 128) {
     textParts.push("[图片（体积过大，已省略预览）]");
@@ -142,9 +148,10 @@ function extractMcpRawOutputContent(
 ): boolean {
   if (!rawOutput || typeof rawOutput !== "object" || Array.isArray(rawOutput)) return false;
   const rec = rawOutput as Record<string, unknown>;
-  const resultObj = rec.result && typeof rec.result === "object" && !Array.isArray(rec.result)
-    ? (rec.result as Record<string, unknown>)
-    : null;
+  const resultObj =
+    rec.result && typeof rec.result === "object" && !Array.isArray(rec.result)
+      ? (rec.result as Record<string, unknown>)
+      : null;
   const mcpBlocks = Array.isArray(resultObj?.content)
     ? resultObj.content
     : Array.isArray(rec.content)
@@ -191,7 +198,9 @@ export function extractToolOutputs(
     for (const item of content) {
       if (!item || typeof item !== "object") continue;
       if (item.type === "content") {
-        const inner = item.content as { type?: unknown; data?: unknown; uri?: unknown; mimeType?: unknown } | undefined;
+        const inner = item.content as
+          | { type?: unknown; data?: unknown; uri?: unknown; mimeType?: unknown }
+          | undefined;
         if (inner && inner.type === "image") {
           extractSafeToolImage(inner, images, textParts);
         } else {
@@ -210,9 +219,10 @@ export function extractToolOutputs(
     }
   }
 
-  const parsedMcpRaw = textParts.length === 0 && images.length === 0
-    ? extractMcpRawOutputContent(rawOutput, textParts, images)
-    : false;
+  const parsedMcpRaw =
+    textParts.length === 0 && images.length === 0
+      ? extractMcpRawOutputContent(rawOutput, textParts, images)
+      : false;
 
   let outputPreview: string | undefined;
   if (textParts.length > 0) {

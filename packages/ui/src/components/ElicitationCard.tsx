@@ -41,7 +41,9 @@ function parseFreeformArrayText(raw: string): string[] {
     .filter(Boolean);
 }
 
-export function buildInitialDraft(fields: ElicitationFieldSpec[] | undefined): Record<string, FormDraftValue> {
+export function buildInitialDraft(
+  fields: ElicitationFieldSpec[] | undefined
+): Record<string, FormDraftValue> {
   const next: Record<string, FormDraftValue> = {};
   for (const field of fields ?? []) {
     if (field.type === "boolean") {
@@ -177,7 +179,9 @@ export function validateAndCollect(
   return { ok: true, content };
 }
 
-function inspectDisplayUrl(rawUrl: string | undefined): { host: string; isPunycode: boolean; href: string } | null {
+function inspectDisplayUrl(
+  rawUrl: string | undefined
+): { host: string; isPunycode: boolean; href: string } | null {
   if (!rawUrl) return null;
   try {
     const parsed = new URL(rawUrl);
@@ -278,7 +282,10 @@ export function ElicitationCard({
               <span className="elicit-url-origin-label">目标域名</span>
               <strong className="elicit-url-host">{parsedUrl.host}</strong>
               {parsedUrl.isPunycode && (
-                <span className="elicit-url-punycode-warn" title="国际化域名已转码为 ASCII Punycode，请仔细核对域名真实性">
+                <span
+                  className="elicit-url-punycode-warn"
+                  title="国际化域名已转码为 ASCII Punycode，请仔细核对域名真实性"
+                >
                   <AlertTriangle size={12} />
                   IDN 转码域名
                 </span>
@@ -299,7 +306,9 @@ export function ElicitationCard({
           </div>
         )}
         {openedExternal && (
-          <div className="elicit-hint">已在系统浏览器中打开授权页，完成后请点击下方「已完成并继续」或等待自动回调。</div>
+          <div className="elicit-hint">
+            已在系统浏览器中打开授权页，完成后请点击下方「已完成并继续」或等待自动回调。
+          </div>
         )}
         {error && <div className="elicit-error">{error}</div>}
         <div className="perm-actions">
@@ -440,7 +449,9 @@ export function ElicitationCard({
                           aria-pressed={selected}
                           disabled={submitting}
                           className={`elicit-option-chip${selected ? " is-selected" : ""}`}
-                          onClick={() => updateField(field.name, !field.required && selected ? "" : opt.value)}
+                          onClick={() =>
+                            updateField(field.name, !field.required && selected ? "" : opt.value)
+                          }
                         >
                           <span>{opt.label}</span>
                           {opt.description && <span className="elicit-option-desc">{opt.description}</span>}
@@ -492,7 +503,9 @@ export function ElicitationCard({
               <input
                 id={fieldId}
                 type={inputType}
-                inputMode={field.type === "integer" ? "numeric" : field.type === "number" ? "decimal" : undefined}
+                inputMode={
+                  field.type === "integer" ? "numeric" : field.type === "number" ? "decimal" : undefined
+                }
                 className="elicit-input"
                 value={typeof val === "string" ? val : ""}
                 disabled={submitting}

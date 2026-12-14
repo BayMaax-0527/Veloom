@@ -6,7 +6,9 @@ import {
   type BuildTitlebarBreadcrumbsInput,
 } from "../packages/ui/src/app/AppTitlebarBreadcrumbs.js";
 
-function makeBaseInput(overrides: Partial<BuildTitlebarBreadcrumbsInput> = {}): BuildTitlebarBreadcrumbsInput {
+function makeBaseInput(
+  overrides: Partial<BuildTitlebarBreadcrumbsInput> = {}
+): BuildTitlebarBreadcrumbsInput {
   return {
     navTab: "space",
     activeProject: { name: "个人工作区", path: "/tmp/workspace" },
@@ -30,32 +32,60 @@ function makeBaseInput(overrides: Partial<BuildTitlebarBreadcrumbsInput> = {}): 
 
 test("buildTitlebarBreadcrumbs keeps root views single-level without repeating capsule filters", () => {
   const spaceRoot = buildTitlebarBreadcrumbs(makeBaseInput({ navTab: "space", spaceCategory: "markdown" }));
-  assert.deepEqual(spaceRoot.items.map((i) => i.label), ["空间"]);
+  assert.deepEqual(
+    spaceRoot.items.map((i) => i.label),
+    ["空间"]
+  );
   assert.equal(spaceRoot.items[0].onClick, undefined);
   assert.equal(spaceRoot.items[0].title, "/tmp/workspace");
 
   const todoRoot = buildTitlebarBreadcrumbs(makeBaseInput({ navTab: "todo" }));
-  assert.deepEqual(todoRoot.items.map((i) => i.label), ["待办"]);
+  assert.deepEqual(
+    todoRoot.items.map((i) => i.label),
+    ["待办"]
+  );
 
   const loomGraph = buildTitlebarBreadcrumbs(makeBaseInput({ navTab: "loom", loomSubView: "graph" }));
-  assert.deepEqual(loomGraph.items.map((i) => i.label), ["脉络"]);
+  assert.deepEqual(
+    loomGraph.items.map((i) => i.label),
+    ["脉络"]
+  );
 
   const loomDocsList = buildTitlebarBreadcrumbs(makeBaseInput({ navTab: "loom", loomSubView: "docs" }));
-  assert.deepEqual(loomDocsList.items.map((i) => i.label), ["脉络"]);
+  assert.deepEqual(
+    loomDocsList.items.map((i) => i.label),
+    ["脉络"]
+  );
 
   const schedules = buildTitlebarBreadcrumbs(makeBaseInput({ navTab: "schedules" }));
-  assert.deepEqual(schedules.items.map((i) => i.label), ["定时任务"]);
+  assert.deepEqual(
+    schedules.items.map((i) => i.label),
+    ["定时任务"]
+  );
 
-  const pluginsHome = buildTitlebarBreadcrumbs(makeBaseInput({ navTab: "plugins", pluginsNavView: { kind: "marketplace" } }));
-  assert.deepEqual(pluginsHome.items.map((i) => i.label), ["插件"]);
+  const pluginsHome = buildTitlebarBreadcrumbs(
+    makeBaseInput({ navTab: "plugins", pluginsNavView: { kind: "marketplace" } })
+  );
+  assert.deepEqual(
+    pluginsHome.items.map((i) => i.label),
+    ["插件"]
+  );
 
-  const pluginsSkills = buildTitlebarBreadcrumbs(makeBaseInput({ navTab: "plugins", pluginsNavView: { kind: "skills" } }));
-  assert.deepEqual(pluginsSkills.items.map((i) => i.label), ["插件"]);
+  const pluginsSkills = buildTitlebarBreadcrumbs(
+    makeBaseInput({ navTab: "plugins", pluginsNavView: { kind: "skills" } })
+  );
+  assert.deepEqual(
+    pluginsSkills.items.map((i) => i.label),
+    ["插件"]
+  );
 
   const pluginsInstalled = buildTitlebarBreadcrumbs(
-    makeBaseInput({ navTab: "plugins", pluginsNavView: { kind: "installed", groupId: "common" } }),
+    makeBaseInput({ navTab: "plugins", pluginsNavView: { kind: "installed", groupId: "common" } })
   );
-  assert.deepEqual(pluginsInstalled.items.map((i) => i.label), ["插件"]);
+  assert.deepEqual(
+    pluginsInstalled.items.map((i) => i.label),
+    ["插件"]
+  );
 });
 
 test("buildTitlebarBreadcrumbs builds clickable ancestor paths for nested Space, Todo, Loom, and Plugins pages", () => {
@@ -66,9 +96,12 @@ test("buildTitlebarBreadcrumbs builds clickable ancestor paths for nested Space,
       spaceCategory: "markdown",
       spaceLocation: { path: "对话归档/2026/测试.md", directory: false },
       onBrowseSpaceBreadcrumb: (path, cat) => spaceCalls.push([path, cat]),
-    }),
+    })
   );
-  assert.deepEqual(nestedFile.items.map((i) => i.label), ["空间", "对话归档", "2026", "测试.md"]);
+  assert.deepEqual(
+    nestedFile.items.map((i) => i.label),
+    ["空间", "对话归档", "2026", "测试.md"]
+  );
   assert.equal(typeof nestedFile.items[0].onClick, "function");
   assert.equal(typeof nestedFile.items[1].onClick, "function");
   assert.equal(typeof nestedFile.items[2].onClick, "function");
@@ -84,16 +117,34 @@ test("buildTitlebarBreadcrumbs builds clickable ancestor paths for nested Space,
 
   let todoReturned = 0;
   const todoCreate = buildTitlebarBreadcrumbs(
-    makeBaseInput({ navTab: "todo", todoCreating: true, onReturnTodoList: () => { todoReturned += 1; } }),
+    makeBaseInput({
+      navTab: "todo",
+      todoCreating: true,
+      onReturnTodoList: () => {
+        todoReturned += 1;
+      },
+    })
   );
-  assert.deepEqual(todoCreate.items.map((i) => i.label), ["待办", "新建待办"]);
+  assert.deepEqual(
+    todoCreate.items.map((i) => i.label),
+    ["待办", "新建待办"]
+  );
   todoCreate.items[0].onClick?.();
   assert.equal(todoReturned, 1);
 
   const todoDetail = buildTitlebarBreadcrumbs(
-    makeBaseInput({ navTab: "todo", todoSelectedTitle: "整理周报", onReturnTodoList: () => { todoReturned += 1; } }),
+    makeBaseInput({
+      navTab: "todo",
+      todoSelectedTitle: "整理周报",
+      onReturnTodoList: () => {
+        todoReturned += 1;
+      },
+    })
   );
-  assert.deepEqual(todoDetail.items.map((i) => i.label), ["待办", "整理周报"]);
+  assert.deepEqual(
+    todoDetail.items.map((i) => i.label),
+    ["待办", "整理周报"]
+  );
   todoDetail.items[0].onClick?.();
   assert.equal(todoReturned, 2);
 
@@ -103,10 +154,15 @@ test("buildTitlebarBreadcrumbs builds clickable ancestor paths for nested Space,
       navTab: "loom",
       loomSubView: "docs",
       loomSelectedDocId: "doc-1",
-      onReturnLoomHome: () => { loomReturned += 1; },
-    }),
+      onReturnLoomHome: () => {
+        loomReturned += 1;
+      },
+    })
   );
-  assert.deepEqual(loomDoc.items.map((i) => i.label), ["脉络", "架构笔记"]);
+  assert.deepEqual(
+    loomDoc.items.map((i) => i.label),
+    ["脉络", "架构笔记"]
+  );
   loomDoc.items[0].onClick?.();
   assert.equal(loomReturned, 1);
 
@@ -115,10 +171,15 @@ test("buildTitlebarBreadcrumbs builds clickable ancestor paths for nested Space,
     makeBaseInput({
       navTab: "plugins",
       pluginsNavView: { kind: "marketplace", category: "设计协作" },
-      onOpenPluginHome: () => { pluginReturned += 1; },
-    }),
+      onOpenPluginHome: () => {
+        pluginReturned += 1;
+      },
+    })
   );
-  assert.deepEqual(pluginCategory.items.map((i) => i.label), ["插件", "设计协作"]);
+  assert.deepEqual(
+    pluginCategory.items.map((i) => i.label),
+    ["插件", "设计协作"]
+  );
   pluginCategory.items[0].onClick?.();
   assert.equal(pluginReturned, 1);
 
@@ -126,10 +187,15 @@ test("buildTitlebarBreadcrumbs builds clickable ancestor paths for nested Space,
     makeBaseInput({
       navTab: "plugins",
       pluginsNavView: { kind: "detail", itemKey: "figma" },
-      onOpenPluginHome: () => { pluginReturned += 1; },
-    }),
+      onOpenPluginHome: () => {
+        pluginReturned += 1;
+      },
+    })
   );
-  assert.deepEqual(pluginDetail.items.map((i) => i.label), ["插件", "Figma"]);
+  assert.deepEqual(
+    pluginDetail.items.map((i) => i.label),
+    ["插件", "Figma"]
+  );
   pluginDetail.items[0].onClick?.();
   assert.equal(pluginReturned, 2);
 });
@@ -147,21 +213,32 @@ test("AppTitlebar hides the right-pane toggle on non-chat tabs and Quick Capture
   assert.doesNotMatch(titlebarSrc, /aria-label="新建对话"/);
   const leadingSection = titlebarSrc.slice(
     titlebarSrc.indexOf('className="vl-window-leading"'),
-    titlebarSrc.indexOf('className="vl-window-location"'),
+    titlebarSrc.indexOf('className="vl-window-location"')
   );
   const actionsSection = titlebarSrc.slice(titlebarSrc.indexOf('className="vl-window-actions"'));
-  assert.match(leadingSection, /sidebarCollapsed && !rightbarFullscreen && onOpenQuickCapture[\s\S]*aria-label="快捷收集"[\s\S]*<Inbox/);
+  assert.match(
+    leadingSection,
+    /sidebarCollapsed && !rightbarFullscreen && onOpenQuickCapture[\s\S]*aria-label="快捷收集"[\s\S]*<Inbox/
+  );
   assert.doesNotMatch(actionsSection, /onOpenQuickCapture/);
   const footerSection = sidebarSrc.slice(sidebarSrc.indexOf('className="vl-sidebar-footer"'));
   assert.match(footerSection, /aria-label="快捷收集"[\s\S]*<Inbox/);
 });
 
-test("Loom and task breadcrumbs do not copy a sensitive title into labels or tooltips",()=>{
-  const title="密钥：EXAMPLE_PRIVATE_FIXTURE";
-  const loom=buildTitlebarBreadcrumbs(makeBaseInput({navTab:"loom",loomSubView:"matters",loomSelectedDocId:"track:1",
-    loom2Snapshot:{docs:[],matters:[{id:"track:1",title} as never]}}));
-  const todo=buildTitlebarBreadcrumbs(makeBaseInput({navTab:"todo",todoSelectedTitle:"请联系 member@example.test"}));
-  assert.equal(loom.items.length,2);
-  assert.equal(todo.items.length,2);
-  assert.doesNotMatch(JSON.stringify([loom,todo]),/@example|EXAMPLE_PRIVATE_FIXTURE/);
+test("Loom and task breadcrumbs do not copy a sensitive title into labels or tooltips", () => {
+  const title = "密钥：EXAMPLE_PRIVATE_FIXTURE";
+  const loom = buildTitlebarBreadcrumbs(
+    makeBaseInput({
+      navTab: "loom",
+      loomSubView: "matters",
+      loomSelectedDocId: "track:1",
+      loom2Snapshot: { docs: [], matters: [{ id: "track:1", title } as never] },
+    })
+  );
+  const todo = buildTitlebarBreadcrumbs(
+    makeBaseInput({ navTab: "todo", todoSelectedTitle: "请联系 member@example.test" })
+  );
+  assert.equal(loom.items.length, 2);
+  assert.equal(todo.items.length, 2);
+  assert.doesNotMatch(JSON.stringify([loom, todo]), /@example|EXAMPLE_PRIVATE_FIXTURE/);
 });

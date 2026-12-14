@@ -123,7 +123,10 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
       }
 
       if (ev.type === "commands_updated") {
-        setCommandsBySession((prev) => ({ ...prev, [ev.sessionId]: { providerId: ev.providerId, commands: ev.commands } }));
+        setCommandsBySession((prev) => ({
+          ...prev,
+          [ev.sessionId]: { providerId: ev.providerId, commands: ev.commands },
+        }));
         return;
       }
 

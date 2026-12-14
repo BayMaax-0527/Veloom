@@ -18,8 +18,14 @@ const mount = `
   const initial = qa.policy.body;
 `;
 
-test("Document, paragraph, matter, task and draft links land on the exact object without fabricating a duty", desktopOptions, async t => {
-  const report = await exerciseDesktop(t, mount + `
+test(
+  "Document, paragraph, matter, task and draft links land on the exact object without fabricating a duty",
+  desktopOptions,
+  async (t) => {
+    const report = await exerciseDesktop(
+      t,
+      mount +
+        `
     window.exercise = async () => {
       await wait();
       const nav = [...document.querySelectorAll(".vl-capsule-seg-btn")].map(b => b.innerText.replace(/\\s/g,""));
@@ -61,15 +67,34 @@ test("Document, paragraph, matter, task and draft links land on the exact object
       return {nav,active,results,hit,adopters,matter,back,correct,precise,restored,selection,
         direct:!el(".lc-adoptions") && !/事项|份稿件|项待办/.test(reply),writes:qa.edits.length};
     };
-  `);
-  assert.deepEqual(report, {
-    nav: ["全景", "事项3", "文档5"], active: "lc-south", results: 2, hit: true, adopters: true, matter: true,
-    back: "第 2 段", correct: true, precise: true, restored: "第 2 段", selection: true, direct: true, writes: 0,
-  });
-});
+  `
+    );
+    assert.deepEqual(report, {
+      nav: ["全景", "事项3", "文档5"],
+      active: "lc-south",
+      results: 2,
+      hit: true,
+      adopters: true,
+      matter: true,
+      back: "第 2 段",
+      correct: true,
+      precise: true,
+      restored: "第 2 段",
+      selection: true,
+      direct: true,
+      writes: 0,
+    });
+  }
+);
 
-test("Standalone memory can be edited, saved, restored as a new head and exported with no model or tasks", desktopOptions, async t => {
-  const result = await exerciseDesktop(t, mount + `
+test(
+  "Standalone memory can be edited, saved, restored as a new head and exported with no model or tasks",
+  desktopOptions,
+  async (t) => {
+    const result = await exerciseDesktop(
+      t,
+      mount +
+        `
     window.exercise = async () => {
       await qa.show(qa.policy.id);
       const clean = !/纠正与反馈|当前判断|待审内容|签发/.test(text());
@@ -99,12 +124,28 @@ test("Standalone memory can be edited, saved, restored as a new head and exporte
       const exported=qa.exports[0]?.documents[0];
       return {clean,auto,diff,canceled,restored,edits:qa.edits.length,exported:exported.id===qa.policy.id && exported.revision===4};
     };
-  `);
-  assert.deepEqual(result, { clean: true, auto: true, diff: true, canceled: true, restored: true, edits: 3, exported: true });
-});
+  `
+    );
+    assert.deepEqual(result, {
+      clean: true,
+      auto: true,
+      diff: true,
+      canceled: true,
+      restored: true,
+      edits: 3,
+      exported: true,
+    });
+  }
+);
 
-test("Memory uses the shared split and rich editor and keeps formatted text passive on reopening", desktopOptions, async t => {
-  const result = await exerciseDesktop(t, mount + `
+test(
+  "Memory uses the shared split and rich editor and keeps formatted text passive on reopening",
+  desktopOptions,
+  async (t) => {
+    const result = await exerciseDesktop(
+      t,
+      mount +
+        `
     window.exercise = async () => {
       await qa.show(qa.policy.id);
       await menu("分栏预览");
@@ -122,12 +163,27 @@ test("Memory uses the shared split and rich editor and keeps formatted text pass
       await qa.show(qa.policy.id,null,true);
       return {source,split,rich,reopened:formatted(),writes:qa.edits.length,exact:qa.edits[0]?.body===body};
     };
-  `);
-  assert.deepEqual(result,{source:true,split:true,rich:true,reopened:true,writes:1,exact:true});
-});
+  `
+    );
+    assert.deepEqual(result, {
+      source: true,
+      split: true,
+      rich: true,
+      reopened: true,
+      writes: 1,
+      exact: true,
+    });
+  }
+);
 
-test("Todo list opens a grouped review once. Its other manuscript links back to a different document, and the side catalog works without files", desktopOptions, async t => {
-  const result = await exerciseDesktop(t, mount + `
+test(
+  "Todo list opens a grouped review once. Its other manuscript links back to a different document, and the side catalog works without files",
+  desktopOptions,
+  async (t) => {
+    const result = await exerciseDesktop(
+      t,
+      mount +
+        `
     window.exercise=async()=>{
       await qa.list("todos");
       const titles=[...document.querySelectorAll(".vl-todo-row-title")];
@@ -150,12 +206,28 @@ test("Todo list opens a grouped review once. Its other manuscript links back to 
       if (qa.opens.at(-1)?.id!==qa.policy.id) throw Error("右栏定位错误");
       return {rows:titles.length,reviewed,west,source,only,side,writes:qa.edits.length};
     };
-  `);
-  assert.deepEqual(result, { rows: 3, reviewed: true, west: true, source: true, only: true, side: true, writes: 0 });
-});
+  `
+    );
+    assert.deepEqual(result, {
+      rows: 3,
+      reviewed: true,
+      west: true,
+      source: true,
+      only: true,
+      side: true,
+      writes: 0,
+    });
+  }
+);
 
-test("A blank document without original quotes stays editable and its previous title and body can be restored", desktopOptions, async t => {
-  const result = await exerciseDesktop(t, mount + `
+test(
+  "A blank document without original quotes stays editable and its previous title and body can be restored",
+  desktopOptions,
+  async (t) => {
+    const result = await exerciseDesktop(
+      t,
+      mount +
+        `
     window.exercise = async () => {
       await qa.show(qa.policy.id);
       await menu("源码编辑");
@@ -166,12 +238,20 @@ test("A blank document without original quotes stays editable and its previous t
       const valid = qa.snapshot().library[0].body===initial && qa.edits[1].resolutionBase===1;
       return {blank, valid, count:qa.edits.length};
     };
-  `);
-  assert.deepEqual(result, { blank: true, valid: true, count: 2 });
-});
+  `
+    );
+    assert.deepEqual(result, { blank: true, valid: true, count: 2 });
+  }
+);
 
-test("Only a newly saved, matching version enters chat. Incoming edits and changed scope stop an in-flight reference", desktopOptions, async t => {
-  const result = await exerciseDesktop(t, mount + `
+test(
+  "Only a newly saved, matching version enters chat. Incoming edits and changed scope stop an in-flight reference",
+  desktopOptions,
+  async (t) => {
+    const result = await exerciseDesktop(
+      t,
+      mount +
+        `
     window.exercise = async () => {
       await qa.show(qa.policy.id,null,true);
       await menu("源码编辑");
@@ -201,12 +281,29 @@ test("Only a newly saved, matching version enters chat. Incoming edits and chang
       const withdrawn = await stale===false;
       return {sent,correct,mergedBlocked,merged,switched,withdrawn,total:qa.sent(),edits:qa.edits.length};
     };
-  `);
-  assert.deepEqual(result, { sent: true, correct: true, mergedBlocked: true, merged: true, switched: true, withdrawn: true, total: 1, edits: 2 });
-});
+  `
+    );
+    assert.deepEqual(result, {
+      sent: true,
+      correct: true,
+      mergedBlocked: true,
+      merged: true,
+      switched: true,
+      withdrawn: true,
+      total: 1,
+      edits: 2,
+    });
+  }
+);
 
-test("Stale history cannot overwrite a newer paragraph, conflicts preserve input and withdrawn authority hides it", desktopOptions, async t => {
-  const result = await exerciseDesktop(t, mount + `
+test(
+  "Stale history cannot overwrite a newer paragraph, conflicts preserve input and withdrawn authority hides it",
+  desktopOptions,
+  async (t) => {
+    const result = await exerciseDesktop(
+      t,
+      mount +
+        `
     window.exercise=async()=>{
       await qa.show(qa.policy.id);
       await menu("源码编辑");
@@ -230,12 +327,28 @@ test("Stale history cannot overwrite a newer paragraph, conflicts preserve input
       const resumed = field("文档正文")?.value.endsWith("灵犀留档") && await qa.flush();
       return {blocked,preserved,stale,hidden,paused,resumed,count:qa.edits.length};
     };
-  `);
-  assert.deepEqual(result, { blocked: true, preserved: true, stale: true, hidden: true, paused: true, resumed: true, count: 2 });
-});
+  `
+    );
+    assert.deepEqual(result, {
+      blocked: true,
+      preserved: true,
+      stale: true,
+      hidden: true,
+      paused: true,
+      resumed: true,
+      count: 2,
+    });
+  }
+);
 
-test("Light, dark and narrow toolbars stay usable. The right pane can edit and expand the exact citation", desktopOptions, async t => {
-  const result = await exerciseDesktop(t, mount + `
+test(
+  "Light, dark and narrow toolbars stay usable. The right pane can edit and expand the exact citation",
+  desktopOptions,
+  async (t) => {
+    const result = await exerciseDesktop(
+      t,
+      mount +
+        `
     window.exercise=async()=>{
       const failed=[];
       await wait(); await click("文档5");
@@ -269,6 +382,8 @@ test("Light, dark and narrow toolbars stay usable. The right pane can edit and e
       const revoked=!el(".lc-document") && !/预算口径|无效的缓存标题/.test(text()) && !qa.submit();
       return {failed,right,saved,send,sent:qa.sent(),revoked};
     };
-  `);
-  assert.deepEqual(result, { failed: [], right: true, saved: true, send: true, sent: 1, revoked: true });
-});
+  `
+    );
+    assert.deepEqual(result, { failed: [], right: true, saved: true, send: true, sent: 1, revoked: true });
+  }
+);

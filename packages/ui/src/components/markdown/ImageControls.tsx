@@ -29,7 +29,7 @@ function ImageModalForm({
   const id = useId();
   const pickerRef = useRef<HTMLInputElement | null>(null);
   const embedded = initial.src?.startsWith("data:image/") ? initial.src : "";
-  const [source, setSource] = useState(embedded ? "" : initial.src ?? "");
+  const [source, setSource] = useState(embedded ? "" : (initial.src ?? ""));
   const [file, setFile] = useState<FileList>();
   const [altText, setAltText] = useState(initial.altText ?? "");
   const [title, setTitle] = useState(initial.title ?? "");
@@ -66,7 +66,12 @@ function ImageModalForm({
         if (e.target === e.currentTarget && !busy) onClose();
       }}
     >
-      <div className="mm-modal-box" role="dialog" aria-modal="true" aria-label={editing ? "编辑图片" : "插入图片"}>
+      <div
+        className="mm-modal-box"
+        role="dialog"
+        aria-modal="true"
+        aria-label={editing ? "编辑图片" : "插入图片"}
+      >
         <div className="mm-modal-head">
           <span>{editing ? "编辑图片" : "插入图片"}</span>
           <button type="button" className="icon-btn-sm" onClick={onClose} disabled={busy} title="关闭">

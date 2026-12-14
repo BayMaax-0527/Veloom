@@ -1,6 +1,18 @@
-import { applyStreamEventToBlocks, extractLegacySummaryFromBlocks } from "../../../packages/shared/src/Timeline.js";
-import type { ProjectRecord, ScheduledTaskRecord, ScheduledTaskRunRecord, StreamEvent } from "../../../packages/shared/src/Types.js";
-import { lacksNativeAuthorization, nativeAuthorizationMessage, scheduleBlockReason } from "./TaskPermissions.js";
+import {
+  applyStreamEventToBlocks,
+  extractLegacySummaryFromBlocks,
+} from "../../../packages/shared/src/Timeline.js";
+import type {
+  ProjectRecord,
+  ScheduledTaskRecord,
+  ScheduledTaskRunRecord,
+  StreamEvent,
+} from "../../../packages/shared/src/Types.js";
+import {
+  lacksNativeAuthorization,
+  nativeAuthorizationMessage,
+  scheduleBlockReason,
+} from "./TaskPermissions.js";
 import { latestCronSlot } from "./Cron.js";
 import type { VeloomDatabase } from "./Database.js";
 
@@ -72,7 +84,8 @@ export class TaskScheduler {
     if (this.timer) return;
     this.deps.db.recoverInterruptedTaskRuns();
     for (const task of this.deps.db.listAllEnabledScheduledTasks()) {
-      if (scheduleBlockReason(task) || lacksNativeAuthorization(task)) this.deps.db.toggleScheduledTask(task.id, false);
+      if (scheduleBlockReason(task) || lacksNativeAuthorization(task))
+        this.deps.db.toggleScheduledTask(task.id, false);
     }
     this.timer = setInterval(() => this.tick(), 30_000);
     this.tick();
@@ -109,7 +122,10 @@ export class TaskScheduler {
     }
   }
 
-  runTask(taskId: string, scheduledAt: string | null = null): { ok: boolean; runId?: string; error?: string } {
+  runTask(
+    taskId: string,
+    scheduledAt: string | null = null
+  ): { ok: boolean; runId?: string; error?: string } {
     if (this.isRunning(taskId)) return { ok: false, error: "该定时任务正在运行中" };
     const task = this.deps.db.getScheduledTask(taskId);
     const project = task && this.deps.db.getProject(task.projectId);
@@ -148,8 +164,12 @@ export class TaskScheduler {
     return { ok: true, runId: run.id };
   }
 
-  private async execute(task: ScheduledTaskRecord, project: ProjectRecord, run: ScheduledTaskRunRecord,
-      signal: AbortSignal): Promise<void> {
+  private async execute(
+    task: ScheduledTaskRecord,
+    project: ProjectRecord,
+    run: ScheduledTaskRunRecord,
+    signal: AbortSignal
+  ): Promise<void> {
     let blocks: Parameters<typeof extractLegacySummaryFromBlocks>[0] = [];
     const deadline = AbortSignal.any([signal, AbortSignal.timeout(5 * 60_000)]);
     let status: "succeeded" | "failed" = "succeeded";
@@ -159,8 +179,13 @@ export class TaskScheduler {
       const current = this.deps.db.getScheduledTask(task.id);
       if (!current || current.retiredReason) throw new Error(current?.retiredReason ?? "定时任务不存在");
       await this.deps.execute({
-        task, project, run, signal: deadline,
-        emit: (event) => { blocks = applyStreamEventToBlocks(blocks, event); },
+        task,
+        project,
+        run,
+        signal: deadline,
+        emit: (event) => {
+          blocks = applyStreamEventToBlocks(blocks, event);
+        },
       });
       deadline.throwIfAborted();
     } catch (reason) {
@@ -169,9 +194,15 @@ export class TaskScheduler {
     }
     const text = extractLegacySummaryFromBlocks(blocks).content;
     const output = text || (status === "succeeded" ? "（定时任务已完成，无文本输出）" : "");
-    const summary = error ? `执行失败：${error.slice(0, 100)}` : output.replace(/\s+/g, " ").trim().slice(0, 140);
+    const summary = error
+      ? `执行失败：${error.slice(0, 100)}`
+      : output.replace(/\s+/g, " ").trim().slice(0, 140);
     const finished = this.deps.db.finishTaskRun(run.id, task.id, {
-      status, summary, output, blocks, error,
+      status,
+      summary,
+      output,
+      blocks,
+      error,
     });
     if (finished) this.deps.onRunUpdated(task.id, finished);
   }

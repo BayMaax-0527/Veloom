@@ -109,7 +109,11 @@ async function extractPageSearchIndex(
     const w = clamp01(boxW / viewport.width);
     const h = clamp01((fontHeight * 1.15) / viewport.height);
 
-    spans.push({ start, end, rect: { x, y, w: Math.max(0.01, Math.min(1 - x, w)), h: Math.max(0.012, Math.min(1 - y, h)) } });
+    spans.push({
+      start,
+      end,
+      rect: { x, y, w: Math.max(0.01, Math.min(1 - x, w)), h: Math.max(0.012, Math.min(1 - y, h)) },
+    });
 
     if ("hasEOL" in rawItem && rawItem.hasEOL) {
       fullText += " ";
@@ -458,14 +462,17 @@ export function PdfPreview({
     }
   }, []);
 
-  const getNormalizedClientPointer = useCallback((clientX: number, clientY: number): { x: number; y: number } | null => {
-    const bounds = canvasBoxRef.current?.getBoundingClientRect();
-    if (!bounds || bounds.width <= 0 || bounds.height <= 0) return null;
-    return {
-      x: clamp01((clientX - bounds.left) / bounds.width),
-      y: clamp01((clientY - bounds.top) / bounds.height),
-    };
-  }, []);
+  const getNormalizedClientPointer = useCallback(
+    (clientX: number, clientY: number): { x: number; y: number } | null => {
+      const bounds = canvasBoxRef.current?.getBoundingClientRect();
+      if (!bounds || bounds.width <= 0 || bounds.height <= 0) return null;
+      return {
+        x: clamp01((clientX - bounds.left) / bounds.width),
+        y: clamp01((clientY - bounds.top) / bounds.height),
+      };
+    },
+    []
+  );
 
   const finalizeDragSelection = useCallback(async () => {
     const start = dragStartRef.current;
@@ -561,7 +568,7 @@ export function PdfPreview({
     }
   }
 
-  const displayRect = draftRect ?? (anchor?.pageNumber === pageNumber ? anchor.regionRect ?? null : null);
+  const displayRect = draftRect ?? (anchor?.pageNumber === pageNumber ? (anchor.regionRect ?? null) : null);
   const activeHit = searchHits[activeHitIdx] ?? null;
   const pageHighlightRects = useMemo(() => {
     if (!searchOpen || searchHits.length === 0) return [];
@@ -600,7 +607,10 @@ export function PdfPreview({
               <ArrowLeft size={15} />
             </button>
           )}
-          <span className="vl-capsule-pill vl-capsule-identity editor-identity" title={filePath || relativePath}>
+          <span
+            className="vl-capsule-pill vl-capsule-identity editor-identity"
+            title={filePath || relativePath}
+          >
             <FileText size={14} />
             <strong>{fileName || relativePath.split("/").pop() || relativePath}</strong>
           </span>
@@ -807,11 +817,7 @@ export function PdfPreview({
             {error}
           </div>
         ) : (
-          <div
-            ref={canvasBoxRef}
-            className="pdf-canvas-box"
-            onMouseDown={handleMouseDown}
-          >
+          <div ref={canvasBoxRef} className="pdf-canvas-box" onMouseDown={handleMouseDown}>
             <canvas ref={canvasRef} className="pdf-canvas" />
             {pageHighlightRects.map((item) => (
               <div

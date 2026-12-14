@@ -2,7 +2,13 @@ import { createHash } from "node:crypto";
 import { z } from "zod";
 import { connectorReadGrantSchema } from "../../../shared/src/ConnectorReadTypes.js";
 import type {
-  CoreProgress, CoreRevision, CoreSelection, CoreStage, LoomDomain, SourceKind, SourceCoverage,
+  CoreProgress,
+  CoreRevision,
+  CoreSelection,
+  CoreStage,
+  LoomDomain,
+  SourceKind,
+  SourceCoverage,
 } from "../../../shared/src/LoomCoreTypes.js";
 
 const id = z.string().trim().min(1).max(256);
@@ -11,10 +17,14 @@ export const selectionSchema = z.strictObject({
   name: z.string().trim().max(80),
   role: z.string().trim().max(180),
   rules: z.string().trim().max(2000),
-  automation: z.strictObject({
-    cadence: z.enum(["manual", "daily", "weekly"]), events: z.boolean(),
-    independent: z.boolean(), notifications: z.boolean(),
-  }).optional(),
+  automation: z
+    .strictObject({
+      cadence: z.enum(["manual", "daily", "weekly"]),
+      events: z.boolean(),
+      independent: z.boolean(),
+      notifications: z.boolean(),
+    })
+    .optional(),
   projectIds: z.array(id).max(20),
   personalProjectIds: z.array(id).max(20).optional(),
   mailIds: z.array(id).max(10),
@@ -25,18 +35,33 @@ export const selectionSchema = z.strictObject({
   chatIds: z.array(id).max(40).optional(),
   personalChatIds: z.array(id).max(40).optional(),
   paused: z.array(id).max(160).optional(),
-  readers: z.array(z.strictObject({ source: id, provider: id, model: id, thoughtLevel: id.optional() })).max(160).optional(),
+  readers: z
+    .array(z.strictObject({ source: id, provider: id, model: id, thoughtLevel: id.optional() }))
+    .max(160)
+    .optional(),
   captures: z.boolean(),
-  captureAttachments: z.enum(["local","vision"]).optional(),
+  captureAttachments: z.enum(["local", "vision"]).optional(),
 });
 export const emptySelection: CoreSelection = {
-  name: "", role: "", rules: "", projectIds: [], mailIds: [], captures: false,
+  name: "",
+  role: "",
+  rules: "",
+  projectIds: [],
+  mailIds: [],
+  captures: false,
 };
 const change = { requestId: id, id, revision: z.number().int().positive() };
 export const editSchema = z.strictObject({
-  ...change, title: text, body: z.string().max(120000), resolutionBase: change.revision.optional(),
+  ...change,
+  title: text,
+  body: z.string().max(120000),
+  resolutionBase: change.revision.optional(),
 });
-export const decideSchema = z.strictObject({ ...change, proposal: id, choice: z.number().int().min(0).max(7) });
+export const decideSchema = z.strictObject({
+  ...change,
+  proposal: id,
+  choice: z.number().int().min(0).max(7),
+});
 export const previewSchema = z.strictObject({ ...change, proposal: id, body: z.string().max(30000) });
 
 /** Host-minted binding. Paths/passwords/API keys do not belong to these records. */
@@ -58,7 +83,7 @@ export interface Authorization {
   revision: number;
   engine: string;
   /** Effective per-stage non-secret identity. 'engine' still fences the entire active run. */
-  models?: { primary: string; readers: Record<string,string> };
+  models?: { primary: string; readers: Record<string, string> };
   automaticEngine?: string;
   bindings: Binding[];
 }
@@ -74,13 +99,25 @@ export interface Original {
   stamp?: string;
   taskState?: { updated?: string; deadline?: string; assignee?: string };
   calendar?: { start: string; end: string; cancelled: boolean; allDay?: boolean; tentative?: boolean };
-  mail?: { message: string; replyTo: string; recipient: string; direct: boolean; sentBySelf: boolean; standalone?: boolean };
-  dispatch?: { pluginId: string; actionName: string; targetLabel?: string; params?: Record<string, string | number | boolean> };
+  mail?: {
+    message: string;
+    replyTo: string;
+    recipient: string;
+    direct: boolean;
+    sentBySelf: boolean;
+    standalone?: boolean;
+  };
+  dispatch?: {
+    pluginId: string;
+    actionName: string;
+    targetLabel?: string;
+    params?: Record<string, string | number | boolean>;
+  };
 }
 /** Content-free version hints for an overlapping listing. Never accept a hint without rechecking membership. */
 export type ReadIndex = Array<{ id: string; object: string; version: string; stamp?: string }> & {
   /** Passed with the first pull by structured clone, never a model input. */
-  capture?: { cleared:number; through:number };
+  capture?: { cleared: number; through: number };
 };
 export interface ReadPage {
   source: string;
@@ -126,7 +163,7 @@ export interface RunOptions {
 }
 export interface Grant extends RunOptions {
   pulseCursor?: number;
-  priority?: Record<string,string[]>;
+  priority?: Record<string, string[]>;
   runId: string;
   generation: number;
   revision: number;
@@ -150,9 +187,16 @@ export interface ModelResponse {
   outputTokens?: number;
 }
 export interface Services {
-  lookback?(binding: Binding, target: import("./Lookback.js").LookbackTarget, until: string,
-    signal: AbortSignal): Promise<import("./Lookback.js").LookbackReply>;
-  read(binding: Binding, options: { cursor: string; until: string; signal: AbortSignal; known: ReadIndex; priority?: string[] }): AsyncIterable<ReadPage>;
+  lookback?(
+    binding: Binding,
+    target: import("./Lookback.js").LookbackTarget,
+    until: string,
+    signal: AbortSignal
+  ): Promise<import("./Lookback.js").LookbackReply>;
+  read(
+    binding: Binding,
+    options: { cursor: string; until: string; signal: AbortSignal; known: ReadIndex; priority?: string[] }
+  ): AsyncIterable<ReadPage>;
   infer(request: Request, signal: AbortSignal): Promise<ModelResponse>;
   check(signal: AbortSignal): Promise<void>;
   progress(progress: CoreProgress): void;
@@ -172,38 +216,65 @@ export interface StoredRevision extends CoreRevision {
   sections: Section[];
   sources: string[];
   authorities: string[];
-  decision?: { proposal: string; text: string; basis: string[]; request: string; owner: string;
-    memory?: import("../../../shared/src/LoomCoreTypes.js").DocumentReference };
+  decision?: {
+    proposal: string;
+    text: string;
+    basis: string[];
+    request: string;
+    owner: string;
+    memory?: import("../../../shared/src/LoomCoreTypes.js").DocumentReference;
+  };
 }
 /** A label or source name alone cannot re-authorize a different user, space or binding. */
 export function authorityMap(bindings: Binding[]) {
-  return new Map(bindings.map(b => [b.source, key(b.source, b.category, b.domain, b.account, b.fingerprint)]));
+  return new Map(
+    bindings.map((b) => [b.source, key(b.source, b.category, b.domain, b.account, b.fingerprint)])
+  );
 }
 
-export function authorizedRevision(v: StoredRevision, allowed: ReadonlyMap<string,string>) {
-  return !!v.sources.length && v.authorities?.length === v.sources.length &&
-    v.sources.every((s,i) => !!allowed.get(s) && allowed.get(s) === v.authorities[i]);
+export function authorizedRevision(v: StoredRevision, allowed: ReadonlyMap<string, string>) {
+  return (
+    !!v.sources.length &&
+    v.authorities?.length === v.sources.length &&
+    v.sources.every((s, i) => !!allowed.get(s) && allowed.get(s) === v.authorities[i])
+  );
 }
 
 // SQLite JSON and structured clone need not preserve the host's insertion order.
 // Arrays remain ordered (e.g. choices and evidence references are positional).
 function canonical(_field: string, value: unknown) {
   if (value === null || typeof value !== "object" || Array.isArray(value)) return value;
-  return Object.fromEntries(Object.keys(value).sort().map(k => [k, (value as Record<string, unknown>)[k]]));
+  return Object.fromEntries(
+    Object.keys(value)
+      .sort()
+      .map((k) => [k, (value as Record<string, unknown>)[k]])
+  );
 }
-export const hash = (...parts: unknown[]) => createHash("sha256").update(JSON.stringify(parts, canonical)).digest("hex");
-export const captureFingerprint = (account: string, domain: LoomDomain, mode?: CoreSelection["captureAttachments"]) =>
-  mode ? hash(account,domain,"attachments",mode) : hash(account,domain);
+export const hash = (...parts: unknown[]) =>
+  createHash("sha256").update(JSON.stringify(parts, canonical)).digest("hex");
+export const captureFingerprint = (
+  account: string,
+  domain: LoomDomain,
+  mode?: CoreSelection["captureAttachments"]
+) => (mode ? hash(account, domain, "attachments", mode) : hash(account, domain));
 export const key = (...parts: unknown[]) => hash(...parts).slice(0, 32);
 export function clearIdentity(b: Binding) {
   const kind = b.category === "sent" ? "mail" : b.category;
-  const fallback = kind === "cli" || kind === "mcp" ? key(b.source,b.account) : key(b.account);
-  return key("clear-v1",kind,b.clearScope ?? fallback);
+  const fallback = kind === "cli" || kind === "mcp" ? key(b.source, b.account) : key(b.account);
+  return key("clear-v1", kind, b.clearScope ?? fallback);
 }
 // The host is the only issuer of origin IDs. Equal prose from different objects is never a shared origin.
-export const originalKey = (o: StoredOriginal) => key(o.domain, o.origin, o.version, o.when, o.title, o.text,
-  o.mail ? [o.account, o.category, o.actor, o.mail] : null,
-  ...(o.dispatch ? [o.dispatch] : []));
+export const originalKey = (o: StoredOriginal) =>
+  key(
+    o.domain,
+    o.origin,
+    o.version,
+    o.when,
+    o.title,
+    o.text,
+    o.mail ? [o.account, o.category, o.actor, o.mail] : null,
+    ...(o.dispatch ? [o.dispatch] : [])
+  );
 export const date = (s: string) => {
   const value = Date.parse(s);
   if (!Number.isFinite(value)) throw new Error("时间缺少可核实的时点");
@@ -219,13 +290,18 @@ export const requireItem = <T>(item: T | undefined | null, error = "对象已变
 };
 export const unique = <T>(list: T[]) => [...new Set(list)];
 
-const MODEL_DOWNGRADE_TOKEN_RE = /(?:^|[-_.:@])(?:mini|nano|micro|lite|light|flash|haiku|small|tiny|air|fast|turbo|instant|distill|free)(?:$|[-_.:@\d])/i;
-const MODEL_SNAPSHOT_SUFFIX_RE = /^(?:-(?:20\d{2}-?\d{2}-?\d{2}|\d{2}-\d{2}|v\d+(?:\.\d+)*|\d{3,8}|latest|preview|exp|experimental|beta|rc\d*|stable|release|thinking|nothinking)|[:@][A-Za-z0-9._-]{1,48})+$/i;
+const MODEL_DOWNGRADE_TOKEN_RE =
+  /(?:^|[-_.:@])(?:mini|nano|micro|lite|light|flash|haiku|small|tiny|air|fast|turbo|instant|distill|free)(?:$|[-_.:@\d])/i;
+const MODEL_SNAPSHOT_SUFFIX_RE =
+  /^(?:-(?:20\d{2}-?\d{2}-?\d{2}|\d{2}-\d{2}|v\d+(?:\.\d+)*|\d{3,8}|latest|preview|exp|experimental|beta|rc\d*|stable|release|thinking|nothinking)|[:@][A-Za-z0-9._-]{1,48})+$/i;
 
 function normalizeModelIdentifier(value: string): string {
   return value
     .replace(/^(?:[a-z0-9._-]+\/)+/i, "")
-    .replace(/^(?:(?:us|eu|ap|global)\.)?(?:anthropic|amazon|meta|mistral|cohere|deepseek|google|openai)\./i, "")
+    .replace(
+      /^(?:(?:us|eu|ap|global)\.)?(?:anthropic|amazon|meta|mistral|cohere|deepseek|google|openai)\./i,
+      ""
+    )
     .replace(/(\d)\.(\d)/g, "$1-$2");
 }
 
@@ -255,6 +331,11 @@ export function matchesReportedModel(requested: string, reported: string): boole
   return false;
 }
 
-export const readableError = (e: unknown) => e instanceof z.ZodError
-  ? "返回结构不完整 · " + e.issues.slice(0, 4).map(i => i.path.join(".") + " " + i.code).join(", ")
-  : (e instanceof Error ? e.message : "脉络处理失败").slice(0, 300);
+export const readableError = (e: unknown) =>
+  e instanceof z.ZodError
+    ? "返回结构不完整 · " +
+      e.issues
+        .slice(0, 4)
+        .map((i) => i.path.join(".") + " " + i.code)
+        .join(", ")
+    : (e instanceof Error ? e.message : "脉络处理失败").slice(0, 300);

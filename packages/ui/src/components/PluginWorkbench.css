@@ -1,286 +1,379 @@
 @layer components {
-.vl-plugins-workbench { min-width: 0; container-type: inline-size; }
-.vl-plugins-workbench .vl-plugins-container { padding: 8px clamp(16px, 3cqw, 36px) 40px; }
-.vl-plugins-workbench .vl-mp-card { position: relative; align-items: center; min-width: 0; }
-.vl-market-card-open { padding: 0; border: 0; background: none; text-align: left; }
-.vl-market-card-open::after { content: ""; position: absolute; inset: 0; border-radius: var(--vl-radius-lg); }
-.vl-market-card-open:focus-visible { outline: none; }
-.vl-market-card-open:focus-visible::after { outline: 2px solid var(--vl-ink-2); outline-offset: -2px; }
-.vl-mp-card-action { position: relative; z-index: var(--vl-z-base); flex: none; }
-.vl-plugins-workbench .vl-mp-card-desc { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
-.vl-plugins-workbench .vl-detail-info-grid dd { overflow-wrap: anywhere; min-width: 0; }
-.vl-plugins-workbench .vl-detail-hero-left, .vl-detail-hero-meta { min-width: 0; }
-.vl-plugins-workbench .vl-detail-title-row h1 { overflow-wrap: anywhere; }
-.vl-plugin-confirm { max-width: 400px; }
-.vl-plugins-workbench .vl-mp-scroll-sentinel { min-height: 40px; }
-.vl-plugins-workbench .vl-detail-config-actions { flex-wrap: wrap; }
-.vl-plugins-workbench .vl-field-hint { font-size: var(--vl-text-xs); color: var(--vl-muted); line-height: 1.45; }
-.vl-plugins-workbench :focus-visible, .vl-plugins-sidebar :focus-visible { outline: 2px solid var(--vl-accent); outline-offset: 2px; }
-.vl-plugins-workbench .vl-capsule-search input:focus-visible { outline: none; }
-@container (max-width: 740px) {
-  .vl-plugins-workbench .vl-mp-grid { grid-template-columns: minmax(0, 1fr); }
-  .vl-plugins-workbench .vl-mp-card { padding: 8px 10px; }
-  .vl-plugins-workbench .vl-capsule-search { width: clamp(120px, 26cqw, 190px); }
-  .vl-plugins-workbench .vl-detail-hero { flex-wrap: wrap; gap: 8px; }
-}
-@container (max-width: 560px) {
-  .vl-plugins-workbench > .vl-catalog-toolbar { padding-inline: 12px calc(12px - var(--vl-scrollbar-width, 8px)); }
-}
-@container (max-width: 460px) {
-  .vl-plugins-workbench .vl-catalog-actions { width: 100%; }
-  .vl-plugins-workbench .vl-capsule-search { flex: 1; }
-  .vl-plugins-workbench .vl-detail-config-grid { grid-template-columns: minmax(0,1fr); }
-}
+  .vl-plugins-workbench {
+    min-width: 0;
+    container-type: inline-size;
+  }
+  .vl-plugins-workbench .vl-plugins-container {
+    padding: 8px clamp(16px, 3cqw, 36px) 40px;
+  }
+  .vl-plugins-workbench .vl-mp-card {
+    position: relative;
+    align-items: center;
+    min-width: 0;
+  }
+  .vl-market-card-open {
+    padding: 0;
+    border: 0;
+    background: none;
+    text-align: left;
+  }
+  .vl-market-card-open::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: var(--vl-radius-lg);
+  }
+  .vl-market-card-open:focus-visible {
+    outline: none;
+  }
+  .vl-market-card-open:focus-visible::after {
+    outline: 2px solid var(--vl-ink-2);
+    outline-offset: -2px;
+  }
+  .vl-mp-card-action {
+    position: relative;
+    z-index: var(--vl-z-base);
+    flex: none;
+  }
+  .vl-plugins-workbench .vl-mp-card-desc {
+    white-space: normal;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+  }
+  .vl-plugins-workbench .vl-detail-info-grid dd {
+    overflow-wrap: anywhere;
+    min-width: 0;
+  }
+  .vl-plugins-workbench .vl-detail-hero-left,
+  .vl-detail-hero-meta {
+    min-width: 0;
+  }
+  .vl-plugins-workbench .vl-detail-title-row h1 {
+    overflow-wrap: anywhere;
+  }
+  .vl-plugin-confirm {
+    max-width: 400px;
+  }
+  .vl-plugins-workbench .vl-mp-scroll-sentinel {
+    min-height: 40px;
+  }
+  .vl-plugins-workbench .vl-detail-config-actions {
+    flex-wrap: wrap;
+  }
+  .vl-plugins-workbench .vl-field-hint {
+    font-size: var(--vl-text-xs);
+    color: var(--vl-muted);
+    line-height: 1.45;
+  }
+  .vl-plugins-workbench :focus-visible,
+  .vl-plugins-sidebar :focus-visible {
+    outline: 2px solid var(--vl-accent);
+    outline-offset: 2px;
+  }
+  .vl-plugins-workbench .vl-capsule-search input:focus-visible {
+    outline: none;
+  }
+  @container (max-width: 740px) {
+    .vl-plugins-workbench .vl-mp-grid {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .vl-plugins-workbench .vl-mp-card {
+      padding: 8px 10px;
+    }
+    .vl-plugins-workbench .vl-capsule-search {
+      width: clamp(120px, 26cqw, 190px);
+    }
+    .vl-plugins-workbench .vl-detail-hero {
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+  }
+  @container (max-width: 560px) {
+    .vl-plugins-workbench > .vl-catalog-toolbar {
+      padding-inline: 12px calc(12px - var(--vl-scrollbar-width, 8px));
+    }
+  }
+  @container (max-width: 460px) {
+    .vl-plugins-workbench .vl-catalog-actions {
+      width: 100%;
+    }
+    .vl-plugins-workbench .vl-capsule-search {
+      flex: 1;
+    }
+    .vl-plugins-workbench .vl-detail-config-grid {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
 
-.vl-plugins-workbench .vl-dropdown-anchored { max-width: min(305px, 84cqw); max-height: min(55vh, 390px); overflow: auto; }
-.vl-mp-dialog { max-width: calc(100vw - 32px); max-height: calc(100dvh - 40px); overflow-y: auto; }
-.vl-bundle-service + .vl-bundle-service { border-top: var(--vl-border-width) solid var(--vl-border); padding-top: 8px; }
-.vl-bundle-service p { color: var(--vl-ink-2); font-size: var(--vl-text-xs); }
+  .vl-plugins-workbench .vl-dropdown-anchored {
+    max-width: min(305px, 84cqw);
+    max-height: min(55vh, 390px);
+    overflow: auto;
+  }
+  .vl-mp-dialog {
+    max-width: calc(100vw - 32px);
+    max-height: calc(100dvh - 40px);
+    overflow-y: auto;
+  }
+  .vl-bundle-service + .vl-bundle-service {
+    border-top: var(--vl-border-width) solid var(--vl-border);
+    padding-top: 8px;
+  }
+  .vl-bundle-service p {
+    color: var(--vl-ink-2);
+    font-size: var(--vl-text-xs);
+  }
 
-/* ── Codex-aligned Skills Directory (Two-column cards, collapse disclosure, category pills) ── */
-.vl-skills-sections {
-  display: flex;
-  flex-direction: column;
-  gap: 28px;
-}
+  /* ── Codex-aligned Skills Directory (Two-column cards, collapse disclosure, category pills) ── */
+  .vl-skills-sections {
+    display: flex;
+    flex-direction: column;
+    gap: 28px;
+  }
 
-.vl-skills-section {
-  display: flex;
-  flex-direction: column;
-}
+  .vl-skills-section {
+    display: flex;
+    flex-direction: column;
+  }
 
-.vl-skills-section-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding-bottom: 10px;
-  margin-bottom: 12px;
-  border-bottom: var(--vl-border-width) solid var(--vl-border-l2);
-}
+  .vl-skills-section-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding-bottom: 10px;
+    margin-bottom: 12px;
+    border-bottom: var(--vl-border-width) solid var(--vl-border-l2);
+  }
 
-.vl-skills-head-action {
-  padding: 4px 8px;
-  border: 0;
-  border-radius: var(--vl-radius-pill);
-  corner-shape: round;
-  background: transparent;
-  color: var(--vl-muted);
-  font-size: var(--vl-text-xs);
-  cursor: pointer;
-  transition: background-color 120ms ease, color 120ms ease;
-}
+  .vl-skills-head-action {
+    padding: 4px 8px;
+    border: 0;
+    border-radius: var(--vl-radius-pill);
+    corner-shape: round;
+    background: transparent;
+    color: var(--vl-muted);
+    font-size: var(--vl-text-xs);
+    cursor: pointer;
+    transition:
+      background-color 120ms ease,
+      color 120ms ease;
+  }
 
-.vl-skills-head-action:hover {
-  background: var(--vl-subtle);
-  color: var(--vl-ink);
-}
+  .vl-skills-head-action:hover {
+    background: var(--vl-subtle);
+    color: var(--vl-ink);
+  }
 
-.vl-skills-section-head h2 {
-  margin: 0;
-  font-size: var(--vl-text-md);
-  font-weight: 600;
-  color: var(--vl-ink);
-  letter-spacing: -0.01em;
-}
+  .vl-skills-section-head h2 {
+    margin: 0;
+    font-size: var(--vl-text-md);
+    font-weight: 600;
+    color: var(--vl-ink);
+    letter-spacing: -0.01em;
+  }
 
-.vl-skills-section-meta {
-  font-size: var(--vl-text-xs);
-  color: var(--vl-muted);
-  font-variant-numeric: tabular-nums;
-}
+  .vl-skills-section-meta {
+    font-size: var(--vl-text-xs);
+    color: var(--vl-muted);
+    font-variant-numeric: tabular-nums;
+  }
 
-.vl-skill-card {
-  position: relative;
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 10px 12px;
-  border-radius: var(--vl-radius-lg);
-  min-width: 0;
-  transition: background-color 120ms ease;
-}
+  .vl-skill-card {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 10px 12px;
+    border-radius: var(--vl-radius-lg);
+    min-width: 0;
+    transition: background-color 120ms ease;
+  }
 
-.vl-skill-card.is-clickable {
-  cursor: pointer;
-}
+  .vl-skill-card.is-clickable {
+    cursor: pointer;
+  }
 
-.vl-skill-card:hover,
-.vl-skill-card:focus-within {
-  background: var(--vl-subtle);
-}
+  .vl-skill-card:hover,
+  .vl-skill-card:focus-within {
+    background: var(--vl-subtle);
+  }
 
-.vl-skill-icon-tile {
-  width: 38px;
-  height: 38px;
-  border-radius: var(--vl-radius-md);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-  background: var(--vl-subtle);
-  box-shadow: inset 0 0 0 var(--vl-border-width) var(--vl-border-l2);
-}
+  .vl-skill-icon-tile {
+    width: 38px;
+    height: 38px;
+    border-radius: var(--vl-radius-md);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    background: var(--vl-subtle);
+    box-shadow: inset 0 0 0 var(--vl-border-width) var(--vl-border-l2);
+  }
 
+  .vl-skill-card-body {
+    flex: 1;
+    min-width: 0;
+  }
 
-.vl-skill-card-body {
-  flex: 1;
-  min-width: 0;
-}
+  .vl-skill-card-title {
+    display: block;
+    max-width: 100%;
+    font-size: var(--vl-text-sm);
+    font-weight: 500;
+    color: var(--vl-ink);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    cursor: inherit;
+  }
 
-.vl-skill-card-title {
-  display: block;
-  max-width: 100%;
-  font-size: var(--vl-text-sm);
-  font-weight: 500;
-  color: var(--vl-ink);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  cursor: inherit;
-}
+  .vl-skill-card-desc {
+    margin: 2px 0 0;
+    font-size: var(--vl-text-xs);
+    color: var(--vl-ink-2);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
 
-.vl-skill-card-desc {
-  margin: 2px 0 0;
-  font-size: var(--vl-text-xs);
-  color: var(--vl-ink-2);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
+  .vl-skill-card-trailing {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 24px;
+    height: 24px;
+    flex-shrink: 0;
+    color: var(--vl-muted);
+  }
 
-.vl-skill-card-trailing {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 24px;
-  height: 24px;
-  flex-shrink: 0;
-  color: var(--vl-muted);
-}
+  .vl-skill-reveal-icon {
+    display: none;
+    color: var(--vl-ink-2);
+  }
 
-.vl-skill-reveal-icon {
-  display: none;
-  color: var(--vl-ink-2);
-}
+  .vl-skill-card.is-clickable:hover .vl-skill-check-icon,
+  .vl-skill-card.is-clickable:focus-within .vl-skill-check-icon {
+    display: none;
+  }
 
-.vl-skill-card.is-clickable:hover .vl-skill-check-icon,
-.vl-skill-card.is-clickable:focus-within .vl-skill-check-icon {
-  display: none;
-}
+  .vl-skill-card.is-clickable:hover .vl-skill-reveal-icon,
+  .vl-skill-card.is-clickable:focus-within .vl-skill-reveal-icon {
+    display: inline-flex;
+  }
 
-.vl-skill-card.is-clickable:hover .vl-skill-reveal-icon,
-.vl-skill-card.is-clickable:focus-within .vl-skill-reveal-icon {
-  display: inline-flex;
-}
+  .vl-skill-disclosure-btn {
+    align-self: flex-start;
+    margin-top: 8px;
+    padding: 4px 8px;
+    margin-left: -4px;
+    border: 0;
+    border-radius: var(--vl-radius-sm);
+    background: transparent;
+    color: var(--vl-muted);
+    font-size: var(--vl-text-sm);
+    line-height: 1.4;
+    cursor: pointer;
+    transition:
+      background-color 120ms ease,
+      color 120ms ease;
+  }
 
-.vl-skill-disclosure-btn {
-  align-self: flex-start;
-  margin-top: 8px;
-  padding: 4px 8px;
-  margin-left: -4px;
-  border: 0;
-  border-radius: var(--vl-radius-sm);
-  background: transparent;
-  color: var(--vl-muted);
-  font-size: var(--vl-text-sm);
-  line-height: 1.4;
-  cursor: pointer;
-  transition: background-color 120ms ease, color 120ms ease;
-}
+  .vl-skill-disclosure-btn:hover {
+    background: var(--vl-subtle);
+    color: var(--vl-ink);
+  }
 
-.vl-skill-disclosure-btn:hover {
-  background: var(--vl-subtle);
-  color: var(--vl-ink);
-}
+  .vl-skills-category-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 14px;
+  }
 
-.vl-skills-category-bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  margin-bottom: 14px;
-}
+  .vl-skills-category-tabs {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
 
-.vl-skills-category-tabs {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
+  .vl-skills-tab-pill {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    height: 30px;
+    padding: 0 12px;
+    border-radius: var(--vl-radius-pill);
+    corner-shape: round;
+    border: 0;
+    background: transparent;
+    color: var(--vl-ink-2);
+    font-size: var(--vl-text-sm);
+    font-weight: 500;
+    cursor: pointer;
+    transition:
+      background-color 120ms ease,
+      color 120ms ease;
+  }
 
-.vl-skills-tab-pill {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
-  height: 30px;
-  padding: 0 12px;
-  border-radius: var(--vl-radius-pill);
-  corner-shape: round;
-  border: 0;
-  background: transparent;
-  color: var(--vl-ink-2);
-  font-size: var(--vl-text-sm);
-  font-weight: 500;
-  cursor: pointer;
-  transition: background-color 120ms ease, color 120ms ease;
-}
+  .vl-skills-tab-pill:hover {
+    background: var(--vl-hover);
+    color: var(--vl-ink);
+  }
 
-.vl-skills-tab-pill:hover {
-  background: var(--vl-hover);
-  color: var(--vl-ink);
-}
+  .vl-skills-tab-pill.active {
+    background: var(--vl-nav-active);
+    color: var(--vl-ink);
+    font-weight: 500;
+  }
 
-.vl-skills-tab-pill.active {
-  background: var(--vl-nav-active);
-  color: var(--vl-ink);
-  font-weight: 500;
-}
+  .vl-skills-tab-count {
+    font-size: var(--vl-text-xs);
+    font-weight: 400;
+    color: var(--vl-muted);
+    font-variant-numeric: tabular-nums;
+  }
 
-.vl-skills-tab-count {
-  font-size: var(--vl-text-xs);
-  font-weight: 400;
-  color: var(--vl-muted);
-  font-variant-numeric: tabular-nums;
-}
+  .vl-skills-tab-pill.active .vl-skills-tab-count {
+    color: var(--vl-ink-2);
+  }
 
-.vl-skills-tab-pill.active .vl-skills-tab-count {
-  color: var(--vl-ink-2);
-}
+  .vl-skills-empty-inline {
+    padding: 20px 14px;
+    border-radius: var(--vl-radius-md);
+    background: var(--vl-subtle);
+    color: var(--vl-muted);
+    font-size: var(--vl-text-xs);
+  }
 
-.vl-skills-empty-inline {
-  padding: 20px 14px;
-  border-radius: var(--vl-radius-md);
-  background: var(--vl-subtle);
-  color: var(--vl-muted);
-  font-size: var(--vl-text-xs);
-}
+  /* ── Installed Plugin Group View (Marketplace Card Grid) ── */
+  .vl-plugins-workbench .vl-mp-card.is-disabled {
+    opacity: 0.62;
+  }
 
-/* ── Installed Plugin Group View (Marketplace Card Grid) ── */
-.vl-plugins-workbench .vl-mp-card.is-disabled {
-  opacity: 0.62;
-}
+  .vl-mp-scope-tag.is-warn {
+    background: var(--vl-warn-soft);
+    color: var(--vl-warn-label);
+  }
 
-.vl-mp-scope-tag.is-warn {
-  background: var(--vl-warn-soft);
-  color: var(--vl-warn-label);
-}
+  .vl-installed-section-heading {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 0 2px;
+    font-size: var(--vl-text-md);
+    font-weight: 600;
+    color: var(--vl-ink);
+  }
 
-.vl-installed-section-heading {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 0 2px;
-  font-size: var(--vl-text-md);
-  font-weight: 600;
-  color: var(--vl-ink);
-}
-
-.vl-installed-section-count {
-  font-size: var(--vl-text-xs);
-  font-weight: 500;
-  color: var(--vl-muted);
-  font-variant-numeric: tabular-nums;
-}
+  .vl-installed-section-count {
+    font-size: var(--vl-text-xs);
+    font-weight: 500;
+    color: var(--vl-muted);
+    font-variant-numeric: tabular-nums;
+  }
 }
