@@ -8,6 +8,21 @@ import { formatIpcError } from "../app/ErrorMessages.js";
 
 const emptyForm = { ownerName: "", role: "", rules: "" };
 
+const STEP_COPY = {
+  1: {
+    title: "欢迎使用 Veloom · 先确认你的 AI 引擎",
+    desc: "支持直连你自己的 OpenAI / Anthropic / Gemini / 兼容 API Key，或本机已登录的官方 CLI 引擎，不绑定厂商云订阅。",
+  },
+  2: {
+    title: "选择你的本地工作区文件夹",
+    desc: "工作区文件夹用于存放你的项目文件与交付物，是否纳入个人脉络由你自由决定。",
+  },
+  3: {
+    title: "完善个人脉络身份卡（可选）",
+    desc: "个人脉络可整理你选择的工作区文本、邮件和速记。你可以随时在脉络中调整读取范围。",
+  },
+} as const;
+
 interface OnboardingWizardProps {
   open: boolean;
   providers: ProviderInfo[];
@@ -85,6 +100,28 @@ export function OnboardingWizard({
     }
   }
 
+  const domainEnabled = !!activeProject && includeWorkspaceInLoom;
+  const renderHead = (id: 1 | 2 | 3) => {
+    const { title, desc } = STEP_COPY[id];
+    return step === id ? (
+      <div className="vl-onboarding-head">
+        <Dialog.Title className="vl-onboarding-title">{title}</Dialog.Title>
+        <Dialog.Description className="vl-onboarding-desc">{desc}</Dialog.Description>
+      </div>
+    ) : (
+      <div className="vl-onboarding-head">
+        <h2 className="vl-onboarding-title">{title}</h2>
+        <p className="vl-onboarding-desc">{desc}</p>
+      </div>
+    );
+  };
+  // 三步面板叠放在同一网格单元，弹层高度恒取三步最大值，切换步骤时不跳动
+  const panelProps = (id: 1 | 2 | 3) => ({
+    className: `vl-onboarding-panel${step === id ? " is-active" : ""}`,
+    "aria-hidden": step === id ? undefined : true,
+    inert: step === id ? undefined : true,
+  });
+
   return (
     <Dialog.Root open={open} onOpenChange={(next) => !next && !saving && onClose()}>
       <Dialog.Portal>
@@ -129,177 +166,162 @@ export function OnboardingWizard({
             </Dialog.Close>
           </div>
 
-          <div className="vl-onboarding-head">
-            <Dialog.Title className="vl-onboarding-title">
-              {step === 1
-                ? "欢迎使用 Veloom · 先确认你的 AI 引擎"
-                : step === 2
-                  ? "选择你的本地工作区文件夹"
-                  : "完善个人脉络身份卡（可选）"}
-            </Dialog.Title>
-            <Dialog.Description className="vl-onboarding-desc">
-              {step === 1
-                ? "支持直连你自己的 OpenAI / Anthropic / Gemini / 兼容 API Key，或本机已登录的官方 CLI 引擎，不绑定厂商云订阅。"
-                : step === 2
-                  ? "工作区文件夹用于存放你的项目文件与交付物，是否纳入个人脉络由你自由决定。"
-                  : "个人脉络可整理你选择的工作区文本、邮件和速记。你可以随时在脉络中调整读取范围。"}
-            </Dialog.Description>
-          </div>
-
-          {step === 1 && (
-            <div className="vl-onboarding-group">
-              <div className="vl-onboarding-row">
-                <span className="vl-onboarding-icon-badge" aria-hidden="true">
-                  <Cpu size={16} />
-                </span>
-                <div className="vl-onboarding-row-copy">
-                  <div className="vl-onboarding-row-title">
-                    {readyProviders.length > 0
-                      ? `已检测到 ${readyProviders.length} 个可用 AI 引擎`
-                      : "尚未检测到就绪的 AI 引擎"}
-                  </div>
-                  <p className="vl-onboarding-row-sub">
-                    {readyProviders.length > 0
-                      ? readyProviders
-                          .slice(0, 4)
-                          .map((p) => p.label)
-                          .join(" · ")
-                      : "前往设置配置直连 API Key 或登录任意官方 CLI 引擎。"}
-                  </p>
-                </div>
-                {readyProviders.length > 0 && <CheckCircle2 size={17} className="vl-onboarding-ok" />}
-              </div>
-
-              <div className="vl-onboarding-row">
-                <div className="vl-onboarding-row-copy">
-                  <div className="vl-onboarding-row-title">引擎与密钥配置</div>
-                  <p className="vl-onboarding-row-sub">支持自定义模型接口或本机 CLI 授权，随时可增删切换</p>
-                </div>
-                <button
-                  type="button"
-                  className="vl-modal-pill-btn vl-onboarding-row-btn"
-                  onClick={() => {
-                    onClose();
-                    onOpenSettingsProviders();
-                  }}
-                >
-                  <span>前往配置引擎</span>
-                  <ArrowUpRight size={13} />
-                </button>
-              </div>
-            </div>
-          )}
-
-          {step === 2 && (
-            <div className="vl-onboarding-group">
-              <div className="vl-onboarding-row">
-                <span className="vl-onboarding-icon-badge" aria-hidden="true">
-                  <FolderOpen size={16} />
-                </span>
-                <div className="vl-onboarding-row-copy">
-                  <div className="vl-onboarding-row-title">
-                    {activeProject ? `已打开工作区：${activeProject.name}` : "尚未选择本地工作区"}
-                  </div>
-                  <p className={`vl-onboarding-row-sub${activeProject ? " is-mono" : ""}`} title={activeProject?.path}>
-                    {activeProject ? activeProject.path : "建议选择一个专门存放项目文档、资料与方案的本地文件夹。"}
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  className={`vl-modal-pill-btn vl-onboarding-row-btn${activeProject ? "" : " is-primary"}`}
-                  onClick={() => void onPickProject()}
-                >
-                  <FolderOpen size={13} />
-                  <span>{activeProject ? "更换文件夹" : "选择文件夹"}</span>
-                </button>
-              </div>
-
-              {activeProject && (
-                <>
-                  <div className="vl-onboarding-row">
-                    <div className="vl-onboarding-row-copy">
-                      <div className="vl-onboarding-row-title">纳入个人脉络感知</div>
-                      <p className="vl-onboarding-row-sub">只保存范围。启用脉络并手动更新时，近期文本会交给所选模型。</p>
+          <div className="vl-onboarding-stage">
+            <section {...panelProps(1)}>
+              {renderHead(1)}
+              <div className="vl-onboarding-group">
+                <div className="vl-onboarding-row">
+                  <span className="vl-onboarding-icon-badge" aria-hidden="true">
+                    <Cpu size={16} />
+                  </span>
+                  <div className="vl-onboarding-row-copy">
+                    <div className="vl-onboarding-row-title">
+                      {readyProviders.length > 0
+                        ? `已检测到 ${readyProviders.length} 个可用 AI 引擎`
+                        : "尚未检测到就绪的 AI 引擎"}
                     </div>
-                    <Switch.Root
-                      className="vl-switch"
-                      aria-label="将该工作区纳入个人脉络感知"
-                      checked={includeWorkspaceInLoom}
-                      onCheckedChange={setIncludeWorkspaceInLoom}
+                    <p className="vl-onboarding-row-sub">
+                      {readyProviders.length > 0
+                        ? readyProviders
+                            .slice(0, 4)
+                            .map((p) => p.label)
+                            .join(" · ")
+                        : "前往设置配置直连 API Key 或登录任意官方 CLI 引擎。"}
+                    </p>
+                  </div>
+                  {readyProviders.length > 0 && <CheckCircle2 size={17} className="vl-onboarding-ok" />}
+                </div>
+
+                <div className="vl-onboarding-row">
+                  <div className="vl-onboarding-row-copy">
+                    <div className="vl-onboarding-row-title">引擎与密钥配置</div>
+                    <p className="vl-onboarding-row-sub">支持自定义模型接口或本机 CLI 授权，随时可增删切换</p>
+                  </div>
+                  <button
+                    type="button"
+                    className="vl-modal-pill-btn vl-onboarding-row-btn"
+                    onClick={() => {
+                      onClose();
+                      onOpenSettingsProviders();
+                    }}
+                  >
+                    <span>前往配置引擎</span>
+                    <ArrowUpRight size={13} />
+                  </button>
+                </div>
+              </div>
+            </section>
+
+            <section {...panelProps(2)}>
+              {renderHead(2)}
+              <div className="vl-onboarding-group">
+                <div className="vl-onboarding-row">
+                  <span className="vl-onboarding-icon-badge" aria-hidden="true">
+                    <FolderOpen size={16} />
+                  </span>
+                  <div className="vl-onboarding-row-copy">
+                    <div className="vl-onboarding-row-title">
+                      {activeProject ? `已打开工作区：${activeProject.name}` : "尚未选择本地工作区"}
+                    </div>
+                    <p className={`vl-onboarding-row-sub${activeProject ? " is-mono" : ""}`} title={activeProject?.path}>
+                      {activeProject ? activeProject.path : "建议选择一个专门存放项目文档、资料与方案的本地文件夹。"}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    className={`vl-modal-pill-btn vl-onboarding-row-btn${activeProject ? "" : " is-primary"}`}
+                    onClick={() => void onPickProject()}
+                  >
+                    <FolderOpen size={13} />
+                    <span>{activeProject ? "更换文件夹" : "选择文件夹"}</span>
+                  </button>
+                </div>
+
+                <div className={`vl-onboarding-row${activeProject ? "" : " is-disabled"}`}>
+                  <div className="vl-onboarding-row-copy">
+                    <div className="vl-onboarding-row-title">纳入个人脉络感知</div>
+                    <p className="vl-onboarding-row-sub">只保存范围。启用脉络并手动更新时，近期文本会交给所选模型。</p>
+                  </div>
+                  <Switch.Root
+                    className="vl-switch"
+                    aria-label="将该工作区纳入个人脉络感知"
+                    checked={!!activeProject && includeWorkspaceInLoom}
+                    disabled={!activeProject}
+                    onCheckedChange={setIncludeWorkspaceInLoom}
+                  >
+                    <Switch.Thumb className="vl-switch-thumb" />
+                  </Switch.Root>
+                </div>
+
+                <div className={`vl-onboarding-row${domainEnabled ? "" : " is-disabled"}`}>
+                  <div className="vl-onboarding-row-copy">
+                    <div className="vl-onboarding-row-title">工作区归属域</div>
+                    <p className="vl-onboarding-row-sub">工作与个人数据按域隔离，默认互不干扰</p>
+                  </div>
+                  <div className="vl-onboarding-segmented" role="tablist" aria-label="工作区归属域">
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={workspaceDomain === "work"}
+                      className="vl-onboarding-seg-tab"
+                      disabled={!domainEnabled}
+                      onClick={() => setWorkspaceDomain("work")}
                     >
-                      <Switch.Thumb className="vl-switch-thumb" />
-                    </Switch.Root>
+                      工作
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={workspaceDomain === "personal"}
+                      className="vl-onboarding-seg-tab"
+                      disabled={!domainEnabled}
+                      onClick={() => setWorkspaceDomain("personal")}
+                    >
+                      个人
+                    </button>
                   </div>
-
-                  {includeWorkspaceInLoom && (
-                    <div className="vl-onboarding-row">
-                      <div className="vl-onboarding-row-copy">
-                        <div className="vl-onboarding-row-title">工作区归属域</div>
-                        <p className="vl-onboarding-row-sub">工作与个人数据按域隔离，默认互不干扰</p>
-                      </div>
-                      <div className="vl-onboarding-segmented" role="tablist" aria-label="工作区归属域">
-                        <button
-                          type="button"
-                          role="tab"
-                          aria-selected={workspaceDomain === "work"}
-                          className="vl-onboarding-seg-tab"
-                          onClick={() => setWorkspaceDomain("work")}
-                        >
-                          工作
-                        </button>
-                        <button
-                          type="button"
-                          role="tab"
-                          aria-selected={workspaceDomain === "personal"}
-                          className="vl-onboarding-seg-tab"
-                          onClick={() => setWorkspaceDomain("personal")}
-                        >
-                          个人
-                        </button>
-                      </div>
-                    </div>
-                  )}
-                </>
-              )}
-            </div>
-          )}
-
-          {step === 3 && (
-            <div className="vl-onboarding-group is-form">
-              <div className="vl-onboarding-form-grid">
-                <label className="vl-onboarding-field">
-                  <span>你的称呼</span>
-                  <input
-                    className="vl-onboarding-input"
-                    placeholder="例如：张明"
-                    value={form.ownerName}
-                    disabled={saving || !loaded}
-                    onChange={(e) => setForm({ ...form, ownerName: e.target.value })}
-                  />
-                </label>
-                <label className="vl-onboarding-field">
-                  <span>当前岗位角色</span>
-                  <input
-                    className="vl-onboarding-input"
-                    placeholder="例如：产品负责人 / 运营经理"
-                    value={form.role}
-                    disabled={saving || !loaded}
-                    onChange={(e) => setForm({ ...form, role: e.target.value })}
-                  />
-                </label>
-                <label className="vl-onboarding-field is-wide">
-                  <span>需要遵守的规则</span>
-                  <input
-                    className="vl-onboarding-input"
-                    placeholder="例如，实名名册不发群"
-                    value={form.rules}
-                    disabled={saving || !loaded}
-                    onChange={(e) => setForm({ ...form, rules: e.target.value })}
-                  />
-                </label>
+                </div>
               </div>
-            </div>
-          )}
+            </section>
+
+            <section {...panelProps(3)}>
+              {renderHead(3)}
+              <div className="vl-onboarding-group is-form">
+                <div className="vl-onboarding-form-grid">
+                  <label className="vl-onboarding-field">
+                    <span>你的称呼</span>
+                    <input
+                      className="vl-onboarding-input"
+                      placeholder="例如：张明"
+                      value={form.ownerName}
+                      disabled={saving || !loaded}
+                      onChange={(e) => setForm({ ...form, ownerName: e.target.value })}
+                    />
+                  </label>
+                  <label className="vl-onboarding-field">
+                    <span>当前岗位角色</span>
+                    <input
+                      className="vl-onboarding-input"
+                      placeholder="例如：产品负责人 / 运营经理"
+                      value={form.role}
+                      disabled={saving || !loaded}
+                      onChange={(e) => setForm({ ...form, role: e.target.value })}
+                    />
+                  </label>
+                  <label className="vl-onboarding-field is-wide">
+                    <span>需要遵守的规则</span>
+                    <input
+                      className="vl-onboarding-input"
+                      placeholder="例如，实名名册不发群"
+                      value={form.rules}
+                      disabled={saving || !loaded}
+                      onChange={(e) => setForm({ ...form, rules: e.target.value })}
+                    />
+                  </label>
+                </div>
+              </div>
+            </section>
+          </div>
 
           {error && <div role="alert" className="error-banner">{error}</div>}
           <div className="vl-onboarding-footer">

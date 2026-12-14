@@ -18,6 +18,7 @@ import "../../packages/ui/src/components/EditorTools.css";
 import "../../packages/ui/src/components/TodoManuscripts.css";
 import "../../packages/ui/src/components/MatterCorrection.css";
 import { SettingsModal } from "../../packages/ui/src/components/SettingsModal.js";
+import { OnboardingWizard } from "../../packages/ui/src/components/OnboardingWizard.js";
 import { ChatWelcomeLaunchpad } from "../../packages/ui/src/components/ChatWelcomeLaunchpad.js";
 import type { WelcomeLaunchpadCard } from "../../packages/ui/src/components/ChatWelcomeLaunchpadModel.js";
 import type {
@@ -153,6 +154,16 @@ Object.defineProperty(window, "veloom", {
     },
     loom: {
       listProfiles: async () => ({ activeLoomId: null, looms: [] }),
+    },
+    loom2: {
+      core: {
+        overview: async () => ({
+          options: {
+            revision: 1,
+            selection: { name: "", role: "", rules: "", projectIds: [], personalProjectIds: [] },
+          },
+        }),
+      },
     },
   },
 });
@@ -470,7 +481,29 @@ function SceneLoomPluginsSchedules() {
   );
 }
 
-type SceneId = "shell_chat" | "timeline_right" | "settings_general" | "settings_usage" | "loom_plugins";
+type SceneId =
+  | "shell_chat"
+  | "timeline_right"
+  | "settings_general"
+  | "settings_usage"
+  | "loom_plugins"
+  | "onboarding_step1"
+  | "onboarding_step2"
+  | "onboarding_step3";
+
+function SceneOnboarding() {
+  return (
+    <OnboardingWizard
+      open
+      providers={[sampleProvider]}
+      activeProject={null}
+      onOpenSettingsProviders={noop}
+      onPickProject={async () => {}}
+      onComplete={async () => {}}
+      onClose={noop}
+    />
+  );
+}
 
 const rootEl = document.getElementById("app")!;
 const root = createRoot(rootEl);
@@ -489,10 +522,16 @@ window.renderVisualScene = async (scene, theme, fontScale = 1) => {
     scene === "timeline_right" ? <SceneTimelineAndRightPane /> :
     scene === "settings_general" ? <SceneSettingsModal key="general" section="general" /> :
     scene === "settings_usage" ? <SceneSettingsModal key="usage" section="usage" /> :
+    scene.startsWith("onboarding_") ? <SceneOnboarding key="onboarding" /> :
     <SceneLoomPluginsSchedules />;
   root.render(<StrictMode>{node}</StrictMode>);
   await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
   await new Promise((r) => setTimeout(r, 120));
+  if (scene.startsWith("onboarding_")) {
+    const index = Number(scene.slice(-1)) - 1;
+    document.querySelectorAll<HTMLButtonElement>(".vl-onboarding-step-pill")[index]?.click();
+    await new Promise((r) => setTimeout(r, 120));
+  }
 
   const probes = [
     ".vl-titlebar",
@@ -514,6 +553,7 @@ window.renderVisualScene = async (scene, theme, fontScale = 1) => {
     ".lv2-btn.accent",
     ".cmdk-dialog",
     ".vl-floating-toast",
+    ".vl-onboarding-modal",
   ];
   const measured: Record<string, unknown> = {};
   for (const sel of probes) {

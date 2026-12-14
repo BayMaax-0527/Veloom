@@ -54,7 +54,7 @@ const path = require("node:path");
 app.setPath("userData", path.join(__dirname, "profile"));
 const outDir = ${JSON.stringify(outDir)};
 const fontScale = ${JSON.stringify(fontScale)};
-const scenes = ["shell_chat", "timeline_right", "settings_general", "settings_usage", "loom_plugins"];
+const scenes = ["shell_chat", "timeline_right", "settings_general", "settings_usage", "loom_plugins", "onboarding_step1", "onboarding_step2", "onboarding_step3"];
 const themes = ["light", "dark"];
 
 (async () => {

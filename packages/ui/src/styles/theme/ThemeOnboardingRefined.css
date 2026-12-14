@@ -94,6 +94,25 @@
   color: var(--vl-success-ink);
 }
 
+/* 三步面板叠放于同一网格单元：容器高度恒等于最高一步，切换时不跳动 */
+.vl-onboarding-stage {
+  display: grid;
+  min-width: 0;
+}
+
+.vl-onboarding-panel {
+  grid-area: 1 / 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  visibility: hidden;
+}
+
+.vl-onboarding-panel.is-active {
+  visibility: visible;
+}
+
 .vl-onboarding-head {
   display: flex;
   flex-direction: column;
@@ -140,6 +159,10 @@
 
 .vl-onboarding-row:last-child {
   border-bottom: 0;
+}
+
+.vl-onboarding-row.is-disabled .vl-onboarding-row-copy {
+  opacity: 0.5;
 }
 
 .vl-onboarding-icon-badge {
@@ -215,6 +238,11 @@
   flex-shrink: 0;
 }
 
+.vl-onboarding-modal .vl-switch:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
 .vl-onboarding-modal .vl-switch[data-state="checked"] {
   background: var(--vl-modal-switch-on);
 }
@@ -260,6 +288,11 @@
   font-weight: 400;
   cursor: pointer;
   transition: background-color 130ms ease, color 130ms ease, box-shadow 130ms ease;
+}
+
+.vl-onboarding-seg-tab:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 
 .vl-onboarding-seg-tab[aria-selected="true"] {
