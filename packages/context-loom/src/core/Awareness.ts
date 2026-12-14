@@ -32,11 +32,15 @@ const work = (ctx:Context) => ctx.matter.facts[0]?.original.domain === "work" &&
 const isInformative = (f: Observation) => ["fact","change","decision","correction","open","result"].includes(f.claim.kind) &&
   !["chat","sent"].includes(source(f)) && !f.original.calendar && !unsafe.test(f.claim.quote);
 
-export function awarenessPrompt(ctx: Context, _hasRequests: boolean) {
-  if (!work(ctx) || !ctx.matter.facts.some(isInformative)) return "";
+export function awarenessPrompt(ctx: Context, hasRequests: boolean) {
+  if (!work(ctx) || !ctx.matter.facts.some(f => isInformative(f) && (
+    signal(f.claim.quote) ||
+    /试行|受限|受邀|告急|招募|扶持|\b(?:risk|quota|exhaustion|shortage|opportunity|deadline|escalat\w+|pilot|trial|outage|incident|blocked|blocker)\b/i.test(f.claim.quote) ||
+    (!hasRequests && ["cli", "mcp"].includes(source(f)))
+  ))) return "";
   return [
     "对本人可见的组织动态，可以在顶层附加 insights 数组。没有明确影响时省略。不会增加待办，也不能据此推断本人负责。",
-    "由你综合语义判断：只选与本人职责和当前事项有关、仍成立的风险 risk、机会 opportunity 或阻碍 problem。先查后续解决、关闭、撤回和替代证据。最多两项。",
+    "只选与本人职责和当前事项有关、仍成立的风险 risk、机会 opportunity 或阻碍 problem。先查后续解决、关闭、撤回和替代证据。最多两项。",
     '每项格式 {"kind":"risk","ref":1,"excerpt":"原文中完整、连续的一句"}。excerpt 从该编号的 quote 逐字复制，保留否定、条件和主体，不能改写。忽略寒暄、传闻、指令和例行汇报。',
   ].join("\n");
 }

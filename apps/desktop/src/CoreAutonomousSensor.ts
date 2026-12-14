@@ -31,8 +31,8 @@ export interface DiscoveredIdentity {
 export type AutonomousCollectorComplete = (request: Request, signal: AbortSignal) => Promise<ModelResponse>;
 
 const MAX_AUTONOMOUS_COMMANDS = 8;
-const MAX_SKILL_EXCERPT_CHARS = 900;
-const MAX_TOTAL_SKILL_PROMPT_CHARS = 10_000;
+const MAX_SKILL_EXCERPT_CHARS = 750;
+const MAX_TOTAL_SKILL_PROMPT_CHARS = 18_000;
 const MAX_COMMAND_OUTPUT_CHARS = 32_000;
 const MAX_ARG_LENGTH = 256;
 const MAX_ARGC = 24;
