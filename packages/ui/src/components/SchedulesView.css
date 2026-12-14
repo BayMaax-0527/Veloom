@@ -171,7 +171,7 @@
   font-weight: 500;
   background: var(--vl-warn-soft);
   color: var(--vl-warn-label);
-  border: var(--vl-border-width) solid rgba(245, 158, 11, 0.28);
+  border: var(--vl-border-width) solid var(--vl-warn-border);
 }
 
 .schedule-empty {
@@ -181,7 +181,7 @@
   align-items: center;
   justify-content: center;
   gap: 12px;
-  padding: 26px 16px;
+  padding: 28px 16px;
   text-align: center;
   color: var(--vl-ink-2);
 }

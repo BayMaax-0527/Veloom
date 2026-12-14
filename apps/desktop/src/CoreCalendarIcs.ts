@@ -21,7 +21,7 @@ function one(fields: Fields, name: string) {
   check(list.length <= 1,"日历关键字段重复");
   return list[0] as Field | undefined;
 }
-function unescape(value = "") {
+function unescapeIcs(value = "") {
   return value.replace(/\\([nN,;\\])/g, (_,char: string) => /[nN]/.test(char) ? "\n" : char).trim();
 }
 function add(fields: Fields, line: string) {
@@ -163,9 +163,9 @@ function series(uid: string, rows: Row[], clock: Clock, range: Range, budget: Bu
     const end = (len.days ? clock(appearance.wall + len.days * dayMs,appearance.zone) : start) + len.elapsed;
     check(end >= start && end - start <= 367 * dayMs, "日程时段超出范围");
     if (start >= range.until || (end <= range.from && start < range.from)) return;
-    const value = (name: string) => unescape((one(owner.fields,name) ?? (base && one(base.fields,name)))?.value);
+    const value = (name: string) => unescapeIcs((one(owner.fields,name) ?? (base && one(base.fields,name)))?.value);
     const attendees = (owner.fields.get("ATTENDEE") ?? base?.fields.get("ATTENDEE") ?? [])
-      .map(v => unescape((/;CN=(?:"([^"]+)"|([^;]+))/i.exec(v.params)?.slice(1).find(Boolean) || "") +
+      .map(v => unescapeIcs((/;CN=(?:"([^"]+)"|([^;]+))/i.exec(v.params)?.slice(1).find(Boolean) || "") +
         " " + v.value.replace(/^mailto:/i,""))).filter(Boolean).sort();
     const status = owner.status || main?.status;
     const cancelled = status === "CANCELLED" || main?.status === "CANCELLED";

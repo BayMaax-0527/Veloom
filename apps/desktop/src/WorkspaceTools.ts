@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, type Dirent } from "node:fs";
 import { mkdir, readdir, stat } from "node:fs/promises";
 import { basename, delimiter, dirname, extname, join, relative } from "node:path";
 import { promisify } from "node:util";
@@ -663,7 +663,7 @@ export async function walkProjectFiles(
   includeHidden = false
 ): Promise<FileEntry[]> {
   if (depth > 5 || acc.length >= 600) return acc;
-  let entries;
+  let entries: Dirent[];
   try {
     entries = await readdir(dirPath, { withFileTypes: true });
   } catch {

@@ -3,5 +3,9 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "main": "./src/Index.ts"
+  "main": "./src/Index.ts",
+  "exports": {
+    ".": "./src/Index.ts",
+    "./*": "./src/*.ts"
+  }
 }

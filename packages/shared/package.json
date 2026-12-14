@@ -3,5 +3,9 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "main": "./src/Types.ts"
+  "main": "./src/Types.ts",
+  "exports": {
+    ".": "./src/Types.ts",
+    "./*": "./src/*.ts"
+  }
 }

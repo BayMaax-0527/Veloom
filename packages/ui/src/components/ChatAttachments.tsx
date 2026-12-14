@@ -608,7 +608,7 @@ export function ComposerAttachmentRail({
                 <span className="vl-att-file-body">
                   <span className="vl-att-file-name">{displayTitle}</span>
                   <span className="vl-att-file-meta" style={att.kind === "loom_note" && att.sourceLabel === "可能含敏感信息"
-                    ? { color: "var(--warning, #ae5206)", fontWeight: 600 } : undefined}>{attachmentMetaText(att)}</span>
+                    ? { color: "var(--vl-warning-ink)", fontWeight: 600 } : undefined}>{attachmentMetaText(att)}</span>
                 </span>
                 {allowCorrection && att.kind === "loom_note" && <ChatCorrection item={att}/>}
                 <button

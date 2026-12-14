@@ -17,6 +17,7 @@
   --vl-palette-gray-350: #cfd3d6;
   --vl-palette-gray-400: #adb2b8;
   --vl-palette-gray-500: #81858c;
+  --vl-palette-gray-550: #6e727a;
   --vl-palette-gray-600: #61666b;
   --vl-palette-gray-650: #545557;
   --vl-palette-gray-700: #43454a;
@@ -29,8 +30,8 @@
 
   /* Brand & Semantic Hues */
   --vl-palette-blue-400: #7aaaff;
-  --vl-palette-blue-500: #4176e6;
-  --vl-palette-blue-600: #5686fe;
+  --vl-palette-blue-500: #3565d6;
+  --vl-palette-blue-600: #4c7ef0;
   --vl-palette-blue-800: #1e429f;
   --vl-palette-blue-100: #dbeafe;
 
@@ -49,7 +50,7 @@
   --vl-palette-amber-950: #27241f;
 
   --vl-palette-red-400: #f25a5a;
-  --vl-palette-red-600: #ec1313;
+  --vl-palette-red-600: #d41616;
 
   --vl-palette-purple-300: #c4b5fd;
   --vl-palette-purple-700: #6d28d9;

@@ -73,7 +73,7 @@ export function followupReceipt<T extends Followup>(original:T,later:readonly T[
     direct:boolean,verifiedBasis:(item:T)=>boolean) {
   const stamp=original.basis?.index.at;
   if (!stamp) return;
-  let pending;
+  let pending: { ticket: string; status: "pending" } | undefined;
   for (const next of later) {
     const index=next.basis?.index;
     if (!index?.at || index.at<=stamp || next.ticket===original.ticket ||

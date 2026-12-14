@@ -251,7 +251,7 @@
   padding: 10px 12px;
   border-radius: var(--vl-radius-sm);
   background: var(--vl-danger-soft);
-  border: var(--vl-border-width) solid rgba(236, 19, 19, 0.24);
+  border: var(--vl-border-width) solid var(--vl-danger-border);
   font-size: var(--vl-text-sm);
   color: var(--vl-ink);
 }

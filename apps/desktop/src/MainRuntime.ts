@@ -510,7 +510,10 @@ export function showDesktopNotification(title: string, body: string, onClick?: (
   };
   try {
     if (process.env.VELOOM_SMOKE_TEST === "1" || isWithinQuietHours(activeQuietHours) ||
-        !Notification.isSupported()) return failed();
+        !Notification.isSupported()) {
+      failed();
+      return;
+    }
     const notification = new Notification({ title, body });
     liveNotifications.add(notification);
     const gcTimer = setTimeout(() => cleanup(), 20_000);

@@ -434,7 +434,7 @@
   border: 0;
   --vl-elevation-stroke-color: var(--vl-border-l4);
   border-radius: var(--vl-radius-panel);
-  padding: 22px 24px 24px;
+  padding: 24px 24px 24px;
   box-shadow: var(--vl-elevation-prominent);
   z-index: var(--vl-z-modal);
   display: flex;

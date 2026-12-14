@@ -19,11 +19,11 @@
   width:min(620px,calc(100vw - 36px)); max-height:min(760px,calc(100vh - 48px));
   z-index:var(--vl-z-modal-nested); gap:0; padding:0; overscroll-behavior:contain; -webkit-app-region:no-drag;
 }
-.lb-panel .lb-heading { padding:18px 22px 4px; }
+.lb-panel .lb-heading { padding:18px 24px 4px; }
 .lb-panel .lb-heading h2 { display:flex; align-items:center; gap:8px; }
 .lb-heading h2 svg { color:var(--vl-icon); }
-.lb-panel .lb-desc { margin:0; padding:0 22px 14px; color:var(--vl-ink-2); font-size:var(--vl-text-sm); }
-.lb-body { overflow:auto; min-height:64px; overscroll-behavior:contain; padding:0 22px 10px; }
+.lb-panel .lb-desc { margin:0; padding:0 24px 14px; color:var(--vl-ink-2); font-size:var(--vl-text-sm); }
+.lb-body { overflow:auto; min-height:64px; overscroll-behavior:contain; padding:0 24px 10px; }
 .lb-line { display:flex; gap:12px; align-items:center; line-height:1.45; border-top:var(--vl-border-width) solid var(--lc-rule); padding:10px 0; }
 .lb-line > .vl-modal-pill-btn { flex-shrink:0; }
 .lb-line .lb-index { width:24px; height:24px; border-radius:50%; background:var(--vl-subtle); flex:none;
@@ -39,11 +39,11 @@
 .lb-group { border-top:var(--vl-border-width) solid var(--lc-rule); padding:12px 0 4px; }
 .lb-group summary { cursor:pointer; color:var(--vl-ink-2); }
 .lb-group > .lb-item { margin-top:8px; width:100%; }
-.lb-instruction { background:var(--vl-layer-2); flex:none; border-top:var(--vl-border-width) solid var(--lc-rule); padding:16px 22px 18px; }
+.lb-instruction { background:var(--vl-layer-2); flex:none; border-top:var(--vl-border-width) solid var(--lc-rule); padding:16px 24px 18px; }
 .lb-instruction textarea { width:100%; display:block; border:var(--vl-border-width) solid var(--lc-rule); border-radius:var(--vl-radius-md); padding:8px 12px;
   background:var(--vl-modal-control); resize:vertical; min-height:50px; max-height:20vh; margin-bottom:10px; }
 .lb-instruction textarea:focus { outline:2px solid color-mix(in srgb,var(--lc-blue) 30%,transparent); }
-.lb-panel > .lc-alert { margin:0 22px 12px; }
+.lb-panel > .lc-alert { margin:0 24px 12px; }
 @media (max-width:530px) {
   .lb-tip { display:none; }
   .lb-strip { margin:6px; }
@@ -53,7 +53,7 @@
 
 .lb-panel .lb-aside {
   display: block;
-  margin: -4px 0 10px 41px;
+  margin: -4px 0 10px 40px;
   padding: 0;
   white-space: normal;
   text-align: left;

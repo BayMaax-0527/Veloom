@@ -80,7 +80,7 @@
   box-shadow: var(--vl-elevation-prominent);
   border-radius: var(--vl-radius-xs);
   overflow: hidden;
-  background: var(--vl-palette-white);
+  background: var(--vl-paper-canvas-bg);
   cursor: crosshair;
   user-select: none;
 }
@@ -91,8 +91,8 @@
 
 .pdf-region-box {
   position: absolute;
-  border: 1.5px dashed var(--vl-palette-gray-950);
-  background: rgba(24, 24, 24, 0.12);
+  border: 1.5px dashed var(--vl-paper-selection-stroke);
+  background: var(--vl-paper-selection-fill);
   pointer-events: none;
   border-radius: var(--vl-radius-xs);
 }
@@ -137,7 +137,7 @@
   background: var(--vl-bg);
   border: var(--vl-border-width) solid var(--vl-border-l3);
   border-radius: var(--vl-radius-md);
-  padding: 26px 28px;
+  padding: 28px 28px;
   box-shadow: var(--vl-elevation-soft);
   display: flex;
   flex-direction: column;

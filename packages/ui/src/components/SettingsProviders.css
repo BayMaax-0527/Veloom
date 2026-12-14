@@ -407,7 +407,7 @@
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  color: var(--vl-palette-white);
+  color: var(--vl-on-modal-switch);
 }
 
 .vl-api-fetched-item.is-checked .vl-api-fetched-check {

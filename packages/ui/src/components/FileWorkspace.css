@@ -182,5 +182,5 @@
 
 .rft-root .rft-create-target > span { min-width: 0; overflow-wrap: anywhere; }
 .rft-root .create-map-bar input { min-width: 0; }
-.rft-row-wrap .rft-search-row { padding-inline-end: 30px; }
+.rft-row-wrap .rft-search-row { padding-inline-end: 32px; }
 }

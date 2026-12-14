@@ -337,7 +337,7 @@
   border: var(--vl-html-frame-border);
   border-radius: var(--vl-html-frame-radius);
   box-shadow: var(--vl-html-frame-shadow);
-  background: var(--vl-palette-white);
+  background: var(--vl-paper-canvas-bg);
 }
 
 /* =========================================================
@@ -629,7 +629,7 @@ body:has(.vl-quick-chat:not([data-pinned])) .vl-loom-doc-editor-stage .selection
   background: var(--vl-doc-paper-bg);
   border-color: var(--vl-modal-hair);
   color: var(--vl-ink);
-  box-shadow: 0 1px 2px rgba(15, 17, 21, 0.06);
+  box-shadow: var(--vl-input-shadow);
 }
 
 .sheet-footer .sheet-footer-meta {

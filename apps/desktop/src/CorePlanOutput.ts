@@ -22,7 +22,7 @@ export async function verifySheet(bytes:Buffer,rows:ReportValue[]) {
     r.every((value,j)=>page.getCell(i+1,j+1).value===value && !page.getColumn(j+1).hidden));
 }
 
-const escape=(s:string)=>s.replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll(">","&gt;").replaceAll('"',"&quot;");
+const escapeHtml=(s:string)=>s.replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll(">","&gt;").replaceAll('"',"&quot;");
 const fmt=(n:number)=>new Intl.NumberFormat("zh-CN",{maximumFractionDigits:4}).format(n);
 const styles=`
 *{box-sizing:border-box}
@@ -65,19 +65,19 @@ export function report(title:string,period:string,rows:ReportValue[]) {
     const axis=100*(-min)/(max-min||1);
     const bars=ordered.map(v=>{
       const n=100*(v.quantity-min)/(max-min||1);
-      return '<div class="row"><span>'+escape(v.label)+'</span>'+
+      return '<div class="row"><span>'+escapeHtml(v.label)+'</span>'+
         '<svg viewBox="0 0 100 16" preserveAspectRatio="none" aria-hidden="true">'+
         '<rect width="100" height="16" fill="#edf3f5"/><rect x="'+Math.min(n,axis)+'" width="'+
         Math.abs(n-axis)+'" height="16" fill="'+(v.quantity<0?"#bc592f":"#12786b")+'"/></svg>'+
-        '<strong>'+escape(displayAmount(v))+'</strong></div>';
+        '<strong>'+escapeHtml(displayAmount(v))+'</strong></div>';
     }).join("");
-    return '<section><h2>'+escape(metric)+' · '+escape(unit)+'</h2><p>'+escape(summary)+'</p>'+bars+'</section>';
+    return '<section><h2>'+escapeHtml(metric)+' · '+escapeHtml(unit)+'</h2><p>'+escapeHtml(summary)+'</p>'+bars+'</section>';
   }).join("");
-  const table=rows.map(v=>'<tr>'+row(v).map(cell=>'<td>'+escape(String(cell))+'</td>').join("")+'</tr>').join("");
+  const table=rows.map(v=>'<tr>'+row(v).map(cell=>'<td>'+escapeHtml(String(cell))+'</td>').join("")+'</tr>').join("");
   return Buffer.from('<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">'+
     '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'">'+
-    '<meta name="viewport" content="width=device-width,initial-scale=1"><title>'+escape(title)+'</title>'+
-    '<style>'+styles+'</style></head><body><main><header><h1>'+escape(title)+'</h1><small>'+escape(period)+
+    '<meta name="viewport" content="width=device-width,initial-scale=1"><title>'+escapeHtml(title)+'</title>'+
+    '<style>'+styles+'</style></head><body><main><header><h1>'+escapeHtml(title)+'</h1><small>'+escapeHtml(period)+
     '</small></header>'+charts+'<h2>数据依据</h2><p>按已核对的同名指标和单位分别比较。未合并不同口径，也未推断变动原因。</p>'+
     '<table><thead><tr>'+fields.map(s=>'<th>'+s+'</th>').join("")+'</tr></thead><tbody>'+table+
     '</tbody></table></main></body></html>',"utf8");

@@ -11,14 +11,26 @@
     "esModuleInterop": true,
     "forceConsistentCasingInFileNames": true,
     "lib": ["ES2023", "DOM", "DOM.Iterable"],
-    "types": ["node"]
+    "types": ["node"],
+    "paths": {
+      "@veloom/shared": ["./packages/shared/src/Types.ts"],
+      "@veloom/shared/*": ["./packages/shared/src/*"],
+      "@veloom/acp-gateway": ["./packages/acp-gateway/src/Index.ts"],
+      "@veloom/acp-gateway/*": ["./packages/acp-gateway/src/*"],
+      "@veloom/config-store": ["./packages/config-store/src/Store.ts"],
+      "@veloom/config-store/*": ["./packages/config-store/src/*"],
+      "@veloom/context-loom/*": ["./packages/context-loom/src/*"],
+      "@veloom/workspace-mcp": ["./packages/workspace-mcp/src/Server.ts"],
+      "@veloom/workspace-mcp/*": ["./packages/workspace-mcp/src/*"]
+    }
   },
   "include": [
     "apps/**/*.ts",
     "apps/**/*.tsx",
     "packages/**/*.ts",
     "packages/**/*.tsx",
-    "scripts/**/*.ts"
+    "scripts/**/*.ts",
+    "scripts/**/*.tsx"
   ],
   "exclude": ["node_modules", "dist"]
 }

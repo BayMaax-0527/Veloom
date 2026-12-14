@@ -12,7 +12,7 @@
 .vl-dialog-content.vl-onboarding-modal {
   width: min(560px, calc(100vw - 48px));
   max-width: none;
-  padding: 22px 26px 22px;
+  padding: 24px 28px 24px;
   border-radius: var(--vl-radius-xl);
   background: var(--vl-modal-canvas);
   box-shadow: var(--vl-modal-shadow);
@@ -226,7 +226,7 @@
   border-radius: 50%;
   corner-shape: round;
   background: var(--vl-switch-thumb-modal);
-  box-shadow: 0 1px 2.5px rgba(0, 0, 0, 0.22);
+  box-shadow: var(--vl-switch-thumb-shadow);
   transform: translateX(2px);
   transition: transform 150ms ease;
 }

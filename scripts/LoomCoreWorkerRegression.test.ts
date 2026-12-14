@@ -457,7 +457,7 @@ test("T7 actual desktop storage worker, isolated bundles and services", { timeou
       return { ...first, complete: false, next: "p2" };
     };
     const { client, connect, revision, events, faults } = await makeClient(t, bundle, host);
-    let snapshot;
+    let snapshot!: ReturnType<typeof parseSnapshot>;
     try {
       const second = connect();
       try {

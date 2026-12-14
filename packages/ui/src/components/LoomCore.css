@@ -123,7 +123,7 @@
 .lc-map-head small { margin-top: 4px; }
 .lc-lane {
   display: grid; grid-template-columns: minmax(115px,1fr) minmax(230px,2.65fr) minmax(126px,1.1fr);
-  align-items: center; gap: 30px; padding-block: 16px; border-top: var(--vl-border-width) solid var(--lc-rule);
+  align-items: center; gap: 32px; padding-block: 16px; border-top: var(--vl-border-width) solid var(--lc-rule);
 }
 .lc-track { min-width: 0; display: flex; flex-direction: column; gap: 8px; position: relative; }
 .lc-track button { justify-content: flex-start; text-align: left; width: 100%; padding: 8px 8px; position: relative; }
@@ -165,7 +165,7 @@
 .lc-list-labels {
   display: flex;
   justify-content: space-between;
-  padding: 8px 38px 8px 12px;
+  padding: 8px 40px 8px 12px;
   font-size: var(--vl-text-xs);
   line-height: 20px;
   color: var(--vl-ink-2);

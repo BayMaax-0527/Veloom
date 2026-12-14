@@ -66,17 +66,17 @@ export function ComposerContextBar({
     const close = (event: PointerEvent) => {
       if (!refMenuRef.current?.contains(event.target as Node)) onOpenChange(false);
     };
-    const escape = (event: KeyboardEvent) => {
+    const onEscape = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         onOpenChange(false);
         refMenuRef.current?.querySelector<HTMLButtonElement>(".vl-context-chip")?.focus();
       }
     };
     document.addEventListener("pointerdown", close);
-    document.addEventListener("keydown", escape);
+    document.addEventListener("keydown", onEscape);
     return () => {
       document.removeEventListener("pointerdown", close);
-      document.removeEventListener("keydown", escape);
+      document.removeEventListener("keydown", onEscape);
     };
   }, [open, onOpenChange]);
 
@@ -529,17 +529,17 @@ export function ComposerAddMenu({
     const close = (event: PointerEvent) => {
       if (!addRef.current?.contains(event.target as Node)) onOpenChange(false);
     };
-    const escape = (event: KeyboardEvent) => {
+    const onEscape = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         onOpenChange(false);
         addRef.current?.querySelector("button")?.focus();
       }
     };
     document.addEventListener("pointerdown", close);
-    document.addEventListener("keydown", escape);
+    document.addEventListener("keydown", onEscape);
     return () => {
       document.removeEventListener("pointerdown", close);
-      document.removeEventListener("keydown", escape);
+      document.removeEventListener("keydown", onEscape);
     };
   }, [open, onOpenChange]);
 
