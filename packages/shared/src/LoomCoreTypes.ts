@@ -88,6 +88,8 @@ export interface CoreOptions {
   model: string;
   unavailable?: string;
   scopeIssue?: string;
+  /** Best-effort read-only owner identity discovered from configured plugins or mail accounts. */
+  suggestedIdentity?: { name: string; role?: string; email?: string; source: string };
   /** Ephemeral, opaque connection IDs for explicitly queued chat references. */
   chatInstances?: Record<string,string>;
 }

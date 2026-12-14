@@ -7,17 +7,26 @@ import { buildDeclarativeSenseArgv } from "./PluginCliAuth.js";
 import { cliOutput, configuredValue, program, type Program } from "./CoreConnectorProcess.js";
 import { field, pathValue, payload } from "./CoreConnectorRows.js";
 import {
+  loadSkillGuidesForCli,
+  skillGuidesFingerprint,
+  type SkillGuideEntry,
+} from "./CoreAutonomousSensor.js";
+import {
   ConnectorIssue, ensure, json, option, record, type Capability, type ConnectorHost, type Instance, type Query, type Session,
 } from "./CoreConnectorSession.js";
+
+export const AUTONOMOUS_SKILLS_TOOL = "autonomous_skills";
 
 type ReadSpec = PluginSenseSourceSpec & { metadataArgsTemplate?: string[] };
 export interface CliTarget extends Instance {
   kind: "cli";
   process: Program;
+  commandBase: string;
   specs: ReadSpec[];
+  skillGuides: SkillGuideEntry[];
   scopes: ReadonlyMap<string, string>;
   settings: Record<string,string>;
-  probe: PluginCliAuthProbeSpec;
+  probe?: PluginCliAuthProbeSpec;
   versionArgs: string[];
 }
 
@@ -25,24 +34,29 @@ function inside(root: string, path: string) {
   const rel = relative(root, path);
   return !!rel && !isAbsolute(rel) && rel !== ".." && !rel.startsWith(".." + sep);
 }
-/** Never run arbitrary commands from a marketplace manifest. Match the complete read
- * declaration against a host-shipped template, including the separate authentication argv. */
-async function trustedSource(host: ConnectorHost, plugin: PluginManifest) {
-  const bundled = await realpath(host.bundledPluginsDir);
-  const templates = join(bundled, "templates");
-  const files = plugin.bundled ? [plugin.path] : (await readdir(templates, { withFileTypes: true }))
-    .filter(d => d.isDirectory()).map(d => join(templates, d.name, "plugin.json"));
+/** Match against a host-shipped template when one exists; otherwise allow user-installed
+ * enabled CLI plugins that have installed Skills or valid read declarations. */
+async function trustedSource(host: ConnectorHost, plugin: PluginManifest): Promise<{ manifest: PluginManifest; bundled: boolean }> {
   const matches: PluginManifest[] = [];
-  for (const file of files) {
-    try {
-      const actual = await realpath(file);
-      if (!inside(bundled, actual) || (await stat(actual)).size > 256000) continue;
-      const source = JSON.parse(await readFile(actual, "utf8")) as PluginManifest;
-      if (source.id === plugin.id) matches.push(source);
-    } catch { /* Missing or malformed declarations are not authority. */ }
-  }
-  ensure(matches.length === 1, "未找到可核实的只读插件声明");
-  return matches[0];
+  try {
+    const bundled = await realpath(host.bundledPluginsDir);
+    const templates = join(bundled, "templates");
+    const files = plugin.bundled ? [plugin.path] : (await readdir(templates, { withFileTypes: true }).catch(() => []))
+      .filter(d => d.isDirectory()).map(d => join(templates, d.name, "plugin.json"));
+    for (const file of files) {
+      try {
+        const actual = await realpath(file);
+        if (!inside(bundled, actual) || (await stat(actual)).size > 256000) continue;
+        const source = JSON.parse(await readFile(actual, "utf8")) as PluginManifest;
+        if (source.id === plugin.id) matches.push(source);
+      } catch { /* Missing or malformed declarations are not authority. */ }
+    }
+  } catch { /* Bundled directory unavailable in test or custom environment */ }
+  if (matches.length === 1) return { manifest: matches[0], bundled: true };
+  if (matches.length > 1) ensure(false, "未找到唯一的内置只读插件声明");
+  // User-installed enabled CLI plugin with matching installed skills (non-bundled)
+  ensure(plugin.enabled && plugin.cli?.command, "未找到可核实的只读插件声明");
+  return { manifest: plugin, bundled: false };
 }
 
 function safeArg(value: unknown): value is string {
@@ -55,29 +69,36 @@ function supports(args: string[], name: string) {
   return args.some(arg => arg.includes("{{" + name + "}}"));
 }
 export async function prepareCli(host: ConnectorHost, source: Omit<Instance,"local">, plugin: PluginManifest): Promise<CliTarget> {
-  ensure(plugin.enabled && plugin.cli && plugin.senseSources?.length, "插件没有声明可读取的来源");
-  const trusted = await trustedSource(host, plugin);
+  ensure(plugin.enabled && plugin.cli?.command, "插件没有声明可读取的程序");
+  const [{ manifest: trusted, bundled }, skillGuides] = await Promise.all([
+    trustedSource(host, plugin),
+    loadSkillGuidesForCli(host, plugin),
+  ]);
+  ensure((plugin.senseSources?.length ?? 0) > 0 || skillGuides.length > 0, "插件没有声明可读取的来源或匹配的本地技能");
   const probe = trusted.cli?.authProbe;
-  const versionArgs = trusted.cli?.versionArgs;
-  ensure(trusted.version === plugin.version && trusted.cli?.command === plugin.cli.command &&
-    probe?.authenticatedPath && probe.statusArgs?.length && versionArgs?.length &&
-    hash(probe, versionArgs) === hash(plugin.cli.authProbe, plugin.cli.versionArgs), "插件程序、版本或账号检查声明未通过核对");
+  const versionArgs = trusted.cli?.versionArgs?.length ? trusted.cli.versionArgs : ["--version"];
+  if (bundled) {
+    ensure(trusted.version === plugin.version && trusted.cli?.command === plugin.cli.command &&
+      probe?.authenticatedPath && probe.statusArgs?.length && trusted.cli.versionArgs?.length &&
+      hash(probe, trusted.cli.versionArgs) === hash(plugin.cli.authProbe, plugin.cli.versionArgs),
+      "插件程序、版本或账号检查声明未通过核对");
+  }
   const settings = plugin.settings ?? {};
   const selectedSettings = (keys: Iterable<string>) => Object.fromEntries([...keys].map(k => [k, settings[k] ?? ""]));
-  const keys = new Set<string>(settingNames([...probe.statusArgs, ...probe.profileListArgs ?? []]));
-  if (probe.profileSettingKey) keys.add(probe.profileSettingKey);
+  const keys = new Set<string>(probe ? settingNames([...probe.statusArgs, ...probe.profileListArgs ?? []]) : []);
+  if (probe?.profileSettingKey) keys.add(probe.profileSettingKey);
   const auth = selectedSettings(keys);
   const inputs = new Map<string, Record<string,string>>();
   const specs: ReadSpec[] = [];
-  const declarations: ReadSpec[] = trusted.senseSources ?? [];
+  const declarations: ReadSpec[] = bundled ? (trusted.senseSources ?? []) : [];
   for (const spec of declarations) {
-    const selected = plugin.senseSources.filter(other => other.senseId === spec.senseId);
+    const selected = (plugin.senseSources ?? []).filter(other => other.senseId === spec.senseId);
     if (selected.length !== 1 || hash(selected[0]) !== hash(spec)) continue;
     const operations = [spec.argsTemplate, spec.detailArgsTemplate, spec.metadataArgsTemplate]
       .filter((args): args is string[] => !!args?.length);
     const required = [...spec.requiredSettings ?? [], ...operations.flatMap(settingNames)];
     if (!required.every(key => safeArg(settings[key]))) continue;
-    if (probe.profileListArgs?.length &&
+    if (probe?.profileListArgs?.length &&
         (!supports(probe.statusArgs, "profile") || operations.some(args => !supports(args,"profile")))) continue;
     if (spec.detailArgsTemplate?.length && !supports(spec.detailArgsTemplate, "itemId")) continue;
     if (spec.numberedPageArg && !/^--[a-z0-9-]+$/i.test(spec.numberedPageArg)) continue;
@@ -85,17 +106,26 @@ export async function prepareCli(host: ConnectorHost, source: Omit<Instance,"loc
     inputs.set(spec.senseId, selectedSettings(required));
     specs.push(spec);
   }
-  ensure(specs.length, "没有范围完整且与内置声明一致的只读来源，请核对插件设置");
+  ensure(specs.length > 0 || skillGuides.length > 0, "没有范围完整且与内置声明一致的只读来源，请核对插件设置");
   // Another connector's private installation must not override a binary with the same name.
   const dirs = managedConnectorSearchDirs(host.dataDir).filter(path =>
     basename(path) === "plugin-cli-runtime" || "veloom.connector." + basename(path) === trusted.id);
-  const proc = await program(plugin.cli.command, [], {}, dirs);
+  const configuredCmd = typeof settings.cliCommand === "string" && settings.cliCommand.trim()
+    ? settings.cliCommand.trim()
+    : plugin.cli.command;
+  // Allow user-configured cliCommand override when it resolves to the same expected binary basename
+  const effectiveCmd = basename(configuredCmd) === basename(plugin.cli.command) ? configuredCmd : plugin.cli.command;
+  const proc = await program(effectiveCmd, [], {}, dirs);
   // Credentials and executable are shared. A parameter for a group is not part
   // of an unrelated task grant, even when both use the same installed CLI.
-  const shared = hash("cli", plugin.id, plugin.version, plugin.path, proc.stamp, probe, versionArgs, auth);
+  const shared = hash("cli", plugin.id, plugin.version, plugin.path, proc.stamp, probe ?? null, versionArgs, auth);
   const scopes = new Map(specs.map(spec => [spec.senseId, hash(shared, spec, inputs.get(spec.senseId))]));
+  if (skillGuides.length > 0) {
+    scopes.set(AUTONOMOUS_SKILLS_TOOL, hash(shared, AUTONOMOUS_SKILLS_TOOL, skillGuidesFingerprint(skillGuides)));
+  }
   return {
-    ...source, kind: "cli", process: proc, settings: selectedSettings(keys), probe, specs, versionArgs,
+    ...source, kind: "cli", process: proc, commandBase: basename(plugin.cli.command),
+    settings: selectedSettings(keys), probe, specs, skillGuides, versionArgs,
     local: hash([...scopes]), scopes,
   };
 }
@@ -114,7 +144,7 @@ function argv(source: CliTarget, args: string[], profile?: string, input?: Query
 }
 async function profiles(source: CliTarget, session: Session, selected?: string) {
   const { probe } = source;
-  if (!probe.profileListArgs?.length) return [""];
+  if (!probe?.profileListArgs?.length) return [""];
   const response = json(await cliOutput(session, source.process, argv(source, probe.profileListArgs)));
   const data = payload(response);
   const path = probe.profileItemsPath || "profiles";
@@ -122,18 +152,26 @@ async function profiles(source: CliTarget, session: Session, selected?: string) 
   ensure(Array.isArray(rows) && rows.length > 0, "没有可核实的已登录账号，请先在前台登录");
   const ids = rows.map(row => field(row, probe.profileIdPath || "profile"));
   ensure(ids.every(safeArg) && new Set(ids).size === ids.length, "插件返回了空账号或重名账号");
-  if (selected) {
-    ensure(ids.includes(selected), "选定的插件账号不可用");
-    return [selected];
+  const defaultProfile = probe.profileSettingKey
+    ? source.settings[probe.profileSettingKey]?.trim()
+    : source.settings.defaultProfile?.trim();
+  const effectiveSelected = selected || defaultProfile || undefined;
+  if (effectiveSelected) {
+    ensure(ids.includes(effectiveSelected), "选定的插件账号不可用");
+    return [effectiveSelected];
   }
   ensure(ids.length <= 16, "插件账号过多，请先限定授权范围");
   return ids;
 }
 async function status(source: CliTarget, session: Session, profile: string) {
   const { probe } = source;
+  if (!probe?.authenticatedPath || !probe.statusArgs?.length) {
+    const account = profile || "default";
+    return { account, fingerprint: hash(account, source.commandBase) };
+  }
   const raw = json(await cliOutput(session, source.process, argv(source, probe.statusArgs, profile)));
   const data = payload(raw);
-  const ok = pathValue(data, probe.authenticatedPath!) ?? pathValue(raw, probe.authenticatedPath!);
+  const ok = pathValue(data, probe.authenticatedPath) ?? pathValue(raw, probe.authenticatedPath);
   ensure(record(data) && ok === true && data.token_valid !== false && data.expired !== true,
     "账号未授权或授权过期，请先在前台登录");
   const profileId = field(data, "profile|profileId|profile_id");
@@ -143,17 +181,25 @@ async function status(source: CliTarget, session: Session, profile: string) {
   ensure(safeArg(account) && (!profile || !profileId || profile === profileId), "无法核实插件当前账号");
   return { account, fingerprint: hash(account, user, tenant) };
 }
+function inferProfileFlag(probe?: PluginCliAuthProbeSpec): string | undefined {
+  const args = probe?.statusArgs ?? [];
+  for (let i = 0; i < args.length; i += 1) {
+    if (args[i].includes("{{profile}}") && i > 0 && args[i - 1].startsWith("-")) {
+      return args[i - 1];
+    }
+  }
+  return undefined;
+}
 export async function openCli(source: CliTarget, session: Session, selected?: string) {
   const version = (await cliOutput(session, source.process, source.versionArgs)).trim();
   ensure(!!version && version.length <= 512, "无法核实插件程序版本");
   const capabilities: Capability[] = [];
+  const profileFlag = inferProfileFlag(source.probe);
   for (const profile of await profiles(source, session, selected)) {
     let actor: Awaited<ReturnType<typeof status>>;
     try { actor = await status(source, session, profile); }
     catch (error) { session.check(); if (selected) throw error; continue; }
     if (selected) ensure(actor.account === selected, "选定账号与当前插件身份不符");
-    // A profile can be re-bound to a different user between two commands. Even a detail
-    // authorization failure aborts the whole session before another object can be requested.
     const verifyActor = async () => {
       try {
         const current = await status(source, session, profile);
@@ -166,6 +212,8 @@ export async function openCli(source: CliTarget, session: Session, selected?: st
       }
     };
     const command = async (args: string[]) => {
+      // Verify identity immediately before and after each deterministic read to prevent
+      // mid-session profile reassignment (TOCTOU) from mixing another account's rows.
       await verifyActor();
       const raw = await cliOutput(session, source.process, args);
       await verifyActor();
@@ -191,6 +239,35 @@ export async function openCli(source: CliTarget, session: Session, selected?: st
         },
         detail: spec.detailArgsTemplate?.length ? (id, input) =>
           command(argv(source, spec.detailArgsTemplate!, profile, input, id)) : undefined,
+      });
+    }
+    if (source.skillGuides.length > 0 && source.scopes.has(AUTONOMOUS_SKILLS_TOOL)) {
+      const skillScope = source.scopes.get(AUTONOMOUS_SKILLS_TOOL)!;
+      const seen = option(
+        { ...source, local: skillScope },
+        AUTONOMOUS_SKILLS_TOOL,
+        actor.account,
+        [version, actor.fingerprint, skillGuidesFingerprint(source.skillGuides)],
+        false,
+        `技能自主只读采集（${source.skillGuides.length} 项技能）`
+      );
+      capabilities.push({
+        option: seen,
+        paths: {},
+        cost: 2,
+        maxPages: 1,
+        cursor: false,
+        numbered: false,
+        autonomous: {
+          commandBase: source.commandBase,
+          program: source.process,
+          profile: profile || undefined,
+          profileFlag,
+          guides: source.skillGuides,
+        },
+        async list() {
+          return { items: [] };
+        },
       });
     }
   }

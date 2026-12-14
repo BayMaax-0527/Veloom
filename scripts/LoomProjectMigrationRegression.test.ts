@@ -1,60 +1,40 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { VeloomDatabase } from "../apps/desktop/src/Database.js";
 import { CoreDatabase, databasePath } from "../packages/context-loom/src/core/Database.js";
 import { Journal } from "../packages/context-loom/src/core/Journal.js";
 import { isolatedRoot, noon, workspace, owner, original, page } from "./fixtures/CoreSamples.js";
-import { existsSync, mkdirSync } from "node:fs";
-import { DatabaseSync } from "node:sqlite";
-import { LoomKernel } from "../packages/context-loom/src/Index.js";
 import { GLOBAL_LOOM_ID } from "../packages/shared/src/LoomTypes.js";
 
-const eventAt = "2026-11-01T12:00:00Z";
-const reasoningView = { origin: "记录", goal: "核对", considerations: "关联", appliedRules: [], risks: [], simulationCheck: "通过" };
-
-function seed(kernel: LoomKernel, label: string) {
-  kernel.setSelfAnchor({ ownerPrincipal: "owner", ownerName: label });
-  const evidence = kernel.recordEvidence({ sourceKind: "workspace_file", sourceLocator: "workspace:同名.md",
-    channelId: "local", isolationKey: "project-file", eventAt, excerpt: "两个工作区中相同的原文" }).record;
-  // Reproduce independently allocated IDs, using the same string for different entity kinds as well.
-  kernel.db.prepare("UPDATE loom_evidence SET version_id='shared-evidence' WHERE project_id=? AND version_id=?")
-    .run(kernel.projectId, evidence.versionId);
-  const evidenceVersionIds = ["shared-evidence"];
-  const doc = kernel.upsertDoc({ docId: "shared-id", slug: "shared-slug", title: label, role: "matter",
-    body: `## 细节\n${label}的记录`, semanticSummary: label, eventAt, evidenceVersionIds }).doc;
-  const anchor = doc.semantics.sectionAnchors[0];
-  const rule = kernel.setHumanRule({ ruleId: "shared-rule", audience: "all", channel: "all", docKind: "all",
-    strength: "hard", statement: label + "规则", sourceDocId: doc.index.docId, sourceAnchorId: anchor.anchorId, enabled: true });
-  const inference = { kind: "conclusion" as const, title: label, summary: label, eventAt, confidence: 0.8,
-    evidenceVersionIds, anchorRefs: [{ docId: doc.index.docId, anchorId: anchor.anchorId }] };
-  kernel.upsertInference({ ...inference, id: "shared-id" });
-  kernel.upsertInference({ ...inference, id: "linked", edges: [{ targetId: "shared-id", edgeKind: "refines" }] });
-  const action = kernel.submitAction({ actionKind: "draft", title: label, ownerPrincipal: "owner", fingerprint: label,
-    compiledAnchorIds: [anchor.anchorId], compiledInferenceIds: ["shared-id"], compiledRuleIds: [rule.ruleId],
-    evidenceVersionIds, reasoningView, aiDraftText: label });
-  kernel.setIngestCursor("workspace_file:同名.md", label);
-  return { slug: doc.index.slug, originalId: action.actionId };
+function seedLegacyDb(dataRoot: string, projectId: string, label: string): string {
+  const dir = join(dataRoot, "looms", projectId);
+  mkdirSync(join(dir, "docs"), { recursive: true });
+  const dbPath = join(dir, "loom.sqlite");
+  const db = new DatabaseSync(dbPath);
+  try {
+    db.exec("CREATE TABLE IF NOT EXISTS legacy_docs (id TEXT PRIMARY KEY, label TEXT);");
+    db.prepare("INSERT OR REPLACE INTO legacy_docs VALUES (?, ?)").run("shared-id", label);
+  } finally {
+    db.close();
+  }
+  writeFileSync(join(dir, "docs", "shared-slug.md"), `## 细节\n${label}的记录\n`, "utf8");
+  return dbPath;
 }
 
 test("old global and project evidence, approved attempts, journals and documents never enter the new store", (t) => {
   const root = isolatedRoot(t);
   const app = new VeloomDatabase(join(root, "app.sqlite"));
+  t.after(() => app.close());
   const sheets = ["项目甲", "项目乙"].map((label) => {
     const project = app.upsertProject(label, join(root, label));
-    const local = new LoomKernel({ dataRoot: root, projectId: project.id });
-    const assets = seed(local, label);
-    const paths = local.paths;
-    local.close();
-    return { project, paths, ...assets, originalDb: readFileSync(paths.dbPath) };
+    const dbPath = seedLegacyDb(root, project.id, label);
+    return { project, dbPath, originalDb: readFileSync(dbPath) };
   });
-  const target = new LoomKernel({ dataRoot: root, projectId: GLOBAL_LOOM_ID });
-  t.after(() => { target.close(); app.close(); });
-  seed(target, "全局");
-  const legacy = target.listActions()[0];
-  target.issueDispatchAttempt({ actionId: legacy.actionId, providedApprovalHash: legacy.approvalHash! });
+  const globalLegacyPath = seedLegacyDb(root, GLOBAL_LOOM_ID, "全局");
+  const globalLegacyBytes = readFileSync(globalLegacyPath);
   for (let n = 0; n < 2; n++) {
     const core = new CoreDatabase(root);
     try {
@@ -62,10 +42,9 @@ test("old global and project evidence, approved attempts, journals and documents
       for (const table of ["runs", "receipts", "coverage", "originals", "revisions", "matters", "personal"]) {
         assert.equal(core.sql.prepare("SELECT count(*) AS n FROM " + table).get()?.n, 0);
       }
-      assert.equal(target.countDocs(), 1);
-      assert.equal(target.getAction(legacy.actionId)?.status, "issued");
-      for (const { project, paths, originalDb } of sheets) {
-        assert.deepEqual(readFileSync(paths.dbPath), originalDb);
+      assert.deepEqual(readFileSync(globalLegacyPath), globalLegacyBytes);
+      for (const { project, dbPath, originalDb } of sheets) {
+        assert.deepEqual(readFileSync(dbPath), originalDb);
         assert.equal(app.getProject(project.id)?.name, project.name);
       }
     } finally { core.close(); }

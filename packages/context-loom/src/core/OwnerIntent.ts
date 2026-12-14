@@ -26,6 +26,23 @@ function instruction(text: string, topic: string, daily = false): RoutineIntent 
   if (indirect.test(note) || /(?:说|表示|转告|要求|建议)[:,]/.test(note)) return;
   const result: RoutineIntent = {};
   const label = topic.normalize("NFKC").replace(/[ \t]/g,"");
+  // Recognize clear direct English routine instructions alongside Chinese.
+  const rawLower = text.normalize("NFKC").trim().toLowerCase();
+  if (/^[a-z0-9 ,.'"-]+$/.test(rawLower) && !/\b(?:if|maybe|suppose|example|heard|said|whether|might|draft|next week|next month)\b/.test(rawLower)) {
+    const enResult: RoutineIntent = {};
+    if (/\b(?:no longer|don't|do not|stop)\s+(?:handle|own|manage|do)\s+(?:routine|daily|regular)\b/.test(rawLower) ||
+        /\bonly\s+(?:handle|own|approve|decide)\s+(?:major|key|critical)\s+decisions?\b/.test(rawLower)) {
+      enResult.responsible = false;
+    } else if (/\b(?:resume|still|continue)\s+(?:handling|owning|managing)\s+(?:routine|daily|regular)\b/.test(rawLower)) {
+      enResult.responsible = true;
+    }
+    if (/\b(?:mute|stop|no|don't|do not)\s+(?:send\s+)?(?:routine|daily|regular)?\s*reminders?\b/.test(rawLower)) {
+      enResult.reminders = false;
+    } else if (/\b(?:resume|enable|re-enable|turn on)\s+(?:routine|daily|regular)?\s*reminders?\b/.test(rawLower)) {
+      enResult.reminders = true;
+    }
+    if (enResult.responsible !== undefined || enResult.reminders !== undefined) return enResult;
+  }
   for (let s of note.split(/[,。;!\r\n]/).filter(Boolean)) {
     if (label.length >= 2 && s.startsWith(label)) s = s.slice(label.length).replace(/^的/,"");
     s = s.replace(scope,"");
@@ -69,12 +86,17 @@ export function directHandover(text:string,topic:string) {
   if (rule?.responsible!==false || rule.reminders!==false) return false;
   const chunks=text.normalize("NFKC").replace(/[ \t]/g,"").replace(/^更正:/,"").split(/[,。;!\r\n]/).filter(Boolean);
   const label=topic.normalize("NFKC").replace(/[ \t]/g,"");
-  let first=chunks[0] ?? "";
-  if (label.length>=2 && first.startsWith(label)) first=first.slice(label.length).replace(/^的/,"");
-  first=first.replace(scope,"");
-  return chunks.length===3 && handover.test(first) && /^(?:去年|今年|已|就|交给|移交给|转给)/.test(first) &&
-    !/转述|未|不|拟|吗|吧|的话|说|建议|考虑|计划|准备|打算|之后|以后|除外|待定/.test(first) &&
-    chunks.slice(1).some(s=>majorOnly.test(s));
+  const normalizeChunk = (chunk: string) => {
+    let s = chunk;
+    if (label.length>=2 && s.startsWith(label)) s=s.slice(label.length).replace(/^的/,"");
+    return s.replace(scope,"");
+  };
+  const cleaned = chunks.map(normalizeChunk).filter(Boolean);
+  if (cleaned.length < 2 || cleaned.length > 5) return false;
+  const handoverClause = cleaned.find(c => handover.test(c) && /^(?:去年|今年|已|就|交给|移交给|转给)/.test(c));
+  if (!handoverClause) return false;
+  return !/转述|未|不|拟|吗|吧|的话|说|建议|考虑|计划|准备|打算|之后|以后|除外|待定/.test(handoverClause) &&
+    cleaned.some(s => s !== handoverClause && majorOnly.test(s));
 }
 
 /** Each dimension follows the newest clear instruction on this same matter. Caller supplies

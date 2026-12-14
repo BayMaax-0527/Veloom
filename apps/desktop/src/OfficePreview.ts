@@ -6,6 +6,7 @@ import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import JSZip from "jszip";
 import mammoth from "mammoth";
+import { moveToSystemTrash } from "../../../packages/shared/src/SafeTrash.js";
 import type {
   OfficePreviewData,
   PdfRegionRect,
@@ -37,7 +38,7 @@ async function prunePreviewCache(cacheDir: string): Promise<void> {
     let remainingCount = pdfs.length;
     for (const item of pdfs) {
       if (total <= MAX_PREVIEW_CACHE_BYTES * 0.8 && remainingCount <= MAX_PREVIEW_CACHE_FILES) break;
-      await rm(item.path, { force: true }).catch(() => {});
+      await moveToSystemTrash(item.path).catch(() => {});
       total -= item.size;
       remainingCount -= 1;
     }
@@ -127,7 +128,7 @@ async function tryConvertOfficeToPdfBase64(filePath: string, cacheDir: string): 
       void prunePreviewCache(cacheDir);
       return buf.toString("base64");
     } finally {
-      await rm(workDir, { recursive: true, force: true }).catch(() => {});
+      await rm(workDir, { recursive: true, force: true }).catch(() => {}); // iron-rule-3-allow: atomic-temp
     }
   } catch {
     return null;

@@ -73,11 +73,15 @@ test("a native preflight requires both Codex markers and the registered server, 
   assert.deepEqual(guard.permission(preflight("a")), cancelled);
 
   const unbound = createScheduledAcpRelayGuard("codex");
-  const otherProvider = boundGuard("gemini");
-  for (const isolated of [unbound, otherProvider]) {
-    isolated.observe(start("a"));
-    assert.deepEqual(isolated.permission(preflight("a")), cancelled);
-  }
+  unbound.observe(start("a"));
+  assert.deepEqual(unbound.permission(preflight("a")), cancelled);
+
+  // Non-Codex ACP providers (e.g. antigravity / claude / gemini) also support scheduled relay preflight
+  // when properly bound, and remain fail-closed when unbound or unregistered.
+  const otherProvider = boundGuard("antigravity");
+  otherProvider.observe(start("a"));
+  assert.deepEqual(otherProvider.permission(preflight("a")), allowed);
+  assert.deepEqual(otherProvider.permission(preflight("unregistered")), cancelled);
 });
 
 test("standalone, ambiguous, terminal or changed calls cannot authorize a relay preflight", () => {

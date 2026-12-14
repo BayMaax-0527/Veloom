@@ -1,0 +1,236 @@
+import { basename } from "node:path";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { SSEClientTransport } from "@modelcontextprotocol/sdk/client/sse.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
+import { check, hash } from "../../../packages/context-loom/src/core/Contracts.js";
+import type { McpReadServer } from "../../../packages/config-store/src/StoreMcp.js";
+import {
+  resolvedMcpHttpMode,
+  type PluginDispatchActionSpec,
+  type PluginManifest,
+} from "../../../packages/shared/src/PluginMarketplaceTypes.js";
+import { managedConnectorSearchDirs } from "./ManagedConnectorCli.js";
+import { cliOutput, configuredValue, program, stdio } from "./CoreConnectorProcess.js";
+import { field, pathValue, payload } from "./CoreConnectorRows.js";
+import { ConnectorIssue, ensure, json, Session } from "./CoreConnectorSession.js";
+import { validateMcp, verifyMcpToken } from "./CoreConnectorMcp.js";
+import type { Outcome, SubmitGate } from "./CoreDeliveryMail.js";
+
+const DANGEROUS_MCP_DISPATCH_TOOLS = /^(?:exec|execute|shell|bash|sh|cmd|powershell|eval|run_command|run_shell)$/i;
+const SHELL_CONTROL_CHARS = /[\0\r\n]/;
+
+export interface CliDispatchRequest {
+  plugin: PluginManifest;
+  actionName: string;
+  params: Record<string, string | number | boolean>;
+  dataDir: string;
+  draftText?: string;
+}
+
+export interface McpDispatchRequest {
+  server: McpReadServer;
+  toolName: string;
+  arguments: Record<string, unknown>;
+}
+
+function validateAndRenderDispatchArgv(
+  spec: PluginDispatchActionSpec,
+  params: Record<string, string | number | boolean>,
+  settings: Record<string, string>,
+  draftText?: string
+): string[] {
+  const effective: Record<string, string> = {};
+  for (const p of spec.params) {
+    let raw = params[p.name];
+    if (raw === undefined && spec.draftParam === p.name && draftText !== undefined) {
+      raw = draftText;
+    }
+    if (raw === undefined || raw === "") {
+      ensure(!p.required, `缺少必填参数：${p.label || p.name}`);
+      continue;
+    }
+    if (p.type === "number") {
+      ensure(typeof raw === "number" && Number.isFinite(raw), `参数 ${p.name} 必须是有效数字`);
+      effective[p.name] = String(raw);
+    } else if (p.type === "boolean") {
+      ensure(typeof raw === "boolean", `参数 ${p.name} 必须是布尔值`);
+      effective[p.name] = raw ? "true" : "false";
+    } else {
+      ensure(typeof raw === "string" && !raw.includes("\0"), `参数 ${p.name} 必须是合法字符串`);
+      if (p.maxLength != null) ensure(raw.length <= p.maxLength, `参数 ${p.name} 超出长度限制`);
+      if (p.pattern) {
+        const re = new RegExp(p.pattern);
+        ensure(re.test(raw), `参数 ${p.name} 格式不符合插件声明`);
+      }
+      effective[p.name] = raw;
+    }
+  }
+  const argv: string[] = [];
+  for (const token of spec.argsTemplate) {
+    let rendered = token;
+    rendered = rendered.replace(/\{\{setting\.([a-zA-Z0-9_]+)\}\}/g, (_, key: string) => {
+      const val = settings[key];
+      ensure(configuredValue(val), `插件设置项 ${key} 未配置`);
+      return val;
+    });
+    rendered = rendered.replace(/\{\{param\.([a-zA-Z0-9_]+)\}\}/g, (_, key: string) => {
+      const val = effective[key];
+      ensure(val !== undefined, `插件执行参数 ${key} 未提供`);
+      return val;
+    });
+    rendered = rendered.replace(/\{\{([a-zA-Z0-9_]+)\}\}/g, (_, key: string) => {
+      const val = effective[key] ?? (key === "draft" ? draftText : undefined);
+      ensure(val !== undefined, `插件执行参数 ${key} 未提供`);
+      return val;
+    });
+    ensure(!rendered.includes("{{"), "插件执行模板存在未解析的占位符");
+    ensure(!rendered.includes("\0"), "插件执行参数包含非法空字符");
+    argv.push(rendered);
+  }
+  ensure(argv.length > 0, "插件执行参数为空");
+  return argv;
+}
+
+/**
+ * Approval-gated outbound execution for any CLI plugin declaring `dispatchActions`
+ * (e.g., DingTalk `dws`, Feishu, WeCom).
+ * Strictly enforces:
+ * - Enabled plugin + declared `dispatchActions` schema validation
+ * - Safe binary resolution (`shell: false`, zero shell interpolation)
+ * - Explicit `await permit()` gate right before spawning
+ * - Deterministic receipt verification from `spec.receiptPath`
+ */
+export async function submitCliPluginDispatch(
+  req: CliDispatchRequest,
+  permit: SubmitGate,
+  signal: AbortSignal
+): Promise<Outcome> {
+  signal.throwIfAborted();
+  check(req.plugin.enabled && req.plugin.cli?.command, "目标 CLI 插件未启用或未配置可执行程序");
+  const spec = req.plugin.dispatchActions?.find((a) => a.actionName === req.actionName);
+  check(spec, `插件「${req.plugin.name}」未声明名为「${req.actionName}」的外发动作`);
+  const settings = req.plugin.settings ?? {};
+  const argv = validateAndRenderDispatchArgv(spec, req.params, settings, req.draftText);
+
+  const dirs = managedConnectorSearchDirs(req.dataDir).filter(
+    (dir) => basename(dir) === "plugin-cli-runtime" || "veloom.connector." + basename(dir) === req.plugin.id
+  );
+  const configuredCmd = typeof settings.cliCommand === "string" && settings.cliCommand.trim()
+    ? settings.cliCommand.trim()
+    : req.plugin.cli.command;
+  const effectiveCmd = basename(configuredCmd) === basename(req.plugin.cli.command)
+    ? configuredCmd
+    : req.plugin.cli.command;
+  const proc = await program(effectiveCmd, [], {}, dirs);
+
+  let dispatched = false;
+  const session = new Session(signal, undefined, false);
+  try {
+    await permit();
+    signal.throwIfAborted();
+    dispatched = true;
+    const raw = await cliOutput(session, proc, argv);
+    const parsed = json(raw);
+    const data = payload(parsed);
+    const receiptVal = spec.receiptPath
+      ? (pathValue(data, spec.receiptPath) ?? pathValue(parsed, spec.receiptPath) ?? field(data, spec.receiptPath))
+      : "";
+    const receiptId = receiptVal ? String(receiptVal).trim() : hash("cli-raw", raw).slice(0, 24);
+    ensure(receiptId.length > 0 && !SHELL_CONTROL_CHARS.test(receiptId), "插件未返回可核实的外发回执");
+    return {
+      status: "accepted",
+      result: hash("cli-dispatch", req.plugin.id, spec.actionName, receiptId, req.draftText ?? ""),
+    };
+  } catch (err) {
+    if (signal.aborted && !dispatched) throw err;
+    return { status: dispatched ? "unknown" : "rejected" };
+  } finally {
+    session.close();
+  }
+}
+
+/**
+ * Approval-gated outbound execution for an enabled, authorized MCP write tool.
+ * Strictly blocks arbitrary shell/eval tools and calls `await permit()` immediately
+ * prior to `client.callTool(...)`.
+ */
+export async function submitMcpPluginDispatch(
+  req: McpDispatchRequest,
+  permit: SubmitGate,
+  signal: AbortSignal
+): Promise<Outcome> {
+  signal.throwIfAborted();
+  validateMcp(req.server);
+  verifyMcpToken(req.server);
+  check(
+    req.toolName.trim() &&
+      /^[A-Za-z0-9_.:/-]{1,128}$/.test(req.toolName) &&
+      !DANGEROUS_MCP_DISPATCH_TOOLS.test(req.toolName),
+    "该 MCP 工具不允许用于自动外发"
+  );
+
+  const session = new Session(signal, undefined, false);
+  let dispatched = false;
+  let client: Client | undefined;
+  try {
+    const buildTransport = async (forceSse: boolean): Promise<Transport> => {
+      if (req.server.transport === "stdio") {
+        const proc = await program(req.server.command!, req.server.args, req.server.env, [], {
+          allowPackageRunners: true,
+        });
+        return stdio(session, proc);
+      }
+      const url = new URL(req.server.url!);
+      const sse = forceSse || resolvedMcpHttpMode(req.server) === "sse";
+      const fetchImpl = process.versions.electron ? (await import("./MainRuntime.js")).electronFetch : fetch;
+      const requestInit: RequestInit = { headers: req.server.headers, credentials: "omit", redirect: "manual" };
+      return sse
+        ? new SSEClientTransport(url, { fetch: fetchImpl as never, requestInit })
+        : new StreamableHTTPClientTransport(url, {
+            fetch: fetchImpl as never,
+            requestInit,
+            reconnectionOptions: { maxRetries: 0, initialReconnectionDelay: 1000, maxReconnectionDelay: 1000, reconnectionDelayGrowFactor: 1 },
+          });
+    };
+
+    const connectWithMode = async (forceSse: boolean) => {
+      const c = new Client({ name: "veloom-delivery-dispatch", version: "1.0.0" }, { capabilities: {} });
+      const t = await buildTransport(forceSse);
+      session.onClose(() => { void c.close().catch(() => {}); });
+      await session.call((s) => c.connect(t, { signal: s }));
+      return c;
+    };
+
+    const allowFallback = req.server.transport === "http" && resolvedMcpHttpMode(req.server) !== "sse";
+    try {
+      client = await connectWithMode(false);
+    } catch (err) {
+      if (!allowFallback || (err instanceof ConnectorIssue && /未授权|凭据|取消|超时/.test(err.message))) throw err;
+      client = await connectWithMode(true);
+    }
+
+    const listed = await session.call((s) => client!.listTools(undefined, { signal: s }));
+    const tool = listed.tools.find((t) => t.name === req.toolName);
+    ensure(tool, `MCP 服务中未找到工具「${req.toolName}」`);
+
+    await permit();
+    signal.throwIfAborted();
+    dispatched = true;
+
+    const reply = await session.call((s) =>
+      client!.callTool({ name: req.toolName, arguments: req.arguments }, undefined, { signal: s })
+    );
+    ensure(!reply.isError, "MCP 外发工具返回执行错误");
+    const proofPayload = reply.structuredContent ?? reply.content ?? {};
+    return {
+      status: "accepted",
+      result: hash("mcp-dispatch", req.server.id, req.toolName, proofPayload),
+    };
+  } catch (err) {
+    if (signal.aborted && !dispatched) throw err;
+    return { status: dispatched ? "unknown" : "rejected" };
+  } finally {
+    session.close();
+  }
+}

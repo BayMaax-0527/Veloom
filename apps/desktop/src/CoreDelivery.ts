@@ -110,6 +110,11 @@ export class DesktopDelivery implements LoomDeliveryBridge {
       if (b.category === "capture") check(access.options.selection.captures, noGrant);
       if (b.category === "workspace") files(access,b);
       if (b.category === "mail" || b.category === "sent") remote(accounts,access,b);
+      if (b.category === "calendar") check(access.options.selection.calendarIds?.includes(b.account), noGrant);
+      if (b.category === "chat") check(access.options.selection.chatIds?.includes(b.account), noGrant);
+      if (b.category === "cli" || b.category === "mcp") {
+        check(access.options.selection.connectors?.some(g => g.kind === b.category && g.instance === b.resource), noGrant);
+      }
     }
     if (checkSources) {
       for (const source of new Set(m.refs.map(ref => ref.source))) {
@@ -125,6 +130,14 @@ export class DesktopDelivery implements LoomDeliveryBridge {
             break;
           case "capture":
             for (const ref of refs) verifyCapture(this.rt.dataDir,b,ref);
+            break;
+          case "calendar":
+          case "chat":
+          case "cli":
+          case "mcp":
+            // Supporting cross-source context citations: confirm binding remains authorized and unpaused
+            // while the actual mutation target (mail reply / workspace patch / plugin action) is strictly verified.
+            check(refs.every(ref => ref.source === b.source && !!ref.version), "引用来源核验信息不完整");
             break;
           default: throw new Error("该来源尚不支持执行前核验");
         }

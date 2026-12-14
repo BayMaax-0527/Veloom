@@ -5,21 +5,56 @@ import { randomUUID } from "node:crypto";
 import { check, hash, requireItem, selectionSchema, type Authorization, type Binding, type Request, type ReadIndex, type ReadPage } from "../../../packages/context-loom/src/core/Contracts.js";
 import type { CoreOptions, CoreSelection } from "../../../packages/shared/src/LoomCoreTypes.js";
 import type { MailAccountConfig } from "../../../packages/shared/src/OfficeConnectorTypes.js";
+import type { ProviderInfo } from "../../../packages/shared/src/Types.js";
 import { computeBudgetStatus } from "./SettingsSystemIpc.js";
 import { isBackgroundPausedByBudget } from "./SecurityRules.js";
 import { electronFetch, type MainRuntime } from "./MainRuntime.js";
+import { detectDesktopAcpProviders } from "./MainIpcCliAgents.js";
 import { excludedLocation, projectBinding, readProject } from "./CoreSources.js";
 import { captureBinding, type CaptureIndex, type CaptureReads, readCaptures } from "./CoreCaptures.js";
 import { mailBinding, readMailbox } from "./CoreMail.js";
 import { visionRequest, visionText } from "./CoreCaptureVision.js";
 import { coreEngineCompletion } from "./CoreModel.js";
+import { runCoreAcpCompletion } from "./CoreAcpModel.js";
 import { planReaders, sameReaders, selectedReader } from "./CoreRoutes.js";
 import { chatBinding, readChat } from "./CoreChatSource.js";
 import { calendarBinding, readCalendar } from "./CoreCalendar.js";
 import { grantForBinding, listConnectorReads, readConnector } from "./CoreConnectors.js";
+import { discoverOwnerIdentity, type DiscoveredIdentity } from "./CoreAutonomousSensor.js";
+import { program } from "./CoreConnectorProcess.js";
+import { managedConnectorSearchDirs } from "./ManagedConnectorCli.js";
 import { pairedTargets } from "../../../packages/context-loom/src/core/ReadPlan.js";
 import { coreRoute, observeChatInstances } from "./CoreProvider.js";
 import type { HostJob, HostResult } from "./CoreWire.js";
+
+const identityCache = new WeakMap<object, { expiresAt: number; value: DiscoveredIdentity | null }>();
+
+async function cachedAcpProviders(rt: MainRuntime): Promise<ProviderInfo[]> {
+  if (!rt.cliAgentInstaller) return [];
+  return detectDesktopAcpProviders(rt, { onlyInstalledOrAdded: true, includeAuthStatus: false }).catch(() => []);
+}
+
+async function cachedSuggestedIdentity(
+  rt: MainRuntime,
+  accounts: readonly MailAccountConfig[]
+): Promise<DiscoveredIdentity | null> {
+  const hit = identityCache.get(rt);
+  if (hit && hit.expiresAt > Date.now()) return hit.value;
+  const plugins = typeof rt.configStore.listPlugins === "function"
+    ? await rt.configStore.listPlugins().catch(() => [])
+    : [];
+  const value = await discoverOwnerIdentity({
+    mailAccounts: accounts,
+    plugins,
+    resolveProgram: async (plugin) => {
+      if (!plugin.cli?.command) return null;
+      const dirs = managedConnectorSearchDirs(rt.dataDir);
+      return program(plugin.cli.command, [], {}, dirs).catch(() => null);
+    },
+  }).catch(() => null);
+  identityCache.set(rt, { expiresAt: Date.now() + 5 * 60_000, value });
+  return value;
+}
 
 const within = (outer: string, inner: string) => {
   const rel = relative(resolve(outer), resolve(inner));
@@ -38,13 +73,15 @@ export async function findAccess(rt: MainRuntime, selection: CoreSelection, revi
   previous?: Authorization) {
   const requested = selectionSchema.parse(selection);
   const prefs = rt.cachedPreferences;
-  const [profiles, accounts, { enabled, mailEnabled, calendarEnabled, excludedRoot }] = await Promise.all([
+  const [profiles, accounts, { enabled, mailEnabled, calendarEnabled, excludedRoot }, acpProviders] = await Promise.all([
     rt.configStore.listApiProfiles(), rt.configStore.listMailAccounts(), rt.configStore.loomSwitches(),
+    cachedAcpProviders(rt),
   ]);
-  const [feeds, discovery] = await Promise.all([
+  const [feeds, discovery, suggestedIdentity] = await Promise.all([
     calendarEnabled ? rt.configStore.listCalendarFeeds() : [],
     enabled ?
       listConnectorReads(rt, requested.connectors) : { options: [], bindings: [] },
+    enabled && !requested.name.trim() ? cachedSuggestedIdentity(rt, accounts) : Promise.resolve(null),
   ]);
   const calendars = feeds.filter(f => f.enabled).map(f => ({
     id:f.id, name:f.name, kind:f.sourceKind, domain:f.domainScope ?? "work" as const,
@@ -138,7 +175,7 @@ export async function findAccess(rt: MainRuntime, selection: CoreSelection, revi
     selected.readers = requested.readers.filter(r => bindings.some(b => !b.localOnly && b.source === r.source));
     if (explicit) requested.readers = selected.readers;
   }
-  const routes = planReaders(prefs, profiles, requested, bindings);
+  const routes = planReaders(prefs, profiles, requested, bindings, acpProviders);
   const { provider, profile, model, thoughtLevel, light } = routes.primary;
   const automation = requested.automation;
   const automaticEngine = explicit
@@ -167,14 +204,20 @@ export async function findAccess(rt: MainRuntime, selection: CoreSelection, revi
     unavailable:routes.approved.get(b.source)?.unavailable,
   }));
   const engines = [
-    ...profiles.filter(p => p.enabled && p.protocol === "openai-compatible")
-      .map(p => ({id:"api:"+p.id,label:p.name,models:[...new Set([p.defaultModel,...p.models].filter(Boolean))]})),
-    { id:"antigravity",label:"Antigravity",models:[] }, { id:"codex",label:"Codex",models:[] },
+    ...profiles.filter(p => p.enabled && !p.credentialsUnavailable)
+      .map(p => ({ id:"api:" + p.id, label:p.name, models:[...new Set([p.defaultModel, ...p.models].filter(Boolean))] })),
+    ...acpProviders.filter(p => p.ready).map(p => {
+      const cached = rt.providerConfigCache?.anyState?.(p.id) ?? null;
+      const cachedModels = cached?.models?.map((m: { value: string }) => m.value).filter(Boolean) ?? [];
+      const models = [...new Set([...cachedModels, ...(cached?.currentModelId ? [cached.currentModelId] : []), "default"])];
+      return { id: p.id, label: p.label, models };
+    }),
   ];
   const chatInstances = observeChatInstances(rt,profiles).ids;
   const options: CoreOptions = { chatInstances, enabled, provider: provider ?? "", model, projects, mail,
     calendars, chats, connectors:discovery.options, sources, engines, lightModel: light?.model, lightProvider:light?.provider,
-    selection: selected, revision, unavailable, scopeIssue };
+    selection: selected, revision, unavailable, scopeIssue,
+    ...(suggestedIdentity ? { suggestedIdentity } : {}) };
   return { options, auth, enabled, missing, profile, provider, thoughtLevel, routes, excludedRoot };
 }
 export type Access = Awaited<ReturnType<typeof findAccess>> & { exportOrigins?: ReadonlySet<string> };
@@ -212,6 +255,8 @@ export class ReadSession {
   private readonly expires = Date.now() + 15 * 60000;
   private readonly timer = setTimeout(() => this.close(), 15 * 60000).unref();
   private readonly days: CaptureReads = new Map();
+  private readonly captureBudget = { images: 0, documents: 0, sent: 0, bytes: 0 };
+  private visionCalls = 0;
   constructor(private readonly rt: MainRuntime, readonly access: Access,
     private readonly captureIndex: CaptureIndex = new Map(),
     private readonly focus?: string[], private readonly trigger = "manual") {}
@@ -235,8 +280,9 @@ export class ReadSession {
       const mode = access.auth.selection.captureAttachments;
       const engine = access.auth.models?.readers[b.source];
       return readCaptures(b,rt.dataDir,until,signal,known,this.captureIndex,this.days,{
-        mode,engine,exportOrigins:access.exportOrigins,
+        mode,engine,exportOrigins:access.exportOrigins,budget:this.captureBudget,
         visual:mode === "vision" && !b.localOnly ? async (jpeg,part) => {
+          check(++this.visionCalls <= 4, "本轮识图调用已达上限");
           const response = await this.complete(visionRequest(b.source),part,jpeg);
           await this.revalidate(part);
           return visionText(response);
@@ -256,7 +302,11 @@ export class ReadSession {
     if (b.category === "chat") return readChat(rt.db,b,until,signal,known);
     if (b.category === "cli" || b.category === "mcp") {
       const grant = grantForBinding(b,access.auth.selection.connectors ?? []);
-      return readConnector(rt,b,grant,until,signal,known,() => this.revalidate(signal),priority);
+      const ownerName = access.auth.selection.name.trim() || access.options.suggestedIdentity?.name || undefined;
+      return readConnector(rt, b, grant, until, signal, known, () => this.revalidate(signal), priority, {
+        ownerName,
+        complete: (req, callSignal) => this.complete({ ...req, source: b.source }, callSignal),
+      });
     }
     const category = b.category;
     const accounts = await rt.configStore.listMailAccountsWithSecrets();
@@ -366,6 +416,17 @@ export class ReadSession {
       dispatched = true;
       return electronFetch(url, init);
     };
+    const acpRunner = async (
+      targetRoute: typeof route,
+      req: Request,
+      callSignal: AbortSignal,
+      onUsage?: Parameters<typeof coreEngineCompletion>[4],
+      img?: string
+    ) => {
+      budget(rt, automatic);
+      dispatched = true;
+      return runCoreAcpCompletion(rt, targetRoute, req, callSignal, onUsage, img);
+    };
     try {
       return await coreEngineCompletion(route, request, signal, send, (result, charge) => {
         received = true;
@@ -375,7 +436,7 @@ export class ReadSession {
           totalTokens: result.tokens, tokensReported: result.tokens != null,
           costAmount: charge?.amount ?? null, costCurrency: charge?.currency ?? null,
         });
-      }, () => this.revalidate(signal),jpeg);
+      }, () => this.revalidate(signal), jpeg, acpRunner);
     } catch (error) {
       // A lost response may still incur a charge. Keep the existing cancellation semantics for
       // manual work, and never mistake an interrupted background call for a free retry.

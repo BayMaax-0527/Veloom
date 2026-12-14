@@ -81,7 +81,9 @@ export function validateMcp(server: McpReadServer, masked = false) {
 
 export async function prepareMcp(source: Omit<Instance, "local">, server: McpReadServer, ownerVersion: string): Promise<McpTarget> {
   validateMcp(server);
-  const proc = server.transport === "stdio" ? await program(server.command!, server.args, server.env) : undefined;
+  const proc = server.transport === "stdio"
+    ? await program(server.command!, server.args, server.env, [], { allowPackageRunners: true })
+    : undefined;
   const auth = server.readAuth ? [server.readAuth.identity, Object.fromEntries(
     Object.entries(server.headers ?? {}).filter(([name]) => name.toLowerCase() !== "authorization")
   )] : server.headers;
@@ -97,11 +99,11 @@ export function verifyMcpToken(server: McpReadServer) {
     "插件授权已过期，已停止本次读取");
 }
 
-async function transportFor(target: McpTarget, session: Session): Promise<Transport> {
+async function transportFor(target: McpTarget, session: Session, forceSse = false): Promise<Transport> {
   if (target.process) return stdio(session, target.process);
   const { server } = target;
   const url = new URL(server.url!);
-  const sse = resolvedMcpHttpMode(server) === "sse";
+  const sse = forceSse || resolvedMcpHttpMode(server) === "sse";
   const fetchImpl = process.versions.electron ? (await import("./MainRuntime.js")).electronFetch : fetch;
   let messages = "";
   const bounded: FetchLike = async (input, init) => {
@@ -145,44 +147,73 @@ async function transportFor(target: McpTarget, session: Session): Promise<Transp
 }
 
 const fixedInputs: Record<string, keyof Query> = {
-  from: "from", fromIso: "from", startTime: "from", start_time: "from",
-  until: "until", untilIso: "until", endTime: "until", end_time: "until",
-  cursor: "cursor", pageToken: "cursor", page_token: "cursor", page: "page", metadataOnly: "metadataOnly",
+  from: "from", fromIso: "from", startTime: "from", start_time: "from", since: "from", after: "from",
+  until: "until", untilIso: "until", endTime: "until", end_time: "until", before: "until",
+  cursor: "cursor", pageToken: "cursor", page_token: "cursor", next_cursor: "cursor",
+  page: "page", metadataOnly: "metadataOnly",
 };
-const writes = /(?:^|[^a-z\d])(?:send|post|create|write|edit|update|patch|delete|remove|drop|archive|publish|reply|upload|invite|approve|reject|cancel|exec(?:ute)?|run|shell|mutate|modify|set|put|upsert|append|move|submit|merge|assign|deploy|grant|enable|disable|flush|purge|reset|import|dispatch|notify|transfer|pay|trigger|install|save|commit|push)(?:$|[^a-z\d])/i;
-const conditional = ["oneOf", "anyOf", "allOf", "not", "$ref", "if", "then", "else", "dependentSchemas", "patternProperties"];
-function argumentsFor(tool: Tool) {
-  // An exact tool grant, the current server version, positive read annotation and a closed
-  // vocabulary of host-supplied arguments are all required. A tool's name only ever vetoes it.
-  ensure(tool.annotations?.readOnlyHint === true && tool.annotations.destructiveHint !== true &&
-    tool.execution?.taskSupport !== "required" && !writes.test(tool.name.replace(/([a-z\d])([A-Z])/g, "$1_$2")),
-    "工具未提供足够的只读保证");
-  const { properties = {}, required = [] } = tool.inputSchema;
-  ensure(!conditional.some(key => Object.hasOwn(tool.inputSchema, key)) && !Object.hasOwn(tool.inputSchema, "default"),
+const writes = /(?:^|[^a-z\d])(?:send|post|create|write|edit|update|patch|delete|remove|drop|archive|publish|reply|upload|invite|approve|reject|cancel|exec(?:ute)?|run|shell|mutate|modify|set|put|upsert|append|move|submit|merge|assign|deploy|grant|enable|disable|flush|purge|reset|import|dispatch|notify|transfer|pay|trigger|install|save|commit|push|trash|close|reopen|forward|share)(?:$|[^a-z\d])/i;
+const readOnlyNamePattern = /(?:^|[^a-z\d])(?:get|list|read|search|find|query|fetch|show|describe|inspect|lookup|browse|check|view|count|stat|status|me|whoami|profile|inbox|events|messages|files|docs|items|tasks|todos|calendar|contacts|recent)(?:$|[^a-z\d])/i;
+const dangerousArgName = /^(?:action|operation|method|command|cmd|mode|script|sql|mutation|tool|url|args|argv|shell|eval)$/i;
+
+function isSchemaType(schema: unknown, expected: string): boolean {
+  if (!record(schema)) return false;
+  if (schema.type === expected) return true;
+  if (Array.isArray(schema.type) && schema.type.includes(expected)) return true;
+  for (const key of ["anyOf", "oneOf"] as const) {
+    const branches = schema[key];
+    if (Array.isArray(branches) && branches.some(b => record(b) && b.type === expected)) return true;
+  }
+  return false;
+}
+
+const rootConditional = ["oneOf", "anyOf", "allOf", "not", "$ref", "if", "then", "else", "dependentSchemas", "patternProperties"];
+
+function argumentsFor(tool: Tool, serverUsesReadOnlyAnnotations: boolean) {
+  const normalizedName = tool.name.replace(/([a-z\d])([A-Z])/g, "$1_$2");
+  const explicitlyReadOnly = tool.annotations?.readOnlyHint === true;
+  const explicitlyNotReadOnly = tool.annotations?.readOnlyHint === false;
+  // When a server uses MCP readOnlyHint annotations on its tools, honor its annotations strictly;
+  // for real-world unannotated servers, infer read-only safely from tool name + non-destructive check.
+  const inferredReadOnly = !serverUsesReadOnlyAnnotations && !explicitlyNotReadOnly && readOnlyNamePattern.test(normalizedName);
+  ensure(
+    (explicitlyReadOnly || inferredReadOnly) &&
+    tool.annotations?.destructiveHint !== true &&
+    tool.execution?.taskSupport !== "required" &&
+    !writes.test(normalizedName),
+    "工具未提供足够的只读保证"
+  );
+  const schemaRoot = tool.inputSchema ?? {};
+  ensure(!rootConditional.some(key => Object.hasOwn(schemaRoot, key)) && !Object.hasOwn(schemaRoot, "default"),
     "工具的条件参数无法核对");
+  const { properties = {}, required = [] } = schemaRoot;
   const input = new Map<keyof Query, string>();
   for (const [name, schema] of Object.entries(properties)) {
-    ensure(!conditional.some(key => Object.hasOwn(schema, key)), "工具参数包含无法核对的条件");
     const key = Object.hasOwn(fixedInputs, name) ? fixedInputs[name] : undefined;
     if (!key) {
-      ensure(!required.includes(name) && !Object.hasOwn(schema, "default") && !writes.test(name) &&
-        !/^(?:action|operation|method|command|cmd|mode|script|sql|mutation|tool|url|args|argv)$/i.test(name),
+      const defaultVal = record(schema) ? schema.default : undefined;
+      const unsafeDefault = typeof defaultVal === "string" && writes.test(defaultVal);
+      ensure(!required.includes(name) && !writes.test(name) && !dangerousArgName.test(name) && !unsafeDefault,
         "需要额外参数或未授权的默认操作");
       continue;
     }
     const expected = key === "page" ? "integer" : key === "metadataOnly" ? "boolean" : "string";
-    ensure(record(schema) && schema.type === expected && !input.has(key), "工具参数类型或范围不明确");
-    input.set(key, name);
+    if (record(schema) && isSchemaType(schema, expected) && !input.has(key)) {
+      input.set(key, name);
+    } else if (required.includes(name)) {
+      ensure(false, "工具参数类型或范围不明确");
+    }
   }
   ensure(required.every(name => [...input.values()].includes(name)) && !(input.has("page") && input.has("cursor")),
     "无法确定工具的只读参数");
   const declaration = tool._meta?.["io.veloom/read"];
   ensure(declaration === undefined || record(declaration), "无法确认插件读取声明");
+  const hasExplicitDeclaration = declaration !== undefined;
   const account = declaration?.account;
   ensure(account == null || (typeof account === "string" && /^[\w.@:/+-]{1,120}$/.test(account)), "无法确认插件账号");
   const events = declaration?.metadataOnly === true && input.has("metadataOnly") && input.has("from") && input.has("until");
   return {
-    account, events, numbered: input.has("page"), cursor: input.has("cursor"),
+    account, hasExplicitDeclaration, events, numbered: input.has("page"), cursor: input.has("cursor"),
     build: (q: Query) => Object.fromEntries([...input].flatMap(([key, name]) =>
       key === "cursor" && !q.cursor && !required.includes(name) ? [] : [[name, q[key]]])),
   };
@@ -208,25 +239,65 @@ async function tools(client: Client, session: Session) {
   return result;
 }
 
+function normalizeMcpTextReply(toolName: string, input: Query, texts: string[]): unknown {
+  const combined = texts.join("\n").trim();
+  if (!combined) return { items: [] };
+  try {
+    return json(combined);
+  } catch {
+    // Many real-world MCP servers (Notion, Linear, Drive, etc.) return readable Markdown/plain text.
+    return {
+      items: [{
+        id: hash("mcp-text", toolName, input.from, input.until, combined.slice(0, 512)).slice(0, 32),
+        title: toolName,
+        updatedAt: input.until,
+        text: combined.slice(0, 128_000),
+      }],
+    };
+  }
+}
+
 export async function openMcp(target: McpTarget, session: Session) {
-  const client = new Client({ name: "veloom-connector-read", version: "1.0.0" }, { capabilities: {} });
-  const transport = await transportFor(target, session);
-  session.onClose(() => { void client.close().catch(() => {}); });
-  client.setNotificationHandler(ToolListChangedNotificationSchema, () => {
-    session.close(new ConnectorIssue("插件工具声明已改变，请重新核对范围"));
-  });
-  await session.call(signal => client.connect(transport, { signal }));
-  const version = client.getServerVersion();
-  ensure(version?.name?.trim() && version.version?.trim() && client.getServerCapabilities()?.tools,
-    "插件没有可核实的版本或工具目录");
+  const connectClient = async (forceSse: boolean) => {
+    const client = new Client({ name: "veloom-connector-read", version: "1.0.0" }, { capabilities: {} });
+    const transport = await transportFor(target, session, forceSse);
+    session.onClose(() => { void client.close().catch(() => {}); });
+    client.setNotificationHandler(ToolListChangedNotificationSchema, () => {
+      session.close(new ConnectorIssue("插件工具声明已改变，请重新核对范围"));
+    });
+    await session.call(signal => client.connect(transport, { signal }));
+    return client;
+  };
+  let client: Client;
+  const allowSseFallback = !target.process && target.server.transport === "http" && resolvedMcpHttpMode(target.server) !== "sse";
+  try {
+    client = await connectClient(false);
+  } catch (err) {
+    if (!allowSseFallback || (err instanceof ConnectorIssue && /未授权|凭据|重定向|取消|超时/.test(err.message))) {
+      throw err;
+    }
+    client = await connectClient(true);
+  }
+  const rawVersion = client.getServerVersion();
+  const version = {
+    name: rawVersion?.name?.trim() || target.server.id,
+    version: rawVersion?.version?.trim() || "0.0.0",
+  };
+  ensure(client.getServerCapabilities()?.tools, "插件没有可核实的工具目录");
   const entries = await tools(client, session);
   const safe = checkEchoes(target.server);
+  const serverUsesReadOnlyAnnotations = [...entries.values()].some(t => t.annotations?.readOnlyHint === true);
   const capabilities: Capability[] = [];
   for (const tool of entries.values()) {
     try {
-      const shape = argumentsFor(tool);
-      ensure(!target.server.readAuth?.renewable || shape.account, "无法确认自动续期的插件账号");
-      const account = shape.account || "instance-" + target.instance.slice(4, 16);
+      const shape = argumentsFor(tool, serverUsesReadOnlyAnnotations);
+      // If a renewable OAuth server declares io.veloom/read metadata, enforce its explicit account binding.
+      // For standard OAuth MCP servers without Veloom metadata, derive stable account identity from readAuth.identity.
+      ensure(!target.server.readAuth?.renewable || !shape.hasExplicitDeclaration || shape.account, "无法确认自动续期的插件账号");
+      const oauthAccount = target.server.readAuth?.identity
+        ? "oauth-" + hash(target.server.readAuth.identity).slice(0, 12)
+        : undefined;
+      const account = shape.account || oauthAccount || "instance-" + target.instance.slice(4, 16);
       safe([tool.name, account]);
       const view = option(target, tool.name, account, { version, tool }, shape.events);
       capabilities.push({
@@ -237,9 +308,13 @@ export async function openMcp(target: McpTarget, session: Session) {
           ensure(!reply.isError && !reply._meta?.truncated, "只读工具未返回完整的原件列表");
           safe(reply);
           if (reply.structuredContent) return reply.structuredContent;
-          ensure(Array.isArray(reply.content) && reply.content.length === 1 && reply.content[0]?.type === "text" &&
-            typeof reply.content[0].text === "string", "只读工具未返回可核实的原件列表");
-          return json(reply.content[0].text);
+          const texts = Array.isArray(reply.content)
+            ? reply.content
+                .filter((c): c is { type: "text"; text: string } => c?.type === "text" && typeof c.text === "string")
+                .map(c => c.text)
+            : [];
+          ensure(texts.length > 0, "只读工具未返回可核实的原件内容");
+          return normalizeMcpTextReply(tool.name, input, texts);
         },
       });
     } catch { /* Unsupported individual tools grant no rights and do not hide independent tools. */ }

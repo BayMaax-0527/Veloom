@@ -1,10 +1,11 @@
 import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { accessSync, constants as fsConstants } from "node:fs";
-import { lstat, readFile, realpath, stat, unlink } from "node:fs/promises";
+import { lstat, readFile, realpath, stat } from "node:fs/promises";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { promisify } from "node:util";
+import { moveToSystemTrash } from "../../../packages/shared/src/SafeTrash.js";
 import type {
   GitDiffResult,
   GitFileChange,
@@ -570,11 +571,7 @@ export async function discardGitFile(
     if (info.isDirectory()) {
       throw new Error("不支持直接删除目录，请在文件树中手动操作");
     }
-    if (trashItem) {
-      await trashItem(absPath);
-    } else {
-      await unlink(absPath);
-    }
+    await moveToSystemTrash(absPath, trashItem);
     return { ok: true };
   }
   await runGit(safeRoot, ["checkout", "--", safeRel]);

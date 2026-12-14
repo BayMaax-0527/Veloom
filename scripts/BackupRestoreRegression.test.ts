@@ -8,7 +8,6 @@ import JSZip from "jszip";
 import { exportSanitizedBackupBuffer, restoreSanitizedBackupBuffer } from "../apps/desktop/src/BackupDiagnostics.js";
 import { VeloomDatabase } from "../apps/desktop/src/Database.js";
 import { ConfigStore } from "../packages/config-store/src/Store.js";
-import { LoomKernel } from "../packages/context-loom/src/Kernel.js";
 
 async function temp(t: TestContext) {
   return isolatedRoot(t);
@@ -42,26 +41,16 @@ test("restore rejects unreadable archives and records before pausing live work",
   assert.deepEqual(await readdir(dataDir), []);
 });
 
-function loomSql(root: string, projectId: string) {
-  return new DatabaseSync(join(root, "looms", projectId, "loom.sqlite"));
-}
-
-const journalTables = ["loom_chat_revisions", "loom_fast_cycles", "loom_fast_units", "loom_fast_writes"];
-function seedLoomJournals(root: string, id: string, evidenceId: string): string[] {
-  const db = loomSql(root, id);
+async function seedLegacyLoomDb(root: string, id: string, ownerName: string): Promise<void> {
+  const dir = join(root, "looms", id);
+  await mkdir(join(dir, "docs"), { recursive: true });
+  const db = new DatabaseSync(join(dir, "loom.sqlite"));
   try {
-    const tables = db.prepare(`SELECT name FROM pragma_table_list WHERE schema='main'
-      AND name GLOB 'loom_*' AND type IN ('table','virtual') ORDER BY name`).all().map((row) => String(row.name));
-    // A space opened by the retry-aware kernel persists its unfinished work across backup and restore.
-    if (tables.includes("loom_fast_cycles")) {
-      db.prepare("INSERT INTO loom_chat_revisions VALUES (?,?,?)").run(id, "fixture-message", "fixture-revision");
-      db.prepare("INSERT INTO loom_fast_cycles VALUES (?,?,?,?)").run(id, "fixture-cycle", "pending", "[]");
-      db.prepare("INSERT INTO loom_fast_units VALUES (?,?,?,?,?)").run(id, "fixture-cycle", evidenceId, "source", 0);
-      db.prepare("INSERT INTO loom_fast_writes VALUES (?,?,?,?,?,?,?,?,?)").run(
-        id, "fixture-cycle", "scope", "request", '{"ok":true}', "doc", "fixture-doc", "fixture-key", "[]");
-    }
-    return tables;
-  } finally { db.close(); }
+    db.exec("CREATE TABLE IF NOT EXISTS legacy_anchor (owner_name TEXT);");
+    db.prepare("INSERT INTO legacy_anchor VALUES (?)").run(ownerName);
+  } finally {
+    db.close();
+  }
 }
 
 test("backup reads live WAL, restores project IDs and ordinary schedules, excludes legacy Loom and preserves conflicting local data", async (t) => {
@@ -70,71 +59,53 @@ test("backup reads live WAL, restores project IDs and ordinary schedules, exclud
   const dst = join(root, "fresh");
   const db = new VeloomDatabase(join(src, "veloom.sqlite"));
   const project = db.upsertProject("样本项目", join(root, "workspace"));
-  const loom = new LoomKernel({ dataRoot: src, projectId: project.id });
   try {
     const task = db.upsertScheduledTask({ name: "已暂停", projectId: project.id, enabled: false,
       cron: "0 9 * * *", providerId: "codex", prompt: "样本规则" });
     const active = db.upsertScheduledTask({ name: "已启用", projectId: project.id, enabled: true,
       cron: "0 10 * * *", providerId: "codex", prompt: "另一个样本" });
     db.createSession(project.id, "codex", "不在配置备份范围的本机会话");
-    loom.setSelfAnchor({ ownerName: "本机样本", ownerPrincipal: "test-owner" });
-    const eventAt = "2026-12-07T12:00:00Z";
-    const evidence = loom.recordEvidence({ sourceKind: "chat_window", sourceLocator: "fixture", channelId: "test",
-      isolationKey: "roundtrip", eventAt, excerpt: "项目记忆" });
-    const doc = loom.upsertDoc({ title: "证据样本", role: "matter", body: "# 证据样本\n\n## 目标\n正文文本",
-      semanticSummary: "归档查询", eventAt, evidenceVersionIds: [evidence.record.versionId] }).doc;
-    const expectedTables = seedLoomJournals(src, project.id, evidence.record.versionId);
+    await seedLegacyLoomDb(src, project.id, "本机样本");
+    await writeFile(join(src, "looms", project.id, "docs", "legacy.md"), "# 证据样本\n正文文本", "utf8");
     await store(src).setAppPreferences({ theme: "dark" });
     const { buffer } = await exportSanitizedBackupBuffer({ dataDir: src });
     const zip = await JSZip.loadAsync(buffer);
-    assert.ok(expectedTables.length > 0);
     assert.equal(Object.keys(zip.files).filter(x => /^looms?2?\//.test(x)).length, 0);
     assert.doesNotMatch(await zip.file("state/workspace.json")!.async("string"), /不在配置备份范围/);
 
     const conflict = join(root, "conflict");
     const localDb = new VeloomDatabase(join(conflict, "veloom.sqlite"));
-    const localLoom = new LoomKernel({ dataRoot: conflict, projectId: project.id });
+    await seedLegacyLoomDb(conflict, project.id, "原身份卡");
     try {
       const currentProject = localDb.upsertProject("本机现有映射", project.path);
-      localLoom.setSelfAnchor({ ownerName: "原身份卡", ownerPrincipal: "local-owner" });
       await store(conflict).setAppPreferences({ theme: "light" });
       const rejected = await restore(buffer, conflict);
       assert.equal(rejected.ok, false);
       assert.equal((await store(conflict).getAppPreferences()).theme, "light");
       assert.equal(localDb.listProjects()[0].id, currentProject.id);
-      assert.equal(localLoom.getSelfAnchor()?.ownerName, "原身份卡");
-      assert.equal(localLoom.listAllDocs().length, 0);
       assert.deepEqual(await readdir(join(conflict, "looms", project.id, "docs")), []);
     } finally {
-      localLoom.close();
       localDb.close();
     }
     const result = await restore(buffer, dst);
     assert.equal(result.ok, true, result.error);
     const target = new VeloomDatabase(join(dst, "veloom.sqlite"));
-    const targetLoom = new LoomKernel({ dataRoot: dst, projectId: project.id });
     try {
       assert.equal(target.getProject(project.id)?.path, project.path);
       assert.equal(target.getScheduledTask(task.id)?.enabled, false);
       assert.equal(target.getScheduledTask(active.id)?.enabled, true);
-      assert.ok(!targetLoom.getSelfAnchor());
-      assert.equal(targetLoom.readDoc(doc.index.docId, "body"), null);
-      assert.deepEqual(targetLoom.searchDocs({ query: "归档查询" }).map((item) => item.docId), []);
-      assert.equal(targetLoom.listAllDocs().length, 0);
+      await assert.rejects(stat(join(dst, "looms")), { code: "ENOENT" });
       const retained = target.upsertProject("本机其他空间", join(root, "local-project"));
       const session = target.createSession(project.id, "codex", "本地会话");
       const repeated = await restore(buffer, dst);
       assert.equal(repeated.ok, true, repeated.error);
       assert.ok(target.getProject(retained.id));
       assert.ok(target.getSession(session.id));
-      assert.equal(targetLoom.listAllDocs().length, 0);
       assert.equal(target.listScheduledTasks(project.id).length, 2);
     } finally {
-      targetLoom.close();
       target.close();
     }
   } finally {
-    loom.close();
     db.close();
   }
 });

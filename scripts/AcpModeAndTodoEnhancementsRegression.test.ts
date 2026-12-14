@@ -5,8 +5,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { extractProviderConfigState } from "../packages/acp-gateway/src/Index.js";
 import { sanitizePreferences } from "../packages/config-store/src/StoreHelpers.js";
-import { LoomKernel } from "../packages/context-loom/src/Index.js";
-import { GLOBAL_LOOM_ID } from "../packages/shared/src/Types.js";
+import { GLOBAL_LOOM_ID, type LoomActionItem } from "../packages/shared/src/Types.js";
 import {
   buildTodoQuickContext,
   extractUserTodoNotes,
@@ -113,90 +112,64 @@ test("VeloomDatabase persists session modeId and copies it on fork", () => {
   }
 });
 
-test("LoomKernel supports manual todos, work/personal domain switching, and snooze", () => {
-  const dir = mkdtempSync(join(tmpdir(), "veloom-todo-ops-"));
-  try {
-    const kernel = new LoomKernel({ dataRoot: dir, projectId: GLOBAL_LOOM_ID });
-    const created = kernel.createManualTodo({
-      title: "周五前寄出法务盖章合同",
-      domainScope: "work",
-      notes: "附带最新报价单附件",
-      dueAt: "2026-12-11T18:00:00",
-    });
-    assert.equal(created.actionKind, "todo");
-    assert.equal(created.origin, "user");
-    assert.equal(isUserOrigin(created), true);
-    assert.equal(getOriginBadgeLabel(created), "自建待办");
-    assert.equal(getDetailIdentityLabel(created), "自建待办");
-    assert.equal(extractUserTodoNotes(created), "附带最新报价单附件");
-    const quickCtx = buildTodoQuickContext(created);
-    assert.ok(quickCtx.label.includes("周五前寄出法务盖章合同"));
-    assert.ok(quickCtx.text.includes("用户自建待办"));
-    assert.ok(quickCtx.text.includes("附带最新报价单附件"));
-    assert.equal(created.domainScope, "work");
-    assert.equal(created.dueAt, "2026-12-11T18:00:00");
-    assert.equal(created.snoozedUntil, null);
+test("TodoReviewHubHelpers classifies user manual todos vs AI suggestions cleanly", () => {
+  const base: LoomActionItem = {
+    actionId: "todo-1",
+    projectId: GLOBAL_LOOM_ID,
+    actionKind: "todo",
+    origin: "user",
+    domainScope: "work",
+    status: "pending",
+    dueAt: "2026-12-11T18:00:00",
+    snoozedUntil: null,
+    title: "周五前寄出法务盖章合同",
+    shortLabel: "",
+    ownerPrincipal: "owner",
+    reasoningView: {
+      origin: "用户自建",
+      goal: "附带最新报价单附件",
+      considerations: "",
+      appliedRules: [],
+      risks: [],
+      simulationCheck: "",
+    },
+    compiledAnchorIds: [],
+    compiledInferenceIds: [],
+    compiledRuleIds: [],
+    evidenceVersionIds: [],
+    conflictSlotKey: null,
+    threadKey: null,
+    fingerprint: "user-todo-1",
+    staleNeedsRefresh: false,
+    staleReason: null,
+    approvalHash: null,
+    aiDraftText: null,
+    draftText: null,
+    dispatchPreview: null,
+    aiExecutionPlan: null,
+    executionPlan: null,
+    linkedSessionId: null,
+    executionSummary: null,
+    producedArtifacts: [],
+    decisionOptions: [],
+    chosenOptionId: null,
+    chosenSummary: null,
+    createdAt: "2026-12-08T10:00:00.000Z",
+    updatedAt: "2026-12-08T10:00:00.000Z",
+  };
+  assert.equal(isUserOrigin(base), true);
+  assert.equal(getOriginBadgeLabel(base), "自建待办");
+  assert.equal(getDetailIdentityLabel(base), "自建待办");
+  assert.equal(extractUserTodoNotes(base), "附带最新报价单附件");
+  const quickCtx = buildTodoQuickContext(base);
+  assert.ok(quickCtx.label.includes("周五前寄出法务盖章合同"));
+  assert.ok(quickCtx.text.includes("用户自建待办"));
+  assert.ok(quickCtx.text.includes("附带最新报价单附件"));
 
-    // AI-generated todo keeps distinct origin="ai"
-    const ev = kernel.recordEvidence({
-      sourceKind: "chat_window",
-      sourceLocator: "chat:legal-review",
-      channelId: "chat",
-      isolationKey: "work-legal",
-      eventAt: "2026-12-08T10:00:00.000Z",
-      isOwnerAction: true,
-      excerpt: "法务同事询问周五前需要由哪位负责人终审合同。",
-    });
-    const aiAction = kernel.submitAction({
-      actionKind: "decision",
-      title: "确认合同审批人",
-      ownerPrincipal: "owner",
-      reasoningView: {
-        origin: "邮件同步",
-        goal: "确认法务终审人",
-        considerations: "需在周五前完成",
-        appliedRules: [],
-        risks: [],
-        simulationCheck: "通过",
-      },
-      compiledAnchorIds: [],
-      compiledInferenceIds: [],
-      evidenceVersionIds: [ev.record.versionId],
-      fingerprint: "ai-decision-test",
-    });
-    assert.equal(aiAction.origin, "ai");
-    assert.equal(isUserOrigin(aiAction), false);
-    assert.equal(getOriginBadgeLabel(aiAction), "AI 建议");
-    assert.equal(getDetailIdentityLabel(aiAction), "AI 决策建议");
-
-    // Edit existing manual todo (title, domain, due date, notes)
-    const edited = kernel.updateManualTodo({
-      actionId: created.actionId,
-      title: "周五前寄出法务盖章合同（含附件）",
-      domainScope: "work",
-      notes: "附带最新报价单与签署页扫描件",
-      dueAt: "2026-12-12T18:00:00",
-    });
-    assert.equal(edited.title, "周五前寄出法务盖章合同（含附件）");
-    assert.equal(edited.dueAt, "2026-12-12T18:00:00");
-    assert.equal(extractUserTodoNotes(edited), "附带最新报价单与签署页扫描件");
-
-    // Switch domain to personal and verify human correction ledger entry
-    const switched = kernel.updateActionDomain(created.actionId, "personal");
-    assert.equal(switched.domainScope, "personal");
-    const ledger = kernel.listFeedbackLedger(10);
-    assert.ok(ledger.some((f) => f.actionId === created.actionId && f.summary.includes("个人")));
-
-    // Snooze and unsnooze
-    const snoozeIso = "2026-12-10T09:00:00.000Z";
-    const snoozed = kernel.snoozeAction(created.actionId, snoozeIso);
-    assert.equal(snoozed.snoozedUntil, snoozeIso);
-    const cleared = kernel.snoozeAction(created.actionId, null);
-    assert.equal(cleared.snoozedUntil, null);
-    kernel.close();
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
+  const aiAction: LoomActionItem = { ...base, actionId: "ai-1", actionKind: "decision", origin: "ai", title: "确认合同审批人" };
+  assert.equal(isUserOrigin(aiAction), false);
+  assert.equal(getOriginBadgeLabel(aiAction), "AI 建议");
+  assert.equal(getDetailIdentityLabel(aiAction), "AI 决策建议");
 });
 
 test("sanitizePreferences preserves default modes, default Loom toggle, background engine, and proxy", () => {

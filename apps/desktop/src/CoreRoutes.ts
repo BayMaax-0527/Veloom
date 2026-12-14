@@ -1,22 +1,30 @@
-import type { ApiProviderProfile, AppPreferences } from "../../../packages/shared/src/Types.js";
+import type { ApiProviderProfile, AppPreferences, ProviderInfo } from "../../../packages/shared/src/Types.js";
 import type { CoreSelection } from "../../../packages/shared/src/LoomCoreTypes.js";
 import { check, hash, key, type Binding, type RunOptions } from "../../../packages/context-loom/src/core/Contracts.js";
 import { coreProvider, coreRoute, sameCoreCredentials, sameCorePlanCredentials, type CoreRoute } from "./CoreProvider.js";
 import { coreApiTarget } from "./CoreEngineEndpoint.js";
 
-export function planReaders(prefs:AppPreferences, profiles:ApiProviderProfile[], selection:CoreSelection, bindings:Binding[]) {
+export function planReaders(
+  prefs: AppPreferences,
+  profiles: ApiProviderProfile[],
+  selection: CoreSelection,
+  bindings: Binding[],
+  acpProviders?: readonly ProviderInfo[]
+) {
   const approved = new Map<string, CoreRoute>();
   const assignments = new Map(selection.readers?.map(r => [r.source,r]));
   check(assignments.size === (selection.readers?.length ?? 0), "同一来源有多项初筛设置");
   const active = bindings.filter(b=>!b.localOnly && !selection.paused?.includes(b.source));
   const useGlobal = active.some(b=>!assignments.has(b.source));
-  const primary = coreProvider(useGlobal ? prefs : {...prefs,loomLightProviderId:null}, profiles);
+  const primary = coreProvider(useGlobal ? prefs : {...prefs,loomLightProviderId:null}, profiles, acpProviders);
   for (const b of active) {
     const choice = assignments.get(b.source);
     if (!choice || b.localOnly) continue;
     const route = coreProvider({ ...prefs, loomBackgroundProviderId: choice.provider, loomBackgroundModelId: choice.model,
-      loomBackgroundThoughtLevel: choice.thoughtLevel ?? null, loomLightProviderId:null }, profiles);
-    check(route.provider === choice.provider && route.model === choice.model, "初筛模型与选择不符");
+      loomBackgroundThoughtLevel: choice.thoughtLevel ?? null, loomLightProviderId:null }, profiles, acpProviders);
+    const chosenModel = choice.model || "default";
+    check(route.provider === choice.provider && (route.model === choice.model || route.model === chosenModel),
+      "初筛模型与选择不符");
     approved.set(b.source,{ ...route,provider:choice.provider });
   }
   const engine = approved.size ? hash(primary.engine, [...approved].map(([s,r]) => [s,r.engine])) : primary.engine;
@@ -45,10 +53,12 @@ export function selectedReader(plan: ReadRoutes, source?: string) {
 /** Match the credentials as sent. A display header or a URL spelling change must not
  * open a second lane on an account already busy with another source. */
 function laneIdentity(route: CoreRoute) {
+  if (route.kind === "acp") return "acp:" + route.provider;
   if (!route.profile || route.unavailable) return route.provider;
   const { url, headers } = coreApiTarget(route.profile, route.model);
   const credential = headers.get("authorization")?.replace(/^bearer\s+/i,"") ||
-    headers.get("x-api-key") || headers.get("api-key") || headers.get("x-auth-token");
+    headers.get("x-api-key") || headers.get("x-goog-api-key") ||
+    headers.get("api-key") || headers.get("x-auth-token");
   if (credential) return key(url.origin, credential);
   // A custom gateway may use its own header name. Keep matching identical header sets.
   return Object.keys(route.profile.headers ?? {}).length ? key(url.origin, [...headers]) : route.provider;

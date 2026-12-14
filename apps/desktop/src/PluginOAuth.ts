@@ -72,8 +72,28 @@ async function jsonResponse(res: Response): Promise<Record<string, unknown>> {
   return value as Record<string, unknown>;
 }
 
-function request(fetchImpl: typeof fetch, url: string | URL, init: RequestInit, signal?: AbortSignal) {
-  return fetchImpl(url.toString(), { ...init, redirect: "error", credentials: "omit", signal: signalFor(signal, 7000) });
+async function request(
+  fetchImpl: typeof fetch,
+  url: string | URL,
+  init: RequestInit,
+  signal?: AbortSignal,
+  _resource?: URL
+): Promise<Response> {
+  const current = new URL(url.toString());
+  const timeoutSignal = signalFor(signal, 7000);
+  // Per RFC 9700, OAuth discovery/registration/token/refresh requests must never follow HTTP redirects
+  // that could leak authorization codes, refresh tokens, or client credentials.
+  const res = await fetchImpl(current.href, {
+    ...init,
+    redirect: "error",
+    credentials: "omit",
+    signal: timeoutSignal,
+  });
+  if (res.redirected || (res.status >= 300 && res.status < 400)) {
+    await res.body?.cancel().catch(() => {});
+    throw new Error(`授权服务发生重定向，已中止请求（HTTP ${res.status}）`);
+  }
+  return res;
 }
 
 export async function discoverRemoteMcpOAuth(mcpUrl: string, fetchImpl: typeof fetch, signal?: AbortSignal,

@@ -25,8 +25,33 @@ const IGNORED_DIRS = new Set([
 
 export interface IronRuleViolation {
   file: string;
-  rule: "max-lines" | "naming";
+  rule: "max-lines" | "naming" | "no-permanent-delete";
   detail: string;
+}
+
+const PERMANENT_DELETE_CALL_RE = /(?:\bfs\s*\.\s*|\b)(?:rm|rmSync|unlink|unlinkSync)\s*\(/;
+const ALLOW_ATOMIC_TEMP_COMMENT = /iron-rule-3-allow:\s*(?:atomic-temp|hardlink-move)/;
+
+export function findPermanentDeleteViolations(relPath: string, content: string): IronRuleViolation[] {
+  // Enforce Iron Rule #3 strictly on all production source files under apps/ and packages/
+  if (!relPath.startsWith("apps/") && !relPath.startsWith("packages/")) return [];
+  if (relPath.endsWith(".test.ts") || relPath.endsWith(".d.ts")) return [];
+  const violations: IronRuleViolation[] = [];
+  const lines = content.split(/\r?\n/);
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]!;
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith("//") || trimmed.startsWith("*") || trimmed.startsWith("/*")) continue;
+    if (ALLOW_ATOMIC_TEMP_COMMENT.test(line)) continue;
+    if (PERMANENT_DELETE_CALL_RE.test(line)) {
+      violations.push({
+        file: relPath,
+        rule: "no-permanent-delete",
+        detail: `第 ${i + 1} 行存在未获豁免的永久删除调用（铁则 #3 要求使用 shell.trashItem / moveToSystemTrash）`,
+      });
+    }
+  }
+  return violations;
 }
 
 export interface IronRuleReport {
@@ -107,6 +132,7 @@ export function checkIronRules(repoRoot: string): IronRuleReport {
           detail: nameCheck.reason ?? "文件名不符合 PascalCase 铁则",
         });
       }
+      violations.push(...findPermanentDeleteViolations(relPath, content));
     }
   }
 
@@ -123,8 +149,9 @@ if (isMainEntry) {
   if (report.violations.length > 0) {
     const lineViolations = report.violations.filter((v) => v.rule === "max-lines");
     const nameViolations = report.violations.filter((v) => v.rule === "naming");
+    const deleteViolations = report.violations.filter((v) => v.rule === "no-permanent-delete");
     console.error(
-      `Iron Rules FAILED: ${lineViolations.length} file(s) > ${MAX_CODE_FILE_LINES} lines, ${nameViolations.length} file(s) with invalid naming (total scanned: ${report.totalFiles})`
+      `Iron Rules FAILED: ${lineViolations.length} file(s) > ${MAX_CODE_FILE_LINES} lines, ${nameViolations.length} file(s) with invalid naming, ${deleteViolations.length} permanent-delete violation(s) (total scanned: ${report.totalFiles})`
     );
     for (const v of report.violations) {
       console.error(`  [${v.rule}] ${v.file}: ${v.detail}`);

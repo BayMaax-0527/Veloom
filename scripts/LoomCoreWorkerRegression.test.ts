@@ -780,7 +780,7 @@ test("T7 no implicit endpoint, insecure remote, credentials in URL, redirected r
   let attempts = 0;
   const send = async () => { ++attempts; return completion("{}"); };
   for (const override of [
-    { enabled: false }, { protocol: "anthropic" as const }, { baseUrl: "http://host.example.test/v1" },
+    { enabled: false }, { protocol: "unsupported" as unknown as typeof profile.protocol }, { baseUrl: "http://host.example.test/v1" },
     { baseUrl: "https://private:secret@example.test" }, { baseUrl: "" }, { baseUrl: " " },
   ]) {
     await assert.rejects(coreCompletion({ ...profile, ...override }, fixtureModel, request, signal(), send));

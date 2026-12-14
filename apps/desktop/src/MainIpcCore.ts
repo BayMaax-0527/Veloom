@@ -43,6 +43,7 @@ import {
   prepareGlobalShortcut,
   assertInsideProject,
   buildCliSpawnEnv,
+  bumpSessionRevision,
   clearTurnPermissions,
   closeAllLiveSessions,
   closeLiveSession,
@@ -183,7 +184,7 @@ export function registerCoreIpc(rt: MainRuntime): void {
       clearTurnPermissions(rt, sess.id);
       rt.apiSessionApprovedPermissions.delete(sess.id);
       rt.autoTitleEligibleSessions.delete(sess.id);
-      rt.liveSessionRevision += 1;
+      bumpSessionRevision(rt, sess.id);
       await closeLiveSession(rt, sess.id);
     }
     rt.db.hideProject(projectId);
@@ -211,7 +212,7 @@ export function registerCoreIpc(rt: MainRuntime): void {
     const sess = rt.db.getSession(sessionId);
     rt.activeTurns.get(sessionId)?.abort(new Error("对话已删除"));
     clearTurnPermissions(rt, sessionId);
-    rt.liveSessionRevision += 1;
+    bumpSessionRevision(rt, sessionId);
     rt.apiSessionApprovedPermissions.delete(sessionId);
     rt.autoTitleEligibleSessions.delete(sessionId);
     await closeLiveSession(rt, sessionId);
@@ -237,7 +238,7 @@ export function registerCoreIpc(rt: MainRuntime): void {
     if (archived) {
       rt.activeTurns.get(sessionId)?.abort(new Error("对话已归档"));
       clearTurnPermissions(rt, sessionId);
-      rt.liveSessionRevision += 1;
+      bumpSessionRevision(rt, sessionId);
       await closeLiveSession(rt, sessionId);
     }
     const saved = rt.db.setSessionArchived(sessionId, archived);

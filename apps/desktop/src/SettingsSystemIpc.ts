@@ -1,8 +1,8 @@
 import { execFile } from "node:child_process";
-import { readdir, realpath, rm, stat } from "node:fs/promises";
+import { readdir, realpath, stat } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
 import { promisify } from "node:util";
-import { app, dialog, ipcMain } from "electron";
+import { app, dialog, ipcMain, shell } from "electron";
 import {
   extractApiProfileId,
   isApiProviderId,
@@ -263,7 +263,7 @@ export function registerSettingsSystemIpc(rt: MainRuntime): void {
       const entries = await readdir(canvasRunsRoot).catch(() => [] as string[]);
       for (const name of entries) {
         if (name === activeRunName) continue;
-        await rm(join(canvasRunsRoot, name), { recursive: true, force: true }).catch(() => {});
+        await shell.trashItem(join(canvasRunsRoot, name)).catch(() => {});
       }
       const afterCanvas = await dirSizeBytes(canvasRunsRoot);
       const prunedRuns = rt.db.pruneOldScheduledRuns(30);

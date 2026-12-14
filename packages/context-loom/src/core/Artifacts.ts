@@ -29,7 +29,7 @@ const missing=/(?:尚未|仍未|未|还没|没有)(?:按时|按期)?(?:上报|�
 const clarify=/(?:需(?:要)?|须|有待|待|仍待)(?:重新|进一步|再次)?(?:核实|核对|明确|澄清|确认)/;
 const resolved=/(?:已(?:经)?|现已)(?:按时|按期|补充|重新)?(?:上报|报送|提交|交齐|交付|交|填报|反馈|补交|完成|确认|澄清|核对)|(?:提交|上报|填报|确认|澄清)(?:完毕|完成|成功|了)|不再需要|无须|不用|无需|取消/;
 const organizing=/汇总|统筹|收集|协调|催交|跟进|催办|汇集|整理各|核齐|汇编/;
-const unit=/^[\p{L}\p{N}]{1,22}(?:部门|部|中心|团队|分公司|小组|大区|研究院|事业部|办公室|处|科|组)$/u;
+const unit=/^(?:[\p{L}\p{N}]{1,22}(?:部门|部|中心|团队|分公司|小组|大区|研究院|事业部|办公室|处|科|组)|[A-Za-z][A-Za-z0-9 &_-]{1,36}(?:Team|Dept|Department|Group|Center|Division|Office|Unit|Squad|Org|Ops|Engineering|Finance|Legal|Marketing|Sales|HR))$/iu;
 
 function stale(analysis:Analysis,f:Observation) {
   return analysis.links.some(l=>(l.relation==="conflict" && (l.left===f.view.id || l.right===f.view.id)) ||

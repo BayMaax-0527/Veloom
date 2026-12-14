@@ -3,6 +3,7 @@ import { cp, mkdir, mkdtemp, readdir, readFile, realpath, rm, rmdir, stat, write
 import { homedir } from "node:os";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { isExistingFile, moveProjectEntryExclusive, resolveProjectPath } from "../../shared/src/ProjectFiles.js";
+import { moveToSystemTrash } from "../../shared/src/SafeTrash.js";
 import { writeStateJson } from "../../shared/src/StateFiles.js";
 import type {
   CliPluginCreateInput,
@@ -417,7 +418,7 @@ async function installImportedPlugin(
       throw error;
     }
   } finally {
-    await rm(temporary, { recursive: true, force: true });
+    await rm(temporary, { recursive: true, force: true }); // iron-rule-3-allow: atomic-temp
   }
   return { importedPluginId: id, plugins: await ctx.listPlugins() };
 }
@@ -648,7 +649,7 @@ export function createOrUpdateCliPluginOp(ctx: StorePluginContext, input: CliPlu
         }
       }
     } finally {
-      if (!existing) await rm(workDir, { recursive: true, force: true });
+      if (!existing) await rm(workDir, { recursive: true, force: true }); // iron-rule-3-allow: atomic-temp
     }
 
     const legacyGuide = `skills/${guideName}`;
@@ -659,7 +660,7 @@ export function createOrUpdateCliPluginOp(ctx: StorePluginContext, input: CliPlu
       // Only the generated guide file belongs to the editor; preserve other files in its directory.
       try {
         const old = await resolveProjectPath(await realpath(targetDir), join(previousGuide, "SKILL.md"), true);
-        await rm(old, { force: true });
+        await moveToSystemTrash(old);
         await rmdir(dirname(old));
       } catch (error) {
         const code = (error as NodeJS.ErrnoException).code;
@@ -723,7 +724,7 @@ export function deleteUserPluginOp(ctx: StorePluginContext, id: string): Promise
       throw new Error("目标插件路径超出用户插件目录范围");
     }
     await invalidateMcpGrants(ctx.mcpTokensPath, await pluginMcpIds(ctx, target));
-    await rm(pluginDir, { recursive: true, force: true });
+    await moveToSystemTrash(pluginDir);
     const state = await readPluginState(ctx.pluginStatePath);
     delete state.enabled[id];
     delete state.settings[id];

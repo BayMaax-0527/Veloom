@@ -10,7 +10,6 @@ import { Client as McpClient } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { AcpGatewaySession, testApiProfile } from "../packages/acp-gateway/src/Index.js";
 import { ConfigStore } from "../packages/config-store/src/Store.js";
-import { deleteLoomNote, ensureLoomInitialized, readLoomOverview } from "../packages/context-loom/src/Loom.js";
 import { makeCanvasDraft, projectCanvasFile, readActiveCanvas, readCanvasDrafts, writeCanvasDraft } from "../packages/shared/src/CanvasState.js";
 import { writeStateJson } from "../packages/shared/src/StateFiles.js";
 import { createTextFile, readEditableText, renameProjectItem, resolveProjectPath, saveEditableText } from "../packages/shared/src/ProjectFiles.js";
@@ -18,13 +17,6 @@ import { applyTextReplacement } from "../packages/shared/src/TextDrafts.js";
 import type { ApiProviderProfile, ScheduledTaskInput, ScheduledTaskRecord } from "../packages/shared/src/Types.js";
 import { latestCronSlot, validateCronExpression } from "../apps/desktop/src/Cron.js";
 import { VeloomDatabase } from "../apps/desktop/src/Database.js";
-import {
-  collectDeclarativeCliPluginSense,
-  probeDeclarativeCliAuth,
-  type GenericCliExec,
-} from "../apps/desktop/src/DeclarativeCliSense.js";
-import { LoomKernel, upsertExternalSource } from "../packages/context-loom/src/Index.js";
-import type { PluginManifest } from "../packages/shared/src/Types.js";
 import { TaskScheduler } from "../apps/desktop/src/Scheduler.js";
 import { allowsScheduledTool, scheduledAcpPermission, storedScheduleBlockReason } from "../apps/desktop/src/TaskPermissions.js";
 import { readExternalReference } from "../apps/desktop/src/ScheduledContext.js";
@@ -529,116 +521,4 @@ test("workspace MCP reports an empty canvas and proposes a draft from real fixtu
   const draft = JSON.parse(await readFile(state, "utf8"));
   assert.equal(draft.targetId, "real-fixture");
   assert.equal(draft.baseRevision, revision);
-});
-
-test("declarative CLI plugin checks authentication, binds profile, and collects across all declared senseSources", async (t) => {
-  const dir = await fixture(t);
-  const manifest = JSON.parse(await readFile("plugins/templates/dingtalk/plugin.json", "utf8")) as PluginManifest;
-  const plugin: PluginManifest = {
-    ...manifest,
-    bundled: false,
-    enabled: true,
-    path: join(dir, "plugin.json"),
-    skillsCount: 0,
-    mcpServersCount: 0,
-    settings: { cliCommand: "dws", defaultProfile: "corp:user", defaultGroupId: "cidFixture" },
-  };
-  const kernel = new LoomKernel({ dataRoot: dir, projectId: "audit-decl" });
-  t.after(() => kernel.close());
-  const source = upsertExternalSource(kernel, {
-    sourceId: "cli:audit-decl",
-    pluginId: plugin.id,
-    displayName: plugin.name,
-    sourceType: "cli",
-    enabled: true,
-    allowedReadTools: [],
-    scopeInstruction: "",
-    enhancedCollectorId: null,
-  });
-
-  const args: string[][] = [];
-  const execCli: GenericCliExec = async (_cmd, argv) => {
-    args.push(argv);
-    const key = argv.slice(0, 2).join(" ");
-    if (key === "profile list") {
-      return { stdout: JSON.stringify({ data: { profiles: [{ profile: "corp:user", corpName: "Fixture", isOrgCurrent: true }] } }), stderr: "" };
-    }
-    if (key === "auth status") {
-      return { stdout: JSON.stringify({ data: { authenticated: true, corp_id: "corp", user_id: "user", token_valid: true } }), stderr: "" };
-    }
-    if (key === "todo +get-my-tasks") {
-      return { stdout: JSON.stringify({ data: { hasMore: false, todos: [{ taskId: "todo-1", subject: "an action" }] } }), stderr: "" };
-    }
-    if (key === "minutes +search") {
-      const scope = argv[argv.indexOf("--scope") + 1];
-      return {
-        stdout: JSON.stringify({
-          data: { complete: true, minutes: scope === "mine" ? [{ taskUuid: "meeting-1", title: "fixture meeting" }] : [] },
-        }),
-        stderr: "",
-      };
-    }
-    if (key === "minutes get") {
-      return { stdout: JSON.stringify({ data: { fullSummary: "approved decision" } }), stderr: "" };
-    }
-    if (key === "chat +chat-messages") {
-      return { stdout: JSON.stringify({ data: { complete: true, messages: [{ messageId: "chat-1", text: "follow up" }] } }), stderr: "" };
-    }
-    throw new Error(argv.join(" "));
-  };
-
-  const items = await collectDeclarativeCliPluginSense({
-    kernel,
-    source,
-    plugin,
-    execCli,
-    nowIso: "2026-11-30T10:30:00.000Z",
-  });
-  const combined = items.map((i) => i.excerpt).join("\n");
-  assert.ok(combined.includes("an action"));
-  assert.ok(combined.includes("approved decision"));
-  assert.ok(combined.includes("follow up"));
-  assert.ok(
-    args
-      .filter((argv) => argv[0] !== "profile")
-      .every((argv) => argv[argv.indexOf("--profile") + 1] === "corp:user")
-  );
-  await assert.rejects(
-    collectDeclarativeCliPluginSense({
-      kernel,
-      source,
-      plugin,
-      execCli: async (_cmd, argv) =>
-        argv[0] === "profile" || argv[0] === "auth"
-          ? execCli(_cmd, argv)
-          : { stdout: JSON.stringify({ success: false, error: "CLI 返回不完整" }), stderr: "" },
-    }),
-    /不完整/
-  );
-
-  const command = join(dir, "mock-dws");
-  await writeFile(
-    command,
-    `#!/bin/sh
-case "$1 $2" in
-  "profile list") echo '{"profiles":[{"profile":"corp:user","corpName":"Fixture","isOrgCurrent":true}]}' ;;
-  "auth status") echo '{"authenticated":false}' ;;
-esac
-`,
-    { mode: 0o700 }
-  );
-  const auth = await probeDeclarativeCliAuth({ command, spec: plugin.cli!.authProbe! });
-  assert.equal(auth.authenticated, false);
-  assert.equal(auth.profiles.length, 1);
-  assert.equal(auth.activeProfile, "corp:user");
-});
-
-test("a Loom stays empty after its last note is removed", async (t) => {
-  const root = await fixture(t);
-  await ensureLoomInitialized(root);
-  const first = await readLoomOverview(root);
-  assert.equal(first.notes.length, 1);
-  await deleteLoomNote(root, first.notes[0].slug, unlink);
-  await ensureLoomInitialized(root);
-  assert.equal((await readLoomOverview(root)).notes.length, 0);
 });

@@ -74,7 +74,7 @@ function labelFor(group: SourceOption[], options: ScopeProps["options"]) {
 function Reader({ options,form,patch,source }: ScopeProps & { source: SourceOption }) {
   const current = form.readers?.find(r => r.source === source.source);
   const choices = (options.engines ?? []).flatMap(engine => [...new Set(engine.models)].map(model =>
-    ({ provider:engine.id, model, label:engine.label + " · " + model + (engine.id.startsWith("api:") ? "" : "（暂受限）") })));
+    ({ provider:engine.id, model, label:engine.label + " · " + (model === "default" ? "默认模型" : model) })));
   const index = current ? choices.findIndex(c => c.provider === current.provider && c.model === current.model) : -1;
   const selected = !current ? "" : index < 0 ? "retained" : String(index);
   const set = (choice: string) => {

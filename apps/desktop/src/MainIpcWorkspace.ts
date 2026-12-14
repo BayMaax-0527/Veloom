@@ -395,7 +395,7 @@ export function registerWorkspaceIpc(rt: MainRuntime): void {
         return { ok: false, error: err instanceof Error ? err.message : String(err) };
       } finally {
         if (!win.isDestroyed()) win.destroy();
-        await rm(tempDir, { recursive: true, force: true }).catch(() => {});
+        await rm(tempDir, { recursive: true, force: true }).catch(() => {}); // iron-rule-3-allow: atomic-temp
       }
     }
   );

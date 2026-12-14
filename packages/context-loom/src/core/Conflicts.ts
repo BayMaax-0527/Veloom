@@ -184,7 +184,12 @@ function placement(gaps: Gap[], now: number, pending: Deadline[]) {
 // after consecutive, explicitly intensive reviews. Never infer fatigue, read a
 // private title, or turn this suggestion into a desktop notification.
 function reviewLoad(events:Slot[],gaps:Gap[],pending:Deadline[],now:number):CalendarConflict[] {
-  const intensive = events.filter(s=>/高强度|高压/.test(s.label) && /评审|审核|答辩|审议|决策|谈判/.test(s.label));
+  const intensive = events.filter(s =>
+    s.label !== "忙碌" &&
+    ((/高强度|高压|intensive|critical|executive|final/i.test(s.label) &&
+      /评审|审核|答辩|审议|决策|谈判|review|hearing|interview|board|audit|negotiation/i.test(s.label)) ||
+      (s.end - s.start >= 60 * minute && /评审|审核|答辩|审议|决策|谈判|review|hearing|interview|board|audit/i.test(s.label)))
+  );
   if (intensive.length<2) return [];
   for (const p of pending) {
     if (!p.id || p.private || !p.continuous || p.continuous<60) continue;

@@ -9,12 +9,19 @@ import { inboxAsset, inboxAssetDigest, matchesInboxAsset } from "./QuickInboxSto
 
 type Attachment = { rel:string; origin?:string };
 type Decoded = { text:string; partial:boolean; visual?:boolean };
+export interface CaptureBudget {
+  images: number;
+  documents: number;
+  sent: number;
+  bytes: number;
+}
 export interface CaptureOptions {
   mode?: CoreSelection["captureAttachments"];
   exportOrigins?: ReadonlySet<string>;
   local?: LocalRead;
   visual?: VisualRead;
   engine?: string;
+  budget?: CaptureBudget;
 }
 
 /** No pathname, caption or document name may stand in for the content. Only
@@ -42,14 +49,13 @@ function isImage(bytes: Buffer) {
     bytes.toString("ascii",0,4) === "RIFF" && bytes.toString("ascii",8,12) === "WEBP";
 }
 
-/** One instance per authorized source and listing. Results never cross domains. */
+/** One instance per authorized source and listing, sharing an optional run-level budget across domains. */
 export class CaptureAttachments {
   private readonly seen = new Set<string>();
-  private images = 0;
-  private documents = 0;
-  private sent = 0;
-  private bytes = 0;
-  constructor(private readonly options: CaptureOptions) {}
+  private readonly budget: CaptureBudget;
+  constructor(private readonly options: CaptureOptions) {
+    this.budget = options.budget ?? { images: 0, documents: 0, sent: 0, bytes: 0 };
+  }
 
   private async decode(rel: string, bytes: Buffer, signal: AbortSignal): Promise<Decoded> {
     if (rel.endsWith(".txt")) {
@@ -59,20 +65,25 @@ export class CaptureAttachments {
     }
     const pdf = rel.endsWith(".pdf");
     if (officeTypes.test(rel)) {
-      try { return await readOfficeText(rel,bytes,signal); }
-      catch (error) {
+      try {
+        const extracted = await readOfficeText(rel,bytes,signal);
+        // If a PDF yielded only a tiny watermark/empty text (<40 chars), fall through to OCR
+        if (!pdf || extracted.text.trim().length >= 40) return extracted;
+      } catch (error) {
         signal.throwIfAborted();
         if (!pdf || bytes.toString("ascii",0,5) !== "%PDF-") throw error;
       }
     } else check(isImage(bytes),"未知图片格式");
-    check(++this.images <= 12,"本轮图片读取已达上限");
+    check(++this.budget.images <= 12,"本轮图片读取已达上限");
     const read = await (this.options.local ?? nativeCaptureRead)(bytes,pdf,signal);
     signal.throwIfAborted();
-    if (read.partial && read.preview && this.options.mode === "vision" && this.options.visual && ++this.sent <= 2) {
+    if (read.partial && read.preview && this.options.mode === "vision" && this.options.visual && ++this.budget.sent <= 2) {
       try {
-        const text = await this.options.visual(read.preview,AbortSignal.any([signal,AbortSignal.timeout(18000)]));
+        const res = await this.options.visual(read.preview,AbortSignal.any([signal,AbortSignal.timeout(18000)]));
         signal.throwIfAborted();
-        return { text, partial:pdf, visual:true };
+        const text = typeof res === "string" ? res : res.text;
+        const incomplete = typeof res === "string" ? false : res.partial;
+        return { text, partial:pdf || incomplete, visual:true };
       } catch { signal.throwIfAborted(); }
     }
     return { text:read.text,partial:read.partial };
@@ -106,7 +117,7 @@ export class CaptureAttachments {
           if (known.stamp !== stamp) gaps.push(day + " · 附件仅提取了部分内容");
           continue;
         }
-        check(++this.documents <= 24 && (this.bytes += bytes.length) <= 32*1024*1024,"本轮附件读取已达上限");
+        check(++this.budget.documents <= 24 && (this.budget.bytes += bytes.length) <= 32*1024*1024,"本轮附件读取已达上限");
         const result = await this.decode(asset.rel,bytes,signal);
         signal.throwIfAborted();
         const text = result.text.trim();

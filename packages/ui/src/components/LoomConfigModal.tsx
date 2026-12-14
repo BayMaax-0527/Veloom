@@ -93,6 +93,13 @@ export function LoomConfigModal({ state, section, date, refreshSignal, onSaved, 
                 <label className="vl-setting-label">职责<input placeholder="例如，项目负责人" maxLength={180} value={form.role}
                   onChange={e => patch({ role: e.target.value })}/></label>
               </div>
+              {!form.name.trim() && options.suggestedIdentity && <div className="vl-settings-row">
+                <small>已从「{options.suggestedIdentity.source}」自动检测到身份：{options.suggestedIdentity.name}{options.suggestedIdentity.role ? `（${options.suggestedIdentity.role}）` : ""}</small>
+                <button type="button" className="vl-modal-pill-btn" onClick={() => patch({
+                  name: options.suggestedIdentity!.name,
+                  ...(options.suggestedIdentity!.role && !form.role.trim() ? { role: options.suggestedIdentity!.role } : {}),
+                })}>一键填入</button>
+              </div>}
               <label className="vl-settings-row lc-rules"><span className="vl-setting-label">需要遵守的规则</span><textarea aria-label="需要遵守的规则" aria-describedby="loom-mail-rule" placeholder="例如，实名名册不发群" rows={2} maxLength={2000} value={form.rules}
                 onChange={e => patch({ rules: e.target.value })}/>
                 <small id="loom-mail-rule">单独写一行“禁止发送邮件”可阻止脉络签发回信。一般保密提醒不影响生成草稿。</small></label>
@@ -105,7 +112,7 @@ export function LoomConfigModal({ state, section, date, refreshSignal, onSaved, 
             {options.scopeIssue && <div className="lc-alert">{options.scopeIssue}</div>}
             <CoreSettingsSection title="整理模型">
                 <div className="vl-settings-row"><div>
-                  <div className="vl-setting-label">{options.model ? modelLabel(options.provider,options.model) : "尚未选择"}</div>
+                  <div className="vl-setting-label">{options.model || options.provider ? modelLabel(options.provider,options.model || "默认模型") : "尚未选择"}</div>
                   {options.lightModel && <p>初筛模型 · {modelLabel(options.lightProvider,options.lightModel)}</p>}
                   <p>除仅在本机比对忙闲的日历外，更新时会把授权材料、身份和规则交给所选模型。可在「设置 → 模型与引擎」中调整。</p>
                   {options.unavailable && <small className="lc-warn">{options.unavailable}</small>}

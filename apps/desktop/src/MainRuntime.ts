@@ -1,12 +1,12 @@
 import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { watch as fsWatch, type FSWatcher } from "node:fs";
-import { rm, stat } from "node:fs/promises";
+import { stat } from "node:fs/promises";
 import { createConnection } from "node:net";
 import { homedir } from "node:os";
 import { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { promisify } from "node:util";
-import { app, type BrowserWindow, globalShortcut, nativeTheme, net, Notification, safeStorage, session, type Tray } from "electron";
+import { app, type BrowserWindow, globalShortcut, nativeTheme, net, Notification, safeStorage, session, shell, type Tray } from "electron";
 import {
   type AcpGatewaySession,
   expandSearchBinDirs,
@@ -125,6 +125,8 @@ export interface MainRuntime {
   canvasUpdates: Promise<void>;
   activeFileWatcher: ActiveFileWatcher | null;
   liveSessionRevision: number;
+  sessionRevisions: Map<string, number>;
+  deferredSessionReloads: Set<string>;
   extensionConnections: AbortController;
   cachedPreferences: AppPreferences;
 }
@@ -133,17 +135,60 @@ export const execFileAsync = promisify(execFile);
 
 export const naturalFileCollator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
 
-export const electronFetch: typeof fetch = (input, init) => {
-  validateElectronFetchUrl(input);
-  const safeInit: Record<string, unknown> = {
+const ELECTRON_FETCH_REDIRECTS = new Set([301, 302, 303, 307, 308]);
+
+export const electronFetch: typeof fetch = async (input, init) => {
+  const initialUrl = validateElectronFetchUrl(input);
+  const requestedRedirect = init?.redirect ?? "follow";
+  const baseInit: Record<string, unknown> = {
     ...(init ?? {}),
     credentials: init?.credentials ?? "omit",
     bypassCustomProtocolHandlers: true,
   };
-  return net.fetch(
-    input as Parameters<typeof net.fetch>[0],
-    safeInit as Parameters<typeof net.fetch>[1]
-  ) as unknown as Promise<Response>;
+  if (requestedRedirect === "manual" || requestedRedirect === "error") {
+    return net.fetch(
+      input as Parameters<typeof net.fetch>[0],
+      baseInit as Parameters<typeof net.fetch>[1]
+    ) as unknown as Promise<Response>;
+  }
+  // Manually follow up to 5 HTTP(S) redirects so every hop is re-validated against SSRF/scheme rules
+  // and sensitive headers are stripped on cross-origin hops.
+  let currentUrl = new URL(initialUrl);
+  let method = (init?.method ?? "GET").toUpperCase();
+  let body = init?.body;
+  let headers = new Headers(init?.headers);
+  for (let hop = 0; hop <= 5; hop++) {
+    const res = (await net.fetch(
+      currentUrl.href as Parameters<typeof net.fetch>[0],
+      {
+        ...baseInit,
+        method,
+        body,
+        headers,
+        redirect: "manual",
+      } as Parameters<typeof net.fetch>[1]
+    )) as unknown as Response;
+    if (!ELECTRON_FETCH_REDIRECTS.has(res.status)) return res;
+    const loc = res.headers.get("location");
+    if (!loc || hop === 5) return res;
+    await res.body?.cancel().catch(() => {});
+    const nextUrl = new URL(validateElectronFetchUrl(new URL(loc, currentUrl).href));
+    if (nextUrl.origin !== currentUrl.origin) {
+      headers = new Headers(headers);
+      headers.delete("authorization");
+      headers.delete("cookie");
+      headers.delete("proxy-authorization");
+    }
+    if (res.status === 303 || ((res.status === 301 || res.status === 302) && method === "POST")) {
+      method = "GET";
+      body = undefined;
+      headers = new Headers(headers);
+      headers.delete("content-type");
+      headers.delete("content-length");
+    }
+    currentUrl = nextUrl;
+  }
+  throw new Error("请求重定向次数过多");
 };
 
 const providerProxyTargets: Record<string, string> = {
@@ -200,6 +245,8 @@ export function createMainRuntime(appRoot: string): MainRuntime {
     canvasUpdates: Promise.resolve(),
     activeFileWatcher: null,
     liveSessionRevision: 0,
+    sessionRevisions: new Map<string, number>(),
+    deferredSessionReloads: new Set<string>(),
     extensionConnections: new AbortController(),
     cachedPreferences: DEFAULT_APP_PREFERENCES,
   };
@@ -744,32 +791,52 @@ export async function syncNewDraftsFromDisk(rt: MainRuntime): Promise<void> {
     const ts = Date.parse(stale.createdAt);
     if (!Number.isFinite(ts) || ts < cutoffMs) {
       const key = createHash("sha256").update(stale.draftId).digest("hex");
-      await rm(join(rt.draftsDir, `${key}.json`), { force: true }).catch(() => {});
+      await shell.trashItem(join(rt.draftsDir, `${key}.json`)).catch(() => {});
     }
   }
+}
+
+export function bumpSessionRevision(rt: MainRuntime, sessionId: string): number {
+  const next = (rt.sessionRevisions.get(sessionId) ?? 0) + 1;
+  rt.sessionRevisions.set(sessionId, next);
+  return next;
 }
 
 export async function closeLiveSession(rt: MainRuntime, sessionId: string): Promise<void> {
   const existing = rt.liveSessions.get(sessionId);
   clearTurnPermissions(rt, sessionId);
+  rt.deferredSessionReloads.delete(sessionId);
   if (!existing) return;
   rt.liveSessions.delete(sessionId);
   await Promise.all([existing.client.close(), existing.closeOfficeApproval?.()]);
 }
 
-export async function closeAllLiveSessions(rt: MainRuntime): Promise<void> {
+export async function closeAllLiveSessions(
+  rt: MainRuntime,
+  options?: { preserveActiveTurns?: boolean }
+): Promise<void> {
   rt.liveSessionRevision++;
   invalidateProviderLaunchCache();
-  await Promise.all([...rt.liveSessions.keys()].map((id) => {
-    clearTurnPermissions(rt, id);
-    return closeLiveSession(rt, id);
-  }));
+  const preserveActive = options?.preserveActiveTurns === true;
+  await Promise.all(
+    [...rt.liveSessions.keys()].map((id) => {
+      if (preserveActive && rt.activeTurns.has(id)) {
+        rt.deferredSessionReloads.add(id);
+        return Promise.resolve();
+      }
+      clearTurnPermissions(rt, id);
+      return closeLiveSession(rt, id);
+    })
+  );
 }
 
-export async function revokeExtensionConnections(rt: MainRuntime): Promise<void> {
+export async function revokeExtensionConnections(
+  rt: MainRuntime,
+  options?: { preserveActiveTurns?: boolean }
+): Promise<void> {
   rt.extensionConnections.abort(new Error("插件或 MCP 授权已变更，请重新运行以加载当前配置"));
   rt.extensionConnections = new AbortController();
-  await closeAllLiveSessions(rt);
+  await closeAllLiveSessions(rt, options);
 }
 
 export async function probeLocalCliCommand(

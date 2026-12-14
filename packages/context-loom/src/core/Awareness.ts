@@ -6,9 +6,9 @@ import type { Analysis, Context } from "./Reasoning.js";
 import { disposition } from "./FactStatus.js";
 import { day } from "./MemoryStore.js";
 
-const risk = /(?:风险|违约|延期|推迟|延误|逾期|延后|超(?:期|支|预算)|断供|停供|失效|恐将|短缺|流失|可能影响|不足以|来不及|无法按期|赶不上|可能错过)/;
-const chance = /(?:新增名额|剩余名额|开放(?:申请|申报|报名|试用|试点|合作)|(?:可|接受|启动|开始|提前)(?:申请|申报|报名|试用|试点)|征集|邀请.+(?:试点|合作)|合作意向|愿意(?:合作|试点)|(?:资源|指标|预算)(?:释放|可用)|申请窗口|申报窗口|获邀)/;
-const problem = /(?:阻塞|阻断|搁浅|故障|中断|受阻|卡在|被驳回|被退回|无法(?:使用|提交|交付|办理|通过)|缺口|积压|超限|重复统计|严重偏差|对不上|不一致|未能通过|尚缺|缺失)/;
+const risk = /(?:风险|违约|延期|推迟|延误|逾期|延后|超(?:期|支|预算)|断供|停供|失效|恐将|短缺|流失|可能影响|不足以|来不及|无法按期|赶不上|可能错过|\b(?:at risk|delay(?:ed)?|overdue|slip(?:ping|ped)?|shortage|churn|breach|over budget|behind schedule)\b)/i;
+const chance = /(?:新增名额|剩余名额|开放(?:申请|申报|报名|试用|试点|合作)|(?:可|接受|启动|开始|提前)(?:申请|申报|报名|试用|试点)|征集|邀请.+(?:试点|合作)|合作意向|愿意(?:合作|试点)|(?:资源|指标|预算)(?:释放|可用)|申请窗口|申报窗口|获邀|\b(?:open for application|new slot|pilot invitation|partnership opportunity|budget available)\b)/i;
+const problem = /(?:阻塞|阻断|搁浅|故障|中断|受阻|卡在|被驳回|被退回|无法(?:使用|提交|交付|办理|通过)|缺口|积压|超限|重复统计|严重偏差|对不上|不一致|未能通过|尚缺|缺失|\b(?:blocked|blocker|outage|incident|rejected|broken|failing|gap|backlog|discrepancy)\b)/i;
 const noSignal = /无风险|没有(?:出现|发现|发生)?(?:风险|问题|延误|延期|故障|中断)|风险(?:较低|可控|已解除)|不(?:会|影响|存在|再)|未(?:见|发生|发现|影响)|避免|预防|未必|传言|传闻|谣言|演练|培训|测试用例|假如|假设|如果|可能会有|是否|待核实|尚未确认|仅讨论|拟开放|不开放|暂不|请勿|[?？]/;
 const cleared = /风险已(?:消除|解除)|问题已(?:解决|关闭)|(?:已|已经)(?:排除故障|解除|修复|恢复|解决|修正|补齐|消除|替代|完成申请|提交申请|完成申报|成功提交|按期交付|委托|委派|改由|转交)|(?:申请|报名|申报|窗口)(?:已|已经)(?:结束|关闭|截止|通过|提交)|不再开放|名额已满|恢复正常|未受影响|不影响(?:交付|原计划|进度)/;
 const reverse = /并未|并没有|还没|尚未|未能|没有|未曾|若|如果|是否|待核|未确认|[?？]/;
@@ -33,8 +33,11 @@ const isInformative = (f: Observation) => ["fact","change","decision","correctio
   !["chat","sent"].includes(source(f)) && !f.original.calendar && !unsafe.test(f.claim.quote);
 
 export function awarenessPrompt(ctx: Context, hasRequests: boolean) {
-  if (!work(ctx) || !ctx.matter.facts.some(f=>isInformative(f) &&
-    (signal(f.claim.quote) || /试行|受限|受邀|告急|招募|扶持/.test(f.claim.quote) || !hasRequests && ["cli","mcp"].includes(source(f))))) return "";
+  if (!work(ctx) || !ctx.matter.facts.some(f => isInformative(f) && (
+    signal(f.claim.quote) ||
+    /试行|受限|受邀|告急|招募|扶持|\b(?:risk|quota|exhaustion|shortage|opportunity|deadline|escalat\w+|pilot|trial|outage|incident|blocked|blocker)\b/i.test(f.claim.quote) ||
+    (!hasRequests && ["cli", "mcp"].includes(source(f)))
+  ))) return "";
   return [
     "对本人可见的组织动态，可以在顶层附加 insights 数组。没有明确影响时省略。不会增加待办，也不能据此推断本人负责。",
     "只选与本人职责和当前事项有关、仍成立的风险 risk、机会 opportunity 或阻碍 problem。先查后续解决、关闭、撤回和替代证据。最多两项。",
@@ -137,9 +140,7 @@ function goalInsight(ctx: Context, a: Analysis, facts: Sentence[]): CoreInsight 
       ctx.decisions.some(d=>pause.test(d)) || ctx.memory?.hints.some(h=>h.kind==="correction" &&
         (pause.test(h.text) || cleared.test(h.text)))) return;
   const parts = [late.claim.quote, cost.claim.quote].map(s=>s.trim().replace(/[。！；]+$/,""));
-  const suggestion = /名单/.test(parts[0]) && /申请|申报|报名/.test(parts[1])
-    ? "可先核对名单中尚未确认的部分，给申请留出时间。" : "可先核对受阻环节是否影响原目标。";
-  return { kind:"goal", refs:[late.view.id,cost.view.id], note:parts.join("。")+"。"+suggestion };
+  return { kind:"goal", refs:[late.view.id,cost.view.id], note:parts.join("。")+"。可先核对受阻环节是否影响原目标。" };
 }
 
 /** Optional S3 signals are extractive. Invalid extras can neither abort a sound judgment nor invent a new action. */
@@ -156,12 +157,27 @@ export function observedChanges(ctx: Context, analysis: Analysis, raw: unknown):
     if (seen.has(f.view.id) || observations.length >= 2 || !isInformative(f) ||
         date(f.original.when) <= date(ctx.at)-7*day || date(f.original.when) > date(ctx.at) ||
         f.view.quote.length > limit || !note || note.length > 140) return;
+    if (observations.some(item => item.note === note || item.kind === kind)) return;
     const explicit = signal(note);
-    const trigger = explicit === kind ? {problem,risk,opportunity:chance}[kind] :
-      nominated && !explicit ? {problem:/受限|障碍|缺货|超时|滞后/,risk:/压力|损失|偏低|推延|告急/,
-        opportunity:/合作|开放|招募|扶持|试用|征求|试行/}[kind] : undefined;
-    if (!trigger || observations.some(item=>item.note===note || item.kind===kind) ||
-        !supported(f,trigger) || withdrawn(f,facts,analysis)) return;
+    if (nominated) {
+      // Trust the LLM's semantic classification when provenance, safety, negation and non-settlement checks pass.
+      const lead = compact(f.before);
+      if (f.claim.kind === "open" || doubtful.test(f.context) || unsettled.test(f.context) ||
+          noSignal.test(f.context) || retracted.test(f.context) || cleared.test(f.context) ||
+          negative.test(lead.replace(/(?:未|没有)(?:能|被|完全)?(?:解决|修复|排除|解除|消除)/g, "")) ||
+          (restriction.test(f.context) && !restriction.test(compact(note)))) return;
+      if (explicit) {
+        if (explicit !== kind) return;
+        const trigger = { problem, risk, opportunity: chance }[kind];
+        if (!asserted(f, trigger)) return;
+      } else if (/(?:没(?:有)?|并无|尚无|暂无|不再|不会|不是|不存在|取消|撤销)(?:新增|开放|出现|发现|发生|接受|提供|存在|名额|申请|报名)/.test(compact(note))) {
+        return;
+      }
+      if (withdrawn(f, facts, analysis)) return;
+    } else {
+      const trigger = explicit === kind ? { problem, risk, opportunity: chance }[kind] : undefined;
+      if (!trigger || !supported(f, trigger) || withdrawn(f, facts, analysis)) return;
+    }
     if (goal && slip.test(note) && sharesTerms(goal.note,note)) return;
     // Delegation plus a submission for the same goal is an outcome, not a new alert.
     if (slip.test(note) && goalHint(ctx) && sharesTerms(goalHint(ctx)!.text,note) &&

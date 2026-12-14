@@ -253,7 +253,7 @@ export async function readRegisteredMcpServersOp(
     return {
       ...cfg,
       id,
-      name: id,
+      name: typeof cfg.name === "string" && cfg.name.trim() ? cfg.name.trim() : id,
       transport: cfg.transport ?? (cfg.url ? "http" : "stdio"),
       args: cfg.args ?? [],
       headers: reveal || mode === "marketplace" ? decryptRecord(ctx.secretCodec, cfg.headers) : maskRecord(cfg.headers),
@@ -348,7 +348,10 @@ export function writeMcpServerOp(
     const headersChanged = server.transport === "http" && !sameRecord(previous?.headers, headers);
     if (!sameTarget || headersChanged) await invalidateMcpGrants(ctx.mcpTokensPath, [key]);
     else if (previous?.enabled !== false && server.enabled === false) await invalidateMcpGrants(ctx.mcpTokensPath, [key], true);
+    const displayName = server.name?.trim();
+    const preservedName = displayName && displayName !== key ? displayName : (!displayName && previous?.name ? previous.name : undefined);
     file.mcpServers[key] = {
+      ...(preservedName ? { name: preservedName } : {}),
       transport: server.transport,
       ...(server.transport === "stdio" ? { command: server.command ?? "", args: server.args ?? [] } : {
         url: server.url ?? "", headers, httpMode: server.httpMode ?? (sameTarget ? previous?.httpMode : undefined),

@@ -73,8 +73,10 @@ export function suggestParagraph(state: CoreState, input: string, target: Recall
   const { options } = state;
   const { selection } = options;
   const text = input.trim();
-  if (!options.enabled || !projectId || !modelId?.trim() || !providerId.startsWith("api:") ||
-      !Object.hasOwn(options.chatInstances ?? {},providerId) || !options.chatInstances?.[providerId] ||
+  const hasProvider = providerId.startsWith("api:")
+    ? Boolean(modelId) && Object.hasOwn(options.chatInstances ?? {}, providerId) && Boolean(options.chatInstances?.[providerId])
+    : Boolean(providerId.trim());
+  if (!options.enabled || !projectId || !hasProvider ||
       !selection.projectIds.includes(projectId) || selection.personalProjectIds?.includes(projectId) ||
       text.length < 4 || text.length > 600 || text.startsWith("/") || !request.test(text) || optOut.test(text) ||
       polluted.test(text) || hasCredential(text)) return;

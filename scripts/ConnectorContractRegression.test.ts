@@ -11,8 +11,6 @@ import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { SSEServerTransport } from "@modelcontextprotocol/sdk/server/sse.js";
 import { ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import { parseIcsEvents } from "../apps/desktop/src/CalendarSense.js";
-import { bindReviewedMailAccount, executeNativeMailDispatch } from "../apps/desktop/src/LoomDeliverableOps.js";
-import { isLoomCliSource, isLoomPluginSource, listEffectiveLoomSources } from "../apps/desktop/src/LoomExternalSense.js";
 import { installManagedConnectorCli, managedConnectorSearchDirs, withTerminalLoginCommand } from "../apps/desktop/src/ManagedConnectorCli.js";
 import { registerMarketplaceMcp } from "../apps/desktop/src/MarketplaceActions.js";
 import { discoverClaudeInstalledPlugins, discoverGeminiInstalledPlugins, isDiscoveredHostSkillPath } from "../apps/desktop/src/PluginMarketplaceCodex.js";
@@ -20,10 +18,9 @@ import { CURATED_DOMESTIC_OFFICIAL_CATALOG } from "../apps/desktop/src/PluginMar
 import { marketplaceMcpMatches } from "../apps/desktop/src/PluginMarketplaceCommon.js";
 import { testMcpConnection } from "../packages/acp-gateway/src/McpBridge.js";
 import { ConfigStore } from "../packages/config-store/src/Store.js";
-import { listExternalSources, LoomKernel, upsertExternalSource } from "../packages/context-loom/src/Index.js";
 import {
-  BUILTIN_MAIL_PLUGIN_ID, GLOBAL_LOOM_ID, eligibleMailSenders, resolvedMcpHttpMode, type LoomDispatchPreview,
-  type MailAccountConfig, type MarketplaceCatalogResponse, type McpServerConfig
+  BUILTIN_MAIL_PLUGIN_ID, eligibleMailSenders, resolvedMcpHttpMode,
+  type MailAccountConfig, type MarketplaceCatalogResponse,
 } from "../packages/shared/src/Types.js";
 import { buildInstalledPluginEntries } from "../packages/ui/src/components/PluginPresentation.js";
 import { collectDirectorySkills } from "../packages/ui/src/components/PluginsSkillsDirectory.js";
@@ -36,85 +33,16 @@ async function fixture(t: TestContext) {
   return { dir, store: new ConfigStore(join(dir, "config"), resolve("plugins")) };
 }
 
-test("mail review and dispatch require a currently enabled connector and a sender in the action domain", async (t) => {
+test("mail senders require a currently enabled connector and a sender in the action domain", async (t) => {
   const { store } = await fixture(t);
   const sample = { id: "legacy", email: "work@audit.invalid", name: "Work", enabled: true,
     smtpHost: "unused.invalid", hasPassword: true } as MailAccountConfig;
   const accounts = [sample, { ...sample, id: "personal", domainScope: "personal" as const }];
   const plugins = await store.listPlugins();
-  const preview: LoomDispatchPreview = { adapterKind: "native_channel", channelLabel: "mail", actionName: "send_mail",
-    targetLabel: "local fixture", payload: {}, readableFields: [] };
   assert.deepEqual(eligibleMailSenders(accounts, plugins, "work").map((a) => a.id), ["legacy"]);
   assert.deepEqual(eligibleMailSenders(accounts, plugins, "personal").map((a) => a.id), ["personal"]);
-  assert.equal(bindReviewedMailAccount(preview, accounts, "personal", { plugins, domainScope: "personal" }).payload.accountId, "personal");
-  assert.throws(() => bindReviewedMailAccount(preview, accounts, "personal", { plugins, domainScope: "work" }), /可用的发件账号/);
   const disabled = await store.togglePlugin(BUILTIN_MAIL_PLUGIN_ID, false);
   assert.deepEqual(eligibleMailSenders(accounts, disabled), []);
-  assert.throws(() => bindReviewedMailAccount(preview, accounts, "legacy", { plugins: disabled, domainScope: "work" }), /可用的发件账号/);
-  const send = (id: string, contextPlugins = plugins) => executeNativeMailDispatch({
-    accounts, plugins: contextPlugins, domainScope: "work", ...preview, draftText: "", payload: { accountId: id },
-  });
-  await assert.rejects(send("personal"), /可用的发件账号/);
-  await assert.rejects(send("legacy", disabled), /可用的发件账号/);
-});
-
-test("Loom enumerates supported collectors and applies an older plugin-wide switch to its own services", async (t) => {
-  const { dir, store } = await fixture(t);
-  for (const template of ["feishu", "wecom", "volcengine", "dingtalk"]) await store.installConnectorTemplate(template);
-  const plugins = await store.listPlugins();
-  assert.deepEqual(plugins.filter(isLoomPluginSource).map((p) => p.id).sort(), [
-    "veloom.connector.calendar",
-    "veloom.connector.dingtalk",
-    "veloom.connector.feishu",
-    "veloom.connector.mail",
-    "veloom.connector.wecom",
-  ]);
-  const server: McpServerConfig = { id: "plugin:reports:daily", name: "reports/daily", transport: "http",
-    url: "http://audit.invalid/", enabled: true, source: "plugin" };
-  const owner = { ...plugins[0], id: "reports", mcpServers: [server] };
-  const k = new LoomKernel({ dataRoot: dir, projectId: "default" });
-  try {
-    const saved = { sourceId: "plugin:reports", pluginId: "reports", displayName: "Reports", sourceType: "mcp" as const,
-      enabled: true, domainScope: "personal" as const, scopeInstruction: "read reports", allowedReadTools: [], enhancedCollectorId: null };
-    upsertExternalSource(k, saved);
-    const canonical = { sourceId: "mcp:" + server.id, pluginId: server.id, displayName: server.name };
-    const listed = listEffectiveLoomSources(k, [owner], [server]);
-    assert.deepEqual(listed.map((s) => [s.sourceId, s.enabled, s.domainScope, s.scopeInstruction]), [[canonical.sourceId, true, "personal", "read reports"]]);
-    assert.deepEqual(listEffectiveLoomSources(k, [owner], [{ ...server, source: "user" }]), []);
-    upsertExternalSource(k, { ...saved, ...canonical, enabled: false });
-    assert.deepEqual(listEffectiveLoomSources(k, [owner], [server]).map((s) => [s.sourceId, s.enabled]), [[canonical.sourceId, false]]);
-  } finally { k.close(); }
-});
-
-test("isolated legacy connector catalog identifies supported CLI collectors and disabled sources", async (t) => {
-  const { dir, store } = await fixture(t);
-  for (const id of ["feishu", "wecom", "volcengine", "dingtalk"]) await store.installConnectorTemplate(id);
-  const source = (id: string) => ({
-    pluginId: "veloom.connector." + id, sourceId: "plugin:veloom.connector." + id,
-    displayName: id, sourceType: "cli" as const, enabled: true, scopeInstruction: "",
-    allowedReadTools: [], enhancedCollectorId: null,
-  });
-  const kernel = new LoomKernel({ dataRoot: dir, projectId: GLOBAL_LOOM_ID });
-  t.after(() => kernel.close());
-  const plugins = await store.listPlugins();
-  const catalog = plugins.filter(p => isLoomCliSource(p)).map(p => p.id);
-  assert.ok(!catalog.includes(source("volcengine").pluginId));
-  const supported = ["dingtalk", "feishu", "wecom"].map(source);
-  assert.ok(supported.every(s => catalog.includes(s.pluginId)));
-  const ipc = await readFile(join(process.cwd(), "apps/desktop/src/CoreLoomIpc.ts"), "utf8");
-  assert.doesNotMatch(ipc, /upsertExternalSource|loom2:|setExternalSource/);
-  assert.equal(listExternalSources(kernel).length, 0);
-  for (const item of supported) upsertExternalSource(kernel, item);
-  const old = source("volcengine");
-  upsertExternalSource(kernel, old);
-  assert.equal(listExternalSources(kernel).length, 4);
-  const effective = listEffectiveLoomSources(kernel, await store.listPlugins(), []);
-  assert.deepEqual(
-    effective.map((s) => s.pluginId).sort(),
-    ["veloom.connector.dingtalk", "veloom.connector.feishu", "veloom.connector.wecom"]
-  );
-  upsertExternalSource(kernel, { ...old, enabled: false });
-  assert.equal(listExternalSources(kernel).find((s) => s.sourceId === old.sourceId)?.enabled, false);
 });
 
 test("the managed installer retains each connector and returns executable login commands for an ordinary shell", { skip: process.platform === "win32" }, async (t) => {

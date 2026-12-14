@@ -144,7 +144,6 @@ async function checkWorkspaceFile(project:Project, source:string, path:string, v
     }
     if (binding.source !== source || isAbsolute(path) || path.split(/[\\/]/).includes("..")) return;
     const original = await fileContent(project.path, path, office ? AbortSignal.timeout(12000) : undefined, exportOrigins);
-    if (office && original.stamp.endsWith(":partial")) return;
     if (original.version === version) return original;
   } catch { return; }
 }

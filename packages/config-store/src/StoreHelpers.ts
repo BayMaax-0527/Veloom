@@ -16,6 +16,7 @@ export interface PersistedMcpFile {
   mcpServers: Record<
     string,
     {
+      name?: string;
       transport?: "stdio" | "http";
       httpMode?: "streamable" | "sse";
       command?: string;

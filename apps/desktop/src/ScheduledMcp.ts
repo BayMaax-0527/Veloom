@@ -34,7 +34,7 @@ export async function openScheduledMcp(
     if (listener.listening) await new Promise<void>((done) => listener.close(() => done()));
     try { await server.close(); } finally {
       await upstream.dispose();
-      if (directory) await rm(directory, { recursive: true, force: true });
+      if (directory) await rm(directory, { recursive: true, force: true }); // iron-rule-3-allow: atomic-temp
     }
   }
   try {

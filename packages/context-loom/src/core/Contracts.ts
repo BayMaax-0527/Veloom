@@ -214,6 +214,31 @@ export const requireItem = <T>(item: T | undefined | null, error = "对象已变
   return item;
 };
 export const unique = <T>(list: T[]) => [...new Set(list)];
+
+const MODEL_SNAPSHOT_SUFFIX_RE = /^(?:-(?:20\d{2}-?\d{2}-?\d{2}|v\d+(?:\.\d+)*|\d{3,4}|latest|preview|exp|stable)|[:@][A-Za-z0-9._-]{1,32})$/i;
+
+/**
+ * Verifies that the model name reported by an inference gateway legitimately matches
+ * the requested model (allowing exact match, vendor path prefixes like `openai/` or `models/`,
+ * and dated/version snapshot suffixes like `-2024-08-06`, while still rejecting model downgrade
+ * substitutions such as `gpt-4o-mini` when `gpt-4o` was requested).
+ */
+export function matchesReportedModel(requested: string, reported: string): boolean {
+  const reqRaw = requested.trim().toLowerCase();
+  const repRaw = reported.trim().toLowerCase();
+  if (!reqRaw || !repRaw) return false;
+  if (reqRaw === repRaw) return true;
+  const stripPrefix = (value: string) => value.replace(/^(?:models|openai|anthropic|google|deepseek|openrouter|azure)\//i, "");
+  const req = stripPrefix(reqRaw);
+  const rep = stripPrefix(repRaw);
+  if (req === rep) return true;
+  if (rep.startsWith(req)) {
+    const suffix = rep.slice(req.length);
+    if (MODEL_SNAPSHOT_SUFFIX_RE.test(suffix)) return true;
+  }
+  return false;
+}
+
 export const readableError = (e: unknown) => e instanceof z.ZodError
   ? "返回结构不完整 · " + e.issues.slice(0, 4).map(i => i.path.join(".") + " " + i.code).join(", ")
   : (e instanceof Error ? e.message : "脉络处理失败").slice(0, 300);

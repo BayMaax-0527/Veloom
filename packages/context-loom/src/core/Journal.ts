@@ -336,7 +336,11 @@ export class Journal {
         }
         issues = this.commitReviewed(grant,issues);
         maintainMemory(this,grant);
-        if (!issues.length && !grant.focus) maintainLibrary(this.db,date(grant.asOf));
+        // Run periodic library maintenance (idea fade, aging/cooling, cold GC) whenever
+        // this full run completed with verified sources, even if non-fatal source warnings exist.
+        if (!grant.focus && (!issues.length || this.verifiedSources().size > 0)) {
+          maintainLibrary(this.db,date(grant.asOf));
+        }
         saveLibraryReviews(this,grant,comparisons);
         saveLookbacks(this,grant,reviews);
         trimWatermarks(this.db,date(grant.asOf));

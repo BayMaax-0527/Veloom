@@ -1,6 +1,6 @@
 /* A reading layer over the existing evidence map. No additional navigation or inbox. */
 .lc-highlights {
-  --lc-link-ink: light-dark(#2655ad, #95beff);
+  --lc-link-ink: var(--vl-accent);
   padding-bottom: 16px;
 }
 

@@ -13,9 +13,21 @@ export type SubmitGate = () => Promise<void>;
 export type Outcome = { status: DeliveryOutcome; result?: string };
 const loopback = (host: string) => host === "127.0.0.1" || host === "::1";
 
+function mailSecret(a: Account): { mode: "xoauth2" | "password"; secret: string } {
+  if (a.authType === "xoauth2" && a.oauthAccessToken?.trim()) {
+    return { mode: "xoauth2", secret: a.oauthAccessToken.trim() };
+  }
+  return { mode: "password", secret: a.password ?? "" };
+}
+
+export function buildXoauth2Token(username: string, accessToken: string): string {
+  return Buffer.from(`user=${username}\x01auth=Bearer ${accessToken}\x01\x01`, "utf8").toString("base64");
+}
+
 export function checkAccount(a: Account, b: Binding) {
-  check((b.category === "mail" || b.category === "sent") && a.enabled && a.hasPassword &&
-    a.username && a.password && !/[\r\n\0]/.test(a.username + a.password) && a.imapHost &&
+  const cred = mailSecret(a);
+  check((b.category === "mail" || b.category === "sent") && a.enabled && (a.hasPassword || cred.mode === "xoauth2") &&
+    a.username && cred.secret && !/[\r\n\0]/.test(a.username + cred.secret) && a.imapHost &&
     (a.imapTls || loopback(a.imapHost)) && mailBinding(a,b.category).source === b.source &&
     mailbox(a.email) && a.email.toLowerCase() === b.account, "原邮箱账户或读取授权已改变");
 }
@@ -51,7 +63,12 @@ async function openMailbox<T>(a: Account, sent: boolean, signal: AbortSignal,
     };
     signal.throwIfAborted();
     check(/^\* OK(?: |$)/i.test(await socket.readLine()), "无法核实邮箱服务");
-    await query("LOGIN " + imapQuote(a.username) + " " + imapQuote(a.password!));
+    const cred = mailSecret(a);
+    if (cred.mode === "xoauth2") {
+      await query("AUTHENTICATE XOAUTH2 " + buildXoauth2Token(a.username, cred.secret));
+    } else {
+      await query("LOGIN " + imapQuote(a.username) + " " + imapQuote(cred.secret));
+    }
     let folder = "INBOX";
     if (sent) {
       const list = await query('LIST "" "*"');
@@ -309,13 +326,17 @@ export async function submitReply(a: Account, b: Binding, m: DeliveryMaterial, t
     }
     const auth = capabilities.match(/^250[ -]AUTH\s+([^\r\n]+)/im)?.[1].toUpperCase().split(/\s+/) ?? [];
     const encode = (value: string) => Buffer.from(value).toString("base64");
-    if (auth.includes("PLAIN")) {
-      await smtp.expect("AUTH PLAIN " + encode("\0" + a.username + "\0" + a.password),235);
+    const cred = mailSecret(a);
+    if (cred.mode === "xoauth2") {
+      check(auth.includes("XOAUTH2"), "发信服务不支持 XOAUTH2 认证");
+      await smtp.expect("AUTH XOAUTH2 " + buildXoauth2Token(a.username, cred.secret), 235);
+    } else if (auth.includes("PLAIN")) {
+      await smtp.expect("AUTH PLAIN " + encode("\0" + a.username + "\0" + cred.secret), 235);
     } else {
       check(auth.includes("LOGIN"), "发信服务未提供支持的认证方式");
-      await smtp.expect("AUTH LOGIN",334);
-      await smtp.expect(encode(a.username),334);
-      await smtp.expect(encode(a.password!),235);
+      await smtp.expect("AUTH LOGIN", 334);
+      await smtp.expect(encode(a.username), 334);
+      await smtp.expect(encode(cred.secret), 235);
     }
     await smtp.expect("MAIL FROM:<" + m.from + ">",250);
     await smtp.expect("RCPT TO:<" + m.target + ">",250);
@@ -325,6 +346,97 @@ export async function submitReply(a: Account, b: Binding, m: DeliveryMaterial, t
     sent = true;
     await smtp.expect(payload.replace(/(^|\r\n)\./g,"$1..") + "\r\n.",250);
     return { status: "accepted", result: m.output };
+  } catch (error) {
+    return { status: sent && !(error instanceof Refused) ? "unknown" : "rejected" };
+  } finally {
+    smtp.detach();
+    socket.destroy();
+  }
+}
+
+export interface StandaloneMailInput {
+  from: string;
+  to: string[];
+  cc?: string[];
+  subject: string;
+  body: string;
+  inReplyTo?: string;
+}
+
+/**
+ * Approval-gated standalone or multi-recipient SMTP dispatch supporting XOAUTH2, PLAIN, LOGIN and CC.
+ * Strictly requires TLS (except loopback) and invokes `permit()` immediately before DATA transmission.
+ */
+export async function submitStandaloneMail(
+  a: Account,
+  input: StandaloneMailInput,
+  ticket: string,
+  permit: SubmitGate,
+  signal: AbortSignal
+): Promise<Outcome> {
+  const cred = mailSecret(a);
+  check(a.enabled && a.smtpHost && Number.isInteger(a.smtpPort) && a.smtpPort > 0 && a.smtpPort <= 65535 &&
+    a.username && cred.secret && !/[\r\n\0]/.test(a.username + cred.secret), "发信账户配置或凭据不完整");
+  check(mailbox(input.from) && input.from.toLowerCase() === a.email.toLowerCase(), "发件人地址与授权邮箱不符");
+  const toList = [...new Set(input.to.map(s => s.trim()).filter(Boolean))];
+  const ccList = [...new Set((input.cc ?? []).map(s => s.trim()).filter(Boolean))];
+  check(toList.length > 0 && toList.every(mailbox) && ccList.every(mailbox), "收件人或抄送邮箱地址无效");
+  check(input.subject.trim() && !/[\r\n\0]/.test(input.subject) && input.body.trim(), "邮件主题或正文无效");
+  const id = msgId(ticket, input.from);
+  const generated = buildRfc822Mail({
+    from: input.from,
+    to: toList.join(", "),
+    cc: ccList.length ? ccList.join(", ") : undefined,
+    subject: input.subject,
+    body: input.body,
+    inReplyTo: input.inReplyTo,
+    references: input.inReplyTo,
+  });
+  const payload = generated.rawMessage.replace("Message-ID: " + generated.messageId, "Message-ID: " + id);
+  const outputHash = hash("mail-standalone", input.from, toList, ccList, input.subject, input.body);
+  signal.throwIfAborted();
+  const tlsEndpoint = { host: a.smtpHost, servername: net.isIP(a.smtpHost) ? undefined : a.smtpHost, rejectUnauthorized: true };
+  let socket: net.Socket = a.smtpTls
+    ? tls.connect({ ...tlsEndpoint, port: a.smtpPort })
+    : net.connect({ host: a.smtpHost, port: a.smtpPort });
+  let smtp = conversation(socket, signal);
+  let sent = false;
+  try {
+    await smtp.expect(null, 220);
+    let capabilities = await smtp.expect("EHLO veloom.local", 250);
+    const upgrade = /^250[ -]STARTTLS\s*$/im.test(capabilities);
+    if (!a.smtpTls && (upgrade || !loopback(a.smtpHost))) {
+      check(upgrade, "发信服务未提供安全连接");
+      await smtp.expect("STARTTLS", 220);
+      smtp.detach();
+      socket = tls.connect({ ...tlsEndpoint, socket });
+      smtp = conversation(socket, signal);
+      await once(socket, "secureConnect", { signal });
+      capabilities = await smtp.expect("EHLO veloom.local", 250);
+    }
+    const auth = capabilities.match(/^250[ -]AUTH\s+([^\r\n]+)/im)?.[1].toUpperCase().split(/\s+/) ?? [];
+    const encode = (value: string) => Buffer.from(value).toString("base64");
+    if (cred.mode === "xoauth2") {
+      check(auth.includes("XOAUTH2"), "发信服务不支持 XOAUTH2 认证");
+      await smtp.expect("AUTH XOAUTH2 " + buildXoauth2Token(a.username, cred.secret), 235);
+    } else if (auth.includes("PLAIN")) {
+      await smtp.expect("AUTH PLAIN " + encode("\0" + a.username + "\0" + cred.secret), 235);
+    } else {
+      check(auth.includes("LOGIN"), "发信服务未提供支持的认证方式");
+      await smtp.expect("AUTH LOGIN", 334);
+      await smtp.expect(encode(a.username), 334);
+      await smtp.expect(encode(cred.secret), 235);
+    }
+    await smtp.expect("MAIL FROM:<" + input.from + ">", 250);
+    for (const rcpt of [...new Set([...toList, ...ccList])]) {
+      await smtp.expect("RCPT TO:<" + rcpt + ">", 250);
+    }
+    await smtp.expect("DATA", 354);
+    await permit();
+    signal.throwIfAborted();
+    sent = true;
+    await smtp.expect(payload.replace(/(^|\r\n)\./g, "$1..") + "\r\n.", 250);
+    return { status: "accepted", result: outputHash };
   } catch (error) {
     return { status: sent && !(error instanceof Refused) ? "unknown" : "rejected" };
   } finally {

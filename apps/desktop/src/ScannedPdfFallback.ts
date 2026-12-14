@@ -273,10 +273,10 @@ async function ensureCompiledSwiftVisionBinary(baseCacheDir: string): Promise<st
       });
       return binPath;
     } catch {
-      await rm(tmpBin, { force: true }).catch(() => {});
+      await rm(tmpBin, { force: true }).catch(() => {}); // iron-rule-3-allow: atomic-temp
       return null;
     } finally {
-      await rm(srcPath, { force: true }).catch(() => {});
+      await rm(srcPath, { force: true }).catch(() => {}); // iron-rule-3-allow: atomic-temp
     }
   })();
 

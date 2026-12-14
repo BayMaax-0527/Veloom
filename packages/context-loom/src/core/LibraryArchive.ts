@@ -6,7 +6,7 @@ import type { Matter } from "./Evidence.js";
 import type { Journal } from "./Journal.js";
 import { importRecord, type Packed } from "./LibraryBackup.js";
 import { backupMark, bindClaim, documentId, loadParts, manifest, type Entry } from "./LibraryStorage.js";
-import { normalize, ownerKey } from "./MemoryStore.js";
+import { matchesOwnerKey, normalize, ownerKey } from "./MemoryStore.js";
 import type { SnapshotBody } from "./Snapshot.js";
 
 type Saved = NonNullable<SnapshotBody["archivedEntries"]>[number];
@@ -44,7 +44,7 @@ export function savedEntries(db:CoreDatabase) {
   return db.items<Saved>("SELECT value data FROM meta WHERE id GLOB 'backup:*' ORDER BY id");
 }
 export function restoreArchive(db:CoreDatabase,data:SnapshotBody) {
-  const owner=key(data.profile.name.trim(),data.profile.role.trim());
+  const owner=key(normalize(data.profile.name));
   for (const page of data.library ?? []) restorePage(db,page,owner,data.takenAt);
   const current=data.entries.map(entry=>({entry,owner,asOf:data.takenAt ?? entry.history.at(-1)!.createdAt}));
   for (const saved of [...data.archivedEntries ?? [],...current]) {
@@ -90,13 +90,13 @@ export function backupHistory(journal:Journal,matter:Matter,at:string) {
   const domain=matter.facts[0]?.original.domain;
   if (!auth.engine || !domain || !matter.topic.trim()) return hints;
   const run=journal.visibleProgress();
-  if (run?.status!=="running" || run.startedAt!==at || run.scopeRevision!==auth.revision) return hints;
+  const isRecheckAt = Boolean(run && !run.sources?.length && journal.lastRead()?.startedAt === at);
+  if (!run || run.status!=="running" || run.scopeRevision!==auth.revision || (run.startedAt!==at && !isRecheckAt)) return hints;
   const verified=journal.verifiedSources();
   const paused=new Set(auth.selection.paused);
   const authorized=authorityMap(auth.bindings.filter(b=>!b.localOnly && b.domain===domain &&
     !paused.has(b.source) && verified.has(b.source)));
   if (!matter.facts.every(f=>authorized.has(f.original.source) && f.original.domain===domain)) return hints;
-  const owner=ownerKey(auth);
   const expected=normalize(matter.topic);
   const org=normalize(matter.group);
   const now=date(at);
@@ -112,7 +112,7 @@ export function backupHistory(journal:Journal,matter:Matter,at:string) {
       AND json_extract(v.data,'$.domain')=? ORDER BY h.updated DESC,h.id`).all(domain) as unknown as Entry[];
   for (const h of rows) {
     const mark=backupMark(db,h.id);
-    if (!mark || mark.owner!==owner || date(mark.asOf)>now) continue;
+    if (!mark || !matchesOwnerKey(mark.owner, auth) || date(mark.asOf)>now) continue;
     const v=manifest(db,h);
     if (normalize(v.group)!==org || normalize(v.topic)!==expected) continue;
     if (db.sql.prepare("SELECT 1 FROM library_members WHERE document=? AND source IN (SELECT value FROM json_each(?))")
@@ -126,7 +126,7 @@ export function backupHistory(journal:Journal,matter:Matter,at:string) {
   }
   // Earlier archives may only have a saved judgment, with no library page.
   if (!hints.length) for (const {entry,owner:author,asOf} of savedEntries(db)) {
-    if (author!==owner || entry.domain!==domain || normalize(entry.group)!==org || normalize(entry.topic)!==expected ||
+    if (!matchesOwnerKey(author, auth) || entry.domain!==domain || normalize(entry.group)!==org || normalize(entry.topic)!==expected ||
         entry.history.some(v=>v.sources.some(s=>paused.has(s)))) continue;
     const last=entry.history.at(-1)!;
     add(asOf,last.createdAt,last.body);

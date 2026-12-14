@@ -1,5 +1,7 @@
 import { createHash } from "node:crypto";
-import { delimiter } from "node:path";
+import { readdirSync } from "node:fs";
+import { homedir } from "node:os";
+import { delimiter, join } from "node:path";
 import { Client as McpClient } from "@modelcontextprotocol/sdk/client/index.js";
 import { SSEClientTransport, SseError } from "@modelcontextprotocol/sdk/client/sse.js";
 import { getDefaultEnvironment, StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
@@ -15,12 +17,53 @@ export function mcpConnectionError(error: unknown) {
   return error instanceof Error ? error.message : String(error);
 }
 
-export function createMcpClientTransport(server: McpServerConfig, fetchImpl?: typeof fetch) {
+const PROXY_ENV_KEYS = [
+  "HTTP_PROXY",
+  "HTTPS_PROXY",
+  "NO_PROXY",
+  "ALL_PROXY",
+  "http_proxy",
+  "https_proxy",
+  "no_proxy",
+  "all_proxy",
+] as const;
+
+function collectExtraUnixBinDirs(): string[] {
+  const home = homedir();
+  const dirs = [
+    "/opt/homebrew/bin",
+    "/usr/local/bin",
+    join(home, ".local", "bin"),
+    join(home, ".volta", "bin"),
+    join(home, ".fnm", "current", "bin"),
+    join(home, ".local", "share", "mise", "shims"),
+    join(home, ".cargo", "bin"),
+  ];
+  if (process.env.NVM_BIN) {
+    dirs.unshift(process.env.NVM_BIN);
+  } else {
+    try {
+      const nvmDir = join(home, ".nvm", "versions", "node");
+      const versions = readdirSync(nvmDir).sort((a, b) => b.localeCompare(a, undefined, { numeric: true }));
+      if (versions[0]) dirs.push(join(nvmDir, versions[0], "bin"));
+    } catch {
+      // nvm not installed
+    }
+  }
+  return dirs;
+}
+
+export function createMcpClientTransport(
+  server: McpServerConfig,
+  fetchImpl?: typeof fetch,
+  forceHttpMode?: "streamable" | "sse"
+) {
   if (server.transport === "http") {
     if (!server.url?.trim()) throw new Error("缺少服务 URL");
     const url = new URL(server.url);
     if (!["http:", "https:"].includes(url.protocol) || url.username || url.password) throw new Error("MCP 需要有效的 HTTP/S 服务地址");
-    const RemoteTransport = resolvedMcpHttpMode(server) === "sse" ? SSEClientTransport : StreamableHTTPClientTransport;
+    const mode = forceHttpMode ?? resolvedMcpHttpMode(server);
+    const RemoteTransport = mode === "sse" ? SSEClientTransport : StreamableHTTPClientTransport;
     return new RemoteTransport(url, {
       fetch: fetchImpl,
       requestInit: { headers: server.headers, credentials: "omit" },
@@ -28,12 +71,53 @@ export function createMcpClientTransport(server: McpServerConfig, fetchImpl?: ty
   }
   if (server.transport !== "stdio" || !server.command?.trim()) throw new Error("缺少有效的 MCP 启动命令");
   const env = getDefaultEnvironment();
+  for (const key of PROXY_ENV_KEYS) {
+    const val = process.env[key];
+    if (val && !(key in env)) env[key] = val;
+  }
   if (process.platform !== "win32") {
-    env.PATH = [...new Set([...(env.PATH ?? "").split(delimiter).filter(Boolean), "/opt/homebrew/bin", "/usr/local/bin"])].join(delimiter);
+    env.PATH = [
+      ...new Set([...(env.PATH ?? "").split(delimiter).filter(Boolean), ...collectExtraUnixBinDirs()]),
+    ].join(delimiter);
   }
   return new StdioClientTransport({
     command: server.command.trim(), args: server.args ?? [], env: { ...env, ...server.env }, stderr: "ignore",
   });
+}
+
+function shouldFallbackToSse(server: McpServerConfig, err: unknown): boolean {
+  if (server.transport !== "http" || resolvedMcpHttpMode(server) === "sse") return false;
+  if (err instanceof StreamableHTTPError) {
+    return err.code === 404 || err.code === 405 || err.code === 406 || err.code === 415 || err.code === 501;
+  }
+  const msg = err instanceof Error ? err.message : String(err ?? "");
+  return /\b(404|405|406|415|501)\b|text\/event-stream|invalid content type|not acceptable/i.test(msg);
+}
+
+async function connectMcpWithFallback(
+  client: McpClient,
+  server: McpServerConfig,
+  options: { timeout: number; signal: AbortSignal },
+  fetchImpl?: typeof fetch
+): Promise<ReturnType<typeof createMcpClientTransport>> {
+  const primary = createMcpClientTransport(server, fetchImpl);
+  try {
+    await connectMcpWithSignal(client, primary, options);
+    return primary;
+  } catch (err) {
+    await primary.close().catch(() => {});
+    if (!shouldFallbackToSse(server, err) || options.signal.aborted) {
+      throw err;
+    }
+    const sse = createMcpClientTransport(server, fetchImpl, "sse");
+    try {
+      await connectMcpWithSignal(client, sse, options);
+      return sse;
+    } catch {
+      await sse.close().catch(() => {});
+      throw err;
+    }
+  }
 }
 
 export async function listMcpTools(client: McpClient, options: { timeout: number; signal: AbortSignal }) {
@@ -78,9 +162,8 @@ export async function testMcpConnection(srv: McpServerConfig, fetchImpl?: typeof
   const client = new McpClient({ name: "veloom-mcp-tester", version: "0.1.0" });
   let transport: ReturnType<typeof createMcpClientTransport> | undefined;
   try {
-    transport = createMcpClientTransport(srv, fetchImpl);
     const options = { timeout: 25_000, signal: AbortSignal.timeout(25_000) };
-    await connectMcpWithSignal(client, transport, options);
+    transport = await connectMcpWithFallback(client, srv, options, fetchImpl);
     const tools = await listMcpTools(client, options);
     return {
       ok: true,
@@ -134,7 +217,30 @@ function sanitizeSegment(raw: string, maxLen: number): string {
     .toLowerCase()
     .replace(/[^a-z0-9_-]+/g, "_")
     .replace(/^_+|_+$/g, "");
-  return (cleaned || "tool").slice(0, maxLen);
+  const base = cleaned || "tool";
+  if (base.length <= maxLen) return base;
+  const hash6 = createHash("sha256").update(raw.trim()).digest("hex").slice(0, 6);
+  const headLen = Math.max(1, maxLen - 7);
+  return `${base.slice(0, headLen).replace(/_+$/, "") || "t"}_${hash6}`;
+}
+
+function stableMcpServerTrustIdentity(srv: McpServerConfig) {
+  // Exclude volatile Authorization / secret env values so OAuth token refresh
+  // does not invalidate trusted read-only MCP grants.
+  const stableHeaderKeys = Object.keys(srv.headers ?? {})
+    .filter((k) => k.toLowerCase() !== "authorization" && k.toLowerCase() !== "cookie")
+    .sort();
+  return {
+    id: srv.id,
+    name: srv.name,
+    transport: srv.transport,
+    url: srv.url ?? "",
+    httpMode: srv.httpMode ?? "",
+    command: srv.command ?? "",
+    args: srv.args ?? [],
+    source: srv.source ?? "user",
+    stableHeaderKeys,
+  };
 }
 
 function normalizeInputSchema(schema: unknown): Record<string, unknown> {
@@ -221,10 +327,9 @@ export class ExternalMcpBridge {
         const client = new McpClient({ name: "veloom-api-mcp-bridge", version: "0.1.0" });
         let transport: ReturnType<typeof createMcpClientTransport> | null = null;
         try {
-          transport = createMcpClientTransport(srv, this.fetchImpl);
           const deadline = AbortSignal.timeout(connectTimeoutMs);
           const options = { timeout: connectTimeoutMs, signal: signal ? AbortSignal.any([signal, deadline]) : deadline };
-          await connectMcpWithSignal(client, transport, options);
+          transport = await connectMcpWithFallback(client, srv, options, this.fetchImpl);
           const listed = await listMcpTools(client, options);
           if (this.disposed || options.signal.aborted) {
             await client.close().catch(() => {});
@@ -296,7 +401,9 @@ export class ExternalMcpBridge {
           serverName: item.srv.name || item.srv.id,
           originalToolName: tool.name,
           readTrustKey: tool.annotations?.readOnlyHint === true && tool.annotations?.destructiveHint !== true
-            ? createHash("sha256").update(JSON.stringify([item.srv, item.client.getServerVersion(), tool])).digest("hex")
+            ? createHash("sha256")
+                .update(JSON.stringify([stableMcpServerTrustIdentity(item.srv), item.client.getServerVersion(), tool]))
+                .digest("hex")
             : undefined,
           readOnlyHint: typeof tool.annotations?.readOnlyHint === "boolean" ? tool.annotations.readOnlyHint : undefined,
           destructiveHint: typeof tool.annotations?.destructiveHint === "boolean" ? tool.annotations.destructiveHint : undefined,

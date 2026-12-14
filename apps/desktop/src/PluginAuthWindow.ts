@@ -92,17 +92,23 @@ async function listenForCode(state: string, signal: AbortSignal) {
 }
 
 export class PluginAuthWindowManager {
-  private active?: AbortController;
+  private readonly activeFlows = new Map<string, AbortController>();
 
   constructor(private readonly deps: Dependencies) {}
 
   dispose(): void {
-    this.active?.abort(new Error("登录已取消"));
-    this.active = undefined;
+    for (const flow of this.activeFlows.values()) {
+      flow.abort(new Error("登录已取消"));
+    }
+    this.activeFlows.clear();
   }
 
-  private end(flow: AbortController) {
-    if (this.active === flow) this.active = undefined;
+  private flowKeyFor(input: PluginAuthWindowOpenInput): string {
+    return `${input.targetKind}:${input.mcpServerId || input.pluginKey || input.authUrl || "default"}`;
+  }
+
+  private end(flowKey: string, flow: AbortController) {
+    if (this.activeFlows.get(flowKey) === flow) this.activeFlows.delete(flowKey);
     if (!flow.signal.aborted) flow.abort(new Error("登录流程已结束"));
   }
 
@@ -170,9 +176,14 @@ export class PluginAuthWindowManager {
   }
 
   async openLoginAndMonitor(input: PluginAuthWindowOpenInput, binding?: McpAuthBinding): Promise<Result> {
-    this.dispose();
+    const flowKey = this.flowKeyFor(input);
+    const prior = this.activeFlows.get(flowKey);
+    if (prior) {
+      prior.abort(new Error("已重新打开该插件登录窗口"));
+      this.activeFlows.delete(flowKey);
+    }
     const flow = new AbortController();
-    this.active = flow;
+    this.activeFlows.set(flowKey, flow);
     const signal = flow.signal;
     const timeout = setTimeout(() => flow.abort(new Error("等待登录授权超时")), 180_000);
     signal.addEventListener("abort", () => clearTimeout(timeout), { once: true });
@@ -181,7 +192,7 @@ export class PluginAuthWindowManager {
         if (!input.mcpServerId || !binding || !input.mcpUrl || oauthUrl(input.mcpUrl).href !== binding.url) {
           throw new Error("请重新打开已登记的 HTTP MCP 服务");
         }
-        try { return await this.remote(input, binding, flow); } finally { this.end(flow); }
+        try { return await this.remote(input, binding, flow); } finally { this.end(flowKey, flow); }
       }
       const url = input.authUrl || ({ codex_plugin: "https://chatgpt.com/", cli: "",
         agy_plugin: "https://accounts.google.com/", web_url: "" } as const)[input.targetKind];
@@ -189,24 +200,44 @@ export class PluginAuthWindowManager {
       let pending: Promise<PluginAuthProbeResult> | undefined;
       const check = () => {
         if (!pending) pending = this.probe(input, signal).then(result => {
-          if (result.state === "ready") this.end(flow);
+          if (result.state === "ready") this.end(flowKey, flow);
           return result;
         }).finally(() => { pending = undefined; });
         return pending;
       };
-      const finalCheck = () => { void check().catch(() => {}).finally(() => this.end(flow)); };
+      const finalCheck = () => { void check().catch(() => {}).finally(() => this.end(flowKey, flow)); };
       await this.openPage(input, url, flow, finalCheck);
       const result = await check();
       if (!signal.aborted) {
-        const poll = () => { if (!signal.aborted) void check().catch(() => {}); };
-        const timer = setInterval(poll, 2500);
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        let delayMs = 4000;
+        const scheduleNext = () => {
+          if (signal.aborted) return;
+          if (timer) clearTimeout(timer);
+          timer = setTimeout(() => {
+            if (signal.aborted) return;
+            void check().catch(() => {}).finally(() => {
+              delayMs = Math.min(15_000, Math.round(delayMs * 1.5));
+              scheduleNext();
+            });
+          }, delayMs);
+        };
+        const onFocus = () => {
+          if (signal.aborted) return;
+          delayMs = 4000;
+          void check().catch(() => {}).finally(scheduleNext);
+        };
+        scheduleNext();
         const parent = this.deps.getParentWindow();
-        parent?.on("focus", poll);
-        signal.addEventListener("abort", () => { clearInterval(timer); parent?.off("focus", poll); }, { once: true });
+        parent?.on("focus", onFocus);
+        signal.addEventListener("abort", () => {
+          if (timer) clearTimeout(timer);
+          parent?.off("focus", onFocus);
+        }, { once: true });
       }
       return { ok: true, result };
     } catch (error) {
-      this.end(flow);
+      this.end(flowKey, flow);
       return { ok: false, error: error instanceof Error ? error.message : "登录未完成" };
     }
   }

@@ -11,7 +11,6 @@ import {
 } from "../apps/desktop/src/QuickInbox.js";
 import { legacyControl } from "./fixtures/InboxControl.js";
 import { isolatedRoot } from "./fixtures/CoreSamples.js";
-import { LoomKernel, runCoalaFastCycle } from "../packages/context-loom/src/Index.js";
 
 // Valid 1x1 transparent PNG encoded as base64
 const TINY_PNG_BASE64 =
@@ -129,15 +128,12 @@ test("QuickInbox routes 4 content types cleanly with ZERO project-directory poll
   assert.match(promotedContent, /刚跟王总电话沟通/);
 });
 
-test("QuickInbox stores originals without queue or automatic distillation, old multimodal control stays isolated", async (t) => {
+test("QuickInbox stores originals without queue or automatic distillation and loads image assets cleanly", async (t) => {
   const root = isolatedRoot(t);
   const dataDir = join(root, "app-data");
   const projectRoot = join(root, "project-space");
   await mkdir(dataDir, { recursive: true });
   await mkdir(projectRoot, { recursive: true });
-
-  const kernel = new LoomKernel({ dataRoot: dataDir, projectId: "proj-silent" });
-  t.after(() => kernel.close());
 
   const capture = await saveQuickInboxCapture({
     dataDir,
@@ -158,30 +154,22 @@ test("QuickInbox stores originals without queue or automatic distillation, old m
   assert.equal(pendingBefore.length, 1);
   assert.equal(pendingBefore[0].sourceKind, "quick_inbox");
 
-  let receivedImagesCount = 0;
-  let receivedPrompt = "";
-  const cycleRes = await runCoalaFastCycle({
-    kernel,
-    projectRoot,
-    triggerSource: "post_chat",
-    externalPluginItems: pendingBefore,
-    loadEvidenceImages: (ev) => loadQuickInboxEvidenceImages(dataDir, "proj-silent", ev),
-    runner: async (req) => {
-      if (req.phase === "distill") {
-        receivedImagesCount += req.images?.length ?? 0;
-        receivedPrompt = req.workingMemoryPrompt;
-      }
-      return { summaryText: "已静默整理", toolCallsExecuted: 0 };
-    },
+  const delta = pendingBefore[0];
+  const images = await loadQuickInboxEvidenceImages(dataDir, "proj-silent", {
+    ...delta,
+    versionId: "ev-silent-1",
+    projectId: "proj-silent",
+    mirrorFingerprint: "fp-silent-1",
+    capturedAt: delta.eventAt,
+    actorPrincipal: delta.actorPrincipal ?? null,
+    isOwnerAction: Boolean(delta.isOwnerAction),
+    contentHash: "hash-silent-1",
+    metadata: delta.metadata ?? {},
   });
-
-  assert.equal(cycleRes.stage0DeltaCount, 1);
-  assert.equal(cycleRes.stage1DistillRuns, 1);
-  assert.equal(cycleRes.recordedEvidenceIds.length, 1);
-  assert.equal(receivedImagesCount, 1, "Stage 1 distill runner must receive multimodal clipboard screenshot");
-  assert.match(receivedPrompt, /下周三演示/);
+  assert.equal(images.length, 1);
+  assert.equal(images[0].mimeType, "image/png");
+  assert.match(original, /下周三演示/);
 
   await assert.rejects(readFile(path), { code: "ENOENT" });
   assert.equal(await readFile(capture.result.rawFilePath!, "utf8"), original);
-
 });

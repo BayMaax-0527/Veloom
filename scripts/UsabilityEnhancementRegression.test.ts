@@ -16,7 +16,6 @@ import { VeloomDatabase } from "../apps/desktop/src/Database.js";
 import { clearRichTextSearchCache, searchWorkspaceRichDocs } from "../apps/desktop/src/FullTextIndexer.js";
 import { writeOfficeDeliverableToProject } from "../apps/desktop/src/OfficeWorkspaceOps.js";
 import { searchProjectContent } from "../apps/desktop/src/ProjectDevtools.js";
-import { LoomKernel } from "../packages/context-loom/src/Index.js";
 import { createDefaultMindMap } from "../packages/shared/src/Mindmap.js";
 import { applyStreamEventToBlocks } from "../packages/shared/src/Timeline.js";
 import { formatIpcError } from "../packages/ui/src/app/ErrorMessages.js";
@@ -220,39 +219,6 @@ test("QuietHours midnight wrap, diagnostics redaction, and Timeline image_block 
     "快捷键「Alt+Space」已被占用"
   );
   assert.equal(formatIpcError("   ", "默认错误"), "默认错误");
-});
-
-test("LoomKernel.reopenAction restores decided or snoozed todos cleanly to pending", async () => {
-  const dir = await realpath(await mkdtemp(join(tmpdir(), "veloom-reopen-")));
-  const kernel = new LoomKernel({ dataRoot: dir, projectId: "reopen-space" });
-  try {
-    const todo = kernel.createManualTodo({
-      title: "核对下周客户方案报价",
-      domainScope: "work",
-      notes: "重点检查二期实施人天",
-    });
-    assert.equal(todo.status, "pending");
-
-    const done = kernel.decideAction({
-      actionId: todo.actionId,
-      chosenSummary: "已完成报价核对",
-    });
-    assert.equal(done.action.status, "decided");
-
-    const reopened = kernel.reopenAction(todo.actionId);
-    assert.equal(reopened.status, "pending");
-    assert.equal(reopened.snoozedUntil ?? null, null);
-
-    // Snoozing then reopening clears snoozedUntil as well
-    const snoozed = kernel.snoozeAction(todo.actionId, new Date(Date.now() + 86_400_000).toISOString());
-    assert.ok(snoozed.snoozedUntil);
-    const reopened2 = kernel.reopenAction(todo.actionId);
-    assert.equal(reopened2.status, "pending");
-    assert.equal(reopened2.snoozedUntil ?? null, null);
-  } finally {
-    kernel.close();
-    await rm(dir, { recursive: true, force: true });
-  }
 });
 
 test("Todo sort modes, due/snooze presets, and in-chat message search match accurately", () => {

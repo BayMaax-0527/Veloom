@@ -2,16 +2,9 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { DisclosureNotice } from "../packages/ui/src/components/CoreRedaction.js";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
-import {
-  buildLoomDocRewritePrompts,
-  locateLoomSelectionSlice,
-  LoomKernel,
-  parseLoomDocRewriteResponse,
-} from "../packages/context-loom/src/Index.js";
 
 const REPO_ROOT = process.cwd();
 
@@ -23,7 +16,6 @@ test("L4 UI and loom2 IPC contain zero hardcoded vendor names", () => {
   const files = [
     "packages/ui/src/components/TodoReviewHubView.tsx",
     "packages/ui/src/components/LoomSidebarV2.tsx",
-    "packages/ui/src/components/LoomDocCatalogList.tsx",
     "packages/ui/src/components/LoomWorkbenchV2DocDetail.tsx",
     "packages/ui/src/components/LoomWorkbenchV2View.tsx",
     "packages/ui/src/components/LoomStarMapCanvas.tsx",
@@ -44,7 +36,6 @@ test("L4 UI exposes zero CoALA academic jargon to human users", () => {
   const files = [
     "packages/ui/src/components/TodoReviewHubView.tsx",
     "packages/ui/src/components/LoomSidebarV2.tsx",
-    "packages/ui/src/components/LoomDocCatalogList.tsx",
     "packages/ui/src/components/LoomWorkbenchV2DocDetail.tsx",
     "packages/ui/src/components/LoomWorkbenchV2View.tsx",
     "packages/ui/src/components/LoomStarMapCanvas.tsx",
@@ -111,175 +102,4 @@ test("App shell wires unified single sidebar with Todo badge, manual todos, evid
   assert.doesNotMatch(ipc + preload, /authorizeAndDispatch|rewriteDoc|importLegacy|loom2:upsert|loom2:runCycle/);
   assert.match(sched, /loomWrites:\s*false/);
   assert.doesNotMatch(sched, /loomCycleMode|setLoomWrites/);
-});
-
-test("Star Map live projection dynamically classifies same doc anchors as Planet vs Comet with cross-galaxy links", () => {
-  const dir = realpathSync(mkdtempSync(join(tmpdir(), "veloom-m7-ui-starmap-")));
-  const kernel = new LoomKernel({ dataRoot: dir, projectId: "proj-ui-star" });
-  try {
-    kernel.setSelfAnchor({
-      ownerPrincipal: "owner@veloom.test",
-      ownerName: "Owner",
-      role: "PM",
-      goal: "Ship M7 cleanly",
-    });
-
-    const ev1 = kernel.recordEvidence({
-      sourceKind: "chat_window",
-      sourceLocator: "chat://s1#m1",
-      channelId: "chat:s1",
-      isolationKey: "chat:s1",
-      eventAt: "2026-12-01T10:00:00Z",
-      excerpt: "Alpha launch deadline confirmed for Friday.",
-    });
-    const ev2 = kernel.recordEvidence({
-      sourceKind: "chat_window",
-      sourceLocator: "chat://s2#m1",
-      channelId: "chat:s2",
-      isolationKey: "chat:s2",
-      eventAt: "2026-12-01T11:00:00Z",
-      excerpt: "Beta vendor quote needs approval.",
-    });
-
-    const docA = kernel.upsertDoc({
-      title: "Alpha Release Plan",
-      role: "matter",
-      body: "## Launch Window\nAlpha ships Friday.\n\n## Budget Note\nContingency reserve untouched.",
-      semanticSummary: "Alpha release timeline and budget.",
-      eventAt: "2026-12-01T10:00:00Z",
-      evidenceVersionIds: [ev1.record.versionId],
-    });
-    const docB = kernel.upsertDoc({
-      title: "Beta Vendor Review",
-      role: "matter",
-      body: "## Vendor Quote\nBeta vendor requires sign-off before Wednesday.",
-      semanticSummary: "Beta vendor review details.",
-      eventAt: "2026-12-01T11:00:00Z",
-      evidenceVersionIds: [ev2.record.versionId],
-    });
-
-    const anchorA1 = docA.doc.semantics.sectionAnchors[0];
-    const anchorA2 = docA.doc.semantics.sectionAnchors[1];
-    const anchorB1 = docB.doc.semantics.sectionAnchors[0];
-    assert.ok(anchorA1 && anchorA2 && anchorB1);
-
-    const infA = kernel.upsertInference({
-      kind: "conclusion",
-      title: "Alpha ready for Friday",
-      summary: "Confirmed Friday ship date.",
-      eventAt: "2026-12-01T10:05:00Z",
-      confidence: 0.9,
-      anchorRefs: [{ docId: docA.doc.index.docId, anchorId: anchorA1.anchorId }],
-      evidenceVersionIds: [ev1.record.versionId],
-    });
-    const infB = kernel.upsertInference({
-      kind: "risk",
-      title: "Beta vendor awaiting sign-off",
-      summary: "Needs owner confirmation.",
-      eventAt: "2026-12-01T11:05:00Z",
-      confidence: 0.85,
-      anchorRefs: [{ docId: docB.doc.index.docId, anchorId: anchorB1.anchorId }],
-      evidenceVersionIds: [ev2.record.versionId],
-    });
-
-    const actA = kernel.submitAction({
-      actionKind: "draft",
-      title: "Send Alpha Friday Launch Note",
-      ownerPrincipal: "owner@veloom.test",
-      reasoningView: {
-        origin: "Alpha deadline locked",
-        goal: "Notify team",
-        considerations: "Matches confirmed window",
-        appliedRules: [],
-        risks: [],
-        simulationCheck: "Passed",
-      },
-      compiledAnchorIds: [anchorA1.anchorId],
-      compiledInferenceIds: [infA.inference.id],
-      evidenceVersionIds: [ev1.record.versionId],
-      fingerprint: "fp-alpha-note",
-      aiDraftText: "Alpha launches this Friday.",
-    });
-
-    const actB = kernel.submitAction({
-      actionKind: "todo",
-      title: "Review Beta Vendor Quote",
-      ownerPrincipal: "owner@veloom.test",
-      reasoningView: {
-        origin: "Vendor quote received",
-        goal: "Sign off by Wednesday",
-        considerations: "Required before procurement",
-        appliedRules: [],
-        risks: [],
-        simulationCheck: "Passed",
-      },
-      compiledAnchorIds: [anchorB1.anchorId],
-      compiledInferenceIds: [infB.inference.id],
-      evidenceVersionIds: [ev2.record.versionId],
-      fingerprint: "fp-beta-quote",
-    });
-
-    // Focus on Action A: anchorA1 is Planet; anchorA2 (unused anywhere) AND anchorB1 (used by Action B!) are Comets!
-    const focusA = kernel.projectStarMap({
-      mode: "focus",
-      focusedCoreId: actA.actionId,
-      includeComets: true,
-    });
-
-    const nodeA1 = focusA.nodes.find((n) => n.entityId === anchorA1.anchorId);
-    const nodeA2 = focusA.nodes.find((n) => n.entityId === anchorA2.anchorId);
-    const nodeB1 = focusA.nodes.find((n) => n.entityId === anchorB1.anchorId);
-
-    assert.equal(nodeA1?.effectiveTier, "planet");
-    assert.equal(nodeA2?.effectiveTier, "comet");
-    assert.deepEqual(nodeA2?.adoptedByCoreIds ?? [], []);
-    assert.equal(nodeB1?.effectiveTier, "comet");
-    assert.ok(
-      nodeB1?.adoptedByCoreIds?.includes(actB.actionId),
-      "Unadopted doc anchor in Focus A must expose cross-galaxy adoption by Core B"
-    );
-  } finally {
-    kernel.close();
-    rmSync(dir, { recursive: true, force: true });
-  }
-});
-
-test("LoomDocRewrite resolves exact, rendered-markdown-block, and full-doc slices and parses XML output", () => {
-  const md = [
-    "## 项目进展",
-    "核心模块 **Alpha** 预计在周五完成联调。",
-    "",
-    "## 风险与阻塞",
-    "- 供应商报价尚未盖章确认。",
-    "- 联调环境需要额外扩容。",
-  ].join("\n");
-
-  const exact = locateLoomSelectionSlice(md, "selection", "联调环境需要额外扩容。");
-  assert.equal(exact.matchedScope, "exact");
-  assert.equal(exact.originalText, "联调环境需要额外扩容。");
-
-  // Selection copied from rendered preview (missing ** markdown markers) maps to its unique Markdown block
-  const block = locateLoomSelectionSlice(md, "selection", "核心模块 Alpha 预计在周五完成联调");
-  assert.equal(block.matchedScope, "block");
-  assert.ok(block.originalText.includes("**Alpha**"));
-
-  const full = locateLoomSelectionSlice(md, "full");
-  assert.equal(full.matchedScope, "full");
-  assert.equal(full.originalText, md);
-
-  const built = buildLoomDocRewritePrompts({
-    title: "Alpha 发布计划",
-    role: "matter",
-    mode: "full",
-    currentContent: md,
-    instruction: "按优先级重新排序风险项",
-  });
-  assert.match(built.userPrompt, /按优先级重新排序风险项/);
-  assert.match(built.systemPrompt, /<replacement>/);
-
-  const parsed = parseLoomDocRewriteResponse(
-    `<rationale>合并重复条目并明确负责人</rationale>\n<replacement>\n\`\`\`markdown\n## 项目进展\n已完成核心联调。\n\`\`\`\n</replacement>`
-  );
-  assert.equal(parsed.rationale, "合并重复条目并明确负责人");
-  assert.equal(parsed.replacement, "## 项目进展\n已完成核心联调。");
 });

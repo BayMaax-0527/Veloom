@@ -26,12 +26,16 @@ export const deliveryBatch = timeWindow.partial().extend({
 }).strict();
 export const maxWindow = dayMs;
 
+const DELIVERABLE_SUPPORT_SOURCES = new Set([
+  "workspace", "mail", "sent", "capture", "calendar", "chat", "cli", "mcp",
+]);
+
 export function checkDeliveryAccess(auth: Authorization, sources: string[]) {
   const selection: Authorization["selection"] & { paused?: string[] } = auth.selection;
   for (const source of unique(sources)) {
     const b = requireItem(auth.bindings.find(b => b.source === source), "相关来源已撤权");
     check(!selection.paused?.includes(source), "相关来源已暂停，请核实来源权限");
-    check(["workspace", "mail", "sent", "capture"].includes(b.category), "相关来源尚不支持执行前独立核验");
+    check(DELIVERABLE_SUPPORT_SOURCES.has(b.category), "相关来源尚不支持执行前独立核验");
   }
 }
 
@@ -129,12 +133,16 @@ export function fileTarget(body: string) {
   const parts = body.split("\n+ ");
   check(body.startsWith("− ") && parts.length === 2, "修改对比不明确，不能提交");
   const before = parts[0].slice(2), after = parts[1];
-  // Asterisks, angle brackets and whitespace can also be arithmetic operators,
-  // comparisons and number separators. Only recognize paired styles or headings.
+  // Recognize standard Markdown structural/inline formatting (headings, blockquotes,
+  // list bullets, paired bold/italic/code spans) without altering words, numbers or math.
   const plain = (s: string) => s.split(/\r?\n/).map(line => line
-    .replace(/^( {0,3})#{1,6}[\t ]+/,"$1")
-    .replace(/^(\*\*|__)([^\s*_](?:.*[^\s*_])?)\1$/,"$2")
-    .replace(/[\t ]+/g," ")).join("\n").trim();
+    .replace(/^( {0,3})#{1,6}[\t ]+/, "$1")
+    .replace(/^( {0,3})>[\t ]+(?!\d)/, "$1")
+    .replace(/^( {0,3})[-*+][\t ]+(?!\d)/, "$1")
+    .replace(/(\*\*|__)([^\s*_](?:.*?[^\s*_])?)\1/g, "$2")
+    .replace(/(?<![\dA-Za-z_*])(\*|_)([^\s*_](?:.*?[^\s*_])?)\1(?![\dA-Za-z_*])/g, "$2")
+    .replace(/`([^`\r\n]+)`/g, "$1")
+    .replace(/[\t ]+/g, " ")).join("\n").trim();
   check(before !== after && before.length <= 4000 && after.length <= 4000 && plain(before) &&
     plain(before) === plain(after), "只支持不改变文字的精确格式修改");
   return { before, after };
@@ -256,7 +264,7 @@ export function deliveryMaterial(journal: Journal, item: DeliverySelection, sign
   } else {
     check(target.category === "workspace" && target.object === target.locator && target.object === p.target &&
       safeLine(p.target) && !isAbsolute(p.target) && !p.target.split(/[\\/]/).some(s => !s || s.startsWith(".")) &&
-      /\.(?:md|txt|rst)$/i.test(p.target), "只能修改原工作区内可核实的纯文本文件");
+      /\.(?:md|mdx|txt|rst|csv|tsv)$/i.test(p.target), "只能修改原工作区内可核实的纯文本文件");
     patch = fileTarget(p.body);
     check(!p.edited, "文件对比已变化，请重新生成");
     from = binding.label;

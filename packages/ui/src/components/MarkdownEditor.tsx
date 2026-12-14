@@ -469,8 +469,9 @@ function MarkdownEditorDocument({
   useEffect(() => {
     const range = managed?.selection;
     if (mode === "preview") { selectedKey.current = ""; return; }
-    if (!range || managed?.dirty || mode === "rich" || range.key === selectedKey.current) return;
+    if (!range || managed?.dirty || range.key === selectedKey.current) return;
     selectedKey.current = range.key;
+    if (mode === "rich") setMode("edit");
     sourceOps.jumpToOffset(range.offset, range.length);
   }, [managed, mode, sourceOps]);
 

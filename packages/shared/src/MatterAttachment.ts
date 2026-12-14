@@ -44,7 +44,7 @@ export const hasBrief = (items: readonly PromptAttachment[]) =>
 /** A numbered instruction cannot inherit another attachment, workspace or tool permission. */
 export function briefTurnIssue(items: readonly PromptAttachment[], providerId: string) {
   if (!hasBrief(items)) return;
-  if (!providerId.startsWith("api:")) return "当前对话引擎无法单独关闭工具。请在对话中选择 API 模型后再发送简报。";
+  if (!providerId.startsWith("api:")) return "简报对话仅支持直连 API 模型，请先切换到 API 引擎后再发送。";
   if (items.some(item => item.kind !== "loom_note" || !item.brief) ||
       new Set(items.map(item => item.brief?.signal)).size !== items.length ||
       new Set(items.map(item => item.brief?.position)).size !== items.length ||

@@ -61,14 +61,15 @@ function RoutePicker({ route, preferences, providers, current, options, defaultC
     catch (error) { onNotice(formatIpcError(error,"未能保存脉络的模型选择")); }
     finally { setSaving(false); }
   };
-  const restricted = current && (current.kind !== "api" || current.protocol !== "api-openai");
+  const effectiveProvider = current ?? (!light && !provider ? providers.find(p => p.id === preferences.defaultProviderId) : undefined);
+  const restricted = Boolean(effectiveProvider && !effectiveProvider.ready);
   return <div className="vl-settings-row lc-model-row" style={{ flexWrap:"wrap" }}>
     <div style={{ flexBasis:180 }}>
       <div className="vl-setting-label">{light ? "脉络初筛模型（可选）" : "脉络整理模型"}</div>
       {light
-        ? <p>可用更经济的模型从原文提取事实。跨来源判断和草稿仍由整理模型完成。</p>
-        : <p>建议选能核对引文、分清责任并稳定返回结构化结果的模型。目前只支持可核实的 OpenAI 兼容 API。原生 Codex 和 Agy 暂受限，仍可保存选择。</p>}
-      {restricted && <p role="status">此通道无法用于脉络时，不会自动换用其他模型。</p>}
+        ? <p>可用更经济的模型或独立 CLI 引擎并行提取事实。跨来源关联、推演和草稿仍由整理模型统一完成。</p>
+        : <p>支持已就绪的直连 API（OpenAI 兼容 / Anthropic / Gemini）以及原生 CLI 引擎（Antigravity / Codex / Claude 等）。建议选能稳定返回结构化结果的模型。</p>}
+      {restricted && <p role="status">此引擎尚未就绪，不会自动换用其他模型。</p>}
     </div>
     <div style={{ display:"flex", flexDirection:"column", gap:6, maxWidth:"100%", minWidth:0, marginLeft:"auto" }}>
       <select className="text-input vl-settings-select" style={{ minWidth:0, maxWidth:"100%" }} aria-label={prefix + "引擎"} disabled={saving}
@@ -76,7 +77,7 @@ function RoutePicker({ route, preferences, providers, current, options, defaultC
         <option value="">{light ? "跟随脉络整理模型" : "跟随主对话默认引擎"}</option>
         {provider && !current && <option value={provider} disabled>{provider} · 不可用</option>}
         {providers.map(p => <option key={p.id} value={p.id}>
-          {p.label}（{p.kind === "api" ? "直连 API" : p.vendor}）{!p.ready ? " · 未就绪" : p.protocol !== "api-openai" ? " · 暂受限" : ""}
+          {p.label}（{p.kind === "api" ? "直连 API" : p.vendor}）{!p.ready ? " · 未就绪" : ""}
         </option>)}
       </select>
       {provider && (loading || models.length > 0 || model) && <select
