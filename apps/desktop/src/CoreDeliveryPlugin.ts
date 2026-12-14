@@ -11,7 +11,7 @@ import {
   type PluginManifest,
 } from "../../../packages/shared/src/PluginMarketplaceTypes.js";
 import { managedConnectorSearchDirs } from "./ManagedConnectorCli.js";
-import { cliOutput, configuredValue, program, stdio } from "./CoreConnectorProcess.js";
+import { cliOutput, configuredValue, program, safeConnectorCustomEnv, stdio } from "./CoreConnectorProcess.js";
 import { field, pathValue, payload } from "./CoreConnectorRows.js";
 import { ConnectorIssue, ensure, json, Session } from "./CoreConnectorSession.js";
 import { validateMcp, verifyMcpToken } from "./CoreConnectorMcp.js";
@@ -26,6 +26,7 @@ export interface CliDispatchRequest {
   params: Record<string, string | number | boolean>;
   dataDir: string;
   draftText?: string;
+  customVars?: Record<string, string>;
 }
 
 export interface McpDispatchRequest {
@@ -64,9 +65,10 @@ export function validateAndRenderDispatchArgv(
 ): string[] {
   const effective: Record<string, string> = {};
   const paramByName = new Map(spec.params.map((p) => [p.name, p]));
+  const draftField = spec.draftParam || (paramByName.has("text") ? "text" : undefined);
   for (const p of spec.params) {
     let raw = params[p.name];
-    if (raw === undefined && spec.draftParam === p.name && draftText !== undefined) {
+    if (raw === undefined && draftField === p.name && draftText !== undefined) {
       raw = draftText;
     }
     if ((raw === undefined || raw === "") && !p.required && p.name === "profile" && configuredValue(settings.defaultProfile)) {
@@ -160,7 +162,7 @@ export async function submitCliPluginDispatch(
   const effectiveCmd = basename(configuredCmd) === basename(req.plugin.cli.command)
     ? configuredCmd
     : req.plugin.cli.command;
-  const proc = await program(effectiveCmd, [], {}, dirs);
+  const proc = await program(effectiveCmd, [], safeConnectorCustomEnv(req.customVars), dirs);
 
   let dispatched = false;
   const session = new Session(signal, undefined, false);

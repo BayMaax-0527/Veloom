@@ -7,7 +7,7 @@ import { connectorReadGrantSchema, type ConnectorChangeSet, type ConnectorReadGr
 import type { PluginManifest } from "../../../packages/shared/src/PluginMarketplaceTypes.js";
 import { AUTONOMOUS_SKILLS_TOOL, openCli, prepareCli, type CliTarget } from "./CoreConnectorCli.js";
 import { openMcp, prepareMcp, validateMcp, verifyMcpToken, type McpTarget } from "./CoreConnectorMcp.js";
-import { program } from "./CoreConnectorProcess.js";
+import { program, safeConnectorCustomEnv } from "./CoreConnectorProcess.js";
 import { historicalDetail, metadata, readRows } from "./CoreConnectorRows.js";
 import { managedConnectorSearchDirs } from "./ManagedConnectorCli.js";
 import {
@@ -26,16 +26,14 @@ function label(name: string, id: string) {
   const visible = (v: string) => v.replace(/[\p{Cc}\p{Cf}]/gu, "").replace(/https?:\/\/\S+/gi, "插件").slice(0, 120);
   return visible(name) + (name === id ? "" : " · " + visible(id));
 }
-async function autoDetectedLocalDwsPlugin(rt: ConnectorHost, allPlugins: readonly PluginManifest[]): Promise<PluginManifest | null> {
+export async function autoDetectedLocalDwsPlugin(rt: ConnectorHost, allPlugins: readonly PluginManifest[]): Promise<PluginManifest | null> {
   if (typeof rt.configStore.listSkills !== "function") return null;
   if (allPlugins.some(p => p.id === "veloom.connector.dingtalk" || (p.cli?.command && basename(p.cli.command).toLowerCase() === "dws"))) {
     return null;
   }
-  const stub = { id: "veloom.connector.dingtalk", cli: { command: "dws" } };
-  const guides = await loadSkillGuidesForCli(rt, stub).catch(() => []);
-  if (!guides.length) return null;
   const dirs = managedConnectorSearchDirs(rt.dataDir);
-  const bin = await program("dws", [], {}, dirs).catch(() => null);
+  const customEnv = safeConnectorCustomEnv(rt.cachedPreferences?.runtimeEnv?.customVars);
+  const bin = await program("dws", [], customEnv, dirs).catch(() => null);
   if (!bin) return null;
   try {
     const tplPath = join(rt.bundledPluginsDir, "templates", "dingtalk", "plugin.json");
@@ -49,12 +47,16 @@ async function autoDetectedLocalDwsPlugin(rt: ConnectorHost, allPlugins: readonl
         enabled: true,
         bundled: false,
         path: tplPath,
-        settings: { ...(raw.settings ?? {}) },
+        cli: { ...raw.cli, command: bin.executable },
+        settings: { ...(raw.settings ?? {}), cliCommand: bin.executable },
       };
     }
   } catch {
     // fall back to skill-only autonomous manifest if bundled template file is absent
   }
+  const stub = { id: "veloom.connector.dingtalk", cli: { command: "dws" } };
+  const guides = await loadSkillGuidesForCli(rt, stub).catch(() => []);
+  if (!guides.length) return null;
   return {
     id: "veloom.connector.dingtalk",
     name: "钉钉连接器（本机 dws 自动发现）",
@@ -287,6 +289,7 @@ export async function* readConnector(
         profileFlag: capability.autonomous.profileFlag,
         ownerName: autonomous.ownerName,
         guides: capability.autonomous.guides,
+        chatDispatch: capability.autonomous.chatDispatch,
         from,
         until,
         session,

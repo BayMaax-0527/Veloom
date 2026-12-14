@@ -15,6 +15,8 @@ const packageRunner = /^(?:npx|npm|bunx|uv|uvx|pipx|yarn|pnpm)(?:\.(?:exe|cmd|ba
 const interpreter = /^(?:node(?:js)?|python(?:\d(?:\.\d+)?)?|ruby|perl|bun|deno)(?:\.exe)?$/i;
 const unsafeEnv = /^(?:__proto__|prototype|constructor|PATH|PATHEXT|HOME|USERPROFILE|SHELL|COMSPEC|BASH_ENV|ENV|NODE_.*|LD_.*|DYLD_.*|ELECTRON_.*|PYTHON.*|RUBY.*|PERL.*|NPM_.*|GIT_.*)$/i;
 const PROXY_ENV_KEYS = ["HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "no_proxy", "all_proxy"] as const;
+const SAFE_INHERITED_ENV_KEYS = ["DWS_DISABLE_KEYCHAIN", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "SSL_CERT_FILE", "SSL_CERT_DIR", "NODE_EXTRA_CA_CERTS"] as const;
+const SAFE_CUSTOM_CONNECTOR_ENV_RE = /^(?:DWS_DISABLE_KEYCHAIN|DWS_[A-Z0-9_]+|LARK_[A-Z0-9_]+|FEISHU_[A-Z0-9_]+|WECOM_[A-Z0-9_]+|XDG_CONFIG_HOME|XDG_DATA_HOME|SSL_CERT_FILE|SSL_CERT_DIR|NODE_EXTRA_CA_CERTS)$/;
 const shellValue = /[\0\r\n]|\$\{|\{\{|^enc:v1:|^•+$|^\(\)/;
 const SAFE_MODULE_NAME = /^[a-zA-Z_][a-zA-Z0-9_.-]{0,120}$/;
 
@@ -24,6 +26,17 @@ export interface ProgramOptions {
 
 export function configuredValue(value: unknown) {
   return typeof value === "string" && !!value.trim() && !shellValue.test(value);
+}
+
+export function safeConnectorCustomEnv(customVars?: Record<string, string> | null): Record<string, string> {
+  if (!customVars || typeof customVars !== "object") return {};
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(customVars)) {
+    if (SAFE_CUSTOM_CONNECTOR_ENV_RE.test(k) && configuredValue(v)) {
+      out[k] = v.trim();
+    }
+  }
+  return out;
 }
 export function checkedEnv(env: Record<string, string> = {}) {
   const seen = new Set<string>();
@@ -111,6 +124,9 @@ export async function program(
   for (const key of PROXY_ENV_KEYS) {
     if (process.env[key]) base[key] = process.env[key];
   }
+  for (const key of SAFE_INHERITED_ENV_KEYS) {
+    if (configuredValue(process.env[key])) base[key] = process.env[key]!.trim();
+  }
   if (process.platform === "win32") {
     for (const name of ["USERPROFILE", "APPDATA", "LOCALAPPDATA", "SYSTEMROOT", "TEMP"]) {
       if (process.env[name]) base[name] = process.env[name];
@@ -152,8 +168,8 @@ function start(session: Session, spec: Program, args: string[], commandSignal?: 
   return { child, stop };
 }
 
-export function cliOutput(session: Session, spec: Program, args: string[], options?: { timeoutMs?: number; isolateTimeout?: boolean }) {
-  return session.call((cmdSignal) => new Promise<string>((resolve, reject) => {
+function runCliOnce(session: Session, spec: Program, args: string[], cmdSignal: AbortSignal): Promise<string> {
+  return new Promise<string>((resolve, reject) => {
     const { child, stop } = start(session, spec, args, cmdSignal);
     const chunks: Buffer[] = [];
     let count = 0;
@@ -172,7 +188,22 @@ export function cliOutput(session: Session, spec: Program, args: string[], optio
       try { resolve(new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks))); }
       catch { reject(new ConnectorIssue("插件未返回完整的 UTF-8 内容")); }
     });
-  }), options?.timeoutMs ?? 10_000, options?.isolateTimeout ?? false);
+  });
+}
+
+export function cliOutput(session: Session, spec: Program, args: string[], options?: { timeoutMs?: number; isolateTimeout?: boolean }) {
+  return session.call(async (cmdSignal) => {
+    try {
+      return await runCliOnce(session, spec, args, cmdSignal);
+    } catch (err) {
+      const isDws = /^dws(?:\.exe)?$/i.test(basename(spec.executable));
+      if (isDws && !spec.env.DWS_DISABLE_KEYCHAIN && !cmdSignal.aborted) {
+        const fallbackSpec: Program = { ...spec, env: { ...spec.env, DWS_DISABLE_KEYCHAIN: "1" } };
+        return await runCliOnce(session, fallbackSpec, args, cmdSignal);
+      }
+      throw err;
+    }
+  }, options?.timeoutMs ?? 10_000, options?.isolateTimeout ?? false);
 }
 
 /** SDK framing with host-owned process lifetime. SDK's default stdio env cannot be narrowed. */

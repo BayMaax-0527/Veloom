@@ -405,7 +405,7 @@ test("P0-12, P0-13 & P0-15: singleAddress RFC 5322 parsing, XOAUTH2 + >512KB IMA
 });
 
 test("P0-13 & P0-19: sourceRead isolates non-target gaps while failing closed on target/sent gaps, and Pipeline counts S0 page.calls", async (t) => {
-  assert.equal(PIPELINE_MAX_CALLS, 40);
+  assert.equal(PIPELINE_MAX_CALLS, 64);
   const h = makeTestHarness(t, [workspace]);
   const cleanItem = original("预算人数确认为40人。", "说明.md");
   const grant = h.journal.start(fixtureModel, h.db.auth.revision);

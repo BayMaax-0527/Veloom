@@ -222,8 +222,26 @@ async function original(row: Listed, cap: Capability, input: Query, binding: Bin
   ensure(text.trim() && text.length <= 256000 && !text.includes("\0") && title.length <= 512 && actor.length <= 256,
     "正文缺失、含二进制或超出读取限制");
   const clean = [title, actor, text].map(value => value.replace(secretUrl, "[签名链接已省略]"));
+  const chatTarget = thread || cap.scope || "";
+  const canAttachChatDispatch = Boolean(
+    cap.chatDispatch &&
+    chatTarget &&
+    new RegExp(cap.chatDispatch.chatIdPattern || "^[A-Za-z0-9._:+/=-]{2,128}$").test(chatTarget)
+  );
+  const dispatch: Original["dispatch"] = canAttachChatDispatch
+    ? {
+        pluginId: cap.chatDispatch!.pluginId,
+        actionName: cap.chatDispatch!.actionName,
+        targetLabel: clean[0] || binding.label,
+        params: {
+          chatId: chatTarget,
+          ...(cap.chatDispatch!.profile ? { profile: cap.chatDispatch!.profile } : {}),
+        },
+      }
+    : undefined;
   return {
     ...(row.taskState?{taskState:row.taskState}:{}),
+    ...(dispatch?{dispatch}:{}),
     object, origin: key(binding.source, id, thread), version: hash(object, when, revision, detailVersion, thread, clean, stamp), stamp,
     title: clean[0], actor: clean[1], text: clean[2], when, locator: binding.label + " · " + id,
   } satisfies Original;

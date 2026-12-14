@@ -50,6 +50,8 @@ export interface MailAccountUpsertInput {
   username: string;
   /** An empty password can reuse the saved credential only for the same identity and servers. */
   password?: string;
+  authType?: "password" | "xoauth2";
+  oauthAccessToken?: string;
   enabled: boolean;
   domainScope?: "work" | "personal";
 }

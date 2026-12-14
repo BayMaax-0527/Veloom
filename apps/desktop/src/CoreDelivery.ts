@@ -7,7 +7,7 @@ import type { CoreSelection } from "../../../packages/shared/src/LoomCoreTypes.j
 import type { MailAccountConfig } from "../../../packages/shared/src/OfficeConnectorTypes.js";
 import type { McpReadServer } from "../../../packages/config-store/src/StoreMcp.js";
 import type { PluginManifest } from "../../../packages/shared/src/PluginMarketplaceTypes.js";
-import { check, date, iso, requireItem, type Authorization, type Binding } from "../../../packages/context-loom/src/core/Contracts.js";
+import { check, date, iso, key, requireItem, type Authorization, type Binding } from "../../../packages/context-loom/src/core/Contracts.js";
 import type { DeliveryCommand, DeliveryResult } from "../../../packages/context-loom/src/core/Delivery.js";
 import {
   checkDeliveryAccess, checkWindow, deliveryBatch, deliveryIssue, deliverySelection, maxWindow, safeLine, ticketId,
@@ -23,11 +23,18 @@ import {
   cliDispatchRoute, mcpDispatchRoute, submitCliPluginDispatch, submitMcpPluginDispatch,
 } from "./CoreDeliveryPlugin.js";
 
+import { autoDetectedLocalDwsPlugin } from "./CoreConnectors.js";
+import type { SkillInfo } from "../../../packages/shared/src/Types.js";
+
 type Runtime = {
   dataDir: string;
+  bundledPluginsDir?: string;
+  cachedPreferences?: { runtimeEnv?: { customVars?: Record<string, string> } };
   configStore: {
     listMailAccountsWithSecrets(): Promise<MailAccountConfig[]>;
     listPlugins?(): Promise<PluginManifest[]>;
+    listMcpServers?(): Promise<import("../../../packages/shared/src/PluginMarketplaceTypes.js").McpServerConfig[]>;
+    listSkills?(projectPath?: string): Promise<SkillInfo[]>;
     listMcpServersWithSecrets?(): Promise<McpReadServer[]>;
   };
 };
@@ -161,20 +168,46 @@ export class DesktopDelivery implements LoomDeliveryBridge {
     }
     if (m.pluginDispatch) {
       if (m.pluginDispatch.kind === "cli") {
-        check(binding.category === "cli" && binding.resource === m.pluginDispatch.pluginId, noGrant);
-        const plugins = (await this.rt.configStore.listPlugins?.()) ?? [];
-        const plugin = requireItem(plugins.find(p => p.id === m.pluginDispatch!.pluginId && p.enabled), "目标 CLI 插件未启用");
+        const expectedInstance = "cli:" + key("cli", m.pluginDispatch.pluginId);
+        check(
+          binding.category === "cli" &&
+          (binding.resource === expectedInstance || binding.resource === m.pluginDispatch.pluginId),
+          noGrant
+        );
+        const allPlugins = (await this.rt.configStore.listPlugins?.()) ?? [];
+        let plugin = allPlugins.find(p => p.id === m.pluginDispatch!.pluginId && p.enabled);
+        if (!plugin && this.rt.bundledPluginsDir && this.rt.configStore.listPlugins && this.rt.configStore.listMcpServers) {
+          const autoDws = await autoDetectedLocalDwsPlugin({
+            dataDir: this.rt.dataDir,
+            bundledPluginsDir: this.rt.bundledPluginsDir,
+            cachedPreferences: this.rt.cachedPreferences,
+            configStore: {
+              listPlugins: () => this.rt.configStore.listPlugins!(),
+              listMcpServers: () => this.rt.configStore.listMcpServers!(),
+              listSkills: this.rt.configStore.listSkills?.bind(this.rt.configStore),
+            },
+          }, allPlugins).catch(() => null);
+          if (autoDws?.id === m.pluginDispatch.pluginId) plugin = autoDws;
+        }
+        const verifiedPlugin = requireItem(plugin, "目标 CLI 插件未启用");
         return {
           kind: "cli-dispatch" as const,
-          route: cliDispatchRoute(plugin, m.pluginDispatch.actionName),
-          plugin,
+          route: cliDispatchRoute(verifiedPlugin, m.pluginDispatch.actionName),
+          plugin: verifiedPlugin,
           dispatch: m.pluginDispatch,
           target: m.target,
         };
       }
-      check(binding.category === "mcp" && binding.resource === m.pluginDispatch.pluginId, noGrant);
+      check(binding.category === "mcp", noGrant);
       const servers = (await this.rt.configStore.listMcpServersWithSecrets?.()) ?? [];
-      const server = requireItem(servers.find(s => s.id === m.pluginDispatch!.pluginId && s.enabled), "目标 MCP 服务未启用");
+      const server = requireItem(
+        servers.find(s =>
+          s.id === m.pluginDispatch!.pluginId &&
+          s.enabled &&
+          (binding.resource === "mcp:" + key("mcp", s.source, s.id) || binding.resource === s.id)
+        ),
+        "目标 MCP 服务未启用"
+      );
       return {
         kind: "mcp-dispatch" as const,
         route: mcpDispatchRoute(server, m.pluginDispatch.actionName),
@@ -422,6 +455,7 @@ export class DesktopDelivery implements LoomDeliveryBridge {
             params: target.dispatch.params,
             draftText: m.body,
             dataDir: this.rt.dataDir,
+            customVars: this.rt.cachedPreferences?.runtimeEnv?.customVars,
           },
           permit,
           signal

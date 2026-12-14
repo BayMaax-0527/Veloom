@@ -7,10 +7,18 @@ import type { SkillInfo } from "../../../packages/shared/src/Types.js";
 import type { Program } from "./CoreConnectorProcess.js";
 import type { SkillGuideEntry } from "./CoreAutonomousSensor.js";
 
+export interface ChatDispatchBindingSpec {
+  pluginId: string;
+  actionName: string;
+  profile?: string;
+  chatIdPattern?: string;
+}
+
 export interface ConnectorHost {
   dataDir: string;
   bundledPluginsDir: string;
   extensionConnections?: AbortController;
+  cachedPreferences?: { runtimeEnv?: { customVars?: Record<string, string> } };
   db?: { listProjects?: () => Array<{ id: string; name: string; path: string }> };
   configStore: {
     listPlugins(): Promise<PluginManifest[]>;
@@ -38,6 +46,7 @@ export interface Capability {
   numbered: boolean;
   cursor: boolean;
   scope?: string;
+  chatDispatch?: ChatDispatchBindingSpec;
   /** Include any independent auth probes required by the next command. */
   cost?: number;
   /** Present for Skill-guided autonomous read-only CLI collection capabilities. */
@@ -47,6 +56,7 @@ export interface Capability {
     profile?: string;
     profileFlag?: string;
     guides: SkillGuideEntry[];
+    chatDispatch?: ChatDispatchBindingSpec;
     verifyActor?: () => Promise<void>;
   };
   list(input: Query): Promise<unknown>;

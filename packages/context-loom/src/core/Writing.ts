@@ -111,13 +111,26 @@ export function checkPlanQuantities(body:string,allowed:string[]) {
 }
 
 export function concisePlan(body:string) {
-  const rows=body.split(/\r?\n/).map(s=>s.trim()).filter(Boolean);
+  const rawRows=body.split(/\r?\n/).map(s=>s.trim()).filter(Boolean);
   const labels=["目标","路径","需决定","风险"];
-  check(body.length<=640 && rows.length===labels.length,"方案只需目标、路径、需决定、风险四行，合计不超过 640 字");
-  return rows.map((line,i)=>{
-    const parts=line.match(/^(?:\*\*)?(目标|路径|需决定|待决定|待决策|待确认|关键决策|风险)(?:\*\*)?[\s：:]+(?:\*\*)?(.+)$/u);
-    const label=i===2 && parts && /决定|决策|确认/.test(parts[1]) ? labels[i] : parts?.[1];
-    const text=parts?.[2].trim();
+  const labelPattern=/^(?:[-*•]|\d+[.、)]\s*)?(?:\*\*)?(目标|路径|需决定|待决定|待决策|待确认|关键决策|风险)(?:\*\*)?(?:[\s：:]+(?:\*\*)?(.*))?$/u;
+  const merged: Array<{ rawLabel: string; text: string }> = [];
+  for (const line of rawRows) {
+    const m = line.match(labelPattern);
+    if (m) {
+      merged.push({ rawLabel: m[1], text: (m[2] ?? "").replace(/\*\*$/, "").trim() });
+    } else if (merged.length > 0) {
+      const prev = merged[merged.length - 1];
+      const sep = !prev.text ? "" : /[。；;，,：:！!]$/.test(prev.text) ? "" : "；";
+      prev.text = (prev.text + sep + line.replace(/^[-*•]\s*/, "").trim()).trim();
+    } else {
+      merged.push({ rawLabel: "", text: line });
+    }
+  }
+  check(body.length<=640 && merged.length===labels.length,"方案只需目标、路径、需决定、风险四行，合计不超过 640 字");
+  return merged.map((entry,i)=>{
+    const label=i===2 && /决定|决策|确认/.test(entry.rawLabel) ? labels[i] : entry.rawLabel;
+    const text=entry.text.trim();
     check(label===labels[i] && text && !/^(?:待填|略|待补充|\.{2,}|…+)$/.test(text),
       "方案请依次写目标、路径、需决定、风险四行，每行要有具体内容");
     return label+"　"+text;

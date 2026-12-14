@@ -237,6 +237,25 @@ export function contractNumber(f:Observation) {
   if (ids.size>1) return null;
 }
 
+const TOPIC_DOC_SUFFIX =
+  /(?:的)?(?:工作方案|实施方案|执行方案|技术方案|总体方案|专项方案|方案|工作计划|推进计划|计划|说明书|说明|总结报告|分析报告|评估报告|汇报材料|报告|汇总表|统计表|登记表|明细表|核对表|审批表|申请表|自查表|台账|清单|名册|名单|会议纪要|纪要|通知|通报|公告|简报|周报|月报|评审会|评审|讨论|安排|进展|进度|跟进|事项|工作|草案|初稿|终稿|复盘)$/;
+
+export function canonicalTopicStem(normTopic: string): string {
+  let cur = normTopic;
+  for (let i = 0; i < 2; i += 1) {
+    const stripped = cur.replace(TOPIC_DOC_SUFFIX, "");
+    if (stripped === cur) break;
+    const cjkCount = (stripped.match(/[\u3400-\u9fff]/g) ?? []).length;
+    const alnumCount = (stripped.match(/[a-z0-9]/g) ?? []).length;
+    if (cjkCount >= 3 || alnumCount >= 5 || (cjkCount >= 2 && alnumCount >= 2)) {
+      cur = stripped;
+    } else {
+      break;
+    }
+  }
+  return cur;
+}
+
 // Partition only after the writer has resolved the saved paragraphs. The legacy wrapper
 // is used to verify an earlier reading, never to grant permission for a new publication.
 type CanonicalScope = { ng: string; np: string; group: string; period: string };
@@ -244,6 +263,9 @@ type CanonicalScope = { ng: string; np: string; group: string; period: string };
 export function groupObservations(facts:Observation[], only?:string): Matter[] {
   const list = new Map<string, Matter>();
   const contracts = new Map<Observation, string | null | undefined>();
+  const topicsByStem = new Map<string, Set<string>>();
+  const originsByTopicKey = new Map<string, Set<string>>();
+  const hasConnectorByTopicKey = new Map<string, boolean>();
   const canonicalByTopic = new Map<string, CanonicalScope[]>();
   const partialGroupsByTopic = new Map<string, Set<string>>();
   const partialPeriodsByTopic = new Map<string, Set<string>>();
@@ -256,7 +278,26 @@ export function groupObservations(facts:Observation[], only?:string): Matter[] {
     if (num !== undefined) continue;
     const nt = normalize(f.claim.topic);
     if (nt.length < 3) continue;
-    const bucketKey = f.original.domain + "\0" + nt;
+    const stemKey = f.original.domain + "\0" + canonicalTopicStem(nt);
+    topicsByStem.set(stemKey, (topicsByStem.get(stemKey) ?? new Set()).add(nt));
+  }
+
+  const resolveTopicKey = (domain: string, nt: string): string => {
+    if (nt.length < 3) return nt;
+    const stem = canonicalTopicStem(nt);
+    return (topicsByStem.get(domain + "\0" + stem)?.size ?? 0) >= 2 ? stem : nt;
+  };
+
+  for (const f of facts) {
+    if (contracts.get(f) !== undefined) continue;
+    const nt = normalize(f.claim.topic);
+    if (nt.length < 3) continue;
+    const tk = resolveTopicKey(f.original.domain, nt);
+    const bucketKey = f.original.domain + "\0" + tk;
+    originsByTopicKey.set(bucketKey, (originsByTopicKey.get(bucketKey) ?? new Set()).add(f.original.origin));
+    if (f.original.category === "cli" || f.original.category === "mcp") {
+      hasConnectorByTopicKey.set(bucketKey, true);
+    }
     const ng = normalize(f.claim.group);
     const np = normalize(f.claim.period);
     if (ng) { partialGroupsByTopic.set(bucketKey, (partialGroupsByTopic.get(bucketKey) ?? new Set()).add(ng)); if (!rawGroupLabel.has(bucketKey)) rawGroupLabel.set(bucketKey, f.claim.group); }
@@ -276,10 +317,11 @@ export function groupObservations(facts:Observation[], only?:string): Matter[] {
     let ng = normalize(group);
     let np = normalize(period);
     const nt = normalize(topic);
+    const tk = resolveTopicKey(original.domain, nt);
     const number = contracts.get(f);
     let hasResolvedScope = Boolean(ng && np);
-    if (!hasResolvedScope && number === undefined && nt.length >= 3) {
-      const bucketKey = original.domain + "\0" + nt;
+    if (!hasResolvedScope && number === undefined && tk.length >= 3) {
+      const bucketKey = original.domain + "\0" + tk;
       const candidates = (canonicalByTopic.get(bucketKey) ?? []).filter(
         s => (!ng || s.ng === ng) && (!np || s.np === np)
       );
@@ -289,7 +331,7 @@ export function groupObservations(facts:Observation[], only?:string): Matter[] {
         group ||= candidates[0].group;
         period ||= candidates[0].period;
         hasResolvedScope = true;
-      } else if (!(canonicalByTopic.get(bucketKey)?.length) && nt.length >= 4) {
+      } else if (!(canonicalByTopic.get(bucketKey)?.length) && tk.length >= 4) {
         const gs = partialGroupsByTopic.get(bucketKey);
         const ps = partialPeriodsByTopic.get(bucketKey);
         if ((gs?.size ?? 0) <= 1 && (ps?.size ?? 0) <= 1 && ((gs?.size ?? 0) === 1 || (ps?.size ?? 0) === 1)) {
@@ -298,13 +340,16 @@ export function groupObservations(facts:Observation[], only?:string): Matter[] {
           group ||= rawGroupLabel.get(bucketKey) ?? "";
           period ||= rawPeriodLabel.get(bucketKey) ?? "";
           hasResolvedScope = true;
+        } else if ((gs?.size ?? 0) === 0 && (ps?.size ?? 0) === 0 &&
+          hasConnectorByTopicKey.get(bucketKey) && (originsByTopicKey.get(bucketKey)?.size ?? 0) >= 2) {
+          hasResolvedScope = true;
         }
       }
     }
     const boundary = (group && period) || hasResolvedScope ? "" : original.category === "mail" || original.category === "sent" ?
       key(original.account, original.mail?.replyTo || original.mail?.message || original.origin) : original.origin;
     const subject = number===null ? ["ambiguous-contract",original.id,nt] :
-      number ? ["contract",number,original.account] : nt;
+      number ? ["contract",number,original.account] : tk;
     const id = key(original.domain, ng, np, subject, boundary);
     if (only && id!==only) continue;
     if (!list.has(id)) list.set(id, { id, topic, period, group, facts: [] });
@@ -348,7 +393,7 @@ function ownerNameAliases(ownerName: string): Set<string> {
   return aliases;
 }
 
-function matchesOwnerIdentity(candidate: string, ownerName: string): boolean {
+export function matchesOwnerIdentity(candidate: string, ownerName: string): boolean {
   const trimmed = candidate.trim();
   if (!trimmed || !ownerName.trim()) return false;
   if (trimmed === ownerName.trim()) return true;

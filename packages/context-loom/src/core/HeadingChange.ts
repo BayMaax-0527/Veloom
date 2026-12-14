@@ -33,3 +33,13 @@ export function headingSatisfied(original:string, operation:string, file:string)
   const level = headingDepth(operation);
   return !!level && requestedHeading(original,operation,file)?.depth===level;
 }
+
+export function isFormatPatchRequest(operation: string): boolean {
+  return /格式|排版|标题|加粗|斜体|缩进|列表/.test(operation);
+}
+
+export function isContentPatchRequest(operation: string): boolean {
+  if (isFormatPatchRequest(operation)) return false;
+  if (/(?:先别|暂不|无需|不用|不必|不要|不得|是否|能否|假如|如果|[?？])/.test(operation)) return false;
+  return /(?:修改|更新|改为|改成|更正为|更正|调整为|替换为|同步更新|同步到|写入|订正)/.test(operation);
+}

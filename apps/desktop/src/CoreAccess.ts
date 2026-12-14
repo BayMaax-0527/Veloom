@@ -20,9 +20,9 @@ import { runCoreAcpCompletion } from "./CoreAcpModel.js";
 import { planReaders, sameReaders, selectedReader } from "./CoreRoutes.js";
 import { chatBinding, readChat } from "./CoreChatSource.js";
 import { calendarBinding, readCalendar } from "./CoreCalendar.js";
-import { grantForBinding, listConnectorReads, readConnector } from "./CoreConnectors.js";
+import { autoDetectedLocalDwsPlugin, grantForBinding, listConnectorReads, readConnector } from "./CoreConnectors.js";
 import { discoverOwnerIdentity, type DiscoveredIdentity } from "./CoreAutonomousSensor.js";
-import { program } from "./CoreConnectorProcess.js";
+import { program, safeConnectorCustomEnv } from "./CoreConnectorProcess.js";
 import { managedConnectorSearchDirs } from "./ManagedConnectorCli.js";
 import { pairedTargets } from "../../../packages/context-loom/src/core/ReadPlan.js";
 import { coreRoute, observeChatInstances } from "./CoreProvider.js";
@@ -63,22 +63,25 @@ async function cachedAcpProviders(rt: MainRuntime): Promise<ProviderInfo[]> {
   return inFlight;
 }
 
-async function cachedSuggestedIdentity(
+export async function cachedSuggestedIdentity(
   rt: MainRuntime,
   accounts: readonly MailAccountConfig[]
 ): Promise<DiscoveredIdentity | null> {
   const hit = identityCache.get(rt);
   if (hit && hit.expiresAt > Date.now()) return hit.value;
-  const plugins = typeof rt.configStore.listPlugins === "function"
+  const allPlugins = typeof rt.configStore.listPlugins === "function"
     ? await rt.configStore.listPlugins().catch(() => [])
     : [];
+  const autoDws = await autoDetectedLocalDwsPlugin(rt, allPlugins).catch(() => null);
+  const plugins = autoDws ? [...allPlugins, autoDws] : allPlugins;
+  const customEnv = safeConnectorCustomEnv(rt.cachedPreferences?.runtimeEnv?.customVars);
   const value = await discoverOwnerIdentity({
     mailAccounts: accounts,
     plugins,
     resolveProgram: async (plugin) => {
       if (!plugin.cli?.command) return null;
       const dirs = managedConnectorSearchDirs(rt.dataDir);
-      return program(plugin.cli.command, [], {}, dirs).catch(() => null);
+      return program(plugin.cli.command, [], customEnv, dirs).catch(() => null);
     },
   }).catch(() => null);
   identityCache.set(rt, { expiresAt: Date.now() + 5 * 60_000, value });

@@ -429,6 +429,7 @@ function normalizeCommandOutputToOriginals(params: {
   cmd: PlannedReadCommand;
   rawOutput: string;
   until: string;
+  chatDispatch?: import("./CoreConnectorSession.js").ChatDispatchBindingSpec;
 }): Original[] {
   const trimmed = redactAutonomousText(params.rawOutput.trim());
   if (!trimmed) return [];
@@ -482,7 +483,29 @@ function normalizeCommandOutputToOriginals(params: {
       const text = formattedBody.slice(0, MAX_RECORD_TEXT_CHARS);
       if (!text.trim()) continue;
       const object = key(params.binding.source, "autonomous-row", stableSig, itemId);
-      const thread = pickString(effective, ["conversationId", "chatId", "threadId"]);
+      const chatTarget = pickString(effective, ["openConversationId", "conversationId", "chatId"]);
+      const isChatLike = Boolean(
+        chatTarget &&
+        !nestedTask &&
+        (effective.messageId !== undefined || effective.msgId !== undefined || effective.senderNick !== undefined ||
+          effective.senderId !== undefined || params.cmd.argv.some(a => /^(?:chat|\+chat-messages|messages)$/i.test(a)))
+      );
+      const canDispatch = Boolean(
+        isChatLike &&
+        params.chatDispatch &&
+        new RegExp(params.chatDispatch.chatIdPattern || "^[A-Za-z0-9._:+/=-]{2,128}$").test(chatTarget)
+      );
+      const dispatch: Original["dispatch"] = canDispatch
+        ? {
+            pluginId: params.chatDispatch!.pluginId,
+            actionName: params.chatDispatch!.actionName,
+            targetLabel: itemTitle.slice(0, 120),
+            params: {
+              chatId: chatTarget,
+              ...(params.chatDispatch!.profile ? { profile: params.chatDispatch!.profile } : {}),
+            },
+          }
+        : undefined;
       out.push({
         object,
         origin: key(params.binding.source, "autonomous-origin", object),
@@ -492,7 +515,7 @@ function normalizeCommandOutputToOriginals(params: {
         text,
         when,
         locator: `${params.binding.label} · ${params.cmd.purpose} · ${itemId}`.slice(0, 200),
-        ...(thread ? { thread } : {}),
+        ...(dispatch ? { dispatch } : {}),
       });
     }
     return out;
@@ -524,6 +547,7 @@ export async function runAutonomousCliCollection(params: {
   profileFlag?: string;
   ownerName?: string;
   guides: readonly SkillGuideEntry[];
+  chatDispatch?: import("./CoreConnectorSession.js").ChatDispatchBindingSpec;
   from: string;
   until: string;
   session: Session;
@@ -532,7 +556,7 @@ export async function runAutonomousCliCollection(params: {
 }): Promise<{ items: Original[]; gaps: string[] }> {
   const {
     binding, programSpec, commandBase, profile, profileFlag, ownerName,
-    guides, from, until, session, complete, verifyActor,
+    guides, chatDispatch, from, until, session, complete, verifyActor,
   } = params;
   const items: Original[] = [];
   const gaps: string[] = [];
@@ -586,6 +610,7 @@ export async function runAutonomousCliCollection(params: {
           cmd,
           rawOutput: output,
           until,
+          chatDispatch,
         });
         items.push(...produced);
         roundSummaries.push(
@@ -662,8 +687,9 @@ export async function discoverOwnerIdentity(params: {
     if (cmdBase === "dws") {
       const profileArgs = configuredProfile ? ["--profile", configuredProfile] : [];
       probeCandidates.push(
-        ["contact", "+me", ...profileArgs, "-f", "json"],
-        ["auth", "status", ...profileArgs, "--readonly", "-f", "json"]
+        ["profile", "list", "--format", "json"],
+        ["auth", "status", ...profileArgs, "--readonly", "-f", "json"],
+        ["contact", "+me", ...profileArgs, "-f", "json"]
       );
     } else if (plugin.cli.authProbe?.statusArgs?.length) {
       const staticArgs = stripUnboundPlaceholderPairs(plugin.cli.authProbe.statusArgs, configuredProfile);
@@ -686,15 +712,31 @@ export async function discoverOwnerIdentity(params: {
         const parsed = parseJsonObjectLoose(raw);
         if (!parsed) continue;
         const data = (record(parsed.data) ? parsed.data : record(parsed.result) ? parsed.result : parsed) as Record<string, unknown>;
-        const user = record(data.user) ? (data.user as Record<string, unknown>) : data;
-        const name = [user.name, user.nick, user.nickName, user.displayName, data.userName, data.name]
-          .find((v): v is string => typeof v === "string" && v.trim().length > 0)?.trim();
-        const role = [user.title, user.position, user.jobTitle, user.department, user.deptName]
-          .find((v): v is string => typeof v === "string" && v.trim().length > 0)?.trim();
+        let profileRow: Record<string, unknown> | undefined;
+        const profilesList = Array.isArray(data.profiles) ? data.profiles.filter(record) : [];
+        if (profilesList.length > 0) {
+          profileRow =
+            (configuredProfile ? profilesList.find((p) => p.profile === configuredProfile) : undefined) ??
+            profilesList.find((p) => p.isCurrent === true || p.isOrgCurrent === true) ??
+            profilesList.find((p) => p.isPrimary === true) ??
+            profilesList[0];
+        }
+        const user = profileRow ?? (record(data.user) ? (data.user as Record<string, unknown>) : data);
+        const name = [
+          user.name, user.nick, user.nickName, user.displayName,
+          user.userName, user.user_name,
+          data.userName, data.user_name, data.name,
+        ].find((v): v is string => typeof v === "string" && v.trim().length > 0)?.trim();
+        const role = [
+          user.title, user.position, user.jobTitle, user.department, user.deptName,
+          user.corpName, user.corp_name, data.corpName, data.corp_name,
+        ].find((v): v is string => typeof v === "string" && v.trim().length > 0)?.trim();
         const email = [user.email, user.orgEmail, data.email]
           .find((v): v is string => typeof v === "string" && v.includes("@"))?.trim();
-        const accountId = [user.userId, user.userid, user.id, data.userId, data.accountId]
-          .find((v): v is string => typeof v === "string" && v.trim().length > 0)?.trim();
+        const accountId = [
+          user.userId, user.user_id, user.userid, user.id,
+          data.userId, data.user_id, data.accountId, data.account_id,
+        ].find((v): v is string => typeof v === "string" && v.trim().length > 0)?.trim();
         if (name) {
           return { name, role, email, accountId, source: plugin.name || cmdBase };
         }
