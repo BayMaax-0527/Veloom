@@ -1,7 +1,7 @@
 # Veloom 架构与产品边界总纲
 
-> **更新日期**：2026-12-14 · **代码基线**：`main @ 96489d6`
-> **关联文档**：[脉络设计与 50 项定型总纲](LoomDesign.md) · [脉络连续历史回放规范](LoomReplay.md) · [开发待办与路线清单](TODO.md) · [工程铁则](../AGENTS.md)
+> **更新日期**：2026-12-14 · **代码基线**：`Wave 6 Comprehensive Hardening (from main @ de3c285)`
+> **关联文档**：[脉络设计与 50 项定型总纲](LoomDesign.md) · [脉络连续历史回放规范](LoomReplay.md) · [前端工程与设计系统约定](FrontendConventions.md) · [开发待办与路线清单](TODO.md) · [工程铁则](../AGENTS.md)
 
 > **Veloom**（`Vela` 借风 + `Loom` 编织）：以「脉络」为核心的本地优先个人工作代理台。
 > **核心理念**：模型厂商竞争底层推理能力，Veloom 做属于用户自己的中立本地工作台——通过持续、只读地梳理多来源工作动态，在「脉络」中沉淀可见可编辑的证据化记忆，将繁杂变化提炼为清晰的待办、判断与可审阅预览，经用户核对并明示授权后通过原通道安全交付。
@@ -92,6 +92,10 @@ flowchart TB
 - **Electron 窗口与渲染沙箱**：`MainIpcWorkspace.ts` 的 HTML→PDF 导出运行于独立临时分区、`data:text/html` + 严格 CSP（`default-src 'none'`）并拦截一切外联与跳转；`MainWindow.ts` 为 `<webview>` 分区 `persist:veloom-browser` 注册默认全拒权限处理器并同步拦截 `will-redirect`；内置工作区 MCP 强制执行 `protectedFilePatterns` 校验。
 - **进程树与供应链安全**：`AcpGatewaySession` 启用进程组隔离（`detached: true`，关闭时清理整个进程组/Windows `taskkill /T /F`）；`SafeArchiveExtract.ts` 为语音与 CLI 安装器提供 HTTPS 强检、强制完整性校验（SHA-512/SHA-256/SHA-1）、`tar -tvzf` / `unzip -Z -l` 零软硬链接逃逸校验与废纸篓原子替换；`SafeOfficeZip.ts` 为主进程 Office 预览与原地编辑强制施加归档体积、条目数、单 XML 与累计解压字节上限防 Zip Bomb。
 - **备份脱敏与跨模块同步**：`BackupConfig.ts` / `BackupArchive.ts` / `BackupDatabase.ts` 导出覆盖配置、`plugins.state.json`、`config/plugins/`、`config/skills/`、工作区/会话库表与脉络快照，自动剥离代理 URL 账密与 `runtimeEnv.customVars`；所有设置、插件、MCP OAuth、CLI 代理与会话状态变更统一通知 `rt.loomCore` 刷新授权快照。
+- **全栈工程与契约基础设施（Wave 1–6）**：
+  - **编译期 + 运行时双重 IPC 单一真源**：`IpcContract.ts` 从 `BridgeTypes.ts`（`VeloomApi`）自动推导全部 Invoke/Push 通道契约，`SecureIpc.ts` + `IpcSchemas.ts`（100% 实名 Zod Schema，0 空壳 `z.looseObject({})`）统一拦截未授权帧与原型链污染，`SecureIpcPush.ts` 提供窗口销毁守卫与高频事件节流背压；
+  - **跨层韧性、可观测性与进程监督**：`LlmResilience.ts` + `ModelRegistry.ts` 同时支撑 `acp-gateway` 与脉络 `CoreModel.ts` 的指数退避重试、端点熔断与结构化 JSON 提取；`StructuredLogger.ts`（零 `node:*` 跨包脱敏日志门面）对接主进程 `VeloomLogger.ts` JSONL 轮转落盘；`WorkerSupervisor.ts` 统一托管 Office 解析与离线语音子进程重启退避；
+  - **双数据库迁移前热备份与无损隔离清理**：主库 `DatabaseMigrations.ts` 与脉络库 `packages/context-loom/src/core/Database.ts` 均在 Schema 升级前执行 `VACUUM INTO` 热备份与布局哈希审计；`SafeTrash.ts` 在跨平台桌面、无头 Linux CI 与自动化测试沙箱中统一提供零永久删除与零系统弹窗的隔离回收站回退；`I18n.ts` 提供跨包零依赖中英双语类型安全词典。
 
 ---
 
@@ -134,8 +138,11 @@ Veloom/
 │   ├── connectors/{mail,calendar}/              # 随包内置的邮箱与日历连接器
 │   └── templates/{dingtalk,feishu,wecom,volcengine}/ # 经核验的官方 CLI 连接器模板
 └── scripts/
-    ├── Build.ts / CheckIronRules.ts / PackageDesktop.ts # 构建、铁则校验与打包脚本
-    ├── *Regression.test.ts                      # `npm run test:audit` 全量回归测试（1,612 项）
+    ├── Build.ts / PackageDesktop.ts / PackageRelease.ts / VerifyReleaseEnv.ts # 构建、发布预检与多平台封包脚本
+    ├── CheckIronRules.ts / CheckArchRules.ts / CheckVisualRules.ts / CheckRegexBaseline.ts / CheckBiomeWarnings.ts
+    ├── CheckDocsSync.ts / CheckBundleBudget.ts / CheckSupplyChain.ts / BenchScalePerf.ts # 文档真源、体积预算、供应链与万级消息压测门禁
+    ├── ElectronE2eSmoke.ts / CaptureVisualBaseline.ts # 深度 IPC/CSP 无头 E2E 与 18 场景 BoundingBox 几何视觉基线
+    ├── *Regression.test.ts                      # `npm run test:audit` 全量自动化回归套件（1,690+ 项）
     └── loom-eval/                               # `npm run test:loom-eval` 录制回放、30 天历史回放与桌面验收脚本
 ```
 
@@ -149,4 +156,5 @@ Veloom/
 | **M8–M9：插件市场、办公交付与语音输入** | ✅ | 左侧插件工作台（统一市场 + 19 项国内官方插件 + 原地登录闭环）、真 Office 生成/原地编辑与多文档对比、全局快捷速记、全格式检索、全套按需官方源语音转文字（含内联声波胶囊与静音自动停录）、CLI 厂商工具隔离与截图隔离。 |
 | **脉络核心重写（50 项讨论 + 三项补充定稿）** | ✅ | 彻底退役旧 CoALA / 落盘 Markdown 内核；落地独立 Worker SQLite v3、文档先于推演的段落记忆、星图联动、本人手写承诺、收集箱附件/识图、主动恢复备份、批量审阅与离线 30 天历史回放基座。 |
 | **四阶段真实可用重构** | ✅ | 清理历史死代码与废弃 worktree；引入铁则 #3 静态守卫；打通 OpenAI/Anthropic/Gemini/ACP 全引擎平等并发、Skill 驱动自主只读采集与身份自动发现、多通道受控交付，削减核心中文业务正则。 |
-| **二次脉络 + 全局安全深度审计闭环** | ✅ | 闭环 18 项脉络真实链路 P0 与 6 项全局安全 P0 + 跨模块衔接断链（ACP 进程池与型号核验、Skill 分节提取与防注入、MCP/邮件/日历/文件补丁容错、定时任务权限与计费、PDF/Webview/Zip/Tar 沙箱与 `web_fetch` SSRF 防御），全量 1,636 项测试全绿。 |
+| **二次脉络 + 全局安全深度审计闭环** | ✅ | 闭环 18 项脉络真实链路 P0 与 6 项全局安全 P0 + 跨模块衔接断链（ACP 进程池与型号核验、Skill 分节提取与防注入、MCP/邮件/日历/文件补丁容错、定时任务权限与计费、PDF/Webview/Zip/Tar 沙箱与 `web_fetch` SSRF 防御）。 |
+| **Wave 1–6 全仓工程与基础设施深化** | ✅ | 落地三层视觉 Token + WCAG AA 门禁、单向架构依赖矩阵（桌面端 0 运行时循环依赖）、100% 强类型 Zod IPC 网关与 `IpcContract.ts` 编译期契约、跨包 `StructuredLogger.ts` / `LlmResilience.ts` / `WorkerSupervisor.ts` / `I18n.ts`、双 SQLite 库迁移前 `VACUUM INTO` 热备、AST 级永久删除拦截、包体积预算、离线供应链审计、万级数据 P95 压测与深度 Electron E2E。 |

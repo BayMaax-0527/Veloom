@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { realpathSync } from "node:fs";
 import { mkdir, rename, stat, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
@@ -8,6 +9,46 @@ import { promisify } from "node:util";
 const execFileAsync = promisify(execFile);
 
 export type TrashPathFn = (absPath: string) => Promise<void>;
+
+function collectOsTmpRoots(): string[] {
+  const roots = new Set<string>();
+  const rawTmp = resolve(tmpdir());
+  roots.add(rawTmp);
+  try {
+    roots.add(realpathSync(rawTmp));
+  } catch {
+    // ignore missing tmp realpath
+  }
+  if (process.platform !== "win32") {
+    roots.add("/tmp");
+    roots.add("/private/tmp");
+    roots.add("/private/var/folders");
+    roots.add("/var/folders");
+  }
+  return [...roots];
+}
+
+export function isInsideOsTmpdir(targetPath: string): boolean {
+  const candidates = [resolve(targetPath)];
+  try {
+    candidates.push(realpathSync(targetPath));
+  } catch {
+    // target may only exist via parent realpath
+  }
+  const tmpRoots = collectOsTmpRoots();
+  return candidates.some((abs) =>
+    tmpRoots.some((rootDir) => abs.startsWith(`${rootDir}/`) || abs.startsWith(`${rootDir}\\`))
+  );
+}
+
+function isAutomatedTestRuntime(): boolean {
+  return Boolean(
+    process.env.NODE_TEST_CONTEXT ||
+      process.env.VITEST ||
+      process.env.VELOOM_SMOKE_TEST === "1" ||
+      process.env.CI
+  );
+}
 
 function resolveFallbackTrashRoots(targetPath: string): string[] {
   const candidates: string[] = [];
@@ -18,7 +59,7 @@ function resolveFallbackTrashRoots(targetPath: string): string[] {
   const absTarget = resolve(targetPath);
   const sysTmp = resolve(tmpdir());
   // Keep same-volume atomic rename when trashing scratch artifacts under OS tmpdir
-  if (absTarget.startsWith(`${sysTmp}/`) || absTarget.startsWith(`${sysTmp}\\`)) {
+  if (isInsideOsTmpdir(absTarget)) {
     candidates.push(join(sysTmp, ".veloom-trash"));
   }
   const xdgDataHome = process.env.XDG_DATA_HOME?.trim();
@@ -70,9 +111,9 @@ async function moveToQuarantineTrashDir(targetPath: string): Promise<void> {
 /**
  * Moves a file or directory to the operating system's Trash / Recycle Bin
  * instead of permanently deleting it (Veloom Iron Rule #3).
- * Falls back to a non-destructive quarantine Trash directory (via atomic rename,
- * never permanent unlink/rm) in headless Linux CI or restricted sandboxes where
- * GUI Trash daemons are unavailable.
+ * Automatically routes automated-test OS scratch paths and headless/sandboxed environments
+ * to a non-destructive quarantine Trash directory via atomic rename (zero permanent unlink/rm
+ * and zero macOS Finder/TCC authorization popups during unattended test runs).
  */
 export async function moveToSystemTrash(targetPath: string, trashFn?: TrashPathFn): Promise<boolean> {
   const exists = await stat(targetPath)
@@ -85,7 +126,7 @@ export async function moveToSystemTrash(targetPath: string, trashFn?: TrashPathF
     return true;
   }
 
-  if (process.env.VELOOM_TRASH_DIR?.trim()) {
+  if (process.env.VELOOM_TRASH_DIR?.trim() || (isAutomatedTestRuntime() && isInsideOsTmpdir(targetPath))) {
     await moveToQuarantineTrashDir(targetPath);
     return true;
   }

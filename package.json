@@ -13,7 +13,7 @@
     "apps/*"
   ],
   "scripts": {
-    "check:rules": "node --import tsx scripts/CheckIronRules.ts && node --import tsx scripts/CheckVisualRules.ts && node --import tsx scripts/CheckArchRules.ts && node --import tsx scripts/CheckRegexBaseline.ts && node --import tsx scripts/CheckBiomeWarnings.ts",
+    "check:rules": "node --import tsx scripts/CheckIronRules.ts && node --import tsx scripts/CheckVisualRules.ts && node --import tsx scripts/CheckArchRules.ts && node --import tsx scripts/CheckRegexBaseline.ts && node --import tsx scripts/CheckBiomeWarnings.ts && node --import tsx scripts/CheckDocsSync.ts",
     "check:regex": "node --import tsx scripts/CheckRegexBaseline.ts --report",
     "lint": "biome lint --diagnostic-level=error",
     "lint:all": "biome lint --reporter=summary",
@@ -35,7 +35,10 @@
     "m0:detect": "npm run build:backend && node --import tsx scripts/M0Verify.ts --detect-only",
     "m0:agy": "npm run build:backend && node --import tsx scripts/M0Verify.ts --provider antigravity",
     "m0:codex": "npm run build:backend && node --import tsx scripts/M0Verify.ts --provider codex",
-    "m0:all": "npm run build:backend && node --import tsx scripts/M0Verify.ts --provider all"
+    "m0:all": "npm run build:backend && node --import tsx scripts/M0Verify.ts --provider all",
+    "check:bundle": "node --import tsx scripts/CheckBundleBudget.ts",
+    "check:supply-chain": "node --import tsx scripts/CheckSupplyChain.ts",
+    "bench:scale": "node --import tsx scripts/BenchScalePerf.ts"
   },
   "dependencies": {
     "@agentclientprotocol/codex-acp": "^2.12.1",

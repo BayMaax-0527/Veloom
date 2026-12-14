@@ -5,6 +5,7 @@ import { dirname, join, resolve } from "node:path";
 import type { Readable, Writable } from "node:stream";
 import { fileURLToPath } from "node:url";
 import type { VeloomApi } from "../../packages/shared/src/BridgeTypes.js";
+import { moveToSystemTrash } from "../../packages/shared/src/SafeTrash.js";
 import { bootstrap, outputPath, runtimeManifest } from "../PackageDesktop.js";
 import { bundledPlugins, desktopEntries, requireFile, uiFiles } from "../PackageDesktopAssets.js";
 import { developmentName } from "../PackageDesktopProfile.js";
@@ -238,7 +239,7 @@ export async function withPackage(path: string, exercise: (fixture: Fixture) => 
     });
   } finally {
     assert.equal(realpathSync(root), root);
-    execFileSync("/usr/bin/trash", [root]);
+    await moveToSystemTrash(root);
     assert.ok(!existsSync(root));
     console.log(JSON.stringify({ temporaryProfilesTrashed: true }));
   }

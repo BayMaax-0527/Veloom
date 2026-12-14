@@ -31,7 +31,8 @@ import type {
   CliOverrideConfig,
   ProviderInfo,
 } from "../../../packages/shared/src/Types.js";
-import { buildCliSpawnEnv, electronFetch, type MainRuntime } from "./MainRuntime.js";
+import type { MainRuntime } from "./MainRuntime.js";
+import { buildCliSpawnEnv, electronFetch } from "./MainRuntimeEnv.js";
 import { syncProviderAfterLifecycleChange } from "./AcpProviderLaunchSync.js";
 
 interface RunningInstall {

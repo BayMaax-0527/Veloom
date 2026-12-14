@@ -11,8 +11,9 @@ import {
   Terminal,
   X,
 } from "lucide-react";
-import { isMindMapFileName } from "../../../shared/src/AttachmentTypes.js";
-import type { FileEntry, LoomDocSummaryCard } from "../../../shared/src/Types.js";
+import type { FileEntry, LoomDocSummaryCard } from "@veloom/shared";
+import { isMindMapFileName } from "@veloom/shared/AttachmentTypes";
+import { tryGetVeloomClient } from "../services/VeloomClient.js";
 
 /** Retained for compatibility with any tab strip icon reference. */
 export function GuideCompassGlyph({ size = 16, className }: { size?: number; className?: string }) {
@@ -96,7 +97,9 @@ export function RightWorkbenchGuide({
   useEffect(() => {
     if (!active || !projectRoot) return;
     let cancelled = false;
-    void window.veloom.files
+    const client = tryGetVeloomClient();
+    if (!client) return;
+    void client.files
       .listProjectFiles(projectRoot, false)
       .then((list: FileEntry[]) => {
         if (!cancelled) setFiles(list.filter((entry) => !entry.isDirectory));
@@ -189,7 +192,9 @@ export function RightWorkbenchGuide({
   }, [files, loom2Docs, onOpenGlobalSearch, query]);
 
   useEffect(() => {
-    setActiveIndex(0);
+    if (query !== undefined || suggestions.length >= 0) {
+      setActiveIndex(0);
+    }
   }, [query, suggestions.length]);
 
   const executeSuggestion = (item: OmniboxSuggestion) => {
@@ -219,6 +224,8 @@ export function RightWorkbenchGuide({
             <input
               ref={inputRef}
               type="text"
+              role="combobox"
+              aria-controls="rp-guide-suggest-listbox"
               className="rp-guide-omnibox-input"
               placeholder="搜索文件或输入 URL"
               aria-label="搜索文件或输入 URL"
@@ -285,7 +292,12 @@ export function RightWorkbenchGuide({
           </div>
 
           {showDropdown && (
-            <div className="rp-guide-suggest" role="listbox" aria-label="快捷跳转建议">
+            <div
+              id="rp-guide-suggest-listbox"
+              className="rp-guide-suggest"
+              role="listbox"
+              aria-label="快捷跳转建议"
+            >
               {suggestions.map((item, idx) => (
                 <button
                   key={item.id}
@@ -377,7 +389,11 @@ export function RightWorkbenchGuide({
               <span className="rp-guide-tile-top">
                 <FileDiff size={16} strokeWidth={1.75} />
                 {pendingDraftsCount > 0 && (
-                  <span className="rp-guide-tile-dot" aria-label={`${pendingDraftsCount} 条待审草稿`} />
+                  <span
+                    className="rp-guide-tile-dot"
+                    role="img"
+                    aria-label={`${pendingDraftsCount} 条待审草稿`}
+                  />
                 )}
               </span>
               <span className="rp-guide-tile-label">变更</span>

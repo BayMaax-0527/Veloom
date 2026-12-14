@@ -1,9 +1,9 @@
 /** Offline command. There is deliberately no switch that discovers credentials or starts a live model. */
-import { execFileSync } from "node:child_process";
 import { realpathSync } from "node:fs";
 import { isAbsolute, join, relative, sep } from "node:path";
 import { parseArgs } from "node:util";
 import { check } from "../../packages/context-loom/src/core/Contracts.js";
+import { moveToSystemTrash } from "../../packages/shared/src/SafeTrash.js";
 import { reviewDigest, syntheticHistory } from "../fixtures/HistorySamples.js";
 import { groups, openArchive, readJsonFile, type Group } from "./HistoryInput.js";
 import { offlineModel, recordedModel } from "./HistoryModels.js";
@@ -111,11 +111,9 @@ async function main() {
     );
     if (result.results.some((r) => r.check !== "satisfied")) process.exitCode = 2;
   } finally {
-    if (!keep && runs.length)
-      execFileSync(
-        "/usr/bin/trash",
-        runs.map((run) => run.root)
-      );
+    if (!keep && runs.length) {
+      for (const run of runs) await moveToSystemTrash(run.root);
+    }
   }
 }
 

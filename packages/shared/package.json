@@ -6,6 +6,7 @@
   "main": "./src/Types.ts",
   "exports": {
     ".": "./src/Types.ts",
+    "./*.js": "./src/*.ts",
     "./*": "./src/*.ts"
   }
 }

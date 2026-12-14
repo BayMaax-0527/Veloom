@@ -31,3 +31,4 @@ export * from "./ModelRegistry.js";
 export * from "./StructuredLogger.js";
 export * from "./LlmResilience.js";
 export * from "./IpcContract.js";
+export * from "./I18n.js";

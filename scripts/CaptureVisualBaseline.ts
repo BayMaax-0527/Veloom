@@ -17,6 +17,7 @@ function parseArgs(argv: string[]) {
   let compareDir: string | null = null;
   let fontScale = 1;
   let maxDiffRatio = 0.02;
+  let pixelTolerance = 6;
   let assertLayout = true;
 
   for (let i = 0; i < argv.length; i++) {
@@ -28,15 +29,19 @@ function parseArgs(argv: string[]) {
       fontScale = Number(argv[++i]);
     } else if (argv[i] === "--max-diff-ratio" && argv[i + 1]) {
       maxDiffRatio = Number(argv[++i]);
+    } else if (argv[i] === "--pixel-tolerance" && argv[i + 1]) {
+      pixelTolerance = Math.max(0, Math.min(255, Number(argv[++i])));
     } else if (argv[i] === "--no-assert-layout") {
       assertLayout = false;
     }
   }
-  return { outDir, compareDir, fontScale, maxDiffRatio, assertLayout };
+  return { outDir, compareDir, fontScale, maxDiffRatio, pixelTolerance, assertLayout };
 }
 
 async function main() {
-  const { outDir, compareDir, fontScale, maxDiffRatio, assertLayout } = parseArgs(process.argv.slice(2));
+  const { outDir, compareDir, fontScale, maxDiffRatio, pixelTolerance, assertLayout } = parseArgs(
+    process.argv.slice(2)
+  );
   await mkdir(outDir, { recursive: true });
   const workDir = await mkdtemp(join(tmpdir(), "veloom-visual-baseline-"));
 
@@ -67,7 +72,10 @@ const outDir = ${JSON.stringify(outDir)};
 const compareDir = ${JSON.stringify(compareDir)};
 const fontScale = ${JSON.stringify(fontScale)};
 const maxDiffRatio = ${JSON.stringify(maxDiffRatio)};
+const pixelTolerance = ${JSON.stringify(pixelTolerance)};
 const assertLayout = ${JSON.stringify(assertLayout)};
+const VIEWPORT_WIDTH = 1280;
+const VIEWPORT_HEIGHT = 800;
 const scenes = [
   "shell_chat",
   "timeline_right",
@@ -95,10 +103,10 @@ function comparePngBuffers(actualImg, refPath) {
   let diffPixels = 0;
   for (let i = 0; i < aBuf.length; i += 4) {
     if (
-      Math.abs(aBuf[i] - rBuf[i]) > 6 ||
-      Math.abs(aBuf[i + 1] - rBuf[i + 1]) > 6 ||
-      Math.abs(aBuf[i + 2] - rBuf[i + 2]) > 6 ||
-      Math.abs(aBuf[i + 3] - rBuf[i + 3]) > 6
+      Math.abs(aBuf[i] - rBuf[i]) > pixelTolerance ||
+      Math.abs(aBuf[i + 1] - rBuf[i + 1]) > pixelTolerance ||
+      Math.abs(aBuf[i + 2] - rBuf[i + 2]) > pixelTolerance ||
+      Math.abs(aBuf[i + 3] - rBuf[i + 3]) > pixelTolerance
     ) {
       diffPixels++;
     }
@@ -108,9 +116,12 @@ function comparePngBuffers(actualImg, refPath) {
 
 (async () => {
   await app.whenReady();
+  if (process.platform === "darwin" && app.dock) {
+    app.dock.hide();
+  }
   const win = new BrowserWindow({
-    width: 1280,
-    height: 800,
+    width: VIEWPORT_WIDTH,
+    height: VIEWPORT_HEIGHT,
     frame: false,
     show: false,
     webPreferences: { backgroundThrottling: false },
@@ -119,14 +130,24 @@ function comparePngBuffers(actualImg, refPath) {
     if (event.level >= 2) console.error("[showcase-console]", event.message);
   });
   await win.loadFile(path.join(__dirname, "index.html"));
-  const metrics = { fontScale, scenes: {}, pixelDiffs: {} };
+  const metrics = { fontScale, pixelTolerance, scenes: {}, geometryChecks: 0, pixelDiffs: {} };
   const failures = [];
 
   for (const scene of scenes) {
     metrics.scenes[scene] = {};
     for (const theme of themes) {
       const measured = await win.webContents.executeJavaScript(
-        \`window.renderVisualScene(\${JSON.stringify(scene)}, \${JSON.stringify(theme)}, \${JSON.stringify(fontScale)})\`,
+        \`(async () => {
+          const base = await window.renderVisualScene(\${JSON.stringify(scene)}, \${JSON.stringify(theme)}, \${JSON.stringify(fontScale)});
+          const appEl = document.getElementById("app");
+          const appRect = appEl ? appEl.getBoundingClientRect() : null;
+          return {
+            ...base,
+            appBounds: appRect
+              ? { width: Math.round(appRect.width), height: Math.round(appRect.height) }
+              : null,
+          };
+        })()\`,
         true
       );
       metrics.scenes[scene][theme] = measured;
@@ -144,6 +165,30 @@ function comparePngBuffers(actualImg, refPath) {
         if (Array.isArray(measured.missingProbes) && measured.missingProbes.length > 0) {
           failures.push(\`[\${scene}/\${theme}] missing/empty probes: \${measured.missingProbes.join(", ")}\`);
         }
+        if (
+          !measured.appBounds ||
+          measured.appBounds.width < 320 ||
+          measured.appBounds.height < 240 ||
+          measured.appBounds.width > VIEWPORT_WIDTH + 1
+        ) {
+          failures.push(\`[\${scene}/\${theme}] invalid #app geometry bounds: \${JSON.stringify(measured.appBounds)}\`);
+        }
+        metrics.geometryChecks++;
+        for (const [selector, box] of Object.entries(measured.probes || {})) {
+          if (!box || typeof box !== "object") continue;
+          metrics.geometryChecks++;
+          if (
+            !Number.isFinite(box.width) ||
+            !Number.isFinite(box.height) ||
+            box.width <= 0 ||
+            box.height <= 0
+          ) {
+            failures.push(\`[\${scene}/\${theme}] collapsed probe \${selector}: \${JSON.stringify(box)}\`);
+          }
+          if (typeof box.right === "number" && box.right > VIEWPORT_WIDTH + 2) {
+            failures.push(\`[\${scene}/\${theme}] probe \${selector} exceeds viewport right (\${box.right} > \${VIEWPORT_WIDTH})\`);
+          }
+        }
       }
 
       if (compareDir) {
@@ -151,6 +196,18 @@ function comparePngBuffers(actualImg, refPath) {
         metrics.pixelDiffs[\`\${scene}_\${theme}\`] = diff;
         if (diff.diffRatio > maxDiffRatio) {
           failures.push(\`[\${scene}/\${theme}] pixel diff \${(diff.diffRatio * 100).toFixed(2)}% exceeds \${(maxDiffRatio * 100).toFixed(2)}%\`);
+        }
+      }
+    }
+
+    if (assertLayout) {
+      const lightProbes = metrics.scenes[scene]?.light?.probes || {};
+      const darkProbes = metrics.scenes[scene]?.dark?.probes || {};
+      for (const selector of Object.keys(lightProbes)) {
+        const lh = lightProbes[selector]?.height;
+        const dh = darkProbes[selector]?.height;
+        if (typeof lh === "number" && typeof dh === "number" && Math.abs(lh - dh) > 4) {
+          failures.push(\`[\${scene}] light/dark probe height drift on \${selector}: light=\${lh}px vs dark=\${dh}px\`);
         }
       }
     }
@@ -173,7 +230,15 @@ function comparePngBuffers(actualImg, refPath) {
     app.exit(1);
     return;
   }
-  console.log("VISUAL_BASELINE_VERIFIED:" + outDir + " (" + (scenes.length * themes.length) + " captures, 0 layout/overflow failures)");
+  console.log(
+    "VISUAL_BASELINE_VERIFIED:" +
+      outDir +
+      " (" +
+      scenes.length * themes.length +
+      " captures, " +
+      metrics.geometryChecks +
+      " geometry assertions, 0 layout/overflow failures)"
+  );
   app.quit();
 })().catch((err) => {
   console.error(err);
@@ -183,10 +248,19 @@ function comparePngBuffers(actualImg, refPath) {
     );
 
     const electronBin = createRequire(import.meta.url)("electron") as string;
-    const { stdout, stderr } = await execFileAsync(electronBin, [join(workDir, "host.cjs")], {
-      cwd: workDir,
-      timeout: 60_000,
-    });
+    const { stdout, stderr } = await execFileAsync(
+      electronBin,
+      ["--use-mock-keychain", "--password-store=basic", join(workDir, "host.cjs")],
+      {
+        cwd: workDir,
+        timeout: 60_000,
+        env: {
+          ...process.env,
+          VELOOM_SMOKE_TEST: "1",
+          ELECTRON_DISABLE_SECURITY_WARNINGS: "true",
+        },
+      }
+    );
     if (stderr.trim()) console.error(stderr.trim());
     console.log(stdout.trim());
   } finally {

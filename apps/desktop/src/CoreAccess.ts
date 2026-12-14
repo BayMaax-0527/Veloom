@@ -412,7 +412,12 @@ export async function findAccess(
 }
 export type Access = Awaited<ReturnType<typeof findAccess>> & { exportOrigins?: ReadonlySet<string> };
 
-export class CoreBudgetError extends Error {}
+export class CoreBudgetError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "CoreBudgetError";
+  }
+}
 
 export function budget(rt: MainRuntime, automatic = true) {
   const preferences = rt.cachedPreferences.budget;

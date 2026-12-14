@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import test, { type TestContext } from "node:test";
 import { hash, type Request } from "../../packages/context-loom/src/core/Contracts.js";
 import { databasePath } from "../../packages/context-loom/src/core/Database.js";
 import type { CoreDocument } from "../../packages/shared/src/LoomCoreTypes.js";
+import { moveToSystemTrash } from "../../packages/shared/src/SafeTrash.js";
 import { labels } from "../fixtures/HistoryAnswers.js";
 import { reviewDigest, syntheticHistory, time } from "../fixtures/HistorySamples.js";
 import { samples, workspace } from "../fixtures/CoreSamples.js";
@@ -19,8 +19,8 @@ const corpus = (alternate = false) => syntheticHistory(reviewDigest, alternate);
 const offline = (input: Archive, group: Group = "ordinary") => offlineModel(input.plan, group);
 function runner(t: TestContext) {
   const roots = new Set<string>();
-  t.after(() => {
-    if (process.platform === "darwin" && roots.size) execFileSync("/usr/bin/trash", [...roots]);
+  t.after(async () => {
+    for (const root of roots) await moveToSystemTrash(root);
   });
   return async (input: Archive, source: ModelSource = offline(input), options: ReplayOptions = {}) => {
     const run = await replayGroup(input, source, options);

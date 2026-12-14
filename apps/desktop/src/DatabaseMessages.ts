@@ -1,0 +1,360 @@
+import { randomUUID } from "node:crypto";
+import type { DatabaseSync } from "node:sqlite";
+import type {
+  MessageRecord,
+  PromptAttachment,
+  ProviderId,
+  SessionRecord,
+  TimelineBlock,
+  ToolCallItem,
+} from "../../../packages/shared/src/Types.js";
+import { splitChatImagePayloads } from "./ChatAttachments.js";
+import { deleteMessageFtsByIds, type FtsState, indexMessageFts, runTransaction } from "./DatabaseSchema.js";
+
+export interface MessageSearchHit {
+  messageId: string;
+  sessionId: string;
+  projectId: string;
+  projectName: string;
+  sessionTitle: string;
+  role: string;
+  snippet: string;
+  createdAt: string;
+}
+
+export interface MessageInput {
+  sessionId: string;
+  role: MessageRecord["role"];
+  content: string;
+  thought?: string;
+  toolCalls?: ToolCallItem[];
+  blocks?: TimelineBlock[];
+  attachments?: PromptAttachment[];
+  providerId?: ProviderId | null;
+}
+
+export function escapeLikePattern(value: string): string {
+  return value.replace(/[\\%_]/g, "\\$&");
+}
+
+function buildExcerptSnippet(text: string, query: string, maxLen = 110): string {
+  const flat = text.replace(/\s+/g, " ").trim();
+  if (!flat) return "";
+  const lower = flat.toLowerCase();
+  const q = query.trim().toLowerCase();
+  const idx = q ? lower.indexOf(q) : -1;
+  if (idx === -1) {
+    return flat.length > maxLen ? `${flat.slice(0, maxLen)}…` : flat;
+  }
+  const half = Math.floor((maxLen - q.length) / 2);
+  const start = Math.max(0, idx - Math.max(20, half));
+  const end = Math.min(flat.length, start + maxLen);
+  const prefix = start > 0 ? "…" : "";
+  const suffix = end < flat.length ? "…" : "";
+  return `${prefix}${flat.slice(start, end)}${suffix}`;
+}
+
+export function getMessageAttachmentsForPromptRow(
+  db: DatabaseSync,
+  message: Pick<MessageRecord, "id" | "attachments">
+): PromptAttachment[] {
+  const items = message.attachments ?? [];
+  if (!items.some((item) => item.kind === "image" && !item.dataBase64)) return items;
+  const row = db.prepare("SELECT image_payloads_json FROM messages WHERE id = ?").get(message.id);
+  if (typeof row?.image_payloads_json !== "string") return items;
+  const large: Record<number, string> = JSON.parse(row.image_payloads_json);
+  return items.map((item, i) => (typeof large[i] === "string" ? { ...item, dataBase64: large[i] } : item));
+}
+
+export function listMatterChatOptionsRows(
+  db: DatabaseSync
+): Array<{ id: string; name: string; projectId: string }> {
+  return db
+    .prepare(
+      "SELECT id, title AS name, project_id AS projectId FROM sessions WHERE archived=0 AND loom_reference_enabled=1 ORDER BY updated_at DESC"
+    )
+    .all() as Array<{ id: string; name: string; projectId: string }>;
+}
+
+export function listMatterChatRows(
+  db: DatabaseSync,
+  sessionId: string,
+  after: string,
+  until: string,
+  skip: number
+): Array<{ id: string; origin: string | null; at: string; content: string }> {
+  return db
+    .prepare(
+      "SELECT m.id, m.origin_message_id AS origin, m.created_at AS at, m.content FROM messages m JOIN sessions s ON m.session_id=s.id " +
+        "WHERE m.session_id=? AND m.role='user' AND s.loom_reference_enabled=1 AND s.archived=0 AND m.created_at>=? AND m.created_at<=? " +
+        // A numbered briefing is a user instruction about existing material, never a new independent source.
+        "AND (m.attachments_json IS NULL OR CASE WHEN json_valid(m.attachments_json) THEN NOT EXISTS (" +
+        "SELECT 1 FROM json_each(m.attachments_json) a WHERE a.type!='object' OR json_type(a.value,'$.brief') IS NOT NULL) ELSE 0 END) " +
+        "ORDER BY m.created_at DESC,m.rowid DESC LIMIT 24 OFFSET ?"
+    )
+    .all(sessionId, after, until, skip) as Array<{
+    id: string;
+    origin: string | null;
+    at: string;
+    content: string;
+  }>;
+}
+
+export function listMessagesRows(db: DatabaseSync, sessionId: string): MessageRecord[] {
+  const rows = db
+    .prepare(
+      "SELECT id, origin_message_id, session_id, role, content, thought, tool_calls_json, blocks_json, attachments_json, provider_id, created_at FROM messages WHERE session_id = ? ORDER BY created_at ASC, rowid ASC"
+    )
+    .all(sessionId) as Array<Record<string, string | null>>;
+  return rows.map((r) => {
+    let blocks: TimelineBlock[] | undefined;
+    try {
+      const parsed = JSON.parse((r.blocks_json as string) || "[]") as TimelineBlock[];
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        blocks = parsed;
+      }
+    } catch {
+      blocks = undefined;
+    }
+    let attachments: PromptAttachment[] | undefined;
+    try {
+      const parsed = JSON.parse((r.attachments_json as string) || "[]") as PromptAttachment[];
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        attachments = parsed;
+      }
+    } catch {
+      attachments = undefined;
+    }
+    return {
+      id: r.id as string,
+      originMessageId: r.origin_message_id ?? undefined,
+      sessionId: r.session_id as string,
+      role: r.role as MessageRecord["role"],
+      content: (r.content as string) ?? "",
+      thought: (r.thought as string) ?? "",
+      toolCalls: JSON.parse((r.tool_calls_json as string) || "[]") as ToolCallItem[],
+      blocks,
+      attachments,
+      providerId: (r.provider_id as ProviderId | null) ?? null,
+      createdAt: r.created_at as string,
+    };
+  });
+}
+
+export function addMessageRow(db: DatabaseSync, fts: FtsState, params: MessageInput): MessageRecord {
+  return runTransaction(db, () => {
+    const id = randomUUID();
+    const now = new Date().toISOString();
+    const thought = params.thought ?? "";
+    const toolCalls = params.toolCalls ?? [];
+    const blocks = params.blocks ?? [];
+    const { attachments, payloads } = splitChatImagePayloads(params.attachments ?? []);
+    const providerId = params.providerId ?? null;
+    db.prepare(
+      "INSERT INTO messages (id, session_id, role, content, thought, tool_calls_json, blocks_json, attachments_json, image_payloads_json, provider_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+    ).run(
+      id,
+      params.sessionId,
+      params.role,
+      params.content,
+      thought,
+      JSON.stringify(toolCalls),
+      JSON.stringify(blocks),
+      JSON.stringify(attachments),
+      payloads,
+      providerId,
+      now
+    );
+    db.prepare("UPDATE sessions SET updated_at = ? WHERE id = ?").run(now, params.sessionId);
+    indexMessageFts(db, fts, id, params.sessionId, params.content);
+    return {
+      id,
+      sessionId: params.sessionId,
+      role: params.role,
+      content: params.content,
+      thought,
+      toolCalls,
+      blocks: blocks.length > 0 ? blocks : undefined,
+      attachments: attachments.length > 0 ? attachments : undefined,
+      providerId,
+      createdAt: now,
+    };
+  });
+}
+
+export function replaceTurnFromRows(
+  db: DatabaseSync,
+  fts: FtsState,
+  helpers: {
+    getSession: (sessionId: string) => SessionRecord | null;
+    updateSessionAcpId: (sessionId: string, acpSessionId: string) => void;
+  },
+  params: {
+    expectedIds: string[];
+    fromIndex: number;
+    user: MessageInput;
+    assistant: MessageInput;
+    acpSessionId?: string;
+  }
+): MessageRecord {
+  const { expectedIds, fromIndex, user, assistant, acpSessionId } = params;
+  return runTransaction(db, () => {
+    const current = listMessagesRows(db, user.sessionId);
+    if (
+      current.length !== expectedIds.length ||
+      current.some((message, index) => message.id !== expectedIds[index]) ||
+      current[fromIndex]?.role !== "user" ||
+      helpers.getSession(user.sessionId)?.providerId !== user.providerId
+    ) {
+      throw new Error("对话已更新，请重新选择要重试的消息");
+    }
+    const discarded = current.slice(fromIndex).map((message) => message.id);
+    const remove = db.prepare("DELETE FROM messages WHERE id = ?");
+    for (const id of discarded) remove.run(id);
+    deleteMessageFtsByIds(db, fts, discarded);
+    addMessageRow(db, fts, user);
+    const saved = addMessageRow(db, fts, assistant);
+    if (acpSessionId) helpers.updateSessionAcpId(user.sessionId, acpSessionId);
+    return saved;
+  });
+}
+
+export function searchMessagesRows(
+  db: DatabaseSync,
+  fts: FtsState,
+  query: string,
+  preferredProjectId?: string | null,
+  limit = 12
+): MessageSearchHit[] {
+  const trimmed = query.trim();
+  if (!trimmed || limit <= 0) return [];
+
+  const findMatches = (useFts: boolean): MessageSearchHit[] => {
+    const source = useFts ? "JOIN messages_fts ON messages_fts.message_id = m.id" : "";
+    const predicate = useFts ? "messages_fts MATCH ?" : "m.content LIKE ? ESCAPE '\\'";
+    const term = useFts ? `"${trimmed.replace(/"/g, '""')}"` : `%${escapeLikePattern(trimmed)}%`;
+    const rows = db
+      .prepare(`
+        WITH ranked AS (
+          SELECT m.rowid AS message_rowid,
+                 row_number() OVER (PARTITION BY m.session_id ORDER BY m.created_at DESC, m.rowid DESC) AS position
+          FROM messages m ${source} WHERE ${predicate}
+        )
+        SELECT m.id AS message_id, m.session_id, s.project_id, m.content, m.role, m.created_at,
+               s.title AS session_title, p.name AS project_name
+        FROM ranked
+        JOIN messages m ON m.rowid = ranked.message_rowid
+        JOIN sessions s ON s.id = m.session_id
+        JOIN projects p ON p.id = s.project_id
+        WHERE ranked.position = 1 AND p.hidden = 0
+        ORDER BY CASE WHEN p.id = ? THEN 0 ELSE 1 END, m.created_at DESC, m.rowid DESC
+        LIMIT ?
+      `)
+      .all(term, preferredProjectId ?? "", limit) as Array<Record<string, string>>;
+    return rows.map((r) => ({
+      messageId: r.message_id,
+      sessionId: r.session_id,
+      projectId: r.project_id,
+      projectName: r.project_name,
+      sessionTitle: r.session_title,
+      role: r.role,
+      snippet: buildExcerptSnippet(r.content, trimmed),
+      createdAt: r.created_at,
+    }));
+  };
+
+  let hits: MessageSearchHit[] = [];
+  if (fts.available && (!fts.usesTrigram || trimmed.length >= 3)) {
+    try {
+      hits = findMatches(true);
+    } catch {
+      // A database without a working FTS index can still use literal substring matching.
+    }
+  }
+  if (hits.length >= limit) return hits;
+  const indexedSessions = new Set(hits.map((hit) => hit.sessionId));
+  const additional = findMatches(false).filter((hit) => !indexedSessions.has(hit.sessionId));
+  return hits
+    .concat(additional)
+    .sort(
+      (a, b) =>
+        Number(b.projectId === preferredProjectId) - Number(a.projectId === preferredProjectId) ||
+        b.createdAt.localeCompare(a.createdAt)
+    )
+    .slice(0, limit);
+}
+
+export function replaceSessionMessagesWithCompactionRows(
+  db: DatabaseSync,
+  fts: FtsState,
+  sessionId: string,
+  summaryContent: string,
+  keepRecentCount = 4,
+  compactedMessageIds?: string[]
+): { compactedCount: number; summaryMessage: MessageRecord } {
+  return runTransaction(db, () => {
+    const all = listMessagesRows(db, sessionId);
+    let toRemove: MessageRecord[];
+    let kept: MessageRecord[];
+    if (compactedMessageIds && compactedMessageIds.length > 0) {
+      const targetSet = new Set(compactedMessageIds);
+      toRemove = all.filter((m) => targetSet.has(m.id));
+      kept = all.filter((m) => !targetSet.has(m.id));
+    } else {
+      const keepCount = Math.max(0, Math.min(keepRecentCount, Math.max(0, all.length - 2)));
+      const splitIdx = Math.max(0, all.length - keepCount);
+      toRemove = all.slice(0, splitIdx);
+      kept = all.slice(splitIdx);
+    }
+
+    const delStmt = db.prepare("DELETE FROM messages WHERE id = ?");
+    for (const m of toRemove) {
+      delStmt.run(m.id);
+    }
+    deleteMessageFtsByIds(
+      db,
+      fts,
+      toRemove.map((m) => m.id)
+    );
+
+    const firstKeptTs = kept[0] ? Date.parse(kept[0].createdAt) : Date.now();
+    const summaryTs = new Date(
+      Math.max(0, (Number.isFinite(firstKeptTs) ? firstKeptTs : Date.now()) - 1000)
+    ).toISOString();
+    const id = randomUUID();
+    const compactionId = `compact-${Date.now().toString(36)}`;
+    const blocks: TimelineBlock[] = [
+      {
+        id: `blk-${compactionId}`,
+        type: "compaction",
+        compactionId,
+        status: "completed",
+        summary: summaryContent,
+      },
+    ];
+
+    db.prepare(
+      "INSERT INTO messages (id, session_id, role, content, thought, tool_calls_json, blocks_json, attachments_json, provider_id, created_at) VALUES (?, ?, 'system', ?, '', '[]', ?, '[]', NULL, ?)"
+    ).run(id, sessionId, summaryContent, JSON.stringify(blocks), summaryTs);
+    indexMessageFts(db, fts, id, sessionId, summaryContent);
+    db.prepare("UPDATE sessions SET acp_session_id = NULL, updated_at = ? WHERE id = ?").run(
+      new Date().toISOString(),
+      sessionId
+    );
+
+    return {
+      compactedCount: toRemove.length,
+      summaryMessage: {
+        id,
+        sessionId,
+        role: "system",
+        content: summaryContent,
+        thought: "",
+        toolCalls: [],
+        blocks,
+        providerId: null,
+        createdAt: summaryTs,
+      },
+    };
+  });
+}

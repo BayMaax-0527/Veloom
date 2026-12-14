@@ -6,6 +6,9 @@ on:
   pull_request:
     branches: [main]
 
+permissions:
+  contents: read
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -13,6 +16,8 @@ concurrency:
 jobs:
   verify-macos:
     runs-on: macos-latest
+    env:
+      VELOOM_TRASH_DIR: ${{ runner.temp }}/veloom-ci-trash
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -21,11 +26,14 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run check:rules
+      - run: npm run check:supply-chain
       - run: npm run format:check
       - run: npm run lint
       - run: npm run typecheck
       - run: npm run build
+      - run: npm run check:bundle
       - run: npm run release:preflight
+      - run: npm run bench:scale
       - run: npm run test:ui
       - run: npm run test:e2e
       - run: npm run visual:baseline
@@ -38,6 +46,8 @@ jobs:
       matrix:
         os: [windows-latest, ubuntu-latest]
     runs-on: ${{ matrix.os }}
+    env:
+      VELOOM_TRASH_DIR: ${{ runner.temp }}/veloom-ci-trash
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -46,9 +56,14 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run check:rules
+      - run: npm run check:supply-chain
       - run: npm run format:check
       - run: npm run lint
       - run: npm run typecheck
       - run: npm run build
+      - run: npm run check:bundle
       - run: npm run release:preflight
+      - run: npm run bench:scale
       - run: npm run test:ui
+      - name: Cross-platform core infrastructure regression suite
+        run: node --import tsx --import ./scripts/NodeCssStub.ts --test scripts/Wave5HardeningRegression.test.ts scripts/Wave6BackendHardeningRegression.test.ts scripts/Wave6GuardrailsAndPerfRegression.test.ts

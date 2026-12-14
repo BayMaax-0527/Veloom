@@ -11,6 +11,7 @@ import {
   type Request,
 } from "../../packages/context-loom/src/core/Contracts.js";
 import type { ApiProviderProfile } from "../../packages/shared/src/CoreTypes.js";
+import { moveToSystemTrash } from "../../packages/shared/src/SafeTrash.js";
 import { isolatedRoot } from "../fixtures/CoreSamples.js";
 import { labels } from "../fixtures/HistoryAnswers.js";
 import { reviewDigest, syntheticHistory, time } from "../fixtures/HistorySamples.js";
@@ -21,8 +22,8 @@ import { replayGroup } from "./HistoryRunner.js";
 import { readHistory, type Receipt } from "./HistoryStore.js";
 
 function cleanup(t: TestContext, run: Receipt) {
-  t.after(() => {
-    if (process.platform === "darwin") execFileSync("/usr/bin/trash", [run.root]);
+  t.after(async () => {
+    await moveToSystemTrash(run.root);
   });
 }
 const put = (dir: string, name: string, value: unknown) =>

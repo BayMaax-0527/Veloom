@@ -152,7 +152,7 @@ const sessionConfigPatchSchema = z.looseObject({
 const promptAttachmentSchema = z.looseObject({
   id: boundedId,
   kind: z.enum(["image", "file", "loom_note", "rule", "conversation", "plugin", "pasted_text"]),
-  name: z.string().max(1024),
+  name: z.string().max(1024).optional(),
   path: z.string().max(4096).optional(),
   relativePath: z.string().max(4096).optional(),
   sessionId: z.string().max(256).optional(),

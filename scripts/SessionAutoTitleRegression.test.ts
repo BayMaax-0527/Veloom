@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
 import { mkdtempSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -12,15 +11,16 @@ import {
   sanitizeAutoSessionTitle,
   sanitizeFallbackSessionTitle,
 } from "../apps/desktop/src/SessionAutoTitle.js";
+import { moveToSystemTrash } from "../packages/shared/src/SafeTrash.js";
 import type { ApiProviderProfile, SessionRecord } from "../packages/shared/src/Types.js";
 
 function makeTempDir(prefix: string): string {
   return mkdtempSync(join(tmpdir(), prefix));
 }
 
-function trashPath(target: string): void {
+async function trashPath(target: string): Promise<void> {
   try {
-    execFileSync("/usr/bin/trash", [target]);
+    await moveToSystemTrash(target);
   } catch {
     // fallback ignore in non-mac CI
   }
@@ -119,7 +119,7 @@ test("assemblePromptContentBlocks places user prompt in block 0 ahead of Veloom 
   assert.match(trailer, /<veloom_user_instructions>/);
 });
 
-test("Database.updateSessionTitleIfDefault renames default session once and returns updated record", () => {
+test("Database.updateSessionTitleIfDefault renames default session once and returns updated record", async () => {
   const dir = makeTempDir("veloom-db-title-");
   try {
     mkdirSync(dir, { recursive: true });
@@ -139,7 +139,7 @@ test("Database.updateSessionTitleIfDefault renames default session once and retu
       db.close();
     }
   } finally {
-    trashPath(dir);
+    await trashPath(dir);
   }
 });
 
@@ -238,6 +238,6 @@ test("API auto session title generates concise title, emits session_updated, and
       db.close();
     }
   } finally {
-    trashPath(dir);
+    await trashPath(dir);
   }
 });

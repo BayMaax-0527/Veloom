@@ -1,8 +1,9 @@
 import { mkdir } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { app, dialog, nativeTheme, powerMonitor, shell } from "electron";
+import { app, dialog, nativeTheme, powerMonitor } from "electron";
 import { ConfigStore } from "../../../packages/config-store/src/Store.js";
+import { moveToSystemTrash } from "../../../packages/shared/src/SafeTrash.js";
 import { scheduleStartupProviderLaunchScan } from "./AcpProviderLaunchSync.js";
 import { pruneExpiredCliScreenshots } from "./CliToolMediaStore.js";
 import { installMainProcessCrashGuards } from "./CrashGuard.js";
@@ -218,17 +219,74 @@ async function openInteractive() {
   };
 
   if (process.env.VELOOM_SMOKE_TEST === "1") {
-    rt.mainWindow?.webContents.once("did-finish-load", () => {
-      console.log("VELOOM_SMOKE_READY");
+    let smokeCspViolations = 0;
+    rt.mainWindow?.webContents.on("console-message", (event) => {
       if (
-        process.env.VELOOM_INTERACTIVE_SMOKE === "1" &&
-        process.argv.some((arg) => arg.startsWith("--user-data-dir="))
-      )
-        return;
-      setTimeout(() => {
+        typeof event.message === "string" &&
+        event.message.includes("Refused to") &&
+        event.message.includes("Content Security Policy")
+      ) {
+        smokeCspViolations++;
+      }
+    });
+    rt.mainWindow?.webContents.once("did-finish-load", () => {
+      void (async () => {
+        if (process.env.VELOOM_SMOKE_DEEP === "1" && rt.mainWindow && !rt.mainWindow.isDestroyed()) {
+          const probe = await rt.mainWindow.webContents.executeJavaScript(
+            `(async () => {
+              let cspEvents = 0;
+              window.addEventListener("securitypolicyviolation", () => { cspEvents++; });
+              const deadline = Date.now() + 3500;
+              let rootChildren = 0;
+              while (Date.now() < deadline) {
+                const el = document.getElementById("root");
+                rootChildren = el ? el.childElementCount : 0;
+                if (rootChildren > 0) break;
+                await new Promise((r) => setTimeout(r, 40));
+              }
+              const sandboxIsolated =
+                typeof window.require === "undefined" &&
+                typeof window.process === "undefined" &&
+                typeof window.veloom === "object" &&
+                window.veloom !== null;
+              const projects = await window.veloom.projects.list();
+              const prefs = await window.veloom.settings.getPreferences();
+              const budget = await window.veloom.settings.getBudgetStatus();
+              return {
+                rootMounted: rootChildren > 0,
+                rootChildren,
+                sandboxIsolated,
+                ipcProjectsOk: Array.isArray(projects),
+                ipcPreferencesOk: Boolean(prefs && typeof prefs.theme === "string"),
+                ipcBudgetOk: Boolean(budget && typeof budget.dailyExceeded === "boolean"),
+                rendererCspEvents: cspEvents,
+              };
+            })()`,
+            true
+          );
+          console.log(
+            `VELOOM_SMOKE_PROBE:${JSON.stringify({
+              ...probe,
+              cspViolations: smokeCspViolations + Number(probe?.rendererCspEvents ?? 0),
+            })}`
+          );
+        }
+        console.log("VELOOM_SMOKE_READY");
+        if (
+          process.env.VELOOM_INTERACTIVE_SMOKE === "1" &&
+          process.argv.some((arg) => arg.startsWith("--user-data-dir="))
+        ) {
+          return;
+        }
+        setTimeout(() => {
+          rt.isQuitting = true;
+          app.quit();
+        }, 400);
+      })().catch((error) => {
+        console.error("VELOOM_SMOKE_START_FAILED", error);
         rt.isQuitting = true;
-        app.quit();
-      }, 400);
+        app.exit(1);
+      });
     });
   }
 }
@@ -347,7 +405,7 @@ async function shutDown(): Promise<void> {
     veloomLogger.error("lifecycle", "关闭 Veloom 时发生错误", { error });
   }
   await settle(rt.canvasUpdates, "等待画布更新完成", 2000);
-  await shell.trashItem(rt.canvasRuntimeDir).catch(() => {});
+  await moveToSystemTrash(rt.canvasRuntimeDir).catch(() => {});
   try {
     rt.db?.close();
   } catch (error) {

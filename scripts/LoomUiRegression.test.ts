@@ -113,7 +113,7 @@ test("App shell wires unified single sidebar with Todo badge, manual todos, evid
   ]) {
     assert.ok(loomDetailSrc.includes(token), token);
   }
-  assert.match(proposal, /<DisclosureNotice body=.+risk=\{p.risk\}/);
+  assert.match(proposal, /<DisclosureNotice\s+body=[\s\S]+?risk=\{p\.risk\}/);
   const alert = renderToStaticMarkup(
     createElement(DisclosureNotice, {
       body: "个人信息",

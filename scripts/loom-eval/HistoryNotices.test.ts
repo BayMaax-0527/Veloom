@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFileSync, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { DatabaseSync } from "node:sqlite";
 import test, { type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -7,6 +7,7 @@ import { buildBrief, claimNotice } from "../../packages/context-loom/src/core/Br
 import { hash, iso } from "../../packages/context-loom/src/core/Contracts.js";
 import { CoreDatabase, databasePath } from "../../packages/context-loom/src/core/Database.js";
 import { Journal } from "../../packages/context-loom/src/core/Journal.js";
+import { moveToSystemTrash } from "../../packages/shared/src/SafeTrash.js";
 import { setUp } from "../fixtures/CoreHarness.js";
 import { samples, workspace } from "../fixtures/CoreSamples.js";
 import { labels } from "../fixtures/HistoryAnswers.js";
@@ -21,8 +22,8 @@ import { readHistory, type Receipt } from "./HistoryStore.js";
 function sample(t: TestContext) {
   const input = syntheticHistory(reviewDigest);
   const roots = new Set<string>();
-  t.after(() => {
-    if (process.platform === "darwin" && roots.size) execFileSync("/usr/bin/trash", [...roots]);
+  t.after(async () => {
+    for (const root of roots) await moveToSystemTrash(root);
   });
   const run = async (options: ReplayOptions = {}, group: Group = "ordinary", source?: ModelSource) => {
     const result = await replayGroup(input, source ?? offlineModel(input.plan, group), options);

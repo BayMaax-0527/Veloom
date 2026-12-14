@@ -33,10 +33,24 @@ function resolveManualChunk(id: string): string | undefined {
   return undefined;
 }
 
+const sharedSrcRoot = resolve(uiRoot, "../shared/src");
+
 export default defineConfig({
   root: uiRoot,
   base: "./",
   plugins: [react()],
+  resolve: {
+    alias: [
+      {
+        find: /^@veloom\/shared\/(.+?)(?:\.js)?$/,
+        replacement: `${sharedSrcRoot}/$1.ts`,
+      },
+      {
+        find: "@veloom/shared",
+        replacement: resolve(sharedSrcRoot, "Types.ts"),
+      },
+    ],
+  },
   build: {
     outDir: resolve(uiRoot, "../../dist/ui"),
     emptyOutDir: true,

@@ -12,7 +12,8 @@ import {
   invalidateProviderLaunchCache,
 } from "./AcpProviderLaunchRegistry.js";
 import { detectDesktopAcpProviders } from "./MainIpcCliAgents.js";
-import { engineSpawnEnv, type MainRuntime } from "./MainRuntime.js";
+import type { MainRuntime } from "./MainRuntime.js";
+import { engineSpawnEnv } from "./MainRuntimeEnv.js";
 import { collectOfficialKeysFromNames, shouldPreferOfficialOverGenericMcp } from "./StdioMcpPathResolver.js";
 import {
   discoverAntigravityPlugins,

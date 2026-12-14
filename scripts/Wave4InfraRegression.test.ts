@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -22,15 +21,14 @@ import {
   resolveModelThoughtLevels,
 } from "../packages/shared/src/ModelRegistry.js";
 import { checkRegexBaseline, MAX_CJK_REGEX_BASELINE } from "./CheckRegexBaseline.js";
+import { moveToSystemTrash } from "../packages/shared/src/SafeTrash.js";
 import { verifyReleaseReadiness } from "./VerifyReleaseEnv.js";
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
-function trashTempPath(targetPath: string): void {
+async function trashTempPath(targetPath: string): Promise<void> {
   if (!existsSync(targetPath)) return;
-  if (process.platform === "darwin" && existsSync("/usr/bin/trash")) {
-    execFileSync("/usr/bin/trash", [targetPath], { stdio: "ignore" });
-  }
+  await moveToSystemTrash(targetPath);
 }
 
 test("ModelRegistry resolves canonical IDs, aliases, provider prefixes, context windows, and USD cost", () => {
@@ -275,7 +273,7 @@ test("PlatformAdapter normalizes darwin, win32, and linux behaviors deterministi
   assert.equal(linux.defaultShell(), "/bin/bash");
 });
 
-test("VerifyReleaseEnv validates semver, strict signing credentials, HTTPS feed URLs, and tag parity", () => {
+test("VerifyReleaseEnv validates semver, strict signing credentials, HTTPS feed URLs, and tag parity", async () => {
   // Dev non-strict check against live repo succeeds with warnings when unsigned
   const devReport = verifyReleaseReadiness({ repoRoot: REPO_ROOT, target: "macos", strict: false, env: {} });
   assert.equal(devReport.status, "ok");
@@ -334,7 +332,7 @@ test("VerifyReleaseEnv validates semver, strict signing credentials, HTTPS feed 
     assert.equal(invalidPkg.status, "failed");
     assert.ok(invalidPkg.errors.some((e) => e.includes("Invalid semver")));
   } finally {
-    trashTempPath(tempDir);
+    await trashTempPath(tempDir);
   }
 });
 

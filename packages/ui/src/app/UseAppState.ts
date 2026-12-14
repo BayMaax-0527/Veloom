@@ -5,7 +5,6 @@ import { pushFloatingToast } from "../components/FloatingToast.js";
 import type {
   CanvasDraftRecord,
   ConversationOrganization,
-  ElicitationDecisionPayload,
   MessageRecord,
   ProjectRecord,
   PromptAttachment,
@@ -13,7 +12,7 @@ import type {
   ProviderId,
   ProviderInfo,
   SessionRecord,
-} from "../../../shared/src/Types.js";
+} from "@veloom/shared";
 import {
   DEFAULT_ORG,
   FALLBACK_PROVIDER_LABELS,
@@ -203,6 +202,9 @@ export function useAppState() {
 
   const stream = useChatStreamEvents({
     activeProjectId,
+    activeSessionId,
+    currentProviderId,
+    currentProviderConfig,
     activeProjectPathRef,
     activeSessionRef,
     searchQueryRef,
@@ -226,41 +228,17 @@ export function useAppState() {
     void window.veloom.quickInbox?.setActiveProject(activeProjectId).catch(() => {});
   }, [activeProjectId]);
 
-  const activeLiveTurn = activeSessionId ? (stream.liveTurns[activeSessionId] ?? null) : null;
-  const isStreaming = activeLiveTurn !== null;
-  const streamingSessionId = useMemo(() => Object.keys(stream.liveTurns)[0] ?? null, [stream.liveTurns]);
-  const pendingPermission = activeSessionId
-    ? (stream.pendingPermissionsBySession[activeSessionId]?.[0] ?? null)
-    : null;
-  const pendingElicitationQueue = activeSessionId
-    ? (stream.pendingElicitationsBySession[activeSessionId] ?? [])
-    : [];
-  const pendingElicitation = pendingElicitationQueue[0] ?? null;
-  const pendingElicitationCount = pendingElicitationQueue.length;
-  const activeUsage = activeSessionId ? (stream.sessionUsages[activeSessionId] ?? null) : null;
-
-  const handleElicitationDecision = useCallback(
-    async (requestId: string, decision: ElicitationDecisionPayload) => {
-      const target =
-        pendingElicitationQueue.find((item) => item.requestId === requestId) ?? pendingElicitation;
-      if (!target || target.requestId !== requestId) return;
-      const { sessionId } = target;
-      const res = await window.veloom.chat.respondElicitation(requestId, decision, sessionId);
-      if (!res?.ok) {
-        throw new Error("提交响应失败，请重试");
-      }
-      stream.setPendingElicitationsBySession((prev) => {
-        const queue = prev[sessionId];
-        if (!queue) return prev;
-        const remaining = queue.filter((item) => item.requestId !== requestId);
-        const next = { ...prev };
-        if (remaining.length === 0) delete next[sessionId];
-        else next[sessionId] = remaining;
-        return next;
-      });
-    },
-    [pendingElicitation, pendingElicitationQueue, stream.setPendingElicitationsBySession]
-  );
+  const {
+    activeLiveTurn,
+    isStreaming,
+    streamingSessionId,
+    pendingPermission,
+    pendingElicitation,
+    pendingElicitationCount,
+    activeUsage,
+    handleElicitationDecision,
+    hasNativeCompactCommand,
+  } = stream;
 
   const nav = useAppNavigation({
     navTab,
@@ -405,14 +383,6 @@ export function useAppState() {
     setMessages,
     setShowJumpBottom: scroll.setShowJumpBottom,
   });
-
-  const activeAvailableCommands =
-    activeSessionId && stream.commandsBySession[activeSessionId]?.providerId === currentProviderId
-      ? stream.commandsBySession[activeSessionId]!.commands
-      : (currentProviderConfig?.commands ?? []);
-  const hasNativeCompactCommand =
-    !currentProviderId.startsWith("api:") &&
-    activeAvailableCommands.some((cmd) => cmd.name.trim().replace(/^\/+/, "").toLowerCase() === "compact");
 
   const chatMemory = useChatSessionMemory({
     visibleModelId,

@@ -2,7 +2,8 @@ import { dialog } from "electron";
 import { z } from "zod";
 import { detectProviders, type DetectProvidersOptions } from "../../../packages/acp-gateway/src/Index.js";
 import type { CliInstallRequest, ProviderInfo } from "../../../packages/shared/src/Types.js";
-import { buildCliSpawnEnv, type MainRuntime } from "./MainRuntime.js";
+import type { MainRuntime } from "./MainRuntime.js";
+import { buildCliSpawnEnv } from "./MainRuntimeEnv.js";
 import { createScopedIpcRegistrar } from "./SecureIpc.js";
 
 export async function detectDesktopAcpProviders(

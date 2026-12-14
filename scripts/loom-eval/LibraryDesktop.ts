@@ -7,7 +7,7 @@
  * renderer, preload, IPC, worker, SQLite, exporter and readback are unmodified.
  */
 import assert from "node:assert/strict";
-import { execFileSync, spawn } from "node:child_process";
+import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   existsSync,
@@ -24,6 +24,7 @@ import { isAbsolute, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
+import { moveToSystemTrash } from "../../packages/shared/src/SafeTrash.js";
 import { newParagraph, newTitle, withReplay, type LocalReplay } from "./LibraryDesktopFixture.js";
 
 const tree = realpathSync(fileURLToPath(new URL("../..", import.meta.url)));
@@ -207,7 +208,7 @@ async function run(args: string[]) {
     console.log(JSON.stringify({ calls, database }));
   } finally {
     assert.equal(realpathSync(root), root);
-    execFileSync("/usr/bin/trash", [root]);
+    await moveToSystemTrash(root);
     assert.ok(!existsSync(root));
     console.log("临时数据库、配置、导出文件与启动器已移入废纸篓");
   }

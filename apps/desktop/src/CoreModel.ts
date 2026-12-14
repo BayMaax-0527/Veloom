@@ -430,7 +430,8 @@ export async function coreCompletion(
       });
     } catch (error) {
       signal.throwIfAborted();
-      if (error instanceof CircuitOpenError) throw error;
+      if (error instanceof CircuitOpenError || (error instanceof Error && error.name === "CoreBudgetError"))
+        throw error;
       throw new Error("模型连接失败，请核对服务地址和网络");
     }
   };

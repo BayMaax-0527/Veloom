@@ -6,7 +6,8 @@ import {
   prepareInteractiveProviderLaunch,
 } from "./AcpProviderLaunchRegistry.js";
 import { detectDesktopAcpProviders } from "./MainIpcCliAgents.js";
-import { closeLiveSession, engineSpawnEnv, type MainRuntime } from "./MainRuntime.js";
+import type { MainRuntime } from "./MainRuntime.js";
+import { closeLiveSession, engineSpawnEnv } from "./MainRuntimeEnv.js";
 import { invalidateProviderMentionCache } from "./ProviderMentionContext.js";
 
 const STARTUP_SCAN_DELAY_MS = 1_500;

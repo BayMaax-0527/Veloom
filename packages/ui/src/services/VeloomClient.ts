@@ -8,8 +8,8 @@ import type {
   UsageRange,
   UsageStatsSummary,
   VeloomApi,
-} from "../../../shared/src/Types.js";
-import type { CoreState } from "../../../shared/src/LoomCoreTypes.js";
+} from "@veloom/shared";
+import type { CoreState } from "@veloom/shared/LoomCoreTypes";
 
 let injectedClient: VeloomApi | null = null;
 

@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState } from "react";
-import { applyStreamEventToBlocks } from "../../../shared/src/Timeline.js";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { applyStreamEventToBlocks } from "@veloom/shared/Timeline.js";
 import type {
   AvailableCommandItem,
   CanvasDraftRecord,
+  ElicitationDecisionPayload,
   ElicitationRequestPayload,
   MessageRecord,
   PermissionRequestPayload,
@@ -12,11 +13,14 @@ import type {
   ScheduledTaskRunRecord,
   SessionRecord,
   UsageInfo,
-} from "../../../shared/src/Types.js";
+} from "@veloom/shared";
 import type { AppNavTab, InlineAiTaskState, LiveTurnState } from "./AppTypes.js";
 
 export interface UseChatStreamEventsParams {
   activeProjectId: string | null;
+  activeSessionId: string | null;
+  currentProviderId: ProviderId;
+  currentProviderConfig: ProviderConfigState | null;
   activeProjectPathRef: React.MutableRefObject<string | undefined>;
   activeSessionRef: React.MutableRefObject<string | null>;
   searchQueryRef: React.MutableRefObject<string>;
@@ -39,6 +43,9 @@ export interface UseChatStreamEventsParams {
 export function useChatStreamEvents(params: UseChatStreamEventsParams) {
   const {
     activeProjectId,
+    activeSessionId,
+    currentProviderId,
+    currentProviderConfig,
     activeProjectPathRef,
     activeSessionRef,
     searchQueryRef,
@@ -364,6 +371,48 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
     return unsub;
   }, [activeProjectId]);
 
+  const activeLiveTurn = activeSessionId ? (liveTurns[activeSessionId] ?? null) : null;
+  const isStreaming = activeLiveTurn !== null;
+  const streamingSessionId = useMemo(() => Object.keys(liveTurns)[0] ?? null, [liveTurns]);
+  const pendingPermission = activeSessionId
+    ? (pendingPermissionsBySession[activeSessionId]?.[0] ?? null)
+    : null;
+  const pendingElicitationQueue = activeSessionId
+    ? (pendingElicitationsBySession[activeSessionId] ?? [])
+    : [];
+  const pendingElicitation = pendingElicitationQueue[0] ?? null;
+  const pendingElicitationCount = pendingElicitationQueue.length;
+  const activeUsage = activeSessionId ? (sessionUsages[activeSessionId] ?? null) : null;
+
+  const handleElicitationDecision = useCallback(
+    async (requestId: string, decision: ElicitationDecisionPayload) => {
+      const target =
+        pendingElicitationQueue.find((item) => item.requestId === requestId) ?? pendingElicitation;
+      if (!target || target.requestId !== requestId) return;
+      const { sessionId } = target;
+      const res = await window.veloom.chat.respondElicitation(requestId, decision, sessionId);
+      if (!res?.ok) throw new Error("提交响应失败，请重试");
+      setPendingElicitationsBySession((prev) => {
+        const queue = prev[sessionId];
+        if (!queue) return prev;
+        const remaining = queue.filter((item) => item.requestId !== requestId);
+        const next = { ...prev };
+        if (remaining.length === 0) delete next[sessionId];
+        else next[sessionId] = remaining;
+        return next;
+      });
+    },
+    [pendingElicitation, pendingElicitationQueue]
+  );
+
+  const activeAvailableCommands =
+    activeSessionId && commandsBySession[activeSessionId]?.providerId === currentProviderId
+      ? commandsBySession[activeSessionId]!.commands
+      : (currentProviderConfig?.commands ?? []);
+  const hasNativeCompactCommand =
+    !currentProviderId.startsWith("api:") &&
+    activeAvailableCommands.some((cmd) => cmd.name.trim().replace(/^\/+/, "").toLowerCase() === "compact");
+
   return {
     liveTurns,
     sessionUsages,
@@ -374,5 +423,14 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
     commandsBySession,
     fileChangedSignal,
     latestScheduleRun,
+    activeLiveTurn,
+    isStreaming,
+    streamingSessionId,
+    pendingPermission,
+    pendingElicitation,
+    pendingElicitationCount,
+    activeUsage,
+    handleElicitationDecision,
+    hasNativeCompactCommand,
   };
 }

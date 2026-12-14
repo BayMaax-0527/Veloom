@@ -27,17 +27,20 @@
 每次提交前必须执行并通过以下校验（本地已配置 `.githooks/pre-commit` 极速拦截，首次克隆可执行 `npm run prepare` 激活）：
 
 ```bash
-npm run check:rules     # 铁则 + 视觉设计系统（含 WCAG AA）+ 架构边界 + 中文正则燃尽守卫
-npm run check:regex     # 查看中文启发式正则 Top 10 热点燃尽报告
-npm run lint            # Biome 静态分析（TS/TSX/React/A11y/CSS 零 error）
-npm run typecheck       # 全量及 7 个环境隔离 workspace TypeScript 类型检查
-npm run build           # 后端与前端完整构建
-npm run release:preflight # 发布环境、版本号与跨平台签名凭据预检
-npm run test:ui         # 前端原语与组件 Vitest + Testing Library 交互测试
-npm run test:e2e        # 真实构建产物 Electron 无头冒烟 E2E（Preload/窗口/退出）
-npm run visual:baseline # 无头 Electron 亮/暗 18 场景真实组件溢出、等高与像素基线校验
-npm run test:loom-eval  # 脉络离线回放与录制重放评测
-npm run test:audit      # 全量回归测试（内含铁则/视觉/架构自动化守卫）
+npm run check:rules        # 铁则(AST禁永久删除) + 视觉(含WCAG AA/JSX内联) + 架构单向棘轮(桌面0环) + 正则/告警燃尽 + 文档真源校验
+npm run check:supply-chain # 离线锁文件 HTTPS/哈希完整性、开源许可证合规与 GitHub Actions 最小权限校验
+npm run format:check       # Biome 全仓代码格式零漂移门禁
+npm run lint               # Biome 静态分析（TS/TSX/React/A11y/CSS 零 error）
+npm run typecheck          # 全量及 8 个环境隔离 tsconfig TypeScript 类型检查
+npm run build              # 后端与前端完整构建
+npm run check:bundle       # 桌面主包/Worker/Preload 与前端 JS/CSS chunk 体积预算门禁
+npm run release:preflight  # 发布环境、版本号与跨平台签名凭据预检
+npm run bench:scale        # 10,000 条消息 + 2,000 条脉络记录 SQLite WAL P95 延迟与内存增量基准压测
+npm run test:ui            # 前端原语与组件 Vitest + Testing Library 交互测试
+npm run test:e2e           # 真实构建产物 Electron 深度无头 E2E（React 挂载/Preload->SecureIpc->SQLite 往返/沙箱隔离/0 CSP 违规）
+npm run visual:baseline    # 无头 Electron 亮/暗 18 场景真实组件溢出、BoundingBox 几何不变量与像素基线校验
+npm run test:loom-eval     # 脉络离线回放与录制重放评测
+npm run test:audit         # 全量回归测试（内含铁则/视觉/架构/IPC契约/规模压测守卫）
 ```
 
 ## 其他协作约束

@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { renameSync } from "node:fs";
 import { lstat, mkdir, readFile, readdir, rename, symlink, writeFile } from "node:fs/promises";
@@ -17,6 +16,7 @@ import {
   isLoomExport,
   type ExportRequest,
 } from "../packages/shared/src/LoomExport.js";
+import { moveToSystemTrash } from "../packages/shared/src/SafeTrash.js";
 import { setUp, task } from "./fixtures/CoreHarness.js";
 import { fixtureModel } from "./fixtures/CoreReplay.js";
 import { isolatedRoot, noon, original, owner, workspace } from "./fixtures/CoreSamples.js";
@@ -140,7 +140,7 @@ test("D Markdown export copies only the committed revision and never writes edit
   await rename(path, moved);
   await writeFile(moved, "外部修改");
   assert.equal(kernel.digest(), before);
-  if (process.platform === "darwin") execFileSync("/usr/bin/trash", [moved]);
+  if (process.platform === "darwin") await moveToSystemTrash(moved);
   assert.equal(kernel.digest(), before);
   assert.equal(kernel.docs.history(d.id).at(-1)?.body, body);
   const old = await exportDocuments(rt, selection([d]), read);
