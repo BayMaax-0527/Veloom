@@ -24,6 +24,15 @@ export class ProviderConfigCache {
     return scope;
   }
 
+  anyState(providerId: ProviderId): ProviderConfigState | null {
+    const projects = this.projectsByProvider.get(providerId);
+    if (!projects) return null;
+    for (const entry of projects.values()) {
+      if (entry.state) return entry.state;
+    }
+    return null;
+  }
+
   delete(providerId: ProviderId): void {
     this.projectsByProvider.delete(providerId);
   }

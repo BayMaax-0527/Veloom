@@ -9,11 +9,17 @@ import { expandSearchBinDirs, resolveExecutable } from "../../../packages/acp-ga
 import { ConnectorIssue, ensure, type Session } from "./CoreConnectorSession.js";
 
 const limit = 2 * 1024 * 1024;
-const shellOrInstaller = /^(?:bash|sh|zsh|fish|dash|cmd|powershell|pwsh|env|sudo|osascript|npx|npm|bunx|uv|uvx|pipx|yarn|pnpm|xargs|open|curl|wget|ssh|rundll32|wscript|cscript|mshta)(?:\.(?:exe|cmd|bat))?$/i;
+const blockedShell = /^(?:bash|sh|zsh|fish|dash|cmd|powershell|pwsh|env|sudo|osascript|xargs|open|curl|wget|ssh|rundll32|wscript|cscript|mshta)(?:\.(?:exe|cmd|bat))?$/i;
+const packageRunner = /^(?:npx|npm|bunx|uv|uvx|pipx|yarn|pnpm)(?:\.(?:exe|cmd|bat))?$/i;
 const interpreter = /^(?:node(?:js)?|python(?:\d(?:\.\d+)?)?|ruby|perl|bun|deno)(?:\.exe)?$/i;
 const unsafeEnv = /^(?:__proto__|prototype|constructor|PATH|PATHEXT|HOME|USERPROFILE|SHELL|COMSPEC|BASH_ENV|ENV|NODE_.*|LD_.*|DYLD_.*|ELECTRON_.*|PYTHON.*|RUBY.*|PERL.*|NPM_.*|GIT_.*)$/i;
 const PROXY_ENV_KEYS = ["HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "no_proxy", "all_proxy"] as const;
 const shellValue = /[\0\r\n]|\$\{|\{\{|^enc:v1:|^•+$|^\(\)/;
+const SAFE_MODULE_NAME = /^[a-zA-Z_][a-zA-Z0-9_.-]{0,120}$/;
+
+export interface ProgramOptions {
+  allowPackageRunners?: boolean;
+}
 
 export function configuredValue(value: unknown) {
   return typeof value === "string" && !!value.trim() && !shellValue.test(value);
@@ -34,7 +40,13 @@ async function identity(file: string) {
   return { path, stamp: hash(path, info.dev, info.ino, info.size, info.ctimeMs, info.mtimeMs) };
 }
 
-export async function program(command: string, args: string[] = [], env: Record<string,string> = {}, search: string[] = []) {
+export async function program(
+  command: string,
+  args: string[] = [],
+  env: Record<string, string> = {},
+  search: string[] = [],
+  options: ProgramOptions = {}
+) {
   checkedEnv(env);
   ensure(configuredValue(command) && (isAbsolute(command) || !/[\\/]/.test(command)), "请配置可用的本地插件程序");
   ensure(args.length <= 64 && args.every(arg => configuredValue(arg) && arg.length <= 4096), "插件启动参数无效");
@@ -44,14 +56,25 @@ export async function program(command: string, args: string[] = [], env: Record<
   ensure(binary && isAbsolute(binary), "找不到已安装的插件程序");
   const resolved = await identity(binary);
   const names = [basename(binary), basename(resolved.path)];
-  ensure(!names.some(n => shellOrInstaller.test(n) || /\.(?:cmd|bat)$/i.test(n)),
-    "脉络不运行安装器和命令解释器，请先安装并配置本地服务程序");
+  ensure(!names.some(n => blockedShell.test(n) || /\.(?:cmd|bat)$/i.test(n)),
+    "脉络不运行命令解释器或系统脚本，请配置具体的本地服务程序");
+  const isRunner = names.some(n => packageRunner.test(n));
+  if (isRunner) {
+    ensure(options.allowPackageRunners === true, "脉络不运行安装器和命令解释器，请先安装并配置本地服务程序");
+    // Block arbitrary shell subcommands via npx -c / --call / npm run-script
+    ensure(!args.some(a => /^(?:-c|--call|exec|eval)$/i.test(a.trim())), "不允许通过包运行器执行任意 Shell 表达式");
+  }
   let script;
   if (names.some(n => interpreter.test(n))) {
-    ensure(args[0] && isAbsolute(args[0]), "本地插件需要指定固定的脚本文件");
-    script = await identity(args[0]);
-    args = [script.path, ...args.slice(1)];
-  } else {
+    if (args[0] === "-m" && args[1] && SAFE_MODULE_NAME.test(args[1])) {
+      // Allow safe Python/runtime module launch (e.g. `python3 -m mcp_server_foo`) without inline code eval
+      ensure(!args.some(a => /^(?:-c|-e|--eval)$/i.test(a)), "不允许执行内联解释器代码");
+    } else {
+      ensure(args[0] && isAbsolute(args[0]), "本地插件需要指定固定的脚本文件或模块名");
+      script = await identity(args[0]);
+      args = [script.path, ...args.slice(1)];
+    }
+  } else if (!isRunner) {
     const physical = resolved.path.replaceAll("\\", "/");
     ensure(!/^(?:\/(?:usr\/)?s?bin|\/System|[A-Z]:\/Windows\/(?:System32|SysWOW64))\//i.test(physical),
       "系统工具不可作为本地插件服务启动");

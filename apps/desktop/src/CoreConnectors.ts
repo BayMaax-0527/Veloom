@@ -1,16 +1,22 @@
 import { hash, key, type Binding, type ReadIndex, type ReadPage } from "../../../packages/context-loom/src/core/Contracts.js";
+import { windowStart } from "../../../packages/context-loom/src/core/Journal.js";
 import type { McpReadServer } from "../../../packages/config-store/src/StoreMcp.js";
 import { connectorReadGrantSchema, type ConnectorChangeSet, type ConnectorReadGrant, type ConnectorReadOption } from "../../../packages/shared/src/ConnectorReadTypes.js";
 import type { PluginManifest } from "../../../packages/shared/src/PluginMarketplaceTypes.js";
-import { openCli, prepareCli, type CliTarget } from "./CoreConnectorCli.js";
+import { AUTONOMOUS_SKILLS_TOOL, openCli, prepareCli, type CliTarget } from "./CoreConnectorCli.js";
 import { openMcp, prepareMcp, validateMcp, verifyMcpToken, type McpTarget } from "./CoreConnectorMcp.js";
 import { historicalDetail, metadata, readRows } from "./CoreConnectorRows.js";
+import {
+  loadSkillGuidesForCli,
+  runAutonomousCliCollection,
+  type AutonomousCollectorComplete,
+} from "./CoreAutonomousSensor.js";
 import { bindingFor, ensure, issueText, publicIssue, Session,
   type Capability, type ConnectorGuard, type ConnectorHost, type Instance } from "./CoreConnectorSession.js";
 
 export type { ConnectorChangeSet, ConnectorReadGrant, ConnectorReadOption };
 type Target = CliTarget | McpTarget;
-type Entry = Omit<Instance, "local"> & { plugin?: PluginManifest; server?: McpReadServer };
+type Entry = Omit<Instance, "local"> & { plugin?: PluginManifest; server?: McpReadServer; hasSkills?: boolean };
 const mcpInstance = (id: string, source: McpReadServer["source"]) => "mcp:" + key("mcp", source, id);
 function label(name: string, id: string) {
   const visible = (v: string) => v.replace(/[\p{Cc}\p{Cf}]/gu, "").replace(/https?:\/\/\S+/gi, "插件").slice(0, 120);
@@ -23,7 +29,13 @@ async function catalog(rt: ConnectorHost, selected: string[], cliOnly = false) {
     ? await store.listMcpServersForRead((id, source) => selected.includes(mcpInstance(id, source))) : await store.listMcpServers();
   const entries: Entry[] = [];
   for (const plugin of plugins) {
-    if (plugin.cli) entries.push({ instance: "cli:" + key("cli", plugin.id), kind: "cli", plugin, label: label(plugin.name, plugin.id) });
+    if (plugin.cli) {
+      const guides = await loadSkillGuidesForCli(rt, plugin).catch(() => []);
+      entries.push({
+        instance: "cli:" + key("cli", plugin.id), kind: "cli", plugin,
+        hasSkills: guides.length > 0, label: label(plugin.name, plugin.id),
+      });
+    }
   }
   for (const server of servers) {
     if (!server.enabled) continue;
@@ -37,8 +49,9 @@ async function catalog(rt: ConnectorHost, selected: string[], cliOnly = false) {
 }
 function basic(entry: Entry, entries: Entry[], masked: boolean) {
   ensure(entries.filter(e => e.instance === entry.instance).length === 1, "插件实例标识重复");
-  if (entry.kind === "cli") ensure(entry.plugin?.senseSources?.length, "此插件尚未声明可独立读取的来源");
-  else {
+  if (entry.kind === "cli") {
+    ensure(entry.plugin?.senseSources?.length || entry.hasSkills, "此插件尚未声明可独立读取的来源或本地技能");
+  } else {
     const server = entry.server!;
     ensure(server.source !== "plugin" || entry.plugin, "无法确认 MCP 服务所属插件");
     validateMcp(server, masked);
@@ -63,9 +76,13 @@ function checkGrant(target: Target, grant: ConnectorReadGrant) {
     "插件、凭据或读取范围已改变，请重新核对授权");
   let label = grant.tool;
   if (target.kind === "cli") {
-    const spec = target.specs.find(s => s.senseId === grant.tool);
-    ensure(spec, "原只读声明已不可用");
-    label = spec.label;
+    if (grant.tool === AUTONOMOUS_SKILLS_TOOL) {
+      label = `技能自主只读采集（${target.skillGuides.length} 项技能）`;
+    } else {
+      const spec = target.specs.find(s => s.senseId === grant.tool);
+      ensure(spec, "原只读声明已不可用");
+      label = spec.label;
+    }
   }
   return target.label + " · " + grant.account + " · " + label;
 }
@@ -194,12 +211,60 @@ async function selectedCapability(binding: Binding, input: ConnectorReadGrant, u
   return capability;
 }
 
-export async function* readConnector(rt: ConnectorHost, binding: Binding, grant: ConnectorReadGrant, until: string,
-  signal: AbortSignal, known: ReadIndex = [], guard?: ConnectorGuard, priority?: string[]): AsyncGenerator<ReadPage> {
+export async function* readConnector(
+  rt: ConnectorHost,
+  binding: Binding,
+  grant: ConnectorReadGrant,
+  until: string,
+  signal: AbortSignal,
+  known: ReadIndex = [],
+  guard?: ConnectorGuard,
+  priority?: string[],
+  autonomous?: { complete: AutonomousCollectorComplete; ownerName?: string }
+): AsyncGenerator<ReadPage> {
   const run = operation(rt, grant.instance, signal, false, grant, guard);
   const { session } = run;
   try {
     const capability = await selectedCapability(binding, grant, until, run);
+    if (capability.autonomous) {
+      ensure(autonomous?.complete, "技能自主只读采集需要可用的推理模型，请先在模型设置中配置引擎");
+      const from = windowStart(until);
+      const { items, gaps } = await runAutonomousCliCollection({
+        binding,
+        programSpec: capability.autonomous.program,
+        commandBase: capability.autonomous.commandBase,
+        profile: capability.autonomous.profile,
+        profileFlag: capability.autonomous.profileFlag,
+        ownerName: autonomous.ownerName,
+        guides: capability.autonomous.guides,
+        from,
+        until,
+        session,
+        complete: autonomous.complete,
+      });
+      const hints = new Map(known.map(item => [item.object, item]));
+      const freshItems = [];
+      const unchanged: string[] = [];
+      for (const item of items) {
+        const prev = hints.get(item.object);
+        if (prev?.version === item.version) unchanged.push(prev.id);
+        else freshItems.push(item);
+      }
+      await session.verify();
+      yield {
+        source: binding.source,
+        fingerprint: binding.fingerprint,
+        cursor: "",
+        next: "",
+        from,
+        until,
+        items: freshItems,
+        unchanged,
+        gaps,
+        complete: gaps.length === 0,
+      };
+      return;
+    }
     for await (const page of readRows(capability, binding, until, known, session, priority)) {
       session.check();
       yield page;

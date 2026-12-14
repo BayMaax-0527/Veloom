@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { coreApiTarget } from "./CoreEngineEndpoint.js";
 import { check, hash, type Request } from "../../../packages/context-loom/src/core/Contracts.js";
-import type { ApiProviderProfile, AppPreferences } from "../../../packages/shared/src/CoreTypes.js";
+import type { ApiProviderProfile, AppPreferences, ProviderInfo } from "../../../packages/shared/src/CoreTypes.js";
 
 type Preferences = Pick<AppPreferences, "defaultProviderId" | "defaultModelId" | "defaultThoughtLevel" |
   "loomBackgroundProviderId" | "loomBackgroundModelId"> & {
@@ -14,7 +14,9 @@ type Preferences = Pick<AppPreferences, "defaultProviderId" | "defaultModelId" |
 /** Host only. The worker receives the selected model IDs and the engine identity, never a route. */
 export interface CoreRoute {
   provider: string;
+  kind?: "api" | "acp";
   profile?: ApiProviderProfile;
+  acpProvider?: ProviderInfo;
   model: string;
   thoughtLevel: string | null;
   engine: string;
@@ -22,19 +24,53 @@ export interface CoreRoute {
 }
 type CorePlan = Omit<CoreRoute, "provider"> & { provider: string | null; primaryEngine?: string; light?: CoreRoute };
 
-function unavailable(provider: string, profile: ApiProviderProfile | undefined, model: string) {
-  if (!provider) return "请在设置中选择脉络引擎和模型";
-  // Neither the agent's read-only mode nor an empty MCP list proves that native tools are disabled.
-  if (provider === "codex") return "Codex 后台推理受限，无法核实实际响应型号和工具关闭状态。已保留选择，未自动切换模型。";
-  if (provider === "antigravity") return "Agy 后台推理受限，无法确认已禁用全部工具。已保留选择，未自动切换模型。";
+function unavailableApi(profile: ApiProviderProfile | undefined, model: string) {
   if (!profile) return "所选模型接口不可用，请在设置中核对启用状态和实例，未自动切换模型。";
   try { coreApiTarget(profile, model); }
   catch (error) { return error instanceof Error ? error.message : "请核对模型接口配置"; }
 }
 
+function unavailableAcp(provider: string, acpProvider: ProviderInfo | undefined) {
+  if (!acpProvider) {
+    return `所选 CLI 引擎「${provider}」未安装或未就绪，请在模型设置中核对安装与登录状态，未自动切换模型。`;
+  }
+  if (!acpProvider.ready || !acpProvider.launchCommand) {
+    return `CLI 引擎「${acpProvider.label}」尚未就绪，请在模型设置中核对安装、适配器或登录状态，未自动切换模型。`;
+  }
+  return undefined;
+}
+
 /** A model list is a picker, not a whitelist. Effort follows the default only for that exact instance and model. */
 function route(prefs: Preferences, profiles: readonly ApiProviderProfile[], provider: string,
-  modelId?: string | null, effort?: string | null): CoreRoute {
+  modelId?: string | null, effort?: string | null, acpProviders?: readonly ProviderInfo[]): CoreRoute {
+  if (!provider) {
+    return { provider: "", model: "", thoughtLevel: null, engine: hash("", "", null), unavailable: "请在设置中选择脉络引擎和模型" };
+  }
+  if (!provider.startsWith("api:")) {
+    const acpProvider = acpProviders?.find(p => p.id === provider);
+    const model = modelId?.trim() || "default";
+    const matches = provider === prefs.defaultProviderId && (!modelId || modelId === prefs.defaultModelId);
+    const thoughtLevel = effort || (matches ? prefs.defaultThoughtLevel : null);
+    const engine = hash(
+      "acp",
+      provider,
+      model,
+      thoughtLevel,
+      acpProvider?.ready ?? false,
+      acpProvider?.cliPath ?? null,
+      acpProvider?.launchCommand ?? null,
+      acpProvider?.launchArgs ?? []
+    );
+    return {
+      provider,
+      kind: "acp",
+      acpProvider,
+      model,
+      thoughtLevel,
+      engine,
+      unavailable: unavailableAcp(provider, acpProvider),
+    };
+  }
   const candidates = profiles.filter(p => "api:" + p.id === provider);
   // Snapshot the selected credentials. An in-place edit must not also rewrite the previous grant.
   const item = candidates.length === 1 && candidates[0].enabled ? candidates[0] : undefined;
@@ -44,16 +80,23 @@ function route(prefs: Preferences, profiles: readonly ApiProviderProfile[], prov
   const matches = provider && model && provider === prefs.defaultProviderId && model === (prefs.defaultModelId || fallback);
   const thoughtLevel = effort || (matches ? prefs.defaultThoughtLevel : null);
   const engine = hash(provider, model, thoughtLevel, profile?.enabled, profile?.baseUrl, profile?.protocol);
-  return { provider, profile, model, thoughtLevel, engine, unavailable: unavailable(provider, profile, model) };
+  return { provider, kind: "api", profile, model, thoughtLevel, engine, unavailable: unavailableApi(profile, model) };
 }
 
-export function coreProvider(prefs: Preferences, profiles: readonly ApiProviderProfile[]): CorePlan {
-  const autoFallback = profiles.find((p) => p.enabled && !p.credentialsUnavailable);
+export function coreProvider(
+  prefs: Preferences,
+  profiles: readonly ApiProviderProfile[],
+  acpProviders?: readonly ProviderInfo[]
+): CorePlan {
+  const autoFallback = prefs.defaultProviderId === undefined
+    ? profiles.find((p) => p.enabled && !p.credentialsUnavailable)
+    : undefined;
   const provider = prefs.loomBackgroundProviderId || prefs.defaultProviderId || (autoFallback ? "api:" + autoFallback.id : null);
   const primary = route(prefs, profiles, provider ?? "",
-    prefs.loomBackgroundProviderId ? prefs.loomBackgroundModelId : prefs.defaultModelId, prefs.loomBackgroundThoughtLevel);
+    prefs.loomBackgroundProviderId ? prefs.loomBackgroundModelId : prefs.defaultModelId,
+    prefs.loomBackgroundThoughtLevel, acpProviders);
   if (!prefs.loomLightProviderId) return { ...primary, provider };
-  const light = route(prefs, profiles, prefs.loomLightProviderId, prefs.loomLightModelId, prefs.loomLightThoughtLevel);
+  const light = route(prefs, profiles, prefs.loomLightProviderId, prefs.loomLightModelId, prefs.loomLightThoughtLevel, acpProviders);
   const unavailable = primary.unavailable ?? (light.unavailable && "初筛模型不可用。" + light.unavailable);
   return { ...primary, provider, light, primaryEngine: primary.engine, engine: hash(primary.engine, light.engine), unavailable };
 }

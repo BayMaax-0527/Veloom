@@ -3,6 +3,9 @@ import type { McpReadFilter, McpReadServer } from "../../../packages/config-stor
 import type { Renewal } from "../../../packages/config-store/src/StoreMcpRenewal.js";
 import { connectorReadGrantSchema, type ConnectorReadGrant, type ConnectorReadOption } from "../../../packages/shared/src/ConnectorReadTypes.js";
 import type { McpServerConfig, PluginManifest, PluginSenseSourceSpec } from "../../../packages/shared/src/PluginMarketplaceTypes.js";
+import type { SkillInfo } from "../../../packages/shared/src/Types.js";
+import type { Program } from "./CoreConnectorProcess.js";
+import type { SkillGuideEntry } from "./CoreAutonomousSensor.js";
 
 export interface ConnectorHost {
   dataDir: string;
@@ -11,6 +14,7 @@ export interface ConnectorHost {
   configStore: {
     listPlugins(): Promise<PluginManifest[]>;
     listMcpServers(): Promise<McpServerConfig[]>;
+    listSkills?(projectPath?: string): Promise<SkillInfo[]>;
     /** Local sealed configuration only. Never refresh an unrelated OAuth grant here. */
     listMcpServersForRead?(select?: McpReadFilter): Promise<McpReadServer[]>;
     renewMcpServerForRead?(id: string, identity: string, signal: AbortSignal): Promise<Renewal>;
@@ -35,6 +39,14 @@ export interface Capability {
   scope?: string;
   /** Include any independent auth probes required by the next command. */
   cost?: number;
+  /** Present for Skill-guided autonomous read-only CLI collection capabilities. */
+  autonomous?: {
+    commandBase: string;
+    program: Program;
+    profile?: string;
+    profileFlag?: string;
+    guides: SkillGuideEntry[];
+  };
   list(input: Query): Promise<unknown>;
   detail?(itemId: string, input: Query): Promise<unknown>;
 }

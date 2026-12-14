@@ -93,6 +93,13 @@ export function LoomConfigModal({ state, section, date, refreshSignal, onSaved, 
                 <label className="vl-setting-label">职责<input placeholder="例如，项目负责人" maxLength={180} value={form.role}
                   onChange={e => patch({ role: e.target.value })}/></label>
               </div>
+              {!form.name.trim() && options.suggestedIdentity && <div className="vl-settings-row">
+                <small>已从「{options.suggestedIdentity.source}」自动检测到身份：{options.suggestedIdentity.name}{options.suggestedIdentity.role ? `（${options.suggestedIdentity.role}）` : ""}</small>
+                <button type="button" className="vl-modal-pill-btn" onClick={() => patch({
+                  name: options.suggestedIdentity!.name,
+                  ...(options.suggestedIdentity!.role && !form.role.trim() ? { role: options.suggestedIdentity!.role } : {}),
+                })}>一键填入</button>
+              </div>}
               <label className="vl-settings-row lc-rules"><span className="vl-setting-label">需要遵守的规则</span><textarea aria-label="需要遵守的规则" aria-describedby="loom-mail-rule" placeholder="例如，实名名册不发群" rows={2} maxLength={2000} value={form.rules}
                 onChange={e => patch({ rules: e.target.value })}/>
                 <small id="loom-mail-rule">单独写一行“禁止发送邮件”可阻止脉络签发回信。一般保密提醒不影响生成草稿。</small></label>
