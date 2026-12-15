@@ -83,6 +83,7 @@ export interface OfficePreviewData {
   kind: "pdf" | "word" | "ppt";
   pdfBase64?: string;
   libreOfficeUsed?: boolean;
+  pdfCjkDegraded?: boolean;
   wordBlocks?: WordBlockPreview[];
   pptSlides?: PptSlidePreview[];
   aspectRatio?: number;
@@ -428,6 +429,15 @@ export type StreamEvent =
   | { type: "draft_updated"; draft: CanvasDraftRecord }
   | { type: "file_changed"; filePath: string }
   | { type: "browser_open_url"; url: string }
+  | {
+      type: "browser_download_updated";
+      id: string;
+      fileName: string;
+      savePath?: string;
+      receivedBytes: number;
+      totalBytes: number;
+      state: "progressing" | "completed" | "cancelled" | "interrupted";
+    }
   | { type: "schedule_run_updated"; taskId: string; run: ScheduledTaskRunRecord }
   | { type: "theme_changed"; resolvedTheme: "light" | "dark" }
   | { type: "plugin_auth_changed"; result: PluginAuthProbeResult }

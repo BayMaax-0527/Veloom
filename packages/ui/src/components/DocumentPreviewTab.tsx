@@ -63,26 +63,6 @@ interface DocumentPreviewTabProps {
   onRefreshDrafts?: () => Promise<void>;
 }
 
-function isMindMapFile(name: string): boolean {
-  return isMindMapFileName(name);
-}
-
-function isSpreadsheetFile(ext: string): boolean {
-  return isSpreadsheetExt(ext);
-}
-
-function isOfficeDocFile(ext: string): boolean {
-  return isOfficeDocExt(ext);
-}
-
-function isImageFile(ext: string): boolean {
-  return isImageMediaExt(ext);
-}
-
-function isVideoFile(ext: string): boolean {
-  return isVideoMediaExt(ext);
-}
-
 function formatSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
@@ -130,19 +110,22 @@ function DocumentPreviewFile({
   const mapSelection = useRef("");
   const revisionRef = useRef("");
   const lastSelfSaveAtRef = useRef(0);
+  const lastHandledSignalSeqRef = useRef(0);
   const reloadingRef = useRef(false);
   const diskGeneration = useRef(0);
   const [editorGeneration, setEditorGeneration] = useState(0);
   const [diskReloadPending, setDiskReloadPending] = useState(false);
+  const isCsvOrTsv = entry.ext.toLowerCase() === ".csv" || entry.ext.toLowerCase() === ".tsv";
+  const [csvSourceMode, setCsvSourceMode] = useState(false);
   const retiredOrReloading = () => reloadingRef.current || editorGeneration !== diskGeneration.current;
   const toast = useFloatingToast();
 
-  const isMap = isMindMapFile(entry.name);
-  const isSheet = isSpreadsheetFile(entry.ext);
-  const isOffice = isOfficeDocFile(entry.ext);
+  const isMap = isMindMapFileName(entry.name);
+  const isSheet = isSpreadsheetExt(entry.ext);
+  const isOffice = isOfficeDocExt(entry.ext);
   const isSvg = entry.ext.toLowerCase() === ".svg";
-  const isImage = !isSvg && isImageFile(entry.ext);
-  const isVideo = isVideoFile(entry.ext);
+  const isImage = !isSvg && isImageMediaExt(entry.ext);
+  const isVideo = isVideoMediaExt(entry.ext);
   const isTextEditable =
     !isMap && !isSheet && !isOffice && !isImage && !isVideo && canReviewDraftFile(entry.ext);
   const isMarkdownDoc = isTextEditable && isMarkdownExt(entry.ext);
@@ -251,7 +234,7 @@ function DocumentPreviewFile({
     if (!active) return;
     void window.veloom.files.watchFile(entry.path, projectRoot).catch(() => {});
     return () => {
-      void window.veloom.files.unwatchFile();
+      void window.veloom.files.unwatchFile(entry.path, projectRoot);
       void window.veloom.files.setActiveCanvas(projectRoot, null).catch(() => {});
     };
   }, [active, entry.path, projectRoot]);
@@ -298,6 +281,8 @@ function DocumentPreviewFile({
   // Handle external disk updates
   useEffect(() => {
     if (!fileChangedSignal || fileChangedSignal.filePath !== entry.path) return;
+    if (lastHandledSignalSeqRef.current === fileChangedSignal.seq) return;
+    lastHandledSignalSeqRef.current = fileChangedSignal.seq;
     // Ignore file-watcher echo triggered by our own auto-save
     if (Date.now() - lastSelfSaveAtRef.current < 1600) return;
     if (dirty) {
@@ -307,7 +292,7 @@ function DocumentPreviewFile({
     void loadContent().then(() => {
       toast.info("已同步外部文件更新");
     });
-  }, [fileChangedSignal?.seq]);
+  }, [fileChangedSignal, entry.path, dirty, loadContent, toast]);
 
   const handleTextSelection = useCallback(
     (selectedText: string) => {
@@ -625,6 +610,55 @@ function DocumentPreviewFile({
             onOpenLocalFile={onOpenLocalFile}
             onOpenWebUrl={onOpenWebUrl}
           />
+        ) : isSheet && csvSourceMode ? (
+          <CodeFileEditor
+            key={`${entry.path}:csv-src`}
+            value={content}
+            fileName={entry.name}
+            relativePath={entry.relativePath}
+            filePath={entry.path}
+            ext={entry.ext}
+            compact
+            initialMode="edit"
+            autoSaveScope="workbench"
+            fileActions={fileActions}
+            backLabel="返回表格视图"
+            onBack={() => {
+              setCsvSourceMode(false);
+              void loadContent();
+            }}
+            inlineAiStatus={inlineAiStatus}
+            onOpenInlineAiReply={onOpenInlineAiReply ? () => onOpenInlineAiReply(entry.path) : undefined}
+            aiDrafts={fileDrafts}
+            onSave={async (nextContent) => {
+              if (retiredOrReloading()) throw new DOMException("已切换到磁盘版本", "AbortError");
+              lastSelfSaveAtRef.current = Date.now();
+              const saved = await window.veloom.files.writeText(
+                entry.path,
+                projectRoot,
+                nextContent,
+                revisionRef.current || revision
+              );
+              lastSelfSaveAtRef.current = Date.now();
+              revisionRef.current = saved.revision;
+              setRevision(saved.revision);
+              setContent(nextContent);
+              setExternalConflict(false);
+            }}
+            onDirtyChange={handleDirtyChange}
+            onSelectionChange={(anchor) => handleTextSelection(anchor?.text ?? "")}
+            onAskAiForSelection={(prompt) => {
+              if (onInlineAiRewrite) {
+                void onInlineAiRewrite({
+                  filePath: entry.path,
+                  label: `${entry.name} · 选区改写`,
+                  prompt,
+                });
+              } else {
+                onAskAiForSelection(prompt);
+              }
+            }}
+          />
         ) : isSheet && spreadsheetData ? (
           <SpreadsheetPreview
             relativePath={entry.relativePath}
@@ -635,6 +669,32 @@ function DocumentPreviewFile({
             projectRoot={projectRoot}
             compact
             fileActions={fileActions}
+            extraToolbarItems={
+              isCsvOrTsv
+                ? [
+                    {
+                      id: "csv-source-edit",
+                      label: "源码编辑",
+                      icon: <FileText size={14} />,
+                      display: "pill",
+                      priority: 8,
+                      onSelect: () => {
+                        void window.veloom.files
+                          .readText(entry.path, projectRoot)
+                          .then((snap) => {
+                            setContent(snap.content);
+                            revisionRef.current = snap.revision;
+                            setRevision(snap.revision);
+                            setCsvSourceMode(true);
+                          })
+                          .catch((err) => {
+                            toast.error(err instanceof Error ? err.message : String(err));
+                          });
+                      },
+                    },
+                  ]
+                : undefined
+            }
             onRangeSelected={handleSheetRange}
             onAskAiForRange={onAskAiForSelection}
           />
@@ -786,6 +846,8 @@ function DocumentPreviewFile({
             lineSeq={lineSeq}
             lineLocation={location?.kind === "line" ? location : undefined}
             fileActions={fileActions}
+            inlineAiStatus={inlineAiStatus}
+            onOpenInlineAiReply={onOpenInlineAiReply ? () => onOpenInlineAiReply(entry.path) : undefined}
             aiDrafts={fileDrafts}
             onAcceptAiDraft={async (aiDraft, nextContent) => {
               lastSelfSaveAtRef.current = Date.now();
@@ -845,7 +907,17 @@ function DocumentPreviewFile({
             }}
             onDirtyChange={handleDirtyChange}
             onSelectionChange={(anchor) => handleTextSelection(anchor?.text ?? "")}
-            onAskAiForSelection={onAskAiForSelection}
+            onAskAiForSelection={(prompt) => {
+              if (onInlineAiRewrite) {
+                void onInlineAiRewrite({
+                  filePath: entry.path,
+                  label: `${entry.name} · 选区改写`,
+                  prompt,
+                });
+              } else {
+                onAskAiForSelection(prompt);
+              }
+            }}
           />
         ) : (
           <div className="dp-image-view">

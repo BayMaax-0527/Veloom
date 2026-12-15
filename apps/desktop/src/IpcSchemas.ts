@@ -699,7 +699,7 @@ export const DEFAULT_IPC_ARGS_SCHEMAS: Readonly<Record<string, z.ZodType>> = {
   "veloom:ext:upsertCalendarFeed": z.tuple([calendarFeedUpsertSchema]),
 
   // --- MainIpcWorkspace ---
-  "veloom:files:unwatchFile": emptyTuple,
+  "veloom:files:unwatchFile": z.array(nullableStr).max(2),
   "veloom:files:pickExternalPaths": emptyTuple,
   "veloom:files:list": z.tuple([z.string(), nonEmptyStr, z.boolean().optional()]),
   "veloom:files:readImageDataUrl": z.tuple([nonEmptyStr, nullableStr]),

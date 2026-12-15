@@ -227,6 +227,7 @@ export function useAppState() {
     onAppStateRestored: () => handleAppStateRestoredRef.current(),
     setDrafts,
     setShowRightPane: rightPane.setShowRightPane,
+    setRequestedFilePath: rightPane.setRequestedFilePath,
     setSystemTheme: prefs.setSystemTheme,
     setProviderConfigs,
     setSessions,

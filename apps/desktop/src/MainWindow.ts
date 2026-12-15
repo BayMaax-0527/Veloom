@@ -48,7 +48,7 @@ export function installHostSessionCsp(): void {
   });
 }
 
-function ensureHardenedGuestPartition(partitionName: string): void {
+function ensureHardenedGuestPartition(partitionName: string, rt: MainRuntime): void {
   if (hardenedWebviewPartitions.has(partitionName)) return;
   hardenedWebviewPartitions.add(partitionName);
   const guestSession = session.fromPartition(partitionName);
@@ -56,6 +56,32 @@ function ensureHardenedGuestPartition(partitionName: string): void {
     callback(false);
   });
   guestSession.setPermissionCheckHandler(() => false);
+  guestSession.on("will-download", (_event, item) => {
+    const id = `dl-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    const fileName = item.getFilename() || "下载文件";
+    const emit = (state: "progressing" | "completed" | "cancelled" | "interrupted") => {
+      const savePath = item.getSavePath() || undefined;
+      if (state === "completed" && savePath) {
+        rt.authorizedChatLocalPaths.add(savePath);
+      }
+      sendEvent(rt, {
+        type: "browser_download_updated",
+        id,
+        fileName,
+        savePath,
+        receivedBytes: item.getReceivedBytes(),
+        totalBytes: item.getTotalBytes(),
+        state,
+      });
+    };
+    emit("progressing");
+    item.on("updated", (_e, state) => {
+      emit(state === "interrupted" ? "interrupted" : "progressing");
+    });
+    item.once("done", (_e, state) => {
+      emit(state === "completed" ? "completed" : state === "cancelled" ? "cancelled" : "interrupted");
+    });
+  });
 }
 
 export function createTrayIcon(appRoot: string): Electron.NativeImage {
@@ -367,7 +393,7 @@ export function createWindow(rt: MainRuntime): void {
     const resolvedPartition = ALLOWED_WEBVIEW_PARTITIONS.has(requestedPartition)
       ? requestedPartition
       : "persist:veloom-browser";
-    ensureHardenedGuestPartition(resolvedPartition);
+    ensureHardenedGuestPartition(resolvedPartition, rt);
     delete webPreferences.preload;
     Object.assign(webPreferences, {
       nodeIntegration: false,

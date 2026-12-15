@@ -184,7 +184,7 @@ export interface VeloomApi {
       pptx?: import("./OfficeDeliverables.js").PptxGenerationInput;
     }) => Promise<{ ok: boolean; path?: string; relativePath?: string; bytes?: number; error?: string }>;
     watchFile: (filePath: string, projectRoot: string) => Promise<{ ok: boolean }>;
-    unwatchFile: () => Promise<{ ok: boolean }>;
+    unwatchFile: (filePath?: string | null, projectRoot?: string | null) => Promise<{ ok: boolean }>;
     setActiveCanvas: (projectRoot: string, canvas: ActiveCanvasState | null) => Promise<{ ok: boolean }>;
     listDrafts: (projectRoot: string) => Promise<CanvasDraftRecord[]>;
     applyDraft: (draftId: string, projectRoot: string) => Promise<DraftResolution>;

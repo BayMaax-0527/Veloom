@@ -610,7 +610,10 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
               : undefined,
         });
         input.onWrite(saved.path);
-        return { outputText: JSON.stringify({ ok: true, format, ...saved }, null, 2) };
+        return {
+          outputText: JSON.stringify({ ok: true, format, ...saved }, null, 2),
+          locations: [{ path: saved.path }],
+        };
       }
 
       if (name === "veloom_run_command") {

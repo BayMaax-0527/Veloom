@@ -167,6 +167,33 @@ export class WorksheetCells {
     cell.setAttribute("s", style);
   }
 
+  async writeRowsAt(startRow: number, rows: XlsxCellScalar[][], styles: WorkbookStyles): Promise<void> {
+    const template = this.byRow.get(startRow - 1) ?? this.byRow.get(startRow + rows.length);
+    const templateStyles = new Map<number, string>();
+    if (template) {
+      let colCursor = 0;
+      for (const c of children(template, "c")) {
+        const attr = c.getAttribute("r");
+        const col = attr ? address(attr).column : colCursor + 1;
+        colCursor = col;
+        templateStyles.set(col, c.getAttribute("s") || template.getAttribute("s") || "0");
+      }
+    }
+    for (let rIdx = 0; rIdx < rows.length; rIdx += 1) {
+      const values = rows[rIdx] ?? [];
+      const row = this.row(startRow + rIdx);
+      for (const [index, value] of values.entries()) {
+        const cell = this.cell(row, index + 1);
+        assign(cell, value);
+        const source = templateStyles.get(index + 1);
+        if (source && source !== "0") {
+          const style = await styles.inherit(source);
+          if (style !== "0") cell.setAttribute("s", style);
+        }
+      }
+    }
+  }
+
   async addRows(rows: XlsxCellScalar[][], styles: WorkbookStyles, inherit: boolean): Promise<void> {
     const template = inherit ? this.byRow.get(this.lastRow) : undefined;
     const templateStyles = new Map<number, string>();

@@ -445,7 +445,7 @@ export function SpaceView({
     if (!active || !openFile || !projectRoot) return;
     void window.veloom.files.watchFile(openFile.path, projectRoot).catch(() => {});
     return () => {
-      void window.veloom.files.unwatchFile().catch(() => {});
+      void window.veloom.files.unwatchFile(openFile.path, projectRoot).catch(() => {});
       void window.veloom.files.setActiveCanvas(projectRoot, null).catch(() => {});
     };
   }, [active, openFile?.path, projectRoot]);
@@ -497,6 +497,15 @@ export function SpaceView({
   }, [active, projectRoot, canvas]);
 
   // React to live disk change notifications
+  useEffect(() => {
+    // spaceAutoRefreshOnSignal
+    if (!projectRoot || !fileChangedSignal?.filePath) return;
+    const prefix = projectRoot.endsWith("/") ? projectRoot : `${projectRoot}/`;
+    if (fileChangedSignal.filePath.startsWith(prefix)) {
+      void refreshFiles();
+    }
+  }, [fileChangedSignal, projectRoot, refreshFiles]);
+
   useEffect(() => {
     if (!fileChangedSignal || !openFile || !projectRoot) return;
     if (fileChangedSignal.filePath !== openFile.path) return;

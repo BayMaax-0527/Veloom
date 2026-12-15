@@ -31,6 +31,7 @@ export interface UseChatStreamEventsParams {
   onAppStateRestored?: () => void;
   setDrafts: React.Dispatch<React.SetStateAction<CanvasDraftRecord[]>>;
   setShowRightPane: React.Dispatch<React.SetStateAction<boolean>>;
+  setRequestedFilePath?: React.Dispatch<React.SetStateAction<string | null>>;
   setSystemTheme: React.Dispatch<React.SetStateAction<"light" | "dark">>;
   setProviderConfigs: React.Dispatch<React.SetStateAction<Partial<Record<ProviderId, ProviderConfigState>>>>;
   setSessions: React.Dispatch<React.SetStateAction<SessionRecord[]>>;
@@ -57,6 +58,7 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
     onAppStateRestored,
     setDrafts,
     setShowRightPane,
+    setRequestedFilePath,
     setSystemTheme,
     setProviderConfigs,
     setSessions,

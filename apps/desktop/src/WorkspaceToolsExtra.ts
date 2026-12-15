@@ -15,6 +15,10 @@ import type { ToolPermission } from "./ExternalToolPermissions.js";
 import { editDocxInPlace, editXlsxInPlace, type DocxEditOp, type XlsxEditOp } from "./OfficeInPlaceEditor.js";
 import { searchProjectContent } from "./ProjectDevtools.js";
 import { isProtectedSensitiveFile } from "./SecurityRules.js";
+import {
+  executeOfficeExtraWorkspaceTool,
+  OFFICE_EXTRA_WORKSPACE_TOOLS,
+} from "./WorkspaceToolsOfficeExtra.js";
 
 const WEB_FETCH_TIMEOUT_MS = 15_000;
 const WEB_FETCH_MAX_BYTES = 2 * 1024 * 1024;
@@ -127,15 +131,22 @@ export const EXTRA_WORKSPACE_TOOLS: ApiToolDefinition[] = [
         },
         ops: {
           type: "array",
-          description: "Ordered edit operations: set_cell, append_rows, add_sheet, rename_sheet, delete_rows",
+          description:
+            "Ordered edit operations: set_cell, append_rows, insert_rows, add_sheet, rename_sheet, delete_rows",
           items: {
             type: "object",
             properties: {
               op: {
                 type: "string",
-                enum: ["set_cell", "append_rows", "add_sheet", "rename_sheet", "delete_rows"],
+                enum: ["set_cell", "append_rows", "insert_rows", "add_sheet", "rename_sheet", "delete_rows"],
               },
-              sheet: { type: "string", description: "Worksheet tab name" },
+              sheet: {
+                type: "string",
+                description: "Worksheet tab name (defaults to first sheet when omitted)",
+              },
+              name: { type: "string", description: "Alias of sheet for add_sheet" },
+              from: { type: "string", description: "Alias of sheet for rename_sheet" },
+              to: { type: "string", description: "Alias of newName for rename_sheet" },
               cell: { type: "string", description: "Cell coordinate like B5 (for set_cell)" },
               value: { type: "string", description: "Cell value (string, number, boolean, or '=FORMULA')" },
               formula: {
@@ -145,10 +156,14 @@ export const EXTRA_WORKSPACE_TOOLS: ApiToolDefinition[] = [
               headers: { type: "array", items: { type: "string" } },
               rows: { type: "array", items: { type: "array", items: { type: "string" } } },
               newName: { type: "string", description: "New worksheet name (for rename_sheet)" },
-              startRow: { type: "number", description: "1-based start row (for delete_rows)" },
+              beforeRow: {
+                type: "number",
+                description: "1-based row before which rows are inserted (for insert_rows)",
+              },
+              startRow: { type: "number", description: "1-based start row (for delete_rows or insert_rows)" },
               count: { type: "number", description: "Row count to delete (default 1)" },
             },
-            required: ["op", "sheet"],
+            required: ["op"],
           },
         },
       },
@@ -186,6 +201,7 @@ export const EXTRA_WORKSPACE_TOOLS: ApiToolDefinition[] = [
               },
               text: { type: "string", description: "Paragraph text to append (for append_paragraph)" },
               headingLevel: { type: "integer", description: "Optional heading level (1, 2, or 3)" },
+              heading: { type: "string", description: "Optional heading alias (e.g. h1, h2, h3, Heading1)" },
             },
             required: ["op"],
           },
@@ -194,6 +210,7 @@ export const EXTRA_WORKSPACE_TOOLS: ApiToolDefinition[] = [
       required: ["path", "ops"],
     },
   },
+  ...OFFICE_EXTRA_WORKSPACE_TOOLS,
 ];
 
 function isPrivateOrReservedIpv4(ip: string): boolean {
@@ -876,5 +893,5 @@ export async function executeExtraWorkspaceTool(
     };
   }
 
-  return null;
+  return executeOfficeExtraWorkspaceTool(name, args, ctx);
 }

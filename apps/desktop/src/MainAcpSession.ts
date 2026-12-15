@@ -797,23 +797,31 @@ export async function ensureLiveSession(
     if (emitStartupStages) {
       emitStage(rt, sessionId, entry, "creating_session", "正在建立 ACP 会话与挂载 MCP…");
     }
-    const approval = await openOfficeWriteApproval(async (target, disconnected) => {
-      const turn = rt.activeTurns.get(sessionId);
-      if (!turn || !entry.inTurn || turn.signal.aborted) return false;
-      const path = await resolveProjectPath(project.path, target, true);
-      const signal = AbortSignal.any([turn.signal, disconnected]);
-      return requestDirectPermission(
-        rt,
-        sessionId,
-        {
-          kind: "edit",
-          title: "生成 Office 文件",
-          summary: relative(project.path, path),
-          permKey: `edit::office::${path}`,
-        },
-        signal
-      );
-    });
+    const approval = await openOfficeWriteApproval(
+      async (target, disconnected) => {
+        const turn = rt.activeTurns.get(sessionId);
+        if (!turn || !entry.inTurn || turn.signal.aborted) return false;
+        const path = await resolveProjectPath(project.path, target, true);
+        const signal = AbortSignal.any([turn.signal, disconnected]);
+        return requestDirectPermission(
+          rt,
+          sessionId,
+          {
+            kind: "edit",
+            title: "生成 Office 文件",
+            summary: relative(project.path, path),
+            permKey: `edit::office::${path}`,
+          },
+          signal
+        );
+      },
+      (writtenPath) => {
+        markAppWritten(rt, writtenPath);
+        rt.loomCore?.workspaceSaved?.(writtenPath);
+        const rel = relative(project.path, writtenPath);
+        if (rel && !rel.startsWith("..")) entry.turnWrittenFiles.add(rel);
+      }
+    );
     entry.closeOfficeApproval = approval.close;
     const mcpServers = await buildMcpServersForSession(
       rt,

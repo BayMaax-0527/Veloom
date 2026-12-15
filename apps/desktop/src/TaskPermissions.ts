@@ -117,8 +117,10 @@ export function allowsScheduledTool(task: ScheduledTaskRecord, name: string, ext
     case "veloom_generate_docx":
     case "veloom_generate_xlsx":
     case "veloom_generate_pptx":
+    case "veloom_generate_mindmap":
     case "veloom_edit_xlsx":
     case "veloom_edit_docx":
+    case "veloom_edit_pptx":
       return task.permissions.projectWrites;
     case "veloom_run_command":
       return task.permissions.commands;

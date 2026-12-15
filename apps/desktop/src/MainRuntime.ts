@@ -77,6 +77,7 @@ export {
   sendEvent,
   stopActiveFileWatcher,
   syncNewDraftsFromDisk,
+  unwatchProjectFile,
   watchProjectFile,
 } from "./MainRuntimeWorkspace.js";
 
@@ -107,6 +108,7 @@ export interface LiveSessionEntry {
 export interface ActiveFileWatcher {
   watcher: FSWatcher;
   filePath: string;
+  refCount: number;
   timer: ReturnType<typeof setTimeout> | null;
 }
 
@@ -160,6 +162,7 @@ export interface MainRuntime {
   speechService: SpeechService;
   canvasUpdates: Promise<void>;
   activeFileWatcher: ActiveFileWatcher | null;
+  fileWatchers: Map<string, ActiveFileWatcher>;
   liveSessionRevision: number;
   sessionRevisions: Map<string, number>;
   deferredSessionReloads: Set<string>;
@@ -219,6 +222,7 @@ export function createMainRuntime(appRoot: string): MainRuntime {
     speechService: undefined as unknown as SpeechService,
     canvasUpdates: Promise.resolve(),
     activeFileWatcher: null,
+    fileWatchers: new Map<string, ActiveFileWatcher>(),
     liveSessionRevision: 0,
     sessionRevisions: new Map<string, number>(),
     deferredSessionReloads: new Set<string>(),

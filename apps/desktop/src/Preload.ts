@@ -126,7 +126,10 @@ const api: VeloomApi = {
     generateOffice: (params) => ipcRenderer.invoke("veloom:files:generateOffice", params),
     watchFile: (filePath: string, projectRoot: string) =>
       ipcRenderer.invoke("veloom:files:watchFile", filePath, projectRoot),
-    unwatchFile: () => ipcRenderer.invoke("veloom:files:unwatchFile"),
+    unwatchFile: (filePath?: string | null, projectRoot?: string | null) =>
+      filePath !== undefined
+        ? ipcRenderer.invoke("veloom:files:unwatchFile", filePath ?? null, projectRoot ?? null)
+        : ipcRenderer.invoke("veloom:files:unwatchFile"),
     setActiveCanvas: (projectRoot: string, canvas: ActiveCanvasState | null) =>
       ipcRenderer.invoke("veloom:files:setActiveCanvas", projectRoot, canvas),
     listDrafts: (projectRoot: string) => ipcRenderer.invoke("veloom:files:listDrafts", projectRoot),
