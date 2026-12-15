@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Popover } from "../primitives/Popover.js";
@@ -10,6 +11,7 @@ import { BudgetNotice } from "./BudgetNotice.js";
 import { confirmAction, ConfirmDialogHost } from "./ConfirmDialog.js";
 import { ErrorBoundary } from "./ErrorBoundary.js";
 import { OnboardingWizard } from "./OnboardingWizard.js";
+import { PluginsHttpMcpAuthFields } from "./PluginsMcpAuthFields.js";
 import { PluginAvatar } from "./PluginsSidebar.js";
 import { RightContentCatalog } from "./RightContentCatalog.js";
 import { SPACE_FILE_CATEGORIES } from "./SpaceViewHelpers.js";
@@ -292,5 +294,58 @@ describe("Veloom production UI components (Wave 5)", () => {
     } finally {
       restore();
     }
+  });
+
+  it("PluginsHttpMcpAuthFields keeps advanced disclosure open while typing inside its fields", () => {
+    function Harness() {
+      const [headers, setHeaders] = useState("");
+      return (
+        <PluginsHttpMcpAuthFields
+          server={{
+            id: "slack",
+            name: "Slack",
+            transport: "http",
+            url: "https://mcp.slack.com/mcp",
+            enabled: true,
+            source: "user",
+          }}
+          busy={false}
+          importingGhCli={false}
+          inlineMcpUrl="https://mcp.slack.com/mcp"
+          onChangeUrl={() => {}}
+          bearerTokenDraft=""
+          onChangeBearerToken={() => {}}
+          inlineOAuthClientId=""
+          onChangeOAuthClientId={() => {}}
+          inlineOAuthClientSecret=""
+          onChangeOAuthClientSecret={() => {}}
+          inlineOAuthScopes=""
+          onChangeOAuthScopes={() => {}}
+          inlineOAuthCallbackPort=""
+          onChangeOAuthCallbackPort={() => {}}
+          inlineMcpHeaders={headers}
+          onChangeHeaders={setHeaders}
+          onOpenExternalUrl={() => {}}
+          onCopyCallbackUri={() => {}}
+        />
+      );
+    }
+
+    const { container } = render(<Harness />);
+    const details = container.querySelector("details") as HTMLDetailsElement | null;
+    expect(details).not.toBeNull();
+    expect(details?.open).toBe(false);
+
+    // User opens the disclosure, then types into custom headers textarea
+    if (details) {
+      details.open = true;
+      fireEvent(details, new Event("toggle"));
+    }
+    const textarea = container.querySelector("textarea");
+    expect(textarea).not.toBeNull();
+    if (textarea) {
+      fireEvent.change(textarea, { target: { value: "X-Workspace-Id: abc" } });
+    }
+    expect(details?.open).toBe(true);
   });
 });

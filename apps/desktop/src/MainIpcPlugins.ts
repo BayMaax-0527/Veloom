@@ -485,6 +485,8 @@ export function registerPluginsIpc(rt: MainRuntime): void {
             ...buildCliSpawnEnv(null, extraDirs ?? rt.cliAgentInstaller.getSearchDirs()),
           }),
           resolveHostCli: (id) => officialPluginCli(id),
+          startHostProviderAuth: (id) => rt.cliAgentAuth.startAuth(id),
+          cancelHostProviderAuth: (sessionId) => rt.cliAgentAuth.cancelAuth(sessionId),
           probeAuth: (req) => probePluginAuthState(req),
         },
         input,

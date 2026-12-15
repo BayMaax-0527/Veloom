@@ -151,7 +151,9 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
 
       if (ev.type === "plugin_auth_changed") {
         setPluginAuthProbes((prev) => ({ ...prev, [ev.result.pluginKey]: ev.result }));
-        void reloadExtensions().catch(() => {});
+        if (ev.result.state === "ready" || ev.result.state === "disabled") {
+          void reloadExtensions().catch(() => {});
+        }
         return;
       }
 

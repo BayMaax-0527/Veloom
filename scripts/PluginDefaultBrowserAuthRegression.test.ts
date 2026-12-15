@@ -475,3 +475,164 @@ test("Plugin detail & config UI renders unified single default-browser button, s
   );
   assert.ok(yuqueConfigHtml.includes("语雀个人访问令牌 (YUQUE_TOKEN)"));
 });
+
+test("ConfigStore.listPlugins preserves cli.loginArgs on fresh installs and inherits from templates for legacy installs", async (t) => {
+  const dir = await makeTempDir(t, "veloom-store-loginargs-");
+  const store = new ConfigStore(dir, join(process.cwd(), "plugins"), codec);
+
+  // 1. Fresh template install retains loginArgs through ConfigStore.listPlugins()
+  await store.installConnectorTemplate("dingtalk", "veloom.connector.dingtalk");
+  let plugins = await store.listPlugins();
+  let dingtalk = plugins.find((p) => p.id === "veloom.connector.dingtalk");
+  assert.deepEqual(dingtalk?.cli?.loginArgs, ["login"]);
+
+  // 2. Legacy pre-existing plugin.json lacking loginArgs on disk inherits template loginArgs automatically
+  const manifestPath = dingtalk!.path;
+  const legacyJson = JSON.parse(await readFile(manifestPath, "utf8"));
+  delete legacyJson.cli.loginArgs;
+  await writeFile(manifestPath, JSON.stringify(legacyJson, null, 2), "utf8");
+
+  plugins = await store.listPlugins();
+  dingtalk = plugins.find((p) => p.id === "veloom.connector.dingtalk");
+  assert.deepEqual(dingtalk?.cli?.loginArgs, ["login"]);
+
+  // 3. Control characters inside custom loginArgs are stripped
+  legacyJson.cli.loginArgs = ["login", "bad\narg", "  --org  "];
+  await writeFile(manifestPath, JSON.stringify(legacyJson, null, 2), "utf8");
+  plugins = await store.listPlugins();
+  dingtalk = plugins.find((p) => p.id === "veloom.connector.dingtalk");
+  assert.deepEqual(dingtalk?.cli?.loginArgs, ["login", "--org"]);
+});
+
+test("CLI re-login does not prematurely kill child via early poll, and chunk-split browser notice deduplicates launch", async (t) => {
+  const dir = await makeTempDir(t, "veloom-cli-relogin-");
+  const finishedMarker = join(dir, "relogin-finished.txt");
+  const fakeCli = join(dir, "fake-relogin.mjs");
+  await writeFile(
+    fakeCli,
+    `#!/usr/bin/env node
+import { writeFileSync } from "node:fs";
+process.stdout.write("Opening browser...");
+setTimeout(() => {
+  process.stdout.write("\\nhttps://login.example.test/switch-account\\n");
+}, 40);
+setTimeout(() => {
+  writeFileSync(${JSON.stringify(finishedMarker)}, "completed");
+  process.exit(0);
+}, 140);
+`,
+    "utf8"
+  );
+  await chmod(fakeCli, 0o755);
+
+  const manifest: PluginManifest = {
+    id: "veloom.connector.dingtalk",
+    name: "钉钉",
+    version: "0.3.0",
+    description: "test",
+    bundled: false,
+    enabled: true,
+    category: "connector",
+    path: dir,
+    skillsCount: 0,
+    mcpServersCount: 0,
+    cli: { command: "dws", loginArgs: ["login"] },
+  };
+
+  const openedUrls: string[] = [];
+  const res = await executePluginCliBrowserLogin(
+    {
+      dataDir: dir,
+      listPlugins: async () => [manifest],
+      probeLocalCli: async () => ({ command: "dws", installed: true, cliPath: fakeCli, version: "1.0.0" }),
+      getSearchDirs: () => [dir],
+      buildSpawnEnv: () => process.env,
+      // Simulates an already-authenticated plugin where user clicked "重新在浏览器登录 / 切换账号"
+      probeAuth: async ({ pluginKey }) => ({ pluginKey, state: "ready" }),
+      openExternal: async (url) => {
+        openedUrls.push(url);
+      },
+    },
+    {
+      pluginKey: "veloom:veloom.connector.dingtalk",
+      title: "钉钉",
+      targetKind: "cli",
+      openExternal: true,
+    },
+    new AbortController().signal,
+    () => {}
+  );
+
+  assert.equal(res.handled, true);
+  assert.equal(res.ok, true, res.error);
+  assert.equal(
+    await readFile(finishedMarker, "utf8"),
+    "completed",
+    "re-login must let the CLI process complete instead of killing it on already-ready poll"
+  );
+  assert.deepEqual(
+    openedUrls,
+    [],
+    "chunk-split 'Opening browser...' followed by URL must not open a duplicate browser tab"
+  );
+});
+
+test("agy_plugin delegates to host ACP auth with clean cancellation, and failed CLI login releases active flow", async (t) => {
+  const canceledSessions: string[] = [];
+  const controller = new AbortController();
+  const agyPromise = executePluginCliBrowserLogin(
+    {
+      dataDir: tmpdir(),
+      listPlugins: async () => [],
+      probeLocalCli: async () => ({ command: "agy", installed: true, cliPath: "/bin/agy", version: "1.0" }),
+      getSearchDirs: () => [],
+      buildSpawnEnv: () => process.env,
+      startHostProviderAuth: async () => ({
+        ok: true,
+        sessionId: "agy-sess-1",
+        status: "started",
+      }),
+      cancelHostProviderAuth: async (sid) => {
+        canceledSessions.push(sid);
+      },
+      probeAuth: async ({ pluginKey }) => ({ pluginKey, state: "needs_login" }),
+    },
+    {
+      pluginKey: "ext:antigravity:gmail",
+      title: "Gmail",
+      targetKind: "agy_plugin",
+      openExternal: true,
+    },
+    controller.signal,
+    () => {}
+  );
+
+  await new Promise((r) => setTimeout(r, 30));
+  controller.abort(new Error("用户取消"));
+  const agyRes = await agyPromise;
+  assert.equal(agyRes.handled, true);
+  assert.equal(agyRes.ok, false);
+  assert.deepEqual(canceledSessions, ["agy-sess-1"]);
+
+  // Verify PluginAuthWindowManager cleans up activeFlows when runCliLogin fails
+  const manager = new PluginAuthWindowManager({
+    getParentWindow: () => null,
+    fetchImpl: fetch,
+    saveMcpToken: async () => {},
+    probeAuth: async ({ pluginKey }) => ({ pluginKey, state: "needs_login" }),
+    onAuthChanged: () => {},
+    runCliLogin: async () => ({ handled: true, ok: false, error: "模拟登录失败" }),
+  });
+  t.after(() => manager.dispose());
+
+  const failRes = await manager.openLoginAndMonitor({
+    pluginKey: "veloom:veloom.connector.dingtalk",
+    title: "钉钉",
+    targetKind: "cli",
+    openExternal: true,
+  });
+  assert.equal(failRes.ok, false);
+  assert.equal(failRes.error, "模拟登录失败");
+  const activeCount = (manager as unknown as { activeFlows: Map<string, AbortController> }).activeFlows.size;
+  assert.equal(activeCount, 0, "failed CLI login must release activeFlow and timer immediately");
+});

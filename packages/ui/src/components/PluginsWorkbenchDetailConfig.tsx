@@ -73,6 +73,14 @@ export function PluginsWorkbenchDetailConfig({
   const [cliEditDesc, setCliEditDesc] = useState("");
   const [cliEditInstructions, setCliEditInstructions] = useState("");
   const [settingDrafts, setSettingDrafts] = useState<Record<string, string>>({});
+  const hasCliBrowserLogin = Boolean(entry.manifest?.cli?.loginArgs?.length);
+  const [cliAdvancedOpen, setCliAdvancedOpen] = useState(!hasCliBrowserLogin);
+  const [lastCliEntryKey, setLastCliEntryKey] = useState(entry.key);
+
+  if (lastCliEntryKey !== entry.key) {
+    setLastCliEntryKey(entry.key);
+    setCliAdvancedOpen(!hasCliBrowserLogin);
+  }
 
   const structuredEnvKeys = useMemo<string[]>(() => {
     if (entry.mcpServer?.transport !== "stdio") return [];
@@ -162,11 +170,17 @@ export function PluginsWorkbenchDetailConfig({
       finalHeaders = { ...(parseKeyValueLines(inlineMcpHeaders, ":") ?? {}) };
       const rawBearer = bearerTokenDraft.trim();
       if (rawBearer) {
+        if (/[\r\n]/.test(rawBearer)) {
+          throw new Error("访问令牌不能包含换行符，请粘贴单行有效令牌。");
+        }
         for (const k of Object.keys(finalHeaders)) {
           if (k.toLowerCase() === "authorization") delete finalHeaders[k];
         }
-        const normalizedAuth = /^bearer\s+/i.test(rawBearer) ? rawBearer : `Bearer ${rawBearer}`;
-        finalHeaders.Authorization = normalizedAuth;
+        const tokenBody = rawBearer.replace(/^bearer\s+/i, "").trim();
+        if (!tokenBody) {
+          throw new Error("访问令牌不能为空。");
+        }
+        finalHeaders.Authorization = `Bearer ${tokenBody}`;
       }
     }
 
@@ -601,7 +615,11 @@ export function PluginsWorkbenchDetailConfig({
               <p className="vl-field-hint">此插件未声明脉络可检查的只读来源。</p>
             )}
 
-            <details className="vl-detail-advanced-disclosure">
+            <details
+              className="vl-detail-advanced-disclosure"
+              open={cliAdvancedOpen}
+              onToggle={(e) => setCliAdvancedOpen(e.currentTarget.open)}
+            >
               <summary>高级：CLI 可执行路径与终端备用命令</summary>
               <div className="vl-detail-advanced-body">
                 <label className="vl-field">

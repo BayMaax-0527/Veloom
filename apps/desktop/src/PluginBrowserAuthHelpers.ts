@@ -26,6 +26,15 @@ export interface CliBrowserLoginDeps {
   resolveHostCli?: (
     id: "codex" | "antigravity"
   ) => Promise<{ command: string | null; env: NodeJS.ProcessEnv }>;
+  startHostProviderAuth?: (id: "antigravity") => Promise<{
+    ok: boolean;
+    sessionId?: string;
+    status?: string;
+    authUrl?: string | null;
+    deviceCode?: string | null;
+    error?: string;
+  }>;
+  cancelHostProviderAuth?: (sessionId: string) => Promise<unknown>;
   probeAuth: (input: {
     pluginKey: string;
     targetKind: "mcp_oauth" | "codex_plugin" | "agy_plugin" | "cli";
@@ -63,17 +72,29 @@ export async function runSpawnedCliBrowserFlow(params: {
   env: NodeJS.ProcessEnv;
   signal: AbortSignal;
   stdinText?: string;
+  allowEarlyReadyPoll?: boolean;
   openExternal: (url: string) => Promise<void>;
   checkReady: () => Promise<boolean>;
   onProgress?: (info: { authUrl?: string; deviceCode?: string }) => void;
 }): Promise<{ ok: boolean; error?: string }> {
-  const { cliPath, args, env, signal, stdinText, openExternal, checkReady, onProgress } = params;
+  const {
+    cliPath,
+    args,
+    env,
+    signal,
+    stdinText,
+    allowEarlyReadyPoll = true,
+    openExternal,
+    checkReady,
+    onProgress,
+  } = params;
   signal.throwIfAborted();
 
   return new Promise((resolve) => {
     let settled = false;
     let combinedOutput = "";
     const openedUrls = new Set<string>();
+    let cliLaunchedBrowser = false;
     let lastAuthUrl: string | undefined;
     let lastDeviceCode: string | undefined;
 
@@ -108,26 +129,28 @@ export async function runSpawnedCliBrowserFlow(params: {
       }
     };
 
-    const pollTimer = setInterval(() => {
-      if (settled || signal.aborted) return;
-      void checkReady()
-        .then((ready) => {
-          if (ready && !settled) {
-            settled = true;
-            clearInterval(pollTimer);
-            signal.removeEventListener("abort", onAbort);
-            terminateChild();
-            resolve({ ok: true });
-          }
-        })
-        .catch(() => {});
-    }, 2500);
-    pollTimer.unref?.();
+    const pollTimer = allowEarlyReadyPoll
+      ? setInterval(() => {
+          if (settled || signal.aborted) return;
+          void checkReady()
+            .then((ready) => {
+              if (ready && !settled) {
+                settled = true;
+                if (pollTimer) clearInterval(pollTimer);
+                signal.removeEventListener("abort", onAbort);
+                terminateChild();
+                resolve({ ok: true });
+              }
+            })
+            .catch(() => {});
+        }, 2500)
+      : null;
+    pollTimer?.unref?.();
 
     const finish = (result: { ok: boolean; error?: string }) => {
       if (settled) return;
       settled = true;
-      clearInterval(pollTimer);
+      if (pollTimer) clearInterval(pollTimer);
       signal.removeEventListener("abort", onAbort);
       terminateChild();
       resolve(result);
@@ -142,8 +165,14 @@ export async function runSpawnedCliBrowserFlow(params: {
     const onChunk = (buf: Buffer) => {
       if (settled || signal.aborted) return;
       const text = buf.toString("utf8");
-      combinedOutput = (combinedOutput + "\n" + text).slice(-8192);
+      combinedOutput = (combinedOutput + text).slice(-8192);
       const cleaned = stripAnsiAndControls(text);
+      if (
+        cliAlreadyLaunchedBrowser(cleaned) ||
+        cliAlreadyLaunchedBrowser(stripAnsiAndControls(combinedOutput))
+      ) {
+        cliLaunchedBrowser = true;
+      }
       const parsed = parseAuthSignals(text);
       let changed = false;
       if (parsed.deviceCode && parsed.deviceCode !== lastDeviceCode) {
@@ -155,7 +184,7 @@ export async function runSpawnedCliBrowserFlow(params: {
           lastAuthUrl = parsed.authUrl;
           changed = true;
         }
-        if (!openedUrls.has(parsed.authUrl) && !cliAlreadyLaunchedBrowser(cleaned)) {
+        if (!openedUrls.has(parsed.authUrl) && !cliLaunchedBrowser) {
           openedUrls.add(parsed.authUrl);
           void openExternal(parsed.authUrl).catch(() => {});
         }
@@ -200,16 +229,19 @@ export async function executePluginCliBrowserLogin(
     if (!resolved?.command) {
       return { handled: true, ok: false, error: "本机未找到 Codex CLI，请先安装后再登录授权" };
     }
+    const checkCodexReady = async () => {
+      const probed = await deps.probeAuth({ pluginKey: input.pluginKey, targetKind: "codex_plugin" });
+      return probed.state === "ready";
+    };
+    const alreadyReady = await checkCodexReady().catch(() => false);
     const res = await runSpawnedCliBrowserFlow({
       cliPath: resolved.command,
       args: ["login"],
       env: { ...process.env, ...resolved.env },
       signal,
+      allowEarlyReadyPoll: !alreadyReady,
       openExternal,
-      checkReady: async () => {
-        const probed = await deps.probeAuth({ pluginKey: input.pluginKey, targetKind: "codex_plugin" });
-        return probed.state === "ready";
-      },
+      checkReady: checkCodexReady,
       onProgress: ({ authUrl, deviceCode }) => {
         emitProgress({
           state: "needs_login",
@@ -222,6 +254,73 @@ export async function executePluginCliBrowserLogin(
       },
     });
     return { handled: true, ...res };
+  }
+
+  if (input.targetKind === "agy_plugin") {
+    if (!deps.startHostProviderAuth) {
+      return {
+        handled: true,
+        ok: false,
+        error: "请在「设置 → 模型服务」完成 Antigravity 宿主账号登录，或使用终端执行 agy",
+      };
+    }
+    const started = await deps.startHostProviderAuth("antigravity");
+    if (!started.ok) {
+      return {
+        handled: true,
+        ok: false,
+        error: started.error || "未能拉起 Antigravity 宿主账号登录，请检查 agy CLI 配置",
+      };
+    }
+    if (started.status === "already_authenticated") {
+      return { handled: true, ok: true };
+    }
+    emitProgress({
+      state: "needs_login",
+      authUrl: started.authUrl ?? undefined,
+      deviceCode: started.deviceCode ?? undefined,
+      detail: started.deviceCode
+        ? `已在默认浏览器打开 Antigravity 授权页，请输入校验码：${started.deviceCode}`
+        : "已通过 Antigravity 官方通道发起浏览器登录授权，请完成确认…",
+    });
+    const sessionId = started.sessionId;
+    const cancelAuth = () => {
+      if (sessionId && deps.cancelHostProviderAuth) {
+        void deps.cancelHostProviderAuth(sessionId).catch(() => {});
+      }
+    };
+    return await new Promise<{ handled: true; ok: boolean; error?: string }>((resolve) => {
+      let done = false;
+      const finish = (outcome: { handled: true; ok: boolean; error?: string }) => {
+        if (done) return;
+        done = true;
+        clearInterval(timer);
+        signal.removeEventListener("abort", onAbort);
+        resolve(outcome);
+      };
+      const onAbort = () => {
+        cancelAuth();
+        const reason = signal.reason instanceof Error ? signal.reason.message : "登录已取消";
+        finish({ handled: true, ok: false, error: reason });
+      };
+      if (signal.aborted) {
+        onAbort();
+        return;
+      }
+      signal.addEventListener("abort", onAbort, { once: true });
+      const timer = setInterval(() => {
+        if (done || signal.aborted) return;
+        void deps
+          .probeAuth({ pluginKey: input.pluginKey, targetKind: "agy_plugin" })
+          .then((probed) => {
+            if (probed.state === "ready") {
+              finish({ handled: true, ok: true });
+            }
+          })
+          .catch(() => {});
+      }, 2500);
+      timer.unref?.();
+    });
   }
 
   if (input.targetKind !== "cli") {
@@ -247,21 +346,24 @@ export async function executePluginCliBrowserLogin(
   }
 
   const env = deps.buildSpawnEnv(searchDirs);
+  const checkCliReady = async () => {
+    const probed = await deps.probeAuth({
+      pluginKey: input.pluginKey,
+      targetKind: "cli",
+      cliCommand: probedCli.cliPath ?? rawCmd,
+      cliProfile: input.cliProfile,
+    });
+    return probed.state === "ready";
+  };
+  const alreadyReady = await checkCliReady().catch(() => false);
   const res = await runSpawnedCliBrowserFlow({
     cliPath: probedCli.cliPath,
     args: plugin.cli.loginArgs,
     env,
     signal,
+    allowEarlyReadyPoll: !alreadyReady,
     openExternal,
-    checkReady: async () => {
-      const probed = await deps.probeAuth({
-        pluginKey: input.pluginKey,
-        targetKind: "cli",
-        cliCommand: probedCli.cliPath ?? rawCmd,
-        cliProfile: input.cliProfile,
-      });
-      return probed.state === "ready";
-    },
+    checkReady: checkCliReady,
     onProgress: ({ authUrl, deviceCode }) => {
       emitProgress({
         state: "needs_login",

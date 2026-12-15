@@ -1,4 +1,5 @@
 import { Copy, ExternalLink, KeyRound, Loader2, LogIn } from "lucide-react";
+import { useEffect, useState } from "react";
 import {
   buildStaticOAuthCallbackUrl,
   DEFAULT_STATIC_OAUTH_CALLBACK_PORT,
@@ -68,6 +69,17 @@ export function PluginsHttpMcpAuthFields({
   );
   const hasSavedStaticOAuth = Boolean(inlineOAuthClientId.trim() || server.oauthClientId?.trim());
   const isGoogleEndpoint = /(?:^|\.)googleapis\.com$/i.test(URL.parse(inlineMcpUrl.trim())?.hostname ?? "");
+  const [advancedOpen, setAdvancedOpen] = useState(hasSavedStaticOAuth || isGoogleEndpoint);
+  const [lastServerId, setLastServerId] = useState(server.id);
+
+  if (lastServerId !== server.id) {
+    setLastServerId(server.id);
+    setAdvancedOpen(hasSavedStaticOAuth || isGoogleEndpoint);
+  }
+
+  useEffect(() => {
+    if (isGoogleEndpoint) setAdvancedOpen(true);
+  }, [isGoogleEndpoint]);
 
   return (
     <>
@@ -158,7 +170,11 @@ export function PluginsHttpMcpAuthFields({
         />
       </label>
 
-      <details className="vl-detail-advanced-disclosure" open={hasSavedStaticOAuth || isGoogleEndpoint}>
+      <details
+        className="vl-detail-advanced-disclosure"
+        open={advancedOpen}
+        onToggle={(e) => setAdvancedOpen(e.currentTarget.open)}
+      >
         <summary>高级：自定义 OAuth 应用（Client ID / 回调端口）与附加请求头</summary>
         <div className="vl-detail-advanced-body">
           <label className="vl-field">

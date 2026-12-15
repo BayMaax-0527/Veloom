@@ -198,7 +198,7 @@ export function PluginsWorkbenchView({
     });
   }
 
-  function startAuthRequest(key: string, checking = false) {
+  function startAuthRequest(key: string, checking = false, ignoreIntermediateProbes = false) {
     const ticket = Symbol(key);
     const expected = currentAuthProbes.current[key] ?? null;
     const target = getAuthProbeTarget?.(key);
@@ -209,11 +209,11 @@ export function PluginsWorkbenchView({
     const current = () =>
       ownsRequest() &&
       getAuthProbeTarget?.(key) === target &&
-      (currentAuthProbes.current[key] ?? null) === expected;
+      (ignoreIntermediateProbes || (currentAuthProbes.current[key] ?? null) === expected);
     return {
       current,
       publish(result: PluginAuthProbeResult) {
-        if (current()) onUpdateAuthProbe(result, expected);
+        if (current()) onUpdateAuthProbe(result, ignoreIntermediateProbes ? undefined : expected);
       },
       finish() {
         if (ownsRequest()) invalidateAuth(key);
@@ -347,7 +347,7 @@ export function PluginsWorkbenchView({
   }
 
   async function handleOpenLogin(entry: InstalledPluginEntry, openExternal = true) {
-    const request = startAuthRequest(entry.key);
+    const request = startAuthRequest(entry.key, false, true);
     setLoggingInKey(entry.key);
     const origin = latestView.current;
     try {

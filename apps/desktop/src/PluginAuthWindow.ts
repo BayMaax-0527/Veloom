@@ -424,22 +424,25 @@ export class PluginAuthWindowManager {
           });
         });
         if (cliOutcome.handled) {
-          if (!cliOutcome.ok) {
-            return { ok: false, error: cliOutcome.error || "浏览器登录授权未完成" };
+          try {
+            if (!cliOutcome.ok) {
+              return { ok: false, error: cliOutcome.error || "浏览器登录授权未完成" };
+            }
+            const verified = await this.probe(input, signal);
+            if (verified.state === "ready") {
+              focusParentWindow(this.deps.getParentWindow());
+            }
+            return {
+              ok: verified.state === "ready",
+              result: verified,
+              error:
+                verified.state === "ready"
+                  ? undefined
+                  : verified.detail || "登录已完成，但尚未检测到可用授权态",
+            };
+          } finally {
+            this.end(flowKey, flow);
           }
-          const verified = await this.probe(input, signal);
-          if (verified.state === "ready") {
-            focusParentWindow(this.deps.getParentWindow());
-          }
-          this.end(flowKey, flow);
-          return {
-            ok: verified.state === "ready",
-            result: verified,
-            error:
-              verified.state === "ready"
-                ? undefined
-                : verified.detail || "登录已完成，但尚未检测到可用授权态",
-          };
         }
       }
       const url =
