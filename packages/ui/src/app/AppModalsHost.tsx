@@ -209,7 +209,13 @@ export function AppModalsHost({ app }: { app: AppState }) {
         },
       }));
 
-    return [...base.slice(0, 2), ...quickUtilityActions, ...base.slice(2), ...projectSwitchActions, ...engineSwitchActions];
+    return [
+      ...base.slice(0, 2),
+      ...quickUtilityActions,
+      ...base.slice(2),
+      ...projectSwitchActions,
+      ...engineSwitchActions,
+    ];
   }, [
     actions,
     activeProjectId,
@@ -291,10 +297,16 @@ export function AppModalsHost({ app }: { app: AppState }) {
       return;
     }
     if (rec.kind === "loom") {
-      await actions.handleOpenSearchItem({
-        id: "loom2:" + rec.targetId, kind: "loom_note", targetId: rec.targetId,
-        title: rec.title, subtitle: rec.subtitle ?? "",
-      }, "");
+      await actions.handleOpenSearchItem(
+        {
+          id: "loom2:" + rec.targetId,
+          kind: "loom_note",
+          targetId: rec.targetId,
+          title: rec.title,
+          subtitle: rec.subtitle ?? "",
+        },
+        ""
+      );
     }
   }
 

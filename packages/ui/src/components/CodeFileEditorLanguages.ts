@@ -78,7 +78,8 @@ export const veloomEditorTheme = EditorView.theme({
 export function resolveLanguageExtension(ext: string, fileName: string): { label: string; ext: Extension[] } {
   const e = ext.toLowerCase();
   const lowerName = fileName.toLowerCase();
-  if (e === ".ts" || e === ".mts" || e === ".cts") return { label: "TypeScript", ext: [javascript({ typescript: true })] };
+  if (e === ".ts" || e === ".mts" || e === ".cts")
+    return { label: "TypeScript", ext: [javascript({ typescript: true })] };
   if (e === ".tsx") return { label: "TSX", ext: [javascript({ typescript: true, jsx: true })] };
   if (e === ".js" || e === ".mjs" || e === ".cjs") return { label: "JavaScript", ext: [javascript()] };
   if (e === ".jsx") return { label: "JSX", ext: [javascript({ jsx: true })] };
@@ -94,10 +95,12 @@ export function resolveLanguageExtension(ext: string, fileName: string): { label
   if (e === ".go") return { label: "Go", ext: [go()] };
   if (e === ".yml" || e === ".yaml") return { label: "YAML", ext: [yaml()] };
   if (e === ".java") return { label: "Java", ext: [java()] };
-  if (e === ".c" || e === ".cpp" || e === ".cc" || e === ".h" || e === ".hpp") return { label: "C/C++", ext: [cpp()] };
+  if (e === ".c" || e === ".cpp" || e === ".cc" || e === ".h" || e === ".hpp")
+    return { label: "C/C++", ext: [cpp()] };
   if (e === ".php") return { label: "PHP", ext: [php()] };
   if (e === ".vue") return { label: "Vue", ext: [vue()] };
-  if (e === ".sh" || e === ".zsh" || e === ".bash" || lowerName === "dockerfile") return { label: "Shell", ext: [] };
+  if (e === ".sh" || e === ".zsh" || e === ".bash" || lowerName === "dockerfile")
+    return { label: "Shell", ext: [] };
   if (e === ".toml" || e === ".ini" || e === ".env" || e === ".conf") return { label: "Config", ext: [] };
   return { label: e ? e.slice(1).toUpperCase() : "Text", ext: [] };
 }

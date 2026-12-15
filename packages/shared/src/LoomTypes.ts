@@ -184,11 +184,7 @@ export interface LoomProducedArtifact {
 }
 
 export type LoomDispatchAdapterKind =
-  | "local_workspace"
-  | "generic_mcp"
-  | "declared_cli"
-  | "native_channel"
-  | "manual_copy";
+  "local_workspace" | "generic_mcp" | "declared_cli" | "native_channel" | "manual_copy";
 
 export type LoomDispatchAttemptStatus = "issued" | "dispatched" | "failed" | "unknown" | "reconciled";
 
@@ -197,13 +193,7 @@ export type LoomRuleOrigin = "human_authored" | "ai_learned";
 export type LoomRuleStrength = "hard" | "soft";
 
 export type LoomFeedbackKind =
-  | "draft_diff"
-  | "plan_diff"
-  | "zero_edit_accept"
-  | "decision"
-  | "dismiss"
-  | "rejection"
-  | "human_edit";
+  "draft_diff" | "plan_diff" | "zero_edit_accept" | "decision" | "dismiss" | "rejection" | "human_edit";
 
 // ---------------------------------------------------------------------------
 // L2 Data Entities (Single-Space Project-Isolated)
@@ -590,15 +580,7 @@ export interface LoomChatWindowMessage {
 export type LoomStarMapEffectiveTier = "core" | "star" | "planet" | "satellite" | "comet";
 
 export type LoomStarMapGroup =
-  | "decision"
-  | "output"
-  | "plan"
-  | "inference"
-  | "conflict"
-  | "experience"
-  | "doc"
-  | "evidence"
-  | "comet";
+  "decision" | "output" | "plan" | "inference" | "conflict" | "experience" | "doc" | "evidence" | "comet";
 
 export interface LoomStarMapNode {
   id: string;
@@ -635,7 +617,14 @@ export interface LoomStarMapEdge {
   source: string;
   target: string;
   relation: string;
-  edgeKind?: LoomEdgeKind | LoomDocLinkKind | "derived_from" | "evidenced_by" | "drives" | "governed_by" | "doc_link";
+  edgeKind?:
+    | LoomEdgeKind
+    | LoomDocLinkKind
+    | "derived_from"
+    | "evidenced_by"
+    | "drives"
+    | "governed_by"
+    | "doc_link";
   strength?: number;
 }
 
@@ -843,16 +832,16 @@ export interface LoomQuotaErrorDetails {
   code: "DOC_LIMIT_REACHED" | "DOC_CHAR_LIMIT_EXCEEDED" | "TOTAL_CHAR_LIMIT_EXCEEDED";
   currentCount: number;
   maxCount: number;
-  coldCandidates?: Array<{ docId: string; title: string; temperature: LoomTemperature; salienceScore: number; updatedAt: string }>;
+  coldCandidates?: Array<{
+    docId: string;
+    title: string;
+    temperature: LoomTemperature;
+    salienceScore: number;
+    updatedAt: string;
+  }>;
 }
 
-export type WelcomeTimePeriod =
-  | "morning"
-  | "forenoon"
-  | "noon"
-  | "afternoon"
-  | "evening"
-  | "late_night";
+export type WelcomeTimePeriod = "morning" | "forenoon" | "noon" | "afternoon" | "evening" | "late_night";
 
 export interface LoomWelcomeGreetingCache {
   candidates: string[];

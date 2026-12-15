@@ -26,11 +26,14 @@ export function retainExportOrigin(index: Set<string>, digest: string) {
 
 /** Worker-only, device-local metadata. Excluded from the portable snapshot and renderer. */
 export function exportOrigins(db: CoreDatabase) {
-  const rows = db.sql.prepare("SELECT id,value FROM meta WHERE id GLOB ? ORDER BY rowid DESC LIMIT ?")
+  const rows = db.sql
+    .prepare("SELECT id,value FROM meta WHERE id GLOB ? ORDER BY rowid DESC LIMIT ?")
     .all(prefix + "*", maxExportOrigins + 1);
-  const values = rows.reverse().map(r => String(r.id).slice(prefix.length));
-  check(rows.length <= maxExportOrigins && rows.every(r => r.value === "true") && values.every(valid),
-    "导出文件标识无法核实");
+  const values = rows.reverse().map((r) => String(r.id).slice(prefix.length));
+  check(
+    rows.length <= maxExportOrigins && rows.every((r) => r.value === "true") && values.every(valid),
+    "导出文件标识无法核实"
+  );
   return values;
 }
 
@@ -38,7 +41,10 @@ export function recordExportOrigin(db: CoreDatabase, digest: string) {
   check(valid(digest), "导出文件标识无效");
   db.tx(() => {
     db.run("INSERT INTO meta(id,value) VALUES(?, 'true') ON CONFLICT(id) DO NOTHING", prefix + digest);
-    db.run("DELETE FROM meta WHERE id IN (SELECT id FROM meta WHERE id GLOB ? ORDER BY rowid DESC LIMIT -1 OFFSET ?)",
-      prefix + "*", maxExportOrigins);
+    db.run(
+      "DELETE FROM meta WHERE id IN (SELECT id FROM meta WHERE id GLOB ? ORDER BY rowid DESC LIMIT -1 OFFSET ?)",
+      prefix + "*",
+      maxExportOrigins
+    );
   });
 }

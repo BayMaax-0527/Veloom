@@ -1,6 +1,16 @@
 import {
-  closeSync, constants, copyFileSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync,
-  realpathSync, renameSync, writeFileSync,
+  closeSync,
+  constants,
+  copyFileSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  openSync,
+  readFileSync,
+  readdirSync,
+  realpathSync,
+  renameSync,
+  writeFileSync,
 } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { trashBackupPath } from "./BackupTrash.js";
@@ -22,7 +32,11 @@ export function existingFile(path: string): boolean {
 export function readOptional(path: string): Buffer | undefined {
   if (!existingFile(path)) return undefined;
   const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW);
-  try { return readFileSync(fd); } finally { closeSync(fd); }
+  try {
+    return readFileSync(fd);
+  } finally {
+    closeSync(fd);
+  }
 }
 
 export function readDirectory(path: string) {
@@ -45,9 +59,10 @@ function canonicalRoot(root: string): string {
 export function backupRoots(dataDir: string, configDir?: string) {
   const data = canonicalRoot(dataDir);
   const rel = relative(resolve(dataDir), resolve(configDir ?? join(dataDir, "config")));
-  const config = rel && !rel.startsWith(".." + sep) && rel !== ".." && !rel.startsWith(sep)
-    ? resolveUnder(data, rel.split(sep).join("/"), true)
-    : canonicalRoot(configDir ?? join(dataDir, "config"));
+  const config =
+    rel && !rel.startsWith(".." + sep) && rel !== ".." && !rel.startsWith(sep)
+      ? resolveUnder(data, rel.split(sep).join("/"), true)
+      : canonicalRoot(configDir ?? join(dataDir, "config"));
   return { data, config };
 }
 
@@ -125,15 +140,26 @@ export class BackupFileTransaction {
       this.ensureDirectory(parent);
       const local = inspect(dest);
       if (local && file.createOnly) throw new Error(`文件已存在：${file.rel}`);
-      if (local && Boolean(local.mode & 0o111) === file.executable && readOptional(dest)?.equals(file.contents)) continue;
+      if (
+        local &&
+        Boolean(local.mode & 0o111) === file.executable &&
+        readOptional(dest)?.equals(file.contents)
+      )
+        continue;
       let area = this.stages.get(parent);
       if (!area) {
         area = mkdtempSync(join(parent, ".veloom-restore-"));
         this.stages.set(parent, area);
       }
       const stem = join(area, String(this.files.length));
-      const entry = { ...file, original: stem + ".original", staged: stem + ".new", prior: version(dest),
-        published: false, moved: false };
+      const entry = {
+        ...file,
+        original: stem + ".original",
+        staged: stem + ".new",
+        prior: version(dest),
+        published: false,
+        moved: false,
+      };
       this.files.push(entry);
       yield entry;
     }
@@ -154,7 +180,8 @@ export class BackupFileTransaction {
   publish(): void {
     for (const file of this.files) {
       const dest = resolveUnder(file.root, file.rel);
-      if (!file.createOnly && version(dest) !== file.prior) throw new Error("备份期间目标已变化，未覆盖 " + file.rel);
+      if (!file.createOnly && version(dest) !== file.prior)
+        throw new Error("备份期间目标已变化，未覆盖 " + file.rel);
       if (file.createOnly) {
         // A hard-link in the system trash would keep the user's published file attached to a second path.
         copyFileSync(file.staged, dest, constants.COPYFILE_EXCL);
@@ -187,7 +214,11 @@ export class BackupFileTransaction {
       const dest = resolveUnder(file.root, file.rel);
       if (file.published) {
         // Move our own publication back to staging. Never erase a replacement from another writer.
-        if (!file.publishedVersion || version(dest) !== file.publishedVersion || !readOptional(dest)?.equals(file.contents)) {
+        if (
+          !file.publishedVersion ||
+          version(dest) !== file.publishedVersion ||
+          !readOptional(dest)?.equals(file.contents)
+        ) {
           conflict = true;
           continue;
         }
@@ -205,10 +236,15 @@ export class BackupFileTransaction {
       try {
         const stat = inspect(path);
         if (!stat) return;
-        if (!stat.isDirectory() || realpathSync(path) !== path) { complete = false; return; }
+        if (!stat.isDirectory() || realpathSync(path) !== path) {
+          complete = false;
+          return;
+        }
         if (requireEmpty && readdirSync(path).length) return;
         await recycle(path);
-      } catch { complete = false; }
+      } catch {
+        complete = false;
+      }
     };
     for (const area of this.stages.values()) await dispose(area, false);
     if (failed) for (const path of [...this.dirs].reverse()) await dispose(path, true);

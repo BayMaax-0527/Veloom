@@ -51,9 +51,7 @@ export async function writeOfficeDeliverableToProject(
     }
     buf = await generateXlsxBuffer(req.xlsx);
   } else {
-    buf = await generatePptxBuffer(
-      req.pptx ?? markdownToPptxSlides(req.markdown ?? "", fallbackTitle)
-    );
+    buf = await generatePptxBuffer(req.pptx ?? markdownToPptxSlides(req.markdown ?? "", fallbackTitle));
   }
 
   const absPath = await createUniqueProjectFile(req.projectRoot, normalizedRel, buf);

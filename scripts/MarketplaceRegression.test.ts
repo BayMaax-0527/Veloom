@@ -38,7 +38,11 @@ test("MCP OAuth tokens stay encrypted at rest, hidden from renderer list, hydrat
     const rendererList = await store.listMcpServers();
     assert.equal(rendererList.length, 1);
     assert.equal(rendererList[0].hasAuthToken, true);
-    assert.equal(rendererList[0].headers?.Authorization, undefined, "renderer list must not expose raw bearer token");
+    assert.equal(
+      rendererList[0].headers?.Authorization,
+      undefined,
+      "renderer list must not expose raw bearer token"
+    );
 
     const mainList = await store.listMcpServersWithAuth();
     assert.equal(mainList[0].headers?.Authorization, "Bearer secret_oauth_token_123");
@@ -82,7 +86,10 @@ test("marketplace source registry enforces built-in protection, deduplicates URL
       ["mcp-registry"],
       "Default marketplace must contain only Open MCP Registry; host CLIs are discovered for Installed sidebar"
     );
-    assert.ok(initial.some((s) => s.id === "mcp-registry" && s.name === "Veloom 插件库" && s.builtin && !s.enabled), "saved settings must be loaded and migrated to Veloom 插件库");
+    assert.ok(
+      initial.some((s) => s.id === "mcp-registry" && s.name === "Veloom 插件库" && s.builtin && !s.enabled),
+      "saved settings must be loaded and migrated to Veloom 插件库"
+    );
 
     const added = await store.addMarketplaceSource({
       name: "团队插件源",
@@ -97,18 +104,25 @@ test("marketplace source registry enforces built-in protection, deduplicates URL
       /已存在/
     );
     await assert.rejects(
-      () => store.addMarketplaceSource({ name: "重复主机", url: "https://EXAMPLE.com/team/marketplace.json" }),
+      () =>
+        store.addMarketplaceSource({ name: "重复主机", url: "https://EXAMPLE.com/team/marketplace.json" }),
       /已存在/
     );
-    const distinct = await store.addMarketplaceSource({ name: "另一清单", url: "https://example.com/Team/marketplace.json" });
-    assert.ok(distinct.some(s => s.name === "另一清单"));
+    const distinct = await store.addMarketplaceSource({
+      name: "另一清单",
+      url: "https://example.com/Team/marketplace.json",
+    });
+    assert.ok(distinct.some((s) => s.name === "另一清单"));
     await assert.rejects(() => store.removeMarketplaceSource("mcp-registry"), /不可删除/);
 
     const disabled = await store.toggleMarketplaceSource(custom.id, false);
     assert.equal(disabled.find((s) => s.id === custom.id)?.enabled, false);
 
     const removed = await store.removeMarketplaceSource(custom.id);
-    assert.equal(removed.some((s) => s.id === custom.id), false);
+    assert.equal(
+      removed.some((s) => s.id === custom.id),
+      false
+    );
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -204,12 +218,23 @@ test("aggregator merges Official MCP Registry, offline fallback, custom marketpl
         plugins: [
           {
             name: "alpha",
-            interface: { displayName: "Alpha Tool", shortDescription: "Short summary", developerName: "Veloom" },
+            interface: {
+              displayName: "Alpha Tool",
+              shortDescription: "Short summary",
+              developerName: "Veloom",
+            },
             mcpUrl: "https://alpha.example/mcp",
           },
         ],
       },
-      { id: "c1", name: "Demo", kind: "custom_json", url: "https://example.com/mp.json", enabled: true, builtin: false }
+      {
+        id: "c1",
+        name: "Demo",
+        kind: "custom_json",
+        url: "https://example.com/mp.json",
+        enabled: true,
+        builtin: false,
+      }
     );
     assert.equal(parsedDirect[0]?.displayName, "Alpha Tool");
     assert.equal(parsedDirect[0]?.developer, "Veloom");
@@ -384,8 +409,14 @@ test("popularity scoring ranks official brands, explicit icons, and Remote MCP s
     category: "其他工具",
   });
 
-  assert.ok(githubScore > brandLiveScore, `featured brand (${githubScore}) should rank above non-featured (${brandLiveScore})`);
-  assert.ok(brandLiveScore > miscScore + 80, `official brand Remote MCP (${brandLiveScore}) should significantly outrank misc (${miscScore})`);
+  assert.ok(
+    githubScore > brandLiveScore,
+    `featured brand (${githubScore}) should rank above non-featured (${brandLiveScore})`
+  );
+  assert.ok(
+    brandLiveScore > miscScore + 80,
+    `official brand Remote MCP (${brandLiveScore}) should significantly outrank misc (${miscScore})`
+  );
 });
 
 test("resolveRegistryIconUrls builds a multi-provider fallback chain across explicit icons, faviconV2, DuckDuckGo, origin favicon, and GitHub owner", () => {

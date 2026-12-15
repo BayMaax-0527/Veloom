@@ -3,16 +3,9 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { applyTextReplacement } from "../../../shared/src/TextDrafts.js";
 import type { CanvasDraftRecord, SearchLocation } from "../../../shared/src/Types.js";
 import { MarkdownView } from "./MarkdownView.js";
-import {
-  RichMarkdownSurface,
-  type RichMarkdownSurfaceHandle,
-} from "./markdown/RichMarkdownSurface.js";
+import { RichMarkdownSurface, type RichMarkdownSurfaceHandle } from "./markdown/RichMarkdownSurface.js";
 import type { MarkdownExportFormat } from "./markdown/Export.js";
-import {
-  computeManualRevisions,
-  replaceRevisionText,
-  type ManualRevision,
-} from "./markdown/Revisions.js";
+import { computeManualRevisions, replaceRevisionText, type ManualRevision } from "./markdown/Revisions.js";
 import { RevisionReviewLayer } from "./markdown/RevisionReviewLayer.js";
 import {
   captureSelectedTextAsTodo,
@@ -33,18 +26,12 @@ import {
   MarkdownSelectionBar,
   MarkdownStatusBar,
 } from "./markdown/MarkdownEditorOverlays.js";
-import {
-  useMarkdownSourceOps,
-  usePreviewReadingPosition,
-} from "./markdown/MarkdownEditorSourceOps.js";
+import { useMarkdownSourceOps, usePreviewReadingPosition } from "./markdown/MarkdownEditorSourceOps.js";
 import { useDebouncedAutoSave, type AutoSaveScope } from "./AutoSaveRegistry.js";
 import type { DocumentAiStatus } from "./DocumentAiStatusCapsule.js";
 import { useEditorDraft, type DraftEditMode } from "./EditorDrafts.js";
 import { useFloatingToast } from "./FloatingToast.js";
-import {
-  WorkspaceAttachmentPicker,
-  type PickedAttachmentItem,
-} from "./WorkspaceAttachmentPicker.js";
+import { WorkspaceAttachmentPicker, type PickedAttachmentItem } from "./WorkspaceAttachmentPicker.js";
 
 export type { MarkdownEditorMode };
 
@@ -100,9 +87,15 @@ interface Props {
   onRefineAiDraft?: (draft: CanvasDraftRecord, instruction: string) => void;
 }
 
-type EditorProps = Props & ({ managed: NonNullable<Props["managed"]> } | { onSave: NonNullable<Props["onSave"]> });
+type EditorProps = Props &
+  ({ managed: NonNullable<Props["managed"]> } | { onSave: NonNullable<Props["onSave"]> });
 export function MarkdownEditor(props: EditorProps) {
-  return <MarkdownEditorDocument key={props.managed?.id ?? props.documentFilePath ?? props.documentTitle} {...props} />;
+  return (
+    <MarkdownEditorDocument
+      key={props.managed?.id ?? props.documentFilePath ?? props.documentTitle}
+      {...props}
+    />
+  );
 }
 
 function MarkdownEditorDocument({
@@ -228,7 +221,7 @@ function MarkdownEditorDocument({
     if (!managed) setMode(resolveMode(initialMode, isMarkdown));
   }, [initialMode, isMarkdown]);
 
-  const dirty = managed?.dirty ?? (draft !== value);
+  const dirty = managed?.dirty ?? draft !== value;
   const setLocalDraft = useCallback(
     (next: string, editMode?: DraftEditMode) => {
       const previous = currentDraft.current;
@@ -255,7 +248,7 @@ function MarkdownEditorDocument({
   // Slice the original file header verbatim, including custom YAML, comments, BOM and CRLFs.
   const header =
     separateFrontmatter && isMarkdown
-      ? /^(?:\uFEFF)?---[ \t]*\r?\n(?:[\s\S]*?\r?\n)?(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/.exec(draft)?.[0] ?? ""
+      ? (/^(?:\uFEFF)?---[ \t]*\r?\n(?:[\s\S]*?\r?\n)?(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/.exec(draft)?.[0] ?? "")
       : "";
   const body = draft.slice(header.length);
   const headings = useMemo(
@@ -386,16 +379,14 @@ function MarkdownEditorDocument({
           replaceRevisionText(revisionBase, change.offset, change.original, change.replacement)
         );
       } else {
-        if (draft.slice(change.draftOffset, change.draftOffset + change.replacement.length) !== change.replacement) {
+        if (
+          draft.slice(change.draftOffset, change.draftOffset + change.replacement.length) !==
+          change.replacement
+        ) {
           flashToast("正文已变化，请核对最新修改");
           return;
         }
-        const restored = replaceRevisionText(
-          draft,
-          change.draftOffset,
-          change.replacement,
-          change.original
-        );
+        const restored = replaceRevisionText(draft, change.draftOffset, change.replacement, change.original);
         commitChange(restored, true);
       }
     },
@@ -469,7 +460,10 @@ function MarkdownEditorDocument({
   const selectedKey = useRef("");
   useEffect(() => {
     const range = managed?.selection;
-    if (mode === "preview") { selectedKey.current = ""; return; }
+    if (mode === "preview") {
+      selectedKey.current = "";
+      return;
+    }
     if (!range || managed?.dirty || range.key === selectedKey.current) return;
     selectedKey.current = range.key;
     if (mode === "rich") setMode("edit");
@@ -480,7 +474,9 @@ function MarkdownEditorDocument({
   useEffect(() => {
     const effective =
       lineLocation ??
-      (initialLine && initialLine >= 1 ? { kind: "line" as const, line: initialLine, column: 1, length: 0 } : undefined);
+      (initialLine && initialLine >= 1
+        ? { kind: "line" as const, line: initialLine, column: 1, length: 0 }
+        : undefined);
     if (!effective || recoveryPending) return;
     const key = `${effective.line}:${effective.column}:${effective.length ?? 0}:${lineSeq ?? 0}`;
     if (handledLineKey.current === key) return;
@@ -505,9 +501,7 @@ function MarkdownEditorDocument({
     } else {
       sourceOps.insertSnippet(snippet);
     }
-    flashToast(
-      items.length === 1 ? `已插入附件：${items[0].label}` : `已插入 ${items.length} 份附件`
-    );
+    flashToast(items.length === 1 ? `已插入附件：${items[0].label}` : `已插入 ${items.length} 份附件`);
   }
 
   const lineCount = useMemo(() => (body ? body.split("\n").length : 0), [body]);
@@ -593,11 +587,7 @@ function MarkdownEditorDocument({
         onTriggerAskHere={
           onAskHere
             ? () =>
-                onAskHere(
-                  mode === "preview"
-                    ? sourceOps.currentPreviewSelection(selectedText)
-                    : selectedText
-                )
+                onAskHere(mode === "preview" ? sourceOps.currentPreviewSelection(selectedText) : selectedText)
             : undefined
         }
         onToggleOutline={() => setShowOutline(!showOutline)}
@@ -628,7 +618,7 @@ function MarkdownEditorDocument({
         <MarkdownDraftRecoveryBanner
           savedAt={recoverableDraft.savedAt}
           onRestore={() => {
-            const restoredMode = isMarkdown ? recoverableDraft.mode ?? "edit" : "edit";
+            const restoredMode = isMarkdown ? (recoverableDraft.mode ?? "edit") : "edit";
             commitChange(recoverableDraft.content, true, restoredMode);
             setMode(restoredMode);
             flashToast("已恢复未保存草稿");
@@ -638,8 +628,6 @@ function MarkdownEditorDocument({
           }}
         />
       )}
-
-
 
       {(revisionActive || aiDrafts.length > 0) && (
         <RevisionReviewLayer
@@ -730,11 +718,7 @@ function MarkdownEditorDocument({
             onCloseFind={() => setShowFind(false)}
             onChange={(next) => {
               const separator =
-                header && next && !header.endsWith("\n")
-                  ? header.includes("\r\n")
-                    ? "\r\n"
-                    : "\n"
-                  : "";
+                header && next && !header.endsWith("\n") ? (header.includes("\r\n") ? "\r\n" : "\n") : "";
               commitChange(header + separator + next, false);
             }}
             onSaveShortcut={() => void handleSave()}
@@ -771,7 +755,9 @@ function MarkdownEditorDocument({
             onMouseUp={sourceOps.syncPreviewSelection}
             onKeyUp={sourceOps.syncPreviewSelection}
           >
-            {managed ? managed.preview(body) : isMarkdown ? (
+            {managed ? (
+              managed.preview(body)
+            ) : isMarkdown ? (
               <MarkdownView
                 trackSourcePositions={Boolean(onAskAiForSelection)}
                 content={body || "（空文档）"}
@@ -791,31 +777,26 @@ function MarkdownEditorDocument({
         <MarkdownSelectionBar
           selectedLength={selectedText.length}
           onSaveAsTodo={() => {
-            const text =
-              mode === "preview"
-                ? sourceOps.currentPreviewSelection(selectedText)
-                : selectedText;
+            const text = mode === "preview" ? sourceOps.currentPreviewSelection(selectedText) : selectedText;
             void captureSelectedTextAsTodo(text, documentTitle);
           }}
           onSendToLoom={() => {
-            const text =
-              mode === "preview"
-                ? sourceOps.currentPreviewSelection(selectedText)
-                : selectedText;
+            const text = mode === "preview" ? sourceOps.currentPreviewSelection(selectedText) : selectedText;
             void captureSelectedTextToLoom(text, documentTitle);
           }}
           onAskHere={
             onAskHere
               ? () =>
                   onAskHere(
-                    mode === "preview"
-                      ? sourceOps.currentPreviewSelection(selectedText)
-                      : selectedText
+                    mode === "preview" ? sourceOps.currentPreviewSelection(selectedText) : selectedText
                   )
               : undefined
           }
           onAskAiForSelection={
-            onAskAiForSelection ? () => onAskAiForSelection(selectedText, undefined, sourceOps.selectedSourceStart(selectedText)) : undefined
+            onAskAiForSelection
+              ? () =>
+                  onAskAiForSelection(selectedText, undefined, sourceOps.selectedSourceStart(selectedText))
+              : undefined
           }
         />
       )}

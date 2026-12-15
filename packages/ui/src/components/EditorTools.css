@@ -1,554 +1,570 @@
 @layer components {
-/* Unified Floating Capsule Header for Document / MindMap / Preview Editors
+  /* Unified Floating Capsule Header for Document / MindMap / Preview Editors
    Full-page: 36px capsules, 2px 20px 10px padding (1:1 aligned with SpaceView .vl-catalog-toolbar)
    Compact right-pane (.right-pane / .compact): 28px capsules, 2px 12px 8px padding */
 
-.editor-header {
-  display: flex;
-  align-items: center;
-  gap: var(--vl-capsule-gap, 8px);
-  position: relative;
-  z-index: var(--vl-z-sticky);
-  flex: 0 0 auto;
-  min-width: 0;
-  min-height: calc(var(--vl-capsule-height, 36px) + 12px);
-  padding: 2px 20px 10px;
-  background: var(--vl-bg);
-  color: var(--vl-ink);
-}
-
-.right-pane .editor-header,
-.mde-root.compact .editor-header,
-.mm-wrap.compact .editor-header,
-.office-wrap.compact .editor-header,
-.pdf-wrap.compact .editor-header,
-.sheet-wrap.compact .editor-header {
-  min-height: calc(var(--vl-capsule-height, 28px) + 10px);
-  padding: 2px 12px 8px;
-  gap: 6px;
-}
-
-.editor-header-start,
-.editor-header-actions {
-  display: flex;
-  align-items: center;
-  gap: var(--vl-capsule-gap, 8px);
-  min-width: 0;
-}
-
-.right-pane .editor-header-start,
-.right-pane .editor-header-actions,
-.mde-root.compact .editor-header-start,
-.mde-root.compact .editor-header-actions,
-.mm-wrap.compact .editor-header-start,
-.mm-wrap.compact .editor-header-actions,
-.office-wrap.compact .editor-header-start,
-.office-wrap.compact .editor-header-actions,
-.pdf-wrap.compact .editor-header-start,
-.pdf-wrap.compact .editor-header-actions,
-.sheet-wrap.compact .editor-header-start,
-.sheet-wrap.compact .editor-header-actions {
-  gap: 6px;
-}
-
-.editor-header-start {
-  flex: 1 1 auto;
-}
-
-.editor-header:has(.editor-tool-rail, .editor-rich-seat) .editor-header-start {
-  flex: 0 1 auto;
-}
-
-.editor-header-actions {
-  flex: none;
-  margin-inline-start: auto;
-}
-
-.editor-identity {
-  min-width: 0;
-  max-width: 380px;
-}
-
-.editor-identity strong {
-  min-width: 0;
-  font-weight: 500;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-
-.editor-header:has(.editor-tool-rail, .editor-rich-seat) .editor-identity {
-  max-width: clamp(96px, 20cqi, 210px);
-}
-
-/* P1: Right-pane edit mode releases the redundant filename pill (already shown in the tab strip above)
-   so formatting / mind-map tools get maximum horizontal room, matching EverCalc DocumentEditorSurface. */
-.right-pane .editor-header:has(.editor-tool-rail, .editor-rich-seat) .editor-identity,
-.mde-root.compact .editor-header:has(.editor-tool-rail, .editor-rich-seat) .editor-identity,
-.mm-wrap.compact .editor-header:has(.editor-tool-rail, .editor-rich-seat) .editor-identity {
-  display: none;
-}
-
-.editor-rich-seat,
-.editor-tool-rail {
-  flex: 1 1 0;
-  min-width: 34px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  min-height: var(--vl-capsule-height);
-}
-
-.editor-rich-seat > .editor-tool-rail {
-  width: 100%;
-}
-
-.editor-tool-seat {
-  display: inline-flex;
-  align-items: center;
-  flex-wrap: nowrap;
-  gap: 2px;
-  width: fit-content;
-  max-width: 100%;
-  height: var(--vl-capsule-height);
-  padding: 4px 4px;
-  border-radius: var(--vl-capsule-radius);
-  corner-shape: round;
-  box-sizing: border-box;
-}
-
-.right-pane .editor-tool-seat,
-.mde-root.compact .editor-tool-seat,
-.mm-wrap.compact .editor-tool-seat {
-  padding: 2px 4px;
-}
-
-.editor-command {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex: 0 0 28px;
-  width: 28px;
-  height: 28px;
-}
-
-.right-pane .editor-command,
-.mde-root.compact .editor-command,
-.mm-wrap.compact .editor-command {
-  flex: 0 0 22px;
-  width: 22px;
-  height: 22px;
-}
-
-/* When wide viewport enables labeled dropdown pills (e.g. 正文 ▾, 思维导图 ▾, 连线 ▾), let them size naturally */
-.editor-tool-rail[data-strip-labeled="true"] .editor-command:has(.vl-fmt-pill, .mm-pill-btn) {
-  flex: 0 0 auto;
-  width: auto;
-}
-
-.editor-tool-rail[data-strip-labeled="true"] .editor-tool-seat > .editor-command > div > button:is(.vl-fmt-pill, .mm-pill-btn) {
-  width: auto;
-  padding: 0 8px;
-  gap: 4px;
-  border-radius: var(--vl-radius-pill);
-  corner-shape: round;
-  font-size: var(--vl-text-xs);
-  line-height: 1;
-  font-weight: 400;
-  filter: none;
-}
-
-.editor-tool-rail[data-strip-labeled="true"] .editor-tool-seat > .editor-command > div > button:is(.vl-fmt-pill, .mm-pill-btn) > span,
-.editor-tool-rail[data-strip-labeled="true"] .editor-tool-seat > .editor-command > div > button:is(.vl-fmt-pill, .mm-pill-btn) > svg {
-  display: inline-flex;
-}
-
-.editor-tool-seat > .editor-command > button,
-.editor-tool-seat > .editor-command > div > button,
-.editor-strip-more {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 28px;
-  height: 28px;
-  min-width: 0;
-  padding: 0;
-  gap: 0;
-  border: 0;
-  border-radius: 50%;
-  corner-shape: round;
-  background: transparent;
-  color: var(--vl-ink-2);
-  filter: none;
-  transition: background 120ms ease, color 120ms ease;
-}
-
-.right-pane .editor-tool-seat > .editor-command > button,
-.right-pane .editor-tool-seat > .editor-command > div > button,
-.right-pane .editor-strip-more,
-.mde-root.compact .editor-tool-seat > .editor-command > button,
-.mde-root.compact .editor-tool-seat > .editor-command > div > button,
-.mde-root.compact .editor-strip-more,
-.mm-wrap.compact .editor-tool-seat > .editor-command > button,
-.mm-wrap.compact .editor-tool-seat > .editor-command > div > button,
-.mm-wrap.compact .editor-strip-more {
-  width: 22px;
-  height: 22px;
-}
-
-.editor-tool-seat > .editor-command > div > button > span,
-.editor-tool-seat > .editor-command > div > button > svg:not(:first-child) {
-  display: none;
-}
-
-.editor-tool-seat .editor-command button:hover:not(:disabled),
-.editor-strip-more:hover:not(:disabled),
-.editor-strip-more[aria-expanded="true"] {
-  background: var(--vl-hover);
-  color: var(--vl-ink);
-}
-
-/* Active-state passthrough badge on folded `···` or strip chevron (e.g. revision mode / active tool folded) */
-.editor-menu-trigger[data-active-indicator="true"],
-.editor-strip-more[data-active-indicator="true"] {
-  position: relative;
-  color: var(--vl-accent);
-}
-
-.editor-menu-trigger[data-active-indicator="true"]::after,
-.editor-strip-more[data-active-indicator="true"]::after {
-  content: "";
-  position: absolute;
-  top: 4px;
-  right: 4px;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  corner-shape: round;
-  background: var(--vl-accent);
-  pointer-events: none;
-}
-
-.editor-strip-more[data-active-indicator="true"]::after {
-  top: 2px;
-  right: 2px;
-  width: 5px;
-  height: 5px;
-}
-
-/* ResponsiveToolbarActions (EverCalc SidebarToolbar pattern) */
-.vl-rta-root {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--vl-capsule-gap, 8px);
-  flex: none;
-  min-width: 0;
-}
-
-.right-pane .vl-rta-root,
-.mde-root.compact .vl-rta-root,
-.mm-wrap.compact .vl-rta-root,
-.office-wrap.compact .vl-rta-root,
-.pdf-wrap.compact .vl-rta-root,
-.sheet-wrap.compact .vl-rta-root {
-  gap: 6px;
-}
-
-.vl-rta-item,
-.vl-rta-primary {
-  display: inline-flex;
-  align-items: center;
-  flex: none;
-}
-
-/* Stay mounted offscreen while folded so ResizeObserver measures real intrinsic width */
-.vl-rta-item[data-collapsed="true"] {
-  position: fixed;
-  left: -9999px;
-  top: 0;
-  visibility: hidden;
-  pointer-events: none;
-}
-
-.editor-menu {
-  display: inline-flex;
-  flex: none;
-}
-
-.editor-popover {
-  position: absolute;
-  top: calc(100% - 2px);
-  right: 20px;
-  z-index: var(--vl-z-dropdown);
-  box-sizing: border-box;
-  padding: var(--vl-menu-padding, 4px);
-  min-width: 176px;
-  width: min(236px, calc(100% - 24px));
-  max-height: min(460px, 58vh);
-  overflow-y: auto;
-  border: var(--vl-border-width) solid var(--vl-float-stroke);
-  border-radius: var(--vl-menu-radius);
-  background: var(--vl-menu-fill, var(--vl-surface));
-  backdrop-filter: blur(40px) saturate(150%);
-  box-shadow: var(--vl-float-shadow);
-  font-weight: var(--vl-menu-item-weight);
-}
-
-.right-pane .editor-popover,
-.mde-root.compact .editor-popover,
-.mm-wrap.compact .editor-popover,
-.office-wrap.compact .editor-popover,
-.pdf-wrap.compact .editor-popover,
-.sheet-wrap.compact .editor-popover,
-.rp-subtoolbar .editor-popover {
-  right: 12px;
-}
-
-/* On wide full-page editors, anchor the format-overflow popover directly under the center tool strip */
-.editor-header .editor-tool-seat {
-  position: relative;
-}
-
-.editor-header .editor-tool-seat .editor-format-popover {
-  top: calc(100% + 6px);
-  right: 0;
-  width: 236px;
-}
-
-.right-pane .editor-header .editor-tool-seat,
-.mde-root.compact .editor-header .editor-tool-seat,
-.mm-wrap.compact .editor-header .editor-tool-seat {
-  position: static;
-}
-
-.right-pane .editor-header .editor-tool-seat .editor-format-popover,
-.mde-root.compact .editor-header .editor-tool-seat .editor-format-popover,
-.mm-wrap.compact .editor-header .editor-tool-seat .editor-format-popover {
-  top: calc(100% - 2px);
-  right: 12px;
-  width: min(236px, calc(100% - 24px));
-}
-
-.editor-popover > button,
-.editor-popover .vl-menu-submenu-trigger,
-.editor-popover .vl-menu-submenu-list > button,
-.vl-menu-submenu-flyout > button,
-.vl-menu-submenu-flyout .vl-menu-submenu-trigger,
-.editor-popover .editor-command > button,
-.editor-popover .editor-command > div > button {
-  display: flex;
-  align-items: center;
-  justify-content: flex-start;
-  gap: var(--vl-menu-item-gap, 8px);
-  width: 100%;
-  min-height: var(--vl-menu-item-height, 30px);
-  height: auto;
-  padding: var(--vl-menu-item-padding, 4px 8px);
-  border: 0;
-  border-radius: var(--vl-menu-item-radius);
-  background: transparent;
-  color: var(--vl-ink);
-  font-size: var(--vl-menu-item-size);
-  line-height: var(--vl-menu-item-leading, 18px);
-  font-weight: var(--vl-menu-item-weight);
-  text-align: start;
-  filter: none;
-  cursor: pointer;
-}
-
-.editor-popover > button > svg,
-.editor-popover .vl-menu-submenu-trigger > svg,
-.editor-popover .vl-menu-submenu-list > button > svg,
-.vl-menu-submenu-flyout > button > svg,
-.vl-menu-submenu-flyout .vl-menu-submenu-trigger > svg {
-  flex-shrink: 0;
-}
-
-.editor-popover .vl-menu-item-text,
-.vl-menu-submenu-flyout .vl-menu-item-text {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.editor-popover button.is-active,
-.vl-menu-submenu-flyout button.is-active {
-  color: var(--vl-accent);
-  font-weight: 500;
-}
-
-.editor-popover button:disabled,
-.vl-menu-submenu-flyout button:disabled {
-  opacity: 0.45;
-  cursor: default;
-}
-
-.editor-popover > button:hover:not(:disabled),
-.editor-popover .vl-menu-submenu-trigger:hover:not(:disabled),
-.editor-popover .vl-menu-submenu-trigger.is-submenu-open:not(:disabled),
-.editor-popover .vl-menu-submenu-list > button:hover:not(:disabled),
-.vl-menu-submenu-flyout > button:hover:not(:disabled),
-.vl-menu-submenu-flyout .vl-menu-submenu-trigger:hover:not(:disabled),
-.vl-menu-submenu-flyout .vl-menu-submenu-trigger.is-submenu-open:not(:disabled),
-.editor-popover .editor-command button:hover:not(:disabled) {
-  background: var(--vl-hover);
-}
-
-.vl-menu-divider {
-  height: 0.5px;
-  margin: var(--vl-menu-sep-margin, 4px 8px);
-  background: var(--vl-border-l2);
-}
-
-.vl-menu-submenu-arrow {
-  flex: none;
-  color: var(--vl-muted);
-}
-
-.vl-menu-submenu-flyout {
-  min-width: 176px;
-}
-
-.editor-format-popover .editor-command {
-  display: block;
-  width: 100%;
-  height: auto;
-  flex: none;
-}
-
-.editor-format-popover .editor-command > button::after,
-.editor-format-popover .editor-command > div > button::after {
-  content: attr(title);
-}
-
-.editor-format-popover .editor-command > div > button > span {
-  display: none;
-}
-
-.editor-format-popover :is(.vl-rich-popover, .mm-menu-pop) {
-  position: static;
-  margin: 2px 6px 4px;
-  border: 0;
-  border-radius: var(--vl-radius-sm);
-  box-shadow: none;
-  filter: none;
-}
-
-.editor-header .editor-tool-seat .mm-dropdown-wrap {
-  min-width: 0;
-}
-
-.editor-header .editor-tool-seat .mm-btn-group {
-  overflow: visible;
-}
-
-.editor-notice {
-  padding: 4px 20px;
-  color: var(--vl-ink-2);
-  font-size: var(--vl-text-xs);
-}
-
-.right-pane .editor-notice,
-.mde-root.compact .editor-notice,
-.mm-wrap.compact .editor-notice {
-  padding: 4px 12px;
-}
-
-.editor-map-status .mm-status-left {
-  min-width: 0;
-}
-
-.mm-wrap:has(.editor-header),
-.mde-root:has(.editor-header),
-.office-wrap:has(.editor-header),
-.pdf-wrap:has(.editor-header),
-.sheet-wrap:has(.editor-header),
-.dp-root:has(.editor-header),
-.dp-root:has(.rp-subtoolbar) {
-  min-width: 0;
-  container-type: inline-size;
-}
-
-@container (max-width: 340px) {
-  .office-single-header .editor-identity {
-    width: var(--vl-capsule-height-compact);
-    min-width: var(--vl-capsule-height-compact);
-    max-width: var(--vl-capsule-height-compact);
-    padding: 0;
-    justify-content: center;
-    border-radius: 50%;
-    corner-shape: round;
-  }
-  .office-single-header .editor-identity strong {
-    display: none;
-  }
-}
-
-/* Full-page narrow-pane collapse: when editing in narrow non-sidebar viewport, collapse filename capsule to icon-only
-   (preserving tooltip) so tools and primary Save pill stay crisp and never truncate filename to 3 chars */
-@container (max-width: 560px) {
-  .editor-header:has(.editor-tool-rail, .editor-rich-seat) .editor-identity {
-    width: var(--vl-capsule-height-compact);
-    min-width: var(--vl-capsule-height-compact);
-    max-width: var(--vl-capsule-height-compact);
-    padding: 0;
-    justify-content: center;
-    border-radius: 50%;
-    corner-shape: round;
-  }
-  .editor-header:has(.editor-tool-rail, .editor-rich-seat) .editor-identity strong,
-  .editor-header:has(.editor-tool-rail, .editor-rich-seat) .editor-identity .mde-identity-badge,
-  .editor-header:has(.editor-tool-rail, .editor-rich-seat) .editor-identity .vl-capsule-count {
-    display: none;
-  }
-}
-
-/* Narrow primary pill icon-only degradation inside ultra-narrow right pane (< 320px) */
-@container (max-width: 310px) {
-  .right-pane .editor-header .vl-rta-primary > .vl-capsule-pill {
-    padding: 0;
-    width: var(--vl-capsule-height-compact);
-    justify-content: center;
-    border-radius: 50%;
-    corner-shape: round;
-  }
-  .right-pane .editor-header .vl-rta-primary > .vl-capsule-pill > span {
-    display: none;
-  }
-  .right-pane .editor-identity .vl-capsule-count {
-    display: none;
-  }
-}
-
-@container (max-width: 530px) {
-  .editor-map-status .mm-status-right .mm-status-link:not(.primary) {
-    display: none;
-  }
-  .mde-root .mde-body.with-outline {
+  .editor-header {
+    display: flex;
+    align-items: center;
+    gap: var(--vl-capsule-gap, 8px);
     position: relative;
-    grid-template-columns: minmax(0, 1fr);
+    z-index: var(--vl-z-sticky);
+    flex: 0 0 auto;
+    min-width: 0;
+    min-height: calc(var(--vl-capsule-height, 36px) + 12px);
+    padding: 2px 20px 10px;
+    background: var(--vl-bg);
+    color: var(--vl-ink);
   }
-  .mde-body.with-outline .mde-outline {
-    position: absolute;
-    inset: 0 auto 0 0;
-    width: min(195px, 76%);
-    z-index: var(--vl-z-above);
-    background: var(--vl-surface);
+
+  .right-pane .editor-header,
+  .mde-root.compact .editor-header,
+  .mm-wrap.compact .editor-header,
+  .office-wrap.compact .editor-header,
+  .pdf-wrap.compact .editor-header,
+  .sheet-wrap.compact .editor-header {
+    min-height: calc(var(--vl-capsule-height, 28px) + 10px);
+    padding: 2px 12px 8px;
+    gap: 6px;
   }
-  .mde-root .mde-body.mode-split {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: repeat(2, minmax(0, 1fr));
+
+  .editor-header-start,
+  .editor-header-actions {
+    display: flex;
+    align-items: center;
+    gap: var(--vl-capsule-gap, 8px);
+    min-width: 0;
   }
-  .mde-body.mode-split > :is(.mde-textarea, .mde-preview) {
+
+  .right-pane .editor-header-start,
+  .right-pane .editor-header-actions,
+  .mde-root.compact .editor-header-start,
+  .mde-root.compact .editor-header-actions,
+  .mm-wrap.compact .editor-header-start,
+  .mm-wrap.compact .editor-header-actions,
+  .office-wrap.compact .editor-header-start,
+  .office-wrap.compact .editor-header-actions,
+  .pdf-wrap.compact .editor-header-start,
+  .pdf-wrap.compact .editor-header-actions,
+  .sheet-wrap.compact .editor-header-start,
+  .sheet-wrap.compact .editor-header-actions {
+    gap: 6px;
+  }
+
+  .editor-header-start {
+    flex: 1 1 auto;
+  }
+
+  .editor-header:has(.editor-tool-rail, .editor-rich-seat) .editor-header-start {
+    flex: 0 1 auto;
+  }
+
+  .editor-header-actions {
+    flex: none;
+    margin-inline-start: auto;
+  }
+
+  .editor-identity {
+    min-width: 0;
+    max-width: 380px;
+  }
+
+  .editor-identity strong {
+    min-width: 0;
+    font-weight: 500;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+
+  .editor-header:has(.editor-tool-rail, .editor-rich-seat) .editor-identity {
+    max-width: clamp(96px, 20cqi, 210px);
+  }
+
+  /* P1: Right-pane edit mode releases the redundant filename pill (already shown in the tab strip above)
+   so formatting / mind-map tools get maximum horizontal room, matching EverCalc DocumentEditorSurface. */
+  .right-pane .editor-header:has(.editor-tool-rail, .editor-rich-seat) .editor-identity,
+  .mde-root.compact .editor-header:has(.editor-tool-rail, .editor-rich-seat) .editor-identity,
+  .mm-wrap.compact .editor-header:has(.editor-tool-rail, .editor-rich-seat) .editor-identity {
+    display: none;
+  }
+
+  .editor-rich-seat,
+  .editor-tool-rail {
+    flex: 1 1 0;
+    min-width: 34px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-height: var(--vl-capsule-height);
+  }
+
+  .editor-rich-seat > .editor-tool-rail {
     width: 100%;
-    min-height: 0;
   }
-  .mde-body.mode-split .mde-textarea {
-    border-inline-end: 0;
-    border-bottom: var(--vl-border-width) solid var(--vl-modal-hair);
+
+  .editor-tool-seat {
+    display: inline-flex;
+    align-items: center;
+    flex-wrap: nowrap;
+    gap: 2px;
+    width: fit-content;
+    max-width: 100%;
+    height: var(--vl-capsule-height);
+    padding: 4px 4px;
+    border-radius: var(--vl-capsule-radius);
+    corner-shape: round;
+    box-sizing: border-box;
   }
-}
+
+  .right-pane .editor-tool-seat,
+  .mde-root.compact .editor-tool-seat,
+  .mm-wrap.compact .editor-tool-seat {
+    padding: 2px 4px;
+  }
+
+  .editor-command {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: 0 0 28px;
+    width: 28px;
+    height: 28px;
+  }
+
+  .right-pane .editor-command,
+  .mde-root.compact .editor-command,
+  .mm-wrap.compact .editor-command {
+    flex: 0 0 22px;
+    width: 22px;
+    height: 22px;
+  }
+
+  /* When wide viewport enables labeled dropdown pills (e.g. 正文 ▾, 思维导图 ▾, 连线 ▾), let them size naturally */
+  .editor-tool-rail[data-strip-labeled="true"] .editor-command:has(.vl-fmt-pill, .mm-pill-btn) {
+    flex: 0 0 auto;
+    width: auto;
+  }
+
+  .editor-tool-rail[data-strip-labeled="true"]
+    .editor-tool-seat
+    > .editor-command
+    > div
+    > button:is(.vl-fmt-pill, .mm-pill-btn) {
+    width: auto;
+    padding: 0 8px;
+    gap: 4px;
+    border-radius: var(--vl-radius-pill);
+    corner-shape: round;
+    font-size: var(--vl-text-xs);
+    line-height: 1;
+    font-weight: 400;
+    filter: none;
+  }
+
+  .editor-tool-rail[data-strip-labeled="true"]
+    .editor-tool-seat
+    > .editor-command
+    > div
+    > button:is(.vl-fmt-pill, .mm-pill-btn)
+    > span,
+  .editor-tool-rail[data-strip-labeled="true"]
+    .editor-tool-seat
+    > .editor-command
+    > div
+    > button:is(.vl-fmt-pill, .mm-pill-btn)
+    > svg {
+    display: inline-flex;
+  }
+
+  .editor-tool-seat > .editor-command > button,
+  .editor-tool-seat > .editor-command > div > button,
+  .editor-strip-more {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 28px;
+    height: 28px;
+    min-width: 0;
+    padding: 0;
+    gap: 0;
+    border: 0;
+    border-radius: 50%;
+    corner-shape: round;
+    background: transparent;
+    color: var(--vl-ink-2);
+    filter: none;
+    transition:
+      background 120ms ease,
+      color 120ms ease;
+  }
+
+  .right-pane .editor-tool-seat > .editor-command > button,
+  .right-pane .editor-tool-seat > .editor-command > div > button,
+  .right-pane .editor-strip-more,
+  .mde-root.compact .editor-tool-seat > .editor-command > button,
+  .mde-root.compact .editor-tool-seat > .editor-command > div > button,
+  .mde-root.compact .editor-strip-more,
+  .mm-wrap.compact .editor-tool-seat > .editor-command > button,
+  .mm-wrap.compact .editor-tool-seat > .editor-command > div > button,
+  .mm-wrap.compact .editor-strip-more {
+    width: 22px;
+    height: 22px;
+  }
+
+  .editor-tool-seat > .editor-command > div > button > span,
+  .editor-tool-seat > .editor-command > div > button > svg:not(:first-child) {
+    display: none;
+  }
+
+  .editor-tool-seat .editor-command button:hover:not(:disabled),
+  .editor-strip-more:hover:not(:disabled),
+  .editor-strip-more[aria-expanded="true"] {
+    background: var(--vl-hover);
+    color: var(--vl-ink);
+  }
+
+  /* Active-state passthrough badge on folded `···` or strip chevron (e.g. revision mode / active tool folded) */
+  .editor-menu-trigger[data-active-indicator="true"],
+  .editor-strip-more[data-active-indicator="true"] {
+    position: relative;
+    color: var(--vl-accent);
+  }
+
+  .editor-menu-trigger[data-active-indicator="true"]::after,
+  .editor-strip-more[data-active-indicator="true"]::after {
+    content: "";
+    position: absolute;
+    top: 4px;
+    right: 4px;
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    corner-shape: round;
+    background: var(--vl-accent);
+    pointer-events: none;
+  }
+
+  .editor-strip-more[data-active-indicator="true"]::after {
+    top: 2px;
+    right: 2px;
+    width: 5px;
+    height: 5px;
+  }
+
+  /* ResponsiveToolbarActions (EverCalc SidebarToolbar pattern) */
+  .vl-rta-root {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--vl-capsule-gap, 8px);
+    flex: none;
+    min-width: 0;
+  }
+
+  .right-pane .vl-rta-root,
+  .mde-root.compact .vl-rta-root,
+  .mm-wrap.compact .vl-rta-root,
+  .office-wrap.compact .vl-rta-root,
+  .pdf-wrap.compact .vl-rta-root,
+  .sheet-wrap.compact .vl-rta-root {
+    gap: 6px;
+  }
+
+  .vl-rta-item,
+  .vl-rta-primary {
+    display: inline-flex;
+    align-items: center;
+    flex: none;
+  }
+
+  /* Stay mounted offscreen while folded so ResizeObserver measures real intrinsic width */
+  .vl-rta-item[data-collapsed="true"] {
+    position: fixed;
+    left: -9999px;
+    top: 0;
+    visibility: hidden;
+    pointer-events: none;
+  }
+
+  .editor-menu {
+    display: inline-flex;
+    flex: none;
+  }
+
+  .editor-popover {
+    position: absolute;
+    top: calc(100% - 2px);
+    right: 20px;
+    z-index: var(--vl-z-dropdown);
+    box-sizing: border-box;
+    padding: var(--vl-menu-padding, 4px);
+    min-width: 176px;
+    width: min(236px, calc(100% - 24px));
+    max-height: min(460px, 58vh);
+    overflow-y: auto;
+    border: var(--vl-border-width) solid var(--vl-float-stroke);
+    border-radius: var(--vl-menu-radius);
+    background: var(--vl-menu-fill, var(--vl-surface));
+    backdrop-filter: blur(40px) saturate(150%);
+    box-shadow: var(--vl-float-shadow);
+    font-weight: var(--vl-menu-item-weight);
+  }
+
+  .right-pane .editor-popover,
+  .mde-root.compact .editor-popover,
+  .mm-wrap.compact .editor-popover,
+  .office-wrap.compact .editor-popover,
+  .pdf-wrap.compact .editor-popover,
+  .sheet-wrap.compact .editor-popover,
+  .rp-subtoolbar .editor-popover {
+    right: 12px;
+  }
+
+  /* On wide full-page editors, anchor the format-overflow popover directly under the center tool strip */
+  .editor-header .editor-tool-seat {
+    position: relative;
+  }
+
+  .editor-header .editor-tool-seat .editor-format-popover {
+    top: calc(100% + 6px);
+    right: 0;
+    width: 236px;
+  }
+
+  .right-pane .editor-header .editor-tool-seat,
+  .mde-root.compact .editor-header .editor-tool-seat,
+  .mm-wrap.compact .editor-header .editor-tool-seat {
+    position: static;
+  }
+
+  .right-pane .editor-header .editor-tool-seat .editor-format-popover,
+  .mde-root.compact .editor-header .editor-tool-seat .editor-format-popover,
+  .mm-wrap.compact .editor-header .editor-tool-seat .editor-format-popover {
+    top: calc(100% - 2px);
+    right: 12px;
+    width: min(236px, calc(100% - 24px));
+  }
+
+  .editor-popover > button,
+  .editor-popover .vl-menu-submenu-trigger,
+  .editor-popover .vl-menu-submenu-list > button,
+  .vl-menu-submenu-flyout > button,
+  .vl-menu-submenu-flyout .vl-menu-submenu-trigger,
+  .editor-popover .editor-command > button,
+  .editor-popover .editor-command > div > button {
+    display: flex;
+    align-items: center;
+    justify-content: flex-start;
+    gap: var(--vl-menu-item-gap, 8px);
+    width: 100%;
+    min-height: var(--vl-menu-item-height, 30px);
+    height: auto;
+    padding: var(--vl-menu-item-padding, 4px 8px);
+    border: 0;
+    border-radius: var(--vl-menu-item-radius);
+    background: transparent;
+    color: var(--vl-ink);
+    font-size: var(--vl-menu-item-size);
+    line-height: var(--vl-menu-item-leading, 18px);
+    font-weight: var(--vl-menu-item-weight);
+    text-align: start;
+    filter: none;
+    cursor: pointer;
+  }
+
+  .editor-popover > button > svg,
+  .editor-popover .vl-menu-submenu-trigger > svg,
+  .editor-popover .vl-menu-submenu-list > button > svg,
+  .vl-menu-submenu-flyout > button > svg,
+  .vl-menu-submenu-flyout .vl-menu-submenu-trigger > svg {
+    flex-shrink: 0;
+  }
+
+  .editor-popover .vl-menu-item-text,
+  .vl-menu-submenu-flyout .vl-menu-item-text {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .editor-popover button.is-active,
+  .vl-menu-submenu-flyout button.is-active {
+    color: var(--vl-accent);
+    font-weight: 500;
+  }
+
+  .editor-popover button:disabled,
+  .vl-menu-submenu-flyout button:disabled {
+    opacity: 0.45;
+    cursor: default;
+  }
+
+  .editor-popover > button:hover:not(:disabled),
+  .editor-popover .vl-menu-submenu-trigger:hover:not(:disabled),
+  .editor-popover .vl-menu-submenu-trigger.is-submenu-open:not(:disabled),
+  .editor-popover .vl-menu-submenu-list > button:hover:not(:disabled),
+  .vl-menu-submenu-flyout > button:hover:not(:disabled),
+  .vl-menu-submenu-flyout .vl-menu-submenu-trigger:hover:not(:disabled),
+  .vl-menu-submenu-flyout .vl-menu-submenu-trigger.is-submenu-open:not(:disabled),
+  .editor-popover .editor-command button:hover:not(:disabled) {
+    background: var(--vl-hover);
+  }
+
+  .vl-menu-divider {
+    height: 0.5px;
+    margin: var(--vl-menu-sep-margin, 4px 8px);
+    background: var(--vl-border-l2);
+  }
+
+  .vl-menu-submenu-arrow {
+    flex: none;
+    color: var(--vl-muted);
+  }
+
+  .vl-menu-submenu-flyout {
+    min-width: 176px;
+  }
+
+  .editor-format-popover .editor-command {
+    display: block;
+    width: 100%;
+    height: auto;
+    flex: none;
+  }
+
+  .editor-format-popover .editor-command > button::after,
+  .editor-format-popover .editor-command > div > button::after {
+    content: attr(title);
+  }
+
+  .editor-format-popover .editor-command > div > button > span {
+    display: none;
+  }
+
+  .editor-format-popover :is(.vl-rich-popover, .mm-menu-pop) {
+    position: static;
+    margin: 2px 6px 4px;
+    border: 0;
+    border-radius: var(--vl-radius-sm);
+    box-shadow: none;
+    filter: none;
+  }
+
+  .editor-header .editor-tool-seat .mm-dropdown-wrap {
+    min-width: 0;
+  }
+
+  .editor-header .editor-tool-seat .mm-btn-group {
+    overflow: visible;
+  }
+
+  .editor-notice {
+    padding: 4px 20px;
+    color: var(--vl-ink-2);
+    font-size: var(--vl-text-xs);
+  }
+
+  .right-pane .editor-notice,
+  .mde-root.compact .editor-notice,
+  .mm-wrap.compact .editor-notice {
+    padding: 4px 12px;
+  }
+
+  .editor-map-status .mm-status-left {
+    min-width: 0;
+  }
+
+  .mm-wrap:has(.editor-header),
+  .mde-root:has(.editor-header),
+  .office-wrap:has(.editor-header),
+  .pdf-wrap:has(.editor-header),
+  .sheet-wrap:has(.editor-header),
+  .dp-root:has(.editor-header),
+  .dp-root:has(.rp-subtoolbar) {
+    min-width: 0;
+    container-type: inline-size;
+  }
+
+  @container (max-width: 340px) {
+    .office-single-header .editor-identity {
+      width: var(--vl-capsule-height-compact);
+      min-width: var(--vl-capsule-height-compact);
+      max-width: var(--vl-capsule-height-compact);
+      padding: 0;
+      justify-content: center;
+      border-radius: 50%;
+      corner-shape: round;
+    }
+    .office-single-header .editor-identity strong {
+      display: none;
+    }
+  }
+
+  /* Full-page narrow-pane collapse: when editing in narrow non-sidebar viewport, collapse filename capsule to icon-only
+   (preserving tooltip) so tools and primary Save pill stay crisp and never truncate filename to 3 chars */
+  @container (max-width: 560px) {
+    .editor-header:has(.editor-tool-rail, .editor-rich-seat) .editor-identity {
+      width: var(--vl-capsule-height-compact);
+      min-width: var(--vl-capsule-height-compact);
+      max-width: var(--vl-capsule-height-compact);
+      padding: 0;
+      justify-content: center;
+      border-radius: 50%;
+      corner-shape: round;
+    }
+    .editor-header:has(.editor-tool-rail, .editor-rich-seat) .editor-identity strong,
+    .editor-header:has(.editor-tool-rail, .editor-rich-seat) .editor-identity .mde-identity-badge,
+    .editor-header:has(.editor-tool-rail, .editor-rich-seat) .editor-identity .vl-capsule-count {
+      display: none;
+    }
+  }
+
+  /* Narrow primary pill icon-only degradation inside ultra-narrow right pane (< 320px) */
+  @container (max-width: 310px) {
+    .right-pane .editor-header .vl-rta-primary > .vl-capsule-pill {
+      padding: 0;
+      width: var(--vl-capsule-height-compact);
+      justify-content: center;
+      border-radius: 50%;
+      corner-shape: round;
+    }
+    .right-pane .editor-header .vl-rta-primary > .vl-capsule-pill > span {
+      display: none;
+    }
+    .right-pane .editor-identity .vl-capsule-count {
+      display: none;
+    }
+  }
+
+  @container (max-width: 530px) {
+    .editor-map-status .mm-status-right .mm-status-link:not(.primary) {
+      display: none;
+    }
+    .mde-root .mde-body.with-outline {
+      position: relative;
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .mde-body.with-outline .mde-outline {
+      position: absolute;
+      inset: 0 auto 0 0;
+      width: min(195px, 76%);
+      z-index: var(--vl-z-above);
+      background: var(--vl-surface);
+    }
+    .mde-root .mde-body.mode-split {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr);
+      grid-template-rows: repeat(2, minmax(0, 1fr));
+    }
+    .mde-body.mode-split > :is(.mde-textarea, .mde-preview) {
+      width: 100%;
+      min-height: 0;
+    }
+    .mde-body.mode-split .mde-textarea {
+      border-inline-end: 0;
+      border-bottom: var(--vl-border-width) solid var(--vl-modal-hair);
+    }
+  }
 }

@@ -611,7 +611,9 @@
   color: var(--vl-muted);
   display: grid;
   place-items: center;
-  transition: background 100ms ease, color 100ms ease;
+  transition:
+    background 100ms ease,
+    color 100ms ease;
 }
 
 .tl-outcome-icon-btn:hover {
@@ -678,7 +680,9 @@
   background: transparent;
   color: var(--vl-muted);
   cursor: pointer;
-  transition: background 100ms ease, color 100ms ease;
+  transition:
+    background 100ms ease,
+    color 100ms ease;
 }
 
 .msg-icon-action:hover {
@@ -727,7 +731,10 @@
   font-size: var(--vl-text-xs);
   line-height: 20px;
   cursor: pointer;
-  transition: background 120ms ease, color 120ms ease, border-color 120ms ease;
+  transition:
+    background 120ms ease,
+    color 120ms ease,
+    border-color 120ms ease;
 }
 
 .tl-loom-recall-chip:hover {

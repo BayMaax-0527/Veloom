@@ -11,11 +11,7 @@ import {
   Maximize2,
   RotateCcw,
 } from "lucide-react";
-import type {
-  TimelineBlock,
-  TurnStage,
-  UsageInfo,
-} from "../../../shared/src/Types.js";
+import type { TimelineBlock, TurnStage, UsageInfo } from "../../../shared/src/Types.js";
 import { LoomGraphIcon } from "./LoomGraphIcon.js";
 import { MarkdownView } from "./MarkdownView.js";
 import { ConversationImageCard } from "./SafeMediaPreview.js";
@@ -306,7 +302,10 @@ export function MessageTimeline({
 
       {deliverables.length > 0 && (onOpenLocalFile || onOpenInSpace) && (
         <div className="tl-outcome-section">
-          <div className="tl-outcome-grid" data-single={visibleDeliverables.length === 1 ? "true" : undefined}>
+          <div
+            className="tl-outcome-grid"
+            data-single={visibleDeliverables.length === 1 ? "true" : undefined}
+          >
             {visibleDeliverables.map((item) => (
               <div className="tl-outcome-card" key={item.path}>
                 <button
@@ -356,10 +355,12 @@ export function MessageTimeline({
               className="tl-outcome-more"
               onClick={() => setShowAllDeliverables((v) => !v)}
             >
-              <span>
-                {showAllDeliverables ? "收起部分文件" : `展开全部 ${deliverables.length} 个文件`}
-              </span>
-              {showAllDeliverables ? <ChevronDown size={13} style={{ transform: "rotate(180deg)" }} /> : <ChevronDown size={13} />}
+              <span>{showAllDeliverables ? "收起部分文件" : `展开全部 ${deliverables.length} 个文件`}</span>
+              {showAllDeliverables ? (
+                <ChevronDown size={13} style={{ transform: "rotate(180deg)" }} />
+              ) : (
+                <ChevronDown size={13} />
+              )}
             </button>
           )}
         </div>

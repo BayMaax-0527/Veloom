@@ -75,7 +75,10 @@ function compareVersionDesc(a: string, b: string): number {
     // Stable release ranks above prerelease (e.g., 1.0.0 > 1.0.0-alpha)
     return aPre ? 1 : -1;
   }
-  return bCore.localeCompare(aCore, undefined, { numeric: true }) || bBase.localeCompare(aBase, undefined, { numeric: true });
+  return (
+    bCore.localeCompare(aCore, undefined, { numeric: true }) ||
+    bBase.localeCompare(aBase, undefined, { numeric: true })
+  );
 }
 
 async function listSubdirsFollowSymlinks(rootDir: string): Promise<string[]> {

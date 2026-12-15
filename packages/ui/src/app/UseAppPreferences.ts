@@ -1,16 +1,9 @@
 import { useCallback, useEffect, useState } from "react";
-import type {
-  AppPreferences,
-  AppPreferencesPatch,
-  ThemePreference,
-} from "../../../shared/src/Types.js";
+import type { AppPreferences, AppPreferencesPatch, ThemePreference } from "../../../shared/src/Types.js";
 import { useVeloomClient } from "../services/VeloomClient.js";
 import { DEFAULT_PREFERENCES } from "./AppTypes.js";
 
-export function useAppPreferences(params: {
-  onTogglePalette: () => void;
-  onToggleSettings: () => void;
-}) {
+export function useAppPreferences(params: { onTogglePalette: () => void; onToggleSettings: () => void }) {
   const { onTogglePalette, onToggleSettings } = params;
   const veloom = useVeloomClient();
 

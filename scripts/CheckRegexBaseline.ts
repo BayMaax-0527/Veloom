@@ -27,8 +27,15 @@ const CJK_RE = /[\u4e00-\u9fff]/;
 
 function walkSourceFiles(dir: string, out: string[] = []): string[] {
   if (!existsSync(dir)) return out;
-  for (const entry of readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
-    if (entry.name === "node_modules" || entry.name === "dist" || entry.name === "release" || entry.name === ".git") {
+  for (const entry of readdirSync(dir, { withFileTypes: true }).sort((a, b) =>
+    a.name.localeCompare(b.name)
+  )) {
+    if (
+      entry.name === "node_modules" ||
+      entry.name === "dist" ||
+      entry.name === "release" ||
+      entry.name === ".git"
+    ) {
       continue;
     }
     const full = join(dir, entry.name);
@@ -36,7 +43,11 @@ function walkSourceFiles(dir: string, out: string[] = []): string[] {
       walkSourceFiles(full, out);
     } else {
       const ext = extname(entry.name);
-      if ((ext === ".ts" || ext === ".tsx") && !entry.name.endsWith(".test.ts") && !entry.name.endsWith(".test.tsx")) {
+      if (
+        (ext === ".ts" || ext === ".tsx") &&
+        !entry.name.endsWith(".test.ts") &&
+        !entry.name.endsWith(".test.tsx")
+      ) {
         out.push(full);
       }
     }
@@ -95,10 +106,7 @@ export function checkRegexBaseline(
   repoRoot: string,
   ceiling: number = MAX_CJK_REGEX_BASELINE
 ): RegexBaselineReport {
-  const files = [
-    ...walkSourceFiles(join(repoRoot, "apps")),
-    ...walkSourceFiles(join(repoRoot, "packages")),
-  ];
+  const files = [...walkSourceFiles(join(repoRoot, "apps")), ...walkSourceFiles(join(repoRoot, "packages"))];
   let total = 0;
   const perFile: RegexFileCount[] = [];
 
@@ -121,8 +129,7 @@ export function checkRegexBaseline(
   };
 }
 
-const isMainEntry =
-  process.argv[1] && resolve(process.argv[1]) === resolve(fileURLToPath(import.meta.url));
+const isMainEntry = process.argv[1] && resolve(process.argv[1]) === resolve(fileURLToPath(import.meta.url));
 
 if (isMainEntry) {
   const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");

@@ -1,8 +1,22 @@
 import { readFile, stat } from "node:fs/promises";
-import { isMindMapFileName, isOfficeDocExt, isSpreadsheetExt } from "../../../packages/shared/src/AttachmentTypes.js";
+import {
+  isMindMapFileName,
+  isOfficeDocExt,
+  isSpreadsheetExt,
+} from "../../../packages/shared/src/AttachmentTypes.js";
 import { parseMindMapJson } from "../../../packages/shared/src/Mindmap.js";
-import type { ProjectContentSearchFileGroup, ProjectContentSearchOptions, SearchLocation } from "../../../packages/shared/src/Types.js";
-import { createGlobFilter, createSearchPattern, listSearchFiles, matchExcerpt, type SearchFile } from "./DocumentSearch.js";
+import type {
+  ProjectContentSearchFileGroup,
+  ProjectContentSearchOptions,
+  SearchLocation,
+} from "../../../packages/shared/src/Types.js";
+import {
+  createGlobFilter,
+  createSearchPattern,
+  listSearchFiles,
+  matchExcerpt,
+  type SearchFile,
+} from "./DocumentSearch.js";
 import { readPdfPages, readPptxSlides, readWordBlocks } from "./OfficePreview.js";
 import { readSpreadsheetCells } from "./Spreadsheet.js";
 
@@ -44,11 +58,15 @@ export function isBinaryOfficeOrRichFile(name: string, ext: string): boolean {
 }
 
 export function isRichIndexableFile(name: string, ext: string): boolean {
-  return isBinaryOfficeOrRichFile(name, ext) || [".md", ".markdown", ".txt", ".vtt", ".srt"].includes(ext.toLowerCase());
+  return (
+    isBinaryOfficeOrRichFile(name, ext) ||
+    [".md", ".markdown", ".txt", ".vtt", ".srt"].includes(ext.toLowerCase())
+  );
 }
 
 async function readBlocks(file: SearchFile): Promise<SearchBlock[]> {
-  if (isSpreadsheetExt(file.ext)) return (await readSpreadsheetCells(file.path)).slice(0, MAX_BLOCKS_PER_FILE);
+  if (isSpreadsheetExt(file.ext))
+    return (await readSpreadsheetCells(file.path)).slice(0, MAX_BLOCKS_PER_FILE);
   const blocks: SearchBlock[] = [];
   if (file.ext === ".pdf") {
     let pageCount = 0;
@@ -68,17 +86,23 @@ async function readBlocks(file: SearchFile): Promise<SearchBlock[]> {
     for (const slide of doc.slides) {
       for (const block of slide.blocks) {
         if (blocks.length >= MAX_BLOCKS_PER_FILE) break;
-        blocks.push({ text: block.text, location: { kind: "ppt", slide: slide.slideNumber, blockId: block.id } });
+        blocks.push({
+          text: block.text,
+          location: { kind: "ppt", slide: slide.slideNumber, blockId: block.id },
+        });
       }
       if (blocks.length >= MAX_BLOCKS_PER_FILE) break;
-      if (slide.notes) blocks.push({ text: slide.notes, location: { kind: "ppt", slide: slide.slideNumber } });
+      if (slide.notes)
+        blocks.push({ text: slide.notes, location: { kind: "ppt", slide: slide.slideNumber } });
     }
   } else if (isMindMapFileName(file.name)) {
     const raw = await readFile(file.path, "utf8");
     let hasValidStructure = false;
     try {
       const parsed = JSON.parse(raw) as { nodes?: unknown };
-      hasValidStructure = Boolean(parsed && typeof parsed === "object" && parsed.nodes && typeof parsed.nodes === "object");
+      hasValidStructure = Boolean(
+        parsed && typeof parsed === "object" && parsed.nodes && typeof parsed.nodes === "object"
+      );
     } catch {
       hasValidStructure = false;
     }
@@ -129,22 +153,32 @@ async function cachedBlocks(file: SearchFile): Promise<SearchBlock[]> {
   }
 }
 
-function describeLocation(location: SearchLocation, file: SearchFile, blockNumber: number): [string, string, number] {
+function describeLocation(
+  location: SearchLocation,
+  file: SearchFile,
+  blockNumber: number
+): [string, string, number] {
   switch (location.kind) {
     case "spreadsheet": {
       let column = "";
-      for (let n = location.column; n > 0; n = Math.floor((n - 1) / 26)) column = String.fromCharCode(65 + (n - 1) % 26) + column;
+      for (let n = location.column; n > 0; n = Math.floor((n - 1) / 26))
+        column = String.fromCharCode(65 + ((n - 1) % 26)) + column;
       return ["表格", location.sheet + "!" + column + location.row, location.row];
     }
-    case "pdf": return ["PDF", `第 ${location.page} 页`, location.page];
-    case "word": return ["Word", `第 ${location.block} 段`, location.block];
-    case "ppt": return ["PPT", `第 ${location.slide} 页`, location.slide];
-    case "mindmap": return ["思维导图", `节点 ${location.nodeId}`, blockNumber];
-    case "line": return [
-      file.ext === ".vtt" || file.ext === ".srt" ? "字幕稿" : file.ext === ".txt" ? "文档" : "Markdown",
-      `第 ${location.line} 行`,
-      location.line,
-    ];
+    case "pdf":
+      return ["PDF", `第 ${location.page} 页`, location.page];
+    case "word":
+      return ["Word", `第 ${location.block} 段`, location.block];
+    case "ppt":
+      return ["PPT", `第 ${location.slide} 页`, location.slide];
+    case "mindmap":
+      return ["思维导图", `节点 ${location.nodeId}`, blockNumber];
+    case "line":
+      return [
+        file.ext === ".vtt" || file.ext === ".srt" ? "字幕稿" : file.ext === ".txt" ? "文档" : "Markdown",
+        `第 ${location.line} 行`,
+        location.line,
+      ];
   }
 }
 
@@ -164,7 +198,7 @@ export async function searchWorkspaceRichDocs(
   if (!query || limit <= 0 || perFile <= 0) return [];
   const matcher = createSearchPattern(query, options);
   const glob = createGlobFilter(options.glob);
-  const files = options.files ?? await listSearchFiles(projectRoot);
+  const files = options.files ?? (await listSearchFiles(projectRoot));
   const hits: RichDocSearchHit[] = [];
   const isCandidate = options.onlyBinaryOffice ? isBinaryOfficeOrRichFile : isRichIndexableFile;
   for (const file of files) {
@@ -174,12 +208,24 @@ export async function searchWorkspaceRichDocs(
     for (const [index, block] of blocks.entries()) {
       if (fileHits >= perFile) break;
       for (const hit of block.text.matchAll(matcher)) {
-        const location = block.location.kind === "line" ? { ...block.location, column: hit.index + 1, length: hit[0].length } : block.location;
+        const location =
+          block.location.kind === "line"
+            ? { ...block.location, column: hit.index + 1, length: hit[0].length }
+            : block.location;
         const [kindLabel, locator, line] = describeLocation(location, file, index + 1);
         const excerpt = matchExcerpt(block.text, hit.index, hit.index + hit[0].length);
         hits.push({
-          name: file.name, filePath: file.path, relativePath: file.relativePath, kindLabel, locator, location,
-          line, column: hit.index + 1, snippet: excerpt.text, matchStart: excerpt.matchStart, matchEnd: excerpt.matchEnd,
+          name: file.name,
+          filePath: file.path,
+          relativePath: file.relativePath,
+          kindLabel,
+          locator,
+          location,
+          line,
+          column: hit.index + 1,
+          snippet: excerpt.text,
+          matchStart: excerpt.matchStart,
+          matchEnd: excerpt.matchEnd,
         });
         if (hits.length >= limit) return hits;
         if (++fileHits >= perFile) break;
@@ -198,8 +244,14 @@ export function groupRichHitsForProjectSearch(hits: RichDocSearchHit[]): Project
       byFile.set(hit.filePath, group);
     }
     const prefix = "[" + hit.locator + "] ";
-    group.matches.push({ line: hit.line, column: hit.column, text: prefix + hit.snippet, location: hit.location,
-      matchStart: prefix.length + hit.matchStart, matchEnd: prefix.length + hit.matchEnd });
+    group.matches.push({
+      line: hit.line,
+      column: hit.column,
+      text: prefix + hit.snippet,
+      location: hit.location,
+      matchStart: prefix.length + hit.matchStart,
+      matchEnd: prefix.length + hit.matchEnd,
+    });
   }
   return [...byFile.values()];
 }

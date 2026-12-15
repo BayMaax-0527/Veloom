@@ -139,13 +139,15 @@ export function MarkdownEditorHeader({
   onSave,
 }: MarkdownEditorHeaderProps) {
   const exportSubmenu: ToolbarActionItem[] = isMarkdown
-    ? ([
-        ["docx", "导出 Word"],
-        ["pdf", "导出 PDF"],
-        ["html", "导出 HTML"],
-        ["markdown", "另存 Markdown"],
-        ["print", "打印文档"],
-      ] as const).map(([format, label]) => ({
+    ? (
+        [
+          ["docx", "导出 Word"],
+          ["pdf", "导出 PDF"],
+          ["html", "导出 HTML"],
+          ["markdown", "另存 Markdown"],
+          ["print", "打印文档"],
+        ] as const
+      ).map(([format, label]) => ({
         id: `export-${format}`,
         label,
         icon: format === "print" ? <Printer size={14} /> : <Download size={14} />,
@@ -325,34 +327,36 @@ export function MarkdownEditorHeader({
   return (
     <header className="editor-header" aria-label="文档工具栏">
       <div className="editor-header-start">
-        {headerStart ?? <>
-          {mode !== "preview" ? (
-            <button
-              type="button"
-              className="vl-capsule-pill vl-capsule-neutral vl-capsule-icon"
-              title="返回阅读"
-              aria-label="返回阅读"
-              onClick={() => onSetMode("preview")}
-            >
-              <ArrowLeft size={15} />
-            </button>
-          ) : onBack ? (
-            <button
-              type="button"
-              className="vl-capsule-pill vl-capsule-neutral vl-capsule-icon"
-              title={backLabel}
-              aria-label={backLabel}
-              onClick={onBack}
-            >
-              <ArrowLeft size={15} />
-            </button>
-          ) : null}
-          <span className="vl-capsule-pill vl-capsule-identity editor-identity" title={documentTitle}>
-            <FileText size={14} />
-            <strong>{documentTitle}</strong>
-            {documentBadge && <span className="mde-identity-badge">{documentBadge}</span>}
-          </span>
-        </>}
+        {headerStart ?? (
+          <>
+            {mode !== "preview" ? (
+              <button
+                type="button"
+                className="vl-capsule-pill vl-capsule-neutral vl-capsule-icon"
+                title="返回阅读"
+                aria-label="返回阅读"
+                onClick={() => onSetMode("preview")}
+              >
+                <ArrowLeft size={15} />
+              </button>
+            ) : onBack ? (
+              <button
+                type="button"
+                className="vl-capsule-pill vl-capsule-neutral vl-capsule-icon"
+                title={backLabel}
+                aria-label={backLabel}
+                onClick={onBack}
+              >
+                <ArrowLeft size={15} />
+              </button>
+            ) : null}
+            <span className="vl-capsule-pill vl-capsule-identity editor-identity" title={documentTitle}>
+              <FileText size={14} />
+              <strong>{documentTitle}</strong>
+              {documentBadge && <span className="mde-identity-badge">{documentBadge}</span>}
+            </span>
+          </>
+        )}
       </div>
       {isRichMode && <div className="editor-rich-seat" ref={setToolbarHost} />}
       {isSourceEditing && (
@@ -471,9 +475,7 @@ export function MarkdownEditorHeader({
                 data-tool-id="align"
                 className="mde-fmt-btn"
                 title="居中对齐块"
-                onClick={() =>
-                  onApplyWrap('<div style="text-align: center">\n\n', "\n\n</div>", "居中内容")
-                }
+                onClick={() => onApplyWrap('<div style="text-align: center">\n\n', "\n\n</div>", "居中内容")}
               >
                 <AlignCenter size={13} />
               </button>

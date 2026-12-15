@@ -1,3 +1,4 @@
+import { sharedLogger } from "./StructuredLogger.js";
 import { createHash, randomUUID } from "node:crypto";
 import { readdir, readFile } from "node:fs/promises";
 import { join, relative } from "node:path";
@@ -13,7 +14,9 @@ export function projectCanvasFile(dataDir: string, projectRoot: string): string 
 export async function readActiveCanvas(filePath: string | undefined): Promise<ActiveCanvasState | null> {
   if (!filePath) return null;
   try {
-    const snapshot = JSON.parse(await readFile(filePath, "utf8")) as { activeCanvas?: ActiveCanvasState | null };
+    const snapshot = JSON.parse(await readFile(filePath, "utf8")) as {
+      activeCanvas?: ActiveCanvasState | null;
+    };
     return snapshot.activeCanvas ?? null;
   } catch (error) {
     if (isMissingFile(error)) return null;
@@ -31,27 +34,34 @@ export async function readCanvasDrafts(dir: string, legacyFile?: string): Promis
       }
     } catch (error) {
       if (!isMissingFile(error) && !(error instanceof SyntaxError)) throw error;
-      if (error instanceof SyntaxError) console.error("旧草稿文件格式有误，原文件已保留");
+      if (error instanceof SyntaxError)
+        sharedLogger.error("canvas-state", "旧草稿文件格式有误，原文件已保留");
     }
   }
   const entries = await readdir(dir).catch((error: unknown) => {
     if (isMissingFile(error)) return [];
     throw error;
   });
-  await Promise.all(entries.filter((name) => name.endsWith(".json")).map(async (name) => {
-    try {
-      const parsed = JSON.parse(await readFile(join(dir, name), "utf8")) as Partial<CanvasDraftRecord> | null;
-      if (parsed && typeof parsed.draftId === "string" && typeof parsed.createdAt === "string") {
-        drafts.set(parsed.draftId, parsed as CanvasDraftRecord);
-      } else {
-        console.warn(`跳过结构无效的草稿文件：${name}`);
-      }
-    } catch (error) {
-      if (!isMissingFile(error)) {
-        console.warn(`跳过损坏的草稿文件 ${name}：`, error instanceof Error ? error.message : String(error));
-      }
-    }
-  }));
+  await Promise.all(
+    entries
+      .filter((name) => name.endsWith(".json"))
+      .map(async (name) => {
+        try {
+          const parsed = JSON.parse(
+            await readFile(join(dir, name), "utf8")
+          ) as Partial<CanvasDraftRecord> | null;
+          if (parsed && typeof parsed.draftId === "string" && typeof parsed.createdAt === "string") {
+            drafts.set(parsed.draftId, parsed as CanvasDraftRecord);
+          } else {
+            sharedLogger.warn("canvas-state", `跳过结构无效的草稿文件：${name}`);
+          }
+        } catch (error) {
+          if (!isMissingFile(error)) {
+            sharedLogger.warn("canvas-state", `跳过损坏的草稿文件 ${name}`, { error });
+          }
+        }
+      })
+  );
   return [...drafts.values()].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 }
 
@@ -81,7 +91,7 @@ export async function makeCanvasDraft(params: {
     targetId: active?.targetId || relative(projectRoot, filePath),
     filePath,
     kind: params.kind,
-    originalText: params.originalText ?? (params.kind === "mindmap" ? "" : active?.selectedText ?? ""),
+    originalText: params.originalText ?? (params.kind === "mindmap" ? "" : (active?.selectedText ?? "")),
     replacement: params.replacement,
     rationale: params.rationale,
     status: "pending",

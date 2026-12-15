@@ -7,21 +7,41 @@ const CodeEditor = lazy(async () => ({ default: (await import("./CodeFileEditor.
 const TerminalTab = lazy(async () => ({ default: (await import("./RightTerminalTab.js")).RightTerminalTab }));
 
 function LoadingDocument() {
-  return <div className="dp-placeholder" role="status">正在加载视图…</div>;
+  return (
+    <div className="dp-placeholder" role="status">
+      正在加载视图…
+    </div>
+  );
 }
 
 export function MindMapCanvas(props: ComponentProps<typeof MindMap>) {
-  return <Suspense fallback={<LoadingDocument />}><MindMap {...props} /></Suspense>;
+  return (
+    <Suspense fallback={<LoadingDocument />}>
+      <MindMap {...props} />
+    </Suspense>
+  );
 }
 
 export function OfficeDocPreview(props: ComponentProps<typeof Office>) {
-  return <Suspense fallback={<LoadingDocument />}><Office {...props} /></Suspense>;
+  return (
+    <Suspense fallback={<LoadingDocument />}>
+      <Office {...props} />
+    </Suspense>
+  );
 }
 
 export function CodeFileEditor(props: ComponentProps<typeof CodeEditor>) {
-  return <Suspense fallback={<LoadingDocument />}><CodeEditor {...props} /></Suspense>;
+  return (
+    <Suspense fallback={<LoadingDocument />}>
+      <CodeEditor {...props} />
+    </Suspense>
+  );
 }
 
 export function RightTerminalTab(props: ComponentProps<typeof TerminalTab>) {
-  return <Suspense fallback={<LoadingDocument />}><TerminalTab {...props} /></Suspense>;
+  return (
+    <Suspense fallback={<LoadingDocument />}>
+      <TerminalTab {...props} />
+    </Suspense>
+  );
 }

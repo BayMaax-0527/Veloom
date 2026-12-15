@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import test, { type TestContext } from "node:test";
 import { hash, type Request } from "../../packages/context-loom/src/core/Contracts.js";
 import { databasePath } from "../../packages/context-loom/src/core/Database.js";
 import type { CoreDocument } from "../../packages/shared/src/LoomCoreTypes.js";
+import { moveToSystemTrash } from "../../packages/shared/src/SafeTrash.js";
 import { labels } from "../fixtures/HistoryAnswers.js";
 import { reviewDigest, syntheticHistory, time } from "../fixtures/HistorySamples.js";
 import { samples, workspace } from "../fixtures/CoreSamples.js";
@@ -19,8 +19,8 @@ const corpus = (alternate = false) => syntheticHistory(reviewDigest, alternate);
 const offline = (input: Archive, group: Group = "ordinary") => offlineModel(input.plan, group);
 function runner(t: TestContext) {
   const roots = new Set<string>();
-  t.after(() => {
-    if (process.platform === "darwin" && roots.size) execFileSync("/usr/bin/trash", [...roots]);
+  t.after(async () => {
+    for (const root of roots) await moveToSystemTrash(root);
   });
   return async (input: Archive, source: ModelSource = offline(input), options: ReplayOptions = {}) => {
     const run = await replayGroup(input, source, options);
@@ -34,22 +34,35 @@ function inspect(run: Receipt, input: Archive) {
   return (n: number) => data[n - 1];
 }
 function reseal(input: ReturnType<typeof corpus>) {
-  input.slices.forEach((s, i) => input.plan.days[i].digest = hash(s));
+  input.slices.forEach((s, i) => (input.plan.days[i].digest = hash(s)));
 }
 
-test("F 30 contiguous cuts use real SQLite, not pre-filled judgments. Later evidence never leaks into early calls", async t => {
+test("F 30 contiguous cuts use real SQLite, not pre-filled judgments. Later evidence never leaks into early calls", async (t) => {
   assert.equal(hash(labels), reviewDigest);
-  const input = corpus(), model = offline(input);
+  const input = corpus(),
+    model = offline(input);
   const seen: number[] = [];
   const requests: Array<{ day: number; req: Request }> = [];
-  const result = await runner(t)({ ...input, readSlice(day) {
-    seen.push(day);
-    return input.readSlice(day);
-  } }, { ...model, async infer(day, i, route, request, signal) {
-    requests.push({ day, req: request });
-    return model.infer(day, i, route, request, signal);
-  } });
-  assert.deepEqual(seen, Array.from({ length: 30 }, (_, i) => i + 1));
+  const result = await runner(t)(
+    {
+      ...input,
+      readSlice(day) {
+        seen.push(day);
+        return input.readSlice(day);
+      },
+    },
+    {
+      ...model,
+      async infer(day, i, route, request, signal) {
+        requests.push({ day, req: request });
+        return model.infer(day, i, route, request, signal);
+      },
+    }
+  );
+  assert.deepEqual(
+    seen,
+    Array.from({ length: 30 }, (_, i) => i + 1)
+  );
   assert.equal(result.outcome, "complete");
   assert.equal(result.done, 30);
   assert.equal(readFileSync(databasePath(result.root)).subarray(0, 15).toString(), "SQLite format 3");
@@ -67,13 +80,14 @@ test("F 30 contiguous cuts use real SQLite, not pre-filled judgments. Later evid
       if (item.content === samples.ask) assert.equal(item.depth, "full");
     }
   }
-  const doc = (day: number, topic: string) => data(day).docs.find(d => d.topic === topic && d.status === "current");
+  const doc = (day: number, topic: string) =>
+    data(day).docs.find((d) => d.topic === topic && d.status === "current");
   assert.match(doc(1, "启动会")!.evidence[0].quote, /周五/);
   assert.match(doc(3, "启动会")!.evidence[0].quote, /下周一/);
   assert.equal(doc(3, "南辰试点"), undefined);
   assert.match(doc(4, "南辰试点")!.body, /张总/);
   assert.match(doc(5, "南辰试点")!.body, /李总/);
-  assert.ok(doc(6, "营收复核")!.links.some(l => l.relation === "correction"));
+  assert.ok(doc(6, "营收复核")!.links.some((l) => l.relation === "correction"));
   assert.equal(doc(1, "北辰试点")!.proposals[0].kind, "patch");
   assert.equal(doc(7, "北辰试点")!.proposals.length, 0);
   assert.equal(doc(15, "人才盘点")!.proposals[0].kind, "decision");
@@ -82,8 +96,12 @@ test("F 30 contiguous cuts use real SQLite, not pre-filled judgments. Later evid
   assert.equal(doc(30, "人才盘点")!.decisions.length, 0);
   assert.ok(doc(24, "设备清查"));
   assert.equal(doc(25, "设备清查"), undefined);
-  assert.ok(doc(26, "设备清查")?.evidence.every(e => e.locator === "note2"));
-  assert.notEqual(data(22).day.visibleHash, data(21).day.visibleHash, "older evidence ages out without new events");
+  assert.ok(doc(26, "设备清查")?.evidence.every((e) => e.locator === "note2"));
+  assert.notEqual(
+    data(22).day.visibleHash,
+    data(21).day.visibleHash,
+    "older evidence ages out without new events"
+  );
   for (const n of labels.quiet) {
     const { day } = data(n);
     assert.equal(day.newlyRead, 0);
@@ -108,65 +126,98 @@ test("F 30 contiguous cuts use real SQLite, not pre-filled judgments. Later evid
   assert.throws(() => reviewHistory(input.plan, [result], () => ({ ...labels, minimumRecall: 0.1 })), /封存/);
 });
 
-test("F replacing only the result in the second half leaves the sealed first half bit-for-bit equivalent", async t => {
-  const run = runner(t), left = corpus(), right = corpus(true);
-  const a = await run(left), b = await run(right);
+test("F replacing only the result in the second half leaves the sealed first half bit-for-bit equivalent", async (t) => {
+  const run = runner(t),
+    left = corpus(),
+    right = corpus(true);
+  const a = await run(left),
+    b = await run(right);
   assert.notEqual(a.root, b.root);
   assert.equal(equalPrefix(a, left.plan, b, right.plan, 15), true);
   assert.equal(equalPrefix(a, left.plan, b, right.plan, 16), false);
   const current = (run: Receipt, input: Archive) =>
-    inspect(run, input)(16).docs.find(d => d.topic === "人才盘点")?.proposals[0]?.kind;
+    inspect(run, input)(16).docs.find((d) => d.topic === "人才盘点")?.proposals[0]?.kind;
   assert.equal(current(a, left), "draft");
   assert.equal(current(b, right), "decision");
 });
 
-test("F a paused group reopens the same independent database and cannot open labels, skip ahead, swap archives or repeat alerts", async t => {
-  const run = runner(t), input = corpus();
+test("F a paused group reopens the same independent database and cannot open labels, skip ahead, swap archives or repeat alerts", async (t) => {
+  const run = runner(t),
+    input = corpus();
   const first = await run(input, offline(input), { stopAfter: 15 });
   const before = inspect(first, input);
   assert.equal(first.outcome, "paused");
   assert.equal(first.done, 15);
   assert.throws(() => reviewHistory(input.plan, [first], () => assert.fail("never read labels")), /未封存/);
   let readAnswers = 0;
-  assert.throws(() => reviewHistory(input.plan, [{ ...first, outcome: "complete" }], () => { readAnswers++; return labels; }));
+  assert.throws(() =>
+    reviewHistory(input.plan, [{ ...first, outcome: "complete" }], () => {
+      readAnswers++;
+      return labels;
+    })
+  );
   assert.equal(readAnswers, 0);
   await assert.rejects(run(corpus(true), offline(input), { resume: first.root }), /跨组/);
   await assert.rejects(run(input, offline(input, "high"), { resume: first.root }), /跨组/);
-  await assert.rejects(run(input, { ...offline(input), identity: "swapped" }, { resume: first.root }), /断点/);
-  const source = offline(input), invoked: number[] = [];
-  const next = await run(input, { ...source, async infer(day, i, route, req, signal) {
-    invoked.push(day);
-    return source.infer(day, i, route, req, signal);
-  } }, { resume: first.root });
+  await assert.rejects(
+    run(input, { ...offline(input), identity: "swapped" }, { resume: first.root }),
+    /断点/
+  );
+  const source = offline(input),
+    invoked: number[] = [];
+  const next = await run(
+    input,
+    {
+      ...source,
+      async infer(day, i, route, req, signal) {
+        invoked.push(day);
+        return source.infer(day, i, route, req, signal);
+      },
+    },
+    { resume: first.root }
+  );
   assert.equal(next.root, first.root);
   assert.equal(next.outcome, "complete");
-  assert.ok(invoked.length && invoked.every(n => n > 15));
+  assert.ok(invoked.length && invoked.every((n) => n > 15));
   const after = inspect(next, input);
   for (let n = 1; n <= 15; n++) assert.deepEqual(before(n), after(n));
   const full = await run(input);
   assert.equal(equalPrefix(next, input.plan, full, input.plan, 30), true);
   await assert.rejects(run(input, source, { resume: next.root }), /断点/);
   const db = new DatabaseSync(databasePath(next.root));
-  try { db.prepare("UPDATE meta SET value=? WHERE id=?").run("{}", "history.v1." + after(1).day.docs[0]); }
-  finally { db.close(); }
+  try {
+    db.prepare("UPDATE meta SET value=? WHERE id=?").run("{}", "history.v1." + after(1).day.docs[0]);
+  } finally {
+    db.close();
+  }
   assert.throws(() => inspect(next, input), /变化/);
 });
 
-test("F fixed model parameters, missed actions, failed ordinary group and mixed capability cannot cancel one another", async t => {
-  const run = runner(t), input = corpus();
+test("F fixed model parameters, missed actions, failed ordinary group and mixed capability cannot cancel one another", async (t) => {
+  const run = runner(t),
+    input = corpus();
   const receipts: Receipt[] = [];
   for (const group of groups) {
     const model = offline(input, group);
-    const receipt = await run(input, { ...model, async infer(day, i, route, req, signal) {
-      const expected = group === "ordinary" || group === "mixed" && req.stage === "S1" ? "ordinary" : "high";
-      assert.deepEqual(route, input.plan.models[expected]);
-      assert.deepEqual(route, selectModel(input.plan, group, req.stage));
-      const answer = await model.infer(day, i, route, req, signal);
-      if (group === "ordinary" && req.stage === "S3") {
-        answer.text = JSON.stringify({ ...JSON.parse(answer.text), actions: [], conclusion: "待核", reasons: ["待核"] });
-      }
-      return answer;
-    } });
+    const receipt = await run(input, {
+      ...model,
+      async infer(day, i, route, req, signal) {
+        const expected =
+          group === "ordinary" || (group === "mixed" && req.stage === "S1") ? "ordinary" : "high";
+        assert.deepEqual(route, input.plan.models[expected]);
+        assert.deepEqual(route, selectModel(input.plan, group, req.stage));
+        const answer = await model.infer(day, i, route, req, signal);
+        if (group === "ordinary" && req.stage === "S3") {
+          answer.text = JSON.stringify({
+            ...JSON.parse(answer.text),
+            actions: [],
+            conclusion: "待核",
+            reasons: ["待核"],
+          });
+        }
+        return answer;
+      },
+    });
     receipts.push(receipt);
     if (group === "mixed" && receipt.outcome === "unsupported") {
       assert.equal(receipt.reason, "mixed-unavailable");
@@ -174,7 +225,7 @@ test("F fixed model parameters, missed actions, failed ordinary group and mixed 
       t.diagnostic("当前内核无分阶段授权，混合组明确未验");
     } else assert.equal(receipt.outcome, "complete");
   }
-  assert.equal(new Set(receipts.map(r => r.root)).size, 3);
+  assert.equal(new Set(receipts.map((r) => r.root)).size, 3);
   const report = reviewHistory(input.plan, receipts, () => labels);
   assert.equal(report.ordinary, "failed");
   assert.equal(report.independentChecks, false);
@@ -185,18 +236,25 @@ test("F fixed model parameters, missed actions, failed ordinary group and mixed 
   assert.equal(report.results[1].check, receipts[1].outcome === "unsupported" ? "unverified" : "satisfied");
   if (receipts[1].outcome === "unsupported") assert.equal(report.results[1].recall.denominator, 0);
   assert.throws(() => reviewHistory(input.plan, [receipts[0], receipts[0]], () => labels), /独立/);
-  assert.throws(() => reviewHistory(input.plan, [{ ...receipts[2], group: "ordinary" }], () => labels), /跨组/);
+  assert.throws(
+    () => reviewHistory(input.plan, [{ ...receipts[2], group: "ordinary" }], () => labels),
+    /跨组/
+  );
 });
 
-test("F an unknown or borrowed model, stage retry and budget overrun never get silently promoted", async t => {
-  const run = runner(t), input = corpus();
+test("F an unknown or borrowed model, stage retry and budget overrun never get silently promoted", async (t) => {
+  const run = runner(t),
+    input = corpus();
   for (const reported of ["", input.plan.models.high.model]) {
     const model = offline(input);
     const calls: string[] = [];
-    const result = await run(input, { ...model, async infer(_day, _i, route) {
-      calls.push(route.model);
-      return { text: "{}", reported };
-    } });
+    const result = await run(input, {
+      ...model,
+      async infer(_day, _i, route) {
+        calls.push(route.model);
+        return { text: "{}", reported };
+      },
+    });
     assert.deepEqual(calls, [input.plan.models.ordinary.model]);
     assert.equal(result.reason, "model");
     assert.equal(result.outcome, "blocked");
@@ -207,28 +265,44 @@ test("F an unknown or borrowed model, stage retry and budget overrun never get s
     assert.equal(audited.results[0].recall.denominator, 0, "no completed window can be scored");
     await assert.rejects(run(input, model, { resume: result.root }), /断点/);
   }
-  const normal = offline(input), retry: string[] = [];
-  const result = await run(input, { ...normal, async infer(day, index, route, req, signal) {
-    retry.push(route.model);
-    const res = await normal.infer(day, index, route, req, signal);
-    if (!index) res.text = "invalid";
-    return res;
-  } }, { stopAfter: 1 });
+  const normal = offline(input),
+    retry: string[] = [];
+  const result = await run(
+    input,
+    {
+      ...normal,
+      async infer(day, index, route, req, signal) {
+        retry.push(route.model);
+        const res = await normal.infer(day, index, route, req, signal);
+        if (!index) res.text = "invalid";
+        return res;
+      },
+    },
+    { stopAfter: 1 }
+  );
   const calls = inspect(result, input)(1).day.calls;
-  assert.ok(calls.some(c => c.retry === 1));
-  assert.ok(retry.every(s => s === input.plan.models.ordinary.model));
+  assert.ok(calls.some((c) => c.retry === 1));
+  assert.ok(retry.every((s) => s === input.plan.models.ordinary.model));
   input.plan.budget.calls = 1;
   let sent = 0;
-  const blocked = await run(input, { ...normal, async infer(...args) { sent++; return normal.infer(...args); } });
+  const blocked = await run(input, {
+    ...normal,
+    async infer(...args) {
+      sent++;
+      return normal.infer(...args);
+    },
+  });
   assert.equal(blocked.reason, "budget");
   assert.equal(sent, 1);
 });
 
-test("F tampering, omitted receipts, future events, reused versions and answer injection stop before another day", async t => {
+test("F tampering, omitted receipts, future events, reused versions and answer injection stop before another day", async (t) => {
   const run = runner(t);
   for (const change of ["hash", "future", "later-version", "overwritten", "extra", "missing"] as const) {
-    const input = corpus(), days: number[] = [];
-    const source = input.slices[0].sources[0], planned = input.slices[1].sources[0];
+    const input = corpus(),
+      days: number[] = [];
+    const source = input.slices[0].sources[0],
+      planned = input.slices[1].sources[0];
     const item = structuredClone(source.events[0]);
     if (item.op !== "put") assert.fail("expected put");
     item.at = time(change === "future" ? 3 : 2);
@@ -238,7 +312,13 @@ test("F tampering, omitted receipts, future events, reused versions and answer i
     if (change === "missing") input.slices[1].sources.pop();
     planned.events.push(item);
     if (change !== "hash") reseal(input);
-    const failure = await run({ ...input, readSlice(day) { days.push(day); return input.readSlice(day); } });
+    const failure = await run({
+      ...input,
+      readSlice(day) {
+        days.push(day);
+        return input.readSlice(day);
+      },
+    });
     assert.equal(failure.outcome, "blocked", change);
     assert.equal(failure.reason, "integrity");
     assert.equal(failure.done, 1);
@@ -249,8 +329,9 @@ test("F tampering, omitted receipts, future events, reused versions and answer i
   assert.throws(() => parsePlan(input.plan), /不连续/);
 });
 
-test("F a missed interval is explicit, restoration needs a fresh listing and a stale day cannot read new originals", async t => {
-  const run = runner(t), input = corpus();
+test("F a missed interval is explicit, restoration needs a fresh listing and a stale day cannot read new originals", async (t) => {
+  const run = runner(t),
+    input = corpus();
   input.plan.sources[2].coveredFrom = time(-28);
   input.slices[1].sources[0].state = "gap";
   reseal(input);
@@ -265,11 +346,20 @@ test("F a missed interval is explicit, restoration needs a fresh listing and a s
   const first = clock.advance();
   clock.advance();
   await assert.rejects(async () => {
-    for await (const _ of first.read(workspace, { cursor: "", until: first.until, known: [], signal: AbortSignal.timeout(500) })) {
+    for await (const _ of first.read(workspace, {
+      cursor: "",
+      until: first.until,
+      known: [],
+      signal: AbortSignal.timeout(500),
+    })) {
       assert.fail("stale day must not read");
     }
   }, /授权/);
-  assert.deepEqual(timing({ handledAt: time(1), deadlineAt: time(2) }, time(3)),
-    { firstAlert: time(3), fromClueMs: null, leadMs: -172800000, remainingMs: -86400000 });
+  assert.deepEqual(timing({ handledAt: time(1), deadlineAt: time(2) }, time(3)), {
+    firstAlert: time(3),
+    fromClueMs: null,
+    leadMs: -172800000,
+    remainingMs: -86400000,
+  });
   assert.equal(timing({ handledAt: time(2) }).leadMs, null);
 });

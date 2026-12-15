@@ -1,12 +1,17 @@
 import { CronExpressionParser } from "cron-parser";
 
 const RANGES = [
-  [0, 59, "分钟"], [0, 23, "小时"], [1, 31, "日期"], [1, 12, "月份"], [0, 7, "星期"],
+  [0, 59, "分钟"],
+  [0, 23, "小时"],
+  [1, 31, "日期"],
+  [1, 12, "月份"],
+  [0, 7, "星期"],
 ] as const;
 
 export function validateCronExpression(expression: string): { valid: boolean; error?: string } {
   const fields = expression.trim().split(/\s+/);
-  if (fields.length !== 5) return { valid: false, error: "Cron 必须为 5 段（分 时 日 月 周），例如 0 9 * * 1-5" };
+  if (fields.length !== 5)
+    return { valid: false, error: "Cron 必须为 5 段（分 时 日 月 周），例如 0 9 * * 1-5" };
   for (const [index, field] of fields.entries()) {
     const [min, max, label] = RANGES[index];
     for (const part of field.split(",")) {
@@ -27,18 +32,29 @@ export function validateCronExpression(expression: string): { valid: boolean; er
   }
 }
 
-export function latestCronSlot(expression: string, now: Date, timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone): string | null {
+export function latestCronSlot(
+  expression: string,
+  now: Date,
+  timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone
+): string | null {
   if (!validateCronExpression(expression).valid) return null;
   const minute = Math.floor(now.getTime() / 60_000) * 60_000;
   try {
-    const iterator = CronExpressionParser.parse(expression, { currentDate: new Date(minute + 60_000), tz: timeZone });
+    const iterator = CronExpressionParser.parse(expression, {
+      currentDate: new Date(minute + 60_000),
+      tz: timeZone,
+    });
     return new Date(iterator.prev().getTime()).toISOString();
   } catch {
     return null;
   }
 }
 
-export function nextCronSlot(expression: string, now = new Date(), timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone): string | null {
+export function nextCronSlot(
+  expression: string,
+  now = new Date(),
+  timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone
+): string | null {
   if (!validateCronExpression(expression).valid) return null;
   try {
     const iterator = CronExpressionParser.parse(expression, { currentDate: now, tz: timeZone });

@@ -1,9 +1,6 @@
 import { useId } from "react";
 import { ArrowRight, Check, Loader2, Mic, X } from "lucide-react";
-import {
-  SPEECH_WAVE_BAR_COUNT,
-  type SpeechRecorderController,
-} from "./UseSpeechRecorder.js";
+import { SPEECH_WAVE_BAR_COUNT, type SpeechRecorderController } from "./UseSpeechRecorder.js";
 
 export function formatSpeechBytes(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes <= 0) return "0 MB";
@@ -30,11 +27,7 @@ export function SpeechMicButton({
   const isRecording = speech.phase === "recording";
   const isBusy = speech.phase === "starting" || speech.phase === "finalizing";
 
-  const title = isRecording
-    ? "点击完成语音输入"
-    : isBusy
-      ? "正在处理语音…"
-      : "语音输入（自动转文字）";
+  const title = isRecording ? "点击完成语音输入" : isBusy ? "正在处理语音…" : "语音输入（自动转文字）";
 
   return (
     <button
@@ -62,11 +55,7 @@ export interface SpeechVoiceCapsuleProps {
   className?: string;
 }
 
-export function SpeechVoiceCapsule({
-  speech,
-  size = "default",
-  className = "",
-}: SpeechVoiceCapsuleProps) {
+export function SpeechVoiceCapsule({ speech, size = "default", className = "" }: SpeechVoiceCapsuleProps) {
   const micClipId = useId();
   const isRecording = speech.phase === "recording";
   const isFinalizing = speech.phase === "finalizing";
@@ -103,15 +92,7 @@ export function SpeechVoiceCapsule({
             className="vl-speech-capsule-mic-fill"
             clipPath={`url(#${micClipId})`}
           />
-          <rect
-            x="8.5"
-            y="2.5"
-            width="7"
-            height="12"
-            rx="3.5"
-            stroke="currentColor"
-            strokeWidth="1.8"
-          />
+          <rect x="8.5" y="2.5" width="7" height="12" rx="3.5" stroke="currentColor" strokeWidth="1.8" />
           <path
             d="M18.5 10.5v1.5a6.5 6.5 0 0 1-13 0v-1.5"
             stroke="currentColor"
@@ -189,11 +170,7 @@ export interface SpeechInlineOverlaysProps {
   onOpenSettings?: () => void;
 }
 
-export function SpeechInlineOverlays({
-  speech,
-  compact = false,
-  onOpenSettings,
-}: SpeechInlineOverlaysProps) {
+export function SpeechInlineOverlays({ speech, compact = false, onOpenSettings }: SpeechInlineOverlaysProps) {
   const showSetupNotice = speech.needsInstallPrompt || speech.installing;
 
   if (!showSetupNotice && !speech.error) {
@@ -223,11 +200,7 @@ export function SpeechInlineOverlays({
               ? `离线语音包下载中（${speech.installProgress.percent}%）`
               : "语音输入尚未就绪，前往设置开启本地离线包或云端转写"}
           </span>
-          <button
-            type="button"
-            className="vl-speech-notice-link"
-            onClick={handleOpenSettings}
-          >
+          <button type="button" className="vl-speech-notice-link" onClick={handleOpenSettings}>
             <span>{speech.installing ? "查看进度" : "前往语音设置"}</span>
             <ArrowRight size={12} />
           </button>

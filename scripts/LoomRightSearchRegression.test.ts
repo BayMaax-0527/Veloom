@@ -143,12 +143,27 @@ const renderer = `
   };
 `;
 
-test("Side search carries exact paragraphs across new and reused tabs, revisions, main view and edits", desktopOptions, async t => {
-  const result = await exerciseDesktop(t, renderer, {
-    "pdfjs-dist/build/pdf.worker.min.mjs?url": 'data:text/javascript,export default "about:blank";',
-  });
-  assert.deepEqual(result, {
-    snippet: true, opened: true, expanded: true, repeated: true, reused: true, cleared: true,
-    moved: true, expired: true, refreshed: true, safe: true, editHit: true, cursor: true, preserved: true,
-  });
-});
+test(
+  "Side search carries exact paragraphs across new and reused tabs, revisions, main view and edits",
+  desktopOptions,
+  async (t) => {
+    const result = await exerciseDesktop(t, renderer, {
+      "pdfjs-dist/build/pdf.worker.min.mjs?url": 'data:text/javascript,export default "about:blank";',
+    });
+    assert.deepEqual(result, {
+      snippet: true,
+      opened: true,
+      expanded: true,
+      repeated: true,
+      reused: true,
+      cleared: true,
+      moved: true,
+      expired: true,
+      refreshed: true,
+      safe: true,
+      editHit: true,
+      cursor: true,
+      preserved: true,
+    });
+  }
+);

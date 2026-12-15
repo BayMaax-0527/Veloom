@@ -175,9 +175,7 @@ export function DatePickerPopover({
   };
 
   const cells = useMemo(() => buildCalendarGrid(viewYear, viewMonth), [viewYear, viewMonth]);
-  const displayLabel = parsed
-    ? `${parsed.year}/${pad2(parsed.month + 1)}/${pad2(parsed.day)}`
-    : placeholder;
+  const displayLabel = parsed ? `${parsed.year}/${pad2(parsed.month + 1)}/${pad2(parsed.day)}` : placeholder;
 
   return (
     <>
@@ -289,17 +287,19 @@ export function DatePickerPopover({
             )}
 
             <div className="vl-date-foot">
-              {!required && <button
-                type="button"
-                className="vl-modal-text-btn"
-                disabled={!value}
-                onClick={() => {
-                  onChange("");
-                  setOpen(false);
-                }}
-              >
-                清除
-              </button>}
+              {!required && (
+                <button
+                  type="button"
+                  className="vl-modal-text-btn"
+                  disabled={!value}
+                  onClick={() => {
+                    onChange("");
+                    setOpen(false);
+                  }}
+                >
+                  清除
+                </button>
+              )}
               <button
                 type="button"
                 className="vl-modal-text-btn"

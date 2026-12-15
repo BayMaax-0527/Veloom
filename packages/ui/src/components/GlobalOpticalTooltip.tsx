@@ -95,12 +95,14 @@ function restoreNativeTitle(el: HTMLElement | null): void {
 
 export function GlobalOpticalTooltip() {
   const [active, setActive] = useState<TooltipState | null>(null);
-  const [coords, setCoords] = useState<{ left: number; top: number; side: "top" | "bottom"; ready: boolean }>({
-    left: 0,
-    top: 0,
-    side: "top",
-    ready: false,
-  });
+  const [coords, setCoords] = useState<{ left: number; top: number; side: "top" | "bottom"; ready: boolean }>(
+    {
+      left: 0,
+      top: 0,
+      side: "top",
+      ready: false,
+    }
+  );
 
   const tipRef = useRef<HTMLDivElement | null>(null);
   const hoveredRef = useRef<HTMLElement | null>(null);
@@ -166,7 +168,14 @@ export function GlobalOpticalTooltip() {
       });
       observer.observe(target, {
         attributes: true,
-        attributeFilter: ["data-tooltip", "title", "aria-label", "aria-expanded", "aria-haspopup", "disabled"],
+        attributeFilter: [
+          "data-tooltip",
+          "title",
+          "aria-label",
+          "aria-expanded",
+          "aria-haspopup",
+          "disabled",
+        ],
       });
       observerRef.current = observer;
 

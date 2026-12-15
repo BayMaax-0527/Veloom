@@ -25,12 +25,10 @@ export function computeManualRevisions(baseBody: string, currentBody: string): M
   let draftOffset = 0;
   let pending: ManualRevision | undefined;
 
-  const parts =
-    diffLines(baseBody, currentBody, { timeout: 80 }) ??
-    [
-      { value: baseBody, removed: true, added: false },
-      { value: currentBody, removed: false, added: true },
-    ];
+  const parts = diffLines(baseBody, currentBody, { timeout: 80 }) ?? [
+    { value: baseBody, removed: true, added: false },
+    { value: currentBody, removed: false, added: true },
+  ];
 
   for (const part of parts) {
     if (part.added || part.removed) {
@@ -102,9 +100,7 @@ export function locateRevisionSnippet(change: ManualRevision): {
   const parts = diffChars(change.original, change.replacement, { timeout: 50 }) ?? [];
   const first = parts.findIndex((p) => p.added || p.removed);
   if (first < 0) return { offset: change.draftOffset, insertedText: change.replacement };
-  const prefixLen = parts
-    .slice(0, first)
-    .reduce((sum, p) => sum + p.value.length, 0);
+  const prefixLen = parts.slice(0, first).reduce((sum, p) => sum + p.value.length, 0);
   const adjoining = parts.slice(first, first + 2);
   const insertedText = adjoining[0]?.added
     ? adjoining[0].value

@@ -15,12 +15,7 @@ export interface SpeechPreferences {
 }
 
 export type SpeechInstallState =
-  | "not_installed"
-  | "downloading"
-  | "extracting"
-  | "verifying"
-  | "ready"
-  | "error";
+  "not_installed" | "downloading" | "extracting" | "verifying" | "ready" | "error";
 
 export interface SpeechInstallProgress {
   state: SpeechInstallState;
@@ -65,12 +60,7 @@ export interface SpeechRuntimeStatus {
   preferences: SpeechPreferences;
 }
 
-export type SpeechMicrophonePermission =
-  | "granted"
-  | "denied"
-  | "restricted"
-  | "not-determined"
-  | "unknown";
+export type SpeechMicrophonePermission = "granted" | "denied" | "restricted" | "not-determined" | "unknown";
 
 export interface SpeechStartSessionInput {
   engine?: SpeechEngineMode;

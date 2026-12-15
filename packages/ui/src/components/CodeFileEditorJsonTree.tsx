@@ -137,9 +137,7 @@ export function JsonTreeNode({
   );
 }
 
-export type ParsedJsonState =
-  | { ok: true; data: unknown }
-  | { ok: false; error: string };
+export type ParsedJsonState = { ok: true; data: unknown } | { ok: false; error: string };
 
 export interface CodeFileEditorJsonTreeProps {
   parsedJson: ParsedJsonState | null;
@@ -185,11 +183,7 @@ export function CodeFileEditorJsonTree({
             </button>
           )}
         </div>
-        <button
-          type="button"
-          className="vl-capsule-pill vl-capsule-neutral"
-          onClick={onToggleOpenDepth}
-        >
+        <button type="button" className="vl-capsule-pill vl-capsule-neutral" onClick={onToggleOpenDepth}>
           <span>{jsonOpenDepth >= 8 ? "全部折叠" : "全部展开"}</span>
         </button>
       </div>

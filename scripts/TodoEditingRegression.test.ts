@@ -2,7 +2,11 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { GLOBAL_LOOM_ID, type LoomActionItem, type LoomExecutionPlanSpec } from "../packages/shared/src/Types.js";
+import {
+  GLOBAL_LOOM_ID,
+  type LoomActionItem,
+  type LoomExecutionPlanSpec,
+} from "../packages/shared/src/Types.js";
 import { flushAllAutoSaves, registerAutoSaveFlush } from "../packages/ui/src/components/AutoSaveRegistry.js";
 import { useTodoAutoSave } from "../packages/ui/src/components/UseTodoAutoSave.js";
 import {
@@ -14,7 +18,12 @@ import {
   nextFridayIso,
 } from "../packages/ui/src/components/TodoReviewHubHelpers.js";
 
-function makeManualTodo(opts: { title: string; notes: string; domainScope: "work" | "personal"; dueAt?: string | null }): LoomActionItem {
+function makeManualTodo(opts: {
+  title: string;
+  notes: string;
+  domainScope: "work" | "personal";
+  dueAt?: string | null;
+}): LoomActionItem {
   return {
     actionId: "manual-todo-1",
     projectId: GLOBAL_LOOM_ID,
@@ -79,8 +88,11 @@ test("manual notes, plan handoff and snooze views preserve the actual action dat
   assert.equal(isActionSnoozed({ ...snoozed, status: "completed_manually" }, start), false);
 
   const plan: LoomExecutionPlanSpec = {
-    category: "document", summary: "保存的摘要", steps: ["核对引文"],
-    deliverables: [{ path: "报告.md", description: "整理实测记录" }], acceptanceCriteria: ["可追溯"],
+    category: "document",
+    summary: "保存的摘要",
+    steps: ["核对引文"],
+    deliverables: [{ path: "报告.md", description: "整理实测记录" }],
+    acceptanceCriteria: ["可追溯"],
   };
   const original = { ...plan, summary: "原方案" };
   const action = { ...todo, actionKind: "plan" as const, executionPlan: plan, aiExecutionPlan: original };
@@ -105,26 +117,39 @@ test("leaving or quitting waits for valid manual edits and preserves the origina
   const dueAt = "2026-12-10T23:59:59.123+08:00";
   let current = makeManualTodo({ title: "原题", domainScope: "work", dueAt, notes: "原备注" });
   let rejectWrite = false;
-  type UpdatePayload = { actionId: string; title: string; domainScope: "work" | "personal"; dueAt?: string | null; notes?: string };
+  type UpdatePayload = {
+    actionId: string;
+    title: string;
+    domainScope: "work" | "personal";
+    dueAt?: string | null;
+    notes?: string;
+  };
   const writes: UpdatePayload[] = [];
   const errors: string[] = [];
   const previous = Object.getOwnPropertyDescriptor(globalThis, "window");
-  Object.defineProperty(globalThis, "window", { configurable: true, value: {
-    setTimeout: () => 0,
-    clearTimeout: () => {},
-    veloom: { loom2: { updateManualTodo: async (input: UpdatePayload) => {
-      writes.push(input);
-      if (rejectWrite) throw new Error("写入失败");
-      current = {
-        ...current,
-        title: input.title,
-        domainScope: input.domainScope,
-        dueAt: input.dueAt === undefined ? current.dueAt : input.dueAt,
-        reasoningView: { ...current.reasoningView, goal: input.notes ?? "" },
-      };
-      return current;
-    } } },
-  } });
+  Object.defineProperty(globalThis, "window", {
+    configurable: true,
+    value: {
+      setTimeout: () => 0,
+      clearTimeout: () => {},
+      veloom: {
+        loom2: {
+          updateManualTodo: async (input: UpdatePayload) => {
+            writes.push(input);
+            if (rejectWrite) throw new Error("写入失败");
+            current = {
+              ...current,
+              title: input.title,
+              domainScope: input.domainScope,
+              dueAt: input.dueAt === undefined ? current.dueAt : input.dueAt,
+              reasoningView: { ...current.reasoningView, goal: input.notes ?? "" },
+            };
+            return current;
+          },
+        },
+      },
+    },
+  });
   t.after(() => {
     if (previous) Object.defineProperty(globalThis, "window", previous);
     else Reflect.deleteProperty(globalThis, "window");
@@ -134,9 +159,17 @@ test("leaving or quitting waits for valid manual edits and preserves the origina
   let flush!: () => Promise<boolean>;
   function Editor({ title, date }: { title: string; date: string }) {
     flush = useTodoAutoSave({
-      action: current, targetProjectId: GLOBAL_LOOM_ID, isClosed: false,
-      isUserEditableTodo: true, userEditDirty: true, editTitle: title, editDomain: "personal",
-      editDueDate: date, editNotes: "新备注", onRefresh: async () => {}, onError: (msg) => errors.push(msg),
+      action: current,
+      targetProjectId: GLOBAL_LOOM_ID,
+      isClosed: false,
+      isUserEditableTodo: true,
+      userEditDirty: true,
+      editTitle: title,
+      editDomain: "personal",
+      editDueDate: date,
+      editNotes: "新备注",
+      onRefresh: async () => {},
+      onError: (msg) => errors.push(msg),
     }).flushUserTodo;
     return null;
   }

@@ -17,11 +17,7 @@ import {
   X,
   XCircle,
 } from "lucide-react";
-import type {
-  ApiProtocol,
-  ApiProviderProfile,
-  ApiTestResult,
-} from "../../../shared/src/Types.js";
+import type { ApiProtocol, ApiProviderProfile, ApiTestResult } from "../../../shared/src/Types.js";
 import {
   API_VENDOR_CATALOG,
   API_VENDOR_GROUPS,
@@ -81,7 +77,7 @@ export function SettingsApiProfileForm({
   onNotice,
 }: SettingsApiProfileFormProps) {
   const matchedPreset = initialProfile
-    ? findVendorPresetByBaseUrl(initialProfile.baseUrl) ?? null
+    ? (findVendorPresetByBaseUrl(initialProfile.baseUrl) ?? null)
     : initialPreset;
 
   const [step, setStep] = useState<"pick" | "configure">(
@@ -95,9 +91,7 @@ export function SettingsApiProfileForm({
   const [apiProtocol, setApiProtocol] = useState<ApiProtocol>(
     initialProfile?.protocol ?? initialPreset?.protocol ?? "openai-compatible"
   );
-  const [apiBaseUrl, setApiBaseUrl] = useState(
-    initialProfile?.baseUrl ?? initialPreset?.baseUrl ?? ""
-  );
+  const [apiBaseUrl, setApiBaseUrl] = useState(initialProfile?.baseUrl ?? initialPreset?.baseUrl ?? "");
   const [urlHint, setUrlHint] = useState<string | null>(null);
   const [apiKey, setApiKey] = useState(initialProfile?.apiKey ?? "");
   const [showApiKey, setShowApiKey] = useState(false);
@@ -219,12 +213,9 @@ export function SettingsApiProfileForm({
 
   function buildDraftApiProfile(): ApiProviderProfile {
     const cleanUrl = sanitizeDraftBaseUrl(apiBaseUrl, apiProtocol).url;
-    const orderedModels = uniqueNonEmpty([
-      ...(defaultModel ? [defaultModel] : []),
-      ...selectedModels,
-    ]);
+    const orderedModels = uniqueNonEmpty([...(defaultModel ? [defaultModel] : []), ...selectedModels]);
     const effectiveDefault =
-      defaultModel && orderedModels.includes(defaultModel) ? defaultModel : orderedModels[0] ?? "";
+      defaultModel && orderedModels.includes(defaultModel) ? defaultModel : (orderedModels[0] ?? "");
     const thoughtLevels = uniqueNonEmpty(apiThoughtText.split(/[\n,]+/));
     const displayName = apiName.trim() || activePreset?.label || "自定义 API";
     const slug =
@@ -417,7 +408,9 @@ export function SettingsApiProfileForm({
             size={16}
             className="vl-engine-brand"
           />
-          <strong>{editingApiId ? `编辑：${apiName || editingApiId}` : activePreset?.label || "自定义模型服务"}</strong>
+          <strong>
+            {editingApiId ? `编辑：${apiName || editingApiId}` : activePreset?.label || "自定义模型服务"}
+          </strong>
           <span className="vl-api-proto-pill">{protocolLabel(apiProtocol)}</span>
         </div>
         {keychainEncrypted && (
@@ -480,9 +473,7 @@ export function SettingsApiProfileForm({
         {/* Core Row 2: Selected Models + ★ Default + Searchable Checklist + Manual Add */}
         <div className="vl-settings-row vl-api-form-col">
           <div className="vl-api-field-head">
-            <div className="vl-setting-label">
-              已启用模型（{selectedModels.length}）
-            </div>
+            <div className="vl-setting-label">已启用模型（{selectedModels.length}）</div>
             <span className="vl-api-field-tip">点击星标设为默认模型</span>
           </div>
 
@@ -493,10 +484,7 @@ export function SettingsApiProfileForm({
               selectedModels.map((modelId) => {
                 const isDefault = (defaultModel || selectedModels[0]) === modelId;
                 return (
-                  <span
-                    key={modelId}
-                    className={`vl-api-model-chip${isDefault ? " is-default" : ""}`}
-                  >
+                  <span key={modelId} className={`vl-api-model-chip${isDefault ? " is-default" : ""}`}>
                     <button
                       type="button"
                       className={`vl-api-model-star${isDefault ? " is-active" : ""}`}
@@ -574,9 +562,7 @@ export function SettingsApiProfileForm({
                       className={`vl-api-fetched-item${checked ? " is-checked" : ""}`}
                       onClick={() => toggleModelSelection(modelId)}
                     >
-                      <span className="vl-api-fetched-check">
-                        {checked && <Check size={11} />}
-                      </span>
+                      <span className="vl-api-fetched-check">{checked && <Check size={11} />}</span>
                       <code>{modelId}</code>
                     </button>
                   );
@@ -646,7 +632,9 @@ export function SettingsApiProfileForm({
                 value={apiProtocol}
                 onChange={(e) => setApiProtocol(e.target.value as ApiProtocol)}
               >
-                <option value="openai-compatible">OpenAI 兼容（DeepSeek / Qwen / OpenRouter / Ollama）</option>
+                <option value="openai-compatible">
+                  OpenAI 兼容（DeepSeek / Qwen / OpenRouter / Ollama）
+                </option>
                 <option value="anthropic">Anthropic Messages API（Claude）</option>
                 <option value="gemini">Google Gemini API</option>
               </select>

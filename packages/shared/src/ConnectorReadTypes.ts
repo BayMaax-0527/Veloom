@@ -2,14 +2,20 @@ import { z } from "zod";
 
 // Only the host derives these identities. The grant carries no command, URL, template,
 // credentials, environment, raw cursor or model-selected arguments.
-export const connectorReadGrantSchema = z.strictObject({
-  instance: z.string().regex(/^(cli|mcp):[a-f0-9]{32}$/),
-  kind: z.enum(["cli", "mcp"]),
-  tool: z.string().regex(/^[A-Za-z0-9_][A-Za-z0-9_.:/-]{0,127}$/),
-  account: z.string().min(1).max(160).regex(/^[^\s\p{Cc}-][^\p{Cc}]*$/u),
-  revision: z.string().regex(/^[a-f0-9]{64}\.[a-f0-9]{64}\.[01]$/),
-  domain: z.enum(["work", "personal"]),
-}).refine(value => value.instance.startsWith(value.kind + ":"), "插件实例与来源类别不符");
+export const connectorReadGrantSchema = z
+  .strictObject({
+    instance: z.string().regex(/^(cli|mcp):[a-f0-9]{32}$/),
+    kind: z.enum(["cli", "mcp"]),
+    tool: z.string().regex(/^[A-Za-z0-9_][A-Za-z0-9_.:/-]{0,127}$/),
+    account: z
+      .string()
+      .min(1)
+      .max(160)
+      .regex(/^[^\s\p{Cc}-][^\p{Cc}]*$/u),
+    revision: z.string().regex(/^[a-f0-9]{64}\.[a-f0-9]{64}\.[01]$/),
+    domain: z.enum(["work", "personal"]),
+  })
+  .refine((value) => value.instance.startsWith(value.kind + ":"), "插件实例与来源类别不符");
 
 export type ConnectorReadGrant = z.infer<typeof connectorReadGrantSchema>;
 export interface ConnectorReadOption {

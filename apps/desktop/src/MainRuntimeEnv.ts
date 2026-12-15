@@ -1,0 +1,150 @@
+import { execFile } from "node:child_process";
+import { dirname } from "node:path";
+import { promisify } from "node:util";
+import { net, session } from "electron";
+import {
+  expandSearchBinDirs,
+  getProxyTargetUrlForProvider,
+} from "../../../packages/acp-gateway/src/Index.js";
+import type { ProviderInfo } from "../../../packages/shared/src/Types.js";
+import type { MainRuntime } from "./MainRuntime.js";
+import { sendEvent } from "./MainRuntimeWorkspace.js";
+import { systemCliProxy } from "./MarketplaceActions.js";
+import { platformAdapter } from "./PlatformAdapter.js";
+import { validateElectronFetchUrl } from "./SecurityRules.js";
+
+export const execFileAsync = promisify(execFile);
+
+export const naturalFileCollator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
+
+const ELECTRON_FETCH_REDIRECTS = new Set([301, 302, 303, 307, 308]);
+
+export const electronFetch: typeof fetch = async (input, init) => {
+  const initialUrl = validateElectronFetchUrl(input);
+  const requestedRedirect = init?.redirect ?? "follow";
+  const baseInit: Record<string, unknown> = {
+    ...(init ?? {}),
+    credentials: init?.credentials ?? "omit",
+    bypassCustomProtocolHandlers: true,
+  };
+  if (requestedRedirect === "manual" || requestedRedirect === "error") {
+    return net.fetch(
+      input as Parameters<typeof net.fetch>[0],
+      baseInit as Parameters<typeof net.fetch>[1]
+    ) as unknown as Promise<Response>;
+  }
+  // Manually follow up to 5 HTTP(S) redirects so every hop is re-validated against SSRF/scheme rules
+  // and sensitive headers are stripped on cross-origin hops.
+  let currentUrl = new URL(initialUrl);
+  let method = (init?.method ?? "GET").toUpperCase();
+  let body = init?.body;
+  let headers = new Headers(init?.headers);
+  for (let hop = 0; hop <= 5; hop++) {
+    const res = (await net.fetch(
+      currentUrl.href as Parameters<typeof net.fetch>[0],
+      {
+        ...baseInit,
+        method,
+        body,
+        headers,
+        redirect: "manual",
+      } as Parameters<typeof net.fetch>[1]
+    )) as unknown as Response;
+    if (!ELECTRON_FETCH_REDIRECTS.has(res.status)) return res;
+    const loc = res.headers.get("location");
+    if (!loc || hop === 5) return res;
+    await res.body?.cancel().catch(() => {});
+    const nextUrl = new URL(validateElectronFetchUrl(new URL(loc, currentUrl).href));
+    if (nextUrl.origin !== currentUrl.origin) {
+      headers = new Headers(headers);
+      headers.delete("authorization");
+      headers.delete("cookie");
+      headers.delete("proxy-authorization");
+    }
+    if (res.status === 303 || ((res.status === 301 || res.status === 302) && method === "POST")) {
+      method = "GET";
+      body = undefined;
+      headers = new Headers(headers);
+      headers.delete("content-type");
+      headers.delete("content-length");
+    }
+    currentUrl = nextUrl;
+  }
+  throw new Error("请求重定向次数过多");
+};
+
+const providerProxyTargets: Record<string, string> = {
+  codex: "https://chatgpt.com",
+  antigravity: "https://cloudcode-pa.googleapis.com",
+  claude: "https://api.anthropic.com",
+};
+
+export function buildCliSpawnEnv(
+  cliPath?: string | null,
+  extraSearchDirs?: string[],
+  customPathEnv?: string
+): Record<string, string | undefined> {
+  const extra: Record<string, string | undefined> = {};
+  const pathSep = platformAdapter.pathDelimiter;
+  const cliDir = cliPath && (cliPath.includes("/") || cliPath.includes("\\")) ? [dirname(cliPath)] : [];
+  const customDirs = customPathEnv ? customPathEnv.split(pathSep) : [];
+  const pathDirs = [
+    ...cliDir,
+    ...customDirs,
+    ...expandSearchBinDirs(extraSearchDirs ?? []),
+    ...(process.env.PATH ? process.env.PATH.split(pathSep) : []),
+    ...platformAdapter.extraSystemBinDirs(),
+  ].filter(Boolean);
+  extra.PATH = Array.from(new Set(pathDirs)).join(pathSep);
+  return extra;
+}
+
+export async function engineSpawnEnv(rt: MainRuntime, provider: Pick<ProviderInfo, "id" | "cliPath">) {
+  const runtimeEnv = rt.cachedPreferences?.runtimeEnv;
+  const searchDirs = [
+    ...(runtimeEnv?.extraPathDirs ?? []),
+    ...(rt.cliAgentInstaller?.getSearchDirs?.() ?? []),
+  ];
+  const customVars = runtimeEnv?.customVars ?? {};
+  const customPath = customVars.PATH || customVars.Path;
+  const env: Record<string, string | undefined> = {
+    ...customVars,
+    ...buildCliSpawnEnv(provider.cliPath, searchDirs, customPath),
+  };
+  const destination =
+    providerProxyTargets[provider.id] ?? getProxyTargetUrlForProvider(provider.id) ?? undefined;
+  const proxyKeys = ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"];
+  if (destination && !proxyKeys.some((key) => process.env[key])) {
+    const pac = await session.defaultSession.resolveProxy(destination).catch(() => "");
+    const url = systemCliProxy(pac);
+    if (url) for (const key of proxyKeys) env[key] = url;
+  }
+  if (provider.id === "codex" && provider.cliPath) {
+    env.CODEX_PATH = provider.cliPath;
+  }
+  return env;
+}
+
+export function clearTurnPermissions(rt: MainRuntime, sessionId: string): void {
+  for (const [id, pending] of rt.pendingPermissions) {
+    if (pending.sessionId !== sessionId) continue;
+    rt.pendingPermissions.delete(id);
+    pending.resolve(null);
+    sendEvent(rt, { type: "permission_resolved", sessionId, requestId: id });
+  }
+  for (const [id, pending] of rt.pendingElicitations) {
+    if (pending.sessionId !== sessionId) continue;
+    rt.pendingElicitations.delete(id);
+    pending.resolve({ action: "cancel" });
+    sendEvent(rt, { type: "elicitation_resolved", sessionId, requestId: id });
+  }
+}
+
+export async function closeLiveSession(rt: MainRuntime, sessionId: string): Promise<void> {
+  const existing = rt.liveSessions.get(sessionId);
+  clearTurnPermissions(rt, sessionId);
+  rt.deferredSessionReloads.delete(sessionId);
+  if (!existing) return;
+  rt.liveSessions.delete(sessionId);
+  await Promise.all([existing.client.close(), existing.closeOfficeApproval?.()]);
+}

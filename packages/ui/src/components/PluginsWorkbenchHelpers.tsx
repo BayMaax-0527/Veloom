@@ -6,11 +6,7 @@ import type {
   PluginAuthProbeResult,
   ProviderId,
 } from "../../../shared/src/Types.js";
-import {
-  matchesEngineScope,
-  type InstalledPluginEntry,
-  type PluginsNavView,
-} from "./PluginsSidebar.js";
+import { matchesEngineScope, type InstalledPluginEntry, type PluginsNavView } from "./PluginsSidebar.js";
 import { categorySortIndex, normalizeUnifiedCategory } from "./PluginPresentation.js";
 
 export const HOME_SECTION_TOP_LIMIT = 6;
@@ -42,10 +38,7 @@ export function errorMessage(error: unknown) {
   return error instanceof Error ? error.message : String(error);
 }
 
-export function parseKeyValueLines(
-  raw: string,
-  separator: "=" | ":"
-): Record<string, string> | undefined {
+export function parseKeyValueLines(raw: string, separator: "=" | ":"): Record<string, string> | undefined {
   const out: Record<string, string> = {};
   for (const line of raw.split(/\r?\n/)) {
     const trimmed = line.trim();
@@ -59,20 +52,14 @@ export function parseKeyValueLines(
   return Object.keys(out).length > 0 ? out : undefined;
 }
 
-export function formatKeyValueLines(
-  rec?: Record<string, string>,
-  separator: "=" | ":" = "="
-): string {
+export function formatKeyValueLines(rec?: Record<string, string>, separator: "=" | ":" = "="): string {
   if (!rec) return "";
   return Object.entries(rec)
     .map(([k, v]) => `${k}${separator === ":" ? ": " : "="}${v}`)
     .join("\n");
 }
 
-export function compareByPopularity(
-  a: MarketplacePluginItem,
-  b: MarketplacePluginItem
-): number {
+export function compareByPopularity(a: MarketplacePluginItem, b: MarketplacePluginItem): number {
   const scoreDiff = (b.popularityScore ?? 0) - (a.popularityScore ?? 0);
   if (scoreDiff !== 0) return scoreDiff;
   const featDiff = (b.featured ? 1 : 0) - (a.featured ? 1 : 0);
@@ -126,8 +113,7 @@ export function computeBaseMarketItems(
       dedup.set(canonical, item);
     } else if (
       (prev.engineScope !== "all" && item.engineScope === "all") ||
-      (prev.engineScope === item.engineScope &&
-        (item.popularityScore ?? 0) > (prev.popularityScore ?? 0))
+      (prev.engineScope === item.engineScope && (item.popularityScore ?? 0) > (prev.popularityScore ?? 0))
     ) {
       dedup.set(canonical, item);
     }
@@ -196,9 +182,7 @@ export function computeActiveFlatItems(
   return [];
 }
 
-export async function probeInstalledPluginAuth(
-  entry: InstalledPluginEntry
-): Promise<PluginAuthProbeResult> {
+export async function probeInstalledPluginAuth(entry: InstalledPluginEntry): Promise<PluginAuthProbeResult> {
   if (entry.mcpServer) {
     return window.veloom.extensions.probePluginAuth({
       pluginKey: entry.key,

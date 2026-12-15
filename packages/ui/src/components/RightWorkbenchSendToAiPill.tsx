@@ -49,14 +49,15 @@ export function RightWorkbenchSendToAiPill({
   if (!canSend) return null;
 
   const sendLabel =
-    activeTab.kind === "loom2_doc" ? "将此脉络引用带入当前对话" :
-    activeTab.kind === "browser"
-      ? "提取网页发给 AI"
-      : activeTab.kind === "terminal"
-        ? "发送终端选中或近期输出给 AI"
-        : activeTab.kind === "changes"
-          ? "发送当前变更 Diff 给 AI"
-          : "将当前内容发给 AI";
+    activeTab.kind === "loom2_doc"
+      ? "将此脉络引用带入当前对话"
+      : activeTab.kind === "browser"
+        ? "提取网页发给 AI"
+        : activeTab.kind === "terminal"
+          ? "发送终端选中或近期输出给 AI"
+          : activeTab.kind === "changes"
+            ? "发送当前变更 Diff 给 AI"
+            : "将当前内容发给 AI";
 
   const handleSendCurrentTab = async () => {
     if (sendingToAi) return;
@@ -83,8 +84,10 @@ export function RightWorkbenchSendToAiPill({
         }, 1800);
       }
     } catch {
-      pushFloatingToast(activeTab.kind === "loom2_doc" ? "脉络引用未添加，请重新核对当前事项" : "未能带入对话，请重试",
-        { scope: "right", tone: "error" });
+      pushFloatingToast(
+        activeTab.kind === "loom2_doc" ? "脉络引用未添加，请重新核对当前事项" : "未能带入对话，请重试",
+        { scope: "right", tone: "error" }
+      );
     } finally {
       setSendingToAi(false);
     }

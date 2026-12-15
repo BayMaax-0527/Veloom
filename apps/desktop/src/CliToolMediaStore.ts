@@ -5,7 +5,11 @@ import { extname, isAbsolute, join, resolve } from "node:path";
 import { moveToSystemTrash } from "../../../packages/shared/src/SafeTrash.js";
 import type { ImageStorageScope, ToolCallImagePreview } from "../../../packages/shared/src/Types.js";
 import { saveImageAssetToProject } from "./DocumentPromptCompiler.js";
-import { isContainedInside, isRealPathContainedInside, isSafeProviderDotDirId } from "./StdioMcpPathResolver.js";
+import {
+  isContainedInside,
+  isRealPathContainedInside,
+  isSafeProviderDotDirId,
+} from "./StdioMcpPathResolver.js";
 
 export const MAX_TOOL_SCREENSHOTS_PER_TURN = 12;
 export const MAX_TOOL_SCREENSHOT_BYTES = 2 * 1024 * 1024;
@@ -48,7 +52,11 @@ export function createTurnScreenshotBudget(): TurnScreenshotBudget {
 }
 
 function sanitizePathToken(raw: string, fallback: string): string {
-  const cleaned = raw.trim().replace(/[^A-Za-z0-9._-]+/g, "_").replace(/^\.+|\.+$/g, "").slice(0, 64);
+  const cleaned = raw
+    .trim()
+    .replace(/[^A-Za-z0-9._-]+/g, "_")
+    .replace(/^\.+|\.+$/g, "")
+    .slice(0, 64);
   return cleaned || fallback;
 }
 
@@ -304,7 +312,12 @@ export async function materializeConversationImageToProject(params: {
     resolveFallbackCliMediaBaseDir(params.providerId, params.envOptions),
     sanitizePathToken(params.sessionId, "session")
   );
-  const localPath = await writeToDirWithFallback(primaryDir, fallbackDir, `chat-${hash12}${decoded.ext}`, decoded.bytes);
+  const localPath = await writeToDirWithFallback(
+    primaryDir,
+    fallbackDir,
+    `chat-${hash12}${decoded.ext}`,
+    decoded.bytes
+  );
   return {
     mimeType: decoded.mimeType,
     localPath,
@@ -388,9 +401,7 @@ export async function cleanupSessionCliScreenshots(
     candidates.add(join(resolveCliScreenshotBaseDir(pid, envOptions), safeSession));
     candidates.add(join(resolveFallbackCliMediaBaseDir(pid, envOptions), safeSession));
   }
-  await Promise.all(
-    [...candidates].map((dir) => moveToSystemTrash(dir).catch(() => {}))
-  );
+  await Promise.all([...candidates].map((dir) => moveToSystemTrash(dir).catch(() => {})));
 }
 
 async function getDirLatestActivityMs(dirPath: string): Promise<number> {

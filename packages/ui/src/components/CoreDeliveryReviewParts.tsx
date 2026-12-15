@@ -1,8 +1,11 @@
-
 import { AlertTriangle, CircleCheck, Clock3, FilePenLine, Mail, Search, Undo2 } from "lucide-react";
 import type { CoreDocument, CoreProposal } from "../../../shared/src/LoomCoreTypes.js";
 import type {
-  DeliveryIssue, DeliveryReceipt, DeliveryReview, DeliveryStatus, LoomDeliveryBridge,
+  DeliveryIssue,
+  DeliveryReceipt,
+  DeliveryReview,
+  DeliveryStatus,
+  LoomDeliveryBridge,
 } from "../../../shared/src/LoomDelivery.js";
 import { formatIpcError } from "../app/ErrorMessages.js";
 import { previewIdentity } from "./CorePreviewAccess.js";
@@ -10,56 +13,84 @@ import { DisclosureNotice } from "./CoreRedaction.js";
 import { CoreDeliveryImpact } from "./CoreDeliveryImpact.js";
 
 export const deliveryLimit = 8;
-export type Timing = Omit<DeliveryIssue,"reviewId">;
-export interface Schedule { start: string; end: string; onlyIfPending?:true }
+export type Timing = Omit<DeliveryIssue, "reviewId">;
+export interface Schedule {
+  start: string;
+  end: string;
+  onlyIfPending?: true;
+}
 export type Reviewed = { proposal: CoreProposal; view: DeliveryReview; basis?: string };
-export const reviewBasis = (doc:CoreDocument,p:CoreProposal) =>
-  JSON.stringify([previewIdentity(doc,p),p.taskId,p.body,p.documentRefs,p.risk,p.edited,doc.risk]);
-
+export const reviewBasis = (doc: CoreDocument, p: CoreProposal) =>
+  JSON.stringify([previewIdentity(doc, p), p.taskId, p.body, p.documentRefs, p.risk, p.edited, doc.risk]);
 
 const minute = 60000;
 const horizon = 24 * 60 * minute;
 function localMinute(ms: number) {
   const d = new Date(ms);
-  return new Date(ms - d.getTimezoneOffset() * minute).toISOString().slice(0,16);
+  return new Date(ms - d.getTimezoneOffset() * minute).toISOString().slice(0, 16);
 }
 
 export function defaultSchedule(now: number, start?: string): Schedule {
-  const at = start ? Date.parse(start) : Math.ceil(now/minute)*minute + 30*minute;
-  if (!Number.isFinite(at)) return { start:start ?? "",end:"" };
-  return { start:start ?? localMinute(at),end:localMinute(Math.min(at + 10*minute,now+horizon)) };
+  const at = start ? Date.parse(start) : Math.ceil(now / minute) * minute + 30 * minute;
+  if (!Number.isFinite(at)) return { start: start ?? "", end: "" };
+  return { start: start ?? localMinute(at), end: localMinute(Math.min(at + 10 * minute, now + horizon)) };
 }
 
 export function deliveryWindow(schedule: Schedule | null, now: number): Timing {
   if (!schedule) return {};
-  const begin = Date.parse(schedule.start), end = Date.parse(schedule.end);
-  if (!Number.isFinite(begin) || !Number.isFinite(end) ||
-      localMinute(begin) !== schedule.start || localMinute(end) !== schedule.end) {
+  const begin = Date.parse(schedule.start),
+    end = Date.parse(schedule.end);
+  if (
+    !Number.isFinite(begin) ||
+    !Number.isFinite(end) ||
+    localMinute(begin) !== schedule.start ||
+    localMinute(end) !== schedule.end
+  ) {
     throw new Error("请填写完整、有效的本地时间。");
   }
   if (begin <= now) throw new Error("开始时间已过，请调整时段或选择立即执行。");
-  if (begin >= now+horizon || end > now+horizon) throw new Error("请选择未来 24 小时内的时段。");
+  if (begin >= now + horizon || end > now + horizon) throw new Error("请选择未来 24 小时内的时段。");
   if (end <= begin) throw new Error("截止时间须晚于开始时间。");
-  return { notBefore:new Date(begin).toISOString(), expiresAt:new Date(end).toISOString(),
-    ...(schedule.onlyIfPending ? {onlyIfPending:true} : {}) };
+  return {
+    notBefore: new Date(begin).toISOString(),
+    expiresAt: new Date(end).toISOString(),
+    ...(schedule.onlyIfPending ? { onlyIfPending: true } : {}),
+  };
 }
 
-const clock = new Intl.DateTimeFormat("zh-CN",{
-  month:"numeric",day:"numeric",hour:"2-digit",minute:"2-digit",hour12:false,
+const clock = new Intl.DateTimeFormat("zh-CN", {
+  month: "numeric",
+  day: "numeric",
+  hour: "2-digit",
+  minute: "2-digit",
+  hour12: false,
 });
-export const time = (iso: string) => Number.isFinite(Date.parse(iso)) ? clock.format(new Date(iso)) : "时间待核实";
+export const time = (iso: string) =>
+  Number.isFinite(Date.parse(iso)) ? clock.format(new Date(iso)) : "时间待核实";
 export const canRevoke = (s: DeliveryStatus) => s === "authorized" || s === "attempting";
 export const canVerify = (s: DeliveryStatus) => s === "unknown" || s === "accepted";
 export const needsAttention = (r: DeliveryReceipt) => canRevoke(r.status) || canVerify(r.status);
 
 export function candidates(doc: CoreDocument, receipts: DeliveryReceipt[]) {
   if (doc.status !== "current" || doc.pendingStage) return [];
-  return doc.proposals.filter(p => (p.kind === "draft" || p.kind === "patch") && p.state === "preview" &&
-    !!p.target && !!p.targetRef && p.refs.includes(p.targetRef) && !!p.body.trim() && !receipts.some(r =>
-      r.item.id === doc.id && r.item.proposal === p.id && (needsAttention(r) ||
-        (r.amendment && r.amendment.reviewRevision !== doc.revision) ||
-        ((r.status === "verified" || r.status === "rejected" && !r.amendment) &&
-          (p.kind === "draft" || r.item.revision === doc.revision)))));
+  return doc.proposals.filter(
+    (p) =>
+      (p.kind === "draft" || p.kind === "patch") &&
+      p.state === "preview" &&
+      !!p.target &&
+      !!p.targetRef &&
+      p.refs.includes(p.targetRef) &&
+      !!p.body.trim() &&
+      !receipts.some(
+        (r) =>
+          r.item.id === doc.id &&
+          r.item.proposal === p.id &&
+          (needsAttention(r) ||
+            (r.amendment && r.amendment.reviewRevision !== doc.revision) ||
+            ((r.status === "verified" || (r.status === "rejected" && !r.amendment)) &&
+              (p.kind === "draft" || r.item.revision === doc.revision)))
+      )
+  );
 }
 
 export function targetLabel(p: CoreProposal) {
@@ -67,161 +98,306 @@ export function targetLabel(p: CoreProposal) {
 }
 export const itemLabel = (p: CoreProposal) => p.title + " · " + targetLabel(p);
 
-export async function readReviews(core: Pick<LoomDeliveryBridge,"deliveryReview">,
-  doc: CoreDocument, choices: CoreProposal[]) {
-  const results = await Promise.allSettled(choices.map(async proposal => {
-    const view = await core.deliveryReview({ id:doc.id,revision:doc.revision,proposal:proposal.id });
-    if (view.item.id !== doc.id || view.item.revision !== doc.revision || view.item.proposal !== proposal.id ||
-        view.kind !== proposal.kind || view.title !== proposal.title || view.body !== proposal.body ||
-        !view.reviewId || !view.from || !view.target || !view.subject || !Number.isFinite(Date.parse(view.expiresAt)) ||
-        (view.kind === "patch" && !view.target.replaceAll("\\","/").endsWith("/" + proposal.target.replaceAll("\\","/"))) ||
-        (view.kind === "draft" && (!view.thread || view.target !== targetLabel(proposal)))) {
-      throw new Error("内容或对象已变化，请刷新后重新审阅。");
-    }
-    return { proposal,view };
-  }));
+export async function readReviews(
+  core: Pick<LoomDeliveryBridge, "deliveryReview">,
+  doc: CoreDocument,
+  choices: CoreProposal[]
+) {
+  const results = await Promise.allSettled(
+    choices.map(async (proposal) => {
+      const view = await core.deliveryReview({ id: doc.id, revision: doc.revision, proposal: proposal.id });
+      if (
+        view.item.id !== doc.id ||
+        view.item.revision !== doc.revision ||
+        view.item.proposal !== proposal.id ||
+        view.kind !== proposal.kind ||
+        view.title !== proposal.title ||
+        view.body !== proposal.body ||
+        !view.reviewId ||
+        !view.from ||
+        !view.target ||
+        !view.subject ||
+        !Number.isFinite(Date.parse(view.expiresAt)) ||
+        (view.kind === "patch" &&
+          !view.target.replaceAll("\\", "/").endsWith("/" + proposal.target.replaceAll("\\", "/"))) ||
+        (view.kind === "draft" && (!view.thread || view.target !== targetLabel(proposal)))
+      ) {
+        throw new Error("内容或对象已变化，请刷新后重新审阅。");
+      }
+      return { proposal, view };
+    })
+  );
   const ready: Reviewed[] = [];
   const errors: string[] = [];
-  results.forEach((result,i) => {
+  results.forEach((result, i) => {
     if (result.status === "fulfilled") ready.push(result.value);
-    else errors.push(itemLabel(choices[i]) + " · " + formatIpcError(result.reason,"无法核实，请更新脉络。"));
+    else errors.push(itemLabel(choices[i]) + " · " + formatIpcError(result.reason, "无法核实，请更新脉络。"));
   });
-  return { ready,errors };
+  return { ready, errors };
 }
 
 // A sibling edit increments the whole context revision. Never reuse an old
 // authorization or silently adopt a new body. Only retain unchanged selections
 // after fresh host checks, with the original time limit and another confirmation.
-export async function recheckReviews(core:Pick<LoomDeliveryBridge,"deliveryReview">,doc:CoreDocument,
-  available:CoreProposal[],previous:Reviewed[],now:number) {
-  const matches = previous.flatMap(row=>{
-    const p = available.find(p=>p.id===row.proposal.id);
-    return p && row.basis===reviewBasis(doc,p) && Date.parse(row.view.expiresAt)>now &&
-      doc.revision>=row.view.item.revision ? [p] : [];
+export async function recheckReviews(
+  core: Pick<LoomDeliveryBridge, "deliveryReview">,
+  doc: CoreDocument,
+  available: CoreProposal[],
+  previous: Reviewed[],
+  now: number
+) {
+  const matches = previous.flatMap((row) => {
+    const p = available.find((p) => p.id === row.proposal.id);
+    return p &&
+      row.basis === reviewBasis(doc, p) &&
+      Date.parse(row.view.expiresAt) > now &&
+      doc.revision >= row.view.item.revision
+      ? [p]
+      : [];
   });
-  const checked = await readReviews(core,doc,matches);
-  const ready:Reviewed[] = [];
-  for (const {proposal,view} of checked.ready) {
-    const old = previous.find(r=>r.proposal.id===proposal.id)!.view;
-    if (view.target!==old.target || view.from!==old.from || view.subject!==old.subject || view.thread!==old.thread ||
-        view.body!==old.body || view.title!==old.title || view.kind!==old.kind || view.risk!==old.risk ||
-        view.pendingSubject!==old.pendingSubject) continue;
-    const expiresAt = new Date(Math.min(Date.parse(view.expiresAt),Date.parse(old.expiresAt))).toISOString();
-    ready.push({proposal,view:{...view,expiresAt},basis:reviewBasis(doc,proposal)});
+  const checked = await readReviews(core, doc, matches);
+  const ready: Reviewed[] = [];
+  for (const { proposal, view } of checked.ready) {
+    const old = previous.find((r) => r.proposal.id === proposal.id)!.view;
+    if (
+      view.target !== old.target ||
+      view.from !== old.from ||
+      view.subject !== old.subject ||
+      view.thread !== old.thread ||
+      view.body !== old.body ||
+      view.title !== old.title ||
+      view.kind !== old.kind ||
+      view.risk !== old.risk ||
+      view.pendingSubject !== old.pendingSubject
+    )
+      continue;
+    const expiresAt = new Date(Math.min(Date.parse(view.expiresAt), Date.parse(old.expiresAt))).toISOString();
+    ready.push({ proposal, view: { ...view, expiresAt }, basis: reviewBasis(doc, proposal) });
   }
-  const count = previous.length-ready.length;
-  return {ready,errors:count ? [count+" 项内容或依据已变化，已移出本次签发。请重新选择并审阅。"] : []};
+  const count = previous.length - ready.length;
+  return { ready, errors: count ? [count + " 项内容或依据已变化，已移出本次签发。请重新选择并审阅。"] : [] };
 }
 
 // The host alone derives the condition. A title, suggested recipient or a
 // free-form instruction must never create, widen or substitute for one.
-export function canSchedulePending(entries:Reviewed[]) {
-  return !!entries.length && entries.every(({view,proposal})=>
-    view.kind==="draft" && proposal.kind==="draft" && proposal.state==="preview" && !!proposal.targetRef &&
-    proposal.refs.includes(proposal.targetRef) && view.item.proposal===proposal.id && view.body===proposal.body &&
-    !!view.body.trim() && !!view.from.trim() && !!view.subject.trim() &&
-    /^[^\s<>@]+@[^\s<>@]+$/.test(view.target) && view.target===targetLabel(proposal) && !!view.thread?.trim() &&
-    typeof view.pendingSubject==="string" && !!view.pendingSubject.trim());
+export function canSchedulePending(entries: Reviewed[]) {
+  return (
+    !!entries.length &&
+    entries.every(
+      ({ view, proposal }) =>
+        view.kind === "draft" &&
+        proposal.kind === "draft" &&
+        proposal.state === "preview" &&
+        !!proposal.targetRef &&
+        proposal.refs.includes(proposal.targetRef) &&
+        view.item.proposal === proposal.id &&
+        view.body === proposal.body &&
+        !!view.body.trim() &&
+        !!view.from.trim() &&
+        !!view.subject.trim() &&
+        /^[^\s<>@]+@[^\s<>@]+$/.test(view.target) &&
+        view.target === targetLabel(proposal) &&
+        !!view.thread?.trim() &&
+        typeof view.pendingSubject === "string" &&
+        !!view.pendingSubject.trim()
+    )
+  );
 }
 
 /** Only host-issued review IDs and optional times cross the signing boundary. */
-export async function requestDelivery(core: Pick<LoomDeliveryBridge,"deliveryIssue" | "deliveryBatch">,
-  views: Reviewed[], schedule: Schedule | null, now: number) {
-  if (!views.length || views.length > deliveryLimit || views.some(({ view }) => !(Date.parse(view.expiresAt) > now))) {
+export async function requestDelivery(
+  core: Pick<LoomDeliveryBridge, "deliveryIssue" | "deliveryBatch">,
+  views: Reviewed[],
+  schedule: Schedule | null,
+  now: number
+) {
+  if (
+    !views.length ||
+    views.length > deliveryLimit ||
+    views.some(({ view }) => !(Date.parse(view.expiresAt) > now))
+  ) {
     throw new Error("审阅已过期，请重新核对。");
   }
-  const window = deliveryWindow(schedule,now);
+  const window = deliveryWindow(schedule, now);
   if (window.onlyIfPending && !canSchedulePending(views))
     throw new Error("未能核实原邮件、收件人或待交内容，请重新选择并审阅。");
-  const reviewIds = views.map(v => v.view.reviewId);
-  const results = views.length === 1
-    ? [{ reviewId:reviewIds[0], receipt:await core.deliveryIssue({ reviewId:reviewIds[0],...window }) }]
-    : await core.deliveryBatch({ reviewIds,...window });
+  const reviewIds = views.map((v) => v.view.reviewId);
+  const results =
+    views.length === 1
+      ? [{ reviewId: reviewIds[0], receipt: await core.deliveryIssue({ reviewId: reviewIds[0], ...window }) }]
+      : await core.deliveryBatch({ reviewIds, ...window });
   const receipts: DeliveryReceipt[] = [];
   const errors: string[] = [];
-  for (const { view,proposal } of views) {
-    const matches = results.filter(row => row.reviewId === view.reviewId);
+  for (const { view, proposal } of views) {
+    const matches = results.filter((row) => row.reviewId === view.reviewId);
     const r = matches[0]?.receipt;
-    if (matches.length !== 1 || !r || r.item.id !== view.item.id || r.item.proposal !== proposal.id ||
-        r.item.revision !== view.item.revision || r.kind !== view.kind ||
-        window.onlyIfPending && r.pendingSubject!==view.pendingSubject) {
-      errors.push(itemLabel(proposal) + " · " + (matches[0]?.error || "回执待核实，请刷新记录，切勿重复提交。"));
+    if (
+      matches.length !== 1 ||
+      !r ||
+      r.item.id !== view.item.id ||
+      r.item.proposal !== proposal.id ||
+      r.item.revision !== view.item.revision ||
+      r.kind !== view.kind ||
+      (window.onlyIfPending && r.pendingSubject !== view.pendingSubject)
+    ) {
+      errors.push(
+        itemLabel(proposal) + " · " + (matches[0]?.error || "回执待核实，请刷新记录，切勿重复提交。")
+      );
     } else receipts.push(r);
   }
-  return { receipts,errors };
+  return { receipts, errors };
 }
 
 export function ReviewContent({ entry, fallbackRisk }: { entry: Reviewed; fallbackRisk?: string }) {
-  const { view,proposal } = entry;
+  const { view, proposal } = entry;
   const mail = view.kind === "draft";
   const risk = view.risk || proposal.risk || fallbackRisk;
   const split = mail ? -1 : view.body.indexOf("\n+ ");
-  return <article className="lc-delivery-content">
-    <div className="lc-delivery-title">
-      {mail ? <Mail size={16}/> : <FilePenLine size={16}/>}
-      <b>{view.title}</b>
-      <small>{proposal.edited ? "本人已修改" : "AI 起草"}</small>
-    </div>
-    <DisclosureNotice body={view.body} risk={risk} file={!mail} recipient={mail ? view.target : undefined}/>
-    <dl className="lc-delivery-addresses">
-      <dt>{mail ? "收件人" : "原文件"}</dt><dd><bdi dir="ltr"><strong>{view.target}</strong></bdi></dd>
-      <dt>{mail ? "发件人" : "工作区"}</dt><dd><bdi dir="ltr">{view.from}</bdi></dd>
-      {mail && <>
-        <dt>主题</dt><dd><bdi>{view.subject}</bdi></dd>
-        <dt>原线程</dt><dd className="lc-delivery-thread"><bdi dir="ltr">{view.thread}</bdi></dd>
-      </>}
-    </dl>
-    <div className="lc-delivery-copy" aria-label={mail ? "回复正文" : "文件修改对比"}>
-      {split < 0 ? view.body : <>
-        <del>{view.body.slice(0,split)}</del>
-        <ins>{view.body.slice(split+1)}</ins>
-      </>}
-    </div>
-  </article>;
+  return (
+    <article className="lc-delivery-content">
+      <div className="lc-delivery-title">
+        {mail ? <Mail size={16} /> : <FilePenLine size={16} />}
+        <b>{view.title}</b>
+        <small>{proposal.edited ? "本人已修改" : "AI 起草"}</small>
+      </div>
+      <DisclosureNotice
+        body={view.body}
+        risk={risk}
+        file={!mail}
+        recipient={mail ? view.target : undefined}
+      />
+      <dl className="lc-delivery-addresses">
+        <dt>{mail ? "收件人" : "原文件"}</dt>
+        <dd>
+          <bdi dir="ltr">
+            <strong>{view.target}</strong>
+          </bdi>
+        </dd>
+        <dt>{mail ? "发件人" : "工作区"}</dt>
+        <dd>
+          <bdi dir="ltr">{view.from}</bdi>
+        </dd>
+        {mail && (
+          <>
+            <dt>主题</dt>
+            <dd>
+              <bdi>{view.subject}</bdi>
+            </dd>
+            <dt>原线程</dt>
+            <dd className="lc-delivery-thread">
+              <bdi dir="ltr">{view.thread}</bdi>
+            </dd>
+          </>
+        )}
+      </dl>
+      <div className="lc-delivery-copy" aria-label={mail ? "回复正文" : "文件修改对比"}>
+        {split < 0 ? (
+          view.body
+        ) : (
+          <>
+            <del>{view.body.slice(0, split)}</del>
+            <ins>{view.body.slice(split + 1)}</ins>
+          </>
+        )}
+      </div>
+    </article>
+  );
 }
 
-const statuses: Record<DeliveryStatus,string> = {
-  authorized:"已授权，等待执行", attempting:"正在执行", accepted:"发信服务器已接受", verified:"已核验",
-  unknown:"结果未知", rejected:"未获接受", expired:"授权已过期", revoked:"已撤回", changed:"复核未通过",
+const statuses: Record<DeliveryStatus, string> = {
+  authorized: "已授权，等待执行",
+  attempting: "正在执行",
+  accepted: "发信服务器已接受",
+  verified: "已核验",
+  unknown: "结果未知",
+  rejected: "未获接受",
+  expired: "授权已过期",
+  revoked: "已撤回",
+  changed: "复核未通过",
 };
 
-export function ReceiptLine({ doc, receipt:r, waiting, disabled, act, open }: {
-  doc:CoreDocument;
-  receipt:DeliveryReceipt;
-  waiting:boolean;
-  disabled:boolean;
-  act:(r: DeliveryReceipt) => void;
-  open?:(id:string)=>void;
+export function ReceiptLine({
+  doc,
+  receipt: r,
+  waiting,
+  disabled,
+  act,
+  open,
+}: {
+  doc: CoreDocument;
+  receipt: DeliveryReceipt;
+  waiting: boolean;
+  disabled: boolean;
+  act: (r: DeliveryReceipt) => void;
+  open?: (id: string) => void;
 }) {
   const mail = r.kind === "draft";
-  const matched = r.status==="authorized" && mail && r.matchingRevision===doc.revision && r.item.revision<doc.revision;
-  const p = r.item.id===doc.id && (doc.revision === r.item.revision || matched) && doc.status === "current"
-    ? doc.proposals.find(p => p.id === r.item.proposal && p.kind === r.kind) : undefined;
+  const matched =
+    r.status === "authorized" &&
+    mail &&
+    r.matchingRevision === doc.revision &&
+    r.item.revision < doc.revision;
+  const p =
+    r.item.id === doc.id && (doc.revision === r.item.revision || matched) && doc.status === "current"
+      ? doc.proposals.find((p) => p.id === r.item.proposal && p.kind === r.kind)
+      : undefined;
   const name = p ? itemLabel(p) : mail ? "原邮件回复" : "文件修改";
   const verify = canVerify(r.status);
   const canCancel = canRevoke(r.status);
   const status = statuses[r.status];
-  const detail = r.detail.startsWith(status + "，") ? r.detail.slice(status.length+1) : r.detail;
-  const action = verify ? (mail ? "核对已发送" : "核对原文件") : r.status === "attempting" ? "尝试撤回" : "撤回授权";
-  return <div className="lc-delivery-receipt" data-state={r.status}>
-    <div className="lc-delivery-result">
-      <div className="lc-delivery-title">
-        <b>{name}</b><small>v{r.item.revision} · {time(r.updatedAt)}</small>
+  const detail = r.detail.startsWith(status + "，") ? r.detail.slice(status.length + 1) : r.detail;
+  const action = verify
+    ? mail
+      ? "核对已发送"
+      : "核对原文件"
+    : r.status === "attempting"
+      ? "尝试撤回"
+      : "撤回授权";
+  return (
+    <div className="lc-delivery-receipt" data-state={r.status}>
+      <div className="lc-delivery-result">
+        <div className="lc-delivery-title">
+          <b>{name}</b>
+          <small>
+            v{r.item.revision} · {time(r.updatedAt)}
+          </small>
+        </div>
+        <strong className="lc-delivery-state">
+          {r.status === "verified" ? (
+            <CircleCheck size={15} />
+          ) : canCancel ? (
+            <Clock3 size={15} />
+          ) : (
+            (r.status === "unknown" || r.status === "rejected") && <AlertTriangle size={15} />
+          )}
+          {status}
+        </strong>
+        {(canCancel || r.pendingSubject) && (
+          <small>
+            {time(r.notBefore)} 至 {time(r.expiresAt)} · 本地时间
+          </small>
+        )}
+        {r.pendingSubject && (
+          <small>
+            仅当「<bdi>{r.pendingSubject}</bdi>」届时仍未交才发送
+          </small>
+        )}
+        <small>{detail}</small>
+        {r.impact && <CoreDeliveryImpact doc={doc} receipt={r} open={open} />}
       </div>
-      <strong className="lc-delivery-state">
-        {r.status === "verified" ? <CircleCheck size={15}/> : canCancel ? <Clock3 size={15}/> :
-          (r.status === "unknown" || r.status === "rejected") && <AlertTriangle size={15}/>}
-        {status}
-      </strong>
-      {(canCancel || r.pendingSubject) && <small>{time(r.notBefore)} 至 {time(r.expiresAt)} · 本地时间</small>}
-      {r.pendingSubject && <small>仅当「<bdi>{r.pendingSubject}</bdi>」届时仍未交才发送</small>}
-      <small>{detail}</small>
-      {r.impact && <CoreDeliveryImpact doc={doc} receipt={r} open={open}/>}
+      {(verify || canCancel) && (
+        <button
+          type="button"
+          className="vl-modal-pill-btn"
+          disabled={waiting || (disabled && verify)}
+          aria-label={action + " · " + name}
+          aria-busy={waiting}
+          onClick={() => act(r)}
+        >
+          {verify ? <Search size={14} /> : <Undo2 size={14} />}
+          {waiting ? (verify ? "核对中…" : "撤回中…") : action}
+        </button>
+      )}
     </div>
-    {(verify || canCancel) && <button type="button" className="vl-modal-pill-btn" disabled={waiting || (disabled && verify)}
-      aria-label={action + " · " + name} aria-busy={waiting} onClick={() => act(r)}>
-      {verify ? <Search size={14}/> : <Undo2 size={14}/>}
-      {waiting ? (verify ? "核对中…" : "撤回中…") : action}
-    </button>}
-  </div>;
+  );
 }

@@ -9,25 +9,14 @@ import {
   type Node,
   type NodeProps,
 } from "@xyflow/react";
-import {
-  FileText,
-  Link2,
-  MessageSquareText,
-  Minus,
-  X,
-} from "lucide-react";
+import { FileText, Link2, MessageSquareText, Minus, X } from "lucide-react";
 import {
   MINDMAP_MAX_NOTE_LENGTH,
   MINDMAP_MAX_TEXT_LENGTH,
   type MindMapNode,
 } from "../../../../shared/src/Mindmap.js";
 import { branchColor, pathMidpoint } from "./Layout.js";
-import {
-  CanvasApiContext,
-  getNodeFileRefs,
-  type TopicNodeData,
-  type WireEdgeData,
-} from "./MindMapTypes.js";
+import { CanvasApiContext, getNodeFileRefs, type TopicNodeData, type WireEdgeData } from "./MindMapTypes.js";
 
 function MarkedLabel({ node }: { node: MindMapNode }) {
   const spans: Array<{ text: string; color?: string; highlight?: string }> = [];
@@ -140,28 +129,29 @@ export function TopicNode({ data }: NodeProps<Node<TopicNodeData>>) {
           </span>
         )}
 
-        {!isEditing && (() => {
-          const fileRefs = getNodeFileRefs(n);
-          if (fileRefs.length === 0) return null;
-          const tip =
-            fileRefs.length === 1
-              ? `打开参考资料：${fileRefs[0].target}`
-              : `已挂载 ${fileRefs.length} 份参考资料：${fileRefs.map((r) => r.label).join("、")}`;
-          return (
-            <button
-              type="button"
-              className={`mm-topic-badge nodrag nopan${fileRefs.length > 1 ? " has-count" : ""}`}
-              title={tip}
-              onClick={(e) => {
-                e.stopPropagation();
-                api.openFileRef(n);
-              }}
-            >
-              <FileText size={12} />
-              {fileRefs.length > 1 && <span>{fileRefs.length}</span>}
-            </button>
-          );
-        })()}
+        {!isEditing &&
+          (() => {
+            const fileRefs = getNodeFileRefs(n);
+            if (fileRefs.length === 0) return null;
+            const tip =
+              fileRefs.length === 1
+                ? `打开参考资料：${fileRefs[0].target}`
+                : `已挂载 ${fileRefs.length} 份参考资料：${fileRefs.map((r) => r.label).join("、")}`;
+            return (
+              <button
+                type="button"
+                className={`mm-topic-badge nodrag nopan${fileRefs.length > 1 ? " has-count" : ""}`}
+                title={tip}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  api.openFileRef(n);
+                }}
+              >
+                <FileText size={12} />
+                {fileRefs.length > 1 && <span>{fileRefs.length}</span>}
+              </button>
+            );
+          })()}
 
         {!isEditing && n.url && (
           <button
@@ -221,7 +211,13 @@ export function TopicNode({ data }: NodeProps<Node<TopicNodeData>>) {
         >
           <div className="mm-note-pop-head">
             <span>节点批注</span>
-            <button type="button" className="icon-btn-sm" title="关闭批注" aria-label="关闭批注" onClick={api.closeNote}>
+            <button
+              type="button"
+              className="icon-btn-sm"
+              title="关闭批注"
+              aria-label="关闭批注"
+              onClick={api.closeNote}
+            >
               <X size={12} />
             </button>
           </div>
@@ -235,7 +231,12 @@ export function TopicNode({ data }: NodeProps<Node<TopicNodeData>>) {
             autoFocus={api.editing}
             onChange={(e) => api.changeNote(n.id, e.target.value)}
             onKeyDown={(e) => {
-              if (api.editing && (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s" && !e.nativeEvent.isComposing) {
+              if (
+                api.editing &&
+                (e.metaKey || e.ctrlKey) &&
+                e.key.toLowerCase() === "s" &&
+                !e.nativeEvent.isComposing
+              ) {
                 e.preventDefault();
                 api.saveNow();
               }
@@ -246,7 +247,9 @@ export function TopicNode({ data }: NodeProps<Node<TopicNodeData>>) {
             }}
           />
           <div className="mm-note-pop-foot">
-            <span>{(n.note ?? "").length} / {MINDMAP_MAX_NOTE_LENGTH}</span>
+            <span>
+              {(n.note ?? "").length} / {MINDMAP_MAX_NOTE_LENGTH}
+            </span>
             <button type="button" className="btn-primary mm-tool-btn" onClick={api.closeNote}>
               完成
             </button>
@@ -259,10 +262,7 @@ export function TopicNode({ data }: NodeProps<Node<TopicNodeData>>) {
 
 export function WireEdge({ id, data }: EdgeProps<Edge<WireEdgeData>>) {
   const api = useContext(CanvasApiContext);
-  const midpoint = useMemo(
-    () => (data?.label ? pathMidpoint(data.path) : null),
-    [data?.path, data?.label]
-  );
+  const midpoint = useMemo(() => (data?.label ? pathMidpoint(data.path) : null), [data?.path, data?.label]);
   if (!data) return null;
   const selected = api?.relation?.id === data.relationId;
 

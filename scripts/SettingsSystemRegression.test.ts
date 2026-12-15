@@ -43,11 +43,23 @@ test("SecurityRules enforces Shell deny-over-allow, chained segment checks, and 
 
   // Sensitive file protection
   assert.equal(isProtectedSensitiveFile(".env", policy.protectedFilePatterns).protected, true);
-  assert.equal(isProtectedSensitiveFile("/repo/config/.env.production", policy.protectedFilePatterns).protected, true);
+  assert.equal(
+    isProtectedSensitiveFile("/repo/config/.env.production", policy.protectedFilePatterns).protected,
+    true
+  );
   assert.equal(isProtectedSensitiveFile("/certs/server.pem", policy.protectedFilePatterns).protected, true);
-  assert.equal(isProtectedSensitiveFile("/Users/me/.ssh/id_rsa", policy.protectedFilePatterns).protected, true);
-  assert.equal(isProtectedSensitiveFile("/repo/api_credentials.json", policy.protectedFilePatterns).protected, true);
-  assert.equal(isProtectedSensitiveFile("/repo/docs/quarterly-report.md", policy.protectedFilePatterns).protected, false);
+  assert.equal(
+    isProtectedSensitiveFile("/Users/me/.ssh/id_rsa", policy.protectedFilePatterns).protected,
+    true
+  );
+  assert.equal(
+    isProtectedSensitiveFile("/repo/api_credentials.json", policy.protectedFilePatterns).protected,
+    true
+  );
+  assert.equal(
+    isProtectedSensitiveFile("/repo/docs/quarterly-report.md", policy.protectedFilePatterns).protected,
+    false
+  );
 });
 
 test("SecurityRules trusted external read directory guard blocks prefix spoofing and traversal", async () => {
@@ -61,7 +73,10 @@ test("SecurityRules trusted external read directory guard blocks prefix spoofing
   try {
     assert.equal(await isPathInsideTrustedExternalDirs(join(trusted, "ok.md"), [trusted]), true);
     assert.equal(await isPathInsideTrustedExternalDirs(join(spoofed, "nope.md"), [trusted]), false);
-    assert.equal(await isPathInsideTrustedExternalDirs(join(trusted, "..", "docs-secret", "nope.md"), [trusted]), false);
+    assert.equal(
+      await isPathInsideTrustedExternalDirs(join(trusted, "..", "docs-secret", "nope.md"), [trusted]),
+      false
+    );
   } finally {
     await rm(root, { recursive: true, force: true });
   }

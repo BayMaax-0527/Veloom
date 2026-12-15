@@ -181,8 +181,10 @@ export async function runCoreAcpCompletion(
   signal.throwIfAborted();
   check(jpeg === undefined, "ACP CLI 引擎暂不支持直接传入图片帧，请对识图来源选用支持视觉的直连 API 模型");
   const provider: ProviderInfo | undefined = route.acpProvider;
-  check(provider && provider.ready && provider.launchCommand,
-    `CLI 引擎「${route.provider}」尚未就绪，请在模型设置中核对安装与登录状态`);
+  check(
+    provider && provider.ready && provider.launchCommand,
+    `CLI 引擎「${route.provider}」尚未就绪，请在模型设置中核对安装与登录状态`
+  );
 
   const sandboxDir = await ensureIsolatedSandbox(rt.dataDir);
   signal.throwIfAborted();

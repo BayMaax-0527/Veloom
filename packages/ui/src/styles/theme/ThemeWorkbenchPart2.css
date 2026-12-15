@@ -375,7 +375,9 @@
   place-items: center;
   color: var(--vl-icon);
   flex-shrink: 0;
-  transition: background 100ms ease, color 100ms ease;
+  transition:
+    background 100ms ease,
+    color 100ms ease;
 }
 
 .icon-btn-sm:hover {
@@ -444,8 +446,12 @@
 }
 
 @keyframes vl-modal-fade {
-  from { opacity: 0; }
-  to { opacity: 1; }
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
 }
 
 .vl-dialog-title {

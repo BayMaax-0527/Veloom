@@ -45,7 +45,9 @@ const MCP_REGISTRY_BASES = [GITHUB_MCP_REGISTRY_URL];
 type RegistryRow = Record<string, unknown>;
 
 function records(value: unknown): RegistryRow[] {
-  return Array.isArray(value) ? value.filter((row): row is RegistryRow => !!row && typeof row === "object") : [];
+  return Array.isArray(value)
+    ? value.filter((row): row is RegistryRow => !!row && typeof row === "object")
+    : [];
 }
 
 function registryInstallSpec(srv: RegistryRow, serverName: string): MarketplaceInstallSpec {
@@ -98,9 +100,10 @@ function registryInstallSpec(srv: RegistryRow, serverName: string): MarketplaceI
     const publishedAt = cleanText(pkg.registryBaseUrl);
     if (
       publishedAt &&
-      ![py ? "https://pypi.org" : "https://registry.npmjs.org", ...(py ? ["https://pypi.org/simple"] : [])].includes(
-        publishedAt.replace(/\/+$/, "")
-      )
+      ![
+        py ? "https://pypi.org" : "https://registry.npmjs.org",
+        ...(py ? ["https://pypi.org/simple"] : []),
+      ].includes(publishedAt.replace(/\/+$/, ""))
     ) {
       reason = "该软件包使用独立包索引，请按发布者说明安装。";
       continue;
@@ -161,7 +164,8 @@ function parseOfficialMcpRegistryPayload(
     metadata?: { nextCursor?: string; next_cursor?: string };
   };
   const nextCursor = cleanText(rec.metadata?.nextCursor) || cleanText(rec.metadata?.next_cursor) || null;
-  if (!Array.isArray(rec.servers) && !Array.isArray(payload)) throw new Error("插件目录响应缺少 servers 数组");
+  if (!Array.isArray(rec.servers) && !Array.isArray(payload))
+    throw new Error("插件目录响应缺少 servers 数组");
   const rows = Array.isArray(rec.servers) ? rec.servers : (payload as unknown[]);
   const items: MarketplacePluginItem[] = [];
   const seen = new Set<string>();
@@ -170,10 +174,9 @@ function parseOfficialMcpRegistryPayload(
   for (const row of rows) {
     if (!row || typeof row !== "object") continue;
     const envelope = row as { server?: Record<string, unknown>; _meta?: unknown } & Record<string, unknown>;
-    const srv = (envelope.server && typeof envelope.server === "object" ? envelope.server : envelope) as Record<
-      string,
-      unknown
-    >;
+    const srv = (
+      envelope.server && typeof envelope.server === "object" ? envelope.server : envelope
+    ) as Record<string, unknown>;
     const rawName = cleanText(srv.name);
     if (!rawName || seen.has(rawName) || isBlockedThirdPartyWrapper(rawName)) continue;
 
@@ -241,8 +244,7 @@ function parseOfficialMcpRegistryPayload(
     const { logoUrl, logoFallbacks } = resolveRegistryIconUrls(mergedSrv, remoteUrl);
     const category = classifyMcpServerCategory(mergedSrv, rawName, description);
     const developer =
-      ghMeta.nameWithOwner?.split("/")[0] ||
-      (rawName.includes("/") ? rawName.split("/")[0] : "MCP");
+      ghMeta.nameWithOwner?.split("/")[0] || (rawName.includes("/") ? rawName.split("/")[0] : "MCP");
     const popularityScore = computePluginPopularityScore({
       name: rawName,
       displayName,
@@ -301,7 +303,12 @@ async function fetchOfficialMcpRegistryPage(params: {
   cursor?: string | null;
   limit?: number;
   benchmark?: OfficialBenchmarkSnapshot;
-}): Promise<{ items: MarketplacePluginItem[]; nextCursor: string | null; reachedLowStarTail?: boolean; error?: string }> {
+}): Promise<{
+  items: MarketplacePluginItem[];
+  nextCursor: string | null;
+  reachedLowStarTail?: boolean;
+  error?: string;
+}> {
   const q = cleanText(params.query);
   const limit = params.limit ?? 100;
   let lastError = "";
@@ -478,7 +485,10 @@ export function parseCustomMarketplaceJson(
         ? { kind: "local_dir", dirPath: target }
         : { kind: "manual", reason: "插件目录超出此市场清单所在仓库，请核对发布者提供的安装路径。" };
     } else {
-      installSpec = { kind: "manual", reason: "此清单未提供可直接注册的 MCP 地址或本地目录，请参照发布者的安装说明。" };
+      installSpec = {
+        kind: "manual",
+        reason: "此清单未提供可直接注册的 MCP 地址或本地目录，请参照发布者的安装说明。",
+      };
     }
 
     const logoUrl = (() => {

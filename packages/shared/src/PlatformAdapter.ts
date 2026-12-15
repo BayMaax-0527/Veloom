@@ -105,9 +105,7 @@ export function createPlatformAdapter(
           .replace(/Shift/gi, "⇧")
           .replace(/Control|Ctrl/gi, "⌃");
       }
-      return accelerator
-        .replace(/CommandOrControl|CmdOrCtrl/gi, "Ctrl")
-        .replace(/Option/gi, "Alt");
+      return accelerator.replace(/CommandOrControl|CmdOrCtrl/gi, "Ctrl").replace(/Option/gi, "Alt");
     },
 
     defaultShell(): string {

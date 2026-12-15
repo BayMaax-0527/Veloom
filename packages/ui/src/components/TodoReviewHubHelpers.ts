@@ -70,10 +70,7 @@ export interface TodoCategoryCounts {
   closed: number;
 }
 
-export function computeTodoCategoryCounts(
-  actions: LoomActionItem[],
-  nowMs = Date.now()
-): TodoCategoryCounts {
+export function computeTodoCategoryCounts(actions: LoomActionItem[], nowMs = Date.now()): TodoCategoryCounts {
   let open = 0;
   let work = 0;
   let personal = 0;
@@ -182,14 +179,14 @@ export function extractUserTodoNotes(action: LoomActionItem): string {
 
 /** Earlier date-only controls stored local placeholder hours. Never present them as promises. */
 export function todoDueParts(due: LoomActionItem["dueAt"]) {
-  const date = due?.slice(0,10) || "";
+  const date = due?.slice(0, 10) || "";
   if (!due || /^\d{4}-\d\d-\d\d(?:T(?:00:00|18:00)(?::00(?:\.0+)?)?|T23:59:59(?:\.0+)?)?$/.test(due)) {
     return { date, time: "" };
   }
   const instant = new Date(due);
   if (!Number.isFinite(instant.getTime())) return { date, time: "" };
   const local = new Date(instant.getTime() - instant.getTimezoneOffset() * 60000).toISOString();
-  return { date: local.slice(0,10), time: local.slice(11,16) };
+  return { date: local.slice(0, 10), time: local.slice(11, 16) };
 }
 export function todoDueLabel(due: string) {
   const { date, time } = todoDueParts(due);
@@ -199,20 +196,33 @@ export function todoOverdue(due: string, now: number) {
   const { date, time } = todoDueParts(due);
   return Date.parse(time ? due : date + "T23:59:59.999") < now;
 }
-export function resolveEditedTodoDueAt(original: LoomActionItem["dueAt"], date: string, time?: string): string | null {
+export function resolveEditedTodoDueAt(
+  original: LoomActionItem["dueAt"],
+  date: string,
+  time?: string
+): string | null {
   if (!date) return null;
-  if (time === undefined && original?.slice(0,10) === date) return original;
+  if (time === undefined && original?.slice(0, 10) === date) return original;
   const previous = todoDueParts(original);
   if (original && previous.date === date && previous.time === time) return original;
   if (!time) return date + "T18:00:00";
   const stamp = date + "T" + time + ":00";
   const local = new Date(stamp);
   const offset = -local.getTimezoneOffset();
-  if (!Number.isFinite(offset) || new Date(local.getTime() + offset * 60000).toISOString().slice(0,19) !== stamp) {
+  if (
+    !Number.isFinite(offset) ||
+    new Date(local.getTime() + offset * 60000).toISOString().slice(0, 19) !== stamp
+  ) {
     throw new Error("所选日期或时间在本地时区无效，请重新选择");
   }
-  const pad = (n: number) => String(n).padStart(2,"0");
-  return stamp + (offset < 0 ? "-" : "+") + pad(Math.floor(Math.abs(offset)/60)) + ":" + pad(Math.abs(offset)%60);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return (
+    stamp +
+    (offset < 0 ? "-" : "+") +
+    pad(Math.floor(Math.abs(offset) / 60)) +
+    ":" +
+    pad(Math.abs(offset) % 60)
+  );
 }
 
 export function buildTodoQuickContext(action: LoomActionItem): {
@@ -247,7 +257,12 @@ export function buildTodoQuickContext(action: LoomActionItem): {
     lines.push(`- 执行方案：${plan.summary}`);
     if (plan.steps.length) lines.push("执行步骤", ...plan.steps.map((step, i) => `${i + 1}. ${step}`));
     if (plan.deliverables.length) {
-      lines.push("交付物", ...plan.deliverables.map((item) => [item.path, item.description, item.format].filter(Boolean).join(" · ")));
+      lines.push(
+        "交付物",
+        ...plan.deliverables.map((item) =>
+          [item.path, item.description, item.format].filter(Boolean).join(" · ")
+        )
+      );
     }
     if (plan.acceptanceCriteria?.length) lines.push("验收标准", ...plan.acceptanceCriteria);
     if (plan.expectedTools?.length) lines.push(`- 所需工具：${plan.expectedTools.join("、")}`);
@@ -388,7 +403,8 @@ export function buildEditedPlanSpec(params: {
   return {
     category: planCategory,
     summary: planSummary.trim() || action.title,
-    deliverables: deliverables.length > 0 ? deliverables : [{ path: "待确定产出路径", description: action.title }],
+    deliverables:
+      deliverables.length > 0 ? deliverables : [{ path: "待确定产出路径", description: action.title }],
     steps: steps.length > 0 ? steps : ["核对上下文并完成目标产出"],
     expectedTools: basePlan?.expectedTools,
     acceptanceCriteria: acceptanceCriteria.length > 0 ? acceptanceCriteria : undefined,

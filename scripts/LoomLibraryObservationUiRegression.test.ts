@@ -24,8 +24,14 @@ const app = `
   const ref = (kind, i) => all(".lc-observation-refs[aria-label='" + kind + "'] button")[i];
 `;
 
-test("A retractable note follows exact paragraph links on each page, without becoming editable text or a task", desktopOptions, async t => {
-  const report = await exerciseDesktop(t, app + `
+test(
+  "A retractable note follows exact paragraph links on each page, without becoming editable text or a task",
+  desktopOptions,
+  async (t) => {
+    const report = await exerciseDesktop(
+      t,
+      app +
+        `
     window.exercise = async () => {
       const original = progress.body;
       progress.observations.push(structuredClone(note));
@@ -56,13 +62,27 @@ test("A retractable note follows exact paragraph links on each page, without bec
         current() === document.activeElement;
       return { one, hits, clean, unchanged, decoy, side };
     };
-  `);
-  assert.deepEqual(report, { one: true, hits: [true, true, true, true, true], clean: true,
-    unchanged: true, decoy: true, side: true });
-});
+  `
+    );
+    assert.deepEqual(report, {
+      one: true,
+      hits: [true, true, true, true, true],
+      clean: true,
+      unchanged: true,
+      decoy: true,
+      side: true,
+    });
+  }
+);
 
-test("Losing even one counterexample or its grant retracts the whole note without losing the document", desktopOptions, async t => {
-  const report = await exerciseDesktop(t, app + `
+test(
+  "Losing even one counterexample or its grant retracts the whole note without losing the document",
+  desktopOptions,
+  async (t) => {
+    const report = await exerciseDesktop(
+      t,
+      app +
+        `
     window.exercise = async () => {
       await show(progress.id);
       const before = observations().length;
@@ -106,12 +126,20 @@ test("Losing even one counterexample or its grant retracts the whole note withou
       await show(progress.id);
       return { before, leaks, recovered:observations().length };
     };
-  `);
-  assert.deepEqual(report, { before: 1, leaks: [], recovered: 1 });
-});
+  `
+    );
+    assert.deepEqual(report, { before: 1, leaks: [], recovered: 1 });
+  }
+);
 
-test("Light, dark and narrow reading keeps risk and counterevidence visible, with sensitive citations masked", desktopOptions, async t => {
-  const report = await exerciseDesktop(t, app + `
+test(
+  "Light, dark and narrow reading keeps risk and counterevidence visible, with sensitive citations masked",
+  desktopOptions,
+  async (t) => {
+    const report = await exerciseDesktop(
+      t,
+      app +
+        `
     window.exercise = async () => {
       const risk = {...note, status:"risk", note:"持续延期可能影响年底投运。", counter:[]};
       publish(risk);
@@ -153,12 +181,27 @@ test("Light, dark and narrow reading keeps risk and counterevidence visible, wit
       const exact = qa.page().id === goal.id && qa.page().target === paragraphTarget(note.refs[1]);
       return {ongoing, explicit, detected, failed, distinct, exact};
     };
-  `);
-  assert.deepEqual(report, { ongoing: true, explicit: true, detected: true, failed: [], distinct: true, exact: true });
-});
+  `
+    );
+    assert.deepEqual(report, {
+      ongoing: true,
+      explicit: true,
+      detected: true,
+      failed: [],
+      distinct: true,
+      exact: true,
+    });
+  }
+);
 
-test("A knowledge-only summary has no blue outcome. Real analysis, decisions and recheck notices remain reachable", desktopOptions, async t => {
-  const report = await exerciseDesktop(t, app + `
+test(
+  "A knowledge-only summary has no blue outcome. Real analysis, decisions and recheck notices remain reachable",
+  desktopOptions,
+  async (t) => {
+    const report = await exerciseDesktop(
+      t,
+      app +
+        `
     window.exercise = async () => {
       const select = async doc => {
         const star = all(".lc-star[data-kind=document]").find(b => b.title === doc.title);
@@ -201,13 +244,32 @@ test("A knowledge-only summary has no blue outcome. Real analysis, decisions and
       const detailOnly = !await select(policy);
       return { plain, analysis, decision, pending, math, conflict, detailOnly, sourceOnly, linkedAnalysis, linkedDecision, linkedPending };
     };
-  `);
-  assert.deepEqual(report, { plain: true, analysis: true, decision: true, pending: true, math: true,
-    conflict: true, detailOnly: true, sourceOnly: true, linkedAnalysis: true, linkedDecision: true, linkedPending: true });
-});
+  `
+    );
+    assert.deepEqual(report, {
+      plain: true,
+      analysis: true,
+      decision: true,
+      pending: true,
+      math: true,
+      conflict: true,
+      detailOnly: true,
+      sourceOnly: true,
+      linkedAnalysis: true,
+      linkedDecision: true,
+      linkedPending: true,
+    });
+  }
+);
 
-test("Opening a star follows the exact cited passage and keeps counterevidence reachable", desktopOptions, async t => {
-  const report = await exerciseDesktop(t, app + `
+test(
+  "Opening a star follows the exact cited passage and keeps counterevidence reachable",
+  desktopOptions,
+  async (t) => {
+    const report = await exerciseDesktop(
+      t,
+      app +
+        `
     window.exercise = async () => {
       await show();
       const risk = first(".lc-star[data-kind=observation]");
@@ -259,13 +321,30 @@ test("Opening a star follows the exact cited passage and keeps counterevidence r
       const simple = !button("查看第 1 段的原文") && !!button("查看原件");
       return {support,counter,exact,other,via,simple,filtered,revoked, anchors:calls.map(([id,k])=>id===policy.id?k:null)};
     };
-  `);
-  assert.deepEqual(report, { support:true, counter:true, exact:true, other:true, via:true, simple:true, filtered:true, revoked:true,
-    anchors:["fact1","fact0","fact1","fact1"] });
-});
+  `
+    );
+    assert.deepEqual(report, {
+      support: true,
+      counter: true,
+      exact: true,
+      other: true,
+      via: true,
+      simple: true,
+      filtered: true,
+      revoked: true,
+      anchors: ["fact1", "fact0", "fact1", "fact1"],
+    });
+  }
+);
 
-test("Star headlines, open citations and the alternative node list share the current sensitivity boundary", desktopOptions, async t=>{
-  const report = await exerciseDesktop(t,app + `
+test(
+  "Star headlines, open citations and the alternative node list share the current sensitivity boundary",
+  desktopOptions,
+  async (t) => {
+    const report = await exerciseDesktop(
+      t,
+      app +
+        `
     window.exercise = async () => {
       const when = state.coverage[0].until;
       state.progress = {status:"completed",startedAt:when,finishedAt:when,scopeRevision:state.options.revision,
@@ -303,12 +382,28 @@ test("Star headlines, open citations and the alternative node list share the cur
       const listing = !!first(".lc-matters") && !document.body.innerHTML.includes("@example.test");
       return {opened,sealed,restored,titles,reader,relation,listing};
     };
-  `);
-  assert.deepEqual(report,{opened:true,sealed:true,restored:true,titles:true,reader:true,relation:true,listing:true});
-});
+  `
+    );
+    assert.deepEqual(report, {
+      opened: true,
+      sealed: true,
+      restored: true,
+      titles: true,
+      reader: true,
+      relation: true,
+      listing: true,
+    });
+  }
+);
 
-test("An empty library awaiting its first write never tells the user their filters hid the stars",desktopOptions,async t=>{
-  const result=await exerciseDesktop(t,app + `
+test(
+  "An empty library awaiting its first write never tells the user their filters hid the stars",
+  desktopOptions,
+  async (t) => {
+    const result = await exerciseDesktop(
+      t,
+      app +
+        `
     window.exercise = async () => {
       state.documents = [{...qa.policyContext,status:"pending",documentRefs:undefined,evidence:[],proposals:[]}];
       state.library = [];
@@ -323,12 +418,20 @@ test("An empty library awaiting its first write never tells the user their filte
       await tap(button("显示全部"));
       return {empty,visible,hidden,restored:!!first(".lc-star") && !status()};
     };
-  `);
-  assert.deepEqual(result,{empty:true,visible:true,hidden:true,restored:true});
-});
+  `
+    );
+    assert.deepEqual(result, { empty: true, visible: true, hidden: true, restored: true });
+  }
+);
 
-test("List and canvas are alternatives. Large lists can find omitted nodes without including private text",desktopOptions,async t=>{
-  const result=await exerciseDesktop(t,app + `
+test(
+  "List and canvas are alternatives. Large lists can find omitted nodes without including private text",
+  desktopOptions,
+  async (t) => {
+    const result = await exerciseDesktop(
+      t,
+      app +
+        `
     window.exercise = async () => {
       state.documents = [];
       state.library = Array.from({length:105},(_,i)=>({
@@ -355,6 +458,14 @@ test("List and canvas are alternatives. Large lists can find omitted nodes witho
       await tap(button("查看文档"));
       return { bounded,privateHidden,sharedHidden,selected,hit:qa.page().id===state.library[104].id };
     };
-  `);
-  assert.deepEqual(result,{bounded:true,privateHidden:true,sharedHidden:true,selected:true,hit:true});
-});
+  `
+    );
+    assert.deepEqual(result, {
+      bounded: true,
+      privateHidden: true,
+      sharedHidden: true,
+      selected: true,
+      hit: true,
+    });
+  }
+);

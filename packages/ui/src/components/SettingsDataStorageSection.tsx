@@ -41,7 +41,9 @@ export function SettingsDataStorageSection({
   onPickProject,
   onNotice,
 }: SettingsDataStorageSectionProps) {
-  const [storage, setStorage] = useState<(StorageBreakdownResult & { lastBackupPartial?: boolean }) | null>(null);
+  const [storage, setStorage] = useState<(StorageBreakdownResult & { lastBackupPartial?: boolean }) | null>(
+    null
+  );
   const [loadingStorage, setLoadingStorage] = useState(false);
   const [cleaning, setCleaning] = useState(false);
   const [backingUp, setBackingUp] = useState(false);
@@ -91,7 +93,10 @@ export function SettingsDataStorageSection({
     try {
       const res = await window.veloom.settings.runAutoBackupNow();
       if (res.ok) {
-        onNotice?.(res.notice ?? `已生成本地脱敏备份（${res.fileCount ?? 0} 个文件，当前共保留 ${res.totalCopies ?? 1} 份）`);
+        onNotice?.(
+          res.notice ??
+            `已生成本地脱敏备份（${res.fileCount ?? 0} 个文件，当前共保留 ${res.totalCopies ?? 1} 份）`
+        );
         await refreshStorage();
       } else {
         onNotice?.(res.error || "本地备份失败");
@@ -225,7 +230,10 @@ export function SettingsDataStorageSection({
       <section className="vl-settings-section">
         <header>
           <h3>定时自动备份与脱敏导出</h3>
-          <p>备份会移除配置中的 API 密钥、邮箱密码、OAuth 令牌与私有日历地址。收集箱原件、脉络正文与手改内容仍可能含敏感信息，请谨慎保管。</p>
+          <p>
+            备份会移除配置中的 API 密钥、邮箱密码、OAuth
+            令牌与私有日历地址。收集箱原件、脉络正文与手改内容仍可能含敏感信息，请谨慎保管。
+          </p>
         </header>
         <div className="vl-settings-list">
           <div className="vl-settings-row">
@@ -252,9 +260,7 @@ export function SettingsDataStorageSection({
                 className="switch-root"
                 aria-label="启用本地定时脱敏备份"
                 checked={autoBackup.enabled}
-                onCheckedChange={(checked) =>
-                  void onUpdatePreferences({ autoBackup: { enabled: checked } })
-                }
+                onCheckedChange={(checked) => void onUpdatePreferences({ autoBackup: { enabled: checked } })}
               >
                 <Switch.Thumb className="switch-thumb" />
               </Switch.Root>
@@ -276,9 +282,7 @@ export function SettingsDataStorageSection({
                       role="tab"
                       aria-selected={autoBackup.intervalDays === opt.value}
                       className="vl-segmented-tab"
-                      onClick={() =>
-                        void onUpdatePreferences({ autoBackup: { intervalDays: opt.value } })
-                      }
+                      onClick={() => void onUpdatePreferences({ autoBackup: { intervalDays: opt.value } })}
                     >
                       <span>{opt.label}</span>
                     </button>
@@ -309,7 +313,9 @@ export function SettingsDataStorageSection({
           <div className="vl-settings-row">
             <div>
               <div className="vl-setting-label">手动导出 / 恢复脱敏备份包</div>
-              <p>包含配置、项目映射、允许保留的新版脉络记录、收集箱、定时规则与技能。恢复后需重新选择脉络来源，核实依据后才能查看相应历史。</p>
+              <p>
+                包含配置、项目映射、允许保留的新版脉络记录、收集箱、定时规则与技能。恢复后需重新选择脉络来源，核实依据后才能查看相应历史。
+              </p>
             </div>
             <div style={{ display: "flex", gap: 8 }}>
               <button
@@ -324,7 +330,11 @@ export function SettingsDataStorageSection({
                         "omittedCount" in res && typeof res.omittedCount === "number" && res.omittedCount > 0
                           ? `，跳过 ${res.omittedCount} 个文件`
                           : "";
-                      onNotice?.(res.ok ? res.notice ?? `已导出备份（${res.fileCount ?? 0} 个文件${omitted}）` : res.error || "导出失败");
+                      onNotice?.(
+                        res.ok
+                          ? (res.notice ?? `已导出备份（${res.fileCount ?? 0} 个文件${omitted}）`)
+                          : res.error || "导出失败"
+                      );
                     })
                     .catch(() => onNotice?.("导出备份失败，请重试"));
                 }}

@@ -170,13 +170,21 @@ export function TimePickerPopover({
                 </div>
               </div>
             </div>
-            {optional && <div className="vl-date-foot">
-              <button type="button" className="vl-modal-text-btn" onClick={() => {
-                onChange("");
-                setOpen(false);
-                triggerRef.current?.focus();
-              }}>不限时间</button>
-            </div>}
+            {optional && (
+              <div className="vl-date-foot">
+                <button
+                  type="button"
+                  className="vl-modal-text-btn"
+                  onClick={() => {
+                    onChange("");
+                    setOpen(false);
+                    triggerRef.current?.focus();
+                  }}
+                >
+                  不限时间
+                </button>
+              </div>
+            )}
           </div>,
           document.body
         )}

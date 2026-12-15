@@ -17,10 +17,7 @@ import {
   validLibraryPin,
 } from "../../../shared/src/LibraryAccess.js";
 import type { LoomWorkspaceSnapshot } from "./CoreOverview.js";
-import {
-  isTodoActionActiveOpen,
-  scoreTodoUrgency,
-} from "../../../shared/src/WelcomeGreetingHelpers.js";
+import { isTodoActionActiveOpen, scoreTodoUrgency } from "../../../shared/src/WelcomeGreetingHelpers.js";
 
 export type WelcomeProjectRun = ScheduledTaskRunRecord & { taskName: string };
 
@@ -36,18 +33,23 @@ export function hasWelcomeLibrary(snapshot: LoomWorkspaceSnapshot | null) {
 export function welcomeDocuments(snapshot: LoomWorkspaceSnapshot | null): WelcomeDocument[] {
   if (!snapshot?.options.enabled) return [];
   if (!hasWelcomeLibrary(snapshot)) {
-    const readable = new Set(chatContexts(snapshot).map(d => d.id));
-    return snapshot.docs.filter(card => readable.has(card.docId));
+    const readable = new Set(chatContexts(snapshot).map((d) => d.id));
+    return snapshot.docs.filter((card) => readable.has(card.docId));
   }
-  const current = new Map(accessibleLibrary(snapshot, "search")
-    .filter(d => d.status === "current" && d.body.trim()).map(d => [d.id, d]));
+  const current = new Map(
+    accessibleLibrary(snapshot, "search")
+      .filter((d) => d.status === "current" && d.body.trim())
+      .map((d) => [d.id, d])
+  );
   const chat = new Set(accessibleLibrary(snapshot));
   const scope = snapshot.options.revision;
-  return snapshot.libraryCards.flatMap(card => {
+  return snapshot.libraryCards.flatMap((card) => {
     const doc = current.get(card.docId);
     if (!doc) return [];
-    const citation = chat.has(doc) && Number.isSafeInteger(scope) && scope >= 0
-      ? { scope, revision: doc.revision } : undefined;
+    const citation =
+      chat.has(doc) && Number.isSafeInteger(scope) && scope >= 0
+        ? { scope, revision: doc.revision }
+        : undefined;
     return [{ ...card, title: libraryTitle(doc), updatedAt: doc.createdAt, semanticSummary: "", citation }];
   });
 }
@@ -77,8 +79,13 @@ export function welcomeReference(row: WelcomeCardRow): PromptAttachment | undefi
     if (!row.citation || !Number.isSafeInteger(row.citation.scope) || row.citation.scope < 0) return;
     const pin = { revision: row.citation.revision };
     if (!validLibraryPin(pin)) return;
-    return { kind: "loom_note", id, name: row.title, library: pin,
-      sourceLabel: row.badge === "可能含敏感信息" ? row.badge : "脉络文档" };
+    return {
+      kind: "loom_note",
+      id,
+      name: row.title,
+      library: pin,
+      sourceLabel: row.badge === "可能含敏感信息" ? row.badge : "脉络文档",
+    };
   }
   if (/^(doc|track):/.test(docId) || row.citation) return;
   return { kind: "loom_note", id, name: row.title };
@@ -88,7 +95,7 @@ export function welcomeReference(row: WelcomeCardRow): PromptAttachment | undefi
 export function verifiedWelcomeReference(row: WelcomeCardRow, state: CoreState) {
   const reference = welcomeReference(row);
   if (!reference?.library || !row.citation || row.citation.scope !== state.options.revision) return;
-  const current = accessibleLibrary(state).find(doc => "loom2:" + doc.id === reference.id);
+  const current = accessibleLibrary(state).find((doc) => "loom2:" + doc.id === reference.id);
   if (!current || !matchesLibraryPin(current, reference.library)) return;
   const fresh = libraryAttachment(current);
   if (fresh.name === reference.name && fresh.sourceLabel === reference.sourceLabel) return fresh;
@@ -96,7 +103,7 @@ export function verifiedWelcomeReference(row: WelcomeCardRow, state: CoreState) 
 
 // One prompt can refer to several explicitly selected documents. No title is left in the message after removal.
 export function insertWelcomePrompt(current: string, prompt: string) {
-  if (current.split(/\n+/).some(line => line.trim() === prompt)) return current;
+  if (current.split(/\n+/).some((line) => line.trim() === prompt)) return current;
   return current.trim() ? current.trimEnd() + "\n\n" + prompt : prompt;
 }
 
@@ -108,7 +115,10 @@ export interface WelcomeLaunchpadCard {
   rows: WelcomeCardRow[];
 }
 
-export function formatRelativeTimeCompact(isoOrMs: string | number | null | undefined, nowMs: number): string {
+export function formatRelativeTimeCompact(
+  isoOrMs: string | number | null | undefined,
+  nowMs: number
+): string {
   const ms = typeof isoOrMs === "number" ? isoOrMs : isoOrMs ? Date.parse(isoOrMs) : NaN;
   if (!Number.isFinite(ms)) return "";
   const diffMs = Math.max(0, nowMs - ms);
@@ -189,7 +199,8 @@ export function buildWelcomeLaunchpadCards(params: {
       headerTarget: "todo",
       rows: openTodos.slice(0, 2).map((action) => {
         const tag = getTodoRowTag(action, now);
-        const rawTitle = action.origin === "ai" ? action.title.trim() : action.shortLabel?.trim() || action.title.trim();
+        const rawTitle =
+          action.origin === "ai" ? action.title.trim() : action.shortLabel?.trim() || action.title.trim();
         const title = safeCaption(rawTitle, "敏感待办");
         return {
           id: action.actionId,
@@ -197,7 +208,8 @@ export function buildWelcomeLaunchpadCards(params: {
           badge: tag?.label,
           badgeTone: tag?.tone,
           // A generated suggestion can be withdrawn. Never copy its title into an ordinary chat draft.
-          chatPrompt: action.origin === "user" && title === rawTitle ? `请帮我推进这条待办：「${title}」` : undefined,
+          chatPrompt:
+            action.origin === "user" && title === rawTitle ? `请帮我推进这条待办：「${title}」` : undefined,
           target: { kind: "todo", actionId: action.actionId },
         };
       }),
@@ -221,8 +233,10 @@ export function buildWelcomeLaunchpadCards(params: {
         id: doc.docId,
         title: doc.title.trim(),
         meta: formatRelativeTimeCompact(doc.updatedAt, nowMs),
-        ...(doc.sensitivity === "confidential" || params.actions.some(a => a.threadKey === doc.docId && a.reasoningView?.risks?.length)
-          ? { badge: "可能含敏感信息", badgeTone: "danger" as const } : {}),
+        ...(doc.sensitivity === "confidential" ||
+        params.actions.some((a) => a.threadKey === doc.docId && a.reasoningView?.risks?.length)
+          ? { badge: "可能含敏感信息", badgeTone: "danger" as const }
+          : {}),
         ...documentPrompt(doc),
         target: { kind: "loom_doc", docId: doc.docId },
       })),

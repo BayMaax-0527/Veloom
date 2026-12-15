@@ -114,7 +114,9 @@
   color: var(--vl-ink);
   font-size: var(--vl-text-xs);
   cursor: pointer;
-  transition: background-color 120ms ease, color 120ms ease;
+  transition:
+    background-color 120ms ease,
+    color 120ms ease;
 }
 
 .mm-follow-btn:hover:not(:disabled),

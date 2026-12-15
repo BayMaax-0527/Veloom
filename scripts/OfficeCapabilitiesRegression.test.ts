@@ -240,8 +240,9 @@ test("concurrent Office exports preserve the edited original and use different p
     edited.file("review.txt", "人工签批");
     const signed = await edited.generateAsync({ type: "nodebuffer" });
     await writeFile(original.path, signed);
-    const next = await Promise.all(["修改一", "修改二"].map((markdown) =>
-      writeOfficeDeliverableToProject({ ...request, markdown })));
+    const next = await Promise.all(
+      ["修改一", "修改二"].map((markdown) => writeOfficeDeliverableToProject({ ...request, markdown }))
+    );
     assert.equal(new Set([original, ...next].map((file) => file.path)).size, 3);
     assert.deepEqual(await readFile(original.path), signed);
   }
@@ -253,14 +254,32 @@ test("Word preserves mixed block order and PPT keeps every paragraph, point and 
   const intro = ["段落甲", "条目乙", "段落丙", "引语丁"];
   const points = Array.from({ length: 17 }, (_, i) => "事项" + String(i).padStart(2, "0"));
   const rows = Array.from({ length: 23 }, (_, i) => "表行" + String(i).padStart(2, "0"));
-  const markdown = ["# 月报", intro[0], "- " + intro[1], intro[2], "> " + intro[3],
-    ...points.map((x) => "- " + x), "| 分类 |", "| --- |", ...rows.map((x) => "| " + x + " |"), "结尾"].join("\n");
+  const markdown = [
+    "# 月报",
+    intro[0],
+    "- " + intro[1],
+    intro[2],
+    "> " + intro[3],
+    ...points.map((x) => "- " + x),
+    "| 分类 |",
+    "| --- |",
+    ...rows.map((x) => "| " + x + " |"),
+    "结尾",
+  ].join("\n");
   for (const format of ["docx", "pptx"] as const) {
-    const file = await writeOfficeDeliverableToProject({ projectRoot: root, relativePath: "月报", format, markdown });
+    const file = await writeOfficeDeliverableToProject({
+      projectRoot: root,
+      relativePath: "月报",
+      format,
+      markdown,
+    });
     const zip = await JSZip.loadAsync(await readFile(file.path));
-    const pages = format === "docx" ? ["word/document.xml"] :
-      Object.keys(zip.files).filter((name) => /^ppt\/slides\/slide\d+\.xml$/.test(name))
-        .sort((a, b) => Number(a.match(/\d+/)![0]) - Number(b.match(/\d+/)![0]));
+    const pages =
+      format === "docx"
+        ? ["word/document.xml"]
+        : Object.keys(zip.files)
+            .filter((name) => /^ppt\/slides\/slide\d+\.xml$/.test(name))
+            .sort((a, b) => Number(a.match(/\d+/)![0]) - Number(b.match(/\d+/)![0]));
     const xml = (await Promise.all(pages.map((name) => zip.file(name)!.async("string")))).join("\n");
     let last = -1;
     for (const token of [...intro, ...points, ...rows, "结尾"]) {

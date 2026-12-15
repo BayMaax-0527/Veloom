@@ -77,7 +77,10 @@ export interface ProviderConfigState {
   commands?: AvailableCommandItem[];
 }
 
-export function thoughtLevelsForModel(config: ProviderConfigState | null, modelId: string | null): SelectOption[] {
+export function thoughtLevelsForModel(
+  config: ProviderConfigState | null,
+  modelId: string | null
+): SelectOption[] {
   if (!config) return [];
   if (!config.thoughtLevelsByModel) return config.thoughtLevels;
   const model = modelId || config.currentModelId;
@@ -261,7 +264,7 @@ export type TurnStage =
 
 export interface PromptAttachment {
   /** A selected numbered briefing remains bound to this matter's version and original position. */
-  brief?:{ signal:string; scope:number; revision:number; position:number };
+  brief?: { signal: string; scope: number; revision: number; position: number };
   /** An explicit document or one suggested paragraph. No text, paths or source data. */
   library?: { revision: number; anchor?: string; paragraphRevision?: number; digest?: string };
   id: string;

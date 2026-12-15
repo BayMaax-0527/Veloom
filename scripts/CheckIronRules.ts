@@ -1,27 +1,14 @@
 import { readdirSync, readFileSync } from "node:fs";
-import { extname, join, relative, resolve, dirname } from "node:path";
+import { dirname, extname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import ts from "typescript";
 
 export const MAX_CODE_FILE_LINES = 950;
 
-export const CODE_EXTENSIONS = new Set([
-  ".ts",
-  ".tsx",
-  ".js",
-  ".jsx",
-  ".mjs",
-  ".cjs",
-  ".css",
-]);
+export const CODE_EXTENSIONS = new Set([".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".css"]);
+const AST_SCRIPT_EXTENSIONS = new Set([".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs"]);
 
-const IGNORED_DIRS = new Set([
-  ".git",
-  "node_modules",
-  "dist",
-  "release",
-  "assets",
-  "public",
-]);
+const IGNORED_DIRS = new Set([".git", "node_modules", "dist", "release", "assets", "public"]);
 
 export interface IronRuleViolation {
   file: string;
@@ -29,28 +16,161 @@ export interface IronRuleViolation {
   detail: string;
 }
 
-const PERMANENT_DELETE_CALL_RE = /(?:\bfs\s*\.\s*|\b)(?:rm|rmSync|unlink|unlinkSync)\s*\(/;
+const PERMANENT_DELETE_FN_NAMES = new Set(["rm", "rmSync", "unlink", "unlinkSync"]);
+const CHILD_PROCESS_EXEC_NAMES = new Set([
+  "exec",
+  "execSync",
+  "execFile",
+  "execFileSync",
+  "spawn",
+  "spawnSync",
+]);
+const FS_MODULE_SPECIFIER_RE = /^(?:node:)?fs(?:\/promises)?$/;
+const CHILD_PROCESS_SPECIFIER_RE = /^(?:node:)?child_process$/;
+const SHELL_PERMANENT_DELETE_CMD_RE = /(?:^|[;&|]\s*|\s)(?:\/bin\/)?(?:rm|unlink)(?:\s|$)/;
 const ALLOW_ATOMIC_TEMP_COMMENT = /iron-rule-3-allow:\s*(?:atomic-temp|hardlink-move)/;
+
+function hasLineExemption(lines: string[], zeroBasedLine: number): boolean {
+  const sameLine = lines[zeroBasedLine] ?? "";
+  if (ALLOW_ATOMIC_TEMP_COMMENT.test(sameLine)) return true;
+  const prevLine = zeroBasedLine > 0 ? (lines[zeroBasedLine - 1] ?? "") : "";
+  if (prevLine.trim().startsWith("//") && ALLOW_ATOMIC_TEMP_COMMENT.test(prevLine)) return true;
+  return false;
+}
 
 export function findPermanentDeleteViolations(relPath: string, content: string): IronRuleViolation[] {
   // Enforce Iron Rule #3 strictly on all production source files and operational scripts
-  if (!relPath.startsWith("apps/") && !relPath.startsWith("packages/") && !relPath.startsWith("scripts/")) return [];
-  if (relPath.endsWith(".test.ts") || relPath.endsWith(".test.tsx") || relPath.endsWith(".d.ts")) return [];
-  const violations: IronRuleViolation[] = [];
+  if (!relPath.startsWith("apps/") && !relPath.startsWith("packages/") && !relPath.startsWith("scripts/")) {
+    return [];
+  }
+  if (relPath.endsWith(".test.ts") || relPath.endsWith(".test.tsx") || relPath.endsWith(".d.ts")) {
+    return [];
+  }
+  const ext = extname(relPath);
+  if (!AST_SCRIPT_EXTENSIONS.has(ext)) return [];
+
   const lines = content.split(/\r?\n/);
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i]!;
-    const trimmed = line.trim();
-    if (!trimmed || trimmed.startsWith("//") || trimmed.startsWith("*") || trimmed.startsWith("/*")) continue;
-    if (ALLOW_ATOMIC_TEMP_COMMENT.test(line)) continue;
-    if (PERMANENT_DELETE_CALL_RE.test(line)) {
-      violations.push({
-        file: relPath,
-        rule: "no-permanent-delete",
-        detail: `第 ${i + 1} 行存在未获豁免的永久删除调用（铁则 #3 要求使用 shell.trashItem / moveToSystemTrash）`,
-      });
+  const kind = ext === ".tsx" || ext === ".jsx" ? ts.ScriptKind.TSX : ts.ScriptKind.TS;
+  const sf = ts.createSourceFile(relPath, content, ts.ScriptTarget.ES2023, false, kind);
+
+  const bannedDirectBindings = new Map<string, string>();
+  const fsNamespaceBindings = new Set<string>(["fs", "fsp", "fsPromises"]);
+  const childProcessBindings = new Set<string>(["cp", "childProcess", "child_process"]);
+  const directChildProcessFns = new Set<string>(CHILD_PROCESS_EXEC_NAMES);
+
+  for (const stmt of sf.statements) {
+    if (!ts.isImportDeclaration(stmt) || !ts.isStringLiteral(stmt.moduleSpecifier)) continue;
+    const spec = stmt.moduleSpecifier.text;
+    const clause = stmt.importClause;
+    if (!clause || clause.isTypeOnly) continue;
+
+    if (FS_MODULE_SPECIFIER_RE.test(spec)) {
+      if (clause.name) fsNamespaceBindings.add(clause.name.text);
+      if (clause.namedBindings) {
+        if (ts.isNamespaceImport(clause.namedBindings)) {
+          fsNamespaceBindings.add(clause.namedBindings.name.text);
+        } else if (ts.isNamedImports(clause.namedBindings)) {
+          for (const el of clause.namedBindings.elements) {
+            if (el.isTypeOnly) continue;
+            const orig = el.propertyName ? el.propertyName.text : el.name.text;
+            if (PERMANENT_DELETE_FN_NAMES.has(orig)) {
+              bannedDirectBindings.set(el.name.text, orig);
+            }
+          }
+        }
+      }
+    } else if (CHILD_PROCESS_SPECIFIER_RE.test(spec)) {
+      if (clause.name) childProcessBindings.add(clause.name.text);
+      if (clause.namedBindings) {
+        if (ts.isNamespaceImport(clause.namedBindings)) {
+          childProcessBindings.add(clause.namedBindings.name.text);
+        } else if (ts.isNamedImports(clause.namedBindings)) {
+          for (const el of clause.namedBindings.elements) {
+            if (el.isTypeOnly) continue;
+            const orig = el.propertyName ? el.propertyName.text : el.name.text;
+            if (CHILD_PROCESS_EXEC_NAMES.has(orig)) {
+              directChildProcessFns.add(el.name.text);
+            }
+          }
+        }
+      }
     }
   }
+
+  for (const fn of PERMANENT_DELETE_FN_NAMES) {
+    if (!bannedDirectBindings.has(fn)) bannedDirectBindings.set(fn, fn);
+  }
+
+  const reportedLines = new Set<number>();
+  const violations: IronRuleViolation[] = [];
+
+  const recordViolation = (node: ts.Node, reason: string): void => {
+    const lineIdx = sf.getLineAndCharacterOfPosition(node.getStart(sf)).line;
+    if (reportedLines.has(lineIdx) || hasLineExemption(lines, lineIdx)) return;
+    reportedLines.add(lineIdx);
+    violations.push({
+      file: relPath,
+      rule: "no-permanent-delete",
+      detail: `第 ${lineIdx + 1} 行存在未获豁免的永久删除调用 [${reason}]（铁则 #3 要求使用 shell.trashItem / moveToSystemTrash）`,
+    });
+  };
+
+  const inspectStringArgForShellDelete = (callNode: ts.CallExpression): void => {
+    const first = callNode.arguments[0];
+    if (!first) return;
+    if (ts.isStringLiteralLike(first)) {
+      const text = first.text.trim();
+      if (
+        text === "rm" ||
+        text === "/bin/rm" ||
+        text === "unlink" ||
+        text === "/bin/unlink" ||
+        SHELL_PERMANENT_DELETE_CMD_RE.test(text)
+      ) {
+        recordViolation(callNode, `child_process:${text.slice(0, 32)}`);
+      }
+    }
+  };
+
+  const visit = (node: ts.Node): void => {
+    if (ts.isCallExpression(node)) {
+      const expr = node.expression;
+      if (ts.isIdentifier(expr)) {
+        const mapped = bannedDirectBindings.get(expr.text);
+        if (mapped) {
+          recordViolation(node, expr.text === mapped ? mapped : `${expr.text}->${mapped}`);
+        } else if (directChildProcessFns.has(expr.text)) {
+          inspectStringArgForShellDelete(node);
+        }
+      } else if (ts.isPropertyAccessExpression(expr)) {
+        const prop = expr.name.text;
+        if (PERMANENT_DELETE_FN_NAMES.has(prop)) {
+          const recv = ts.isIdentifier(expr.expression) ? expr.expression.text : "";
+          if (!recv || fsNamespaceBindings.has(recv) || recv.toLowerCase().includes("fs")) {
+            recordViolation(node, recv ? `${recv}.${prop}` : prop);
+          }
+        } else if (
+          CHILD_PROCESS_EXEC_NAMES.has(prop) &&
+          ts.isIdentifier(expr.expression) &&
+          childProcessBindings.has(expr.expression.text)
+        ) {
+          inspectStringArgForShellDelete(node);
+        }
+      } else if (
+        ts.isElementAccessExpression(expr) &&
+        expr.argumentExpression &&
+        ts.isStringLiteralLike(expr.argumentExpression)
+      ) {
+        const prop = expr.argumentExpression.text;
+        if (PERMANENT_DELETE_FN_NAMES.has(prop)) {
+          recordViolation(node, `["${prop}"]`);
+        }
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+
+  visit(sf);
   return violations;
 }
 
@@ -140,8 +260,7 @@ export function checkIronRules(repoRoot: string): IronRuleReport {
   return { totalFiles, maxLinesSeen, maxLinesFile, violations };
 }
 
-const isMainEntry =
-  process.argv[1] && resolve(process.argv[1]) === resolve(fileURLToPath(import.meta.url));
+const isMainEntry = process.argv[1] && resolve(process.argv[1]) === resolve(fileURLToPath(import.meta.url));
 
 if (isMainEntry) {
   const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");

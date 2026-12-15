@@ -52,45 +52,50 @@ export const OPEN_MCP_CATEGORY_ORDER = [
   "其他工具",
 ] as const;
 
-const CATEGORY_RULES: ReadonlyArray<{ category: (typeof OPEN_MCP_CATEGORY_ORDER)[number]; pattern: RegExp }> = [
-  {
-    category: "知识与文档",
-    pattern:
-      /\b(docs?|documentation|wiki|notion|confluence|obsidian|memory|knowledge|notes?|notebook|pdf|markdown|markitdown|manual|guide|reference|rag|context7?|library|book|readwise|zotero|paper|research|study|drive|dropbox|granola)\b/i,
-  },
-  {
-    category: "开发与代码",
-    pattern:
-      /\b(github|gitlab|bitbucket|git|code|coding|repo|repository|ide|editor|sdk|api|graphql|openapi|swagger|debug|test|testing|playwright|puppeteer|browser|chrome|devtools|terminal|shell|cli|npm|pypi|typescript|python|rust|java|go|swift|xcode|android|ios|frontend|backend|refactor|lint|ci|cd|developer|serena|huggingface|hugging face|nuxt|svelte)\b/i,
-  },
-  {
-    category: "搜索与联网",
-    pattern:
-      /\b(search|web|scrape|scraping|crawler?|fetch|http|rss|news|exa|tavily|brave|perplexity|google|bing|arxiv|scholar|consensus|firecrawl|apify|skyvern|searxng|mapbox|maps?|geo|location|weather|flight|hotel|travel)\b/i,
-  },
-  {
-    category: "云服务与运维",
-    pattern:
-      /\b(cloud|cloudflare|aws|gcp|azure|vercel|netlify|heroku|fly\.io|railway|docker|kubernetes|k8s|terraform|terravision|ansible|sentry|datadog|netdata|pagerduty|grafana|prometheus|opentelemetry|log|logging|monitor|monitoring|observability|alert|incident|deploy|deployment|infra|infrastructure|devops|security|crowdstrike|auth|oauth|iam|vault|dns|cdn|server|firebase)\b/i,
-  },
-  {
-    category: "数据与数据库",
-    pattern:
-      /\b(sql|postgres|postgresql|mysql|sqlite|mongodb|mongo|redis|clickhouse|supabase|snowflake|bigquery|duckdb|neon|prisma|database|db|analytics|posthog|airtable|bi|metric|chart|graph|dashboard|spreadsheet|excel|sheet|csv|finance|financial|stock|crypto|trading|stripe|payment|billing|invoice|accounting|erp|shopify|fabric|dataverse)\b/i,
-  },
-  {
-    category: "协作与办公",
-    pattern:
-      /\b(slack|teams|discord|email|gmail|outlook|mail|calendar|jira|linear|asana|trello|clickup|monday|zoom|justcall|telephony|todo|todoist|task|issue|ticket|meeting|crm|hubspot|salesforce|zendesk|intercom|feishu|lark|dingtalk|whatsapp|telegram|messaging|workspace|office|hr|recruiting)\b/i,
-  },
-  {
-    category: "设计与媒体",
-    pattern:
-      /\b(figma|canva|design|ui|ux|image|photo|picture|video|movie|audio|voice|tts|speech|music|podcast|3d|blender|svg|canvas|draw|drawio|diagram|mermaid|youtube|spotify|media|creative|higgsfield)\b/i,
-  },
-];
+const CATEGORY_RULES: ReadonlyArray<{ category: (typeof OPEN_MCP_CATEGORY_ORDER)[number]; pattern: RegExp }> =
+  [
+    {
+      category: "知识与文档",
+      pattern:
+        /\b(docs?|documentation|wiki|notion|confluence|obsidian|memory|knowledge|notes?|notebook|pdf|markdown|markitdown|manual|guide|reference|rag|context7?|library|book|readwise|zotero|paper|research|study|drive|dropbox|granola)\b/i,
+    },
+    {
+      category: "开发与代码",
+      pattern:
+        /\b(github|gitlab|bitbucket|git|code|coding|repo|repository|ide|editor|sdk|api|graphql|openapi|swagger|debug|test|testing|playwright|puppeteer|browser|chrome|devtools|terminal|shell|cli|npm|pypi|typescript|python|rust|java|go|swift|xcode|android|ios|frontend|backend|refactor|lint|ci|cd|developer|serena|huggingface|hugging face|nuxt|svelte)\b/i,
+    },
+    {
+      category: "搜索与联网",
+      pattern:
+        /\b(search|web|scrape|scraping|crawler?|fetch|http|rss|news|exa|tavily|brave|perplexity|google|bing|arxiv|scholar|consensus|firecrawl|apify|skyvern|searxng|mapbox|maps?|geo|location|weather|flight|hotel|travel)\b/i,
+    },
+    {
+      category: "云服务与运维",
+      pattern:
+        /\b(cloud|cloudflare|aws|gcp|azure|vercel|netlify|heroku|fly\.io|railway|docker|kubernetes|k8s|terraform|terravision|ansible|sentry|datadog|netdata|pagerduty|grafana|prometheus|opentelemetry|log|logging|monitor|monitoring|observability|alert|incident|deploy|deployment|infra|infrastructure|devops|security|crowdstrike|auth|oauth|iam|vault|dns|cdn|server|firebase)\b/i,
+    },
+    {
+      category: "数据与数据库",
+      pattern:
+        /\b(sql|postgres|postgresql|mysql|sqlite|mongodb|mongo|redis|clickhouse|supabase|snowflake|bigquery|duckdb|neon|prisma|database|db|analytics|posthog|airtable|bi|metric|chart|graph|dashboard|spreadsheet|excel|sheet|csv|finance|financial|stock|crypto|trading|stripe|payment|billing|invoice|accounting|erp|shopify|fabric|dataverse)\b/i,
+    },
+    {
+      category: "协作与办公",
+      pattern:
+        /\b(slack|teams|discord|email|gmail|outlook|mail|calendar|jira|linear|asana|trello|clickup|monday|zoom|justcall|telephony|todo|todoist|task|issue|ticket|meeting|crm|hubspot|salesforce|zendesk|intercom|feishu|lark|dingtalk|whatsapp|telegram|messaging|workspace|office|hr|recruiting)\b/i,
+    },
+    {
+      category: "设计与媒体",
+      pattern:
+        /\b(figma|canva|design|ui|ux|image|photo|picture|video|movie|audio|voice|tts|speech|music|podcast|3d|blender|svg|canvas|draw|drawio|diagram|mermaid|youtube|spotify|media|creative|higgsfield)\b/i,
+    },
+  ];
 
-export function classifyMcpServerCategory(srv: Record<string, unknown>, rawName: string, description: string): string {
+export function classifyMcpServerCategory(
+  srv: Record<string, unknown>,
+  rawName: string,
+  description: string
+): string {
   // Explicit publisher categories/tags take precedence; product name beats broad GitHub topics & prose.
   const meta = srv._meta as Record<string, unknown> | undefined;
   const pubMeta = (meta?.["io.modelcontextprotocol.registry/publisher-provided"] ??
@@ -105,7 +110,10 @@ export function classifyMcpServerCategory(srv: Record<string, unknown>, rawName:
     .filter(Boolean)
     .join(" ");
   const ghTopics = Array.isArray(ghMeta?.topics)
-    ? ghMeta.topics.map((t) => cleanText(t)).filter(Boolean).join(" ")
+    ? ghMeta.topics
+        .map((t) => cleanText(t))
+        .filter(Boolean)
+        .join(" ")
     : "";
 
   const name = rawName.split("/").at(-1) ?? rawName;
@@ -230,7 +238,11 @@ function officialRemoteHostKey(spec: MarketplacePluginItem["installSpec"]): stri
     const host = parsed.hostname.toLowerCase();
     // Only collapse verified vendor `mcp.<brand>.*` or Google `<app>mcp.googleapis.com` endpoints
     // when no custom headers are present, keeping arbitrary third-party paths case-sensitively distinct.
-    if (host.startsWith("mcp.") || /^[a-z]+mcp\.googleapis\.com$/i.test(host) || host === "api.githubcopilot.com") {
+    if (
+      host.startsWith("mcp.") ||
+      /^[a-z]+mcp\.googleapis\.com$/i.test(host) ||
+      host === "api.githubcopilot.com"
+    ) {
       return `official-host:${host}`;
     }
     return null;
@@ -415,7 +427,9 @@ export function decorateInstalledStatus(
   return items.map((item) => {
     const spec = item.installSpec;
     if (spec.kind === "mcp_http" || spec.kind === "mcp_stdio") {
-      const matches = servers.get(marketplaceMcpIdentity(spec) ?? "")?.filter((s) => marketplaceMcpMatches(spec, s));
+      const matches = servers
+        .get(marketplaceMcpIdentity(spec) ?? "")
+        ?.filter((s) => marketplaceMcpMatches(spec, s));
       const match =
         matches?.find((s) => s.id === marketplaceMcpInstallId(spec)) ??
         (matches?.length === 1 ? matches[0] : undefined);
@@ -424,7 +438,7 @@ export function decorateInstalledStatus(
       const authState = !match.enabled
         ? "disabled"
         : (keyedEndpoint && !keyedEndpoint.searchParams.get("key")?.trim()) ||
-          (spec.kind === "mcp_stdio" && spec.envKeys?.some((k) => !match.env?.[k]))
+            (spec.kind === "mcp_stdio" && spec.envKeys?.some((k) => !match.env?.[k]))
           ? "needs_config"
           : spec.kind === "mcp_http" &&
               spec.authRequired &&

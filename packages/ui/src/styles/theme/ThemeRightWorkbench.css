@@ -61,7 +61,13 @@
 
 .rp-tabs-scroll[data-overflow-left="true"][data-overflow-right="true"] {
   mask-image: linear-gradient(to right, transparent 0, #000 18px, #000 calc(100% - 18px), transparent 100%);
-  -webkit-mask-image: linear-gradient(to right, transparent 0, #000 18px, #000 calc(100% - 18px), transparent 100%);
+  -webkit-mask-image: linear-gradient(
+    to right,
+    transparent 0,
+    #000 18px,
+    #000 calc(100% - 18px),
+    transparent 100%
+  );
 }
 
 .rp-tab-slot {
@@ -110,7 +116,9 @@
   flex-shrink: 0;
   user-select: none;
   -webkit-app-region: no-drag;
-  transition: background 110ms ease, color 110ms ease;
+  transition:
+    background 110ms ease,
+    color 110ms ease;
 }
 
 .rp-tab:hover {
@@ -214,7 +222,10 @@
   color: var(--vl-muted);
   opacity: 0;
   pointer-events: none;
-  transition: opacity 110ms ease, background 110ms ease, color 110ms ease;
+  transition:
+    opacity 110ms ease,
+    background 110ms ease,
+    color 110ms ease;
 }
 
 .rp-tab.active:not(:has(.rp-tab-dirty)) .rp-tab-close {
@@ -245,7 +256,9 @@
   flex-shrink: 0;
   margin-inline-start: 2px;
   -webkit-app-region: no-drag;
-  transition: background 110ms ease, color 110ms ease;
+  transition:
+    background 110ms ease,
+    color 110ms ease;
 }
 
 .rp-add-btn:hover {
@@ -301,7 +314,10 @@
   cursor: pointer;
   pointer-events: auto;
   transform: translateX(-14px);
-  transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1) 480ms, opacity 120ms ease, background 120ms ease;
+  transition:
+    transform 220ms cubic-bezier(0.22, 1, 0.36, 1) 480ms,
+    opacity 120ms ease,
+    background 120ms ease;
 }
 
 .rp-send-ai-btn:is(:hover, :focus-visible):not(:disabled) {
@@ -406,7 +422,9 @@
   background: var(--vl-capsule-bg);
   border: var(--vl-border-width) solid var(--vl-capsule-stroke);
   box-shadow: var(--vl-capsule-shadow);
-  transition: box-shadow 160ms ease, border-color 140ms ease;
+  transition:
+    box-shadow 160ms ease,
+    border-color 140ms ease;
 }
 
 .rp-guide-omnibox:hover {
@@ -562,7 +580,9 @@
   font-size: var(--vl-text-xs);
   color: var(--vl-muted);
   background: transparent;
-  transition: background-color 120ms ease, color 120ms ease;
+  transition:
+    background-color 120ms ease,
+    color 120ms ease;
 }
 
 .rp-guide-section-action:hover {

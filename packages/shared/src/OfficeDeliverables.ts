@@ -22,7 +22,13 @@ export { markdownToDocxSections, markdownToPptxSlides } from "./OfficeMarkdown.j
 export interface DocxSectionSpec {
   heading?: string;
   level?: 1 | 2 | 3;
-  image?: { format: "png" | "jpg" | "gif" | "bmp"; bytes: Uint8Array; width: number; height: number; alt: string };
+  image?: {
+    format: "png" | "jpg" | "gif" | "bmp";
+    bytes: Uint8Array;
+    width: number;
+    height: number;
+    alt: string;
+  };
   paragraphs?: string[];
   bullets?: string[];
   callout?: string;
@@ -44,12 +50,7 @@ export interface DocxGenerationInput {
 }
 
 export type XlsxCellInput =
-  | string
-  | number
-  | boolean
-  | null
-  | undefined
-  | { formula: string; result?: string | number };
+  string | number | boolean | null | undefined | { formula: string; result?: string | number };
 
 export interface XlsxSheetSpec {
   name: string;
@@ -144,9 +145,7 @@ function buildDocxTable(headers: string[], rows: string[][]): Table {
           const text = row[cIdx] ?? "";
           return new TableCell({
             shading:
-              rIdx % 2 === 1
-                ? { type: ShadingType.SOLID, color: "F8FAFC", fill: "F8FAFC" }
-                : undefined,
+              rIdx % 2 === 1 ? { type: ShadingType.SOLID, color: "F8FAFC", fill: "F8FAFC" } : undefined,
             borders,
             margins: { top: 80, bottom: 80, left: 130, right: 130 },
             children: [new Paragraph({ children: parseInlineRuns(text, "334155") })],
@@ -177,7 +176,11 @@ export async function generateDocxBuffer(input: DocxGenerationInput): Promise<Bu
         children: [new TextRun({ text: input.title || "文档", bold: true, size: 44, color: "0F172A" })],
       })
     );
-    const metaParts = [input.subtitle, input.author, input.date || new Date().toISOString().slice(0, 10)].filter(Boolean);
+    const metaParts = [
+      input.subtitle,
+      input.author,
+      input.date || new Date().toISOString().slice(0, 10),
+    ].filter(Boolean);
     if (metaParts.length > 0) {
       children.push(
         new Paragraph({
@@ -225,11 +228,21 @@ export async function generateDocxBuffer(input: DocxGenerationInput): Promise<Bu
     if (sec.image) {
       const { format, bytes, width, height, alt } = sec.image;
       const scale = Math.min(1, 600 / width, 760 / height);
-      children.push(new Paragraph({ children: [new ImageRun({
-        type: format, data: bytes,
-        transformation: { width: Math.max(1, Math.round(width * scale)), height: Math.max(1, Math.round(height * scale)) },
-        altText: { name: alt, title: alt, description: alt },
-      })] }));
+      children.push(
+        new Paragraph({
+          children: [
+            new ImageRun({
+              type: format,
+              data: bytes,
+              transformation: {
+                width: Math.max(1, Math.round(width * scale)),
+                height: Math.max(1, Math.round(height * scale)),
+              },
+              altText: { name: alt, title: alt, description: alt },
+            }),
+          ],
+        })
+      );
     }
 
     if (sec.callout) {
@@ -317,9 +330,7 @@ export async function generateXlsxBuffer(input: XlsxGenerationInput): Promise<Bu
       .trim()
       .slice(0, 28);
     const baseName =
-      !rawSheetName || rawSheetName.toLowerCase() === "history"
-        ? `Sheet${sIdx + 1}`
-        : rawSheetName;
+      !rawSheetName || rawSheetName.toLowerCase() === "history" ? `Sheet${sIdx + 1}` : rawSheetName;
     let uniqueName = baseName;
     let suffix = 2;
     while (usedNames.has(uniqueName.toLowerCase())) {
@@ -350,7 +361,9 @@ export async function generateXlsxBuffer(input: XlsxGenerationInput): Promise<Bu
     spec.rows.forEach((rawRow, rIdx) => {
       const normalized = rawRow.map((val) => {
         if (val && typeof val === "object" && "formula" in val) {
-          const cleanFormula = String(val.formula || "").replace(/^=/, "").trim();
+          const cleanFormula = String(val.formula || "")
+            .replace(/^=/, "")
+            .trim();
           return cleanFormula ? { formula: cleanFormula, result: val.result } : "";
         }
         if (typeof val === "string" && val.trim().startsWith("=") && val.trim().length > 1) {
@@ -391,9 +404,7 @@ export async function generateXlsxBuffer(input: XlsxGenerationInput): Promise<Bu
       for (const row of spec.rows.slice(0, 200)) {
         const val = row[c - 1];
         const preview =
-          val && typeof val === "object" && "formula" in val
-            ? val.result ?? val.formula
-            : val;
+          val && typeof val === "object" && "formula" in val ? (val.result ?? val.formula) : val;
         maxW = Math.max(maxW, estimateDisplayWidth(preview));
       }
       ws.getColumn(c).width = Math.min(46, Math.max(12, maxW + 4));
@@ -415,14 +426,16 @@ export async function generateXlsxBuffer(input: XlsxGenerationInput): Promise<Bu
 }
 
 function xmlEsc(text: string): string {
-  return String(text ?? "")
-    // Strip illegal XML 1.0 control characters (e.g., vertical tab 0x0B from pasted Office text)
-    .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, "")
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&apos;");
+  return (
+    String(text ?? "")
+      // Strip illegal XML 1.0 control characters (e.g., vertical tab 0x0B from pasted Office text)
+      .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&apos;")
+  );
 }
 
 function buildTextShapeXml(opts: {
@@ -432,7 +445,14 @@ function buildTextShapeXml(opts: {
   y: number;
   cx: number;
   cy: number;
-  paragraphs: Array<{ text: string; size?: number; bold?: boolean; color?: string; bullet?: boolean; align?: "l" | "ctr" }>;
+  paragraphs: Array<{
+    text: string;
+    size?: number;
+    bold?: boolean;
+    color?: string;
+    bullet?: boolean;
+    align?: "l" | "ctr";
+  }>;
   fillHex?: string;
 }): string {
   const fillXml = opts.fillHex
@@ -543,8 +563,15 @@ function buildSlideXml(slide: PptxSlideSpec, index: number, total: number, accen
           cy: 4600000,
           fillHex: "F8FAFC",
           paragraphs: [
-            ...(slide.rightTitle ? [{ text: slide.rightTitle, size: 1900, bold: true, color: accentHex }] : []),
-            ...(slide.rightBullets ?? []).map((b) => ({ text: b, size: 1650, bullet: true, color: "1E293B" })),
+            ...(slide.rightTitle
+              ? [{ text: slide.rightTitle, size: 1900, bold: true, color: accentHex }]
+              : []),
+            ...(slide.rightBullets ?? []).map((b) => ({
+              text: b,
+              size: 1650,
+              bullet: true,
+              color: "1E293B",
+            })),
           ],
         })
       );
@@ -589,8 +616,7 @@ function buildSlideXml(slide: PptxSlideSpec, index: number, total: number, accen
 }
 
 export async function generatePptxBuffer(input: PptxGenerationInput): Promise<Buffer> {
-  const accentHex =
-    input.theme === "ocean" ? "0284C7" : input.theme === "emerald" ? "059669" : "2563EB";
+  const accentHex = input.theme === "ocean" ? "0284C7" : input.theme === "emerald" ? "059669" : "2563EB";
   const allSlides: PptxSlideSpec[] = [];
   const hasExplicitCover = input.slides[0]?.layout === "title";
   if (!hasExplicitCover) {

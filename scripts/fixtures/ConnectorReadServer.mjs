@@ -23,8 +23,14 @@ function call({ name, arguments: args }) {
   if (name !== tool.name || !args || !args.from || !args.until) return { isError: true, content: [] };
   const row = { id: "roster", updatedAt: at, version: "1" };
   const inRange = Date.parse(args.from) <= Date.parse(at) && Date.parse(at) <= Date.parse(args.until);
-  const record = args.metadataOnly ? row : { ...row, title: "名单复核", actor: "周南",
-    text: "运营组 2026年四季度 人才盘点。已核对名册，正式12人，另有候补3人。" };
+  const record = args.metadataOnly
+    ? row
+    : {
+        ...row,
+        title: "名单复核",
+        actor: "周南",
+        text: "运营组 2026年四季度 人才盘点。已核对名册，正式12人，另有候补3人。",
+      };
   const items = inRange ? [record] : [];
   return { content: [], structuredContent: { account: "fixture-user", items, hasMore: false } };
 }
@@ -34,8 +40,11 @@ for await (const line of messages) {
   if (id === undefined) continue;
   const reply = { jsonrpc: "2.0", id };
   if (method === "initialize") {
-    reply.result = { protocolVersion: params.protocolVersion, capabilities: { tools: {} },
-      serverInfo: { name: "connector-fixture", version: "1.0.0" } };
+    reply.result = {
+      protocolVersion: params.protocolVersion,
+      capabilities: { tools: {} },
+      serverInfo: { name: "connector-fixture", version: "1.0.0" },
+    };
   } else if (method === "tools/list") reply.result = { tools: [tool] };
   else if (method === "tools/call") reply.result = call(params);
   else if (method === "ping") reply.result = {};

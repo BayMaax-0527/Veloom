@@ -77,7 +77,9 @@ export function registerSearchAndUsageIpc(rt: MainRuntime): void {
           const policy = await rt.configStore.getPermissionPolicy().catch(() => undefined);
           const protectedPatterns = policy?.protectedFilePatterns;
           const allFiles = await listSearchFiles(project.path);
-          const files = allFiles.filter((f) => !isProtectedSensitiveFile(f.relativePath, protectedPatterns).protected);
+          const files = allFiles.filter(
+            (f) => !isProtectedSensitiveFile(f.relativePath, protectedPatterns).protected
+          );
           const matchedFiles = q
             ? files.filter(
                 (f) => f.name.toLowerCase().includes(q) || f.relativePath.toLowerCase().includes(q)
@@ -196,7 +198,10 @@ export function registerSearchAndUsageIpc(rt: MainRuntime): void {
             if (!day.date.toLowerCase().includes(q) && idx < 0) continue;
             if (idx >= 0) {
               const start = Math.max(0, idx - 24);
-              snippet = body.slice(start, start + 110).replace(/\s+/g, " ").trim();
+              snippet = body
+                .slice(start, start + 110)
+                .replace(/\s+/g, " ")
+                .trim();
             }
           }
           results.push({

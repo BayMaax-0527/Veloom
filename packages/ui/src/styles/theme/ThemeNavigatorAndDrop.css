@@ -45,7 +45,13 @@
 
 .vl-turn-scroller.is-fade-top.is-fade-bottom {
   mask-image: linear-gradient(to bottom, transparent 0, #000 24px, #000 calc(100% - 24px), transparent 100%);
-  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 24px, #000 calc(100% - 24px), transparent 100%);
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    transparent 0,
+    #000 24px,
+    #000 calc(100% - 24px),
+    transparent 100%
+  );
 }
 
 .vl-turn-marks {
@@ -76,7 +82,9 @@
   background: var(--vl-border-l4);
   transform: translateY(-50%) scaleX(0.6);
   transform-origin: right center;
-  transition: transform 140ms ease, background-color 140ms ease;
+  transition:
+    transform 140ms ease,
+    background-color 140ms ease;
 }
 
 .vl-turn-mark.is-preview::before {
@@ -195,7 +203,9 @@
   background: var(--vl-hover);
   cursor: zoom-in;
   flex: none;
-  transition: transform 140ms ease, border-color 140ms ease;
+  transition:
+    transform 140ms ease,
+    border-color 140ms ease;
 }
 
 .msg-user-att-thumb:hover {
@@ -224,7 +234,9 @@
   color: var(--vl-ink);
   text-align: left;
   box-sizing: border-box;
-  transition: background-color 140ms ease, border-color 140ms ease;
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease;
 }
 
 .msg-user-att-card.is-clickable {
@@ -353,7 +365,13 @@
 
 .vl-att-rail.is-fade-left.is-fade-right {
   mask-image: linear-gradient(to right, transparent 0, #000 32px, #000 calc(100% - 32px), transparent 100%);
-  -webkit-mask-image: linear-gradient(to right, transparent 0, #000 32px, #000 calc(100% - 32px), transparent 100%);
+  -webkit-mask-image: linear-gradient(
+    to right,
+    transparent 0,
+    #000 32px,
+    #000 calc(100% - 32px),
+    transparent 100%
+  );
 }
 
 .vl-att-item {
@@ -396,7 +414,9 @@
   background: var(--vl-card-fill);
   box-sizing: border-box;
   text-align: left;
-  transition: background-color 140ms ease, border-color 140ms ease;
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease;
 }
 
 .vl-att-file-card:hover {
@@ -486,7 +506,9 @@
   color: var(--vl-label-inverted);
   cursor: pointer;
   opacity: 0;
-  transition: opacity 180ms ease-in-out, transform 120ms ease;
+  transition:
+    opacity 180ms ease-in-out,
+    transform 120ms ease;
 }
 
 .vl-att-remove:focus-visible {
@@ -596,7 +618,9 @@
   display: flex;
   flex-direction: column;
   gap: 8px;
-  transition: border-color 120ms ease, box-shadow 120ms ease;
+  transition:
+    border-color 120ms ease,
+    box-shadow 120ms ease;
 }
 
 .msg-user-edit-textarea {

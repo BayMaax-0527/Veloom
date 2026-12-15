@@ -51,8 +51,14 @@ const renderer = `
   }
 `;
 
-test("Loom keeps navigation, search and export usable, warns on disclosure and offers update only on the overview", desktopOptions, async t => {
-  const result = await exerciseDesktop<{ width: number; fits: boolean; risk: boolean }[]>(t,renderer + `
+test(
+  "Loom keeps navigation, search and export usable, warns on disclosure and offers update only on the overview",
+  desktopOptions,
+  async (t) => {
+    const result = await exerciseDesktop<{ width: number; fits: boolean; risk: boolean }[]>(
+      t,
+      renderer +
+        `
     window.exercise = async () => {
       const results = [];
       function reachable(width, targets) {
@@ -76,12 +82,23 @@ test("Loom keeps navigation, search and export usable, warns on disclosure and o
       }
       return results;
     };
-  `);
-  assert.deepEqual(result.filter(r=>!r.fits || !r.risk), []);
-});
+  `
+    );
+    assert.deepEqual(
+      result.filter((r) => !r.fits || !r.risk),
+      []
+    );
+  }
+);
 
-test("Loom holds unsaved preview text privately on loss of access and never flushes it against a changed source", desktopOptions, async t => {
-  const result = await exerciseDesktop<Record<string,unknown>>(t,renderer + `
+test(
+  "Loom holds unsaved preview text privately on loss of access and never flushes it against a changed source",
+  desktopOptions,
+  async (t) => {
+    const result = await exerciseDesktop<Record<string, unknown>>(
+      t,
+      renderer +
+        `
     window.exercise = async () => {
       render(); await wait(); button("编辑预览").click(); await wait();
       type(initial+"\\n"+personal); await wait();
@@ -102,13 +119,29 @@ test("Loom holds unsaved preview text privately on loss of access and never flus
       const saved = restored && await flushAllAutoSaves("loom");
       return {hidden,held,blocked,persists,mismatched,restored,saved,writes:writes.map(w=>[w.proposal,w.revision,w.body===before])};
     };
-  `);
-  assert.deepEqual(result, {hidden:true,held:true,blocked:true,persists:true,mismatched:true,restored:true,saved:true,
-    writes:[["preview",1,true]]});
-});
+  `
+    );
+    assert.deepEqual(result, {
+      hidden: true,
+      held: true,
+      blocked: true,
+      persists: true,
+      mismatched: true,
+      restored: true,
+      saved: true,
+      writes: [["preview", 1, true]],
+    });
+  }
+);
 
-test("Loom keeps input typed in flight through a failed read and requires confirmation to discard it", desktopOptions, async t => {
-  const result = await exerciseDesktop<Record<string,unknown>>(t,renderer + `
+test(
+  "Loom keeps input typed in flight through a failed read and requires confirmation to discard it",
+  desktopOptions,
+  async (t) => {
+    const result = await exerciseDesktop<Record<string, unknown>>(
+      t,
+      renderer +
+        `
     window.exercise = async () => {
       render(); await wait(); button("编辑预览").click(); await wait();
       mode="saving";
@@ -127,6 +160,15 @@ test("Loom keeps input typed in flight through a failed read and requires confir
       const discarded = !text().includes(personal) && await flushAllAutoSaves("loom");
       return {rejected,safe,asks,retained,discarded,writes:writes.length};
     };
-  `);
-  assert.deepEqual(result, {rejected:true,safe:true,asks:true,retained:true,discarded:true,writes:1});
-});
+  `
+    );
+    assert.deepEqual(result, {
+      rejected: true,
+      safe: true,
+      asks: true,
+      retained: true,
+      discarded: true,
+      writes: 1,
+    });
+  }
+);

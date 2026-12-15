@@ -16,7 +16,8 @@ import type {
   CliAuthStatusResult,
   ProviderInfo,
 } from "../../../packages/shared/src/Types.js";
-import { engineSpawnEnv, type MainRuntime } from "./MainRuntime.js";
+import type { MainRuntime } from "./MainRuntime.js";
+import { engineSpawnEnv } from "./MainRuntimeEnv.js";
 import { syncProviderAfterLifecycleChange } from "./AcpProviderLaunchSync.js";
 
 interface ActiveAuthSession {
@@ -123,7 +124,8 @@ export class CliAgentAuthManager {
 
     try {
       const initResult = await acpClient.connect();
-      const rawMethods = ((initResult as unknown as { authMethods?: unknown[] })?.authMethods ?? []) as Array<{
+      const rawMethods = ((initResult as unknown as { authMethods?: unknown[] })?.authMethods ??
+        []) as Array<{
         id?: string;
         methodId?: string;
         type?: string;

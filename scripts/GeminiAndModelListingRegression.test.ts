@@ -1,14 +1,29 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { buildApiProviderConfigState, fetchApiModels, runApiTurn } from "../packages/acp-gateway/src/ApiClient.js";
+import {
+  buildApiProviderConfigState,
+  fetchApiModels,
+  runApiTurn,
+} from "../packages/acp-gateway/src/ApiClient.js";
 import { sanitizeApiBaseUrl } from "../packages/acp-gateway/src/ApiClientStream.js";
 import { thoughtLevelsForModel, type ApiProviderProfile } from "../packages/shared/src/CoreTypes.js";
 
 const gemini: ApiProviderProfile = {
-  id: "gateway", name: "Local Gemini", protocol: "gemini", baseUrl: "https://example.test/v1beta",
-  apiKey: "fixture", headers: { "x-profile": "models" }, enabled: true,
+  id: "gateway",
+  name: "Local Gemini",
+  protocol: "gemini",
+  baseUrl: "https://example.test/v1beta",
+  apiKey: "fixture",
+  headers: { "x-profile": "models" },
+  enabled: true,
   defaultModel: "gemini-2.5-flash",
-  models: ["gemini-2.5-flash", "gemini-2.5-pro", "gemini-3-pro-preview", "gemini-3-flash-preview", "gemini-2.0-flash"],
+  models: [
+    "gemini-2.5-flash",
+    "gemini-2.5-pro",
+    "gemini-3-pro-preview",
+    "gemini-3-flash-preview",
+    "gemini-2.0-flash",
+  ],
   thoughtLevels: ["off", "minimal", "low", "medium", "high", "invalid"],
 };
 
@@ -29,13 +44,22 @@ test("Gemini applies the options offered for each model on the wire", async () =
   assert.equal(config.currentThoughtLevel, null);
   const sent: unknown[] = [];
   const attempts = [
-    ["gemini-2.5-flash", "low"], ["gemini-2.5-flash", "high"], ["gemini-2.5-flash", "off"],
-    ["gemini-3-pro-preview", "high"], ["gemini-3-flash-preview", "minimal"],
-    ["gemini-2.5-pro", "off"], ["gemini-2.0-flash", "low"], ["gemini-2.5-pro", null],
+    ["gemini-2.5-flash", "low"],
+    ["gemini-2.5-flash", "high"],
+    ["gemini-2.5-flash", "off"],
+    ["gemini-3-pro-preview", "high"],
+    ["gemini-3-flash-preview", "minimal"],
+    ["gemini-2.5-pro", "off"],
+    ["gemini-2.0-flash", "low"],
+    ["gemini-2.5-pro", null],
   ] as const;
   for (const [modelId, thoughtLevel] of attempts) {
     await runApiTurn({
-      profile: gemini, modelId, thoughtLevel, systemPrompt: "", messages: [{ role: "user", content: "hello" }],
+      profile: gemini,
+      modelId,
+      thoughtLevel,
+      systemPrompt: "",
+      messages: [{ role: "user", content: "hello" }],
       fetchImpl: async (_url, init) => {
         sent.push(JSON.parse(String(init?.body)).generationConfig);
         return events({ candidates: [{ content: { parts: [{ text: "OK" }] }, finishReason: "STOP" }] });
@@ -43,26 +67,46 @@ test("Gemini applies the options offered for each model on the wire", async () =
     });
   }
   assert.deepEqual(sent, [
-    { thinkingConfig: { thinkingBudget: 1024 } }, { thinkingConfig: { thinkingBudget: 16384 } },
-    { thinkingConfig: { thinkingBudget: 0 } }, { thinkingConfig: { thinkingLevel: "HIGH" } },
-    { thinkingConfig: { thinkingLevel: "MINIMAL" } }, undefined, undefined, undefined,
+    { thinkingConfig: { thinkingBudget: 1024 } },
+    { thinkingConfig: { thinkingBudget: 16384 } },
+    { thinkingConfig: { thinkingBudget: 0 } },
+    { thinkingConfig: { thinkingLevel: "HIGH" } },
+    { thinkingConfig: { thinkingLevel: "MINIMAL" } },
+    undefined,
+    undefined,
+    undefined,
   ]);
 });
 
 test("Gemini candidate rejection fails the turn before tools run and retains final usage", async () => {
   let executions = 0;
   let billed = 0;
-  await assert.rejects(runApiTurn({
-    profile: gemini, modelId: null, thoughtLevel: null, systemPrompt: "", messages: [{ role: "user", content: "check" }],
-    tools: [{ name: "check", description: "check", inputSchema: { type: "object", properties: {} } }],
-    executeTool: async () => { executions++; return { outputText: "ok" }; },
-    callbacks: { onUsage: (usage) => { billed += usage.totalTokens ?? 0; } },
-    fetchImpl: async () => events(
-      { candidates: [{ content: { parts: [{ functionCall: { name: "check", args: {} } }] } }] },
-      { candidates: [{ finishReason: "SAFETY" }] },
-      { usageMetadata: { totalTokenCount: 9 } },
-    ),
-  }), /SAFETY/);
+  await assert.rejects(
+    runApiTurn({
+      profile: gemini,
+      modelId: null,
+      thoughtLevel: null,
+      systemPrompt: "",
+      messages: [{ role: "user", content: "check" }],
+      tools: [{ name: "check", description: "check", inputSchema: { type: "object", properties: {} } }],
+      executeTool: async () => {
+        executions++;
+        return { outputText: "ok" };
+      },
+      callbacks: {
+        onUsage: (usage) => {
+          billed += usage.totalTokens ?? 0;
+        },
+      },
+      fetchImpl: async () =>
+        events(
+          { candidates: [{ content: { parts: [{ functionCall: { name: "check", args: {} } }] } }] },
+          { candidates: [{ finishReason: "SAFETY" }] },
+          { usageMetadata: { totalTokenCount: 9 } }
+        ),
+    }),
+    /SAFETY/
+  );
   assert.equal(executions, 0);
   assert.equal(billed, 9);
 });
@@ -84,12 +128,17 @@ for (const protocol of ["anthropic", "gemini"] as const) {
       assert.equal(isAnthropic ? headers.get("x-api-key") : url.searchParams.get("key"), "fixture");
       seen.push(url.searchParams.get(param));
       if (seen.length === 1) return Response.json(first);
-      return Response.json(isAnthropic ? { data: [{ id: "first" }, { id: "second" }], has_more: false } : {
-        models: [
-          { name: "models/ignored", supportedGenerationMethods: ["embedContent"] },
-          { name: "models/first" }, { name: "models/second", supportedGenerationMethods: ["generateContent"] },
-        ],
-      });
+      return Response.json(
+        isAnthropic
+          ? { data: [{ id: "first" }, { id: "second" }], has_more: false }
+          : {
+              models: [
+                { name: "models/ignored", supportedGenerationMethods: ["embedContent"] },
+                { name: "models/first" },
+                { name: "models/second", supportedGenerationMethods: ["generateContent"] },
+              ],
+            }
+      );
     });
     assert.deepEqual(seen, [null, cursor]);
     assert.deepEqual(listed, { ok: true, models: ["first", "second"] });
@@ -97,12 +146,18 @@ for (const protocol of ["anthropic", "gemini"] as const) {
 
   test(`${protocol} reports a failed or repeated continuation without returning a partial catalog`, async () => {
     let calls = 0;
-    const repeated = await fetchApiModels(profile, async () => { calls++; return Response.json(first); });
+    const repeated = await fetchApiModels(profile, async () => {
+      calls++;
+      return Response.json(first);
+    });
     assert.equal(calls, 2);
     assert.equal(repeated.ok, false);
     assert.deepEqual(repeated.models, []);
-    const failed = await fetchApiModels(profile, async (input) => new URL(String(input)).searchParams.has(param)
-      ? new Response("second page failed", { status: 500 }) : Response.json(first));
+    const failed = await fetchApiModels(profile, async (input) =>
+      new URL(String(input)).searchParams.has(param)
+        ? new Response("second page failed", { status: 500 })
+        : Response.json(first)
+    );
     assert.equal(failed.ok, false);
     assert.match(failed.error ?? "", /second page failed/);
     assert.deepEqual(failed.models, []);
@@ -119,7 +174,10 @@ test("fetchApiModels sanitizes pasted endpoint paths and retries /v1/models on O
     stripped: "/messages",
   });
   assert.deepEqual(
-    sanitizeApiBaseUrl("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent", "gemini"),
+    sanitizeApiBaseUrl(
+      "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent",
+      "gemini"
+    ),
     {
       url: "https://generativelanguage.googleapis.com/v1beta",
       stripped: "/models/gemini-2.5-flash:generateContent",

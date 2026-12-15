@@ -1,12 +1,5 @@
 import type React from "react";
-import {
-  forwardRef,
-  useImperativeHandle,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
+import { forwardRef, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   MDXEditor,
   addTopAreaChild$,
@@ -27,11 +20,7 @@ import {
   type MDXEditorMethods,
 } from "@mdxeditor/editor";
 import "../../styles/vendor/VendorMdxEditor.css";
-import {
-  isSafeDocumentUrl,
-  resolveDocumentImagePreviewUrl,
-  richMarkdownPlugin,
-} from "./RichFormatting.js";
+import { isSafeDocumentUrl, resolveDocumentImagePreviewUrl, richMarkdownPlugin } from "./RichFormatting.js";
 import { VeloomImageDialog, VeloomImageTools } from "./ImageControls.js";
 import { createVeloomLinkDialog } from "./LinkControls.js";
 import { VELOOM_CODE_LANGUAGES, VeloomCodeBlock } from "./CodeBlockSurface.js";
@@ -133,11 +122,7 @@ export const RichMarkdownSurface = forwardRef<RichMarkdownSurfaceHandle, RichMar
 
     useLayoutEffect(() => {
       const instance = editorRef.current;
-      if (
-        instance &&
-        lastExternalValueRef.current !== value &&
-        instance.getMarkdown() !== value
-      ) {
+      if (instance && lastExternalValueRef.current !== value && instance.getMarkdown() !== value) {
         instance.setMarkdown(value);
       }
       lastExternalValueRef.current = value;
@@ -164,7 +149,7 @@ export const RichMarkdownSurface = forwardRef<RichMarkdownSurfaceHandle, RichMar
           const target =
             nodes[index] && nodes[index].textContent?.trim() === normalized
               ? nodes[index]
-              : nodes.find((el) => el.textContent?.trim() === normalized) ?? nodes[index];
+              : (nodes.find((el) => el.textContent?.trim() === normalized) ?? nodes[index]);
           if (target) flashElement(target);
         },
         scrollToAnchor(anchorId: string) {
@@ -202,9 +187,7 @@ export const RichMarkdownSurface = forwardRef<RichMarkdownSurfaceHandle, RichMar
               return;
             }
             const { documentFilePath: docPath, projectRoot: rootDir } = fileContextRef.current;
-            const baseDir = docPath
-              ? docPath.replace(/\/[^/]+$/, "")
-              : rootDir?.replace(/\/+$/, "") || "";
+            const baseDir = docPath ? docPath.replace(/\/[^/]+$/, "") : rootDir?.replace(/\/+$/, "") || "";
             if (!baseDir) {
               cb(trimmed);
               return;
@@ -231,25 +214,27 @@ export const RichMarkdownSurface = forwardRef<RichMarkdownSurfaceHandle, RichMar
         linkDialogPlugin({ LinkDialog: CustomLinkDialog }),
         imagePlugin({
           ImageDialog: VeloomImageDialog,
-          imageUploadHandler: isolateResources ? undefined : async (file) => {
-            const dataUrl = await loadImageFileAsDataUrl(file);
-            const { documentFilePath: docPath, projectRoot: rootDir } = fileContextRef.current;
-            if (rootDir && window.veloom?.files?.saveImageAsset) {
-              try {
-                const saved = await window.veloom.files.saveImageAsset({
-                  projectRoot: rootDir,
-                  fileName: file.name || "image.png",
-                  mimeType: file.type || "image/png",
-                  dataBase64: dataUrl,
-                  documentPath: docPath ?? null,
-                });
-                return saved.markdownPath;
-              } catch {
-                // fallback to inline data URL if asset write fails
-              }
-            }
-            return dataUrl;
-          },
+          imageUploadHandler: isolateResources
+            ? undefined
+            : async (file) => {
+                const dataUrl = await loadImageFileAsDataUrl(file);
+                const { documentFilePath: docPath, projectRoot: rootDir } = fileContextRef.current;
+                if (rootDir && window.veloom?.files?.saveImageAsset) {
+                  try {
+                    const saved = await window.veloom.files.saveImageAsset({
+                      projectRoot: rootDir,
+                      fileName: file.name || "image.png",
+                      mimeType: file.type || "image/png",
+                      dataBase64: dataUrl,
+                      documentPath: docPath ?? null,
+                    });
+                    return saved.markdownPath;
+                  } catch {
+                    // fallback to inline data URL if asset write fails
+                  }
+                }
+                return dataUrl;
+              },
           allowSetImageDimensions: true,
           imagePreviewHandler: async (src) => {
             // Imported memories may contain untrusted or local image URLs.
@@ -328,11 +313,7 @@ export const RichMarkdownSurface = forwardRef<RichMarkdownSurfaceHandle, RichMar
         <div className="vl-mdx-fallback">
           <div className="vl-mdx-fallback-banner">
             <span>当前文档包含可视化编辑器暂不支持的语法，已安全切回源码编辑。</span>
-            <button
-              type="button"
-              className="btn-ghost mm-tool-btn"
-              onClick={() => setParseError(false)}
-            >
+            <button type="button" className="btn-ghost mm-tool-btn" onClick={() => setParseError(false)}>
               重试可视化模式
             </button>
           </div>
@@ -353,11 +334,7 @@ export const RichMarkdownSurface = forwardRef<RichMarkdownSurfaceHandle, RichMar
     }
 
     return (
-      <div
-        ref={containerRef}
-        className="vl-mdx-host"
-        onKeyDownCapture={handleKeyDownCapture}
-      >
+      <div ref={containerRef} className="vl-mdx-host" onKeyDownCapture={handleKeyDownCapture}>
         <SurfaceBridgeContext.Provider value={bridgeValue}>
           <MDXEditor
             ref={editorRef}

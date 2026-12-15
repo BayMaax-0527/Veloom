@@ -22,10 +22,7 @@ import {
   type WelcomeProjectRun,
 } from "./ChatWelcomeLaunchpadModel.js";
 
-const projectAuxCache = new Map<
-  string,
-  { runs: WelcomeProjectRun[]; files: FileEntry[] }
->();
+const projectAuxCache = new Map<string, { runs: WelcomeProjectRun[]; files: FileEntry[] }>();
 
 let globalHeroVisitCounter = 0;
 
@@ -58,7 +55,9 @@ export function ChatWelcomeHero({ app, composerSlot, onOpenAuthTarget }: ChatWel
   );
   const [clockMs, setClockMs] = useState(() => Date.now());
   const [rotationSeed, setRotationSeed] = useState(() => globalHeroVisitCounter++);
-  const [lockedGreeting, setLockedGreeting] = useState<{ text: string; source: "llm" | "local" } | null>(null);
+  const [lockedGreeting, setLockedGreeting] = useState<{ text: string; source: "llm" | "local" } | null>(
+    null
+  );
   const inputRef = useRef(input);
   inputRef.current = input;
 
@@ -146,8 +145,8 @@ export function ChatWelcomeHero({ app, composerSlot, onOpenAuthTarget }: ChatWel
 
   // Keep a headline steady while typing only if it is still available in the live scope.
   const allowedGreetings = useMemo(() => buildFallbackWelcomeGreetings(snapshot), [snapshot]);
-  const displayedGreeting = lockedGreeting && allowedGreetings.includes(lockedGreeting.text)
-    ? lockedGreeting : computedGreeting;
+  const displayedGreeting =
+    lockedGreeting && allowedGreetings.includes(lockedGreeting.text) ? lockedGreeting : computedGreeting;
   useEffect(() => {
     if (!inputRef.current.trim() || !lockedGreeting || !allowedGreetings.includes(lockedGreeting.text)) {
       setLockedGreeting(computedGreeting);
@@ -166,17 +165,20 @@ export function ChatWelcomeHero({ app, composerSlot, onOpenAuthTarget }: ChatWel
     [loom.loom2Actions, docs, auxData.runs, auxData.files, clockMs]
   );
 
-  const openLoom = useCallback(async (id: string | null) => {
-    if (!(await nav.setNavTab("loom"))) return;
-    if (library) {
-      loom.setLoomDocRoleFilter("all");
-      loom.setLoomDocSearchQuery("");
-    }
-    loom.setLoomSubView(library || id ? "docs" : "graph");
-    loom.setLoomDocReturnTarget(library ? "list" : "graph");
-    loom.setLoomSelectedDocId(id);
-    loom.setLoomHighlightedAnchorId(null);
-  }, [nav, loom, library]);
+  const openLoom = useCallback(
+    async (id: string | null) => {
+      if (!(await nav.setNavTab("loom"))) return;
+      if (library) {
+        loom.setLoomDocRoleFilter("all");
+        loom.setLoomDocSearchQuery("");
+      }
+      loom.setLoomSubView(library || id ? "docs" : "graph");
+      loom.setLoomDocReturnTarget(library ? "list" : "graph");
+      loom.setLoomSelectedDocId(id);
+      loom.setLoomHighlightedAnchorId(null);
+    },
+    [nav, loom, library]
+  );
 
   const handleOpenHeader = useCallback(
     (target: WelcomeLaunchpadCard["headerTarget"]) => {
@@ -219,17 +221,27 @@ export function ChatWelcomeHero({ app, composerSlot, onOpenAuthTarget }: ChatWel
 
   // A pending read belongs to this visit, even if the user leaves and comes back to the same draft.
   const visit = useRef(0);
-  useLayoutEffect(() => () => { visit.current++; }, [activeProjectId, activeSessionId, loom.loom2Snapshot?.options.revision]);
+  useLayoutEffect(
+    () => () => {
+      visit.current++;
+    },
+    [activeProjectId, activeSessionId, loom.loom2Snapshot?.options.revision]
+  );
   const handleInsertPrompt = useCallback(
     async (prompt: string, row: WelcomeCardRow) => {
       const target = row.target;
       if (target.kind !== "loom_doc") return insertChatPrompt(prompt);
       const reference = welcomeReference(row);
-      const selected = docs.find(d => d.docId === target.docId);
+      const selected = docs.find((d) => d.docId === target.docId);
       if (!reference || !selected) return;
       if (!library) return insertChatPrompt(prompt, reference);
-      if (!reference.library || !selected.citation || selected.citation.scope !== row.citation?.scope ||
-          selected.citation.revision !== reference.library.revision) return;
+      if (
+        !reference.library ||
+        !selected.citation ||
+        selected.citation.scope !== row.citation?.scope ||
+        selected.citation.revision !== reference.library.revision
+      )
+        return;
 
       const ticket = visit.current;
       let verified: ReturnType<typeof verifiedWelcomeReference> | undefined;
@@ -238,8 +250,12 @@ export function ChatWelcomeHero({ app, composerSlot, onOpenAuthTarget }: ChatWel
       } catch {
         // A failed read is not permission to fall back to the cached title or to a plain text draft.
       }
-      if (ticket !== visit.current || app.activeSessionRef.current !== activeSessionId ||
-          nav.displayedProjectId.current !== activeProjectId) return;
+      if (
+        ticket !== visit.current ||
+        app.activeSessionRef.current !== activeSessionId ||
+        nav.displayedProjectId.current !== activeProjectId
+      )
+        return;
       if (!verified) {
         pushFloatingToast("未能确认文档版本或读取范围，本次未带入对话。请核对后重试。");
         void loom.refreshLoom2State();
@@ -247,7 +263,16 @@ export function ChatWelcomeHero({ app, composerSlot, onOpenAuthTarget }: ChatWel
       }
       insertChatPrompt(prompt, verified);
     },
-    [activeProjectId, activeSessionId, app.activeSessionRef, docs, insertChatPrompt, library, loom, nav.displayedProjectId]
+    [
+      activeProjectId,
+      activeSessionId,
+      app.activeSessionRef,
+      docs,
+      insertChatPrompt,
+      library,
+      loom,
+      nav.displayedProjectId,
+    ]
   );
 
   return (
@@ -265,7 +290,7 @@ export function ChatWelcomeHero({ app, composerSlot, onOpenAuthTarget }: ChatWel
           onOpenTarget={onOpenAuthTarget}
         />
         {composerSlot}
-        <CoreBriefStrip home/>
+        <CoreBriefStrip home />
         <ChatWelcomeLaunchpad
           cards={cards}
           onOpenHeader={handleOpenHeader}

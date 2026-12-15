@@ -89,7 +89,9 @@ html.vl-float-root #root {
   color: var(--vl-ink);
   box-shadow: none;
   overflow: hidden;
-  transition: border-color 0.14s ease, box-shadow 0.14s ease;
+  transition:
+    border-color 0.14s ease,
+    box-shadow 0.14s ease;
 }
 
 .vl-float-card.is-dragging {
@@ -226,7 +228,10 @@ html.vl-float-root #root {
   color: var(--vl-ink-2);
   cursor: pointer;
   white-space: nowrap;
-  transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+  transition:
+    background 0.14s ease,
+    color 0.14s ease,
+    border-color 0.14s ease;
 }
 
 .vl-float-disposition-btn:hover {
@@ -329,7 +334,9 @@ html.vl-float-root #root {
   cursor: pointer;
   white-space: nowrap;
   flex-shrink: 0;
-  transition: background 0.14s ease, opacity 0.14s ease;
+  transition:
+    background 0.14s ease,
+    opacity 0.14s ease;
 }
 
 .vl-float-submit:hover:not(:disabled) {
@@ -368,7 +375,10 @@ html.vl-float-root #root {
   color: var(--vl-ink-2);
   font-size: var(--vl-text-xs);
   cursor: pointer;
-  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+  transition:
+    background 0.14s ease,
+    border-color 0.14s ease,
+    color 0.14s ease;
 }
 
 .vl-inbox-day-pill:hover {
@@ -559,7 +569,9 @@ html.vl-float-root #root {
   white-space: nowrap;
   flex-shrink: 0;
   cursor: pointer;
-  transition: background 0.12s ease, color 0.12s ease;
+  transition:
+    background 0.12s ease,
+    color 0.12s ease;
 }
 
 .vl-domain-toggle button:hover:not(:disabled),

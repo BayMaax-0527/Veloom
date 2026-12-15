@@ -11,25 +11,37 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { build } from "esbuild";
 import { ConfigStore, type McpOAuthGrant, type SecretCodec } from "../packages/config-store/src/Store.js";
-import { discoverRemoteMcpOAuth, PluginAuthWindowManager, refreshRemoteMcpGrant } from "../apps/desktop/src/PluginAuthWindow.js";
+import {
+  discoverRemoteMcpOAuth,
+  PluginAuthWindowManager,
+  refreshRemoteMcpGrant,
+} from "../apps/desktop/src/PluginAuthWindow.js";
 import type { PluginAuthWindowOpenInput } from "../packages/shared/src/Types.js";
 
 function deferred<T>() {
   let resolve!: (value: T | PromiseLike<T>) => void;
-  const promise = new Promise<T>(done => { resolve = done; });
+  const promise = new Promise<T>((done) => {
+    resolve = done;
+  });
   return { promise, resolve };
 }
 
 const codec: SecretCodec = {
   isAvailable: () => true,
-  encrypt: value => Buffer.from(value).toString("base64"),
-  decrypt: value => Buffer.from(value, "base64").toString(),
+  encrypt: (value) => Buffer.from(value).toString("base64"),
+  decrypt: (value) => Buffer.from(value, "base64").toString(),
 };
 const resource = "https://mcp.example.test/teams/A";
 const issuer = "https://accounts.example.test/tenant";
 const target = { id: "fixture", name: "Fixture", transport: "http" as const, url: resource, enabled: true };
-const login: PluginAuthWindowOpenInput = { title: "Fixture", pluginKey: "fixture", targetKind: "mcp_oauth",
-  mcpServerId: target.id, mcpUrl: resource, openExternal: true };
+const login: PluginAuthWindowOpenInput = {
+  title: "Fixture",
+  pluginKey: "fixture",
+  targetKind: "mcp_oauth",
+  mcpServerId: target.id,
+  mcpUrl: resource,
+  openExternal: true,
+};
 
 async function config(t: TestContext, refresh?: (grant: McpOAuthGrant) => Promise<McpOAuthGrant>) {
   const dir = await mkdtemp(join(tmpdir(), "veloom-oauth-test-"));
@@ -38,22 +50,39 @@ async function config(t: TestContext, refresh?: (grant: McpOAuthGrant) => Promis
 }
 
 function provider(tenant?: string) {
-  let redirect = "", challenge = "", exchanges = 0;
+  let redirect = "",
+    challenge = "",
+    exchanges = 0;
   const fetchImpl: typeof fetch = async (address, init) => {
     const url = String(address);
     assert.equal(init?.credentials, "omit");
     assert.equal(init?.redirect, "error");
     const headers = new Headers(init?.headers);
-    assert.equal(headers.get("X-Tenant"), url === resource ? tenant ?? null : null);
+    assert.equal(headers.get("X-Tenant"), url === resource ? (tenant ?? null) : null);
     assert.equal(headers.get("Authorization"), null);
-    if (url === resource) return new Response(null, { status: 401, headers: { "WWW-Authenticate":
-      'Bearer resource_metadata="https://mcp.example.test/.well-known/oauth-protected-resource/teams/A", scope="notes.read"' } });
+    if (url === resource)
+      return new Response(null, {
+        status: 401,
+        headers: {
+          "WWW-Authenticate":
+            'Bearer resource_metadata="https://mcp.example.test/.well-known/oauth-protected-resource/teams/A", scope="notes.read"',
+        },
+      });
     if (url === "https://mcp.example.test/.well-known/oauth-protected-resource/teams/A") {
-      return Response.json({ resource, authorization_servers: [issuer], scopes_supported: ["notes.read", "notes.write"] });
+      return Response.json({
+        resource,
+        authorization_servers: [issuer],
+        scopes_supported: ["notes.read", "notes.write"],
+      });
     }
     if (url === "https://accounts.example.test/.well-known/oauth-authorization-server/tenant") {
-      return Response.json({ issuer, authorization_endpoint: issuer + "/authorize", token_endpoint: issuer + "/token",
-        registration_endpoint: issuer + "/register", code_challenge_methods_supported: ["S256"] });
+      return Response.json({
+        issuer,
+        authorization_endpoint: issuer + "/authorize",
+        token_endpoint: issuer + "/token",
+        registration_endpoint: issuer + "/register",
+        code_challenge_methods_supported: ["S256"],
+      });
     }
     if (url === issuer + "/register") {
       const registration = JSON.parse(String(init?.body));
@@ -69,7 +98,12 @@ function provider(tenant?: string) {
       assert.equal(body.get("code"), "fixture-code");
       assert.equal(createHash("sha256").update(body.get("code_verifier")!).digest("base64url"), challenge);
       exchanges++;
-      return Response.json({ access_token: "example-access", refresh_token: "example-refresh", token_type: "Bearer", expires_in: 3600 });
+      return Response.json({
+        access_token: "example-access",
+        refresh_token: "example-refresh",
+        token_type: "Bearer",
+        expires_in: 3600,
+      });
     }
     throw new Error("Unexpected fixture endpoint");
   };
@@ -82,7 +116,10 @@ function provider(tenant?: string) {
     challenge = auth.searchParams.get("code_challenge")!;
     const callback = new URL(redirect);
     assert.equal(callback.hostname, "127.0.0.1");
-    callback.search = new URLSearchParams({ code: "fixture-code", state: auth.searchParams.get("state")! }).toString();
+    callback.search = new URLSearchParams({
+      code: "fixture-code",
+      state: auth.searchParams.get("state")!,
+    }).toString();
     const response = await fetch(callback);
     assert.equal(response.status, 200);
     await response.text();
@@ -90,23 +127,43 @@ function provider(tenant?: string) {
   return { fetchImpl, complete, exchanges: () => exchanges };
 }
 
-test("desktop OAuth registers the actual loopback, exchanges one PKCE code and publishes the real connection result", async t => {
+test("desktop OAuth registers the actual loopback, exchanges one PKCE code and publishes the real connection result", async (t) => {
   const { store, dir } = await config(t);
-  await store.upsertMcpServer({ ...target, headers: { "X-Tenant": "fixture-tenant", Authorization: "Basic fixture-manual" } });
+  await store.upsertMcpServer({
+    ...target,
+    headers: { "X-Tenant": "fixture-tenant", Authorization: "Basic fixture-manual" },
+  });
   const binding = await store.getMcpAuthBinding(target.id);
   const fixture = provider("fixture-tenant");
   const updates: string[] = [];
-  const manager = new PluginAuthWindowManager({ getParentWindow: () => null, fetchImpl: fixture.fetchImpl, openExternal: fixture.complete,
+  const manager = new PluginAuthWindowManager({
+    getParentWindow: () => null,
+    fetchImpl: fixture.fetchImpl,
+    openExternal: fixture.complete,
     saveMcpToken: (id, grant, binding) => store.setMcpOAuthGrant(id, grant, binding),
-    probeAuth: async ({ pluginKey }) => ({ pluginKey, state: (await store.listMcpServersWithAuth())[0]?.headers?.Authorization === "Bearer example-access" ? "ready" : "error" }),
-    onAuthChanged: result => { updates.push(result.state); } });
+    probeAuth: async ({ pluginKey }) => ({
+      pluginKey,
+      state:
+        (await store.listMcpServersWithAuth())[0]?.headers?.Authorization === "Bearer example-access"
+          ? "ready"
+          : "error",
+    }),
+    onAuthChanged: (result) => {
+      updates.push(result.state);
+    },
+  });
   t.after(() => manager.dispose());
   const result = await manager.openLoginAndMonitor(login, binding);
   assert.equal(result.ok, true, result.error);
   assert.deepEqual(updates, ["ready"]);
   assert.equal(fixture.exchanges(), 1);
   const disk = await readFile(join(dir, "mcp-tokens.json"), "utf8");
-  assert.ok(!disk.includes("example-access") && !disk.includes("example-refresh") && !disk.includes("fixture-manual") && !disk.includes("fixture-tenant"));
+  assert.ok(
+    !disk.includes("example-access") &&
+      !disk.includes("example-refresh") &&
+      !disk.includes("fixture-manual") &&
+      !disk.includes("fixture-tenant")
+  );
   const [view] = await store.listMcpServers();
   assert.equal(view.headers?.Authorization, "••••••••");
   await store.upsertMcpServer({ ...view, headers: { ...view.headers, "X-Tenant": "new-tenant" } });
@@ -114,17 +171,24 @@ test("desktop OAuth registers the actual loopback, exchanges one PKCE code and p
   assert.equal((await store.listMcpServersWithAuth())[0].headers?.Authorization, "Basic fixture-manual");
 });
 
-test("canceling a pending system-browser login settles promptly and each new attempt owns its callback", async t => {
+test("canceling a pending system-browser login settles promptly and each new attempt owns its callback", async (t) => {
   const { store } = await config(t);
   await store.upsertMcpServer(target);
   const binding = await store.getMcpAuthBinding(target.id);
   const fixture = provider();
   const waiting = deferred<void>();
   let attempts = 0;
-  const manager = new PluginAuthWindowManager({ getParentWindow: () => null, fetchImpl: fixture.fetchImpl,
-    openExternal: async url => { if (++attempts === 1) waiting.resolve(); else await fixture.complete(url); },
+  const manager = new PluginAuthWindowManager({
+    getParentWindow: () => null,
+    fetchImpl: fixture.fetchImpl,
+    openExternal: async (url) => {
+      if (++attempts === 1) waiting.resolve();
+      else await fixture.complete(url);
+    },
     saveMcpToken: (id, grant, binding) => store.setMcpOAuthGrant(id, grant, binding),
-    probeAuth: async ({ pluginKey }) => ({ pluginKey, state: "ready" }), onAuthChanged: () => {} });
+    probeAuth: async ({ pluginKey }) => ({ pluginKey, state: "ready" }),
+    onAuthChanged: () => {},
+  });
   t.after(() => manager.dispose());
   const first = manager.openLoginAndMonitor(login, binding);
   await waiting.promise;
@@ -135,13 +199,18 @@ test("canceling a pending system-browser login settles promptly and each new att
 });
 
 test("anonymous connectivity and provider availability are distinct from a verified successful MCP login", async () => {
-  for (const res of [new Response("temporarily unavailable", { status: 503 }), new Response("<html>maintenance</html>", { headers: { "Content-Type": "text/html" } })]) {
+  for (const res of [
+    new Response("temporarily unavailable", { status: 503 }),
+    new Response("<html>maintenance</html>", { headers: { "Content-Type": "text/html" } }),
+  ]) {
     assert.equal((await discoverRemoteMcpOAuth(resource, async () => res)).unavailable, true);
   }
   const methods: string[] = [];
   const sse = await discoverRemoteMcpOAuth(resource, async (_url, init) => {
     methods.push(init?.method ?? "GET");
-    return init?.method === "POST" ? new Response(null, { status: 404 }) : new Response(null, { headers: { "Content-Type": "text/event-stream" } });
+    return init?.method === "POST"
+      ? new Response(null, { status: 404 })
+      : new Response(null, { headers: { "Content-Type": "text/event-stream" } });
   });
   assert.deepEqual(methods, ["POST", "GET"]);
   assert.equal(sse.unavailable, false);
@@ -156,17 +225,29 @@ test("anonymous connectivity and provider availability are distinct from a verif
   assert.equal(manual.requiresAuth, true);
   assert.equal(manual.oauth, null);
   assert.match(manual.detail!, /动态客户端注册/);
-  const manager = new PluginAuthWindowManager({ getParentWindow: () => null, fetchImpl: async () => Response.json({}),
+  const manager = new PluginAuthWindowManager({
+    getParentWindow: () => null,
+    fetchImpl: async () => Response.json({}),
     saveMcpToken: async () => assert.fail("anonymous service must not persist a credential"),
-    probeAuth: async ({ pluginKey }) => ({ pluginKey, state: "error", detail: "fixture MCP initialization failed" }), onAuthChanged: () => {} });
+    probeAuth: async ({ pluginKey }) => ({
+      pluginKey,
+      state: "error",
+      detail: "fixture MCP initialization failed",
+    }),
+    onAuthChanged: () => {},
+  });
   const result = await manager.openLoginAndMonitor(login, { url: resource, generation: "fixture" });
   assert.equal(result.ok, false);
   assert.equal(result.result?.state, "error");
 });
 
-test("bound credentials survive ordinary edits, rotate on clear, and cannot attach to a replacement registration", async t => {
+test("bound credentials survive ordinary edits, rotate on clear, and cannot attach to a replacement registration", async (t) => {
   const { store, dir } = await config(t);
-  await store.upsertMcpServer({ ...target, headers: { "X-Api-Key": "manual-fixture", authorization: "Basic manual" }, env: { REQUIRED: "", EXTRA: "fixture-env" } });
+  await store.upsertMcpServer({
+    ...target,
+    headers: { "X-Api-Key": "manual-fixture", authorization: "Basic manual" },
+    env: { REQUIRED: "", EXTRA: "fixture-env" },
+  });
   const [view] = await store.listMcpServers();
   assert.equal("hasOAuthToken" in view && view.hasOAuthToken, false);
   assert.equal(view.hasAuthToken, true);
@@ -196,7 +277,8 @@ test("bound credentials survive ordinary edits, rotate on clear, and cannot atta
   await store.upsertMcpServer({ ...view, url: "https://mcp.example.test/teams/B" });
   assert.deepEqual((await store.listMcpServersWithAuth())[0].headers ?? {}, {});
   await assert.rejects(store.setMcpOAuthGrant(target.id, { accessToken: "late" }, newBinding), /变更/);
-  await store.deleteMcpServer(target.id); await store.upsertMcpServer(target);
+  await store.deleteMcpServer(target.id);
+  await store.upsertMcpServer(target);
   await assert.rejects(store.setMcpOAuthGrant(target.id, { accessToken: "late" }, binding), /变更/);
   const locked = new ConfigStore(dir, join(dir, "builtin"), { ...codec, isAvailable: () => false });
   await assert.rejects(locked.setMcpAuthToken(target.id, "never-on-disk"), /安全存储/);
@@ -204,7 +286,7 @@ test("bound credentials survive ordinary edits, rotate on clear, and cannot atta
   assert.ok(!(await readFile(join(dir, "mcp-tokens.json"), "utf8")).includes("never-on-disk"));
 });
 
-test("refresh is single-flight across stores, persists the rotated token and respects explicit logout while refreshing", async t => {
+test("refresh is single-flight across stores, persists the rotated token and respects explicit logout while refreshing", async (t) => {
   let calls = 0;
   const release = deferred<void>();
   const started = deferred<void>();
@@ -215,72 +297,130 @@ test("refresh is single-flight across stores, persists the rotated token and res
     assert.equal(body.get("refresh_token"), "fixture-refresh");
     started.resolve();
     await release.promise;
-    return Response.json({ access_token: "fresh", token_type: "Bearer", expires_in: 3600, refresh_token: "rotated" });
+    return Response.json({
+      access_token: "fresh",
+      token_type: "Bearer",
+      expires_in: 3600,
+      refresh_token: "rotated",
+    });
   };
   const refresh = (grant: McpOAuthGrant) => refreshRemoteMcpGrant(grant, http);
   const { store, dir } = await config(t, refresh);
   await store.upsertMcpServer(target);
-  const grant = { accessToken: "expired", refreshToken: "fixture-refresh", expiresAt: 1, tokenEndpoint: issuer + "/token", clientId: "fixture", resource };
+  const grant = {
+    accessToken: "expired",
+    refreshToken: "fixture-refresh",
+    expiresAt: 1,
+    tokenEndpoint: issuer + "/token",
+    clientId: "fixture",
+    resource,
+  };
   await store.setMcpOAuthGrant(target.id, grant, await store.getMcpAuthBinding(target.id));
   const other = new ConfigStore(dir, join(dir, "builtin"), codec, refresh);
   const reads = Promise.all([store.listMcpServersWithAuth(), other.listMcpServersWithAuth()]);
-  await started.promise; release.resolve();
+  await started.promise;
+  release.resolve();
   for (const [server] of await reads) assert.equal(server.headers?.Authorization, "Bearer fresh");
   assert.equal(calls, 1);
   const stored = JSON.parse(await readFile(join(dir, "mcp-tokens.json"), "utf8")).tokens[target.id].secret;
   assert.equal(JSON.parse(codec.decrypt(stored.slice("enc:v1:".length))).refreshToken, "rotated");
-  const retained = await refreshRemoteMcpGrant(grant, async () => Response.json({ access_token: "another", token_type: "Bearer" }));
+  const retained = await refreshRemoteMcpGrant(grant, async () =>
+    Response.json({ access_token: "another", token_type: "Bearer" })
+  );
   assert.equal(retained.refreshToken, grant.refreshToken);
   assert.equal(retained.expiresAt, undefined);
 
   const paused = deferred<McpOAuthGrant>();
   const inFlight = deferred<void>();
-  const delayed = new ConfigStore(dir, join(dir, "builtin"), codec, async () => { inFlight.resolve(); return paused.promise; });
+  const delayed = new ConfigStore(dir, join(dir, "builtin"), codec, async () => {
+    inFlight.resolve();
+    return paused.promise;
+  });
   await store.setMcpOAuthGrant(target.id, grant, await store.getMcpAuthBinding(target.id));
   const later = delayed.listMcpServersWithAuth();
-  await inFlight.promise; await store.clearMcpAuthToken(target.id); paused.resolve({ accessToken: "ignored" });
+  await inFlight.promise;
+  await store.clearMcpAuthToken(target.id);
+  paused.resolve({ accessToken: "ignored" });
   assert.equal((await later)[0].hasAuthToken, false);
-  await store.setMcpOAuthGrant(target.id, { accessToken: "expired", expiresAt: 1 }, await store.getMcpAuthBinding(target.id));
+  await store.setMcpOAuthGrant(
+    target.id,
+    { accessToken: "expired", expiresAt: 1 },
+    await store.getMcpAuthBinding(target.id)
+  );
   const [expired] = await store.listMcpServersWithAuth();
   assert.equal(expired.headers?.Authorization, undefined);
   assert.equal("hasOAuthToken" in expired && expired.hasOAuthToken, true);
 });
 
-test("migrates only the registered legacy token and preserves disabled sources, custom source paths, plugin ownership and CLI guides", async t => {
+test("migrates only the registered legacy token and preserves disabled sources, custom source paths, plugin ownership and CLI guides", async (t) => {
   const { store, dir } = await config(t);
   await store.upsertMcpServer(target);
   await writeFile(join(dir, "mcp-tokens.json"), JSON.stringify({ tokens: { fixture: "old-fixture" } }));
   assert.equal((await store.listMcpServersWithAuth())[0].headers?.Authorization, "Bearer old-fixture");
   assert.ok(!(await readFile(join(dir, "mcp-tokens.json"), "utf8")).includes("old-fixture"));
-  await writeFile(join(dir, "marketplaces.json"), JSON.stringify({ sources: [
-    { id: "mcp-registry", enabled: false }, { id: "codex", enabled: false }, { id: "dingtalk", kind: "dingtalk", builtin: true },
-    { id: "custom:a", kind: "custom_json", url: "https://example.test/Team.json", name: "Team" },
-  ] }));
+  await writeFile(
+    join(dir, "marketplaces.json"),
+    JSON.stringify({
+      sources: [
+        { id: "mcp-registry", enabled: false },
+        { id: "codex", enabled: false },
+        { id: "dingtalk", kind: "dingtalk", builtin: true },
+        { id: "custom:a", kind: "custom_json", url: "https://example.test/Team.json", name: "Team" },
+      ],
+    })
+  );
   const sources = await store.addMarketplaceSource({ name: "Other", url: "https://example.test/team.json" });
-  assert.equal(sources.find(item => item.id === "mcp-registry")?.enabled, false);
-  assert.ok(!sources.some(item => item.kind === "dingtalk" || item.kind === "codex"));
-  assert.ok(sources.some(item => item.url?.endsWith("/Team.json")));
+  assert.equal(sources.find((item) => item.id === "mcp-registry")?.enabled, false);
+  assert.ok(!sources.some((item) => item.kind === "dingtalk" || item.kind === "codex"));
+  assert.ok(sources.some((item) => item.url?.endsWith("/Team.json")));
   const file = join(dir, "team.json");
   await writeFile(file, "{}");
   await store.addMarketplaceSource({ name: "Local", url: file });
-  await assert.rejects(store.addMarketplaceSource({ name: "Alias", url: pathToFileURL(file).href }), /已存在/);
+  await assert.rejects(
+    store.addMarketplaceSource({ name: "Alias", url: pathToFileURL(file).href }),
+    /已存在/
+  );
   const bundle = join(dir, "bundle");
-  await mkdir(bundle); await writeFile(join(bundle, "plugin.json"), JSON.stringify({ id: "imported", name: "Imported", version: "1", description: "" }));
+  await mkdir(bundle);
+  await writeFile(
+    join(bundle, "plugin.json"),
+    JSON.stringify({ id: "imported", name: "Imported", version: "1", description: "" })
+  );
   const imported = await store.importSmartPluginFromDir(bundle, bundle);
   assert.equal(imported.importedPluginId, "imported");
-  assert.equal(imported.plugins.find(plugin => plugin.id === "imported")?.settings?.marketplaceDirectory, bundle);
-  const input = { name: "Example CLI", description: "Fixture", command: "fixture", instructions: "Retained guide" };
-  const created = (await store.createOrUpdateCliPlugin(input)).find(item => item.name === input.name)!;
-  await store.createOrUpdateCliPlugin({ ...input, id: created.id, command: "new-fixture", instructions: undefined });
+  assert.equal(
+    imported.plugins.find((plugin) => plugin.id === "imported")?.settings?.marketplaceDirectory,
+    bundle
+  );
+  const input = {
+    name: "Example CLI",
+    description: "Fixture",
+    command: "fixture",
+    instructions: "Retained guide",
+  };
+  const created = (await store.createOrUpdateCliPlugin(input)).find((item) => item.name === input.name)!;
+  await store.createOrUpdateCliPlugin({
+    ...input,
+    id: created.id,
+    command: "new-fixture",
+    instructions: undefined,
+  });
   assert.match(await readFile(created.skills![0].path, "utf8"), /Retained guide/);
   await assert.rejects(store.createMcpServerIfAbsent(target), /占用/);
 });
 
-test("publishes installed plugins and their source together, permits retry and discards orphaned credentials on reinstallation", async t => {
+test("publishes installed plugins and their source together, permits retry and discards orphaned credentials on reinstallation", async (t) => {
   const { store, dir } = await config(t);
   const bundle = join(dir, "bundle");
   await mkdir(bundle);
-  await writeFile(join(bundle, "plugin.json"), JSON.stringify({ id: "retry", name: "Retry", mcpServers: [{ id: "remote", transport: "http", url: resource }] }));
+  await writeFile(
+    join(bundle, "plugin.json"),
+    JSON.stringify({
+      id: "retry",
+      name: "Retry",
+      mcpServers: [{ id: "remote", transport: "http", url: resource }],
+    })
+  );
   const serverId = "plugin:retry:remote";
   await writeFile(join(dir, "mcp-tokens.json"), JSON.stringify({ tokens: { [serverId]: "orphaned-token" } }));
   const dest = join(dir, "plugins", "retry");
@@ -291,7 +431,7 @@ test("publishes installed plugins and their source together, permits retry and d
   assert.equal(JSON.parse(await readFile(join(dir, "plugins.state.json"), "utf8")).enabled.retry, undefined);
   await unlink(dest);
   const added = await store.importSmartPluginFromDir(bundle, bundle);
-  assert.equal(added.plugins.find(plugin => plugin.id === "retry")?.settings?.marketplaceDirectory, bundle);
+  assert.equal(added.plugins.find((plugin) => plugin.id === "retry")?.settings?.marketplaceDirectory, bundle);
   assert.equal((await store.listMcpServersWithAuth())[0].headers?.Authorization, undefined);
   const pending = await store.getMcpAuthBinding(serverId);
   await store.togglePlugin("retry", false);
@@ -302,19 +442,28 @@ test("publishes installed plugins and their source together, permits retry and d
   await writeFile(join(pack, "SKILL.md"), "---\nname: Sample\n---\nExample");
   const skills = await store.importSmartPluginFromDir(pack, pack);
   assert.equal(skills.kind, "skill-pack");
-  assert.equal(skills.plugins.find(plugin => plugin.id === skills.importedPluginId)?.settings?.marketplaceDirectory, pack);
-  assert.equal(skills.plugins.find(plugin => plugin.id === skills.importedPluginId)?.skills?.length, 1);
+  assert.equal(
+    skills.plugins.find((plugin) => plugin.id === skills.importedPluginId)?.settings?.marketplaceDirectory,
+    pack
+  );
+  assert.equal(skills.plugins.find((plugin) => plugin.id === skills.importedPluginId)?.skills?.length, 1);
 });
 
 test("Electron's embedded consent page uses its own temporary session and completes after the user closes the callback page", {
   timeout: 30_000,
   skip: process.platform === "linux" && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY,
-}, async t => {
+}, async (t) => {
   const dir = await mkdtemp(join(tmpdir(), "veloom-oauth-window-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const worker = join(dir, "oauth-window.cjs");
-  await build({ entryPoints: [fileURLToPath(new URL("./fixtures/PluginAuthWindow.ts", import.meta.url))],
-    bundle: true, platform: "node", format: "cjs", external: ["electron"], outfile: worker });
+  await build({
+    entryPoints: [fileURLToPath(new URL("./fixtures/PluginAuthWindow.ts", import.meta.url))],
+    bundle: true,
+    platform: "node",
+    format: "cjs",
+    external: ["electron"],
+    outfile: worker,
+  });
   const electron: string = createRequire(import.meta.url)("electron");
   const result = await promisify(execFile)(electron, [worker], { cwd: dir, timeout: 23_000 });
   assert.match(result.stdout, /VELOOM_AUTH_WINDOW_VERIFIED/, result.stderr || result.stdout);

@@ -1,17 +1,7 @@
-
-import {
-  CalendarClock,
-  ChevronRight,
-  FolderOpen,
-  ListTodo,
-  MessageSquarePlus,
-} from "lucide-react";
+import { CalendarClock, ChevronRight, FolderOpen, ListTodo, MessageSquarePlus } from "lucide-react";
 import { matterCaption } from "./CoreOverview.js";
 import { LoomGraphIcon } from "./LoomGraphIcon.js";
-import type {
-  WelcomeCardRow,
-  WelcomeLaunchpadCard,
-} from "./ChatWelcomeLaunchpadModel.js";
+import type { WelcomeCardRow, WelcomeLaunchpadCard } from "./ChatWelcomeLaunchpadModel.js";
 
 export interface ChatWelcomeLaunchpadProps {
   cards: readonly WelcomeLaunchpadCard[];
@@ -42,11 +32,7 @@ export function ChatWelcomeLaunchpad({
   if (cards.length === 0) return null;
 
   return (
-    <section
-      className="vl-welcome-launchpad"
-      data-card-count={cards.length}
-      aria-label="当下动态与快捷直达"
-    >
+    <section className="vl-welcome-launchpad" data-card-count={cards.length} aria-label="当下动态与快捷直达">
       {/* Wide & standard desktop layout: 1-3 restrained translucent cards */}
       <div className="vl-welcome-card-grid" data-count={cards.length}>
         {cards.map((card) => (
@@ -77,19 +63,23 @@ export function ChatWelcomeLaunchpad({
                     className="vl-welcome-row"
                     onClick={() => onOpenRow(row)}
                     title={row.title}
-                    aria-label={row.target.kind === "loom_doc" ? [row.title, row.badge].filter(Boolean).join(" · ") : undefined}
+                    aria-label={
+                      row.target.kind === "loom_doc"
+                        ? [row.title, row.badge].filter(Boolean).join(" · ")
+                        : undefined
+                    }
                   >
                     <span className="vl-welcome-row-title">
-                      {row.target.kind === "loom_doc" && !row.target.docId.startsWith("doc:") ? matterCaption(row.title) : row.title}
+                      {row.target.kind === "loom_doc" && !row.target.docId.startsWith("doc:")
+                        ? matterCaption(row.title)
+                        : row.title}
                     </span>
                     {row.badge && (
                       <span className={`vl-welcome-row-badge tone-${row.badgeTone ?? "neutral"}`}>
                         {row.badge}
                       </span>
                     )}
-                    {!row.badge && row.meta && (
-                      <span className="vl-welcome-row-meta">{row.meta}</span>
-                    )}
+                    {!row.badge && row.meta && <span className="vl-welcome-row-meta">{row.meta}</span>}
                   </button>
                   {onInsertPrompt && row.chatPrompt && (
                     <button

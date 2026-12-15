@@ -1,5 +1,3 @@
-
-
 interface VeloomBrandMarkProps {
   size?: number;
   className?: string;

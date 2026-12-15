@@ -1,14 +1,6 @@
 import type React from "react";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
-import {
-  Check,
-  ChevronDown,
-  ChevronRight,
-  Loader2,
-  Plus,
-  Search,
-  X,
-} from "lucide-react";
+import { Check, ChevronDown, ChevronRight, Loader2, Plus, Search, X } from "lucide-react";
 import {
   thoughtLevelsForModel,
   type ProviderConfigState,
@@ -104,14 +96,8 @@ export function EnginePicker({
     };
   }, [open, submenu.activeKey, menuGroupId]);
 
-  const acpProviders = useMemo(
-    () => providers.filter((p) => p.kind !== "api" && !p.hidden),
-    [providers]
-  );
-  const apiProviders = useMemo(
-    () => providers.filter((p) => p.kind === "api"),
-    [providers]
-  );
+  const acpProviders = useMemo(() => providers.filter((p) => p.kind !== "api" && !p.hidden), [providers]);
+  const apiProviders = useMemo(() => providers.filter((p) => p.kind === "api"), [providers]);
 
   const activeProvider = providers.find((p) => p.id === providerId);
   const isApiActive = activeProvider?.kind === "api";
@@ -143,11 +129,7 @@ export function EnginePicker({
   const effortLabel = activeThought?.name ?? null;
   const modeLabel = activeMode?.name ?? null;
 
-  const triggerPrimary = activeModel?.name
-    ? activeModel.name
-    : loadingConfig
-      ? "加载模型…"
-      : providerLabel;
+  const triggerPrimary = activeModel?.name ? activeModel.name : loadingConfig ? "加载模型…" : providerLabel;
   const fullTooltip = [
     providerLabel,
     activeModel?.name ?? null,
@@ -296,7 +278,7 @@ export function EnginePicker({
             >
               <span className="ec-engine-cell-label">思考强度</span>
               <span className="ec-engine-cell-value">
-                {thoughtLevels.length === 0 ? "不支持" : effortLabel ?? "默认"}
+                {thoughtLevels.length === 0 ? "不支持" : (effortLabel ?? "默认")}
               </span>
               <ChevronRight size={13} className="ec-engine-cell-chevron" />
             </button>
@@ -387,9 +369,7 @@ export function EnginePicker({
                         <span className="ec-engine-option-name">{p.label}</span>
                         <span className="ec-engine-option-desc">{p.vendor}</span>
                       </span>
-                      <span className="ec-engine-check">
-                        {isSelected ? <Check size={14} /> : null}
-                      </span>
+                      <span className="ec-engine-check">{isSelected ? <Check size={14} /> : null}</span>
                     </button>
                   );
                 })
@@ -422,9 +402,7 @@ export function EnginePicker({
                           <span className="ec-engine-option-name">{p.label}</span>
                           <span className="ec-engine-option-desc">{p.vendor}</span>
                         </span>
-                        <span className="ec-engine-check">
-                          {isSelected ? <Check size={14} /> : null}
-                        </span>
+                        <span className="ec-engine-check">{isSelected ? <Check size={14} /> : null}</span>
                       </button>
                     );
                   })}
@@ -491,13 +469,9 @@ export function EnginePicker({
                     >
                       <span className="ec-engine-option-copy">
                         <span className="ec-engine-option-name">{m.name}</span>
-                        {m.description && (
-                          <span className="ec-engine-option-desc">{m.description}</span>
-                        )}
+                        {m.description && <span className="ec-engine-option-desc">{m.description}</span>}
                       </span>
-                      <span className="ec-engine-check">
-                        {isSelected ? <Check size={14} /> : null}
-                      </span>
+                      <span className="ec-engine-check">{isSelected ? <Check size={14} /> : null}</span>
                     </button>
                   );
                 })
@@ -529,13 +503,9 @@ export function EnginePicker({
                     >
                       <span className="ec-engine-option-copy">
                         <span className="ec-engine-option-name">{t.name}</span>
-                        {t.description && (
-                          <span className="ec-engine-option-desc">{t.description}</span>
-                        )}
+                        {t.description && <span className="ec-engine-option-desc">{t.description}</span>}
                       </span>
-                      <span className="ec-engine-check">
-                        {isSelected ? <Check size={14} /> : null}
-                      </span>
+                      <span className="ec-engine-check">{isSelected ? <Check size={14} /> : null}</span>
                     </button>
                   );
                 })
@@ -567,13 +537,9 @@ export function EnginePicker({
                     >
                       <span className="ec-engine-option-copy">
                         <span className="ec-engine-option-name">{m.name}</span>
-                        {m.description && (
-                          <span className="ec-engine-option-desc">{m.description}</span>
-                        )}
+                        {m.description && <span className="ec-engine-option-desc">{m.description}</span>}
                       </span>
-                      <span className="ec-engine-check">
-                        {isSelected ? <Check size={14} /> : null}
-                      </span>
+                      <span className="ec-engine-check">{isSelected ? <Check size={14} /> : null}</span>
                     </button>
                   );
                 })

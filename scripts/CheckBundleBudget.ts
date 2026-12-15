@@ -1,0 +1,161 @@
+import { existsSync, readdirSync, statSync } from "node:fs";
+import { dirname, extname, join, relative, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const MIB = 1024 * 1024;
+const KIB = 1024;
+
+export const DESKTOP_BUNDLE_BUDGETS_BYTES: Record<string, number> = {
+  "dist/desktop/main.js": 5 * MIB,
+  "dist/desktop/CoreWorker.cjs": 4 * MIB,
+  "dist/desktop/CoreOfficeWorker.js": 2 * MIB,
+  "dist/desktop/speech-worker.cjs": 1.5 * MIB,
+  "dist/desktop/preload.cjs": 160 * KIB,
+  "dist/workspace-mcp/server.js": 2.5 * MIB,
+};
+
+export const MAX_SINGLE_UI_JS_CHUNK_BYTES = 2 * MIB;
+export const MAX_SINGLE_UI_CSS_CHUNK_BYTES = 850 * KIB;
+export const MAX_TOTAL_UI_ASSETS_BYTES = 14 * MIB;
+
+export interface BundleBudgetViolation {
+  file: string;
+  actualBytes: number;
+  limitBytes: number;
+  detail: string;
+}
+
+export interface BundleBudgetReport {
+  desktopBundles: Array<{ file: string; bytes: number; limitBytes: number }>;
+  uiTotalBytes: number;
+  uiLargestJs: { file: string; bytes: number } | null;
+  uiLargestCss: { file: string; bytes: number } | null;
+  violations: BundleBudgetViolation[];
+}
+
+function walkAssetFiles(dir: string, out: string[] = []): string[] {
+  if (!existsSync(dir)) return out;
+  for (const entry of readdirSync(dir, { withFileTypes: true }).sort((a, b) =>
+    a.name.localeCompare(b.name)
+  )) {
+    const full = join(dir, entry.name);
+    if (entry.isDirectory()) walkAssetFiles(full, out);
+    else if (!entry.name.endsWith(".map")) out.push(full);
+  }
+  return out;
+}
+
+export function checkBundleBudget(repoRoot: string): BundleBudgetReport {
+  const violations: BundleBudgetViolation[] = [];
+  const desktopBundles: Array<{ file: string; bytes: number; limitBytes: number }> = [];
+
+  for (const [relFile, limitBytes] of Object.entries(DESKTOP_BUNDLE_BUDGETS_BYTES)) {
+    const abs = join(repoRoot, relFile);
+    if (!existsSync(abs)) {
+      violations.push({
+        file: relFile,
+        actualBytes: 0,
+        limitBytes,
+        detail: `缺少构建产物 ${relFile}（请先运行 npm run build）`,
+      });
+      continue;
+    }
+    const bytes = statSync(abs).size;
+    desktopBundles.push({ file: relFile, bytes, limitBytes });
+    if (bytes > limitBytes) {
+      violations.push({
+        file: relFile,
+        actualBytes: bytes,
+        limitBytes,
+        detail: `体积 ${(bytes / KIB).toFixed(1)} KiB 超过预算上限 ${(limitBytes / KIB).toFixed(1)} KiB`,
+      });
+    }
+  }
+
+  const uiDir = join(repoRoot, "dist/ui");
+  if (!existsSync(join(uiDir, "index.html"))) {
+    violations.push({
+      file: "dist/ui/index.html",
+      actualBytes: 0,
+      limitBytes: 1,
+      detail: "缺少前端构建产物 dist/ui/index.html（请先运行 npm run build）",
+    });
+  }
+
+  const uiFiles = walkAssetFiles(uiDir);
+  let uiTotalBytes = 0;
+  let uiLargestJs: { file: string; bytes: number } | null = null;
+  let uiLargestCss: { file: string; bytes: number } | null = null;
+
+  for (const file of uiFiles) {
+    const rel = relative(repoRoot, file).replaceAll("\\", "/");
+    const bytes = statSync(file).size;
+    const ext = extname(file);
+    if (ext === ".js" || ext === ".css") {
+      uiTotalBytes += bytes;
+    }
+    if (ext === ".js") {
+      if (!uiLargestJs || bytes > uiLargestJs.bytes) uiLargestJs = { file: rel, bytes };
+      if (bytes > MAX_SINGLE_UI_JS_CHUNK_BYTES) {
+        violations.push({
+          file: rel,
+          actualBytes: bytes,
+          limitBytes: MAX_SINGLE_UI_JS_CHUNK_BYTES,
+          detail: `前端单 JS chunk ${(bytes / KIB).toFixed(1)} KiB 超过预算 ${(MAX_SINGLE_UI_JS_CHUNK_BYTES / KIB).toFixed(1)} KiB`,
+        });
+      }
+    } else if (ext === ".css") {
+      if (!uiLargestCss || bytes > uiLargestCss.bytes) uiLargestCss = { file: rel, bytes };
+      if (bytes > MAX_SINGLE_UI_CSS_CHUNK_BYTES) {
+        violations.push({
+          file: rel,
+          actualBytes: bytes,
+          limitBytes: MAX_SINGLE_UI_CSS_CHUNK_BYTES,
+          detail: `前端单 CSS chunk ${(bytes / KIB).toFixed(1)} KiB 超过预算 ${(MAX_SINGLE_UI_CSS_CHUNK_BYTES / KIB).toFixed(1)} KiB`,
+        });
+      }
+    }
+  }
+
+  if (uiTotalBytes > MAX_TOTAL_UI_ASSETS_BYTES) {
+    violations.push({
+      file: "dist/ui",
+      actualBytes: uiTotalBytes,
+      limitBytes: MAX_TOTAL_UI_ASSETS_BYTES,
+      detail: `前端 JS+CSS 总体积 ${(uiTotalBytes / MIB).toFixed(2)} MiB 超过预算 ${(MAX_TOTAL_UI_ASSETS_BYTES / MIB).toFixed(2)} MiB`,
+    });
+  }
+
+  return { desktopBundles, uiTotalBytes, uiLargestJs, uiLargestCss, violations };
+}
+
+const isMainEntry = process.argv[1] && resolve(process.argv[1]) === resolve(fileURLToPath(import.meta.url));
+
+if (isMainEntry) {
+  const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+  const report = checkBundleBudget(repoRoot);
+  if (report.violations.length > 0) {
+    console.error(`Bundle Budget Gate FAILED: ${report.violations.length} violation(s)`);
+    for (const v of report.violations) {
+      console.error(`  ${v.file}: ${v.detail}`);
+    }
+    process.exitCode = 1;
+  } else {
+    console.log(
+      JSON.stringify({
+        status: "ok",
+        desktopBundleCount: report.desktopBundles.length,
+        mainJsKiB: Math.round(
+          (report.desktopBundles.find((b) => b.file.endsWith("main.js"))?.bytes ?? 0) / KIB
+        ),
+        coreWorkerKiB: Math.round(
+          (report.desktopBundles.find((b) => b.file.endsWith("CoreWorker.cjs"))?.bytes ?? 0) / KIB
+        ),
+        uiTotalKiB: Math.round(report.uiTotalBytes / KIB),
+        largestUiJs: report.uiLargestJs
+          ? { file: report.uiLargestJs.file, kiB: Math.round(report.uiLargestJs.bytes / KIB) }
+          : null,
+      })
+    );
+  }
+}

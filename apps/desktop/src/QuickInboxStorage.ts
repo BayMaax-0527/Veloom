@@ -1,3 +1,4 @@
+import { veloomLogger } from "./VeloomLogger.js";
 import { createHash } from "node:crypto";
 import { lstatSync } from "node:fs";
 import { basename, extname, join, resolve } from "node:path";
@@ -5,7 +6,8 @@ import { sanitizeProjectDirName } from "../../../packages/shared/src/ProjectFile
 import { BackupFileTransaction, safeSegment, type FileChange } from "./BackupFiles.js";
 
 export const inboxDate = /^\d{4}-\d{2}-\d{2}$/;
-const assetPattern = /^assets\/(\d{4}-\d{2}-\d{2})\/(?:[a-f0-9]{64}|\d{6}-[a-f0-9]{6}-\d+)\.(?:png|jpe?g|webp|gif)$/i;
+const assetPattern =
+  /^assets\/(\d{4}-\d{2}-\d{2})\/(?:[a-f0-9]{64}|\d{6}-[a-f0-9]{6}-\d+)\.(?:png|jpe?g|webp|gif)$/i;
 const documentPattern = /^assets\/(\d{4}-\d{2}-\d{2})\/[a-f0-9]{64}\.(?:txt|pdf|docx|xlsx|pptx)$/;
 const locks = new Map<string, Promise<unknown>>();
 
@@ -13,7 +15,9 @@ export function withInboxLock<T>(dataDir: string, action: () => T | Promise<T>):
   const key = resolve(dataDir);
   const next = (locks.get(key) ?? Promise.resolve()).catch(() => {}).then(action);
   locks.set(key, next);
-  return next.finally(() => { if (locks.get(key) === next) locks.delete(key); });
+  return next.finally(() => {
+    if (locks.get(key) === next) locks.delete(key);
+  });
 }
 
 export function inboxScope(id: string): string {
@@ -52,7 +56,9 @@ export function inboxArchiveName(name: string): boolean {
 export function portableInboxPath(value: unknown, scope: string): string | undefined {
   if (typeof value !== "string") return;
   const path = value.replace(/\\/g, "/");
-  const match = path.match(/(?:^|\/)(inbox\/[a-zA-Z0-9._-]+\/(?:assets\/[^/]+\/[^/]+|\d{4}-\d{2}-\d{2}\.md))$/);
+  const match = path.match(
+    /(?:^|\/)(inbox\/[a-zA-Z0-9._-]+\/(?:assets\/[^/]+\/[^/]+|\d{4}-\d{2}-\d{2}\.md))$/
+  );
   const name = match?.[1] ?? `inbox/${scope}/${path}`;
   if (inboxArchiveName(name)) return name;
 }
@@ -65,24 +71,31 @@ export function managedAsset(date: string, bytes: Buffer, extension: string): st
 }
 
 // The first format has minute precision only. Keep matching it for backups and merged day files.
-const entryHeading = /^### \d{2}:\d{2}(?: · (?:工作|个人))? <!-- (cap_[a-f0-9]{12}) -->(?: <!-- at=([^\r\n]*?) -->)?[ \t]*\r?$/gm;
+const entryHeading =
+  /^### \d{2}:\d{2}(?: · (?:工作|个人))? <!-- (cap_[a-f0-9]{12}) -->(?: <!-- at=([^\r\n]*?) -->)?[ \t]*\r?$/gm;
 
 // A damaged closing comment is still a record boundary. Never append the following
 // personal text to a preceding work entry. Escape pasted examples of either form.
 const candidateHeading = /^###[ \t]+[^\r\n]*<!--[ \t]*cap_[^\r\n]*\r?$/gm;
 
 export function escapeCaptureHeadings(text: string) {
-  return text.replace(candidateHeading, heading => "\\" + heading)
+  return text
+    .replace(candidateHeading, (heading) => "\\" + heading)
     .replace(/^(?=!\[.*?\]\(assets\/|[-] (?:项目内文件|本地文件|已复制到项目目录))/gm, "\\");
 }
 
-export function dayEntries(markdown: string, strict = false): Array<{ id: string; at?: string; body: string }> {
+export function dayEntries(
+  markdown: string,
+  strict = false
+): Array<{ id: string; at?: string; body: string }> {
   const heads = [...markdown.matchAll(entryHeading)];
   if (strict && [...markdown.matchAll(candidateHeading)].length !== heads.length) {
     throw new Error("收集记录分隔不完整，暂不合并或归纳当日内容");
   }
   return heads.map((head, index) => ({
-    id: head[1], at: head[2], body: markdown.slice(head.index!, heads[index + 1]?.index ?? markdown.length),
+    id: head[1],
+    at: head[2],
+    body: markdown.slice(head.index!, heads[index + 1]?.index ?? markdown.length),
   }));
 }
 
@@ -96,27 +109,48 @@ export function documentSnapshotLabel(rel: string, origin: string): string {
   return " · 已留存附件快照：`" + rel + "` <!-- origin=" + origin + " -->";
 }
 
-export function mapDayAssets(markdown: string, date: string, replace: (rel: string) => string,
-  scope: "inbox" | "promote" = "inbox"): string {
-  const images = markdown.replace(/(!\[(?:\\.|[^\]\\\r\n])*\]\()(assets\/[^)\s]+)(\))/g, (match, start, rel, end) =>
-    inboxAsset(rel, date) ? start + replace(rel) + end : match);
-  const files = images.replace(/^(- (?:项目内文件|本地文件|已复制到项目目录)[^\r\n]*) · 已留存附件快照：`(assets\/[^\s`]+)` <!-- origin=([a-f0-9]{64}) -->$/gm,
+export function mapDayAssets(
+  markdown: string,
+  date: string,
+  replace: (rel: string) => string,
+  scope: "inbox" | "promote" = "inbox"
+): string {
+  const images = markdown.replace(
+    /(!\[(?:\\.|[^\]\\\r\n])*\]\()(assets\/[^)\s]+)(\))/g,
+    (match, start, rel, end) => (inboxAsset(rel, date) ? start + replace(rel) + end : match)
+  );
+  const files = images.replace(
+    /^(- (?:项目内文件|本地文件|已复制到项目目录)[^\r\n]*) · 已留存附件快照：`(assets\/[^\s`]+)` <!-- origin=([a-f0-9]{64}) -->$/gm,
     (line, description, rel, origin) => {
       if (!inboxAsset(rel, date)) return line;
       if (scope === "promote") return description + " · 已留存附件快照";
       return description + documentSnapshotLabel(replace(rel), origin);
-    });
-  return files.replace(/^(- (?:项目内文件|本地文件|已复制到项目目录)[^\r\n]*) · 已留存图片快照：`(assets\/[^\s`]+)`$/gm,
+    }
+  );
+  return files.replace(
+    /^(- (?:项目内文件|本地文件|已复制到项目目录)[^\r\n]*) · 已留存图片快照：`(assets\/[^\s`]+)`$/gm,
     (line, description, rel) => {
       if (!inboxAsset(rel, date)) return line;
       // Promoting a daily note never requests a second copy of a referenced local file.
       if (scope === "promote") return description + " · 已留存图片快照";
       return description + fileSnapshotLabel(replace(rel));
-    });
+    }
+  );
 }
 
-export function plannedFile(root: string, rel: string, contents: Buffer | string, createOnly = false): FileChange {
-  return { root, rel, contents: Buffer.isBuffer(contents) ? contents : Buffer.from(contents), executable: false, createOnly };
+export function plannedFile(
+  root: string,
+  rel: string,
+  contents: Buffer | string,
+  createOnly = false
+): FileChange {
+  return {
+    root,
+    rel,
+    contents: Buffer.isBuffer(contents) ? contents : Buffer.from(contents),
+    executable: false,
+    createOnly,
+  };
 }
 
 export async function commitInboxFiles(changes: FileChange[]): Promise<void> {
@@ -132,8 +166,8 @@ export async function commitInboxFiles(changes: FileChange[]): Promise<void> {
       if (!committed) tx.rollback();
       rolledBack = true;
     } finally {
-      if ((committed || rolledBack) && !await tx.cleanup(!committed)) {
-        console.warn("收集箱文件事务已结束，仍有暂存区未移入废纸篓");
+      if ((committed || rolledBack) && !(await tx.cleanup(!committed))) {
+        veloomLogger.warn("quick-inbox", "收集箱文件事务已结束，仍有暂存区未移入废纸篓");
       }
     }
   }
@@ -146,7 +180,10 @@ export function uniqueProjectName(root: string, proposed: string, reserved: Set<
   const stem = basename(name, extension);
   let sequence = 1;
   let candidate = name;
-  while (reserved.has(candidate.normalize("NFC").toLowerCase()) || lstatSync(join(root, candidate), { throwIfNoEntry: false })) {
+  while (
+    reserved.has(candidate.normalize("NFC").toLowerCase()) ||
+    lstatSync(join(root, candidate), { throwIfNoEntry: false })
+  ) {
     candidate = `${stem}-${++sequence}${extension}`;
   }
   reserved.add(candidate.normalize("NFC").toLowerCase());

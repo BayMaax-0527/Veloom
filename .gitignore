@@ -1,12 +1,38 @@
+# Dependencies & package managers
 node_modules/
+.npm/
+
+# Build & release outputs
 dist/
 out/
 release/
+*.tsbuildinfo
+
+# Runtime & test scratch directories
 .runtime/
+coverage/
+
+# Environment & secrets
 .env
 .env.*
+!.env.example
+
+# OS & editor metadata
 .DS_Store
+**/.DS_Store
+.AppleDouble
+.LSOverride
+Thumbs.db
+Desktop.ini
+.idea/
+*.swp
+*.swo
+
+# Logs, diagnostics & local databases
 *.log
+*.cpuprofile
+*.heapsnapshot
 *.sqlite
 *.sqlite-wal
 *.sqlite-shm
+*.sqlite.bak

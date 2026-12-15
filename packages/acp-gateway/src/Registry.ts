@@ -92,14 +92,10 @@ export function buildCliEnv(
   const base: NodeJS.ProcessEnv = { ...process.env };
   const pathKey =
     process.platform === "win32"
-      ? Object.keys(base).find((k) => k.toLowerCase() === "path") ?? "Path"
+      ? (Object.keys(base).find((k) => k.toLowerCase() === "path") ?? "Path")
       : "PATH";
   const extraList = (
-    Array.isArray(extraPathDirs)
-      ? extraPathDirs
-      : extraPathDirs
-        ? [extraPathDirs]
-        : []
+    Array.isArray(extraPathDirs) ? extraPathDirs : extraPathDirs ? [extraPathDirs] : []
   ).filter((d) => Boolean(d?.trim()) && isAbsolute(d.trim()));
   const existingPath = base[pathKey] ?? base.PATH ?? "";
   const pathParts = [
@@ -207,15 +203,13 @@ export async function resolveExecutable(
   const pathVal =
     probeEnv.PATH ??
     (process.platform === "win32"
-      ? Object.entries(probeEnv).find(([k]) => k.toLowerCase() === "path")?.[1] ?? ""
+      ? (Object.entries(probeEnv).find(([k]) => k.toLowerCase() === "path")?.[1] ?? "")
       : "");
   const pathDirs = pathVal
     .split(delimiter)
     .map((d) => d.trim())
     .filter((d) => Boolean(d) && isAbsolute(d));
-  const safeExtraDirs = extraDirs
-    .map((d) => d?.trim() ?? "")
-    .filter((d) => Boolean(d) && isAbsolute(d));
+  const safeExtraDirs = extraDirs.map((d) => d?.trim() ?? "").filter((d) => Boolean(d) && isAbsolute(d));
   const candidateDirs = Array.from(new Set([...pathDirs, ...safeExtraDirs, ...expandSearchBinDirs([])]));
 
   for (const dir of candidateDirs) {
@@ -343,11 +337,23 @@ export async function probeCliAuthStatus(
   if (provider.id === "codex") {
     const res = await runCliSafe(provider.cliPath, ["login", "status"], 5000, env);
     const out = stripAnsiAndSpinner(`${res.stdout}\n${res.stderr}`).trim();
-    const firstLine = out.split(/\r?\n/).find((l) => l.trim().length > 0)?.trim() || null;
+    const firstLine =
+      out
+        .split(/\r?\n/)
+        .find((l) => l.trim().length > 0)
+        ?.trim() || null;
     if (/logged\s+in|authenticated/i.test(out) && !/not\s+logged\s+in|unauthenticated/i.test(out)) {
-      return saveCache({ providerId: provider.id, authStatus: "authenticated", detail: firstLine, checkedAt });
+      return saveCache({
+        providerId: provider.id,
+        authStatus: "authenticated",
+        detail: firstLine,
+        checkedAt,
+      });
     }
-    if (/not\s+logged\s+in|unauthenticated|login\s+required/i.test(out) || (!res.ok && res.exitCode !== null)) {
+    if (
+      /not\s+logged\s+in|unauthenticated|login\s+required/i.test(out) ||
+      (!res.ok && res.exitCode !== null)
+    ) {
       return saveCache({
         providerId: provider.id,
         authStatus: "needs_login",
@@ -392,11 +398,24 @@ export async function probeCliAuthStatus(
   if (provider.id === "claude") {
     const res = await runCliSafe(provider.cliPath, ["auth", "status"], 5000, env);
     const out = stripAnsiAndSpinner(`${res.stdout}\n${res.stderr}`).trim();
-    if (/"loggedIn"\s*:\s*true|logged\s+in|authenticated/i.test(out) && !/"loggedIn"\s*:\s*false|not\s+logged/i.test(out)) {
-      return saveCache({ providerId: provider.id, authStatus: "authenticated", detail: "已登录 Claude 账号", checkedAt });
+    if (
+      /"loggedIn"\s*:\s*true|logged\s+in|authenticated/i.test(out) &&
+      !/"loggedIn"\s*:\s*false|not\s+logged/i.test(out)
+    ) {
+      return saveCache({
+        providerId: provider.id,
+        authStatus: "authenticated",
+        detail: "已登录 Claude 账号",
+        checkedAt,
+      });
     }
     if (/"loggedIn"\s*:\s*false|not\s+logged|unauthenticated/i.test(out)) {
-      return saveCache({ providerId: provider.id, authStatus: "needs_login", detail: "需要登录 Claude 账号", checkedAt });
+      return saveCache({
+        providerId: provider.id,
+        authStatus: "needs_login",
+        detail: "需要登录 Claude 账号",
+        checkedAt,
+      });
     }
     return saveCache({ providerId: provider.id, authStatus: "unknown", detail: null, checkedAt });
   }
@@ -405,10 +424,20 @@ export async function probeCliAuthStatus(
     const res = await runCliSafe(provider.cliPath, ["auth", "status"], 5000, env);
     const out = stripAnsiAndSpinner(`${res.stdout}\n${res.stderr}`).trim();
     if (/logged\s+in|authenticated/i.test(out) && !/not\s+logged|unauthenticated/i.test(out)) {
-      return saveCache({ providerId: provider.id, authStatus: "authenticated", detail: "已登录 GitHub Copilot", checkedAt });
+      return saveCache({
+        providerId: provider.id,
+        authStatus: "authenticated",
+        detail: "已登录 GitHub Copilot",
+        checkedAt,
+      });
     }
     if (/not\s+logged|unauthenticated|please\s+login/i.test(out)) {
-      return saveCache({ providerId: provider.id, authStatus: "needs_login", detail: "需要登录 GitHub 账号", checkedAt });
+      return saveCache({
+        providerId: provider.id,
+        authStatus: "needs_login",
+        detail: "需要登录 GitHub 账号",
+        checkedAt,
+      });
     }
     return saveCache({ providerId: provider.id, authStatus: "unknown", detail: null, checkedAt });
   }
@@ -574,7 +603,12 @@ export async function testSingleCliProvider(
 
   const verRes = await runCliSafe(cliPath, def.versionArgs, 6000, env);
   const cleaned = stripAnsiAndSpinner(verRes.stdout || verRes.stderr).trim();
-  const version = cleaned.split(/\r?\n/).find((l) => l.trim().length > 0)?.trim().slice(0, 80) || null;
+  const version =
+    cleaned
+      .split(/\r?\n/)
+      .find((l) => l.trim().length > 0)
+      ?.trim()
+      .slice(0, 80) || null;
 
   if (!verRes.ok && !version) {
     return {
@@ -809,7 +843,9 @@ export async function probeOfficialCliUsage(
           base.authStatus = authCheck.detail;
         }
         base.healthStatus = provider.ready ? "ok" : "warn";
-        base.healthSummary = provider.ready ? "官方 CLI 与 ACP 引擎均已就绪" : "已检测到 CLI，缺少 ACP 启动器";
+        base.healthSummary = provider.ready
+          ? "官方 CLI 与 ACP 引擎均已就绪"
+          : "已检测到 CLI，缺少 ACP 启动器";
         base.metrics = [
           ...(base.version ? [{ label: "CLI 版本", value: base.version }] : []),
           ...(base.authStatus ? [{ label: "登录状态", value: base.authStatus }] : []),

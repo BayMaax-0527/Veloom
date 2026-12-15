@@ -37,9 +37,9 @@ test("matchScopedMcpPermissionRequest approves Antigravity PascalCase ServerName
         },
       }),
       serverName,
-      allowed,
+      allowed
     ),
-    true,
+    true
   );
 
   // Rejects foreign MCP servers even if ToolName collides with allowed set
@@ -57,9 +57,9 @@ test("matchScopedMcpPermissionRequest approves Antigravity PascalCase ServerName
         },
       }),
       serverName,
-      allowed,
+      allowed
     ),
-    false,
+    false
   );
 
   // Rejects disallowed tools on the same server (e.g. Stage 2 tool called during Stage 1)
@@ -77,9 +77,9 @@ test("matchScopedMcpPermissionRequest approves Antigravity PascalCase ServerName
         },
       }),
       serverName,
-      allowed,
+      allowed
     ),
-    false,
+    false
   );
 
   // Rejects shell command injection and file-location spoofing
@@ -97,9 +97,9 @@ test("matchScopedMcpPermissionRequest approves Antigravity PascalCase ServerName
         },
       }),
       serverName,
-      allowed,
+      allowed
     ),
-    false,
+    false
   );
 
   assert.equal(
@@ -116,9 +116,9 @@ test("matchScopedMcpPermissionRequest approves Antigravity PascalCase ServerName
         },
       }),
       serverName,
-      allowed,
+      allowed
     ),
-    false,
+    false
   );
 
   // Preserves Codex lowercase server/tool and generic prefixed titles
@@ -131,9 +131,9 @@ test("matchScopedMcpPermissionRequest approves Antigravity PascalCase ServerName
         rawInput: { server: serverName, tool: "loom_list_clusters" },
       }),
       serverName,
-      allowed,
+      allowed
     ),
-    true,
+    true
   );
   assert.equal(
     matchScopedMcpPermissionRequest(
@@ -144,9 +144,9 @@ test("matchScopedMcpPermissionRequest approves Antigravity PascalCase ServerName
         title: `mcp__${serverName}__loom_list_clusters`,
       }),
       serverName,
-      allowed,
+      allowed
     ),
-    true,
+    true
   );
 
   // Supports snake_case server_name/tool_name and mcp_server/mcp_tool variants
@@ -159,9 +159,9 @@ test("matchScopedMcpPermissionRequest approves Antigravity PascalCase ServerName
         rawInput: { server_name: serverName, tool_name: "loom_upsert_doc" },
       }),
       serverName,
-      allowed,
+      allowed
     ),
-    true,
+    true
   );
   assert.equal(
     matchScopedMcpPermissionRequest(
@@ -172,9 +172,9 @@ test("matchScopedMcpPermissionRequest approves Antigravity PascalCase ServerName
         rawInput: { mcp_server: serverName, mcp_tool: "loom_list_clusters" },
       }),
       serverName,
-      allowed,
+      allowed
     ),
-    true,
+    true
   );
   // Rejects foreign server_name and snake_case shell_command injection
   assert.equal(
@@ -186,9 +186,9 @@ test("matchScopedMcpPermissionRequest approves Antigravity PascalCase ServerName
         rawInput: { server_name: "foreign-server", tool_name: "loom_upsert_doc" },
       }),
       serverName,
-      allowed,
+      allowed
     ),
-    false,
+    false
   );
   assert.equal(
     matchScopedMcpPermissionRequest(
@@ -199,9 +199,9 @@ test("matchScopedMcpPermissionRequest approves Antigravity PascalCase ServerName
         rawInput: { server_name: serverName, tool_name: "loom_upsert_doc", shell_command: "whoami" },
       }),
       serverName,
-      allowed,
+      allowed
     ),
-    false,
+    false
   );
 });
 
@@ -223,7 +223,7 @@ test("createAcpMcpApprovalTracker resolves Antigravity PascalCase ServerName/Too
         },
       },
     },
-    "sess-1",
+    "sess-1"
   );
   const req = makeReq({
     toolCallId: "agy-call-1",
@@ -274,7 +274,7 @@ test("createAcpMcpApprovalTracker resolves Antigravity PascalCase ServerName/Too
         },
       },
     },
-    "sess-1",
+    "sess-1"
   );
   const snakeResolved = tracker.resolveMcpApproval(
     makeReq({
@@ -287,7 +287,7 @@ test("createAcpMcpApprovalTracker resolves Antigravity PascalCase ServerName/Too
         tool_name: "loom_read_doc",
         tool_arguments: { docId: "doc_1" },
       },
-    }),
+    })
   );
   assert.ok(snakeResolved);
   assert.equal(snakeResolved.server, "veloom-workspace");
@@ -302,7 +302,7 @@ test("createAcpMcpApprovalTracker resolves Antigravity PascalCase ServerName/Too
       status: "pending",
       title: "MCP Tool loom_upsert_doc",
       rawInput: { custom_srv: "veloom", secret_body: "TOP_SECRET_VALUE" },
-    }),
+    })
   );
   assert.match(diag, /MCP Tool loom_upsert_doc/);
   assert.match(diag, /custom_srv, secret_body/);

@@ -1,29 +1,39 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { desktopOptions, exerciseDesktop } from "./fixtures/ReactDesktop.js";
-import { resolveEditedTodoDueAt, todoDueLabel, todoDueParts, todoOverdue } from "../packages/ui/src/components/TodoReviewHubHelpers.js";
-test("Date-only task presets do not invent a precise time or an 18:00 overdue warning",()=>{
-  for (const suffix of ["","T00:00:00","T18:00:00","T23:59:59"]) {
-    const due="2026-12-08"+suffix;
-    assert.deepEqual(todoDueParts(due),{date:"2026-12-08",time:""});
-    assert.equal(todoOverdue(due,new Date("2026-12-08T21:00:00").getTime()),false);
-    assert.equal(todoOverdue(due,new Date("2026-12-09T00:00:00").getTime()),true);
-    assert.equal(resolveEditedTodoDueAt(due,"2026-12-08",""),due);
+import {
+  resolveEditedTodoDueAt,
+  todoDueLabel,
+  todoDueParts,
+  todoOverdue,
+} from "../packages/ui/src/components/TodoReviewHubHelpers.js";
+test("Date-only task presets do not invent a precise time or an 18:00 overdue warning", () => {
+  for (const suffix of ["", "T00:00:00", "T18:00:00", "T23:59:59"]) {
+    const due = "2026-12-08" + suffix;
+    assert.deepEqual(todoDueParts(due), { date: "2026-12-08", time: "" });
+    assert.equal(todoOverdue(due, new Date("2026-12-08T21:00:00").getTime()), false);
+    assert.equal(todoOverdue(due, new Date("2026-12-09T00:00:00").getTime()), true);
+    assert.equal(resolveEditedTodoDueAt(due, "2026-12-08", ""), due);
   }
-  for (const time of ["00:00","09:05","18:00","23:59"]) {
-    const due=resolveEditedTodoDueAt(null,"2026-12-08",time)!;
-    assert.match(due,/[+-]\d\d:\d\d$/);
-    assert.equal(todoDueLabel(due),"2026-12-08 "+time);
-    assert.equal(todoOverdue(due,Date.parse(due)+1),true);
-    assert.equal(resolveEditedTodoDueAt(due,"2026-12-08",time),due);
-    assert.equal(todoDueParts(resolveEditedTodoDueAt(due,"2026-12-09",time)).time,time);
-    assert.equal(todoDueParts(resolveEditedTodoDueAt(due,"2026-12-08","")).time,"");
+  for (const time of ["00:00", "09:05", "18:00", "23:59"]) {
+    const due = resolveEditedTodoDueAt(null, "2026-12-08", time)!;
+    assert.match(due, /[+-]\d\d:\d\d$/);
+    assert.equal(todoDueLabel(due), "2026-12-08 " + time);
+    assert.equal(todoOverdue(due, Date.parse(due) + 1), true);
+    assert.equal(resolveEditedTodoDueAt(due, "2026-12-08", time), due);
+    assert.equal(todoDueParts(resolveEditedTodoDueAt(due, "2026-12-09", time)).time, time);
+    assert.equal(todoDueParts(resolveEditedTodoDueAt(due, "2026-12-08", "")).time, "");
   }
-  assert.throws(()=>resolveEditedTodoDueAt(null,"2026-02-31","09:10"),/日期/);
-  assert.equal(resolveEditedTodoDueAt(null,"","08:59"),null);
+  assert.throws(() => resolveEditedTodoDueAt(null, "2026-02-31", "09:10"), /日期/);
+  assert.equal(resolveEditedTodoDueAt(null, "", "08:59"), null);
 });
-test("The existing date and clock popovers create, re-open and remove an optional time without disturbing user notes", desktopOptions, async t=>{
-  const result=await exerciseDesktop<{due:string;notes:string;restored:string;cleared:string}>(t,`
+test(
+  "The existing date and clock popovers create, re-open and remove an optional time without disturbing user notes",
+  desktopOptions,
+  async (t) => {
+    const result = await exerciseDesktop<{ due: string; notes: string; restored: string; cleared: string }>(
+      t,
+      `
     import React from "react";
     import { createRoot } from "react-dom/client";
     import { flushAllAutoSaves } from "./packages/ui/src/components/AutoSaveRegistry";
@@ -61,9 +71,11 @@ test("The existing date and clock popovers create, re-open and remove an optiona
       if(!await flushAllAutoSaves("todo")) throw new Error("save blocked");
       return {due,restored,notes:item.notes,cleared:item.dueAt};
     };
-  `);
-  assert.equal(result.notes,"本人记录");
-  assert.equal(result.restored,"17:25");
-  assert.equal(todoDueParts(result.due).time,"17:25");
-  assert.equal(result.cleared,result.due.slice(0,10)+"T18:00:00");
-});
+  `
+    );
+    assert.equal(result.notes, "本人记录");
+    assert.equal(result.restored, "17:25");
+    assert.equal(todoDueParts(result.due).time, "17:25");
+    assert.equal(result.cleared, result.due.slice(0, 10) + "T18:00:00");
+  }
+);

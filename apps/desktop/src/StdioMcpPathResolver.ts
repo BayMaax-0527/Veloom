@@ -139,7 +139,7 @@ export function appendUniquePathDirs(
   if (cleanDirs.length === 0) return baseEnv;
   const pathKey =
     process.platform === "win32"
-      ? Object.keys(baseEnv).find((k) => k.toLowerCase() === "path") ?? "Path"
+      ? (Object.keys(baseEnv).find((k) => k.toLowerCase() === "path") ?? "Path")
       : "PATH";
   const existingPath = baseEnv[pathKey] ?? baseEnv.PATH ?? process.env.PATH ?? "";
   const existingParts = existingPath.split(delimiter).filter(Boolean);
@@ -282,7 +282,10 @@ function isRelativePathLike(value: string): boolean {
     value.startsWith("../") ||
     value.startsWith(".\\") ||
     value.startsWith("..\\") ||
-    (!isAbsolute(value) && (value.includes("/") || value.includes("\\")) && !value.includes("://") && !value.startsWith("-"))
+    (!isAbsolute(value) &&
+      (value.includes("/") || value.includes("\\")) &&
+      !value.includes("://") &&
+      !value.startsWith("-"))
   );
 }
 
@@ -394,7 +397,10 @@ export async function resolveStdioCommandFromRoots(params: {
     if (matchedRoot && !argExpanded) {
       if (isRelativePathLike(arg)) {
         const candidateArg = resolve(matchedRoot, arg);
-        if ((await isRealPathContainedInside(matchedRoot, candidateArg)) && ((await isExistingFile(candidateArg)) || (await isExistingDir(candidateArg)))) {
+        if (
+          (await isRealPathContainedInside(matchedRoot, candidateArg)) &&
+          ((await isExistingFile(candidateArg)) || (await isExistingDir(candidateArg)))
+        ) {
           arg = candidateArg;
           repaired = true;
         }
@@ -404,7 +410,10 @@ export async function resolveStdioCommandFromRoots(params: {
         const flagVal = arg.slice(eqIdx + 1);
         if (isRelativePathLike(flagVal)) {
           const candidateArg = resolve(matchedRoot, flagVal);
-          if ((await isRealPathContainedInside(matchedRoot, candidateArg)) && ((await isExistingFile(candidateArg)) || (await isExistingDir(candidateArg)))) {
+          if (
+            (await isRealPathContainedInside(matchedRoot, candidateArg)) &&
+            ((await isExistingFile(candidateArg)) || (await isExistingDir(candidateArg)))
+          ) {
             arg = `${flagPrefix}${candidateArg}`;
             repaired = true;
           }
@@ -460,10 +469,7 @@ export interface InspectedMcpManifestResult {
   binDirs: string[];
 }
 
-function extractMcpServerMap(
-  doc: unknown,
-  strictWrapper = false
-): Record<string, Record<string, unknown>> {
+function extractMcpServerMap(doc: unknown, strictWrapper = false): Record<string, Record<string, unknown>> {
   const result: Record<string, Record<string, unknown>> = Object.create(null);
   if (!isRecord(doc)) return result;
   const nested = isRecord(doc.mcpServers)
@@ -531,7 +537,9 @@ export async function inspectMcpConfigObject(
     }
 
     const candidateRoots = Array.from(
-      new Set([options.pluginRoot, options.baseDir].filter((d): d is string => Boolean(d)).map((d) => resolve(d)))
+      new Set(
+        [options.pluginRoot, options.baseDir].filter((d): d is string => Boolean(d)).map((d) => resolve(d))
+      )
     );
     const resolution = await resolveStdioCommandFromRoots({
       rawCommand,

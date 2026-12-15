@@ -63,7 +63,9 @@ export async function buildPromptBlocks(
           data: att.dataBase64,
         });
       } else if (!validMime) {
-        refLines.push(`[图片文件（模型不直接支持该图像编码 ${att.mimeType || "unknown"}）：${att.relativePath || att.name}]`);
+        refLines.push(
+          `[图片文件（模型不直接支持该图像编码 ${att.mimeType || "unknown"}）：${att.relativePath || att.name}]`
+        );
       }
     } else if (att.kind === "file" && att.path) {
       const remainingBudget = Math.max(0, MAX_CHAT_IMAGES_PER_MESSAGE - imageBlocks.length);

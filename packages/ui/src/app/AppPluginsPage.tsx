@@ -1,4 +1,3 @@
-
 import { saveBeforeLoomScopeChange } from "../components/LoomEditorSaves.js";
 import { PluginsWorkbenchView } from "../components/PluginsWorkbenchView.js";
 import type { AppState } from "./UseAppState.js";
@@ -10,7 +9,9 @@ export function AppPluginsPage({ app }: { app: AppState }) {
       {ext.extensionError && (
         <div role="alert" className="error-banner">
           本地扩展读取失败：{ext.extensionError}{" "}
-          <button type="button" onClick={() => void ext.reloadExtensions().catch(() => {})}>重试</button>
+          <button type="button" onClick={() => void ext.reloadExtensions().catch(() => {})}>
+            重试
+          </button>
         </div>
       )}
       <PluginsWorkbenchView

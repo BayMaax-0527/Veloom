@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
+import { t } from "@veloom/shared";
 import { Button } from "../primitives/Button.js";
 
 export interface ConfirmDialogOptions {
@@ -63,7 +64,10 @@ export function ConfirmDialogHost() {
     >
       <Dialog.Portal>
         <Dialog.Overlay className="vl-confirm-mask" />
-        <Dialog.Content className="vl-confirm-panel" aria-describedby={pending?.description ? "vl-confirm-desc" : undefined}>
+        <Dialog.Content
+          className="vl-confirm-panel"
+          aria-describedby={pending?.description ? "vl-confirm-desc" : undefined}
+        >
           <Dialog.Title className="vl-confirm-title">{pending?.title ?? ""}</Dialog.Title>
           {pending?.description && (
             <Dialog.Description id="vl-confirm-desc" className="vl-confirm-desc">
@@ -72,14 +76,14 @@ export function ConfirmDialogHost() {
           )}
           <div className="vl-confirm-actions">
             <Button variant="ghost" size="md" onClick={() => settle(false)}>
-              {pending?.cancelLabel ?? "取消"}
+              {pending?.cancelLabel ?? t("common.cancel")}
             </Button>
             <Button
               variant={pending?.tone === "danger" ? "danger" : "primary"}
               size="md"
               onClick={() => settle(true)}
             >
-              {pending?.confirmLabel ?? "确定"}
+              {pending?.confirmLabel ?? t("common.confirm")}
             </Button>
           </div>
         </Dialog.Content>

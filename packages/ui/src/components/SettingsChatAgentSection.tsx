@@ -135,11 +135,7 @@ export function SettingsChatAgentSection({
             <p>新建会话与定时任务默认使用的模型服务，可在会话输入框随时临时切换。</p>
           </div>
           {onOpenProviders && (
-            <button
-              type="button"
-              className="vl-modal-text-btn"
-              onClick={() => onOpenProviders()}
-            >
+            <button type="button" className="vl-modal-text-btn" onClick={() => onOpenProviders()}>
               <span>管理模型服务</span>
               <ArrowUpRight size={12} />
             </button>
@@ -209,11 +205,9 @@ export function SettingsChatAgentSection({
             <select
               className="text-input vl-settings-select"
               aria-label="默认模型"
-              disabled={loadingDefaultCfg || !(defaultProviderCfg?.models.length)}
+              disabled={loadingDefaultCfg || !defaultProviderCfg?.models.length}
               value={preferences.defaultModelId ?? ""}
-              onChange={(e) =>
-                void onUpdatePreferences({ defaultModelId: e.target.value || null })
-              }
+              onChange={(e) => void onUpdatePreferences({ defaultModelId: e.target.value || null })}
             >
               <option value="">
                 {defaultProviderCfg?.currentModelId
@@ -243,9 +237,7 @@ export function SettingsChatAgentSection({
                 className="text-input vl-settings-select"
                 aria-label="默认思考强度"
                 value={preferences.defaultThoughtLevel ?? ""}
-                onChange={(e) =>
-                  void onUpdatePreferences({ defaultThoughtLevel: e.target.value || null })
-                }
+                onChange={(e) => void onUpdatePreferences({ defaultThoughtLevel: e.target.value || null })}
               >
                 <option value="">使用引擎默认档位</option>
                 {defaultThoughtLevels.map((lvl) => (
@@ -297,7 +289,10 @@ export function SettingsChatAgentSection({
           <p>自动注入每一次新对话的系统上下文中，适用于所有直连 API 与本机 CLI 引擎。</p>
         </header>
         <div className="vl-settings-list">
-          <div className="vl-settings-row" style={{ flexDirection: "column", alignItems: "stretch", gap: 10 }}>
+          <div
+            className="vl-settings-row"
+            style={{ flexDirection: "column", alignItems: "stretch", gap: 10 }}
+          >
             <div className="vl-settings-preset-chips">
               {INSTRUCTION_PRESETS.map((preset) => {
                 const isActive = instructions.trim() === preset.text;
@@ -428,7 +423,15 @@ export function SettingsChatAgentSection({
                 长对话自动压缩与 <code>/compact</code> 手动浓缩时优先使用的轻量直连 API 模型，兼顾速度与成本。
               </p>
             </div>
-            <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: 6, flexShrink: 0 }}>
+            <div
+              style={{
+                display: "flex",
+                flexDirection: "column",
+                alignItems: "flex-end",
+                gap: 6,
+                flexShrink: 0,
+              }}
+            >
               <select
                 className="text-input vl-settings-select"
                 aria-label="对话摘要与压缩引擎"
@@ -458,9 +461,7 @@ export function SettingsChatAgentSection({
                     className="text-input vl-settings-select"
                     aria-label="对话摘要与压缩模型"
                     value={preferences.summaryModelId ?? ""}
-                    onChange={(e) =>
-                      void onUpdatePreferences({ summaryModelId: e.target.value || null })
-                    }
+                    onChange={(e) => void onUpdatePreferences({ summaryModelId: e.target.value || null })}
                   >
                     <option value="">使用该通道默认模型（{matchedProfile.defaultModel}）</option>
                     {matchedProfile.models.map((m) => (

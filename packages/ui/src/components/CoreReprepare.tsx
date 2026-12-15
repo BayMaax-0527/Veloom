@@ -21,124 +21,267 @@ interface Props {
 }
 
 function DraftDiff({ before, after, reversing }: { before: string; after: string; reversing?: boolean }) {
-  const parts = useMemo(() => diffLines(before + "\n", after + "\n", { timeout: 80 }) ?? [
-    { value: before + "\n", removed: true, added: false }, { value: after, added: true, removed: false },
-  ], [before, after]);
-  return <>
-    <small>{reversing ? "红色是当前文字，绿色是撤销后将恢复的文字。" :
-      before === after ? "两版文字相同，仍需核对本次依据。" : "红色为旧稿，绿色为新内容。"}</small>
-    <div className="lc-diff" aria-label="稿件差异">{parts.map((part, i) => {
-      if (part.added) return <ins key={i} className="tl-diff-line is-add lc-add">{part.value}</ins>;
-      if (part.removed) return <del key={i} className="tl-diff-line is-del lc-del">{part.value}</del>;
-      return <span key={i}>{part.value}</span>;
-    })}</div>
-  </>;
+  const parts = useMemo(
+    () =>
+      diffLines(before + "\n", after + "\n", { timeout: 80 }) ?? [
+        { value: before + "\n", removed: true, added: false },
+        { value: after, added: true, removed: false },
+      ],
+    [before, after]
+  );
+  return (
+    <>
+      <small>
+        {reversing
+          ? "红色是当前文字，绿色是撤销后将恢复的文字。"
+          : before === after
+            ? "两版文字相同，仍需核对本次依据。"
+            : "红色为旧稿，绿色为新内容。"}
+      </small>
+      <div className="lc-diff" aria-label="稿件差异">
+        {parts.map((part, i) => {
+          if (part.added)
+            return (
+              <ins key={i} className="tl-diff-line is-add lc-add">
+                {part.value}
+              </ins>
+            );
+          if (part.removed)
+            return (
+              <del key={i} className="tl-diff-line is-del lc-del">
+                {part.value}
+              </del>
+            );
+          return <span key={i}>{part.value}</span>;
+        })}
+      </div>
+    </>
+  );
 }
 
 export function matchingEdits(doc: CoreDocument, p: CoreProposal, history: CoreRevision[]) {
   if (doc.status === "restricted" || !p.previousRevision) return [];
-  const entries = history.filter(v => v.id === doc.id && v.author === "human" && v.revision <= doc.revision &&
-    v.editedPreview?.id === p.id && v.editedPreview.target === p.target);
-  if (!entries.some(v => v.revision === p.previousRevision)) return [];
-  return entries.map((v, index) => ({
-    revision: v.revision,
-    preview: previewChange(entries, index)!,
-  })).reverse();
+  const entries = history.filter(
+    (v) =>
+      v.id === doc.id &&
+      v.author === "human" &&
+      v.revision <= doc.revision &&
+      v.editedPreview?.id === p.id &&
+      v.editedPreview.target === p.target
+  );
+  if (!entries.some((v) => v.revision === p.previousRevision)) return [];
+  return entries
+    .map((v, index) => ({
+      revision: v.revision,
+      preview: previewChange(entries, index)!,
+    }))
+    .reverse();
 }
 
 /** A preview is scoped to one request and target, even when a host keeps the old card mounted. */
 export function sameProposal(doc: CoreDocument, p: CoreProposal) {
-  const list = doc.proposals.filter(item => item.id === p.id);
+  const list = doc.proposals.filter((item) => item.id === p.id);
   const current = list[0];
-  return list.length === 1 && current.request === p.request && current.kind === p.kind &&
-    current.target === p.target && current.targetRef === p.targetRef && current.title === p.title &&
-    current.state === p.state && current.edited === p.edited && current.body === p.body &&
-    current.previousRevision === p.previousRevision && current.risk === p.risk &&
-    current.refs.length === p.refs.length && current.refs.every((ref, i) => ref === p.refs[i]);
+  return (
+    list.length === 1 &&
+    current.request === p.request &&
+    current.kind === p.kind &&
+    current.target === p.target &&
+    current.targetRef === p.targetRef &&
+    current.title === p.title &&
+    current.state === p.state &&
+    current.edited === p.edited &&
+    current.body === p.body &&
+    current.previousRevision === p.previousRevision &&
+    current.risk === p.risk &&
+    current.refs.length === p.refs.length &&
+    current.refs.every((ref, i) => ref === p.refs[i])
+  );
 }
 
 function supportsUndo(doc: CoreDocument, p: CoreProposal) {
-  if (doc.status !== "current" || doc.pendingStage || p.state !== "preview" || !p.edited || !p.previousRevision ||
-      !["draft", "plan", "document"].includes(p.kind) || !p.request || p.replacement !== undefined ||
-      !p.refs.length || !p.refs.every(ref => doc.evidence.some(e => e.id === ref))) return false;
+  if (
+    doc.status !== "current" ||
+    doc.pendingStage ||
+    p.state !== "preview" ||
+    !p.edited ||
+    !p.previousRevision ||
+    !["draft", "plan", "document"].includes(p.kind) ||
+    !p.request ||
+    p.replacement !== undefined ||
+    !p.refs.length ||
+    !p.refs.every((ref) => doc.evidence.some((e) => e.id === ref))
+  )
+    return false;
   if (p.kind === "draft") return !!p.target && !!p.targetRef && p.refs.includes(p.targetRef);
-  return !p.target && !p.targetRef || p.kind === "plan" && !!p.target && !!p.targetRef && p.refs.includes(p.targetRef);
+  return (
+    (!p.target && !p.targetRef) ||
+    (p.kind === "plan" && !!p.target && !!p.targetRef && p.refs.includes(p.targetRef))
+  );
 }
 
 // The previousRevision projection names the latest readable manual edit. Old snapshots
 // can be out of logical order or lack "before". Inferred text is for comparison only.
 export function previewUndo(doc: CoreDocument, p: CoreProposal, entries: CoreRevision[]) {
   if (!sameProposal(doc, p) || !supportsUndo(doc, p)) return;
-  if (entries.some((v, i) => v.id !== doc.id || i > 0 && v.revision <= entries[i - 1].revision)) return;
+  if (entries.some((v, i) => v.id !== doc.id || (i > 0 && v.revision <= entries[i - 1].revision))) return;
   const latest = entries.at(-1);
-  if (!latest || latest.revision !== doc.revision || latest.title !== doc.title ||
-      latest.body !== doc.body || latest.author !== doc.author) return;
-  const index = entries.findIndex(v => v.revision === p.previousRevision);
+  if (
+    !latest ||
+    latest.revision !== doc.revision ||
+    latest.title !== doc.title ||
+    latest.body !== doc.body ||
+    latest.author !== doc.author
+  )
+    return;
+  const index = entries.findIndex((v) => v.revision === p.previousRevision);
   const change = entries[index];
   const edit = change?.editedPreview;
-  if (!edit || change.author !== "human" || edit.id !== p.id || edit.target !== p.target ||
-      edit.title !== p.title || edit.body !== p.body || typeof edit.before !== "string" ||
-      edit.before === edit.body || edit.before.length > 30000) return;
+  if (
+    !edit ||
+    change.author !== "human" ||
+    edit.id !== p.id ||
+    edit.target !== p.target ||
+    edit.title !== p.title ||
+    edit.body !== p.body ||
+    typeof edit.before !== "string" ||
+    edit.before === edit.body ||
+    edit.before.length > 30000
+  )
+    return;
   // Do not jump a withdrawn revision, a later edit of this preview, or a changed basis.
   const tail = entries.slice(index);
-  if (tail.some((item, i) => item.revision !== change.revision + i ||
-      i > 0 && (item.author !== "human" || item.editedPreview?.id === p.id))) return;
+  if (
+    tail.some(
+      (item, i) =>
+        item.revision !== change.revision + i ||
+        (i > 0 && (item.author !== "human" || item.editedPreview?.id === p.id))
+    )
+  )
+    return;
   return { revision: change.revision, before: edit.before };
 }
 
-function PlanReview({p,locked,save}:{p:CoreProposal;locked:boolean;save:(accept:number[])=>void}) {
-  const review=useMemo(()=>planReview(p.body,p.replacement!),[p.body,p.replacement]);
-  const [choices,setChoices]=useState<Map<number,boolean>>(()=>new Map());
-  const {changes}=review;
-  const accept=changes.filter(c=>choices.get(c.index)).map(c=>c.index);
-  const complete=choices.size===changes.length;
-  const valid=review.select(accept);
-  const all=(value:boolean)=>setChoices(new Map(changes.map(c=>[c.index,value])));
-  const set=(index:number,value?:boolean)=>setChoices(old=>{
-    const next=new Map(old);
-    if (value===undefined) next.delete(index);
-    else next.set(index,value);
-    return next;
-  });
-  return <>
-    <div className="lc-bar lc-plan-decisions">
-      <small role="status">{choices.size} / {changes.length} 处已核对</small>
-      <div className="lc-row">
-        <button type="button" className="vl-modal-pill-btn" disabled={locked} onClick={()=>all(true)}>全部采纳</button>
-        <button type="button" className="vl-modal-pill-btn" disabled={locked} onClick={()=>all(false)}>全部保留</button>
+function PlanReview({
+  p,
+  locked,
+  save,
+}: {
+  p: CoreProposal;
+  locked: boolean;
+  save: (accept: number[]) => void;
+}) {
+  const review = useMemo(() => planReview(p.body, p.replacement!), [p.body, p.replacement]);
+  const [choices, setChoices] = useState<Map<number, boolean>>(() => new Map());
+  const { changes } = review;
+  const accept = changes.filter((c) => choices.get(c.index)).map((c) => c.index);
+  const complete = choices.size === changes.length;
+  const valid = review.select(accept);
+  const all = (value: boolean) => setChoices(new Map(changes.map((c) => [c.index, value])));
+  const set = (index: number, value?: boolean) =>
+    setChoices((old) => {
+      const next = new Map(old);
+      if (value === undefined) next.delete(index);
+      else next.set(index, value);
+      return next;
+    });
+  return (
+    <>
+      <div className="lc-bar lc-plan-decisions">
+        <small role="status">
+          {choices.size} / {changes.length} 处已核对
+        </small>
+        <div className="lc-row">
+          <button type="button" className="vl-modal-pill-btn" disabled={locked} onClick={() => all(true)}>
+            全部采纳
+          </button>
+          <button type="button" className="vl-modal-pill-btn" disabled={locked} onClick={() => all(false)}>
+            全部保留
+          </button>
+        </div>
       </div>
-    </div>
-    {changes.map(({index,section,before,after})=>{
-      const choice=choices.get(index);
-      const same=section===changes[index-1]?.section;
-      const why=!same && p.planReasons?.find(r=>r.section===section)?.why;
-      return <section className="lc-plan-change" aria-label={section+"变更 "+(index+1)} key={index}>
-        <div className="lc-bar">
-          <b>{section}{changes.filter(c=>c.section===section).length>1 &&
-            " · "+changes.slice(0,index+1).filter(c=>c.section===section).length}</b>
-          <div className="lc-row">
-            {choice===undefined ? <>
-              <button type="button" className="vl-modal-pill-btn" disabled={locked} onClick={()=>set(index,true)}>采纳</button>
-              <button type="button" className="vl-modal-pill-btn" disabled={locked} onClick={()=>set(index,false)}>保留原文</button>
-            </> : <>
-              <small>{choice ? "已采纳" : "已保留"}</small>
-              <button type="button" className="vl-modal-pill-btn" disabled={locked} onClick={()=>set(index)}>撤销</button>
-            </>}
-          </div>
-        </div>
-        <div className="lc-diff">
-          {before && <del className="tl-diff-line is-del lc-del" aria-label="我的原文">{before}</del>}
-          {after && <ins className="tl-diff-line is-add lc-add" aria-label="AI 建议">{after}</ins>}
-        </div>
-        {why && <small>{why}</small>}
-      </section>;
-    })}
-    <div className="lc-bar">
-      <small>{!valid ? "选择后有空段，请核对。" : complete ? "仅更新这份方案，原稿保留在历史中。" : "核对后保存，未改动的原文会保留。"}</small>
-      <button type="button" className="vl-modal-pill-btn is-primary lc-primary"
-        disabled={locked || !complete || !valid} onClick={()=>save(accept)}>保存方案</button>
-    </div>
-  </>;
+      {changes.map(({ index, section, before, after }) => {
+        const choice = choices.get(index);
+        const same = section === changes[index - 1]?.section;
+        const why = !same && p.planReasons?.find((r) => r.section === section)?.why;
+        return (
+          <section className="lc-plan-change" aria-label={section + "变更 " + (index + 1)} key={index}>
+            <div className="lc-bar">
+              <b>
+                {section}
+                {changes.filter((c) => c.section === section).length > 1 &&
+                  " · " + changes.slice(0, index + 1).filter((c) => c.section === section).length}
+              </b>
+              <div className="lc-row">
+                {choice === undefined ? (
+                  <>
+                    <button
+                      type="button"
+                      className="vl-modal-pill-btn"
+                      disabled={locked}
+                      onClick={() => set(index, true)}
+                    >
+                      采纳
+                    </button>
+                    <button
+                      type="button"
+                      className="vl-modal-pill-btn"
+                      disabled={locked}
+                      onClick={() => set(index, false)}
+                    >
+                      保留原文
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <small>{choice ? "已采纳" : "已保留"}</small>
+                    <button
+                      type="button"
+                      className="vl-modal-pill-btn"
+                      disabled={locked}
+                      onClick={() => set(index)}
+                    >
+                      撤销
+                    </button>
+                  </>
+                )}
+              </div>
+            </div>
+            <div className="lc-diff">
+              {before && (
+                <del className="tl-diff-line is-del lc-del" aria-label="我的原文">
+                  {before}
+                </del>
+              )}
+              {after && (
+                <ins className="tl-diff-line is-add lc-add" aria-label="AI 建议">
+                  {after}
+                </ins>
+              )}
+            </div>
+            {why && <small>{why}</small>}
+          </section>
+        );
+      })}
+      <div className="lc-bar">
+        <small>
+          {!valid
+            ? "选择后有空段，请核对。"
+            : complete
+              ? "仅更新这份方案，原稿保留在历史中。"
+              : "核对后保存，未改动的原文会保留。"}
+        </small>
+        <button
+          type="button"
+          className="vl-modal-pill-btn is-primary lc-primary"
+          disabled={locked || !complete || !valid}
+          onClick={() => save(accept)}
+        >
+          保存方案
+        </button>
+      </div>
+    </>
+  );
 }
 
 function Review({ doc, proposal: p, disabled, run, onRefresh, onWriting, standalone }: Props) {
@@ -159,10 +302,19 @@ function Review({ doc, proposal: p, disabled, run, onRefresh, onWriting, standal
   const mustRefresh = applied || outdated;
   const held = p.edited && p.state === "changed";
   const ready = held && doc.status === "current" && !doc.pendingStage && !!p.replacement?.trim();
-  const canAdjust=p.kind==="plan" && !p.target && !p.targetRef && !!p.body.trim() && p.body.length<=2400 && supportsUndo(doc,p);
-  const selecting=ready && p.kind==="plan" && !p.target && !p.targetRef && p.replacement!==p.body;
-  const canUpdate = !ready && doc.status !== "history" && (held || p.state === "pending" || p.kind === "patch" && p.state === "changed");
-  const viewed = history.find(v => v.revision === version);
+  const canAdjust =
+    p.kind === "plan" &&
+    !p.target &&
+    !p.targetRef &&
+    !!p.body.trim() &&
+    p.body.length <= 2400 &&
+    supportsUndo(doc, p);
+  const selecting = ready && p.kind === "plan" && !p.target && !p.targetRef && p.replacement !== p.body;
+  const canUpdate =
+    !ready &&
+    doc.status !== "history" &&
+    (held || p.state === "pending" || (p.kind === "patch" && p.state === "changed"));
+  const viewed = history.find((v) => v.revision === version);
   const changed = viewed && viewed.preview.body !== p.body;
 
   const reversing = undo && viewed?.revision === undo.revision && !changed && supportsUndo(doc, p);
@@ -193,8 +345,11 @@ function Review({ doc, proposal: p, disabled, run, onRefresh, onWriting, standal
     else if (p.previousRevision) void act("history");
   }, [standalone, ready, p.previousRevision]);
 
-  async function act(action: "history" | "update" | "apply" | "refresh" | "undo" | "adjust",accept?:number[]) {
-    if (working.current || disabled || !active.current || mustRefresh && action !== "refresh") return;
+  async function act(
+    action: "history" | "update" | "apply" | "refresh" | "undo" | "adjust",
+    accept?: number[]
+  ) {
+    if (working.current || disabled || !active.current || (mustRefresh && action !== "refresh")) return;
     if (action === "undo" && (!reversing || !undo)) return;
     working.current = true;
     let writing = false;
@@ -204,7 +359,11 @@ function Review({ doc, proposal: p, disabled, run, onRefresh, onWriting, standal
     const seq = ++sequence.current;
     try {
       if (action === "history") {
-        if (history.length) { setHistory([]); setUndo(undefined); return; }
+        if (history.length) {
+          setHistory([]);
+          setUndo(undefined);
+          return;
+        }
         const entries = await window.veloom.loom2.core.history(doc.id);
         if (seq !== sequence.current || !active.current) return;
         const edits = matchingEdits(doc, p, entries);
@@ -219,7 +378,7 @@ function Review({ doc, proposal: p, disabled, run, onRefresh, onWriting, standal
         if (active.current) setOutdated(false);
         return;
       }
-      if (!await flushAllAutoSaves(standalone ? "todo" : "loom")) throw new Error("请先处理未保存的修改。");
+      if (!(await flushAllAutoSaves(standalone ? "todo" : "loom"))) throw new Error("请先处理未保存的修改。");
       if (seq !== sequence.current || !active.current) return;
       if (action === "update") {
         await run();
@@ -228,19 +387,22 @@ function Review({ doc, proposal: p, disabled, run, onRefresh, onWriting, standal
       }
       const core = window.veloom.loom2.core;
       const base = { id: doc.id, revision: doc.revision, proposal: p.id };
-      if (action==="adjust") {
+      if (action === "adjust") {
         if (!canAdjust) return;
-        writing=true;
+        writing = true;
         onWriting?.(true);
-        const saved=await core.editPreview(requestFor(ticket,{...base,adjustPlan:true as const}));
+        const saved = await core.editPreview(requestFor(ticket, { ...base, adjustPlan: true as const }));
         try {
-          const current=(await core.overview()).documents.find(d=>d.id===doc.id);
-          if (!current?.recheck || current.revision!==saved.revision) throw Error("依据已变化，请更新脉络后再看。");
+          const current = (await core.overview()).documents.find((d) => d.id === doc.id);
+          if (!current?.recheck || current.revision !== saved.revision)
+            throw Error("依据已变化，请更新脉络后再看。");
           await recheckSaved(current.recheck);
           pushFloatingToast("已核对方案，手改原文已保留。");
         } catch (e) {
-          pushFloatingToast(formatIpcError(e,"核对未完成，手改原文已保留。"),{tone:"error"});
-        } finally { await onRefresh?.(); }
+          pushFloatingToast(formatIpcError(e, "核对未完成，手改原文已保留。"), { tone: "error" });
+        } finally {
+          await onRefresh?.();
+        }
         return;
       }
       if (action === "undo") {
@@ -250,9 +412,10 @@ function Review({ doc, proposal: p, disabled, run, onRefresh, onWriting, standal
           throw new Error("版本或授权已变化，请刷新后重新核对手改记录。");
         }
       } else if (!ready || !compare) return;
-      const input = action === "undo" && undo
-        ? requestFor(ticket, { ...base, body: undo.before })
-        : requestFor(ticket, { ...base, reprepare: true as const,...(accept ? {accept}:{}) });
+      const input =
+        action === "undo" && undo
+          ? requestFor(ticket, { ...base, body: undo.before })
+          : requestFor(ticket, { ...base, reprepare: true as const, ...(accept ? { accept } : {}) });
       writing = true;
       onWriting?.(true);
       const saved = await core.editPreview(input);
@@ -261,8 +424,11 @@ function Review({ doc, proposal: p, disabled, run, onRefresh, onWriting, standal
       setHistory([]);
       setUndo(undefined);
       setNotice("已保存 v" + saved.revision + "，旧稿仍在历史中。");
-      try { await onRefresh?.(); }
-      catch { if (active.current) setError("已保存，暂未能刷新事项。"); }
+      try {
+        await onRefresh?.();
+      } catch {
+        if (active.current) setError("已保存，暂未能刷新事项。");
+      }
     } catch (e) {
       if (!active.current) return;
       const message = formatIpcError(e, "操作失败，请重试。");
@@ -280,85 +446,221 @@ function Review({ doc, proposal: p, disabled, run, onRefresh, onWriting, standal
     }
   }
 
-  const reviewing=ready && !mustRefresh && compare && selecting && <div className="lc-reprepare-review">
-    <b>我的原文与 AI 建议 · v{doc.revision}</b>
-    <small className="lc-reprepare-risk">方案可能包含敏感信息，请核对外发范围。</small>
-    {!p.planReasons?.length && p.why && <small>{p.why}</small>}
-    <PlanReview p={p} locked={locked} save={accept=>void act("apply",accept)}/>
-  </div>;
-  return <>
-    {canAdjust && !mustRefresh && <button className="vl-modal-pill-btn" type="button" disabled={locked}
-      title="只核对这份方案，可调用所选模型。调整建议由你决定是否采纳。" onClick={()=>void act("adjust")}>按我的修改联动调整</button>}
-    {ready && (!standalone || !compare) && !mustRefresh && <button className="vl-modal-pill-btn" type="button" disabled={locked} aria-expanded={compare} onClick={() => {
-      setHistory([]);
-      setUndo(undefined);
-      setCompare(!compare);
-    }}>{compare ? "收起对比" : "比较并重新准备"}</button>}
-    {canUpdate && !mustRefresh && <button className="vl-modal-pill-btn" type="button" disabled={locked} onClick={() => void act("update")}>
-      更新依据并重新准备
-    </button>}
-    {!!p.previousRevision && (!standalone || !viewed && !pending) && !mustRefresh && <button className="vl-modal-pill-btn" type="button" aria-expanded={!!viewed} disabled={locked} onClick={() => {
-      setCompare(false);
-      void act("history");
-    }}><History size={14}/>{viewed ? "收起手改记录" : supportsUndo(doc, p) ? "对比手改记录与撤销" : "对比手改记录"}</button>}
-    {mustRefresh && onRefresh && <button className="vl-modal-pill-btn" type="button" disabled={locked} onClick={() => void act("refresh")}>刷新事项</button>}
-    {standalone ? reviewing : reviewing && <Dialog.Root open onOpenChange={open=>{if (!locked && !open) setCompare(false);}}>
-      <Dialog.Portal>
-        <Dialog.Overlay className="vl-dialog-overlay"/>
-        <Dialog.Content className="vl-dialog-content lc lc-modal lc-task-modal" aria-describedby={undefined}>
-          <div className="lc-bar lc-modal-head">
-            <Dialog.Title className="vl-dialog-title">{p.title}</Dialog.Title>
-            <Dialog.Close asChild><button className="vl-settings-close" type="button" aria-label="关闭" disabled={locked}><X size={16}/></button></Dialog.Close>
+  const reviewing = ready && !mustRefresh && compare && selecting && (
+    <div className="lc-reprepare-review">
+      <b>我的原文与 AI 建议 · v{doc.revision}</b>
+      <small className="lc-reprepare-risk">方案可能包含敏感信息，请核对外发范围。</small>
+      {!p.planReasons?.length && p.why && <small>{p.why}</small>}
+      <PlanReview p={p} locked={locked} save={(accept) => void act("apply", accept)} />
+    </div>
+  );
+  return (
+    <>
+      {canAdjust && !mustRefresh && (
+        <button
+          className="vl-modal-pill-btn"
+          type="button"
+          disabled={locked}
+          title="只核对这份方案，可调用所选模型。调整建议由你决定是否采纳。"
+          onClick={() => void act("adjust")}
+        >
+          按我的修改联动调整
+        </button>
+      )}
+      {ready && (!standalone || !compare) && !mustRefresh && (
+        <button
+          className="vl-modal-pill-btn"
+          type="button"
+          disabled={locked}
+          aria-expanded={compare}
+          onClick={() => {
+            setHistory([]);
+            setUndo(undefined);
+            setCompare(!compare);
+          }}
+        >
+          {compare ? "收起对比" : "比较并重新准备"}
+        </button>
+      )}
+      {canUpdate && !mustRefresh && (
+        <button
+          className="vl-modal-pill-btn"
+          type="button"
+          disabled={locked}
+          onClick={() => void act("update")}
+        >
+          更新依据并重新准备
+        </button>
+      )}
+      {!!p.previousRevision && (!standalone || (!viewed && !pending)) && !mustRefresh && (
+        <button
+          className="vl-modal-pill-btn"
+          type="button"
+          aria-expanded={!!viewed}
+          disabled={locked}
+          onClick={() => {
+            setCompare(false);
+            void act("history");
+          }}
+        >
+          <History size={14} />
+          {viewed ? "收起手改记录" : supportsUndo(doc, p) ? "对比手改记录与撤销" : "对比手改记录"}
+        </button>
+      )}
+      {mustRefresh && onRefresh && (
+        <button
+          className="vl-modal-pill-btn"
+          type="button"
+          disabled={locked}
+          onClick={() => void act("refresh")}
+        >
+          刷新事项
+        </button>
+      )}
+      {standalone
+        ? reviewing
+        : reviewing && (
+            <Dialog.Root
+              open
+              onOpenChange={(open) => {
+                if (!locked && !open) setCompare(false);
+              }}
+            >
+              <Dialog.Portal>
+                <Dialog.Overlay className="vl-dialog-overlay" />
+                <Dialog.Content
+                  className="vl-dialog-content lc lc-modal lc-task-modal"
+                  aria-describedby={undefined}
+                >
+                  <div className="lc-bar lc-modal-head">
+                    <Dialog.Title className="vl-dialog-title">{p.title}</Dialog.Title>
+                    <Dialog.Close asChild>
+                      <button className="vl-settings-close" type="button" aria-label="关闭" disabled={locked}>
+                        <X size={16} />
+                      </button>
+                    </Dialog.Close>
+                  </div>
+                  <div className="lc-scroll">
+                    {reviewing}
+                    {error && (
+                      <div className="lc-alert" role="alert">
+                        {error}
+                      </div>
+                    )}
+                  </div>
+                </Dialog.Content>
+              </Dialog.Portal>
+            </Dialog.Root>
+          )}
+      {ready && !mustRefresh && compare && !selecting && (
+        <div className="lc-reprepare-review">
+          <b>手改旧稿与新预览 · v{doc.revision}</b>
+          <small className="lc-reprepare-risk">按当前依据准备。旧稿可能含敏感信息，请核对外发范围。</small>
+          <DraftDiff before={p.body} after={p.replacement!} />
+          <div className="lc-row">
+            <button
+              className="vl-modal-pill-btn is-primary lc-primary"
+              type="button"
+              disabled={locked}
+              onClick={() => void act("apply")}
+            >
+              使用新预览
+            </button>
+            <small>手改旧稿保留在历史中。新稿可继续编辑，不会发送或沿用旧签发。</small>
           </div>
-          <div className="lc-scroll">{reviewing}{error && <div className="lc-alert" role="alert">{error}</div>}</div>
-        </Dialog.Content>
-      </Dialog.Portal>
-    </Dialog.Root>}
-    {ready && !mustRefresh && compare && !selecting && <div className="lc-reprepare-review">
-      <b>手改旧稿与新预览 · v{doc.revision}</b>
-      <small className="lc-reprepare-risk">按当前依据准备。旧稿可能含敏感信息，请核对外发范围。</small>
-      <DraftDiff before={p.body} after={p.replacement!}/>
-      <div className="lc-row">
-        <button className="vl-modal-pill-btn is-primary lc-primary" type="button" disabled={locked} onClick={() => void act("apply")}>使用新预览</button>
-        <small>手改旧稿保留在历史中。新稿可继续编辑，不会发送或沿用旧签发。</small>
-      </div>
-    </div>}
-    {viewed && !mustRefresh && <div className="lc-reprepare-review">
-      <select className="vl-settings-select" aria-label="选择手改稿" value={version} disabled={locked} onChange={e => setVersion(Number(e.target.value))}>
-        {history.map(item => <option key={item.revision} value={item.revision}>v{item.revision} · {item.preview.title}</option>)}
-      </select>
-      <div className="lc-alert">历史稿可能含敏感信息，请核对外发范围</div>
-      {!reversing && supportsUndo(doc, p) && viewed.revision === p.previousRevision &&
-        <small>无法核对最新一次手改前的原文和版本，仅供回看。</small>}
-      {reversing ? <>
-        <b>撤销 v{undo.revision} 手改后的变化</b>
-        <DraftDiff before={p.body} after={undo.before} reversing/>
-        {!undo.before.trim() && <div className="lc-alert">撤销后正文为空。</div>}
-        <div className="lc-row">
-          <button className="vl-modal-pill-btn" type="button" disabled={locked} onClick={() => void act("undo")}>撤销这次手改并存为新版</button>
-          <small>只改这份待审正文。不会发送、写入文件或恢复旧签发。</small>
         </div>
-      </> : changed ? <>
-        <b>手改稿与上方稿件对比</b>
-        <DraftDiff before={viewed.preview.body} after={p.body}/>
-      </> : viewed.preview.before !== undefined ? <>
-        <b>本次手改前后</b>
-        <DraftDiff before={viewed.preview.before} after={viewed.preview.body}/>
-      </> : <div className="lc-draft">{viewed.preview.body}</div>}
-    </div>}
-    {(pending || notice) && <small role="status">{pending ? "处理中…" : notice}</small>}
-    {error && <div className="lc-alert" role="alert">{error}</div>}
-  </>;
+      )}
+      {viewed && !mustRefresh && (
+        <div className="lc-reprepare-review">
+          <select
+            className="vl-settings-select"
+            aria-label="选择手改稿"
+            value={version}
+            disabled={locked}
+            onChange={(e) => setVersion(Number(e.target.value))}
+          >
+            {history.map((item) => (
+              <option key={item.revision} value={item.revision}>
+                v{item.revision} · {item.preview.title}
+              </option>
+            ))}
+          </select>
+          <div className="lc-alert">历史稿可能含敏感信息，请核对外发范围</div>
+          {!reversing && supportsUndo(doc, p) && viewed.revision === p.previousRevision && (
+            <small>无法核对最新一次手改前的原文和版本，仅供回看。</small>
+          )}
+          {reversing ? (
+            <>
+              <b>撤销 v{undo.revision} 手改后的变化</b>
+              <DraftDiff before={p.body} after={undo.before} reversing />
+              {!undo.before.trim() && <div className="lc-alert">撤销后正文为空。</div>}
+              <div className="lc-row">
+                <button
+                  className="vl-modal-pill-btn"
+                  type="button"
+                  disabled={locked}
+                  onClick={() => void act("undo")}
+                >
+                  撤销这次手改并存为新版
+                </button>
+                <small>只改这份待审正文。不会发送、写入文件或恢复旧签发。</small>
+              </div>
+            </>
+          ) : changed ? (
+            <>
+              <b>手改稿与上方稿件对比</b>
+              <DraftDiff before={viewed.preview.body} after={p.body} />
+            </>
+          ) : viewed.preview.before !== undefined ? (
+            <>
+              <b>本次手改前后</b>
+              <DraftDiff before={viewed.preview.before} after={viewed.preview.body} />
+            </>
+          ) : (
+            <div className="lc-draft">{viewed.preview.body}</div>
+          )}
+        </div>
+      )}
+      {(pending || notice) && <small role="status">{pending ? "处理中…" : notice}</small>}
+      {error && (
+        <div className="lc-alert" role="alert">
+          {error}
+        </div>
+      )}
+    </>
+  );
 }
 
 export function CoreReprepare(props: Props) {
   const { doc, proposal: p } = props;
-  if (doc.status === "restricted" || !["draft", "plan", "document", "patch"].includes(p.kind) ||
-      p.state === "preview" && !p.previousRevision || p.state === "changed" && !p.edited && p.kind !== "patch") return null;
+  if (
+    doc.status === "restricted" ||
+    !["draft", "plan", "document", "patch"].includes(p.kind) ||
+    (p.state === "preview" && !p.previousRevision) ||
+    (p.state === "changed" && !p.edited && p.kind !== "patch")
+  )
+    return null;
   if (!sameProposal(doc, p)) return null;
-  const current = doc.proposals.find(item => item.id === p.id)!;
+  const current = doc.proposals.find((item) => item.id === p.id)!;
   // Lose all expanded text and ignore late history reads when the host replaces a version or a target.
-  return <Review key={JSON.stringify([doc.id, doc.revision, doc.status, p.id, p.kind, p.state, p.edited,
-    p.request, p.target, p.targetRef, p.refs, current.previousRevision])}
-    {...props} proposal={current}/>;
+  return (
+    <Review
+      key={JSON.stringify([
+        doc.id,
+        doc.revision,
+        doc.status,
+        p.id,
+        p.kind,
+        p.state,
+        p.edited,
+        p.request,
+        p.target,
+        p.targetRef,
+        p.refs,
+        current.previousRevision,
+      ])}
+      {...props}
+      proposal={current}
+    />
+  );
 }

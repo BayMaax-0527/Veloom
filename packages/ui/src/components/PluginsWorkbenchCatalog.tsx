@@ -238,15 +238,11 @@ export function PluginsWorkbenchCatalog({
               ? normalizeUnifiedCategory(item.category)
               : item.category.trim() || "其他工具";
           return (
-            (!expandedCategory ||
-              activeView.categoryId === "__hot__" ||
-              category === expandedCategory) &&
+            (!expandedCategory || activeView.categoryId === "__hot__" || category === expandedCategory) &&
             matchesMarketQuery(item, query.toLowerCase())
           );
         }}
-        sources={availableSources.filter(
-          (s) => selectedSourceId === "all" || s.id === selectedSourceId
-        )}
+        sources={availableSources.filter((s) => selectedSourceId === "all" || s.id === selectedSourceId)}
         onLoad={onLoadMoreCatalog}
         card={renderPluginCard}
       />
@@ -274,12 +270,12 @@ export function PluginsWorkbenchCatalog({
               </h1>
             </>
           ) : (
-            navCapsule ?? (
+            (navCapsule ?? (
               <h1 tabIndex={-1} className="vl-capsule-pill vl-capsule-identity">
                 <Blocks size={15} />
                 <span className="vl-capsule-title">插件市场</span>
               </h1>
-            )
+            ))
           )}
         </div>
 
@@ -431,9 +427,7 @@ export function PluginsWorkbenchCatalog({
                         className={`vl-mp-pill ${selectedSourceId === src.id ? "active" : ""}`}
                         onClick={() => onSelectSourceId(src.id)}
                       >
-                        <span>
-                          {src.kind === "antigravity" ? `${src.name}（已装）` : src.name}
-                        </span>
+                        <span>{src.kind === "antigravity" ? `${src.name}（已装）` : src.name}</span>
                         {src.count > 0 && (
                           <span className="vl-mp-pill-count">
                             {src.count}
@@ -485,10 +479,7 @@ export function PluginsWorkbenchCatalog({
                     try {
                       const res = await window.veloom.extensions.installAntigravityPlugin(target);
                       if (!res.ok) {
-                        showNotice(
-                          `安装 Antigravity 插件失败：${res.error || "未知错误"}`,
-                          "error"
-                        );
+                        showNotice(`安装 Antigravity 插件失败：${res.error || "未知错误"}`, "error");
                         return;
                       }
                       onAgyInstallTargetChange("");
@@ -513,11 +504,7 @@ export function PluginsWorkbenchCatalog({
                     className="vl-mp-primary-btn"
                     disabled={installingAgyTarget || !agyInstallTarget.trim()}
                   >
-                    {installingAgyTarget ? (
-                      <Loader2 size={13} className="spin" />
-                    ) : (
-                      <Plus size={13} />
-                    )}
+                    {installingAgyTarget ? <Loader2 size={13} className="spin" /> : <Plus size={13} />}
                     <span>安装</span>
                   </button>
                 </form>
@@ -526,9 +513,7 @@ export function PluginsWorkbenchCatalog({
 
             {loadingCatalog && !query && baseMarketItems.length === 0 ? (
               <div className="vl-mp-skeleton-stage" role="status" aria-label="正在加载插件目录">
-                <div className="vl-mp-skeleton-caption">
-                  正在同步 Veloom 插件库目录…
-                </div>
+                <div className="vl-mp-skeleton-caption">正在同步 Veloom 插件库目录…</div>
                 <div className="vl-mp-skeleton-grid" aria-hidden="true">
                   {Array.from({ length: 6 }).map((_, idx) => (
                     <div key={idx} className="vl-mp-skeleton-card">

@@ -14,8 +14,15 @@ export function useAppKeyboardShortcuts(opts: {
   handleNewSession: () => Promise<void> | void;
   openPaletteWith: (opts?: { mode?: "all" | "content"; query?: string }) => void;
 }) {
-  const { navTab, activeProject, activeProjectId, setNavTab, setShowRightPane, handleNewSession, openPaletteWith } =
-    opts;
+  const {
+    navTab,
+    activeProject,
+    activeProjectId,
+    setNavTab,
+    setShowRightPane,
+    handleNewSession,
+    openPaletteWith,
+  } = opts;
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -43,5 +50,13 @@ export function useAppKeyboardShortcuts(opts: {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [navTab, activeProject, activeProjectId, setNavTab, setShowRightPane, handleNewSession, openPaletteWith]);
+  }, [
+    navTab,
+    activeProject,
+    activeProjectId,
+    setNavTab,
+    setShowRightPane,
+    handleNewSession,
+    openPaletteWith,
+  ]);
 }

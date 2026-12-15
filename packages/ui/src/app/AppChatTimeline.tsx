@@ -122,7 +122,9 @@ export function AppChatTimeline(props: AppChatTimelineProps) {
       const target = e.target;
       if (
         target instanceof Element &&
-        target.closest(".right-pane, .vl-modal-backdrop, .vl-pasted-preview-backdrop, .cmdk-backdrop, .mde-root, .cm-editor")
+        target.closest(
+          ".right-pane, .vl-modal-backdrop, .vl-pasted-preview-backdrop, .cmdk-backdrop, .mde-root, .cm-editor"
+        )
       ) {
         return;
       }
@@ -283,13 +285,19 @@ export function AppChatTimeline(props: AppChatTimelineProps) {
                           }
                           const cat = attachmentCategory(att);
                           const displayTitle = att.isDirectory ? `${att.name}/` : att.name;
-                          const meta = att.kind === "loom_note"
-                            ? (att.sourceLabel ? "仅供审核" : "本轮引用") : attachmentMetaText(att);
+                          const meta =
+                            att.kind === "loom_note"
+                              ? att.sourceLabel
+                                ? "仅供审核"
+                                : "本轮引用"
+                              : attachmentMetaText(att);
                           const canOpen = Boolean(att.path && activeProject);
                           const handleOpenAtt = () => {
                             if (!att.path || !activeProject) return;
                             if (att.isExternal || att.isDirectory) {
-                              void window.veloom.files.revealInFinder(att.path, activeProject.path).catch(() => {});
+                              void window.veloom.files
+                                .revealInFinder(att.path, activeProject.path)
+                                .catch(() => {});
                             } else {
                               onOpenLocalFile(att.path);
                             }
@@ -313,7 +321,7 @@ export function AppChatTimeline(props: AppChatTimelineProps) {
                           ) : (
                             <div
                               className="msg-user-att-card"
-                              key={att.kind==="loom_note" ? JSON.stringify([att.id,index]) : att.id}
+                              key={att.kind === "loom_note" ? JSON.stringify([att.id, index]) : att.id}
                               title={att.path || att.relativePath || att.name}
                             >
                               <span className={`vl-att-file-icon is-${cat}`} aria-hidden="true">
@@ -375,13 +383,17 @@ export function AppChatTimeline(props: AppChatTimelineProps) {
                   </>
                 )}
                 {/* The optimistic row has no host verdict. Wait until the saved row or the first output. */}
-                {(!m.id.startsWith("local-") || idx < messages.length - 1 || !!activeLiveTurn?.blocks.length) &&
-                  m.attachments?.some(a => a.kind === "loom_note" && a.sourceLabel === "可能含敏感信息") && (
-                  <div className="lc lc-alert" role="note" style={{ alignSelf: "flex-start", margin: 0 }}>
-                    <ShieldAlert size={16} aria-hidden="true"/>
-                    <strong>本轮回复可能含敏感信息，请核对外发范围</strong>
-                  </div>
-                )}
+                {(!m.id.startsWith("local-") ||
+                  idx < messages.length - 1 ||
+                  !!activeLiveTurn?.blocks.length) &&
+                  m.attachments?.some(
+                    (a) => a.kind === "loom_note" && a.sourceLabel === "可能含敏感信息"
+                  ) && (
+                    <div className="lc lc-alert" role="note" style={{ alignSelf: "flex-start", margin: 0 }}>
+                      <ShieldAlert size={16} aria-hidden="true" />
+                      <strong>本轮回复可能含敏感信息，请核对外发范围</strong>
+                    </div>
+                  )}
               </div>
             ) : (
               <div
@@ -404,13 +416,9 @@ export function AppChatTimeline(props: AppChatTimelineProps) {
                   onForkFromMessage={
                     !isStreaming && onForkFromMessage ? () => onForkFromMessage(m.id) : undefined
                   }
-                  onRegenerate={
-                    !isStreaming && m.role === "assistant" ? () => onRegenerate(m.id) : undefined
-                  }
+                  onRegenerate={!isStreaming && m.role === "assistant" ? () => onRegenerate(m.id) : undefined}
                   onExportToSpace={
-                    !isStreaming && m.role === "assistant"
-                      ? () => onExportMessageToSpace(m.id)
-                      : undefined
+                    !isStreaming && m.role === "assistant" ? () => onExportMessageToSpace(m.id) : undefined
                   }
                   onDistillToLoom={
                     loomEnabled && !isStreaming && m.role === "assistant"
@@ -459,7 +467,8 @@ export function AppChatTimeline(props: AppChatTimelineProps) {
               <div className="perm-summary">{pendingPermission.summary}</div>
               <div className="perm-actions">
                 {pendingPermission.options.map((opt) => (
-                  <button type="button"
+                  <button
+                    type="button"
                     key={opt.optionId}
                     className={opt.kind.startsWith("allow") ? "btn-primary" : "btn-ghost"}
                     onClick={() => onPermissionDecision(opt.optionId)}

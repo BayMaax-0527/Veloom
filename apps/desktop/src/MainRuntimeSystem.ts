@@ -108,9 +108,15 @@ export async function testNetworkProxy(
     const socket = createConnection({ host, port });
     socket.setTimeout(4000);
     socket.once("connect", () => finish({ ok: true, latencyMs: Date.now() - started }));
-    socket.once("timeout", () => finish({ ok: false, latencyMs: Date.now() - started, error: `连接 ${host}:${port} 超时` }));
+    socket.once("timeout", () =>
+      finish({ ok: false, latencyMs: Date.now() - started, error: `连接 ${host}:${port} 超时` })
+    );
     socket.once("error", (err) =>
-      finish({ ok: false, latencyMs: Date.now() - started, error: `无法连接 ${host}:${port}：${err.message}` })
+      finish({
+        ok: false,
+        latencyMs: Date.now() - started,
+        error: `无法连接 ${host}:${port}：${err.message}`,
+      })
     );
   });
 }
@@ -142,11 +148,18 @@ async function applyNetworkProxy(proxy?: AppPreferences["networkProxy"]): Promis
       const config: Electron.ProxyConfig = activeUrl
         ? { proxyRules: activeUrl, proxyBypassRules: bypass }
         : { mode: "system" };
-      await Promise.all([session.defaultSession, session.fromPartition("persist:veloom-browser")]
-        .map((target) => target.setProxy(config)));
+      await Promise.all(
+        [session.defaultSession, session.fromPartition("persist:veloom-browser")].map((target) =>
+          target.setProxy(config)
+        )
+      );
     }
   } catch (err) {
-    appendRuntimeDiagnostic("warn", "network_proxy", `代理配置应用失败：${err instanceof Error ? err.message : String(err)}`);
+    appendRuntimeDiagnostic(
+      "warn",
+      "network_proxy",
+      `代理配置应用失败：${err instanceof Error ? err.message : String(err)}`
+    );
   }
 }
 
@@ -183,7 +196,12 @@ export function applyPreferencesSideEffects(prefs: AppPreferences, syncShortcut 
 
 const liveNotifications = new Set<Notification>();
 
-export function showDesktopNotification(title: string, body: string, onClick?: () => void, onFailed?: () => void): void {
+export function showDesktopNotification(
+  title: string,
+  body: string,
+  onClick?: () => void,
+  onFailed?: () => void
+): void {
   let notified = false;
   let cleanup = () => {};
   const failed = () => {
@@ -193,8 +211,11 @@ export function showDesktopNotification(title: string, body: string, onClick?: (
     onFailed?.();
   };
   try {
-    if (process.env.VELOOM_SMOKE_TEST === "1" || isWithinQuietHours(activeQuietHours) ||
-        !Notification.isSupported()) {
+    if (
+      process.env.VELOOM_SMOKE_TEST === "1" ||
+      isWithinQuietHours(activeQuietHours) ||
+      !Notification.isSupported()
+    ) {
       failed();
       return;
     }
@@ -208,16 +229,24 @@ export function showDesktopNotification(title: string, body: string, onClick?: (
       clearTimeout(gcTimer);
     };
     notification.on("failed", failed);
-    notification.on("show", () => { notified = true; });
+    notification.on("show", () => {
+      notified = true;
+    });
     notification.on("close", cleanup);
     if (onClick) {
       notification.on("click", () => {
         cleanup();
-        try { onClick(); } catch { /* Ignore navigation handler errors. */ }
+        try {
+          onClick();
+        } catch {
+          /* Ignore navigation handler errors. */
+        }
       });
     }
     notification.show();
-  } catch { failed(); }
+  } catch {
+    failed();
+  }
 }
 
 export function createElectronSecretCodec(): SecretCodec {

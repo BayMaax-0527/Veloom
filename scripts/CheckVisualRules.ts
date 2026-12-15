@@ -1,6 +1,7 @@
-import { readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, extname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import ts from "typescript";
 
 export interface VisualRuleViolation {
   file: string;
@@ -16,7 +17,9 @@ export interface VisualRuleViolation {
     | "z-index-scale"
     | "spacing-grid"
     | "legacy-token-alias"
-    | "wcag-contrast";
+    | "wcag-contrast"
+    | "jsx-inline-color-literal"
+    | "jsx-inline-font-size-ceiling";
   detail: string;
 }
 
@@ -32,16 +35,46 @@ export interface ContrastCheckResult {
 
 export interface VisualRulesReport {
   scannedCssFiles: number;
+  jsxInlineFontSizes: number;
+  jsxInlineColorLiterals: number;
   violations: VisualRuleViolation[];
   contrastChecks: ContrastCheckResult[];
 }
 
+export const MAX_JSX_INLINE_COLOR_LITERALS = 0;
+export const MAX_JSX_INLINE_FONT_SIZES = 17;
+
+const JSX_COLOR_STYLE_PROPS = new Set([
+  "color",
+  "backgroundColor",
+  "borderColor",
+  "background",
+  "fill",
+  "stroke",
+]);
+
 const SPACING_PROPS = new Set([
-  "padding", "padding-top", "padding-right", "padding-bottom", "padding-left",
-  "padding-inline", "padding-inline-start", "padding-inline-end", "padding-block",
-  "margin", "margin-top", "margin-right", "margin-bottom", "margin-left",
-  "margin-inline", "margin-inline-start", "margin-inline-end", "margin-block",
-  "gap", "row-gap", "column-gap",
+  "padding",
+  "padding-top",
+  "padding-right",
+  "padding-bottom",
+  "padding-left",
+  "padding-inline",
+  "padding-inline-start",
+  "padding-inline-end",
+  "padding-block",
+  "margin",
+  "margin-top",
+  "margin-right",
+  "margin-bottom",
+  "margin-left",
+  "margin-inline",
+  "margin-inline-start",
+  "margin-inline-end",
+  "margin-block",
+  "gap",
+  "row-gap",
+  "column-gap",
 ]);
 
 const ODD_SPACING_VALUES = new Set(["2.5", "3", "5", "5.5", "7", "9", "11", "13", "15", "17", "19"]);
@@ -52,7 +85,10 @@ function stripComments(css: string): string {
 }
 
 function walkFiles(dir: string, exts: Set<string>, out: string[] = []): string[] {
-  for (const entry of readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+  if (!existsSync(dir)) return out;
+  for (const entry of readdirSync(dir, { withFileTypes: true }).sort((a, b) =>
+    a.name.localeCompare(b.name)
+  )) {
     if (entry.name === "node_modules" || entry.name === "dist" || entry.name === ".git") continue;
     const full = join(dir, entry.name);
     if (entry.isDirectory()) walkFiles(full, exts, out);
@@ -167,7 +203,6 @@ function resolveColorValue(expr: string, tokens: Map<string, string>, baseBg: Rg
     if (!c1 || !c2) return null;
     const w1 = p1.pct ?? (p2.pct !== null ? 1 - p2.pct : 0.5);
     const w2 = p2.pct ?? 1 - w1;
-    // Standard premultiplied sRGB alpha interpolation
     const outA = c1.a * w1 + c2.a * w2;
     if (outA <= 0) return { r: 0, g: 0, b: 0, a: 0 };
     return {
@@ -285,6 +320,60 @@ export function checkThemeContrast(repoRoot: string): ContrastCheckResult[] {
   return results;
 }
 
+export function auditJsxInlineStyles(
+  relPath: string,
+  src: string
+): {
+  fontSizeHits: Array<{ line: number; raw: string }>;
+  colorHits: Array<{ line: number; prop: string; raw: string }>;
+} {
+  const fontSizeHits: Array<{ line: number; raw: string }> = [];
+  const colorHits: Array<{ line: number; prop: string; raw: string }> = [];
+  if (!relPath.endsWith(".tsx") || relPath.endsWith(".test.tsx")) {
+    return { fontSizeHits, colorHits };
+  }
+  const sf = ts.createSourceFile(relPath, src, ts.ScriptTarget.ES2023, false, ts.ScriptKind.TSX);
+  const visit = (node: ts.Node): void => {
+    if (
+      ts.isJsxAttribute(node) &&
+      ts.isIdentifier(node.name) &&
+      node.name.text === "style" &&
+      node.initializer &&
+      ts.isJsxExpression(node.initializer) &&
+      node.initializer.expression &&
+      ts.isObjectLiteralExpression(node.initializer.expression)
+    ) {
+      for (const prop of node.initializer.expression.properties) {
+        if (!ts.isPropertyAssignment(prop)) continue;
+        const propName = ts.isIdentifier(prop.name)
+          ? prop.name.text
+          : ts.isStringLiteral(prop.name)
+            ? prop.name.text
+            : "";
+        const line = sf.getLineAndCharacterOfPosition(prop.getStart(sf)).line + 1;
+        if (propName === "fontSize") {
+          if (ts.isNumericLiteral(prop.initializer)) {
+            fontSizeHits.push({ line, raw: prop.initializer.text });
+          } else if (ts.isStringLiteralLike(prop.initializer)) {
+            const v = prop.initializer.text.trim();
+            if (!v.startsWith("var(") && !v.endsWith("em") && v !== "inherit" && v !== "0") {
+              fontSizeHits.push({ line, raw: v });
+            }
+          }
+        } else if (JSX_COLOR_STYLE_PROPS.has(propName) && ts.isStringLiteralLike(prop.initializer)) {
+          const v = prop.initializer.text.trim();
+          if (/^#[0-9a-fA-F]{3,8}$/.test(v) || /^(?:rgba?|hsla?)\(/i.test(v)) {
+            colorHits.push({ line, prop: propName, raw: v });
+          }
+        }
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(sf);
+  return { fontSizeHits, colorHits };
+}
+
 export function checkVisualRules(repoRoot: string): VisualRulesReport {
   const uiSrc = join(repoRoot, "packages/ui/src");
   const allCss = walkFiles(uiSrc, new Set([".css"]));
@@ -309,19 +398,43 @@ export function checkVisualRules(repoRoot: string): VisualRulesReport {
     }
   }
 
-  // 1b. Audit TSX/TS inline var(--...) references to block ghost tokens in React styles
+  // 1b. Audit TSX/TS inline var(--...) references + JSX style={{ fontSize / color }} ratchets
+  let jsxInlineFontSizes = 0;
+  let jsxInlineColorLiterals = 0;
   for (const file of allTs) {
     const rel = relative(repoRoot, file).replaceAll("\\", "/");
     const src = readFileSync(file, "utf8");
     for (const m of src.matchAll(/var\(\s*(--[a-zA-Z0-9_-]+)/g)) {
       const tok = m[1]!;
       if (!definedVars.has(tok)) {
-        violations.push({ file: rel, rule: "undefined-token", detail: `TS/TSX 引用了未定义的 CSS token: ${tok}` });
+        violations.push({
+          file: rel,
+          rule: "undefined-token",
+          detail: `TS/TSX 引用了未定义的 CSS token: ${tok}`,
+        });
       }
+    }
+    const jsxAudit = auditJsxInlineStyles(rel, src);
+    jsxInlineFontSizes += jsxAudit.fontSizeHits.length;
+    jsxInlineColorLiterals += jsxAudit.colorHits.length;
+    for (const hit of jsxAudit.colorHits) {
+      violations.push({
+        file: rel,
+        rule: "jsx-inline-color-literal",
+        detail: `第 ${hit.line} 行 JSX style.${hit.prop} 禁止裸写色值 "${hit.raw}"，须改用语义 CSS token`,
+      });
     }
   }
 
-  // 2. Audit non-token CSS files
+  if (jsxInlineFontSizes > MAX_JSX_INLINE_FONT_SIZES) {
+    violations.push({
+      file: "packages/ui/src",
+      rule: "jsx-inline-font-size-ceiling",
+      detail: `JSX 内联硬编码 fontSize 数量（${jsxInlineFontSizes}）超过单向收敛上限（${MAX_JSX_INLINE_FONT_SIZES}），请改用 var(--vl-text-*) 或 CSS Modules`,
+    });
+  }
+
+  // 2. Audit non-token CSS files (dead ThemeTokens.css whitelist removed)
   let scannedCssFiles = 0;
   for (const file of allCss) {
     const rel = relative(repoRoot, file).replaceAll("\\", "/");
@@ -331,8 +444,7 @@ export function checkVisualRules(repoRoot: string): VisualRulesReport {
       rel.includes("/styles/vendor/") ||
       rel.endsWith("/Theme.css") ||
       rel.endsWith("/ComponentStyles.css") ||
-      rel.endsWith("/LoomV2.css") ||
-      rel.endsWith("/ThemeTokens.css")
+      rel.endsWith("/LoomV2.css")
     ) {
       continue;
     }
@@ -386,27 +498,50 @@ export function checkVisualRules(repoRoot: string): VisualRulesReport {
 
         if (prop === "font-size") {
           if (!val.startsWith("var(") && !val.endsWith("em") && val !== "inherit" && val !== "0") {
-            violations.push({ file: rel, rule: "font-size-scale", detail: `字号未走整数字阶 token: font-size: ${val}` });
+            violations.push({
+              file: rel,
+              rule: "font-size-scale",
+              detail: `字号未走整数字阶 token: font-size: ${val}`,
+            });
           }
         } else if (prop === "font-weight") {
           if (!ALLOWED_WEIGHTS.has(val) && !val.startsWith("var(")) {
-            violations.push({ file: rel, rule: "font-weight-scale", detail: `非标准字重（仅允许 400/500/600）: font-weight: ${val}` });
+            violations.push({
+              file: rel,
+              rule: "font-weight-scale",
+              detail: `非标准字重（仅允许 400/500/600）: font-weight: ${val}`,
+            });
           }
         } else if (prop === "border-radius") {
           const parts = val.split(/\s+/);
           const bad = parts.find((p) => p !== "0" && p !== "50%" && p !== "inherit" && !p.startsWith("var("));
           if (bad) {
-            violations.push({ file: rel, rule: "border-radius-scale", detail: `圆角未走阶梯 token: border-radius: ${val}` });
+            violations.push({
+              file: rel,
+              rule: "border-radius-scale",
+              detail: `圆角未走阶梯 token: border-radius: ${val}`,
+            });
           }
         } else if (prop === "z-index") {
           if (val !== "0" && val !== "-1" && val !== "auto" && !val.startsWith("var(--vl-z-")) {
-            violations.push({ file: rel, rule: "z-index-scale", detail: `z-index 未使用 --vl-z-* 分层 token: z-index: ${val}` });
+            violations.push({
+              file: rel,
+              rule: "z-index-scale",
+              detail: `z-index 未使用 --vl-z-* 分层 token: z-index: ${val}`,
+            });
           }
-        } else if (SPACING_PROPS.has(prop) && !(val.includes("calc(") && (val.includes("var(") || val.includes("clamp(")))) {
+        } else if (
+          SPACING_PROPS.has(prop) &&
+          !(val.includes("calc(") && (val.includes("var(") || val.includes("clamp(")))
+        ) {
           for (const pm of val.matchAll(/(?<![.\d])(\d+(?:\.\d+)?)px\b/g)) {
             const num = Number(pm[1]!);
             if (ODD_SPACING_VALUES.has(pm[1]!) || (num > 19 && num % 4 !== 0)) {
-              violations.push({ file: rel, rule: "spacing-grid", detail: `间距偏离 4/8 网格: ${prop}: ${val}` });
+              violations.push({
+                file: rel,
+                rule: "spacing-grid",
+                detail: `间距偏离 4/8 网格: ${prop}: ${val}`,
+              });
               break;
             }
           }
@@ -416,11 +551,19 @@ export function checkVisualRules(repoRoot: string): VisualRulesReport {
           const noUrl = val.replace(/url\([^)]*\)/g, "");
           const hex = noUrl.match(/#[0-9a-fA-F]{3,8}\b/);
           if (hex) {
-            violations.push({ file: rel, rule: "no-hex-literal", detail: `组件 CSS 禁止裸写色值 ${hex[0]} (${prop}: ${val})` });
+            violations.push({
+              file: rel,
+              rule: "no-hex-literal",
+              detail: `组件 CSS 禁止裸写色值 ${hex[0]} (${prop}: ${val})`,
+            });
           } else {
             const fnCol = noUrl.match(/\b(?:rgba?|hsla?)\([^)]+\)/i);
             if (fnCol) {
-              violations.push({ file: rel, rule: "no-color-literal", detail: `组件 CSS 禁止裸写函数色值 ${fnCol[0]} (${prop}: ${val})` });
+              violations.push({
+                file: rel,
+                rule: "no-color-literal",
+                detail: `组件 CSS 禁止裸写函数色值 ${fnCol[0]} (${prop}: ${val})`,
+              });
             }
           }
         }
@@ -429,7 +572,9 @@ export function checkVisualRules(repoRoot: string): VisualRulesReport {
   }
 
   // 3. Contrast verification
-  const contrastChecks = checkThemeContrast(repoRoot);
+  const contrastChecks = existsSync(join(repoRoot, "packages/ui/src/styles/tokens"))
+    ? checkThemeContrast(repoRoot)
+    : [];
   for (const c of contrastChecks) {
     if (!c.pass) {
       violations.push({
@@ -440,11 +585,16 @@ export function checkVisualRules(repoRoot: string): VisualRulesReport {
     }
   }
 
-  return { scannedCssFiles, violations, contrastChecks };
+  return {
+    scannedCssFiles,
+    jsxInlineFontSizes,
+    jsxInlineColorLiterals,
+    violations,
+    contrastChecks,
+  };
 }
 
-const isMainEntry =
-  process.argv[1] && resolve(process.argv[1]) === resolve(fileURLToPath(import.meta.url));
+const isMainEntry = process.argv[1] && resolve(process.argv[1]) === resolve(fileURLToPath(import.meta.url));
 
 if (isMainEntry) {
   const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -464,6 +614,8 @@ if (isMainEntry) {
         status: "ok",
         scannedCssFiles: report.scannedCssFiles,
         contrastChecksPassed: report.contrastChecks.length,
+        jsxInlineFontSizes: report.jsxInlineFontSizes,
+        jsxInlineColorLiterals: report.jsxInlineColorLiterals,
         violations: 0,
       })
     );

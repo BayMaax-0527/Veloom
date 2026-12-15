@@ -58,10 +58,7 @@ interface PluginsWorkbenchViewProps {
   installedEntries: InstalledPluginEntry[];
   authProbes: Record<string, PluginAuthProbeResult>;
   getAuthProbeTarget?: (key: string) => string | undefined;
-  onUpdateAuthProbe: (
-    probe: PluginAuthProbeResult,
-    expected?: PluginAuthProbeResult | null
-  ) => void;
+  onUpdateAuthProbe: (probe: PluginAuthProbeResult, expected?: PluginAuthProbeResult | null) => void;
   onReloadExtensions: () => Promise<void>;
   project: ProjectRecord | null;
   providers: ProviderInfo[];
@@ -117,9 +114,9 @@ export function PluginsWorkbenchView({
   const authRequests = useRef(new Map<string, symbol>());
   const currentAuthProbes = useRef(authProbes);
   currentAuthProbes.current = authProbes;
-  const [checkingAuth, setCheckingAuth] = useState<
-    ReadonlyMap<string, PluginAuthProbeResult | null>
-  >(new Map());
+  const [checkingAuth, setCheckingAuth] = useState<ReadonlyMap<string, PluginAuthProbeResult | null>>(
+    new Map()
+  );
   const [repeatProbes, setRepeatProbes] = useState<readonly string[]>([]);
   const [loggingInKey, setLoggingInKey] = useState<string | null>(null);
   const toast = useFloatingToast();
@@ -143,8 +140,7 @@ export function PluginsWorkbenchView({
 
   const dialogOrigin = useRef<HTMLElement | null>(null);
   function openDialog(show: () => void) {
-    dialogOrigin.current =
-      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    dialogOrigin.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     show();
   }
   function restoreDialogFocus(event: Event) {
@@ -376,7 +372,8 @@ export function PluginsWorkbenchView({
         targetKind,
         mcpServerId: entry.mcpServer?.id,
         mcpUrl: entry.mcpServer?.url,
-        authUrl: authProbes[entry.key]?.authUrl || entry.manifest?.cli?.authProbe?.loginUrl || entry.homepageUrl,
+        authUrl:
+          authProbes[entry.key]?.authUrl || entry.manifest?.cli?.authProbe?.loginUrl || entry.homepageUrl,
         cliCommand: entry.manifest?.cli?.command,
         cliProfile: cliProfile || undefined,
         openExternal,
@@ -481,10 +478,7 @@ export function PluginsWorkbenchView({
     setMarketSearch(value);
     if (searchTimerRef.current !== null) window.clearTimeout(searchTimerRef.current);
     if (value.trim()) {
-      searchTimerRef.current = window.setTimeout(
-        () => void onRefreshCatalog(false, value.trim()),
-        300
-      );
+      searchTimerRef.current = window.setTimeout(() => void onRefreshCatalog(false, value.trim()), 300);
     } else {
       void onRefreshCatalog(false, "");
     }
@@ -497,8 +491,7 @@ export function PluginsWorkbenchView({
   const expandedCategory = activeView.kind === "marketplace" ? (activeView.category ?? null) : null;
 
   const baseMarketItems = useMemo(
-    () =>
-      computeBaseMarketItems(catalog, selectedSourceId, engineFilterOnlyCurrent, activeProviderId),
+    () => computeBaseMarketItems(catalog, selectedSourceId, engineFilterOnlyCurrent, activeProviderId),
     [catalog, selectedSourceId, engineFilterOnlyCurrent, activeProviderId]
   );
 
@@ -509,13 +502,7 @@ export function PluginsWorkbenchView({
 
   const activeFlatItems = useMemo(
     () =>
-      computeActiveFlatItems(
-        activeView,
-        expandedCategory,
-        allMarketSections,
-        baseMarketItems,
-        marketSearch
-      ),
+      computeActiveFlatItems(activeView, expandedCategory, allMarketSections, baseMarketItems, marketSearch),
     [activeView, expandedCategory, allMarketSections, baseMarketItems, marketSearch]
   );
 
@@ -545,7 +532,10 @@ export function PluginsWorkbenchView({
     setOpenedMarketItem(entry.marketplaceItem ?? null);
     returnView.current = activeView;
     returnFocus.current = entry.key;
-    positions.current.set(`installed:${activeView.kind === "installed" ? activeView.groupId : ""}`, workbenchRef.current?.scrollTop ?? 0);
+    positions.current.set(
+      `installed:${activeView.kind === "installed" ? activeView.groupId : ""}`,
+      workbenchRef.current?.scrollTop ?? 0
+    );
     onSelectView({ kind: "detail", itemKey: entry.key });
   }
 
@@ -568,9 +558,7 @@ export function PluginsWorkbenchView({
           workbenchRef.current?.querySelector<HTMLElement>("h1")?.focus({ preventScroll: true });
         } else if (changingCategory && categoryFocus.current) {
           workbenchRef.current
-            ?.querySelector<HTMLElement>(
-              `[data-market-category="${CSS.escape(categoryFocus.current)}"]`
-            )
+            ?.querySelector<HTMLElement>(`[data-market-category="${CSS.escape(categoryFocus.current)}"]`)
             ?.focus({ preventScroll: true });
         }
       });

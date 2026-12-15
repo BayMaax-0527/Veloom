@@ -44,7 +44,14 @@ export function useExtensionsState(params: {
       for (const server of servers) {
         targets.set(
           `mcp:${server.id}`,
-          JSON.stringify([server.enabled, server.url, server.command, server.args, server.env, server.headers])
+          JSON.stringify([
+            server.enabled,
+            server.url,
+            server.command,
+            server.args,
+            server.env,
+            server.headers,
+          ])
         );
       }
       for (const plugin of nextPlugins) {

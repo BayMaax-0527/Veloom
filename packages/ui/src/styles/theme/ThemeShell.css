@@ -18,7 +18,8 @@
   --vl-sidebar-width: 0px;
 }
 
-.vl-resizing, .vl-resizing * {
+.vl-resizing,
+.vl-resizing * {
   cursor: col-resize !important;
   user-select: none !important;
 }
@@ -155,7 +156,9 @@
   line-height: 1;
   outline: none;
   caret-color: var(--vl-accent);
-  transition: background-color 120ms ease, border-color 120ms ease;
+  transition:
+    background-color 120ms ease,
+    border-color 120ms ease;
 }
 
 .vl-window-title-input:focus {
@@ -662,7 +665,9 @@
   user-select: none;
   opacity: 0;
   box-shadow: var(--vl-tooltip-shadow);
-  transition: opacity var(--vl-duration-fast) ease, transform var(--vl-duration-fast) ease;
+  transition:
+    opacity var(--vl-duration-fast) ease,
+    transform var(--vl-duration-fast) ease;
 }
 
 .vl-optical-tooltip[data-side="top"] {

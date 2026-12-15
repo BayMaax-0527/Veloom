@@ -15,7 +15,9 @@ export function useChatScroll(params: {
   pendingElicitation: ElicitationRequestPayload | null;
   isStreaming: boolean;
   messageTarget: { sessionId: string; id: string; query: string } | null;
-  setMessageTarget: React.Dispatch<React.SetStateAction<{ sessionId: string; id: string; query: string } | null>>;
+  setMessageTarget: React.Dispatch<
+    React.SetStateAction<{ sessionId: string; id: string; query: string } | null>
+  >;
 }) {
   const {
     navTab,
@@ -38,7 +40,15 @@ export function useChatScroll(params: {
     if (!stickToBottomRef.current || messageTarget?.sessionId === activeSessionId) return;
     if (document.activeElement?.closest(".elicit-card")) return;
     chatEndRef.current?.scrollIntoView({ behavior: isStreaming ? "auto" : "smooth" });
-  }, [messages, activeLiveTurn, pendingPermission, pendingElicitation, isStreaming, activeSessionId, messageTarget?.sessionId]);
+  }, [
+    messages,
+    activeLiveTurn,
+    pendingPermission,
+    pendingElicitation,
+    isStreaming,
+    activeSessionId,
+    messageTarget?.sessionId,
+  ]);
 
   function handleChatScroll() {
     const el = chatScrollRef.current;

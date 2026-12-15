@@ -17,23 +17,48 @@ async function acceptance(root: string) {
   assert.match(basename(isolated), /^veloom-live-[a-zA-Z0-9]+$/);
   const { profile, model, thoughtLevel } = await selectedProfile();
   console.log(JSON.stringify({ model, thoughtLevel, suite: process.argv.at(-1) }));
-  await runScenario(root, process.argv.at(-1) ?? "", profile.id, model, async (req, signal) => {
-    const facts=JSON.parse(req.input).facts ?? [];
-    const aliases=Object.fromEntries(facts.filter((f:{doc?:string})=>f.doc)
-      .map((f:{when:string;title:string;doc:string})=>[f.when+" "+f.title,f.doc]));
-    const result = await coreCompletion(profile, model, req, signal, electronFetch, undefined, thoughtLevel);
-    console.log(JSON.stringify({ response: req.stage, hash: req.hash, reported: result.reported, tokens: result.tokens,
-      error: result.rejected,
-      ...(process.env.VELOOM_EVAL_DEBUG === "1" ? { output: result.text, aliases } : {}) }));
-    assert.equal(result.reported, model);
-    return result;
-  }, entry => console.log(JSON.stringify(entry)));
+  await runScenario(
+    root,
+    process.argv.at(-1) ?? "",
+    profile.id,
+    model,
+    async (req, signal) => {
+      const facts = JSON.parse(req.input).facts ?? [];
+      const aliases = Object.fromEntries(
+        facts
+          .filter((f: { doc?: string }) => f.doc)
+          .map((f: { when: string; title: string; doc: string }) => [f.when + " " + f.title, f.doc])
+      );
+      const result = await coreCompletion(
+        profile,
+        model,
+        req,
+        signal,
+        electronFetch,
+        undefined,
+        thoughtLevel
+      );
+      console.log(
+        JSON.stringify({
+          response: req.stage,
+          hash: req.hash,
+          reported: result.reported,
+          tokens: result.tokens,
+          error: result.rejected,
+          ...(process.env.VELOOM_EVAL_DEBUG === "1" ? { output: result.text, aliases } : {}),
+        })
+      );
+      assert.equal(result.reported, model);
+      return result;
+    },
+    (entry) => console.log(JSON.stringify(entry))
+  );
 }
 
 app.setName("veloom");
 void app.whenReady().then(async () => {
   try {
-    if (!process.argv.some(v => v.startsWith("--user-data-dir="))) throw new Error("需要隔离的测试目录");
+    if (!process.argv.some((v) => v.startsWith("--user-data-dir="))) throw new Error("需要隔离的测试目录");
     await acceptance(app.getPath("userData"));
     console.log("LIVE_ACCEPTED");
     app.exit(0);

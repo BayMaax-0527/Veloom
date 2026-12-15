@@ -11,18 +11,30 @@ import { build } from "esbuild";
 
 test("usage settings preserve scoped ledger receipts and share only explicitly requested CLI probes", {
   timeout: 35_000,
-  skip: process.platform === "linux" && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY ? "requires an Electron display" : false,
+  skip:
+    process.platform === "linux" && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY
+      ? "requires an Electron display"
+      : false,
 }, async (t) => {
   const dir = await mkdtemp(join(tmpdir(), "veloom-usage-settings-"));
   t.after(() => rm(dir, { force: true, recursive: true }));
   const fixture = fileURLToPath(new URL("./fixtures/UsageSettings.ts", import.meta.url));
   await Promise.all([
     build({
-      entryPoints: [fixture], bundle: true, platform: "browser", format: "iife", outfile: join(dir, "fixture.js"),
+      entryPoints: [fixture],
+      bundle: true,
+      platform: "browser",
+      format: "iife",
+      outfile: join(dir, "fixture.js"),
       define: { "process.env.NODE_ENV": '"development"' },
     }),
-    writeFile(join(dir, "index.html"), '<meta charset="utf-8"><link rel="stylesheet" href="fixture.css"><div id="app"></div><script src="fixture.js"></script>'),
-    writeFile(join(dir, "host.cjs"), `
+    writeFile(
+      join(dir, "index.html"),
+      '<meta charset="utf-8"><link rel="stylesheet" href="fixture.css"><div id="app"></div><script src="fixture.js"></script>'
+    ),
+    writeFile(
+      join(dir, "host.cjs"),
+      `
       const { app, BrowserWindow } = require("electron");
       const path = require("node:path");
       app.setPath("userData", path.join(__dirname, "profile"));
@@ -38,7 +50,8 @@ test("usage settings preserve scoped ledger receipts and share only explicitly r
         console.log("VELOOM_USAGE_SETTINGS_VERIFIED");
         app.quit();
       })().catch(e => { console.error(e); app.exit(1); });
-    `),
+    `
+    ),
   ]);
   const electron = createRequire(import.meta.url)("electron") as string;
   const result = await promisify(execFile)(electron, [join(dir, "host.cjs")], { cwd: dir, timeout: 27_000 });

@@ -11,13 +11,20 @@ import {
   type PluginManifest,
 } from "../../../packages/shared/src/PluginMarketplaceTypes.js";
 import { managedConnectorSearchDirs } from "./ManagedConnectorCli.js";
-import { cliOutput, configuredValue, program, safeConnectorCustomEnv, stdio } from "./CoreConnectorProcess.js";
+import {
+  cliOutput,
+  configuredValue,
+  program,
+  safeConnectorCustomEnv,
+  stdio,
+} from "./CoreConnectorProcess.js";
 import { field, pathValue, payload } from "./CoreConnectorRows.js";
 import { ConnectorIssue, ensure, json, Session } from "./CoreConnectorSession.js";
 import { validateMcp, verifyMcpToken } from "./CoreConnectorMcp.js";
 import type { Outcome, SubmitGate } from "./CoreDeliveryMail.js";
 
-const DANGEROUS_MCP_DISPATCH_TOOLS = /^(?:exec|execute|shell|bash|sh|cmd|powershell|eval|run_command|run_shell)$/i;
+const DANGEROUS_MCP_DISPATCH_TOOLS =
+  /^(?:exec|execute|shell|bash|sh|cmd|powershell|eval|run_command|run_shell)$/i;
 const SHELL_CONTROL_CHARS = /[\0\r\n]/;
 
 export interface CliDispatchRequest {
@@ -38,7 +45,14 @@ export interface McpDispatchRequest {
 export function cliDispatchRoute(plugin: PluginManifest, actionName: string): string {
   const spec = plugin.dispatchActions?.find((a) => a.actionName === actionName);
   check(plugin.enabled && plugin.cli?.command && spec, "目标 CLI 插件未启用或未声明该外发动作");
-  return hash("cli-route", plugin.id, plugin.cli.command, spec.actionName, spec.argsTemplate, spec.receiptPath ?? "");
+  return hash(
+    "cli-route",
+    plugin.id,
+    plugin.cli.command,
+    spec.actionName,
+    spec.argsTemplate,
+    spec.receiptPath ?? ""
+  );
 }
 
 export function mcpDispatchRoute(server: McpReadServer, toolName: string): string {
@@ -71,7 +85,12 @@ export function validateAndRenderDispatchArgv(
     if (raw === undefined && draftField === p.name && draftText !== undefined) {
       raw = draftText;
     }
-    if ((raw === undefined || raw === "") && !p.required && p.name === "profile" && configuredValue(settings.defaultProfile)) {
+    if (
+      (raw === undefined || raw === "") &&
+      !p.required &&
+      p.name === "profile" &&
+      configuredValue(settings.defaultProfile)
+    ) {
       raw = settings.defaultProfile.trim();
     }
     if (raw === undefined || raw === "") {
@@ -110,7 +129,10 @@ export function validateAndRenderDispatchArgv(
       }
     }
     const strippedTemplate = token.replace(TEMPLATE_PLACEHOLDER, "");
-    ensure(!strippedTemplate.includes("{{") && !strippedTemplate.includes("}}"), "插件执行模板存在未解析的占位符");
+    ensure(
+      !strippedTemplate.includes("{{") && !strippedTemplate.includes("}}"),
+      "插件执行模板存在未解析的占位符"
+    );
     const rendered = token.replace(
       TEMPLATE_PLACEHOLDER,
       (_, settingKey?: string, paramKey?: string, bareKey?: string) => {
@@ -156,12 +178,12 @@ export async function submitCliPluginDispatch(
   const dirs = managedConnectorSearchDirs(req.dataDir).filter(
     (dir) => basename(dir) === "plugin-cli-runtime" || "veloom.connector." + basename(dir) === req.plugin.id
   );
-  const configuredCmd = typeof settings.cliCommand === "string" && settings.cliCommand.trim()
-    ? settings.cliCommand.trim()
-    : req.plugin.cli.command;
-  const effectiveCmd = basename(configuredCmd) === basename(req.plugin.cli.command)
-    ? configuredCmd
-    : req.plugin.cli.command;
+  const configuredCmd =
+    typeof settings.cliCommand === "string" && settings.cliCommand.trim()
+      ? settings.cliCommand.trim()
+      : req.plugin.cli.command;
+  const effectiveCmd =
+    basename(configuredCmd) === basename(req.plugin.cli.command) ? configuredCmd : req.plugin.cli.command;
   const proc = await program(effectiveCmd, [], safeConnectorCustomEnv(req.customVars), dirs);
 
   let dispatched = false;
@@ -175,7 +197,10 @@ export async function submitCliPluginDispatch(
     const data = payload(parsed);
     let receiptId: string;
     if (spec.receiptPath?.trim()) {
-      const receiptVal = pathValue(data, spec.receiptPath) ?? pathValue(parsed, spec.receiptPath) ?? field(data, spec.receiptPath);
+      const receiptVal =
+        pathValue(data, spec.receiptPath) ??
+        pathValue(parsed, spec.receiptPath) ??
+        field(data, spec.receiptPath);
       receiptId = receiptVal !== undefined && receiptVal !== null ? String(receiptVal).trim() : "";
       ensure(receiptId.length > 0 && !SHELL_CONTROL_CHARS.test(receiptId), "插件未返回声明的外发回执字段");
     } else {
@@ -207,7 +232,10 @@ function makeBoundedOriginPinnedFetch(
     }
     if (!sse) {
       const lenHeader = Number(res.headers.get("content-length") ?? "0");
-      ensure(!Number.isFinite(lenHeader) || lenHeader <= MAX_MCP_DISPATCH_RESPONSE_BYTES, "MCP 外发响应超出安全体积上限");
+      ensure(
+        !Number.isFinite(lenHeader) || lenHeader <= MAX_MCP_DISPATCH_RESPONSE_BYTES,
+        "MCP 外发响应超出安全体积上限"
+      );
     }
     return res;
   }) as typeof fetch;
@@ -241,20 +269,31 @@ export async function submitMcpPluginDispatch(
       const sse = forceSse || resolvedMcpHttpMode(req.server) === "sse";
       const rawFetch = process.versions.electron ? (await import("./MainRuntime.js")).electronFetch : fetch;
       const fetchImpl = makeBoundedOriginPinnedFetch(rawFetch as typeof fetch, url.origin, sse);
-      const requestInit: RequestInit = { headers: req.server.headers, credentials: "omit", redirect: "error" };
+      const requestInit: RequestInit = {
+        headers: req.server.headers,
+        credentials: "omit",
+        redirect: "error",
+      };
       return sse
         ? new SSEClientTransport(url, { fetch: fetchImpl as never, requestInit })
         : new StreamableHTTPClientTransport(url, {
             fetch: fetchImpl as never,
             requestInit,
-            reconnectionOptions: { maxRetries: 0, initialReconnectionDelay: 1000, maxReconnectionDelay: 1000, reconnectionDelayGrowFactor: 1 },
+            reconnectionOptions: {
+              maxRetries: 0,
+              initialReconnectionDelay: 1000,
+              maxReconnectionDelay: 1000,
+              reconnectionDelayGrowFactor: 1,
+            },
           });
     };
 
     const connectWithMode = async (forceSse: boolean) => {
       const c = new Client({ name: "veloom-delivery-dispatch", version: "1.0.0" }, { capabilities: {} });
       const t = await buildTransport(forceSse);
-      session.onClose(() => { void c.close().catch(() => {}); });
+      session.onClose(() => {
+        void c.close().catch(() => {});
+      });
       await session.call((s) => c.connect(t, { signal: s }));
       return c;
     };
@@ -263,7 +302,8 @@ export async function submitMcpPluginDispatch(
     try {
       client = await connectWithMode(false);
     } catch (err) {
-      if (!allowFallback || (err instanceof ConnectorIssue && /未授权|凭据|取消|超时/.test(err.message))) throw err;
+      if (!allowFallback || (err instanceof ConnectorIssue && /未授权|凭据|取消|超时/.test(err.message)))
+        throw err;
       client = await connectWithMode(true);
     }
 

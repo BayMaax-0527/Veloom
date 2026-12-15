@@ -112,7 +112,11 @@ let lastRequestTime = 0;
 
 async function readCatalogCache(path: string): Promise<MarketplaceCacheFile> {
   const raw = await readJsonSafe<MarketplaceCacheFile>(path);
-  const result: MarketplaceCacheFile = { version: CATALOG_CACHE_VERSION, updatedAt: "", bySource: Object.create(null) };
+  const result: MarketplaceCacheFile = {
+    version: CATALOG_CACHE_VERSION,
+    updatedAt: "",
+    bySource: Object.create(null),
+  };
   if (!raw?.bySource || typeof raw.bySource !== "object") return result;
   for (const [id, entry] of Object.entries(raw.bySource)) {
     if (!entry || !Array.isArray(entry.items) || !Number.isFinite(Date.parse(entry.fetchedAt))) continue;
@@ -143,7 +147,11 @@ async function readCatalogCache(path: string): Promise<MarketplaceCacheFile> {
   return result;
 }
 
-async function saveSourceChanges(path: string, changes: MarketplaceCacheFile["bySource"], requestTime: number) {
+async function saveSourceChanges(
+  path: string,
+  changes: MarketplaceCacheFile["bySource"],
+  requestTime: number
+) {
   if (!Object.keys(changes).length) return;
   const write = (cacheWriters.get(path) ?? Promise.resolve())
     .catch(() => {})
@@ -273,18 +281,26 @@ export async function aggregateMarketplaceCatalog(params: {
         hasMore = live.hasMore;
         error = live.error;
         if (!q && (!error || hasMore)) {
-          nextCacheBySource[src.id] = { fetchedAt, sourceUrl: src.url, items: liveItems, nextCursor, hasMore, benchmark };
+          nextCacheBySource[src.id] = {
+            fetchedAt,
+            sourceUrl: src.url,
+            items: liveItems,
+            nextCursor,
+            hasMore,
+            benchmark,
+          };
         } else if (error && !hasMore && cached) {
           benchmark = cached.benchmark ?? benchmark;
           liveItems = q ? cached.items.filter((item) => matchesQuery(item, q)) : cached.items;
-          nextCursor = q ? null : cached.nextCursor ?? null;
+          nextCursor = q ? null : (cached.nextCursor ?? null);
           hasMore = Boolean(nextCursor);
           fromCache = true;
           fetchedAt = cached.fetchedAt;
         }
       }
 
-      if (nextCursor && params.wrapRegistryCursor) nextCursor = params.wrapRegistryCursor(src.id, nextCursor, benchmark);
+      if (nextCursor && params.wrapRegistryCursor)
+        nextCursor = params.wrapRegistryCursor(src.id, nextCursor, benchmark);
       const officialOpenMcpItems: MarketplacePluginItem[] = benchmark.openaiMcpItems
         .map((item) => ({
           ...item,
@@ -373,7 +389,9 @@ export async function aggregateMarketplaceCatalog(params: {
         nextCacheBySource[src.id] = { fetchedAt, items: codex.items };
       }
       const offline = !codex.available && cached;
-      const scoped = (offline ? cached.items.map(displayOnly) : codex.items).filter((item) => matchesQuery(item, q));
+      const scoped = (offline ? cached.items.map(displayOnly) : codex.items).filter((item) =>
+        matchesQuery(item, q)
+      );
       allItems.push(...scoped);
       discoveredInstalled.push(...codex.installedItems);
       sourceStatuses.push({

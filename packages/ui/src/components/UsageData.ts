@@ -1,5 +1,10 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
-import type { OfficialCliUsageProbe, ProviderInfo, UsageRange, UsageStatsSummary } from "../../../shared/src/Types.js";
+import type {
+  OfficialCliUsageProbe,
+  ProviderInfo,
+  UsageRange,
+  UsageStatsSummary,
+} from "../../../shared/src/Types.js";
 import { getVeloomClient } from "../services/VeloomClient.js";
 
 export const RANGE_OPTIONS: ReadonlyArray<{ id: UsageRange; label: string }> = [
@@ -31,7 +36,10 @@ export function formatCosts(costs: Record<string, number>) {
 }
 
 const cliNames: Record<string, string> = {
-  antigravity: "Antigravity", claude: "Claude Code", codex: "Codex", gemini: "Gemini CLI",
+  antigravity: "Antigravity",
+  claude: "Claude Code",
+  codex: "Codex",
+  gemini: "Gemini CLI",
 };
 
 export function providerNames(providers: ProviderInfo[]) {
@@ -48,7 +56,8 @@ function readLedger(range: UsageRange, projectId: string | null) {
   const key = JSON.stringify([range, projectId]);
   let pending = pendingLedgerReads.get(key);
   if (!pending) {
-    pending = getVeloomClient().usage.getStats(range, projectId)
+    pending = getVeloomClient()
+      .usage.getStats(range, projectId)
       .finally(() => pendingLedgerReads.delete(key));
     pendingLedgerReads.set(key, pending);
   }
@@ -57,16 +66,24 @@ function readLedger(range: UsageRange, projectId: string | null) {
 
 export function useUsageLedger(range: UsageRange, projectId: string | null, enabled: boolean) {
   const [refreshId, requestRefresh] = useState(0);
-  const [receipt, setReceipt] = useState<{ key: string; stats?: UsageStatsSummary; error?: string } | null>(null);
+  const [receipt, setReceipt] = useState<{ key: string; stats?: UsageStatsSummary; error?: string } | null>(
+    null
+  );
   const key = JSON.stringify([range, projectId, refreshId]);
   useEffect(() => {
     if (!enabled) return;
     let current = true;
     void readLedger(range, projectId).then(
-      (stats) => { if (current) setReceipt({ key, stats }); },
-      (error) => { if (current) setReceipt({ key, error: errorMessage(error) || "读取失败" }); },
+      (stats) => {
+        if (current) setReceipt({ key, stats });
+      },
+      (error) => {
+        if (current) setReceipt({ key, error: errorMessage(error) || "读取失败" });
+      }
     );
-    return () => { current = false; };
+    return () => {
+      current = false;
+    };
   }, [range, projectId, key, enabled]);
 
   const result = enabled && receipt?.key === key ? receipt : null;
@@ -93,9 +110,13 @@ function setCliStatus(next: CliUsageStatus) {
 }
 function subscribeCli(listener: () => void) {
   cliListeners.add(listener);
-  return () => { cliListeners.delete(listener); };
+  return () => {
+    cliListeners.delete(listener);
+  };
 }
-function currentCliStatus() { return cliStatus; }
+function currentCliStatus() {
+  return cliStatus;
+}
 
 export function useOfficialCliUsage() {
   return useSyncExternalStore(subscribeCli, currentCliStatus, currentCliStatus);

@@ -5,14 +5,7 @@ import { buildLocalMediaUrl } from "../../../../shared/src/MediaPortals.js";
 import type { MindMapDocument, MindMapNode, MindMapRef } from "../../../../shared/src/Mindmap.js";
 import type { PickedAttachmentItem } from "../WorkspaceAttachmentPicker.js";
 import { resolveMindMapImageAbsPath } from "./Export.js";
-import {
-  branchColor,
-  branchPath,
-  crossPath,
-  frameBounds,
-  layoutMindMap,
-  pathMidpoint,
-} from "./Layout.js";
+import { branchColor, branchPath, crossPath, frameBounds, layoutMindMap, pathMidpoint } from "./Layout.js";
 import {
   getNodeFileRefs,
   makeId,
@@ -52,7 +45,11 @@ export interface UseMindMapGraphParams {
   setDialogError: (v: string) => void;
   setNotice: (msg: string | null) => void;
   commitDoc: (next: MindMapDocument, recordHistory?: boolean) => void;
-  updateNode: (base: MindMapDocument, nodeId: string, updater: (n: MindMapNode) => MindMapNode) => MindMapDocument;
+  updateNode: (
+    base: MindMapDocument,
+    nodeId: string,
+    updater: (n: MindMapNode) => MindMapNode
+  ) => MindMapDocument;
   flushTypingToDoc: () => MindMapDocument;
   setTypingText: (id: string, text: string) => void;
   finishTyping: () => void;
@@ -308,7 +305,11 @@ export function useMindMapGraph(params: UseMindMapGraphParams) {
         if (refs.length === 0) return;
         if (refs.length === 1 && refs[0].kind === "file" && onOpenLocalFile) {
           const target = refs[0].target.trim();
-          if (target.startsWith("/") && projectRoot && target.startsWith(`${projectRoot.replace(/\/+$/, "")}/`)) {
+          if (
+            target.startsWith("/") &&
+            projectRoot &&
+            target.startsWith(`${projectRoot.replace(/\/+$/, "")}/`)
+          ) {
             onOpenLocalFile(target);
             return;
           }
@@ -356,7 +357,7 @@ export function useMindMapGraph(params: UseMindMapGraphParams) {
       if (!primaryNode) return;
       setOpenMenu(null);
       setDialogError("");
-      setDialogValue(kind === "url" ? primaryNode.url ?? "" : "");
+      setDialogValue(kind === "url" ? (primaryNode.url ?? "") : "");
       setDialog({ kind, nodeId: primaryNode.id });
     },
     [primaryNode, setDialog, setDialogError, setDialogValue, setOpenMenu]
@@ -415,7 +416,11 @@ export function useMindMapGraph(params: UseMindMapGraphParams) {
           onOpenLocalFile(absPath);
           return;
         }
-        if (target.startsWith("/") && projectRoot && typeof window.veloom?.files?.revealInFinder === "function") {
+        if (
+          target.startsWith("/") &&
+          projectRoot &&
+          typeof window.veloom?.files?.revealInFinder === "function"
+        ) {
           void window.veloom.files.revealInFinder(target, projectRoot).catch(() => {
             void navigator.clipboard?.writeText(target);
             setNotice("已复制文件路径");

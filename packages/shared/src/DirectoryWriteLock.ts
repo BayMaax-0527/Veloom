@@ -34,34 +34,61 @@ export async function withDirectoryWriteLock<T>(dir: string, write: () => Promis
   return runWithLockFile(await resolveProjectPath(dir, directoryWriteLockFilename, true), write);
 }
 
-function resolveStableLockDir(): string {
-  try {
-    const home = userInfo().homedir || homedir();
-    if (home) return join(home, ".veloom", "locks");
-  } catch {
-    // Fallback when OS user database lookup is unavailable.
+function resolveFallbackLockDir(): string {
+  if (process.platform !== "win32") {
+    try {
+      const uid = userInfo().uid;
+      if (typeof uid === "number" && uid >= 0) return `/tmp/veloom-locks-${uid}`;
+    } catch {
+      // Fallback when uid lookup is unavailable.
+    }
+    return "/tmp/veloom-locks";
   }
   return join(tmpdir(), "veloom-locks");
 }
 
+function resolveStableLockDirCandidates(): string[] {
+  const candidates: string[] = [];
+  try {
+    const osHome = userInfo().homedir;
+    if (osHome) candidates.push(join(osHome, ".veloom", "locks"));
+  } catch {
+    // Ignore user database lookup error.
+  }
+  const envHome = process.env.HOME || homedir();
+  if (envHome) {
+    const candidate = join(envHome, ".veloom", "locks");
+    if (!candidates.includes(candidate)) candidates.push(candidate);
+  }
+  candidates.push(resolveFallbackLockDir());
+  return candidates;
+}
+
 /**
  * Cross-process advisory lock keyed by canonical target path, stored under the user's
- * stable lock directory (~/.veloom/locks) so stripped-env child processes share the exact
+ * stable lock directory (~/.veloom/locks, or TMPDIR-independent /tmp/veloom-locks-<uid>
+ * when ~/.veloom is sandboxed) so stripped-env MCP child processes share the exact
  * same lock file while user project/git folders are never polluted.
  */
 export async function withPathWriteLock<T>(canonicalPath: string, write: () => Promise<T>): Promise<T> {
-  let lockDir = resolveStableLockDir();
-  try {
-    await mkdir(lockDir, { recursive: true, mode: 0o700 });
-  } catch (err) {
-    const code = (err as NodeJS.ErrnoException)?.code;
-    if (code === "EPERM" || code === "EACCES") {
-      lockDir = join(tmpdir(), "veloom-locks");
-      await mkdir(lockDir, { recursive: true, mode: 0o700 });
-    } else {
+  let lockDir = resolveFallbackLockDir();
+  let lastErr: unknown;
+  for (const candidate of resolveStableLockDirCandidates()) {
+    try {
+      await mkdir(candidate, { recursive: true, mode: 0o700 });
+      lockDir = candidate;
+      lastErr = undefined;
+      break;
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException)?.code;
+      if (code === "EPERM" || code === "EACCES" || code === "EROFS") {
+        lastErr = err;
+        continue;
+      }
       throw err;
     }
   }
+  if (lastErr) throw lastErr;
   const key = createHash("sha256").update(canonicalPath).digest("hex").slice(0, 24);
   return runWithLockFile(join(lockDir, `${key}.sqlite`), write);
 }

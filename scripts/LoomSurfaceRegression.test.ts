@@ -51,12 +51,18 @@ const renderer = `
   };
 `;
 
-test("Todo status and filters reach all five categories at each width without duplicate Loom controls",desktopOptions,async t=>{
-  const h = setUp(t);
-  changeTask(h.journal,{op:"create",title:"手工待办",domainScope:"work"});
-  changeTask(h.journal,{op:"create",title:"个人记录",domainScope:"personal"});
-  const tasks = listTasks(h.journal,[]);
-  const rows = await exerciseDesktop<{width:number;occluded:string[];visited:number}[]>(t,renderer+`
+test(
+  "Todo status and filters reach all five categories at each width without duplicate Loom controls",
+  desktopOptions,
+  async (t) => {
+    const h = setUp(t);
+    changeTask(h.journal, { op: "create", title: "手工待办", domainScope: "work" });
+    changeTask(h.journal, { op: "create", title: "个人记录", domainScope: "personal" });
+    const tasks = listTasks(h.journal, []);
+    const rows = await exerciseDesktop<{ width: number; occluded: string[]; visited: number }[]>(
+      t,
+      renderer +
+        `
     window.exercise = async () => {
       const result = [];
       const manual = ${JSON.stringify(tasks)};
@@ -100,13 +106,32 @@ test("Todo status and filters reach all five categories at each width without du
       }
       return result;
     };
-  `);
-  assert.equal(rows.length,6);
-  assert.deepEqual(rows.filter(r=>r.occluded.length || r.visited!==5),[]);
-});
+  `
+    );
+    assert.equal(rows.length, 6);
+    assert.deepEqual(
+      rows.filter((r) => r.occluded.length || r.visited !== 5),
+      []
+    );
+  }
+);
 
-test("The same quote appears once while each evidence ID stays addressable, with focus returned after inspection",desktopOptions,async t=>{
-  const result = await exerciseDesktop<{rows:number;refs:number;anchors:number[];mark:string;focused:boolean;inspections:string[];starts:number}>(t,renderer+`
+test(
+  "The same quote appears once while each evidence ID stays addressable, with focus returned after inspection",
+  desktopOptions,
+  async (t) => {
+    const result = await exerciseDesktop<{
+      rows: number;
+      refs: number;
+      anchors: number[];
+      mark: string;
+      focused: boolean;
+      inspections: string[];
+      starts: number;
+    }>(
+      t,
+      renderer +
+        `
     window.exercise=async()=>{
       render(<div className="lc"><LoomWorkbenchV2DocDetail doc={doc} goBack={noop} run={run} onSaved={run}/></div>);
       await wait();
@@ -121,12 +146,25 @@ test("The same quote appears once while each evidence ID stays addressable, with
       label("关闭原件")?.click(); await wait(); await wait();
       return {rows,refs,anchors,mark,inspections,starts,focused:document.activeElement===trigger};
     };
-  `);
-  assert.deepEqual(result,{rows:4,refs:4,anchors:[1,1,1,1,1],mark:"本期正式12人，候补3人。",inspections:["a"],starts:1,focused:true});
-});
+  `
+    );
+    assert.deepEqual(result, {
+      rows: 4,
+      refs: 4,
+      anchors: [1, 1, 1, 1, 1],
+      mark: "本期正式12人，候补3人。",
+      inspections: ["a"],
+      starts: 1,
+      focused: true,
+    });
+  }
+);
 
-test("Signing review lands just below the toolbar, even if the actions wrap",desktopOptions,async t=>{
-  const results=await exerciseDesktop<{width:number;gap:number;clear:boolean}[]>(t,renderer+`
+test("Signing review lands just below the toolbar, even if the actions wrap", desktopOptions, async (t) => {
+  const results = await exerciseDesktop<{ width: number; gap: number; clear: boolean }[]>(
+    t,
+    renderer +
+      `
     window.exercise=async()=>{
       const result=[];
       for (const width of [652,390]) {
@@ -144,13 +182,28 @@ test("Signing review lands just below the toolbar, even if the actions wrap",des
       }
       return result;
     };
-  `);
-  assert.equal(results.length,2);
-  for(const row of results) assert.ok(row.clear && row.gap>=8 && row.gap<=24,JSON.stringify(row));
+  `
+  );
+  assert.equal(results.length, 2);
+  for (const row of results) assert.ok(row.clear && row.gap >= 8 && row.gap <= 24, JSON.stringify(row));
 });
 
-test("Review uses the same required date and clock popovers as other pages and cancellation signs nothing",desktopOptions,async t=>{
-  const result=await exerciseDesktop<{fields:number;native:number;fit:boolean;opened:boolean;cancelled:boolean;launcher:boolean[];issued:unknown[]}>(t,renderer+`
+test(
+  "Review uses the same required date and clock popovers as other pages and cancellation signs nothing",
+  desktopOptions,
+  async (t) => {
+    const result = await exerciseDesktop<{
+      fields: number;
+      native: number;
+      fit: boolean;
+      opened: boolean;
+      cancelled: boolean;
+      launcher: boolean[];
+      issued: unknown[];
+    }>(
+      t,
+      renderer +
+        `
     window.exercise=async()=>{
       render(<><div className="lc"><CoreDeliveryReview doc={doc} disabled={false} onRefresh={run}/></div>
         <div className="vl-quick-chat"><button className="vl-quick-launcher">快捷对话</button></div></>,520);
@@ -182,12 +235,33 @@ test("Review uses the same required date and clock popovers as other pages and c
       launcher.push(visible());
       return {fields:controls.length,native,fit,opened:!!(opened&&changed),cancelled:!!button("审阅回复")&&!get(".lc-delivery-time"),launcher,issued};
     };
-  `);
-  assert.deepEqual(result,{fields:4,native:0,fit:true,opened:true,cancelled:true,launcher:[true,false,true,true,true],issued:[]});
-});
+  `
+    );
+    assert.deepEqual(result, {
+      fields: 4,
+      native: 0,
+      fit: true,
+      opened: true,
+      cancelled: true,
+      launcher: [true, false, true, true, true],
+      issued: [],
+    });
+  }
+);
 
-test("Opening only a deadline review marks it once and never shows an assignment or keeps a revoked text",desktopOptions,async t=>{
-  const result=await exerciseDesktop<{visible:boolean;arrange:boolean;withdrawn:boolean;seen:unknown[]}>(t,renderer+`
+test(
+  "Opening only a deadline review marks it once and never shows an assignment or keeps a revoked text",
+  desktopOptions,
+  async (t) => {
+    const result = await exerciseDesktop<{
+      visible: boolean;
+      arrange: boolean;
+      withdrawn: boolean;
+      seen: unknown[];
+    }>(
+      t,
+      renderer +
+        `
     window.exercise=async()=>{
       const change={id:"c",matter:"m",revision:1,title:"月度资料",detail:"原记录中的期限临近",domain:"work",deadlineReview:true,risk:false};
       function update(unread,allowed=true){
@@ -204,6 +278,13 @@ test("Opening only a deadline review marks it once and never shows an assignment
       update(false,false);await wait();
       return {visible,arrange,withdrawn:!panel.innerText.includes("月度资料")&&panel.innerText.includes("范围已变化"),seen};
     };
-  `);
-  assert.deepEqual(result,{visible:true,arrange:false,withdrawn:true,seen:[{op:"seen",id:"v",section:"changes"}]});
-});
+  `
+    );
+    assert.deepEqual(result, {
+      visible: true,
+      arrange: false,
+      withdrawn: true,
+      seen: [{ op: "seen", id: "v", section: "changes" }],
+    });
+  }
+);

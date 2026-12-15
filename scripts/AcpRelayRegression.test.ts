@@ -18,17 +18,25 @@ function boundGuard(providerId = "codex") {
 // Wire shapes emitted by McpToolReporter and ElicitationReporter in codex-acp.
 type Start = Extract<acp.SessionUpdate, { sessionUpdate: "tool_call" }>;
 function start(id: string, overrides: Partial<Start> = {}): acp.SessionNotification {
-  return { sessionId, update: {
-    sessionUpdate: "tool_call", toolCallId: id, kind: "execute", status: "in_progress",
-    title: `mcp.${relay}.${tool}`,
-    rawInput: { server: relay, tool, arguments: { filter: "x".repeat(1024) } },
-    _meta: { is_mcp_tool_call: true }, ...overrides,
-  } };
+  return {
+    sessionId,
+    update: {
+      sessionUpdate: "tool_call",
+      toolCallId: id,
+      kind: "execute",
+      status: "in_progress",
+      title: `mcp.${relay}.${tool}`,
+      rawInput: { server: relay, tool, arguments: { filter: "x".repeat(1024) } },
+      _meta: { is_mcp_tool_call: true },
+      ...overrides,
+    },
+  };
 }
 
 function preflight(id: string): acp.RequestPermissionRequest {
   return {
-    sessionId, toolCall: { toolCallId: id, kind: "execute", status: "pending" },
+    sessionId,
+    toolCall: { toolCallId: id, kind: "execute", status: "pending" },
     _meta: { is_mcp_tool_approval: true },
     options: [
       { optionId: "allow_session", kind: "allow_always", name: "Allow for this session" },
@@ -41,7 +49,10 @@ function preflight(id: string): acp.RequestPermissionRequest {
 test("a scheduled Codex relay can pass the correlated preflight once without command permission", () => {
   const guard = boundGuard();
   guard.observe(start("a"));
-  guard.observe({ sessionId, update: { sessionUpdate: "tool_call_update", toolCallId: "a", _meta: { mcp_output_delta: {} } } });
+  guard.observe({
+    sessionId,
+    update: { sessionUpdate: "tool_call_update", toolCallId: "a", _meta: { mcp_output_delta: {} } },
+  });
   assert.deepEqual(guard.permission(preflight("a")), allowed);
   assert.deepEqual(guard.permission(preflight("a")), cancelled);
   guard.observe(start("a"));
@@ -92,17 +103,25 @@ test("standalone, ambiguous, terminal or changed calls cannot authorize a relay 
   standalone.toolCall.title = "MCP tool call approval";
   standalone.toolCall.rawInput = { serverName: relay, description: "Allow?", schema: null };
   assert.deepEqual(guard.permission(standalone), cancelled);
-  assert.deepEqual(guard.permission({ ...standalone, toolCall: { ...standalone.toolCall, toolCallId: "a" } }), cancelled);
+  assert.deepEqual(
+    guard.permission({ ...standalone, toolCall: { ...standalone.toolCall, toolCallId: "a" } }),
+    cancelled
+  );
   guard.observe(start("b"));
   assert.deepEqual(guard.permission(preflight("b")), cancelled);
 
   for (const update of [
-    { status: "completed" as const }, { status: "failed" as const },
-    { rawInput: { server: relay, tool: "different" } }, { kind: "edit" as const },
+    { status: "completed" as const },
+    { status: "failed" as const },
+    { rawInput: { server: relay, tool: "different" } },
+    { kind: "edit" as const },
   ]) {
     const isolated = boundGuard();
     isolated.observe(start("c"));
-    isolated.observe({ sessionId, update: { sessionUpdate: "tool_call_update", toolCallId: "c", ...update } });
+    isolated.observe({
+      sessionId,
+      update: { sessionUpdate: "tool_call_update", toolCallId: "c", ...update },
+    });
     assert.deepEqual(isolated.permission(preflight("c")), cancelled);
   }
 });

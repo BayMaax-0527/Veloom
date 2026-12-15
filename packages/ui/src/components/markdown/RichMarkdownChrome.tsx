@@ -1,13 +1,5 @@
 import type React from "react";
-import {
-  useCallback,
-  useContext,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   activeEditor$,
   applyFormat$,
@@ -72,10 +64,7 @@ function VisualSearchBar({ onClose }: { onClose: () => void }) {
   const [query, setQuery] = useState("");
   const [replacement, setReplacement] = useState("");
 
-  const escaped = useMemo(
-    () => query.normalize("NFKD").replace(/[.*+?^${}()|[\]\\]/g, "\\$&"),
-    [query]
-  );
+  const escaped = useMemo(() => query.normalize("NFKD").replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), [query]);
 
   useEffect(() => {
     latestRef.current.openSearch();
@@ -332,7 +321,17 @@ export function RichEditorChrome() {
       else if (id === "code") insertCodeBlock({ language: "text" });
       else if (id === "hr") insertHr();
     },
-    [bridge, convertBlock, applyList, openLinkDialog, openImageDialog, insertTable, insertCodeBlock, insertHr, inTable]
+    [
+      bridge,
+      convertBlock,
+      applyList,
+      openLinkDialog,
+      openImageDialog,
+      insertTable,
+      insertCodeBlock,
+      insertHr,
+      inTable,
+    ]
   );
 
   // Track text selection & empty-line caret for Floating Toolbar, '+' button, Format Painter & '/' Slash Menu
@@ -392,8 +391,7 @@ export function RichEditorChrome() {
           ) {
             const rect = p.getBoundingClientRect();
             const inView =
-              !scrollerRect ||
-              (rect.bottom >= scrollerRect.top + 4 && rect.top <= scrollerRect.bottom - 4);
+              !scrollerRect || (rect.bottom >= scrollerRect.top + 4 && rect.top <= scrollerRect.bottom - 4);
             if (inView && rect.height > 0) {
               const compactOffset = editable.closest(".mde-root.compact") ? 26 : 28;
               const minLeft = scrollerRect ? scrollerRect.left + 2 : 8;
@@ -467,7 +465,11 @@ export function RichEditorChrome() {
     };
 
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.isComposing || !(e.target instanceof Node) || !bridge.containerRef.current?.getClientRects().length) {
+      if (
+        e.isComposing ||
+        !(e.target instanceof Node) ||
+        !bridge.containerRef.current?.getClientRects().length
+      ) {
         return;
       }
       if (
@@ -568,13 +570,12 @@ export function RichEditorChrome() {
   if (!bridge) return null;
 
   const currentParagraphId = `block-${blockType || "paragraph"}`;
-  const currentParagraphLabel =
-    PARAGRAPH_OPTIONS.find((p) => p.id === currentParagraphId)?.label ?? "正文";
+  const currentParagraphLabel = PARAGRAPH_OPTIONS.find((p) => p.id === currentParagraphId)?.label ?? "正文";
   const currentSize = appearance?.fontSize?.replace("px", "") || "";
   const activeColor = MD_TEXT_COLORS.find((c) => c.value === appearance?.color);
   const hasHighlight = selection?.hasFormat("highlight") ?? false;
   const activeHighlight = hasHighlight
-    ? MD_HIGHLIGHT_COLORS.find((c) => c.value === appearance?.marker) ?? MD_HIGHLIGHT_COLORS[0]
+    ? (MD_HIGHLIGHT_COLORS.find((c) => c.value === appearance?.marker) ?? MD_HIGHLIGHT_COLORS[0])
     : undefined;
   const formats = {
     bold: selection?.hasFormat("bold") ?? false,
@@ -619,9 +620,7 @@ export function RichEditorChrome() {
     if (floatMenu || rewriteMode || e.altKey || e.ctrlKey || e.metaKey) return;
     const keys = ["ArrowLeft", "ArrowRight", "Home", "End"];
     if (!keys.includes(e.key)) return;
-    const buttons = Array.from(
-      e.currentTarget.querySelectorAll<HTMLButtonElement>("button:not(:disabled)")
-    );
+    const buttons = Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>("button:not(:disabled)"));
     const idx = buttons.indexOf(document.activeElement as HTMLButtonElement);
     if (idx === -1) return;
     const next =

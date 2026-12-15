@@ -1,377 +1,391 @@
 @layer components {
-/* =========================================================
+  /* =========================================================
    Unified Floating Date & Time Pickers (Veloom Liquid Glass)
    Replaces jarring Chromium native date/time popups across
    Todo Create/Detail, Settings Quiet Hours, and Schedules
    ========================================================= */
 
-.vl-picker-trigger {
-  display: inline-flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  height: var(--vl-control-lg);
-  padding: 0 12px;
-  border-radius: var(--vl-radius-pill);
-  corner-shape: round;
-  border: var(--vl-border-width) solid var(--vl-capsule-stroke);
-  background: var(--vl-modal-control, var(--vl-surface));
-  box-shadow: var(--vl-capsule-shadow);
-  color: var(--vl-ink);
-  font-family: var(--mono);
-  font-size: var(--vl-text-xs);
-  font-weight: 400;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-  cursor: pointer;
-  transition: border-color 120ms ease, box-shadow 120ms ease, color 120ms ease;
-}
-
-.vl-picker-trigger:hover:not(:disabled) {
-  border-color: var(--vl-border-l3);
-  box-shadow: var(--vl-capsule-shadow-hover);
-}
-
-.vl-picker-trigger[aria-expanded="true"] {
-  border-color: var(--vl-border-l4);
-  box-shadow: var(--vl-capsule-shadow-hover);
-}
-
-.vl-picker-trigger:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-
-.vl-picker-trigger.is-placeholder {
-  font-family: inherit;
-  color: var(--vl-muted);
-}
-
-.vl-picker-trigger-icon {
-  color: var(--vl-muted);
-  flex-shrink: 0;
-}
-
-.vl-date-trigger {
-  min-width: 138px;
-}
-
-.vl-time-trigger {
-  min-width: 88px;
-}
-
-/* ── Unified Floating Popover Shell (1:1 .vl-menu / .vl-dropdown-menu) ── */
-.vl-picker-popover {
-  position: fixed;
-  z-index: var(--vl-z-picker);
-  pointer-events: auto;
-  border-radius: var(--vl-radius-lg);
-  border: var(--vl-border-width) solid var(--vl-float-stroke);
-  background: var(--vl-menu-fill, var(--vl-modal-canvas));
-  /* Keep the standard declaration last when minifying for Electron. */
-  -webkit-backdrop-filter: blur(40px) saturate(150%);
-  backdrop-filter: blur(40px) saturate(150%);
-  box-shadow: var(--vl-float-shadow);
-  color: var(--vl-ink);
-  user-select: none;
-  animation: vl-picker-pop-in 120ms cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-@keyframes vl-picker-pop-in {
-  from {
-    opacity: 0;
-    transform: translateY(-4px) scale(0.985);
+  .vl-picker-trigger {
+    display: inline-flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    height: var(--vl-control-lg);
+    padding: 0 12px;
+    border-radius: var(--vl-radius-pill);
+    corner-shape: round;
+    border: var(--vl-border-width) solid var(--vl-capsule-stroke);
+    background: var(--vl-modal-control, var(--vl-surface));
+    box-shadow: var(--vl-capsule-shadow);
+    color: var(--vl-ink);
+    font-family: var(--mono);
+    font-size: var(--vl-text-xs);
+    font-weight: 400;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    cursor: pointer;
+    transition:
+      border-color 120ms ease,
+      box-shadow 120ms ease,
+      color 120ms ease;
   }
-  to {
+
+  .vl-picker-trigger:hover:not(:disabled) {
+    border-color: var(--vl-border-l3);
+    box-shadow: var(--vl-capsule-shadow-hover);
+  }
+
+  .vl-picker-trigger[aria-expanded="true"] {
+    border-color: var(--vl-border-l4);
+    box-shadow: var(--vl-capsule-shadow-hover);
+  }
+
+  .vl-picker-trigger:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+
+  .vl-picker-trigger.is-placeholder {
+    font-family: inherit;
+    color: var(--vl-muted);
+  }
+
+  .vl-picker-trigger-icon {
+    color: var(--vl-muted);
+    flex-shrink: 0;
+  }
+
+  .vl-date-trigger {
+    min-width: 138px;
+  }
+
+  .vl-time-trigger {
+    min-width: 88px;
+  }
+
+  /* ── Unified Floating Popover Shell (1:1 .vl-menu / .vl-dropdown-menu) ── */
+  .vl-picker-popover {
+    position: fixed;
+    z-index: var(--vl-z-picker);
+    pointer-events: auto;
+    border-radius: var(--vl-radius-lg);
+    border: var(--vl-border-width) solid var(--vl-float-stroke);
+    background: var(--vl-menu-fill, var(--vl-modal-canvas));
+    /* Keep the standard declaration last when minifying for Electron. */
+    -webkit-backdrop-filter: blur(40px) saturate(150%);
+    backdrop-filter: blur(40px) saturate(150%);
+    box-shadow: var(--vl-float-shadow);
+    color: var(--vl-ink);
+    user-select: none;
+    animation: vl-picker-pop-in 120ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  @keyframes vl-picker-pop-in {
+    from {
+      opacity: 0;
+      transform: translateY(-4px) scale(0.985);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0) scale(1);
+    }
+  }
+
+  /* ── Date Calendar Popover ── */
+  .vl-date-popover {
+    width: 268px;
+    padding: 12px 12px 10px;
+  }
+
+  .vl-date-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    margin-bottom: 10px;
+  }
+
+  .vl-date-month-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    height: 28px;
+    padding: 0 8px;
+    border: 0;
+    border-radius: var(--vl-radius-sm);
+    background: transparent;
+    color: var(--vl-ink);
+    font-size: var(--vl-text-sm);
+    font-weight: 600;
+    letter-spacing: -0.01em;
+    font-variant-numeric: tabular-nums;
+    cursor: pointer;
+    transition: background-color 120ms ease;
+  }
+
+  .vl-date-month-btn:hover {
+    background: var(--vl-hover);
+  }
+
+  .vl-date-month-chevron {
+    color: var(--vl-muted);
+    transition: transform 140ms ease;
+  }
+
+  .vl-date-month-btn[aria-expanded="true"] .vl-date-month-chevron {
+    transform: rotate(180deg);
+  }
+
+  .vl-date-nav-group {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+  }
+
+  .vl-date-nav-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 28px;
+    height: 28px;
+    border: 0;
+    border-radius: 50%;
+    corner-shape: round;
+    background: transparent;
+    color: var(--vl-ink-2);
+    cursor: pointer;
+    transition:
+      background-color 120ms ease,
+      color 120ms ease;
+  }
+
+  .vl-date-nav-btn:hover {
+    background: var(--vl-hover);
+    color: var(--vl-ink);
+  }
+
+  .vl-date-weekdays {
+    display: grid;
+    grid-template-columns: repeat(7, minmax(0, 1fr));
+    margin-bottom: 4px;
+  }
+
+  .vl-date-weekday {
+    height: 24px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: var(--vl-text-2xs);
+    font-weight: 500;
+    color: var(--vl-muted);
+  }
+
+  .vl-date-grid {
+    display: grid;
+    grid-template-columns: repeat(7, minmax(0, 1fr));
+    row-gap: 2px;
+  }
+
+  .vl-date-day {
+    position: relative;
+    width: 32px;
+    height: 32px;
+    margin: 0 auto;
+    border: 0;
+    border-radius: 50%;
+    corner-shape: round;
+    background: transparent;
+    color: var(--vl-ink);
+    font-size: var(--vl-text-xs);
+    font-weight: 400;
+    font-variant-numeric: tabular-nums;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    transition:
+      background-color 110ms ease,
+      color 110ms ease,
+      box-shadow 110ms ease;
+  }
+
+  .vl-date-day:hover {
+    background: var(--vl-hover);
+  }
+
+  .vl-date-day.is-outside {
+    color: var(--vl-muted);
+    opacity: 0.45;
+  }
+
+  .vl-date-day.is-outside:hover {
+    opacity: 0.8;
+  }
+
+  .vl-date-day.is-today {
+    background: var(--vl-modal-row-active, var(--vl-hover));
+    font-weight: 500;
+  }
+
+  .vl-date-day.is-today::after {
+    content: "";
+    position: absolute;
+    bottom: 4px;
+    width: 3px;
+    height: 3px;
+    border-radius: 50%;
+    corner-shape: round;
+    background: var(--vl-ink);
+    opacity: 0.72;
+  }
+
+  .vl-date-day.is-selected {
+    background: var(--primary-bg);
+    color: var(--primary-fg);
+    font-weight: 500;
     opacity: 1;
-    transform: translateY(0) scale(1);
+    box-shadow: var(--vl-capsule-primary-shadow);
   }
-}
 
-/* ── Date Calendar Popover ── */
-.vl-date-popover {
-  width: 268px;
-  padding: 12px 12px 10px;
-}
+  .vl-date-day.is-selected:hover {
+    background: var(--primary-bg);
+    opacity: 0.92;
+  }
 
-.vl-date-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  margin-bottom: 10px;
-}
+  .vl-date-day.is-selected.is-today::after {
+    background: var(--primary-fg);
+    opacity: 0.85;
+  }
 
-.vl-date-month-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  height: 28px;
-  padding: 0 8px;
-  border: 0;
-  border-radius: var(--vl-radius-sm);
-  background: transparent;
-  color: var(--vl-ink);
-  font-size: var(--vl-text-sm);
-  font-weight: 600;
-  letter-spacing: -0.01em;
-  font-variant-numeric: tabular-nums;
-  cursor: pointer;
-  transition: background-color 120ms ease;
-}
+  .vl-date-months-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 6px;
+    padding: 4px 0 6px;
+  }
 
-.vl-date-month-btn:hover {
-  background: var(--vl-hover);
-}
+  .vl-date-month-cell {
+    height: 34px;
+    border: 0;
+    border-radius: var(--vl-radius-md);
+    background: transparent;
+    color: var(--vl-ink);
+    font-size: var(--vl-text-xs);
+    font-weight: 400;
+    font-variant-numeric: tabular-nums;
+    cursor: pointer;
+    transition:
+      background-color 110ms ease,
+      color 110ms ease;
+  }
 
-.vl-date-month-chevron {
-  color: var(--vl-muted);
-  transition: transform 140ms ease;
-}
+  .vl-date-month-cell:hover {
+    background: var(--vl-hover);
+  }
 
-.vl-date-month-btn[aria-expanded="true"] .vl-date-month-chevron {
-  transform: rotate(180deg);
-}
+  .vl-date-month-cell.is-current {
+    background: var(--vl-modal-row-active, var(--vl-hover));
+    font-weight: 500;
+  }
 
-.vl-date-nav-group {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-}
+  .vl-date-month-cell.is-selected {
+    background: var(--primary-bg);
+    color: var(--primary-fg);
+    font-weight: 500;
+  }
 
-.vl-date-nav-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 28px;
-  height: 28px;
-  border: 0;
-  border-radius: 50%;
-  corner-shape: round;
-  background: transparent;
-  color: var(--vl-ink-2);
-  cursor: pointer;
-  transition: background-color 120ms ease, color 120ms ease;
-}
+  .vl-date-foot {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-top: 8px;
+    padding-top: 8px;
+    border-top: var(--vl-border-width) solid var(--vl-modal-hair, var(--vl-border-l2));
+  }
 
-.vl-date-nav-btn:hover {
-  background: var(--vl-hover);
-  color: var(--vl-ink);
-}
+  .vl-date-foot .vl-modal-text-btn:only-child {
+    margin-left: auto;
+  }
 
-.vl-date-weekdays {
-  display: grid;
-  grid-template-columns: repeat(7, minmax(0, 1fr));
-  margin-bottom: 4px;
-}
+  .vl-date-foot .vl-modal-text-btn {
+    height: 26px;
+    padding: 0 8px;
+    font-size: var(--vl-text-xs);
+  }
 
-.vl-date-weekday {
-  height: 24px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: var(--vl-text-2xs);
-  font-weight: 500;
-  color: var(--vl-muted);
-}
+  /* ── Time Picker Popover (Two-Column Hour / Minute Scroller) ── */
+  .vl-time-popover {
+    width: 172px;
+    padding: 8px;
+  }
 
-.vl-date-grid {
-  display: grid;
-  grid-template-columns: repeat(7, minmax(0, 1fr));
-  row-gap: 2px;
-}
+  .vl-time-columns {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+  }
 
-.vl-date-day {
-  position: relative;
-  width: 32px;
-  height: 32px;
-  margin: 0 auto;
-  border: 0;
-  border-radius: 50%;
-  corner-shape: round;
-  background: transparent;
-  color: var(--vl-ink);
-  font-size: var(--vl-text-xs);
-  font-weight: 400;
-  font-variant-numeric: tabular-nums;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-  transition: background-color 110ms ease, color 110ms ease, box-shadow 110ms ease;
-}
+  .vl-time-col {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+  }
 
-.vl-date-day:hover {
-  background: var(--vl-hover);
-}
+  .vl-time-col + .vl-time-col {
+    padding-left: 6px;
+    border-left: var(--vl-border-width) solid var(--vl-modal-hair, var(--vl-border-l2));
+  }
 
-.vl-date-day.is-outside {
-  color: var(--vl-muted);
-  opacity: 0.45;
-}
+  .vl-time-col-label {
+    padding: 2px 0 6px;
+    text-align: center;
+    font-size: var(--vl-text-2xs);
+    font-weight: 500;
+    color: var(--vl-muted);
+  }
 
-.vl-date-day.is-outside:hover {
-  opacity: 0.8;
-}
+  .vl-time-list {
+    max-height: 204px;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    scrollbar-width: none;
+  }
 
-.vl-date-day.is-today {
-  background: var(--vl-modal-row-active, var(--vl-hover));
-  font-weight: 500;
-}
+  .vl-time-list::-webkit-scrollbar {
+    display: none;
+  }
 
-.vl-date-day.is-today::after {
-  content: "";
-  position: absolute;
-  bottom: 4px;
-  width: 3px;
-  height: 3px;
-  border-radius: 50%;
-  corner-shape: round;
-  background: var(--vl-ink);
-  opacity: 0.72;
-}
+  .vl-time-cell {
+    height: 28px;
+    width: 100%;
+    border: 0;
+    border-radius: var(--vl-radius-sm);
+    background: transparent;
+    color: var(--vl-ink-2);
+    font-family: var(--mono);
+    font-size: var(--vl-text-xs);
+    font-weight: 400;
+    font-variant-numeric: tabular-nums;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    cursor: pointer;
+    transition:
+      background-color 100ms ease,
+      color 100ms ease;
+  }
 
-.vl-date-day.is-selected {
-  background: var(--primary-bg);
-  color: var(--primary-fg);
-  font-weight: 500;
-  opacity: 1;
-  box-shadow: var(--vl-capsule-primary-shadow);
-}
+  .vl-time-cell:hover {
+    background: var(--vl-hover);
+    color: var(--vl-ink);
+  }
 
-.vl-date-day.is-selected:hover {
-  background: var(--primary-bg);
-  opacity: 0.92;
-}
-
-.vl-date-day.is-selected.is-today::after {
-  background: var(--primary-fg);
-  opacity: 0.85;
-}
-
-.vl-date-months-grid {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 6px;
-  padding: 4px 0 6px;
-}
-
-.vl-date-month-cell {
-  height: 34px;
-  border: 0;
-  border-radius: var(--vl-radius-md);
-  background: transparent;
-  color: var(--vl-ink);
-  font-size: var(--vl-text-xs);
-  font-weight: 400;
-  font-variant-numeric: tabular-nums;
-  cursor: pointer;
-  transition: background-color 110ms ease, color 110ms ease;
-}
-
-.vl-date-month-cell:hover {
-  background: var(--vl-hover);
-}
-
-.vl-date-month-cell.is-current {
-  background: var(--vl-modal-row-active, var(--vl-hover));
-  font-weight: 500;
-}
-
-.vl-date-month-cell.is-selected {
-  background: var(--primary-bg);
-  color: var(--primary-fg);
-  font-weight: 500;
-}
-
-.vl-date-foot {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-top: 8px;
-  padding-top: 8px;
-  border-top: var(--vl-border-width) solid var(--vl-modal-hair, var(--vl-border-l2));
-}
-
-.vl-date-foot .vl-modal-text-btn:only-child { margin-left: auto; }
-
-.vl-date-foot .vl-modal-text-btn {
-  height: 26px;
-  padding: 0 8px;
-  font-size: var(--vl-text-xs);
-}
-
-/* ── Time Picker Popover (Two-Column Hour / Minute Scroller) ── */
-.vl-time-popover {
-  width: 172px;
-  padding: 8px;
-}
-
-.vl-time-columns {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 6px;
-}
-
-.vl-time-col {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-}
-
-.vl-time-col + .vl-time-col {
-  padding-left: 6px;
-  border-left: var(--vl-border-width) solid var(--vl-modal-hair, var(--vl-border-l2));
-}
-
-.vl-time-col-label {
-  padding: 2px 0 6px;
-  text-align: center;
-  font-size: var(--vl-text-2xs);
-  font-weight: 500;
-  color: var(--vl-muted);
-}
-
-.vl-time-list {
-  max-height: 204px;
-  overflow-y: auto;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  scrollbar-width: none;
-}
-
-.vl-time-list::-webkit-scrollbar {
-  display: none;
-}
-
-.vl-time-cell {
-  height: 28px;
-  width: 100%;
-  border: 0;
-  border-radius: var(--vl-radius-sm);
-  background: transparent;
-  color: var(--vl-ink-2);
-  font-family: var(--mono);
-  font-size: var(--vl-text-xs);
-  font-weight: 400;
-  font-variant-numeric: tabular-nums;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-  cursor: pointer;
-  transition: background-color 100ms ease, color 100ms ease;
-}
-
-.vl-time-cell:hover {
-  background: var(--vl-hover);
-  color: var(--vl-ink);
-}
-
-.vl-time-cell.is-selected {
-  background: var(--primary-bg);
-  color: var(--primary-fg);
-  font-weight: 500;
-}
+  .vl-time-cell.is-selected {
+    background: var(--primary-bg);
+    color: var(--primary-fg);
+    font-weight: 500;
+  }
 }

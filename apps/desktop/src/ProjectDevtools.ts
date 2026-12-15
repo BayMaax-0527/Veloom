@@ -17,7 +17,11 @@ import type {
   TerminalEvent,
 } from "../../../packages/shared/src/Types.js";
 import { createGlobFilter, createSearchPattern, listSearchFiles, matchExcerpt } from "./DocumentSearch.js";
-import { groupRichHitsForProjectSearch, isBinaryOfficeOrRichFile, searchWorkspaceRichDocs } from "./FullTextIndexer.js";
+import {
+  groupRichHitsForProjectSearch,
+  isBinaryOfficeOrRichFile,
+  searchWorkspaceRichDocs,
+} from "./FullTextIndexer.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -72,7 +76,10 @@ function isInsideResolvedRoot(target: string, root: string): boolean {
   return rel === "" || (!isAbsolute(rel) && rel !== ".." && !rel.startsWith(`..${sep}`));
 }
 
-async function assertSafeRelativePath(projectRoot: string, relPath: string): Promise<{ safeRel: string; absPath: string }> {
+async function assertSafeRelativePath(
+  projectRoot: string,
+  relPath: string
+): Promise<{ safeRel: string; absPath: string }> {
   const clean = relPath.replace(/\\/g, "/").replace(/^\/+/, "").replace(/\/+$/, "");
   const segments = clean.split("/");
   if (
@@ -186,7 +193,10 @@ function searchWithRipgrep(
     if (!opts.caseSensitive) args.push("--ignore-case");
     if (!opts.regex) args.push("--fixed-strings");
     if (opts.glob?.trim()) {
-      for (const part of opts.glob.split(",").map((s) => s.trim()).filter(Boolean)) {
+      for (const part of opts.glob
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean)) {
         args.push("--glob", part);
       }
     }
@@ -253,8 +263,12 @@ function searchWithRipgrep(
           group = { filePath, relativePath: normalizeRelPath(safeRoot, filePath), matches: [] };
           byFile.set(filePath, group);
         }
-        group.matches.push({ line: lineNum, column: start + 1, ...matchExcerpt(lineText, start, end),
-          location: { kind: "line", line: lineNum, column: start + 1, length: end - start } });
+        group.matches.push({
+          line: lineNum,
+          column: start + 1,
+          ...matchExcerpt(lineText, start, end),
+          location: { kind: "line", line: lineNum, column: start + 1, length: end - start },
+        });
         totalMatches++;
       }
     };
@@ -301,7 +315,13 @@ async function searchWithNodeFallback(
   const include = createGlobFilter(opts.glob);
   for (const file of await listSearchFiles(safeRoot)) {
     if (!include(file) || isBinaryOfficeOrRichFile(file.name, file.ext)) continue;
-    if (file.relativePath.split("/").slice(0, -1).some((part) => SKIP_DIRS.has(part))) continue;
+    if (
+      file.relativePath
+        .split("/")
+        .slice(0, -1)
+        .some((part) => SKIP_DIRS.has(part))
+    )
+      continue;
     const info = await stat(file.path).catch(() => null);
     if (!info || info.size > 2 * 1024 * 1024) continue;
     const bytes = await readFile(file.path).catch(() => null);
@@ -315,8 +335,12 @@ async function searchWithNodeFallback(
           truncated = true;
           break;
         }
-        matches.push({ line: i + 1, column: match.index + 1, ...matchExcerpt(lines[i], match.index, match.index + match[0].length),
-          location: { kind: "line", line: i + 1, column: match.index + 1, length: match[0].length } });
+        matches.push({
+          line: i + 1,
+          column: match.index + 1,
+          ...matchExcerpt(lines[i], match.index, match.index + match[0].length),
+          location: { kind: "line", line: i + 1, column: match.index + 1, length: match[0].length },
+        });
         totalMatches++;
       }
     }
@@ -397,7 +421,9 @@ export async function getGitStatus(safeRoot: string): Promise<GitStatusResult> {
 
     const [unstagedStatRes, stagedStatRes] = await Promise.all([
       runGit(safeRoot, ["diff", "--relative", "--numstat", "-z", "--", "."]).catch(() => ({ stdout: "" })),
-      runGit(safeRoot, ["diff", "--cached", "--relative", "--numstat", "-z", "--", "."]).catch(() => ({ stdout: "" })),
+      runGit(safeRoot, ["diff", "--cached", "--relative", "--numstat", "-z", "--", "."]).catch(() => ({
+        stdout: "",
+      })),
     ]);
     const unstagedStats = parseNumstat(unstagedStatRes.stdout);
     const stagedStats = parseNumstat(stagedStatRes.stdout);
@@ -464,18 +490,36 @@ export async function getGitDiff(
   const { safeRel, absPath } = await assertSafeRelativePath(safeRoot, relativePath);
 
   // Check if file is untracked
-  const statusRes = await runGit(safeRoot, ["status", "--porcelain=v1", "-z", "-uall", "--", safeRel]).catch(() => ({ stdout: "" }));
+  const statusRes = await runGit(safeRoot, ["status", "--porcelain=v1", "-z", "-uall", "--", safeRel]).catch(
+    () => ({ stdout: "" })
+  );
   const isUntracked = statusRes.stdout.startsWith("?? ");
 
   if (isUntracked && !staged) {
     try {
       const info = await stat(absPath);
       if (info.size > MAX_GIT_DIFF_FILE_BYTES) {
-        return { relativePath: safeRel, staged: false, isBinary: true, isUntracked: true, oldContent: "", newContent: "", patch: "" };
+        return {
+          relativePath: safeRel,
+          staged: false,
+          isBinary: true,
+          isUntracked: true,
+          oldContent: "",
+          newContent: "",
+          patch: "",
+        };
       }
       const buf = await readFile(absPath);
       if (buf.subarray(0, 4096).includes(0)) {
-        return { relativePath: safeRel, staged: false, isBinary: true, isUntracked: true, oldContent: "", newContent: "", patch: "" };
+        return {
+          relativePath: safeRel,
+          staged: false,
+          isBinary: true,
+          isUntracked: true,
+          oldContent: "",
+          newContent: "",
+          patch: "",
+        };
       }
       const newContent = buf.toString("utf8");
       const lines = newContent.split(/\r?\n/);
@@ -485,9 +529,25 @@ export async function getGitDiff(
         `@@ -0,0 +1,${lines.length} @@`,
         ...lines.map((l) => `+${l}`),
       ].join("\n");
-      return { relativePath: safeRel, staged: false, isBinary: false, isUntracked: true, oldContent: "", newContent, patch };
+      return {
+        relativePath: safeRel,
+        staged: false,
+        isBinary: false,
+        isUntracked: true,
+        oldContent: "",
+        newContent,
+        patch,
+      };
     } catch {
-      return { relativePath: safeRel, staged: false, isBinary: false, isUntracked: true, oldContent: "", newContent: "", patch: "" };
+      return {
+        relativePath: safeRel,
+        staged: false,
+        isBinary: false,
+        isUntracked: true,
+        oldContent: "",
+        newContent: "",
+        patch: "",
+      };
     }
   }
 
@@ -498,7 +558,15 @@ export async function getGitDiff(
   const patch = diffOut.stdout;
   const isBinary = /^Binary files .* differ$/m.test(patch);
   if (isBinary) {
-    return { relativePath: safeRel, staged, isBinary: true, isUntracked: false, oldContent: "", newContent: "", patch };
+    return {
+      relativePath: safeRel,
+      staged,
+      isBinary: true,
+      isUntracked: false,
+      oldContent: "",
+      newContent: "",
+      patch,
+    };
   }
 
   let oldContent = "";
@@ -527,7 +595,15 @@ export async function getGitDiff(
     try {
       const info = await stat(absPath);
       if (info.size > MAX_GIT_DIFF_FILE_BYTES) {
-        return { relativePath: safeRel, staged, isBinary: true, isUntracked: false, oldContent: "", newContent: "", patch: "" };
+        return {
+          relativePath: safeRel,
+          staged,
+          isBinary: true,
+          isUntracked: false,
+          oldContent: "",
+          newContent: "",
+          patch: "",
+        };
       }
       const buf = await readFile(absPath);
       newContent = buf.subarray(0, 4096).includes(0) ? "" : buf.toString("utf8");
@@ -536,7 +612,15 @@ export async function getGitDiff(
     }
   }
 
-  return { relativePath: safeRel, staged, isBinary: false, isUntracked: false, oldContent, newContent, patch };
+  return {
+    relativePath: safeRel,
+    staged,
+    isBinary: false,
+    isUntracked: false,
+    oldContent,
+    newContent,
+    patch,
+  };
 }
 
 export async function stageGitFile(safeRoot: string, relativePath: string): Promise<{ ok: boolean }> {

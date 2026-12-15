@@ -69,10 +69,7 @@ test("All three AI composer surfaces share unified .composer-box border/shadow/h
     resolve("packages/ui/src/styles/theme/ThemeEvercalcShellSettings.css"),
     "utf8"
   );
-  const quickCss = readFileSync(
-    resolve("packages/ui/src/styles/theme/ThemeQuickChatLauncher.css"),
-    "utf8"
-  );
+  const quickCss = readFileSync(resolve("packages/ui/src/styles/theme/ThemeQuickChatLauncher.css"), "utf8");
 
   // Main shell CSS applies hover & focus-within uniformly to .composer-box (not excluding quick-bar / quick-panel)
   assert.match(shellCss, /\.composer-box:hover\s*\{/);
@@ -142,10 +139,7 @@ test("EnginePicker compact mode (Quick Bar & Mini Window) shows only brand icon 
 
 test("computeNextQuickBarExpanded expands on wrap/newline and uses hysteresis to avoid jitter when backspacing", () => {
   // Empty / short single-line stays compact pill
-  assert.equal(
-    computeNextQuickBarExpanded({ currentlyExpanded: false, value: "", scrollHeight: 28 }),
-    false
-  );
+  assert.equal(computeNextQuickBarExpanded({ currentlyExpanded: false, value: "", scrollHeight: 28 }), false);
   assert.equal(
     computeNextQuickBarExpanded({ currentlyExpanded: false, value: "简短提问", scrollHeight: 28 }),
     false
@@ -188,8 +182,5 @@ test("computeNextQuickBarExpanded expands on wrap/newline and uses hysteresis to
   );
 
   // Clearing text always collapses immediately
-  assert.equal(
-    computeNextQuickBarExpanded({ currentlyExpanded: true, value: "", scrollHeight: 36 }),
-    false
-  );
+  assert.equal(computeNextQuickBarExpanded({ currentlyExpanded: true, value: "", scrollHeight: 36 }), false);
 });

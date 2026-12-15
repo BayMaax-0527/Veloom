@@ -47,10 +47,12 @@ test("old global and project evidence, approved attempts, journals and documents
         assert.deepEqual(readFileSync(dbPath), originalDb);
         assert.equal(app.getProject(project.id)?.name, project.name);
       }
-    } finally { core.close(); }
+    } finally {
+      core.close();
+    }
   }
 });
-test("interrupted bootstrap, corruption, wrong format, or missing database cannot be replaced by an empty store", t => {
+test("interrupted bootstrap, corruption, wrong format, or missing database cannot be replaced by an empty store", (t) => {
   const root = isolatedRoot(t);
   for (const scenario of ["interrupted", "corrupt", "future", "missing", "damaged"]) {
     const dir = join(root, scenario);
@@ -84,7 +86,7 @@ test("interrupted bootstrap, corruption, wrong format, or missing database canno
   }
 });
 
-test("only host reads advance receipt progress, no future version, transactional page rollback and late cancellation", t => {
+test("only host reads advance receipt progress, no future version, transactional page rollback and late cancellation", (t) => {
   const root = isolatedRoot(t);
   const clock = () => Date.parse(noon);
   const db = new CoreDatabase(root);
@@ -92,12 +94,18 @@ test("only host reads advance receipt progress, no future version, transactional
   journal.configure({ selection: owner, revision: 0, bindings: [workspace], engine: "e" }, 0);
   const grant = journal.start("ordinary", 1);
   const seen = new Set<string>();
-  const accept = (items: ReturnType<typeof original>[]) => journal.receive(grant, page(workspace, items), seen, "");
+  const accept = (items: ReturnType<typeof original>[]) =>
+    journal.receive(grant, page(workspace, items), seen, "");
   assert.equal(journal.coverage()[0].status, "pending");
   assert.throws(() => accept([original("绝不能看到", "tomorrow", { when: "2026-12-09T00:00:00Z" })]), /时点/);
-  assert.throws(() => journal.receive(grant, page({ ...workspace, fingerprint: "spoof" }, []), seen, ""), /授权/);
+  assert.throws(
+    () => journal.receive(grant, page({ ...workspace, fingerprint: "spoof" }, []), seen, ""),
+    /授权/
+  );
   assert.throws(() => journal.advance(grant, "S3"), /跳过/);
-  db.sql.exec("CREATE TEMP TRIGGER fault BEFORE INSERT ON receipts BEGIN SELECT RAISE(ABORT,'receipt fault'); END");
+  db.sql.exec(
+    "CREATE TEMP TRIGGER fault BEFORE INSERT ON receipts BEGIN SELECT RAISE(ABORT,'receipt fault'); END"
+  );
   assert.throws(() => accept([original("now")]), /receipt fault/);
   assert.equal(db.sql.prepare("SELECT count(*) n FROM originals").get()!.n, 0);
   assert.equal(seen.size, 0);
@@ -122,5 +130,7 @@ test("only host reads advance receipt progress, no future version, transactional
     assert.equal(second.coverage()[0].blocks, 1);
     assert.throws(() => second.assert(another), /失效/);
     assert.throws(() => second.start("ordinary", 1, "2026-12-07T00:00:00Z"), /逆序/);
-  } finally { recovered.close(); }
+  } finally {
+    recovered.close();
+  }
 });

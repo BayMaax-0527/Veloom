@@ -1,15 +1,12 @@
-import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import type { FSWatcher } from "node:fs";
 import { stat } from "node:fs/promises";
-import { dirname, isAbsolute, join } from "node:path";
-import { promisify } from "node:util";
-import { app, type BrowserWindow, net, session, type Tray } from "electron";
+import { isAbsolute, join } from "node:path";
+import { app, type BrowserWindow, type Tray } from "electron";
 import {
   type AcpGatewaySession,
   EndpointCircuitBreaker,
   expandSearchBinDirs,
-  getProxyTargetUrlForProvider,
 } from "../../../packages/acp-gateway/src/Index.js";
 import { type ConfigStore, DEFAULT_APP_PREFERENCES } from "../../../packages/config-store/src/Store.js";
 import type {
@@ -18,27 +15,45 @@ import type {
   ElicitationDecisionPayload,
   ProviderConfigState,
   ProviderId,
-  ProviderInfo,
   TimelineBlock,
   ToolCallItem,
   TurnStage,
   UsageInfo,
 } from "../../../packages/shared/src/Types.js";
-import type { VeloomDatabase } from "./Database.js";
-import { validateCliProbeRequest, validateElectronFetchUrl } from "./SecurityRules.js";
+import { invalidateProviderLaunchCache } from "./AcpProviderLaunchRegistry.js";
 import { CliAgentAuthManager } from "./CliAgentAuth.js";
 import { CliAgentInstaller } from "./CliAgentInstaller.js";
-import { invalidateProviderLaunchCache } from "./AcpProviderLaunchRegistry.js";
 import type { TurnScreenshotBudget } from "./CliToolMediaStore.js";
-import { ProviderConfigCache } from "./ProviderConfigCache.js";
-import { systemCliProxy } from "./MarketplaceActions.js";
-import type { PluginAuthWindowManager } from "./PluginAuthWindow.js";
-import { TerminalSessionManager } from "./ProjectDevtools.js";
-import type { TaskScheduler } from "./Scheduler.js";
-import type { SpeechService } from "./SpeechService.js";
+import type { VeloomDatabase } from "./Database.js";
+import {
+  buildCliSpawnEnv,
+  clearTurnPermissions,
+  closeLiveSession,
+  electronFetch,
+  engineSpawnEnv,
+  execFileAsync,
+  naturalFileCollator,
+} from "./MainRuntimeEnv.js";
 import { sendEvent } from "./MainRuntimeWorkspace.js";
 import { platformAdapter } from "./PlatformAdapter.js";
+import type { PluginAuthWindowManager } from "./PluginAuthWindow.js";
+import { TerminalSessionManager } from "./ProjectDevtools.js";
+import { ProviderConfigCache } from "./ProviderConfigCache.js";
+import type { TaskScheduler } from "./Scheduler.js";
+import { sendTypedRendererEvent } from "./SecureIpcPush.js";
+import { validateCliProbeRequest } from "./SecurityRules.js";
+import type { SpeechService } from "./SpeechService.js";
 
+export { extractAcpPromptUsage } from "./AcpPromptUsage.js";
+export {
+  buildCliSpawnEnv,
+  clearTurnPermissions,
+  closeLiveSession,
+  electronFetch,
+  engineSpawnEnv,
+  execFileAsync,
+  naturalFileCollator,
+};
 export {
   applyPreferencesSideEffects,
   applyServicePreferences,
@@ -150,72 +165,6 @@ export interface MainRuntime {
   cachedPreferences: AppPreferences;
 }
 
-export const execFileAsync = promisify(execFile);
-
-export const naturalFileCollator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
-
-const ELECTRON_FETCH_REDIRECTS = new Set([301, 302, 303, 307, 308]);
-
-export const electronFetch: typeof fetch = async (input, init) => {
-  const initialUrl = validateElectronFetchUrl(input);
-  const requestedRedirect = init?.redirect ?? "follow";
-  const baseInit: Record<string, unknown> = {
-    ...(init ?? {}),
-    credentials: init?.credentials ?? "omit",
-    bypassCustomProtocolHandlers: true,
-  };
-  if (requestedRedirect === "manual" || requestedRedirect === "error") {
-    return net.fetch(
-      input as Parameters<typeof net.fetch>[0],
-      baseInit as Parameters<typeof net.fetch>[1]
-    ) as unknown as Promise<Response>;
-  }
-  // Manually follow up to 5 HTTP(S) redirects so every hop is re-validated against SSRF/scheme rules
-  // and sensitive headers are stripped on cross-origin hops.
-  let currentUrl = new URL(initialUrl);
-  let method = (init?.method ?? "GET").toUpperCase();
-  let body = init?.body;
-  let headers = new Headers(init?.headers);
-  for (let hop = 0; hop <= 5; hop++) {
-    const res = (await net.fetch(
-      currentUrl.href as Parameters<typeof net.fetch>[0],
-      {
-        ...baseInit,
-        method,
-        body,
-        headers,
-        redirect: "manual",
-      } as Parameters<typeof net.fetch>[1]
-    )) as unknown as Response;
-    if (!ELECTRON_FETCH_REDIRECTS.has(res.status)) return res;
-    const loc = res.headers.get("location");
-    if (!loc || hop === 5) return res;
-    await res.body?.cancel().catch(() => {});
-    const nextUrl = new URL(validateElectronFetchUrl(new URL(loc, currentUrl).href));
-    if (nextUrl.origin !== currentUrl.origin) {
-      headers = new Headers(headers);
-      headers.delete("authorization");
-      headers.delete("cookie");
-      headers.delete("proxy-authorization");
-    }
-    if (res.status === 303 || ((res.status === 301 || res.status === 302) && method === "POST")) {
-      method = "GET";
-      body = undefined;
-      headers = new Headers(headers);
-      headers.delete("content-type");
-      headers.delete("content-length");
-    }
-    currentUrl = nextUrl;
-  }
-  throw new Error("请求重定向次数过多");
-};
-
-const providerProxyTargets: Record<string, string> = {
-  codex: "https://chatgpt.com",
-  antigravity: "https://cloudcode-pa.googleapis.com",
-  claude: "https://api.anthropic.com",
-};
-
 export function createMainRuntime(appRoot: string): MainRuntime {
   const canvasRuntimeId = randomUUID();
   const dataDir = join(app.getPath("userData"), "veloom-data");
@@ -270,26 +219,22 @@ export function createMainRuntime(appRoot: string): MainRuntime {
     extensionConnections: new AbortController(),
     cachedPreferences: DEFAULT_APP_PREFERENCES,
   };
-  (rt as { terminalManager: TerminalSessionManager }).terminalManager = new TerminalSessionManager((event) => {
-    if (rt.mainWindow && !rt.mainWindow.isDestroyed()) {
-      rt.mainWindow.webContents.send("veloom:terminal:event", event);
+  (rt as { terminalManager: TerminalSessionManager }).terminalManager = new TerminalSessionManager(
+    (event) => {
+      sendTypedRendererEvent(rt.mainWindow, "veloom:terminal:event", event);
     }
-  });
+  );
   (rt as { cliAgentInstaller: CliAgentInstaller }).cliAgentInstaller = new CliAgentInstaller(
     rt,
     (event) => {
-      if (rt.mainWindow && !rt.mainWindow.isDestroyed()) {
-        rt.mainWindow.webContents.send("veloom:providers:cliInstallEvent", event);
-      }
+      sendTypedRendererEvent(rt.mainWindow, "veloom:providers:cliInstallEvent", event);
     },
     electronFetch
   );
   (rt as { cliAgentAuth: CliAgentAuthManager }).cliAgentAuth = new CliAgentAuthManager(
     rt,
     (event) => {
-      if (rt.mainWindow && !rt.mainWindow.isDestroyed()) {
-        rt.mainWindow.webContents.send("veloom:providers:cliAuthEvent", event);
-      }
+      sendTypedRendererEvent(rt.mainWindow, "veloom:providers:cliAuthEvent", event);
     },
     async () => {
       const { detectDesktopAcpProviders } = await import("./MainIpcCliAgents.js");
@@ -297,68 +242,6 @@ export function createMainRuntime(appRoot: string): MainRuntime {
     }
   );
   return rt;
-}
-
-export function buildCliSpawnEnv(
-  cliPath?: string | null,
-  extraSearchDirs?: string[],
-  customPathEnv?: string
-): Record<string, string | undefined> {
-  const extra: Record<string, string | undefined> = {};
-  const pathSep = platformAdapter.pathDelimiter;
-  const cliDir = cliPath && (cliPath.includes("/") || cliPath.includes("\\")) ? [dirname(cliPath)] : [];
-  const customDirs = customPathEnv ? customPathEnv.split(pathSep) : [];
-  const pathDirs = [
-    ...cliDir,
-    ...customDirs,
-    ...expandSearchBinDirs(extraSearchDirs ?? []),
-    ...(process.env.PATH ? process.env.PATH.split(pathSep) : []),
-    ...platformAdapter.extraSystemBinDirs(),
-  ].filter(Boolean);
-  extra.PATH = Array.from(new Set(pathDirs)).join(pathSep);
-  return extra;
-}
-
-export async function engineSpawnEnv(rt: MainRuntime, provider: Pick<ProviderInfo, "id" | "cliPath">) {
-  const runtimeEnv = rt.cachedPreferences?.runtimeEnv;
-  const searchDirs = [
-    ...(runtimeEnv?.extraPathDirs ?? []),
-    ...(rt.cliAgentInstaller?.getSearchDirs?.() ?? []),
-  ];
-  const customVars = runtimeEnv?.customVars ?? {};
-  const customPath = customVars.PATH || customVars.Path;
-  const env: Record<string, string | undefined> = {
-    ...customVars,
-    ...buildCliSpawnEnv(provider.cliPath, searchDirs, customPath),
-  };
-  const destination = providerProxyTargets[provider.id] ?? getProxyTargetUrlForProvider(provider.id) ?? undefined;
-  const proxyKeys = ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"];
-  if (destination && !proxyKeys.some((key) => process.env[key])) {
-    const pac = await session.defaultSession.resolveProxy(destination).catch(() => "");
-    const url = systemCliProxy(pac);
-    if (url) for (const key of proxyKeys) env[key] = url;
-  }
-  if (provider.id === "codex" && provider.cliPath) {
-    env.CODEX_PATH = provider.cliPath;
-  }
-  return env;
-}
-
-export { extractAcpPromptUsage } from "./AcpPromptUsage.js";
-
-export function clearTurnPermissions(rt: MainRuntime, sessionId: string): void {
-  for (const [id, pending] of rt.pendingPermissions) {
-    if (pending.sessionId !== sessionId) continue;
-    rt.pendingPermissions.delete(id);
-    pending.resolve(null);
-    sendEvent(rt, { type: "permission_resolved", sessionId, requestId: id });
-  }
-  for (const [id, pending] of rt.pendingElicitations) {
-    if (pending.sessionId !== sessionId) continue;
-    rt.pendingElicitations.delete(id);
-    pending.resolve({ action: "cancel" });
-    sendEvent(rt, { type: "elicitation_resolved", sessionId, requestId: id });
-  }
 }
 
 export function resolveElicitationByProtocolId(
@@ -420,15 +303,6 @@ export function bumpSessionRevision(rt: MainRuntime, sessionId: string): number 
   return next;
 }
 
-export async function closeLiveSession(rt: MainRuntime, sessionId: string): Promise<void> {
-  const existing = rt.liveSessions.get(sessionId);
-  clearTurnPermissions(rt, sessionId);
-  rt.deferredSessionReloads.delete(sessionId);
-  if (!existing) return;
-  rt.liveSessions.delete(sessionId);
-  await Promise.all([existing.client.close(), existing.closeOfficeApproval?.()]);
-}
-
 export async function closeAllLiveSessions(
   rt: MainRuntime,
   options?: { preserveActiveTurns?: boolean }
@@ -464,25 +338,32 @@ export async function probeLocalCliCommand(
 ): Promise<CliProbeResult> {
   const checked = validateCliProbeRequest(command, versionArgs);
   if (!checked.ok) {
-    return { command: (command ?? "").trim(), installed: false, cliPath: null, version: null, error: checked.error };
+    return {
+      command: (command ?? "").trim(),
+      installed: false,
+      cliPath: null,
+      version: null,
+      error: checked.error,
+    };
   }
   const clean = checked.command;
   const args = checked.versionArgs;
   const pathSep = platformAdapter.pathDelimiter;
   const extraPaths = Array.from(
-    new Set([
-      ...expandSearchBinDirs(extraSearchDirs),
-      ...platformAdapter.extraSystemBinDirs(),
-    ])
+    new Set([...expandSearchBinDirs(extraSearchDirs), ...platformAdapter.extraSystemBinDirs()])
   );
-  const mergedPath = Array.from(new Set([...extraPaths, ...(process.env.PATH ? process.env.PATH.split(pathSep) : [])]))
+  const mergedPath = Array.from(
+    new Set([...extraPaths, ...(process.env.PATH ? process.env.PATH.split(pathSep) : [])])
+  )
     .filter(Boolean)
     .join(pathSep);
   const env = { ...process.env, PATH: mergedPath };
 
   let cliPath: string | null = null;
   if (isAbsolute(clean)) {
-    const ok = await stat(clean).then((s) => s.isFile()).catch(() => false);
+    const ok = await stat(clean)
+      .then((s) => s.isFile())
+      .catch(() => false);
     if (ok) cliPath = clean;
   } else {
     try {
@@ -493,7 +374,9 @@ export async function probeLocalCliCommand(
       outer: for (const dir of extraPaths) {
         for (const name of names) {
           const candidate = join(dir, name);
-          const ok = await stat(candidate).then((s) => s.isFile()).catch(() => false);
+          const ok = await stat(candidate)
+            .then((s) => s.isFile())
+            .catch(() => false);
           if (ok) {
             cliPath = candidate;
             break outer;
@@ -504,7 +387,13 @@ export async function probeLocalCliCommand(
   }
 
   if (!cliPath) {
-    return { command: clean, installed: false, cliPath: null, version: null, error: `本机未检测到命令 ${clean}` };
+    return {
+      command: clean,
+      installed: false,
+      cliPath: null,
+      version: null,
+      error: `本机未检测到命令 ${clean}`,
+    };
   }
 
   let version: string | null = null;

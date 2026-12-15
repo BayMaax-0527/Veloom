@@ -5,7 +5,10 @@ import { delimiter, join } from "node:path";
 import { Client as McpClient } from "@modelcontextprotocol/sdk/client/index.js";
 import { SSEClientTransport, SseError } from "@modelcontextprotocol/sdk/client/sse.js";
 import { getDefaultEnvironment, StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
-import { StreamableHTTPClientTransport, StreamableHTTPError } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import {
+  StreamableHTTPClientTransport,
+  StreamableHTTPError,
+} from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import type { McpServerConfig, McpTestResult } from "../../shared/src/Types.js";
 import { resolvedMcpHttpMode } from "../../shared/src/PluginMarketplaceTypes.js";
 import type { ApiToolDefinition, ApiToolExecResult } from "./ApiClient.js";
@@ -61,7 +64,8 @@ export function createMcpClientTransport(
   if (server.transport === "http") {
     if (!server.url?.trim()) throw new Error("缺少服务 URL");
     const url = new URL(server.url);
-    if (!["http:", "https:"].includes(url.protocol) || url.username || url.password) throw new Error("MCP 需要有效的 HTTP/S 服务地址");
+    if (!["http:", "https:"].includes(url.protocol) || url.username || url.password)
+      throw new Error("MCP 需要有效的 HTTP/S 服务地址");
     const mode = forceHttpMode ?? resolvedMcpHttpMode(server);
     const RemoteTransport = mode === "sse" ? SSEClientTransport : StreamableHTTPClientTransport;
     return new RemoteTransport(url, {
@@ -81,7 +85,10 @@ export function createMcpClientTransport(
     ].join(delimiter);
   }
   return new StdioClientTransport({
-    command: server.command.trim(), args: server.args ?? [], env: { ...env, ...server.env }, stderr: "ignore",
+    command: server.command.trim(),
+    args: server.args ?? [],
+    env: { ...env, ...server.env },
+    stderr: "ignore",
   });
 }
 
@@ -145,7 +152,9 @@ async function connectMcpWithSignal(
   const aborted = new Promise<never>((_, reject) => {
     onAbort = () => {
       void transport.close().catch(() => {});
-      reject(options.signal.reason instanceof Error ? options.signal.reason : new Error("MCP 连接超时或已取消"));
+      reject(
+        options.signal.reason instanceof Error ? options.signal.reason : new Error("MCP 连接超时或已取消")
+      );
     };
     if (options.signal.aborted) onAbort();
     else options.signal.addEventListener("abort", onAbort, { once: true });
@@ -157,7 +166,10 @@ async function connectMcpWithSignal(
   }
 }
 
-export async function testMcpConnection(srv: McpServerConfig, fetchImpl?: typeof fetch): Promise<McpTestResult> {
+export async function testMcpConnection(
+  srv: McpServerConfig,
+  fetchImpl?: typeof fetch
+): Promise<McpTestResult> {
   const started = Date.now();
   const client = new McpClient({ name: "veloom-mcp-tester", version: "0.1.0" });
   let transport: ReturnType<typeof createMcpClientTransport> | undefined;
@@ -312,7 +324,8 @@ export class ExternalMcpBridge {
 
   async connectServers(
     servers: McpServerConfig[],
-    connectTimeoutMs = 10_000, signal?: AbortSignal
+    connectTimeoutMs = 10_000,
+    signal?: AbortSignal
   ): Promise<{ tools: ApiToolDefinition[]; warnings: string[] }> {
     if (this.disposed || signal?.aborted) {
       return { tools: [], warnings: [] };
@@ -328,7 +341,10 @@ export class ExternalMcpBridge {
         let transport: ReturnType<typeof createMcpClientTransport> | null = null;
         try {
           const deadline = AbortSignal.timeout(connectTimeoutMs);
-          const options = { timeout: connectTimeoutMs, signal: signal ? AbortSignal.any([signal, deadline]) : deadline };
+          const options = {
+            timeout: connectTimeoutMs,
+            signal: signal ? AbortSignal.any([signal, deadline]) : deadline,
+          };
           transport = await connectMcpWithFallback(client, srv, options, this.fetchImpl);
           const listed = await listMcpTools(client, options);
           if (this.disposed || options.signal.aborted) {
@@ -400,13 +416,24 @@ export class ExternalMcpBridge {
           serverId: item.srv.id,
           serverName: item.srv.name || item.srv.id,
           originalToolName: tool.name,
-          readTrustKey: tool.annotations?.readOnlyHint === true && tool.annotations?.destructiveHint !== true
-            ? createHash("sha256")
-                .update(JSON.stringify([stableMcpServerTrustIdentity(item.srv), item.client.getServerVersion(), tool]))
-                .digest("hex")
-            : undefined,
-          readOnlyHint: typeof tool.annotations?.readOnlyHint === "boolean" ? tool.annotations.readOnlyHint : undefined,
-          destructiveHint: typeof tool.annotations?.destructiveHint === "boolean" ? tool.annotations.destructiveHint : undefined,
+          readTrustKey:
+            tool.annotations?.readOnlyHint === true && tool.annotations?.destructiveHint !== true
+              ? createHash("sha256")
+                  .update(
+                    JSON.stringify([
+                      stableMcpServerTrustIdentity(item.srv),
+                      item.client.getServerVersion(),
+                      tool,
+                    ])
+                  )
+                  .digest("hex")
+              : undefined,
+          readOnlyHint:
+            typeof tool.annotations?.readOnlyHint === "boolean" ? tool.annotations.readOnlyHint : undefined,
+          destructiveHint:
+            typeof tool.annotations?.destructiveHint === "boolean"
+              ? tool.annotations.destructiveHint
+              : undefined,
           client: item.client,
         });
 
@@ -457,8 +484,10 @@ export class ExternalMcpBridge {
       return { outputText: `未找到 MCP 工具：${exposedName}`, isError: true };
     }
     try {
-      const res = await route.client.callTool(
-        { name: route.originalToolName, arguments: args }, undefined, { timeout: 30_000, signal });
+      const res = await route.client.callTool({ name: route.originalToolName, arguments: args }, undefined, {
+        timeout: 30_000,
+        signal,
+      });
       const outputText = formatMcpContentResult(res);
       const isError = Boolean((res as { isError?: boolean })?.isError);
       return { outputText, isError };

@@ -1,0 +1,96 @@
+import type { VeloomApi } from "./BridgeTypes.js";
+
+type ListenerPayload<T> = T extends (listener: (payload: infer P) => void) => unknown ? P : never;
+
+/**
+ * Single Source of Truth (SSOT) compile-time contract for all Main -> Renderer
+ * push event channels, derived directly from `VeloomApi` listener signatures.
+ */
+export interface VeloomPushEventMap {
+  "veloom:providers:cliInstallEvent": ListenerPayload<VeloomApi["providers"]["onCliInstallEvent"]>;
+  "veloom:providers:cliAuthEvent": ListenerPayload<VeloomApi["providers"]["onCliAuthEvent"]>;
+  "veloom:terminal:event": ListenerPayload<VeloomApi["terminal"]["onEvent"]>;
+  "veloom:event": ListenerPayload<VeloomApi["chat"]["onEvent"]>;
+  "veloom:loom2:updated": ListenerPayload<VeloomApi["loom2"]["onUpdated"]>;
+  "veloom:core:progress": ListenerPayload<VeloomApi["loom2"]["onProgress"]>;
+  "veloom:tray:navigate": ListenerPayload<VeloomApi["loom2"]["onTrayNavigate"]>;
+  "veloom:quickInbox:context": ListenerPayload<VeloomApi["quickInbox"]["onContext"]>;
+  "veloom:speech:installProgress": ListenerPayload<VeloomApi["speech"]["onInstallProgress"]>;
+  "veloom:speech:event": ListenerPayload<VeloomApi["speech"]["onSessionEvent"]>;
+}
+
+export type VeloomPushChannel = keyof VeloomPushEventMap;
+
+type FnContract<TFn extends (...args: never[]) => unknown> = {
+  args: Parameters<TFn>;
+  result: Awaited<ReturnType<TFn>>;
+};
+
+/**
+ * Single Source of Truth (SSOT) compile-time invoke contract map derived directly
+ * from `VeloomApi` (`BridgeTypes.ts`). Bind main-process IPC handlers and Preload
+ * bridges to these channel entries so signature drift fails `typecheck` immediately.
+ */
+export interface VeloomInvokeContractMap {
+  // Providers
+  "veloom:providers:list": FnContract<VeloomApi["providers"]["list"]>;
+  "veloom:providers:getConfig": FnContract<VeloomApi["providers"]["getConfig"]>;
+  "veloom:providers:listMentionContext": FnContract<VeloomApi["providers"]["listMentionContext"]>;
+  "veloom:providers:testCli": FnContract<VeloomApi["providers"]["testCli"]>;
+  "veloom:providers:getCliCatalog": FnContract<VeloomApi["providers"]["getCliCatalog"]>;
+  "veloom:providers:installCli": FnContract<VeloomApi["providers"]["installCli"]>;
+  "veloom:providers:listApiProfiles": FnContract<VeloomApi["providers"]["listApiProfiles"]>;
+  "veloom:providers:upsertApiProfile": FnContract<VeloomApi["providers"]["upsertApiProfile"]>;
+  "veloom:providers:securityStatus": FnContract<VeloomApi["providers"]["getSecurityStatus"]>;
+
+  // Projects
+  "veloom:projects:list": FnContract<VeloomApi["projects"]["list"]>;
+  "veloom:projects:pick": FnContract<VeloomApi["projects"]["pickAndOpen"]>;
+  "veloom:projects:ensureDefault": FnContract<VeloomApi["projects"]["ensureDefault"]>;
+  "veloom:projects:remove": FnContract<VeloomApi["projects"]["remove"]>;
+
+  // Chat & Settings
+  "veloom:chat:send": FnContract<VeloomApi["chat"]["send"]>;
+  "veloom:chat:respondElicitation": FnContract<VeloomApi["chat"]["respondElicitation"]>;
+  "veloom:settings:getPermissionPolicy": FnContract<VeloomApi["settings"]["getPermissionPolicy"]>;
+  "veloom:settings:setPermissionPolicy": FnContract<VeloomApi["settings"]["setPermissionPolicy"]>;
+  "veloom:settings:getPreferences": FnContract<VeloomApi["settings"]["getPreferences"]>;
+  "veloom:settings:setPreferences": FnContract<VeloomApi["settings"]["setPreferences"]>;
+
+  // Schedules, QuickInbox & Speech
+  "veloom:schedules:list": FnContract<VeloomApi["schedules"]["list"]>;
+  "veloom:schedules:upsert": FnContract<VeloomApi["schedules"]["upsert"]>;
+  "veloom:quickInbox:submit": FnContract<VeloomApi["quickInbox"]["submit"]>;
+  "veloom:speech:getStatus": FnContract<VeloomApi["speech"]["getStatus"]>;
+  "veloom:speech:startSession": FnContract<VeloomApi["speech"]["startSession"]>;
+
+  // Context Loom Core (all 24 LoomCoreBridge methods)
+  "veloom:core:overview": FnContract<VeloomApi["loom2"]["core"]["overview"]>;
+  "veloom:core:configure": FnContract<VeloomApi["loom2"]["core"]["configure"]>;
+  "veloom:core:run": FnContract<VeloomApi["loom2"]["core"]["run"]>;
+  "veloom:core:retry": FnContract<VeloomApi["loom2"]["core"]["retry"]>;
+  "veloom:core:recheck": FnContract<VeloomApi["loom2"]["core"]["recheck"]>;
+  "veloom:core:inspectConnector": FnContract<VeloomApi["loom2"]["core"]["inspectConnector"]>;
+  "veloom:core:remember": FnContract<VeloomApi["loom2"]["core"]["remember"]>;
+  "veloom:core:planWork": FnContract<VeloomApi["loom2"]["core"]["planWork"]>;
+  "veloom:core:exportDocuments": FnContract<VeloomApi["loom2"]["core"]["exportDocuments"]>;
+  "veloom:core:arrange": FnContract<VeloomApi["loom2"]["core"]["arrange"]>;
+  "veloom:core:clearSource": FnContract<VeloomApi["loom2"]["core"]["clearSource"]>;
+  "veloom:core:deliveryIssue": FnContract<VeloomApi["loom2"]["core"]["deliveryIssue"]>;
+  "veloom:core:deliveryBatch": FnContract<VeloomApi["loom2"]["core"]["deliveryBatch"]>;
+  "veloom:core:deliveryList": FnContract<VeloomApi["loom2"]["core"]["deliveryList"]>;
+  "veloom:core:deliveryVerify": FnContract<VeloomApi["loom2"]["core"]["deliveryVerify"]>;
+  "veloom:core:deliveryRevoke": FnContract<VeloomApi["loom2"]["core"]["deliveryRevoke"]>;
+  "veloom:core:deliveryReview": FnContract<VeloomApi["loom2"]["core"]["deliveryReview"]>;
+  "veloom:core:cancel": FnContract<VeloomApi["loom2"]["core"]["cancel"]>;
+  "veloom:core:history": FnContract<VeloomApi["loom2"]["core"]["history"]>;
+  "veloom:core:inspect": FnContract<VeloomApi["loom2"]["core"]["inspect"]>;
+  "veloom:core:edit": FnContract<VeloomApi["loom2"]["core"]["edit"]>;
+  "veloom:core:decide": FnContract<VeloomApi["loom2"]["core"]["decide"]>;
+  "veloom:core:editPreview": FnContract<VeloomApi["loom2"]["core"]["editPreview"]>;
+  "veloom:core:checkPreview": FnContract<VeloomApi["loom2"]["core"]["checkPreview"]>;
+}
+
+export type VeloomTypedInvokeChannel = keyof VeloomInvokeContractMap;
+export type IpcInvokeArgs<C extends VeloomTypedInvokeChannel> = VeloomInvokeContractMap[C]["args"];
+export type IpcInvokeResult<C extends VeloomTypedInvokeChannel> = VeloomInvokeContractMap[C]["result"];

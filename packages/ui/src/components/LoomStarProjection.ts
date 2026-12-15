@@ -1,5 +1,9 @@
 import type {
-  CoreDocument, DocumentReference, EvidenceView, LibraryDocument, LibraryObservation,
+  CoreDocument,
+  DocumentReference,
+  EvidenceView,
+  LibraryDocument,
+  LibraryObservation,
 } from "../../../shared/src/LoomCoreTypes.js";
 import type { LoomStarMapEdge, LoomStarMapNode } from "../../../shared/src/LoomTypes.js";
 import { observationsByParagraph } from "./LoomObservationLinks.js";
@@ -41,8 +45,14 @@ function star(data: Star): StarNode {
   const [entityKind, group, effectiveTier, kindName] = styles[data.kind];
   const label = data.masked ? "敏感" + kindName : data.label.trim() || kindName;
   return {
-    ...data, entityId: data.entityId ?? data.id, focusId: data.id, group, effectiveTier, entityKind,
-    label, shortLabel: memoryExcerpt(label, 14),
+    ...data,
+    entityId: data.entityId ?? data.id,
+    focusId: data.id,
+    group,
+    effectiveTier,
+    entityKind,
+    label,
+    shortLabel: memoryExcerpt(label, 14),
     summary: data.masked ? "可能含敏感信息，请在详情中核对。" : memoryExcerpt(data.summary ?? "", 140),
   };
 }
@@ -56,8 +66,9 @@ function index<K, T>(map: Map<K, T[]>, k: K, value: T) {
 /** The catalog has already applied source visibility and rejected ambiguous document IDs.
  * Keep all navigation handles local and opaque. Original paths and text are not graph data. */
 function readings(catalog: LoomCatalog) {
-  const documents = [...catalog.library.values()].filter(doc =>
-    positive(doc.revision) && ["current", "history", "pending"].includes(doc.status));
+  const documents = [...catalog.library.values()].filter(
+    (doc) => positive(doc.revision) && ["current", "history", "pending"].includes(doc.status)
+  );
   const privateDocs = catalog.privateDocs;
   const parts = new Map<string, Part>();
   const byDoc = new Map<string, Part[]>();
@@ -71,9 +82,18 @@ function readings(catalog: LoomCatalog) {
     for (const p of doc.paragraphs) {
       const id = targetFor(doc.id, p);
       const entry = catalog.paragraphs.get(id);
-      if (!entry || entry.doc !== doc || entry.paragraph !== p || !positive(p.revision) ||
-          !/^[a-f0-9]{32}$/.test(p.id) || !/^[a-f0-9]{64}$/.test(p.digest) ||
-          !p.text.trim() || !p.human && !p.refs.length || p.refs.some(r => !facts.get(r))) continue;
+      if (
+        !entry ||
+        entry.doc !== doc ||
+        entry.paragraph !== p ||
+        !positive(p.revision) ||
+        !/^[a-f0-9]{32}$/.test(p.id) ||
+        !/^[a-f0-9]{64}$/.test(p.digest) ||
+        !p.text.trim() ||
+        (!p.human && !p.refs.length) ||
+        p.refs.some((r) => !facts.get(r))
+      )
+        continue;
       const proofs = new Map<string, EvidenceView[]>();
       for (const ref of p.refs) {
         const e = facts.get(ref)!;
@@ -83,7 +103,8 @@ function readings(catalog: LoomCatalog) {
         const proof = origins.get(origin) ?? key("evidence", doc.id, e.id);
         origins.set(origin, proof);
         const passages = proofs.get(proof) ?? [];
-        if (!passages.some(p => p.start === e.start && p.end === e.end && p.quote === e.quote)) passages.push(e);
+        if (!passages.some((p) => p.start === e.start && p.end === e.end && p.quote === e.quote))
+          passages.push(e);
         proofs.set(proof, passages);
       }
       const part = { id, entry, proofs };
@@ -98,8 +119,13 @@ function readings(catalog: LoomCatalog) {
     const result = new Set<Part>();
     for (const ref of refs ?? []) {
       const part = parts.get(paragraphTarget(ref));
-      if (!part || part.entry !== catalog.lookup(ref, domain) || !ref.refs.length && !part.entry.paragraph.human ||
-          part.entry.doc.status !== "current" && !(history && part.entry.doc.status === "history")) return;
+      if (
+        !part ||
+        part.entry !== catalog.lookup(ref, domain) ||
+        (!ref.refs.length && !part.entry.paragraph.human) ||
+        (part.entry.doc.status !== "current" && !(history && part.entry.doc.status === "history"))
+      )
+        return;
       result.add(part);
     }
     return [...result];
@@ -121,7 +147,7 @@ function relationships(catalog: LoomCatalog, source: Readings) {
   const contextParts = new Map<string, Part[]>();
   const aliases = new Map<string, string | null>();
   const weights = new Map<string, number>();
-  const confidential = (parts: Part[]) => parts.some(p => privateDocs.has(p.entry.doc.id));
+  const confidential = (parts: Part[]) => parts.some((p) => privateDocs.has(p.entry.doc.id));
   const taskIds = new Map<string, string>();
   const privateContexts = new Set<string>();
 
@@ -139,12 +165,21 @@ function relationships(catalog: LoomCatalog, source: Readings) {
   for (const doc of documents) {
     const archived = doc.status === "history";
     const masked = privateDocs.has(doc.id);
-    add({
-      kind: "document", id: doc.id, openId: doc.id, docId: doc.id, masked,
-      label: doc.title, summary: masked ? "" : doc.body, docRole: doc.role,
-      status: archived ? "历史" : doc.status === "pending" ? "待核实" : "第 " + doc.revision + " 版",
-      docTemperature: archived ? "cold" : "warm",
-    }, archived ? 9 : 6);
+    add(
+      {
+        kind: "document",
+        id: doc.id,
+        openId: doc.id,
+        docId: doc.id,
+        masked,
+        label: doc.title,
+        summary: masked ? "" : doc.body,
+        docRole: doc.role,
+        status: archived ? "历史" : doc.status === "pending" ? "待核实" : "第 " + doc.revision + " 版",
+        docTemperature: archived ? "cold" : "warm",
+      },
+      archived ? 9 : 6
+    );
   }
   for (const context of catalog.contexts.values()) {
     const basis = resolve(context.documentRefs, context.domain, true);
@@ -153,28 +188,43 @@ function relationships(catalog: LoomCatalog, source: Readings) {
     }
   }
   const priority = { critical: 0, high: 1, normal: 3 };
-  const outputLabel: Record<string, string> = { draft: "回复草稿", document: "文稿", patch: "修改预览", plan: "方案" };
+  const outputLabel: Record<string, string> = {
+    draft: "回复草稿",
+    document: "文稿",
+    patch: "修改预览",
+    plan: "方案",
+  };
   for (const task of catalog.tasks.values()) {
     const { item, primary, context } = task;
     const associated = resolve(context.documentRefs, context.domain);
     const basis = resolve(primary.documentRefs, context.domain);
     if (!associated || !basis || context.status !== "current" || !positive(context.revision)) continue;
-    const prepared = task.proposals.flatMap(p => {
+    const prepared = task.proposals.flatMap((p) => {
       if (!isOutput(p) || p.state !== "preview" || !p.body.trim()) return [];
       const refs = resolve(p.documentRefs, context.domain);
       return refs ? [{ p, refs }] : [];
     });
-    if (!basis.length && !prepared.some(row => row.refs.length)) continue;
-    const masked = privateContexts.has(context.id) ||
+    if (!basis.length && !prepared.some((row) => row.refs.length)) continue;
+    const masked =
+      privateContexts.has(context.id) ||
       catalog.privateTask(task) ||
       confidential(basis) ||
       prepared.some(({ refs }) => confidential(refs));
     const id = key("task", context.id, item.actionId);
     const rank = priority[primary.priority];
-    add({
-      kind: "task", id, entityId: item.actionId, openId: context.id, anchor: primary.id, masked,
-      label: item.title, status: primary.kind === "decision" ? "待决定" : ["紧急待办", "重要待办"][rank] ?? "待办",
-    }, rank);
+    add(
+      {
+        kind: "task",
+        id,
+        entityId: item.actionId,
+        openId: context.id,
+        anchor: primary.id,
+        masked,
+        label: item.title,
+        status: primary.kind === "decision" ? "待决定" : (["紧急待办", "重要待办"][rank] ?? "待办"),
+      },
+      rank
+    );
     taskIds.set(item.actionId, id);
     alias(item.actionId, id);
     alias(primary.taskId, id);
@@ -183,10 +233,19 @@ function relationships(catalog: LoomCatalog, source: Readings) {
     for (const { p, refs } of prepared) {
       const own = key("output", context.id, p.id);
       const status = outputLabel[p.kind];
-      add({
-        id: own, entityId: p.id, kind: p.kind === "plan" ? "plan" : "draft", openId: context.id, anchor: p.id, masked,
-        status, label: p.title === item.title ? status + " · " + p.title : p.title,
-      }, rank + 2);
+      add(
+        {
+          id: own,
+          entityId: p.id,
+          kind: p.kind === "plan" ? "plan" : "draft",
+          openId: context.id,
+          anchor: p.id,
+          masked,
+          status,
+          label: p.title === item.title ? status + " · " + p.title : p.title,
+        },
+        rank + 2
+      );
       owners.set(own, id);
       index(outputs, id, own);
       if (p.id !== primary.id) alias(p.id, own);
@@ -196,16 +255,38 @@ function relationships(catalog: LoomCatalog, source: Readings) {
 
   for (const matter of catalog.matters.values()) {
     const basis = resolve(matter.documentRefs, matter.domain, true);
-    if (!positive(matter.revision) || !basis?.length || !resolve(matter.timeline.map(t => t.ref), matter.domain, true)) continue;
+    if (
+      !positive(matter.revision) ||
+      !basis?.length ||
+      !resolve(
+        matter.timeline.map((t) => t.ref),
+        matter.domain,
+        true
+      )
+    )
+      continue;
     const archived = ["done", "ended", "dormant", "archived"].includes(matter.status);
-    const tasks = archived ? [] : catalog.matterTasks(matter).flatMap(t => taskIds.get(t.item.actionId) ?? []);
-    if (!archived && basis.every(p => p.entry.doc.status === "history")) continue;
-    const masked = catalog.privateMatter(matter) || confidential(basis) || tasks.some(t => nodes.get(t)?.masked) ||
-      matter.contextIds.some(id => privateContexts.has(id));
-    add({
-      kind: "matter", id: matter.id, openId: matter.id, masked,
-      status: statusLabel[matter.status], label: matter.title, summary: matter.summary,
-    }, archived ? 8 : 2);
+    const tasks = archived
+      ? []
+      : catalog.matterTasks(matter).flatMap((t) => taskIds.get(t.item.actionId) ?? []);
+    if (!archived && basis.every((p) => p.entry.doc.status === "history")) continue;
+    const masked =
+      catalog.privateMatter(matter) ||
+      confidential(basis) ||
+      tasks.some((t) => nodes.get(t)?.masked) ||
+      matter.contextIds.some((id) => privateContexts.has(id));
+    add(
+      {
+        kind: "matter",
+        id: matter.id,
+        openId: matter.id,
+        masked,
+        status: statusLabel[matter.status],
+        label: matter.title,
+        summary: matter.summary,
+      },
+      archived ? 8 : 2
+    );
     cite(matter.id, basis, archived ? "历史记录" : "事项进展");
     for (const task of tasks) {
       index(lanes, task, matter.id);
@@ -222,13 +303,26 @@ function relationships(catalog: LoomCatalog, source: Readings) {
 
   for (const { observation, host, refs, counter } of observations(catalog, documents, resolve)) {
     const id = key("observation", observation.id);
-    const masked = !!observation.risk || confidential(refs) || confidential(counter) ||
+    const masked =
+      !!observation.risk ||
+      confidential(refs) ||
+      confidential(counter) ||
       sensitive(observation.note + "\n" + observation.limit);
     const reduced = observation.status === "reduced";
-    add({
-      kind: "observation", id, entityId: observation.id, openId: host.entry.doc.id, anchor: host.id, masked,
-      status: reduced ? "风险减弱" : "风险线索", label: observation.note, summary: observation.limit,
-    }, reduced ? 5 : 1);
+    add(
+      {
+        kind: "observation",
+        id,
+        entityId: observation.id,
+        openId: host.entry.doc.id,
+        anchor: host.id,
+        masked,
+        status: reduced ? "风险减弱" : "风险线索",
+        label: observation.note,
+        summary: observation.limit,
+      },
+      reduced ? 5 : 1
+    );
     alias(observation.id, id);
     cite(id, refs, "风险依据");
     cite(id, counter, "反向证据", "contradicts");
@@ -245,7 +339,7 @@ function observations(catalog: LoomCatalog, documents: LibraryDocument[], resolv
       for (const { item } of notes) unique.set(item.id, item);
     }
   }
-  return [...unique.values()].flatMap(observation => {
+  return [...unique.values()].flatMap((observation) => {
     const refs = resolve(observation.refs, "work");
     const counter = resolve(observation.counter, "work");
     if (!refs?.length || !counter) return [];
@@ -263,8 +357,12 @@ function select(source: Readings, graph: Relations, focused?: string | null, ful
   const parts = new Set<Part>();
   const context = focused ? graph.contexts.get(focused) : undefined;
   const direct = focused && (nodes.has(focused) || source.parts.has(focused) || source.byProof.has(focused));
-  const focusId = focused ? direct ? focused : graph.aliases.get(focused) ?? (context ? context[0] : null) : null;
-  const include = (ids?: string[]) => ids?.forEach(id => objects.add(id));
+  const focusId = focused
+    ? direct
+      ? focused
+      : (graph.aliases.get(focused) ?? (context ? context[0] : null))
+    : null;
+  const include = (ids?: string[]) => ids?.forEach((id) => objects.add(id));
   const addTask = (id: string) => {
     objects.add(id);
     include(outputs.get(id));
@@ -274,24 +372,29 @@ function select(source: Readings, graph: Relations, focused?: string | null, ful
     for (const id of nodes.keys()) objects.add(id);
     // Let an independent policy or note show its provenance even before it
     // generates any work. A full paragraph-by-paragraph view belongs to focus.
-    const linked = new Set([...uses.values()].flat().map(u => u.part.entry.doc.id));
+    const linked = new Set([...uses.values()].flat().map((u) => u.part.entry.doc.id));
     for (const [doc, entries] of source.byDoc) {
-      if (full) { entries.forEach(part => parts.add(part)); continue; }
+      if (full) {
+        entries.forEach((part) => parts.add(part));
+        continue;
+      }
       if (linked.has(doc)) continue;
       const count = source.documents.length === 1 ? 3 : 1;
       for (const part of entries.slice(0, count)) parts.add(part);
     }
   } else if (focusId) {
     const node = nodes.get(focusId);
-    const linked = !direct && focused && !graph.aliases.has(focused) ? graph.contextParts.get(focused) : undefined;
-    linked?.forEach(p => parts.add(p));
+    const linked =
+      !direct && focused && !graph.aliases.has(focused) ? graph.contextParts.get(focused) : undefined;
+    linked?.forEach((p) => parts.add(p));
     if (node?.kind === "document" || !node) {
       const part = source.parts.get(focusId);
       if (node) objects.add(node.id);
-      const selected = linked ?? (part ? [part] : source.byProof.get(focusId) ?? source.byDoc.get(focusId) ?? []);
-      selected.forEach(p => parts.add(p));
+      const selected =
+        linked ?? (part ? [part] : (source.byProof.get(focusId) ?? source.byDoc.get(focusId) ?? []));
+      selected.forEach((p) => parts.add(p));
       for (const [id, citations] of uses) {
-        if (!citations.some(c => parts.has(c.part))) continue;
+        if (!citations.some((c) => parts.has(c.part))) continue;
         objects.add(id);
         const task = owners.get(id);
         if (task) objects.add(task);
@@ -309,7 +412,7 @@ function select(source: Readings, graph: Relations, focused?: string | null, ful
       const owner = owners.get(node.id);
       if (owner) objects.add(owner);
       for (const id of objects) {
-        if (id === owner || node.kind === "task" && nodes.get(id)?.kind === "matter") continue;
+        if (id === owner || (node.kind === "task" && nodes.get(id)?.kind === "matter")) continue;
         for (const c of uses.get(id) ?? []) parts.add(c.part);
       }
     }
@@ -320,8 +423,15 @@ function select(source: Readings, graph: Relations, focused?: string | null, ful
 
 /** Keep a short, connected route to the most important work when a large projection
  * has to be clipped. The full catalog remains untouched, including omitted focuses. */
-export function projectLoomStars(catalog: LoomCatalog, focused?: string | null, full = false): {
-  nodes: StarNode[]; edges: StarEdge[]; focusId: string | null; omitted: number;
+export function projectLoomStars(
+  catalog: LoomCatalog,
+  focused?: string | null,
+  full = false
+): {
+  nodes: StarNode[];
+  edges: StarEdge[];
+  focusId: string | null;
+  omitted: number;
 } {
   const source = readings(catalog);
   const graph = relationships(catalog, source);
@@ -341,7 +451,13 @@ export function projectLoomStars(catalog: LoomCatalog, focused?: string | null, 
   const extraProofs = new Set<string>();
   const edge = (from: string, to: string, relation: string, edgeKind: EdgeKind, passages?: string[]) => {
     if (from === to) return;
-    links.set(key(from, to, edgeKind), { source: from, target: to, edgeKind, relation, ...(passages && { passages }) });
+    links.set(key(from, to, edgeKind), {
+      source: from,
+      target: to,
+      edgeKind,
+      relation,
+      ...(passages && { passages }),
+    });
   };
   if (focusId) order.add(focusId);
   const includePart = (part: Part) => {
@@ -349,11 +465,21 @@ export function projectLoomStars(catalog: LoomCatalog, focused?: string | null, 
     const { doc, paragraph: p, number } = part.entry;
     const masked = source.privateDocs.has(doc.id);
     const heading = "第 " + number + " 段";
-    visible.set(part.id, star({
-      kind: "paragraph", id: part.id, entityId: p.id, openId: doc.id, docId: doc.id, anchor: part.id, masked,
-      label: masked ? heading : heading + " · " + memoryExcerpt(p.text, 30), status: p.human ? "本人修改" : "文档段落",
-      summary: p.text,
-    }));
+    visible.set(
+      part.id,
+      star({
+        kind: "paragraph",
+        id: part.id,
+        entityId: p.id,
+        openId: doc.id,
+        docId: doc.id,
+        anchor: part.id,
+        masked,
+        label: masked ? heading : heading + " · " + memoryExcerpt(p.text, 30),
+        status: p.human ? "本人修改" : "文档段落",
+        summary: p.text,
+      })
+    );
     edge(doc.id, part.id, "收录", "parent_of");
     order.add(doc.id);
     order.add(part.id);
@@ -361,11 +487,28 @@ export function projectLoomStars(catalog: LoomCatalog, focused?: string | null, 
     for (const [id, excerpts] of part.proofs) {
       const e = excerpts[0];
       if (focusId && source.byProof.has(focusId) && focusId !== id) continue;
-      if (!visible.has(id)) visible.set(id, star({
-        kind: "evidence", id, entityId: e.id, openId: doc.id, docId: doc.id, anchor: e.id, masked,
-        label: e.title, status: "原件",
-      }));
-      edge(id, part.id, "原件依据", "evidenced_by", excerpts.map(p => p.id));
+      if (!visible.has(id))
+        visible.set(
+          id,
+          star({
+            kind: "evidence",
+            id,
+            entityId: e.id,
+            openId: doc.id,
+            docId: doc.id,
+            anchor: e.id,
+            masked,
+            label: e.title,
+            status: "原件",
+          })
+        );
+      edge(
+        id,
+        part.id,
+        "原件依据",
+        "evidenced_by",
+        excerpts.map((p) => p.id)
+      );
       if (first) order.add(id);
       else extraProofs.add(id);
       first = false;
@@ -377,8 +520,12 @@ export function projectLoomStars(catalog: LoomCatalog, focused?: string | null, 
     const node = nodes.get(id)!;
     // A task, paragraph or legacy context is narrower than the whole document.
     // Even the popover preview must stay within that selection's actual citations.
-    visible.set(id, focusId && node.kind === "document" && !node.masked && id !== focused
-      ? { ...node, summary: previews.get(id) ?? "" } : node);
+    visible.set(
+      id,
+      focusId && node.kind === "document" && !node.masked && id !== focused
+        ? { ...node, summary: previews.get(id) ?? "" }
+        : node
+    );
     const owner = owners.get(id);
     if (owner && objects.has(owner)) {
       order.add(owner);
@@ -403,12 +550,12 @@ export function projectLoomStars(catalog: LoomCatalog, focused?: string | null, 
   for (const part of parts) includePart(part);
   for (const id of extraProofs) order.add(id);
   const kept = full ? order : new Set([...order].slice(0, limit));
-  const result = [...kept].map(id => {
+  const result = [...kept].map((id) => {
     const node = visible.get(id)!;
     if (!focusId) return node;
     if (id === focusId) return { ...node, effectiveTier: "core" as const };
     return node.effectiveTier === "core" ? { ...node, effectiveTier: "star" as const } : node;
   });
-  const edges = [...links.values()].filter(e => kept.has(e.source) && kept.has(e.target));
+  const edges = [...links.values()].filter((e) => kept.has(e.source) && kept.has(e.target));
   return { nodes: result, edges, focusId, omitted: visible.size - result.length };
 }

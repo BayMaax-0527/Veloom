@@ -1,8 +1,9 @@
 import { mkdir } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { app, dialog, nativeTheme, powerMonitor, shell } from "electron";
+import { app, dialog, nativeTheme, powerMonitor } from "electron";
 import { ConfigStore } from "../../../packages/config-store/src/Store.js";
+import { moveToSystemTrash } from "../../../packages/shared/src/SafeTrash.js";
 import { scheduleStartupProviderLaunchScan } from "./AcpProviderLaunchSync.js";
 import { pruneExpiredCliScreenshots } from "./CliToolMediaStore.js";
 import { installMainProcessCrashGuards } from "./CrashGuard.js";
@@ -63,7 +64,11 @@ let shutdownFromOS = false;
 let ready: Promise<void>;
 let serviceWatch: ReturnType<typeof setInterval> | undefined;
 function activate() {
-  void ready.then(() => { if (!rt.isQuitting) showMainWindow(rt); }).catch(() => {});
+  void ready
+    .then(() => {
+      if (!rt.isQuitting) showMainWindow(rt);
+    })
+    .catch(() => {});
 }
 
 function registerIpcHandlers(): void {
@@ -84,7 +89,7 @@ else {
   });
   ready = app.whenReady().then(start);
   void ready.catch((error) => {
-    console.error("Veloom 启动失败", error);
+    veloomLogger.error("lifecycle", "Veloom 启动失败", { error });
     app.exit(1);
   });
 }
@@ -102,38 +107,49 @@ async function start() {
     (grant, signal) => refreshRemoteMcpGrant(grant, electronFetch, signal)
   );
   rt.cachedPreferences = await rt.configStore.getAppPreferences();
-  powerMonitor.on("shutdown", () => { shutdownFromOS = true; });
+  powerMonitor.on("shutdown", () => {
+    shutdownFromOS = true;
+  });
   app.on("browser-window-created", (_event, win) => {
-    win.on("session-end", () => { shutdownFromOS = true; });
+    win.on("session-end", () => {
+      shutdownFromOS = true;
+    });
   });
   if (service) {
     app.dock?.hide();
   }
   await applyServicePreferences(rt.cachedPreferences);
-  rt.openBrief = () => sendAppNavigate(rt,{tab:"todo",openBrief:true});
-  await rt.loomCore.start(service).catch(error => console.error("脉络已暂停", error));
+  rt.openBrief = () => sendAppNavigate(rt, { tab: "todo", openBrief: true });
+  await rt.loomCore.start(service).catch((error) => veloomLogger.error("loom", "脉络已暂停", { error }));
   if (service) {
     // Never bootstrap a background capability from a command line argument.
-    if (!rt.loomCore.background.independent) { app.quit(); return; }
-    let entering: Promise<void> | undefined;
-    rt.openInteractive = () => entering ??= (async () => {
-      if (rt.isQuitting) return;
-      clearInterval(serviceWatch);
-      await rt.loomCore.enterForeground().catch(() => {});
-      if (rt.isQuitting) return;
-      await openInteractive();
-      service = false;
-      rt.openInteractive = undefined;
-      rt.refreshTray?.();
-      await app.dock?.show();
-    })().catch(error => {
-      console.error("打开 Veloom 失败",error);
+    if (!rt.loomCore.background.independent) {
       app.quit();
-      throw error;
-    });
+      return;
+    }
+    let entering: Promise<void> | undefined;
+    rt.openInteractive = () =>
+      (entering ??= (async () => {
+        if (rt.isQuitting) return;
+        clearInterval(serviceWatch);
+        await rt.loomCore.enterForeground().catch(() => {});
+        if (rt.isQuitting) return;
+        await openInteractive();
+        service = false;
+        rt.openInteractive = undefined;
+        rt.refreshTray?.();
+        await app.dock?.show();
+      })().catch((error) => {
+        veloomLogger.error("lifecycle", "打开 Veloom 失败", { error });
+        app.quit();
+        throw error;
+      }));
     ensureTray(rt);
     if (process.env.VELOOM_SMOKE_TEST === "1") console.log("VELOOM_SERVICE_READY");
-    else if (!rt.tray) { app.quit(); return; }
+    else if (!rt.tray) {
+      app.quit();
+      return;
+    }
     serviceWatch = setInterval(() => {
       if (!rt.loomCore.background.independent && !rt.isQuitting && !entering) app.quit();
     }, 5000).unref();
@@ -172,7 +188,8 @@ async function openInteractive() {
               ? `Veloom 定时任务完成：${task.name}`
               : `Veloom 定时任务失败：${task.name}`,
             run.status === "succeeded" ? run.summary : run.error || run.summary,
-            () => sendAppNavigate(rt, { tab: "schedules", projectId: task.projectId, scheduleTaskId: task.id })
+            () =>
+              sendAppNavigate(rt, { tab: "schedules", projectId: task.projectId, scheduleTaskId: task.id })
           );
         }
       }
@@ -202,17 +219,76 @@ async function openInteractive() {
   };
 
   if (process.env.VELOOM_SMOKE_TEST === "1") {
+    let smokeCspViolations = 0;
+    rt.mainWindow?.webContents.on("console-message", (event) => {
+      if (
+        typeof event.message === "string" &&
+        event.message.includes("Refused to") &&
+        event.message.includes("Content Security Policy")
+      ) {
+        smokeCspViolations++;
+      }
+    });
     rt.mainWindow?.webContents.once("did-finish-load", () => {
-      console.log("VELOOM_SMOKE_READY");
-      if (process.env.VELOOM_INTERACTIVE_SMOKE === "1" &&
-          process.argv.some(arg => arg.startsWith("--user-data-dir="))) return;
-      setTimeout(() => {
+      void (async () => {
+        if (process.env.VELOOM_SMOKE_DEEP === "1" && rt.mainWindow && !rt.mainWindow.isDestroyed()) {
+          const probe = await rt.mainWindow.webContents.executeJavaScript(
+            `(async () => {
+              let cspEvents = 0;
+              window.addEventListener("securitypolicyviolation", () => { cspEvents++; });
+              const deadline = Date.now() + 3500;
+              let rootChildren = 0;
+              while (Date.now() < deadline) {
+                const el = document.getElementById("root");
+                rootChildren = el ? el.childElementCount : 0;
+                if (rootChildren > 0) break;
+                await new Promise((r) => setTimeout(r, 40));
+              }
+              const sandboxIsolated =
+                typeof window.require === "undefined" &&
+                typeof window.process === "undefined" &&
+                typeof window.veloom === "object" &&
+                window.veloom !== null;
+              const projects = await window.veloom.projects.list();
+              const prefs = await window.veloom.settings.getPreferences();
+              const budget = await window.veloom.settings.getBudgetStatus();
+              return {
+                rootMounted: rootChildren > 0,
+                rootChildren,
+                sandboxIsolated,
+                ipcProjectsOk: Array.isArray(projects),
+                ipcPreferencesOk: Boolean(prefs && typeof prefs.theme === "string"),
+                ipcBudgetOk: Boolean(budget && typeof budget.dailyExceeded === "boolean"),
+                rendererCspEvents: cspEvents,
+              };
+            })()`,
+            true
+          );
+          console.log(
+            `VELOOM_SMOKE_PROBE:${JSON.stringify({
+              ...probe,
+              cspViolations: smokeCspViolations + Number(probe?.rendererCspEvents ?? 0),
+            })}`
+          );
+        }
+        console.log("VELOOM_SMOKE_READY");
+        if (
+          process.env.VELOOM_INTERACTIVE_SMOKE === "1" &&
+          process.argv.some((arg) => arg.startsWith("--user-data-dir="))
+        ) {
+          return;
+        }
+        setTimeout(() => {
+          rt.isQuitting = true;
+          app.quit();
+        }, 400);
+      })().catch((error) => {
+        console.error("VELOOM_SMOKE_START_FAILED", error);
         rt.isQuitting = true;
-        app.quit();
-      }, 400);
+        app.exit(1);
+      });
     });
   }
-
 }
 
 app.on("window-all-closed", () => {
@@ -255,26 +331,31 @@ async function saveBeforeQuit(): Promise<boolean> {
       win.setEnabled(false);
       disabledHere = true;
     }
-    const saved = await withQuitTimeout(renderer.executeJavaScript("window.veloomFlushEditorDrafts?.()"), "退出前保存更改");
+    const saved = await withQuitTimeout(
+      renderer.executeJavaScript("window.veloomFlushEditorDrafts?.()"),
+      "退出前保存更改"
+    );
     if (saved !== false) return true;
   } catch (error) {
     errorMessage = error instanceof Error ? error.message : String(error);
-    console.error("退出前保存更改失败", error);
+    veloomLogger.error("lifecycle", "退出前保存更改失败", { error });
   }
   if (!win.isDestroyed()) {
     if (disabledHere) win.setEnabled(true);
     showMainWindow(rt);
-    const { response } = await dialog.showMessageBox(win, {
-      type: "warning",
-      message: "更改尚未确认保存，是否仍要退出？",
-      detail: errorMessage ?? "部分内容尚未完成保存，选择「仍要退出」可能会丢弃未确认的更改。",
-      buttons: ["返回编辑", "仍要退出"],
-      defaultId: 0,
-      cancelId: 0,
-    }).catch((error) => {
-      console.error("无法显示保存提示", error);
-      return { response: 0 };
-    });
+    const { response } = await dialog
+      .showMessageBox(win, {
+        type: "warning",
+        message: "更改尚未确认保存，是否仍要退出？",
+        detail: errorMessage ?? "部分内容尚未完成保存，选择「仍要退出」可能会丢弃未确认的更改。",
+        buttons: ["返回编辑", "仍要退出"],
+        defaultId: 0,
+        cancelId: 0,
+      })
+      .catch((error) => {
+        veloomLogger.error("lifecycle", "无法显示保存提示", { error });
+        return { response: 0 };
+      });
     if (response === 1) return true;
   }
   return false;
@@ -284,7 +365,9 @@ async function shutDown(): Promise<void> {
   clearInterval(serviceWatch);
   const continueAfterQuit = !service && !!rt.loomCore?.background.independent;
   const settle = (work: Promise<unknown>, label: string, ms?: number) =>
-    withQuitTimeout(work, label, ms).catch((error) => console.error(`${label}失败`, error));
+    withQuitTimeout(work, label, ms).catch((error) =>
+      veloomLogger.error("lifecycle", `${label}失败`, { error })
+    );
   try {
     stopBackgroundLoops?.();
     unregisterGlobalShortcuts();
@@ -312,32 +395,42 @@ async function shutDown(): Promise<void> {
       pending.resolve({ action: "cancel" });
     }
     const closeMatterStore = rt.loomCore && settle(rt.loomCore.close(), "关闭脉络数据库", 6500);
-    const stopScheduler = rt.scheduler ? settle(rt.scheduler.stop(), "停止定时任务调度器") : Promise.resolve();
+    const stopScheduler = rt.scheduler
+      ? settle(rt.scheduler.stop(), "停止定时任务调度器")
+      : Promise.resolve();
     const closeSessions = settle(closeAllLiveSessions(rt), "关闭活跃引擎会话");
     const disposeAuth = settle(rt.cliAgentAuth.disposeAll(), "清理 CLI 认证子进程");
     await Promise.all([closeMatterStore, stopScheduler, closeSessions, disposeAuth]);
   } catch (error) {
-    console.error("关闭 Veloom 时发生错误", error);
+    veloomLogger.error("lifecycle", "关闭 Veloom 时发生错误", { error });
   }
   await settle(rt.canvasUpdates, "等待画布更新完成", 2000);
-  await shell.trashItem(rt.canvasRuntimeDir).catch(() => {});
+  await moveToSystemTrash(rt.canvasRuntimeDir).catch(() => {});
   try {
     rt.db?.close();
   } catch (error) {
     veloomLogger.error("lifecycle", "关闭数据库失败", { error });
-    console.error("关闭数据库失败", error);
   }
   veloomLogger.info("lifecycle", "Veloom 主进程完成清理并退出", { continueAfterQuit, shutdownFromOS });
   await settle(flushVeloomLogger(), "刷新运行日志", 1500);
   if (continueAfterQuit && !shutdownFromOS) {
     // Preserve the data root, never forward inspector ports, URLs, user commands or development flags.
     const root = app.getPath("userData");
-    const dataArgs = process.argv.some(a => a.startsWith("--user-data-dir=")) ? ["--user-data-dir=" + root] : [];
-    if (process.env.VELOOM_SMOKE_TEST==="1" && dataArgs.length && process.argv.includes("--use-mock-keychain"))
+    const dataArgs = process.argv.some((a) => a.startsWith("--user-data-dir="))
+      ? ["--user-data-dir=" + root]
+      : [];
+    if (
+      process.env.VELOOM_SMOKE_TEST === "1" &&
+      dataArgs.length &&
+      process.argv.includes("--use-mock-keychain")
+    )
       dataArgs.push("--use-mock-keychain");
     const args = [...(app.isPackaged ? [] : [appRoot]), ...dataArgs, serviceFlag];
-    try { app.relaunch({ args }); }
-    catch { console.error("无法启动独立脉络服务，重新打开 Veloom 后可继续"); }
+    try {
+      app.relaunch({ args });
+    } catch {
+      veloomLogger.error("loom", "无法启动独立脉络服务，重新打开 Veloom 后可继续");
+    }
   }
   rt.shutdownComplete = true;
   app.quit();

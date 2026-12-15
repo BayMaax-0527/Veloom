@@ -118,7 +118,9 @@
   font-size: var(--vl-text-sm);
   font-weight: 500;
   cursor: pointer;
-  transition: background-color 130ms ease, opacity 130ms ease;
+  transition:
+    background-color 130ms ease,
+    opacity 130ms ease;
   white-space: nowrap;
 }
 
@@ -211,7 +213,9 @@
   font-size: var(--vl-text-sm);
   font-weight: 500;
   cursor: pointer;
-  transition: background-color 120ms ease, color 120ms ease;
+  transition:
+    background-color 120ms ease,
+    color 120ms ease;
 }
 
 .vl-mp-pill:hover {
@@ -242,7 +246,9 @@
   color: var(--vl-ink-2);
   font-size: var(--vl-text-xs);
   cursor: pointer;
-  transition: background-color 120ms ease, color 120ms ease;
+  transition:
+    background-color 120ms ease,
+    color 120ms ease;
 }
 
 .vl-mp-engine-toggle:hover,
@@ -366,7 +372,9 @@
   font-weight: 600;
   color: var(--vl-ink);
   cursor: pointer;
-  transition: background-color 120ms ease, color 120ms ease;
+  transition:
+    background-color 120ms ease,
+    color 120ms ease;
 }
 
 .vl-mp-section-btn:hover {
@@ -375,7 +383,9 @@
 
 .vl-mp-section-chevron {
   color: var(--vl-muted);
-  transition: transform 140ms ease, color 140ms ease;
+  transition:
+    transform 140ms ease,
+    color 140ms ease;
 }
 
 .vl-mp-section-btn:hover .vl-mp-section-chevron {
@@ -478,7 +488,9 @@
   background: transparent;
   color: var(--vl-ink-2);
   cursor: pointer;
-  transition: background-color 120ms ease, color 120ms ease;
+  transition:
+    background-color 120ms ease,
+    color 120ms ease;
   flex-shrink: 0;
 }
 

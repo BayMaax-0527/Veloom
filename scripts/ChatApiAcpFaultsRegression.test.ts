@@ -44,10 +44,20 @@ test("Anthropic Direct API preserves thinking + signature + redacted_thinking on
     thoughtLevel: "medium",
     systemPrompt: "sys",
     messages: [{ role: "user", content: "check file" }],
-    tools: [{ name: "read_file", description: "read", inputSchema: { type: "object", properties: { p: { type: "string" } } } }],
+    tools: [
+      {
+        name: "read_file",
+        description: "read",
+        inputSchema: { type: "object", properties: { p: { type: "string" } } },
+      },
+    ],
     executeTool: async () => ({ outputText: "file-body" }),
     retrySleep: async () => {},
-    callbacks: { onTextDelta: (d) => { finalReply += d; } },
+    callbacks: {
+      onTextDelta: (d) => {
+        finalReply += d;
+      },
+    },
     fetchImpl: (async (_url, init) => {
       round += 1;
       sentBodies.push(JSON.parse(String(init?.body ?? "{}")));
@@ -73,7 +83,10 @@ test("Anthropic Direct API preserves thinking + signature + redacted_thinking on
 
   assert.equal(finalReply, "Done!");
   assert.equal(sentBodies.length, 2);
-  const round2Msgs = sentBodies[1].messages as Array<{ role: string; content: Array<Record<string, unknown>> }>;
+  const round2Msgs = sentBodies[1].messages as Array<{
+    role: string;
+    content: Array<Record<string, unknown>>;
+  }>;
   const assistantTurn = round2Msgs.find((m) => m.role === "assistant")!;
   assert.equal(assistantTurn.content[0].type, "thinking");
   assert.equal(assistantTurn.content[0].signature, "sig_abc");
@@ -82,10 +95,13 @@ test("Anthropic Direct API preserves thinking + signature + redacted_thinking on
   assert.equal(assistantTurn.content[2].type, "tool_use");
 
   // Null fields in message_delta must NOT wipe message_start input_tokens
-  const merged = mergeAnthropicUsage({ input_tokens: 500, cache_read_input_tokens: 40 }, {
-    input_tokens: null as unknown as number,
-    output_tokens: 80,
-  });
+  const merged = mergeAnthropicUsage(
+    { input_tokens: 500, cache_read_input_tokens: 40 },
+    {
+      input_tokens: null as unknown as number,
+      output_tokens: 80,
+    }
+  );
   assert.equal(merged.input_tokens, 500);
   assert.equal(merged.output_tokens, 80);
 
@@ -138,10 +154,20 @@ test("Gemini Direct API sanitizes JSON Schemas, preserves thoughtSignature acros
     thoughtLevel: "high",
     systemPrompt: "",
     messages: [{ role: "user", content: "run" }],
-    tools: [{ name: "ping", description: "ping", inputSchema: { type: "object", properties: { level: { type: "number", enum: [1, 2] } } } }],
+    tools: [
+      {
+        name: "ping",
+        description: "ping",
+        inputSchema: { type: "object", properties: { level: { type: "number", enum: [1, 2] } } },
+      },
+    ],
     executeTool: async () => ({ outputText: "pong" }),
     retrySleep: async () => {},
-    callbacks: { onTextDelta: (d) => { reply += d; } },
+    callbacks: {
+      onTextDelta: (d) => {
+        reply += d;
+      },
+    },
     fetchImpl: (async (_url, init) => {
       round += 1;
       bodies.push(JSON.parse(String(init?.body ?? "{}")));
@@ -165,8 +191,7 @@ test("Gemini Direct API sanitizes JSON Schemas, preserves thoughtSignature acros
 
 test("OpenAI-compatible preserves reasoning_content, handles unindexed parallel tool calls, rejects malformed tool JSON, and SSE handles mixed LF/CRLF", async () => {
   // Mixed CRLF + LF SSE stream must not merge events
-  const mixedPayload =
-    'data: {"n":1}\r\n\r\ndata: {"n":2}\n\ndata: {"n":3}\r\n\n';
+  const mixedPayload = 'data: {"n":1}\r\n\r\ndata: {"n":2}\n\ndata: {"n":3}\r\n\n';
   const stream = new ReadableStream<Uint8Array>({
     start(ctrl) {
       ctrl.enqueue(new TextEncoder().encode(mixedPayload));
@@ -201,13 +226,16 @@ test("OpenAI-compatible preserves reasoning_content, handles unindexed parallel 
       if (round === 1) {
         const sse =
           'data: {"choices":[{"delta":{"reasoning_content":"deep thought","tool_calls":[{"id":"c1","function":{"name":"a","arguments":"{\\"k\\":1}"}},{"id":"c2","function":{"name":"a","arguments":"{\\"truncated"}}]}}]}\n\n' +
-          'data: [DONE]\n\n';
+          "data: [DONE]\n\n";
         return new Response(sse, { status: 200, headers: { "content-type": "text/event-stream" } });
       }
-      return new Response('data: {"choices":[{"delta":{"content":"done"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n', {
-        status: 200,
-        headers: { "content-type": "text/event-stream" },
-      });
+      return new Response(
+        'data: {"choices":[{"delta":{"content":"done"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n',
+        {
+          status: 200,
+          headers: { "content-type": "text/event-stream" },
+        }
+      );
     }) as typeof fetch,
   });
 
@@ -297,7 +325,10 @@ test("buildApiChatHistory rehydrates pasted_text/file/loom_note, normalizes alte
       { role: "user", content: "再补充一点" },
     ]);
     assert.equal(strictWire.length, 3);
-    assert.deepEqual(strictWire.map((m) => m.role), ["user", "assistant", "user"]);
+    assert.deepEqual(
+      strictWire.map((m) => m.role),
+      ["user", "assistant", "user"]
+    );
     assert.ok(strictWire[0].content.includes("已完成调研") && strictWire[0].content.includes("收入 800 万"));
     assert.ok(strictWire[2].content.includes("继续分析") && strictWire[2].content.includes("再补充一点"));
   } finally {
@@ -307,15 +338,30 @@ test("buildApiChatHistory rehydrates pasted_text/file/loom_note, normalizes alte
 
 test("Follow-up queue & FIFO permission queue structural contracts stay intact", () => {
   const memSrc = readFileSync(join(process.cwd(), "packages/ui/src/app/UseChatSessionMemory.ts"), "utf8");
-  assert.ok(memSrc.includes("dispatch(event.sessionId)"), "a released session must dispatch its own follow-ups");
-  assert.ok(memSrc.includes("window.veloom.chat.send(sessionId, item.text"), "dispatch must address the queue owner");
-  assert.ok(!memSrc.includes("[isStreaming, queueKey, queuedBySession]"), "queue edits must not restart dispatch");
+  assert.ok(
+    memSrc.includes("dispatch(event.sessionId)"),
+    "a released session must dispatch its own follow-ups"
+  );
+  assert.ok(
+    memSrc.includes("window.veloom.chat.send(sessionId, item.text"),
+    "dispatch must address the queue owner"
+  );
+  assert.ok(
+    !memSrc.includes("[isStreaming, queueKey, queuedBySession]"),
+    "queue edits must not restart dispatch"
+  );
 
   const compSrc = readFileSync(join(process.cwd(), "packages/ui/src/components/Composer.tsx"), "utf8");
-  assert.ok(compSrc.includes("canQueue"), "Composer must allow queueing while streaming even when sending=true");
+  assert.ok(
+    compSrc.includes("canQueue"),
+    "Composer must allow queueing while streaming even when sending=true"
+  );
 
   const evSrc = readFileSync(join(process.cwd(), "packages/ui/src/app/UseChatStreamEvents.ts"), "utf8");
-  assert.ok(evSrc.includes("PermissionRequestPayload[]"), "pending permissions must be a FIFO queue per session");
+  assert.ok(
+    evSrc.includes("PermissionRequestPayload[]"),
+    "pending permissions must be a FIFO queue per session"
+  );
   assert.ok(evSrc.includes("permission_resolved") && evSrc.includes("session_compacted"));
 });
 
@@ -324,7 +370,8 @@ test("模型流的每一轮都必须收到本协议的结束事件", async () =>
     {
       protocol: "openai-compatible" as const,
       partial: [{ choices: [{ delta: { content: "半句" }, finish_reason: null }] }],
-      terminal: { choices: [{ delta: {}, finish_reason: "stop" }] }, reason: "stop",
+      terminal: { choices: [{ delta: {}, finish_reason: "stop" }] },
+      reason: "stop",
     },
     {
       protocol: "anthropic" as const,
@@ -332,21 +379,29 @@ test("模型流的每一轮都必须收到本协议的结束事件", async () =>
         { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } },
         { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "半句" } },
       ],
-      terminal: { type: "message_stop" }, reason: "end_turn",
+      terminal: { type: "message_stop" },
+      reason: "end_turn",
     },
     {
       protocol: "gemini" as const,
       partial: [{ candidates: [{ content: { parts: [{ text: "半句" }] } }] }],
-      terminal: { candidates: [{ finishReason: "STOP" }] }, reason: "STOP",
+      terminal: { candidates: [{ finishReason: "STOP" }] },
+      reason: "STOP",
     },
   ];
   for (const { protocol, partial, terminal, reason } of examples) {
-    const run = (frames: unknown[]) => runApiTurn({
-      profile: profile(protocol), modelId: "m", thoughtLevel: null,
-      systemPrompt: "", messages: [{ role: "user", content: "核对" }],
-      fetchImpl: async () => new Response(frames.map((v) => `data: ${JSON.stringify(v)}\n\n`).join(""),
-        { headers: { "content-type": "text/event-stream" } }),
-    });
+    const run = (frames: unknown[]) =>
+      runApiTurn({
+        profile: profile(protocol),
+        modelId: "m",
+        thoughtLevel: null,
+        systemPrompt: "",
+        messages: [{ role: "user", content: "核对" }],
+        fetchImpl: async () =>
+          new Response(frames.map((v) => `data: ${JSON.stringify(v)}\n\n`).join(""), {
+            headers: { "content-type": "text/event-stream" },
+          }),
+      });
     await assert.rejects(run(partial), /未收到完成事件/);
     assert.equal((await run([...partial, terminal])).stopReason, reason);
   }
@@ -356,24 +411,41 @@ test("truncated second tool round preserves reported usage and cannot execute th
   let requests = 0;
   let executed = 0;
   const usage: number[] = [];
-  await assert.rejects(runApiTurn({
-    profile: profile("openai-compatible"), modelId: "m", thoughtLevel: null,
-    systemPrompt: "", messages: [{ role: "user", content: "读取标题" }],
-    tools: [{ name: "read_title", description: "read", inputSchema: { type: "object" } }],
-    executeTool: async () => { executed++; return { outputText: "title" }; },
-    callbacks: { onUsage: (sample) => usage.push(sample.totalTokens ?? 0) },
-    fetchImpl: async () => {
-      requests++;
-      const frame = {
-        choices: [{
-          delta: { tool_calls: [{ id: "call-" + requests, index: 0, function: { name: "read_title", arguments: "{}" } }] },
-          finish_reason: requests === 1 ? "tool_calls" : null,
-        }],
-        usage: { total_tokens: requests * 5 },
-      };
-      return new Response(`data: ${JSON.stringify(frame)}\n\n`, { headers: { "content-type": "text/event-stream" } });
-    },
-  }), /未收到完成事件/);
+  await assert.rejects(
+    runApiTurn({
+      profile: profile("openai-compatible"),
+      modelId: "m",
+      thoughtLevel: null,
+      systemPrompt: "",
+      messages: [{ role: "user", content: "读取标题" }],
+      tools: [{ name: "read_title", description: "read", inputSchema: { type: "object" } }],
+      executeTool: async () => {
+        executed++;
+        return { outputText: "title" };
+      },
+      callbacks: { onUsage: (sample) => usage.push(sample.totalTokens ?? 0) },
+      fetchImpl: async () => {
+        requests++;
+        const frame = {
+          choices: [
+            {
+              delta: {
+                tool_calls: [
+                  { id: "call-" + requests, index: 0, function: { name: "read_title", arguments: "{}" } },
+                ],
+              },
+              finish_reason: requests === 1 ? "tool_calls" : null,
+            },
+          ],
+          usage: { total_tokens: requests * 5 },
+        };
+        return new Response(`data: ${JSON.stringify(frame)}\n\n`, {
+          headers: { "content-type": "text/event-stream" },
+        });
+      },
+    }),
+    /未收到完成事件/
+  );
   assert.equal(requests, 2);
   assert.equal(executed, 1);
   assert.deepEqual(usage, [5, 10]);

@@ -470,7 +470,10 @@
   font-size: var(--vl-text-xs);
   font-weight: 400;
   cursor: pointer;
-  transition: background-color 130ms ease, color 130ms ease, box-shadow 130ms ease;
+  transition:
+    background-color 130ms ease,
+    color 130ms ease,
+    box-shadow 130ms ease;
 }
 
 .vl-cli-method-pill:hover {

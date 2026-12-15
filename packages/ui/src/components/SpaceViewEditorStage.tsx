@@ -28,12 +28,7 @@ import type { FileMenuItem } from "./FileActionMenu.js";
 import { CodeFileEditor, MarkdownEditor, MindMapCanvas, OfficeDocPreview } from "./LazyDocumentEditors.js";
 import type { MarkdownEditorMode } from "./MarkdownEditor.js";
 import type { OfficeAnchorPayload } from "./OfficeDocPreview.js";
-import {
-  classifyFileEntry,
-  fileQuestion,
-  formatBytes,
-  type CanvasAnchor,
-} from "./SpaceViewHelpers.js";
+import { classifyFileEntry, fileQuestion, formatBytes, type CanvasAnchor } from "./SpaceViewHelpers.js";
 import { SpreadsheetPreview } from "./SpreadsheetPreview.js";
 
 export type SpaceAskAiHandler = (
@@ -62,7 +57,11 @@ interface SpaceViewEditorStageProps {
   onReloadFromDisk: () => Promise<boolean>;
   onDismissConflict: () => void;
   onChangeMediaZoom: React.Dispatch<React.SetStateAction<number>>;
-  onUpdateSavedContent: (nextContent: string, nextRevision: string | undefined, message?: string | null) => void;
+  onUpdateSavedContent: (
+    nextContent: string,
+    nextRevision: string | undefined,
+    message?: string | null
+  ) => void;
   onStatusMessage: (message: string | null) => void;
   onDirtyChange: (dirty: boolean) => void;
   onRecordAnchor: (value: CanvasAnchor) => void;
@@ -136,7 +135,12 @@ export function SpaceViewEditorStage({
   async function saveText(content: string) {
     // A retired editor must not save its buffer against the revision the user chose to load.
     if (reloading.current) throw new DOMException("已切换到磁盘版本", "AbortError");
-    const saved = await window.veloom.files.writeText(openFile.path, project.path, content, revisionRef.current);
+    const saved = await window.veloom.files.writeText(
+      openFile.path,
+      project.path,
+      content,
+      revisionRef.current
+    );
     if (reloading.current) return;
     revisionRef.current = saved.revision;
     onUpdateSavedContent(content, saved.revision);
@@ -198,7 +202,13 @@ export function SpaceViewEditorStage({
 
   const fileMenu: FileMenuItem[] = [
     ...(onOpenFullChat
-      ? [{ label: "在完整对话中打开", icon: <MessageSquare size={14} />, run: () => askAboutFile(onOpenFullChat) }]
+      ? [
+          {
+            label: "在完整对话中打开",
+            icon: <MessageSquare size={14} />,
+            run: () => askAboutFile(onOpenFullChat),
+          },
+        ]
       : []),
     {
       label: "在访达中显示",
@@ -232,11 +242,18 @@ export function SpaceViewEditorStage({
             >
               <ArrowLeft size={15} />
             </button>
-            <div className="vl-capsule-pill vl-capsule-identity editor-identity" title={openFile.relativePath}>
+            <div
+              className="vl-capsule-pill vl-capsule-identity editor-identity"
+              title={openFile.relativePath}
+            >
               {kind === "spreadsheet" ? (
                 <FileSpreadsheet size={14} />
               ) : kind === "media" ? (
-                isVideoMediaExt(openFile.ext) ? <Film size={14} /> : <ImageIcon size={14} />
+                isVideoMediaExt(openFile.ext) ? (
+                  <Film size={14} />
+                ) : (
+                  <ImageIcon size={14} />
+                )
               ) : (
                 <FileText size={14} />
               )}
@@ -334,7 +351,12 @@ export function SpaceViewEditorStage({
         <div className="disk-conflict-banner">
           <span>该文件已在磁盘上被外部修改，当前有未保存内容：</span>
           <div className="disk-conflict-actions">
-            <button type="button" className="btn-primary mm-tool-btn" disabled={diskReloadPending} onClick={() => void reloadDiskVersion()}>
+            <button
+              type="button"
+              className="btn-primary mm-tool-btn"
+              disabled={diskReloadPending}
+              onClick={() => void reloadDiskVersion()}
+            >
               加载磁盘最新
             </button>
             <button type="button" className="btn-ghost mm-tool-btn" onClick={onDismissConflict}>
@@ -344,7 +366,10 @@ export function SpaceViewEditorStage({
         </div>
       )}
 
-      <div inert={diskReloadPending} className={`space-canvas-host${hasDocumentToolbar ? " is-doc-editor" : ""}`}>
+      <div
+        inert={diskReloadPending}
+        className={`space-canvas-host${hasDocumentToolbar ? " is-doc-editor" : ""}`}
+      >
         {kind === "mindmap" ? (
           <MindMapCanvas
             searchLocation={location?.kind === "mindmap" ? location : undefined}
@@ -596,7 +621,10 @@ export function SpaceViewEditorStage({
               <FileText size={28} color="var(--vl-muted)" />
               <div>
                 <strong>{openFile.name}</strong>
-                <p>当前文件类型（{openFile.ext || "二进制"}）暂不支持内置直接编辑，可在访达打开或直接让 AI 读取处理。</p>
+                <p>
+                  当前文件类型（{openFile.ext || "二进制"}）暂不支持内置直接编辑，可在访达打开或直接让 AI
+                  读取处理。
+                </p>
               </div>
               <div style={{ display: "flex", gap: 8 }}>
                 <button
@@ -610,7 +638,9 @@ export function SpaceViewEditorStage({
                 <button
                   type="button"
                   className="btn-primary"
-                  onClick={() => onAskAiInChat(`请帮我读取并分析项目文件 \`${openFile.relativePath}\`：`, openFile.path)}
+                  onClick={() =>
+                    onAskAiInChat(`请帮我读取并分析项目文件 \`${openFile.relativePath}\`：`, openFile.path)
+                  }
                 >
                   <Sparkles size={13} />
                   在此询问

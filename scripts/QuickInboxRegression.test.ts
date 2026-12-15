@@ -75,7 +75,11 @@ test("QuickInbox routes 4 content types cleanly with ZERO project-directory poll
 
   // CRITICAL ASSERTION: ZERO new files written inside projectRoot!
   const projectEntriesAfterCap1 = await readdir(projectRoot);
-  assert.deepEqual(projectEntriesAfterCap1, ["roadmap.md"], "Default quick capture MUST NOT pollute project directory");
+  assert.deepEqual(
+    projectEntriesAfterCap1,
+    ["roadmap.md"],
+    "Default quick capture MUST NOT pollute project directory"
+  );
 
   // Verify raw daily markdown + local asset exist in app-data/inbox/proj-alpha/
   const dayMd = await readFile(cap1.result.rawFilePath!, "utf8");

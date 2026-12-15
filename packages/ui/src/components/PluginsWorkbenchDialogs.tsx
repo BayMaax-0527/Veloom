@@ -208,14 +208,16 @@ export function PluginsWorkbenchDialogs({
       <Dialog.Root open={sourceManagerOpen} onOpenChange={onSourceManagerOpenChange}>
         <Dialog.Portal>
           <Dialog.Overlay className="vl-dialog-overlay" />
-          <Dialog.Content
-            onCloseAutoFocus={restoreDialogFocus}
-            className="vl-dialog-content vl-mp-dialog"
-          >
+          <Dialog.Content onCloseAutoFocus={restoreDialogFocus} className="vl-dialog-content vl-mp-dialog">
             <div className="vl-mp-dialog-head">
               <Dialog.Title>管理插件市场源</Dialog.Title>
               <Dialog.Close asChild>
-                <button type="button" className="vl-settings-close" data-tooltip="关闭 (Esc)" aria-label="关闭">
+                <button
+                  type="button"
+                  className="vl-settings-close"
+                  data-tooltip="关闭 (Esc)"
+                  aria-label="关闭"
+                >
                   <X size={14} />
                 </button>
               </Dialog.Close>
@@ -272,9 +274,7 @@ export function PluginsWorkbenchDialogs({
                           disabled={busyKeys.has("sources") || addingSource}
                           onClick={() =>
                             void runAction("sources", async () => {
-                              const next = await window.veloom.extensions.removeMarketplaceSource(
-                                src.id
-                              );
+                              const next = await window.veloom.extensions.removeMarketplaceSource(src.id);
                               setSourcesList(next);
                               await onRefreshCatalog(false);
                             })
@@ -333,14 +333,16 @@ export function PluginsWorkbenchDialogs({
       <Dialog.Root open={mcpModalOpen} onOpenChange={onMcpModalOpenChange}>
         <Dialog.Portal>
           <Dialog.Overlay className="vl-dialog-overlay" />
-          <Dialog.Content
-            onCloseAutoFocus={restoreDialogFocus}
-            className="vl-dialog-content vl-mp-dialog"
-          >
+          <Dialog.Content onCloseAutoFocus={restoreDialogFocus} className="vl-dialog-content vl-mp-dialog">
             <div className="vl-mp-dialog-head">
               <Dialog.Title>新增 MCP 服务</Dialog.Title>
               <Dialog.Close asChild>
-                <button type="button" className="vl-settings-close" data-tooltip="关闭 (Esc)" aria-label="关闭">
+                <button
+                  type="button"
+                  className="vl-settings-close"
+                  data-tooltip="关闭 (Esc)"
+                  aria-label="关闭"
+                >
                   <X size={14} />
                 </button>
               </Dialog.Close>
@@ -459,14 +461,16 @@ export function PluginsWorkbenchDialogs({
       <Dialog.Root open={cliModalOpen} onOpenChange={onCliModalOpenChange}>
         <Dialog.Portal>
           <Dialog.Overlay className="vl-dialog-overlay" />
-          <Dialog.Content
-            onCloseAutoFocus={restoreDialogFocus}
-            className="vl-dialog-content vl-mp-dialog"
-          >
+          <Dialog.Content onCloseAutoFocus={restoreDialogFocus} className="vl-dialog-content vl-mp-dialog">
             <div className="vl-mp-dialog-head">
               <Dialog.Title>登记本机 CLI 工具插件</Dialog.Title>
               <Dialog.Close asChild>
-                <button type="button" className="vl-settings-close" data-tooltip="关闭 (Esc)" aria-label="关闭">
+                <button
+                  type="button"
+                  className="vl-settings-close"
+                  data-tooltip="关闭 (Esc)"
+                  aria-label="关闭"
+                >
                   <X size={14} />
                 </button>
               </Dialog.Close>

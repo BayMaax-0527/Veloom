@@ -28,11 +28,7 @@ import {
   Undo2,
   X,
 } from "lucide-react";
-import {
-  MD_FONT_SIZES,
-  MD_HIGHLIGHT_COLORS,
-  MD_TEXT_COLORS,
-} from "./RichFormatting.js";
+import { MD_FONT_SIZES, MD_HIGHLIGHT_COLORS, MD_TEXT_COLORS } from "./RichFormatting.js";
 import {
   ALIGN_OPTIONS,
   PARAGRAPH_OPTIONS,
@@ -322,7 +318,12 @@ export function RichMarkdownTopToolbar({
                   size={13}
                   style={
                     activeHighlight
-                      ? { backgroundColor: activeHighlight.value, color: "#292324", borderRadius: 3, padding: 1 }
+                      ? {
+                          backgroundColor: activeHighlight.value,
+                          color: "#292324",
+                          borderRadius: 3,
+                          padding: 1,
+                        }
                       : undefined
                   }
                 />
@@ -512,9 +513,7 @@ export function RichMarkdownTopToolbar({
               data-active={painting || undefined}
               className={`mde-fmt-btn ${painting ? "active" : ""}`}
               title={
-                painting
-                  ? "格式刷已就绪：拖选目标文字即可应用（Esc 退出）"
-                  : "格式刷（先选中样本文字再点击）"
+                painting ? "格式刷已就绪：拖选目标文字即可应用（Esc 退出）" : "格式刷（先选中样本文字再点击）"
               }
               onMouseDown={preventFocusLoss}
               onClick={() => applyCommand(painting ? "cancel-paint" : "paint")}

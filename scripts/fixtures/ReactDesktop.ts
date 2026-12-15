@@ -31,28 +31,61 @@ const host = `
 
 export const desktopOptions = {
   timeout: 45000,
-  skip: process.platform === "linux" && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY ? "requires display" : false,
+  skip:
+    process.platform === "linux" && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY
+      ? "requires display"
+      : false,
 };
 
 /** Run the actual React surface with only a local bridge supplied by the fixture. */
-export async function exerciseDesktop<T>(t: TestContext, renderer: string, alias?: Record<string, string>): Promise<T> {
+export async function exerciseDesktop<T>(
+  t: TestContext,
+  renderer: string,
+  alias?: Record<string, string>
+): Promise<T> {
   const root = isolatedRoot(t);
   const repo = fileURLToPath(new URL("../..", import.meta.url));
   await Promise.all([
     mkdir(join(root, "profile")),
-    build({ stdin: { contents: renderer, loader: "tsx", resolveDir: repo }, bundle: true, platform: "browser", alias,
-      format: "iife", outfile: join(root, "Render.js"), define: { "process.env.NODE_ENV": '"production"' } }),
-    writeFile(join(root, "Index.html"), '<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="Render.css">' +
-      '<body style="margin:0;font-family:system-ui;background:var(--vl-bg)"><div id="app"></div><script src="Render.js"></script>'),
+    build({
+      stdin: { contents: renderer, loader: "tsx", resolveDir: repo },
+      bundle: true,
+      platform: "browser",
+      alias,
+      format: "iife",
+      outfile: join(root, "Render.js"),
+      define: { "process.env.NODE_ENV": '"production"' },
+    }),
+    writeFile(
+      join(root, "Index.html"),
+      '<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="Render.css">' +
+        '<body style="margin:0;font-family:system-ui;background:var(--vl-bg)"><div id="app"></div><script src="Render.js"></script>'
+    ),
     writeFile(join(root, "Host.cjs"), host),
   ]);
-  const args = ["--use-mock-keychain", "--user-data-dir=" + join(root, "profile"), "--disable-background-networking",
-    "--host-resolver-rules=MAP * ~NOTFOUND", join(root, "Host.cjs")];
-  const env = process.platform === "darwin" ? {
-    HOME: root, CFFIXED_USER_HOME: root, TMPDIR: root, LANG: "zh_CN.UTF-8", PATH: "/usr/bin:/bin:/usr/sbin:/sbin",
-  } : process.env;
-  const result = await promisify(execFile)(createRequire(import.meta.url)("electron") as string, args, { cwd: root, timeout: 35000, env });
-  const record = result.stdout.split("\n").find(s => s.startsWith("RESULT "));
+  const args = [
+    "--use-mock-keychain",
+    "--user-data-dir=" + join(root, "profile"),
+    "--disable-background-networking",
+    "--host-resolver-rules=MAP * ~NOTFOUND",
+    join(root, "Host.cjs"),
+  ];
+  const env =
+    process.platform === "darwin"
+      ? {
+          HOME: root,
+          CFFIXED_USER_HOME: root,
+          TMPDIR: root,
+          LANG: "zh_CN.UTF-8",
+          PATH: "/usr/bin:/bin:/usr/sbin:/sbin",
+        }
+      : process.env;
+  const result = await promisify(execFile)(createRequire(import.meta.url)("electron") as string, args, {
+    cwd: root,
+    timeout: 35000,
+    env,
+  });
+  const record = result.stdout.split("\n").find((s) => s.startsWith("RESULT "));
   if (!record) throw new Error(result.stderr || result.stdout);
   return JSON.parse(record.slice(7)) as T;
 }

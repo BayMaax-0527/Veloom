@@ -114,46 +114,65 @@ export function FileActionMenu({ label, items, anchor, onClose }: FileActionMenu
           }
           if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
           event.preventDefault();
-          const buttons = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>("button:enabled"));
+          const buttons = Array.from(
+            event.currentTarget.querySelectorAll<HTMLButtonElement>("button:enabled")
+          );
           const index = buttons.indexOf(document.activeElement as HTMLButtonElement);
-          const next = event.key === "Home" ? 0 : event.key === "End" ? buttons.length - 1
-            : (index + (event.key === "ArrowDown" ? 1 : -1) + buttons.length) % buttons.length;
+          const next =
+            event.key === "Home"
+              ? 0
+              : event.key === "End"
+                ? buttons.length - 1
+                : (index + (event.key === "ArrowDown" ? 1 : -1) + buttons.length) % buttons.length;
           buttons[next]?.focus();
         }}
       >
-        {items.map((item, index) => item ? (
-          <button
-            key={`${index}-${item.label}`}
-            type="button"
-            role={item.checked === undefined ? "menuitem" : "menuitemcheckbox"}
-            aria-checked={item.checked}
-            disabled={item.disabled}
-            tabIndex={-1}
-            title={item.subtitle ? `${item.label} — ${item.subtitle}` : item.label}
-            className={`vl-menu-item${item.danger ? " danger" : ""}`}
-            onClick={() => { closeToTrigger(); item.run(); }}
-          >
-            {item.icon}
-            <span className={`vl-menu-item-text${item.subtitle ? " file-project-option" : ""}`}>
-              {item.subtitle ? (
-                <>
-                  <strong>{item.label}</strong>
-                  <small>{item.subtitle}</small>
-                </>
-              ) : (
-                item.label
-              )}
-            </span>
-            {item.checked && <Check size={13} />}
-          </button>
-        ) : <div className="vl-menu-sep" role="separator" key={index} />)}
+        {items.map((item, index) =>
+          item ? (
+            <button
+              key={`${index}-${item.label}`}
+              type="button"
+              role={item.checked === undefined ? "menuitem" : "menuitemcheckbox"}
+              aria-checked={item.checked}
+              disabled={item.disabled}
+              tabIndex={-1}
+              title={item.subtitle ? `${item.label} — ${item.subtitle}` : item.label}
+              className={`vl-menu-item${item.danger ? " danger" : ""}`}
+              onClick={() => {
+                closeToTrigger();
+                item.run();
+              }}
+            >
+              {item.icon}
+              <span className={`vl-menu-item-text${item.subtitle ? " file-project-option" : ""}`}>
+                {item.subtitle ? (
+                  <>
+                    <strong>{item.label}</strong>
+                    <small>{item.subtitle}</small>
+                  </>
+                ) : (
+                  item.label
+                )}
+              </span>
+              {item.checked && <Check size={13} />}
+            </button>
+          ) : (
+            <div className="vl-menu-sep" role="separator" key={index} />
+          )
+        )}
       </div>
     </>,
     document.body
   );
 }
 
-export function FileMenuButton({ label, title, items, className, children }: {
+export function FileMenuButton({
+  label,
+  title,
+  items,
+  className,
+  children,
+}: {
   label: string;
   title?: string;
   items: FileMenuItem[];
@@ -181,7 +200,9 @@ export function FileMenuButton({ label, title, items, className, children }: {
       >
         {children ?? <MoreHorizontal size={16} />}
       </button>
-      {anchor && <FileActionMenu anchor={anchor} label={label} items={items} onClose={() => setAnchor(null)} />}
+      {anchor && (
+        <FileActionMenu anchor={anchor} label={label} items={items} onClose={() => setAnchor(null)} />
+      )}
     </>
   );
 }

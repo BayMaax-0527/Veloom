@@ -1,7 +1,15 @@
 import type React from "react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
-  CheckSquare, ChevronDown, ListFilter, Plus, RotateCcw, Search, Sparkles, Trash2, X,
+  CheckSquare,
+  ChevronDown,
+  ListFilter,
+  Plus,
+  RotateCcw,
+  Search,
+  Sparkles,
+  Trash2,
+  X,
 } from "lucide-react";
 import type { CoreDocument } from "../../../shared/src/LoomCoreTypes.js";
 import type { LoomActionItem, LoomDomainScope } from "../../../shared/src/Types.js";
@@ -13,22 +21,61 @@ import { useFloatingToast } from "./FloatingToast.js";
 import type { LoomCatalog } from "./LoomCatalog.js";
 import { TodoCatalogRow } from "./TodoCatalogRow.js";
 import {
-  sortTodoActions, TODO_SORT_LABELS, TodoBatchBar, todoScheduleItems, type TodoSortMode,
+  sortTodoActions,
+  TODO_SORT_LABELS,
+  TodoBatchBar,
+  todoScheduleItems,
+  type TodoSortMode,
 } from "./TodoCatalogControls.js";
 import {
-  computeSnoozeUntilIso, computeTodoCategoryCounts, extractUserTodoNotes, filterTodosByCategory,
-  formatShortTime, isOpenStatus, isUserOrigin, todoDueLabel, TODO_CATEGORY_LABEL, type TodoSidebarCategory,
+  computeSnoozeUntilIso,
+  computeTodoCategoryCounts,
+  extractUserTodoNotes,
+  filterTodosByCategory,
+  formatShortTime,
+  isOpenStatus,
+  isUserOrigin,
+  todoDueLabel,
+  TODO_CATEGORY_LABEL,
+  type TodoSidebarCategory,
 } from "./TodoReviewHubHelpers.js";
 
 function TodoChecklistMark() {
   return (
     <span className="lv2-empty-constellation" aria-hidden="true">
       <svg viewBox="0 0 64 64" width="52" height="52" fill="none">
-        <rect x="14" y="13" width="36" height="38" rx="9" stroke="currentColor" strokeOpacity="0.24" strokeWidth="1.5" />
-        <path d="M23 26.5L26 29.5L31.5 23.5" stroke="var(--vl-accent-blue)" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" />
-        <path d="M35.5 26.5H42.5" stroke="currentColor" strokeOpacity="0.52" strokeWidth="2" strokeLinecap="round" />
+        <rect
+          x="14"
+          y="13"
+          width="36"
+          height="38"
+          rx="9"
+          stroke="currentColor"
+          strokeOpacity="0.24"
+          strokeWidth="1.5"
+        />
+        <path
+          d="M23 26.5L26 29.5L31.5 23.5"
+          stroke="var(--vl-accent-blue)"
+          strokeWidth="2.1"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+        <path
+          d="M35.5 26.5H42.5"
+          stroke="currentColor"
+          strokeOpacity="0.52"
+          strokeWidth="2"
+          strokeLinecap="round"
+        />
         <circle cx="26.5" cy="37.5" r="2.5" stroke="currentColor" strokeOpacity="0.32" strokeWidth="1.5" />
-        <path d="M35.5 37.5H42.5" stroke="currentColor" strokeOpacity="0.28" strokeWidth="2" strokeLinecap="round" />
+        <path
+          d="M35.5 37.5H42.5"
+          stroke="currentColor"
+          strokeOpacity="0.28"
+          strokeWidth="2"
+          strokeLinecap="round"
+        />
       </svg>
     </span>
   );
@@ -105,16 +152,25 @@ export function TodoCatalogList({
   const [dropActive, setDropActive] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
   const category = activeCategory === "closed" || activeCategory === "snoozed" ? activeCategory : "open";
-  const domain = activeCategory === "closed" || activeCategory === "snoozed" ? secondaryDomain : activeCategory;
+  const domain =
+    activeCategory === "closed" || activeCategory === "snoozed" ? secondaryDomain : activeCategory;
   const categoryCounts = useMemo(() => computeTodoCategoryCounts(actions, nowMs), [actions, nowMs]);
-  const proposals = useMemo(() => new Map(!catalog && documents
-    ? documents.flatMap(currentSuggestions).map(p => [p.id, p]) : []), [catalog, documents]);
+  const proposals = useMemo(
+    () => new Map(!catalog && documents ? documents.flatMap(currentSuggestions).map((p) => [p.id, p]) : []),
+    [catalog, documents]
+  );
   const visibleActions = useMemo(() => {
     const filtered = filterTodosByCategory(actions, activeCategory, searchQuery, nowMs);
-    return sortTodoActions(domain === "open" ? filtered : filtered.filter(row => row.domainScope === domain), sortMode);
+    return sortTodoActions(
+      domain === "open" ? filtered : filtered.filter((row) => row.domainScope === domain),
+      sortMode
+    );
   }, [actions, activeCategory, domain, searchQuery, nowMs, sortMode]);
-  const selectable = useMemo(() => visibleActions.filter(a => isUserOrigin(a) && a.actionKind === "todo"), [visibleActions]);
-  const selectedItems = selectable.filter(a => selectedIds.includes(a.actionId));
+  const selectable = useMemo(
+    () => visibleActions.filter((a) => isUserOrigin(a) && a.actionKind === "todo"),
+    [visibleActions]
+  );
+  const selectedItems = selectable.filter((a) => selectedIds.includes(a.actionId));
   const selecting = selectionMode && (selectable.length >= 2 || batchBusy);
 
   useEffect(() => {
@@ -123,7 +179,7 @@ export function TodoCatalogList({
       setSelectionMode(false);
       setSelectedIds([]);
     } else {
-      setSelectedIds(ids => ids.filter(id => selectable.some(a => a.actionId === id)));
+      setSelectedIds((ids) => ids.filter((id) => selectable.some((a) => a.actionId === id)));
     }
   }, [selectionMode, selectable, batchBusy]);
 
@@ -131,8 +187,11 @@ export function TodoCatalogList({
   const lastQuery = useRef(searchQuery);
   useLayoutEffect(() => {
     const saved = listState?.current;
-    const restore = saved?.category === activeCategory && saved.domain === domain &&
-      saved.sortMode === sortMode && lastQuery.current === searchQuery;
+    const restore =
+      saved?.category === activeCategory &&
+      saved.domain === domain &&
+      saved.sortMode === sortMode &&
+      lastQuery.current === searchQuery;
     const top = restore ? saved.scrollTop : 0;
     lastQuery.current = searchQuery;
     if (scrollRef.current) scrollRef.current.scrollTop = top;
@@ -256,9 +315,16 @@ export function TodoCatalogList({
   };
 
   const handleDelete = async (target: LoomActionItem) => {
-    if (busyId || !await confirmAction({
-      title: "删除这条待办？", description: target.title, confirmLabel: "删除", tone: "danger",
-    })) return;
+    if (
+      busyId ||
+      !(await confirmAction({
+        title: "删除这条待办？",
+        description: target.title,
+        confirmLabel: "删除",
+        tone: "danger",
+      }))
+    )
+      return;
     setBusyId(target.actionId);
     try {
       await onDeleteTodo(target);
@@ -272,14 +338,36 @@ export function TodoCatalogList({
   const manualMenu = (item: LoomActionItem) => {
     const items: FileMenuItem[] = [];
     if (isOpenStatus(item.status)) {
-      if (onDelegateTodoToQuickAi) items.push({
-        label: "询问 AI", icon: <Sparkles size={14}/>, run: () => onDelegateTodoToQuickAi(item),
-      }, null);
-      items.push(...todoScheduleItems(item, nowMs, due => void setDueDate(item, due), until => void snooze(item, until)), null);
+      if (onDelegateTodoToQuickAi)
+        items.push(
+          {
+            label: "询问 AI",
+            icon: <Sparkles size={14} />,
+            run: () => onDelegateTodoToQuickAi(item),
+          },
+          null
+        );
+      items.push(
+        ...todoScheduleItems(
+          item,
+          nowMs,
+          (due) => void setDueDate(item, due),
+          (until) => void snooze(item, until)
+        ),
+        null
+      );
     } else if (item.status !== "dispatched") {
-      items.push({ label: "重新打开", icon: <RotateCcw size={14}/>, run: () => void handleRowReopen(item) }, null);
+      items.push(
+        { label: "重新打开", icon: <RotateCcw size={14} />, run: () => void handleRowReopen(item) },
+        null
+      );
     }
-    items.push({ label: "删除待办", icon: <Trash2 size={14}/>, danger: true, run: () => void handleDelete(item) });
+    items.push({
+      label: "删除待办",
+      icon: <Trash2 size={14} />,
+      danger: true,
+      run: () => void handleDelete(item),
+    });
     return items;
   };
 
@@ -323,9 +411,17 @@ export function TodoCatalogList({
   };
 
   const handleBatchDelete = async () => {
-    if (!selectedItems.length || batchBusy || !await confirmAction({
-      title: `删除选中的 ${selectedItems.length} 条待办？`, description: "删除后无法恢复。", confirmLabel: "删除", tone: "danger",
-    })) return;
+    if (
+      !selectedItems.length ||
+      batchBusy ||
+      !(await confirmAction({
+        title: `删除选中的 ${selectedItems.length} 条待办？`,
+        description: "删除后无法恢复。",
+        confirmLabel: "删除",
+        tone: "danger",
+      }))
+    )
+      return;
     setBatchBusy(true);
     try {
       const count = selectedItems.length;
@@ -348,14 +444,15 @@ export function TodoCatalogList({
     const paths = window.veloom?.quickInbox?.getDroppedFilePaths?.(files) ?? [];
     const names = files.map((f) => f.name).filter(Boolean);
     if (!names.length) return;
-    const title = names.length === 1 ? `处理文件：${names[0]}` : `处理 ${names.length} 个文件（${names[0]} 等）`;
+    const title =
+      names.length === 1 ? `处理文件：${names[0]}` : `处理 ${names.length} 个文件（${names[0]} 等）`;
     const notes = paths.length ? `关联文件：\n${paths.join("\n")}` : `关联文件：${names.join("、")}`;
     if (await handleQuickCreate({ title, domainScope: defaultDomain, dueAt: null, notes })) {
       toast.success(`已从拖入文件创建待办「${title}」`);
     }
   };
 
-  const statusMenu: FileMenuItem[] = (["open", "snoozed", "closed"] as const).map(key => ({
+  const statusMenu: FileMenuItem[] = (["open", "snoozed", "closed"] as const).map((key) => ({
     label: `${TODO_CATEGORY_LABEL[key]} ${categoryCounts[key]}`,
     checked: category === key,
     run: () => {
@@ -365,22 +462,37 @@ export function TodoCatalogList({
   }));
   const filters: FileMenuItem[] = [];
   if (onSelectCategory) {
-    for (const key of Object.keys(domains) as DomainFilter[]) filters.push({
-      label: domains[key], checked: key === domain,
-      run: () => category === "open" ? onSelectCategory(key) : setSecondaryDomain(key),
-    });
+    for (const key of Object.keys(domains) as DomainFilter[])
+      filters.push({
+        label: domains[key],
+        checked: key === domain,
+        run: () => (category === "open" ? onSelectCategory(key) : setSecondaryDomain(key)),
+      });
     filters.push(null);
   }
-  for (const key of Object.keys(TODO_SORT_LABELS) as TodoSortMode[]) filters.push({
-    label: TODO_SORT_LABELS[key], checked: key === sortMode, run: () => setSortMode(key),
-  });
-  if (selectable.length >= 2) filters.push(null, {
-    label: "批量管理待办", icon: <CheckSquare size={14}/>, disabled: !!busyId,
-    run: () => { setSelectionMode(true); setSelectedIds([]); },
-  });
+  for (const key of Object.keys(TODO_SORT_LABELS) as TodoSortMode[])
+    filters.push({
+      label: TODO_SORT_LABELS[key],
+      checked: key === sortMode,
+      run: () => setSortMode(key),
+    });
+  if (selectable.length >= 2)
+    filters.push(null, {
+      label: "批量管理待办",
+      icon: <CheckSquare size={14} />,
+      disabled: !!busyId,
+      run: () => {
+        setSelectionMode(true);
+        setSelectedIds([]);
+      },
+    });
   const statusLabel = TODO_CATEGORY_LABEL[category];
-  const statusText = <><span className="vl-capsule-title">{statusLabel}</span>
-    <span className="vl-capsule-count">{visibleActions.length}</span></>;
+  const statusText = (
+    <>
+      <span className="vl-capsule-title">{statusLabel}</span>
+      <span className="vl-capsule-count">{visibleActions.length}</span>
+    </>
+  );
 
   return (
     <div
@@ -402,67 +514,129 @@ export function TodoCatalogList({
           allSelected={selectedItems.length === selectable.length}
           busy={batchBusy}
           canComplete={category !== "closed"}
-          onToggleSelectAll={() => setSelectedIds(selectedItems.length === selectable.length ? [] : selectable.map(a => a.actionId))}
+          onToggleSelectAll={() =>
+            setSelectedIds(
+              selectedItems.length === selectable.length ? [] : selectable.map((a) => a.actionId)
+            )
+          }
           onBatchComplete={() => void handleBatchComplete()}
           onBatchSnoozeTomorrow={() => void handleBatchSnoozeTomorrow()}
           onBatchDelete={() => void handleBatchDelete()}
-          onExit={() => { setSelectionMode(false); setSelectedIds([]); }}
+          onExit={() => {
+            setSelectionMode(false);
+            setSelectedIds([]);
+          }}
         />
       ) : (
         <div className="vl-catalog-toolbar" role="toolbar" aria-label="待办列表操作">
           <div className="vl-catalog-start">
-            {onSelectCategory ? <FileMenuButton label="待办状态" className="vl-capsule-pill vl-capsule-identity" items={statusMenu}>
-              {statusText}<ChevronDown size={14}/>
-            </FileMenuButton> : <div className="vl-capsule-pill vl-capsule-identity">{statusText}</div>}
+            {onSelectCategory ? (
+              <FileMenuButton
+                label="待办状态"
+                className="vl-capsule-pill vl-capsule-identity"
+                items={statusMenu}
+              >
+                {statusText}
+                <ChevronDown size={14} />
+              </FileMenuButton>
+            ) : (
+              <div className="vl-capsule-pill vl-capsule-identity">{statusText}</div>
+            )}
           </div>
           <div className="vl-catalog-actions">
             <div className="vl-capsule-search">
-              <Search size={15} className="vl-capsule-search-icon"/>
-              <input type="text" placeholder="搜索待办" aria-label="搜索待办" value={searchQuery}
-                onChange={e => onSearchQueryChange(e.target.value)}/>
-              {searchQuery && <button type="button" className="vl-capsule-search-clear" title="清空搜索"
-                aria-label="清空搜索" onClick={() => onSearchQueryChange("")}><X size={13}/></button>}
+              <Search size={15} className="vl-capsule-search-icon" />
+              <input
+                type="text"
+                placeholder="搜索待办"
+                aria-label="搜索待办"
+                value={searchQuery}
+                onChange={(e) => onSearchQueryChange(e.target.value)}
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  className="vl-capsule-search-clear"
+                  title="清空搜索"
+                  aria-label="清空搜索"
+                  onClick={() => onSearchQueryChange("")}
+                >
+                  <X size={13} />
+                </button>
+              )}
             </div>
-            <FileMenuButton label="筛选与排序" title={`筛选与排序 · ${domains[domain]} · ${TODO_SORT_LABELS[sortMode]}`}
+            <FileMenuButton
+              label="筛选与排序"
+              title={`筛选与排序 · ${domains[domain]} · ${TODO_SORT_LABELS[sortMode]}`}
               className={`vl-capsule-pill vl-capsule-neutral${domain === "open" ? " vl-capsule-icon" : ""}${sortMode !== "default" || domain !== "open" ? " is-active" : ""}`}
-              items={filters}>
-              <ListFilter size={15}/>{domain !== "open" && domains[domain]}
+              items={filters}
+            >
+              <ListFilter size={15} />
+              {domain !== "open" && domains[domain]}
             </FileMenuButton>
             <button type="button" className="vl-capsule-pill vl-capsule-primary" onClick={onStartCreate}>
-              <Plus size={15}/><span>新建待办</span>
+              <Plus size={15} />
+              <span>新建待办</span>
             </button>
           </div>
         </div>
       )}
 
-      {!selecting && !loadError && activeCategory === "open" && !searchQuery.trim() && <CoreBriefStrip/>}
+      {!selecting && !loadError && activeCategory === "open" && !searchQuery.trim() && <CoreBriefStrip />}
       {visibleActions.length === 0 ? (
         <div className="lv2-todo-stage-wrap">
           <div className="lv2-todo-stage-frame">
             <div className="lv2-empty-stage">
-              <TodoChecklistMark/>
-              <h3>{loading ? "正在读取待办…" : loadError ? "未能读取待办"
-                : searchQuery.trim() || domain !== "open" ? "没有符合条件的待办" : `暂无${statusLabel}的待办`}</h3>
-              {loadError && !loading && <>
-                <p role="alert">{loadError}</p>
-                <button type="button" className="vl-capsule-pill vl-capsule-neutral" onClick={() => void onRefresh()}>重试</button>
-              </>}
+              <TodoChecklistMark />
+              <h3>
+                {loading
+                  ? "正在读取待办…"
+                  : loadError
+                    ? "未能读取待办"
+                    : searchQuery.trim() || domain !== "open"
+                      ? "没有符合条件的待办"
+                      : `暂无${statusLabel}的待办`}
+              </h3>
+              {loadError && !loading && (
+                <>
+                  <p role="alert">{loadError}</p>
+                  <button
+                    type="button"
+                    className="vl-capsule-pill vl-capsule-neutral"
+                    onClick={() => void onRefresh()}
+                  >
+                    重试
+                  </button>
+                </>
+              )}
             </div>
           </div>
         </div>
       ) : (
-        <div className="vl-todo-catalog-scroll" ref={scrollRef} onScroll={event => {
-          if (listState?.current) listState.current.scrollTop = event.currentTarget.scrollTop;
-        }}>
+        <div
+          className="vl-todo-catalog-scroll"
+          ref={scrollRef}
+          onScroll={(event) => {
+            if (listState?.current) listState.current.scrollTop = event.currentTarget.scrollTop;
+          }}
+        >
           <div className="vl-todo-table" role="list" aria-label={`${statusLabel}列表`}>
-            {visibleActions.map(item => <TodoCatalogRow
-              key={item.actionId} item={item} nowMs={nowMs} selecting={selecting}
-              task={catalog?.tasks.get(item.actionId)} fallback={proposals.get(item.actionId)}
-              disabled={!!busyId || batchBusy} selected={selectedIds.includes(item.actionId)}
-              menu={!busyId && !selecting && isUserOrigin(item) ? manualMenu(item) : undefined}
-              select={() => toggleSelect(item.actionId)} open={() => onSelectAction(item.actionId)}
-              complete={() => void handleRowComplete(item)}
-            />)}
+            {visibleActions.map((item) => (
+              <TodoCatalogRow
+                key={item.actionId}
+                item={item}
+                nowMs={nowMs}
+                selecting={selecting}
+                task={catalog?.tasks.get(item.actionId)}
+                fallback={proposals.get(item.actionId)}
+                disabled={!!busyId || batchBusy}
+                selected={selectedIds.includes(item.actionId)}
+                menu={!busyId && !selecting && isUserOrigin(item) ? manualMenu(item) : undefined}
+                select={() => toggleSelect(item.actionId)}
+                open={() => onSelectAction(item.actionId)}
+                complete={() => void handleRowComplete(item)}
+              />
+            ))}
           </div>
         </div>
       )}

@@ -1,15 +1,32 @@
-import { dutySchema } from "./DutySchema.js";
-import { authoredSchema, librarySchema } from "./LibrarySchema.js";
 import { randomUUID } from "node:crypto";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, renameSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, renameSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
+import { moveToSystemTrash } from "../../../shared/src/SafeTrash.js";
+import { sharedLogger } from "../../../shared/src/StructuredLogger.js";
 import { check, emptySelection, hash, type Authorization } from "./Contracts.js";
+import { dutySchema } from "./DutySchema.js";
+import { authoredSchema, librarySchema } from "./LibrarySchema.js";
 
 export const FORMAT = "veloom.matter-store.1";
 const applicationId = 0x564c4d33;
 export const CORE_DIRECTORY = "loom-core";
+export const CORE_BACKUPS_DIRECTORY = "backups";
+export const CORE_MIGRATION_META_KEY = "schema_migrations:v1";
+export const MAX_CORE_MIGRATION_BACKUPS = 5;
 export const databasePath = (root: string) => join(root, CORE_DIRECTORY, "state.sqlite");
+export const coreBackupsPath = (root: string) => join(root, CORE_DIRECTORY, CORE_BACKUPS_DIRECTORY);
+
+const CORE_BACKUP_FILE_RE = /^state\.pre-v(\d+)-to-v(\d+)-(\d{4}-\d{2}-\d{2}T[\d-]+Z)\.sqlite\.bak$/;
+
+export interface CoreMigrationRecord {
+  fromVersion: number;
+  toVersion: number;
+  checksum: string;
+  appliedAt: string;
+  backupFile: string | null;
+}
+
 const schema = `
 CREATE TABLE meta (id TEXT PRIMARY KEY, value TEXT NOT NULL CHECK(json_valid(value))) STRICT;
 CREATE TABLE runs (id TEXT PRIMARY KEY, generation INTEGER NOT NULL UNIQUE, data TEXT NOT NULL) STRICT;
@@ -79,7 +96,7 @@ const CORE_SCHEMA_MIGRATIONS: readonly CoreSchemaMigration[] = [
       // Keep S1 receipts, personal tasks, authored history and delivery records.
       db.exec(
         "UPDATE matters SET state='pending',basis='' WHERE state IN ('current','pending');" +
-        "DELETE FROM work WHERE stage IN ('S2','S3','S4','recheck')"
+          "DELETE FROM work WHERE stage IN ('S2','S3','S4','recheck')"
       );
     },
   },
@@ -94,10 +111,12 @@ const CORE_SCHEMA_MIGRATIONS: readonly CoreSchemaMigration[] = [
 ];
 
 const blankAuth: Authorization = { revision: 0, selection: emptySelection, engine: "", bindings: [] };
-function prepare(root: string) {
+
+function prepare(root: string): { file: string; existedBeforeOpen: boolean } {
   mkdirSync(root, { recursive: true, mode: 0o700 });
   const folder = join(root, CORE_DIRECTORY);
-  if (!existsSync(folder)) {
+  const existedBeforeOpen = existsSync(folder);
+  if (!existedBeforeOpen) {
     // A crash before the atomic publish leaves an unreferenced staging directory,
     // never a live empty file that could be mistaken for a user's database.
     const stage = mkdtempSync(join(root, ".loom-init-"));
@@ -108,8 +127,13 @@ function prepare(root: string) {
       db.exec("PRAGMA application_id=" + applicationId + "; PRAGMA user_version=1");
       const insert = db.prepare("INSERT INTO meta VALUES(?, ?)");
       for (const [k, v] of Object.entries({
-        format: FORMAT, instance: randomUUID(), auth: blankAuth, generation: 0, schema: hash(schema),
-      })) insert.run(k, JSON.stringify(v));
+        format: FORMAT,
+        instance: randomUUID(),
+        auth: blankAuth,
+        generation: 0,
+        schema: hash(schema),
+      }))
+        insert.run(k, JSON.stringify(v));
       db.exec("COMMIT");
     } finally {
       db.close();
@@ -127,55 +151,154 @@ function prepare(root: string) {
     const aux = lstatSync(file + suffix);
     check(aux.isFile() && aux.nlink === 1, "脉络数据库辅助文件异常");
   }
-  return file;
+  return { file, existedBeforeOpen };
 }
 
-function verify(db: DatabaseSync) {
+export async function pruneCoreMigrationBackups(
+  root: string,
+  keepCount = MAX_CORE_MIGRATION_BACKUPS
+): Promise<string[]> {
+  const backupsDir = coreBackupsPath(root);
+  if (!existsSync(backupsDir)) return [];
+  const entries = readdirSync(backupsDir)
+    .map((name) => {
+      const m = CORE_BACKUP_FILE_RE.exec(name);
+      return m ? { name, stamp: m[3]!, toVersion: Number(m[2]) } : null;
+    })
+    .filter((item): item is NonNullable<typeof item> => item !== null)
+    .sort((a, b) => a.stamp.localeCompare(b.stamp) || a.toVersion - b.toVersion);
+
+  const safeKeep = Math.max(1, keepCount);
+  if (entries.length <= safeKeep) {
+    return entries.map((e) => e.name);
+  }
+  const toTrash = entries.slice(0, entries.length - safeKeep);
+  for (const item of toTrash) {
+    await moveToSystemTrash(join(backupsDir, item.name));
+  }
+  return entries.slice(entries.length - safeKeep).map((e) => e.name);
+}
+
+function createCorePreMigrationBackup(
+  root: string,
+  db: DatabaseSync,
+  fromVersion: number,
+  toVersion: number
+): string {
+  const backupsDir = coreBackupsPath(root);
+  mkdirSync(backupsDir, { recursive: true, mode: 0o700 });
+  const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+  const fileName = `state.pre-v${fromVersion}-to-v${toVersion}-${stamp}.sqlite.bak`;
+  const targetPath = join(backupsDir, fileName);
+  db.prepare("VACUUM INTO ?").run(targetPath);
+  try {
+    chmodSync(targetPath, 0o600);
+  } catch {
+    // Windows ACLs ignore POSIX mode bits
+  }
+  sharedLogger.info("loom-db", "已完成脉络状态库升级前热备份", {
+    fromVersion,
+    toVersion,
+    backupFile: fileName,
+  });
+  void pruneCoreMigrationBackups(root).catch(() => {});
+  return fileName;
+}
+
+function verifyBaselineState(db: DatabaseSync): number {
   const one = (sql: string) => Object.values(db.prepare(sql).get() ?? {})[0];
   const version = Number(one("PRAGMA user_version"));
   const layout = CORE_SCHEMA_LAYOUTS[version];
-  check(one("PRAGMA application_id") === applicationId && typeof layout === "string",
-    "脉络数据库版本不受支持，已停止写入");
-  check(one("PRAGMA quick_check") === "ok" && !db.prepare("PRAGMA foreign_key_check").get(),
-    "脉络数据库未通过完整性检查");
+  check(
+    one("PRAGMA application_id") === applicationId && typeof layout === "string",
+    "脉络数据库版本不受支持，已停止写入"
+  );
+  check(
+    one("PRAGMA quick_check") === "ok" && !db.prepare("PRAGMA foreign_key_check").get(),
+    "脉络数据库未通过完整性检查"
+  );
   const found = db.prepare("SELECT id,value FROM meta").all();
-  const meta = new Map(found.map(row => [row.id, JSON.parse(String(row.value))]));
-  check(meta.get("format") === FORMAT && meta.get("schema") === hash(layout)
-    && typeof meta.get("instance") === "string" && Number.isSafeInteger(meta.get("generation"))
-    && Number.isSafeInteger(meta.get("auth")?.revision), "脉络初始化或格式校验失败");
+  const meta = new Map(found.map((row) => [row.id, JSON.parse(String(row.value))]));
+  check(
+    meta.get("format") === FORMAT &&
+      meta.get("schema") === hash(layout) &&
+      typeof meta.get("instance") === "string" &&
+      Number.isSafeInteger(meta.get("generation")) &&
+      Number.isSafeInteger(meta.get("auth")?.revision),
+    "脉络初始化或格式校验失败"
+  );
   const expected = new DatabaseSync(":memory:");
-  const definitions = (conn: DatabaseSync) => conn.prepare(
-    "SELECT name,sql FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%' ORDER BY name"
-  ).all();
+  const definitions = (conn: DatabaseSync) =>
+    conn.prepare("SELECT name,sql FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%' ORDER BY name").all();
   try {
     expected.exec(layout);
     check(hash(definitions(db)) === hash(definitions(expected)), "脉络表结构异常，已停止写入");
-    // Verify every legacy table before installing anything. An unknown or partial schema is never repaired silently.
-    let currentVersion = version;
-    while (currentVersion < LATEST_CORE_SCHEMA_VERSION) {
-      const step = CORE_SCHEMA_MIGRATIONS.find((migration) => migration.fromVersion === currentVersion);
-      check(step, "脉络数据库迁移路径缺失，已停止写入");
-      step.upgrade(db);
-      db.prepare("UPDATE meta SET value=? WHERE id='schema'").run(JSON.stringify(hash(step.layoutSql)));
-      db.exec(`PRAGMA user_version=${step.toVersion}`);
-      currentVersion = step.toVersion;
-    }
   } finally {
     expected.close();
   }
+  return version;
+}
+
+function applyCoreMigrations(db: DatabaseSync, startVersion: number, backupFile: string | null): void {
+  const existingRow = db.prepare("SELECT value FROM meta WHERE id=?").get(CORE_MIGRATION_META_KEY);
+  const history: CoreMigrationRecord[] = existingRow
+    ? (JSON.parse(String(existingRow.value)) as CoreMigrationRecord[])
+    : [];
+
+  let currentVersion = startVersion;
+  while (currentVersion < LATEST_CORE_SCHEMA_VERSION) {
+    const step = CORE_SCHEMA_MIGRATIONS.find((migration) => migration.fromVersion === currentVersion);
+    check(step, "脉络数据库迁移路径缺失，已停止写入");
+    const stepChecksum = hash(step.layoutSql);
+    step.upgrade(db);
+    db.prepare("UPDATE meta SET value=? WHERE id='schema'").run(JSON.stringify(stepChecksum));
+    history.push({
+      fromVersion: step.fromVersion,
+      toVersion: step.toVersion,
+      checksum: stepChecksum,
+      appliedAt: new Date().toISOString(),
+      backupFile,
+    });
+    db.exec(`PRAGMA user_version=${step.toVersion}`);
+    currentVersion = step.toVersion;
+  }
+
+  db.prepare("INSERT INTO meta VALUES(?, ?) ON CONFLICT(id) DO UPDATE SET value=excluded.value").run(
+    CORE_MIGRATION_META_KEY,
+    JSON.stringify(history)
+  );
 }
 
 /** Owned by the desktop worker for its lifetime. No renderer or workspace tool receives this handle. */
 export class CoreDatabase {
   readonly sql: DatabaseSync;
   constructor(root: string) {
-    const file = prepare(root);
-    this.sql = new DatabaseSync(file, { enableForeignKeyConstraints: true, enableDoubleQuotedStringLiterals: false });
+    const { file, existedBeforeOpen } = prepare(root);
+    this.sql = new DatabaseSync(file, {
+      enableForeignKeyConstraints: true,
+      enableDoubleQuotedStringLiterals: false,
+    });
     try {
       this.sql.exec("PRAGMA trusted_schema=OFF; PRAGMA busy_timeout=4000; PRAGMA locking_mode=EXCLUSIVE");
       this.sql.exec("BEGIN EXCLUSIVE");
-      verify(this.sql);
+      const version = verifyBaselineState(this.sql);
       this.sql.exec("COMMIT");
+
+      if (version < LATEST_CORE_SCHEMA_VERSION) {
+        // VACUUM INTO must run outside an active transaction; PRAGMA locking_mode=EXCLUSIVE
+        // keeps the exclusive file lock held on this connection across COMMIT.
+        const backupFile = existedBeforeOpen
+          ? createCorePreMigrationBackup(root, this.sql, version, LATEST_CORE_SCHEMA_VERSION)
+          : null;
+        this.sql.exec("BEGIN EXCLUSIVE");
+        try {
+          applyCoreMigrations(this.sql, version, backupFile);
+          this.sql.exec("COMMIT");
+        } catch (migrationErr) {
+          this.sql.exec("ROLLBACK");
+          throw migrationErr;
+        }
+      }
     } catch (e) {
       this.sql.close();
       throw e;
@@ -200,7 +323,10 @@ export class CoreDatabase {
   }
 
   items<T>(statement: string, ...params: SQLInputValue[]): T[] {
-    return this.sql.prepare(statement).all(...params).map(row => JSON.parse(String(row.data)));
+    return this.sql
+      .prepare(statement)
+      .all(...params)
+      .map((row) => JSON.parse(String(row.data)));
   }
 
   get<T>(statement: string, ...params: SQLInputValue[]): T | undefined {
@@ -215,40 +341,70 @@ export class CoreDatabase {
   }
 
   set(id: string, value: unknown) {
-    this.run("INSERT INTO meta VALUES(?, ?) ON CONFLICT(id) DO UPDATE SET value=excluded.value", id, JSON.stringify(value));
+    this.run(
+      "INSERT INTO meta VALUES(?, ?) ON CONFLICT(id) DO UPDATE SET value=excluded.value",
+      id,
+      JSON.stringify(value)
+    );
   }
 
-  get auth() { return this.meta<Authorization>("auth"); }
+  get auth() {
+    return this.meta<Authorization>("auth");
+  }
 
   remember(stage: string, subject: string, digest: string, value: unknown) {
-    this.run(`INSERT INTO work VALUES(?,?,?,?,?) ON CONFLICT(stage,subject)
+    this.run(
+      `INSERT INTO work VALUES(?,?,?,?,?) ON CONFLICT(stage,subject)
       DO UPDATE SET hash=excluded.hash,result=excluded.result,generation=excluded.generation`,
-      stage, subject, digest, JSON.stringify(value), this.meta<number>("generation"));
+      stage,
+      subject,
+      digest,
+      JSON.stringify(value),
+      this.meta<number>("generation")
+    );
   }
 
   cached<T>(stage: string, subject: string, digest: string) {
-    return this.get<T>("SELECT result AS data FROM work WHERE stage=? AND subject=? AND hash=?", stage, subject, digest);
+    return this.get<T>(
+      "SELECT result AS data FROM work WHERE stage=? AND subject=? AND hash=?",
+      stage,
+      subject,
+      digest
+    );
   }
 
   /** Optional model results must still meet today's full validation contract.
    * A malformed entry is a miss. A storage error still propagates. */
-  verifiedCache<T>(stage:string,subject:string,digest:string,verify:(raw:unknown)=>T) {
-    const row=this.sql.prepare("SELECT result FROM work WHERE stage=? AND subject=? AND hash=?").get(stage,subject,digest);
+  verifiedCache<T>(stage: string, subject: string, digest: string, verify: (raw: unknown) => T) {
+    const row = this.sql
+      .prepare("SELECT result FROM work WHERE stage=? AND subject=? AND hash=?")
+      .get(stage, subject, digest);
     if (!row) return;
-    try { return verify(JSON.parse(String(row.result))); }
-    catch { return; }
+    try {
+      return verify(JSON.parse(String(row.result)));
+    } catch {
+      return;
+    }
   }
 
   /** Retain durable document history separately from rolling raw inputs and transient computations. */
   trim(generation: number, oldest: number) {
     this.run("DELETE FROM work WHERE stage!='retry' AND generation<?", generation - 9);
-    this.run("DELETE FROM dependencies WHERE matter IN (SELECT id FROM matters WHERE state IN ('history','restricted'))");
+    this.run(
+      "DELETE FROM dependencies WHERE matter IN (SELECT id FROM matters WHERE state IN ('history','restricted'))"
+    );
     // A disconnected source or an endless partial listing must not pin expired raw messages indefinitely.
-    this.run("UPDATE originals SET active=0 WHERE occurred<? AND NOT EXISTS (SELECT 1 FROM dependencies WHERE origin=originals.id)", oldest);
-    const expired = "SELECT id FROM originals WHERE active=0 AND NOT EXISTS (SELECT 1 FROM dependencies WHERE origin=originals.id)";
+    this.run(
+      "UPDATE originals SET active=0 WHERE occurred<? AND NOT EXISTS (SELECT 1 FROM dependencies WHERE origin=originals.id)",
+      oldest
+    );
+    const expired =
+      "SELECT id FROM originals WHERE active=0 AND NOT EXISTS (SELECT 1 FROM dependencies WHERE origin=originals.id)";
     this.run("DELETE FROM blocks WHERE parent IN (" + expired + ")");
     this.run("DELETE FROM originals WHERE id IN (" + expired + ")");
   }
 
-  close() { this.sql.close(); }
+  close() {
+    this.sql.close();
+  }
 }

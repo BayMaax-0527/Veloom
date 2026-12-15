@@ -29,10 +29,7 @@ export interface PdfTextLayerAssessment {
  * Evaluates extracted pdf.js text pages to determine whether a PDF has an
  * adequate embedded text layer or is likely a scanned / image-only document.
  */
-export function assessPdfTextLayer(
-  pages: PdfTextPageSample[],
-  maxChars = 12_000
-): PdfTextLayerAssessment {
+export function assessPdfTextLayer(pages: PdfTextPageSample[], maxChars = 12_000): PdfTextLayerAssessment {
   let totalPages = 0;
   let textPageCount = 0;
   let totalChars = 0;
@@ -62,7 +59,8 @@ export function assessPdfTextLayer(
   const sampledPages = pages.length;
   const avgCharsPerPage = sampledPages > 0 ? totalChars / Math.min(sampledPages, 6) : 0;
   const isLikelyScanned =
-    totalPages > 0 && (totalChars < 60 || (avgCharsPerPage < 25 && textPageCount < Math.ceil(Math.min(sampledPages, 4) / 2)));
+    totalPages > 0 &&
+    (totalChars < 60 || (avgCharsPerPage < 25 && textPageCount < Math.ceil(Math.min(sampledPages, 4) / 2)));
 
   let extractedText: string | null = null;
   if (formatted.length > 0) {
@@ -361,7 +359,8 @@ export async function extractScannedPdfFallback(
   }
 
   const outDir = cacheEntryDir!;
-  const sharedBinRoot = options?.cacheDir ?? join(tmpdir(), `veloom-scanned-pdf-cache-${process.getuid?.() ?? "user"}`);
+  const sharedBinRoot =
+    options?.cacheDir ?? join(tmpdir(), `veloom-scanned-pdf-cache-${process.getuid?.() ?? "user"}`);
 
   // Tier 1: macOS native PDFKit + Vision OCR (compile-once cached native binary for ~200ms runs)
   if (process.platform === "darwin") {
@@ -412,26 +411,41 @@ export async function extractScannedPdfFallback(
           };
         }
       } catch (err) {
-        warnings.push(`macOS Vision OCR 不可用，已尝试图像渲染回退：${err instanceof Error ? err.message : String(err)}`);
+        warnings.push(
+          `macOS Vision OCR 不可用，已尝试图像渲染回退：${err instanceof Error ? err.message : String(err)}`
+        );
       }
     }
   }
 
   // Tier 2: pdftoppm (poppler)
-  const pdftoppm = await findBinary(["/opt/homebrew/bin/pdftoppm", "/usr/local/bin/pdftoppm", "/usr/bin/pdftoppm"], "pdftoppm");
+  const pdftoppm = await findBinary(
+    ["/opt/homebrew/bin/pdftoppm", "/usr/local/bin/pdftoppm", "/usr/bin/pdftoppm"],
+    "pdftoppm"
+  );
   if (pdftoppm) {
     try {
       const prefix = join(outDir, "ppm");
-      await execFileAsync(pdftoppm, ["-jpeg", "-r", "144", "-f", "1", "-l", String(maxPages), filePath, prefix], {
-        timeout: 20_000,
-      });
+      await execFileAsync(
+        pdftoppm,
+        ["-jpeg", "-r", "144", "-f", "1", "-l", String(maxPages), filePath, prefix],
+        {
+          timeout: 20_000,
+        }
+      );
       const files = (await readdir(outDir))
         .filter((f) => f.startsWith("ppm-") && (f.endsWith(".jpg") || f.endsWith(".jpeg")))
         .sort();
       const images: ScannedPdfPageImage[] = [];
       const imageFiles: CachedManifest["imageFiles"] = [];
       for (let i = 0; i < files.length; i += 1) {
-        const img = await readImageIfBounded(join(outDir, files[i]), i + 1, "image/jpeg", maxImageBytes, docName);
+        const img = await readImageIfBounded(
+          join(outDir, files[i]),
+          i + 1,
+          "image/jpeg",
+          maxImageBytes,
+          docName
+        );
         if (img) {
           images.push(img);
           imageFiles.push({ pageNumber: i + 1, file: files[i], mimeType: "image/jpeg" });
@@ -441,7 +455,14 @@ export async function extractScannedPdfFallback(
         const totalPages = options?.totalPagesHint || images.length;
         const manifest: CachedManifest = { method: "pdftoppm", totalPages, ocrText: null, imageFiles };
         if (manifestPath) await writeFile(manifestPath, JSON.stringify(manifest), "utf8").catch(() => {});
-        return { method: "pdftoppm", ocrText: null, images, totalPages, renderedPages: images.length, warnings };
+        return {
+          method: "pdftoppm",
+          ocrText: null,
+          images,
+          totalPages,
+          renderedPages: images.length,
+          warnings,
+        };
       }
     } catch {
       // continue to macOS sips/qlmanage
@@ -478,7 +499,9 @@ export async function extractScannedPdfFallback(
   // Tier 4: macOS built-in qlmanage thumbnail fallback
   if (process.platform === "darwin" && (await fileExists("/usr/bin/qlmanage"))) {
     try {
-      await execFileAsync("/usr/bin/qlmanage", ["-t", "-s", "1440", "-o", outDir, filePath], { timeout: 12_000 });
+      await execFileAsync("/usr/bin/qlmanage", ["-t", "-s", "1440", "-o", outDir, filePath], {
+        timeout: 12_000,
+      });
       const pngs = (await readdir(outDir)).filter((f) => f.toLowerCase().endsWith(".png")).sort();
       if (pngs[0]) {
         const img = await readImageIfBounded(join(outDir, pngs[0]), 1, "image/png", maxImageBytes, docName);

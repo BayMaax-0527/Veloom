@@ -43,7 +43,10 @@ export function formatAttachmentSize(bytes?: number): string {
 export function attachmentExtLabel(name: string): string {
   const dot = name.lastIndexOf(".");
   if (dot <= 0 || dot === name.length - 1) return "";
-  return name.slice(dot + 1).toUpperCase().slice(0, 8);
+  return name
+    .slice(dot + 1)
+    .toUpperCase()
+    .slice(0, 8);
 }
 
 export function attachmentCategory(att: PromptAttachment): string {
@@ -64,13 +67,23 @@ export function attachmentCategory(att: PromptAttachment): string {
   if (/\.(mp3|wav|m4a|ogg|flac|aac)$/.test(lower)) return "audio";
   if (/\.(mp4|mov|webm|mkv|avi)$/.test(lower)) return "video";
   if (/\.(png|jpe?g|webp|gif|svg|bmp|ico|heic)$/.test(lower)) return "image";
-  if (/\.(ts|tsx|js|jsx|mjs|cjs|py|go|rs|java|kt|swift|c|cc|cpp|h|hpp|rb|php|sh|zsh|bash|sql|json|jsonl|yaml|yml|toml|xml|html?|css|scss|graphql)$/.test(lower)) {
+  if (
+    /\.(ts|tsx|js|jsx|mjs|cjs|py|go|rs|java|kt|swift|c|cc|cpp|h|hpp|rb|php|sh|zsh|bash|sql|json|jsonl|yaml|yml|toml|xml|html?|css|scss|graphql)$/.test(
+      lower
+    )
+  ) {
     return "code";
   }
   return "text";
 }
 
-export function AttachmentTypeGlyph({ attachment, size = 18 }: { attachment: PromptAttachment; size?: number }) {
+export function AttachmentTypeGlyph({
+  attachment,
+  size = 18,
+}: {
+  attachment: PromptAttachment;
+  size?: number;
+}) {
   const cat = attachmentCategory(attachment);
   switch (cat) {
     case "loom":
@@ -107,20 +120,26 @@ export function AttachmentTypeGlyph({ attachment, size = 18 }: { attachment: Pro
 /** History, search and turn previews share this display-only projection. A past reference
  * never authorizes resolving a title, a path or a source body, even if an old record cached one. */
 export function historyLabels(message: MessageRecord): MessageRecord {
-  if (!message.attachments?.some(a => a.kind === "loom_note")) return message;
+  if (!message.attachments?.some((a) => a.kind === "loom_note")) return message;
   const attachments = message.attachments.map((item): PromptAttachment => {
     if (item.kind !== "loom_note") return item;
     const plain = { kind: item.kind, id: item.id, name: "脉络事项" };
     if (typeof item.id === "string" && item.id.startsWith("loom2:doc:")) {
-      return { ...plain, name: item.library?.anchor ? "脉络段落" : "脉络文档",
-        ...(item.sourceLabel === "可能含敏感信息" && { sourceLabel: item.sourceLabel }) };
+      return {
+        ...plain,
+        name: item.library?.anchor ? "脉络段落" : "脉络文档",
+        ...(item.sourceLabel === "可能含敏感信息" && { sourceLabel: item.sourceLabel }),
+      };
     }
     if (item.brief === undefined) return plain;
     try {
       const pin = matterAttachmentHandle(item).brief;
       if (pin && typeof item.id === "string" && item.id.startsWith("loom2:") && item.id.length > 6) {
-        return { ...plain, name: "简报第 " + pin.position + " 项",
-          sourceLabel: item.sourceLabel === "简报审核" ? "简报审核" : "可能含敏感信息" };
+        return {
+          ...plain,
+          name: "简报第 " + pin.position + " 项",
+          sourceLabel: item.sourceLabel === "简报审核" ? "简报审核" : "可能含敏感信息",
+        };
       }
     } catch {
       // Older or damaged handles cannot supply a reliable number or a clearance.
@@ -334,7 +353,12 @@ export function ChatDropOverlay({
   desc?: string;
 }) {
   return createPortal(
-    <div className="vl-drop-mask" role="status" aria-live="polite" data-disabled={disabled ? "true" : "false"}>
+    <div
+      className="vl-drop-mask"
+      role="status"
+      aria-live="polite"
+      data-disabled={disabled ? "true" : "false"}
+    >
       <div className="vl-drop-wrap">
         <div className="vl-drop-illustration" aria-hidden="true">
           {disabled ? <UploadDisabledIllustration /> : <UploadIllustration />}
@@ -352,8 +376,23 @@ function UploadIllustration() {
   return (
     <svg width="115" height="84" viewBox="0 0 115 84" fill="none" xmlns="http://www.w3.org/2000/svg">
       <g clipPath="url(#vlDropOverlayClip)">
-        <rect y="17.0742" width="44.1832" height="43.6431" rx="12" transform="rotate(-22.7338 0 17.0742)" fill="#9CE5ED" />
-        <rect x="73.4043" y="8.54297" width="43.7267" height="50.5284" rx="8" transform="rotate(17.403 73.4043 8.54297)" fill="#679EFE" />
+        <rect
+          y="17.0742"
+          width="44.1832"
+          height="43.6431"
+          rx="12"
+          transform="rotate(-22.7338 0 17.0742)"
+          fill="#9CE5ED"
+        />
+        <rect
+          x="73.4043"
+          y="8.54297"
+          width="43.7267"
+          height="50.5284"
+          rx="8"
+          transform="rotate(17.403 73.4043 8.54297)"
+          fill="#679EFE"
+        />
         <path
           d="M30.4917 28.1369L40.8865 33.4564L37.2232 34.9524L29.5302 31.0159L26.7919 39.2122L23.1285 40.7082L26.8287 29.6338L16.8967 24.5516L20.5601 23.0556L27.7902 26.7549L30.3639 19.052L34.0273 17.556L30.4917 28.1369Z"
           fill="white"
@@ -361,13 +400,27 @@ function UploadIllustration() {
         <path d="M77.5088 26.3047L101.057 33.7966" stroke="white" strokeWidth="3" />
         <path d="M72.2646 42.7871L86.3938 47.2823" stroke="white" strokeWidth="3" />
         <path d="M74.8867 34.5469L98.4353 42.0388" stroke="white" strokeWidth="3" />
-        <rect x="31.583" y="38.6641" width="44.9157" height="44.3666" rx="12" transform="rotate(-0.134233 31.583 38.6641)" fill="#3964FE" />
+        <rect
+          x="31.583"
+          y="38.6641"
+          width="44.9157"
+          height="44.3666"
+          rx="12"
+          transform="rotate(-0.134233 31.583 38.6641)"
+          fill="#3964FE"
+        />
         <path
           d="M38.9521 73.0337C39.6129 71.7086 41.7113 66.0937 43.5113 61.1663C44.1607 59.3885 46.7484 59.3923 47.4591 61.1465C48.9728 64.8828 50.7969 68.6922 51.9988 69.1925C54.2946 70.1482 57.9854 59.3573 68.0064 70.1801"
           stroke="white"
           strokeWidth="3"
         />
-        <circle cx="60.6157" cy="52.247" r="4.38794" transform="rotate(22.5996 60.6157 52.247)" fill="white" />
+        <circle
+          cx="60.6157"
+          cy="52.247"
+          r="4.38794"
+          transform="rotate(22.5996 60.6157 52.247)"
+          fill="white"
+        />
       </g>
       <defs>
         <clipPath id="vlDropOverlayClip">
@@ -449,12 +502,7 @@ export function AttachmentImageLightbox({
       >
         <X size={18} />
       </button>
-      <img
-        className="vl-lightbox-img"
-        src={src}
-        alt={alt}
-        onClick={(e) => e.stopPropagation()}
-      />
+      <img className="vl-lightbox-img" src={src} alt={alt} onClick={(e) => e.stopPropagation()} />
     </div>,
     document.body
   );
@@ -588,7 +636,12 @@ export function ComposerAttachmentRail({
             }
 
             const cat = attachmentCategory(att);
-            const displayTitle = att.kind === "loom_note" && !att.library ? matterCaption(att.name) : att.isDirectory ? `${att.name}/` : att.name;
+            const displayTitle =
+              att.kind === "loom_note" && !att.library
+                ? matterCaption(att.name)
+                : att.isDirectory
+                  ? `${att.name}/`
+                  : att.name;
             const tooltip =
               att.kind === "pasted_text"
                 ? `${att.name} · 点击预览或展开到输入框`
@@ -607,10 +660,18 @@ export function ComposerAttachmentRail({
                 </span>
                 <span className="vl-att-file-body">
                   <span className="vl-att-file-name">{displayTitle}</span>
-                  <span className="vl-att-file-meta" style={att.kind === "loom_note" && att.sourceLabel === "可能含敏感信息"
-                    ? { color: "var(--vl-warning-ink)", fontWeight: 600 } : undefined}>{attachmentMetaText(att)}</span>
+                  <span
+                    className="vl-att-file-meta"
+                    style={
+                      att.kind === "loom_note" && att.sourceLabel === "可能含敏感信息"
+                        ? { color: "var(--vl-warning-ink)", fontWeight: 600 }
+                        : undefined
+                    }
+                  >
+                    {attachmentMetaText(att)}
+                  </span>
                 </span>
-                {allowCorrection && att.kind === "loom_note" && <ChatCorrection item={att}/>}
+                {allowCorrection && att.kind === "loom_note" && <ChatCorrection item={att} />}
                 <button
                   type="button"
                   className="vl-att-remove"

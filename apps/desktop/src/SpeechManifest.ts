@@ -92,7 +92,14 @@ export function formatPlatformLabel(
   platform: NodeJS.Platform = process.platform,
   arch: string = process.arch
 ): string {
-  const osName = platform === "darwin" ? "macOS" : platform === "win32" ? "Windows" : platform === "linux" ? "Linux" : platform;
+  const osName =
+    platform === "darwin"
+      ? "macOS"
+      : platform === "win32"
+        ? "Windows"
+        : platform === "linux"
+          ? "Linux"
+          : platform;
   const archName = arch === "arm64" ? "Apple Silicon / ARM64" : arch === "x64" ? "x64" : arch;
   return `${osName} (${archName})`;
 }
@@ -180,9 +187,7 @@ export function orderMirrorsByPreference(
  */
 export function encodePcm16Wav(pcm16: Buffer | Int16Array, sampleRate = 16000, numChannels = 1): Buffer {
   const pcmBytes =
-    pcm16 instanceof Int16Array
-      ? Buffer.from(pcm16.buffer, pcm16.byteOffset, pcm16.byteLength)
-      : pcm16;
+    pcm16 instanceof Int16Array ? Buffer.from(pcm16.buffer, pcm16.byteOffset, pcm16.byteLength) : pcm16;
   const bitsPerSample = 16;
   const blockAlign = numChannels * (bitsPerSample / 8);
   const byteRate = sampleRate * blockAlign;

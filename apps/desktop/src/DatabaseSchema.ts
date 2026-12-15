@@ -237,7 +237,8 @@ export function applyBaselineSchemaAndLegacyColumns(db: DatabaseSync): void {
   const usageColumns = new Set(
     (db.prepare("PRAGMA table_info(usage_events)").all() as Array<{ name: string }>).map((col) => col.name)
   );
-  if (!usageColumns.has("tokens_reported")) db.exec("ALTER TABLE usage_events ADD COLUMN tokens_reported INTEGER");
+  if (!usageColumns.has("tokens_reported"))
+    db.exec("ALTER TABLE usage_events ADD COLUMN tokens_reported INTEGER");
   if (!usageColumns.has("cumulative_cost_session_id")) {
     db.exec("ALTER TABLE usage_events ADD COLUMN cumulative_cost_session_id TEXT");
   }
@@ -252,7 +253,8 @@ export function applyBaselineSchemaAndLegacyColumns(db: DatabaseSync): void {
   if (!colNames.has("mode_id")) db.exec("ALTER TABLE sessions ADD COLUMN mode_id TEXT;");
   if (!colNames.has("group_id")) db.exec("ALTER TABLE sessions ADD COLUMN group_id TEXT;");
   if (!colNames.has("pinned")) db.exec("ALTER TABLE sessions ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0;");
-  if (!colNames.has("archived")) db.exec("ALTER TABLE sessions ADD COLUMN archived INTEGER NOT NULL DEFAULT 0;");
+  if (!colNames.has("archived"))
+    db.exec("ALTER TABLE sessions ADD COLUMN archived INTEGER NOT NULL DEFAULT 0;");
   if (!colNames.has("loom_reference_enabled")) {
     db.exec("ALTER TABLE sessions ADD COLUMN loom_reference_enabled INTEGER NOT NULL DEFAULT 0;");
   }
@@ -331,7 +333,9 @@ export function applyScheduledTaskTriggersAndCleanup(db: DatabaseSync): void {
   db.exec(`CREATE TRIGGER IF NOT EXISTS revoke_scheduled_read_grants
     AFTER UPDATE OF prompt, permissions_json, enabled ON scheduled_tasks
     BEGIN DELETE FROM scheduled_mcp_read_grants WHERE task_id = NEW.id; END`);
-  db.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_task_run_slot ON scheduled_task_runs(task_id, scheduled_at)");
+  db.exec(
+    "CREATE UNIQUE INDEX IF NOT EXISTS idx_task_run_slot ON scheduled_task_runs(task_id, scheduled_at)"
+  );
   db.prepare(`UPDATE scheduled_tasks SET enabled = 0
     WHERE dingtalk_json IS NULL AND prompt LIKE '使用本机 dws CLI（结合 dingtalk-* 技能）汇总我今天的重点待办、AI 听记摘要与关键群聊结论%'`).run();
 }
@@ -349,12 +353,9 @@ export function indexMessageFts(
       | { project_id?: string }
       | undefined;
     if (!sess?.project_id) return;
-    db.prepare("INSERT INTO messages_fts (message_id, session_id, project_id, content) VALUES (?, ?, ?, ?)").run(
-      messageId,
-      sessionId,
-      sess.project_id,
-      content
-    );
+    db.prepare(
+      "INSERT INTO messages_fts (message_id, session_id, project_id, content) VALUES (?, ?, ?, ?)"
+    ).run(messageId, sessionId, sess.project_id, content);
   } catch (error) {
     veloomLogger.warn("db-fts", "FTS 索引写入失败", { messageId, sessionId, error });
   }

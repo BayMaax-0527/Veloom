@@ -320,9 +320,7 @@ export function findVendorPresetByBaseUrl(baseUrl?: string | null): ApiVendorPre
   if (!baseUrl) return undefined;
   const clean = baseUrl.trim().replace(/\/+$/, "").toLowerCase();
   if (!clean) return undefined;
-  return API_VENDOR_CATALOG.find(
-    (p) => !p.isCustom && p.baseUrl.replace(/\/+$/, "").toLowerCase() === clean
-  );
+  return API_VENDOR_CATALOG.find((p) => !p.isCustom && p.baseUrl.replace(/\/+$/, "").toLowerCase() === clean);
 }
 
 export function detectProtocolFromUrl(rawUrl: string): ApiProtocol | null {

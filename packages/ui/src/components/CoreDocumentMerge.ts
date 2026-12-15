@@ -18,10 +18,15 @@ export interface DocumentMerge {
 export const sameText = (a: DocumentText, b: DocumentText) => a.title === b.title && a.body === b.body;
 
 export function reviewedHead(entries: CoreRevision[], base: CoreRevision, minimum: number) {
-  const original = entries.find(r => r.id === base.id && r.revision === base.revision);
+  const original = entries.find((r) => r.id === base.id && r.revision === base.revision);
   const head = entries.at(-1);
-  if (!original || !sameText(original, base) || head?.id !== base.id ||
-      head.revision <= base.revision || head.revision < minimum) {
+  if (
+    !original ||
+    !sameText(original, base) ||
+    head?.id !== base.id ||
+    head.revision <= base.revision ||
+    head.revision < minimum
+  ) {
     throw new Error("无法核对原版本或最新版本。输入已保留，请检查读取范围后重试。");
   }
   return head;
@@ -36,7 +41,8 @@ function align(base: string[], text: string) {
   base.forEach((line, i) => positions.set(line, positions.has(line) ? -1 : i));
   const parts: (string | undefined)[] = [];
   const additions = new Map<number, string[]>();
-  let start = 0, from = 0;
+  let start = 0,
+    from = 0;
   for (let end = 0; end <= lines.length; end++) {
     const to = end === lines.length ? base.length : positions.get(lines[end]);
     if (to === undefined) continue;
@@ -51,7 +57,11 @@ function align(base: string[], text: string) {
   return { parts, additions };
 }
 
-export function planDocumentMerge(base: DocumentText, mine: DocumentText, latest: DocumentText): DocumentMerge | undefined {
+export function planDocumentMerge(
+  base: DocumentText,
+  mine: DocumentText,
+  latest: DocumentText
+): DocumentMerge | undefined {
   const conflicts: Difference[] = [];
   function combine(label: string, original: string, local?: string, remote?: string): Part {
     if (local === remote || remote === original) return local;
@@ -86,9 +96,15 @@ export function planDocumentMerge(base: DocumentText, mine: DocumentText, latest
   return {
     conflicts,
     resolve(choices) {
-      if (conflicts.some(c => !choices[c.index])) return;
-      const pick = (p: Part) => typeof p === "object" ? p[choices[p.index]!] : p;
-      return { title: pick(title)!, body: body.map(pick).filter(p => p !== undefined).join("\n\n") };
+      if (conflicts.some((c) => !choices[c.index])) return;
+      const pick = (p: Part) => (typeof p === "object" ? p[choices[p.index]!] : p);
+      return {
+        title: pick(title)!,
+        body: body
+          .map(pick)
+          .filter((p) => p !== undefined)
+          .join("\n\n"),
+      };
     },
   };
 }

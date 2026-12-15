@@ -165,7 +165,9 @@ function astInlineToDocx(
         }
         const sized = parseDocumentImageSize(img.title);
         const width = Math.min(sized?.width || 480, 580);
-        const height = sized ? Math.max(1, Math.round((sized.height * width) / sized.width)) : Math.round(width * 0.62);
+        const height = sized
+          ? Math.max(1, Math.round((sized.height * width) / sized.width))
+          : Math.round(width * 0.62);
         return [
           new ImageRun({
             type: decoded.type,
@@ -344,27 +346,26 @@ function astBlocksToDocx(
           return new TableRow({
             tableHeader: isHeader,
             cantSplit: true,
-            children: row.children.map((cell, cIdx) =>
-              new TableCell({
-                borders: DOCX_CELL_BORDERS,
-                shading: isHeader ? { type: ShadingType.CLEAR, fill: "F4F5F7" } : undefined,
-                children: [
-                  new Paragraph({
-                    alignment: toDocxAlign(aligns[cIdx]),
-                    children: astInlineToDocx(cell.children as Nodes[], {
-                      font: DOCX_FONT,
-                      language: DOCX_LANG,
-                      bold: isHeader,
+            children: row.children.map(
+              (cell, cIdx) =>
+                new TableCell({
+                  borders: DOCX_CELL_BORDERS,
+                  shading: isHeader ? { type: ShadingType.CLEAR, fill: "F4F5F7" } : undefined,
+                  children: [
+                    new Paragraph({
+                      alignment: toDocxAlign(aligns[cIdx]),
+                      children: astInlineToDocx(cell.children as Nodes[], {
+                        font: DOCX_FONT,
+                        language: DOCX_LANG,
+                        bold: isHeader,
+                      }),
                     }),
-                  }),
-                ],
-              })
+                  ],
+                })
             ),
           });
         });
-        return rows.length > 0
-          ? [new Table({ rows, width: { size: 100, type: WidthType.PERCENTAGE } })]
-          : [];
+        return rows.length > 0 ? [new Table({ rows, width: { size: 100, type: WidthType.PERCENTAGE } })] : [];
       }
       case "mdxJsxFlowElement": {
         const el = node as MdxJsxFlowElement;

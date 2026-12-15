@@ -30,7 +30,9 @@
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  transition: background 120ms ease, color 120ms ease;
+  transition:
+    background 120ms ease,
+    color 120ms ease;
 }
 
 .vl-block-handle-btn:hover,
@@ -78,7 +80,10 @@
   justify-content: center;
   cursor: pointer;
   box-shadow: var(--vl-elevation-soft);
-  transition: background 120ms ease, color 120ms ease, border-color 120ms ease;
+  transition:
+    background 120ms ease,
+    color 120ms ease,
+    border-color 120ms ease;
 }
 
 .vl-empty-plus-btn:hover {

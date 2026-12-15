@@ -29,7 +29,11 @@ function createFakeCodec(): SecretCodec {
   };
 }
 
-function startMockImapServer(rawMessage: string, uids = [101], failures = new Set<number>()): Promise<{ port: number; close: () => Promise<void> }> {
+function startMockImapServer(
+  rawMessage: string,
+  uids = [101],
+  failures = new Set<number>()
+): Promise<{ port: number; close: () => Promise<void> }> {
   return new Promise((resolve) => {
     const server = net.createServer((socket) => {
       socket.setEncoding("utf8");
@@ -52,7 +56,7 @@ function startMockImapServer(rawMessage: string, uids = [101], failures = new Se
             const range = Number(rest[2]?.split(":")[0]) || 0;
             const result = uids.filter((uid) => uid >= range).reverse();
             // RFC 3501 can include the last UID for an otherwise empty n:* range.
-            socket.write(`* SEARCH ${result.length ? result.join(" ") : uids.at(-1) ?? ""}\r\n`);
+            socket.write(`* SEARCH ${result.length ? result.join(" ") : (uids.at(-1) ?? "")}\r\n`);
             socket.write(`${tag} OK SEARCH completed\r\n`);
           } else if (upper === "UID" && rest[0]?.toUpperCase() === "FETCH") {
             const uid = Number(rest[1]);
@@ -241,8 +245,14 @@ test("ConfigStore encrypts mail passwords at rest and masks them from renderer",
     const hydrated = await store.listMailAccountsWithSecrets();
     assert.equal(hydrated[0].password, "super-secret-app-pass");
     for (const change of [
-      { email: "other@example.invalid" }, { username: "other" }, { imapHost: "imap.example.invalid" },
-      { imapPort: 143 }, { imapTls: false }, { smtpHost: "smtp.example.invalid" }, { smtpPort: 587 }, { smtpTls: false },
+      { email: "other@example.invalid" },
+      { username: "other" },
+      { imapHost: "imap.example.invalid" },
+      { imapPort: 143 },
+      { imapTls: false },
+      { smtpHost: "smtp.example.invalid" },
+      { smtpPort: 587 },
+      { smtpTls: false },
     ]) {
       assert.equal(hasSameMailCredentialBinding(saved, { ...saved, ...change }), false);
       await store.upsertMailAccount({ ...saved, password: "local-fixture" });

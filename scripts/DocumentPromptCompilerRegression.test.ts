@@ -196,7 +196,11 @@ test("compileFileAttachmentForPrompt compiles MindMap with local + base64 images
       imageIndexOffset: 1, // simulate 1 direct image already attached before this doc
     });
 
-    assert.equal(whole.images.length, 2, "should extract workspace asset + legacy base64 and block unauthorized external image");
+    assert.equal(
+      whole.images.length,
+      2,
+      "should extract workspace asset + legacy base64 and block unauthorized external image"
+    );
     assert.equal(whole.images[0].mimeType, "image/png");
     assert.equal(whole.images[0].data, TINY_PNG.toString("base64"));
     assert.equal(whole.images[1].data, RED_PNG.toString("base64"));
@@ -206,7 +210,10 @@ test("compileFileAttachmentForPrompt compiles MindMap with local + base64 images
     assert.ok(whole.textRef.includes("创作模式说明"));
     assert.ok(whole.textRef.includes("<linked_files>"));
     assert.ok(whole.textRef.includes("[空间文件 · CSV] budget.csv"));
-    assert.ok(whole.textRef.includes("infra | 1000"), "CSV linked attachment should include structured table excerpt");
+    assert.ok(
+      whole.textRef.includes("infra | 1000"),
+      "CSV linked attachment should include structured table excerpt"
+    );
     assert.ok(whole.textRef.includes("[已授权本地文件 · PDF] client-deck.pdf"));
     assert.ok(whole.textRef.includes("[外部路径提示 · 图片]"));
     assert.ok(whole.textRef.includes("<linked_loom_notes>"));
@@ -234,7 +241,10 @@ test("compileFileAttachmentForPrompt compiles MindMap with local + base64 images
     assert.ok(scoped.textRef.includes("所选分支"));
     assert.ok(scoped.textRef.includes("产品视觉与核心卖点"));
     assert.ok(scoped.textRef.includes("旧版内嵌配图节点"));
-    assert.ok(!scoped.textRef.includes("- 外部未授权路径隔离测试"), "sibling branch nodes must not be serialized in scoped outline");
+    assert.ok(
+      !scoped.textRef.includes("- 外部未授权路径隔离测试"),
+      "sibling branch nodes must not be serialized in scoped outline"
+    );
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -302,20 +312,36 @@ test("compileFileAttachmentForPrompt compiles Markdown with relative + base64 im
       assertInsideProject: mockAssertInsideProject,
     });
 
-    assert.equal(compiled.images.length, 2, "must extract workspace relative image + inline base64, and reject both outside traversal images");
+    assert.equal(
+      compiled.images.length,
+      2,
+      "must extract workspace relative image + inline base64, and reject both outside traversal images"
+    );
     assert.equal(compiled.images[0].data, TINY_PNG.toString("base64"));
     assert.equal(compiled.images[1].data, RED_PNG.toString("base64"));
-    assert.ok(!compiled.textRef.includes("data:image/png;base64"), "inline base64 must be stripped from compiled text");
+    assert.ok(
+      !compiled.textRef.includes("data:image/png;base64"),
+      "inline base64 must be stripped from compiled text"
+    );
     assert.ok(compiled.textRef.includes("[视觉图片 #1]"));
     assert.ok(compiled.textRef.includes("[文内图片 #2: 内嵌原型]"));
     assert.ok(compiled.textRef.includes("TAIL_SENTINEL_MUST_SURVIVE_COMPILATION"));
     assert.ok(compiled.textRef.includes("创作模式说明"));
     assert.ok(compiled.textRef.includes("[空间文件 · PDF] Q3 财报"));
-    assert.ok(compiled.textRef.includes("[已授权本地文件 · Excel] Q3 报价表.xlsx"), "authorized file:// link with spaces & CJK must compile cleanly");
-    assert.ok(compiled.textRef.includes("[外部路径提示 · PDF] 未授权合同"), "unauthorized file:// link must remain safely isolated");
+    assert.ok(
+      compiled.textRef.includes("[已授权本地文件 · Excel] Q3 报价表.xlsx"),
+      "authorized file:// link with spaces & CJK must compile cleanly"
+    );
+    assert.ok(
+      compiled.textRef.includes("[外部路径提示 · PDF] 未授权合同"),
+      "unauthorized file:// link must remain safely isolated"
+    );
     const urlsBlock = /<linked_urls>([\s\S]*?)<\/linked_urls>/.exec(compiled.textRef)?.[1] ?? "";
     assert.ok(urlsBlock.includes("https://veloom.example/docs"));
-    assert.ok(!urlsBlock.includes("https://ignored.example/in-code"), "URLs inside fenced code blocks must not enter linked_urls");
+    assert.ok(
+      !urlsBlock.includes("https://ignored.example/in-code"),
+      "URLs inside fenced code blocks must not enter linked_urls"
+    );
 
     // Also verify compileLoomNoteForPrompt extracts embedded images cleanly
     const loomCompiled = await compileLoomNoteForPrompt({
@@ -459,7 +485,11 @@ test("unified attachment registry and prompt compiler support Word, PPT, Excel, 
       assertInsideProject: mockAssertInsideProject,
     });
 
-    assert.equal(compiled.images.length, 1, "image attached via MindMap node.refs must be extracted as multimodal visual block");
+    assert.equal(
+      compiled.images.length,
+      1,
+      "image attached via MindMap node.refs must be extracted as multimodal visual block"
+    );
     assert.equal(compiled.images[0].data, RED_PNG.toString("base64"));
     assert.ok(compiled.textRef.includes("[空间文件 · Word] spec.docx"));
     assert.ok(compiled.textRef.includes("WORD_SENTINEL_架构综述"));

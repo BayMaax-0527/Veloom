@@ -1,8 +1,26 @@
 import { ipcMain, type BrowserWindow, type IpcMainInvokeEvent } from "electron";
 import type { z } from "zod";
+import type {
+  IpcInvokeArgs,
+  IpcInvokeResult,
+  VeloomTypedInvokeChannel,
+} from "../../../packages/shared/src/IpcContract.js";
 import { DEFAULT_IPC_ARGS_SCHEMAS } from "./IpcSchemas.js";
 import type { MainRuntime } from "./MainRuntime.js";
+import {
+  containsDangerousOwnKey,
+  flushCoalescedRendererEvents,
+  type SendRendererEventOptions,
+  sendTypedRendererEvent,
+} from "./SecureIpcPush.js";
 import { createTraceId, veloomLogger } from "./VeloomLogger.js";
+
+export {
+  containsDangerousOwnKey,
+  flushCoalescedRendererEvents,
+  type SendRendererEventOptions,
+  sendTypedRendererEvent,
+};
 
 export type IpcTrustScope = "main-only" | "main-or-quick-capture";
 
@@ -11,27 +29,6 @@ export interface SecureIpcOptions {
   denyMessage?: string;
   onDeny?: () => unknown;
   argsSchema?: z.ZodType;
-}
-
-const DANGEROUS_KEYS = new Set(["__proto__", "constructor", "prototype"]);
-
-function containsDangerousOwnKey(value: unknown, depth = 0, seen?: Set<object>): boolean {
-  if (depth > 16 || value === null || typeof value !== "object") return false;
-  if (Buffer.isBuffer(value) || value instanceof Uint8Array || value instanceof ArrayBuffer) return false;
-  const tracker = seen ?? new Set<object>();
-  if (tracker.has(value)) return false;
-  tracker.add(value);
-  if (Array.isArray(value)) {
-    for (const item of value) {
-      if (containsDangerousOwnKey(item, depth + 1, tracker)) return true;
-    }
-    return false;
-  }
-  for (const key of Object.keys(value)) {
-    if (DANGEROUS_KEYS.has(key)) return true;
-    if (containsDangerousOwnKey((value as Record<string, unknown>)[key], depth + 1, tracker)) return true;
-  }
-  return false;
 }
 
 function isWindowMainFrame(win: BrowserWindow | null | undefined, event: IpcMainInvokeEvent): boolean {
@@ -55,7 +52,7 @@ export function isTrustedIpcEvent(
  * Registers an Electron IPC invoke handler behind Veloom's default-secure gateway:
  * 1. Verifies senderFrame belongs to an authorized Veloom BrowserWindow mainFrame (fail-closed).
  * 2. Rejects prototype-pollution keys (__proto__/constructor/prototype) in incoming arguments.
- * 3. Runs optional Zod runtime argument validation when provided.
+ * 3. Runs Zod runtime argument validation (inline argsSchema or DEFAULT_IPC_ARGS_SCHEMAS).
  * 4. Emits redacted structured audit/error logs with a per-call traceId on rejection or failure.
  */
 export function registerSecureIpc<TArgs extends unknown[], TResult>(
@@ -107,6 +104,22 @@ export function registerSecureIpc<TArgs extends unknown[], TResult>(
       throw error;
     }
   });
+}
+
+/**
+ * Compile-time SSOT wrapper around `registerSecureIpc` enforcing exact parameter tuple
+ * and return type alignment with `VeloomInvokeContractMap` (`BridgeTypes.ts`).
+ */
+export function registerTypedIpc<C extends VeloomTypedInvokeChannel>(
+  rt: MainRuntime,
+  channel: C,
+  handler: (
+    event: IpcMainInvokeEvent,
+    ...args: IpcInvokeArgs<C>
+  ) => IpcInvokeResult<C> | Promise<IpcInvokeResult<C>>,
+  options: SecureIpcOptions = {}
+): void {
+  registerSecureIpc<IpcInvokeArgs<C>, IpcInvokeResult<C>>(rt, channel, handler, options);
 }
 
 export function createScopedIpcRegistrar(rt: MainRuntime, defaultScope: IpcTrustScope = "main-only") {

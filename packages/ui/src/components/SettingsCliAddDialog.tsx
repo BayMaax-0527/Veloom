@@ -195,10 +195,7 @@ export function SettingsCliAddDialog({
     onNotice(`已恢复显示 ${item.label}。`);
   }
 
-  const hiddenItems = useMemo(
-    () => (catalog?.items ?? []).filter((item) => item.hidden),
-    [catalog]
-  );
+  const hiddenItems = useMemo(() => (catalog?.items ?? []).filter((item) => item.hidden), [catalog]);
 
   const filteredItems = useMemo(() => {
     const items = catalog?.items ?? [];
@@ -260,12 +257,15 @@ export function SettingsCliAddDialog({
     : "正在拉取最新官方 CLI 目录…";
 
   return (
-    <Dialog.Root open={open} onOpenChange={(next) => {
-      if (!next && installing && selectedItem) {
-        void window.veloom.providers.cancelCliInstall(selectedItem.id);
-      }
-      onOpenChange(next);
-    }}>
+    <Dialog.Root
+      open={open}
+      onOpenChange={(next) => {
+        if (!next && installing && selectedItem) {
+          void window.veloom.providers.cancelCliInstall(selectedItem.id);
+        }
+        onOpenChange(next);
+      }}
+    >
       <Dialog.Portal>
         <Dialog.Overlay className="vl-cli-dialog-mask" />
         <Dialog.Content className="vl-cli-dialog-panel" aria-describedby={undefined}>
@@ -345,14 +345,18 @@ export function SettingsCliAddDialog({
 
               <div className="vl-cli-dialog-body">
                 {loading && !catalog ? (
-                  <div className="vl-cli-empty-channels" style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                  <div
+                    className="vl-cli-empty-channels"
+                    style={{ display: "flex", alignItems: "center", gap: 8 }}
+                  >
                     <Loader2 size={14} className="spin" />
                     <span>正在加载主流运营商与 ACP 官方生态目录…</span>
                   </div>
                 ) : filteredItems.length === 0 ? (
                   <div className="vl-cli-empty-channels">
                     {tab === "acp_registry" && catalog?.registryStatus === "offline"
-                      ? catalog.error || "当前处于离线状态，无法拉取 ACP 官方目录，请点击右上角“刷新清单”重试。"
+                      ? catalog.error ||
+                        "当前处于离线状态，无法拉取 ACP 官方目录，请点击右上角“刷新清单”重试。"
                       : "未找到匹配的 CLI Agent，请尝试其他关键词。"}
                   </div>
                 ) : (
@@ -464,7 +468,9 @@ export function SettingsCliAddDialog({
                   <div className="vl-cli-catalog-name-row">
                     <strong style={{ fontSize: 15 }}>{selectedItem.label}</strong>
                     <span className="vl-cli-catalog-vendor">{selectedItem.vendor}</span>
-                    {selectedItem.version && <span className="vl-cli-state-pill">{selectedItem.version}</span>}
+                    {selectedItem.version && (
+                      <span className="vl-cli-state-pill">{selectedItem.version}</span>
+                    )}
                   </div>
                   <p className="vl-cli-catalog-desc">{selectedItem.description}</p>
                 </div>
@@ -494,7 +500,14 @@ export function SettingsCliAddDialog({
 
                     {activeOption?.supportsCustomDir && (
                       <div className="vl-cli-scope-box">
-                        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+                        <div
+                          style={{
+                            display: "flex",
+                            alignItems: "center",
+                            justifyContent: "space-between",
+                            gap: 8,
+                          }}
+                        >
                           <span className="vl-field-label">安装位置</span>
                           <div className="vl-segmented" role="tablist" aria-label="安装位置">
                             <button
@@ -605,7 +618,8 @@ export function SettingsCliAddDialog({
                       <CheckCircle2 size={16} />
                       <span>
                         {installedProvider.label} 已安装就绪
-                        {installedProvider.cliVersion ? `（${installedProvider.cliVersion}）` : ""}，请完成下方登录授权即可直接调用
+                        {installedProvider.cliVersion ? `（${installedProvider.cliVersion}）` : ""}
+                        ，请完成下方登录授权即可直接调用
                       </span>
                     </div>
 

@@ -8,7 +8,10 @@ interface McpTool {
 
 type CallState = "native" | "closed" | McpTool;
 
-function registeredTool(input: unknown, servers: ReadonlyMap<string, ReadonlySet<string>>): McpTool | undefined {
+function registeredTool(
+  input: unknown,
+  servers: ReadonlyMap<string, ReadonlySet<string>>
+): McpTool | undefined {
   if (!input || typeof input !== "object" || Array.isArray(input)) return;
   const rec = input as Record<string, unknown>;
   if (readTrimmedString(rec, SHELL_COMMAND_KEYS)) return;
@@ -64,7 +67,12 @@ export function createScheduledAcpRelayGuard(providerId: string) {
       if (previous !== "native") calls.set(id, "closed");
     } else if (typeof previous === "object") {
       const tool = update.rawInput == null ? previous : registeredTool(update.rawInput, servers);
-      if (update.locations?.length || (update.kind != null && update.kind !== previous.kind) || tool?.server !== previous.server || tool.tool !== previous.tool) {
+      if (
+        update.locations?.length ||
+        (update.kind != null && update.kind !== previous.kind) ||
+        tool?.server !== previous.server ||
+        tool.tool !== previous.tool
+      ) {
         calls.set(id, "closed");
       }
     }
@@ -85,7 +93,12 @@ export function createScheduledAcpRelayGuard(providerId: string) {
       );
       const titleStr = (call.title ?? "").trim();
       const matchedServer = [...servers.entries()].find(([srvName, allowed]) => {
-        if (hasInlineServer || titleStr.startsWith(`mcp__${srvName}__`) || titleStr.startsWith(`${srvName}/`) || titleStr.startsWith(`${srvName}:`)) {
+        if (
+          hasInlineServer ||
+          titleStr.startsWith(`mcp__${srvName}__`) ||
+          titleStr.startsWith(`${srvName}/`) ||
+          titleStr.startsWith(`${srvName}:`)
+        ) {
           return matchScopedMcpPermissionRequest(request, srvName, allowed);
         }
         return false;
@@ -93,7 +106,9 @@ export function createScheduledAcpRelayGuard(providerId: string) {
       if (matchedServer) {
         if (typeof previous === "object") calls.set(call.toolCallId, "closed");
         const allow = request.options.find((option) => option.kind === "allow_once");
-        return allow ? { outcome: { outcome: "selected", optionId: allow.optionId } } : { outcome: { outcome: "cancelled" } };
+        return allow
+          ? { outcome: { outcome: "selected", optionId: allow.optionId } }
+          : { outcome: { outcome: "cancelled" } };
       }
       if (hasInlineServer) {
         // Explicitly targeted an unrecognized/foreign MCP server -> fail closed
@@ -105,13 +120,29 @@ export function createScheduledAcpRelayGuard(providerId: string) {
     if (typeof previous === "object") calls.set(call.toolCallId, "closed");
 
     // 2. Correlated pending request (Codex & two-phase ACP adapter pattern)
-    const correlated = (marked || providerId !== "codex") && typeof previous === "object" && servers.get(previous.server)?.has(previous.tool)
-      && (providerId === "codex" ? call.kind === "execute" : (!call.kind || call.kind === previous.kind || call.kind === "execute"))
-      && call.status === "pending"
-      && call.rawInput == null && call.rawOutput == null && call.title == null && call.name == null
-      && !call.locations?.length && !call.content?.length;
-    const allow = correlated && request.options.find((option) => option.kind === "allow_once" && (providerId !== "codex" || option.optionId === "allow_once"));
-    return allow ? { outcome: { outcome: "selected", optionId: allow.optionId } } : { outcome: { outcome: "cancelled" } };
+    const correlated =
+      (marked || providerId !== "codex") &&
+      typeof previous === "object" &&
+      servers.get(previous.server)?.has(previous.tool) &&
+      (providerId === "codex"
+        ? call.kind === "execute"
+        : !call.kind || call.kind === previous.kind || call.kind === "execute") &&
+      call.status === "pending" &&
+      call.rawInput == null &&
+      call.rawOutput == null &&
+      call.title == null &&
+      call.name == null &&
+      !call.locations?.length &&
+      !call.content?.length;
+    const allow =
+      correlated &&
+      request.options.find(
+        (option) =>
+          option.kind === "allow_once" && (providerId !== "codex" || option.optionId === "allow_once")
+      );
+    return allow
+      ? { outcome: { outcome: "selected", optionId: allow.optionId } }
+      : { outcome: { outcome: "cancelled" } };
   }
 
   return { bind, observe, permission };
@@ -186,7 +217,7 @@ export function describeDeniedPermissionRequest(request: acp.RequestPermissionRe
 export function matchScopedMcpPermissionRequest(
   request: acp.RequestPermissionRequest,
   serverName: string,
-  allowedTools: ReadonlySet<string>,
+  allowedTools: ReadonlySet<string>
 ): boolean {
   const call = request.toolCall;
   if (Array.isArray(call.locations) && call.locations.length > 0) return false;

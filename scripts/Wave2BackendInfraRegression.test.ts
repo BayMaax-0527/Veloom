@@ -90,7 +90,9 @@ test("VeloomLogger persists redacted JSONL, rotates by size, sorts rotated files
   }
   await flushVeloomLogger();
 
-  const logFiles = readdirSync(logsDir).filter((f) => f.endsWith(".jsonl")).sort();
+  const logFiles = readdirSync(logsDir)
+    .filter((f) => f.endsWith(".jsonl"))
+    .sort();
   assert.ok(logFiles.length >= 2, `Expected rotated log files, got ${logFiles.join(", ")}`);
 
   const persisted = readRecentPersistedLogs(20, logsDir);
@@ -122,14 +124,21 @@ test("VeloomLogger persists redacted JSONL, rotates by size, sorts rotated files
 
   // Expired log pruning moves old files to system trash while preserving fresh files
   const expiredFile = join(logsDir, "veloom-2020-01-01.jsonl");
-  writeFileSync(expiredFile, '{"ts":"2020-01-01T00:00:00.000Z","level":"info","area":"old","msg":"old"}\n', "utf8");
+  writeFileSync(
+    expiredFile,
+    '{"ts":"2020-01-01T00:00:00.000Z","level":"info","area":"old","msg":"old"}\n',
+    "utf8"
+  );
   const oldDate = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
   utimesSync(expiredFile, oldDate, oldDate);
 
   const pruned = await pruneExpiredLogFiles(logsDir, 7);
   assert.equal(pruned, 1);
   assert.equal(existsSync(expiredFile), false, "Expired log should have been moved to system trash");
-  assert.ok(readdirSync(logsDir).some((f) => f.endsWith(".jsonl")), "Recent logs must remain intact");
+  assert.ok(
+    readdirSync(logsDir).some((f) => f.endsWith(".jsonl")),
+    "Recent logs must remain intact"
+  );
 });
 
 test("SecureIpc enforces fail-closed window scope, blocks prototype pollution, validates Zod schemas, and audits with traceId", async (t) => {
@@ -245,7 +254,11 @@ test("DatabaseMigrations upgrades fresh and legacy DBs with hot-backup, checksum
       DESKTOP_MIGRATIONS.map((m) => m.version)
     );
     assert.equal(getDatabaseUserVersion(raw), 2);
-    assert.equal(existsSync(getMigrationBackupDir(freshPath)), false, "Brand-new empty DB should not create a backup");
+    assert.equal(
+      existsSync(getMigrationBackupDir(freshPath)),
+      false,
+      "Brand-new empty DB should not create a backup"
+    );
   } finally {
     freshDb.close();
   }
@@ -332,7 +345,9 @@ test("CoreDatabase table-driven migration registry upgrades a freshly initialize
   const root = makeTempDir(t, "veloom-core-db-");
   const coreDb = new CoreDatabase(root);
   try {
-    const version = Number((coreDb.sql.prepare("PRAGMA user_version").get() as { user_version: number }).user_version);
+    const version = Number(
+      (coreDb.sql.prepare("PRAGMA user_version").get() as { user_version: number }).user_version
+    );
     assert.equal(version, LATEST_CORE_SCHEMA_VERSION);
   } finally {
     coreDb.close();

@@ -35,9 +35,9 @@ export function SettingsCliAuthPanel({
   onClose,
 }: SettingsCliAuthPanelProps) {
   const [sessionId, setSessionId] = useState<string | null>(null);
-  const [phase, setPhase] = useState<
-    "idle" | "running" | "authenticated" | "error"
-  >(authStatus === "authenticated" ? "authenticated" : "idle");
+  const [phase, setPhase] = useState<"idle" | "running" | "authenticated" | "error">(
+    authStatus === "authenticated" ? "authenticated" : "idle"
+  );
   const [statusMessage, setStatusMessage] = useState<string | null>(authDetail ?? null);
   const [authUrl, setAuthUrl] = useState<string | null>(null);
   const [deviceCode, setDeviceCode] = useState<string | null>(null);
@@ -208,7 +208,8 @@ export function SettingsCliAuthPanel({
             <span>{providerLabel} · 官方登录授权</span>
           </div>
           <p className="vl-cli-auth-hint">
-            {loginHint || "点击下方按钮将调用官方 CLI 登录并在系统默认浏览器中完成授权，Veloom 不会读取或保存您的登录令牌。"}
+            {loginHint ||
+              "点击下方按钮将调用官方 CLI 登录并在系统默认浏览器中完成授权，Veloom 不会读取或保存您的登录令牌。"}
           </p>
         </div>
         {onClose && (
@@ -230,11 +231,7 @@ export function SettingsCliAuthPanel({
       {statusMessage && (
         <div
           className={`vl-cli-auth-status ${
-            phase === "authenticated"
-              ? "is-ok"
-              : phase === "error"
-                ? "is-error"
-                : "is-info"
+            phase === "authenticated" ? "is-ok" : phase === "error" ? "is-error" : "is-info"
           }`}
         >
           {phase === "running" && <Loader2 size={14} className="spin" />}
@@ -250,11 +247,7 @@ export function SettingsCliAuthPanel({
             <div className="vl-cli-device-label">设备授权码（请在浏览器中输入）</div>
             <div className="vl-cli-device-code">{deviceCode}</div>
           </div>
-          <button
-            type="button"
-            className="vl-modal-pill-btn"
-            onClick={() => void handleCopyDeviceCode()}
-          >
+          <button type="button" className="vl-modal-pill-btn" onClick={() => void handleCopyDeviceCode()}>
             <Copy size={12} />
             <span>{copiedCode ? "已复制" : "复制授权码"}</span>
           </button>

@@ -155,7 +155,8 @@ test("ACP Registry enrichment and CliOverride sanitization preserve safe https i
   assert.equal(bad?.iconUrl, null);
 
   assert.equal(
-    sanitizeCliOverrideEntry({ iconUrl: "https://cdn.agentclientprotocol.com/registry/v1/latest/devin.svg" })?.iconUrl,
+    sanitizeCliOverrideEntry({ iconUrl: "https://cdn.agentclientprotocol.com/registry/v1/latest/devin.svg" })
+      ?.iconUrl,
     "https://cdn.agentclientprotocol.com/registry/v1/latest/devin.svg"
   );
   assert.equal(sanitizeCliOverrideEntry({ iconUrl: "http://insecure.example/icon.svg" }), null);
@@ -166,7 +167,10 @@ test("ProviderBrandIcon renders valid non-colliding SVGs for every brand and fal
   assert.ok(allBrands.length >= 20);
   for (const brandId of allBrands) {
     const html = renderToStaticMarkup(React.createElement(ProviderBrandIcon, { brandId, size: 15 }));
-    assert.ok(html.includes("<svg") && html.includes('viewBox="0 0 24 24"'), `Missing valid svg for ${brandId}`);
+    assert.ok(
+      html.includes("<svg") && html.includes('viewBox="0 0 24 24"'),
+      `Missing valid svg for ${brandId}`
+    );
   }
 
   // Duplicate gradient icons receive distinct gradient IDs via React useId()

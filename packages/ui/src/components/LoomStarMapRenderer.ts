@@ -485,21 +485,37 @@ export function drawStarMapCanvas(
     ctx.quadraticCurveTo(cx, cy, b.x, b.y);
     ctx.strokeStyle = isHi
       ? isHighTension
-        ? (dark ? "rgba(251, 191, 36, 0.85)" : "rgba(180, 83, 9, 0.78)")
+        ? dark
+          ? "rgba(251, 191, 36, 0.85)"
+          : "rgba(180, 83, 9, 0.78)"
         : edgeHi
       : isDim
         ? edgeDim
         : isHighTension
-          ? (dark ? "rgba(251, 191, 36, 0.30)" : "rgba(180, 83, 9, 0.24)")
+          ? dark
+            ? "rgba(251, 191, 36, 0.30)"
+            : "rgba(180, 83, 9, 0.24)"
           : edgeBase;
     ctx.lineWidth = isHi ? 1.8 : Math.max(0.85, strengthFactor * 1.45);
     if (options.library) {
-      const counter=e.edgeKind==="contradicts";
-      ctx.strokeStyle = isDim ? edgeDim : counter ? (dark ? "#f4b46b" : "#bc651c") :
-        isHi ? (dark ? "#93b1e5" : "#5c81bb") : dark ? "#454851" : "#cdd4df";
-      ctx.lineWidth=isHi?1.7:1.2;
+      const counter = e.edgeKind === "contradicts";
+      ctx.strokeStyle = isDim
+        ? edgeDim
+        : counter
+          ? dark
+            ? "#f4b46b"
+            : "#bc651c"
+          : isHi
+            ? dark
+              ? "#93b1e5"
+              : "#5c81bb"
+            : dark
+              ? "#454851"
+              : "#cdd4df";
+      ctx.lineWidth = isHi ? 1.7 : 1.2;
     }
-    if (options.library && (e.edgeKind === "evidenced_by" || e.edgeKind === "constrains")) ctx.setLineDash([3, 4]);
+    if (options.library && (e.edgeKind === "evidenced_by" || e.edgeKind === "constrains"))
+      ctx.setLineDash([3, 4]);
     ctx.stroke();
 
     if (options.library) ctx.setLineDash([]);
@@ -535,7 +551,7 @@ export function drawStarMapCanvas(
       // under each button, including isolated nodes with no edges.
       ctx.fillStyle = edgeHi;
       ctx.beginPath();
-      ctx.arc(s.x, s.y, 2, 0, Math.PI*2);
+      ctx.arc(s.x, s.y, 2, 0, Math.PI * 2);
       ctx.fill();
       continue;
     }
@@ -592,11 +608,7 @@ export function drawStarMapCanvas(
 
     // Label (concise truncation at rest + collision avoidance so labels never overlap)
     const showLabel =
-      n.effectiveTier === "core" ||
-      n.effectiveTier === "star" ||
-      isHovered ||
-      isSelected ||
-      sim.zoom >= 0.92;
+      n.effectiveTier === "core" || n.effectiveTier === "star" || isHovered || isSelected || sim.zoom >= 0.92;
     if (showLabel && !options.library) {
       const rawText = n.shortLabel || n.label;
       const restCometBase = (n.label || rawText).split(" · ")[0].replace(/[…\s]+$/, "");
@@ -619,9 +631,7 @@ export function drawStarMapCanvas(
       const lx2 = s.x + tw / 2 + 4;
       if (!isHovered && !isSelected) {
         for (let attempt = 0; attempt < 3; attempt++) {
-          const hit = placedLabels.some(
-            (b) => !(lx2 < b.x1 || lx1 > b.x2 || ly + lh < b.y1 || ly > b.y2)
-          );
+          const hit = placedLabels.some((b) => !(lx2 < b.x1 || lx1 > b.x2 || ly + lh < b.y1 || ly > b.y2));
           if (!hit) break;
           ly += lh + 2;
         }

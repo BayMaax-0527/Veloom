@@ -1,11 +1,4 @@
-
-import {
-  BarChart3,
-  Cpu,
-  FolderOpen,
-  Globe,
-  Terminal,
-} from "lucide-react";
+import { BarChart3, Cpu, FolderOpen, Globe, Terminal } from "lucide-react";
 import type { ProjectRecord } from "../../../shared/src/Types.js";
 
 export type UsageSidebarTab = "overview" | "clis" | "breakdown";
@@ -98,9 +91,7 @@ export function UsageStatsSidebar({
             >
               <FolderOpen size={15} />
               <span className="vl-nav-label-flex">
-                <span className="usage-scope-name">
-                  {activeProject ? activeProject.name : "未打开项目"}
-                </span>
+                <span className="usage-scope-name">{activeProject ? activeProject.name : "未打开项目"}</span>
               </span>
             </button>
           </nav>

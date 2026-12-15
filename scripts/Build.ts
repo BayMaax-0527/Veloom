@@ -36,7 +36,16 @@ await Promise.all([
     platform: "node",
     format: "esm",
     target: "node24",
-    external: ["electron", "@agentclientprotocol/sdk", "@modelcontextprotocol/sdk", "zod", "exceljs", "mammoth", "jszip", "pdfjs-dist"],
+    external: [
+      "electron",
+      "@agentclientprotocol/sdk",
+      "@modelcontextprotocol/sdk",
+      "zod",
+      "exceljs",
+      "mammoth",
+      "jszip",
+      "pdfjs-dist",
+    ],
     sourcemap: true,
   }),
   build({
@@ -71,4 +80,6 @@ await Promise.all([
   }),
 ]);
 
-console.log("Built Veloom backend bundles (main.js, CoreWorker.cjs, CoreOfficeWorker.js, preload.cjs, speech-worker.cjs, workspace-mcp/server.js)");
+console.log(
+  "Built Veloom backend bundles (main.js, CoreWorker.cjs, CoreOfficeWorker.js, preload.cjs, speech-worker.cjs, workspace-mcp/server.js)"
+);

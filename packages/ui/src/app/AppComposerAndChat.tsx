@@ -55,92 +55,108 @@ export function renderAppComposer(
     settingsOpen,
     navTab,
   } = app;
-  const canReference = activeSessionId ? activeSession?.id === activeSessionId &&
-    activeSession.projectId === activeProjectId && !!activeSession.loomReferenceEnabled : !activeSession && draftLoomRef;
+  const canReference = activeSessionId
+    ? activeSession?.id === activeSessionId &&
+      activeSession.projectId === activeProjectId &&
+      !!activeSession.loomReferenceEnabled
+    : !activeSession && draftLoomRef;
   const state = loom.loom2Snapshot;
   const visibleModel = currentModelId ?? currentProviderConfig?.currentModelId ?? null;
 
   return (
     <ErrorBoundary variant="inline" resetKey={activeSessionId ?? "composer"} title="输入栏异常">
       <Composer
-      variant={hero ? "hero" : "docked"}
-      quickMode={quickMode}
-      quickSourcesSlot={quickSlots?.sources}
-      quickOptionsSlot={quickSlots?.options}
-      quickCollapseSlot={quickSlots?.collapse}
-      followUpQueueSlot={
-        !inline ? (
-          <ComposerFollowUpQueue
-            items={chatMemory.activeQueuedItems}
-            onEdit={chatMemory.editQueuedFollowUp}
-            onRemove={chatMemory.removeQueuedFollowUp}
-          />
-        ) : undefined
-      }
-      autoFocus={quickMode === "bar"}
-      placeholder={
-        quickMode === "bar"
-          ? quickSources.some((s) => s.reference?.promptIntent === "create")
-            ? "告诉 AI 想基于此素材生成什么，例如：生成 8 页汇报 PPT…"
-            : quickSources.some((s) => s.kind === "todo")
-            ? "输入给 AI 的执行要求或补充内容，例如：帮我整理思路、起草邮件或生成方案…"
-            : "继续提问，或描述你想完成的任务…"
-          : undefined
-      }
-      showContextBar={!inline && !activeProject}
-      acceptDocumentDrop={inline ? nav.quickVisible && !settingsOpen : navTab === "chat" && !settingsOpen}
-      value={inline ? quickInput : input}
-      onChange={inline ? setQuickInput : setInput}
-      attachments={inline ? quickAttachments : attachments}
-      onChangeAttachments={inline ? setQuickAttachments : setAttachments}
-      projectRoot={activeProject?.path ?? null}
-      projectName={activeProject?.name ?? null}
-      onPickProject={() => void actions.handlePickProject()}
-      loomEnabled={loom.loomEnabled}
-      loomOverview={loom.loomOverview}
-      loomSpaceDir={loom.loom2Snapshot?.spaceDir ?? null}
-      loomDocs={loom.loom2Snapshot?.docs ?? []}
-      libraryState={state}
-      librarySuggestion={!inline && canReference && activeProjectId && activeProject?.id === activeProjectId && state &&
-        <LibrarySuggestion key={JSON.stringify([activeSessionId,activeProjectId,state.options.revision])}
-          state={state} input={input} projectId={activeProjectId} providerId={currentProviderId} modelId={visibleModel}
-          blocked={isStreaming || loadingConfig || !!attachments.length || !!actions.sendingKey}
-          onPick={item => setAttachments(prev => prev.length ? prev : [item])}/>}
-      loomReferenceEnabled={canReference}
-      onToggleLoomReference={() => void actions.handleToggleLoomReference()}
-      availableCommands={
-        activeSessionId && stream.commandsBySession[activeSessionId]?.providerId === currentProviderId
-          ? stream.commandsBySession[activeSessionId]!.commands
-          : currentProviderConfig?.commands ?? []
-      }
-      skills={ext.skills}
-      sessions={sessions}
-      activeSessionId={activeSessionId}
-      providers={providers}
-      providerId={currentProviderId}
-      config={currentProviderConfig}
-      selectedModelId={currentModelId}
-      selectedThoughtLevel={currentThoughtLevel}
-      selectedModeId={currentModeId}
-      loadingConfig={loadingConfig}
-      isStreaming={isStreaming}
-      contextSources={inline ? quickSources : undefined}
-      sending={actions.sendingKey === (activeSessionId ?? "new:" + (activeProjectId ?? "personal"))}
-      enterKeyMode={prefs.preferences.enterKeyMode}
-      onSelectProvider={(id) => void actions.handleSelectProvider(id)}
-      onSelectModel={(modelId) => void actions.handleSelectModel(modelId)}
-      onSelectThoughtLevel={(level) => void actions.handleSelectThoughtLevel(level)}
-      onSelectMode={(modeId) => void actions.handleSelectMode(modeId)}
-      onOpenEngineSettings={() => {
-        app.openSettings("providers");
-      }}
-      onOpenSpeechSettings={() => {
-        app.openSettings("speech");
-      }}
-      onSend={() => void actions.handleSend(inline)}
-      onQueueSend={!inline ? chatMemory.enqueueFollowUp : undefined}
-      onCancel={() => activeSessionId && void window.veloom.chat.cancel(activeSessionId)}
-    />
+        variant={hero ? "hero" : "docked"}
+        quickMode={quickMode}
+        quickSourcesSlot={quickSlots?.sources}
+        quickOptionsSlot={quickSlots?.options}
+        quickCollapseSlot={quickSlots?.collapse}
+        followUpQueueSlot={
+          !inline ? (
+            <ComposerFollowUpQueue
+              items={chatMemory.activeQueuedItems}
+              onEdit={chatMemory.editQueuedFollowUp}
+              onRemove={chatMemory.removeQueuedFollowUp}
+            />
+          ) : undefined
+        }
+        autoFocus={quickMode === "bar"}
+        placeholder={
+          quickMode === "bar"
+            ? quickSources.some((s) => s.reference?.promptIntent === "create")
+              ? "告诉 AI 想基于此素材生成什么，例如：生成 8 页汇报 PPT…"
+              : quickSources.some((s) => s.kind === "todo")
+                ? "输入给 AI 的执行要求或补充内容，例如：帮我整理思路、起草邮件或生成方案…"
+                : "继续提问，或描述你想完成的任务…"
+            : undefined
+        }
+        showContextBar={!inline && !activeProject}
+        acceptDocumentDrop={inline ? nav.quickVisible && !settingsOpen : navTab === "chat" && !settingsOpen}
+        value={inline ? quickInput : input}
+        onChange={inline ? setQuickInput : setInput}
+        attachments={inline ? quickAttachments : attachments}
+        onChangeAttachments={inline ? setQuickAttachments : setAttachments}
+        projectRoot={activeProject?.path ?? null}
+        projectName={activeProject?.name ?? null}
+        onPickProject={() => void actions.handlePickProject()}
+        loomEnabled={loom.loomEnabled}
+        loomOverview={loom.loomOverview}
+        loomSpaceDir={loom.loom2Snapshot?.spaceDir ?? null}
+        loomDocs={loom.loom2Snapshot?.docs ?? []}
+        libraryState={state}
+        librarySuggestion={
+          !inline &&
+          canReference &&
+          activeProjectId &&
+          activeProject?.id === activeProjectId &&
+          state && (
+            <LibrarySuggestion
+              key={JSON.stringify([activeSessionId, activeProjectId, state.options.revision])}
+              state={state}
+              input={input}
+              projectId={activeProjectId}
+              providerId={currentProviderId}
+              modelId={visibleModel}
+              blocked={isStreaming || loadingConfig || !!attachments.length || !!actions.sendingKey}
+              onPick={(item) => setAttachments((prev) => (prev.length ? prev : [item]))}
+            />
+          )
+        }
+        loomReferenceEnabled={canReference}
+        onToggleLoomReference={() => void actions.handleToggleLoomReference()}
+        availableCommands={
+          activeSessionId && stream.commandsBySession[activeSessionId]?.providerId === currentProviderId
+            ? stream.commandsBySession[activeSessionId]!.commands
+            : (currentProviderConfig?.commands ?? [])
+        }
+        skills={ext.skills}
+        sessions={sessions}
+        activeSessionId={activeSessionId}
+        providers={providers}
+        providerId={currentProviderId}
+        config={currentProviderConfig}
+        selectedModelId={currentModelId}
+        selectedThoughtLevel={currentThoughtLevel}
+        selectedModeId={currentModeId}
+        loadingConfig={loadingConfig}
+        isStreaming={isStreaming}
+        contextSources={inline ? quickSources : undefined}
+        sending={actions.sendingKey === (activeSessionId ?? "new:" + (activeProjectId ?? "personal"))}
+        enterKeyMode={prefs.preferences.enterKeyMode}
+        onSelectProvider={(id) => void actions.handleSelectProvider(id)}
+        onSelectModel={(modelId) => void actions.handleSelectModel(modelId)}
+        onSelectThoughtLevel={(level) => void actions.handleSelectThoughtLevel(level)}
+        onSelectMode={(modeId) => void actions.handleSelectMode(modeId)}
+        onOpenEngineSettings={() => {
+          app.openSettings("providers");
+        }}
+        onOpenSpeechSettings={() => {
+          app.openSettings("speech");
+        }}
+        onSend={() => void actions.handleSend(inline)}
+        onQueueSend={!inline ? chatMemory.enqueueFollowUp : undefined}
+        onCancel={() => activeSessionId && void window.veloom.chat.cancel(activeSessionId)}
+      />
     </ErrorBoundary>
   );
 }

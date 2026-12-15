@@ -14,8 +14,7 @@ export type CuratedPluginSeed = Omit<
  * Multi-tenant third-party wrapper aggregators that re-wrap official services under proxy namespaces.
  * Excluded so Veloom only presents genuine first-party official or open-source MCP servers.
  */
-const BLOCKED_WRAPPER_NAMESPACE =
-  /^(?:ai\.(?:smithery|waystation|sprites)|com\.composio|dev\.smithery)\b/i;
+const BLOCKED_WRAPPER_NAMESPACE = /^(?:ai\.(?:smithery|waystation|sprites)|com\.composio|dev\.smithery)\b/i;
 
 export function isBlockedThirdPartyWrapper(rawName: string): boolean {
   return BLOCKED_WRAPPER_NAMESPACE.test(rawName.trim());
@@ -151,8 +150,7 @@ export const CURATED_OPEN_MCP_CATALOG: ReadonlyArray<CuratedPluginSeed> = [
     name: "figma",
     displayName: "Figma",
     shortDescription: "读取设计稿结构、组件变量、标注评论与设计上下文",
-    longDescription:
-      "Figma 官方 Remote MCP 服务，直接把画布节点、样式变量与评审评论引入对话与本地开发任务。",
+    longDescription: "Figma 官方 Remote MCP 服务，直接把画布节点、样式变量与评审评论引入对话与本地开发任务。",
     developer: "Figma",
     category: "设计与媒体",
     engineScope: "all",
@@ -187,7 +185,8 @@ export const CURATED_OPEN_MCP_CATALOG: ReadonlyArray<CuratedPluginSeed> = [
     brandColor: "#0052CC",
     logoUrl: "https://avatars.githubusercontent.com/u/168166?s=128&v=4",
     logoFallbacks: ["https://www.google.com/s2/favicons?domain=atlassian.com&sz=128"],
-    homepageUrl: "https://support.atlassian.com/rovo/docs/getting-started-with-the-atlassian-remote-mcp-server/",
+    homepageUrl:
+      "https://support.atlassian.com/rovo/docs/getting-started-with-the-atlassian-remote-mcp-server/",
     defaultPrompts: ["汇总 Jira 中分配给我的待处理工单", "对照 Confluence 架构文档核对当前需求差异"],
     installSpec: {
       kind: "mcp_http",
@@ -214,7 +213,10 @@ export const CURATED_OPEN_MCP_CATALOG: ReadonlyArray<CuratedPluginSeed> = [
     logoUrl: "https://avatars.githubusercontent.com/u/314135?s=128&v=4",
     logoFallbacks: ["https://www.google.com/s2/favicons?domain=cloudflare.com&sz=128"],
     homepageUrl: "https://developers.cloudflare.com/agents/model-context-protocol/",
-    defaultPrompts: ["排查最近 1 小时内报错最多的 Cloudflare Worker", "列出当前账号下的 R2 存储桶与 D1 数据库"],
+    defaultPrompts: [
+      "排查最近 1 小时内报错最多的 Cloudflare Worker",
+      "列出当前账号下的 R2 存储桶与 D1 数据库",
+    ],
     installSpec: {
       kind: "mcp_http",
       url: "https://mcp.cloudflare.com/mcp",
@@ -255,8 +257,7 @@ export const CURATED_OPEN_MCP_CATALOG: ReadonlyArray<CuratedPluginSeed> = [
     name: "context7",
     displayName: "Context7",
     shortDescription: "实时检索主流开源库最新官方文档与精准 API 示例",
-    longDescription:
-      "Context7 Remote MCP 服务，按库名与版本实时拉取最新文档片段，避免模型使用过时 API。",
+    longDescription: "Context7 Remote MCP 服务，按库名与版本实时拉取最新文档片段，避免模型使用过时 API。",
     developer: "Upstash",
     category: "知识与文档",
     engineScope: "all",
@@ -355,7 +356,8 @@ export const CURATED_OPEN_MCP_CATALOG: ReadonlyArray<CuratedPluginSeed> = [
     name: "slack",
     displayName: "Slack",
     shortDescription: "检索 Slack 频道消息、讨论串、人员动态并起草回复",
-    longDescription: "Slack 官方 Remote MCP 服务，通过 OAuth 2.1 授权检索工作区消息、总结频道进展并起草团队同步。",
+    longDescription:
+      "Slack 官方 Remote MCP 服务，通过 OAuth 2.1 授权检索工作区消息、总结频道进展并起草团队同步。",
     developer: "Slack",
     category: "协作与办公",
     engineScope: "all",
@@ -405,7 +407,8 @@ export const CURATED_OPEN_MCP_CATALOG: ReadonlyArray<CuratedPluginSeed> = [
     name: "supabase",
     displayName: "Supabase",
     shortDescription: "管理 Supabase 数据库表结构、SQL 查询、边缘函数与日志",
-    longDescription: "Supabase 官方 Remote MCP 服务，支持跨引擎安全查询 Postgres 表结构、迁移脚本与项目运行日志。",
+    longDescription:
+      "Supabase 官方 Remote MCP 服务，支持跨引擎安全查询 Postgres 表结构、迁移脚本与项目运行日志。",
     developer: "Supabase",
     category: "数据与数据库",
     engineScope: "all",
@@ -430,7 +433,8 @@ export const CURATED_OPEN_MCP_CATALOG: ReadonlyArray<CuratedPluginSeed> = [
     name: "posthog",
     displayName: "PostHog",
     shortDescription: "分析产品埋点、漏斗转化、留存指标与功能开关状态",
-    longDescription: "PostHog 官方 Remote MCP 服务，通过 OAuth 2.1 连接分析项目，快速查询事件指标与 A/B 实验结果。",
+    longDescription:
+      "PostHog 官方 Remote MCP 服务，通过 OAuth 2.1 连接分析项目，快速查询事件指标与 A/B 实验结果。",
     developer: "PostHog",
     category: "数据与数据库",
     engineScope: "all",

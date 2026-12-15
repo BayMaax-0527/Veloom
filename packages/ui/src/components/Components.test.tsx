@@ -1,7 +1,11 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Popover } from "../primitives/Popover.js";
-import { createEmptyCoreState, installMockVeloomClient, VeloomClientProvider } from "../services/VeloomClient.js";
+import {
+  createEmptyCoreState,
+  installMockVeloomClient,
+  VeloomClientProvider,
+} from "../services/VeloomClient.js";
 import { BudgetNotice } from "./BudgetNotice.js";
 import { confirmAction, ConfirmDialogHost } from "./ConfirmDialog.js";
 import { ErrorBoundary } from "./ErrorBoundary.js";

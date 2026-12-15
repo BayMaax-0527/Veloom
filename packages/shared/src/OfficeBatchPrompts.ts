@@ -1,8 +1,4 @@
-export type BatchOfficeActionKind =
-  | "compare_table"
-  | "diff_risk"
-  | "summarize_deck"
-  | "draft_document";
+export type BatchOfficeActionKind = "compare_table" | "diff_risk" | "summarize_deck" | "draft_document";
 
 export function buildBatchOfficePrompt(params: {
   action: BatchOfficeActionKind;

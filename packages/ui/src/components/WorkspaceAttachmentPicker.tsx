@@ -211,7 +211,8 @@ export function WorkspaceAttachmentPicker({
   const isSelected = (file: FileEntry): boolean => {
     if (mode === "manage") {
       return mountedItems.some(
-        (m) => m.target === file.relativePath || (m.absPath && m.absPath === file.path) || m.target === file.path
+        (m) =>
+          m.target === file.relativePath || (m.absPath && m.absPath === file.path) || m.target === file.path
       );
     }
     return draftSelection.some((s) => s.target === file.relativePath || s.absPath === file.path);
@@ -327,7 +328,10 @@ export function WorkspaceAttachmentPicker({
               {mountedItems.length > 0 ? (
                 <div className="mm-ref-chips">
                   {mountedItems.map((item) => {
-                    const kindBadge = item.kind === "loom_note" ? "脉络" : formatAttachmentKindLabel(item.target || item.label);
+                    const kindBadge =
+                      item.kind === "loom_note"
+                        ? "脉络"
+                        : formatAttachmentKindLabel(item.target || item.label);
                     return (
                       <div key={`${item.kind}:${item.target}`} className="mm-ref-chip">
                         {item.kind === "loom_note" ? (
@@ -357,7 +361,8 @@ export function WorkspaceAttachmentPicker({
                 </div>
               ) : (
                 <div className="mm-ref-empty">
-                  暂未挂载文件；支持 PDF、Word、PPT、Excel/CSV、HTML、代码、文档、导图及图片等项目内或本地文件。
+                  暂未挂载文件；支持
+                  PDF、Word、PPT、Excel/CSV、HTML、代码、文档、导图及图片等项目内或本地文件。
                 </div>
               )}
             </div>
@@ -387,12 +392,7 @@ export function WorkspaceAttachmentPicker({
                   }}
                 />
                 {query && (
-                  <button
-                    type="button"
-                    className="icon-btn-sm"
-                    title="清空搜索"
-                    onClick={() => setQuery("")}
-                  >
+                  <button type="button" className="icon-btn-sm" title="清空搜索" onClick={() => setQuery("")}>
                     <X size={12} />
                   </button>
                 )}

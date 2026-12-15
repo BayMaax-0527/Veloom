@@ -1,4 +1,3 @@
-
 import { RightWorkbenchPane } from "../components/RightWorkbenchPane.js";
 import { addReference } from "./AppTypes.js";
 import type { AppState } from "./UseAppState.js";
@@ -38,7 +37,9 @@ export function AppRightPaneHost({ app }: { app: AppState }) {
       projectId={activeProjectId}
       projectRoot={activeProject?.path ?? null}
       projectName={activeProject?.name ?? null}
-      loom2Docs={(loom.loomCatalog?.legacy ? loom.loom2Snapshot?.docs : loom.loom2Snapshot?.libraryCards) ?? []}
+      loom2Docs={
+        (loom.loomCatalog?.legacy ? loom.loom2Snapshot?.docs : loom.loom2Snapshot?.libraryCards) ?? []
+      }
       loomCatalog={loom.loomCatalog ?? null}
       loom2Actions={loom.loom2Actions}
       onRefreshLoom2={async () => {
@@ -80,12 +81,13 @@ export function AppRightPaneHost({ app }: { app: AppState }) {
       onOpenInlineAiReply={actions.handleOpenInlineAiReply}
       onAskAiForSelection={async (prompt, reference) => {
         if (reference?.kind === "loom_note") {
-          const current = () => nav.displayedProjectId.current === activeProjectId &&
+          const current = () =>
+            nav.displayedProjectId.current === activeProjectId &&
             app.activeSessionRef.current === app.activeSessionId;
           if (!current() || !(await nav.setNavTab("chat")) || !current()) return false;
           insertChatPrompt(prompt, reference);
         } else {
-          if (!await nav.moveToChat(prompt)) return false;
+          if (!(await nav.moveToChat(prompt))) return false;
           setAttachments((previous) => addReference(previous, reference));
         }
         if (nav.rightFullscreen) nav.setRightFullscreen(false);

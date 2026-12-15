@@ -211,7 +211,12 @@ export function SpaceViewCatalog({
       run: () => onChangeSort(key),
     })),
     null,
-    { label: "批量选择", icon: <CheckSquare size={14} />, checked: selectionMode, run: onToggleSelectionMode },
+    {
+      label: "批量选择",
+      icon: <CheckSquare size={14} />,
+      checked: selectionMode,
+      run: onToggleSelectionMode,
+    },
     {
       label: "显示隐藏文件",
       icon: showHidden ? <Eye size={14} /> : <EyeOff size={14} />,
@@ -247,7 +252,11 @@ export function SpaceViewCatalog({
   function entryActions(entry: FileEntry): FileMenuItem[] {
     const isMarkdownLike = !entry.isDirectory && /\.(?:md|markdown|txt)$/i.test(entry.ext || entry.name);
     return [
-      { label: entry.isDirectory ? "打开文件夹" : "打开文件", icon: <FolderOpen size={14} />, run: () => onOpenEntry(entry) },
+      {
+        label: entry.isDirectory ? "打开文件夹" : "打开文件",
+        icon: <FolderOpen size={14} />,
+        run: () => onOpenEntry(entry),
+      },
       ...(!entry.isDirectory && onAttachEntryToChat
         ? [{ label: "引用到对话", icon: <AtSign size={14} />, run: () => onAttachEntryToChat(entry) }]
         : []),
@@ -291,7 +300,9 @@ export function SpaceViewCatalog({
         aria-expanded={contextMenu?.entry.path === entry.path}
         onClick={(event) =>
           onSetContextMenu(
-            contextMenu?.entry.path === entry.path ? null : { entry, anchor: { trigger: event.currentTarget } }
+            contextMenu?.entry.path === entry.path
+              ? null
+              : { entry, anchor: { trigger: event.currentTarget } }
           )
         }
       >
@@ -407,81 +418,94 @@ export function SpaceViewCatalog({
         </div>
       </div>
 
-      {selectionMode && (() => {
-        const selectedFileCount = visibleEntries.filter(
-          (entry) => !entry.isDirectory && selectedPaths.includes(entry.path)
-        ).length;
-        return (
-          <div className="space-batch-bar" role="group" aria-label="批量管理">
-            <span className="vl-capsule-count">已选 {selectedPaths.length} 项</span>
-            <button type="button" className="vl-capsule-pill vl-capsule-neutral" onClick={onSelectAllOrNone}>
-              {selectedPaths.length === visibleEntries.length ? "全不选" : "全选"}
-            </button>
-            <button
-              type="button"
-              className="vl-capsule-pill vl-capsule-accent"
-              disabled={selectedFileCount < 2}
-              title={selectedFileCount < 2 ? "请至少选择 2 份文档进行横向对比" : "多文档横向对比成表并生成 Excel"}
-              onClick={() => onBatchOfficeAction("compare_table")}
-            >
-              <Table2 size={13} />
-              横向对比成表
-            </button>
-            <button
-              type="button"
-              className="vl-capsule-pill vl-capsule-accent"
-              disabled={selectedFileCount < 2}
-              title={selectedFileCount < 2 ? "请至少选择 2 份文档进行差异与风险审查" : "多版本差异与风险条款审查"}
-              onClick={() => onBatchOfficeAction("diff_risk")}
-            >
-              <Sparkles size={13} />
-              差异与风险核查
-            </button>
-            <button
-              type="button"
-              className="vl-capsule-pill vl-capsule-accent"
-              disabled={selectedFileCount < 1}
-              title="提炼所选资料核心要点并生成汇报 PPT (.pptx)"
-              onClick={() => onBatchOfficeAction("summarize_deck")}
-            >
-              <Presentation size={13} />
-              汇总成 PPT
-            </button>
-            <button
-              type="button"
-              className="vl-capsule-pill vl-capsule-accent"
-              disabled={selectedFileCount < 1}
-              title="将所选资料（含参考文档/导图）带入对话起草新文档"
-              onClick={() => onBatchOfficeAction("draft_document")}
-            >
-              <FileText size={13} />
-              参考起草
-            </button>
-            <span className="space-batch-divider" aria-hidden="true" />
-            <button
-              type="button"
-              className="vl-capsule-pill vl-capsule-neutral"
-              disabled={!selectedPaths.length}
-              onClick={() => onOpenMoveDialog(selectedPaths)}
-            >
-              <FolderInput size={13} />
-              移动
-            </button>
-            <button
-              type="button"
-              className="vl-capsule-pill vl-capsule-neutral"
-              disabled={!selectedPaths.length}
-              onClick={onBatchDelete}
-            >
-              <Trash2 size={13} />
-              废纸篓
-            </button>
-            <button type="button" className="vl-capsule-pill vl-capsule-neutral" onClick={onExitSelectionMode}>
-              完成
-            </button>
-          </div>
-        );
-      })()}
+      {selectionMode &&
+        (() => {
+          const selectedFileCount = visibleEntries.filter(
+            (entry) => !entry.isDirectory && selectedPaths.includes(entry.path)
+          ).length;
+          return (
+            <div className="space-batch-bar" role="group" aria-label="批量管理">
+              <span className="vl-capsule-count">已选 {selectedPaths.length} 项</span>
+              <button
+                type="button"
+                className="vl-capsule-pill vl-capsule-neutral"
+                onClick={onSelectAllOrNone}
+              >
+                {selectedPaths.length === visibleEntries.length ? "全不选" : "全选"}
+              </button>
+              <button
+                type="button"
+                className="vl-capsule-pill vl-capsule-accent"
+                disabled={selectedFileCount < 2}
+                title={
+                  selectedFileCount < 2 ? "请至少选择 2 份文档进行横向对比" : "多文档横向对比成表并生成 Excel"
+                }
+                onClick={() => onBatchOfficeAction("compare_table")}
+              >
+                <Table2 size={13} />
+                横向对比成表
+              </button>
+              <button
+                type="button"
+                className="vl-capsule-pill vl-capsule-accent"
+                disabled={selectedFileCount < 2}
+                title={
+                  selectedFileCount < 2 ? "请至少选择 2 份文档进行差异与风险审查" : "多版本差异与风险条款审查"
+                }
+                onClick={() => onBatchOfficeAction("diff_risk")}
+              >
+                <Sparkles size={13} />
+                差异与风险核查
+              </button>
+              <button
+                type="button"
+                className="vl-capsule-pill vl-capsule-accent"
+                disabled={selectedFileCount < 1}
+                title="提炼所选资料核心要点并生成汇报 PPT (.pptx)"
+                onClick={() => onBatchOfficeAction("summarize_deck")}
+              >
+                <Presentation size={13} />
+                汇总成 PPT
+              </button>
+              <button
+                type="button"
+                className="vl-capsule-pill vl-capsule-accent"
+                disabled={selectedFileCount < 1}
+                title="将所选资料（含参考文档/导图）带入对话起草新文档"
+                onClick={() => onBatchOfficeAction("draft_document")}
+              >
+                <FileText size={13} />
+                参考起草
+              </button>
+              <span className="space-batch-divider" aria-hidden="true" />
+              <button
+                type="button"
+                className="vl-capsule-pill vl-capsule-neutral"
+                disabled={!selectedPaths.length}
+                onClick={() => onOpenMoveDialog(selectedPaths)}
+              >
+                <FolderInput size={13} />
+                移动
+              </button>
+              <button
+                type="button"
+                className="vl-capsule-pill vl-capsule-neutral"
+                disabled={!selectedPaths.length}
+                onClick={onBatchDelete}
+              >
+                <Trash2 size={13} />
+                废纸篓
+              </button>
+              <button
+                type="button"
+                className="vl-capsule-pill vl-capsule-neutral"
+                onClick={onExitSelectionMode}
+              >
+                完成
+              </button>
+            </div>
+          );
+        })()}
 
       <div className="space-list-scroll">
         {loading ? (
@@ -526,7 +550,11 @@ export function SpaceViewCatalog({
                     onClick={() => (selectionMode ? onToggleSelectPath(entry.path) : onOpenEntry(entry))}
                   >
                     {isImg ? (
-                      <img src={buildLocalMediaUrl(project.path, entry.path)} alt={entry.name} loading="lazy" />
+                      <img
+                        src={buildLocalMediaUrl(project.path, entry.path)}
+                        alt={entry.name}
+                        loading="lazy"
+                      />
                     ) : isVid ? (
                       <div className="space-grid-glyph">
                         <Film size={24} />
@@ -612,7 +640,11 @@ export function SpaceViewCatalog({
                         ) : kind === "spreadsheet" ? (
                           <FileSpreadsheet size={16} />
                         ) : kind === "media" ? (
-                          isVideoMediaExt(entry.ext) ? <Film size={16} /> : <ImageIcon size={16} />
+                          isVideoMediaExt(entry.ext) ? (
+                            <Film size={16} />
+                          ) : (
+                            <ImageIcon size={16} />
+                          )
                         ) : (
                           <FileText size={16} />
                         )}
@@ -680,7 +712,10 @@ export function SpaceViewCatalog({
       )}
 
       {/* Move to Directory Dialog */}
-      <Dialog.Root open={active && moveTargets !== null} onOpenChange={(o) => !o && !moving && onCloseMoveDialog()}>
+      <Dialog.Root
+        open={active && moveTargets !== null}
+        onOpenChange={(o) => !o && !moving && onCloseMoveDialog()}
+      >
         <Dialog.Portal>
           <Dialog.Overlay className="vl-dialog-overlay" />
           <Dialog.Content className="vl-dialog-content">
@@ -690,7 +725,9 @@ export function SpaceViewCatalog({
             </Dialog.Description>
             <div className="space-move-dir-list">
               {projectDirs.map((dir) => {
-                const insideSelection = moveTargets?.some((source) => dir === source || dir.startsWith(`${source}/`));
+                const insideSelection = moveTargets?.some(
+                  (source) => dir === source || dir.startsWith(`${source}/`)
+                );
                 const rel =
                   dir === project.path
                     ? `${project.name}（根目录）`
@@ -712,10 +749,20 @@ export function SpaceViewCatalog({
               })}
             </div>
             <div className="vl-dialog-footer">
-              <button type="button" className="vl-modal-text-btn" disabled={moving} onClick={onCloseMoveDialog}>
+              <button
+                type="button"
+                className="vl-modal-text-btn"
+                disabled={moving}
+                onClick={onCloseMoveDialog}
+              >
                 取消
               </button>
-              <button type="button" className="vl-modal-pill-btn is-primary" disabled={moving} onClick={onConfirmMove}>
+              <button
+                type="button"
+                className="vl-modal-pill-btn is-primary"
+                disabled={moving}
+                onClick={onConfirmMove}
+              >
                 {moving ? "正在移动…" : "确认移动"}
               </button>
             </div>
@@ -765,7 +812,12 @@ export function SpaceViewCatalog({
               <button type="button" className="vl-modal-text-btn" onClick={onCloseCreateModal}>
                 取消
               </button>
-              <button type="button" className="vl-modal-pill-btn is-primary" disabled={!createName.trim()} onClick={onSubmitCreate}>
+              <button
+                type="button"
+                className="vl-modal-pill-btn is-primary"
+                disabled={!createName.trim()}
+                onClick={onSubmitCreate}
+              >
                 创建
               </button>
             </div>
@@ -797,7 +849,12 @@ export function SpaceViewCatalog({
               <button type="button" className="vl-modal-text-btn" onClick={onCloseRename}>
                 取消
               </button>
-              <button type="button" className="vl-modal-pill-btn is-primary" disabled={!renameValue.trim()} onClick={onSubmitRename}>
+              <button
+                type="button"
+                className="vl-modal-pill-btn is-primary"
+                disabled={!renameValue.trim()}
+                onClick={onSubmitRename}
+              >
                 保存
               </button>
             </div>

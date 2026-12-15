@@ -38,12 +38,19 @@ async function verifyProvider(provider: ProviderInfo, timeoutMs: number) {
     cwd: tempDir,
     onPermission: async ({ toolCall, options }) => {
       const title = toolCall.title ?? "";
-      const isFixtureTool = ["veloom_get_canvas_selection", "veloom_propose_edit"].some((name) => title.includes(name));
+      const isFixtureTool = ["veloom_get_canvas_selection", "veloom_propose_edit"].some((name) =>
+        title.includes(name)
+      );
       const allow = isFixtureTool ? options.find((option) => option.kind === "allow_once") : undefined;
-      return allow ? { outcome: { outcome: "selected", optionId: allow.optionId } } : { outcome: { outcome: "cancelled" } };
+      return allow
+        ? { outcome: { outcome: "selected", optionId: allow.optionId } }
+        : { outcome: { outcome: "cancelled" } };
     },
     onStderr: (chunk) => {
-      for (const line of chunk.split("\n").map((s) => s.trim()).filter(Boolean)) {
+      for (const line of chunk
+        .split("\n")
+        .map((s) => s.trim())
+        .filter(Boolean)) {
         if (stderrLines.length < 20) stderrLines.push(line);
       }
     },
@@ -63,9 +70,12 @@ async function verifyProvider(provider: ProviderInfo, timeoutMs: number) {
   const startedAt = Date.now();
   try {
     await writeFile(filePath, `# 合成测试文档\n\n${selectedText}\n`);
-    await writeFile(canvasFile, JSON.stringify({
-      activeCanvas: { filePath, targetId, title: "合成测试文档", kind: "markdown", selectedText },
-    }));
+    await writeFile(
+      canvasFile,
+      JSON.stringify({
+        activeCanvas: { filePath, targetId, title: "合成测试文档", kind: "markdown", selectedText },
+      })
+    );
     const init = await session.connect();
     const created = await session.createSession({
       cwd: tempDir,
@@ -115,8 +125,11 @@ async function verifyProvider(provider: ProviderInfo, timeoutMs: number) {
       toolCallsCount: toolCalls.length,
       permissionsCount: permissions.length,
       mcpRoundTripVerified: Boolean(
-        mcpDraft?.draftId && mcpDraft.targetId === targetId && mcpDraft.filePath === filePath &&
-        mcpDraft.originalText === selectedText && mcpDraft.baseRevision
+        mcpDraft?.draftId &&
+          mcpDraft.targetId === targetId &&
+          mcpDraft.filePath === filePath &&
+          mcpDraft.originalText === selectedText &&
+          mcpDraft.baseRevision
       ),
       mcpDraft,
     };

@@ -1,5 +1,17 @@
 import type React from "react";
-import { Children, createContext, Fragment, isValidElement, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  Children,
+  createContext,
+  Fragment,
+  isValidElement,
+  useContext,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { ChevronDown, ChevronRight, Ellipsis } from "lucide-react";
 import {
   CascadingSubmenuPortal,
@@ -74,7 +86,8 @@ export function EditorMenu({
       if (!isWithinCascadingGroup(e.target, root.current, menuGroupId)) setOpen(false);
     };
     const onEscape = (e: KeyboardEvent) => {
-      if (e.key !== "Escape" || !root.current?.getClientRects().length || !(e.target instanceof Element)) return;
+      if (e.key !== "Escape" || !root.current?.getClientRects().length || !(e.target instanceof Element))
+        return;
       const host = root.current.closest(MENU_HOST_SELECTOR);
       if (!host || e.target.closest(MENU_HOST_SELECTOR) !== host) return;
       if (submenu.activeKey !== null) {
@@ -232,7 +245,7 @@ function MenuActionEntry({
         <CascadingSubmenuPortal
           open={expanded}
           anchorEl={triggerRef.current}
-          parentEl={useSharedCtx ? menuCtx!.popoverRef.current ?? triggerRef.current : triggerRef.current}
+          parentEl={useSharedCtx ? (menuCtx!.popoverRef.current ?? triggerRef.current) : triggerRef.current}
           groupId={groupId}
           ariaLabel={item.label}
           className="vl-menu-submenu-flyout"
@@ -429,7 +442,10 @@ export function ResponsiveToolbarActions({
       const primaryUsed = occupied(primaryW);
 
       const allPromotableTotal = widths.reduce((sum, w) => sum + occupied(w), 0);
-      if (!hasAlwaysMenu && primaryUsed + allPromotableTotal - (primaryUsed + allPromotableTotal > 0 ? gap : 0) <= available) {
+      if (
+        !hasAlwaysMenu &&
+        primaryUsed + allPromotableTotal - (primaryUsed + allPromotableTotal > 0 ? gap : 0) <= available
+      ) {
         const allKey = promotable.map((_, i) => i).join(",");
         setVisibleKey((prev) => (prev === allKey ? prev : allKey));
         return;
@@ -483,8 +499,7 @@ export function ResponsiveToolbarActions({
     const padRight = parseFloat(getComputedStyle(toolbar).paddingRight) || 0;
     const rootRect = root.getBoundingClientRect();
     const overflowsRight =
-      toolbar.scrollWidth > toolbar.clientWidth + 1 ||
-      rootRect.right > toolbarRect.right - padRight + 1.5;
+      toolbar.scrollWidth > toolbar.clientWidth + 1 || rootRect.right > toolbarRect.right - padRight + 1.5;
 
     if (!overflowsRight) return;
 
@@ -510,14 +525,20 @@ export function ResponsiveToolbarActions({
 
   const visibleSet = useMemo(() => {
     if (!visibleKey) return new Set<number>();
-    return new Set(visibleKey.split(",").map((s) => Number(s)).filter((n) => Number.isFinite(n)));
+    return new Set(
+      visibleKey
+        .split(",")
+        .map((s) => Number(s))
+        .filter((n) => Number.isFinite(n))
+    );
   }, [visibleKey]);
 
   const collapsedPromotable = promotable.filter((_, idx) => !visibleSet.has(idx));
   const menuItems = [...collapsedPromotable, ...menuOnly];
   const showMenu = menuItems.length > 0 || Boolean(extraMenuChildren);
 
-  const activeFoldedItem = collapsedPromotable.find((item) => item.active) ?? menuOnly.find((item) => item.active);
+  const activeFoldedItem =
+    collapsedPromotable.find((item) => item.active) ?? menuOnly.find((item) => item.active);
 
   const primaryNode = primary ? (
     <span ref={primaryRef} className="vl-rta-primary">

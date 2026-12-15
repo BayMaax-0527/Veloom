@@ -157,7 +157,10 @@
   font-weight: 500;
   box-shadow: var(--vl-capsule-shadow);
   pointer-events: auto;
-  transition: background 120ms ease, box-shadow 120ms ease, transform 120ms ease;
+  transition:
+    background 120ms ease,
+    box-shadow 120ms ease,
+    transform 120ms ease;
 }
 
 .jump-bottom-btn.is-streaming-pill {
@@ -367,7 +370,9 @@
   font-size: var(--vl-text-sm);
   text-align: left;
   cursor: pointer;
-  transition: border-color 120ms ease, background 120ms ease;
+  transition:
+    border-color 120ms ease,
+    background 120ms ease;
 }
 
 .elicit-option-chip:hover:not(:disabled) {

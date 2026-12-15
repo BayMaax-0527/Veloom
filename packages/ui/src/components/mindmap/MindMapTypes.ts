@@ -1,12 +1,6 @@
 import type React from "react";
 import { createContext } from "react";
-import {
-  AlignHorizontalSpaceAround,
-  GitFork,
-  ListTree,
-  Network,
-  Rows3,
-} from "lucide-react";
+import { AlignHorizontalSpaceAround, GitFork, ListTree, Network, Rows3 } from "lucide-react";
 import {
   serializeMindMapToPlaybook,
   type MindMapDocument,
@@ -69,9 +63,7 @@ export type RelationSelection = {
 };
 
 export type InteractionMode =
-  | { kind: "link"; from: string; pointer?: { x: number; y: number } }
-  | { kind: "frame" }
-  | null;
+  { kind: "link"; from: string; pointer?: { x: number; y: number } } | { kind: "frame" } | null;
 
 export type ModalDialog =
   | { kind: "url"; nodeId: string }

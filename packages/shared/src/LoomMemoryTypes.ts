@@ -3,10 +3,8 @@ import type { CoreChange } from "./LoomCoreTypes.js";
 /** Only a foreground action on a known matter may supply these reports. */
 export type MemoryKind = "correction" | "preference" | "goal" | "adopted" | "sent" | "success" | "failure";
 
-export type MemoryInput = CoreChange & (
-  | { kind: MemoryKind; text: string; proposal?: string }
-  | { kind: "undo"; entry: string }
-);
+export type MemoryInput = CoreChange &
+  ({ kind: MemoryKind; text: string; proposal?: string } | { kind: "undo"; entry: string });
 
 export interface MemoryView {
   id: string;
@@ -19,7 +17,7 @@ export interface MemoryView {
   active: boolean;
   canUndo: boolean;
   /** A later explicit instruction superseded this direction. */
-  canReassert?:boolean;
+  canReassert?: boolean;
   risk?: string;
   fromPeriod?: string;
 }

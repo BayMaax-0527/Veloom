@@ -10,12 +10,7 @@ import {
 import type { MainRuntime } from "./MainRuntime.js";
 import { veloomLogger } from "./VeloomLogger.js";
 
-export {
-  CrashReloadTracker,
-  formatErrorSummary,
-  isAllowedMainWindowUrl,
-  isBenignTransientError,
-};
+export { CrashReloadTracker, formatErrorSummary, isAllowedMainWindowUrl, isBenignTransientError };
 
 let crashGuardsInstalled = false;
 

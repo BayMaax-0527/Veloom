@@ -1,7 +1,12 @@
 /* ── Marketplace Loading Skeleton Grid ── */
 @keyframes vl-skeleton-pulse {
-  0%, 100% { opacity: 0.45; }
-  50% { opacity: 0.85; }
+  0%,
+  100% {
+    opacity: 0.45;
+  }
+  50% {
+    opacity: 0.85;
+  }
 }
 
 .vl-mp-skeleton-stage {
@@ -333,10 +338,19 @@
   white-space: nowrap;
 }
 
-.vl-json-val.is-string { color: var(--vl-syn-string); }
-.vl-json-val.is-number { color: var(--vl-syn-number); }
-.vl-json-val.is-bool { color: var(--vl-syn-keyword); }
-.vl-json-val.is-null { color: var(--vl-muted); font-style: italic; }
+.vl-json-val.is-string {
+  color: var(--vl-syn-string);
+}
+.vl-json-val.is-number {
+  color: var(--vl-syn-number);
+}
+.vl-json-val.is-bool {
+  color: var(--vl-syn-keyword);
+}
+.vl-json-val.is-null {
+  color: var(--vl-muted);
+  font-style: italic;
+}
 
 .vl-json-meta {
   color: var(--vl-muted);
@@ -510,8 +524,12 @@
   flex: none;
 }
 
-.vl-git-stats .is-add { color: var(--vl-success-ink); }
-.vl-git-stats .is-del { color: var(--vl-danger); }
+.vl-git-stats .is-add {
+  color: var(--vl-success-ink);
+}
+.vl-git-stats .is-del {
+  color: var(--vl-danger);
+}
 
 .vl-git-file-actions {
   display: inline-flex;

@@ -28,8 +28,6 @@ import {
   type SpeechRegistryMirror,
 } from "./SpeechManifest.js";
 
-
-
 export interface SpeechInstalledManifest {
   version: number;
   runtimeVersion: string;
@@ -85,7 +83,10 @@ export async function safeExtractNpmTarball(tgzPath: string, destDir: string): P
 function parseIntegrityHash(
   integrity: string | undefined,
   shasum?: string
-): { algo: "sha512" | "sha256"; encoding: "base64"; expected: string } | { algo: "sha1"; encoding: "hex"; expected: string } | null {
+):
+  | { algo: "sha512" | "sha256"; encoding: "base64"; expected: string }
+  | { algo: "sha1"; encoding: "hex"; expected: string }
+  | null {
   if (integrity) {
     const firstToken = integrity.trim().split(/\s+/)[0] ?? "";
     if (firstToken.startsWith("sha512-") && firstToken.length > 16) {
@@ -158,7 +159,9 @@ export class SpeechInstaller {
     const nativePkg = resolvePlatformPackageName(this.platform, this.arch);
     const [jsOk, nativeOk, vadOk, tokensOk, modelOk, installedBytes, manifest] = await Promise.all([
       fileExists(join(paths.jsPackageDir, "sherpa-onnx.js")),
-      paths.nativePackageDir ? fileExists(join(paths.nativePackageDir, "sherpa-onnx.node")) : Promise.resolve(false),
+      paths.nativePackageDir
+        ? fileExists(join(paths.nativePackageDir, "sherpa-onnx.node"))
+        : Promise.resolve(false),
       fileExists(paths.sileroVadPath),
       fileExists(paths.senseVoiceTokensPath),
       fileExists(paths.senseVoiceModelPath),
@@ -194,8 +197,7 @@ export class SpeechInstaller {
         approxBytes: spec.sizeBytes,
         officialUrl: `${this.officialMirror.hfBaseUrl}/${spec.repoId}/resolve/main/${spec.fileName}`,
         integrityType: "SHA-256" as const,
-        installed:
-          spec.id === "silero_vad" ? vadOk : spec.id === "sensevoice_tokens" ? tokensOk : modelOk,
+        installed: spec.id === "silero_vad" ? vadOk : spec.id === "sensevoice_tokens" ? tokensOk : modelOk,
       })),
     ];
 
@@ -224,10 +226,10 @@ export class SpeechInstaller {
       signal.addEventListener("abort", onParentAbort, { once: true });
       const timer = setTimeout(() => controller.abort(), 3200);
       try {
-        const res = await this.fetchImpl(
-          `${mirror.npmBaseUrl}/sherpa-onnx-node/${this.runtimeVersion}`,
-          { method: "HEAD", signal: controller.signal }
-        );
+        const res = await this.fetchImpl(`${mirror.npmBaseUrl}/sherpa-onnx-node/${this.runtimeVersion}`, {
+          method: "HEAD",
+          signal: controller.signal,
+        });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         return mirror.id;
       } finally {
@@ -246,7 +248,13 @@ export class SpeechInstaller {
     packageName: string,
     mirrors: readonly SpeechRegistryMirror[],
     signal: AbortSignal
-  ): Promise<{ tarballUrl: string; integrity?: string; shasum?: string; sourceLabel: string; sizeHint?: number }> {
+  ): Promise<{
+    tarballUrl: string;
+    integrity?: string;
+    shasum?: string;
+    sourceLabel: string;
+    sizeHint?: number;
+  }> {
     let lastErr: Error | null = null;
     for (const mirror of mirrors) {
       const url = `${mirror.npmBaseUrl.replace(/\/+$/, "")}/${packageName}/${this.runtimeVersion}`;
@@ -270,14 +278,19 @@ export class SpeechInstaller {
           integrity: json.dist?.integrity,
           shasum: json.dist?.shasum,
           sourceLabel: mirror.id === "mirror" ? "npmmirror 镜像" : "npm 官方源",
-          sizeHint: typeof json.dist?.unpackedSize === "number" ? Math.round(json.dist.unpackedSize * 0.45) : undefined,
+          sizeHint:
+            typeof json.dist?.unpackedSize === "number"
+              ? Math.round(json.dist.unpackedSize * 0.45)
+              : undefined,
         };
       } catch (err) {
         if (signal.aborted) throw err;
         lastErr = err instanceof Error ? err : new Error(String(err));
       }
     }
-    throw new Error(`无法从官方源拉取 ${packageName}@${this.runtimeVersion} 元数据：${lastErr?.message ?? "网络不可达"}`);
+    throw new Error(
+      `无法从官方源拉取 ${packageName}@${this.runtimeVersion} 元数据：${lastErr?.message ?? "网络不可达"}`
+    );
   }
 
   private async streamDownloadFile(params: {
@@ -307,9 +320,7 @@ export class SpeechInstaller {
         if (!params.expectedSha256Hex && !integrity) {
           throw new Error("缺少下载文件完整性校验摘要，已中止下载");
         }
-        const hash = params.expectedSha256Hex
-          ? createHash("sha256")
-          : createHash(integrity!.algo);
+        const hash = params.expectedSha256Hex ? createHash("sha256") : createHash(integrity!.algo);
 
         let streamErr: Error | null = null;
         const out = createWriteStream(partPath);
@@ -383,7 +394,8 @@ export class SpeechInstaller {
             throw new Error(`SHA-256 校验未通过（文件可能损坏或被篡改）`);
           }
         } else if (integrity && hash) {
-          const actual = integrity.encoding === "hex" ? hash.digest("hex").toLowerCase() : hash.digest("base64");
+          const actual =
+            integrity.encoding === "hex" ? hash.digest("hex").toLowerCase() : hash.digest("base64");
           if (actual !== integrity.expected) {
             await rm(partPath, { force: true }); // iron-rule-3-allow: atomic-temp
             if (attemptBytes > 0) params.onChunk(-attemptBytes, candidate.sourceLabel);
@@ -421,8 +433,7 @@ export class SpeechInstaller {
     this.activeController = controller;
     this.lastError = null;
     const paths = this.getPaths();
-    const expectedTotal =
-      ESTIMATED_RUNTIME_BYTES + this.modelFiles.reduce((sum, f) => sum + f.sizeBytes, 0);
+    const expectedTotal = ESTIMATED_RUNTIME_BYTES + this.modelFiles.reduce((sum, f) => sum + f.sizeBytes, 0);
     let downloadedTotal = 0;
     const startedAt = Date.now();
     let lastEmitAt = 0;
@@ -458,8 +469,7 @@ export class SpeechInstaller {
         await mkdir(paths.vadDir, { recursive: true });
 
         emit({ state: "downloading", currentItem: "正在检测最快官方下载源…" }, true);
-        const fastest =
-          source === "auto" ? await this.probeFastestMirror(controller.signal) : undefined;
+        const fastest = source === "auto" ? await this.probeFastestMirror(controller.signal) : undefined;
         const mirrors =
           source === "official"
             ? [this.officialMirror, this.cnMirror]
@@ -471,8 +481,12 @@ export class SpeechInstaller {
 
         const chosenMirrors =
           mirrors[0].id === "mirror"
-            ? orderMirrorsByPreference("mirror").map((m) => (m.id === "mirror" ? this.cnMirror : this.officialMirror))
-            : orderMirrorsByPreference("official").map((m) => (m.id === "mirror" ? this.cnMirror : this.officialMirror));
+            ? orderMirrorsByPreference("mirror").map((m) =>
+                m.id === "mirror" ? this.cnMirror : this.officialMirror
+              )
+            : orderMirrorsByPreference("official").map((m) =>
+                m.id === "mirror" ? this.cnMirror : this.officialMirror
+              );
         const activeLabel = chosenMirrors[0].label;
 
         // 1. Download & extract official sherpa-onnx-node JS + platform native binary packages
@@ -482,7 +496,14 @@ export class SpeechInstaller {
         ];
 
         for (const pkg of runtimePkgs) {
-          emit({ state: "downloading", currentItem: `正在获取 ${pkg.name}@${this.runtimeVersion}…`, sourceLabel: activeLabel }, true);
+          emit(
+            {
+              state: "downloading",
+              currentItem: `正在获取 ${pkg.name}@${this.runtimeVersion}…`,
+              sourceLabel: activeLabel,
+            },
+            true
+          );
           const meta = await this.fetchNpmPackageMeta(pkg.name, chosenMirrors, controller.signal);
           const tgzPath = join(paths.tmpDir, `${pkg.name}-${this.runtimeVersion}.tgz`);
           await this.streamDownloadFile({
@@ -493,10 +514,21 @@ export class SpeechInstaller {
             signal: controller.signal,
             onChunk: (delta, srcLabel) => {
               downloadedTotal += delta;
-              emit({ state: "downloading", currentItem: `正在下载运行时 ${pkg.name}`, sourceLabel: srcLabel });
+              emit({
+                state: "downloading",
+                currentItem: `正在下载运行时 ${pkg.name}`,
+                sourceLabel: srcLabel,
+              });
             },
           });
-          emit({ state: "extracting", currentItem: `正在解压并校验 ${pkg.name}…`, sourceLabel: meta.sourceLabel }, true);
+          emit(
+            {
+              state: "extracting",
+              currentItem: `正在解压并校验 ${pkg.name}…`,
+              sourceLabel: meta.sourceLabel,
+            },
+            true
+          );
           await this.extractTarGz(tgzPath, pkg.destDir);
           await rm(tgzPath, { force: true }); // iron-rule-3-allow: atomic-temp
         }
@@ -508,7 +540,10 @@ export class SpeechInstaller {
               ? join(paths.vadDir, spec.fileName)
               : join(paths.senseVoiceDir, spec.fileName);
           const tmpFile = join(paths.tmpDir, spec.fileName);
-          emit({ state: "downloading", currentItem: `正在下载 ${spec.label}…`, sourceLabel: activeLabel }, true);
+          emit(
+            { state: "downloading", currentItem: `正在下载 ${spec.label}…`, sourceLabel: activeLabel },
+            true
+          );
           const usedSource = await this.streamDownloadFile({
             urls: buildModelCandidateUrls(spec, chosenMirrors),
             destPath: tmpFile,

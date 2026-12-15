@@ -13,7 +13,7 @@ export interface DeliveryIssue {
   expiresAt?: string;
 }
 
-export type DeliveryBatch = Omit<DeliveryIssue,"reviewId"> & { reviewIds: string[] };
+export type DeliveryBatch = Omit<DeliveryIssue, "reviewId"> & { reviewIds: string[] };
 export interface DeliveryBatchResult {
   reviewId: string;
   receipt?: DeliveryReceipt;
@@ -35,8 +35,16 @@ export interface DeliveryReview {
   expiresAt: string;
 }
 
-export type DeliveryStatus = "authorized" | "attempting" | "accepted" | "verified" |
-  "unknown" | "rejected" | "expired" | "revoked" | "changed";
+export type DeliveryStatus =
+  | "authorized"
+  | "attempting"
+  | "accepted"
+  | "verified"
+  | "unknown"
+  | "rejected"
+  | "expired"
+  | "revoked"
+  | "changed";
 
 /** Derived at read time. References are usable only on this exact current matter revision. */
 export interface DeliveryImpact {
@@ -46,11 +54,11 @@ export interface DeliveryImpact {
     after: string;
     relation: "correction" | "revision" | "uncertain";
     /** Other judgments must share the precise original version and field. */
-    context?: {id:string;revision:number};
+    context?: { id: string; revision: number };
     /** A signed derived result can be wrong even after correcting the stated base. */
     rate?: string;
     derivedOnly?: true;
-    remedy?: {ticket:string;status:"verified"|"pending"};
+    remedy?: { ticket: string; status: "verified" | "pending" };
   }>;
   attachment?: "unverified";
 }
@@ -71,7 +79,7 @@ export interface DeliveryReceipt {
   matchingRevision?: number;
   impact?: DeliveryImpact;
   /** Present only for a permanently closed, claimed reply that never reached submission. */
-  amendment?: { reviewRevision?:number };
+  amendment?: { reviewRevision?: number };
 }
 
 export interface LoomDeliveryBridge {

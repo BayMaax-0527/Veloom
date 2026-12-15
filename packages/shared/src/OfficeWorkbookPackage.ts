@@ -8,8 +8,12 @@ const SPREADSHEET_TYPE = "application/vnd.openxmlformats-officedocument.spreadsh
 const serializer = new XMLSerializer();
 
 export function children(parent: Element, name?: string): Element[] {
-  return Array.from(parent.childNodes).filter((node): node is Element =>
-    node.nodeType === 1 && (!name || ((node as Element).localName === name && (node as Element).namespaceURI === parent.namespaceURI)));
+  return Array.from(parent.childNodes).filter(
+    (node): node is Element =>
+      node.nodeType === 1 &&
+      (!name ||
+        ((node as Element).localName === name && (node as Element).namespaceURI === parent.namespaceURI))
+  );
 }
 
 export function elements(parent: Element, name: string): Element[] {
@@ -17,7 +21,10 @@ export function elements(parent: Element, name: string): Element[] {
 }
 
 export function element(parent: Element, name: string): Element {
-  return parent.ownerDocument.createElementNS(parent.namespaceURI, parent.prefix ? parent.prefix + ":" + name : name);
+  return parent.ownerDocument.createElementNS(
+    parent.namespaceURI,
+    parent.prefix ? parent.prefix + ":" + name : name
+  );
 }
 
 export function append(parent: Element, name: string): Element {
@@ -29,8 +36,13 @@ export function remove(node: Node): void {
 }
 
 function parse(xml: string): Document {
-  const fail = (message: string) => { throw new Error(`无法读取 Excel XML：${message}`); };
-  return new DOMParser({ errorHandler: { warning: fail, error: fail, fatalError: fail } }).parseFromString(xml, "application/xml");
+  const fail = (message: string) => {
+    throw new Error(`无法读取 Excel XML：${message}`);
+  };
+  return new DOMParser({ errorHandler: { warning: fail, error: fail, fatalError: fail } }).parseFromString(
+    xml,
+    "application/xml"
+  );
 }
 
 function relPath(path: string): string {
@@ -71,10 +83,19 @@ export class OfficeWorkbookPackage {
     const rootRels = zip.file("_rels/.rels");
     if (!rootRels) throw new Error("Excel 工作簿缺少文档关系");
     const root = parse(await readBoundedZipText(rootRels, tracker)).documentElement;
-    const workbookRel = children(root, "Relationship").find((r) => r.getAttribute("Type")?.endsWith("/officeDocument"));
+    const workbookRel = children(root, "Relationship").find((r) =>
+      r.getAttribute("Type")?.endsWith("/officeDocument")
+    );
     if (!workbookRel) throw new Error("Excel 文件缺少工作簿");
-    const properties = children(root, "Relationship").find((r) => r.getAttribute("Type")?.endsWith("/extended-properties"));
-    const book = new OfficeWorkbookPackage(zip, targetPath("", workbookRel), properties && targetPath("", properties), tracker);
+    const properties = children(root, "Relationship").find((r) =>
+      r.getAttribute("Type")?.endsWith("/extended-properties")
+    );
+    const book = new OfficeWorkbookPackage(
+      zip,
+      targetPath("", workbookRel),
+      properties && targetPath("", properties),
+      tracker
+    );
     const workbook = await book.xml(book.path);
     const rels = await book.xml(relPath(book.path));
     for (const entry of elements(workbook, "sheet")) {
@@ -102,7 +123,9 @@ export class OfficeWorkbookPackage {
   }
 
   private relationship(entry: Element, rels: Element): Element {
-    const id = Array.from(entry.attributes).find((a) => a.localName === "id" && a.namespaceURI?.endsWith("/relationships"))?.value;
+    const id = Array.from(entry.attributes).find(
+      (a) => a.localName === "id" && a.namespaceURI?.endsWith("/relationships")
+    )?.value;
     const rel = children(rels, "Relationship").find((r) => r.getAttribute("Id") === id);
     if (!rel || rel.getAttribute("TargetMode") === "External") throw new Error("Excel 部件关系无效");
     return rel;
@@ -127,7 +150,10 @@ export class OfficeWorkbookPackage {
     this.changed(relPath(owner));
     const types = await this.xml("[Content_Types].xml");
     const override = children(types, "Override").find((item) => item.getAttribute("PartName") === "/" + path);
-    if (override) { remove(override); this.changed("[Content_Types].xml"); }
+    if (override) {
+      remove(override);
+      this.changed("[Content_Types].xml");
+    }
   }
 
   private async attach(path: string, xml: string, type: "styles" | "worksheet"): Promise<Element> {
@@ -137,7 +163,9 @@ export class OfficeWorkbookPackage {
     const usedIds = new Set(children(rels, "Relationship").map((rel) => rel.getAttribute("Id")));
     let n = 1;
     while (usedIds.has("rId" + n)) n++;
-    const worksheetType = children(rels, "Relationship").find((r) => r.getAttribute("Type")?.endsWith("/worksheet"))?.getAttribute("Type");
+    const worksheetType = children(rels, "Relationship")
+      .find((r) => r.getAttribute("Type")?.endsWith("/worksheet"))
+      ?.getAttribute("Type");
     const relationshipPrefix = worksheetType?.replace(/\/worksheet$/, "") ?? REL;
     const rel = append(rels, "Relationship");
     rel.setAttribute("Id", "rId" + n);
@@ -157,13 +185,22 @@ export class OfficeWorkbookPackage {
     const entries = children(sheets, "sheet");
     let id = entries.reduce((max, entry) => Math.max(max, Number(entry.getAttribute("sheetId"))), 0) + 1;
     let path: string;
-    do { path = posix.join(posix.dirname(this.path), "worksheets", "sheet" + id++ + ".xml"); }
-    while (this.zip.file(path) || this.documents.has(path));
-    const rel = await this.attach(path, `<worksheet xmlns="${workbook.namespaceURI}"><sheetData/></worksheet>`, "worksheet");
+    do {
+      path = posix.join(posix.dirname(this.path), "worksheets", "sheet" + id++ + ".xml");
+    } while (this.zip.file(path) || this.documents.has(path));
+    const rel = await this.attach(
+      path,
+      `<worksheet xmlns="${workbook.namespaceURI}"><sheetData/></worksheet>`,
+      "worksheet"
+    );
     const entry = append(sheets, "sheet");
     entry.setAttribute("name", name);
     entry.setAttribute("sheetId", String(id - 1));
-    entry.setAttributeNS(rel.getAttribute("Type")!.replace(/\/worksheet$/, ""), "r:id", rel.getAttribute("Id")!);
+    entry.setAttributeNS(
+      rel.getAttribute("Type")!.replace(/\/worksheet$/, ""),
+      "r:id",
+      rel.getAttribute("Id")!
+    );
     this.changed(this.path);
     await this.updateSheetTitles(name);
     const sheet = { name, path, entry };
@@ -195,8 +232,11 @@ export class OfficeWorkbookPackage {
       if (!countNode) return;
       const count = Number(countNode.textContent);
       const group = labels.slice(offset, offset + count);
-      const isWorksheets = pairs[i].textContent === "Worksheets" ||
-        (count === this.sheets.length && group.length > 0 && group.every((label, n) => label.textContent === this.sheets[n].name));
+      const isWorksheets =
+        pairs[i].textContent === "Worksheets" ||
+        (count === this.sheets.length &&
+          group.length > 0 &&
+          group.every((label, n) => label.textContent === this.sheets[n].name));
       if (isWorksheets) {
         if (oldName) {
           const label = group.find((item) => item.textContent === oldName);
@@ -218,24 +258,48 @@ export class OfficeWorkbookPackage {
 
   async styles(): Promise<{ root: Element; path: string }> {
     const rels = await this.xml(relPath(this.path));
-    const existing = children(rels, "Relationship").find((rel) => rel.getAttribute("Type")?.endsWith("/styles"));
+    const existing = children(rels, "Relationship").find((rel) =>
+      rel.getAttribute("Type")?.endsWith("/styles")
+    );
     if (existing) {
       const path = targetPath(this.path, existing);
       const root = await this.xml(path);
-      const order = ["numFmts", "fonts", "fills", "borders", "cellStyleXfs", "cellXfs", "cellStyles", "dxfs", "tableStyles", "colors", "extLst"];
-      for (const [type, child] of [["fonts", "font"], ["cellXfs", "xf"]]) {
+      const order = [
+        "numFmts",
+        "fonts",
+        "fills",
+        "borders",
+        "cellStyleXfs",
+        "cellXfs",
+        "cellStyles",
+        "dxfs",
+        "tableStyles",
+        "colors",
+        "extLst",
+      ];
+      for (const [type, child] of [
+        ["fonts", "font"],
+        ["cellXfs", "xf"],
+      ]) {
         if (children(root, type).length) continue;
         const group = element(root, type);
         group.setAttribute("count", "1");
         append(group, child);
-        root.insertBefore(group, children(root).find((c) => order.indexOf(c.localName) > order.indexOf(type)) ?? null);
+        root.insertBefore(
+          group,
+          children(root).find((c) => order.indexOf(c.localName) > order.indexOf(type)) ?? null
+        );
         this.changed(path);
       }
       return { root, path };
     }
     const ns = (await this.xml(this.path)).namespaceURI;
     const path = posix.join(posix.dirname(this.path), "styles.xml");
-    await this.attach(path, `<styleSheet xmlns="${ns}"><fonts count="1"><font/></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border/></borders><cellStyleXfs count="1"><xf/></cellStyleXfs><cellXfs count="1"><xf xfId="0"/></cellXfs></styleSheet>`, "styles");
+    await this.attach(
+      path,
+      `<styleSheet xmlns="${ns}"><fonts count="1"><font/></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border/></borders><cellStyleXfs count="1"><xf/></cellStyleXfs><cellXfs count="1"><xf xfId="0"/></cellXfs></styleSheet>`,
+      "styles"
+    );
     return { root: await this.xml(path), path };
   }
 
@@ -261,7 +325,17 @@ export class OfficeWorkbookPackage {
     let calc = children(workbook, "calcPr")[0];
     if (!calc) {
       calc = element(workbook, "calcPr");
-      const following = new Set(["oleSize", "customWorkbookViews", "pivotCaches", "smartTagPr", "smartTagTypes", "webPublishing", "fileRecoveryPr", "webPublishObjects", "extLst"]);
+      const following = new Set([
+        "oleSize",
+        "customWorkbookViews",
+        "pivotCaches",
+        "smartTagPr",
+        "smartTagTypes",
+        "webPublishing",
+        "fileRecoveryPr",
+        "webPublishObjects",
+        "extLst",
+      ]);
       workbook.insertBefore(calc, children(workbook).find((c) => following.has(c.localName)) ?? null);
     }
     calc.setAttribute("fullCalcOnLoad", "1");
@@ -269,7 +343,8 @@ export class OfficeWorkbookPackage {
   }
 
   async buffer(): Promise<Buffer> {
-    for (const path of this.dirty) this.zip.file(path, serializer.serializeToString(this.documents.get(path)!));
+    for (const path of this.dirty)
+      this.zip.file(path, serializer.serializeToString(this.documents.get(path)!));
     return this.zip.generateAsync({ type: "nodebuffer", compression: "DEFLATE" });
   }
 }

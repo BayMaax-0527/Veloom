@@ -3,7 +3,12 @@ import { readFile, realpath, rename, stat, unlink, writeFile } from "node:fs/pro
 import { dirname, extname, join } from "node:path";
 import { withPathWriteLock } from "./DirectoryWriteLock.js";
 import { elements, OfficeWorkbookPackage, type SheetPart } from "./OfficeWorkbookPackage.js";
-import { loadBoundedOfficeZip, MAX_OFFICE_ARCHIVE_BYTES, readBoundedZipText, type ZipByteTracker } from "./SafeOfficeZip.js";
+import {
+  loadBoundedOfficeZip,
+  MAX_OFFICE_ARCHIVE_BYTES,
+  readBoundedZipText,
+  type ZipByteTracker,
+} from "./SafeOfficeZip.js";
 import { WorkbookStyles, WorksheetCells } from "./OfficeWorksheetCells.js";
 import { deleteRows, updateStructuralFormulas } from "./OfficeWorksheetStructure.js";
 
@@ -49,7 +54,10 @@ export interface XlsxInPlaceEditResult {
 }
 
 function sanitizeSheetName(raw: string): string {
-  const cleaned = raw.replace(/[\\/?*[\]:]/g, " ").trim().slice(0, 31);
+  const cleaned = raw
+    .replace(/[\\/?*[\]:]/g, " ")
+    .trim()
+    .slice(0, 31);
   return cleaned || "Sheet1";
 }
 
@@ -67,10 +75,7 @@ async function writeBufferAtomically(targetPath: string, data: Buffer): Promise<
 /**
  * Edits existing worksheet parts while preserving the workbook package and its relationships.
  */
-export async function editXlsxInPlace(
-  filePath: string,
-  ops: XlsxEditOp[]
-): Promise<XlsxInPlaceEditResult> {
+export async function editXlsxInPlace(filePath: string, ops: XlsxEditOp[]): Promise<XlsxInPlaceEditResult> {
   if (extname(filePath).toLowerCase() !== ".xlsx") {
     throw new Error("原地修改仅支持 .xlsx 工作簿格式");
   }
@@ -84,7 +89,9 @@ export async function editXlsxInPlace(
 async function editXlsxLocked(filePath: string, ops: XlsxEditOp[]): Promise<XlsxInPlaceEditResult> {
   const info = await stat(filePath);
   if (info.size > MAX_OFFICE_ARCHIVE_BYTES) {
-    throw new Error(`Excel 文件体积过大（${Math.round(info.size / (1024 * 1024))} MB），超出 32 MB 原地编辑安全上限`);
+    throw new Error(
+      `Excel 文件体积过大（${Math.round(info.size / (1024 * 1024))} MB），超出 32 MB 原地编辑安全上限`
+    );
   }
   const workbook = await OfficeWorkbookPackage.load(await readFile(filePath));
   const catalog = await workbook.xml(workbook.path);
@@ -102,7 +109,11 @@ async function editXlsxLocked(filePath: string, ops: XlsxEditOp[]): Promise<Xlsx
   const summaryParts: string[] = [];
 
   const validateName = (name: string, current?: Element) => {
-    if (elements(catalog, "sheet").some((s) => s !== current && s.getAttribute("name")?.toLowerCase() === name.toLowerCase())) {
+    if (
+      elements(catalog, "sheet").some(
+        (s) => s !== current && s.getAttribute("name")?.toLowerCase() === name.toLowerCase()
+      )
+    ) {
       throw new Error(`工作表「${name}」已存在`);
     }
     if (/^'|'$/.test(name) || name.toLowerCase() === "history") throw new Error(`无效的工作表名：${name}`);
@@ -129,11 +140,16 @@ async function editXlsxLocked(filePath: string, ops: XlsxEditOp[]): Promise<Xlsx
     }
 
     const sheet = workbook.sheets.find((s) => s.name === op.sheet);
-    if (!sheet) throw new Error(`未找到工作表「${op.sheet}」（当前工作表：${workbook.sheets.map((s) => s.name).join("、") || "无"}）`);
+    if (!sheet)
+      throw new Error(
+        `未找到工作表「${op.sheet}」（当前工作表：${workbook.sheets.map((s) => s.name).join("、") || "无"}）`
+      );
     if (op.op === "set_cell" || op.op === "append_rows") {
       const cells = await cellsOf(sheet);
       if (op.op === "set_cell") {
-        const addr = String(op.cell ?? "").trim().toUpperCase();
+        const addr = String(op.cell ?? "")
+          .trim()
+          .toUpperCase();
         cells.setCell(addr, op.value, op.formula);
         summaryParts.push(`${sheet.name}!${addr}`);
       } else {
@@ -154,7 +170,8 @@ async function editXlsxLocked(filePath: string, ops: XlsxEditOp[]): Promise<Xlsx
     } else if (op.op === "delete_rows") {
       const startRow = Math.floor(Number(op.startRow));
       const count = Math.max(1, Math.floor(Number(op.count ?? 1)));
-      if (!Number.isSafeInteger(startRow) || startRow < 1) throw new Error("delete_rows 需要有效的 1-based startRow");
+      if (!Number.isSafeInteger(startRow) || startRow < 1)
+        throw new Error("delete_rows 需要有效的 1-based startRow");
       if (!Number.isSafeInteger(count)) throw new Error("delete_rows 需要有效的行数");
       await updateStructuralFormulas(workbook, sheet, { startRow, count });
       await deleteRows(workbook, sheet, { startRow, count });
@@ -327,8 +344,10 @@ export function replaceTextInWordXml(
     let lastPos = 0;
     for (let i = 0; i < nodes.length; i += 1) {
       out += paraXml.slice(lastPos, nodes[i].start);
-      out += nodeTexts[i] === nodes[i].text ? paraXml.slice(nodes[i].start, nodes[i].end)
-        : formatWtElement(nodes[i].openTag, nodeTexts[i]);
+      out +=
+        nodeTexts[i] === nodes[i].text
+          ? paraXml.slice(nodes[i].start, nodes[i].end)
+          : formatWtElement(nodes[i].openTag, nodeTexts[i]);
       lastPos = nodes[i].end;
     }
     out += paraXml.slice(lastPos);
@@ -336,7 +355,8 @@ export function replaceTextInWordXml(
   }
 
   // These runs occupy a position in the visible document even without a w:t child.
-  const boundary = /(<w:(?:tab|ptab|br|cr|sym|drawing|pict|object|fldChar|instrText|footnoteReference|endnoteReference|noBreakHyphen|softHyphen)\b[^>]*>)/g;
+  const boundary =
+    /(<w:(?:tab|ptab|br|cr|sym|drawing|pict|object|fldChar|instrText|footnoteReference|endnoteReference|noBreakHyphen|softHyphen)\b[^>]*>)/g;
   const processBalancedParagraphs = (source: string): string => {
     const tagRe = /<(\/?)w:p(?:\s[^>]*)?>/g;
     let out = "";
@@ -392,7 +412,10 @@ export function replaceTextInWordXml(
         .map((part, i) => (i % 2 ? part : replaceRunGroup(part)))
         .join("");
       if (placeholders.length > 0) {
-        replaced = replaced.replace(/<w:drawing data-veloom-txbx="(\d+)"\/>/g, (_m, i) => placeholders[Number(i)] ?? "");
+        replaced = replaced.replace(
+          /<w:drawing data-veloom-txbx="(\d+)"\/>/g,
+          (_m, i) => placeholders[Number(i)] ?? ""
+        );
       }
       out += `${openTag}${replaced}${closeTag}`;
       cursor = endTagEnd;
@@ -404,9 +427,7 @@ export function replaceTextInWordXml(
 }
 
 function buildWordParagraphXml(text: string, headingLevel?: 1 | 2 | 3): string {
-  const pPr = headingLevel
-    ? `<w:pPr><w:pStyle w:val="Heading${headingLevel}"/></w:pPr>`
-    : "";
+  const pPr = headingLevel ? `<w:pPr><w:pStyle w:val="Heading${headingLevel}"/></w:pPr>` : "";
   const lines = text.split(/\r?\n/);
   const runs = lines
     .map((line, idx) => {
@@ -422,10 +443,7 @@ function buildWordParagraphXml(text: string, headingLevel?: 1 | 2 | 3): string {
  * Edits an existing `.docx` document in place while preserving original
  * styles, templates, headers/footers, embedded images, and tables.
  */
-export async function editDocxInPlace(
-  filePath: string,
-  ops: DocxEditOp[]
-): Promise<DocxInPlaceEditResult> {
+export async function editDocxInPlace(filePath: string, ops: DocxEditOp[]): Promise<DocxInPlaceEditResult> {
   if (extname(filePath).toLowerCase() !== ".docx") {
     throw new Error("原地修改仅支持 .docx Word 文档格式（旧版 .doc 请先转为 .docx）");
   }
@@ -439,7 +457,9 @@ export async function editDocxInPlace(
 async function editDocxLocked(filePath: string, ops: DocxEditOp[]): Promise<DocxInPlaceEditResult> {
   const info = await stat(filePath);
   if (info.size > MAX_OFFICE_ARCHIVE_BYTES) {
-    throw new Error(`Word 文档体积过大（${Math.round(info.size / (1024 * 1024))} MB），超出 32 MB 原地编辑安全上限`);
+    throw new Error(
+      `Word 文档体积过大（${Math.round(info.size / (1024 * 1024))} MB），超出 32 MB 原地编辑安全上限`
+    );
   }
   const rawBuf = await readFile(filePath);
   const zip = await loadBoundedOfficeZip(rawBuf);
@@ -452,9 +472,7 @@ async function editDocxLocked(filePath: string, ops: DocxEditOp[]): Promise<Docx
   const xmlCache = new Map<string, string>();
   xmlCache.set("word/document.xml", await readBoundedZipText(docEntry, tracker));
 
-  const headerFooterPaths = Object.keys(zip.files).filter((p) =>
-    /^word\/(header|footer)\d*\.xml$/i.test(p)
-  );
+  const headerFooterPaths = Object.keys(zip.files).filter((p) => /^word\/(header|footer)\d*\.xml$/i.test(p));
   for (const hfPath of headerFooterPaths) {
     const f = zip.file(hfPath);
     if (f) xmlCache.set(hfPath, await readBoundedZipText(f, tracker));
@@ -513,10 +531,7 @@ async function editDocxLocked(filePath: string, ops: DocxEditOp[]): Promise<Docx
       );
       const trailingSectIdx = beforeBodyClose.indexOf("<w:sectPr", Math.max(0, lastBlockClose));
       const insertAt = trailingSectIdx >= 0 ? trailingSectIdx : bodyCloseIdx;
-      xmlCache.set(
-        "word/document.xml",
-        `${docXml.slice(0, insertAt)}${paraXml}${docXml.slice(insertAt)}`
-      );
+      xmlCache.set("word/document.xml", `${docXml.slice(0, insertAt)}${paraXml}${docXml.slice(insertAt)}`);
       appendedParagraphs += 1;
       continue;
     }

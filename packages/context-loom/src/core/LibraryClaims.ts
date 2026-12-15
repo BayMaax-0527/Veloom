@@ -9,17 +9,32 @@ export type LibraryClaim = {
   time: number;
 };
 
-const kinds = new Set(["fact", "request", "decision", "open", "idea", "change", "correction", "result", "appointment"]);
+const kinds = new Set([
+  "fact",
+  "request",
+  "decision",
+  "open",
+  "idea",
+  "change",
+  "correction",
+  "result",
+  "appointment",
+]);
 
-export const line = (text: string) => text.replace(/[\u0000-\u001f\u007f\u200b-\u200f\u202a-\u202e\u2066-\u2069]/g, " ")
-  .replace(/\s+/g, " ").trim();
+export const line = (text: string) =>
+  text
+    .replace(/[\u0000-\u001f\u007f\u200b-\u200f\u202a-\u202e\u2066-\u2069]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
 export const normal = (text: string) => line(text.normalize("NFKC")).toLowerCase();
 const identity = (text: string) => normal(text).replace(/\s+/g, "");
 // An original may itself contain a task list, embedded image, code or link.
 // The library presents its content as text without turning it into active Markdown.
 export function inline(text: string) {
-  return line(text).replace(/[\\[\]*_~\x60|<>{}#]/g, "\\$&")
-    .replace(/^(?:[-+>!]|\d+[.)])(?= )/, "\\$&").replace(/&(?=[#a-zA-Z\d]+;)/g, "&amp;");
+  return line(text)
+    .replace(/[\\[\]*_~\x60|<>{}#]/g, "\\$&")
+    .replace(/^(?:[-+>!]|\d+[.)])(?= )/, "\\$&")
+    .replace(/&(?=[#a-zA-Z\d]+;)/g, "&amp;");
 }
 
 export function scopeKey(source: LibraryHistory) {
@@ -52,10 +67,25 @@ export function references(refs: readonly LibraryReference[]) {
 
 function literal(source: LibraryHistory, e: EvidenceView, now: number) {
   const { record, scope } = source;
-  return !!(scope.trim() && record.id && line(record.topic) && e.id && e.origin && e.source && e.version &&
-    kinds.has(e.type) && e.value.trim() && e.quote.trim() && e.attribute.trim() && e.quote.length <= 800 &&
-    Number.isSafeInteger(e.start) && e.start >= 0 && e.end === e.start + e.quote.length &&
-    [e.subject, e.value, e.effective].every(field => e.quote.includes(field)) && Date.parse(e.when) <= now);
+  return !!(
+    scope.trim() &&
+    record.id &&
+    line(record.topic) &&
+    e.id &&
+    e.origin &&
+    e.source &&
+    e.version &&
+    kinds.has(e.type) &&
+    e.value.trim() &&
+    e.quote.trim() &&
+    e.attribute.trim() &&
+    e.quote.length <= 800 &&
+    Number.isSafeInteger(e.start) &&
+    e.start >= 0 &&
+    e.end === e.start + e.quote.length &&
+    [e.subject, e.value, e.effective].every((field) => e.quote.includes(field)) &&
+    Date.parse(e.when) <= now
+  );
 }
 
 /** S1 verified these offsets in a particular original. A stale or mismatched
@@ -65,14 +95,26 @@ export function verifiedSources(sources: readonly LibrarySource[], now: number):
   const normalized = new Map<string, string>();
   for (const source of sources) {
     const { record } = source;
-    const evidence = record.evidence.filter(e => {
+    const evidence = record.evidence.filter((e) => {
       if (!literal(source, e, now)) return false;
       const o = source.originals.get(e.origin);
-      if (!(o && o.id === e.origin && o.domain === record.domain && o.when === e.when &&
-        o.version === e.version && o.source === e.source && o.actor === e.actor &&
-        o.locator === e.locator && o.title === e.title && Date.parse(o.collected) <= now &&
-        o.text.slice(e.start, e.end) === e.quote)) return false;
-      return [record.topic, record.group, record.period].every(value => {
+      if (
+        !(
+          o &&
+          o.id === e.origin &&
+          o.domain === record.domain &&
+          o.when === e.when &&
+          o.version === e.version &&
+          o.source === e.source &&
+          o.actor === e.actor &&
+          o.locator === e.locator &&
+          o.title === e.title &&
+          Date.parse(o.collected) <= now &&
+          o.text.slice(e.start, e.end) === e.quote
+        )
+      )
+        return false;
+      return [record.topic, record.group, record.period].every((value) => {
         if (o.text.includes(value) || o.title.includes(value)) return true;
         // S1 groups equivalent spellings after per-block literal verification.
         // The group's display form can come from a different original.
@@ -88,11 +130,12 @@ export function verifiedSources(sources: readonly LibrarySource[], now: number):
 
 export function libraryClaims(sources: readonly LibraryHistory[], now: number) {
   const claims = new Map<string, LibraryClaim>();
-  for (const source of sources) for (const e of source.record.evidence) {
-    if (!literal(source, e, now)) continue;
-    const ref = reference(source.record.id, e.id);
-    claims.set(key(scopeKey(source), ref), { source, e, ref, time: Date.parse(e.when) });
-  }
+  for (const source of sources)
+    for (const e of source.record.evidence) {
+      if (!literal(source, e, now)) continue;
+      const ref = reference(source.record.id, e.id);
+      claims.set(key(scopeKey(source), ref), { source, e, ref, time: Date.parse(e.when) });
+    }
   return [...claims.values()].sort((a, b) => a.time - b.time || byId(a.ref, b.ref));
 }
 

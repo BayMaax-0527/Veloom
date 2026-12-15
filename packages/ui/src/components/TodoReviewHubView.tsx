@@ -7,7 +7,14 @@ import { useTodoAutoSave } from "./UseTodoAutoSave.js";
 import { confirmAction } from "./ConfirmDialog.js";
 import { TodoManuscripts } from "./TodoManuscripts.js";
 import { TodoCatalogList } from "./TodoCatalogList.js";
-import { extractUserTodoNotes, isOpenStatus, isActionSnoozed, resolveEditedTodoDueAt, todoDueParts, type TodoReviewHubViewProps } from "./TodoReviewHubHelpers.js";
+import {
+  extractUserTodoNotes,
+  isOpenStatus,
+  isActionSnoozed,
+  resolveEditedTodoDueAt,
+  todoDueParts,
+  type TodoReviewHubViewProps,
+} from "./TodoReviewHubHelpers.js";
 import { TodoManualCreateStage } from "./TodoReviewHubPanels.js";
 import { TodoUserDetailEditor } from "./TodoUserDetailEditor.js";
 
@@ -15,7 +22,10 @@ export type { TodoFilterTab, TodoReviewHubViewProps, TodoSidebarCategory } from 
 export { TodoSidebar, type TodoDomainFilter, type TodoSidebarProps } from "./TodoSidebar.js";
 
 const values = (item: LoomActionItem) => ({
-  title: item.title, domain: item.domainScope, ...todoDueParts(item.dueAt), notes: extractUserTodoNotes(item),
+  title: item.title,
+  domain: item.domainScope,
+  ...todoDueParts(item.dueAt),
+  notes: extractUserTodoNotes(item),
 });
 const api = () => window.veloom.loom2;
 
@@ -27,9 +37,21 @@ function ManualDetail({ item, view }: { item: LoomActionItem; view: TodoReviewHu
   const snoozed = isActionSnoozed(item, view.nowMs);
   const dirty = JSON.stringify(values(item)) !== JSON.stringify({ ...form, title: form.title.trim() });
   const { savingUserTodo, flushUserTodo } = useTodoAutoSave({
-    targetProjectId: GLOBAL_LOOM_ID, action: item, isClosed, isUserEditableTodo: true, userEditDirty: dirty,
-    editTitle: form.title, editDomain: form.domain, editDueDate: form.date, editDueTime: form.time, editNotes: form.notes,
-    onRefresh: async () => { setError(""); await view.onRefresh(); }, onError: setError,
+    targetProjectId: GLOBAL_LOOM_ID,
+    action: item,
+    isClosed,
+    isUserEditableTodo: true,
+    userEditDirty: dirty,
+    editTitle: form.title,
+    editDomain: form.domain,
+    editDueDate: form.date,
+    editDueTime: form.time,
+    editNotes: form.notes,
+    onRefresh: async () => {
+      setError("");
+      await view.onRefresh();
+    },
+    onError: setError,
   });
   async function submit(kind: "delete" | "toggle" | "snooze" | "delegate") {
     if (busy) return;
@@ -38,65 +60,171 @@ function ManualDetail({ item, view }: { item: LoomActionItem; view: TodoReviewHu
       if (!(await flushUserTodo())) return;
       if (kind === "delegate") {
         view.onDelegateTodoToQuickAi?.({
-          ...item, title: form.title.trim(), shortLabel: form.title.trim(), domainScope: form.domain,
+          ...item,
+          title: form.title.trim(),
+          shortLabel: form.title.trim(),
+          domainScope: form.domain,
           dueAt: resolveEditedTodoDueAt(item.dueAt, form.date, form.time),
-          draftText: form.notes, reasoningView: { ...item.reasoningView, goal: form.notes },
+          draftText: form.notes,
+          reasoningView: { ...item.reasoningView, goal: form.notes },
         });
         return;
       }
       if (kind === "delete") {
-        if (!(await confirmAction({ title: "删除这条待办？", description: form.title, confirmLabel: "删除", tone: "danger" }))) return;
+        if (
+          !(await confirmAction({
+            title: "删除这条待办？",
+            description: form.title,
+            confirmLabel: "删除",
+            tone: "danger",
+          }))
+        )
+          return;
         await api().deleteAction(GLOBAL_LOOM_ID, item.actionId);
       } else if (kind === "snooze") {
-        await api().snoozeAction(item.actionId, snoozed ? null : new Date(Date.now() + 86400000).toISOString());
+        await api().snoozeAction(
+          item.actionId,
+          snoozed ? null : new Date(Date.now() + 86400000).toISOString()
+        );
       } else if (isClosed) await api().reopenAction(item.actionId);
       else await api().completeActionManually(GLOBAL_LOOM_ID, item.actionId);
       await view.onRefresh();
       view.onBackToList();
-    } catch (e) { setError(formatIpcError(e, "待办更新失败")); }
-    finally { setBusy(false); }
+    } catch (e) {
+      setError(formatIpcError(e, "待办更新失败"));
+    } finally {
+      setBusy(false);
+    }
   }
-  return <div className="lv2-page vl-management-page">
-    <div className="vl-catalog-toolbar" role="toolbar" aria-label="待办操作">
-      <div className="vl-catalog-start"/>
-      <div className="vl-catalog-actions">
-        {!isClosed && dirty && <button type="button" className="vl-capsule-pill vl-capsule-neutral" disabled={busy || savingUserTodo}
-          onClick={() => flushUserTodo()}>保存</button>}
-        <FileMenuButton label="更多操作" className="vl-capsule-pill vl-capsule-neutral vl-capsule-icon" items={[
-          ...isClosed ? [] : [{ label: snoozed ? "取消延后" : "延后一天", disabled: busy,
-            icon: <Clock size={15}/>, run: () => void submit("snooze") }],
-          ...!isClosed && view.onDelegateTodoToQuickAi ? [{ label: "询问 AI", disabled: busy,
-            icon: <MessageSquare size={15}/>, run: () => void submit("delegate") }] : [],
-          { label: "删除", disabled: busy, danger: true, icon: <Trash2 size={15}/>, run: () => void submit("delete") },
-        ]}/>
-        <button type="button" className="vl-capsule-pill vl-capsule-primary" disabled={busy} onClick={() => submit("toggle")}>{isClosed ? "重新打开" : "标记完成"}</button>
+  return (
+    <div className="lv2-page vl-management-page">
+      <div className="vl-catalog-toolbar" role="toolbar" aria-label="待办操作">
+        <div className="vl-catalog-start" />
+        <div className="vl-catalog-actions">
+          {!isClosed && dirty && (
+            <button
+              type="button"
+              className="vl-capsule-pill vl-capsule-neutral"
+              disabled={busy || savingUserTodo}
+              onClick={() => flushUserTodo()}
+            >
+              保存
+            </button>
+          )}
+          <FileMenuButton
+            label="更多操作"
+            className="vl-capsule-pill vl-capsule-neutral vl-capsule-icon"
+            items={[
+              ...(isClosed
+                ? []
+                : [
+                    {
+                      label: snoozed ? "取消延后" : "延后一天",
+                      disabled: busy,
+                      icon: <Clock size={15} />,
+                      run: () => void submit("snooze"),
+                    },
+                  ]),
+              ...(!isClosed && view.onDelegateTodoToQuickAi
+                ? [
+                    {
+                      label: "询问 AI",
+                      disabled: busy,
+                      icon: <MessageSquare size={15} />,
+                      run: () => void submit("delegate"),
+                    },
+                  ]
+                : []),
+              {
+                label: "删除",
+                disabled: busy,
+                danger: true,
+                icon: <Trash2 size={15} />,
+                run: () => void submit("delete"),
+              },
+            ]}
+          />
+          <button
+            type="button"
+            className="vl-capsule-pill vl-capsule-primary"
+            disabled={busy}
+            onClick={() => submit("toggle")}
+          >
+            {isClosed ? "重新打开" : "标记完成"}
+          </button>
+        </div>
+      </div>
+      {error && (
+        <div className="lc">
+          <div className="lc-alert" role="alert">
+            {error}
+          </div>
+        </div>
+      )}
+      <div className="lc-scroll">
+        <div className="lc-wrap">
+          <TodoUserDetailEditor
+            title={form.title}
+            domain={form.domain}
+            dueDate={form.date}
+            dueTime={form.time}
+            notes={form.notes}
+            dirty={dirty}
+            saving={savingUserTodo}
+            busy={busy}
+            isClosed={isClosed}
+            onChangeTitle={(title) => setForm({ ...form, title })}
+            onChangeDomain={(domain) => setForm({ ...form, domain })}
+            onChangeDueDate={(date) => setForm({ ...form, date, time: date ? form.time : "" })}
+            onChangeDueTime={(time) => setForm({ ...form, time })}
+            onChangeNotes={(notes) => setForm({ ...form, notes })}
+            onSaveShortcut={() => void flushUserTodo()}
+          />
+        </div>
       </div>
     </div>
-    {error && <div className="lc"><div className="lc-alert" role="alert">{error}</div></div>}
-    <div className="lc-scroll"><div className="lc-wrap">
-      <TodoUserDetailEditor title={form.title} domain={form.domain} dueDate={form.date} dueTime={form.time} notes={form.notes}
-        dirty={dirty} saving={savingUserTodo} busy={busy} isClosed={isClosed}
-        onChangeTitle={title => setForm({ ...form, title })} onChangeDomain={domain => setForm({ ...form, domain })}
-        onChangeDueDate={date => setForm({ ...form, date, time: date ? form.time : "" })}
-        onChangeDueTime={time => setForm({ ...form, time })} onChangeNotes={notes => setForm({ ...form, notes })}
-        onSaveShortcut={() => void flushUserTodo()}/>
-    </div></div>
-  </div>;
+  );
 }
 export function TodoReviewHubView(view: TodoReviewHubViewProps) {
   const { action, creatingTodo, onCreatingChange, activeCategory, createSignal, onRefresh } = view;
   const [retained, hold] = useState<string | null>(null);
-  useEffect(() => { if (createSignal) onCreatingChange(true); }, [createSignal]);
-  useEffect(() => { onCreatingChange(false); }, [activeCategory, view.searchQuery]);
-  if (creatingTodo) return <TodoManualCreateStage defaultDomain={activeCategory === "personal" ? "personal" : "work"}
-    onCancel={() => onCreatingChange(false)} onCreated={created => {
-      onCreatingChange(false); view.onTodoCreated?.(created); void onRefresh();
-    }}/>;
-  if (action?.origin === "user") return <ManualDetail item={action} view={view} key={action.actionId}/>;
+  useEffect(() => {
+    if (createSignal) onCreatingChange(true);
+  }, [createSignal]);
+  useEffect(() => {
+    onCreatingChange(false);
+  }, [activeCategory, view.searchQuery]);
+  if (creatingTodo)
+    return (
+      <TodoManualCreateStage
+        defaultDomain={activeCategory === "personal" ? "personal" : "work"}
+        onCancel={() => onCreatingChange(false)}
+        onCreated={(created) => {
+          onCreatingChange(false);
+          view.onTodoCreated?.(created);
+          void onRefresh();
+        }}
+      />
+    );
+  if (action?.origin === "user") return <ManualDetail item={action} view={view} key={action.actionId} />;
   const id = retained ?? action?.actionId;
-  if (id) return <TodoManuscripts key={id} id={id} view={view} open={view.onOpenLoomDoc} hold={hold}/>;
-  return <TodoCatalogList {...view} onStartCreate={() => onCreatingChange(true)}
-    onCompleteTodo={async item => { await api().completeActionManually(GLOBAL_LOOM_ID, item.actionId); await onRefresh(); }}
-    onDeleteTodo={async item => { await api().deleteAction(GLOBAL_LOOM_ID, item.actionId); await onRefresh(); }}
-    onReopenTodo={async item => { await api().reopenAction(item.actionId); await onRefresh(); }}/>
+  if (id) return <TodoManuscripts key={id} id={id} view={view} open={view.onOpenLoomDoc} hold={hold} />;
+  return (
+    <TodoCatalogList
+      {...view}
+      onStartCreate={() => onCreatingChange(true)}
+      onCompleteTodo={async (item) => {
+        await api().completeActionManually(GLOBAL_LOOM_ID, item.actionId);
+        await onRefresh();
+      }}
+      onDeleteTodo={async (item) => {
+        await api().deleteAction(GLOBAL_LOOM_ID, item.actionId);
+        await onRefresh();
+      }}
+      onReopenTodo={async (item) => {
+        await api().reopenAction(item.actionId);
+        await onRefresh();
+      }}
+    />
+  );
 }

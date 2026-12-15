@@ -54,7 +54,10 @@
   gap: 6px;
   white-space: nowrap;
   cursor: pointer;
-  transition: background-color 140ms ease, color 140ms ease, box-shadow 140ms ease;
+  transition:
+    background-color 140ms ease,
+    color 140ms ease,
+    box-shadow 140ms ease;
 }
 
 .vl-onboarding-step-pill:hover {
@@ -287,7 +290,10 @@
   font-size: var(--vl-text-xs);
   font-weight: 400;
   cursor: pointer;
-  transition: background-color 130ms ease, color 130ms ease, box-shadow 130ms ease;
+  transition:
+    background-color 130ms ease,
+    color 130ms ease,
+    box-shadow 130ms ease;
 }
 
 .vl-onboarding-seg-tab:disabled {
@@ -337,7 +343,9 @@
   font-size: var(--vl-text-sm);
   line-height: 20px;
   box-shadow: var(--vl-input-shadow);
-  transition: border-color 120ms ease, box-shadow 120ms ease;
+  transition:
+    border-color 120ms ease,
+    box-shadow 120ms ease;
 }
 
 .vl-onboarding-input::placeholder {

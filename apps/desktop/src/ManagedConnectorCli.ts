@@ -7,10 +7,10 @@ import type { MarketplaceInstallSpec, PluginManifest } from "../../../packages/s
 import { CURATED_DOMESTIC_OFFICIAL_CATALOG } from "./PluginMarketplaceDomesticData.js";
 
 const execute = promisify(execFile);
-const npmConnectors = CURATED_DOMESTIC_OFFICIAL_CATALOG.map((card) => card.installSpec)
-  .filter((spec): spec is Extract<MarketplaceInstallSpec, { kind: "cli_connector" }> =>
+const npmConnectors = CURATED_DOMESTIC_OFFICIAL_CATALOG.map((card) => card.installSpec).filter(
+  (spec): spec is Extract<MarketplaceInstallSpec, { kind: "cli_connector" }> =>
     spec.kind === "cli_connector" && Boolean(spec.npmPackage)
-  );
+);
 const pendingInstalls = new Map<string, Promise<void>>();
 
 function packagePrefix(dataDir: string, template: string): string {
@@ -18,10 +18,18 @@ function packagePrefix(dataDir: string, template: string): string {
 }
 
 export function managedConnectorSearchDirs(dataDir: string): string[] {
-  return [...npmConnectors.map((spec) => packagePrefix(dataDir, spec.templateName)), join(dataDir, "plugin-cli-runtime")];
+  return [
+    ...npmConnectors.map((spec) => packagePrefix(dataDir, spec.templateName)),
+    join(dataDir, "plugin-cli-runtime"),
+  ];
 }
 
-export function installManagedConnectorCli(npmPackage: string, dataDir: string, npm: string, env: NodeJS.ProcessEnv): Promise<void> {
+export function installManagedConnectorCli(
+  npmPackage: string,
+  dataDir: string,
+  npm: string,
+  env: NodeJS.ProcessEnv
+): Promise<void> {
   const spec = npmConnectors.find((item) => item.npmPackage === npmPackage);
   if (!spec) return Promise.reject(new Error("未登记该官方 CLI 包"));
   const prefix = packagePrefix(dataDir, spec.templateName);
@@ -29,8 +37,11 @@ export function installManagedConnectorCli(npmPackage: string, dataDir: string, 
   if (active) return active;
   const install = (async () => {
     await mkdir(prefix, { recursive: true });
-    await execute(npm, ["install", "--prefix", prefix, "--no-audit", "--no-fund", "--no-save", npmPackage],
-      { env, timeout: 90_000, maxBuffer: 4 * 1024 * 1024 });
+    await execute(npm, ["install", "--prefix", prefix, "--no-audit", "--no-fund", "--no-save", npmPackage], {
+      env,
+      timeout: 90_000,
+      maxBuffer: 4 * 1024 * 1024,
+    });
   })().finally(() => pendingInstalls.delete(prefix));
   pendingInstalls.set(prefix, install);
   return install;
@@ -42,14 +53,23 @@ export function withTerminalLoginCommand(plugin: PluginManifest, dataDir: string
   if (!cli?.loginCommand || !spec) return plugin;
   const binary = process.platform === "win32" ? spec.command + ".cmd" : spec.command;
   const paths = [packagePrefix(dataDir, spec.templateName), join(dataDir, "plugin-cli-runtime")];
-  const executable = isAbsolute(cli.command) ? cli.command : cli.command === spec.command
-    ? paths.map((root) => join(root, "node_modules", ".bin", binary)).find((file) => existsSync(file)) : undefined;
+  const executable = isAbsolute(cli.command)
+    ? cli.command
+    : cli.command === spec.command
+      ? paths.map((root) => join(root, "node_modules", ".bin", binary)).find((file) => existsSync(file))
+      : undefined;
   if (!executable) return plugin;
-  const quoted = process.platform === "win32"
-    ? "& '" + executable.replaceAll("'", "''") + "'"
-    : "'" + executable.replaceAll("'", "'\\''") + "'";
-  const loginCommand = cli.loginCommand.split(" && ").map((part) =>
-    part === spec.command || part.startsWith(spec.command + " ") ? quoted + part.slice(spec.command.length) : part
-  ).join(" && ");
+  const quoted =
+    process.platform === "win32"
+      ? "& '" + executable.replaceAll("'", "''") + "'"
+      : "'" + executable.replaceAll("'", "'\\''") + "'";
+  const loginCommand = cli.loginCommand
+    .split(" && ")
+    .map((part) =>
+      part === spec.command || part.startsWith(spec.command + " ")
+        ? quoted + part.slice(spec.command.length)
+        : part
+    )
+    .join(" && ");
   return { ...plugin, cli: { ...cli, loginCommand } };
 }

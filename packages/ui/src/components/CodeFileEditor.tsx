@@ -494,8 +494,18 @@ export function CodeFileEditor({
               </div>
             ),
             submenu: [
-              { id: "svg-zoom-in", label: "放大", icon: <ZoomIn size={14} />, onSelect: () => setSvgZoom((z) => Math.min(4, +(z + 0.25).toFixed(2))) },
-              { id: "svg-zoom-out", label: "缩小", icon: <ZoomOut size={14} />, onSelect: () => setSvgZoom((z) => Math.max(0.25, +(z - 0.25).toFixed(2))) },
+              {
+                id: "svg-zoom-in",
+                label: "放大",
+                icon: <ZoomIn size={14} />,
+                onSelect: () => setSvgZoom((z) => Math.min(4, +(z + 0.25).toFixed(2))),
+              },
+              {
+                id: "svg-zoom-out",
+                label: "缩小",
+                icon: <ZoomOut size={14} />,
+                onSelect: () => setSvgZoom((z) => Math.max(0.25, +(z - 0.25).toFixed(2))),
+              },
               { id: "svg-zoom-reset", label: "重置 100%", onSelect: () => setSvgZoom(1) },
             ],
           },
@@ -610,7 +620,10 @@ export function CodeFileEditor({
               <ArrowLeft size={15} />
             </button>
           ) : null}
-          <span className="vl-capsule-pill vl-capsule-identity editor-identity" title={filePath || relativePath}>
+          <span
+            className="vl-capsule-pill vl-capsule-identity editor-identity"
+            title={filePath || relativePath}
+          >
             <FileCode2 size={14} />
             <strong>{fileName}</strong>
           </span>
@@ -628,7 +641,9 @@ export function CodeFileEditor({
 
       {recoverableDraft && (
         <div className="disk-conflict-banner">
-          <span>检测到上次未保存的本地草稿（{new Date(recoverableDraft.savedAt).toLocaleTimeString()}）：</span>
+          <span>
+            检测到上次未保存的本地草稿（{new Date(recoverableDraft.savedAt).toLocaleTimeString()}）：
+          </span>
           <div className="disk-conflict-actions">
             <button
               type="button"
@@ -641,7 +656,9 @@ export function CodeFileEditor({
                 setViewKind("source");
                 const view = viewRef.current;
                 if (view && view.state.doc.toString() !== recoverableDraft.content) {
-                  view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: recoverableDraft.content } });
+                  view.dispatch({
+                    changes: { from: 0, to: view.state.doc.length, insert: recoverableDraft.content },
+                  });
                 }
                 flashToast("已恢复未保存草稿");
               }}
@@ -715,11 +732,7 @@ export function CodeFileEditor({
         ) : viewKind === "preview" && isSvg && svgDataUrl ? (
           <div className="dp-image-view vl-svg-preview-stage">
             <div className="dp-image-stage">
-              <img
-                src={svgDataUrl}
-                alt={fileName}
-                style={{ zoom: svgZoom }}
-              />
+              <img src={svgDataUrl} alt={fileName} style={{ zoom: svgZoom }} />
             </div>
           </div>
         ) : viewKind === "tree" && isJson ? (
@@ -776,9 +789,7 @@ export function CodeFileEditor({
           {langInfo.label} · {lineCount} 行 · {draft.length} 字符
           {viewKind === "preview" && isSvg ? ` · ${Math.round(svgZoom * 100)}%` : ""}
         </span>
-        <span>
-          {autoSaving ? "保存中…" : dirty ? "待自动保存…" : editing ? "已自动保存" : "只读预览"}
-        </span>
+        <span>{autoSaving ? "保存中…" : dirty ? "待自动保存…" : editing ? "已自动保存" : "只读预览"}</span>
       </div>
     </div>
   );

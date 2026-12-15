@@ -3,9 +3,14 @@ import test from "node:test";
 import { desktopOptions, exerciseDesktop } from "./fixtures/ReactDesktop.js";
 import { accessSample, rosterQuestion } from "./fixtures/LibraryAccessSample.js";
 
-test("Actual chat composer previews a local paragraph, requires a click, removes or ignores it, and keeps @ explicit", desktopOptions, async t => {
-  const { state } = accessSample();
-  const result = await exerciseDesktop<Record<string,unknown>>(t,`
+test(
+  "Actual chat composer previews a local paragraph, requires a click, removes or ignores it, and keeps @ explicit",
+  desktopOptions,
+  async (t) => {
+    const { state } = accessSample();
+    const result = await exerciseDesktop<Record<string, unknown>>(
+      t,
+      `
     import React from "react";
     import { createRoot } from "react-dom/client";
     import { renderAppComposer } from "./packages/ui/src/app/AppComposerAndChat";
@@ -72,6 +77,17 @@ test("Actual chat composer previews a local paragraph, requires a click, removes
       const explicit = selected.length===1 && selected[0].library.revision===9 && !selected[0].library.anchor;
       return {off,offered,preview,added,removed,ignored,explicit,sends};
     };
-  `);
-  assert.deepEqual(result,{off:true,offered:true,preview:true,added:true,removed:true,ignored:true,explicit:true,sends:0});
-});
+  `
+    );
+    assert.deepEqual(result, {
+      off: true,
+      offered: true,
+      preview: true,
+      added: true,
+      removed: true,
+      ignored: true,
+      explicit: true,
+      sends: 0,
+    });
+  }
+);

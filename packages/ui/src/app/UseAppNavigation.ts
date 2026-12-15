@@ -43,7 +43,9 @@ export interface UseAppNavigationParams {
   setMessages: React.Dispatch<React.SetStateAction<MessageRecord[]>>;
   setErrorText: React.Dispatch<React.SetStateAction<string | null>>;
   setSessionToast: React.Dispatch<React.SetStateAction<string | null>>;
-  setMessageTarget: React.Dispatch<React.SetStateAction<{ sessionId: string; id: string; query: string } | null>>;
+  setMessageTarget: React.Dispatch<
+    React.SetStateAction<{ sessionId: string; id: string; query: string } | null>
+  >;
   activeLoomProfileId: string | null;
   loomSelectedFile: string;
   loomSubView: LoomSubView;
@@ -167,16 +169,26 @@ export function useAppNavigation(params: UseAppNavigationParams) {
   const [spaceCategoryCounts, setSpaceCategoryCounts] = useState<Record<SpaceCategory, number>>(
     DEFAULT_SPACE_CATEGORY_COUNTS
   );
-  const [directoryRequest, setDirectoryRequest] = useState<{ relativePath: string; seq: number } | null>(null);
-  const [spaceSearchTarget, setSpaceSearchTarget] = useState<{ filePath: string; location: SearchLocation } | null>(null);
+  const [directoryRequest, setDirectoryRequest] = useState<{ relativePath: string; seq: number } | null>(
+    null
+  );
+  const [spaceSearchTarget, setSpaceSearchTarget] = useState<{
+    filePath: string;
+    location: SearchLocation;
+  } | null>(null);
   const [requestedSpaceFilePath, setRequestedSpaceFilePath] = useState<string | null>(null);
-  const [visits, setVisits] = useState<{ before: PageVisit[]; after: PageVisit[] }>({ before: [], after: [] });
+  const [visits, setVisits] = useState<{ before: PageVisit[]; after: PageVisit[] }>({
+    before: [],
+    after: [],
+  });
   const [pluginNavigation, setPluginNavigation] = useState(0);
   const [pluginsNavView, setPluginsNavView] = useState<PluginsNavView>({ kind: "marketplace" });
 
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => loadPersistedLayout().sidebarCollapsed);
   const [sidebarWidth, setSidebarWidth] = useState(() => loadPersistedLayout().sidebarWidth);
-  const [rightPreference, setRightPreference] = useState<number | null>(() => loadPersistedLayout().rightPreference);
+  const [rightPreference, setRightPreference] = useState<number | null>(
+    () => loadPersistedLayout().rightPreference
+  );
   const [rightFullscreen, setRightFullscreen] = useState(false);
 
   useEffect(() => {
@@ -193,12 +205,18 @@ export function useAppNavigation(params: UseAppNavigationParams) {
   const navigationSequence = useRef(0);
   const spacesByProject = useRef(new Map<string, { space: SpaceLocation; category: SpaceCategory }>());
   const pendingSpaceVisit = useRef<{ page: PageVisit; history: typeof visits } | null>(null);
-  const pendingSpaceFileRef = useRef<{ projectId: string; filePath: string; location?: SearchLocation } | null>(null);
+  const pendingSpaceFileRef = useRef<{
+    projectId: string;
+    filePath: string;
+    location?: SearchLocation;
+  } | null>(null);
   const replaySpace = useRef<SpaceLocation | null>(null);
   const composerByProject = useRef(new Map<string, ProjectComposerCache>());
   const displayedProjectId = useRef(activeProjectId);
   const displayedSessionId = useRef(activeSessionId);
-  useLayoutEffect(() => { displayedSessionId.current = activeSessionId; }, [activeSessionId]);
+  useLayoutEffect(() => {
+    displayedSessionId.current = activeSessionId;
+  }, [activeSessionId]);
   function sameDraft() {
     return displayedProjectId.current === activeProjectId && displayedSessionId.current === activeSessionId;
   }
@@ -229,9 +247,9 @@ export function useAppNavigation(params: UseAppNavigationParams) {
     const previous = displayedProjectId.current;
     if (previous && projects.some((project) => project.id === previous)) {
       composerByProject.current.set(previous, {
-        attachments: attachments.filter(a => a.kind !== "loom_note"),
-        quickAttachments: quickAttachments.filter(a => a.kind !== "loom_note"),
-        quickSources: quickSources.filter(a => a.kind !== "loom" && a.reference?.kind !== "loom_note"),
+        attachments: attachments.filter((a) => a.kind !== "loom_note"),
+        quickAttachments: quickAttachments.filter((a) => a.kind !== "loom_note"),
+        quickSources: quickSources.filter((a) => a.kind !== "loom" && a.reference?.kind !== "loom_note"),
       });
     }
     const saved = activeProjectId ? composerByProject.current.get(activeProjectId) : undefined;
@@ -253,7 +271,11 @@ export function useAppNavigation(params: UseAppNavigationParams) {
         setSpaceCategory("all");
         setSpaceLocation(loc);
         replaySpace.current = loc;
-        setSpaceSearchTarget(pendingFile.location ? { filePath: pendingFile.filePath, location: { ...pendingFile.location } } : null);
+        setSpaceSearchTarget(
+          pendingFile.location
+            ? { filePath: pendingFile.filePath, location: { ...pendingFile.location } }
+            : null
+        );
         setRequestedSpaceFilePath(pendingFile.filePath);
       } else {
         setSpaceCategory("all");
@@ -267,7 +289,9 @@ export function useAppNavigation(params: UseAppNavigationParams) {
         setDirectoryRequest({ relativePath: savedSpace.space.path, seq: ++navigationSequence.current });
       }
       setRequestedSpaceFilePath(
-        savedSpace.space.directory ? null : `${activeProject.path.replace(/\/+$/, "")}/${savedSpace.space.path}`
+        savedSpace.space.directory
+          ? null
+          : `${activeProject.path.replace(/\/+$/, "")}/${savedSpace.space.path}`
       );
     } else {
       setSpaceCategory("all");
@@ -280,8 +304,11 @@ export function useAppNavigation(params: UseAppNavigationParams) {
     setQuickPinned(false);
     setQuickChatReturnOrigin(null);
     setInlineAiTasksByFile({});
-    setQuickAttachments(prev => [...(saved?.quickAttachments ?? []), ...prev.filter(a => a.kind === "loom_note")]);
-    setQuickSources(prev => [...(saved?.quickSources ?? []), ...prev.filter(a => a.kind === "loom")]);
+    setQuickAttachments((prev) => [
+      ...(saved?.quickAttachments ?? []),
+      ...prev.filter((a) => a.kind === "loom_note"),
+    ]);
+    setQuickSources((prev) => [...(saved?.quickSources ?? []), ...prev.filter((a) => a.kind === "loom")]);
     setActiveSessionId(null);
     setMessages([]);
     setErrorText(null);
@@ -289,7 +316,7 @@ export function useAppNavigation(params: UseAppNavigationParams) {
     const pendingTaskId = pendingJumpScheduleTaskIdRef.current;
     pendingJumpScheduleTaskIdRef.current = null;
     setSelectedScheduleTaskId(pendingTaskId);
-    setAttachments(prev => [...(saved?.attachments ?? []), ...prev.filter(a => a.kind === "loom_note")]);
+    setAttachments((prev) => [...(saved?.attachments ?? []), ...prev.filter((a) => a.kind === "loom_note")]);
   }, [activeProjectId]);
 
   const currentPage: PageVisit = {
@@ -346,12 +373,20 @@ export function useAppNavigation(params: UseAppNavigationParams) {
       saveLoomBeforeLeaving(),
       saveRightPane(changingProject ? "workbench" : "loomPane"),
     ]);
-    return todo && loom && right && request === projectNavigation.current &&
-      displayedProjectId.current === activeProjectId;
+    return (
+      todo &&
+      loom &&
+      right &&
+      request === projectNavigation.current &&
+      displayedProjectId.current === activeProjectId
+    );
   }
 
   async function selectProject(id: string) {
-    if (id === activeProjectId) { projectNavigation.current++; return true; }
+    if (id === activeProjectId) {
+      projectNavigation.current++;
+      return true;
+    }
     if (!(await saveBeforeProjectChange())) return false;
     setActiveProjectId(id);
     setSearchQuery("");
@@ -379,11 +414,16 @@ export function useAppNavigation(params: UseAppNavigationParams) {
   async function openPluginView(view: PluginsNavView) {
     const changed =
       view.kind !== pluginsNavView.kind ||
-      (view.kind === "detail" && pluginsNavView.kind === "detail" && view.itemKey !== pluginsNavView.itemKey) ||
-      (view.kind === "installed" && pluginsNavView.kind === "installed" && view.groupId !== pluginsNavView.groupId) ||
+      (view.kind === "detail" &&
+        pluginsNavView.kind === "detail" &&
+        view.itemKey !== pluginsNavView.itemKey) ||
+      (view.kind === "installed" &&
+        pluginsNavView.kind === "installed" &&
+        view.groupId !== pluginsNavView.groupId) ||
       (view.kind === "marketplace" &&
         pluginsNavView.kind === "marketplace" &&
-        (view.categoryId ?? view.category ?? "") !== (pluginsNavView.categoryId ?? pluginsNavView.category ?? ""));
+        (view.categoryId ?? view.category ?? "") !==
+          (pluginsNavView.categoryId ?? pluginsNavView.category ?? ""));
     if (navTab === "plugins" && changed) recordVisit();
     if (!(await setNavTab("plugins"))) return false;
     setPluginsNavView(view);
@@ -391,7 +431,12 @@ export function useAppNavigation(params: UseAppNavigationParams) {
   }
 
   async function openPluginHome() {
-    if (navTab === "plugins" && pluginsNavView.kind === "marketplace" && !pluginsNavView.category && marketplaceQuery) {
+    if (
+      navTab === "plugins" &&
+      pluginsNavView.kind === "marketplace" &&
+      !pluginsNavView.category &&
+      marketplaceQuery
+    ) {
       recordVisit();
     }
     if (!(await openPluginView({ kind: "marketplace" }))) return;
@@ -423,7 +468,11 @@ export function useAppNavigation(params: UseAppNavigationParams) {
     }
   }
 
-  async function openSpaceFileInProject(filePath: string, projectId?: string | null, location?: SearchLocation) {
+  async function openSpaceFileInProject(
+    filePath: string,
+    projectId?: string | null,
+    location?: SearchLocation
+  ) {
     if (projectId && projectId !== activeProjectId) {
       const targetProject = projects.find((p) => p.id === projectId);
       if (targetProject) {
@@ -591,7 +640,10 @@ export function useAppNavigation(params: UseAppNavigationParams) {
     setInput((previous) => [previous.trimEnd(), prompt].filter(Boolean).join("\n\n"));
     const allPaths = [filePath, ...(extraFilePaths ?? [])].filter((p): p is string => Boolean(p));
     setAttachments((previous) =>
-      allPaths.reduce((list, path) => addReference(list, buildProjectReference(activeProject, path)), previous)
+      allPaths.reduce(
+        (list, path) => addReference(list, buildProjectReference(activeProject, path)),
+        previous
+      )
     );
     if (filePath) {
       setShowRightPane(true);

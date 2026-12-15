@@ -12,7 +12,9 @@ import { callExternalTool, type ToolPermission } from "./ExternalToolPermissions
 
 /** ACP engines use stdio. Keep the upstream clients and the per-call approval in the desktop process. */
 export async function openScheduledMcp(
-  configs: McpServerConfig[], relayScript: string, signal: AbortSignal,
+  configs: McpServerConfig[],
+  relayScript: string,
+  signal: AbortSignal,
   authorize: (request: ToolPermission, signal?: AbortSignal) => Promise<boolean>,
   mcpFetch?: typeof fetch
 ) {
@@ -22,17 +24,25 @@ export async function openScheduledMcp(
   let directory: string | undefined;
   let peer: Socket | undefined;
   const listener = createServer((socket) => {
-    if (peer || signal.aborted) { socket.destroy(); return; }
+    if (peer || signal.aborted) {
+      socket.destroy();
+      return;
+    }
     peer = socket;
     socket.on("error", () => socket.destroy());
-    socket.once("close", () => { disconnected.abort(); void server.close().catch(() => {}); });
+    socket.once("close", () => {
+      disconnected.abort();
+      void server.close().catch(() => {});
+    });
     void server.connect(new StdioServerTransport(socket, socket)).catch(() => socket.destroy());
   });
   async function close() {
     disconnected.abort();
     peer?.destroy();
     if (listener.listening) await new Promise<void>((done) => listener.close(() => done()));
-    try { await server.close(); } finally {
+    try {
+      await server.close();
+    } finally {
       await upstream.dispose();
       if (directory) await rm(directory, { recursive: true, force: true }); // iron-rule-3-allow: atomic-temp
     }
@@ -42,13 +52,17 @@ export async function openScheduledMcp(
     signal.throwIfAborted();
     server.setRequestHandler(ListToolsRequestSchema, async () => ({
       tools: tools.map((tool) => ({
-        name: tool.name, description: tool.description, inputSchema: { ...tool.inputSchema, type: "object" as const },
+        name: tool.name,
+        description: tool.description,
+        inputSchema: { ...tool.inputSchema, type: "object" as const },
         annotations: { readOnlyHint: Boolean(upstream.describeTool(tool.name)?.readTrustKey) },
       })),
     }));
     server.setRequestHandler(CallToolRequestSchema, async (request, extra) => {
       const result = await callExternalTool(upstream, request.params.name, request.params.arguments ?? {}, {
-        scheduled: true, authorize, signal: AbortSignal.any([signal, disconnected.signal, extra.signal]),
+        scheduled: true,
+        authorize,
+        signal: AbortSignal.any([signal, disconnected.signal, extra.signal]),
       });
       return { content: [{ type: "text", text: result.outputText }], isError: result.isError };
     });
@@ -57,16 +71,22 @@ export async function openScheduledMcp(
     const endpoint = directory ? join(directory, "mcp.sock") : "\\\\.\\pipe\\veloom-" + randomUUID();
     await new Promise<void>((resolve, reject) => {
       listener.once("error", reject);
-      listener.listen(endpoint, () => { listener.off("error", reject); resolve(); });
+      listener.listen(endpoint, () => {
+        listener.off("error", reject);
+        resolve();
+      });
     });
     signal.throwIfAborted();
     return {
       toolNames: tools.map((tool) => tool.name),
       definition: {
-        name: `veloom-${randomUUID().slice(0, 12)}`, command: process.execPath, args: [relayScript, endpoint],
+        name: `veloom-${randomUUID().slice(0, 12)}`,
+        command: process.execPath,
+        args: [relayScript, endpoint],
         env: [{ name: "ELECTRON_RUN_AS_NODE", value: "1" }],
       },
-      warnings, close,
+      warnings,
+      close,
     };
   } catch (error) {
     await close();

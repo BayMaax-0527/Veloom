@@ -27,7 +27,15 @@ const canvasFile = process.env.VELOOM_CANVAS_STATE_FILE;
 const projectRoot = process.env.VELOOM_PROJECT_ROOT;
 const workspaceName = process.env.VELOOM_WORKSPACE_NAME || "Veloom";
 const rawPhase = process.env.VELOOM_LOOM_PHASE;
-const DEFAULT_MCP_PROTECTED_PATTERNS = [".env", ".env.*", "*.pem", "*.key", "id_rsa", "id_ed25519", "credentials.json"];
+const DEFAULT_MCP_PROTECTED_PATTERNS = [
+  ".env",
+  ".env.*",
+  "*.pem",
+  "*.key",
+  "id_rsa",
+  "id_ed25519",
+  "credentials.json",
+];
 const protectedPatterns: string[] = (() => {
   try {
     const parsed = process.env.VELOOM_PROTECTED_FILE_PATTERNS
@@ -66,7 +74,17 @@ async function activeCanvas() {
 async function publishDraft(draft: CanvasDraftRecord) {
   if (draftsDir) await writeCanvasDraft(draftsDir, draft);
   if (stateFile) await writeStateJson(stateFile, draft);
-  return { content: [{ type: "text" as const, text: JSON.stringify({ ok: true, draft: { draftId: draft.draftId, kind: draft.kind, status: draft.status } }) }] };
+  return {
+    content: [
+      {
+        type: "text" as const,
+        text: JSON.stringify({
+          ok: true,
+          draft: { draftId: draft.draftId, kind: draft.kind, status: draft.status },
+        }),
+      },
+    ],
+  };
 }
 
 if (canvasFile) {
@@ -78,7 +96,12 @@ if (canvasFile) {
       inputSchema: {},
     },
     async () => ({
-      content: [{ type: "text", text: JSON.stringify({ workspace: workspaceName, activeCanvas: await activeCanvas() }) }],
+      content: [
+        {
+          type: "text",
+          text: JSON.stringify({ workspace: workspaceName, activeCanvas: await activeCanvas() }),
+        },
+      ],
     })
   );
 }
@@ -90,10 +113,15 @@ if (projectRoot && (draftsDir || stateFile)) {
       title: "Propose Canvas Edit Draft",
       description: "Submit a non-destructive project file draft for the user to review.",
       inputSchema: {
-        targetId: z.string().describe("Canvas target ID or relative file path from veloom_get_canvas_selection"),
+        targetId: z
+          .string()
+          .describe("Canvas target ID or relative file path from veloom_get_canvas_selection"),
         replacement: z.string().describe("Proposed replacement text for the selected anchor"),
         filePath: z.string().optional().describe("Project file path (defaults to active canvas file)"),
-        originalText: z.string().optional().describe("Original text to replace (defaults to currently selected text)"),
+        originalText: z
+          .string()
+          .optional()
+          .describe("Original text to replace (defaults to currently selected text)"),
         rationale: z.string().optional().describe("Short explanation of the improvement"),
       },
     },
@@ -101,8 +129,14 @@ if (projectRoot && (draftsDir || stateFile)) {
       if (filePath) assertNotProtectedMcpTarget(filePath);
       if (targetId) assertNotProtectedMcpTarget(targetId);
       const draft = await makeCanvasDraft({
-        projectRoot, canvas: await activeCanvas(), targetId, filePath, originalText, replacement,
-        rationale: rationale ?? "", kind: "text",
+        projectRoot,
+        canvas: await activeCanvas(),
+        targetId,
+        filePath,
+        originalText,
+        replacement,
+        rationale: rationale ?? "",
+        kind: "text",
       });
       assertNotProtectedMcpTarget(draft.filePath);
       return publishDraft(draft);
@@ -160,7 +194,10 @@ if (projectRoot && (draftsDir || stateFile)) {
     async ({ filePath, rationale, ops }) => {
       if (filePath) assertNotProtectedMcpTarget(filePath);
       const draft = await makeCanvasDraft({
-        projectRoot, canvas: await activeCanvas(), filePath, kind: "mindmap",
+        projectRoot,
+        canvas: await activeCanvas(),
+        filePath,
+        kind: "mindmap",
         replacement: JSON.stringify({ ops }, null, 2),
         rationale: rationale ?? `建议对思维导图执行 ${ops.length} 项结构调整`,
       });
@@ -178,13 +215,19 @@ function canOfferOfficeTools() {
 }
 
 if (projectRoot && canOfferOfficeTools()) {
-  const writeOfficeFile = async (relPath: string, ext: ".docx" | ".xlsx" | ".pptx", generate: () => Promise<Buffer>) => {
+  const writeOfficeFile = async (
+    relPath: string,
+    ext: ".docx" | ".xlsx" | ".pptx",
+    generate: () => Promise<Buffer>
+  ) => {
     const normalized = extname(relPath).toLowerCase() === ext ? relPath : `${relPath}${ext}`;
     assertNotProtectedMcpTarget(normalized);
     const absPath = await resolveProjectPath(projectRoot, normalized, true);
     assertNotProtectedMcpTarget(absPath);
-    if (!canOfferOfficeTools() ||
-        (officeMode === "interactive" && !(await requestOfficeWriteApproval(approvalEndpoint!, absPath)))) {
+    if (
+      !canOfferOfficeTools() ||
+      (officeMode === "interactive" && !(await requestOfficeWriteApproval(approvalEndpoint!, absPath)))
+    ) {
       throw new Error("未获准写入此 Office 文件");
     }
     const buf = await generate();
@@ -196,7 +239,8 @@ if (projectRoot && canOfferOfficeTools()) {
     "veloom_generate_docx",
     {
       title: "Generate Word (.docx) Deliverable",
-      description: "Generate a formatted Word (.docx) document inside the current Veloom workspace from Markdown or structured sections.",
+      description:
+        "Generate a formatted Word (.docx) document inside the current Veloom workspace from Markdown or structured sections.",
       inputSchema: {
         path: z.string().describe("Relative output path inside project (e.g. reports/方案.docx)"),
         title: z.string().describe("Document title"),
@@ -209,15 +253,17 @@ if (projectRoot && canOfferOfficeTools()) {
       },
     },
     async (input) => {
-      const res = await writeOfficeFile(input.path, ".docx", () => generateDocxBuffer({
-        title: input.title,
-        subtitle: input.subtitle,
-        author: input.author,
-        includeCover: input.includeCover ?? true,
-        includeToc: input.includeToc ?? false,
-        markdown: input.markdown,
-        sections: input.sections,
-      }));
+      const res = await writeOfficeFile(input.path, ".docx", () =>
+        generateDocxBuffer({
+          title: input.title,
+          subtitle: input.subtitle,
+          author: input.author,
+          includeCover: input.includeCover ?? true,
+          includeToc: input.includeToc ?? false,
+          markdown: input.markdown,
+          sections: input.sections,
+        })
+      );
       return { content: [{ type: "text", text: JSON.stringify(res, null, 2) }] };
     }
   );
@@ -226,7 +272,8 @@ if (projectRoot && canOfferOfficeTools()) {
     "veloom_generate_xlsx",
     {
       title: "Generate Excel (.xlsx) Workbook",
-      description: "Generate a multi-sheet Excel (.xlsx) workbook with styled headers, freeze panes, auto-filters, and live formulas.",
+      description:
+        "Generate a multi-sheet Excel (.xlsx) workbook with styled headers, freeze panes, auto-filters, and live formulas.",
       inputSchema: {
         path: z.string().describe("Relative output path inside project (e.g. reports/对比表.xlsx)"),
         title: z.string().optional(),
@@ -256,13 +303,17 @@ if (projectRoot && canOfferOfficeTools()) {
     "veloom_generate_pptx",
     {
       title: "Generate PowerPoint (.pptx) Presentation",
-      description: "Generate a 16:9 PowerPoint (.pptx) deck with structured layouts and speaker notes inside the current Veloom workspace.",
+      description:
+        "Generate a 16:9 PowerPoint (.pptx) deck with structured layouts and speaker notes inside the current Veloom workspace.",
       inputSchema: {
         path: z.string().describe("Relative output path inside project (e.g. slides/汇报.pptx)"),
         title: z.string().describe("Presentation title"),
         subtitle: z.string().optional(),
         author: z.string().optional(),
-        markdown: z.string().optional().describe("Optional Markdown outline converted automatically into slides"),
+        markdown: z
+          .string()
+          .optional()
+          .describe("Optional Markdown outline converted automatically into slides"),
         slides: z.array(z.any()).optional().describe("Optional structured slides array"),
       },
     },
@@ -292,7 +343,14 @@ if (projectRoot && canOfferOfficeTools()) {
           .array(
             z
               .object({
-                op: z.enum(["set_cell", "append_rows", "insert_rows", "delete_rows", "rename_sheet", "add_sheet"]),
+                op: z.enum([
+                  "set_cell",
+                  "append_rows",
+                  "insert_rows",
+                  "delete_rows",
+                  "rename_sheet",
+                  "add_sheet",
+                ]),
               })
               .passthrough()
           )

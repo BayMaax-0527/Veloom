@@ -1,4 +1,3 @@
-
 import { GitFork, Pencil, Trash2 } from "lucide-react";
 import { MINDMAP_LAYOUTS, type MindMapDocument } from "../../../../shared/src/Mindmap.js";
 import { getNodeFileRefs, type InteractionMode, type RelationSelection } from "./MindMapTypes.js";
@@ -83,11 +82,7 @@ export function MindMapRelationBanner({
     <div className="mm-mode-banner mm-relation-tools">
       <span>
         已选中
-        {relation.kind === "frame"
-          ? "外框分组"
-          : relation.kind === "link"
-            ? "跨节点连接线"
-            : "分支连线"}
+        {relation.kind === "frame" ? "外框分组" : relation.kind === "link" ? "跨节点连接线" : "分支连线"}
       </span>
       <div style={{ display: "flex", gap: 6 }}>
         <button type="button" className="btn-ghost mm-tool-btn" onClick={onEditCaption}>

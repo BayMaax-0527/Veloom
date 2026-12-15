@@ -92,13 +92,24 @@ export function OnboardingWizard({
       if (!skip) {
         if (!loaded) throw new Error("尚未读取当前选择，可以稍后设置");
         const { selection } = loaded;
-        const ids = (previous: string[], include: boolean) => !activeProject ? previous
-          : [...previous.filter(id => id !== activeProject.id), ...(include ? [activeProject.id] : [])];
-        await veloom.loom2.core.configure({
-          ...selection, name: form.ownerName, role: form.role, rules: form.rules,
-          projectIds: ids(selection.projectIds, includeWorkspaceInLoom),
-          personalProjectIds: ids(selection.personalProjectIds ?? [], includeWorkspaceInLoom && workspaceDomain === "personal"),
-        }, loaded.revision);
+        const ids = (previous: string[], include: boolean) =>
+          !activeProject
+            ? previous
+            : [...previous.filter((id) => id !== activeProject.id), ...(include ? [activeProject.id] : [])];
+        await veloom.loom2.core.configure(
+          {
+            ...selection,
+            name: form.ownerName,
+            role: form.role,
+            rules: form.rules,
+            projectIds: ids(selection.projectIds, includeWorkspaceInLoom),
+            personalProjectIds: ids(
+              selection.personalProjectIds ?? [],
+              includeWorkspaceInLoom && workspaceDomain === "personal"
+            ),
+          },
+          loaded.revision
+        );
       }
       if (current === generation.current) await onComplete();
     } catch (err) {
@@ -231,8 +242,13 @@ export function OnboardingWizard({
                     <div className="vl-onboarding-row-title">
                       {activeProject ? `已打开工作区：${activeProject.name}` : "尚未选择本地工作区"}
                     </div>
-                    <p className={`vl-onboarding-row-sub${activeProject ? " is-mono" : ""}`} title={activeProject?.path}>
-                      {activeProject ? activeProject.path : "建议选择一个专门存放项目文档、资料与方案的本地文件夹。"}
+                    <p
+                      className={`vl-onboarding-row-sub${activeProject ? " is-mono" : ""}`}
+                      title={activeProject?.path}
+                    >
+                      {activeProject
+                        ? activeProject.path
+                        : "建议选择一个专门存放项目文档、资料与方案的本地文件夹。"}
                     </p>
                   </div>
                   <button
@@ -248,7 +264,9 @@ export function OnboardingWizard({
                 <div className={`vl-onboarding-row${activeProject ? "" : " is-disabled"}`}>
                   <div className="vl-onboarding-row-copy">
                     <div className="vl-onboarding-row-title">纳入个人脉络感知</div>
-                    <p className="vl-onboarding-row-sub">只保存范围。启用脉络并手动更新时，近期文本会交给所选模型。</p>
+                    <p className="vl-onboarding-row-sub">
+                      只保存范围。启用脉络并手动更新时，近期文本会交给所选模型。
+                    </p>
                   </div>
                   <Switch.Root
                     className="vl-switch"
@@ -331,7 +349,11 @@ export function OnboardingWizard({
             </section>
           </div>
 
-          {error && <div role="alert" className="error-banner">{error}</div>}
+          {error && (
+            <div role="alert" className="error-banner">
+              {error}
+            </div>
+          )}
           <div className="vl-onboarding-footer">
             <button
               type="button"

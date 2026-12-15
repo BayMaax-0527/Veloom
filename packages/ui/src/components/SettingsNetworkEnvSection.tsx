@@ -1,15 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import * as Switch from "@radix-ui/react-switch";
-import {
-  Activity,
-  CheckCircle2,
-  FolderPlus,
-  Loader2,
-  Plus,
-  RefreshCw,
-  X,
-  XCircle,
-} from "lucide-react";
+import { Activity, CheckCircle2, FolderPlus, Loader2, Plus, RefreshCw, X, XCircle } from "lucide-react";
 import type {
   AppPreferences,
   AppPreferencesPatch,
@@ -84,7 +75,9 @@ export function SettingsNetworkEnvSection({
           },
         });
         if (!silent) {
-          onNotice?.(nextEnabled && trimmed ? `已启用网络代理：${trimmed}` : "已关闭自定义代理（恢复跟随系统网络）");
+          onNotice?.(
+            nextEnabled && trimmed ? `已启用网络代理：${trimmed}` : "已关闭自定义代理（恢复跟随系统网络）"
+          );
         }
       } catch (err) {
         onNotice?.(formatIpcError(err, "保存代理配置失败"));
@@ -268,7 +261,8 @@ export function SettingsNetworkEnvSection({
             <div className="vl-settings-row vl-env-runtime-row">
               <div className="vl-setting-label">运行时版本</div>
               <span className="vl-env-runtime-val">
-                Veloom {envProbe.appVersion} · Electron {envProbe.electronVersion} · Node {envProbe.nodeVersion} · {envProbe.platform}-{envProbe.arch}
+                Veloom {envProbe.appVersion} · Electron {envProbe.electronVersion} · Node{" "}
+                {envProbe.nodeVersion} · {envProbe.platform}-{envProbe.arch}
               </span>
             </div>
           )}
@@ -278,7 +272,9 @@ export function SettingsNetworkEnvSection({
       <section className="vl-settings-section">
         <header>
           <h3>子进程 PATH 与自定义环境变量</h3>
-          <p>解决桌面端应用找不到 nvm / conda / Homebrew 工具或企业内网镜像源的问题，同步注入 CLI 与 Shell。</p>
+          <p>
+            解决桌面端应用找不到 nvm / conda / Homebrew 工具或企业内网镜像源的问题，同步注入 CLI 与 Shell。
+          </p>
         </header>
         <div className="vl-settings-list">
           <div className="vl-settings-row" style={{ flexDirection: "column", alignItems: "stretch", gap: 8 }}>

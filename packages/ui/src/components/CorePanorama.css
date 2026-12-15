@@ -1,194 +1,201 @@
 @layer components {
-/* A reading layer over the existing evidence map. No additional navigation or inbox. */
-.lc-highlights {
-  --lc-link-ink: var(--vl-accent);
-  padding-bottom: 16px;
-}
-
-.lc-highlights + .lc-map-head {
-  margin-bottom: 8px;
-}
-
-.lc-highlights + .lc-map-head h2 {
-  font-size: var(--vl-text-lg);
-}
-
-.lc .lc-as-of {
-  margin: 0;
-  font-variant-numeric: tabular-nums;
-}
-
-.lc-highlight {
-  display: grid;
-  grid-template-columns: 70px minmax(0, 1fr) auto;
-  align-items: baseline;
-  column-gap: 14px;
-  padding-block: 4px;
-}
-
-.lc-highlight-label {
-  color: var(--vl-ink-2);
-  font-size: var(--vl-text-xs);
-  font-weight: 500;
-}
-
-.lc-mine {
-  margin-top: 6px;
-}
-
-.lc-personal-lines,
-.lc-citations {
-  display: flex;
-  align-items: baseline;
-  flex-wrap: wrap;
-  gap: 2px 12px;
-}
-
-.lc-personal-lines {
-  grid-column: 2 / -1;
-}
-
-.lc-highlights button {
-  padding: 4px 4px;
-  min-height: 28px;
-  background: transparent;
-  border-radius: var(--vl-radius-xs);
-  text-align: start;
-  min-width: 0;
-  line-height: 1.55;
-  scroll-margin-block: 8px;
-}
-
-.lc-personal-lines button {
-  justify-content: flex-start;
-  gap: 8px;
-  color: var(--lc-link-ink);
-}
-
-.lc-highlight-copy,
-.lc-personal-lines strong,
-.lc-personal-lines span {
-  min-width: 0;
-}
-
-.lc-highlight-copy {
-  line-height: 1.75;
-}
-
-.lc-personal-lines strong {
-  font-size: var(--vl-text-md);
-  font-weight: 600;
-}
-
-.lc-personal-lines span { flex-shrink: 0; max-width: 55%; }
-
-.lc-highlight-copy button {
-  color: var(--vl-ink);
-  font-size: var(--vl-text-sm);
-  font-weight: 600;
-  gap: 2px;
-  vertical-align: baseline;
-}
-
-.lc-highlights button svg {
-  color: var(--lc-link-ink);
-}
-
-.lc-highlights button:not(:disabled):hover,
-.lc-highlights button:focus-visible {
-  color: var(--lc-link-ink);
-  background: var(--vl-hover);
-}
-
-.lc-highlights button:active {
-  background: var(--vl-selected);
-}
-
-.lc-citations {
-  justify-content: flex-end;
-  max-width: 320px;
-}
-
-.lc-citations button {
-  gap: 2px;
-  white-space: nowrap;
-  color: var(--vl-ink-2);
-  font-variant-numeric: tabular-nums;
-}
-
-.lc-citations details {
-  text-align: end;
-}
-
-.lc-citations details[open] {
-  flex-basis: 100%;
-}
-
-.lc-citations details button {
-  margin: 0;
-}
-
-.lc-observations {
-  margin-top: 12px;
-  padding-top: 12px;
-  border-top: var(--vl-border-width) solid var(--lc-rule);
-}
-
-.lc-observations h3 {
-  margin: 0;
-}
-
-.lc-observations > .lc-row {
-  margin-bottom: 4px;
-}
-
-.lc-highlight[data-insight="risk"] .lc-highlight-label,
-.lc-highlight[data-insight="problem"] .lc-highlight-label {
-  color: var(--lc-warn);
-}
-
-.lc-additional > summary {
-  width: fit-content;
-  padding-block: 4px;
-}
-
-.lc-lane time {
-  font-variant-numeric: tabular-nums;
-}
-
-.lc-lane .lc-outcome,
-.lc-lane .lc-pivot {
-  min-width: 0;
-}
-
-@container (max-width: 830px) {
-  .lc-highlight {
-    grid-template-columns: 62px minmax(0, 1fr);
-    column-gap: 10px;
+  /* A reading layer over the existing evidence map. No additional navigation or inbox. */
+  .lc-highlights {
+    --lc-link-ink: var(--vl-accent);
+    padding-bottom: 16px;
   }
-  .lc-citations {
-    grid-column: 2;
-    justify-content: flex-start;
-    max-width: none;
-  }
-  .lc-citations details { text-align: start; }
-  .lc-citations { gap: 2px 8px; }
-}
 
-@container (max-width: 420px) {
-  .lc-highlight {
-    display: flex;
-    align-items: stretch;
-    flex-direction: column;
-    padding-block: 6px;
+  .lc-highlights + .lc-map-head {
+    margin-bottom: 8px;
   }
-  .lc-personal-lines {
-    align-self: stretch;
-    flex-direction: column;
-    align-items: flex-start;
+
+  .lc-highlights + .lc-map-head h2 {
+    font-size: var(--vl-text-lg);
   }
+
   .lc .lc-as-of {
+    margin: 0;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .lc-highlight {
+    display: grid;
+    grid-template-columns: 70px minmax(0, 1fr) auto;
+    align-items: baseline;
+    column-gap: 14px;
+    padding-block: 4px;
+  }
+
+  .lc-highlight-label {
+    color: var(--vl-ink-2);
+    font-size: var(--vl-text-xs);
+    font-weight: 500;
+  }
+
+  .lc-mine {
+    margin-top: 6px;
+  }
+
+  .lc-personal-lines,
+  .lc-citations {
+    display: flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 2px 12px;
+  }
+
+  .lc-personal-lines {
+    grid-column: 2 / -1;
+  }
+
+  .lc-highlights button {
+    padding: 4px 4px;
+    min-height: 28px;
+    background: transparent;
+    border-radius: var(--vl-radius-xs);
+    text-align: start;
+    min-width: 0;
+    line-height: 1.55;
+    scroll-margin-block: 8px;
+  }
+
+  .lc-personal-lines button {
+    justify-content: flex-start;
+    gap: 8px;
+    color: var(--lc-link-ink);
+  }
+
+  .lc-highlight-copy,
+  .lc-personal-lines strong,
+  .lc-personal-lines span {
+    min-width: 0;
+  }
+
+  .lc-highlight-copy {
+    line-height: 1.75;
+  }
+
+  .lc-personal-lines strong {
+    font-size: var(--vl-text-md);
+    font-weight: 600;
+  }
+
+  .lc-personal-lines span {
+    flex-shrink: 0;
+    max-width: 55%;
+  }
+
+  .lc-highlight-copy button {
+    color: var(--vl-ink);
+    font-size: var(--vl-text-sm);
+    font-weight: 600;
+    gap: 2px;
+    vertical-align: baseline;
+  }
+
+  .lc-highlights button svg {
+    color: var(--lc-link-ink);
+  }
+
+  .lc-highlights button:not(:disabled):hover,
+  .lc-highlights button:focus-visible {
+    color: var(--lc-link-ink);
+    background: var(--vl-hover);
+  }
+
+  .lc-highlights button:active {
+    background: var(--vl-selected);
+  }
+
+  .lc-citations {
+    justify-content: flex-end;
+    max-width: 320px;
+  }
+
+  .lc-citations button {
+    gap: 2px;
+    white-space: nowrap;
+    color: var(--vl-ink-2);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .lc-citations details {
+    text-align: end;
+  }
+
+  .lc-citations details[open] {
     flex-basis: 100%;
   }
-}
+
+  .lc-citations details button {
+    margin: 0;
+  }
+
+  .lc-observations {
+    margin-top: 12px;
+    padding-top: 12px;
+    border-top: var(--vl-border-width) solid var(--lc-rule);
+  }
+
+  .lc-observations h3 {
+    margin: 0;
+  }
+
+  .lc-observations > .lc-row {
+    margin-bottom: 4px;
+  }
+
+  .lc-highlight[data-insight="risk"] .lc-highlight-label,
+  .lc-highlight[data-insight="problem"] .lc-highlight-label {
+    color: var(--lc-warn);
+  }
+
+  .lc-additional > summary {
+    width: fit-content;
+    padding-block: 4px;
+  }
+
+  .lc-lane time {
+    font-variant-numeric: tabular-nums;
+  }
+
+  .lc-lane .lc-outcome,
+  .lc-lane .lc-pivot {
+    min-width: 0;
+  }
+
+  @container (max-width: 830px) {
+    .lc-highlight {
+      grid-template-columns: 62px minmax(0, 1fr);
+      column-gap: 10px;
+    }
+    .lc-citations {
+      grid-column: 2;
+      justify-content: flex-start;
+      max-width: none;
+    }
+    .lc-citations details {
+      text-align: start;
+    }
+    .lc-citations {
+      gap: 2px 8px;
+    }
+  }
+
+  @container (max-width: 420px) {
+    .lc-highlight {
+      display: flex;
+      align-items: stretch;
+      flex-direction: column;
+      padding-block: 6px;
+    }
+    .lc-personal-lines {
+      align-self: stretch;
+      flex-direction: column;
+      align-items: flex-start;
+    }
+    .lc .lc-as-of {
+      flex-basis: 100%;
+    }
+  }
 }

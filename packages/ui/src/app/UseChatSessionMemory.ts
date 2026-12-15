@@ -1,6 +1,10 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { PromptAttachment, SessionRecord } from "../../../shared/src/Types.js";
-import { hasBrief, matterAttachmentHandle, type MatterTurnTarget } from "../../../shared/src/MatterAttachment.js";
+import {
+  hasBrief,
+  matterAttachmentHandle,
+  type MatterTurnTarget,
+} from "../../../shared/src/MatterAttachment.js";
 import type { QueuedFollowUpItem } from "../components/ComposerFollowUpQueue.js";
 import { hasChatPayload } from "../components/ComposerHelpers.js";
 import { pushFloatingToast } from "../components/FloatingToast.js";
@@ -24,8 +28,11 @@ export function useChatText(projectId: string | null, sessionId: string | null, 
       if (!inline && text !== undefined) saveSessionDraft(projectId, sessionId, text);
     };
   }, [inline, key, projectId, sessionId]);
-  const read = useCallback((source: Map<string, string>, owner: Owner) =>
-    source.get(scope(owner)) ?? (inline ? "" : loadSessionDraft(owner.projectId, owner.sessionId)), [inline]);
+  const read = useCallback(
+    (source: Map<string, string>, owner: Owner) =>
+      source.get(scope(owner)) ?? (inline ? "" : loadSessionDraft(owner.projectId, owner.sessionId)),
+    [inline]
+  );
   const input = useMemo(() => read(drafts, { projectId, sessionId }), [read, drafts, projectId, sessionId]);
 
   const write = useCallback((owner: Owner, text: string) => {
@@ -37,13 +44,16 @@ export function useChatText(projectId: string | null, sessionId: string | null, 
     setDrafts(next);
   }, []);
 
-  const edit = useCallback<React.Dispatch<React.SetStateAction<string>>>(change => {
-    if (active.current !== key) return;
-    const owner = { projectId, sessionId };
-    const previous = read(latest.current, owner);
-    const text = typeof change === "function" ? change(previous) : change;
-    if (previous !== text) write(owner, text);
-  }, [key, projectId, sessionId, read, write]);
+  const edit = useCallback<React.Dispatch<React.SetStateAction<string>>>(
+    (change) => {
+      if (active.current !== key) return;
+      const owner = { projectId, sessionId };
+      const previous = read(latest.current, owner);
+      const text = typeof change === "function" ? change(previous) : change;
+      if (previous !== text) write(owner, text);
+    },
+    [key, projectId, sessionId, read, write]
+  );
 
   useEffect(() => {
     if (inline || !drafts.has(key)) return;
@@ -51,24 +61,33 @@ export function useChatText(projectId: string | null, sessionId: string | null, 
     return () => window.clearTimeout(timer);
   }, [inline, input, key, projectId, sessionId, drafts]);
 
-  const restore = useCallback((owner: Owner, text: string) => {
-    if (read(latest.current, owner)) return false;
-    if (text) {
-      write(owner, text);
-      if (!inline) saveSessionDraft(owner.projectId, owner.sessionId, text);
-    }
-    return true;
-  }, [inline, read, write]);
+  const restore = useCallback(
+    (owner: Owner, text: string) => {
+      if (read(latest.current, owner)) return false;
+      if (text) {
+        write(owner, text);
+        if (!inline) saveSessionDraft(owner.projectId, owner.sessionId, text);
+      }
+      return true;
+    },
+    [inline, read, write]
+  );
 
   return { input, edit, restore };
 }
 
-type FollowUp = QueuedFollowUpItem & { projectId: string; expected?: MatterTurnTarget; configuredModel?: string | null };
+type FollowUp = QueuedFollowUpItem & {
+  projectId: string;
+  expected?: MatterTurnTarget;
+  configuredModel?: string | null;
+};
 function pause(item: FollowUp): FollowUp {
   return {
-    id: item.id, projectId: item.projectId, review: "reselect",
+    id: item.id,
+    projectId: item.projectId,
+    review: "reselect",
     text: item.suggested ? "" : item.text,
-    attachments: item.attachments.filter(a => a.kind !== "loom_note"),
+    attachments: item.attachments.filter((a) => a.kind !== "loom_note"),
   };
 }
 
@@ -89,8 +108,17 @@ export interface UseChatSessionMemoryParams {
 const nextId = () => `q-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
 
 export function useChatSessionMemory({
-  activeProjectId, activeSessionId, activeSession, visibleModelId, sessions, access, input, matterSuggestion,
-  attachments, setInput, setAttachments,
+  activeProjectId,
+  activeSessionId,
+  activeSession,
+  visibleModelId,
+  sessions,
+  access,
+  input,
+  matterSuggestion,
+  attachments,
+  setInput,
+  setAttachments,
 }: UseChatSessionMemoryParams) {
   const [queuedBySession, setQueuedBySession] = useState<Record<string, FollowUp[]>>({});
   const queuedRef = useRef(queuedBySession);
@@ -104,21 +132,37 @@ export function useChatSessionMemory({
 
   const key = scope({ projectId: activeProjectId, sessionId: activeSessionId });
   const current = useRef({ key, activeSession });
-  useLayoutEffect(() => { current.current = { key, activeSession }; }, [key, activeSession]);
+  useLayoutEffect(() => {
+    current.current = { key, activeSession };
+  }, [key, activeSession]);
 
   // A removed grant is final for this selection. A future release, even after reauthorization
   // with the same document ID, must not send either the old request or a stripped-down version.
   useLayoutEffect(() => {
     for (const [id, items] of Object.entries(queuedRef.current)) {
-      const session = sessions.find(s => s.id === id);
-      const next = items.map(item => {
+      const session = sessions.find((s) => s.id === id);
+      const next = items.map((item) => {
         const { expected } = item;
         if (!expected) return item;
-        if (expected.scopeRevision !== access.revision || !access.allows(item.attachments) ||
-            expected.instanceId !== access.instances?.[expected.providerId]) return pause(item);
-        if (session && (session.projectId !== item.projectId || session.providerId !== expected.providerId ||
-            session.modelId !== item.configuredModel)) return pause(item);
-        if (id === activeSessionId && item.projectId === activeProjectId && expected.modelId !== visibleModelId) return pause(item);
+        if (
+          expected.scopeRevision !== access.revision ||
+          !access.allows(item.attachments) ||
+          expected.instanceId !== access.instances?.[expected.providerId]
+        )
+          return pause(item);
+        if (
+          session &&
+          (session.projectId !== item.projectId ||
+            session.providerId !== expected.providerId ||
+            session.modelId !== item.configuredModel)
+        )
+          return pause(item);
+        if (
+          id === activeSessionId &&
+          item.projectId === activeProjectId &&
+          expected.modelId !== visibleModelId
+        )
+          return pause(item);
         return item;
       });
       if (items.some((item, i) => item !== next[i])) replaceQueue(id, next);
@@ -138,9 +182,12 @@ export function useChatSessionMemory({
       try {
         while (mounted) {
           const items = queuedRef.current[sessionId];
-          const item = items?.find(candidate => !candidate.review);
+          const item = items?.find((candidate) => !candidate.review);
           if (!item) break;
-          replaceQueue(sessionId, items.filter(entry => entry !== item));
+          replaceQueue(
+            sessionId,
+            items.filter((entry) => entry !== item)
+          );
           attempt.started = false;
           try {
             const result = item.expected
@@ -154,7 +201,10 @@ export function useChatSessionMemory({
                 const failed = item.expected ? pause(item) : item;
                 replaceQueue(sessionId, [failed, ...(queuedRef.current[sessionId] ?? [])]);
               }
-              pushFloatingToast(`排队消息发送失败：${error instanceof Error ? error.message : String(error)}`, { tone: "error" });
+              pushFloatingToast(
+                `排队消息发送失败：${error instanceof Error ? error.message : String(error)}`,
+                { tone: "error" }
+              );
             }
             break;
           }
@@ -178,58 +228,111 @@ export function useChatSessionMemory({
   }, [replaceQueue]);
 
   const activeQueuedItems = activeSessionId
-    ? queuedBySession[activeSessionId]?.filter(item => item.projectId === activeProjectId) ?? [] : [];
+    ? (queuedBySession[activeSessionId]?.filter((item) => item.projectId === activeProjectId) ?? [])
+    : [];
 
   const enqueueFollowUp = useCallback(() => {
     const text = input || matterSuggestion || "";
     const owner = current.current.activeSession;
-    if (!activeProjectId || !activeSessionId || current.current.key !== key || owner !== activeSession ||
-        owner?.projectId !== activeProjectId || !hasChatPayload(text.trim(), attachments)) return;
+    if (
+      !activeProjectId ||
+      !activeSessionId ||
+      current.current.key !== key ||
+      owner !== activeSession ||
+      owner?.projectId !== activeProjectId ||
+      !hasChatPayload(text.trim(), attachments)
+    )
+      return;
     if (hasBrief(attachments)) {
       pushFloatingToast("简报需要在新对话中审核。指令已保留，请等当前回复结束后再发送。");
       return;
     }
     const item: FollowUp = {
-      id: nextId(), projectId: activeProjectId, text, suggested: Boolean(matterSuggestion),
+      id: nextId(),
+      projectId: activeProjectId,
+      text,
+      suggested: Boolean(matterSuggestion),
       attachments: attachments.map(matterAttachmentHandle),
     };
-    if (attachments.some(a => a.kind === "loom_note")) {
+    if (attachments.some((a) => a.kind === "loom_note")) {
       if (access.revision === undefined || !access.allows(attachments)) return;
       item.configuredModel = owner.modelId;
       const instanceId = access.instances?.[owner.providerId];
-      item.expected = { projectId: activeProjectId, providerId: owner.providerId,
-        modelId: visibleModelId, scopeRevision: access.revision, ...(instanceId && {instanceId}) };
+      item.expected = {
+        projectId: activeProjectId,
+        providerId: owner.providerId,
+        modelId: visibleModelId,
+        scopeRevision: access.revision,
+        ...(instanceId && { instanceId }),
+      };
     }
     replaceQueue(activeSessionId, [...(queuedRef.current[activeSessionId] ?? []), item]);
     setInput("");
     setAttachments([]);
     saveSessionDraft(activeProjectId, activeSessionId, "");
     pushFloatingToast("已加入发送队列，本轮回复完成后将自动发送");
-  }, [activeProjectId, activeSessionId, activeSession, visibleModelId, access, key, attachments, input, matterSuggestion, replaceQueue, setAttachments, setInput]);
+  }, [
+    activeProjectId,
+    activeSessionId,
+    activeSession,
+    visibleModelId,
+    access,
+    key,
+    attachments,
+    input,
+    matterSuggestion,
+    replaceQueue,
+    setAttachments,
+    setInput,
+  ]);
 
-  const retainUnsent = useCallback((owner: Owner, text: string, attachments: PromptAttachment[], reselect: boolean) => {
-    const { sessionId, projectId } = owner;
-    if (!projectId || !sessionId || (!text && !attachments.length)) return;
-    const item: FollowUp = { id: nextId(), projectId, text, attachments, review: reselect ? "reselect" : "draft" };
-    replaceQueue(sessionId, [...(queuedRef.current[sessionId] ?? []), item]);
-    pushFloatingToast("未发送的内容已保留在原对话，可在输入框上方找回。");
-  }, [replaceQueue]);
+  const retainUnsent = useCallback(
+    (owner: Owner, text: string, attachments: PromptAttachment[], reselect: boolean) => {
+      const { sessionId, projectId } = owner;
+      if (!projectId || !sessionId || (!text && !attachments.length)) return;
+      const item: FollowUp = {
+        id: nextId(),
+        projectId,
+        text,
+        attachments,
+        review: reselect ? "reselect" : "draft",
+      };
+      replaceQueue(sessionId, [...(queuedRef.current[sessionId] ?? []), item]);
+      pushFloatingToast("未发送的内容已保留在原对话，可在输入框上方找回。");
+    },
+    [replaceQueue]
+  );
 
-  const removeQueuedFollowUp = useCallback((id: string) => {
-    if (!activeSessionId || current.current.key !== key) return;
-    replaceQueue(activeSessionId, (queuedRef.current[activeSessionId] ?? []).filter(item => item.id !== id || item.projectId !== activeProjectId));
-  }, [activeSessionId, activeProjectId, key, replaceQueue]);
+  const removeQueuedFollowUp = useCallback(
+    (id: string) => {
+      if (!activeSessionId || current.current.key !== key) return;
+      replaceQueue(
+        activeSessionId,
+        (queuedRef.current[activeSessionId] ?? []).filter(
+          (item) => item.id !== id || item.projectId !== activeProjectId
+        )
+      );
+    },
+    [activeSessionId, activeProjectId, key, replaceQueue]
+  );
 
-  const editQueuedFollowUp = useCallback((item: QueuedFollowUpItem) => {
-    if (!activeSessionId || current.current.key !== key ||
-        !queuedRef.current[activeSessionId]?.some(row => row === item && row.projectId === activeProjectId)) return;
-    removeQueuedFollowUp(item.id);
-    if (!item.suggested && item.text) setInput(prev => prev ? `${prev}\n${item.text}` : item.text);
-    if (item.attachments.length > 0) {
-      setAttachments(prev => [...prev, ...item.attachments], item.suggested ? item.text : undefined);
-    }
-    if (item.review === "reselect") pushFloatingToast("请重新选择需要引用的脉络事项，确认后再发送。");
-  }, [activeSessionId, activeProjectId, key, removeQueuedFollowUp, setAttachments, setInput]);
+  const editQueuedFollowUp = useCallback(
+    (item: QueuedFollowUpItem) => {
+      if (
+        !activeSessionId ||
+        current.current.key !== key ||
+        !queuedRef.current[activeSessionId]?.some((row) => row === item && row.projectId === activeProjectId)
+      )
+        return;
+      removeQueuedFollowUp(item.id);
+      if (!item.suggested && item.text) setInput((prev) => (prev ? `${prev}\n${item.text}` : item.text));
+      if (item.attachments.length > 0) {
+        setAttachments((prev) => [...prev, ...item.attachments], item.suggested ? item.text : undefined);
+      }
+      if (item.review === "reselect") pushFloatingToast("请重新选择需要引用的脉络事项，确认后再发送。");
+    },
+    [activeSessionId, activeProjectId, key, removeQueuedFollowUp, setAttachments, setInput]
+  );
 
   return { activeQueuedItems, enqueueFollowUp, editQueuedFollowUp, removeQueuedFollowUp, retainUnsent };
 }

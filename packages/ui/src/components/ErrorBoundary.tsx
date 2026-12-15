@@ -71,13 +71,13 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
     const staleChunk = isStaleChunkError(error);
     const title = staleChunk
       ? "界面资源已更新"
-      : this.props.title ?? (variant === "page" ? "界面遇到未预期异常" : "当前视图加载异常");
+      : (this.props.title ?? (variant === "page" ? "界面遇到未预期异常" : "当前视图加载异常"));
     const description = staleChunk
       ? "当前窗口加载的是较早版本的构建产物，刷新窗口即可恢复正常显示，本地数据不受影响。"
-      : this.props.description ??
+      : (this.props.description ??
         (variant === "page"
           ? "本地对话、文件与脉络数据均已安全保存，你可以尝试恢复或重新加载界面。"
-          : "该面板出现渲染异常，但其他区域与本地数据未受影响。");
+          : "该面板出现渲染异常，但其他区域与本地数据未受影响。"));
     const detail = error.message || String(error);
 
     return (

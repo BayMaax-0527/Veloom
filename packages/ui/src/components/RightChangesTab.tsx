@@ -234,7 +234,10 @@ export function RightChangesTab({
         onRegisterSendAction(() => {
           const summary = status.files
             .slice(0, 40)
-            .map((f) => `- [${statusBadge(f.status).letter}] \`${f.relativePath}\` (+${f.additions} / -${f.deletions})`)
+            .map(
+              (f) =>
+                `- [${statusBadge(f.status).letter}] \`${f.relativePath}\` (+${f.additions} / -${f.deletions})`
+            )
             .join("\n");
           onSendDiffToChat(
             `以下是当前项目分支 \`${status.branch ?? "HEAD"}\` 的本地变更清单（共 ${status.files.length} 个文件）：\n${summary}\n\n请帮我梳理这些改动并指出需要重点核对的地方：`
@@ -397,7 +400,10 @@ export function RightChangesTab({
             >
               <ArrowLeft size={14} />
             </button>
-            <span className="vl-capsule-pill vl-capsule-identity editor-identity" title={selectedFile.file.relativePath}>
+            <span
+              className="vl-capsule-pill vl-capsule-identity editor-identity"
+              title={selectedFile.file.relativePath}
+            >
               <FileDiff size={13} />
               <strong>{selectedFile.file.relativePath.split("/").pop()}</strong>
               <span className="vl-capsule-count">{selectedFile.staged ? "已暂存" : "工作区"}</span>
@@ -501,11 +507,15 @@ export function RightChangesTab({
                 <tbody>
                   {parsedDiff.split.map((row, idx) => (
                     <tr key={idx}>
-                      <td className={`vl-diff-ln ${row.left?.kind === "del" ? "is-del" : ""}`}>{row.left?.line ?? ""}</td>
+                      <td className={`vl-diff-ln ${row.left?.kind === "del" ? "is-del" : ""}`}>
+                        {row.left?.line ?? ""}
+                      </td>
                       <td className={`vl-diff-code ${row.left?.kind === "del" ? "is-del" : ""}`}>
                         {row.left?.text ?? ""}
                       </td>
-                      <td className={`vl-diff-ln ${row.right?.kind === "add" ? "is-add" : ""}`}>{row.right?.line ?? ""}</td>
+                      <td className={`vl-diff-ln ${row.right?.kind === "add" ? "is-add" : ""}`}>
+                        {row.right?.line ?? ""}
+                      </td>
                       <td className={`vl-diff-code ${row.right?.kind === "add" ? "is-add" : ""}`}>
                         {row.right?.text ?? ""}
                       </td>
@@ -553,7 +563,9 @@ export function RightChangesTab({
                 {stagedFiles.map((file) => {
                   const badge = statusBadge(file.status);
                   const base = file.relativePath.split("/").pop() || file.relativePath;
-                  const dir = file.relativePath.includes("/") ? file.relativePath.slice(0, file.relativePath.lastIndexOf("/")) : "";
+                  const dir = file.relativePath.includes("/")
+                    ? file.relativePath.slice(0, file.relativePath.lastIndexOf("/"))
+                    : "";
                   return (
                     <div key={`staged:${file.relativePath}`} className="vl-git-file-row">
                       <button
@@ -607,7 +619,9 @@ export function RightChangesTab({
                 {unstagedFiles.map((file) => {
                   const badge = statusBadge(file.status);
                   const base = file.relativePath.split("/").pop() || file.relativePath;
-                  const dir = file.relativePath.includes("/") ? file.relativePath.slice(0, file.relativePath.lastIndexOf("/")) : "";
+                  const dir = file.relativePath.includes("/")
+                    ? file.relativePath.slice(0, file.relativePath.lastIndexOf("/"))
+                    : "";
                   return (
                     <div key={`unstaged:${file.relativePath}`} className="vl-git-file-row">
                       <button

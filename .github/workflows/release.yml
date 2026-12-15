@@ -22,6 +22,8 @@ concurrency:
 jobs:
   verify:
     runs-on: macos-latest
+    env:
+      VELOOM_TRASH_DIR: ${{ runner.temp }}/veloom-release-trash
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -30,9 +32,13 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run check:rules
+      - run: npm run check:supply-chain
+      - run: npm run format:check
       - run: npm run lint
       - run: npm run typecheck
       - run: npm run build
+      - run: npm run check:bundle
+      - run: npm run bench:scale
       - run: npm run test:ui
       - run: npm run test:e2e
       - run: npm run visual:baseline
@@ -56,6 +62,7 @@ jobs:
             arch: x64
     runs-on: ${{ matrix.os }}
     env:
+      VELOOM_TRASH_DIR: ${{ runner.temp }}/veloom-release-trash
       CSC_LINK: ${{ secrets.CSC_LINK }}
       CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
       WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
@@ -85,8 +92,9 @@ jobs:
           if [[ "${{ github.ref_type }}" == "tag" || "${{ inputs.strict_signing }}" == "true" ]]; then
             STRICT_FLAG="--strict"
           fi
-          npx tsx scripts/VerifyReleaseEnv.ts --target "${{ matrix.target }}" $STRICT_FLAG
+          node --import tsx scripts/VerifyReleaseEnv.ts --target "${{ matrix.target }}" $STRICT_FLAG
       - run: npm run build
+      - run: npm run check:bundle
       - name: Package desktop bundle (${{ matrix.target }}-${{ matrix.arch }})
         shell: bash
         run: |
@@ -94,7 +102,7 @@ jobs:
           if [[ "${{ github.ref_type }}" == "tag" || "${{ inputs.strict_signing }}" == "true" ]]; then
             STRICT_FLAG="--strict"
           fi
-          npx tsx scripts/PackageRelease.ts --target "${{ matrix.target }}" --arch "${{ matrix.arch }}" --out "release/${{ matrix.target }}-${{ matrix.arch }}" $STRICT_FLAG
+          node --import tsx scripts/PackageRelease.ts --target "${{ matrix.target }}" --arch "${{ matrix.arch }}" --out "release/${{ matrix.target }}-${{ matrix.arch }}" $STRICT_FLAG
       - uses: actions/upload-artifact@v4
         with:
           name: veloom-${{ matrix.target }}-${{ matrix.arch }}

@@ -1,17 +1,8 @@
 import type React from "react";
 import { useMemo } from "react";
-import {
-  Briefcase,
-  CheckCircle2,
-  Clock,
-  Inbox,
-  User,
-} from "lucide-react";
+import { Briefcase, CheckCircle2, Clock, Inbox, User } from "lucide-react";
 import type { LoomActionItem, LoomDomainScope, ProjectRecord } from "../../../shared/src/Types.js";
-import {
-  computeTodoCategoryCounts,
-  type TodoSidebarCategory,
-} from "./TodoReviewHubHelpers.js";
+import { computeTodoCategoryCounts, type TodoSidebarCategory } from "./TodoReviewHubHelpers.js";
 
 export type TodoDomainFilter = "all" | LoomDomainScope;
 

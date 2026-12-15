@@ -64,14 +64,27 @@ test("App shell wires unified single sidebar with Todo badge, manual todos, evid
 
   const todoSrc = readSrc("packages/ui/src/components/TodoReviewHubView.tsx");
   assert.ok(todoSrc.includes('action?.origin === "user"'));
-  for (const apiCall of ["snoozeAction","completeActionManually","deleteAction","reopenAction","onOpenLoomDoc"]) {
+  for (const apiCall of [
+    "snoozeAction",
+    "completeActionManually",
+    "deleteAction",
+    "reopenAction",
+    "onOpenLoomDoc",
+  ]) {
     assert.ok(todoSrc.includes(apiCall), apiCall);
   }
-  assert.doesNotMatch(todoSrc, /authorizeAndDispatch|reconcileDispatch|getActiveUnknownAttempt|rejectActionAsWrong/);
+  assert.doesNotMatch(
+    todoSrc,
+    /authorizeAndDispatch|reconcileDispatch|getActiveUnknownAttempt|rejectActionAsWrong/
+  );
 
   const page = readSrc("packages/ui/src/components/LoomWorkbenchV2View.tsx");
   const toolbar = readSrc("packages/ui/src/components/CoreToolbar.tsx");
-  assert.ok(page.includes("<CoreToolbar") && page.includes("refresh={onRunFastCycle}") && toolbar.includes("onClick={props.refresh}"));
+  assert.ok(
+    page.includes("<CoreToolbar") &&
+      page.includes("refresh={onRunFastCycle}") &&
+      toolbar.includes("onClick={props.refresh}")
+  );
   const loomSrc = page + toolbar;
   const loomSideSrc = readSrc("packages/ui/src/components/LoomSidebarV2.tsx");
   const loomDetailSrc = readSrc("packages/ui/src/components/LoomWorkbenchV2DocDetail.tsx");
@@ -87,15 +100,30 @@ test("App shell wires unified single sidebar with Todo badge, manual todos, evid
   const sched = readSrc("packages/ui/src/components/ScheduleTaskEditor.tsx");
   assert.ok((loomSrc + coverageCard).includes("读取与处理范围") && loomSrc.includes("onProgress"));
   assert.ok(loomSrc.includes("onSearchQueryChange") && loomSrc.includes("更新脉络"));
-  assert.ok(config.includes("core.configure") && config.includes("我的姓名") && config.includes("需要遵守的规则"));
-  for (const token of ["core.history", "core.edit", "历史差异", "useDebouncedAutoSave", "事项正文", "事项标题"]) {
+  assert.ok(
+    config.includes("core.configure") && config.includes("我的姓名") && config.includes("需要遵守的规则")
+  );
+  for (const token of [
+    "core.history",
+    "core.edit",
+    "历史差异",
+    "useDebouncedAutoSave",
+    "事项正文",
+    "事项标题",
+  ]) {
     assert.ok(loomDetailSrc.includes(token), token);
   }
-  assert.match(proposal,/<DisclosureNotice body=.+risk=\{p.risk\}/);
-  const alert=renderToStaticMarkup(createElement(DisclosureNotice,{body:"个人信息",risk:"含个人信息",recipient:"account@example.test"}));
-  assert.match(alert,/请核对外发范围/);
-  assert.match(alert,/account@example.test/);
-  assert.match(alert,/role="alert"/);
+  assert.match(proposal, /<DisclosureNotice\s+body=[\s\S]+?risk=\{p\.risk\}/);
+  const alert = renderToStaticMarkup(
+    createElement(DisclosureNotice, {
+      body: "个人信息",
+      risk: "含个人信息",
+      recipient: "account@example.test",
+    })
+  );
+  assert.match(alert, /请核对外发范围/);
+  assert.match(alert, /account@example.test/);
+  assert.match(alert, /role="alert"/);
   for (const token of ["core.decide", "core.checkPreview", "core.editPreview", "仅供审阅"]) {
     assert.ok(proposal.includes(token), token);
   }
@@ -104,7 +132,10 @@ test("App shell wires unified single sidebar with Todo badge, manual todos, evid
   assert.match(ipc, /registerSecureIpc\(/);
   assert.match(ipc, /scope:\s*"main-only"/);
   assert.match(secureIpc, /event\.sender === wc && event\.senderFrame === wc\.mainFrame/);
-  assert.doesNotMatch(ipc + preload, /authorizeAndDispatch|rewriteDoc|importLegacy|loom2:upsert|loom2:runCycle/);
+  assert.doesNotMatch(
+    ipc + preload,
+    /authorizeAndDispatch|rewriteDoc|importLegacy|loom2:upsert|loom2:runCycle/
+  );
   assert.match(sched, /loomWrites:\s*false/);
   assert.doesNotMatch(sched, /loomCycleMode|setLoomWrites/);
 });

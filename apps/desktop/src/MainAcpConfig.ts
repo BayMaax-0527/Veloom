@@ -36,9 +36,15 @@ export async function buildMcpServersForSession(
     { name: "ELECTRON_RUN_AS_NODE", value: "1" },
     { name: "VELOOM_WORKSPACE_NAME", value: project.name },
     { name: "VELOOM_PROJECT_ROOT", value: project.path },
-    { name: "VELOOM_OFFICE_WRITE_MODE", value: taskOfficeWrites ? "task" : officeApprovalEndpoint && !task ? "interactive" : "disabled" },
+    {
+      name: "VELOOM_OFFICE_WRITE_MODE",
+      value: taskOfficeWrites ? "task" : officeApprovalEndpoint && !task ? "interactive" : "disabled",
+    },
     { name: "VELOOM_OFFICE_APPROVAL_SOCKET", value: officeApprovalEndpoint ?? "" },
-    { name: "VELOOM_CANVAS_STATE_FILE", value: task ? "" : projectCanvasFile(rt.canvasRuntimeDir, project.path) },
+    {
+      name: "VELOOM_CANVAS_STATE_FILE",
+      value: task ? "" : projectCanvasFile(rt.canvasRuntimeDir, project.path),
+    },
     { name: "VELOOM_DRAFTS_DIR", value: task ? "" : rt.draftsDir },
     { name: "VELOOM_MCP_STATE_FILE", value: "" },
     ...(policy?.protectedFilePatterns?.length
@@ -47,7 +53,14 @@ export async function buildMcpServersForSession(
   ];
   const baseServers: acp.McpServer[] =
     !task || taskOfficeWrites
-      ? [{ name: task ? `veloom-ws-${randomUUID().slice(0, 12)}` : "veloom-workspace", command: process.execPath, args: [rt.workspaceMcpScript], env: workspaceEnv }]
+      ? [
+          {
+            name: task ? `veloom-ws-${randomUUID().slice(0, 12)}` : "veloom-workspace",
+            command: process.execPath,
+            args: [rt.workspaceMcpScript],
+            env: workspaceEnv,
+          },
+        ]
       : [];
   // Scheduled sessions receive the desktop-mediated connector separately.
   if (task) return baseServers;
@@ -72,7 +85,10 @@ export async function buildMcpServersForSession(
           type: resolvedMcpHttpMode(srv) === "sse" ? "sse" : "http",
           name,
           url: srv.url,
-          headers: Object.entries(srv.headers ?? {}).map(([headerName, value]) => ({ name: headerName, value })),
+          headers: Object.entries(srv.headers ?? {}).map(([headerName, value]) => ({
+            name: headerName,
+            value,
+          })),
         },
       });
     }

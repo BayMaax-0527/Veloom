@@ -7,9 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { promisify } from "node:util";
-import {
-  SpeechInstaller,
-} from "../apps/desktop/src/SpeechInstaller.js";
+import { SpeechInstaller } from "../apps/desktop/src/SpeechInstaller.js";
 import {
   applyGlossaryCorrections,
   buildModelCandidateUrls,
@@ -38,7 +36,9 @@ async function makeTempDir(prefix: string): Promise<string> {
   return mkdtemp(join(tmpdir(), prefix));
 }
 
-async function createNpmTarball(files: Record<string, string>): Promise<{ buffer: Buffer; integrity: string }> {
+async function createNpmTarball(
+  files: Record<string, string>
+): Promise<{ buffer: Buffer; integrity: string }> {
   const work = await makeTempDir("veloom-speech-tgz-");
   try {
     const pkgDir = join(work, "package");
@@ -445,7 +445,10 @@ test("transcribeWithCloudApi supports OpenAI multipart WAV, Gemini inlineData WA
     }) as typeof fetch,
   });
 
-  assert.equal(capturedGeminiUrl, "https://gemini.example.test/v1beta/models/gemini-2.5-flash:generateContent");
+  assert.equal(
+    capturedGeminiUrl,
+    "https://gemini.example.test/v1beta/models/gemini-2.5-flash:generateContent"
+  );
   assert.equal(capturedGeminiKey, "gm-test-456");
   assert.equal(capturedMime, "audio/wav");
   assert.equal(capturedB64Len, wav.toString("base64").length);
@@ -512,10 +515,19 @@ test("SpeechVoiceCapsule renders space-style inline capsule without legacy statu
   assert.doesNotMatch(barSrc, /speech\.statusMessage/);
 
   assert.match(combinedComposerSrc, /<SpeechVoiceCapsule speech=\{speech\} size="bar"/);
-  assert.match(combinedComposerSrc, /<SpeechVoiceCapsule speech=\{speech\} size=\{isQuickPanel \? "panel" : "default"\}/);
+  assert.match(
+    combinedComposerSrc,
+    /<SpeechVoiceCapsule speech=\{speech\} size=\{isQuickPanel \? "panel" : "default"\}/
+  );
   assert.match(floatSrc, /<SpeechVoiceCapsule speech=\{speech\} size="panel"/);
 
   assert.match(cssSrc, /\.vl-speech-capsule\s*\{[\s\S]*width:\s*190px;/);
-  assert.match(cssSrc, /\.vl-speech-capsule-btn\.is-cancel\s*\{[\s\S]*background:\s*var\(--vl-danger-soft\);/);
-  assert.match(cssSrc, /\.vl-speech-capsule-btn\.is-confirm\s*\{[\s\S]*background:\s*var\(--vl-success-soft\);/);
+  assert.match(
+    cssSrc,
+    /\.vl-speech-capsule-btn\.is-cancel\s*\{[\s\S]*background:\s*var\(--vl-danger-soft\);/
+  );
+  assert.match(
+    cssSrc,
+    /\.vl-speech-capsule-btn\.is-confirm\s*\{[\s\S]*background:\s*var\(--vl-success-soft\);/
+  );
 });

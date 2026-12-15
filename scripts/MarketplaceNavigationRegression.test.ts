@@ -1,33 +1,65 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { MarketplaceCatalog } from "../packages/ui/src/MarketplaceCatalog.js";
-import type { MarketplaceCatalogResponse, MarketplacePluginItem, VeloomApi } from "../packages/shared/src/Types.js";
+import type {
+  MarketplaceCatalogResponse,
+  MarketplacePluginItem,
+  VeloomApi,
+} from "../packages/shared/src/Types.js";
 
 type Page = Awaited<ReturnType<VeloomApi["extensions"]["loadMoreMarketplace"]>>;
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
-  const promise = new Promise<T>(done => { resolve = done; });
+  const promise = new Promise<T>((done) => {
+    resolve = done;
+  });
   return { promise, resolve };
 }
 
 function item(id: string): MarketplacePluginItem {
-  return { id, name: id, displayName: id, shortDescription: "", category: "工具", sourceId: "registry",
-    sourceKind: "mcp_registry", sourceName: "Registry", engineScope: "all", capabilities: ["mcp"],
-    installed: false, installSpec: { kind: "mcp_http", url: "https://example.test/" + id } };
+  return {
+    id,
+    name: id,
+    displayName: id,
+    shortDescription: "",
+    category: "工具",
+    sourceId: "registry",
+    sourceKind: "mcp_registry",
+    sourceName: "Registry",
+    engineScope: "all",
+    capabilities: ["mcp"],
+    installed: false,
+    installSpec: { kind: "mcp_http", url: "https://example.test/" + id },
+  };
 }
 
 function result(id: string, cursor: string | null): MarketplaceCatalogResponse {
-  return { items: [item(id)], discoveredInstalled: [item("installed")], fetchedAt: "now",
-    sources: [{ id: "registry", name: "Registry", kind: "mcp_registry", enabled: true,
-      available: true, count: 1, hasMore: Boolean(cursor), nextCursor: cursor, fetchedAt: "now" }] };
+  return {
+    items: [item(id)],
+    discoveredInstalled: [item("installed")],
+    fetchedAt: "now",
+    sources: [
+      {
+        id: "registry",
+        name: "Registry",
+        kind: "mcp_registry",
+        enabled: true,
+        available: true,
+        count: 1,
+        hasMore: Boolean(cursor),
+        nextCursor: cursor,
+        fetchedAt: "now",
+      },
+    ],
+  };
 }
 
 test("startup failure waits for an explicit retry and never clears installed entries during a search", async () => {
   let attempts = 0;
   const response = deferred<MarketplaceCatalogResponse>();
   const store = new MarketplaceCatalog({
-    listMarketplace: async input => {
+    listMarketplace: async (input) => {
       if (++attempts === 1) throw Error("offline");
       return input?.query ? response.promise : result("home", "h2");
     },
@@ -45,7 +77,10 @@ test("startup failure waits for an explicit retry and never clears installed ent
   response.resolve(result("work", "w2"));
   await searching;
   assert.equal(store.getSnapshot().error, null);
-  assert.deepEqual(store.getSnapshot().catalog?.items.map(i => i.id), ["work"]);
+  assert.deepEqual(
+    store.getSnapshot().catalog?.items.map((i) => i.id),
+    ["work"]
+  );
 });
 
 test("home and search pages keep their own cursors, ignore late responses and restore on navigation", async () => {
@@ -53,8 +88,14 @@ test("home and search pages keep their own cursors, ignore late responses and re
   const page = deferred<Page>();
   const calls: unknown[] = [];
   const store = new MarketplaceCatalog({
-    listMarketplace: async input => input?.query === "slow" ? late.promise : result(input?.query || "home", input?.query ? "query-next" : "home-next"),
-    loadMoreMarketplace: async input => { calls.push(input); return page.promise; },
+    listMarketplace: async (input) =>
+      input?.query === "slow"
+        ? late.promise
+        : result(input?.query || "home", input?.query ? "query-next" : "home-next"),
+    loadMoreMarketplace: async (input) => {
+      calls.push(input);
+      return page.promise;
+    },
   });
   await store.ensureLoaded();
   const slow = store.refresh(false, "slow");
@@ -70,16 +111,22 @@ test("home and search pages keep their own cursors, ignore late responses and re
   assert.equal(store.getSnapshot().catalog?.sources[0].count, 2);
   await store.refresh(false, "");
   assert.equal(store.getSnapshot().catalog?.sources[0].nextCursor, "home-next");
-  assert.deepEqual(store.getSnapshot().catalog?.items.map(i => i.id), ["home"]);
+  assert.deepEqual(
+    store.getSnapshot().catalog?.items.map((i) => i.id),
+    ["home"]
+  );
   await store.refresh(false, "find");
-  assert.deepEqual(store.getSnapshot().catalog?.items.map(i => i.id), ["find", "extra"]);
+  assert.deepEqual(
+    store.getSnapshot().catalog?.items.map((i) => i.id),
+    ["find", "extra"]
+  );
 });
 
 test("clearing search rejects an in-flight page, and installation refresh invalidates cached views", async () => {
   let installed = false;
   const late = deferred<Page>();
   const store = new MarketplaceCatalog({
-    listMarketplace: async input => {
+    listMarketplace: async (input) => {
       const data = result(input?.query || "home", "next");
       data.items[0].installed = installed;
       return data;

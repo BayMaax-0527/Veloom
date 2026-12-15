@@ -1,14 +1,22 @@
 import { type Stats, constants, lstatSync } from "node:fs";
 import { access, lstat, realpath } from "node:fs/promises";
 import { basename, dirname, extname, isAbsolute, join, relative, sep } from "node:path";
-import { isExistingFile, moveProjectEntryExclusive, resolveProjectPath } from "../../../packages/shared/src/ProjectFiles.js";
+import {
+  isExistingFile,
+  moveProjectEntryExclusive,
+  resolveProjectPath,
+} from "../../../packages/shared/src/ProjectFiles.js";
 
 interface MovedItem {
   from: string;
   to: string;
 }
 
-export async function moveProjectItems(root: string, sourcePaths: string[], targetDir: string): Promise<{
+export async function moveProjectItems(
+  root: string,
+  sourcePaths: string[],
+  targetDir: string
+): Promise<{
   moved: MovedItem[];
   error?: string;
 }> {
@@ -33,7 +41,11 @@ export async function moveProjectItems(root: string, sourcePaths: string[], targ
     sources.set(source, info);
   }
   for (const source of sources.keys()) {
-    for (let parent = dirname(source); parent !== root && parent !== dirname(parent); parent = dirname(parent)) {
+    for (
+      let parent = dirname(source);
+      parent !== root && parent !== dirname(parent);
+      parent = dirname(parent)
+    ) {
       if (sources.has(parent)) throw new Error("不能同时移动文件夹及其内部项目");
     }
   }
@@ -49,8 +61,12 @@ export async function moveProjectItems(root: string, sourcePaths: string[], targ
       await resolveProjectPath(root, target);
       const current = lstatSync(source);
       const destination = lstatSync(target);
-      if (current.dev !== info.dev || current.ino !== info.ino ||
-          destination.dev !== targetInfo.dev || destination.ino !== targetInfo.ino) {
+      if (
+        current.dev !== info.dev ||
+        current.ino !== info.ino ||
+        destination.dev !== targetInfo.dev ||
+        destination.ino !== targetInfo.ino
+      ) {
         throw new Error("文件或目标目录在移动过程中已变更");
       }
       const name = basename(source);

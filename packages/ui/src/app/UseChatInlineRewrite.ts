@@ -1,0 +1,130 @@
+import type React from "react";
+import type { MessageRecord, ProjectRecord, ProviderId, SessionRecord } from "../../../shared/src/Types.js";
+import { buildProjectReference, type InlineAiTaskState } from "./AppTypes.js";
+import { saveSessionDraft } from "./WorkspaceSessionStorage.js";
+
+export interface InlineAiRewriteContext {
+  activeProjectId: string | null;
+  activeProject: ProjectRecord | null;
+  activeSessionId: string | null;
+  isStreaming: boolean;
+  sendingRef: React.MutableRefObject<Set<string>>;
+  setSendingKey: React.Dispatch<React.SetStateAction<string | null>>;
+  draftProviderId: ProviderId;
+  draftModelId: string | null;
+  draftThoughtLevel: string | null;
+  draftModeId: string | null;
+  draftLoomRef: boolean;
+  currentProviderId: ProviderId;
+  displayedProjectId: React.MutableRefObject<string | null>;
+  activeSessionRef: React.MutableRefObject<string | null>;
+  setSessions: React.Dispatch<React.SetStateAction<SessionRecord[]>>;
+  setActiveSessionId: React.Dispatch<React.SetStateAction<string | null>>;
+  setMessages: React.Dispatch<React.SetStateAction<MessageRecord[]>>;
+  setInlineAiTasksByFile: React.Dispatch<React.SetStateAction<Record<string, InlineAiTaskState>>>;
+  flashSessionToast: (msg: string) => void;
+}
+
+export async function runInlineAiRewriteAction(
+  ctx: InlineAiRewriteContext,
+  inputPayload: { filePath: string; label: string; prompt: string }
+): Promise<{ requestId: string; sessionId: string } | null> {
+  const projectId = ctx.activeProjectId;
+  if (!projectId || !ctx.activeProject) {
+    ctx.flashSessionToast("请先选择一个项目");
+    return null;
+  }
+  const key = ctx.activeSessionId ?? `new:${projectId}`;
+  if (ctx.isStreaming || ctx.sendingRef.current.has(key)) {
+    ctx.flashSessionToast("当前对话正在运行中，请稍候再发起改写");
+    return null;
+  }
+
+  const requestId = `rewrite-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+  ctx.sendingRef.current.add(key);
+  ctx.setSendingKey(key);
+  let sessionId = ctx.activeSessionId;
+  const ref = buildProjectReference(ctx.activeProject, inputPayload.filePath);
+  const sentAttachments = ref ? [ref] : [];
+  try {
+    if (!sessionId) {
+      const created = await window.veloom.sessions.create(projectId, ctx.draftProviderId);
+      let finalSession = created;
+      if (
+        created.providerId !== ctx.draftProviderId ||
+        ctx.draftModelId ||
+        ctx.draftThoughtLevel ||
+        ctx.draftModeId ||
+        ctx.draftLoomRef
+      ) {
+        const res = await window.veloom.sessions.updateConfig(created.id, {
+          providerId: ctx.draftProviderId,
+          modelId: ctx.draftModelId,
+          thoughtLevel: ctx.draftThoughtLevel,
+          modeId: ctx.draftModeId,
+          loomReferenceEnabled: ctx.draftLoomRef,
+        });
+        finalSession = res.session;
+      }
+      if (ctx.displayedProjectId.current !== projectId || ctx.activeSessionRef.current !== null) return null;
+      ctx.setSessions((prev) => [finalSession, ...prev.filter((s) => s.id !== finalSession.id)]);
+      saveSessionDraft(projectId, null, "");
+      ctx.setActiveSessionId(finalSession.id);
+      ctx.activeSessionRef.current = finalSession.id;
+      sessionId = finalSession.id;
+      ctx.sendingRef.current.add(sessionId);
+      ctx.setSendingKey(sessionId);
+    }
+
+    const optimisticUser: MessageRecord = {
+      id: `local-${Date.now()}`,
+      sessionId,
+      role: "user",
+      content: inputPayload.prompt,
+      thought: "",
+      toolCalls: [],
+      attachments: sentAttachments.length > 0 ? sentAttachments : undefined,
+      providerId: ctx.currentProviderId,
+      createdAt: new Date().toISOString(),
+    };
+    if (ctx.activeSessionRef.current === sessionId) {
+      ctx.setMessages((prev) => [...prev, optimisticUser]);
+    }
+
+    ctx.setInlineAiTasksByFile((prev) => ({
+      ...prev,
+      [inputPayload.filePath]: {
+        requestId,
+        filePath: inputPayload.filePath,
+        sessionId: sessionId!,
+        label: inputPayload.label,
+        phase: "running",
+        dismissed: false,
+      },
+    }));
+
+    const result = await window.veloom.chat.send(
+      sessionId,
+      inputPayload.prompt,
+      sentAttachments.length ? sentAttachments : undefined
+    );
+    if (!result.ok) {
+      throw new Error(result.error || "发送改写指令失败");
+    }
+    return { requestId, sessionId };
+  } catch (error) {
+    ctx.setInlineAiTasksByFile((prev) => {
+      const cur = prev[inputPayload.filePath];
+      if (!cur || cur.requestId !== requestId) return prev;
+      const next = { ...prev };
+      delete next[inputPayload.filePath];
+      return next;
+    });
+    ctx.flashSessionToast(error instanceof Error ? error.message : String(error));
+    return null;
+  } finally {
+    ctx.sendingRef.current.delete(key);
+    if (sessionId) ctx.sendingRef.current.delete(sessionId);
+    ctx.setSendingKey((previous) => (previous === key || previous === sessionId ? null : previous));
+  }
+}

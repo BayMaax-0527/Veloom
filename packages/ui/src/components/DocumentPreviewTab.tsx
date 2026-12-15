@@ -18,11 +18,7 @@ import {
   isOfficeDocExt,
   isSpreadsheetExt,
 } from "../../../shared/src/AttachmentTypes.js";
-import {
-  buildLocalMediaUrl,
-  isImageMediaExt,
-  isVideoMediaExt,
-} from "../../../shared/src/MediaPortals.js";
+import { buildLocalMediaUrl, isImageMediaExt, isVideoMediaExt } from "../../../shared/src/MediaPortals.js";
 import type {
   CanvasDraftRecord,
   FileEntry,
@@ -123,7 +119,9 @@ function DocumentPreviewFile({
   const [revision, setRevision] = useState("");
   const [spreadsheetData, setSpreadsheetData] = useState<SpreadsheetPreviewData | null>(null);
   const [officeData, setOfficeData] = useState<OfficePreviewData | null>(null);
-  const [imageData, setImageData] = useState<{ dataUrl: string; size: number; mimeType: string } | null>(null);
+  const [imageData, setImageData] = useState<{ dataUrl: string; size: number; mimeType: string } | null>(
+    null
+  );
   const [imageZoom, setImageZoom] = useState(1);
   const [loading, setLoading] = useState(true);
   const [errorText, setErrorText] = useState<string | null>(null);
@@ -157,77 +155,95 @@ function DocumentPreviewFile({
   }, []);
 
   const loadSequence = useRef(0);
-  const loadContent = useCallback(async (discardLocalDraft = false) => {
-    const sequence = ++loadSequence.current;
-    const replaceEditor = discardLocalDraft && (isMap || isTextEditable);
-    if (replaceEditor) {
-      reloadingRef.current = true;
-      setDiskReloadPending(true);
-    } else {
-      setLoading(true);
-      setExternalConflict(false);
-    }
-    setErrorText(null);
-    try {
-      if (isMap || isTextEditable) {
-        const res = await window.veloom.files.readText(entry.path, projectRoot);
-        if (sequence !== loadSequence.current) return;
-        if (replaceEditor) {
-          clearEditorDraft(entry.path, isMap ? "map" : "md");
-          setEditorGeneration(++diskGeneration.current);
-          handleDirtyChange(false);
-          setExternalConflict(false);
-        }
-        setContent(res.content);
-        revisionRef.current = res.revision;
-        setRevision(res.revision);
-        setSpreadsheetData(null);
-        setOfficeData(null);
-        setImageData(null);
-      } else if (isSheet) {
-        const data = await window.veloom.files.readSpreadsheet(entry.path, projectRoot);
-        if (sequence !== loadSequence.current) return;
-        setSpreadsheetData(data);
-        setOfficeData(null);
-        setImageData(null);
-      } else if (isOffice) {
-        const data = await window.veloom.files.readOfficePreview(entry.path, projectRoot);
-        if (sequence !== loadSequence.current) return;
-        setOfficeData(data);
-        setSpreadsheetData(null);
-        setImageData(null);
-      } else if (isImage) {
-        const data = await window.veloom.files.readImageDataUrl(entry.path, projectRoot);
-        if (sequence !== loadSequence.current) return;
-        setImageData(data);
-        setSpreadsheetData(null);
-        setOfficeData(null);
-      } else if (isVideo) {
-        setSpreadsheetData(null);
-        setOfficeData(null);
-        setImageData(null);
+  const loadContent = useCallback(
+    async (discardLocalDraft = false) => {
+      const sequence = ++loadSequence.current;
+      const replaceEditor = discardLocalDraft && (isMap || isTextEditable);
+      if (replaceEditor) {
+        reloadingRef.current = true;
+        setDiskReloadPending(true);
       } else {
-        setContent(
-          `暂不支持直接预览该二进制格式（${entry.ext || "未知"}）。\n你可以点击右上角在访达中打开，或在对话中让 AI 读取处理：${entry.relativePath}`
-        );
+        setLoading(true);
+        setExternalConflict(false);
       }
-    } catch (err) {
-      if (sequence !== loadSequence.current) return;
-      const message = err instanceof Error ? err.message : String(err);
-      if (replaceEditor) toast.error(`读取失败：${message}`);
-      else setErrorText(message);
-    } finally {
-      if (sequence === loadSequence.current) {
-        reloadingRef.current = false;
-        setDiskReloadPending(false);
-        setLoading(false);
+      setErrorText(null);
+      try {
+        if (isMap || isTextEditable) {
+          const res = await window.veloom.files.readText(entry.path, projectRoot);
+          if (sequence !== loadSequence.current) return;
+          if (replaceEditor) {
+            clearEditorDraft(entry.path, isMap ? "map" : "md");
+            setEditorGeneration(++diskGeneration.current);
+            handleDirtyChange(false);
+            setExternalConflict(false);
+          }
+          setContent(res.content);
+          revisionRef.current = res.revision;
+          setRevision(res.revision);
+          setSpreadsheetData(null);
+          setOfficeData(null);
+          setImageData(null);
+        } else if (isSheet) {
+          const data = await window.veloom.files.readSpreadsheet(entry.path, projectRoot);
+          if (sequence !== loadSequence.current) return;
+          setSpreadsheetData(data);
+          setOfficeData(null);
+          setImageData(null);
+        } else if (isOffice) {
+          const data = await window.veloom.files.readOfficePreview(entry.path, projectRoot);
+          if (sequence !== loadSequence.current) return;
+          setOfficeData(data);
+          setSpreadsheetData(null);
+          setImageData(null);
+        } else if (isImage) {
+          const data = await window.veloom.files.readImageDataUrl(entry.path, projectRoot);
+          if (sequence !== loadSequence.current) return;
+          setImageData(data);
+          setSpreadsheetData(null);
+          setOfficeData(null);
+        } else if (isVideo) {
+          setSpreadsheetData(null);
+          setOfficeData(null);
+          setImageData(null);
+        } else {
+          setContent(
+            `暂不支持直接预览该二进制格式（${entry.ext || "未知"}）。\n你可以点击右上角在访达中打开，或在对话中让 AI 读取处理：${entry.relativePath}`
+          );
+        }
+      } catch (err) {
+        if (sequence !== loadSequence.current) return;
+        const message = err instanceof Error ? err.message : String(err);
+        if (replaceEditor) toast.error(`读取失败：${message}`);
+        else setErrorText(message);
+      } finally {
+        if (sequence === loadSequence.current) {
+          reloadingRef.current = false;
+          setDiskReloadPending(false);
+          setLoading(false);
+        }
       }
-    }
-  }, [entry.path, entry.ext, entry.relativePath, isImage, isMap, isOffice, isSheet, isTextEditable, isVideo, handleDirtyChange, projectRoot, toast]);
+    },
+    [
+      entry.path,
+      entry.ext,
+      entry.relativePath,
+      isImage,
+      isMap,
+      isOffice,
+      isSheet,
+      isTextEditable,
+      isVideo,
+      handleDirtyChange,
+      projectRoot,
+      toast,
+    ]
+  );
 
   useEffect(() => {
     void loadContent();
-    return () => { loadSequence.current++; };
+    return () => {
+      loadSequence.current++;
+    };
   }, [loadContent]);
 
   // Sync active canvas state & file watcher whenever this preview tab becomes active
@@ -247,20 +263,37 @@ function DocumentPreviewFile({
       : isSheet
         ? "spreadsheet"
         : isOffice
-          ? officeData?.kind ?? "office"
+          ? (officeData?.kind ?? "office")
           : isMarkdownExt(entry.ext)
             ? "markdown"
             : isTextEditable
               ? "text"
               : "other";
-    void window.veloom.files.setActiveCanvas(projectRoot, {
-      filePath: entry.path,
-      targetId: entry.relativePath,
-      title: entry.name,
-      kind: canvasKind,
-      revision: isMap || isTextEditable ? revision : undefined,
-    }).catch(() => {});
-  }, [active, loading, errorText, entry.path, entry.relativePath, entry.name, entry.ext, isMap, isOffice, isSheet, isTextEditable, officeData?.kind, projectRoot, revision]);
+    void window.veloom.files
+      .setActiveCanvas(projectRoot, {
+        filePath: entry.path,
+        targetId: entry.relativePath,
+        title: entry.name,
+        kind: canvasKind,
+        revision: isMap || isTextEditable ? revision : undefined,
+      })
+      .catch(() => {});
+  }, [
+    active,
+    loading,
+    errorText,
+    entry.path,
+    entry.relativePath,
+    entry.name,
+    entry.ext,
+    isMap,
+    isOffice,
+    isSheet,
+    isTextEditable,
+    officeData?.kind,
+    projectRoot,
+    revision,
+  ]);
 
   // Handle external disk updates
   useEffect(() => {
@@ -279,14 +312,16 @@ function DocumentPreviewFile({
   const handleTextSelection = useCallback(
     (selectedText: string) => {
       if (!active) return;
-      void window.veloom.files.setActiveCanvas(projectRoot, {
-        filePath: entry.path,
-        targetId: entry.relativePath,
-        title: entry.name,
-        kind: isMarkdownExt(entry.ext) ? "markdown" : "text",
-        selectedText: selectedText || undefined,
-        revision,
-      }).catch(() => {});
+      void window.veloom.files
+        .setActiveCanvas(projectRoot, {
+          filePath: entry.path,
+          targetId: entry.relativePath,
+          title: entry.name,
+          kind: isMarkdownExt(entry.ext) ? "markdown" : "text",
+          selectedText: selectedText || undefined,
+          revision,
+        })
+        .catch(() => {});
     },
     [active, projectRoot, entry.path, entry.relativePath, entry.name, entry.ext, revision]
   );
@@ -295,16 +330,18 @@ function DocumentPreviewFile({
     (anchor: { nodeId: string; nodePath: string[]; summary: string } | null) => {
       if (!active) return;
       mapSelection.current = anchor?.summary ?? "";
-      void window.veloom.files.setActiveCanvas(projectRoot, {
-        filePath: entry.path,
-        targetId: entry.relativePath,
-        title: entry.name,
-        kind: "mindmap",
-        mindmapNodeId: anchor?.nodeId,
-        mindmapNodePath: anchor?.nodePath,
-        selectedText: anchor?.summary,
-        revision,
-      }).catch(() => {});
+      void window.veloom.files
+        .setActiveCanvas(projectRoot, {
+          filePath: entry.path,
+          targetId: entry.relativePath,
+          title: entry.name,
+          kind: "mindmap",
+          mindmapNodeId: anchor?.nodeId,
+          mindmapNodePath: anchor?.nodePath,
+          selectedText: anchor?.summary,
+          revision,
+        })
+        .catch(() => {});
     },
     [active, projectRoot, entry.path, entry.relativePath, entry.name, revision]
   );
@@ -312,14 +349,16 @@ function DocumentPreviewFile({
   const handleSheetRange = useCallback(
     (anchor: { range: string; previewText: string } | null) => {
       if (!active) return;
-      void window.veloom.files.setActiveCanvas(projectRoot, {
-        filePath: entry.path,
-        targetId: entry.relativePath,
-        title: entry.name,
-        kind: "spreadsheet",
-        sheetRange: anchor?.range,
-        selectedText: anchor?.previewText,
-      }).catch(() => {});
+      void window.veloom.files
+        .setActiveCanvas(projectRoot, {
+          filePath: entry.path,
+          targetId: entry.relativePath,
+          title: entry.name,
+          kind: "spreadsheet",
+          sheetRange: anchor?.range,
+          selectedText: anchor?.previewText,
+        })
+        .catch(() => {});
     },
     [active, projectRoot, entry.path, entry.relativePath, entry.name]
   );
@@ -327,54 +366,78 @@ function DocumentPreviewFile({
   const handleOfficeAnchor = useCallback(
     (anchor: OfficeAnchorPayload | null) => {
       if (!active) return;
-      void window.veloom.files.setActiveCanvas(projectRoot, {
-        filePath: entry.path,
-        targetId: entry.relativePath,
-        title: entry.name,
-        kind: anchor?.kind ?? officeData?.kind ?? "office",
-        pageNumber: anchor?.pageNumber,
-        regionRect: anchor?.regionRect,
-        paragraphIndex: anchor?.paragraphIndex,
-        slideNumber: anchor?.slideNumber,
-        slideBlockId: anchor?.slideBlockId,
-        selectedText: anchor?.selectedText,
-      }).catch(() => {});
+      void window.veloom.files
+        .setActiveCanvas(projectRoot, {
+          filePath: entry.path,
+          targetId: entry.relativePath,
+          title: entry.name,
+          kind: anchor?.kind ?? officeData?.kind ?? "office",
+          pageNumber: anchor?.pageNumber,
+          regionRect: anchor?.regionRect,
+          paragraphIndex: anchor?.paragraphIndex,
+          slideNumber: anchor?.slideNumber,
+          slideBlockId: anchor?.slideBlockId,
+          selectedText: anchor?.selectedText,
+        })
+        .catch(() => {});
     },
     [active, projectRoot, entry.path, entry.relativePath, entry.name, officeData?.kind]
   );
 
-  const fileActions = <>
-    {onOpenInSpace && <button type="button" onClick={() => onOpenInSpace(entry.path)}><Maximize2 size={14} />在空间打开</button>}
-    {onOpenCatalog && <button type="button" onClick={onOpenCatalog}><Layers size={14} />项目内容索引</button>}
-    {onOpenFileTree && <button type="button" onClick={onOpenFileTree}><FolderTree size={14} />在文件树中定位</button>}
-    <button type="button" onClick={() => void window.veloom.files.revealInFinder(entry.path, projectRoot)}><FolderOpen size={14} />在访达中显示</button>
-    <button
-      type="button"
-      onClick={() => {
-        void (async () => {
-          if (dirty) {
-            const ok = await confirmAction({
-              title: "放弃未保存修改？",
-              description: "从磁盘重新读取将覆盖当前未保存内容，确定继续吗？",
-              confirmLabel: "放弃并重新读取",
-              tone: "danger",
-            });
-            if (!ok) return;
-          }
-          await loadContent(true);
-        })();
-      }}
-    >
-      <RefreshCw size={14} />从磁盘重新读取
-    </button>
-  </>;
-  const mediaMeta = isImage && imageData
-    ? `${imageData.mimeType.replace(/^image\//, "").toUpperCase()} · ${formatSize(imageData.size)}`
-    : isVideo
-      ? `${entry.ext.replace(/^\./, "").toUpperCase() || "VIDEO"}${entry.size > 0 ? ` · ${formatSize(entry.size)}` : ""}`
-      : isSheet && spreadsheetData?.sheets[0]
-        ? `${spreadsheetData.sheets[0].totalRows} × ${spreadsheetData.sheets[0].totalCols}`
-        : null;
+  const fileActions = (
+    <>
+      {onOpenInSpace && (
+        <button type="button" onClick={() => onOpenInSpace(entry.path)}>
+          <Maximize2 size={14} />
+          在空间打开
+        </button>
+      )}
+      {onOpenCatalog && (
+        <button type="button" onClick={onOpenCatalog}>
+          <Layers size={14} />
+          项目内容索引
+        </button>
+      )}
+      {onOpenFileTree && (
+        <button type="button" onClick={onOpenFileTree}>
+          <FolderTree size={14} />
+          在文件树中定位
+        </button>
+      )}
+      <button type="button" onClick={() => void window.veloom.files.revealInFinder(entry.path, projectRoot)}>
+        <FolderOpen size={14} />
+        在访达中显示
+      </button>
+      <button
+        type="button"
+        onClick={() => {
+          void (async () => {
+            if (dirty) {
+              const ok = await confirmAction({
+                title: "放弃未保存修改？",
+                description: "从磁盘重新读取将覆盖当前未保存内容，确定继续吗？",
+                confirmLabel: "放弃并重新读取",
+                tone: "danger",
+              });
+              if (!ok) return;
+            }
+            await loadContent(true);
+          })();
+        }}
+      >
+        <RefreshCw size={14} />
+        从磁盘重新读取
+      </button>
+    </>
+  );
+  const mediaMeta =
+    isImage && imageData
+      ? `${imageData.mimeType.replace(/^image\//, "").toUpperCase()} · ${formatSize(imageData.size)}`
+      : isVideo
+        ? `${entry.ext.replace(/^\./, "").toUpperCase() || "VIDEO"}${entry.size > 0 ? ` · ${formatSize(entry.size)}` : ""}`
+        : isSheet && spreadsheetData?.sheets[0]
+          ? `${spreadsheetData.sheets[0].totalRows} × ${spreadsheetData.sheets[0].totalCols}`
+          : null;
 
   const hasOwnHeader =
     (isMap || isTextEditable || (isOffice && Boolean(officeData)) || (isSheet && Boolean(spreadsheetData))) &&
@@ -387,7 +450,15 @@ function DocumentPreviewFile({
         <header className="rp-subtoolbar" role="toolbar" aria-label="文件预览操作">
           <div className="editor-header-start">
             <span className="vl-capsule-pill vl-capsule-identity editor-identity" title={entry.path}>
-              {isSheet ? <FileSpreadsheet size={14} /> : isVideo ? <Film size={14} /> : isImage ? <ImageIcon size={14} /> : <FileText size={14} />}
+              {isSheet ? (
+                <FileSpreadsheet size={14} />
+              ) : isVideo ? (
+                <Film size={14} />
+              ) : isImage ? (
+                <ImageIcon size={14} />
+              ) : (
+                <FileText size={14} />
+              )}
               <strong>{entry.name}</strong>
               {mediaMeta && <span className="vl-capsule-count">{mediaMeta}</span>}
             </span>
@@ -464,7 +535,12 @@ function DocumentPreviewFile({
         <div className="disk-conflict-banner">
           <span>该文件已在磁盘上被外部更新，当前有未保存改动：</span>
           <div className="disk-conflict-actions">
-            <button type="button" className="btn-primary mm-tool-btn" disabled={diskReloadPending} onClick={() => void loadContent(true)}>
+            <button
+              type="button"
+              className="btn-primary mm-tool-btn"
+              disabled={diskReloadPending}
+              onClick={() => void loadContent(true)}
+            >
               加载磁盘最新
             </button>
             <button
@@ -520,7 +596,12 @@ function DocumentPreviewFile({
             onSave={async (nextJson) => {
               if (retiredOrReloading()) throw new DOMException("已切换到磁盘版本", "AbortError");
               lastSelfSaveAtRef.current = Date.now();
-              const saved = await window.veloom.files.writeText(entry.path, projectRoot, nextJson, revisionRef.current || revision);
+              const saved = await window.veloom.files.writeText(
+                entry.path,
+                projectRoot,
+                nextJson,
+                revisionRef.current || revision
+              );
               if (retiredOrReloading()) return;
               lastSelfSaveAtRef.current = Date.now();
               revisionRef.current = saved.revision;
@@ -572,11 +653,7 @@ function DocumentPreviewFile({
         ) : isImage && imageData ? (
           <div className="dp-image-view">
             <div className="dp-image-stage">
-              <img
-                src={imageData.dataUrl}
-                alt={entry.name}
-                style={{ zoom: imageZoom }}
-              />
+              <img src={imageData.dataUrl} alt={entry.name} style={{ zoom: imageZoom }} />
             </div>
             <footer className="vl-viewer-statusbar">
               <span className="vl-viewer-statusbar-left">{mediaMeta || "图片"}</span>
@@ -638,7 +715,11 @@ function DocumentPreviewFile({
               await onRefreshDrafts?.();
             }}
             onRejectAiDraft={async (draftId) => {
-              const res = await window.veloom.files.resolveDraft({ draftId, status: "rejected", projectRoot });
+              const res = await window.veloom.files.resolveDraft({
+                draftId,
+                status: "rejected",
+                projectRoot,
+              });
               if (!res.ok) throw new Error(res.error);
               await onRefreshDrafts?.();
             }}
@@ -657,7 +738,12 @@ function DocumentPreviewFile({
             onSave={async (nextContent) => {
               if (retiredOrReloading()) throw new DOMException("已切换到磁盘版本", "AbortError");
               lastSelfSaveAtRef.current = Date.now();
-              const saved = await window.veloom.files.writeText(entry.path, projectRoot, nextContent, revisionRef.current || revision);
+              const saved = await window.veloom.files.writeText(
+                entry.path,
+                projectRoot,
+                nextContent,
+                revisionRef.current || revision
+              );
               if (retiredOrReloading()) return;
               lastSelfSaveAtRef.current = Date.now();
               revisionRef.current = saved.revision;
@@ -721,7 +807,11 @@ function DocumentPreviewFile({
               await onRefreshDrafts?.();
             }}
             onRejectAiDraft={async (draftId) => {
-              const res = await window.veloom.files.resolveDraft({ draftId, status: "rejected", projectRoot });
+              const res = await window.veloom.files.resolveDraft({
+                draftId,
+                status: "rejected",
+                projectRoot,
+              });
               if (!res.ok) throw new Error(res.error);
               await onRefreshDrafts?.();
             }}
@@ -740,7 +830,12 @@ function DocumentPreviewFile({
             onSave={async (nextContent) => {
               if (retiredOrReloading()) throw new DOMException("已切换到磁盘版本", "AbortError");
               lastSelfSaveAtRef.current = Date.now();
-              const saved = await window.veloom.files.writeText(entry.path, projectRoot, nextContent, revisionRef.current || revision);
+              const saved = await window.veloom.files.writeText(
+                entry.path,
+                projectRoot,
+                nextContent,
+                revisionRef.current || revision
+              );
               if (retiredOrReloading()) return;
               lastSelfSaveAtRef.current = Date.now();
               revisionRef.current = saved.revision;

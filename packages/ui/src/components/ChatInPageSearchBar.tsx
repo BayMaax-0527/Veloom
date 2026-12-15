@@ -121,7 +121,13 @@ export function ChatInPageSearchBar({
       >
         <ChevronDown size={14} />
       </button>
-      <button type="button" className="icon-btn-sm" title="关闭查找 (Esc)" aria-label="关闭查找" onClick={onClose}>
+      <button
+        type="button"
+        className="icon-btn-sm"
+        title="关闭查找 (Esc)"
+        aria-label="关闭查找"
+        onClick={onClose}
+      >
         <X size={14} />
       </button>
     </div>

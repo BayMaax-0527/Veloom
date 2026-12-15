@@ -12,10 +12,21 @@ const execFileAsync = promisify(execFile);
 const scriptDir = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(scriptDir, "..");
 
+interface DeepSmokeProbePayload {
+  rootMounted: boolean;
+  rootChildren: number;
+  sandboxIsolated: boolean;
+  ipcProjectsOk: boolean;
+  ipcPreferencesOk: boolean;
+  ipcBudgetOk: boolean;
+  cspViolations: number;
+}
+
 async function main() {
   const requiredBundles = [
     join(repoRoot, "dist", "desktop", "main.js"),
     join(repoRoot, "dist", "desktop", "preload.cjs"),
+    join(repoRoot, "dist", "desktop", "CoreWorker.cjs"),
     join(repoRoot, "dist", "ui", "index.html"),
   ];
   for (const file of requiredBundles) {
@@ -31,13 +42,14 @@ async function main() {
   try {
     const { stdout, stderr } = await execFileAsync(
       electronBin,
-      [repoRoot, `--user-data-dir=${userDataDir}`],
+      ["--use-mock-keychain", "--password-store=basic", repoRoot, `--user-data-dir=${userDataDir}`],
       {
         cwd: repoRoot,
         timeout: 45_000,
         env: {
           ...process.env,
           VELOOM_SMOKE_TEST: "1",
+          VELOOM_SMOKE_DEEP: "1",
           ELECTRON_DISABLE_SECURITY_WARNINGS: "true",
         },
       }
@@ -45,15 +57,41 @@ async function main() {
 
     const combined = `${stdout}\n${stderr}`;
     if (!stdout.includes("VELOOM_SMOKE_READY")) {
-      throw new Error(`Electron E2E smoke did not emit VELOOM_SMOKE_READY.\nSTDOUT:\n${stdout}\nSTDERR:\n${stderr}`);
+      throw new Error(
+        `Electron E2E smoke did not emit VELOOM_SMOKE_READY.\nSTDOUT:\n${stdout}\nSTDERR:\n${stderr}`
+      );
     }
     if (combined.includes("VELOOM_SMOKE_START_FAILED") || combined.includes("[uncaughtException]")) {
       throw new Error(`Electron E2E smoke detected fatal startup error:\n${combined}`);
     }
 
+    const probeLine = stdout.split(/\r?\n/).find((line) => line.startsWith("VELOOM_SMOKE_PROBE:"));
+    if (!probeLine) {
+      throw new Error(`Electron E2E smoke did not emit VELOOM_SMOKE_PROBE payload.\nSTDOUT:\n${stdout}`);
+    }
+    const probe = JSON.parse(probeLine.slice("VELOOM_SMOKE_PROBE:".length)) as DeepSmokeProbePayload;
+    if (!probe.rootMounted) {
+      throw new Error(`Renderer React #root failed to mount DOM nodes: ${JSON.stringify(probe)}`);
+    }
+    if (!probe.sandboxIsolated) {
+      throw new Error(`Renderer contextIsolation / sandbox check failed: ${JSON.stringify(probe)}`);
+    }
+    if (!probe.ipcProjectsOk || !probe.ipcPreferencesOk || !probe.ipcBudgetOk) {
+      throw new Error(
+        `Renderer -> Preload -> SecureIpc -> SQLite round-trip failed: ${JSON.stringify(probe)}`
+      );
+    }
+    if (probe.cspViolations > 0) {
+      throw new Error(`Detected ${probe.cspViolations} Content-Security-Policy violation(s)`);
+    }
+
     const dbPath = join(userDataDir, "veloom-data", "veloom.sqlite");
+    const loomDbPath = join(userDataDir, "veloom-data", "loom-core", "state.sqlite");
     if (!existsSync(dbPath)) {
       throw new Error(`Expected initialized desktop SQLite database at ${dbPath}`);
+    }
+    if (!existsSync(loomDbPath)) {
+      throw new Error(`Expected initialized Loom worker SQLite database at ${loomDbPath}`);
     }
 
     console.log(
@@ -62,6 +100,8 @@ async function main() {
         elapsedMs: Date.now() - startedAt,
         readySignal: true,
         databaseInitialized: true,
+        loomDatabaseInitialized: true,
+        probe,
       })
     );
   } finally {

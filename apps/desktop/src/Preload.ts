@@ -4,8 +4,6 @@ import type {
   AcpProviderId,
   ActiveCanvasState,
   AppPreferencesPatch,
-  CliAuthEvent,
-  CliInstallEvent,
   CliInstallRequest,
   DraftResolutionInput,
   ApiProviderProfile,
@@ -15,12 +13,31 @@ import type {
   PromptAttachment,
   ProviderId,
   ScheduledTaskInput,
-  StreamEvent,
-  TerminalEvent,
   ThemePreference,
   UsageRange,
+  IpcInvokeArgs,
+  IpcInvokeResult,
   VeloomApi,
+  VeloomPushChannel,
+  VeloomPushEventMap,
+  VeloomTypedInvokeChannel,
 } from "../../../packages/shared/src/Types.js";
+
+export function invokeContract<C extends VeloomTypedInvokeChannel>(
+  channel: C,
+  ...args: IpcInvokeArgs<C>
+): Promise<IpcInvokeResult<C>> {
+  return ipcRenderer.invoke(channel, ...args) as Promise<IpcInvokeResult<C>>;
+}
+
+function subscribePushEvent<C extends VeloomPushChannel>(
+  channel: C,
+  listener: (payload: VeloomPushEventMap[C]) => void
+): () => void {
+  const wrapped = (_event: Electron.IpcRendererEvent, payload: VeloomPushEventMap[C]) => listener(payload);
+  ipcRenderer.on(channel, wrapped);
+  return () => ipcRenderer.removeListener(channel, wrapped);
+}
 
 const api: VeloomApi = {
   providers: {
@@ -34,8 +51,10 @@ const api: VeloomApi = {
     getCliCatalog: (forceRefresh?: boolean) =>
       ipcRenderer.invoke("veloom:providers:getCliCatalog", Boolean(forceRefresh)),
     installCli: (req: CliInstallRequest) => ipcRenderer.invoke("veloom:providers:installCli", req),
-    cancelCliInstall: (providerId: string) => ipcRenderer.invoke("veloom:providers:cancelCliInstall", providerId),
-    installCliAdapter: (providerId: string) => ipcRenderer.invoke("veloom:providers:installCliAdapter", providerId),
+    cancelCliInstall: (providerId: string) =>
+      ipcRenderer.invoke("veloom:providers:cancelCliInstall", providerId),
+    installCliAdapter: (providerId: string) =>
+      ipcRenderer.invoke("veloom:providers:installCliAdapter", providerId),
     startCliAuth: (providerId: string) => ipcRenderer.invoke("veloom:providers:startCliAuth", providerId),
     sendCliAuthInput: (sessionId: string, input: string) =>
       ipcRenderer.invoke("veloom:providers:sendCliAuthInput", sessionId, input),
@@ -44,16 +63,8 @@ const api: VeloomApi = {
     setCliHidden: (providerId: string, hidden: boolean) =>
       ipcRenderer.invoke("veloom:providers:setCliHidden", providerId, Boolean(hidden)),
     pickCliInstallDir: () => ipcRenderer.invoke("veloom:providers:pickCliInstallDir"),
-    onCliInstallEvent: (listener: (event: CliInstallEvent) => void) => {
-      const wrapped = (_event: Electron.IpcRendererEvent, payload: CliInstallEvent) => listener(payload);
-      ipcRenderer.on("veloom:providers:cliInstallEvent", wrapped);
-      return () => ipcRenderer.removeListener("veloom:providers:cliInstallEvent", wrapped);
-    },
-    onCliAuthEvent: (listener: (event: CliAuthEvent) => void) => {
-      const wrapped = (_event: Electron.IpcRendererEvent, payload: CliAuthEvent) => listener(payload);
-      ipcRenderer.on("veloom:providers:cliAuthEvent", wrapped);
-      return () => ipcRenderer.removeListener("veloom:providers:cliAuthEvent", wrapped);
-    },
+    onCliInstallEvent: (listener) => subscribePushEvent("veloom:providers:cliInstallEvent", listener),
+    onCliAuthEvent: (listener) => subscribePushEvent("veloom:providers:cliAuthEvent", listener),
     listApiProfiles: () => ipcRenderer.invoke("veloom:providers:listApiProfiles"),
     upsertApiProfile: (profile: ApiProviderProfile) =>
       ipcRenderer.invoke("veloom:providers:upsertApiProfile", profile),
@@ -119,7 +130,8 @@ const api: VeloomApi = {
     applyDraft: (draftId: string, projectRoot: string) =>
       ipcRenderer.invoke("veloom:files:applyDraft", draftId, projectRoot),
     resolveDraft: (params: DraftResolutionInput) => ipcRenderer.invoke("veloom:files:resolveDraft", params),
-    rejectDraft: (draftId: string, projectRoot: string) => ipcRenderer.invoke("veloom:files:rejectDraft", draftId, projectRoot),
+    rejectDraft: (draftId: string, projectRoot: string) =>
+      ipcRenderer.invoke("veloom:files:rejectDraft", draftId, projectRoot),
     pickExternalPaths: () => ipcRenderer.invoke("veloom:files:pickExternalPaths"),
     pickLocalAttachments: (projectRoot?: string | null) =>
       ipcRenderer.invoke("veloom:files:pickLocalAttachments", projectRoot ?? null),
@@ -209,16 +221,13 @@ const api: VeloomApi = {
     resize: (id: string, cols: number, rows: number) =>
       ipcRenderer.invoke("veloom:terminal:resize", id, cols, rows),
     kill: (id: string) => ipcRenderer.invoke("veloom:terminal:kill", id),
-    onEvent: (listener: (event: TerminalEvent) => void) => {
-      const wrapped = (_event: Electron.IpcRendererEvent, payload: TerminalEvent) => listener(payload);
-      ipcRenderer.on("veloom:terminal:event", wrapped);
-      return () => ipcRenderer.removeListener("veloom:terminal:event", wrapped);
-    },
+    onEvent: (listener) => subscribePushEvent("veloom:terminal:event", listener),
   },
   schedules: {
     list: (projectId: string) => ipcRenderer.invoke("veloom:schedules:list", projectId),
     upsert: (input: ScheduledTaskInput) => ipcRenderer.invoke("veloom:schedules:upsert", input),
-    toggle: (taskId: string, enabled: boolean) => ipcRenderer.invoke("veloom:schedules:toggle", taskId, enabled),
+    toggle: (taskId: string, enabled: boolean) =>
+      ipcRenderer.invoke("veloom:schedules:toggle", taskId, enabled),
     delete: (taskId: string) => ipcRenderer.invoke("veloom:schedules:delete", taskId),
     runNow: (taskId: string) => ipcRenderer.invoke("veloom:schedules:runNow", taskId),
     cancelRun: (taskId: string) => ipcRenderer.invoke("veloom:schedules:cancelRun", taskId),
@@ -231,7 +240,8 @@ const api: VeloomApi = {
     create: (projectId: string, providerId: ProviderId, title?: string, mode?: "fresh") =>
       ipcRenderer.invoke("veloom:sessions:create", projectId, providerId, title, mode),
     delete: (sessionId: string) => ipcRenderer.invoke("veloom:sessions:delete", sessionId),
-    rename: (sessionId: string, title: string) => ipcRenderer.invoke("veloom:sessions:rename", sessionId, title),
+    rename: (sessionId: string, title: string) =>
+      ipcRenderer.invoke("veloom:sessions:rename", sessionId, title),
     setPinned: (sessionId: string, pinned: boolean) =>
       ipcRenderer.invoke("veloom:sessions:setPinned", sessionId, pinned),
     setArchived: (sessionId: string, archived: boolean) =>
@@ -271,7 +281,8 @@ const api: VeloomApi = {
   },
   chat: {
     send: (sessionId: string, text: string, attachments?: PromptAttachment[], expected?: MatterTurnTarget) =>
-      expected ? ipcRenderer.invoke("veloom:chat:send", sessionId, text, attachments, expected)
+      expected
+        ? ipcRenderer.invoke("veloom:chat:send", sessionId, text, attachments, expected)
         : ipcRenderer.invoke("veloom:chat:send", sessionId, text, attachments),
     retryFromMessage: (sessionId: string, messageId: string, editedText?: string) =>
       ipcRenderer.invoke("veloom:chat:retryFromMessage", sessionId, messageId, editedText),
@@ -280,21 +291,19 @@ const api: VeloomApi = {
       ipcRenderer.invoke("veloom:chat:respondPermission", requestId, optionId),
     respondElicitation: (requestId, decision, sessionId) =>
       ipcRenderer.invoke("veloom:chat:respondElicitation", requestId, decision, sessionId),
-    onEvent: (listener: (event: StreamEvent) => void) => {
-      const wrapped = (_event: Electron.IpcRendererEvent, payload: StreamEvent) => listener(payload);
-      ipcRenderer.on("veloom:event", wrapped);
-      return () => ipcRenderer.removeListener("veloom:event", wrapped);
-    },
+    onEvent: (listener) => subscribePushEvent("veloom:event", listener),
   },
   extensions: {
     listMcpServers: () => ipcRenderer.invoke("veloom:ext:listMcp"),
     upsertMcpServer: (server: Omit<McpServerConfig, "source">) =>
       ipcRenderer.invoke("veloom:ext:upsertMcp", server),
     deleteMcpServer: (id: string) => ipcRenderer.invoke("veloom:ext:deleteMcp", id),
-    toggleMcpServer: (id: string, enabled: boolean) => ipcRenderer.invoke("veloom:ext:toggleMcp", id, enabled),
+    toggleMcpServer: (id: string, enabled: boolean) =>
+      ipcRenderer.invoke("veloom:ext:toggleMcp", id, enabled),
     testMcpServer: (id: string) => ipcRenderer.invoke("veloom:ext:testMcp", id),
     listPlugins: () => ipcRenderer.invoke("veloom:ext:listPlugins"),
-    togglePlugin: (id: string, enabled: boolean) => ipcRenderer.invoke("veloom:ext:togglePlugin", id, enabled),
+    togglePlugin: (id: string, enabled: boolean) =>
+      ipcRenderer.invoke("veloom:ext:togglePlugin", id, enabled),
     updatePluginSetting: (id: string, key: string, value: string) =>
       ipcRenderer.invoke("veloom:ext:updatePluginSetting", id, key, value),
     importPluginFolder: () => ipcRenderer.invoke("veloom:ext:importPlugin"),
@@ -314,13 +323,16 @@ const api: VeloomApi = {
     toggleMarketplaceSource: (id: string, enabled: boolean) =>
       ipcRenderer.invoke("veloom:ext:toggleMarketplaceSource", id, enabled),
     removeMarketplaceSource: (id: string) => ipcRenderer.invoke("veloom:ext:removeMarketplaceSource", id),
-    installMarketplaceItem: ({ id, sourceId }) => ipcRenderer.invoke("veloom:ext:installMarketplaceItem", { id, sourceId }),
-    installAntigravityPlugin: (target: string) => ipcRenderer.invoke("veloom:ext:installAntigravityPlugin", target),
+    installMarketplaceItem: ({ id, sourceId }) =>
+      ipcRenderer.invoke("veloom:ext:installMarketplaceItem", { id, sourceId }),
+    installAntigravityPlugin: (target: string) =>
+      ipcRenderer.invoke("veloom:ext:installAntigravityPlugin", target),
     uninstallExternalPlugin: (input) => ipcRenderer.invoke("veloom:ext:uninstallExternalPlugin", input),
     toggleExternalPlugin: (input) => ipcRenderer.invoke("veloom:ext:toggleExternalPlugin", input),
     probePluginAuth: (input) => ipcRenderer.invoke("veloom:ext:probePluginAuth", input),
     openPluginAuthWindow: (input) => ipcRenderer.invoke("veloom:ext:openPluginAuthWindow", input),
-    clearMcpAuthToken: (mcpServerId: string) => ipcRenderer.invoke("veloom:ext:clearMcpAuthToken", mcpServerId),
+    clearMcpAuthToken: (mcpServerId: string) =>
+      ipcRenderer.invoke("veloom:ext:clearMcpAuthToken", mcpServerId),
     listMailAccounts: () => ipcRenderer.invoke("veloom:ext:listMailAccounts"),
     upsertMailAccount: (input) => ipcRenderer.invoke("veloom:ext:upsertMailAccount", input),
     deleteMailAccount: (id: string) => ipcRenderer.invoke("veloom:ext:deleteMailAccount", id),
@@ -339,8 +351,7 @@ const api: VeloomApi = {
       ipcRenderer.invoke("veloom:settings:setPreferences", patch),
     pickCliExecutable: () => ipcRenderer.invoke("veloom:settings:pickCliExecutable"),
     pickDirectory: (title?: string) => ipcRenderer.invoke("veloom:settings:pickDirectory", title),
-    setThemeSource: (theme: ThemePreference) =>
-      ipcRenderer.invoke("veloom:settings:setThemeSource", theme),
+    setThemeSource: (theme: ThemePreference) => ipcRenderer.invoke("veloom:settings:setThemeSource", theme),
     openDataDir: () => ipcRenderer.invoke("veloom:settings:openDataDir"),
     exportBackup: () => ipcRenderer.invoke("veloom:settings:exportBackup"),
     restoreBackup: () => ipcRenderer.invoke("veloom:settings:restoreBackup"),
@@ -366,49 +377,57 @@ const api: VeloomApi = {
       overview: () => ipcRenderer.invoke("veloom:core:overview"),
       configure: (selection, revision) => ipcRenderer.invoke("veloom:core:configure", selection, revision),
       run: () => ipcRenderer.invoke("veloom:core:run"),
-      retry: sources => ipcRenderer.invoke("veloom:core:retry", sources),
-      recheck: item => ipcRenderer.invoke("veloom:core:recheck", item),
-      inspectConnector: instance => ipcRenderer.invoke("veloom:core:inspectConnector", instance),
-      clearSource: (source,revision) => ipcRenderer.invoke("veloom:core:clearSource",source,revision),
-      planWork: input => ipcRenderer.invoke("veloom:core:planWork", input),
-      exportDocuments: input => ipcRenderer.invoke("veloom:core:exportDocuments", input),
-      arrange: input => ipcRenderer.invoke("veloom:core:arrange", input),
-      remember: input => ipcRenderer.invoke("veloom:core:remember", input),
-      deliveryBatch: input => ipcRenderer.invoke("veloom:core:deliveryBatch",input),
-      deliveryIssue: input => ipcRenderer.invoke("veloom:core:deliveryIssue", input),
+      retry: (sources) => ipcRenderer.invoke("veloom:core:retry", sources),
+      recheck: (item) => ipcRenderer.invoke("veloom:core:recheck", item),
+      inspectConnector: (instance) => ipcRenderer.invoke("veloom:core:inspectConnector", instance),
+      clearSource: (source, revision) => ipcRenderer.invoke("veloom:core:clearSource", source, revision),
+      planWork: (input) => ipcRenderer.invoke("veloom:core:planWork", input),
+      exportDocuments: (input) => ipcRenderer.invoke("veloom:core:exportDocuments", input),
+      arrange: (input) => ipcRenderer.invoke("veloom:core:arrange", input),
+      remember: (input) => ipcRenderer.invoke("veloom:core:remember", input),
+      deliveryBatch: (input) => ipcRenderer.invoke("veloom:core:deliveryBatch", input),
+      deliveryIssue: (input) => ipcRenderer.invoke("veloom:core:deliveryIssue", input),
       deliveryList: () => ipcRenderer.invoke("veloom:core:deliveryList"),
-      deliveryVerify: ticket => ipcRenderer.invoke("veloom:core:deliveryVerify", ticket),
-      deliveryRevoke: ticket => ipcRenderer.invoke("veloom:core:deliveryRevoke", ticket),
-      deliveryReview: item => ipcRenderer.invoke("veloom:core:deliveryReview", item),
+      deliveryVerify: (ticket) => ipcRenderer.invoke("veloom:core:deliveryVerify", ticket),
+      deliveryRevoke: (ticket) => ipcRenderer.invoke("veloom:core:deliveryRevoke", ticket),
+      deliveryReview: (item) => ipcRenderer.invoke("veloom:core:deliveryReview", item),
       cancel: () => ipcRenderer.invoke("veloom:core:cancel"),
-      history: id => ipcRenderer.invoke("veloom:core:history", id),
+      history: (id) => ipcRenderer.invoke("veloom:core:history", id),
       inspect: (id, ref) => ipcRenderer.invoke("veloom:core:inspect", id, ref),
-      edit: input => ipcRenderer.invoke("veloom:core:edit", input),
-      decide: input => ipcRenderer.invoke("veloom:core:decide", input),
-      editPreview: input => ipcRenderer.invoke("veloom:core:editPreview", input),
-      checkPreview: (id, revision, proposal) => ipcRenderer.invoke("veloom:core:checkPreview", id, revision, proposal),
+      edit: (input) => ipcRenderer.invoke("veloom:core:edit", input),
+      decide: (input) => ipcRenderer.invoke("veloom:core:decide", input),
+      editPreview: (input) => ipcRenderer.invoke("veloom:core:editPreview", input),
+      checkPreview: (id, revision, proposal) =>
+        ipcRenderer.invoke("veloom:core:checkPreview", id, revision, proposal),
     },
-    createManualTodo: input => ipcRenderer.invoke("veloom:core:manual", { ...input, op: "create" }),
-    updateManualTodo: input => ipcRenderer.invoke("veloom:core:manual", { ...input, op: "update" }),
-    updateActionDomain: (actionId, domainScope) => ipcRenderer.invoke("veloom:core:manual", { op: "domain", actionId, domainScope }),
-    snoozeAction: (actionId, until) => ipcRenderer.invoke("veloom:core:manual", { op: "snooze", actionId, until }),
-    reopenAction: actionId => ipcRenderer.invoke("veloom:core:manual", { op: "reopen", actionId }),
+    createManualTodo: (input) => ipcRenderer.invoke("veloom:core:manual", { ...input, op: "create" }),
+    updateManualTodo: (input) => ipcRenderer.invoke("veloom:core:manual", { ...input, op: "update" }),
+    updateActionDomain: (actionId, domainScope) =>
+      ipcRenderer.invoke("veloom:core:manual", { op: "domain", actionId, domainScope }),
+    snoozeAction: (actionId, until) =>
+      ipcRenderer.invoke("veloom:core:manual", { op: "snooze", actionId, until }),
+    reopenAction: (actionId) => ipcRenderer.invoke("veloom:core:manual", { op: "reopen", actionId }),
     deleteAction: async (_projectId, actionId) => {
       await ipcRenderer.invoke("veloom:core:manual", { op: "delete", actionId });
       return { deleted: true };
     },
     completeActionManually: async (_projectId, actionId) => ({
-      action: await ipcRenderer.invoke("veloom:core:manual", { op: "complete", actionId }), clearedBlockingEdgeIds: [],
+      action: await ipcRenderer.invoke("veloom:core:manual", { op: "complete", actionId }),
+      clearedBlockingEdgeIds: [],
     }),
     dismissAction: async (_projectId, { actionId }) => ({
-      action: await ipcRenderer.invoke("veloom:core:manual", { op: "dismiss", actionId }), createdRule: null,
+      action: await ipcRenderer.invoke("veloom:core:manual", { op: "dismiss", actionId }),
+      createdRule: null,
     }),
     onUpdated: (listener: (payload: { projectId: string; reason: string }) => void) => {
-      const wrapped = (_event: Electron.IpcRendererEvent, payload: { projectId: string; reason: string }) => listener(payload);
+      const wrapped = (_event: Electron.IpcRendererEvent, payload: { projectId: string; reason: string }) =>
+        listener(payload);
       ipcRenderer.on("veloom:loom2:updated", wrapped);
       return () => ipcRenderer.off("veloom:loom2:updated", wrapped);
     },
-    onProgress: (listener: (progress: import("../../../packages/shared/src/LoomCoreTypes.js").CoreProgress) => void) => {
+    onProgress: (
+      listener: (progress: import("../../../packages/shared/src/LoomCoreTypes.js").CoreProgress) => void
+    ) => {
       const wrapped = (
         _event: Electron.IpcRendererEvent,
         progress: import("../../../packages/shared/src/LoomCoreTypes.js").CoreProgress
@@ -438,7 +457,7 @@ const api: VeloomApi = {
           sessionId?: string;
           scheduleTaskId?: string;
           runCycle?: boolean;
-        openBrief?: boolean;
+          openBrief?: boolean;
         }
       ) => listener(payload);
       ipcRenderer.on("veloom:tray:navigate", wrapped);
@@ -446,11 +465,14 @@ const api: VeloomApi = {
     },
   },
   quickInbox: {
-    openWindow: (projectId?: string | null) => ipcRenderer.invoke("veloom:quickInbox:openWindow", projectId ?? null),
+    openWindow: (projectId?: string | null) =>
+      ipcRenderer.invoke("veloom:quickInbox:openWindow", projectId ?? null),
     hideWindow: () => ipcRenderer.invoke("veloom:quickInbox:hideWindow"),
     resizeWindow: (height: number) => ipcRenderer.invoke("veloom:quickInbox:resizeWindow", height),
-    getContext: (projectId?: string | null) => ipcRenderer.invoke("veloom:quickInbox:getContext", projectId ?? null),
-    setActiveProject: (projectId: string | null) => ipcRenderer.invoke("veloom:quickInbox:setActiveProject", projectId),
+    getContext: (projectId?: string | null) =>
+      ipcRenderer.invoke("veloom:quickInbox:getContext", projectId ?? null),
+    setActiveProject: (projectId: string | null) =>
+      ipcRenderer.invoke("veloom:quickInbox:setActiveProject", projectId),
     pickFiles: () => ipcRenderer.invoke("veloom:quickInbox:pickFiles"),
     getDroppedFilePaths: (files: File[]) => {
       const paths: string[] = [];
@@ -466,14 +488,17 @@ const api: VeloomApi = {
     },
     submit: (input) => ipcRenderer.invoke("veloom:quickInbox:submit", input),
     listDays: (projectId?: string) => ipcRenderer.invoke("veloom:quickInbox:listDays", projectId),
-    readDay: (projectId: string, date: string) => ipcRenderer.invoke("veloom:quickInbox:readDay", projectId, date),
+    readDay: (projectId: string, date: string) =>
+      ipcRenderer.invoke("veloom:quickInbox:readDay", projectId, date),
     revealLocalPath: (projectId: string, targetPath: string, date?: string) =>
       ipcRenderer.invoke("veloom:quickInbox:revealLocalPath", projectId, targetPath, date),
     promoteDayToProject: (projectId: string, date: string) =>
       ipcRenderer.invoke("veloom:quickInbox:promoteDayToProject", projectId, date),
     onContext: (listener) => {
-      const wrapped = (_event: Electron.IpcRendererEvent, ctx: import("../../../packages/shared/src/Types.js").QuickInboxWindowContext) =>
-        listener(ctx);
+      const wrapped = (
+        _event: Electron.IpcRendererEvent,
+        ctx: import("../../../packages/shared/src/Types.js").QuickInboxWindowContext
+      ) => listener(ctx);
       ipcRenderer.on("veloom:quickInbox:context", wrapped);
       return () => ipcRenderer.off("veloom:quickInbox:context", wrapped);
     },

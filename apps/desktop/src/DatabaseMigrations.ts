@@ -71,14 +71,18 @@ export function computeMigrationChecksum(source: string): string {
 
 function hasExistingUserTables(db: DatabaseSync): boolean {
   const row = db
-    .prepare("SELECT 1 AS present FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' LIMIT 1")
+    .prepare(
+      "SELECT 1 AS present FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' LIMIT 1"
+    )
     .get() as { present?: number } | undefined;
   return Boolean(row?.present);
 }
 
 function hasMigrationsTable(db: DatabaseSync): boolean {
   const row = db
-    .prepare("SELECT 1 AS present FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations' LIMIT 1")
+    .prepare(
+      "SELECT 1 AS present FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations' LIMIT 1"
+    )
     .get() as { present?: number } | undefined;
   return Boolean(row?.present);
 }

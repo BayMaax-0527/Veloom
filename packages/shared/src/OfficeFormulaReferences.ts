@@ -2,7 +2,8 @@ export type StructureChange = { newName: string } | { startRow: number; count: n
 
 // Only rewrite tokens whose A1 references can be resolved without evaluating Excel.
 // A range's unqualified second endpoint belongs to the same sheet as the first.
-const reference = /(?:(?:'((?:[^']|'')+)'|([\p{L}\p{N}_.]+))!)?(\$?[A-Z]{1,3}\$?)([1-9]\d*)(?::(\$?[A-Z]{1,3}\$?)([1-9]\d*))?(?![\p{L}\p{N}_.]|\s*\()/iyu;
+const reference =
+  /(?:(?:'((?:[^']|'')+)'|([\p{L}\p{N}_.]+))!)?(\$?[A-Z]{1,3}\$?)([1-9]\d*)(?::(\$?[A-Z]{1,3}\$?)([1-9]\d*))?(?![\p{L}\p{N}_.]|\s*\()/iuy;
 const literal = /"(?:[^"]|"")*"|(?:\d+(?:\.\d*)?|\.\d+)(?:E[+-]?\d+)?|TRUE\b|FALSE\b|[\s,+*/^%&()=<>-]+/iy;
 const functionCall = /[A-Z_][A-Z0-9_.]*(?=\s*\()/iy;
 const OPAQUE_REFERENCE_FUNCTIONS = new Set(["INDIRECT", "OFFSET", "ADDRESS", "HYPERLINK", "EVALUATE"]);
@@ -47,9 +48,14 @@ function sheetQualifier(name: string): string {
   return (needsQuote ? "'" + name.replaceAll("'", "''") + "'" : name) + "!";
 }
 
-export function rewriteFormulaReferences(formula: string, owner: string, sheet: string, change: StructureChange): string {
+export function rewriteFormulaReferences(
+  formula: string,
+  owner: string,
+  sheet: string,
+  change: StructureChange
+): string {
   let result = "";
-  for (let i = 0; i < formula.length;) {
+  for (let i = 0; i < formula.length; ) {
     reference.lastIndex = i;
     const ref = reference.exec(formula);
     if (ref) {
@@ -59,7 +65,8 @@ export function rewriteFormulaReferences(formula: string, owner: string, sheet: 
       if (sheetName && /[:[\]]/.test(sheetName)) throw new Error("跨工作簿或多表区间引用需要在 Excel 中调整");
       if ((sheetName ?? owner).toLowerCase() === sheet.toLowerCase()) {
         const bang = ref[0].lastIndexOf("!");
-        const prefix = sheetName && "newName" in change ? sheetQualifier(change.newName) : ref[0].slice(0, bang + 1);
+        const prefix =
+          sheetName && "newName" in change ? sheetQualifier(change.newName) : ref[0].slice(0, bang + 1);
         if (ref[5]) {
           const [nextStart, nextEnd] = adjustRangeRows(ref[4], ref[6], change);
           result += prefix + ref[3] + nextStart + ":" + ref[5] + nextEnd;

@@ -24,16 +24,30 @@ export async function mailboxServer() {
   const sent: MailSample[] = [];
   const commands: string[] = [];
   const sockets = new Set<Socket>();
-  let failSent = false, validity = 99, specialSent = true;
+  let failSent = false,
+    validity = 99,
+    specialSent = true;
   const refused = new Set<number>();
   const gone = new Set<number>();
   const wrongUid = new Set<number>();
   const missingSize = new Set<number>();
   const duplicateSize = new Set<number>();
   const account: MailAccountConfig = {
-    id: "test", name: "样本邮箱", preset: "custom", email: "chen@example.test",
-    imapHost: "127.0.0.1", imapPort: 0, imapTls: false, smtpHost: "", smtpPort: 0, smtpTls: false,
-    username: "chen@example.test", password: "local-placeholder", enabled: true, hasPassword: true, domainScope: "work",
+    id: "test",
+    name: "样本邮箱",
+    preset: "custom",
+    email: "chen@example.test",
+    imapHost: "127.0.0.1",
+    imapPort: 0,
+    imapTls: false,
+    smtpHost: "",
+    smtpPort: 0,
+    smtpTls: false,
+    username: "chen@example.test",
+    password: "local-placeholder",
+    enabled: true,
+    hasPassword: true,
+    domainScope: "work",
   };
   const mailDate = (item: MailSample, outgoing: boolean) =>
     new Date(item.when ?? (outgoing ? "2026-12-08T03:01:00Z" : "2026-12-07T05:00:00Z")).toUTCString();
@@ -47,17 +61,21 @@ export async function mailboxServer() {
       "To: " + (item.to ?? address),
       ...(item.ccOnly ? ["Cc: " + account.email] : []),
       "Date: " + mailDate(item, outgoing),
-      ...(item.mimeHeaders ?? ["Content-Type: text/plain; charset=utf-8"]), "", item.body,
+      ...(item.mimeHeaders ?? ["Content-Type: text/plain; charset=utf-8"]),
+      "",
+      item.body,
     ].join("\r\n");
   };
-  const server = createServer(socket => {
+  const server = createServer((socket) => {
     socket.setNoDelay(true);
     sockets.add(socket);
     socket.on("close", () => sockets.delete(socket));
     socket.on("error", () => {});
     socket.write("* OK local test only\r\n");
-    let folder = "", pending = "", login = false;
-    socket.on("data", chunk => {
+    let folder = "",
+      pending = "",
+      login = false;
+    socket.on("data", (chunk) => {
       pending += String(chunk);
       while (pending.includes("\r\n")) {
         const [line] = pending.split("\r\n");
@@ -79,9 +97,16 @@ export async function mailboxServer() {
           finish(folder !== "sent" || !failSent);
         } else if (folder && command.startsWith("UID SEARCH SINCE ")) {
           const messages = folder === "sent" ? sent : inbox;
-          socket.write("* SEARCH" + messages.map((_, i) => gone.has(i + 1) ? "" : " " + (i + 1)).join("") + "\r\n");
+          socket.write(
+            "* SEARCH" + messages.map((_, i) => (gone.has(i + 1) ? "" : " " + (i + 1))).join("") + "\r\n"
+          );
           finish(true);
-        } else if (folder && /^UID FETCH \d+(?:,\d+){0,15} \(UID RFC822\.SIZE BODY\.PEEK\[HEADER\.FIELDS \(DATE\)\]\)$/.test(command)) {
+        } else if (
+          folder &&
+          /^UID FETCH \d+(?:,\d+){0,15} \(UID RFC822\.SIZE BODY\.PEEK\[HEADER\.FIELDS \(DATE\)\]\)$/.test(
+            command
+          )
+        ) {
           const outgoing = folder === "sent";
           const messages = outgoing ? sent : inbox;
           // Sequences, response order and attribute order are independent of the requested UIDs.
@@ -91,10 +116,16 @@ export async function mailboxServer() {
             const bytes = item.literalBytes ?? Buffer.byteLength(render(item, outgoing));
             const header = item.dateHeader ?? "Date: " + mailDate(item, outgoing) + "\r\n\r\n";
             const identifier = "UID " + (item.metadataUid ?? uid);
-            const literal = (uid % 2 ? 'BODY[HEADER.FIELDS ("Date")]' : "BODY[HEADER.FIELDS (DATE)]") +
-              " {" + Buffer.byteLength(header) + "}\r\n" + header;
-            const attrs = uid % 2 ? literal + " RFC822.SIZE " + bytes + " " + identifier :
-              identifier + " RFC822.SIZE " + bytes + " " + literal;
+            const literal =
+              (uid % 2 ? 'BODY[HEADER.FIELDS ("Date")]' : "BODY[HEADER.FIELDS (DATE)]") +
+              " {" +
+              Buffer.byteLength(header) +
+              "}\r\n" +
+              header;
+            const attrs =
+              uid % 2
+                ? literal + " RFC822.SIZE " + bytes + " " + identifier
+                : identifier + " RFC822.SIZE " + bytes + " " + literal;
             const line = "* " + (uid + 9) + " FETCH (" + attrs + ")\r\n";
             socket.write(line);
             if (duplicateSize.has(uid)) socket.write(line);
@@ -103,8 +134,11 @@ export async function mailboxServer() {
         } else if (folder && /^UID FETCH \d+ \(UID BODY\.PEEK\[\]\)$/.test(command)) {
           const uid = Number(command.split(" ")[2]);
           const outgoing = folder === "sent";
-          const item = (outgoing ? sent : inbox)[uid-1];
-          if (!item || refused.has(uid)) { finish(false); continue; }
+          const item = (outgoing ? sent : inbox)[uid - 1];
+          if (!item || refused.has(uid)) {
+            finish(false);
+            continue;
+          }
           const raw = render(item, outgoing);
           if (item.literalBytes && item.literalBytes > 32 * 1024 * 1024) {
             // The legacy reader aborts on the literal header alone. No huge allocation is needed.
@@ -127,12 +161,28 @@ export async function mailboxServer() {
   });
   account.imapPort = (server.address() as AddressInfo).port;
   return {
-    setSpecialSent(on: boolean) { specialSent = on; },
-    account, inbox, sent, commands, refused, gone, wrongUid, missingSize, duplicateSize, render,
-    bumpValidity() { ++validity; }, setUnavailable(on: boolean) { failSent = on; },
+    setSpecialSent(on: boolean) {
+      specialSent = on;
+    },
+    account,
+    inbox,
+    sent,
+    commands,
+    refused,
+    gone,
+    wrongUid,
+    missingSize,
+    duplicateSize,
+    render,
+    bumpValidity() {
+      ++validity;
+    },
+    setUnavailable(on: boolean) {
+      failSent = on;
+    },
     close: async () => {
       for (const socket of sockets) socket.destroy();
-      await new Promise<void>(resolve => server.close(() => resolve()));
+      await new Promise<void>((resolve) => server.close(() => resolve()));
     },
   };
 }

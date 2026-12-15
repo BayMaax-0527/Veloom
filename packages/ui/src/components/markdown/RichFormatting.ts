@@ -72,11 +72,13 @@ export interface SelectionAppearance {
 // Compatible with both Veloom and EverCalc image size title markers
 const IMAGE_SIZE_SUFFIX = /(?:^| )\[(?:veloom|evercalc)-image-size=([1-9]\d{0,5})x([1-9]\d{0,5})\]$/u;
 
-export function parseDocumentImageSize(title: string | null | undefined): {
-  title: string;
-  width: number;
-  height: number;
-} | undefined {
+export function parseDocumentImageSize(title: string | null | undefined):
+  | {
+      title: string;
+      width: number;
+      height: number;
+    }
+  | undefined {
   if (!title) return undefined;
   const match = IMAGE_SIZE_SUFFIX.exec(title);
   if (!match) return undefined;
@@ -300,11 +302,7 @@ export function foldRichTags(parent: Parent): void {
       continue;
     }
     const frame = stack.at(-1);
-    if (
-      frame &&
-      node.type === "html" &&
-      node.value.trim().toLowerCase() === `</${frame.tag.name}>`
-    ) {
+    if (frame && node.type === "html" && node.value.trim().toLowerCase() === `</${frame.tag.name}>`) {
       stack.pop();
       const attributes = [
         ...(frame.tag.anchor
@@ -360,17 +358,19 @@ export function readInlineFormat(editor: LexicalEditor | null): InlineFormatStat
     const [start, end] = selection.isBackward()
       ? [selection.focus, selection.anchor]
       : [selection.anchor, selection.focus];
-    const node = selection.getNodes().find(
-      (candidate) =>
-        $isTextNode(candidate) &&
-        candidate.getTextContentSize() > 0 &&
-        !(
-          candidate.getKey() === start.key &&
-          start.type === "text" &&
-          start.offset === candidate.getTextContentSize()
-        ) &&
-        !(candidate.getKey() === end.key && end.type === "text" && end.offset === 0)
-    );
+    const node = selection
+      .getNodes()
+      .find(
+        (candidate) =>
+          $isTextNode(candidate) &&
+          candidate.getTextContentSize() > 0 &&
+          !(
+            candidate.getKey() === start.key &&
+            start.type === "text" &&
+            start.offset === candidate.getTextContentSize()
+          ) &&
+          !(candidate.getKey() === end.key && end.type === "text" && end.offset === 0)
+      );
     if ($isTextNode(node)) {
       return { flags: node.getFormat(), css: node.getStyle() };
     }
@@ -378,10 +378,7 @@ export function readInlineFormat(editor: LexicalEditor | null): InlineFormatStat
   });
 }
 
-export function applyInlineFormat(
-  editor: LexicalEditor | null,
-  { flags, css }: InlineFormatState
-): void {
+export function applyInlineFormat(editor: LexicalEditor | null, { flags, css }: InlineFormatState): void {
   if (!editor) return;
   editor.update(
     () => {
@@ -425,14 +422,12 @@ const rootImportVisitor: MdastImportVisitor<Root> = {
 
 const richElementImportVisitor: MdastImportVisitor<MdxJsxTextElement | MdxJsxFlowElement> = {
   testNode: (node) =>
-    (node.type === "mdxJsxTextElement" &&
-      (node.name === "span" || node.name === "mark")) ||
+    (node.type === "mdxJsxTextElement" && (node.name === "span" || node.name === "mark")) ||
     (node.type === "mdxJsxFlowElement" && node.name === "div"),
   priority: 10,
   visitNode({ mdastNode, lexicalParent, actions }) {
     const attr = (name: string) =>
-      mdastNode.attributes.find((entry) => entry.type === "mdxJsxAttribute" && entry.name === name)
-        ?.value;
+      mdastNode.attributes.find((entry) => entry.type === "mdxJsxAttribute" && entry.name === name)?.value;
     const style = String(attr("style") ?? "");
 
     if (mdastNode.type === "mdxJsxTextElement") {
@@ -548,9 +543,7 @@ const alignedBlockExportVisitor: LexicalExportVisitor<LexicalNode, RootContent> 
     const alignment = $isElementNode(lexicalNode) ? lexicalNode.getFormatType() : "";
     const attrs =
       (id ? ` id="${id}"` : "") +
-      (MD_ALIGNMENTS.slice(1).some((v) => v === alignment)
-        ? ` style="text-align: ${alignment}"`
-        : "");
+      (MD_ALIGNMENTS.slice(1).some((v) => v === alignment) ? ` style="text-align: ${alignment}"` : "");
     if (!attrs) return;
     mdastParent.children.splice(start, 0, {
       type: "html",

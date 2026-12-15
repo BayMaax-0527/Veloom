@@ -74,7 +74,10 @@ export async function runOpenAiCompatibleTurn(options: RunApiTurnOptions): Promi
 
   for (let round = 0; round <= maxRounds; round += 1) {
     if (signal?.aborted) return { stopReason: "cancelled" };
-    callbacks?.onStage?.("waiting_response", round === 0 ? `正在请求 ${model}…` : "工具已完成，等待模型继续…");
+    callbacks?.onStage?.(
+      "waiting_response",
+      round === 0 ? `正在请求 ${model}…` : "工具已完成，等待模型继续…"
+    );
 
     const body: Record<string, unknown> = {
       model,
@@ -86,10 +89,7 @@ export async function runOpenAiCompatibleTurn(options: RunApiTurnOptions): Promi
       body.tools = toolDefs;
       body.tool_choice = "auto";
     }
-    if (
-      options.thoughtLevel &&
-      !["off", "none", "disabled"].includes(options.thoughtLevel.toLowerCase())
-    ) {
+    if (options.thoughtLevel && !["off", "none", "disabled"].includes(options.thoughtLevel.toLowerCase())) {
       body.reasoning_effort = options.thoughtLevel;
     }
 
@@ -135,10 +135,7 @@ export async function runOpenAiCompatibleTurn(options: RunApiTurnOptions): Promi
     let assistantText = "";
     let assistantReasoning = "";
     let roundUsage: UsageInfo | undefined;
-    const toolCallsByIndex = new Map<
-      number,
-      { id: string; name: string; argumentsText: string }
-    >();
+    const toolCallsByIndex = new Map<number, { id: string; name: string; argumentsText: string }>();
     const indexByCallId = new Map<string, number>();
     let nextUnindexedSlot = 0;
 
@@ -160,7 +157,8 @@ export async function runOpenAiCompatibleTurn(options: RunApiTurnOptions): Promi
         usage?: OpenAiUsage;
       };
       if (json.error) {
-        const msg = typeof json.error === "string" ? json.error : json.error.message || JSON.stringify(json.error);
+        const msg =
+          typeof json.error === "string" ? json.error : json.error.message || JSON.stringify(json.error);
         throw new Error(`${profile.name} 返回错误：${msg}`);
       }
       const choice = json.choices?.[0];
@@ -400,7 +398,10 @@ export async function runAnthropicTurn(options: RunApiTurnOptions): Promise<{ st
 
   for (let round = 0; round <= maxRounds; round += 1) {
     if (signal?.aborted) return { stopReason: "cancelled" };
-    callbacks?.onStage?.("waiting_response", round === 0 ? `正在请求 ${model}…` : "工具已完成，等待模型继续…");
+    callbacks?.onStage?.(
+      "waiting_response",
+      round === 0 ? `正在请求 ${model}…` : "工具已完成，等待模型继续…"
+    );
 
     const body: Record<string, unknown> = {
       model,
@@ -444,7 +445,15 @@ export async function runAnthropicTurn(options: RunApiTurnOptions): Promise<{ st
     const contentBlocks: Array<Record<string, unknown>> = [];
     const blockState = new Map<
       number,
-      { type: string; id?: string; name?: string; text: string; signature: string; data?: string; inputJson: string }
+      {
+        type: string;
+        id?: string;
+        name?: string;
+        text: string;
+        signature: string;
+        data?: string;
+        inputJson: string;
+      }
     >();
     let snapshot: AnthropicUsage = {};
     let finished = false;
@@ -646,7 +655,10 @@ export async function runGeminiTurn(options: RunApiTurnOptions): Promise<{ stopR
 
   for (let round = 0; round <= maxRounds; round += 1) {
     if (signal?.aborted) return { stopReason: "cancelled" };
-    callbacks?.onStage?.("waiting_response", round === 0 ? `正在请求 ${model}…` : "工具已完成，等待模型继续…");
+    callbacks?.onStage?.(
+      "waiting_response",
+      round === 0 ? `正在请求 ${model}…` : "工具已完成，等待模型继续…"
+    );
 
     const body: Record<string, unknown> = { contents };
     if (thinkingConfig) body.generationConfig = { thinkingConfig };
@@ -763,9 +775,7 @@ export async function runGeminiTurn(options: RunApiTurnOptions): Promise<{ stopR
               name: fc.name,
               args: fc.args && typeof fc.args === "object" ? fc.args : {},
             });
-            modelParts.push(
-              thoughtSignature ? { functionCall: fc, thoughtSignature } : { functionCall: fc }
-            );
+            modelParts.push(thoughtSignature ? { functionCall: fc, thoughtSignature } : { functionCall: fc });
           }
         }
       }

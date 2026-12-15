@@ -1,5 +1,14 @@
 import assert from "node:assert/strict";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import net from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -47,9 +56,15 @@ import { mailBinding, readMailbox } from "../apps/desktop/src/CoreMail.js";
 import { projectBinding, readProject } from "../apps/desktop/src/CoreSources.js";
 import { IMAP_LITERAL_KEEP_BYTES } from "../apps/desktop/src/MailClient.js";
 import { loadBoundedOfficeZip, readBoundedZipText } from "../apps/desktop/src/SafeOfficeZip.js";
-import { assertSafeArchiveDownloadUrl, safeExtractTarGzArchive } from "../apps/desktop/src/SafeArchiveExtract.js";
+import {
+  assertSafeArchiveDownloadUrl,
+  safeExtractTarGzArchive,
+} from "../apps/desktop/src/SafeArchiveExtract.js";
 import type { MailAccountConfig } from "../packages/shared/src/OfficeConnectorTypes.js";
-import type { PluginDispatchActionSpec, PluginManifest } from "../packages/shared/src/PluginMarketplaceTypes.js";
+import type {
+  PluginDispatchActionSpec,
+  PluginManifest,
+} from "../packages/shared/src/PluginMarketplaceTypes.js";
 import { fixtureModel, replay } from "./fixtures/CoreReplay.js";
 import { noon, original, owner, page, workspace } from "./fixtures/CoreSamples.js";
 
@@ -135,7 +150,10 @@ function installInMemoryImapIntercept(
   const intercept = ((...args: unknown[]) => {
     const first = args[0] as { host?: string; port?: number } | number | undefined;
     const isTarget =
-      (typeof first === "object" && first !== null && first.host === "127.0.0.1" && first.port === fakePort) ||
+      (typeof first === "object" &&
+        first !== null &&
+        first.host === "127.0.0.1" &&
+        first.port === fakePort) ||
       (typeof first === "number" && first === fakePort);
     if (isTarget) {
       const [clientSide, serverSide] = createInMemorySocketPair();
@@ -160,7 +178,10 @@ function installInMemoryImapIntercept(
 test("P0-1 & P0-4: matchesReportedModel supports default/auto, vendor/Bedrock prefixes, multi-segment snapshots and blocks downgrades", () => {
   assert.equal(matchesReportedModel("default", "claude-3-7-sonnet-20250219"), true);
   assert.equal(matchesReportedModel("auto", "gemini-2.5-pro-preview-05-06"), true);
-  assert.equal(matchesReportedModel("anthropic/claude-3.7-sonnet", "us.anthropic.claude-3-7-sonnet-20250219-v1:0"), true);
+  assert.equal(
+    matchesReportedModel("anthropic/claude-3.7-sonnet", "us.anthropic.claude-3-7-sonnet-20250219-v1:0"),
+    true
+  );
   assert.equal(matchesReportedModel("google/gemini-2.5-pro", "models/gemini-2.5-pro-preview-06-05"), true);
   assert.equal(matchesReportedModel("openai/gpt-4.1-mini", "gpt-4.1-mini-2025-04-14"), true);
   assert.equal(matchesReportedModel("claude-3-7-sonnet", "claude-3-5-haiku-20241022"), false);
@@ -178,7 +199,16 @@ test("P0-12 & P1-4: validateAndRenderDispatchArgv runs single-pass substitution,
     ],
     draftParam: "text",
     argsTemplate: [
-      "chat", "+messages-send", "--chat-id", "{{chatId}}", "--text", "{{text}}", "--profile", "{{profile}}", "-f", "json",
+      "chat",
+      "+messages-send",
+      "--chat-id",
+      "{{chatId}}",
+      "--text",
+      "{{text}}",
+      "--profile",
+      "{{profile}}",
+      "-f",
+      "json",
     ],
     receiptPath: "openMessageId",
   };
@@ -190,8 +220,14 @@ test("P0-12 & P1-4: validateAndRenderDispatchArgv runs single-pass substitution,
     "请核对模板占位符 {{setting.secret}} 是否原样保留"
   );
   assert.deepEqual(argvWithoutProfile, [
-    "chat", "+messages-send", "--chat-id", "cid_12345", "--text",
-    "请核对模板占位符 {{setting.secret}} 是否原样保留", "-f", "json",
+    "chat",
+    "+messages-send",
+    "--chat-id",
+    "cid_12345",
+    "--text",
+    "请核对模板占位符 {{setting.secret}} 是否原样保留",
+    "-f",
+    "json",
   ]);
 
   const argvWithDefaultProfile = validateAndRenderDispatchArgv(
@@ -221,7 +257,13 @@ test("P0-12 & P1-4: validateAndRenderDispatchArgv runs single-pass substitution,
     dispatchActions: [dingtalkSpec],
   };
   const missingReceipt = await submitCliPluginDispatch(
-    { plugin, actionName: "send_group_message", params: { chatId: "cid_12345" }, draftText: "你好", dataDir: dir },
+    {
+      plugin,
+      actionName: "send_group_message",
+      params: { chatId: "cid_12345" },
+      draftText: "你好",
+      dataDir: dir,
+    },
     async () => {},
     new AbortController().signal
   );
@@ -229,7 +271,10 @@ test("P0-12 & P1-4: validateAndRenderDispatchArgv runs single-pass substitution,
 });
 
 test("P0-12, P0-13 & P0-15: singleAddress RFC 5322 parsing, XOAUTH2 + >512KB IMAP prefix read, and deduplicated IMAP APPEND", async (t) => {
-  assert.equal(singleAddress('"Smith, Alice (VP; Ops)" <Alice.Smith@Corp.EXAMPLE>'), "alice.smith@corp.example");
+  assert.equal(
+    singleAddress('"Smith, Alice (VP; Ops)" <Alice.Smith@Corp.EXAMPLE>'),
+    "alice.smith@corp.example"
+  );
   assert.throws(() => singleAddress("alice@corp.example, bob@corp.example"));
 
   const sentStore: string[] = [];
@@ -299,7 +344,11 @@ test("P0-12, P0-13 & P0-15: singleAddress RFC 5322 parsing, XOAUTH2 + >512KB IMA
           socket.write("* OK [UIDVALIDITY 77] ok\r\n");
           socket.write(`${tag} OK selected\r\n`);
         } else if (cmd.startsWith("UID SEARCH SINCE ")) {
-          socket.write(folder === "INBOX" ? "* SEARCH 1\r\n" : `* SEARCH${sentStore.map((_, i) => " " + (i + 1)).join("")}\r\n`);
+          socket.write(
+            folder === "INBOX"
+              ? "* SEARCH 1\r\n"
+              : `* SEARCH${sentStore.map((_, i) => " " + (i + 1)).join("")}\r\n`
+          );
           socket.write(`${tag} OK search\r\n`);
         } else if (cmd.startsWith("UID FETCH 1 (UID RFC822.SIZE BODY.PEEK[HEADER.FIELDS (DATE)])")) {
           const dateHeader = "Date: Thu, 10 Dec 2026 04:00:00 GMT\r\n\r\n";
@@ -308,7 +357,9 @@ test("P0-12, P0-13 & P0-15: singleAddress RFC 5322 parsing, XOAUTH2 + >512KB IMA
           );
           socket.write(`${tag} OK meta\r\n`);
         } else if (cmd.startsWith(`UID FETCH 1 (UID BODY.PEEK[]<0.${IMAP_LITERAL_KEEP_BYTES}>)`)) {
-          const slice = Buffer.from(oversizedMime, "utf8").subarray(0, IMAP_LITERAL_KEEP_BYTES).toString("utf8");
+          const slice = Buffer.from(oversizedMime, "utf8")
+            .subarray(0, IMAP_LITERAL_KEEP_BYTES)
+            .toString("utf8");
           socket.write(`* 1 FETCH (UID 1 BODY[]<0> {${Buffer.byteLength(slice)}}\r\n${slice})\r\n`);
           socket.write(`${tag} OK partial\r\n`);
         } else if (cmd.startsWith('UID SEARCH HEADER Message-ID "')) {
@@ -355,7 +406,12 @@ test("P0-12, P0-13 & P0-15: singleAddress RFC 5322 parsing, XOAUTH2 + >512KB IMA
 
   const inboxBinding = mailBinding(account, "mail");
   const pages = [];
-  for await (const p of readMailbox(account, inboxBinding, "2026-12-12T00:00:00.000Z", new AbortController().signal)) {
+  for await (const p of readMailbox(
+    account,
+    inboxBinding,
+    "2026-12-12T00:00:00.000Z",
+    new AbortController().signal
+  )) {
     pages.push(p);
   }
   assert.equal(pages.length, 1);
@@ -420,15 +476,17 @@ test("P0-13 & P0-19: sourceRead isolates non-target gaps while failing closed on
             complete: false,
             gaps: ["archive.doc · 此格式暂未读取"],
           }),
-          calls: [{
-            stage: "S0",
-            model: "vision-model",
-            inputHash: "f".repeat(64),
-            reported: "vision-model",
-            elapsedMs: 120,
-            attempt: 1,
-            tokens: 88,
-          }],
+          calls: [
+            {
+              stage: "S0",
+              model: "vision-model",
+              inputHash: "f".repeat(64),
+              reported: "vision-model",
+              elapsedMs: 120,
+              attempt: 1,
+              tokens: 88,
+            },
+          ],
         };
       },
       async infer() {
@@ -444,7 +502,10 @@ test("P0-13 & P0-19: sourceRead isolates non-target gaps while failing closed on
   );
   const progress = await p.execute();
   assert.equal(progress.status, "partial");
-  assert.ok(progress.calls.some((c) => c.stage === "S0" && c.tokens === 88), "S0 host calls must enter journal call budget");
+  assert.ok(
+    progress.calls.some((c) => c.stage === "S0" && c.tokens === 88),
+    "S0 host calls must enter journal call budget"
+  );
 
   const verified = sourceRead(h.journal, h.db.auth.revision, workspace, new Set(["说明.md"]));
   assert.ok(verified.generation > 0);
@@ -495,7 +556,14 @@ test("P0-14 & P1-5: submitPatch restores live original file on concurrent modifi
   const binding = await projectBinding(project, "work", excludedRoot, false);
   const readUntil = () => new Date(Date.now() + 60_000).toISOString();
   const readPages = [];
-  for await (const pg of readProject(binding, project, readUntil(), new AbortController().signal, [], excludedRoot)) {
+  for await (const pg of readProject(
+    binding,
+    project,
+    readUntil(),
+    new AbortController().signal,
+    [],
+    excludedRoot
+  )) {
     readPages.push(pg);
   }
   const readItem = readPages[0].items.find((x) => x.object === "runbook.md")!;
@@ -523,13 +591,15 @@ test("P0-14 & P1-5: submitPatch restores live original file on concurrent modifi
     output: hash("file-result", initialText.replace("# 部署手册", "## 部署手册")),
     seal: "e".repeat(64),
     destination: hash(binding.source, "runbook.md"),
-    refs: [{
-      source: binding.source,
-      object: "runbook.md",
-      locator: "runbook.md",
-      version: ver,
-      when: readItem.when,
-    }],
+    refs: [
+      {
+        source: binding.source,
+        object: "runbook.md",
+        locator: "runbook.md",
+        version: ver,
+        when: readItem.when,
+      },
+    ],
     patch: { before: "# 部署手册", after: "## 部署手册" },
   });
 
@@ -551,7 +621,14 @@ test("P0-14 & P1-5: submitPatch restores live original file on concurrent modifi
   writeFileSync(targetPath, initialText, "utf8");
   chmodSync(targetPath, 0o755);
   const rereadPages = [];
-  for await (const pg of readProject(binding, project, readUntil(), new AbortController().signal, [], excludedRoot)) {
+  for await (const pg of readProject(
+    binding,
+    project,
+    readUntil(),
+    new AbortController().signal,
+    [],
+    excludedRoot
+  )) {
     rereadPages.push(pg);
   }
   const rereadItem = rereadPages[0].items.find((x) => x.object === "runbook.md")!;
@@ -571,7 +648,14 @@ test("P0-14 & P1-5: submitPatch restores live original file on concurrent modifi
 
   writeFileSync(targetPath, initialText, "utf8");
   const rereadPages2 = [];
-  for await (const pg of readProject(binding, project, readUntil(), new AbortController().signal, [], excludedRoot)) {
+  for await (const pg of readProject(
+    binding,
+    project,
+    readUntil(),
+    new AbortController().signal,
+    [],
+    excludedRoot
+  )) {
     rereadPages2.push(pg);
   }
   const rereadItem2 = rereadPages2[0].items.find((x) => x.object === "runbook.md")!;
@@ -590,17 +674,43 @@ test("P0-14 & P1-5: submitPatch restores live original file on concurrent modifi
   assert.equal(readFileSync(targetPath, "utf8"), initialText);
 
   const bobMail = {
-    id: "m-bob", source: "mail:m1", category: "mail", account: "me@corp.test", domain: "work",
-    object: "1", origin: "orig-bob", version: "v1", title: "周报", actor: "bob@corp.test",
-    locator: "INBOX#1", text: "收到", when: noon, collected: noon,
-    mail: { direct: true, sentBySelf: false, recipient: "me@corp.test", message: "<bob@corp.test>", replyTo: "" },
+    id: "m-bob",
+    source: "mail:m1",
+    category: "mail",
+    account: "me@corp.test",
+    domain: "work",
+    object: "1",
+    origin: "orig-bob",
+    version: "v1",
+    title: "周报",
+    actor: "bob@corp.test",
+    locator: "INBOX#1",
+    text: "收到",
+    when: noon,
+    collected: noon,
+    mail: {
+      direct: true,
+      sentBySelf: false,
+      recipient: "me@corp.test",
+      message: "<bob@corp.test>",
+      replyTo: "",
+    },
   } as unknown as StoredOriginal;
   const roster = {
-    id: "o-roster", source: workspace.source, category: "workspace", account: workspace.account, domain: "work",
-    object: "roster.md", origin: "orig-r", version: "v2", title: "roster.md", actor: "",
+    id: "o-roster",
+    source: workspace.source,
+    category: "workspace",
+    account: workspace.account,
+    domain: "work",
+    object: "roster.md",
+    origin: "orig-r",
+    version: "v2",
+    title: "roster.md",
+    actor: "",
     locator: "roster.md",
     text: "2026年12月 平台部 安全自查表\nbob@corp.test 未提交安全自查表。\nalice@corp.test 已提交安全自查表。",
-    when: noon, collected: noon,
+    when: noon,
+    collected: noon,
   } as unknown as StoredOriginal;
   const subj = pendingSubmission(
     {
@@ -638,10 +748,21 @@ test("P0-16 & P0-17: ICS prefers LAST-MODIFIED over dynamic DTSTAMP; Evidence me
     until: date("2026-12-12T12:00:00.000Z"),
     asOf: date("2026-12-12T12:00:00.000Z"),
   });
-  assert.equal(parsed.items.length, 1, "Online ICS feed with dynamic DTSTAMP > asOf must not drop events when LAST-MODIFIED <= asOf");
+  assert.equal(
+    parsed.items.length,
+    1,
+    "Online ICS feed with dynamic DTSTAMP > asOf must not drop events when LAST-MODIFIED <= asOf"
+  );
   assert.match(parsed.items[0].title, /架构评审会/);
 
-  const makeObs = (source: string, grp: string, per: string, topic: string, subject: string, quote: string): Observation => {
+  const makeObs = (
+    source: string,
+    grp: string,
+    per: string,
+    topic: string,
+    subject: string,
+    quote: string
+  ): Observation => {
     const id = key(source, quote);
     const o: StoredOriginal = {
       ...original(quote, id, { when: noon }),
@@ -653,23 +774,52 @@ test("P0-16 & P0-17: ICS prefers LAST-MODIFIED over dynamic DTSTAMP; Evidence me
       id,
     };
     const claim: Claim = {
-      group: grp, period: per, topic, subject, attribute: "进展", value: "周五", kind: "request",
-      quote, effective: "", start: 0, end: quote.length,
+      group: grp,
+      period: per,
+      topic,
+      subject,
+      attribute: "进展",
+      value: "周五",
+      kind: "request",
+      quote,
+      effective: "",
+      start: 0,
+      end: quote.length,
     };
     return {
       original: o,
       claim,
       alternatives: [id],
       view: {
-        ...claim, id, origin: id, source, type: "request", version: o.version,
-        actor: "", when: noon, title: o.title, locator: o.locator, positions: [o.locator],
+        ...claim,
+        id,
+        origin: id,
+        source,
+        type: "request",
+        version: o.version,
+        actor: "",
+        when: noon,
+        title: o.title,
+        locator: o.locator,
+        positions: [o.locator],
       },
     };
   };
-  const fromDoc = makeObs("workspace:w1", "基础架构组", "2026Q4", "容灾演练方案", "@陈澈", "@陈澈 请于周五前提交容灾演练方案。");
+  const fromDoc = makeObs(
+    "workspace:w1",
+    "基础架构组",
+    "2026Q4",
+    "容灾演练方案",
+    "@陈澈",
+    "@陈澈 请于周五前提交容灾演练方案。"
+  );
   const fromCli = makeObs("cli:c1", "", "", "容灾演练方案", "Alex", "Alex 请同步更新容灾演练方案压测指标。");
   const clustered = groupObservations([fromDoc, fromCli]);
-  assert.equal(clustered.length, 1, "Partial-scope CLI fact with matching specific topic must join canonical Matter");
+  assert.equal(
+    clustered.length,
+    1,
+    "Partial-scope CLI fact with matching specific topic must join canonical Matter"
+  );
   assert.equal(clustered[0].facts.length, 2);
 
   const meWithAlias = { ...owner, name: "陈澈 (Alex Chen)" };
@@ -679,17 +829,37 @@ test("P0-16 & P0-17: ICS prefers LAST-MODIFIED over dynamic DTSTAMP; Evidence me
   const h = makeTestHarness(t, [workspace]);
   const longText = "第一段：请核对季度结算口径为120万元。\n" + "补充背景说明。".repeat(450);
   const g = h.journal.start(fixtureModel, h.db.auth.revision);
-  h.journal.receive(g, page(workspace, [original(longText, "长文档.md")], iso(h.journal.now())), new Set(), "");
-  const blocks = h.db.sql.prepare("SELECT id, parent, offset FROM blocks ORDER BY offset").all() as Array<{ id: string; parent: string; offset: number }>;
+  h.journal.receive(
+    g,
+    page(workspace, [original(longText, "长文档.md")], iso(h.journal.now())),
+    new Set(),
+    ""
+  );
+  const blocks = h.db.sql.prepare("SELECT id, parent, offset FROM blocks ORDER BY offset").all() as Array<{
+    id: string;
+    parent: string;
+    offset: number;
+  }>;
   assert.ok(blocks.length >= 2);
   const firstResult = {
     status: "facts",
     reason: "",
     hash: "f".repeat(64),
-    claims: [{
-      topic: "季度结算", period: "", group: "", subject: "", attribute: "金额", value: "120万元",
-      kind: "fact", quote: "第一段：请核对季度结算口径为120万元。", effective: "", start: 0, end: 21,
-    }],
+    claims: [
+      {
+        topic: "季度结算",
+        period: "",
+        group: "",
+        subject: "",
+        attribute: "金额",
+        value: "120万元",
+        kind: "fact",
+        quote: "第一段：请核对季度结算口径为120万元。",
+        effective: "",
+        start: 0,
+        end: 21,
+      },
+    ],
   };
   h.db.run("UPDATE blocks SET result=? WHERE id=?", JSON.stringify(firstResult), blocks[0].id);
   const obs = observations(h.db, noon);

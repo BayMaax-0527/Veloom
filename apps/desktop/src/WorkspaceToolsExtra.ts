@@ -4,15 +4,14 @@ import { request as httpsRequest } from "node:https";
 import { isIP } from "node:net";
 import { relative } from "node:path";
 import type { ApiToolDefinition, ApiToolExecResult } from "../../../packages/acp-gateway/src/Index.js";
-import { readEditableText, resolveProjectPath, saveEditableText } from "../../../packages/shared/src/ProjectFiles.js";
+import {
+  readEditableText,
+  resolveProjectPath,
+  saveEditableText,
+} from "../../../packages/shared/src/ProjectFiles.js";
 import type { PermissionPolicy } from "../../../packages/shared/src/Types.js";
 import type { ToolPermission } from "./ExternalToolPermissions.js";
-import {
-  editDocxInPlace,
-  editXlsxInPlace,
-  type DocxEditOp,
-  type XlsxEditOp,
-} from "./OfficeInPlaceEditor.js";
+import { editDocxInPlace, editXlsxInPlace, type DocxEditOp, type XlsxEditOp } from "./OfficeInPlaceEditor.js";
 import { searchProjectContent } from "./ProjectDevtools.js";
 import { isProtectedSensitiveFile } from "./SecurityRules.js";
 
@@ -33,7 +32,10 @@ export const EXTRA_WORKSPACE_TOOLS: ApiToolDefinition[] = [
         path: { type: "string", description: "Relative or absolute path inside the current project" },
         oldText: { type: "string", description: "Exact existing text snippet to find and replace" },
         newText: { type: "string", description: "Replacement text" },
-        replaceAll: { type: "boolean", description: "Replace all occurrences (default false; requires unique match when false)" },
+        replaceAll: {
+          type: "boolean",
+          description: "Replace all occurrences (default false; requires unique match when false)",
+        },
       },
       required: ["path", "oldText", "newText"],
     },
@@ -49,7 +51,10 @@ export const EXTRA_WORKSPACE_TOOLS: ApiToolDefinition[] = [
         query: { type: "string", description: "Keyword or regex pattern to search for" },
         regex: { type: "boolean", description: "Treat query as regular expression (default false)" },
         caseSensitive: { type: "boolean", description: "Case-sensitive matching (default false)" },
-        maxResults: { type: "number", description: "Maximum number of matches to return (default 40, max 100)" },
+        maxResults: {
+          type: "number",
+          description: "Maximum number of matches to return (default 40, max 100)",
+        },
       },
       required: ["query"],
     },
@@ -63,7 +68,10 @@ export const EXTRA_WORKSPACE_TOOLS: ApiToolDefinition[] = [
       type: "object",
       properties: {
         url: { type: "string", description: "Public http:// or https:// URL to fetch" },
-        maxChars: { type: "number", description: "Maximum readable text characters to return (default 14000, max 24000)" },
+        maxChars: {
+          type: "number",
+          description: "Maximum readable text characters to return (default 14000, max 24000)",
+        },
       },
       required: ["url"],
     },
@@ -76,18 +84,27 @@ export const EXTRA_WORKSPACE_TOOLS: ApiToolDefinition[] = [
     inputSchema: {
       type: "object",
       properties: {
-        path: { type: "string", description: "Relative or absolute path to an existing .xlsx file inside the project" },
+        path: {
+          type: "string",
+          description: "Relative or absolute path to an existing .xlsx file inside the project",
+        },
         ops: {
           type: "array",
           description: "Ordered edit operations: set_cell, append_rows, add_sheet, rename_sheet, delete_rows",
           items: {
             type: "object",
             properties: {
-              op: { type: "string", enum: ["set_cell", "append_rows", "add_sheet", "rename_sheet", "delete_rows"] },
+              op: {
+                type: "string",
+                enum: ["set_cell", "append_rows", "add_sheet", "rename_sheet", "delete_rows"],
+              },
               sheet: { type: "string", description: "Worksheet tab name" },
               cell: { type: "string", description: "Cell coordinate like B5 (for set_cell)" },
               value: { type: "string", description: "Cell value (string, number, boolean, or '=FORMULA')" },
-              formula: { type: "string", description: "Optional explicit Excel formula without or with leading '='" },
+              formula: {
+                type: "string",
+                description: "Optional explicit Excel formula without or with leading '='",
+              },
               headers: { type: "array", items: { type: "string" } },
               rows: { type: "array", items: { type: "array", items: { type: "string" } } },
               newName: { type: "string", description: "New worksheet name (for rename_sheet)" },
@@ -109,7 +126,10 @@ export const EXTRA_WORKSPACE_TOOLS: ApiToolDefinition[] = [
     inputSchema: {
       type: "object",
       properties: {
-        path: { type: "string", description: "Relative or absolute path to an existing .docx file inside the project" },
+        path: {
+          type: "string",
+          description: "Relative or absolute path to an existing .docx file inside the project",
+        },
         ops: {
           type: "array",
           description: "Ordered edit operations: replace_text or append_paragraph",
@@ -117,10 +137,16 @@ export const EXTRA_WORKSPACE_TOOLS: ApiToolDefinition[] = [
             type: "object",
             properties: {
               op: { type: "string", enum: ["replace_text", "append_paragraph"] },
-              find: { type: "string", description: "Exact text or placeholder to replace (for replace_text)" },
+              find: {
+                type: "string",
+                description: "Exact text or placeholder to replace (for replace_text)",
+              },
               replace: { type: "string", description: "Replacement text (for replace_text)" },
               replaceAll: { type: "boolean", description: "Replace all occurrences (default true)" },
-              includeHeadersFooters: { type: "boolean", description: "Also replace in headers/footers (default true)" },
+              includeHeadersFooters: {
+                type: "boolean",
+                description: "Also replace in headers/footers (default true)",
+              },
               text: { type: "string", description: "Paragraph text to append (for append_paragraph)" },
               headingLevel: { type: "integer", description: "Optional heading level (1, 2, or 3)" },
             },
@@ -191,7 +217,10 @@ function groupsToIpv4String(hi: number, lo: number): string {
 }
 
 export function isPrivateOrReservedIp(rawIp: string): boolean {
-  const ip = rawIp.trim().toLowerCase().replace(/^\[|\]$/g, "");
+  const ip = rawIp
+    .trim()
+    .toLowerCase()
+    .replace(/^\[|\]$/g, "");
   const zoneIdx = ip.indexOf("%");
   const clean = zoneIdx >= 0 ? ip.slice(0, zoneIdx) : ip;
   const kind = isIP(clean);
@@ -440,7 +469,9 @@ export function applyTargetedTextEdit(
       error: `oldText 在文件中匹配到 ${occurrences} 处，为避免误改已中止。请提供更长的上下文使匹配唯一，或显式设置 replaceAll: true。`,
     };
   }
-  const nextContent = replaceAll ? content.split(oldText).join(newText) : content.replace(oldText, () => newText);
+  const nextContent = replaceAll
+    ? content.split(oldText).join(newText)
+    : content.replace(oldText, () => newText);
   return { ok: true, nextContent, replacements: replaceAll ? occurrences : 1 };
 }
 
@@ -493,7 +524,10 @@ export async function fetchPublicWebPage(params: {
   };
 
   const timeoutController = new AbortController();
-  const timer = setTimeout(() => timeoutController.abort(new Error("网页读取超时 (15s)")), WEB_FETCH_TIMEOUT_MS);
+  const timer = setTimeout(
+    () => timeoutController.abort(new Error("网页读取超时 (15s)")),
+    WEB_FETCH_TIMEOUT_MS
+  );
   const combinedSignal = params.signal
     ? AbortSignal.any([params.signal, timeoutController.signal])
     : timeoutController.signal;
@@ -641,7 +675,10 @@ export async function executeExtraWorkspaceTool(
     const targetPath = await resolveProjectPath(ctx.projectRoot, rawPath);
     const resolvedProt = isProtectedSensitiveFile(targetPath, ctx.permissionPolicy?.protectedFilePatterns);
     if (resolvedProt.protected) {
-      return { outputText: `拒绝修改受保护敏感文件（命中规则「${resolvedProt.matchedRule}」）`, isError: true };
+      return {
+        outputText: `拒绝修改受保护敏感文件（命中规则「${resolvedProt.matchedRule}」）`,
+        isError: true,
+      };
     }
     const current = await readEditableText(targetPath);
     const applied = applyTargetedTextEdit(current.content, oldText, newText, replaceAll);
@@ -685,7 +722,9 @@ export async function executeExtraWorkspaceTool(
     });
     const safeMatches: Array<{ path: string; line: number; preview: string; location?: unknown }> = [];
     for (const file of res.files) {
-      if (isProtectedSensitiveFile(file.relativePath, ctx.permissionPolicy?.protectedFilePatterns).protected) {
+      if (
+        isProtectedSensitiveFile(file.relativePath, ctx.permissionPolicy?.protectedFilePatterns).protected
+      ) {
         continue;
       }
       for (const m of file.matches) {
@@ -746,7 +785,10 @@ export async function executeExtraWorkspaceTool(
     const targetPath = await resolveProjectPath(ctx.projectRoot, rawPath);
     const resolvedProt = isProtectedSensitiveFile(targetPath, ctx.permissionPolicy?.protectedFilePatterns);
     if (resolvedProt.protected) {
-      return { outputText: `拒绝修改受保护敏感文件（命中规则「${resolvedProt.matchedRule}」）`, isError: true };
+      return {
+        outputText: `拒绝修改受保护敏感文件（命中规则「${resolvedProt.matchedRule}」）`,
+        isError: true,
+      };
     }
     const label = relative(ctx.projectRoot, targetPath);
     const formatLabel = name === "veloom_edit_xlsx" ? "Excel (.xlsx)" : "Word (.docx)";

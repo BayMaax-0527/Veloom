@@ -94,7 +94,11 @@
   padding: 20px 24px;
   border-radius: var(--vl-radius-lg);
   margin-bottom: 20px;
-  background: linear-gradient(135deg, color-mix(in srgb, var(--vl-cat-8) 10%, transparent), color-mix(in srgb, var(--vl-accent) 10%, transparent));
+  background: linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--vl-cat-8) 10%, transparent),
+    color-mix(in srgb, var(--vl-accent) 10%, transparent)
+  );
   border: var(--vl-border-width) solid var(--vl-border-l2);
 }
 
@@ -111,7 +115,9 @@
   font-size: var(--vl-text-sm);
   text-align: left;
   cursor: pointer;
-  transition: transform 120ms ease, box-shadow 120ms ease;
+  transition:
+    transform 120ms ease,
+    box-shadow 120ms ease;
 }
 
 .vl-detail-prompt-pill:hover {
@@ -583,7 +589,9 @@
   corner-shape: round;
   background: var(--vl-switch-thumb-off);
   transform: translateX(2px);
-  transition: transform var(--vl-duration-normal) ease, background-color var(--vl-duration-normal) ease;
+  transition:
+    transform var(--vl-duration-normal) ease,
+    background-color var(--vl-duration-normal) ease;
 }
 
 .vl-switch[data-state="checked"] .vl-switch-thumb {

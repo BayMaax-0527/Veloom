@@ -44,7 +44,8 @@ export interface SkillInfo {
 export type PluginCapability = "skill" | "mcp" | "cli";
 export type PluginEngineScope = "all" | "antigravity" | "codex" | "claude" | "gemini";
 export type PluginAuthState = "ready" | "needs_login" | "needs_config" | "disabled" | "checking" | "error";
-export type MarketplaceSourceKind = "mcp_registry" | "codex" | "dingtalk" | "antigravity" | "claude" | "gemini" | "custom_json";
+export type MarketplaceSourceKind =
+  "mcp_registry" | "codex" | "dingtalk" | "antigravity" | "claude" | "gemini" | "custom_json";
 
 export interface MarketplaceSourceConfig {
   id: string;

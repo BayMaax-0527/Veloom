@@ -21,31 +21,59 @@ export type StoredCoverage = SourceCoverage & { aged?: { count: number; at: numb
 export function remainingOriginals({ aged, ...read }: StoredCoverage, generation: number, now: number) {
   if (!aged) return read.received;
   const { count, at, seal } = aged;
-  if (!Number.isSafeInteger(count) || count <= 0 || count > read.received ||
-      !(Date.parse(read.until) <= at && at <= now) || seal !== hash("aged",read,generation,count,at)) return -1;
+  if (
+    !Number.isSafeInteger(count) ||
+    count <= 0 ||
+    count > read.received ||
+    !(Date.parse(read.until) <= at && at <= now) ||
+    seal !== hash("aged", read, generation, count, at)
+  )
+    return -1;
   return read.received - count;
 }
 
 export function recordRetirements(db: CoreDatabase, at: number) {
   const oldest = at - span;
-  const affected = db.items<StoredCoverage>("SELECT data FROM coverage WHERE id=json_extract(data,'$.source') AND id IN (" +
-    "SELECT DISTINCT source FROM originals WHERE active=1 AND occurred<?)", oldest);
+  const affected = db.items<StoredCoverage>(
+    "SELECT data FROM coverage WHERE id=json_extract(data,'$.source') AND id IN (" +
+      "SELECT DISTINCT source FROM originals WHERE active=1 AND occurred<?)",
+    oldest
+  );
   for (const stored of affected) {
     const { aged, ...read } = stored;
-    if (read.status !== "complete" || read.gaps?.length !== 0 || read.next || !read.fingerprint ||
-        !(Date.parse(read.until) <= at)) continue;
+    if (
+      read.status !== "complete" ||
+      read.gaps?.length !== 0 ||
+      read.next ||
+      !read.fingerprint ||
+      !(Date.parse(read.until) <= at)
+    )
+      continue;
     // Never manufacture a credit for a missing row, an unchecked block, a
     // superseded version or a local-only object. Check before releasing data.
-    const row = db.sql.prepare("SELECT count(*) AS total,min(seen) AS first,max(seen) AS last," +
-      "count(*) FILTER (WHERE occurred<?) AS leaving, count(*) FILTER (WHERE " +
-      "NOT EXISTS (SELECT 1 FROM blocks b WHERE b.parent=o.id) OR " +
-      "EXISTS (SELECT 1 FROM blocks b WHERE b.parent=o.id AND b.result IS NULL)) AS pending " +
-      "FROM originals o WHERE active=1 AND source=?").get(oldest, read.source);
-    if (!row?.leaving || row.pending || row.first !== row.last ||
-        row.total !== remainingOriginals(stored, Number(row.first), at)) continue;
+    const row = db.sql
+      .prepare(
+        "SELECT count(*) AS total,min(seen) AS first,max(seen) AS last," +
+          "count(*) FILTER (WHERE occurred<?) AS leaving, count(*) FILTER (WHERE " +
+          "NOT EXISTS (SELECT 1 FROM blocks b WHERE b.parent=o.id) OR " +
+          "EXISTS (SELECT 1 FROM blocks b WHERE b.parent=o.id AND b.result IS NULL)) AS pending " +
+          "FROM originals o WHERE active=1 AND source=?"
+      )
+      .get(oldest, read.source);
+    if (
+      !row?.leaving ||
+      row.pending ||
+      row.first !== row.last ||
+      row.total !== remainingOriginals(stored, Number(row.first), at)
+    )
+      continue;
     const count = (aged?.count ?? 0) + Number(row.leaving);
-    const seal = hash("aged",read,Number(row.first),count,at);
-    db.run("UPDATE coverage SET data=? WHERE id=?", JSON.stringify({ ...read, aged:{ count, at, seal } }), read.source);
+    const seal = hash("aged", read, Number(row.first), count, at);
+    db.run(
+      "UPDATE coverage SET data=? WHERE id=?",
+      JSON.stringify({ ...read, aged: { count, at, seal } }),
+      read.source
+    );
   }
 }
 
@@ -75,14 +103,19 @@ export function ageWindow(db: CoreDatabase, generation: number, until: string) {
   recordRetirements(db, at);
   const due = db.items<CoreDocument>(
     "SELECT data FROM matters WHERE state IN ('current','pending') AND id IN (" +
-    "SELECT d.matter FROM dependencies d JOIN originals o ON o.id=d.origin WHERE o.occurred<?)", oldest);
+      "SELECT d.matter FROM dependencies d JOIN originals o ON o.id=d.origin WHERE o.occurred<?)",
+    oldest
+  );
   for (const doc of due) {
     const status = windowState(doc, at);
     if (status === "current") continue;
-    const basis = status === "history" ? deadlineBasis(db,doc,until) : "";
+    const basis = status === "history" ? deadlineBasis(db, doc, until) : "";
     db.run("UPDATE matters SET state=?,basis=? WHERE id=?", status, basis, doc.id);
-    db.run("DELETE FROM work WHERE subject=? OR (stage='S4' AND subject IN (SELECT value FROM json_each(?)))",
-      doc.id, JSON.stringify(doc.proposals.map(p => p.id)));
+    db.run(
+      "DELETE FROM work WHERE subject=? OR (stage='S4' AND subject IN (SELECT value FROM json_each(?)))",
+      doc.id,
+      JSON.stringify(doc.proposals.map((p) => p.id))
+    );
   }
   db.run("DELETE FROM dependencies WHERE origin IN (SELECT id FROM originals WHERE occurred<?)", oldest);
   db.trim(generation, oldest);
@@ -96,7 +129,7 @@ export function mixedHeads(db: CoreDatabase, until: string) {
   const ids = new Set<string>();
   for (const row of db.sql.prepare("SELECT id,data FROM matters WHERE state='pending'").iterate()) {
     const doc: CoreDocument = JSON.parse(String(row.data));
-    if (doc.evidence.some(e => date(e.when) < oldest)) ids.add(String(row.id));
+    if (doc.evidence.some((e) => date(e.when) < oldest)) ids.add(String(row.id));
   }
   return ids;
 }

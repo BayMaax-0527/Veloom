@@ -80,10 +80,10 @@ class LineSocket {
       if (idx >= 0) {
         // IMAP and SMTP replies end in CRLF. A partial tagged OK left at EOF,
         // or a stray newline in a broken response, cannot acknowledge a command.
-        if (idx === 0 || this.buf[idx-1] !== 0x0d || this.buf.subarray(0,idx-1).includes(0x0d)) {
+        if (idx === 0 || this.buf[idx - 1] !== 0x0d || this.buf.subarray(0, idx - 1).includes(0x0d)) {
           throw new Error("邮件服务器响应行格式错误");
         }
-        const line = this.buf.subarray(0, idx-1).toString("utf8");
+        const line = this.buf.subarray(0, idx - 1).toString("utf8");
         this.buf = this.buf.subarray(idx + 1);
         return line;
       }
@@ -100,7 +100,11 @@ class LineSocket {
    * memory at `maxKeepBytes`. Oversized literals (>1MB attachments) are drained
    * cleanly in chunks so the stream stays synchronized and never wedges INBOX.
    */
-  async readBytesCapped(byteLen: number, maxKeepBytes = 256 * 1024, timeoutMs = 20_000): Promise<{ text: string; truncated: boolean }> {
+  async readBytesCapped(
+    byteLen: number,
+    maxKeepBytes = 256 * 1024,
+    timeoutMs = 20_000
+  ): Promise<{ text: string; truncated: boolean }> {
     let remaining = Math.max(0, byteLen);
     let keptBytes = 0;
     const keptChunks: Buffer[] = [];
@@ -167,7 +171,12 @@ class LineSocket {
   }
 }
 
-export function connectSocket(host: string, port: number, useTls: boolean, timeoutMs = 12_000): Promise<LineSocket> {
+export function connectSocket(
+  host: string,
+  port: number,
+  useTls: boolean,
+  timeoutMs = 12_000
+): Promise<LineSocket> {
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
       sock.destroy();
@@ -193,7 +202,10 @@ export function imapQuote(str: string): string {
 }
 
 function decodeBytesWithCharset(bytes: Uint8Array, rawCharset?: string, strict = false): string {
-  const cs = (rawCharset ?? "utf-8").trim().replace(/^["']|["']$/g, "").toLowerCase();
+  const cs = (rawCharset ?? "utf-8")
+    .trim()
+    .replace(/^["']|["']$/g, "")
+    .toLowerCase();
   const normalized =
     cs === "gb2312" || cs === "gbk" || cs === "cp936" || cs === "x-gbk"
       ? "gb18030"
@@ -212,26 +224,29 @@ export function decodeRfc2047Header(raw: string): string {
   const unfolded = raw.replace(/\r?\n[ \t]+/g, " ");
   // RFC 2047: ignore linear whitespace solely between adjacent encoded-words
   const collapsed = unfolded.replace(/(\?=)[ \t]+(=\?)/g, "$1$2");
-  return collapsed.replace(/=\?([^?]+)\?([bBqQ])\?([^?]+)\?=/g, (_m, cs: string, enc: string, text: string) => {
-    try {
-      if (enc.toUpperCase() === "B") {
-        return decodeBytesWithCharset(Buffer.from(text, "base64"), cs);
-      }
-      const bytes: number[] = [];
-      const q = text.replace(/_/g, " ");
-      for (let i = 0; i < q.length; i += 1) {
-        if (q[i] === "=" && /^[0-9A-Fa-f]{2}$/.test(q.slice(i + 1, i + 3))) {
-          bytes.push(parseInt(q.slice(i + 1, i + 3), 16));
-          i += 2;
-        } else {
-          bytes.push(q.charCodeAt(i) & 0xff);
+  return collapsed.replace(
+    /=\?([^?]+)\?([bBqQ])\?([^?]+)\?=/g,
+    (_m, cs: string, enc: string, text: string) => {
+      try {
+        if (enc.toUpperCase() === "B") {
+          return decodeBytesWithCharset(Buffer.from(text, "base64"), cs);
         }
+        const bytes: number[] = [];
+        const q = text.replace(/_/g, " ");
+        for (let i = 0; i < q.length; i += 1) {
+          if (q[i] === "=" && /^[0-9A-Fa-f]{2}$/.test(q.slice(i + 1, i + 3))) {
+            bytes.push(parseInt(q.slice(i + 1, i + 3), 16));
+            i += 2;
+          } else {
+            bytes.push(q.charCodeAt(i) & 0xff);
+          }
+        }
+        return decodeBytesWithCharset(Uint8Array.from(bytes), cs);
+      } catch {
+        return text;
       }
-      return decodeBytesWithCharset(Uint8Array.from(bytes), cs);
-    } catch {
-      return text;
     }
-  });
+  );
 }
 
 function decodeQuotedPrintableBytes(input: string): Uint8Array {
@@ -263,7 +278,11 @@ function decodeMimeLeafBody(rawBody: string, transferEnc: string, charset: strin
   if (strict && (!["", "7bit", "8bit", "binary"].includes(enc) || rawBody.includes("\ufffd"))) {
     throw new Error("邮件正文编码无法确认");
   }
-  if (charset.toLowerCase() !== "utf-8" && charset.toLowerCase() !== "utf8" && charset.toLowerCase() !== "us-ascii") {
+  if (
+    charset.toLowerCase() !== "utf-8" &&
+    charset.toLowerCase() !== "utf8" &&
+    charset.toLowerCase() !== "us-ascii"
+  ) {
     return decodeBytesWithCharset(Buffer.from(rawBody, "latin1"), charset, strict);
   }
   return rawBody;
@@ -279,7 +298,11 @@ export function parseMimeHeadersMap(headerPart: string, strict = false): Map<str
     if (colon <= 0) continue;
     const key = line.slice(0, colon).trim().toLowerCase();
     const val = line.slice(colon + 1).trim();
-    if (strict && /^content-(?:type|disposition|transfer-encoding|id)$/.test(key) && (headers.has(key) || !val)) {
+    if (
+      strict &&
+      /^content-(?:type|disposition|transfer-encoding|id)$/.test(key) &&
+      (headers.has(key) || !val)
+    ) {
       throw new Error("邮件分段标头重复或为空");
     }
     if (!headers.has(key)) headers.set(key, val);
@@ -306,7 +329,7 @@ function mimeField(raw: string, strict: boolean) {
     params.set(key, match[2]?.replace(/\\(.)/g, "$1") ?? match[3]);
     pos = pair.lastIndex;
   }
-  const named = [...params.keys()].some(name => /^(?:file)?name(?:\*|$)/.test(name));
+  const named = [...params.keys()].some((name) => /^(?:file)?name(?:\*|$)/.test(name));
   return { kind, params, named };
 }
 
@@ -329,7 +352,10 @@ function mimeParts(body: string, boundary: string, strict: boolean) {
       return;
     }
     const end = split.index!;
-    parts.push({ headers: parseMimeHeadersMap(raw.slice(0, end), strict), body: raw.slice(end + split[0].length) });
+    parts.push({
+      headers: parseMimeHeadersMap(raw.slice(0, end), strict),
+      body: raw.slice(end + split[0].length),
+    });
   };
   // Only wire line breaks delimit MIME. The preceding CRLF belongs to the delimiter,
   // not to the payload (in particular it cannot finish a quoted-printable escape).
@@ -367,14 +393,14 @@ function extractBodyFromMimeEntity({ headers, body }: MimePart, strict: boolean,
     if (type.kind === "multipart/related") {
       // A related document has one root and embedded resources, not independent text sections.
       const start = type.params.get("start");
-      const roots = start ? parts.filter(p => p.headers.get("content-id") === start) : parts.slice(0, 1);
+      const roots = start ? parts.filter((p) => p.headers.get("content-id") === start) : parts.slice(0, 1);
       if (strict && roots.length !== 1) throw new Error("无法确定邮件正文");
       return roots.length ? extract(roots[0]) : noBody;
     }
     if (type.kind === "multipart/digest") return noBody; // Attached messages.
-    const bodies = parts.map(extract).filter(p => p.text);
-    if (type.kind === "multipart/alternative") return bodies.find(p => p.plain) ?? bodies[0] ?? noBody;
-    return { plain: bodies.some(p => p.plain), text: bodies.map(p => p.text).join("\n\n") };
+    const bodies = parts.map(extract).filter((p) => p.text);
+    if (type.kind === "multipart/alternative") return bodies.find((p) => p.plain) ?? bodies[0] ?? noBody;
+    return { plain: bodies.some((p) => p.plain), text: bodies.map((p) => p.text).join("\n\n") };
   }
   if (type.kind !== "text/plain" && type.kind !== "text/html") return noBody;
   const text = decodeMimeLeafBody(body, encoding, type.params.get("charset") || "utf-8", strict);
@@ -398,7 +424,11 @@ function stripHtmlTags(html: string): string {
     .trim();
 }
 
-export function parseRawMimeMessage(raw: string, maxChars = 4000, mode: "preview" | "complete" = "preview"): Omit<FetchedMailMessage, "uid"> {
+export function parseRawMimeMessage(
+  raw: string,
+  maxChars = 4000,
+  mode: "preview" | "complete" = "preview"
+): Omit<FetchedMailMessage, "uid"> {
   const splitIdx = raw.search(/\r?\n\r?\n/);
   const headerPart = splitIdx >= 0 ? raw.slice(0, splitIdx) : raw;
   const bodyPart = splitIdx >= 0 ? raw.slice(splitIdx).replace(/^\r?\n\r?\n/, "") : "";
@@ -431,7 +461,10 @@ export async function imapCommand(
   while (true) {
     const line = await conn.readLine();
     if (line.startsWith(`${tag} `)) {
-      const token = line.slice(tag.length + 1).split(" ", 1)[0].toUpperCase();
+      const token = line
+        .slice(tag.length + 1)
+        .split(" ", 1)[0]
+        .toUpperCase();
       const status = token === "OK" || token === "NO" ? token : "BAD";
       return { status, lines, literals };
     }
@@ -635,7 +668,10 @@ export function buildRfc822Mail(params: {
     "Content-Type: text/plain; charset=UTF-8",
     "Content-Transfer-Encoding: base64",
   ];
-  const bodyB64 = Buffer.from(params.body, "utf8").toString("base64").replace(/.{1,76}/g, "$&\r\n").trimEnd();
+  const bodyB64 = Buffer.from(params.body, "utf8")
+    .toString("base64")
+    .replace(/.{1,76}/g, "$&\r\n")
+    .trimEnd();
   return {
     messageId,
     rawMessage: `${headers.join("\r\n")}\r\n\r\n${bodyB64}`,
@@ -658,7 +694,7 @@ export async function sendSmtpMail(
   req: SendMailRequest
 ): Promise<{ messageId: string; response: string }> {
   const isOAuth = account.authType === "xoauth2" && Boolean(account.oauthAccessToken?.trim());
-  const secret = isOAuth ? account.oauthAccessToken!.trim() : account.password ?? "";
+  const secret = isOAuth ? account.oauthAccessToken!.trim() : (account.password ?? "");
   if (!account.smtpHost || !account.username || !secret) {
     throw new Error("邮箱 SMTP 配置或凭据不完整");
   }
@@ -729,8 +765,16 @@ export async function testMailConnection(account: MailAccountConfig): Promise<Ma
       await conn.readLine(8_000);
       const isOAuth = account.authType === "xoauth2" && Boolean(account.oauthAccessToken?.trim());
       const login = isOAuth
-        ? await imapCommand(conn, "T01", `AUTHENTICATE XOAUTH2 ${smtpXoauth2Token(account.username, account.oauthAccessToken!.trim())}`)
-        : await imapCommand(conn, "T01", `LOGIN ${imapQuote(account.username)} ${imapQuote(account.password ?? "")}`);
+        ? await imapCommand(
+            conn,
+            "T01",
+            `AUTHENTICATE XOAUTH2 ${smtpXoauth2Token(account.username, account.oauthAccessToken!.trim())}`
+          )
+        : await imapCommand(
+            conn,
+            "T01",
+            `LOGIN ${imapQuote(account.username)} ${imapQuote(account.password ?? "")}`
+          );
       if (login.status !== "OK") throw new Error("IMAP 账号或授权码校验失败");
       const sel = await imapCommand(conn, "T02", "SELECT INBOX");
       for (const line of sel.lines) {
@@ -760,9 +804,16 @@ export async function testMailConnection(account: MailAccountConfig): Promise<Ma
         const isOAuth = account.authType === "xoauth2" && Boolean(account.oauthAccessToken?.trim());
         if (isOAuth) {
           if (!/AUTH[^\r\n]*XOAUTH2/i.test(ehlo)) throw new Error("SMTP 不支持 XOAUTH2");
-          await smtpExpect(conn, `AUTH XOAUTH2 ${smtpXoauth2Token(account.username, account.oauthAccessToken!.trim())}`, 235);
+          await smtpExpect(
+            conn,
+            `AUTH XOAUTH2 ${smtpXoauth2Token(account.username, account.oauthAccessToken!.trim())}`,
+            235
+          );
         } else if (/AUTH[^\r\n]*PLAIN/i.test(ehlo)) {
-          const token = Buffer.from(`\u0000${account.username}\u0000${account.password ?? ""}`, "utf8").toString("base64");
+          const token = Buffer.from(
+            `\u0000${account.username}\u0000${account.password ?? ""}`,
+            "utf8"
+          ).toString("base64");
           await smtpExpect(conn, `AUTH PLAIN ${token}`, 235);
         } else {
           await smtpExpect(conn, "AUTH LOGIN", 334);

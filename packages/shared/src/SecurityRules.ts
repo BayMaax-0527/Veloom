@@ -489,7 +489,9 @@ export function isBlockedSensitiveHostPath(params: {
       return { blocked: true, reason: "Veloom 内部数据目录" };
     }
   }
-  const mergedPatterns = Array.from(new Set([...DEFAULT_SENSITIVE_PATTERNS, ...(params.protectedFilePatterns ?? [])]));
+  const mergedPatterns = Array.from(
+    new Set([...DEFAULT_SENSITIVE_PATTERNS, ...(params.protectedFilePatterns ?? [])])
+  );
   const prot = isProtectedSensitiveFile(target, mergedPatterns);
   if (prot.protected) {
     return { blocked: true, reason: `受保护敏感文件规则（${prot.matchedRule}）` };

@@ -6,13 +6,11 @@ import type {
   MailAccountUpsertInput,
 } from "../../shared/src/OfficeConnectorTypes.js";
 import { writeStateJson } from "../../shared/src/StateFiles.js";
-import { hasSameMailCredentialBinding, normalizeMailConnection } from "../../shared/src/OfficeConnectorTypes.js";
 import {
-  decryptSecret,
-  encryptSecret,
-  readJson,
-  type SecretCodec,
-} from "./StoreHelpers.js";
+  hasSameMailCredentialBinding,
+  normalizeMailConnection,
+} from "../../shared/src/OfficeConnectorTypes.js";
+import { decryptSecret, encryptSecret, readJson, type SecretCodec } from "./StoreHelpers.js";
 
 interface StoredMailAccount extends Omit<MailAccountConfig, "password" | "oauthAccessToken" | "hasPassword"> {
   encryptedPassword?: string;
@@ -85,11 +83,15 @@ export async function upsertMailAccountOp(
     const nextEncrypted =
       input.password && input.password.trim()
         ? encryptSecret(ctx.secretCodec, input.password.trim())
-        : sameBinding ? prev!.encryptedPassword : undefined;
+        : sameBinding
+          ? prev!.encryptedPassword
+          : undefined;
     const nextEncryptedOauth =
       input.oauthAccessToken && input.oauthAccessToken.trim()
         ? encryptSecret(ctx.secretCodec, input.oauthAccessToken.trim())
-        : sameBinding ? prev!.encryptedOauthAccessToken : undefined;
+        : sameBinding
+          ? prev!.encryptedOauthAccessToken
+          : undefined;
     const nextAuthType = input.authType ?? prev?.authType;
 
     const record: StoredMailAccount = {
@@ -101,7 +103,12 @@ export async function upsertMailAccountOp(
       encryptedPassword: nextEncrypted,
       ...(nextEncryptedOauth ? { encryptedOauthAccessToken: nextEncryptedOauth } : {}),
       enabled: Boolean(input.enabled),
-      domainScope: input.domainScope === "personal" ? "personal" : prev?.domainScope === "personal" && input.domainScope === undefined ? "personal" : "work",
+      domainScope:
+        input.domainScope === "personal"
+          ? "personal"
+          : prev?.domainScope === "personal" && input.domainScope === undefined
+            ? "personal"
+            : "work",
       lastSyncAt: prev?.lastSyncAt ?? null,
       lastError: null,
     };
@@ -165,7 +172,12 @@ export async function upsertCalendarFeedOp(
       sourceKind: input.sourceKind,
       location: input.location.trim(),
       enabled: Boolean(input.enabled),
-      domainScope: input.domainScope === "personal" ? "personal" : prev?.domainScope === "personal" && input.domainScope === undefined ? "personal" : "work",
+      domainScope:
+        input.domainScope === "personal"
+          ? "personal"
+          : prev?.domainScope === "personal" && input.domainScope === undefined
+            ? "personal"
+            : "work",
       lastSyncAt: prev?.lastSyncAt ?? null,
       lastError: null,
     };

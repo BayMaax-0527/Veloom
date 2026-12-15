@@ -21,13 +21,7 @@ import {
 import { runAnthropicTurn, runGeminiTurn, runOpenAiCompatibleTurn } from "./ApiClientProviders.js";
 import { geminiThinkingConfig } from "./GeminiThinking.js";
 
-export type {
-  ApiChatTurnMessage,
-  ApiToolDefinition,
-  ApiToolExecResult,
-  ApiTurnCallbacks,
-  RunApiTurnOptions,
-};
+export type { ApiChatTurnMessage, ApiToolDefinition, ApiToolExecResult, ApiTurnCallbacks, RunApiTurnOptions };
 
 export function isApiProviderId(providerId: ProviderId): providerId is `api:${string}` {
   return providerId.startsWith("api:");
@@ -50,7 +44,9 @@ function providerProtocolEnum(protocol: ApiProtocol): ProviderInfo["protocol"] {
 }
 
 export function buildApiProviderInfo(profile: ApiProviderProfile): ProviderInfo {
-  const ready = Boolean(profile.enabled && profile.baseUrl.trim() && (profile.defaultModel || profile.models.length > 0));
+  const ready = Boolean(
+    profile.enabled && profile.baseUrl.trim() && (profile.defaultModel || profile.models.length > 0)
+  );
   return {
     id: `api:${profile.id}`,
     label: profile.name,
@@ -74,13 +70,16 @@ export function buildApiProviderConfigState(profile: ApiProviderProfile): Provid
   ).filter(Boolean);
   const currentModelId = profile.defaultModel || models[0] || null;
   const options = (profile.thoughtLevels ?? []).filter(Boolean).map((value) => ({ value, name: value }));
-  const thoughtLevelsByModel: ProviderConfigState["thoughtLevelsByModel"] = profile.protocol === "gemini"
-    ? Object.fromEntries(models.map((model) => [
-        model,
-        options.filter((option) => geminiThinkingConfig(model, option.value)),
-      ]))
-    : undefined;
-  const levels = thoughtLevelsByModel ? thoughtLevelsByModel[currentModelId ?? ""] ?? [] : options;
+  const thoughtLevelsByModel: ProviderConfigState["thoughtLevelsByModel"] =
+    profile.protocol === "gemini"
+      ? Object.fromEntries(
+          models.map((model) => [
+            model,
+            options.filter((option) => geminiThinkingConfig(model, option.value)),
+          ])
+        )
+      : undefined;
+  const levels = thoughtLevelsByModel ? (thoughtLevelsByModel[currentModelId ?? ""] ?? []) : options;
   const hasAnyThoughtLevels = thoughtLevelsByModel
     ? Object.values(thoughtLevelsByModel).some((list) => list.length > 0)
     : levels.length > 0;
@@ -90,7 +89,7 @@ export function buildApiProviderConfigState(profile: ApiProviderProfile): Provid
     currentModelId,
     models: models.map((m) => ({ value: m, name: m })),
     thoughtConfigId: hasAnyThoughtLevels ? "thought_level" : null,
-    currentThoughtLevel: profile.protocol === "gemini" ? null : levels[0]?.value ?? null,
+    currentThoughtLevel: profile.protocol === "gemini" ? null : (levels[0]?.value ?? null),
     thoughtLevels: levels,
     ...(thoughtLevelsByModel && { thoughtLevelsByModel }),
   };
@@ -135,9 +134,11 @@ export async function fetchApiModels(
 
     const anthropic = profile.protocol === "anthropic";
     const key = profile.apiKey.trim();
-    const url = new URL(anthropic
-      ? buildAnthropicUrl(effectiveBase, "/v1/models")
-      : buildGeminiUrl(effectiveBase, "/models", key));
+    const url = new URL(
+      anthropic
+        ? buildAnthropicUrl(effectiveBase, "/v1/models")
+        : buildGeminiUrl(effectiveBase, "/models", key)
+    );
     const headers: Record<string, string> = {
       ...(anthropic ? { "anthropic-version": "2023-06-01" } : {}),
       ...profile.headers,
@@ -150,7 +151,11 @@ export async function fetchApiModels(
       if (!res.ok) return { ok: false, models: [], error: await readErrorBody(res) };
       let next: string | undefined;
       if (anthropic) {
-        const page = (await res.json()) as { data?: Array<{ id?: string }>; has_more?: boolean; last_id?: string };
+        const page = (await res.json()) as {
+          data?: Array<{ id?: string }>;
+          has_more?: boolean;
+          last_id?: string;
+        };
         for (const item of page.data ?? []) {
           const id = String(item.id ?? "").trim();
           if (id) models.add(id);
@@ -163,8 +168,11 @@ export async function fetchApiModels(
           nextPageToken?: string;
         };
         for (const item of page.models ?? []) {
-          if (item.supportedGenerationMethods && !item.supportedGenerationMethods.includes("generateContent")) continue;
-          const id = String(item.name ?? "").replace(/^models\//, "").trim();
+          if (item.supportedGenerationMethods && !item.supportedGenerationMethods.includes("generateContent"))
+            continue;
+          const id = String(item.name ?? "")
+            .replace(/^models\//, "")
+            .trim();
           if (id) models.add(id);
         }
         if (!page.nextPageToken) break;

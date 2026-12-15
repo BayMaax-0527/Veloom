@@ -1,3 +1,5 @@
+import type { VeloomPushEventMap } from "../../../packages/shared/src/IpcContract.js";
+import { sendTypedRendererEvent } from "./SecureIpcPush.js";
 import { session, systemPreferences } from "electron";
 import { z } from "zod";
 import type {
@@ -13,13 +15,13 @@ import { hideQuickCaptureWindow } from "./QuickCaptureWindow.js";
 import { createScopedIpcRegistrar } from "./SecureIpc.js";
 import { SpeechService } from "./SpeechService.js";
 
-function broadcastSpeechChannel(rt: MainRuntime, channel: string, payload: unknown): void {
-  if (rt.mainWindow && !rt.mainWindow.isDestroyed()) {
-    rt.mainWindow.webContents.send(channel, payload);
-  }
-  if (rt.quickCaptureWindow && !rt.quickCaptureWindow.isDestroyed()) {
-    rt.quickCaptureWindow.webContents.send(channel, payload);
-  }
+function broadcastSpeechChannel<C extends "veloom:speech:installProgress" | "veloom:speech:event">(
+  rt: MainRuntime,
+  channel: C,
+  payload: VeloomPushEventMap[C]
+): void {
+  sendTypedRendererEvent(rt.mainWindow, channel, payload);
+  sendTypedRendererEvent(rt.quickCaptureWindow, channel, payload);
 }
 
 async function resolveMicPermission(
@@ -40,7 +42,11 @@ async function resolveMicPermission(
         return { status: next, granted: granted || next === "granted" };
       } finally {
         rt.quickCaptureKeepOpen = false;
-        if (rt.quickCaptureWindow && !rt.quickCaptureWindow.isDestroyed() && rt.quickCaptureWindow.isVisible()) {
+        if (
+          rt.quickCaptureWindow &&
+          !rt.quickCaptureWindow.isDestroyed() &&
+          rt.quickCaptureWindow.isVisible()
+        ) {
           rt.quickCaptureWindow.focus();
         }
       }
@@ -69,8 +75,7 @@ export function createSpeechService(rt: MainRuntime): SpeechService {
     listApiProfiles: () => rt.configStore.listApiProfiles(),
     emitInstallProgress: (progress: SpeechInstallProgress) =>
       broadcastSpeechChannel(rt, "veloom:speech:installProgress", progress),
-    emitSessionEvent: (event: SpeechSessionEvent) =>
-      broadcastSpeechChannel(rt, "veloom:speech:event", event),
+    emitSessionEvent: (event: SpeechSessionEvent) => broadcastSpeechChannel(rt, "veloom:speech:event", event),
   });
 }
 
@@ -122,8 +127,7 @@ export function registerSpeechIpc(rt: MainRuntime): void {
 
   handleShared(
     "veloom:speech:pushAudioChunk",
-    (_e, sessionId: string, pcm16Base64: string) =>
-      rt.speechService.pushAudioChunk(sessionId, pcm16Base64),
+    (_e, sessionId: string, pcm16Base64: string) => rt.speechService.pushAudioChunk(sessionId, pcm16Base64),
     { argsSchema: z.tuple([z.string().min(1), z.string()]) }
   );
 

@@ -107,9 +107,7 @@ export function InlineAiRewritePopover({
               <div className="vl-inline-rewrite-source-head">引用来源</div>
               <div className="vl-inline-rewrite-source-meta">{source}</div>
               <div className="vl-inline-rewrite-source-scope">{scope}</div>
-              {displayExcerpt && (
-                <div className="vl-inline-rewrite-source-excerpt">{displayExcerpt}</div>
-              )}
+              {displayExcerpt && <div className="vl-inline-rewrite-source-excerpt">{displayExcerpt}</div>}
               <div className="vl-inline-rewrite-source-sep" />
               <button
                 type="button"

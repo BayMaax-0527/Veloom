@@ -43,7 +43,11 @@ export function SpaceView(props: ComponentProps<typeof LazySpaceView>) {
 
 export function SchedulesView(props: ComponentProps<typeof LazySchedulesView>) {
   return (
-    <ErrorBoundary variant="panel" resetKey={props.selectedTaskId ?? props.activeView} title="定时任务视图加载异常">
+    <ErrorBoundary
+      variant="panel"
+      resetKey={props.selectedTaskId ?? props.activeView}
+      title="定时任务视图加载异常"
+    >
       <Suspense fallback={<ViewLoadingFallback label="定时任务" />}>
         <LazySchedulesView {...props} />
       </Suspense>
@@ -53,7 +57,11 @@ export function SchedulesView(props: ComponentProps<typeof LazySchedulesView>) {
 
 export function TodoReviewHubView(props: ComponentProps<typeof LazyTodoReviewHubView>) {
   return (
-    <ErrorBoundary variant="panel" resetKey={props.action?.actionId ?? props.activeCategory} title="待办中心加载异常">
+    <ErrorBoundary
+      variant="panel"
+      resetKey={props.action?.actionId ?? props.activeCategory}
+      title="待办中心加载异常"
+    >
       <Suspense fallback={<ViewLoadingFallback label="待办中心" />}>
         <LazyTodoReviewHubView {...props} />
       </Suspense>
@@ -63,7 +71,11 @@ export function TodoReviewHubView(props: ComponentProps<typeof LazyTodoReviewHub
 
 export function LoomWorkbenchV2View(props: ComponentProps<typeof LazyLoomWorkbenchV2View>) {
   return (
-    <ErrorBoundary variant="panel" resetKey={`${props.subView}:${props.selectedDocId ?? ""}`} title="脉络工作台加载异常">
+    <ErrorBoundary
+      variant="panel"
+      resetKey={`${props.subView}:${props.selectedDocId ?? ""}`}
+      title="脉络工作台加载异常"
+    >
       <Suspense fallback={<ViewLoadingFallback label="脉络工作台" />}>
         <LazyLoomWorkbenchV2View {...props} />
       </Suspense>

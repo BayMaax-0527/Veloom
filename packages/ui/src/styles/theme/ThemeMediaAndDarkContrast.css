@@ -205,27 +205,42 @@
 }
 
 .mm-canvas .mm-topic:not(.depth-0) .mm-topic-label span[style*="color: #3466a4"]:not([style*="background"]),
-.mm-canvas .mm-topic:not(.depth-0) .mm-topic-label span[style*="color: rgb(52, 102, 164)"]:not([style*="background"]) {
+.mm-canvas
+  .mm-topic:not(.depth-0)
+  .mm-topic-label
+  span[style*="color: rgb(52, 102, 164)"]:not([style*="background"]) {
   color: var(--vl-mm-ink-blue) !important;
 }
 
 .mm-canvas .mm-topic:not(.depth-0) .mm-topic-label span[style*="color: #246951"]:not([style*="background"]),
-.mm-canvas .mm-topic:not(.depth-0) .mm-topic-label span[style*="color: rgb(36, 105, 81)"]:not([style*="background"]) {
+.mm-canvas
+  .mm-topic:not(.depth-0)
+  .mm-topic-label
+  span[style*="color: rgb(36, 105, 81)"]:not([style*="background"]) {
   color: var(--vl-mm-ink-green) !important;
 }
 
 .mm-canvas .mm-topic:not(.depth-0) .mm-topic-label span[style*="color: #7553a1"]:not([style*="background"]),
-.mm-canvas .mm-topic:not(.depth-0) .mm-topic-label span[style*="color: rgb(117, 83, 161)"]:not([style*="background"]) {
+.mm-canvas
+  .mm-topic:not(.depth-0)
+  .mm-topic-label
+  span[style*="color: rgb(117, 83, 161)"]:not([style*="background"]) {
   color: var(--vl-mm-ink-purple) !important;
 }
 
 .mm-canvas .mm-topic:not(.depth-0) .mm-topic-label span[style*="color: #b3423a"]:not([style*="background"]),
-.mm-canvas .mm-topic:not(.depth-0) .mm-topic-label span[style*="color: rgb(179, 66, 58)"]:not([style*="background"]) {
+.mm-canvas
+  .mm-topic:not(.depth-0)
+  .mm-topic-label
+  span[style*="color: rgb(179, 66, 58)"]:not([style*="background"]) {
   color: var(--vl-mm-ink-red) !important;
 }
 
 .mm-canvas .mm-topic:not(.depth-0) .mm-topic-label span[style*="color: #98551e"]:not([style*="background"]),
-.mm-canvas .mm-topic:not(.depth-0) .mm-topic-label span[style*="color: rgb(152, 85, 30)"]:not([style*="background"]) {
+.mm-canvas
+  .mm-topic:not(.depth-0)
+  .mm-topic-label
+  span[style*="color: rgb(152, 85, 30)"]:not([style*="background"]) {
   color: var(--vl-mm-ink-orange) !important;
 }
 
@@ -289,7 +304,9 @@
   overflow: hidden;
   display: flex;
   flex-direction: column;
-  transition: border-color 120ms ease, background 120ms ease;
+  transition:
+    border-color 120ms ease,
+    background 120ms ease;
 }
 
 .space-grid-card:hover {

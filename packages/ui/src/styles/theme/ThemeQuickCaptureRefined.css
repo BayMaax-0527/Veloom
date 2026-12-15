@@ -22,7 +22,10 @@
   color: var(--vl-ink);
   box-shadow: var(--vl-float-card-shadow);
   overflow: hidden;
-  transition: border-color var(--vl-duration-normal) ease, box-shadow var(--vl-duration-normal) ease, background-color var(--vl-duration-normal) ease;
+  transition:
+    border-color var(--vl-duration-normal) ease,
+    box-shadow var(--vl-duration-normal) ease,
+    background-color var(--vl-duration-normal) ease;
 }
 
 .vl-float-card.is-dragging {
@@ -136,7 +139,10 @@
   line-height: 1;
   white-space: nowrap;
   cursor: pointer;
-  transition: background-color 130ms ease, color 130ms ease, box-shadow 130ms ease;
+  transition:
+    background-color 130ms ease,
+    color 130ms ease,
+    box-shadow 130ms ease;
 }
 
 .vl-float-domain-toggle button:hover:not(:disabled) {
@@ -164,7 +170,9 @@
   color: var(--vl-muted);
   cursor: pointer;
   flex-shrink: 0;
-  transition: background-color 120ms ease, color 120ms ease;
+  transition:
+    background-color 120ms ease,
+    color 120ms ease;
 }
 
 .vl-float-close:hover {
@@ -331,7 +339,11 @@
   cursor: pointer;
   white-space: nowrap;
   flex-shrink: 0;
-  transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease, box-shadow 120ms ease;
+  transition:
+    background-color 120ms ease,
+    color 120ms ease,
+    border-color 120ms ease,
+    box-shadow 120ms ease;
 }
 
 .vl-float-attach-btn:hover:not(:disabled) {
@@ -366,11 +378,16 @@
   white-space: nowrap;
   flex-shrink: 0;
   box-shadow: var(--vl-capsule-primary-shadow);
-  transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease, opacity 140ms ease, box-shadow 140ms ease;
+  transition:
+    background-color 140ms ease,
+    color 140ms ease,
+    border-color 140ms ease,
+    opacity 140ms ease,
+    box-shadow 140ms ease;
 }
 
 .vl-float-submit:hover:not(:disabled) {
-  opacity: 0.90;
+  opacity: 0.9;
 }
 
 .vl-float-submit:disabled {

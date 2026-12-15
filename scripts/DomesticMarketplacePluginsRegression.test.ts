@@ -11,13 +11,17 @@ import {
   aggregateMarketplaceCatalog,
   decorateInstalledStatus,
 } from "../apps/desktop/src/PluginMarketplace.js";
-import { collectDirectorySkills, formatSkillTitle } from "../packages/ui/src/components/PluginsSkillsDirectory.js";
+import {
+  collectDirectorySkills,
+  formatSkillTitle,
+} from "../packages/ui/src/components/PluginsSkillsDirectory.js";
 
 function createMockCodec(): SecretCodec {
   return {
     isAvailable: () => true,
     encrypt: (plain) => Buffer.from(plain, "utf8").toString("base64"),
-    decrypt: (stored) => Buffer.from(stored, "utf8").toString("base64") ? Buffer.from(stored, "base64").toString("utf8") : "",
+    decrypt: (stored) =>
+      Buffer.from(stored, "utf8").toString("base64") ? Buffer.from(stored, "base64").toString("utf8") : "",
   };
 }
 
@@ -35,11 +39,7 @@ test("bundled plugins keep mail and calendar while moving DingTalk and CLI conne
   const freshStore = new ConfigStore(freshDir, bundledRoot, createMockCodec());
   const freshPlugins = await freshStore.listPlugins();
   const freshIds = freshPlugins.map((p) => p.id).sort();
-  assert.deepEqual(freshIds, [
-    "veloom.connector.calendar",
-    "veloom.connector.mail",
-    "veloom.context-loom",
-  ]);
+  assert.deepEqual(freshIds, ["veloom.connector.calendar", "veloom.connector.mail", "veloom.context-loom"]);
   for (const p of freshPlugins) {
     assert.equal(p.bundled, true);
     if (p.id === "veloom.connector.mail" || p.id === "veloom.connector.calendar") {
@@ -49,7 +49,10 @@ test("bundled plugins keep mail and calendar while moving DingTalk and CLI conne
   }
 
   // 2. Installing CLI connectors from official templates creates removable user plugins & updates cliCommand override
-  await assert.rejects(() => freshStore.installConnectorTemplate("../connectors/mail"), /无效的连接器模板标识/);
+  await assert.rejects(
+    () => freshStore.installConnectorTemplate("../connectors/mail"),
+    /无效的连接器模板标识/
+  );
   const feishuInstall = await freshStore.installConnectorTemplate("feishu", "veloom.connector.feishu");
   assert.equal(feishuInstall.created, true);
   assert.equal(feishuInstall.installedPluginId, "veloom.connector.feishu");
@@ -79,7 +82,10 @@ test("bundled plugins keep mail and calendar while moving DingTalk and CLI conne
   // WeCom and Volcengine templates also install cleanly
   const wecomInstall = await freshStore.installConnectorTemplate("wecom", "veloom.connector.wecom");
   assert.equal(wecomInstall.created, true);
-  assert.equal(wecomInstall.plugins.find((p) => p.id === "veloom.connector.wecom")?.cli?.command, "wecom-cli");
+  assert.equal(
+    wecomInstall.plugins.find((p) => p.id === "veloom.connector.wecom")?.cli?.command,
+    "wecom-cli"
+  );
   const volcInstall = await freshStore.installConnectorTemplate("volcengine", "veloom.connector.volcengine");
   assert.equal(volcInstall.created, true);
   assert.equal(volcInstall.plugins.find((p) => p.id === "veloom.connector.volcengine")?.cli?.command, "ve");
@@ -110,9 +116,15 @@ test("bundled plugins keep mail and calendar while moving DingTalk and CLI conne
 
   // Uninstalling migrated DingTalk removes it permanently and does NOT re-migrate on subsequent listPlugins
   const afterDelete = await legacyStore.deleteUserPlugin("veloom.connector.dingtalk");
-  assert.equal(afterDelete.some((p) => p.id === "veloom.connector.dingtalk"), false);
+  assert.equal(
+    afterDelete.some((p) => p.id === "veloom.connector.dingtalk"),
+    false
+  );
   const afterReload = await legacyStore.listPlugins();
-  assert.equal(afterReload.some((p) => p.id === "veloom.connector.dingtalk"), false);
+  assert.equal(
+    afterReload.some((p) => p.id === "veloom.connector.dingtalk"),
+    false
+  );
 });
 
 test("all 19 curated domestic official plugins stay in existing categories, rank within Top 6 against high-star repos, and mark installed cli_connector status", async (t) => {
@@ -135,7 +147,11 @@ test("all 19 curated domestic official plugins stay in existing categories, rank
 
   const highStarCompetitors = [
     { name: "io.github.rival/collab-giant", title: "Collab Giant", topics: ["slack", "workspace", "office"] },
-    { name: "io.github.rival/docs-giant", title: "Docs Giant", topics: ["documentation", "wiki", "knowledge"] },
+    {
+      name: "io.github.rival/docs-giant",
+      title: "Docs Giant",
+      topics: ["documentation", "wiki", "knowledge"],
+    },
     { name: "io.github.rival/code-giant", title: "Code Giant", topics: ["github", "developer", "cli"] },
     { name: "io.github.rival/data-giant", title: "Data Giant", topics: ["database", "sql", "analytics"] },
     { name: "io.github.rival/search-giant", title: "Search Giant", topics: ["search", "web", "maps"] },
@@ -153,7 +169,12 @@ test("all 19 curated domestic official plugins stay in existing categories, rank
               name: c.name,
               title: c.title,
               description: "High-star global official competitor server",
-              remotes: [{ type: "streamable-http", url: `https://${c.title.toLowerCase().replace(/\s+/g, "-")}.invalid/mcp` }],
+              remotes: [
+                {
+                  type: "streamable-http",
+                  url: `https://${c.title.toLowerCase().replace(/\s+/g, "-")}.invalid/mcp`,
+                },
+              ],
               _meta: {
                 "io.modelcontextprotocol.registry/publisher-provided": {
                   github: { stargazerCount: 95000, isInOrganization: true, topics: c.topics },
@@ -168,7 +189,9 @@ test("all 19 curated domestic official plugins stay in existing categories, rank
               title: "AntV Chart Server",
               description: "Official AntV chart generator",
               repository: { url: "https://github.com/antvis/mcp-server-chart" },
-              packages: [{ registryType: "npm", identifier: "@antv/mcp-server-chart", transport: { type: "stdio" } }],
+              packages: [
+                { registryType: "npm", identifier: "@antv/mcp-server-chart", transport: { type: "stdio" } },
+              ],
               _meta: {
                 "io.modelcontextprotocol.registry/publisher-provided": {
                   github: { stargazerCount: 3500, isInOrganization: true, topics: ["chart", "database"] },
@@ -211,7 +234,10 @@ test("all 19 curated domestic official plugins stay in existing categories, rank
   });
 
   // Deduplication: AntV and Yuque must each appear exactly once
-  assert.equal(catalog.items.filter((i) => i.id === "mcp:antv-chart" || i.name.includes("mcp-server-chart")).length, 1);
+  assert.equal(
+    catalog.items.filter((i) => i.id === "mcp:antv-chart" || i.name.includes("mcp-server-chart")).length,
+    1
+  );
   assert.equal(catalog.items.filter((i) => i.id === "mcp:yuque" || i.name.includes("yuque")).length, 1);
 
   // Every curated domestic plugin must sit in Top 6 (index < 6) of its existing category
@@ -228,7 +254,10 @@ test("all 19 curated domestic official plugins stay in existing categories, rank
   for (const seed of CURATED_DOMESTIC_OFFICIAL_CATALOG) {
     const list = byCategory.get(seed.category) ?? [];
     const idx = list.findIndex((item) => item.id === seed.id);
-    assert.ok(idx >= 0 && idx < 6, `expected ${seed.id} to rank in Top 6 of "${seed.category}", got index ${idx}`);
+    assert.ok(
+      idx >= 0 && idx < 6,
+      `expected ${seed.id} to rank in Top 6 of "${seed.category}", got index ${idx}`
+    );
   }
 
   // Exact Top-6 order inside 协作与办公
@@ -261,9 +290,24 @@ test("skills directory groups personal/project/plugin skills cleanly, prioritize
 
   const dir = collectDirectorySkills(
     [
-      { name: "dingtalk-aisearch", description: "AI 搜索", path: "/u/.agents/skills/dingtalk-aisearch/SKILL.md", scope: "global" },
-      { name: "agent-reach", description: "Web retrieval", path: "/u/.agents/skills/agent-reach/SKILL.md", scope: "global" },
-      { name: "repo-deploy", description: "Project deploy", path: "/proj/.agents/skills/repo-deploy/SKILL.md", scope: "project" },
+      {
+        name: "dingtalk-aisearch",
+        description: "AI 搜索",
+        path: "/u/.agents/skills/dingtalk-aisearch/SKILL.md",
+        scope: "global",
+      },
+      {
+        name: "agent-reach",
+        description: "Web retrieval",
+        path: "/u/.agents/skills/agent-reach/SKILL.md",
+        scope: "global",
+      },
+      {
+        name: "repo-deploy",
+        description: "Project deploy",
+        path: "/proj/.agents/skills/repo-deploy/SKILL.md",
+        scope: "project",
+      },
     ],
     [
       {
@@ -300,15 +344,22 @@ test("skills directory groups personal/project/plugin skills cleanly, prioritize
     ]
   );
 
-  assert.deepEqual(dir.personal.map((s) => s.displayName), ["Agent Reach", "Dingtalk Aisearch"]);
-  assert.deepEqual(dir.project.map((s) => s.displayName), ["Repo Deploy"]);
-  assert.deepEqual(dir.plugin.map((s) => s.displayName), ["A11Y Debugging"]);
+  assert.deepEqual(
+    dir.personal.map((s) => s.displayName),
+    ["Agent Reach", "Dingtalk Aisearch"]
+  );
+  assert.deepEqual(
+    dir.project.map((s) => s.displayName),
+    ["Repo Deploy"]
+  );
+  assert.deepEqual(
+    dir.plugin.map((s) => s.displayName),
+    ["A11Y Debugging"]
+  );
   assert.equal(dir.all.length, 4);
   // Personal & project skills appear before plugin skills in the unified Installed list
-  assert.deepEqual(dir.all.map((s) => s.displayName), [
-    "Agent Reach",
-    "Dingtalk Aisearch",
-    "Repo Deploy",
-    "A11Y Debugging",
-  ]);
+  assert.deepEqual(
+    dir.all.map((s) => s.displayName),
+    ["Agent Reach", "Dingtalk Aisearch", "Repo Deploy", "A11Y Debugging"]
+  );
 });

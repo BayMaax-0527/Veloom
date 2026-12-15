@@ -296,7 +296,9 @@ export function shouldRefreshWelcomeGreeting(
 /** Put the subject first on narrow surfaces. The original title remains the accessible
  * name, hover text and reference target. Leave free-form titles intact. */
 function matterTitleParts(title: string) {
-  return /^([^·\n]+) · (\d{4}年(?:第?[一二三四1-4]季度|(?:0?[1-9]|1[0-2])月|[上下]半年)) · ([^·\n]+)$/.exec(title);
+  return /^([^·\n]+) · (\d{4}年(?:第?[一二三四1-4]季度|(?:0?[1-9]|1[0-2])月|[上下]半年)) · ([^·\n]+)$/.exec(
+    title
+  );
 }
 
 export function matterCaption(title: string) {
@@ -390,7 +392,9 @@ export function buildWelcomeGreetingPrompt(
 
   const lines: string[] = [
     `当前时刻：${snapshot.dayKey} ${snapshot.weekdayLabel} ${snapshot.periodLabel}${snapshot.isMondayMorning ? "（周一开局）" : ""}${snapshot.isFridayAfternoon ? "（周五收尾）" : ""}${snapshot.isMonthEnd ? "（月末窗口）" : ""}`,
-    snapshot.ownerName ? `用户称呼：${snapshot.ownerName}${snapshot.ownerRole ? `（${snapshot.ownerRole}）` : ""}` : "用户称呼：未设置",
+    snapshot.ownerName
+      ? `用户称呼：${snapshot.ownerName}${snapshot.ownerRole ? `（${snapshot.ownerRole}）` : ""}`
+      : "用户称呼：未设置",
     snapshot.projectName ? `当前空间：${snapshot.projectName}` : "当前空间：个人对话",
   ];
 
@@ -412,7 +416,12 @@ export function buildWelcomeGreetingPrompt(
   if (snapshot.recentDocs.length > 0) {
     lines.push("近期脉络更新：");
     for (const d of snapshot.recentDocs) {
-      const age = d.hoursAgo < 1 ? "刚刚" : d.hoursAgo < 24 ? `${Math.round(d.hoursAgo)} 小时前` : `${Math.round(d.hoursAgo / 24)} 天前`;
+      const age =
+        d.hoursAgo < 1
+          ? "刚刚"
+          : d.hoursAgo < 24
+            ? `${Math.round(d.hoursAgo)} 小时前`
+            : `${Math.round(d.hoursAgo / 24)} 天前`;
       lines.push(`- 《${d.title}》（${age}）`);
     }
   }

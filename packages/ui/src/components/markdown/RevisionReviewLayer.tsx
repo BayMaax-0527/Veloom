@@ -235,12 +235,7 @@ function AiDraftDetailCard({
               <span>继续调整</span>
             </button>
           )}
-          <button
-            type="button"
-            className="vl-rev-act-btn reject"
-            title="拒绝此条 AI 修订"
-            onClick={onReject}
-          >
+          <button type="button" className="vl-rev-act-btn reject" title="拒绝此条 AI 修订" onClick={onReject}>
             <X size={13} />
             <span>拒绝</span>
           </button>
@@ -466,7 +461,8 @@ export function RevisionReviewLayer({
     const onTextClick = (e: MouseEvent) => {
       if (e.defaultPrevented || e.shiftKey || e.metaKey || e.ctrlKey || e.altKey) return;
       const target = e.target as Element | null;
-      if (!target?.closest(".vl-mdx-page, .mde-preview .vl-markdown") || target.closest("a, button, input")) return;
+      if (!target?.closest(".vl-mdx-page, .mde-preview .vl-markdown") || target.closest("a, button, input"))
+        return;
       if (!document.getSelection()?.isCollapsed) return;
       const allDrawn = [...drawnAiRanges.entries(), ...drawnManualRanges.entries()];
       for (const [key, ranges] of allDrawn) {
@@ -670,11 +666,7 @@ export function RevisionReviewLayer({
       {revisionActive && drawerOpen && revisions.length > 0 && (
         <div className="vl-rev-drawer">
           {revisions.map((rev) => (
-            <RevisionDetailCard
-              key={rev.id}
-              entry={rev}
-              onResolve={(accept) => onResolve(rev, accept)}
-            />
+            <RevisionDetailCard key={rev.id} entry={rev} onResolve={(accept) => onResolve(rev, accept)} />
           ))}
         </div>
       )}
@@ -694,11 +686,7 @@ export function RevisionReviewLayer({
                 type="button"
                 className={`vl-rev-marker-btn ${mark.kind === "ai" ? "ai-mark" : ""} ${openKey === mark.key ? "active" : ""}`}
                 style={{ top: mark.top }}
-                title={
-                  mark.kind === "ai"
-                    ? "审阅 AI 修订建议"
-                    : `审阅此处修订（${mark.entries.length} 项）`
-                }
+                title={mark.kind === "ai" ? "审阅 AI 修订建议" : `审阅此处修订（${mark.entries.length} 项）`}
                 onClick={(e) => {
                   if (openKey === mark.key) {
                     setOpenKey(null);

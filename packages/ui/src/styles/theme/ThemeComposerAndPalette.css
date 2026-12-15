@@ -259,7 +259,9 @@
   display: grid;
   place-items: center;
   color: var(--vl-muted);
-  transition: background-color 120ms ease, color 120ms ease;
+  transition:
+    background-color 120ms ease,
+    color 120ms ease;
 }
 
 .cmdk-toggle-btn:hover {
@@ -290,7 +292,9 @@
   font-size: var(--vl-text-xs);
   font-weight: 400;
   color: var(--vl-ink-2);
-  transition: background-color 140ms ease, color 140ms ease;
+  transition:
+    background-color 140ms ease,
+    color 140ms ease;
 }
 
 .cmdk-mode-btn:hover {
@@ -411,7 +415,9 @@
   background: var(--vl-subtle);
   color: var(--vl-ink-2);
   font-size: var(--vl-text-xs);
-  transition: background 120ms ease, border-color 120ms ease;
+  transition:
+    background 120ms ease,
+    border-color 120ms ease;
 }
 
 .api-preset-chip:hover {

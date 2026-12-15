@@ -9,15 +9,21 @@ export interface ArchRuleViolation {
     | "package-boundary"
     | "ui-no-node-import"
     | "runtime-import-cycle"
+    | "legacy-cycle-stale-entry"
     | "no-new-patch-css"
+    | "legacy-patch-css-stale-entry"
     | "no-raw-ipc-handle"
-    | "no-lazy-global-css";
+    | "no-lazy-global-css"
+    | "raw-window-veloom-ceiling"
+    | "deep-relative-cross-pkg-ceiling";
   detail: string;
 }
 
 export interface ArchRulesReport {
   scannedFiles: number;
   runtimeSccCount: number;
+  rawWindowVeloomFiles: number;
+  deepRelativeCrossPkgImports: number;
   violations: ArchRuleViolation[];
 }
 
@@ -42,16 +48,11 @@ export const ALLOWED_PACKAGE_DEPS: Record<string, ReadonlySet<string>> = {
 };
 
 /**
- * Frozen baseline of legacy files currently participating in runtime circular SCCs.
- * Zero new files may join an existing cycle or create a new runtime cycle.
+ * Downward-only ratcheted baseline of legacy files participating in runtime circular SCCs.
+ * Wave 6 eliminated all 6 apps/desktop runtime cycle members (24 -> 18, 0 desktop cycles).
+ * Adding new members is forbidden, and any member removed from a cycle MUST be deleted from this set.
  */
 export const LEGACY_RUNTIME_CYCLE_MEMBERS = new Set([
-  "apps/desktop/src/AcpProviderLaunchSync.ts",
-  "apps/desktop/src/CliAgentAuth.ts",
-  "apps/desktop/src/CliAgentInstaller.ts",
-  "apps/desktop/src/MainIpcCliAgents.ts",
-  "apps/desktop/src/MainRuntime.ts",
-  "apps/desktop/src/ProviderMentionContext.ts",
   "packages/context-loom/src/core/ArtifactStatus.ts",
   "packages/context-loom/src/core/CaptureBacklog.ts",
   "packages/context-loom/src/core/DeadlineReview.ts",
@@ -73,7 +74,7 @@ export const LEGACY_RUNTIME_CYCLE_MEMBERS = new Set([
 ]);
 
 /**
- * Frozen baseline of legacy mechanical split / override CSS files.
+ * Downward-only ratcheted baseline of legacy mechanical split / override CSS files.
  * New UI styles must live in domain-scoped *.module.css or component sheets, never *PartN/*Refined/*Polish patches.
  */
 export const LEGACY_PATCH_CSS_FILES = new Set([
@@ -91,6 +92,18 @@ export const LEGACY_PATCH_CSS_FILES = new Set([
   "packages/ui/src/styles/theme/ThemeWorkbenchPart3.css",
 ]);
 
+/**
+ * Downward-only ceiling on non-test UI files directly accessing `window.veloom` (excl. `VeloomClient.ts`).
+ * New UI modules must go through `useVeloomClient()` / `getVeloomClient()` / `tryGetVeloomClient()`.
+ */
+export const MAX_RAW_WINDOW_VELOOM_FILES = 96;
+
+/**
+ * Downward-only ceiling on non-test `../` relative imports crossing workspace package boundaries.
+ * New cross-package imports must use `@veloom/shared` (and sibling `@veloom/*`) aliases.
+ */
+export const MAX_DEEP_RELATIVE_CROSS_PKG_IMPORTS = 760;
+
 const PATCH_CSS_NAME_RE = /(?:Part\d+|Refined|Polish|DarkContrast)\.css$/;
 const NODE_OR_ELECTRON_SPECIFIER_RE =
   /^(?:node:|electron(?:\/|$)|(?:fs|path|child_process|os|crypto|url|util|http|https|net|stream|events|buffer|zlib|worker_threads|process|module)(?:\/|$))/;
@@ -107,8 +120,15 @@ const WORKSPACE_PACKAGE_ALIAS_MAP: Record<string, { pkgPath: string; rootEntry: 
 
 function walkFiles(dir: string, exts: Set<string>, out: string[] = []): string[] {
   if (!existsSync(dir)) return out;
-  for (const entry of readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
-    if (entry.name === "node_modules" || entry.name === "dist" || entry.name === "release" || entry.name === ".git") {
+  for (const entry of readdirSync(dir, { withFileTypes: true }).sort((a, b) =>
+    a.name.localeCompare(b.name)
+  )) {
+    if (
+      entry.name === "node_modules" ||
+      entry.name === "dist" ||
+      entry.name === "release" ||
+      entry.name === ".git"
+    ) {
       continue;
     }
     const full = join(dir, entry.name);
@@ -125,14 +145,20 @@ export function packageOf(relPath: string): string | null {
   return candidate in ALLOWED_PACKAGE_DEPS ? candidate : null;
 }
 
-function resolveSpecifierTarget(repoRoot: string, fromRel: string, specifier: string): {
+function resolveSpecifierTarget(
+  repoRoot: string,
+  fromRel: string,
+  specifier: string
+): {
   targetPkg: string | null;
   targetFile: string | null;
 } {
   for (const [alias, meta] of Object.entries(WORKSPACE_PACKAGE_ALIAS_MAP)) {
     if (specifier === alias || specifier.startsWith(`${alias}/`)) {
       const subpath = specifier === alias ? "" : specifier.slice(alias.length + 1);
-      const base = subpath ? `${meta.pkgPath}/src/${subpath.replace(/\.js$/, "")}` : `${meta.pkgPath}/${meta.rootEntry}`;
+      const base = subpath
+        ? `${meta.pkgPath}/src/${subpath.replace(/\.js$/, "")}`
+        : `${meta.pkgPath}/${meta.rootEntry}`;
       for (const cand of [`${base}.ts`, `${base}.tsx`]) {
         if (existsSync(join(repoRoot, cand))) return { targetPkg: meta.pkgPath, targetFile: cand };
       }
@@ -158,13 +184,19 @@ function resolveSpecifierTarget(repoRoot: string, fromRel: string, specifier: st
 
 const SECURE_IPC_GATEWAY_FILE = "apps/desktop/src/SecureIpc.ts";
 const UI_ENTRY_STYLESHEET_OWNER = "packages/ui/src/Main.tsx";
+const VELOOM_CLIENT_GATEWAY_FILE = "packages/ui/src/services/VeloomClient.ts";
 
-function analyzeSourceFile(fileName: string, content: string): {
-  imports: Array<{ specifier: string; isTypeOnly: boolean }>;
+function analyzeSourceFile(
+  fileName: string,
+  content: string
+): {
+  imports: Array<{ specifier: string; isTypeOnly: boolean; isStaticDecl: boolean }>;
   rawIpcHandleLines: number[];
+  hasWindowVeloomAccess: boolean;
 } {
-  const imports: Array<{ specifier: string; isTypeOnly: boolean }> = [];
+  const imports: Array<{ specifier: string; isTypeOnly: boolean; isStaticDecl: boolean }> = [];
   const rawIpcHandleLines: number[] = [];
+  let hasWindowVeloomAccess = false;
   const kind = fileName.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS;
   const sf = ts.createSourceFile(fileName, content, ts.ScriptTarget.ES2023, false, kind);
 
@@ -181,7 +213,7 @@ function analyzeSourceFile(fileName: string, content: string): {
             clause.namedBindings.elements.length > 0 &&
             clause.namedBindings.elements.every((el) => el.isTypeOnly)
         );
-      imports.push({ specifier: node.moduleSpecifier.text, isTypeOnly });
+      imports.push({ specifier: node.moduleSpecifier.text, isTypeOnly, isStaticDecl: true });
       return;
     }
     if (ts.isExportDeclaration(node) && node.moduleSpecifier && ts.isStringLiteral(node.moduleSpecifier)) {
@@ -193,8 +225,16 @@ function analyzeSourceFile(fileName: string, content: string): {
             node.exportClause.elements.length > 0 &&
             node.exportClause.elements.every((el) => el.isTypeOnly)
         );
-      imports.push({ specifier: node.moduleSpecifier.text, isTypeOnly });
+      imports.push({ specifier: node.moduleSpecifier.text, isTypeOnly, isStaticDecl: true });
       return;
+    }
+    if (
+      ts.isPropertyAccessExpression(node) &&
+      ts.isIdentifier(node.expression) &&
+      node.expression.text === "window" &&
+      node.name.text === "veloom"
+    ) {
+      hasWindowVeloomAccess = true;
     }
     if (ts.isCallExpression(node)) {
       if (
@@ -202,7 +242,7 @@ function analyzeSourceFile(fileName: string, content: string): {
         node.arguments.length === 1 &&
         ts.isStringLiteral(node.arguments[0]!)
       ) {
-        imports.push({ specifier: node.arguments[0]!.text, isTypeOnly: false });
+        imports.push({ specifier: node.arguments[0]!.text, isTypeOnly: false, isStaticDecl: false });
         return;
       }
       if (
@@ -222,7 +262,7 @@ function analyzeSourceFile(fileName: string, content: string): {
   };
 
   visit(sf);
-  return { imports, rawIpcHandleLines };
+  return { imports, rawIpcHandleLines, hasWindowVeloomAccess };
 }
 
 export function findStronglyConnectedCycles(graph: Map<string, string[]>): string[][] {
@@ -274,32 +314,56 @@ export function checkArchRules(repoRoot: string): ArchRulesReport {
     ...walkFiles(join(repoRoot, "packages"), new Set([".ts", ".tsx"])),
   ];
   const cssFiles = walkFiles(join(repoRoot, "packages/ui/src"), new Set([".css"]));
+  const existingCssRelSet = new Set<string>();
 
-  // 1. No new mechanical *PartN/*Refined/*Polish/*DarkContrast patch CSS files
+  // 1. No new mechanical *PartN/*Refined/*Polish/*DarkContrast patch CSS files + downward ratchet
   for (const file of cssFiles) {
     const rel = relative(repoRoot, file).replaceAll("\\", "/");
+    existingCssRelSet.add(rel);
     if (PATCH_CSS_NAME_RE.test(rel) && !LEGACY_PATCH_CSS_FILES.has(rel)) {
       violations.push({
         file: rel,
         rule: "no-new-patch-css",
-        detail: "禁止新建 *PartN/*Refined/*Polish/*DarkContrast 补丁样式表，请改用领域 *.module.css 或组件内聚样式",
+        detail:
+          "禁止新建 *PartN/*Refined/*Polish/*DarkContrast 补丁样式表，请改用领域 *.module.css 或组件内聚样式",
+      });
+    }
+  }
+  for (const legacyCss of LEGACY_PATCH_CSS_FILES) {
+    if (!existingCssRelSet.has(legacyCss) && existsSync(join(repoRoot, "packages/ui/src"))) {
+      violations.push({
+        file: legacyCss,
+        rule: "legacy-patch-css-stale-entry",
+        detail: "该历史补丁 CSS 已移除，请同步从 LEGACY_PATCH_CSS_FILES 中删除以单向收紧基线",
       });
     }
   }
 
-  // 2. Package dependency boundaries, UI Node/Electron isolation, and runtime dependency graph
+  // 2. Package dependency boundaries, UI Node/Electron isolation, runtime dependency graph, and adoption ratchets
   const runtimeGraph = new Map<string, string[]>();
+  let rawWindowVeloomFiles = 0;
+  let deepRelativeCrossPkgImports = 0;
+
   for (const file of tsFiles) {
     const rel = relative(repoRoot, file).replaceAll("\\", "/");
     const fromPkg = packageOf(rel);
     if (!fromPkg) continue;
+    const isTestOrDts = rel.endsWith(".test.ts") || rel.endsWith(".test.tsx") || rel.endsWith(".d.ts");
     // ViteConfig.ts is a build-time Node script, not browser UI runtime code
     const isUiRuntime = rel.startsWith("packages/ui/src/");
     const content = readFileSync(file, "utf8");
-    const { imports, rawIpcHandleLines } = analyzeSourceFile(rel, content);
+    const { imports, rawIpcHandleLines, hasWindowVeloomAccess } = analyzeSourceFile(rel, content);
     const runtimeDeps = new Set<string>();
 
-    if (rel.startsWith("apps/desktop/src/") && rel !== SECURE_IPC_GATEWAY_FILE && rawIpcHandleLines.length > 0) {
+    if (!isTestOrDts && isUiRuntime && rel !== VELOOM_CLIENT_GATEWAY_FILE && hasWindowVeloomAccess) {
+      rawWindowVeloomFiles++;
+    }
+
+    if (
+      rel.startsWith("apps/desktop/src/") &&
+      rel !== SECURE_IPC_GATEWAY_FILE &&
+      rawIpcHandleLines.length > 0
+    ) {
       violations.push({
         file: rel,
         rule: "no-raw-ipc-handle",
@@ -346,6 +410,9 @@ export function checkArchRules(repoRoot: string): ArchRulesReport {
             detail: `禁止跨包依赖 ${fromPkg} -> ${targetPkg}（导入 "${imp.specifier}"）`,
           });
         }
+        if (!isTestOrDts && imp.isStaticDecl && imp.specifier.startsWith("../")) {
+          deepRelativeCrossPkgImports++;
+        }
       }
       if (!imp.isTypeOnly && targetFile) {
         runtimeDeps.add(targetFile);
@@ -355,9 +422,27 @@ export function checkArchRules(repoRoot: string): ArchRulesReport {
     runtimeGraph.set(rel, [...runtimeDeps].sort());
   }
 
-  // 3. Runtime circular dependency guard (Tarjan SCC baseline)
+  if (rawWindowVeloomFiles > MAX_RAW_WINDOW_VELOOM_FILES) {
+    violations.push({
+      file: "packages/ui/src",
+      rule: "raw-window-veloom-ceiling",
+      detail: `直接访问 window.veloom 的前端文件数（${rawWindowVeloomFiles}）超过单向收敛上限（${MAX_RAW_WINDOW_VELOOM_FILES}）；新增调用须走 VeloomClient`,
+    });
+  }
+
+  if (deepRelativeCrossPkgImports > MAX_DEEP_RELATIVE_CROSS_PKG_IMPORTS) {
+    violations.push({
+      file: "packages/shared",
+      rule: "deep-relative-cross-pkg-ceiling",
+      detail: `跨包深层相对导入数（${deepRelativeCrossPkgImports}）超过单向收敛上限（${MAX_DEEP_RELATIVE_CROSS_PKG_IMPORTS}）；新增跨包导入须走 @veloom/* 别名`,
+    });
+  }
+
+  // 3. Runtime circular dependency guard (Tarjan SCC baseline + downward-only ratchet)
   const sccs = findStronglyConnectedCycles(runtimeGraph);
+  const activeCycleMembers = new Set<string>();
   for (const scc of sccs) {
+    for (const member of scc) activeCycleMembers.add(member);
     const newMembers = scc.filter((f) => !LEGACY_RUNTIME_CYCLE_MEMBERS.has(f));
     if (newMembers.length > 0) {
       for (const file of newMembers) {
@@ -370,15 +455,29 @@ export function checkArchRules(repoRoot: string): ArchRulesReport {
     }
   }
 
+  // Only enforce stale-entry ratchet when scanning a real workspace containing context-loom
+  if (existsSync(join(repoRoot, "packages/context-loom/src/core"))) {
+    for (const legacyMember of LEGACY_RUNTIME_CYCLE_MEMBERS) {
+      if (!activeCycleMembers.has(legacyMember)) {
+        violations.push({
+          file: legacyMember,
+          rule: "legacy-cycle-stale-entry",
+          detail: "该文件已脱离运行时循环依赖，请从 LEGACY_RUNTIME_CYCLE_MEMBERS 中移除以单向锁死解耦成果",
+        });
+      }
+    }
+  }
+
   return {
     scannedFiles: tsFiles.length + cssFiles.length,
     runtimeSccCount: sccs.length,
+    rawWindowVeloomFiles,
+    deepRelativeCrossPkgImports,
     violations,
   };
 }
 
-const isMainEntry =
-  process.argv[1] && resolve(process.argv[1]) === resolve(fileURLToPath(import.meta.url));
+const isMainEntry = process.argv[1] && resolve(process.argv[1]) === resolve(fileURLToPath(import.meta.url));
 
 if (isMainEntry) {
   const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -395,6 +494,8 @@ if (isMainEntry) {
         status: "ok",
         scannedFiles: report.scannedFiles,
         legacyRuntimeSccBaseline: report.runtimeSccCount,
+        rawWindowVeloomFiles: report.rawWindowVeloomFiles,
+        deepRelativeCrossPkgImports: report.deepRelativeCrossPkgImports,
         violations: 0,
       })
     );

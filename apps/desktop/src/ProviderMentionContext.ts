@@ -12,11 +12,9 @@ import {
   invalidateProviderLaunchCache,
 } from "./AcpProviderLaunchRegistry.js";
 import { detectDesktopAcpProviders } from "./MainIpcCliAgents.js";
-import { engineSpawnEnv, type MainRuntime } from "./MainRuntime.js";
-import {
-  collectOfficialKeysFromNames,
-  shouldPreferOfficialOverGenericMcp,
-} from "./StdioMcpPathResolver.js";
+import type { MainRuntime } from "./MainRuntime.js";
+import { engineSpawnEnv } from "./MainRuntimeEnv.js";
+import { collectOfficialKeysFromNames, shouldPreferOfficialOverGenericMcp } from "./StdioMcpPathResolver.js";
 import {
   discoverAntigravityPlugins,
   discoverClaudeInstalledPlugins,
@@ -97,7 +95,9 @@ async function discoverNativePluginsForProvider(
         if (res.available) {
           authoritative = true;
           items = res.installedItems
-            .filter((item) => item.enabled !== false && isPluginCompatibleWithEngine(item.engineScope, providerId))
+            .filter(
+              (item) => item.enabled !== false && isPluginCompatibleWithEngine(item.engineScope, providerId)
+            )
             .map(mapMarketplaceToMentionPlugin);
         } else {
           // Fast zero-subprocess fallback when `agy plugin list --json` times out or is busy
@@ -113,14 +113,18 @@ async function discoverNativePluginsForProvider(
         if (res.available) {
           authoritative = true;
           items = res.installedItems
-            .filter((item) => item.enabled !== false && isPluginCompatibleWithEngine(item.engineScope, providerId))
+            .filter(
+              (item) => item.enabled !== false && isPluginCompatibleWithEngine(item.engineScope, providerId)
+            )
             .map(mapMarketplaceToMentionPlugin);
         }
       }
     } else if (providerId === "claude") {
       authoritative = true;
       items = (await discoverClaudeInstalledPlugins())
-        .filter((item) => item.enabled !== false && isPluginCompatibleWithEngine(item.engineScope, providerId))
+        .filter(
+          (item) => item.enabled !== false && isPluginCompatibleWithEngine(item.engineScope, providerId)
+        )
         .map(mapMarketplaceToMentionPlugin);
     }
   } catch {
@@ -153,8 +157,11 @@ function mapMarketplaceToMentionPlugin(item: MarketplacePluginItem): MentionPlug
     capabilities: item.capabilities ?? [],
     skillNames: skillNames.length > 0 ? skillNames : undefined,
     targetId: item.installedMcpId || item.installedPluginId || item.id,
-    registrationKey: item.installedMcpId ? `mcp:${item.installedMcpId}`
-      : item.installedPluginId ? `plugin:${item.installedPluginId}` : `native:${item.id}`,
+    registrationKey: item.installedMcpId
+      ? `mcp:${item.installedMcpId}`
+      : item.installedPluginId
+        ? `plugin:${item.installedPluginId}`
+        : `native:${item.id}`,
   };
 }
 
@@ -185,7 +192,8 @@ function mapMcpToMentionPlugin(server: McpServerConfig): MentionPluginCandidate 
     id: `plugin:mcp:${server.id}`,
     name: server.name || server.id,
     displayName: server.name || server.id,
-    description: server.transport === "http" ? `MCP · ${server.url ?? "HTTP"}` : `MCP · ${server.command ?? "stdio"}`,
+    description:
+      server.transport === "http" ? `MCP · ${server.url ?? "HTTP"}` : `MCP · ${server.command ?? "stdio"}`,
     sourceLabel: "MCP 服务",
     capabilities: ["mcp"],
     targetId: server.id,
@@ -224,12 +232,12 @@ export async function listProviderMentionContext(
     if (!isPluginCompatibleWithEngine(plugin.engineScope, providerId)) continue;
     // Align @mention visibility with runtime official-first MCP precedence for MCP-only Veloom plugins
     const isMcpOnlyPlugin =
-      (plugin.mcpServers?.length ?? 0) > 0 &&
-      (plugin.skillsCount ?? 0) === 0 &&
-      !plugin.cli;
+      (plugin.mcpServers?.length ?? 0) > 0 && (plugin.skillsCount ?? 0) === 0 && !plugin.cli;
     if (
       isMcpOnlyPlugin &&
-      plugin.mcpServers!.every((srv) => shouldPreferOfficialOverGenericMcp(srv.name, srv.id, officialNativeKeys))
+      plugin.mcpServers!.every((srv) =>
+        shouldPreferOfficialOverGenericMcp(srv.name, srv.id, officialNativeKeys)
+      )
     ) {
       for (const srv of plugin.mcpServers ?? []) {
         ownedMcpIds.add(srv.id);

@@ -1,8 +1,4 @@
-import type {
-  MindMapDocument,
-  MindMapEdgeStyle,
-  MindMapNode,
-} from "../../../../shared/src/Mindmap.js";
+import type { MindMapDocument, MindMapEdgeStyle, MindMapNode } from "../../../../shared/src/Mindmap.js";
 
 export const BRANCH_PALETTE = [
   "#3466a4",
@@ -104,8 +100,7 @@ function measureNodeBox(node: MindMapNode, depth: number): { w: number; h: numbe
   }
   const hasFileBadge = fileRefTargets.size > 0;
   const hasUrlBadge = Boolean(node.url);
-  const badgeExtraWidth =
-    (hasFileBadge ? (fileRefTargets.size > 1 ? 30 : 20) : 0) + (hasUrlBadge ? 20 : 0);
+  const badgeExtraWidth = (hasFileBadge ? (fileRefTargets.size > 1 ? 30 : 20) : 0) + (hasUrlBadge ? 20 : 0);
   const textWidth = measureTextWidth(node.label || "新主题", font) + badgeExtraWidth;
   const lines = Math.max(1, Math.ceil(textWidth / Math.max(80, maxW - padding)));
 
@@ -170,12 +165,7 @@ export function layoutMindMap(doc: MindMapDocument): MindMapGeometry {
     let y = parent.y - total / 2;
     for (const b of kids) {
       const dir: LayoutDirection = sign > 0 ? "right" : "left";
-      place(
-        b,
-        parent.x + sign * (parent.w / 2 + b.w / 2 + (parent.depth ? 66 : 84)),
-        y + b.spanY / 2,
-        dir
-      );
+      place(b, parent.x + sign * (parent.w / 2 + b.w / 2 + (parent.depth ? 66 : 84)), y + b.spanY / 2, dir);
       link(parent, b, dir);
       lateral(b, b.kids, sign);
       y += b.spanY + gap;
@@ -286,9 +276,7 @@ export function branchPath(edge: MindMapBranchEdge, style: MindMapEdgeStyle): st
   const mx = (x + tx) / 2;
   const my = (y + ty) / 2;
   if (style === "orthogonal") {
-    return horizontal
-      ? `M${x},${y} H${mx} V${ty} H${tx}`
-      : `M${x},${y} V${my} H${tx} V${ty}`;
+    return horizontal ? `M${x},${y} H${mx} V${ty} H${tx}` : `M${x},${y} V${my} H${tx} V${ty}`;
   }
   return horizontal
     ? `M${x},${y} C${mx},${y} ${mx},${ty} ${tx},${ty}`

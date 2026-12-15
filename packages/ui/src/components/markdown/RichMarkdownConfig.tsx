@@ -175,11 +175,7 @@ const TOOLBAR_LABELS_ZH: Record<string, string> = {
   "Align right": "右对齐",
 };
 
-export function translateZh(
-  _key: string,
-  label: string,
-  values?: Record<string, string | number>
-): string {
+export function translateZh(_key: string, label: string, values?: Record<string, string | number>): string {
   const template = TOOLBAR_LABELS_ZH[label] ?? label;
   return template.replace(/\{\{(\w+)\}\}/g, (token, name) => String(values?.[name] ?? token));
 }

@@ -34,9 +34,13 @@ export interface UseChatSecondaryActionsParams {
   compactingSession: boolean;
   setCompactingSession: React.Dispatch<React.SetStateAction<boolean>>;
   pendingPermission: PermissionRequestPayload | null;
-  setPendingPermissionsBySession: React.Dispatch<React.SetStateAction<Record<string, PermissionRequestPayload[]>>>;
+  setPendingPermissionsBySession: React.Dispatch<
+    React.SetStateAction<Record<string, PermissionRequestPayload[]>>
+  >;
   setErrorText: React.Dispatch<React.SetStateAction<string | null>>;
-  setMessageTarget: React.Dispatch<React.SetStateAction<{ sessionId: string; id: string; query: string } | null>>;
+  setMessageTarget: React.Dispatch<
+    React.SetStateAction<{ sessionId: string; id: string; query: string } | null>
+  >;
   stickToBottomRef: React.MutableRefObject<boolean>;
   setShowRightPane: React.Dispatch<React.SetStateAction<boolean>>;
   setRequestedFilePath: React.Dispatch<React.SetStateAction<string | null>>;
@@ -159,7 +163,11 @@ export function createChatSecondaryActions(params: UseChatSecondaryActionsParams
       setErrorText(res.error || "导出 Markdown 失败");
       return;
     }
-    if (res.savedPath && activeProject && res.savedPath.startsWith(`${activeProject.path.replace(/\/$/, "")}/`)) {
+    if (
+      res.savedPath &&
+      activeProject &&
+      res.savedPath.startsWith(`${activeProject.path.replace(/\/$/, "")}/`)
+    ) {
       void setNavTab("chat");
       setShowRightPane(true);
       setRequestedFilePath(res.savedPath);
@@ -181,7 +189,11 @@ export function createChatSecondaryActions(params: UseChatSecondaryActionsParams
       setErrorText(res.error || "导出 Word (.docx) 失败");
       return;
     }
-    if (res.savedPath && activeProject && res.savedPath.startsWith(`${activeProject.path.replace(/\/$/, "")}/`)) {
+    if (
+      res.savedPath &&
+      activeProject &&
+      res.savedPath.startsWith(`${activeProject.path.replace(/\/$/, "")}/`)
+    ) {
       if (await setNavTab("chat")) {
         setShowRightPane(true);
         setRequestedFilePath(res.savedPath);
@@ -194,7 +206,8 @@ export function createChatSecondaryActions(params: UseChatSecondaryActionsParams
 
   async function handleForkFromMessage(messageId: string) {
     if (!activeSessionId || !activeProjectId || isStreaming) return;
-    const owns = () => displayedProjectId.current === activeProjectId && activeSessionRef.current === activeSessionId;
+    const owns = () =>
+      displayedProjectId.current === activeProjectId && activeSessionRef.current === activeSessionId;
     try {
       const forked = await window.veloom.sessions.forkFromMessage(activeSessionId, messageId);
       if (!owns() || forked.projectId !== activeProjectId) return;

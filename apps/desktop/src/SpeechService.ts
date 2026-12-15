@@ -16,11 +16,9 @@ import type {
   SpeechStopSessionResult,
 } from "../../../packages/shared/src/Types.js";
 import { SpeechInstaller } from "./SpeechInstaller.js";
-import {
-  applyGlossaryCorrections,
-  cleanSenseVoiceTranscript,
-  encodePcm16Wav,
-} from "./SpeechManifest.js";
+import { applyGlossaryCorrections, cleanSenseVoiceTranscript, encodePcm16Wav } from "./SpeechManifest.js";
+import { veloomLogger } from "./VeloomLogger.js";
+import { type WorkerHealthSnapshot, WorkerSupervisor } from "./WorkerSupervisor.js";
 
 const DEFAULT_SPEECH_PREFERENCES: SpeechPreferences = {
   engine: "local_sensevoice",
@@ -73,15 +71,17 @@ export async function transcribeWithCloudApi(req: CloudTranscribeRequest): Promi
   }
 
   if (req.profile.protocol === "gemini") {
-    const base = (req.profile.baseUrl || "https://generativelanguage.googleapis.com/v1beta").replace(/\/+$/, "");
+    const base = (req.profile.baseUrl || "https://generativelanguage.googleapis.com/v1beta").replace(
+      /\/+$/,
+      ""
+    );
     const model = req.modelOverride?.trim() || req.profile.defaultModel || "gemini-2.5-flash";
     const endpoint = `${base}/models/${encodeURIComponent(model)}:generateContent`;
     const langHint =
       req.language && req.language !== "auto" ? `目标语言偏好：${req.language}。` : "支持中英混合自然识别。";
     const glossaryHint =
       glossary.length > 0 ? `参考专有名词（仅在发音匹配时使用准确拼写）：${glossary.join("、")}。` : "";
-    const instruction =
-      `请将这段语音准确转写为文字，添加自然标点，不要添加任何解释、前缀、翻译或总结，仅输出转写正文。${langHint}${glossaryHint}`;
+    const instruction = `请将这段语音准确转写为文字，添加自然标点，不要添加任何解释、前缀、翻译或总结，仅输出转写正文。${langHint}${glossaryHint}`;
 
     const res = await fetcher(endpoint, {
       method: "POST",
@@ -109,7 +109,9 @@ export async function transcribeWithCloudApi(req: CloudTranscribeRequest): Promi
     });
     if (!res.ok) {
       const errText = await res.text().catch(() => "");
-      throw new Error(`Gemini 语音转写失败 (HTTP ${res.status})${errText ? `：${errText.slice(0, 180)}` : ""}`);
+      throw new Error(
+        `Gemini 语音转写失败 (HTTP ${res.status})${errText ? `：${errText.slice(0, 180)}` : ""}`
+      );
     }
     const data = (await res.json()) as {
       candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
@@ -121,7 +123,9 @@ export async function transcribeWithCloudApi(req: CloudTranscribeRequest): Promi
     return text;
   }
 
-  throw new Error(`当前 API 协议（${req.profile.protocol}）暂不支持云端音频转写，请选择 OpenAI / Gemini 或本地离线引擎`);
+  throw new Error(
+    `当前 API 协议（${req.profile.protocol}）暂不支持云端音频转写，请选择 OpenAI / Gemini 或本地离线引擎`
+  );
 }
 
 interface PendingRpc {
@@ -176,16 +180,61 @@ export class SpeechService {
   private worker: ChildProcess | null = null;
   private workerLanguage: SpeechLanguage | null = null;
   private workerTargetLanguage: SpeechLanguage | null = null;
+  private lastRequestedLanguage: SpeechLanguage = "auto";
   private workerReady = false;
   private workerInitPromise: Promise<void> | null = null;
   private workerIdleTimer: ReturnType<typeof setTimeout> | null = null;
   private rpcSeq = 1;
   private readonly pendingRpcs = new Map<number, PendingRpc>();
   private activeSession: ActiveSpeechSession | null = null;
+  private supervisor: WorkerSupervisor;
 
   constructor(host: SpeechServiceHost) {
     this.host = host;
     this.installer = new SpeechInstaller(host.dataDir, { fetchImpl: host.fetchImpl });
+    this.supervisor = this.createSupervisor();
+  }
+
+  private createSupervisor(): WorkerSupervisor {
+    return new WorkerSupervisor({
+      name: "SpeechWorker",
+      baseDelayMs: 500,
+      maxDelayMs: 5_000,
+      maxRestarts: 3,
+      windowMs: 120_000,
+      isFatalFault: (reason) =>
+        reason.includes("暂不支持离线语音运行时") ||
+        /ENOENT|MODULE_NOT_FOUND|Cannot find module/i.test(reason),
+      restart: async () => {
+        if (await this.installer.isReady()) {
+          await this.ensureWorkerReady(this.lastRequestedLanguage);
+        }
+      },
+      onPermanentFault: (reason) => {
+        veloomLogger.error("speech-worker", "离线语音推理子进程崩溃达阈值，已触发熔断保护", { reason });
+        if (this.activeSession?.engine === "local_sensevoice") {
+          this.host.emitSessionEvent({
+            type: "error",
+            sessionId: this.activeSession.id,
+            error: `本地语音引擎已进入熔断保护（${reason}）`,
+          });
+        }
+      },
+    });
+  }
+
+  getWorkerHealth(): WorkerHealthSnapshot {
+    return this.supervisor.getSnapshot();
+  }
+
+  resetWorkerSupervisor(): void {
+    this.supervisor.stop();
+    this.supervisor = this.createSupervisor();
+  }
+
+  reportWorkerCrash(reason: string): WorkerHealthSnapshot {
+    this.supervisor.reportCrash(reason);
+    return this.supervisor.getSnapshot();
   }
 
   private resolvePreferences(): SpeechPreferences {
@@ -220,6 +269,7 @@ export class SpeechService {
     const res = await this.installer.install(targetSource, (progress) => {
       this.host.emitInstallProgress(progress);
     });
+    this.resetWorkerSupervisor();
     const status = await this.getStatus();
     return { ...res, status };
   }
@@ -230,6 +280,7 @@ export class SpeechService {
 
   async uninstall() {
     this.disposeWorker();
+    this.resetWorkerSupervisor();
     const res = await this.installer.uninstall();
     const status = await this.getStatus();
     return { ...res, status };
@@ -244,9 +295,19 @@ export class SpeechService {
     }, WORKER_IDLE_TIMEOUT_MS);
   }
 
-  private sendWorkerRpc(payload: Record<string, unknown>, timeoutMs = 45_000): Promise<Record<string, unknown>> {
+  private sendWorkerRpc(
+    payload: Record<string, unknown>,
+    timeoutMs = 45_000
+  ): Promise<Record<string, unknown>> {
     const child = this.worker;
-    if (!child || !child.stdin || child.killed || child.exitCode !== null || child.stdin.destroyed || !child.stdin.writable) {
+    if (
+      !child ||
+      !child.stdin ||
+      child.killed ||
+      child.exitCode !== null ||
+      child.stdin.destroyed ||
+      !child.stdin.writable
+    ) {
       return Promise.reject(new Error("本地语音推理进程未运行"));
     }
     const id = this.rpcSeq++;
@@ -310,7 +371,17 @@ export class SpeechService {
   }
 
   private async ensureWorkerReady(language: SpeechLanguage): Promise<void> {
-    if (this.worker && this.workerReady && !this.worker.killed && this.worker.exitCode === null && this.workerLanguage === language) {
+    if (this.supervisor.getSnapshot().circuitOpen) {
+      throw new Error("本地语音引擎连续异常已触发熔断保护，请检查语音包或重新安装后重试");
+    }
+    this.lastRequestedLanguage = language;
+    if (
+      this.worker &&
+      this.workerReady &&
+      !this.worker.killed &&
+      this.worker.exitCode === null &&
+      this.workerLanguage === language
+    ) {
       this.touchWorkerIdleTimer();
       return;
     }
@@ -338,9 +409,13 @@ export class SpeechService {
         ELECTRON_RUN_AS_NODE: "1",
       };
       if (process.platform === "darwin") {
-        env.DYLD_LIBRARY_PATH = [paths.nativePackageDir!, process.env.DYLD_LIBRARY_PATH].filter(Boolean).join(":");
+        env.DYLD_LIBRARY_PATH = [paths.nativePackageDir!, process.env.DYLD_LIBRARY_PATH]
+          .filter(Boolean)
+          .join(":");
       } else if (process.platform === "linux") {
-        env.LD_LIBRARY_PATH = [paths.nativePackageDir!, process.env.LD_LIBRARY_PATH].filter(Boolean).join(":");
+        env.LD_LIBRARY_PATH = [paths.nativePackageDir!, process.env.LD_LIBRARY_PATH]
+          .filter(Boolean)
+          .join(":");
       } else if (process.platform === "win32") {
         env.PATH = [paths.nativePackageDir!, process.env.PATH].filter(Boolean).join(delimiter);
       }
@@ -363,6 +438,7 @@ export class SpeechService {
 
       const failWorker = (reason: string) => {
         if (this.worker !== child) return;
+        const wasReady = this.workerReady;
         this.worker = null;
         this.workerReady = false;
         this.workerLanguage = null;
@@ -371,6 +447,9 @@ export class SpeechService {
           pending.reject(new Error(`本地语音引擎异常退出（${reason}）`));
         }
         this.pendingRpcs.clear();
+        if (wasReady) {
+          this.supervisor.reportCrash(reason);
+        }
       };
 
       child.on("error", (err) => {
@@ -401,7 +480,10 @@ export class SpeechService {
         if (msg.type === "segment" && typeof msg.sessionId === "string" && typeof msg.text === "string") {
           const session = this.activeSession;
           if (!session || session.id !== msg.sessionId) return;
-          const corrected = applyGlossaryCorrections(cleanSenseVoiceTranscript(msg.text), session.glossaryTerms);
+          const corrected = applyGlossaryCorrections(
+            cleanSenseVoiceTranscript(msg.text),
+            session.glossaryTerms
+          );
           if (!corrected) return;
           session.committedSegments.push(corrected);
           this.host.emitSessionEvent({ type: "segment", sessionId: session.id, text: corrected });
@@ -410,7 +492,10 @@ export class SpeechService {
         if (msg.type === "partial" && typeof msg.sessionId === "string" && typeof msg.text === "string") {
           const session = this.activeSession;
           if (!session || session.id !== msg.sessionId) return;
-          const corrected = applyGlossaryCorrections(cleanSenseVoiceTranscript(msg.text), session.glossaryTerms);
+          const corrected = applyGlossaryCorrections(
+            cleanSenseVoiceTranscript(msg.text),
+            session.glossaryTerms
+          );
           if (!corrected) return;
           this.host.emitSessionEvent({ type: "partial", sessionId: session.id, text: corrected });
           return;
@@ -441,6 +526,7 @@ export class SpeechService {
       }
       this.workerReady = true;
       this.workerLanguage = language;
+      this.supervisor.markRunning();
       this.touchWorkerIdleTimer();
     })();
     this.workerInitPromise = initPromise;
@@ -466,7 +552,7 @@ export class SpeechService {
     const prefs = this.resolvePreferences();
     const engine = input?.engine ?? prefs.engine;
     const language = input?.language ?? prefs.language;
-    const glossaryTerms = prefs.injectLoomGlossary ? this.host.glossary?.() ?? [] : [];
+    const glossaryTerms = prefs.injectLoomGlossary ? (this.host.glossary?.() ?? []) : [];
 
     if (engine === "local_sensevoice") {
       if (!(await this.installer.isReady())) {
@@ -536,7 +622,14 @@ export class SpeechService {
 
     if (session.engine === "local_sensevoice") {
       const child = this.worker;
-      if (!child || !child.stdin || child.killed || child.exitCode !== null || child.stdin.destroyed || !child.stdin.writable) {
+      if (
+        !child ||
+        !child.stdin ||
+        child.killed ||
+        child.exitCode !== null ||
+        child.stdin.destroyed ||
+        !child.stdin.writable
+      ) {
         return { ok: false };
       }
       try {
@@ -630,6 +723,7 @@ export class SpeechService {
   }
 
   dispose(): void {
+    this.supervisor.stop();
     this.installer.cancel();
     this.activeSession = null;
     this.disposeWorker();

@@ -1,5 +1,11 @@
 import { rewriteFormulaReferences, type StructureChange } from "./OfficeFormulaReferences.js";
-import { children, elements, remove, type OfficeWorkbookPackage, type SheetPart } from "./OfficeWorkbookPackage.js";
+import {
+  children,
+  elements,
+  remove,
+  type OfficeWorkbookPackage,
+  type SheetPart,
+} from "./OfficeWorkbookPackage.js";
 
 type RowDeletion = { startRow: number; count: number };
 
@@ -15,7 +21,8 @@ function remainingRange(ref: string, deletion: RowDeletion): string | undefined 
     const afterDeleted = firstDeleted + deletion.count;
     if (top >= firstDeleted && bottom < afterDeleted) return undefined;
     const newTop = top < firstDeleted ? top : Math.max(top - deletion.count, firstDeleted);
-    const newBottom = bottom < firstDeleted ? bottom : bottom < afterDeleted ? firstDeleted - 1 : bottom - deletion.count;
+    const newBottom =
+      bottom < firstDeleted ? bottom : bottom < afterDeleted ? firstDeleted - 1 : bottom - deletion.count;
     return `${rowOnly[1]}${newTop}${rowOnly[4] !== undefined ? `:${rowOnly[3]}${newBottom}` : ""}`;
   }
   const parts = /^(\$?[A-Z]+\$?)(\d+)(?::(\$?[A-Z]+\$?)(\d+))?$/i.exec(ref);
@@ -26,7 +33,8 @@ function remainingRange(ref: string, deletion: RowDeletion): string | undefined 
   const afterDeleted = firstDeleted + deletion.count;
   if (top >= firstDeleted && bottom < afterDeleted) return undefined;
   const newTop = top < firstDeleted ? top : Math.max(top - deletion.count, firstDeleted);
-  const newBottom = bottom < firstDeleted ? bottom : bottom < afterDeleted ? firstDeleted - 1 : bottom - deletion.count;
+  const newBottom =
+    bottom < firstDeleted ? bottom : bottom < afterDeleted ? firstDeleted - 1 : bottom - deletion.count;
   return parts[1] + newTop + (parts[3] ? ":" + parts[3] + newBottom : "");
 }
 
@@ -34,13 +42,23 @@ function adjustRanges(root: Element, name: string, attr: string, deletion: RowDe
   for (const node of elements(root, name)) {
     const ref = node.getAttribute(attr);
     if (!ref) continue;
-    const result = ref.trim().split(/\s+/).map((part) => remainingRange(part, deletion)).filter(Boolean).join(" ");
+    const result = ref
+      .trim()
+      .split(/\s+/)
+      .map((part) => remainingRange(part, deletion))
+      .filter(Boolean)
+      .join(" ");
     if (result) node.setAttribute(attr, result);
     else remove(node);
   }
 }
 
-async function adjustTables(book: OfficeWorkbookPackage, sheet: SheetPart, root: Element, deletion: RowDeletion): Promise<void> {
+async function adjustTables(
+  book: OfficeWorkbookPackage,
+  sheet: SheetPart,
+  root: Element,
+  deletion: RowDeletion
+): Promise<void> {
   for (const tablePart of elements(root, "tablePart")) {
     const path = await book.relatedPart(sheet.path, tablePart);
     const table = await book.xml(path);
@@ -71,12 +89,17 @@ async function adjustTables(book: OfficeWorkbookPackage, sheet: SheetPart, root:
       continue;
     }
     table.setAttribute("ref", newRef);
-    for (const name of ["autoFilter", "sortState", "sortCondition"]) adjustRanges(table, name, "ref", deletion);
+    for (const name of ["autoFilter", "sortState", "sortCondition"])
+      adjustRanges(table, name, "ref", deletion);
     book.changed(path);
   }
 }
 
-export async function deleteRows(book: OfficeWorkbookPackage, sheet: SheetPart, deletion: RowDeletion): Promise<void> {
+export async function deleteRows(
+  book: OfficeWorkbookPackage,
+  sheet: SheetPart,
+  deletion: RowDeletion
+): Promise<void> {
   const root = await book.xml(sheet.path);
   await adjustTables(book, sheet, root, deletion);
   for (const name of ["mergeCell", "autoFilter", "sortState", "sortCondition", "hyperlink"]) {
@@ -107,7 +130,8 @@ export async function deleteRows(book: OfficeWorkbookPackage, sheet: SheetPart, 
     }
   }
   const dimension = children(root, "dimension")[0];
-  if (dimension) dimension.setAttribute("ref", remainingRange(dimension.getAttribute("ref")!, deletion) ?? "A1");
+  if (dimension)
+    dimension.setAttribute("ref", remainingRange(dimension.getAttribute("ref")!, deletion) ?? "A1");
   let runningRow = 0;
   for (const row of children(children(root, "sheetData")[0], "row")) {
     const number = Number(row.getAttribute("r") || runningRow + 1);
@@ -131,9 +155,10 @@ function adjustPrintRanges(definition: Element, target: string, change: Structur
   // ExcelJS treats these two built-in names as worksheet page setup.
   // The list can quote worksheet names that themselves contain commas or apostrophes.
   const input = definition.textContent ?? "";
-  const token = /(?:'((?:[^']|'')+)'|([^!,]+))!(\$?(?:[A-Z]+\$?\d+|[A-Z]+|\d+))(?::(\$?(?:[A-Z]+\$?\d+|[A-Z]+|\d+)))?(?=,|$)/igy;
+  const token =
+    /(?:'((?:[^']|'')+)'|([^!,]+))!(\$?(?:[A-Z]+\$?\d+|[A-Z]+|\d+))(?::(\$?(?:[A-Z]+\$?\d+|[A-Z]+|\d+)))?(?=,|$)/giy;
   const output: string[] = [];
-  for (let pos = 0; pos < input.length;) {
+  for (let pos = 0; pos < input.length; ) {
     token.lastIndex = pos;
     const range = token.exec(input);
     if (!range) throw new Error("工作簿含无法安全调整的打印区域");
@@ -153,7 +178,10 @@ function adjustPrintRanges(definition: Element, target: string, change: Structur
     if (/^\$?[A-Z]+$/i.test(range[3])) {
       output.push(range[0]);
     } else if (/^\$?\d+$/.test(range[3])) {
-      const withColumn = coordinates.split(":").map((row) => "A" + row).join(":");
+      const withColumn = coordinates
+        .split(":")
+        .map((row) => "A" + row)
+        .join(":");
       const moved = remainingRange(withColumn, change);
       if (moved) output.push(prefix + moved.replaceAll("A", ""));
     } else {
@@ -165,7 +193,11 @@ function adjustPrintRanges(definition: Element, target: string, change: Structur
   else remove(definition);
 }
 
-export async function updateStructuralFormulas(book: OfficeWorkbookPackage, target: SheetPart, change: StructureChange): Promise<void> {
+export async function updateStructuralFormulas(
+  book: OfficeWorkbookPackage,
+  target: SheetPart,
+  change: StructureChange
+): Promise<void> {
   const workbook = await book.xml(book.path);
   const BUILTIN_RANGE_NAMES = new Set(["_xlnm.Print_Area", "_xlnm.Print_Titles", "_xlnm._FilterDatabase"]);
   for (const definition of elements(workbook, "definedName")) {
@@ -192,9 +224,18 @@ export async function updateStructuralFormulas(book: OfficeWorkbookPackage, targ
       const row = addr
         ? Number(addr.match(/\d+$/)?.[0])
         : Number((cell.parentNode as Element | null)?.getAttribute?.("r") ?? 0);
-      if ("startRow" in change && sheet === target && row >= change.startRow && row < change.startRow + change.count) continue;
+      if (
+        "startRow" in change &&
+        sheet === target &&
+        row >= change.startRow &&
+        row < change.startRow + change.count
+      )
+        continue;
       try {
-        if ((formula.hasAttribute("t") && formula.getAttribute("t") !== "normal") || formula.hasAttribute("ref")) {
+        if (
+          (formula.hasAttribute("t") && formula.getAttribute("t") !== "normal") ||
+          formula.hasAttribute("ref")
+        ) {
           throw new Error("共享或数组公式需要在 Excel 中调整");
         }
         const before = formula.textContent ?? "";
@@ -205,7 +246,9 @@ export async function updateStructuralFormulas(book: OfficeWorkbookPackage, targ
         cell.removeAttribute("t");
         book.changed(sheet.path);
       } catch (error) {
-        throw new Error(`无法修改工作表结构：${sheet.name}!${addr} ${error instanceof Error ? error.message : String(error)}`);
+        throw new Error(
+          `无法修改工作表结构：${sheet.name}!${addr} ${error instanceof Error ? error.message : String(error)}`
+        );
       }
     }
   }

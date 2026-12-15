@@ -12,13 +12,10 @@ import { OfficeConnectorsPanel } from "./OfficeConnectorsPanel.js";
 import { saveBeforeLoomScopeChange } from "./LoomEditorSaves.js";
 import type { InstalledPluginEntry, PluginsNavView } from "./PluginsSidebar.js";
 import { readArgs } from "./PluginPresentation.js";
-import {
-  errorMessage,
-  formatKeyValueLines,
-  parseKeyValueLines,
-} from "./PluginsWorkbenchHelpers.js";
+import { errorMessage, formatKeyValueLines, parseKeyValueLines } from "./PluginsWorkbenchHelpers.js";
 
-const loomReadHint = "脉络默认不采集。在「脉络设置 → 身份与范围」点击「检查账户与工具」，核实并勾选可用的只读来源后保存。";
+const loomReadHint =
+  "脉络默认不采集。在「脉络设置 → 身份与范围」点击「检查账户与工具」，核实并勾选可用的只读来源后保存。";
 
 export interface PluginsWorkbenchDetailConfigProps {
   open: boolean;
@@ -136,8 +133,16 @@ export function PluginsWorkbenchDetailConfig({
     if (!entry.manifest) return;
     await runAction(`${entry.key}:setting:${fieldKey}`, async () => {
       if (entry.manifest?.senseSources?.length && !(await preserveLoomEdits())) {
-        if (entry.manifest.settingsSchema?.some(field => field.key === fieldKey && field.kind === "profile_select")) {
-          setSettingDrafts(prev => prev[fieldKey] !== value ? prev : { ...prev, [fieldKey]: entry.manifest?.settings?.[fieldKey] ?? "" });
+        if (
+          entry.manifest.settingsSchema?.some(
+            (field) => field.key === fieldKey && field.kind === "profile_select"
+          )
+        ) {
+          setSettingDrafts((prev) =>
+            prev[fieldKey] !== value
+              ? prev
+              : { ...prev, [fieldKey]: entry.manifest?.settings?.[fieldKey] ?? "" }
+          );
         }
         return;
       }
@@ -256,8 +261,8 @@ export function PluginsWorkbenchDetailConfig({
         <OfficeConnectorsPanel mode="calendar" embedded onChanged={() => void onReloadExtensions()} />
       )}
 
-      {entry.manifest?.cli && (
-        entry.manifest.id.startsWith("local.cli.") ? (
+      {entry.manifest?.cli &&
+        (entry.manifest.id.startsWith("local.cli.") ? (
           <div className="vl-detail-config-form">
             <h3>本机 CLI 插件配置</h3>
             <div className="vl-detail-config-grid">
@@ -280,11 +285,7 @@ export function PluginsWorkbenchDetailConfig({
             </div>
             <label className="vl-field">
               <span>简介</span>
-              <input
-                type="text"
-                value={cliEditDesc}
-                onChange={(e) => setCliEditDesc(e.target.value)}
-              />
+              <input type="text" value={cliEditDesc} onChange={(e) => setCliEditDesc(e.target.value)} />
             </label>
             <label className="vl-field">
               <span>AI 调用规范说明（可选，留空保持原 SKILL.md）</span>
@@ -407,8 +408,7 @@ export function PluginsWorkbenchDetailConfig({
               if (field.kind === "profile_select") {
                 const profiles = authProbe?.profiles ?? [];
                 const selectedVal = currentValue || authProbe?.activeProfile || "";
-                const hasCustomValue =
-                  Boolean(selectedVal) && !profiles.some((p) => p.id === selectedVal);
+                const hasCustomValue = Boolean(selectedVal) && !profiles.some((p) => p.id === selectedVal);
                 return (
                   <label className="vl-field" key={field.key}>
                     <span>{field.label}</span>
@@ -453,9 +453,7 @@ export function PluginsWorkbenchDetailConfig({
                       type="text"
                       value={currentValue}
                       placeholder={field.placeholder}
-                      onChange={(e) =>
-                        setSettingDrafts((prev) => ({ ...prev, [field.key]: e.target.value }))
-                      }
+                      onChange={(e) => setSettingDrafts((prev) => ({ ...prev, [field.key]: e.target.value }))}
                     />
                     <button
                       type="button"
@@ -475,8 +473,8 @@ export function PluginsWorkbenchDetailConfig({
               <>
                 <div className="vl-detail-config-divider" />
                 <p className="vl-field-hint" role="status">
-                  插件声明了 {senseSources.length} 项只读来源（{senseSources.map(s => s.label).join("、")}），
-                  实际可用范围以检查结果为准。{loomReadHint}
+                  插件声明了 {senseSources.length} 项只读来源（{senseSources.map((s) => s.label).join("、")}
+                  ）， 实际可用范围以检查结果为准。{loomReadHint}
                 </p>
               </>
             ) : (
@@ -511,8 +509,7 @@ export function PluginsWorkbenchDetailConfig({
               </div>
             )}
           </div>
-        )
-      )}
+        ))}
     </div>
   );
 }

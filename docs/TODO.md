@@ -1,7 +1,7 @@
 # Veloom 开发待办与路线清单（TODO）
 
-> **更新日期**：2026-12-14 · **当前基线**：`main @ 96489d6`
-> **权威文档**：[架构与安全总纲](architecture.md) · [脉络设计与 50 项定型总纲](LoomDesign.md) · [连续历史回放规范](LoomReplay.md) · [工程铁则](../AGENTS.md)
+> **更新日期**：2026-12-14 · **当前基线**：`Wave 6 Comprehensive Hardening (from main @ de3c285)`
+> **权威文档**：[架构与安全总纲](architecture.md) · [脉络设计与 50 项定型总纲](LoomDesign.md) · [连续历史回放规范](LoomReplay.md) · [前端工程约定](FrontendConventions.md) · [工程铁则](../AGENTS.md)
 
 ---
 
@@ -14,14 +14,14 @@
    - 任何文件与目录清理必须移入系统废纸篓（`SafeTrash` / `shell.trashItem` / `/usr/bin/trash`），严禁永久删除。
 3. **代码与测试红线**：严格遵守 [AGENTS.md](../AGENTS.md) 三大铁则（单文件 ≤ 950 行、PascalCase 无 `-` 命名、禁止永久删除）；所有开发基于最新 `main` 新建特性分支，合并前必须全量通过：
    ```bash
-   npm run check:rules && npm run typecheck && npm run build && npm run test:loom-eval && npm run test:audit
+   npm run check:rules && npm run check:supply-chain && npm run format:check && npm run lint && npm run typecheck && npm run build && npm run check:bundle && npm run bench:scale && npm run test:ui && npm run test:e2e && npm run visual:baseline && npm run test:loom-eval && npm run test:audit
    ```
 
 ---
 
 ## 一、P0 — 脉络正式放行实证（F 阶段）
 
-当前自动化工程回归（`test:audit` 1,612 项 + `test:loom-eval` 24 项）已全绿，但仍处于开发验证态（`formalRelease: false`），正式放行前需补齐以下实地证据：
+当前自动化工程回归（`test:audit` 1,690+ 项 + `test:loom-eval` 24 项 + `test:ui` + `test:e2e` + `visual:baseline` + `bench:scale`）已全绿，但仍处于开发验证态（`formalRelease: false`），正式放行前需补齐以下实地证据：
 
 - [ ] **连续 30 天真实历史留出回放**：在隔离副本上按 [LoomReplay.md](LoomReplay.md) 锁定授权档案、固定时钟与留出时段，分别完成 `ordinary`（普通模型）、`mixed`（轻重分工）与 `high`（高智力模型）三组独立封存回放，确认普通组独立达标。
 - [ ] **线上真实多引擎并发实测**：在真实账号环境下联合验证 Antigravity + Codex + 直连 API 三方并发 S1 提取、S2–S4 统一汇总、预算熔断与进程池稳定回收。
@@ -55,4 +55,5 @@
 - [x] **M0–M6.5**：ACP + 直连 API 统一网关、空间多格式预览与 Diff 修订、Cron 定时任务、官方图片/视频入口、极简双主题视觉、多币种用量账本与前两轮审计加固。
 - [x] **M8–M9**：统一插件市场（含 19 项国内官方插件与原地 OAuth 登录闭环）、真 Office 生成与原地编辑、全局快捷速记、全格式正文检索、按需官方源离线/云端语音转文字（含内联声波胶囊与静音自动停录）、CLI 厂商工具与截图隔离。
 - [x] **脉络核心重写（50 项讨论 + 三项补充定稿）**：退役旧 CoALA 与目录落盘内核；落地独立 Worker SQLite v3、文档先于推演的段落记忆与星图联动、本人手写承诺、收集箱附件/识图、主动恢复备份、批量审阅与离线 30 天历史回放框架。
-- [x] **四阶段真实可用重构 + 二次/全局深度审计闭环（`main @ 96489d6`）**：清理全部历史死代码与废弃 worktree；落地铁则 #3 静态守卫；打通全 API/ACP 引擎平等并发与进程池、本机 `dws` 与 Skill 自主只读采集及身份自动发现、多通道受控交付实接线；闭环定时任务安全策略/计费、PDF/Webview/Zip/Tar 沙箱、`web_fetch` SSRF 防御及全跨模块通知同步（`test:audit` 1,612/1,612 + `test:loom-eval` 24/24 全绿）。
+- [x] **四阶段真实可用重构 + 二次/全局深度审计闭环**：清理全部历史死代码与废弃 worktree；落地铁则 #3 静态守卫；打通全 API/ACP 引擎平等并发与进程池、本机 `dws` 与 Skill 自主只读采集及身份自动发现、多通道受控交付实接线；闭环定时任务安全策略/计费、PDF/Webview/Zip/Tar 沙箱、`web_fetch` SSRF 防御及全跨模块通知同步。
+- [x] **Wave 1–6 全栈工程规范与基础设施深化（除正式签名公证封包外全量闭环）**：完成 Biome 格式与错误门禁、`node --import tsx` 沙箱执行对齐、100% 实名 Zod IPC Schema + `IpcContract` 编译期契约 + `SecureIpcPush` 节流背压、`CoreModel` 统一韧性与 `ModelRegistry` 接入、双 SQLite 库迁移前热备份、`CoreOffice`/`SpeechService` 子进程监督、跨包脱敏 `StructuredLogger`、桌面端 0 运行时循环依赖、`@veloom/shared` 别名与 `I18n` 双语底座、AST 级永久删除拦截、包体积预算、离线供应链门禁、万级消息 P95 基准压测及深度 Electron E2E + 几何视觉基线。

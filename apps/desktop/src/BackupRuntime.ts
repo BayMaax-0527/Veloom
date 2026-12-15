@@ -18,11 +18,14 @@ interface Runtime {
 // Check local source bindings again if another settings operation was queued between the two.
 function bindingStamp(rt: Runtime) {
   const { config } = backupRoots(rt.dataDir);
-  const stamps = ["plugins.state.json", "mail-accounts.json"].map(name => {
+  const stamps = ["plugins.state.json", "mail-accounts.json"].map((name) => {
     const f = lstatSync(resolveUnder(config, name), { throwIfNoEntry: false });
     return f && [f.dev, f.ino, f.size, f.ctimeMs, f.mtimeMs];
   });
-  const projects = rt.db.listProjects().map(({ id, path }) => [id, path]).sort(([a],[b]) => a.localeCompare(b));
+  const projects = rt.db
+    .listProjects()
+    .map(({ id, path }) => [id, path])
+    .sort(([a], [b]) => a.localeCompare(b));
   return JSON.stringify({ projects, stamps });
 }
 
@@ -32,27 +35,37 @@ export async function runtimeArchive(rt: Runtime) {
     const before = bindingStamp(rt);
     await rt.loomCore.refresh();
     if (bindingStamp(rt) === before) confirmed = before;
-  } catch { /* Isolate a storage fault from the rest of the application's backup. */ }
-  return rt.configStore.withBackupLock(() => exportSanitizedBackupBuffer({
-    dataDir: rt.dataDir,
-    core: {
-      async snapshot() {
-        if (!confirmed || bindingStamp(rt) !== confirmed) throw new Error("脉络来源未能核实");
-        // Direct worker snapshot, which never reads the host's configuration.
-        const value = await rt.loomCore.snapshot();
-        if (bindingStamp(rt) !== confirmed) throw new Error("备份期间脉络授权已改变");
-        return value;
+  } catch {
+    /* Isolate a storage fault from the rest of the application's backup. */
+  }
+  return rt.configStore.withBackupLock(() =>
+    exportSanitizedBackupBuffer({
+      dataDir: rt.dataDir,
+      core: {
+        async snapshot() {
+          if (!confirmed || bindingStamp(rt) !== confirmed) throw new Error("脉络来源未能核实");
+          // Direct worker snapshot, which never reads the host's configuration.
+          const value = await rt.loomCore.snapshot();
+          if (bindingStamp(rt) !== confirmed) throw new Error("备份期间脉络授权已改变");
+          return value;
+        },
+        restore: (value) => rt.loomCore.restore(value),
       },
-      restore: value => rt.loomCore.restore(value),
-    },
-  }));
+    })
+  );
 }
 
 export async function pausedRestore<T>(
-  rt: Pick<Runtime, "loomCore" | "configStore">, closeSessions: () => Promise<void>, apply: (skipCore: boolean) => Promise<T>,
+  rt: Pick<Runtime, "loomCore" | "configStore">,
+  closeSessions: () => Promise<void>,
+  apply: (skipCore: boolean) => Promise<T>
 ) {
   let skipCore = false;
-  try { await rt.loomCore.cancel(); } catch { skipCore = true; }
+  try {
+    await rt.loomCore.cancel();
+  } catch {
+    skipCore = true;
+  }
   await closeSessions();
   return rt.configStore.withBackupLock(() => apply(skipCore));
 }
@@ -69,7 +82,7 @@ async function publishArchive(root: string, rel: string, contents: Buffer, repla
     await tx.cleanup(true);
     throw error;
   }
-  return await tx.cleanup(false) ? "" : "备份已保存，暂存区未能移入废纸篓";
+  return (await tx.cleanup(false)) ? "" : "备份已保存，暂存区未能移入废纸篓";
 }
 
 export async function saveUserArchive(path: string, archive: SavedArchive) {
@@ -92,7 +105,10 @@ const generated = /^veloom-auto-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z-[a-f0
 const partial = (name: string) => name.endsWith("-partial.zip");
 async function managedArchives(dir: string) {
   return (await readdir(dir, { withFileTypes: true }))
-    .filter(e => e.isFile() && generated.test(e.name)).map(e => e.name).sort().reverse();
+    .filter((e) => e.isFile() && generated.test(e.name))
+    .map((e) => e.name)
+    .sort()
+    .reverse();
 }
 
 export async function backupSummary(dataDir: string) {
@@ -105,7 +121,8 @@ export async function saveAutoArchive(dataDir: string, archive: SavedArchive, ma
   const dir = resolveUnder(backupRoots(dataDir).data, "auto-backups", true);
   await mkdir(dir, { recursive: true, mode: 0o700 });
   const stamp = new Date().toISOString().replace(/[:.]/g, "-");
-  const filename = "veloom-auto-" + stamp + "-" + randomUUID().slice(0, 6) + (archive.notice ? "-partial.zip" : ".zip");
+  const filename =
+    "veloom-auto-" + stamp + "-" + randomUUID().slice(0, 6) + (archive.notice ? "-partial.zip" : ".zip");
   const savedPath = join(dir, filename);
   const staging = await publishArchive(dir, filename, archive.buffer, false);
   const files = await managedArchives(dir).catch(() => undefined);
@@ -115,7 +132,7 @@ export async function saveAutoArchive(dataDir: string, archive: SavedArchive, ma
   }
   const keep = new Set([filename]);
   // Bound incomplete attempts as well. A partial archive must not evict the last complete copy.
-  const full = files.find(f => !partial(f));
+  const full = files.find((f) => !partial(f));
   if (archive.notice && full) keep.add(full);
   const limit = Number.isInteger(maxCopies) ? Math.max(1, Math.min(30, maxCopies)) : 5;
   for (const f of files) if (keep.size < limit) keep.add(f);
@@ -126,8 +143,12 @@ export async function saveAutoArchive(dataDir: string, archive: SavedArchive, ma
     try {
       await trashBackupPath(resolveUnder(dir, f));
       --totalCopies;
-    } catch { rotationFailed = true; }
+    } catch {
+      rotationFailed = true;
+    }
   }
-  const notice = [archive.notice, staging, rotationFailed && "部分旧备份未能移入废纸篓"].filter(Boolean).join("。") || undefined;
+  const notice =
+    [archive.notice, staging, rotationFailed && "部分旧备份未能移入废纸篓"].filter(Boolean).join("。") ||
+    undefined;
   return { savedPath, filename, totalCopies, notice };
 }

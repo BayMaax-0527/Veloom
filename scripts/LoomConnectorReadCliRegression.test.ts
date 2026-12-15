@@ -6,7 +6,13 @@ import { setTimeout as delay } from "node:timers/promises";
 import { ConfigStore } from "../packages/config-store/src/Store.js";
 import type { PluginManifest } from "../packages/shared/src/PluginMarketplaceTypes.js";
 import { hash, key, type ReadPage } from "../packages/context-loom/src/core/Contracts.js";
-import { historicalConnector, connectorChanges, inspectConnectorReads, listConnectorReads, readConnector } from "../apps/desktop/src/CoreConnectors.js";
+import {
+  historicalConnector,
+  connectorChanges,
+  inspectConnectorReads,
+  listConnectorReads,
+  readConnector,
+} from "../apps/desktop/src/CoreConnectors.js";
 import type { ConnectorHost } from "../apps/desktop/src/CoreConnectorSession.js";
 import { isolatedRoot, noon } from "./fixtures/CoreSamples.js";
 import { setUp } from "./fixtures/CoreHarness.js";
@@ -32,16 +38,33 @@ async function setup(t: TestContext, custom = false) {
     raw.id = "test.extension";
     await writeFile(join(folder, "plugin.json"), JSON.stringify(raw));
   }
-  const plugin: PluginManifest = { ...raw, enabled: true, bundled: false, path: join(dataDir, "plugin.json"),
-    settings: { ...raw.settings, defaultGroupId: "team-a" } };
-  const runtime: ConnectorHost = { dataDir, bundledPluginsDir, configStore: {
-    async listPlugins() { return [plugin]; },
-    async listMcpServers() { return []; },
-  } };
+  const plugin: PluginManifest = {
+    ...raw,
+    enabled: true,
+    bundled: false,
+    path: join(dataDir, "plugin.json"),
+    settings: { ...raw.settings, defaultGroupId: "team-a" },
+  };
+  const runtime: ConnectorHost = {
+    dataDir,
+    bundledPluginsDir,
+    configStore: {
+      async listPlugins() {
+        return [plugin];
+      },
+      async listMcpServers() {
+        return [];
+      },
+    },
+  };
   const configure = (data: object = {}) => writeFile(join(root, "case.json"), JSON.stringify(data));
   const trace = async (): Promise<Trace[]> => {
     const raw = await readFile(join(root, "trace.jsonl"), "utf8").catch(() => "");
-    return raw.trim().split("\n").filter(Boolean).map(line => JSON.parse(line));
+    return raw
+      .trim()
+      .split("\n")
+      .filter(Boolean)
+      .map((line) => JSON.parse(line));
   };
   await configure();
   const { options } = await listConnectorReads(runtime);
@@ -50,11 +73,12 @@ async function setup(t: TestContext, custom = false) {
   const inspect = () => inspectConnectorReads(runtime, options[0].instance, live());
   async function grant(tool = "group_messages", account = "org:alice") {
     const choices = await inspect();
-    const selected = choices.find(o => o.grant?.account === account && o.grant.tool === tool)?.grant;
+    const selected = choices.find((o) => o.grant?.account === account && o.grant.tool === tool)?.grant;
     assert.ok(selected, JSON.stringify(choices));
     const { bindings } = await listConnectorReads(runtime, [selected]);
     assert.equal(bindings.length, 1);
-    const read = (signal = live(), guard?: () => void) => readConnector(runtime, bindings[0], selected, noon, signal, [], guard);
+    const read = (signal = live(), guard?: () => void) =>
+      readConnector(runtime, bindings[0], selected, noon, signal, [], guard);
     const collect = async () => {
       const pages: ReadPage[] = [];
       for await (const page of read()) pages.push(page);
@@ -65,7 +89,7 @@ async function setup(t: TestContext, custom = false) {
   return { plugin, runtime, inspect, configure, trace, grant };
 }
 
-test("C CLI exact shipped declarations isolate profiles, scope, cursor and user environment without opening an account at overview", async t => {
+test("C CLI exact shipped declarations isolate profiles, scope, cursor and user environment without opening an account at overview", async (t) => {
   const old = process.env.VELOOM_SHOULD_NOT_INHERIT;
   process.env.VELOOM_SHOULD_NOT_INHERIT = "other-secret";
   t.after(() => {
@@ -76,7 +100,10 @@ test("C CLI exact shipped declarations isolate profiles, scope, cursor and user 
   const first = await h.grant();
   const second = await h.grant("group_messages", "org:bob");
   const index = (await h.trace()).length;
-  const { bindings } = await listConnectorReads(h.runtime, [first.selected, { ...second.selected, domain: "personal" }]);
+  const { bindings } = await listConnectorReads(h.runtime, [
+    first.selected,
+    { ...second.selected, domain: "personal" },
+  ]);
   assert.equal(bindings.length, 2);
   assert.equal(bindings[1].domain, "personal");
   assert.notEqual(bindings[0].source, bindings[1].source);
@@ -88,13 +115,18 @@ test("C CLI exact shipped declarations isolate profiles, scope, cursor and user 
   assert.equal(pages[0].complete, false);
   assert.ok(pages[0].next && pages[0].next === pages[1].cursor);
   assert.equal(pages[1].complete, true);
-  assert.deepEqual(pages.flatMap(p => p.items.map(i => i.text)), ["账号 org:alice","第二页"]);
+  assert.deepEqual(
+    pages.flatMap((p) => p.items.map((i) => i.text)),
+    ["账号 org:alice", "第二页"]
+  );
   assert.doesNotMatch(JSON.stringify(pages), /opaque-page-secret|other-secret/);
   const trace = (await h.trace()).slice(index);
-  assert.ok(trace.every(x => !x.leaked && !x.args.includes("org:bob")));
-  const calls = trace.filter(x => x.args[0] === "chat");
+  assert.ok(trace.every((x) => !x.leaked && !x.args.includes("org:bob")));
+  const calls = trace.filter((x) => x.args[0] === "chat");
   assert.equal(calls.length, 2);
-  assert.ok(calls.every(x => x.args.includes("team-a") && x.args.includes("org:alice") && x.args.includes(noon)));
+  assert.ok(
+    calls.every((x) => x.args.includes("team-a") && x.args.includes("org:alice") && x.args.includes(noon))
+  );
   assert.ok(!calls[0].args.includes("--page-token") && calls[1].args.includes("opaque-page-secret"));
   assert.notEqual((await second.collect())[0].items[0].object, pages[0].items[0].object);
   h.plugin.settings!.defaultGroupId = "team-b";
@@ -102,15 +134,15 @@ test("C CLI exact shipped declarations isolate profiles, scope, cursor and user 
   await assert.rejects(first.collect(), /改变/);
 });
 
-test("C a template loaded through ConfigStore requires its group, excludes extra scopes and stops at plugin disable", async t => {
+test("C a template loaded through ConfigStore requires its group, excludes extra scopes and stops at plugin disable", async (t) => {
   const h = await setup(t);
   const store = new ConfigStore(join(h.runtime.dataDir, "config"), h.runtime.bundledPluginsDir);
   const { installedPluginId } = await store.installConnectorTemplate("dingtalk", "veloom.connector.dingtalk");
   h.runtime.configStore = store;
   await store.togglePlugin(installedPluginId, true);
   const initial = await h.inspect();
-  assert.ok(initial.some(o => o.grant?.tool === "todos"));
-  assert.ok(!initial.some(o => o.grant?.tool === "group_messages"));
+  assert.ok(initial.some((o) => o.grant?.tool === "todos"));
+  assert.ok(!initial.some((o) => o.grant?.tool === "group_messages"));
   await store.updatePluginSetting(installedPluginId, "defaultGroupId", "team-a");
   const group = await h.grant();
   assert.equal((await group.collect())[1].complete, true);
@@ -120,21 +152,21 @@ test("C a template loaded through ConfigStore requires its group, excludes extra
   assert.equal((await h.trace()).length, at);
 });
 
-test("C CLI rechecks version, account and positive auth, and rejects altered operations before activation", async t => {
+test("C CLI rechecks version, account and positive auth, and rejects altered operations before activation", async (t) => {
   const h = await setup(t);
   const { collect } = await h.grant();
   for (const config of [{ user: "switched" }, { version: "9.9.9" }, { auth: "false" }, { auth: false }]) {
     await h.configure(config);
     await assert.rejects(collect());
   }
-  assert.ok(!(await h.trace()).some(x => x.args[0] === "chat"));
+  assert.ok(!(await h.trace()).some((x) => x.args[0] === "chat"));
   const at = (await h.trace()).length;
   h.plugin.cli!.authProbe!.statusArgs = ["send"];
   assert.ok((await h.inspect())[0].unavailable);
   assert.equal((await h.trace()).length, at);
 });
 
-test("C changing a group setting invalidates that group without revoking independent tasks on the same account", async t => {
+test("C changing a group setting invalidates that group without revoking independent tasks on the same account", async (t) => {
   const h = await setup(t);
   const group = await h.grant();
   const tasks = await h.grant("todos");
@@ -145,7 +177,7 @@ test("C changing a group setting invalidates that group without revoking indepen
   assert.equal((await tasks.collect())[1].complete, true);
 });
 
-test("C CLI profile reassignment, hidden scope and expired authorization stop before the next command", async t => {
+test("C CLI profile reassignment, hidden scope and expired authorization stop before the next command", async (t) => {
   const h = await setup(t);
   const entry = await h.grant();
   for (const config of [{ user: "switched" }, { auth: false }]) {
@@ -155,7 +187,7 @@ test("C CLI profile reassignment, hidden scope and expired authorization stop be
     const at = (await h.trace()).length;
     await h.configure(config);
     await assert.rejects(stream.next(), /账号|授权/);
-    assert.equal((await h.trace()).slice(at).filter(row => row.args[0] === "chat").length, 0);
+    assert.equal((await h.trace()).slice(at).filter((row) => row.args[0] === "chat").length, 0);
   }
   await h.configure({ first: { messages: [{ messageId: "no-thread", createTime: noon, text: "缺群" }] } });
   const gap = (await entry.collect())[0];
@@ -163,29 +195,38 @@ test("C CLI profile reassignment, hidden scope and expired authorization stop be
   assert.equal(gap.items.length, 0);
 });
 
-test("C CLI errors, duplicate cursors, wrong scope and incomplete lists stay unread, with no untrusted switches or diagnostic disclosure", async t => {
+test("C CLI errors, duplicate cursors, wrong scope and incomplete lists stay unread, with no untrusted switches or diagnostic disclosure", async (t) => {
   const h = await setup(t);
   const { collect } = await h.grant();
   const row = { messageId: "one", text: "正式内容", createTime: noon, conversationId: "team-a" };
-  await h.configure({ first: { messages: [row, { ...row, conversationId: "other" }, { messageId: "empty" }] } });
+  await h.configure({
+    first: { messages: [row, { ...row, conversationId: "other" }, { messageId: "empty" }] },
+  });
   const partial = (await collect())[0];
   assert.equal(partial.complete, false);
   assert.equal(partial.items.length, 1);
-  await h.configure({ second: { messages: [{ ...row, messageId: "second" }], nextPageToken: "opaque-page-secret" } });
+  await h.configure({
+    second: { messages: [{ ...row, messageId: "second" }], nextPageToken: "opaque-page-secret" },
+  });
   const repeat = await collect();
   assert.equal(repeat.length, 2);
   assert.equal(repeat[1].complete, false);
   assert.match(repeat[1].gaps.join(), /重复/);
-  for (const first of [{ messages: [], hasMore: true }, { messages: [], nextPageToken: "--override" }, {}, { messages: [], partial: true }]) {
+  for (const first of [
+    { messages: [], hasMore: true },
+    { messages: [], nextPageToken: "--override" },
+    {},
+    { messages: [], partial: true },
+  ]) {
     await h.configure({ first });
     await assert.rejects(collect());
   }
-  assert.ok(!(await h.trace()).some(r => r.args.includes("--override")));
+  assert.ok(!(await h.trace()).some((r) => r.args.includes("--override")));
   await h.configure({ error: "hidden-secret" });
-  await assert.rejects(collect(), e => e instanceof Error && !e.message.includes("hidden-secret"));
+  await assert.rejects(collect(), (e) => e instanceof Error && !e.message.includes("hidden-secret"));
 });
 
-test("C CLI detail must match item, numbered pages require closure, optional metadata never fetches bodies", async t => {
+test("C CLI detail must match item, numbered pages require closure, optional metadata never fetches bodies", async (t) => {
   const h = await setup(t, true);
   const minutes = await h.grant("minutes_mine");
   assert.equal((await minutes.collect())[0].items[0].text, "完整详情");
@@ -196,21 +237,33 @@ test("C CLI detail must match item, numbered pages require closure, optional met
     assert.equal(page.items.length, 0);
   }
   await h.configure();
-  assert.ok(!(await h.trace()).some(r => r.args.includes("--other-flag")));
+  assert.ok(!(await h.trace()).some((r) => r.args.includes("--other-flag")));
   const numbered = await (await h.grant("todos")).collect();
-  assert.deepEqual(numbered.map(page => page.complete), [false, true]);
+  assert.deepEqual(
+    numbered.map((page) => page.complete),
+    [false, true]
+  );
   const group = await h.grant();
   const hints = await connectorChanges(h.runtime, group.binding, group.selected, noon, live());
   assert.equal(hints.status, "complete", hints.reason);
   assert.equal(hints.changes.length, 1);
-  assert.ok((await h.trace()).filter(r => r.args[0] === "chat").every(r => r.args.includes("--metadata-only")));
+  assert.ok(
+    (await h.trace()).filter((r) => r.args[0] === "chat").every((r) => r.args.includes("--metadata-only"))
+  );
 });
 
-test("C CLI cancellation tears down the active child, and a rejected budget cannot start another read", async t => {
+test("C CLI cancellation tears down the active child, and a rejected budget cannot start another read", async (t) => {
   const h = await setup(t);
   const entry = await h.grant();
   const count = (await h.trace()).length;
-  await assert.rejects(entry.read(live(), () => { throw new Error("budget"); }).next(), /预算/);
+  await assert.rejects(
+    entry
+      .read(live(), () => {
+        throw new Error("budget");
+      })
+      .next(),
+    /预算/
+  );
   assert.equal((await h.trace()).length, count);
   await h.configure({ hang: true });
   const controller = new AbortController();
@@ -219,32 +272,42 @@ test("C CLI cancellation tears down the active child, and a rejected budget cann
   try {
     for (let i = 0; i < 80 && !child; i++) {
       await delay(25);
-      child = (await h.trace()).find(r => r.args[0] === "chat")?.pid;
+      child = (await h.trace()).find((r) => r.args[0] === "chat")?.pid;
     }
     assert.ok(child);
-  } finally { controller.abort(); }
+  } finally {
+    controller.abort();
+  }
   await assert.rejects(attempt, /取消/);
   for (let i = 0; i < 20; i++) {
-    try { process.kill(child, 0); }
-    catch (e) { assert.equal((e as NodeJS.ErrnoException).code, "ESRCH"); return; }
+    try {
+      process.kill(child, 0);
+    } catch (e) {
+      assert.equal((e as NodeJS.ErrnoException).code, "ESRCH");
+      return;
+    }
     await delay(20);
   }
   assert.fail("cancelled CLI did not exit");
 });
 
-test("C a big CLI detail batch retains the verified subset, resumes by version and re-reads a changed detail", async t => {
+test("C a big CLI detail batch retains the verified subset, resumes by version and re-reads a changed detail", async (t) => {
   const h = await setup(t);
   const scope = await h.grant("minutes_mine");
   const core = setUp(t, [scope.binding]);
-  const run = () => core.run({ ...core.service,
-    read(b, { signal, until, known }) { return readConnector(h.runtime, b, scope.selected, until, signal, known); },
-  });
+  const run = () =>
+    core.run({
+      ...core.service,
+      read(b, { signal, until, known }) {
+        return readConnector(h.runtime, b, scope.selected, until, signal, known);
+      },
+    });
   await h.configure({ minutes: 21 });
   await run();
   const first = core.journal.coverage()[0];
   assert.equal(first.status, "partial", JSON.stringify(first));
   assert.ok(first.received > 0 && first.received < 21);
-  const details = async () => (await h.trace()).filter(r => r.args[0] === "minutes" && r.args[1] === "get");
+  const details = async () => (await h.trace()).filter((r) => r.args[0] === "minutes" && r.args[1] === "get");
   assert.equal((await details()).length, first.received);
   await run();
   const second = core.journal.coverage()[0];
@@ -258,26 +321,37 @@ test("C a big CLI detail batch retains the verified subset, resumes by version a
   assert.ok(calls.at(-1)?.args.includes("task-2"));
 });
 
-test("Historical connector review contacts the one versioned read-only detail, never repeats a listing", async t => {
+test("Historical connector review contacts the one versioned read-only detail, never repeats a listing", async (t) => {
   const h = await setup(t);
   const scope = await h.grant("minutes_mine");
-  await h.configure({ minutes:2 });
+  await h.configure({ minutes: 2 });
   const [page] = await scope.collect();
   const original = page.items[0];
   const { object, version, when, text, stamp } = original;
   const { source, fingerprint } = scope.binding;
   assert.ok(stamp);
-  const target = { source, object, version, when, stamp, start:0, end:text.length, detailId:"task-0",
-    digest:hash(text), origin:key(source,fingerprint,object,version) };
-  const run = (input=target) => historicalConnector(h.runtime,scope.binding,scope.selected,input,noon,live());
+  const target = {
+    source,
+    object,
+    version,
+    when,
+    stamp,
+    start: 0,
+    end: text.length,
+    detailId: "task-0",
+    digest: hash(text),
+    origin: key(source, fingerprint, object, version),
+  };
+  const run = (input = target) =>
+    historicalConnector(h.runtime, scope.binding, scope.selected, input, noon, live());
   const n = (await h.trace()).length;
   const verified = await run();
-  assert.equal(verified.text,text);
-  assert.equal(verified.version,version);
-  await assert.rejects(run({...target,detailId:"task-1"}));
-  await h.configure({ minutes:2,replace:"task-0" });
+  assert.equal(verified.text, text);
+  assert.equal(verified.version, version);
+  await assert.rejects(run({ ...target, detailId: "task-1" }));
+  await h.configure({ minutes: 2, replace: "task-0" });
   await assert.rejects(run());
-  const calls = (await h.trace()).slice(n).filter(r=>r.args[0] === "minutes");
-  assert.equal(calls.length,2);
-  assert.ok(calls.every(r=>r.args[1]==="get" && r.args.includes("task-0")));
+  const calls = (await h.trace()).slice(n).filter((r) => r.args[0] === "minutes");
+  assert.equal(calls.length, 2);
+  assert.ok(calls.every((r) => r.args[1] === "get" && r.args.includes("task-0")));
 });

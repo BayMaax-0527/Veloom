@@ -20,7 +20,7 @@ test("resolveSteadyThumbUpdate preserves in-flight animate flag when ResizeObser
     76,
     88,
     true,
-    true,
+    true
   );
   assert.deepEqual(afterSwitch, { x: 76, w: 88, visible: true, animate: true });
 
@@ -32,15 +32,15 @@ test("resolveSteadyThumbUpdate preserves in-flight animate flag when ResizeObser
 test("shouldStartCrossRemountGlide activates only when a different active item remounts with valid width", () => {
   assert.equal(
     shouldStartCrossRemountGlide({ x: 0, w: 88, activeId: "marketplace", scrollLeft: 0 }, "skills"),
-    true,
+    true
   );
   assert.equal(
     shouldStartCrossRemountGlide({ x: 0, w: 88, activeId: "skills", scrollLeft: 0 }, "skills"),
-    false,
+    false
   );
   assert.equal(
     shouldStartCrossRemountGlide({ x: 0, w: 0, activeId: "marketplace", scrollLeft: 0 }, "skills"),
-    false,
+    false
   );
   assert.equal(shouldStartCrossRemountGlide(undefined, "skills"), false);
 });
@@ -48,7 +48,10 @@ test("shouldStartCrossRemountGlide activates only when a different active item r
 test("ViewFilterStrip guards pending cross-remount entry glides against ResizeObserver and uses layout unmount capture", async () => {
   const src = await readFile("packages/ui/src/components/ViewFilterStrip.tsx", "utf8");
   assert.match(src, /if \(!shouldAnimate && pendingEntryRef\.current !== null\) \{\s*return;\s*\}/);
-  assert.match(src, /useLayoutEffect\(\(\) => \{\s*return \(\) => \{[\s\S]*lastThumbByGroup\.set\(storageKey/);
+  assert.match(
+    src,
+    /useLayoutEffect\(\(\) => \{\s*return \(\) => \{[\s\S]*lastThumbByGroup\.set\(storageKey/
+  );
   assert.doesNotMatch(src, /\buseEffect\b/);
 });
 
@@ -62,6 +65,10 @@ test("All top-bar mode switchers across Office, Code, Changes, and Artifacts use
   for (const file of files) {
     const src = await readFile(file, "utf8");
     assert.match(src, /<ViewFilterStrip\b/, `${file} should use ViewFilterStrip`);
-    assert.doesNotMatch(src, /className="vl-capsule-tab"/, `${file} should not retain static vl-capsule-tab switchers`);
+    assert.doesNotMatch(
+      src,
+      /className="vl-capsule-tab"/,
+      `${file} should not retain static vl-capsule-tab switchers`
+    );
   }
 });

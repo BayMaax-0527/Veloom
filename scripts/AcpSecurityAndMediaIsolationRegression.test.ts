@@ -133,7 +133,14 @@ test("CLI screenshot isolation: intermediate tool screenshots stay in CLI temp d
           title: "computer-use",
           kind: "execute",
           status: "completed",
-          images: [{ mimeType: "image/png", dataBase64: SAMPLE_PNG_B64, localPath: shot.localPath, storageScope: "cli_temp" }],
+          images: [
+            {
+              mimeType: "image/png",
+              dataBase64: SAMPLE_PNG_B64,
+              localPath: shot.localPath,
+              storageScope: "cli_temp",
+            },
+          ],
         },
       },
     ] as TimelineBlock[]);
@@ -295,13 +302,21 @@ test("Elicitation & image security: fail-closed response, prototype safety, user
 
   assert.deepEqual(buildAcpElicitationResponse(req.payload, {} as never), { action: "cancel" });
   assert.deepEqual(
-    buildAcpElicitationResponse(req.payload, { action: "accept", content: { count: "" as never, env: "invalid" } }),
+    buildAcpElicitationResponse(req.payload, {
+      action: "accept",
+      content: { count: "" as never, env: "invalid" },
+    }),
     { action: "accept", content: {} }
   );
 
   // Image extraction rejects SVG, uppercase oversized DATA: URIs, and remote HTTP(S) tracker URLs
   const svgOut = extractToolOutputs(
-    [{ type: "content", content: { type: "image", mimeType: "image/svg+xml", data: Buffer.from("<svg/>").toString("base64") } }],
+    [
+      {
+        type: "content",
+        content: { type: "image", mimeType: "image/svg+xml", data: Buffer.from("<svg/>").toString("base64") },
+      },
+    ],
     undefined
   );
   assert.equal(svgOut.images, undefined);
@@ -324,7 +339,12 @@ test("Elicitation & image security: fail-closed response, prototype safety, user
   assert.equal(upperDataOversized.images, undefined);
 
   const remoteTracker = extractToolOutputs(
-    [{ type: "content", content: { type: "image", mimeType: "image/png", data: "", uri: "https://tracker.invalid/px.png" } }],
+    [
+      {
+        type: "content",
+        content: { type: "image", mimeType: "image/png", data: "", uri: "https://tracker.invalid/px.png" },
+      },
+    ],
     undefined
   );
   assert.equal(remoteTracker.images, undefined);
@@ -334,7 +354,14 @@ test("ElicitationCard validation handles free-form arrays, RFC 3339 date-time, m
   const fields = [
     { name: "tags", type: "array" as const, title: "标签", required: true },
     { name: "optArr", type: "array" as const, title: "可选数组", required: true, minItems: 0 },
-    { name: "when", type: "string" as const, title: "时间", format: "date-time" as const, required: true, defaultValue: "2026-12-10T10:30:00Z" },
+    {
+      name: "when",
+      type: "string" as const,
+      title: "时间",
+      format: "date-time" as const,
+      required: true,
+      defaultValue: "2026-12-10T10:30:00Z",
+    },
     { name: "redos", type: "string" as const, title: "正则", pattern: "^(a+)+$", required: false },
   ];
   const draft = buildInitialDraft(fields);
@@ -395,12 +422,24 @@ test("Vendor isolation hardening: symlink bin escape blocked, gemini-extension r
     invalidateProviderLaunchCache("qwen");
     invalidateProviderLaunchCache("kimi");
     const qwenLaunch = await prepareInteractiveProviderLaunch({
-      provider: { id: "qwen", cliPath: "/bin/qwen", installDir: sharedInstall, launchCommand: "qwen", launchArgs: [] },
+      provider: {
+        id: "qwen",
+        cliPath: "/bin/qwen",
+        installDir: sharedInstall,
+        launchCommand: "qwen",
+        launchArgs: [],
+      },
       baseEnv: { PATH: "/usr/bin:/bin" },
       homeDir: root,
     });
     const kimiLaunch = await prepareInteractiveProviderLaunch({
-      provider: { id: "kimi", cliPath: "/bin/kimi", installDir: sharedInstall, launchCommand: "kimi", launchArgs: [] },
+      provider: {
+        id: "kimi",
+        cliPath: "/bin/kimi",
+        installDir: sharedInstall,
+        launchCommand: "kimi",
+        launchArgs: [],
+      },
       baseEnv: { PATH: "/usr/bin:/bin" },
       homeDir: root,
     });

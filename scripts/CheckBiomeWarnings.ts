@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
  * Burned down from 800 -> 510 in Wave 5 (noUnusedImports, useImportType, and
  * useButtonType promoted to hard errors in biome.json).
  */
-export const MAX_BIOME_WARNINGS_BASELINE = 510;
+export const MAX_BIOME_WARNINGS_BASELINE = 505;
 
 export interface BiomeWarningReport {
   warnings: number;
@@ -56,8 +56,7 @@ export function checkBiomeWarnings(
   };
 }
 
-const isMainEntry =
-  process.argv[1] && resolve(process.argv[1]) === resolve(fileURLToPath(import.meta.url));
+const isMainEntry = process.argv[1] && resolve(process.argv[1]) === resolve(fileURLToPath(import.meta.url));
 
 if (isMainEntry) {
   const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");

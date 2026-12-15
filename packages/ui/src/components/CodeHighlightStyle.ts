@@ -4,10 +4,18 @@ import { tags } from "@lezer/highlight";
 
 /** Veloom 统一语法高亮：颜色全部取自 ThemeTokens.css 的 --vl-syn-*，随亮/暗主题自动切换。 */
 export const veloomHighlightStyle = HighlightStyle.define([
-  { tag: [tags.keyword, tags.modifier, tags.operatorKeyword], color: "var(--vl-syn-keyword)", fontWeight: "500" },
+  {
+    tag: [tags.keyword, tags.modifier, tags.operatorKeyword],
+    color: "var(--vl-syn-keyword)",
+    fontWeight: "500",
+  },
   { tag: [tags.string, tags.special(tags.string), tags.attributeValue], color: "var(--vl-syn-string)" },
   { tag: [tags.number, tags.bool, tags.null, tags.atom], color: "var(--vl-syn-number)" },
-  { tag: [tags.comment, tags.lineComment, tags.blockComment, tags.docComment], color: "var(--vl-syn-comment)", fontStyle: "italic" },
+  {
+    tag: [tags.comment, tags.lineComment, tags.blockComment, tags.docComment],
+    color: "var(--vl-syn-comment)",
+    fontStyle: "italic",
+  },
   { tag: [tags.typeName, tags.className, tags.namespace, tags.tagName], color: "var(--vl-syn-type)" },
   { tag: [tags.function(tags.variableName), tags.function(tags.propertyName)], color: "var(--vl-syn-fn)" },
   { tag: [tags.propertyName, tags.attributeName], color: "var(--vl-syn-prop)" },

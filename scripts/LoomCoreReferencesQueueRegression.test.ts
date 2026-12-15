@@ -12,7 +12,10 @@ const generic = "请结合所选脉络，梳理下一步。";
 const expected = { projectId: "p", providerId: "antigravity", modelId: null, scopeRevision: 7 };
 
 async function queue(h: Chat) {
-  await act(async () => { h.app.setInput(written); h.app.setAttachments([note, file]); });
+  await act(async () => {
+    h.app.setInput(written);
+    h.app.setAttachments([note, file]);
+  });
   await act(async () => h.app.chatMemory.enqueueFollowUp());
   return h.app.chatMemory.activeQueuedItems[0];
 }
@@ -29,27 +32,44 @@ async function declineLater(h: Chat, inline = false) {
     }
   });
   let fail!: () => void;
-  h.api.chat.send = () => new Promise(resolve => { fail = () => resolve({ ok: false }); });
+  h.api.chat.send = () =>
+    new Promise((resolve) => {
+      fail = () => resolve({ ok: false });
+    });
   let pending!: Promise<void>;
-  await act(async () => { pending = h.app.actions.handleSend(inline); });
-  return () => act(async () => { fail(); await pending; });
+  await act(async () => {
+    pending = h.app.actions.handleSend(inline);
+  });
+  return () =>
+    act(async () => {
+      fail();
+      await pending;
+    });
 }
 
-test("An IPC rejection retires a queued matter even after a later ordinary turn", async t => {
+test("An IPC rejection retires a queued matter even after a later ordinary turn", async (t) => {
   const h = await mount(t);
   await queue(h);
   const original = h.api.chat.send;
-  h.api.chat.send = async (...args) => { await original(...args); return { ok: false }; };
+  h.api.chat.send = async (...args) => {
+    await original(...args);
+    return { ok: false };
+  };
   await release(h);
   h.api.chat.send = original;
   await act(async () => h.app.setInput("普通问候"));
   await act(async () => h.app.actions.handleSend());
   await release(h);
-  assert.deepEqual(h.sent.map(x => x.text), [written.trim(), "普通问候"]);
+  assert.deepEqual(
+    h.sent.map((x) => x.text),
+    [written.trim(), "普通问候"]
+  );
   assert.deepEqual(h.targets, [expected, undefined]);
   const [review] = h.app.chatMemory.activeQueuedItems;
   assert.deepEqual(review.attachments, [file]);
-  const markup = renderToStaticMarkup(createElement(ComposerFollowUpQueue, { items: [review], onEdit: noop, onRemove: noop }));
+  const markup = renderToStaticMarkup(
+    createElement(ComposerFollowUpQueue, { items: [review], onEdit: noop, onRemove: noop })
+  );
   assert.match(markup, /重新选择脉络/);
   assert.doesNotMatch(markup, /将依次自动发送/);
   await act(async () => h.app.chatMemory.editQueuedFollowUp(review));
@@ -58,7 +78,7 @@ test("An IPC rejection retires a queued matter even after a later ordinary turn"
 });
 
 for (const cause of ["revoked", "access changed", "disabled", "model changed"]) {
-  test("A queued matter cannot resume after " + cause + " even with the same ID", async t => {
+  test("A queued matter cannot resume after " + cause + " even with the same ID", async (t) => {
     const h = await mount(t);
     const old = await queue(h);
     await act(async () => h.app.setActiveSessionId("b"));
@@ -66,7 +86,9 @@ for (const cause of ["revoked", "access changed", "disabled", "model changed"]) 
     if (cause === "access changed") h.access.revision++;
     if (cause === "disabled") h.access.enabled = false;
     if (cause === "model changed") {
-      await act(async () => h.app.setSessions(prev => prev.map(s => s.id === "a" ? { ...s, modelId: "other" } : s)));
+      await act(async () =>
+        h.app.setSessions((prev) => prev.map((s) => (s.id === "a" ? { ...s, modelId: "other" } : s)))
+      );
     }
     await act(async () => h.app.loom.refreshLoom2State());
     h.docs[0] = { ...doc, revision: 3, title: "同号的新事项" };
@@ -87,7 +109,7 @@ for (const cause of ["revoked", "access changed", "disabled", "model changed"]) 
   });
 }
 
-test("A paused automatic suggestion keeps neither its words nor an ID and never stalls later valid items", async t => {
+test("A paused automatic suggestion keeps neither its words nor an ID and never stalls later valid items", async (t) => {
   const h = await mount(t);
   await act(async () => h.app.insertChatPrompt(generic, note));
   await act(async () => h.app.chatMemory.enqueueFollowUp());
@@ -96,40 +118,53 @@ test("A paused automatic suggestion keeps neither its words nor an ID and never 
   await act(async () => h.app.setInput("只发送这一条"));
   await act(async () => h.app.chatMemory.enqueueFollowUp());
   await release(h);
-  assert.deepEqual(h.sent.map(item => item.text), ["只发送这一条"]);
+  assert.deepEqual(
+    h.sent.map((item) => item.text),
+    ["只发送这一条"]
+  );
   assert.doesNotMatch(JSON.stringify(h.app.chatMemory.activeQueuedItems), /请结合所选脉络|loom2:x|样本内部/);
 });
 
 for (const inline of [false, true]) {
   for (const change of ["session", "project"]) {
-    test((inline ? "Quick" : "Main") + " rejection restores exact writing to its owner after a " + change + " switch", async t => {
-      const h = await mount(t);
-      const reject = await declineLater(h, inline);
-      const read = () => inline ? h.app.quickInput : h.app.input;
-      const write = (value: string) => inline ? h.app.setQuickInput(value) : h.app.setInput(value);
-      const away = () => act(async () => {
-        if (change === "session") h.app.setActiveSessionId("b");
-        else h.app.setActiveProjectId("q");
-      });
-      await away();
-      await act(async () => write("其他会话中写的"));
-      await reject();
-      assert.equal(read(), "其他会话中写的");
-      assert.equal(h.app.chatMemory.activeQueuedItems.length, 0);
-      await act(async () => {
-        if (change === "session") h.app.setActiveSessionId("a");
-        else { h.app.pendingJumpSessionIdRef.current = "a"; h.app.setActiveProjectId("p"); }
-      });
-      assert.equal(read(), written);
-      assert.equal(h.app.attachments.length + h.app.quickAttachments.length + h.app.quickSources.length, 0);
-      assert.doesNotMatch(JSON.stringify([...h.storage]), /样本内部|loom2:x/);
-      await away();
-      assert.equal(read(), "其他会话中写的");
-    });
+    test(
+      (inline ? "Quick" : "Main") +
+        " rejection restores exact writing to its owner after a " +
+        change +
+        " switch",
+      async (t) => {
+        const h = await mount(t);
+        const reject = await declineLater(h, inline);
+        const read = () => (inline ? h.app.quickInput : h.app.input);
+        const write = (value: string) => (inline ? h.app.setQuickInput(value) : h.app.setInput(value));
+        const away = () =>
+          act(async () => {
+            if (change === "session") h.app.setActiveSessionId("b");
+            else h.app.setActiveProjectId("q");
+          });
+        await away();
+        await act(async () => write("其他会话中写的"));
+        await reject();
+        assert.equal(read(), "其他会话中写的");
+        assert.equal(h.app.chatMemory.activeQueuedItems.length, 0);
+        await act(async () => {
+          if (change === "session") h.app.setActiveSessionId("a");
+          else {
+            h.app.pendingJumpSessionIdRef.current = "a";
+            h.app.setActiveProjectId("p");
+          }
+        });
+        assert.equal(read(), written);
+        assert.equal(h.app.attachments.length + h.app.quickAttachments.length + h.app.quickSources.length, 0);
+        assert.doesNotMatch(JSON.stringify([...h.storage]), /样本内部|loom2:x/);
+        await away();
+        assert.equal(read(), "其他会话中写的");
+      }
+    );
   }
 }
 
-test("A rejected request cannot attach to or overwrite later user input", async t => {
+test("A rejected request cannot attach to or overwrite later user input", async (t) => {
   const h = await mount(t);
   const reject = await declineLater(h);
   await act(async () => h.app.setInput("后来写的"));
@@ -145,7 +180,7 @@ test("A rejected request cannot attach to or overwrite later user input", async 
   assert.equal(h.app.input, "后来写的\n" + written);
 });
 
-test("An authorization lost and restored in flight never revives the old selection", async t => {
+test("An authorization lost and restored in flight never revives the old selection", async (t) => {
   const h = await mount(t);
   const reject = await declineLater(h);
   h.docs.length = 0;
@@ -157,7 +192,7 @@ test("An authorization lost and restored in flight never revives the old selecti
   assert.deepEqual(h.app.attachments, []);
 });
 
-test("An authorization change retires inactive drafts and stale callbacks even if the ID remains visible", async t => {
+test("An authorization change retires inactive drafts and stale callbacks even if the ID remains visible", async (t) => {
   const h = await mount(t);
   await act(async () => h.app.insertChatPrompt(generic, note));
   const old = h.app;
@@ -165,52 +200,88 @@ test("An authorization change retires inactive drafts and stale callbacks even i
   h.access.revision++;
   await act(async () => h.app.loom.refreshLoom2State());
   await act(async () => h.app.setActiveSessionId("a"));
-  await act(async () => { old.chatMemory.enqueueFollowUp(); await old.actions.handleSend(); });
+  await act(async () => {
+    old.chatMemory.enqueueFollowUp();
+    await old.actions.handleSend();
+  });
   assert.equal(h.app.input, "");
   assert.deepEqual(h.app.attachments, []);
   assert.deepEqual(h.sent, []);
   assert.deepEqual(h.app.chatMemory.activeQueuedItems, []);
 });
 
-test("Queued, main, quick and newly created sessions bind the selected provider, model and authorization", async t => {
+test("Queued, main, quick and newly created sessions bind the selected provider, model and authorization", async (t) => {
   const h = await mount(t);
   await queue(h);
   await release(h);
-  await act(async () => h.app.setSessions(prev => prev.map(s => s.id === "a" ? { ...s, modelId: "chosen" } : s)));
+  await act(async () =>
+    h.app.setSessions((prev) => prev.map((s) => (s.id === "a" ? { ...s, modelId: "chosen" } : s)))
+  );
   await act(async () => h.app.insertChatPrompt(generic, note));
   await act(async () => h.app.actions.handleSend());
-  await act(async () => { h.app.setQuickInput("快捷"); h.app.setQuickAttachments([note]); });
+  await act(async () => {
+    h.app.setQuickInput("快捷");
+    h.app.setQuickAttachments([note]);
+  });
   await act(async () => h.app.actions.handleSend(true));
   await act(async () => h.app.setActiveSessionId(null));
   await act(async () => h.app.insertChatPrompt(generic, note));
   await act(async () => h.app.actions.handleSend());
-  assert.deepEqual(h.targets, [expected, { ...expected, modelId: "chosen" }, { ...expected, modelId: "chosen" }, expected]);
+  assert.deepEqual(h.targets, [
+    expected,
+    { ...expected, modelId: "chosen" },
+    { ...expected, modelId: "chosen" },
+    expected,
+  ]);
 });
 
-test("A late fork from another project cannot replace the active destination of a matter", async t => {
+test("A late fork from another project cannot replace the active destination of a matter", async (t) => {
   const h = await mount(t);
   const fork = await h.api.sessions.forkFromMessage();
   const list = h.api.sessions.list;
-  h.api.sessions.list = async id => id === "p" ? [...await list(id), fork] : list(id);
+  h.api.sessions.list = async (id) => (id === "p" ? [...(await list(id)), fork] : list(id));
   let complete!: () => void;
-  h.api.sessions.forkFromMessage = () => new Promise(resolve => { complete = () => resolve(fork); });
+  h.api.sessions.forkFromMessage = () =>
+    new Promise((resolve) => {
+      complete = () => resolve(fork);
+    });
   let pending!: Promise<void>;
-  await act(async () => { pending = h.app.actions.handleForkFromMessage("m"); });
+  await act(async () => {
+    pending = h.app.actions.handleForkFromMessage("m");
+  });
   await act(async () => h.app.setActiveProjectId("q"));
-  await act(async () => { complete(); await pending; });
+  await act(async () => {
+    complete();
+    await pending;
+  });
   await act(async () => h.app.insertChatPrompt(generic, note));
   await act(async () => h.app.actions.handleSend());
-  assert.deepEqual(h.sent.map(x => x.id), ["c"]);
+  assert.deepEqual(
+    h.sent.map((x) => x.id),
+    ["c"]
+  );
   assert.equal(h.app.activeProjectId, "q");
   assert.equal(h.app.activeSession?.projectId, "q");
 });
 
-test("The visible engine default is bound for a null-model session and the queue", async t => {
+test("The visible engine default is bound for a null-model session and the queue", async (t) => {
   const h = await mount(t);
-  const loadConfig = () => act(async () => h.emit({ type: "config_updated", sessionId: "a", config: {
-    providerId: "antigravity", currentModelId: "default-model", modelConfigId: null, models: [],
-    thoughtConfigId: null, currentThoughtLevel: null, thoughtLevels: [],
-  } }));
+  const loadConfig = () =>
+    act(async () =>
+      h.emit({
+        type: "config_updated",
+        sessionId: "a",
+        config: {
+          providerId: "antigravity",
+          currentModelId: "default-model",
+          modelConfigId: null,
+          models: [],
+          thoughtConfigId: null,
+          currentThoughtLevel: null,
+          thoughtLevels: [],
+        },
+      })
+    );
   await loadConfig();
   await queue(h);
   await act(async () => h.app.setActiveSessionId("b"));
@@ -220,12 +291,18 @@ test("The visible engine default is bound for a null-model session and the queue
   assert.equal(h.app.currentProviderConfig?.currentModelId, "default-model");
   await act(async () => h.app.insertChatPrompt(generic, note));
   await act(async () => h.app.actions.handleSend());
-  assert.deepEqual(h.targets, [1, 2].map(() => ({ ...expected, modelId: "default-model" })));
+  assert.deepEqual(
+    h.targets,
+    [1, 2].map(() => ({ ...expected, modelId: "default-model" }))
+  );
 });
 
-test("A failed matter with an ordinary attachment cannot copy the file to another project", async t => {
+test("A failed matter with an ordinary attachment cannot copy the file to another project", async (t) => {
   const h = await mount(t);
-  await act(async () => { h.app.setInput(written); h.app.setAttachments([note, file]); });
+  await act(async () => {
+    h.app.setInput(written);
+    h.app.setAttachments([note, file]);
+  });
   h.api.chat.send = async () => ({ ok: false });
   await act(async () => h.app.actions.handleSend());
   assert.equal(h.app.attachments.length, 2);
@@ -235,27 +312,41 @@ test("A failed matter with an ordinary attachment cannot copy the file to anothe
   h.app.pendingJumpSessionIdRef.current = "a";
   await act(async () => h.app.setActiveProjectId("p"));
   assert.equal(h.app.input, written);
-  assert.deepEqual(h.app.attachments.map(a => a.id), [note.id, file.id]);
+  assert.deepEqual(
+    h.app.attachments.map((a) => a.id),
+    [note.id, file.id]
+  );
 });
 
-test("A delayed session creation cannot erase writing added before IPC", async t => {
+test("A delayed session creation cannot erase writing added before IPC", async (t) => {
   const h = await mount(t);
   await act(async () => h.app.setActiveSessionId(null));
-  await act(async () => { h.app.setInput(written); h.app.setAttachments([note]); });
+  await act(async () => {
+    h.app.setInput(written);
+    h.app.setAttachments([note]);
+  });
   const created = await h.api.sessions.create("p");
   let create!: () => void;
-  h.api.sessions.create = () => new Promise(resolve => { create = () => resolve(created); });
+  h.api.sessions.create = () =>
+    new Promise((resolve) => {
+      create = () => resolve(created);
+    });
   let pending!: Promise<void>;
   h.api.chat.send = async () => ({ ok: false });
-  await act(async () => { pending = h.app.actions.handleSend(); });
+  await act(async () => {
+    pending = h.app.actions.handleSend();
+  });
   await act(async () => h.app.setInput("新写的要求"));
-  await act(async () => { create(); await pending; });
+  await act(async () => {
+    create();
+    await pending;
+  });
   assert.equal(h.app.input, written);
   await act(async () => h.app.setActiveSessionId(null));
   assert.equal(h.app.input, "新写的要求");
 });
 
-test("Queued failures after turn_started are never shown as pending drafts", async t => {
+test("Queued failures after turn_started are never shown as pending drafts", async (t) => {
   const h = await mount(t);
   await queue(h);
   h.api.chat.send = async () => {
@@ -267,7 +358,7 @@ test("Queued failures after turn_started are never shown as pending drafts", asy
   assert.equal(h.app.input, "");
 });
 
-test("An invalid scope revision never grants a direct or a queued selection", async t => {
+test("An invalid scope revision never grants a direct or a queued selection", async (t) => {
   const h = await mount(t);
   h.access.revision = -1;
   await act(async () => h.app.loom.refreshLoom2State());
@@ -280,7 +371,7 @@ test("An invalid scope revision never grants a direct or a queued selection", as
   assert.equal(h.app.attachments.length, 0);
 });
 
-test("A preflight refusal rechecks a revoked grant even before the renderer notification arrives", async t => {
+test("A preflight refusal rechecks a revoked grant even before the renderer notification arrives", async (t) => {
   const h = await mount(t);
   await act(async () => h.app.insertChatPrompt(generic, note));
   h.api.chat.send = async () => {
@@ -294,28 +385,34 @@ test("A preflight refusal rechecks a revoked grant even before the renderer noti
 });
 
 test("The preload bridge passes a target only on explicit matter sends", async () => {
-  const fixture = "data:text/javascript," + encodeURIComponent(`
+  const fixture =
+    "data:text/javascript," +
+    encodeURIComponent(`
     export let api;
     export const calls = [];
     export const contextBridge = { exposeInMainWorld: (_key, value) => { api = value; } };
     export const webUtils = {}, ipcRenderer = { invoke: async (...args) => calls.push(args) };
   `);
-  const hooks = registerHooks({ resolve(name, context, next) {
-    return name === "electron" ? { url: fixture, shortCircuit: true } : next(name, context);
-  } });
+  const hooks = registerHooks({
+    resolve(name, context, next) {
+      return name === "electron" ? { url: fixture, shortCircuit: true } : next(name, context);
+    },
+  });
   try {
     await import("../apps/desktop/src/Preload.js");
-    const { api, calls } = await import(fixture) as { api: typeof window.veloom; calls: unknown[][] };
+    const { api, calls } = (await import(fixture)) as { api: typeof window.veloom; calls: unknown[][] };
     await api.chat.send("a", written, [note], expected);
     await api.chat.send("b", "普通消息", [file]);
     assert.deepEqual(calls, [
       ["veloom:chat:send", "a", written, [note], expected],
       ["veloom:chat:send", "b", "普通消息", [file]],
     ]);
-  } finally { hooks.deregister(); }
+  } finally {
+    hooks.deregister();
+  }
 });
 
-test("The project switch does not replace a non-first conversation with the prior project's session ID", async t => {
+test("The project switch does not replace a non-first conversation with the prior project's session ID", async (t) => {
   const h = await mount(t);
   await act(async () => h.app.setActiveSessionId("b"));
   const reject = await declineLater(h);
@@ -329,21 +426,23 @@ test("The project switch does not replace a non-first conversation with the prio
   assert.equal(h.app.activeSessionId, "c");
   assert.equal(h.app.input, "");
 });
-test("A queued reference keeps the selected API instance until release, unrelated changes do not pause it", async t => {
+test("A queued reference keeps the selected API instance until release, unrelated changes do not pause it", async (t) => {
   const h = await mount(t);
-  const update = async (mine:string,other:string) => {
-    Object.assign(h.access,{chatInstances:{"api:test":mine,"api:other":other}});
+  const update = async (mine: string, other: string) => {
+    Object.assign(h.access, { chatInstances: { "api:test": mine, "api:other": other } });
     await act(async () => h.app.loom.refreshLoom2State());
   };
-  await act(async () => h.app.setSessions(s => s.map(v => v.id === "a" ? {...v,providerId:"api:test"} : v)));
-  await update("first","x");
+  await act(async () =>
+    h.app.setSessions((s) => s.map((v) => (v.id === "a" ? { ...v, providerId: "api:test" } : v)))
+  );
+  await update("first", "x");
   await queue(h);
-  await update("first","y");
+  await update("first", "y");
   await release(h);
-  assert.equal(h.targets[0]?.instanceId,"first");
+  assert.equal(h.targets[0]?.instanceId, "first");
   await queue(h);
-  await update("second","y");
+  await update("second", "y");
   await release(h);
-  assert.equal(h.sent.length,1);
-  assert.deepEqual(h.app.chatMemory.activeQueuedItems[0].attachments,[file]);
+  assert.equal(h.sent.length, 1);
+  assert.deepEqual(h.app.chatMemory.activeQueuedItems[0].attachments, [file]);
 });

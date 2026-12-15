@@ -1,10 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import {
-  Blocks,
-  Compass,
-  Sparkles,
-  Terminal,
-} from "lucide-react";
+import { Blocks, Compass, Sparkles, Terminal } from "lucide-react";
 import type {
   MarketplacePluginItem,
   McpServerConfig,
@@ -96,8 +91,7 @@ export function matchesEngineScope(
   return scope === activeProviderId;
 }
 
-const SAFE_AVATAR_URL =
-  /^(?:https?:\/\/|data:image\/(?:png|jpeg|jpg|webp|svg\+xml|gif|x-icon);base64,)/i;
+const SAFE_AVATAR_URL = /^(?:https?:\/\/|data:image\/(?:png|jpeg|jpg|webp|svg\+xml|gif|x-icon);base64,)/i;
 
 function isGoogleFaviconPlaceholder(url: string, img: HTMLImageElement): boolean {
   return (

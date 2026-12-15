@@ -91,7 +91,10 @@ export function buildSanitizedDiagnosticsMarkdown(params: {
     `- 已管理本地空间数：${params.projectCount}`,
     "",
     "## AI 引擎就绪状态",
-    ...params.providersSummary.map((p) => `- ${p.id}: ${p.ready ? "就绪" : "未就绪"}${p.detail ? ` (${redactSensitiveText(p.detail)})` : ""}`),
+    ...params.providersSummary.map(
+      (p) =>
+        `- ${p.id}: ${p.ready ? "就绪" : "未就绪"}${p.detail ? ` (${redactSensitiveText(p.detail)})` : ""}`
+    ),
     "",
     "## MCP 连接器概览（已脱敏）",
     ...(params.mcpSummary.length
@@ -101,7 +104,8 @@ export function buildSanitizedDiagnosticsMarkdown(params: {
     "## 通用邮箱状态（已脱敏）",
     ...(params.mailSummary.length
       ? params.mailSummary.map(
-          (m) => `- ${m.name} enabled=${m.enabled} hasPassword=${m.hasPassword}${m.lastError ? ` error=${redactSensitiveText(m.lastError)}` : ""}`
+          (m) =>
+            `- ${m.name} enabled=${m.enabled} hasPassword=${m.hasPassword}${m.lastError ? ` error=${redactSensitiveText(m.lastError)}` : ""}`
         )
       : ["- 暂无"]),
     ...(params.workerHealth

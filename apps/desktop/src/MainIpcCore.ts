@@ -1,6 +1,7 @@
+import { registerCoreSettingsIpc } from "./MainIpcSettings.js";
 import { mkdir, realpath, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
-import { dialog, nativeTheme, shell } from "electron";
+import { dialog } from "electron";
 import { z } from "zod";
 import {
   buildApiProviderInfo,
@@ -18,43 +19,37 @@ import { createTextFile, isExistingFile } from "../../../packages/shared/src/Pro
 import type {
   AcpProviderId,
   ApiProviderProfile,
-  AppPreferencesPatch,
-  PermissionPolicy,
   PromptAttachment,
   ProviderConfigState,
   ProviderId,
-  ThemePreference,
 } from "../../../packages/shared/src/Types.js";
 import { applyAcpMode, probeProviderConfig } from "./MainAcpSession.js";
-import { invalidateProviderLaunchCache } from "./AcpProviderLaunchRegistry.js";
-import { warmAllReadyProvidersSilently } from "./AcpProviderLaunchSync.js";
-import { invalidateProviderMentionCache, listProviderMentionContext } from "./ProviderMentionContext.js";
+import { listProviderMentionContext } from "./ProviderMentionContext.js";
 import { detectDesktopAcpProviders } from "./MainIpcCliAgents.js";
 import { registerSearchAndUsageIpc } from "./MainIpcSearchUsage.js";
 import { registerUsabilityIpc } from "./MainIpcUsability.js";
 import {
-  applyPreferencesSideEffects,
-  prepareGlobalShortcut,
   assertInsideProject,
   buildCliSpawnEnv,
   bumpSessionRevision,
   clearTurnPermissions,
-  closeAllLiveSessions,
   closeLiveSession,
   electronFetch,
   sendEvent,
   notifyLoom2Updated,
   type MainRuntime,
-  testNetworkProxy,
 } from "./MainRuntime.js";
 import { cleanupSessionCliScreenshots } from "./CliToolMediaStore.js";
 import { executeChatTurn } from "./MainTurnExecution.js";
-import { syncQuickCaptureWindowTheme } from "./QuickCaptureWindow.js";
 import { compactSessionHistory } from "./SettingsSystemIpc.js";
 import { coreProvider, observeChatInstances, sameCorePlanCredentials } from "./CoreProvider.js";
 import { createScopedIpcRegistrar } from "./SecureIpc.js";
 
-async function runSessionConfigUpdate<T>(rt: MainRuntime, sessionId: string, update: () => Promise<T>): Promise<T> {
+async function runSessionConfigUpdate<T>(
+  rt: MainRuntime,
+  sessionId: string,
+  update: () => Promise<T>
+): Promise<T> {
   const previous = rt.sessionConfigUpdates.get(sessionId);
   const pending = previous ? previous.catch(() => undefined).then(update) : update();
   rt.sessionConfigUpdates.set(sessionId, pending);
@@ -80,42 +75,44 @@ export function registerCoreIpc(rt: MainRuntime): void {
     return [...acpProviders, ...apiProfiles.map(buildApiProviderInfo)];
   });
 
+  handle("veloom:providers:testCli", async (_e, providerId: AcpProviderId, customPath?: string | null) => {
+    const effectivePath =
+      customPath !== undefined && customPath !== null
+        ? customPath
+        : (rt.cachedPreferences.cliOverrides[providerId]?.cliPath ?? null);
+    const dynamicRecipes = await rt.cliAgentInstaller.loadCachedDynamicRecipes();
+    return testSingleCliProvider(
+      providerId,
+      rt.appRoot,
+      effectivePath,
+      buildCliSpawnEnv(effectivePath, rt.cliAgentInstaller.getSearchDirs()),
+      {
+        cliOverrides: rt.cachedPreferences.cliOverrides,
+        extraSearchDirs: rt.cliAgentInstaller.getSearchDirs(),
+        dynamicRecipes,
+      }
+    );
+  });
+
   handle(
-    "veloom:providers:testCli",
-    async (_e, providerId: AcpProviderId, customPath?: string | null) => {
-      const effectivePath =
-        customPath !== undefined && customPath !== null
-          ? customPath
-          : rt.cachedPreferences.cliOverrides[providerId]?.cliPath ?? null;
-      const dynamicRecipes = await rt.cliAgentInstaller.loadCachedDynamicRecipes();
-      return testSingleCliProvider(
-        providerId,
-        rt.appRoot,
-        effectivePath,
-        buildCliSpawnEnv(effectivePath, rt.cliAgentInstaller.getSearchDirs()),
-        {
-          cliOverrides: rt.cachedPreferences.cliOverrides,
-          extraSearchDirs: rt.cliAgentInstaller.getSearchDirs(),
-          dynamicRecipes,
+    "veloom:providers:getConfig",
+    async (_e, providerId: ProviderId, sessionId: string | null, projectId?: string | null) => {
+      if (isApiProviderId(providerId)) {
+        return probeProviderConfig(rt, providerId, rt.appRoot);
+      }
+      if (sessionId) {
+        const live = rt.liveSessions.get(sessionId);
+        if (live && live.providerId === providerId && live.client.isConnected) {
+          return live.configState;
         }
-      );
+      }
+      const targetProject =
+        (sessionId && rt.db.getSession(sessionId)?.projectId) || projectId || rt.activeProjectId;
+      const cwd =
+        (targetProject ? rt.db.getProject(targetProject)?.path : rt.db.listProjects()[0]?.path) ?? rt.appRoot;
+      return probeProviderConfig(rt, providerId, cwd);
     }
   );
-
-  handle("veloom:providers:getConfig", async (_e, providerId: ProviderId, sessionId: string | null, projectId?: string | null) => {
-    if (isApiProviderId(providerId)) {
-      return probeProviderConfig(rt, providerId, rt.appRoot);
-    }
-    if (sessionId) {
-      const live = rt.liveSessions.get(sessionId);
-      if (live && live.providerId === providerId && live.client.isConnected) {
-        return live.configState;
-      }
-    }
-    const targetProject = (sessionId && rt.db.getSession(sessionId)?.projectId) || projectId || rt.activeProjectId;
-    const cwd = (targetProject ? rt.db.getProject(targetProject)?.path : rt.db.listProjects()[0]?.path) ?? rt.appRoot;
-    return probeProviderConfig(rt, providerId, cwd);
-  });
 
   handle(
     "veloom:providers:listMentionContext",
@@ -131,18 +128,31 @@ export function registerCoreIpc(rt: MainRuntime): void {
     rt.providerConfigCache.delete(`api:${id}`);
     const before = previous && coreProvider(rt.cachedPreferences, previous);
     const after = coreProvider(rt.cachedPreferences, updated);
-    const { changed } = observeChatInstances(rt,updated);
-    if (!before || before.engine !== after.engine || !sameCorePlanCredentials(before, after) || rt.loomCore.usesReader?.("api:" + id)) {
+    const { changed } = observeChatInstances(rt, updated);
+    if (
+      !before ||
+      before.engine !== after.engine ||
+      !sameCorePlanCredentials(before, after) ||
+      rt.loomCore.usesReader?.("api:" + id)
+    ) {
       await rt.loomCore.settingsChanged();
-    } else if (changed) notifyLoom2Updated(rt,GLOBAL_LOOM_ID,"chat-instance");
+    } else if (changed) notifyLoom2Updated(rt, GLOBAL_LOOM_ID, "chat-instance");
     return updated;
   }
   handle("veloom:providers:upsertApiProfile", (_e, profile: ApiProviderProfile) =>
-    changeApiProfile(profile.id, () => rt.configStore.upsertApiProfile(profile)));
-  handle("veloom:providers:deleteApiProfile", (_e, id: string) =>
-    changeApiProfile(id, () => rt.configStore.deleteApiProfile(id)), { argsSchema: idArg });
-  handle("veloom:providers:toggleApiProfile", (_e, id: string, enabled: boolean) =>
-    changeApiProfile(id, () => rt.configStore.toggleApiProfile(id, enabled)), { argsSchema: idAndBoolArgs });
+    changeApiProfile(profile.id, () => rt.configStore.upsertApiProfile(profile))
+  );
+  handle(
+    "veloom:providers:deleteApiProfile",
+    (_e, id: string) => changeApiProfile(id, () => rt.configStore.deleteApiProfile(id)),
+    { argsSchema: idArg }
+  );
+  handle(
+    "veloom:providers:toggleApiProfile",
+    (_e, id: string, enabled: boolean) =>
+      changeApiProfile(id, () => rt.configStore.toggleApiProfile(id, enabled)),
+    { argsSchema: idAndBoolArgs }
+  );
   handle("veloom:providers:testApiProfile", (_e, profile: ApiProviderProfile) =>
     testApiProfile(profile, electronFetch)
   );
@@ -176,76 +186,102 @@ export function registerCoreIpc(rt: MainRuntime): void {
     return rt.db.upsertProject("个人工作区", normalizedDir);
   });
 
-  handle("veloom:projects:remove", async (_e, projectId: string) => {
-    for (const sess of rt.db.listSessions(projectId)) {
-      rt.activeTurns.get(sess.id)?.abort(new Error("项目已隐藏"));
-      clearTurnPermissions(rt, sess.id);
-      rt.apiSessionApprovedPermissions.delete(sess.id);
-      rt.autoTitleEligibleSessions.delete(sess.id);
-      bumpSessionRevision(rt, sess.id);
-      await closeLiveSession(rt, sess.id);
-    }
-    rt.db.hideProject(projectId);
-    await rt.loomCore.settingsChanged();
-    return { ok: true };
-  }, { argsSchema: idArg });
-
-  handle("veloom:sessions:list", (_e, projectId: string, query?: string) => {
-    if (!query?.trim()) {
-      rt.db.pruneDuplicateEmptySessions(projectId, new Set(rt.activeTurns.keys()));
-    }
-    return rt.db.listSessions(projectId, query);
-  }, { argsSchema: z.tuple([z.string().min(1), z.string().optional()]) });
-
-  handle("veloom:sessions:create", (_e, projectId: string, providerId: ProviderId, title?: string, mode?: "fresh") => {
-    const normalizedTitle = title?.trim();
-    if (mode==="fresh") return rt.db.createSession(projectId,providerId,normalizedTitle || "新对话");
-    if (!normalizedTitle || normalizedTitle === "新对话") {
-      return rt.db.createOrReuseEmptySession(projectId, providerId, new Set(rt.activeTurns.keys()));
-    }
-    return rt.db.createSession(projectId, providerId, normalizedTitle);
-  });
-
-  handle("veloom:sessions:delete", async (_e, sessionId: string) => {
-    const sess = rt.db.getSession(sessionId);
-    rt.activeTurns.get(sessionId)?.abort(new Error("对话已删除"));
-    clearTurnPermissions(rt, sessionId);
-    bumpSessionRevision(rt, sessionId);
-    rt.apiSessionApprovedPermissions.delete(sessionId);
-    rt.autoTitleEligibleSessions.delete(sessionId);
-    await closeLiveSession(rt, sessionId);
-    await cleanupSessionCliScreenshots(sess?.providerId, sessionId, {
-      dataDir: rt.dataDir,
-      codexHome: rt.cachedPreferences?.runtimeEnv?.customVars?.CODEX_HOME,
-    }).catch(() => {});
-    rt.db.deleteSession(sessionId);
-    await rt.loomCore?.sourceChanged?.("chat", sessionId);
-    return { ok: true };
-  }, { argsSchema: idArg });
-
-  handle("veloom:sessions:rename", (_e, sessionId: string, title: string) => {
-    rt.autoTitleEligibleSessions.delete(sessionId);
-    return rt.db.renameSession(sessionId, title);
-  }, { argsSchema: z.tuple([z.string().min(1), z.string()]) });
-
-  handle("veloom:sessions:setPinned", (_e, sessionId: string, pinned: boolean) =>
-    rt.db.setSessionPinned(sessionId, pinned), { argsSchema: idAndBoolArgs }
+  handle(
+    "veloom:projects:remove",
+    async (_e, projectId: string) => {
+      for (const sess of rt.db.listSessions(projectId)) {
+        rt.activeTurns.get(sess.id)?.abort(new Error("项目已隐藏"));
+        clearTurnPermissions(rt, sess.id);
+        rt.apiSessionApprovedPermissions.delete(sess.id);
+        rt.autoTitleEligibleSessions.delete(sess.id);
+        bumpSessionRevision(rt, sess.id);
+        await closeLiveSession(rt, sess.id);
+      }
+      rt.db.hideProject(projectId);
+      await rt.loomCore.settingsChanged();
+      return { ok: true };
+    },
+    { argsSchema: idArg }
   );
 
-  handle("veloom:sessions:setArchived", async (_e, sessionId: string, archived: boolean) => {
-    if (archived) {
-      rt.activeTurns.get(sessionId)?.abort(new Error("对话已归档"));
+  handle(
+    "veloom:sessions:list",
+    (_e, projectId: string, query?: string) => {
+      if (!query?.trim()) {
+        rt.db.pruneDuplicateEmptySessions(projectId, new Set(rt.activeTurns.keys()));
+      }
+      return rt.db.listSessions(projectId, query);
+    },
+    { argsSchema: z.tuple([z.string().min(1), z.string().optional()]) }
+  );
+
+  handle(
+    "veloom:sessions:create",
+    (_e, projectId: string, providerId: ProviderId, title?: string, mode?: "fresh") => {
+      const normalizedTitle = title?.trim();
+      if (mode === "fresh") return rt.db.createSession(projectId, providerId, normalizedTitle || "新对话");
+      if (!normalizedTitle || normalizedTitle === "新对话") {
+        return rt.db.createOrReuseEmptySession(projectId, providerId, new Set(rt.activeTurns.keys()));
+      }
+      return rt.db.createSession(projectId, providerId, normalizedTitle);
+    }
+  );
+
+  handle(
+    "veloom:sessions:delete",
+    async (_e, sessionId: string) => {
+      const sess = rt.db.getSession(sessionId);
+      rt.activeTurns.get(sessionId)?.abort(new Error("对话已删除"));
       clearTurnPermissions(rt, sessionId);
       bumpSessionRevision(rt, sessionId);
+      rt.apiSessionApprovedPermissions.delete(sessionId);
+      rt.autoTitleEligibleSessions.delete(sessionId);
       await closeLiveSession(rt, sessionId);
-    }
-    const saved = rt.db.setSessionArchived(sessionId, archived);
-    await rt.loomCore?.sourceChanged?.("chat",sessionId);
-    return saved;
-  }, { argsSchema: idAndBoolArgs });
+      await cleanupSessionCliScreenshots(sess?.providerId, sessionId, {
+        dataDir: rt.dataDir,
+        codexHome: rt.cachedPreferences?.runtimeEnv?.customVars?.CODEX_HOME,
+      }).catch(() => {});
+      rt.db.deleteSession(sessionId);
+      await rt.loomCore?.sourceChanged?.("chat", sessionId);
+      return { ok: true };
+    },
+    { argsSchema: idArg }
+  );
 
-  handle("veloom:sessions:moveToGroup", (_e, sessionId: string, groupId: string | null) =>
-    rt.db.moveSessionToGroup(sessionId, groupId),
+  handle(
+    "veloom:sessions:rename",
+    (_e, sessionId: string, title: string) => {
+      rt.autoTitleEligibleSessions.delete(sessionId);
+      return rt.db.renameSession(sessionId, title);
+    },
+    { argsSchema: z.tuple([z.string().min(1), z.string()]) }
+  );
+
+  handle(
+    "veloom:sessions:setPinned",
+    (_e, sessionId: string, pinned: boolean) => rt.db.setSessionPinned(sessionId, pinned),
+    { argsSchema: idAndBoolArgs }
+  );
+
+  handle(
+    "veloom:sessions:setArchived",
+    async (_e, sessionId: string, archived: boolean) => {
+      if (archived) {
+        rt.activeTurns.get(sessionId)?.abort(new Error("对话已归档"));
+        clearTurnPermissions(rt, sessionId);
+        bumpSessionRevision(rt, sessionId);
+        await closeLiveSession(rt, sessionId);
+      }
+      const saved = rt.db.setSessionArchived(sessionId, archived);
+      await rt.loomCore?.sourceChanged?.("chat", sessionId);
+      return saved;
+    },
+    { argsSchema: idAndBoolArgs }
+  );
+
+  handle(
+    "veloom:sessions:moveToGroup",
+    (_e, sessionId: string, groupId: string | null) => rt.db.moveSessionToGroup(sessionId, groupId),
     { argsSchema: z.tuple([z.string().min(1), z.string().nullable()]) }
   );
 
@@ -260,21 +296,28 @@ export function registerCoreIpc(rt: MainRuntime): void {
     argsSchema: idArg,
   });
 
-  handle("veloom:sessions:updateOrg", (_e, projectId: string, patch: Parameters<MainRuntime["db"]["updateOrganization"]>[1]) =>
-    rt.db.updateOrganization(projectId, patch)
+  handle(
+    "veloom:sessions:updateOrg",
+    (_e, projectId: string, patch: Parameters<MainRuntime["db"]["updateOrganization"]>[1]) =>
+      rt.db.updateOrganization(projectId, patch)
   );
 
-  handle("veloom:sessions:createGroup", (_e, projectId: string, name: string) =>
-    rt.db.createGroup(projectId, name), { argsSchema: z.tuple([z.string().min(1), z.string()]) }
+  handle(
+    "veloom:sessions:createGroup",
+    (_e, projectId: string, name: string) => rt.db.createGroup(projectId, name),
+    { argsSchema: z.tuple([z.string().min(1), z.string()]) }
   );
 
-  handle("veloom:sessions:renameGroup", (_e, projectId: string, groupId: string, name: string) =>
-    rt.db.renameGroup(projectId, groupId, name),
+  handle(
+    "veloom:sessions:renameGroup",
+    (_e, projectId: string, groupId: string, name: string) => rt.db.renameGroup(projectId, groupId, name),
     { argsSchema: z.tuple([z.string().min(1), z.string().min(1), z.string()]) }
   );
 
-  handle("veloom:sessions:removeGroup", (_e, projectId: string, groupId: string) =>
-    rt.db.removeGroup(projectId, groupId), { argsSchema: twoIdsArgs }
+  handle(
+    "veloom:sessions:removeGroup",
+    (_e, projectId: string, groupId: string) => rt.db.removeGroup(projectId, groupId),
+    { argsSchema: twoIdsArgs }
   );
 
   handle(
@@ -290,84 +333,104 @@ export function registerCoreIpc(rt: MainRuntime): void {
         loomReferenceEnabled?: boolean;
         linkedActionId?: string | null;
       }
-    ) => runSessionConfigUpdate(rt, sessionId, async () => {
-      const current = rt.db.getSession(sessionId);
-      if (!current) throw new Error("会话不存在");
-      const providerChanged = Boolean(patch.providerId && patch.providerId !== current.providerId);
-      // This switch only filters mention candidates. The running session has no implicit Loom access.
-      if (providerChanged) {
-        clearTurnPermissions(rt, sessionId);
-        await closeLiveSession(rt, sessionId);
-      }
-
-      const live = rt.liveSessions.get(sessionId);
-      const { modeId, ...otherChanges } = patch;
-      const applyLiveMode = Boolean(modeId && live?.client.isConnected && !providerChanged);
-      let updatedSession = rt.db.updateSessionConfig(sessionId, applyLiveMode ? otherChanges : patch);
-      if (patch.loomReferenceEnabled !== undefined) await rt.loomCore?.sourceChanged?.("chat",sessionId);
-      let config: ProviderConfigState | null = null;
-      const projectPath = rt.db.getProject(current.projectId)?.path ?? rt.appRoot;
-
-      const modelOrThoughtOrModeChanged =
-        patch.modelId !== undefined || patch.thoughtLevel !== undefined || patch.modeId !== undefined;
-
-      if (live && live.client.isConnected && !providerChanged) {
-        if (patch.modelId && live.configState.modelConfigId) {
-          const res = await live.client.setConfigOption(live.configState.modelConfigId, patch.modelId);
-          live.configState = extractProviderConfigState(live.providerId, res.configOptions, undefined, live.configState);
-          updatedSession = rt.db.updateSessionConfig(sessionId, {
-            modelId: live.configState.currentModelId,
-            thoughtLevel: live.configState.currentThoughtLevel,
-            modeId: live.configState.currentModeId ?? updatedSession.modeId ?? null,
-          });
-        }
-        if (patch.thoughtLevel && live.configState.thoughtConfigId) {
-          const res = await live.client.setConfigOption(live.configState.thoughtConfigId, patch.thoughtLevel);
-          live.configState = extractProviderConfigState(live.providerId, res.configOptions, undefined, live.configState);
-          updatedSession = rt.db.updateSessionConfig(sessionId, {
-            thoughtLevel: live.configState.currentThoughtLevel,
-          });
-        }
-        if (patch.modeId) {
-          try {
-            await applyAcpMode(live, patch.modeId);
-          } catch (error) {
-            const effectiveMode = live.configState.currentModeId;
-            if (effectiveMode && effectiveMode !== updatedSession.modeId) {
-              updatedSession = rt.db.updateSessionConfig(sessionId, { modeId: effectiveMode });
-              sendEvent(rt, { type: "session_updated", sessionId, session: updatedSession });
-            }
-            throw error;
-          }
-          updatedSession = rt.db.updateSessionConfig(sessionId, { modeId: live.configState.currentModeId });
-        }
-        config = live.configState;
-      } else if (providerChanged || modelOrThoughtOrModeChanged) {
-        config = await probeProviderConfig(rt, updatedSession.providerId, projectPath);
+    ) =>
+      runSessionConfigUpdate(rt, sessionId, async () => {
+        const current = rt.db.getSession(sessionId);
+        if (!current) throw new Error("会话不存在");
+        const providerChanged = Boolean(patch.providerId && patch.providerId !== current.providerId);
+        // This switch only filters mention candidates. The running session has no implicit Loom access.
         if (providerChanged) {
-          const preferredMode = rt.cachedPreferences.defaultModesByProvider?.[updatedSession.providerId] ?? null;
-          updatedSession = rt.db.updateSessionConfig(sessionId, {
-            modelId: config.currentModelId,
-            thoughtLevel: config.currentThoughtLevel,
-            modeId: preferredMode ?? config.currentModeId ?? null,
-          });
-          sendEvent(rt, { type: "commands_updated", sessionId, providerId: updatedSession.providerId, commands: config.commands ?? [] });
+          clearTurnPermissions(rt, sessionId);
+          await closeLiveSession(rt, sessionId);
         }
-      } else {
-        config = rt.providerConfigCache.scope(updatedSession.providerId, projectPath).state ?? null;
-      }
 
-      return { session: updatedSession, config };
-    })
+        const live = rt.liveSessions.get(sessionId);
+        const { modeId, ...otherChanges } = patch;
+        const applyLiveMode = Boolean(modeId && live?.client.isConnected && !providerChanged);
+        let updatedSession = rt.db.updateSessionConfig(sessionId, applyLiveMode ? otherChanges : patch);
+        if (patch.loomReferenceEnabled !== undefined) await rt.loomCore?.sourceChanged?.("chat", sessionId);
+        let config: ProviderConfigState | null = null;
+        const projectPath = rt.db.getProject(current.projectId)?.path ?? rt.appRoot;
+
+        const modelOrThoughtOrModeChanged =
+          patch.modelId !== undefined || patch.thoughtLevel !== undefined || patch.modeId !== undefined;
+
+        if (live && live.client.isConnected && !providerChanged) {
+          if (patch.modelId && live.configState.modelConfigId) {
+            const res = await live.client.setConfigOption(live.configState.modelConfigId, patch.modelId);
+            live.configState = extractProviderConfigState(
+              live.providerId,
+              res.configOptions,
+              undefined,
+              live.configState
+            );
+            updatedSession = rt.db.updateSessionConfig(sessionId, {
+              modelId: live.configState.currentModelId,
+              thoughtLevel: live.configState.currentThoughtLevel,
+              modeId: live.configState.currentModeId ?? updatedSession.modeId ?? null,
+            });
+          }
+          if (patch.thoughtLevel && live.configState.thoughtConfigId) {
+            const res = await live.client.setConfigOption(
+              live.configState.thoughtConfigId,
+              patch.thoughtLevel
+            );
+            live.configState = extractProviderConfigState(
+              live.providerId,
+              res.configOptions,
+              undefined,
+              live.configState
+            );
+            updatedSession = rt.db.updateSessionConfig(sessionId, {
+              thoughtLevel: live.configState.currentThoughtLevel,
+            });
+          }
+          if (patch.modeId) {
+            try {
+              await applyAcpMode(live, patch.modeId);
+            } catch (error) {
+              const effectiveMode = live.configState.currentModeId;
+              if (effectiveMode && effectiveMode !== updatedSession.modeId) {
+                updatedSession = rt.db.updateSessionConfig(sessionId, { modeId: effectiveMode });
+                sendEvent(rt, { type: "session_updated", sessionId, session: updatedSession });
+              }
+              throw error;
+            }
+            updatedSession = rt.db.updateSessionConfig(sessionId, { modeId: live.configState.currentModeId });
+          }
+          config = live.configState;
+        } else if (providerChanged || modelOrThoughtOrModeChanged) {
+          config = await probeProviderConfig(rt, updatedSession.providerId, projectPath);
+          if (providerChanged) {
+            const preferredMode =
+              rt.cachedPreferences.defaultModesByProvider?.[updatedSession.providerId] ?? null;
+            updatedSession = rt.db.updateSessionConfig(sessionId, {
+              modelId: config.currentModelId,
+              thoughtLevel: config.currentThoughtLevel,
+              modeId: preferredMode ?? config.currentModeId ?? null,
+            });
+            sendEvent(rt, {
+              type: "commands_updated",
+              sessionId,
+              providerId: updatedSession.providerId,
+              commands: config.commands ?? [],
+            });
+          }
+        } else {
+          config = rt.providerConfigCache.scope(updatedSession.providerId, projectPath).state ?? null;
+        }
+
+        return { session: updatedSession, config };
+      })
   );
 
   handle("veloom:sessions:getMessages", (_e, sessionId: string) => rt.db.listMessages(sessionId), {
     argsSchema: idArg,
   });
 
-  handle("veloom:sessions:compact", async (_e, sessionId: string) =>
-    compactSessionHistory(rt, sessionId), { argsSchema: idArg }
-  );
+  handle("veloom:sessions:compact", async (_e, sessionId: string) => compactSessionHistory(rt, sessionId), {
+    argsSchema: idArg,
+  });
 
   handle(
     "veloom:sessions:exportMarkdown",
@@ -416,7 +479,10 @@ export function registerCoreIpc(rt: MainRuntime): void {
         ];
         for (const msg of messages) {
           const roleName = msg.role === "user" ? "用户" : msg.role === "assistant" ? "AI 助手" : "上下文摘要";
-          const ts = new Date(msg.createdAt).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" });
+          const ts = new Date(msg.createdAt).toLocaleTimeString("zh-CN", {
+            hour: "2-digit",
+            minute: "2-digit",
+          });
           lines.push(`## ${roleName}（${ts}）`, "");
           lines.push(msg.content.trim() || "（无文本内容）", "", "---", "");
         }
@@ -425,7 +491,12 @@ export function registerCoreIpc(rt: MainRuntime): void {
 
       if (params.saveToSpace && project) {
         try {
-          const archiveDir = await assertInsideProject(rt, join(project.path, "对话归档"), project.path, true);
+          const archiveDir = await assertInsideProject(
+            rt,
+            join(project.path, "对话归档"),
+            project.path,
+            true
+          );
           await mkdir(archiveDir, { recursive: true });
           const stem = defaultName.replace(/\.md$/i, "");
           for (let suffix = 0; ; suffix += 1) {
@@ -457,9 +528,18 @@ export function registerCoreIpc(rt: MainRuntime): void {
 
   handle(
     "veloom:chat:send",
-    async (event, sessionId: string, text: string, attachments?: PromptAttachment[], expected?: MatterTurnTarget) => {
-      if (Array.isArray(attachments) && attachments.some(a => a?.kind === "loom_note") &&
-          (!expected || !ownsLoomFrame(rt,event))) {
+    async (
+      event,
+      sessionId: string,
+      text: string,
+      attachments?: PromptAttachment[],
+      expected?: MatterTurnTarget
+    ) => {
+      if (
+        Array.isArray(attachments) &&
+        attachments.some((a) => a?.kind === "loom_note") &&
+        (!expected || !ownsLoomFrame(rt, event))
+      ) {
         return { ok: false, error: "请从主窗口重新选择脉络资料与对话模型" };
       }
       return executeChatTurn(rt, sessionId, text, attachments, undefined, expected);
@@ -487,8 +567,8 @@ export function registerCoreIpc(rt: MainRuntime): void {
 
       const nextText = editedText !== undefined ? editedText.trim() : targetUser.content;
       const nextAttachments = targetUser.attachments;
-      const hasLoomNote = Boolean(nextAttachments?.some(a => a.kind === "loom_note"));
-      if (hasLoomNote && !ownsLoomFrame(rt,_e)) {
+      const hasLoomNote = Boolean(nextAttachments?.some((a) => a.kind === "loom_note"));
+      if (hasLoomNote && !ownsLoomFrame(rt, _e)) {
         return { ok: false, error: "请从主窗口操作脉络资料" };
       }
       if (!nextText && (!nextAttachments || nextAttachments.length === 0)) {
@@ -501,8 +581,9 @@ export function registerCoreIpc(rt: MainRuntime): void {
         if (sess && state) {
           let modelId = sess.modelId;
           if (!modelId && isApiProviderId(sess.providerId)) {
-            const prof = (await rt.configStore.listApiProfiles().catch(() => []))
-              .find(p => p.id === extractApiProfileId(sess.providerId) && p.enabled);
+            const prof = (await rt.configStore.listApiProfiles().catch(() => [])).find(
+              (p) => p.id === extractApiProfileId(sess.providerId) && p.enabled
+            );
             modelId = prof?.defaultModel || prof?.models[0] || null;
           }
           retryTarget = {
@@ -510,46 +591,63 @@ export function registerCoreIpc(rt: MainRuntime): void {
             providerId: sess.providerId,
             modelId,
             scopeRevision: state.options.revision,
-            ...(state.options.chatInstances?.[sess.providerId] ? { instanceId: state.options.chatInstances[sess.providerId] } : {}),
+            ...(state.options.chatInstances?.[sess.providerId]
+              ? { instanceId: state.options.chatInstances[sess.providerId] }
+              : {}),
           };
         }
       }
 
-      return executeChatTurn(rt, sessionId, nextText, nextAttachments, {
-        messages,
-        fromIndex: messages.indexOf(targetUser),
-      }, retryTarget);
+      return executeChatTurn(
+        rt,
+        sessionId,
+        nextText,
+        nextAttachments,
+        {
+          messages,
+          fromIndex: messages.indexOf(targetUser),
+        },
+        retryTarget
+      );
     },
     { onDeny: () => ({ ok: false, error: "请从主窗口操作脉络资料" }) }
   );
 
-  handle("veloom:chat:cancel", async (_e, sessionId: string) => {
-    const turn = rt.activeTurns.get(sessionId);
-    turn?.abort(new Error("已手动停止生成"));
-    clearTurnPermissions(rt, sessionId);
-    const entry = rt.liveSessions.get(sessionId);
-    if (entry) {
-      await entry.client.cancel().catch(() => {});
-      setTimeout(() => {
-        if (rt.activeTurns.get(sessionId) === turn && rt.liveSessions.get(sessionId) === entry) {
-          void closeLiveSession(rt, sessionId).catch(() => {});
-        }
-      }, 2600).unref();
-    }
-    return { ok: true };
-  }, { argsSchema: idArg });
+  handle(
+    "veloom:chat:cancel",
+    async (_e, sessionId: string) => {
+      const turn = rt.activeTurns.get(sessionId);
+      turn?.abort(new Error("已手动停止生成"));
+      clearTurnPermissions(rt, sessionId);
+      const entry = rt.liveSessions.get(sessionId);
+      if (entry) {
+        await entry.client.cancel().catch(() => {});
+        setTimeout(() => {
+          if (rt.activeTurns.get(sessionId) === turn && rt.liveSessions.get(sessionId) === entry) {
+            void closeLiveSession(rt, sessionId).catch(() => {});
+          }
+        }, 2600).unref();
+      }
+      return { ok: true };
+    },
+    { argsSchema: idArg }
+  );
 
-  handle("veloom:chat:respondPermission", (e, requestId: string, optionId: string | null) => {
-    if (rt.mainWindow && !rt.mainWindow.isDestroyed() && e.sender.id !== rt.mainWindow.webContents.id) {
-      return { ok: false };
-    }
-    const resolver = rt.pendingPermissions.get(requestId);
-    if (resolver) {
-      rt.pendingPermissions.delete(requestId);
-      resolver.resolve(optionId);
-    }
-    return { ok: true };
-  }, { argsSchema: z.tuple([z.string().min(1), z.string().nullable()]) });
+  handle(
+    "veloom:chat:respondPermission",
+    (e, requestId: string, optionId: string | null) => {
+      if (rt.mainWindow && !rt.mainWindow.isDestroyed() && e.sender.id !== rt.mainWindow.webContents.id) {
+        return { ok: false };
+      }
+      const resolver = rt.pendingPermissions.get(requestId);
+      if (resolver) {
+        rt.pendingPermissions.delete(requestId);
+        resolver.resolve(optionId);
+      }
+      return { ok: true };
+    },
+    { argsSchema: z.tuple([z.string().min(1), z.string().nullable()]) }
+  );
 
   handle(
     "veloom:chat:respondElicitation",
@@ -567,7 +665,8 @@ export function registerCoreIpc(rt: MainRuntime): void {
       if (sessionId && resolver.sessionId !== sessionId) return { ok: false };
       rt.pendingElicitations.delete(requestId);
       const safeDecision: import("../../../packages/shared/src/Types.js").ElicitationDecisionPayload =
-        decision && (decision.action === "accept" || decision.action === "decline" || decision.action === "cancel")
+        decision &&
+        (decision.action === "accept" || decision.action === "decline" || decision.action === "cancel")
           ? decision
           : { action: "cancel" };
       resolver.resolve(safeDecision);
@@ -575,105 +674,6 @@ export function registerCoreIpc(rt: MainRuntime): void {
     }
   );
 
-  handle("veloom:settings:getPermissionPolicy", () => rt.configStore.getPermissionPolicy());
-  handle("veloom:settings:setPermissionPolicy", async (_e, policy: Partial<PermissionPolicy>) => {
-    const updated = await rt.configStore.setPermissionPolicy(policy);
-    if (
-      policy.autoApproveProjectReads === false ||
-      policy.autoApproveProjectWrites === false ||
-      policy.requireConfirmForExternalWrites === true ||
-      policy.rememberSessionApprovals === false
-    ) {
-      for (const approvals of rt.apiSessionApprovedPermissions.values()) {
-        for (const key of approvals) {
-          if (policy.autoApproveProjectReads === false && key.startsWith('["read",')) approvals.delete(key);
-          if (
-            policy.autoApproveProjectWrites === false &&
-            (key.startsWith("edit::") || key.startsWith("office_edit::") || key.includes('"office_generate"'))
-          ) {
-            approvals.delete(key);
-          }
-        }
-      }
-      for (const entry of rt.liveSessions.values()) {
-        entry.approvedPermissionKeys.clear();
-      }
-    }
-    return updated;
-  });
-  handle("veloom:settings:clearSessionApprovals", () => {
-    let cleared = 0;
-    for (const entry of rt.liveSessions.values()) {
-      if (entry.approvedPermissionKeys.size > 0) {
-        entry.approvedPermissionKeys.clear();
-        cleared += 1;
-      }
-    }
-    cleared += rt.apiSessionApprovedPermissions.size;
-    rt.apiSessionApprovedPermissions.clear();
-    return { ok: true, clearedSessions: cleared };
-  });
-  handle("veloom:settings:getPreferences", () => rt.configStore.getAppPreferences());
-  handle("veloom:settings:setPreferences", async (_e, patch: AppPreferencesPatch) => {
-    const prevOverrides = JSON.stringify(rt.cachedPreferences.cliOverrides);
-    const prevRuntimeEnv = JSON.stringify(rt.cachedPreferences.runtimeEnv);
-    const prevInstallDir = rt.cachedPreferences.cliInstallDir ?? "";
-    const prevProxy = JSON.stringify(rt.cachedPreferences.networkProxy);
-    const updated = await rt.configStore.setAppPreferences(patch,
-      patch.globalShortcut === undefined ? undefined : (prefs) => prepareGlobalShortcut(prefs.globalShortcut));
-    const previous = rt.cachedPreferences;
-    rt.cachedPreferences = updated;
-    await applyPreferencesSideEffects(updated, false);
-    if (patch.theme !== undefined) syncQuickCaptureWindowTheme(rt);
-    const cliEnvChanged =
-      JSON.stringify(updated.cliOverrides) !== prevOverrides ||
-      JSON.stringify(updated.runtimeEnv) !== prevRuntimeEnv ||
-      (updated.cliInstallDir ?? "") !== prevInstallDir;
-    const proxyChanged = JSON.stringify(updated.networkProxy) !== prevProxy;
-    if (cliEnvChanged) {
-      rt.providerConfigCache.clear();
-      invalidateProviderLaunchCache();
-      invalidateProviderMentionCache();
-      await closeAllLiveSessions(rt);
-      warmAllReadyProvidersSilently(rt);
-    }
-    if (cliEnvChanged || proxyChanged) {
-      await rt.loomCore?.settingsChanged?.();
-    } else if (["loomBackgroundProviderId", "loomBackgroundModelId", "loomBackgroundThoughtLevel",
-      "loomLightProviderId", "loomLightModelId", "loomLightThoughtLevel", "defaultProviderId", "defaultModelId", "defaultThoughtLevel"]
-        .some(k => k in patch)) {
-      const [profiles, acpProviders] = await Promise.all([
-        rt.configStore.listApiProfiles().catch(() => null),
-        detectDesktopAcpProviders(rt).catch(() => []),
-      ]);
-      if (!profiles || coreProvider(previous, profiles, acpProviders).engine !== coreProvider(updated, profiles, acpProviders).engine) {
-        await rt.loomCore.settingsChanged();
-      }
-    }
-    return updated;
-  });
-  handle("veloom:settings:pickCliExecutable", async () => {
-    const result = await dialog.showOpenDialog({
-      title: "选择本机 CLI 可执行文件",
-      properties: ["openFile", "showHiddenFiles"],
-    });
-    if (result.canceled || result.filePaths.length === 0) return null;
-    return result.filePaths[0];
-  });
-  handle("veloom:settings:setThemeSource", (_e, theme: ThemePreference) => {
-    const normalized: ThemePreference =
-      theme === "dark" || theme === "light" || theme === "system" ? theme : "system";
-    nativeTheme.themeSource = normalized;
-    syncQuickCaptureWindowTheme(rt);
-    return { ok: true, resolvedTheme: nativeTheme.shouldUseDarkColors ? "dark" : "light" };
-  }, { argsSchema: z.tuple([z.enum(["dark", "light", "system"])]) });
-  handle("veloom:settings:openDataDir", async () => {
-    await shell.openPath(rt.dataDir);
-    return { ok: true, path: rt.dataDir };
-  });
-  handle("veloom:settings:testProxy", async (_e, proxyUrl: string) =>
-    testNetworkProxy(proxyUrl), { argsSchema: z.tuple([z.string()]) }
-  );
-
+  registerCoreSettingsIpc(rt);
   registerSearchAndUsageIpc(rt);
 }

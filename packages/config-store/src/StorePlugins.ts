@@ -1,9 +1,25 @@
+import { sharedLogger } from "../../shared/src/StructuredLogger.js";
 import { createHash } from "node:crypto";
 import type { Dirent } from "node:fs";
-import { cp, mkdir, mkdtemp, readdir, readFile, realpath, rm, rmdir, stat, writeFile } from "node:fs/promises";
+import {
+  cp,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  realpath,
+  rm,
+  rmdir,
+  stat,
+  writeFile,
+} from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
-import { isExistingFile, moveProjectEntryExclusive, resolveProjectPath } from "../../shared/src/ProjectFiles.js";
+import {
+  isExistingFile,
+  moveProjectEntryExclusive,
+  resolveProjectPath,
+} from "../../shared/src/ProjectFiles.js";
 import { moveToSystemTrash } from "../../shared/src/SafeTrash.js";
 import { writeStateJson } from "../../shared/src/StateFiles.js";
 import type {
@@ -37,7 +53,10 @@ export interface StorePluginContext {
   listPlugins: (includeMcpSecrets?: boolean) => Promise<PluginManifest[]>;
 }
 
-function parseSkillFrontmatter(markdown: string, fallbackName: string): { name: string; description: string } {
+function parseSkillFrontmatter(
+  markdown: string,
+  fallbackName: string
+): { name: string; description: string } {
   const match = /^---\r?\n([\s\S]*?)\r?\n---/.exec(markdown);
   if (!match) return { name: fallbackName, description: "" };
   const body = match[1];
@@ -134,12 +153,20 @@ async function findPluginJsonFiles(
   return found;
 }
 
-function parsePluginMcpServers(plugin: Pick<PluginManifest, "id" | "path">, manifest: RawPluginJson): McpServerConfig[] {
+function parsePluginMcpServers(
+  plugin: Pick<PluginManifest, "id" | "path">,
+  manifest: RawPluginJson
+): McpServerConfig[] {
   const servers = new Map<string, McpServerConfig>();
   for (const definition of Array.isArray(manifest.mcpServers) ? manifest.mcpServers : []) {
     if (!definition || typeof definition !== "object") continue;
     const entry = definition as Partial<McpServerConfig>;
-    const key = typeof entry.id === "string" ? entry.id.trim() : typeof entry.name === "string" ? entry.name.trim() : "";
+    const key =
+      typeof entry.id === "string"
+        ? entry.id.trim()
+        : typeof entry.name === "string"
+          ? entry.name.trim()
+          : "";
     if (!key) continue;
     const name = typeof entry.name === "string" && entry.name.trim() ? entry.name.trim() : key;
     const transport = entry.transport ?? (entry.url ? "http" : "stdio");
@@ -152,11 +179,16 @@ function parsePluginMcpServers(plugin: Pick<PluginManifest, "id" | "path">, mani
       name: `${plugin.id}/${name}`,
       transport,
       command: command.startsWith("./") ? resolve(dirname(plugin.path), command) : command || undefined,
-      args: Array.isArray(entry.args) ? entry.args.filter((arg): arg is string => typeof arg === "string") : [],
+      args: Array.isArray(entry.args)
+        ? entry.args.filter((arg): arg is string => typeof arg === "string")
+        : [],
       url: url || undefined,
       httpMode: transport === "http" && entry.httpMode === "sse" ? "sse" : undefined,
       headers:
-        transport === "http" && entry.headers && typeof entry.headers === "object" && !Array.isArray(entry.headers)
+        transport === "http" &&
+        entry.headers &&
+        typeof entry.headers === "object" &&
+        !Array.isArray(entry.headers)
           ? Object.fromEntries(Object.entries(entry.headers).filter(([, value]) => typeof value === "string"))
           : undefined,
       env:
@@ -182,7 +214,12 @@ export async function writePluginState(pluginStatePath: string, state: Persisted
   await writeStateJson(pluginStatePath, state);
 }
 
-export async function writePluginSettingOp(pluginStatePath: string, id: string, key: string, value: string): Promise<void> {
+export async function writePluginSettingOp(
+  pluginStatePath: string,
+  id: string,
+  key: string,
+  value: string
+): Promise<void> {
   const state = await readPluginState(pluginStatePath);
   state.settings[id] = { ...(state.settings[id] ?? {}), [key]: value };
   await writePluginState(pluginStatePath, state);
@@ -215,12 +252,15 @@ async function migrateLegacyEnabledDingtalkIfNeeded(
     await cp(templateDir, targetDir, { recursive: true, force: false, errorOnExist: true });
   } catch (error) {
     if (!isExistingFile(error)) {
-      console.warn("旧版钉钉连接器自动迁移到用户插件目录失败", error);
+      sharedLogger.warn("config-store", "旧版钉钉连接器自动迁移到用户插件目录失败", { error });
     }
   }
 }
 
-export async function listPluginsOp(ctx: StorePluginContext, includeMcpSecrets = false): Promise<PluginManifest[]> {
+export async function listPluginsOp(
+  ctx: StorePluginContext,
+  includeMcpSecrets = false
+): Promise<PluginManifest[]> {
   const state = await readPluginState(ctx.pluginStatePath);
   const userPluginsDir = join(ctx.configDir, "plugins");
   await migrateLegacyEnabledDingtalkIfNeeded(ctx, state, userPluginsDir);
@@ -246,16 +286,21 @@ export async function listPluginsOp(ctx: StorePluginContext, includeMcpSecrets =
       const tpl = !bundled ? templateById.get(raw.id) : undefined;
       const enabled = state.enabled[raw.id] ?? Boolean(raw.defaultEnabled);
       const mergedSettings = { ...(raw.settings ?? {}), ...(state.settings[raw.id] ?? {}) };
-      if (!Object.hasOwn(state.settings[raw.id] ?? {}, "marketplaceDirectory")) delete mergedSettings.marketplaceDirectory;
+      if (!Object.hasOwn(state.settings[raw.id] ?? {}, "marketplaceDirectory"))
+        delete mergedSettings.marketplaceDirectory;
       if (raw.id === "veloom.context-loom") delete mergedSettings.loomDir;
       const pluginDir = dirname(filePath);
       const discovered = await scanSkillsDir(join(pluginDir, "skills"), "plugin");
       const scannedSkills = !isLocalCliManifest(raw)
         ? discovered
-        : discovered.filter((skill) => raw.skills?.includes(relative(pluginDir, dirname(skill.path)).split(sep).join("/")));
+        : discovered.filter((skill) =>
+            raw.skills?.includes(relative(pluginDir, dirname(skill.path)).split(sep).join("/"))
+          );
       const effectiveAuthProbe = raw.cli?.authProbe ?? tpl?.cli?.authProbe;
       const validAuthProbe =
-        effectiveAuthProbe && Array.isArray(effectiveAuthProbe.statusArgs) && effectiveAuthProbe.statusArgs.length > 0
+        effectiveAuthProbe &&
+        Array.isArray(effectiveAuthProbe.statusArgs) &&
+        effectiveAuthProbe.statusArgs.length > 0
           ? effectiveAuthProbe
           : undefined;
       const cliConfig: PluginCliConfig | undefined = raw.cli?.command
@@ -292,22 +337,31 @@ export async function listPluginsOp(ctx: StorePluginContext, includeMcpSecrets =
       if (cliConfig) capabilities.push("cli");
       const rawDispatch = raw.dispatchActions ?? tpl?.dispatchActions;
       const dispatchActions: PluginDispatchActionSpec[] | undefined = Array.isArray(rawDispatch)
-        ? rawDispatch.filter(
-            (a): a is PluginDispatchActionSpec =>
-              Boolean(a && typeof a.actionName === "string" && Array.isArray(a.argsTemplate) && typeof a.receiptPath === "string")
+        ? rawDispatch.filter((a): a is PluginDispatchActionSpec =>
+            Boolean(
+              a &&
+                typeof a.actionName === "string" &&
+                Array.isArray(a.argsTemplate) &&
+                typeof a.receiptPath === "string"
+            )
           )
         : undefined;
       const rawSense = raw.senseSources ?? tpl?.senseSources;
       const senseSources: PluginSenseSourceSpec[] | undefined = Array.isArray(rawSense)
-        ? rawSense.filter(
-            (s): s is PluginSenseSourceSpec =>
-              Boolean(s && typeof s.senseId === "string" && typeof s.label === "string" && Array.isArray(s.argsTemplate) && s.argsTemplate.length > 0)
+        ? rawSense.filter((s): s is PluginSenseSourceSpec =>
+            Boolean(
+              s &&
+                typeof s.senseId === "string" &&
+                typeof s.label === "string" &&
+                Array.isArray(s.argsTemplate) &&
+                s.argsTemplate.length > 0
+            )
           )
         : undefined;
       const rawSchema = raw.settingsSchema ?? tpl?.settingsSchema;
       const settingsSchema: PluginSettingFieldSpec[] | undefined = Array.isArray(rawSchema)
-        ? rawSchema.filter(
-            (f): f is PluginSettingFieldSpec => Boolean(f && typeof f.key === "string" && typeof f.label === "string")
+        ? rawSchema.filter((f): f is PluginSettingFieldSpec =>
+            Boolean(f && typeof f.key === "string" && typeof f.label === "string")
           )
         : undefined;
       return {
@@ -321,7 +375,11 @@ export async function listPluginsOp(ctx: StorePluginContext, includeMcpSecrets =
         skills: scannedSkills,
         mcpServers: includeMcpSecrets
           ? parsedMcp
-          : parsedMcp.map((server) => ({ ...server, env: maskRecord(server.env), headers: maskRecord(server.headers) })),
+          : parsedMcp.map((server) => ({
+              ...server,
+              env: maskRecord(server.env),
+              headers: maskRecord(server.headers),
+            })),
         removable: !bundled,
       };
     } catch {
@@ -329,7 +387,10 @@ export async function listPluginsOp(ctx: StorePluginContext, includeMcpSecrets =
     }
   };
 
-  const all = await Promise.all([...bundledFiles.map((f) => loadOne(f, true)), ...userFiles.map((f) => loadOne(f, false))]);
+  const all = await Promise.all([
+    ...bundledFiles.map((f) => loadOne(f, true)),
+    ...userFiles.map((f) => loadOne(f, false)),
+  ]);
   const unique = new Map<string, PluginManifest>();
   for (const plugin of all) {
     if (plugin && !unique.has(plugin.id)) unique.set(plugin.id, plugin);
@@ -337,7 +398,11 @@ export async function listPluginsOp(ctx: StorePluginContext, includeMcpSecrets =
   return [...unique.values()];
 }
 
-export function togglePluginOp(ctx: StorePluginContext, id: string, enabled: boolean): Promise<PluginManifest[]> {
+export function togglePluginOp(
+  ctx: StorePluginContext,
+  id: string,
+  enabled: boolean
+): Promise<PluginManifest[]> {
   return ctx.serialize(async () => {
     const state = await readPluginState(ctx.pluginStatePath);
     if (!enabled) {
@@ -408,7 +473,9 @@ async function installImportedPlugin(
     const servers = parsePluginMcpServers({ id, path: join(targetDir, "plugin.json") }, manifest);
     if (servers.length) {
       const { mcpServers } = await readMcpFile(ctx.mcpFilePath);
-      const occupied = new Set(plugins.flatMap((plugin) => (plugin.mcpServers ?? []).map((server) => server.id)));
+      const occupied = new Set(
+        plugins.flatMap((plugin) => (plugin.mcpServers ?? []).map((server) => server.id))
+      );
       if (servers.some((server) => occupied.has(server.id) || Object.hasOwn(mcpServers, server.id))) {
         throw new Error("MCP Server 标识已被占用");
       }
@@ -470,13 +537,16 @@ export async function importSkillFromDirOp(
     .replace(/^[-.]+|[-.]+$/g, "");
   const skillsRoot = join(ctx.configDir, "skills");
   await mkdir(skillsRoot, { recursive: true });
-  let folderName = sanitizedBase && sanitizedBase !== "." && sanitizedBase !== ".."
-    ? sanitizedBase
-    : `skill-${Date.now()}`;
+  let folderName =
+    sanitizedBase && sanitizedBase !== "." && sanitizedBase !== ".." ? sanitizedBase : `skill-${Date.now()}`;
   // Avoid silently overwriting an unrelated skill when non-ASCII folder names fall back to a generated name
   if (!sanitizedBase) {
     let suffix = 2;
-    while (await stat(join(skillsRoot, folderName)).then(() => true).catch(() => false)) {
+    while (
+      await stat(join(skillsRoot, folderName))
+        .then(() => true)
+        .catch(() => false)
+    ) {
       folderName = `skill-${Date.now()}-${suffix++}`;
     }
   }
@@ -498,7 +568,10 @@ export async function importSmartPluginFromDirOp(
     .then((s) => s.isFile())
     .catch(() => false);
   if (hasPluginJson) {
-    return ctx.serialize(async () => ({ kind: "plugin" as const, ...(await importPluginBundle(ctx, sourceDir, marketplaceDirectory)) }));
+    return ctx.serialize(async () => ({
+      kind: "plugin" as const,
+      ...(await importPluginBundle(ctx, sourceDir, marketplaceDirectory)),
+    }));
   }
 
   return ctx.serialize(async () => {
@@ -552,19 +625,32 @@ export async function importSmartPluginFromDirOp(
       skills: skills.map((skill) => `skills/${skill.name}`),
       mcpServers: [],
     };
-    const installed = await installImportedPlugin(ctx, pluginId, pluginId, marketplaceDirectory, async (stage) => {
-      const root = join(stage, "skills");
-      await mkdir(root, { recursive: true });
-      for (const skill of skills) {
-        await cp(skill.source, join(root, skill.name), { recursive: true, force: false, errorOnExist: true });
+    const installed = await installImportedPlugin(
+      ctx,
+      pluginId,
+      pluginId,
+      marketplaceDirectory,
+      async (stage) => {
+        const root = join(stage, "skills");
+        await mkdir(root, { recursive: true });
+        for (const skill of skills) {
+          await cp(skill.source, join(root, skill.name), {
+            recursive: true,
+            force: false,
+            errorOnExist: true,
+          });
+        }
+        await writeStateJson(join(stage, "plugin.json"), manifest);
       }
-      await writeStateJson(join(stage, "plugin.json"), manifest);
-    });
+    );
     return { kind: "skill-pack", ...installed };
   });
 }
 
-export function createOrUpdateCliPluginOp(ctx: StorePluginContext, input: CliPluginCreateInput): Promise<PluginManifest[]> {
+export function createOrUpdateCliPluginOp(
+  ctx: StorePluginContext,
+  input: CliPluginCreateInput
+): Promise<PluginManifest[]> {
   return ctx.serialize(async () => {
     const cleanName = input.name.trim();
     const cleanCmd = input.command.trim();
@@ -583,7 +669,9 @@ export function createOrUpdateCliPluginOp(ctx: StorePluginContext, input: CliPlu
     if (existing?.bundled) throw new Error("插件 ID 与内置插件冲突");
     if (
       (!requestedId && existing) ||
-      plugins.some((plugin) => plugin.id !== id && plugin.name.trim().normalize("NFKC").toLowerCase() === nameKey)
+      plugins.some(
+        (plugin) => plugin.id !== id && plugin.name.trim().normalize("NFKC").toLowerCase() === nameKey
+      )
     ) {
       throw new Error("该插件名称或 ID 已存在，请更换名称");
     }
@@ -669,16 +757,22 @@ export function createOrUpdateCliPluginOp(ctx: StorePluginContext, input: CliPlu
     const legacyGuide = `skills/${guideName}`;
     const ownedGuide =
       previousGuide === legacyGuide ||
-      (previousGuide?.startsWith(legacyGuide + "-") && /^[a-f0-9]{16}$/.test(previousGuide.slice(legacyGuide.length + 1)));
+      (previousGuide?.startsWith(legacyGuide + "-") &&
+        /^[a-f0-9]{16}$/.test(previousGuide.slice(legacyGuide.length + 1)));
     if (!keepGuide && previous && previousGuide && ownedGuide && previousGuide !== guide) {
       // Only the generated guide file belongs to the editor; preserve other files in its directory.
       try {
-        const old = await resolveProjectPath(await realpath(targetDir), join(previousGuide, "SKILL.md"), true);
+        const old = await resolveProjectPath(
+          await realpath(targetDir),
+          join(previousGuide, "SKILL.md"),
+          true
+        );
         await moveToSystemTrash(old);
         await rmdir(dirname(old));
       } catch (error) {
         const code = (error as NodeJS.ErrnoException).code;
-        if (code !== "ENOTEMPTY" && code !== "ENOENT") console.warn("旧的 CLI 插件说明已停用，清理失败", error);
+        if (code !== "ENOTEMPTY" && code !== "ENOENT")
+          sharedLogger.warn("config-store", "旧的 CLI 插件说明已停用，清理失败", { error });
       }
     }
     return ctx.listPlugins();

@@ -13,11 +13,12 @@ export async function selectedProfile() {
   const prefs = await store.getAppPreferences();
   const id = prefs.loomBackgroundProviderId;
   const model = prefs.loomBackgroundModelId;
-  if (id !== "api:opencode" || model !== process.env.VELOOM_EVAL_MODEL || !model) throw new Error("配置与锁定的测试模型不一致");
+  if (id !== "api:opencode" || model !== process.env.VELOOM_EVAL_MODEL || !model)
+    throw new Error("配置与锁定的测试模型不一致");
   const profiles = await readApiProfilesOp(join(config, "api-providers.json"), codec, true);
   const { profile: found, thoughtLevel } = coreProvider(prefs, profiles);
   if (!found) throw new Error("所选的模型服务不可用");
-  const profile = decodeApiProfile(found,codec);
+  const profile = decodeApiProfile(found, codec);
   if (!profile.apiKey || profile.credentialsUnavailable) throw new Error("加密配置暂时不可用");
   return { profile, model, thoughtLevel };
 }

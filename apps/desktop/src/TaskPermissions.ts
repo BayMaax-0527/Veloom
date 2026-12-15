@@ -1,7 +1,11 @@
 import { relative } from "node:path";
 import type * as acp from "@agentclientprotocol/sdk";
 import { resolveProjectPath } from "../../../packages/shared/src/ProjectFiles.js";
-import type { PermissionPolicy, ScheduledTaskPermissions, ScheduledTaskRecord } from "../../../packages/shared/src/Types.js";
+import type {
+  PermissionPolicy,
+  ScheduledTaskPermissions,
+  ScheduledTaskRecord,
+} from "../../../packages/shared/src/Types.js";
 import { evaluateShellCommandPolicy, isProtectedSensitiveFile } from "./SecurityRules.js";
 
 export function taskPermissions(input?: Partial<ScheduledTaskPermissions> | null): ScheduledTaskPermissions {
@@ -16,7 +20,8 @@ export function taskPermissions(input?: Partial<ScheduledTaskPermissions> | null
 
 // The earliest collector template predates dingtalk_json. Match the exact prefix
 // already disabled by DatabaseSchema, including SQLite LIKE's ASCII case folding.
-const oldCollector = /^使用本机 dws CLI（结合 dingtalk-\* 技能）汇总我今天的重点待办、AI 听记摘要与关键群聊结论/i;
+const oldCollector =
+  /^使用本机 dws CLI（结合 dingtalk-\* 技能）汇总我今天的重点待办、AI 听记摘要与关键群聊结论/i;
 const invalidPermissions = "任务权限记录损坏，已停用";
 
 interface ScheduleFlags {
@@ -35,21 +40,31 @@ interface ScheduleFlags {
 export function scheduleBlockReason(task: ScheduleFlags): string | undefined {
   if (task.retiredReason) return task.retiredReason;
   const permissions = task.permissions;
-  if (permissions != null && (typeof permissions !== "object" || Array.isArray(permissions) ||
-      (Object.hasOwn(permissions, "loomWrites") && typeof permissions.loomWrites !== "boolean"))) {
+  if (
+    permissions != null &&
+    (typeof permissions !== "object" ||
+      Array.isArray(permissions) ||
+      (Object.hasOwn(permissions, "loomWrites") && typeof permissions.loomWrites !== "boolean"))
+  ) {
     return invalidPermissions;
   }
   if (task.loom != null || task.loomId != null || task.loomCycleMode != null || permissions?.loomWrites) {
     return "旧版脉络定时任务已停用";
   }
-  if (task.dingtalk != null || task.collectionCursor != null || task.collectionPendingUntil != null ||
-      (typeof task.prompt === "string" && oldCollector.test(task.prompt.trimStart()))) {
+  if (
+    task.dingtalk != null ||
+    task.collectionCursor != null ||
+    task.collectionPendingUntil != null ||
+    (typeof task.prompt === "string" && oldCollector.test(task.prompt.trimStart()))
+  ) {
     return "旧版独立连接器定时采集已停用";
   }
 }
 
 /** SQL NULL is the only absent legacy column. Never turn undecodable source data into a normal task. */
-export function storedSchedulePolicy(row: Record<string, unknown>): Pick<ScheduledTaskRecord, "permissions" | "retiredReason"> {
+export function storedSchedulePolicy(
+  row: Record<string, unknown>
+): Pick<ScheduledTaskRecord, "permissions" | "retiredReason"> {
   let permissions: ScheduledTaskPermissions | undefined;
   if (row.permissions_json != null) {
     try {
@@ -60,9 +75,12 @@ export function storedSchedulePolicy(row: Record<string, unknown>): Pick<Schedul
     if (permissions == null) return { permissions: taskPermissions(), retiredReason: invalidPermissions };
   }
   const retiredReason = scheduleBlockReason({
-    prompt: String(row.prompt ?? ""), permissions,
-    loom: row.loom_json, dingtalk: row.dingtalk_json,
-    collectionCursor: row.collection_cursor, collectionPendingUntil: row.collection_pending_until,
+    prompt: String(row.prompt ?? ""),
+    permissions,
+    loom: row.loom_json,
+    dingtalk: row.dingtalk_json,
+    collectionCursor: row.collection_cursor,
+    collectionPendingUntil: row.collection_pending_until,
   });
   // Keep the source row intact but do not expose any old grants to the API/ACP adapters.
   return { permissions: taskPermissions(retiredReason ? undefined : permissions), retiredReason };
@@ -72,7 +90,9 @@ export function storedScheduleBlockReason(row: Record<string, unknown>): string 
   return storedSchedulePolicy(row).retiredReason;
 }
 
-export function lacksNativeAuthorization(task: Pick<ScheduledTaskRecord, "providerId" | "permissions">): boolean {
+export function lacksNativeAuthorization(
+  task: Pick<ScheduledTaskRecord, "providerId" | "permissions">
+): boolean {
   return !task.providerId.startsWith("api:") && !task.permissions.nativeAgent;
 }
 
@@ -155,13 +175,18 @@ export async function scheduledAcpPermission(
       if (task.permissions.commands) {
         const cmdText = extractAcpShellCommand(call);
         if (permissionPolicy) {
-          const verdict = cmdText ? evaluateShellCommandPolicy(cmdText, permissionPolicy) : { decision: "deny" as const };
+          const verdict = cmdText
+            ? evaluateShellCommandPolicy(cmdText, permissionPolicy)
+            : { decision: "deny" as const };
           allowed = verdict.decision !== "deny";
         } else {
           allowed = true;
         }
       }
-    } else if (paths.length && (call.kind === "read" || (call.kind === "edit" && task.permissions.projectWrites))) {
+    } else if (
+      paths.length &&
+      (call.kind === "read" || (call.kind === "edit" && task.permissions.projectWrites))
+    ) {
       const checks = await Promise.all(
         paths.map(async (candidatePath) => {
           if (isProtectedSensitiveFile(candidatePath, protectedPatterns).protected) return false;
@@ -178,5 +203,7 @@ export async function scheduledAcpPermission(
     }
   }
   const option = allowed ? request.options.find((item) => item.kind === "allow_once") : undefined;
-  return option ? { outcome: { outcome: "selected", optionId: option.optionId } } : { outcome: { outcome: "cancelled" } };
+  return option
+    ? { outcome: { outcome: "selected", optionId: option.optionId } }
+    : { outcome: { outcome: "cancelled" } };
 }

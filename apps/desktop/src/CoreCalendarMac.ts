@@ -48,12 +48,24 @@ function run(args) {
 const stamp = z.number().int().positive();
 const snapshot = z.strictObject({
   calendar: z.string().min(1).max(1024),
-  rows: z.array(z.strictObject({
-    uid: z.string().min(1).max(1024), occurrence: stamp.nullable(), start: stamp, end: stamp,
-    changed: z.number().int().nonnegative(), cancelled: z.boolean(), allDay: z.boolean(),
-    tentative: z.boolean(), free: z.boolean(), title: z.string().max(1000), description: z.string().max(24000),
-    location: z.string().max(2000),
-  })).max(2000),
+  rows: z
+    .array(
+      z.strictObject({
+        uid: z.string().min(1).max(1024),
+        occurrence: stamp.nullable(),
+        start: stamp,
+        end: stamp,
+        changed: z.number().int().nonnegative(),
+        cancelled: z.boolean(),
+        allDay: z.boolean(),
+        tentative: z.boolean(),
+        free: z.boolean(),
+        title: z.string().max(1000),
+        description: z.string().max(24000),
+        location: z.string().max(2000),
+      })
+    )
+    .max(2000),
 });
 
 export function macSnapshot(raw: string, range: Range) {
@@ -63,9 +75,21 @@ export function macSnapshot(raw: string, range: Range) {
   const items: CalendarInstance[] = [];
   for (const { uid, occurrence, ...row } of parsed.rows) {
     check(row.end >= row.start, "本机日程时段无效");
-    if (row.changed > range.asOf || row.start >= range.until || (row.end <= range.from && row.start < range.from)) continue;
-    items.push({ ...row, uid: JSON.stringify([parsed.calendar,uid]), instance: String(occurrence ?? "single"),
-      attendees: [], organizer: "", sequence: 0, private: false });
+    if (
+      row.changed > range.asOf ||
+      row.start >= range.until ||
+      (row.end <= range.from && row.start < range.from)
+    )
+      continue;
+    items.push({
+      ...row,
+      uid: JSON.stringify([parsed.calendar, uid]),
+      instance: String(occurrence ?? "single"),
+      attendees: [],
+      organizer: "",
+      sequence: 0,
+      private: false,
+    });
   }
   return { items, gaps: [] as string[], removed: [] as CalendarRemoval[] };
 }
@@ -73,16 +97,33 @@ export function macSnapshot(raw: string, range: Range) {
 export async function macCalendar(name: string, range: Range, signal: AbortSignal) {
   check(process.platform === "darwin" && name.trim(), "系统日历需使用 macOS 并填写单个日历的完整名称");
   try {
-    const { stdout } = await promisify(execFile)("/usr/bin/osascript",["-l","JavaScript","-e",eventKitReader,
-      JSON.stringify({ name, from: range.from, until: range.until })], {
-      signal, env: {}, timeout: 8000, maxBuffer: 4 * 1024 * 1024, encoding: "utf8",
-    });
-    if (stdout.trim() === "permission" || stdout.trim() === "ambiguous") return macSnapshot(stdout,range);
-    try { return macSnapshot(stdout,range); }
-    catch { throw new Error("本机日历未能返回完整时段"); }
+    const { stdout } = await promisify(execFile)(
+      "/usr/bin/osascript",
+      [
+        "-l",
+        "JavaScript",
+        "-e",
+        eventKitReader,
+        JSON.stringify({ name, from: range.from, until: range.until }),
+      ],
+      {
+        signal,
+        env: {},
+        timeout: 8000,
+        maxBuffer: 4 * 1024 * 1024,
+        encoding: "utf8",
+      }
+    );
+    if (stdout.trim() === "permission" || stdout.trim() === "ambiguous") return macSnapshot(stdout, range);
+    try {
+      return macSnapshot(stdout, range);
+    } catch {
+      throw new Error("本机日历未能返回完整时段");
+    }
   } catch (e) {
     signal.throwIfAborted();
-    if (e instanceof Error && /^(系统日历尚未授权|找不到唯一同名日历|本机日历未能返回)/.test(e.message)) throw e;
+    if (e instanceof Error && /^(系统日历尚未授权|找不到唯一同名日历|本机日历未能返回)/.test(e.message))
+      throw e;
     throw new Error("无法只读访问本机日历，未请求系统权限");
   }
 }

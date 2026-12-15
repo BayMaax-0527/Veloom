@@ -62,7 +62,9 @@ export interface UnifiedSidebarProps {
   onMoveToGroup: (sessionId: string, groupId: string | null) => Promise<void>;
   onDeleteSession: (sessionId: string) => Promise<void>;
   onReorderSession: (sourceId: string, targetId: string) => Promise<void>;
-  onUpdateOrganization: (patch: Partial<Pick<ConversationOrganization, "grouped" | "order" | "archive">>) => Promise<void>;
+  onUpdateOrganization: (
+    patch: Partial<Pick<ConversationOrganization, "grouped" | "order" | "archive">>
+  ) => Promise<void>;
   onCreateGroup: (name: string) => Promise<void>;
   onRenameGroup: (groupId: string, name: string) => Promise<void>;
   onRemoveGroup: (groupId: string) => Promise<void>;
@@ -136,9 +138,21 @@ export function UnifiedSidebar(props: UnifiedSidebarProps) {
   const [activeProjectExpanded, setActiveProjectExpanded] = useState(true);
   const [searchOpen, setSearchOpen] = useState(false);
   const [orgMenuOpen, setOrgMenuOpen] = useState(false);
-  const [openRowMenu, setOpenRowMenu] = useState<{ id: string; top?: number; bottom?: number; left: number } | null>(null);
-  const [openGroupMenu, setOpenGroupMenu] = useState<{ id: string; top?: number; bottom?: number; left: number } | null>(null);
-  const [groupModal, setGroupModal] = useState<{ mode: "create" | "edit"; group?: ConversationGroup } | null>(null);
+  const [openRowMenu, setOpenRowMenu] = useState<{
+    id: string;
+    top?: number;
+    bottom?: number;
+    left: number;
+  } | null>(null);
+  const [openGroupMenu, setOpenGroupMenu] = useState<{
+    id: string;
+    top?: number;
+    bottom?: number;
+    left: number;
+  } | null>(null);
+  const [groupModal, setGroupModal] = useState<{ mode: "create" | "edit"; group?: ConversationGroup } | null>(
+    null
+  );
   const [groupName, setGroupName] = useState("");
   const [renameModal, setRenameModal] = useState<SessionRecord | null>(null);
   const [renameValue, setRenameValue] = useState("");
@@ -484,7 +498,11 @@ export function UnifiedSidebar(props: UnifiedSidebarProps) {
                       }
                     }}
                   >
-                    {isExpanded ? <FolderOpen size={15} strokeWidth={1.8} /> : <Folder size={15} strokeWidth={1.8} />}
+                    {isExpanded ? (
+                      <FolderOpen size={15} strokeWidth={1.8} />
+                    ) : (
+                      <Folder size={15} strokeWidth={1.8} />
+                    )}
                     <span className="vl-project-folder-name">{proj.name}</span>
                   </button>
 
@@ -618,7 +636,10 @@ export function UnifiedSidebar(props: UnifiedSidebarProps) {
                                 }
                               }}
                               onDrop={(e) => {
-                                if (!Array.from(e.dataTransfer.types).includes("application/x-veloom-session")) return;
+                                if (
+                                  !Array.from(e.dataTransfer.types).includes("application/x-veloom-session")
+                                )
+                                  return;
                                 e.preventDefault();
                                 const sourceId = e.dataTransfer.getData("application/x-veloom-session");
                                 if (sourceId && sourceId !== item.id) {
@@ -636,7 +657,13 @@ export function UnifiedSidebar(props: UnifiedSidebarProps) {
                                   {item.title}
                                   {item.archived ? " · 已归档" : ""}
                                 </span>
-                                {isRunning && <Loader2 size={13} className="spin vl-session-spinner" aria-label="运行中" />}
+                                {isRunning && (
+                                  <Loader2
+                                    size={13}
+                                    className="spin vl-session-spinner"
+                                    aria-label="运行中"
+                                  />
+                                )}
                               </button>
 
                               <div className="vl-session-actions" data-popover-root>
@@ -655,7 +682,10 @@ export function UnifiedSidebar(props: UnifiedSidebarProps) {
                                         setOpenRowMenu(null);
                                       } else {
                                         const estimatedH =
-                                          168 + (organization.groups.length > 0 ? 48 + organization.groups.length * 32 : 0);
+                                          168 +
+                                          (organization.groups.length > 0
+                                            ? 48 + organization.groups.length * 32
+                                            : 0);
                                         const pos = computePortalMenuPos(e.currentTarget, estimatedH);
                                         setOpenRowMenu({ id: item.id, ...pos });
                                       }

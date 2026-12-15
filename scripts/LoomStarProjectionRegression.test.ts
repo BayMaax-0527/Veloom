@@ -4,22 +4,37 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { LoomDocumentMap } from "../packages/ui/src/components/LoomDocumentMap.js";
 import type { CoreState, LibraryDocument, LibraryObservation } from "../packages/shared/src/LoomCoreTypes.js";
-import { buildLoomCatalog, paragraphTarget, selectedParagraph } from "../packages/ui/src/components/LoomCatalog.js";
+import {
+  buildLoomCatalog,
+  paragraphTarget,
+  selectedParagraph,
+} from "../packages/ui/src/components/LoomCatalog.js";
 import { projectLoomStars, type StarNode } from "../packages/ui/src/components/LoomStarProjection.js";
-import { nodePositions, primaryConnections, starLayout } from "../packages/ui/src/components/LoomStarLayout.js";
+import {
+  nodePositions,
+  primaryConnections,
+  starLayout,
+} from "../packages/ui/src/components/LoomStarLayout.js";
 import { citation, libraryCase } from "./fixtures/LibraryCatalogCases.js";
 
 type Graph = ReturnType<typeof projectLoomStars>;
 const project = (state: CoreState, focus?: string | null) => projectLoomStars(buildLoomCatalog(state), focus);
-const ofKind = (graph: Graph, kind: StarNode["kind"]) => graph.nodes.filter(n => n.kind === kind);
-const named = (graph: Graph, kind: StarNode["kind"]) => ofKind(graph, kind).map(n => n.label).sort();
+const ofKind = (graph: Graph, kind: StarNode["kind"]) => graph.nodes.filter((n) => n.kind === kind);
+const named = (graph: Graph, kind: StarNode["kind"]) =>
+  ofKind(graph, kind)
+    .map((n) => n.label)
+    .sort();
 const empty = { nodes: [], edges: [], focusId: null, omitted: 0 };
 
 function check(graph: Graph) {
-  const ids = new Set(graph.nodes.map(n => n.id));
+  const ids = new Set(graph.nodes.map((n) => n.id));
   assert.equal(ids.size, graph.nodes.length);
   assert.ok(graph.nodes.length <= 80 && graph.omitted >= 0);
-  if (graph.focusId) assert.deepEqual(graph.nodes.filter(n => n.effectiveTier === "core").map(n => n.id), [graph.focusId]);
+  if (graph.focusId)
+    assert.deepEqual(
+      graph.nodes.filter((n) => n.effectiveTier === "core").map((n) => n.id),
+      [graph.focusId]
+    );
   const connections = new Set<string>();
   for (const edge of graph.edges) {
     assert.ok(ids.has(edge.source) && ids.has(edge.target) && edge.source !== edge.target);
@@ -35,18 +50,21 @@ function check(graph: Graph) {
 
 test("One independent policy expands into its real paragraphs and original without inventing a duty or tracked matter", () => {
   const { state, policy } = libraryCase();
-  state.documents = []; state.actions = []; state.matters = []; state.library = [policy];
+  state.documents = [];
+  state.actions = [];
+  state.matters = [];
+  state.library = [policy];
   const g = project(state);
   check(g);
   assert.deepEqual(named(g, "document"), [policy.title]);
   assert.equal(g.nodes.length, 4);
   assert.equal(ofKind(g, "paragraph").length, 2);
   assert.equal(ofKind(g, "evidence").length, 1);
-  assert.equal(g.edges.filter(e => e.edgeKind === "evidenced_by").length, 2);
+  assert.equal(g.edges.filter((e) => e.edgeKind === "evidenced_by").length, 2);
   for (const [index] of policy.paragraphs.entries()) {
-    const target=paragraphTarget(citation(policy,index));
-    const link=g.edges.find(e=>e.edgeKind==="evidenced_by" && e.target===target);
-    assert.deepEqual(link?.passages,["fact"+index]);
+    const target = paragraphTarget(citation(policy, index));
+    const link = g.edges.find((e) => e.edgeKind === "evidenced_by" && e.target === target);
+    assert.deepEqual(link?.passages, ["fact" + index]);
   }
   const second = paragraphTarget(citation(policy, 1));
   const selected = project(state, second);
@@ -68,13 +86,18 @@ test("Panorama keeps distinct outcomes of one duty. Every visible focus resolves
   const catalog = buildLoomCatalog(state);
   const graph = projectLoomStars(catalog);
   check(graph);
-  assert.deepEqual(named(graph, "task"), state.actions.map(a => a.title).sort());
-  assert.deepEqual(ofKind(graph, "draft").map(n => n.anchor).sort(), ["accept", "north", "south", "west"]);
+  assert.deepEqual(named(graph, "task"), state.actions.map((a) => a.title).sort());
+  assert.deepEqual(
+    ofKind(graph, "draft")
+      .map((n) => n.anchor)
+      .sort(),
+    ["accept", "north", "south", "west"]
+  );
   assert.deepEqual(named(graph, "plan"), ["汇总方案"]);
   assert.equal(ofKind(graph, "matter").length, 3);
   assert.equal(ofKind(graph, "document").length, 5);
-  const duty = ofKind(graph, "task").find(n => n.anchor === "primary")!;
-  assert.equal(graph.edges.filter(e => e.source === duty.id && e.edgeKind === "drives").length, 4);
+  const duty = ofKind(graph, "task").find((n) => n.anchor === "primary")!;
+  assert.equal(graph.edges.filter((e) => e.source === duty.id && e.edgeKind === "drives").length, 4);
   assert.equal(project(state, review.id).focusId, duty.id);
   assert.equal(project(state, review.proposals[0].taskId).focusId, duty.id);
   assert.equal(project(state, meeting.id).focusId, project(state, "accept").focusId);
@@ -84,9 +107,10 @@ test("Panorama keeps distinct outcomes of one duty. Every visible focus resolves
     assert.equal(focused.focusId, node.id);
     for (const n of focused.nodes) {
       if (n.kind === "paragraph") assert.ok(selectedParagraph(catalog.library.get(n.openId)!, n.anchor));
-      if (n.kind === "evidence") assert.ok(catalog.library.get(n.openId)?.evidence.some(e => e.id === n.anchor));
+      if (n.kind === "evidence")
+        assert.ok(catalog.library.get(n.openId)?.evidence.some((e) => e.id === n.anchor));
       if (["task", "draft", "plan"].includes(n.kind)) {
-        assert.ok(catalog.contexts.get(n.openId)?.proposals.some(p => p.id === n.anchor));
+        assert.ok(catalog.contexts.get(n.openId)?.proposals.some((p) => p.id === n.anchor));
       }
     }
   }
@@ -143,8 +167,12 @@ function observationCase() {
   const sample = libraryCase();
   const { roster, policy, budget } = sample;
   const risk: LibraryObservation = {
-    id: "r", note: "已读样本中多次延迟", limit: "实际原因仍待核实", status: "reduced",
-    refs: [citation(roster, 1), citation(budget, 0)], counter: [citation(policy, 1)],
+    id: "r",
+    note: "已读样本中多次延迟",
+    limit: "实际原因仍待核实",
+    status: "reduced",
+    refs: [citation(roster, 1), citation(budget, 0)],
+    counter: [citation(policy, 1)],
   };
   roster.observations = [risk];
   policy.observations = [structuredClone(risk)];
@@ -155,7 +183,8 @@ function observationCase() {
 test("The simplified star map retains actual connections, direct links and counterevidence at every width", () => {
   const { state, review, risk } = observationCase();
   const catalog = buildLoomCatalog(state);
-  let reduced = false, counter = false;
+  let reduced = false,
+    counter = false;
   for (const focus of [null, review.id, risk.id, "north"]) {
     const graph = projectLoomStars(catalog, focus);
     const original = structuredClone(graph);
@@ -165,25 +194,35 @@ test("The simplified star map retains actual connections, direct links and count
       const paths = primaryConnections(graph, sim.positions);
       if (paths.size < graph.edges.length) reduced = true;
       for (const link of paths) assert.ok(graph.edges.includes(link));
-      const visible = new Set([...paths].flatMap(e => [e.source, e.target]));
-      const core = new Set(graph.nodes.filter(n => n.effectiveTier === "core").map(n => n.id));
+      const visible = new Set([...paths].flatMap((e) => [e.source, e.target]));
+      const core = new Set(graph.nodes.filter((n) => n.effectiveTier === "core").map((n) => n.id));
       for (const edge of graph.edges) {
         assert.ok(visible.has(edge.source) && visible.has(edge.target));
         if (edge.edgeKind === "contradicts") counter = true;
-        if (core.has(edge.source) || core.has(edge.target) || edge.edgeKind === "contradicts" || edge.edgeKind === "constrains") {
+        if (
+          core.has(edge.source) ||
+          core.has(edge.target) ||
+          edge.edgeKind === "contradicts" ||
+          edge.edgeKind === "constrains"
+        ) {
           assert.ok(paths.has(edge));
         }
       }
       const points = nodePositions(graph.nodes, sim, null);
-      assert.deepEqual(points.map(p => p.node.id), graph.nodes.map(n => n.id));
+      assert.deepEqual(
+        points.map((p) => p.node.id),
+        graph.nodes.map((n) => n.id)
+      );
       const boxes = [];
       for (const { x, y, radius, offset, left, w } of points) {
         const r = Math.max(15, radius);
         assert.ok(x >= r && x <= width - r && y >= r && y <= sim.height - r);
         if (offset === undefined) continue;
-        const l = x + left, t = y + offset;
+        const l = x + left,
+          t = y + offset;
         assert.ok(l >= 0 && l + w <= width && t >= 0 && t + 21 <= sim.height);
-        for (const box of boxes) assert.ok(l >= box.right || l + w <= box.left || t >= box.bottom || t + 21 <= box.top);
+        for (const box of boxes)
+          assert.ok(l >= box.right || l + w <= box.left || t >= box.bottom || t + 21 <= box.top);
         boxes.push({ left: l, right: l + w, top: t, bottom: t + 21 });
       }
     }
@@ -214,7 +253,10 @@ test("One observation keeps its supporting and counter evidence, without becomin
   assert.equal(ofKind(graph, "document").length, 3);
   assert.equal(ofKind(graph, "paragraph").length, 3);
   assert.equal(ofKind(graph, "task").length, 0);
-  assert.equal(graph.edges.filter(e => e.target === graph.focusId && e.edgeKind === "contradicts").length, 1);
+  assert.equal(
+    graph.edges.filter((e) => e.target === graph.focusId && e.edgeKind === "contradicts").length,
+    1
+  );
   budget.observations![0].note = "同 ID 冲突";
   assert.deepEqual(project(state, risk.id), empty);
   budget.observations = [];
@@ -224,7 +266,7 @@ test("One observation keeps its supporting and counter evidence, without becomin
 });
 
 test("Missing, malformed, paused or withdrawn evidence removes an observation from every graph entry", () => {
-  for (const change of ["paused","missing","blank","invalid","malformed","oneSide","mixed"]) {
+  for (const change of ["paused", "missing", "blank", "invalid", "malformed", "oneSide", "mixed"]) {
     const { state, roster, policy, risk, budget } = observationCase();
     if (change === "paused") state.options.selection.paused = ["mail"];
     if (change === "missing") policy.observations = [];
@@ -249,20 +291,26 @@ test("Risk marking follows exact derivations into matters, tasks, outputs and cr
   for (const focused of [null, roster.id, review.id, operations.id, "north", risk.id]) {
     const g = project(state, focused);
     check(g);
-    assert.ok(g.nodes.some(n => n.masked));
+    assert.ok(g.nodes.some((n) => n.masked));
     // The next period independently uses the words 正式名单. Matching these words
     // must neither join its graph nor turn the public record into a private one.
-    const affected = g.nodes.filter(n => n.id !== next.id && n.id !== future.id);
-    assert.doesNotMatch(JSON.stringify(affected), /秘密|正式名单|多次延迟|实际原因|候补成本|催办|人员成本测算/);
+    const affected = g.nodes.filter((n) => n.id !== next.id && n.id !== future.id);
+    assert.doesNotMatch(
+      JSON.stringify(affected),
+      /秘密|正式名单|多次延迟|实际原因|候补成本|催办|人员成本测算/
+    );
   }
-  assert.match(project(state).nodes.find(n => n.id === future.id)!.summary, /正式名单/);
-  const independent = project(state).nodes.find(n => n.label === "费用报销制度")!;
+  assert.match(project(state).nodes.find((n) => n.id === future.id)!.summary, /正式名单/);
+  const independent = project(state).nodes.find((n) => n.label === "费用报销制度")!;
   assert.ok(independent && !independent.masked);
 });
 
 test("The cap preserves requested focus and still includes all kinds of evidence when one paragraph has hundreds of originals", () => {
   const { state, policy } = libraryCase();
-  state.documents = []; state.actions = []; state.matters = []; state.library = [policy];
+  state.documents = [];
+  state.actions = [];
+  state.matters = [];
+  state.library = [policy];
   for (let i = 0; i < 130; i++) {
     const id = "extra" + i;
     policy.evidence.push({ ...policy.evidence[0], id, origin: id });
@@ -274,14 +322,18 @@ test("The cap preserves requested focus and still includes all kinds of evidence
   assert.equal(large.omitted, 1 + 2 + 131 - 80);
   assert.equal(ofKind(large, "paragraph").length, 2);
   const copies: LibraryDocument[] = Array.from({ length: 100 }, (_, i) => ({
-    ...policy, id: "doc:" + i.toString(16).padStart(32, "0"), title: "独立" + i,
-    paragraphs: [policy.paragraphs[1]], body: policy.paragraphs[1].text, evidence: [policy.evidence[1]],
+    ...policy,
+    id: "doc:" + i.toString(16).padStart(32, "0"),
+    title: "独立" + i,
+    paragraphs: [policy.paragraphs[1]],
+    body: policy.paragraphs[1].text,
+    evidence: [policy.evidence[1]],
   }));
   state.library = copies;
   const clipped = project(state);
   check(clipped);
   assert.equal(clipped.omitted, 300 - 80);
-  assert.ok(!clipped.nodes.some(n => n.id === copies[99].id));
+  assert.ok(!clipped.nodes.some((n) => n.id === copies[99].id));
   const late = project(state, copies[99].id);
   check(late);
   assert.equal(late.focusId, copies[99].id);
@@ -296,13 +348,17 @@ test("The list under a focused manuscript only shows the sources of the exact ci
   function list(focused: string) {
     const catalog = buildLoomCatalog(state);
     const graph = projectLoomStars(catalog, focused);
-    return renderToStaticMarkup(createElement(LoomDocumentMap, { graph, catalog, focused,
-      open() {}, focus() {}, inspect() {} }));
+    return renderToStaticMarkup(
+      createElement(LoomDocumentMap, { graph, catalog, focused, open() {}, focus() {}, inspect() {} })
+    );
   }
   const north = list("north");
   assert.match(north, /本批口径依据/);
   assert.match(north, /第 2 段/);
-  assert.doesNotMatch(north, /会议地点|大楼位置|候补 3 人|确认候补成本|部门预算汇总办法|人员成本测算|本人决定/);
+  assert.doesNotMatch(
+    north,
+    /会议地点|大楼位置|候补 3 人|确认候补成本|部门预算汇总办法|人员成本测算|本人决定/
+  );
   const west = list("west");
   assert.match(west, /部门预算汇总办法/);
   assert.doesNotMatch(west, /本批口径依据|名单|年度预算人员口径/);

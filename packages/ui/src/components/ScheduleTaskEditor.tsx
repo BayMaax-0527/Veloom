@@ -3,8 +3,14 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import * as Switch from "@radix-ui/react-switch";
 import { ChevronDown, FolderOpen, FolderPlus, ShieldCheck, X } from "lucide-react";
 import type {
-  FileEntry, ProjectRecord, ProviderConfigState, ProviderId, ProviderInfo,
-  ScheduledTaskInput, ScheduledTaskPermissions, ScheduledTaskRecord,
+  FileEntry,
+  ProjectRecord,
+  ProviderConfigState,
+  ProviderId,
+  ProviderInfo,
+  ScheduledTaskInput,
+  ScheduledTaskPermissions,
+  ScheduledTaskRecord,
 } from "../../../shared/src/Types.js";
 import { isMindMapFileName } from "../../../shared/src/AttachmentTypes.js";
 import { thoughtLevelsForModel } from "../../../shared/src/CoreTypes.js";
@@ -41,25 +47,45 @@ const TEMPLATES: Array<{
   projectWrites?: boolean;
 }> = [
   {
-    id: "morning_brief", label: "晨间简报", name: "工作日晨间简报", cron: "50 8 * * 1-5",
-    prompt: "结合本空间可读取的资料、今日日历会议与最新邮件/文档变更，生成一份 1 分钟可读完的《晨间行动简报》：列出今日最重要 3 件事、即将召开的会议与待回复事项，并给出建议处理顺序。",
+    id: "morning_brief",
+    label: "晨间简报",
+    name: "工作日晨间简报",
+    cron: "50 8 * * 1-5",
+    prompt:
+      "结合本空间可读取的资料、今日日历会议与最新邮件/文档变更，生成一份 1 分钟可读完的《晨间行动简报》：列出今日最重要 3 件事、即将召开的会议与待回复事项，并给出建议处理顺序。",
   },
   {
-    id: "pre_meeting", label: "会前背景简报", name: "工作日会前背景简报", cron: "30 9 * * 1-5",
-    prompt: "检查今日日历会议列表，结合已授权的参考资料中的人物、历史决议与关联文档，为每场重要会议准备 3-5 条会前背景摘要、未决问题与建议确认口径。",
+    id: "pre_meeting",
+    label: "会前背景简报",
+    name: "工作日会前背景简报",
+    cron: "30 9 * * 1-5",
+    prompt:
+      "检查今日日历会议列表，结合已授权的参考资料中的人物、历史决议与关联文档，为每场重要会议准备 3-5 条会前背景摘要、未决问题与建议确认口径。",
   },
   {
-    id: "evening_recap", label: "晚间收口复盘", name: "每日晚间收口复盘", cron: "0 18 * * 1-5",
-    prompt: "梳理今日项目空间内变动的文档、邮件与对话进展，提炼已完成事项、新达成的决议、遗留卡点以及明日优先跟进清单。",
+    id: "evening_recap",
+    label: "晚间收口复盘",
+    name: "每日晚间收口复盘",
+    cron: "0 18 * * 1-5",
+    prompt:
+      "梳理今日项目空间内变动的文档、邮件与对话进展，提炼已完成事项、新达成的决议、遗留卡点以及明日优先跟进清单。",
   },
   {
-    id: "weekly_report_docx", label: "周五周报成稿", name: "周五周报自动成稿", cron: "0 16 * * 5",
-    prompt: "汇总本周空间内的项目进展、关键成果、下周计划与待协调风险，整理出结构化周报，并调用 veloom_generate_docx 将正式周报 Word 文档保存到 reports/本周工作周报.docx。",
+    id: "weekly_report_docx",
+    label: "周五周报成稿",
+    name: "周五周报自动成稿",
+    cron: "0 16 * * 5",
+    prompt:
+      "汇总本周空间内的项目进展、关键成果、下周计划与待协调风险，整理出结构化周报，并调用 veloom_generate_docx 将正式周报 Word 文档保存到 reports/本周工作周报.docx。",
     projectWrites: true,
   },
   {
-    id: "mindmap", label: "按脑图执行", name: "按脑图定时执行", cron: "0 9 * * 1-5",
-    prompt: "严格按照所附思维导图的分支顺序逐步检查与执行任务；每步记录发现的问题、完成结果与需要人工确认的事项，最后汇总成清晰的行动报告。",
+    id: "mindmap",
+    label: "按脑图执行",
+    name: "按脑图定时执行",
+    cron: "0 9 * * 1-5",
+    prompt:
+      "严格按照所附思维导图的分支顺序逐步检查与执行任务；每步记录发现的问题、完成结果与需要人工确认的事项，最后汇总成清晰的行动报告。",
   },
 ];
 
@@ -87,7 +113,9 @@ export function ScheduleTaskEditor(props: EditorProps) {
   return (
     <div className="schedule-form" hidden={hidden}>
       <div className="schedule-form-scroll">
-        <p className="schedule-feedback" role="status">{task.retiredReason}。可查看历史记录或删除此任务。</p>
+        <p className="schedule-feedback" role="status">
+          {task.retiredReason}。可查看历史记录或删除此任务。
+        </p>
         <label className="vl-sched-stack-row">
           <span className="vl-sched-stack-label">原任务指令（只读）</span>
           <textarea className="vl-sched-flush-textarea" rows={6} value={task.prompt} readOnly />
@@ -98,18 +126,34 @@ export function ScheduleTaskEditor(props: EditorProps) {
 }
 
 function ActiveTaskEditor({
-  project, task, providers, defaultProviderId, defaultModelId, defaultThoughtLevel, onCancel, onSaved, hidden,
+  project,
+  task,
+  providers,
+  defaultProviderId,
+  defaultModelId,
+  defaultThoughtLevel,
+  onCancel,
+  onSaved,
+  hidden,
 }: EditorProps) {
-  const defaultReady = providers.find((item) => item.id === defaultProviderId && item.ready) ?? providers.find((item) => item.ready);
+  const defaultReady =
+    providers.find((item) => item.id === defaultProviderId && item.ready) ??
+    providers.find((item) => item.ready);
   const [name, setName] = useState(task?.name ?? "");
   const [prompt, setPrompt] = useState(task?.prompt ?? "");
   const [activeTemplateId, setActiveTemplateId] = useState<string | null>(null);
   const [cron, setCron] = useState(task?.cron ?? "0 9 * * 1-5");
   const [validCron, setValidCron] = useState<string | null>(null);
   const [timingVersion, setTimingVersion] = useState(0);
-  const [providerId, setProviderId] = useState<ProviderId>(task?.providerId ?? defaultReady?.id ?? "antigravity");
-  const [modelId, setModelId] = useState(task ? task.modelId ?? "" : providerId === defaultProviderId ? defaultModelId ?? "" : "");
-  const [thoughtLevel, setThoughtLevel] = useState(task ? task.thoughtLevel ?? "" : providerId === defaultProviderId ? defaultThoughtLevel ?? "" : "");
+  const [providerId, setProviderId] = useState<ProviderId>(
+    task?.providerId ?? defaultReady?.id ?? "antigravity"
+  );
+  const [modelId, setModelId] = useState(
+    task ? (task.modelId ?? "") : providerId === defaultProviderId ? (defaultModelId ?? "") : ""
+  );
+  const [thoughtLevel, setThoughtLevel] = useState(
+    task ? (task.thoughtLevel ?? "") : providerId === defaultProviderId ? (defaultThoughtLevel ?? "") : ""
+  );
   const engineChosen = useRef(false);
   const [config, setConfig] = useState<ProviderConfigState | null>(null);
   const availableThoughtLevels = thoughtLevelsForModel(config, modelId);
@@ -133,8 +177,7 @@ function ActiveTaskEditor({
   const providerLabel = provider?.label ?? providerId;
   const needsNative = native && !permissions.nativeAgent && (task?.enabled ?? true);
 
-  const extraGrants = PERMISSIONS.filter((item) => permissions[item.key])
-    .map((item) => item.summary);
+  const extraGrants = PERMISSIONS.filter((item) => permissions[item.key]).map((item) => item.summary);
   const grantLabels: string[] = [...extraGrants];
   if (native && permissions.nativeAgent) grantLabels.unshift("本机引擎后台运行");
   if (externalPaths.length) grantLabels.push(`读取 ${externalPaths.length} 项外部资料`);
@@ -145,28 +188,44 @@ function ActiveTaskEditor({
 
   useEffect(() => {
     mounted.current = true;
-    return () => { mounted.current = false; };
+    return () => {
+      mounted.current = false;
+    };
   }, []);
   useEffect(() => {
     if (hidden) return;
     let active = true;
-    void window.veloom.files.listProjectFiles(project.path)
-      .then((items) => { if (active) setFiles(items.filter((item) => !item.isDirectory)); })
-      .catch((reason) => { if (active) setError(`无法加载项目资料 · ${String(reason)}`); });
-    return () => { active = false; };
+    void window.veloom.files
+      .listProjectFiles(project.path)
+      .then((items) => {
+        if (active) setFiles(items.filter((item) => !item.isDirectory));
+      })
+      .catch((reason) => {
+        if (active) setError(`无法加载项目资料 · ${String(reason)}`);
+      });
+    return () => {
+      active = false;
+    };
   }, [hidden, project.path]);
   useEffect(() => {
     let active = true;
     setConfig(null);
     if (showModelOptions && !hidden && provider?.ready) {
-      void window.veloom.providers.getConfig(providerId, null, project.id)
-        .then((result) => { if (active) setConfig(result); })
-        .catch(() => { if (active) setConfig(null); });
+      void window.veloom.providers
+        .getConfig(providerId, null, project.id)
+        .then((result) => {
+          if (active) setConfig(result);
+        })
+        .catch(() => {
+          if (active) setConfig(null);
+        });
     }
-    return () => { active = false; };
+    return () => {
+      active = false;
+    };
   }, [hidden, project.id, provider?.ready, providerId, showModelOptions]);
 
-  function applyTemplate(template: typeof TEMPLATES[number]) {
+  function applyTemplate(template: (typeof TEMPLATES)[number]) {
     setActiveTemplateId(template.id);
     setName(template.name);
     setPrompt(template.prompt);
@@ -181,15 +240,46 @@ function ActiveTaskEditor({
     }
   }
 
-  const buildTaskInput = useCallback((): ScheduledTaskInput => ({
-    id: task?.id, projectId: project.id, name: name.trim(), prompt: prompt.trim(), cron: cron.trim(),
-    enabled: task?.enabled ?? true, providerId, modelId: modelId || null, thoughtLevel: thoughtLevel || null,
-    permissions: { ...permissions, nativeAgent: native && Boolean(permissions.nativeAgent), loomWrites: false },
-    mindmapPath: mindmapPath || null, docPaths, externalPaths,
-  }), [task, project.id, name, prompt, cron, providerId, modelId, thoughtLevel, permissions, native, mindmapPath, docPaths, externalPaths]);
+  const buildTaskInput = useCallback(
+    (): ScheduledTaskInput => ({
+      id: task?.id,
+      projectId: project.id,
+      name: name.trim(),
+      prompt: prompt.trim(),
+      cron: cron.trim(),
+      enabled: task?.enabled ?? true,
+      providerId,
+      modelId: modelId || null,
+      thoughtLevel: thoughtLevel || null,
+      permissions: {
+        ...permissions,
+        nativeAgent: native && Boolean(permissions.nativeAgent),
+        loomWrites: false,
+      },
+      mindmapPath: mindmapPath || null,
+      docPaths,
+      externalPaths,
+    }),
+    [
+      task,
+      project.id,
+      name,
+      prompt,
+      cron,
+      providerId,
+      modelId,
+      thoughtLevel,
+      permissions,
+      native,
+      mindmapPath,
+      docPaths,
+      externalPaths,
+    ]
+  );
 
-  const canSave = Boolean(name.trim() && prompt.trim() && validCron === cron && !needsNative
-    && task?.lastRunStatus !== "running");
+  const canSave = Boolean(
+    name.trim() && prompt.trim() && validCron === cron && !needsNative && task?.lastRunStatus !== "running"
+  );
 
   const blockReason = !name.trim()
     ? "请先填写任务名称"
@@ -201,7 +291,9 @@ function ActiveTaskEditor({
 
   const formSignature = useMemo(() => JSON.stringify(buildTaskInput()), [buildTaskInput]);
   const lastSavedSigRef = useRef(task ? formSignature : null);
-  const existingDirty = Boolean(task && lastSavedSigRef.current !== null && formSignature !== lastSavedSigRef.current);
+  const existingDirty = Boolean(
+    task && lastSavedSigRef.current !== null && formSignature !== lastSavedSigRef.current
+  );
 
   const persistExistingTask = useCallback(async () => {
     if (!task || !canSave) return;
@@ -351,12 +443,17 @@ function ActiveTaskEditor({
                   setPermissions((previous) => ({ ...previous, nativeAgent: false }));
                 }}
               >
-                {!provider && <option value={providerId} disabled>{providerId}（未就绪）</option>}
+                {!provider && (
+                  <option value={providerId} disabled>
+                    {providerId}（未就绪）
+                  </option>
+                )}
                 {providers
                   .filter((item) => !item.hidden || item.id === providerId)
                   .map((item) => (
                     <option key={item.id} value={item.id} disabled={!item.ready}>
-                      {item.label}{item.ready ? "" : "（未就绪）"}
+                      {item.label}
+                      {item.ready ? "" : "（未就绪）"}
                     </option>
                   ))}
               </select>
@@ -389,7 +486,9 @@ function ActiveTaskEditor({
                       <option value={modelId}>{modelId}</option>
                     )}
                     {config?.models.map((item) => (
-                      <option key={item.value} value={item.value}>{item.name}</option>
+                      <option key={item.value} value={item.value}>
+                        {item.name}
+                      </option>
                     ))}
                   </select>
                 </label>
@@ -409,7 +508,9 @@ function ActiveTaskEditor({
                       <option value={thoughtLevel}>{thoughtLevel}</option>
                     )}
                     {availableThoughtLevels.map((item) => (
-                      <option key={item.value} value={item.value}>{item.name}</option>
+                      <option key={item.value} value={item.value}>
+                        {item.name}
+                      </option>
                     ))}
                   </select>
                 </label>
@@ -476,10 +577,7 @@ function ActiveTaskEditor({
         {/* Section 4: Attached References (Collapsible Optional) */}
         <section className="vl-sched-section" aria-label="参考资料">
           <div className="vl-sched-group">
-            <details
-              className="vl-sched-inner-disclosure"
-              open={attachments > 0 || undefined}
-            >
+            <details className="vl-sched-inner-disclosure" open={attachments > 0 || undefined}>
               <summary className="vl-sched-disclosure-sum is-top-level">
                 <span>参考资料（可选）</span>
                 <small>{contextSummary}</small>
@@ -498,7 +596,9 @@ function ActiveTaskEditor({
                       <option value={mindmapPath}>{mindmapPath}</option>
                     )}
                     {mindmaps.map((item) => (
-                      <option key={item.relativePath} value={item.relativePath}>{item.relativePath}</option>
+                      <option key={item.relativePath} value={item.relativePath}>
+                        {item.relativePath}
+                      </option>
                     ))}
                   </select>
                 </label>
@@ -516,14 +616,19 @@ function ActiveTaskEditor({
                     {documents
                       .filter((item) => !docPaths.includes(item.relativePath))
                       .map((item) => (
-                        <option key={item.relativePath} value={item.relativePath}>{item.relativePath}</option>
+                        <option key={item.relativePath} value={item.relativePath}>
+                          {item.relativePath}
+                        </option>
                       ))}
                   </select>
                 </label>
 
                 {docPaths.length > 0 && (
                   <div className="vl-sched-tags-row">
-                    <PathList paths={docPaths} onRemove={(path) => setDocPaths(docPaths.filter((item) => item !== path))} />
+                    <PathList
+                      paths={docPaths}
+                      onRemove={(path) => setDocPaths(docPaths.filter((item) => item !== path))}
+                    />
                   </div>
                 )}
 
@@ -566,8 +671,14 @@ function ActiveTaskEditor({
           </div>
         )}
 
-        {error && <p className="schedule-error" role="alert">{error}</p>}
-        {task?.lastRunStatus === "running" && <p className="schedule-feedback">本次运行结束后即可保存修改。</p>}
+        {error && (
+          <p className="schedule-error" role="alert">
+            {error}
+          </p>
+        )}
+        {task?.lastRunStatus === "running" && (
+          <p className="schedule-feedback">本次运行结束后即可保存修改。</p>
+        )}
 
         <div className="schedule-footer-actions">
           <div className="vl-sched-footer-meta">
@@ -579,9 +690,7 @@ function ActiveTaskEditor({
                 onClick={() => nativeAuthRef.current?.scrollIntoView({ block: "center", behavior: "smooth" })}
               >
                 <ShieldCheck size={13} className="vl-sched-perm-ico" />
-                <span className="vl-sched-perm-text">
-                  {grantLabels.join("、") || "仅可读取当前项目"}
-                </span>
+                <span className="vl-sched-perm-text">{grantLabels.join("、") || "仅可读取当前项目"}</span>
               </button>
             )}
             {task ? (
@@ -589,9 +698,7 @@ function ActiveTaskEditor({
                 {autoSaving ? "保存中…" : existingDirty ? "待自动保存…" : "修改已自动保存"}
               </span>
             ) : (
-              !needsNative && blockReason && (
-                <span className="vl-sched-block-hint">{blockReason}</span>
-              )
+              !needsNative && blockReason && <span className="vl-sched-block-hint">{blockReason}</span>
             )}
           </div>
 
@@ -616,7 +723,9 @@ function ActiveTaskEditor({
                   type="submit"
                   className="vl-modal-pill-btn is-primary"
                   disabled={saving || !canSave}
-                  title={needsNative ? "请先点击上方「立即授权」允许本机引擎后台运行" : blockReason || undefined}
+                  title={
+                    needsNative ? "请先点击上方「立即授权」允许本机引擎后台运行" : blockReason || undefined
+                  }
                 >
                   {saving ? "保存中…" : "创建任务"}
                 </button>
@@ -630,12 +739,21 @@ function ActiveTaskEditor({
 }
 
 function PathList({ paths, onRemove }: { paths: string[]; onRemove: (path: string) => void }) {
-  return <div className="sched-ext-list">{paths.map((path) => (
-    <span className="sched-ext-tag" key={path}>
-      <span title={path}>{path}</span>
-      <button type="button" title={`移除 ${path}`} aria-label={`移除 ${path}`} onClick={() => onRemove(path)}>
-        <X size={12} />
-      </button>
-    </span>
-  ))}</div>;
+  return (
+    <div className="sched-ext-list">
+      {paths.map((path) => (
+        <span className="sched-ext-tag" key={path}>
+          <span title={path}>{path}</span>
+          <button
+            type="button"
+            title={`移除 ${path}`}
+            aria-label={`移除 ${path}`}
+            onClick={() => onRemove(path)}
+          >
+            <X size={12} />
+          </button>
+        </span>
+      ))}
+    </div>
+  );
 }

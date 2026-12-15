@@ -13,19 +13,50 @@ import { writingPlan, writingSamples } from "./fixtures/WritingSamples.js";
 
 const documents = [
   { id: "a", title: "春季产品计划", revision: 1, domain: "work", status: "current", body: "## 首轮安排" },
-  { id: "b", title: "渠道部人员安排", revision: 1, domain: "work", status: "current", body: "薪酬明细", risk: "敏感" },
-  { id: "c", title: "预算复核与签发计划", revision: 1, domain: "work", status: "history", body: "历史事项当前正文" },
+  {
+    id: "b",
+    title: "渠道部人员安排",
+    revision: 1,
+    domain: "work",
+    status: "current",
+    body: "薪酬明细",
+    risk: "敏感",
+  },
+  {
+    id: "c",
+    title: "预算复核与签发计划",
+    revision: 1,
+    domain: "work",
+    status: "history",
+    body: "历史事项当前正文",
+  },
   { id: "x", title: "撤权事项", revision: 1, domain: "work", status: "restricted", body: "不可读" },
 ];
 
 const manuscripts = [writingSamples[0], writingSamples[3]].map((sample, i) => ({
-  id: "matter" + i, revision: 3, title: "仅在事项显示", status: "current", domain: "work", body: "不应导出事项正文",
-  evidence: [{ id: "ref", source: "workspace:one", origin: "original", version: "current", start: 0, end: 10 }],
-  proposals: [{
-    id: "proposal" + i, title: sample.title, kind: i ? "plan" : "document", state: "preview",
-    target: "", request: "request", refs: ["ref"], edited: !i, risk: i ? "" : "请先核对外发范围",
-    body: i ? writingPlan : sample.title + "\r\n\r\n" + sample.facts + "  \r\n",
-  }],
+  id: "matter" + i,
+  revision: 3,
+  title: "仅在事项显示",
+  status: "current",
+  domain: "work",
+  body: "不应导出事项正文",
+  evidence: [
+    { id: "ref", source: "workspace:one", origin: "original", version: "current", start: 0, end: 10 },
+  ],
+  proposals: [
+    {
+      id: "proposal" + i,
+      title: sample.title,
+      kind: i ? "plan" : "document",
+      state: "preview",
+      target: "",
+      request: "request",
+      refs: ["ref"],
+      edited: !i,
+      risk: i ? "" : "请先核对外发范围",
+      body: i ? writingPlan : sample.title + "\r\n\r\n" + sample.facts + "  \r\n",
+    },
+  ],
 }));
 
 const renderer = `
@@ -69,7 +100,9 @@ const renderer = `
   window.fits = () => [...document.querySelectorAll(".lc-export, .lc-export > *, .lc-proposal, .lc-proposal > *")].every(e =>
     e.scrollWidth <= e.clientWidth + 1 && e.getBoundingClientRect().right <= innerWidth + 1 &&
     e.getBoundingClientRect().bottom <= innerHeight + 1);
-`.replace("DOCS", JSON.stringify(documents)).replace("MANUSCRIPTS", JSON.stringify(manuscripts));
+`
+  .replace("DOCS", JSON.stringify(documents))
+  .replace("MANUSCRIPTS", JSON.stringify(manuscripts));
 
 // Real Electron/React/IPC and filesystem. Stub only the two native dialogs in this isolated host.
 const host = `
@@ -213,39 +246,79 @@ const host = `
     console.log("VERIFIED_EXPORT");
     app.quit();
   })().catch(e => { console.error(e); app.exit(1); });
-`.replace("DOCS", JSON.stringify(documents)).replace("MANUSCRIPTS", JSON.stringify(manuscripts));
+`
+  .replace("DOCS", JSON.stringify(documents))
+  .replace("MANUSCRIPTS", JSON.stringify(manuscripts));
 
 test("D Electron export UI exercises cancel, single, changed selection, partial receipt and all across themes", {
   timeout: 45000,
-  skip: process.platform === "linux" && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY ? "requires display" : false,
-}, async t => {
+  skip:
+    process.platform === "linux" && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY
+      ? "requires display"
+      : false,
+}, async (t) => {
   const root = isolatedRoot(t);
   const repo = fileURLToPath(new URL("..", import.meta.url));
   await Promise.all([
-    mkdir(join(root, "copies")), mkdir(join(root, "profile")),
-    build({ stdin: { contents: renderer, loader: "tsx", resolveDir: repo }, bundle: true, platform: "browser",
-      format: "iife", outfile: join(root, "Render.js"), define: { "process.env.NODE_ENV": '"production"' } }),
-    build({ entryPoints: [join(repo, "apps/desktop/src/CoreExport.ts")], bundle: true, platform: "node", format: "cjs",
-      outfile: join(root, "CoreExport.cjs"), external: ["electron"] }),
-    writeFile(join(root, "Index.html"), '<meta charset="utf-8"><link rel="stylesheet" href="Render.css">' +
-      '<body style="margin:0;font-family:system-ui;background:var(--vl-bg)"><div id="app"></div><script src="Render.js"></script>'),
+    mkdir(join(root, "copies")),
+    mkdir(join(root, "profile")),
+    build({
+      stdin: { contents: renderer, loader: "tsx", resolveDir: repo },
+      bundle: true,
+      platform: "browser",
+      format: "iife",
+      outfile: join(root, "Render.js"),
+      define: { "process.env.NODE_ENV": '"production"' },
+    }),
+    build({
+      entryPoints: [join(repo, "apps/desktop/src/CoreExport.ts")],
+      bundle: true,
+      platform: "node",
+      format: "cjs",
+      outfile: join(root, "CoreExport.cjs"),
+      external: ["electron"],
+    }),
+    writeFile(
+      join(root, "Index.html"),
+      '<meta charset="utf-8"><link rel="stylesheet" href="Render.css">' +
+        '<body style="margin:0;font-family:system-ui;background:var(--vl-bg)"><div id="app"></div><script src="Render.js"></script>'
+    ),
     writeFile(join(root, "Host.cjs"), host),
-    writeFile(join(root, "Preload.cjs"), `const {contextBridge,ipcRenderer}=require("electron");
-      contextBridge.exposeInMainWorld("veloom",{loom2:{core:{exportDocuments:value=>ipcRenderer.invoke("export",value)}}});`),
+    writeFile(
+      join(root, "Preload.cjs"),
+      `const {contextBridge,ipcRenderer}=require("electron");
+      contextBridge.exposeInMainWorld("veloom",{loom2:{core:{exportDocuments:value=>ipcRenderer.invoke("export",value)}}});`
+    ),
   ]);
   const electron = createRequire(import.meta.url)("electron") as string;
-  const args = ["--use-mock-keychain", "--user-data-dir=" + join(root, "profile"), "--disable-background-networking",
-    "--host-resolver-rules=MAP * ~NOTFOUND", join(root, "Host.cjs")];
-  const env = process.platform === "darwin" ? {
-    HOME: root, CFFIXED_USER_HOME: root, TMPDIR: root, LANG: "zh_CN.UTF-8", PATH: "/usr/bin:/bin:/usr/sbin:/sbin",
-  } : process.env;
+  const args = [
+    "--use-mock-keychain",
+    "--user-data-dir=" + join(root, "profile"),
+    "--disable-background-networking",
+    "--host-resolver-rules=MAP * ~NOTFOUND",
+    join(root, "Host.cjs"),
+  ];
+  const env =
+    process.platform === "darwin"
+      ? {
+          HOME: root,
+          CFFIXED_USER_HOME: root,
+          TMPDIR: root,
+          LANG: "zh_CN.UTF-8",
+          PATH: "/usr/bin:/bin:/usr/sbin:/sbin",
+        }
+      : process.env;
   const result = await promisify(execFile)(electron, args, { cwd: root, timeout: 35000, env });
   assert.match(result.stdout, /VERIFIED_EXPORT/, result.stderr || result.stdout);
   assert.match(result.stdout, /VERIFIED_MANUSCRIPTS/);
   const evidence = process.env.VELOOM_EXPORT_SCREENSHOTS;
   if (evidence) {
     for (const name of ["Selection", "Results", "All", "Manuscript", "Plan"]) {
-      await copyFile(join(root, name + ".png"), join(evidence, "Export" + name + ".png"), constants.COPYFILE_EXCL);
+      await copyFile(
+        join(root, name + ".png"),
+        join(evidence, "Export" + name + ".png"),
+        constants.COPYFILE_EXCL
+      );
     }
   }
 });

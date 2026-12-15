@@ -1,16 +1,401 @@
 import { z } from "zod";
 
 const nonEmptyStr = z.string().min(1);
+const boundedId = z.string().min(1).max(512);
 const nullableStr = z.string().nullish();
-const looseObj = z.looseObject({});
-const optionalLooseObj = looseObj.nullish();
+const finiteNum = z.number().finite();
+const emptyTuple = z.tuple([]);
+const domainScopeEnum = z.enum(["work", "personal"]);
+
+const briefRefSchema = z.looseObject({
+  id: boundedId,
+  matter: boundedId,
+  revision: finiteNum,
+});
+
+const memoryInputSchema = z.union([
+  z.looseObject({
+    requestId: boundedId,
+    id: boundedId,
+    revision: finiteNum,
+    kind: z.enum(["correction", "preference", "goal", "adopted", "sent", "success", "failure"]),
+    text: z.string().min(1).max(20_000),
+    proposal: z.string().max(512).optional(),
+  }),
+  z.looseObject({
+    requestId: boundedId,
+    id: boundedId,
+    revision: finiteNum,
+    kind: z.literal("undo"),
+    entry: boundedId,
+  }),
+]);
+
+const planWorkRequestSchema = z.looseObject({
+  id: boundedId,
+  revision: finiteNum,
+  proposal: boundedId,
+  op: z.enum(["review", "produce", "accept", "reveal"]),
+  basis: z.string().max(512).optional(),
+  fileId: z.string().max(512).optional(),
+});
+
+const exportRequestSchema = z.looseObject({
+  documents: z
+    .array(
+      z.looseObject({
+        id: boundedId,
+        revision: finiteNum,
+        proposal: z.string().max(512).optional(),
+      })
+    )
+    .max(500),
+});
+
+const briefCommandSchema = z.discriminatedUnion("op", [
+  z.looseObject({
+    op: z.literal("seen"),
+    id: boundedId,
+    section: z.enum(["visible", "changes"]).optional(),
+    aside: z.string().max(512).optional(),
+  }),
+  z.looseObject({
+    op: z.literal("restore"),
+    item: briefRefSchema,
+  }),
+  z.looseObject({
+    op: z.literal("arrange"),
+    snapshot: z.looseObject({
+      id: boundedId,
+      scope: finiteNum,
+      items: z.array(briefRefSchema).max(200),
+    }),
+    instruction: z.string().min(1).max(4000),
+  }),
+]);
+
+const deliveryIssueSchema = z.looseObject({
+  onlyIfPending: z.literal(true).optional(),
+  reviewId: boundedId,
+  notBefore: z.string().max(120).optional(),
+  expiresAt: z.string().max(120).optional(),
+});
+
+const deliveryBatchSchema = z.looseObject({
+  onlyIfPending: z.literal(true).optional(),
+  reviewIds: z.array(boundedId).min(1).max(100),
+  notBefore: z.string().max(120).optional(),
+  expiresAt: z.string().max(120).optional(),
+});
+
+const deliverySelectionSchema = z.looseObject({
+  id: boundedId,
+  revision: finiteNum,
+  proposal: boundedId,
+});
+
+const manualTaskCommandSchema = z.discriminatedUnion("op", [
+  z.looseObject({
+    op: z.literal("create"),
+    title: z.string().trim().min(1).max(500),
+    notes: z.string().max(120_000).optional(),
+    domainScope: domainScopeEnum,
+    dueAt: z.string().max(80).nullish(),
+  }),
+  z.looseObject({
+    op: z.literal("update"),
+    actionId: boundedId,
+    title: z.string().trim().min(1).max(500),
+    notes: z.string().max(120_000).optional(),
+    domainScope: domainScopeEnum,
+    dueAt: z.string().max(80).nullish(),
+  }),
+  z.looseObject({
+    op: z.literal("domain"),
+    actionId: boundedId,
+    domainScope: domainScopeEnum,
+  }),
+  z.looseObject({
+    op: z.literal("snooze"),
+    actionId: boundedId,
+    until: z.string().max(80).nullish(),
+  }),
+  z.looseObject({
+    op: z.enum(["complete", "reopen", "delete", "dismiss", "undismiss", "pin", "unpin"]),
+    actionId: boundedId,
+  }),
+]);
+
+const sessionOrgPatchSchema = z.looseObject({
+  grouped: z.record(z.string(), z.array(z.string())).optional(),
+  order: z.array(z.string()).optional(),
+  archive: z.array(z.string()).optional(),
+  groups: z
+    .array(
+      z.looseObject({
+        id: nonEmptyStr,
+        name: z.string(),
+      })
+    )
+    .optional(),
+});
+
+const sessionConfigPatchSchema = z.looseObject({
+  providerId: z.string().min(1).max(256).optional(),
+  modelId: z.string().max(256).nullish(),
+  thoughtLevel: z.string().max(64).nullish(),
+  modeId: z.string().max(128).nullish(),
+  loomReferenceEnabled: z.boolean().optional(),
+  linkedActionId: z.string().max(512).nullish(),
+});
+
+const promptAttachmentSchema = z.looseObject({
+  id: boundedId,
+  kind: z.enum(["image", "file", "loom_note", "rule", "conversation", "plugin", "pasted_text"]),
+  name: z.string().max(1024).optional(),
+  path: z.string().max(4096).optional(),
+  relativePath: z.string().max(4096).optional(),
+  sessionId: z.string().max(256).optional(),
+  pluginId: z.string().max(256).optional(),
+  sourceLabel: z.string().max(512).optional(),
+  mimeType: z.string().max(256).optional(),
+  size: z.number().nonnegative().optional(),
+});
+
+const matterTurnTargetSchema = z
+  .looseObject({
+    projectId: z.string().max(256),
+    providerId: z.string().max(256),
+    modelId: z.string().max(256).nullable(),
+    scopeRevision: finiteNum,
+    instanceId: z.string().max(256).optional(),
+  })
+  .nullish();
+
+const elicitationDecisionSchema = z.looseObject({
+  action: z.enum(["accept", "decline", "cancel"]),
+  content: z
+    .record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.array(z.string()), z.null()]))
+    .nullish(),
+});
+
+const permissionPolicyPatchSchema = z.looseObject({
+  autoApproveProjectReads: z.boolean().optional(),
+  autoApproveProjectWrites: z.boolean().optional(),
+  requireConfirmForShell: z.boolean().optional(),
+  rememberSessionApprovals: z.boolean().optional(),
+  shellAllowPatterns: z.array(z.string().max(512)).max(200).optional(),
+  shellDenyPatterns: z.array(z.string().max(512)).max(200).optional(),
+  protectedFilePatterns: z.array(z.string().max(512)).max(200).optional(),
+  autoApproveExternalMcpReads: z.boolean().optional(),
+  requireConfirmForExternalWrites: z.boolean().optional(),
+  trustedExternalReadDirs: z.array(z.string().max(4096)).max(100).optional(),
+});
+
+const appPreferencesPatchSchema = z.looseObject({
+  theme: z.enum(["light", "dark", "system"]).optional(),
+  contentFontSize: z.number().min(10).max(32).optional(),
+  codeFontSize: z.number().min(10).max(32).optional(),
+  enterKeyMode: z.enum(["enter", "cmd_enter"]).optional(),
+  defaultProviderId: z.string().max(256).nullish(),
+  defaultModelId: z.string().max(256).nullish(),
+  defaultThoughtLevel: z.string().max(64).nullish(),
+  defaultModesByProvider: z.record(z.string(), z.string().nullable()).optional(),
+  defaultLoomReferenceEnabled: z.boolean().optional(),
+  loomBackgroundProviderId: z.string().max(256).nullish(),
+  loomBackgroundModelId: z.string().max(256).nullish(),
+  loomBackgroundThoughtLevel: z.string().max(64).nullish(),
+  loomLightProviderId: z.string().max(256).nullish(),
+  loomLightModelId: z.string().max(256).nullish(),
+  loomLightThoughtLevel: z.string().max(64).nullish(),
+  summaryProviderId: z.string().max(256).nullish(),
+  summaryModelId: z.string().max(256).nullish(),
+  closeBehavior: z.enum(["tray", "quit"]).optional(),
+  openAtLogin: z.boolean().optional(),
+  hiddenCliProviders: z.array(z.string().max(256)).max(100).optional(),
+});
+
+const mcpServerUpsertSchema = z.looseObject({
+  id: z.string().max(256).optional(),
+  name: z.string().min(1).max(256),
+  transport: z.enum(["stdio", "http"]),
+  httpMode: z.enum(["streamable", "sse"]).optional(),
+  command: z.string().max(2048).optional(),
+  args: z.array(z.string().max(2048)).max(128).optional(),
+  url: z.string().max(4096).optional(),
+  headers: z.record(z.string(), z.string()).optional(),
+  env: z.record(z.string(), z.string()).optional(),
+  enabled: z.boolean(),
+});
+
+const cliPluginCreateSchema = z.looseObject({
+  id: z.string().max(256).optional(),
+  name: z.string().min(1).max(256),
+  description: z.string().max(4000),
+  command: z.string().min(1).max(2048),
+  versionArgs: z.array(z.string().max(256)).max(16).optional(),
+  instructions: z.string().max(40_000).optional(),
+});
+
+const listMarketplaceOptsSchema = z
+  .looseObject({
+    forceRefresh: z.boolean().optional(),
+    query: z.string().max(512).optional(),
+  })
+  .nullish();
+
+const pluginAuthWindowOpenSchema = z.looseObject({
+  pluginKey: boundedId,
+  title: z.string().min(1).max(256),
+  targetKind: z.enum(["mcp_oauth", "cli", "codex_plugin", "agy_plugin", "web_url"]),
+  mcpServerId: z.string().max(256).optional(),
+  mcpUrl: z.string().max(4096).optional(),
+  authUrl: z.string().max(4096).optional(),
+  cliCommand: z.string().max(2048).optional(),
+  cliProfile: z.string().max(256).optional(),
+  openExternal: z.boolean().optional(),
+});
+
+const mailAccountUpsertSchema = z.looseObject({
+  id: z.string().max(256).optional(),
+  name: z.string().max(256),
+  preset: z.string().min(1).max(64),
+  email: z.string().min(1).max(320),
+  imapHost: z.string().max(512),
+  imapPort: z.number().int().min(0).max(65535),
+  imapTls: z.boolean(),
+  smtpHost: z.string().max(512),
+  smtpPort: z.number().int().min(0).max(65535),
+  smtpTls: z.boolean(),
+  username: z.string().max(320),
+  password: z.string().max(4096).optional(),
+  authType: z.enum(["password", "xoauth2"]).optional(),
+  oauthAccessToken: z.string().max(16_384).optional(),
+  enabled: z.boolean(),
+  domainScope: domainScopeEnum.optional(),
+});
+
+const calendarFeedUpsertSchema = z.looseObject({
+  id: z.string().max(256).optional(),
+  name: z.string().min(1).max(256),
+  sourceKind: z.string().min(1).max(64),
+  location: z.string().min(1).max(4096),
+  enabled: z.boolean(),
+  domainScope: domainScopeEnum.optional(),
+});
+
+const spreadsheetTargetSchema = z
+  .looseObject({
+    sheetName: z.string().max(256).optional(),
+    rowIndex: z.number().int().nonnegative().optional(),
+    colIndex: z.number().int().nonnegative().optional(),
+    cellAddress: z.string().max(64).optional(),
+  })
+  .nullish();
+
+const activeCanvasSchema = z
+  .looseObject({
+    filePath: nonEmptyStr,
+    targetId: z.string().max(256).optional(),
+    title: z.string().max(512),
+    kind: z.enum(["markdown", "text", "mindmap", "spreadsheet", "pdf", "word", "ppt", "office", "other"]),
+    selectedText: z.string().max(100_000).optional(),
+    lineRange: z.tuple([finiteNum, finiteNum]).optional(),
+    mindmapNodeId: z.string().max(256).optional(),
+    mindmapNodePath: z.array(z.string().max(256)).max(64).optional(),
+    sheetRange: z.string().max(128).optional(),
+    pageNumber: z.number().int().positive().optional(),
+    paragraphIndex: z.number().int().nonnegative().optional(),
+    slideNumber: z.number().int().positive().optional(),
+    slideBlockId: z.string().max(256).optional(),
+    revision: z.string().max(256).optional(),
+  })
+  .nullish();
+
+const contentSearchOptsSchema = z
+  .looseObject({
+    caseSensitive: z.boolean().optional(),
+    regex: z.boolean().optional(),
+    includeHidden: z.boolean().optional(),
+    maxResults: z.number().int().positive().max(5000).optional(),
+  })
+  .nullish();
+
+const generateOfficeSchema = z.looseObject({
+  projectRoot: nonEmptyStr,
+  format: z.enum(["docx", "xlsx", "pptx"]),
+  relativePath: nonEmptyStr,
+  title: z.string().max(512).optional(),
+  markdown: z.string().max(500_000).optional(),
+});
+
+const quickInboxSubmitSchema = z.looseObject({
+  projectId: z.string().max(256).optional(),
+  domainScope: domainScopeEnum.optional(),
+  text: z.string().max(100_000).optional(),
+  images: z
+    .array(
+      z.looseObject({
+        name: z.string().max(512).optional(),
+        mimeType: z.string().max(128),
+        dataBase64: z.string(),
+      })
+    )
+    .max(32)
+    .optional(),
+  files: z
+    .array(
+      z.looseObject({
+        sourcePath: nonEmptyStr,
+        copyToProject: z.boolean().optional(),
+      })
+    )
+    .max(64)
+    .optional(),
+});
+
+const cliInstallRequestSchema = z.looseObject({
+  providerId: boundedId,
+  installOptionId: z.string().max(256).optional(),
+  scope: z.enum(["global", "custom"]),
+  customDir: z.string().max(4096).nullish(),
+});
+
+const scheduledTaskInputSchema = z.looseObject({
+  id: z.string().max(256).optional(),
+  projectId: boundedId,
+  name: z.string().min(1).max(256),
+  cron: z.string().min(1).max(128),
+  enabled: z.boolean(),
+  providerId: boundedId,
+  modelId: z.string().max(256).nullish(),
+  thoughtLevel: z.string().max(64).nullish(),
+  prompt: z.string().max(100_000),
+  mindmapPath: z.string().max(4096).nullish(),
+  docPaths: z.array(z.string().max(4096)).max(200).optional(),
+  externalPaths: z.array(z.string().max(4096)).max(200).optional(),
+  loomId: z.string().max(256).nullish(),
+  loomCycleMode: z.enum(["fast", "slow"]).nullish(),
+});
+
+const speechStartSessionSchema = z
+  .looseObject({
+    engine: z.enum(["local_sensevoice", "cloud_api"]).optional(),
+    language: z.string().max(32).optional(),
+    projectId: z.string().max(256).nullish(),
+  })
+  .nullish();
 
 /**
- * Canonical Zod runtime argument schemas for parameterized desktop IPC channels.
- * Wired automatically by SecureIpc.ts whenever a channel does not supply an inline argsSchema.
+ * Canonical Zod runtime argument schemas for desktop IPC channels (both zero-arg and parameterized).
+ * Zero hollow empty-object schemas are permitted; every object schema validates concrete fields.
  */
-export const DEFAULT_IPC_ARGS_SCHEMAS: Readonly<Record<string, z.ZodTypeAny>> = {
-  // --- CoreLoomIpc (all 21 parameterized veloom:core:* channels + veloom:core:manual) ---
+export const DEFAULT_IPC_ARGS_SCHEMAS: Readonly<Record<string, z.ZodType>> = {
+  // --- CoreLoomIpc (all 25 veloom:core:* channels: 4 zero-arg + 21 parameterized) ---
+  "veloom:core:overview": emptyTuple,
+  "veloom:core:run": emptyTuple,
+  "veloom:core:deliveryList": emptyTuple,
+  "veloom:core:cancel": emptyTuple,
   "veloom:core:configure": z.tuple([
     z.looseObject({
       name: z.string(),
@@ -18,28 +403,28 @@ export const DEFAULT_IPC_ARGS_SCHEMAS: Readonly<Record<string, z.ZodTypeAny>> = 
       rules: z.string(),
       projectIds: z.array(z.string()),
     }),
-    z.number().finite(),
+    finiteNum,
   ]),
   "veloom:core:retry": z.tuple([z.array(nonEmptyStr)]),
   "veloom:core:recheck": z.tuple([z.looseObject({ id: nonEmptyStr })]),
   "veloom:core:inspectConnector": z.tuple([nonEmptyStr]),
-  "veloom:core:remember": z.tuple([looseObj]),
-  "veloom:core:planWork": z.tuple([looseObj]),
-  "veloom:core:exportDocuments": z.tuple([looseObj]),
-  "veloom:core:arrange": z.tuple([looseObj]),
-  "veloom:core:clearSource": z.tuple([nonEmptyStr, z.number().finite()]),
-  "veloom:core:deliveryIssue": z.tuple([looseObj]),
-  "veloom:core:deliveryBatch": z.tuple([looseObj]),
+  "veloom:core:remember": z.tuple([memoryInputSchema]),
+  "veloom:core:planWork": z.tuple([planWorkRequestSchema]),
+  "veloom:core:exportDocuments": z.tuple([exportRequestSchema]),
+  "veloom:core:arrange": z.tuple([briefCommandSchema]),
+  "veloom:core:clearSource": z.tuple([nonEmptyStr, finiteNum]),
+  "veloom:core:deliveryIssue": z.tuple([deliveryIssueSchema]),
+  "veloom:core:deliveryBatch": z.tuple([deliveryBatchSchema]),
   "veloom:core:deliveryVerify": z.tuple([nonEmptyStr]),
   "veloom:core:deliveryRevoke": z.tuple([nonEmptyStr]),
-  "veloom:core:deliveryReview": z.tuple([looseObj]),
+  "veloom:core:deliveryReview": z.tuple([deliverySelectionSchema]),
   "veloom:core:history": z.tuple([nonEmptyStr]),
   "veloom:core:inspect": z.tuple([nonEmptyStr, nonEmptyStr]),
   "veloom:core:edit": z.tuple([
     z.looseObject({
       requestId: nonEmptyStr,
       id: nonEmptyStr,
-      revision: z.number().finite(),
+      revision: finiteNum,
       title: z.string(),
       body: z.string(),
     }),
@@ -48,23 +433,43 @@ export const DEFAULT_IPC_ARGS_SCHEMAS: Readonly<Record<string, z.ZodTypeAny>> = 
     z.looseObject({
       requestId: nonEmptyStr,
       id: nonEmptyStr,
-      revision: z.number().finite(),
+      revision: finiteNum,
       proposal: nonEmptyStr,
-      choice: z.number().finite(),
+      choice: finiteNum,
     }),
   ]),
   "veloom:core:editPreview": z.tuple([
     z.looseObject({
       requestId: nonEmptyStr,
       id: nonEmptyStr,
-      revision: z.number().finite(),
+      revision: finiteNum,
       proposal: nonEmptyStr,
     }),
   ]),
-  "veloom:core:checkPreview": z.tuple([nonEmptyStr, z.number().finite(), nonEmptyStr]),
-  "veloom:core:manual": z.tuple([looseObj]),
+  "veloom:core:checkPreview": z.tuple([nonEmptyStr, finiteNum, nonEmptyStr]),
+  "veloom:core:manual": z.tuple([manualTaskCommandSchema]),
 
-  // --- MainIpcCore ---
+  // --- MainIpcCore & MainIpcSearchUsage ---
+  "veloom:providers:list": emptyTuple,
+  "veloom:providers:listApiProfiles": emptyTuple,
+  "veloom:providers:securityStatus": emptyTuple,
+  "veloom:projects:list": emptyTuple,
+  "veloom:projects:pick": emptyTuple,
+  "veloom:projects:ensureDefault": emptyTuple,
+  "veloom:settings:getPermissionPolicy": emptyTuple,
+  "veloom:settings:clearSessionApprovals": emptyTuple,
+  "veloom:settings:getPreferences": emptyTuple,
+  "veloom:settings:pickCliExecutable": emptyTuple,
+  "veloom:settings:openDataDir": emptyTuple,
+  "veloom:settings:exportBackup": emptyTuple,
+  "veloom:settings:restoreBackup": emptyTuple,
+  "veloom:settings:exportDiagnostics": emptyTuple,
+  "veloom:settings:getRuntimeEnvCheck": emptyTuple,
+  "veloom:settings:getStorageBreakdown": emptyTuple,
+  "veloom:settings:cleanupStorage": emptyTuple,
+  "veloom:settings:runAutoBackupNow": emptyTuple,
+  "veloom:settings:getBudgetStatus": emptyTuple,
+  "veloom:usage:probeOfficialClis": emptyTuple,
   "veloom:providers:testCli": z.tuple([nonEmptyStr, nullableStr]),
   "veloom:providers:getConfig": z.tuple([nonEmptyStr, nullableStr, nullableStr]),
   "veloom:providers:listMentionContext": z.tuple([nonEmptyStr, nullableStr]),
@@ -88,9 +493,14 @@ export const DEFAULT_IPC_ARGS_SCHEMAS: Readonly<Record<string, z.ZodTypeAny>> = 
       baseUrl: z.string(),
     }),
   ]),
-  "veloom:sessions:create": z.tuple([nonEmptyStr, nonEmptyStr, z.string().optional(), z.enum(["fresh"]).optional()]),
-  "veloom:sessions:updateOrg": z.tuple([nonEmptyStr, looseObj]),
-  "veloom:sessions:updateConfig": z.tuple([nonEmptyStr, looseObj]),
+  "veloom:sessions:create": z.tuple([
+    nonEmptyStr,
+    nonEmptyStr,
+    z.string().optional(),
+    z.enum(["fresh"]).optional(),
+  ]),
+  "veloom:sessions:updateOrg": z.tuple([nonEmptyStr, sessionOrgPatchSchema]),
+  "veloom:sessions:updateConfig": z.tuple([nonEmptyStr, sessionConfigPatchSchema]),
   "veloom:sessions:exportMarkdown": z.tuple([
     z.looseObject({
       sessionId: nonEmptyStr,
@@ -98,20 +508,38 @@ export const DEFAULT_IPC_ARGS_SCHEMAS: Readonly<Record<string, z.ZodTypeAny>> = 
       saveToSpace: z.boolean().optional(),
     }),
   ]),
-  "veloom:chat:send": z.tuple([nonEmptyStr, z.string(), z.array(looseObj).nullish(), optionalLooseObj]),
-  "veloom:chat:retryFromMessage": z.tuple([nonEmptyStr, nonEmptyStr, z.string().nullish(), optionalLooseObj]),
-  "veloom:chat:respondElicitation": z.tuple([nonEmptyStr, looseObj, z.string().optional()]),
-  "veloom:settings:setPermissionPolicy": z.tuple([looseObj]),
-  "veloom:settings:setPreferences": z.tuple([looseObj]),
+  "veloom:chat:send": z.tuple([
+    nonEmptyStr,
+    z.string(),
+    z.array(promptAttachmentSchema).nullish(),
+    matterTurnTargetSchema,
+  ]),
+  "veloom:chat:retryFromMessage": z.tuple([
+    nonEmptyStr,
+    nonEmptyStr,
+    z.string().nullish(),
+    matterTurnTargetSchema,
+  ]),
+  "veloom:chat:respondElicitation": z.tuple([nonEmptyStr, elicitationDecisionSchema, z.string().optional()]),
+  "veloom:settings:setPermissionPolicy": z.tuple([permissionPolicyPatchSchema]),
+  "veloom:settings:setPreferences": z.tuple([appPreferencesPatchSchema]),
   "veloom:usage:getStats": z.tuple([nonEmptyStr, nullableStr]),
   "veloom:search:global": z.tuple([nullableStr, z.string()]),
 
-  // --- MainIpcPlugins ---
-  "veloom:ext:upsertMcp": z.tuple([looseObj]),
-  "veloom:ext:createCliPlugin": z.tuple([looseObj]),
+  // --- MainIpcPlugins & MainIpcPluginConnectors ---
+  "veloom:ext:listMcp": emptyTuple,
+  "veloom:ext:listPlugins": emptyTuple,
+  "veloom:ext:importPlugin": emptyTuple,
+  "veloom:ext:importSmartPlugin": emptyTuple,
+  "veloom:ext:importSkill": emptyTuple,
+  "veloom:ext:listMarketplaceSources": emptyTuple,
+  "veloom:ext:listMailAccounts": emptyTuple,
+  "veloom:ext:listCalendarFeeds": emptyTuple,
+  "veloom:ext:upsertMcp": z.tuple([mcpServerUpsertSchema]),
+  "veloom:ext:createCliPlugin": z.tuple([cliPluginCreateSchema]),
   "veloom:ext:probeCli": z.tuple([z.string(), z.array(z.string()).optional(), z.string().optional()]),
   "veloom:ext:listSkills": z.tuple([nullableStr]),
-  "veloom:ext:listMarketplace": z.tuple([optionalLooseObj]),
+  "veloom:ext:listMarketplace": z.tuple([listMarketplaceOptsSchema]),
   "veloom:ext:loadMoreMarketplace": z.tuple([
     z.looseObject({
       sourceId: nonEmptyStr,
@@ -151,12 +579,14 @@ export const DEFAULT_IPC_ARGS_SCHEMAS: Readonly<Record<string, z.ZodTypeAny>> = 
       targetKind: z.enum(["mcp_oauth", "codex_plugin", "agy_plugin", "cli"]),
     }),
   ]),
-  "veloom:ext:openPluginAuthWindow": z.tuple([looseObj]),
-  "veloom:ext:upsertMailAccount": z.tuple([looseObj]),
-  "veloom:ext:testMailAccount": z.tuple([looseObj]),
-  "veloom:ext:upsertCalendarFeed": z.tuple([looseObj]),
+  "veloom:ext:openPluginAuthWindow": z.tuple([pluginAuthWindowOpenSchema]),
+  "veloom:ext:upsertMailAccount": z.tuple([mailAccountUpsertSchema]),
+  "veloom:ext:testMailAccount": z.tuple([mailAccountUpsertSchema]),
+  "veloom:ext:upsertCalendarFeed": z.tuple([calendarFeedUpsertSchema]),
 
   // --- MainIpcWorkspace ---
+  "veloom:files:unwatchFile": emptyTuple,
+  "veloom:files:pickExternalPaths": emptyTuple,
   "veloom:files:list": z.tuple([z.string(), nonEmptyStr, z.boolean().optional()]),
   "veloom:files:readImageDataUrl": z.tuple([nonEmptyStr, nullableStr]),
   "veloom:files:promoteToolScreenshotToProject": z.tuple([
@@ -186,8 +616,8 @@ export const DEFAULT_IPC_ARGS_SCHEMAS: Readonly<Record<string, z.ZodTypeAny>> = 
       html: z.string(),
     }),
   ]),
-  "veloom:files:readSpreadsheet": z.tuple([nonEmptyStr, nonEmptyStr, optionalLooseObj]),
-  "veloom:files:setActiveCanvas": z.tuple([nonEmptyStr, optionalLooseObj]),
+  "veloom:files:readSpreadsheet": z.tuple([nonEmptyStr, nonEmptyStr, spreadsheetTargetSchema]),
+  "veloom:files:setActiveCanvas": z.tuple([nonEmptyStr, activeCanvasSchema]),
   "veloom:files:resolveDraft": z.tuple([
     z.looseObject({
       draftId: nonEmptyStr,
@@ -197,10 +627,12 @@ export const DEFAULT_IPC_ARGS_SCHEMAS: Readonly<Record<string, z.ZodTypeAny>> = 
   ]),
   "veloom:files:pickLocalAttachments": z.tuple([nullableStr]),
   "veloom:files:inspectLocalPaths": z.tuple([z.array(z.string()), nullableStr]),
-  "veloom:files:searchContent": z.tuple([nonEmptyStr, z.string(), optionalLooseObj]),
-  "veloom:files:generateOffice": z.tuple([looseObj]),
+  "veloom:files:searchContent": z.tuple([nonEmptyStr, z.string(), contentSearchOptsSchema]),
+  "veloom:files:generateOffice": z.tuple([generateOfficeSchema]),
 
   // --- MainIpcUsability ---
+  "veloom:quickInbox:hideWindow": emptyTuple,
+  "veloom:quickInbox:pickFiles": emptyTuple,
   "veloom:sessions:exportDocx": z.tuple([
     z.looseObject({
       sessionId: nonEmptyStr,
@@ -210,22 +642,27 @@ export const DEFAULT_IPC_ARGS_SCHEMAS: Readonly<Record<string, z.ZodTypeAny>> = 
   ]),
   "veloom:quickInbox:openWindow": z.tuple([nullableStr]),
   "veloom:quickInbox:getContext": z.tuple([nullableStr]),
-  "veloom:quickInbox:submit": z.tuple([looseObj]),
+  "veloom:quickInbox:submit": z.tuple([quickInboxSubmitSchema]),
   "veloom:quickInbox:listDays": z.tuple([nullableStr]),
   "veloom:quickInbox:revealLocalPath": z.tuple([z.string(), nonEmptyStr, z.string().optional()]),
   "veloom:quickInbox:promoteDayToProject": z.tuple([nonEmptyStr, nonEmptyStr]),
 
   // --- MainIpcCliAgents ---
+  "veloom:providers:pickCliInstallDir": emptyTuple,
   "veloom:providers:getCliCatalog": z.tuple([z.boolean().optional()]),
-  "veloom:providers:installCli": z.tuple([looseObj]),
+  "veloom:providers:installCli": z.tuple([cliInstallRequestSchema]),
 
   // --- MainIpcLoomSchedules ---
-  "veloom:schedules:upsert": z.tuple([looseObj]),
+  "veloom:schedules:upsert": z.tuple([scheduledTaskInputSchema]),
 
   // --- SpeechIpc ---
+  "veloom:speech:getStatus": emptyTuple,
+  "veloom:speech:cancelInstall": emptyTuple,
+  "veloom:speech:uninstall": emptyTuple,
+  "veloom:speech:openSettings": emptyTuple,
   "veloom:speech:install": z.tuple([z.string().nullish()]),
   "veloom:speech:checkMicPermission": z.tuple([z.boolean().optional()]),
-  "veloom:speech:startSession": z.tuple([optionalLooseObj]),
+  "veloom:speech:startSession": z.tuple([speechStartSessionSchema]),
 
   // --- Diagnostics / Renderer Error Telemetry ---
   "veloom:diagnostics:reportRendererError": z.tuple([
