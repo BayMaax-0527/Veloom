@@ -1,0 +1,158 @@
+@layer tokens, base, vendor, components, themes, overrides;
+
+/* Veloom Unified Edge-to-Edge Disclosure System
+ * All collapsible rows inside grouped cards (.vl-disclosure, .vl-settings-disclosure,
+ * .vl-light-disclosure, .vl-sched-inner-disclosure) bleed their hover/focus highlight
+ * flush to the parent card's left and right borders (zero side insets). */
+@layer components {
+  .vl-disclosure,
+  .vl-settings-disclosure,
+  .vl-light-disclosure,
+  .vl-sched-inner-disclosure {
+    margin: 0;
+    padding: 0;
+    min-width: 0;
+    border-bottom: var(--vl-border-width) solid var(--vl-modal-hair);
+  }
+
+  .vl-disclosure:last-child,
+  .vl-settings-disclosure:last-child,
+  .vl-light-disclosure:last-child,
+  .vl-sched-inner-disclosure:last-child {
+    border-bottom: 0;
+  }
+
+  .vl-disclosure > summary,
+  .vl-settings-disclosure > summary,
+  .vl-light-disclosure > summary,
+  .vl-sched-inner-disclosure > summary {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    box-sizing: border-box;
+    min-height: 44px;
+    margin: 0;
+    padding: 12px var(--vl-disclosure-px);
+    border-radius: 0;
+    list-style: none;
+    cursor: pointer;
+    user-select: none;
+    color: var(--vl-ink);
+    font-size: var(--vl-text-sm);
+    font-weight: 500;
+    transition:
+      background-color var(--vl-duration-fast) ease,
+      color var(--vl-duration-fast) ease;
+  }
+
+  .vl-disclosure > summary::-webkit-details-marker,
+  .vl-settings-disclosure > summary::-webkit-details-marker,
+  .vl-light-disclosure > summary::-webkit-details-marker,
+  .vl-sched-inner-disclosure > summary::-webkit-details-marker {
+    display: none;
+  }
+
+  .vl-disclosure > summary:hover,
+  .vl-settings-disclosure > summary:hover,
+  .vl-light-disclosure > summary:hover,
+  .vl-sched-inner-disclosure > summary:hover {
+    background: var(--vl-hover);
+    color: var(--vl-ink);
+  }
+
+  .vl-disclosure > summary:focus-visible,
+  .vl-settings-disclosure > summary:focus-visible,
+  .vl-light-disclosure > summary:focus-visible,
+  .vl-sched-inner-disclosure > summary:focus-visible {
+    outline: 2px solid var(--vl-focus-ring);
+    outline-offset: -2px;
+  }
+
+  .vl-disclosure > summary > svg:last-child,
+  .vl-settings-disclosure > summary > svg:last-child {
+    flex: none;
+    margin-inline-start: auto;
+    color: var(--vl-icon);
+    transition:
+      transform var(--vl-duration-normal) ease,
+      color var(--vl-duration-fast) ease;
+  }
+
+  .vl-disclosure[open] > summary > svg:last-child,
+  .vl-settings-disclosure[open] > summary > svg:last-child {
+    transform: rotate(90deg);
+    color: var(--vl-ink);
+  }
+
+  .vl-disclosure-body {
+    border-top: var(--vl-border-width) solid var(--vl-modal-hair);
+    padding: 12px var(--vl-disclosure-px) 16px;
+  }
+
+  /* Schedule drawer aligns its inner rows at 16px horizontal padding while remaining full-bleed */
+  .schedule-detail {
+    --vl-disclosure-px: 16px;
+  }
+
+  .vl-sched-inner-disclosure > summary {
+    min-height: 42px;
+    padding: 8px var(--vl-disclosure-px);
+    font-weight: 400;
+  }
+
+  /* Settings expandable engine/provider rows share the same edge-to-edge card boundary hygiene */
+  .vl-settings-panel .vl-cli-card:last-child {
+    border-bottom: 0;
+  }
+
+  .vl-settings-panel .vl-cli-card-head:focus-within {
+    outline: none;
+  }
+
+  /* Loom managed-source inner disclosure bleeds flush across its padded row to card borders */
+  .lc-config .lc-managed details {
+    margin: 8px calc(var(--vl-disclosure-px) * -1) -12px;
+    border-top: var(--vl-border-width) solid var(--vl-modal-hair);
+  }
+
+  .lc-config .lc-managed details > summary {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    box-sizing: border-box;
+    padding: 10px var(--vl-disclosure-px);
+    border-radius: 0;
+    list-style: none;
+    cursor: pointer;
+    color: var(--vl-ink-2);
+    font-size: var(--vl-text-xs);
+    font-weight: 500;
+    transition:
+      background-color var(--vl-duration-fast) ease,
+      color var(--vl-duration-fast) ease;
+  }
+
+  .lc-config .lc-managed details > summary::-webkit-details-marker {
+    display: none;
+  }
+
+  .lc-config .lc-managed details > summary:hover {
+    background: var(--vl-hover);
+    color: var(--vl-ink);
+  }
+
+  .lc-config .lc-managed details > summary:focus-visible {
+    outline: 2px solid var(--vl-focus-ring);
+    outline-offset: -2px;
+  }
+
+  .lc-config .lc-managed details[open] {
+    padding-bottom: 12px;
+  }
+
+  .lc-config .lc-managed details > :not(summary) {
+    margin-inline: var(--vl-disclosure-px);
+  }
+}

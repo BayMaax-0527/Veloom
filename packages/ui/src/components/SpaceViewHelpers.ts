@@ -8,8 +8,33 @@ import { isPreviewableMediaExt } from "../../../shared/src/MediaPortals.js";
 import type { ActiveCanvasState, FileEntry } from "../../../shared/src/Types.js";
 
 export type SpaceCategory = "all" | "markdown" | "mindmap" | "office" | "spreadsheet" | "media" | "other";
+export type SpaceFileCategory = Exclude<SpaceCategory, "all">;
+
+export interface SpaceCategoryMeta<TId extends SpaceCategory = SpaceCategory> {
+  id: TId;
+  label: string;
+  title: string;
+}
 
 export type CanvasAnchor = Partial<Omit<ActiveCanvasState, "filePath" | "targetId" | "title" | "revision">>;
+
+/**
+ * Single Source of Truth for file content classification across both Space (`空间`)
+ * and Right Workbench Content Catalog (`内容索引`).
+ */
+export const SPACE_FILE_CATEGORIES: readonly SpaceCategoryMeta<SpaceFileCategory>[] = [
+  { id: "markdown", label: "文档", title: "Markdown 文档" },
+  { id: "mindmap", label: "导图", title: "思维导图" },
+  { id: "office", label: "Office", title: "PDF / Word / PPT" },
+  { id: "spreadsheet", label: "表格", title: "表格与数据" },
+  { id: "media", label: "媒体", title: "图片与视频" },
+  { id: "other", label: "其他", title: "其他文件" },
+];
+
+export const SPACE_FILTER_ITEMS: readonly SpaceCategoryMeta<SpaceCategory>[] = [
+  { id: "all", label: "全部", title: "全部文件" },
+  ...SPACE_FILE_CATEGORIES,
+];
 
 export const SPACE_CATEGORY_TITLES: Record<SpaceCategory, string> = {
   all: "全部文件",
@@ -27,7 +52,7 @@ export const SPACE_SORT_LABELS: Record<"name" | "mtime" | "size", string> = {
   size: "大小",
 };
 
-export function classifyFileEntry(entry: FileEntry): Exclude<SpaceCategory, "all"> {
+export function classifyFileEntry(entry: FileEntry): SpaceFileCategory {
   if (isMindMapFileName(entry.name)) {
     return "mindmap";
   }

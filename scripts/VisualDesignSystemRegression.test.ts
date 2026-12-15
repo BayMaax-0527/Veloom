@@ -88,3 +88,31 @@ test("CSS cascade layers, vendor wrappers, accent derivation chain, and font-sca
   const prefsSrc = readFileSync(join(repoRoot, "packages/ui/src/app/UseAppPreferences.ts"), "utf8");
   assert.match(prefsSrc, /var\(--vl-font-scale, 1\)/);
 });
+
+test("Unified edge-to-edge disclosure styles and Space/RightCatalog category SSOT stay aligned", () => {
+  const themeCss = readFileSync(join(repoRoot, "packages/ui/src/styles/Theme.css"), "utf8");
+  assert.match(themeCss, /ThemeDisclosure\.css/);
+
+  const disclosureCss = readFileSync(
+    join(repoRoot, "packages/ui/src/styles/theme/ThemeDisclosure.css"),
+    "utf8"
+  );
+  assert.match(disclosureCss, /\.vl-disclosure\s*,\s*\.vl-settings-disclosure/);
+  assert.match(disclosureCss, /padding:\s*12px\s+var\(--vl-disclosure-px\)/);
+  assert.match(disclosureCss, /border-radius:\s*0/);
+
+  const providersCss = readFileSync(
+    join(repoRoot, "packages/ui/src/components/SettingsProviders.css"),
+    "utf8"
+  );
+  assert.match(providersCss, /\.vl-api-advanced\s*\{[^}]*padding:\s*0;/s);
+
+  const catalogSrc = readFileSync(
+    join(repoRoot, "packages/ui/src/components/RightContentCatalog.tsx"),
+    "utf8"
+  );
+  assert.match(catalogSrc, /from\s+"\.\/SpaceViewHelpers\.js"/);
+  assert.match(catalogSrc, /\bclassifyFileEntry\b/);
+  assert.match(catalogSrc, /\bSPACE_FILE_CATEGORIES\b/);
+  assert.doesNotMatch(catalogSrc, /const\s+OFFICE_EXTS\s*=/);
+});

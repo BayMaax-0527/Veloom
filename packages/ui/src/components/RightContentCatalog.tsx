@@ -21,18 +21,22 @@ import {
   Sparkles,
   X,
 } from "lucide-react";
-import { isMindMapFileName } from "../../../shared/src/AttachmentTypes.js";
 import { libraryTitle, privateText, safeCaption } from "../../../shared/src/LibraryAccess.js";
-import { findDocuments, findMatters, isOutput, statusLabel, type LoomCatalog } from "./LoomCatalog.js";
-import { LOOM_ROLE_LABEL } from "./LoomSidebarV2.js";
-import { OPEN_STATUSES } from "./TodoReviewHubHelpers.js";
-import { isPreviewableMediaExt } from "../../../shared/src/MediaPortals.js";
 import type {
   FileEntry,
   LoomActionItem,
   LoomDocSummaryCard,
   PromptAttachment,
 } from "../../../shared/src/Types.js";
+import { findDocuments, findMatters, isOutput, statusLabel, type LoomCatalog } from "./LoomCatalog.js";
+import { LOOM_ROLE_LABEL } from "./LoomSidebarV2.js";
+import {
+  classifyFileEntry,
+  naturalCollator,
+  SPACE_FILE_CATEGORIES,
+  type SpaceFileCategory,
+} from "./SpaceViewHelpers.js";
+import { OPEN_STATUSES } from "./TodoReviewHubHelpers.js";
 
 interface RightContentCatalogProps {
   projectRoot: string | null;
@@ -52,8 +56,7 @@ interface RightContentCatalogProps {
   onOpenFileTree?: () => void;
 }
 
-type CategoryKey =
-  "loom" | "matters" | "todo" | "markdown" | "mindmap" | "office" | "spreadsheet" | "media" | "other";
+type CategoryKey = "loom" | "matters" | "todo" | SpaceFileCategory;
 
 interface CatalogItem {
   id: string;
@@ -69,24 +72,8 @@ interface CatalogItem {
 interface CatalogSection {
   key: CategoryKey;
   label: string;
+  title?: string;
   items: CatalogItem[];
-}
-
-const OFFICE_EXTS = new Set([".pdf", ".docx", ".doc", ".pptx", ".ppt"]);
-const SHEET_EXTS = new Set([".xlsx", ".csv"]);
-const naturalCollator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
-
-function isMindMapName(name: string): boolean {
-  return isMindMapFileName(name);
-}
-
-function classifyFile(entry: FileEntry): Exclude<CategoryKey, "loom" | "matters" | "todo"> {
-  if (isMindMapName(entry.name)) return "mindmap";
-  if (entry.ext === ".md") return "markdown";
-  if (OFFICE_EXTS.has(entry.ext)) return "office";
-  if (SHEET_EXTS.has(entry.ext)) return "spreadsheet";
-  if (isPreviewableMediaExt(entry.ext)) return "media";
-  return "other";
 }
 
 function getParentDirLabel(relativePath: string): string | undefined {
@@ -197,7 +184,7 @@ export function RightContentCatalog({
     };
 
     for (const f of files) {
-      const cat = classifyFile(f);
+      const cat = classifyFileEntry(f);
       if (lowerQuery) {
         const hit =
           f.name.toLowerCase().includes(lowerQuery) || f.relativePath.toLowerCase().includes(lowerQuery);
@@ -212,8 +199,8 @@ export function RightContentCatalog({
       });
     }
 
-    for (const key of ["markdown", "mindmap", "office", "spreadsheet", "media", "other"] as const) {
-      buckets[key].sort((a, b) => naturalCollator.compare(a.title, b.title));
+    for (const { id } of SPACE_FILE_CATEGORIES) {
+      buckets[id].sort((a, b) => naturalCollator.compare(a.title, b.title));
     }
 
     if (loom2Docs.length > 0) {
@@ -293,16 +280,15 @@ export function RightContentCatalog({
         : actionItems;
     }
 
-    const defs: Array<{ key: CategoryKey; label: string }> = [
+    const defs: Array<{ key: CategoryKey; label: string; title?: string }> = [
       { key: "todo", label: "待办与草稿" },
       { key: "matters", label: "脉络事项" },
       { key: "loom", label: loomCatalog?.legacy ? "脉络事项" : "脉络文档" },
-      { key: "markdown", label: "Markdown 文档" },
-      { key: "mindmap", label: "思维导图" },
-      { key: "office", label: "PDF / Word / PPT" },
-      { key: "spreadsheet", label: "表格与数据" },
-      { key: "media", label: "图片与媒体" },
-      { key: "other", label: "代码与其他文件" },
+      ...SPACE_FILE_CATEGORIES.map((cat) => ({
+        key: cat.id,
+        label: cat.label,
+        title: cat.title,
+      })),
     ];
 
     return defs.map((d) => ({ ...d, items: buckets[d.key] })).filter((s) => s.items.length > 0);
@@ -426,6 +412,7 @@ export function RightContentCatalog({
                   <button
                     type="button"
                     className="rcat-cat-btn"
+                    title={section.title ?? section.label}
                     aria-expanded={!isCollapsed}
                     onClick={() =>
                       setCollapsed((prev) => ({

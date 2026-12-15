@@ -391,20 +391,43 @@
 
   /* Performance / Context / Latency Strip inside Settings */
   .vl-light-disclosure .vl-usage-financials {
-    padding: 12px 16px;
+    padding: 0;
+    overflow: hidden;
     border-radius: var(--vl-radius-md);
     background: var(--vl-modal-control);
     border: var(--vl-border-width) solid var(--vl-modal-hair);
   }
 
   .vl-light-disclosure .vl-usage-financials > summary {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    width: 100%;
+    box-sizing: border-box;
+    padding: 10px 16px;
+    border-radius: 0;
     font-size: var(--vl-text-xs);
     font-weight: 500;
     color: var(--vl-ink-2);
+    transition:
+      background-color var(--vl-duration-fast) ease,
+      color var(--vl-duration-fast) ease;
+  }
+
+  .vl-light-disclosure .vl-usage-financials > summary:hover {
+    background: var(--vl-hover);
+    color: var(--vl-ink);
+  }
+
+  .vl-light-disclosure .vl-usage-financials > summary:focus-visible {
+    outline: 2px solid var(--vl-focus-ring);
+    outline-offset: -2px;
   }
 
   .vl-light-disclosure .vl-usage-financials dl {
-    margin: 10px 0 0;
+    margin: 0;
+    padding: 10px 16px 12px;
+    border-top: var(--vl-border-width) solid var(--vl-modal-hair);
     display: grid;
     grid-template-columns: repeat(4, minmax(0, 1fr));
     gap: 10px;

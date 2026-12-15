@@ -22,7 +22,7 @@ import type { LoomDocCategoryFilter } from "../components/LoomSidebarV2.js";
 import type { LoomSubView } from "../components/LoomWorkbenchV2View.js";
 import type { PluginsNavView } from "../components/PluginsSidebar.js";
 import type { ScheduleSidebarView } from "../components/SchedulesSidebar.js";
-import type { SpaceCategory } from "../components/SpaceView.js";
+import { SPACE_CATEGORY_TITLES, type SpaceCategory } from "../components/SpaceViewHelpers.js";
 import type { TodoSidebarCategory } from "../components/TodoReviewHubView.js";
 
 export const LOOM_OVERVIEW_PATH = "SUMMARY.md";
@@ -96,15 +96,7 @@ export const NAV_LABEL: Record<AppNavTab, string> = {
   plugins: "插件",
 };
 
-export const SPACE_LABEL: Record<SpaceCategory, string> = {
-  all: "全部文件",
-  markdown: "Markdown 文档",
-  mindmap: "思维导图",
-  office: "PDF / Word / PPT",
-  spreadsheet: "表格与数据",
-  media: "图片与视频",
-  other: "其他文件",
-};
+export const SPACE_LABEL: Record<SpaceCategory, string> = SPACE_CATEGORY_TITLES;
 
 export const FALLBACK_PROVIDER_LABELS: Record<string, string> = {
   antigravity: "Antigravity",
