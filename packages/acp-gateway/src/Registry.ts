@@ -17,9 +17,15 @@ import type {
 import {
   CURATED_CLI_RECIPES,
   RETIRED_ACP_REGISTRY_IDS,
+  type AppBundleBinPaths,
   type DynamicCliAgentRecipe,
   stripAnsiAndControls,
 } from "./CliAgentCatalog.js";
+import {
+  deduplicateProvidersByRealpath,
+  resolveBestExecutable,
+  runCliAuthStatusProbe,
+} from "./CliExecutableDiscovery.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -52,7 +58,9 @@ export interface ProviderDef {
   probeCommand: string;
   versionArgs: string[];
   adapterPackage?: string;
+  appBundleBinPaths?: AppBundleBinPaths;
   loginSupported?: boolean;
+  interactiveLogin?: boolean;
 }
 
 export interface DetectProvidersOptions {
@@ -255,7 +263,13 @@ export function getProviderDefinitions(
       probeCommand: recipe.probeCommand,
       versionArgs: [...recipe.versionArgs],
       adapterPackage: recipe.adapterPackage,
+      appBundleBinPaths: recipe.appBundleBinPaths,
       loginSupported: true,
+      interactiveLogin: Boolean(
+        recipe.loginCommands?.length &&
+          !recipe.loginCommands.some((c) => !c.interactive) &&
+          !recipe.preferAcpAuthenticate
+      ),
     });
     seen.add(recipe.id);
   }
@@ -328,121 +342,19 @@ export async function probeCliAuthStatus(
       return cached.result;
     }
   }
-  const saveCache = (result: CliAuthStatusResult): CliAuthStatusResult => {
-    authStatusCache.set(cacheKey, { result, expiresAt: Date.now() + AUTH_STATUS_CACHE_TTL_MS });
-    return result;
-  };
   const env = buildCliEnv(dirname(provider.cliPath), extraEnv);
-
-  if (provider.id === "codex") {
-    const res = await runCliSafe(provider.cliPath, ["login", "status"], 5000, env);
-    const out = stripAnsiAndSpinner(`${res.stdout}\n${res.stderr}`).trim();
-    const firstLine =
-      out
-        .split(/\r?\n/)
-        .find((l) => l.trim().length > 0)
-        ?.trim() || null;
-    if (/logged\s+in|authenticated/i.test(out) && !/not\s+logged\s+in|unauthenticated/i.test(out)) {
-      return saveCache({
-        providerId: provider.id,
-        authStatus: "authenticated",
-        detail: firstLine,
-        checkedAt,
-      });
-    }
-    if (
-      /not\s+logged\s+in|unauthenticated|login\s+required/i.test(out) ||
-      (!res.ok && res.exitCode !== null)
-    ) {
-      return saveCache({
-        providerId: provider.id,
-        authStatus: "needs_login",
-        detail: firstLine || "尚未登录 Codex 账号",
-        checkedAt,
-      });
-    }
-    return saveCache({ providerId: provider.id, authStatus: "unknown", detail: firstLine, checkedAt });
+  const { result, cacheable } = await runCliAuthStatusProbe({
+    provider,
+    env,
+    forceRefresh,
+    checkedAt,
+    runCliSafe,
+    stripAnsiAndSpinner,
+  });
+  if (cacheable) {
+    authStatusCache.set(cacheKey, { result, expiresAt: Date.now() + AUTH_STATUS_CACHE_TTL_MS });
   }
-
-  if (provider.id === "antigravity") {
-    // Only invoke remote `agy models` check on explicit forceRefresh (e.g. "检测登录状态"),
-    // keeping passive startup / list detection instant and offline-safe.
-    if (!forceRefresh) {
-      return { providerId: provider.id, authStatus: "unknown", detail: null, checkedAt };
-    }
-    const res = await runCliSafe(provider.cliPath, ["models"], 8000, env);
-    const out = stripAnsiAndSpinner(`${res.stdout}\n${res.stderr}`).trim();
-    const modelLines = out
-      .split(/\r?\n/)
-      .map((l) => l.trim())
-      .filter((l) => /^[a-z0-9][a-z0-9._-]{2,}\s+\S/i.test(l) && !/^Fetching/i.test(l));
-    if (modelLines.length > 0) {
-      return saveCache({
-        providerId: provider.id,
-        authStatus: "authenticated",
-        detail: `已授权 · 可用 ${modelLines.length} 个官方模型`,
-        checkedAt,
-      });
-    }
-    if (/not\s+logged|unauthenticat|sign\s+in|login|unauthorized|401/i.test(out)) {
-      return saveCache({
-        providerId: provider.id,
-        authStatus: "needs_login",
-        detail: "需要登录 Antigravity 账号",
-        checkedAt,
-      });
-    }
-    return saveCache({ providerId: provider.id, authStatus: "unknown", detail: null, checkedAt });
-  }
-
-  if (provider.id === "claude") {
-    const res = await runCliSafe(provider.cliPath, ["auth", "status"], 5000, env);
-    const out = stripAnsiAndSpinner(`${res.stdout}\n${res.stderr}`).trim();
-    if (
-      /"loggedIn"\s*:\s*true|logged\s+in|authenticated/i.test(out) &&
-      !/"loggedIn"\s*:\s*false|not\s+logged/i.test(out)
-    ) {
-      return saveCache({
-        providerId: provider.id,
-        authStatus: "authenticated",
-        detail: "已登录 Claude 账号",
-        checkedAt,
-      });
-    }
-    if (/"loggedIn"\s*:\s*false|not\s+logged|unauthenticated/i.test(out)) {
-      return saveCache({
-        providerId: provider.id,
-        authStatus: "needs_login",
-        detail: "需要登录 Claude 账号",
-        checkedAt,
-      });
-    }
-    return saveCache({ providerId: provider.id, authStatus: "unknown", detail: null, checkedAt });
-  }
-
-  if (provider.id === "copilot") {
-    const res = await runCliSafe(provider.cliPath, ["auth", "status"], 5000, env);
-    const out = stripAnsiAndSpinner(`${res.stdout}\n${res.stderr}`).trim();
-    if (/logged\s+in|authenticated/i.test(out) && !/not\s+logged|unauthenticated/i.test(out)) {
-      return saveCache({
-        providerId: provider.id,
-        authStatus: "authenticated",
-        detail: "已登录 GitHub Copilot",
-        checkedAt,
-      });
-    }
-    if (/not\s+logged|unauthenticated|please\s+login/i.test(out)) {
-      return saveCache({
-        providerId: provider.id,
-        authStatus: "needs_login",
-        detail: "需要登录 GitHub 账号",
-        checkedAt,
-      });
-    }
-    return saveCache({ providerId: provider.id, authStatus: "unknown", detail: null, checkedAt });
-  }
-
-  return saveCache({ providerId: provider.id, authStatus: "unknown", detail: null, checkedAt });
+  return result;
 }
 
 export async function detectProviders(
@@ -476,9 +388,26 @@ export async function detectProviders(
       const env = perExtraDirs.length > 0 ? buildCliEnv(searchDirs, options.extraEnv) : baseEnv;
 
       const overridePath = ov?.cliPath?.trim() || null;
-      const cliPath = overridePath
-        ? await resolveExecutable(overridePath, env, searchDirs)
-        : await resolveExecutable(def.probeCommand, env, searchDirs);
+      const defaultBinDirs = expandSearchBinDirs([]);
+      let cliPath: string | null = null;
+      let cliVersion: string | null = null;
+      if (overridePath) {
+        cliPath = await resolveExecutable(overridePath, env, searchDirs);
+        cliVersion = cliPath ? await readVersion(cliPath, def.versionArgs, env) : null;
+      } else {
+        const best = await resolveBestExecutable({
+          command: def.probeCommand,
+          versionArgs: def.versionArgs,
+          env,
+          extraDirs: searchDirs,
+          defaultBinDirs,
+          appBundleBinPaths: def.appBundleBinPaths,
+          checkExecutable: checkExecutableRegularFile,
+          readVersion,
+        });
+        cliPath = best.path;
+        cliVersion = best.version;
+      }
 
       let launchPath: string | null = null;
       if (def.protocol === "acp-native") {
@@ -486,6 +415,9 @@ export async function detectProviders(
           launchPath = cliPath;
         } else if (ov?.launchCommand) {
           launchPath = await resolveExecutable(ov.launchCommand, env, searchDirs);
+        } else if (def.command === def.probeCommand && cliPath) {
+          // Always launch the exact winning binary selected during probe (e.g. Desktop App v2 over stale PATH v1).
+          launchPath = cliPath;
         } else {
           launchPath =
             (await resolveExecutable(def.command, env, searchDirs)) ||
@@ -500,7 +432,6 @@ export async function detectProviders(
           (def.fallbackCommand ? await resolveExecutable(def.fallbackCommand, env, searchDirs) : null);
       }
 
-      const cliVersion = cliPath ? await readVersion(cliPath, def.versionArgs, env) : null;
       const hidden = hiddenSet.has(def.id);
       const managedByVeloom = Boolean(ov?.installDir || ov?.addedByUser);
 
@@ -527,6 +458,7 @@ export async function detectProviders(
         adapterPackage: def.adapterPackage ?? null,
         canAutoInstallAdapter: Boolean(def.adapterPackage && cliPath && !launchPath),
         loginSupported: def.loginSupported !== false,
+        interactiveLogin: Boolean(def.interactiveLogin),
       };
 
       if (options.includeAuthStatus && info.cliInstalled && !hidden) {
@@ -539,10 +471,12 @@ export async function detectProviders(
     })
   );
 
+  const deduped = await deduplicateProvidersByRealpath(detected, cliOverrides);
+
   if (options.onlyInstalledOrAdded) {
-    return detected.filter((p) => p.cliInstalled || Boolean(cliOverrides?.[p.id]?.addedByUser));
+    return deduped.filter((p) => p.cliInstalled || Boolean(cliOverrides?.[p.id]?.addedByUser));
   }
-  return detected;
+  return deduped;
 }
 
 export async function testSingleCliProvider(
@@ -578,9 +512,22 @@ export async function testSingleCliProvider(
     ...(options.extraSearchDirs ?? []),
   ]);
   const env = buildCliEnv(searchDirs, extraEnv);
-  const cliPath = trimmedCustom
-    ? await resolveExecutable(trimmedCustom, env, searchDirs)
-    : await resolveExecutable(def.probeCommand, env, searchDirs);
+  let cliPath: string | null = null;
+  if (trimmedCustom) {
+    cliPath = await resolveExecutable(trimmedCustom, env, searchDirs);
+  } else {
+    const best = await resolveBestExecutable({
+      command: def.probeCommand,
+      versionArgs: def.versionArgs,
+      env,
+      extraDirs: searchDirs,
+      defaultBinDirs: expandSearchBinDirs([]),
+      appBundleBinPaths: def.appBundleBinPaths,
+      checkExecutable: checkExecutableRegularFile,
+      readVersion,
+    });
+    cliPath = best.path;
+  }
   if (!cliPath) {
     return {
       ok: false,
@@ -591,11 +538,11 @@ export async function testSingleCliProvider(
       latencyMs: Date.now() - started,
       error: trimmedCustom
         ? `指定路径不存在或不可执行：${trimmedCustom}`
-        : `未在系统 PATH 或自定义目录中检测到 ${def.probeCommand}`,
+        : `未在系统 PATH、应用内置路径或自定义目录中检测到 ${def.probeCommand}`,
     };
   }
   const launchCommand =
-    def.protocol === "acp-native" && trimmedCustom
+    def.protocol === "acp-native" && (trimmedCustom || def.command === def.probeCommand)
       ? cliPath
       : (await resolveExecutable(def.command, env, searchDirs)) ||
         (def.fallbackCommand ? await resolveExecutable(def.fallbackCommand, env, searchDirs) : null) ||

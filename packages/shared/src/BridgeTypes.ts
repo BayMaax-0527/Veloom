@@ -84,7 +84,8 @@ export interface VeloomApi {
       providerId: string
     ) => Promise<{ ok: boolean; provider?: ProviderInfo; error?: string }>;
     startCliAuth: (providerId: string) => Promise<CliAuthStartResult>;
-    sendCliAuthInput: (sessionId: string, input: string) => Promise<{ ok: boolean }>;
+    sendCliAuthInput: (sessionId: string, input: string, raw?: boolean) => Promise<{ ok: boolean }>;
+    resizeCliAuth: (sessionId: string, cols: number, rows: number) => Promise<{ ok: boolean }>;
     cancelCliAuth: (sessionId: string) => Promise<{ ok: boolean }>;
     checkCliAuth: (providerId: string) => Promise<CliAuthStatusResult>;
     setCliHidden: (providerId: string, hidden: boolean) => Promise<AppPreferences>;

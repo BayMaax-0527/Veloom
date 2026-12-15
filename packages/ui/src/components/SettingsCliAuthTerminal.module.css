@@ -1,0 +1,48 @@
+@layer tokens, base, vendor, components, themes, overrides;
+
+@layer components {
+  .wrap {
+    display: flex;
+    flex-direction: column;
+    border-radius: var(--vl-radius-sm);
+    border: var(--vl-border-width) solid var(--vl-border-l2);
+    background: var(--vl-code-bg);
+    overflow: hidden;
+  }
+
+  .bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 6px 10px;
+    border-bottom: var(--vl-border-width) solid var(--vl-border-l2);
+    background: var(--vl-subtle);
+    font-size: var(--vl-text-2xs);
+    color: var(--vl-ink-2);
+  }
+
+  .barLabel {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+  }
+
+  .viewport {
+    width: 100%;
+    height: 224px;
+    padding: 8px;
+    overflow: hidden;
+  }
+
+  .loading {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    height: 224px;
+    gap: 8px;
+    font-size: var(--vl-text-xs);
+    color: var(--vl-ink-2);
+  }
+}

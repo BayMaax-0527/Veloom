@@ -61,6 +61,7 @@ export {
   getCuratedCliRecipe,
   getPlatformKey,
   getProxyTargetUrlForProvider,
+  isLegacyOrArchivedRegistryAgent,
   isSafeExternalAuthUrl,
   parseAuthSignals,
   readCachedAcpRegistry,
@@ -70,10 +71,16 @@ export {
   type AcpRegistryBinaryTarget,
   type AcpRegistryCachePayload,
   type AcpRegistryFetchResult,
+  type AppBundleBinPaths,
   type CliLoginCommandSpec,
   type CuratedCliRecipe,
   type DynamicCliAgentRecipe,
 } from "./CliAgentCatalog.js";
+export {
+  compareSemverish,
+  deduplicateProvidersByRealpath,
+  probeOpenCodeAuthStatus,
+} from "./CliExecutableDiscovery.js";
 export { ExternalMcpBridge } from "./McpBridge.js";
 export {
   buildCliEnv,

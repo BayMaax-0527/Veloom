@@ -38,10 +38,12 @@ export interface CliCatalogItem {
   adapterAvailable: boolean;
   adapterPackage?: string | null;
   authStatus?: "authenticated" | "needs_login" | "unknown";
+  authDetail?: string | null;
   installDir?: string | null;
   installOptions: CliInstallOption[];
   loginHint?: string | null;
   loginSupported?: boolean;
+  interactiveLogin?: boolean;
   launchArgs?: string[];
 }
 
@@ -80,6 +82,7 @@ export interface CliAuthStartResult {
   deviceCode?: string | null;
   loginCommandPreview?: string | null;
   supportsInput?: boolean;
+  ptyMode?: boolean;
   status?: "started" | "already_authenticated" | "manual_required";
   message?: string;
   error?: string;
@@ -100,6 +103,8 @@ export interface CliAuthEvent {
   authUrl?: string | null;
   deviceCode?: string | null;
   logChunk?: string;
+  terminalChunk?: string;
+  ptyMode?: boolean;
   message?: string;
   error?: string;
 }

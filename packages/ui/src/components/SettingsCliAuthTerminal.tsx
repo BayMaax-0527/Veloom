@@ -1,0 +1,142 @@
+import { FitAddon } from "@xterm/addon-fit";
+import { Terminal as XTerm } from "@xterm/xterm";
+import { Terminal as TerminalIcon } from "lucide-react";
+import { useEffect, useRef } from "react";
+import "../styles/vendor/VendorXterm.css";
+import styles from "./SettingsCliAuthTerminal.module.css";
+
+interface SettingsCliAuthTerminalProps {
+  chunks: readonly string[];
+  active: boolean;
+  onData: (data: string) => void;
+  onResize: (cols: number, rows: number) => void;
+}
+
+function readEmbeddedTerminalTheme() {
+  const style = getComputedStyle(document.documentElement);
+  const bg = style.getPropertyValue("--vl-code-bg").trim() || style.getPropertyValue("--vl-bg").trim();
+  const fg = style.getPropertyValue("--vl-ink").trim();
+  const cursor = style.getPropertyValue("--vl-accent").trim();
+  const selection = style.getPropertyValue("--vl-accent-soft").trim();
+  return {
+    ...(bg ? { background: bg, cursorAccent: bg } : {}),
+    ...(fg ? { foreground: fg } : {}),
+    ...(cursor ? { cursor } : {}),
+    ...(selection ? { selectionBackground: selection } : {}),
+  };
+}
+
+export default function SettingsCliAuthTerminal({
+  chunks,
+  active,
+  onData,
+  onResize,
+}: SettingsCliAuthTerminalProps) {
+  const hostRef = useRef<HTMLDivElement | null>(null);
+  const termRef = useRef<XTerm | null>(null);
+  const fitRef = useRef<FitAddon | null>(null);
+  const writtenCountRef = useRef(0);
+  const onDataRef = useRef(onData);
+  const onResizeRef = useRef(onResize);
+  onDataRef.current = onData;
+  onResizeRef.current = onResize;
+
+  useEffect(() => {
+    const host = hostRef.current;
+    if (!host) return;
+
+    const term = new XTerm({
+      fontFamily: '"JetBrains Mono", "SF Mono", ui-monospace, Menlo, Consolas, monospace',
+      fontSize: 12,
+      lineHeight: 1.35,
+      cursorBlink: true,
+      scrollback: 1500,
+      theme: readEmbeddedTerminalTheme(),
+    });
+    const fit = new FitAddon();
+    term.loadAddon(fit);
+    term.open(host);
+    termRef.current = term;
+    fitRef.current = fit;
+    writtenCountRef.current = 0;
+
+    const syncSize = () => {
+      if (host.clientWidth < 40 || host.clientHeight < 40) return;
+      try {
+        fit.fit();
+        onResizeRef.current(Math.max(20, term.cols || 80), Math.max(5, term.rows || 18));
+      } catch {
+        // ignore transient layout measurement
+      }
+    };
+
+    const dataDisposable = term.onData((data) => {
+      onDataRef.current(data);
+    });
+
+    const raf = requestAnimationFrame(() => {
+      syncSize();
+      term.focus();
+    });
+
+    const resizeObserver = new ResizeObserver(() => {
+      syncSize();
+    });
+    resizeObserver.observe(host);
+
+    const themeObserver = new MutationObserver(() => {
+      term.options.theme = readEmbeddedTerminalTheme();
+    });
+    themeObserver.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["data-theme"],
+    });
+
+    return () => {
+      cancelAnimationFrame(raf);
+      resizeObserver.disconnect();
+      themeObserver.disconnect();
+      dataDisposable.dispose();
+      term.dispose();
+      termRef.current = null;
+      fitRef.current = null;
+      writtenCountRef.current = 0;
+    };
+  }, []);
+
+  useEffect(() => {
+    const term = termRef.current;
+    if (!term) return;
+    if (chunks.length < writtenCountRef.current) {
+      term.reset();
+      writtenCountRef.current = 0;
+    }
+    for (let i = writtenCountRef.current; i < chunks.length; i += 1) {
+      const chunk = chunks[i];
+      if (chunk) term.write(chunk);
+    }
+    writtenCountRef.current = chunks.length;
+  }, [chunks]);
+
+  useEffect(() => {
+    if (active) {
+      termRef.current?.focus();
+    }
+  }, [active]);
+
+  return (
+    <div className={styles.wrap}>
+      <div className={styles.bar}>
+        <span className={styles.barLabel}>
+          <TerminalIcon size={12} />
+          <span>
+            {active
+              ? "内置交互终端 · 点击此处后可使用方向键、回车与粘贴完成授权"
+              : "内置交互终端 · 会话已结束"}
+          </span>
+        </span>
+      </div>
+      <div ref={hostRef} className={styles.viewport} />
+    </div>
+  );
+}

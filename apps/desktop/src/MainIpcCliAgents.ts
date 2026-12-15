@@ -56,8 +56,22 @@ export function registerCliAgentIpc(rt: MainRuntime): void {
 
   handle(
     "veloom:providers:sendCliAuthInput",
-    (_e, sessionId: string, input: string) => rt.cliAgentAuth.sendInput(sessionId, input),
-    { argsSchema: z.tuple([z.string().min(1), z.string()]) }
+    (_e, sessionId: string, input: string, raw?: boolean) =>
+      rt.cliAgentAuth.sendInput(sessionId, input, Boolean(raw)),
+    { argsSchema: z.tuple([z.string().min(1), z.string(), z.boolean().optional()]) }
+  );
+
+  handle(
+    "veloom:providers:resizeCliAuth",
+    (_e, sessionId: string, cols: number, rows: number) =>
+      rt.cliAgentAuth.resizeTerminal(sessionId, cols, rows),
+    {
+      argsSchema: z.tuple([
+        z.string().min(1),
+        z.number().int().min(20).max(400),
+        z.number().int().min(5).max(200),
+      ]),
+    }
   );
 
   handle("veloom:providers:cancelCliAuth", (_e, sessionId: string) => rt.cliAgentAuth.cancelAuth(sessionId), {

@@ -14,6 +14,7 @@ import { OnboardingWizard } from "./OnboardingWizard.js";
 import { PluginsHttpMcpAuthFields } from "./PluginsMcpAuthFields.js";
 import { PluginAvatar } from "./PluginsSidebar.js";
 import { RightContentCatalog } from "./RightContentCatalog.js";
+import { SettingsCliAuthPanel } from "./SettingsCliAuthPanel.js";
 import { SPACE_FILE_CATEGORIES } from "./SpaceViewHelpers.js";
 
 afterEach(() => {
@@ -347,5 +348,34 @@ describe("Veloom production UI components (Wave 5)", () => {
       fireEvent.change(textarea, { target: { value: "X-Workspace-Id: abc" } });
     }
     expect(details?.open).toBe(true);
+  });
+
+  it("SettingsCliAuthPanel adapts primary action for interactive PTY CLIs and displays authenticated status", () => {
+    const { restore } = installMockVeloomClient();
+    try {
+      const { rerender } = render(
+        <SettingsCliAuthPanel
+          providerId="opencode"
+          providerLabel="OpenCode"
+          authStatus="needs_login"
+          interactiveLogin={true}
+        />
+      );
+      expect(screen.getByRole("button", { name: "在内置终端登录授权" })).toBeTruthy();
+
+      rerender(
+        <SettingsCliAuthPanel
+          providerId="opencode"
+          providerLabel="OpenCode"
+          authStatus="authenticated"
+          authDetail="已登录 OpenCode（OpenCode）"
+          interactiveLogin={true}
+        />
+      );
+      expect(screen.getByText("已登录 OpenCode（OpenCode）")).toBeTruthy();
+      expect(screen.getByRole("button", { name: "在内置终端重新授权 / 切换账号" })).toBeTruthy();
+    } finally {
+      restore();
+    }
   });
 });

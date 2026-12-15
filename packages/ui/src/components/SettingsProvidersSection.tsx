@@ -392,6 +392,7 @@ export function SettingsProvidersSection({
                       providerLabel={p.label}
                       authStatus={p.authStatus}
                       authDetail={p.authDetail}
+                      interactiveLogin={p.interactiveLogin}
                       onAuthCompleted={async () => {
                         await onRefreshProviders();
                       }}
