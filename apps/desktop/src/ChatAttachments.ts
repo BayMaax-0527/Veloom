@@ -250,7 +250,9 @@ async function readHeadUtf8Snippet(filePath: string): Promise<string> {
     if (slice.includes(0)) return "";
     const text = slice.toString("utf8");
     const truncated = bytesRead >= MAX_SNIPPET_READ_BYTES || text.length > MAX_SNIPPET_CHARS;
-    return truncated ? `${text.slice(0, MAX_SNIPPET_CHARS)}\n…（已截断）` : text;
+    return truncated
+      ? `${text.slice(0, MAX_SNIPPET_CHARS)}\n…（首轮自动节选前 ${MAX_SNIPPET_CHARS} 字；如需继续读取后续全文，请调用 veloom_read_document 或 read_project_file 并传入该路径及 offset）`
+      : text;
   } finally {
     await fh.close();
   }

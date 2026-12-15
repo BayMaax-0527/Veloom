@@ -1,5 +1,6 @@
 import { scheduleBlockReason } from "./TaskPermissions.js";
 import { randomUUID } from "node:crypto";
+import { join } from "node:path";
 import type * as acp from "@agentclientprotocol/sdk";
 import {
   AcpGatewaySession,
@@ -47,6 +48,14 @@ export async function buildMcpServersForSession(
     },
     { name: "VELOOM_DRAFTS_DIR", value: task ? "" : rt.draftsDir },
     { name: "VELOOM_MCP_STATE_FILE", value: "" },
+    { name: "VELOOM_DATA_DIR", value: rt.dataDir },
+    {
+      name: "VELOOM_AUTHORIZED_PATHS_FILE",
+      value: task ? "" : join(rt.canvasRuntimeDir, "authorized-chat-paths.json"),
+    },
+    ...(policy?.trustedExternalReadDirs?.length
+      ? [{ name: "VELOOM_TRUSTED_EXTERNAL_DIRS", value: JSON.stringify(policy.trustedExternalReadDirs) }]
+      : []),
     ...(policy?.protectedFilePatterns?.length
       ? [{ name: "VELOOM_PROTECTED_FILE_PATTERNS", value: JSON.stringify(policy.protectedFilePatterns) }]
       : []),

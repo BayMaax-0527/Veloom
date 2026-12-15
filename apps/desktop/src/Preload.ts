@@ -94,6 +94,7 @@ const api: VeloomApi = {
       ipcRenderer.invoke("veloom:files:readText", filePath, projectRoot),
     readImageDataUrl: (filePath: string, projectRoot?: string | null) =>
       ipcRenderer.invoke("veloom:files:readImageDataUrl", filePath, projectRoot ?? null),
+    fetchRemoteImageDataUrl: (url: string) => ipcRenderer.invoke("veloom:files:fetchRemoteImageDataUrl", url),
     saveImageAsset: (params) => ipcRenderer.invoke("veloom:files:saveImageAsset", params),
     promoteToolScreenshotToProject: (params) =>
       ipcRenderer.invoke("veloom:files:promoteToolScreenshotToProject", params),

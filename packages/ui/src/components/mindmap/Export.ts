@@ -332,16 +332,31 @@ export async function exportMindMapToFile(
   }
 
   const resolvedImages = new Map<string, string>();
-  if (opts?.projectRoot && window.veloom?.files?.readImageDataUrl) {
-    for (const node of Object.values(doc.nodes)) {
-      if (!node.image || resolvedImages.has(node.image)) continue;
-      if (/^(?:data:|https?:)/i.test(node.image.trim())) continue;
-      const absPath = resolveMindMapImageAbsPath(node.image, opts.filePath, opts.projectRoot);
+  for (const node of Object.values(doc.nodes)) {
+    const rawImg = node.image;
+    if (!rawImg || resolvedImages.has(rawImg)) continue;
+    const trimmed = rawImg.trim();
+    if (/^data:/i.test(trimmed)) continue;
+    if (/^https?:\/\//i.test(trimmed)) {
+      if (typeof window.veloom?.files?.fetchRemoteImageDataUrl === "function") {
+        try {
+          const remoteRes = await window.veloom.files.fetchRemoteImageDataUrl(trimmed);
+          if (remoteRes?.dataUrl) {
+            resolvedImages.set(rawImg, remoteRes.dataUrl);
+          }
+        } catch {
+          // ignore unreachable remote image during export
+        }
+      }
+      continue;
+    }
+    if (opts?.projectRoot && typeof window.veloom?.files?.readImageDataUrl === "function") {
+      const absPath = resolveMindMapImageAbsPath(rawImg, opts.filePath, opts.projectRoot);
       if (!absPath) continue;
       try {
         const res = await window.veloom.files.readImageDataUrl(absPath, opts.projectRoot);
         if (res?.dataUrl) {
-          resolvedImages.set(node.image, res.dataUrl);
+          resolvedImages.set(rawImg, res.dataUrl);
         }
       } catch {
         // ignore unreadable asset during export

@@ -10,8 +10,9 @@ import {
   type MindMapNode,
 } from "../../../packages/shared/src/Mindmap.js";
 import { formatFileAttachmentPromptRef } from "./ChatAttachments.js";
-import { readPdfPages } from "./OfficePreview.js";
+import { extractOfficePlainText, readPdfPages } from "./OfficePreview.js";
 import { assessPdfTextLayer, extractScannedPdfFallback } from "./ScannedPdfFallback.js";
+import { formatSpreadsheetExcerpt } from "./Spreadsheet.js";
 import {
   MAX_ASSET_IMAGE_BYTES,
   MAX_DOC_PROMPT_TEXT_CHARS,
@@ -517,7 +518,7 @@ async function compileMarkdownContent(params: {
 
   let body = processedLines.join("\n").trim();
   if (body.length > MAX_DOC_PROMPT_TEXT_CHARS) {
-    body = `${body.slice(0, MAX_DOC_PROMPT_TEXT_CHARS)}\n…（正文超出 ${MAX_DOC_PROMPT_TEXT_CHARS} 字上限，完整内容请直接读取原文件）`;
+    body = `${body.slice(0, MAX_DOC_PROMPT_TEXT_CHARS)}\n…（首轮自动节选前 ${MAX_DOC_PROMPT_TEXT_CHARS} 字；如需阅读后续全文，请调用 veloom_read_document 或 read_project_file 传入路径与 offset）`;
   }
 
   const pathPart = params.sourcePath ? ` (${params.sourcePath})` : "";
@@ -653,7 +654,8 @@ export async function compileFileAttachmentForPrompt(params: {
       });
     }
 
-    if (extname(readablePath).toLowerCase() === ".pdf" && info.size <= MAX_SOURCE_FILE_BYTES) {
+    const lowerExt = extname(readablePath).toLowerCase();
+    if (lowerExt === ".pdf" && info.size <= MAX_SOURCE_FILE_BYTES) {
       const pages: Array<{ number: number; text: string; totalPages: number }> = [];
       for await (const page of readPdfPages(readablePath, 20)) {
         pages.push(page);
@@ -692,6 +694,60 @@ export async function compileFileAttachmentForPrompt(params: {
         return {
           textRef: parts.join("\n\n"),
           images: attachedImages,
+        };
+      }
+      if (assessment.extractedText) {
+        const displayName = att.relativePath || att.name;
+        const totalPages = assessment.totalPages || pages.length;
+        const header = `[${insideProject ? "空间 PDF 文件" : "本地 PDF 文件"}: ${displayName} (${att.path}) · 共 ${totalPages} 页]`;
+        const parts: string[] = [header, `\`\`\`text\n${assessment.extractedText}\n\`\`\``];
+        if (totalPages > pages.length || assessment.totalChars > MAX_DOC_PROMPT_TEXT_CHARS) {
+          parts.push(
+            `> 注：首轮已自动摘录前段正文；如需继续阅读后续页码或全文，请调用 \`veloom_read_document\`（传入 \`path: "${att.path}"\` 及 \`startPage\` / \`offset\`）。`
+          );
+        }
+        return {
+          textRef: parts.join("\n\n"),
+          images: [],
+        };
+      }
+    }
+
+    if (
+      (lowerExt === ".docx" || lowerExt === ".doc" || lowerExt === ".pptx") &&
+      info.size <= MAX_SOURCE_FILE_BYTES
+    ) {
+      const extracted = await extractOfficePlainText(readablePath, MAX_DOC_PROMPT_TEXT_CHARS);
+      if (extracted?.text) {
+        const displayName = att.relativePath || att.name;
+        const kindLabel = extracted.kind === "ppt" ? "演示文稿" : "办公文档";
+        const header = `[${insideProject ? `空间${kindLabel}` : `本地${kindLabel}`}: ${displayName} (${att.path})]`;
+        const parts: string[] = [header, `\`\`\`markdown\n${extracted.text}\n\`\`\``];
+        if (extracted.text.includes("已截断")) {
+          parts.push(
+            `> 注：首轮已自动节选前 ${MAX_DOC_PROMPT_TEXT_CHARS} 字；如需阅读后续章节或幻灯片全文，请调用 \`veloom_read_document\`（传入 \`path: "${att.path}"\` 及 \`offset\` / \`startPage\`）。`
+          );
+        }
+        return {
+          textRef: parts.join("\n\n"),
+          images: [],
+        };
+      }
+    }
+
+    if (lowerExt === ".xlsx" && info.size <= MAX_SOURCE_FILE_BYTES) {
+      const tableExcerpt = await formatSpreadsheetExcerpt(readablePath, MAX_DOC_PROMPT_TEXT_CHARS);
+      if (tableExcerpt) {
+        const displayName = att.relativePath || att.name;
+        const header = `[${insideProject ? "空间表格文件" : "本地表格文件"}: ${displayName} (${att.path})]`;
+        const parts: string[] = [
+          header,
+          `\`\`\`markdown\n${tableExcerpt}\n\`\`\``,
+          `> 如需按工作表或偏移读取完整数据行，请调用 \`veloom_read_document\`（传入 \`path: "${att.path}"\` 及可选 \`sheet\` / \`offset\`）。`,
+        ];
+        return {
+          textRef: parts.join("\n\n"),
+          images: [],
         };
       }
     }

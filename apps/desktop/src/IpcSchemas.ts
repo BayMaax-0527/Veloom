@@ -703,6 +703,7 @@ export const DEFAULT_IPC_ARGS_SCHEMAS: Readonly<Record<string, z.ZodType>> = {
   "veloom:files:pickExternalPaths": emptyTuple,
   "veloom:files:list": z.tuple([z.string(), nonEmptyStr, z.boolean().optional()]),
   "veloom:files:readImageDataUrl": z.tuple([nonEmptyStr, nullableStr]),
+  "veloom:files:fetchRemoteImageDataUrl": z.tuple([nonEmptyStr]),
   "veloom:files:promoteToolScreenshotToProject": z.tuple([
     z.looseObject({
       sourcePath: nonEmptyStr,

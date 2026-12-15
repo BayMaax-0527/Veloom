@@ -104,6 +104,7 @@ export function allowsScheduledTool(task: ScheduledTaskRecord, name: string, ext
   switch (name) {
     case "list_project_files":
     case "read_project_file":
+    case "veloom_read_document":
     case "search_project_files":
     case "veloom_read_skill":
       return true;

@@ -28,6 +28,7 @@ import { saveImageAssetToProject } from "./DocumentPromptCompiler.js";
 import {
   assertInsideProject,
   draftProjectRoot,
+  electronFetch,
   type MainRuntime,
   markAppWritten,
   naturalFileCollator,
@@ -37,6 +38,7 @@ import {
   stopActiveFileWatcher,
   watchProjectFile,
 } from "./MainRuntime.js";
+import { fetchPublicImageDataUrl } from "./RemoteImagePrefetch.js";
 import { readOfficePreviewData } from "./OfficePreview.js";
 import { writeOfficeDeliverableToProject, type GenerateOfficeRequest } from "./OfficeWorkspaceOps.js";
 import {
@@ -149,6 +151,25 @@ export function registerWorkspaceIpc(rt: MainRuntime): void {
       mimeType,
     };
   });
+
+  handle(
+    "veloom:files:fetchRemoteImageDataUrl",
+    async (_e, rawUrl: string) => {
+      const proxyActive = Boolean(
+        rt.cachedPreferences?.networkProxy?.enabled ||
+          process.env.HTTPS_PROXY ||
+          process.env.HTTP_PROXY ||
+          process.env.ALL_PROXY
+      );
+      return fetchPublicImageDataUrl({
+        url: rawUrl,
+        fetchImpl: electronFetch,
+        pinResolvedIp: !proxyActive,
+        allowProxyDnsFallback: proxyActive,
+      });
+    },
+    { argsSchema: pathArg }
+  );
 
   handle(
     "veloom:files:promoteToolScreenshotToProject",

@@ -9,7 +9,7 @@ export function buildWorkspaceMcp(root: string, outfile: string) {
     platform: "node",
     format: "esm",
     target: "node24",
-    external: ["@modelcontextprotocol/sdk", "zod", "exceljs", "jszip"],
+    external: ["@modelcontextprotocol/sdk", "zod", "exceljs", "jszip", "mammoth", "pdfjs-dist"],
     sourcemap: true,
   });
 }

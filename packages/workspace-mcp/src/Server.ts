@@ -1,4 +1,6 @@
+import { readFile } from "node:fs/promises";
 import { basename, extname, relative } from "node:path";
+import { readStructuredDocument, resolveAuthorizedReadTarget } from "@veloom/shared/DocumentReader.js";
 import { makeCanvasDraft, readActiveCanvas, writeCanvasDraft } from "../../shared/src/CanvasState.js";
 import {
   generateDocxBuffer,
@@ -27,6 +29,43 @@ const canvasFile = process.env.VELOOM_CANVAS_STATE_FILE;
 const projectRoot = process.env.VELOOM_PROJECT_ROOT;
 const workspaceName = process.env.VELOOM_WORKSPACE_NAME || "Veloom";
 const rawPhase = process.env.VELOOM_LOOM_PHASE;
+const dataDir = process.env.VELOOM_DATA_DIR || null;
+const authorizedPathsFile = process.env.VELOOM_AUTHORIZED_PATHS_FILE || "";
+const trustedExternalReadDirs: string[] = (() => {
+  try {
+    const parsed = process.env.VELOOM_TRUSTED_EXTERNAL_DIRS
+      ? JSON.parse(process.env.VELOOM_TRUSTED_EXTERNAL_DIRS)
+      : null;
+    return Array.isArray(parsed) && parsed.every((x) => typeof x === "string") ? parsed : [];
+  } catch {
+    return [];
+  }
+})();
+async function readLiveAuthorizedChatPaths(): Promise<string[]> {
+  const list = new Set<string>();
+  if (process.env.VELOOM_AUTHORIZED_CHAT_PATHS) {
+    try {
+      const parsed = JSON.parse(process.env.VELOOM_AUTHORIZED_CHAT_PATHS);
+      if (Array.isArray(parsed)) {
+        for (const item of parsed) if (typeof item === "string" && item) list.add(item);
+      }
+    } catch {
+      // ignore malformed env
+    }
+  }
+  if (authorizedPathsFile) {
+    try {
+      const raw = await readFile(authorizedPathsFile, "utf8");
+      const parsed = JSON.parse(raw) as { paths?: unknown };
+      if (Array.isArray(parsed?.paths)) {
+        for (const item of parsed.paths) if (typeof item === "string" && item) list.add(item);
+      }
+    } catch {
+      // file may not exist yet before first external chat attachment
+    }
+  }
+  return [...list];
+}
 const DEFAULT_MCP_PROTECTED_PATTERNS = [
   ".env",
   ".env.*",
@@ -85,6 +124,52 @@ async function publishDraft(draft: CanvasDraftRecord) {
       },
     ],
   };
+}
+
+if (projectRoot && (!rawPhase || rawPhase === "chat_read")) {
+  server.registerTool(
+    "veloom_read_document",
+    {
+      title: "Read Structured Document or Paginated File",
+      description:
+        "Read structured plain text from PDF (.pdf), Word (.docx/.doc), PowerPoint (.pptx), Excel/CSV (.xlsx/.csv/.tsv), MindMap (.vmap), or long UTF-8 text files inside the project or user-attached chat files, supporting page/slide ranges, worksheet selection, and character offset pagination.",
+      inputSchema: {
+        path: z.string().describe("Relative project path or absolute path of a user-attached local file"),
+        startPage: z
+          .number()
+          .int()
+          .positive()
+          .optional()
+          .describe("Optional 1-based start page/slide number"),
+        endPage: z.number().int().positive().optional().describe("Optional 1-based end page/slide number"),
+        sheet: z.string().optional().describe("Optional Excel worksheet tab name"),
+        offset: z.number().int().nonnegative().optional().describe("Optional 0-based character offset"),
+        maxChars: z.number().int().positive().optional().describe("Optional max characters per chunk"),
+      },
+    },
+    async ({ path, startPage, endPage, sheet, offset, maxChars }) => {
+      assertNotProtectedMcpTarget(path);
+      const liveAuthorized = await readLiveAuthorizedChatPaths();
+      const targetPath = await resolveAuthorizedReadTarget({
+        rawPath: path,
+        projectRoot,
+        authorizedLocalPaths: liveAuthorized,
+        trustedExternalReadDirs,
+        protectedFilePatterns: protectedPatterns,
+        dataDir,
+      });
+      assertNotProtectedMcpTarget(targetPath);
+      const res = await readStructuredDocument({
+        filePath: targetPath,
+        startPage,
+        endPage,
+        sheet,
+        offset,
+        maxChars,
+      });
+      return { content: [{ type: "text", text: JSON.stringify(res, null, 2) }] };
+    }
+  );
 }
 
 if (canvasFile) {

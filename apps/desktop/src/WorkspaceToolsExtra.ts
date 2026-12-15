@@ -4,6 +4,7 @@ import { request as httpsRequest } from "node:https";
 import { isIP } from "node:net";
 import { relative } from "node:path";
 import type { ApiToolDefinition, ApiToolExecResult } from "../../../packages/acp-gateway/src/Index.js";
+import { readStructuredDocument, resolveAuthorizedReadTarget } from "@veloom/shared/DocumentReader.js";
 import {
   readEditableText,
   resolveProjectPath,
@@ -21,6 +22,42 @@ const WEB_FETCH_MAX_REDIRECTS = 3;
 const DEFAULT_WEB_FETCH_CHARS = 14_000;
 
 export const EXTRA_WORKSPACE_TOOLS: ApiToolDefinition[] = [
+  {
+    name: "veloom_read_document",
+    kind: "read",
+    description:
+      "Read structured plain text from PDF (.pdf), Word (.docx/.doc), PowerPoint (.pptx), Excel/CSV (.xlsx/.csv/.tsv), MindMap (.vmap), or long UTF-8 text files inside the project or user-attached chat files, supporting page/slide ranges, worksheet selection, and character offset pagination.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        path: {
+          type: "string",
+          description: "Relative project path or absolute path of a user-attached local file",
+        },
+        startPage: {
+          type: "number",
+          description: "Optional 1-based start page/slide number (for .pdf and .pptx)",
+        },
+        endPage: {
+          type: "number",
+          description: "Optional 1-based end page/slide number (for .pdf and .pptx)",
+        },
+        sheet: {
+          type: "string",
+          description: "Optional worksheet tab name (for .xlsx)",
+        },
+        offset: {
+          type: "number",
+          description: "Optional 0-based character offset for reading subsequent chunks of long files",
+        },
+        maxChars: {
+          type: "number",
+          description: "Maximum characters to return in this chunk (default 16000, max 32000)",
+        },
+      },
+      required: ["path"],
+    },
+  },
   {
     name: "edit_project_file",
     kind: "edit",
@@ -278,7 +315,7 @@ const defaultLookup: LookupAddressesFn = async (hostname) => {
  * Validates that a URL uses http/https and resolves exclusively to public
  * internet IP addresses (blocks localhost, RFC1918, link-local, metadata IPs).
  */
-async function resolveSafePublicHttpTarget(
+export async function resolveSafePublicHttpTarget(
   rawUrl: string,
   lookupImpl: LookupAddressesFn = defaultLookup,
   allowProxyDnsFallback = false
@@ -646,6 +683,8 @@ export async function fetchPublicWebPage(params: {
 
 export interface ExtraWorkspaceToolContext {
   projectRoot: string;
+  authorizedLocalPaths?: ReadonlySet<string>;
+  dataDir?: string | null;
   permissionPolicy?: PermissionPolicy;
   fetchImpl?: typeof fetch;
   proxyEnabled?: boolean;
@@ -660,6 +699,29 @@ export async function executeExtraWorkspaceTool(
   args: Record<string, unknown>,
   ctx: ExtraWorkspaceToolContext
 ): Promise<ApiToolExecResult | null> {
+  if (name === "veloom_read_document") {
+    const targetPath = await resolveAuthorizedReadTarget({
+      rawPath: String(args.path ?? ""),
+      projectRoot: ctx.projectRoot,
+      authorizedLocalPaths: ctx.authorizedLocalPaths,
+      trustedExternalReadDirs: ctx.permissionPolicy?.trustedExternalReadDirs,
+      protectedFilePatterns: ctx.permissionPolicy?.protectedFilePatterns,
+      dataDir: ctx.dataDir,
+    });
+    const docRes = await readStructuredDocument({
+      filePath: targetPath,
+      startPage: typeof args.startPage === "number" ? args.startPage : undefined,
+      endPage: typeof args.endPage === "number" ? args.endPage : undefined,
+      sheet: typeof args.sheet === "string" ? args.sheet : undefined,
+      offset: typeof args.offset === "number" ? args.offset : undefined,
+      maxChars: typeof args.maxChars === "number" ? args.maxChars : undefined,
+    });
+    return {
+      outputText: JSON.stringify(docRes, null, 2),
+      locations: [{ path: targetPath }],
+    };
+  }
+
   if (name === "edit_project_file") {
     const rawPath = typeof args.path === "string" ? args.path.trim() : "";
     const oldText = typeof args.oldText === "string" ? args.oldText : "";

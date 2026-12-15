@@ -186,11 +186,18 @@ export function attachmentMetaText(att: PromptAttachment): string {
   }
   const ext = attachmentExtLabel(att.name);
   const size = formatAttachmentSize(att.size);
-  if (ext && size) return `${ext} · ${size}${createSuffix}`;
-  if (size) return `${size}${createSuffix}`;
-  if (ext) return `${att.isExternal ? `${ext} · 本地文件` : ext}${createSuffix}`;
-  if (att.isExternal) return `本地文件${createSuffix}`;
-  return `${att.relativePath || "空间文件"}${createSuffix}`;
+  const excerpted =
+    att.kind === "file" &&
+    !att.isDirectory &&
+    typeof att.size === "number" &&
+    att.size > 20_000 &&
+    !["archive", "audio", "video", "image"].includes(cat);
+  const excerptBadge = excerpted ? " · 自动节选（AI 可续读）" : "";
+  if (ext && size) return `${ext} · ${size}${excerptBadge}${createSuffix}`;
+  if (size) return `${size}${excerptBadge}${createSuffix}`;
+  if (ext) return `${att.isExternal ? `${ext} · 本地文件` : ext}${excerptBadge}${createSuffix}`;
+  if (att.isExternal) return `本地文件${excerptBadge}${createSuffix}`;
+  return `${att.relativePath || "空间文件"}${excerptBadge}${createSuffix}`;
 }
 
 function parseFileUriToLocalPath(rawUri: string): string | null {

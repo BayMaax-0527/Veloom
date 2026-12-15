@@ -1,4 +1,5 @@
 import { matterSelectionKey } from "../../../shared/src/MatterAttachment.js";
+import { findModelSpec } from "@veloom/shared/ModelRegistry.js";
 import type React from "react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { QuickSourceItem } from "../app/AppTypes.js";
@@ -372,6 +373,8 @@ export function Composer({
 
   const canAcceptDrop = !isStreaming && !sending;
 
+  const activeEffectiveModelId = selectedModelId || config?.currentModelId || null;
+
   const mergeIncomingAttachments = useCallback(
     (incoming: PromptAttachment[], warnings: string[] = []) => {
       const { added, nextAttachments, warning } = mergePromptAttachments(
@@ -382,12 +385,22 @@ export function Composer({
       if (added.length > 0) {
         onChangeAttachments(nextAttachments);
         requestAnimationFrame(() => textareaRef.current?.focus());
+        if (
+          providerId.startsWith("api:") &&
+          activeEffectiveModelId &&
+          findModelSpec(activeEffectiveModelId)?.supportsVision === false &&
+          added.some((item) => item.kind === "image")
+        ) {
+          showToast(
+            `当前所选模型「${activeEffectiveModelId}」不支持图片视觉识别，发送前请切换至支持视觉的模型或移除图片`
+          );
+        }
       }
       if (warning) {
         showToast(warning);
       }
     },
-    [onChangeAttachments, showToast]
+    [activeEffectiveModelId, onChangeAttachments, providerId, showToast]
   );
 
   const intakeFiles = useCallback(

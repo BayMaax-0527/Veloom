@@ -119,6 +119,9 @@ export interface VeloomApi {
       filePath: string,
       projectRoot?: string | null
     ) => Promise<{ dataUrl: string; size: number; mimeType: string }>;
+    fetchRemoteImageDataUrl: (
+      url: string
+    ) => Promise<{ dataUrl: string; size: number; mimeType: string } | null>;
     saveImageAsset: (params: {
       projectRoot: string;
       fileName: string;

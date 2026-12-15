@@ -204,7 +204,13 @@ export function resolveRelativeLocalImagePath(
   projectRoot?: string
 ): string | null {
   if (!projectRoot || !isRelativeDocumentImage(src)) return null;
-  const cleanSrc = decodeURIComponent(src.trim().split(/[?#]/)[0] || "");
+  const rawClean = src.trim().split(/[?#]/)[0] || "";
+  let cleanSrc = rawClean;
+  try {
+    cleanSrc = decodeURIComponent(rawClean);
+  } catch {
+    cleanSrc = rawClean;
+  }
   const normRoot = projectRoot.replace(/\/+$/, "");
   const baseDir = documentFilePath ? documentFilePath.replace(/\/[^/]+$/, "") : normRoot;
   const combined = `${baseDir}/${cleanSrc}`.split("/");
