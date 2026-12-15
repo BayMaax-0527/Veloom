@@ -53,7 +53,7 @@ export async function buildMcpServersForSession(
       name: "VELOOM_AUTHORIZED_PATHS_FILE",
       value: task ? "" : join(rt.canvasRuntimeDir, "authorized-chat-paths.json"),
     },
-    ...(policy?.trustedExternalReadDirs?.length
+    ...(!task && policy?.trustedExternalReadDirs?.length
       ? [{ name: "VELOOM_TRUSTED_EXTERNAL_DIRS", value: JSON.stringify(policy.trustedExternalReadDirs) }]
       : []),
     ...(policy?.protectedFilePatterns?.length

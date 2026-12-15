@@ -199,11 +199,24 @@ export function useChatSessionMemory({
   // Send only after release, using the queue owner's ID even if the user has navigated away.
   useEffect(() => {
     let mounted = true;
-    const dispatches = new Map<string, { started: boolean }>();
+    const dispatches = new Map<string, { started: boolean; outcome?: "completed" | "cancelled" | "error" }>();
+
+    const pausePendingQueue = (sessionId: string) => {
+      const pendingItems = queuedRef.current[sessionId];
+      if (!pendingItems?.some((entry) => !entry.review)) return false;
+      const paused = pendingItems.map((entry) =>
+        entry.review ? entry : entry.expected ? pause(entry) : { ...entry, review: "draft" as const }
+      );
+      replaceQueue(sessionId, paused);
+      pushFloatingToast("当前回复未正常完成，排队追问已暂停自动发送，可在输入框上方编辑后手动发送");
+      return true;
+    };
 
     async function dispatch(sessionId: string) {
       if (dispatches.has(sessionId) || !queuedRef.current[sessionId]?.length) return;
-      const attempt = { started: false };
+      const attempt: { started: boolean; outcome?: "completed" | "cancelled" | "error" } = {
+        started: false,
+      };
       dispatches.set(sessionId, attempt);
       try {
         while (mounted) {
@@ -215,11 +228,16 @@ export function useChatSessionMemory({
             items.filter((entry) => entry !== item)
           );
           attempt.started = false;
+          attempt.outcome = undefined;
           try {
             const result = item.expected
               ? await window.veloom.chat.send(sessionId, item.text.trim(), item.attachments, item.expected)
               : await window.veloom.chat.send(sessionId, item.text.trim(), item.attachments);
             if (!result.ok) throw new Error(result.error || "发送失败");
+            if (attempt.outcome === "cancelled" || attempt.outcome === "error") {
+              if (mounted) pausePendingQueue(sessionId);
+              break;
+            }
           } catch (error) {
             if (mounted) {
               // A started turn owns its message in history. A refused selection becomes edit-only.
@@ -242,15 +260,12 @@ export function useChatSessionMemory({
 
     const unsubscribe = window.veloom.chat.onEvent((event) => {
       if (event.type === "turn_released") {
+        const activeAttempt = dispatches.get(event.sessionId);
+        if (activeAttempt) {
+          activeAttempt.outcome = event.outcome;
+        }
         if (event.outcome === "cancelled" || event.outcome === "error") {
-          const pendingItems = queuedRef.current[event.sessionId];
-          if (pendingItems?.some((item) => !item.review)) {
-            const paused = pendingItems.map((item) =>
-              item.review ? item : item.expected ? pause(item) : { ...item, review: "draft" as const }
-            );
-            replaceQueue(event.sessionId, paused);
-            pushFloatingToast("当前回复未正常完成，排队追问已暂停自动发送，可在输入框上方编辑后手动发送");
-          }
+          pausePendingQueue(event.sessionId);
           return;
         }
         void dispatch(event.sessionId);

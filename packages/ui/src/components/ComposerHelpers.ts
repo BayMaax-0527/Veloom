@@ -1,3 +1,4 @@
+import { modelSupportsVision } from "@veloom/shared/ModelRegistry.js";
 import type { QuickSourceItem } from "../app/AppTypes.js";
 import { accessibleLibrary, libraryAttachment } from "../../../shared/src/LibraryAccess.js";
 import type { CoreState } from "../../../shared/src/LoomCoreTypes.js";
@@ -536,4 +537,20 @@ export function computeNextQuickBarExpanded(input: QuickBarExpandInput): boolean
     return false;
   }
   return true;
+}
+
+export function getVisionIncompatibleNotice(
+  providerId: string,
+  modelId: string | null,
+  items: readonly PromptAttachment[]
+): string | null {
+  if (
+    providerId.startsWith("api:") &&
+    modelId &&
+    modelSupportsVision(modelId) === false &&
+    items.some((item) => item.kind === "image")
+  ) {
+    return `当前所选模型「${modelId}」不支持图片视觉识别，发送前请切换至支持视觉的模型或移除图片`;
+  }
+  return null;
 }

@@ -21,6 +21,7 @@ import type {
   SpreadsheetPreviewData,
   SearchLocation,
 } from "../../../shared/src/Types.js";
+import { flushAllAutoSaves } from "./AutoSaveRegistry.js";
 import type { DocumentAiStatus } from "./DocumentAiStatusCapsule.js";
 import { canReviewDraftFile } from "./EditorDrafts.js";
 import { ResponsiveToolbarActions, type ToolbarActionItem } from "./EditorTools.js";
@@ -458,12 +459,50 @@ export function SpaceViewEditorStage({
             fileActions={fileActions}
             backLabel="返回表格视图"
             onBack={() => {
-              setCsvSourceState(null);
-              void onReloadFromDisk();
+              void flushAllAutoSaves("space").finally(() => {
+                setCsvSourceState(null);
+                void onReloadFromDisk();
+              });
             }}
             inlineAiStatus={inlineAiStatus}
             onOpenInlineAiReply={onOpenInlineAiReply ? () => onOpenInlineAiReply(openFile.path) : undefined}
             aiDrafts={fileDrafts}
+            onAcceptAiDraft={async (aiDraft, nextContent) => {
+              const res = await window.veloom.files.resolveDraft({
+                draftId: aiDraft.draftId,
+                status: "applied",
+                projectRoot: project.path,
+                nextContent,
+                expectedRevision: csvSourceState.revision,
+              });
+              if (!res.ok) throw new Error(res.error);
+              const nextRev = res.revision ?? csvSourceState.revision;
+              revisionRef.current = nextRev;
+              setCsvSourceState({ path: openFile.path, text: nextContent, revision: nextRev });
+              await onRefreshDrafts?.();
+              await onRefreshFiles();
+            }}
+            onRejectAiDraft={async (draftId) => {
+              const res = await window.veloom.files.resolveDraft({
+                draftId,
+                status: "rejected",
+                projectRoot: project.path,
+              });
+              if (!res.ok) throw new Error(res.error);
+              await onRefreshDrafts?.();
+            }}
+            onRefineAiDraft={(aiDraft, instruction) => {
+              const refinePrompt = `针对文件 \`${openFile.relativePath}\` 的修订建议：\n原句：${aiDraft.originalText.slice(0, 320)}\n建议稿：${aiDraft.replacement.slice(0, 420)}\n\n请按以下要求继续调整并重新通过 \`veloom_propose_edit\` 提交修订草稿：${instruction}`;
+              if (onInlineAiRewrite) {
+                void onInlineAiRewrite({
+                  filePath: openFile.path,
+                  label: `${openFile.name} · 继续调整`,
+                  prompt: refinePrompt,
+                });
+              } else {
+                onAskAiInChat(refinePrompt, openFile.path);
+              }
+            }}
             onSave={async (nextText) => {
               const saved = await window.veloom.files.writeText(
                 openFile.path,
@@ -471,6 +510,7 @@ export function SpaceViewEditorStage({
                 nextText,
                 csvSourceState.revision
               );
+              revisionRef.current = saved.revision;
               setCsvSourceState({ path: openFile.path, text: nextText, revision: saved.revision });
               await onRefreshFiles();
             }}

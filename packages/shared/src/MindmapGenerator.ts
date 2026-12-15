@@ -78,7 +78,27 @@ function parseMarkdownOutlineToBranches(markdown: string): MindMapTreeBranchInpu
 
 export function buildMindMapDocument(input: MindMapGenerationInput): MindMapDocument {
   const title = (input.title || "思维导图").trim().slice(0, MINDMAP_MAX_TEXT_LENGTH) || "思维导图";
-  if (input.nodes && (Array.isArray(input.nodes) || typeof input.nodes === "object")) {
+  const hasExplicitNodes = Array.isArray(input.nodes)
+    ? input.nodes.length > 0
+    : Boolean(
+        input.nodes &&
+          typeof input.nodes === "object" &&
+          Object.keys(input.nodes as Record<string, unknown>).length > 0
+      );
+  if (hasExplicitNodes) {
+    const normalizedLinks = (input.links ?? []).map((l, idx) => ({
+      id: (l as { id?: string }).id || `link-${idx + 1}`,
+      from: l.from,
+      to: l.to,
+      ...(l.label?.trim() ? { label: l.label.trim().slice(0, 60) } : {}),
+    }));
+    const normalizedFrames = (input.frames ?? []).map((f, idx) => ({
+      id: (f as { id?: string }).id || `frame-${idx + 1}`,
+      name: String(f.name ?? "")
+        .trim()
+        .slice(0, 60),
+      ids: Array.isArray(f.ids) ? f.ids : [],
+    }));
     return parseMindMapJson(
       JSON.stringify({
         version: 1,
@@ -88,8 +108,8 @@ export function buildMindMapDocument(input: MindMapGenerationInput): MindMapDocu
         edgeStyle: input.edgeStyle ?? "curve",
         rainbow: input.rainbow ?? true,
         nodes: input.nodes,
-        links: input.links ?? [],
-        frames: input.frames ?? [],
+        links: normalizedLinks,
+        frames: normalizedFrames,
       }),
       title
     );

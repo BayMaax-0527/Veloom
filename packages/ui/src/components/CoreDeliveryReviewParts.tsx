@@ -369,16 +369,19 @@ export function ReceiptLine({
     r.item.id === doc.id && (doc.revision === r.item.revision || matched) && doc.status === "current"
       ? doc.proposals.find((p) => p.id === r.item.proposal && p.kind === r.kind)
       : undefined;
-  const pluginChannel = p ? isPluginChannelProposal(doc, p) : false;
+  const matchedProposal = p ?? doc.proposals.find((item) => item.id === r.item.proposal);
+  const pluginChannel = matchedProposal ? isPluginChannelProposal(doc, matchedProposal) : false;
   const name = p ? itemLabel(p) : pluginChannel ? "外部通道发送" : mail ? "原邮件回复" : "文件修改";
   const verify = canVerify(r.status);
   const canCancel = canRevoke(r.status);
   const status = statuses[r.status];
   const detail = r.detail.startsWith(status + "，") ? r.detail.slice(status.length + 1) : r.detail;
   const action = verify
-    ? mail
-      ? "核对已发送"
-      : "核对原文件"
+    ? pluginChannel
+      ? "核对发送状态"
+      : mail
+        ? "核对已发送"
+        : "核对原文件"
     : r.status === "attempting"
       ? "尝试撤回"
       : "撤回授权";

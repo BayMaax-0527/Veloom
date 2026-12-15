@@ -17,7 +17,14 @@ function isSafeProperNounTerm(raw: string | undefined): string | null {
 
 export function extractSafeGlossaryTerms(
   documents: readonly CoreDocument[],
-  library: readonly { domain: string; group?: string; title?: string; risk?: string }[] = [],
+  library: readonly {
+    domain: string;
+    status?: string;
+    localReadingOnly?: boolean;
+    group?: string;
+    title?: string;
+    risk?: string;
+  }[] = [],
   limit = 36
 ): string[] {
   const terms = new Set<string>();
@@ -32,7 +39,14 @@ export function extractSafeGlossaryTerms(
     tryAdd(doc.topic);
   }
   for (const lib of library) {
-    if (lib.risk || lib.domain !== "work") continue;
+    if (
+      lib.risk ||
+      lib.domain !== "work" ||
+      lib.localReadingOnly ||
+      (lib.status !== undefined && lib.status !== "current")
+    ) {
+      continue;
+    }
     tryAdd(lib.group);
     tryAdd(lib.title);
   }

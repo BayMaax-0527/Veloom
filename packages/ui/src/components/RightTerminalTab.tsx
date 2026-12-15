@@ -48,19 +48,6 @@ function readTerminalTheme() {
   };
 }
 
-const pooledTerminalIds = new Map<string, string>();
-const pooledTerminalBuffers = new Map<string, string>();
-
-export function disposePooledTerminal(projectRoot?: string | null): void {
-  if (!projectRoot) return;
-  const id = pooledTerminalIds.get(projectRoot);
-  if (id) {
-    pooledTerminalIds.delete(projectRoot);
-    pooledTerminalBuffers.delete(projectRoot);
-    void window.veloom.terminal.kill(id).catch(() => {});
-  }
-}
-
 export function RightTerminalTab({
   projectRoot,
   projectName,

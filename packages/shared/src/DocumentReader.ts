@@ -238,7 +238,16 @@ async function extractWordDocumentText(filePath: string, ext: string): Promise<s
     }
     throw new Error("旧版 .doc 二进制文档暂不支持直接提取，请先另存为 .docx");
   }
-  const htmlRes = await mammoth.convertToHtml({ path: filePath });
+  const rawBuf = await readFile(filePath);
+  const zip = await loadBoundedOfficeZip(rawBuf);
+  const tracker: ZipByteTracker = { totalUncompressedBytes: 0 };
+  for (const name of Object.keys(zip.files)) {
+    if (name.endsWith(".xml") || name.endsWith(".rels")) {
+      const f = zip.file(name);
+      if (f) await readBoundedZipText(f, tracker);
+    }
+  }
+  const htmlRes = await mammoth.convertToHtml({ buffer: rawBuf });
   const html = htmlRes.value || "";
   if (html.trim()) {
     const cleaned = decodeXmlText(
@@ -265,16 +274,16 @@ async function extractWordDocumentText(filePath: string, ext: string): Promise<s
       .join("\n");
     if (cleaned) return cleaned;
   }
-  const raw = await mammoth.extractRawText({ path: filePath });
+  const raw = await mammoth.extractRawText({ buffer: rawBuf });
   return (raw.value || "").trim();
 }
 
 function extractPptParagraphs(xmlFragment: string): string {
-  const paraRe = /<a:p\b[^>]*>([\s\S]*?)<\/a:p>/g;
+  const paraRe = /<a:p(?:\s[^>]*)?(?<!\/)>([\s\S]*?)<\/a:p>/g;
   const paragraphs: string[] = [];
   let pMatch: RegExpExecArray | null;
   while ((pMatch = paraRe.exec(xmlFragment)) !== null) {
-    const tRe = /<a:t\b[^>]*>([\s\S]*?)<\/a:t>/g;
+    const tRe = /<a:t(?:\s[^>]*)?(?<!\/)>([\s\S]*?)<\/a:t>/g;
     let tMatch: RegExpExecArray | null;
     const parts: string[] = [];
     while ((tMatch = tRe.exec(pMatch[1]!)) !== null) {
@@ -286,6 +295,16 @@ function extractPptParagraphs(xmlFragment: string): string {
   return paragraphs.join("\n");
 }
 
+function normalizePptZipTarget(rawTarget: string, baseDir = "ppt"): string {
+  const trimmed = rawTarget.trim().replace(/\\/g, "/");
+  if (!trimmed) return "";
+  if (trimmed.startsWith("/")) return trimmed.replace(/^\/+/, "");
+  const stripped = trimmed.replace(/^\.\//, "");
+  if (stripped.startsWith("ppt/")) return stripped;
+  if (stripped.startsWith("../")) return `ppt/${stripped.replace(/^(?:\.\.\/)+/, "")}`;
+  return `${baseDir.replace(/\/+$/, "")}/${stripped}`;
+}
+
 async function extractPptxDocumentText(
   filePath: string,
   startSlide?: number,
@@ -294,13 +313,40 @@ async function extractPptxDocumentText(
   const rawBuf = await readFile(filePath);
   const zip = await loadBoundedOfficeZip(rawBuf);
   const tracker: ZipByteTracker = { totalUncompressedBytes: 0 };
-  const slideFiles = Object.keys(zip.files)
-    .filter((k) => /^ppt\/slides\/slide\d+\.xml$/.test(k))
-    .sort((a, b) => {
-      const na = Number(/slide(\d+)\.xml$/.exec(a)?.[1] ?? 0);
-      const nb = Number(/slide(\d+)\.xml$/.exec(b)?.[1] ?? 0);
-      return na - nb;
-    });
+  let slideFiles: string[] = [];
+  const presEntry = zip.file("ppt/presentation.xml");
+  const presRelsEntry = zip.file("ppt/_rels/presentation.xml.rels");
+  if (presEntry && presRelsEntry) {
+    const presXml = await readBoundedZipText(presEntry, tracker);
+    const presRelsXml = await readBoundedZipText(presRelsEntry, tracker);
+    const relMap = new Map<string, string>();
+    const relRe = /<Relationship\b([^>]*)\/?>/g;
+    let rm: RegExpExecArray | null;
+    while ((rm = relRe.exec(presRelsXml)) !== null) {
+      const id = /\bId="([^"]+)"/.exec(rm[1]!)?.[1];
+      const target = /\bTarget="([^"]+)"/.exec(rm[1]!)?.[1];
+      if (id && target) relMap.set(id, target);
+    }
+    const sldRe = /<p:sldId\b([^>]*)\/?>/g;
+    let sm: RegExpExecArray | null;
+    while ((sm = sldRe.exec(presXml)) !== null) {
+      const rId = /\br:id="([^"]+)"/.exec(sm[1]!)?.[1];
+      const target = rId ? relMap.get(rId) : undefined;
+      if (target) {
+        const normalized = normalizePptZipTarget(target, "ppt");
+        if (normalized && zip.file(normalized)) slideFiles.push(normalized);
+      }
+    }
+  }
+  if (slideFiles.length === 0) {
+    slideFiles = Object.keys(zip.files)
+      .filter((k) => /^ppt\/slides\/slide\d+\.xml$/.test(k))
+      .sort((a, b) => {
+        const na = Number(/slide(\d+)\.xml$/.exec(a)?.[1] ?? 0);
+        const nb = Number(/slide(\d+)\.xml$/.exec(b)?.[1] ?? 0);
+        return na - nb;
+      });
+  }
   const totalPages = slideFiles.length;
   if (totalPages === 0) return { text: "", totalPages: 0, pageRange: [0, 0] };
 
@@ -343,7 +389,7 @@ async function extractPptxDocumentText(
       const relXml = await readBoundedZipText(relEntry, tracker);
       const noteMatch = /Target="([^"]*notesSlides\/notesSlide\d+\.xml)"/.exec(relXml);
       if (noteMatch?.[1]) {
-        const cleanNote = noteMatch[1].replace(/^(?:\.\.\/)+/, "ppt/");
+        const cleanNote = normalizePptZipTarget(noteMatch[1], "ppt/slides");
         const noteEntry = zip.file(cleanNote);
         if (noteEntry) {
           const noteText = extractPptParagraphs(await readBoundedZipText(noteEntry, tracker));
@@ -399,22 +445,42 @@ async function extractSpreadsheetDocumentText(
   }
 
   const sections: string[] = [];
+  const MAX_SHEET_NONEMPTY_ROWS = 4000;
+  const MAX_TOTAL_SHEET_CHARS = 500_000;
+  let totalChars = 0;
   for (const ws of selected) {
+    if (totalChars >= MAX_TOTAL_SHEET_CHARS) break;
     const lines: string[] = [`### 工作表：${ws.name}（共 ${ws.rowCount} 行 × ${ws.columnCount} 列）`];
     const colCount = Math.min(60, Math.max(1, ws.columnCount));
-    for (let r = 1; r <= ws.rowCount; r += 1) {
+    let emittedRows = 0;
+    let truncatedRows = false;
+    ws.eachRow({ includeEmpty: false }, (row, rowNumber) => {
+      if (emittedRows >= MAX_SHEET_NONEMPTY_ROWS || totalChars >= MAX_TOTAL_SHEET_CHARS) {
+        truncatedRows = true;
+        return;
+      }
       const cells: string[] = [];
       let nonEmpty = false;
+      let lastNonEmptyCol = 0;
       for (let c = 1; c <= colCount; c += 1) {
-        const val = formatExcelCellValue(ws.getCell(r, c))
+        const val = formatExcelCellValue(row.getCell(c))
           .replace(/[\r\n|]+/g, " ")
           .trim();
-        if (val) nonEmpty = true;
+        if (val) {
+          nonEmpty = true;
+          lastNonEmptyCol = c;
+        }
         cells.push(val);
       }
       if (nonEmpty) {
-        lines.push(`${r}: | ${cells.join(" | ")} |`);
+        const trimmedLine = `${rowNumber}: | ${cells.slice(0, lastNonEmptyCol).join(" | ")} |`;
+        lines.push(trimmedLine);
+        emittedRows += 1;
+        totalChars += trimmedLine.length + 1;
       }
+    });
+    if (truncatedRows) {
+      lines.push(`…（工作表「${ws.name}」有效行较多，已按上限截断，可按工作表名分页读取）`);
     }
     sections.push(lines.join("\n"));
   }

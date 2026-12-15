@@ -413,8 +413,19 @@ async function pinnedDirectHttpGet(
       {
         method: "GET",
         headers,
+        family,
         ...(isHttps ? { servername: targetUrl.hostname.replace(/^\[|\]$/g, "") } : {}),
-        lookup: (_hostname, _opts, cb) => cb(null, pinnedAddress, family),
+        lookup: ((
+          _hostname: string,
+          opts: { all?: boolean } | number | undefined,
+          cb: (...args: unknown[]) => void
+        ) => {
+          if (typeof opts === "object" && opts?.all) {
+            cb(null, [{ address: pinnedAddress, family }]);
+          } else {
+            cb(null, pinnedAddress, family);
+          }
+        }) as NonNullable<Parameters<typeof httpsRequest>[1]["lookup"]>,
         signal,
       },
       (res) => {

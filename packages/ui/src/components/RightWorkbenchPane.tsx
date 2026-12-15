@@ -18,7 +18,6 @@ import { matterCaption } from "./CoreOverview.js";
 import { libraryTitle, safeCaption } from "../../../shared/src/LibraryAccess.js";
 import type { LoomCatalog, OpenLoomItem } from "./LoomCatalog.js";
 import { RightWorkbenchSendToAiPill } from "./RightWorkbenchSendToAiPill.js";
-import { disposePooledTerminal } from "./RightTerminalTab.js";
 import { RightWorkbenchTabBody } from "./RightWorkbenchTabBody.js";
 import { RightWorkbenchTabStrip } from "./RightWorkbenchTabStrip.js";
 import {
@@ -373,9 +372,6 @@ export function RightWorkbenchPane({
   async function closeTab(tabId: string) {
     const target = tabsRef.current.find((t) => t.id === tabId);
     if (!target) return;
-    if (target.kind === "terminal") {
-      disposePooledTerminal(projectRoot);
-    }
     if (
       (target.kind === "preview" || target.kind === "loom_note" || target.kind === "loom2_doc") &&
       target.dirty

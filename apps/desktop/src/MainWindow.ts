@@ -1,5 +1,5 @@
 import { sendTypedRendererEvent } from "./SecureIpcPush.js";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { app, BrowserWindow, Menu, nativeImage, nativeTheme, session, Tray } from "electron";
 import { buildHostWindowCsp } from "../../../packages/shared/src/HtmlPreviewCsp.js";
 import {
@@ -10,7 +10,13 @@ import {
 } from "./AppIcons.js";
 import { attachWindowResilience } from "./CrashGuard.js";
 import { isAllowedGuestUrl, registerVeloomMediaProtocol } from "./MediaSession.js";
-import { assertInsideProject, type MainRuntime, registeredRoot, sendEvent } from "./MainRuntime.js";
+import {
+  assertInsideProject,
+  type MainRuntime,
+  registeredRoot,
+  sendEvent,
+  stopActiveFileWatcher,
+} from "./MainRuntime.js";
 import { platformAdapter } from "./PlatformAdapter.js";
 import { showQuickCaptureWindow } from "./QuickCaptureWindow.js";
 import { attachWindowStatePersistence, loadWindowState } from "./WindowState.js";
@@ -58,16 +64,24 @@ function ensureHardenedGuestPartition(partitionName: string, rt: MainRuntime): v
   guestSession.setPermissionCheckHandler(() => false);
   guestSession.on("will-download", (_event, item) => {
     const id = `dl-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-    const fileName = item.getFilename() || "下载文件";
+    const rawFileName = item.getFilename() || "下载文件";
+    const safeFileName =
+      basename(rawFileName)
+        .replace(/[\u0000-\u001f\u007f<>:"/\\|?*]+/g, "_")
+        .trim() || "download";
+    if (typeof item.setSaveDialogOptions === "function") {
+      try {
+        item.setSaveDialogOptions({ defaultPath: safeFileName });
+      } catch {
+        // ignore if save path is already configured
+      }
+    }
     const emit = (state: "progressing" | "completed" | "cancelled" | "interrupted") => {
       const savePath = item.getSavePath() || undefined;
-      if (state === "completed" && savePath) {
-        rt.authorizedChatLocalPaths.add(savePath);
-      }
       sendEvent(rt, {
         type: "browser_download_updated",
         id,
-        fileName,
+        fileName: safeFileName,
         savePath,
         receivedBytes: item.getReceivedBytes(),
         totalBytes: item.getTotalBytes(),
@@ -429,6 +443,15 @@ export function createWindow(rt: MainRuntime): void {
       }
       return { action: "deny" };
     });
+  });
+
+  rt.mainWindow.on("closed", () => {
+    stopActiveFileWatcher(rt);
+  });
+  rt.mainWindow.webContents.on("did-start-navigation", (_event, _url, isInPlace, isMainFrame) => {
+    if (isMainFrame && !isInPlace) {
+      stopActiveFileWatcher(rt);
+    }
   });
 
   rt.mainWindow.on("close", (event) => {

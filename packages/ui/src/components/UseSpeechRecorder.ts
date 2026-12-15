@@ -192,6 +192,7 @@ export function useSpeechRecorder({
   const phaseRef = useRef<SpeechRecorderPhase>("idle");
   const mountedRef = useRef(true);
   const startEpochRef = useRef(0);
+  const startingScopeKeyRef = useRef<string | undefined>(undefined);
   const sessionIdRef = useRef<string | null>(null);
   const anchorRef = useRef<DraftAnchor | null>(null);
   const segmentsRef = useRef<string[]>([]);
@@ -476,6 +477,7 @@ export function useSpeechRecorder({
     if (!available || disabled || phaseRef.current !== "idle") return;
     const lockedScopeKey = scopeKeyRef.current;
     const myEpoch = ++startEpochRef.current;
+    startingScopeKeyRef.current = lockedScopeKey;
     const isStale = () =>
       !mountedRef.current ||
       startEpochRef.current !== myEpoch ||
@@ -509,15 +511,26 @@ export function useSpeechRecorder({
         await window.veloom.speech.cancelSession(sid).catch(() => {});
       }
     };
+    const abortStaleStart = async () => {
+      await cleanupDetached();
+      if (mountedRef.current && startEpochRef.current === myEpoch && phaseRef.current === "starting") {
+        startingScopeKeyRef.current = undefined;
+        setPhaseSafe("idle");
+      }
+    };
 
     try {
       const currentStatus = await refreshStatus();
-      if (isStale()) return;
+      if (isStale()) {
+        await abortStaleStart();
+        return;
+      }
       if (
         currentStatus &&
         currentStatus.preferences.engine === "local_sensevoice" &&
         currentStatus.state !== "ready"
       ) {
+        startingScopeKeyRef.current = undefined;
         setNeedsInstallPrompt(true);
         setPhaseSafe("idle");
         return;
@@ -527,6 +540,7 @@ export function useSpeechRecorder({
         currentStatus.preferences.engine === "cloud_api" &&
         currentStatus.cloudProfiles.length === 0
       ) {
+        startingScopeKeyRef.current = undefined;
         setPhaseSafe("idle");
         reportError(
           "未找到可用的 OpenAI 或 Gemini 直连 API 配置，请先在「设置 → 模型与引擎」配置有效密钥，或改用本地离线语音。"
@@ -535,8 +549,12 @@ export function useSpeechRecorder({
       }
 
       const perm = await window.veloom.speech.checkMicPermission(true);
-      if (isStale()) return;
+      if (isStale()) {
+        await abortStaleStart();
+        return;
+      }
       if (!perm.granted) {
+        startingScopeKeyRef.current = undefined;
         setPhaseSafe("idle");
         reportError("未获得麦克风权限，请在系统设置「隐私与安全性 → 麦克风」中允许 Veloom。");
         return;
@@ -544,7 +562,11 @@ export function useSpeechRecorder({
 
       const res = await window.veloom.speech.startSession();
       if (!res.ok || !res.sessionId) {
-        if (isStale()) return;
+        if (isStale()) {
+          await abortStaleStart();
+          return;
+        }
+        startingScopeKeyRef.current = undefined;
         setPhaseSafe("idle");
         if (res.needsInstall) {
           setNeedsInstallPrompt(true);
@@ -557,7 +579,7 @@ export function useSpeechRecorder({
 
       startedSessionId = res.sessionId;
       if (isStale()) {
-        await cleanupDetached();
+        await abortStaleStart();
         return;
       }
       const sessionId = res.sessionId;
@@ -566,7 +588,11 @@ export function useSpeechRecorder({
         stream = await openMicrophone(currentStatus?.preferences.inputDeviceId ?? null);
       } catch (err) {
         await cleanupDetached();
-        if (isStale()) return;
+        if (isStale()) {
+          await abortStaleStart();
+          return;
+        }
+        startingScopeKeyRef.current = undefined;
         setPhaseSafe("idle");
         const name = err instanceof DOMException ? err.name : "";
         if (name === "NotAllowedError" || name === "PermissionDeniedError") {
@@ -580,7 +606,7 @@ export function useSpeechRecorder({
       }
       openedStream = stream;
       if (isStale()) {
-        await cleanupDetached();
+        await abortStaleStart();
         return;
       }
 
@@ -593,7 +619,7 @@ export function useSpeechRecorder({
         await audioCtx.resume().catch(() => {});
       }
       if (isStale()) {
-        await cleanupDetached();
+        await abortStaleStart();
         return;
       }
 
@@ -655,6 +681,7 @@ export function useSpeechRecorder({
         }
       };
 
+      startingScopeKeyRef.current = undefined;
       const startedAt = Date.now();
       lastVoiceActivityAtRef.current = startedAt;
       setNeedsInstallPrompt(false);
@@ -676,12 +703,18 @@ export function useSpeechRecorder({
         }
       }, 200);
     } catch (err) {
+      const wasStale = isStale();
       await cleanupDetached();
-      teardownAudio();
-      sessionIdRef.current = null;
-      if (mountedRef.current) {
-        setPhaseSafe("idle");
-        reportError(err instanceof Error ? err.message : "启动语音输入失败");
+      if (startEpochRef.current === myEpoch) {
+        startingScopeKeyRef.current = undefined;
+        teardownAudio();
+        sessionIdRef.current = null;
+        if (mountedRef.current) {
+          setPhaseSafe("idle");
+          if (!wasStale) {
+            reportError(err instanceof Error ? err.message : "启动语音输入失败");
+          }
+        }
       }
     }
   }, [
@@ -709,23 +742,27 @@ export function useSpeechRecorder({
 
     try {
       const res = await window.veloom.speech.stopSession(sessionId);
+      if (!mountedRef.current || sessionIdRef.current !== sessionId) return;
       if (res.text) {
         applyTranscript(res.text, true);
       } else if (!res.ok && res.error) {
         reportError(res.error);
       }
     } catch (err) {
+      if (!mountedRef.current || sessionIdRef.current !== sessionId) return;
       reportError(err instanceof Error ? err.message : "语音转写失败");
     } finally {
-      const stillInOwnerScope = !anchor?.ownerScopeKey || anchor.ownerScopeKey === scopeKeyRef.current;
-      sessionIdRef.current = null;
-      anchorRef.current = null;
-      segmentsRef.current = [];
-      partialRef.current = "";
-      setStatusMessage(null);
-      setPhaseSafe("idle");
-      if (stillInOwnerScope) {
-        requestAnimationFrame(() => textareaRef?.current?.focus());
+      if (mountedRef.current && sessionIdRef.current === sessionId) {
+        const stillInOwnerScope = !anchor?.ownerScopeKey || anchor.ownerScopeKey === scopeKeyRef.current;
+        sessionIdRef.current = null;
+        anchorRef.current = null;
+        segmentsRef.current = [];
+        partialRef.current = "";
+        setStatusMessage(null);
+        setPhaseSafe("idle");
+        if (stillInOwnerScope) {
+          requestAnimationFrame(() => textareaRef?.current?.focus());
+        }
       }
     }
   }, [applyTranscript, flushPcmBuffer, reportError, setPhaseSafe, teardownAudio, textareaRef]);
@@ -734,6 +771,7 @@ export function useSpeechRecorder({
 
   const cancel = useCallback(async () => {
     startEpochRef.current += 1;
+    startingScopeKeyRef.current = undefined;
     const sessionId = sessionIdRef.current;
     const anchor = anchorRef.current;
     lastVoiceActivityAtRef.current = 0;
@@ -762,8 +800,20 @@ export function useSpeechRecorder({
     }
   }, [available, readAnchorDraft, setPhaseSafe, teardownAudio, textareaRef, writeAnchorDraft]);
 
-  // Finalize into the locked owner session immediately if the user switches sessions/projects mid-recording
+  // Finalize or abort startup immediately if the user switches sessions/projects mid-recording or mid-start
   useEffect(() => {
+    if (
+      phaseRef.current === "starting" &&
+      startingScopeKeyRef.current !== undefined &&
+      scopeKey !== undefined &&
+      scopeKey !== startingScopeKeyRef.current
+    ) {
+      startEpochRef.current += 1;
+      startingScopeKeyRef.current = undefined;
+      setStatusMessage(null);
+      setPhaseSafe("idle");
+      return;
+    }
     const anchor = anchorRef.current;
     if (
       phaseRef.current === "recording" &&
@@ -774,7 +824,7 @@ export function useSpeechRecorder({
       onNoticeRef.current?.("已切换对话，刚才的语音已收尾并保留在原对话草稿中");
       void stopRef.current();
     }
-  }, [scopeKey]);
+  }, [scopeKey, setPhaseSafe]);
 
   // Allow Esc to cancel active recording reliably even if focus moved off the textarea
   useEffect(() => {

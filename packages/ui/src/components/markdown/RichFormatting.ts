@@ -180,7 +180,7 @@ export function isRelativeDocumentImage(url: string): boolean {
 export function isSafeDocumentImage(url: string): string | null {
   const trimmed = (url || "").trim();
   if (!trimmed) return null;
-  if (/^data:image\/(?:png|jpeg|jpg|webp|gif|bmp|svg\+xml);base64,/i.test(trimmed)) {
+  if (/^data:image\/(?:png|jpeg|jpg|webp|gif|bmp|avif|x-icon|svg\+xml);base64,/i.test(trimmed)) {
     return trimmed;
   }
   if (/^https?:\/\//i.test(trimmed)) return trimmed;

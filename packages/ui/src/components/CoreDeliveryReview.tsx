@@ -261,8 +261,17 @@ function Session({ doc, disabled, onRefresh, open: inspect, proposalIds, compani
 
   const refresh = useCallback(async () => {
     const request = ++listSequence.current;
+    const deliveryList = window.veloom?.loom2?.core?.deliveryList;
+    if (typeof deliveryList !== "function") {
+      if (alive.current && listSequence.current === request) {
+        setRecords([]);
+        setReadError(false);
+        setLoaded(true);
+      }
+      return;
+    }
     try {
-      const rows = await window.veloom.loom2.core.deliveryList();
+      const rows = await deliveryList();
       if (alive.current && listSequence.current === request) {
         setRecords(rows.filter(relevant));
         setReadError(false);
@@ -277,9 +286,12 @@ function Session({ doc, disabled, onRefresh, open: inspect, proposalIds, compani
   useEffect(() => {
     alive.current = true;
     void refresh();
-    const unsubscribe = window.veloom.loom2.onUpdated(({ reason }) => {
-      if (reason === "delivery") void refresh();
-    });
+    const unsubscribe =
+      typeof window.veloom?.loom2?.onUpdated === "function"
+        ? window.veloom.loom2.onUpdated(({ reason }) => {
+            if (reason === "delivery") void refresh();
+          })
+        : () => {};
     window.addEventListener("focus", refresh);
     return () => {
       alive.current = false;

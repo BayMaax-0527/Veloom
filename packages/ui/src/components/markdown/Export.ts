@@ -313,24 +313,37 @@ function printStandaloneHtml(html: string): Promise<MarkdownExportResult> {
           ]);
         }
         await new Promise<void>((done) => {
+          let settled = false;
+          const finish = () => {
+            if (settled) return;
+            settled = true;
+            done();
+          };
+          const fallback = setTimeout(finish, 150);
           if (typeof win.requestAnimationFrame === "function") {
-            win.requestAnimationFrame(() => done());
-          } else {
-            setTimeout(done, 32);
+            win.requestAnimationFrame(() => {
+              clearTimeout(fallback);
+              finish();
+            });
           }
         });
       };
-      void waitImages().then(() => {
-        try {
-          win.focus();
-          win.print();
-          cleanup();
-          resolve({ ok: true });
-        } catch (err) {
+      void waitImages()
+        .then(() => {
+          try {
+            win.focus();
+            win.print();
+            cleanup();
+            resolve({ ok: true });
+          } catch (err) {
+            cleanup();
+            resolve({ ok: false, error: err instanceof Error ? err.message : String(err) });
+          }
+        })
+        .catch((err) => {
           cleanup();
           resolve({ ok: false, error: err instanceof Error ? err.message : String(err) });
-        }
-      });
+        });
     } catch (err) {
       cleanup();
       resolve({ ok: false, error: err instanceof Error ? err.message : String(err) });
@@ -361,7 +374,7 @@ function splitMarkdownImageDestination(rawDest: string): { url: string; tail: st
 
 async function rasterizeDataUrlToPng(dataUrl: string): Promise<string | null> {
   if (typeof document === "undefined" || typeof Image === "undefined") return null;
-  if (!/^data:image\/(?:webp|svg\+xml|avif);base64,/i.test(dataUrl.trim())) return dataUrl;
+  if (!/^data:image\/(?:webp|svg\+xml|avif|x-icon);base64,/i.test(dataUrl.trim())) return dataUrl;
   try {
     const img = new Image();
     img.src = dataUrl;
@@ -412,6 +425,10 @@ export async function inlineLocalImagesForExport(
     });
   const rasterize = options?.rasterizeToPng ?? rasterizeDataUrlToPng;
   const resolvedCache = new Map<string, string | null>();
+  const MAX_REMOTE_EXPORT_IMAGES = 24;
+  const MAX_REMOTE_EXPORT_CHARS = 32_000_000;
+  let remoteFetchedCount = 0;
+  let remoteFetchedChars = 0;
 
   const resolveImageUrl = async (rawUrl: string): Promise<string | null> => {
     const clean = rawUrl.trim();
@@ -423,12 +440,19 @@ export async function inlineLocalImagesForExport(
     if (/^data:image\//i.test(clean)) {
       dataUrl = clean;
     } else if (/^https?:\/\//i.test(clean)) {
-      dataUrl = await fetchRemote(clean);
+      if (remoteFetchedCount < MAX_REMOTE_EXPORT_IMAGES && remoteFetchedChars < MAX_REMOTE_EXPORT_CHARS) {
+        remoteFetchedCount += 1;
+        const fetched = await fetchRemote(clean);
+        if (fetched && remoteFetchedChars + fetched.length <= MAX_REMOTE_EXPORT_CHARS) {
+          remoteFetchedChars += fetched.length;
+          dataUrl = fetched;
+        }
+      }
     } else if (documentFilePath && projectRoot && isRelativeDocumentImage(clean)) {
       dataUrl = await resolveDocumentImagePreviewUrl(clean, documentFilePath, projectRoot);
     }
 
-    if (dataUrl && options?.forDocx && /^data:image\/(?:webp|svg\+xml|avif);base64,/i.test(dataUrl)) {
+    if (dataUrl && options?.forDocx && /^data:image\/(?:webp|svg\+xml|avif|x-icon);base64,/i.test(dataUrl)) {
       const converted = await rasterize(dataUrl);
       if (converted) dataUrl = converted;
     }
@@ -513,7 +537,7 @@ export async function inlineLocalImagesForExport(
       const inlined = await resolveImageUrl(url);
       if (inlined) {
         lineAfterMd += `![${alt}](${inlined}${tail})`;
-      } else if (url.includes(" ") && !rawDest.trim().startsWith("<")) {
+      } else if (/[ ()]/.test(url) && !rawDest.trim().startsWith("<")) {
         lineAfterMd += `![${alt}](<${url}>${tail})`;
       } else {
         lineAfterMd += line.slice(bangIdx, j);
@@ -547,7 +571,7 @@ export async function inlineLocalImagesForExport(
         const inlined = await resolveImageUrl(rawSrc);
         const finalSrc = inlined ?? (isSafeDocumentImage(rawSrc) ? rawSrc : null);
         if (finalSrc) {
-          const wrappedSrc = finalSrc.includes(" ") ? `<${finalSrc}>` : finalSrc;
+          const wrappedSrc = /[ ()]/.test(finalSrc) ? `<${finalSrc}>` : finalSrc;
           htmlOut += `![${alt}](${wrappedSrc}${titleSuffix})`;
         } else {
           htmlOut += tag;

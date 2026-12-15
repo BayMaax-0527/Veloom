@@ -31,7 +31,6 @@ export interface UseChatStreamEventsParams {
   onAppStateRestored?: () => void;
   setDrafts: React.Dispatch<React.SetStateAction<CanvasDraftRecord[]>>;
   setShowRightPane: React.Dispatch<React.SetStateAction<boolean>>;
-  setRequestedFilePath?: React.Dispatch<React.SetStateAction<string | null>>;
   setSystemTheme: React.Dispatch<React.SetStateAction<"light" | "dark">>;
   setProviderConfigs: React.Dispatch<React.SetStateAction<Partial<Record<ProviderId, ProviderConfigState>>>>;
   setSessions: React.Dispatch<React.SetStateAction<SessionRecord[]>>;
@@ -58,7 +57,6 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
     onAppStateRestored,
     setDrafts,
     setShowRightPane,
-    setRequestedFilePath,
     setSystemTheme,
     setProviderConfigs,
     setSessions,
@@ -152,6 +150,22 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
         navigateRef.current("chat");
         setShowRightPane(true);
         setRequestedWebUrl(ev.url);
+        return;
+      }
+
+      if (ev.type === "browser_download_updated") {
+        window.dispatchEvent(
+          new CustomEvent("veloom:browser-download", {
+            detail: {
+              id: ev.id,
+              fileName: ev.fileName,
+              savePath: ev.savePath,
+              receivedBytes: ev.receivedBytes,
+              totalBytes: ev.totalBytes,
+              state: ev.state,
+            },
+          })
+        );
         return;
       }
 

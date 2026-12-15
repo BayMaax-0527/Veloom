@@ -469,9 +469,10 @@ export function groupObservations(facts: Observation[], only?: string): Matter[]
     const tk = resolveTopicKey(f.original.domain, nt);
     const bucketKey = f.original.domain + "\0" + tk;
     originsByTopicKey.set(bucketKey, (originsByTopicKey.get(bucketKey) ?? new Set()).add(f.original.origin));
+    const normalizedCategory = f.original.category === "sent" ? "mail" : f.original.category;
     categoriesByTopicKey.set(
       bucketKey,
-      (categoriesByTopicKey.get(bucketKey) ?? new Set()).add(f.original.category)
+      (categoriesByTopicKey.get(bucketKey) ?? new Set()).add(normalizedCategory)
     );
     if (f.original.category === "cli" || f.original.category === "mcp") {
       hasConnectorByTopicKey.set(bucketKey, true);

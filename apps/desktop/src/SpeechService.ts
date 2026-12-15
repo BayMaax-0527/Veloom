@@ -553,9 +553,9 @@ export class SpeechService {
     const prefs = this.resolvePreferences();
     const engine = input?.engine ?? prefs.engine;
     const language = input?.language ?? prefs.language;
-    // Inject sanitized proper-noun hotwords for offline local ASR (and cloud ASR when enabled).
+    // Honor injectLoomGlossary strictly and keep Loom terms strictly local (never send to third-party cloud ASR).
     const glossaryTerms =
-      engine === "local_sensevoice" || prefs.injectLoomGlossary ? (this.host.glossary?.() ?? []) : [];
+      engine === "local_sensevoice" && prefs.injectLoomGlossary ? (this.host.glossary?.() ?? []) : [];
 
     if (engine === "local_sensevoice") {
       if (!(await this.installer.isReady())) {

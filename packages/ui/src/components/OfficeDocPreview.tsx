@@ -79,7 +79,7 @@ export function OfficeDocPreview({
   const displayName = fileName || relativePath.split("/").pop() || relativePath;
   const hasPdfLayer = Boolean(data.pdfBase64);
   const [viewMode, setViewMode] = useState<"pdf" | "structured">(
-    data.kind === "pdf" || hasPdfLayer ? "pdf" : "structured"
+    data.kind === "pdf" || (hasPdfLayer && !data.pdfCjkDegraded) ? "pdf" : "structured"
   );
 
   // Word anchor state

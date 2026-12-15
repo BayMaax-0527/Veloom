@@ -24,7 +24,7 @@ interface SettingsCliAuthPanelProps {
   loginHint?: string | null;
   interactiveLogin?: boolean;
   autoStart?: boolean;
-  onAuthCompleted?: () => Promise<void> | void;
+  onAuthCompleted?: (authenticated?: boolean) => Promise<void> | void;
   onClose?: () => void;
 }
 
@@ -99,12 +99,12 @@ export function SettingsCliAuthPanel({
         setPhase("authenticated");
         setStatusMessage(ev.message || `${providerLabel} 登录授权已完成`);
         setSessionId(null);
-        void onAuthCompleted?.();
+        void onAuthCompleted?.(true);
       } else if (ev.phase === "completed") {
         setPhase("idle");
         setStatusMessage(ev.message || "登录进程已结束，请点击“检测状态”确认");
         setSessionId(null);
-        void onAuthCompleted?.();
+        void onAuthCompleted?.(false);
       } else if (ev.phase === "canceled") {
         setPhase("idle");
         setStatusMessage("已取消登录授权");
@@ -161,7 +161,7 @@ export function SettingsCliAuthPanel({
         setPhase("authenticated");
         setStatusMessage(res.message || `${providerLabel} 已处于登录状态`);
         setSessionId(null);
-        await onAuthCompleted?.();
+        await onAuthCompleted?.(true);
         return;
       }
       if (res.status === "manual_required") {
@@ -189,12 +189,12 @@ export function SettingsCliAuthPanel({
           await window.veloom.providers.cancelCliAuth(sessionId);
           setSessionId(null);
         }
-        await onAuthCompleted?.();
+        await onAuthCompleted?.(true);
       } else if (res.authStatus === "needs_login") {
         setStatusMessage(res.detail || "暂未检测到有效登录态，请先完成浏览器授权");
       } else {
         setStatusMessage(res.detail || "已完成刷新，该 CLI 未暴露独立登录状态检测接口，可直接尝试对话");
-        await onAuthCompleted?.();
+        await onAuthCompleted?.(false);
       }
     } finally {
       setChecking(false);

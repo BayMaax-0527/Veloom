@@ -252,16 +252,18 @@ export function useChatActions(params: UseChatActionsParams) {
     if (!activeSessionId && !activeProv?.ready) {
       const visibleProvs = provs.filter((p) => !p.hidden);
       const fallbackReady =
-        (preferences.defaultProviderId &&
+        (preferences?.defaultProviderId &&
         visibleProvs.some((p) => p.id === preferences.defaultProviderId && p.ready)
           ? preferences.defaultProviderId
           : null) ?? visibleProvs.find((p) => p.ready)?.id;
       if (fallbackReady && fallbackReady !== draftProviderId) {
         targetId = fallbackReady;
         setDraftProviderId(fallbackReady);
-        setDraftModelId(fallbackReady === preferences.defaultProviderId ? preferences.defaultModelId : null);
+        setDraftModelId(
+          fallbackReady === preferences?.defaultProviderId ? (preferences.defaultModelId ?? null) : null
+        );
         setDraftThoughtLevel(
-          fallbackReady === preferences.defaultProviderId ? preferences.defaultThoughtLevel : null
+          fallbackReady === preferences?.defaultProviderId ? (preferences.defaultThoughtLevel ?? null) : null
         );
       }
     }
@@ -275,9 +277,9 @@ export function useChatActions(params: UseChatActionsParams) {
     activeSessionId,
     currentProviderId,
     draftProviderId,
-    preferences.defaultModelId,
-    preferences.defaultProviderId,
-    preferences.defaultThoughtLevel,
+    preferences?.defaultModelId,
+    preferences?.defaultProviderId,
+    preferences?.defaultThoughtLevel,
     setDraftModelId,
     setDraftProviderId,
     setDraftThoughtLevel,

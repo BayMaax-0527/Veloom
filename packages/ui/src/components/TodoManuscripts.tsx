@@ -1,3 +1,4 @@
+import { formatIpcError } from "../app/ErrorMessages.js";
 import { tryGetVeloomClient } from "../services/VeloomClient.js";
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
@@ -28,6 +29,7 @@ import { CoreLearning } from "./CoreLearning.js";
 import { priorityLabel } from "./CoreOverview.js";
 import { CoreProposalCard, type PreviewReview } from "./CoreProposalCard.js";
 import { FileMenuButton, type FileMenuItem } from "./FileActionMenu.js";
+import { useFloatingToast } from "./FloatingToast.js";
 import { isOutput, targetFor, type LoomCatalog, type Task } from "./LoomCatalog.js";
 import { CoreEvidenceDialog, sharedPassages } from "./LoomStarMapCanvas.js";
 import { useTodoCorrection } from "./MatterCorrection.js";
@@ -204,8 +206,14 @@ function ReviewTools({
 }) {
   const [pane, setPane] = useState<Pane>();
   const [source, inspect] = useState<ProofSelection>();
+  const [togglingTodo, setTogglingTodo] = useState(false);
+  const toast = useFloatingToast();
   const group = useRef<HTMLDivElement>(null);
   const doc = task.context;
+  const isPureAiReminder =
+    task.item.origin === "ai" &&
+    task.item.actionKind === "todo" &&
+    !task.proposals.some((prop) => prop.kind !== "todo");
   const correct = useTodoCorrection(task.item, p.id);
   const blocked = controls.busy || controls.saving;
   const disabled = blocked || controls.dirty;
@@ -341,28 +349,36 @@ function ReviewTools({
               <Pencil size={15} />
             </button>
           )}
-          {task.item.origin === "ai" && task.item.actionKind === "todo" && (
+          {isPureAiReminder && (
             <button
               type="button"
               className="vl-capsule-pill vl-capsule-primary"
-              disabled={disabled}
+              disabled={disabled || togglingTodo}
+              aria-busy={togglingTodo}
               onClick={() => {
+                if (togglingTodo) return;
+                setTogglingTodo(true);
                 void (async () => {
-                  const openState = isOpenStatus(task.item.status);
-                  if (openState) {
-                    await tryGetVeloomClient()?.loom2.completeActionManually(
-                      GLOBAL_LOOM_ID,
-                      task.item.actionId
-                    );
-                  } else {
-                    await tryGetVeloomClient()?.loom2.reopenAction(task.item.actionId);
+                  try {
+                    const client = tryGetVeloomClient();
+                    if (!client) throw new Error("无法连接本地服务");
+                    const openState = isOpenStatus(task.item.status);
+                    if (openState) {
+                      await client.loom2.completeActionManually(GLOBAL_LOOM_ID, task.item.actionId);
+                    } else {
+                      await client.loom2.reopenAction(task.item.actionId);
+                    }
+                    await onRefresh();
+                  } catch (err) {
+                    toast.error(formatIpcError(err, "更新待办状态失败"));
+                  } finally {
+                    setTogglingTodo(false);
                   }
-                  await onRefresh();
                 })();
               }}
             >
               <Check size={15} />
-              {isOpenStatus(task.item.status) ? "我已处理" : "重新打开"}
+              {togglingTodo ? "更新中…" : isOpenStatus(task.item.status) ? "我已处理" : "重新打开"}
             </button>
           )}
           {catalog.canMakeReport(doc, p) && (

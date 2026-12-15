@@ -89,7 +89,7 @@ export function OnboardingWizard({
         setLoaded(options);
         setEnableLoom(Boolean(options.enabled));
         if (workspaceTouchedForProjectRef.current !== pid) {
-          setIncludeWorkspaceInLoom(Boolean(pid) && s.projectIds.includes(pid!));
+          setIncludeWorkspaceInLoom(Boolean(options.enabled) && Boolean(pid) && s.projectIds.includes(pid!));
           setWorkspaceDomain(pid && s.personalProjectIds?.includes(pid) ? "personal" : "work");
         }
       })
@@ -102,7 +102,9 @@ export function OnboardingWizard({
     if (!open || !loaded) return;
     if (workspaceTouchedForProjectRef.current === activeProjectId) return;
     const s = loaded.selection;
-    setIncludeWorkspaceInLoom(Boolean(activeProjectId) && s.projectIds.includes(activeProjectId!));
+    setIncludeWorkspaceInLoom(
+      Boolean(loaded.enabled) && Boolean(activeProjectId) && s.projectIds.includes(activeProjectId!)
+    );
     setWorkspaceDomain(
       activeProjectId && s.personalProjectIds?.includes(activeProjectId) ? "personal" : "work"
     );
@@ -308,7 +310,7 @@ export function OnboardingWizard({
                     className="vl-switch"
                     aria-label="将该工作区纳入个人脉络感知"
                     checked={!!activeProject && includeWorkspaceInLoom}
-                    disabled={!activeProject}
+                    disabled={saving || !loaded || !activeProject}
                     onCheckedChange={(checked) => {
                       workspaceTouchedForProjectRef.current = activeProjectId;
                       setIncludeWorkspaceInLoom(checked);

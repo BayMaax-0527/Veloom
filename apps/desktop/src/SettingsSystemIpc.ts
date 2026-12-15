@@ -16,6 +16,7 @@ import type {
 import { backupSummary, runtimeArchive, saveAutoArchive } from "./BackupRuntime.js";
 import { appendRuntimeDiagnostic } from "./BackupDiagnostics.js";
 import { runCoreAcpCompletion } from "./CoreAcpModel.js";
+import { isFailedUserTurnMessage } from "./DatabaseMessages.js";
 import { detectDesktopAcpProviders } from "./MainIpcCliAgents.js";
 import {
   buildCliSpawnEnv,
@@ -404,6 +405,9 @@ export async function compactSessionHistory(
   extractiveFallback?: boolean;
   error?: string;
 }> {
+  if (options?.signal?.aborted) {
+    return { ok: false, compactedCount: 0, error: "压缩已取消" };
+  }
   if (compactingSessions.has(sessionId)) {
     return { ok: false, compactedCount: 0, error: "该会话正在压缩上下文，请稍候" };
   }
@@ -425,9 +429,10 @@ export async function compactSessionHistory(
 
     const toCompact = allMessages.slice(0, allMessages.length - keepRecent);
     const toCompactIds = toCompact.map((m) => m.id);
+    const validToCompact = toCompact.filter((m) => !isFailedUserTurnMessage(m));
     const buildExtractiveFallback = (): string => {
       const lines: string[] = [`### 对话上下文压缩摘要（已压缩 ${toCompact.length} 条历史消息）`, ""];
-      for (const m of toCompact) {
+      for (const m of validToCompact) {
         const who = m.role === "user" ? "用户" : m.role === "assistant" ? "助手" : "背景摘要";
         const body = (m.content || "").replace(/\s+/g, " ").trim();
         if (!body) continue;
@@ -438,7 +443,7 @@ export async function compactSessionHistory(
 
     const systemPrompt =
       "你是对话上下文压缩专家。请将历史对话浓缩为简明清晰的中文 Markdown 摘要（包含：核心目标、已达成结论、涉及文件路径与关键代码/数据事实、待跟进事项），控制在 500 字以内，不要客套。";
-    const transcript = toCompact
+    const transcript = validToCompact
       .map((m) => {
         const roleLabel = m.role === "user" ? "用户" : m.role === "assistant" ? "助手" : "历史摘要";
         const body = (m.content || "").trim();
@@ -446,123 +451,135 @@ export async function compactSessionHistory(
       })
       .join("\n\n---\n\n")
       .slice(0, 24000);
-    const userPrompt = `请压缩以下 ${toCompact.length} 条对话记录：\n\n${transcript}`;
+    const userPrompt = `请压缩以下 ${validToCompact.length} 条对话记录：\n\n${transcript}`;
 
     let summary = "";
-    try {
-      const profiles = await rt.configStore.listApiProfiles();
-      const prefs = rt.cachedPreferences;
-      const summaryPid = prefs.summaryProviderId;
-      const usableApi = (p: (typeof profiles)[number]) => p.enabled && !p.credentialsUnavailable;
-      const preferredSummaryProfile =
-        summaryPid && isApiProviderId(summaryPid)
-          ? profiles.find((p) => p.id === extractApiProfileId(summaryPid) && usableApi(p))
-          : undefined;
-      const wantsExplicitCliSummary = Boolean(summaryPid && !isApiProviderId(summaryPid));
-      const targetProfile = wantsExplicitCliSummary
-        ? undefined
-        : (preferredSummaryProfile ??
-          (isApiProviderId(sess.providerId)
-            ? profiles.find((p) => p.id === extractApiProfileId(sess.providerId) && usableApi(p))
-            : profiles.find((p) => usableApi(p))));
+    const prefs = rt.cachedPreferences;
+    const summaryPid = prefs.summaryProviderId;
+    const wantsExplicitCliSummary = Boolean(summaryPid && !isApiProviderId(summaryPid));
+    const wantsExplicitApiSummary = Boolean(summaryPid && isApiProviderId(summaryPid));
+    const sessionIsApi = isApiProviderId(sess.providerId);
 
-      if (targetProfile) {
-        const targetModelId = preferredSummaryProfile
-          ? prefs.summaryModelId || targetProfile.defaultModel
-          : isApiProviderId(sess.providerId)
-            ? sess.modelId || targetProfile.defaultModel
-            : targetProfile.defaultModel;
-
-        const abort = new AbortController();
-        const timer = setTimeout(() => abort.abort(), 18_000);
-        const onOuterAbort = () => abort.abort();
-        options?.signal?.addEventListener("abort", onOuterAbort, { once: true });
+    if (validToCompact.length > 0 && !options?.signal?.aborted) {
+      // 1) Try Direct API when explicitly configured as summary provider or session itself runs on Direct API
+      if (!wantsExplicitCliSummary && (wantsExplicitApiSummary || sessionIsApi)) {
         try {
-          let collected = "";
-          await runApiTurn({
-            profile: targetProfile,
-            modelId: targetModelId,
-            thoughtLevel: null,
-            maxToolRounds: 0,
-            systemPrompt,
-            messages: [{ role: "user", content: userPrompt }],
-            tools: [],
-            executeTool: async () => ({ outputText: "" }),
-            signal: abort.signal,
-            fetchImpl: electronFetch,
-            breaker: rt.llmCircuitBreaker,
-            callbacks: {
-              onTextDelta: (d) => {
-                collected += d;
-              },
-            },
-          });
-          if (collected.trim()) {
-            summary = `### 对话上下文压缩摘要（已压缩 ${toCompact.length} 条历史消息）\n\n${collected.trim()}`;
-          }
-        } finally {
-          clearTimeout(timer);
-          options?.signal?.removeEventListener("abort", onOuterAbort);
-        }
-      }
+          const profiles = await rt.configStore.listApiProfiles();
+          const usableApi = (p: (typeof profiles)[number]) => p.enabled && !p.credentialsUnavailable;
+          const preferredSummaryProfile = wantsExplicitApiSummary
+            ? profiles.find((p) => p.id === extractApiProfileId(summaryPid!) && usableApi(p))
+            : undefined;
+          const targetProfile =
+            preferredSummaryProfile ??
+            (sessionIsApi
+              ? (profiles.find((p) => p.id === extractApiProfileId(sess.providerId) && usableApi(p)) ??
+                profiles.find((p) => usableApi(p)))
+              : undefined);
 
-      if (!summary) {
-        const acpProviders = await detectDesktopAcpProviders(rt, {
-          onlyInstalledOrAdded: true,
-          includeAuthStatus: true,
-        }).catch(() => []);
-        const preferredCliIds = [
-          wantsExplicitCliSummary ? summaryPid : null,
-          !isApiProviderId(sess.providerId) ? sess.providerId : null,
-          prefs.defaultProviderId && !isApiProviderId(prefs.defaultProviderId)
-            ? prefs.defaultProviderId
-            : null,
-        ].filter((v): v is string => Boolean(v));
-        const cliProv =
-          preferredCliIds
-            .map((id) => acpProviders.find((p) => p.id === id && p.ready && p.launchCommand))
-            .find(Boolean) ?? acpProviders.find((p) => p.ready && p.launchCommand);
+          if (targetProfile) {
+            const targetModelId = preferredSummaryProfile
+              ? prefs.summaryModelId || targetProfile.defaultModel
+              : sessionIsApi
+                ? sess.modelId || targetProfile.defaultModel
+                : targetProfile.defaultModel;
 
-        if (cliProv) {
-          const cliModel =
-            wantsExplicitCliSummary && prefs.summaryModelId
-              ? prefs.summaryModelId
-              : cliProv.id === sess.providerId && sess.modelId
-                ? sess.modelId
-                : "default";
-          const abort = new AbortController();
-          const timer = setTimeout(() => abort.abort(), 35_000);
-          const onOuterAbort = () => abort.abort();
-          options?.signal?.addEventListener("abort", onOuterAbort, { once: true });
-          try {
-            const acpRes = await runCoreAcpCompletion(
-              rt,
-              {
-                engine: `acp:${cliProv.id}:${cliModel}`,
-                provider: cliProv.id,
-                model: cliModel,
+            const abort = new AbortController();
+            const timer = setTimeout(() => abort.abort(), 18_000);
+            const onOuterAbort = () => abort.abort();
+            options?.signal?.addEventListener("abort", onOuterAbort, { once: true });
+            try {
+              let collected = "";
+              await runApiTurn({
+                profile: targetProfile,
+                modelId: targetModelId,
                 thoughtLevel: null,
-                acpProvider: cliProv,
-              },
-              {
-                stage: "S1",
-                system: systemPrompt,
-                input: userPrompt,
-                hash: hash("S1", systemPrompt, userPrompt),
-              },
-              abort.signal
-            );
-            if (acpRes.text.trim()) {
-              summary = `### 对话上下文压缩摘要（已压缩 ${toCompact.length} 条历史消息）\n\n${acpRes.text.trim()}`;
+                maxToolRounds: 0,
+                systemPrompt,
+                messages: [{ role: "user", content: userPrompt }],
+                tools: [],
+                executeTool: async () => ({ outputText: "" }),
+                signal: abort.signal,
+                fetchImpl: electronFetch,
+                breaker: rt.llmCircuitBreaker,
+                callbacks: {
+                  onTextDelta: (d) => {
+                    collected += d;
+                  },
+                },
+              });
+              if (collected.trim()) {
+                summary = `### 对话上下文压缩摘要（已压缩 ${toCompact.length} 条历史消息）\n\n${collected.trim()}`;
+              }
+            } finally {
+              clearTimeout(timer);
+              options?.signal?.removeEventListener("abort", onOuterAbort);
             }
-          } finally {
-            clearTimeout(timer);
-            options?.signal?.removeEventListener("abort", onOuterAbort);
           }
+        } catch {
+          summary = "";
         }
       }
-    } catch {
-      summary = "";
+
+      // 2) Try CLI ACP completion when explicitly requested, session runs on CLI, or API summary failed
+      if (!summary && !options?.signal?.aborted && (wantsExplicitCliSummary || !sessionIsApi)) {
+        try {
+          const acpProviders = await detectDesktopAcpProviders(rt, {
+            onlyInstalledOrAdded: true,
+            includeAuthStatus: true,
+          }).catch(() => []);
+          const preferredCliIds = [
+            wantsExplicitCliSummary ? summaryPid : null,
+            !sessionIsApi ? sess.providerId : null,
+            prefs.defaultProviderId && !isApiProviderId(prefs.defaultProviderId)
+              ? prefs.defaultProviderId
+              : null,
+          ].filter((v): v is string => Boolean(v));
+          const cliProv =
+            preferredCliIds
+              .map((id) => acpProviders.find((p) => p.id === id && p.ready && p.launchCommand))
+              .find(Boolean) ?? acpProviders.find((p) => p.ready && p.launchCommand);
+
+          if (cliProv) {
+            const cliModel =
+              wantsExplicitCliSummary && prefs.summaryModelId
+                ? prefs.summaryModelId
+                : cliProv.id === sess.providerId && sess.modelId
+                  ? sess.modelId
+                  : "default";
+            const abort = new AbortController();
+            const timer = setTimeout(() => abort.abort(), 35_000);
+            const onOuterAbort = () => abort.abort();
+            options?.signal?.addEventListener("abort", onOuterAbort, { once: true });
+            try {
+              const acpRes = await runCoreAcpCompletion(
+                rt,
+                {
+                  engine: `acp:${cliProv.id}:${cliModel}`,
+                  provider: cliProv.id,
+                  model: cliModel,
+                  thoughtLevel: null,
+                  acpProvider: cliProv,
+                },
+                {
+                  stage: "S1",
+                  system: systemPrompt,
+                  input: userPrompt,
+                  hash: hash("S1", systemPrompt, userPrompt),
+                },
+                abort.signal
+              );
+              if (acpRes.text.trim()) {
+                summary = `### 对话上下文压缩摘要（已压缩 ${toCompact.length} 条历史消息）\n\n${acpRes.text.trim()}`;
+              }
+            } finally {
+              clearTimeout(timer);
+              options?.signal?.removeEventListener("abort", onOuterAbort);
+            }
+          }
+        } catch {
+          summary = "";
+        }
+      }
     }
 
     if (options?.signal?.aborted) {

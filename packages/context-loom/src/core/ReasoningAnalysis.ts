@@ -178,6 +178,27 @@ export function cited(m: Matter, indices: number[]) {
 const DATE_BRIDGE_CHARS = new Set(["年", "月", "日", "号", "-"]);
 const WEEK_PREFIXES = ["上周", "下周", "本周", "这周", "星期", "周"];
 const WEEK_DAYS = new Set(["一", "二", "三", "四", "五", "六", "日", "天"]);
+// Prevent compacting compound words like "本周 日报", "下周 日程", "本周 一共", "本周 天气" into weekdays.
+const NON_WEEKDAY_NEXT_CHARS = new Set([
+  "报",
+  "程",
+  "期",
+  "记",
+  "常",
+  "历",
+  "志",
+  "共",
+  "致",
+  "起",
+  "样",
+  "次",
+  "些",
+  "般",
+  "直",
+  "气",
+  "数",
+  "内",
+]);
 const isAsciiDigit = (ch: string | undefined) => !!ch && ch >= "0" && ch <= "9";
 
 function compactSpacedDateTokens(raw: string): string {
@@ -191,11 +212,15 @@ function compactSpacedDateTokens(raw: string): string {
       while (j < nfkc.length && (nfkc[j] === " " || nfkc[j] === "\t")) j += 1;
       const prev = out[out.length - 1];
       const next = nfkc[j];
+      const afterNext = nfkc[j + 1];
       const bridgeDate =
         (isAsciiDigit(prev) && next !== undefined && DATE_BRIDGE_CHARS.has(next)) ||
         (prev !== undefined && (prev === "年" || prev === "月" || prev === "-") && isAsciiDigit(next));
       const bridgeWeek =
-        next !== undefined && WEEK_DAYS.has(next) && WEEK_PREFIXES.some((wp) => out.endsWith(wp));
+        next !== undefined &&
+        WEEK_DAYS.has(next) &&
+        (afterNext === undefined || !NON_WEEKDAY_NEXT_CHARS.has(afterNext)) &&
+        WEEK_PREFIXES.some((wp) => out.endsWith(wp));
       if (bridgeDate || bridgeWeek) {
         i = j;
         continue;

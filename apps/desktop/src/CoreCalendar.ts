@@ -16,6 +16,7 @@ import {
 import { dayMs, windowStart } from "../../../packages/context-loom/src/core/Journal.js";
 import { parseCalendar, type CalendarInstance, type CalendarRemoval } from "./CoreCalendarIcs.js";
 import { macCalendar } from "./CoreCalendarMac.js";
+import { resolveSafePublicHttpTarget } from "./WorkspaceToolsExtra.js";
 
 const maxBytes = 4 * 1024 * 1024;
 const readLimit = "日历过大或读取不完整，未更新此来源";
@@ -92,6 +93,13 @@ async function loadFile(location: string, signal: AbortSignal) {
 async function loadUrl(location: string, signal: AbortSignal) {
   const fetchImpl = process.versions.electron ? (await import("./MainRuntime.js")).electronFetch : fetch;
   let current = subscription(location);
+  const isExplicitLoopbackHttp = (url: URL) =>
+    url.protocol === "http:" && ["127.0.0.1", "[::1]"].includes(url.hostname);
+  const assertSafeRemoteCalendarTarget = async (url: URL) => {
+    if (isExplicitLoopbackHttp(url)) return;
+    await resolveSafePublicHttpTarget(url.href, undefined, false);
+  };
+  await assertSafeRemoteCalendarTarget(current);
   let response: Response | undefined;
   for (let hop = 0; hop <= 2; hop += 1) {
     response = await fetchImpl(current, {
@@ -109,6 +117,7 @@ async function loadUrl(location: string, signal: AbortSignal) {
       const resolved = new URL(nextLoc, current);
       check(resolved.protocol === "https:", readLimit);
       current = subscription(resolved.href);
+      await assertSafeRemoteCalendarTarget(current);
       continue;
     }
     break;

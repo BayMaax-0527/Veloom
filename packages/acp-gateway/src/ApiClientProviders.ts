@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { findModelSpec, resolveModelContextWindow } from "../../shared/src/ModelRegistry.js";
+import { modelSupportsVision, resolveModelContextWindow } from "../../shared/src/ModelRegistry.js";
 import type { UsageInfo } from "../../shared/src/Types.js";
 import { fetchWithResilience } from "./LlmResilience.js";
 import { geminiThinkingConfig } from "./GeminiThinking.js";
@@ -26,8 +26,7 @@ export function prepareMessagesForModelVision(
   model: string,
   messages: RunApiTurnOptions["messages"]
 ): RunApiTurnOptions["messages"] {
-  const spec = findModelSpec(model);
-  if (spec?.supportsVision !== false) return messages;
+  if (modelSupportsVision(model) !== false) return messages;
   let lastUserIdx = -1;
   for (let i = messages.length - 1; i >= 0; i -= 1) {
     if (messages[i]?.role === "user") {
@@ -35,14 +34,18 @@ export function prepareMessagesForModelVision(
       break;
     }
   }
-  if (lastUserIdx >= 0 && (messages[lastUserIdx]?.images?.length ?? 0) > 0) {
+  const latestUserImages = lastUserIdx >= 0 ? (messages[lastUserIdx]?.images ?? []) : [];
+  if (latestUserImages.some((img) => img.source !== "document")) {
     throw new Error(
-      `当前所选模型「${model}」为纯文本模型，不支持图片视觉输入。请切换到支持视觉的模型（如 GPT-4o、Claude、Gemini、Qwen 等），或移除图片附件后重试。`
+      `当前所选模型「${model}」为纯文本模型，不支持图片视觉输入。请切换到支持视觉的模型（如 GPT-4o、Claude、Gemini、Qwen-VL 等），或移除图片附件后重试。`
     );
   }
-  return messages.map((m) => {
+  return messages.map((m, idx) => {
     if (!m.images || m.images.length === 0) return m;
-    const suffix = `[历史附图已省略：当前模型 ${model} 不支持视觉输入]`;
+    const suffix =
+      idx === lastUserIdx
+        ? `[文档内嵌图片已省略：当前模型 ${model} 为纯文本模型，仅按文本内容分析]`
+        : `[历史附图已省略：当前模型 ${model} 不支持视觉输入]`;
     return {
       ...m,
       content: m.content.trim() ? `${m.content}\n\n${suffix}` : suffix,

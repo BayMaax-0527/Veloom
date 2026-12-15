@@ -1,51 +1,38 @@
 import { request as httpRequest } from "node:http";
 import { request as httpsRequest } from "node:https";
 import { isIP } from "node:net";
-import { extname } from "node:path";
 import { resolveSafePublicHttpTarget, type LookupAddressesFn } from "./WorkspaceToolsExtra.js";
 
 const REMOTE_IMAGE_TIMEOUT_MS = 12_000;
 const REMOTE_IMAGE_MAX_BYTES = 10 * 1024 * 1024;
 const REMOTE_IMAGE_MAX_REDIRECTS = 3;
 
-const ALLOWED_IMAGE_MIMES = new Set([
-  "image/png",
-  "image/jpeg",
-  "image/jpg",
-  "image/webp",
-  "image/gif",
-  "image/bmp",
-  "image/svg+xml",
-  "image/x-icon",
-  "image/vnd.microsoft.icon",
-  "image/avif",
-]);
-
-const EXT_TO_IMAGE_MIME: Record<string, string> = {
-  ".png": "image/png",
-  ".jpg": "image/jpeg",
-  ".jpeg": "image/jpeg",
-  ".webp": "image/webp",
-  ".gif": "image/gif",
-  ".bmp": "image/bmp",
-  ".svg": "image/svg+xml",
-  ".ico": "image/x-icon",
-  ".avif": "image/avif",
-};
-
-function sniffImageMime(bytes: Buffer, urlPathname: string, rawContentType: string): string | null {
-  const ct = rawContentType.split(";")[0]?.trim().toLowerCase() ?? "";
-  if (ALLOWED_IMAGE_MIMES.has(ct)) {
-    return ct === "image/jpg" ? "image/jpeg" : ct === "image/vnd.microsoft.icon" ? "image/x-icon" : ct;
-  }
-  if (bytes.length >= 8 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) {
+/**
+ * Strictly verify raster image magic bytes first to prevent Content-Type spoofing and SVG/HTML XSS.
+ * Remote SVG is intentionally rejected because embedded scripts/foreignObject cannot be trusted.
+ */
+function sniffImageMime(bytes: Buffer): string | null {
+  if (
+    bytes.length >= 8 &&
+    bytes[0] === 0x89 &&
+    bytes[1] === 0x50 &&
+    bytes[2] === 0x4e &&
+    bytes[3] === 0x47 &&
+    bytes[4] === 0x0d &&
+    bytes[5] === 0x0a &&
+    bytes[6] === 0x1a &&
+    bytes[7] === 0x0a
+  ) {
     return "image/png";
   }
   if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
     return "image/jpeg";
   }
-  if (bytes.length >= 6 && bytes.subarray(0, 4).toString("ascii") === "GIF8") {
-    return "image/gif";
+  if (bytes.length >= 6) {
+    const gifHead = bytes.subarray(0, 6).toString("ascii");
+    if (gifHead === "GIF87a" || gifHead === "GIF89a") {
+      return "image/gif";
+    }
   }
   if (
     bytes.length >= 12 &&
@@ -57,12 +44,14 @@ function sniffImageMime(bytes: Buffer, urlPathname: string, rawContentType: stri
   if (bytes.length >= 2 && bytes[0] === 0x42 && bytes[1] === 0x4d) {
     return "image/bmp";
   }
-  const headText = bytes.subarray(0, Math.min(bytes.length, 512)).toString("utf8").trimStart();
-  if (headText.startsWith("<svg") || (headText.startsWith("<?xml") && headText.includes("<svg"))) {
-    return "image/svg+xml";
+  if (bytes.length >= 4 && bytes[0] === 0x00 && bytes[1] === 0x00 && bytes[2] === 0x01 && bytes[3] === 0x00) {
+    return "image/x-icon";
   }
-  if (!ct || ct === "application/octet-stream") {
-    return EXT_TO_IMAGE_MIME[extname(urlPathname).toLowerCase()] ?? null;
+  if (bytes.length >= 12 && bytes.subarray(4, 8).toString("ascii") === "ftyp") {
+    const brands = bytes.subarray(8, Math.min(bytes.length, 32)).toString("ascii");
+    if (brands.includes("avif") || brands.includes("avis")) {
+      return "image/avif";
+    }
   }
   return null;
 }
@@ -83,8 +72,19 @@ async function pinnedDirectBinaryGet(
       {
         method: "GET",
         headers,
+        family,
         ...(isHttps ? { servername: targetUrl.hostname.replace(/^\[|\]$/g, "") } : {}),
-        lookup: (_hostname, _opts, cb) => cb(null, pinnedAddress, family),
+        lookup: ((
+          _hostname: string,
+          opts: { all?: boolean } | number | undefined,
+          cb: (...args: unknown[]) => void
+        ) => {
+          if (typeof opts === "object" && opts?.all) {
+            cb(null, [{ address: pinnedAddress, family }]);
+          } else {
+            cb(null, pinnedAddress, family);
+          }
+        }) as NonNullable<Parameters<typeof httpsRequest>[1]["lookup"]>,
         signal,
       },
       (res) => {
@@ -169,7 +169,7 @@ export async function fetchPublicImageDataUrl(params: {
   );
   const reqHeaders = {
     "User-Agent": "Veloom/1.0 (Document Export Image Prefetch)",
-    Accept: "image/png,image/jpeg,image/webp,image/gif,image/svg+xml,image/*;q=0.9,*/*;q=0.1",
+    Accept: "image/png,image/jpeg,image/webp,image/gif,image/avif,image/*;q=0.9,*/*;q=0.1",
   };
 
   const timeoutController = new AbortController();
@@ -244,7 +244,7 @@ export async function fetchPublicImageDataUrl(params: {
     if (!respHeaders || status < 200 || status >= 300 || body.byteLength === 0) {
       return null;
     }
-    const mimeType = sniffImageMime(body, target.url.pathname, respHeaders.get("content-type") || "");
+    const mimeType = sniffImageMime(body);
     if (!mimeType) return null;
 
     return {

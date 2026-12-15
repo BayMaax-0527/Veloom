@@ -357,6 +357,7 @@ export class DesktopLoom implements LoomCoreBridge, SnapshotPort {
       // Resolving a document may be the first time we discover a moved directory or replaced account.
       // Discard stale titles before refreshing the tray and invalidate other mounted readers as well.
       this.cachedActions = this.cachedActions.filter((a) => a.origin === "user");
+      this.glossaryTerms = [];
       this.notify("source-changed");
     } else access.auth = previous;
     this.readerIds = new Set(access.auth.selection.readers?.map((r) => r.provider));
@@ -401,6 +402,7 @@ export class DesktopLoom implements LoomCoreBridge, SnapshotPort {
       this.inspectionGrants.clear();
       this.captureIndex.clear();
       this.epoch++;
+      this.glossaryTerms = [];
       this.clearReviews();
       await this.delivery?.invalidate();
       this.current?.close();
@@ -895,6 +897,7 @@ export class DesktopLoom implements LoomCoreBridge, SnapshotPort {
       await this.stopRun("cancel").catch(() => {});
       const result = await this.client.call("restore", value);
       this.epoch++;
+      this.glossaryTerms = [];
       this.clearReviews();
       return result;
     } finally {

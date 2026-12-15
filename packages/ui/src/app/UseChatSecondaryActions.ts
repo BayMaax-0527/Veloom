@@ -132,37 +132,51 @@ export function createChatSecondaryActions(params: UseChatSecondaryActionsParams
 
   async function handleRegenerate(messageId: string) {
     if (!activeSessionId || isStreaming || sendingRef.current.has(activeSessionId)) return;
+    const targetSessionId = activeSessionId;
     const subsequentTurns = countSubsequentUserTurns(messageId);
     if (!(await confirmOverwriteSubsequentTurns(messageId, "重新生成"))) return;
-    if (!activeSessionId || isStreaming || sendingRef.current.has(activeSessionId)) return;
-    sendingRef.current.add(activeSessionId);
+    if (
+      activeSessionRef.current !== targetSessionId ||
+      isStreaming ||
+      sendingRef.current.has(targetSessionId)
+    ) {
+      return;
+    }
+    sendingRef.current.add(targetSessionId);
     setErrorText(null);
     stickToBottomRef.current = true;
     try {
-      const res = await window.veloom.chat.retryFromMessage(activeSessionId, messageId);
-      if (!res.ok && res.error && activeSessionRef.current === activeSessionId) {
+      const res = await window.veloom.chat.retryFromMessage(targetSessionId, messageId);
+      if (!res.ok && res.error && activeSessionRef.current === targetSessionId) {
         setErrorText(res.error);
       } else if (res.ok && subsequentTurns > 0) {
         flashSessionToast("已将重发前完整对话自动归档为备份分支会话");
       }
     } finally {
-      sendingRef.current.delete(activeSessionId);
+      sendingRef.current.delete(targetSessionId);
     }
   }
 
   async function handleEditResend(messageId: string, rawText: string): Promise<boolean> {
     if (!activeSessionId || isStreaming || sendingRef.current.has(activeSessionId)) return false;
+    const targetSessionId = activeSessionId;
     const trimmed = rawText.trim();
     if (!trimmed) return false;
     const subsequentTurns = countSubsequentUserTurns(messageId);
     if (!(await confirmOverwriteSubsequentTurns(messageId, "编辑并重发"))) return false;
-    if (!activeSessionId || isStreaming || sendingRef.current.has(activeSessionId)) return false;
-    sendingRef.current.add(activeSessionId);
+    if (
+      activeSessionRef.current !== targetSessionId ||
+      isStreaming ||
+      sendingRef.current.has(targetSessionId)
+    ) {
+      return false;
+    }
+    sendingRef.current.add(targetSessionId);
     setErrorText(null);
     stickToBottomRef.current = true;
     try {
-      const res = await window.veloom.chat.retryFromMessage(activeSessionId, messageId, trimmed);
-      if (activeSessionRef.current !== activeSessionId) return false;
+      const res = await window.veloom.chat.retryFromMessage(targetSessionId, messageId, trimmed);
+      if (activeSessionRef.current !== targetSessionId) return false;
       if (res.ok) {
         if (subsequentTurns > 0) {
           flashSessionToast("已将重发前完整对话自动归档为备份分支会话");
@@ -172,7 +186,7 @@ export function createChatSecondaryActions(params: UseChatSecondaryActionsParams
       if (res.error) setErrorText(res.error);
       return false;
     } finally {
-      sendingRef.current.delete(activeSessionId);
+      sendingRef.current.delete(targetSessionId);
     }
   }
 

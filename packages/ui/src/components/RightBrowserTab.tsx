@@ -577,6 +577,32 @@ export function RightBrowserTab({
         </div>
       )}
 
+      {latestDownload && (
+        <div className="disk-conflict-banner" role="status" aria-live="polite">
+          <span>
+            {latestDownload.state === "progressing"
+              ? `正在下载：${latestDownload.fileName}${
+                  latestDownload.totalBytes > 0
+                    ? ` (${Math.min(100, Math.round((latestDownload.receivedBytes / latestDownload.totalBytes) * 100))}%)`
+                    : ""
+                }`
+              : latestDownload.state === "completed"
+                ? `已下载：${latestDownload.fileName}`
+                : latestDownload.state === "cancelled"
+                  ? `已取消下载：${latestDownload.fileName}`
+                  : `下载中断：${latestDownload.fileName}`}
+          </span>
+          <button
+            type="button"
+            className="btn-ghost mm-tool-btn"
+            aria-label="关闭下载提示"
+            onClick={() => setLatestDownload(null)}
+          >
+            关闭
+          </button>
+        </div>
+      )}
+
       {!committedUrl ? (
         <div className="rb-start-page">
           <div className="rb-start-card">

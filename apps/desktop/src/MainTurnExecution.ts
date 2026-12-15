@@ -8,7 +8,7 @@ import {
   markCliAuthNeedsLogin,
   runApiTurn,
 } from "../../../packages/acp-gateway/src/Index.js";
-import { invalidateCoreAcpProviderCache } from "./CoreAccess.js";
+import { invalidateCoreAcpProviderCache } from "./CoreAcpCache.js";
 import { projectCanvasFile } from "../../../packages/shared/src/CanvasState.js";
 import {
   briefTurnIssue,
@@ -195,6 +195,19 @@ async function executeReservedChatTurn(
     trimmed || safeAttachments.map((a) => (a.kind === "image" ? `[图片] ${a.name}` : a.name)).join(" ");
 
   const prior = brief ? [] : retry ? retry.messages.slice(0, retry.fromIndex) : rt.db.listMessages(sessionId);
+  const sessionAuthorizedPaths = new Set<string>();
+  const collectAuthorizedPaths = (atts?: PromptAttachment[]) => {
+    if (!atts) return;
+    for (const att of atts) {
+      if (att.path && rt.authorizedChatLocalPaths.has(att.path)) {
+        sessionAuthorizedPaths.add(att.path);
+      }
+    }
+  };
+  collectAuthorizedPaths(safeAttachments);
+  for (const msg of prior) {
+    collectAuthorizedPaths(rt.db.getMessageAttachmentsForPrompt(msg));
+  }
   // Display the verified disclosure warning after reopening, even if the model omits it.
   // The renderer cannot clear it. Keep the original text, scope and titles out of history.
   const recorded = safeAttachments.map((a) => {
@@ -263,7 +276,7 @@ async function executeReservedChatTurn(
     sendEvent(rt, { type: "turn_error", sessionId, error: err });
     return { ok: false, error: err, outcome: "error" };
   }
-  if (profile?.credentialsUnavailable) {
+  if (profile?.credentialsUnavailable && !profile.apiKey.trim()) {
     try {
       assertApiProfileCredentialsAvailable(profile, "chat");
     } catch (credErr) {
@@ -316,7 +329,7 @@ async function executeReservedChatTurn(
           mcpSignal: rt.extensionConnections.signal,
           projectRoot: project.path,
           projectName: project.name,
-          authorizedLocalPaths: rt.authorizedChatLocalPaths,
+          authorizedLocalPaths: sessionAuthorizedPaths,
           dataDir: rt.dataDir,
           canvasFile: projectCanvasFile(rt.canvasRuntimeDir, project.path),
           draftsDir: rt.draftsDir,
@@ -383,9 +396,14 @@ async function executeReservedChatTurn(
         .filter((b): b is Extract<acp.ContentBlock, { type: "text" }> => b.type === "text")
         .map((b) => b.text)
         .join("\n\n");
+      const hasExplicitUserImage = safeAttachments.some((a) => a.kind === "image");
       const currentImages = promptBlocks
         .filter((b): b is Extract<acp.ContentBlock, { type: "image" }> => b.type === "image")
-        .map((b) => ({ mimeType: b.mimeType || "image/png", dataBase64: b.data }));
+        .map((b) => ({
+          mimeType: b.mimeType || "image/png",
+          dataBase64: b.data,
+          source: (hasExplicitUserImage ? "user" : "document") as "user" | "document",
+        }));
 
       history.push({
         role: "user",
@@ -740,11 +758,9 @@ async function executeReservedChatTurn(
       handoff,
     });
 
-    if (rt.authorizedChatLocalPaths.size > 0) {
-      await writeStateJson(join(rt.canvasRuntimeDir, "authorized-chat-paths.json"), {
-        paths: [...rt.authorizedChatLocalPaths],
-      }).catch(() => {});
-    }
+    await writeStateJson(join(rt.canvasRuntimeDir, "authorized-chat-paths.json"), {
+      paths: [...sessionAuthorizedPaths],
+    }).catch(() => {});
     if (matters) await matters.assertCurrent();
     verifyAcp?.();
     signal.throwIfAborted();

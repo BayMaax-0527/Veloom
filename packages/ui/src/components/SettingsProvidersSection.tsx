@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import * as Switch from "@radix-ui/react-switch";
 import {
   Activity,
@@ -77,6 +77,8 @@ export function SettingsProvidersSection({
       visibleProviders.some((p) => p.id === preferences.defaultProviderId && p.ready)
   );
   const targetProviderId = preferences.defaultProviderId ?? null;
+  const preferencesRef = useRef(preferences);
+  preferencesRef.current = preferences;
 
   // ACP CLI state
   const [cliAddOpen, setCliAddOpen] = useState(false);
@@ -374,6 +376,7 @@ export function SettingsProvidersSection({
                             await onUpdatePreferences({
                               defaultProviderId: p.id,
                               defaultModelId: null,
+                              defaultThoughtLevel: null,
                             });
                             onNotice(`已将「${p.label}」设为全局默认对话引擎。`);
                           }}
@@ -413,12 +416,19 @@ export function SettingsProvidersSection({
                       authStatus={p.authStatus}
                       authDetail={p.authDetail}
                       interactiveLogin={p.interactiveLogin}
-                      onAuthCompleted={async () => {
+                      onAuthCompleted={async (authenticated) => {
                         await onRefreshProviders();
-                        if (!preferences.defaultProviderId) {
+                        if (!authenticated) return;
+                        const freshList = await window.veloom.providers.list().catch(() => null);
+                        const verified = freshList?.find((item) => item.id === p.id);
+                        const isReadyNow = verified
+                          ? verified.ready && verified.authStatus !== "needs_login"
+                          : authenticated;
+                        if (isReadyNow && !preferencesRef.current.defaultProviderId) {
                           await onUpdatePreferences({
                             defaultProviderId: p.id,
                             defaultModelId: null,
+                            defaultThoughtLevel: null,
                           });
                         }
                       }}
@@ -550,6 +560,7 @@ export function SettingsProvidersSection({
                 await onUpdatePreferences({
                   defaultProviderId: `api:${savedProfile.id}`,
                   defaultModelId: savedProfile.defaultModel || savedProfile.models[0] || null,
+                  defaultThoughtLevel: null,
                 });
               }
               await onRefreshProviders();
@@ -661,6 +672,7 @@ export function SettingsProvidersSection({
                                   await onUpdatePreferences({
                                     defaultProviderId: `api:${prof.id}`,
                                     defaultModelId: primaryModel || null,
+                                    defaultThoughtLevel: null,
                                   });
                                   onNotice(`已将「${prof.name}」设为全局默认对话引擎。`);
                                 }}

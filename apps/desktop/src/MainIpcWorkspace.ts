@@ -510,7 +510,7 @@ export function registerWorkspaceIpc(rt: MainRuntime): void {
 
   handle("veloom:files:unwatchFile", async (_e, filePath?: string | null, projectRoot?: string | null) => {
     if (filePath && projectRoot) {
-      const safeFile = await assertInside(filePath, projectRoot).catch(() => resolve(filePath));
+      const safeFile = await assertInside(filePath, projectRoot).catch(() => resolve(projectRoot, filePath));
       unwatchProjectFile(rt, safeFile);
     } else if (filePath) {
       unwatchProjectFile(rt, filePath);

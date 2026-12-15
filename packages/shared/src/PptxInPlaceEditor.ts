@@ -13,6 +13,7 @@ export type PptxEditOp =
   | {
       op: "replace_text";
       slideNumber?: number;
+      slideNumbers?: number[];
       find: string;
       replace: string;
       replaceAll?: boolean;
@@ -178,7 +179,7 @@ export function replaceTextInDrawingXml(
     return out;
   };
 
-  const nextXml = xml.replace(/<a:p\b[^>]*>[\s\S]*?<\/a:p>/g, (para) => replaceParagraph(para));
+  const nextXml = xml.replace(/<a:p(?:\s[^>]*)?(?<!\/)>[\s\S]*?<\/a:p>/g, (para) => replaceParagraph(para));
   return { xml: nextXml, count: totalCount };
 }
 
@@ -397,12 +398,47 @@ async function editPptxLocked(filePath: string, ops: PptxEditOp[]): Promise<Pptx
   const changedSlides = new Set<number>();
   const warnings: string[] = [];
 
+  const resolveDefaultSlideLayoutRelTarget = async (): Promise<string> => {
+    for (const sl of orderedSlides) {
+      const rels = await readZipXml("ppt/slides/_rels/" + basename(sl.slidePath) + ".rels");
+      if (!rels) continue;
+      const m =
+        /Type="[^"]*\/slideLayout"[^>]*Target="([^"]+)"|Target="([^"]+)"[^>]*Type="[^"]*\/slideLayout"/.exec(
+          rels
+        );
+      const target = m?.[1] ?? m?.[2];
+      if (target) return target;
+    }
+    const existingLayouts = Object.keys(zip.files)
+      .filter((k) => /^ppt\/slideLayouts\/slideLayout\d+\.xml$/.test(k))
+      .sort((a, b) => {
+        const na = Number(/slideLayout(\d+)\.xml$/.exec(a)?.[1] ?? 0);
+        const nb = Number(/slideLayout(\d+)\.xml$/.exec(b)?.[1] ?? 0);
+        return na - nb;
+      });
+    if (existingLayouts.length > 0) {
+      return "../slideLayouts/" + basename(existingLayouts[0]!);
+    }
+    return "../slideLayouts/slideLayout1.xml";
+  };
+
+  const replaceSldIdLst = (xml: string, rebuiltLst: string): string => {
+    const sldIdLstRe = /<p:sldIdLst(?:\s[^>]*)?\/>|<p:sldIdLst(?:\s[^>]*)?>[\s\S]*?<\/p:sldIdLst>/;
+    if (sldIdLstRe.test(xml)) {
+      return xml.replace(sldIdLstRe, "<p:sldIdLst>" + rebuiltLst + "</p:sldIdLst>");
+    }
+    return xml.replace(/<\/p:presentation>/, "<p:sldIdLst>" + rebuiltLst + "</p:sldIdLst></p:presentation>");
+  };
+
   const ensureSlideNotes = async (slidePath: string, notesText: string): Promise<void> => {
     const slideName = basename(slidePath);
     const relsPath = "ppt/slides/_rels/" + slideName + ".rels";
+    const defaultLayoutTarget = await resolveDefaultSlideLayoutRelTarget();
     let slideRels =
       (await readZipXml(relsPath)) ??
-      '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout" Target="../slideLayouts/slideLayout1.xml"/></Relationships>';
+      '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout" Target="' +
+        encodeXmlText(defaultLayoutTarget) +
+        '"/></Relationships>';
     const existingNote = /Target="([^"]*notesSlides\/notesSlide\d+\.xml)"/.exec(slideRels);
     let notePath = existingNote?.[1] ? normalizePptRelTarget(existingNote[1], "ppt/slides") : "";
     if (!notePath) {
@@ -456,8 +492,15 @@ async function editPptxLocked(filePath: string, ops: PptxEditOp[]): Promise<Pptx
       const replace = String(rawOp.replace ?? "");
       if (!find) continue;
       const replaceAll = rawOp.replaceAll !== false;
-      const indices =
-        typeof rawOp.slideNumber === "number"
+      const indices = Array.isArray(rawOp.slideNumbers)
+        ? Array.from(
+            new Set(
+              rawOp.slideNumbers
+                .map((n) => Math.floor(Number(n)) - 1)
+                .filter((idx) => Number.isInteger(idx) && idx >= 0 && idx < orderedSlides.length)
+            )
+          )
+        : typeof rawOp.slideNumber === "number"
           ? [Math.floor(rawOp.slideNumber) - 1]
           : orderedSlides.map((_, idx) => idx);
       let opCount = 0;
@@ -549,9 +592,12 @@ async function editPptxLocked(filePath: string, ops: PptxEditOp[]): Promise<Pptx
           bullets: Array.isArray(rawOp.bullets) ? rawOp.bullets.map(String) : undefined,
         })
       );
+      const defaultLayoutTarget = await resolveDefaultSlideLayoutRelTarget();
       zip.file(
         "ppt/slides/_rels/slide" + nextFileNum + ".xml.rels",
-        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout" Target="../slideLayouts/slideLayout1.xml"/></Relationships>'
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout" Target="' +
+          encodeXmlText(defaultLayoutTarget) +
+          '"/></Relationships>'
       );
       if (typeof rawOp.notes === "string" && rawOp.notes.trim()) {
         await ensureSlideNotes(newSlidePath, rawOp.notes);
@@ -583,10 +629,7 @@ async function editPptxLocked(filePath: string, ops: PptxEditOp[]): Promise<Pptx
       const rebuiltLst = orderedSlides
         .map((s) => '<p:sldId id="' + s.sldId + '" r:id="' + s.rId + '"/>')
         .join("");
-      presXml = presXml.replace(
-        /<p:sldIdLst>[\s\S]*?<\/p:sldIdLst>/,
-        "<p:sldIdLst>" + rebuiltLst + "</p:sldIdLst>"
-      );
+      presXml = replaceSldIdLst(presXml, rebuiltLst);
       changedSlides.add(insertIdx + 1);
       appliedOps += 1;
       continue;
@@ -604,24 +647,47 @@ async function editPptxLocked(filePath: string, ops: PptxEditOp[]): Promise<Pptx
       }
       const [removed] = orderedSlides.splice(slideNo - 1, 1);
       if (removed && !orderedSlides.some((sl) => sl.slidePath === removed.slidePath)) {
+        const removedSlideRelsPath = "ppt/slides/_rels/" + basename(removed.slidePath) + ".rels";
+        const removedSlideRels = await readZipXml(removedSlideRelsPath);
+        const removedParts = new Set<string>(["/" + removed.slidePath]);
+        if (removedSlideRels) {
+          const noteMatch = /Target="([^"]*notesSlides\/notesSlide\d+\.xml)"/.exec(removedSlideRels);
+          if (noteMatch?.[1]) {
+            const notePath = normalizePptRelTarget(noteMatch[1], "ppt/slides");
+            let noteStillUsed = false;
+            for (const sl of orderedSlides) {
+              const otherRels = await readZipXml("ppt/slides/_rels/" + basename(sl.slidePath) + ".rels");
+              if (otherRels && otherRels.includes(basename(notePath))) {
+                noteStillUsed = true;
+                break;
+              }
+            }
+            if (!noteStillUsed) {
+              zip.remove(notePath);
+              zip.remove("ppt/notesSlides/_rels/" + basename(notePath) + ".rels");
+              removedParts.add("/" + notePath);
+            }
+          }
+        }
         zip.remove(removed.slidePath);
-        zip.remove("ppt/slides/_rels/" + basename(removed.slidePath) + ".rels");
-        presRelsXml = presRelsXml
-          .split("\n")
-          .join(" ")
-          .replace(new RegExp('<Relationship\\b[^>]*Id="' + removed.rId + '"[^>]*\\/?>', "g"), "");
-        const partAttr = 'PartName="/' + removed.slidePath + '"';
-        contentTypesXml = contentTypesXml.replace(/<Override\b[^>]*\/?>/g, (tag) =>
-          tag.includes(partAttr) ? "" : tag
+        zip.remove(removedSlideRelsPath);
+        const escapedRId = removed.rId.replace(/[.*+?^$()|[\]\\{}]/g, "\\$&");
+        presRelsXml = presRelsXml.replace(
+          new RegExp(
+            '<Relationship\\b[^>]*\\bId="' + escapedRId + '"[^>]*?(?:\\/>|>\\s*<\\/Relationship>)',
+            "g"
+          ),
+          ""
         );
+        contentTypesXml = contentTypesXml.replace(/<Override\b[^>]*?(?:\/>|>\s*<\/Override>)/g, (tag) => {
+          const partName = readXmlAttr(tag, "PartName");
+          return partName && removedParts.has(partName) ? "" : tag;
+        });
       }
       const rebuiltLst = orderedSlides
         .map((sl) => '<p:sldId id="' + sl.sldId + '" r:id="' + sl.rId + '"/>')
         .join("");
-      presXml = presXml.replace(
-        /<p:sldIdLst>[\s\S]*?<\/p:sldIdLst>/,
-        "<p:sldIdLst>" + rebuiltLst + "</p:sldIdLst>"
-      );
+      presXml = replaceSldIdLst(presXml, rebuiltLst);
       changedSlides.add(slideNo);
       appliedOps += 1;
       continue;

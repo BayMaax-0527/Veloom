@@ -22,14 +22,28 @@ export function formatRuntimePrerequisiteGuidance(
   rawDetail?: string
 ): string | null {
   const cmdName = basename((command ?? "").trim()).toLowerCase();
+  if (!cmdName) return null;
   const detail = (rawDetail ?? "").trim();
   const detailLower = detail.toLowerCase();
+  const isFileReadEnoent =
+    detailLower.includes("enoent") &&
+    !detailLower.includes("spawn") &&
+    (detailLower.includes(", open ") ||
+      detailLower.includes(", stat ") ||
+      detailLower.includes(", lstat ") ||
+      detailLower.includes(", scandir ") ||
+      detailLower.includes(", access "));
   const isMissingBinary =
     !detail ||
-    detailLower.includes("enoent") ||
-    detailLower.includes("not found") ||
-    detail.includes("未找到") ||
-    detail.includes("不存在");
+    (!isFileReadEnoent &&
+      ((detailLower.includes("spawn") && detailLower.includes("enoent")) ||
+        detailLower === "enoent" ||
+        detailLower.includes("command not found") ||
+        detailLower.includes("not recognized as an internal or external command") ||
+        detailLower.includes(`${cmdName}: not found`) ||
+        detailLower.includes(`'${cmdName}' is not recognized`) ||
+        detail.includes(`未找到 ${cmdName}`) ||
+        detail.includes("未找到可执行文件")));
   if (!isMissingBinary) return null;
 
   if (cmdName === "node" || cmdName === "npm" || cmdName === "npx") {

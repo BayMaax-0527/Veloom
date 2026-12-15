@@ -26,7 +26,7 @@ export interface ApiToolExecResult {
 export interface ApiChatTurnMessage {
   role: "user" | "assistant";
   content: string;
-  images?: Array<{ mimeType: string; dataBase64: string }>;
+  images?: Array<{ mimeType: string; dataBase64: string; source?: "user" | "document" }>;
 }
 
 export interface ApiTurnCallbacks {

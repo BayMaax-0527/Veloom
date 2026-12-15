@@ -388,25 +388,31 @@ export function applyAmendments(parts: LibraryPart[], proof: Map<string, StoredC
     ) {
       continue;
     }
-    const amendUnit = ae.value.replace(/[\d.,+-]/g, "").trim();
+    const amendUnit = ae.value.replace(/[\d.,+-\s]/g, "").trim();
+    const amendSubj = simple(ae.subject);
+    const amendAttr = simple(ae.attribute);
+    if (!amendSubj && !amendAttr) continue;
     for (const oldPart of parts) {
       if (oldPart === amendPart || omit.has(oldPart) || oldPart.pattern || oldPart.refs.length !== 1)
         continue;
       const oldClaim = requireItem(proof.get(oldPart.refs[0].ref));
       const oe = oldClaim.evidence;
+      const oldSubj = simple(oe.subject);
+      const oldAttr = simple(oe.attribute);
       if (
         oe.type !== "fact" ||
         oe.origin !== ae.origin ||
         oe.value === ae.value ||
         oldPart.period !== amendPart.period ||
-        simple(oe.subject) !== simple(ae.subject)
+        (!oldSubj && !oldAttr) ||
+        oldSubj !== amendSubj ||
+        ae.start < oe.start
       ) {
         continue;
       }
-      const sameAttr = !oe.attribute || !ae.attribute || simple(oe.attribute) === simple(ae.attribute);
-      const oldUnit = oe.value.replace(/[\d.,+-]/g, "").trim();
-      const mentionsOld = ae.quote.includes(oe.value);
-      if (!mentionsOld && (!sameAttr || oldUnit !== amendUnit || ae.start < oe.start)) continue;
+      const sameAttr = !oldAttr || !amendAttr || oldAttr === amendAttr;
+      const oldUnit = oe.value.replace(/[\d.,+-\s]/g, "").trim();
+      if (!sameAttr || oldUnit !== amendUnit) continue;
       amendPart.refs = references([...oldPart.refs, ...amendPart.refs]);
       omit.add(oldPart);
     }

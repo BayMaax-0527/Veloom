@@ -360,6 +360,15 @@ export function findModelSpec(modelId: string | null | undefined): ModelSpec | n
   return best?.spec ?? null;
 }
 
+const VISION_MODEL_HINT_RE = /(?:^|[-_/.])(?:vl\d*|vision|omni|multimodal|pixtral|4v|4\.5v)(?:$|[-_/.])/i;
+
+export function modelSupportsVision(modelId: string | null | undefined): boolean | null {
+  if (!modelId || !modelId.trim()) return null;
+  if (VISION_MODEL_HINT_RE.test(modelId.trim())) return true;
+  const spec = findModelSpec(modelId);
+  return spec ? spec.supportsVision : null;
+}
+
 export function resolveModelContextWindow(modelId: string | null | undefined, fallback = 128_000): number {
   return findModelSpec(modelId)?.contextWindow ?? fallback;
 }

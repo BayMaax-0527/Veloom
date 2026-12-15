@@ -101,7 +101,13 @@ export function TodoCatalogRow({
   const { summary, action } = manual
     ? { summary: extractUserTodoNotes(item).trim(), action: undefined }
     : preparation(item, task, fallback);
-  const canCheck = item.actionKind === "todo" && (manual || item.origin === "ai");
+  const isPureAiReminder =
+    !manual &&
+    item.origin === "ai" &&
+    item.actionKind === "todo" &&
+    !(task && task.proposals.some((p) => p.kind !== "todo")) &&
+    !(fallback && fallback.kind !== "todo");
+  const canCheck = item.actionKind === "todo" && (manual || isPureAiReminder);
   const toggle = selecting && manual && item.actionKind === "todo";
   return (
     <div

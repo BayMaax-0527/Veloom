@@ -202,10 +202,15 @@ export function buildMindMapSvg(
       `<rect x="${left}" y="${top}" width="${b.w}" height="${b.h}" rx="${isRoot ? 14 : b.depth === 1 ? 10 : 7}" fill="${fill}" stroke="${stroke}" stroke-width="${b.depth === 1 ? 1.5 : 1}"/>`
     );
     if (n.image) {
-      const href = resolvedImages?.get(n.image) ?? n.image;
-      parts.push(
-        `<image x="${left + 6}" y="${top + 5}" width="${b.w - 12}" height="64" href="${escapeXml(href)}" preserveAspectRatio="xMidYMid meet"/>`
-      );
+      const href = (resolvedImages?.get(n.image) ?? n.image).trim();
+      if (
+        /^data:image\/(?:png|jpeg|jpg|webp|gif|bmp|avif|x-icon);base64,/i.test(href) ||
+        /^https?:\/\//i.test(href)
+      ) {
+        parts.push(
+          `<image x="${left + 6}" y="${top + 5}" width="${b.w - 12}" height="64" href="${escapeXml(href)}" preserveAspectRatio="xMidYMid meet"/>`
+        );
+      }
     }
     parts.push(renderPaintedTextSvg(n, b, isRoot ? "#ffffff" : "#18181b"));
     if (n.collapsed && b.count > 0) {
@@ -332,16 +337,29 @@ export async function exportMindMapToFile(
   }
 
   const resolvedImages = new Map<string, string>();
+  const MAX_REMOTE_EXPORT_IMAGES = 24;
+  const MAX_REMOTE_EXPORT_CHARS = 32_000_000;
+  let remoteFetchedCount = 0;
+  let remoteFetchedChars = 0;
   for (const node of Object.values(doc.nodes)) {
     const rawImg = node.image;
     if (!rawImg || resolvedImages.has(rawImg)) continue;
     const trimmed = rawImg.trim();
     if (/^data:/i.test(trimmed)) continue;
     if (/^https?:\/\//i.test(trimmed)) {
-      if (typeof window.veloom?.files?.fetchRemoteImageDataUrl === "function") {
+      if (
+        remoteFetchedCount < MAX_REMOTE_EXPORT_IMAGES &&
+        remoteFetchedChars < MAX_REMOTE_EXPORT_CHARS &&
+        typeof window.veloom?.files?.fetchRemoteImageDataUrl === "function"
+      ) {
+        remoteFetchedCount += 1;
         try {
           const remoteRes = await window.veloom.files.fetchRemoteImageDataUrl(trimmed);
-          if (remoteRes?.dataUrl) {
+          if (
+            remoteRes?.dataUrl &&
+            remoteFetchedChars + remoteRes.dataUrl.length <= MAX_REMOTE_EXPORT_CHARS
+          ) {
+            remoteFetchedChars += remoteRes.dataUrl.length;
             resolvedImages.set(rawImg, remoteRes.dataUrl);
           }
         } catch {
@@ -394,7 +412,7 @@ export async function exportMindMapToFile(
       .join("");
 
     const html =
-      `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">` +
+      `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:;"><meta name="viewport" content="width=device-width,initial-scale=1">` +
       `<title>${escapeXml(rootTitle)}</title>` +
       `<style>body{max-width:1200px;margin:32px auto;padding:0 24px;color:#18181b;font:15px/1.65 -apple-system,'PingFang SC',sans-serif}svg{display:block;width:100%;height:auto;border:1px solid #e4e4e7;border-radius:12px}details{margin-top:20px}summary{cursor:pointer;font-weight:600}pre{white-space:pre-wrap;background:#f7f7f7;padding:14px;border-radius:8px}a{color:#2563eb;overflow-wrap:anywhere}</style>` +
       `<main><h1>${escapeXml(rootTitle)}</h1>${svg.xml}` +

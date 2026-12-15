@@ -400,10 +400,12 @@ export function AppModalsHost({ app }: { app: AppState }) {
           setSettingsOpen(open);
           if (!open) {
             setSettingsLoomDate(undefined);
-            if (resumeOnboardingAfterSettings && !prefs.preferences.onboardingCompleted) {
+            if (resumeOnboardingAfterSettings) {
               setResumeOnboardingAfterSettings(false);
-              setOnboardingInitialStep(providers.some((p) => p.ready) ? 2 : 1);
-              setOnboardingOpen(true);
+              if (!prefs.preferences.onboardingCompleted) {
+                setOnboardingInitialStep(providers.some((p) => p.ready) ? 2 : 1);
+                setOnboardingOpen(true);
+              }
             }
           }
         }}

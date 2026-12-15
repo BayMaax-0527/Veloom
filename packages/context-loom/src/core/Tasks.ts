@@ -114,11 +114,19 @@ function suggestion(doc: CoreDocument, group: CoreProposal[], due: number) {
   return view;
 }
 
-export function listTasks(
+function isPureTodoGroup(group: readonly CoreProposal[]): boolean {
+  return group.length > 0 && group.every((p) => p.kind === "todo");
+}
+
+function buildSuggestionEntries(
   journal: Journal,
   documents: CoreDocument[],
   withheld?: ReadonlySet<string>
-): LoomActionItem[] {
+): {
+  manual: LoomActionItem[];
+  suggestions: LoomActionItem[];
+  pureReminderSiblings: Map<string, Set<string>>;
+} {
   const manual = journal.db
     .items<Personal>("SELECT data FROM personal ORDER BY rowid DESC")
     .filter((r) => r.status !== "deleted")
@@ -161,11 +169,16 @@ export function listTasks(
     )
     .sort((a, b) => compareTiming(a.slot, b.slot));
 
-  const seenCommitments = new Map<string, LoomActionItem>();
+  const seenCommitments = new Map<
+    string,
+    { view: LoomActionItem; pureReminder: boolean; siblingIds: Set<string> }
+  >();
+  const pureReminderSiblings = new Map<string, Set<string>>();
   const suggestions: LoomActionItem[] = [];
   for (const { d, group, slot } of rawSuggestions) {
     const view = suggestion(d, group, slot.due);
-    const savedState = view.actionKind === "todo" ? aiTodoStates.get(view.actionId) : undefined;
+    const pureReminder = isPureTodoGroup(group);
+    const savedState = pureReminder ? aiTodoStates.get(view.actionId) : undefined;
     if (savedState) {
       view.status = savedState.status;
       view.updatedAt = savedState.updatedAt;
@@ -174,17 +187,43 @@ export function listTasks(
     if (dedupeKey) {
       const prev = seenCommitments.get(dedupeKey);
       if (prev) {
-        prev.evidenceVersionIds = [...new Set([...prev.evidenceVersionIds, ...view.evidenceVersionIds])];
-        if (view.status !== "pending" && prev.status === "pending") {
-          prev.status = view.status;
-          prev.updatedAt = view.updatedAt;
+        prev.view.evidenceVersionIds = [
+          ...new Set([...prev.view.evidenceVersionIds, ...view.evidenceVersionIds]),
+        ];
+        prev.view.reasoningView.risks = [
+          ...new Set([...prev.view.reasoningView.risks, ...view.reasoningView.risks]),
+        ];
+        prev.pureReminder = prev.pureReminder && pureReminder;
+        prev.siblingIds.add(view.actionId);
+        if (prev.pureReminder && view.status !== "pending" && prev.view.status === "pending") {
+          prev.view.status = view.status;
+          prev.view.updatedAt = view.updatedAt;
+        }
+        if (!prev.pureReminder) {
+          prev.view.status = "pending";
+          for (const id of prev.siblingIds) pureReminderSiblings.delete(id);
+        } else {
+          for (const id of prev.siblingIds) pureReminderSiblings.set(id, prev.siblingIds);
         }
         continue;
       }
-      seenCommitments.set(dedupeKey, view);
+      const siblingIds = new Set<string>([view.actionId]);
+      seenCommitments.set(dedupeKey, { view, pureReminder, siblingIds });
+      if (pureReminder) pureReminderSiblings.set(view.actionId, siblingIds);
+    } else if (pureReminder) {
+      pureReminderSiblings.set(view.actionId, new Set([view.actionId]));
     }
     suggestions.push(view);
   }
+  return { manual, suggestions, pureReminderSiblings };
+}
+
+export function listTasks(
+  journal: Journal,
+  documents: CoreDocument[],
+  withheld?: ReadonlySet<string>
+): LoomActionItem[] {
+  const { manual, suggestions } = buildSuggestionEntries(journal, documents, withheld);
   return [...suggestions, ...manual];
 }
 
@@ -200,7 +239,7 @@ function selfCommitmentIdentity(doc: CoreDocument, group: readonly CoreProposal[
   const normVal = e.value.normalize("NFKC").toLowerCase().replace(/\s+/g, "");
   if (!normVal) return null;
   return e.origin.startsWith("hand:")
-    ? key("self-commit-hand", doc.domain, normVal)
+    ? key("self-commit-hand", doc.domain, e.origin, normVal)
     : key("self-commit-src", doc.domain, e.source, e.origin, e.start, e.end, normVal);
 }
 
@@ -214,18 +253,23 @@ export function changeTask(journal: Journal, input: unknown) {
       const manualExisting = db.get<Personal>("SELECT data FROM personal WHERE id=?", action.actionId);
       if (!manualExisting) {
         const docs = new Documents(journal).list();
-        const aiItems = listTasks(journal, docs);
-        const targetAi = aiItems.find(
-          (t) => t.actionId === action.actionId && t.origin === "ai" && t.actionKind === "todo"
-        );
-        if (targetAi) {
+        const { suggestions, pureReminderSiblings } = buildSuggestionEntries(journal, docs);
+        const siblings = pureReminderSiblings.get(action.actionId);
+        const targetAi = siblings
+          ? suggestions.find((t) => siblings.has(t.actionId) && t.origin === "ai" && t.actionKind === "todo")
+          : undefined;
+        if (targetAi && siblings) {
           if (action.op === "reopen") {
-            db.run("DELETE FROM work WHERE stage='ai_todo_state' AND subject=?", action.actionId);
+            for (const sid of siblings) {
+              db.run("DELETE FROM work WHERE stage='ai_todo_state' AND subject=?", sid);
+            }
             return { ...targetAi, status: "pending" as const, updatedAt: now };
           }
           const nextStatus =
             action.op === "complete" ? ("completed_manually" as const) : ("dismissed" as const);
-          db.remember("ai_todo_state", action.actionId, "v1", { status: nextStatus, updatedAt: now });
+          for (const sid of siblings) {
+            db.remember("ai_todo_state", sid, "v1", { status: nextStatus, updatedAt: now });
+          }
           return { ...targetAi, status: nextStatus, updatedAt: now };
         }
       }

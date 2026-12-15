@@ -7,7 +7,6 @@ import {
   unwatchPooledProjectFile,
   watchPooledProjectFile,
 } from "./FileWatcherPool.js";
-import { shell } from "electron";
 import { readCanvasDrafts, writeCanvasDraft } from "../../../packages/shared/src/CanvasState.js";
 import {
   readEditableText,
@@ -151,11 +150,26 @@ export async function syncNewDraftsFromDisk(rt: MainRuntime): Promise<void> {
     }
   }
   // Prune resolved draft JSON files older than 7 days (keeping recent 200) so draftsDir stays bounded
-  for (const stale of resolvedOld.slice(200)) {
+  const candidates = resolvedOld.slice(200).filter((stale) => {
     const ts = Date.parse(stale.createdAt);
-    if (!Number.isFinite(ts) || ts < cutoffMs) {
-      const key = createHash("sha256").update(stale.draftId).digest("hex");
-      await shell.trashItem(join(rt.draftsDir, `${key}.json`)).catch(() => {});
+    return !Number.isFinite(ts) || ts < cutoffMs;
+  });
+  if (candidates.length > 0) {
+    let trashItem: ((fullPath: string) => Promise<void>) | null = null;
+    try {
+      const electronMod = (await import("electron")) as {
+        shell?: { trashItem?: (fullPath: string) => Promise<void> };
+        default?: { shell?: { trashItem?: (fullPath: string) => Promise<void> } };
+      };
+      trashItem = electronMod.shell?.trashItem ?? electronMod.default?.shell?.trashItem ?? null;
+    } catch {
+      trashItem = null;
+    }
+    if (trashItem) {
+      for (const stale of candidates) {
+        const key = createHash("sha256").update(stale.draftId).digest("hex");
+        await trashItem(join(rt.draftsDir, `${key}.json`)).catch(() => {});
+      }
     }
   }
 }

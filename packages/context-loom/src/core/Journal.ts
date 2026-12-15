@@ -126,7 +126,7 @@ export class Journal {
             "json_each(v.data,'$.sources') s WHERE s.value=?)",
           item.source
         );
-        this.db.run("DELETE FROM work");
+        this.db.run("DELETE FROM work WHERE stage!='ai_todo_state'");
         this.db.run("DELETE FROM coverage WHERE id=?", item.source);
         this.db.run("DELETE FROM receipts WHERE source=?", item.source);
       }
@@ -153,7 +153,7 @@ export class Journal {
         primaryEngine(old) !== primaryEngine(next)
       ) {
         this.db.run("UPDATE matters SET state='pending' WHERE state='current'");
-        this.db.run("DELETE FROM work");
+        this.db.run("DELETE FROM work WHERE stage!='ai_todo_state'");
       }
       const reassigned = old.bindings
         .filter((b) => !b.localOnly && readerEngine(old, b.source) !== readerEngine(next, b.source))

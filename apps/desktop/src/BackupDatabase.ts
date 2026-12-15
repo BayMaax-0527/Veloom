@@ -120,7 +120,9 @@ export function exportDatabase(
       if (present.has("messages") && sessionIds.size > 0) {
         const placeholders = Array.from(sessionIds, () => "?").join(",");
         const msgRows = db
-          .prepare(`SELECT * FROM messages WHERE session_id IN (${placeholders})`)
+          .prepare(
+            `SELECT * FROM messages WHERE session_id IN (${placeholders}) ORDER BY created_at ASC, rowid ASC`
+          )
           .all(...sessionIds);
         tables.messages = msgRows.map((raw) => {
           const serialized = serializeRow(raw as Record<string, unknown>);
@@ -190,9 +192,11 @@ function isolateDivergedSessionHistories(db: DatabaseSync, tables: Tables): Tabl
       .prepare("SELECT id FROM messages WHERE session_id = ? ORDER BY created_at ASC, rowid ASC")
       .all(sid) as Array<{ id?: string }>;
     if (localRows.length === 0) continue;
-    const sortedIncoming = [...rows].sort((a, b) =>
-      String(a.created_at ?? "").localeCompare(String(b.created_at ?? ""))
-    );
+    const sortedIncoming = [...rows].sort((a, b) => {
+      const ta = String(a.created_at ?? "");
+      const tb = String(b.created_at ?? "");
+      return ta < tb ? -1 : ta > tb ? 1 : 0;
+    });
     const localIds = localRows.map((r) => String(r.id ?? ""));
     const incomingIds = sortedIncoming.map((r) => String(r.id ?? ""));
     const commonPrefixLen = Math.min(localIds.length, incomingIds.length);
@@ -236,20 +240,33 @@ function isolateDivergedSessionHistories(db: DatabaseSync, tables: Tables): Tabl
     remappedSessions.push(splitRow);
   }
 
+  const sessionTemplateKeys =
+    incomingSessions.length > 0 && incomingSessions[0] && typeof incomingSessions[0] === "object"
+      ? Object.keys(incomingSessions[0])
+      : null;
+
   for (const [sid, splitSid] of divergedSessionMap) {
     if (handledDivergedSids.has(sid)) continue;
     const localSess = db.prepare("SELECT * FROM sessions WHERE id = ?").get(sid) as
       | Record<string, unknown>
       | undefined;
     if (!localSess) continue;
-    const serialized = serializeRow(localSess);
-    const baseTitle = stripBackupBranchSuffix(String(serialized.title ?? "对话")) || "对话";
-    serialized.id = splitSid;
-    serialized.title = `${baseTitle.slice(0, 24)}（备份恢复分支）`;
-    if (Object.hasOwn(serialized, "loom_reference_enabled")) serialized.loom_reference_enabled = 0;
-    if (Object.hasOwn(serialized, "acp_session_id")) serialized.acp_session_id = null;
-    if (Object.hasOwn(serialized, "pinned")) serialized.pinned = 0;
-    remappedSessions.push(serialized);
+    const fullSerialized = serializeRow(localSess);
+    const baseTitle = stripBackupBranchSuffix(String(fullSerialized.title ?? "对话")) || "对话";
+    fullSerialized.id = splitSid;
+    fullSerialized.title = `${baseTitle.slice(0, 24)}（备份恢复分支）`;
+    if (Object.hasOwn(fullSerialized, "loom_reference_enabled")) fullSerialized.loom_reference_enabled = 0;
+    if (Object.hasOwn(fullSerialized, "acp_session_id")) fullSerialized.acp_session_id = null;
+    if (Object.hasOwn(fullSerialized, "pinned")) fullSerialized.pinned = 0;
+    if (sessionTemplateKeys) {
+      const aligned: Row = {};
+      for (const key of sessionTemplateKeys) {
+        aligned[key] = Object.hasOwn(fullSerialized, key) ? fullSerialized[key] : null;
+      }
+      remappedSessions.push(aligned);
+    } else {
+      remappedSessions.push(fullSerialized);
+    }
   }
 
   const remappedMessages: Row[] = incomingMessages.map((msg) => {
@@ -385,31 +402,51 @@ function applyTables(db: DatabaseSync, names: string[], snapshot: Snapshot, data
       insert.run(...columns.map((key) => decode(effectiveRow[key])));
     }
   }
-  if (dataRoot) {
+  if (dataRoot && restoreNowIso) {
+    const hasTasksTable = Boolean(
+      db.prepare("SELECT name FROM sqlite_schema WHERE type = 'table' AND name = 'scheduled_tasks'").get()
+    );
+    if (hasTasksTable) {
+      const taskCols = db.prepare("PRAGMA table_info(scheduled_tasks)").all() as Array<{ name: string }>;
+      if (taskCols.some((c) => c.name === "schedule_since")) {
+        db.prepare(
+          "UPDATE scheduled_tasks SET schedule_since = ? WHERE enabled = 1 AND (schedule_since IS NULL OR schedule_since < ?)"
+        ).run(restoreNowIso, restoreNowIso);
+      }
+    }
     const hasRunsTable = Boolean(
       db.prepare("SELECT name FROM sqlite_schema WHERE type = 'table' AND name = 'scheduled_task_runs'").get()
     );
-    if (hasRunsTable) {
+    if (hasRunsTable && hasTasksTable) {
       const allTasks = db
         .prepare("SELECT id, last_run_at, last_scheduled_at FROM scheduled_tasks")
         .all() as Array<{ id?: string; last_run_at?: string | null; last_scheduled_at?: string | null }>;
       const latestRunStmt = db.prepare(
-        "SELECT status, COALESCE(finished_at, started_at) AS run_at, scheduled_at FROM scheduled_task_runs WHERE task_id = ? ORDER BY started_at DESC LIMIT 1"
+        "SELECT status, COALESCE(finished_at, started_at) AS run_at FROM scheduled_task_runs WHERE task_id = ? ORDER BY started_at DESC LIMIT 1"
       );
-      const syncSummaryStmt = db.prepare(
-        "UPDATE scheduled_tasks SET last_run_at = ?, last_run_status = ?, last_scheduled_at = COALESCE(?, last_scheduled_at) WHERE id = ?"
+      const maxScheduledStmt = db.prepare(
+        "SELECT MAX(scheduled_at) AS max_scheduled_at FROM scheduled_task_runs WHERE task_id = ? AND scheduled_at IS NOT NULL"
       );
+      const syncRunStmt = db.prepare(
+        "UPDATE scheduled_tasks SET last_run_at = ?, last_run_status = ? WHERE id = ?"
+      );
+      const syncScheduledStmt = db.prepare("UPDATE scheduled_tasks SET last_scheduled_at = ? WHERE id = ?");
       for (const t of allTasks) {
         if (!t.id) continue;
-        const latest = latestRunStmt.get(t.id) as
-          | { status?: string; run_at?: string; scheduled_at?: string | null }
-          | undefined;
+        const latest = latestRunStmt.get(t.id) as { status?: string; run_at?: string } | undefined;
         if (
           latest?.run_at &&
           latest.status &&
           (!t.last_run_at || String(latest.run_at) >= String(t.last_run_at))
         ) {
-          syncSummaryStmt.run(latest.run_at, latest.status, latest.scheduled_at ?? null, t.id);
+          syncRunStmt.run(latest.run_at, latest.status, t.id);
+        }
+        const sched = maxScheduledStmt.get(t.id) as { max_scheduled_at?: string | null } | undefined;
+        if (
+          sched?.max_scheduled_at &&
+          (!t.last_scheduled_at || String(sched.max_scheduled_at) > String(t.last_scheduled_at))
+        ) {
+          syncScheduledStmt.run(sched.max_scheduled_at, t.id);
         }
       }
     }

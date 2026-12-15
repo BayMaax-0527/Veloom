@@ -17,7 +17,7 @@ import type { CoreDocument } from "../../../shared/src/LoomCoreTypes.js";
 import type { DeliveryReceipt, DeliveryStatus } from "../../../shared/src/LoomDelivery.js";
 import { formatIpcError } from "../app/ErrorMessages.js";
 import { tryGetVeloomClient } from "../services/VeloomClient.js";
-import { canRevoke, canVerify, itemLabel, time } from "./CoreDeliveryReviewParts.js";
+import { canRevoke, canVerify, isPluginChannelProposal, itemLabel, time } from "./CoreDeliveryReviewParts.js";
 import { FileMenuButton, type FileMenuItem } from "./FileActionMenu.js";
 import { useFloatingToast } from "./FloatingToast.js";
 import {
@@ -87,6 +87,7 @@ export function TodoDeliveriesPanel({
   const [readError, setReadError] = useState("");
   const [filter, setFilter] = useState<DeliveryFilter>("all");
   const [pendingTickets, setPendingTickets] = useState<string[]>([]);
+  const inFlightTicketsRef = useRef(new Set<string>());
   const aliveRef = useRef(true);
   const seqRef = useRef(0);
 
@@ -145,14 +146,15 @@ export function TodoDeliveriesPanel({
     (r: DeliveryReceipt) => {
       const doc = docMap.get(r.item.id);
       const proposal = doc?.proposals.find((p) => p.id === r.item.proposal);
+      const pluginChannel = Boolean(doc && proposal && isPluginChannelProposal(doc, proposal));
       const title = proposal
         ? itemLabel(proposal)
         : doc
-          ? `${doc.title} · ${r.kind === "draft" ? "邮件回复" : "文件修改"}`
+          ? `${doc.title} · ${pluginChannel ? "外部通道发送" : r.kind === "draft" ? "邮件回复" : "文件修改"}`
           : r.kind === "draft"
             ? "预约/受控邮件回复"
             : "受控工作区文件修改";
-      return { doc, proposal, title };
+      return { doc, proposal, pluginChannel, title };
     },
     [docMap]
   );
@@ -180,9 +182,10 @@ export function TodoDeliveriesPanel({
 
   const handleAct = async (r: DeliveryReceipt) => {
     const client = tryGetVeloomClient();
-    if (!client || pendingTickets.includes(r.ticket)) return;
+    if (!client || inFlightTicketsRef.current.has(r.ticket)) return;
+    inFlightTicketsRef.current.add(r.ticket);
     const revoke = canRevoke(r.status);
-    setPendingTickets((prev) => [...prev, r.ticket]);
+    setPendingTickets((prev) => (prev.includes(r.ticket) ? prev : [...prev, r.ticket]));
     try {
       const updated = revoke
         ? await client.loom2.core.deliveryRevoke(r.ticket)
@@ -204,6 +207,7 @@ export function TodoDeliveriesPanel({
     } catch (e) {
       toast.error(formatIpcError(e, revoke ? "撤回签发失败，请刷新重试" : "核实回执失败，请查看原位置"));
     } finally {
+      inFlightTicketsRef.current.delete(r.ticket);
       if (aliveRef.current) {
         setPendingTickets((prev) => prev.filter((t) => t !== r.ticket));
       }
@@ -325,7 +329,7 @@ export function TodoDeliveriesPanel({
         <div className="lc-scroll">
           <div className="lc-wrap lc" role="list" aria-label="受控签发与执行记录列表">
             {visibleRecords.map((r) => {
-              const { doc, title } = describeReceipt(r);
+              const { doc, pluginChannel, title } = describeReceipt(r);
               const revocable = canRevoke(r.status);
               const verifiable = canVerify(r.status);
               const waiting = pendingTickets.includes(r.ticket);
@@ -334,7 +338,13 @@ export function TodoDeliveriesPanel({
                 <div key={r.ticket} role="listitem" className="lc-delivery-receipt" data-state={r.status}>
                   <div className="lc-delivery-result">
                     <div className="lc-delivery-title">
-                      {r.kind === "draft" ? <Mail size={15} /> : <FilePenLine size={15} />}
+                      {pluginChannel ? (
+                        <Send size={15} />
+                      ) : r.kind === "draft" ? (
+                        <Mail size={15} />
+                      ) : (
+                        <FilePenLine size={15} />
+                      )}
                       <b>{title}</b>
                       <small>
                         v{r.item.revision} · 更新于 {time(r.updatedAt)}
@@ -392,9 +402,11 @@ export function TodoDeliveriesPanel({
                             ? r.status === "attempting"
                               ? "尝试撤回"
                               : "撤回授权"
-                            : r.kind === "draft"
-                              ? "核对已发送"
-                              : "核对原文件"}
+                            : pluginChannel
+                              ? "核对发送状态"
+                              : r.kind === "draft"
+                                ? "核对已发送"
+                                : "核对原文件"}
                       </button>
                     )}
                   </div>

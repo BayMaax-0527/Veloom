@@ -500,8 +500,9 @@ export function SpaceView({
   useEffect(() => {
     // spaceAutoRefreshOnSignal
     if (!projectRoot || !fileChangedSignal?.filePath) return;
-    const prefix = projectRoot.endsWith("/") ? projectRoot : `${projectRoot}/`;
-    if (fileChangedSignal.filePath.startsWith(prefix)) {
+    const normRoot = projectRoot.replace(/\\/g, "/").replace(/\/+$/, "");
+    const normChanged = fileChangedSignal.filePath.replace(/\\/g, "/");
+    if (normChanged === normRoot || normChanged.startsWith(`${normRoot}/`)) {
       void refreshFiles();
     }
   }, [fileChangedSignal, projectRoot, refreshFiles]);

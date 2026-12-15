@@ -1,4 +1,5 @@
 import { realpath } from "node:fs/promises";
+import { realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { BudgetStatusSnapshot, PermissionPolicy } from "./Types.js";
@@ -461,13 +462,22 @@ const DEFAULT_SENSITIVE_PATTERNS = [
   ".pypirc",
 ];
 
+function canonicalizeHostPath(rawPath: string): string {
+  const resolved = resolve(rawPath);
+  try {
+    return realpathSync(resolved);
+  } catch {
+    return resolved;
+  }
+}
+
 export function isBlockedSensitiveHostPath(params: {
   realTargetPath: string;
   dataDir?: string | null;
   allowedDataSubdirs?: string[];
   protectedFilePatterns?: string[];
 }): { blocked: boolean; reason?: string } {
-  const target = resolve(params.realTargetPath);
+  const target = canonicalizeHostPath(params.realTargetPath);
   const home = homedir();
   const sensitiveDirs = [
     join(home, ".ssh"),
@@ -478,13 +488,15 @@ export function isBlockedSensitiveHostPath(params: {
     join(home, "Library", "Keychains"),
   ];
   for (const dir of sensitiveDirs) {
-    if (isContainedPath(target, resolve(dir))) {
+    if (isContainedPath(target, canonicalizeHostPath(dir))) {
       return { blocked: true, reason: `受保护凭据目录（${basename(dir)}）` };
     }
   }
   if (params.dataDir) {
-    const resolvedData = resolve(params.dataDir);
-    const allowedSub = (params.allowedDataSubdirs ?? []).some((sub) => isContainedPath(target, resolve(sub)));
+    const resolvedData = canonicalizeHostPath(params.dataDir);
+    const allowedSub = (params.allowedDataSubdirs ?? []).some((sub) =>
+      isContainedPath(target, canonicalizeHostPath(sub))
+    );
     if (isContainedPath(target, resolvedData) && !allowedSub) {
       return { blocked: true, reason: "Veloom 内部数据目录" };
     }

@@ -156,9 +156,19 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
       }
     };
 
-    const workCalendarFeeds = (await rt.configStore.listCalendarFeeds()).filter(
-      (feed) => feed.enabled && (feed.domainScope ?? "work") === "work"
-    );
+    const isPersonalProject = await (async () => {
+      try {
+        const ov = await rt.loomCore?.overview?.();
+        return Boolean(ov?.options?.selection?.personalProjectIds?.includes(project.id));
+      } catch {
+        return false;
+      }
+    })();
+    const workCalendarFeeds = isPersonalProject
+      ? []
+      : (await rt.configStore.listCalendarFeeds()).filter(
+          (feed) => feed.enabled && (feed.domainScope ?? "work") === "work"
+        );
     const { prompt } = await buildScheduledPrompt(context, { calendarFeeds: workCalendarFeeds, signal });
     const skillContext = await loadSkillContext(rt.configStore, project.path, task.prompt, {
       allowCommands: task.permissions.commands,
@@ -170,6 +180,7 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
       mcpSignal: rt.extensionConnections.signal,
       projectRoot: project.path,
       projectName: project.name,
+      dataDir: rt.dataDir,
       task,
       permissionPolicy,
       runtimeEnv: rt.cachedPreferences.runtimeEnv,
@@ -227,9 +238,19 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
   }
 
   if (lacksNativeAuthorization(task)) throw new Error(nativeAuthorizationMessage);
-  const workCalendarFeeds = (await rt.configStore.listCalendarFeeds()).filter(
-    (feed) => feed.enabled && (feed.domainScope ?? "work") === "work"
-  );
+  const isPersonalProject = await (async () => {
+    try {
+      const ov = await rt.loomCore?.overview?.();
+      return Boolean(ov?.options?.selection?.personalProjectIds?.includes(project.id));
+    } catch {
+      return false;
+    }
+  })();
+  const workCalendarFeeds = isPersonalProject
+    ? []
+    : (await rt.configStore.listCalendarFeeds()).filter(
+        (feed) => feed.enabled && (feed.domainScope ?? "work") === "work"
+      );
   const { prompt, additionalDirectories } = await buildScheduledPrompt(context, {
     calendarFeeds: workCalendarFeeds,
     signal,

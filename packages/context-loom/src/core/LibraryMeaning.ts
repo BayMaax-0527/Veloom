@@ -656,18 +656,29 @@ function reconcileCrossOriginDiscrepancies(
   originals: ReadonlyMap<string, StoredOriginal>,
   retire: Set<string>
 ): LibraryPart[] {
-  const buckets = new Map<string, Array<{ part: LibraryPart; claim: StoredClaim; originTitle: string }>>();
+  const buckets = new Map<
+    string,
+    Array<{ part: LibraryPart; claim: StoredClaim; originTitle: string; locator: string }>
+  >();
   for (const p of parts) {
     if (p.pattern || p.members || p.refs.length !== 1) continue;
     const c = proof.get(p.refs[0].ref);
     if (!c) continue;
     const e = c.evidence;
     if (e.type !== "fact" || (!e.subject && !e.attribute) || !hasAsciiDigit(e.value)) continue;
-    const slotKey = key(p.period ?? "", p.topic ?? c.label.topic, normal(e.subject), normal(e.attribute));
+    const measureUnit = normal(e.value.replace(/[\d.,+-\s]/g, ""));
+    const slotKey = key(
+      p.period ?? "",
+      p.topic ?? c.label.topic,
+      normal(e.subject),
+      normal(e.attribute),
+      measureUnit
+    );
     const orig = originals.get(e.origin);
     const originTitle = clean(orig?.title || e.title || e.locator || "记录");
+    const locator = clean(orig?.locator || e.locator || "");
     const list = buckets.get(slotKey) ?? [];
-    list.push({ part: p, claim: c, originTitle });
+    list.push({ part: p, claim: c, originTitle, locator });
     buckets.set(slotKey, list);
   }
 
@@ -690,9 +701,25 @@ function reconcileCrossOriginDiscrepancies(
         ? subj + "的" + attr
         : subj || attr || clean(lead.part.topic || lead.claim.label.topic);
     const periodPrefix = lead.part.period ? lead.part.period + "，" : "";
-    const detailItems = entries.map(
-      (item) => "「" + item.originTitle + "」记为" + clean(item.claim.evidence.value)
-    );
+    const titleCounts = new Map<string, Set<string>>();
+    for (const item of entries) {
+      const set = titleCounts.get(item.originTitle) ?? new Set<string>();
+      set.add(item.claim.evidence.origin);
+      titleCounts.set(item.originTitle, set);
+    }
+    const seenOriginValue = new Set<string>();
+    const detailItems: string[] = [];
+    for (const item of entries) {
+      const dedupeKey = item.claim.evidence.origin + "\0" + normal(item.claim.evidence.value);
+      if (seenOriginValue.has(dedupeKey)) continue;
+      seenOriginValue.add(dedupeKey);
+      const duplicateTitle = (titleCounts.get(item.originTitle)?.size ?? 0) > 1;
+      const displayOrigin =
+        duplicateTitle && item.locator && item.locator !== item.originTitle
+          ? `${item.originTitle}（${item.locator}）`
+          : item.originTitle;
+      detailItems.push("「" + displayOrigin + "」记为" + clean(item.claim.evidence.value));
+    }
     const combinedRefs = references(entries.flatMap((item) => item.part.refs));
     const { needsSynthesis: _omitSynthesis, ...cleanLead } = lead.part;
     mergedLead.set(lead.part, {

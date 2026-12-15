@@ -41,23 +41,13 @@ import { discoverOwnerIdentity, type DiscoveredIdentity } from "./CoreAutonomous
 import { program, safeConnectorCustomEnv } from "./CoreConnectorProcess.js";
 import { managedConnectorSearchDirs } from "./ManagedConnectorCli.js";
 import { pairedTargets } from "../../../packages/context-loom/src/core/ReadPlan.js";
+import { coreAcpProviderCache, invalidateCoreAcpProviderCache } from "./CoreAcpCache.js";
 import { coreRoute, observeChatInstances } from "./CoreProvider.js";
 import type { HostJob, HostResult } from "./CoreWire.js";
 
-const identityCache = new WeakMap<object, { expiresAt: number; value: DiscoveredIdentity | null }>();
-const acpProviderCache = new WeakMap<
-  object,
-  {
-    sig: string;
-    expiresAt: number;
-    value?: ProviderInfo[];
-    inFlight?: Promise<ProviderInfo[]>;
-  }
->();
+export { invalidateCoreAcpProviderCache };
 
-export function invalidateCoreAcpProviderCache(rt: MainRuntime): void {
-  acpProviderCache.delete(rt);
-}
+const identityCache = new WeakMap<object, { expiresAt: number; value: DiscoveredIdentity | null }>();
 
 async function cachedAcpProviders(rt: MainRuntime): Promise<ProviderInfo[]> {
   if (!rt.cliAgentInstaller) return [];
@@ -67,7 +57,7 @@ async function cachedAcpProviders(rt: MainRuntime): Promise<ProviderInfo[]> {
     rt.cachedPreferences?.cliInstallDir ?? "",
   ]);
   const now = Date.now();
-  const hit = acpProviderCache.get(rt);
+  const hit = coreAcpProviderCache.get(rt);
   if (hit && hit.sig === sig) {
     if (hit.value && hit.expiresAt > now) return hit.value;
     if (hit.inFlight) return hit.inFlight;
@@ -75,10 +65,10 @@ async function cachedAcpProviders(rt: MainRuntime): Promise<ProviderInfo[]> {
   const inFlight = detectDesktopAcpProviders(rt, { onlyInstalledOrAdded: true, includeAuthStatus: true })
     .catch((): ProviderInfo[] => (hit?.sig === sig && hit.value ? hit.value : []))
     .then((list) => {
-      acpProviderCache.set(rt, { sig, expiresAt: Date.now() + 15_000, value: list });
+      coreAcpProviderCache.set(rt, { sig, expiresAt: Date.now() + 15_000, value: list });
       return list;
     });
-  acpProviderCache.set(rt, {
+  coreAcpProviderCache.set(rt, {
     sig,
     expiresAt: hit?.expiresAt ?? 0,
     value: hit?.sig === sig ? hit.value : undefined,

@@ -1,5 +1,4 @@
 import { matterSelectionKey } from "../../../shared/src/MatterAttachment.js";
-import { findModelSpec } from "@veloom/shared/ModelRegistry.js";
 import type React from "react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { QuickSourceItem } from "../app/AppTypes.js";
@@ -42,6 +41,7 @@ import {
   buildSlashOptions,
   computeNextQuickBarExpanded,
   detectAtTrigger,
+  getVisionIncompatibleNotice,
   hasChatPayload,
   detectSlashTrigger,
   mergePromptAttachments,
@@ -375,6 +375,11 @@ export function Composer({
 
   const activeEffectiveModelId = selectedModelId || config?.currentModelId || null;
 
+  useEffect(() => {
+    const notice = getVisionIncompatibleNotice(providerId, activeEffectiveModelId, attachmentsRef.current);
+    if (notice) showToast(notice);
+  }, [activeEffectiveModelId, providerId, showToast]);
+
   const mergeIncomingAttachments = useCallback(
     (incoming: PromptAttachment[], warnings: string[] = []) => {
       const { added, nextAttachments, warning } = mergePromptAttachments(
@@ -385,16 +390,8 @@ export function Composer({
       if (added.length > 0) {
         onChangeAttachments(nextAttachments);
         requestAnimationFrame(() => textareaRef.current?.focus());
-        if (
-          providerId.startsWith("api:") &&
-          activeEffectiveModelId &&
-          findModelSpec(activeEffectiveModelId)?.supportsVision === false &&
-          added.some((item) => item.kind === "image")
-        ) {
-          showToast(
-            `当前所选模型「${activeEffectiveModelId}」不支持图片视觉识别，发送前请切换至支持视觉的模型或移除图片`
-          );
-        }
+        const notice = getVisionIncompatibleNotice(providerId, activeEffectiveModelId, added);
+        if (notice) showToast(notice);
       }
       if (warning) {
         showToast(warning);

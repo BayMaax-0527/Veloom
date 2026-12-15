@@ -102,7 +102,7 @@ export function ComposerQuickBarRow(
           open={addOpen}
           onOpenChange={setAddOpen}
           onBeforeOpen={onBeforeOpenAdd}
-          disabled={!projectRoot || isStreaming}
+          disabled={isStreaming}
           buttonClassName="composer-tool-btn is-primary-add"
           iconSize={15}
           onPickLocalFiles={onPickLocalFiles}
@@ -115,7 +115,10 @@ export function ComposerQuickBarRow(
         rows={1}
         className="composer-textarea vl-quick-bar-input"
         aria-label="快捷对话输入"
-        placeholder={placeholder ?? (projectRoot ? "继续提问，或描述你想完成的任务…" : "选择空间后开始对话…")}
+        placeholder={
+          placeholder ??
+          (projectRoot ? "继续提问，或描述你想完成的任务…" : "输入你的问题，或直接拖入文件开始对话…")
+        }
         value={value}
         onChange={(e) => onInputChange(e.target.value, e.target.selectionStart ?? e.target.value.length)}
         onSelect={(e) => onCaretChange((e.target as HTMLTextAreaElement).selectionStart ?? 0)}
@@ -237,7 +240,8 @@ export function ComposerStandardInput(
         className="composer-textarea"
         aria-label="对话输入"
         placeholder={
-          placeholder ?? (projectRoot ? "描述任务，@ 引用文件，/ 选择技能…" : "选择空间后开始对话…")
+          placeholder ??
+          (projectRoot ? "描述任务，@ 引用文件，/ 选择技能…" : "输入你的问题，或直接拖入文件开始对话…")
         }
         value={value}
         onChange={(e) => onInputChange(e.target.value, e.target.selectionStart ?? e.target.value.length)}
@@ -252,7 +256,7 @@ export function ComposerStandardInput(
             open={addOpen}
             onOpenChange={setAddOpen}
             onBeforeOpen={onBeforeOpenAdd}
-            disabled={!projectRoot || isStreaming}
+            disabled={isStreaming}
             buttonClassName="composer-tool-btn is-primary-add"
             iconSize={15}
             onPickLocalFiles={onPickLocalFiles}
