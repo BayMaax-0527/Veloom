@@ -2,6 +2,10 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import {
+  CAPSULE_GLIDE_SELECTOR,
+  resolveCapsuleGlideTransition,
+} from "../packages/ui/src/components/GlobalCapsuleGlide.js";
+import {
   resolveSteadyThumbUpdate,
   shouldStartCrossRemountGlide,
   type ThumbRect,
@@ -71,4 +75,58 @@ test("All top-bar mode switchers across Office, Code, Changes, and Artifacts use
       `${file} should not retain static vl-capsule-tab switchers`
     );
   }
+});
+
+test("GlobalCapsuleGlide state machine snaps initially, glides on active switch, preserves in-flight animation, and hides on empty selection", () => {
+  const btnA = { id: "a" } as unknown as HTMLElement;
+  const btnB = { id: "b" } as unknown as HTMLElement;
+
+  // Initial mount snaps without animation
+  const initial = resolveCapsuleGlideTransition(undefined, btnA, { x: 4, y: 4, w: 60, h: 26 }, true);
+  assert.equal(initial.mode, "ready");
+  assert.equal(initial.next.measured, true);
+  assert.equal(initial.next.animating, false);
+
+  // Switching to a different active button glides smoothly
+  const switched = resolveCapsuleGlideTransition(initial.next, btnB, { x: 66, y: 4, w: 80, h: 26 }, true);
+  assert.equal(switched.mode, "animate");
+  assert.equal(switched.next.animating, true);
+
+  // Identical geometry from ResizeObserver mid-transition returns noop and keeps animating=true
+  const sameGeom = resolveCapsuleGlideTransition(switched.next, btnB, { x: 66, y: 4, w: 80, h: 26 }, false);
+  assert.equal(sameGeom.mode, "noop");
+  assert.equal(sameGeom.next.animating, true);
+
+  // Geometry change on same button (e.g. font scale / window resize) snaps cleanly
+  const resized = resolveCapsuleGlideTransition(switched.next, btnB, { x: 72, y: 4, w: 88, h: 26 }, false);
+  assert.equal(resized.mode, "ready");
+  assert.equal(resized.next.w, 88);
+
+  // Empty selection hides thumb cleanly and next selection snaps rather than flying from 0
+  const hidden = resolveCapsuleGlideTransition(resized.next, null, null, true);
+  assert.equal(hidden.mode, "hidden");
+  assert.equal(hidden.next.w, 0);
+  const reselected = resolveCapsuleGlideTransition(hidden.next, btnA, { x: 4, y: 4, w: 60, h: 26 }, true);
+  assert.equal(reselected.mode, "ready");
+});
+
+test("Unified segmented capsule glide infrastructure is wired globally across Main, Theme, Tabs primitive, Settings, and Onboarding", async () => {
+  assert.ok(CAPSULE_GLIDE_SELECTOR.includes(".vl-segmented"));
+  assert.ok(CAPSULE_GLIDE_SELECTOR.includes(".vl-onboarding-steps"));
+  assert.ok(CAPSULE_GLIDE_SELECTOR.includes(".vl-onboarding-segmented"));
+  assert.ok(CAPSULE_GLIDE_SELECTOR.includes(".vl-loom-cfg-tabs"));
+  assert.ok(CAPSULE_GLIDE_SELECTOR.includes(".vl-capsule-glide"));
+
+  const [mainSrc, themeSrc, tabsSrc, glideCss] = await Promise.all([
+    readFile("packages/ui/src/Main.tsx", "utf8"),
+    readFile("packages/ui/src/styles/Theme.css", "utf8"),
+    readFile("packages/ui/src/primitives/Tabs.tsx", "utf8"),
+    readFile("packages/ui/src/styles/theme/ThemeCapsuleGlide.css", "utf8"),
+  ]);
+
+  assert.match(mainSrc, /<GlobalCapsuleGlide\s*\/>/);
+  assert.match(themeSrc, /ThemeCapsuleGlide\.css/);
+  assert.match(tabsSrc, /data-vl-capsule-glide="true"/);
+  assert.match(glideCss, /@layer\s+overrides/);
+  assert.match(glideCss, /prefers-reduced-motion:\s*reduce/);
 });

@@ -1,0 +1,96 @@
+@layer tokens, base, vendor, components, themes, overrides;
+
+/* Veloom Unified Segmented Capsule Glide System
+ * Provides the exact same spring-gliding active pill indicator as ViewFilterStrip
+ * across every segmented capsule (Settings, Onboarding top steps & domain, Loom tabs,
+ * Todo/QuickCapture domain toggles, Command Palette, primitives/Tabs, and any future
+ * capsule using .vl-segmented, .vl-capsule-glide, or data-vl-capsule-glide="true"). */
+@layer components {
+  .vl-segmented,
+  .vl-loom-cfg-tabs,
+  .vl-onboarding-steps,
+  .vl-onboarding-segmented,
+  .vl-domain-toggle,
+  .vl-float-domain-toggle,
+  .cmdk-mode-seg,
+  .vl-capsule-glide,
+  [data-vl-capsule-glide="true"],
+  .vl-capsule-seg-track:not(:has(> .vl-capsule-seg-thumb)) {
+    position: relative;
+    isolation: isolate;
+  }
+
+  .vl-segmented > *,
+  .vl-loom-cfg-tabs > *,
+  .vl-onboarding-steps > *,
+  .vl-onboarding-segmented > *,
+  .vl-domain-toggle > *,
+  .vl-float-domain-toggle > *,
+  .cmdk-mode-seg > *,
+  .vl-capsule-glide > *,
+  [data-vl-capsule-glide="true"] > *,
+  .vl-capsule-seg-track:not(:has(> .vl-capsule-seg-thumb)) > * {
+    position: relative;
+    z-index: var(--vl-z-base);
+  }
+
+  [data-vl-glide]::before {
+    content: "";
+    position: absolute;
+    top: 0;
+    left: 0;
+    z-index: 0;
+    width: var(--vl-glide-w);
+    height: var(--vl-glide-h);
+    transform: translate3d(var(--vl-glide-x), var(--vl-glide-y), 0);
+    opacity: var(--vl-glide-o);
+    border-radius: var(--vl-radius-pill);
+    corner-shape: round;
+    background: var(--vl-capsule-thumb-bg);
+    box-shadow: var(--vl-capsule-thumb-shadow);
+    pointer-events: none;
+    will-change: transform, width;
+  }
+
+  [data-vl-glide="animate"]::before {
+    transition:
+      transform var(--vl-glide-duration) var(--vl-glide-ease),
+      width var(--vl-glide-duration) var(--vl-glide-ease),
+      height var(--vl-glide-duration) var(--vl-glide-ease),
+      opacity var(--vl-duration-normal) ease;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    [data-vl-glide="animate"]::before {
+      transition: none;
+    }
+  }
+}
+
+/* Once GlobalCapsuleGlide has measured an active pill, suppress the static active
+ * button background cleanly inside @layer overrides (zero !important needed). */
+@layer overrides {
+  [data-vl-glide-ready="true"]
+    > :is(
+      [aria-selected="true"],
+      [aria-pressed="true"],
+      [aria-current="page"],
+      [aria-current="step"],
+      [data-state="active"],
+      .is-active,
+      .active
+    ),
+  [data-vl-glide-ready="true"]
+    > :is(
+      [aria-selected="true"],
+      [aria-pressed="true"],
+      [aria-current="page"],
+      [aria-current="step"],
+      [data-state="active"],
+      .is-active,
+      .active
+    ):hover {
+    background: transparent;
+    box-shadow: none;
+  }
+}

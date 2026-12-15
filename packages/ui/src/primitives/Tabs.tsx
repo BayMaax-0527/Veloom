@@ -27,6 +27,7 @@ export const TabsList = React.forwardRef<
   return (
     <RadixTabs.List
       ref={ref}
+      data-vl-capsule-glide="true"
       className={[styles.list, densityClass, className ?? ""].filter(Boolean).join(" ")}
       {...rest}
     />
