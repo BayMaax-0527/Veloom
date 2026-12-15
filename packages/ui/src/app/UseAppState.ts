@@ -84,11 +84,21 @@ export function useAppState() {
     setDraftModeId(prefs.preferences.defaultModesByProvider?.[draftProviderId] ?? null);
   }, [draftProviderId, prefs.preferences.defaultModesByProvider]);
 
-  const { input, edit: setInput, restore: restoreText } = useChatText(activeProjectId, activeSessionId);
+  const {
+    input,
+    edit: setInput,
+    restore: restoreText,
+    scopeKey: draftScopeKey,
+    readByScope: readScopedDraft,
+    writeByScope: writeScopedDraft,
+  } = useChatText(activeProjectId, activeSessionId);
   const {
     input: actualQuickInput,
     edit: updateQuickInput,
     restore: restoreQuickText,
+    scopeKey: quickDraftScopeKey,
+    readByScope: readQuickScopedDraft,
+    writeByScope: writeQuickScopedDraft,
   } = useChatText(activeProjectId, activeSessionId, true);
   const rightPane = useRightPaneState(activeProjectId);
 
@@ -200,6 +210,8 @@ export function useAppState() {
     [updateQuickInput, quickSuggestion, dismissQuick]
   );
 
+  const handleAppStateRestoredRef = useRef<() => void>(() => {});
+
   const stream = useChatStreamEvents({
     activeProjectId,
     activeSessionId,
@@ -212,6 +224,7 @@ export function useAppState() {
     refreshDrafts,
     refreshLoomOverview: loom.refreshLoomOverview,
     reloadExtensions: ext.reloadExtensions,
+    onAppStateRestored: () => handleAppStateRestoredRef.current(),
     setDrafts,
     setShowRightPane: rightPane.setShowRightPane,
     setSystemTheme: prefs.setSystemTheme,
@@ -424,6 +437,7 @@ export function useAppState() {
     searchQuery,
     setSearchQuery,
     pendingJumpSessionIdRef,
+    messages,
     setMessages,
     currentProviderId,
     currentModelId,
@@ -487,6 +501,64 @@ export function useAppState() {
     spacesByProject: nav.spacesByProject,
     composerByProject: nav.composerByProject,
   });
+
+  handleAppStateRestoredRef.current = () => {
+    void (async () => {
+      try {
+        const [freshPrefs, freshProjects] = await Promise.all([
+          window.veloom.settings.getPreferences(),
+          window.veloom.projects.list(),
+        ]);
+        prefs.setPreferences(freshPrefs);
+        setProjects(freshProjects);
+        await actions.refreshProviders();
+        const targetProjectId =
+          (activeProjectId && freshProjects.some((p) => p.id === activeProjectId)
+            ? activeProjectId
+            : freshProjects[0]?.id) ?? null;
+        if (targetProjectId !== activeProjectId) {
+          setActiveProjectId(targetProjectId);
+        }
+        if (targetProjectId) {
+          const [freshSessions, freshOrg, freshSchedules] = await Promise.all([
+            window.veloom.sessions.list(targetProjectId, searchQueryRef.current),
+            window.veloom.sessions.getOrganization(targetProjectId),
+            window.veloom.schedules.list(targetProjectId),
+          ]);
+          setSessions(freshSessions);
+          setOrganization(freshOrg);
+          rightPane.setScheduleTasks(freshSchedules);
+          const targetSessionId =
+            (activeSessionRef.current && freshSessions.some((s) => s.id === activeSessionRef.current)
+              ? activeSessionRef.current
+              : freshSessions[0]?.id) ?? null;
+          if (targetSessionId !== activeSessionRef.current) {
+            activeSessionRef.current = targetSessionId;
+            setActiveSessionId(targetSessionId);
+          }
+          if (targetSessionId) {
+            const freshMsgs = await window.veloom.sessions.getMessages(targetSessionId);
+            if (activeSessionRef.current === targetSessionId) setMessages(freshMsgs);
+          } else {
+            setMessages([]);
+          }
+        } else {
+          setSessions([]);
+          setActiveSessionId(null);
+          setMessages([]);
+          rightPane.setScheduleTasks([]);
+        }
+        await Promise.all([
+          loom.refreshLoom2State(targetProjectId),
+          loom.refreshLoomOverview(),
+          ext.reloadExtensions(),
+          refreshDrafts(),
+        ]);
+      } catch {
+        // ignore transient refresh failure during restore
+      }
+    })();
+  };
 
   const rightPaneHandlers = useRightPaneHandlers({
     activeProject,
@@ -622,11 +694,17 @@ export function useAppState() {
     activeUsage,
     input: input || matterSuggestion || "",
     setInput: editInput,
+    draftScopeKey,
+    readScopedDraft,
+    writeScopedDraft,
     insertChatPrompt,
     attachments,
     setAttachments,
     quickInput,
     setQuickInput,
+    quickDraftScopeKey,
+    readQuickScopedDraft,
+    writeQuickScopedDraft,
     quickAttachments,
     setQuickAttachments,
     quickSources,

@@ -285,6 +285,7 @@ const appPreferencesPatchSchema = z.looseObject({
       intervalDays: z.union([z.literal(1), z.literal(7)]).optional(),
       maxCopies: z.number().int().min(1).max(50).optional(),
       lastBackupAt: z.string().max(128).nullish(),
+      conversationScope: z.enum(["loom_only", "all", "none"]).optional(),
     })
     .optional(),
   budget: z

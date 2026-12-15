@@ -202,9 +202,24 @@
   letter-spacing: 0.015em;
 }
 
-.vl-settings-panel .vl-settings-section > header p,
-.vl-loom-cfg-panel .vl-settings-section > header p {
+.vl-settings-panel .vl-settings-section > header:has(> p.vl-settings-section-note),
+.vl-loom-cfg-panel .vl-settings-section > header:has(> p.vl-settings-section-note) {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+}
+
+.vl-settings-panel .vl-settings-section > header p:not(.vl-settings-section-note),
+.vl-loom-cfg-panel .vl-settings-section > header p:not(.vl-settings-section-note) {
   display: none;
+}
+
+.vl-settings-panel .vl-settings-section > header p.vl-settings-section-note,
+.vl-loom-cfg-panel .vl-settings-section > header p.vl-settings-section-note {
+  margin: 0;
+  font-size: var(--vl-text-xs);
+  line-height: 1.5;
+  color: var(--vl-muted);
 }
 
 .vl-settings-panel .vl-settings-list,

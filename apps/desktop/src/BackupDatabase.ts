@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+import type { BackupConversationScope } from "../../../packages/shared/src/Types.js";
 import { storedScheduleBlockReason } from "./TaskPermissions.js";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
@@ -79,7 +81,7 @@ function serializeRow(row: Record<string, unknown>): Row {
 
 export function exportDatabase(
   root: string,
-  options?: { includeAllConversations?: boolean }
+  options?: { includeAllConversations?: boolean; conversationScope?: BackupConversationScope }
 ): Snapshot | undefined {
   const path = validateDatabaseLocation(root, "veloom.sqlite");
   if (!existingFile(path)) return undefined;
@@ -106,10 +108,13 @@ export function exportDatabase(
     for (const opt of ["conversation_groups", "project_org_prefs", "scheduled_mcp_read_grants"]) {
       tables[opt] ??= [];
     }
-    if (present.has("sessions")) {
-      const sessionRows = options?.includeAllConversations
-        ? db.prepare("SELECT * FROM sessions").all()
-        : db.prepare("SELECT * FROM sessions WHERE loom_reference_enabled = 1").all();
+    const scope: BackupConversationScope =
+      options?.conversationScope ?? (options?.includeAllConversations ? "all" : "loom_only");
+    if (present.has("sessions") && scope !== "none") {
+      const sessionRows =
+        scope === "all"
+          ? db.prepare("SELECT * FROM sessions").all()
+          : db.prepare("SELECT * FROM sessions WHERE loom_reference_enabled = 1").all();
       tables.sessions = sessionRows.map((row) => serializeRow(row as Record<string, unknown>));
       const sessionIds = new Set(tables.sessions.map((row) => String(row.id ?? "")).filter(Boolean));
       if (present.has("messages") && sessionIds.size > 0) {
@@ -151,10 +156,130 @@ function decode(value: Value): SQLInputValue {
   throw new Error("数据库备份字段类型无效");
 }
 
+function stripBackupBranchSuffix(rawTitle: string): string {
+  const suffix = "（备份恢复分支）";
+  const trimmed = rawTitle.trim();
+  return trimmed.endsWith(suffix) ? trimmed.slice(0, trimmed.length - suffix.length).trim() : trimmed;
+}
+
+function isolateDivergedSessionHistories(db: DatabaseSync, tables: Tables): Tables {
+  const incomingSessions = Array.isArray(tables.sessions) ? tables.sessions : [];
+  const incomingMessages = Array.isArray(tables.messages) ? tables.messages : [];
+  if (incomingMessages.length === 0) return tables;
+
+  const hasLocalMessages = Boolean(
+    db.prepare("SELECT name FROM sqlite_schema WHERE type = 'table' AND name = 'messages'").get()
+  );
+  const hasLocalSessions = Boolean(
+    db.prepare("SELECT name FROM sqlite_schema WHERE type = 'table' AND name = 'sessions'").get()
+  );
+  if (!hasLocalMessages || !hasLocalSessions) return tables;
+
+  const incomingBySession = new Map<string, Row[]>();
+  for (const msg of incomingMessages) {
+    const sid = typeof msg.session_id === "string" ? msg.session_id : "";
+    if (!sid) continue;
+    const bucket = incomingBySession.get(sid) ?? [];
+    bucket.push(msg);
+    incomingBySession.set(sid, bucket);
+  }
+
+  const divergedSessionMap = new Map<string, string>();
+  for (const [sid, rows] of incomingBySession) {
+    const localRows = db
+      .prepare("SELECT id FROM messages WHERE session_id = ? ORDER BY created_at ASC, rowid ASC")
+      .all(sid) as Array<{ id?: string }>;
+    if (localRows.length === 0) continue;
+    const sortedIncoming = [...rows].sort((a, b) =>
+      String(a.created_at ?? "").localeCompare(String(b.created_at ?? ""))
+    );
+    const localIds = localRows.map((r) => String(r.id ?? ""));
+    const incomingIds = sortedIncoming.map((r) => String(r.id ?? ""));
+    const commonPrefixLen = Math.min(localIds.length, incomingIds.length);
+    let diverged = false;
+    for (let i = 0; i < commonPrefixLen; i += 1) {
+      if (localIds[i] !== incomingIds[i]) {
+        diverged = true;
+        break;
+      }
+    }
+    if (diverged) {
+      const digest = createHash("sha256")
+        .update(`backup-branch:${sid}:${incomingIds.join(",")}`)
+        .digest("hex")
+        .slice(0, 24);
+      divergedSessionMap.set(sid, `backup-${digest}`);
+    }
+  }
+
+  if (divergedSessionMap.size === 0) return tables;
+
+  const remappedSessions: Row[] = [];
+  const handledDivergedSids = new Set<string>();
+  for (const sess of incomingSessions) {
+    const sid = typeof sess.id === "string" ? sess.id : "";
+    const splitSid = divergedSessionMap.get(sid);
+    if (!splitSid) {
+      remappedSessions.push(sess);
+      continue;
+    }
+    handledDivergedSids.add(sid);
+    const baseTitle = stripBackupBranchSuffix(String(sess.title ?? "对话")) || "对话";
+    const splitRow: Row = {
+      ...sess,
+      id: splitSid,
+      title: `${baseTitle.slice(0, 24)}（备份恢复分支）`,
+    };
+    if (Object.hasOwn(splitRow, "loom_reference_enabled")) splitRow.loom_reference_enabled = 0;
+    if (Object.hasOwn(splitRow, "acp_session_id")) splitRow.acp_session_id = null;
+    if (Object.hasOwn(splitRow, "pinned")) splitRow.pinned = 0;
+    remappedSessions.push(splitRow);
+  }
+
+  for (const [sid, splitSid] of divergedSessionMap) {
+    if (handledDivergedSids.has(sid)) continue;
+    const localSess = db.prepare("SELECT * FROM sessions WHERE id = ?").get(sid) as
+      | Record<string, unknown>
+      | undefined;
+    if (!localSess) continue;
+    const serialized = serializeRow(localSess);
+    const baseTitle = stripBackupBranchSuffix(String(serialized.title ?? "对话")) || "对话";
+    serialized.id = splitSid;
+    serialized.title = `${baseTitle.slice(0, 24)}（备份恢复分支）`;
+    if (Object.hasOwn(serialized, "loom_reference_enabled")) serialized.loom_reference_enabled = 0;
+    if (Object.hasOwn(serialized, "acp_session_id")) serialized.acp_session_id = null;
+    if (Object.hasOwn(serialized, "pinned")) serialized.pinned = 0;
+    remappedSessions.push(serialized);
+  }
+
+  const remappedMessages: Row[] = incomingMessages.map((msg) => {
+    const sid = typeof msg.session_id === "string" ? msg.session_id : "";
+    const splitSid = divergedSessionMap.get(sid);
+    if (!splitSid) return msg;
+    const origId = String(msg.id ?? "");
+    const splitMsgId = createHash("sha256").update(`${splitSid}:${origId}`).digest("hex").slice(0, 32);
+    return {
+      ...msg,
+      id: splitMsgId,
+      session_id: splitSid,
+      ...(Object.hasOwn(msg, "origin_message_id")
+        ? { origin_message_id: msg.origin_message_id ?? origId }
+        : {}),
+    };
+  });
+
+  return {
+    ...tables,
+    sessions: remappedSessions,
+    messages: remappedMessages,
+  };
+}
+
 function applyTables(db: DatabaseSync, names: string[], snapshot: Snapshot, dataRoot?: string): void {
-  const { tables } = snapshot;
-  if (Object.keys(tables).some((name) => !names.includes(name)))
+  const rawTables = snapshot.tables;
+  if (Object.keys(rawTables).some((name) => !names.includes(name)))
     throw new Error("备份包含本版本不支持的数据表");
+  const tables = dataRoot ? isolateDivergedSessionHistories(db, rawTables) : rawTables;
   const defaultPersonalWorkspacePath = dataRoot ? resolve(join(dataRoot, "personal-workspace")) : null;
   for (const table of names) {
     if (!Array.isArray(tables[table])) throw new Error(`备份缺少数据表 ${table}`);

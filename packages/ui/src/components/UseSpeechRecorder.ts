@@ -107,6 +107,7 @@ function spliceTranscript(
 }
 
 interface DraftAnchor {
+  ownerScopeKey?: string;
   prefix: string;
   suffix: string;
   lastApplied: string;
@@ -116,6 +117,9 @@ interface DraftAnchor {
 export interface UseSpeechRecorderOptions {
   value: string;
   onChange: (next: string) => void;
+  scopeKey?: string;
+  readScopedValue?: (scopeKey: string) => string;
+  onChangeScopedValue?: (scopeKey: string, next: string) => void;
   textareaRef?: React.RefObject<HTMLTextAreaElement | null>;
   disabled?: boolean;
   onBeforeApplyText?: () => void;
@@ -148,6 +152,9 @@ export interface SpeechRecorderController {
 export function useSpeechRecorder({
   value,
   onChange,
+  scopeKey,
+  readScopedValue,
+  onChangeScopedValue,
   textareaRef,
   disabled = false,
   onBeforeApplyText,
@@ -169,6 +176,12 @@ export function useSpeechRecorder({
   valueRef.current = value;
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
+  const scopeKeyRef = useRef(scopeKey);
+  scopeKeyRef.current = scopeKey;
+  const readScopedRef = useRef(readScopedValue);
+  readScopedRef.current = readScopedValue;
+  const onChangeScopedRef = useRef(onChangeScopedValue);
+  onChangeScopedRef.current = onChangeScopedValue;
   const onBeforeApplyRef = useRef(onBeforeApplyText);
   onBeforeApplyRef.current = onBeforeApplyText;
   const onNoticeRef = useRef(onNotice);
@@ -279,36 +292,60 @@ export function useSpeechRecorder({
     pcmQueueRef.current = [];
   }, []);
 
+  const readAnchorDraft = useCallback((anchor: DraftAnchor): string => {
+    if (anchor.ownerScopeKey !== undefined && readScopedRef.current) {
+      return readScopedRef.current(anchor.ownerScopeKey);
+    }
+    return valueRef.current;
+  }, []);
+
+  const writeAnchorDraft = useCallback((anchor: DraftAnchor, nextText: string): void => {
+    const isCurrentScope = anchor.ownerScopeKey === undefined || anchor.ownerScopeKey === scopeKeyRef.current;
+    if (isCurrentScope) {
+      onBeforeApplyRef.current?.();
+    }
+    if (anchor.ownerScopeKey !== undefined && onChangeScopedRef.current) {
+      onChangeScopedRef.current(anchor.ownerScopeKey, nextText);
+      return;
+    }
+    onChangeRef.current(nextText);
+  }, []);
+
   const applyTranscript = useCallback(
     (transcript: string, isFinal: boolean) => {
       const anchor = anchorRef.current;
       if (!anchor) return;
-      if (!anchor.userDetached && valueRef.current !== anchor.lastApplied) {
+      const currentOwnerVal = readAnchorDraft(anchor);
+      const isCurrentScope =
+        anchor.ownerScopeKey === undefined || anchor.ownerScopeKey === scopeKeyRef.current;
+      if (!anchor.userDetached && currentOwnerVal !== anchor.lastApplied) {
         anchor.userDetached = true;
       }
       if (anchor.userDetached) {
         if (!isFinal || !transcript.trim()) return;
-        const { text, caret } = spliceTranscript(valueRef.current, transcript, "");
-        onBeforeApplyRef.current?.();
-        onChangeRef.current(text);
-        requestAnimationFrame(() => {
-          textareaRef?.current?.setSelectionRange(caret, caret);
-        });
+        const { text, caret } = spliceTranscript(currentOwnerVal, transcript, "");
+        writeAnchorDraft(anchor, text);
+        if (isCurrentScope) {
+          requestAnimationFrame(() => {
+            textareaRef?.current?.setSelectionRange(caret, caret);
+          });
+        }
         return;
       }
       const { text, caret } = spliceTranscript(anchor.prefix, transcript, anchor.suffix);
       if (text === anchor.lastApplied) return;
       anchor.lastApplied = text;
-      onBeforeApplyRef.current?.();
-      onChangeRef.current(text);
-      requestAnimationFrame(() => {
-        const el = textareaRef?.current;
-        if (el && document.activeElement === el) {
-          el.setSelectionRange(caret, caret);
-        }
-      });
+      writeAnchorDraft(anchor, text);
+      if (isCurrentScope) {
+        requestAnimationFrame(() => {
+          const el = textareaRef?.current;
+          if (el && document.activeElement === el) {
+            el.setSelectionRange(caret, caret);
+          }
+        });
+      }
     },
-    [textareaRef]
+    [readAnchorDraft, textareaRef, writeAnchorDraft]
   );
 
   // Subscribe to session recognition events and install progress
@@ -437,8 +474,12 @@ export function useSpeechRecorder({
 
   const start = useCallback(async () => {
     if (!available || disabled || phaseRef.current !== "idle") return;
+    const lockedScopeKey = scopeKeyRef.current;
     const myEpoch = ++startEpochRef.current;
-    const isStale = () => !mountedRef.current || startEpochRef.current !== myEpoch;
+    const isStale = () =>
+      !mountedRef.current ||
+      startEpochRef.current !== myEpoch ||
+      (lockedScopeKey !== undefined && scopeKeyRef.current !== lockedScopeKey);
     setError(null);
     setStatusMessage(null);
     setPhaseSafe("starting");
@@ -572,11 +613,15 @@ export function useSpeechRecorder({
       partialRef.current = "";
 
       const el = textareaRef?.current;
-      const currentVal = valueRef.current;
+      const currentVal =
+        lockedScopeKey !== undefined && readScopedRef.current
+          ? readScopedRef.current(lockedScopeKey)
+          : valueRef.current;
       const startPos =
         el && document.activeElement === el ? (el.selectionStart ?? currentVal.length) : currentVal.length;
       const endPos = el && document.activeElement === el ? (el.selectionEnd ?? startPos) : startPos;
       anchorRef.current = {
+        ownerScopeKey: lockedScopeKey,
         prefix: currentVal.slice(0, startPos),
         suffix: currentVal.slice(endPos),
         lastApplied: currentVal,
@@ -643,6 +688,7 @@ export function useSpeechRecorder({
 
   const stop = useCallback(async () => {
     const sessionId = sessionIdRef.current;
+    const anchor = anchorRef.current;
     if (!sessionId || phaseRef.current !== "recording") return;
     lastVoiceActivityAtRef.current = 0;
     setPhaseSafe("finalizing");
@@ -660,13 +706,16 @@ export function useSpeechRecorder({
     } catch (err) {
       reportError(err instanceof Error ? err.message : "语音转写失败");
     } finally {
+      const stillInOwnerScope = !anchor?.ownerScopeKey || anchor.ownerScopeKey === scopeKeyRef.current;
       sessionIdRef.current = null;
       anchorRef.current = null;
       segmentsRef.current = [];
       partialRef.current = "";
       setStatusMessage(null);
       setPhaseSafe("idle");
-      requestAnimationFrame(() => textareaRef?.current?.focus());
+      if (stillInOwnerScope) {
+        requestAnimationFrame(() => textareaRef?.current?.focus());
+      }
     }
   }, [applyTranscript, flushPcmBuffer, reportError, setPhaseSafe, teardownAudio, textareaRef]);
 
@@ -685,18 +734,36 @@ export function useSpeechRecorder({
     setStatusMessage(null);
     setPhaseSafe("idle");
 
-    if (anchor && !anchor.userDetached && valueRef.current === anchor.lastApplied) {
-      const restored = `${anchor.prefix}${anchor.suffix}`;
-      if (restored !== valueRef.current) {
-        onBeforeApplyRef.current?.();
-        onChangeRef.current(restored);
+    if (anchor && !anchor.userDetached) {
+      const currentOwnerVal = readAnchorDraft(anchor);
+      if (currentOwnerVal === anchor.lastApplied) {
+        const restored = `${anchor.prefix}${anchor.suffix}`;
+        if (restored !== currentOwnerVal) {
+          writeAnchorDraft(anchor, restored);
+        }
       }
     }
     if (sessionId && available) {
       await window.veloom.speech.cancelSession(sessionId).catch(() => {});
     }
-    requestAnimationFrame(() => textareaRef?.current?.focus());
-  }, [available, setPhaseSafe, teardownAudio, textareaRef]);
+    if (!anchor?.ownerScopeKey || anchor.ownerScopeKey === scopeKeyRef.current) {
+      requestAnimationFrame(() => textareaRef?.current?.focus());
+    }
+  }, [available, readAnchorDraft, setPhaseSafe, teardownAudio, textareaRef, writeAnchorDraft]);
+
+  // Finalize into the locked owner session immediately if the user switches sessions/projects mid-recording
+  useEffect(() => {
+    const anchor = anchorRef.current;
+    if (
+      phaseRef.current === "recording" &&
+      anchor?.ownerScopeKey !== undefined &&
+      scopeKey !== undefined &&
+      scopeKey !== anchor.ownerScopeKey
+    ) {
+      onNoticeRef.current?.("已切换对话，刚才的语音已收尾并保留在原对话草稿中");
+      void stopRef.current();
+    }
+  }, [scopeKey]);
 
   // Allow Esc to cancel active recording reliably even if focus moved off the textarea
   useEffect(() => {

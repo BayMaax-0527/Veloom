@@ -40,6 +40,7 @@ import {
   type MainRuntime,
 } from "./MainRuntime.js";
 import { cleanupSessionCliScreenshots } from "./CliToolMediaStore.js";
+import { isCancelledAssistantMessage, isFailedUserTurnMessage } from "./DatabaseMessages.js";
 import { executeChatTurn } from "./MainTurnExecution.js";
 import { compactSessionHistory } from "./SettingsSystemIpc.js";
 import { coreProvider, observeChatInstances, sameCorePlanCredentials } from "./CoreProvider.js";
@@ -450,6 +451,17 @@ export function registerCoreIpc(rt: MainRuntime): void {
       let markdown = "";
       let defaultName = `${safeFileTitle(sess.title)}.md`;
 
+      const formatExportedMessageBody = (msg: (typeof messages)[number]): string => {
+        const base = msg.content.trim() || "（无文本内容）";
+        if (isCancelledAssistantMessage(msg)) {
+          return `${base}\n\n> [生成已中止]`;
+        }
+        if (isFailedUserTurnMessage(msg)) {
+          return `${base}\n\n> [发送失败]`;
+        }
+        return base;
+      };
+
       if (params.messageId) {
         const msg = messages.find((m) => m.id === params.messageId);
         if (!msg) return { ok: false, error: "未找到该条消息" };
@@ -463,7 +475,7 @@ export function registerCoreIpc(rt: MainRuntime): void {
           "",
           `> 导出自 Veloom 对话「${sess.title}」 · ${new Date(msg.createdAt).toLocaleString("zh-CN")}`,
           "",
-          msg.content.trim(),
+          formatExportedMessageBody(msg),
           "",
         ].join("\n");
       } else {
@@ -484,7 +496,7 @@ export function registerCoreIpc(rt: MainRuntime): void {
             minute: "2-digit",
           });
           lines.push(`## ${roleName}（${ts}）`, "");
-          lines.push(msg.content.trim() || "（无文本内容）", "", "---", "");
+          lines.push(formatExportedMessageBody(msg), "", "---", "");
         }
         markdown = lines.join("\n");
       }

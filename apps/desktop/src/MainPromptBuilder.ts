@@ -1,38 +1,13 @@
 import { matterSelectionKey } from "../../../packages/shared/src/MatterAttachment.js";
 import type * as acp from "@agentclientprotocol/sdk";
-import type { MessageRecord, PromptAttachment } from "../../../packages/shared/src/Types.js";
+import type { PromptAttachment } from "../../../packages/shared/src/Types.js";
 import { MAX_CHAT_IMAGES_PER_MESSAGE } from "./ChatAttachments.js";
 import { prepareChatMatters, type ChatMatterReferences } from "./ChatMatterReferences.js";
 import { normalizeSupportedVisionMime } from "./ChatImageHistory.js";
 import { compileFileAttachmentForPrompt } from "./DocumentPromptCompiler.js";
 import { assemblePromptContentBlocks } from "./SessionAutoTitle.js";
+export { buildConversationHandoff } from "./DatabaseMessages.js";
 import { assertInsideProject, type MainRuntime } from "./MainRuntime.js";
-
-export function buildConversationHandoff(all: MessageRecord[]): string | null {
-  if (all.length === 0) return null;
-  const recent = all.slice(-8);
-  const lines: string[] = [];
-  let totalChars = 0;
-  const MAX_TOTAL = 6000;
-  const MAX_TURN = 750;
-  for (const msg of recent) {
-    const roleLabel = msg.role === "user" ? "用户" : msg.role === "assistant" ? "助手" : "系统";
-    const body = (msg.content || "").trim();
-    if (!body) continue;
-    const clipped = body.length > MAX_TURN ? `${body.slice(0, MAX_TURN)}…` : body;
-    const line = `[${roleLabel}]: ${clipped}`;
-    if (totalChars + line.length > MAX_TOTAL) break;
-    lines.push(line);
-    totalChars += line.length;
-  }
-  if (lines.length === 0) return null;
-  return [
-    "<veloom_conversation_handoff>",
-    "以下是当前对话在此前的历史摘要（因切换 AI 引擎或重启应用重新建立了 ACP 会话）。请自然承接上下文继续回答用户的最新请求，无需重复开场白：",
-    ...lines,
-    "</veloom_conversation_handoff>",
-  ].join("\n");
-}
 
 export async function buildPromptBlocks(
   rt: MainRuntime,

@@ -94,6 +94,9 @@ export function renderAppComposer(
         acceptDocumentDrop={inline ? nav.quickVisible && !settingsOpen : navTab === "chat" && !settingsOpen}
         value={inline ? quickInput : input}
         onChange={inline ? setQuickInput : setInput}
+        draftScopeKey={inline ? app.quickDraftScopeKey : app.draftScopeKey}
+        readScopedDraft={inline ? app.readQuickScopedDraft : app.readScopedDraft}
+        onChangeScopedDraft={inline ? app.writeQuickScopedDraft : app.writeScopedDraft}
         attachments={inline ? quickAttachments : attachments}
         onChangeAttachments={inline ? setQuickAttachments : setAttachments}
         projectRoot={activeProject?.path ?? null}

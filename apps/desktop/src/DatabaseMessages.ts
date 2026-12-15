@@ -76,6 +76,27 @@ export function listMatterChatOptionsRows(
     .all() as Array<{ id: string; name: string; projectId: string }>;
 }
 
+export const FAILED_USER_TURN_BLOCK_ID = "turn-failed";
+export const CANCELLED_ASSISTANT_NOTICE_TITLE = "生成已中止";
+
+export function isFailedUserTurnMessage(message: Pick<MessageRecord, "role" | "blocks">): boolean {
+  return (
+    message.role === "user" &&
+    Boolean(message.blocks?.some((b) => b.type === "notice" && b.id === FAILED_USER_TURN_BLOCK_ID))
+  );
+}
+
+export function isCancelledAssistantMessage(message: Pick<MessageRecord, "role" | "blocks">): boolean {
+  return (
+    message.role === "assistant" &&
+    Boolean(message.blocks?.some((b) => b.type === "notice" && b.title === CANCELLED_ASSISTANT_NOTICE_TITLE))
+  );
+}
+
+export function markMessageBlocksRow(db: DatabaseSync, messageId: string, blocks: TimelineBlock[]): void {
+  db.prepare("UPDATE messages SET blocks_json = ? WHERE id = ?").run(JSON.stringify(blocks), messageId);
+}
+
 export function listMatterChatRows(
   db: DatabaseSync,
   sessionId: string,
@@ -87,6 +108,7 @@ export function listMatterChatRows(
     .prepare(
       "SELECT m.id, m.origin_message_id AS origin, m.created_at AS at, m.content FROM messages m JOIN sessions s ON m.session_id=s.id " +
         "WHERE m.session_id=? AND m.role='user' AND s.loom_reference_enabled=1 AND s.archived=0 AND m.created_at>=? AND m.created_at<=? " +
+        "AND (m.blocks_json IS NULL OR instr(m.blocks_json, '\"turn-failed\"') = 0) " +
         // A numbered briefing is a user instruction about existing material, never a new independent source.
         "AND (m.attachments_json IS NULL OR CASE WHEN json_valid(m.attachments_json) THEN NOT EXISTS (" +
         "SELECT 1 FROM json_each(m.attachments_json) a WHERE a.type!='object' OR json_type(a.value,'$.brief') IS NOT NULL) ELSE 0 END) " +
@@ -182,12 +204,17 @@ export function addMessageRow(db: DatabaseSync, fts: FtsState, params: MessageIn
   });
 }
 
+function stripSuffixLabel(title: string, suffix: string): string {
+  return title.endsWith(suffix) ? title.slice(0, title.length - suffix.length).trim() : title.trim();
+}
+
 export function replaceTurnFromRows(
   db: DatabaseSync,
   fts: FtsState,
   helpers: {
     getSession: (sessionId: string) => SessionRecord | null;
     updateSessionAcpId: (sessionId: string, acpSessionId: string) => void;
+    cloneBackupSession?: (source: SessionRecord, title: string, messages: MessageRecord[]) => SessionRecord;
   },
   params: {
     expectedIds: string[];
@@ -195,18 +222,28 @@ export function replaceTurnFromRows(
     user: MessageInput;
     assistant: MessageInput;
     acpSessionId?: string;
+    onBackupSessionCreated?: (backup: SessionRecord) => void;
   }
 ): MessageRecord {
-  const { expectedIds, fromIndex, user, assistant, acpSessionId } = params;
+  const { expectedIds, fromIndex, user, assistant, acpSessionId, onBackupSessionCreated } = params;
   return runTransaction(db, () => {
     const current = listMessagesRows(db, user.sessionId);
+    const sourceSession = helpers.getSession(user.sessionId);
     if (
       current.length !== expectedIds.length ||
       current.some((message, index) => message.id !== expectedIds[index]) ||
       current[fromIndex]?.role !== "user" ||
-      helpers.getSession(user.sessionId)?.providerId !== user.providerId
+      sourceSession?.providerId !== user.providerId
     ) {
       throw new Error("对话已更新，请重新选择要重试的消息");
+    }
+    const hasSubsequentUserTurns = current.slice(fromIndex + 1).some((m) => m.role === "user");
+    if (hasSubsequentUserTurns && sourceSession && helpers.cloneBackupSession) {
+      const cleanBase =
+        stripSuffixLabel(stripSuffixLabel(sourceSession.title, "（重发前备份）"), "（分支）") || "对话";
+      const backupTitle = `${cleanBase.slice(0, 22)}（重发前备份）`;
+      const backupSession = helpers.cloneBackupSession(sourceSession, backupTitle, current);
+      onBackupSessionCreated?.(backupSession);
     }
     const discarded = current.slice(fromIndex).map((message) => message.id);
     const remove = db.prepare("DELETE FROM messages WHERE id = ?");
@@ -357,4 +394,31 @@ export function replaceSessionMessagesWithCompactionRows(
       },
     };
   });
+}
+
+export function buildConversationHandoff(all: MessageRecord[]): string | null {
+  const valid = all.filter((msg) => !isFailedUserTurnMessage(msg));
+  if (valid.length === 0) return null;
+  const recent = valid.slice(-8);
+  const lines: string[] = [];
+  let totalChars = 0;
+  const MAX_TOTAL = 6000;
+  const MAX_TURN = 750;
+  for (const msg of recent) {
+    const roleLabel = msg.role === "user" ? "用户" : msg.role === "assistant" ? "助手" : "系统";
+    const body = (msg.content || "").trim();
+    if (!body) continue;
+    const clipped = body.length > MAX_TURN ? `${body.slice(0, MAX_TURN)}…` : body;
+    const line = `[${roleLabel}]: ${clipped}`;
+    if (totalChars + line.length > MAX_TOTAL) break;
+    lines.push(line);
+    totalChars += line.length;
+  }
+  if (lines.length === 0) return null;
+  return [
+    "<veloom_conversation_handoff>",
+    "以下是当前对话在此前的历史摘要（因切换 AI 引擎或重启应用重新建立了 ACP 会话）。请自然承接上下文继续回答用户的最新请求，无需重复开场白：",
+    ...lines,
+    "</veloom_conversation_handoff>",
+  ].join("\n");
 }

@@ -32,6 +32,23 @@ import { buildApiChatHistory, restoreChatImageAttachments } from "./ChatImageHis
 import { createChatMentionResolver } from "./ChatMentionReferences.js";
 import { bindMatterDestination, prepareChatMatters, type MatterDestination } from "./ChatMatterReferences.js";
 import type { MessageInput } from "./Database.js";
+import { CANCELLED_ASSISTANT_NOTICE_TITLE, FAILED_USER_TURN_BLOCK_ID } from "./DatabaseMessages.js";
+
+function appendCancelledNoticeBlock(blocks: TimelineBlock[]): TimelineBlock[] {
+  if (blocks.some((b) => b.type === "notice" && b.title === CANCELLED_ASSISTANT_NOTICE_TITLE)) {
+    return blocks;
+  }
+  return [
+    ...blocks,
+    {
+      id: "notice-cancelled",
+      type: "notice",
+      severity: "info",
+      title: CANCELLED_ASSISTANT_NOTICE_TITLE,
+      description: "该回复在生成中途被停止，内容可能不完整。",
+    },
+  ];
+}
 import { ensureLiveSession, requestDirectPermission } from "./MainAcpSession.js";
 import { buildConversationHandoff, buildPromptBlocks } from "./MainPromptBuilder.js";
 import {
@@ -72,6 +89,7 @@ export async function executeChatTurn(
   const controller = new AbortController();
   rt.activeTurns.set(sessionId, controller);
   let succeeded = false;
+  let turnOutcome: "completed" | "cancelled" | "error" = "error";
   let forceCloseLiveSession = false;
   let shouldAutoCompact = false;
   try {
@@ -104,10 +122,13 @@ export async function executeChatTurn(
       destination
     );
     succeeded = result.ok;
+    turnOutcome =
+      result.outcome ?? (controller.signal.aborted ? "cancelled" : result.ok ? "completed" : "error");
     forceCloseLiveSession = Boolean(result.forceCloseLiveSession);
     shouldAutoCompact = Boolean(result.shouldAutoCompact);
     return { ok: result.ok, ...(result.error ? { error: result.error } : {}) };
   } catch (error) {
+    turnOutcome = controller.signal.aborted ? "cancelled" : "error";
     const message = error instanceof Error ? error.message : String(error);
     sendEvent(rt, { type: "turn_error", sessionId, error: message });
     return { ok: false, error: message };
@@ -117,9 +138,9 @@ export async function executeChatTurn(
       if (!succeeded || forceCloseLiveSession) await closeLiveSession(rt, sessionId);
     } finally {
       rt.activeTurns.delete(sessionId);
-      sendEvent(rt, { type: "turn_released", sessionId });
+      sendEvent(rt, { type: "turn_released", sessionId, outcome: turnOutcome });
     }
-    if (shouldAutoCompact && succeeded && !controller.signal.aborted) {
+    if (shouldAutoCompact && turnOutcome === "completed" && !controller.signal.aborted) {
       void compactSessionHistory(rt, sessionId)
         .then((compRes) => {
           if (compRes.ok) sendEvent(rt, { type: "session_compacted", sessionId });
@@ -137,7 +158,13 @@ async function executeReservedChatTurn(
   signal: AbortSignal,
   retry?: RetryTurn,
   destination?: MatterDestination
-): Promise<{ ok: boolean; error?: string; forceCloseLiveSession?: boolean; shouldAutoCompact?: boolean }> {
+): Promise<{
+  ok: boolean;
+  error?: string;
+  outcome?: "completed" | "cancelled" | "error";
+  forceCloseLiveSession?: boolean;
+  shouldAutoCompact?: boolean;
+}> {
   const trimmed = text.trim();
   if (!trimmed && !handles.length) {
     return { ok: false, error: "消息不能为空" };
@@ -180,8 +207,25 @@ async function executeReservedChatTurn(
     attachments: recorded.length > 0 ? recorded : undefined,
     providerId: sess.providerId,
   };
+  let savedUserMessageId: string | null = null;
+  const markSavedUserTurnFailed = (errorMessage: string) => {
+    if (!savedUserMessageId) return;
+    rt.db.markMessageBlocks(savedUserMessageId, [
+      {
+        id: FAILED_USER_TURN_BLOCK_ID,
+        type: "notice",
+        severity: "warning",
+        title: "发送失败",
+        description: errorMessage.slice(0, 240),
+      },
+    ]);
+    if (!brief && sess.loomReferenceEnabled) {
+      void rt.loomCore?.sourceChanged?.("chat", sessionId);
+    }
+  };
   if (!retry) {
     const savedInput = rt.db.addMessage(user);
+    savedUserMessageId = savedInput.id;
     if (!brief && sess.loomReferenceEnabled) rt.loomCore?.conversationSaved?.(sessionId, savedInput.id);
     const updatedSession = rt.db.updateSessionTitleIfDefault(sessionId, fallbackTitle);
     if (updatedSession) {
@@ -213,8 +257,9 @@ async function executeReservedChatTurn(
         (await rt.configStore.listApiProfiles()).find((item) => item.id === profileId && item.enabled));
   if (profileId !== null && !profile) {
     const err = `未找到已启用的 API 模型配置「${profileId}」，请到设置 → 模型与引擎中检查。`;
+    markSavedUserTurnFailed(err);
     sendEvent(rt, { type: "turn_error", sessionId, error: err });
-    return { ok: false, error: err };
+    return { ok: false, error: err, outcome: "error" };
   }
 
   if (profile) {
@@ -475,13 +520,14 @@ async function executeReservedChatTurn(
       if (wasCancelled) {
         recordDirectUsage();
         if (retry) throw new Error("已停止重新生成，原对话仍可继续使用");
+        const cancelledBlocks = appendCancelledNoticeBlock(persistedBlocks);
         const savedCancelled = rt.db.addMessage({
           sessionId,
           role: "assistant",
           content: summary.content || "（已手动停止生成）",
           thought: summary.thought,
           toolCalls: summary.toolCalls,
-          blocks: persistedBlocks,
+          blocks: cancelledBlocks,
           providerId: sess.providerId,
         });
 
@@ -491,7 +537,7 @@ async function executeReservedChatTurn(
           stopReason: "cancelled",
           message: savedCancelled,
         });
-        return { ok: true };
+        return { ok: true, outcome: "cancelled" };
       }
       const saved = saveAssistant(
         {
@@ -581,7 +627,7 @@ async function executeReservedChatTurn(
           sendAppNavigate(rt, { tab: "chat", projectId: sess.projectId, sessionId })
         );
       }
-      return { ok: true, shouldAutoCompact };
+      return { ok: true, outcome: "completed", shouldAutoCompact };
     } catch (error) {
       if (tokensReported || accInputTokens > 0 || accOutputTokens > 0 || accTotalTokens > 0) {
         try {
@@ -608,7 +654,7 @@ async function executeReservedChatTurn(
         }
       }
       if (!retry && signal.aborted) {
-        const persistedBlocks = sanitizeBlocksForPersistence(blocks);
+        const persistedBlocks = appendCancelledNoticeBlock(sanitizeBlocksForPersistence(blocks));
         const summary = extractLegacySummaryFromBlocks(persistedBlocks);
         const saved = rt.db.addMessage({
           sessionId,
@@ -621,12 +667,12 @@ async function executeReservedChatTurn(
         });
 
         sendEvent(rt, { type: "turn_completed", sessionId, stopReason: "cancelled", message: saved });
-        return { ok: true };
+        return { ok: true, outcome: "cancelled" };
       }
       const message = error instanceof Error ? error.message : String(error);
-
+      markSavedUserTurnFailed(message);
       sendEvent(rt, { type: "turn_error", sessionId, error: message });
-      return { ok: false, error: message };
+      return { ok: false, error: message, outcome: "error" };
     } finally {
       if (disposeToolset) {
         await disposeToolset().catch(() => {});
@@ -692,18 +738,19 @@ async function executeReservedChatTurn(
     const wasCancelled = signal.aborted || result.stopReason === "cancelled";
     if (wasCancelled) {
       if (retry) throw new Error("已停止重新生成，原对话仍可继续使用");
+      const cancelledBlocks = appendCancelledNoticeBlock(blocks);
       const savedCancelled = rt.db.addMessage({
         sessionId,
         role: "assistant",
         content: summary.content || "（已手动停止生成）",
         thought: summary.thought,
         toolCalls: summary.toolCalls,
-        blocks,
+        blocks: cancelledBlocks,
         providerId: entry.providerId,
       });
 
       sendEvent(rt, { type: "turn_completed", sessionId, stopReason: "cancelled", message: savedCancelled });
-      return { ok: true };
+      return { ok: true, outcome: "cancelled" };
     }
     const saved = saveAssistant(
       {
@@ -748,14 +795,14 @@ async function executeReservedChatTurn(
         sendAppNavigate(rt, { tab: "chat", projectId: sess.projectId, sessionId })
       );
     }
-    return { ok: true };
+    return { ok: true, outcome: "completed" };
   } catch (error) {
     if (entry) {
       await entry.mediaWorkQueue.catch(() => {});
       entry.inTurn = false;
     }
     if (!retry && signal.aborted && entry) {
-      const blocks = sanitizeBlocksForPersistence(entry.currentBlocks);
+      const blocks = appendCancelledNoticeBlock(sanitizeBlocksForPersistence(entry.currentBlocks));
       const summary = extractLegacySummaryFromBlocks(blocks);
       const saved = rt.db.addMessage({
         sessionId,
@@ -768,7 +815,11 @@ async function executeReservedChatTurn(
       });
 
       sendEvent(rt, { type: "turn_completed", sessionId, stopReason: "cancelled", message: saved });
-      return { ok: true, forceCloseLiveSession: Boolean(entry.client.cancelTimedOut) };
+      return {
+        ok: true,
+        outcome: "cancelled",
+        forceCloseLiveSession: Boolean(entry.client.cancelTimedOut),
+      };
     }
     const message = error instanceof Error ? error.message : String(error);
     if (
@@ -780,8 +831,8 @@ async function executeReservedChatTurn(
       markCliAuthNeedsLogin(sess.providerId, message);
       invalidateCoreAcpProviderCache(rt);
     }
-
+    markSavedUserTurnFailed(message);
     sendEvent(rt, { type: "turn_error", sessionId, error: message });
-    return { ok: false, error: message };
+    return { ok: false, error: message, outcome: "error" };
   }
 }

@@ -65,6 +65,9 @@ interface ComposerProps {
   acceptDocumentDrop?: boolean;
   value: string;
   onChange: (value: string) => void;
+  draftScopeKey?: string;
+  readScopedDraft?: (scopeKey: string) => string;
+  onChangeScopedDraft?: (scopeKey: string, value: string) => void;
   attachments: PromptAttachment[];
   onChangeAttachments: (next: PromptAttachment[]) => void;
   projectRoot: string | null;
@@ -117,6 +120,9 @@ export function Composer({
   acceptDocumentDrop = true,
   value,
   onChange,
+  draftScopeKey,
+  readScopedDraft,
+  onChangeScopedDraft,
   attachments,
   onChangeAttachments,
   projectRoot,
@@ -235,6 +241,9 @@ export function Composer({
   const speech = useSpeechRecorder({
     value,
     onChange,
+    scopeKey: draftScopeKey,
+    readScopedValue: readScopedDraft,
+    onChangeScopedValue: onChangeScopedDraft,
     textareaRef,
     disabled: sending,
     onNotice: (msg) => floatingToast.info(msg),

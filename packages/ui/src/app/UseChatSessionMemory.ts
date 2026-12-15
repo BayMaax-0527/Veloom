@@ -61,6 +61,32 @@ export function useChatText(projectId: string | null, sessionId: string | null, 
     return () => window.clearTimeout(timer);
   }, [inline, input, key, projectId, sessionId, drafts]);
 
+  const readByScope = useCallback(
+    (scopeKey: string): string => {
+      try {
+        const parsed = JSON.parse(scopeKey) as [string | null, string | null];
+        return read(latest.current, { projectId: parsed[0] ?? null, sessionId: parsed[1] ?? null });
+      } catch {
+        return latest.current.get(scopeKey) ?? "";
+      }
+    },
+    [read]
+  );
+
+  const writeByScope = useCallback(
+    (scopeKey: string, text: string): void => {
+      try {
+        const parsed = JSON.parse(scopeKey) as [string | null, string | null];
+        const owner = { projectId: parsed[0] ?? null, sessionId: parsed[1] ?? null };
+        write(owner, text);
+        if (!inline) saveSessionDraft(owner.projectId, owner.sessionId, text);
+      } catch {
+        // ignore malformed scopeKey
+      }
+    },
+    [inline, write]
+  );
+
   const restore = useCallback(
     (owner: Owner, text: string) => {
       if (read(latest.current, owner)) return false;
@@ -73,7 +99,7 @@ export function useChatText(projectId: string | null, sessionId: string | null, 
     [inline, read, write]
   );
 
-  return { input, edit, restore };
+  return { input, edit, restore, scopeKey: key, readByScope, writeByScope };
 }
 
 type FollowUp = QueuedFollowUpItem & {
@@ -215,7 +241,20 @@ export function useChatSessionMemory({
     }
 
     const unsubscribe = window.veloom.chat.onEvent((event) => {
-      if (event.type === "turn_released") void dispatch(event.sessionId);
+      if (event.type === "turn_released") {
+        if (event.outcome === "cancelled" || event.outcome === "error") {
+          const pendingItems = queuedRef.current[event.sessionId];
+          if (pendingItems?.some((item) => !item.review)) {
+            const paused = pendingItems.map((item) =>
+              item.review ? item : item.expected ? pause(item) : { ...item, review: "draft" as const }
+            );
+            replaceQueue(event.sessionId, paused);
+            pushFloatingToast("当前回复未正常完成，排队追问已暂停自动发送，可在输入框上方编辑后手动发送");
+          }
+          return;
+        }
+        void dispatch(event.sessionId);
+      }
       if (event.type === "turn_started") {
         const attempt = dispatches.get(event.sessionId);
         if (attempt) attempt.started = true;

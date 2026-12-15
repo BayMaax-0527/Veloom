@@ -9,6 +9,7 @@ import type {
   SearchLocation,
   SessionRecord,
 } from "../../../shared/src/Types.js";
+import { confirmAction } from "../components/ConfirmDialog.js";
 import type { LoomSubView } from "../components/LoomWorkbenchV2View.js";
 import type { AppNavTab } from "./AppTypes.js";
 import type { SetChatAttachments } from "./UseMatterDrafts.js";
@@ -27,6 +28,7 @@ export interface UseChatSecondaryActionsParams {
   setActiveProjectId: React.Dispatch<React.SetStateAction<string | null>>;
   setActiveSessionId: React.Dispatch<React.SetStateAction<string | null>>;
   setSessions: React.Dispatch<React.SetStateAction<SessionRecord[]>>;
+  messages?: MessageRecord[];
   setMessages: React.Dispatch<React.SetStateAction<MessageRecord[]>>;
   setAttachments: SetChatAttachments;
   isStreaming: boolean;
@@ -73,6 +75,7 @@ export function createChatSecondaryActions(params: UseChatSecondaryActionsParams
     setActiveProjectId,
     setActiveSessionId,
     setSessions,
+    messages = [],
     setMessages,
     setAttachments,
     isStreaming,
@@ -100,7 +103,37 @@ export function createChatSecondaryActions(params: UseChatSecondaryActionsParams
     flashSessionToast,
   } = params;
 
+  function countSubsequentUserTurns(messageId: string): number {
+    const idx = messages.findIndex((m) => m.id === messageId);
+    if (idx < 0) return 0;
+    let userIdx = messages[idx]?.role === "user" ? idx : -1;
+    if (userIdx < 0) {
+      for (let i = idx - 1; i >= 0; i -= 1) {
+        if (messages[i]?.role === "user") {
+          userIdx = i;
+          break;
+        }
+      }
+    }
+    if (userIdx < 0) return 0;
+    return messages.slice(userIdx + 1).filter((m) => m.role === "user").length;
+  }
+
+  async function confirmOverwriteSubsequentTurns(messageId: string, actionLabel: string): Promise<boolean> {
+    const subsequentTurns = countSubsequentUserTurns(messageId);
+    if (subsequentTurns <= 0) return true;
+    return confirmAction({
+      title: `${actionLabel}将替换后续 ${subsequentTurns} 轮历史对话`,
+      description: `该消息之后还有 ${subsequentTurns} 轮对话与附件记录。继续后系统会自动将完整原对话另存为「（重发前备份）」分支会话，并在当前会话重新生成；如需直接在新分支继续，也可先取消并点击消息旁「分支新建对话」。`,
+      confirmLabel: "备份原对话并继续",
+      cancelLabel: "取消",
+    });
+  }
+
   async function handleRegenerate(messageId: string) {
+    if (!activeSessionId || isStreaming || sendingRef.current.has(activeSessionId)) return;
+    const subsequentTurns = countSubsequentUserTurns(messageId);
+    if (!(await confirmOverwriteSubsequentTurns(messageId, "重新生成"))) return;
     if (!activeSessionId || isStreaming || sendingRef.current.has(activeSessionId)) return;
     sendingRef.current.add(activeSessionId);
     setErrorText(null);
@@ -109,6 +142,8 @@ export function createChatSecondaryActions(params: UseChatSecondaryActionsParams
       const res = await window.veloom.chat.retryFromMessage(activeSessionId, messageId);
       if (!res.ok && res.error && activeSessionRef.current === activeSessionId) {
         setErrorText(res.error);
+      } else if (res.ok && subsequentTurns > 0) {
+        flashSessionToast("已将重发前完整对话自动归档为备份分支会话");
       }
     } finally {
       sendingRef.current.delete(activeSessionId);
@@ -119,13 +154,21 @@ export function createChatSecondaryActions(params: UseChatSecondaryActionsParams
     if (!activeSessionId || isStreaming || sendingRef.current.has(activeSessionId)) return false;
     const trimmed = rawText.trim();
     if (!trimmed) return false;
+    const subsequentTurns = countSubsequentUserTurns(messageId);
+    if (!(await confirmOverwriteSubsequentTurns(messageId, "编辑并重发"))) return false;
+    if (!activeSessionId || isStreaming || sendingRef.current.has(activeSessionId)) return false;
     sendingRef.current.add(activeSessionId);
     setErrorText(null);
     stickToBottomRef.current = true;
     try {
       const res = await window.veloom.chat.retryFromMessage(activeSessionId, messageId, trimmed);
       if (activeSessionRef.current !== activeSessionId) return false;
-      if (res.ok) return true;
+      if (res.ok) {
+        if (subsequentTurns > 0) {
+          flashSessionToast("已将重发前完整对话自动归档为备份分支会话");
+        }
+        return true;
+      }
       if (res.error) setErrorText(res.error);
       return false;
     } finally {
@@ -145,7 +188,11 @@ export function createChatSecondaryActions(params: UseChatSecondaryActionsParams
       }
       const nextMsgs = await window.veloom.sessions.getMessages(activeSessionId);
       setMessages(nextMsgs);
-      flashSessionToast(`已将 ${res.compactedCount} 条历史消息压缩为精简摘要`);
+      flashSessionToast(
+        "extractiveFallback" in res && res.extractiveFallback
+          ? `已将 ${res.compactedCount} 条历史消息整理为原文摘录摘要（未检测到可用模型，未做语义改写）`
+          : `已将 ${res.compactedCount} 条历史消息压缩为精简摘要`
+      );
     } finally {
       setCompactingSession(false);
     }

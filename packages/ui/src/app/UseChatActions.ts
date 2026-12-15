@@ -62,6 +62,7 @@ export interface UseChatActionsParams {
   searchQuery: string;
   setSearchQuery: React.Dispatch<React.SetStateAction<string>>;
   pendingJumpSessionIdRef: React.MutableRefObject<string | null>;
+  messages?: MessageRecord[];
   setMessages: React.Dispatch<React.SetStateAction<MessageRecord[]>>;
   currentProviderId: ProviderId;
   currentModelId: string | null;
@@ -150,6 +151,7 @@ export function useChatActions(params: UseChatActionsParams) {
     searchQuery,
     setSearchQuery,
     pendingJumpSessionIdRef,
+    messages = [],
     setMessages,
     currentProviderId,
     currentModelId,
@@ -701,6 +703,7 @@ export function useChatActions(params: UseChatActionsParams) {
     setActiveProjectId,
     setActiveSessionId,
     setSessions,
+    messages,
     setMessages,
     setAttachments,
     isStreaming,
