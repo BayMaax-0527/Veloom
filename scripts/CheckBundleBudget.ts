@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, extname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -73,13 +73,40 @@ export function checkBundleBudget(repoRoot: string): BundleBudgetReport {
   }
 
   const uiDir = join(repoRoot, "dist/ui");
-  if (!existsSync(join(uiDir, "index.html"))) {
+  const uiIndexPath = join(uiDir, "index.html");
+  const CANONICAL_BUILT_LAYER_RE =
+    /@layer\s+tokens\s*,\s*base\s*,\s*vendor\s*,\s*components\s*,\s*themes\s*,\s*overrides\s*;/;
+  if (!existsSync(uiIndexPath)) {
     violations.push({
       file: "dist/ui/index.html",
       actualBytes: 0,
       limitBytes: 1,
       detail: "缺少前端构建产物 dist/ui/index.html（请先运行 npm run build）",
     });
+  } else {
+    const indexHtml = readFileSync(uiIndexPath, "utf8");
+    const firstLinkIdx = indexHtml.search(/<link\b[^>]*rel=["']stylesheet["']/i);
+    const layerDeclMatch = CANONICAL_BUILT_LAYER_RE.exec(indexHtml);
+    if (!layerDeclMatch || (firstLinkIdx >= 0 && layerDeclMatch.index > firstLinkIdx)) {
+      violations.push({
+        file: "dist/ui/index.html",
+        actualBytes: 0,
+        limitBytes: 1,
+        detail: "dist/ui/index.html 未在首个 stylesheet 前声明标准 @layer 层序",
+      });
+    }
+    const linkHrefs = [
+      ...indexHtml.matchAll(/<link\b[^>]*rel=["']stylesheet["'][^>]*href=["']([^"']+)["']/gi),
+    ].map((m) => m[1] ?? "");
+    const entryCssIdx = linkHrefs.findIndex((href) => /\/index-[^/]+\.css$/i.test(href));
+    if (entryCssIdx > 0) {
+      violations.push({
+        file: "dist/ui/index.html",
+        actualBytes: entryCssIdx,
+        limitBytes: 0,
+        detail: `dist/ui/index.html 入口样式表未排在首位（当前顺序: ${linkHrefs.join(", ")}）`,
+      });
+    }
   }
 
   const uiFiles = walkAssetFiles(uiDir);
@@ -112,6 +139,15 @@ export function checkBundleBudget(repoRoot: string): BundleBudgetReport {
           actualBytes: bytes,
           limitBytes: MAX_SINGLE_UI_CSS_CHUNK_BYTES,
           detail: `前端单 CSS chunk ${(bytes / KIB).toFixed(1)} KiB 超过预算 ${(MAX_SINGLE_UI_CSS_CHUNK_BYTES / KIB).toFixed(1)} KiB`,
+        });
+      }
+      const cssSource = readFileSync(file, "utf8");
+      if (cssSource.includes("@layer") && !CANONICAL_BUILT_LAYER_RE.test(cssSource.slice(0, 160))) {
+        violations.push({
+          file: rel,
+          actualBytes: bytes,
+          limitBytes: 1,
+          detail: `构建产物 CSS chunk 缺少顶部标准 @layer 层序声明（存在层序倒挂风险）`,
         });
       }
     }

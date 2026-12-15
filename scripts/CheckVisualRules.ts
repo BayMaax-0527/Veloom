@@ -19,7 +19,8 @@ export interface VisualRuleViolation {
     | "legacy-token-alias"
     | "wcag-contrast"
     | "jsx-inline-color-literal"
-    | "jsx-inline-font-size-ceiling";
+    | "jsx-inline-font-size-ceiling"
+    | "cascade-layer-order";
   detail: string;
 }
 
@@ -435,14 +436,38 @@ export function checkVisualRules(repoRoot: string): VisualRulesReport {
   }
 
   // 2. Audit non-token CSS files (dead ThemeTokens.css whitelist removed)
+  const CANONICAL_LAYER_DECL_RE =
+    /@layer\s+tokens\s*,\s*base\s*,\s*vendor\s*,\s*components\s*,\s*themes\s*,\s*overrides\s*;/;
+  const uiIndexHtml = join(repoRoot, "packages/ui/index.html");
+  if (existsSync(uiIndexHtml)) {
+    const html = readFileSync(uiIndexHtml, "utf8");
+    if (!CANONICAL_LAYER_DECL_RE.test(html)) {
+      violations.push({
+        file: "packages/ui/index.html",
+        rule: "cascade-layer-order",
+        detail:
+          "packages/ui/index.html <head> 缺少标准层序声明 @layer tokens, base, vendor, components, themes, overrides;",
+      });
+    }
+  }
+
   let scannedCssFiles = 0;
   for (const file of allCss) {
     const rel = relative(repoRoot, file).replaceAll("\\", "/");
+    if (rel.includes("/styles/vendor/") || rel.endsWith("/Theme.css")) {
+      const cleanEntry = stripComments(readFileSync(file, "utf8"));
+      if (!CANONICAL_LAYER_DECL_RE.test(cleanEntry)) {
+        violations.push({
+          file: rel,
+          rule: "cascade-layer-order",
+          detail: "缺少标准层序声明 @layer tokens, base, vendor, components, themes, overrides;",
+        });
+      }
+      continue;
+    }
     if (
       rel.includes("/styles/tokens/") ||
       rel.includes("/styles/base/") ||
-      rel.includes("/styles/vendor/") ||
-      rel.endsWith("/Theme.css") ||
       rel.endsWith("/ComponentStyles.css") ||
       rel.endsWith("/LoomV2.css")
     ) {
@@ -450,6 +475,18 @@ export function checkVisualRules(repoRoot: string): VisualRulesReport {
     }
     scannedCssFiles++;
     const clean = stripComments(readFileSync(file, "utf8"));
+
+    if (rel.endsWith(".module.css") && /@layer\b/.test(clean)) {
+      const trimmed = clean.trimStart();
+      if (!CANONICAL_LAYER_DECL_RE.test(trimmed.slice(0, 160))) {
+        violations.push({
+          file: rel,
+          rule: "cascade-layer-order",
+          detail:
+            "独立 CSS Module 使用 @layer 前必须在文件顶部声明 @layer tokens, base, vendor, components, themes, overrides;，避免分包注入导致层序倒挂",
+        });
+      }
+    }
 
     if (/\[data-theme\s*=/.test(clean)) {
       violations.push({
