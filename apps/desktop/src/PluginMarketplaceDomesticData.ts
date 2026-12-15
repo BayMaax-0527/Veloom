@@ -205,7 +205,7 @@ export const CURATED_DOMESTIC_OFFICIAL_CATALOG: ReadonlyArray<CuratedPluginSeed>
     ],
     installSpec: {
       kind: "mcp_http",
-      url: "https://qiye.aliyun.com/mcp/streamable",
+      url: "https://qiye.aliyun.com/mcp/streamable/",
       authRequired: true,
       serverName: "阿里企业邮箱",
     },

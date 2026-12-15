@@ -17,6 +17,7 @@ export interface McpServerConfig {
   oauthClientId?: string;
   oauthClientSecret?: string;
   oauthScopes?: string;
+  oauthCallbackPort?: number | null;
   hasOAuthClientSecret?: boolean;
   hasAuthToken?: boolean;
   hasOAuthToken?: boolean;
@@ -26,6 +27,19 @@ export interface McpServerConfig {
 }
 
 export const TENCENT_LOCATION_MCP_URL = "https://mcp.map.qq.com/sse";
+export const DEFAULT_STATIC_OAUTH_CALLBACK_PORT = 38472;
+
+export function normalizeOAuthCallbackPort(raw: unknown): number | undefined {
+  if (raw === undefined || raw === null || raw === "") return undefined;
+  const num = Number(raw);
+  if (!Number.isInteger(num) || num < 1024 || num > 65535) return undefined;
+  return num;
+}
+
+export function buildStaticOAuthCallbackUrl(port?: number): string {
+  const effectivePort = normalizeOAuthCallbackPort(port) ?? DEFAULT_STATIC_OAUTH_CALLBACK_PORT;
+  return `http://127.0.0.1:${effectivePort}/oauth/callback`;
+}
 
 export function tencentLocationEndpoint(url?: string): URL | null {
   const endpoint = URL.parse(url ?? "");

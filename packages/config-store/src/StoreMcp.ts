@@ -1,6 +1,10 @@
 import { randomUUID } from "node:crypto";
 import { writeStateJson } from "../../shared/src/StateFiles.js";
-import type { McpServerConfig, PluginManifest } from "../../shared/src/Types.js";
+import {
+  normalizeOAuthCallbackPort,
+  type McpServerConfig,
+  type PluginManifest,
+} from "../../shared/src/Types.js";
 import {
   canRenew,
   grantIdentity,
@@ -124,16 +128,14 @@ async function findMcpAuthTarget(ctx: StoreMcpContext, id: string, includeHeader
         : config.oauthClientSecret
       : undefined;
   const oauthScopes = config?.oauthScopes?.trim() || undefined;
-  return { url, resourceHeaders, oauthClientId, oauthClientSecret, oauthScopes };
+  const oauthCallbackPort = normalizeOAuthCallbackPort(config?.oauthCallbackPort);
+  return { url, resourceHeaders, oauthClientId, oauthClientSecret, oauthScopes, oauthCallbackPort };
 }
 
 export function getMcpAuthBindingOp(ctx: StoreMcpContext, id: string): Promise<McpAuthBinding> {
   return ctx.serialize(async () => {
-    const { url, resourceHeaders, oauthClientId, oauthClientSecret, oauthScopes } = await findMcpAuthTarget(
-      ctx,
-      id,
-      true
-    );
+    const { url, resourceHeaders, oauthClientId, oauthClientSecret, oauthScopes, oauthCallbackPort } =
+      await findMcpAuthTarget(ctx, id, true);
     const tokens = await readMcpTokens(ctx.mcpTokensPath);
     const saved = tokens[id];
     const binding = { url, generation: randomUUID() };
@@ -146,6 +148,7 @@ export function getMcpAuthBindingOp(ctx: StoreMcpContext, id: string): Promise<M
       ...(oauthClientId ? { oauthClientId } : {}),
       ...(oauthClientSecret ? { oauthClientSecret } : {}),
       ...(oauthScopes ? { oauthScopes } : {}),
+      ...(oauthCallbackPort ? { oauthCallbackPort } : {}),
     };
   });
 }
@@ -338,6 +341,7 @@ export async function readRegisteredMcpServersOp(
     const reveal = mode === "connection" || selected(id, "user");
     const oauthClientId = cfg.oauthClientId?.trim() || undefined;
     const oauthScopes = cfg.oauthScopes?.trim() || undefined;
+    const oauthCallbackPort = normalizeOAuthCallbackPort(cfg.oauthCallbackPort);
     const hasOAuthClientSecret = Boolean(cfg.oauthClientSecret);
     const oauthClientSecret = cfg.oauthClientSecret
       ? reveal
@@ -357,6 +361,7 @@ export async function readRegisteredMcpServersOp(
       ...(oauthClientId ? { oauthClientId } : {}),
       ...(oauthClientSecret ? { oauthClientSecret } : {}),
       ...(oauthScopes ? { oauthScopes } : {}),
+      ...(oauthCallbackPort ? { oauthCallbackPort } : {}),
       ...(hasOAuthClientSecret ? { hasOAuthClientSecret: true } : {}),
       env: (reveal ? decryptRecord(ctx.secretCodec, cfg.env) : maskRecord(cfg.env)) ?? {},
       enabled: cfg.enabled !== false,
@@ -522,13 +527,22 @@ export function writeMcpServerOp(
             ? previous?.oauthScopes?.trim() || undefined
             : undefined
         : undefined;
+    const oauthCallbackPort =
+      server.transport === "http"
+        ? server.oauthCallbackPort !== undefined
+          ? normalizeOAuthCallbackPort(server.oauthCallbackPort)
+          : sameTarget
+            ? normalizeOAuthCallbackPort(previous?.oauthCallbackPort)
+            : undefined
+        : undefined;
     const env = mergeMcpSecrets(ctx.secretCodec, server.env, sameTarget ? previous?.env : undefined);
     const headersChanged = server.transport === "http" && !sameRecord(previous?.headers, headers);
     const oauthClientChanged =
       server.transport === "http" &&
       ((previous?.oauthClientId?.trim() || undefined) !== oauthClientId ||
         (previous?.oauthClientSecret ?? undefined) !== oauthClientSecret ||
-        (previous?.oauthScopes?.trim() || undefined) !== oauthScopes);
+        (previous?.oauthScopes?.trim() || undefined) !== oauthScopes ||
+        normalizeOAuthCallbackPort(previous?.oauthCallbackPort) !== oauthCallbackPort);
     if (!sameTarget || headersChanged || oauthClientChanged)
       await invalidateMcpGrants(ctx.mcpTokensPath, [key]);
     else if (previous?.enabled !== false && server.enabled === false)
@@ -551,6 +565,7 @@ export function writeMcpServerOp(
             ...(oauthClientId ? { oauthClientId } : {}),
             ...(oauthClientSecret ? { oauthClientSecret } : {}),
             ...(oauthScopes ? { oauthScopes } : {}),
+            ...(oauthCallbackPort ? { oauthCallbackPort } : {}),
             httpMode: server.httpMode ?? (sameTarget ? previous?.httpMode : undefined),
           }),
       env,

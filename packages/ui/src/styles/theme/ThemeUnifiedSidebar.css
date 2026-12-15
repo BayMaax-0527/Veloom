@@ -4,6 +4,14 @@
    ========================================================= */
 
 .vl-unified-sidebar {
+  --vl-sidebar-row-px: 10px;
+  --vl-sidebar-icon-size: 15px;
+  --vl-sidebar-icon-gap: 8px;
+  --vl-sidebar-label-indent: calc(
+    var(--vl-sidebar-row-px) +
+    var(--vl-sidebar-icon-size) +
+    var(--vl-sidebar-icon-gap)
+  );
   display: flex;
   flex-direction: column;
   width: 100%;
@@ -162,11 +170,11 @@
 .vl-project-folder-btn {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--vl-sidebar-icon-gap);
   flex: 1;
   min-width: 0;
   min-height: 32px;
-  padding: 4px 10px;
+  padding: 4px var(--vl-sidebar-row-px);
   border-radius: inherit;
   background: transparent;
   color: inherit;
@@ -224,7 +232,7 @@
   display: flex;
   flex-direction: column;
   gap: 2px;
-  padding-left: 14px;
+  padding-left: 0;
   margin-bottom: 4px;
 }
 
@@ -234,14 +242,18 @@
 
 .vl-project-sessions-tree .vl-session-open {
   min-height: 32px;
-  padding: 4px 10px;
+  padding: 4px var(--vl-sidebar-row-px) 4px var(--vl-sidebar-label-indent);
   font-size: var(--vl-text-sm);
   line-height: 19px;
 }
 
 .vl-project-sessions-tree .vl-sidebar-group {
-  padding: 4px 8px 4px 10px;
+  padding: 4px 8px 4px var(--vl-sidebar-label-indent);
   font-size: var(--vl-text-2xs);
+}
+
+.vl-project-sessions-tree .vl-sidebar-empty {
+  padding: 8px var(--vl-sidebar-row-px) 8px var(--vl-sidebar-label-indent);
 }
 
 .vl-session-spinner {

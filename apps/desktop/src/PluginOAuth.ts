@@ -220,7 +220,7 @@ export async function discoverRemoteMcpOAuth(
       endpoint.origin + "/.well-known/oauth-protected-resource",
     ].filter((url): url is string => !!url)
   );
-  let issuer = endpoint.origin;
+  let issuers: string[] = [endpoint.origin];
   let resource = endpoint.href;
   let scopes: string[] = [];
   let foundProtectedMetadata = false;
@@ -244,7 +244,16 @@ export async function discoverRemoteMcpOAuth(
         return { requiresAuth: true, oauth: null, detail: "认证元数据与登记的 MCP 资源不匹配" };
       }
       if (!Array.isArray(doc.authorization_servers) || !doc.authorization_servers.length) continue;
-      issuer = oauthUrl(doc.authorization_servers[0], endpoint).href;
+      const validIssuers: string[] = [];
+      for (const candidateIssuer of doc.authorization_servers) {
+        try {
+          validIssuers.push(oauthUrl(candidateIssuer, endpoint).href);
+        } catch {
+          // skip invalid issuer entries while trying remaining authorization servers
+        }
+      }
+      if (!validIssuers.length) continue;
+      issuers = Array.from(new Set(validIssuers));
       resource = doc.resource;
       scopes = Array.isArray(doc.scopes_supported)
         ? doc.scopes_supported.filter((s): s is string => typeof s === "string")
@@ -268,48 +277,50 @@ export async function discoverRemoteMcpOAuth(
   let missingRegistration = false;
   let staticOAuth: Omit<OAuthDiscoveryResult, "registrationEndpoint"> | undefined;
   const staticClientId = options?.staticClientId?.trim() || "";
-  for (const candidate of buildDiscoveryUrls(issuer)) {
-    try {
-      const res = await request(
-        fetchImpl,
-        candidate.url,
-        { headers: { Accept: "application/json" } },
-        signal
-      );
-      if (!res.ok) {
-        await res.body?.cancel();
-        continue;
-      }
-      const doc = await jsonResponse(res);
-      if (oauthUrl(doc.issuer, endpoint).href !== new URL(issuer).href) continue;
-      if (
-        Array.isArray(doc.code_challenge_methods_supported) &&
-        !doc.code_challenge_methods_supported.includes("S256")
-      )
-        continue;
-      const authorizationEndpoint = oauthUrl(doc.authorization_endpoint, endpoint).href;
-      const tokenEndpoint = oauthUrl(doc.token_endpoint, endpoint).href;
-      const scopesSupported = challenge.scope ? challenge.scope.split(/\s+/).filter(Boolean) : scopes;
-      if (!doc.registration_endpoint) {
-        const candidateOAuth = { authorizationEndpoint, tokenEndpoint, scopesSupported, resource };
-        if (staticClientId) {
-          return { requiresAuth: true, oauth: candidateOAuth };
+  for (const issuer of issuers) {
+    for (const candidate of buildDiscoveryUrls(issuer)) {
+      try {
+        const res = await request(
+          fetchImpl,
+          candidate.url,
+          { headers: { Accept: "application/json" } },
+          signal
+        );
+        if (!res.ok) {
+          await res.body?.cancel();
+          continue;
         }
-        missingRegistration = true;
-        staticOAuth = candidateOAuth;
-        continue;
+        const doc = await jsonResponse(res);
+        if (oauthUrl(doc.issuer, endpoint).href !== new URL(issuer).href) continue;
+        if (
+          Array.isArray(doc.code_challenge_methods_supported) &&
+          !doc.code_challenge_methods_supported.includes("S256")
+        )
+          continue;
+        const authorizationEndpoint = oauthUrl(doc.authorization_endpoint, endpoint).href;
+        const tokenEndpoint = oauthUrl(doc.token_endpoint, endpoint).href;
+        const scopesSupported = challenge.scope ? challenge.scope.split(/\s+/).filter(Boolean) : scopes;
+        if (!doc.registration_endpoint) {
+          const candidateOAuth = { authorizationEndpoint, tokenEndpoint, scopesSupported, resource };
+          if (!staticOAuth) staticOAuth = candidateOAuth;
+          missingRegistration = true;
+          continue;
+        }
+        const oauth: OAuthDiscoveryResult = {
+          authorizationEndpoint,
+          tokenEndpoint,
+          registrationEndpoint: oauthUrl(doc.registration_endpoint, endpoint).href,
+          scopesSupported,
+          resource,
+        };
+        return { requiresAuth: true, oauth };
+      } catch {
+        signal?.throwIfAborted();
       }
-      const oauth: OAuthDiscoveryResult = {
-        authorizationEndpoint,
-        tokenEndpoint,
-        registrationEndpoint: oauthUrl(doc.registration_endpoint, endpoint).href,
-        scopesSupported,
-        resource,
-      };
-      return { requiresAuth: true, oauth };
-    } catch {
-      signal?.throwIfAborted();
     }
+  }
+  if (staticClientId && staticOAuth) {
+    return { requiresAuth: true, oauth: staticOAuth };
   }
   return {
     requiresAuth: true,
@@ -447,18 +458,27 @@ export async function refreshRemoteMcpGrant(
   }
 }
 
+export function findMissingStdioEnvKeys(env?: Record<string, string>): string[] {
+  if (!env) return [];
+  return Object.entries(env)
+    .filter(([, value]) => !String(value ?? "").trim())
+    .map(([key]) => key);
+}
+
 /**
  * Classifies an HTTP Remote MCP server's auth readiness from its connection test and RFC 9728 metadata.
- * Prevents false "ready" states on servers (such as Google Workspace MCPs) that allow anonymous
- * `initialize` / `tools/list` while requiring OAuth 2.1 tokens on tool execution.
+ * Prevents false "ready" states on servers (such as Google Workspace or Shopify MCPs) that allow anonymous
+ * `initialize` / `tools/list` while requiring OAuth 2.1 tokens on tool execution, while keeping genuinely
+ * anonymous-capable optional-auth servers (such as Context7) ready with an optional login entry.
  */
 export async function probeHttpMcpAuthState(params: {
   pluginKey: string;
   target: McpServerConfig;
   tested: McpTestResult;
   fetchImpl: typeof fetch;
+  authOptional?: boolean;
 }): Promise<PluginAuthProbeResult> {
-  const { pluginKey, target, tested, fetchImpl } = params;
+  const { pluginKey, target, tested, fetchImpl, authOptional } = params;
   const url = target.url ?? "";
   const hasCredentials = Boolean(
     target.hasAuthToken ||
@@ -484,6 +504,16 @@ export async function probeHttpMcpAuthState(params: {
         pluginKey,
         state: "ready",
         detail: `已连接，可用工具 ${tested.tools.length} 项（${tested.latencyMs}ms）`,
+      };
+    }
+    if (authOptional) {
+      return {
+        pluginKey,
+        state: "ready",
+        detail: `已连接，可用工具 ${tested.tools.length} 项（支持登录账号提升额度）`,
+        authUrl: disc.oauth?.authorizationEndpoint ?? disc.staticOAuth?.authorizationEndpoint,
+        canOpenLoginWindow: Boolean(disc.oauth),
+        oauthScopesSupported: disc.oauth?.scopesSupported ?? disc.staticOAuth?.scopesSupported,
       };
     }
     if (disc.oauth) {
@@ -512,11 +542,20 @@ export async function probeHttpMcpAuthState(params: {
   const disc = await discoverRemoteMcpOAuth(url, fetchImpl, undefined, target.headers, {
     staticClientId: target.oauthClientId,
   });
-  if (disc.unavailable) return { pluginKey, state: "error", detail: disc.detail };
+  if (disc.unavailable) {
+    return {
+      pluginKey,
+      state: "needs_config",
+      detail: "服务返回未授权（401/403），未发现可用 OAuth 元数据，请在「配置」中填写 Authorization 请求头。",
+      canOpenLoginWindow: false,
+    };
+  }
   return {
     pluginKey,
     state: disc.oauth ? "needs_login" : "needs_config",
-    detail: disc.detail || "请核对该服务要求的授权或请求头",
+    detail:
+      disc.detail ||
+      (disc.oauth ? "请点击「登录」通过系统浏览器完成账号授权。" : "请核对该服务要求的授权或请求头"),
     authUrl: disc.oauth?.authorizationEndpoint ?? disc.staticOAuth?.authorizationEndpoint,
     canOpenLoginWindow: Boolean(disc.oauth),
     requiresOAuthClientConfig: Boolean(!disc.oauth && disc.staticOAuth),

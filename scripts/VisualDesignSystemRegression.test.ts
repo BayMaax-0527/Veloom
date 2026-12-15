@@ -115,4 +115,15 @@ test("Unified edge-to-edge disclosure styles and Space/RightCatalog category SSO
   assert.match(catalogSrc, /\bclassifyFileEntry\b/);
   assert.match(catalogSrc, /\bSPACE_FILE_CATEGORIES\b/);
   assert.doesNotMatch(catalogSrc, /const\s+OFFICE_EXTS\s*=/);
+
+  const sidebarCss = readFileSync(
+    join(repoRoot, "packages/ui/src/styles/theme/ThemeUnifiedSidebar.css"),
+    "utf8"
+  );
+  assert.match(sidebarCss, /--vl-sidebar-label-indent:\s*calc\(/);
+  assert.match(sidebarCss, /\.vl-project-sessions-tree\s*\{[^}]*padding-left:\s*0;/s);
+  assert.match(
+    sidebarCss,
+    /\.vl-project-sessions-tree\s+\.vl-session-open\s*\{[^}]*var\(--vl-sidebar-label-indent\)/s
+  );
 });
