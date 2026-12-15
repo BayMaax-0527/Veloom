@@ -18,8 +18,29 @@
     margin: 0;
     scroll-margin-top: 16px;
   }
-  .lc-delivery-heading h3:focus {
+  .lc-delivery-heading h3:focus,
+  .lc-task-delivery .vl-dialog-title:focus {
     outline: none;
+  }
+  .lc-modal-head-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    flex-shrink: 0;
+  }
+  .lc-delivery .lc-delivery-meta {
+    gap: 6px 12px;
+    min-height: 24px;
+  }
+  .lc-delivery-meta > small {
+    flex: 1 1 auto;
+  }
+  .lc-delivery .lc-delivery-back {
+    height: 24px;
+    padding: 0 6px;
+    gap: 2px;
+    margin-inline-end: -6px;
+    flex-shrink: 0;
   }
   .lc-delivery svg {
     flex-shrink: 0;
@@ -151,21 +172,20 @@
   }
   .lc-delivery-copy:has(del) {
     padding: 0;
+    overflow: hidden;
   }
   .lc-delivery-copy del,
   .lc-delivery-copy ins {
     display: block;
     text-decoration: none;
-    padding: 8px 12px;
+    padding: 10px 14px;
   }
   .lc-delivery-copy del {
     background: var(--vl-diff-del-bg);
-    box-shadow: inset 2.5px 0 0 var(--vl-diff-del-marker);
     border-radius: var(--vl-radius-sm) var(--vl-radius-sm) 0 0;
   }
   .lc-delivery-copy ins {
     background: var(--vl-diff-add-bg);
-    box-shadow: inset 2.5px 0 0 var(--vl-diff-add-marker);
     border-radius: 0 0 var(--vl-radius-sm) var(--vl-radius-sm);
   }
   .lc-delivery-fields {

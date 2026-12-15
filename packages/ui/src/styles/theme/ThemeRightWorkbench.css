@@ -122,12 +122,18 @@
 }
 
 .rp-tab:hover {
-  background: var(--vl-hover);
+  background: color-mix(in srgb, var(--vl-nav-active) 55%, transparent);
   color: var(--vl-ink);
 }
 
-.rp-tab.active {
-  background: var(--vl-selected);
+.rp-tab:focus-visible {
+  outline: 2px solid var(--vl-focus-ring);
+  outline-offset: -2px;
+}
+
+.rp-tab.active,
+.rp-tab.active:hover {
+  background: var(--vl-nav-active);
   color: var(--vl-ink);
   font-weight: 500;
 }
