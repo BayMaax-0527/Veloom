@@ -1,18 +1,17 @@
 import type React from "react";
-import { useEffect, useState } from "react";
-import { Copy, Loader2, LogIn, RefreshCw, Terminal } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { Loader2, LogIn, RefreshCw, Terminal } from "lucide-react";
 import {
   BUILTIN_CALENDAR_PLUGIN_ID,
   BUILTIN_MAIL_PLUGIN_ID,
-  DEFAULT_STATIC_OAUTH_CALLBACK_PORT,
-  buildStaticOAuthCallbackUrl,
   normalizeOAuthCallbackPort,
   type CliProbeResult,
   type McpTestResult,
   type PluginAuthProbeResult,
-} from "../../../shared/src/Types.js";
+} from "@veloom/shared";
 import { OfficeConnectorsPanel } from "./OfficeConnectorsPanel.js";
 import { saveBeforeLoomScopeChange } from "./LoomEditorSaves.js";
+import { PluginsHttpMcpAuthFields, PluginsStdioMcpAuthFields } from "./PluginsMcpAuthFields.js";
 import type { InstalledPluginEntry, PluginsNavView } from "./PluginsSidebar.js";
 import { readArgs } from "./PluginPresentation.js";
 import { errorMessage, formatKeyValueLines, parseKeyValueLines } from "./PluginsWorkbenchHelpers.js";
@@ -53,20 +52,21 @@ export function PluginsWorkbenchDetailConfig({
   showNotice,
   onReloadExtensions,
 }: PluginsWorkbenchDetailConfigProps) {
-  // MCP live test & inline edit
   const [testingMcpId, setTestingMcpId] = useState<string | null>(null);
+  const [importingGhCli, setImportingGhCli] = useState(false);
   const [mcpTestResult, setMcpTestResult] = useState<McpTestResult | null>(null);
   const [inlineMcpUrl, setInlineMcpUrl] = useState("");
+  const [bearerTokenDraft, setBearerTokenDraft] = useState("");
   const [inlineMcpCommand, setInlineMcpCommand] = useState("");
   const [inlineMcpArgs, setInlineMcpArgs] = useState("");
-  const [inlineMcpEnv, setInlineMcpEnv] = useState("");
+  const [structuredEnvValues, setStructuredEnvValues] = useState<Record<string, string>>({});
+  const [extraMcpEnv, setExtraMcpEnv] = useState("");
   const [inlineMcpHeaders, setInlineMcpHeaders] = useState("");
   const [inlineOAuthClientId, setInlineOAuthClientId] = useState("");
   const [inlineOAuthClientSecret, setInlineOAuthClientSecret] = useState("");
   const [inlineOAuthScopes, setInlineOAuthScopes] = useState("");
   const [inlineOAuthCallbackPort, setInlineOAuthCallbackPort] = useState("");
 
-  // Generic CLI probe/edit & declarative settingsSchema state
   const [cliProbe, setCliProbe] = useState<CliProbeResult | null>(null);
   const [cliEditCommand, setCliEditCommand] = useState("");
   const [cliEditVersionArgs, setCliEditVersionArgs] = useState('["--version"]');
@@ -74,9 +74,23 @@ export function PluginsWorkbenchDetailConfig({
   const [cliEditInstructions, setCliEditInstructions] = useState("");
   const [settingDrafts, setSettingDrafts] = useState<Record<string, string>>({});
 
+  const structuredEnvKeys = useMemo<string[]>(() => {
+    if (entry.mcpServer?.transport !== "stdio") return [];
+    const specKeys =
+      entry.marketplaceItem?.installSpec.kind === "mcp_stdio"
+        ? (entry.marketplaceItem.installSpec.envKeys ?? [])
+        : [];
+    const missingKeys = authProbe?.missingConfigKeys ?? [];
+    const merged = Array.from(new Set([...specKeys, ...missingKeys])).filter(Boolean);
+    return merged;
+  }, [entry.mcpServer?.transport, entry.marketplaceItem, authProbe?.missingConfigKeys]);
+
+  const structuredEnvSignature = structuredEnvKeys.join("|");
+
   useEffect(() => {
     setMcpTestResult(null);
     setCliProbe(null);
+    setBearerTokenDraft("");
   }, [entry.key]);
 
   const settingsSignature = JSON.stringify(entry.manifest?.settings ?? {});
@@ -86,18 +100,35 @@ export function PluginsWorkbenchDetailConfig({
   const mcpOAuthCallbackPort = entry.mcpServer?.oauthCallbackPort
     ? String(entry.mcpServer.oauthCallbackPort)
     : "";
+
   useEffect(() => {
     setInlineOAuthClientId(mcpOAuthClientId);
     setInlineOAuthClientSecret(mcpOAuthClientSecret);
     setInlineOAuthScopes(mcpOAuthScopes);
     setInlineOAuthCallbackPort(mcpOAuthCallbackPort);
   }, [mcpOAuthClientId, mcpOAuthClientSecret, mcpOAuthScopes, mcpOAuthCallbackPort]);
+
   useEffect(() => {
+    const keys = structuredEnvSignature ? structuredEnvSignature.split("|") : [];
     if (entry.mcpServer) {
       setInlineMcpUrl(entry.mcpServer.url ?? "");
       setInlineMcpCommand(entry.mcpServer.command ?? "");
       setInlineMcpArgs(JSON.stringify(entry.mcpServer.args ?? []));
-      setInlineMcpEnv(formatKeyValueLines(entry.mcpServer.env, "="));
+      const rawEnv = entry.mcpServer.env ?? {};
+      if (keys.length > 0) {
+        const keySet = new Set(keys);
+        const structured: Record<string, string> = {};
+        const leftover: Record<string, string> = {};
+        for (const k of keys) structured[k] = rawEnv[k] ?? "";
+        for (const [k, v] of Object.entries(rawEnv)) {
+          if (!keySet.has(k)) leftover[k] = v;
+        }
+        setStructuredEnvValues(structured);
+        setExtraMcpEnv(formatKeyValueLines(leftover, "="));
+      } else {
+        setStructuredEnvValues({});
+        setExtraMcpEnv(formatKeyValueLines(rawEnv, "="));
+      }
       setInlineMcpHeaders(formatKeyValueLines(entry.mcpServer.headers, ":"));
     }
     if (entry.manifest?.cli) {
@@ -107,7 +138,7 @@ export function PluginsWorkbenchDetailConfig({
       setCliEditInstructions("");
     }
     setSettingDrafts({ ...(entry.manifest?.settings ?? {}) });
-  }, [entry.key, entry.enabled, settingsSignature]);
+  }, [entry.key, entry.enabled, entry.mcpServer, entry.manifest, settingsSignature, structuredEnvSignature]);
 
   async function preserveLoomEdits() {
     if (await saveBeforeLoomScopeChange()) return true;
@@ -125,6 +156,33 @@ export function PluginsWorkbenchDetailConfig({
     if (srv.transport === "http" && trimmedPort && !parsedPort) {
       throw new Error("OAuth 回调端口必须为 1024–65535 之间的整数。");
     }
+
+    let finalHeaders: Record<string, string> | undefined;
+    if (srv.transport === "http") {
+      finalHeaders = { ...(parseKeyValueLines(inlineMcpHeaders, ":") ?? {}) };
+      const rawBearer = bearerTokenDraft.trim();
+      if (rawBearer) {
+        for (const k of Object.keys(finalHeaders)) {
+          if (k.toLowerCase() === "authorization") delete finalHeaders[k];
+        }
+        const normalizedAuth = /^bearer\s+/i.test(rawBearer) ? rawBearer : `Bearer ${rawBearer}`;
+        finalHeaders.Authorization = normalizedAuth;
+      }
+    }
+
+    let finalEnv: Record<string, string> | undefined;
+    if (srv.transport === "stdio") {
+      const parsedExtra = parseKeyValueLines(extraMcpEnv, "=") ?? {};
+      if (structuredEnvKeys.length > 0) {
+        finalEnv = { ...parsedExtra };
+        for (const key of structuredEnvKeys) {
+          finalEnv[key] = (structuredEnvValues[key] ?? "").trim();
+        }
+      } else {
+        finalEnv = parsedExtra;
+      }
+    }
+
     invalidateAuth(entry.key);
     await window.veloom.extensions.upsertMcpServer({
       id: srv.id,
@@ -132,23 +190,24 @@ export function PluginsWorkbenchDetailConfig({
       transport: srv.transport,
       httpMode: srv.httpMode,
       url: srv.transport === "http" ? inlineMcpUrl.trim() : undefined,
-      headers: srv.transport === "http" ? (parseKeyValueLines(inlineMcpHeaders, ":") ?? {}) : undefined,
+      headers: finalHeaders,
       oauthClientId: srv.transport === "http" ? inlineOAuthClientId.trim() : undefined,
       oauthClientSecret: srv.transport === "http" ? inlineOAuthClientSecret.trim() : undefined,
       oauthScopes: srv.transport === "http" ? inlineOAuthScopes.trim() : undefined,
       oauthCallbackPort: srv.transport === "http" ? (parsedPort ?? null) : undefined,
       command: srv.transport === "stdio" ? inlineMcpCommand.trim() : undefined,
       args: srv.transport === "stdio" ? args : undefined,
-      env: srv.transport === "stdio" ? (parseKeyValueLines(inlineMcpEnv, "=") ?? {}) : undefined,
+      env: finalEnv,
       enabled: srv.enabled,
     });
+    setBearerTokenDraft("");
     await onReloadExtensions();
     return true;
   }
 
   async function handleSaveInlineMcp() {
     if (!(await persistInlineMcp())) return;
-    showNotice(`已保存 MCP「${entry.displayName}」配置，正在复检连接…`);
+    showNotice(`已保存「${entry.displayName}」连接配置，正在复检连接…`);
     recheckWithSavedConfig(entry.key);
   }
 
@@ -158,6 +217,27 @@ export function PluginsWorkbenchDetailConfig({
       await onOpenLogin(true);
     } else {
       recheckWithSavedConfig(entry.key);
+    }
+  }
+
+  async function handleImportGithubCliToken() {
+    if (!entry.mcpServer) return;
+    if (!(await preserveLoomEdits())) return;
+    setImportingGhCli(true);
+    try {
+      invalidateAuth(entry.key);
+      const res = await window.veloom.extensions.importLocalCliTokenToMcp(entry.mcpServer.id);
+      if (!res.ok) {
+        showNotice(res.error || "未能从本机 GitHub CLI 导入授权凭据", "error");
+        return;
+      }
+      await onReloadExtensions();
+      recheckWithSavedConfig(entry.key);
+      showNotice(`已同步本机 GitHub CLI 登录态，「${entry.displayName}」已就绪。`);
+    } catch (err) {
+      showNotice(errorMessage(err), "error");
+    } finally {
+      setImportingGhCli(false);
     }
   }
 
@@ -204,177 +284,91 @@ export function PluginsWorkbenchDetailConfig({
 
   const settingsSchema = entry.manifest?.settingsSchema ?? [];
   const senseSources = entry.manifest?.senseSources ?? [];
+  const canSaveAndOAuthLogin = Boolean(
+    entry.mcpServer?.transport === "http" &&
+      onOpenLogin &&
+      !bearerTokenDraft.trim() &&
+      (Boolean(inlineOAuthClientId.trim()) ||
+        Boolean(authProbe?.canOpenLoginWindow) ||
+        Boolean(entry.mcpServer.hasOAuthToken))
+  );
 
   return (
     <div className="vl-detail-config-card">
       {entry.mcpServer && (
         <div className="vl-detail-config-form">
-          <h3>MCP 连接配置</h3>
+          <h3>MCP 连接与授权</h3>
           <p className="vl-field-hint">连接成功不代表工具适用于脉络。{loomReadHint}</p>
           {entry.mcpServer.transport === "http" ? (
-            <>
-              <label className="vl-field">
-                <span>Remote MCP URL</span>
-                <input
-                  type="url"
-                  value={inlineMcpUrl}
-                  onChange={(e) => setInlineMcpUrl(e.target.value)}
-                  placeholder="https://mcp.example.com/mcp"
-                />
-              </label>
-              <label className="vl-field">
-                <span>
-                  OAuth Client ID（GitHub / Slack / Zoom / Shopify / Google 等未开放动态注册的服务必填）
-                </span>
-                <input
-                  type="text"
-                  value={inlineOAuthClientId}
-                  onChange={(e) => setInlineOAuthClientId(e.target.value)}
-                  placeholder="填写应用 OAuth Client ID"
-                />
-              </label>
-              <label className="vl-field">
-                <span>OAuth Client Secret（可选，服务要求时填写，加密保存）</span>
-                <input
-                  type="password"
-                  value={inlineOAuthClientSecret}
-                  onChange={(e) => setInlineOAuthClientSecret(e.target.value)}
-                  placeholder="保留掩码、填写新值或清空移除"
-                />
-              </label>
-              <label className="vl-field">
-                <span>OAuth 回调地址（在对应服务商 OAuth 应用中登记此 Redirect URI）</span>
-                <div className="vl-detail-config-row">
-                  <input
-                    type="text"
-                    readOnly
-                    value={buildStaticOAuthCallbackUrl(normalizeOAuthCallbackPort(inlineOAuthCallbackPort))}
-                  />
-                  <button
-                    type="button"
-                    className="vl-mp-secondary-btn"
-                    onClick={() => {
-                      const uri = buildStaticOAuthCallbackUrl(
-                        normalizeOAuthCallbackPort(inlineOAuthCallbackPort)
-                      );
-                      void navigator.clipboard
-                        .writeText(uri)
-                        .then(() => showNotice(`已复制回调地址：${uri}`))
-                        .catch(() => showNotice("复制失败，请手动复制回调地址", "error"));
-                    }}
-                  >
-                    <Copy size={13} />
-                    <span>复制</span>
-                  </button>
-                </div>
-              </label>
-              <label className="vl-field">
-                <span>
-                  OAuth 回调端口（可选，默认 {DEFAULT_STATIC_OAUTH_CALLBACK_PORT}，端口冲突时可修改）
-                </span>
-                <input
-                  type="number"
-                  min={1024}
-                  max={65535}
-                  value={inlineOAuthCallbackPort}
-                  onChange={(e) => setInlineOAuthCallbackPort(e.target.value)}
-                  placeholder={String(DEFAULT_STATIC_OAUTH_CALLBACK_PORT)}
-                />
-              </label>
-              <label className="vl-field">
-                <span>OAuth Scopes（可选，空格分隔，留空自动使用服务声明）</span>
-                <input
-                  type="text"
-                  value={inlineOAuthScopes}
-                  onChange={(e) => setInlineOAuthScopes(e.target.value)}
-                  placeholder={
-                    authProbe?.oauthScopesSupported?.slice(0, 2).join(" ") || "留空自动使用服务声明的权限范围"
-                  }
-                />
-              </label>
-              {(authProbe?.requiresOAuthClientConfig ||
-                /(?:^|\.)googleapis\.com$/i.test(URL.parse(inlineMcpUrl.trim())?.hostname ?? "")) && (
-                <p className="vl-field-hint">
-                  该服务未开放 OAuth 动态客户端注册：请在服务商开发者后台创建 OAuth
-                  应用并登记上方回调地址，填入 Client ID（及可选 Client
-                  Secret）后点击「保存并登录」通过系统浏览器授权；若服务支持 PAT / API
-                  Token，也可直接在下方请求头填写 Authorization: Bearer &lt;token&gt;。
-                  {/(?:^|\.)googleapis\.com$/i.test(URL.parse(inlineMcpUrl.trim())?.hostname ?? "") &&
-                    "（Google 邮箱如需免配置快速收发，也可直接使用「通用 → 邮箱」连接器通过 IMAP/SMTP 接入。）"}
-                </p>
-              )}
-              <label className="vl-field">
-                <span>请求头（每行 Header: Value；保留掩码、填写新值或删除整行）</span>
-                <textarea
-                  rows={2}
-                  value={inlineMcpHeaders}
-                  onChange={(e) => setInlineMcpHeaders(e.target.value)}
-                  placeholder="Authorization: Bearer your-token"
-                />
-              </label>
-            </>
+            <PluginsHttpMcpAuthFields
+              server={entry.mcpServer}
+              homepageUrl={entry.homepageUrl ?? entry.marketplaceItem?.homepageUrl}
+              authProbe={authProbe}
+              busy={busyKeys.has(entry.key)}
+              loggingIn={loggingIn}
+              importingGhCli={importingGhCli}
+              inlineMcpUrl={inlineMcpUrl}
+              onChangeUrl={setInlineMcpUrl}
+              bearerTokenDraft={bearerTokenDraft}
+              onChangeBearerToken={setBearerTokenDraft}
+              inlineOAuthClientId={inlineOAuthClientId}
+              onChangeOAuthClientId={setInlineOAuthClientId}
+              inlineOAuthClientSecret={inlineOAuthClientSecret}
+              onChangeOAuthClientSecret={setInlineOAuthClientSecret}
+              inlineOAuthScopes={inlineOAuthScopes}
+              onChangeOAuthScopes={setInlineOAuthScopes}
+              inlineOAuthCallbackPort={inlineOAuthCallbackPort}
+              onChangeOAuthCallbackPort={setInlineOAuthCallbackPort}
+              inlineMcpHeaders={inlineMcpHeaders}
+              onChangeHeaders={setInlineMcpHeaders}
+              onOpenBrowserLogin={
+                onOpenLogin ? () => void runAction(entry.key, () => onOpenLogin(true)) : undefined
+              }
+              onImportGithubCliToken={() => void runAction(entry.key, handleImportGithubCliToken)}
+              onOpenExternalUrl={(url) => void window.veloom.files.openExternalUrl(url)}
+              onCopyCallbackUri={(uri) => {
+                void navigator.clipboard
+                  .writeText(uri)
+                  .then(() => showNotice(`已复制回调地址：${uri}`))
+                  .catch(() => showNotice("复制失败，请手动复制回调地址", "error"));
+              }}
+            />
           ) : (
-            <>
-              <label className="vl-field">
-                <span>启动命令</span>
-                <input
-                  type="text"
-                  value={inlineMcpCommand}
-                  onChange={(e) => setInlineMcpCommand(e.target.value)}
-                  placeholder="npx"
-                />
-              </label>
-              <label className="vl-field">
-                <span>参数（JSON 字符串数组）</span>
-                <input
-                  type="text"
-                  value={inlineMcpArgs}
-                  onChange={(e) => setInlineMcpArgs(e.target.value)}
-                  placeholder={'["-y", "@modelcontextprotocol/server-filesystem"]'}
-                />
-              </label>
-              <label className="vl-field">
-                <span>环境变量（每行 KEY=VALUE；保留掩码、填写新值或删除整行）</span>
-                <textarea
-                  rows={3}
-                  value={inlineMcpEnv}
-                  onChange={(e) => setInlineMcpEnv(e.target.value)}
-                  placeholder="API_KEY=..."
-                />
-              </label>
-            </>
+            <PluginsStdioMcpAuthFields
+              structuredKeys={structuredEnvKeys}
+              structuredValues={structuredEnvValues}
+              onChangeStructuredKey={(key, val) =>
+                setStructuredEnvValues((prev) => ({ ...prev, [key]: val }))
+              }
+              homepageUrl={entry.homepageUrl ?? entry.marketplaceItem?.homepageUrl}
+              inlineMcpCommand={inlineMcpCommand}
+              onChangeCommand={setInlineMcpCommand}
+              inlineMcpArgs={inlineMcpArgs}
+              onChangeArgs={setInlineMcpArgs}
+              extraMcpEnv={extraMcpEnv}
+              onChangeExtraEnv={setExtraMcpEnv}
+              onOpenExternalUrl={(url) => void window.veloom.files.openExternalUrl(url)}
+            />
           )}
           <div className="vl-detail-config-actions">
-            {entry.mcpServer.transport === "http" &&
-              onOpenLogin &&
-              (Boolean(inlineOAuthClientId.trim()) ||
-                Boolean(authProbe?.canOpenLoginWindow) ||
-                Boolean(entry.mcpServer.hasOAuthToken)) && (
-                <button
-                  type="button"
-                  className="vl-mp-primary-btn"
-                  disabled={busyKeys.has(entry.key) || loggingIn}
-                  onClick={() => void runAction(entry.key, handleSaveAndLoginMcp)}
-                >
-                  {loggingIn ? <Loader2 size={13} className="spin" /> : <LogIn size={13} />}
-                  <span>{loggingIn ? "等待登录…" : "保存并登录"}</span>
-                </button>
-              )}
+            {canSaveAndOAuthLogin && (
+              <button
+                type="button"
+                className="vl-mp-primary-btn"
+                disabled={busyKeys.has(entry.key) || loggingIn}
+                onClick={() => void runAction(entry.key, handleSaveAndLoginMcp)}
+              >
+                {loggingIn ? <Loader2 size={13} className="spin" /> : <LogIn size={13} />}
+                <span>{loggingIn ? "等待浏览器授权…" : "保存并在默认浏览器登录"}</span>
+              </button>
+            )}
             <button
               type="button"
-              className={
-                entry.mcpServer.transport === "http" &&
-                onOpenLogin &&
-                (Boolean(inlineOAuthClientId.trim()) ||
-                  Boolean(authProbe?.canOpenLoginWindow) ||
-                  Boolean(entry.mcpServer.hasOAuthToken))
-                  ? "vl-mp-secondary-btn"
-                  : "vl-mp-primary-btn"
-              }
+              className={canSaveAndOAuthLogin ? "vl-mp-secondary-btn" : "vl-mp-primary-btn"}
               disabled={busyKeys.has(entry.key)}
               onClick={() => void runAction(entry.key, handleSaveInlineMcp)}
             >
-              保存配置
+              {bearerTokenDraft.trim() ? "保存令牌并连接" : "保存配置"}
             </button>
             <button
               type="button"
@@ -504,52 +498,28 @@ export function PluginsWorkbenchDetailConfig({
         ) : (
           <div className="vl-detail-config-form">
             <h3>{entry.manifest.cli.hint || "官方 CLI 连接器配置"}</h3>
-            <label className="vl-field">
-              <span>可执行路径 / 命令</span>
-              <div className="vl-field-inline">
-                <input
-                  type="text"
-                  value={cliEditCommand}
-                  onChange={(e) => setCliEditCommand(e.target.value)}
-                  placeholder={entry.manifest.cli.command}
-                />
+
+            {Boolean(entry.manifest.cli.loginArgs?.length) && onOpenLogin && (
+              <div className="vl-detail-browser-auth-callout">
+                <div className="vl-detail-browser-auth-copy">
+                  <strong>默认浏览器扫码 / 账号授权</strong>
+                  <span>点击右侧按钮将自动调用官方 CLI 拉起你的系统默认浏览器完成登录或切换组织账号。</span>
+                </div>
                 <button
                   type="button"
                   className="vl-mp-primary-btn"
-                  disabled={busyKeys.has(entry.key)}
-                  onClick={() =>
-                    void runAction(entry.key, async () => {
-                      if (senseSources.length && !(await preserveLoomEdits())) return;
-                      invalidateAuth(entry.key);
-                      await window.veloom.extensions.updatePluginSetting(
-                        entry.manifest!.id,
-                        "cliCommand",
-                        cliEditCommand.trim() || entry.manifest!.cli!.command
-                      );
-                      await onReloadExtensions();
-                      recheckWithSavedConfig(entry.key);
-                      showNotice(`已保存「${entry.displayName}」CLI 路径并重新探测。`);
-                    })
-                  }
+                  disabled={!entry.enabled || busyKeys.has(entry.key) || Boolean(loggingIn)}
+                  onClick={() => void runAction(entry.key, () => onOpenLogin(true))}
                 >
-                  保存并探测
+                  {loggingIn ? <Loader2 size={13} className="spin" /> : <LogIn size={13} />}
+                  <span>
+                    {loggingIn
+                      ? "等待浏览器授权…"
+                      : authProbe?.state === "ready"
+                        ? "重新在浏览器登录 / 切换账号"
+                        : "拉起默认浏览器登录"}
+                  </span>
                 </button>
-              </div>
-            </label>
-            {(entry.manifest.cli.installCommand || entry.manifest.cli.loginCommand) && (
-              <div className="vl-detail-config-grid">
-                {entry.manifest.cli.installCommand && (
-                  <label className="vl-field">
-                    <span>官方安装命令</span>
-                    <input type="text" readOnly value={entry.manifest.cli.installCommand} />
-                  </label>
-                )}
-                {entry.manifest.cli.loginCommand && (
-                  <label className="vl-field">
-                    <span>官方登录 / 授权命令</span>
-                    <input type="text" readOnly value={entry.manifest.cli.loginCommand} />
-                  </label>
-                )}
               </div>
             )}
 
@@ -631,33 +601,86 @@ export function PluginsWorkbenchDetailConfig({
               <p className="vl-field-hint">此插件未声明脉络可检查的只读来源。</p>
             )}
 
-            <div className="vl-detail-config-actions">
-              <button
-                type="button"
-                className="vl-mp-secondary-btn"
-                disabled={busyKeys.has("probe-cli")}
-                onClick={() =>
-                  void runAction("probe-cli", async () => {
-                    const started = latestViewRef.current;
-                    const res = await window.veloom.extensions.probeCli(
-                      cliEditCommand.trim() || entry.manifest!.cli!.command,
-                      entry.manifest!.cli!.versionArgs ?? ["--version"]
-                    );
-                    if (latestViewRef.current === started) setCliProbe(res);
-                  })
-                }
-              >
-                <Terminal size={13} />
-                <span>探测命令</span>
-              </button>
-            </div>
-            {cliProbe && (
-              <div className={`vl-detail-test-out ${cliProbe.installed ? "ok" : "err"}`}>
-                {cliProbe.installed
-                  ? `已找到：${cliProbe.cliPath}${cliProbe.version ? ` (${cliProbe.version})` : ""}`
-                  : cliProbe.error || "本机未找到该命令"}
+            <details className="vl-detail-advanced-disclosure">
+              <summary>高级：CLI 可执行路径与终端备用命令</summary>
+              <div className="vl-detail-advanced-body">
+                <label className="vl-field">
+                  <span>可执行路径 / 命令</span>
+                  <div className="vl-field-inline">
+                    <input
+                      type="text"
+                      value={cliEditCommand}
+                      onChange={(e) => setCliEditCommand(e.target.value)}
+                      placeholder={entry.manifest.cli.command}
+                    />
+                    <button
+                      type="button"
+                      className="vl-mp-secondary-btn"
+                      disabled={busyKeys.has(entry.key)}
+                      onClick={() =>
+                        void runAction(entry.key, async () => {
+                          if (senseSources.length && !(await preserveLoomEdits())) return;
+                          invalidateAuth(entry.key);
+                          await window.veloom.extensions.updatePluginSetting(
+                            entry.manifest!.id,
+                            "cliCommand",
+                            cliEditCommand.trim() || entry.manifest!.cli!.command
+                          );
+                          await onReloadExtensions();
+                          recheckWithSavedConfig(entry.key);
+                          showNotice(`已保存「${entry.displayName}」CLI 路径并重新探测。`);
+                        })
+                      }
+                    >
+                      保存路径
+                    </button>
+                  </div>
+                </label>
+                {(entry.manifest.cli.installCommand || entry.manifest.cli.loginCommand) && (
+                  <div className="vl-detail-config-grid">
+                    {entry.manifest.cli.installCommand && (
+                      <label className="vl-field">
+                        <span>官方安装命令</span>
+                        <input type="text" readOnly value={entry.manifest.cli.installCommand} />
+                      </label>
+                    )}
+                    {entry.manifest.cli.loginCommand && (
+                      <label className="vl-field">
+                        <span>终端备用登录命令</span>
+                        <input type="text" readOnly value={entry.manifest.cli.loginCommand} />
+                      </label>
+                    )}
+                  </div>
+                )}
+                <div className="vl-detail-config-actions">
+                  <button
+                    type="button"
+                    className="vl-mp-secondary-btn"
+                    disabled={busyKeys.has("probe-cli")}
+                    onClick={() =>
+                      void runAction("probe-cli", async () => {
+                        const started = latestViewRef.current;
+                        const res = await window.veloom.extensions.probeCli(
+                          cliEditCommand.trim() || entry.manifest!.cli!.command,
+                          entry.manifest!.cli!.versionArgs ?? ["--version"]
+                        );
+                        if (latestViewRef.current === started) setCliProbe(res);
+                      })
+                    }
+                  >
+                    <Terminal size={13} />
+                    <span>探测命令</span>
+                  </button>
+                </div>
+                {cliProbe && (
+                  <div className={`vl-detail-test-out ${cliProbe.installed ? "ok" : "err"}`}>
+                    {cliProbe.installed
+                      ? `已找到：${cliProbe.cliPath}${cliProbe.version ? ` (${cliProbe.version})` : ""}`
+                      : cliProbe.error || "本机未找到该命令"}
+                  </div>
+                )}
               </div>
-            )}
+            </details>
           </div>
         ))}
     </div>

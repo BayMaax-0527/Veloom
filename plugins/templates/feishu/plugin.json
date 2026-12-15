@@ -19,21 +19,41 @@
   ],
   "cli": {
     "command": "lark-cli",
-    "versionArgs": ["--version"],
+    "versionArgs": [
+      "--version"
+    ],
     "hint": "飞书官方 CLI（@larksuite/cli · lark-cli）",
     "installCommand": "npm install -g @larksuite/cli",
     "loginCommand": "lark-cli config init && lark-cli auth login",
     "authProbe": {
-      "statusArgs": ["auth", "status", "--format", "json"],
+      "statusArgs": [
+        "auth",
+        "status",
+        "--format",
+        "json"
+      ],
       "authenticatedPath": "authenticated",
       "loginUrl": "https://open.feishu.cn/"
-    }
+    },
+    "loginArgs": [
+      "auth",
+      "login"
+    ]
   },
   "senseSources": [
     {
       "senseId": "tasks",
       "label": "飞书未完成任务",
-      "argsTemplate": ["task", "+list", "--completed", "false", "--page-token", "{{cursor}}", "--format", "json"],
+      "argsTemplate": [
+        "task",
+        "+list",
+        "--completed",
+        "false",
+        "--page-token",
+        "{{cursor}}",
+        "--format",
+        "json"
+      ],
       "itemsPath": "items|tasks",
       "idPath": "guid|task_id|id",
       "titlePath": "summary|title",
@@ -44,7 +64,16 @@
     {
       "senseId": "calendar_events",
       "label": "飞书近期日程",
-      "argsTemplate": ["calendar", "+agenda", "--start", "{{fromIso}}", "--end", "{{untilIso}}", "--format", "json"],
+      "argsTemplate": [
+        "calendar",
+        "+agenda",
+        "--start",
+        "{{fromIso}}",
+        "--end",
+        "{{untilIso}}",
+        "--format",
+        "json"
+      ],
       "itemsPath": "items|events",
       "idPath": "event_id|id",
       "titlePath": "summary|title",
@@ -55,8 +84,23 @@
     {
       "senseId": "group_messages",
       "label": "飞书授权群聊",
-      "requiredSettings": ["defaultChatId"],
-      "argsTemplate": ["im", "+messages-list", "--chat-id", "{{setting.defaultChatId}}", "--start", "{{fromIso}}", "--end", "{{untilIso}}", "--page-token", "{{cursor}}", "--format", "json"],
+      "requiredSettings": [
+        "defaultChatId"
+      ],
+      "argsTemplate": [
+        "im",
+        "+messages-list",
+        "--chat-id",
+        "{{setting.defaultChatId}}",
+        "--start",
+        "{{fromIso}}",
+        "--end",
+        "{{untilIso}}",
+        "--page-token",
+        "{{cursor}}",
+        "--format",
+        "json"
+      ],
       "itemsPath": "items|messages",
       "idPath": "message_id|id",
       "timePath": "create_time",

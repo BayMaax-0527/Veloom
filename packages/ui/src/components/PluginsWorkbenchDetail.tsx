@@ -6,6 +6,7 @@ import {
   ArrowRight,
   Blocks,
   Check,
+  Copy,
   CheckCircle2,
   ExternalLink,
   FolderOpen,
@@ -30,7 +31,7 @@ import {
   type PluginManifest,
   type ProjectRecord,
   type ProviderInfo,
-} from "../../../shared/src/Types.js";
+} from "@veloom/shared";
 import {
   engineScopeLabel,
   PluginAvatar,
@@ -221,42 +222,31 @@ export function PluginsWorkbenchDetail({
     }
 
     if (effectiveState === "needs_login") {
-      const isMcpOAuth = Boolean(entry.mcpServer);
-      const authHost = URL.parse(probe?.authUrl ?? "")?.hostname ?? "";
-      const embeddedBlocked = authHost === "accounts.google.com" || authHost === "appleid.apple.com";
-      return (
-        <div className="vl-mp-action-cluster">
-          <button
-            type="button"
-            className="vl-mp-primary-btn"
-            title={
-              isMcpOAuth
-                ? "使用系统默认浏览器完成 OAuth 授权（支持已有账号、Google/GitHub 快捷登录与 Passkey），完成后自动回调 Veloom"
-                : undefined
-            }
-            disabled={busyKeys.has(entry.key)}
-            onClick={() => void runAction(entry.key, () => onOpenLogin(entry, isMcpOAuth))}
-          >
-            {isLogging ? <Loader2 size={14} className="spin" /> : <LogIn size={14} />}
-            <span>{isLogging ? "等待登录…" : "登录"}</span>
+      const supportsBrowserLogin =
+        Boolean(entry.mcpServer) ||
+        Boolean(entry.manifest?.cli?.loginArgs?.length) ||
+        Boolean(probe?.canOpenLoginWindow) ||
+        entry.sourceKind === "codex" ||
+        entry.sourceKind === "antigravity";
+      if (!supportsBrowserLogin) {
+        return (
+          <button type="button" className="vl-mp-primary-btn" onClick={onToggleConfigOpen}>
+            <SlidersHorizontal size={14} />
+            <span>配置授权</span>
           </button>
-          {(!isMcpOAuth || !embeddedBlocked) && (
-            <button
-              type="button"
-              className="vl-mp-secondary-btn"
-              title={
-                isMcpOAuth
-                  ? "使用隔离的临时内置窗口完成登录（不共享系统浏览器 Cookie）"
-                  : "如内置窗口被账号服务商限制，可改用系统默认浏览器完成登录，Veloom 仍会自动监测接续"
-              }
-              disabled={busyKeys.has(entry.key)}
-              onClick={() => void runAction(entry.key, () => onOpenLogin(entry, !isMcpOAuth))}
-            >
-              <ExternalLink size={13} />
-              <span>{isMcpOAuth ? "内置窗口" : "浏览器打开"}</span>
-            </button>
-          )}
-        </div>
+        );
+      }
+      return (
+        <button
+          type="button"
+          className="vl-mp-primary-btn"
+          title="直接拉起系统默认浏览器完成登录与授权（支持复用已有登录态、快捷登录与 Passkey），完成后自动接续就绪"
+          disabled={busyKeys.has(entry.key) || isLogging}
+          onClick={() => void runAction(entry.key, () => onOpenLogin(entry, true))}
+        >
+          {isLogging ? <Loader2 size={14} className="spin" /> : <LogIn size={14} />}
+          <span>{isLogging ? "等待浏览器授权…" : "浏览器登录"}</span>
+        </button>
       );
     }
 
@@ -413,10 +403,11 @@ export function PluginsWorkbenchDetail({
                       </button>
                     )}
                     {entry.enabled &&
-                      entry.mcpServer?.transport === "http" &&
-                      (activeProbe?.canOpenLoginWindow ||
-                        entry.mcpServer.hasOAuthToken ||
-                        Boolean(entry.mcpServer.oauthClientId)) && (
+                      ((entry.mcpServer?.transport === "http" &&
+                        (activeProbe?.canOpenLoginWindow ||
+                          entry.mcpServer.hasOAuthToken ||
+                          Boolean(entry.mcpServer.oauthClientId))) ||
+                        Boolean(entry.manifest?.cli?.loginArgs?.length)) && (
                         <button
                           type="button"
                           className="vl-dropdown-item"
@@ -428,7 +419,11 @@ export function PluginsWorkbenchDetail({
                           }}
                         >
                           <LogIn size={14} />
-                          <span>{entry.mcpServer.hasOAuthToken ? "重新登录账号" : "登录账号"}</span>
+                          <span>
+                            {entry.mcpServer?.hasOAuthToken || activeProbe?.state === "ready"
+                              ? "在默认浏览器重新登录"
+                              : "在默认浏览器登录"}
+                          </span>
                         </button>
                       )}
                     {entry.mcpServer?.hasOAuthToken && (
@@ -509,10 +504,26 @@ export function PluginsWorkbenchDetail({
             }`}
           >
             {activeProbe.state === "ready" ? <CheckCircle2 size={14} /> : <AlertCircle size={14} />}
-            <span>
+            <span className="vl-detail-status-text">
               {activeProbe.accountLabel ? `${activeProbe.accountLabel} · ` : ""}
               {activeProbe.detail}
             </span>
+            {activeProbe.deviceCode && (
+              <button
+                type="button"
+                className="vl-mp-secondary-btn"
+                onClick={() => {
+                  const code = activeProbe.deviceCode!;
+                  void navigator.clipboard
+                    .writeText(code)
+                    .then(() => showNotice(`已复制授权校验码：${code}`))
+                    .catch(() => showNotice("复制失败，请手动输入校验码", "error"));
+                }}
+              >
+                <Copy size={12} />
+                <span>复制校验码 {activeProbe.deviceCode}</span>
+              </button>
+            )}
           </div>
         )}
 

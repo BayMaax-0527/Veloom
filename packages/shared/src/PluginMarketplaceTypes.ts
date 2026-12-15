@@ -212,6 +212,7 @@ export interface PluginAuthProbeResult {
   requiresOAuthClientConfig?: boolean;
   oauthScopesSupported?: string[];
   missingConfigKeys?: string[];
+  deviceCode?: string;
   profiles?: Array<{ id: string; label: string }>;
   activeProfile?: string | null;
 }
@@ -263,6 +264,8 @@ export interface PluginCliConfig {
   hint?: string;
   installCommand?: string;
   loginCommand?: string;
+  /** Non-shell argv to trigger official CLI browser login directly from Veloom (e.g. ["login"] or ["auth", "login"]). */
+  loginArgs?: string[];
   authProbe?: PluginCliAuthProbeSpec;
 }
 

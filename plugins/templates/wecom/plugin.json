@@ -19,21 +19,41 @@
   ],
   "cli": {
     "command": "wecom-cli",
-    "versionArgs": ["--version"],
+    "versionArgs": [
+      "--version"
+    ],
     "hint": "企业微信官方 CLI（@wecom/cli · wecom-cli）",
     "installCommand": "npm install -g @wecom/cli",
     "loginCommand": "wecom-cli auth login",
     "authProbe": {
-      "statusArgs": ["auth", "status", "--format", "json"],
+      "statusArgs": [
+        "auth",
+        "status",
+        "--format",
+        "json"
+      ],
       "authenticatedPath": "authenticated",
       "loginUrl": "https://work.weixin.qq.com/"
-    }
+    },
+    "loginArgs": [
+      "auth",
+      "login"
+    ]
   },
   "senseSources": [
     {
       "senseId": "schedules",
       "label": "企微近期日程",
-      "argsTemplate": ["calendar", "list", "--start", "{{fromIso}}", "--end", "{{untilIso}}", "--format", "json"],
+      "argsTemplate": [
+        "calendar",
+        "list",
+        "--start",
+        "{{fromIso}}",
+        "--end",
+        "{{untilIso}}",
+        "--format",
+        "json"
+      ],
       "itemsPath": "schedules|items",
       "idPath": "schedule_id|id",
       "titlePath": "summary|title",
@@ -44,7 +64,18 @@
     {
       "senseId": "approvals",
       "label": "企微审批动态",
-      "argsTemplate": ["approval", "list", "--start", "{{fromIso}}", "--end", "{{untilIso}}", "--cursor", "{{cursor}}", "--format", "json"],
+      "argsTemplate": [
+        "approval",
+        "list",
+        "--start",
+        "{{fromIso}}",
+        "--end",
+        "{{untilIso}}",
+        "--cursor",
+        "{{cursor}}",
+        "--format",
+        "json"
+      ],
       "itemsPath": "items|approvals|sp_no_list",
       "idPath": "sp_no|id",
       "titlePath": "sp_name|title",
@@ -56,8 +87,23 @@
     {
       "senseId": "group_messages",
       "label": "企微授权群聊",
-      "requiredSettings": ["defaultChatId"],
-      "argsTemplate": ["chat", "messages", "--chat-id", "{{setting.defaultChatId}}", "--start", "{{fromIso}}", "--end", "{{untilIso}}", "--cursor", "{{cursor}}", "--format", "json"],
+      "requiredSettings": [
+        "defaultChatId"
+      ],
+      "argsTemplate": [
+        "chat",
+        "messages",
+        "--chat-id",
+        "{{setting.defaultChatId}}",
+        "--start",
+        "{{fromIso}}",
+        "--end",
+        "{{untilIso}}",
+        "--cursor",
+        "{{cursor}}",
+        "--format",
+        "json"
+      ],
       "itemsPath": "messages|items",
       "idPath": "msgid|id",
       "actorPath": "from_name|from",

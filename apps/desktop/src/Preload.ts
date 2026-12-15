@@ -333,6 +333,8 @@ const api: VeloomApi = {
     openPluginAuthWindow: (input) => ipcRenderer.invoke("veloom:ext:openPluginAuthWindow", input),
     clearMcpAuthToken: (mcpServerId: string) =>
       ipcRenderer.invoke("veloom:ext:clearMcpAuthToken", mcpServerId),
+    importLocalCliTokenToMcp: (mcpServerId: string) =>
+      ipcRenderer.invoke("veloom:ext:importLocalCliTokenToMcp", mcpServerId),
     listMailAccounts: () => ipcRenderer.invoke("veloom:ext:listMailAccounts"),
     upsertMailAccount: (input) => ipcRenderer.invoke("veloom:ext:upsertMailAccount", input),
     deleteMailAccount: (id: string) => ipcRenderer.invoke("veloom:ext:deleteMailAccount", id),

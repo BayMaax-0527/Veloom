@@ -1,0 +1,192 @@
+export interface EnvKeyGuideSpec {
+  key: string;
+  label: string;
+  placeholder: string;
+  isSecret: boolean;
+  browserUrl?: string;
+  browserLabel?: string;
+}
+
+export interface RemoteMcpTokenGuide {
+  providerLabel: string;
+  browserTokenUrl?: string;
+  browserButtonLabel?: string;
+  supportsLocalGhCli?: boolean;
+  tokenPlaceholder: string;
+}
+
+const ENV_KEY_LABELS: Readonly<Record<string, { label: string; placeholder: string; isSecret: boolean }>> = {
+  YUQUE_TOKEN: {
+    label: "语雀个人访问令牌 (YUQUE_TOKEN)",
+    placeholder: "粘贴语雀 Personal Access Token",
+    isSecret: true,
+  },
+  GITEE_ACCESS_TOKEN: {
+    label: "Gitee 私人令牌 (GITEE_ACCESS_TOKEN)",
+    placeholder: "粘贴 Gitee 私人令牌",
+    isSecret: true,
+  },
+  AMAP_MAPS_API_KEY: {
+    label: "高德开放平台 Web 服务 Key (AMAP_MAPS_API_KEY)",
+    placeholder: "粘贴高德 Web 服务 API Key",
+    isSecret: true,
+  },
+  BAIDU_MAP_API_KEY: {
+    label: "百度地图服务端 AK (BAIDU_MAP_API_KEY)",
+    placeholder: "粘贴百度地图服务端 AK",
+    isSecret: true,
+  },
+  MG_MCP_TOKEN: {
+    label: "MasterGo 个人访问令牌 (MG_MCP_TOKEN)",
+    placeholder: "粘贴 MasterGo MCP Token",
+    isSecret: true,
+  },
+  MINIMAX_API_KEY: {
+    label: "MiniMax 接口密钥 (MINIMAX_API_KEY)",
+    placeholder: "粘贴 MiniMax API Key",
+    isSecret: true,
+  },
+  MINIMAX_API_HOST: {
+    label: "MiniMax 接口地址 (MINIMAX_API_HOST)",
+    placeholder: "填写接口域名地址",
+    isSecret: false,
+  },
+  EDGEONE_PAGES_API_TOKEN: {
+    label: "腾讯云 EdgeOne API Token (EDGEONE_PAGES_API_TOKEN)",
+    placeholder: "粘贴 EdgeOne Pages API Token（可选）",
+    isSecret: true,
+  },
+  GITHUB_PERSONAL_ACCESS_TOKEN: {
+    label: "GitHub 个人访问令牌 (GITHUB_PERSONAL_ACCESS_TOKEN)",
+    placeholder: "粘贴 GitHub Personal Access Token",
+    isSecret: true,
+  },
+  HOST: {
+    label: "服务端点地址 (HOST)",
+    placeholder: "填写开放平台服务端点地址",
+    isSecret: false,
+  },
+  APP_ID: {
+    label: "应用 App ID (APP_ID)",
+    placeholder: "填写开放平台应用 ID",
+    isSecret: false,
+  },
+  APP_SECRET: {
+    label: "应用密钥 (APP_SECRET)",
+    placeholder: "填写开放平台 App Secret",
+    isSecret: true,
+  },
+  AP_APP_ID: {
+    label: "支付宝应用 APPID (AP_APP_ID)",
+    placeholder: "填写支付宝开放平台 APPID",
+    isSecret: false,
+  },
+  AP_APP_KEY: {
+    label: "商户应用私钥 (AP_APP_KEY)",
+    placeholder: "粘贴商户应用 RSA2 私钥",
+    isSecret: true,
+  },
+  AP_PUB_KEY: {
+    label: "支付宝公钥 (AP_PUB_KEY)",
+    placeholder: "粘贴支付宝公钥",
+    isSecret: true,
+  },
+  ALIBABA_CLOUD_ACCESS_KEY_ID: {
+    label: "阿里云 AccessKey ID",
+    placeholder: "LTAI...",
+    isSecret: false,
+  },
+  ALIBABA_CLOUD_ACCESS_KEY_SECRET: {
+    label: "阿里云 AccessKey Secret",
+    placeholder: "粘贴阿里云 AccessKey Secret",
+    isSecret: true,
+  },
+  ALIYUN_DM_REGION_ID: {
+    label: "阿里云区域 ID (ALIYUN_DM_REGION_ID)",
+    placeholder: "cn-hangzhou",
+    isSecret: false,
+  },
+};
+
+function normalizeSafeHttpsUrl(raw?: string): string | undefined {
+  const trimmed = (raw ?? "").trim();
+  const parsed = URL.parse(trimmed);
+  if (!parsed || parsed.protocol !== "https:") return undefined;
+  return parsed.href;
+}
+
+export function isSecretEnvKeyName(key: string): boolean {
+  const known = ENV_KEY_LABELS[key];
+  if (known !== undefined) return known.isSecret;
+  return (
+    /(?:TOKEN|SECRET|PASSWORD|PRIVATE|KEY|CREDENTIAL|AUTH)/i.test(key) &&
+    !/(?:HOST|URL|PORT|REGION|USER|ID)$/i.test(key)
+  );
+}
+
+export function resolveEnvKeyGuide(key: string, homepageUrl?: string): EnvKeyGuideSpec {
+  const known = ENV_KEY_LABELS[key];
+  const safeHome = normalizeSafeHttpsUrl(homepageUrl);
+  const isSecret = known ? known.isSecret : isSecretEnvKeyName(key);
+  return {
+    key,
+    label: known ? known.label : key,
+    placeholder: known ? known.placeholder : isSecret ? `粘贴 ${key}（加密存储）` : `填写 ${key}`,
+    isSecret,
+    browserUrl: safeHome,
+    browserLabel: safeHome ? "在默认浏览器打开官方文档与密钥入口" : undefined,
+  };
+}
+
+export function isGitHubRemoteMcpUrl(rawUrl?: string): boolean {
+  const parsed = URL.parse((rawUrl ?? "").trim());
+  if (!parsed || parsed.protocol !== "https:") return false;
+  const host = parsed.hostname.toLowerCase();
+  return host === "api.githubcopilot.com" || host.endsWith(".githubcopilot.com");
+}
+
+export function resolveRemoteMcpTokenGuide(rawUrl?: string, homepageUrl?: string): RemoteMcpTokenGuide {
+  const trimmed = (rawUrl ?? "").trim();
+  const parsed = URL.parse(trimmed);
+  const host = parsed?.hostname.toLowerCase() ?? "";
+  const safeHome = normalizeSafeHttpsUrl(homepageUrl);
+  if (isGitHubRemoteMcpUrl(trimmed)) {
+    return {
+      providerLabel: "GitHub",
+      supportsLocalGhCli: true,
+      browserTokenUrl: safeHome,
+      browserButtonLabel: safeHome ? "在默认浏览器查看官方授权指引" : undefined,
+      tokenPlaceholder: "粘贴 GitHub Personal Access Token (ghp_... / github_pat_...)",
+    };
+  }
+  if (host === "qiye.aliyun.com" || host.endsWith(".qiye.aliyun.com")) {
+    return {
+      providerLabel: "阿里企业邮箱",
+      browserTokenUrl: safeHome,
+      browserButtonLabel: safeHome ? "在默认浏览器打开阿里企业邮箱" : undefined,
+      tokenPlaceholder: "粘贴阿里企业邮箱 MCP Bearer 授权令牌",
+    };
+  }
+  if (host === "mcp.slack.com" || host.endsWith(".slack.com")) {
+    return {
+      providerLabel: "Slack",
+      browserTokenUrl: safeHome,
+      browserButtonLabel: safeHome ? "在默认浏览器打开 Slack" : undefined,
+      tokenPlaceholder: "粘贴 Slack OAuth / User Bearer Token",
+    };
+  }
+  if (host.endsWith(".googleapis.com")) {
+    return {
+      providerLabel: "Google",
+      browserTokenUrl: safeHome,
+      browserButtonLabel: safeHome ? "在默认浏览器打开服务主页" : undefined,
+      tokenPlaceholder: "粘贴 OAuth Access Token（或展开下方配置 OAuth Client ID 自动续期）",
+    };
+  }
+  return {
+    providerLabel: "远程服务",
+    browserTokenUrl: safeHome,
+    browserButtonLabel: safeHome ? "在默认浏览器打开服务主页" : undefined,
+    tokenPlaceholder: "粘贴 Bearer 访问令牌（加密保存，无需手写 Authorization 前缀）",
+  };
+}

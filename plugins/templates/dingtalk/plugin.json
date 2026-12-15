@@ -26,26 +26,56 @@
   ],
   "cli": {
     "command": "dws",
-    "versionArgs": ["--version"],
+    "versionArgs": [
+      "--version"
+    ],
     "hint": "钉钉官方 CLI（dws）",
     "installCommand": "curl -fsSL https://get.dingtalk.com/dws/install.sh | sh",
     "loginCommand": "dws login",
     "authProbe": {
-      "statusArgs": ["auth", "status", "--profile", "{{profile}}", "--readonly", "--format", "json"],
+      "statusArgs": [
+        "auth",
+        "status",
+        "--profile",
+        "{{profile}}",
+        "--readonly",
+        "--format",
+        "json"
+      ],
       "authenticatedPath": "authenticated",
-      "profileListArgs": ["profile", "list", "--format", "json"],
+      "profileListArgs": [
+        "profile",
+        "list",
+        "--format",
+        "json"
+      ],
       "profileItemsPath": "profiles",
       "profileIdPath": "profile",
-      "profileLabelPaths": ["corpName", "userName"],
+      "profileLabelPaths": [
+        "corpName",
+        "userName"
+      ],
       "profileCurrentPath": "isOrgCurrent",
       "profileSettingKey": "defaultProfile"
-    }
+    },
+    "loginArgs": [
+      "login"
+    ]
   },
   "senseSources": [
     {
       "senseId": "todos",
       "label": "钉钉未完成待办",
-      "argsTemplate": ["todo", "+get-my-tasks", "--status", "false", "--profile", "{{profile}}", "--format", "json"],
+      "argsTemplate": [
+        "todo",
+        "+get-my-tasks",
+        "--status",
+        "false",
+        "--profile",
+        "{{profile}}",
+        "--format",
+        "json"
+      ],
       "numberedPageArg": "--page",
       "itemsPath": "todos",
       "idPath": "todoTask.taskId|taskId|id",
@@ -57,30 +87,98 @@
     {
       "senseId": "minutes_mine",
       "label": "我的钉钉听记",
-      "argsTemplate": ["minutes", "+search", "--scope", "mine", "--start", "{{fromIso}}", "--end", "{{untilIso}}", "--cursor", "{{cursor}}", "--profile", "{{profile}}", "--format", "json"],
+      "argsTemplate": [
+        "minutes",
+        "+search",
+        "--scope",
+        "mine",
+        "--start",
+        "{{fromIso}}",
+        "--end",
+        "{{untilIso}}",
+        "--cursor",
+        "{{cursor}}",
+        "--profile",
+        "{{profile}}",
+        "--format",
+        "json"
+      ],
       "itemsPath": "minutes",
       "idPath": "taskUuid",
       "titlePath": "title",
-      "detailArgsTemplate": ["minutes", "get", "summary", "--id", "{{itemId}}", "--profile", "{{profile}}", "--format", "json"],
+      "detailArgsTemplate": [
+        "minutes",
+        "get",
+        "summary",
+        "--id",
+        "{{itemId}}",
+        "--profile",
+        "{{profile}}",
+        "--format",
+        "json"
+      ],
       "detailTextPath": "fullSummary|summary|content",
       "maxPages": 5
     },
     {
       "senseId": "minutes_shared",
       "label": "共享钉钉听记",
-      "argsTemplate": ["minutes", "+search", "--scope", "shared", "--start", "{{fromIso}}", "--end", "{{untilIso}}", "--cursor", "{{cursor}}", "--profile", "{{profile}}", "--format", "json"],
+      "argsTemplate": [
+        "minutes",
+        "+search",
+        "--scope",
+        "shared",
+        "--start",
+        "{{fromIso}}",
+        "--end",
+        "{{untilIso}}",
+        "--cursor",
+        "{{cursor}}",
+        "--profile",
+        "{{profile}}",
+        "--format",
+        "json"
+      ],
       "itemsPath": "minutes",
       "idPath": "taskUuid",
       "titlePath": "title",
-      "detailArgsTemplate": ["minutes", "get", "summary", "--id", "{{itemId}}", "--profile", "{{profile}}", "--format", "json"],
+      "detailArgsTemplate": [
+        "minutes",
+        "get",
+        "summary",
+        "--id",
+        "{{itemId}}",
+        "--profile",
+        "{{profile}}",
+        "--format",
+        "json"
+      ],
       "detailTextPath": "fullSummary|summary|content",
       "maxPages": 5
     },
     {
       "senseId": "group_messages",
       "label": "钉钉授权群聊",
-      "requiredSettings": ["defaultGroupId"],
-      "argsTemplate": ["chat", "+chat-messages", "--group", "{{setting.defaultGroupId}}", "--start", "{{fromIso}}", "--end", "{{untilIso}}", "--no-reactions", "--page-token", "{{cursor}}", "--profile", "{{profile}}", "--format", "json"],
+      "requiredSettings": [
+        "defaultGroupId"
+      ],
+      "argsTemplate": [
+        "chat",
+        "+chat-messages",
+        "--group",
+        "{{setting.defaultGroupId}}",
+        "--start",
+        "{{fromIso}}",
+        "--end",
+        "{{untilIso}}",
+        "--no-reactions",
+        "--page-token",
+        "{{cursor}}",
+        "--profile",
+        "{{profile}}",
+        "--format",
+        "json"
+      ],
       "itemsPath": "messages",
       "idPath": "messageId|msgId",
       "timePath": "createTime|sentTime",
@@ -96,12 +194,45 @@
       "label": "发送钉钉群消息",
       "description": "向指定钉钉群发送经用户审阅确认的回复文本",
       "params": [
-        { "name": "chatId", "type": "string", "required": true, "pattern": "^[A-Za-z0-9._:+/=-]{2,128}$", "label": "目标群 ID" },
-        { "name": "text", "type": "string", "required": true, "maxLength": 4000, "label": "消息正文" },
-        { "name": "profile", "type": "string", "required": false, "pattern": "^[A-Za-z0-9._:@/-]{1,128}$", "label": "组织账号 Profile" }
+        {
+          "name": "chatId",
+          "type": "string",
+          "required": true,
+          "pattern": "^[A-Za-z0-9._:+/=-]{2,128}$",
+          "label": "目标群 ID"
+        },
+        {
+          "name": "text",
+          "type": "string",
+          "required": true,
+          "maxLength": 4000,
+          "label": "消息正文"
+        },
+        {
+          "name": "profile",
+          "type": "string",
+          "required": false,
+          "pattern": "^[A-Za-z0-9._:@/-]{1,128}$",
+          "label": "组织账号 Profile"
+        }
       ],
       "draftParam": "text",
-      "argsTemplate": ["chat", "+messages-send", "--as", "user", "--chat-id", "{{chatId}}", "--text", "{{text}}", "--profile", "{{profile}}", "--wait-delivery", "--yes", "-f", "json"],
+      "argsTemplate": [
+        "chat",
+        "+messages-send",
+        "--as",
+        "user",
+        "--chat-id",
+        "{{chatId}}",
+        "--text",
+        "{{text}}",
+        "--profile",
+        "{{profile}}",
+        "--wait-delivery",
+        "--yes",
+        "-f",
+        "json"
+      ],
       "receiptPath": "openMessageId"
     },
     {
@@ -109,12 +240,43 @@
       "label": "创建钉钉待办",
       "description": "在钉钉创建已确认标题和执行人 userId 的待办；终稿为待办标题，多个执行人用逗号分隔",
       "params": [
-        { "name": "title", "type": "string", "required": true, "maxLength": 200, "label": "待办标题" },
-        { "name": "executors", "type": "string", "required": true, "pattern": "^[A-Za-z0-9._:+/=-]+(,[A-Za-z0-9._:+/=-]+)*$", "maxLength": 2000, "label": "执行人 userId" },
-        { "name": "profile", "type": "string", "required": false, "pattern": "^[A-Za-z0-9._:@/-]{1,128}$", "label": "组织账号 Profile" }
+        {
+          "name": "title",
+          "type": "string",
+          "required": true,
+          "maxLength": 200,
+          "label": "待办标题"
+        },
+        {
+          "name": "executors",
+          "type": "string",
+          "required": true,
+          "pattern": "^[A-Za-z0-9._:+/=-]+(,[A-Za-z0-9._:+/=-]+)*$",
+          "maxLength": 2000,
+          "label": "执行人 userId"
+        },
+        {
+          "name": "profile",
+          "type": "string",
+          "required": false,
+          "pattern": "^[A-Za-z0-9._:@/-]{1,128}$",
+          "label": "组织账号 Profile"
+        }
       ],
       "draftParam": "title",
-      "argsTemplate": ["todo", "+create", "--title", "{{title}}", "--executors", "{{executors}}", "--profile", "{{profile}}", "--yes", "-f", "json"],
+      "argsTemplate": [
+        "todo",
+        "+create",
+        "--title",
+        "{{title}}",
+        "--executors",
+        "{{executors}}",
+        "--profile",
+        "{{profile}}",
+        "--yes",
+        "-f",
+        "json"
+      ],
       "receiptPath": "data.taskId"
     }
   ],

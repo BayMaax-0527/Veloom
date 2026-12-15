@@ -2,15 +2,22 @@ import type { z } from "zod";
 import {
   hasSameMailCredentialBinding,
   normalizeMailConnection,
-} from "../../../packages/shared/src/OfficeConnectorTypes.js";
+} from "@veloom/shared/OfficeConnectorTypes.js";
 import type {
   CalendarFeedUpsertInput,
   MailAccountUpsertInput,
   PluginAuthProbeResult,
   PluginAuthWindowOpenInput,
-} from "../../../packages/shared/src/Types.js";
+} from "@veloom/shared";
 import { testMailConnection } from "./MailClient.js";
-import { type MainRuntime, revokeExtensionConnections } from "./MainRuntime.js";
+import { importLocalGithubCliTokenToMcp } from "./PluginBrowserAuthHelpers.js";
+import {
+  buildCliSpawnEnv,
+  type MainRuntime,
+  probeLocalCliCommand,
+  revokeExtensionConnections,
+  sendEvent,
+} from "./MainRuntime.js";
 import type { createScopedIpcRegistrar } from "./SecureIpc.js";
 
 export function registerPluginConnectorAuthIpc(
@@ -46,15 +53,66 @@ export function registerPluginConnectorAuthIpc(
 
   handle("veloom:ext:openPluginAuthWindow", async (_e, input: PluginAuthWindowOpenInput) => {
     try {
-      if (!rt.pluginAuthManager) throw new Error("登录窗口管理器尚未就绪");
+      if (!rt.pluginAuthManager) throw new Error("登录授权管理器尚未就绪");
+      const browserInput: PluginAuthWindowOpenInput = {
+        ...input,
+        openExternal: input.openExternal ?? true,
+      };
       const res =
-        input.targetKind !== "mcp_oauth"
-          ? await rt.pluginAuthManager.openLoginAndMonitor(input)
+        browserInput.targetKind !== "mcp_oauth"
+          ? await rt.pluginAuthManager.openLoginAndMonitor(browserInput)
           : await (async () => {
-              if (!input.mcpServerId) throw new Error("请先登记需要授权的 HTTP MCP 服务");
-              const binding = await rt.configStore.getMcpAuthBinding(input.mcpServerId);
-              return rt.pluginAuthManager!.openLoginAndMonitor({ ...input, mcpUrl: binding.url }, binding);
+              if (!browserInput.mcpServerId) throw new Error("请先登记需要授权的 HTTP MCP 服务");
+              const binding = await rt.configStore.getMcpAuthBinding(browserInput.mcpServerId);
+              return rt.pluginAuthManager!.openLoginAndMonitor(
+                { ...browserInput, mcpUrl: binding.url },
+                binding
+              );
             })();
+      await rt.loomCore?.sourceChanged?.("plugin");
+      return res;
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  });
+
+  handle("veloom:ext:importLocalCliTokenToMcp", async (_e, mcpServerId: string) => {
+    try {
+      const pluginKey = `mcp:${mcpServerId}`;
+      const res = await importLocalGithubCliTokenToMcp({
+        mcpServerId,
+        listMcpServersWithAuth: () => rt.configStore.listMcpServersWithAuth(),
+        upsertMcpServer: (srv) => rt.configStore.upsertMcpServer(srv),
+        probeLocalCli: (cmd, verArgs, dirs) =>
+          probeLocalCliCommand(cmd, verArgs, dirs ?? rt.cliAgentInstaller.getSearchDirs()),
+        getSearchDirs: () => rt.cliAgentInstaller.getSearchDirs(),
+        buildSpawnEnv: (dirs) => ({
+          ...process.env,
+          ...buildCliSpawnEnv(null, dirs ?? rt.cliAgentInstaller.getSearchDirs()),
+        }),
+        probeMcpAuth: (id) =>
+          probePluginAuthState({
+            pluginKey: `mcp:${id}`,
+            targetKind: "mcp_oauth",
+            mcpServerId: id,
+          }),
+        onRevokeConnections: () => revokeExtensionConnections(rt),
+        onDeviceCode: (code, url) => {
+          sendEvent(rt, {
+            type: "plugin_auth_changed",
+            result: {
+              pluginKey,
+              state: "needs_login",
+              deviceCode: code,
+              authUrl: url,
+              detail: `已在默认浏览器打开 GitHub 授权页，请输入设备校验码：${code}`,
+            },
+          });
+        },
+      });
+      if (res.authProbe) {
+        sendEvent(rt, { type: "plugin_auth_changed", result: res.authProbe });
+      }
       await rt.loomCore?.sourceChanged?.("plugin");
       return res;
     } catch (err) {
