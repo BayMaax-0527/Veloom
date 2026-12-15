@@ -141,6 +141,7 @@
   --vl-composer-side-clearance: var(--vl-space-4);
   --vl-border-width: 0.5px;
   --vl-scrollbar-width: 8px;
+  --vl-disclosure-px: 18px;
 
   /* ── Unified Action Menu Geometry ── */
   --vl-menu-padding: var(--vl-space-1);

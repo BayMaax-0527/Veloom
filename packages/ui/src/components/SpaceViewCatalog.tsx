@@ -43,23 +43,11 @@ import {
   formatBytes,
   formatModifiedTime,
   SPACE_CATEGORY_TITLES,
+  SPACE_FILTER_ITEMS,
   SPACE_SORT_LABELS,
   type SpaceCategory,
 } from "./SpaceViewHelpers.js";
 import { ViewFilterStrip, type ViewFilterItem } from "./ViewFilterStrip.js";
-
-const SPACE_FILTER_ITEMS: Array<{
-  id: SpaceCategory;
-  label: string;
-}> = [
-  { id: "all", label: "全部" },
-  { id: "markdown", label: "文档" },
-  { id: "mindmap", label: "导图" },
-  { id: "office", label: "Office" },
-  { id: "spreadsheet", label: "表格" },
-  { id: "media", label: "媒体" },
-  { id: "other", label: "其他" },
-];
 
 interface SpaceViewCatalogProps {
   project: ProjectRecord;
