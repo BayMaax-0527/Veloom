@@ -112,6 +112,24 @@ test("CheckVisualRules AST JSX style audit rejects hardcoded color literals and 
   const repoVisual = checkVisualRules(repoRoot);
   assert.deepEqual(repoVisual.violations, []);
   assert.equal(repoVisual.jsxInlineColorLiterals, 0);
+
+  // Synthetic CSS Module using @layer components without canonical layer preamble must be rejected
+  const badVisualRoot = mkdtempSync(join(tmpdir(), "veloom-layer-preamble-"));
+  try {
+    mkdirSync(join(badVisualRoot, "packages/ui/src/primitives"), { recursive: true });
+    writeFileSync(
+      join(badVisualRoot, "packages/ui/src/primitives/BadWidget.module.css"),
+      "@layer components { .box { padding: 8px; } }\n",
+      "utf8"
+    );
+    const badReport = checkVisualRules(badVisualRoot);
+    assert.ok(
+      badReport.violations.some((v) => v.rule === "cascade-layer-order"),
+      `Expected cascade-layer-order violation, got ${JSON.stringify(badReport.violations)}`
+    );
+  } finally {
+    void moveToSystemTrash(badVisualRoot);
+  }
 });
 
 test("Shared I18n dictionary maintains 100% zh-CN / en-US key parity, parameter interpolation, and zero node:* imports", () => {

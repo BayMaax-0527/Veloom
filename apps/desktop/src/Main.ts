@@ -252,6 +252,48 @@ async function openInteractive() {
               const projects = await window.veloom.projects.list();
               const prefs = await window.veloom.settings.getPreferences();
               const budget = await window.veloom.settings.getBudgetStatus();
+              const segProbe = document.createElement("button");
+              segProbe.className = "vl-segmented-tab";
+              segProbe.textContent = "Probe";
+              segProbe.style.cssText = "position:fixed;left:-9999px;visibility:hidden;pointer-events:none;";
+              const tileProbe = document.createElement("button");
+              tileProbe.className = "rp-guide-tile";
+              tileProbe.textContent = "Tile";
+              tileProbe.style.cssText = "position:fixed;left:-9999px;visibility:hidden;pointer-events:none;";
+              const switchProbe = document.createElement("button");
+              switchProbe.className = "vl-switch";
+              switchProbe.style.cssText = "position:fixed;left:-9999px;visibility:hidden;pointer-events:none;";
+              document.body.append(segProbe, tileProbe, switchProbe);
+              const segStyle = window.getComputedStyle(segProbe);
+              const tileStyle = window.getComputedStyle(tileProbe);
+              const switchStyle = window.getComputedStyle(switchProbe);
+              const segmentedTabPaddingLeft = parseFloat(segStyle.paddingLeft) || 0;
+              const guideTilePaddingLeft = parseFloat(tileStyle.paddingLeft) || 0;
+              const guideTileBg = tileStyle.backgroundColor;
+              const switchBg = switchStyle.backgroundColor;
+              segProbe.remove();
+              tileProbe.remove();
+              switchProbe.remove();
+              let firstLayerOrder = [];
+              for (const sheet of Array.from(document.styleSheets)) {
+                try {
+                  for (const rule of Array.from(sheet.cssRules)) {
+                    if (rule instanceof CSSLayerStatementRule && rule.nameList.length > 0) {
+                      firstLayerOrder = Array.from(rule.nameList);
+                      break;
+                    }
+                  }
+                } catch {}
+                if (firstLayerOrder.length > 0) break;
+              }
+              const cssCascadeValid =
+                firstLayerOrder.join(",") === "tokens,base,vendor,components,themes,overrides" &&
+                segmentedTabPaddingLeft >= 8 &&
+                guideTilePaddingLeft >= 12 &&
+                guideTileBg !== "rgba(0, 0, 0, 0)" &&
+                guideTileBg !== "transparent" &&
+                switchBg !== "rgba(0, 0, 0, 0)" &&
+                switchBg !== "transparent";
               return {
                 rootMounted: rootChildren > 0,
                 rootChildren,
@@ -259,6 +301,14 @@ async function openInteractive() {
                 ipcProjectsOk: Array.isArray(projects),
                 ipcPreferencesOk: Boolean(prefs && typeof prefs.theme === "string"),
                 ipcBudgetOk: Boolean(budget && typeof budget.dailyExceeded === "boolean"),
+                cssCascadeValid,
+                cssCascadeMetrics: {
+                  firstLayerOrder,
+                  segmentedTabPaddingLeft,
+                  guideTilePaddingLeft,
+                  guideTileBg,
+                  switchBg,
+                },
                 rendererCspEvents: cspEvents,
               };
             })()`,

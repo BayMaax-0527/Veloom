@@ -19,6 +19,14 @@ interface DeepSmokeProbePayload {
   ipcProjectsOk: boolean;
   ipcPreferencesOk: boolean;
   ipcBudgetOk: boolean;
+  cssCascadeValid: boolean;
+  cssCascadeMetrics?: {
+    firstLayerOrder: string[];
+    segmentedTabPaddingLeft: number;
+    guideTilePaddingLeft: number;
+    guideTileBg: string;
+    switchBg: string;
+  };
   cspViolations: number;
 }
 
@@ -79,6 +87,11 @@ async function main() {
     if (!probe.ipcProjectsOk || !probe.ipcPreferencesOk || !probe.ipcBudgetOk) {
       throw new Error(
         `Renderer -> Preload -> SecureIpc -> SQLite round-trip failed: ${JSON.stringify(probe)}`
+      );
+    }
+    if (!probe.cssCascadeValid) {
+      throw new Error(
+        `CSS Cascade Layer inversion detected in built Electron renderer: ${JSON.stringify(probe.cssCascadeMetrics)}`
       );
     }
     if (probe.cspViolations > 0) {
