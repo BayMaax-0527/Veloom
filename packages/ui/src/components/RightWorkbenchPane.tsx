@@ -564,7 +564,7 @@ export function RightWorkbenchPane({
       data-collapsed={!visible ? "true" : undefined}
       aria-hidden={!visible || undefined}
     >
-      {/* 48px Shell Top-Chrome Dockkit Tab Strip */}
+      {/* 40px Shell Top-Chrome Dockkit Tab Strip */}
       <RightWorkbenchTabStrip
         tabs={visibleTabs}
         activeTabId={activeTabId}
@@ -577,7 +577,7 @@ export function RightWorkbenchPane({
         onCollapse={onCollapse}
       />
 
-      {/* Content Shell below the 48px Titlebar Seam */}
+      {/* Content Shell below the 40px Titlebar Seam */}
       <ToastScopeProvider scope="right">
         <div className="rp-content-shell">
           <FloatingToastViewport scope="right" />

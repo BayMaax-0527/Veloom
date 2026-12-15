@@ -132,7 +132,7 @@
   --vl-capsule-font-size: var(--vl-text-sm);
   --vl-capsule-line-height: var(--vl-leading-snug);
 
-  --vl-titlebar-height: 48px;
+  --vl-titlebar-height: 40px;
   --vl-statusbar-height: 28px;
   --vl-traffic-light-inset: 90px;
   --vl-rail-width: 0px;

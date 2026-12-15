@@ -226,6 +226,7 @@ test("PlatformAdapter normalizes darwin, win32, and linux behaviors deterministi
   assert.equal(mac.supportsTrafficLights, true);
   assert.equal(mac.supportsLoginItemSettings, true);
   assert.equal(mac.titleBarStyle, "hiddenInset");
+  assert.deepEqual(mac.trafficLightPosition, { x: 16, y: 14 });
   assert.equal(mac.needsWindowIcon, false);
   assert.ok(mac.extraSystemBinDirs().includes("/opt/homebrew/bin"));
   assert.equal(mac.formatShortcutDisplay("CommandOrControl+Shift+L"), "⌘+⇧+L");
