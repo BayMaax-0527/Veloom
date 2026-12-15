@@ -79,3 +79,164 @@ test(
     assert.equal(result.cleared, result.due.slice(0, 10) + "T18:00:00");
   }
 );
+
+test(
+  "Selecting a date and time keeps due presets and clear button aligned on one row without jumping",
+  desktopOptions,
+  async (t) => {
+    const report = await exerciseDesktop<
+      Array<{
+        width: number;
+        emptyMetaRows: number;
+        dateMetaRows: number;
+        timeMetaRows: number;
+        emptyDueRows: number;
+        dateDueRows: number;
+        timeDueRows: number;
+        presetRowCount: number;
+        presetHeightCount: number;
+        labelAligned: boolean;
+        inputsSameRow: boolean;
+        noOverlap: boolean;
+        noOverflow: boolean;
+      }>
+    >(
+      t,
+      `
+    import React from "react";
+    import { createRoot } from "react-dom/client";
+    import { flushSync } from "react-dom";
+    import "./packages/ui/src/styles/Theme.css";
+    import { TodoManualCreateStage } from "./packages/ui/src/components/TodoReviewHubPanels";
+    const root = createRoot(document.getElementById("app"));
+    const draw = (el) => flushSync(() => root.render(el));
+    const wait = () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    const noop = () => {};
+
+    window.exercise = async () => {
+      const widths = [960, 740, 528, 440];
+      const out = [];
+      let seq = 0;
+      for (const width of widths) {
+        seq += 1;
+        draw(
+          <div key={seq} style={{ width, height: 520, display: "flex", flexDirection: "column" }}>
+            <TodoManualCreateStage defaultDomain="work" onCreated={noop} onCancel={noop} />
+          </div>
+        );
+        await wait();
+
+        const measure = () => {
+          const sheet = document.querySelector(".vl-todo-doc-sheet");
+          const items = [...document.querySelectorAll(".vl-todo-doc-meta-item")];
+          const dueLabel = items[1]?.querySelector(".vl-todo-doc-meta-label");
+          const dateBtn = document.querySelector(".vl-date-trigger");
+          const timeBtn = document.querySelector(".vl-time-trigger");
+          const presetBtns = [...document.querySelectorAll(".vl-todo-due-presets button")];
+          const top = (el) => (el ? Math.round(el.getBoundingClientRect().top) : null);
+          const height = (el) => (el ? Math.round(el.getBoundingClientRect().height) : null);
+          const presetTops = presetBtns.map(top);
+          const presetHeights = presetBtns.map(height);
+          const dueRows = [...new Set([top(dateBtn), top(timeBtn), ...presetTops].filter((v) => v !== null))].length;
+          const metaRows = [
+            ...new Set([top(items[0]), top(dueLabel), top(dateBtn), top(timeBtn), ...presetTops].filter((v) => v !== null)),
+          ].length;
+          let noOverlap = true;
+          for (let i = 1; i < presetBtns.length; i += 1) {
+            const prev = presetBtns[i - 1].getBoundingClientRect();
+            const cur = presetBtns[i].getBoundingClientRect();
+            if (prev.right > cur.left + 1) noOverlap = false;
+          }
+          if (dateBtn && timeBtn) {
+            if (dateBtn.getBoundingClientRect().right > timeBtn.getBoundingClientRect().left + 1) noOverlap = false;
+          }
+          return {
+            metaRows,
+            dueRows,
+            presetRowCount: new Set(presetTops).size,
+            presetHeightCount: new Set(presetHeights).size,
+            labelAligned: top(dueLabel) === top(dateBtn),
+            inputsSameRow: !timeBtn || top(dateBtn) === top(timeBtn),
+            noOverlap,
+            noOverflow: sheet.scrollWidth <= sheet.clientWidth + 1,
+          };
+        };
+
+        const empty = measure();
+        const dateTrigger = document.querySelector("button[aria-label='截止日期']");
+        dateTrigger.click();
+        await wait();
+        const concreteDay = document.querySelector(".vl-date-day:not(.is-outside)");
+        concreteDay.click();
+        await wait();
+        const withDate = measure();
+
+        const timeTrigger = document.querySelector("button[aria-label='截止时间']");
+        timeTrigger.click();
+        await wait();
+        document.querySelectorAll('[aria-label="小时"] button')[14].click();
+        await wait();
+        document.querySelectorAll('[aria-label="分钟"] button')[30].click();
+        await wait();
+        window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+        await wait();
+        const withTime = measure();
+
+        out.push({
+          width,
+          emptyMetaRows: empty.metaRows,
+          dateMetaRows: withDate.metaRows,
+          timeMetaRows: withTime.metaRows,
+          emptyDueRows: empty.dueRows,
+          dateDueRows: withDate.dueRows,
+          timeDueRows: withTime.dueRows,
+          presetRowCount: withTime.presetRowCount,
+          presetHeightCount: withTime.presetHeightCount,
+          labelAligned: withDate.labelAligned && withTime.labelAligned,
+          inputsSameRow: withDate.inputsSameRow && withTime.inputsSameRow,
+          noOverlap: withDate.noOverlap && withTime.noOverlap,
+          noOverflow: withDate.noOverflow && withTime.noOverflow,
+        });
+      }
+      return out;
+    };
+  `
+    );
+
+    for (const row of report) {
+      assert.equal(row.presetRowCount, 1, `width=${row.width}: preset buttons + clear must stay on one row`);
+      assert.equal(row.presetHeightCount, 1, `width=${row.width}: preset buttons + clear must share height`);
+      assert.equal(
+        row.emptyMetaRows,
+        row.dateMetaRows,
+        `width=${row.width}: selecting date must not shift meta rows`
+      );
+      assert.equal(
+        row.dateMetaRows,
+        row.timeMetaRows,
+        `width=${row.width}: selecting time must not shift meta rows`
+      );
+      assert.equal(
+        row.emptyDueRows,
+        row.dateDueRows,
+        `width=${row.width}: selecting date must not wrap due row`
+      );
+      assert.equal(
+        row.dateDueRows,
+        row.timeDueRows,
+        `width=${row.width}: selecting time must not wrap due row`
+      );
+      if (row.width >= 528) {
+        assert.equal(row.timeDueRows, 1, `width=${row.width}: full due controls must stay on a single line`);
+      }
+      assert.equal(
+        row.labelAligned,
+        true,
+        `width=${row.width}: 截止 label must stay aligned with date picker`
+      );
+      assert.equal(row.inputsSameRow, true, `width=${row.width}: date and time pickers must stay on one row`);
+      assert.equal(row.noOverlap, true, `width=${row.width}: controls must not overlap`);
+      assert.equal(row.noOverflow, true, `width=${row.width}: sheet must not overflow horizontally`);
+    }
+  }
+);

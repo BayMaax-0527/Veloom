@@ -271,6 +271,27 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
+  gap: 8px 6px;
+  min-width: 0;
+}
+
+.vl-todo-due-inputs {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: nowrap;
+  flex-shrink: 0;
+}
+
+.vl-todo-due-inputs .vl-date-trigger {
+  min-width: 118px;
+  padding: 0 10px;
+  gap: 6px;
+}
+
+.vl-todo-due-inputs .vl-time-trigger {
+  min-width: 78px;
+  padding: 0 10px;
   gap: 6px;
 }
 
@@ -291,6 +312,7 @@
 
 /* Editable Document-Style User Todo Surface */
 .vl-todo-doc-sheet {
+  container: todo-sheet / inline-size;
   display: flex;
   flex-direction: column;
   gap: 16px;
@@ -319,33 +341,38 @@
 
 .vl-todo-doc-meta-strip {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 12px 20px;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
   padding: 12px 0;
   border-top: var(--vl-border-width) solid var(--vl-border-l2);
   border-bottom: var(--vl-border-width) solid var(--vl-border-l2);
 }
 
 .vl-todo-doc-meta-item {
-  display: inline-flex;
-  align-items: center;
+  display: flex;
+  align-items: flex-start;
   gap: 10px;
-  flex-wrap: wrap;
+  min-width: 0;
 }
 
 .vl-todo-doc-meta-label {
+  display: inline-flex;
+  align-items: center;
+  height: var(--vl-control-lg);
+  flex-shrink: 0;
+  white-space: nowrap;
   font-size: var(--vl-text-xs);
   font-weight: 500;
   color: var(--vl-muted);
 }
 
-.vl-todo-doc-meta-strip .vl-domain-toggle,
-.vl-todo-create-stage-meta .vl-domain-toggle {
+.vl-todo-doc-meta-strip .vl-domain-toggle {
   height: var(--vl-control-lg);
   padding: 4px;
   gap: 2px;
   align-items: center;
+  flex-shrink: 0;
   border-radius: var(--vl-radius-pill);
   corner-shape: round;
   background: var(--vl-capsule-bg);
@@ -353,8 +380,7 @@
   box-shadow: var(--vl-capsule-shadow);
 }
 
-.vl-todo-doc-meta-strip .vl-domain-toggle button,
-.vl-todo-create-stage-meta .vl-domain-toggle button {
+.vl-todo-doc-meta-strip .vl-domain-toggle button {
   height: 26px;
   padding: 0 12px;
   border-radius: var(--vl-radius-pill);
@@ -362,15 +388,24 @@
   border: 0;
   font-size: var(--vl-text-xs);
   font-weight: 400;
+  white-space: nowrap;
   color: var(--vl-ink-2);
 }
 
-.vl-todo-doc-meta-strip .vl-domain-toggle button.is-active,
-.vl-todo-create-stage-meta .vl-domain-toggle button.is-active {
+.vl-todo-doc-meta-strip .vl-domain-toggle button.is-active {
   background: var(--vl-capsule-thumb-bg);
   color: var(--vl-ink);
   font-weight: 500;
   box-shadow: var(--vl-capsule-thumb-shadow);
+}
+
+@container todo-sheet (min-width: 740px) {
+  .vl-todo-doc-meta-strip {
+    flex-direction: row;
+    flex-wrap: nowrap;
+    align-items: center;
+    gap: 12px 20px;
+  }
 }
 
 .vl-todo-doc-notes {
@@ -421,7 +456,8 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  flex-shrink: 0;
 }
 
 .vl-todo-preset-chip {
@@ -435,12 +471,23 @@
   color: var(--vl-ink-2);
   font-size: var(--vl-text-xs);
   font-weight: 400;
+  white-space: nowrap;
+  flex-shrink: 0;
   cursor: pointer;
   transition:
     background-color 120ms ease,
     color 120ms ease,
     border-color 120ms ease,
     box-shadow 120ms ease;
+}
+
+.vl-todo-due-presets .vl-todo-due-clear {
+  height: var(--vl-control-lg);
+  padding: 0 8px;
+  border-radius: var(--vl-radius-pill);
+  corner-shape: round;
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 
 .vl-todo-preset-chip:hover {
@@ -455,6 +502,47 @@
   color: var(--vl-ink);
   font-weight: 500;
   box-shadow: var(--vl-capsule-thumb-shadow);
+}
+
+@container todo-sheet (max-width: 480px) {
+  .vl-todo-doc-meta-item {
+    gap: 8px;
+  }
+
+  .vl-todo-due-row {
+    gap: 8px 4px;
+  }
+
+  .vl-todo-due-inputs {
+    gap: 4px;
+  }
+
+  .vl-todo-due-inputs .vl-date-trigger {
+    min-width: 112px;
+    padding: 0 8px;
+    gap: 4px;
+  }
+
+  .vl-todo-due-inputs .vl-time-trigger {
+    min-width: 74px;
+    padding: 0 8px;
+    gap: 4px;
+  }
+
+  .vl-todo-preset-chip {
+    padding: 0 8px;
+  }
+
+  .vl-todo-due-presets .vl-todo-due-clear {
+    padding: 0 6px;
+  }
+}
+
+@container todo-sheet (max-width: 422px) {
+  .vl-todo-due-row {
+    flex-direction: column;
+    align-items: flex-start;
+  }
 }
 
 .vl-msg-todo-anchor {
