@@ -101,10 +101,21 @@ function RoutePicker({
       setSaving(false);
     }
   };
-  const effectiveProvider =
-    current ??
-    (!light && !provider ? providers.find((p) => p.id === preferences.defaultProviderId) : undefined);
+  const defaultInheritedProvider = preferences.defaultProviderId
+    ? providers.find((p) => p.id === preferences.defaultProviderId)
+    : undefined;
+  const effectiveProvider = current ?? (!light && !provider ? defaultInheritedProvider : undefined);
   const restricted = Boolean(effectiveProvider && !effectiveProvider.ready);
+  const unboundInherited = !light && !provider && !preferences.defaultProviderId;
+  const inheritedOptionLabel = light
+    ? "跟随脉络整理模型"
+    : defaultInheritedProvider
+      ? `跟随主对话默认引擎（${defaultInheritedProvider.label}${
+          preferences.defaultModelId ? ` · ${preferences.defaultModelId}` : ""
+        }）`
+      : preferences.defaultProviderId
+        ? `跟随主对话默认引擎（${preferences.defaultProviderId} · 不可用）`
+        : "跟随主对话默认引擎（尚未指定全局默认引擎）";
   return (
     <div className="vl-settings-row lc-model-row" style={{ flexWrap: "wrap" }}>
       <div style={{ flexBasis: 180 }}>
@@ -118,6 +129,11 @@ function RoutePicker({
           </p>
         )}
         {restricted && <p role="status">此引擎尚未就绪，不会自动换用其他模型。</p>}
+        {unboundInherited && (
+          <p role="status">
+            尚未指定主对话全局默认引擎；请在右侧直接选择脉络整理模型，或在「模型服务」中将某个引擎设为默认。
+          </p>
+        )}
       </div>
       <div
         style={{
@@ -137,7 +153,7 @@ function RoutePicker({
           value={provider}
           onChange={(e) => void change("provider", e.target.value)}
         >
-          <option value="">{light ? "跟随脉络整理模型" : "跟随主对话默认引擎"}</option>
+          <option value="">{inheritedOptionLabel}</option>
           {provider && !current && (
             <option value={provider} disabled>
               {provider} · 不可用
@@ -145,7 +161,8 @@ function RoutePicker({
           )}
           {providers.map((p) => (
             <option key={p.id} value={p.id}>
-              {p.label}（{p.kind === "api" ? "直连 API" : p.vendor}）{!p.ready ? " · 未就绪" : ""}
+              {p.label}（{p.kind === "api" ? "直连 API" : p.vendor}）
+              {p.authStatus === "needs_login" ? " · 待登录" : !p.ready ? " · 未就绪" : ""}
             </option>
           ))}
         </select>

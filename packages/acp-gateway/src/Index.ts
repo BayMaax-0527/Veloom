@@ -88,6 +88,7 @@ export {
   expandSearchBinDirs,
   getProviderDefinitions,
   invalidateCliAuthCache,
+  markCliAuthNeedsLogin,
   probeCliAuthStatus,
   probeOfficialCliUsage,
   resolveExecutable,

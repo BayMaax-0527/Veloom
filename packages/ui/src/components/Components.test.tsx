@@ -130,6 +130,97 @@ describe("Veloom production UI components (Wave 5)", () => {
     }
   });
 
+  it("OnboardingWizard preserves step 2 on folder pick, finishes cleanly when Loom stays off, and enables Loom explicitly on opt-in", async () => {
+    const baseState = createEmptyCoreState();
+    let loomEnabled = false;
+    let revision = 1;
+    const overviewSpy = vi.fn(async () => ({
+      ...baseState,
+      options: {
+        ...baseState.options,
+        enabled: loomEnabled,
+        revision,
+      },
+    }));
+    const setEnabledSpy = vi.fn(async (next: boolean) => {
+      loomEnabled = next;
+      revision += 1;
+    });
+    const configureSpy = vi.fn(async () => {});
+    const onCompleteSpy = vi.fn(async () => {});
+    const { client, restore } = installMockVeloomClient({
+      loom2: {
+        core: {
+          overview: overviewSpy,
+          setEnabled: setEnabledSpy,
+          configure: configureSpy,
+        },
+      },
+    });
+
+    try {
+      const baseProps = {
+        providers: [],
+        onOpenSettingsProviders: vi.fn(),
+        onPickProject: vi.fn(async () => {}),
+        onComplete: onCompleteSpy,
+        onClose: vi.fn(),
+      };
+      const { rerender } = render(
+        <VeloomClientProvider client={client}>
+          <OnboardingWizard open={true} activeProject={null} {...baseProps} />
+        </VeloomClientProvider>
+      );
+      await waitFor(() => expect(overviewSpy).toHaveBeenCalledTimes(1));
+
+      // Move to step 2 and simulate picking a folder -> must stay on step 2 without resetting
+      fireEvent.click(screen.getByRole("tab", { name: "工作区" }));
+      const pickedProject = {
+        id: "proj-1",
+        name: "Demo",
+        path: "/tmp/demo",
+        createdAt: "2026-12-15T00:00:00Z",
+        lastOpenedAt: "2026-12-15T00:00:00Z",
+      };
+      rerender(
+        <VeloomClientProvider client={client}>
+          <OnboardingWizard open={true} activeProject={pickedProject} {...baseProps} />
+        </VeloomClientProvider>
+      );
+      expect(screen.getByRole("tab", { name: "工作区" }).getAttribute("aria-selected")).toBe("true");
+
+      // Advance to step 3 without turning Loom on -> finish succeeds without calling configure
+      fireEvent.click(screen.getByRole("tab", { name: "个人脉络" }));
+      fireEvent.click(screen.getByRole("button", { name: /完成并开始使用/ }));
+      await waitFor(() => expect(onCompleteSpy).toHaveBeenCalledTimes(1));
+      expect(setEnabledSpy).not.toHaveBeenCalled();
+      expect(configureSpy).not.toHaveBeenCalled();
+
+      // Reopen, explicitly enable Loom on step 3, fill name, and finish -> calls setEnabled(true) + fresh revision configure
+      rerender(
+        <VeloomClientProvider client={client}>
+          <OnboardingWizard open={false} activeProject={pickedProject} {...baseProps} />
+        </VeloomClientProvider>
+      );
+      rerender(
+        <VeloomClientProvider client={client}>
+          <OnboardingWizard open={true} initialStep={3} activeProject={pickedProject} {...baseProps} />
+        </VeloomClientProvider>
+      );
+      await waitFor(() => expect(overviewSpy).toHaveBeenCalledTimes(2));
+      fireEvent.click(screen.getByRole("switch", { name: "启用个人脉络" }));
+      const nameInput = screen.getByPlaceholderText("例如：张明");
+      fireEvent.change(nameInput, { target: { value: "陈澈" } });
+      fireEvent.click(screen.getByRole("button", { name: /完成并开始使用/ }));
+
+      await waitFor(() => expect(configureSpy).toHaveBeenCalledTimes(1));
+      expect(setEnabledSpy).toHaveBeenCalledWith(true);
+      expect(configureSpy).toHaveBeenCalledWith(expect.objectContaining({ name: "陈澈" }), 2);
+    } finally {
+      restore();
+    }
+  });
+
   it("Popover portal mounts dialog into document.body outside overflow:hidden containers", () => {
     const { container } = render(
       <div style={{ overflow: "hidden" }} data-testid="clip-parent">

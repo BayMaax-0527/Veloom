@@ -245,16 +245,43 @@ export function useChatActions(params: UseChatActionsParams) {
   const refreshProviders = useCallback(async () => {
     const provs = await window.veloom.providers.list();
     setProviders(provs);
+    let targetId = currentProviderId;
     const activeProv = provs.find((p) => p.id === currentProviderId);
-    if (activeProv?.ready) {
-      const cfg = await window.veloom.providers.getConfig(
-        currentProviderId,
-        activeSessionId,
-        activeProjectId
-      );
-      setProviderConfigs((prev) => ({ ...prev, [currentProviderId]: cfg }));
+    if (!activeSessionId && !activeProv?.ready) {
+      const visibleProvs = provs.filter((p) => !p.hidden);
+      const fallbackReady =
+        (preferences.defaultProviderId &&
+        visibleProvs.some((p) => p.id === preferences.defaultProviderId && p.ready)
+          ? preferences.defaultProviderId
+          : null) ?? visibleProvs.find((p) => p.ready)?.id;
+      if (fallbackReady && fallbackReady !== draftProviderId) {
+        targetId = fallbackReady;
+        setDraftProviderId(fallbackReady);
+        setDraftModelId(fallbackReady === preferences.defaultProviderId ? preferences.defaultModelId : null);
+        setDraftThoughtLevel(
+          fallbackReady === preferences.defaultProviderId ? preferences.defaultThoughtLevel : null
+        );
+      }
     }
-  }, [activeProjectId, activeSessionId, currentProviderId, setProviderConfigs, setProviders]);
+    const resolvedProv = provs.find((p) => p.id === targetId);
+    if (resolvedProv?.ready) {
+      const cfg = await window.veloom.providers.getConfig(targetId, activeSessionId, activeProjectId);
+      setProviderConfigs((prev) => ({ ...prev, [targetId]: cfg }));
+    }
+  }, [
+    activeProjectId,
+    activeSessionId,
+    currentProviderId,
+    draftProviderId,
+    preferences.defaultModelId,
+    preferences.defaultProviderId,
+    preferences.defaultThoughtLevel,
+    setDraftModelId,
+    setDraftProviderId,
+    setDraftThoughtLevel,
+    setProviderConfigs,
+    setProviders,
+  ]);
 
   const handleToggleLoomReference = useCallback(async (): Promise<boolean> => {
     if (isStreaming) return false;
@@ -491,7 +518,6 @@ export function useChatActions(params: UseChatActionsParams) {
     if (isStreaming || sending.current.has(initialKey)) return;
     if (!hasChatPayload(inline ? quickInput : text, sentAttachments, inline ? quickSources : undefined))
       return;
-    if (!projectId && !inline) return;
     sending.current.add(initialKey);
     setSendingKey(initialKey);
     let sessionId = activeSessionId;

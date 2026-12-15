@@ -260,10 +260,18 @@ export async function ensureLiveSession(
     return existing!;
   }
 
-  const providers = await detectDesktopAcpProviders(rt, { onlyInstalledOrAdded: false });
+  const providers = await detectDesktopAcpProviders(rt, {
+    onlyInstalledOrAdded: false,
+    includeAuthStatus: true,
+  });
   const provider = providers.find((p) => p.id === sess.providerId);
   if (!provider || !provider.ready || !provider.launchCommand) {
     if (existing) await closeLiveSession(rt, sessionId);
+    if (provider?.authStatus === "needs_login") {
+      throw new Error(
+        `引擎「${provider.label}」尚未完成登录授权，请前往「设置 → 模型服务」点击「登录授权」。`
+      );
+    }
     throw new Error(`引擎「${sess.providerId}」尚未就绪，请先确认对应 CLI 已安装。`);
   }
 

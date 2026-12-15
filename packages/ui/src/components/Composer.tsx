@@ -361,7 +361,7 @@ export function Composer({
     [floatingToast]
   );
 
-  const canAcceptDrop = Boolean(projectRoot) && !isStreaming && !sending;
+  const canAcceptDrop = !isStreaming && !sending;
 
   const mergeIncomingAttachments = useCallback(
     (incoming: PromptAttachment[], warnings: string[] = []) => {
@@ -626,7 +626,7 @@ export function Composer({
     }
   }
 
-  const hasPayload = Boolean(projectRoot || quickMode) && hasChatPayload(value, attachments, contextSources);
+  const hasPayload = hasChatPayload(value, attachments, contextSources);
   const canSend = !sending && !speech.active && hasPayload;
   const canQueue = Boolean(onQueueSend) && isStreaming && !speech.active && hasPayload;
 

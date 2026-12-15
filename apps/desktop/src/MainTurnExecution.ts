@@ -4,8 +4,10 @@ import {
   extractApiProfileId,
   isApiProviderId,
   isContextOverflowError,
+  markCliAuthNeedsLogin,
   runApiTurn,
 } from "../../../packages/acp-gateway/src/Index.js";
+import { invalidateCoreAcpProviderCache } from "./CoreAccess.js";
 import { projectCanvasFile } from "../../../packages/shared/src/CanvasState.js";
 import {
   briefTurnIssue,
@@ -769,6 +771,15 @@ async function executeReservedChatTurn(
       return { ok: true, forceCloseLiveSession: Boolean(entry.client.cancelTimedOut) };
     }
     const message = error instanceof Error ? error.message : String(error);
+    if (
+      message.includes("尚未完成登录授权") ||
+      /(?:authentication required|auth(?:entication)? failed|not logged in|please log ?in|login required)/i.test(
+        message
+      )
+    ) {
+      markCliAuthNeedsLogin(sess.providerId, message);
+      invalidateCoreAcpProviderCache(rt);
+    }
 
     sendEvent(rt, { type: "turn_error", sessionId, error: message });
     return { ok: false, error: message };

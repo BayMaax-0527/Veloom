@@ -51,6 +51,9 @@ function unavailableAcp(provider: string, acpProvider: ProviderInfo | undefined)
   if (!acpProvider) {
     return `所选 CLI 引擎「${provider}」未安装或未就绪，请在模型设置中核对安装与登录状态，未自动切换模型。`;
   }
+  if (acpProvider.authStatus === "needs_login") {
+    return `CLI 引擎「${acpProvider.label}」尚未登录授权，请在模型设置中完成登录，未自动切换模型。`;
+  }
   if (!acpProvider.ready || !acpProvider.launchCommand) {
     return `CLI 引擎「${acpProvider.label}」尚未就绪，请在模型设置中核对安装、适配器或登录状态，未自动切换模型。`;
   }

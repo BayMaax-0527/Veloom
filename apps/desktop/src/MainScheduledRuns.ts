@@ -223,10 +223,15 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
 
   if (lacksNativeAuthorization(task)) throw new Error(nativeAuthorizationMessage);
   const { prompt, additionalDirectories } = await buildScheduledPrompt(context);
-  const provider = (await detectDesktopAcpProviders(rt, { onlyInstalledOrAdded: false })).find(
-    (item) => item.id === task.providerId
-  );
-  if (!provider?.ready || !provider.launchCommand) throw new Error(`引擎「${task.providerId}」尚未就绪`);
+  const provider = (
+    await detectDesktopAcpProviders(rt, { onlyInstalledOrAdded: false, includeAuthStatus: true })
+  ).find((item) => item.id === task.providerId);
+  if (!provider?.ready || !provider.launchCommand) {
+    if (provider?.authStatus === "needs_login") {
+      throw new Error(`引擎「${provider.label}」尚未登录授权，请前往设置完成登录`);
+    }
+    throw new Error(`引擎「${task.providerId}」尚未就绪`);
+  }
   signal.throwIfAborted();
   let lastUsage: UsageInfo | null = null;
   const relayGuard = createScheduledAcpRelayGuard(task.providerId);

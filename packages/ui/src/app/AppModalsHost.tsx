@@ -18,6 +18,10 @@ export function AppModalsHost({ app }: { app: AppState }) {
     setPaletteOpen,
     onboardingOpen,
     setOnboardingOpen,
+    onboardingInitialStep,
+    setOnboardingInitialStep,
+    resumeOnboardingAfterSettings,
+    setResumeOnboardingAfterSettings,
     projects,
     activeProjectId,
     setActiveProjectId,
@@ -370,22 +374,38 @@ export function AppModalsHost({ app }: { app: AppState }) {
 
       <OnboardingWizard
         open={onboardingOpen}
+        initialStep={onboardingInitialStep}
         providers={providers}
         activeProject={activeProject}
-        onOpenSettingsProviders={() => openSettings("providers")}
+        onOpenSettingsProviders={() => {
+          setResumeOnboardingAfterSettings(true);
+          openSettings("providers");
+        }}
         onPickProject={actions.handlePickProject}
         onComplete={async () => {
+          setResumeOnboardingAfterSettings(false);
+          setOnboardingInitialStep(1);
           await prefs.handleUpdatePreferences({ onboardingCompleted: true });
           setOnboardingOpen(false);
         }}
-        onClose={() => setOnboardingOpen(false)}
+        onClose={() => {
+          setOnboardingInitialStep(1);
+          setOnboardingOpen(false);
+        }}
       />
 
       <SettingsModal
         open={settingsOpen}
         onOpenChange={(open) => {
           setSettingsOpen(open);
-          if (!open) setSettingsLoomDate(undefined);
+          if (!open) {
+            setSettingsLoomDate(undefined);
+            if (resumeOnboardingAfterSettings && !prefs.preferences.onboardingCompleted) {
+              setResumeOnboardingAfterSettings(false);
+              setOnboardingInitialStep(providers.some((p) => p.ready) ? 2 : 1);
+              setOnboardingOpen(true);
+            }
+          }
         }}
         section={settingsSection}
         onChangeSection={setSettingsSection}
@@ -409,7 +429,11 @@ export function AppModalsHost({ app }: { app: AppState }) {
         onRefreshProviders={actions.refreshProviders}
         onPickProject={actions.handlePickProject}
         onOpenPlugins={nav.openPluginHome}
-        onReopenOnboarding={() => setOnboardingOpen(true)}
+        onReopenOnboarding={() => {
+          setResumeOnboardingAfterSettings(false);
+          setOnboardingInitialStep(1);
+          setOnboardingOpen(true);
+        }}
       />
 
       <ConfirmDialogHost />

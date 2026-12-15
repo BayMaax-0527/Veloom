@@ -72,7 +72,11 @@ export function SettingsProvidersSection({
   const visibleProviders = providers.filter((p) => !p.hidden);
   const visibleAcpProviders = visibleProviders.filter((p) => p.kind !== "api");
   const hiddenAcpProviders = providers.filter((p) => p.kind !== "api" && p.hidden);
-  const targetProviderId = preferences.defaultProviderId ?? visibleProviders.find((p) => p.ready)?.id ?? null;
+  const hasConfiguredReadyDefault = Boolean(
+    preferences.defaultProviderId &&
+      visibleProviders.some((p) => p.id === preferences.defaultProviderId && p.ready)
+  );
+  const targetProviderId = preferences.defaultProviderId ?? null;
 
   // ACP CLI state
   const [cliAddOpen, setCliAddOpen] = useState(false);
@@ -314,13 +318,13 @@ export function SettingsProvidersSection({
               const isInstallingAdapter = installingAdapterId === p.id;
               const needsAdapter = p.cliInstalled && !p.adapterAvailable && Boolean(p.canAutoInstallAdapter);
               const needsLogin = p.authStatus === "needs_login";
-              const dotClass = !p.ready ? "missing" : needsLogin ? "warn" : "ready";
+              const dotClass = needsLogin ? "warn" : !p.ready ? "missing" : "ready";
               const stateLabel = needsAdapter
                 ? "缺少适配器"
-                : !p.ready
-                  ? "未就绪"
-                  : needsLogin
-                    ? "待登录授权"
+                : needsLogin
+                  ? "待登录授权"
+                  : !p.ready
+                    ? "未就绪"
                     : p.authStatus === "authenticated"
                       ? "已授权就绪"
                       : "已就绪";
@@ -362,6 +366,22 @@ export function SettingsProvidersSection({
                         </button>
                       )}
 
+                      {p.ready && !needsLogin && p.id !== targetProviderId && (
+                        <button
+                          type="button"
+                          className="vl-modal-text-btn"
+                          onClick={async () => {
+                            await onUpdatePreferences({
+                              defaultProviderId: p.id,
+                              defaultModelId: null,
+                            });
+                            onNotice(`已将「${p.label}」设为全局默认对话引擎。`);
+                          }}
+                        >
+                          <span>设为默认</span>
+                        </button>
+                      )}
+
                       {p.cliInstalled && (
                         <button
                           type="button"
@@ -395,6 +415,12 @@ export function SettingsProvidersSection({
                       interactiveLogin={p.interactiveLogin}
                       onAuthCompleted={async () => {
                         await onRefreshProviders();
+                        if (!preferences.defaultProviderId) {
+                          await onUpdatePreferences({
+                            defaultProviderId: p.id,
+                            defaultModelId: null,
+                          });
+                        }
                       }}
                       onClose={() => setActiveAuthCliId(null)}
                     />
@@ -515,12 +541,23 @@ export function SettingsProvidersSection({
             initialProfile={editingProfile}
             initialPreset={selectedQuickPreset}
             keychainEncrypted={keychainEncrypted}
+            suggestSetAsDefault={!hasConfiguredReadyDefault}
             onCancel={closeApiForm}
             onNotice={onNotice}
-            onSaved={async (updated, savedName) => {
+            onSaved={async (updated, savedName, savedProfile, setAsDefault) => {
               setApiProfiles(updated);
+              if (setAsDefault && savedProfile.enabled) {
+                await onUpdatePreferences({
+                  defaultProviderId: `api:${savedProfile.id}`,
+                  defaultModelId: savedProfile.defaultModel || savedProfile.models[0] || null,
+                });
+              }
               await onRefreshProviders();
-              onNotice(`已保存模型服务「${savedName}」，现在可在对话、脉络和定时任务中使用。`);
+              onNotice(
+                setAsDefault && savedProfile.enabled
+                  ? `已保存「${savedName}」并设为默认主对话引擎，对话、脉络和定时任务现可直接使用。`
+                  : `已保存模型服务「${savedName}」，现在可在对话、脉络和定时任务中选择使用。`
+              );
               closeApiForm();
             }}
           />
@@ -614,6 +651,23 @@ export function SettingsProvidersSection({
                         </button>
 
                         <div className="vl-cli-card-actions">
+                          {prof.enabled &&
+                            !prof.credentialsUnavailable &&
+                            targetProviderId !== `api:${prof.id}` && (
+                              <button
+                                type="button"
+                                className="vl-modal-text-btn"
+                                onClick={async () => {
+                                  await onUpdatePreferences({
+                                    defaultProviderId: `api:${prof.id}`,
+                                    defaultModelId: primaryModel || null,
+                                  });
+                                  onNotice(`已将「${prof.name}」设为全局默认对话引擎。`);
+                                }}
+                              >
+                                <span>设为默认</span>
+                              </button>
+                            )}
                           <button
                             type="button"
                             className="icon-btn-sm"

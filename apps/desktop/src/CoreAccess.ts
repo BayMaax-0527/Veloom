@@ -72,7 +72,7 @@ async function cachedAcpProviders(rt: MainRuntime): Promise<ProviderInfo[]> {
     if (hit.value && hit.expiresAt > now) return hit.value;
     if (hit.inFlight) return hit.inFlight;
   }
-  const inFlight = detectDesktopAcpProviders(rt, { onlyInstalledOrAdded: true, includeAuthStatus: false })
+  const inFlight = detectDesktopAcpProviders(rt, { onlyInstalledOrAdded: true, includeAuthStatus: true })
     .catch((): ProviderInfo[] => (hit?.sig === sig && hit.value ? hit.value : []))
     .then((list) => {
       acpProviderCache.set(rt, { sig, expiresAt: Date.now() + 15_000, value: list });
