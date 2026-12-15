@@ -59,10 +59,14 @@ export function registerVeloomMediaSchemePrivileges(): void {
 export function registerVeloomMediaProtocol(params: {
   registeredRoot: (projectRoot: string) => string;
   assertInsideProject: (targetPath: string, projectRoot: string, allowMissing?: boolean) => Promise<string>;
+  handlePluginIcon?: (request: Request) => Promise<Response>;
 }): void {
   protocol.handle("veloom-media", async (request) => {
     try {
       const url = new URL(request.url);
+      if (url.hostname === "plugin-icon" && params.handlePluginIcon) {
+        return await params.handlePluginIcon(request);
+      }
       if (url.hostname !== "asset") {
         return new Response("Not Found", { status: 404 });
       }

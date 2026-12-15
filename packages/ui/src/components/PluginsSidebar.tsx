@@ -1,15 +1,18 @@
-import { useEffect, useMemo, useRef, useState } from "react";
 import { Blocks, Compass, Sparkles, Terminal } from "lucide-react";
-import type {
-  MarketplacePluginItem,
-  McpServerConfig,
-  PluginAuthState,
-  PluginCapability,
-  PluginEngineScope,
-  PluginManifest,
-  ProviderId,
-  ProviderInfo,
-} from "../../../shared/src/Types.js";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  buildCachedPluginIconUrl,
+  type MarketplacePluginItem,
+  type McpServerConfig,
+  PLUGIN_ICON_PROXY_ORIGIN,
+  type PluginAuthState,
+  type PluginCapability,
+  type PluginEngineScope,
+  type PluginManifest,
+  type ProviderId,
+  type ProviderInfo,
+} from "@veloom/shared";
+import { tryGetVeloomClient } from "../services/VeloomClient.js";
 import { buildInstalledPluginGroups } from "./PluginPresentation.js";
 
 export type PluginsNavView =
@@ -91,7 +94,20 @@ export function matchesEngineScope(
   return scope === activeProviderId;
 }
 
-const SAFE_AVATAR_URL = /^(?:https?:\/\/|data:image\/(?:png|jpeg|jpg|webp|svg\+xml|gif|x-icon);base64,)/i;
+const SAFE_AVATAR_URL =
+  /^(?:veloom-media:\/\/|https?:\/\/|data:image\/(?:png|jpeg|jpg|webp|svg\+xml|gif|x-icon);base64,)/i;
+
+const MAX_LOADED_AVATAR_MEMO = 512;
+const loadedAvatarUrls = new Set<string>();
+
+function rememberLoadedAvatarUrl(url: string): void {
+  if (loadedAvatarUrls.has(url)) return;
+  if (loadedAvatarUrls.size >= MAX_LOADED_AVATAR_MEMO) {
+    const oldest = loadedAvatarUrls.values().next().value;
+    if (oldest) loadedAvatarUrls.delete(oldest);
+  }
+  loadedAvatarUrls.add(url);
+}
 
 function isGoogleFaviconPlaceholder(url: string, img: HTMLImageElement): boolean {
   return (
@@ -114,16 +130,30 @@ export function PluginAvatar({
   logoFallbacks?: string[];
   size?: number;
 }) {
+  const useLocalIconCache = Boolean(tryGetVeloomClient());
   const candidates = useMemo(() => {
     const out: string[] = [];
     const seen = new Set<string>();
+    const remoteHttps: string[] = [];
+    let firstRemoteIdx = -1;
     for (const raw of [logoUrl, ...(logoFallbacks ?? [])]) {
       if (!raw || seen.has(raw) || !SAFE_AVATAR_URL.test(raw)) continue;
       seen.add(raw);
-      out.push(raw);
+      if (useLocalIconCache && /^https:\/\//i.test(raw)) {
+        if (firstRemoteIdx === -1) firstRemoteIdx = out.length;
+        remoteHttps.push(raw);
+      } else {
+        out.push(raw);
+      }
+    }
+    if (useLocalIconCache && remoteHttps.length > 0) {
+      const proxied = buildCachedPluginIconUrl(remoteHttps);
+      if (proxied) {
+        out.splice(firstRemoteIdx === -1 ? out.length : firstRemoteIdx, 0, proxied);
+      }
     }
     return out;
-  }, [logoUrl, logoFallbacks]);
+  }, [logoUrl, logoFallbacks, useLocalIconCache]);
 
   const candidatesKey = candidates.join("\n");
   const prevKeyRef = useRef(candidatesKey);
@@ -139,40 +169,40 @@ export function PluginAvatar({
 
   const currentUrl = candidates[candidateIdx];
   const isDataUri = Boolean(currentUrl?.startsWith("data:"));
+  const isCachedProxy = Boolean(currentUrl?.startsWith(PLUGIN_ICON_PROXY_ORIGIN));
+  const isKnownLoaded = Boolean(currentUrl && loadedAvatarUrls.has(currentUrl));
   const canTryImg = Boolean(currentUrl && imgState !== "failed");
-  const showLoadedImg = canTryImg && (isDataUri || imgState === "loaded");
+  const showLoadedImg = canTryImg && (isDataUri || isKnownLoaded || imgState === "loaded");
 
-  const advanceOrFail = () => {
+  const advanceOrFail = useCallback(() => {
+    if (currentUrl) loadedAvatarUrls.delete(currentUrl);
     if (candidateIdx + 1 < candidates.length) {
       setCandidateIdx((idx) => idx + 1);
       setImgState("loading");
     } else {
       setImgState("failed");
     }
-  };
+  }, [candidateIdx, candidates.length, currentUrl]);
 
-  // Hydrate synchronously cached images & advance past stalling hosts if another fallback exists.
+  // Hydrate synchronously cached images & advance past stalling direct hosts if another fallback exists.
   useEffect(() => {
     if (!currentUrl || isDataUri || imgState !== "loading") return;
     const img = imgRef.current;
-    if (img && img.complete) {
-      if (img.naturalWidth > 0) {
-        if (isGoogleFaviconPlaceholder(currentUrl, img)) {
-          advanceOrFail();
-        } else {
-          setImgState("loaded");
-        }
-        return;
+    if (img?.complete && img.naturalWidth > 0) {
+      if (isGoogleFaviconPlaceholder(currentUrl, img)) {
+        advanceOrFail();
+      } else {
+        rememberLoadedAvatarUrl(currentUrl);
+        setImgState("loaded");
       }
-      advanceOrFail();
       return;
     }
-    if (candidateIdx + 1 >= candidates.length) return;
+    if (isCachedProxy || candidateIdx + 1 >= candidates.length) return;
     const timer = window.setTimeout(() => {
       setCandidateIdx((idx) => (idx === candidateIdx ? idx + 1 : idx));
     }, 1500);
     return () => window.clearTimeout(timer);
-  }, [currentUrl, isDataUri, imgState, candidateIdx, candidates.length]);
+  }, [currentUrl, isDataUri, isCachedProxy, imgState, candidateIdx, candidates.length, advanceOrFail]);
 
   const bg = pickPluginAccent(name, brandColor);
   const letter = (name.trim()[0] || "P").toUpperCase();
@@ -208,6 +238,7 @@ export function PluginAvatar({
             if (isGoogleFaviconPlaceholder(currentUrl, img)) {
               advanceOrFail();
             } else {
+              rememberLoadedAvatarUrl(currentUrl);
               setImgState("loaded");
             }
           }}

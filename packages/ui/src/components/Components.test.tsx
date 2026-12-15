@@ -10,6 +10,7 @@ import { BudgetNotice } from "./BudgetNotice.js";
 import { confirmAction, ConfirmDialogHost } from "./ConfirmDialog.js";
 import { ErrorBoundary } from "./ErrorBoundary.js";
 import { OnboardingWizard } from "./OnboardingWizard.js";
+import { PluginAvatar } from "./PluginsSidebar.js";
 import { RightContentCatalog } from "./RightContentCatalog.js";
 import { SPACE_FILE_CATEGORIES } from "./SpaceViewHelpers.js";
 
@@ -239,6 +240,55 @@ describe("Veloom production UI components (Wave 5)", () => {
         );
         expect(labels).toEqual(SPACE_FILE_CATEGORIES.map((c) => c.label));
       });
+    } finally {
+      restore();
+    }
+  });
+
+  it("PluginAvatar routes remote HTTPS icons through veloom-media local cache while preserving inline data URIs", () => {
+    const { restore } = installMockVeloomClient();
+    try {
+      const { container } = render(
+        <PluginAvatar
+          name="Notion"
+          logoUrl="https://cdn.example.com/notion.png"
+          logoFallbacks={["https://www.google.com/s2/favicons?domain=notion.so&sz=128"]}
+          size={36}
+        />
+      );
+      const img = container.querySelector("img");
+      expect(img).not.toBeNull();
+      const src = img?.getAttribute("src") ?? "";
+      expect(src.startsWith("veloom-media://plugin-icon/?")).toBe(true);
+      const parsed = new URL(src);
+      expect(parsed.searchParams.get("u")).toBe("https://cdn.example.com/notion.png");
+      expect(parsed.searchParams.getAll("fb")).toEqual([
+        "https://www.google.com/s2/favicons?domain=notion.so&sz=128",
+      ]);
+
+      const inlineData = "data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=";
+      const { container: inlineContainer } = render(
+        <PluginAvatar
+          name="Inline"
+          logoUrl={inlineData}
+          logoFallbacks={["https://cdn.example.com/fallback.png"]}
+          size={36}
+        />
+      );
+      const inlineImg = inlineContainer.querySelector("img");
+      expect(inlineImg?.getAttribute("src")).toBe(inlineData);
+
+      // Once loaded, remounting the same cached proxy URL starts synchronously loaded (no tab-switch flash)
+      if (img) fireEvent.load(img);
+      const { container: remounted } = render(
+        <PluginAvatar
+          name="Notion"
+          logoUrl="https://cdn.example.com/notion.png"
+          logoFallbacks={["https://www.google.com/s2/favicons?domain=notion.so&sz=128"]}
+          size={36}
+        />
+      );
+      expect(remounted.querySelector("img")?.className).toContain("loaded");
     } finally {
       restore();
     }

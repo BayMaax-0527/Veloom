@@ -28,6 +28,27 @@ export interface McpServerConfig {
 
 export const TENCENT_LOCATION_MCP_URL = "https://mcp.map.qq.com/sse";
 export const DEFAULT_STATIC_OAUTH_CALLBACK_PORT = 38472;
+export const PLUGIN_ICON_PROXY_ORIGIN = "veloom-media://plugin-icon";
+
+export function buildCachedPluginIconUrl(urls: ReadonlyArray<string | undefined>): string | null {
+  const unique: string[] = [];
+  const seen = new Set<string>();
+  for (const raw of urls) {
+    const trimmed = raw?.trim();
+    if (!trimmed || trimmed.length > 1024 || seen.has(trimmed)) continue;
+    if (!/^https:\/\//i.test(trimmed)) continue;
+    seen.add(trimmed);
+    unique.push(trimmed);
+    if (unique.length >= 4) break;
+  }
+  if (unique.length === 0) return null;
+  const params = new URLSearchParams();
+  params.set("u", unique[0]);
+  for (let i = 1; i < unique.length; i += 1) {
+    params.append("fb", unique[i]);
+  }
+  return `${PLUGIN_ICON_PROXY_ORIGIN}/?${params.toString()}`;
+}
 
 export function normalizeOAuthCallbackPort(raw: unknown): number | undefined {
   if (raw === undefined || raw === null || raw === "") return undefined;

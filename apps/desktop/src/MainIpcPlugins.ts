@@ -466,6 +466,9 @@ export function registerPluginsIpc(rt: MainRuntime): void {
 
   handle("veloom:ext:listMarketplace", async (_e, opts?: { forceRefresh?: boolean; query?: string }) => {
     const query = opts?.query?.trim() ?? "";
+    if (opts?.forceRefresh === true) {
+      rt.pluginIconCache.clearNegativeCache();
+    }
     const request = marketIndex.begin(
       JSON.stringify(["catalog", query]),
       !query && opts?.forceRefresh === true
@@ -517,6 +520,7 @@ export function registerPluginsIpc(rt: MainRuntime): void {
           .map((source) => source.id);
     marketIndex.remember(request, [...catalog.items, ...catalog.discoveredInstalled], complete);
     if (!query) {
+      rt.pluginIconCache.warm([...catalog.items, ...catalog.discoveredInstalled], 32, 4);
       const hostBuckets = new Map<string, string[]>();
       for (const providerKey of ["codex", "antigravity", "claude"]) {
         const failed = catalog.sources.some(
@@ -597,6 +601,9 @@ export function registerPluginsIpc(rt: MainRuntime): void {
           page.nextCursor === continuation.cursor
             ? input.cursor
             : rememberPage(source.id, continuation.query, page.nextCursor, continuation.benchmark);
+      }
+      if (page.items.length > 0) {
+        rt.pluginIconCache.warm(page.items, 16, 4);
       }
       return page;
     }
