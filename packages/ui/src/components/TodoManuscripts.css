@@ -68,10 +68,16 @@
     margin: 8px 0;
     white-space: pre-line;
   }
+  .vl-dialog-content.lc-task-delivery {
+    gap: 8px;
+  }
   .lc-task-delivery .lc-delivery {
-    margin-top: 0;
+    margin-block: 0;
     border: none;
     padding: 0;
+  }
+  .lc-task-delivery .lc-delivery-choices {
+    margin-top: 4px;
   }
   .lc-task-delivery .lc-delivery-heading h3 {
     font-size: var(--vl-text-lg);

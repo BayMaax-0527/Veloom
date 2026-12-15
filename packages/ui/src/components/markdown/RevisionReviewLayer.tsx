@@ -1,5 +1,5 @@
 import type React from "react";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Check, CheckCheck, FileDiff, RotateCcw, Send, Sparkles, X } from "lucide-react";
 import type { CanvasDraftRecord } from "../../../../shared/src/Types.js";
@@ -36,6 +36,19 @@ interface PositionedMark {
   kind: "manual" | "ai";
   entries: ManualRevision[];
   aiDrafts: CanvasDraftRecord[];
+}
+
+const POPOVER_WIDTH = 384;
+const POPOVER_EST_HEIGHT = 248;
+
+function computePopoverPos(anchorLeft: number, anchorTop: number): { left: number; top: number } {
+  const margin = 12;
+  const maxLeft = Math.max(margin, window.innerWidth - POPOVER_WIDTH - margin);
+  const maxTop = Math.max(margin, window.innerHeight - POPOVER_EST_HEIGHT - margin);
+  return {
+    left: Math.max(margin, Math.min(maxLeft, anchorLeft)),
+    top: Math.max(margin, Math.min(maxTop, anchorTop)),
+  };
 }
 
 function findTextRangeInRoot(root: HTMLElement, rawNeedle: string): Range | undefined {
@@ -132,9 +145,11 @@ function buildRevisionRange(
 function RevisionDetailCard({
   entry,
   onResolve,
+  onClose,
 }: {
   entry: ManualRevision;
   onResolve: (accept: boolean) => void;
+  onClose?: () => void;
 }) {
   const formatOnly = useMemo(
     () => isFormatOnlyRevision(entry.original, entry.replacement),
@@ -148,27 +163,12 @@ function RevisionDetailCard({
   return (
     <div className="vl-rev-detail">
       <div className="vl-rev-detail-head">
-        <span>{formatOnly ? "格式修订" : "正文修订"}</span>
-        <div className="vl-rev-detail-btns">
-          <button
-            type="button"
-            className="vl-rev-act-btn reject"
-            title="保留原文（撤销此项修改）"
-            onClick={() => onResolve(false)}
-          >
-            <X size={13} />
-            <span>保留原文</span>
+        <span className="vl-rev-detail-title">{formatOnly ? "格式修订" : "正文修订"}</span>
+        {onClose && (
+          <button type="button" className="vl-rev-close-btn" aria-label="关闭" onClick={onClose}>
+            <X size={14} />
           </button>
-          <button
-            type="button"
-            className="vl-rev-act-btn accept"
-            title="接受此项修改"
-            onClick={() => onResolve(true)}
-          >
-            <Check size={13} />
-            <span>接受</span>
-          </button>
-        </div>
+        )}
       </div>
 
       {formatOnly ? (
@@ -195,6 +195,29 @@ function RevisionDetailCard({
           )}
         </div>
       )}
+
+      <div className="vl-rev-detail-foot">
+        <div className="vl-rev-detail-foot-start" />
+        <div className="vl-rev-detail-btns">
+          <button
+            type="button"
+            className="vl-modal-text-btn is-danger vl-rev-btn-reject"
+            title="保留原文（撤销此项修改）"
+            onClick={() => onResolve(false)}
+          >
+            保留原文
+          </button>
+          <button
+            type="button"
+            className="vl-modal-pill-btn is-primary vl-rev-btn-accept"
+            title="接受此项修改"
+            onClick={() => onResolve(true)}
+          >
+            <Check size={13} />
+            <span>接受</span>
+          </button>
+        </div>
+      </div>
     </div>
   );
 }
@@ -204,11 +227,13 @@ function AiDraftDetailCard({
   onAccept,
   onReject,
   onRefine,
+  onClose,
 }: {
   draft: CanvasDraftRecord;
   onAccept: () => void;
   onReject: () => void;
   onRefine?: (instruction: string) => void;
+  onClose?: () => void;
 }) {
   const [refineOpen, setRefineOpen] = useState(false);
   const [refineText, setRefineText] = useState("");
@@ -220,38 +245,18 @@ function AiDraftDetailCard({
   return (
     <div className="vl-rev-detail ai">
       <div className="vl-rev-detail-head">
-        <span style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
-          <Sparkles size={12} />
-          AI 修订建议
+        <span className="vl-rev-detail-title">
+          <Sparkles size={13} aria-hidden="true" />
+          <span>AI 修订建议</span>
         </span>
-        <div className="vl-rev-detail-btns">
-          {onRefine && (
-            <button
-              type="button"
-              className="vl-rev-act-btn"
-              title="让 AI 继续调整这条建议"
-              onClick={() => setRefineOpen((v) => !v)}
-            >
-              <span>继续调整</span>
-            </button>
-          )}
-          <button type="button" className="vl-rev-act-btn reject" title="拒绝此条 AI 修订" onClick={onReject}>
-            <X size={13} />
-            <span>拒绝</span>
+        {onClose && (
+          <button type="button" className="vl-rev-close-btn" aria-label="关闭" onClick={onClose}>
+            <X size={14} />
           </button>
-          <button
-            type="button"
-            className="vl-rev-act-btn accept"
-            title="接受此条修订并写入文档"
-            onClick={onAccept}
-          >
-            <Check size={13} />
-            <span>接受</span>
-          </button>
-        </div>
+        )}
       </div>
 
-      {draft.rationale && <div className="vl-ai-draft-rationale">{draft.rationale}</div>}
+      {draft.rationale && <p className="vl-ai-draft-rationale">{draft.rationale}</p>}
 
       {draft.originalText ? (
         <div className="vl-rev-diff-text">
@@ -275,8 +280,7 @@ function AiDraftDetailCard({
       {refineOpen && onRefine && (
         <div className="vl-ai-refine-row">
           <input
-            className="text-input mm-input"
-            style={{ flex: 1 }}
+            className="vl-ai-refine-input"
             placeholder="告诉 AI 如何继续调整这段建议…"
             value={refineText}
             autoFocus
@@ -291,7 +295,7 @@ function AiDraftDetailCard({
           />
           <button
             type="button"
-            className="btn-primary mm-tool-btn"
+            className="vl-ai-refine-send"
             title="发送补充修改要求"
             aria-label="发送补充修改要求"
             disabled={!refineText.trim()}
@@ -302,10 +306,45 @@ function AiDraftDetailCard({
               setRefineOpen(false);
             }}
           >
-            <Send size={11} />
+            <Send size={12} />
           </button>
         </div>
       )}
+
+      <div className="vl-rev-detail-foot">
+        <div className="vl-rev-detail-foot-start">
+          {onRefine && (
+            <button
+              type="button"
+              className={`vl-modal-text-btn vl-rev-btn-refine${refineOpen ? " is-active" : ""}`}
+              title="让 AI 继续调整这条建议"
+              aria-expanded={refineOpen}
+              onClick={() => setRefineOpen((v) => !v)}
+            >
+              继续调整
+            </button>
+          )}
+        </div>
+        <div className="vl-rev-detail-btns">
+          <button
+            type="button"
+            className="vl-modal-text-btn is-danger vl-rev-btn-reject"
+            title="拒绝此条 AI 修订"
+            onClick={onReject}
+          >
+            拒绝
+          </button>
+          <button
+            type="button"
+            className="vl-modal-pill-btn is-primary vl-rev-btn-accept"
+            title="接受此条修订并写入文档"
+            onClick={onAccept}
+          >
+            <Check size={13} />
+            <span>接受</span>
+          </button>
+        </div>
+      </div>
     </div>
   );
 }
@@ -350,10 +389,7 @@ export function RevisionReviewLayer({
         window.requestAnimationFrame(() => {
           const rect = btn.getBoundingClientRect();
           setOpenKey(target.key);
-          setPopoverPos({
-            left: Math.max(12, Math.min(window.innerWidth - 380, rect.left - 360)),
-            top: Math.max(12, Math.min(window.innerHeight - 300, rect.top)),
-          });
+          setPopoverPos(computePopoverPos(rect.right - POPOVER_WIDTH, rect.bottom + 8));
         });
         return;
       }
@@ -364,7 +400,7 @@ export function RevisionReviewLayer({
   }, [browseAiSignal, marks, aiDrafts.length]);
 
   // Compute DOM highlight ranges & margin marker positions inside .vl-mdx-page
-  useLayoutEffect(() => {
+  useEffect(() => {
     const host = hostRef.current;
     if (!host) return;
     const scroller =
@@ -479,10 +515,9 @@ export function RevisionReviewLayer({
           const btn = buttonMapRef.current.get(key);
           const rect = btn?.getBoundingClientRect();
           setOpenKey(key);
-          setPopoverPos({
-            left: Math.max(12, Math.min(window.innerWidth - 380, (rect?.left ?? e.clientX) - 320)),
-            top: Math.max(12, Math.min(window.innerHeight - 300, (rect?.bottom ?? e.clientY) + 6)),
-          });
+          setPopoverPos(
+            computePopoverPos((rect?.left ?? e.clientX) - POPOVER_WIDTH + 48, (rect?.bottom ?? e.clientY) + 8)
+          );
           return;
         }
       }
@@ -694,10 +729,7 @@ export function RevisionReviewLayer({
                   }
                   const rect = e.currentTarget.getBoundingClientRect();
                   setOpenKey(mark.key);
-                  setPopoverPos({
-                    left: Math.max(12, Math.min(window.innerWidth - 380, rect.left - 360)),
-                    top: Math.max(12, Math.min(window.innerHeight - 300, rect.top)),
-                  });
+                  setPopoverPos(computePopoverPos(rect.right - POPOVER_WIDTH, rect.bottom + 8));
                 }}
               >
                 {mark.kind === "ai" ? (
@@ -723,15 +755,16 @@ export function RevisionReviewLayer({
         createPortal(
           <div
             className="vl-rev-popover"
-            style={{ position: "fixed", left: popoverPos.left, top: popoverPos.top, zIndex: 1245 }}
+            style={{ left: popoverPos.left, top: popoverPos.top }}
             role="dialog"
             aria-label="审阅修订"
           >
             {activeMark.kind === "ai"
-              ? activeMark.aiDrafts.map((draft) => (
+              ? activeMark.aiDrafts.map((draft, idx) => (
                   <AiDraftDetailCard
                     key={draft.draftId}
                     draft={draft}
+                    onClose={idx === 0 ? () => setOpenKey(null) : undefined}
                     onAccept={() => {
                       void onAcceptAiDraft?.(draft);
                       setOpenKey(null);
@@ -750,10 +783,11 @@ export function RevisionReviewLayer({
                     }
                   />
                 ))
-              : activeMark.entries.map((entry) => (
+              : activeMark.entries.map((entry, idx) => (
                   <RevisionDetailCard
                     key={entry.id}
                     entry={entry}
+                    onClose={idx === 0 ? () => setOpenKey(null) : undefined}
                     onResolve={(accept) => {
                       onResolve(entry, accept);
                       setOpenKey(null);

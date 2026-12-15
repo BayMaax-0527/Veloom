@@ -378,28 +378,40 @@
 }
 
 .vl-rev-popover {
-  width: min(344px, calc(100vw - 24px));
-  max-height: 340px;
+  position: fixed;
+  z-index: var(--vl-z-picker);
+  width: min(384px, calc(100vw - 24px));
+  max-height: min(400px, calc(100vh - 24px));
   overflow-y: auto;
-  padding: 8px;
-  border-radius: var(--vl-radius-md);
+  padding: 0;
+  border-radius: var(--vl-radius-lg);
   border: var(--vl-border-width) solid var(--vl-float-stroke);
   background: var(--vl-surface);
   color: var(--vl-ink);
-  box-shadow: var(--vl-float-shadow);
+  box-shadow: var(--vl-float-card-shadow);
   display: flex;
   flex-direction: column;
-  gap: 8px;
 }
 
 .vl-rev-detail {
-  padding: 8px 10px;
-  border-radius: var(--vl-radius-sm);
-  border: 1px solid var(--vl-border);
-  background: var(--vl-bg);
+  padding: 12px 14px;
+  border-radius: var(--vl-radius-md);
+  border: var(--vl-border-width) solid var(--vl-border-l2);
+  background: var(--vl-surface);
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 10px;
+}
+
+.vl-rev-popover .vl-rev-detail {
+  padding: 14px 16px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+.vl-rev-popover .vl-rev-detail + .vl-rev-detail {
+  border-top: var(--vl-border-width) solid var(--vl-modal-hair);
 }
 
 .vl-rev-detail-head {
@@ -407,62 +419,120 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  min-height: 24px;
+}
+
+.vl-rev-detail-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   font-size: var(--vl-text-xs);
   font-weight: 600;
+  color: var(--vl-ink);
+}
+
+.vl-rev-detail-title > svg {
+  color: var(--vl-icon-active);
+  flex-shrink: 0;
+}
+
+.vl-rev-close-btn {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  margin-inline-end: -4px;
+  border: 0;
+  border-radius: var(--vl-radius-sm);
+  background: transparent;
   color: var(--vl-muted);
+  display: inline-grid;
+  place-items: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition:
+    background-color 120ms ease,
+    color 120ms ease;
+}
+
+.vl-rev-close-btn:hover {
+  background: var(--vl-hover);
+  color: var(--vl-ink);
+}
+
+.vl-rev-detail-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 10px;
+  border-top: var(--vl-border-width) solid var(--vl-modal-hair);
+}
+
+.vl-rev-detail-foot-start {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
 }
 
 .vl-rev-detail-btns {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 6px;
+  flex-shrink: 0;
 }
 
-.vl-rev-act-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  height: 24px;
+.vl-rev-btn-refine {
+  height: 28px;
   padding: 0 8px;
-  border-radius: var(--vl-radius-sm);
-  border: 1px solid var(--vl-border-strong);
-  background: var(--vl-surface);
-  color: var(--vl-ink);
+  margin-inline-start: -8px;
   font-size: var(--vl-text-xs);
-  cursor: pointer;
 }
 
-.vl-rev-act-btn.accept:hover {
-  background: var(--primary-bg);
-  color: var(--primary-fg);
-  border-color: var(--primary-bg);
+.vl-rev-btn-refine.is-active {
+  background: var(--vl-hover);
+  color: var(--vl-ink);
 }
 
-.vl-rev-act-btn.reject:hover {
-  background: var(--danger-soft);
-  color: var(--danger);
-  border-color: var(--danger);
+.vl-rev-btn-reject {
+  height: 28px;
+  padding: 0 10px;
+  font-size: var(--vl-text-xs);
+}
+
+.vl-rev-btn-accept {
+  height: 28px;
+  padding: 0 12px;
+  gap: 4px;
+  font-size: var(--vl-text-xs);
 }
 
 .vl-rev-diff-text {
+  max-height: 180px;
+  overflow-y: auto;
+  padding: 10px 12px;
+  border-radius: var(--vl-radius-sm);
+  background: var(--vl-side);
   font-size: var(--vl-text-xs);
   line-height: 1.65;
   white-space: pre-wrap;
   word-break: break-word;
   color: var(--vl-ink);
+  user-select: text;
 }
 
 .vl-rev-diff-text ins {
   text-decoration: none;
   background: var(--vl-diff-add-bg);
-  color: var(--vl-diff-add-marker);
+  color: var(--vl-ink);
   border-radius: var(--vl-radius-xs);
   padding: 0 2px;
 }
 
 .vl-rev-diff-text del {
+  text-decoration: line-through;
+  text-decoration-color: var(--vl-diff-del-marker);
   background: var(--vl-diff-del-bg);
-  color: var(--vl-diff-del-marker);
+  color: var(--vl-ink-2);
   border-radius: var(--vl-radius-xs);
   padding: 0 2px;
 }
@@ -470,7 +540,7 @@
 .vl-rev-format-compare {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 6px;
 }
 
 .vl-rev-fmt-label {
@@ -479,10 +549,10 @@
 }
 
 .vl-rev-fmt-box {
-  padding: 6px 8px;
+  padding: 8px 10px;
   border-radius: var(--vl-radius-sm);
-  border: 1px solid var(--vl-border);
-  background: var(--vl-subtle);
+  border: 0;
+  background: var(--vl-side);
   font-size: var(--vl-text-sm);
 }
 
@@ -514,21 +584,65 @@
 }
 
 .vl-ai-draft-rationale {
+  margin: 0;
   font-size: var(--vl-text-xs);
   color: var(--vl-ink-2);
-  padding: 6px 10px;
-  border-radius: var(--vl-radius-sm);
-  background: var(--vl-subtle);
-  border: var(--vl-border-width) solid var(--vl-border-l2);
-  line-height: 1.5;
+  line-height: 1.55;
 }
 
 .vl-ai-refine-row {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding-top: 4px;
-  border-top: 1px dashed var(--vl-border);
+}
+
+.vl-ai-refine-input {
+  flex: 1;
+  min-width: 0;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: var(--vl-radius-sm);
+  border: var(--vl-border-width) solid var(--vl-modal-stroke);
+  background: var(--vl-modal-control);
+  color: var(--vl-ink);
+  font-size: var(--vl-text-xs);
+  outline: none;
+  transition: border-color 120ms ease;
+}
+
+.vl-ai-refine-input::placeholder {
+  color: var(--vl-muted);
+}
+
+.vl-ai-refine-input:focus {
+  border-color: var(--vl-border-strong);
+}
+
+.vl-ai-refine-send {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  corner-shape: round;
+  background: var(--vl-accent);
+  color: var(--vl-on-accent);
+  display: inline-grid;
+  place-items: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition:
+    background-color 120ms ease,
+    opacity 120ms ease;
+}
+
+.vl-ai-refine-send:hover:not(:disabled) {
+  background: var(--vl-accent-hover);
+}
+
+.vl-ai-refine-send:disabled {
+  opacity: 0.38;
+  cursor: default;
 }
 
 /* MindMap AI Structural Review Panel */

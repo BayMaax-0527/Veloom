@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
-import { X, AlertTriangle, CalendarClock, FilePenLine, Mail, RefreshCw } from "lucide-react";
+import { X, AlertTriangle, CalendarClock, ChevronLeft, FilePenLine, Mail, RefreshCw } from "lucide-react";
 import type { CoreDocument, CoreProposal } from "../../../shared/src/LoomCoreTypes.js";
 import type { DeliveryReceipt } from "../../../shared/src/LoomDelivery.js";
 import { formatIpcError } from "../app/ErrorMessages.js";
@@ -463,41 +463,40 @@ function Session({ doc, disabled, onRefresh, open: inspect, proposalIds, compani
       ? "发送"
       : "修改"
     : "签发 " + reviews.length + " 项";
+  const backButton = (
+    <button
+      type="button"
+      className="vl-modal-text-btn lc-delivery-back"
+      onClick={() => {
+        focus.current = true;
+        setReviews([]);
+        setIssues([]);
+        setSchedule(null);
+      }}
+    >
+      <ChevronLeft size={14} aria-hidden="true" />
+      返回选择
+    </button>
+  );
+  const refreshButton = (
+    <button
+      className="lc-icon"
+      type="button"
+      aria-label="刷新执行记录"
+      title="刷新执行记录"
+      onClick={() => refresh()}
+    >
+      <RefreshCw size={15} />
+    </button>
+  );
   const content = (
     <section className="lc-delivery" aria-label="审阅与签发">
-      {(!proposalIds || open || !!records.length) && (
+      {!proposalIds && (
         <div className="lc-bar lc-delivery-heading">
-          {!proposalIds && (
-            <h3 tabIndex={-1} ref={title}>
-              {open ? "签发前核对" : available.length ? "审阅与签发" : "执行记录"}
-            </h3>
-          )}
-          {open ? (
-            <button
-              type="button"
-              className="vl-modal-text-btn"
-              onClick={() => {
-                focus.current = true;
-                setReviews([]);
-                setIssues([]);
-                setSchedule(null);
-              }}
-            >
-              返回选择
-            </button>
-          ) : (
-            records.length > 0 && (
-              <button
-                className="lc-icon"
-                type="button"
-                aria-label="刷新执行记录"
-                title="刷新执行记录"
-                onClick={() => refresh()}
-              >
-                <RefreshCw size={15} />
-              </button>
-            )
-          )}
+          <h3 tabIndex={-1} ref={title}>
+            {open ? "签发前核对" : available.length ? "审阅与签发" : "执行记录"}
+          </h3>
+          {open ? backButton : records.length > 0 && refreshButton}
         </div>
       )}
       {readError && (
@@ -560,9 +559,18 @@ function Session({ doc, disabled, onRefresh, open: inspect, proposalIds, compani
       )}
       {open && (
         <>
-          <small>
-            v{doc.revision} · {reviews.length} 项 · 请在 {time(new Date(expires).toISOString())} 前确认
-          </small>
+          {proposalIds ? (
+            <div className="lc-bar lc-delivery-meta">
+              <small>
+                v{doc.revision} · {reviews.length} 项 · 请在 {time(new Date(expires).toISOString())} 前确认
+              </small>
+              {backButton}
+            </div>
+          ) : (
+            <small className="lc-delivery-meta-line">
+              v{doc.revision} · {reviews.length} 项 · 请在 {time(new Date(expires).toISOString())} 前确认
+            </small>
+          )}
           {reviews.map((entry) => (
             <ReviewContent key={entry.view.reviewId} entry={entry} fallbackRisk={doc.risk} />
           ))}
@@ -662,11 +670,14 @@ function Session({ doc, disabled, onRefresh, open: inspect, proposalIds, compani
             <Dialog.Title tabIndex={-1} ref={title} className="vl-dialog-title">
               {open ? "签发前核对" : label}
             </Dialog.Title>
-            <Dialog.Close asChild>
-              <button type="button" disabled={writing} aria-label="关闭" className="vl-settings-close">
-                <X size={16} />
-              </button>
-            </Dialog.Close>
+            <div className="lc-modal-head-actions">
+              {!open && records.length > 0 && refreshButton}
+              <Dialog.Close asChild>
+                <button type="button" disabled={writing} aria-label="关闭" className="vl-settings-close">
+                  <X size={16} />
+                </button>
+              </Dialog.Close>
+            </div>
           </div>
           <div className="lc-scroll">{content}</div>
         </Dialog.Content>
