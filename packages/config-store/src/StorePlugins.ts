@@ -304,6 +304,23 @@ export async function listPluginsOp(
         effectiveAuthProbe.statusArgs.length > 0
           ? effectiveAuthProbe
           : undefined;
+      const rawLoginArgs = raw.cli?.loginArgs ?? tpl?.cli?.loginArgs;
+      const sanitizedLoginArgs = Array.isArray(rawLoginArgs)
+        ? rawLoginArgs
+            .filter((a): a is string => typeof a === "string")
+            .map((a) => a.trim())
+            .filter(
+              (a) =>
+                a.length > 0 &&
+                a.length <= 120 &&
+                Array.from(a).every((ch) => {
+                  const code = ch.charCodeAt(0);
+                  return code >= 0x20 && code !== 0x7f;
+                })
+            )
+            .slice(0, 12)
+        : [];
+      const validLoginArgs = sanitizedLoginArgs.length > 0 ? sanitizedLoginArgs : undefined;
       const cliConfig: PluginCliConfig | undefined = raw.cli?.command
         ? {
             command: mergedSettings.cliCommand?.trim() || raw.cli.command.trim(),
@@ -313,10 +330,15 @@ export async function listPluginsOp(
             hint: typeof raw.cli.hint === "string" ? raw.cli.hint : undefined,
             installCommand: typeof raw.cli.installCommand === "string" ? raw.cli.installCommand : undefined,
             loginCommand: typeof raw.cli.loginCommand === "string" ? raw.cli.loginCommand : undefined,
+            loginArgs: validLoginArgs,
             authProbe: validAuthProbe,
           }
         : mergedSettings.cliCommand?.trim()
-          ? { command: mergedSettings.cliCommand.trim(), authProbe: validAuthProbe }
+          ? {
+              command: mergedSettings.cliCommand.trim(),
+              loginArgs: validLoginArgs,
+              authProbe: validAuthProbe,
+            }
           : undefined;
       const baseManifest: PluginManifest = {
         id: raw.id,

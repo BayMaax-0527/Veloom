@@ -15,6 +15,7 @@ import type {
 } from "../../../packages/shared/src/Types.js";
 import { tencentLocationEndpoint } from "../../../packages/shared/src/PluginMarketplaceTypes.js";
 import { syncProviderAfterLifecycleChange } from "./AcpProviderLaunchSync.js";
+import { executePluginCliBrowserLogin } from "./PluginBrowserAuthHelpers.js";
 import { probeDeclarativeCliAuth } from "./PluginCliAuth.js";
 import { installManagedConnectorCli, withTerminalLoginCommand } from "./ManagedConnectorCli.js";
 import { isDiscoveredHostSkillPath } from "./PluginMarketplaceCodex.js";
@@ -381,8 +382,10 @@ export function registerPluginsIpc(rt: MainRuntime): void {
       return {
         pluginKey: input.pluginKey,
         state: "needs_login",
-        detail: codex ? "请在终端执行 codex login 登录宿主账号" : "请先在 Antigravity CLI 登录宿主账号",
-        canOpenLoginWindow: false,
+        detail: codex
+          ? "尚未登录 Codex 宿主账号，请点击「浏览器登录」拉起默认浏览器完成授权"
+          : "尚未登录 Antigravity 宿主账号，请点击「浏览器登录」在默认浏览器完成授权",
+        canOpenLoginWindow: true,
       };
     }
 
@@ -414,13 +417,20 @@ export function registerPluginsIpc(rt: MainRuntime): void {
         requestedProfile: input.cliProfile,
       });
       if (!auth.authenticated) {
+        const hasBrowserCliFlow = Boolean(plugin.cli.loginArgs?.length);
+        const customError = auth.error && auth.error !== "尚未登录或授权已过期" ? auth.error : "";
         return {
           pluginKey: input.pluginKey,
           state: "needs_login",
           detail:
-            auth.error || (loginCommand ? `尚未登录，请在终端执行 ${loginCommand}` : "CLI 尚未登录授权"),
+            customError ||
+            (hasBrowserCliFlow
+              ? "尚未登录账号，请点击「浏览器登录」拉起系统默认浏览器完成授权"
+              : loginCommand
+                ? `尚未登录，请在终端执行 ${loginCommand}`
+                : "CLI 尚未登录授权"),
           authUrl: plugin.cli.authProbe.loginUrl,
-          canOpenLoginWindow: Boolean(plugin.cli.authProbe.loginUrl),
+          canOpenLoginWindow: Boolean(hasBrowserCliFlow || plugin.cli.authProbe.loginUrl),
           profiles: auth.profiles,
           activeProfile: auth.activeProfile,
         };
@@ -462,6 +472,27 @@ export function registerPluginsIpc(rt: MainRuntime): void {
     },
     probeAuth: (input) => probePluginAuthState(input),
     onAuthChanged: (result) => sendEvent(rt, { type: "plugin_auth_changed", result }),
+    runCliLogin: (input, signal, emitProgress) =>
+      executePluginCliBrowserLogin(
+        {
+          dataDir: rt.dataDir,
+          listPlugins: () => rt.configStore.listPlugins(),
+          probeLocalCli: (command, versionArgs, extraDirs) =>
+            probeLocalCliCommand(command, versionArgs, extraDirs ?? rt.cliAgentInstaller.getSearchDirs()),
+          getSearchDirs: () => rt.cliAgentInstaller.getSearchDirs(),
+          buildSpawnEnv: (extraDirs) => ({
+            ...process.env,
+            ...buildCliSpawnEnv(null, extraDirs ?? rt.cliAgentInstaller.getSearchDirs()),
+          }),
+          resolveHostCli: (id) => officialPluginCli(id),
+          startHostProviderAuth: (id) => rt.cliAgentAuth.startAuth(id),
+          cancelHostProviderAuth: (sessionId) => rt.cliAgentAuth.cancelAuth(sessionId),
+          probeAuth: (req) => probePluginAuthState(req),
+        },
+        input,
+        signal,
+        emitProgress
+      ),
   });
 
   handle("veloom:ext:listMarketplace", async (_e, opts?: { forceRefresh?: boolean; query?: string }) => {

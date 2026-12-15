@@ -586,6 +586,7 @@ export const DEFAULT_IPC_ARGS_SCHEMAS: Readonly<Record<string, z.ZodType>> = {
     }),
   ]),
   "veloom:ext:openPluginAuthWindow": z.tuple([pluginAuthWindowOpenSchema]),
+  "veloom:ext:importLocalCliTokenToMcp": z.tuple([nonEmptyStr]),
   "veloom:ext:upsertMailAccount": z.tuple([mailAccountUpsertSchema]),
   "veloom:ext:testMailAccount": z.tuple([mailAccountUpsertSchema]),
   "veloom:ext:upsertCalendarFeed": z.tuple([calendarFeedUpsertSchema]),

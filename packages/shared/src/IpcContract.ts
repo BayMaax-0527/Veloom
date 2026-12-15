@@ -56,6 +56,8 @@ export interface VeloomInvokeContractMap {
   "veloom:settings:setPermissionPolicy": FnContract<VeloomApi["settings"]["setPermissionPolicy"]>;
   "veloom:settings:getPreferences": FnContract<VeloomApi["settings"]["getPreferences"]>;
   "veloom:settings:setPreferences": FnContract<VeloomApi["settings"]["setPreferences"]>;
+  "veloom:ext:openPluginAuthWindow": FnContract<VeloomApi["extensions"]["openPluginAuthWindow"]>;
+  "veloom:ext:importLocalCliTokenToMcp": FnContract<VeloomApi["extensions"]["importLocalCliTokenToMcp"]>;
 
   // Schedules, QuickInbox & Speech
   "veloom:schedules:list": FnContract<VeloomApi["schedules"]["list"]>;

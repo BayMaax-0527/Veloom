@@ -5,8 +5,8 @@ import {
   DEFAULT_STATIC_OAUTH_CALLBACK_PORT,
   type PluginAuthProbeResult,
   type PluginAuthWindowOpenInput,
-} from "../../../packages/shared/src/Types.js";
-import type { McpAuthBinding, McpOAuthGrant } from "../../../packages/config-store/src/Store.js";
+} from "@veloom/shared";
+import type { McpAuthBinding, McpOAuthGrant } from "@veloom/config-store";
 import {
   discoverRemoteMcpOAuth,
   exchangeMcpAuthorization,
@@ -40,6 +40,78 @@ interface Dependencies {
   onAuthChanged: (result: PluginAuthProbeResult) => void;
   openExternal?: (url: string) => Promise<void>;
   configureAuthSession?: (authSession: Session) => Promise<void>;
+  runCliLogin?: (
+    input: PluginAuthWindowOpenInput,
+    signal: AbortSignal,
+    emitProgress: (partial: Partial<PluginAuthProbeResult>) => void
+  ) => Promise<{ handled: boolean; ok?: boolean; error?: string }>;
+}
+
+function escapeHtml(raw: string): string {
+  return raw
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;");
+}
+
+function focusParentWindow(win: BrowserWindow | null): void {
+  if (!win || win.isDestroyed()) return;
+  if (typeof win.isMinimized === "function" && win.isMinimized()) {
+    win.restore?.();
+  }
+  win.show?.();
+  win.focus?.();
+}
+
+function renderOAuthCallbackHtml(pluginTitle: string, ok: boolean, detail: string): string {
+  const safeTitle = escapeHtml(pluginTitle || "Veloom 插件");
+  const safeDetail = escapeHtml(detail);
+  const heading = ok ? `已完成「${safeTitle}」登录授权` : `「${safeTitle}」授权未完成`;
+  const badgeColor = ok ? "#10b981" : "#f59e0b";
+  const badgeSymbol = ok ? "✓" : "!";
+  return `<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>${heading} — Veloom</title>
+<style>
+  :root { color-scheme: light dark; }
+  body {
+    margin: 0; min-height: 100vh; display: grid; place-items: center;
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", sans-serif;
+    background: #f8fafc; color: #0f172a;
+  }
+  @media (prefers-color-scheme: dark) {
+    body { background: #0b0f19; color: #f1f5f9; }
+    .card { background: #131a2a !important; border-color: rgba(255,255,255,0.1) !important; }
+    .sub { color: #94a3b8 !important; }
+  }
+  .card {
+    max-width: 420px; width: calc(100% - 32px); padding: 32px 28px; border-radius: 18px;
+    background: #ffffff; border: 1px solid #e2e8f0; text-align: center;
+    box-shadow: 0 12px 32px rgba(15, 23, 42, 0.08);
+  }
+  .badge {
+    width: 48px; height: 48px; margin: 0 auto 16px; border-radius: 999px;
+    display: grid; place-items: center; font-size: 22px; font-weight: 700;
+    color: #fff; background: ${badgeColor};
+  }
+  h1 { margin: 0 0 10px; font-size: 18px; font-weight: 600; }
+  .sub { margin: 0; font-size: 14px; line-height: 1.6; color: #475569; }
+</style>
+</head>
+<body>
+  <main class="card">
+    <div class="badge" aria-hidden="true">${badgeSymbol}</div>
+    <h1>${heading}</h1>
+    <p class="sub">${safeDetail}</p>
+  </main>
+  <script>setTimeout(function(){try{window.close();}catch(e){}},1200);</script>
+</body>
+</html>`;
 }
 
 function aborted(signal: AbortSignal): string {
@@ -66,7 +138,7 @@ function interruptible<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
 async function listenForCode(
   state: string,
   signal: AbortSignal,
-  portOptions?: { preferredPort?: number; strictPort?: boolean }
+  portOptions?: { preferredPort?: number; strictPort?: boolean; pluginTitle?: string; onSettled?: () => void }
 ) {
   signal.throwIfAborted();
   let receive!: (value: { code?: string; error?: string }) => void;
@@ -103,12 +175,28 @@ async function listenForCode(
     }
     used = true;
     server.close();
+    res.setHeader("Content-Type", "text/html; charset=utf-8");
+    res.setHeader(
+      "Content-Security-Policy",
+      "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'"
+    );
+    const title = portOptions?.pluginTitle || "Veloom 插件";
     if (error) {
-      res.end("授权未完成，可以返回 Veloom。");
+      res.end(
+        renderOAuthCallbackHtml(title, false, "授权未完成，可以关闭此浏览器标签页并返回 Veloom 重试。")
+      );
+      portOptions?.onSettled?.();
       receive({ error: "用户或授权服务取消了授权" });
       return;
     }
-    res.end("已收到登录回调，请返回 Veloom 查看最终连接状态。");
+    res.end(
+      renderOAuthCallbackHtml(
+        title,
+        true,
+        "已收到登录回调，Veloom 正在后台完成令牌交换并自动接续，你可以直接关闭此标签页。"
+      )
+    );
+    portOptions?.onSettled?.();
     receive({ code: code! });
   });
   server.requestTimeout = 10_000;
@@ -322,6 +410,41 @@ export class PluginAuthWindowManager {
           this.end(flowKey, flow);
         }
       }
+      if (
+        this.deps.runCliLogin &&
+        (input.targetKind === "cli" ||
+          input.targetKind === "codex_plugin" ||
+          input.targetKind === "agy_plugin")
+      ) {
+        const cliOutcome = await this.deps.runCliLogin(input, signal, (partial) => {
+          this.deps.onAuthChanged({
+            pluginKey: input.pluginKey,
+            state: "needs_login",
+            ...partial,
+          });
+        });
+        if (cliOutcome.handled) {
+          try {
+            if (!cliOutcome.ok) {
+              return { ok: false, error: cliOutcome.error || "浏览器登录授权未完成" };
+            }
+            const verified = await this.probe(input, signal);
+            if (verified.state === "ready") {
+              focusParentWindow(this.deps.getParentWindow());
+            }
+            return {
+              ok: verified.state === "ready",
+              result: verified,
+              error:
+                verified.state === "ready"
+                  ? undefined
+                  : verified.detail || "登录已完成，但尚未检测到可用授权态",
+            };
+          } finally {
+            this.end(flowKey, flow);
+          }
+        }
+      }
       const url =
         input.authUrl ||
         (
@@ -338,7 +461,10 @@ export class PluginAuthWindowManager {
         if (!pending)
           pending = this.probe(input, signal)
             .then((result) => {
-              if (result.state === "ready") this.end(flowKey, flow);
+              if (result.state === "ready") {
+                focusParentWindow(this.deps.getParentWindow());
+                this.end(flowKey, flow);
+              }
               return result;
             })
             .finally(() => {
@@ -435,16 +561,16 @@ export class PluginAuthWindowManager {
     const verifier = randomBytes(32).toString("base64url");
     const state = randomBytes(24).toString("base64url");
     const configuredClientId = binding.oauthClientId?.trim();
-    const { redirectUri, callback, received } = await listenForCode(
-      state,
-      signal,
-      configuredClientId
+    const { redirectUri, callback, received } = await listenForCode(state, signal, {
+      ...(configuredClientId
         ? {
             preferredPort: binding.oauthCallbackPort ?? DEFAULT_STATIC_OAUTH_CALLBACK_PORT,
             strictPort: Boolean(binding.oauthCallbackPort),
           }
-        : undefined
-    );
+        : {}),
+      pluginTitle: input.title,
+      onSettled: () => focusParentWindow(this.deps.getParentWindow()),
+    });
     const clientId = configuredClientId || (await registerMcpClient(oauth, redirectUri, fetchImpl, signal));
     const authUrl = new URL(oauth.authorizationEndpoint);
     const params = {

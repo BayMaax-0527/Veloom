@@ -12,7 +12,7 @@ import type {
   ProviderId,
   ProviderInfo,
   SkillInfo,
-} from "../../../shared/src/Types.js";
+} from "@veloom/shared";
 import type { InstalledPluginEntry, PluginsNavView } from "./PluginsSidebar.js";
 export { buildInstalledPluginEntries } from "./PluginPresentation.js";
 import { buildInstalledPluginGroups, getInstalledGroupLabel } from "./PluginPresentation.js";
@@ -198,7 +198,7 @@ export function PluginsWorkbenchView({
     });
   }
 
-  function startAuthRequest(key: string, checking = false) {
+  function startAuthRequest(key: string, checking = false, ignoreIntermediateProbes = false) {
     const ticket = Symbol(key);
     const expected = currentAuthProbes.current[key] ?? null;
     const target = getAuthProbeTarget?.(key);
@@ -209,11 +209,11 @@ export function PluginsWorkbenchView({
     const current = () =>
       ownsRequest() &&
       getAuthProbeTarget?.(key) === target &&
-      (currentAuthProbes.current[key] ?? null) === expected;
+      (ignoreIntermediateProbes || (currentAuthProbes.current[key] ?? null) === expected);
     return {
       current,
       publish(result: PluginAuthProbeResult) {
-        if (current()) onUpdateAuthProbe(result, expected);
+        if (current()) onUpdateAuthProbe(result, ignoreIntermediateProbes ? undefined : expected);
       },
       finish() {
         if (ownsRequest()) invalidateAuth(key);
@@ -338,7 +338,7 @@ export function PluginsWorkbenchView({
       }
       const nextHint =
         res.authProbe?.state === "needs_login"
-          ? `已安装「${item.displayName}」，请点击顶部「登录」完成授权。`
+          ? `已安装「${item.displayName}」，请点击右上角「浏览器登录」在默认浏览器完成授权。`
           : res.authProbe?.state === "needs_config"
             ? `已安装「${item.displayName}」，请点击「配置」填写必要参数。`
             : `已安装并启用「${item.displayName}」。`;
@@ -346,8 +346,8 @@ export function PluginsWorkbenchView({
     });
   }
 
-  async function handleOpenLogin(entry: InstalledPluginEntry, openExternal = false) {
-    const request = startAuthRequest(entry.key);
+  async function handleOpenLogin(entry: InstalledPluginEntry, openExternal = true) {
+    const request = startAuthRequest(entry.key, false, true);
     setLoggingInKey(entry.key);
     const origin = latestView.current;
     try {
@@ -388,7 +388,7 @@ export function PluginsWorkbenchView({
           await onReloadExtensions();
           showNotice(`「${entry.displayName}」已完成授权并自动接续就绪。`);
         } else {
-          showNotice(`已打开「${entry.displayName}」登录窗口，Veloom 正在监测登录状态并将自动接续。`);
+          showNotice(`已在系统默认浏览器发起「${entry.displayName}」登录授权，完成后将自动接续。`);
         }
       }
     } catch (err) {

@@ -388,6 +388,12 @@ export interface VeloomApi {
       error?: string;
     }>;
     clearMcpAuthToken: (mcpServerId: string) => Promise<{ ok: boolean }>;
+    importLocalCliTokenToMcp: (mcpServerId: string) => Promise<{
+      ok: boolean;
+      accountLabel?: string;
+      authProbe?: PluginAuthProbeResult;
+      error?: string;
+    }>;
     listMailAccounts: () => Promise<import("./OfficeConnectorTypes.js").MailAccountConfig[]>;
     upsertMailAccount: (
       input: import("./OfficeConnectorTypes.js").MailAccountUpsertInput
