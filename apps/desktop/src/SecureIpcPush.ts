@@ -76,13 +76,21 @@ export function sendTypedRendererEvent<C extends VeloomPushChannel>(
     return false;
   }
 
+  const wcId = typeof wc.id === "number" ? wc.id : 0;
+  const key = `${wcId}:${channel}`;
   const coalesceMs = options?.coalesceMs ?? 0;
   if (coalesceMs <= 0) {
+    const existing = coalescedBuckets.get(key);
+    if (existing) {
+      if (existing.timer) {
+        clearTimeout(existing.timer);
+        existing.timer = null;
+      }
+      coalescedBuckets.delete(key);
+    }
     return deliverNow(win, channel, payload);
   }
 
-  const wcId = typeof wc.id === "number" ? wc.id : 0;
-  const key = `${wcId}:${channel}`;
   const now = Date.now();
   let bucket = coalescedBuckets.get(key);
   if (!bucket) {
@@ -111,7 +119,9 @@ export function sendTypedRendererEvent<C extends VeloomPushChannel>(
     activeBucket.timer = setTimeout(() => {
       activeBucket.timer = null;
       activeBucket.lastSentAt = Date.now();
-      deliverNow(activeBucket.win, activeBucket.channel, activeBucket.latestPayload);
+      if (!deliverNow(activeBucket.win, activeBucket.channel, activeBucket.latestPayload)) {
+        coalescedBuckets.delete(key);
+      }
     }, remaining);
     activeBucket.timer.unref?.();
   }

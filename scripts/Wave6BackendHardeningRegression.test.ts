@@ -192,6 +192,36 @@ test("sendTypedRendererEvent guards destroyed windows, blocks prototype pollutio
   assert.equal(sent.length, 2);
   assert.deepEqual(sent[1]?.payload, { projectId: "p1", reason: "step-3" });
 
+  // Immediate (uncoalesced) push cancels any pending coalesced timer so stale payloads never overwrite newer state
+  sendTypedRendererEvent(
+    fakeWin,
+    "veloom:loom2:updated",
+    { projectId: "p1", reason: "burst-1" },
+    { coalesceMs: 500 }
+  );
+  sendTypedRendererEvent(
+    fakeWin,
+    "veloom:loom2:updated",
+    { projectId: "p1", reason: "burst-stale" },
+    { coalesceMs: 500 }
+  );
+  sendTypedRendererEvent(fakeWin, "veloom:loom2:updated", { projectId: "p1", reason: "final-immediate" });
+  flushCoalescedRendererEvents();
+  assert.equal(sent.length, 4);
+  assert.deepEqual(sent[3]?.payload, { projectId: "p1", reason: "final-immediate" });
+
+  // BackupIpc zero-arg channels reject unexpected payloads
+  for (const ch of [
+    "veloom:settings:exportBackup",
+    "veloom:settings:restoreBackup",
+    "veloom:settings:exportDiagnostics",
+  ]) {
+    const schema = DEFAULT_IPC_ARGS_SCHEMAS[ch];
+    assert.ok(schema, `Missing zero-arg schema for ${ch}`);
+    assert.equal(schema.safeParse([]).success, true);
+    assert.equal(schema.safeParse(["unexpected"]).success, false);
+  }
+
   // Destroyed window returns false without throwing
   destroyed = true;
   assert.equal(
