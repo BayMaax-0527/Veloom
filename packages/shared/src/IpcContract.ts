@@ -39,6 +39,10 @@ export interface VeloomInvokeContractMap {
   "veloom:providers:testCli": FnContract<VeloomApi["providers"]["testCli"]>;
   "veloom:providers:getCliCatalog": FnContract<VeloomApi["providers"]["getCliCatalog"]>;
   "veloom:providers:installCli": FnContract<VeloomApi["providers"]["installCli"]>;
+  "veloom:providers:startCliAuth": FnContract<VeloomApi["providers"]["startCliAuth"]>;
+  "veloom:providers:sendCliAuthInput": FnContract<VeloomApi["providers"]["sendCliAuthInput"]>;
+  "veloom:providers:resizeCliAuth": FnContract<VeloomApi["providers"]["resizeCliAuth"]>;
+  "veloom:providers:cancelCliAuth": FnContract<VeloomApi["providers"]["cancelCliAuth"]>;
   "veloom:providers:listApiProfiles": FnContract<VeloomApi["providers"]["listApiProfiles"]>;
   "veloom:providers:upsertApiProfile": FnContract<VeloomApi["providers"]["upsertApiProfile"]>;
   "veloom:providers:securityStatus": FnContract<VeloomApi["providers"]["getSecurityStatus"]>;

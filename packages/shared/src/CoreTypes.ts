@@ -51,6 +51,7 @@ export interface ProviderInfo {
   adapterPackage?: string | null;
   canAutoInstallAdapter?: boolean;
   loginSupported?: boolean;
+  interactiveLogin?: boolean;
 }
 
 export interface SelectOption {

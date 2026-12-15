@@ -73,7 +73,12 @@ export class CliAgentInstaller {
     if (this.cachedDynamicRecipes.length > 0) return this.cachedDynamicRecipes;
     const cached = await readCachedAcpRegistry(this.getRegistryCachePath());
     if (cached?.agents?.length) {
-      const { dynamicRecipes } = buildCuratedWithRegistryEnrichment(cached.agents);
+      const preservedLegacyIds = new Set(Object.keys(this.rt.cachedPreferences.cliOverrides ?? {}));
+      const { dynamicRecipes } = buildCuratedWithRegistryEnrichment(
+        cached.agents,
+        undefined,
+        preservedLegacyIds
+      );
       this.cachedDynamicRecipes = dynamicRecipes;
     }
     return this.cachedDynamicRecipes;
@@ -85,8 +90,11 @@ export class CliAgentInstaller {
       forceRefresh,
       fetchImpl: this.fetchImpl,
     });
+    const preservedLegacyIds = new Set(Object.keys(this.rt.cachedPreferences.cliOverrides ?? {}));
     const { curatedInstallExtras, curatedIconUrls, dynamicRecipes } = buildCuratedWithRegistryEnrichment(
-      registry.agents
+      registry.agents,
+      undefined,
+      preservedLegacyIds
     );
     this.cachedDynamicRecipes = dynamicRecipes;
 
@@ -95,7 +103,7 @@ export class CliAgentInstaller {
       hiddenProviderIds: this.rt.cachedPreferences.hiddenCliProviders,
       dynamicRecipes,
       onlyInstalledOrAdded: false,
-      includeAuthStatus: false,
+      includeAuthStatus: true,
       extraEnv: buildCliSpawnEnv(null, this.getSearchDirs()),
     });
     const byId = new Map<string, ProviderInfo>(detected.map((p) => [p.id, p]));
@@ -104,11 +112,12 @@ export class CliAgentInstaller {
     for (const recipe of CURATED_CLI_RECIPES) {
       const info = byId.get(recipe.id);
       const extraOptions = curatedInstallExtras.get(recipe.id) ?? [];
-      // Put registry binary option before manual-only fallback for Antigravity
-      const installOptions =
-        recipe.id === "antigravity" && extraOptions.length > 0
-          ? [...extraOptions, ...recipe.installOptions]
-          : [...recipe.installOptions, ...extraOptions];
+      const promoteRegistry =
+        extraOptions.length > 0 &&
+        (recipe.id === "antigravity" || Boolean(recipe.preferRegistryDistribution));
+      const installOptions = promoteRegistry
+        ? [...extraOptions, ...recipe.installOptions.map((o) => ({ ...o, defaultSelected: false }))]
+        : [...recipe.installOptions, ...extraOptions];
       items.push({
         id: recipe.id,
         label: recipe.label,
@@ -127,15 +136,22 @@ export class CliAgentInstaller {
         adapterAvailable: Boolean(info?.adapterAvailable),
         adapterPackage: recipe.adapterPackage ?? null,
         authStatus: info?.authStatus ?? "unknown",
+        authDetail: info?.authDetail ?? null,
         installDir: info?.installDir ?? null,
         installOptions,
         loginHint: recipe.loginHint ?? null,
         loginSupported: true,
+        interactiveLogin: Boolean(
+          recipe.loginCommands?.length &&
+            !recipe.loginCommands.some((c) => !c.interactive) &&
+            !recipe.preferAcpAuthenticate
+        ),
         launchArgs: recipe.launchArgs,
       });
     }
 
     for (const dyn of dynamicRecipes) {
+      if (!byId.has(dyn.id)) continue;
       const info = byId.get(dyn.id);
       items.push({
         id: dyn.id,
@@ -155,9 +171,10 @@ export class CliAgentInstaller {
         adapterAvailable: Boolean(info?.adapterAvailable),
         adapterPackage: null,
         authStatus: info?.authStatus ?? "unknown",
+        authDetail: info?.authDetail ?? null,
         installDir: info?.installDir ?? null,
         installOptions: dyn.installOptions,
-        loginHint: "安装后点击“登录授权”将自动通过 ACP 协议或官方 CLI 完成浏览器授权",
+        loginHint: "安装后点击“登录授权”将自动通过 ACP 协议或官方 CLI 完成授权",
         loginSupported: true,
         launchArgs: dyn.launchArgs,
       });

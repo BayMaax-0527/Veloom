@@ -56,8 +56,10 @@ const api: VeloomApi = {
     installCliAdapter: (providerId: string) =>
       ipcRenderer.invoke("veloom:providers:installCliAdapter", providerId),
     startCliAuth: (providerId: string) => ipcRenderer.invoke("veloom:providers:startCliAuth", providerId),
-    sendCliAuthInput: (sessionId: string, input: string) =>
-      ipcRenderer.invoke("veloom:providers:sendCliAuthInput", sessionId, input),
+    sendCliAuthInput: (sessionId: string, input: string, raw?: boolean) =>
+      ipcRenderer.invoke("veloom:providers:sendCliAuthInput", sessionId, input, Boolean(raw)),
+    resizeCliAuth: (sessionId: string, cols: number, rows: number) =>
+      ipcRenderer.invoke("veloom:providers:resizeCliAuth", sessionId, cols, rows),
     cancelCliAuth: (sessionId: string) => ipcRenderer.invoke("veloom:providers:cancelCliAuth", sessionId),
     checkCliAuth: (providerId: string) => ipcRenderer.invoke("veloom:providers:checkCliAuth", providerId),
     setCliHidden: (providerId: string, hidden: boolean) =>

@@ -1,5 +1,3 @@
-import type React from "react";
-import { useEffect, useRef, useState } from "react";
 import {
   CheckCircle2,
   Copy,
@@ -8,10 +6,15 @@ import {
   Loader2,
   RefreshCw,
   Send,
+  Terminal,
   X,
   XCircle,
 } from "lucide-react";
-import type { CliAuthEvent } from "../../../shared/src/Types.js";
+import type React from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import type { CliAuthEvent } from "@veloom/shared";
+
+const LazySettingsCliAuthTerminal = lazy(() => import("./SettingsCliAuthTerminal.js"));
 
 interface SettingsCliAuthPanelProps {
   providerId: string;
@@ -19,6 +22,7 @@ interface SettingsCliAuthPanelProps {
   authStatus?: "authenticated" | "needs_login" | "unknown";
   authDetail?: string | null;
   loginHint?: string | null;
+  interactiveLogin?: boolean;
   autoStart?: boolean;
   onAuthCompleted?: () => Promise<void> | void;
   onClose?: () => void;
@@ -30,6 +34,7 @@ export function SettingsCliAuthPanel({
   authStatus,
   authDetail,
   loginHint,
+  interactiveLogin = false,
   autoStart = false,
   onAuthCompleted,
   onClose,
@@ -42,12 +47,24 @@ export function SettingsCliAuthPanel({
   const [authUrl, setAuthUrl] = useState<string | null>(null);
   const [deviceCode, setDeviceCode] = useState<string | null>(null);
   const [supportsInput, setSupportsInput] = useState(false);
+  const [ptyMode, setPtyMode] = useState(false);
+  const [terminalChunks, setTerminalChunks] = useState<string[]>([]);
   const [replyInput, setReplyInput] = useState("");
   const [logs, setLogs] = useState("");
   const [checking, setChecking] = useState(false);
   const [copiedCode, setCopiedCode] = useState(false);
   const sessionRef = useRef<string | null>(null);
   const logRef = useRef<HTMLPreElement | null>(null);
+
+  useEffect(() => {
+    if (sessionRef.current) return;
+    if (authStatus === "authenticated") {
+      setPhase("authenticated");
+      if (authDetail) setStatusMessage(authDetail);
+    } else if (authDetail && !statusMessage) {
+      setStatusMessage(authDetail);
+    }
+  }, [authStatus, authDetail, statusMessage]);
 
   useEffect(() => {
     sessionRef.current = sessionId;
@@ -66,6 +83,11 @@ export function SettingsCliAuthPanel({
 
       if (ev.authUrl) setAuthUrl(ev.authUrl);
       if (ev.deviceCode) setDeviceCode(ev.deviceCode);
+      if (ev.ptyMode) setPtyMode(true);
+      if (ev.terminalChunk) {
+        const chunk = ev.terminalChunk;
+        setTerminalChunks((prev) => (prev.length >= 400 ? [...prev.slice(-300), chunk] : [...prev, chunk]));
+      }
       if (ev.logChunk) {
         setLogs((prev) => `${prev}${ev.logChunk}`.slice(-6000));
       }
@@ -114,9 +136,15 @@ export function SettingsCliAuthPanel({
 
   async function handleStartAuth() {
     setPhase("running");
-    setStatusMessage(`正在启动 ${providerLabel} 官方登录并打开浏览器…`);
+    setStatusMessage(
+      interactiveLogin
+        ? `正在内置终端启动 ${providerLabel} 官方交互授权向导…`
+        : `正在启动 ${providerLabel} 官方登录授权…`
+    );
     setAuthUrl(null);
     setDeviceCode(null);
+    setPtyMode(false);
+    setTerminalChunks([]);
     setLogs("");
     try {
       const res = await window.veloom.providers.startCliAuth(providerId);
@@ -128,6 +156,7 @@ export function SettingsCliAuthPanel({
       if (res.authUrl) setAuthUrl(res.authUrl);
       if (res.deviceCode) setDeviceCode(res.deviceCode);
       setSupportsInput(Boolean(res.supportsInput));
+      if (res.ptyMode) setPtyMode(true);
       if (res.status === "already_authenticated") {
         setPhase("authenticated");
         setStatusMessage(res.message || `${providerLabel} 已处于登录状态`);
@@ -261,8 +290,16 @@ export function SettingsCliAuthPanel({
             className="vl-modal-pill-btn is-primary is-concentric"
             onClick={() => void handleStartAuth()}
           >
-            <ExternalLink size={13} />
-            <span>{phase === "authenticated" ? "重新浏览器授权" : "打开浏览器登录授权"}</span>
+            {interactiveLogin ? <Terminal size={13} /> : <ExternalLink size={13} />}
+            <span>
+              {interactiveLogin
+                ? phase === "authenticated"
+                  ? "在内置终端重新授权 / 切换账号"
+                  : "在内置终端登录授权"
+                : phase === "authenticated"
+                  ? "重新浏览器授权"
+                  : "打开浏览器登录授权"}
+            </span>
           </button>
         ) : (
           <button
@@ -297,7 +334,33 @@ export function SettingsCliAuthPanel({
         </button>
       </div>
 
-      {phase === "running" && supportsInput && sessionId && (
+      {ptyMode && (phase === "running" || terminalChunks.length > 0) && (
+        <Suspense
+          fallback={
+            <div className="vl-cli-auth-status is-info">
+              <Loader2 size={14} className="spin" />
+              <span>正在加载内置交互终端…</span>
+            </div>
+          }
+        >
+          <LazySettingsCliAuthTerminal
+            chunks={terminalChunks}
+            active={phase === "running" && Boolean(sessionId)}
+            onData={(data) => {
+              if (sessionRef.current) {
+                void window.veloom.providers.sendCliAuthInput(sessionRef.current, data, true);
+              }
+            }}
+            onResize={(cols, rows) => {
+              if (sessionRef.current) {
+                void window.veloom.providers.resizeCliAuth(sessionRef.current, cols, rows);
+              }
+            }}
+          />
+        </Suspense>
+      )}
+
+      {!ptyMode && phase === "running" && supportsInput && sessionId && (
         <form className="vl-cli-auth-input-row" onSubmit={(e) => void handleSendInput(e)}>
           <input
             className="text-input"
@@ -313,7 +376,7 @@ export function SettingsCliAuthPanel({
         </form>
       )}
 
-      {logs && (
+      {logs && (!ptyMode || phase === "error") && (
         <details open={phase === "error"}>
           <summary style={{ fontSize: 11.5, color: "var(--vl-ink-2)", cursor: "pointer" }}>
             查看官方 CLI 输出日志

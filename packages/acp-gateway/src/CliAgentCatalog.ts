@@ -17,6 +17,12 @@ export interface CliLoginCommandSpec {
   interactive?: boolean;
 }
 
+export interface AppBundleBinPaths {
+  darwin?: string[];
+  win32?: string[];
+  linux?: string[];
+}
+
 export interface CuratedCliRecipe {
   id: string;
   label: string;
@@ -30,6 +36,9 @@ export interface CuratedCliRecipe {
   adapterPackage?: string;
   adapterBin?: string;
   registryAliases?: string[];
+  appBundleBinPaths?: AppBundleBinPaths;
+  /** Prefer official ACP Registry distribution (e.g. verified precompiled binary) over hardcoded fallback options. */
+  preferRegistryDistribution?: boolean;
   website: string;
   repository?: string;
   proxyTargetUrl?: string;
@@ -306,30 +315,39 @@ export const CURATED_CLI_RECIPES: ReadonlyArray<CuratedCliRecipe> = [
     launchCommand: "opencode",
     launchArgs: ["acp"],
     versionArgs: ["--version"],
-    registryAliases: ["opencode"],
+    registryAliases: ["opencode", "opencode-v2"],
+    appBundleBinPaths: {
+      darwin: [
+        "/Applications/OpenCode.app/Contents/Resources/opencode-cli",
+        "~/Applications/OpenCode.app/Contents/Resources/opencode-cli",
+      ],
+    },
+    preferRegistryDistribution: true,
     website: "https://opencode.ai",
-    repository: "https://github.com/sst/opencode",
-    loginHint: "点击“登录授权”将运行官方 opencode auth login 引导完成授权",
+    repository: "https://github.com/anomalyco/opencode",
+    loginHint:
+      "自动复用本机 OpenCode 登录态；如需新增或切换模型供应商，将在内置交互终端运行 opencode auth login",
     loginCommands: [
-      { args: ["auth", "login"], label: "官方账号登录 (opencode auth login)", interactive: true },
+      { args: ["auth", "login"], label: "内置终端交互授权 (opencode auth login)", interactive: true },
     ],
+    authCheckArgs: ["auth", "list"],
     installOptions: [
-      {
-        id: "opencode-npm",
-        label: "npm 官方包（推荐）",
-        kind: "npm_global",
-        commandPreview: "npm install -g opencode-ai",
-        supportsCustomDir: true,
-        defaultSelected: true,
-        packageName: "opencode-ai",
-      },
       {
         id: "opencode-brew",
         label: "Homebrew (macOS / Linux)",
         kind: "brew",
         commandPreview: "brew install opencode",
         supportsCustomDir: false,
+        defaultSelected: true,
         packageName: "opencode",
+      },
+      {
+        id: "opencode-manual",
+        label: "官方安装主页",
+        kind: "manual",
+        commandPreview: "前往 https://opencode.ai 安装最新 OpenCode CLI / 桌面端",
+        supportsCustomDir: false,
+        manualUrl: "https://opencode.ai",
       },
     ],
   },
@@ -396,9 +414,24 @@ function sanitizeRegistryIconUrl(raw?: string): string | null {
   }
 }
 
+export function isLegacyOrArchivedRegistryAgent(
+  agent: Pick<AcpRegistryAgentRaw, "name" | "description">
+): boolean {
+  const name = (agent.name ?? "").trim();
+  const desc = (agent.description ?? "").trim();
+  if (/\((?:legacy(?:\s+id)?|deprecated|archived)\)/i.test(name)) {
+    return true;
+  }
+  if (/^(?:archived by\b|compatibility entry for existing\b|deprecated\b)/i.test(desc)) {
+    return true;
+  }
+  return false;
+}
+
 export function buildCuratedWithRegistryEnrichment(
   registryAgents: ReadonlyArray<AcpRegistryAgentRaw>,
-  platformKey = getPlatformKey()
+  platformKey = getPlatformKey(),
+  preservedLegacyIds?: ReadonlySet<string>
 ): {
   curatedInstallExtras: Map<string, CliInstallOption[]>;
   curatedIconUrls: Map<string, string>;
@@ -421,25 +454,31 @@ export function buildCuratedWithRegistryEnrichment(
     const rawId = agent.id.trim();
     if (RETIRED_ACP_REGISTRY_IDS.has(rawId.toLowerCase())) continue;
     const matchedCuratedId = aliasToCuratedId.get(rawId.toLowerCase());
+    const isLegacyEntry = isLegacyOrArchivedRegistryAgent(agent);
     const binTarget = agent.distribution?.binary?.[platformKey];
     const npxSpec = agent.distribution?.npx;
     const uvxSpec = agent.distribution?.uvx;
     const iconUrl = sanitizeRegistryIconUrl(agent.icon);
 
     if (matchedCuratedId) {
+      // Never let archived/compatibility legacy aliases overwrite or inject stale binaries into the active curated recipe.
+      if (isLegacyEntry) continue;
       if (iconUrl && !curatedIconUrls.has(matchedCuratedId)) {
         curatedIconUrls.set(matchedCuratedId, iconUrl);
       }
       if (binTarget?.archive && binTarget?.cmd) {
+        const curatedRecipe = CURATED_BY_ID.get(matchedCuratedId);
         const list = curatedInstallExtras.get(matchedCuratedId) ?? [];
         const cmdBase = normalizeBinaryCmdName(binTarget.cmd, matchedCuratedId);
+        const verTag = agent.version?.trim() ? `v${agent.version.trim().replace(/^v/i, "")} · ` : "";
         list.push({
           id: `${matchedCuratedId}-registry-binary`,
-          label: `ACP 官方预编译包 (${platformKey})`,
+          label: `ACP 官方预编译包 (${verTag}${platformKey})`,
           kind: "binary_archive",
-          commandPreview: `下载并校验官方二进制归档 (${cmdBase})`,
+          commandPreview: `下载并校验官方二进制归档 (${cmdBase}${agent.version ? ` v${agent.version}` : ""})`,
           supportsCustomDir: true,
-          defaultSelected: matchedCuratedId === "antigravity",
+          defaultSelected:
+            matchedCuratedId === "antigravity" || Boolean(curatedRecipe?.preferRegistryDistribution),
           binaryArchiveUrl: binTarget.archive,
           binarySha256: binTarget.sha256,
           binaryCmd: binTarget.cmd,
@@ -447,6 +486,10 @@ export function buildCuratedWithRegistryEnrichment(
         });
         curatedInstallExtras.set(matchedCuratedId, list);
       }
+      continue;
+    }
+
+    if (isLegacyEntry && !preservedLegacyIds?.has(rawId)) {
       continue;
     }
 

@@ -133,6 +133,7 @@ export function SettingsCliAddDialog({
             launchArgs: item.launchArgs ?? [],
             ready: item.ready,
             authStatus: item.authStatus,
+            authDetail: item.authDetail ?? null,
           }
         : null
     );
@@ -384,7 +385,11 @@ export function SettingsCliAddDialog({
                             </span>
                             {item.installed && !item.hidden && (
                               <span className={`vl-cli-state-pill ${item.ready ? "is-ready" : "is-warn"}`}>
-                                {item.ready ? "本机已安装" : "待补齐适配器"}
+                                {item.ready
+                                  ? item.authStatus === "authenticated"
+                                    ? "已就绪 · 已登录"
+                                    : "本机已就绪"
+                                  : "待补齐适配器"}
                               </span>
                             )}
                           </div>
@@ -416,7 +421,7 @@ export function SettingsCliAddDialog({
                               className="vl-modal-pill-btn"
                               onClick={() => openItemSetup(item)}
                             >
-                              <span>登录授权</span>
+                              <span>{item.authStatus === "authenticated" ? "管理授权" : "登录授权"}</span>
                             </button>
                           ) : (
                             <button
@@ -617,11 +622,17 @@ export function SettingsCliAddDialog({
                     <div className="vl-cli-done-banner">
                       <CheckCircle2 size={16} />
                       <span>
-                        {installedProvider.label} 已安装就绪
+                        {installedProvider.label} 已就绪
                         {installedProvider.cliVersion ? `（${installedProvider.cliVersion}）` : ""}
-                        ，请完成下方登录授权即可直接调用
+                        {installedProvider.authStatus === "authenticated"
+                          ? `，${installedProvider.authDetail || "已复用本机登录态，可直接调用"}`
+                          : "，请完成下方登录授权即可直接调用"}
                       </span>
                     </div>
+
+                    {installedProvider.cliPath && (
+                      <div className="vl-cli-cmd-preview">{installedProvider.cliPath}</div>
+                    )}
 
                     <SettingsCliAuthPanel
                       providerId={installedProvider.id}
@@ -629,6 +640,7 @@ export function SettingsCliAddDialog({
                       authStatus={installedProvider.authStatus}
                       authDetail={installedProvider.authDetail}
                       loginHint={selectedItem.loginHint}
+                      interactiveLogin={selectedItem.interactiveLogin}
                       onAuthCompleted={async () => {
                         await onProvidersChanged();
                       }}

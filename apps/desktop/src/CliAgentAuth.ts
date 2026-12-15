@@ -1,5 +1,5 @@
-import { spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { StringDecoder } from "node:string_decoder";
 import { shell } from "electron";
 import {
   AcpGatewaySession,
@@ -9,13 +9,14 @@ import {
   parseAuthSignals,
   probeCliAuthStatus,
   stripAnsiAndControls,
-} from "../../../packages/acp-gateway/src/Index.js";
-import type {
-  CliAuthEvent,
-  CliAuthStartResult,
-  CliAuthStatusResult,
-  ProviderInfo,
-} from "../../../packages/shared/src/Types.js";
+} from "@veloom/acp-gateway";
+import type { CliAuthEvent, CliAuthStartResult, CliAuthStatusResult, ProviderInfo } from "@veloom/shared";
+import {
+  cliOutputAnnouncedBrowser,
+  diagnoseCliAuthExit,
+  spawnCliAuthProcess,
+  type SpawnedCliAuthHandle,
+} from "./CliAuthPty.js";
 import type { MainRuntime } from "./MainRuntime.js";
 import { engineSpawnEnv } from "./MainRuntimeEnv.js";
 import { syncProviderAfterLifecycleChange } from "./AcpProviderLaunchSync.js";
@@ -23,9 +24,12 @@ import { syncProviderAfterLifecycleChange } from "./AcpProviderLaunchSync.js";
 interface ActiveAuthSession {
   sessionId: string;
   providerId: string;
-  child?: ChildProcess;
+  processHandle?: SpawnedCliAuthHandle;
+  ptyMode: boolean;
   acpClient?: AcpGatewaySession;
   openedUrls: Set<string>;
+  cliLaunchedBrowser: boolean;
+  tailOutput: string;
   lastAuthUrl: string | null;
   lastDeviceCode: string | null;
   canceled: boolean;
@@ -53,7 +57,10 @@ export class CliAgentAuthManager {
     const session: ActiveAuthSession = {
       sessionId,
       providerId,
+      ptyMode: false,
       openedUrls: new Set(),
+      cliLaunchedBrowser: false,
+      tailOutput: "",
       lastAuthUrl: null,
       lastDeviceCode: null,
       canceled: false,
@@ -84,23 +91,31 @@ export class CliAgentAuthManager {
     }
 
     const nonInteractiveLogin = recipe?.loginCommands?.find((c) => !c.interactive);
+    const chosenLoginCmd = nonInteractiveLogin ?? recipe?.loginCommands?.[0];
     const shouldTryAcpFirst =
       Boolean(provider.launchCommand) &&
       (Boolean(recipe?.preferAcpAuthenticate) || (!nonInteractiveLogin && !recipe?.loginCommands?.length));
 
     if (shouldTryAcpFirst && provider.launchCommand) {
-      return this.startAcpAuthenticateFlow(session, provider, env, recipe?.loginCommands?.[0]?.args);
+      return this.startAcpAuthenticateFlow(
+        session,
+        provider,
+        env,
+        chosenLoginCmd?.args,
+        Boolean(chosenLoginCmd?.interactive)
+      );
     }
 
-    const loginArgs = nonInteractiveLogin?.args ?? recipe?.loginCommands?.[0]?.args ?? ["login"];
-    return this.spawnCliLoginProcess(session, provider, loginArgs, env);
+    const loginArgs = chosenLoginCmd?.args ?? ["login"];
+    return this.spawnCliLoginProcess(session, provider, loginArgs, env, Boolean(chosenLoginCmd?.interactive));
   }
 
   private async startAcpAuthenticateFlow(
     session: ActiveAuthSession,
     provider: ProviderInfo,
     env: Record<string, string | undefined>,
-    fallbackCliArgs?: string[]
+    fallbackCliArgs?: string[],
+    fallbackInteractive = false
   ): Promise<CliAuthStartResult> {
     const { sessionId, providerId } = session;
     this.onEvent({
@@ -199,7 +214,7 @@ export class CliAgentAuthManager {
           await this.cleanupSession(sessionId);
           return { ok: false, providerId, error: "已取消登录授权" };
         }
-        return this.spawnCliLoginProcess(session, provider, terminalMethod.args, env);
+        return this.spawnCliLoginProcess(session, provider, terminalMethod.args, env, true);
       }
 
       // No authMethods advertised: probe whether already authenticated
@@ -229,7 +244,7 @@ export class CliAgentAuthManager {
 
       // Fall back to official CLI login command if available
       if (fallbackCliArgs && provider.cliPath) {
-        return this.spawnCliLoginProcess(session, provider, fallbackCliArgs, env);
+        return this.spawnCliLoginProcess(session, provider, fallbackCliArgs, env, fallbackInteractive);
       }
 
       await this.cleanupSession(sessionId);
@@ -252,7 +267,7 @@ export class CliAgentAuthManager {
         return { ok: false, providerId, error: "已取消登录授权" };
       }
       if (fallbackCliArgs && provider.cliPath) {
-        return this.spawnCliLoginProcess(session, provider, fallbackCliArgs, env);
+        return this.spawnCliLoginProcess(session, provider, fallbackCliArgs, env, fallbackInteractive);
       }
       await this.cleanupSession(sessionId);
       const msg = err instanceof Error ? err.message : String(err);
@@ -268,18 +283,12 @@ export class CliAgentAuthManager {
     session: ActiveAuthSession,
     provider: ProviderInfo,
     args: string[],
-    env: Record<string, string | undefined>
+    env: Record<string, string | undefined>,
+    preferPty = false
   ): CliAuthStartResult {
     const { sessionId, providerId } = session;
     const cliPath = provider.cliPath!;
     const commandPreview = [cliPath, ...args].join(" ").trim();
-
-    this.onEvent({
-      sessionId,
-      providerId,
-      phase: "starting",
-      message: `正在执行 ${commandPreview}，即将打开系统浏览器完成授权…`,
-    });
 
     const childEnv: NodeJS.ProcessEnv = { ...process.env };
     for (const [k, v] of Object.entries(env)) {
@@ -287,17 +296,39 @@ export class CliAgentAuthManager {
       else childEnv[k] = v;
     }
 
-    const child = spawn(cliPath, args, {
+    const handle = spawnCliAuthProcess({
+      cliPath,
+      args,
       env: childEnv,
-      stdio: ["pipe", "pipe", "pipe"],
+      preferPty,
+      cols: 80,
+      rows: 18,
     });
-    child.stdin?.on("error", () => {});
-    session.child = child;
+    session.processHandle = handle;
+    session.ptyMode = handle.usePty;
 
-    child.stdout?.on("data", (buf: Buffer) => this.handleOutputChunk(session, buf.toString("utf8")));
-    child.stderr?.on("data", (buf: Buffer) => this.handleOutputChunk(session, buf.toString("utf8")));
+    this.onEvent({
+      sessionId,
+      providerId,
+      phase: "starting",
+      ptyMode: handle.usePty,
+      message: handle.usePty
+        ? `已在内置交互终端启动 ${commandPreview}，请按提示完成登录授权…`
+        : `正在执行 ${commandPreview}，即将打开系统浏览器完成授权…`,
+    });
 
-    child.on("error", (err) => {
+    const stdoutDecoder = new StringDecoder("utf8");
+    const stderrDecoder = new StringDecoder("utf8");
+    handle.child.stdout?.on("data", (buf: Buffer) => {
+      const text = stdoutDecoder.write(buf);
+      if (text) this.handleOutputChunk(session, text, handle.usePty);
+    });
+    handle.child.stderr?.on("data", (buf: Buffer) => {
+      const text = stderrDecoder.write(buf);
+      if (text) this.handleOutputChunk(session, text, handle.usePty);
+    });
+
+    handle.child.on("error", (err) => {
       if (session.canceled) return;
       this.onEvent({
         sessionId,
@@ -308,7 +339,9 @@ export class CliAgentAuthManager {
       void this.cleanupSession(sessionId);
     });
 
-    child.once("close", async (code, signal) => {
+    handle.child.once("close", async (code, signal) => {
+      const tailOut = stdoutDecoder.end() + stderrDecoder.end();
+      if (tailOut) this.handleOutputChunk(session, tailOut, handle.usePty);
       if (session.canceled) return;
       this.rt.providerConfigCache.delete(providerId);
       invalidateCliAuthCache();
@@ -328,7 +361,12 @@ export class CliAgentAuthManager {
           sessionId,
           providerId,
           phase: "error",
-          error: `登录进程已退出（${signal ?? code}），如已在浏览器完成授权请点击“刷新状态”`,
+          error: diagnoseCliAuthExit({
+            code,
+            signal,
+            tailOutput: session.tailOutput,
+            openedBrowser: session.openedUrls.size > 0 || session.cliLaunchedBrowser,
+          }),
         });
       }
       await this.cleanupSession(sessionId);
@@ -341,19 +379,28 @@ export class CliAgentAuthManager {
       status: "started",
       loginCommandPreview: commandPreview,
       supportsInput: true,
-      message: `已启动 ${provider.label} 官方登录流程，浏览器打开后请完成授权`,
+      ptyMode: handle.usePty,
+      message: handle.usePty
+        ? `已在内置终端启动 ${provider.label} 交互式授权向导（支持方向键、回车与粘贴）`
+        : `已启动 ${provider.label} 官方登录流程，浏览器打开后请完成授权`,
     };
   }
 
-  private handleOutputChunk(session: ActiveAuthSession, raw: string): void {
+  private handleOutputChunk(session: ActiveAuthSession, raw: string, isPty = false): void {
     if (session.canceled) return;
     const cleaned = stripAnsiAndControls(raw);
-    if (cleaned) {
+    session.tailOutput = (session.tailOutput + cleaned).slice(-4096);
+    if (cliOutputAnnouncedBrowser(cleaned) || cliOutputAnnouncedBrowser(session.tailOutput)) {
+      session.cliLaunchedBrowser = true;
+    }
+    if (cleaned || (isPty && raw)) {
       this.onEvent({
         sessionId: session.sessionId,
         providerId: session.providerId,
         phase: "output",
-        logChunk: cleaned,
+        ptyMode: session.ptyMode,
+        ...(cleaned ? { logChunk: cleaned } : {}),
+        ...(isPty && raw ? { terminalChunk: raw } : {}),
       });
     }
 
@@ -363,7 +410,7 @@ export class CliAgentAuthManager {
     }
     if (authUrl && isSafeExternalAuthUrl(authUrl)) {
       session.lastAuthUrl = authUrl;
-      if (!session.openedUrls.has(authUrl)) {
+      if (!session.openedUrls.has(authUrl) && !session.cliLaunchedBrowser) {
         session.openedUrls.add(authUrl);
         void this.openExternalFn(authUrl).catch(() => {});
       }
@@ -371,6 +418,7 @@ export class CliAgentAuthManager {
         sessionId: session.sessionId,
         providerId: session.providerId,
         phase: session.lastDeviceCode ? "device_code" : "waiting_browser",
+        ptyMode: session.ptyMode,
         authUrl,
         deviceCode: session.lastDeviceCode,
         message: "已在系统浏览器打开官方授权页面，请完成登录",
@@ -380,6 +428,7 @@ export class CliAgentAuthManager {
         sessionId: session.sessionId,
         providerId: session.providerId,
         phase: "device_code",
+        ptyMode: session.ptyMode,
         authUrl: session.lastAuthUrl,
         deviceCode,
         message: `检测到设备授权码 ${deviceCode}，请在浏览器中输入完成授权`,
@@ -387,17 +436,20 @@ export class CliAgentAuthManager {
     }
   }
 
-  sendInput(sessionId: string, input: string): { ok: boolean } {
+  sendInput(sessionId: string, input: string, raw = false): { ok: boolean } {
     const session = this.activeBySession.get(sessionId);
-    if (!session?.child?.stdin || session.child.stdin.destroyed) {
+    if (!session?.processHandle) {
       return { ok: false };
     }
-    try {
-      session.child.stdin.write(`${input}\n`);
-      return { ok: true };
-    } catch {
+    return { ok: session.processHandle.writeInput(input, raw) };
+  }
+
+  resizeTerminal(sessionId: string, cols: number, rows: number): { ok: boolean } {
+    const session = this.activeBySession.get(sessionId);
+    if (!session?.processHandle) {
       return { ok: false };
     }
+    return { ok: session.processHandle.resize(cols, rows) };
   }
 
   async cancelAuth(sessionId: string): Promise<{ ok: boolean }> {
@@ -454,21 +506,8 @@ export class CliAgentAuthManager {
       await session.acpClient.close().catch(() => {});
       session.acpClient = undefined;
     }
-    const child = session.child;
-    session.child = undefined;
-    if (child && child.exitCode === null && child.signalCode === null) {
-      try {
-        child.kill("SIGTERM");
-        setTimeout(() => {
-          try {
-            if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
-          } catch {
-            // ignore
-          }
-        }, 600).unref();
-      } catch {
-        // ignore
-      }
-    }
+    const handle = session.processHandle;
+    session.processHandle = undefined;
+    handle?.kill();
   }
 }
