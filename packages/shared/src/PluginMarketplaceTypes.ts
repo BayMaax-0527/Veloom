@@ -14,6 +14,10 @@ export interface McpServerConfig {
   args?: string[];
   url?: string;
   headers?: Record<string, string>;
+  oauthClientId?: string;
+  oauthClientSecret?: string;
+  oauthScopes?: string;
+  hasOAuthClientSecret?: boolean;
   hasAuthToken?: boolean;
   hasOAuthToken?: boolean;
   env?: Record<string, string>;
@@ -170,6 +174,8 @@ export interface PluginAuthProbeResult {
   accountLabel?: string;
   authUrl?: string;
   canOpenLoginWindow?: boolean;
+  requiresOAuthClientConfig?: boolean;
+  oauthScopesSupported?: string[];
   missingConfigKeys?: string[];
   profiles?: Array<{ id: string; label: string }>;
   activeProfile?: string | null;

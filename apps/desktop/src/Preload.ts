@@ -375,6 +375,7 @@ const api: VeloomApi = {
   loom2: {
     core: {
       overview: () => ipcRenderer.invoke("veloom:core:overview"),
+      setEnabled: (enabled) => ipcRenderer.invoke("veloom:core:setEnabled", enabled),
       configure: (selection, revision) => ipcRenderer.invoke("veloom:core:configure", selection, revision),
       run: () => ipcRenderer.invoke("veloom:core:run"),
       retry: (sources) => ipcRenderer.invoke("veloom:core:retry", sources),

@@ -35,11 +35,26 @@ test("bundled plugins keep mail and calendar while moving DingTalk and CLI conne
 
   const bundledRoot = resolve("plugins");
 
-  // 1. Fresh user profile only receives core Loom + Mail + Calendar as bundled plugins (never DingTalk/Feishu/WeCom/Volcengine templates)
+  // 1. Fresh user profile only receives Mail + Calendar as bundled plugins (Context Loom is promoted into the core framework, never listed as a plugin)
   const freshStore = new ConfigStore(freshDir, bundledRoot, createMockCodec());
   const freshPlugins = await freshStore.listPlugins();
   const freshIds = freshPlugins.map((p) => p.id).sort();
-  assert.deepEqual(freshIds, ["veloom.connector.calendar", "veloom.connector.mail", "veloom.context-loom"]);
+  assert.deepEqual(freshIds, ["veloom.connector.calendar", "veloom.connector.mail"]);
+  assert.equal((await freshStore.loomSwitches()).enabled, false);
+  await freshStore.setLoomEnabled(true);
+  assert.equal((await freshStore.loomSwitches()).enabled, true);
+  await freshStore.setLoomEnabled(false);
+  assert.equal((await freshStore.loomSwitches()).enabled, false);
+
+  // Legacy users with plugins.state.json `"veloom.context-loom": true` remain enabled seamlessly after Loom's framework promotion
+  const legacyLoomStore = new ConfigStore(legacyDir, bundledRoot, createMockCodec());
+  await writeFile(
+    join(legacyDir, "plugins.state.json"),
+    JSON.stringify({ enabled: { "veloom.context-loom": true }, settings: {} }),
+    "utf8"
+  );
+  assert.equal((await legacyLoomStore.loomSwitches()).enabled, true);
+  assert.ok(!(await legacyLoomStore.listPlugins()).some((p) => p.id === "veloom.context-loom"));
   for (const p of freshPlugins) {
     assert.equal(p.bundled, true);
     if (p.id === "veloom.connector.mail" || p.id === "veloom.connector.calendar") {

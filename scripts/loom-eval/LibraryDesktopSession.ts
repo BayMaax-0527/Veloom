@@ -125,7 +125,7 @@ async function seed({ call }: Browser, replay: LocalReplay) {
     loomBackgroundProviderId: "api:fixture",
     loomBackgroundModelId: model,
   });
-  await call("extensions.togglePlugin", "veloom.context-loom", true);
+  await call("setEnabled", true);
   const { options } = await call("overview");
   assert.ok(options.enabled && !options.unavailable && !options.mail.length && options.model === model);
   assert.deepEqual(

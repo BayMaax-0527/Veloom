@@ -229,7 +229,7 @@ export function SettingsLoomSection({
         setError("有编辑尚未保存，请先保存后再停用脉络。");
         return;
       }
-      await window.veloom.extensions.togglePlugin("veloom.context-loom", !enabled);
+      await window.veloom.loom2.core.setEnabled(!enabled);
       await onRefreshLoom();
       setPinnedOptions(null);
       setInitialForm(null);

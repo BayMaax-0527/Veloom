@@ -37,7 +37,7 @@ import {
   type InstalledPluginEntry,
   type PluginsNavView,
 } from "./PluginsSidebar.js";
-import { BundleService, LoomPluginTools } from "./PluginBundleTools.js";
+import { BundleService } from "./PluginBundleTools.js";
 import { ActionMenu, manualReason, type ActivePluginDetail } from "./PluginsWorkbenchHelpers.js";
 import { PluginsWorkbenchDetailConfig } from "./PluginsWorkbenchDetailConfig.js";
 
@@ -91,10 +91,10 @@ export function PluginsWorkbenchDetail({
   project: _project,
   providers: _providers,
   latestViewRef,
-  activeLoom,
-  onOpenLoom,
-  onPickLoomDir,
-  onRebuildLoomIndex,
+  activeLoom: _activeLoom,
+  onOpenLoom: _onOpenLoom,
+  onPickLoomDir: _onPickLoomDir,
+  onRebuildLoomIndex: _onRebuildLoomIndex,
   onJumpToSchedules: _onJumpToSchedules,
   onRunPromptInChat,
   onSearchOpenMarket,
@@ -247,10 +247,11 @@ export function PluginsWorkbenchDetail({
     }
 
     if (effectiveState === "needs_config" || effectiveState === "error") {
+      const needsOAuthSetup = Boolean(probe?.requiresOAuthClientConfig);
       return (
         <button type="button" className="vl-mp-primary-btn" onClick={onToggleConfigOpen}>
-          <SlidersHorizontal size={14} />
-          <span>配置</span>
+          {needsOAuthSetup ? <LogIn size={14} /> : <SlidersHorizontal size={14} />}
+          <span>{needsOAuthSetup ? "配置登录" : "配置"}</span>
         </button>
       );
     }
@@ -397,6 +398,25 @@ export function PluginsWorkbenchDetail({
                         <span>{configOpen ? "收起配置面板" : "编辑配置"}</span>
                       </button>
                     )}
+                    {entry.enabled &&
+                      entry.mcpServer?.transport === "http" &&
+                      (activeProbe?.canOpenLoginWindow ||
+                        entry.mcpServer.hasOAuthToken ||
+                        Boolean(entry.mcpServer.oauthClientId)) && (
+                        <button
+                          type="button"
+                          className="vl-dropdown-item"
+                          role="menuitem"
+                          disabled={busyKeys.has(entry.key)}
+                          onClick={() => {
+                            close();
+                            void runAction(entry.key, () => onOpenLogin(entry, false));
+                          }}
+                        >
+                          <LogIn size={14} />
+                          <span>{entry.mcpServer.hasOAuthToken ? "重新登录账号" : "登录账号"}</span>
+                        </button>
+                      )}
                     {entry.mcpServer?.hasOAuthToken && (
                       <button
                         type="button"
@@ -482,15 +502,6 @@ export function PluginsWorkbenchDetail({
           </div>
         )}
 
-        {entry?.manifest?.id === "veloom.context-loom" && (
-          <LoomPluginTools
-            enabled={entry.enabled}
-            active={activeLoom ?? null}
-            open={onOpenLoom}
-            pick={onPickLoomDir}
-            rebuild={onRebuildLoomIndex}
-          />
-        )}
         {!!entry?.manifest?.mcpServers?.length && (
           <section className="vl-detail-config-card">
             <h3>MCP 服务</h3>
@@ -505,15 +516,18 @@ export function PluginsWorkbenchDetail({
           <PluginsWorkbenchDetailConfig
             open={
               configOpen ||
+              Boolean(activeProbe?.requiresOAuthClientConfig) ||
               entry.manifest?.id === BUILTIN_MAIL_PLUGIN_ID ||
               entry.manifest?.id === BUILTIN_CALENDAR_PLUGIN_ID
             }
             entry={entry}
             authProbe={activeProbe}
             checkingAuth={checkingAuth.has(entry.key)}
+            loggingIn={loggingInKey === entry.key}
             busyKeys={busyKeys}
             latestViewRef={latestViewRef}
             onRunAuthProbe={() => void onRunAuthProbe(entry)}
+            onOpenLogin={(openExternal) => onOpenLogin(entry, openExternal)}
             invalidateAuth={invalidateAuth}
             recheckWithSavedConfig={recheckWithSavedConfig}
             runAction={runAction}

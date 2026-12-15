@@ -68,7 +68,17 @@ type Methods = {
   "extensions.upsertMailAccount": VeloomApi["extensions"]["upsertMailAccount"];
   "settings.setPreferences": VeloomApi["settings"]["setPreferences"];
   "settings.runAutoBackupNow": VeloomApi["settings"]["runAutoBackupNow"];
-} & { [K in "overview" | "configure" | "run" | "inspect" | "edit" | "history" | "checkPreview"]: Core[K] };
+} & {
+  [K in
+    | "overview"
+    | "setEnabled"
+    | "configure"
+    | "run"
+    | "inspect"
+    | "edit"
+    | "history"
+    | "checkPreview"]: Core[K];
+};
 export type Call = <K extends keyof Methods>(
   name: K,
   ...args: Parameters<Methods[K]>

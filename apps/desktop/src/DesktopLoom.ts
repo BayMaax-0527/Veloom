@@ -19,7 +19,13 @@ import {
 import type { CoreBackup, SnapshotPort } from "../../../packages/context-loom/src/core/Snapshot.js";
 import type { TaskOperation } from "../../../packages/context-loom/src/core/Tasks.js";
 import type { BriefCommand } from "../../../packages/shared/src/LoomBrief.js";
-import { notifyLoom2Updated, showDesktopNotification, type MainRuntime } from "./MainRuntime.js";
+import {
+  closeAllLiveSessions,
+  notifyLoom2Updated,
+  revokeExtensionConnections,
+  showDesktopNotification,
+  type MainRuntime,
+} from "./MainRuntime.js";
 import { CoreWorkerClient } from "./CoreWorkerClient.js";
 import {
   budget,
@@ -294,6 +300,14 @@ export class DesktopLoom implements LoomCoreBridge, SnapshotPort {
     const auth = await this.client.call("auth");
     // Editing an unrelated account cannot change any selected mailbox or signed envelope.
     if (auth.selection.mailIds.includes(accountId)) await this.settingsChanged();
+  }
+  async setEnabled(enabled: boolean) {
+    const next = Boolean(enabled);
+    const updated = await this.rt.configStore.setLoomEnabled(next);
+    this.rt.cachedPreferences = updated;
+    await this.settingsChanged();
+    if (next) await closeAllLiveSessions(this.rt, { preserveActiveTurns: true });
+    else await revokeExtensionConnections(this.rt);
   }
   async settingsChanged() {
     invalidateCoreExports(this.rt);

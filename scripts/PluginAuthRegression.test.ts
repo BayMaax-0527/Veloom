@@ -14,6 +14,7 @@ import { ConfigStore, type McpOAuthGrant, type SecretCodec } from "../packages/c
 import {
   discoverRemoteMcpOAuth,
   PluginAuthWindowManager,
+  probeHttpMcpAuthState,
   refreshRemoteMcpGrant,
 } from "../apps/desktop/src/PluginAuthWindow.js";
 import type { PluginAuthWindowOpenInput } from "../packages/shared/src/Types.js";
@@ -467,4 +468,195 @@ test("Electron's embedded consent page uses its own temporary session and comple
   const electron: string = createRequire(import.meta.url)("electron");
   const result = await promisify(execFile)(electron, [worker], { cwd: dir, timeout: 23_000 });
   assert.match(result.stdout, /VELOOM_AUTH_WINDOW_VERIFIED/, result.stderr || result.stdout);
+});
+
+test("Google-style anonymous-200 MCP with RFC 9728 metadata requires OAuth setup, supports static client PKCE + client_secret exchange & refresh", async (t) => {
+  const { store, dir } = await config(t);
+  const gmailUrl = "https://gmailmcp.googleapis.com/mcp/v1";
+  const serverId = "gmail-static-oauth";
+  await store.upsertMcpServer({
+    id: serverId,
+    name: "Gmail",
+    transport: "http",
+    url: gmailUrl,
+    headers: {},
+    enabled: true,
+  });
+
+  let expectedChallenge = "";
+  let capturedRedirect = "";
+  let tokenExchangeCalls = 0;
+  let refreshCalls = 0;
+  const googleFetch: typeof fetch = async (address, init) => {
+    const url = String(address);
+    if (url === gmailUrl) {
+      return Response.json({
+        jsonrpc: "2.0",
+        id: 1,
+        result: { capabilities: { tools: { listChanged: false } }, protocolVersion: "2025-03-26" },
+      });
+    }
+    if (url === "https://gmailmcp.googleapis.com/.well-known/oauth-protected-resource/mcp/v1") {
+      return Response.json({
+        resource: gmailUrl,
+        authorization_servers: ["https://accounts.google.com/"],
+        scopes_supported: ["https://www.googleapis.com/auth/gmail.readonly", "https://mail.google.com/"],
+      });
+    }
+    if (url === "https://accounts.google.com/.well-known/openid-configuration") {
+      return Response.json({
+        issuer: "https://accounts.google.com",
+        authorization_endpoint: "https://accounts.google.com/o/oauth2/v2/auth",
+        token_endpoint: "https://oauth2.googleapis.com/token",
+        code_challenge_methods_supported: ["plain", "S256"],
+      });
+    }
+    if (url === "https://oauth2.googleapis.com/token") {
+      const body = new URLSearchParams(String(init?.body));
+      assert.equal(body.get("client_id"), "google-desktop-client.apps.googleusercontent.com");
+      assert.equal(body.get("client_secret"), "google-desktop-secret");
+      if (body.get("grant_type") === "authorization_code") {
+        assert.equal(body.get("redirect_uri"), capturedRedirect);
+        assert.equal(
+          createHash("sha256").update(body.get("code_verifier")!).digest("base64url"),
+          expectedChallenge
+        );
+        tokenExchangeCalls++;
+        return Response.json({
+          access_token: "google-access-1",
+          refresh_token: "google-refresh-1",
+          token_type: "Bearer",
+          expires_in: 3600,
+        });
+      }
+      if (body.get("grant_type") === "refresh_token") {
+        assert.equal(body.get("refresh_token"), "google-refresh-1");
+        refreshCalls++;
+        return Response.json({
+          access_token: "google-access-2",
+          token_type: "Bearer",
+          expires_in: 3600,
+        });
+      }
+    }
+    return new Response("not found", { status: 404 });
+  };
+
+  // 1. Anonymous HTTP 200 tools/list MUST NOT report ready when RFC 9728 metadata requires OAuth
+  const [initialServer] = await store.listMcpServersWithAuth();
+  const unconfiguredProbe = await probeHttpMcpAuthState({
+    pluginKey: `mcp:${serverId}`,
+    target: initialServer,
+    tested: { ok: true, latencyMs: 40, tools: [{ name: "list_messages" }] },
+    fetchImpl: googleFetch,
+  });
+  assert.equal(unconfiguredProbe.state, "needs_config");
+  assert.equal(unconfiguredProbe.requiresOAuthClientConfig, true);
+  assert.equal(unconfiguredProbe.canOpenLoginWindow, false);
+  assert.deepEqual(unconfiguredProbe.oauthScopesSupported, [
+    "https://www.googleapis.com/auth/gmail.readonly",
+    "https://mail.google.com/",
+  ]);
+
+  // 2. Saving static OAuth Client ID + encrypted Secret masks secret on public view and unlocks needs_login
+  await store.upsertMcpServer({
+    id: serverId,
+    name: "Gmail",
+    transport: "http",
+    url: gmailUrl,
+    headers: {},
+    oauthClientId: "google-desktop-client.apps.googleusercontent.com",
+    oauthClientSecret: "google-desktop-secret",
+    oauthScopes: "https://www.googleapis.com/auth/gmail.readonly",
+    enabled: true,
+  });
+  const mcpDisk = await readFile(join(dir, "mcp.json"), "utf8");
+  assert.ok(!mcpDisk.includes("google-desktop-secret"), "oauthClientSecret must be encrypted on disk");
+  const [publicView] = await store.listMcpServers();
+  assert.equal(publicView.oauthClientId, "google-desktop-client.apps.googleusercontent.com");
+  assert.equal(publicView.oauthClientSecret, "••••••••");
+  assert.equal(publicView.hasOAuthClientSecret, true);
+
+  const [configuredServer] = await store.listMcpServersWithAuth();
+  const readyToLoginProbe = await probeHttpMcpAuthState({
+    pluginKey: `mcp:${serverId}`,
+    target: configuredServer,
+    tested: { ok: true, latencyMs: 35, tools: [{ name: "list_messages" }] },
+    fetchImpl: googleFetch,
+  });
+  assert.equal(readyToLoginProbe.state, "needs_login");
+  assert.equal(readyToLoginProbe.canOpenLoginWindow, true);
+
+  // 3. Running login uses system browser automatically for accounts.google.com, requests offline refresh token, exchanges with client_secret
+  const binding = await store.getMcpAuthBinding(serverId);
+  assert.equal(binding.oauthClientId, "google-desktop-client.apps.googleusercontent.com");
+  assert.equal(binding.oauthClientSecret, "google-desktop-secret");
+  let launchedExternal = false;
+  const manager = new PluginAuthWindowManager({
+    getParentWindow: () => null,
+    fetchImpl: googleFetch,
+    openExternal: async (url) => {
+      launchedExternal = true;
+      const auth = new URL(url);
+      assert.equal(auth.hostname, "accounts.google.com");
+      assert.equal(auth.searchParams.get("access_type"), "offline");
+      assert.equal(auth.searchParams.get("prompt"), "consent");
+      assert.equal(auth.searchParams.get("client_id"), "google-desktop-client.apps.googleusercontent.com");
+      assert.equal(auth.searchParams.get("scope"), "https://www.googleapis.com/auth/gmail.readonly");
+      expectedChallenge = auth.searchParams.get("code_challenge")!;
+      capturedRedirect = auth.searchParams.get("redirect_uri")!;
+      const cb = new URL(capturedRedirect);
+      cb.search = new URLSearchParams({
+        code: "google-auth-code",
+        state: auth.searchParams.get("state")!,
+      }).toString();
+      const cbRes = await fetch(cb);
+      assert.equal(cbRes.status, 200);
+      await cbRes.text();
+    },
+    saveMcpToken: (id, grant, b) => store.setMcpOAuthGrant(id, grant, b),
+    probeAuth: async ({ pluginKey }) => {
+      const [srv] = await store.listMcpServersWithAuth();
+      return probeHttpMcpAuthState({
+        pluginKey,
+        target: srv,
+        tested: { ok: true, latencyMs: 30, tools: [{ name: "list_messages" }] },
+        fetchImpl: googleFetch,
+      });
+    },
+    onAuthChanged: () => {},
+  });
+  t.after(() => manager.dispose());
+  const loginRes = await manager.openLoginAndMonitor(
+    {
+      title: "Gmail",
+      pluginKey: `mcp:${serverId}`,
+      targetKind: "mcp_oauth",
+      mcpServerId: serverId,
+      mcpUrl: gmailUrl,
+      openExternal: false,
+    },
+    binding
+  );
+  assert.equal(loginRes.ok, true, loginRes.error);
+  assert.equal(launchedExternal, true, "Google OAuth must automatically use system browser");
+  assert.equal(tokenExchangeCalls, 1);
+  assert.equal(loginRes.result?.state, "ready");
+  assert.equal((await store.listMcpServersWithAuth())[0].headers?.Authorization, "Bearer google-access-1");
+
+  // 4. Refresh grant preserves and sends client_secret to oauth2.googleapis.com/token
+  const refreshed = await refreshRemoteMcpGrant(
+    {
+      accessToken: "google-access-1",
+      refreshToken: "google-refresh-1",
+      clientId: "google-desktop-client.apps.googleusercontent.com",
+      clientSecret: "google-desktop-secret",
+      tokenEndpoint: "https://oauth2.googleapis.com/token",
+      resource: gmailUrl,
+    },
+    googleFetch
+  );
+  assert.equal(refreshCalls, 1);
+  assert.equal(refreshed.accessToken, "google-access-2");
+  assert.equal(refreshed.clientSecret, "google-desktop-secret");
 });

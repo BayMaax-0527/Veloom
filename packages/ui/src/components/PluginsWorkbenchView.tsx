@@ -436,7 +436,7 @@ export function PluginsWorkbenchView({
 
   async function handleToggleEnabled(entry: InstalledPluginEntry, nextEnabled: boolean) {
     if (
-      (entry.manifest?.id === "veloom.context-loom" || entry.manifest?.id === "veloom.connector.mail") &&
+      entry.manifest?.id === "veloom.connector.mail" &&
       !nextEnabled &&
       confirmDisableLoom &&
       !(await confirmDisableLoom())

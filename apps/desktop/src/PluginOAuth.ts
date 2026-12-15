@@ -1,18 +1,31 @@
 import { buildDiscoveryUrls, extractWWWAuthenticateParams } from "@modelcontextprotocol/sdk/client/auth.js";
 import { checkResourceAllowed } from "@modelcontextprotocol/sdk/shared/auth-utils.js";
 import type { McpOAuthGrant } from "../../../packages/config-store/src/Store.js";
+import type {
+  McpServerConfig,
+  McpTestResult,
+  PluginAuthProbeResult,
+} from "../../../packages/shared/src/Types.js";
 
-interface OAuthDiscoveryResult {
+export interface OAuthDiscoveryResult {
   authorizationEndpoint: string;
   tokenEndpoint: string;
-  registrationEndpoint: string;
+  registrationEndpoint?: string;
   scopesSupported: string[];
   resource: string;
+}
+
+export interface DiscoverRemoteMcpOAuthOptions {
+  /** Also check RFC 9728 `/.well-known/oauth-protected-resource` when anonymous `initialize` returns HTTP 200 (e.g. Google Workspace MCPs). */
+  checkProtectedResourceOnOk?: boolean;
+  /** Configured static OAuth 2.0/2.1 client ID for providers without RFC 7591 Dynamic Client Registration. */
+  staticClientId?: string;
 }
 
 type Discovery = {
   requiresAuth: boolean;
   oauth: OAuthDiscoveryResult | null;
+  staticOAuth?: Omit<OAuthDiscoveryResult, "registrationEndpoint">;
   detail?: string;
   unavailable?: boolean;
 };
@@ -118,7 +131,8 @@ export async function discoverRemoteMcpOAuth(
   mcpUrl: string,
   fetchImpl: typeof fetch,
   signal?: AbortSignal,
-  resourceHeaders?: Record<string, string>
+  resourceHeaders?: Record<string, string>,
+  options?: DiscoverRemoteMcpOAuthOptions
 ): Promise<Discovery> {
   let endpoint: URL;
   try {
@@ -126,7 +140,8 @@ export async function discoverRemoteMcpOAuth(
   } catch {
     return { requiresAuth: false, oauth: null, unavailable: true, detail: "无效或不安全的 Remote MCP 地址" };
   }
-  let challenge: ReturnType<typeof extractWWWAuthenticateParams>;
+  let challenge: ReturnType<typeof extractWWWAuthenticateParams> = {};
+  let speculative = false;
   try {
     // Tenant and routing headers belong only to the registered resource. Discover a challenge independently of existing browser or OAuth credentials.
     const headers = new Headers(resourceHeaders);
@@ -174,15 +189,19 @@ export async function discoverRemoteMcpOAuth(
       const ok =
         res.ok && /application\/json|text\/event-stream/i.test(res.headers.get("content-type") ?? "");
       await res.body?.cancel();
-      return {
-        requiresAuth: false,
-        oauth: null,
-        unavailable: !ok,
-        detail: ok ? "服务接受匿名探测" : `无法确认 MCP 服务可用（HTTP ${res.status}）`,
-      };
+      if (!ok || !options?.checkProtectedResourceOnOk) {
+        return {
+          requiresAuth: false,
+          oauth: null,
+          unavailable: !ok,
+          detail: ok ? "服务接受匿名探测" : `无法确认 MCP 服务可用（HTTP ${res.status}）`,
+        };
+      }
+      speculative = true;
+    } else {
+      challenge = extractWWWAuthenticateParams(res);
+      await res.body?.cancel();
     }
-    challenge = extractWWWAuthenticateParams(res);
-    await res.body?.cancel();
   } catch {
     signal?.throwIfAborted();
     return {
@@ -204,6 +223,7 @@ export async function discoverRemoteMcpOAuth(
   let issuer = endpoint.origin;
   let resource = endpoint.href;
   let scopes: string[] = [];
+  let foundProtectedMetadata = false;
   for (const raw of urls) {
     try {
       const metadataUrl = oauthUrl(raw, endpoint);
@@ -220,6 +240,7 @@ export async function discoverRemoteMcpOAuth(
           configuredResource: oauthUrl(doc.resource, endpoint).href,
         })
       ) {
+        if (speculative) continue;
         return { requiresAuth: true, oauth: null, detail: "认证元数据与登记的 MCP 资源不匹配" };
       }
       if (!Array.isArray(doc.authorization_servers) || !doc.authorization_servers.length) continue;
@@ -228,13 +249,25 @@ export async function discoverRemoteMcpOAuth(
       scopes = Array.isArray(doc.scopes_supported)
         ? doc.scopes_supported.filter((s): s is string => typeof s === "string")
         : [];
+      foundProtectedMetadata = true;
       break;
     } catch {
       signal?.throwIfAborted();
     }
   }
 
+  if (speculative && !foundProtectedMetadata) {
+    return {
+      requiresAuth: false,
+      oauth: null,
+      unavailable: false,
+      detail: "服务接受匿名探测",
+    };
+  }
+
   let missingRegistration = false;
+  let staticOAuth: Omit<OAuthDiscoveryResult, "registrationEndpoint"> | undefined;
+  const staticClientId = options?.staticClientId?.trim() || "";
   for (const candidate of buildDiscoveryUrls(issuer)) {
     try {
       const res = await request(
@@ -254,15 +287,23 @@ export async function discoverRemoteMcpOAuth(
         !doc.code_challenge_methods_supported.includes("S256")
       )
         continue;
+      const authorizationEndpoint = oauthUrl(doc.authorization_endpoint, endpoint).href;
+      const tokenEndpoint = oauthUrl(doc.token_endpoint, endpoint).href;
+      const scopesSupported = challenge.scope ? challenge.scope.split(/\s+/).filter(Boolean) : scopes;
       if (!doc.registration_endpoint) {
+        const candidateOAuth = { authorizationEndpoint, tokenEndpoint, scopesSupported, resource };
+        if (staticClientId) {
+          return { requiresAuth: true, oauth: candidateOAuth };
+        }
         missingRegistration = true;
+        staticOAuth = candidateOAuth;
         continue;
       }
       const oauth: OAuthDiscoveryResult = {
-        authorizationEndpoint: oauthUrl(doc.authorization_endpoint, endpoint).href,
-        tokenEndpoint: oauthUrl(doc.token_endpoint, endpoint).href,
+        authorizationEndpoint,
+        tokenEndpoint,
         registrationEndpoint: oauthUrl(doc.registration_endpoint, endpoint).href,
-        scopesSupported: challenge.scope ? challenge.scope.split(/\s+/).filter(Boolean) : scopes,
+        scopesSupported,
         resource,
       };
       return { requiresAuth: true, oauth };
@@ -273,8 +314,9 @@ export async function discoverRemoteMcpOAuth(
   return {
     requiresAuth: true,
     oauth: null,
+    ...(staticOAuth ? { staticOAuth } : {}),
     detail: missingRegistration
-      ? "目标服务未提供动态客户端注册，请在配置中填写授权请求头"
+      ? "目标服务未提供动态客户端注册，请在「配置」中填写 OAuth Client ID（或授权请求头）后再登录"
       : "服务需要认证，未提供可用的 OAuth 配置。可在配置中填写授权请求头。",
   };
 }
@@ -285,6 +327,7 @@ export async function registerMcpClient(
   fetchImpl: typeof fetch,
   signal: AbortSignal
 ) {
+  if (!oauth.registrationEndpoint) throw new Error("目标服务未提供动态客户端注册，请填写 OAuth Client ID");
   const doc = await jsonResponse(
     await request(
       fetchImpl,
@@ -355,7 +398,8 @@ export async function exchangeMcpAuthorization(
   redirectUri: string,
   verifier: string,
   fetchImpl: typeof fetch,
-  signal: AbortSignal
+  signal: AbortSignal,
+  clientSecret?: string
 ): Promise<McpOAuthGrant> {
   const form = new URLSearchParams({
     grant_type: "authorization_code",
@@ -365,11 +409,14 @@ export async function exchangeMcpAuthorization(
     code_verifier: verifier,
     resource: oauth.resource,
   });
+  const trimmedSecret = clientSecret?.trim();
+  if (trimmedSecret) form.set("client_secret", trimmedSecret);
   return {
     ...(await exchange(form, oauth.tokenEndpoint, fetchImpl, signal)),
     resource: oauth.resource,
     tokenEndpoint: oauth.tokenEndpoint,
     clientId,
+    ...(trimmedSecret ? { clientSecret: trimmedSecret } : {}),
   };
 }
 
@@ -387,6 +434,7 @@ export async function refreshRemoteMcpGrant(
       refresh_token: grant.refreshToken,
       client_id: grant.clientId,
     });
+    if (grant.clientSecret?.trim()) form.set("client_secret", grant.clientSecret.trim());
     if (grant.resource) form.set("resource", grant.resource);
     const next = await exchange(form, endpoint.href, fetchImpl, signal);
     return { ...grant, ...next, refreshToken: next.refreshToken ?? grant.refreshToken };
@@ -397,4 +445,81 @@ export async function refreshRemoteMcpGrant(
       throw Object.assign(new Error("插件授权已失效"), { oauthPermanentError: code });
     throw new Error("插件授权续期失败");
   }
+}
+
+/**
+ * Classifies an HTTP Remote MCP server's auth readiness from its connection test and RFC 9728 metadata.
+ * Prevents false "ready" states on servers (such as Google Workspace MCPs) that allow anonymous
+ * `initialize` / `tools/list` while requiring OAuth 2.1 tokens on tool execution.
+ */
+export async function probeHttpMcpAuthState(params: {
+  pluginKey: string;
+  target: McpServerConfig;
+  tested: McpTestResult;
+  fetchImpl: typeof fetch;
+}): Promise<PluginAuthProbeResult> {
+  const { pluginKey, target, tested, fetchImpl } = params;
+  const url = target.url ?? "";
+  const hasCredentials = Boolean(
+    target.hasAuthToken ||
+      target.hasOAuthToken ||
+      Object.entries(target.headers ?? {}).some(
+        ([k, v]) => k.toLowerCase() === "authorization" && Boolean(v.trim())
+      )
+  );
+  if (tested.ok) {
+    if (hasCredentials) {
+      return {
+        pluginKey,
+        state: "ready",
+        detail: `已连接并已授权，可用工具 ${tested.tools.length} 项（${tested.latencyMs}ms）`,
+      };
+    }
+    const disc = await discoverRemoteMcpOAuth(url, fetchImpl, undefined, target.headers, {
+      checkProtectedResourceOnOk: true,
+      staticClientId: target.oauthClientId,
+    });
+    if (!disc.requiresAuth) {
+      return {
+        pluginKey,
+        state: "ready",
+        detail: `已连接，可用工具 ${tested.tools.length} 项（${tested.latencyMs}ms）`,
+      };
+    }
+    if (disc.oauth) {
+      return {
+        pluginKey,
+        state: "needs_login",
+        detail: `已发现 ${tested.tools.length} 项工具，但尚未登录账号，请点击「登录」完成授权。`,
+        authUrl: disc.oauth.authorizationEndpoint,
+        canOpenLoginWindow: true,
+        oauthScopesSupported: disc.oauth.scopesSupported,
+      };
+    }
+    return {
+      pluginKey,
+      state: "needs_config",
+      detail: disc.detail || "该服务需要登录授权，请先在「配置」中填写 OAuth 凭据或授权请求头。",
+      authUrl: disc.staticOAuth?.authorizationEndpoint,
+      canOpenLoginWindow: false,
+      requiresOAuthClientConfig: Boolean(disc.staticOAuth),
+      oauthScopesSupported: disc.staticOAuth?.scopesSupported,
+    };
+  }
+  if (!/\b(?:401|403)\b|unauthoriz|forbidden/i.test(tested.error ?? "")) {
+    return { pluginKey, state: "error", detail: tested.error || "连接失败" };
+  }
+  const disc = await discoverRemoteMcpOAuth(url, fetchImpl, undefined, target.headers, {
+    staticClientId: target.oauthClientId,
+  });
+  if (disc.unavailable) return { pluginKey, state: "error", detail: disc.detail };
+  return {
+    pluginKey,
+    state: disc.oauth ? "needs_login" : "needs_config",
+    detail: disc.detail || "请核对该服务要求的授权或请求头",
+    authUrl: disc.oauth?.authorizationEndpoint ?? disc.staticOAuth?.authorizationEndpoint,
+    canOpenLoginWindow: Boolean(disc.oauth),
+    requiresOAuthClientConfig: Boolean(!disc.oauth && disc.staticOAuth),
+    oauthScopesSupported: disc.oauth?.scopesSupported ?? disc.staticOAuth?.scopesSupported,
+  };
 }

@@ -24,13 +24,10 @@ export function buildInstalledPluginGroups(
   installedEntries: readonly InstalledPluginEntry[],
   providers: readonly ProviderInfo[]
 ): InstalledPluginGroup[] {
-  const visibleEntries = installedEntries.filter(
-    (entry) => !(entry.manifest?.id === "veloom.context-loom" && !entry.enabled)
-  );
   const countNeedsAction = (list: readonly InstalledPluginEntry[]) =>
     list.filter((e) => e.enabled && (e.authState === "needs_login" || e.authState === "needs_config")).length;
 
-  const commonEntries = visibleEntries.filter((entry) => entry.engineScope === "all");
+  const commonEntries = installedEntries.filter((entry) => entry.engineScope === "all");
   const groups: InstalledPluginGroup[] = [
     {
       id: "common",
@@ -46,7 +43,7 @@ export function buildInstalledPluginGroups(
   for (const cli of configuredClis) {
     if (seenIds.has(cli.id)) continue;
     seenIds.add(cli.id);
-    const cliEntries = visibleEntries.filter((entry) => entry.engineScope === cli.id);
+    const cliEntries = installedEntries.filter((entry) => entry.engineScope === cli.id);
     groups.push({
       id: cli.id,
       label: cli.label,
@@ -200,10 +197,7 @@ export function buildInstalledPluginEntries(params: {
       enabled: p.enabled,
       authState: defaultAuthState,
       authHint: probe?.detail,
-      brandColor:
-        matchedMarket?.brandColor ??
-        builtinBrand?.brandColor ??
-        (p.id === "veloom.context-loom" ? "#4F46E5" : undefined),
+      brandColor: matchedMarket?.brandColor ?? builtinBrand?.brandColor,
       logoUrl: matchedMarket?.logoUrl ?? builtinBrand?.logoUrl,
       logoFallbacks: matchedMarket?.logoFallbacks,
       homepageUrl: matchedMarket?.homepageUrl,

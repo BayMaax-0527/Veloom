@@ -23,6 +23,9 @@ export interface PersistedMcpFile {
       args?: string[];
       url?: string;
       headers?: Record<string, string>;
+      oauthClientId?: string;
+      oauthClientSecret?: string;
+      oauthScopes?: string;
       env?: Record<string, string>;
       enabled?: boolean;
     }
@@ -73,6 +76,9 @@ export interface McpAuthBinding {
   url: string;
   generation: string;
   resourceHeaders?: Record<string, string>;
+  oauthClientId?: string;
+  oauthClientSecret?: string;
+  oauthScopes?: string;
 }
 
 export interface McpOAuthGrant {
@@ -80,6 +86,7 @@ export interface McpOAuthGrant {
   expiresAt?: number;
   refreshToken?: string;
   clientId?: string;
+  clientSecret?: string;
   tokenEndpoint?: string;
   resource?: string;
 }
@@ -368,6 +375,19 @@ export function mergeMcpSecrets(
   return result;
 }
 
+export function mergeSingleSecret(
+  secretCodec: SecretCodec | undefined,
+  input?: string,
+  previous?: string
+): string | undefined {
+  if (input === undefined) return previous;
+  const trimmed = input.trim();
+  if (!trimmed) return undefined;
+  if (trimmed === MASKED_SECRET) return previous;
+  if (!secretCodec?.isAvailable()) throw new Error("系统安全存储不可用，未保存 MCP 客户端密钥");
+  return ENCRYPTED_PREFIX + secretCodec.encrypt(trimmed);
+}
+
 export function sealGrant(secretCodec: SecretCodec | undefined, grant: McpOAuthGrant): string {
   if (!secretCodec?.isAvailable()) {
     throw new Error("系统安全存储不可用，未保存 MCP 授权。请解锁钥匙串或配置系统密钥服务后重试。");
@@ -483,6 +503,7 @@ export function sanitizePreferences(raw: Partial<AppPreferences> | null | undefi
         ? raw.defaultThoughtLevel.trim()
         : null,
     defaultModesByProvider,
+    ...(typeof raw?.loomEnabled === "boolean" ? { loomEnabled: raw.loomEnabled } : {}),
     defaultLoomReferenceEnabled: Boolean(raw?.defaultLoomReferenceEnabled),
     loomBackgroundThoughtLevel:
       typeof raw?.loomBackgroundThoughtLevel === "string"

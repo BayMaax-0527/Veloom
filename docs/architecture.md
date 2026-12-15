@@ -134,7 +134,6 @@ Veloom/
 │   ├── workspace-mcp/src/                       # 内置本地工作区 MCP Server（画布草稿与受控 Office 工具）
 │   └── ui/src/                                  # React 19 前端组件与 Theme.css 设计系统
 ├── plugins/
-│   ├── context-loom/                            # 内置脉络扩展声明
 │   ├── connectors/{mail,calendar}/              # 随包内置的邮箱与日历连接器
 │   └── templates/{dingtalk,feishu,wecom,volcengine}/ # 经核验的官方 CLI 连接器模板
 └── scripts/

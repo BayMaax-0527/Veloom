@@ -345,6 +345,7 @@ export interface LoomCoreBridge extends LoomDeliveryBridge {
   clearSource(source: string, revision: number): Promise<{ cleared: boolean; matters: number }>;
   remember(input: import("./LoomMemoryTypes.js").MemoryInput): Promise<void>;
   overview(): Promise<CoreState>;
+  setEnabled(enabled: boolean): Promise<void>;
   configure(input: CoreSelection, revision: number): Promise<void>;
   run(): Promise<CoreProgress>;
   retry(sources: string[]): Promise<CoreProgress>;

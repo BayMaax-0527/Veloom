@@ -64,8 +64,9 @@ export interface VeloomInvokeContractMap {
   "veloom:speech:getStatus": FnContract<VeloomApi["speech"]["getStatus"]>;
   "veloom:speech:startSession": FnContract<VeloomApi["speech"]["startSession"]>;
 
-  // Context Loom Core (all 24 LoomCoreBridge methods)
+  // Context Loom Core (all 25 LoomCoreBridge methods)
   "veloom:core:overview": FnContract<VeloomApi["loom2"]["core"]["overview"]>;
+  "veloom:core:setEnabled": FnContract<VeloomApi["loom2"]["core"]["setEnabled"]>;
   "veloom:core:configure": FnContract<VeloomApi["loom2"]["core"]["configure"]>;
   "veloom:core:run": FnContract<VeloomApi["loom2"]["core"]["run"]>;
   "veloom:core:retry": FnContract<VeloomApi["loom2"]["core"]["retry"]>;

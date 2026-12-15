@@ -26,7 +26,6 @@ const dynamicEntries = [
 export const bundledPlugins = [
   "connectors/calendar/plugin.json",
   "connectors/mail/plugin.json",
-  "context-loom/plugin.json",
   ...["dingtalk", "feishu", "volcengine", "wecom"].flatMap((id) => [
     "templates/" + id + "/plugin.json",
     "templates/" + id + "/skills/" + (id === "dingtalk" ? "dingtalk-distill" : id + "-cli") + "/SKILL.md",
