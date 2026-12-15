@@ -19,16 +19,23 @@ export function TodoDuePicker({ date, time, onDate, onTime, disabled, closed }: 
   ];
   return (
     <div className="vl-todo-due-row">
-      <DatePickerPopover ariaLabel="截止日期" value={date} onChange={onDate} disabled={disabled || closed} />
-      {date && (!closed || time) && (
-        <TimePickerPopover
-          ariaLabel="截止时间"
-          optional
-          value={time}
-          onChange={onTime}
+      <div className="vl-todo-due-inputs">
+        <DatePickerPopover
+          ariaLabel="截止日期"
+          value={date}
+          onChange={onDate}
           disabled={disabled || closed}
         />
-      )}
+        {date && (!closed || time) && (
+          <TimePickerPopover
+            ariaLabel="截止时间"
+            optional
+            value={time}
+            onChange={onTime}
+            disabled={disabled || closed}
+          />
+        )}
+      </div>
       {!closed && (
         <div className="vl-todo-due-presets">
           {choices.map(([label, value]) => (
@@ -45,7 +52,7 @@ export function TodoDuePicker({ date, time, onDate, onTime, disabled, closed }: 
           {date && (
             <button
               type="button"
-              className="vl-modal-text-btn"
+              className="vl-modal-text-btn vl-todo-due-clear"
               disabled={disabled}
               onClick={() => onDate("")}
             >
