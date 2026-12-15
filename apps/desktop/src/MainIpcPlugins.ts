@@ -36,7 +36,7 @@ import {
   codexLoginConfirmed,
   registerMarketplaceMcp,
 } from "./MarketplaceActions.js";
-import { discoverRemoteMcpOAuth, PluginAuthWindowManager } from "./PluginAuthWindow.js";
+import { PluginAuthWindowManager, probeHttpMcpAuthState } from "./PluginAuthWindow.js";
 import {
   aggregateMarketplaceCatalog,
   loadMoreOfficialMcpRegistry,
@@ -122,7 +122,7 @@ export function registerPluginsIpc(rt: MainRuntime): void {
     "veloom:ext:togglePlugin",
     async (_e, id: string, enabled: boolean) => {
       const updated = await rt.configStore.togglePlugin(id, enabled);
-      if (["veloom.context-loom", "veloom.connector.mail", "veloom.connector.calendar"].includes(id))
+      if (["veloom.connector.mail", "veloom.connector.calendar"].includes(id))
         await rt.loomCore.settingsChanged();
       else await rt.loomCore?.sourceChanged?.("plugin");
       marketIndex.registrationChanged("installedPluginId", id);
@@ -135,7 +135,6 @@ export function registerPluginsIpc(rt: MainRuntime): void {
   handle(
     "veloom:ext:updatePluginSetting",
     async (_e, id: string, key: string, value: string) => {
-      if (id === "veloom.context-loom" && key === "loomDir") throw new Error("脉络仅保存在数据库中");
       const updated = await rt.configStore.updatePluginSetting(id, key, value);
       await rt.loomCore?.sourceChanged?.("plugin");
       return updated;
@@ -302,24 +301,12 @@ export function registerPluginsIpc(rt: MainRuntime): void {
           };
         }
         const tested = await testMcpConnection(target, electronFetch);
-        if (tested.ok)
-          return {
-            pluginKey: input.pluginKey,
-            state: "ready",
-            detail: `已连接，可用工具 ${tested.tools.length} 项（${tested.latencyMs}ms）`,
-          };
-        if (!/\b(?:401|403)\b|unauthoriz|forbidden/i.test(tested.error ?? "")) {
-          return { pluginKey: input.pluginKey, state: "error", detail: tested.error || "连接失败" };
-        }
-        const disc = await discoverRemoteMcpOAuth(target.url, electronFetch, undefined, target.headers);
-        if (disc.unavailable) return { pluginKey: input.pluginKey, state: "error", detail: disc.detail };
-        return {
+        return probeHttpMcpAuthState({
           pluginKey: input.pluginKey,
-          state: disc.oauth ? "needs_login" : "needs_config",
-          detail: disc.detail || "请核对该服务要求的授权或请求头",
-          authUrl: disc.oauth?.authorizationEndpoint,
-          canOpenLoginWindow: Boolean(disc.oauth),
-        };
+          target,
+          tested,
+          fetchImpl: electronFetch,
+        });
       }
       const tested = await testMcpConnection(target, electronFetch);
       return tested.ok

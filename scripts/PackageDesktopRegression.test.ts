@@ -68,7 +68,7 @@ test("development package traces referenced Vite workers and lazy chunks without
 test("packaged roots cover Office, MCP, bundled connectors and their skills", () => {
   assert.ok(desktopEntries.includes("dist/desktop/CoreOfficeWorker.js"));
   assert.ok(desktopEntries.includes("dist/workspace-mcp/relay.js"));
-  assert.equal(bundledPlugins.filter((file) => file.endsWith("/plugin.json")).length, 7);
+  assert.equal(bundledPlugins.filter((file) => file.endsWith("/plugin.json")).length, 6);
   assert.equal(bundledPlugins.filter((file) => file.endsWith("/SKILL.md")).length, 4);
   for (const file of bundledPlugins) assert.ok(existsSync(requireFile(root, file)));
   for (const file of ["../package.json", "/etc/hosts", ".git/config", "plugins", "dist/../package.json"]) {

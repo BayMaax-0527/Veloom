@@ -214,15 +214,26 @@ export class ConfigStore {
   }
 
   async loomSwitches() {
-    const state = await readPluginState(this.pluginStatePath);
+    const [state, prefs] = await Promise.all([
+      readPluginState(this.pluginStatePath),
+      this.getAppPreferences(),
+    ]);
     const excluded = state.settings["veloom.context-loom"]?.loomDir;
+    const enabled =
+      typeof prefs.loomEnabled === "boolean"
+        ? prefs.loomEnabled
+        : state.enabled["veloom.context-loom"] === true;
     return {
-      enabled: state.enabled["veloom.context-loom"] === true,
+      enabled,
       // One-way exclusion only. Never resolve old data, expose the path in a manifest or import a registry.
       excludedRoot: typeof excluded === "string" ? excluded.trim() : "",
       calendarEnabled: state.enabled["veloom.connector.calendar"] !== false,
       mailEnabled: state.enabled["veloom.connector.mail"] !== false,
     };
+  }
+
+  setLoomEnabled(enabled: boolean): Promise<AppPreferences> {
+    return this.setAppPreferences({ loomEnabled: enabled });
   }
 
   listPlugins(includeMcpSecrets = false): Promise<PluginManifest[]> {

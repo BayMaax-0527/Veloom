@@ -265,7 +265,7 @@ export function LoomWorkbenchV2View(props: LoomWorkbenchV2ViewProps) {
     setError("");
     try {
       if (enabled && !(await saveBeforeLoomScopeChange())) return;
-      await window.veloom.extensions.togglePlugin("veloom.context-loom", !enabled);
+      await window.veloom.loom2.core.setEnabled(!enabled);
       await onRefreshAll();
     } catch (e) {
       setError(formatIpcError(e, "无法更改启用状态"));

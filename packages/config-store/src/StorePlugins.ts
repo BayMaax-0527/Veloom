@@ -283,12 +283,13 @@ export async function listPluginsOp(
     try {
       const raw = JSON.parse(await readFile(filePath, "utf8")) as RawPluginJson;
       if (!raw.id || !raw.name) return null;
+      // Context Loom has been promoted to a first-class core framework capability and is never listed as a plugin.
+      if (raw.id === "veloom.context-loom") return null;
       const tpl = !bundled ? templateById.get(raw.id) : undefined;
       const enabled = state.enabled[raw.id] ?? Boolean(raw.defaultEnabled);
       const mergedSettings = { ...(raw.settings ?? {}), ...(state.settings[raw.id] ?? {}) };
       if (!Object.hasOwn(state.settings[raw.id] ?? {}, "marketplaceDirectory"))
         delete mergedSettings.marketplaceDirectory;
-      if (raw.id === "veloom.context-loom") delete mergedSettings.loomDir;
       const pluginDir = dirname(filePath);
       const discovered = await scanSkillsDir(join(pluginDir, "skills"), "plugin");
       const scannedSkills = !isLocalCliManifest(raw)

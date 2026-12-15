@@ -466,6 +466,7 @@ export interface AppPreferences {
   defaultModelId: string | null;
   defaultThoughtLevel: string | null;
   defaultModesByProvider?: Record<string, string>;
+  loomEnabled?: boolean;
   defaultLoomReferenceEnabled?: boolean;
   loomBackgroundProviderId?: ProviderId | null;
   loomBackgroundModelId?: string | null;

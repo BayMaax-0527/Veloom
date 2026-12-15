@@ -201,6 +201,7 @@ const appPreferencesPatchSchema = z.looseObject({
   defaultModelId: z.string().max(256).nullish(),
   defaultThoughtLevel: z.string().max(64).nullish(),
   defaultModesByProvider: z.record(z.string(), z.string().nullable()).optional(),
+  loomEnabled: z.boolean().optional(),
   defaultLoomReferenceEnabled: z.boolean().optional(),
   loomBackgroundProviderId: z.string().max(256).nullish(),
   loomBackgroundModelId: z.string().max(256).nullish(),
@@ -224,6 +225,9 @@ const mcpServerUpsertSchema = z.looseObject({
   args: z.array(z.string().max(2048)).max(128).optional(),
   url: z.string().max(4096).optional(),
   headers: z.record(z.string(), z.string()).optional(),
+  oauthClientId: z.string().max(512).optional(),
+  oauthClientSecret: z.string().max(2048).optional(),
+  oauthScopes: z.string().max(2048).optional(),
   env: z.record(z.string(), z.string()).optional(),
   enabled: z.boolean(),
 });
@@ -391,8 +395,9 @@ const speechStartSessionSchema = z
  * Zero hollow empty-object schemas are permitted; every object schema validates concrete fields.
  */
 export const DEFAULT_IPC_ARGS_SCHEMAS: Readonly<Record<string, z.ZodType>> = {
-  // --- CoreLoomIpc (all 25 veloom:core:* channels: 4 zero-arg + 21 parameterized) ---
+  // --- CoreLoomIpc (all 26 veloom:core:* channels: 4 zero-arg + 22 parameterized) ---
   "veloom:core:overview": emptyTuple,
+  "veloom:core:setEnabled": z.tuple([z.boolean()]),
   "veloom:core:run": emptyTuple,
   "veloom:core:deliveryList": emptyTuple,
   "veloom:core:cancel": emptyTuple,

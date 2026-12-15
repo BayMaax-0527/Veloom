@@ -168,7 +168,7 @@ export function useAppState() {
   const loom = useLoomState({
     activeProjectId,
     navTab,
-    plugins: ext.plugins,
+    loomEnabledPreference: prefs.preferences.loomEnabled,
     recordVisitRef,
     onSelectChatWithPrompt: handleSelectChatWithPrompt,
     setSessionToast,

@@ -98,7 +98,7 @@ export async function withFixture(exercise: (fixture: Fixture) => Promise<void>)
           loomBackgroundModelId: fixtureModel,
         });
         await call("extensions.upsertMailAccount", mail.account);
-        await call("extensions.togglePlugin", "veloom.context-loom", true);
+        await call("setEnabled", true);
         const { options } = await call("overview");
         assert.ok(options.enabled && !options.unavailable);
         assert.equal(options.provider, "api:fixture");

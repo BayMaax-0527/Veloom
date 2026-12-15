@@ -1,6 +1,6 @@
 import type React from "react";
 import { useEffect, useState } from "react";
-import { Loader2, RefreshCw, Terminal } from "lucide-react";
+import { Loader2, LogIn, RefreshCw, Terminal } from "lucide-react";
 import {
   BUILTIN_CALENDAR_PLUGIN_ID,
   BUILTIN_MAIL_PLUGIN_ID,
@@ -22,9 +22,11 @@ export interface PluginsWorkbenchDetailConfigProps {
   entry: InstalledPluginEntry;
   authProbe?: PluginAuthProbeResult;
   checkingAuth?: boolean;
+  loggingIn?: boolean;
   busyKeys: ReadonlySet<string>;
   latestViewRef: React.RefObject<PluginsNavView>;
   onRunAuthProbe: () => void;
+  onOpenLogin?: (openExternal?: boolean) => Promise<void>;
   invalidateAuth: (key: string) => void;
   recheckWithSavedConfig: (key: string) => void;
   runAction: (key: string, action: () => Promise<void>) => Promise<void>;
@@ -37,9 +39,11 @@ export function PluginsWorkbenchDetailConfig({
   entry,
   authProbe,
   checkingAuth,
+  loggingIn,
   busyKeys,
   latestViewRef,
   onRunAuthProbe,
+  onOpenLogin,
   invalidateAuth,
   recheckWithSavedConfig,
   runAction,
@@ -54,6 +58,9 @@ export function PluginsWorkbenchDetailConfig({
   const [inlineMcpArgs, setInlineMcpArgs] = useState("");
   const [inlineMcpEnv, setInlineMcpEnv] = useState("");
   const [inlineMcpHeaders, setInlineMcpHeaders] = useState("");
+  const [inlineOAuthClientId, setInlineOAuthClientId] = useState("");
+  const [inlineOAuthClientSecret, setInlineOAuthClientSecret] = useState("");
+  const [inlineOAuthScopes, setInlineOAuthScopes] = useState("");
 
   // Generic CLI probe/edit & declarative settingsSchema state
   const [cliProbe, setCliProbe] = useState<CliProbeResult | null>(null);
@@ -69,6 +76,14 @@ export function PluginsWorkbenchDetailConfig({
   }, [entry.key]);
 
   const settingsSignature = JSON.stringify(entry.manifest?.settings ?? {});
+  const mcpOAuthClientId = entry.mcpServer?.oauthClientId ?? "";
+  const mcpOAuthClientSecret = entry.mcpServer?.oauthClientSecret ?? "";
+  const mcpOAuthScopes = entry.mcpServer?.oauthScopes ?? "";
+  useEffect(() => {
+    setInlineOAuthClientId(mcpOAuthClientId);
+    setInlineOAuthClientSecret(mcpOAuthClientSecret);
+    setInlineOAuthScopes(mcpOAuthScopes);
+  }, [mcpOAuthClientId, mcpOAuthClientSecret, mcpOAuthScopes]);
   useEffect(() => {
     if (entry.mcpServer) {
       setInlineMcpUrl(entry.mcpServer.url ?? "");
@@ -92,9 +107,9 @@ export function PluginsWorkbenchDetailConfig({
     return false;
   }
 
-  async function handleSaveInlineMcp() {
-    if (!entry.mcpServer) return;
-    if (!(await preserveLoomEdits())) return;
+  async function persistInlineMcp(): Promise<boolean> {
+    if (!entry.mcpServer) return false;
+    if (!(await preserveLoomEdits())) return false;
     const srv = entry.mcpServer;
     const args = srv.transport === "stdio" ? readArgs(inlineMcpArgs) : undefined;
     invalidateAuth(entry.key);
@@ -105,14 +120,34 @@ export function PluginsWorkbenchDetailConfig({
       httpMode: srv.httpMode,
       url: srv.transport === "http" ? inlineMcpUrl.trim() : undefined,
       headers: srv.transport === "http" ? (parseKeyValueLines(inlineMcpHeaders, ":") ?? {}) : undefined,
+      oauthClientId: srv.transport === "http" ? inlineOAuthClientId.trim() : undefined,
+      oauthClientSecret: srv.transport === "http" ? inlineOAuthClientSecret.trim() : undefined,
+      oauthScopes: srv.transport === "http" ? inlineOAuthScopes.trim() : undefined,
       command: srv.transport === "stdio" ? inlineMcpCommand.trim() : undefined,
       args: srv.transport === "stdio" ? args : undefined,
       env: srv.transport === "stdio" ? (parseKeyValueLines(inlineMcpEnv, "=") ?? {}) : undefined,
       enabled: srv.enabled,
     });
     await onReloadExtensions();
+    return true;
+  }
+
+  async function handleSaveInlineMcp() {
+    if (!(await persistInlineMcp())) return;
     showNotice(`已保存 MCP「${entry.displayName}」配置，正在复检连接…`);
     recheckWithSavedConfig(entry.key);
+  }
+
+  async function handleSaveAndLoginMcp() {
+    if (!(await persistInlineMcp())) return;
+    if (onOpenLogin) {
+      const isGoogleEndpoint = /(?:^|\.)googleapis\.com$/i.test(
+        URL.parse(inlineMcpUrl.trim())?.hostname ?? ""
+      );
+      await onOpenLogin(isGoogleEndpoint);
+    } else {
+      recheckWithSavedConfig(entry.key);
+    }
   }
 
   async function handleTestInlineMcp(mcpId: string) {
@@ -177,6 +212,42 @@ export function PluginsWorkbenchDetailConfig({
                 />
               </label>
               <label className="vl-field">
+                <span>OAuth Client ID（Google 等不支持动态注册的服务必填）</span>
+                <input
+                  type="text"
+                  value={inlineOAuthClientId}
+                  onChange={(e) => setInlineOAuthClientId(e.target.value)}
+                  placeholder="例如：123456789-xxxx.apps.googleusercontent.com"
+                />
+              </label>
+              <label className="vl-field">
+                <span>OAuth Client Secret（可选，桌面端 OAuth 凭据加密保存）</span>
+                <input
+                  type="password"
+                  value={inlineOAuthClientSecret}
+                  onChange={(e) => setInlineOAuthClientSecret(e.target.value)}
+                  placeholder="保留掩码、填写新值或清空移除"
+                />
+              </label>
+              <label className="vl-field">
+                <span>OAuth Scopes（可选，空格分隔，留空自动使用服务声明）</span>
+                <input
+                  type="text"
+                  value={inlineOAuthScopes}
+                  onChange={(e) => setInlineOAuthScopes(e.target.value)}
+                  placeholder={
+                    authProbe?.oauthScopesSupported?.slice(0, 2).join(" ") || "留空自动使用服务声明的权限范围"
+                  }
+                />
+              </label>
+              {/(?:^|\.)googleapis\.com$/i.test(URL.parse(inlineMcpUrl.trim())?.hostname ?? "") && (
+                <p className="vl-field-hint">
+                  Google 官方 MCP 未开放动态客户端注册：请在 Google Cloud Console → 凭据创建「桌面应用」OAuth
+                  客户端并开启对应 MCP API，填入上方 Client ID / Secret 后点击「保存并登录」完成浏览器授权。
+                  如仅需收发 Gmail 邮件，也可直接使用「通用 → 邮箱」连接器通过 IMAP/SMTP 接入。
+                </p>
+              )}
+              <label className="vl-field">
                 <span>请求头（每行 Header: Value；保留掩码、填写新值或删除整行）</span>
                 <textarea
                   rows={2}
@@ -218,9 +289,32 @@ export function PluginsWorkbenchDetailConfig({
             </>
           )}
           <div className="vl-detail-config-actions">
+            {entry.mcpServer.transport === "http" &&
+              onOpenLogin &&
+              (Boolean(inlineOAuthClientId.trim()) ||
+                Boolean(authProbe?.canOpenLoginWindow) ||
+                Boolean(entry.mcpServer.hasOAuthToken)) && (
+                <button
+                  type="button"
+                  className="vl-mp-primary-btn"
+                  disabled={busyKeys.has(entry.key) || loggingIn}
+                  onClick={() => void runAction(entry.key, handleSaveAndLoginMcp)}
+                >
+                  {loggingIn ? <Loader2 size={13} className="spin" /> : <LogIn size={13} />}
+                  <span>{loggingIn ? "等待登录…" : "保存并登录"}</span>
+                </button>
+              )}
             <button
               type="button"
-              className="vl-mp-primary-btn"
+              className={
+                entry.mcpServer.transport === "http" &&
+                onOpenLogin &&
+                (Boolean(inlineOAuthClientId.trim()) ||
+                  Boolean(authProbe?.canOpenLoginWindow) ||
+                  Boolean(entry.mcpServer.hasOAuthToken))
+                  ? "vl-mp-secondary-btn"
+                  : "vl-mp-primary-btn"
+              }
               disabled={busyKeys.has(entry.key)}
               onClick={() => void runAction(entry.key, handleSaveInlineMcp)}
             >

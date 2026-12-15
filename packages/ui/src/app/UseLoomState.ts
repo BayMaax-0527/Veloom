@@ -1,12 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { flushAllAutoSaves } from "../components/AutoSaveRegistry.js";
 import { pushFloatingToast } from "../components/FloatingToast.js";
-import type {
-  LoomActionItem,
-  LoomOverview,
-  LoomRegistryState,
-  PluginManifest,
-} from "../../../shared/src/Types.js";
+import type { LoomActionItem, LoomOverview, LoomRegistryState } from "../../../shared/src/Types.js";
 import { progressText, toSnapshot } from "../components/CoreOverview.js";
 import { buildLoomCatalog } from "../components/LoomCatalog.js";
 import { formatIpcError } from "./ErrorMessages.js";
@@ -28,15 +23,21 @@ import { LOOM_OVERVIEW_PATH, type AppNavTab } from "./AppTypes.js";
 export interface UseLoomStateParams {
   activeProjectId: string | null;
   navTab: AppNavTab;
-  plugins: PluginManifest[];
+  loomEnabledPreference?: boolean;
   recordVisitRef: React.MutableRefObject<() => void>;
   onSelectChatWithPrompt: (prompt: string) => void;
   setSessionToast: (msg: string | null) => void;
 }
 
 export function useLoomState(params: UseLoomStateParams) {
-  const { activeProjectId, navTab, plugins, recordVisitRef, onSelectChatWithPrompt, setSessionToast } =
-    params;
+  const {
+    activeProjectId,
+    navTab,
+    loomEnabledPreference,
+    recordVisitRef,
+    onSelectChatWithPrompt,
+    setSessionToast,
+  } = params;
 
   // Legacy Loom V1 registry/profile state (used by RightWorkbenchPane, PluginsWorkbenchView, Composer, SchedulesView)
   const [loomRegistry, setLoomRegistry] = useState<LoomRegistryState>({ activeLoomId: null, looms: [] });
@@ -83,8 +84,7 @@ export function useLoomState(params: UseLoomStateParams) {
   const [loomSelectedDocId, setLoomSelectedDocId] = useState<string | null>(null);
   const [loomHighlightedAnchorId, setLoomHighlightedAnchorId] = useState<string | null>(null);
 
-  const loomPlugin = useMemo(() => plugins.find((p) => p.id === "veloom.context-loom") ?? null, [plugins]);
-  const loomEnabled = loom2Snapshot?.options.enabled ?? Boolean(loomPlugin?.enabled);
+  const loomEnabled = loom2Snapshot?.options.enabled ?? Boolean(loomEnabledPreference);
   const activeLoomProfile = useMemo(
     () => loomRegistry.looms.find((l) => l.id === loomRegistry.activeLoomId) ?? loomRegistry.looms[0] ?? null,
     [loomRegistry]

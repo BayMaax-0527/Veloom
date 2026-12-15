@@ -21,11 +21,9 @@ export async function loadSkillContext(
     const needsCli = Boolean(plugin.cli?.command);
     const needsMcp = plugin.mcpServersCount > 0;
     const usable =
-      plugin.id === "veloom.context-loom"
-        ? options.allowLoom !== false
-        : (!needsCli && !needsMcp) ||
-          (needsCli && options.allowCommands) ||
-          (needsMcp && options.allowExternalMcp !== false);
+      (!needsCli && !needsMcp) ||
+      (needsCli && options.allowCommands) ||
+      (needsMcp && options.allowExternalMcp !== false);
     if (!plugin.enabled || !usable) for (const skill of plugin.skills ?? []) unavailable.add(skill.path);
   }
   const seen = new Set<string>();

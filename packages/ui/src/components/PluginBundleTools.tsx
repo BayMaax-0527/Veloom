@@ -1,6 +1,5 @@
 import { useState } from "react";
-import { LoomGraphIcon } from "./LoomGraphIcon.js";
-import type { LoomProfile, McpServerConfig, McpTestResult } from "../../../shared/src/Types.js";
+import type { McpServerConfig, McpTestResult } from "../../../shared/src/Types.js";
 
 export function BundleService({ server, enabled }: { server: McpServerConfig; enabled: boolean }) {
   const [busy, setBusy] = useState(false);
@@ -37,26 +36,5 @@ export function BundleService({ server, enabled }: { server: McpServerConfig; en
         </p>
       )}
     </div>
-  );
-}
-
-interface LoomToolsProps {
-  enabled: boolean;
-  active: LoomProfile | null;
-  open: () => void;
-  pick?: () => Promise<boolean>;
-  rebuild?: () => Promise<boolean>;
-}
-
-export function LoomPluginTools({ enabled, open }: LoomToolsProps) {
-  return (
-    <section className="vl-detail-config-card">
-      <h3>个人脉络</h3>
-      <p>事项和版本保存在本机数据库中。范围由你勾选，点击更新才会读取和归纳。</p>
-      <button type="button" className="vl-mp-secondary-btn" disabled={!enabled} onClick={open}>
-        <LoomGraphIcon size={16} />
-        打开脉络
-      </button>
-    </section>
   );
 }

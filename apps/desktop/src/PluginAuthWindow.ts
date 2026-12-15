@@ -9,7 +9,7 @@ import {
   oauthUrl,
   registerMcpClient,
 } from "./PluginOAuth.js";
-export { discoverRemoteMcpOAuth, refreshRemoteMcpGrant } from "./PluginOAuth.js";
+export { discoverRemoteMcpOAuth, probeHttpMcpAuthState, refreshRemoteMcpGrant } from "./PluginOAuth.js";
 
 export const PLUGIN_AUTH_PARTITION = "veloom-plugin-auth";
 
@@ -375,7 +375,10 @@ export class PluginAuthWindowManager {
   ): Promise<Result> {
     const signal = flow.signal;
     const { fetchImpl } = this.deps;
-    const discovery = await discoverRemoteMcpOAuth(binding.url, fetchImpl, signal, binding.resourceHeaders);
+    const discovery = await discoverRemoteMcpOAuth(binding.url, fetchImpl, signal, binding.resourceHeaders, {
+      checkProtectedResourceOnOk: true,
+      staticClientId: binding.oauthClientId,
+    });
     signal.throwIfAborted();
     if (discovery.unavailable) throw new Error(discovery.detail);
     if (!discovery.requiresAuth) {
@@ -391,7 +394,8 @@ export class PluginAuthWindowManager {
     const verifier = randomBytes(32).toString("base64url");
     const state = randomBytes(24).toString("base64url");
     const { redirectUri, callback, received } = await listenForCode(state, signal);
-    const clientId = await registerMcpClient(oauth, redirectUri, fetchImpl, signal);
+    const configuredClientId = binding.oauthClientId?.trim();
+    const clientId = configuredClientId || (await registerMcpClient(oauth, redirectUri, fetchImpl, signal));
     const authUrl = new URL(oauth.authorizationEndpoint);
     const params = {
       response_type: "code",
@@ -403,9 +407,16 @@ export class PluginAuthWindowManager {
       resource: oauth.resource,
     };
     for (const [name, value] of Object.entries(params)) authUrl.searchParams.set(name, value);
-    if (oauth.scopesSupported.length) authUrl.searchParams.set("scope", oauth.scopesSupported.join(" "));
+    const requestedScopes = binding.oauthScopes?.trim() || oauth.scopesSupported.join(" ");
+    if (requestedScopes) authUrl.searchParams.set("scope", requestedScopes);
+    const isGoogleAuth = authUrl.hostname === "accounts.google.com";
+    if (isGoogleAuth) {
+      // Request offline refresh_token on Google OAuth; Google also blocks embedded Electron WebViews.
+      authUrl.searchParams.set("access_type", "offline");
+      authUrl.searchParams.set("prompt", "consent");
+    }
     await this.openPage(
-      input,
+      isGoogleAuth ? { ...input, openExternal: true } : input,
       authUrl.href,
       flow,
       () => {
@@ -422,7 +433,8 @@ export class PluginAuthWindowManager {
       redirectUri,
       verifier,
       fetchImpl,
-      signal
+      signal,
+      binding.oauthClientSecret
     );
     signal.throwIfAborted();
     await this.deps.saveMcpToken(input.mcpServerId!, grant, binding);

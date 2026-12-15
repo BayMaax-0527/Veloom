@@ -11,11 +11,15 @@ import {
 } from "./StoreMcpRenewal.js";
 import {
   ENCRYPTED_PREFIX,
+  MASKED_SECRET,
   decryptRecord,
+  decryptSecret,
   encryptRecord,
+  encryptSecret,
   httpEndpoint,
   maskRecord,
   mergeMcpSecrets,
+  mergeSingleSecret,
   readJson,
   sameRecord,
   sealGrant,
@@ -60,6 +64,9 @@ export async function writeMcpFile(
       ...cfg,
       ...(cfg.headers && Object.keys(cfg.headers).length
         ? { headers: encryptRecord(secretCodec, cfg.headers) }
+        : {}),
+      ...(cfg.oauthClientSecret
+        ? { oauthClientSecret: encryptSecret(secretCodec, cfg.oauthClientSecret) }
         : {}),
       ...(cfg.env && Object.keys(cfg.env).length ? { env: encryptRecord(secretCodec, cfg.env) } : {}),
     };
@@ -109,19 +116,37 @@ async function findMcpAuthTarget(ctx: StoreMcpContext, id: string, includeHeader
         ? decryptRecord(ctx.secretCodec, config.headers)
         : config.headers
       : undefined;
-  return { url, resourceHeaders };
+  const oauthClientId = config?.oauthClientId?.trim() || undefined;
+  const oauthClientSecret =
+    includeHeaders && config?.oauthClientSecret
+      ? registered
+        ? decryptSecret(ctx.secretCodec, config.oauthClientSecret) || undefined
+        : config.oauthClientSecret
+      : undefined;
+  const oauthScopes = config?.oauthScopes?.trim() || undefined;
+  return { url, resourceHeaders, oauthClientId, oauthClientSecret, oauthScopes };
 }
 
 export function getMcpAuthBindingOp(ctx: StoreMcpContext, id: string): Promise<McpAuthBinding> {
   return ctx.serialize(async () => {
-    const { url, resourceHeaders } = await findMcpAuthTarget(ctx, id, true);
+    const { url, resourceHeaders, oauthClientId, oauthClientSecret, oauthScopes } = await findMcpAuthTarget(
+      ctx,
+      id,
+      true
+    );
     const tokens = await readMcpTokens(ctx.mcpTokensPath);
     const saved = tokens[id];
     const binding = { url, generation: randomUUID() };
     if (typeof saved === "string") tokens[id] = { ...binding, legacyToken: saved };
     else tokens[id] = saved?.url === url ? { ...saved, ...binding } : binding;
     await writeStateJson(ctx.mcpTokensPath, { tokens });
-    return { ...binding, resourceHeaders };
+    return {
+      ...binding,
+      resourceHeaders,
+      ...(oauthClientId ? { oauthClientId } : {}),
+      ...(oauthClientSecret ? { oauthClientSecret } : {}),
+      ...(oauthScopes ? { oauthScopes } : {}),
+    };
   });
 }
 
@@ -132,7 +157,7 @@ export function setMcpOAuthGrantOp(
   binding: McpAuthBinding
 ): Promise<void> {
   return ctx.serialize(async () => {
-    const { url, resourceHeaders } = await findMcpAuthTarget(ctx, id, true);
+    const { url, resourceHeaders, oauthClientId } = await findMcpAuthTarget(ctx, id, true);
     const tokens = await readMcpTokens(ctx.mcpTokensPath);
     const current = tokens[id];
     if (
@@ -141,7 +166,8 @@ export function setMcpOAuthGrantOp(
       current.generation !== binding.generation ||
       current.url !== url ||
       binding.url !== url ||
-      !sameRecord(binding.resourceHeaders, resourceHeaders)
+      !sameRecord(binding.resourceHeaders, resourceHeaders) ||
+      (binding.oauthClientId ?? undefined) !== oauthClientId
     ) {
       throw new Error("MCP 授权目标已变更，请重新登录");
     }
@@ -301,13 +327,23 @@ export async function readRegisteredMcpServersOp(
   let migrateTokens = false;
   const servers: McpServerConfig[] = Object.entries(file.mcpServers).map(([id, cfg]) => {
     if (
-      [...Object.values(cfg.env ?? {}), ...Object.values(cfg.headers ?? {})].some(
-        (value) => value && !value.startsWith(ENCRYPTED_PREFIX)
-      )
+      [
+        ...Object.values(cfg.env ?? {}),
+        ...Object.values(cfg.headers ?? {}),
+        ...(cfg.oauthClientSecret ? [cfg.oauthClientSecret] : []),
+      ].some((value) => value && !value.startsWith(ENCRYPTED_PREFIX))
     ) {
       migrateConfig = true;
     }
     const reveal = mode === "connection" || selected(id, "user");
+    const oauthClientId = cfg.oauthClientId?.trim() || undefined;
+    const oauthScopes = cfg.oauthScopes?.trim() || undefined;
+    const hasOAuthClientSecret = Boolean(cfg.oauthClientSecret);
+    const oauthClientSecret = cfg.oauthClientSecret
+      ? reveal
+        ? decryptSecret(ctx.secretCodec, cfg.oauthClientSecret) || undefined
+        : MASKED_SECRET
+      : undefined;
     return {
       ...cfg,
       id,
@@ -318,6 +354,10 @@ export async function readRegisteredMcpServersOp(
         reveal || mode === "marketplace"
           ? decryptRecord(ctx.secretCodec, cfg.headers)
           : maskRecord(cfg.headers),
+      ...(oauthClientId ? { oauthClientId } : {}),
+      ...(oauthClientSecret ? { oauthClientSecret } : {}),
+      ...(oauthScopes ? { oauthScopes } : {}),
+      ...(hasOAuthClientSecret ? { hasOAuthClientSecret: true } : {}),
       env: (reveal ? decryptRecord(ctx.secretCodec, cfg.env) : maskRecord(cfg.env)) ?? {},
       enabled: cfg.enabled !== false,
       source: "user",
@@ -339,6 +379,7 @@ export async function readRegisteredMcpServersOp(
       return {
         ...server,
         headers: maskRecord(server.headers),
+        ...(server.oauthClientSecret ? { oauthClientSecret: MASKED_SECRET } : {}),
         env: maskRecord(server.env),
         hasOAuthToken: Boolean(
           url &&
@@ -457,9 +498,39 @@ export function writeMcpServerOp(
       server.transport === "http"
         ? mergeMcpSecrets(ctx.secretCodec, server.headers, sameTarget ? previous?.headers : undefined)
         : undefined;
+    const oauthClientId =
+      server.transport === "http"
+        ? server.oauthClientId !== undefined
+          ? server.oauthClientId.trim() || undefined
+          : sameTarget
+            ? previous?.oauthClientId?.trim() || undefined
+            : undefined
+        : undefined;
+    const oauthClientSecret =
+      server.transport === "http"
+        ? mergeSingleSecret(
+            ctx.secretCodec,
+            server.oauthClientSecret,
+            sameTarget ? previous?.oauthClientSecret : undefined
+          )
+        : undefined;
+    const oauthScopes =
+      server.transport === "http"
+        ? server.oauthScopes !== undefined
+          ? server.oauthScopes.trim() || undefined
+          : sameTarget
+            ? previous?.oauthScopes?.trim() || undefined
+            : undefined
+        : undefined;
     const env = mergeMcpSecrets(ctx.secretCodec, server.env, sameTarget ? previous?.env : undefined);
     const headersChanged = server.transport === "http" && !sameRecord(previous?.headers, headers);
-    if (!sameTarget || headersChanged) await invalidateMcpGrants(ctx.mcpTokensPath, [key]);
+    const oauthClientChanged =
+      server.transport === "http" &&
+      ((previous?.oauthClientId?.trim() || undefined) !== oauthClientId ||
+        (previous?.oauthClientSecret ?? undefined) !== oauthClientSecret ||
+        (previous?.oauthScopes?.trim() || undefined) !== oauthScopes);
+    if (!sameTarget || headersChanged || oauthClientChanged)
+      await invalidateMcpGrants(ctx.mcpTokensPath, [key]);
     else if (previous?.enabled !== false && server.enabled === false)
       await invalidateMcpGrants(ctx.mcpTokensPath, [key], true);
     const displayName = server.name?.trim();
@@ -477,6 +548,9 @@ export function writeMcpServerOp(
         : {
             url: server.url ?? "",
             headers,
+            ...(oauthClientId ? { oauthClientId } : {}),
+            ...(oauthClientSecret ? { oauthClientSecret } : {}),
+            ...(oauthScopes ? { oauthScopes } : {}),
             httpMode: server.httpMode ?? (sameTarget ? previous?.httpMode : undefined),
           }),
       env,

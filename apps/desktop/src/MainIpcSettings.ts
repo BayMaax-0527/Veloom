@@ -86,7 +86,7 @@ export function registerCoreSettingsIpc(rt: MainRuntime): void {
       await closeAllLiveSessions(rt);
       warmAllReadyProvidersSilently(rt);
     }
-    if (cliEnvChanged || proxyChanged) {
+    if (cliEnvChanged || proxyChanged || "loomEnabled" in patch) {
       await rt.loomCore?.settingsChanged?.();
     } else if (
       [
