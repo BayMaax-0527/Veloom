@@ -4,10 +4,11 @@ import { BrowserWindow, nativeTheme, screen } from "electron";
 import type { QuickInboxWindowContext } from "../../../packages/shared/src/Types.js";
 import { attachWindowResilience } from "./CrashGuard.js";
 import type { MainRuntime } from "./MainRuntime.js";
+import { QUICK_CAPTURE_SHADOW_PADDING, computeQuickCaptureWindowPosition } from "./QuickCapturePosition.js";
 
-const SHADOW_PAD_X = 28;
-const SHADOW_PAD_Y = 56; // 18px top + 38px bottom transparent shadow bleed
-const FLOAT_WIDTH = 620 + SHADOW_PAD_X * 2;
+const SHADOW_PAD_X = QUICK_CAPTURE_SHADOW_PADDING.left;
+const SHADOW_PAD_Y = QUICK_CAPTURE_SHADOW_PADDING.top + QUICK_CAPTURE_SHADOW_PADDING.bottom;
+const FLOAT_WIDTH = 620 + SHADOW_PAD_X + QUICK_CAPTURE_SHADOW_PADDING.right;
 const FLOAT_DEFAULT_HEIGHT = 204 + SHADOW_PAD_Y;
 const FLOAT_MIN_HEIGHT = 152 + SHADOW_PAD_Y;
 const FLOAT_MAX_HEIGHT = 480 + SHADOW_PAD_Y;
@@ -43,14 +44,22 @@ export async function buildQuickInboxWindowContext(
   };
 }
 
-function positionOnActiveDisplay(win: BrowserWindow): void {
-  const cursor = screen.getCursorScreenPoint();
-  const display = screen.getDisplayNearestPoint(cursor);
-  const { x, y, width, height } = display.workArea;
+function positionQuickCaptureWindow(rt: MainRuntime, win: BrowserWindow): void {
+  const mainWin = rt.mainWindow;
+  const hasVisibleMain = Boolean(
+    mainWin && !mainWin.isDestroyed() && mainWin.isVisible() && !mainWin.isMinimized()
+  );
+  const mainWindowBounds = hasVisibleMain && mainWin ? mainWin.getBounds() : null;
+  const display = mainWindowBounds
+    ? screen.getDisplayMatching(mainWindowBounds)
+    : screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
   const bounds = win.getBounds();
-  const targetX = Math.round(x + (width - bounds.width) / 2);
-  const targetY = Math.round(y + Math.max(56, Math.min(140, height * 0.16)));
-  win.setPosition(targetX, targetY, false);
+  const { x, y } = computeQuickCaptureWindowPosition({
+    mainWindowBounds,
+    floatSize: { width: bounds.width, height: bounds.height },
+    workArea: display.workArea,
+  });
+  win.setPosition(x, y, false);
 }
 
 function pushContextToWindow(rt: MainRuntime, win: BrowserWindow, preferredProjectId?: string | null): void {
@@ -138,12 +147,14 @@ export function ensureQuickCaptureWindow(rt: MainRuntime): BrowserWindow {
 
 export function showQuickCaptureWindow(rt: MainRuntime, preferredProjectId?: string | null): void {
   const win = ensureQuickCaptureWindow(rt);
-  positionOnActiveDisplay(win);
+  positionQuickCaptureWindow(rt, win);
   pushContextToWindow(rt, win, preferredProjectId);
   if (win.webContents.isLoading()) {
     win.webContents.once("did-finish-load", () => {
       if (!win.isDestroyed()) {
+        positionQuickCaptureWindow(rt, win);
         win.show();
+        if (process.platform === "darwin") win.invalidateShadow();
         win.focus();
       }
     });
