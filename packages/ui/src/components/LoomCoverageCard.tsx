@@ -1,6 +1,8 @@
 import type React from "react";
+import { useMemo } from "react";
 import { RefreshCw } from "lucide-react";
-import type { CoreState } from "../../../shared/src/LoomCoreTypes.js";
+import type { CoreState, SourceCoverage } from "../../../shared/src/LoomCoreTypes.js";
+import { formatUserFacingLoomIssue } from "../../../shared/src/LoomIssueFormatter.js";
 import { hasSourceGap } from "./CoreOverview.js";
 import { shortTime } from "./LoomStarMapCanvas.js";
 
@@ -19,12 +21,37 @@ export interface LoomCoverageCardProps {
 }
 
 export function LoomCoverageCard({ state, retry, children }: LoomCoverageCardProps) {
-  const { coverage, progress, options } = state;
+  const { coverage, progress, options, library } = state;
+
+  const writtenBySource = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const doc of library ?? []) {
+      if (doc.status !== "current") continue;
+      const seenSources = new Set(doc.evidence.map((e) => e.source));
+      for (const src of seenSources) {
+        counts.set(src, (counts.get(src) ?? 0) + 1);
+      }
+    }
+    return counts;
+  }, [library]);
+
+  const needsSynthesisRetry = (c: SourceCoverage): boolean => {
+    if (c.paused || c.category === "sent" || library === undefined) return false;
+    const written = writtenBySource.get(c.source) ?? 0;
+    if (written > 0 || c.received === 0 || c.processed === 0) return false;
+    return (
+      c.category === "calendar" ||
+      Boolean(progress?.issues.some((msg) => msg.includes(c.label) && msg.includes("未写入")))
+    );
+  };
+
+  const retryTargets = coverage.filter((c) => !c.paused && (hasSourceGap(c) || needsSynthesisRetry(c)));
   const gaps = coverage.filter(hasSourceGap);
   const count = coverage.reduce((n, c) => n + c.received, 0);
   const calls = progress?.calls ?? [];
   const tokens = calls.reduce((n, c) => n + (c.tokens ?? 0), 0);
   const unknown = calls.some((c) => c.tokens == null);
+
   return (
     <div className="lc lc-coverage">
       <b>
@@ -35,43 +62,62 @@ export function LoomCoverageCard({ state, retry, children }: LoomCoverageCardPro
       <p className="lc-secondary">
         深读近 7 天，概览第 8 至 30 天。仅统计已授权来源与支持的格式，邮件附件不参与判断。
       </p>
-      {coverage.map((c) => (
-        <div className="lc-source-row" key={c.source}>
-          <div className="lc-bar">
-            <b>{c.label}</b>
-            {c.paused ? (
-              <small>已暂停 · 显示上次核实结果</small>
-            ) : (
-              c.retained && <small>沿用上次核实结果</small>
+      {coverage.map((c) => {
+        const writtenCount = writtenBySource.get(c.source) ?? 0;
+        const showWritten = library !== undefined && c.category !== "sent";
+        const zeroDocRetry = needsSynthesisRetry(c);
+        const zeroWorkspaceHint =
+          c.category === "workspace" && c.status === "complete" && c.received === 0 && c.gaps.length === 0;
+        return (
+          <div className="lc-source-row" key={c.source}>
+            <div className="lc-bar">
+              <b>{c.label}</b>
+              {c.paused ? (
+                <small>已暂停 · 显示上次核实结果</small>
+              ) : (
+                c.retained && <small>沿用上次核实结果</small>
+              )}
+              <span>
+                {STATUS_TEXT[c.status]} · 原件 {c.received} 条 · 已提取 {c.processed}/{c.blocks} 段
+                {showWritten ? ` · 已成文 ${writtenCount} 篇` : ""}
+              </span>
+            </div>
+            {c.from && (
+              <small>
+                {shortTime(c.from)} 至 {shortTime(c.until)}
+              </small>
             )}
-            <span>
-              {STATUS_TEXT[c.status]} · {c.received} 条 · 已归纳 {c.processed}/{c.blocks} 段
-            </span>
+            {zeroDocRetry && (
+              <p className="lc-warn">
+                已提取 {c.processed} 段内容，但尚未通过校验生成记忆文档，可点击下方按钮重试成文。
+              </p>
+            )}
+            {zeroWorkspaceHint && (
+              <small>
+                近 30 天窗口内未发现修改过的可直读文档（早于 30 天的历史文件不自动纳入；如需读取
+                Word/Excel/PPT/PDF 请在脉络来源设置中勾选）。
+              </small>
+            )}
+            {c.gaps.map((g, i) => (
+              <p key={i}>{g}</p>
+            ))}
+            {c.next && <small>还有下一页，更新时继续</small>}
           </div>
-          {c.from && (
-            <small>
-              {shortTime(c.from)} 至 {shortTime(c.until)}
-            </small>
-          )}
-          {c.gaps.map((g, i) => (
-            <p key={i}>{g}</p>
-          ))}
-          {c.next && <small>还有下一页，更新时继续</small>}
-        </div>
-      ))}
-      {!!retry && gaps.some((c) => !c.paused) && (
+        );
+      })}
+      {!!retry && retryTargets.length > 0 && (
         <button
           type="button"
           className="vl-modal-pill-btn"
-          onClick={() => retry(gaps.filter((c) => !c.paused).map((c) => c.source))}
+          onClick={() => retry(retryTargets.map((c) => c.source))}
         >
           <RefreshCw size={13} />
-          只重试有缺口的来源
+          {gaps.some((c) => !c.paused) ? "重试有缺口或未成文的来源" : "重试未成文的来源"}
         </button>
       )}
       {progress?.issues.map((issue, i) => (
         <p className="lc-alert" key={i}>
-          {issue}
+          {formatUserFacingLoomIssue(issue)}
         </p>
       ))}
       <div className="lc-source-row">
@@ -89,7 +135,7 @@ export function LoomCoverageCard({ state, retry, children }: LoomCoverageCardPro
           <small key={i}>
             {call.stage} · {call.reported || "未返回型号"} · {Math.round(call.elapsedMs / 100) / 10} 秒
             {call.attempt > 1 && " · 重试"}
-            {call.error && ` · ${call.error}`}
+            {call.error && ` · ${formatUserFacingLoomIssue(call.error)}`}
           </small>
         ))}
       </div>

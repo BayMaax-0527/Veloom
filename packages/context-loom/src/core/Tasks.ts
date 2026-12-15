@@ -9,6 +9,7 @@ import { type Personal, personalSchema } from "./Snapshot.js";
 import { dutyGroups, dutyTitle, manualMatches } from "./DutyIdentity.js";
 import { compareTiming, proposalTiming } from "./DutyTiming.js";
 import { occupiedProposals } from "./Brief.js";
+import { Documents } from "./Documents.js";
 
 const id = z.string().min(1).max(256);
 const date = z
@@ -126,7 +127,27 @@ export function listTasks(
   const occupied = withheld ? undefined : occupiedProposals(journal);
   const active = documents.filter((d) => d.status === "current" && windowState(d, now) === "current");
   const existing = manual.length ? manualMatches(journal.db, active) : new Set<string>();
-  const suggestions = active
+  const aiTodoStates = new Map<string, { status: "completed_manually" | "dismissed"; updatedAt: string }>();
+  for (const row of journal.db.sql
+    .prepare("SELECT subject, result FROM work WHERE stage='ai_todo_state'")
+    .all()) {
+    try {
+      const parsed = JSON.parse(String(row.result)) as {
+        status?: "completed_manually" | "dismissed" | "pending";
+        updatedAt?: string;
+      };
+      if (parsed.status === "completed_manually" || parsed.status === "dismissed") {
+        aiTodoStates.set(String(row.subject), {
+          status: parsed.status,
+          updatedAt: parsed.updatedAt ?? iso(now),
+        });
+      }
+    } catch {
+      // ignore malformed state entry
+    }
+  }
+
+  const rawSuggestions = active
     .flatMap((d) =>
       dutyGroups(
         d.proposals.filter(
@@ -138,17 +159,77 @@ export function listTasks(
         )
       ).map((group) => ({ d, group, slot: proposalTiming(d, group[0]) }))
     )
-    .sort((a, b) => compareTiming(a.slot, b.slot))
-    .map(({ d, group, slot }) => suggestion(d, group, slot.due));
+    .sort((a, b) => compareTiming(a.slot, b.slot));
+
+  const seenCommitments = new Map<string, LoomActionItem>();
+  const suggestions: LoomActionItem[] = [];
+  for (const { d, group, slot } of rawSuggestions) {
+    const view = suggestion(d, group, slot.due);
+    const savedState = view.actionKind === "todo" ? aiTodoStates.get(view.actionId) : undefined;
+    if (savedState) {
+      view.status = savedState.status;
+      view.updatedAt = savedState.updatedAt;
+    }
+    const dedupeKey = selfCommitmentIdentity(d, group);
+    if (dedupeKey) {
+      const prev = seenCommitments.get(dedupeKey);
+      if (prev) {
+        prev.evidenceVersionIds = [...new Set([...prev.evidenceVersionIds, ...view.evidenceVersionIds])];
+        if (view.status !== "pending" && prev.status === "pending") {
+          prev.status = view.status;
+          prev.updatedAt = view.updatedAt;
+        }
+        continue;
+      }
+      seenCommitments.set(dedupeKey, view);
+    }
+    suggestions.push(view);
+  }
   return [...suggestions, ...manual];
 }
 
-/** The manual task commands can never mutate a generated suggestion or create an execution grant. */
+function selfCommitmentIdentity(doc: CoreDocument, group: readonly CoreProposal[]): string | null {
+  const refIds = new Set(group.flatMap((p) => p.refs));
+  const commitmentRefs = doc.evidence.filter(
+    (e) =>
+      refIds.has(e.id) && e.type === "request" && (e.attribute === "本人承诺" || e.origin.startsWith("hand:"))
+  );
+  if (commitmentRefs.length !== 1) return null;
+  const e = commitmentRefs[0];
+  if (!e) return null;
+  const normVal = e.value.normalize("NFKC").toLowerCase().replace(/\s+/g, "");
+  if (!normVal) return null;
+  return e.origin.startsWith("hand:")
+    ? key("self-commit-hand", doc.domain, normVal)
+    : key("self-commit-src", doc.domain, e.source, e.origin, e.start, e.end, normVal);
+}
+
+/** The manual task commands can never mutate a generated draft/decision/plan or create an execution grant. */
 export function changeTask(journal: Journal, input: unknown) {
   const action = command.parse(input);
   const { db } = journal;
   return db.tx(() => {
     const now = iso(journal.now());
+    if (action.op === "complete" || action.op === "reopen" || action.op === "dismiss") {
+      const manualExisting = db.get<Personal>("SELECT data FROM personal WHERE id=?", action.actionId);
+      if (!manualExisting) {
+        const docs = new Documents(journal).list();
+        const aiItems = listTasks(journal, docs);
+        const targetAi = aiItems.find(
+          (t) => t.actionId === action.actionId && t.origin === "ai" && t.actionKind === "todo"
+        );
+        if (targetAi) {
+          if (action.op === "reopen") {
+            db.run("DELETE FROM work WHERE stage='ai_todo_state' AND subject=?", action.actionId);
+            return { ...targetAi, status: "pending" as const, updatedAt: now };
+          }
+          const nextStatus =
+            action.op === "complete" ? ("completed_manually" as const) : ("dismissed" as const);
+          db.remember("ai_todo_state", action.actionId, "v1", { status: nextStatus, updatedAt: now });
+          return { ...targetAi, status: nextStatus, updatedAt: now };
+        }
+      }
+    }
     const item: Personal =
       action.op === "create"
         ? {

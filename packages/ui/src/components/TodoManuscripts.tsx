@@ -1,3 +1,4 @@
+import { tryGetVeloomClient } from "../services/VeloomClient.js";
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import {
@@ -15,6 +16,8 @@ import {
   X,
 } from "lucide-react";
 import type { CoreDocument, CoreProposal, EvidenceView } from "../../../shared/src/LoomCoreTypes.js";
+import { GLOBAL_LOOM_ID } from "../../../shared/src/LoomTypes.js";
+import { isOpenStatus } from "./TodoReviewHubHelpers.js";
 import { exportableProposal } from "../../../shared/src/LoomExport.js";
 import { redactionPreview, redactionSummary } from "../../../shared/src/LoomRedaction.js";
 import { unavailableDocument } from "./CoreDocumentAccess.js";
@@ -336,6 +339,30 @@ function ReviewTools({
               onClick={controls.edit}
             >
               <Pencil size={15} />
+            </button>
+          )}
+          {task.item.origin === "ai" && task.item.actionKind === "todo" && (
+            <button
+              type="button"
+              className="vl-capsule-pill vl-capsule-primary"
+              disabled={disabled}
+              onClick={() => {
+                void (async () => {
+                  const openState = isOpenStatus(task.item.status);
+                  if (openState) {
+                    await tryGetVeloomClient()?.loom2.completeActionManually(
+                      GLOBAL_LOOM_ID,
+                      task.item.actionId
+                    );
+                  } else {
+                    await tryGetVeloomClient()?.loom2.reopenAction(task.item.actionId);
+                  }
+                  await onRefresh();
+                })();
+              }}
+            >
+              <Check size={15} />
+              {isOpenStatus(task.item.status) ? "我已处理" : "重新打开"}
             </button>
           )}
           {catalog.canMakeReport(doc, p) && (

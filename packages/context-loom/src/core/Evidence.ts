@@ -390,10 +390,33 @@ export function contractNumber(f: Observation) {
 const TOPIC_DOC_SUFFIX =
   /(?:的)?(?:工作方案|实施方案|执行方案|技术方案|总体方案|专项方案|方案|工作计划|推进计划|计划|说明书|说明|总结报告|分析报告|评估报告|汇报材料|报告|汇总表|统计表|登记表|明细表|核对表|审批表|申请表|自查表|台账|清单|名册|名单|会议纪要|纪要|通知|通报|公告|简报|周报|月报|评审会|评审|讨论|安排|进展|进度|跟进|事项|工作|草案|初稿|终稿|复盘)$/;
 
+const EXTRA_TOPIC_DOC_SUFFIXES = [
+  "的签收单",
+  "签收单",
+  "签收表",
+  "签收记录",
+  "回执单",
+  "对账单",
+  "结算单",
+  "验收单",
+  "确认单",
+  "核销单",
+  "记录表",
+];
+
+function stripTopicSuffixOnce(cur: string): string {
+  for (const suffix of EXTRA_TOPIC_DOC_SUFFIXES) {
+    if (cur.endsWith(suffix)) {
+      return cur.slice(0, cur.length - suffix.length);
+    }
+  }
+  return cur.replace(TOPIC_DOC_SUFFIX, "");
+}
+
 export function canonicalTopicStem(normTopic: string): string {
   let cur = normTopic;
   for (let i = 0; i < 2; i += 1) {
-    const stripped = cur.replace(TOPIC_DOC_SUFFIX, "");
+    const stripped = stripTopicSuffixOnce(cur);
     if (stripped === cur) break;
     const cjkCount = (stripped.match(/[\u3400-\u9fff]/g) ?? []).length;
     const alnumCount = (stripped.match(/[a-z0-9]/g) ?? []).length;
@@ -416,6 +439,7 @@ export function groupObservations(facts: Observation[], only?: string): Matter[]
   const topicsByStem = new Map<string, Set<string>>();
   const originsByTopicKey = new Map<string, Set<string>>();
   const hasConnectorByTopicKey = new Map<string, boolean>();
+  const categoriesByTopicKey = new Map<string, Set<string>>();
   const canonicalByTopic = new Map<string, CanonicalScope[]>();
   const partialGroupsByTopic = new Map<string, Set<string>>();
   const partialPeriodsByTopic = new Map<string, Set<string>>();
@@ -445,6 +469,10 @@ export function groupObservations(facts: Observation[], only?: string): Matter[]
     const tk = resolveTopicKey(f.original.domain, nt);
     const bucketKey = f.original.domain + "\0" + tk;
     originsByTopicKey.set(bucketKey, (originsByTopicKey.get(bucketKey) ?? new Set()).add(f.original.origin));
+    categoriesByTopicKey.set(
+      bucketKey,
+      (categoriesByTopicKey.get(bucketKey) ?? new Set()).add(f.original.category)
+    );
     if (f.original.category === "cli" || f.original.category === "mcp") {
       hasConnectorByTopicKey.set(bucketKey, true);
     }
@@ -506,7 +534,7 @@ export function groupObservations(facts: Observation[], only?: string): Matter[]
         } else if (
           (gs?.size ?? 0) === 0 &&
           (ps?.size ?? 0) === 0 &&
-          hasConnectorByTopicKey.get(bucketKey) &&
+          (hasConnectorByTopicKey.get(bucketKey) || (categoriesByTopicKey.get(bucketKey)?.size ?? 0) >= 2) &&
           (originsByTopicKey.get(bucketKey)?.size ?? 0) >= 2
         ) {
           hasResolvedScope = true;

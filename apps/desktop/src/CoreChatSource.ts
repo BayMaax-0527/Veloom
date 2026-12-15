@@ -8,6 +8,7 @@ import {
   type Original,
 } from "../../../packages/context-loom/src/core/Contracts.js";
 import { windowStart } from "../../../packages/context-loom/src/core/Journal.js";
+import { extractPureUserChatTextForLoom } from "../../../packages/shared/src/ChatUserTextFilter.js";
 import type { VeloomDatabase } from "./Database.js";
 
 type Conversations = Pick<VeloomDatabase, "getSession" | "matterChatRows">;
@@ -48,12 +49,13 @@ export async function* readChat(
     const items: Original[] = [];
     const unchanged: string[] = [];
     for (const row of rows) {
-      if (!row.content.trim()) continue;
-      if (row.content.length > 256000) {
+      const pureText = extractPureUserChatTextForLoom(row.content);
+      if (!pureText.trim()) continue;
+      if (pureText.length > 256000) {
         gaps.push("有较长的本人消息未归纳");
         continue;
       }
-      const version = hash(row.at, row.content);
+      const version = hash(row.at, pureText);
       const old = reuse.get(row.id);
       if (old?.version === version) unchanged.push(old.id);
       else
@@ -65,7 +67,7 @@ export async function* readChat(
           title: "本人对话记录",
           locator: "本人对话 · " + row.at,
           origin: key("chat", row.origin || row.id),
-          text: row.content,
+          text: pureText,
         });
     }
     const next = rows.length === 24 ? "chat:" + (skip + 24) : "";

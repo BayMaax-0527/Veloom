@@ -101,8 +101,8 @@ export function TodoCatalogRow({
   const { summary, action } = manual
     ? { summary: extractUserTodoNotes(item).trim(), action: undefined }
     : preparation(item, task, fallback);
-  const canCheck = manual && item.actionKind === "todo";
-  const toggle = selecting && canCheck;
+  const canCheck = item.actionKind === "todo" && (manual || item.origin === "ai");
+  const toggle = selecting && manual && item.actionKind === "todo";
   return (
     <div
       role="listitem"

@@ -152,8 +152,10 @@ export function TodoCatalogList({
   const [dropActive, setDropActive] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
   const category = activeCategory === "closed" || activeCategory === "snoozed" ? activeCategory : "open";
-  const domain =
-    activeCategory === "closed" || activeCategory === "snoozed" ? secondaryDomain : activeCategory;
+  const domain: DomainFilter =
+    activeCategory === "work" || activeCategory === "personal" || activeCategory === "open"
+      ? activeCategory
+      : secondaryDomain;
   const categoryCounts = useMemo(() => computeTodoCategoryCounts(actions, nowMs), [actions, nowMs]);
   const proposals = useMemo(
     () => new Map(!catalog && documents ? documents.flatMap(currentSuggestions).map((p) => [p.id, p]) : []),
@@ -452,14 +454,22 @@ export function TodoCatalogList({
     }
   };
 
-  const statusMenu: FileMenuItem[] = (["open", "snoozed", "closed"] as const).map((key) => ({
-    label: `${TODO_CATEGORY_LABEL[key]} ${categoryCounts[key]}`,
-    checked: category === key,
-    run: () => {
-      setSecondaryDomain(domain);
-      onSelectCategory?.(key === "open" ? domain : key);
+  const statusMenu: FileMenuItem[] = [
+    ...(["open", "snoozed", "closed"] as const).map((key) => ({
+      label: `${TODO_CATEGORY_LABEL[key]} ${categoryCounts[key]}`,
+      checked: category === key,
+      run: () => {
+        setSecondaryDomain(domain);
+        onSelectCategory?.(key === "open" ? domain : key);
+      },
+    })),
+    null,
+    {
+      label: TODO_CATEGORY_LABEL.deliveries,
+      checked: activeCategory === "deliveries",
+      run: () => onSelectCategory?.("deliveries"),
     },
-  }));
+  ];
   const filters: FileMenuItem[] = [];
   if (onSelectCategory) {
     for (const key of Object.keys(domains) as DomainFilter[])

@@ -221,7 +221,9 @@ export function PluginsWorkbenchDetailConfig({
 
   async function handleSaveInlineMcp() {
     if (!(await persistInlineMcp())) return;
-    showNotice(`已保存「${entry.displayName}」连接配置，正在复检连接…`);
+    showNotice(
+      `已保存「${entry.displayName}」连接配置，正在复检连接… 如已在脉络启用此来源，请前往「脉络设置 → 身份与范围」重新检查账户与工具。`
+    );
     recheckWithSavedConfig(entry.key);
   }
 
@@ -290,7 +292,11 @@ export function PluginsWorkbenchDetailConfig({
       await window.veloom.extensions.updatePluginSetting(entry.manifest!.id, fieldKey, value.trim());
       await onReloadExtensions();
       recheckWithSavedConfig(entry.key);
-      showNotice(`已保存「${label}」并重新探测状态。`);
+      showNotice(
+        entry.manifest?.senseSources?.length
+          ? `已保存「${label}」并重新探测状态；请前往「脉络设置 → 身份与范围」重新检查读取范围。`
+          : `已保存「${label}」并重新探测状态。`
+      );
     });
   }
 

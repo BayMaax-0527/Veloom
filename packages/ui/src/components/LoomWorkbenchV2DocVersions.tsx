@@ -179,6 +179,7 @@ export function LoomLibraryDocArticle({
   toggleHistory,
   restore,
   discardInput,
+  deliveryPanel,
 }: {
   panel: React.RefObject<HTMLElement | null>;
   doc: CoreDocument;
@@ -216,6 +217,7 @@ export function LoomLibraryDocArticle({
   toggleHistory: () => Promise<void>;
   restore: (entry: CoreRevision) => Promise<void>;
   discardInput: () => Promise<void>;
+  deliveryPanel?: React.ReactNode;
 }) {
   const hit = readyLibrary && selectedParagraph(readyLibrary, highlight);
   const selection =
@@ -319,6 +321,7 @@ export function LoomLibraryDocArticle({
             }}
             headerBanner={
               <>
+                {deliveryPanel}
                 {error && (
                   <div role="alert" className="lc-alert">
                     {error}

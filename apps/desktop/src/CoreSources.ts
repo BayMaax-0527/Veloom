@@ -346,7 +346,13 @@ async function scanProject(
         continue;
       }
       if (e.isFile() && !supported.test(e.name) && !(includeOffice && officeTypes.test(e.name))) {
-        if (!metadata) skipped(rel + " · 此格式暂未读取");
+        if (!metadata) {
+          skipped(
+            !includeOffice && officeTypes.test(e.name)
+              ? rel + " · 默认未读 Office/PDF（可在脉络设置勾选读取）"
+              : rel + " · 此格式暂未读取"
+          );
+        }
         continue;
       }
       if (++scanned > maxCandidates) {

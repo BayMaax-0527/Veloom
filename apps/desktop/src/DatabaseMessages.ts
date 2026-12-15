@@ -8,6 +8,7 @@ import type {
   TimelineBlock,
   ToolCallItem,
 } from "../../../packages/shared/src/Types.js";
+import { extractPureUserChatTextForLoom } from "../../../packages/shared/src/ChatUserTextFilter.js";
 import { splitChatImagePayloads } from "./ChatAttachments.js";
 import { deleteMessageFtsByIds, type FtsState, indexMessageFts, runTransaction } from "./DatabaseSchema.js";
 
@@ -104,7 +105,7 @@ export function listMatterChatRows(
   until: string,
   skip: number
 ): Array<{ id: string; origin: string | null; at: string; content: string }> {
-  return db
+  const rows = db
     .prepare(
       "SELECT m.id, m.origin_message_id AS origin, m.created_at AS at, m.content FROM messages m JOIN sessions s ON m.session_id=s.id " +
         "WHERE m.session_id=? AND m.role='user' AND s.loom_reference_enabled=1 AND s.archived=0 AND m.created_at>=? AND m.created_at<=? " +
@@ -120,6 +121,10 @@ export function listMatterChatRows(
     at: string;
     content: string;
   }>;
+  return rows.map((row) => ({
+    ...row,
+    content: extractPureUserChatTextForLoom(row.content),
+  }));
 }
 
 export function listMessagesRows(db: DatabaseSync, sessionId: string): MessageRecord[] {

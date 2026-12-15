@@ -1,5 +1,5 @@
 import { date, key, type StoredOriginal, type StoredRevision } from "./Contracts.js";
-import { matchesOwnerIdentity, type Matter, type Observation } from "./Evidence.js";
+import { canonicalTopicStem, matchesOwnerIdentity, type Matter, type Observation } from "./Evidence.js";
 import type { Analysis, Context } from "./Reasoning.js";
 
 type Ruling = NonNullable<StoredRevision["decision"]>;
@@ -236,14 +236,33 @@ function subjectText(ask: Observation, text: string) {
 const keywords = (ask: Observation, text: string) => terms(subjectText(ask, text));
 const segmenter = new Intl.Segmenter("zh", { granularity: "word" });
 
-function sameSubject(ask: Observation, text: string) {
+const EPISTOLARY_NOISE = ["邮件", "回信", "回邮", "回函", "来信", "无误", "收到后", "签收后"];
+
+function stripEpistolaryNoise(s: string): string {
+  let out = s;
+  for (const w of EPISTOLARY_NOISE) {
+    out = out.split(w).join(" ");
+  }
+  return out;
+}
+
+function sharesExplicitTopic(ask: Observation, other: Observation): boolean {
+  const stemA = canonicalTopicStem(tidy(ask.claim.topic));
+  const stemB = canonicalTopicStem(tidy(other.claim.topic));
+  if (stemA.length < 4 || stemA !== stemB) return false;
+  return tidy(requested(ask)).includes(stemA) && tidy(other.claim.quote).includes(stemA);
+}
+
+function sameSubject(ask: Observation, text: string, other?: Observation) {
   // A common noun or verb does not identify the object of an approval. Keep qualifiers
   // present in the question even when no second request was extracted from the original.
-  const target = subjectText(ask, requested(ask));
-  const result = subjectText(ask, text);
+  const target = stripEpistolaryNoise(subjectText(ask, requested(ask)));
+  const result = stripEpistolaryNoise(subjectText(ask, text));
   const words = [...segmenter.segment(target)].filter((w) => w.isWordLike && w.segment.length > 1);
   if (words.length) return words.every((w) => result.includes(w.segment));
-  return [...terms(target)].some((word) => result.includes(word));
+  const t = [...terms(target)];
+  if (t.length) return t.some((word) => result.includes(word));
+  return other ? sharesExplicitTopic(ask, other) : false;
 }
 
 /** Generic shared wording ("采购", "地址", etc.) cannot decide which of two related requests
@@ -414,7 +433,7 @@ export function authorityFor(ctx: Context, ask: Observation) {
     const approved = parsedAmounts(text);
     return (
       numbers.every((a) => approved.some((b) => b.unit === a.unit && b.amount === a.amount)) &&
-      sameSubject(ask, text) &&
+      sameSubject(ask, text, f) &&
       identifiesRequest(ctx.matter, ask, text)
     );
   });
@@ -433,7 +452,7 @@ export function lacksBasis(ctx: Context, ask: Observation, basis: Observation[] 
     const segment = part(f);
     if (segment.ambiguous) return false;
     if (!identifiesRequest(ctx.matter, ask, segment.text)) return false;
-    const related = sameSubject(ask, segment.text);
+    const related = sameSubject(ask, segment.text, f);
     if (f.claim.kind === "open")
       return (
         related &&

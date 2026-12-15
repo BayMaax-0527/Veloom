@@ -48,6 +48,16 @@ function localMeaning(f: StoredClaim, b: Binding) {
   const said = e.quote;
   const prefix = e.effective && !body.includes(e.effective) ? clean(e.effective) + "，" : when;
   if (isCommitmentEvidence(e)) return prefix + "本人承诺" + body + "，当时尚未确认完成。";
+  if (
+    b.category === "calendar" &&
+    body &&
+    !instructions.test([body, attr, topic, actor, period].join(" ")) &&
+    body.length <= 140
+  ) {
+    const titleLabel = topic || actor || "日程事项";
+    const detailLabel = attr && !body.includes(attr) && attr !== titleLabel ? attr + "为" + body : body;
+    return prefix + "日程安排记录了「" + titleLabel + "」，" + detailLabel + "。";
+  }
   const grounded = groundedSentence(f, prefix);
   if (grounded && !instructions.test(grounded)) return grounded;
 
@@ -343,7 +353,11 @@ export function verified(text: string, proof: StoredClaim[]) {
       check(measure(text).includes(measure(rate[0])), "段落改变了计量口径");
     }
   }
-  check(!quotes.some((q) => copied(text, q)), "请归纳意义，不能直接照搬原句");
+  const calendarOnly = proof.length > 0 && proof.every((c) => c.evidence.source.startsWith("calendar:"));
+  check(
+    calendarOnly ? !quotes.some((q) => tidy(text) === tidy(q)) : !quotes.some((q) => copied(text, q)),
+    "请归纳意义，不能直接照搬原句"
+  );
   const pending = /尚未(?:提交|上报|报送|提供|交付)/g;
   if (pending.test(evidence))
     check(
@@ -555,7 +569,12 @@ export async function completeParagraphs(
       hidden: new Set<string>(),
       retire: new Set<string>(),
     };
-    draft.parts = applyAmendments(draft.parts, proof);
+    draft.parts = reconcileCrossOriginDiscrepancies(
+      applyAmendments(draft.parts, proof),
+      proof,
+      originals,
+      prior.retire
+    );
     await writeNarrative(draft, proof, originals, author, guard, verified, prior);
     const complex: Unit[] = [];
     for (const p of draft.parts) {
@@ -569,11 +588,15 @@ export async function completeParagraphs(
           localMeaning(f, requireItem(channels.find((b) => b.source === f.evidence.source)))
         )
       );
+      const calendarUnit =
+        supports.length > 0 && supports.every((c) => c.evidence.source.startsWith("calendar:"));
       if (
         local.length === 1 &&
         local[0] &&
         !supports.some(
-          (c) => tidy(c.evidence.quote) === tidy(local[0]!) || copied(local[0]!, c.evidence.quote)
+          (c) =>
+            tidy(c.evidence.quote) === tidy(local[0] ?? "") ||
+            (!calendarUnit && copied(local[0] ?? "", c.evidence.quote))
         )
       ) {
         p.text = inline(local[0]);
@@ -610,6 +633,85 @@ export async function completeParagraphs(
       if (prior) prior.refs = references([...prior.refs, ...p.refs]);
       else written.set(id, p);
     }
-    draft.parts = joinVerification(combineMeasures([...written.values()], proof), proof);
+    draft.parts = reconcileCrossOriginDiscrepancies(
+      joinVerification(combineMeasures([...written.values()], proof), proof),
+      proof,
+      originals,
+      prior.retire
+    );
   }
+}
+
+function hasAsciiDigit(s: string): boolean {
+  for (let i = 0; i < s.length; i += 1) {
+    const c = s[i] ?? "";
+    if (c >= "0" && c <= "9") return true;
+  }
+  return false;
+}
+
+function reconcileCrossOriginDiscrepancies(
+  parts: LibraryPart[],
+  proof: Map<string, StoredClaim>,
+  originals: ReadonlyMap<string, StoredOriginal>,
+  retire: Set<string>
+): LibraryPart[] {
+  const buckets = new Map<string, Array<{ part: LibraryPart; claim: StoredClaim; originTitle: string }>>();
+  for (const p of parts) {
+    if (p.pattern || p.members || p.refs.length !== 1) continue;
+    const c = proof.get(p.refs[0].ref);
+    if (!c) continue;
+    const e = c.evidence;
+    if (e.type !== "fact" || (!e.subject && !e.attribute) || !hasAsciiDigit(e.value)) continue;
+    const slotKey = key(p.period ?? "", p.topic ?? c.label.topic, normal(e.subject), normal(e.attribute));
+    const orig = originals.get(e.origin);
+    const originTitle = clean(orig?.title || e.title || e.locator || "记录");
+    const list = buckets.get(slotKey) ?? [];
+    list.push({ part: p, claim: c, originTitle });
+    buckets.set(slotKey, list);
+  }
+
+  const mergedLead = new Map<LibraryPart, LibraryPart>();
+  const skip = new Set<LibraryPart>();
+
+  for (const entries of buckets.values()) {
+    if (entries.length < 2) continue;
+    const distinctOrigins = new Set(entries.map((x) => x.claim.evidence.origin));
+    const distinctValues = new Set(entries.map((x) => normal(x.claim.evidence.value)));
+    if (distinctOrigins.size < 2 || distinctValues.size < 2) continue;
+
+    const lead = entries[0];
+    if (!lead) continue;
+    const e0 = lead.claim.evidence;
+    const subj = clean(e0.subject);
+    const attr = generic.test(clean(e0.attribute)) ? "" : clean(e0.attribute);
+    const labelText =
+      subj && attr && !attr.includes(subj)
+        ? subj + "的" + attr
+        : subj || attr || clean(lead.part.topic || lead.claim.label.topic);
+    const periodPrefix = lead.part.period ? lead.part.period + "，" : "";
+    const detailItems = entries.map(
+      (item) => "「" + item.originTitle + "」记为" + clean(item.claim.evidence.value)
+    );
+    const combinedRefs = references(entries.flatMap((item) => item.part.refs));
+    const { needsSynthesis: _omitSynthesis, ...cleanLead } = lead.part;
+    mergedLead.set(lead.part, {
+      ...cleanLead,
+      refs: combinedRefs,
+      text: inline(
+        periodPrefix +
+          labelText +
+          "在不同来源中存在口径差异：" +
+          detailItems.join("，") +
+          "，需结合原件核对。"
+      ),
+    });
+    for (const extra of entries.slice(1)) {
+      skip.add(extra.part);
+      retire.add(extra.part.key);
+    }
+  }
+
+  if (skip.size === 0) return parts;
+  return parts.filter((p) => !skip.has(p)).map((p) => mergedLead.get(p) ?? p);
 }

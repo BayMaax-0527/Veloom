@@ -1,7 +1,9 @@
 import type React from "react";
-import { useMemo } from "react";
-import { Briefcase, CheckCircle2, Clock, Inbox, User } from "lucide-react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { Briefcase, CheckCircle2, Clock, Inbox, Send, User } from "lucide-react";
 import type { LoomActionItem, LoomDomainScope, ProjectRecord } from "../../../shared/src/Types.js";
+import { tryGetVeloomClient } from "../services/VeloomClient.js";
+import { canRevoke, canVerify } from "./CoreDeliveryReviewParts.js";
 import { computeTodoCategoryCounts, type TodoSidebarCategory } from "./TodoReviewHubHelpers.js";
 
 export type TodoDomainFilter = "all" | LoomDomainScope;
@@ -16,7 +18,7 @@ export interface TodoSidebarProps {
 }
 
 const PRIMARY_CATEGORIES: Array<{
-  id: TodoSidebarCategory;
+  id: "open" | "work" | "personal";
   label: string;
   icon: React.ComponentType<{ size?: number }>;
 }> = [
@@ -26,12 +28,13 @@ const PRIMARY_CATEGORIES: Array<{
 ];
 
 const STATUS_CATEGORIES: Array<{
-  id: TodoSidebarCategory;
+  id: "snoozed" | "closed" | "deliveries";
   label: string;
   icon: React.ComponentType<{ size?: number }>;
 }> = [
   { id: "snoozed", label: "已延后", icon: Clock },
   { id: "closed", label: "已闭环", icon: CheckCircle2 },
+  { id: "deliveries", label: "签发与执行", icon: Send },
 ];
 
 export function TodoSidebar({
@@ -42,6 +45,28 @@ export function TodoSidebar({
   onSelectCategory,
 }: TodoSidebarProps) {
   const counts = useMemo(() => computeTodoCategoryCounts(actions, nowMs), [actions, nowMs]);
+  const [deliveryCount, setDeliveryCount] = useState(0);
+
+  const loadDeliveryCount = useCallback(async () => {
+    const client = tryGetVeloomClient();
+    if (!client) return;
+    try {
+      const list = await client.loom2.core.deliveryList();
+      const attention = list.filter((r) => canRevoke(r.status) || canVerify(r.status)).length;
+      setDeliveryCount(attention > 0 ? attention : list.length);
+    } catch {
+      // ignore offline or uninitialized loom
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadDeliveryCount();
+    const client = tryGetVeloomClient();
+    if (!client) return;
+    return client.loom2.onUpdated(() => {
+      void loadDeliveryCount();
+    });
+  }, [loadDeliveryCount]);
 
   return (
     <aside className="vl-context" aria-label="待办导航">
@@ -79,7 +104,7 @@ export function TodoSidebar({
             <IconComp size={15} />
             <span className="vl-nav-label-flex">
               <span>{label}</span>
-              <small>{counts[id]}</small>
+              <small>{id === "deliveries" ? deliveryCount : counts[id]}</small>
             </span>
           </button>
         ))}

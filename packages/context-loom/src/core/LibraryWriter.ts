@@ -5,6 +5,7 @@ import { libraryReadings } from "./LibraryReadings.js";
 import { homes } from "./LibraryAffinity.js";
 import { recoveryHomes, verifyLibraryRestore } from "./LibraryBackup.js";
 import type { SourceCoverage } from "../../../shared/src/LoomCoreTypes.js";
+import { formatUserFacingLoomIssue } from "../../../shared/src/LoomIssueFormatter.js";
 import {
   authorityMap,
   type Binding,
@@ -483,7 +484,7 @@ function failed(
   error: unknown
 ) {
   journal.assert(grant, "S2");
-  issues.push("文档未写入 · " + b.label + " · " + readableError(error));
+  issues.push(formatUserFacingLoomIssue("文档未写入 · " + b.label + " · " + readableError(error)));
   for (const f of facts) {
     failures.refs.add(f.view.id);
     failures.sources.add(f.original.source);
