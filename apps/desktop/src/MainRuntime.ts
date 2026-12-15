@@ -37,6 +37,7 @@ import {
 import { sendEvent } from "./MainRuntimeWorkspace.js";
 import { platformAdapter } from "./PlatformAdapter.js";
 import type { PluginAuthWindowManager } from "./PluginAuthWindow.js";
+import { PluginIconCache } from "./PluginIconCache.js";
 import { TerminalSessionManager } from "./ProjectDevtools.js";
 import { ProviderConfigCache } from "./ProviderConfigCache.js";
 import type { TaskScheduler } from "./Scheduler.js";
@@ -137,6 +138,7 @@ export interface MainRuntime {
   readonly terminalManager: TerminalSessionManager;
   readonly cliAgentInstaller: CliAgentInstaller;
   readonly cliAgentAuth: CliAgentAuthManager;
+  readonly pluginIconCache: PluginIconCache;
   readonly llmCircuitBreaker: EndpointCircuitBreaker;
   mainWindow: BrowserWindow | null;
   quickCaptureWindow: BrowserWindow | null;
@@ -196,6 +198,10 @@ export function createMainRuntime(appRoot: string): MainRuntime {
     terminalManager: null as unknown as TerminalSessionManager,
     cliAgentInstaller: null as unknown as CliAgentInstaller,
     cliAgentAuth: null as unknown as CliAgentAuthManager,
+    pluginIconCache: new PluginIconCache({
+      cacheDir: join(dataDir, "plugin-icons"),
+      fetchImpl: electronFetch,
+    }),
     llmCircuitBreaker: new EndpointCircuitBreaker({ failureThreshold: 5, cooldownMs: 30_000 }),
     mainWindow: null,
     quickCaptureWindow: null,

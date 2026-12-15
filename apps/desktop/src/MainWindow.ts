@@ -318,6 +318,7 @@ export function registerMediaProtocol(rt: MainRuntime): void {
     registeredRoot: (projectRoot) => registeredRoot(rt, projectRoot),
     assertInsideProject: (targetPath, projectRoot, allowMissing) =>
       assertInsideProject(rt, targetPath, projectRoot, allowMissing),
+    handlePluginIcon: (request) => rt.pluginIconCache.handleProtocolRequest(request),
   });
 }
 
