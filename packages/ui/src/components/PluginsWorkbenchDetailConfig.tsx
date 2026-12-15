@@ -1,9 +1,12 @@
 import type React from "react";
 import { useEffect, useState } from "react";
-import { Loader2, LogIn, RefreshCw, Terminal } from "lucide-react";
+import { Copy, Loader2, LogIn, RefreshCw, Terminal } from "lucide-react";
 import {
   BUILTIN_CALENDAR_PLUGIN_ID,
   BUILTIN_MAIL_PLUGIN_ID,
+  DEFAULT_STATIC_OAUTH_CALLBACK_PORT,
+  buildStaticOAuthCallbackUrl,
+  normalizeOAuthCallbackPort,
   type CliProbeResult,
   type McpTestResult,
   type PluginAuthProbeResult,
@@ -61,6 +64,7 @@ export function PluginsWorkbenchDetailConfig({
   const [inlineOAuthClientId, setInlineOAuthClientId] = useState("");
   const [inlineOAuthClientSecret, setInlineOAuthClientSecret] = useState("");
   const [inlineOAuthScopes, setInlineOAuthScopes] = useState("");
+  const [inlineOAuthCallbackPort, setInlineOAuthCallbackPort] = useState("");
 
   // Generic CLI probe/edit & declarative settingsSchema state
   const [cliProbe, setCliProbe] = useState<CliProbeResult | null>(null);
@@ -79,11 +83,15 @@ export function PluginsWorkbenchDetailConfig({
   const mcpOAuthClientId = entry.mcpServer?.oauthClientId ?? "";
   const mcpOAuthClientSecret = entry.mcpServer?.oauthClientSecret ?? "";
   const mcpOAuthScopes = entry.mcpServer?.oauthScopes ?? "";
+  const mcpOAuthCallbackPort = entry.mcpServer?.oauthCallbackPort
+    ? String(entry.mcpServer.oauthCallbackPort)
+    : "";
   useEffect(() => {
     setInlineOAuthClientId(mcpOAuthClientId);
     setInlineOAuthClientSecret(mcpOAuthClientSecret);
     setInlineOAuthScopes(mcpOAuthScopes);
-  }, [mcpOAuthClientId, mcpOAuthClientSecret, mcpOAuthScopes]);
+    setInlineOAuthCallbackPort(mcpOAuthCallbackPort);
+  }, [mcpOAuthClientId, mcpOAuthClientSecret, mcpOAuthScopes, mcpOAuthCallbackPort]);
   useEffect(() => {
     if (entry.mcpServer) {
       setInlineMcpUrl(entry.mcpServer.url ?? "");
@@ -112,6 +120,11 @@ export function PluginsWorkbenchDetailConfig({
     if (!(await preserveLoomEdits())) return false;
     const srv = entry.mcpServer;
     const args = srv.transport === "stdio" ? readArgs(inlineMcpArgs) : undefined;
+    const trimmedPort = inlineOAuthCallbackPort.trim();
+    const parsedPort = trimmedPort ? normalizeOAuthCallbackPort(trimmedPort) : undefined;
+    if (srv.transport === "http" && trimmedPort && !parsedPort) {
+      throw new Error("OAuth 回调端口必须为 1024–65535 之间的整数。");
+    }
     invalidateAuth(entry.key);
     await window.veloom.extensions.upsertMcpServer({
       id: srv.id,
@@ -123,6 +136,7 @@ export function PluginsWorkbenchDetailConfig({
       oauthClientId: srv.transport === "http" ? inlineOAuthClientId.trim() : undefined,
       oauthClientSecret: srv.transport === "http" ? inlineOAuthClientSecret.trim() : undefined,
       oauthScopes: srv.transport === "http" ? inlineOAuthScopes.trim() : undefined,
+      oauthCallbackPort: srv.transport === "http" ? (parsedPort ?? null) : undefined,
       command: srv.transport === "stdio" ? inlineMcpCommand.trim() : undefined,
       args: srv.transport === "stdio" ? args : undefined,
       env: srv.transport === "stdio" ? (parseKeyValueLines(inlineMcpEnv, "=") ?? {}) : undefined,
@@ -141,10 +155,7 @@ export function PluginsWorkbenchDetailConfig({
   async function handleSaveAndLoginMcp() {
     if (!(await persistInlineMcp())) return;
     if (onOpenLogin) {
-      const isGoogleEndpoint = /(?:^|\.)googleapis\.com$/i.test(
-        URL.parse(inlineMcpUrl.trim())?.hostname ?? ""
-      );
-      await onOpenLogin(isGoogleEndpoint);
+      await onOpenLogin(true);
     } else {
       recheckWithSavedConfig(entry.key);
     }
@@ -212,21 +223,62 @@ export function PluginsWorkbenchDetailConfig({
                 />
               </label>
               <label className="vl-field">
-                <span>OAuth Client ID（Google 等不支持动态注册的服务必填）</span>
+                <span>
+                  OAuth Client ID（GitHub / Slack / Zoom / Shopify / Google 等未开放动态注册的服务必填）
+                </span>
                 <input
                   type="text"
                   value={inlineOAuthClientId}
                   onChange={(e) => setInlineOAuthClientId(e.target.value)}
-                  placeholder="例如：123456789-xxxx.apps.googleusercontent.com"
+                  placeholder="填写应用 OAuth Client ID"
                 />
               </label>
               <label className="vl-field">
-                <span>OAuth Client Secret（可选，桌面端 OAuth 凭据加密保存）</span>
+                <span>OAuth Client Secret（可选，服务要求时填写，加密保存）</span>
                 <input
                   type="password"
                   value={inlineOAuthClientSecret}
                   onChange={(e) => setInlineOAuthClientSecret(e.target.value)}
                   placeholder="保留掩码、填写新值或清空移除"
+                />
+              </label>
+              <label className="vl-field">
+                <span>OAuth 回调地址（在对应服务商 OAuth 应用中登记此 Redirect URI）</span>
+                <div className="vl-detail-config-row">
+                  <input
+                    type="text"
+                    readOnly
+                    value={buildStaticOAuthCallbackUrl(normalizeOAuthCallbackPort(inlineOAuthCallbackPort))}
+                  />
+                  <button
+                    type="button"
+                    className="vl-mp-secondary-btn"
+                    onClick={() => {
+                      const uri = buildStaticOAuthCallbackUrl(
+                        normalizeOAuthCallbackPort(inlineOAuthCallbackPort)
+                      );
+                      void navigator.clipboard
+                        .writeText(uri)
+                        .then(() => showNotice(`已复制回调地址：${uri}`))
+                        .catch(() => showNotice("复制失败，请手动复制回调地址", "error"));
+                    }}
+                  >
+                    <Copy size={13} />
+                    <span>复制</span>
+                  </button>
+                </div>
+              </label>
+              <label className="vl-field">
+                <span>
+                  OAuth 回调端口（可选，默认 {DEFAULT_STATIC_OAUTH_CALLBACK_PORT}，端口冲突时可修改）
+                </span>
+                <input
+                  type="number"
+                  min={1024}
+                  max={65535}
+                  value={inlineOAuthCallbackPort}
+                  onChange={(e) => setInlineOAuthCallbackPort(e.target.value)}
+                  placeholder={String(DEFAULT_STATIC_OAUTH_CALLBACK_PORT)}
                 />
               </label>
               <label className="vl-field">
@@ -240,11 +292,15 @@ export function PluginsWorkbenchDetailConfig({
                   }
                 />
               </label>
-              {/(?:^|\.)googleapis\.com$/i.test(URL.parse(inlineMcpUrl.trim())?.hostname ?? "") && (
+              {(authProbe?.requiresOAuthClientConfig ||
+                /(?:^|\.)googleapis\.com$/i.test(URL.parse(inlineMcpUrl.trim())?.hostname ?? "")) && (
                 <p className="vl-field-hint">
-                  Google 官方 MCP 未开放动态客户端注册：请在 Google Cloud Console → 凭据创建「桌面应用」OAuth
-                  客户端并开启对应 MCP API，填入上方 Client ID / Secret 后点击「保存并登录」完成浏览器授权。
-                  如仅需收发 Gmail 邮件，也可直接使用「通用 → 邮箱」连接器通过 IMAP/SMTP 接入。
+                  该服务未开放 OAuth 动态客户端注册：请在服务商开发者后台创建 OAuth
+                  应用并登记上方回调地址，填入 Client ID（及可选 Client
+                  Secret）后点击「保存并登录」通过系统浏览器授权；若服务支持 PAT / API
+                  Token，也可直接在下方请求头填写 Authorization: Bearer &lt;token&gt;。
+                  {/(?:^|\.)googleapis\.com$/i.test(URL.parse(inlineMcpUrl.trim())?.hostname ?? "") &&
+                    "（Google 邮箱如需免配置快速收发，也可直接使用「通用 → 邮箱」连接器通过 IMAP/SMTP 接入。）"}
                 </p>
               )}
               <label className="vl-field">

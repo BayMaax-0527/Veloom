@@ -221,27 +221,41 @@ export function PluginsWorkbenchDetail({
     }
 
     if (effectiveState === "needs_login") {
+      const isMcpOAuth = Boolean(entry.mcpServer);
+      const authHost = URL.parse(probe?.authUrl ?? "")?.hostname ?? "";
+      const embeddedBlocked = authHost === "accounts.google.com" || authHost === "appleid.apple.com";
       return (
         <div className="vl-mp-action-cluster">
           <button
             type="button"
             className="vl-mp-primary-btn"
+            title={
+              isMcpOAuth
+                ? "使用系统默认浏览器完成 OAuth 授权（支持已有账号、Google/GitHub 快捷登录与 Passkey），完成后自动回调 Veloom"
+                : undefined
+            }
             disabled={busyKeys.has(entry.key)}
-            onClick={() => void runAction(entry.key, () => onOpenLogin(entry, false))}
+            onClick={() => void runAction(entry.key, () => onOpenLogin(entry, isMcpOAuth))}
           >
             {isLogging ? <Loader2 size={14} className="spin" /> : <LogIn size={14} />}
             <span>{isLogging ? "等待登录…" : "登录"}</span>
           </button>
-          <button
-            type="button"
-            className="vl-mp-secondary-btn"
-            title="如内置窗口被账号服务商限制，可改用系统默认浏览器完成登录，Veloom 仍会自动监测接续"
-            disabled={busyKeys.has(entry.key)}
-            onClick={() => void runAction(entry.key, () => onOpenLogin(entry, true))}
-          >
-            <ExternalLink size={13} />
-            <span>浏览器打开</span>
-          </button>
+          {(!isMcpOAuth || !embeddedBlocked) && (
+            <button
+              type="button"
+              className="vl-mp-secondary-btn"
+              title={
+                isMcpOAuth
+                  ? "使用隔离的临时内置窗口完成登录（不共享系统浏览器 Cookie）"
+                  : "如内置窗口被账号服务商限制，可改用系统默认浏览器完成登录，Veloom 仍会自动监测接续"
+              }
+              disabled={busyKeys.has(entry.key)}
+              onClick={() => void runAction(entry.key, () => onOpenLogin(entry, !isMcpOAuth))}
+            >
+              <ExternalLink size={13} />
+              <span>{isMcpOAuth ? "内置窗口" : "浏览器打开"}</span>
+            </button>
+          )}
         </div>
       );
     }
@@ -410,7 +424,7 @@ export function PluginsWorkbenchDetail({
                           disabled={busyKeys.has(entry.key)}
                           onClick={() => {
                             close();
-                            void runAction(entry.key, () => onOpenLogin(entry, false));
+                            void runAction(entry.key, () => onOpenLogin(entry, true));
                           }}
                         >
                           <LogIn size={14} />
@@ -517,6 +531,7 @@ export function PluginsWorkbenchDetail({
             open={
               configOpen ||
               Boolean(activeProbe?.requiresOAuthClientConfig) ||
+              Boolean(activeProbe?.missingConfigKeys?.length) ||
               entry.manifest?.id === BUILTIN_MAIL_PLUGIN_ID ||
               entry.manifest?.id === BUILTIN_CALENDAR_PLUGIN_ID
             }

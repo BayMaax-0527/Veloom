@@ -228,6 +228,7 @@ const mcpServerUpsertSchema = z.looseObject({
   oauthClientId: z.string().max(512).optional(),
   oauthClientSecret: z.string().max(2048).optional(),
   oauthScopes: z.string().max(2048).optional(),
+  oauthCallbackPort: z.number().int().min(1024).max(65535).nullish(),
   env: z.record(z.string(), z.string()).optional(),
   enabled: z.boolean(),
 });

@@ -1,7 +1,11 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 import type { BrowserWindow, Session } from "electron";
-import type { PluginAuthProbeResult, PluginAuthWindowOpenInput } from "../../../packages/shared/src/Types.js";
+import {
+  DEFAULT_STATIC_OAUTH_CALLBACK_PORT,
+  type PluginAuthProbeResult,
+  type PluginAuthWindowOpenInput,
+} from "../../../packages/shared/src/Types.js";
 import type { McpAuthBinding, McpOAuthGrant } from "../../../packages/config-store/src/Store.js";
 import {
   discoverRemoteMcpOAuth,
@@ -9,7 +13,14 @@ import {
   oauthUrl,
   registerMcpClient,
 } from "./PluginOAuth.js";
-export { discoverRemoteMcpOAuth, probeHttpMcpAuthState, refreshRemoteMcpGrant } from "./PluginOAuth.js";
+export {
+  discoverRemoteMcpOAuth,
+  findMissingStdioEnvKeys,
+  probeHttpMcpAuthState,
+  refreshRemoteMcpGrant,
+} from "./PluginOAuth.js";
+
+const EMBEDDED_WEBVIEW_BLOCKED_AUTH_HOSTS = new Set(["accounts.google.com", "appleid.apple.com"]);
 
 export const PLUGIN_AUTH_PARTITION = "veloom-plugin-auth";
 
@@ -52,7 +63,11 @@ function interruptible<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
   });
 }
 
-async function listenForCode(state: string, signal: AbortSignal) {
+async function listenForCode(
+  state: string,
+  signal: AbortSignal,
+  portOptions?: { preferredPort?: number; strictPort?: boolean }
+) {
   signal.throwIfAborted();
   let receive!: (value: { code?: string; error?: string }) => void;
   const callback = new Promise<{ code?: string; error?: string }>((resolve) => {
@@ -103,14 +118,40 @@ async function listenForCode(state: string, signal: AbortSignal) {
     receive({ error: aborted(signal) });
   };
   signal.addEventListener("abort", cleanup, { once: true });
-  try {
-    await interruptible(
+  const tryListen = (port: number) =>
+    interruptible(
       new Promise<void>((resolve, reject) => {
-        server.once("error", reject);
-        server.listen({ host: "127.0.0.1", port: 0, signal }, resolve);
+        const onError = (err: Error) => {
+          server.off("listening", onListening);
+          reject(err);
+        };
+        const onListening = () => {
+          server.off("error", onError);
+          resolve();
+        };
+        server.once("error", onError);
+        server.once("listening", onListening);
+        server.listen({ host: "127.0.0.1", port, signal });
       }),
       signal
     );
+  try {
+    const requestedPort = portOptions?.preferredPort ?? 0;
+    try {
+      await tryListen(requestedPort);
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException | null)?.code;
+      if (requestedPort > 0 && code === "EADDRINUSE") {
+        if (portOptions?.strictPort) {
+          throw new Error(
+            `本地 OAuth 回调端口 ${requestedPort} 已被占用，请在配置中更换回调端口或关闭占用进程后重试`
+          );
+        }
+        await tryListen(0);
+      } else {
+        throw err;
+      }
+    }
     signal.throwIfAborted();
     const address = server.address();
     if (!address || typeof address === "string") throw new Error("无法创建本机登录回调");
@@ -393,8 +434,17 @@ export class PluginAuthWindowManager {
     if (!oauth) throw new Error(discovery.detail || "该服务未提供标准 OAuth 配置");
     const verifier = randomBytes(32).toString("base64url");
     const state = randomBytes(24).toString("base64url");
-    const { redirectUri, callback, received } = await listenForCode(state, signal);
     const configuredClientId = binding.oauthClientId?.trim();
+    const { redirectUri, callback, received } = await listenForCode(
+      state,
+      signal,
+      configuredClientId
+        ? {
+            preferredPort: binding.oauthCallbackPort ?? DEFAULT_STATIC_OAUTH_CALLBACK_PORT,
+            strictPort: Boolean(binding.oauthCallbackPort),
+          }
+        : undefined
+    );
     const clientId = configuredClientId || (await registerMcpClient(oauth, redirectUri, fetchImpl, signal));
     const authUrl = new URL(oauth.authorizationEndpoint);
     const params = {
@@ -411,12 +461,13 @@ export class PluginAuthWindowManager {
     if (requestedScopes) authUrl.searchParams.set("scope", requestedScopes);
     const isGoogleAuth = authUrl.hostname === "accounts.google.com";
     if (isGoogleAuth) {
-      // Request offline refresh_token on Google OAuth; Google also blocks embedded Electron WebViews.
+      // Request offline refresh_token on Google OAuth.
       authUrl.searchParams.set("access_type", "offline");
       authUrl.searchParams.set("prompt", "consent");
     }
+    const forceExternalBrowser = EMBEDDED_WEBVIEW_BLOCKED_AUTH_HOSTS.has(authUrl.hostname);
     await this.openPage(
-      isGoogleAuth ? { ...input, openExternal: true } : input,
+      forceExternalBrowser ? { ...input, openExternal: true } : input,
       authUrl.href,
       flow,
       () => {

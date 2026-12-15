@@ -26,6 +26,7 @@ export interface PersistedMcpFile {
       oauthClientId?: string;
       oauthClientSecret?: string;
       oauthScopes?: string;
+      oauthCallbackPort?: number;
       env?: Record<string, string>;
       enabled?: boolean;
     }
@@ -79,6 +80,7 @@ export interface McpAuthBinding {
   oauthClientId?: string;
   oauthClientSecret?: string;
   oauthScopes?: string;
+  oauthCallbackPort?: number;
 }
 
 export interface McpOAuthGrant {

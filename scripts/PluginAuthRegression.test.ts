@@ -13,6 +13,7 @@ import { build } from "esbuild";
 import { ConfigStore, type McpOAuthGrant, type SecretCodec } from "../packages/config-store/src/Store.js";
 import {
   discoverRemoteMcpOAuth,
+  findMissingStdioEnvKeys,
   PluginAuthWindowManager,
   probeHttpMcpAuthState,
   refreshRemoteMcpGrant,
@@ -659,4 +660,159 @@ test("Google-style anonymous-200 MCP with RFC 9728 metadata requires OAuth setup
   assert.equal(refreshCalls, 1);
   assert.equal(refreshed.accessToken, "google-access-2");
   assert.equal(refreshed.clientSecret, "google-desktop-secret");
+});
+
+test("unified MCP auth handles multi-issuer RFC 9728, optional auth (Context7), pinned callback port (GitHub/Slack/Zoom), 401 header fallback, and stdio missing env", async (t) => {
+  // 1. Multi-issuer RFC 9728: falls through non-DCR first issuer to DCR-capable second issuer
+  const multiUrl = "https://mcp.multi.test/mcp";
+  const multiFetch: typeof fetch = async (address) => {
+    const url = String(address);
+    if (url === multiUrl) return Response.json({ jsonrpc: "2.0", id: 1, result: { capabilities: {} } });
+    if (url === "https://mcp.multi.test/.well-known/oauth-protected-resource/mcp") {
+      return Response.json({
+        resource: multiUrl,
+        authorization_servers: ["https://static-only.multi.test", "https://dcr.multi.test"],
+        scopes_supported: ["read"],
+      });
+    }
+    if (url === "https://static-only.multi.test/.well-known/oauth-authorization-server") {
+      return Response.json({
+        issuer: "https://static-only.multi.test",
+        authorization_endpoint: "https://static-only.multi.test/authorize",
+        token_endpoint: "https://static-only.multi.test/token",
+        code_challenge_methods_supported: ["S256"],
+      });
+    }
+    if (url === "https://dcr.multi.test/.well-known/oauth-authorization-server") {
+      return Response.json({
+        issuer: "https://dcr.multi.test",
+        authorization_endpoint: "https://dcr.multi.test/authorize",
+        token_endpoint: "https://dcr.multi.test/token",
+        registration_endpoint: "https://dcr.multi.test/register",
+        code_challenge_methods_supported: ["S256"],
+      });
+    }
+    return new Response("not found", { status: 404 });
+  };
+  const multiDisc = await discoverRemoteMcpOAuth(multiUrl, multiFetch, undefined, undefined, {
+    checkProtectedResourceOnOk: true,
+  });
+  assert.equal(multiDisc.requiresAuth, true);
+  assert.equal(multiDisc.oauth?.registrationEndpoint, "https://dcr.multi.test/register");
+
+  // 2. Optional-auth anonymous-200 MCP (Context7 pattern): remains ready while exposing optional login
+  const optionalProbe = await probeHttpMcpAuthState({
+    pluginKey: "mcp:context7",
+    target: { id: "c7", name: "Context7", transport: "http", url: multiUrl, enabled: true, source: "user" },
+    tested: { ok: true, latencyMs: 25, tools: [{ name: "resolve-library-id" }] },
+    fetchImpl: multiFetch,
+    authOptional: true,
+  });
+  assert.equal(optionalProbe.state, "ready");
+  assert.equal(optionalProbe.canOpenLoginWindow, true);
+  assert.equal(optionalProbe.authUrl, "https://dcr.multi.test/authorize");
+
+  // 3. 401 server without usable OAuth metadata (e.g. strict redirect / Bearer header only) degrades cleanly to needs_config
+  const headerOnlyProbe = await probeHttpMcpAuthState({
+    pluginKey: "mcp:header-only",
+    target: {
+      id: "h1",
+      name: "HeaderOnly",
+      transport: "http",
+      url: "https://header-only.example.test/mcp/",
+      enabled: true,
+      source: "user",
+    },
+    tested: { ok: false, latencyMs: 18, tools: [], error: "HTTP 401 Unauthorized" },
+    fetchImpl: async () => new Response(null, { status: 307, headers: { Location: "https://other.test/" } }),
+  });
+  assert.equal(headerOnlyProbe.state, "needs_config");
+  assert.equal(headerOnlyProbe.canOpenLoginWindow, false);
+
+  // 4. Pinned callback port for static OAuth apps (GitHub / Slack / Zoom / Shopify / Enterprise)
+  const { store } = await config(t);
+  const pinnedPort = 43921;
+  const ghUrl = "https://api.githubcopilot.test/mcp/";
+  await store.upsertMcpServer({
+    id: "gh-static",
+    name: "GitHub",
+    transport: "http",
+    url: ghUrl,
+    headers: {},
+    oauthClientId: "Iv23liTestClient",
+    oauthCallbackPort: pinnedPort,
+    enabled: true,
+  });
+  const [ghPublic] = await store.listMcpServers();
+  assert.equal(ghPublic.oauthCallbackPort, pinnedPort);
+  const ghBinding = await store.getMcpAuthBinding("gh-static");
+  assert.equal(ghBinding.oauthCallbackPort, pinnedPort);
+
+  let observedRedirectUri = "";
+  const ghFetch: typeof fetch = async (address, init) => {
+    const url = String(address);
+    if (url === ghUrl) return new Response("Unauthorized", { status: 401 });
+    if (url === "https://api.githubcopilot.test/.well-known/oauth-protected-resource/mcp/") {
+      return Response.json({
+        resource: ghUrl,
+        authorization_servers: ["https://github.test/login/oauth"],
+        scopes_supported: ["repo"],
+      });
+    }
+    if (url === "https://github.test/.well-known/oauth-authorization-server/login/oauth") {
+      return Response.json({
+        issuer: "https://github.test/login/oauth",
+        authorization_endpoint: "https://github.test/login/oauth/authorize",
+        token_endpoint: "https://github.test/login/oauth/access_token",
+        code_challenge_methods_supported: ["S256"],
+      });
+    }
+    if (url === "https://github.test/login/oauth/access_token") {
+      const body = new URLSearchParams(String(init?.body));
+      assert.equal(body.get("redirect_uri"), `http://127.0.0.1:${pinnedPort}/oauth/callback`);
+      return Response.json({ access_token: "gho_test_token", token_type: "bearer" });
+    }
+    return new Response("not found", { status: 404 });
+  };
+  const ghManager = new PluginAuthWindowManager({
+    getParentWindow: () => null,
+    fetchImpl: ghFetch,
+    openExternal: async (url) => {
+      const auth = new URL(url);
+      observedRedirectUri = auth.searchParams.get("redirect_uri")!;
+      const cb = new URL(observedRedirectUri);
+      cb.search = new URLSearchParams({ code: "gh-code", state: auth.searchParams.get("state")! }).toString();
+      const cbRes = await fetch(cb);
+      assert.equal(cbRes.status, 200);
+      await cbRes.text();
+    },
+    saveMcpToken: (id, grant, b) => store.setMcpOAuthGrant(id, grant, b),
+    probeAuth: async ({ pluginKey }) => ({ pluginKey, state: "ready" }),
+    onAuthChanged: () => {},
+  });
+  t.after(() => ghManager.dispose());
+  const ghRes = await ghManager.openLoginAndMonitor(
+    {
+      title: "GitHub",
+      pluginKey: "mcp:gh-static",
+      targetKind: "mcp_oauth",
+      mcpServerId: "gh-static",
+      mcpUrl: ghUrl,
+      openExternal: true,
+    },
+    ghBinding
+  );
+  assert.equal(ghRes.ok, true, ghRes.error);
+  assert.equal(observedRedirectUri, `http://127.0.0.1:${pinnedPort}/oauth/callback`);
+
+  // Clearing oauthCallbackPort removes it cleanly
+  await store.upsertMcpServer({ ...ghPublic, oauthCallbackPort: null });
+  assert.equal((await store.listMcpServers())[0].oauthCallbackPort, undefined);
+
+  // 5. Stdio MCP missing env vars guard
+  assert.deepEqual(findMissingStdioEnvKeys({ YUQUE_TOKEN: "", GITEE_ACCESS_TOKEN: "   ", OK: "1" }), [
+    "YUQUE_TOKEN",
+    "GITEE_ACCESS_TOKEN",
+  ]);
+  assert.deepEqual(findMissingStdioEnvKeys({ OK: "1" }), []);
 });

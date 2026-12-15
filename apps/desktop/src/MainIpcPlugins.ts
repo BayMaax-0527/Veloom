@@ -36,7 +36,11 @@ import {
   codexLoginConfirmed,
   registerMarketplaceMcp,
 } from "./MarketplaceActions.js";
-import { PluginAuthWindowManager, probeHttpMcpAuthState } from "./PluginAuthWindow.js";
+import {
+  findMissingStdioEnvKeys,
+  PluginAuthWindowManager,
+  probeHttpMcpAuthState,
+} from "./PluginAuthWindow.js";
 import {
   aggregateMarketplaceCatalog,
   loadMoreOfficialMcpRegistry,
@@ -267,6 +271,7 @@ export function registerPluginsIpc(rt: MainRuntime): void {
     targetKind: "mcp_oauth" | "codex_plugin" | "agy_plugin" | "cli";
     mcpServerId?: string;
     mcpUrl?: string;
+    authOptional?: boolean;
     cliCommand?: string;
     cliVersionArgs?: string[];
     cliProfile?: string;
@@ -306,7 +311,17 @@ export function registerPluginsIpc(rt: MainRuntime): void {
           target,
           tested,
           fetchImpl: electronFetch,
+          authOptional: input.authOptional,
         });
+      }
+      const missingEnvKeys = findMissingStdioEnvKeys(target.env);
+      if (missingEnvKeys.length > 0) {
+        return {
+          pluginKey: input.pluginKey,
+          state: "needs_config",
+          missingConfigKeys: missingEnvKeys,
+          detail: `请先在「配置」中填写必填环境变量：${missingEnvKeys.join("、")}`,
+        };
       }
       const tested = await testMcpConnection(target, electronFetch);
       return tested.ok
@@ -721,6 +736,7 @@ export function registerPluginsIpc(rt: MainRuntime): void {
                   pluginKey: item.id,
                   targetKind: "mcp_oauth",
                   mcpServerId: server.id,
+                  authOptional: spec.kind === "mcp_http" && spec.authRequired === false,
                 }).catch(
                   (error): PluginAuthProbeResult => ({
                     pluginKey: item.id,

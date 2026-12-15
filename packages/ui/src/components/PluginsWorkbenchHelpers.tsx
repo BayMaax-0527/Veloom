@@ -184,11 +184,15 @@ export function computeActiveFlatItems(
 
 export async function probeInstalledPluginAuth(entry: InstalledPluginEntry): Promise<PluginAuthProbeResult> {
   if (entry.mcpServer) {
+    const authOptional =
+      entry.marketplaceItem?.installSpec.kind === "mcp_http" &&
+      entry.marketplaceItem.installSpec.authRequired === false;
     return window.veloom.extensions.probePluginAuth({
       pluginKey: entry.key,
       targetKind: "mcp_oauth",
       mcpServerId: entry.mcpServer.id,
       mcpUrl: entry.mcpServer.url,
+      ...(authOptional ? { authOptional: true } : {}),
     });
   }
   if (entry.sourceKind === "codex") {

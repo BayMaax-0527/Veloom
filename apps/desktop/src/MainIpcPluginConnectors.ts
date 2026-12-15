@@ -22,6 +22,7 @@ export function registerPluginConnectorAuthIpc(
     targetKind: "mcp_oauth" | "codex_plugin" | "agy_plugin" | "cli";
     mcpServerId?: string;
     mcpUrl?: string;
+    authOptional?: boolean;
     cliCommand?: string;
     cliVersionArgs?: string[];
     cliProfile?: string;
