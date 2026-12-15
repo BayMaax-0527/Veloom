@@ -170,7 +170,7 @@
   background: var(--vl-subtle);
 }
 
-/* Right workbench pane inside .vl-workbench (spans full height so tab strip sits in 48px top chrome) */
+/* Right workbench pane inside .vl-workbench (spans full height so tab strip sits in 40px top chrome) */
 .right-pane {
   grid-column: 2;
   grid-row: 1 / -1;

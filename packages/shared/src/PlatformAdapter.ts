@@ -56,7 +56,7 @@ export function createPlatformAdapter(
     supportsTrafficLights: isMac,
     supportsLoginItemSettings: isMac || isWindows,
     titleBarStyle: isMac ? "hiddenInset" : "default",
-    trafficLightPosition: isMac ? { x: 16, y: 18 } : undefined,
+    trafficLightPosition: isMac ? { x: 16, y: 14 } : undefined,
     needsWindowIcon: !isMac,
 
     extraSystemBinDirs(): string[] {

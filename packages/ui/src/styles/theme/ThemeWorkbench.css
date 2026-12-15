@@ -164,7 +164,7 @@
   top: 0;
   left: 0;
   right: 0;
-  height: 14px;
+  height: 12px;
   background: linear-gradient(180deg, var(--vl-bg) 0%, transparent 100%);
   pointer-events: none;
   z-index: var(--vl-z-above);
@@ -177,7 +177,7 @@
   overflow-y: auto;
   overscroll-behavior-y: none;
   scrollbar-gutter: stable both-edges;
-  padding: 16px calc(var(--vl-composer-side-clearance, 16px) + 16px - var(--vl-scrollbar-width, 8px)) 24px;
+  padding: 12px calc(var(--vl-composer-side-clearance, 16px) + 16px - var(--vl-scrollbar-width, 8px)) 24px;
   container-type: inline-size;
 }
 

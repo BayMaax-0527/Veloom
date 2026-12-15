@@ -24,7 +24,7 @@
   user-select: none !important;
 }
 
-/* Unified 48px Frameless Titlebar */
+/* Unified 40px Frameless Titlebar */
 .vl-window-chrome {
   grid-column: 1 / -1;
   grid-row: 1;
