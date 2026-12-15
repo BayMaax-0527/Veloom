@@ -26,6 +26,7 @@ interface Props {
   askLabel?: string;
   onBack?: () => void;
   fileActions?: React.ReactNode;
+  extraToolbarItems?: ToolbarActionItem[];
   onAskHere?: () => void;
   onRangeSelected: (anchor: { range: string; previewText: string } | null) => void;
   onAskAiForRange: (promptText: string) => void;
@@ -131,6 +132,7 @@ function SpreadsheetGrid({
   askLabel = "询问 AI",
   onBack,
   fileActions,
+  extraToolbarItems,
   onAskHere,
   onRangeSelected,
   onAskAiForRange,
@@ -279,6 +281,7 @@ function SpreadsheetGrid({
   const totalBodyRows = Math.max(0, sheet.totalRows - (hasHeader ? 1 : 0));
 
   const toolbarItems: ToolbarActionItem[] = [
+    ...(extraToolbarItems ?? []),
     ...(onAskHere
       ? [
           {

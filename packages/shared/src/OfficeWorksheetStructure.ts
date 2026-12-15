@@ -8,6 +8,7 @@ import {
 } from "./OfficeWorkbookPackage.js";
 
 type RowDeletion = { startRow: number; count: number };
+type RowInsertion = { insertBeforeRow: number; count: number };
 
 function remainingRange(ref: string, deletion: RowDeletion): string | undefined {
   // Whole-column ranges like A:A or $B:$D are unaffected by row deletions.
@@ -151,6 +152,85 @@ export async function deleteRows(
   book.changed(sheet.path);
 }
 
+function shiftedRangeForInsert(ref: string, insertion: RowInsertion): string {
+  if (/^\$?[A-Z]+(?::\$?[A-Z]+)?$/i.test(ref)) return ref;
+  const rowOnly = /^(\$?)(\d+)(?::(\$?)(\d+))?$/.exec(ref);
+  if (rowOnly) {
+    const top = Number(rowOnly[2]);
+    const bottom = Number(rowOnly[4] ?? rowOnly[2]);
+    const newTop = top >= insertion.insertBeforeRow ? top + insertion.count : top;
+    const newBottom = bottom >= insertion.insertBeforeRow ? bottom + insertion.count : bottom;
+    return `${rowOnly[1]}${newTop}${rowOnly[4] !== undefined ? `:${rowOnly[3]}${newBottom}` : ""}`;
+  }
+  const parts = /^(\$?[A-Z]+\$?)(\d+)(?::(\$?[A-Z]+\$?)(\d+))?$/i.exec(ref);
+  if (!parts) throw new Error(`无法安全调整区域 ${ref}`);
+  const top = Number(parts[2]);
+  const bottom = Number(parts[4] ?? parts[2]);
+  const newTop = top >= insertion.insertBeforeRow ? top + insertion.count : top;
+  const newBottom = bottom >= insertion.insertBeforeRow ? bottom + insertion.count : bottom;
+  return parts[1] + newTop + (parts[3] ? ":" + parts[3] + newBottom : "");
+}
+
+function adjustRangesForInsert(root: Element, name: string, attr: string, insertion: RowInsertion): void {
+  for (const node of elements(root, name)) {
+    const ref = node.getAttribute(attr);
+    if (!ref) continue;
+    const result = ref
+      .trim()
+      .split(/\s+/)
+      .map((part) => shiftedRangeForInsert(part, insertion))
+      .filter(Boolean)
+      .join(" ");
+    if (result) node.setAttribute(attr, result);
+  }
+}
+
+export async function insertRows(
+  book: OfficeWorkbookPackage,
+  sheet: SheetPart,
+  insertion: RowInsertion
+): Promise<void> {
+  const root = await book.xml(sheet.path);
+  for (const tablePart of elements(root, "tablePart")) {
+    const path = await book.relatedPart(sheet.path, tablePart);
+    const table = await book.xml(path);
+    const oldRef = table.getAttribute("ref");
+    if (!oldRef) continue;
+    const newRef = shiftedRangeForInsert(oldRef, insertion);
+    if (oldRef !== newRef) {
+      table.setAttribute("ref", newRef);
+      for (const name of ["autoFilter", "sortState", "sortCondition"]) {
+        adjustRangesForInsert(table, name, "ref", insertion);
+      }
+      book.changed(path);
+    }
+  }
+  for (const name of ["mergeCell", "autoFilter", "sortState", "sortCondition", "hyperlink"]) {
+    adjustRangesForInsert(root, name, "ref", insertion);
+  }
+  for (const name of ["conditionalFormatting", "dataValidation", "ignoredError", "protectedRange"]) {
+    adjustRangesForInsert(root, name, "sqref", insertion);
+  }
+  const dimension = children(root, "dimension")[0];
+  const dimRef = dimension?.getAttribute("ref");
+  if (dimension && dimRef) {
+    dimension.setAttribute("ref", shiftedRangeForInsert(dimRef, insertion));
+  }
+  let runningRow = 0;
+  for (const row of children(children(root, "sheetData")[0], "row")) {
+    const number = Number(row.getAttribute("r") || runningRow + 1);
+    runningRow = number;
+    if (number < insertion.insertBeforeRow) continue;
+    const newRow = String(number + insertion.count);
+    row.setAttribute("r", newRow);
+    for (const cell of children(row, "c")) {
+      const rAttr = cell.getAttribute("r");
+      if (rAttr) cell.setAttribute("r", rAttr.replace(/\d+$/, newRow));
+    }
+  }
+  book.changed(sheet.path);
+}
+
 function adjustPrintRanges(definition: Element, target: string, change: StructureChange): void {
   // ExcelJS treats these two built-in names as worksheet page setup.
   // The list can quote worksheet names that themselves contain commas or apostrophes.
@@ -182,10 +262,16 @@ function adjustPrintRanges(definition: Element, target: string, change: Structur
         .split(":")
         .map((row) => "A" + row)
         .join(":");
-      const moved = remainingRange(withColumn, change);
+      const moved =
+        "insertBeforeRow" in change
+          ? shiftedRangeForInsert(withColumn, change)
+          : remainingRange(withColumn, change);
       if (moved) output.push(prefix + moved.replaceAll("A", ""));
     } else {
-      const moved = remainingRange(coordinates, change);
+      const moved =
+        "insertBeforeRow" in change
+          ? shiftedRangeForInsert(coordinates, change)
+          : remainingRange(coordinates, change);
       if (moved) output.push(prefix + moved);
     }
   }

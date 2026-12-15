@@ -9,6 +9,7 @@ import { type Personal, personalSchema } from "./Snapshot.js";
 import { dutyGroups, dutyTitle, manualMatches } from "./DutyIdentity.js";
 import { compareTiming, proposalTiming } from "./DutyTiming.js";
 import { occupiedProposals } from "./Brief.js";
+import { Documents } from "./Documents.js";
 
 const id = z.string().min(1).max(256);
 const date = z
@@ -113,11 +114,19 @@ function suggestion(doc: CoreDocument, group: CoreProposal[], due: number) {
   return view;
 }
 
-export function listTasks(
+function isPureTodoGroup(group: readonly CoreProposal[]): boolean {
+  return group.length > 0 && group.every((p) => p.kind === "todo");
+}
+
+function buildSuggestionEntries(
   journal: Journal,
   documents: CoreDocument[],
   withheld?: ReadonlySet<string>
-): LoomActionItem[] {
+): {
+  manual: LoomActionItem[];
+  suggestions: LoomActionItem[];
+  pureReminderSiblings: Map<string, Set<string>>;
+} {
   const manual = journal.db
     .items<Personal>("SELECT data FROM personal ORDER BY rowid DESC")
     .filter((r) => r.status !== "deleted")
@@ -126,7 +135,27 @@ export function listTasks(
   const occupied = withheld ? undefined : occupiedProposals(journal);
   const active = documents.filter((d) => d.status === "current" && windowState(d, now) === "current");
   const existing = manual.length ? manualMatches(journal.db, active) : new Set<string>();
-  const suggestions = active
+  const aiTodoStates = new Map<string, { status: "completed_manually" | "dismissed"; updatedAt: string }>();
+  for (const row of journal.db.sql
+    .prepare("SELECT subject, result FROM work WHERE stage='ai_todo_state'")
+    .all()) {
+    try {
+      const parsed = JSON.parse(String(row.result)) as {
+        status?: "completed_manually" | "dismissed" | "pending";
+        updatedAt?: string;
+      };
+      if (parsed.status === "completed_manually" || parsed.status === "dismissed") {
+        aiTodoStates.set(String(row.subject), {
+          status: parsed.status,
+          updatedAt: parsed.updatedAt ?? iso(now),
+        });
+      }
+    } catch {
+      // ignore malformed state entry
+    }
+  }
+
+  const rawSuggestions = active
     .flatMap((d) =>
       dutyGroups(
         d.proposals.filter(
@@ -138,17 +167,113 @@ export function listTasks(
         )
       ).map((group) => ({ d, group, slot: proposalTiming(d, group[0]) }))
     )
-    .sort((a, b) => compareTiming(a.slot, b.slot))
-    .map(({ d, group, slot }) => suggestion(d, group, slot.due));
+    .sort((a, b) => compareTiming(a.slot, b.slot));
+
+  const seenCommitments = new Map<
+    string,
+    { view: LoomActionItem; pureReminder: boolean; siblingIds: Set<string> }
+  >();
+  const pureReminderSiblings = new Map<string, Set<string>>();
+  const suggestions: LoomActionItem[] = [];
+  for (const { d, group, slot } of rawSuggestions) {
+    const view = suggestion(d, group, slot.due);
+    const pureReminder = isPureTodoGroup(group);
+    const savedState = pureReminder ? aiTodoStates.get(view.actionId) : undefined;
+    if (savedState) {
+      view.status = savedState.status;
+      view.updatedAt = savedState.updatedAt;
+    }
+    const dedupeKey = selfCommitmentIdentity(d, group);
+    if (dedupeKey) {
+      const prev = seenCommitments.get(dedupeKey);
+      if (prev) {
+        prev.view.evidenceVersionIds = [
+          ...new Set([...prev.view.evidenceVersionIds, ...view.evidenceVersionIds]),
+        ];
+        prev.view.reasoningView.risks = [
+          ...new Set([...prev.view.reasoningView.risks, ...view.reasoningView.risks]),
+        ];
+        prev.pureReminder = prev.pureReminder && pureReminder;
+        prev.siblingIds.add(view.actionId);
+        if (prev.pureReminder && view.status !== "pending" && prev.view.status === "pending") {
+          prev.view.status = view.status;
+          prev.view.updatedAt = view.updatedAt;
+        }
+        if (!prev.pureReminder) {
+          prev.view.status = "pending";
+          for (const id of prev.siblingIds) pureReminderSiblings.delete(id);
+        } else {
+          for (const id of prev.siblingIds) pureReminderSiblings.set(id, prev.siblingIds);
+        }
+        continue;
+      }
+      const siblingIds = new Set<string>([view.actionId]);
+      seenCommitments.set(dedupeKey, { view, pureReminder, siblingIds });
+      if (pureReminder) pureReminderSiblings.set(view.actionId, siblingIds);
+    } else if (pureReminder) {
+      pureReminderSiblings.set(view.actionId, new Set([view.actionId]));
+    }
+    suggestions.push(view);
+  }
+  return { manual, suggestions, pureReminderSiblings };
+}
+
+export function listTasks(
+  journal: Journal,
+  documents: CoreDocument[],
+  withheld?: ReadonlySet<string>
+): LoomActionItem[] {
+  const { manual, suggestions } = buildSuggestionEntries(journal, documents, withheld);
   return [...suggestions, ...manual];
 }
 
-/** The manual task commands can never mutate a generated suggestion or create an execution grant. */
+function selfCommitmentIdentity(doc: CoreDocument, group: readonly CoreProposal[]): string | null {
+  const refIds = new Set(group.flatMap((p) => p.refs));
+  const commitmentRefs = doc.evidence.filter(
+    (e) =>
+      refIds.has(e.id) && e.type === "request" && (e.attribute === "本人承诺" || e.origin.startsWith("hand:"))
+  );
+  if (commitmentRefs.length !== 1) return null;
+  const e = commitmentRefs[0];
+  if (!e) return null;
+  const normVal = e.value.normalize("NFKC").toLowerCase().replace(/\s+/g, "");
+  if (!normVal) return null;
+  return e.origin.startsWith("hand:")
+    ? key("self-commit-hand", doc.domain, e.origin, normVal)
+    : key("self-commit-src", doc.domain, e.source, e.origin, e.start, e.end, normVal);
+}
+
+/** The manual task commands can never mutate a generated draft/decision/plan or create an execution grant. */
 export function changeTask(journal: Journal, input: unknown) {
   const action = command.parse(input);
   const { db } = journal;
   return db.tx(() => {
     const now = iso(journal.now());
+    if (action.op === "complete" || action.op === "reopen" || action.op === "dismiss") {
+      const manualExisting = db.get<Personal>("SELECT data FROM personal WHERE id=?", action.actionId);
+      if (!manualExisting) {
+        const docs = new Documents(journal).list();
+        const { suggestions, pureReminderSiblings } = buildSuggestionEntries(journal, docs);
+        const siblings = pureReminderSiblings.get(action.actionId);
+        const targetAi = siblings
+          ? suggestions.find((t) => siblings.has(t.actionId) && t.origin === "ai" && t.actionKind === "todo")
+          : undefined;
+        if (targetAi && siblings) {
+          if (action.op === "reopen") {
+            for (const sid of siblings) {
+              db.run("DELETE FROM work WHERE stage='ai_todo_state' AND subject=?", sid);
+            }
+            return { ...targetAi, status: "pending" as const, updatedAt: now };
+          }
+          const nextStatus =
+            action.op === "complete" ? ("completed_manually" as const) : ("dismissed" as const);
+          for (const sid of siblings) {
+            db.remember("ai_todo_state", sid, "v1", { status: nextStatus, updatedAt: now });
+          }
+          return { ...targetAi, status: nextStatus, updatedAt: now };
+        }
+      }
+    }
     const item: Personal =
       action.op === "create"
         ? {

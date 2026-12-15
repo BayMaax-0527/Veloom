@@ -1,3 +1,5 @@
+import { formatIpcError } from "../app/ErrorMessages.js";
+import { tryGetVeloomClient } from "../services/VeloomClient.js";
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import {
@@ -15,6 +17,8 @@ import {
   X,
 } from "lucide-react";
 import type { CoreDocument, CoreProposal, EvidenceView } from "../../../shared/src/LoomCoreTypes.js";
+import { GLOBAL_LOOM_ID } from "../../../shared/src/LoomTypes.js";
+import { isOpenStatus } from "./TodoReviewHubHelpers.js";
 import { exportableProposal } from "../../../shared/src/LoomExport.js";
 import { redactionPreview, redactionSummary } from "../../../shared/src/LoomRedaction.js";
 import { unavailableDocument } from "./CoreDocumentAccess.js";
@@ -25,6 +29,7 @@ import { CoreLearning } from "./CoreLearning.js";
 import { priorityLabel } from "./CoreOverview.js";
 import { CoreProposalCard, type PreviewReview } from "./CoreProposalCard.js";
 import { FileMenuButton, type FileMenuItem } from "./FileActionMenu.js";
+import { useFloatingToast } from "./FloatingToast.js";
 import { isOutput, targetFor, type LoomCatalog, type Task } from "./LoomCatalog.js";
 import { CoreEvidenceDialog, sharedPassages } from "./LoomStarMapCanvas.js";
 import { useTodoCorrection } from "./MatterCorrection.js";
@@ -201,8 +206,14 @@ function ReviewTools({
 }) {
   const [pane, setPane] = useState<Pane>();
   const [source, inspect] = useState<ProofSelection>();
+  const [togglingTodo, setTogglingTodo] = useState(false);
+  const toast = useFloatingToast();
   const group = useRef<HTMLDivElement>(null);
   const doc = task.context;
+  const isPureAiReminder =
+    task.item.origin === "ai" &&
+    task.item.actionKind === "todo" &&
+    !task.proposals.some((prop) => prop.kind !== "todo");
   const correct = useTodoCorrection(task.item, p.id);
   const blocked = controls.busy || controls.saving;
   const disabled = blocked || controls.dirty;
@@ -336,6 +347,38 @@ function ReviewTools({
               onClick={controls.edit}
             >
               <Pencil size={15} />
+            </button>
+          )}
+          {isPureAiReminder && (
+            <button
+              type="button"
+              className="vl-capsule-pill vl-capsule-primary"
+              disabled={disabled || togglingTodo}
+              aria-busy={togglingTodo}
+              onClick={() => {
+                if (togglingTodo) return;
+                setTogglingTodo(true);
+                void (async () => {
+                  try {
+                    const client = tryGetVeloomClient();
+                    if (!client) throw new Error("无法连接本地服务");
+                    const openState = isOpenStatus(task.item.status);
+                    if (openState) {
+                      await client.loom2.completeActionManually(GLOBAL_LOOM_ID, task.item.actionId);
+                    } else {
+                      await client.loom2.reopenAction(task.item.actionId);
+                    }
+                    await onRefresh();
+                  } catch (err) {
+                    toast.error(formatIpcError(err, "更新待办状态失败"));
+                  } finally {
+                    setTogglingTodo(false);
+                  }
+                })();
+              }}
+            >
+              <Check size={15} />
+              {togglingTodo ? "更新中…" : isOpenStatus(task.item.status) ? "我已处理" : "重新打开"}
             </button>
           )}
           {catalog.canMakeReport(doc, p) && (

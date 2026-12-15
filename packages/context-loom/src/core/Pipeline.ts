@@ -8,6 +8,7 @@ import { recheckMatter } from "./MatterRecheck.js";
 import { reviewHint, reviewInput, reviewLookbacks, type LookbackRecord } from "./Lookback.js";
 import { reasoningEngine } from "./ModelScope.js";
 import type { CoreCall, CoreProposal, CoreStage } from "../../../shared/src/LoomCoreTypes.js";
+import { formatUserFacingLoomIssue } from "../../../shared/src/LoomIssueFormatter.js";
 import {
   check,
   date,
@@ -683,9 +684,20 @@ export class Pipeline {
       await this.decide(work);
       advance("S4");
       await this.preview(work);
-      return this.journal.finish(this.grant, this.issues, false, this.reviews, readIssues, this.comparisons);
+      return this.journal.finish(
+        this.grant,
+        this.issues.map(formatUserFacingLoomIssue),
+        false,
+        this.reviews,
+        readIssues,
+        this.comparisons
+      );
     } catch (error) {
-      return this.journal.finish(this.grant, [...this.issues, readableError(error)], true);
+      return this.journal.finish(
+        this.grant,
+        [...this.issues, readableError(error)].map(formatUserFacingLoomIssue),
+        true
+      );
     }
   }
 }

@@ -1,4 +1,5 @@
-export type StructureChange = { newName: string } | { startRow: number; count: number };
+export type StructureChange =
+  { newName: string } | { startRow: number; count: number } | { insertBeforeRow: number; count: number };
 
 // Only rewrite tokens whose A1 references can be resolved without evaluating Excel.
 // A range's unqualified second endpoint belongs to the same sheet as the first.
@@ -16,7 +17,11 @@ function assertCellAddress(column: string, row: string): void {
 }
 
 function adjustSingleRow(row: string, change: StructureChange): string {
-  if ("newName" in change || Number(row) < change.startRow) return row;
+  if ("newName" in change) return row;
+  if ("insertBeforeRow" in change) {
+    return Number(row) >= change.insertBeforeRow ? String(Number(row) + change.count) : row;
+  }
+  if (Number(row) < change.startRow) return row;
   if (Number(row) < change.startRow + change.count) throw new Error("引用的单元格将被删除");
   return String(Number(row) - change.count);
 }
@@ -28,6 +33,11 @@ function adjustRangeRows(startStr: string, endStr: string, change: StructureChan
   const reversed = a > b;
   const top = reversed ? b : a;
   const bottom = reversed ? a : b;
+  if ("insertBeforeRow" in change) {
+    const newTop = top >= change.insertBeforeRow ? top + change.count : top;
+    const newBottom = bottom >= change.insertBeforeRow ? bottom + change.count : bottom;
+    return reversed ? [String(newBottom), String(newTop)] : [String(newTop), String(newBottom)];
+  }
   const firstDeleted = change.startRow;
   const afterDeleted = firstDeleted + change.count;
   if (top >= firstDeleted && bottom < afterDeleted) {

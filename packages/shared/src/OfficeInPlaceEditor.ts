@@ -10,37 +10,53 @@ import {
   type ZipByteTracker,
 } from "./SafeOfficeZip.js";
 import { WorkbookStyles, WorksheetCells } from "./OfficeWorksheetCells.js";
-import { deleteRows, updateStructuralFormulas } from "./OfficeWorksheetStructure.js";
+import { deleteRows, insertRows, updateStructuralFormulas } from "./OfficeWorksheetStructure.js";
+export {
+  editPptxInPlace,
+  replaceTextInDrawingXml,
+  type PptxEditOp,
+  type PptxInPlaceEditResult,
+} from "./PptxInPlaceEditor.js";
 
 export type XlsxCellScalar = string | number | boolean | null;
 
 export type XlsxEditOp =
   | {
       op: "set_cell";
-      sheet: string;
+      sheet?: string;
       cell: string;
       value?: XlsxCellScalar;
       formula?: string;
     }
   | {
       op: "append_rows";
-      sheet: string;
+      sheet?: string;
+      rows: XlsxCellScalar[][];
+    }
+  | {
+      op: "insert_rows";
+      sheet?: string;
+      beforeRow?: number;
+      startRow?: number;
       rows: XlsxCellScalar[][];
     }
   | {
       op: "add_sheet";
-      sheet: string;
+      sheet?: string;
+      name?: string;
       headers?: string[];
       rows?: XlsxCellScalar[][];
     }
   | {
       op: "rename_sheet";
-      sheet: string;
-      newName: string;
+      sheet?: string;
+      from?: string;
+      newName?: string;
+      to?: string;
     }
   | {
       op: "delete_rows";
-      sheet: string;
+      sheet?: string;
       startRow: number;
       count?: number;
     };
@@ -122,7 +138,8 @@ async function editXlsxLocked(filePath: string, ops: XlsxEditOp[]): Promise<Xlsx
   for (const op of ops) {
     if (!op || typeof op !== "object") continue;
     if (op.op === "add_sheet") {
-      const name = sanitizeSheetName(String(op.sheet ?? ""));
+      const rawSheetName = op.sheet ?? op.name ?? "";
+      const name = sanitizeSheetName(String(rawSheetName));
       validateName(name);
       const sheet = await workbook.addSheet(name);
       const cells = await cellsOf(sheet);
@@ -134,15 +151,20 @@ async function editXlsxLocked(filePath: string, ops: XlsxEditOp[]): Promise<Xlsx
         op.headers.forEach((title, i) => cells.setHeader(row, i + 1, title, bold));
       }
       await cells.addRows(op.rows ?? [], styles, false);
+      cells.updateDimension();
       changedSheets.add(name);
       summaryParts.push(`新建工作表「${name}」`);
       continue;
     }
 
-    const sheet = workbook.sheets.find((s) => s.name === op.sheet);
+    const requestedSheetName =
+      op.op === "rename_sheet"
+        ? (op.sheet ?? op.from ?? workbook.sheets[0]?.name ?? "")
+        : (op.sheet ?? workbook.sheets[0]?.name ?? "");
+    const sheet = workbook.sheets.find((s) => s.name === requestedSheetName);
     if (!sheet)
       throw new Error(
-        `未找到工作表「${op.sheet}」（当前工作表：${workbook.sheets.map((s) => s.name).join("、") || "无"}）`
+        `未找到工作表「${requestedSheetName}」（当前工作表：${workbook.sheets.map((s) => s.name).join("、") || "无"}）`
       );
     if (op.op === "set_cell" || op.op === "append_rows") {
       const cells = await cellsOf(sheet);
@@ -159,8 +181,24 @@ async function editXlsxLocked(filePath: string, ops: XlsxEditOp[]): Promise<Xlsx
       }
       cells.updateDimension();
       workbook.changed(sheet.path);
+    } else if (op.op === "insert_rows") {
+      if (!Array.isArray(op.rows) || !op.rows.length) continue;
+      const beforeRow = Math.floor(Number(op.beforeRow ?? op.startRow));
+      if (!Number.isSafeInteger(beforeRow) || beforeRow < 1) {
+        throw new Error("insert_rows 需要有效的 1-based beforeRow");
+      }
+      const count = op.rows.length;
+      await updateStructuralFormulas(workbook, sheet, { insertBeforeRow: beforeRow, count });
+      await insertRows(workbook, sheet, { insertBeforeRow: beforeRow, count });
+      sheets.delete(sheet);
+      const cells = await cellsOf(sheet);
+      await cells.writeRowsAt(beforeRow, op.rows, styles);
+      cells.updateDimension();
+      workbook.changed(sheet.path);
+      summaryParts.push(`${sheet.name} 在第 ${beforeRow} 行前插入 ${count} 行`);
     } else if (op.op === "rename_sheet") {
-      const name = sanitizeSheetName(String(op.newName ?? ""));
+      const rawNewName = op.newName ?? op.to ?? "";
+      const name = sanitizeSheetName(String(rawNewName));
       validateName(name, sheet.entry);
       summaryParts.push(`重命名「${sheet.name}」→「${name}」`);
       if (sheet.name !== name) {
@@ -210,6 +248,7 @@ export type DocxEditOp =
       op: "append_paragraph";
       text: string;
       headingLevel?: 1 | 2 | 3;
+      heading?: 1 | 2 | 3 | "h1" | "h2" | "h3" | "H1" | "H2" | "H3" | "Heading1" | "Heading2" | "Heading3";
     };
 
 export interface DocxInPlaceEditResult {
@@ -517,7 +556,17 @@ async function editDocxLocked(filePath: string, ops: DocxEditOp[]): Promise<Docx
       const text = String(op.text ?? "");
       if (!text.trim()) continue;
       const docXml = xmlCache.get("word/document.xml")!;
-      const paraXml = buildWordParagraphXml(text, op.headingLevel);
+      const resolvedHeading = (() => {
+        if (op.headingLevel === 1 || op.headingLevel === 2 || op.headingLevel === 3) return op.headingLevel;
+        const rawH = op.heading;
+        if (rawH === 1 || rawH === 2 || rawH === 3) return rawH;
+        if (typeof rawH === "string") {
+          const m = /^(?:h|heading\s*)([123])$/i.exec(rawH.trim());
+          if (m) return Number(m[1]) as 1 | 2 | 3;
+        }
+        return undefined;
+      })();
+      const paraXml = buildWordParagraphXml(text, resolvedHeading);
       const bodyCloseIdx = docXml.lastIndexOf("</w:body>");
       if (bodyCloseIdx < 0) {
         throw new Error("word/document.xml 缺少 </w:body> 结束标签");

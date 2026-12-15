@@ -238,6 +238,7 @@ export async function writeNarrative(
   for (const part of draft.parts) {
     if (
       part.pattern ||
+      (!part.needsSynthesis && part.text.includes("在不同来源中存在口径差异：")) ||
       part.refs.length > 24 ||
       protectedKeys.has(part.key) ||
       prior.hidden.has(part.key) ||

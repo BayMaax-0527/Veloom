@@ -53,7 +53,9 @@ export function SettingsDataStorageSection({
     intervalDays: 7 as const,
     maxCopies: 5,
     lastBackupAt: null,
+    conversationScope: "loom_only" as const,
   };
+  const conversationScope = autoBackup.conversationScope ?? "loom_only";
 
   const refreshStorage = useCallback(async () => {
     setLoadingStorage(true);
@@ -230,12 +232,42 @@ export function SettingsDataStorageSection({
       <section className="vl-settings-section">
         <header>
           <h3>定时自动备份与脱敏导出</h3>
-          <p>
-            备份会移除配置中的 API 密钥、邮箱密码、OAuth
-            令牌与私有日历地址。收集箱原件、脉络正文与手改内容仍可能含敏感信息，请谨慎保管。
+          <p className="vl-settings-section-note">
+            备份会自动移除配置中的 API 密钥、邮箱密码、OAuth
+            令牌与私有日历地址；收集箱原件、脉络正文、手改内容及纳入范围的对话与附图仍可能含敏感信息，请妥善保管备份包。
           </p>
         </header>
         <div className="vl-settings-list">
+          <div className="vl-settings-row">
+            <div>
+              <div className="vl-setting-label">备份包纳入对话与附图范围</div>
+              <p>
+                {conversationScope === "all"
+                  ? `导出全部对话历史与消息附图（当前共 ${storage?.sessionCount ?? 0} 个会话）。`
+                  : conversationScope === "none"
+                    ? "仅备份配置、脉络文档、收集箱与定时规则，不将任何聊天会话与对话图片打入备份包。"
+                    : `仅导出已开启「脉络引用」的会话及其消息与附图（当前 ${storage?.loomSessionCount ?? 0} / ${storage?.sessionCount ?? 0} 个会话）。`}
+              </p>
+            </div>
+            <div className="vl-segmented" role="tablist" aria-label="备份包含对话范围">
+              {[
+                { label: "仅脉络引用对话", value: "loom_only" as const },
+                { label: "全部对话", value: "all" as const },
+                { label: "不含对话", value: "none" as const },
+              ].map((opt) => (
+                <button
+                  key={opt.value}
+                  type="button"
+                  role="tab"
+                  aria-selected={conversationScope === opt.value}
+                  className="vl-segmented-tab"
+                  onClick={() => void onUpdatePreferences({ autoBackup: { conversationScope: opt.value } })}
+                >
+                  <span>{opt.label}</span>
+                </button>
+              ))}
+            </div>
+          </div>
           <div className="vl-settings-row">
             <div>
               <div className="vl-setting-label">启用本地定时脱敏备份</div>
@@ -314,7 +346,7 @@ export function SettingsDataStorageSection({
             <div>
               <div className="vl-setting-label">手动导出 / 恢复脱敏备份包</div>
               <p>
-                包含配置、项目映射、允许保留的新版脉络记录、收集箱、定时规则与技能。恢复后需重新选择脉络来源，核实依据后才能查看相应历史。
+                包含配置、项目映射、按上方范围纳入的对话记录、脉络记忆、收集箱、定时规则与技能。恢复后可直接查阅已备份的历史与脉络参考摘要；如需继续自动采集或受控外发，请重新核实外部来源授权并补齐模型密钥。
               </p>
             </div>
             <div style={{ display: "flex", gap: 8 }}>
@@ -350,9 +382,10 @@ export function SettingsDataStorageSection({
                     .restoreBackup()
                     .then((res) => {
                       if (res.canceled) return;
+                      if (res.ok) void refreshStorage();
                       onNotice?.(
                         res.ok
-                          ? `已从备份恢复 ${res.restoredFiles ?? 0} 个文件。${res.notice ?? "建议重启应用确保全部配置生效。"}`
+                          ? `已从备份恢复 ${res.restoredFiles ?? 0} 个文件。${res.notice ?? "界面状态已自动刷新；如使用直连 API 模型，请前往「模型与引擎」补齐密钥。"}`
                           : res.error || "恢复失败"
                       );
                     })

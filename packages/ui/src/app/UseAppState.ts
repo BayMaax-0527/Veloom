@@ -3,7 +3,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { insertWelcomePrompt } from "../components/ChatWelcomeLaunchpadModel.js";
 import { pushFloatingToast } from "../components/FloatingToast.js";
 import type {
-  CanvasDraftRecord,
   ConversationOrganization,
   MessageRecord,
   ProjectRecord,
@@ -17,14 +16,18 @@ import {
   DEFAULT_ORG,
   FALLBACK_PROVIDER_LABELS,
   addReference,
-  buildInlineAiStatusMap,
   resolveProviderDisplayLabel,
   type AppNavTab,
-  type InlineAiTaskState,
 } from "./AppTypes.js";
 import { useAppKeyboardShortcuts } from "./UseAppKeyboardShortcuts.js";
 import { useAppNavigation } from "./UseAppNavigation.js";
 import { useAppPreferences } from "./UseAppPreferences.js";
+import {
+  syncAppStateAfterRestore,
+  useInlineAiStatusSummary,
+  useProjectDraftState,
+  useWorkspaceSessionSync,
+} from "./UseAppRestoreSync.js";
 import { useChatActions } from "./UseChatActions.js";
 import { useChatSessionMemory, useChatText } from "./UseChatSessionMemory.js";
 import { useChatScroll } from "./UseChatScroll.js";
@@ -35,7 +38,7 @@ import { useMatterDrafts } from "./UseMatterDrafts.js";
 import { useOverlayModals, useQuickChatDropHandler } from "./UseOverlayModals.js";
 import { useRightPaneHandlers, useRightPaneState } from "./UseRightPaneState.js";
 import { useWorkspaceBootstrap } from "./UseWorkspaceBootstrap.js";
-import { loadPersistedWorkspace, patchPersistedWorkspace } from "./WorkspaceSessionStorage.js";
+import { loadPersistedWorkspace } from "./WorkspaceSessionStorage.js";
 
 export function useAppState() {
   const [navTab, selectTab] = useState<AppNavTab>(() => loadPersistedWorkspace().navTab ?? "chat");
@@ -62,8 +65,6 @@ export function useAppState() {
   const [messageTarget, setMessageTarget] = useState<{ sessionId: string; id: string; query: string } | null>(
     null
   );
-  const [drafts, setDrafts] = useState<CanvasDraftRecord[]>([]);
-  const [inlineAiTasksByFile, setInlineAiTasksByFile] = useState<Record<string, InlineAiTaskState>>({});
 
   const [draftProviderId, setDraftProviderId] = useState<ProviderId>("antigravity");
   const [draftModelId, setDraftModelId] = useState<string | null>(null);
@@ -84,21 +85,23 @@ export function useAppState() {
     setDraftModeId(prefs.preferences.defaultModesByProvider?.[draftProviderId] ?? null);
   }, [draftProviderId, prefs.preferences.defaultModesByProvider]);
 
-  const { input, edit: setInput, restore: restoreText } = useChatText(activeProjectId, activeSessionId);
+  const {
+    input,
+    edit: setInput,
+    restore: restoreText,
+    scopeKey: draftScopeKey,
+    readByScope: readScopedDraft,
+    writeByScope: writeScopedDraft,
+  } = useChatText(activeProjectId, activeSessionId);
   const {
     input: actualQuickInput,
     edit: updateQuickInput,
     restore: restoreQuickText,
+    scopeKey: quickDraftScopeKey,
+    readByScope: readQuickScopedDraft,
+    writeByScope: writeQuickScopedDraft,
   } = useChatText(activeProjectId, activeSessionId, true);
   const rightPane = useRightPaneState(activeProjectId);
-
-  useEffect(() => {
-    patchPersistedWorkspace({ navTab });
-  }, [navTab]);
-
-  useEffect(() => {
-    if (activeProjectId) patchPersistedWorkspace({ lastProjectId: activeProjectId });
-  }, [activeProjectId]);
 
   const pendingJumpSessionIdRef = useRef<string | null>(null);
   const pendingJumpScheduleTaskIdRef = useRef<string | null>(null);
@@ -115,24 +118,7 @@ export function useAppState() {
   const activeProjectPathRef = useRef(activeProjectPath);
   activeProjectPathRef.current = activeProjectPath;
 
-  const lastActiveSessionRef = useRef<SessionRecord | null>(null);
-  const activeSession = useMemo(() => {
-    const matched = sessions.find((s) => s.id === activeSessionId) ?? null;
-    if (matched) {
-      lastActiveSessionRef.current = matched;
-      return matched;
-    }
-    if (activeSessionId && lastActiveSessionRef.current?.id === activeSessionId) {
-      return lastActiveSessionRef.current;
-    }
-    if (!activeSessionId) lastActiveSessionRef.current = null;
-    return null;
-  }, [sessions, activeSessionId]);
-  useEffect(() => {
-    if (activeProjectId && activeSessionId && activeSession?.projectId === activeProjectId) {
-      patchPersistedWorkspace({ projectSession: { projectId: activeProjectId, sessionId: activeSessionId } });
-    }
-  }, [activeProjectId, activeSessionId, activeSession?.projectId]);
+  const activeSession = useWorkspaceSessionSync(navTab, activeProjectId, activeSessionId, sessions);
   const currentProviderId: ProviderId = activeSession?.providerId ?? draftProviderId;
   const currentModelId: string | null = activeSession ? activeSession.modelId : draftModelId;
   const currentThoughtLevel: string | null = activeSession ? activeSession.thoughtLevel : draftThoughtLevel;
@@ -145,12 +131,8 @@ export function useAppState() {
     pushFloatingToast(msg);
   }, []);
 
-  const refreshDrafts = useCallback(async () => {
-    const root = activeProjectPathRef.current;
-    if (!root) return;
-    const list = await window.veloom.files.listDrafts(root);
-    if (activeProjectPathRef.current === root) setDrafts(list);
-  }, []);
+  const { drafts, setDrafts, inlineAiTasksByFile, setInlineAiTasksByFile, refreshDrafts, thisProjectDrafts } =
+    useProjectDraftState(activeProjectPath, activeProjectPathRef);
 
   const ext = useExtensionsState({ activeProjectPath, activeProjectPathRef, navTab });
 
@@ -200,6 +182,8 @@ export function useAppState() {
     [updateQuickInput, quickSuggestion, dismissQuick]
   );
 
+  const handleAppStateRestoredRef = useRef<() => void>(() => {});
+
   const stream = useChatStreamEvents({
     activeProjectId,
     activeSessionId,
@@ -212,6 +196,7 @@ export function useAppState() {
     refreshDrafts,
     refreshLoomOverview: loom.refreshLoomOverview,
     reloadExtensions: ext.reloadExtensions,
+    onAppStateRestored: () => handleAppStateRestoredRef.current(),
     setDrafts,
     setShowRightPane: rightPane.setShowRightPane,
     setSystemTheme: prefs.setSystemTheme,
@@ -223,10 +208,6 @@ export function useAppState() {
     setInlineAiTasksByFile,
     setErrorText,
   });
-
-  useEffect(() => {
-    void window.veloom.quickInbox?.setActiveProject(activeProjectId).catch(() => {});
-  }, [activeProjectId]);
 
   const {
     activeLiveTurn,
@@ -424,6 +405,7 @@ export function useAppState() {
     searchQuery,
     setSearchQuery,
     pendingJumpSessionIdRef,
+    messages,
     setMessages,
     currentProviderId,
     currentModelId,
@@ -488,6 +470,27 @@ export function useAppState() {
     composerByProject: nav.composerByProject,
   });
 
+  handleAppStateRestoredRef.current = () => {
+    void syncAppStateAfterRestore({
+      activeProjectId,
+      activeSessionRef,
+      searchQueryRef,
+      setPreferences: prefs.setPreferences,
+      setProjects,
+      setActiveProjectId,
+      setSessions,
+      setOrganization,
+      setScheduleTasks: rightPane.setScheduleTasks,
+      setActiveSessionId,
+      setMessages,
+      refreshProviders: actions.refreshProviders,
+      refreshLoom2State: loom.refreshLoom2State,
+      refreshLoomOverview: loom.refreshLoomOverview,
+      reloadExtensions: ext.reloadExtensions,
+      refreshDrafts,
+    });
+  };
+
   const rightPaneHandlers = useRightPaneHandlers({
     activeProject,
     setNavTab: nav.setNavTab,
@@ -499,27 +502,10 @@ export function useAppState() {
     setRequestedArtifact: rightPane.setRequestedArtifact,
   });
 
-  const thisProjectDrafts = useMemo(
-    () =>
-      drafts.filter(
-        (draft) =>
-          draft.status === "pending" &&
-          activeProjectPath &&
-          (draft.projectRoot
-            ? draft.projectRoot === activeProjectPath
-            : draft.filePath?.startsWith(activeProjectPath.replace(/\/$/, "") + "/"))
-      ),
-    [drafts, activeProjectPath]
-  );
-
-  const inlineAiStatusByFile = useMemo(
-    () => buildInlineAiStatusMap(thisProjectDrafts, inlineAiTasksByFile, stream.liveTurns),
-    [thisProjectDrafts, inlineAiTasksByFile, stream.liveTurns]
-  );
-
-  const hasAnyInlineAiRunning = useMemo(
-    () => Object.values(inlineAiStatusByFile).some((s) => s.phase === "running"),
-    [inlineAiStatusByFile]
+  const { inlineAiStatusByFile, hasAnyInlineAiRunning } = useInlineAiStatusSummary(
+    thisProjectDrafts,
+    inlineAiTasksByFile,
+    stream.liveTurns
   );
 
   const handleDropFilesToQuick = useQuickChatDropHandler({
@@ -622,11 +608,17 @@ export function useAppState() {
     activeUsage,
     input: input || matterSuggestion || "",
     setInput: editInput,
+    draftScopeKey,
+    readScopedDraft,
+    writeScopedDraft,
     insertChatPrompt,
     attachments,
     setAttachments,
     quickInput,
     setQuickInput,
+    quickDraftScopeKey,
+    readQuickScopedDraft,
+    writeQuickScopedDraft,
     quickAttachments,
     setQuickAttachments,
     quickSources,

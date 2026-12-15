@@ -1,4 +1,6 @@
+import { readFile } from "node:fs/promises";
 import { basename, extname, relative } from "node:path";
+import { readStructuredDocument, resolveAuthorizedReadTarget } from "@veloom/shared/DocumentReader.js";
 import { makeCanvasDraft, readActiveCanvas, writeCanvasDraft } from "../../shared/src/CanvasState.js";
 import {
   generateDocxBuffer,
@@ -6,14 +8,17 @@ import {
   generateXlsxBuffer,
   markdownToPptxSlides,
 } from "../../shared/src/OfficeDeliverables.js";
+import { generateMindMapJson, type MindMapGenerationInput } from "../../shared/src/MindmapGenerator.js";
 import {
   editDocxInPlace,
+  editPptxInPlace,
   editXlsxInPlace,
   type DocxEditOp,
+  type PptxEditOp,
   type XlsxEditOp,
 } from "../../shared/src/OfficeInPlaceEditor.js";
 import { isProtectedSensitiveFile } from "../../shared/src/SecurityRules.js";
-import { requestOfficeWriteApproval } from "./OfficeWriteApproval.js";
+import { notifyOfficeFileWritten, requestOfficeWriteApproval } from "./OfficeWriteApproval.js";
 import { writeStateJson } from "../../shared/src/StateFiles.js";
 import { createUniqueProjectFile, resolveProjectPath } from "../../shared/src/ProjectFiles.js";
 import type { CanvasDraftRecord } from "../../shared/src/Types.js";
@@ -27,6 +32,43 @@ const canvasFile = process.env.VELOOM_CANVAS_STATE_FILE;
 const projectRoot = process.env.VELOOM_PROJECT_ROOT;
 const workspaceName = process.env.VELOOM_WORKSPACE_NAME || "Veloom";
 const rawPhase = process.env.VELOOM_LOOM_PHASE;
+const dataDir = process.env.VELOOM_DATA_DIR || null;
+const authorizedPathsFile = process.env.VELOOM_AUTHORIZED_PATHS_FILE || "";
+const trustedExternalReadDirs: string[] = (() => {
+  try {
+    const parsed = process.env.VELOOM_TRUSTED_EXTERNAL_DIRS
+      ? JSON.parse(process.env.VELOOM_TRUSTED_EXTERNAL_DIRS)
+      : null;
+    return Array.isArray(parsed) && parsed.every((x) => typeof x === "string") ? parsed : [];
+  } catch {
+    return [];
+  }
+})();
+async function readLiveAuthorizedChatPaths(): Promise<string[]> {
+  const list = new Set<string>();
+  if (process.env.VELOOM_AUTHORIZED_CHAT_PATHS) {
+    try {
+      const parsed = JSON.parse(process.env.VELOOM_AUTHORIZED_CHAT_PATHS);
+      if (Array.isArray(parsed)) {
+        for (const item of parsed) if (typeof item === "string" && item) list.add(item);
+      }
+    } catch {
+      // ignore malformed env
+    }
+  }
+  if (authorizedPathsFile) {
+    try {
+      const raw = await readFile(authorizedPathsFile, "utf8");
+      const parsed = JSON.parse(raw) as { paths?: unknown };
+      if (Array.isArray(parsed?.paths)) {
+        for (const item of parsed.paths) if (typeof item === "string" && item) list.add(item);
+      }
+    } catch {
+      // file may not exist yet before first external chat attachment
+    }
+  }
+  return [...list];
+}
 const DEFAULT_MCP_PROTECTED_PATTERNS = [
   ".env",
   ".env.*",
@@ -85,6 +127,52 @@ async function publishDraft(draft: CanvasDraftRecord) {
       },
     ],
   };
+}
+
+if (projectRoot && (!rawPhase || rawPhase === "chat_read")) {
+  server.registerTool(
+    "veloom_read_document",
+    {
+      title: "Read Structured Document or Paginated File",
+      description:
+        "Read structured plain text from PDF (.pdf), Word (.docx/.doc), PowerPoint (.pptx), Excel/CSV (.xlsx/.csv/.tsv), MindMap (.vmap), or long UTF-8 text files inside the project or user-attached chat files, supporting page/slide ranges, worksheet selection, and character offset pagination.",
+      inputSchema: {
+        path: z.string().describe("Relative project path or absolute path of a user-attached local file"),
+        startPage: z
+          .number()
+          .int()
+          .positive()
+          .optional()
+          .describe("Optional 1-based start page/slide number"),
+        endPage: z.number().int().positive().optional().describe("Optional 1-based end page/slide number"),
+        sheet: z.string().optional().describe("Optional Excel worksheet tab name"),
+        offset: z.number().int().nonnegative().optional().describe("Optional 0-based character offset"),
+        maxChars: z.number().int().positive().optional().describe("Optional max characters per chunk"),
+      },
+    },
+    async ({ path, startPage, endPage, sheet, offset, maxChars }) => {
+      assertNotProtectedMcpTarget(path);
+      const liveAuthorized = await readLiveAuthorizedChatPaths();
+      const targetPath = await resolveAuthorizedReadTarget({
+        rawPath: path,
+        projectRoot,
+        authorizedLocalPaths: liveAuthorized,
+        trustedExternalReadDirs,
+        protectedFilePatterns: protectedPatterns,
+        dataDir,
+      });
+      assertNotProtectedMcpTarget(targetPath);
+      const res = await readStructuredDocument({
+        filePath: targetPath,
+        startPage,
+        endPage,
+        sheet,
+        offset,
+        maxChars,
+      });
+      return { content: [{ type: "text", text: JSON.stringify(res, null, 2) }] };
+    }
+  );
 }
 
 if (canvasFile) {
@@ -217,7 +305,7 @@ function canOfferOfficeTools() {
 if (projectRoot && canOfferOfficeTools()) {
   const writeOfficeFile = async (
     relPath: string,
-    ext: ".docx" | ".xlsx" | ".pptx",
+    ext: ".docx" | ".xlsx" | ".pptx" | ".vmap",
     generate: () => Promise<Buffer>
   ) => {
     const normalized = extname(relPath).toLowerCase() === ext ? relPath : `${relPath}${ext}`;
@@ -226,12 +314,14 @@ if (projectRoot && canOfferOfficeTools()) {
     assertNotProtectedMcpTarget(absPath);
     if (
       !canOfferOfficeTools() ||
-      (officeMode === "interactive" && !(await requestOfficeWriteApproval(approvalEndpoint!, absPath)))
+      (officeMode === "interactive" &&
+        (!approvalEndpoint || !(await requestOfficeWriteApproval(approvalEndpoint, absPath))))
     ) {
       throw new Error("未获准写入此 Office 文件");
     }
     const buf = await generate();
     const path = await createUniqueProjectFile(projectRoot, absPath, buf);
+    if (approvalEndpoint) await notifyOfficeFileWritten(approvalEndpoint, path);
     return { ok: true, path, relativePath: relative(projectRoot, path), bytes: buf.byteLength };
   };
 
@@ -369,6 +459,7 @@ if (projectRoot && canOfferOfficeTools()) {
         throw new Error("未获准原地修改此 Excel 文件");
       }
       const res = await editXlsxInPlace(absPath, input.ops as unknown as XlsxEditOp[]);
+      if (approvalEndpoint) await notifyOfficeFileWritten(approvalEndpoint, absPath);
       return { content: [{ type: "text", text: JSON.stringify(res, null, 2) }] };
     }
   );
@@ -406,7 +497,78 @@ if (projectRoot && canOfferOfficeTools()) {
         throw new Error("未获准原地修改此 Word 文件");
       }
       const res = await editDocxInPlace(absPath, input.ops as unknown as DocxEditOp[]);
+      if (approvalEndpoint) await notifyOfficeFileWritten(approvalEndpoint, absPath);
       return { content: [{ type: "text", text: JSON.stringify(res, null, 2) }] };
+    }
+  );
+
+  server.registerTool(
+    "veloom_edit_pptx",
+    {
+      title: "Edit Existing PowerPoint (.pptx) In Place",
+      description:
+        "Edit an existing .pptx presentation in place while preserving slide masters, themes, images, and untouched slides. " +
+        "Supported op types: replace_text { op:'replace_text', find, replace, slideNumbers?, includeNotes? }, " +
+        "update_slide { op:'update_slide', slideNumber, title?, bullets?, notes? }, " +
+        "add_slide { op:'add_slide', title, bullets?, notes?, afterSlideNumber? }, " +
+        "delete_slide { op:'delete_slide', slideNumber }.",
+      inputSchema: {
+        path: z.string().describe("Relative path to an existing .pptx file inside the project"),
+        ops: z
+          .array(
+            z
+              .object({
+                op: z.enum(["replace_text", "update_slide", "add_slide", "delete_slide"]),
+              })
+              .passthrough()
+          )
+          .min(1)
+          .describe("Ordered PowerPoint edit operations"),
+      },
+    },
+    async (input) => {
+      assertNotProtectedMcpTarget(input.path);
+      const absPath = await resolveProjectPath(projectRoot, input.path, false);
+      assertNotProtectedMcpTarget(absPath);
+      if (
+        !canOfferOfficeTools() ||
+        (officeMode === "interactive" && !(await requestOfficeWriteApproval(approvalEndpoint!, absPath)))
+      ) {
+        throw new Error("未获准原地修改此 PowerPoint 文件");
+      }
+      const res = await editPptxInPlace(absPath, input.ops as unknown as PptxEditOp[]);
+      if (approvalEndpoint) await notifyOfficeFileWritten(approvalEndpoint, absPath);
+      return { content: [{ type: "text", text: JSON.stringify(res, null, 2) }] };
+    }
+  );
+
+  server.registerTool(
+    "veloom_generate_mindmap",
+    {
+      title: "Generate Interactive MindMap (.vmap)",
+      description:
+        "Generate a structured Veloom MindMap (.vmap) inside the current workspace from a root topic, hierarchical branches/nodes, or Markdown bullet outline.",
+      inputSchema: {
+        path: z.string().describe("Relative output path inside project (e.g. maps/架构梳理.vmap)"),
+        title: z.string().describe("Root topic title"),
+        rootNote: z.string().optional(),
+        markdown: z.string().optional().describe("Optional Markdown outline converted into mindmap branches"),
+        branches: z
+          .array(z.unknown())
+          .optional()
+          .describe("Optional nested tree branches [{ label, note?, children? }]"),
+        nodes: z
+          .array(z.unknown())
+          .optional()
+          .describe("Optional flat nodes [{ id, parentId, label, note? }]"),
+        links: z.array(z.unknown()).optional(),
+        frames: z.array(z.unknown()).optional(),
+      },
+    },
+    async (input) => {
+      const generated = generateMindMapJson(input as MindMapGenerationInput);
+      const res = await writeOfficeFile(input.path, ".vmap", async () => Buffer.from(generated.json, "utf8"));
+      return { content: [{ type: "text", text: JSON.stringify({ ...res, format: "vmap" }, null, 2) }] };
     }
   );
 }

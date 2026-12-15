@@ -4,6 +4,7 @@ import { request as httpsRequest } from "node:https";
 import { isIP } from "node:net";
 import { relative } from "node:path";
 import type { ApiToolDefinition, ApiToolExecResult } from "../../../packages/acp-gateway/src/Index.js";
+import { readStructuredDocument, resolveAuthorizedReadTarget } from "@veloom/shared/DocumentReader.js";
 import {
   readEditableText,
   resolveProjectPath,
@@ -14,6 +15,10 @@ import type { ToolPermission } from "./ExternalToolPermissions.js";
 import { editDocxInPlace, editXlsxInPlace, type DocxEditOp, type XlsxEditOp } from "./OfficeInPlaceEditor.js";
 import { searchProjectContent } from "./ProjectDevtools.js";
 import { isProtectedSensitiveFile } from "./SecurityRules.js";
+import {
+  executeOfficeExtraWorkspaceTool,
+  OFFICE_EXTRA_WORKSPACE_TOOLS,
+} from "./WorkspaceToolsOfficeExtra.js";
 
 const WEB_FETCH_TIMEOUT_MS = 15_000;
 const WEB_FETCH_MAX_BYTES = 2 * 1024 * 1024;
@@ -21,6 +26,42 @@ const WEB_FETCH_MAX_REDIRECTS = 3;
 const DEFAULT_WEB_FETCH_CHARS = 14_000;
 
 export const EXTRA_WORKSPACE_TOOLS: ApiToolDefinition[] = [
+  {
+    name: "veloom_read_document",
+    kind: "read",
+    description:
+      "Read structured plain text from PDF (.pdf), Word (.docx/.doc), PowerPoint (.pptx), Excel/CSV (.xlsx/.csv/.tsv), MindMap (.vmap), or long UTF-8 text files inside the project or user-attached chat files, supporting page/slide ranges, worksheet selection, and character offset pagination.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        path: {
+          type: "string",
+          description: "Relative project path or absolute path of a user-attached local file",
+        },
+        startPage: {
+          type: "number",
+          description: "Optional 1-based start page/slide number (for .pdf and .pptx)",
+        },
+        endPage: {
+          type: "number",
+          description: "Optional 1-based end page/slide number (for .pdf and .pptx)",
+        },
+        sheet: {
+          type: "string",
+          description: "Optional worksheet tab name (for .xlsx)",
+        },
+        offset: {
+          type: "number",
+          description: "Optional 0-based character offset for reading subsequent chunks of long files",
+        },
+        maxChars: {
+          type: "number",
+          description: "Maximum characters to return in this chunk (default 16000, max 32000)",
+        },
+      },
+      required: ["path"],
+    },
+  },
   {
     name: "edit_project_file",
     kind: "edit",
@@ -90,15 +131,22 @@ export const EXTRA_WORKSPACE_TOOLS: ApiToolDefinition[] = [
         },
         ops: {
           type: "array",
-          description: "Ordered edit operations: set_cell, append_rows, add_sheet, rename_sheet, delete_rows",
+          description:
+            "Ordered edit operations: set_cell, append_rows, insert_rows, add_sheet, rename_sheet, delete_rows",
           items: {
             type: "object",
             properties: {
               op: {
                 type: "string",
-                enum: ["set_cell", "append_rows", "add_sheet", "rename_sheet", "delete_rows"],
+                enum: ["set_cell", "append_rows", "insert_rows", "add_sheet", "rename_sheet", "delete_rows"],
               },
-              sheet: { type: "string", description: "Worksheet tab name" },
+              sheet: {
+                type: "string",
+                description: "Worksheet tab name (defaults to first sheet when omitted)",
+              },
+              name: { type: "string", description: "Alias of sheet for add_sheet" },
+              from: { type: "string", description: "Alias of sheet for rename_sheet" },
+              to: { type: "string", description: "Alias of newName for rename_sheet" },
               cell: { type: "string", description: "Cell coordinate like B5 (for set_cell)" },
               value: { type: "string", description: "Cell value (string, number, boolean, or '=FORMULA')" },
               formula: {
@@ -108,10 +156,14 @@ export const EXTRA_WORKSPACE_TOOLS: ApiToolDefinition[] = [
               headers: { type: "array", items: { type: "string" } },
               rows: { type: "array", items: { type: "array", items: { type: "string" } } },
               newName: { type: "string", description: "New worksheet name (for rename_sheet)" },
-              startRow: { type: "number", description: "1-based start row (for delete_rows)" },
+              beforeRow: {
+                type: "number",
+                description: "1-based row before which rows are inserted (for insert_rows)",
+              },
+              startRow: { type: "number", description: "1-based start row (for delete_rows or insert_rows)" },
               count: { type: "number", description: "Row count to delete (default 1)" },
             },
-            required: ["op", "sheet"],
+            required: ["op"],
           },
         },
       },
@@ -149,6 +201,7 @@ export const EXTRA_WORKSPACE_TOOLS: ApiToolDefinition[] = [
               },
               text: { type: "string", description: "Paragraph text to append (for append_paragraph)" },
               headingLevel: { type: "integer", description: "Optional heading level (1, 2, or 3)" },
+              heading: { type: "string", description: "Optional heading alias (e.g. h1, h2, h3, Heading1)" },
             },
             required: ["op"],
           },
@@ -157,6 +210,7 @@ export const EXTRA_WORKSPACE_TOOLS: ApiToolDefinition[] = [
       required: ["path", "ops"],
     },
   },
+  ...OFFICE_EXTRA_WORKSPACE_TOOLS,
 ];
 
 function isPrivateOrReservedIpv4(ip: string): boolean {
@@ -278,7 +332,7 @@ const defaultLookup: LookupAddressesFn = async (hostname) => {
  * Validates that a URL uses http/https and resolves exclusively to public
  * internet IP addresses (blocks localhost, RFC1918, link-local, metadata IPs).
  */
-async function resolveSafePublicHttpTarget(
+export async function resolveSafePublicHttpTarget(
   rawUrl: string,
   lookupImpl: LookupAddressesFn = defaultLookup,
   allowProxyDnsFallback = false
@@ -359,8 +413,19 @@ async function pinnedDirectHttpGet(
       {
         method: "GET",
         headers,
+        family,
         ...(isHttps ? { servername: targetUrl.hostname.replace(/^\[|\]$/g, "") } : {}),
-        lookup: (_hostname, _opts, cb) => cb(null, pinnedAddress, family),
+        lookup: ((
+          _hostname: string,
+          opts: { all?: boolean } | number | undefined,
+          cb: (...args: unknown[]) => void
+        ) => {
+          if (typeof opts === "object" && opts?.all) {
+            cb(null, [{ address: pinnedAddress, family }]);
+          } else {
+            cb(null, pinnedAddress, family);
+          }
+        }) as NonNullable<Parameters<typeof httpsRequest>[1]["lookup"]>,
         signal,
       },
       (res) => {
@@ -646,6 +711,8 @@ export async function fetchPublicWebPage(params: {
 
 export interface ExtraWorkspaceToolContext {
   projectRoot: string;
+  authorizedLocalPaths?: ReadonlySet<string>;
+  dataDir?: string | null;
   permissionPolicy?: PermissionPolicy;
   fetchImpl?: typeof fetch;
   proxyEnabled?: boolean;
@@ -660,6 +727,29 @@ export async function executeExtraWorkspaceTool(
   args: Record<string, unknown>,
   ctx: ExtraWorkspaceToolContext
 ): Promise<ApiToolExecResult | null> {
+  if (name === "veloom_read_document") {
+    const targetPath = await resolveAuthorizedReadTarget({
+      rawPath: String(args.path ?? ""),
+      projectRoot: ctx.projectRoot,
+      authorizedLocalPaths: ctx.authorizedLocalPaths,
+      trustedExternalReadDirs: ctx.permissionPolicy?.trustedExternalReadDirs,
+      protectedFilePatterns: ctx.permissionPolicy?.protectedFilePatterns,
+      dataDir: ctx.dataDir,
+    });
+    const docRes = await readStructuredDocument({
+      filePath: targetPath,
+      startPage: typeof args.startPage === "number" ? args.startPage : undefined,
+      endPage: typeof args.endPage === "number" ? args.endPage : undefined,
+      sheet: typeof args.sheet === "string" ? args.sheet : undefined,
+      offset: typeof args.offset === "number" ? args.offset : undefined,
+      maxChars: typeof args.maxChars === "number" ? args.maxChars : undefined,
+    });
+    return {
+      outputText: JSON.stringify(docRes, null, 2),
+      locations: [{ path: targetPath }],
+    };
+  }
+
   if (name === "edit_project_file") {
     const rawPath = typeof args.path === "string" ? args.path.trim() : "";
     const oldText = typeof args.oldText === "string" ? args.oldText : "";
@@ -814,5 +904,5 @@ export async function executeExtraWorkspaceTool(
     };
   }
 
-  return null;
+  return executeOfficeExtraWorkspaceTool(name, args, ctx);
 }

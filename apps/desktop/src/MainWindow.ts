@@ -1,5 +1,5 @@
 import { sendTypedRendererEvent } from "./SecureIpcPush.js";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { app, BrowserWindow, Menu, nativeImage, nativeTheme, session, Tray } from "electron";
 import { buildHostWindowCsp } from "../../../packages/shared/src/HtmlPreviewCsp.js";
 import {
@@ -10,7 +10,13 @@ import {
 } from "./AppIcons.js";
 import { attachWindowResilience } from "./CrashGuard.js";
 import { isAllowedGuestUrl, registerVeloomMediaProtocol } from "./MediaSession.js";
-import { assertInsideProject, type MainRuntime, registeredRoot, sendEvent } from "./MainRuntime.js";
+import {
+  assertInsideProject,
+  type MainRuntime,
+  registeredRoot,
+  sendEvent,
+  stopActiveFileWatcher,
+} from "./MainRuntime.js";
 import { platformAdapter } from "./PlatformAdapter.js";
 import { showQuickCaptureWindow } from "./QuickCaptureWindow.js";
 import { attachWindowStatePersistence, loadWindowState } from "./WindowState.js";
@@ -48,7 +54,7 @@ export function installHostSessionCsp(): void {
   });
 }
 
-function ensureHardenedGuestPartition(partitionName: string): void {
+function ensureHardenedGuestPartition(partitionName: string, rt: MainRuntime): void {
   if (hardenedWebviewPartitions.has(partitionName)) return;
   hardenedWebviewPartitions.add(partitionName);
   const guestSession = session.fromPartition(partitionName);
@@ -56,6 +62,40 @@ function ensureHardenedGuestPartition(partitionName: string): void {
     callback(false);
   });
   guestSession.setPermissionCheckHandler(() => false);
+  guestSession.on("will-download", (_event, item) => {
+    const id = `dl-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    const rawFileName = item.getFilename() || "下载文件";
+    const safeFileName =
+      basename(rawFileName)
+        .replace(/[\u0000-\u001f\u007f<>:"/\\|?*]+/g, "_")
+        .trim() || "download";
+    if (typeof item.setSaveDialogOptions === "function") {
+      try {
+        item.setSaveDialogOptions({ defaultPath: safeFileName });
+      } catch {
+        // ignore if save path is already configured
+      }
+    }
+    const emit = (state: "progressing" | "completed" | "cancelled" | "interrupted") => {
+      const savePath = item.getSavePath() || undefined;
+      sendEvent(rt, {
+        type: "browser_download_updated",
+        id,
+        fileName: safeFileName,
+        savePath,
+        receivedBytes: item.getReceivedBytes(),
+        totalBytes: item.getTotalBytes(),
+        state,
+      });
+    };
+    emit("progressing");
+    item.on("updated", (_e, state) => {
+      emit(state === "interrupted" ? "interrupted" : "progressing");
+    });
+    item.once("done", (_e, state) => {
+      emit(state === "completed" ? "completed" : state === "cancelled" ? "cancelled" : "interrupted");
+    });
+  });
 }
 
 export function createTrayIcon(appRoot: string): Electron.NativeImage {
@@ -367,7 +407,7 @@ export function createWindow(rt: MainRuntime): void {
     const resolvedPartition = ALLOWED_WEBVIEW_PARTITIONS.has(requestedPartition)
       ? requestedPartition
       : "persist:veloom-browser";
-    ensureHardenedGuestPartition(resolvedPartition);
+    ensureHardenedGuestPartition(resolvedPartition, rt);
     delete webPreferences.preload;
     Object.assign(webPreferences, {
       nodeIntegration: false,
@@ -403,6 +443,15 @@ export function createWindow(rt: MainRuntime): void {
       }
       return { action: "deny" };
     });
+  });
+
+  rt.mainWindow.on("closed", () => {
+    stopActiveFileWatcher(rt);
+  });
+  rt.mainWindow.webContents.on("did-start-navigation", (_event, _url, isInPlace, isMainFrame) => {
+    if (isMainFrame && !isInPlace) {
+      stopActiveFileWatcher(rt);
+    }
   });
 
   rt.mainWindow.on("close", (event) => {

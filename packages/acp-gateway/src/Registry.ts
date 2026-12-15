@@ -31,15 +31,34 @@ const execFileAsync = promisify(execFile);
 
 const AUTH_STATUS_CACHE_TTL_MS = 60_000;
 const authStatusCache = new Map<string, { result: CliAuthStatusResult; expiresAt: number }>();
+const runtimeForcedNeedsLogin = new Map<string, { detail: string | null; expiresAt: number }>();
 
 export function invalidateCliAuthCache(providerId?: string): void {
   if (providerId) {
+    runtimeForcedNeedsLogin.delete(providerId);
     const prefix = `${providerId}::`;
     for (const key of authStatusCache.keys()) {
       if (key.startsWith(prefix)) authStatusCache.delete(key);
     }
   } else {
+    runtimeForcedNeedsLogin.clear();
     authStatusCache.clear();
+  }
+}
+
+export function markCliAuthNeedsLogin(providerId: string, detail?: string | null): void {
+  const cleanDetail = detail?.trim().slice(0, 240) || "尚未完成登录授权";
+  const expiresAt = Date.now() + AUTH_STATUS_CACHE_TTL_MS;
+  runtimeForcedNeedsLogin.set(providerId, { detail: cleanDetail, expiresAt });
+  const checkedAt = new Date().toISOString();
+  const prefix = `${providerId}::`;
+  for (const key of authStatusCache.keys()) {
+    if (key.startsWith(prefix)) {
+      authStatusCache.set(key, {
+        result: { providerId, authStatus: "needs_login", detail: cleanDetail, checkedAt },
+        expiresAt,
+      });
+    }
   }
 }
 
@@ -335,6 +354,14 @@ export async function probeCliAuthStatus(
   if (!provider.cliInstalled || !provider.cliPath) {
     return { providerId: provider.id, authStatus: "unknown", detail: null, checkedAt };
   }
+  if (forceRefresh) {
+    runtimeForcedNeedsLogin.delete(provider.id);
+  } else {
+    const forced = runtimeForcedNeedsLogin.get(provider.id);
+    if (forced && forced.expiresAt > Date.now()) {
+      return { providerId: provider.id, authStatus: "needs_login", detail: forced.detail, checkedAt };
+    }
+  }
   const cacheKey = `${provider.id}::${provider.cliPath}`;
   if (!forceRefresh) {
     const cached = authStatusCache.get(cacheKey);
@@ -465,6 +492,9 @@ export async function detectProviders(
         const auth = await probeCliAuthStatus(info, options.extraEnv);
         info.authStatus = auth.authStatus;
         info.authDetail = auth.detail;
+        if (auth.authStatus === "needs_login") {
+          info.ready = false;
+        }
       }
 
       return info;

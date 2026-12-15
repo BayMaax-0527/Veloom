@@ -180,7 +180,7 @@ export function isRelativeDocumentImage(url: string): boolean {
 export function isSafeDocumentImage(url: string): string | null {
   const trimmed = (url || "").trim();
   if (!trimmed) return null;
-  if (/^data:image\/(?:png|jpeg|jpg|webp|gif|bmp|svg\+xml);base64,/i.test(trimmed)) {
+  if (/^data:image\/(?:png|jpeg|jpg|webp|gif|bmp|avif|x-icon|svg\+xml);base64,/i.test(trimmed)) {
     return trimmed;
   }
   if (/^https?:\/\//i.test(trimmed)) return trimmed;
@@ -204,7 +204,13 @@ export function resolveRelativeLocalImagePath(
   projectRoot?: string
 ): string | null {
   if (!projectRoot || !isRelativeDocumentImage(src)) return null;
-  const cleanSrc = decodeURIComponent(src.trim().split(/[?#]/)[0] || "");
+  const rawClean = src.trim().split(/[?#]/)[0] || "";
+  let cleanSrc = rawClean;
+  try {
+    cleanSrc = decodeURIComponent(rawClean);
+  } catch {
+    cleanSrc = rawClean;
+  }
   const normRoot = projectRoot.replace(/\/+$/, "");
   const baseDir = documentFilePath ? documentFilePath.replace(/\/[^/]+$/, "") : normRoot;
   const combined = `${baseDir}/${cleanSrc}`.split("/");

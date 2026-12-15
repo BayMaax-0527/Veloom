@@ -63,8 +63,14 @@ export interface SettingsApiProfileFormProps {
   initialProfile: ApiProviderProfile | null;
   initialPreset?: ApiVendorPreset | null;
   keychainEncrypted: boolean;
+  suggestSetAsDefault?: boolean;
   onCancel: () => void;
-  onSaved: (updated: ApiProviderProfile[], savedName: string) => Promise<void>;
+  onSaved: (
+    updated: ApiProviderProfile[],
+    savedName: string,
+    savedProfile: ApiProviderProfile,
+    setAsDefault: boolean
+  ) => Promise<void>;
   onNotice: (message: string | null) => void;
 }
 
@@ -72,6 +78,7 @@ export function SettingsApiProfileForm({
   initialProfile,
   initialPreset = null,
   keychainEncrypted,
+  suggestSetAsDefault = false,
   onCancel,
   onSaved,
   onNotice,
@@ -128,6 +135,9 @@ export function SettingsApiProfileForm({
   const [fetchingApiModels, setFetchingApiModels] = useState(false);
   const [testingDraft, setTestingDraft] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [setAsDefaultChat, setSetAsDefaultChat] = useState<boolean>(() =>
+    Boolean(!initialProfile && suggestSetAsDefault)
+  );
   const [draftApiTestResult, setDraftApiTestResult] = useState<ApiTestResult | null>(null);
 
   const filteredGroups = useMemo(() => {
@@ -311,7 +321,7 @@ export function SettingsApiProfileForm({
     setSaving(true);
     try {
       const updated = await window.veloom.providers.upsertApiProfile(draft);
-      await onSaved(updated, draft.name);
+      await onSaved(updated, draft.name, draft, setAsDefaultChat);
     } finally {
       setSaving(false);
     }
@@ -690,6 +700,24 @@ export function SettingsApiProfileForm({
       )}
 
       <div className="vl-api-inline-footer">
+        <label
+          style={{
+            display: "inline-flex",
+            alignItems: "center",
+            gap: 6,
+            marginRight: "auto",
+            fontSize: "var(--vl-text-xs)",
+            color: "var(--vl-ink-2)",
+            cursor: "pointer",
+          }}
+        >
+          <input
+            type="checkbox"
+            checked={setAsDefaultChat}
+            onChange={(e) => setSetAsDefaultChat(e.target.checked)}
+          />
+          <span>设为默认主对话引擎</span>
+        </label>
         <button type="button" className="vl-modal-text-btn" onClick={onCancel}>
           取消
         </button>

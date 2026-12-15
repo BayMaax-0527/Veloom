@@ -146,11 +146,13 @@ export function extractDeliverables(
   for (const block of blocks) {
     if (block.type === "tool") {
       const { tool } = block;
+      const toolLabel = `${tool.name || ""} ${tool.title || ""}`;
+      const isGenerate = /generate|create/i.test(toolLabel);
       const isEditKind =
         tool.kind === "edit" ||
         tool.kind === "move" ||
         Boolean(tool.diffs && tool.diffs.length > 0) ||
-        /write|create|edit|propose_edit/i.test(tool.name || tool.title);
+        /write|create|edit|generate|propose_edit/i.test(toolLabel);
 
       if (tool.diffs && tool.diffs.length > 0) {
         for (const diff of tool.diffs) {
@@ -159,7 +161,17 @@ export function extractDeliverables(
       }
       if (isEditKind && tool.locations && tool.locations.length > 0) {
         for (const loc of tool.locations) {
-          register(loc.path, "已变更");
+          register(loc.path, isGenerate ? "已新建" : "已变更");
+        }
+      } else if (isEditKind && tool.outputPreview) {
+        try {
+          const parsed = JSON.parse(tool.outputPreview) as { path?: unknown };
+          if (typeof parsed?.path === "string" && parsed.path.trim().startsWith("/")) {
+            register(parsed.path.trim(), isGenerate ? "已新建" : "已变更");
+          }
+        } catch {
+          const m = /"path"\s*:\s*"(\/[^"]+)"/.exec(tool.outputPreview);
+          if (m?.[1]) register(m[1], isGenerate ? "已新建" : "已变更");
         }
       }
     } else if (block.type === "text" && block.text) {

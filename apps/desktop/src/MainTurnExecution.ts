@@ -1,11 +1,14 @@
-import { relative } from "node:path";
+import { join, relative } from "node:path";
 import type * as acp from "@agentclientprotocol/sdk";
+import { writeStateJson } from "@veloom/shared/StateFiles.js";
 import {
   extractApiProfileId,
   isApiProviderId,
   isContextOverflowError,
+  markCliAuthNeedsLogin,
   runApiTurn,
 } from "../../../packages/acp-gateway/src/Index.js";
+import { invalidateCoreAcpProviderCache } from "./CoreAcpCache.js";
 import { projectCanvasFile } from "../../../packages/shared/src/CanvasState.js";
 import {
   briefTurnIssue,
@@ -30,6 +33,23 @@ import { buildApiChatHistory, restoreChatImageAttachments } from "./ChatImageHis
 import { createChatMentionResolver } from "./ChatMentionReferences.js";
 import { bindMatterDestination, prepareChatMatters, type MatterDestination } from "./ChatMatterReferences.js";
 import type { MessageInput } from "./Database.js";
+import { CANCELLED_ASSISTANT_NOTICE_TITLE, FAILED_USER_TURN_BLOCK_ID } from "./DatabaseMessages.js";
+
+function appendCancelledNoticeBlock(blocks: TimelineBlock[]): TimelineBlock[] {
+  if (blocks.some((b) => b.type === "notice" && b.title === CANCELLED_ASSISTANT_NOTICE_TITLE)) {
+    return blocks;
+  }
+  return [
+    ...blocks,
+    {
+      id: "notice-cancelled",
+      type: "notice",
+      severity: "info",
+      title: CANCELLED_ASSISTANT_NOTICE_TITLE,
+      description: "该回复在生成中途被停止，内容可能不完整。",
+    },
+  ];
+}
 import { ensureLiveSession, requestDirectPermission } from "./MainAcpSession.js";
 import { buildConversationHandoff, buildPromptBlocks } from "./MainPromptBuilder.js";
 import {
@@ -46,6 +66,7 @@ import {
   showDesktopNotification,
   syncNewDraftsFromDisk,
 } from "./MainRuntime.js";
+import { assertApiProfileCredentialsAvailable } from "./PluginRuntimePrerequisites.js";
 import { loadSkillContext } from "./SkillContext.js";
 import { runApiAutoSessionTitleTask } from "./SessionAutoTitle.js";
 import { sendAppNavigate } from "./MainWindow.js";
@@ -70,6 +91,7 @@ export async function executeChatTurn(
   const controller = new AbortController();
   rt.activeTurns.set(sessionId, controller);
   let succeeded = false;
+  let turnOutcome: "completed" | "cancelled" | "error" = "error";
   let forceCloseLiveSession = false;
   let shouldAutoCompact = false;
   try {
@@ -102,10 +124,13 @@ export async function executeChatTurn(
       destination
     );
     succeeded = result.ok;
+    turnOutcome =
+      result.outcome ?? (controller.signal.aborted ? "cancelled" : result.ok ? "completed" : "error");
     forceCloseLiveSession = Boolean(result.forceCloseLiveSession);
     shouldAutoCompact = Boolean(result.shouldAutoCompact);
     return { ok: result.ok, ...(result.error ? { error: result.error } : {}) };
   } catch (error) {
+    turnOutcome = controller.signal.aborted ? "cancelled" : "error";
     const message = error instanceof Error ? error.message : String(error);
     sendEvent(rt, { type: "turn_error", sessionId, error: message });
     return { ok: false, error: message };
@@ -115,9 +140,9 @@ export async function executeChatTurn(
       if (!succeeded || forceCloseLiveSession) await closeLiveSession(rt, sessionId);
     } finally {
       rt.activeTurns.delete(sessionId);
-      sendEvent(rt, { type: "turn_released", sessionId });
+      sendEvent(rt, { type: "turn_released", sessionId, outcome: turnOutcome });
     }
-    if (shouldAutoCompact && succeeded && !controller.signal.aborted) {
+    if (shouldAutoCompact && turnOutcome === "completed" && !controller.signal.aborted) {
       void compactSessionHistory(rt, sessionId)
         .then((compRes) => {
           if (compRes.ok) sendEvent(rt, { type: "session_compacted", sessionId });
@@ -135,7 +160,13 @@ async function executeReservedChatTurn(
   signal: AbortSignal,
   retry?: RetryTurn,
   destination?: MatterDestination
-): Promise<{ ok: boolean; error?: string; forceCloseLiveSession?: boolean; shouldAutoCompact?: boolean }> {
+): Promise<{
+  ok: boolean;
+  error?: string;
+  outcome?: "completed" | "cancelled" | "error";
+  forceCloseLiveSession?: boolean;
+  shouldAutoCompact?: boolean;
+}> {
   const trimmed = text.trim();
   if (!trimmed && !handles.length) {
     return { ok: false, error: "消息不能为空" };
@@ -164,6 +195,19 @@ async function executeReservedChatTurn(
     trimmed || safeAttachments.map((a) => (a.kind === "image" ? `[图片] ${a.name}` : a.name)).join(" ");
 
   const prior = brief ? [] : retry ? retry.messages.slice(0, retry.fromIndex) : rt.db.listMessages(sessionId);
+  const sessionAuthorizedPaths = new Set<string>();
+  const collectAuthorizedPaths = (atts?: PromptAttachment[]) => {
+    if (!atts) return;
+    for (const att of atts) {
+      if (att.path && rt.authorizedChatLocalPaths.has(att.path)) {
+        sessionAuthorizedPaths.add(att.path);
+      }
+    }
+  };
+  collectAuthorizedPaths(safeAttachments);
+  for (const msg of prior) {
+    collectAuthorizedPaths(rt.db.getMessageAttachmentsForPrompt(msg));
+  }
   // Display the verified disclosure warning after reopening, even if the model omits it.
   // The renderer cannot clear it. Keep the original text, scope and titles out of history.
   const recorded = safeAttachments.map((a) => {
@@ -178,8 +222,25 @@ async function executeReservedChatTurn(
     attachments: recorded.length > 0 ? recorded : undefined,
     providerId: sess.providerId,
   };
+  let savedUserMessageId: string | null = null;
+  const markSavedUserTurnFailed = (errorMessage: string) => {
+    if (!savedUserMessageId) return;
+    rt.db.markMessageBlocks(savedUserMessageId, [
+      {
+        id: FAILED_USER_TURN_BLOCK_ID,
+        type: "notice",
+        severity: "warning",
+        title: "发送失败",
+        description: errorMessage.slice(0, 240),
+      },
+    ]);
+    if (!brief && sess.loomReferenceEnabled) {
+      void rt.loomCore?.sourceChanged?.("chat", sessionId);
+    }
+  };
   if (!retry) {
     const savedInput = rt.db.addMessage(user);
+    savedUserMessageId = savedInput.id;
     if (!brief && sess.loomReferenceEnabled) rt.loomCore?.conversationSaved?.(sessionId, savedInput.id);
     const updatedSession = rt.db.updateSessionTitleIfDefault(sessionId, fallbackTitle);
     if (updatedSession) {
@@ -211,8 +272,19 @@ async function executeReservedChatTurn(
         (await rt.configStore.listApiProfiles()).find((item) => item.id === profileId && item.enabled));
   if (profileId !== null && !profile) {
     const err = `未找到已启用的 API 模型配置「${profileId}」，请到设置 → 模型与引擎中检查。`;
+    markSavedUserTurnFailed(err);
     sendEvent(rt, { type: "turn_error", sessionId, error: err });
-    return { ok: false, error: err };
+    return { ok: false, error: err, outcome: "error" };
+  }
+  if (profile?.credentialsUnavailable && !profile.apiKey.trim()) {
+    try {
+      assertApiProfileCredentialsAvailable(profile, "chat");
+    } catch (credErr) {
+      const err = credErr instanceof Error ? credErr.message : String(credErr);
+      markSavedUserTurnFailed(err);
+      sendEvent(rt, { type: "turn_error", sessionId, error: err });
+      return { ok: false, error: err, outcome: "error" };
+    }
   }
 
   if (profile) {
@@ -257,6 +329,8 @@ async function executeReservedChatTurn(
           mcpSignal: rt.extensionConnections.signal,
           projectRoot: project.path,
           projectName: project.name,
+          authorizedLocalPaths: sessionAuthorizedPaths,
+          dataDir: rt.dataDir,
           canvasFile: projectCanvasFile(rt.canvasRuntimeDir, project.path),
           draftsDir: rt.draftsDir,
           permissionPolicy,
@@ -289,7 +363,7 @@ async function executeReservedChatTurn(
 
         systemParts.push(
           `你是 Veloom 本地工作台中的 AI 助手。当前项目名称：${project.name}，项目根目录：${project.path}。`,
-          "请尽量直接给出结构清晰的 Markdown 回复；需要检索、局部修改项目文件、读取公开网页或运行命令时可调用 search_project_files、edit_project_file、web_fetch、veloom_run_command 及外部 MCP 工具；修改用户正在查看的文档时优先调用 veloom_propose_edit 提交可对比采纳的草稿，修改思维导图 (.vmap) 时优先调用 veloom_propose_mindmap_edit 提交可逐项勾选的修订；需要新建正式 Word/Excel/PPT 成品时调用 veloom_generate_docx / veloom_generate_xlsx / veloom_generate_pptx，需要在保留原格式的前提下修改现有 Excel (.xlsx) 或 Word (.docx) 文件时优先调用 veloom_edit_xlsx / veloom_edit_docx。"
+          "请尽量直接给出结构清晰的 Markdown 回复；需要读取 PDF/Word/Excel/PPT 或分页续读长文件（含用户附加的本地文件）时调用 veloom_read_document 或 read_project_file；需要检索、局部修改项目文件、读取公开网页或运行命令时可调用 search_project_files、edit_project_file、web_fetch、veloom_run_command 及外部 MCP 工具；修改用户正在查看的文档时优先调用 veloom_propose_edit 提交可对比采纳的草稿，修改思维导图 (.vmap) 时优先调用 veloom_propose_mindmap_edit 提交可逐项勾选的修订；需要新建正式 Word/Excel/PPT 成品时调用 veloom_generate_docx / veloom_generate_xlsx / veloom_generate_pptx，需要在保留原格式的前提下修改现有 Excel (.xlsx) 或 Word (.docx) 文件时优先调用 veloom_edit_xlsx / veloom_edit_docx。"
         );
         const customInstructions = rt.cachedPreferences.agent?.customInstructions?.trim();
         if (customInstructions) {
@@ -322,9 +396,14 @@ async function executeReservedChatTurn(
         .filter((b): b is Extract<acp.ContentBlock, { type: "text" }> => b.type === "text")
         .map((b) => b.text)
         .join("\n\n");
+      const hasExplicitUserImage = safeAttachments.some((a) => a.kind === "image");
       const currentImages = promptBlocks
         .filter((b): b is Extract<acp.ContentBlock, { type: "image" }> => b.type === "image")
-        .map((b) => ({ mimeType: b.mimeType || "image/png", dataBase64: b.data }));
+        .map((b) => ({
+          mimeType: b.mimeType || "image/png",
+          dataBase64: b.data,
+          source: (hasExplicitUserImage ? "user" : "document") as "user" | "document",
+        }));
 
       history.push({
         role: "user",
@@ -473,13 +552,14 @@ async function executeReservedChatTurn(
       if (wasCancelled) {
         recordDirectUsage();
         if (retry) throw new Error("已停止重新生成，原对话仍可继续使用");
+        const cancelledBlocks = appendCancelledNoticeBlock(persistedBlocks);
         const savedCancelled = rt.db.addMessage({
           sessionId,
           role: "assistant",
           content: summary.content || "（已手动停止生成）",
           thought: summary.thought,
           toolCalls: summary.toolCalls,
-          blocks: persistedBlocks,
+          blocks: cancelledBlocks,
           providerId: sess.providerId,
         });
 
@@ -489,7 +569,7 @@ async function executeReservedChatTurn(
           stopReason: "cancelled",
           message: savedCancelled,
         });
-        return { ok: true };
+        return { ok: true, outcome: "cancelled" };
       }
       const saved = saveAssistant(
         {
@@ -579,7 +659,7 @@ async function executeReservedChatTurn(
           sendAppNavigate(rt, { tab: "chat", projectId: sess.projectId, sessionId })
         );
       }
-      return { ok: true, shouldAutoCompact };
+      return { ok: true, outcome: "completed", shouldAutoCompact };
     } catch (error) {
       if (tokensReported || accInputTokens > 0 || accOutputTokens > 0 || accTotalTokens > 0) {
         try {
@@ -606,7 +686,7 @@ async function executeReservedChatTurn(
         }
       }
       if (!retry && signal.aborted) {
-        const persistedBlocks = sanitizeBlocksForPersistence(blocks);
+        const persistedBlocks = appendCancelledNoticeBlock(sanitizeBlocksForPersistence(blocks));
         const summary = extractLegacySummaryFromBlocks(persistedBlocks);
         const saved = rt.db.addMessage({
           sessionId,
@@ -619,12 +699,12 @@ async function executeReservedChatTurn(
         });
 
         sendEvent(rt, { type: "turn_completed", sessionId, stopReason: "cancelled", message: saved });
-        return { ok: true };
+        return { ok: true, outcome: "cancelled" };
       }
       const message = error instanceof Error ? error.message : String(error);
-
+      markSavedUserTurnFailed(message);
       sendEvent(rt, { type: "turn_error", sessionId, error: message });
-      return { ok: false, error: message };
+      return { ok: false, error: message, outcome: "error" };
     } finally {
       if (disposeToolset) {
         await disposeToolset().catch(() => {});
@@ -678,6 +758,9 @@ async function executeReservedChatTurn(
       handoff,
     });
 
+    await writeStateJson(join(rt.canvasRuntimeDir, "authorized-chat-paths.json"), {
+      paths: [...sessionAuthorizedPaths],
+    }).catch(() => {});
     if (matters) await matters.assertCurrent();
     verifyAcp?.();
     signal.throwIfAborted();
@@ -690,18 +773,19 @@ async function executeReservedChatTurn(
     const wasCancelled = signal.aborted || result.stopReason === "cancelled";
     if (wasCancelled) {
       if (retry) throw new Error("已停止重新生成，原对话仍可继续使用");
+      const cancelledBlocks = appendCancelledNoticeBlock(blocks);
       const savedCancelled = rt.db.addMessage({
         sessionId,
         role: "assistant",
         content: summary.content || "（已手动停止生成）",
         thought: summary.thought,
         toolCalls: summary.toolCalls,
-        blocks,
+        blocks: cancelledBlocks,
         providerId: entry.providerId,
       });
 
       sendEvent(rt, { type: "turn_completed", sessionId, stopReason: "cancelled", message: savedCancelled });
-      return { ok: true };
+      return { ok: true, outcome: "cancelled" };
     }
     const saved = saveAssistant(
       {
@@ -746,14 +830,14 @@ async function executeReservedChatTurn(
         sendAppNavigate(rt, { tab: "chat", projectId: sess.projectId, sessionId })
       );
     }
-    return { ok: true };
+    return { ok: true, outcome: "completed" };
   } catch (error) {
     if (entry) {
       await entry.mediaWorkQueue.catch(() => {});
       entry.inTurn = false;
     }
     if (!retry && signal.aborted && entry) {
-      const blocks = sanitizeBlocksForPersistence(entry.currentBlocks);
+      const blocks = appendCancelledNoticeBlock(sanitizeBlocksForPersistence(entry.currentBlocks));
       const summary = extractLegacySummaryFromBlocks(blocks);
       const saved = rt.db.addMessage({
         sessionId,
@@ -766,11 +850,24 @@ async function executeReservedChatTurn(
       });
 
       sendEvent(rt, { type: "turn_completed", sessionId, stopReason: "cancelled", message: saved });
-      return { ok: true, forceCloseLiveSession: Boolean(entry.client.cancelTimedOut) };
+      return {
+        ok: true,
+        outcome: "cancelled",
+        forceCloseLiveSession: Boolean(entry.client.cancelTimedOut),
+      };
     }
     const message = error instanceof Error ? error.message : String(error);
-
+    if (
+      message.includes("尚未完成登录授权") ||
+      /(?:authentication required|auth(?:entication)? failed|not logged in|please log ?in|login required)/i.test(
+        message
+      )
+    ) {
+      markCliAuthNeedsLogin(sess.providerId, message);
+      invalidateCoreAcpProviderCache(rt);
+    }
+    markSavedUserTurnFailed(message);
     sendEvent(rt, { type: "turn_error", sessionId, error: message });
-    return { ok: false, error: message };
+    return { ok: false, error: message, outcome: "error" };
   }
 }

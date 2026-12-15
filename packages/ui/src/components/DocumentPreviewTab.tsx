@@ -26,6 +26,7 @@ import type {
   SpreadsheetPreviewData,
   SearchLocation,
 } from "../../../shared/src/Types.js";
+import { flushAllAutoSaves } from "./AutoSaveRegistry.js";
 import { CodeFileEditor, MarkdownEditor, MindMapCanvas, OfficeDocPreview } from "./LazyDocumentEditors.js";
 import { useFloatingToast } from "./FloatingToast.js";
 import type { MarkdownEditorMode } from "./MarkdownEditor.js";
@@ -61,26 +62,6 @@ interface DocumentPreviewTabProps {
   onOpenInlineAiReply?: (filePath: string) => void;
   fileDrafts?: CanvasDraftRecord[];
   onRefreshDrafts?: () => Promise<void>;
-}
-
-function isMindMapFile(name: string): boolean {
-  return isMindMapFileName(name);
-}
-
-function isSpreadsheetFile(ext: string): boolean {
-  return isSpreadsheetExt(ext);
-}
-
-function isOfficeDocFile(ext: string): boolean {
-  return isOfficeDocExt(ext);
-}
-
-function isImageFile(ext: string): boolean {
-  return isImageMediaExt(ext);
-}
-
-function isVideoFile(ext: string): boolean {
-  return isVideoMediaExt(ext);
 }
 
 function formatSize(bytes: number): string {
@@ -130,19 +111,22 @@ function DocumentPreviewFile({
   const mapSelection = useRef("");
   const revisionRef = useRef("");
   const lastSelfSaveAtRef = useRef(0);
+  const lastHandledSignalSeqRef = useRef(0);
   const reloadingRef = useRef(false);
   const diskGeneration = useRef(0);
   const [editorGeneration, setEditorGeneration] = useState(0);
   const [diskReloadPending, setDiskReloadPending] = useState(false);
+  const isCsvOrTsv = entry.ext.toLowerCase() === ".csv" || entry.ext.toLowerCase() === ".tsv";
+  const [csvSourceMode, setCsvSourceMode] = useState(false);
   const retiredOrReloading = () => reloadingRef.current || editorGeneration !== diskGeneration.current;
   const toast = useFloatingToast();
 
-  const isMap = isMindMapFile(entry.name);
-  const isSheet = isSpreadsheetFile(entry.ext);
-  const isOffice = isOfficeDocFile(entry.ext);
+  const isMap = isMindMapFileName(entry.name);
+  const isSheet = isSpreadsheetExt(entry.ext);
+  const isOffice = isOfficeDocExt(entry.ext);
   const isSvg = entry.ext.toLowerCase() === ".svg";
-  const isImage = !isSvg && isImageFile(entry.ext);
-  const isVideo = isVideoFile(entry.ext);
+  const isImage = !isSvg && isImageMediaExt(entry.ext);
+  const isVideo = isVideoMediaExt(entry.ext);
   const isTextEditable =
     !isMap && !isSheet && !isOffice && !isImage && !isVideo && canReviewDraftFile(entry.ext);
   const isMarkdownDoc = isTextEditable && isMarkdownExt(entry.ext);
@@ -187,6 +171,19 @@ function DocumentPreviewFile({
           const data = await window.veloom.files.readSpreadsheet(entry.path, projectRoot);
           if (sequence !== loadSequence.current) return;
           setSpreadsheetData(data);
+          if (isCsvOrTsv) {
+            const snap = await window.veloom.files.readText(entry.path, projectRoot).catch(() => null);
+            if (snap && sequence === loadSequence.current) {
+              setContent(snap.content);
+              revisionRef.current = snap.revision;
+              setRevision(snap.revision);
+              if (replaceEditor) {
+                setEditorGeneration(++diskGeneration.current);
+                handleDirtyChange(false);
+                setExternalConflict(false);
+              }
+            }
+          }
           setOfficeData(null);
           setImageData(null);
         } else if (isOffice) {
@@ -228,6 +225,7 @@ function DocumentPreviewFile({
       entry.ext,
       entry.relativePath,
       isImage,
+      isCsvOrTsv,
       isMap,
       isOffice,
       isSheet,
@@ -251,7 +249,7 @@ function DocumentPreviewFile({
     if (!active) return;
     void window.veloom.files.watchFile(entry.path, projectRoot).catch(() => {});
     return () => {
-      void window.veloom.files.unwatchFile();
+      void window.veloom.files.unwatchFile(entry.path, projectRoot);
       void window.veloom.files.setActiveCanvas(projectRoot, null).catch(() => {});
     };
   }, [active, entry.path, projectRoot]);
@@ -298,6 +296,8 @@ function DocumentPreviewFile({
   // Handle external disk updates
   useEffect(() => {
     if (!fileChangedSignal || fileChangedSignal.filePath !== entry.path) return;
+    if (lastHandledSignalSeqRef.current === fileChangedSignal.seq) return;
+    lastHandledSignalSeqRef.current = fileChangedSignal.seq;
     // Ignore file-watcher echo triggered by our own auto-save
     if (Date.now() - lastSelfSaveAtRef.current < 1600) return;
     if (dirty) {
@@ -307,7 +307,7 @@ function DocumentPreviewFile({
     void loadContent().then(() => {
       toast.info("已同步外部文件更新");
     });
-  }, [fileChangedSignal?.seq]);
+  }, [fileChangedSignal, entry.path, dirty, loadContent, toast]);
 
   const handleTextSelection = useCallback(
     (selectedText: string) => {
@@ -438,6 +438,78 @@ function DocumentPreviewFile({
         : isSheet && spreadsheetData?.sheets[0]
           ? `${spreadsheetData.sheets[0].totalRows} × ${spreadsheetData.sheets[0].totalCols}`
           : null;
+
+  const handleSaveText = async (nextContent: string) => {
+    if (retiredOrReloading()) throw new DOMException("已切换到磁盘版本", "AbortError");
+    lastSelfSaveAtRef.current = Date.now();
+    const saved = await window.veloom.files.writeText(
+      entry.path,
+      projectRoot,
+      nextContent,
+      revisionRef.current || revision
+    );
+    if (retiredOrReloading()) return;
+    lastSelfSaveAtRef.current = Date.now();
+    revisionRef.current = saved.revision;
+    setRevision(saved.revision);
+    setContent(nextContent);
+    setExternalConflict(false);
+  };
+
+  const handleAcceptAiDraft = async (aiDraft: CanvasDraftRecord, nextContent: string) => {
+    lastSelfSaveAtRef.current = Date.now();
+    const res = await window.veloom.files.resolveDraft({
+      draftId: aiDraft.draftId,
+      status: "applied",
+      projectRoot,
+      nextContent,
+      expectedRevision: revisionRef.current || revision,
+    });
+    if (!res.ok) throw new Error(res.error);
+    lastSelfSaveAtRef.current = Date.now();
+    if (res.revision) {
+      revisionRef.current = res.revision;
+      setRevision(res.revision);
+    }
+    setContent(nextContent);
+    setExternalConflict(false);
+    await onRefreshDrafts?.();
+  };
+
+  const handleRejectAiDraft = async (draftId: string) => {
+    const res = await window.veloom.files.resolveDraft({
+      draftId,
+      status: "rejected",
+      projectRoot,
+    });
+    if (!res.ok) throw new Error(res.error);
+    await onRefreshDrafts?.();
+  };
+
+  const handleRefineAiDraft = (aiDraft: CanvasDraftRecord, instruction: string) => {
+    const refinePrompt = `针对文件 \`${entry.relativePath}\` 的修订建议：\n原句：${aiDraft.originalText.slice(0, 320)}\n建议稿：${aiDraft.replacement.slice(0, 420)}\n\n请按以下要求继续调整并重新通过 \`veloom_propose_edit\` 提交修订草稿：${instruction}`;
+    if (onInlineAiRewrite) {
+      void onInlineAiRewrite({
+        filePath: entry.path,
+        label: `${entry.name} · 继续调整`,
+        prompt: refinePrompt,
+      });
+    } else {
+      onAskAiForSelection(refinePrompt);
+    }
+  };
+
+  const handleAskSelectionRewrite = (prompt: string) => {
+    if (onInlineAiRewrite) {
+      void onInlineAiRewrite({
+        filePath: entry.path,
+        label: `${entry.name} · 选区改写`,
+        prompt,
+      });
+    } else {
+      onAskAiForSelection(prompt);
+    }
+  };
 
   const hasOwnHeader =
     (isMap || isTextEditable || (isOffice && Boolean(officeData)) || (isSheet && Boolean(spreadsheetData))) &&
@@ -593,22 +665,7 @@ function DocumentPreviewFile({
               }
               await onRefreshDrafts?.();
             }}
-            onSave={async (nextJson) => {
-              if (retiredOrReloading()) throw new DOMException("已切换到磁盘版本", "AbortError");
-              lastSelfSaveAtRef.current = Date.now();
-              const saved = await window.veloom.files.writeText(
-                entry.path,
-                projectRoot,
-                nextJson,
-                revisionRef.current || revision
-              );
-              if (retiredOrReloading()) return;
-              lastSelfSaveAtRef.current = Date.now();
-              revisionRef.current = saved.revision;
-              setRevision(saved.revision);
-              setContent(nextJson);
-              setExternalConflict(false);
-            }}
+            onSave={handleSaveText}
             onDirtyChange={handleDirtyChange}
             onAnchorChange={handleMindMapAnchor}
             onAskAiForBranch={(prompt) => {
@@ -625,6 +682,36 @@ function DocumentPreviewFile({
             onOpenLocalFile={onOpenLocalFile}
             onOpenWebUrl={onOpenWebUrl}
           />
+        ) : isSheet && csvSourceMode ? (
+          <CodeFileEditor
+            key={`${entry.path}:csv-src:${editorGeneration}`}
+            value={content}
+            fileName={entry.name}
+            relativePath={entry.relativePath}
+            filePath={entry.path}
+            ext={entry.ext}
+            compact
+            initialMode="edit"
+            autoSaveScope="workbench"
+            fileActions={fileActions}
+            backLabel="返回表格视图"
+            onBack={() => {
+              void flushAllAutoSaves("workbench").finally(() => {
+                setCsvSourceMode(false);
+                void loadContent();
+              });
+            }}
+            inlineAiStatus={inlineAiStatus}
+            onOpenInlineAiReply={onOpenInlineAiReply ? () => onOpenInlineAiReply(entry.path) : undefined}
+            aiDrafts={fileDrafts}
+            onAcceptAiDraft={handleAcceptAiDraft}
+            onRejectAiDraft={handleRejectAiDraft}
+            onRefineAiDraft={handleRefineAiDraft}
+            onSave={handleSaveText}
+            onDirtyChange={handleDirtyChange}
+            onSelectionChange={(anchor) => handleTextSelection(anchor?.text ?? "")}
+            onAskAiForSelection={handleAskSelectionRewrite}
+          />
         ) : isSheet && spreadsheetData ? (
           <SpreadsheetPreview
             relativePath={entry.relativePath}
@@ -635,6 +722,32 @@ function DocumentPreviewFile({
             projectRoot={projectRoot}
             compact
             fileActions={fileActions}
+            extraToolbarItems={
+              isCsvOrTsv
+                ? [
+                    {
+                      id: "csv-source-edit",
+                      label: "源码编辑",
+                      icon: <FileText size={14} />,
+                      display: "pill",
+                      priority: 8,
+                      onSelect: () => {
+                        void window.veloom.files
+                          .readText(entry.path, projectRoot)
+                          .then((snap) => {
+                            setContent(snap.content);
+                            revisionRef.current = snap.revision;
+                            setRevision(snap.revision);
+                            setCsvSourceMode(true);
+                          })
+                          .catch((err) => {
+                            toast.error(err instanceof Error ? err.message : String(err));
+                          });
+                      },
+                    },
+                  ]
+                : undefined
+            }
             onRangeSelected={handleSheetRange}
             onAskAiForRange={onAskAiForSelection}
           />
@@ -695,62 +808,10 @@ function DocumentPreviewFile({
             aiDrafts={fileDrafts}
             inlineAiStatus={inlineAiStatus}
             onOpenInlineAiReply={onOpenInlineAiReply ? () => onOpenInlineAiReply(entry.path) : undefined}
-            onAcceptAiDraft={async (aiDraft, nextContent) => {
-              lastSelfSaveAtRef.current = Date.now();
-              const res = await window.veloom.files.resolveDraft({
-                draftId: aiDraft.draftId,
-                status: "applied",
-                projectRoot,
-                nextContent,
-                expectedRevision: revisionRef.current || revision,
-              });
-              if (!res.ok) throw new Error(res.error);
-              lastSelfSaveAtRef.current = Date.now();
-              if (res.revision) {
-                revisionRef.current = res.revision;
-                setRevision(res.revision);
-              }
-              setContent(nextContent);
-              setExternalConflict(false);
-              await onRefreshDrafts?.();
-            }}
-            onRejectAiDraft={async (draftId) => {
-              const res = await window.veloom.files.resolveDraft({
-                draftId,
-                status: "rejected",
-                projectRoot,
-              });
-              if (!res.ok) throw new Error(res.error);
-              await onRefreshDrafts?.();
-            }}
-            onRefineAiDraft={(aiDraft, instruction) => {
-              const refinePrompt = `针对文件 \`${entry.relativePath}\` 的修订建议：\n原句：${aiDraft.originalText.slice(0, 320)}\n建议稿：${aiDraft.replacement.slice(0, 420)}\n\n请按以下要求继续调整并重新通过 \`veloom_propose_edit\` 提交修订草稿：${instruction}`;
-              if (onInlineAiRewrite) {
-                void onInlineAiRewrite({
-                  filePath: entry.path,
-                  label: `${entry.name} · 继续调整`,
-                  prompt: refinePrompt,
-                });
-              } else {
-                onAskAiForSelection(refinePrompt);
-              }
-            }}
-            onSave={async (nextContent) => {
-              if (retiredOrReloading()) throw new DOMException("已切换到磁盘版本", "AbortError");
-              lastSelfSaveAtRef.current = Date.now();
-              const saved = await window.veloom.files.writeText(
-                entry.path,
-                projectRoot,
-                nextContent,
-                revisionRef.current || revision
-              );
-              if (retiredOrReloading()) return;
-              lastSelfSaveAtRef.current = Date.now();
-              revisionRef.current = saved.revision;
-              setRevision(saved.revision);
-              setContent(nextContent);
-              setExternalConflict(false);
-            }}
+            onAcceptAiDraft={handleAcceptAiDraft}
+            onRejectAiDraft={handleRejectAiDraft}
+            onRefineAiDraft={handleRefineAiDraft}
+            onSave={handleSaveText}
             onDirtyChange={handleDirtyChange}
             onSelectionChange={handleTextSelection}
             onAskAiForSelection={(selected, instruction) => {
@@ -758,15 +819,7 @@ function DocumentPreviewFile({
                 ? `改写要求：${instruction}\n请直接针对这段文字按要求修订，并通过 MCP 工具 veloom_propose_edit 提交可对比采纳的修订草稿：`
                 : "请帮我优化这段表达，并通过 MCP 工具 veloom_propose_edit 提交可对比采纳的修订草稿：";
               const prompt = `针对文件 \`${entry.relativePath}\` 中选中的片段：\n> ${selected.slice(0, 400)}\n\n${request}`;
-              if (onInlineAiRewrite) {
-                void onInlineAiRewrite({
-                  filePath: entry.path,
-                  label: `${entry.name} · 选区改写`,
-                  prompt,
-                });
-              } else {
-                onAskAiForSelection(prompt);
-              }
+              handleAskSelectionRewrite(prompt);
             }}
             onOpenLocalFile={onOpenLocalFile}
             onOpenWebUrl={onOpenWebUrl}
@@ -786,66 +839,16 @@ function DocumentPreviewFile({
             lineSeq={lineSeq}
             lineLocation={location?.kind === "line" ? location : undefined}
             fileActions={fileActions}
+            inlineAiStatus={inlineAiStatus}
+            onOpenInlineAiReply={onOpenInlineAiReply ? () => onOpenInlineAiReply(entry.path) : undefined}
             aiDrafts={fileDrafts}
-            onAcceptAiDraft={async (aiDraft, nextContent) => {
-              lastSelfSaveAtRef.current = Date.now();
-              const res = await window.veloom.files.resolveDraft({
-                draftId: aiDraft.draftId,
-                status: "applied",
-                projectRoot,
-                nextContent,
-                expectedRevision: revisionRef.current || revision,
-              });
-              if (!res.ok) throw new Error(res.error);
-              lastSelfSaveAtRef.current = Date.now();
-              if (res.revision) {
-                revisionRef.current = res.revision;
-                setRevision(res.revision);
-              }
-              setContent(nextContent);
-              setExternalConflict(false);
-              await onRefreshDrafts?.();
-            }}
-            onRejectAiDraft={async (draftId) => {
-              const res = await window.veloom.files.resolveDraft({
-                draftId,
-                status: "rejected",
-                projectRoot,
-              });
-              if (!res.ok) throw new Error(res.error);
-              await onRefreshDrafts?.();
-            }}
-            onRefineAiDraft={(aiDraft, instruction) => {
-              const refinePrompt = `针对文件 \`${entry.relativePath}\` 的修订建议：\n原句：${aiDraft.originalText.slice(0, 320)}\n建议稿：${aiDraft.replacement.slice(0, 420)}\n\n请按以下要求继续调整并重新通过 \`veloom_propose_edit\` 提交修订草稿：${instruction}`;
-              if (onInlineAiRewrite) {
-                void onInlineAiRewrite({
-                  filePath: entry.path,
-                  label: `${entry.name} · 继续调整`,
-                  prompt: refinePrompt,
-                });
-              } else {
-                onAskAiForSelection(refinePrompt);
-              }
-            }}
-            onSave={async (nextContent) => {
-              if (retiredOrReloading()) throw new DOMException("已切换到磁盘版本", "AbortError");
-              lastSelfSaveAtRef.current = Date.now();
-              const saved = await window.veloom.files.writeText(
-                entry.path,
-                projectRoot,
-                nextContent,
-                revisionRef.current || revision
-              );
-              if (retiredOrReloading()) return;
-              lastSelfSaveAtRef.current = Date.now();
-              revisionRef.current = saved.revision;
-              setRevision(saved.revision);
-              setContent(nextContent);
-              setExternalConflict(false);
-            }}
+            onAcceptAiDraft={handleAcceptAiDraft}
+            onRejectAiDraft={handleRejectAiDraft}
+            onRefineAiDraft={handleRefineAiDraft}
+            onSave={handleSaveText}
             onDirtyChange={handleDirtyChange}
             onSelectionChange={(anchor) => handleTextSelection(anchor?.text ?? "")}
-            onAskAiForSelection={onAskAiForSelection}
+            onAskAiForSelection={handleAskSelectionRewrite}
           />
         ) : (
           <div className="dp-image-view">

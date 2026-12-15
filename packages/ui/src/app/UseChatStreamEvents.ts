@@ -28,6 +28,7 @@ export interface UseChatStreamEventsParams {
   refreshDrafts: () => Promise<void>;
   refreshLoomOverview: () => Promise<void>;
   reloadExtensions: () => Promise<void>;
+  onAppStateRestored?: () => void;
   setDrafts: React.Dispatch<React.SetStateAction<CanvasDraftRecord[]>>;
   setShowRightPane: React.Dispatch<React.SetStateAction<boolean>>;
   setSystemTheme: React.Dispatch<React.SetStateAction<"light" | "dark">>;
@@ -53,6 +54,7 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
     refreshDrafts,
     refreshLoomOverview,
     reloadExtensions,
+    onAppStateRestored,
     setDrafts,
     setShowRightPane,
     setSystemTheme,
@@ -76,6 +78,8 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
   const messagesFetchSeqRef = useRef(0);
   const activeProjectIdRef = useRef(activeProjectId);
   activeProjectIdRef.current = activeProjectId;
+  const onAppStateRestoredRef = useRef(onAppStateRestored);
+  onAppStateRestoredRef.current = onAppStateRestored;
   const [commandsBySession, setCommandsBySession] = useState<
     Record<string, { providerId: ProviderId; commands: AvailableCommandItem[] }>
   >({});
@@ -146,6 +150,22 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
         navigateRef.current("chat");
         setShowRightPane(true);
         setRequestedWebUrl(ev.url);
+        return;
+      }
+
+      if (ev.type === "browser_download_updated") {
+        window.dispatchEvent(
+          new CustomEvent("veloom:browser-download", {
+            detail: {
+              id: ev.id,
+              fileName: ev.fileName,
+              savePath: ev.savePath,
+              receivedBytes: ev.receivedBytes,
+              totalBytes: ev.totalBytes,
+              state: ev.state,
+            },
+          })
+        );
         return;
       }
 
@@ -333,6 +353,15 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
         return;
       }
 
+      if (ev.type === "app_state_restored") {
+        setLiveTurns({});
+        setPendingPermissionsBySession({});
+        setPendingElicitationsBySession({});
+        setErrorText(null);
+        onAppStateRestoredRef.current?.();
+        return;
+      }
+
       if (ev.type === "turn_error") {
         setLiveTurns((prev) => {
           if (!(ev.sessionId in prev)) return prev;
@@ -367,6 +396,12 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
         });
         if (ev.sessionId === activeSessionRef.current) {
           setErrorText(ev.error);
+          const seq = ++messagesFetchSeqRef.current;
+          void window.veloom.sessions.getMessages(ev.sessionId).then((msgs) => {
+            if (seq === messagesFetchSeqRef.current && activeSessionRef.current === ev.sessionId) {
+              setMessages(msgs);
+            }
+          });
         }
       }
     });

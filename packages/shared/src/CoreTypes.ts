@@ -380,11 +380,14 @@ export interface RuntimeEnvConfig {
   extraPathDirs: string[];
 }
 
+export type BackupConversationScope = "loom_only" | "all" | "none";
+
 export interface AutoBackupConfig {
   enabled: boolean;
   intervalDays: 1 | 7;
   maxCopies: number;
   lastBackupAt?: string | null;
+  conversationScope?: BackupConversationScope;
 }
 
 export interface UsageBudgetConfig {
@@ -420,6 +423,7 @@ export interface StorageBreakdownResult {
   backupsBytes: number;
   totalBytes: number;
   sessionCount: number;
+  loomSessionCount?: number;
   scheduledRunCount: number;
   autoBackupCount: number;
   lastAutoBackupAt: string | null;

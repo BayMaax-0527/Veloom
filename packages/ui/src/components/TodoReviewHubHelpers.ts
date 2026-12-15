@@ -15,7 +15,7 @@ import type {
 
 export type TodoFilterTab = "open" | "snoozed" | "closed" | "all";
 
-export type TodoSidebarCategory = "open" | "work" | "personal" | "snoozed" | "closed";
+export type TodoSidebarCategory = "open" | "work" | "personal" | "snoozed" | "closed" | "deliveries";
 
 export interface TodoReviewHubViewProps {
   listState?: React.MutableRefObject<TodoListState | null>;
@@ -60,6 +60,7 @@ export const TODO_CATEGORY_LABEL: Record<TodoSidebarCategory, string> = {
   personal: "个人事务",
   snoozed: "已延后",
   closed: "已闭环",
+  deliveries: "签发与执行",
 };
 
 export interface TodoCategoryCounts {

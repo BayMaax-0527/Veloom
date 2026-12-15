@@ -119,6 +119,9 @@ export interface VeloomApi {
       filePath: string,
       projectRoot?: string | null
     ) => Promise<{ dataUrl: string; size: number; mimeType: string }>;
+    fetchRemoteImageDataUrl: (
+      url: string
+    ) => Promise<{ dataUrl: string; size: number; mimeType: string } | null>;
     saveImageAsset: (params: {
       projectRoot: string;
       fileName: string;
@@ -181,7 +184,7 @@ export interface VeloomApi {
       pptx?: import("./OfficeDeliverables.js").PptxGenerationInput;
     }) => Promise<{ ok: boolean; path?: string; relativePath?: string; bytes?: number; error?: string }>;
     watchFile: (filePath: string, projectRoot: string) => Promise<{ ok: boolean }>;
-    unwatchFile: () => Promise<{ ok: boolean }>;
+    unwatchFile: (filePath?: string | null, projectRoot?: string | null) => Promise<{ ok: boolean }>;
     setActiveCanvas: (projectRoot: string, canvas: ActiveCanvasState | null) => Promise<{ ok: boolean }>;
     listDrafts: (projectRoot: string) => Promise<CanvasDraftRecord[]>;
     applyDraft: (draftId: string, projectRoot: string) => Promise<DraftResolution>;
@@ -408,6 +411,10 @@ export interface VeloomApi {
       input: import("./OfficeConnectorTypes.js").CalendarFeedUpsertInput
     ) => Promise<import("./OfficeConnectorTypes.js").CalendarFeedConfig>;
     deleteCalendarFeed: (id: string) => Promise<{ ok: boolean }>;
+    testCalendarFeed: (
+      input: import("./OfficeConnectorTypes.js").CalendarFeedUpsertInput
+    ) => Promise<import("./OfficeConnectorTypes.js").CalendarFeedTestResult>;
+    pickCalendarIcsFile: () => Promise<string | null>;
   };
   settings: {
     getPermissionPolicy: () => Promise<PermissionPolicy>;

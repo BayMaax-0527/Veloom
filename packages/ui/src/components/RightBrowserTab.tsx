@@ -121,6 +121,15 @@ const READABILITY_EXTRACT_SCRIPT = `(() => {
   return { mode: "page", text: raw.slice(0, 12000) };
 })()`;
 
+interface BrowserDownloadState {
+  id: string;
+  fileName: string;
+  savePath?: string;
+  receivedBytes: number;
+  totalBytes: number;
+  state: "progressing" | "completed" | "cancelled" | "interrupted";
+}
+
 export function RightBrowserTab({
   initialUrl = "",
   active,
@@ -135,6 +144,15 @@ export function RightBrowserTab({
     initialUrl ? (normalizeBrowserAddress(initialUrl) ?? "") : ""
   );
   const [addressInput, setAddressInput] = useState<string>(committedUrl);
+  const [latestDownload, setLatestDownload] = useState<BrowserDownloadState | null>(null);
+  useEffect(() => {
+    const onDl = (ev: Event) => {
+      const detail = (ev as CustomEvent<BrowserDownloadState>).detail;
+      if (detail) setLatestDownload(detail);
+    };
+    window.addEventListener("veloom:browser-download", onDl);
+    return () => window.removeEventListener("veloom:browser-download", onDl);
+  }, []);
   const [pageTitle, setPageTitle] = useState<string>("");
   const [loading, setLoading] = useState(false);
   const [canGoBack, setCanGoBack] = useState(false);
@@ -555,6 +573,32 @@ export function RightBrowserTab({
             onClick={() => webviewRef.current?.reload()}
           >
             重试
+          </button>
+        </div>
+      )}
+
+      {latestDownload && (
+        <div className="disk-conflict-banner" role="status" aria-live="polite">
+          <span>
+            {latestDownload.state === "progressing"
+              ? `正在下载：${latestDownload.fileName}${
+                  latestDownload.totalBytes > 0
+                    ? ` (${Math.min(100, Math.round((latestDownload.receivedBytes / latestDownload.totalBytes) * 100))}%)`
+                    : ""
+                }`
+              : latestDownload.state === "completed"
+                ? `已下载：${latestDownload.fileName}`
+                : latestDownload.state === "cancelled"
+                  ? `已取消下载：${latestDownload.fileName}`
+                  : `下载中断：${latestDownload.fileName}`}
+          </span>
+          <button
+            type="button"
+            className="btn-ghost mm-tool-btn"
+            aria-label="关闭下载提示"
+            onClick={() => setLatestDownload(null)}
+          >
+            关闭
           </button>
         </div>
       )}

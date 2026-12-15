@@ -61,6 +61,32 @@ export function useChatText(projectId: string | null, sessionId: string | null, 
     return () => window.clearTimeout(timer);
   }, [inline, input, key, projectId, sessionId, drafts]);
 
+  const readByScope = useCallback(
+    (scopeKey: string): string => {
+      try {
+        const parsed = JSON.parse(scopeKey) as [string | null, string | null];
+        return read(latest.current, { projectId: parsed[0] ?? null, sessionId: parsed[1] ?? null });
+      } catch {
+        return latest.current.get(scopeKey) ?? "";
+      }
+    },
+    [read]
+  );
+
+  const writeByScope = useCallback(
+    (scopeKey: string, text: string): void => {
+      try {
+        const parsed = JSON.parse(scopeKey) as [string | null, string | null];
+        const owner = { projectId: parsed[0] ?? null, sessionId: parsed[1] ?? null };
+        write(owner, text);
+        if (!inline) saveSessionDraft(owner.projectId, owner.sessionId, text);
+      } catch {
+        // ignore malformed scopeKey
+      }
+    },
+    [inline, write]
+  );
+
   const restore = useCallback(
     (owner: Owner, text: string) => {
       if (read(latest.current, owner)) return false;
@@ -73,7 +99,7 @@ export function useChatText(projectId: string | null, sessionId: string | null, 
     [inline, read, write]
   );
 
-  return { input, edit, restore };
+  return { input, edit, restore, scopeKey: key, readByScope, writeByScope };
 }
 
 type FollowUp = QueuedFollowUpItem & {
@@ -173,11 +199,24 @@ export function useChatSessionMemory({
   // Send only after release, using the queue owner's ID even if the user has navigated away.
   useEffect(() => {
     let mounted = true;
-    const dispatches = new Map<string, { started: boolean }>();
+    const dispatches = new Map<string, { started: boolean; outcome?: "completed" | "cancelled" | "error" }>();
+
+    const pausePendingQueue = (sessionId: string) => {
+      const pendingItems = queuedRef.current[sessionId];
+      if (!pendingItems?.some((entry) => !entry.review)) return false;
+      const paused = pendingItems.map((entry) =>
+        entry.review ? entry : entry.expected ? pause(entry) : { ...entry, review: "draft" as const }
+      );
+      replaceQueue(sessionId, paused);
+      pushFloatingToast("当前回复未正常完成，排队追问已暂停自动发送，可在输入框上方编辑后手动发送");
+      return true;
+    };
 
     async function dispatch(sessionId: string) {
       if (dispatches.has(sessionId) || !queuedRef.current[sessionId]?.length) return;
-      const attempt = { started: false };
+      const attempt: { started: boolean; outcome?: "completed" | "cancelled" | "error" } = {
+        started: false,
+      };
       dispatches.set(sessionId, attempt);
       try {
         while (mounted) {
@@ -189,11 +228,16 @@ export function useChatSessionMemory({
             items.filter((entry) => entry !== item)
           );
           attempt.started = false;
+          attempt.outcome = undefined;
           try {
             const result = item.expected
               ? await window.veloom.chat.send(sessionId, item.text.trim(), item.attachments, item.expected)
               : await window.veloom.chat.send(sessionId, item.text.trim(), item.attachments);
             if (!result.ok) throw new Error(result.error || "发送失败");
+            if (attempt.outcome === "cancelled" || attempt.outcome === "error") {
+              if (mounted) pausePendingQueue(sessionId);
+              break;
+            }
           } catch (error) {
             if (mounted) {
               // A started turn owns its message in history. A refused selection becomes edit-only.
@@ -215,7 +259,17 @@ export function useChatSessionMemory({
     }
 
     const unsubscribe = window.veloom.chat.onEvent((event) => {
-      if (event.type === "turn_released") void dispatch(event.sessionId);
+      if (event.type === "turn_released") {
+        const activeAttempt = dispatches.get(event.sessionId);
+        if (activeAttempt) {
+          activeAttempt.outcome = event.outcome;
+        }
+        if (event.outcome === "cancelled" || event.outcome === "error") {
+          pausePendingQueue(event.sessionId);
+          return;
+        }
+        void dispatch(event.sessionId);
+      }
       if (event.type === "turn_started") {
         const attempt = dispatches.get(event.sessionId);
         if (attempt) attempt.started = true;

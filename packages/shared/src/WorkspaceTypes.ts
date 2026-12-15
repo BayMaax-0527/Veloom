@@ -83,6 +83,7 @@ export interface OfficePreviewData {
   kind: "pdf" | "word" | "ppt";
   pdfBase64?: string;
   libreOfficeUsed?: boolean;
+  pdfCjkDegraded?: boolean;
   wordBlocks?: WordBlockPreview[];
   pptSlides?: PptSlidePreview[];
   aspectRatio?: number;
@@ -421,12 +422,22 @@ export type StreamEvent =
   | { type: "session_compacted"; sessionId: string }
   | { type: "config_updated"; sessionId: string; config: ProviderConfigState }
   | { type: "turn_completed"; sessionId: string; stopReason: string; message: MessageRecord }
-  | { type: "turn_released"; sessionId: string }
+  | { type: "turn_released"; sessionId: string; outcome?: "completed" | "cancelled" | "error" }
   | { type: "turn_error"; sessionId: string; error: string }
+  | { type: "app_state_restored" }
   | { type: "draft_proposed"; draft: CanvasDraftRecord }
   | { type: "draft_updated"; draft: CanvasDraftRecord }
   | { type: "file_changed"; filePath: string }
   | { type: "browser_open_url"; url: string }
+  | {
+      type: "browser_download_updated";
+      id: string;
+      fileName: string;
+      savePath?: string;
+      receivedBytes: number;
+      totalBytes: number;
+      state: "progressing" | "completed" | "cancelled" | "interrupted";
+    }
   | { type: "schedule_run_updated"; taskId: string; run: ScheduledTaskRunRecord }
   | { type: "theme_changed"; resolvedTheme: "light" | "dark" }
   | { type: "plugin_auth_changed"; result: PluginAuthProbeResult }

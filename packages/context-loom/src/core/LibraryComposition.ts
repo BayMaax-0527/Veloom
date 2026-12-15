@@ -373,5 +373,49 @@ export function applyAmendments(parts: LibraryPart[], proof: Map<string, StoredC
     next.p.refs = references([...p.refs, ...next.p.refs]);
     omit.add(p);
   }
+
+  // Retire superseded same-file facts when a later non-doubtful correction/change in the exact same file
+  // updates the same subject + attribute/unit, carrying all citations onto the updated paragraph.
+  for (const amendPart of parts) {
+    if (omit.has(amendPart) || amendPart.pattern || !amendPart.refs.length) continue;
+    const amendClaim = requireItem(proof.get(amendPart.refs[0].ref));
+    const ae = amendClaim.evidence;
+    if (
+      (ae.type !== "correction" && ae.type !== "change") ||
+      doubtful.test(ae.quote) ||
+      !ae.origin ||
+      (!ae.subject && !ae.attribute)
+    ) {
+      continue;
+    }
+    const amendUnit = ae.value.replace(/[\d.,+-\s]/g, "").trim();
+    const amendSubj = simple(ae.subject);
+    const amendAttr = simple(ae.attribute);
+    if (!amendSubj && !amendAttr) continue;
+    for (const oldPart of parts) {
+      if (oldPart === amendPart || omit.has(oldPart) || oldPart.pattern || oldPart.refs.length !== 1)
+        continue;
+      const oldClaim = requireItem(proof.get(oldPart.refs[0].ref));
+      const oe = oldClaim.evidence;
+      const oldSubj = simple(oe.subject);
+      const oldAttr = simple(oe.attribute);
+      if (
+        oe.type !== "fact" ||
+        oe.origin !== ae.origin ||
+        oe.value === ae.value ||
+        oldPart.period !== amendPart.period ||
+        (!oldSubj && !oldAttr) ||
+        oldSubj !== amendSubj ||
+        ae.start < oe.start
+      ) {
+        continue;
+      }
+      const sameAttr = !oldAttr || !amendAttr || oldAttr === amendAttr;
+      const oldUnit = oe.value.replace(/[\d.,+-\s]/g, "").trim();
+      if (!sameAttr || oldUnit !== amendUnit) continue;
+      amendPart.refs = references([...oldPart.refs, ...amendPart.refs]);
+      omit.add(oldPart);
+    }
+  }
   return parts.filter((p) => !omit.has(p));
 }

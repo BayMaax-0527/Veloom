@@ -192,6 +192,26 @@ const permissionPolicyPatchSchema = z.looseObject({
   trustedExternalReadDirs: z.array(z.string().max(4096)).max(100).optional(),
 });
 
+const cliOverridePatchEntrySchema = z
+  .looseObject({
+    cliPath: z.string().max(4096).optional(),
+    installDir: z.string().max(4096).optional(),
+    launchCommand: z.string().max(2048).optional(),
+    launchArgs: z.array(z.string().max(1024)).max(64).optional(),
+    addedByUser: z.boolean().optional(),
+    label: z.string().max(256).optional(),
+    vendor: z.string().max(256).optional(),
+    protocol: z.enum(["acp-native", "acp-adapter"]).optional(),
+    catalogSource: z.enum(["curated", "acp_registry"]).optional(),
+    website: z.string().max(2048).optional(),
+    iconUrl: z.string().max(2048).optional(),
+    description: z.string().max(2000).optional(),
+    binaryCmd: z.string().max(1024).optional(),
+    npxPackage: z.string().max(512).optional(),
+    uvxPackage: z.string().max(512).optional(),
+  })
+  .nullable();
+
 const appPreferencesPatchSchema = z.looseObject({
   theme: z.enum(["light", "dark", "system"]).optional(),
   contentFontSize: z.number().min(10).max(32).optional(),
@@ -214,6 +234,86 @@ const appPreferencesPatchSchema = z.looseObject({
   closeBehavior: z.enum(["tray", "quit"]).optional(),
   openAtLogin: z.boolean().optional(),
   hiddenCliProviders: z.array(z.string().max(256)).max(100).optional(),
+  cliInstallDir: z.string().max(4096).nullish(),
+  globalShortcut: z.string().max(128).nullish(),
+  onboardingCompleted: z.boolean().optional(),
+  cliOverrides: z.record(z.string(), cliOverridePatchEntrySchema).optional(),
+  notifications: z
+    .looseObject({
+      chatCompletedInBackground: z.boolean().optional(),
+      scheduleCompleted: z.boolean().optional(),
+      permissionNeededInBackground: z.boolean().optional(),
+      todoDueReminder: z.boolean().optional(),
+      loomDecisionReady: z.boolean().optional(),
+    })
+    .optional(),
+  quietHours: z
+    .looseObject({
+      enabled: z.boolean().optional(),
+      start: z.string().max(16).optional(),
+      end: z.string().max(16).optional(),
+    })
+    .optional(),
+  networkProxy: z
+    .looseObject({
+      enabled: z.boolean().optional(),
+      url: z.string().max(2048).optional(),
+      bypass: z.string().max(4096).optional(),
+    })
+    .optional(),
+  agent: z
+    .looseObject({
+      customInstructions: z.string().max(100_000).optional(),
+      autoCompactEnabled: z.boolean().optional(),
+      autoCompactThresholdPercent: z.number().min(10).max(100).optional(),
+      autoCompactKeepRecentMessages: z.number().int().min(1).max(200).optional(),
+      maxToolRounds: z.number().int().min(1).max(200).optional(),
+      postChatAutoDistill: z.boolean().optional(),
+      loomAutoCycleEnabled: z.boolean().optional(),
+      defaultTodoDomain: domainScopeEnum.optional(),
+    })
+    .optional(),
+  runtimeEnv: z
+    .looseObject({
+      customVars: z.record(z.string(), z.string().max(8192)).optional(),
+      extraPathDirs: z.array(z.string().max(4096)).max(100).optional(),
+    })
+    .optional(),
+  autoBackup: z
+    .looseObject({
+      enabled: z.boolean().optional(),
+      intervalDays: z.union([z.literal(1), z.literal(7)]).optional(),
+      maxCopies: z.number().int().min(1).max(50).optional(),
+      lastBackupAt: z.string().max(128).nullish(),
+      conversationScope: z.enum(["loom_only", "all", "none"]).optional(),
+    })
+    .optional(),
+  budget: z
+    .looseObject({
+      dailyLimitUsd: z.number().nonnegative().nullish(),
+      monthlyLimitUsd: z.number().nonnegative().nullish(),
+      pauseBackgroundOnLimit: z.boolean().optional(),
+    })
+    .optional(),
+  loomCadence: z
+    .looseObject({
+      enabled: z.boolean().optional(),
+      fastIntervalMinutes: z.number().int().positive().max(1440).optional(),
+      slowIntervalHours: z.number().int().positive().max(720).optional(),
+      respectQuietHours: z.boolean().optional(),
+    })
+    .optional(),
+  speech: z
+    .looseObject({
+      engine: z.enum(["local_sensevoice", "cloud_api"]).optional(),
+      downloadSource: z.enum(["auto", "official", "mirror"]).optional(),
+      language: z.enum(["auto", "zh", "en", "yue", "ja", "ko"]).optional(),
+      inputDeviceId: z.string().max(512).nullish(),
+      cloudProfileId: z.string().max(256).nullish(),
+      cloudModel: z.string().max(256).optional(),
+      injectLoomGlossary: z.boolean().optional(),
+    })
+    .optional(),
 });
 
 const mcpServerUpsertSchema = z.looseObject({
@@ -291,6 +391,10 @@ const calendarFeedUpsertSchema = z.looseObject({
 
 const spreadsheetTargetSchema = z
   .looseObject({
+    kind: z.literal("spreadsheet").optional(),
+    sheet: z.string().max(256).optional(),
+    row: z.number().int().nonnegative().optional(),
+    column: z.number().int().nonnegative().optional(),
     sheetName: z.string().max(256).optional(),
     rowIndex: z.number().int().nonnegative().optional(),
     colIndex: z.number().int().nonnegative().optional(),
@@ -321,6 +425,8 @@ const contentSearchOptsSchema = z
   .looseObject({
     caseSensitive: z.boolean().optional(),
     regex: z.boolean().optional(),
+    glob: z.string().max(1024).optional(),
+    maxMatches: z.number().int().positive().max(5000).optional(),
     includeHidden: z.boolean().optional(),
     maxResults: z.number().int().positive().max(5000).optional(),
   })
@@ -341,6 +447,7 @@ const quickInboxSubmitSchema = z.looseObject({
   images: z
     .array(
       z.looseObject({
+        fileName: z.string().max(512).optional(),
         name: z.string().max(512).optional(),
         mimeType: z.string().max(128),
         dataBase64: z.string(),
@@ -351,7 +458,7 @@ const quickInboxSubmitSchema = z.looseObject({
   files: z
     .array(
       z.looseObject({
-        sourcePath: nonEmptyStr,
+        path: nonEmptyStr,
         copyToProject: z.boolean().optional(),
       })
     )
@@ -541,6 +648,7 @@ export const DEFAULT_IPC_ARGS_SCHEMAS: Readonly<Record<string, z.ZodType>> = {
   "veloom:ext:listMarketplaceSources": emptyTuple,
   "veloom:ext:listMailAccounts": emptyTuple,
   "veloom:ext:listCalendarFeeds": emptyTuple,
+  "veloom:ext:pickCalendarIcsFile": emptyTuple,
   "veloom:ext:upsertMcp": z.tuple([mcpServerUpsertSchema]),
   "veloom:ext:createCliPlugin": z.tuple([cliPluginCreateSchema]),
   "veloom:ext:probeCli": z.tuple([z.string(), z.array(z.string()).optional(), z.string().optional()]),
@@ -590,12 +698,14 @@ export const DEFAULT_IPC_ARGS_SCHEMAS: Readonly<Record<string, z.ZodType>> = {
   "veloom:ext:upsertMailAccount": z.tuple([mailAccountUpsertSchema]),
   "veloom:ext:testMailAccount": z.tuple([mailAccountUpsertSchema]),
   "veloom:ext:upsertCalendarFeed": z.tuple([calendarFeedUpsertSchema]),
+  "veloom:ext:testCalendarFeed": z.tuple([calendarFeedUpsertSchema]),
 
   // --- MainIpcWorkspace ---
-  "veloom:files:unwatchFile": emptyTuple,
+  "veloom:files:unwatchFile": z.array(nullableStr).max(2),
   "veloom:files:pickExternalPaths": emptyTuple,
   "veloom:files:list": z.tuple([z.string(), nonEmptyStr, z.boolean().optional()]),
   "veloom:files:readImageDataUrl": z.tuple([nonEmptyStr, nullableStr]),
+  "veloom:files:fetchRemoteImageDataUrl": z.tuple([nonEmptyStr]),
   "veloom:files:promoteToolScreenshotToProject": z.tuple([
     z.looseObject({
       sourcePath: nonEmptyStr,

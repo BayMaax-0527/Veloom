@@ -46,6 +46,7 @@ import {
   listMatterChatOptionsRows,
   listMatterChatRows,
   listMessagesRows,
+  markMessageBlocksRow,
   type MessageInput,
   type MessageSearchHit,
   replaceSessionMessagesWithCompactionRows,
@@ -545,12 +546,38 @@ export class VeloomDatabase {
     return listMessagesRows(this.db, sessionId);
   }
 
+  private cloneSessionSnapshot(
+    source: SessionRecord,
+    title: string,
+    messages: MessageRecord[]
+  ): SessionRecord {
+    const cloned = this.createSession(source.projectId, source.providerId, title);
+    this.updateSessionConfig(cloned.id, {
+      modelId: source.modelId,
+      thoughtLevel: source.thoughtLevel,
+      modeId: source.modeId ?? null,
+      loomReferenceEnabled: false,
+    });
+    const insertStmt = this.db.prepare(
+      `INSERT INTO messages (id, session_id, role, content, thought, tool_calls_json, blocks_json, attachments_json, image_payloads_json, provider_id, created_at, origin_message_id)
+       SELECT ?, ?, role, content, thought, tool_calls_json, blocks_json, attachments_json, image_payloads_json, provider_id, created_at, COALESCE(origin_message_id, id)
+       FROM messages WHERE id = ?`
+    );
+    for (const msg of messages) {
+      const newMsgId = randomUUID();
+      insertStmt.run(newMsgId, cloned.id, msg.id);
+      indexMessageFts(this.db, this.fts, newMsgId, cloned.id, msg.content);
+    }
+    return this.getSession(cloned.id)!;
+  }
+
   replaceTurnFrom(params: {
     expectedIds: string[];
     fromIndex: number;
     user: MessageInput;
     assistant: MessageInput;
     acpSessionId?: string;
+    onBackupSessionCreated?: (backup: SessionRecord) => void;
   }): MessageRecord {
     return replaceTurnFromRows(
       this.db,
@@ -558,9 +585,14 @@ export class VeloomDatabase {
       {
         getSession: (id) => this.getSession(id),
         updateSessionAcpId: (id, acpId) => this.updateSessionAcpId(id, acpId),
+        cloneBackupSession: (source, title, messages) => this.cloneSessionSnapshot(source, title, messages),
       },
       params
     );
+  }
+
+  markMessageBlocks(messageId: string, blocks: TimelineBlock[]): void {
+    markMessageBlocksRow(this.db, messageId, blocks);
   }
 
   addMessage(params: MessageInput): MessageRecord {

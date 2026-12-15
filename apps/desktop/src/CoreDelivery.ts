@@ -347,8 +347,16 @@ export class DesktopDelivery implements LoomDeliveryBridge {
 
   private display(m: DeliveryMaterial, target: string, reviewId: string, expiresAt: string): DeliveryReview {
     const { item, kind, title, from, subject, thread, body, risk } = m;
+    const specialChannel = m.pluginDispatch
+      ? m.pluginDispatch.kind === "cli"
+        ? ("plugin_cli" as const)
+        : ("plugin_mcp" as const)
+      : m.standaloneMail
+        ? ("mail_standalone" as const)
+        : undefined;
     return {
       ...(m.pendingSubject ? { pendingSubject: m.pendingSubject } : {}),
+      ...(specialChannel ? { channel: specialChannel } : {}),
       item: { ...item },
       kind,
       title,

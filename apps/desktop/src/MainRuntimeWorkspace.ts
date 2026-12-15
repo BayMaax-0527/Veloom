@@ -1,8 +1,12 @@
 import { sendTypedRendererEvent } from "./SecureIpcPush.js";
 import { createHash } from "node:crypto";
-import { watch as fsWatch } from "node:fs";
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { shell } from "electron";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import {
+  emitFileChangedDebounced,
+  stopAllPooledFileWatchers,
+  unwatchPooledProjectFile,
+  watchPooledProjectFile,
+} from "./FileWatcherPool.js";
 import { readCanvasDrafts, writeCanvasDraft } from "../../../packages/shared/src/CanvasState.js";
 import {
   readEditableText,
@@ -48,65 +52,20 @@ export function assertInsideProject(
   return resolveProjectPath(registeredRoot(rt, projectRoot), targetPath, allowMissing);
 }
 
-let activeFileWatchSeq = 0;
-const appWrittenTimers = new Map<string, ReturnType<typeof setTimeout>>();
-
 export function markAppWritten(rt: MainRuntime, filePath: string): void {
-  const normalized = resolve(filePath);
-  const active = rt.activeFileWatcher;
-  if (active && active.filePath === normalized) {
-    if (active.timer) clearTimeout(active.timer);
-    active.timer = setTimeout(() => {
-      active.timer = null;
-      sendEvent(rt, { type: "file_changed", filePath: active.filePath });
-    }, 240);
-    return;
-  }
-  // Broadcast workspace file writes even when not matching the single actively watched file
-  const prevTimer = appWrittenTimers.get(normalized);
-  if (prevTimer) clearTimeout(prevTimer);
-  const timer = setTimeout(() => {
-    appWrittenTimers.delete(normalized);
-    sendEvent(rt, { type: "file_changed", filePath: normalized });
-  }, 240);
-  timer.unref?.();
-  appWrittenTimers.set(normalized, timer);
+  emitFileChangedDebounced(rt, filePath, (ev) => sendEvent(rt, ev));
+}
+
+export function unwatchProjectFile(rt: MainRuntime, safeFile?: string | null): void {
+  unwatchPooledProjectFile(rt, safeFile);
 }
 
 export function stopActiveFileWatcher(rt: MainRuntime): void {
-  activeFileWatchSeq += 1;
-  if (!rt.activeFileWatcher) return;
-  if (rt.activeFileWatcher.timer) {
-    clearTimeout(rt.activeFileWatcher.timer);
-  }
-  try {
-    rt.activeFileWatcher.watcher.close();
-  } catch {
-    // ignore watcher close error
-  }
-  rt.activeFileWatcher = null;
+  stopAllPooledFileWatchers(rt);
 }
 
 export function watchProjectFile(rt: MainRuntime, safeFile: string): void {
-  const normalized = resolve(safeFile);
-  if (rt.activeFileWatcher?.filePath === normalized) return;
-  stopActiveFileWatcher(rt);
-  const seq = activeFileWatchSeq;
-  const dir = dirname(normalized);
-  const targetNameNfc = basename(normalized).normalize("NFC");
-  try {
-    const watcher = fsWatch(dir, (_eventType, filename) => {
-      if (seq !== activeFileWatchSeq) return;
-      if (filename && filename.toString().normalize("NFC") !== targetNameNfc) return;
-      markAppWritten(rt, normalized);
-    });
-    watcher.on("error", () => {
-      if (seq === activeFileWatchSeq) stopActiveFileWatcher(rt);
-    });
-    rt.activeFileWatcher = { watcher, filePath: normalized, timer: null };
-  } catch {
-    rt.activeFileWatcher = null;
-  }
+  watchPooledProjectFile(rt, safeFile, (normalized) => markAppWritten(rt, normalized));
 }
 
 export function readDraftsFromDisk(rt: MainRuntime): Promise<CanvasDraftRecord[]> {
@@ -191,11 +150,26 @@ export async function syncNewDraftsFromDisk(rt: MainRuntime): Promise<void> {
     }
   }
   // Prune resolved draft JSON files older than 7 days (keeping recent 200) so draftsDir stays bounded
-  for (const stale of resolvedOld.slice(200)) {
+  const candidates = resolvedOld.slice(200).filter((stale) => {
     const ts = Date.parse(stale.createdAt);
-    if (!Number.isFinite(ts) || ts < cutoffMs) {
-      const key = createHash("sha256").update(stale.draftId).digest("hex");
-      await shell.trashItem(join(rt.draftsDir, `${key}.json`)).catch(() => {});
+    return !Number.isFinite(ts) || ts < cutoffMs;
+  });
+  if (candidates.length > 0) {
+    let trashItem: ((fullPath: string) => Promise<void>) | null = null;
+    try {
+      const electronMod = (await import("electron")) as {
+        shell?: { trashItem?: (fullPath: string) => Promise<void> };
+        default?: { shell?: { trashItem?: (fullPath: string) => Promise<void> } };
+      };
+      trashItem = electronMod.shell?.trashItem ?? electronMod.default?.shell?.trashItem ?? null;
+    } catch {
+      trashItem = null;
+    }
+    if (trashItem) {
+      for (const stale of candidates) {
+        const key = createHash("sha256").update(stale.draftId).digest("hex");
+        await trashItem(join(rt.draftsDir, `${key}.json`)).catch(() => {});
+      }
     }
   }
 }

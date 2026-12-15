@@ -15,6 +15,8 @@ export function useOverlayModals() {
   const [paletteInitialMode, setPaletteInitialMode] = useState<"all" | "content">("all");
   const [paletteInitialQuery, setPaletteInitialQuery] = useState("");
   const [onboardingOpen, setOnboardingOpen] = useState(false);
+  const [onboardingInitialStep, setOnboardingInitialStep] = useState<1 | 2 | 3>(1);
+  const [resumeOnboardingAfterSettings, setResumeOnboardingAfterSettings] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsSection, setSettingsSection] = useState<SettingsSection>("general");
   const [settingsProvidersTab, setSettingsProvidersTab] = useState<ProvidersSubTab>("acp");
@@ -65,6 +67,10 @@ export function useOverlayModals() {
     togglePalette,
     onboardingOpen,
     setOnboardingOpen,
+    onboardingInitialStep,
+    setOnboardingInitialStep,
+    resumeOnboardingAfterSettings,
+    setResumeOnboardingAfterSettings,
     settingsOpen,
     setSettingsOpen,
     settingsSection,

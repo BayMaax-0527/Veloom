@@ -43,6 +43,7 @@ import {
 import { highlightSelectionMatches, openSearchPanel, search, searchKeymap } from "@codemirror/search";
 import { applyTextReplacement } from "../../../shared/src/TextDrafts.js";
 import type { CanvasDraftRecord, SearchLocation } from "../../../shared/src/Types.js";
+import { DocumentAiStatusCapsule, type DocumentAiStatus } from "./DocumentAiStatusCapsule.js";
 import { ResponsiveToolbarActions, type ToolbarActionItem } from "./EditorTools.js";
 import { RevisionReviewLayer } from "./markdown/RevisionReviewLayer.js";
 import {
@@ -78,6 +79,8 @@ interface CodeFileEditorProps {
   onSelectionChange?: (anchor: CodeSelectionAnchor | null) => void;
   onAskAiForSelection?: (promptText: string) => void;
   onAskHere?: () => void;
+  inlineAiStatus?: DocumentAiStatus | null;
+  onOpenInlineAiReply?: () => void;
   aiDrafts?: CanvasDraftRecord[];
   onAcceptAiDraft?: (draft: CanvasDraftRecord, nextContent: string) => Promise<void>;
   onRejectAiDraft?: (draftId: string) => Promise<void>;
@@ -108,6 +111,8 @@ export function CodeFileEditor({
   onSelectionChange,
   onAskAiForSelection,
   onAskHere,
+  inlineAiStatus = null,
+  onOpenInlineAiReply,
   aiDrafts = [],
   onAcceptAiDraft,
   onRejectAiDraft,
@@ -128,6 +133,7 @@ export function CodeFileEditor({
   const [saving, setSaving] = useState(false);
   const [copiedAll, setCopiedAll] = useState(false);
   const [selectionAnchor, setSelectionAnchor] = useState<CodeSelectionAnchor | null>(null);
+  const [selectionInstruction, setSelectionInstruction] = useState("");
   const [previewKey, setPreviewKey] = useState(0);
   const [svgZoom, setSvgZoom] = useState(1);
   const [jsonFilter, setJsonFilter] = useState("");
@@ -627,6 +633,9 @@ export function CodeFileEditor({
             <FileCode2 size={14} />
             <strong>{fileName}</strong>
           </span>
+          {inlineAiStatus && (
+            <DocumentAiStatusCapsule status={inlineAiStatus} onOpenReply={onOpenInlineAiReply} />
+          )}
         </div>
 
         <div className="editor-header-actions">
@@ -765,6 +774,31 @@ export function CodeFileEditor({
             {selectionAnchor.endLine > selectionAnchor.startLine ? `–L${selectionAnchor.endLine}` : ""}（
             {selectionAnchor.endLine - selectionAnchor.startLine + 1} 行）
           </span>
+          <input
+            type="text"
+            className="vl-input"
+            style={{ flex: 1, minWidth: 140, height: 28, padding: "0 8px" }}
+            value={selectionInstruction}
+            onChange={(e) => setSelectionInstruction(e.target.value)}
+            placeholder="输入修改要求（回车直接生成修订草稿）…"
+            aria-label="代码选区修改要求"
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                e.preventDefault();
+                const rangeLabel =
+                  selectionAnchor.startLine === selectionAnchor.endLine
+                    ? `${relativePath}:${selectionAnchor.startLine}`
+                    : `${relativePath}:${selectionAnchor.startLine}-${selectionAnchor.endLine}`;
+                const req = selectionInstruction.trim()
+                  ? `改写要求：${selectionInstruction.trim()}\n请直接按要求修订该代码片段，并通过 MCP 工具 veloom_propose_edit 提交可对比采纳的修订草稿：`
+                  : "请帮我优化或修复这段代码，并通过 MCP 工具 veloom_propose_edit 提交可对比采纳的修订草稿：";
+                onAskAiForSelection(
+                  `针对代码文件 \`${rangeLabel}\` 中选中的片段：\n\`\`\`${lowerExt.replace(/^\./, "")}\n${selectionAnchor.text.slice(0, 1200)}\n\`\`\`\n\n${req}`
+                );
+                setSelectionInstruction("");
+              }
+            }}
+          />
           <button
             type="button"
             className="btn-primary mm-tool-btn"
@@ -773,9 +807,13 @@ export function CodeFileEditor({
                 selectionAnchor.startLine === selectionAnchor.endLine
                   ? `${relativePath}:${selectionAnchor.startLine}`
                   : `${relativePath}:${selectionAnchor.startLine}-${selectionAnchor.endLine}`;
+              const req = selectionInstruction.trim()
+                ? `改写要求：${selectionInstruction.trim()}\n请直接按要求修订该代码片段，并通过 MCP 工具 veloom_propose_edit 提交可对比采纳的修订草稿：`
+                : "请帮我优化或修复这段代码，并通过 MCP 工具 veloom_propose_edit 提交可对比采纳的修订草稿：";
               onAskAiForSelection(
-                `针对代码文件 \`${rangeLabel}\` 中选中的片段：\n\`\`\`${lowerExt.replace(/^\./, "")}\n${selectionAnchor.text.slice(0, 1200)}\n\`\`\`\n\n请帮我分析或直接按要求修订，并通过 MCP 工具 veloom_propose_edit 提交可对比采纳的修订草稿：`
+                `针对代码文件 \`${rangeLabel}\` 中选中的片段：\n\`\`\`${lowerExt.replace(/^\./, "")}\n${selectionAnchor.text.slice(0, 1200)}\n\`\`\`\n\n${req}`
               );
+              setSelectionInstruction("");
             }}
           >
             <Sparkles size={12} />

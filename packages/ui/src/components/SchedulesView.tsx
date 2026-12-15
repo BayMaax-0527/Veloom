@@ -530,6 +530,11 @@ function ScheduleWorkspace({
                   const running = task.lastRunStatus === "running";
                   const busy = busyIds.has(task.id);
                   const retired = Boolean(task.retiredReason);
+                  const summaryOnly =
+                    loaded &&
+                    Boolean(task.lastRunAt) &&
+                    !running &&
+                    !runs.some((entry) => entry.taskId === task.id);
                   return (
                     <li
                       key={task.id}
@@ -566,6 +571,7 @@ function ScheduleWorkspace({
                                 {RUN_LABELS[task.lastRunStatus]}
                               </span>
                             )}
+                            {summaryOnly && <span>（备份摘要）</span>}
                             {!retired &&
                               !task.providerId.startsWith("api:") &&
                               !task.permissions.nativeAgent && (

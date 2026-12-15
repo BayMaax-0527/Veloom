@@ -79,7 +79,7 @@ export function OfficeDocPreview({
   const displayName = fileName || relativePath.split("/").pop() || relativePath;
   const hasPdfLayer = Boolean(data.pdfBase64);
   const [viewMode, setViewMode] = useState<"pdf" | "structured">(
-    data.kind === "pdf" || hasPdfLayer ? "pdf" : "structured"
+    data.kind === "pdf" || (hasPdfLayer && !data.pdfCjkDegraded) ? "pdf" : "structured"
   );
 
   // Word anchor state
@@ -99,7 +99,13 @@ export function OfficeDocPreview({
     const slide =
       location?.kind === "ppt" ? data.pptSlides?.find((s) => s.slideNumber === location.slide) : undefined;
     const block = location?.kind === "ppt" ? slide?.blocks.find((b) => b.id === location.blockId) : undefined;
-    setViewMode(word || slide ? "structured" : data.kind === "pdf" || data.pdfBase64 ? "pdf" : "structured");
+    setViewMode(
+      word || slide
+        ? "structured"
+        : data.kind === "pdf" || (data.pdfBase64 && !data.pdfCjkDegraded)
+          ? "pdf"
+          : "structured"
+    );
     setSelectedWordBlock(word ?? null);
     setWordPhrase("");
     setSlideIdx(slide ? (data.pptSlides ?? []).indexOf(slide) : 0);

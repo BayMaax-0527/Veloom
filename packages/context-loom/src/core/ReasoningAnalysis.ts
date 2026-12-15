@@ -175,16 +175,90 @@ export function fact(m: Matter, index: number) {
 export function cited(m: Matter, indices: number[]) {
   return unique(indices).map((i) => fact(m, i));
 }
+const DATE_BRIDGE_CHARS = new Set(["年", "月", "日", "号", "-"]);
+const WEEK_PREFIXES = ["上周", "下周", "本周", "这周", "星期", "周"];
+const WEEK_DAYS = new Set(["一", "二", "三", "四", "五", "六", "日", "天"]);
+// Prevent compacting compound words like "本周 日报", "下周 日程", "本周 一共", "本周 天气" into weekdays.
+const NON_WEEKDAY_NEXT_CHARS = new Set([
+  "报",
+  "程",
+  "期",
+  "记",
+  "常",
+  "历",
+  "志",
+  "共",
+  "致",
+  "起",
+  "样",
+  "次",
+  "些",
+  "般",
+  "直",
+  "气",
+  "数",
+  "内",
+]);
+const isAsciiDigit = (ch: string | undefined) => !!ch && ch >= "0" && ch <= "9";
+
+function compactSpacedDateTokens(raw: string): string {
+  const nfkc = raw.normalize("NFKC");
+  let out = "";
+  let i = 0;
+  while (i < nfkc.length) {
+    const ch = nfkc[i] ?? "";
+    if (ch === " " || ch === "\t") {
+      let j = i;
+      while (j < nfkc.length && (nfkc[j] === " " || nfkc[j] === "\t")) j += 1;
+      const prev = out[out.length - 1];
+      const next = nfkc[j];
+      const afterNext = nfkc[j + 1];
+      const bridgeDate =
+        (isAsciiDigit(prev) && next !== undefined && DATE_BRIDGE_CHARS.has(next)) ||
+        (prev !== undefined && (prev === "年" || prev === "月" || prev === "-") && isAsciiDigit(next));
+      const bridgeWeek =
+        next !== undefined &&
+        WEEK_DAYS.has(next) &&
+        (afterNext === undefined || !NON_WEEKDAY_NEXT_CHARS.has(afterNext)) &&
+        WEEK_PREFIXES.some((wp) => out.endsWith(wp));
+      if (bridgeDate || bridgeWeek) {
+        i = j;
+        continue;
+      }
+    }
+    out += ch;
+    i += 1;
+  }
+  return out;
+}
+
+function canonicalDateVariant(token: string): string {
+  if (token.endsWith("号") && token.includes("月")) {
+    return token.slice(0, -1) + "日";
+  }
+  return token;
+}
+
 const literals = (s: string) =>
-  s
-    .normalize("NFKC")
+  compactSpacedDateTokens(s)
     .replace(/(\d),(?=\d{3})/g, "$1")
     .match(
       /\d{4}-\d{2}-\d{2}|(?:\d{4}年)?\d{1,2}月\d{1,2}[日号]|\d+(?:\.\d+)?|(?:上|下|本|这)?周[一二三四五六日天]|星期[一二三四五六日天]/g
     ) ?? [];
 export function grounded(text: string, sources: string[]) {
-  const allowed = new Set(sources.flatMap(literals));
-  for (const token of literals(text)) check(allowed.has(token), "存在所引材料没有的数字或时间 " + token);
+  const allowed = new Set<string>();
+  for (const src of sources) {
+    for (const tok of literals(src)) {
+      allowed.add(tok);
+      allowed.add(canonicalDateVariant(tok));
+    }
+  }
+  for (const token of literals(text)) {
+    check(
+      allowed.has(token) || allowed.has(canonicalDateVariant(token)),
+      "存在所引材料没有的数字或时间 " + token
+    );
+  }
 }
 // Reuse the same grammar for a claim and its proof. A reply saying how to submit
 // something is evidence of the reply alone, even if it contains the exact amount.

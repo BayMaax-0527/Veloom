@@ -17,7 +17,11 @@ import { tencentLocationEndpoint } from "../../../packages/shared/src/PluginMark
 import { syncProviderAfterLifecycleChange } from "./AcpProviderLaunchSync.js";
 import { executePluginCliBrowserLogin } from "./PluginBrowserAuthHelpers.js";
 import { probeDeclarativeCliAuth } from "./PluginCliAuth.js";
-import { installManagedConnectorCli, withTerminalLoginCommand } from "./ManagedConnectorCli.js";
+import { withTerminalLoginCommand } from "./ManagedConnectorCli.js";
+import {
+  formatRuntimePrerequisiteGuidance,
+  installManagedNpmCliPackageForRuntime,
+} from "./PluginRuntimePrerequisites.js";
 import { isDiscoveredHostSkillPath } from "./PluginMarketplaceCodex.js";
 import {
   buildCliSpawnEnv,
@@ -254,6 +258,8 @@ export function registerPluginsIpc(rt: MainRuntime): void {
     }
     try {
       await rt.configStore.importSkillFromDir(result.filePaths[0]);
+      await rt.loomCore?.sourceChanged?.("plugin");
+      await closeAllLiveSessions(rt, { preserveActiveTurns: true });
       const skills = await rt.configStore.listSkills();
       return { ok: true, skills };
     } catch (err) {
@@ -325,17 +331,19 @@ export function registerPluginsIpc(rt: MainRuntime): void {
         };
       }
       const tested = await testMcpConnection(target, electronFetch);
-      return tested.ok
-        ? {
-            pluginKey: input.pluginKey,
-            state: "ready",
-            detail: `本机 MCP 已就绪，可用工具 ${tested.tools.length} 项`,
-          }
-        : {
-            pluginKey: input.pluginKey,
-            state: "needs_config",
-            detail: tested.error || "本机 MCP 启动失败，请检查命令或环境变量",
-          };
+      if (tested.ok) {
+        return {
+          pluginKey: input.pluginKey,
+          state: "ready",
+          detail: `本机 MCP 已就绪，可用工具 ${tested.tools.length} 项`,
+        };
+      }
+      const runtimeHint = formatRuntimePrerequisiteGuidance(target.command, tested.error);
+      return {
+        pluginKey: input.pluginKey,
+        state: "needs_config",
+        detail: runtimeHint ?? tested.error ?? "本机 MCP 启动失败，请检查命令或环境变量",
+      };
     }
 
     if (input.targetKind === "codex_plugin" || input.targetKind === "agy_plugin") {
@@ -403,10 +411,11 @@ export function registerPluginsIpc(rt: MainRuntime): void {
     const loginTip = loginCommand ? ` · 如需登录授权请在终端运行：${loginCommand}` : "";
     const installTip = plugin.cli.installCommand ? `，请在终端执行：${plugin.cli.installCommand}` : "";
     if (!probed.installed) {
+      const runtimeHint = formatRuntimePrerequisiteGuidance(cmd, probed.error);
       return {
         pluginKey: input.pluginKey,
         state: "needs_config",
-        detail: `${probed.error || `本机未找到 ${cmd} 命令`}${installTip}`,
+        detail: runtimeHint ?? `${probed.error || `本机未找到 ${cmd} 命令`}${installTip}`,
       };
     }
     if (plugin.cli.authProbe) {
@@ -710,33 +719,8 @@ export function registerPluginsIpc(rt: MainRuntime): void {
     }
   });
 
-  async function installManagedNpmCliPackage(npmPackage: string): Promise<{ ok: boolean; error?: string }> {
-    const cleanPkg = npmPackage.trim();
-    if (!/^(?:@[a-z0-9._-]+\/)?[a-z0-9._-]+(?:@[a-z0-9._-]+)?$/i.test(cleanPkg)) {
-      return { ok: false, error: "无效的 npm CLI 包名" };
-    }
-    const searchDirs = rt.cliAgentInstaller.getSearchDirs();
-    const spawnEnv = { ...process.env, ...buildCliSpawnEnv(null, searchDirs) };
-    const npmProbe = await probeLocalCliCommand("npm", ["--version"], searchDirs);
-    if (!npmProbe.installed || !npmProbe.cliPath) {
-      return { ok: false, error: "本机未找到 npm，请手动安装官方 CLI" };
-    }
-    try {
-      await installManagedConnectorCli(cleanPkg, rt.dataDir, npmProbe.cliPath, spawnEnv);
-      return { ok: true };
-    } catch (err) {
-      const detail =
-        err &&
-        typeof err === "object" &&
-        "stderr" in err &&
-        typeof (err as { stderr?: unknown }).stderr === "string"
-          ? (err as { stderr: string }).stderr.trim()
-          : err instanceof Error
-            ? err.message
-            : String(err);
-      return { ok: false, error: detail.slice(0, 220) || "自动安装官方 CLI 失败" };
-    }
-  }
+  const installManagedNpmCliPackage = (npmPackage: string) =>
+    installManagedNpmCliPackageForRuntime(rt, npmPackage);
 
   handle(
     "veloom:ext:installMarketplaceItem",

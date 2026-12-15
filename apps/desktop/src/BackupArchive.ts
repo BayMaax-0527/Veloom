@@ -32,6 +32,7 @@ interface Locations {
   dataDir: string;
   configDir?: string;
   core?: SnapshotPort;
+  conversationScope?: import("../../../packages/shared/src/Types.js").BackupConversationScope;
 }
 const snapshotName = "state/matters.json";
 const obsolete = (name: string) =>
@@ -142,7 +143,7 @@ async function exportLockedBackup(params: Locations) {
   ]
     .filter(Boolean)
     .join("。");
-  const workspace = exportDatabase(roots.data);
+  const workspace = exportDatabase(roots.data, { conversationScope: params.conversationScope });
   if (workspace) archive.set("state/workspace.json", Buffer.from(JSON.stringify(workspace)));
   const zip = new JSZip();
   for (const [name, contents] of archive) {

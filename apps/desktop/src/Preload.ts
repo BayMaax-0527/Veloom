@@ -94,6 +94,7 @@ const api: VeloomApi = {
       ipcRenderer.invoke("veloom:files:readText", filePath, projectRoot),
     readImageDataUrl: (filePath: string, projectRoot?: string | null) =>
       ipcRenderer.invoke("veloom:files:readImageDataUrl", filePath, projectRoot ?? null),
+    fetchRemoteImageDataUrl: (url: string) => ipcRenderer.invoke("veloom:files:fetchRemoteImageDataUrl", url),
     saveImageAsset: (params) => ipcRenderer.invoke("veloom:files:saveImageAsset", params),
     promoteToolScreenshotToProject: (params) =>
       ipcRenderer.invoke("veloom:files:promoteToolScreenshotToProject", params),
@@ -125,7 +126,10 @@ const api: VeloomApi = {
     generateOffice: (params) => ipcRenderer.invoke("veloom:files:generateOffice", params),
     watchFile: (filePath: string, projectRoot: string) =>
       ipcRenderer.invoke("veloom:files:watchFile", filePath, projectRoot),
-    unwatchFile: () => ipcRenderer.invoke("veloom:files:unwatchFile"),
+    unwatchFile: (filePath?: string | null, projectRoot?: string | null) =>
+      filePath !== undefined
+        ? ipcRenderer.invoke("veloom:files:unwatchFile", filePath ?? null, projectRoot ?? null)
+        : ipcRenderer.invoke("veloom:files:unwatchFile"),
     setActiveCanvas: (projectRoot: string, canvas: ActiveCanvasState | null) =>
       ipcRenderer.invoke("veloom:files:setActiveCanvas", projectRoot, canvas),
     listDrafts: (projectRoot: string) => ipcRenderer.invoke("veloom:files:listDrafts", projectRoot),
@@ -344,6 +348,8 @@ const api: VeloomApi = {
     listCalendarFeeds: () => ipcRenderer.invoke("veloom:ext:listCalendarFeeds"),
     upsertCalendarFeed: (input) => ipcRenderer.invoke("veloom:ext:upsertCalendarFeed", input),
     deleteCalendarFeed: (id: string) => ipcRenderer.invoke("veloom:ext:deleteCalendarFeed", id),
+    testCalendarFeed: (input) => ipcRenderer.invoke("veloom:ext:testCalendarFeed", input),
+    pickCalendarIcsFile: () => ipcRenderer.invoke("veloom:ext:pickCalendarIcsFile"),
   },
   settings: {
     getPermissionPolicy: () => ipcRenderer.invoke("veloom:settings:getPermissionPolicy"),

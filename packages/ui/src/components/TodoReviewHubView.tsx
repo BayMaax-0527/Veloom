@@ -7,6 +7,7 @@ import { useTodoAutoSave } from "./UseTodoAutoSave.js";
 import { confirmAction } from "./ConfirmDialog.js";
 import { TodoManuscripts } from "./TodoManuscripts.js";
 import { TodoCatalogList } from "./TodoCatalogList.js";
+import { TodoDeliveriesPanel } from "./TodoDeliveriesPanel.js";
 import {
   extractUserTodoNotes,
   isOpenStatus,
@@ -206,6 +207,20 @@ export function TodoReviewHubView(view: TodoReviewHubViewProps) {
         }}
       />
     );
+  if (activeCategory === "deliveries" && !action && !retained) {
+    return (
+      <TodoDeliveriesPanel
+        actions={view.actions}
+        documents={view.documents}
+        nowMs={view.nowMs}
+        searchQuery={view.searchQuery}
+        onSearchQueryChange={view.onSearchQueryChange}
+        onSelectCategory={view.onSelectCategory}
+        onOpenLoomDoc={view.onOpenLoomDoc}
+        onRefresh={onRefresh}
+      />
+    );
+  }
   if (action?.origin === "user") return <ManualDetail item={action} view={view} key={action.actionId} />;
   const id = retained ?? action?.actionId;
   if (id) return <TodoManuscripts key={id} id={id} view={view} open={view.onOpenLoomDoc} hold={hold} />;

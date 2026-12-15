@@ -221,7 +221,9 @@ export function PluginsWorkbenchDetailConfig({
 
   async function handleSaveInlineMcp() {
     if (!(await persistInlineMcp())) return;
-    showNotice(`已保存「${entry.displayName}」连接配置，正在复检连接…`);
+    showNotice(
+      `已保存「${entry.displayName}」连接配置，正在复检连接… 如已在脉络启用此来源，请前往「脉络设置 → 身份与范围」重新检查账户与工具。`
+    );
     recheckWithSavedConfig(entry.key);
   }
 
@@ -290,7 +292,11 @@ export function PluginsWorkbenchDetailConfig({
       await window.veloom.extensions.updatePluginSetting(entry.manifest!.id, fieldKey, value.trim());
       await onReloadExtensions();
       recheckWithSavedConfig(entry.key);
-      showNotice(`已保存「${label}」并重新探测状态。`);
+      showNotice(
+        entry.manifest?.senseSources?.length
+          ? `已保存「${label}」并重新探测状态；请前往「脉络设置 → 身份与范围」重新检查读取范围。`
+          : `已保存「${label}」并重新探测状态。`
+      );
     });
   }
 
@@ -579,6 +585,8 @@ export function PluginsWorkbenchDetailConfig({
                 );
               }
 
+              const savedSettingVal = entry.manifest?.settings?.[field.key] ?? "";
+              const isSettingDirty = currentValue !== savedSettingVal;
               return (
                 <label className="vl-field" key={field.key}>
                   <span>{field.label}</span>
@@ -588,16 +596,25 @@ export function PluginsWorkbenchDetailConfig({
                       value={currentValue}
                       placeholder={field.placeholder}
                       onChange={(e) => setSettingDrafts((prev) => ({ ...prev, [field.key]: e.target.value }))}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                          e.preventDefault();
+                          void handleSaveDeclarativeSetting(field.key, currentValue, field.label);
+                        }
+                      }}
                     />
                     <button
                       type="button"
-                      className="vl-mp-secondary-btn"
+                      className={isSettingDirty ? "vl-mp-primary-btn" : "vl-mp-secondary-btn"}
                       disabled={busyKeys.has(`${entry.key}:setting:${field.key}`)}
                       onClick={() => void handleSaveDeclarativeSetting(field.key, currentValue, field.label)}
                     >
-                      保存
+                      {isSettingDirty ? "保存更改" : "保存"}
                     </button>
                   </div>
+                  {isSettingDirty && (
+                    <small className="vl-field-hint">修改尚未保存，按回车或点击「保存更改」生效。</small>
+                  )}
                   {field.description && <small className="vl-field-hint">{field.description}</small>}
                 </label>
               );

@@ -14,7 +14,9 @@ import { OnboardingWizard } from "./OnboardingWizard.js";
 import { PluginsHttpMcpAuthFields } from "./PluginsMcpAuthFields.js";
 import { PluginAvatar } from "./PluginsSidebar.js";
 import { RightContentCatalog } from "./RightContentCatalog.js";
+import { useChatSessionMemory, useChatText } from "../app/UseChatSessionMemory.js";
 import { SettingsCliAuthPanel } from "./SettingsCliAuthPanel.js";
+import { useSpeechRecorder } from "./UseSpeechRecorder.js";
 import { SPACE_FILE_CATEGORIES } from "./SpaceViewHelpers.js";
 
 afterEach(() => {
@@ -125,6 +127,97 @@ describe("Veloom production UI components (Wave 5)", () => {
 
       const step1Tab = await screen.findByRole("tab", { name: "AI 引擎" });
       expect(step1Tab.getAttribute("aria-selected")).toBe("true");
+    } finally {
+      restore();
+    }
+  });
+
+  it("OnboardingWizard preserves step 2 on folder pick, finishes cleanly when Loom stays off, and enables Loom explicitly on opt-in", async () => {
+    const baseState = createEmptyCoreState();
+    let loomEnabled = false;
+    let revision = 1;
+    const overviewSpy = vi.fn(async () => ({
+      ...baseState,
+      options: {
+        ...baseState.options,
+        enabled: loomEnabled,
+        revision,
+      },
+    }));
+    const setEnabledSpy = vi.fn(async (next: boolean) => {
+      loomEnabled = next;
+      revision += 1;
+    });
+    const configureSpy = vi.fn(async () => {});
+    const onCompleteSpy = vi.fn(async () => {});
+    const { client, restore } = installMockVeloomClient({
+      loom2: {
+        core: {
+          overview: overviewSpy,
+          setEnabled: setEnabledSpy,
+          configure: configureSpy,
+        },
+      },
+    });
+
+    try {
+      const baseProps = {
+        providers: [],
+        onOpenSettingsProviders: vi.fn(),
+        onPickProject: vi.fn(async () => {}),
+        onComplete: onCompleteSpy,
+        onClose: vi.fn(),
+      };
+      const { rerender } = render(
+        <VeloomClientProvider client={client}>
+          <OnboardingWizard open={true} activeProject={null} {...baseProps} />
+        </VeloomClientProvider>
+      );
+      await waitFor(() => expect(overviewSpy).toHaveBeenCalledTimes(1));
+
+      // Move to step 2 and simulate picking a folder -> must stay on step 2 without resetting
+      fireEvent.click(screen.getByRole("tab", { name: "工作区" }));
+      const pickedProject = {
+        id: "proj-1",
+        name: "Demo",
+        path: "/tmp/demo",
+        createdAt: "2026-12-15T00:00:00Z",
+        lastOpenedAt: "2026-12-15T00:00:00Z",
+      };
+      rerender(
+        <VeloomClientProvider client={client}>
+          <OnboardingWizard open={true} activeProject={pickedProject} {...baseProps} />
+        </VeloomClientProvider>
+      );
+      expect(screen.getByRole("tab", { name: "工作区" }).getAttribute("aria-selected")).toBe("true");
+
+      // Advance to step 3 without turning Loom on -> finish succeeds without calling configure
+      fireEvent.click(screen.getByRole("tab", { name: "个人脉络" }));
+      fireEvent.click(screen.getByRole("button", { name: /完成并开始使用/ }));
+      await waitFor(() => expect(onCompleteSpy).toHaveBeenCalledTimes(1));
+      expect(setEnabledSpy).not.toHaveBeenCalled();
+      expect(configureSpy).not.toHaveBeenCalled();
+
+      // Reopen, explicitly enable Loom on step 3, fill name, and finish -> calls setEnabled(true) + fresh revision configure
+      rerender(
+        <VeloomClientProvider client={client}>
+          <OnboardingWizard open={false} activeProject={pickedProject} {...baseProps} />
+        </VeloomClientProvider>
+      );
+      rerender(
+        <VeloomClientProvider client={client}>
+          <OnboardingWizard open={true} initialStep={3} activeProject={pickedProject} {...baseProps} />
+        </VeloomClientProvider>
+      );
+      await waitFor(() => expect(overviewSpy).toHaveBeenCalledTimes(2));
+      fireEvent.click(screen.getByRole("switch", { name: "启用个人脉络" }));
+      const nameInput = screen.getByPlaceholderText("例如：张明");
+      fireEvent.change(nameInput, { target: { value: "陈澈" } });
+      fireEvent.click(screen.getByRole("button", { name: /完成并开始使用/ }));
+
+      await waitFor(() => expect(configureSpy).toHaveBeenCalledTimes(1));
+      expect(setEnabledSpy).toHaveBeenCalledWith(true);
+      expect(configureSpy).toHaveBeenCalledWith(expect.objectContaining({ name: "陈澈" }), 2);
     } finally {
       restore();
     }
@@ -375,6 +468,192 @@ describe("Veloom production UI components (Wave 5)", () => {
       expect(screen.getByText("已登录 OpenCode（OpenCode）")).toBeTruthy();
       expect(screen.getByRole("button", { name: "在内置终端重新授权 / 切换账号" })).toBeTruthy();
     } finally {
+      restore();
+    }
+  });
+
+  it("useChatSessionMemory pauses queued follow-ups on cancelled/error turn_released and auto-dispatches on completed", async () => {
+    let eventListener: ((ev: any) => void) | null = null;
+    const sendSpy = vi.fn(async () => ({ ok: true }));
+    const { restore } = installMockVeloomClient({
+      chat: {
+        send: sendSpy,
+        onEvent: (cb: (ev: any) => void) => {
+          eventListener = cb;
+          return () => {
+            if (eventListener === cb) eventListener = null;
+          };
+        },
+      },
+    });
+
+    function QueueHarness({ initialText }: { initialText: string }) {
+      const [input, setInput] = useState(initialText);
+      const [attachments, setAttachments] = useState<any[]>([]);
+      const session = {
+        id: "s-queue",
+        projectId: "p-1",
+        providerId: "api:demo",
+        modelId: "gpt-5",
+        thoughtLevel: null,
+        acpSessionId: null,
+        title: "队列测试",
+        groupId: null,
+        pinned: false,
+        archived: false,
+        sortOrder: 0,
+        createdAt: "2026-12-15T00:00:00Z",
+        updatedAt: "2026-12-15T00:00:00Z",
+      };
+      const mem = useChatSessionMemory({
+        activeProjectId: "p-1",
+        activeSessionId: "s-queue",
+        activeSession: session,
+        visibleModelId: "gpt-5",
+        sessions: [session],
+        access: { revision: 1, grants: new Map(), signals: new Map(), allows: () => true, instances: {} },
+        input,
+        attachments,
+        setInput,
+        setAttachments: setAttachments as any,
+      });
+      return (
+        <div>
+          <button type="button" onClick={mem.enqueueFollowUp}>
+            入队
+          </button>
+          <span data-testid="queue-state">
+            {mem.activeQueuedItems.map((i) => `${i.text}:${i.review ?? "ready"}`).join("|")}
+          </span>
+        </div>
+      );
+    }
+
+    try {
+      render(<QueueHarness initialText="排队追问一" />);
+      fireEvent.click(screen.getByRole("button", { name: "入队" }));
+      expect(screen.getByTestId("queue-state").textContent).toBe("排队追问一:ready");
+
+      // User stops current turn -> turn_released outcome="cancelled" must PAUSE queue instead of auto-sending!
+      expect(eventListener).not.toBeNull();
+      eventListener!({ type: "turn_released", sessionId: "s-queue", outcome: "cancelled" });
+      await waitFor(() => {
+        expect(screen.getByTestId("queue-state").textContent).toBe("排队追问一:draft");
+      });
+      expect(sendSpy).not.toHaveBeenCalled();
+    } finally {
+      restore();
+    }
+  });
+
+  it("useSpeechRecorder locks owner session draft at start() so switching sessions mid-recording never leaks into new session", async () => {
+    let speechEventCb: ((ev: any) => void) | null = null;
+    const stopSpy = vi.fn(async () => ({ ok: true, text: "完整语音转写" }));
+    const { restore } = installMockVeloomClient({
+      speech: {
+        getStatus: vi.fn(async () => ({
+          state: "ready",
+          installed: true,
+          modelDir: "/tmp/sensevoice",
+          preferences: {
+            engine: "local_sensevoice",
+            downloadSource: "auto",
+            language: "auto",
+            inputDeviceId: null,
+            cloudProfileId: null,
+            cloudModel: "",
+            injectLoomGlossary: true,
+          },
+        })),
+        checkMicPermission: vi.fn(async () => ({ granted: true, status: "granted" })),
+        startSession: vi.fn(async () => ({ ok: true, sessionId: "sp-1", engine: "local_sensevoice" })),
+        pushAudioChunk: vi.fn(async () => ({ ok: true })),
+        stopSession: stopSpy,
+        cancelSession: vi.fn(async () => ({ ok: true })),
+        onSessionEvent: (cb: (ev: any) => void) => {
+          speechEventCb = cb;
+          return () => {
+            if (speechEventCb === cb) speechEventCb = null;
+          };
+        },
+        onInstallProgress: () => () => {},
+      } as any,
+    });
+
+    const origMediaDevices = navigator.mediaDevices;
+    const origAudioCtx = (window as any).AudioContext;
+    Object.defineProperty(navigator, "mediaDevices", {
+      configurable: true,
+      value: {
+        getUserMedia: vi.fn(async () => ({
+          getTracks: () => [{ stop: vi.fn() }],
+        })),
+      },
+    });
+    class FakeAudioContext {
+      state = "running";
+      sampleRate = 16000;
+      destination = {};
+      createMediaStreamSource() {
+        return { connect: vi.fn() };
+      }
+      createAnalyser() {
+        return {
+          fftSize: 256,
+          smoothingTimeConstant: 0.72,
+          connect: vi.fn(),
+          getByteTimeDomainData: (arr: Uint8Array) => arr.fill(128),
+        };
+      }
+      createScriptProcessor() {
+        return { connect: vi.fn(), disconnect: vi.fn(), onaudioprocess: null };
+      }
+      createGain() {
+        return { gain: { value: 0 }, connect: vi.fn() };
+      }
+      async close() {}
+    }
+    (window as any).AudioContext = FakeAudioContext;
+
+    function SpeechScopeHarness({ sessionId }: { sessionId: string }) {
+      const chatText = useChatText("proj-1", sessionId, true);
+      const speech = useSpeechRecorder({
+        value: chatText.input,
+        onChange: chatText.edit,
+        scopeKey: chatText.scopeKey,
+        readScopedValue: chatText.readByScope,
+        onChangeScopedValue: chatText.writeByScope,
+      });
+      return (
+        <div>
+          <button type="button" onClick={() => void speech.start()}>
+            开始录音
+          </button>
+          <span data-testid="active-draft">{chatText.input}</span>
+          <span data-testid="sess-a-draft">{chatText.readByScope(JSON.stringify(["proj-1", "sess-A"]))}</span>
+          <span data-testid="sess-b-draft">{chatText.readByScope(JSON.stringify(["proj-1", "sess-B"]))}</span>
+        </div>
+      );
+    }
+
+    try {
+      const { rerender } = render(<SpeechScopeHarness sessionId="sess-A" />);
+      fireEvent.click(screen.getByRole("button", { name: "开始录音" }));
+      await waitFor(() => expect(speechEventCb).not.toBeNull());
+
+      // Partial recognition arrives while in Session A
+      speechEventCb!({ sessionId: "sp-1", type: "partial", text: "前半句" });
+      await waitFor(() => expect(screen.getByTestId("sess-a-draft").textContent).toBe("前半句"));
+
+      // User switches to Session B mid-recording -> auto-stops into Session A, leaving Session B untouched!
+      rerender(<SpeechScopeHarness sessionId="sess-B" />);
+      await waitFor(() => expect(stopSpy).toHaveBeenCalledWith("sp-1"));
+      await waitFor(() => expect(screen.getByTestId("sess-a-draft").textContent).toBe("完整语音转写"));
+      expect(screen.getByTestId("sess-b-draft").textContent).toBe("");
+      expect(screen.getByTestId("active-draft").textContent).toBe("");
+    } finally {
+      Object.defineProperty(navigator, "mediaDevices", { configurable: true, value: origMediaDevices });
+      (window as any).AudioContext = origAudioCtx;
       restore();
     }
   });

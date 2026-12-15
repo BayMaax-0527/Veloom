@@ -1,12 +1,17 @@
 import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { access, mkdir, readdir, readFile, rename, rm, stat } from "node:fs/promises";
+import { homedir } from "node:os";
 import { basename, extname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
-import JSZip from "jszip";
 import mammoth from "mammoth";
 import { platformAdapter } from "../../../packages/shared/src/PlatformAdapter.js";
+import {
+  loadBoundedOfficeZip,
+  readBoundedZipText,
+  type ZipByteTracker,
+} from "../../../packages/shared/src/SafeOfficeZip.js";
 import { moveToSystemTrash } from "../../../packages/shared/src/SafeTrash.js";
 import type {
   OfficePreviewData,
@@ -52,7 +57,7 @@ let cachedSofficePath: string | null | undefined;
 
 async function findSofficeBinary(): Promise<string | null> {
   if (cachedSofficePath !== undefined) return cachedSofficePath;
-  const candidates =
+  const stableCandidates =
     process.platform === "win32"
       ? [
           "C:\\Program Files\\LibreOffice\\program\\soffice.exe",
@@ -60,11 +65,12 @@ async function findSofficeBinary(): Promise<string | null> {
         ]
       : [
           "/Applications/LibreOffice.app/Contents/MacOS/soffice",
+          join(homedir(), "Applications/LibreOffice.app/Contents/MacOS/soffice"),
           "/opt/homebrew/bin/soffice",
           "/usr/local/bin/soffice",
           "/usr/bin/soffice",
         ];
-  for (const p of candidates) {
+  for (const p of stableCandidates) {
     try {
       await access(p);
       cachedSofficePath = p;
@@ -73,14 +79,75 @@ async function findSofficeBinary(): Promise<string | null> {
       // continue
     }
   }
+  let devFallback: string | null = null;
   try {
     const { stdout } = await execFileAsync(platformAdapter.whichCommand, ["soffice"], { timeout: 2500 });
-    const found = stdout.trim().split(/\r?\n/)[0]?.trim();
-    cachedSofficePath = found || null;
+    const found = stdout.trim().split(/\r?\n/)[0]?.trim() || null;
+    if (found) {
+      if (!found.toLowerCase().includes("libreOfficedev".toLowerCase())) {
+        cachedSofficePath = found;
+        return found;
+      }
+      devFallback = found;
+    }
   } catch {
-    cachedSofficePath = null;
+    // ignore
   }
+  if (!devFallback && process.platform === "darwin") {
+    const devPath = "/Applications/LibreOfficeDev.app/Contents/MacOS/soffice";
+    try {
+      await access(devPath);
+      devFallback = devPath;
+    } catch {
+      // ignore
+    }
+  }
+  cachedSofficePath = devFallback;
   return cachedSofficePath;
+}
+
+function collectDistinctCjkCodepoints(text: string, limit = 300): Set<number> {
+  const out = new Set<number>();
+  for (let i = 0; i < text.length && out.size < limit; i += 1) {
+    const code = text.charCodeAt(i);
+    if (code >= 0x4e00 && code <= 0x9fff) out.add(code);
+  }
+  return out;
+}
+
+export async function assessOfficePdfCjkFidelity(
+  sourceText: string,
+  pdfBase64: string,
+  maxPages = 5
+): Promise<{ degraded: boolean; retentionRatio: number }> {
+  const sourceSet = collectDistinctCjkCodepoints(sourceText);
+  if (sourceSet.size < 6) return { degraded: false, retentionRatio: 1 };
+  try {
+    const pdfBuf = Buffer.from(pdfBase64, "base64");
+    const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
+    const task = pdfjs.getDocument({ data: new Uint8Array(pdfBuf), useSystemFonts: true, verbosity: 0 });
+    try {
+      const doc = await task.promise;
+      const chunks: string[] = [];
+      for (let pageNo = 1; pageNo <= Math.min(doc.numPages, Math.max(1, maxPages)); pageNo += 1) {
+        const page = await doc.getPage(pageNo);
+        const content = await page.getTextContent();
+        chunks.push(content.items.map((item) => ("str" in item ? item.str : "")).join(""));
+        page.cleanup();
+      }
+      const pdfSet = collectDistinctCjkCodepoints(chunks.join(""), 600);
+      let retained = 0;
+      for (const cp of sourceSet) {
+        if (pdfSet.has(cp)) retained += 1;
+      }
+      const ratio = retained / sourceSet.size;
+      return { degraded: ratio < 0.35, retentionRatio: ratio };
+    } finally {
+      await task.destroy();
+    }
+  } catch {
+    return { degraded: false, retentionRatio: 1 };
+  }
 }
 
 async function tryConvertOfficeToPdfBase64(filePath: string, cacheDir: string): Promise<string | null> {
@@ -88,7 +155,9 @@ async function tryConvertOfficeToPdfBase64(filePath: string, cacheDir: string): 
   if (!soffice) return null;
   try {
     const info = await stat(filePath);
-    const key = createHash("sha1").update(`${filePath}:${info.mtimeMs}:${info.size}`).digest("hex");
+    const key = createHash("sha1")
+      .update(`${soffice}:${filePath}:${info.mtimeMs}:${info.size}`)
+      .digest("hex");
     await mkdir(cacheDir, { recursive: true });
     const cachedPdf = join(cacheDir, `${key}.pdf`);
     try {
@@ -343,10 +412,19 @@ export async function readWordBlocks(
     }
   }
 
-  const result = await mammoth.convertToHtml({ path: filePath });
+  const rawBuf = await readFile(filePath);
+  const docxZip = await loadBoundedOfficeZip(rawBuf);
+  const docxTracker: ZipByteTracker = { totalUncompressedBytes: 0 };
+  for (const name of Object.keys(docxZip.files)) {
+    if (name.endsWith(".xml") || name.endsWith(".rels")) {
+      const f = docxZip.file(name);
+      if (f) await readBoundedZipText(f, docxTracker);
+    }
+  }
+  const result = await mammoth.convertToHtml({ buffer: rawBuf });
   const blocks = parseMammothHtmlToBlocks(result.value);
   if (blocks.length === 0) {
-    const raw = await mammoth.extractRawText({ path: filePath });
+    const raw = await mammoth.extractRawText({ buffer: rawBuf });
     const paras = raw.value
       .split(/\r?\n+/)
       .map((s) => s.trim())
@@ -410,7 +488,12 @@ export async function readPptxSlides(filePath: string): Promise<{
   warnings: string[];
 }> {
   const buf = await readFile(filePath);
-  const zip = await JSZip.loadAsync(buf);
+  const zip = await loadBoundedOfficeZip(buf);
+  const tracker: ZipByteTracker = { totalUncompressedBytes: 0 };
+  const readZipText = async (entryPath: string): Promise<string | undefined> => {
+    const f = zip.file(entryPath);
+    return f ? readBoundedZipText(f, tracker) : undefined;
+  };
   const warnings: string[] = [];
 
   // Default 16:9 EMU dimensions (12192000 x 6858000)
@@ -418,8 +501,8 @@ export async function readPptxSlides(filePath: string): Promise<{
   let slideH = 6858000;
   let slidePaths: string[] = [];
 
-  const presXml = await zip.file("ppt/presentation.xml")?.async("text");
-  const presRelsXml = await zip.file("ppt/_rels/presentation.xml.rels")?.async("text");
+  const presXml = await readZipText("ppt/presentation.xml");
+  const presRelsXml = await readZipText("ppt/_rels/presentation.xml.rels");
 
   if (presXml) {
     const sldSzTag = /<p:sldSz\b([^>]*)\/?>/.exec(presXml)?.[1];
@@ -466,7 +549,7 @@ export async function readPptxSlides(filePath: string): Promise<{
 
   for (let i = 0; i < slidePaths.length; i += 1) {
     const slidePath = slidePaths[i];
-    const slideXml = await zip.file(slidePath)?.async("text");
+    const slideXml = await readZipText(slidePath);
     if (!slideXml) continue;
 
     const blocks: PptBlockPreview[] = [];
@@ -526,12 +609,12 @@ export async function readPptxSlides(filePath: string): Promise<{
     // Speaker notes if linked
     let notes = "";
     const slideName = basename(slidePath);
-    const slideRelsXml = await zip.file(`ppt/slides/_rels/${slideName}.rels`)?.async("text");
+    const slideRelsXml = await readZipText(`ppt/slides/_rels/${slideName}.rels`);
     if (slideRelsXml) {
       const noteRel = /Target="([^"]*notesSlides\/notesSlide\d+\.xml)"/.exec(slideRelsXml);
       if (noteRel) {
         const notePath = normalizePptxTargetPath(noteRel[1], "ppt/slides");
-        const noteXml = await zip.file(notePath)?.async("text");
+        const noteXml = await readZipText(notePath);
         if (noteXml) {
           notes = extractParagraphsFromXml(noteXml);
         }
@@ -573,12 +656,26 @@ export async function readOfficePreviewData(filePath: string, cacheDir: string):
       readWordBlocks(filePath),
       tryConvertOfficeToPdfBase64(filePath, cacheDir),
     ]);
+    const warnings = [...parsed.warnings];
+    let pdfCjkDegraded = false;
+    if (pdfBase64 && parsed.blocks.length > 0) {
+      const sampleText = parsed.blocks
+        .slice(0, 24)
+        .map((b) => b.text)
+        .join("\n");
+      const fidelity = await assessOfficePdfCjkFidelity(sampleText, pdfBase64);
+      if (fidelity.degraded) {
+        pdfCjkDegraded = true;
+        warnings.push("检测到本机 LibreOffice 导出的 PDF 存在中文字形缺失，已自动切换为高可读结构化视图。");
+      }
+    }
     return {
       kind: "word",
       wordBlocks: parsed.blocks,
       pdfBase64: pdfBase64 ?? undefined,
       libreOfficeUsed: Boolean(pdfBase64),
-      warnings: parsed.warnings,
+      pdfCjkDegraded: pdfCjkDegraded || undefined,
+      warnings,
     };
   }
 
@@ -594,13 +691,27 @@ export async function readOfficePreviewData(filePath: string, cacheDir: string):
       };
     }
     const parsed = await readPptxSlides(filePath);
+    const warnings = [...parsed.warnings];
+    let pdfCjkDegraded = false;
+    if (pdfBase64 && parsed.slides.length > 0) {
+      const sampleSlides = parsed.slides.slice(0, 5);
+      const sampleText = sampleSlides
+        .map((sl) => [sl.title, ...sl.blocks.map((b) => b.text)].join("\n"))
+        .join("\n");
+      const fidelity = await assessOfficePdfCjkFidelity(sampleText, pdfBase64, sampleSlides.length);
+      if (fidelity.degraded) {
+        pdfCjkDegraded = true;
+        warnings.push("检测到本机 LibreOffice 导出的 PDF 存在中文字形缺失，已自动切换为高可读结构化视图。");
+      }
+    }
     return {
       kind: "ppt",
       pptSlides: parsed.slides,
       aspectRatio: parsed.aspectRatio,
       pdfBase64: pdfBase64 ?? undefined,
       libreOfficeUsed: Boolean(pdfBase64),
-      warnings: parsed.warnings,
+      pdfCjkDegraded: pdfCjkDegraded || undefined,
+      warnings,
     };
   }
 

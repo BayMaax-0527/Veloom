@@ -21,6 +21,7 @@ import type {
   SpreadsheetPreviewData,
   SearchLocation,
 } from "../../../shared/src/Types.js";
+import { flushAllAutoSaves } from "./AutoSaveRegistry.js";
 import type { DocumentAiStatus } from "./DocumentAiStatusCapsule.js";
 import { canReviewDraftFile } from "./EditorDrafts.js";
 import { ResponsiveToolbarActions, type ToolbarActionItem } from "./EditorTools.js";
@@ -117,6 +118,13 @@ export function SpaceViewEditorStage({
   revisionRef.current = revision;
   const reloading = React.useRef(false);
   const [diskReloadPending, setDiskReloadPending] = React.useState(false);
+  const isCsvOrTsv = openFile.ext.toLowerCase() === ".csv" || openFile.ext.toLowerCase() === ".tsv";
+  const [csvSourceState, setCsvSourceState] = React.useState<{
+    path: string;
+    text: string;
+    revision: string;
+  } | null>(null);
+  const csvSourceActive = Boolean(isCsvOrTsv && csvSourceState?.path === openFile.path);
   const kind = classifyFileEntry(openFile);
   const isSvg = openFile.ext.toLowerCase() === ".svg";
   const editable =
@@ -438,6 +446,88 @@ export function SpaceViewEditorStage({
             onAskAi={(prompt) => onAskAiInChat(prompt, openFile.path)}
             onAskHere={() => askAboutFile(onAskAiInChat)}
           />
+        ) : kind === "spreadsheet" && csvSourceActive && csvSourceState ? (
+          <CodeFileEditor
+            key={`${openFile.path}:csv-src`}
+            value={csvSourceState.text}
+            fileName={openFile.name}
+            relativePath={openFile.relativePath}
+            filePath={openFile.path}
+            ext={openFile.ext}
+            initialMode="edit"
+            autoSaveScope="space"
+            fileActions={fileActions}
+            backLabel="返回表格视图"
+            onBack={() => {
+              void flushAllAutoSaves("space").finally(() => {
+                setCsvSourceState(null);
+                void onReloadFromDisk();
+              });
+            }}
+            inlineAiStatus={inlineAiStatus}
+            onOpenInlineAiReply={onOpenInlineAiReply ? () => onOpenInlineAiReply(openFile.path) : undefined}
+            aiDrafts={fileDrafts}
+            onAcceptAiDraft={async (aiDraft, nextContent) => {
+              const res = await window.veloom.files.resolveDraft({
+                draftId: aiDraft.draftId,
+                status: "applied",
+                projectRoot: project.path,
+                nextContent,
+                expectedRevision: csvSourceState.revision,
+              });
+              if (!res.ok) throw new Error(res.error);
+              const nextRev = res.revision ?? csvSourceState.revision;
+              revisionRef.current = nextRev;
+              setCsvSourceState({ path: openFile.path, text: nextContent, revision: nextRev });
+              await onRefreshDrafts?.();
+              await onRefreshFiles();
+            }}
+            onRejectAiDraft={async (draftId) => {
+              const res = await window.veloom.files.resolveDraft({
+                draftId,
+                status: "rejected",
+                projectRoot: project.path,
+              });
+              if (!res.ok) throw new Error(res.error);
+              await onRefreshDrafts?.();
+            }}
+            onRefineAiDraft={(aiDraft, instruction) => {
+              const refinePrompt = `针对文件 \`${openFile.relativePath}\` 的修订建议：\n原句：${aiDraft.originalText.slice(0, 320)}\n建议稿：${aiDraft.replacement.slice(0, 420)}\n\n请按以下要求继续调整并重新通过 \`veloom_propose_edit\` 提交修订草稿：${instruction}`;
+              if (onInlineAiRewrite) {
+                void onInlineAiRewrite({
+                  filePath: openFile.path,
+                  label: `${openFile.name} · 继续调整`,
+                  prompt: refinePrompt,
+                });
+              } else {
+                onAskAiInChat(refinePrompt, openFile.path);
+              }
+            }}
+            onSave={async (nextText) => {
+              const saved = await window.veloom.files.writeText(
+                openFile.path,
+                project.path,
+                nextText,
+                csvSourceState.revision
+              );
+              revisionRef.current = saved.revision;
+              setCsvSourceState({ path: openFile.path, text: nextText, revision: saved.revision });
+              await onRefreshFiles();
+            }}
+            onDirtyChange={onDirtyChange}
+            onSelectionChange={(anchor) => onRecordAnchor({ selectedText: anchor?.text || undefined })}
+            onAskAiForSelection={(prompt) => {
+              if (onInlineAiRewrite) {
+                void onInlineAiRewrite({
+                  filePath: openFile.path,
+                  label: `${openFile.name} · 选区改写`,
+                  prompt,
+                });
+              } else {
+                onAskAiInChat(prompt, openFile.path);
+              }
+            }}
+          />
         ) : kind === "spreadsheet" && spreadsheetData ? (
           <SpreadsheetPreview
             key={openFile.path}
@@ -450,6 +540,33 @@ export function SpaceViewEditorStage({
             askLabel="在此询问"
             onBack={onReturnToDirectory}
             fileActions={fileActions}
+            extraToolbarItems={
+              isCsvOrTsv
+                ? [
+                    {
+                      id: "csv-source-edit",
+                      label: "源码编辑",
+                      icon: <FileText size={14} />,
+                      display: "pill",
+                      priority: 8,
+                      onSelect: () => {
+                        void window.veloom.files
+                          .readText(openFile.path, project.path)
+                          .then((snap) => {
+                            setCsvSourceState({
+                              path: openFile.path,
+                              text: snap.content,
+                              revision: snap.revision,
+                            });
+                          })
+                          .catch((err) => {
+                            onStatusMessage(err instanceof Error ? err.message : String(err));
+                          });
+                      },
+                    },
+                  ]
+                : undefined
+            }
             onAskHere={() => askAboutFile(onAskAiInChat)}
             onRangeSelected={(anchor) =>
               onRecordAnchor({ sheetRange: anchor?.range, selectedText: anchor?.previewText })
@@ -575,6 +692,8 @@ export function SpaceViewEditorStage({
             fileActions={fileActions}
             onBack={onReturnToDirectory}
             onAskHere={() => askAboutFile(onAskAiInChat)}
+            inlineAiStatus={inlineAiStatus}
+            onOpenInlineAiReply={onOpenInlineAiReply ? () => onOpenInlineAiReply(openFile.path) : undefined}
             aiDrafts={fileDrafts}
             onAcceptAiDraft={async (aiDraft, nextContent) => {
               const res = await window.veloom.files.resolveDraft({
@@ -613,7 +732,17 @@ export function SpaceViewEditorStage({
             onSave={saveText}
             onDirtyChange={onDirtyChange}
             onSelectionChange={(anchor) => onRecordAnchor({ selectedText: anchor?.text || undefined })}
-            onAskAiForSelection={(prompt) => onAskAiInChat(prompt, openFile.path)}
+            onAskAiForSelection={(prompt) => {
+              if (onInlineAiRewrite) {
+                void onInlineAiRewrite({
+                  filePath: openFile.path,
+                  label: `${openFile.name} · 选区改写`,
+                  prompt,
+                });
+              } else {
+                onAskAiInChat(prompt, openFile.path);
+              }
+            }}
           />
         ) : (
           <div className="dp-image-view">

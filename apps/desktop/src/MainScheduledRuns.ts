@@ -24,6 +24,7 @@ import {
   syncNewDraftsFromDisk,
 } from "./MainRuntime.js";
 import { createScheduledAcpRelayGuard } from "./ScheduledAcpRelay.js";
+import { assertApiProfileCredentialsAvailable } from "./PluginRuntimePrerequisites.js";
 import { buildScheduledPrompt } from "./ScheduledContext.js";
 import { openScheduledMcp } from "./ScheduledMcp.js";
 import type { ScheduledRunContext } from "./Scheduler.js";
@@ -97,6 +98,7 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
       (item) => item.id === profileId && item.enabled
     );
     if (!profile) throw new Error(`未找到已启用的 API 模型配置「${profileId}」`);
+    assertApiProfileCredentialsAvailable(profile, "schedule");
     let tokensReported = false;
     let accInput = 0;
     let accOutput = 0;
@@ -154,7 +156,20 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
       }
     };
 
-    const { prompt } = await buildScheduledPrompt(context);
+    const isPersonalProject = await (async () => {
+      try {
+        const ov = await rt.loomCore?.overview?.();
+        return Boolean(ov?.options?.selection?.personalProjectIds?.includes(project.id));
+      } catch {
+        return false;
+      }
+    })();
+    const workCalendarFeeds = isPersonalProject
+      ? []
+      : (await rt.configStore.listCalendarFeeds()).filter(
+          (feed) => feed.enabled && (feed.domainScope ?? "work") === "work"
+        );
+    const { prompt } = await buildScheduledPrompt(context, { calendarFeeds: workCalendarFeeds, signal });
     const skillContext = await loadSkillContext(rt.configStore, project.path, task.prompt, {
       allowCommands: task.permissions.commands,
       allowExternalMcp: task.permissions.externalMcp,
@@ -165,6 +180,7 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
       mcpSignal: rt.extensionConnections.signal,
       projectRoot: project.path,
       projectName: project.name,
+      dataDir: rt.dataDir,
       task,
       permissionPolicy,
       runtimeEnv: rt.cachedPreferences.runtimeEnv,
@@ -222,11 +238,32 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
   }
 
   if (lacksNativeAuthorization(task)) throw new Error(nativeAuthorizationMessage);
-  const { prompt, additionalDirectories } = await buildScheduledPrompt(context);
-  const provider = (await detectDesktopAcpProviders(rt, { onlyInstalledOrAdded: false })).find(
-    (item) => item.id === task.providerId
-  );
-  if (!provider?.ready || !provider.launchCommand) throw new Error(`引擎「${task.providerId}」尚未就绪`);
+  const isPersonalProject = await (async () => {
+    try {
+      const ov = await rt.loomCore?.overview?.();
+      return Boolean(ov?.options?.selection?.personalProjectIds?.includes(project.id));
+    } catch {
+      return false;
+    }
+  })();
+  const workCalendarFeeds = isPersonalProject
+    ? []
+    : (await rt.configStore.listCalendarFeeds()).filter(
+        (feed) => feed.enabled && (feed.domainScope ?? "work") === "work"
+      );
+  const { prompt, additionalDirectories } = await buildScheduledPrompt(context, {
+    calendarFeeds: workCalendarFeeds,
+    signal,
+  });
+  const provider = (
+    await detectDesktopAcpProviders(rt, { onlyInstalledOrAdded: false, includeAuthStatus: true })
+  ).find((item) => item.id === task.providerId);
+  if (!provider?.ready || !provider.launchCommand) {
+    if (provider?.authStatus === "needs_login") {
+      throw new Error(`引擎「${provider.label}」尚未登录授权，请前往设置完成登录`);
+    }
+    throw new Error(`引擎「${task.providerId}」尚未就绪`);
+  }
   signal.throwIfAborted();
   let lastUsage: UsageInfo | null = null;
   const relayGuard = createScheduledAcpRelayGuard(task.providerId);

@@ -9,6 +9,11 @@ import { trashBackupPath } from "./BackupTrash.js";
 
 interface Runtime {
   dataDir: string;
+  cachedPreferences?: {
+    autoBackup?: {
+      conversationScope?: import("../../../packages/shared/src/Types.js").BackupConversationScope;
+    };
+  };
   configStore: { withBackupLock<T>(fn: () => Promise<T>): Promise<T> };
   db: { listProjects(): Array<{ id: string; path: string }> };
   loomCore: SnapshotPort & { refresh(): Promise<void>; cancel(): Promise<void> };
@@ -41,6 +46,7 @@ export async function runtimeArchive(rt: Runtime) {
   return rt.configStore.withBackupLock(() =>
     exportSanitizedBackupBuffer({
       dataDir: rt.dataDir,
+      conversationScope: rt.cachedPreferences?.autoBackup?.conversationScope,
       core: {
         async snapshot() {
           if (!confirmed || bindingStamp(rt) !== confirmed) throw new Error("脉络来源未能核实");

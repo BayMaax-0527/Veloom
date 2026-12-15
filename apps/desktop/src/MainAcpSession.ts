@@ -260,10 +260,18 @@ export async function ensureLiveSession(
     return existing!;
   }
 
-  const providers = await detectDesktopAcpProviders(rt, { onlyInstalledOrAdded: false });
+  const providers = await detectDesktopAcpProviders(rt, {
+    onlyInstalledOrAdded: false,
+    includeAuthStatus: true,
+  });
   const provider = providers.find((p) => p.id === sess.providerId);
   if (!provider || !provider.ready || !provider.launchCommand) {
     if (existing) await closeLiveSession(rt, sessionId);
+    if (provider?.authStatus === "needs_login") {
+      throw new Error(
+        `引擎「${provider.label}」尚未完成登录授权，请前往「设置 → 模型服务」点击「登录授权」。`
+      );
+    }
     throw new Error(`引擎「${sess.providerId}」尚未就绪，请先确认对应 CLI 已安装。`);
   }
 
@@ -789,23 +797,31 @@ export async function ensureLiveSession(
     if (emitStartupStages) {
       emitStage(rt, sessionId, entry, "creating_session", "正在建立 ACP 会话与挂载 MCP…");
     }
-    const approval = await openOfficeWriteApproval(async (target, disconnected) => {
-      const turn = rt.activeTurns.get(sessionId);
-      if (!turn || !entry.inTurn || turn.signal.aborted) return false;
-      const path = await resolveProjectPath(project.path, target, true);
-      const signal = AbortSignal.any([turn.signal, disconnected]);
-      return requestDirectPermission(
-        rt,
-        sessionId,
-        {
-          kind: "edit",
-          title: "生成 Office 文件",
-          summary: relative(project.path, path),
-          permKey: `edit::office::${path}`,
-        },
-        signal
-      );
-    });
+    const approval = await openOfficeWriteApproval(
+      async (target, disconnected) => {
+        const turn = rt.activeTurns.get(sessionId);
+        if (!turn || !entry.inTurn || turn.signal.aborted) return false;
+        const path = await resolveProjectPath(project.path, target, true);
+        const signal = AbortSignal.any([turn.signal, disconnected]);
+        return requestDirectPermission(
+          rt,
+          sessionId,
+          {
+            kind: "edit",
+            title: "生成 Office 文件",
+            summary: relative(project.path, path),
+            permKey: `edit::office::${path}`,
+          },
+          signal
+        );
+      },
+      (writtenPath) => {
+        markAppWritten(rt, writtenPath);
+        rt.loomCore?.workspaceSaved?.(writtenPath);
+        const rel = relative(project.path, writtenPath);
+        if (rel && !rel.startsWith("..")) entry.turnWrittenFiles.add(rel);
+      }
+    );
     entry.closeOfficeApproval = approval.close;
     const mcpServers = await buildMcpServersForSession(
       rt,

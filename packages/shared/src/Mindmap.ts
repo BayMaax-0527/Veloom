@@ -182,7 +182,12 @@ export function parseMindMapJson(raw: string, fallbackTitle = "思维导图"): M
           0,
           MINDMAP_MAX_TEXT_LENGTH
         );
-        const parentId = typeof item.parent === "string" ? item.parent : null;
+        const parentId =
+          typeof item.parent === "string"
+            ? item.parent
+            : typeof item.parentId === "string"
+              ? item.parentId
+              : null;
         if (parentId === null && !rootId) rootId = item.id;
         const refs = sanitizeRefs(item.refs);
         const legacyUrl = refs?.find((r) => r.kind === "url")?.target;

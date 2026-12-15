@@ -13,6 +13,7 @@ import {
   readActiveCanvas,
   writeCanvasDraft,
 } from "../../../packages/shared/src/CanvasState.js";
+import { resolveAuthorizedReadTarget } from "@veloom/shared/DocumentReader.js";
 import { platformAdapter } from "../../../packages/shared/src/PlatformAdapter.js";
 import {
   createTextFile,
@@ -33,11 +34,7 @@ import { readExternalReference } from "./ScheduledContext.js";
 import { allowsScheduledTool } from "./TaskPermissions.js";
 import { callExternalTool, type ToolPermission } from "./ExternalToolPermissions.js";
 import { writeOfficeDeliverableToProject } from "./OfficeWorkspaceOps.js";
-import {
-  evaluateShellCommandPolicy,
-  isProtectedSensitiveFile,
-  resolveTrustedExternalPath,
-} from "./SecurityRules.js";
+import { evaluateShellCommandPolicy, isProtectedSensitiveFile } from "./SecurityRules.js";
 import { readSkillInstructions } from "./SkillContext.js";
 import { EXTRA_WORKSPACE_TOOLS, executeExtraWorkspaceTool } from "./WorkspaceToolsExtra.js";
 
@@ -48,6 +45,8 @@ interface WorkspaceToolsInput {
   mcpSignal?: AbortSignal;
   projectRoot: string;
   projectName: string;
+  authorizedLocalPaths?: ReadonlySet<string>;
+  dataDir?: string | null;
   canvasFile?: string;
   draftsDir: string;
   listMcpServers: () => Promise<McpServerConfig[]>;
@@ -103,11 +102,23 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
     {
       name: "read_project_file",
       kind: "read",
-      description: "Read UTF-8 text content of a file inside the current project directory.",
+      description:
+        "Read UTF-8 text content of a file inside the current project directory or a user-attached local file (supports optional character offset pagination).",
       inputSchema: {
         type: "object",
         properties: {
-          path: { type: "string", description: "Relative or absolute path inside the project" },
+          path: {
+            type: "string",
+            description: "Relative project path or absolute path of a user-attached local file",
+          },
+          offset: {
+            type: "number",
+            description: "Optional 0-based character offset for reading subsequent sections of long files",
+          },
+          maxChars: {
+            type: "number",
+            description: "Optional maximum characters to return (default 24000, max 32000)",
+          },
         },
         required: ["path"],
       },
@@ -406,6 +417,8 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
       }
       const extraRes = await executeExtraWorkspaceTool(name, args, {
         projectRoot,
+        authorizedLocalPaths: input.authorizedLocalPaths,
+        dataDir: input.dataDir,
         permissionPolicy: input.permissionPolicy,
         fetchImpl: input.mcpFetch,
         signal,
@@ -429,41 +442,33 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
       }
 
       if (name === "read_project_file") {
-        const rawPath = String(args.path ?? "");
-        const protectedCheck = isProtectedSensitiveFile(
-          rawPath,
-          input.permissionPolicy?.protectedFilePatterns
-        );
-        if (protectedCheck.protected) {
-          return {
-            outputText: `拒绝读取敏感文件（命中保护规则「${protectedCheck.matchedRule}」；可在设置 → 权限与安全中调整）`,
-            isError: true,
-          };
-        }
         let targetPath: string;
         try {
-          targetPath = await resolveProjectTarget(rawPath);
+          targetPath = await resolveAuthorizedReadTarget({
+            rawPath: String(args.path ?? ""),
+            projectRoot,
+            authorizedLocalPaths: input.authorizedLocalPaths,
+            trustedExternalReadDirs: input.permissionPolicy?.trustedExternalReadDirs,
+            protectedFilePatterns: input.permissionPolicy?.protectedFilePatterns,
+            dataDir: input.dataDir,
+          });
         } catch (err) {
-          const trustedRealPath = await resolveTrustedExternalPath(
-            rawPath,
-            input.permissionPolicy?.trustedExternalReadDirs,
-            projectRoot
-          );
-          if (!trustedRealPath) throw err;
-          targetPath = trustedRealPath;
-        }
-        const resolvedCheck = isProtectedSensitiveFile(
-          targetPath,
-          input.permissionPolicy?.protectedFilePatterns
-        );
-        if (resolvedCheck.protected) {
           return {
-            outputText: `拒绝读取敏感文件（命中保护规则「${resolvedCheck.matchedRule}」）`,
+            outputText: err instanceof Error ? err.message : String(err),
             isError: true,
           };
         }
+        const rawContent = (await readEditableText(targetPath)).content;
+        const startOffset = Math.max(0, Math.min(rawContent.length, Math.floor(Number(args.offset) || 0)));
+        const limit = Math.max(200, Math.min(32_000, Math.floor(Number(args.maxChars) || 24_000)));
+        const chunk = rawContent.slice(startOffset, startOffset + limit);
+        const nextOffset = startOffset + chunk.length < rawContent.length ? startOffset + chunk.length : null;
+        const outputText =
+          nextOffset !== null
+            ? `${chunk}\n…（已返回字符 ${startOffset}..${nextOffset} / 共 ${rawContent.length}；如需继续读取，请传入 offset: ${nextOffset}）`
+            : chunk;
         return {
-          outputText: clipped((await readEditableText(targetPath)).content),
+          outputText,
           locations: [{ path: targetPath }],
         };
       }
@@ -605,7 +610,10 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
               : undefined,
         });
         input.onWrite(saved.path);
-        return { outputText: JSON.stringify({ ok: true, format, ...saved }, null, 2) };
+        return {
+          outputText: JSON.stringify({ ok: true, format, ...saved }, null, 2),
+          locations: [{ path: saved.path }],
+        };
       }
 
       if (name === "veloom_run_command") {

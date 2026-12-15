@@ -20,8 +20,12 @@ export interface DeliveryBatchResult {
   error?: string;
 }
 
+export type DeliveryChannelKind =
+  "mail_reply" | "mail_standalone" | "plugin_cli" | "plugin_mcp" | "file_patch";
+
 export interface DeliveryReview {
   pendingSubject?: string;
+  channel?: DeliveryChannelKind;
   reviewId: string;
   item: DeliverySelection;
   kind: "draft" | "patch";

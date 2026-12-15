@@ -9,6 +9,7 @@ import { getRenderableBlocks } from "../../../packages/shared/src/Timeline.js";
 import type { MessageRecord, PromptAttachment } from "../../../packages/shared/src/Types.js";
 import { restoreChatImageAttachments } from "./ChatImageHistory.js";
 import { readCliScreenshotDataUrl } from "./CliToolMediaStore.js";
+import { isCancelledAssistantMessage, isFailedUserTurnMessage } from "./DatabaseMessages.js";
 import { assertInsideProject, type MainRuntime } from "./MainRuntime.js";
 
 function imageSection(attachment: PromptAttachment): DocxSectionSpec {
@@ -120,6 +121,12 @@ export async function generateChatWord(
     }
     if (!blocks.some((block) => block.type === "text") && message.content.trim()) {
       sections.push(...markdownToDocxSections(message.content));
+    }
+    if (isCancelledAssistantMessage(message)) {
+      sections.push({ paragraphs: ["[生成已中止]"] });
+    }
+    if (isFailedUserTurnMessage(message)) {
+      sections.push({ paragraphs: ["[发送失败]"] });
     }
     if (start === sections.length) sections.push({ paragraphs: ["（无文本内容）"] });
   }

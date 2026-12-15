@@ -41,6 +41,7 @@ import {
   buildSlashOptions,
   computeNextQuickBarExpanded,
   detectAtTrigger,
+  getVisionIncompatibleNotice,
   hasChatPayload,
   detectSlashTrigger,
   mergePromptAttachments,
@@ -65,6 +66,9 @@ interface ComposerProps {
   acceptDocumentDrop?: boolean;
   value: string;
   onChange: (value: string) => void;
+  draftScopeKey?: string;
+  readScopedDraft?: (scopeKey: string) => string;
+  onChangeScopedDraft?: (scopeKey: string, value: string) => void;
   attachments: PromptAttachment[];
   onChangeAttachments: (next: PromptAttachment[]) => void;
   projectRoot: string | null;
@@ -117,6 +121,9 @@ export function Composer({
   acceptDocumentDrop = true,
   value,
   onChange,
+  draftScopeKey,
+  readScopedDraft,
+  onChangeScopedDraft,
   attachments,
   onChangeAttachments,
   projectRoot,
@@ -235,6 +242,9 @@ export function Composer({
   const speech = useSpeechRecorder({
     value,
     onChange,
+    scopeKey: draftScopeKey,
+    readScopedValue: readScopedDraft,
+    onChangeScopedValue: onChangeScopedDraft,
     textareaRef,
     disabled: sending,
     onNotice: (msg) => floatingToast.info(msg),
@@ -361,7 +371,14 @@ export function Composer({
     [floatingToast]
   );
 
-  const canAcceptDrop = Boolean(projectRoot) && !isStreaming && !sending;
+  const canAcceptDrop = !isStreaming && !sending;
+
+  const activeEffectiveModelId = selectedModelId || config?.currentModelId || null;
+
+  useEffect(() => {
+    const notice = getVisionIncompatibleNotice(providerId, activeEffectiveModelId, attachmentsRef.current);
+    if (notice) showToast(notice);
+  }, [activeEffectiveModelId, providerId, showToast]);
 
   const mergeIncomingAttachments = useCallback(
     (incoming: PromptAttachment[], warnings: string[] = []) => {
@@ -373,12 +390,14 @@ export function Composer({
       if (added.length > 0) {
         onChangeAttachments(nextAttachments);
         requestAnimationFrame(() => textareaRef.current?.focus());
+        const notice = getVisionIncompatibleNotice(providerId, activeEffectiveModelId, added);
+        if (notice) showToast(notice);
       }
       if (warning) {
         showToast(warning);
       }
     },
-    [onChangeAttachments, showToast]
+    [activeEffectiveModelId, onChangeAttachments, providerId, showToast]
   );
 
   const intakeFiles = useCallback(
@@ -626,7 +645,7 @@ export function Composer({
     }
   }
 
-  const hasPayload = Boolean(projectRoot || quickMode) && hasChatPayload(value, attachments, contextSources);
+  const hasPayload = hasChatPayload(value, attachments, contextSources);
   const canSend = !sending && !speech.active && hasPayload;
   const canQueue = Boolean(onQueueSend) && isStreaming && !speech.active && hasPayload;
 

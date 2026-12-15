@@ -26,6 +26,7 @@ const STEP_COPY = {
 
 interface OnboardingWizardProps {
   open: boolean;
+  initialStep?: 1 | 2 | 3;
   providers: ProviderInfo[];
   activeProject: ProjectRecord | null;
   onOpenSettingsProviders: () => void;
@@ -36,6 +37,7 @@ interface OnboardingWizardProps {
 
 export function OnboardingWizard({
   open,
+  initialStep = 1,
   providers,
   activeProject,
   onOpenSettingsProviders,
@@ -44,72 +46,108 @@ export function OnboardingWizard({
   onClose,
 }: OnboardingWizardProps) {
   const veloom = useVeloomClient();
-  const [step, setStep] = useState<1 | 2 | 3>(1);
+  const [step, setStep] = useState<1 | 2 | 3>(initialStep);
   const [form, setForm] = useState(emptyForm);
   const [loaded, setLoaded] = useState<CoreOptions | null>(null);
+  const [enableLoom, setEnableLoom] = useState(false);
   const [includeWorkspaceInLoom, setIncludeWorkspaceInLoom] = useState(false);
   const [workspaceDomain, setWorkspaceDomain] = useState<LoomDomainScope>("work");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const generation = useRef(0);
+  const wasOpenRef = useRef(false);
+  const workspaceTouchedForProjectRef = useRef<string | null>(null);
+  const activeProjectId = activeProject?.id ?? null;
+  const activeProjectIdRef = useRef<string | null>(activeProjectId);
+  activeProjectIdRef.current = activeProjectId;
   const readyProviders = providers.filter((p) => p.ready);
 
-  const activeProjectId = activeProject?.id ?? null;
-
   useEffect(() => {
+    if (!open) {
+      wasOpenRef.current = false;
+      generation.current++;
+      return;
+    }
+    if (wasOpenRef.current) return;
+    wasOpenRef.current = true;
     const current = ++generation.current;
-    if (open) setStep(1);
+    workspaceTouchedForProjectRef.current = null;
+    setStep(initialStep);
     setLoaded(null);
+    setEnableLoom(false);
+    setIncludeWorkspaceInLoom(false);
     setForm(emptyForm);
     setError("");
     setSaving(false);
-    if (open) {
-      void veloom.loom2.core
-        .overview()
-        .then(({ options }) => {
-          if (current !== generation.current) return;
-          const s = options.selection;
-          setForm({ ownerName: s.name, role: s.role, rules: s.rules });
-          setLoaded(options);
-          setIncludeWorkspaceInLoom(Boolean(activeProjectId) && s.projectIds.includes(activeProjectId!));
-          setWorkspaceDomain(
-            activeProjectId && s.personalProjectIds?.includes(activeProjectId) ? "personal" : "work"
-          );
-        })
-        .catch((err) => {
-          if (current === generation.current) setError(formatIpcError(err, "读取个人脉络身份卡失败"));
-        });
-    }
-    return () => {
-      generation.current++;
-    };
-  }, [open, activeProjectId, veloom]);
+    void veloom.loom2.core
+      .overview()
+      .then(({ options }) => {
+        if (current !== generation.current) return;
+        const s = options.selection;
+        const pid = activeProjectIdRef.current;
+        setForm({ ownerName: s.name, role: s.role, rules: s.rules });
+        setLoaded(options);
+        setEnableLoom(Boolean(options.enabled));
+        if (workspaceTouchedForProjectRef.current !== pid) {
+          setIncludeWorkspaceInLoom(Boolean(options.enabled) && Boolean(pid) && s.projectIds.includes(pid!));
+          setWorkspaceDomain(pid && s.personalProjectIds?.includes(pid) ? "personal" : "work");
+        }
+      })
+      .catch((err) => {
+        if (current === generation.current) setError(formatIpcError(err, "读取个人脉络身份卡失败"));
+      });
+  }, [open, initialStep, veloom]);
+
+  useEffect(() => {
+    if (!open || !loaded) return;
+    if (workspaceTouchedForProjectRef.current === activeProjectId) return;
+    const s = loaded.selection;
+    setIncludeWorkspaceInLoom(
+      Boolean(loaded.enabled) && Boolean(activeProjectId) && s.projectIds.includes(activeProjectId!)
+    );
+    setWorkspaceDomain(
+      activeProjectId && s.personalProjectIds?.includes(activeProjectId) ? "personal" : "work"
+    );
+  }, [open, activeProjectId, loaded]);
 
   async function handleFinish(skip = false) {
     const current = generation.current;
     setSaving(true);
+    setError("");
     try {
       if (!skip) {
-        if (!loaded) throw new Error("尚未读取当前选择，可以稍后设置");
-        const { selection } = loaded;
-        const ids = (previous: string[], include: boolean) =>
-          !activeProject
-            ? previous
-            : [...previous.filter((id) => id !== activeProject.id), ...(include ? [activeProject.id] : [])];
-        await veloom.loom2.core.configure(
-          {
-            ...selection,
-            name: form.ownerName,
-            role: form.role,
-            rules: form.rules,
-            projectIds: ids(selection.projectIds, includeWorkspaceInLoom),
-            personalProjectIds: ids(
-              selection.personalProjectIds ?? [],
-              includeWorkspaceInLoom && workspaceDomain === "personal"
-            ),
-          },
-          loaded.revision
-        );
+        const wantsLoom = enableLoom || (Boolean(activeProject) && includeWorkspaceInLoom);
+        if (wantsLoom) {
+          if (!loaded) throw new Error("尚未读取当前选择，可以稍后设置");
+          let targetOptions = loaded;
+          if (!targetOptions.enabled) {
+            await veloom.loom2.core.setEnabled(true);
+            const refreshed = await veloom.loom2.core.overview();
+            targetOptions = refreshed.options;
+            if (current === generation.current) setLoaded(targetOptions);
+          }
+          const { selection } = targetOptions;
+          const ids = (previous: string[], include: boolean) =>
+            !activeProject
+              ? previous
+              : [...previous.filter((id) => id !== activeProject.id), ...(include ? [activeProject.id] : [])];
+          await veloom.loom2.core.configure(
+            {
+              ...selection,
+              name: form.ownerName,
+              role: form.role,
+              rules: form.rules,
+              projectIds: ids(selection.projectIds, Boolean(activeProject) && includeWorkspaceInLoom),
+              personalProjectIds: ids(
+                selection.personalProjectIds ?? [],
+                Boolean(activeProject) && includeWorkspaceInLoom && workspaceDomain === "personal"
+              ),
+            },
+            targetOptions.revision
+          );
+        } else if (loaded?.enabled) {
+          await veloom.loom2.core.setEnabled(false);
+        }
       }
       if (current === generation.current) await onComplete();
     } catch (err) {
@@ -272,8 +310,12 @@ export function OnboardingWizard({
                     className="vl-switch"
                     aria-label="将该工作区纳入个人脉络感知"
                     checked={!!activeProject && includeWorkspaceInLoom}
-                    disabled={!activeProject}
-                    onCheckedChange={setIncludeWorkspaceInLoom}
+                    disabled={saving || !loaded || !activeProject}
+                    onCheckedChange={(checked) => {
+                      workspaceTouchedForProjectRef.current = activeProjectId;
+                      setIncludeWorkspaceInLoom(checked);
+                      if (checked) setEnableLoom(true);
+                    }}
                   >
                     <Switch.Thumb className="vl-switch-thumb" />
                   </Switch.Root>
@@ -313,6 +355,26 @@ export function OnboardingWizard({
             <section {...panelProps(3)}>
               {renderHead(3)}
               <div className="vl-onboarding-group is-form">
+                <div className="vl-onboarding-row">
+                  <div className="vl-onboarding-row-copy">
+                    <div className="vl-onboarding-row-title">启用个人脉络（需显式开启）</div>
+                    <p className="vl-onboarding-row-sub">
+                      未开启时不会读取任何对话或文档；开启后仅在手动或授权计划下整理你勾选的来源。
+                    </p>
+                  </div>
+                  <Switch.Root
+                    className="vl-switch"
+                    aria-label="启用个人脉络"
+                    checked={enableLoom}
+                    disabled={saving || !loaded}
+                    onCheckedChange={(checked) => {
+                      setEnableLoom(checked);
+                      if (!checked) setIncludeWorkspaceInLoom(false);
+                    }}
+                  >
+                    <Switch.Thumb className="vl-switch-thumb" />
+                  </Switch.Root>
+                </div>
                 <div className="vl-onboarding-form-grid">
                   <label className="vl-onboarding-field">
                     <span>你的称呼</span>
@@ -320,7 +382,7 @@ export function OnboardingWizard({
                       className="vl-onboarding-input"
                       placeholder="例如：张明"
                       value={form.ownerName}
-                      disabled={saving || !loaded}
+                      disabled={saving || !loaded || !enableLoom}
                       onChange={(e) => setForm({ ...form, ownerName: e.target.value })}
                     />
                   </label>
@@ -330,7 +392,7 @@ export function OnboardingWizard({
                       className="vl-onboarding-input"
                       placeholder="例如：产品负责人 / 运营经理"
                       value={form.role}
-                      disabled={saving || !loaded}
+                      disabled={saving || !loaded || !enableLoom}
                       onChange={(e) => setForm({ ...form, role: e.target.value })}
                     />
                   </label>
@@ -340,7 +402,7 @@ export function OnboardingWizard({
                       className="vl-onboarding-input"
                       placeholder="例如，实名名册不发群"
                       value={form.rules}
-                      disabled={saving || !loaded}
+                      disabled={saving || !loaded || !enableLoom}
                       onChange={(e) => setForm({ ...form, rules: e.target.value })}
                     />
                   </label>

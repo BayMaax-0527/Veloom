@@ -573,6 +573,17 @@ export function LoomWorkbenchV2DocDetail({
         toggleHistory={toggleHistory}
         restore={restore}
         discardInput={discardInput}
+        deliveryPanel={
+          <CoreDeliveryReview
+            key={scopeRevision}
+            open={inspect}
+            doc={doc}
+            disabled={dirty || save.saving || resolving || restoring || !!busy}
+            onRefresh={async () => {
+              await onSaved?.();
+            }}
+          />
+        }
       />
     );
   }

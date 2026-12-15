@@ -637,10 +637,11 @@ test("scheduled toolset exposes scoped reads and honours explicit writes", async
   t.after(() => tools.dispose());
   assert.deepEqual(
     tools.tools.map((tool) => tool.name),
-    ["list_project_files", "read_project_file", "search_project_files"]
+    ["list_project_files", "read_project_file", "veloom_read_document", "search_project_files"]
   );
   assert.equal(mcpProbes, 0);
   assert.equal((await tools.executeTool("read_project_file", { path: "note.md" })).outputText, "original");
+  assert.equal((await tools.executeTool("veloom_read_document", { path: "../outside.pdf" })).isError, true);
   assert.equal(
     (await tools.executeTool("write_project_file", { path: "note.md", content: "new" })).isError,
     true

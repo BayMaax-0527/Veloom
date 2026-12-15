@@ -139,12 +139,14 @@ test("DocumentPreviewTab syncs revisionRef/lastSelfSaveAtRef on AI draft accept 
   assert.match(src, /clearEditorDraft\(entry\.path,\s*isMap\s*\?\s*"map"\s*:\s*"md"\)/);
   assert.match(src, /if \(retiredOrReloading\(\)\) throw new DOMException\(/);
   assert.match(src, /lineSeq=\{lineSeq\}/);
-  // Ensure load + all 3 save + all 3 AI draft acceptance handlers update revisionRef
-  const revisionRefMatches = src.match(/revisionRef\.current\s*=\s*(?:res|saved)\.revision/g) ?? [];
+  // Ensure load, MindMap resolve, shared handleSaveText, and shared handleAcceptAiDraft all update revisionRef
+  const revisionRefMatches = src.match(/revisionRef\.current\s*=\s*(?:res|saved|snap)\.revision/g) ?? [];
   assert.ok(
-    revisionRefMatches.length >= 7,
-    `Expected >= 7 revisionRef.current updates (load + 3 save + 3 AI accept), got ${revisionRefMatches.length}`
+    revisionRefMatches.length >= 4,
+    `Expected >= 4 revisionRef.current updates (load + MindMap resolve + handleSaveText + handleAcceptAiDraft), got ${revisionRefMatches.length}`
   );
+  assert.ok((src.match(/onSave=\{handleSaveText\}/g) ?? []).length >= 4);
+  assert.ok((src.match(/onAcceptAiDraft=\{handleAcceptAiDraft\}/g) ?? []).length >= 3);
   // Ensure "从磁盘重新读取" clears draft via loadContent(true)
   assert.match(src, /await loadContent\(true\)/);
 });

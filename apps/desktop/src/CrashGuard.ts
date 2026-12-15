@@ -8,6 +8,7 @@ import {
   isBenignTransientError,
 } from "./CrashGuardPolicy.js";
 import type { MainRuntime } from "./MainRuntime.js";
+import { stopActiveFileWatcher } from "./MainRuntimeWorkspace.js";
 import { veloomLogger } from "./VeloomLogger.js";
 
 export { CrashReloadTracker, formatErrorSummary, isAllowedMainWindowUrl, isBenignTransientError };
@@ -109,6 +110,7 @@ export function attachWindowResilience(
   });
 
   wc.on("render-process-gone", (_event, details) => {
+    stopActiveFileWatcher(rt);
     appendRuntimeDiagnostic(
       "error",
       "renderer-crash",

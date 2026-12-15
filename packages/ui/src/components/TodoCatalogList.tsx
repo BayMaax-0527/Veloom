@@ -1,6 +1,7 @@
 import type React from "react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
+  Check,
   CheckSquare,
   ChevronDown,
   ListFilter,
@@ -12,6 +13,7 @@ import {
   X,
 } from "lucide-react";
 import type { CoreDocument } from "../../../shared/src/LoomCoreTypes.js";
+import { GLOBAL_LOOM_ID } from "@veloom/shared";
 import type { LoomActionItem, LoomDomainScope } from "../../../shared/src/Types.js";
 import { currentSuggestions } from "./CoreOverview.js";
 import { confirmAction } from "./ConfirmDialog.js";
@@ -152,8 +154,10 @@ export function TodoCatalogList({
   const [dropActive, setDropActive] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
   const category = activeCategory === "closed" || activeCategory === "snoozed" ? activeCategory : "open";
-  const domain =
-    activeCategory === "closed" || activeCategory === "snoozed" ? secondaryDomain : activeCategory;
+  const domain: DomainFilter =
+    activeCategory === "work" || activeCategory === "personal" || activeCategory === "open"
+      ? activeCategory
+      : secondaryDomain;
   const categoryCounts = useMemo(() => computeTodoCategoryCounts(actions, nowMs), [actions, nowMs]);
   const proposals = useMemo(
     () => new Map(!catalog && documents ? documents.flatMap(currentSuggestions).map((p) => [p.id, p]) : []),
@@ -335,6 +339,33 @@ export function TodoCatalogList({
     }
   };
 
+  const handleRowDismiss = async (item: LoomActionItem) => {
+    if (busyId) return;
+    setBusyId(item.actionId);
+    try {
+      await window.veloom.loom2.dismissAction(GLOBAL_LOOM_ID, { actionId: item.actionId });
+      await onRefresh();
+      toast.info(`已暂不处理「${item.shortLabel || item.title}」`);
+    } catch (reason) {
+      toast.error(reason instanceof Error ? reason.message : "操作失败");
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const aiReminderMenu = (item: LoomActionItem): FileMenuItem[] => {
+    const items: FileMenuItem[] = [];
+    if (isOpenStatus(item.status)) {
+      items.push(
+        { label: "标记已完成", icon: <Check size={14} />, run: () => void handleRowComplete(item) },
+        { label: "暂不处理", icon: <X size={14} />, run: () => void handleRowDismiss(item) }
+      );
+    } else if (item.status !== "dispatched") {
+      items.push({ label: "重新打开", icon: <RotateCcw size={14} />, run: () => void handleRowReopen(item) });
+    }
+    return items;
+  };
+
   const manualMenu = (item: LoomActionItem) => {
     const items: FileMenuItem[] = [];
     if (isOpenStatus(item.status)) {
@@ -452,14 +483,22 @@ export function TodoCatalogList({
     }
   };
 
-  const statusMenu: FileMenuItem[] = (["open", "snoozed", "closed"] as const).map((key) => ({
-    label: `${TODO_CATEGORY_LABEL[key]} ${categoryCounts[key]}`,
-    checked: category === key,
-    run: () => {
-      setSecondaryDomain(domain);
-      onSelectCategory?.(key === "open" ? domain : key);
+  const statusMenu: FileMenuItem[] = [
+    ...(["open", "snoozed", "closed"] as const).map((key) => ({
+      label: `${TODO_CATEGORY_LABEL[key]} ${categoryCounts[key]}`,
+      checked: category === key,
+      run: () => {
+        setSecondaryDomain(domain);
+        onSelectCategory?.(key === "open" ? domain : key);
+      },
+    })),
+    null,
+    {
+      label: TODO_CATEGORY_LABEL.deliveries,
+      checked: activeCategory === "deliveries",
+      run: () => onSelectCategory?.("deliveries"),
     },
-  }));
+  ];
   const filters: FileMenuItem[] = [];
   if (onSelectCategory) {
     for (const key of Object.keys(domains) as DomainFilter[])
@@ -621,22 +660,40 @@ export function TodoCatalogList({
           }}
         >
           <div className="vl-todo-table" role="list" aria-label={`${statusLabel}列表`}>
-            {visibleActions.map((item) => (
-              <TodoCatalogRow
-                key={item.actionId}
-                item={item}
-                nowMs={nowMs}
-                selecting={selecting}
-                task={catalog?.tasks.get(item.actionId)}
-                fallback={proposals.get(item.actionId)}
-                disabled={!!busyId || batchBusy}
-                selected={selectedIds.includes(item.actionId)}
-                menu={!busyId && !selecting && isUserOrigin(item) ? manualMenu(item) : undefined}
-                select={() => toggleSelect(item.actionId)}
-                open={() => onSelectAction(item.actionId)}
-                complete={() => void handleRowComplete(item)}
-              />
-            ))}
+            {visibleActions.map((item) => {
+              const task = catalog?.tasks.get(item.actionId);
+              const fallback = proposals.get(item.actionId);
+              const isPureAiReminder =
+                !isUserOrigin(item) &&
+                item.origin === "ai" &&
+                item.actionKind === "todo" &&
+                !(task && task.proposals.some((p) => p.kind !== "todo")) &&
+                !(fallback && fallback.kind !== "todo");
+              const rowMenu =
+                !busyId && !selecting
+                  ? isUserOrigin(item)
+                    ? manualMenu(item)
+                    : isPureAiReminder
+                      ? aiReminderMenu(item)
+                      : undefined
+                  : undefined;
+              return (
+                <TodoCatalogRow
+                  key={item.actionId}
+                  item={item}
+                  nowMs={nowMs}
+                  selecting={selecting}
+                  task={task}
+                  fallback={fallback}
+                  disabled={!!busyId || batchBusy}
+                  selected={selectedIds.includes(item.actionId)}
+                  menu={rowMenu}
+                  select={() => toggleSelect(item.actionId)}
+                  open={() => onSelectAction(item.actionId)}
+                  complete={() => void handleRowComplete(item)}
+                />
+              );
+            })}
           </div>
         </div>
       )}

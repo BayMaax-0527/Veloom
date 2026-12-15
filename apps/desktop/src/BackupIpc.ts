@@ -13,6 +13,7 @@ import {
   closeAllLiveSessions,
   notifyLoom2Updated,
   revokeExtensionConnections,
+  sendEvent,
   type MainRuntime,
 } from "./MainRuntime.js";
 import { lacksNativeAuthorization } from "./TaskPermissions.js";
@@ -39,6 +40,7 @@ export async function syncRuntimeAfterBackupRestore(rt: MainRuntime): Promise<st
   for (const project of rt.db.listProjects()) {
     notifyLoom2Updated(rt, project.id, "backup_restore");
   }
+  sendEvent(rt, { type: "app_state_restored" });
   return notice;
 }
 

@@ -135,6 +135,13 @@ export interface CalendarFeedUpsertInput {
   domainScope?: "work" | "personal";
 }
 
+export interface CalendarFeedTestResult {
+  ok: boolean;
+  eventCount?: number;
+  sampleTitles?: string[];
+  error?: string;
+}
+
 export interface LoomActionDeliverableExportInput {
   actionId: string;
   format: "markdown" | "docx" | "pptx";

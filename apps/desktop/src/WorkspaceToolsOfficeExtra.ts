@@ -1,0 +1,188 @@
+import { mkdir } from "node:fs/promises";
+import { dirname, extname, relative } from "node:path";
+import type { ApiToolDefinition, ApiToolExecResult } from "../../../packages/acp-gateway/src/Index.js";
+import { generateMindMapJson, type MindMapGenerationInput } from "@veloom/shared/MindmapGenerator.js";
+import { editPptxInPlace, type PptxEditOp } from "@veloom/shared/OfficeInPlaceEditor.js";
+import { createUniqueProjectFile, resolveProjectPath } from "../../../packages/shared/src/ProjectFiles.js";
+import { isProtectedSensitiveFile } from "./SecurityRules.js";
+import type { ExtraWorkspaceToolContext } from "./WorkspaceToolsExtra.js";
+
+export const OFFICE_EXTRA_WORKSPACE_TOOLS: ApiToolDefinition[] = [
+  {
+    name: "veloom_edit_pptx",
+    kind: "edit",
+    description:
+      "Edit an existing PowerPoint (.pptx) presentation in place inside the current project while preserving slide masters, themes, images, and untouched slides.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        path: {
+          type: "string",
+          description: "Relative or absolute path to an existing .pptx file inside the project",
+        },
+        ops: {
+          type: "array",
+          description: "Ordered operations: replace_text, update_slide, add_slide, delete_slide",
+          items: {
+            type: "object",
+            properties: {
+              op: {
+                type: "string",
+                enum: ["replace_text", "update_slide", "add_slide", "delete_slide"],
+              },
+              find: { type: "string" },
+              replace: { type: "string" },
+              replaceAll: { type: "boolean" },
+              includeNotes: { type: "boolean" },
+              slideNumbers: { type: "array", items: { type: "number" } },
+              slideNumber: { type: "number" },
+              afterSlideNumber: { type: "number" },
+              title: { type: "string" },
+              bullets: { type: "array", items: { type: "string" } },
+              notes: { type: "string" },
+            },
+            required: ["op"],
+          },
+        },
+      },
+      required: ["path", "ops"],
+    },
+  },
+  {
+    name: "veloom_generate_mindmap",
+    kind: "edit",
+    description:
+      "Generate an interactive Veloom MindMap (.vmap) file inside the current project from a root topic, hierarchical branches/nodes, or a Markdown bullet outline.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        path: {
+          type: "string",
+          description: "Output relative path inside the project (e.g. maps/产品路线图.vmap)",
+        },
+        title: { type: "string", description: "Root topic title" },
+        rootNote: { type: "string", description: "Optional note on the root node" },
+        markdown: {
+          type: "string",
+          description: "Optional Markdown heading/bullet outline converted into MindMap nodes",
+        },
+        branches: {
+          type: "array",
+          description: "Optional nested tree branches [{ label, note?, url?, filePath?, children? }]",
+          items: { type: "object" },
+        },
+        nodes: {
+          type: "array",
+          description: "Optional flat nodes [{ id, parentId, label, note? }]",
+          items: { type: "object" },
+        },
+        links: { type: "array", items: { type: "object" } },
+        frames: { type: "array", items: { type: "object" } },
+      },
+      required: ["path", "title"],
+    },
+  },
+];
+
+export async function executeOfficeExtraWorkspaceTool(
+  name: string,
+  args: Record<string, unknown>,
+  ctx: ExtraWorkspaceToolContext
+): Promise<ApiToolExecResult | null> {
+  if (name === "veloom_edit_pptx") {
+    const rawPath = typeof args.path === "string" ? args.path.trim() : "";
+    const ops = Array.isArray(args.ops) ? args.ops : [];
+    if (!rawPath || ops.length === 0) {
+      return { outputText: "请提供有效的 .pptx 文件路径 path 与非空的 ops 操作列表", isError: true };
+    }
+    const rawProt = isProtectedSensitiveFile(rawPath, ctx.permissionPolicy?.protectedFilePatterns);
+    if (rawProt.protected) {
+      return { outputText: `拒绝修改受保护敏感文件（命中规则「${rawProt.matchedRule}」）`, isError: true };
+    }
+    const targetPath = await resolveProjectPath(ctx.projectRoot, rawPath);
+    const resolvedProt = isProtectedSensitiveFile(targetPath, ctx.permissionPolicy?.protectedFilePatterns);
+    if (resolvedProt.protected) {
+      return {
+        outputText: `拒绝修改受保护敏感文件（命中规则「${resolvedProt.matchedRule}」）`,
+        isError: true,
+      };
+    }
+    const label = relative(ctx.projectRoot, targetPath);
+    if (
+      !(await ctx.permit({
+        kind: "edit",
+        title: `原地修改 PowerPoint (.pptx)：${label}`,
+        summary: `对现有演示文稿「${label}」执行 ${ops.length} 项定向修改（保留母版与主题）`,
+        permKey: `office_edit::${label}`,
+      }))
+    ) {
+      return ctx.denied();
+    }
+    ctx.signal?.throwIfAborted();
+    const res = await editPptxInPlace(targetPath, ops as PptxEditOp[]);
+    ctx.onWrite(targetPath);
+    return {
+      outputText: JSON.stringify({ ...res, relativePath: label }, null, 2),
+      locations: [{ path: targetPath }],
+    };
+  }
+
+  if (name === "veloom_generate_mindmap") {
+    const rawPath = typeof args.path === "string" ? args.path.trim() : "";
+    const title = typeof args.title === "string" ? args.title.trim() : "";
+    if (!rawPath || !title) {
+      return { outputText: "请提供输出路径 path 与中心主题 title", isError: true };
+    }
+    const normalized = extname(rawPath).toLowerCase() === ".vmap" ? rawPath : `${rawPath}.vmap`;
+    const rawProt = isProtectedSensitiveFile(normalized, ctx.permissionPolicy?.protectedFilePatterns);
+    if (rawProt.protected) {
+      return { outputText: `拒绝写入受保护敏感文件（命中规则「${rawProt.matchedRule}」）`, isError: true };
+    }
+    const targetPath = await resolveProjectPath(ctx.projectRoot, normalized, true);
+    const resolvedProt = isProtectedSensitiveFile(targetPath, ctx.permissionPolicy?.protectedFilePatterns);
+    if (resolvedProt.protected) {
+      return {
+        outputText: `拒绝写入受保护敏感文件（命中规则「${resolvedProt.matchedRule}」）`,
+        isError: true,
+      };
+    }
+    const label = relative(ctx.projectRoot, targetPath);
+    if (
+      !(await ctx.permit({
+        kind: "edit",
+        title: `生成思维导图 (.vmap)：${label}`,
+        summary: `${label}\n主题：${title}`,
+        permKey: JSON.stringify(["office_generate", ctx.projectRoot, "vmap", label]),
+      }))
+    ) {
+      return ctx.denied();
+    }
+    ctx.signal?.throwIfAborted();
+    const generated = generateMindMapJson({
+      title,
+      rootNote: typeof args.rootNote === "string" ? args.rootNote : undefined,
+      markdown: typeof args.markdown === "string" ? args.markdown : undefined,
+      branches: Array.isArray(args.branches)
+        ? (args.branches as MindMapGenerationInput["branches"])
+        : undefined,
+      nodes: Array.isArray(args.nodes) ? (args.nodes as MindMapGenerationInput["nodes"]) : undefined,
+      links: Array.isArray(args.links) ? (args.links as MindMapGenerationInput["links"]) : undefined,
+      frames: Array.isArray(args.frames) ? (args.frames as MindMapGenerationInput["frames"]) : undefined,
+    });
+    const buf = Buffer.from(generated.json, "utf8");
+    await mkdir(dirname(targetPath), { recursive: true });
+    const savedPath = await createUniqueProjectFile(ctx.projectRoot, targetPath, buf);
+    const savedRel = relative(ctx.projectRoot, savedPath);
+    ctx.onWrite(savedPath);
+    return {
+      outputText: JSON.stringify(
+        { ok: true, format: "vmap", path: savedPath, relativePath: savedRel, bytes: buf.byteLength },
+        null,
+        2
+      ),
+      locations: [{ path: savedPath }],
+    };
+  }
+
+  return null;
+}

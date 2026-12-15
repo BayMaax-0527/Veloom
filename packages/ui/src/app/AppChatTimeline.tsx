@@ -1,6 +1,6 @@
 import type React from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ArrowDown, Check, Copy, GitFork, Pencil, ShieldAlert } from "lucide-react";
+import { AlertTriangle, ArrowDown, Check, Copy, GitFork, Pencil, RotateCcw, ShieldAlert } from "lucide-react";
 import { getRenderableBlocks } from "../../../shared/src/Timeline.js";
 import type {
   ElicitationDecisionPayload,
@@ -337,6 +337,31 @@ export function AppChatTimeline(props: AppChatTimelineProps) {
                       </div>
                     )}
                     {m.content && <div className="msg-bubble-user">{m.content}</div>}
+                    {m.blocks?.some((b) => b.type === "notice" && b.id === "turn-failed") && (
+                      <div
+                        className="tl-notice"
+                        data-severity="warning"
+                        style={{ alignSelf: "flex-end", marginTop: 4 }}
+                      >
+                        <AlertTriangle size={13} />
+                        <div className="tl-notice-body">
+                          <div className="tl-notice-title">
+                            该提问未收到有效回复（不会混入后续提问上下文）
+                          </div>
+                        </div>
+                        {!isStreaming && (
+                          <button
+                            type="button"
+                            className="btn-ghost mm-tool-btn"
+                            style={{ marginLeft: 8, padding: "2px 8px" }}
+                            onClick={() => onRegenerate(m.id)}
+                          >
+                            <RotateCcw size={12} />
+                            <span>重试</span>
+                          </button>
+                        )}
+                      </div>
+                    )}
                     <div className="msg-actions-bar user-side">
                       {m.content && (
                         <button

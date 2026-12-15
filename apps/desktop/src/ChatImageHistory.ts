@@ -9,6 +9,7 @@ import {
 } from "./ChatAttachments.js";
 import { resolveAuthorizedReadableFile } from "./DocumentPromptExtractors.js";
 import { isChatMention } from "./ChatMentionReferences.js";
+import { isFailedUserTurnMessage } from "./DatabaseMessages.js";
 
 interface ImageAccess {
   projectRoot: string;
@@ -211,7 +212,7 @@ export async function buildApiChatHistory(
       }
       continue;
     }
-    if (message.role === "system") continue;
+    if (message.role === "system" || isFailedUserTurnMessage(message)) continue;
 
     const ageFromEnd = candidates.length - 1 - i;
     if (message.role === "user") seenUserMessagesFromEnd += 1;
