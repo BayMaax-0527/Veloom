@@ -1,3 +1,4 @@
+import { getVeloomClient } from "../services/VeloomClient.js";
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { CoreRevision } from "../../../shared/src/LoomCoreTypes.js";
 import {
@@ -145,8 +146,8 @@ export function CoreDocumentConflict({
     // The sticky toolbar includes the warning and may wrap in the right pane.
     section.current?.closest("article")?.scrollIntoView({ block: "start" });
     setLatest(undefined);
-    window.veloom.loom2.core
-      .history(original.id)
+    getVeloomClient()
+      .loom2.core.history(original.id)
       .then((items) => reviewedHead(items, original, minimum))
       .then((head) => {
         if (active) {

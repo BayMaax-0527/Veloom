@@ -1,3 +1,4 @@
+import { getVeloomClient } from "../services/VeloomClient.js";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import * as Switch from "@radix-ui/react-switch";
 import { ChevronRight, Loader2, RefreshCw } from "lucide-react";
@@ -190,7 +191,7 @@ export function LightUsageSection({
 
   const refreshBudget = useCallback(async () => {
     try {
-      const snap = await window.veloom.settings.getBudgetStatus();
+      const snap = await getVeloomClient().settings.getBudgetStatus();
       setBudgetStatus(snap);
     } catch {
       setBudgetStatus(null);

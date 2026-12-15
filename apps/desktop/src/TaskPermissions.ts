@@ -1,11 +1,11 @@
 import { relative } from "node:path";
 import type * as acp from "@agentclientprotocol/sdk";
-import { resolveProjectPath } from "../../../packages/shared/src/ProjectFiles.js";
+import { resolveProjectPath } from "@veloom/shared/ProjectFiles.js";
 import type {
   PermissionPolicy,
   ScheduledTaskPermissions,
   ScheduledTaskRecord,
-} from "../../../packages/shared/src/Types.js";
+} from "@veloom/shared/Types.js";
 import { evaluateShellCommandPolicy, isProtectedSensitiveFile } from "./SecurityRules.js";
 
 export function taskPermissions(input?: Partial<ScheduledTaskPermissions> | null): ScheduledTaskPermissions {

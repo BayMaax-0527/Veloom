@@ -1,6 +1,10 @@
 import type { CoreLink, EvidenceView } from "../../../shared/src/LoomCoreTypes.js";
 import { parsedAmounts } from "./Obligations.js";
 
+function includesAnyTerm(text: string, terms: readonly string[]): boolean {
+  return terms.some((term) => text.includes(term));
+}
+
 const clean = (s: string) => s.normalize("NFKC").replace(/\s+/g, "");
 const supported = ["fact", "open", "decision", "result"];
 
@@ -69,7 +73,8 @@ function consistent(
 ) {
   let rest = clean(why);
   if (/^(?:同一事项的)?(?:另一项|其他|相关|补充)?(?:依据|材料|记录)[。.]?$/.test(rest)) return true;
-  if (!/不同|不一致|冲突|差异|分歧|矛盾|不能同时成立/.test(rest)) return false;
+  if (!includesAnyTerm(rest, ["不同", "不一致", "冲突", "差异", "分歧", "矛盾", "不能同时成立"]))
+    return false;
   if (rest.includes(clean(a.value)) !== rest.includes(clean(b.value))) return false;
   for (const f of [a, b]) {
     const attr = clean(f.attribute),

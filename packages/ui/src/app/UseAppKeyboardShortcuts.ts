@@ -1,3 +1,4 @@
+import { tryGetVeloomClient } from "../services/VeloomClient.js";
 import { useEffect } from "react";
 import type { ProjectRecord } from "../../../shared/src/Types.js";
 import type { AppNavTab } from "./AppTypes.js";
@@ -39,7 +40,7 @@ export function useAppKeyboardShortcuts(opts: {
         openPaletteWith({ mode: activeProject ? "content" : "all" });
       } else if (e.shiftKey && !e.altKey && key === "l") {
         e.preventDefault();
-        void window.veloom.quickInbox?.openWindow(activeProjectId);
+        void tryGetVeloomClient()?.quickInbox?.openWindow(activeProjectId);
       } else if (!e.shiftKey && !e.altKey && key >= "1" && key <= "6") {
         const target = NAV_TABS[Number(key) - 1];
         if (target) {

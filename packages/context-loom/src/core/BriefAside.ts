@@ -7,6 +7,10 @@ import type { Journal } from "./Journal.js";
 import { memoryView } from "./MemoryRecall.js";
 import { windowState } from "./WindowAging.js";
 
+function includesAnyTerm(text: string, terms: readonly string[]): boolean {
+  return terms.some((term) => text.includes(term));
+}
+
 const day = 86_400_000;
 export type AsideMark = { id: string; at: number };
 type Candidate = { item: BriefItem; doc: CoreDocument };
@@ -168,7 +172,7 @@ function training(
         (e) =>
           p.refs.includes(e.id) &&
           e.quote.includes(topic) &&
-          !/不用|不涉及|无需|无关|不再|已解决|已完成|已取消/.test(e.quote)
+          !includesAnyTerm(e.quote, ["不用", "不涉及", "无需", "无关", "不再", "已解决", "已完成", "已取消"])
       );
       if (!ref) continue;
       return {

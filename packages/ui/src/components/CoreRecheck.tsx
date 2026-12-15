@@ -1,3 +1,4 @@
+import { getVeloomClient } from "../services/VeloomClient.js";
 import { useRef, useState } from "react";
 import type { CoreDocument, MatterRecheck } from "../../../shared/src/LoomCoreTypes.js";
 import { formatIpcError } from "../app/ErrorMessages.js";
@@ -5,7 +6,7 @@ import { flushAllAutoSaves } from "./AutoSaveRegistry.js";
 import { pushFloatingToast } from "./FloatingToast.js";
 
 export async function recheckSaved(item: MatterRecheck) {
-  const result = await window.veloom.loom2.core.recheck(item);
+  const result = await getVeloomClient().loom2.core.recheck(item);
   if (result.status !== "completed") {
     throw Error(
       result.status === "cancelled"

@@ -1,3 +1,4 @@
+import { getVeloomClient } from "../services/VeloomClient.js";
 import type React from "react";
 import { createContext, useContext, useLayoutEffect, useMemo, useRef, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
@@ -180,7 +181,7 @@ function CorrectionDialog({ session, doc, current, validate, close, refresh }: D
     onRefresh: refresh,
     async beforeCommit(request) {
       // Recheck the read-only projection on the user's click. The writer still validates the pinned revision.
-      const fresh = await window.veloom.loom2.core.overview();
+      const fresh = await getVeloomClient().loom2.core.overview();
       if (!live.current) throw Error("已离开本次纠正");
       const next = fresh.documents.find((d) => d.id === target.id && d.status !== "restricted");
       const undo = request.kind === "undo";

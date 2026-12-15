@@ -7,19 +7,15 @@ import {
   unwatchPooledProjectFile,
   watchPooledProjectFile,
 } from "./FileWatcherPool.js";
-import { readCanvasDrafts, writeCanvasDraft } from "../../../packages/shared/src/CanvasState.js";
-import {
-  readEditableText,
-  resolveProjectPath,
-  saveEditableText,
-} from "../../../packages/shared/src/ProjectFiles.js";
-import { applyTextReplacement } from "../../../packages/shared/src/TextDrafts.js";
+import { readCanvasDrafts, writeCanvasDraft } from "@veloom/shared/CanvasState.js";
+import { readEditableText, resolveProjectPath, saveEditableText } from "@veloom/shared/ProjectFiles.js";
+import { applyTextReplacement } from "@veloom/shared/TextDrafts.js";
 import type {
   CanvasDraftRecord,
   DraftResolution,
   DraftResolutionInput,
   StreamEvent,
-} from "../../../packages/shared/src/Types.js";
+} from "@veloom/shared/Types.js";
 import type { MainRuntime } from "./MainRuntime.js";
 
 export function sendEvent(rt: MainRuntime, event: StreamEvent): void {

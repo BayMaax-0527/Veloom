@@ -1,13 +1,13 @@
 import { disclosure } from "../../../packages/context-loom/src/core/Disclosure.js";
-import type { PromptAttachment } from "../../../packages/shared/src/CoreTypes.js";
+import type { PromptAttachment } from "@veloom/shared/CoreTypes.js";
 import {
   accessibleLibrary,
   hasCredential,
   librarySensitive,
   matchesLibraryPin,
-} from "../../../packages/shared/src/LibraryAccess.js";
-import { suggestParagraph } from "../../../packages/shared/src/LibraryRecall.js";
-import type { CoreState } from "../../../packages/shared/src/LoomCoreTypes.js";
+} from "@veloom/shared/LibraryAccess.js";
+import { suggestParagraph } from "@veloom/shared/LibraryRecall.js";
+import type { CoreState } from "@veloom/shared/LoomCoreTypes.js";
 import type { MatterDestination } from "./ChatMatterReferences.js";
 
 const changed = "文档、依据或授权已变化，请重新选择脉络资料";

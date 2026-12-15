@@ -1,3 +1,4 @@
+import { getVeloomClient } from "../services/VeloomClient.js";
 import { useEffect, useState } from "react";
 import type {
   AppPreferences,
@@ -26,8 +27,8 @@ function useProviderOptions(provider?: ProviderInfo) {
       return;
     }
     let active = true;
-    void window.veloom.providers
-      .getConfig(provider.id, null)
+    void getVeloomClient()
+      .providers.getConfig(provider.id, null)
       .then((config) => {
         if (active)
           setOptions({ source: provider, config: config?.providerId === provider.id ? config : null });

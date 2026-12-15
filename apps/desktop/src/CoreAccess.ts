@@ -15,9 +15,9 @@ import {
   type ReadPage,
 } from "../../../packages/context-loom/src/core/Contracts.js";
 import { PIPELINE_MAX_CALLS } from "../../../packages/context-loom/src/core/Pipeline.js";
-import type { CoreCall, CoreOptions, CoreSelection } from "../../../packages/shared/src/LoomCoreTypes.js";
-import type { MailAccountConfig } from "../../../packages/shared/src/OfficeConnectorTypes.js";
-import type { ProviderInfo } from "../../../packages/shared/src/Types.js";
+import type { CoreCall, CoreOptions, CoreSelection } from "@veloom/shared/LoomCoreTypes.js";
+import type { MailAccountConfig } from "@veloom/shared/OfficeConnectorTypes.js";
+import type { ProviderInfo } from "@veloom/shared/Types.js";
 import { computeBudgetStatus } from "./SettingsSystemIpc.js";
 import { isBackgroundPausedByBudget } from "./SecurityRules.js";
 import { electronFetch, type MainRuntime } from "./MainRuntime.js";

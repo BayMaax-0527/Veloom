@@ -1,3 +1,4 @@
+import { getVeloomClient } from "../services/VeloomClient.js";
 import { useEffect, useState } from "react";
 import { FileDown, Sparkles } from "lucide-react";
 import type { ScheduledTaskRecord, ScheduledTaskRunRecord } from "../../../shared/src/Types.js";
@@ -105,8 +106,8 @@ export function ScheduleTaskHistory({
   useEffect(() => {
     let active = true;
     setError("");
-    void window.veloom.schedules
-      .listRuns(task.id)
+    void getVeloomClient()
+      .schedules.listRuns(task.id)
       .then((result) => {
         if (active) setRuns(result);
       })

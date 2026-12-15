@@ -21,7 +21,7 @@ export interface RegexBaselineReport {
  * apps/ and packages/ production source files.
  * Goal: monotonically ratchet this number downward as structured prompts/models replace regex heuristics.
  */
-export const MAX_CJK_REGEX_BASELINE = 999;
+export const MAX_CJK_REGEX_BASELINE = 984;
 
 const CJK_RE = /[\u4e00-\u9fff]/;
 

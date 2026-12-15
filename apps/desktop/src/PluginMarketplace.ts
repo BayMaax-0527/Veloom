@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { writeStateJson } from "../../../packages/shared/src/StateFiles.js";
+import { writeStateJson } from "@veloom/shared/StateFiles.js";
 import type {
   MarketplaceCatalogResponse,
   MarketplacePluginItem,
@@ -7,7 +7,7 @@ import type {
   MarketplaceSourceStatus,
   McpServerConfig,
   PluginManifest,
-} from "../../../packages/shared/src/Types.js";
+} from "@veloom/shared/Types.js";
 import {
   ALL_CURATED_MARKETPLACE_CATALOG,
   CURATED_DOMESTIC_OFFICIAL_CATALOG,

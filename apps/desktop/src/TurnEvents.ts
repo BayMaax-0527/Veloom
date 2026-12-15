@@ -1,5 +1,5 @@
 import type { ApiTurnCallbacks, NormalizedAcpEvent } from "../../../packages/acp-gateway/src/Index.js";
-import type { StreamEvent } from "../../../packages/shared/src/Types.js";
+import type { StreamEvent } from "@veloom/shared/Types.js";
 
 export function acpTurnEvent(event: NormalizedAcpEvent, sessionId: string): StreamEvent | null {
   switch (event.type) {

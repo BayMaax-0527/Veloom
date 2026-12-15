@@ -1,3 +1,4 @@
+import { getVeloomClient } from "../services/VeloomClient.js";
 import { useRef, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { X } from "lucide-react";
@@ -35,7 +36,7 @@ export function CorePlanReview({
       setReview(undefined);
     }
     try {
-      const value = await window.veloom.loom2.core.planWork({
+      const value = await getVeloomClient().loom2.core.planWork({
         op,
         id: doc.id,
         revision: doc.revision,

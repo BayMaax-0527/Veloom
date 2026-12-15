@@ -1,3 +1,4 @@
+import { getVeloomClient } from "../services/VeloomClient.js";
 import { CoreSettingsSection } from "./CoreSettingsSection.js";
 import { useRef, useState } from "react";
 import { CalendarDays, Folder, Inbox, Mail, MessagesSquare, Plug } from "lucide-react";
@@ -301,7 +302,10 @@ function Connector({
     setResults([]);
     setError("");
     try {
-      const checked = inspectedGrants(base, await window.veloom.loom2.core.inspectConnector(base.instance));
+      const checked = inspectedGrants(
+        base,
+        await getVeloomClient().loom2.core.inspectConnector(base.instance)
+      );
       setResults(checked);
       if (!checked.length) setError("没有可用的只读工具，请核对插件设置和登录状态。");
     } catch (e) {

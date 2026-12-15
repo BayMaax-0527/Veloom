@@ -1,3 +1,4 @@
+import { getVeloomClient } from "../services/VeloomClient.js";
 import { useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { X } from "lucide-react";
@@ -79,7 +80,7 @@ function OptionalAnswer({
     disabled: busy,
     onRefresh: refresh,
     async beforeCommit() {
-      const latest = await window.veloom.loom2.core.overview();
+      const latest = await getVeloomClient().loom2.core.overview();
       if (
         latest.options.revision !== state.options.revision ||
         !current(latest, aside, item) ||

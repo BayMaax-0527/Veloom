@@ -1,9 +1,29 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  cpSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { checkContent, desktopAssets, requireFile } from "./PackageDesktopAssets.js";
+import {
+  adapterEntry,
+  checkContent,
+  desktopAssets,
+  iconFile,
+  macosBundlePlistProps,
+  RUNTIME_VERIFICATION_MODULES,
+  readValidatedElectronRuntimeVersion,
+  requireFile,
+  verifyRuntimeModuleResolution,
+} from "./PackageDesktopAssets.js";
 import {
   detectDefaultReleaseTarget,
   type ReleaseTarget,
@@ -12,6 +32,8 @@ import {
 
 const scriptPath = fileURLToPath(import.meta.url);
 const repoRoot = resolve(dirname(scriptPath), "..");
+const RELEASE_BUNDLE_ID = "app.veloom.desktop";
+const BINARY_ASSET_RE = /\.(?:icns|png|ico|node|wasm|bin|pak|dat|dylib|dll|so)$/i;
 
 export interface PackageReleaseOptions {
   target: ReleaseTarget;
@@ -65,7 +87,50 @@ function walkFiles(dir: string, out: string[] = []): string[] {
   return out;
 }
 
-function writeAppPayload(appDir: string, version: string, files: string[]): void {
+function sanitizeDependencyManifest(rawJson: string): string {
+  const pkg = JSON.parse(rawJson) as Record<string, unknown>;
+  const allowedKeys = ["name", "version", "type", "main", "exports", "imports", "license", "bin"];
+  const filtered = Object.fromEntries(allowedKeys.filter((k) => k in pkg).map((k) => [k, pkg[k]]));
+  return `${JSON.stringify(filtered)}\n`;
+}
+
+function scanAssetsForCredentials(files: string[]): number {
+  let scannedTextFiles = 0;
+  for (const rel of files) {
+    const src = requireFile(repoRoot, rel);
+    if (BINARY_ASSET_RE.test(rel)) continue;
+    const content = readFileSync(src, "utf8");
+    checkContent(rel, content);
+    scannedTextFiles += 1;
+  }
+  return scannedTextFiles;
+}
+
+function customizeMacosBundleMetadata(appBundle: string, version: string): void {
+  const contentsDir = join(appBundle, "Contents");
+  const resourcesDir = join(contentsDir, "Resources");
+  cpSync(requireFile(repoRoot, iconFile), join(resourcesDir, "Veloom.icns"));
+
+  if (process.platform !== "darwin") return;
+  const plistPath = join(contentsDir, "Info.plist");
+  const original = JSON.parse(
+    execFileSync("/usr/bin/plutil", ["-convert", "json", "-o", "-", plistPath], { encoding: "utf8" })
+  ) as Record<string, unknown>;
+  delete original.ElectronAsarIntegrity;
+  const props = macosBundlePlistProps({
+    bundleName: "Veloom",
+    displayName: "Veloom",
+    bundleId: RELEASE_BUNDLE_ID,
+    executableName: String(original.CFBundleExecutable || "Electron"),
+    version,
+  });
+  const xml = execFileSync("/usr/bin/plutil", ["-convert", "xml1", "-o", "-", "-"], {
+    input: JSON.stringify({ ...original, ...props }),
+  });
+  writeFileSync(plistPath, xml);
+}
+
+function writeAppPayload(appDir: string, version: string, files: string[], target: ReleaseTarget): void {
   mkdirSync(appDir, { recursive: true });
   const manifest = {
     name: "veloom",
@@ -81,12 +146,31 @@ function writeAppPayload(appDir: string, version: string, files: string[]): void
     const src = requireFile(repoRoot, rel);
     const dest = join(appDir, rel);
     mkdirSync(dirname(dest), { recursive: true });
-    if (/\.(?:icns|png|ico|node|wasm|bin|pak|dat|dylib|dll|so)$/i.test(rel)) {
+    if (BINARY_ASSET_RE.test(rel)) {
       cpSync(src, dest);
     } else {
-      const content = readFileSync(src, "utf8");
+      let content = readFileSync(src, "utf8");
       checkContent(rel, content);
+      if (rel.startsWith("node_modules/") && rel.endsWith("/package.json")) {
+        content = sanitizeDependencyManifest(content);
+      }
       writeFileSync(dest, content, "utf8");
+      if (rel === adapterEntry && target !== "windows") {
+        chmodSync(dest, 0o755);
+      }
+    }
+  }
+
+  const binDir = join(appDir, "node_modules", ".bin");
+  mkdirSync(binDir, { recursive: true });
+  const targetAdapter = join(appDir, adapterEntry);
+  if (target === "windows") {
+    const relAdapter = relative(binDir, targetAdapter).replaceAll("/", "\\");
+    writeFileSync(join(binDir, "codex-acp.cmd"), `@ECHO off\r\nnode "%~dp0\\${relAdapter}" %*\r\n`, "utf8");
+  } else {
+    const linkPath = join(binDir, "codex-acp");
+    if (!existsSync(linkPath)) {
+      symlinkSync(relative(binDir, targetAdapter), linkPath);
     }
   }
 }
@@ -102,15 +186,43 @@ export async function packageRelease(opts: PackageReleaseOptions) {
   }
 
   const version = preflight.version!;
+  const electronRuntimeVersion = readValidatedElectronRuntimeVersion(repoRoot);
   const plan = await desktopAssets(repoRoot);
+  const plistProps = macosBundlePlistProps({
+    bundleName: "Veloom",
+    displayName: "Veloom",
+    bundleId: RELEASE_BUNDLE_ID,
+    executableName: "Electron",
+    version,
+  });
+  const plistPrivacyKeysVerified = Boolean(
+    plistProps.NSCalendarsUsageDescription &&
+      plistProps.NSCalendarsFullAccessUsageDescription &&
+      plistProps.NSMicrophoneUsageDescription &&
+      plistProps.CFBundleIconFile === "Veloom.icns"
+  );
+  if (!plistPrivacyKeysVerified) {
+    throw new Error("macOS Info.plist privacy usage descriptions are incomplete");
+  }
+
   if (opts.dryRun) {
+    const secretScanFiles = scanAssetsForCredentials(plan.files);
+    verifyRuntimeModuleResolution(repoRoot);
     return {
-      status: "ok",
-      dryRun: true,
+      status: "ok" as const,
+      dryRun: true as const,
       target: opts.target,
       arch: opts.arch,
       version,
+      electronRuntimeVersion,
+      electronLockMatched: true,
       assets: plan.files.length,
+      packages: plan.packages,
+      uiAssets: plan.ui,
+      secretScanFiles,
+      secretScanPassed: true,
+      runtimeModulesVerified: RUNTIME_VERIFICATION_MODULES.length,
+      plistPrivacyKeysVerified,
       signedReady: preflight.signedReady,
       notarizationReady: preflight.notarizationReady,
     };
@@ -131,8 +243,12 @@ export async function packageRelease(opts: PackageReleaseOptions) {
   if (opts.target === "macos") {
     const appBundle = join(stageDir, "Veloom.app");
     cpSync(join(electronDist, "Electron.app"), appBundle, { recursive: true, verbatimSymlinks: true });
+    customizeMacosBundleMetadata(appBundle, version);
     appDir = join(appBundle, "Contents", "Resources", "app");
-    writeAppPayload(appDir, version, plan.files);
+    writeAppPayload(appDir, version, plan.files, opts.target);
+    if (process.platform === "darwin" && opts.arch === process.arch) {
+      verifyRuntimeModuleResolution(appDir);
+    }
 
     const identity = process.env.APPLE_SIGNING_IDENTITY?.trim() || "-";
     signedMode = identity === "-" ? "ad-hoc" : "developer-id";
@@ -146,7 +262,10 @@ export async function packageRelease(opts: PackageReleaseOptions) {
   } else {
     cpSync(electronDist, stageDir, { recursive: true, verbatimSymlinks: true });
     appDir = join(stageDir, "resources", "app");
-    writeAppPayload(appDir, version, plan.files);
+    writeAppPayload(appDir, version, plan.files, opts.target);
+    if (opts.arch === process.arch) {
+      verifyRuntimeModuleResolution(appDir);
+    }
   }
 
   const checksumDir = join(opts.outDir, "checksums");
@@ -160,11 +279,13 @@ export async function packageRelease(opts: PackageReleaseOptions) {
 
   const manifestFile = join(opts.outDir, `manifest-${opts.target}-${opts.arch}.json`);
   const summary = {
-    status: "ok",
+    status: "ok" as const,
+    dryRun: false as const,
     target: opts.target,
     arch: opts.arch,
     version,
     electronVersion: preflight.electronVersion,
+    electronRuntimeVersion,
     signedMode,
     notarizationReady: preflight.notarizationReady,
     stageDir,

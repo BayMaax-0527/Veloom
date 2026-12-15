@@ -1,7 +1,7 @@
 import { sendTypedRendererEvent } from "./SecureIpcPush.js";
 import { join } from "node:path";
 import { BrowserWindow, nativeTheme, screen } from "electron";
-import type { QuickInboxWindowContext } from "../../../packages/shared/src/Types.js";
+import type { QuickInboxWindowContext } from "@veloom/shared/Types.js";
 import { attachWindowResilience } from "./CrashGuard.js";
 import type { MainRuntime } from "./MainRuntime.js";
 import { QUICK_CAPTURE_SHADOW_PADDING, computeQuickCaptureWindowPosition } from "./QuickCapturePosition.js";

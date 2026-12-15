@@ -15,7 +15,16 @@ import {
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { adapterEntry, checkContent, desktopAssets, iconFile, requireFile } from "./PackageDesktopAssets.js";
+import {
+  adapterEntry,
+  checkContent,
+  desktopAssets,
+  iconFile,
+  macosBundlePlistProps,
+  readValidatedElectronRuntimeVersion,
+  requireFile,
+  verifyRuntimeModuleResolution,
+} from "./PackageDesktopAssets.js";
 import { developmentName } from "./PackageDesktopProfile.js";
 
 const script = fileURLToPath(import.meta.url);
@@ -25,7 +34,6 @@ const display = "Veloom 脉络开发版（未公证）";
 const bundleId = "local.veloom.loom-development";
 const electron = "node_modules/electron/dist";
 const stock = electron + "/Electron.app/Contents";
-const calendarUsage = "在你选择并授权系统日历后，脉络只读查询所选日历，用于整理日程和提示时间冲突。";
 const notice =
   [
     display,
@@ -204,36 +212,8 @@ function copyAsset(file: string, app: string) {
   write(dest, content, file === adapterEntry ? 0o755 : 0o644);
 }
 
-// Resolve real Node exports from inside the finished app. A graph alone can miss computed
-// imports or conditional "module-sync" entries and leave a signed package unable to start.
 function verifyModules(app: string) {
-  const entries = [
-    "@agentclientprotocol/sdk",
-    "@modelcontextprotocol/sdk/client/index.js",
-    "@modelcontextprotocol/sdk/server/mcp.js",
-    "@xmldom/xmldom",
-    "zod",
-    "exceljs",
-    "jszip",
-    "mammoth",
-    "@napi-rs/canvas",
-    "pdfjs-dist/legacy/build/pdf.mjs",
-    "pdfjs-dist/legacy/build/pdf.worker.mjs",
-  ];
-  const code = [
-    'import { pathToFileURL } from "node:url";',
-    'const base = pathToFileURL(process.cwd() + "/node_modules/").href;',
-    "for (const name of " + JSON.stringify(entries) + ") {",
-    '  if (!import.meta.resolve(name).startsWith(base)) throw new Error("非包内依赖 " + name);',
-    "  await import(name);",
-    "}",
-  ].join("\n");
-  execFileSync(process.execPath, ["--no-global-search-paths", "--input-type=module", "-e", code], {
-    cwd: app,
-    stdio: "pipe",
-    timeout: 30000,
-    env: { PATH: "/usr/bin:/bin", HOME: "/var/empty", DISABLE_SYSTEM_FONTS_LOAD: "1" },
-  });
+  verifyRuntimeModuleResolution(app);
 }
 
 async function packageDesktop() {
@@ -242,10 +222,7 @@ async function packageDesktop() {
   const output = outputPath(process.argv.slice(2));
   if (realpathSync(base) !== base) throw new Error("成果输出目录不可重定向");
   const manifest = runtimeManifest(readJson("package.json").version);
-  const runtime = readFileSync(requireFile(root, electron + "/version"), "utf8").trim();
-  if (runtime !== readJson("package-lock.json").packages["node_modules/electron"].version) {
-    throw new Error("Electron 与锁文件版本不一致");
-  }
+  const runtime = readValidatedElectronRuntimeVersion(root);
   const plan = await desktopAssets(root);
   const start = await bootstrap();
   mkdirSync(output, { mode: 0o700 }); // Exclusive reservation. Never merge into an existing output.
@@ -256,18 +233,17 @@ async function packageDesktop() {
   write(join(output, "开发测试包说明（未公证）.txt"), notice);
   copy(stock + "/MacOS/Electron", join(contents, "MacOS", developmentName));
   copy(stock + "/PkgInfo", join(contents, "PkgInfo"));
-  const version = manifest.version.split("-")[0];
-  plist(stock + "/Info.plist", join(contents, "Info.plist"), {
-    CFBundleName: developmentName,
-    CFBundleDisplayName: display,
-    CFBundleIdentifier: bundleId,
-    CFBundleExecutable: developmentName,
-    CFBundleIconFile: "Veloom.icns",
-    CFBundleShortVersionString: version,
-    CFBundleVersion: version,
-    NSCalendarsFullAccessUsageDescription: calendarUsage,
-    NSCalendarsUsageDescription: calendarUsage,
-  });
+  plist(
+    stock + "/Info.plist",
+    join(contents, "Info.plist"),
+    macosBundlePlistProps({
+      bundleName: developmentName,
+      displayName: display,
+      bundleId,
+      executableName: developmentName,
+      version: manifest.version,
+    })
+  );
   for (const locale of readdirSync(join(root, stock, "Resources"))) {
     if (/^[a-z]{2,3}(?:_[A-Za-z0-9]{2,4})?\.lproj$/.test(locale))
       mkdirSync(join(resources, locale), { recursive: true });

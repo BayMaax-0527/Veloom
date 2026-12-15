@@ -2,8 +2,12 @@ import { check, date } from "./Contracts.js";
 import type { Observation } from "./Evidence.js";
 
 import { uncertain } from "../../../shared/src/LoomEvidence.js";
+
+function includesAnyTerm(text: string, terms: readonly string[]): boolean {
+  return terms.some((term) => text.includes(term));
+}
 export { uncertain };
-const appointment = /任命|上任|履新|接替|就任|出任/;
+const APPOINTMENT_TERMS = ["任命", "上任", "履新", "接替", "就任", "出任"] as const;
 const relativeYears: Record<string, number> = { 明年: 1, 次年: 1, 来年: 1, 后年: 2, 今年: 0 };
 
 // A quoted "3月12日" can be a strict substring of "次年3月12日". Restore the
@@ -41,7 +45,7 @@ export function future(f: Observation, at: string) {
   const relative = source.match(/(明年|次年|后年|来年)(?:(\d{1,2})月)?/);
   if (relative)
     return now < Date.UTC(year + relativeYears[relative[1]], relative[2] ? +relative[2] - 1 : 0, 1);
-  if (/下季度/.test(source)) return now < Date.UTC(year, 3 * (Math.floor(month / 3) + 1), 1);
+  if (source.includes("下季度")) return now < Date.UTC(year, 3 * (Math.floor(month / 3) + 1), 1);
   const nextMonth = source.match(/下个?月(?:(\d{1,2})[日号])?/);
   if (nextMonth) return now < Date.UTC(year, month + 1, nextMonth[1] ? +nextMonth[1] : 1);
   const nextWeek = source.match(/下(?:个)?(?:周|星期)([一二三四五六日天])?/);
@@ -49,8 +53,8 @@ export function future(f: Observation, at: string) {
     const dow = nextWeek[1] ? Math.min(6, "一二三四五六日天".indexOf(nextWeek[1])) : 0;
     return now < Date.UTC(year, month, day + 7 - ((ref.getUTCDay() + 6) % 7) + dow);
   }
-  if (/明日|明天|次日|翌日/.test(source)) return now < Date.UTC(year, month, day + 1);
-  return /后续生效|生效时间另行/.test(source);
+  if (includesAnyTerm(source, ["明日", "明天", "次日", "翌日"])) return now < Date.UTC(year, month, day + 1);
+  return includesAnyTerm(source, ["后续生效", "生效时间另行"]);
 }
 
 export function disposition(f: Observation, at: string) {
@@ -61,14 +65,17 @@ export function disposition(f: Observation, at: string) {
     (["appointment", "decision", "change", "correction", "result"].includes(kind) && uncertain.test(quote))
   )
     return "待核";
-  if ((kind === "appointment" || appointment.test(quote)) && future(f, at)) return "尚未生效";
+  if ((kind === "appointment" || includesAnyTerm(quote, APPOINTMENT_TERMS)) && future(f, at))
+    return "尚未生效";
   return "原文";
 }
 
 /** A statement in prose is just as consequential as a revision edge. Keep draft
  * appointments and formally issued future changes available as qualified context. */
 export function checkAppointment(text: string, facts: Observation[], at: string) {
-  const roles = facts.filter((f) => f.claim.kind === "appointment" || appointment.test(f.claim.quote));
+  const roles = facts.filter(
+    (f) => f.claim.kind === "appointment" || includesAnyTerm(f.claim.quote, APPOINTMENT_TERMS)
+  );
   if (!roles.length) return;
   for (const clause of text.split(/[，。；！？\n]/)) {
     if (
@@ -77,7 +84,23 @@ export function checkAppointment(text: string, facts: Observation[], at: string)
       )
     )
       continue;
-    if (/尚未|是否|能否|未见|未发现|没有|无法确认|不能证明|不能说明|不代表|有无|如果|并未/.test(clause))
+    if (
+      includesAnyTerm(clause, [
+        "尚未",
+        "是否",
+        "能否",
+        "未见",
+        "未发现",
+        "没有",
+        "无法确认",
+        "不能证明",
+        "不能说明",
+        "不代表",
+        "有无",
+        "如果",
+        "并未",
+      ])
+    )
       continue;
     const named = roles.filter((f) =>
       [f.claim.value, f.claim.subject].some((token) => token.length >= 2 && clause.includes(token))

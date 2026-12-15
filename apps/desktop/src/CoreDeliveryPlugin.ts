@@ -23,6 +23,10 @@ import { ConnectorIssue, ensure, json, Session } from "./CoreConnectorSession.js
 import { validateMcp, verifyMcpToken } from "./CoreConnectorMcp.js";
 import type { Outcome, SubmitGate } from "./CoreDeliveryMail.js";
 
+function includesAnyTerm(text: string, terms: readonly string[]): boolean {
+  return terms.some((term) => text.includes(term));
+}
+
 const DANGEROUS_MCP_DISPATCH_TOOLS =
   /^(?:exec|execute|shell|bash|sh|cmd|powershell|eval|run_command|run_shell)$/i;
 const SHELL_CONTROL_CHARS = /[\0\r\n]/;
@@ -302,7 +306,10 @@ export async function submitMcpPluginDispatch(
     try {
       client = await connectWithMode(false);
     } catch (err) {
-      if (!allowFallback || (err instanceof ConnectorIssue && /未授权|凭据|取消|超时/.test(err.message)))
+      if (
+        !allowFallback ||
+        (err instanceof ConnectorIssue && includesAnyTerm(err.message, ["未授权", "凭据", "取消", "超时"]))
+      )
         throw err;
       client = await connectWithMode(true);
     }

@@ -71,10 +71,30 @@ test("Batch 1 (P1-15): Unauthenticated CLI providers report ready=false with nee
   const dir = mkdtempSync(join(tmpdir(), "veloom-batch1-cli-"));
   try {
     invalidateCliAuthCache();
-    const fakeCodex = join(dir, "codex");
-    writeFileSync(
-      fakeCodex,
-      `#!/bin/sh
+    const isWin = process.platform === "win32";
+    const fakeCodex = join(dir, isWin ? "codex.cmd" : "codex");
+    if (isWin) {
+      writeFileSync(
+        fakeCodex,
+        [
+          "@echo off",
+          'if "%~1"=="--version" (',
+          "  echo codex 0.99.0",
+          "  exit /b 0",
+          ")",
+          'if "%~1"=="login" if "%~2"=="status" (',
+          "  echo Not logged in. Run codex login",
+          "  exit /b 1",
+          ")",
+          "exit /b 0",
+          "",
+        ].join("\r\n"),
+        "utf8"
+      );
+    } else {
+      writeFileSync(
+        fakeCodex,
+        `#!/bin/sh
 if [ "$1" = "--version" ]; then
   echo "codex 0.99.0"
   exit 0
@@ -85,9 +105,10 @@ if [ "$1" = "login" ] && [ "$2" = "status" ]; then
 fi
 exit 0
 `,
-      "utf8"
-    );
-    chmodSync(fakeCodex, 0o755);
+        "utf8"
+      );
+      chmodSync(fakeCodex, 0o755);
+    }
 
     const detected = await detectProviders(
       dir,

@@ -5,7 +5,7 @@ import type {
   PromptAttachment,
   ProviderId,
   ProviderMentionRuleItem,
-} from "../../../packages/shared/src/Types.js";
+} from "@veloom/shared/Types.js";
 import type { VeloomDatabase } from "./Database.js";
 import { collectProviderRules, findProviderRule } from "./ProviderMentionHelpers.js";
 

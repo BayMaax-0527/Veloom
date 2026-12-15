@@ -1,3 +1,4 @@
+import { getVeloomClient } from "../services/VeloomClient.js";
 import type React from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, ArrowDown, Check, Copy, GitFork, Pencil, RotateCcw, ShieldAlert } from "lucide-react";
@@ -295,8 +296,8 @@ export function AppChatTimeline(props: AppChatTimelineProps) {
                           const handleOpenAtt = () => {
                             if (!att.path || !activeProject) return;
                             if (att.isExternal || att.isDirectory) {
-                              void window.veloom.files
-                                .revealInFinder(att.path, activeProject.path)
+                              void getVeloomClient()
+                                .files.revealInFinder(att.path, activeProject.path)
                                 .catch(() => {});
                             } else {
                               onOpenLocalFile(att.path);

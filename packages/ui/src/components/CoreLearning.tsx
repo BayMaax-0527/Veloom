@@ -1,3 +1,4 @@
+import { getVeloomClient } from "../services/VeloomClient.js";
 import { optionalGap } from "../../../shared/src/LoomBrief.js";
 import { useEffect, useRef, useState } from "react";
 import type { CoreDocument } from "../../../shared/src/LoomCoreTypes.js";
@@ -129,7 +130,7 @@ export function useLearning({
         await beforeCommit(request);
         if (!mounted.current) return;
       }
-      await window.veloom.loom2.core.remember(request);
+      await getVeloomClient().loom2.core.remember(request);
       if (!mounted.current) return;
       ticket.current = null;
       onCommitted?.(request);

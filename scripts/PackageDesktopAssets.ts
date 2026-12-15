@@ -1,6 +1,7 @@
+import { execFileSync } from "node:child_process";
 import { build } from "esbuild";
 import { existsSync, lstatSync, readFileSync, realpathSync, readdirSync } from "node:fs";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, join, posix, resolve } from "node:path";
 
 export const desktopEntries = [
   "dist/desktop/main.js",
@@ -17,6 +18,92 @@ export const desktopEntries = [
 const adapter = "node_modules/@agentclientprotocol/codex-acp/dist/index.js";
 export const adapterEntry = adapter;
 const nativeBinding = "node_modules/@napi-rs/canvas-darwin-arm64/skia.darwin-arm64.node";
+const CANVAS_NATIVE_BINDING_RE = /^node_modules\/@napi-rs\/canvas-[a-z0-9-]+\/skia\.[a-z0-9-]+\.node$/;
+
+export const MACOS_CALENDAR_USAGE_DESCRIPTION =
+  "在你选择并授权系统日历后，脉络只读查询所选日历，用于整理日程和提示时间冲突。";
+export const MACOS_MICROPHONE_USAGE_DESCRIPTION =
+  "在你主动点击语音输入按钮后，Veloom 使用麦克风录制当前语音并转写为输入框草稿。";
+
+export interface MacosBundlePlistInput {
+  bundleName: string;
+  displayName: string;
+  bundleId: string;
+  executableName: string;
+  version: string;
+  iconFileName?: string;
+}
+
+export function macosBundlePlistProps(input: MacosBundlePlistInput): Record<string, string> {
+  const shortVersion = input.version.split("-")[0] || input.version;
+  return {
+    CFBundleName: input.bundleName,
+    CFBundleDisplayName: input.displayName,
+    CFBundleIdentifier: input.bundleId,
+    CFBundleExecutable: input.executableName,
+    CFBundleIconFile: input.iconFileName ?? "Veloom.icns",
+    CFBundleShortVersionString: shortVersion,
+    CFBundleVersion: shortVersion,
+    NSCalendarsFullAccessUsageDescription: MACOS_CALENDAR_USAGE_DESCRIPTION,
+    NSCalendarsUsageDescription: MACOS_CALENDAR_USAGE_DESCRIPTION,
+    NSMicrophoneUsageDescription: MACOS_MICROPHONE_USAGE_DESCRIPTION,
+  };
+}
+
+export const RUNTIME_VERIFICATION_MODULES = [
+  "@agentclientprotocol/sdk",
+  "@modelcontextprotocol/sdk/client/index.js",
+  "@modelcontextprotocol/sdk/server/mcp.js",
+  "@xmldom/xmldom",
+  "zod",
+  "exceljs",
+  "jszip",
+  "mammoth",
+  "@napi-rs/canvas",
+  "pdfjs-dist/legacy/build/pdf.mjs",
+  "pdfjs-dist/legacy/build/pdf.worker.mjs",
+] as const;
+
+export function verifyRuntimeModuleResolution(cwd: string): void {
+  const code = [
+    'import { resolve } from "node:path";',
+    'import { pathToFileURL } from "node:url";',
+    'const base = pathToFileURL(resolve(process.cwd(), "node_modules")).href + "/";',
+    "for (const name of " + JSON.stringify(RUNTIME_VERIFICATION_MODULES) + ") {",
+    '  if (!import.meta.resolve(name).startsWith(base)) throw new Error("非包内依赖 " + name);',
+    "  await import(name);",
+    "}",
+  ].join("\n");
+  const env: NodeJS.ProcessEnv =
+    process.platform === "win32"
+      ? {
+          SystemRoot: process.env.SystemRoot ?? "C:\\Windows",
+          TEMP: process.env.TEMP ?? process.env.TMP ?? "C:\\Temp",
+          DISABLE_SYSTEM_FONTS_LOAD: "1",
+        }
+      : {
+          PATH: "/usr/bin:/bin",
+          HOME: "/var/empty",
+          DISABLE_SYSTEM_FONTS_LOAD: "1",
+        };
+  execFileSync(process.execPath, ["--no-global-search-paths", "--input-type=module", "-e", code], {
+    cwd,
+    stdio: "pipe",
+    timeout: 30000,
+    env,
+  });
+}
+
+export function readValidatedElectronRuntimeVersion(root: string): string {
+  const runtime = readFileSync(requireFile(root, "node_modules/electron/dist/version"), "utf8").trim();
+  const lockPkg = JSON.parse(readFileSync(requireFile(root, "package-lock.json"), "utf8")).packages?.[
+    "node_modules/electron"
+  ];
+  if (!runtime || runtime !== lockPkg?.version) {
+    throw new Error("Electron 与锁文件版本不一致");
+  }
+  return runtime;
+}
 const dynamicEntries = [
   adapter,
   "node_modules/pdfjs-dist/legacy/build/pdf.worker.mjs",
@@ -83,7 +170,9 @@ export function allowedDependency(file: string) {
       )
   )
     return false;
-  return license.test(basename(file)) || /\.(?:[cm]?js|json)$/.test(file) || file === nativeBinding;
+  return (
+    license.test(basename(file)) || /\.(?:[cm]?js|json)$/.test(file) || CANVAS_NATIVE_BINDING_RE.test(file)
+  );
 }
 
 type LockRecord = { version: string; dev?: boolean; link?: boolean; integrity?: string };
@@ -115,22 +204,23 @@ async function nodeFiles(root: string) {
   const packages = new Set<string>();
   const modules = new Set<string>();
   const boundaries = new Set<string>();
-  for (const file of Object.keys(graph.metafile.inputs)) {
+  for (const rawFile of Object.keys(graph.metafile.inputs)) {
+    const file = rawFile.replaceAll("\\", "/");
     if (desktopEntries.includes(file)) continue;
     if (!allowedDependency(file)) throw new Error("不允许携带该依赖文件 " + file);
     modules.add(file);
-    let dir = dirname(file);
+    let dir = posix.dirname(file);
     while (dir !== "." && !lock[dir]) {
       if (!boundaries.has(dir)) {
         boundaries.add(dir);
-        const manifest = join(dir, "package.json");
+        const manifest = posix.join(dir, "package.json");
         if (existsSync(resolve(root, manifest))) modules.add(manifest);
       }
-      dir = dirname(dir);
+      dir = posix.dirname(dir);
     }
     if (packages.has(dir)) continue;
     const record = lock[dir];
-    const manifest = join(dir, "package.json");
+    const manifest = posix.join(dir, "package.json");
     if (
       !record?.integrity ||
       record.dev ||
@@ -142,10 +232,14 @@ async function nodeFiles(root: string) {
     packages.add(dir);
     modules.add(manifest);
     for (const name of readdirSync(join(root, dir))) {
-      if (license.test(name)) modules.add(join(dir, name));
+      if (license.test(name)) modules.add(posix.join(dir, name));
     }
   }
-  if (!modules.has(nativeBinding)) throw new Error("缺少本机 PDF 解析所需的 Apple Silicon 模块");
+  const hasNativeCanvas =
+    process.platform === "darwin" && process.arch === "arm64"
+      ? modules.has(nativeBinding)
+      : [...modules].some((item) => CANVAS_NATIVE_BINDING_RE.test(item));
+  if (!hasNativeCanvas) throw new Error("缺少本机 PDF 解析所需的原生 Skia 模块");
   return { modules, packages };
 }
 

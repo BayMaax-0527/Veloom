@@ -1,3 +1,4 @@
+import { getVeloomClient } from "../services/VeloomClient.js";
 import { useRef, useState } from "react";
 import { percentageResult } from "../../../shared/src/DeliveryComputation.js";
 import type { CoreDocument, EvidenceView } from "../../../shared/src/LoomCoreTypes.js";
@@ -112,7 +113,9 @@ export function CoreDeliveryImpact({
     if (!related.length) return;
     setOthers(undefined);
     if (!expanded) return;
-    const view = await window.veloom.loom2.core.overview().catch(() => undefined);
+    const view = await getVeloomClient()
+      .loom2.core.overview()
+      .catch(() => undefined);
     if (seq !== pending.current) return;
     const allowed =
       view?.options.enabled &&

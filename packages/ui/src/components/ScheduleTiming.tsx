@@ -1,3 +1,4 @@
+import { getVeloomClient } from "../services/VeloomClient.js";
 import { useEffect, useState } from "react";
 import { TimePickerPopover } from "./TimePickerPopover.js";
 
@@ -67,8 +68,8 @@ export function ScheduleTiming({
     let active = true;
     const delayMs = custom ? 140 : 0;
     const run = () => {
-      void window.veloom.schedules
-        .previewCron(cron)
+      void getVeloomClient()
+        .schedules.previewCron(cron)
         .catch(() => ({ valid: false, error: "暂时无法预览运行时间", nextRunAt: null }))
         .then((result) => {
           if (!active) return;

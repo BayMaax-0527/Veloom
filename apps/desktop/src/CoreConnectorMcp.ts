@@ -22,6 +22,10 @@ import {
   type Session,
 } from "./CoreConnectorSession.js";
 
+function includesAnyTerm(text: string, terms: readonly string[]): boolean {
+  return terms.some((term) => text.includes(term));
+}
+
 export interface McpTarget extends Instance {
   kind: "mcp";
   server: McpReadServer;
@@ -493,7 +497,8 @@ export async function openMcp(target: McpTarget, session: Session) {
   } catch (err) {
     if (
       !allowSseFallback ||
-      (err instanceof ConnectorIssue && /未授权|凭据|重定向|取消|超时/.test(err.message))
+      (err instanceof ConnectorIssue &&
+        includesAnyTerm(err.message, ["未授权", "凭据", "重定向", "取消", "超时"]))
     ) {
       throw err;
     }

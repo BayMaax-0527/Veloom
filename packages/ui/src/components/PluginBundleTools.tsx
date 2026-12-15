@@ -1,3 +1,4 @@
+import { getVeloomClient } from "../services/VeloomClient.js";
 import { useState } from "react";
 import type { McpServerConfig, McpTestResult } from "../../../shared/src/Types.js";
 
@@ -18,7 +19,7 @@ export function BundleService({ server, enabled }: { server: McpServerConfig; en
             setError("");
             setResult(null);
             try {
-              setResult(await window.veloom.extensions.testMcpServer(server.id));
+              setResult(await getVeloomClient().extensions.testMcpServer(server.id));
             } catch (err) {
               setError(err instanceof Error ? err.message : String(err));
             } finally {

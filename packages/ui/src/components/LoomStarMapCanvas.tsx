@@ -1,3 +1,4 @@
+import { getVeloomClient } from "../services/VeloomClient.js";
 import { useEffect, useMemo, useRef, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import {
@@ -86,14 +87,16 @@ export function CoreEvidenceDialog({
     let active = true;
     setResult(undefined);
     setError("");
-    void window.veloom.loom2.core.inspect(doc.id, evidence.id).then(
-      (value) => {
-        if (active) setResult(value);
-      },
-      (e) => {
-        if (active) setError(formatIpcError(e, "原件已变化"));
-      }
-    );
+    void getVeloomClient()
+      .loom2.core.inspect(doc.id, evidence.id)
+      .then(
+        (value) => {
+          if (active) setResult(value);
+        },
+        (e) => {
+          if (active) setError(formatIpcError(e, "原件已变化"));
+        }
+      );
     return () => {
       active = false;
     };

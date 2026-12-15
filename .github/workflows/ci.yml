@@ -33,6 +33,7 @@ jobs:
       - run: npm run build
       - run: npm run check:bundle
       - run: npm run release:preflight
+      - run: node --import tsx scripts/PackageRelease.ts --dry-run
       - run: npm run bench:scale
       - run: npm run test:ui
       - run: npm run test:e2e
@@ -65,5 +66,18 @@ jobs:
       - run: npm run release:preflight
       - run: npm run bench:scale
       - run: npm run test:ui
-      - name: Cross-platform core infrastructure regression suite
-        run: node --import tsx --import ./scripts/NodeCssStub.ts --test scripts/Wave5HardeningRegression.test.ts scripts/Wave6BackendHardeningRegression.test.ts scripts/Wave6GuardrailsAndPerfRegression.test.ts
+      - name: Cross-platform packaging dry-run rehearsal
+        run: node --import tsx scripts/PackageRelease.ts --dry-run
+      - name: Cross-platform core & user-journey audit regression suite
+        run: >-
+          node --import tsx --import ./scripts/NodeCssStub.ts --test
+          scripts/Wave5HardeningRegression.test.ts
+          scripts/Wave6BackendHardeningRegression.test.ts
+          scripts/Wave6GuardrailsAndPerfRegression.test.ts
+          scripts/PackageDesktopRegression.test.ts
+          scripts/UserJourneyAuditBatch1Regression.test.ts
+          scripts/UserJourneyAuditBatch2Regression.test.ts
+          scripts/UserJourneyAuditBatch3Regression.test.ts
+          scripts/UserJourneyAuditBatch4Regression.test.ts
+          scripts/UserJourneyAuditBatch5Regression.test.ts
+          scripts/UserJourneyAuditBatch6Regression.test.ts

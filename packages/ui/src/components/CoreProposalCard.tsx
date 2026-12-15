@@ -1,3 +1,4 @@
+import { getVeloomClient } from "../services/VeloomClient.js";
 import type React from "react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Check, FilePenLine } from "lucide-react";
@@ -126,7 +127,7 @@ export function CoreProposalCard({
       .trim()
       .replace(/^#{1,6}\s+/, "") === p.title.trim();
   const mapRevision = dirty || body !== p.body ? version.current : doc.revision;
-  const core = window.veloom.loom2.core;
+  const core = getVeloomClient().loom2.core;
   const refs = doc.evidence.filter((e) => p.refs.includes(e.id));
   useLayoutEffect(() => {
     if (restricted) {

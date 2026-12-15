@@ -1,3 +1,4 @@
+import { tryGetVeloomClient } from "../services/VeloomClient.js";
 import React from "react";
 import { AlertTriangle, RefreshCw, RotateCcw } from "lucide-react";
 
@@ -38,8 +39,8 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
   componentDidCatch(error: Error, info: React.ErrorInfo): void {
     const scope = this.props.title || this.props.variant || "panel";
     console.error(`[Veloom ErrorBoundary:${scope}]`, error, info);
-    void window.veloom?.diagnostics
-      ?.reportRendererError?.({
+    void tryGetVeloomClient()
+      ?.diagnostics?.reportRendererError?.({
         source: "error-boundary",
         message: `[${scope}] ${error?.message || String(error)}`.slice(0, 1800),
         stack: error?.stack?.slice(0, 3800),

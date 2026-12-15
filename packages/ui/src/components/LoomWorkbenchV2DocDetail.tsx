@@ -1,3 +1,4 @@
+import { getVeloomClient } from "../services/VeloomClient.js";
 import { CoreExport } from "./CoreExport.js";
 import React, { useLayoutEffect, useEffect, useRef, useState } from "react";
 import { History, Pencil, Save } from "lucide-react";
@@ -64,7 +65,7 @@ export function LoomWorkbenchV2DocDetail({
   retryRead,
   onWritten,
 }: Props) {
-  const core = window.veloom.loom2.core;
+  const core = getVeloomClient().loom2.core;
   const library = catalog?.library.get(doc.id);
   const historicalJudgment = doc.status === "history" && doc.id.startsWith("backup:");
   const isContext = catalog && !catalog.legacy && !library;

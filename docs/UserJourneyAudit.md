@@ -2,6 +2,7 @@
 
 > **审计日期**：2026-12-15 · **审计基线**：`main @ 7bf91ca`（含双盲审计冻结基线 `887ca62` 及在途 UI 润色合并 `a2b83ba`）
 > **审计方法**：融合 **Gemini 两轮静态源码全链路走查 + IPC/子系统交叉审计**（26 项）与 **ChatGPT 两轮 Playwright 真实 GUI + 本地 IMAP/SMTP/ICS 协议回环 + 真实大模型采集 + 多会话切换/停止/备份恢复实操深审**（首轮 18 项 + 二轮 16 项），逐条对照当前 `main` 源码完成 100% 代码级复核与去重归并。
+> **修复闭环状态**：✅ **已于 `main @ 2ce2e79`（含后续同步 `45ca540`）全量修复闭环（51/51 项：12 P0 + 26 P1 + 13 P2）**；配套 `scripts/UserJourneyAuditBatch1Regression.test.ts` 至 `Batch6` 六套专项回归测试已纳入日常与跨平台 CI 门禁，独立封包公证项 `D-1` 已完成 `PackageRelease.ts --dry-run` 零写盘预演加固。
 > **关联权威文档**：[架构与安全总纲](architecture.md) · [脉络设计总纲](LoomDesign.md) · [前端工程约定](FrontendConventions.md) · [开发待办清单](TODO.md)
 
 ## 一、四轮双盲审计去重总览

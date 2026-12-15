@@ -1,3 +1,4 @@
+import { getVeloomClient } from "../services/VeloomClient.js";
 import type React from "react";
 import { useLayoutEffect, useRef, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
@@ -154,7 +155,7 @@ function ExportButton({
     setError("");
     try {
       const documents = proposal ? [{ ...reference(items[0]), proposal: proposal.id }] : items.map(reference);
-      const result = await window.veloom.loom2.core.exportDocuments({ documents });
+      const result = await getVeloomClient().loom2.core.exportDocuments({ documents });
       if (result.canceled) return;
       if (!open && result.items.length === 1 && result.items[0].status === "written") {
         note.current = toast.success(proposal ? "已另存 Markdown 副本，仍待审阅" : "已导出 Markdown 副本");

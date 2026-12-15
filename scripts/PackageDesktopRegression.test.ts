@@ -10,9 +10,12 @@ import {
   bundledPlugins,
   checkContent,
   desktopEntries,
+  macosBundlePlistProps,
+  RUNTIME_VERIFICATION_MODULES,
   requireFile,
   uiFiles,
 } from "./PackageDesktopAssets.js";
+import { packageRelease } from "./PackageRelease.js";
 import { developmentName, prepareDevelopmentSession, profilePath } from "./PackageDesktopProfile.js";
 import { isolatedRoot } from "./fixtures/CoreSamples.js";
 
@@ -197,4 +200,52 @@ test("interactive package tests require a verified temporary profile and an expl
   assert.equal(prepare([profile, mock], "1", "true"), undefined);
   assert.equal(prepare([profile, mock], "1", "1", false), undefined);
   assert.equal(prepare([mock, profile]), "1");
+});
+
+test("macOS Info.plist helper enforces Calendar and Microphone TCC usage descriptions and cross-platform Skia bindings", () => {
+  const props = macosBundlePlistProps({
+    bundleName: "Veloom",
+    displayName: "Veloom",
+    bundleId: "app.veloom.desktop",
+    executableName: "Veloom",
+    version: "0.1.0-alpha.1",
+  });
+  assert.equal(props.CFBundleShortVersionString, "0.1.0");
+  assert.equal(props.CFBundleVersion, "0.1.0");
+  assert.equal(props.CFBundleIconFile, "Veloom.icns");
+  assert.match(props.NSCalendarsUsageDescription ?? "", /日历/);
+  assert.match(props.NSCalendarsFullAccessUsageDescription ?? "", /日历/);
+  assert.match(props.NSMicrophoneUsageDescription ?? "", /麦克风/);
+
+  assert.equal(allowedDependency("node_modules/@napi-rs/canvas-darwin-arm64/skia.darwin-arm64.node"), true);
+  assert.equal(
+    allowedDependency("node_modules/@napi-rs/canvas-win32-x64-msvc/skia.win32-x64-msvc.node"),
+    true
+  );
+  assert.equal(allowedDependency("node_modules/@napi-rs/canvas-linux-x64-gnu/skia.linux-x64-gnu.node"), true);
+  assert.equal(allowedDependency("node_modules/@napi-rs/other/evil.node"), false);
+});
+
+test("packageRelease --dry-run rehearses full asset graph, secret scan, Electron lock match, and isolated ESM resolution with zero disk writes", async (t) => {
+  const probeOutDir = join(isolatedRoot(t), "never-created-release-out");
+  const result = await packageRelease({
+    target: "macos",
+    arch: "arm64",
+    outDir: probeOutDir,
+    strict: false,
+    dryRun: true,
+  });
+  assert.equal(result.status, "ok");
+  assert.equal(result.dryRun, true);
+  if (!result.dryRun) assert.fail("expected dryRun branch");
+  assert.equal(result.electronLockMatched, true);
+  assert.equal(result.secretScanPassed, true);
+  assert.equal(result.plistPrivacyKeysVerified, true);
+  assert.equal(result.runtimeModulesVerified, RUNTIME_VERIFICATION_MODULES.length);
+  assert.ok(result.assets > 1000 && result.secretScanFiles > 1000);
+  assert.equal(
+    existsSync(probeOutDir),
+    false,
+    "dryRun must not create release output directory or .app bundle"
+  );
 });

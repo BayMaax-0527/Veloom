@@ -1,3 +1,6 @@
+function includesAnyTerm(text: string, terms: readonly string[]): boolean {
+  return terms.some((term) => text.includes(term));
+}
 // Only a complete, uniquely targeted Markdown heading can be promoted/demoted. A line
 // resembling a heading inside a fenced example belongs to the example, not the outline.
 export function requestedHeading(original: string, operation: string, file: string) {
@@ -49,7 +52,7 @@ export function headingSatisfied(original: string, operation: string, file: stri
 }
 
 export function isFormatPatchRequest(operation: string): boolean {
-  return /格式|排版|标题|加粗|斜体|缩进|列表/.test(operation);
+  return includesAnyTerm(operation, ["格式", "排版", "标题", "加粗", "斜体", "缩进", "列表"]);
 }
 
 export function isContentPatchRequest(operation: string): boolean {

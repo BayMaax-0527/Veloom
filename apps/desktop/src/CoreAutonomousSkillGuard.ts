@@ -1,9 +1,13 @@
 import { configuredValue } from "./CoreConnectorProcess.js";
 import { readFile } from "node:fs/promises";
 import { basename } from "node:path";
-import type { PluginManifest, SkillInfo } from "../../../packages/shared/src/Types.js";
+import type { PluginManifest, SkillInfo } from "@veloom/shared/Types.js";
 import { hash, type ModelResponse, type Request } from "../../../packages/context-loom/src/core/Contracts.js";
 import type { ConnectorHost } from "./CoreConnectorSession.js";
+
+function includesAnyTerm(text: string, terms: readonly string[]): boolean {
+  return terms.some((term) => text.includes(term));
+}
 
 export interface SkillGuideEntry {
   name: string;
@@ -306,7 +310,7 @@ export function extractReadOnlySkillExcerpt(
   maxChars = MAX_SKILL_EXCERPT_CHARS
 ): string | null {
   const body = raw.replace(/^---[\s\S]*?---\s*/, "").trim();
-  if (!body || /脉络默认不采集/.test(body)) return null;
+  if (!body || body.includes("脉络默认不采集")) return null;
   const escapedCmd = commandBase.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const invocationRe = new RegExp(`(?:^|[\\s\`|])${escapedCmd}\\s+[+a-z0-9][a-z0-9_+:-]*`, "im");
   if (!invocationRe.test(body)) return null;
@@ -318,8 +322,8 @@ export function extractReadOnlySkillExcerpt(
     if (!trimmed) return;
     const heading = trimmed.split("\n", 1)[0] ?? "";
     if (
-      /执行契约|危险操作|写操作确认|安装说明|环境准备|前置条件/.test(heading) &&
-      !/命令速查|常用命令|查询|读取/.test(heading)
+      includesAnyTerm(heading, ["执行契约", "危险操作", "写操作确认", "安装说明", "环境准备", "前置条件"]) &&
+      !includesAnyTerm(heading, ["命令速查", "常用命令", "查询", "读取"])
     ) {
       return;
     }
@@ -332,7 +336,20 @@ export function extractReadOnlySkillExcerpt(
     const cleaned = filteredLines.join("\n").trim();
     if (!cleaned) return;
     const hasCmd = invocationRe.test(cleaned);
-    const isReadSection = /命令|速查|查询|搜索|列表|读取|command|usage|list|get|search|query/i.test(heading);
+    const isReadSection = includesAnyTerm(heading.toLowerCase(), [
+      "命令",
+      "速查",
+      "查询",
+      "搜索",
+      "列表",
+      "读取",
+      "command",
+      "usage",
+      "list",
+      "get",
+      "search",
+      "query",
+    ]);
     const priority = hasCmd && isReadSection ? 3 : hasCmd ? 2 : index === 0 ? 1 : 0;
     if (priority > 0) scored.push({ priority, index, text: cleaned });
   });

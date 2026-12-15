@@ -1,7 +1,7 @@
 # Veloom 开发待办与路线清单（TODO）
 
-> **更新日期**：2026-12-14 · **当前基线**：`Wave 6 Comprehensive Hardening (from main @ de3c285)`
-> **权威文档**：[架构与安全总纲](architecture.md) · [脉络设计与 50 项定型总纲](LoomDesign.md) · [连续历史回放规范](LoomReplay.md) · [前端工程约定](FrontendConventions.md) · [工程铁则](../AGENTS.md)
+> **更新日期**：2026-12-15 · **当前基线**：`Post-Audit Hardening & Ad-hoc Preflight (from main @ 45ca540)`
+> **权威文档**：[架构与安全总纲](architecture.md) · [脉络设计与 50 项定型总纲](LoomDesign.md) · [连续历史回放规范](LoomReplay.md) · [前端工程约定](FrontendConventions.md) · [四轮用户旅程双盲审计总报告](UserJourneyAudit.md) · [工程铁则](../AGENTS.md)
 
 ---
 
@@ -57,3 +57,4 @@
 - [x] **脉络核心重写（50 项讨论 + 三项补充定稿）**：退役旧 CoALA 与目录落盘内核；落地独立 Worker SQLite v3、文档先于推演的段落记忆与星图联动、本人手写承诺、收集箱附件/识图、主动恢复备份、批量审阅与离线 30 天历史回放框架。
 - [x] **四阶段真实可用重构 + 二次/全局深度审计闭环**：清理全部历史死代码与废弃 worktree；落地铁则 #3 静态守卫；打通全 API/ACP 引擎平等并发与进程池、本机 `dws` 与 Skill 自主只读采集及身份自动发现、多通道受控交付实接线；闭环定时任务安全策略/计费、PDF/Webview/Zip/Tar 沙箱、`web_fetch` SSRF 防御及全跨模块通知同步。
 - [x] **Wave 1–6 全栈工程规范与基础设施深化（除正式签名公证封包外全量闭环）**：完成 Biome 格式与错误门禁、`node --import tsx` 沙箱执行对齐、100% 实名 Zod IPC Schema + `IpcContract` 编译期契约 + `SecureIpcPush` 节流背压、`CoreModel` 统一韧性与 `ModelRegistry` 接入、双 SQLite 库迁移前热备份、`CoreOffice`/`SpeechService` 子进程监督、跨包脱敏 `StructuredLogger`、桌面端 0 运行时循环依赖、`@veloom/shared` 别名与 `I18n` 双语底座、AST 级永久删除拦截、包体积预算、离线供应链门禁、万级消息 P95 基准压测及深度 Electron E2E + 几何视觉基线。
+- [x] **四轮双盲全链路用户旅程审计与 51 项全量修复闭环（main @ 2ce2e79 / 45ca540）**：融合 Gemini 两轮静态源码与跨子系统契约走查 + ChatGPT 两轮 Playwright GUI 与逆向生命周期深审，分 6 个高内聚原子批次完成全部 51 项有效断点（12 P0 + 26 P1 + 13 P2，详见 [UserJourneyAudit.md](UserJourneyAudit.md)）修复，新增 Batch 1–6 全链路专项回归套件并纳入跨平台 CI 矩阵，同时完成 Ad-hoc 零写盘封包预演加固与核心单向棘轮安全余量收紧。

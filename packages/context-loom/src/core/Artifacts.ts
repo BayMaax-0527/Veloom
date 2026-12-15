@@ -8,6 +8,10 @@ import type { Analysis, Candidate, Context } from "./Reasoning.js";
 import { writingForm } from "./Writing.js";
 import { gapProgress, returnedMaterial, type Progress } from "./ArtifactStatus.js";
 
+function includesAnyTerm(text: string, terms: readonly string[]): boolean {
+  return terms.some((term) => text.includes(term));
+}
+
 // A focus is a quoted audience or deliverable. It is deliberately independent
 // of target, which is reserved for a host-verified file or original mail.
 export const artifactSchema = z.strictObject({
@@ -31,7 +35,19 @@ const missing = /(?:尚未|仍未|未|还没|没有)(?:按时|按期)?(?:上报|
 const clarify = /(?:需(?:要)?|须|有待|待|仍待)(?:重新|进一步|再次)?(?:核实|核对|明确|澄清|确认)/;
 const resolved =
   /(?:已(?:经)?|现已)(?:按时|按期|补充|重新)?(?:上报|报送|提交|交齐|交付|交|填报|反馈|补交|完成|确认|澄清|核对)|(?:提交|上报|填报|确认|澄清)(?:完毕|完成|成功|了)|不再需要|无须|不用|无需|取消/;
-const organizing = /汇总|统筹|收集|协调|催交|跟进|催办|汇集|整理各|核齐|汇编/;
+const ORGANIZING_TERMS = [
+  "汇总",
+  "统筹",
+  "收集",
+  "协调",
+  "催交",
+  "跟进",
+  "催办",
+  "汇集",
+  "整理各",
+  "核齐",
+  "汇编",
+] as const;
 const unit =
   /^(?:[\p{L}\p{N}]{1,22}(?:部门|部|中心|团队|分公司|小组|大区|研究院|事业部|办公室|处|科|组)|[A-Za-z][A-Za-z0-9 &_-]{1,36}(?:Team|Dept|Department|Group|Center|Division|Office|Unit|Squad|Org|Ops|Engineering|Finance|Legal|Marketing|Sales|HR))$/iu;
 
@@ -67,13 +83,15 @@ function held(
   const applicable = (line: string) => {
     if (
       line.startsWith(focus) &&
-      /无需|无须|不用|不再需要|取消/.test(line) &&
-      (purpose === "催交" ? /提交|补交|报送|上报|填报/.test(line) : /澄清|核对|确认/.test(line))
+      includesAnyTerm(line, ["无需", "无须", "不用", "不再需要", "取消"]) &&
+      (purpose === "催交"
+        ? includesAnyTerm(line, ["提交", "补交", "报送", "上报", "填报"])
+        : includesAnyTerm(line, ["澄清", "核对", "确认"]))
     )
       return true;
     if (!line.includes(focus) && names.some((name) => line.includes(name))) return false;
-    const collection = /催|跟进|收集|追交/.test(line);
-    const question = /澄清|核对|询问|确认/.test(line);
+    const collection = includesAnyTerm(line, ["催", "跟进", "收集", "追交"]);
+    const question = includesAnyTerm(line, ["澄清", "核对", "询问", "确认"]);
     if (collection !== question && collection !== (purpose === "催交")) return false;
     return (
       collection ||
@@ -103,7 +121,7 @@ function held(
         o.claim.subject !== ctx.me.name &&
         o !== ask &&
         applicable(requested(o)) &&
-        /催交|催办|追交|联系|询问/.test(requested(o))
+        includesAnyTerm(requested(o), ["催交", "催办", "追交", "联系", "询问"])
     )
   );
 }
@@ -115,7 +133,19 @@ export function messageProof(f: Observation) {
     focus = f.claim.subject.trim();
   const parts = text.split(/[，,]/);
   const index = parts.findIndex((part) => part.includes(focus));
-  if (index < 0 || /如果|假如|假设|请确认|听说|据说|传闻|猜测/.test(parts.slice(0, index).join("，")))
+  if (
+    index < 0 ||
+    includesAnyTerm(parts.slice(0, index).join("，"), [
+      "如果",
+      "假如",
+      "假设",
+      "请确认",
+      "听说",
+      "据说",
+      "传闻",
+      "猜测",
+    ])
+  )
     return "";
   const first = parts[index].trim();
   if (
@@ -145,7 +175,7 @@ function messageState(ctx: Context, analysis: Analysis, ask: Observation) {
   const text = requested(ask);
   const progress: Array<Progress & { fact: number }> = [];
   const slots: Artifact[] = [];
-  if (!organizing.test(text) || unsafe.test(text)) return { slots, progress };
+  if (!includesAnyTerm(text, ORGANIZING_TERMS) || unsafe.test(text)) return { slots, progress };
   if (stale(analysis, ask)) {
     // An amended due date does not revoke the assignment to collect material.
     const change = revisedDeadline(ctx, analysis, ask);
@@ -216,7 +246,11 @@ export function collectionProgress(ctx: Context, analysis: Analysis, ask: Observ
 
 function parts(ask: Observation, request: number): Artifact[] {
   const text = requested(ask);
-  if (unsafe.test(text) || !/编制|起草|准备|制作|撰写|设计|编写|拟定|负责|整理/.test(text)) return [];
+  if (
+    unsafe.test(text) ||
+    !includesAnyTerm(text, ["编制", "起草", "准备", "制作", "撰写", "设计", "编写", "拟定", "负责", "整理"])
+  )
+    return [];
   // "Prepare X, which needs Y and a cost estimate" describes one output.
   // Only a literal enumeration of independent deliverables opens more slots.
   const listed = Array.from(
@@ -436,9 +470,42 @@ export function checkMessage(ctx: Context, body: string, a: Artifact) {
     !/@|https?:|[【[{<]|待填|请填写|我(?:们)?[将会]|保证|承诺|代为发送|已(?:经)?(?:通知|发送|发给|确认|完成|提交|上报|催促|澄清)|未交|尚未|逾期|追责|考核|务必|处罚|转发|抄送|保密|敏感|禁止|内部规则|\d|今天|明[日天]|后天|下周|本周|月底|周[一二三四五六日天]|(?:上午|下午|晚上)|点前|截止/.test(
       text
     ) &&
-      !/发给|发到|发至|发送|转交|转达|实名|私信|薪酬|身份证|银行|地址|电话|名单|联系方式|附件|密码|口令|单独联系|另请|另外|并请|审批|签发|盖章|付款|转账|汇款|授权|下单|签约|合同签署|准予|代办/.test(
-        text
-      ),
+      !includesAnyTerm(text, [
+        "发给",
+        "发到",
+        "发至",
+        "发送",
+        "转交",
+        "转达",
+        "实名",
+        "私信",
+        "薪酬",
+        "身份证",
+        "银行",
+        "地址",
+        "电话",
+        "名单",
+        "联系方式",
+        "附件",
+        "密码",
+        "口令",
+        "单独联系",
+        "另请",
+        "另外",
+        "并请",
+        "审批",
+        "签发",
+        "盖章",
+        "付款",
+        "转账",
+        "汇款",
+        "授权",
+        "下单",
+        "签约",
+        "合同签署",
+        "准予",
+        "代办",
+      ]),
     "草稿不能添加披露规则、期限、数量、联系方式、承诺或处理结果"
   );
   // S1 can split an adjustment into a department and a metric from the
@@ -474,7 +541,7 @@ export function checkMessage(ctx: Context, body: string, a: Artifact) {
       ? collection
       : question &&
           (!proof.includes("口径") || body.includes("口径")) &&
-          !/提交|报送|上报|补交|填报/.test(text),
+          !includesAnyTerm(text, ["提交", "报送", "上报", "补交", "填报"]),
     "草稿用途与对应部门的实际缺口不一致"
   );
 }

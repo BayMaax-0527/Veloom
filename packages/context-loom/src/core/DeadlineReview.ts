@@ -22,6 +22,10 @@ import { obligation, replyRequest, requested } from "./Obligations.js";
 import { readableRevision } from "./RevisionAccess.js";
 import { windowState } from "./WindowAging.js";
 
+function includesAnyTerm(text: string, terms: readonly string[]): boolean {
+  return terms.some((term) => text.includes(term));
+}
+
 type Review = Omit<BriefChange, "unread"> & { deadlineReview: true };
 type Deadline = { proposal: CoreProposal; when: number };
 const prefix = "deadline:v1:";
@@ -84,9 +88,20 @@ function explicit(f: Observation, { proposal: p, when }: Deadline, auth: Authori
     (end < o.text.length && !stop.test(text.at(-1)!) && !stop.test(o.text[end]))
   )
     return false;
-  if (o.category === "mail" && /回复|回信|回邮|答复|回函|回覆|确认|反馈|告知/.test(text)) return false;
   if (
-    /示例|模板|原始邮件|已作废|已撤回|仅供参考/.test(o.text.slice(Math.max(0, start - 80), start)) ||
+    o.category === "mail" &&
+    includesAnyTerm(text, ["回复", "回信", "回邮", "答复", "回函", "回覆", "确认", "反馈", "告知"])
+  )
+    return false;
+  if (
+    includesAnyTerm(o.text.slice(Math.max(0, start - 80), start), [
+      "示例",
+      "模板",
+      "原始邮件",
+      "已作废",
+      "已撤回",
+      "仅供参考",
+    ]) ||
     /已(?:办|完成|提交|回复|撤回|取消)|作废|改期|延期|不再|无需|撤销|取消|改由/.test(
       o.text.slice(end, end + 160)
     )

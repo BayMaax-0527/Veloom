@@ -1,3 +1,4 @@
+import { getVeloomClient } from "../services/VeloomClient.js";
 import { useEffect, useState } from "react";
 import { AlertTriangle, ChevronRight } from "lucide-react";
 import type { PluginAuthProbeResult } from "../../../shared/src/Types.js";
@@ -21,8 +22,8 @@ export function AuthAlertPill({ refreshSignal = 0, pluginAuthProbes, onOpenTarge
 
   useEffect(() => {
     let active = true;
-    void window.veloom.extensions
-      .listMailAccounts()
+    void getVeloomClient()
+      .extensions.listMailAccounts()
       .then((mails) => {
         if (!active) return;
         const next: AuthAlertItem[] = [];

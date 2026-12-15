@@ -1,6 +1,6 @@
 import { probeOfficialCliUsage } from "../../../packages/acp-gateway/src/Index.js";
-import { GLOBAL_LOOM_ID } from "../../../packages/shared/src/LoomTypes.js";
-import type { GlobalSearchItem, SearchLocation, UsageRange } from "../../../packages/shared/src/Types.js";
+import { GLOBAL_LOOM_ID } from "@veloom/shared/LoomTypes.js";
+import type { GlobalSearchItem, SearchLocation, UsageRange } from "@veloom/shared/Types.js";
 import { ownsLoomFrame } from "./CoreLoomIpc.js";
 import { searchCore } from "./CoreSearch.js";
 import { listSearchFiles } from "./DocumentSearch.js";

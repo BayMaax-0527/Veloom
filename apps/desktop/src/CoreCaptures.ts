@@ -12,7 +12,7 @@ import {
   unique,
 } from "../../../packages/context-loom/src/core/Contracts.js";
 import { dayMs, windowStart } from "../../../packages/context-loom/src/core/Journal.js";
-import { GLOBAL_LOOM_ID } from "../../../packages/shared/src/LoomTypes.js";
+import { GLOBAL_LOOM_ID } from "@veloom/shared/LoomTypes.js";
 import { readDirectory, readOptional, resolveUnder } from "./BackupFiles.js";
 import { resolveQuickInboxDir } from "./QuickInbox.js";
 import { pendingInboxDays } from "./QuickInboxMigration.js";

@@ -1,6 +1,10 @@
 import type { CoreDocument } from "../../../shared/src/LoomCoreTypes.js";
 import { findRedactions, redactionSummary } from "../../../shared/src/LoomRedaction.js";
 
+function includesAnyTerm(text: string, terms: readonly string[]): boolean {
+  return terms.some((term) => text.includes(term));
+}
+
 // A rule about a specific subject must not warn on unrelated work. Do not expose the
 // private rule itself in the badge, and never let a heuristic mute a model warning.
 export function disclosure(material: string, rules: string, general = true) {
@@ -12,13 +16,29 @@ export function disclosure(material: string, rules: string, general = true) {
     return "依据中涉及保密要求或个人信息，转发前请核对受众与内容";
   }
   const applies = rules.split(/[，。；！\n]/).some((rule) => {
-    if (!/保密|实名|敏感|禁止|不发|机密|披露|公开|外发|外传|不准|隐私/.test(rule)) return false;
+    if (
+      !includesAnyTerm(rule, [
+        "保密",
+        "实名",
+        "敏感",
+        "禁止",
+        "不发",
+        "机密",
+        "披露",
+        "公开",
+        "外发",
+        "外传",
+        "不准",
+        "隐私",
+      ])
+    )
+      return false;
     const terms = rule.replace(
       /保密|实名|敏感|禁止|不发|机密|披露|公开|外发|外传|不准|隐私|不得|不可|不能|转发|所有|任何|材料|内容|信息|资料|发送|发给|对外/g,
       " "
     );
     const words = terms.match(/[a-z\d]{3,}|[\u3400-\u9fff]{2,}/gi) ?? [];
-    if (!words.length) return general || /所有|任何|全部|一律/.test(rule);
+    if (!words.length) return general || includesAnyTerm(rule, ["所有", "任何", "全部", "一律"]);
     return words.some((word) =>
       [...word].some((_, i) => i + 1 < word.length && material.includes(word.slice(i, i + 2)))
     );

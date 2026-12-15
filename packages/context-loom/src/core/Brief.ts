@@ -21,6 +21,10 @@ import { backgroundAllowed } from "./Pulse.js";
 import { windowStart, windowState } from "./WindowAging.js";
 import type { Journal } from "./Journal.js";
 
+function includesAnyTerm(text: string, terms: readonly string[]): boolean {
+  return terms.some((term) => text.includes(term));
+}
+
 const day = 86400000;
 const meta = "brief:v1";
 type Marker = { at: number; read?: boolean; alert?: boolean; hold?: "later" | "ignore"; until?: number };
@@ -393,7 +397,11 @@ function parseInstruction(text: string, size: number) {
       continue;
     }
     const intent: Intent =
-      match[2] === "忽略" ? "ignore" : /暂缓|搁置|延后/.test(match[2]) ? "later" : "review";
+      match[2] === "忽略"
+        ? "ignore"
+        : includesAnyTerm(match[2], ["暂缓", "搁置", "延后"])
+          ? "later"
+          : "review";
     if (/^全|^所有|^其|^剩/.test(match[1])) {
       check(!rest, "请确认其余事项只安排一次");
       rest = intent;
