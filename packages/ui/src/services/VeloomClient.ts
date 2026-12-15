@@ -327,6 +327,8 @@ export function createMockVeloomClient(overrides: VeloomClientOverrides = {}): V
         listMarketplaceSources: async () => [],
         listMailAccounts: async () => [],
         listCalendarFeeds: async () => [],
+        testCalendarFeed: async () => ({ ok: true, eventCount: 0, sampleTitles: [] }),
+        pickCalendarIcsFile: async () => null,
         listMarketplace: async () => ({
           items: [],
           discoveredInstalled: [],

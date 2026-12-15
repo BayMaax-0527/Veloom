@@ -1,6 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
-import { X, AlertTriangle, CalendarClock, ChevronLeft, FilePenLine, Mail, RefreshCw } from "lucide-react";
+import {
+  X,
+  AlertTriangle,
+  CalendarClock,
+  ChevronLeft,
+  FilePenLine,
+  Mail,
+  RefreshCw,
+  Send,
+} from "lucide-react";
 import type { CoreDocument, CoreProposal } from "../../../shared/src/LoomCoreTypes.js";
 import type { DeliveryReceipt } from "../../../shared/src/LoomDelivery.js";
 import { formatIpcError } from "../app/ErrorMessages.js";
@@ -14,6 +23,7 @@ import {
   defaultSchedule,
   deliveryLimit,
   deliveryWindow,
+  isPluginChannelProposal,
   itemLabel,
   needsAttention,
   readReviews,
@@ -138,12 +148,14 @@ function Timing({
 }
 
 function Choices({
+  doc,
   items,
   selected,
   toggle,
   disabled,
   prepare,
 }: {
+  doc: CoreDocument;
   items: CoreProposal[];
   selected: CoreProposal[];
   toggle: (id: string) => void;
@@ -157,13 +169,21 @@ function Choices({
         {items.map((p) => {
           const checked = selected.includes(p);
           const busy = disabled || (!checked && selected.length >= deliveryLimit);
+          const pluginChannel = isPluginChannelProposal(doc, p);
           const title = (
             <>
-              {p.kind === "draft" ? <Mail size={16} /> : <FilePenLine size={16} />}
+              {pluginChannel ? (
+                <Send size={16} />
+              ) : p.kind === "draft" ? (
+                <Mail size={16} />
+              ) : (
+                <FilePenLine size={16} />
+              )}
               <span>
                 <b>{p.title}</b>
                 <small>
-                  {p.kind === "draft" ? "回复至" : "修改"} · <bdi dir="ltr">{targetLabel(p)}</bdi>
+                  {pluginChannel ? "发送至通道" : p.kind === "draft" ? "回复至" : "修改"} ·{" "}
+                  <bdi dir="ltr">{targetLabel(p)}</bdi>
                 </small>
               </span>
               {p.risk && <AlertTriangle size={15} className="lc-warn" aria-label="可能含敏感信息" />}
@@ -200,9 +220,11 @@ function Choices({
           onClick={() => prepare(single ? items : selected)}
         >
           {single
-            ? items[0].kind === "draft"
-              ? "审阅回复"
-              : "审阅修改"
+            ? isPluginChannelProposal(doc, items[0])
+              ? "审阅发送"
+              : items[0].kind === "draft"
+                ? "审阅回复"
+                : "审阅修改"
             : selected.length
               ? "审阅所选 " + selected.length + " 项"
               : "审阅所选"}
@@ -548,6 +570,7 @@ function Session({ doc, disabled, onRefresh, open: inspect, proposalIds, compani
       {phase === "idle" && !open && !!available.length && (
         <>
           <Choices
+            doc={doc}
             items={available}
             selected={choices}
             disabled={blocked}

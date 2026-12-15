@@ -1,4 +1,4 @@
-import { AlertTriangle, CircleCheck, Clock3, FilePenLine, Mail, Search, Undo2 } from "lucide-react";
+import { AlertTriangle, CircleCheck, Clock3, FilePenLine, Mail, Search, Send, Undo2 } from "lucide-react";
 import type { CoreDocument, CoreProposal } from "../../../shared/src/LoomCoreTypes.js";
 import type {
   DeliveryIssue,
@@ -93,6 +93,20 @@ export function candidates(doc: CoreDocument, receipts: DeliveryReceipt[]) {
   );
 }
 
+export function isPluginChannelProposal(doc: CoreDocument, p: CoreProposal): boolean {
+  if (p.kind !== "draft") return false;
+  const targetRef = p.targetRef ? doc.evidence.find((e) => e.id === p.targetRef) : undefined;
+  if (targetRef && (targetRef.source.startsWith("cli:") || targetRef.source.startsWith("mcp:"))) {
+    return true;
+  }
+  const head = p.target.split(" · ")[0]?.trim() ?? "";
+  return Boolean(head && !head.includes("@"));
+}
+
+export function isPluginChannelView(view: Pick<DeliveryReview, "kind" | "channel">): boolean {
+  return view.channel === "plugin_cli" || view.channel === "plugin_mcp";
+}
+
 export function targetLabel(p: CoreProposal) {
   return p.kind === "draft" ? p.target.split(" · ")[0] : p.target;
 }
@@ -120,7 +134,12 @@ export async function readReviews(
         !Number.isFinite(Date.parse(view.expiresAt)) ||
         (view.kind === "patch" &&
           !view.target.replaceAll("\\", "/").endsWith("/" + proposal.target.replaceAll("\\", "/"))) ||
-        (view.kind === "draft" && (!view.thread || view.target !== targetLabel(proposal)))
+        (view.kind === "draft" &&
+          ((!view.channel && !view.thread) ||
+            (view.channel === "mail_reply" && !view.thread) ||
+            (isPluginChannelView(view)
+              ? !(view.target === targetLabel(proposal) || view.target === proposal.target)
+              : view.target !== targetLabel(proposal))))
       ) {
         throw new Error("内容或对象已变化，请刷新后重新审阅。");
       }
@@ -161,6 +180,7 @@ export async function recheckReviews(
     const old = previous.find((r) => r.proposal.id === proposal.id)!.view;
     if (
       view.target !== old.target ||
+      view.channel !== old.channel ||
       view.from !== old.from ||
       view.subject !== old.subject ||
       view.thread !== old.thread ||
@@ -250,47 +270,55 @@ export async function requestDelivery(
 
 export function ReviewContent({ entry, fallbackRisk }: { entry: Reviewed; fallbackRisk?: string }) {
   const { view, proposal } = entry;
-  const mail = view.kind === "draft";
+  const outbound = view.kind === "draft";
+  const pluginChannel = isPluginChannelView(view);
   const risk = view.risk || proposal.risk || fallbackRisk;
-  const split = mail ? -1 : view.body.indexOf("\n+ ");
+  const split = outbound ? -1 : view.body.indexOf("\n+ ");
   return (
     <article className="lc-delivery-content">
       <div className="lc-delivery-title">
-        {mail ? <Mail size={16} /> : <FilePenLine size={16} />}
+        {pluginChannel ? <Send size={16} /> : outbound ? <Mail size={16} /> : <FilePenLine size={16} />}
         <b>{view.title}</b>
         <small>{proposal.edited ? "本人已修改" : "AI 起草"}</small>
       </div>
       <DisclosureNotice
         body={view.body}
         risk={risk}
-        file={!mail}
-        recipient={mail ? view.target : undefined}
+        file={!outbound}
+        recipient={outbound ? view.target : undefined}
       />
       <dl className="lc-delivery-addresses">
-        <dt>{mail ? "收件人" : "原文件"}</dt>
+        <dt>{pluginChannel ? "接收对象" : outbound ? "收件人" : "原文件"}</dt>
         <dd>
           <bdi dir="ltr">
             <strong>{view.target}</strong>
           </bdi>
         </dd>
-        <dt>{mail ? "发件人" : "工作区"}</dt>
+        <dt>{pluginChannel ? "发送通道" : outbound ? "发件人" : "工作区"}</dt>
         <dd>
           <bdi dir="ltr">{view.from}</bdi>
         </dd>
-        {mail && (
+        {outbound && (
           <>
-            <dt>主题</dt>
+            <dt>{pluginChannel ? "关联事项" : "主题"}</dt>
             <dd>
               <bdi>{view.subject}</bdi>
             </dd>
-            <dt>原线程</dt>
-            <dd className="lc-delivery-thread">
-              <bdi dir="ltr">{view.thread}</bdi>
-            </dd>
+            {view.thread && (
+              <>
+                <dt>原线程</dt>
+                <dd className="lc-delivery-thread">
+                  <bdi dir="ltr">{view.thread}</bdi>
+                </dd>
+              </>
+            )}
           </>
         )}
       </dl>
-      <div className="lc-delivery-copy" aria-label={mail ? "回复正文" : "文件修改对比"}>
+      <div
+        className="lc-delivery-copy"
+        aria-label={pluginChannel ? "通道发送内容" : outbound ? "回复正文" : "文件修改对比"}
+      >
         {split < 0 ? (
           view.body
         ) : (
@@ -341,7 +369,8 @@ export function ReceiptLine({
     r.item.id === doc.id && (doc.revision === r.item.revision || matched) && doc.status === "current"
       ? doc.proposals.find((p) => p.id === r.item.proposal && p.kind === r.kind)
       : undefined;
-  const name = p ? itemLabel(p) : mail ? "原邮件回复" : "文件修改";
+  const pluginChannel = p ? isPluginChannelProposal(doc, p) : false;
+  const name = p ? itemLabel(p) : pluginChannel ? "外部通道发送" : mail ? "原邮件回复" : "文件修改";
   const verify = canVerify(r.status);
   const canCancel = canRevoke(r.status);
   const status = statuses[r.status];

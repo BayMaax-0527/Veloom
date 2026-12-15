@@ -66,6 +66,7 @@ import {
   showDesktopNotification,
   syncNewDraftsFromDisk,
 } from "./MainRuntime.js";
+import { assertApiProfileCredentialsAvailable } from "./PluginRuntimePrerequisites.js";
 import { loadSkillContext } from "./SkillContext.js";
 import { runApiAutoSessionTitleTask } from "./SessionAutoTitle.js";
 import { sendAppNavigate } from "./MainWindow.js";
@@ -261,6 +262,16 @@ async function executeReservedChatTurn(
     markSavedUserTurnFailed(err);
     sendEvent(rt, { type: "turn_error", sessionId, error: err });
     return { ok: false, error: err, outcome: "error" };
+  }
+  if (profile?.credentialsUnavailable) {
+    try {
+      assertApiProfileCredentialsAvailable(profile, "chat");
+    } catch (credErr) {
+      const err = credErr instanceof Error ? credErr.message : String(credErr);
+      markSavedUserTurnFailed(err);
+      sendEvent(rt, { type: "turn_error", sessionId, error: err });
+      return { ok: false, error: err, outcome: "error" };
+    }
   }
 
   if (profile) {

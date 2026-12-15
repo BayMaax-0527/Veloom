@@ -1,11 +1,12 @@
 import type React from "react";
 import { useCallback, useEffect, useState } from "react";
 import { saveBeforeLoomScopeChange } from "./LoomEditorSaves.js";
-import { Calendar, CheckCircle2, Mail, Plus, Trash2, Wifi } from "lucide-react";
+import { Calendar, CheckCircle2, FolderOpen, Mail, Plus, Trash2, Wifi } from "lucide-react";
 import {
   MAIL_PROVIDER_PRESETS,
   hasSameMailCredentialBinding,
   type CalendarFeedConfig,
+  type CalendarFeedTestResult,
   type CalendarSourceKind,
   type MailAccountConfig,
   type MailAccountUpsertInput,
@@ -45,7 +46,7 @@ export function OfficeConnectorsPanel({
   mode = "all",
   embedded = false,
   onChanged,
-}: OfficeConnectorsPanelProps = {}) {
+}: OfficeConnectorsPanelProps) {
   const [mailAccounts, setMailAccounts] = useState<MailAccountConfig[]>([]);
   const [calendarFeeds, setCalendarFeeds] = useState<CalendarFeedConfig[]>([]);
   const [showMailForm, setShowMailForm] = useState(false);
@@ -55,10 +56,14 @@ export function OfficeConnectorsPanel({
   const [savingMail, setSavingMail] = useState(false);
 
   const [showCalForm, setShowCalForm] = useState(false);
+  const [editingCalId, setEditingCalId] = useState<string | undefined>(undefined);
+  const [calEnabled, setCalEnabled] = useState(true);
   const [calName, setCalName] = useState("");
   const [calKind, setCalKind] = useState<CalendarSourceKind>("ics_url");
   const [calLocation, setCalLocation] = useState("");
   const [calDomain, setCalDomain] = useState<"work" | "personal">("work");
+  const [testingCal, setTestingCal] = useState(false);
+  const [calTestResult, setCalTestResult] = useState<CalendarFeedTestResult | null>(null);
   const [savingCal, setSavingCal] = useState(false);
 
   const reload = useCallback(async () => {
@@ -182,21 +187,89 @@ export function OfficeConnectorsPanel({
     onChanged?.();
   }
 
-  async function handleSaveCalendar(event: React.FormEvent) {
-    event.preventDefault();
-    if (!calName.trim() || !calLocation.trim()) return;
-    setSavingCal(true);
+  function resetCalendarForm() {
+    setEditingCalId(undefined);
+    setCalEnabled(true);
+    setCalName("");
+    setCalKind("ics_url");
+    setCalLocation("");
+    setCalDomain("work");
+    setCalTestResult(null);
+  }
+
+  function startEditCalendar(feed: CalendarFeedConfig) {
+    setEditingCalId(feed.id);
+    setCalEnabled(feed.enabled);
+    setCalName(feed.name);
+    setCalKind(feed.sourceKind);
+    setCalLocation(feed.location);
+    setCalDomain(feed.domainScope === "personal" ? "personal" : "work");
+    setCalTestResult(null);
+    setShowCalForm(true);
+  }
+
+  async function handlePickCalendarIcsFile() {
     try {
-      await window.veloom.extensions.upsertCalendarFeed({
-        name: calName.trim(),
+      const picked = await window.veloom.extensions.pickCalendarIcsFile();
+      if (picked) {
+        setCalLocation(picked);
+        setCalTestResult(null);
+        if (!calName.trim()) {
+          const base =
+            picked
+              .split(/[\\/]/)
+              .pop()
+              ?.replace(/\.ics$/i, "") ?? "";
+          if (base) setCalName(base);
+        }
+      }
+    } catch (err) {
+      setCalTestResult({
+        ok: false,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+  }
+
+  async function handleTestCalendar() {
+    if (!calLocation.trim()) return;
+    setTestingCal(true);
+    setCalTestResult(null);
+    try {
+      const res = await window.veloom.extensions.testCalendarFeed({
+        id: editingCalId,
+        name: calName.trim() || "日程测试",
         sourceKind: calKind,
         location: calLocation.trim(),
         enabled: true,
         domainScope: calDomain,
       });
-      setCalName("");
-      setCalLocation("");
-      setCalDomain("work");
+      setCalTestResult(res);
+    } catch (err) {
+      setCalTestResult({
+        ok: false,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      setTestingCal(false);
+    }
+  }
+
+  async function handleSaveCalendar(event: React.FormEvent) {
+    event.preventDefault();
+    if (!calName.trim() || !calLocation.trim()) return;
+    if (editingCalId && !(await saveBeforeLoomScopeChange())) return;
+    setSavingCal(true);
+    try {
+      await window.veloom.extensions.upsertCalendarFeed({
+        id: editingCalId,
+        name: calName.trim(),
+        sourceKind: calKind,
+        location: calLocation.trim(),
+        enabled: editingCalId ? calEnabled : true,
+        domainScope: calDomain,
+      });
+      resetCalendarForm();
       setShowCalForm(false);
       await reload();
       onChanged?.();
@@ -262,8 +335,8 @@ export function OfficeConnectorsPanel({
             脉络默认不采集。请在「脉络设置 → 身份与范围」核实并勾选账号，保存后更新时才会通过 IMAP
             只读访问收件箱和已发送邮件，将正文交给所选模型整理。
             <br />
-            <strong>外发前请核对收件人和正文。</strong>单独签发后，脉络仅可通过 SMTP
-            在原线程回复原发件人，不支持群发、抄送或附件。
+            <strong>外发前请核对收件人和正文。</strong>单独签发后，脉络可通过 SMTP
+            在原线程回复原发件人，或向经原件核实的单一对象发送独立邮件（不支持群发、自由抄送或附带附件）。
           </p>
 
           {showMailForm && (
@@ -488,7 +561,14 @@ export function OfficeConnectorsPanel({
               <Calendar size={15} />
               日历与会议上下文（只读）
             </span>
-            <button type="button" className="lv2-btn sm" onClick={() => setShowCalForm((v) => !v)}>
+            <button
+              type="button"
+              className="lv2-btn sm"
+              onClick={() => {
+                resetCalendarForm();
+                setShowCalForm((v) => !v);
+              }}
+            >
               <Plus size={13} />
               添加日程源
             </button>
@@ -524,6 +604,7 @@ export function OfficeConnectorsPanel({
                     onChange={(e) => {
                       setCalKind(e.target.value as CalendarSourceKind);
                       setCalLocation("");
+                      setCalTestResult(null);
                     }}
                   >
                     <option value="ics_url">.ics 订阅链接 (HTTPS)</option>
@@ -550,32 +631,81 @@ export function OfficeConnectorsPanel({
                         ? "本地 .ics 文件绝对路径"
                         : "系统日历完整名称（须唯一）"}
                   </span>
-                  <input
-                    className="lv2-input"
-                    required
-                    placeholder={
-                      calKind === "ics_url"
-                        ? "https://calendar.example.com/private/basic.ics"
-                        : calKind === "ics_file"
-                          ? "/Users/.../schedule.ics"
-                          : "与 macOS 日历中的名称完全一致"
-                    }
-                    value={calLocation}
-                    onChange={(e) => setCalLocation(e.target.value)}
-                  />
+                  <div style={{ display: "flex", gap: 6 }}>
+                    <input
+                      className="lv2-input"
+                      required
+                      placeholder={
+                        calKind === "ics_url"
+                          ? "https://calendar.example.com/private/basic.ics"
+                          : calKind === "ics_file"
+                            ? "/Users/.../schedule.ics"
+                            : "与 macOS 日历中的名称完全一致"
+                      }
+                      value={calLocation}
+                      onChange={(e) => {
+                        setCalLocation(e.target.value);
+                        setCalTestResult(null);
+                      }}
+                    />
+                    {calKind === "ics_file" && (
+                      <button
+                        type="button"
+                        className="lv2-btn sm"
+                        onClick={() => void handlePickCalendarIcsFile()}
+                      >
+                        <FolderOpen size={13} />
+                        选择文件
+                      </button>
+                    )}
+                  </div>
                 </label>
               </div>
-              <div className="lv2-action-group" style={{ justifyContent: "flex-end" }}>
-                <button type="button" className="lv2-btn sm" onClick={() => setShowCalForm(false)}>
-                  取消
-                </button>
+              {calTestResult && (
+                <div className={calTestResult.ok ? "lv2-toast" : "lv2-callout danger"} role="status">
+                  {calTestResult.ok ? (
+                    <span>
+                      <CheckCircle2 size={13} style={{ verticalAlign: "middle", marginRight: 6 }} />
+                      日程源读取正常（近期窗口共解析到 {calTestResult.eventCount ?? 0} 条日程
+                      {calTestResult.sampleTitles?.length
+                        ? `，例如：${calTestResult.sampleTitles.join("、")}`
+                        : ""}
+                      ）
+                    </span>
+                  ) : (
+                    <span>读取失败：{calTestResult.error || "请核对订阅地址、文件路径或系统日历名称"}</span>
+                  )}
+                </div>
+              )}
+              <div className="lv2-action-group" style={{ justifyContent: "space-between" }}>
                 <button
-                  type="submit"
-                  className="lv2-btn sm primary"
-                  disabled={savingCal || !calName.trim() || !calLocation.trim()}
+                  type="button"
+                  className="lv2-btn sm"
+                  disabled={testingCal || !calLocation.trim()}
+                  onClick={() => void handleTestCalendar()}
                 >
-                  {savingCal ? "保存中…" : "保存日程源"}
+                  <Wifi size={13} />
+                  {testingCal ? "测试中…" : "测试读取"}
                 </button>
+                <div className="lv2-action-group">
+                  <button
+                    type="button"
+                    className="lv2-btn sm"
+                    onClick={() => {
+                      resetCalendarForm();
+                      setShowCalForm(false);
+                    }}
+                  >
+                    取消
+                  </button>
+                  <button
+                    type="submit"
+                    className="lv2-btn sm primary"
+                    disabled={savingCal || !calName.trim() || !calLocation.trim()}
+                  >
+                    {savingCal ? "保存中…" : editingCalId ? "保存修改" : "保存日程源"}
+                  </button>
+                </div>
               </div>
             </form>
           )}
@@ -602,6 +732,9 @@ export function OfficeConnectorsPanel({
                       <span className="lv2-badge">{feed.enabled ? "已启用" : "已停用"}</span>
                     </div>
                     <div className="lv2-action-group">
+                      <button type="button" className="lv2-btn sm" onClick={() => startEditCalendar(feed)}>
+                        编辑
+                      </button>
                       <button
                         type="button"
                         className="lv2-btn sm"

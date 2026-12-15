@@ -281,6 +281,7 @@ function applyTables(db: DatabaseSync, names: string[], snapshot: Snapshot, data
     throw new Error("备份包含本版本不支持的数据表");
   const tables = dataRoot ? isolateDivergedSessionHistories(db, rawTables) : rawTables;
   const defaultPersonalWorkspacePath = dataRoot ? resolve(join(dataRoot, "personal-workspace")) : null;
+  const restoreNowIso = dataRoot ? new Date().toISOString() : null;
   for (const table of names) {
     if (!Array.isArray(tables[table])) throw new Error(`备份缺少数据表 ${table}`);
     if (tables[table].length === 0) continue;
@@ -340,11 +341,77 @@ function applyTables(db: DatabaseSync, names: string[], snapshot: Snapshot, data
           }
         }
       }
+      let effectiveRow = row;
       if (table === "scheduled_tasks") {
-        const local = db.prepare("SELECT project_id FROM scheduled_tasks WHERE id = ?").get(decode(row.id));
+        const decodedTaskId = decode(row.id);
+        const local = (
+          dataRoot
+            ? db
+                .prepare(
+                  "SELECT project_id, enabled, updated_at, schedule_since FROM scheduled_tasks WHERE id = ?"
+                )
+                .get(decodedTaskId)
+            : db.prepare("SELECT project_id FROM scheduled_tasks WHERE id = ?").get(decodedTaskId)
+        ) as
+          | {
+              project_id?: string;
+              enabled?: number;
+              updated_at?: string;
+              schedule_since?: string | null;
+            }
+          | undefined;
         if (local && local.project_id !== row.project_id) throw new Error("定时规则标识已绑定到其他项目");
+        if (restoreNowIso) {
+          effectiveRow = { ...row };
+          if (local && Number(local.enabled) === 0) {
+            effectiveRow.enabled = 0;
+            if (
+              Object.hasOwn(effectiveRow, "updated_at") &&
+              typeof local.updated_at === "string" &&
+              local.updated_at > String(effectiveRow.updated_at ?? "")
+            ) {
+              effectiveRow.updated_at = local.updated_at;
+            }
+          }
+          if (Number(effectiveRow.enabled) === 1 && Object.hasOwn(effectiveRow, "schedule_since")) {
+            const incomingSince =
+              typeof effectiveRow.schedule_since === "string" ? effectiveRow.schedule_since : "";
+            if (!incomingSince || incomingSince < restoreNowIso) {
+              effectiveRow.schedule_since = restoreNowIso;
+            }
+          }
+        }
       }
-      insert.run(...columns.map((key) => decode(row[key])));
+      insert.run(...columns.map((key) => decode(effectiveRow[key])));
+    }
+  }
+  if (dataRoot) {
+    const hasRunsTable = Boolean(
+      db.prepare("SELECT name FROM sqlite_schema WHERE type = 'table' AND name = 'scheduled_task_runs'").get()
+    );
+    if (hasRunsTable) {
+      const allTasks = db
+        .prepare("SELECT id, last_run_at, last_scheduled_at FROM scheduled_tasks")
+        .all() as Array<{ id?: string; last_run_at?: string | null; last_scheduled_at?: string | null }>;
+      const latestRunStmt = db.prepare(
+        "SELECT status, COALESCE(finished_at, started_at) AS run_at, scheduled_at FROM scheduled_task_runs WHERE task_id = ? ORDER BY started_at DESC LIMIT 1"
+      );
+      const syncSummaryStmt = db.prepare(
+        "UPDATE scheduled_tasks SET last_run_at = ?, last_run_status = ?, last_scheduled_at = COALESCE(?, last_scheduled_at) WHERE id = ?"
+      );
+      for (const t of allTasks) {
+        if (!t.id) continue;
+        const latest = latestRunStmt.get(t.id) as
+          | { status?: string; run_at?: string; scheduled_at?: string | null }
+          | undefined;
+        if (
+          latest?.run_at &&
+          latest.status &&
+          (!t.last_run_at || String(latest.run_at) >= String(t.last_run_at))
+        ) {
+          syncSummaryStmt.run(latest.run_at, latest.status, latest.scheduled_at ?? null, t.id);
+        }
+      }
     }
   }
 }

@@ -411,6 +411,10 @@ export interface VeloomApi {
       input: import("./OfficeConnectorTypes.js").CalendarFeedUpsertInput
     ) => Promise<import("./OfficeConnectorTypes.js").CalendarFeedConfig>;
     deleteCalendarFeed: (id: string) => Promise<{ ok: boolean }>;
+    testCalendarFeed: (
+      input: import("./OfficeConnectorTypes.js").CalendarFeedUpsertInput
+    ) => Promise<import("./OfficeConnectorTypes.js").CalendarFeedTestResult>;
+    pickCalendarIcsFile: () => Promise<string | null>;
   };
   settings: {
     getPermissionPolicy: () => Promise<PermissionPolicy>;

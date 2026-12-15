@@ -348,6 +348,8 @@ const api: VeloomApi = {
     listCalendarFeeds: () => ipcRenderer.invoke("veloom:ext:listCalendarFeeds"),
     upsertCalendarFeed: (input) => ipcRenderer.invoke("veloom:ext:upsertCalendarFeed", input),
     deleteCalendarFeed: (id: string) => ipcRenderer.invoke("veloom:ext:deleteCalendarFeed", id),
+    testCalendarFeed: (input) => ipcRenderer.invoke("veloom:ext:testCalendarFeed", input),
+    pickCalendarIcsFile: () => ipcRenderer.invoke("veloom:ext:pickCalendarIcsFile"),
   },
   settings: {
     getPermissionPolicy: () => ipcRenderer.invoke("veloom:settings:getPermissionPolicy"),

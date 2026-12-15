@@ -1,3 +1,4 @@
+import { dialog } from "electron";
 import type { z } from "zod";
 import {
   hasSameMailCredentialBinding,
@@ -9,6 +10,7 @@ import type {
   PluginAuthProbeResult,
   PluginAuthWindowOpenInput,
 } from "@veloom/shared";
+import { calendarBinding, readCalendar } from "./CoreCalendar.js";
 import { testMailConnection } from "./MailClient.js";
 import { importLocalGithubCliTokenToMcp } from "./PluginBrowserAuthHelpers.js";
 import {
@@ -190,4 +192,48 @@ export function registerPluginConnectorAuthIpc(
     },
     { argsSchema: idArg }
   );
+  handle("veloom:ext:pickCalendarIcsFile", async () => {
+    const parent = rt.mainWindow && !rt.mainWindow.isDestroyed() ? rt.mainWindow : undefined;
+    const dialogOpts: Electron.OpenDialogOptions = {
+      title: "选择本地日历 (.ics) 文件",
+      properties: ["openFile"],
+      filters: [{ name: "iCalendar (.ics)", extensions: ["ics"] }],
+    };
+    const result = parent
+      ? await dialog.showOpenDialog(parent, dialogOpts)
+      : await dialog.showOpenDialog(dialogOpts);
+    if (result.canceled || result.filePaths.length === 0) return null;
+    return result.filePaths[0] ?? null;
+  });
+  handle("veloom:ext:testCalendarFeed", async (_e, input: CalendarFeedUpsertInput) => {
+    try {
+      const feed = {
+        id: input.id?.trim() || "cal-test",
+        name: input.name.trim() || "日程测试",
+        sourceKind: input.sourceKind,
+        location: input.location.trim(),
+        enabled: true,
+        domainScope: input.domainScope === "personal" ? ("personal" as const) : ("work" as const),
+      };
+      const binding = calendarBinding(feed, "details");
+      const signal = AbortSignal.timeout(12_000);
+      let eventCount = 0;
+      const sampleTitles: string[] = [];
+      for await (const page of readCalendar(feed, binding, new Date().toISOString(), signal, [])) {
+        eventCount += page.items.length;
+        for (const item of page.items) {
+          if (sampleTitles.length < 3 && item.title && item.title !== "日程已取消") {
+            sampleTitles.push(item.title);
+          }
+        }
+        if (!page.next || eventCount >= 64) break;
+      }
+      return { ok: true, eventCount, sampleTitles };
+    } catch (err) {
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : String(err),
+      };
+    }
+  });
 }

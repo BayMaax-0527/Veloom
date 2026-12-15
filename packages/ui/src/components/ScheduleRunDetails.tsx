@@ -125,7 +125,13 @@ export function ScheduleTaskHistory({
         </p>
       )}
       {!error && !runs?.length && (
-        <p className="schedule-feedback">{runs ? "任务尚无运行记录。" : "正在加载运行记录…"}</p>
+        <p className="schedule-feedback">
+          {runs
+            ? task.lastRunAt
+              ? `本机暂无详细运行日志（最近运行摘要来自备份恢复：${formatScheduleTime(task.lastRunAt)}${task.lastRunStatus ? ` · ${RUN_LABELS[task.lastRunStatus]}` : ""}）。`
+              : "任务尚无运行记录。"
+            : "正在加载运行记录…"}
+        </p>
       )}
       {runs?.map((run) => (
         <ScheduleRunDetails

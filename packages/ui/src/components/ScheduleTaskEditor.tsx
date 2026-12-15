@@ -33,7 +33,7 @@ const PERMISSIONS = [
   {
     key: "externalMcp",
     label: "调用外部 MCP 工具",
-    desc: "只读工具首次确认后信任，写入类操作每次仍需确认",
+    desc: "首次请在前台点击「立即运行」确认只读工具信任，此后后台定时触发即可静默复用；写入操作每次仍需前台确认",
     summary: "调用外部 MCP",
   },
 ] as const;
@@ -130,35 +130,49 @@ function ActiveTaskEditor({
   task,
   providers,
   defaultProviderId,
+  backgroundProviderId,
+  backgroundModelId,
   defaultModelId,
   defaultThoughtLevel,
   onCancel,
   onSaved,
   hidden,
 }: EditorProps) {
+  const preferredProviderId = backgroundProviderId || defaultProviderId;
   const defaultReady =
+    providers.find((item) => item.id === preferredProviderId && item.ready) ??
     providers.find((item) => item.id === defaultProviderId && item.ready) ??
     providers.find((item) => item.ready);
+  const initialProviderId: ProviderId = task?.providerId ?? defaultReady?.id ?? "antigravity";
+  const initialModelId = task
+    ? (task.modelId ?? "")
+    : backgroundProviderId && initialProviderId === backgroundProviderId && backgroundModelId
+      ? backgroundModelId
+      : initialProviderId === defaultProviderId
+        ? (defaultModelId ?? "")
+        : "";
   const [name, setName] = useState(task?.name ?? "");
   const [prompt, setPrompt] = useState(task?.prompt ?? "");
   const [activeTemplateId, setActiveTemplateId] = useState<string | null>(null);
   const [cron, setCron] = useState(task?.cron ?? "0 9 * * 1-5");
   const [validCron, setValidCron] = useState<string | null>(null);
   const [timingVersion, setTimingVersion] = useState(0);
-  const [providerId, setProviderId] = useState<ProviderId>(
-    task?.providerId ?? defaultReady?.id ?? "antigravity"
-  );
-  const [modelId, setModelId] = useState(
-    task ? (task.modelId ?? "") : providerId === defaultProviderId ? (defaultModelId ?? "") : ""
-  );
+  const [providerId, setProviderId] = useState<ProviderId>(initialProviderId);
+  const [modelId, setModelId] = useState(initialModelId);
   const [thoughtLevel, setThoughtLevel] = useState(
-    task ? (task.thoughtLevel ?? "") : providerId === defaultProviderId ? (defaultThoughtLevel ?? "") : ""
+    task
+      ? (task.thoughtLevel ?? "")
+      : initialProviderId === defaultProviderId
+        ? (defaultThoughtLevel ?? "")
+        : ""
   );
   const engineChosen = useRef(false);
   const [config, setConfig] = useState<ProviderConfigState | null>(null);
   const availableThoughtLevels = thoughtLevelsForModel(config, modelId);
   const hasSelectedLevel = availableThoughtLevels.some((option) => option.value === thoughtLevel);
-  const [showModelOptions, setShowModelOptions] = useState(Boolean(task?.modelId || task?.thoughtLevel));
+  const [showModelOptions, setShowModelOptions] = useState(
+    Boolean(task?.modelId || task?.thoughtLevel || initialModelId)
+  );
   const [permissions, setPermissions] = useState<Partial<ScheduledTaskPermissions>>(task?.permissions ?? {});
   const [files, setFiles] = useState<FileEntry[]>([]);
   const [mindmapPath, setMindmapPath] = useState(task?.mindmapPath ?? "");

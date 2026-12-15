@@ -522,6 +522,17 @@ export function useSpeechRecorder({
         setPhaseSafe("idle");
         return;
       }
+      if (
+        currentStatus &&
+        currentStatus.preferences.engine === "cloud_api" &&
+        currentStatus.cloudProfiles.length === 0
+      ) {
+        setPhaseSafe("idle");
+        reportError(
+          "未找到可用的 OpenAI 或 Gemini 直连 API 配置，请先在「设置 → 模型与引擎」配置有效密钥，或改用本地离线语音。"
+        );
+        return;
+      }
 
       const perm = await window.veloom.speech.checkMicPermission(true);
       if (isStale()) return;

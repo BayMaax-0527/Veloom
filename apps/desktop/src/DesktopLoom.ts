@@ -49,6 +49,7 @@ import { pairedTargets } from "../../../packages/context-loom/src/core/ReadPlan.
 import { routeReceipt } from "./CoreRoutes.js";
 import { inspectConnectorReads } from "./CoreConnectors.js";
 import { DesktopDelivery } from "./CoreDelivery.js";
+import { extractSafeGlossaryTerms } from "./LoomGlossaryTerms.js";
 import { exportDocuments, invalidateCoreExports } from "./CoreExport.js";
 import { retainExportOrigin } from "./CoreExportOrigins.js";
 import { CoreContinuity } from "./CoreContinuity.js";
@@ -85,6 +86,7 @@ export class DesktopLoom implements LoomCoreBridge, SnapshotPort {
   private started = false;
   private suspendPromise: Promise<void> = Promise.resolve();
   private readonly supervisor: WorkerSupervisor;
+  private glossaryTerms: string[] = [];
   cachedActions: LoomActionItem[] = [];
 
   constructor(readonly rt: MainRuntime) {
@@ -239,6 +241,7 @@ export class DesktopLoom implements LoomCoreBridge, SnapshotPort {
     this.clearReviews();
     invalidateCoreExports(this.rt);
     this.cachedActions = [];
+    this.glossaryTerms = [];
     this.epoch++;
     this.captureIndex.clear();
     this.current?.close();
@@ -264,9 +267,11 @@ export class DesktopLoom implements LoomCoreBridge, SnapshotPort {
   workspaceSaved(_filePath?: string) {
     this.continuity.nudgeWorkspace();
   }
-  // No unreviewed private text goes into another service's audio prompt.
+  // Only bounded, non-sensitive, non-restricted proper-noun labels (group/topic, zero body quotes or digits)
+  // are exposed for ASR hotword disambiguation, and cleared immediately whenever scope or authorization changes.
   glossary(): string[] {
-    return [];
+    if (!this.authorized || this.closing || this.failure) return [];
+    return [...this.glossaryTerms];
   }
   async refresh() {
     await this.project();
@@ -313,6 +318,7 @@ export class DesktopLoom implements LoomCoreBridge, SnapshotPort {
     invalidateCoreExports(this.rt);
     invalidateCoreAcpProviderCache(this.rt);
     this.cachedActions = this.cachedActions.filter((a) => a.origin === "user");
+    this.glossaryTerms = [];
     try {
       this.inspection?.abort();
       this.inspectionGrants.clear();
@@ -417,6 +423,7 @@ export class DesktopLoom implements LoomCoreBridge, SnapshotPort {
       }
     );
     if (result.cleared) {
+      this.glossaryTerms = [];
       this.captureIndex.clear();
       await this.changed("forgotten");
     }
@@ -516,6 +523,7 @@ export class DesktopLoom implements LoomCoreBridge, SnapshotPort {
     check(access.auth.revision === (await this.client.call("auth")).revision, "授权已改变，请刷新");
     check(!this.closing, "脉络正在关闭");
     this.authorized = access.enabled;
+    this.glossaryTerms = access.enabled ? extractSafeGlossaryTerms(view.documents, view.library ?? []) : [];
     await this.continuity.sync(access);
     this.syncDelivery();
     this.cachedActions = view.actions;

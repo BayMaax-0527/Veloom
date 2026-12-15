@@ -648,6 +648,7 @@ export const DEFAULT_IPC_ARGS_SCHEMAS: Readonly<Record<string, z.ZodType>> = {
   "veloom:ext:listMarketplaceSources": emptyTuple,
   "veloom:ext:listMailAccounts": emptyTuple,
   "veloom:ext:listCalendarFeeds": emptyTuple,
+  "veloom:ext:pickCalendarIcsFile": emptyTuple,
   "veloom:ext:upsertMcp": z.tuple([mcpServerUpsertSchema]),
   "veloom:ext:createCliPlugin": z.tuple([cliPluginCreateSchema]),
   "veloom:ext:probeCli": z.tuple([z.string(), z.array(z.string()).optional(), z.string().optional()]),
@@ -697,6 +698,7 @@ export const DEFAULT_IPC_ARGS_SCHEMAS: Readonly<Record<string, z.ZodType>> = {
   "veloom:ext:upsertMailAccount": z.tuple([mailAccountUpsertSchema]),
   "veloom:ext:testMailAccount": z.tuple([mailAccountUpsertSchema]),
   "veloom:ext:upsertCalendarFeed": z.tuple([calendarFeedUpsertSchema]),
+  "veloom:ext:testCalendarFeed": z.tuple([calendarFeedUpsertSchema]),
 
   // --- MainIpcWorkspace ---
   "veloom:files:unwatchFile": z.array(nullableStr).max(2),
