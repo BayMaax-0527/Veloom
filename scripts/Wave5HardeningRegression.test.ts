@@ -166,7 +166,9 @@ test("HtmlPreviewCsp strips author CSP meta tags and enforces strict host/srcDoc
   const prodCsp = buildHostWindowCsp();
   assert.ok(prodCsp.includes("script-src 'self' 'wasm-unsafe-eval'"));
   assert.ok(!prodCsp.includes("script-src 'self' 'unsafe-inline'"));
+  assert.ok(prodCsp.includes("img-src 'self' data: blob: veloom-media: https:"));
   assert.ok(prodCsp.includes("object-src 'none'"));
+  assert.ok(!SRC_DOC_PREVIEW_CSP.includes("https:"));
 
   const devCsp = buildHostWindowCsp({ devUrl: "http://localhost:5179" });
   assert.ok(devCsp.includes("http://localhost:5179"));

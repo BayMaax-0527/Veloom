@@ -61,7 +61,7 @@ export function buildHostWindowCsp(options?: { devUrl?: string | null }): string
     "default-src 'self'",
     `script-src ${scriptSrc}`,
     "style-src 'self' 'unsafe-inline'",
-    "img-src 'self' data: blob: veloom-media:",
+    "img-src 'self' data: blob: veloom-media: https:",
     "media-src 'self' data: blob: veloom-media:",
     "font-src 'self' data:",
     "worker-src 'self' blob:",

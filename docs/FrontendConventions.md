@@ -30,6 +30,7 @@
 ## 3. 原语组件库、Bridge 抽象与测试回归
 
 - **原语组件优先**：`packages/ui/src/primitives/` 提供首批 8 个 CSS Modules 原语组件（`Button`、`Switch`、`Dialog`、`Tabs`、`Input`/`SearchInput`、`Popover`、`Badge`、`Icon`），全部纯消费 Layer 2 语义 Token 并内置键盘与 ARIA 无障碍支持。新页面与重构面板应优先复用原语组件，不再手写散装控件。
+- **统一组合胶囊滑动动效**：`GlobalCapsuleGlide.tsx` + `ThemeCapsuleGlide.css` 已作为全局基建接入 `Main.tsx`（含主窗口与速记浮窗）。任何组合胶囊只要使用 `.vl-segmented`、`.vl-loom-cfg-tabs`、`.vl-onboarding-steps`、`.vl-onboarding-segmented`、`.vl-domain-toggle`、`.vl-float-domain-toggle`、`.cmdk-mode-seg`、`primitives/Tabs` 或通用类 `.vl-capsule-glide` / `data-vl-capsule-glide="true"`，均会自动获得与空间/脉络顶部一致的平滑滑块切换动画（`280ms cubic-bezier(0.32, 0.72, 0, 1)`，兼容 `prefers-reduced-motion`），无需逐组件手写测量代码。
 - **统一 Bridge 抽象**：优先通过 `packages/ui/src/services/VeloomClient.ts`（`useVeloomClient()` / `getVeloomClient()`）访问宿主 IPC，脱离 Electron 的单测与视觉基线统一使用 `createMockVeloomClient()` / `installMockVeloomClient()` 注入。
 - **组件单测与真实渲染基线**：
   - `npm run test:ui`（`Vitest` + `React Testing Library` + `happy-dom`）：毫秒级验证原语与脱离 Electron 的业务组件交互；

@@ -181,4 +181,13 @@
   --vl-duration-fast: 100ms;
   --vl-duration-normal: 140ms;
   --vl-duration-slow: 200ms;
+
+  /* ── Unified Segmented Capsule Glide Tokens ── */
+  --vl-glide-duration: 280ms;
+  --vl-glide-ease: cubic-bezier(0.32, 0.72, 0, 1);
+  --vl-glide-x: 0px;
+  --vl-glide-y: 0px;
+  --vl-glide-w: 0px;
+  --vl-glide-h: 0px;
+  --vl-glide-o: 0;
 }

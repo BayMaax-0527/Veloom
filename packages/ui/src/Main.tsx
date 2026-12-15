@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import "./styles/Theme.css";
 import { App } from "./App.js";
 import { ErrorBoundary } from "./components/ErrorBoundary.js";
+import { GlobalCapsuleGlide } from "./components/GlobalCapsuleGlide.js";
 import { GlobalOpticalTooltip } from "./components/GlobalOpticalTooltip.js";
 import { QuickCaptureFloatingApp } from "./components/QuickCaptureFloatingApp.js";
 import { VeloomClientProvider } from "./services/VeloomClient.js";
@@ -47,6 +48,7 @@ if (rootEl) {
           title={isQuickCaptureWindow ? "随手记浮窗遇到异常" : "Veloom 主界面遇到异常"}
         >
           {isQuickCaptureWindow ? <QuickCaptureFloatingApp /> : <App />}
+          <GlobalCapsuleGlide />
           <GlobalOpticalTooltip />
         </ErrorBoundary>
       </VeloomClientProvider>

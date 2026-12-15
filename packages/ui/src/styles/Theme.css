@@ -46,3 +46,4 @@
 @import "./theme/ThemeChatWelcomeHero.css" layer(components);
 @import "./theme/ThemeCascadingSubmenu.css" layer(components);
 @import "./ComponentStyles.css";
+@import "./theme/ThemeCapsuleGlide.css";
