@@ -266,6 +266,7 @@ const BACKLOG_CONTINUATION_PHRASES = [
   "还有较早的速记待归纳",
   "存在未签收或未归纳的材料",
   "达到本轮时间上限",
+  "分页超出范围，稍后继续",
 ] as const;
 
 export const MAX_AUTO_CONTINUATION_ROUNDS = 5;

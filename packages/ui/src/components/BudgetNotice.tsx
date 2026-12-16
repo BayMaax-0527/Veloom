@@ -19,7 +19,13 @@ export function budgetSubtotal(status: BudgetStatusSnapshot | null, period: "dai
   return t(daily ? "budget.period.daily" : "budget.period.monthly") + subtotal + unverifiedSuffix;
 }
 
-export function BudgetNotice({ status }: { status: BudgetStatusSnapshot | null }) {
+export function BudgetNotice({
+  status,
+  onAllowUnpricedBackground,
+}: {
+  status: BudgetStatusSnapshot | null;
+  onAllowUnpricedBackground?: () => void;
+}) {
   if (!status) return null;
   const reached = status.dailyExceeded || status.monthlyExceeded;
   if (!reached && !status.loomBudgetGap) return null;
@@ -36,6 +42,14 @@ export function BudgetNotice({ status }: { status: BudgetStatusSnapshot | null }
           {t("budget.loomGapNotice", {
             period: t(status.loomBudgetGap === "daily" ? "budget.period.daily" : "budget.period.monthly"),
           })}
+          {onAllowUnpricedBackground && (
+            <>
+              {" "}
+              <button type="button" className="vl-modal-pill-btn" onClick={() => onAllowUnpricedBackground()}>
+                {t("budget.allowUnpricedAction")}
+              </button>
+            </>
+          )}
         </span>
       )}
     </div>

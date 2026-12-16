@@ -17,6 +17,7 @@ import {
 import { PIPELINE_MAX_CALLS } from "../../../packages/context-loom/src/core/Pipeline.js";
 import type { CoreCall, CoreOptions, CoreSelection } from "@veloom/shared/LoomCoreTypes.js";
 import type { MailAccountConfig } from "@veloom/shared/OfficeConnectorTypes.js";
+import { modelSupportsVision } from "@veloom/shared/ModelRegistry.js";
 import type { ProviderInfo } from "@veloom/shared/Types.js";
 import { computeBudgetStatus } from "./SettingsSystemIpc.js";
 import { isBackgroundPausedByBudget } from "./SecurityRules.js";
@@ -496,15 +497,20 @@ export class ReadSession {
     if (b.category === "capture") {
       const mode = access.auth.selection.captureAttachments;
       const engine = access.auth.models?.readers[b.source];
+      const readerRoute = selectedReader(access.routes, b.source);
+      const routeSupportsVision =
+        readerRoute.kind !== "acp" &&
+        Boolean(readerRoute.profile || readerRoute.provider.startsWith("api:")) &&
+        modelSupportsVision(readerRoute.model) !== false;
       return readCaptures(b, rt.dataDir, until, signal, known, this.captureIndex, this.days, {
         mode,
         engine,
         exportOrigins: access.exportOrigins,
         budget: this.captureBudget,
         visual:
-          mode === "vision" && !b.localOnly
+          mode === "vision" && !b.localOnly && routeSupportsVision
             ? async (jpeg, part) => {
-                check(++this.visionCalls <= 4, "本轮识图调用已达上限");
+                check(++this.visionCalls <= 16, "本轮识图调用已达上限");
                 const response = await this.complete(visionRequest(b.source), part, jpeg, false, b.source);
                 await this.revalidate(part);
                 return visionText(response);
@@ -683,7 +689,7 @@ export class ReadSession {
     skipPreRevalidate = false,
     s0Source?: string
   ) {
-    check(++this.totalCalls <= PIPELINE_MAX_CALLS, "已达到单轮模型调用上限");
+    check(++this.totalCalls <= PIPELINE_MAX_CALLS + 16, "已达到单轮模型调用上限");
     const { stage, source } = request;
     const { rt, access, token } = this;
     const route =

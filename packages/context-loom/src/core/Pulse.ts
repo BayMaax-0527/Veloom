@@ -24,6 +24,7 @@ interface Track {
     ready: number;
     reason: Reason;
     tries: number;
+    continuations?: number;
     objects?: string[];
   };
   probeAt?: number;
@@ -390,6 +391,30 @@ export function discardPulse(db: CoreDatabase, grant: Grant, now: number) {
 }
 
 /** Commit progress and consumption of each pending signal together. A later event stays queued. */
+const PULSE_CONTINUATION_PHRASES = [
+  "达到本轮调用上限",
+  "已达本轮调用上限",
+  "已达本轮归纳限额",
+  "已达本轮关联限额",
+  "尚有未读取的分页",
+  "还有较早的速记待归纳",
+  "存在未签收或未归纳的材料",
+  "达到本轮时间上限",
+  "分页超出范围，稍后继续",
+] as const;
+
+const MAX_PULSE_CONTINUATIONS = 5;
+
+function isPulseBacklogContinuation(run: CoreProgress): boolean {
+  if (run.status !== "partial" || run.issues.length === 0) return false;
+  if (!run.issues.every((issue) => PULSE_CONTINUATION_PHRASES.some((p) => issue.includes(p)))) {
+    return false;
+  }
+  const madeModelProgress = run.calls.some((c) => !c.error);
+  const madeReadProgress = Boolean(run.sources?.some((s) => s.pages > 0 && s.status !== "failed"));
+  return madeModelProgress || madeReadProgress;
+}
+
 export function settlePulse(
   db: CoreDatabase,
   grant: Grant,
@@ -400,13 +425,13 @@ export function settlePulse(
   const auth = db.auth;
   if (!backgroundAllowed(auth)) return;
   const state = read(db, auth, now);
+  const canContinueBacklog = isPulseBacklogContinuation(run);
+  let scheduledContinuation = false;
   if (
     grant.trigger === "periodic" ||
     (grant.trigger === "manual" && !grant.focus && run.status === "completed")
   )
     state.periodic = nextPeriod(auth, now);
-  if (["chat", "event", "capture"].includes(grant.trigger ?? ""))
-    state.recent = [...state.recent.filter((at) => now - at < day), now].slice(-8);
   for (const item of run.sources ?? []) {
     const track = state.sources[item.source];
     if (
@@ -416,15 +441,27 @@ export function settlePulse(
       track.pending.seq > (grant.pulseCursor ?? Infinity)
     )
       continue;
-    if (item.status === "complete" && (run.status === "completed" || processed?.has(item.source)))
+    if (item.status === "complete" && (run.status === "completed" || processed?.has(item.source))) {
       delete track.pending;
-    else {
+    } else if (
+      canContinueBacklog &&
+      item.status !== "failed" &&
+      (track.pending.continuations ?? 0) < MAX_PULSE_CONTINUATIONS
+    ) {
+      track.pending.continuations = (track.pending.continuations ?? 0) + 1;
+      track.pending.ready = now + 20_000;
+      scheduledContinuation = true;
+    } else {
       track.pending.tries++;
       if (track.pending.tries >= 3) {
         delete track.pending;
         track.limited = true;
       } else track.pending.ready = now + 15 * 2 ** track.pending.tries * minute;
     }
+  }
+  // Do not impose the 5-minute inter-batch throttle between intermediate backlog continuation slices.
+  if (["chat", "event", "capture"].includes(grant.trigger ?? "") && !scheduledContinuation) {
+    state.recent = [...state.recent.filter((at) => now - at < day), now].slice(-8);
   }
   db.set(queueKey, state);
 }

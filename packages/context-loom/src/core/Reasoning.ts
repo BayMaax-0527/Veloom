@@ -382,182 +382,195 @@ export function judge(ctx: Context, analysis: Analysis, raw: unknown): Judgment 
   const restore = pending && blanketDismissal(value.conclusion, ctx.me.name);
   const candidates: Candidate[] = [];
   const formatted: Observation[] = [];
+  const isolatedActionErrors: unknown[] = [];
+  const allowActionIsolation = value.actions.length > 1;
   for (const entry of value.actions) {
-    const candidate = completeDescriptor(ctx, analysis, entry, value.actions);
-    if (
-      candidate.artifact &&
-      (!candidate.refs.includes(candidate.request) ||
-        !candidate.refs.every((n) => m.facts[n - 1]) ||
-        !myRequests.includes(candidate.request))
-    )
-      continue;
-    const ask = fact(m, candidate.request);
-    check(
-      candidate.refs.includes(candidate.request) && responsible(ask, ctx.me),
-      "请求者或责任人不明确，不能归给本人"
-    );
-    const change = revisedDeadline(ctx, analysis, ask);
-    const basis = cited(m, candidate.refs);
-    if (analysis.separate && basis.some((f) => f.original.id !== ask.original.id)) continue;
-    if (
-      ctx.historyCheck?.status === "matched" &&
-      ctx.historyCheck.fact === candidate.request &&
-      candidate.kind === "todo" &&
-      /查找|核对|查证|核实|调阅|回查|复查/.test(candidate.title) &&
-      !/本期|本批|本次|比较|差异|回复|说明|报告|提交/.test(candidate.title)
-    )
-      continue;
-    if (
-      inactiveAssignment(ctx, ask) ||
-      reviewOnly(candidate.title) ||
-      !allowedCommitmentResult(ask, candidate.kind, candidate.target, candidate.artifact)
-    )
-      continue;
-    if (!acceptsArtifact(ctx, analysis, candidate)) {
-      reasons.push("分项依据或对象已变化，未准备该份成果");
-      continue;
-    }
-    const normalized = preparation(candidate, ask, writingReady(analysis, basis, ctx.at));
-    const deadline = ask.original.taskState?.deadline;
-    const action = change
-      ? applyDeadline(normalized, change)
-      : deadline
-        ? { ...normalized, due: deadline }
-        : normalized;
-    if (change) for (const f of cited(m, change.refs)) if (!basis.includes(f)) basis.push(f);
-    const sources = supports(ctx, basis);
-    if (ctx.historyCheck)
-      currentText(
-        ctx,
-        [action.title, action.why, ...action.options.flatMap((o) => [o.text, o.impact])].join("。"),
-        basis,
-        false
-      );
-    grounded(action.title, sources);
-    grounded(action.why, sources);
-    checkCompletion(action.title + "。" + action.why, basis, proof);
-    if (!change && action.due)
+    try {
+      const candidate = completeDescriptor(ctx, analysis, entry, value.actions);
+      if (
+        candidate.artifact &&
+        (!candidate.refs.includes(candidate.request) ||
+          !candidate.refs.every((n) => m.facts[n - 1]) ||
+          !myRequests.includes(candidate.request))
+      )
+        continue;
+      const ask = fact(m, candidate.request);
       check(
-        action.due === deadline ||
-          requested(ask).includes(action.due) ||
-          basis.some(
-            (f) =>
-              f.claim.kind === "request" &&
-              obligation(f) === obligation(ask) &&
-              requested(f).includes(action.due)
-          ),
-        "期限必须逐字来自同一请求"
+        candidate.refs.includes(candidate.request) && responsible(ask, ctx.me),
+        "请求者或责任人不明确，不能归给本人"
       );
-    if (action.target) {
-      fact(m, action.target);
-      check(
-        action.refs.includes(action.target) ||
-          basis.some((f) => f.original.id === fact(m, action.target).original.id),
-        "交付目标须有对应原件依据"
-      );
-    }
-    if (action.kind === "decision") {
-      check(
-        action.options.length >= 2 &&
-          unique(action.options.map((o) => o.text)).length === action.options.length,
-        "决策必须有互不相同的选项"
-      );
-      for (const o of action.options) {
-        grounded(o.text, sources);
-        grounded(o.impact, sources);
-        check(!/承诺|保证|届时|将于|我会|将会/.test(o.text), "选项不能附加本人承诺");
+      const change = revisedDeadline(ctx, analysis, ask);
+      const basis = cited(m, candidate.refs);
+      if (analysis.separate && basis.some((f) => f.original.id !== ask.original.id)) continue;
+      if (
+        ctx.historyCheck?.status === "matched" &&
+        ctx.historyCheck.fact === candidate.request &&
+        candidate.kind === "todo" &&
+        /查找|核对|查证|核实|调阅|回查|复查/.test(candidate.title) &&
+        !/本期|本批|本次|比较|差异|回复|说明|报告|提交/.test(candidate.title)
+      )
+        continue;
+      if (
+        inactiveAssignment(ctx, ask) ||
+        reviewOnly(candidate.title) ||
+        !allowedCommitmentResult(ask, candidate.kind, candidate.target, candidate.artifact)
+      )
+        continue;
+      if (!acceptsArtifact(ctx, analysis, candidate)) {
+        reasons.push("分项依据或对象已变化，未准备该份成果");
+        continue;
       }
-      if (lacksBasis(ctx, ask, basis)) {
+      const normalized = preparation(candidate, ask, writingReady(analysis, basis, ctx.at));
+      const deadline = ask.original.taskState?.deadline;
+      const action = change
+        ? applyDeadline(normalized, change)
+        : deadline
+          ? { ...normalized, due: deadline }
+          : normalized;
+      if (change) for (const f of cited(m, change.refs)) if (!basis.includes(f)) basis.push(f);
+      const sources = supports(ctx, basis);
+      if (ctx.historyCheck)
+        currentText(
+          ctx,
+          [action.title, action.why, ...action.options.flatMap((o) => [o.text, o.impact])].join("。"),
+          basis,
+          false
+        );
+      grounded(action.title, sources);
+      grounded(action.why, sources);
+      checkCompletion(action.title + "。" + action.why, basis, proof);
+      if (!change && action.due)
+        check(
+          action.due === deadline ||
+            requested(ask).includes(action.due) ||
+            basis.some(
+              (f) =>
+                f.claim.kind === "request" &&
+                obligation(f) === obligation(ask) &&
+                requested(f).includes(action.due)
+            ),
+          "期限必须逐字来自同一请求"
+        );
+      if (action.target) {
+        fact(m, action.target);
+        check(
+          action.refs.includes(action.target) ||
+            basis.some((f) => f.original.id === fact(m, action.target).original.id),
+          "交付目标须有对应原件依据"
+        );
+      }
+      if (action.kind === "decision") {
+        check(
+          action.options.length >= 2 &&
+            unique(action.options.map((o) => o.text)).length === action.options.length,
+          "决策必须有互不相同的选项"
+        );
+        for (const o of action.options) {
+          grounded(o.text, sources);
+          grounded(o.impact, sources);
+          check(!/承诺|保证|届时|将于|我会|将会/.test(o.text), "选项不能附加本人承诺");
+        }
+        if (lacksBasis(ctx, ask, basis)) {
+          reasons.push("只有核实请求，缺少可比较的明细或明确口径");
+          continue;
+        }
+        const parent = supportingRequest(ctx, ask, basis);
+        if (
+          parent &&
+          (resolvedByAuthority(ctx, parent) ||
+            replied(m, parent) ||
+            needsSentCheck(ctx, parent) ||
+            value.actions.some(
+              (other) =>
+                other.kind === "decision" &&
+                other.request !== action.request &&
+                fact(m, other.request).original.id === parent.original.id
+            ))
+        )
+          continue;
+        if (resolvedByAuthority(ctx, ask)) continue;
+      } else check(action.options.length === 0, "非决策不能附带拍板选项");
+      if (replied(m, ask)) {
+        reasons.push("已找到本人对这次请求的答复");
+        continue;
+      }
+      if (needsSentCheck(ctx, ask)) {
+        reasons.push("已发送范围未核实，暂不催办");
+        continue;
+      }
+      if (
+        action.kind === "document" &&
+        !isMessage(action.artifact) &&
+        (!writingForm(ask, action.artifact?.purpose) || !writingReady(analysis, basis, ctx.at))
+      ) {
+        reasons.push("文稿缺少明确写作要求或可核实的本期材料");
+        continue;
+      }
+      if ((action.kind === "todo" || action.kind === "plan") && lacksBasis(ctx, ask)) {
         reasons.push("只有核实请求，缺少可比较的明细或明确口径");
         continue;
       }
-      const parent = supportingRequest(ctx, ask, basis);
-      if (
-        parent &&
-        (resolvedByAuthority(ctx, parent) ||
-          replied(m, parent) ||
-          needsSentCheck(ctx, parent) ||
-          value.actions.some(
-            (other) =>
-              other.kind === "decision" &&
-              other.request !== action.request &&
-              fact(m, other.request).original.id === parent.original.id
-          ))
-      )
-        continue;
-      if (resolvedByAuthority(ctx, ask)) continue;
-    } else check(action.options.length === 0, "非决策不能附带拍板选项");
-    if (replied(m, ask)) {
-      reasons.push("已找到本人对这次请求的答复");
-      continue;
-    }
-    if (needsSentCheck(ctx, ask)) {
-      reasons.push("已发送范围未核实，暂不催办");
-      continue;
-    }
-    if (
-      action.kind === "document" &&
-      !isMessage(action.artifact) &&
-      (!writingForm(ask, action.artifact?.purpose) || !writingReady(analysis, basis, ctx.at))
-    ) {
-      reasons.push("文稿缺少明确写作要求或可核实的本期材料");
-      continue;
-    }
-    if ((action.kind === "todo" || action.kind === "plan") && lacksBasis(ctx, ask)) {
-      reasons.push("只有核实请求，缺少可比较的明细或明确口径");
-      continue;
-    }
-    if (action.kind === "draft") {
-      check(replyRequest(ask), "原文未明确要求回复，不能准备回信");
-      const target = fact(m, action.target);
-      check(
-        target.original.id === ask.original.id && obligation(target) === obligation(ask),
-        "必须回到本人收到的原邮件和同一请求"
-      );
-      if (canDispatchPluginReply(target.original)) {
-        // Verified CLI/MCP plugin dispatch target attached by S0 connector
-      } else if (target.original.mail?.direct) {
-        if (target.original.mail.sentBySelf || !target.original.mail.message || !target.original.actor) {
-          reasons.push("原邮件缺少可核实的回复位置");
+      if (action.kind === "draft") {
+        check(replyRequest(ask), "原文未明确要求回复，不能准备回信");
+        const target = fact(m, action.target);
+        check(
+          target.original.id === ask.original.id && obligation(target) === obligation(ask),
+          "必须回到本人收到的原邮件和同一请求"
+        );
+        if (canDispatchPluginReply(target.original)) {
+          // Verified CLI/MCP plugin dispatch target attached by S0 connector
+        } else if (target.original.mail?.direct) {
+          if (target.original.mail.sentBySelf || !target.original.mail.message || !target.original.actor) {
+            reasons.push("原邮件缺少可核实的回复位置");
+            continue;
+          }
+        } else if (target.original.category === "mail") {
+          const actor = target.original.actor.trim().toLowerCase();
+          if (
+            target.original.mail?.sentBySelf ||
+            !actor ||
+            actor === target.original.account.trim().toLowerCase()
+          ) {
+            reasons.push("原邮件缺少可核实的回复位置");
+            continue;
+          }
+        } else {
+          throw new Error("必须回到本人收到的原邮件和同一请求");
+        }
+      } else if (action.kind === "patch") {
+        const target = fact(m, action.target).original;
+        check(
+          target.category === "workspace" && /\.(?:mdx?|txt|csv|tsv|rst|json)$/i.test(target.locator),
+          "只能预览授权工作区内的纯文本修改"
+        );
+        const filename = target.title.replace(/\.[a-z0-9]+$/i, "");
+        const matches = unique(
+          m.facts
+            .filter((f) => f.original.category === "workspace" && f.original.title === target.title)
+            .map((f) => f.original.id)
+        );
+        const askText = requested(ask);
+        check(filename && askText.includes(filename) && matches.length === 1, "无法唯一核对请求中的目标文件");
+        const formatOnly = isFormatPatchRequest(askText);
+        const contentEdit = isContentPatchRequest(askText);
+        check(formatOnly || contentEdit, "没有要求修改格式或更新文件内容的明确依据");
+        if (formatOnly && headingSatisfied(target.text, askText, target.title)) {
+          formatted.push(ask, fact(m, action.target));
           continue;
         }
-      } else if (target.original.category === "mail") {
-        const actor = target.original.actor.trim().toLowerCase();
-        if (
-          target.original.mail?.sentBySelf ||
-          !actor ||
-          actor === target.original.account.trim().toLowerCase()
-        ) {
-          reasons.push("原邮件缺少可核实的回复位置");
-          continue;
-        }
-      } else {
-        throw new Error("必须回到本人收到的原邮件和同一请求");
-      }
-    } else if (action.kind === "patch") {
-      const target = fact(m, action.target).original;
-      check(
-        target.category === "workspace" && /\.(?:mdx?|txt|csv|tsv|rst|json)$/i.test(target.locator),
-        "只能预览授权工作区内的纯文本修改"
-      );
-      const filename = target.title.replace(/\.[a-z0-9]+$/i, "");
-      const matches = unique(
-        m.facts
-          .filter((f) => f.original.category === "workspace" && f.original.title === target.title)
-          .map((f) => f.original.id)
-      );
-      const askText = requested(ask);
-      check(filename && askText.includes(filename) && matches.length === 1, "无法唯一核对请求中的目标文件");
-      const formatOnly = isFormatPatchRequest(askText);
-      const contentEdit = isContentPatchRequest(askText);
-      check(formatOnly || contentEdit, "没有要求修改格式或更新文件内容的明确依据");
-      if (formatOnly && headingSatisfied(target.text, askText, target.title)) {
-        formatted.push(ask, fact(m, action.target));
-        continue;
-      }
-    } else check(!action.target, "非回复或文件预览不能绑定交付目标");
-    if (action.priority === "low") continue;
-    candidates.push(action);
+      } else check(!action.target, "非回复或文件预览不能绑定交付目标");
+      if (action.priority === "low") continue;
+      candidates.push(action);
+    } catch (actionErr) {
+      if (!allowActionIsolation) throw actionErr;
+      isolatedActionErrors.push(actionErr);
+    }
+  }
+  if (isolatedActionErrors.length > 0) {
+    if (candidates.length === 0 && formatted.length === 0) {
+      throw isolatedActionErrors[0];
+    }
+    reasons.push("已跳过未通过依据校验的附属行动建议");
   }
   // Do not silently repair a rejected, low-priority or malformed sibling.
   if (

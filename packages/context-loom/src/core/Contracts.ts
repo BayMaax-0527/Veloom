@@ -291,9 +291,12 @@ export const requireItem = <T>(item: T | undefined | null, error = "对象已变
 export const unique = <T>(list: T[]) => [...new Set(list)];
 
 const MODEL_DOWNGRADE_TOKEN_RE =
-  /(?:^|[-_.:@])(?:mini|nano|micro|lite|light|flash|haiku|small|tiny|air|fast|turbo|instant|distill|free)(?:$|[-_.:@\d])/i;
-const MODEL_SNAPSHOT_SUFFIX_RE =
-  /^(?:-(?:20\d{2}-?\d{2}-?\d{2}|\d{2}-\d{2}|v\d+(?:\.\d+)*|\d{3,8}|latest|preview|exp|experimental|beta|rc\d*|stable|release|thinking|nothinking)|[:@][A-Za-z0-9._-]{1,48})+$/i;
+  /(?:^|[-_.:@/])(?:mini|nano|micro|lite|light|flash|haiku|small|tiny|air|fast|turbo|instant|distill|free)(?:$|[-_.:@/\d])/i;
+const OPAQUE_ROUTING_ID_RE =
+  /^(?:ep-(?:20\d{6}|m-[a-z0-9]+|[a-z0-9]{6,})[-a-z0-9_]*|(?:deployment|endpoint|route|alias)[:_-][a-z0-9._-]+)$/i;
+const REVERSE_SNAPSHOT_SUFFIX_RE =
+  /^(?:-(?:20\d{2}-?\d{2}-?\d{2}|\d{4,8}|v\d+(?:-\d+)*|latest)|[:@][a-z0-9._-]{1,48})+$/i;
+const INVALID_REPORTED_MODEL_RE = /^(?:unknown|none|null|undefined|error|unavailable)$/i;
 
 function normalizeModelIdentifier(value: string): string {
   return value
@@ -305,28 +308,63 @@ function normalizeModelIdentifier(value: string): string {
     .replace(/(\d)\.(\d)/g, "$1-$2");
 }
 
+function canonicalizeModelIdentity(value: string): string {
+  const claudeReordered = value
+    .replace(/^claude-(opus|sonnet|haiku)-(\d{1,2}(?:-\d{1,2})?)(?=$|[-_.:@/])/i, "claude-$2-$1")
+    .replace(/^claude-(\d{1,2})-0-(opus|sonnet|haiku)(?=$|[-_.:@/])/i, "claude-$1-$2");
+  if (/^deepseek-v3(?:-\d+)*(?=$|[-_.:@/])/i.test(claudeReordered)) {
+    return claudeReordered.replace(/^deepseek-v3(?:-\d+)*/i, "deepseek-chat");
+  }
+  if (
+    /^deepseek-r1(?:-\d+)*(?=$|[-_.:@/])/i.test(claudeReordered) &&
+    !MODEL_DOWNGRADE_TOKEN_RE.test(claudeReordered)
+  ) {
+    return claudeReordered.replace(/^deepseek-r1(?:-\d+)*/i, "deepseek-reasoner");
+  }
+  return claudeReordered;
+}
+
+function isUsableReportedModel(repRaw: string): boolean {
+  return !INVALID_REPORTED_MODEL_RE.test(repRaw) && !/(?:^|[:/])unreported$/i.test(repRaw);
+}
+
 /**
  * Verifies that the model name reported by an inference gateway legitimately matches
- * the requested model (allowing ACP `"default"`, vendor path prefixes, and single or
- * multi-segment dated/version snapshot suffixes, while strictly rejecting model downgrade
- * substitutions such as `gpt-4o-mini` when `gpt-4o` was requested).
+ * the requested model (allowing ACP `"default"`, opaque gateway deployment IDs like `ep-*`,
+ * canonical family aliases like `claude-sonnet-4-5` <-> `claude-4-5-sonnet-20250929` or
+ * `deepseek-v3` <-> `deepseek-chat`, and arbitrary non-downgrade release/quantization suffixes,
+ * while strictly rejecting silent model downgrade substitutions such as `gpt-4o-mini` for `gpt-4o`).
  */
 export function matchesReportedModel(requested: string, reported: string): boolean {
   const reqRaw = requested.trim().toLowerCase();
   const repRaw = reported.trim().toLowerCase();
   if (!reqRaw || !repRaw) return false;
   if (reqRaw === "default" || reqRaw === "auto") {
-    return !/^(?:unknown|none|null|undefined|error|unavailable)$/i.test(repRaw);
+    return isUsableReportedModel(repRaw);
   }
   if (reqRaw === repRaw) return true;
+  if (!isUsableReportedModel(repRaw)) return false;
   const req = normalizeModelIdentifier(reqRaw);
   const rep = normalizeModelIdentifier(repRaw);
   if (!req || !rep) return false;
   if (req === rep) return true;
-  if (rep.startsWith(req)) {
-    const suffix = rep.slice(req.length);
-    if (MODEL_DOWNGRADE_TOKEN_RE.test(suffix)) return false;
-    if (MODEL_SNAPSHOT_SUFFIX_RE.test(suffix)) return true;
+  if (OPAQUE_ROUTING_ID_RE.test(reqRaw) || OPAQUE_ROUTING_ID_RE.test(req)) {
+    return true;
+  }
+  const reqCanon = canonicalizeModelIdentity(req);
+  const repCanon = canonicalizeModelIdentity(rep);
+  if (reqCanon === repCanon) return true;
+  if (repCanon.startsWith(reqCanon)) {
+    const suffix = repCanon.slice(reqCanon.length);
+    if (/^[-_.:@/]/.test(suffix) && !MODEL_DOWNGRADE_TOKEN_RE.test(suffix)) {
+      return true;
+    }
+  }
+  if (reqCanon.startsWith(repCanon)) {
+    const reqSuffix = reqCanon.slice(repCanon.length);
+    if (REVERSE_SNAPSHOT_SUFFIX_RE.test(reqSuffix)) {
+      return true;
+    }
   }
   return false;
 }

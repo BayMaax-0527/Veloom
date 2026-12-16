@@ -99,7 +99,7 @@ export class CaptureAttachments {
       read.preview &&
       this.options.mode === "vision" &&
       this.options.visual &&
-      ++this.budget.sent <= 2
+      ++this.budget.sent <= 8
     ) {
       try {
         const res = await this.options.visual(

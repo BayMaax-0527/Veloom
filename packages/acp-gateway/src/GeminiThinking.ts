@@ -36,6 +36,8 @@ export function geminiThinkingConfig(modelId: string, choice: string | null): Th
     return budget === undefined ? undefined : { thinkingBudget: budget };
   }
   // Compatible gateways can expose custom model aliases and declare their own supported levels.
-  const levels = model.startsWith("gemini-") ? nativeLevels.get(model) : ["minimal", ...withExtraHigh];
+  const levels = model.startsWith("gemini-")
+    ? (nativeLevels.get(model) ?? withMinimal)
+    : ["minimal", ...withExtraHigh];
   return levels?.includes(level) ? { thinkingLevel: level.toUpperCase() } : undefined;
 }

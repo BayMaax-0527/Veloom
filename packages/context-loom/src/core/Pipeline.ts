@@ -48,8 +48,8 @@ import {
   judge,
   judgeRequest,
 } from "./Reasoning.js";
+import { extractStructuredJson } from "@veloom/shared/LlmResilience.js";
 import {
-  isContextOverflowMessage,
   isSplittableBatchError,
   MAX_PROMPT_INPUT_CHARS,
   MEMORY_CORRECTION_HEADROOM_CHARS,
@@ -69,15 +69,28 @@ export const PIPELINE_MAX_CALLS = 40;
 const MAX_CALLS = PIPELINE_MAX_CALLS;
 const MAX_PAGES = 15;
 const TIMEOUT_MS = 150000;
+const SOFT_LEASE_BUFFER_MS = 45000;
+const SOFT_LEASE_ISSUE = "达到本轮时间上限，已保存当前进度，更新时继续";
 
 function parse(text: string) {
   const content = text.trim().replace(/^\x60\x60\x60(?:json)?\s*([\s\S]*?)\s*\x60\x60\x60$/i, "$1");
-  check(content.startsWith("{") && content.endsWith("}"), "模型没有返回完整对象");
-  try {
-    return JSON.parse(content);
-  } catch {
-    throw new Error("模型返回了无效 JSON");
+  if (content.startsWith("{") && content.endsWith("}")) {
+    try {
+      return JSON.parse(content);
+    } catch {
+      // Fall through to structural extractor for trailing commas or embedded fences.
+    }
   }
+  const extracted = extractStructuredJson<unknown>(content);
+  if (extracted.ok) {
+    check(
+      extracted.value !== null && typeof extracted.value === "object" && !Array.isArray(extracted.value),
+      "模型没有返回完整对象"
+    );
+    return extracted.value;
+  }
+  check(content.includes("{") && content.includes("}"), "模型没有返回完整对象");
+  throw new Error("模型返回了无效 JSON");
 }
 
 export class Pipeline {
@@ -94,6 +107,18 @@ export class Pipeline {
     readonly signal: AbortSignal
   ) {
     this.docs = new Documents(journal, grant.recheck ? grant.asOf : undefined);
+  }
+
+  private hasSoftLeaseExpired(): boolean {
+    return !this.grant.recheck && this.grant.expires - this.journal.now() <= SOFT_LEASE_BUFFER_MS;
+  }
+
+  private recordSoftLeasePause(): boolean {
+    if (!this.hasSoftLeaseExpired()) return false;
+    if (!this.issues.includes(SOFT_LEASE_ISSUE)) {
+      this.issues.push(SOFT_LEASE_ISSUE);
+    }
+    return true;
   }
 
   private guard(stage: CoreStage) {
@@ -227,7 +252,7 @@ export class Pipeline {
         );
       } catch (e) {
         reason = readableError(e);
-        if (compact && shrinkSteps < maxShrinkSteps && isContextOverflowMessage(reason)) {
+        if (compact && shrinkSteps < maxShrinkSteps && isSplittableBatchError(reason)) {
           const nextBudget = Math.max(MIN_COMPACT_INPUT_CHARS, Math.floor(activeRequest.input.length * 0.5));
           if (nextBudget < activeRequest.input.length) {
             const shrunk = memoryRequest(
@@ -348,6 +373,7 @@ export class Pipeline {
         pendingGroups.push(initialGroup);
       }
       while (pendingGroups.length) {
+        if (this.recordSoftLeasePause()) return;
         if (this.count >= Math.floor(MAX_CALLS / 2)) {
           this.issues.push("已达本轮归纳限额，保留未处理的材料块，更新时继续");
           return;
@@ -518,6 +544,7 @@ export class Pipeline {
       );
     }
     for (const input of grouped) {
+      if (this.recordSoftLeasePause()) break;
       try {
         // The facts and sent-folder coverage are still as of the original read.
         // Only the owner's corrections and decisions are newer.
@@ -611,6 +638,7 @@ export class Pipeline {
 
   private async decide(work: Work[]) {
     for (const w of work) {
+      if (this.recordSoftLeasePause()) break;
       const { ctx, summary } = w;
       try {
         w.judgment = await this.cached(
@@ -668,6 +696,11 @@ export class Pipeline {
       }
       for (const intent of intents) {
         if (!needsPreview(intent.proposal)) {
+          previews.push(intent.proposal);
+          continue;
+        }
+        if (this.recordSoftLeasePause()) {
+          partial = true;
           previews.push(intent.proposal);
           continue;
         }
@@ -734,7 +767,7 @@ export class Pipeline {
       // Keep comparison work behind direct obligations. Reserve dispatches for
       // the outstanding judgments and drafts, including a correction attempt.
       const spare = MAX_CALLS - this.count - work.length * 4;
-      if (!this.grant.recheck && spare >= 2 && this.issues.length === 0) {
+      if (!this.grant.recheck && spare >= 2 && this.issues.length === 0 && !this.hasSoftLeaseExpired()) {
         try {
           this.comparisons = await reviewLibrary(
             this.journal,

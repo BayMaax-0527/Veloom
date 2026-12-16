@@ -33,7 +33,13 @@ import type { Verification } from "../../../packages/context-loom/src/core/Deliv
 import { GLOBAL_LOOM_ID } from "../../../packages/shared/src/LoomTypes.js";
 import { resolveProjectPath } from "../../../packages/shared/src/ProjectFiles.js";
 import type { Outcome, SubmitGate } from "./CoreDeliveryMail.js";
-import { captureBinding, excludedLocation, projectBinding, verifyWorkspaceVersion } from "./CoreSources.js";
+import {
+  captureBinding,
+  excludedLocation,
+  projectBinding,
+  verifyWorkspaceVersion,
+  workspaceFileStamp,
+} from "./CoreSources.js";
 import { readOptional, resolveUnder } from "./BackupFiles.js";
 import { resolveQuickInboxDir } from "./QuickInbox.js";
 import { dayEntries } from "./QuickInboxStorage.js";
@@ -118,7 +124,7 @@ export function verifyCapture(dataDir: string, binding: Binding, ref: SourceChec
   );
 }
 
-const identity = (s: Stats) => hash(s.dev, s.ino, s.size, s.mtimeMs, s.ctimeMs);
+const identity = (s: Stats) => workspaceFileStamp(s);
 const sameObject = (a: Stats, b: Stats) => a.dev === b.dev && a.ino === b.ino;
 const safeTarget = (path: string) => check(realpathSync(path) === path, "目标路径已变化");
 const bom = Buffer.from([0xef, 0xbb, 0xbf]);

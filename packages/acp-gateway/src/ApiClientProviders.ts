@@ -437,9 +437,10 @@ export async function runAnthropicTurn(options: RunApiTurnOptions): Promise<{ st
       round === 0 ? `正在请求 ${model}…` : "工具已完成，等待模型继续…"
     );
 
+    const initialMaxTokens = thinkingBudget ? Math.max(16384, thinkingBudget + 16384) : 16384;
     const body: Record<string, unknown> = {
       model,
-      max_tokens: thinkingBudget ? Math.max(8192, thinkingBudget + 4096) : 4096,
+      max_tokens: initialMaxTokens,
       messages: apiMessages,
       stream: true,
     };
@@ -450,28 +451,53 @@ export async function runAnthropicTurn(options: RunApiTurnOptions): Promise<{ st
     }
 
     const fetchImpl = options.fetchImpl ?? fetch;
-    const res = await fetchWithResilience({
-      fetchImpl,
-      url,
-      init: {
-        method: "POST",
-        headers,
-        body: JSON.stringify(body),
+    const sendAnthropic = () =>
+      fetchWithResilience({
+        fetchImpl,
+        url,
+        init: {
+          method: "POST",
+          headers,
+          body: JSON.stringify(body),
+          signal,
+        },
+        providerName: profile.name,
         signal,
-      },
-      providerName: profile.name,
-      signal,
-      maxRetries: options.maxRetries,
-      sleep: options.retrySleep,
-      breaker: options.breaker,
-      onRetry: (info) => {
-        const sec = (info.delayMs / 1000).toFixed(1);
-        callbacks?.onStage?.(
-          "waiting_response",
-          `${profile.name} ${info.reason}，${sec}s 后第 ${info.attempt}/${info.maxRetries} 次重试…`
-        );
-      },
-    });
+        maxRetries: options.maxRetries,
+        sleep: options.retrySleep,
+        breaker: options.breaker,
+        onRetry: (info) => {
+          const sec = (info.delayMs / 1000).toFixed(1);
+          callbacks?.onStage?.(
+            "waiting_response",
+            `${profile.name} ${info.reason}，${sec}s 后第 ${info.attempt}/${info.maxRetries} 次重试…`
+          );
+        },
+      });
+    let res = await sendAnthropic();
+    if (res.status === 400 && typeof body.max_tokens === "number") {
+      const errDetail = await readErrorBody(res);
+      if (/max_tokens/i.test(errDetail)) {
+        const matched =
+          errDetail.match(
+            /(?:<=|at most|maximum(?:\s+allowed)?(?:\s+is)?|limit(?:\s+of)?)\s*:?\s*(\d{4,6})/i
+          ) ?? errDetail.match(/max_tokens\s*[:=]\s*\d+\s*>\s*(\d{4,6})/i);
+        const lowered = matched?.[1] ? Number(matched[1]) : body.max_tokens > 8192 ? 8192 : 4096;
+        if (Number.isSafeInteger(lowered) && lowered >= 1024 && lowered < body.max_tokens) {
+          body.max_tokens = lowered;
+          const th = body.thinking as { budget_tokens?: number } | undefined;
+          if (th && typeof th.budget_tokens === "number" && th.budget_tokens >= lowered) {
+            if (lowered > 2048) body.thinking = { type: "enabled", budget_tokens: lowered - 1024 };
+            else delete body.thinking;
+          }
+          res = await sendAnthropic();
+        } else {
+          throw new Error(`${profile.name} 请求失败 (${res.status})：${errDetail}`);
+        }
+      } else {
+        throw new Error(`${profile.name} 请求失败 (${res.status})：${errDetail}`);
+      }
+    }
     if (!res.ok) {
       throw new Error(`${profile.name} 请求失败 (${res.status})：${await readErrorBody(res)}`);
     }
@@ -705,28 +731,39 @@ export async function runGeminiTurn(options: RunApiTurnOptions): Promise<{ stopR
     }
 
     const fetchImpl = options.fetchImpl ?? fetch;
-    const res = await fetchWithResilience({
-      fetchImpl,
-      url,
-      init: {
-        method: "POST",
-        headers,
-        body: JSON.stringify(body),
+    const sendGemini = () =>
+      fetchWithResilience({
+        fetchImpl,
+        url,
+        init: {
+          method: "POST",
+          headers,
+          body: JSON.stringify(body),
+          signal,
+        },
+        providerName: profile.name,
         signal,
-      },
-      providerName: profile.name,
-      signal,
-      maxRetries: options.maxRetries,
-      sleep: options.retrySleep,
-      breaker: options.breaker,
-      onRetry: (info) => {
-        const sec = (info.delayMs / 1000).toFixed(1);
-        callbacks?.onStage?.(
-          "waiting_response",
-          `${profile.name} ${info.reason}，${sec}s 后第 ${info.attempt}/${info.maxRetries} 次重试…`
-        );
-      },
-    });
+        maxRetries: options.maxRetries,
+        sleep: options.retrySleep,
+        breaker: options.breaker,
+        onRetry: (info) => {
+          const sec = (info.delayMs / 1000).toFixed(1);
+          callbacks?.onStage?.(
+            "waiting_response",
+            `${profile.name} ${info.reason}，${sec}s 后第 ${info.attempt}/${info.maxRetries} 次重试…`
+          );
+        },
+      });
+    let res = await sendGemini();
+    if (res.status === 400 && body.generationConfig) {
+      const errDetail = await readErrorBody(res);
+      if (/thinking/i.test(errDetail)) {
+        delete body.generationConfig;
+        res = await sendGemini();
+      } else {
+        throw new Error(`${profile.name} 请求失败 (${res.status})：${errDetail}`);
+      }
+    }
     if (!res.ok) {
       throw new Error(`${profile.name} 请求失败 (${res.status})：${await readErrorBody(res)}`);
     }
