@@ -28,24 +28,31 @@ export async function renderPlanReport(bytes: Buffer, values: ReportValue[]) {
     win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
     win.webContents.on("will-navigate", (event) => event.preventDefault());
     await win.loadURL("data:text/html;base64," + bytes.toString("base64"));
-    const page = await win.webContents.capturePage(undefined, { stayHidden: true, stayAwake: true });
-    if (page.isEmpty()) return false;
-    const normalized = page.resize({ width: 1040 });
-    const image = normalized.toBitmap();
-    let ink = 0,
-      bars = 0;
-    for (let i = 0; i < image.length; i += 4) {
-      const b = image[i],
-        g = image[i + 1],
-        r = image[i + 2];
-      if (b < 120 && g < 110 && r < 100) ink++;
-      if (
-        Math.abs(b - 107) + Math.abs(g - 120) + Math.abs(r - 18) < 15 ||
-        Math.abs(b - 47) + Math.abs(g - 89) + Math.abs(r - 188) < 15
-      )
-        bars++;
+    const inspectFrame = async () => {
+      const page = await win.webContents.capturePage(undefined, { stayHidden: true, stayAwake: true });
+      if (page.isEmpty()) return false;
+      const normalized = page.resize({ width: 1040 });
+      const image = normalized.toBitmap();
+      let ink = 0,
+        bars = 0;
+      for (let i = 0; i < image.length; i += 4) {
+        const b = image[i],
+          g = image[i + 1],
+          r = image[i + 2];
+        if (b < 120 && g < 110 && r < 100) ink++;
+        if (
+          Math.abs(b - 107) + Math.abs(g - 120) + Math.abs(r - 18) < 15 ||
+          Math.abs(b - 47) + Math.abs(g - 89) + Math.abs(r - 188) < 15
+        )
+          bars++;
+      }
+      return ink > 350 && (!values.some((v) => v.quantity) || bars > 250);
+    };
+    for (let attempt = 0; attempt < 4; attempt++) {
+      if (await inspectFrame()) return true;
+      if (attempt < 3) await new Promise((resolve) => setTimeout(resolve, 120));
     }
-    return ink > 350 && (!values.some((v) => v.quantity) || bars > 250);
+    return false;
   } catch {
     return false;
   } finally {
