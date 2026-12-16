@@ -155,7 +155,9 @@ export function useLoomState(params: UseLoomStateParams) {
         if (next.runId === report.runId) break;
         report = next;
       }
-      if (report.status !== "completed" && (report.status !== "partial" || navTab !== "loom")) {
+      if (report.status === "completed") {
+        setLoom2Feedback({ tone: "info", text: progressText(report) });
+      } else if (report.status !== "partial" || navTab !== "loom") {
         setLoom2Feedback({ tone: report.status === "failed" ? "error" : "info", text: progressText(report) });
       }
     } catch (e) {
