@@ -268,7 +268,12 @@ export function changeTask(journal: Journal, input: unknown) {
           const nextStatus =
             action.op === "complete" ? ("completed_manually" as const) : ("dismissed" as const);
           for (const sid of siblings) {
-            db.remember("ai_todo_state", sid, "v1", { status: nextStatus, updatedAt: now });
+            db.remember("ai_todo_state", sid, "v1", {
+              status: nextStatus,
+              updatedAt: now,
+              title: targetAi.title,
+              matterTitle: targetAi.reasoningView.origin,
+            });
           }
           return { ...targetAi, status: nextStatus, updatedAt: now };
         }
