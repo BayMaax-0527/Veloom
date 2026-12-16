@@ -170,15 +170,46 @@ export function toSnapshot(state: CoreState): LoomWorkspaceSnapshot {
 }
 export const stageText = {
   S0: "核对来源",
-  S1: "逐段读原件",
-  S2: "整理文档与关联",
-  S3: "判断责任与进展",
-  S4: "准备预览",
+  S1: "梳理原件并更新文档",
+  S2: "推演事项与待办",
+  S3: "整理结果",
+  S4: "保存进度",
 };
-export function progressText(p: CoreProgress) {
+
+function formatElapsedSeconds(totalSeconds: number): string {
+  const sec = Math.max(0, Math.floor(totalSeconds));
+  if (sec >= 60) {
+    const mins = Math.floor(sec / 60);
+    const rem = sec % 60;
+    return `${mins} 分 ${rem} 秒`;
+  }
+  return `${sec} 秒`;
+}
+
+export function progressText(p: CoreProgress, nowMs?: number) {
   switch (p.status) {
-    case "running":
-      return stageText[p.stage] + " · " + p.calls.length + " 次模型调用";
+    case "running": {
+      const active = p.activeCalls ?? [];
+      if (active.length > 0) {
+        const modelLabel = active.length === 1 ? active[0]!.model || "模型" : `${active.length} 个并发模型`;
+        const meta: string[] = [];
+        if (p.calls.length > 0) meta.push(`已完成 ${p.calls.length} 次`);
+        if (nowMs !== undefined) {
+          const earliest = active.reduce((min, item) => {
+            const ts = Date.parse(item.startedAt);
+            return Number.isFinite(ts) ? Math.min(min, ts) : min;
+          }, Number.POSITIVE_INFINITY);
+          if (Number.isFinite(earliest)) {
+            const sec = Math.max(0, Math.floor((nowMs - earliest) / 1000));
+            if (sec >= 1) meta.push(`已等待 ${formatElapsedSeconds(sec)}`);
+          }
+        }
+        return `${stageText[p.stage]} · 正在调用 ${modelLabel}${meta.length ? `（${meta.join(" · ")}）` : ""}`;
+      }
+      if (p.stage === "S0") return "正在核对来源…";
+      if (p.calls.length > 0) return `${stageText[p.stage]} · 已完成 ${p.calls.length} 次模型调用`;
+      return `${stageText[p.stage]}…`;
+    }
     case "cancelled":
       return "已停止，保留已完成部分";
     case "failed":

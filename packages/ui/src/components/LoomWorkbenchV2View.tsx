@@ -82,6 +82,7 @@ export function LoomWorkbenchV2View(props: LoomWorkbenchV2ViewProps) {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
   const [live, setLive] = useState<CoreProgress>();
+  const [nowMs, setNowMs] = useState(() => Date.now());
   const [editingId, setEditingId] = useState<string>();
   const scroll = useRef<HTMLDivElement>(null);
   const catalog = useMemo(() => (s ? (props.catalog ?? buildLoomCatalog(s)) : undefined), [s, props.catalog]);
@@ -119,6 +120,12 @@ export function LoomWorkbenchV2View(props: LoomWorkbenchV2ViewProps) {
   // Losing access between typing and autosave must not unmount the only copy
   // of the owner's input. Never retain an old snapshot to achieve this.
   const busy = runningCycle || live?.status === "running" || s?.progress?.status === "running";
+  useEffect(() => {
+    if (!busy) return;
+    setNowMs(Date.now());
+    const timer = window.setInterval(() => setNowMs(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [busy]);
   const id = editingId ?? (subView === "docs" || subView === "matters" ? selectedDocId : null);
   const library = id && catalog?.library.get(id);
   const matter = id && catalog?.matters.get(id);
@@ -314,7 +321,7 @@ export function LoomWorkbenchV2View(props: LoomWorkbenchV2ViewProps) {
       {busy && (
         <div className="lc-status" role="status">
           <LoaderCircle size={15} className="lc-rotate" />
-          {progress?.status === "running" ? progressText(progress) : "准备更新…"}
+          {progress?.status === "running" ? progressText(progress, nowMs) : "准备更新…"}
         </div>
       )}
       {attention ? (

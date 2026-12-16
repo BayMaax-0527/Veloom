@@ -300,6 +300,14 @@ export interface CoreCall {
   tokens?: number;
   error?: string;
 }
+export interface CoreActiveCall {
+  id: string;
+  stage: CoreStage;
+  model: string;
+  startedAt: string;
+  attempt: number;
+  source?: string;
+}
 export interface CoreProgress {
   trigger?: RunTrigger;
   sources?: SourceRun[];
@@ -312,6 +320,8 @@ export interface CoreProgress {
   issues: string[];
   /** Retained diagnostic reasons from the immediately preceding same-scope run when a retry was cancelled before calling the model. */
   previousIssues?: string[];
+  /** Currently in-flight model calls for live progress feedback while waiting on long reasoning turns. */
+  activeCalls?: CoreActiveCall[];
   calls: CoreCall[];
 }
 export interface CoreState {

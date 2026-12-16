@@ -5,7 +5,13 @@ import { mirrorSources, primaryEngine, readerEngine, verifiedModels } from "./Mo
 import { pruneLookbacks, saveLookbacks, type LookbackRecord } from "./Lookback.js";
 import { recheckSchema } from "./MatterRecheck.js";
 import { randomUUID } from "node:crypto";
-import type { CoreCall, CoreProgress, CoreStage, SourceCoverage } from "../../../shared/src/LoomCoreTypes.js";
+import type {
+  CoreActiveCall,
+  CoreCall,
+  CoreProgress,
+  CoreStage,
+  SourceCoverage,
+} from "../../../shared/src/LoomCoreTypes.js";
 import {
   type Authorization,
   type Binding,
@@ -246,7 +252,14 @@ export class Journal {
   private forScope(run: CoreProgress): CoreProgress {
     if (run.scopeRevision === this.db.auth.revision) return run;
     // A cancellation can be returned by a different channel than the overview.
-    return { ...run, status: "cancelled", sources: [], issues: ["设置已变更，旧任务停止"], calls: [] };
+    const { activeCalls: _dropped, ...rest } = run;
+    return {
+      ...rest,
+      status: "cancelled",
+      sources: [],
+      issues: ["设置已变更，旧任务停止"],
+      calls: [],
+    };
   }
 
   start(model: string, revision: number, asOf = iso(this.now()), options: RunOptions = {}): Grant {
@@ -476,9 +489,23 @@ export class Journal {
     return issues;
   }
 
-  call(grant: Grant, entry: CoreCall) {
+  callStart(grant: Grant, entry: Omit<CoreActiveCall, "startedAt">) {
     return this.db.tx(() => {
       const r = this.assert(grant, entry.stage);
+      const next: CoreActiveCall = { ...entry, startedAt: iso(this.now()) };
+      r.activeCalls = [...(r.activeCalls ?? []).filter((item) => item.id !== entry.id), next];
+      return this.save(r);
+    });
+  }
+
+  call(grant: Grant, entry: CoreCall, activeId?: string) {
+    return this.db.tx(() => {
+      const r = this.assert(grant, entry.stage);
+      if (activeId && r.activeCalls?.length) {
+        const remaining = r.activeCalls.filter((item) => item.id !== activeId);
+        if (remaining.length) r.activeCalls = remaining;
+        else delete r.activeCalls;
+      }
       r.calls.push(entry);
       return this.save(r);
     });
@@ -500,6 +527,7 @@ export class Journal {
         if (!expired && !failed) this.assert(grant, "S4");
         r.status = failed || expired ? "failed" : issues.length ? "partial" : "completed";
         r.finishedAt = iso(this.now());
+        delete r.activeCalls;
         r.issues = unique(expired ? [...issues, "核对已超时"] : issues).slice(0, 10);
       }
       this.local = undefined;
@@ -552,6 +580,7 @@ export class Journal {
       }
       r.status = failed || expired ? "failed" : issues.length ? "partial" : "completed";
       r.finishedAt = iso(this.now());
+      delete r.activeCalls;
       for (const part of r.sources ?? [])
         if (part.status === "queued" || part.status === "running") {
           part.status = "failed";
@@ -589,7 +618,13 @@ export class Journal {
           part.status = "cancelled";
           part.finishedAt = iso(this.now());
         }
-      this.save({ ...r, status: "cancelled", issues: [reason], finishedAt: iso(this.now()) });
+      const { activeCalls: _dropped, ...rest } = r;
+      this.save({
+        ...rest,
+        status: "cancelled",
+        issues: [reason],
+        finishedAt: iso(this.now()),
+      });
     }
   }
 

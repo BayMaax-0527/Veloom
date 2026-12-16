@@ -4,7 +4,7 @@ import { RefreshCw } from "lucide-react";
 import type { CoreState, SourceCoverage } from "../../../shared/src/LoomCoreTypes.js";
 import { formatUserFacingLoomIssue } from "../../../shared/src/LoomIssueFormatter.js";
 import { getVeloomClient } from "../services/VeloomClient.js";
-import { hasSourceGap } from "./CoreOverview.js";
+import { hasSourceGap, stageText } from "./CoreOverview.js";
 import { shortTime } from "./LoomStarMapCanvas.js";
 
 const STATUS_TEXT = {
@@ -183,8 +183,8 @@ export function LoomCoverageCard({ state, retry, children }: LoomCoverageCardPro
         )}
         {calls.map((call, i) => (
           <small key={i}>
-            {call.stage} · {call.reported || "未返回型号"} · {Math.round(call.elapsedMs / 100) / 10} 秒
-            {call.attempt > 1 && " · 重试"}
+            {stageText[call.stage] ?? call.stage} · {call.reported || "未返回型号"} ·{" "}
+            {Math.round(call.elapsedMs / 100) / 10} 秒{call.attempt > 1 && " · 重试"}
             {call.error && ` · ${formatUserFacingLoomIssue(call.error)}`}
           </small>
         ))}
