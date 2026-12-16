@@ -41,6 +41,8 @@ import {
 } from "./LibraryStorage.js";
 import { anchorQuote, buildEvidenceView } from "./NativeAnchor.js";
 import type { ParagraphBinding, ReasoningResponse } from "./NativeReasoning.js";
+import { pruneIgnoredOriginParagraphs, pruneRetiredDocuments } from "./NativeStoreCleanup.js";
+export { pruneRetiredDocuments };
 import { selectedForRun } from "./ReadPlan.js";
 import {
   SYNTHESIS_SCHEMA_VERSION,
@@ -325,6 +327,21 @@ export function commitSynthesisBatch(
       writtenDocIds.push(head.id);
     }
 
+    const ignoredOriginIds = new Set(
+      output.ignoredOrigins
+        .map((item) => originMap.get(item.originId)?.origin.id)
+        .filter((id): id is string => Boolean(id && !claimsByOrigin.has(id)))
+    );
+    pruneIgnoredOriginParagraphs({
+      db,
+      scope,
+      domain: batch.domain,
+      now,
+      currentHeads,
+      writtenDocIds,
+      ignoredOriginIds,
+    });
+
     // Mark every block in this batch as processed so coverage reflects exact progress and skips next time.
     for (const item of batch.items) {
       const matchedClaims = claimsByOrigin.get(item.origin.id) ?? [];
@@ -367,93 +384,6 @@ export function loadStage1Hints(db: CoreDatabase, generation: number): Synthesis
 
 const joinSections = (items: Section[]) => items.map((s) => s.text).join("\n\n");
 
-export function pruneRetiredDocuments(journal: Journal, grant: Grant): boolean {
-  const { db } = journal;
-  const now = journal.now();
-  const completeSources = new Set(
-    journal
-      .coverage()
-      .filter((c) => c.status === "complete" && !c.gaps.length && !c.next)
-      .map((c) => c.source)
-  );
-  if (completeSources.size === 0) return false;
-
-  let prunedAny = false;
-  db.tx(() => {
-    journal.assert(grant, "S2");
-    const heads = readableHeads(db, undefined, true).filter((h) => h.state === "current");
-    for (const head of heads) {
-      if (!completeSources.has(head.source)) continue;
-      const doc = projectDocument(db, head);
-      const evById = new Map(doc.evidence.map((e) => [e.id, e]));
-      const originIds = unique(doc.evidence.map((e) => e.origin));
-      if (originIds.length === 0) continue;
-      const activeSet = new Set(
-        db.sql
-          .prepare("SELECT id FROM originals WHERE active=1 AND id IN (SELECT value FROM json_each(?))")
-          .all(JSON.stringify(originIds))
-          .map((r) => String(r.id))
-      );
-      const retained: Content[] = [];
-      let changed = false;
-      for (const p of doc.paragraphs) {
-        if (p.human) {
-          retained.push({
-            id: p.id,
-            text: p.text,
-            human: true,
-            refs: p.refs,
-            ...(p.period ? { period: p.period } : {}),
-            ...(p.topic ? { topic: p.topic } : {}),
-          });
-          continue;
-        }
-        const liveRefs = p.refs.filter((r) => {
-          const ev = evById.get(r);
-          if (!ev) return false;
-          if (!completeSources.has(ev.source)) return true;
-          if (activeSet.has(ev.origin)) return true;
-          // Historical captures (>30d) are intentionally aged out of `originals` while kept in memory.
-          const isOldCapture =
-            ev.source.startsWith("capture:") &&
-            Date.parse(ev.when) < Date.parse(grant.asOf) - 30 * 86_400_000;
-          return isOldCapture;
-        });
-        if (liveRefs.length === 0) {
-          changed = true;
-          continue;
-        }
-        if (liveRefs.length !== p.refs.length) changed = true;
-        retained.push({
-          id: p.id,
-          text: p.text,
-          human: false,
-          refs: liveRefs,
-          ...(p.period ? { period: p.period } : {}),
-          ...(p.topic ? { topic: p.topic } : {}),
-        });
-      }
-      if (!changed) continue;
-      prunedAny = true;
-      if (retained.length === 0) {
-        db.run("UPDATE library_heads SET state='history',updated=? WHERE id=?", now, head.id);
-      } else {
-        const m = manifest(db, head);
-        writeVersion(
-          db,
-          head,
-          { id: head.id, title: m.title, role: m.role, group: m.group, topic: m.topic, domain: m.domain },
-          retained,
-          "model",
-          now,
-          "部分来源原件已移除，同步更新记忆"
-        );
-      }
-    }
-  });
-  return prunedAny;
-}
-
 export function commitReasoningResult(
   journal: Journal,
   grant: Grant,
@@ -461,13 +391,15 @@ export function commitReasoningResult(
   output: ReasoningResponse,
   paragraphMap: ReadonlyMap<string, ParagraphBinding>,
   basisDigest: string,
-  fullScope: boolean
+  fullScope: boolean,
+  matterMap?: ReadonlyMap<string, CoreDocument>
 ): { matterIds: string[] } {
   const { db } = journal;
   const now = journal.now();
   const allowed = authorityMap(db.auth.bindings);
   const paused = new Set(db.auth.selection.paused);
   const writtenMatterIds: string[] = [];
+  const usedMatterIds = new Set<string>();
 
   db.tx(() => {
     journal.assert(grant, "S2");
@@ -521,12 +453,18 @@ export function commitReasoningResult(
         if (!allConfirmed) continue;
       }
 
-      const matterId = key(
+      const anchoredExisting = mOut.matterId ? matterMap?.get(mOut.matterId) : undefined;
+      const fallbackMatterId = key(
         "native-matter",
         domain,
         normalizeTopicKey(mOut.group),
         normalizeTopicKey(mOut.topic)
       );
+      const matterId =
+        anchoredExisting && anchoredExisting.domain === domain && !usedMatterIds.has(anchoredExisting.id)
+          ? anchoredExisting.id
+          : fallbackMatterId;
+      usedMatterIds.add(matterId);
       const rawPriorDoc = db.get<CoreDocument>("SELECT data FROM matters WHERE id=?", matterId);
       const priorDoc = rawPriorDoc && rawPriorDoc.status !== "restricted" ? rawPriorDoc : undefined;
       const priorRevisions = db.items<StoredRevision>(
@@ -816,22 +754,44 @@ export function commitReasoningResult(
     }
 
     if (fullScope) {
-      const keep = new Set(writtenMatterIds);
-      const staleRows = db.sql.prepare("SELECT id FROM matters WHERE state IN ('current','pending')").all();
-      for (const row of staleRows) {
-        const id = String(row.id);
-        if (!keep.has(id)) {
-          db.run("UPDATE matters SET state='history' WHERE id=?", id);
-          db.run("DELETE FROM duty_queue WHERE context=?", id);
-          db.run("DELETE FROM duties WHERE context=?", id);
-        }
-      }
-      db.remember("native_s2", "scope", basisDigest, {
-        docs: docs.map((d) => d.id),
-        matters: writtenMatterIds,
-      });
+      pruneAndCacheReasoningScope(db, docs, writtenMatterIds, basisDigest);
     }
   });
 
   return { matterIds: writtenMatterIds };
+}
+
+function pruneAndCacheReasoningScope(
+  db: CoreDatabase,
+  docs: readonly LibraryDocument[],
+  writtenMatterIds: readonly string[],
+  basisDigest: string
+) {
+  const keep = new Set(writtenMatterIds);
+  const staleRows = db.sql.prepare("SELECT id FROM matters WHERE state IN ('current','pending')").all();
+  for (const row of staleRows) {
+    const id = String(row.id);
+    if (!keep.has(id)) {
+      db.run("UPDATE matters SET state='history' WHERE id=?", id);
+      db.run("DELETE FROM duty_queue WHERE context=?", id);
+      db.run("DELETE FROM duties WHERE context=?", id);
+    }
+  }
+  db.remember("native_s2", "scope", basisDigest, {
+    docs: docs.map((d) => d.id),
+    matters: [...keep],
+  });
+}
+
+export function finalizeReasoningScope(
+  journal: Journal,
+  grant: Grant,
+  docs: readonly LibraryDocument[],
+  writtenMatterIds: readonly string[],
+  basisDigest: string
+) {
+  journal.db.tx(() => {
+    journal.assert(grant, "S2");
+    pruneAndCacheReasoningScope(journal.db, docs, writtenMatterIds, basisDigest);
+  });
 }

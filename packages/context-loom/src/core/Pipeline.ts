@@ -20,9 +20,11 @@ import { projectDocument, readableHeads } from "./LibraryStorage.js";
 import { recheckMatter } from "./MatterRecheck.js";
 import { activeOwnerPreferences } from "./Memory.js";
 import { buildReasoningRequest, validateReasoningOutput } from "./NativeReasoning.js";
+import { loadActionFeedbackForReasoning, partitionReasoningClusters } from "./NativeScale.js";
 import {
   commitReasoningResult,
   commitSynthesisBatch,
+  finalizeReasoningScope,
   loadExistingDocDigests,
   loadStage1Hints,
   pruneRetiredDocuments,
@@ -447,9 +449,14 @@ export class Pipeline {
     );
     const hints = loadStage1Hints(db, this.grant.generation);
     const ownerPreferences = activeOwnerPreferences(db, this.journal.now());
+    const { resolvedActions, manualTodos } = loadActionFeedbackForReasoning(
+      db,
+      existingMatters,
+      this.journal.now()
+    );
 
     const basisDigest = hash(
-      "native-s2-v3",
+      "native-s2-v4",
       this.grant.model,
       auth.engine,
       auth.selection.name,
@@ -476,71 +483,101 @@ export class Pipeline {
       return;
     }
 
-    let maxChars = MAX_PROMPT_INPUT_CHARS;
-    let reason = "";
-    const maxShrinks = 2;
-    let shrinks = 0;
+    const clusters = partitionReasoningClusters(targetDocs);
+    const allWrittenMatterIds: string[] = [];
+    let allClustersSucceeded = true;
 
-    for (let attempt = 1; attempt <= MAX_ATTEMPTS + shrinks; attempt += 1) {
-      if (this.recordSoftLeasePause()) return;
-      const built = buildReasoningRequest({
-        docs: targetDocs,
-        auth,
-        asOf: this.grant.asOf,
-        coverage,
-        existingMatters,
-        hints,
-        ownerPreferences,
-        maxChars,
-      });
-      try {
-        await this.ask(
-          built.request,
-          attempt,
-          reason,
-          (raw) => {
-            const validated = validateReasoningOutput(raw, built.paragraphMap);
-            if (this.grant.recheck) {
-              recheckMatter(this.journal, this.grant.recheck, iso(this.journal.now()));
+    for (const clusterDocs of clusters) {
+      if (this.recordSoftLeasePause()) {
+        allClustersSucceeded = false;
+        break;
+      }
+      if (this.count >= MAX_CALLS) {
+        this.issues.push("已达本轮调用上限，其余推演留待下次更新继续");
+        allClustersSucceeded = false;
+        break;
+      }
+
+      let maxChars = MAX_PROMPT_INPUT_CHARS;
+      let reason = "";
+      const maxShrinks = 2;
+      let shrinks = 0;
+      let clusterOk = false;
+
+      for (let attempt = 1; attempt <= MAX_ATTEMPTS + shrinks; attempt += 1) {
+        if (this.recordSoftLeasePause()) break;
+        const built = buildReasoningRequest({
+          docs: clusterDocs,
+          auth,
+          asOf: this.grant.asOf,
+          coverage,
+          existingMatters,
+          hints,
+          ownerPreferences,
+          resolvedActions,
+          manualTodos,
+          maxChars,
+        });
+        try {
+          const committed = await this.ask(
+            built.request,
+            attempt,
+            reason,
+            (raw) => {
+              const validated = validateReasoningOutput(raw, built.paragraphMap);
+              if (this.grant.recheck) {
+                recheckMatter(this.journal, this.grant.recheck, iso(this.journal.now()));
+              }
+              return commitReasoningResult(
+                this.journal,
+                this.grant,
+                clusterDocs,
+                validated,
+                built.paragraphMap,
+                basisDigest,
+                fullScope && clusters.length === 1,
+                built.matterMap
+              );
+            },
+            () => {
+              this.guard("S2");
+              if (this.grant.recheck) {
+                recheckMatter(this.journal, this.grant.recheck, iso(this.journal.now()));
+              }
             }
-            commitReasoningResult(
-              this.journal,
-              this.grant,
-              targetDocs,
-              validated,
-              built.paragraphMap,
-              basisDigest,
-              fullScope
-            );
-          },
-          () => {
-            this.guard("S2");
-            if (this.grant.recheck) {
-              recheckMatter(this.journal, this.grant.recheck, iso(this.journal.now()));
-            }
-          }
-        );
-        return;
-      } catch (error) {
-        reason = readableError(error);
-        const currentLen = built.request.input.length;
-        if (shrinks < maxShrinks && isSplittableBatchError(reason)) {
-          const floor = Math.min(MIN_COMPACT_INPUT_CHARS, 2_000);
-          const nextMax = Math.max(
-            floor,
-            Math.min(Math.floor(maxChars * 0.5), Math.floor(currentLen * 0.65))
           );
-          if (nextMax < currentLen) {
-            maxChars = nextMax;
-            shrinks += 1;
-            reason = "";
-            continue;
+          allWrittenMatterIds.push(...committed.matterIds);
+          clusterOk = true;
+          break;
+        } catch (error) {
+          reason = readableError(error);
+          const currentLen = built.request.input.length;
+          if (shrinks < maxShrinks && isSplittableBatchError(reason)) {
+            const floor = Math.min(MIN_COMPACT_INPUT_CHARS, 2_000);
+            const nextMax = Math.max(
+              floor,
+              Math.min(Math.floor(maxChars * 0.5), Math.floor(currentLen * 0.65))
+            );
+            if (nextMax < currentLen) {
+              maxChars = nextMax;
+              shrinks += 1;
+              reason = "";
+              continue;
+            }
           }
+          if (!retryable(reason)) break;
         }
-        if (!retryable(reason)) break;
+      }
+
+      if (!clusterOk) {
+        allClustersSucceeded = false;
+        this.issues.push("S2 · 关联推演未完成 · " + reason);
       }
     }
-    this.issues.push("S2 · 关联推演未完成 · " + reason);
+
+    if (fullScope && clusters.length > 1 && allClustersSucceeded) {
+      finalizeReasoningScope(this.journal, this.grant, targetDocs, allWrittenMatterIds, basisDigest);
+    }
   }
 
   async execute() {

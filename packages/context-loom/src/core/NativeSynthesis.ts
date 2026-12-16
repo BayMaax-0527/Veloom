@@ -5,9 +5,10 @@ import { date, hash, type Grant, type Request, type StoredOriginal } from "./Con
 import type { CoreDatabase } from "./Database.js";
 import { blockSize, dayMs } from "./Journal.js";
 import { renderOriginalForPrompt } from "./NativeAnchor.js";
+import { selectExistingDocsForBatch } from "./NativeScale.js";
 import { isHighThoughtLevel } from "./PromptBudget.js";
 
-export const SYNTHESIS_SCHEMA_VERSION = "native-s1-v2";
+export const SYNTHESIS_SCHEMA_VERSION = "native-s1-v3";
 
 export interface BatchOriginal {
   origin: StoredOriginal;
@@ -32,8 +33,8 @@ export interface ExistingDocDigest {
   paragraphs: Array<{ id: string; text: string; human: boolean }>;
 }
 
-const NORMAL_BATCH_CHARS = 18_000;
-const HIGH_THOUGHT_BATCH_CHARS = 8_000;
+const NORMAL_BATCH_CHARS = 24_000;
+const HIGH_THOUGHT_BATCH_CHARS = 16_000;
 const NORMAL_BATCH_MAX_ITEMS = 16;
 const HIGH_THOUGHT_BATCH_MAX_ITEMS = 12;
 
@@ -227,14 +228,14 @@ const SYNTHESIS_SYSTEM = [
   "写作与整理原则：",
   "1. 跨文件重组，绝不按文件名逐篇复述：把同一项目、同一主题或同一组资料合并为一篇文档，按逻辑维度分章节组织（如「目标与里程碑」「调研与当前进展」「关键分歧与待闭环项」等）。多善用简洁列表、Markdown 表格和加粗提炼核心事实、时间、数字与结论，不要把每份原件机械改写成流水账，也不要照抄无意义的占位符或测试字符样本。",
   "2. 精炼克制：每篇文档通常 2–5 个清晰章节即可；同主题的短检查点或同类清单应按维度收拢，避免拆成零散孤立的单句短段。每个 section 的 markdown 内部使用单换行组织列表或表格（不要插入空行）。",
-  '3. 复用与人工编辑保护：若新材料属于已有文档，填写对应 docId（如 "D1"）；更新已有模型章节时可填 sectionId（如 "P1"）。标有 human=true 的用户手改内容为只读，严禁改写或覆盖。',
+  '3. 复用、刷新与人工编辑保护：若新材料属于已有文档（查看 existingDocuments 与 documentDirectory），填写对应 docId（如 "D1"）；更新已有模型章节时可填 sectionId（如 "P1"）。若已有文档的旧模型内容冗长散乱，可直接通过 docId 重新整理成干净章节。标有 human=true 的用户手改内容为只读，严禁改写或覆盖。',
   "4. 严格溯源与边界：",
-  "   - 每个 section 的 originIds 只能引用本次输入的 O1..On，并提供一句简短原文定位摘录（quote，用于点击高亮跳转原文）；纯噪声或无归档价值的原件放入 ignoredOrigins。",
-  "   - O1..On、D1、P1 等内部编号只能写在 JSON 编号字段里，严禁出现在面向用户的 title、heading、markdown、summary 正文中。",
+  "   - 每个 section 的 originIds 只能引用本次输入的 O1..On，并提供一句简短原文定位摘录（quote，用于点击高亮跳转原文）；确实无归档价值的纯噪声原件放入 ignoredOrigins。",
+  "   - O1..On、D1、P1 等内部编号只能写在 JSON 编号字段里，严禁出现在面向用户的 title、heading、markdown 正文中。",
   "5. 准确选用文档角色（role）：正在推进的项目/专项用 matter；检查清单/操作规范用 playbook；背景资料/知识域用 domain；人物/实体用 entity；已归档案例用 case。",
   "",
   "返回 JSON 结构：",
-  '{"documents":[{"docId":"D1(可选)","title":"精炼文档标题","topic":"核心主题名","group":"所属组织或项目组(可选)","role":"matter|playbook|domain|entity|case","sections":[{"sectionId":"P1(可选)","heading":"章节标题","markdown":"精炼的 Markdown 正文（列表、表格或简明结论）","kind":"fact|open|request|decision|idea|change|correction|result|appointment","originIds":["O1"],"quote":"简短原文定位摘录"}]}],"matters":[{"topic":"主题","title":"事项标题","summary":"一句话现状与重点","status":"active|waiting|exploring|paused|done","participants":["相关人"],"originIds":["O1"]}],"ignoredOrigins":[{"originId":"O2","reason":"简短原因"}]}',
+  '{"documents":[{"docId":"D1(可选)","title":"精炼文档标题","topic":"核心主题名","group":"所属组织或项目组(可选)","role":"matter|playbook|domain|entity|case","sections":[{"sectionId":"P1(可选)","heading":"章节标题","markdown":"精炼的 Markdown 正文（列表、表格或简明结论）","kind":"fact|open|request|decision|idea|change|correction|result|appointment","originIds":["O1"],"quote":"简短原文定位摘录"}]}],"ignoredOrigins":[{"originId":"O2","reason":"简短原因"}]}',
 ].join("\n");
 
 interface BlockRow {
@@ -402,9 +403,12 @@ export function buildSynthesisRequest(
     };
   });
 
+  const { detailed, directory } = selectExistingDocsForBatch(existingDocs, batch);
+  let dSeq = 0;
   let pSeq = 0;
-  const docsPayload = existingDocs.slice(0, 30).map((doc, idx) => {
-    const dId = `D${idx + 1}`;
+  const docsPayload = detailed.map((doc) => {
+    dSeq += 1;
+    const dId = `D${dSeq}`;
     docMap.set(dId, doc);
     return {
       docId: dId,
@@ -425,10 +429,24 @@ export function buildSynthesisRequest(
     };
   });
 
+  const directoryPayload = directory.map((doc) => {
+    dSeq += 1;
+    const dId = `D${dSeq}`;
+    docMap.set(dId, doc);
+    return {
+      docId: dId,
+      title: doc.title,
+      topic: doc.topic,
+      ...(doc.group ? { group: doc.group } : {}),
+      role: doc.role,
+    };
+  });
+
   const payload = {
     asOf,
     domain: batch.domain,
     ...(docsPayload.length > 0 ? { existingDocuments: docsPayload } : {}),
+    ...(directoryPayload.length > 0 ? { documentDirectory: directoryPayload } : {}),
     origins,
   };
   const input = JSON.stringify(payload);

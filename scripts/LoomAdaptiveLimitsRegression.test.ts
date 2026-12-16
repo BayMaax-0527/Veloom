@@ -564,7 +564,7 @@ test("High thoughtLevel streams SSE by default, rejects truncated SSE streams wi
   const sixDocs = Array.from({ length: 6 }, (_, i) =>
     original(
       `运营组 2026年四季度 华东高思考专项。第${i + 1}号排查记录：` +
-        `场地与管网方案背景补充说明。`.repeat(220) +
+        `场地与管网方案背景补充说明。`.repeat(450) +
         `分项${i + 1}预算测算为${(i + 1) * 10}万元。`,
       `h${i + 1}.md`
     )
