@@ -3,7 +3,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const tscBin = join(repoRoot, "node_modules", ".bin", process.platform === "win32" ? "tsc.cmd" : "tsc");
+const tscEntry = join(repoRoot, "node_modules", "typescript", "bin", "tsc");
 
 const TSCONFIGS = [
   "tsconfig.json",
@@ -19,8 +19,8 @@ const TSCONFIGS = [
 function runTsc(configRelPath: string): Promise<void> {
   return new Promise((resolveDone, reject) => {
     execFile(
-      tscBin,
-      ["--noEmit", "-p", join(repoRoot, configRelPath)],
+      process.execPath,
+      [tscEntry, "--noEmit", "-p", join(repoRoot, configRelPath)],
       { cwd: repoRoot, maxBuffer: 10 * 1024 * 1024 },
       (error, stdout, stderr) => {
         if (error) {

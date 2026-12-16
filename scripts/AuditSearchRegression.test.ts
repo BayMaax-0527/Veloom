@@ -218,8 +218,9 @@ test("regex search handles escaped literals in Office docs and preserves ripgrep
   const escaped = await searchProjectContent(root, "alpha\\-beta", { regex: true });
   assert.equal(escaped.totalMatches, 2);
   assert.ok(escaped.files.some((f) => f.relativePath === "spec.docx"));
-  const rustFlag = await searchProjectContent(root, "(?i)alphabeta", { regex: true, caseSensitive: true });
-  if (rustFlag.engine === "rg") {
+  if (escaped.engine === "rg") {
+    const rustFlag = await searchProjectContent(root, "(?i)alphabeta", { regex: true, caseSensitive: true });
+    assert.equal(rustFlag.engine, "rg");
     assert.equal(rustFlag.totalMatches, 1);
     assert.equal(rustFlag.files[0]?.relativePath, "notes.txt");
   }

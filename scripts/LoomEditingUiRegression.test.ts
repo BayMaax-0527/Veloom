@@ -101,7 +101,7 @@ test(
         `
     window.exercise = async () => {
       render(); await wait(); button("编辑预览").click(); await wait();
-      type(initial+"\\n"+personal); await wait();
+      flushSync(() => type(initial+"\\n"+personal));
       const before = editor().value;
       visible=false; scope++; render(); await wait();
       const hidden = !editor() && !/未发布|内部|项目复核/.test(text());
