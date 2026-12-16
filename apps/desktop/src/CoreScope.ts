@@ -187,3 +187,40 @@ export async function removeSource(
   await client.call("forget", remaining.auth, impact);
   return { cleared: true, matters: impact.matters };
 }
+
+export async function allowClearedSource(
+  rt: MainRuntime,
+  client: CoreWorkerClient,
+  access: Access,
+  source: string,
+  revision: number,
+  stop: () => Promise<void>
+): Promise<{ reset: boolean }> {
+  const win = rt.mainWindow;
+  check(
+    win && win.isVisible() && !win.isDestroyed() && access.enabled && access.auth.revision === revision,
+    "请在主窗口核对最新范围"
+  );
+  const binding = requireItem(
+    access.auth.bindings.find((b) => b.source === source),
+    "该来源尚未授权"
+  );
+  const answer = await dialog.showMessageBox(win, {
+    type: "question",
+    message: "允许重新读取该来源此前已清除的旧原件？",
+    detail: [
+      binding.label,
+      "你之前清除过该来源的脉络记录，系统默认仅纳入清除之后新增或修改的文件。",
+      "确认后将解除该来源的历史跳过限制，下次点击「更新脉络」时会重新扫描近 30 天内的旧原件。不会影响其他来源。",
+    ].join("\n\n"),
+    buttons: ["取消", "允许重新读取"],
+    defaultId: 0,
+    cancelId: 0,
+    noLink: true,
+  });
+  if (answer.response !== 1) return { reset: false };
+  check(!win.isDestroyed() && !rt.isQuitting && rt.mainWindow === win, "窗口已改变");
+  await stop();
+  await client.call("resetClear", source, revision);
+  return { reset: true };
+}

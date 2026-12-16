@@ -4,7 +4,6 @@ import { check, hash, iso, key, requireItem, type StoredRevision } from "./Contr
 import type { CoreDatabase } from "./Database.js";
 import { writeCorrection, undoCorrection, correctionTarget } from "./LibraryCorrections.js";
 import { offerAfterEdit, readingForEdit, recheckOffer } from "./MatterRecheck.js";
-import { reassertsRoutine } from "./OwnerIntent.js";
 import { disclosure } from "./Disclosure.js";
 import type { Journal } from "./Journal.js";
 import {
@@ -26,7 +25,7 @@ import {
 import { checkStoredRevision } from "./Snapshot.js";
 import { readableRevision } from "./RevisionAccess.js";
 
-export { guardMemory, memoryRequest, memoryView, recallMemory, type MemoryContext } from "./MemoryRecall.js";
+export { activeOwnerPreferences, memoryView } from "./MemoryRecall.js";
 export { clearMemory, maintainMemory, pruneMemory } from "./MemoryRetention.js";
 
 const id = z.string().trim().min(1).max(256);
@@ -146,7 +145,7 @@ export function changeMemory(journal: Journal, value: MemoryInput, affected?: Se
       const duplicate = current.find(
         (e) => e.kind === input.kind && e.text === input.text && e.proposal === input.proposal
       );
-      if (duplicate && !(input.kind === "correction" && reassertsRoutine(input.text, doc.topic, current))) {
+      if (duplicate) {
         receipt(db, input.requestId, digest, doc.id, head.revision);
         return;
       }

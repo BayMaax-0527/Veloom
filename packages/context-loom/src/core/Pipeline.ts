@@ -18,6 +18,7 @@ import { Documents } from "./Documents.js";
 import type { Journal } from "./Journal.js";
 import { projectDocument, readableHeads } from "./LibraryStorage.js";
 import { recheckMatter } from "./MatterRecheck.js";
+import { activeOwnerPreferences } from "./Memory.js";
 import { buildReasoningRequest, validateReasoningOutput } from "./NativeReasoning.js";
 import {
   commitReasoningResult,
@@ -427,14 +428,16 @@ export class Pipeline {
       "SELECT data FROM matters WHERE state IN ('current','pending') ORDER BY rowid DESC"
     );
     const hints = loadStage1Hints(db, this.grant.generation);
+    const ownerPreferences = activeOwnerPreferences(db, this.journal.now());
 
     const basisDigest = hash(
-      "native-s2-v1",
+      "native-s2-v2",
       this.grant.model,
       auth.engine,
       auth.selection.name,
       auth.selection.role,
       auth.selection.rules,
+      ownerPreferences,
       targetDocs.map((d) => [d.id, d.revision, d.paragraphs.map((p) => [p.id, p.revision, p.digest])]),
       existingMatters.filter((m) => m.decisions.length > 0).map((m) => [m.id, m.decisions]),
       coverage
@@ -469,6 +472,7 @@ export class Pipeline {
         coverage,
         existingMatters,
         hints,
+        ownerPreferences,
         maxChars,
       });
       try {

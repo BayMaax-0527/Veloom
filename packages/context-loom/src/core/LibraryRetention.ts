@@ -110,18 +110,14 @@ function protectedPages(db: CoreDatabase, now: number, maintaining?: Set<string>
 }
 type Protection = ReturnType<typeof protectedPages>;
 
-// Preserve operative norms and ongoing work regardless of age. The writer
-// assigns priority 74 to formal rules/requirements. A later paragraph can raise
-// the page priority, so also check the exact supporting language.
-const rule =
-  /制度|管理办法|规范|规程|规则|细则|职责|术语表|指标字典|准则|正式(?:生效|执行|实施|发布|规定)|统一(?:规定|要求)|(?:定义|口径|流程|标准|公式)(?:是|按|为|指|须|不得|应当|必须|采用)/;
-const revoked = /已(?:经)?(?:取消|撤销|废止|停止执行|失效|作废|撤回)|不再适用/;
+// Preserve operative norms and ongoing work regardless of age. Playbooks,
+// matters, entities and priority-74 pages are already protected in examine().
 function ongoing(c: StoredClaim, retired: boolean) {
   const e = c.evidence;
   if (["decision", "appointment"].includes(e.type) || (!retired && ["request", "open"].includes(e.type)))
     return true;
-  if (e.type === "idea" || revoked.test(e.quote)) return false;
-  return !!e.effective || rule.test(e.title) || rule.test(e.quote);
+  if (e.type === "idea") return false;
+  return !!e.effective;
 }
 
 interface Page {

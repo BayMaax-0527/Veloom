@@ -53,7 +53,7 @@ import { extractSafeGlossaryTerms } from "./LoomGlossaryTerms.js";
 import { exportDocuments, invalidateCoreExports } from "./CoreExport.js";
 import { retainExportOrigin } from "./CoreExportOrigins.js";
 import { CoreContinuity } from "./CoreContinuity.js";
-import { approvedTool, preserveChoices, removeSource } from "./CoreScope.js";
+import { allowClearedSource, approvedTool, preserveChoices, removeSource } from "./CoreScope.js";
 import { confirmDelivery, confirmBatch } from "./CoreConfirm.js";
 import { verifyWorkspaceVersion } from "./CoreSources.js";
 import { migrateQuickInbox } from "./QuickInboxMigration.js";
@@ -428,6 +428,26 @@ export class DesktopLoom implements LoomCoreBridge, SnapshotPort {
       this.glossaryTerms = [];
       this.captureIndex.clear();
       await this.changed("forgotten");
+    }
+    return result;
+  }
+
+  async resetSourceClear(source: string, revision: number) {
+    const result = await allowClearedSource(
+      this.rt,
+      this.client,
+      await this.access(),
+      source,
+      revision,
+      async () => {
+        await this.cancel();
+        this.inspection?.abort();
+        this.inspectionGrants.clear();
+      }
+    );
+    if (result.reset) {
+      this.captureIndex.clear();
+      await this.changed("selection");
     }
     return result;
   }

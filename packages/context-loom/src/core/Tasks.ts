@@ -108,7 +108,7 @@ function suggestion(doc: CoreDocument, group: CoreProposal[], due: number) {
     risks: [...new Set([...group.map((v) => v.risk), doc.risk].filter((v): v is string => !!v))],
   };
   const refs = new Set(group.flatMap((v) => v.refs));
-  view.evidenceVersionIds = doc.evidence.filter((e) => refs.has(e.id)).map((e) => e.version);
+  view.evidenceVersionIds = [...new Set(doc.evidence.filter((e) => refs.has(e.id)).map((e) => e.version))];
   view.draftText = p.body || null;
   view.fingerprint = key(doc.id, doc.revision, p.id);
   return view;

@@ -355,7 +355,13 @@ export function LoomWorkbenchV2View(props: LoomWorkbenchV2ViewProps) {
             <span>
               {progress && progress.status !== "completed"
                 ? progressText(progress)
-                : `已核实 ${coverage.reduce((n, c) => n + c.received, 0)} 条原件`}
+                : (() => {
+                    const receivedTotal = coverage.reduce((n, c) => n + c.received, 0);
+                    const clearedSkippedTotal = coverage.reduce((n, c) => n + (c.clearedSkipped ?? 0), 0);
+                    return clearedSkippedTotal > 0
+                      ? `已核实 ${receivedTotal} 条原件（已跳过 ${clearedSkippedTotal} 条清除前的旧原件）`
+                      : `已核实 ${receivedTotal} 条原件`;
+                  })()}
             </span>
             <LoomReadingSheet title="读取与处理范围" trigger={<button type="button">查看详情</button>}>
               {(leave) => (

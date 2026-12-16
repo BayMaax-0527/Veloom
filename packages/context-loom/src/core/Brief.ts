@@ -14,7 +14,6 @@ import { check, date, iso, key, type StoredOriginal } from "./Contracts.js";
 import { briefAside, type AsideMark } from "./BriefAside.js";
 import { briefSignal } from "./BriefSignal.js";
 import { dutyGroups, dutyTitle, manualMatches } from "./DutyIdentity.js";
-import { deadlineReviews } from "./DeadlineReview.js";
 import { calendarConflicts } from "./Conflicts.js";
 import { compareTiming, proposalTiming } from "./DutyTiming.js";
 import { backgroundAllowed } from "./Pulse.js";
@@ -248,11 +247,6 @@ export function briefProjection(journal: Journal, documents: CoreDocument[], at:
       )
         alerts.push(id);
     }
-  }
-  // Do not drop a review as soon as the panel marks it read. Its read ID stays
-  // stable while open. It leaves on expiry or when the underlying proof changes.
-  for (const review of deadlineReviews(journal, at, itemId, (id) => !!waiting(state.index[id], now))) {
-    changes.push({ ...review, unread: unread(review.id) });
   }
   items.sort((a, b) => compareTiming(timing.get(a)!, timing.get(b)!) || a.matter.localeCompare(b.matter));
   const calendar = schedules(journal, at);

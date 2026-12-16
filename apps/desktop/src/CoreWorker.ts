@@ -1,6 +1,6 @@
 import { parentPort, workerData } from "node:worker_threads";
 import { CoreDatabase } from "../../../packages/context-loom/src/core/Database.js";
-import { sourceImpact } from "../../../packages/context-loom/src/core/Forget.js";
+import { resetClearWatermark, sourceImpact } from "../../../packages/context-loom/src/core/Forget.js";
 import { controlPulse } from "../../../packages/context-loom/src/core/Pulse.js";
 import {
   arrangeBrief,
@@ -208,6 +208,11 @@ async function run(job: Job) {
       const [next, impact] = job.args;
       journal.configure(next, impact.revision, impact);
       deferredWrites.clear();
+      return;
+    }
+    case "resetClear": {
+      check(!active, "请先停止更新");
+      resetClearWatermark(db, ...job.args);
       return;
     }
     case "auth":

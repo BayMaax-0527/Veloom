@@ -31,6 +31,7 @@ export function registerCoreLoomIpc(rt: MainRuntime) {
   handle("exportDocuments", core.exportDocuments);
   handle("arrange", core.arrange);
   handle("clearSource", core.clearSource);
+  handle("resetSourceClear", core.resetSourceClear);
   handle("deliveryIssue", core.deliveryIssue);
   handle("deliveryBatch", core.deliveryBatch);
   handle("deliveryList", core.deliveryList);

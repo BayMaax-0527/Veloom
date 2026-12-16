@@ -29,7 +29,6 @@ import {
 import { runLanes } from "../packages/context-loom/src/core/ReadPlan.js";
 import { checkDeliveryAccess, fileTarget } from "../packages/context-loom/src/core/DeliveryMaterial.js";
 import { pendingSubmission } from "../packages/context-loom/src/core/DeliveryCondition.js";
-import { directHandover, routineIntent } from "../packages/context-loom/src/core/OwnerIntent.js";
 import { matchesOwnerKey, ownerKey } from "../packages/context-loom/src/core/MemoryStore.js";
 import { DEFAULT_APP_PREFERENCES } from "../packages/config-store/src/StoreHelpers.js";
 import type { ApiProviderProfile, PluginManifest, ProviderInfo } from "../packages/shared/src/Types.js";
@@ -591,38 +590,4 @@ console.log(JSON.stringify({ ok: true, data: { messageId: "msg-9988", sentArgs: 
   assert.equal(permitted, true);
   assert.equal(outcome.status, "accepted");
   assert.ok(outcome.result);
-});
-
-test("Stage 4A: OwnerIntent handles natural English and multi-clause Chinese cleanly", () => {
-  // Direct English routine opt-out
-  const enIntent = routineIntent(
-    [
-      {
-        id: "a".repeat(32),
-        kind: "correction",
-        text: "I no longer handle routine tasks. Mute routine reminders.",
-        matter: "m1",
-        owner: "o".repeat(32),
-        scene: "s".repeat(32),
-        audience: "u".repeat(32),
-        authorities: ["x".repeat(32)],
-        activity: "y".repeat(32),
-        period: "2026-12",
-        shared: false,
-        sensitive: false,
-        createdAt: "2026-12-10T00:00:00.000Z",
-        supportedAt: "2026-12-10T00:00:00.000Z",
-        sequence: 1,
-      },
-    ],
-    "Release Ops"
-  );
-  assert.deepEqual(enIntent, { responsible: false, reminders: false });
-
-  // 2-clause & 4-clause Chinese handover (no longer hardcoded to chunks.length === 3)
-  assert.equal(
-    directHandover("去年已经移交给李四，我只负责重大决策，日常工作不用提醒我，谢谢", "测试项目"),
-    false
-  ); // extra unrecognized clause still safely fails closed
-  assert.equal(directHandover("去年已经移交给李四，我只负责重大决策，日常工作不用提醒我", "测试项目"), true);
 });

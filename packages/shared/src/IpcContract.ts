@@ -83,6 +83,7 @@ export interface VeloomInvokeContractMap {
   "veloom:core:exportDocuments": FnContract<VeloomApi["loom2"]["core"]["exportDocuments"]>;
   "veloom:core:arrange": FnContract<VeloomApi["loom2"]["core"]["arrange"]>;
   "veloom:core:clearSource": FnContract<VeloomApi["loom2"]["core"]["clearSource"]>;
+  "veloom:core:resetSourceClear": FnContract<VeloomApi["loom2"]["core"]["resetSourceClear"]>;
   "veloom:core:deliveryIssue": FnContract<VeloomApi["loom2"]["core"]["deliveryIssue"]>;
   "veloom:core:deliveryBatch": FnContract<VeloomApi["loom2"]["core"]["deliveryBatch"]>;
   "veloom:core:deliveryList": FnContract<VeloomApi["loom2"]["core"]["deliveryList"]>;
