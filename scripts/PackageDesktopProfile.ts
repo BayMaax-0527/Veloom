@@ -17,7 +17,9 @@ export function profilePath(smoke: boolean, supplied: string, loginHome: string,
   const canonical = existsSync(absolute)
     ? realpathSync(absolute)
     : join(realpathSync(dirname(absolute)), basename(absolute));
-  if (![realpathSync(temp), realpathSync("/tmp")].some((root) => canonical.startsWith(root + sep))) {
+  const allowedRoots = [realpathSync(temp)];
+  if (existsSync("/tmp")) allowedRoots.push(realpathSync("/tmp"));
+  if (!allowedRoots.some((root) => canonical.startsWith(root + sep))) {
     throw new Error("拒绝在临时目录外运行烟测");
   }
   return canonical;

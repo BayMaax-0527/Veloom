@@ -46,6 +46,10 @@ const notice =
 
 export function outputPath(args: string[], allowedBase = base) {
   const dir = args[1];
+  const unsafeChars =
+    process.platform === "win32"
+      ? /[\x00-\x1f]/.test(dir ?? "") || /[:\\/]/.test(basename(dir ?? ""))
+      : /[\x00-\x1f:\\]/.test(dir ?? "");
   if (
     args.length !== 2 ||
     args[0] !== "--output" ||
@@ -54,7 +58,7 @@ export function outputPath(args: string[], allowedBase = base) {
     resolve(dir) !== dir ||
     dirname(dir) !== allowedBase ||
     basename(dir).startsWith(".") ||
-    /[\x00-\x1f:\\]/.test(dir)
+    unsafeChars
   ) {
     throw new Error("请指定成果输出下全新的直接子目录 --output " + allowedBase + "/<目录名>");
   }

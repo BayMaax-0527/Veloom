@@ -158,6 +158,8 @@ function stripAnsiAndSpinner(raw: string): string {
     .join("\n");
 }
 
+const WIN_CMD_META_RE = /[\r\n\0&|<>^%!"]/;
+
 async function runCliSafe(
   executable: string,
   args: string[],
@@ -165,10 +167,23 @@ async function runCliSafe(
   env: NodeJS.ProcessEnv
 ): Promise<{ ok: boolean; exitCode: number | null; stdout: string; stderr: string; error?: string }> {
   try {
-    const { stdout, stderr } = await execFileAsync(executable, args, {
+    const winCmdBatch = process.platform === "win32" && /\.(?:cmd|bat)$/i.test(executable);
+    if (winCmdBatch && (WIN_CMD_META_RE.test(executable) || args.some((arg) => WIN_CMD_META_RE.test(arg)))) {
+      return {
+        ok: false,
+        exitCode: null,
+        stdout: "",
+        stderr: "",
+        error: "unsafe Windows batch argument",
+      };
+    }
+    const cmd = winCmdBatch ? env.ComSpec || env.COMSPEC || process.env.ComSpec || "cmd.exe" : executable;
+    const cmdArgs = winCmdBatch ? ["/d", "/c", executable, ...args] : args;
+    const { stdout, stderr } = await execFileAsync(cmd, cmdArgs, {
       timeout: timeoutMs,
       maxBuffer: 4 * 1024 * 1024,
       env,
+      windowsHide: true,
     });
     return { ok: true, exitCode: 0, stdout: String(stdout ?? ""), stderr: String(stderr ?? "") };
   } catch (err) {
