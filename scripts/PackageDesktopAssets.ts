@@ -66,18 +66,23 @@ export const RUNTIME_VERIFICATION_MODULES = [
 
 export function verifyRuntimeModuleResolution(cwd: string): void {
   const code = [
-    'import { resolve } from "node:path";',
-    'import { pathToFileURL } from "node:url";',
-    'const base = pathToFileURL(resolve(process.cwd(), "node_modules")).href + "/";',
+    'import { realpathSync } from "node:fs";',
+    'import { resolve, sep } from "node:path";',
+    'import { fileURLToPath } from "node:url";',
+    'const norm = (p) => (process.platform === "win32" ? p.toLowerCase() : p);',
+    'const base = norm(realpathSync(resolve(process.cwd(), "node_modules"))) + sep;',
     "for (const name of " + JSON.stringify(RUNTIME_VERIFICATION_MODULES) + ") {",
-    '  if (!import.meta.resolve(name).startsWith(base)) throw new Error("非包内依赖 " + name);',
+    "  const resolvedPath = norm(realpathSync(fileURLToPath(import.meta.resolve(name))));",
+    '  if (!resolvedPath.startsWith(base)) throw new Error("非包内依赖 " + name);',
     "  await import(name);",
     "}",
   ].join("\n");
+  const sysRoot = process.env.SystemRoot ?? "C:\\Windows";
   const env: NodeJS.ProcessEnv =
     process.platform === "win32"
       ? {
-          SystemRoot: process.env.SystemRoot ?? "C:\\Windows",
+          SystemRoot: sysRoot,
+          PATH: `${sysRoot}\\System32;${sysRoot}`,
           TEMP: process.env.TEMP ?? process.env.TMP ?? "C:\\Temp",
           DISABLE_SYSTEM_FONTS_LOAD: "1",
         }

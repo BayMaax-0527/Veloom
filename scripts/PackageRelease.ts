@@ -7,6 +7,7 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   statSync,
   symlinkSync,
   writeFileSync,
@@ -31,7 +32,7 @@ import {
 } from "./VerifyReleaseEnv.js";
 
 const scriptPath = fileURLToPath(import.meta.url);
-const repoRoot = resolve(dirname(scriptPath), "..");
+const repoRoot = realpathSync(resolve(dirname(scriptPath), ".."));
 const RELEASE_BUNDLE_ID = "app.veloom.desktop";
 const BINARY_ASSET_RE = /\.(?:icns|png|ico|node|wasm|bin|pak|dat|dylib|dll|so)$/i;
 
@@ -263,7 +264,10 @@ export async function packageRelease(opts: PackageReleaseOptions) {
     cpSync(electronDist, stageDir, { recursive: true, verbatimSymlinks: true });
     appDir = join(stageDir, "resources", "app");
     writeAppPayload(appDir, version, plan.files, opts.target);
-    if (opts.arch === process.arch) {
+    const targetMatchesHost =
+      (opts.target === "windows" && process.platform === "win32") ||
+      (opts.target === "linux" && process.platform === "linux");
+    if (targetMatchesHost && opts.arch === process.arch) {
       verifyRuntimeModuleResolution(appDir);
     }
   }
