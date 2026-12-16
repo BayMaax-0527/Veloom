@@ -205,6 +205,7 @@ export function LightUsageSection({
     preferences?.budget?.dailyLimitUsd,
     preferences?.budget?.monthlyLimitUsd,
     preferences?.budget?.pauseBackgroundOnLimit,
+    preferences?.budget?.allowUnpricedBackground,
   ]);
 
   const commitBudgetField = async (field: "dailyLimitUsd" | "monthlyLimitUsd", raw: string) => {
@@ -325,7 +326,14 @@ export function LightUsageSection({
             </p>
           </header>
           <div className="vl-settings-list">
-            <BudgetNotice status={budgetStatus} />
+            <BudgetNotice
+              status={budgetStatus}
+              onAllowUnpricedBackground={() => {
+                void onUpdatePreferences({ budget: { allowUnpricedBackground: true } }).then(() =>
+                  refreshBudget()
+                );
+              }}
+            />
             <div className="vl-settings-row">
               <div>
                 <div className="vl-setting-label">每日预算上限（USD）</div>
@@ -389,6 +397,26 @@ export function LightUsageSection({
                 checked={Boolean(preferences?.budget?.pauseBackgroundOnLimit)}
                 onCheckedChange={(checked) =>
                   void onUpdatePreferences({ budget: { pauseBackgroundOnLimit: checked } })
+                }
+              >
+                <Switch.Thumb className="switch-thumb" />
+              </Switch.Root>
+            </div>
+
+            <div className="vl-settings-row">
+              <div>
+                <div className="vl-setting-label">允许无美元报价模型在后台自动更新脉络</div>
+                <p>
+                  适用于 CLI
+                  引擎、本地部署或按人民币计费的模型；开启后未上报美元费用的调用不会阻断自动更新，已上报的美元超额护栏仍正常生效。
+                </p>
+              </div>
+              <Switch.Root
+                className="switch-root"
+                aria-label="允许无美元报价模型在后台自动更新脉络"
+                checked={Boolean(preferences?.budget?.allowUnpricedBackground)}
+                onCheckedChange={(checked) =>
+                  void onUpdatePreferences({ budget: { allowUnpricedBackground: checked } })
                 }
               >
                 <Switch.Thumb className="switch-thumb" />

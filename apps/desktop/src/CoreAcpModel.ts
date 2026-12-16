@@ -1,7 +1,7 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { AcpGatewaySession } from "../../../packages/acp-gateway/src/Index.js";
-import { isContextOverflowError } from "../../../packages/shared/src/LlmResilience.js";
+import { extractStructuredJson, isContextOverflowError } from "@veloom/shared/LlmResilience.js";
 import type { ProviderConfigState, ProviderInfo, UsageInfo } from "../../../packages/shared/src/Types.js";
 import {
   check,
@@ -255,10 +255,12 @@ export async function runCoreAcpCompletion(
     const extracted = extractAcpPromptUsage(promptResult, lastUsage);
     // Report the actual model verified by the ACP session config; never blindly echo requestedModel
     // unless the adapter exposes model options and confirmed requestedModel is in its advertised list.
+    const adapterExposesModelCatalog = Boolean(config.models && config.models.length > 0);
     const confirmedFromOptions =
       !config.currentModelId &&
       requestedModel &&
-      config.models?.some((m) => matchesReportedModel(requestedModel, m.value))
+      (!adapterExposesModelCatalog ||
+        config.models?.some((m) => matchesReportedModel(requestedModel, m.value)))
         ? requestedModel
         : null;
     const rawReported =
@@ -267,8 +269,20 @@ export async function runCoreAcpCompletion(
       (!requestedModel ? provider.cliVersion || provider.id : `${provider.id}:unreported`);
     const reported = rawReported.slice(0, 256);
 
+    const normalizedText = (() => {
+      const trimmed = text.trim();
+      if (!trimmed || (!trimmed.includes("{") && !trimmed.includes("["))) return text;
+      try {
+        JSON.parse(trimmed);
+        return trimmed;
+      } catch {
+        const extracted = extractStructuredJson<unknown>(trimmed);
+        return extracted.ok ? JSON.stringify(extracted.value) : text;
+      }
+    })();
+
     const result: ModelResponse = {
-      text,
+      text: normalizedText,
       reported,
       tokens: extracted.tokensReported ? extracted.totalTokens : undefined,
       inputTokens: extracted.tokensReported ? extracted.inputTokens : undefined,

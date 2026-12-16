@@ -133,6 +133,116 @@ export function extractRequest(blocks: Block[], at: string, full = false) {
   });
 }
 
+function buildWhitespaceProjection(source: string): {
+  text: string;
+  starts: number[];
+  ends: number[];
+} {
+  let text = "";
+  const starts: number[] = [];
+  const ends: number[] = [];
+  const wsRe = /[\s\u00a0\u200b\u3000]/;
+  let i = 0;
+  while (i < source.length) {
+    if (wsRe.test(source[i]!)) {
+      const wsStart = i;
+      while (i < source.length && wsRe.test(source[i]!)) i += 1;
+      if (source[wsStart] === "\u200b" && i === wsStart + 1) continue;
+      text += " ";
+      starts.push(wsStart);
+      ends.push(i);
+    } else {
+      text += source[i]!;
+      starts.push(i);
+      ends.push(i + 1);
+      i += 1;
+    }
+  }
+  return { text, starts, ends };
+}
+
+function snapSubstringWithWhitespace(haystack: string, needle: string): string | null {
+  if (!needle) return "";
+  if (haystack.includes(needle)) return needle;
+  const trimmed = needle.replace(/[\s\u00a0\u200b\u3000]+/g, " ").trim();
+  if (!trimmed) return null;
+  const proj = buildWhitespaceProjection(haystack);
+  const idx = proj.text.indexOf(trimmed);
+  if (idx < 0) return null;
+  const origStart = proj.starts[idx];
+  const origEnd = proj.ends[idx + trimmed.length - 1];
+  if (origStart === undefined || origEnd === undefined) return null;
+  return haystack.slice(origStart, origEnd);
+}
+
+function findAllOccurrences(haystack: string, needle: string): number[] {
+  const positions: number[] = [];
+  if (!needle) return positions;
+  let from = 0;
+  while (positions.length < 32) {
+    const idx = haystack.indexOf(needle, from);
+    if (idx < 0) break;
+    positions.push(idx);
+    from = idx + 1;
+  }
+  return positions;
+}
+
+function expandClueTokens(clues: readonly string[], quote: string): Array<{ token: string; weight: number }> {
+  const out = new Map<string, number>();
+  for (const raw of clues) {
+    const c = raw.trim();
+    if (c.length < 2 || quote.includes(c)) continue;
+    out.set(c, Math.max(out.get(c) ?? 0, 4));
+    for (const word of c.split(/[\s,，。；;：:()（）[\]【】/|·-]+/)) {
+      if (word.length >= 2 && !quote.includes(word)) {
+        out.set(word, Math.max(out.get(word) ?? 0, 3));
+      }
+      if (word.length >= 3) {
+        for (let i = 0; i <= word.length - 2; i += 1) {
+          const bi = word.slice(i, i + 2);
+          if (!quote.includes(bi)) {
+            out.set(bi, Math.max(out.get(bi) ?? 0, 1));
+          }
+        }
+      }
+    }
+  }
+  return [...out.entries()].map(([token, weight]) => ({ token, weight }));
+}
+
+function disambiguateQuotePosition(content: string, quote: string, clues: readonly string[]): number {
+  const positions = findAllOccurrences(content, quote);
+  if (positions.length === 0) return -1;
+  if (positions.length === 1) return positions[0]!;
+  const tokens = expandClueTokens(clues, quote);
+  if (tokens.length === 0) return -2;
+  let bestPos = -2;
+  let bestScore = 0;
+  let tied = false;
+  for (const p of positions) {
+    const lineStart = Math.max(0, content.lastIndexOf("\n", Math.max(0, p - 1)) + 1);
+    const nextNl = content.indexOf("\n", p + quote.length);
+    const lineEnd = nextNl < 0 ? content.length : nextNl;
+    const sameLineText = content.slice(lineStart, lineEnd);
+    const prevNl = lineStart > 1 ? content.lastIndexOf("\n", lineStart - 2) + 1 : 0;
+    const prevLineText = lineStart > 0 ? content.slice(Math.max(0, prevNl), lineStart) : "";
+    let score = 0;
+    for (const { token, weight } of tokens) {
+      if (sameLineText.includes(token)) score += weight * 3;
+      else if (prevLineText.includes(token)) score += weight;
+    }
+    if (score > bestScore) {
+      bestScore = score;
+      bestPos = p;
+      tied = false;
+    } else if (score > 0 && score === bestScore) {
+      tied = true;
+    }
+  }
+  return bestScore > 0 && !tied ? bestPos : -2;
+}
+
 function validateBlock(block: Block, value: z.infer<typeof itemSchema>, digest: string): BlockResult {
   const { content, offset, evidence } = block;
   check(
@@ -140,16 +250,60 @@ function validateBlock(block: Block, value: z.infer<typeof itemSchema>, digest: 
     "无事实必须明确说明处置理由，有事实须附引文"
   );
   const claims = value.claims.map((f) => {
-    const pos = content.indexOf(f.quote);
+    const resolvedQuote = snapSubstringWithWhitespace(content, f.quote);
+    const resolvedValue = resolvedQuote !== null ? snapSubstringWithWhitespace(resolvedQuote, f.value) : null;
+    const resolvedSubject =
+      resolvedQuote !== null ? snapSubstringWithWhitespace(resolvedQuote, f.subject) : null;
+    const resolvedEffective =
+      resolvedQuote !== null ? snapSubstringWithWhitespace(resolvedQuote, f.effective) : null;
     check(
-      pos >= 0 && f.quote.includes(f.value) && f.quote.includes(f.subject) && f.quote.includes(f.effective),
+      resolvedQuote !== null &&
+        resolvedValue !== null &&
+        resolvedSubject !== null &&
+        resolvedEffective !== null,
       "引文、值、主体、生效时间必须是本块逐字原文"
     );
-    for (const field of [f.topic, f.period, f.group]) {
-      check(content.includes(field) || evidence.title.includes(field), "事项、期次或部门不在本块中");
-    }
-    check(pos === content.lastIndexOf(f.quote), "重复原句定位不唯一，请扩大引文");
-    return { ...f, start: offset + pos, end: offset + pos + f.quote.length };
+    const snappedTopic =
+      content.includes(f.topic) || evidence.title.includes(f.topic)
+        ? f.topic
+        : (snapSubstringWithWhitespace(content, f.topic) ??
+          snapSubstringWithWhitespace(evidence.title, f.topic));
+    const snappedPeriod =
+      !f.period || content.includes(f.period) || evidence.title.includes(f.period)
+        ? f.period
+        : (snapSubstringWithWhitespace(content, f.period) ??
+          snapSubstringWithWhitespace(evidence.title, f.period));
+    const snappedGroup =
+      !f.group || content.includes(f.group) || evidence.title.includes(f.group)
+        ? f.group
+        : (snapSubstringWithWhitespace(content, f.group) ??
+          snapSubstringWithWhitespace(evidence.title, f.group));
+    check(
+      snappedTopic !== null && snappedPeriod !== null && snappedGroup !== null,
+      "事项、期次或部门不在本块中"
+    );
+    const primaryRowClues = [f.attribute, resolvedSubject, resolvedEffective].filter(
+      (c) => c.trim().length >= 2 && !resolvedQuote.includes(c.trim())
+    );
+    const pos = disambiguateQuotePosition(
+      content,
+      resolvedQuote,
+      primaryRowClues.length > 0 ? primaryRowClues : [snappedTopic]
+    );
+    check(pos !== -1, "引文、值、主体、生效时间必须是本块逐字原文");
+    check(pos >= 0, "重复原句定位不唯一，请扩大引文");
+    return {
+      ...f,
+      topic: snappedTopic,
+      period: snappedPeriod,
+      group: snappedGroup,
+      quote: resolvedQuote,
+      value: resolvedValue,
+      subject: resolvedSubject,
+      effective: resolvedEffective,
+      start: offset + pos,
+      end: offset + pos + resolvedQuote.length,
+    };
   });
   return { status: value.status, reason: value.reason, claims, hash: digest };
 }

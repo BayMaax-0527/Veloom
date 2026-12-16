@@ -131,12 +131,14 @@ export function computeBudgetStatus(rt: MainRuntime): BudgetStatusSnapshot {
   const todayUsd = reportedUsd(today),
     monthUsd = reportedUsd(month);
   const pauseBackgroundOnLimit = Boolean(budget?.pauseBackgroundOnLimit);
+  const allowUnpricedBackground = Boolean(budget?.allowUnpricedBackground);
   const dailyExceeded = atLimit(todayUsd, dailyLimitUsd);
   const monthlyExceeded = atLimit(monthUsd, monthlyLimitUsd);
   // A missing invoice is not evidence of overspend. Only pause new automatic Loom
-  // work when the user enabled the guard and this period contains unverified Loom costs.
+  // work when the user enabled the guard, did not opt in to unpriced background models,
+  // and this period contains unverified Loom costs.
   const loomBudgetGap =
-    !pauseBackgroundOnLimit || dailyExceeded || monthlyExceeded
+    !pauseBackgroundOnLimit || allowUnpricedBackground || dailyExceeded || monthlyExceeded
       ? undefined
       : (dailyLimitUsd ?? 0) > 0 && today.loomUsdUnverifiedTurns
         ? "daily"
@@ -153,6 +155,7 @@ export function computeBudgetStatus(rt: MainRuntime): BudgetStatusSnapshot {
     dailyExceeded,
     monthlyExceeded,
     pauseBackgroundOnLimit,
+    allowUnpricedBackground,
     loomBudgetGap,
   };
 }

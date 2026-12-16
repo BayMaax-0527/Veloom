@@ -293,6 +293,7 @@ const appPreferencesPatchSchema = z.looseObject({
       dailyLimitUsd: z.number().nonnegative().nullish(),
       monthlyLimitUsd: z.number().nonnegative().nullish(),
       pauseBackgroundOnLimit: z.boolean().optional(),
+      allowUnpricedBackground: z.boolean().optional(),
     })
     .optional(),
   loomCadence: z

@@ -36,9 +36,8 @@ export function coreApiTarget(profile: ApiProviderProfile, model: string) {
     throw new Error("所选模型的服务地址无效");
   }
   check(
-    url.protocol === "https:" ||
-      (url.protocol === "http:" && ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname)),
-    "模型需要使用 HTTPS 或本机服务"
+    url.protocol === "https:" || (url.protocol === "http:" && isTrustedLocalOrLanHttpHost(url.hostname)),
+    "模型需要使用 HTTPS、本机或局域网服务"
   );
   check(!url.username && !url.password, "模型地址不能包含账号和密码");
   let headers: Headers;
@@ -58,4 +57,28 @@ export function coreApiTarget(profile: ApiProviderProfile, model: string) {
     throw new Error("模型服务的请求头配置无效");
   }
   return { url, headers, protocol: profile.protocol };
+}
+
+export function isTrustedLocalOrLanHttpHost(rawHost: string): boolean {
+  const host = rawHost.trim().toLowerCase();
+  if (!host) return false;
+  if (host === "localhost" || host === "[::1]") return true;
+  if (host.endsWith(".local") && host.length > 6 && !host.startsWith(".") && !host.includes("..")) {
+    return true;
+  }
+  if (host.startsWith("[") && host.endsWith("]")) {
+    const ipv6 = host.slice(1, -1);
+    return /^f[cd][0-9a-f]{0,2}:/i.test(ipv6) || /^fe[89ab][0-9a-f]:/i.test(ipv6);
+  }
+  const ipv4Match = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (!ipv4Match) return false;
+  const octets = ipv4Match.slice(1).map(Number);
+  if (octets.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return false;
+  const [a, b] = octets;
+  if (a === 127 || a === 10) return true;
+  if (a === 192 && b === 168) return true;
+  if (a === 172 && b >= 16 && b <= 31) return true;
+  if (a === 169 && b === 254) return true;
+  if (a === 100 && b >= 64 && b <= 127) return true;
+  return false;
 }

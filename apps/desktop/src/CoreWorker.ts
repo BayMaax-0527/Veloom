@@ -198,13 +198,19 @@ async function run(job: Job) {
   check(!stopping, "脉络已关闭");
   switch (job.operation) {
     case "pulse": {
-      check(job.args[0].op !== "stop" || !active, "请先取消当前任务");
+      if (job.args[0].op === "stop" && active) {
+        cancel(false);
+        await active.finished.catch(() => {});
+      }
       return controlPulse(journal, job.args[0]);
     }
     case "impact":
       return sourceImpact(db, ...job.args);
     case "forget": {
-      check(!active, "请先停止更新");
+      if (active) {
+        cancel(true);
+        await active.finished.catch(() => {});
+      }
       const [next, impact] = job.args;
       journal.configure(next, impact.revision, impact);
       deferredWrites.clear();
@@ -289,7 +295,10 @@ async function run(job: Job) {
     case "backup":
       return makeSnapshot(db, new Date(journal.now()).toISOString());
     case "restore": {
-      check(!active, "请先停止更新");
+      if (active) {
+        cancel(true);
+        await active.finished.catch(() => {});
+      }
       const restored = restoreSnapshot(db, job.args[0], "explicit");
       deferredWrites.clear();
       return restored;

@@ -19,7 +19,24 @@ import {
 } from "../../../packages/shared/src/LlmResilience.js";
 import type { ApiProviderProfile } from "../../../packages/shared/src/Types.js";
 import type { CoreAcpRunner, CoreCharge, CoreUsageReceipt } from "./CoreAcpModel.js";
+import { buildGeminiUrl } from "@veloom/acp-gateway/ApiClientStream";
 import { coreApiTarget } from "./CoreEngineEndpoint.js";
+import {
+  clearLearnedModelEndpointCaps,
+  endpointModelCacheKey,
+  getLearnedMaxOutputTokens,
+  isGatewayTimeoutStatus,
+  isNonStreamingTimeoutDrop,
+  isSseContentType,
+  isStreamPreferredForEndpoint,
+  isStreamRequiredHttpError,
+  looksLikeRawSsePayload,
+  markStreamPreferredForEndpoint,
+  parseMaxTokensLimitFromError,
+  parseRawSseTextToSyntheticJson,
+  readSseStreamReply,
+  setLearnedMaxOutputTokens,
+} from "./CoreModelStream.js";
 import type { CoreRoute } from "./CoreProvider.js";
 import { veloomLogger } from "./VeloomLogger.js";
 
@@ -55,23 +72,17 @@ async function readBoundedErrorText(response: Response): Promise<string> {
   return new TextDecoder("utf-8", { fatal: false }).decode(Buffer.concat(chunks));
 }
 
-function parseAnthropicMaxTokensFallback(errText: string, currentMax: number): number | null {
-  if (!errText || !/max_tokens/i.test(errText) || isContextOverflowError(errText)) return null;
-  if (!/(?:exceed|greater|maximum|limit|at most|must be <=|<=|>)/i.test(errText)) return null;
-  const matched =
-    errText.match(/(?:<=|at most|maximum(?:\s+allowed)?(?:\s+is)?|limit(?:\s+of)?)\s*:?\s*(\d{4,6})/i) ??
-    errText.match(/max_tokens\s*[:=]\s*\d+\s*>\s*(\d{4,6})/i);
-  const parsed = matched?.[1] ? Number(matched[1]) : NaN;
-  if (Number.isSafeInteger(parsed) && parsed >= 1024 && parsed < currentMax) return parsed;
-  if (currentMax > 8192) return 8192;
-  if (currentMax > 4096) return 4096;
-  return null;
-}
+const OPENAI_REACTIVE_UNLOCK_MAX_TOKENS = 32768;
 
 export interface CoreResilienceOptions {
   maxRetries?: number;
   breaker?: EndpointCircuitBreaker;
   sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
+  /** Reactively retry OpenAI-compatible servers that defaulted omitted max_tokens to a low ceiling (<=16384). */
+  unlockTruncatedOutput?: boolean;
+  /** Fall back to SSE streaming when a proxy requires stream:true or drops long non-streaming connections. */
+  allowStreamFallback?: boolean;
+  streamIdleTimeoutMs?: number;
 }
 
 export const coreEndpointCircuitBreaker = new EndpointCircuitBreaker({
@@ -81,10 +92,22 @@ export const coreEndpointCircuitBreaker = new EndpointCircuitBreaker({
 
 export function resetCoreModelCircuitBreaker(endpoint?: string): void {
   coreEndpointCircuitBreaker.reset(endpoint);
+  if (endpoint === undefined) {
+    clearLearnedModelEndpointCaps();
+  }
 }
 
-// Limit the non-streaming envelope as well as the requested completion. Never persist provider error bodies.
-async function readReply(response: Response, signal: AbortSignal) {
+// Limit the non-streaming or SSE envelope as well as the requested completion. Never persist provider error bodies.
+async function readReply(
+  response: Response,
+  signal: AbortSignal,
+  protocol: ApiProviderProfile["protocol"],
+  model: string,
+  streamIdleTimeoutMs = 45_000
+) {
+  if (isSseContentType(response)) {
+    return readSseStreamReply(protocol, model, response, signal, maxReplyBytes, streamIdleTimeoutMs);
+  }
   const reader = response.body?.getReader();
   check(reader, "模型响应为空");
   const stop = () => {
@@ -125,6 +148,10 @@ async function readReply(response: Response, signal: AbortSignal) {
   try {
     return JSON.parse(rawText);
   } catch {
+    if (looksLikeRawSsePayload(rawText)) {
+      const sseAssembled = parseRawSseTextToSyntheticJson(protocol, model, rawText);
+      if (sseAssembled) return sseAssembled;
+    }
     const repaired = extractStructuredJson<unknown>(rawText);
     if (repaired.ok && repaired.value && typeof repaired.value === "object") {
       return repaired.value;
@@ -416,13 +443,44 @@ export async function coreCompletion(
     );
     imageMime = detected;
   }
+  const capKey = endpointModelCacheKey(profile.baseUrl, protocol, model);
   const payload = buildApiPayload(protocol, model, request, thoughtLevel, jpeg, imageMime);
+  const learnedCap = resilience ? getLearnedMaxOutputTokens(capKey) : undefined;
+  if (learnedCap !== undefined) {
+    if (
+      protocol === "anthropic" &&
+      typeof payload.max_tokens === "number" &&
+      learnedCap < payload.max_tokens
+    ) {
+      payload.max_tokens = learnedCap;
+      const thinking = payload.thinking as { budget_tokens?: number } | undefined;
+      if (thinking && typeof thinking.budget_tokens === "number" && thinking.budget_tokens >= learnedCap) {
+        if (learnedCap > 2048) payload.thinking = { type: "enabled", budget_tokens: learnedCap - 1024 };
+        else delete payload.thinking;
+      }
+    } else if (protocol === "openai-compatible" && payload.max_tokens === undefined) {
+      payload.max_tokens = learnedCap;
+    }
+  }
+  const allowStreamFallback = Boolean(resilience?.allowStreamFallback);
+  let useStream = allowStreamFallback && isStreamPreferredForEndpoint(capKey);
+  if (useStream && protocol !== "gemini") {
+    payload.stream = true;
+  }
+  const streamUrlHref =
+    protocol === "gemini"
+      ? buildGeminiUrl(
+          profile.baseUrl,
+          `/models/${encodeURIComponent(model.trim())}:streamGenerateContent?alt=sse`,
+          ""
+        )
+      : url.href;
   const maxRetries = Math.max(0, resilience?.maxRetries ?? 0);
-  const dispatchRequest = async (bodyObj: Record<string, unknown>): Promise<Response> => {
+  const dispatchRequest = async (bodyObj: Record<string, unknown>, streaming = false): Promise<Response> => {
     try {
       return await fetchWithResilience({
         fetchImpl: send,
-        url: url.href,
+        url: streaming ? streamUrlHref : url.href,
         init: {
           method: "POST",
           headers,
@@ -452,29 +510,61 @@ export async function coreCompletion(
       signal.throwIfAborted();
       if (error instanceof CircuitOpenError || (error instanceof Error && error.name === "CoreBudgetError"))
         throw error;
-      throw new Error("模型连接失败，请核对服务地址和网络");
+      const wrapped = new Error("模型连接失败，请核对服务地址和网络");
+      if (isNonStreamingTimeoutDrop(error)) {
+        (wrapped as Error & { timeoutDrop?: boolean }).timeoutDrop = true;
+      }
+      throw wrapped;
     }
   };
-  let response = await dispatchRequest(payload);
+
+  let activePayload: Record<string, unknown> = payload;
+  let response: Response;
+  try {
+    response = await dispatchRequest(activePayload, useStream);
+  } catch (err) {
+    if (
+      allowStreamFallback &&
+      !useStream &&
+      !signal.aborted &&
+      Boolean((err as { timeoutDrop?: boolean })?.timeoutDrop)
+    ) {
+      useStream = true;
+      markStreamPreferredForEndpoint(capKey);
+      activePayload = protocol === "gemini" ? { ...activePayload } : { ...activePayload, stream: true };
+      response = await dispatchRequest(activePayload, true);
+    } else {
+      throw err;
+    }
+  }
+
   let consumedErrorText: string | null = null;
-  if (!response.redirected && response.status === 400) {
+  if (!response.redirected && (response.status === 400 || response.status === 422)) {
     consumedErrorText = await readBoundedErrorText(response);
     signal.throwIfAborted();
-    if (
+    if (allowStreamFallback && !useStream && isStreamRequiredHttpError(consumedErrorText)) {
+      useStream = true;
+      markStreamPreferredForEndpoint(capKey);
+      activePayload = protocol === "gemini" ? { ...activePayload } : { ...activePayload, stream: true };
+      consumedErrorText = null;
+      response = await dispatchRequest(activePayload, true);
+    } else if (
       protocol === "openai-compatible" &&
-      "reasoning_effort" in payload &&
+      "reasoning_effort" in activePayload &&
       !isContextOverflowError(consumedErrorText) &&
       (/reasoning_effort|unknown|unrecognized|unsupported|extra|invalid/i.test(consumedErrorText) ||
         !consumedErrorText)
     ) {
-      const fallbackPayload: Record<string, unknown> = { ...payload };
+      const fallbackPayload: Record<string, unknown> = { ...activePayload };
       delete fallbackPayload.reasoning_effort;
+      activePayload = fallbackPayload;
       consumedErrorText = null;
-      response = await dispatchRequest(fallbackPayload);
-    } else if (protocol === "anthropic" && typeof payload.max_tokens === "number") {
-      const loweredMax = parseAnthropicMaxTokensFallback(consumedErrorText, payload.max_tokens);
+      response = await dispatchRequest(activePayload, useStream);
+    } else if (protocol === "anthropic" && typeof activePayload.max_tokens === "number") {
+      const loweredMax = parseMaxTokensLimitFromError(consumedErrorText, activePayload.max_tokens);
       if (loweredMax !== null) {
-        const fallbackPayload: Record<string, unknown> = { ...payload, max_tokens: loweredMax };
+        if (resilience) setLearnedMaxOutputTokens(capKey, loweredMax);
+        const fallbackPayload: Record<string, unknown> = { ...activePayload, max_tokens: loweredMax };
         const thinking = fallbackPayload.thinking as { budget_tokens?: number } | undefined;
         if (thinking && typeof thinking.budget_tokens === "number" && thinking.budget_tokens >= loweredMax) {
           if (loweredMax > 2048) {
@@ -483,31 +573,111 @@ export async function coreCompletion(
             delete fallbackPayload.thinking;
           }
         }
+        activePayload = fallbackPayload;
         consumedErrorText = null;
-        response = await dispatchRequest(fallbackPayload);
+        response = await dispatchRequest(activePayload, useStream);
+      }
+    } else if (protocol === "gemini" && activePayload.generationConfig) {
+      const genCfg = activePayload.generationConfig as Record<string, unknown>;
+      if ("thinkingConfig" in genCfg && !isContextOverflowError(consumedErrorText)) {
+        const nextGen = { ...genCfg };
+        delete nextGen.thinkingConfig;
+        const fallbackPayload: Record<string, unknown> = { ...activePayload };
+        if (Object.keys(nextGen).length > 0) fallbackPayload.generationConfig = nextGen;
+        else delete fallbackPayload.generationConfig;
+        activePayload = fallbackPayload;
+        consumedErrorText = null;
+        response = await dispatchRequest(activePayload, useStream);
       }
     }
-  }
-  if (response.redirected || !response.ok) {
-    if (response.redirected) {
-      await response.body?.cancel().catch(() => {});
-      throw new Error("模型服务发生重定向，已拒绝该响应");
-    }
-    const errSnippet =
-      consumedErrorText !== null
-        ? consumedErrorText
-        : response.status === 400 || response.status === 413 || response.status === 422
-          ? await readBoundedErrorText(response)
-          : (await response.body?.cancel().catch(() => {}), "");
+  } else if (
+    !response.redirected &&
+    allowStreamFallback &&
+    !useStream &&
+    isGatewayTimeoutStatus(response.status)
+  ) {
+    await response.body?.cancel().catch(() => {});
     signal.throwIfAborted();
-    if (response.status === 413 || isContextOverflowError(errSnippet)) {
-      throw new Error("本次输入超出所选模型上下文上限");
-    }
-    throw new Error("模型请求失败，HTTP " + response.status);
+    useStream = true;
+    markStreamPreferredForEndpoint(capKey);
+    activePayload = protocol === "gemini" ? { ...activePayload } : { ...activePayload, stream: true };
+    response = await dispatchRequest(activePayload, true);
   }
-  const data = await readReply(response, signal);
+
+  const ensureOkResponse = async (res: Response, preReadErr: string | null) => {
+    if (res.redirected || !res.ok) {
+      if (res.redirected) {
+        await res.body?.cancel().catch(() => {});
+        throw new Error("模型服务发生重定向，已拒绝该响应");
+      }
+      const errSnippet =
+        preReadErr !== null
+          ? preReadErr
+          : res.status === 400 || res.status === 413 || res.status === 422
+            ? await readBoundedErrorText(res)
+            : (await res.body?.cancel().catch(() => {}), "");
+      signal.throwIfAborted();
+      if (res.status === 413 || isContextOverflowError(errSnippet)) {
+        throw new Error("本次输入超出所选模型上下文上限");
+      }
+      throw new Error("模型请求失败，HTTP " + res.status);
+    }
+  };
+
+  await ensureOkResponse(response, consumedErrorText);
+  const idleMs = resilience?.streamIdleTimeoutMs ?? 45_000;
+  let data = await readReply(response, signal, protocol, model, idleMs);
   signal.throwIfAborted();
-  const { result, charge } = parseApiReply(protocol, model, data);
+  let { result, charge } = parseApiReply(protocol, model, data);
+
+  // Reactive OpenAI-compatible max_tokens unlock: if max_tokens was omitted and the server
+  // truncated a substantial non-empty output due to a low implicit server default (e.g. 4096/8192),
+  // retry once with an explicit 32768 ceiling (and downscale if the server reports a smaller limit).
+  const firstChoice = (
+    data as { choices?: Array<{ finish_reason?: string; message?: { content?: string } }> }
+  )?.choices?.[0];
+  const rawFirstContent =
+    typeof firstChoice?.message?.content === "string" ? firstChoice.message.content : "";
+  const hitImplicitServerCap =
+    Boolean(resilience?.unlockTruncatedOutput) &&
+    protocol === "openai-compatible" &&
+    activePayload.max_tokens === undefined &&
+    activePayload.max_completion_tokens === undefined &&
+    firstChoice?.finish_reason === "length" &&
+    rawFirstContent.trim().length > 0 &&
+    (result.outputTokens !== undefined
+      ? result.outputTokens >= 512 && result.outputTokens <= 16384
+      : rawFirstContent.length >= 1024);
+
+  if (hitImplicitServerCap) {
+    onUsage?.(result, charge);
+    let targetMax = OPENAI_REACTIVE_UNLOCK_MAX_TOKENS;
+    let unlockPayload: Record<string, unknown> = { ...activePayload, max_tokens: targetMax };
+    let unlockRes = await dispatchRequest(unlockPayload, useStream);
+    let unlockErrText: string | null = null;
+    if (!unlockRes.redirected && (unlockRes.status === 400 || unlockRes.status === 422)) {
+      unlockErrText = await readBoundedErrorText(unlockRes);
+      signal.throwIfAborted();
+      const parsedCap = parseMaxTokensLimitFromError(unlockErrText, targetMax);
+      if (parsedCap !== null && parsedCap > (result.outputTokens ?? 512)) {
+        targetMax = parsedCap;
+        unlockPayload = { ...activePayload, max_tokens: targetMax };
+        unlockErrText = null;
+        unlockRes = await dispatchRequest(unlockPayload, useStream);
+      }
+    }
+    if (!unlockRes.redirected && unlockRes.ok) {
+      setLearnedMaxOutputTokens(capKey, targetMax);
+      data = await readReply(unlockRes, signal, protocol, model, idleMs);
+      signal.throwIfAborted();
+      ({ result, charge } = parseApiReply(protocol, model, data));
+      onUsage?.(result, charge);
+      return result;
+    }
+    await unlockRes.body?.cancel().catch(() => {});
+    return result;
+  }
+
   // Even an unusable or substituted answer may have incurred a charge. Billing
   // metadata stays on the host and never participates in inference or caching.
   onUsage?.(result, charge);
@@ -543,6 +713,8 @@ export async function coreEngineCompletion(
   const effectiveResilience: CoreResilienceOptions = resilience ?? {
     maxRetries: 2,
     breaker: coreEndpointCircuitBreaker,
+    unlockTruncatedOutput: true,
+    allowStreamFallback: true,
   };
   return coreCompletion(
     profile,

@@ -643,7 +643,8 @@ export async function completeParagraphs(
           delete item.part.needsSynthesis;
         }
       } catch (error) {
-        if (batch.length > 1 && isSplittableBatchError(readableError(error))) {
+        const errMsg = readableError(error);
+        if (batch.length > 1 && (isSplittableBatchError(errMsg) || isIsolatableAuthorError(errMsg))) {
           const mid = Math.ceil(batch.length / 2);
           pendingBatches.unshift(batch.slice(0, mid), batch.slice(mid));
           continue;
@@ -767,4 +768,19 @@ function reconcileCrossOriginDiscrepancies(
 
   if (skip.size === 0) return parts;
   return parts.filter((p) => !skip.has(p)).map((p) => mergedLead.get(p) ?? p);
+}
+
+const NON_ISOLATABLE_AUTHOR_PHRASES = [
+  "已取消",
+  "超时",
+  "限额",
+  "上限",
+  "授权",
+  "无法核实响应模型",
+  "版本失效",
+] as const;
+
+function isIsolatableAuthorError(reason: string): boolean {
+  if (/aborted|timed out/i.test(reason)) return false;
+  return !NON_ISOLATABLE_AUTHOR_PHRASES.some((token) => reason.includes(token));
 }

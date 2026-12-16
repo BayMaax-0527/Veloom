@@ -553,7 +553,18 @@ async function writeScope(
   const originals = new Map(facts.map((f) => [f.original.id, f.original]));
   const prepared: WriteUnit[] = [];
   const composed = new Map<WriteUnit, string[]>();
-  const fail = (u: WriteUnit, error: unknown) =>
+  const unitRetryKey = (u: WriteUnit) => key("library-unit", scope, [...u.slots].sort());
+  const retryGenerations = new Map(
+    db.sql
+      .prepare("SELECT subject,generation FROM work WHERE stage='library_retry'")
+      .all()
+      .map((row) => [String(row.subject), Number(row.generation)])
+  );
+  const orderedUnits = writeUnits(db, scope, drafts, facts, prior)
+    .map((unit, index) => ({ unit, index, retryGen: retryGenerations.get(unitRetryKey(unit)) ?? 0 }))
+    .sort((x, y) => x.retryGen - y.retryGen || x.index - y.index)
+    .map((entry) => entry.unit);
+  const fail = (u: WriteUnit, error: unknown, inOuterTx = false) => {
     failed(
       journal,
       grant,
@@ -564,7 +575,17 @@ async function writeScope(
       prior.filter((h) => u.slots.has(h.slot)),
       error
     );
-  for (const unit of writeUnits(db, scope, drafts, facts, prior)) {
+    const rKey = unitRetryKey(u);
+    if (inOuterTx) {
+      db.remember("library_retry", rKey, "", true);
+    } else {
+      db.tx(() => {
+        journal.assert(grant, "S2");
+        db.remember("library_retry", rKey, "", true);
+      });
+    }
+  };
+  for (const unit of orderedUnits) {
     if (
       !unit.drafts.length &&
       !unit.facts.length &&
@@ -664,10 +685,11 @@ async function writeScope(
         // A saved paragraph is its own durable cache. Keep checkpoints only for unfinished writes.
         for (const name of composed.get(unit) ?? [])
           db.run("DELETE FROM work WHERE stage='author' AND subject=?", name);
+        db.run("DELETE FROM work WHERE stage='library_retry' AND subject=?", unitRetryKey(unit));
         db.sql.exec("RELEASE library_unit");
       } catch (error) {
         db.sql.exec("ROLLBACK TO library_unit; RELEASE library_unit");
-        fail(unit, error);
+        fail(unit, error, true);
       }
     }
     journal.assert(grant, "S2");

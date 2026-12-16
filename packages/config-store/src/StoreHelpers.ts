@@ -235,6 +235,7 @@ export const DEFAULT_APP_PREFERENCES: AppPreferences = {
     dailyLimitUsd: null,
     monthlyLimitUsd: null,
     pauseBackgroundOnLimit: false,
+    allowUnpricedBackground: false,
   },
   loomCadence: {
     enabled: true,
@@ -631,6 +632,7 @@ export function sanitizePreferences(raw: Partial<AppPreferences> | null | undefi
         return Number.isFinite(n) && n > 0 ? Math.round(n * 100) / 100 : null;
       })(),
       pauseBackgroundOnLimit: Boolean(raw?.budget?.pauseBackgroundOnLimit),
+      allowUnpricedBackground: Boolean(raw?.budget?.allowUnpricedBackground),
     },
     loomCadence: {
       enabled: raw?.loomCadence?.enabled !== false,

@@ -28,6 +28,25 @@ const supported = /\.(?:md|mdx|txt|csv|tsv|rst|json|vmap)$/i;
 const unsupportedDocument = /\.(?:docx?|xlsx?|pptx?|pdf|eml)$/i;
 const maxCandidates = 5000;
 const maxFileBytes = 256000;
+const maxExcerptableTextBytes = 2 * 1024 * 1024;
+const excerptableText = /\.(?:md|mdx|txt|csv|tsv|rst|json)$/i;
+const TEXT_EXCERPT_HEAD_CHARS = 150000;
+const TEXT_EXCERPT_TAIL_CHARS = 70000;
+const TEXT_EXCERPT_MARKER = "\n\n[…文件体积较大，中间段落已省略以保障脉络稳定读取…]\n\n";
+
+function excerptLargeTextContent(fullText: string): string {
+  if (fullText.length <= maxFileBytes) return fullText;
+  let headEnd = TEXT_EXCERPT_HEAD_CHARS;
+  const headNl = fullText.lastIndexOf("\n", headEnd);
+  if (headNl >= TEXT_EXCERPT_HEAD_CHARS - 4000) headEnd = headNl;
+  let tailStart = Math.max(headEnd, fullText.length - TEXT_EXCERPT_TAIL_CHARS);
+  const tailNl = fullText.indexOf("\n", tailStart);
+  if (tailNl >= 0 && tailNl <= tailStart + 4000) tailStart = tailNl + 1;
+  return (fullText.slice(0, headEnd) + TEXT_EXCERPT_MARKER + fullText.slice(tailStart)).slice(
+    0,
+    maxFileBytes
+  );
+}
 const normalize = (s: string) => s.normalize("NFKC");
 const disallowed = (s: string) => blocked.test(normalize(s)) || isLoomExport(s);
 const legacyNames = new Set(["summary.md", "index.md", "loom.sqlite"]);
@@ -110,8 +129,8 @@ export async function projectBinding(
     clearScope: key(root, stat.dev, stat.ino),
   };
 }
-function fileStamp(stat: { dev: number; ino: number; size: number; mtimeMs: number; ctimeMs: number }) {
-  return hash(stat.dev, stat.ino, stat.size, stat.mtimeMs, stat.ctimeMs);
+export function workspaceFileStamp(stat: { dev: number; ino: number; size: number; mtimeMs: number }) {
+  return hash(stat.dev, stat.ino, stat.size, stat.mtimeMs);
 }
 
 async function fileContent(
@@ -127,10 +146,12 @@ async function fileContent(
   try {
     const info = await handle.stat();
     check(!isExportedFile(info, exportOrigins), "不能把脉络导出副本作为来源");
-    check(
-      info.isFile() && info.nlink === 1 && info.size <= (office ? maxOfficeBytes : maxFileBytes),
-      "文件过大、类型不受支持或含硬链接"
-    );
+    const sizeLimit = office
+      ? maxOfficeBytes
+      : excerptableText.test(path)
+        ? maxExcerptableTextBytes
+        : maxFileBytes;
+    check(info.isFile() && info.nlink === 1 && info.size <= sizeLimit, "文件过大、类型不受支持或含硬链接");
     const { buffer, bytesRead } = await handle.read(Buffer.alloc(info.size + 1), 0, info.size + 1, 0);
     const final = await handle.stat();
     const current = await lstat(abs);
@@ -145,15 +166,16 @@ async function fileContent(
     );
     const raw = buffer.subarray(0, bytesRead);
     check(
-      fileStamp(final) === fileStamp(info) && fileStamp(current) === fileStamp(info),
+      workspaceFileStamp(final) === workspaceFileStamp(info) &&
+        workspaceFileStamp(current) === workspaceFileStamp(info),
       "读取时文件版本改变"
     );
     if (office) {
       const { text, partial } = await readOfficeText(path, raw, officeSignal);
-      const stamp = officeStamp + fileStamp(info) + (partial ? ":partial" : "");
+      const stamp = officeStamp + workspaceFileStamp(info) + (partial ? ":partial" : "");
       const version = hash(stamp, createHash("sha256").update(raw).digest("hex"), text);
       check(
-        fileStamp(await lstat(await resolveProjectPath(root, path))) === fileStamp(info),
+        workspaceFileStamp(await lstat(await resolveProjectPath(root, path))) === workspaceFileStamp(info),
         "解码期间文件已改变"
       );
       return { text, when: iso(info.mtimeMs), version, stamp, origin: key("file", info.dev, info.ino) };
@@ -166,11 +188,14 @@ async function fileContent(
       text = new TextDecoder("gb18030", { fatal: true }).decode(raw);
     }
     check(!text.includes("\0"), "二进制内容");
+    const partialText = info.size > maxFileBytes || text.length > maxFileBytes;
+    const boundedText = partialText ? excerptLargeTextContent(text) : text;
+    const textStamp = workspaceFileStamp(info) + (partialText ? ":partial" : "");
     return {
-      text,
+      text: boundedText,
       when: iso(info.mtimeMs),
-      version: hash(text, fileStamp(info)),
-      stamp: fileStamp(info),
+      version: hash(boundedText, textStamp),
+      stamp: textStamp,
       origin: key("file", info.dev, info.ino),
     };
   } finally {
@@ -372,15 +397,16 @@ async function scanProject(
           const stat = await lstat(await resolveProjectPath(project.path, rel));
           if (stat.mtimeMs >= date(from) && stat.mtimeMs <= date(until)) {
             if (isExportedFile(stat, exportOrigins)) continue;
-            if (
-              !stat.isFile() ||
-              stat.nlink !== 1 ||
-              stat.size > (officeTypes.test(rel) ? maxOfficeBytes : maxFileBytes)
-            ) {
+            const allowedBytes = officeTypes.test(rel)
+              ? maxOfficeBytes
+              : excerptableText.test(rel)
+                ? maxExcerptableTextBytes
+                : maxFileBytes;
+            if (!stat.isFile() || stat.nlink !== 1 || stat.size > allowedBytes) {
               skipped(rel + " · 文件过大、链接或非常规文件");
               continue;
             }
-            files.push({ path: rel, time: stat.mtimeMs, stamp: fileStamp(stat) });
+            files.push({ path: rel, time: stat.mtimeMs, stamp: workspaceFileStamp(stat) });
           }
         } catch {
           gaps.push(rel + " · 目录项已变化");
@@ -470,30 +496,33 @@ export async function* readProject(
       try {
         const stat = await lstat(await resolveProjectPath(project.path, path));
         // A candidate visible at enumeration cannot silently disappear from a later page.
-        if (fileStamp(stat) !== stamp || isExportedFile(stat, exportOrigins)) {
+        if (workspaceFileStamp(stat) !== stamp || isExportedFile(stat, exportOrigins)) {
           gaps.push(path + " · 文件在分页读取期间已变化");
           continue;
         }
         const previous = reuse.get(path);
         const office = includeOffice && officeTypes.test(path);
+        const canPartial = office || excerptableText.test(path);
         const expected = office ? officeStamp + stamp : stamp;
+        const partialNotice = (p: string) =>
+          office ? officeWarning(p) : p + " · 文件较大，已截取首尾关键段落";
         if (
           stat.nlink === 1 &&
           stat.isFile() &&
           previous &&
-          (previous.stamp === expected || (office && previous.stamp === expected + ":partial"))
+          (previous.stamp === expected || (canPartial && previous.stamp === expected + ":partial"))
         ) {
-          if (previous.stamp !== expected) gaps.push(officeWarning(path));
+          if (previous.stamp !== expected) gaps.push(partialNotice(path));
           unchanged.push(previous.id);
           if (matches.has(path)) matched.push(previous.id);
           continue;
         }
         const o = await fileContent(project.path, path, office ? signal : undefined, exportOrigins);
         check(
-          o.stamp === expected || (office && o.stamp === expected + ":partial"),
+          o.stamp === expected || (canPartial && o.stamp === expected + ":partial"),
           "文件在分页读取期间已变化"
         );
-        if (o.stamp !== expected) gaps.push(officeWarning(path));
+        if (o.stamp !== expected) gaps.push(partialNotice(path));
         if (!o.text.trim()) continue;
         items.push({ ...o, object: path, title: basename(path), actor: "", locator: path });
         if (matches.has(path)) matched.push(key(binding.source, binding.fingerprint, path, o.version));

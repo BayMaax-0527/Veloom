@@ -19,6 +19,7 @@ export const VELOOM_MESSAGES = {
     "budget.periodStopSuffix": "。",
     "budget.loomGapNotice":
       "{period}有脉络费用无法计入美元预算，剩余额度未知。已暂停脉络自动更新，仍可手动更新。",
+    "budget.allowUnpricedAction": "允许无美元报价继续自动更新",
     "loom.quickCapture": "快速收集",
     "loom.scopeSettings": "脉络设置",
     "loom.scopeLabel": "范围",
@@ -42,6 +43,7 @@ export const VELOOM_MESSAGES = {
     "budget.periodStopSuffix": ".",
     "budget.loomGapNotice":
       "{period}includes Loom turns without USD pricing; remaining budget is unknown. Auto-updates are paused (manual refresh remains available).",
+    "budget.allowUnpricedAction": "Allow auto-updates for unpriced models",
     "loom.quickCapture": "Quick Capture",
     "loom.scopeSettings": "Loom Settings",
     "loom.scopeLabel": "Scope",

@@ -394,6 +394,8 @@ export interface UsageBudgetConfig {
   dailyLimitUsd: number | null;
   monthlyLimitUsd: number | null;
   pauseBackgroundOnLimit: boolean;
+  /** Allow automatic Loom updates when turns do not report USD cost (e.g. RMB/CLI/local models), while keeping USD over-limit protection active. */
+  allowUnpricedBackground?: boolean;
 }
 
 export interface RuntimeToolProbeItem {
@@ -442,6 +444,7 @@ export interface BudgetStatusSnapshot {
   dailyExceeded: boolean;
   monthlyExceeded: boolean;
   pauseBackgroundOnLimit: boolean;
+  allowUnpricedBackground?: boolean;
 }
 
 export interface CliOverrideConfig {
