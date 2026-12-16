@@ -673,3 +673,80 @@ test("6. Live running progress exposes in-flight activeCalls and human-friendly 
   };
   assert.equal(progressText(runningS0, baseMs + 500), "正在核对来源…");
 });
+
+test("7. Repeated no-op refreshes beyond 10 generations do not evict native_s2 scope cache", async (t) => {
+  const h = setUp(t, [workspace]);
+  h.set(workspace, original("# 缓存稳定性\n用于验证连续多次无变化刷新不误删 S2 缓存。", "cache.md"));
+
+  let s2Calls = 0;
+  const service: Services = {
+    ...h.service,
+    async infer(req, signal) {
+      signal.throwIfAborted();
+      if (req.stage === "S1") {
+        const input = JSON.parse(req.input) as { origins: Array<{ id: string }> };
+        return {
+          reported: fixtureModel,
+          tokens: 100,
+          text: JSON.stringify({
+            documents: [
+              {
+                title: "缓存稳定性",
+                topic: "缓存稳定性",
+                group: "",
+                role: "matter",
+                sections: [
+                  {
+                    heading: "说明",
+                    markdown: "- 无文件变更时应保持缓存命中。",
+                    kind: "fact",
+                    originIds: [input.origins[0]!.id],
+                    quote: "用于验证连续多次无变化刷新不误删 S2 缓存。",
+                  },
+                ],
+              },
+            ],
+            ignoredOrigins: [],
+          }),
+        };
+      }
+      s2Calls += 1;
+      const s2Input = JSON.parse(req.input) as { documents: Array<{ paragraphs: Array<{ id: string }> }> };
+      return {
+        reported: fixtureModel,
+        tokens: 100,
+        text: JSON.stringify({
+          matters: [
+            {
+              title: "缓存稳定性检查",
+              topic: "缓存稳定性",
+              group: "",
+              period: "2026-12",
+              status: "active",
+              participants: [],
+              paragraphIds: [s2Input.documents[0]!.paragraphs[0]!.id],
+              brief: "验证缓存不被 trim 误删。",
+              conclusion: "缓存稳定。",
+              unknowns: [],
+              privacyRisk: "",
+              links: [],
+              insights: [],
+              proposals: [],
+            },
+          ],
+        }),
+      };
+    },
+  };
+
+  assert.equal((await h.run(service)).status, "completed");
+  assert.equal(s2Calls, 1);
+
+  for (let i = 0; i < 12; i += 1) {
+    h.advance(5_000);
+    const noop = await h.run(service);
+    assert.equal(noop.status, "completed");
+    assert.equal(noop.calls.length, 0, `No-op refresh #${i + 1} should not re-call model`);
+  }
+  assert.equal(s2Calls, 1, "12 consecutive no-op refreshes must never evict native_s2 cache");
+});
