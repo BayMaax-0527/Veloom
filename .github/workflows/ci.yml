@@ -6,6 +6,17 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      platform:
+        description: "Target platform(s) to run"
+        required: false
+        default: all
+        type: choice
+        options:
+          - all
+          - macos
+          - ubuntu
+          - windows
 
 permissions:
   contents: read
@@ -16,6 +27,7 @@ concurrency:
 
 jobs:
   verify-macos:
+    if: github.event_name != 'workflow_dispatch' || inputs.platform == 'all' || inputs.platform == 'macos'
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
@@ -46,10 +58,11 @@ jobs:
       - run: npm run test:audit
 
   verify-cross-platform:
+    if: github.event_name != 'workflow_dispatch' || inputs.platform != 'macos'
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-latest]
+        os: ${{ fromJson(github.event_name == 'workflow_dispatch' && inputs.platform == 'windows' && '["windows-latest"]' || github.event_name == 'workflow_dispatch' && inputs.platform == 'ubuntu' && '["ubuntu-latest"]' || '["windows-latest", "ubuntu-latest"]') }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4

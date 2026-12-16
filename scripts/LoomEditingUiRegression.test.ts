@@ -19,7 +19,7 @@ const renderer = `
     evidence:[{id:"proof",title:"内部原件",source:"workspace:p",origin:"id",version:"b1",quote:initial,when:"2026-12-10T02:05:00Z"}],
     proposals:[proposal],conclusion:"请内部复核",reasons:[],decisions:[],links:[],unknowns:[]};
   const root = createRoot(document.getElementById("app"));
-  const wait = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+  const wait = () => new Promise(resolve => setTimeout(() => requestAnimationFrame(() => requestAnimationFrame(() => resolve())), 0));
   const button = label => [...document.querySelectorAll("button")].find(b => b.textContent.trim() === label);
   const editor = () => document.querySelector('textarea[aria-label="待审正文"]');
   const text = () => document.body.innerText;
@@ -61,24 +61,37 @@ test(
         `
     window.exercise = async () => {
       const results = [];
-      function reachable(width, targets) {
+      function inspectTargets(width, targets) {
         const toolbar = document.querySelector(".lc-catalog");
-        return targets.every(e => {
+        const tb = toolbar?.getBoundingClientRect();
+        return targets.flatMap((e, idx) => {
           const b = e?.getBoundingClientRect();
-          return b && !e.disabled && b.width>=28 && b.x>=0 && b.right<=width+1 && b.bottom<=toolbar.getBoundingClientRect().bottom+1
-            && e.contains(document.elementFromPoint(b.x+b.width/2,b.y+b.height/2));
+          const hit = b ? document.elementFromPoint(b.x+b.width/2, b.y+b.height/2) : null;
+          const ok = !!(b && tb && !e.disabled && b.width>=28 && b.x>=0 && b.right<=width+1 && b.bottom<=tb.bottom+1 && e.contains(hit));
+          return ok ? [] : [{
+            idx,
+            label: e?.getAttribute?.("aria-label") || e?.textContent?.trim() || null,
+            disabled: !!e?.disabled,
+            rect: b ? [Math.round(b.x), Math.round(b.y), Math.round(b.width), Math.round(b.right), Math.round(b.bottom)] : null,
+            toolbar: tb ? [Math.round(tb.width), Math.round(tb.height), Math.round(tb.bottom), getComputedStyle(toolbar).flexWrap] : null,
+            hit: hit ? hit.tagName + "." + hit.className : null,
+          }];
         });
       }
       for (const width of [936,740,652,520,430]) {
         render(width,true,false,"matters");
         await wait();
         const risk = !!document.querySelector(".lc-matters")?.innerText.includes("可能含敏感信息");
-        const list = !button("更新脉络") && reachable(width, [button("全景"),button("事项1"),button("文档0"),
+        const listIssues = inspectTargets(width, [button("全景"),button("事项1"),button("文档0"),
           document.querySelector('[aria-label="搜索事项"]'), document.querySelector(".lc-export-button")]);
+        const list = !button("更新脉络") && listIssues.length === 0;
         render(width,true,false,"graph");
         await wait();
-        const overview = reachable(width, [button("更新脉络")]);
-        results.push({width, fits:list && overview, risk, list, overview});
+        const overviewIssues = inspectTargets(width, [button("更新脉络")]);
+        const overview = overviewIssues.length === 0;
+        const entry = {width, fits:list && overview, risk, list, overview};
+        if (!entry.fits) entry.issues = { hasUpdateOnList: !!button("更新脉络"), listIssues, overviewIssues };
+        results.push(entry);
       }
       return results;
     };
