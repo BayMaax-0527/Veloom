@@ -30,6 +30,7 @@ import {
 import {
   buildSynthesisBatches,
   buildSynthesisRequest,
+  SYNTHESIS_SCHEMA_VERSION,
   validateSynthesisOutput,
   type SynthesisBatch,
 } from "./NativeSynthesis.js";
@@ -269,6 +270,23 @@ export class Pipeline {
 
   private async synthesize() {
     const { db } = this.journal;
+    const storedS1Version = db.get<string>(
+      "SELECT value AS data FROM meta WHERE id=?",
+      "native_s1_schema_version"
+    );
+    if (!this.grant.recheck && storedS1Version !== SYNTHESIS_SCHEMA_VERSION) {
+      db.tx(() => {
+        this.guard("S1");
+        db.run(
+          `UPDATE blocks SET result=NULL,attempted=0
+           WHERE result IS NOT NULL
+             AND json_extract(result,'$.claims')='[]'
+             AND coalesce(json_extract(result,'$.schemaVersion'),'')!=?`,
+          SYNTHESIS_SCHEMA_VERSION
+        );
+        db.set("native_s1_schema_version", SYNTHESIS_SCHEMA_VERSION);
+      });
+    }
     const s1Ceiling = Math.floor(MAX_CALLS / 2);
     const initialBatches = buildSynthesisBatches(db, this.grant, s1Ceiling + 1, [...this.priority]);
     if (!initialBatches.length) return;
@@ -431,7 +449,7 @@ export class Pipeline {
     const ownerPreferences = activeOwnerPreferences(db, this.journal.now());
 
     const basisDigest = hash(
-      "native-s2-v2",
+      "native-s2-v3",
       this.grant.model,
       auth.engine,
       auth.selection.name,

@@ -23,6 +23,7 @@ import { confirmAction } from "./ConfirmDialog.js";
 import { afterDocumentSave, sameText, type DocumentText } from "./CoreDocumentMerge.js";
 import { taskOutputs } from "./LoomCatalogViews.js";
 import type { LoomCatalog, OpenLoomItem } from "./LoomCatalog.js";
+import { MarkdownBlocks } from "./MarkdownView.js";
 
 interface Props {
   doc: CoreDocument;
@@ -797,18 +798,8 @@ export function LoomWorkbenchV2DocDetail({
               }}
             />
           )}
-          <div className="lc-body">
-            {body.split("\n\n").map((block, i) => {
-              const [first, ...rest] = block.split("\n");
-              return first.startsWith("## ") ? (
-                <section key={i}>
-                  <h3>{first.slice(3)}</h3>
-                  {rest.join("\n")}
-                </section>
-              ) : (
-                <p key={i}>{block}</p>
-              );
-            })}
+          <div className="lc-body lc-memory">
+            <MarkdownBlocks content={body} passive />
           </div>
           {!library && !!doc.reasons.length && (
             <details>

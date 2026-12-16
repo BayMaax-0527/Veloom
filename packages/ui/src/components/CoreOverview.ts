@@ -28,9 +28,12 @@ export function isSensitiveMatter(doc: CoreDocument) {
 export function memoryExcerpt(body: string, size = 120) {
   const summary = body
     .slice(0, size * 3)
+    .replace(/^\s*\|?[-:\s|]+\|?\s*$/gm, " ")
     .replace(/^#{1,6}\s+/gm, "")
+    .replace(/^\s*(?:[-*•]\s+(?:\[[ xX]\]\s+)?|\d+[.)]\s+)/gm, "")
     .replace(/(\*\*|__|~~|\x60)(.+?)\1/g, "$2")
     .replace(/!?\[([^\]]+)\]\([^)]+\)/g, "$1")
+    .replace(/\|/g, " ")
     .replace(/\s+/g, " ")
     .trim();
   const chars = Array.from(summary);

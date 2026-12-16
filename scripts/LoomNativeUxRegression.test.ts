@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import type { Services } from "../packages/context-loom/src/core/Contracts.js";
 import {
   forgetInTransaction,
@@ -7,10 +9,12 @@ import {
   sourceImpact,
 } from "../packages/context-loom/src/core/Forget.js";
 import { activeOwnerPreferences, changeMemory } from "../packages/context-loom/src/core/Memory.js";
+import { SYNTHESIS_SCHEMA_VERSION } from "../packages/context-loom/src/core/NativeSynthesis.js";
 import { listTasks } from "../packages/context-loom/src/core/Tasks.js";
 import type { CoreState } from "../packages/shared/src/LoomCoreTypes.js";
 import { isSensitiveMatter } from "../packages/ui/src/components/CoreOverview.js";
 import { buildLoomCatalog } from "../packages/ui/src/components/LoomCatalog.js";
+import { MatterDetail } from "../packages/ui/src/components/LoomCatalogViews.js";
 import { projectLoomStars } from "../packages/ui/src/components/LoomStarProjection.js";
 import { setUp, task } from "./fixtures/CoreHarness.js";
 import { fixtureModel } from "./fixtures/CoreReplay.js";
@@ -406,4 +410,228 @@ test("3. Owner preferences saved via changeMemory flow natively into S2 ownerPre
   assert.equal(run2.status, "completed", JSON.stringify(run2.issues));
   assert.equal(seenS2Inputs.length, 2, "Adding a user preference must invalidate S2 cache");
   assert.deepEqual(seenS2Inputs[1]!.ownerPreferences, ["[偏好] 周报总结请先写结论，再分点列风险"]);
+});
+
+test("4. S1 Markdown sections, S2 concise brief & todo checklist notes, and MatterDetail Markdown/insights rendering work end-to-end", async (t) => {
+  const h = setUp(t, [workspace]);
+  h.set(
+    workspace,
+    original("# 云帆 2.3 上线周会\n12-22 灰度上线，12-18 封板。需陈澈确认合规脱敏规则。", "01 周会纪要.md"),
+    original(
+      "# 供应商对比\n年预算上限 18 万。星海云 19.6 万，极光智联 16.2 万，需确认峰值阶梯价。",
+      "02 供应商对比.md"
+    )
+  );
+
+  const service: Services = {
+    ...h.service,
+    async infer(req, signal) {
+      signal.throwIfAborted();
+      if (req.stage === "S1") {
+        const input = JSON.parse(req.input) as { origins: Array<{ id: string; file: string }> };
+        const o1 = input.origins.find((o) => o.file.includes("周会"))!;
+        const o2 = input.origins.find((o) => o.file.includes("供应商"))!;
+        return {
+          reported: fixtureModel,
+          tokens: 220,
+          text: JSON.stringify({
+            documents: [
+              {
+                title: "云帆 2.3 企业版上线",
+                topic: "云帆 2.3 上线",
+                group: "产品研发",
+                role: "matter",
+                sections: [
+                  {
+                    heading: "节奏与关键节点",
+                    markdown: "- **12-18**：代码封板并确认脱敏规则\n\n- **12-22**：灰度切流上线",
+                    kind: "fact",
+                    originIds: [o1.id],
+                    quote: "12-22 灰度上线，12-18 封板",
+                  },
+                  {
+                    heading: "供应商报价对比",
+                    markdown:
+                      "| 供应商 | 报价 | 关注点 |\n| --- | --- | --- |\n| 星海云 | 19.6万 | 超预算 |\n| 极光智联 | 16.2万 | 峰值阶梯价待书面确认 |",
+                    kind: "open",
+                    originIds: [o2.id],
+                    quote: "年预算上限 18 万",
+                  },
+                ],
+              },
+            ],
+            matters: [],
+            ignoredOrigins: [],
+          }),
+        };
+      }
+      const s2Input = JSON.parse(req.input) as {
+        documents: Array<{ paragraphs: Array<{ id: string }> }>;
+      };
+      const [p1, p2] = s2Input.documents[0]!.paragraphs.map((p) => p.id);
+      return {
+        reported: fixtureModel,
+        tokens: 240,
+        text: JSON.stringify({
+          matters: [
+            {
+              title: "云帆 2.3 上线与供应商定型",
+              topic: "云帆 2.3 上线",
+              group: "产品研发",
+              period: "2026-12",
+              status: "active",
+              participants: ["陈澈"],
+              paragraphIds: [p1!, p2!],
+              brief:
+                "距 12-18 封板仅剩 2 天：\n- **合规脱敏规则**待本人拍板\n- **供应商选型**卡在预算与峰值阶梯口径",
+              conclusion: "本周内需同步完成合规脱敏拍板与供应商锁价，保障 12-22 灰度窗口。",
+              unknowns: ["极光智联峰值 QPS 阶梯加价口径尚未书面确认"],
+              privacyRisk: "",
+              links: [],
+              insights: [
+                {
+                  kind: "risk",
+                  note: "若 12-18 封板前未锁死供应商与脱敏规则，将直接挤占 12-22 灰度窗口。",
+                  paragraphIds: [p1!, p2!],
+                },
+              ],
+              proposals: [
+                {
+                  kind: "todo",
+                  title: "确认脱敏规则并敲定供应商",
+                  why: "两项均卡在 12-18 封板前，否则影响 12-22 灰度上线。",
+                  due: "2026-12-18",
+                  priority: "high",
+                  paragraphIds: [p1!, p2!],
+                  privacyRisk: "",
+                  notes: "- 确认操作日志邮箱脱敏位数并同步后端\n- 确认极光智联峰值阶梯价并走采购审批",
+                },
+              ],
+            },
+          ],
+        }),
+      };
+    },
+  };
+
+  const run = await h.run(service);
+  assert.equal(run.status, "completed", JSON.stringify(run.issues));
+
+  const lib = h.docs.library();
+  assert.equal(lib.length, 1);
+  assert.equal(lib[0]!.paragraphs.length, 2);
+  // Section formatting guarantees heading prefix + NO internal \n\n (preserves ParagraphEdits 3-way merge!)
+  assert.ok(lib[0]!.paragraphs[0]!.text.startsWith("## 节奏与关键节点\n"));
+  assert.equal(lib[0]!.paragraphs[0]!.text.includes("\n\n"), false);
+  assert.ok(lib[0]!.paragraphs[1]!.text.includes("| 星海云 | 19.6万 |"));
+
+  // Todo preserves concise Markdown execution notes while keeping state='pending' (pure AI reminder)
+  const matters = h.docs.list();
+  const proposal = matters[0]!.proposals[0]!;
+  assert.equal(proposal.kind, "todo");
+  assert.equal(proposal.state, "pending");
+  assert.match(proposal.body, /确认操作日志邮箱脱敏位数/);
+
+  // MatterDetail renders Markdown brief, core judgment, insights, AND grouped 待核实 list!
+  const coreState = {
+    options: {
+      enabled: true,
+      revision: h.db.auth.revision,
+      selection: h.db.auth.selection,
+      sources: [
+        {
+          source: workspace.source,
+          label: workspace.label,
+          category: workspace.category,
+          domain: workspace.domain,
+          paused: false,
+          localOnly: false,
+        },
+      ],
+    },
+    coverage: h.journal.coverage(),
+    documents: matters,
+    library: lib,
+    matters: h.docs.tracked(),
+    actions: listTasks(h.journal, matters),
+  } as unknown as CoreState;
+  const catalog = buildLoomCatalog(coreState);
+  const tracked = h.docs.tracked()[0]!;
+  const html = renderToStaticMarkup(createElement(MatterDetail, { catalog, matter: tracked, open() {} }));
+  assert.match(html, /核心判断/);
+  assert.match(html, /<strong>合规脱敏规则<\/strong>/);
+  assert.match(html, /<b>风险<\/b>/);
+  assert.match(html, /挤占 12-22 灰度窗口/);
+  assert.match(html, /<h3>待核实<\/h3>.*<li>极光智联峰值 QPS 阶梯加价口径尚未书面确认<\/li>/s);
+});
+
+test("5. Upgrading SYNTHESIS_SCHEMA_VERSION automatically refreshes legacy native-s1-v1 blocks once while preserving human edits", async (t) => {
+  const h = setUp(t, [workspace]);
+  h.set(workspace, original("# 项目概览\n核心里程碑为 12-31 交付。", "overview.md"));
+
+  let s1Calls = 0;
+  const service: Services = {
+    ...h.service,
+    async infer(req, signal) {
+      signal.throwIfAborted();
+      if (req.stage === "S1") {
+        s1Calls += 1;
+        const input = JSON.parse(req.input) as { origins: Array<{ id: string }> };
+        return {
+          reported: fixtureModel,
+          tokens: 100,
+          text: JSON.stringify({
+            documents: [
+              {
+                title: "项目概览",
+                topic: "项目概览",
+                group: "",
+                role: "matter",
+                sections: [
+                  {
+                    heading: "里程碑",
+                    markdown: `- 第 ${s1Calls} 次整理：12-31 交付`,
+                    kind: "fact",
+                    originIds: [input.origins[0]!.id],
+                    quote: "核心里程碑为 12-31 交付。",
+                  },
+                ],
+              },
+            ],
+            matters: [],
+            ignoredOrigins: [],
+          }),
+        };
+      }
+      return { reported: fixtureModel, tokens: 60, text: JSON.stringify({ matters: [] }) };
+    },
+  };
+
+  assert.equal((await h.run(service)).status, "completed");
+  assert.equal(s1Calls, 1);
+
+  // User adds a handwritten note, then simulate a pre-upgrade DB (legacy v1 block without schemaVersion)
+  const docBefore = h.docs.library()[0]!;
+  const handNote = "【本人备注】优先保核心功能交付。";
+  h.docs.change("edit", {
+    ...task(docBefore.id, docBefore.revision),
+    title: docBefore.title,
+    body: `${docBefore.body}\n\n${handNote}`,
+  });
+  h.db.run("UPDATE blocks SET result=json_remove(result,'$.schemaVersion') WHERE result IS NOT NULL");
+  h.db.run("DELETE FROM meta WHERE id='native_s1_schema_version'");
+
+  // Next run detects schema version upgrade -> re-runs S1 once while keeping user note intact
+  h.advance(10_000);
+  assert.equal((await h.run(service)).status, "completed");
+  assert.equal(s1Calls, 2);
+  assert.equal(h.db.meta<string>("native_s1_schema_version"), SYNTHESIS_SCHEMA_VERSION);
+  const docAfter = h.docs.library()[0]!;
+  assert.ok(docAfter.paragraphs.some((p) => !p.human && p.text.includes("第 2 次整理")));
+  assert.ok(docAfter.paragraphs.some((p) => p.human && p.text === handNote));
+
+  // Immediate replay must NOT re-run S1 again
+  h.advance(10_000);
+  assert.equal((await h.run(service)).status, "completed");
+  assert.equal(s1Calls, 2, "Replay after upgrade must not trigger extra S1 calls");
 });
