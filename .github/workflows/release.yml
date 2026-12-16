@@ -32,6 +32,8 @@ jobs:
         shell: bash
         run: node -e 'const fs=require("node:fs"),p=require("node:path");fs.appendFileSync(process.env.GITHUB_ENV,`VELOOM_TRASH_DIR=${p.join(process.env.RUNNER_TEMP,"veloom-release-trash")}\n`);'
       - run: npm ci
+      - name: Install Electron runtime binary
+        run: node node_modules/electron/install.js
       - run: npm run check:rules
       - run: npm run check:supply-chain
       - run: npm run format:check
@@ -88,6 +90,8 @@ jobs:
         shell: bash
         run: node -e 'const fs=require("node:fs"),p=require("node:path");fs.appendFileSync(process.env.GITHUB_ENV,`VELOOM_TRASH_DIR=${p.join(process.env.RUNNER_TEMP,"veloom-release-trash")}\n`);'
       - run: npm ci
+      - name: Install Electron runtime binary
+        run: node node_modules/electron/install.js
       - name: Release preflight (${{ matrix.target }})
         shell: bash
         run: |
