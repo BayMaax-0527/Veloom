@@ -36,8 +36,10 @@ export function geminiThinkingConfig(modelId: string, choice: string | null): Th
     return budget === undefined ? undefined : { thinkingBudget: budget };
   }
   // Compatible gateways can expose custom model aliases and declare their own supported levels.
+  // Future Gemini generations (4+) default to thinkingLevel support; legacy 1.x / 2.0 models do not.
+  const futureGeminiThinking = /^gemini-(?:[4-9]|[1-9]\d)(?:[-.]|$)/.test(model);
   const levels = model.startsWith("gemini-")
-    ? (nativeLevels.get(model) ?? withMinimal)
+    ? (nativeLevels.get(model) ?? (futureGeminiThinking ? withMinimal : undefined))
     : ["minimal", ...withExtraHigh];
   return levels?.includes(level) ? { thinkingLevel: level.toUpperCase() } : undefined;
 }

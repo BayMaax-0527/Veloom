@@ -144,7 +144,11 @@ async function fixture(root: string, bundle: URL, run: (context: Fixture) => Pro
     );
     assert.equal(req.headers["x-reader-" + target], "placeholder-header-" + target);
     assert.equal(body.reasoning_effort, efforts[target]);
-    assert.equal(body.stream, false);
+    const expectStream = efforts[target] === "high";
+    assert.equal(body.stream, expectStream);
+    if (expectStream) {
+      assert.deepEqual(body.stream_options, { include_usage: true });
+    }
     assert.ok(!body.tools && !body.functions);
     assert.deepEqual(
       body.messages.map((m: { role: string }) => m.role),
@@ -175,6 +179,29 @@ async function fixture(root: string, bundle: URL, run: (context: Fixture) => Pro
       reply(reported = body.model) {
         assert.equal(entry.status, "held");
         entry.status = "answered";
+        const content = JSON.stringify(replay({ stage, input }));
+        if (body.stream) {
+          res.writeHead(200, { "content-type": "text/event-stream; charset=utf-8" });
+          const chunks = [
+            `data: ${JSON.stringify({
+              model: reported,
+              choices: [{ delta: { role: "assistant", reasoning_content: "高强度推演中" } }],
+            })}`,
+            `data: ${JSON.stringify({
+              model: reported,
+              choices: [{ delta: { content }, finish_reason: "stop" }],
+            })}`,
+            `data: ${JSON.stringify({
+              model: reported,
+              choices: [],
+              usage: { prompt_tokens: 10, completion_tokens: 2, total_tokens: 12 },
+            })}`,
+            "data: [DONE]",
+            "",
+          ];
+          res.end(chunks.join("\n\n"));
+          return;
+        }
         res.writeHead(200, { "content-type": "application/json" });
         res.end(
           JSON.stringify({
@@ -183,7 +210,7 @@ async function fixture(root: string, bundle: URL, run: (context: Fixture) => Pro
             choices: [
               {
                 finish_reason: "stop",
-                message: { role: "assistant", content: JSON.stringify(replay({ stage, input })) },
+                message: { role: "assistant", content },
               },
             ],
           })

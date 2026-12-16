@@ -169,6 +169,8 @@ function snapSubstringWithWhitespace(haystack: string, needle: string): string |
   const proj = buildWhitespaceProjection(haystack);
   const idx = proj.text.indexOf(trimmed);
   if (idx < 0) return null;
+  // Never snap ambiguously to the first occurrence when whitespace-normalized text matches multiple locations.
+  if (proj.text.indexOf(trimmed, idx + 1) >= 0) return null;
   const origStart = proj.starts[idx];
   const origEnd = proj.ends[idx + trimmed.length - 1];
   if (origStart === undefined || origEnd === undefined) return null;

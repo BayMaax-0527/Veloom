@@ -510,7 +510,7 @@ export class ReadSession {
         visual:
           mode === "vision" && !b.localOnly && routeSupportsVision
             ? async (jpeg, part) => {
-                check(++this.visionCalls <= 16, "本轮识图调用已达上限");
+                check(++this.visionCalls <= 4, "本轮识图调用已达上限");
                 const response = await this.complete(visionRequest(b.source), part, jpeg, false, b.source);
                 await this.revalidate(part);
                 return visionText(response);
@@ -689,7 +689,7 @@ export class ReadSession {
     skipPreRevalidate = false,
     s0Source?: string
   ) {
-    check(++this.totalCalls <= PIPELINE_MAX_CALLS + 16, "已达到单轮模型调用上限");
+    check(++this.totalCalls <= PIPELINE_MAX_CALLS, "已达到单轮模型调用上限");
     const { stage, source } = request;
     const { rt, access, token } = this;
     const route =

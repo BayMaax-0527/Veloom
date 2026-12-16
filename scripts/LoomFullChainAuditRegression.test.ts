@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import net from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -7,6 +7,7 @@ import { Duplex } from "node:stream";
 import test, { type TestContext } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { build } from "esbuild";
+import { moveToSystemTrash } from "../packages/shared/src/SafeTrash.js";
 import { geminiThinkingConfig } from "../packages/acp-gateway/src/GeminiThinking.js";
 import {
   emptySelection,
@@ -59,7 +60,9 @@ const HTTPS_SCHEME = "https://";
 
 function makeTempDir(t: TestContext, prefix: string): string {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), prefix)));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  t.after(async () => {
+    await moveToSystemTrash(dir).catch(() => {});
+  });
   return dir;
 }
 
@@ -321,7 +324,15 @@ test("2. Reactive OpenAI max_tokens unlock, SSE stream aggregation & 504 stream 
   ]) {
     assert.equal(isTrustedLocalOrLanHttpHost(okHost), true, okHost);
   }
-  for (const badHost of ["8.8.8.8", "172.32.0.1", "100.128.0.1", "remote-host.invalid", ".local"]) {
+  for (const badHost of [
+    "8.8.8.8",
+    "172.32.0.1",
+    "100.128.0.1",
+    "169.254.169.254",
+    "[fe80::1]",
+    "remote-host.invalid",
+    ".local",
+  ]) {
     assert.equal(isTrustedLocalOrLanHttpHost(badHost), false, badHost);
   }
   assert.doesNotThrow(() =>
@@ -676,7 +687,7 @@ test("4. S1 whitespace-normalized quote snapping & duplicate-quote context disam
   assert.ok(isolatedJudgment.reasons.some((r) => r.includes("已跳过未通过依据校验的附属行动建议")));
 });
 
-test("5. Soft lease checkpointing + Pulse background backlog continuation + IMAP standard Sent fallback + >256KB text excerpt + active CoreWorker auto-cancel", async (t) => {
+test("5. Soft lease checkpointing + Pulse background backlog continuation + strict Sent/256KB/active-run fail-closed contracts", async (t) => {
   const root = makeTempDir(t, "veloom-soft-lease-");
   const db = new CoreDatabase(root);
   t.after(() => db.close());
@@ -806,12 +817,15 @@ test("5. Soft lease checkpointing + Pulse background backlog continuation + IMAP
     domainScope: "work",
   };
   const sentBind = mailBinding(mailAcc, "sent");
-  const sentPages = [];
-  for await (const pg of readMailbox(mailAcc, sentBind, noon, new AbortController().signal)) {
-    sentPages.push(pg);
-  }
-  assert.equal(sentPages.length, 1);
-  assert.equal(sentPages[0]!.complete, true);
+  // Strict RFC 6154 SPECIAL-USE contract: a plain "Sent Items" folder without \Sent flag must be refused.
+  await assert.rejects(
+    (async () => {
+      for await (const _pg of readMailbox(mailAcc, sentBind, noon, new AbortController().signal)) {
+        // should reject before yielding
+      }
+    })(),
+    /未明确标识/
+  );
 
   const projDir = makeTempDir(t, "veloom-large-md-");
   const largeMdPath = join(projDir, "architecture-log.md");
@@ -833,18 +847,15 @@ test("5. Soft lease checkpointing + Pulse background backlog continuation + IMAP
   )) {
     wsPages.push(pg);
   }
-  assert.equal(wsPages[0]!.items.length, 1);
-  const excerpted = wsPages[0]!.items[0]!;
-  assert.ok(excerpted.text.length <= 256_000);
-  assert.ok(excerpted.text.includes("预算核定为320万元"));
-  assert.ok(excerpted.text.includes("陈澈需周五前完成最终复核"));
-  assert.ok(wsPages[0]!.gaps.some((g) => g.includes("已截取首尾关键段落")));
-  assert.equal(
-    workspaceFileStamp({ dev: 1, ino: 2, size: 100, mtimeMs: 1000 }),
-    workspaceFileStamp({ dev: 1, ino: 2, size: 100, mtimeMs: 1000 })
+  // Strict 256KB contract: oversized text files are skipped with an explicit gap notice and ctimeMs stays part of stamp.
+  assert.equal(wsPages[0]!.items.length, 0);
+  assert.ok(wsPages[0]!.gaps.some((g) => g.includes("文件过大")));
+  assert.notEqual(
+    workspaceFileStamp({ dev: 1, ino: 2, size: 100, mtimeMs: 1000, ctimeMs: 1000 }),
+    workspaceFileStamp({ dev: 1, ino: 2, size: 100, mtimeMs: 1000, ctimeMs: 2000 })
   );
 
-  const workerDir = makeTempDir(t, "veloom-worker-autocancel-");
+  const workerDir = makeTempDir(t, "veloom-worker-failclosed-");
   const outfile = join(workerDir, "CoreWorker.cjs");
   await build({
     entryPoints: [fileURLToPath(new URL("../apps/desktop/src/CoreWorker.ts", import.meta.url))],
@@ -891,8 +902,11 @@ test("5. Soft lease checkpointing + Pulse background backlog continuation + IMAP
   const activeBegin = client.call("begin", "tok-1", fixtureModel, authed.revision, { trigger: "manual" });
   await readStarted;
 
-  const restoreMsg = await client.call("restore", backupSnap);
-  assert.match(restoreMsg, /已恢复备份中的记忆/);
+  // Strict fail-closed contract: restore while a run is active refuses until explicitly cancelled.
+  await assert.rejects(client.call("restore", backupSnap), /停止/);
+  await client.call("cancel");
   const finishedBegin = await activeBegin;
   assert.equal(finishedBegin.status, "cancelled");
+  const restoreMsg = await client.call("restore", backupSnap);
+  assert.match(restoreMsg, /已恢复备份中的记忆/);
 });

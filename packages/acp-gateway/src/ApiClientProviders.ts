@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { modelSupportsVision, resolveModelContextWindow } from "../../shared/src/ModelRegistry.js";
 import type { UsageInfo } from "../../shared/src/Types.js";
+import { isContextOverflowError } from "./ApiClientRetry.js";
 import { fetchWithResilience } from "./LlmResilience.js";
 import { geminiThinkingConfig } from "./GeminiThinking.js";
 import {
@@ -477,7 +478,7 @@ export async function runAnthropicTurn(options: RunApiTurnOptions): Promise<{ st
     let res = await sendAnthropic();
     if (res.status === 400 && typeof body.max_tokens === "number") {
       const errDetail = await readErrorBody(res);
-      if (/max_tokens/i.test(errDetail)) {
+      if (!isContextOverflowError(errDetail) && /max_tokens/i.test(errDetail)) {
         const matched =
           errDetail.match(
             /(?:<=|at most|maximum(?:\s+allowed)?(?:\s+is)?|limit(?:\s+of)?)\s*:?\s*(\d{4,6})/i

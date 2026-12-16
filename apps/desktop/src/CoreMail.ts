@@ -245,18 +245,11 @@ export async function* readMailbox(
       const list = await command('LIST "" "*"', "无法核实已发送目录");
       const special = list.lines.filter((line) => /^\* LIST \([^)]*\\Sent(?:\s|\))/i.test(line));
       check(special.length <= 1, "存在多个已发送目录");
-      if (special.length === 1) {
-        const match = special[0]?.match(/(?:\s"([^"]+)"|\s([^\s"]+))$/);
-        check(match && (match[1] || match[2]), "无法解析已发送目录");
-        folder = match[1] || match[2];
-      } else {
-        // Fallback for IMAP servers that omit RFC 6154 SPECIAL-USE \Sent flags in LIST responses:
-        // accept a single unambiguous standard Sent folder name among selectable mailboxes.
-        const fallbackFolders = parseStandardSentFolders(list.lines);
-        check(fallbackFolders.length <= 1, "存在多个已发送目录");
-        check(fallbackFolders.length === 1, "服务器未明确标识已发送目录");
-        folder = fallbackFolders[0]!;
-      }
+      // A successful EXAMINE of an arbitrary folder named Sent does not prove it stores sent messages.
+      check(special.length === 1, "服务器未明确标识已发送目录");
+      const match = special[0]?.match(/(?:\s"([^"]+)"|\s([^\s"]+))$/);
+      check(match && (match[1] || match[2]), "无法解析已发送目录");
+      folder = match[1] || match[2];
       check(!/^(INBOX|Drafts|Trash)$/i.test(folder), "已发送目录无法确认");
     }
     const selected = await command("EXAMINE " + imapQuote(folder), "无法只读打开" + binding.label);
@@ -395,31 +388,4 @@ export async function* readMailbox(
     signal.removeEventListener("abort", abort);
     socket.close();
   }
-}
-
-const STANDARD_SENT_FOLDER_NAMES = new Set([
-  "sent",
-  "sent items",
-  "sent messages",
-  "sent mail",
-  "已发送",
-  "已发送邮件",
-]);
-
-function parseStandardSentFolders(lines: readonly string[]): string[] {
-  const matched: string[] = [];
-  for (const line of lines) {
-    const m = line.match(/^\* LIST \(([^)]*)\)\s+(?:"[^"]*"|NIL)\s+(?:"([^"]+)"|([^\s"]+))$/i);
-    if (!m) continue;
-    const flags = m[1] ?? "";
-    if (/\\(?:Noselect|NonExistent|Trash|Drafts|Junk|Archive|All)\b/i.test(flags)) continue;
-    const rawName = (m[2] ?? m[3] ?? "").trim();
-    if (!rawName) continue;
-    const lower = rawName.toLowerCase();
-    const leaf = lower.startsWith("inbox.") || lower.startsWith("inbox/") ? lower.slice(6) : lower;
-    if (STANDARD_SENT_FOLDER_NAMES.has(lower) || STANDARD_SENT_FOLDER_NAMES.has(leaf)) {
-      if (!matched.includes(rawName)) matched.push(rawName);
-    }
-  }
-  return matched;
 }
