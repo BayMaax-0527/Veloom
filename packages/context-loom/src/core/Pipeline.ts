@@ -456,7 +456,7 @@ export class Pipeline {
     );
 
     const basisDigest = hash(
-      "native-s2-v4",
+      "native-s2-v5",
       this.grant.model,
       auth.engine,
       auth.selection.name,
