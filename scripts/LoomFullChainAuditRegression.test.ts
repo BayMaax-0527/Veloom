@@ -13,28 +13,15 @@ import {
   emptySelection,
   hash,
   iso,
-  key,
   matchesReportedModel,
-  originalKey,
   type Request,
   type Services,
-  type StoredOriginal,
 } from "../packages/context-loom/src/core/Contracts.js";
 import { CoreDatabase } from "../packages/context-loom/src/core/Database.js";
-import {
-  acceptBlocks,
-  verifiedBlock,
-  type BlockResult,
-  type Claim,
-  type Observation,
-} from "../packages/context-loom/src/core/Evidence.js";
 import { Journal } from "../packages/context-loom/src/core/Journal.js";
-import type { LibraryDraft } from "../packages/context-loom/src/core/LibraryDraft.js";
-import { completeParagraphs } from "../packages/context-loom/src/core/LibraryMeaning.js";
-import type { StoredClaim } from "../packages/context-loom/src/core/LibraryStorage.js";
+import { anchorQuote } from "../packages/context-loom/src/core/NativeAnchor.js";
 import { Pipeline } from "../packages/context-loom/src/core/Pipeline.js";
 import { controlPulse } from "../packages/context-loom/src/core/Pulse.js";
-import { judge, type Analysis, type Context } from "../packages/context-loom/src/core/Reasoning.js";
 import { makeSnapshot } from "../packages/context-loom/src/core/Snapshot.js";
 import { coreApiTarget, isTrustedLocalOrLanHttpHost } from "../apps/desktop/src/CoreEngineEndpoint.js";
 import {
@@ -144,7 +131,7 @@ test("1. Zero-whitelist model verification accepts custom endpoint IDs, aliases 
     async infer(req, signal) {
       const base = await h.service.infer(req, signal);
       if (req.stage === "S1") {
-        const withTrailingComma = base.text.replace(/\}\]\}$/, ",}] }");
+        const withTrailingComma = base.text.replace(/\}\s*$/, ", }");
         return {
           ...base,
           text:
@@ -392,84 +379,22 @@ test("3. allowUnpricedBackground unblocks unpriced automatic Loom runs while kee
   }
 });
 
-test("4. S1 whitespace-normalized quote snapping & duplicate-quote context disambiguation, S2 per-unit batch isolation & truncation compaction, and S3 per-action isolation", async (t) => {
-  const h = setUp(t, [workspace]);
+test("4. NativeAnchor whitespace-normalized quote snapping & exact slice invariant, plus S2 reactive compaction on output truncation", async (t) => {
   const tableDoc = [
     "运营组 2026年四季度 园区改造台账",
     "【东区管网项目】负责人：李明。预算状态：50万元待复核。",
     "【西区绿化项目】负责人：王芳。预算状态：50万元待复核。",
   ].join("\r\n");
-  h.set(workspace, original(tableDoc, "table.md"));
-  const grant = h.journal.start(fixtureModel, h.db.auth.revision);
-  for await (const pg of h.service.read(workspace, {
-    cursor: "",
-    until: grant.asOf,
-    signal: new AbortController().signal,
-    known: [],
-  })) {
-    h.journal.receive(grant, pg, new Set(), "");
-  }
-  h.journal.advance(grant, "S1");
-  const rawBlockRow = h.db.sql.prepare("SELECT id, parent, offset FROM blocks LIMIT 1").get() as {
-    id: string;
-    parent: string;
-    offset: number;
-  };
-  const storedOrig = h.db.get<StoredOriginal>("SELECT data FROM originals WHERE id=?", rawBlockRow.parent)!;
-  const block = {
-    id: rawBlockRow.id,
-    evidence: storedOrig,
-    offset: rawBlockRow.offset,
-    content: storedOrig.text,
-  };
-  const accepted = acceptBlocks(
-    h.journal,
-    grant,
-    [block],
-    {
-      results: [
-        {
-          block: 1,
-          status: "facts",
-          reason: "",
-          claims: [
-            {
-              topic: "园区改造台账",
-              period: "2026年四季度",
-              group: "运营组",
-              subject: "李明",
-              attribute: "东区负责人",
-              value: "李明",
-              kind: "fact",
-              quote: "运营组  2026年四季度\n园区改造台账\n【东区管网项目】负责人：李明。",
-              effective: "",
-            },
-            {
-              topic: "园区改造台账",
-              period: "2026年四季度",
-              group: "运营组",
-              subject: "",
-              attribute: "西区绿化项目预算",
-              value: "50万元",
-              kind: "open",
-              quote: "预算状态：50万元待复核。",
-              effective: "",
-            },
-          ],
-        },
-      ],
-    },
-    "a".repeat(64)
-  );
-  assert.equal(accepted.pending.length, 0, accepted.error);
-  const savedBlockResult = JSON.parse(
-    String(h.db.sql.prepare("SELECT result FROM blocks WHERE id=?").get(block.id)?.result)
-  ) as BlockResult;
-  assert.equal(verifiedBlock(block, savedBlockResult), true);
-  assert.ok(savedBlockResult.claims[0]!.quote.includes("\r\n"));
-  assert.ok(savedBlockResult.claims[1]!.start > tableDoc.indexOf("西区绿化项目"));
 
-  // S2 Pipeline.cached() also compacts reactively when output truncates ("模型输出截断")
+  const snapped = anchorQuote(tableDoc, "运营组  2026年四季度\n园区改造台账\n【东区管网项目】负责人：李明。");
+  assert.equal(tableDoc.slice(snapped.start, snapped.end), snapped.quote);
+  assert.ok(snapped.quote.includes("\r\n"));
+
+  const paraphrased = anchorQuote(tableDoc, "西区绿化项目的王芳负责50万元预算复核");
+  assert.equal(tableDoc.slice(paraphrased.start, paraphrased.end), paraphrased.quote);
+  assert.ok(paraphrased.start >= tableDoc.indexOf("【西区绿化项目】"));
+
+  // S2 consolidated reasoning compacts reactively when output truncates ("模型输出截断")
   const hCompact = setUp(t, [workspace]);
   const bigDocs = Array.from({ length: 12 }, (_, idx) => {
     const day = String(1 + (idx % 7)).padStart(2, "0");
@@ -488,7 +413,10 @@ test("4. S1 whitespace-normalized quote snapping & duplicate-quote context disam
   const compactRun = await hCompact.run({
     ...hCompact.service,
     async infer(req, sig) {
-      if (req.stage === "S2" && Array.isArray((JSON.parse(req.input) as { facts?: unknown[] }).facts)) {
+      if (
+        req.stage === "S2" &&
+        Array.isArray((JSON.parse(req.input) as { documents?: unknown[] }).documents)
+      ) {
         s2Lengths.push(req.input.length);
         if (s2Lengths.length === 1) {
           return { reported: fixtureModel, text: "", rejected: "模型输出截断，请限制关系数量和摘要篇幅" };
@@ -499,192 +427,6 @@ test("4. S1 whitespace-normalized quote snapping & duplicate-quote context disam
   });
   assert.equal(compactRun.status, "completed", JSON.stringify(compactRun.issues));
   assert.ok(s2Lengths.length >= 2 && s2Lengths[1]! < s2Lengths[0]!);
-
-  // completeParagraphs splits multi-unit batch on validation error so good siblings succeed
-  const proof = new Map<string, StoredClaim>();
-  const originals = new Map<string, StoredOriginal>();
-  const parts: LibraryDraft["parts"] = [];
-  for (let i = 1; i <= 3; i += 1) {
-    const refId = `iso-ref-${i}`;
-    const origId = `iso-orig-${i}`;
-    const quote = `2026年四季度模块${i}仅在完成联调并且安全验收通过时才拨付${i * 10}万元，除非另行通知。`;
-    originals.set(origId, {
-      id: origId,
-      source: workspace.source,
-      object: `m${i}.md`,
-      origin: origId,
-      version: "v1",
-      locator: `m${i}.md`,
-      title: `m${i}.md`,
-      when: `2026-12-0${i}T04:00:00.000Z`,
-      actor: "tester",
-      text: quote,
-      collected: noon,
-      account: workspace.account,
-      domain: "work",
-      category: "workspace",
-    });
-    proof.set(refId, {
-      authority: workspace.source,
-      physical: workspace.source,
-      label: { id: `rec-${i}`, domain: "work", group: "运营组", topic: `模块${i}`, period: "2026年四季度" },
-      evidence: {
-        id: refId,
-        source: workspace.source,
-        locator: `m${i}.md`,
-        version: "v1",
-        origin: origId,
-        when: `2026-12-0${i}T04:00:00.000Z`,
-        actor: "tester",
-        title: `m${i}.md`,
-        quote,
-        start: 0,
-        end: quote.length,
-        positions: [`m${i}.md`],
-        type: "fact",
-        subject: `模块${i}`,
-        attribute: "拨付条件",
-        value: `${i * 10}万元`,
-        effective: "",
-      },
-    });
-    parts.push({
-      key: `part-${i}`,
-      topic: `模块${i}`,
-      period: "2026年四季度",
-      refs: [{ record: `rec-${i}`, ref: refId }],
-      text: "",
-      needsSynthesis: true,
-    });
-  }
-  const draft: LibraryDraft = { slot: "iso-slot", title: "隔离测试", role: "matter", priority: 1, parts };
-  const batchSizes: number[] = [];
-  await assert.rejects(
-    completeParagraphs(
-      [draft],
-      workspace,
-      proof,
-      [workspace],
-      async (_name, request, verify) => {
-        const parsed = JSON.parse(request.input) as {
-          units: Array<{ unit: number; facts: Array<{ topic: string; value: string }> }>;
-        };
-        batchSizes.push(parsed.units.length);
-        return verify({
-          paragraphs: parsed.units.map((u) => ({
-            unit: u.unit,
-            text:
-              u.facts[0]!.topic === "模块3"
-                ? "模块3满足联调且安全验收通过时拨付999万元。"
-                : `${u.facts[0]!.topic}只有在完成联调且安全验收通过的前提下才予以拨付${u.facts[0]!.value}，除非另行通知。`,
-          })),
-        });
-      },
-      () => {},
-      originals
-    ),
-    /数字|漏掉/
-  );
-  assert.deepEqual(batchSizes, [3, 2, 1]);
-  assert.equal(draft.parts[0]!.needsSynthesis, undefined);
-  assert.equal(draft.parts[1]!.needsSynthesis, undefined);
-  assert.equal(draft.parts[2]!.needsSynthesis, true);
-
-  // S3 judge() isolates 1 invalid secondary action while preserving verified conclusion & valid sibling action
-  const makeObs = (idx: number, quote: string, value: string): Observation => {
-    const o: StoredOriginal = {
-      ...original(quote, `req${idx}.md`),
-      ...workspace,
-      collected: noon,
-      id: `orig-j-${idx}`,
-    };
-    const claim: Claim = {
-      topic: "双项任务",
-      period: "2026年四季度",
-      group: "运营组",
-      subject: owner.name,
-      attribute: "审批",
-      value,
-      kind: "request",
-      quote,
-      effective: "",
-      start: 0,
-      end: quote.length,
-    };
-    const vid = key(originalKey(o), 0, quote.length, owner.name, value, "审批");
-    return {
-      original: o,
-      claim,
-      alternatives: [o.id],
-      view: {
-        ...claim,
-        id: vid,
-        origin: o.id,
-        source: workspace.source,
-        type: "request",
-        version: o.version,
-        actor: "",
-        when: noon,
-        title: o.title,
-        locator: o.locator,
-        positions: [o.locator],
-      },
-    };
-  };
-  const f1 = makeObs(1, "陈澈，请周五前编制双项任务总体执行方案。", "编制双项任务总体执行方案");
-  const f2 = makeObs(2, "陈澈，请现场核对机房资产标签。", "现场核对机房资产标签");
-  const ctx: Context = {
-    matter: { id: key("dual"), topic: "双项任务", period: "2026年四季度", group: "运营组", facts: [f1, f2] },
-    me: owner,
-    at: noon,
-    decisions: [],
-    rulings: [],
-    notes: [],
-    coverage: [],
-  };
-  const analysis: Analysis = {
-    summary: "存在两项待办请求。",
-    support: [f1.view.id, f2.view.id],
-    links: [],
-    unknowns: [],
-    calculations: [],
-  };
-  const isolatedJudgment = judge(ctx, analysis, {
-    conclusion: "需编制双项任务总体执行方案并核对机房资产标签。",
-    refs: [1, 2],
-    reasons: [],
-    actions: [
-      {
-        kind: "plan",
-        title: "编制双项任务总体执行方案",
-        why: "需周五前拿出总体执行方案。",
-        request: 1,
-        refs: [1],
-        target: 0,
-        due: "周五前",
-        priority: "high",
-        options: [],
-        cost: "high",
-        risk: "",
-      },
-      {
-        kind: "todo",
-        title: "现场核对机房资产标签",
-        why: "需现场核对机房资产标签。",
-        request: 2,
-        refs: [2],
-        target: 0,
-        due: "下周日",
-        priority: "normal",
-        options: [],
-        cost: "low",
-        risk: "",
-      },
-    ],
-  });
-  assert.equal(isolatedJudgment.candidates.length, 1);
-  assert.equal(isolatedJudgment.candidates[0]!.title, "编制双项任务总体执行方案");
-  assert.ok(isolatedJudgment.reasons.some((r) => r.includes("已跳过未通过依据校验的附属行动建议")));
 });
 
 test("5. Soft lease checkpointing + Pulse background backlog continuation + strict Sent/256KB/active-run fail-closed contracts", async (t) => {

@@ -1,14 +1,7 @@
-import { check } from "./Contracts.js";
 import type { Observation } from "./Evidence.js";
-import { requested } from "./Obligations.js";
-import type { Context } from "./Reasoning.js";
 
-export type Progress = {
-  focus: string;
-  status: "已补交" | "已提交" | "已澄清" | "提交情况待核对" | "澄清情况待核对";
-};
 type Purpose = "催交" | "澄清";
-type WorkScope = Pick<Context["matter"], "group" | "period" | "topic">;
+type WorkScope = { group: string; period: string; topic: string };
 type CorrectionScope = WorkScope & { focus: string; purpose?: string; proof: string };
 const clean = (text: string) => text.normalize("NFKC").replace(/[\s*#]/gu, "");
 const uncertain =
@@ -79,7 +72,7 @@ function parse(line: string, focus: string) {
     object,
     before: match[1],
     purpose: (clarifying ? "澄清" : "催交") as Purpose,
-    status: (clarifying ? "已澄清" : /^补/.test(action) ? "已补交" : "已提交") as Progress["status"],
+    status: clarifying ? "已澄清" : /^补/.test(action) ? "已补交" : "已提交",
   };
 }
 
@@ -166,144 +159,4 @@ function possible(text: string) {
     if (line && !uncertain.test(line)) items.push(line);
   }
   return items;
-}
-
-/** Only a dated, explicit rejection of this department's own submission
- * can supersede its receipt. Reopening collection additionally requires a
- * resubmission instruction. A return alone says nothing about who acts next. */
-export function returnedMaterial(ctx: Context, f: Observation, focus: string) {
-  const { topic, group, period } = ctx.matter;
-  if (
-    f.claim.subject !== focus ||
-    !topic ||
-    f.claim.topic !== topic ||
-    f.claim.group !== group ||
-    f.claim.period !== period ||
-    f.original.category === "sent" ||
-    !["fact", "change", "correction", "result"].includes(f.claim.kind) ||
-    !(Date.parse(f.original.when) <= Date.parse(ctx.at))
-  )
-    return;
-  const line = trimIntro(clean(originalText(f))).replace(/[。;!]$/, "");
-  if (!line.startsWith(focus)) return;
-  const match =
-    /^的?(.+?)(?:现已|已经|已)(?:被)?(?:退回|驳回)(?:,(?:须|需|需要|请|必须)(?:重新(?:提交|报送|上报|填报)|重交))?$/.exec(
-      line.slice(focus.length)
-    );
-  if (!match) return;
-  const object = match[1].replace(/^(?:本批|本次|本期)/, "");
-  const targets = [clean(topic), clean(period + topic)];
-  if (
-    !targets.some(
-      (t) => object.startsWith(t) && /^(?:材料|文件|数据|报表|表格|报告)?$/.test(object.slice(t.length))
-    )
-  )
-    return;
-  return match[0].includes(",") ? "reopen" : "returned";
-}
-
-export function gapProgress(
-  ctx: Context,
-  ask: Observation,
-  gap: Observation,
-  focus: string,
-  purpose: Purpose,
-  others: Observation[]
-): Progress | undefined {
-  const proof = requested(gap);
-  const threshold = Math.max(Date.parse(gap.original.when), Date.parse(ask.original.when));
-  if (focus === ctx.me.name) return;
-  const ambiguous = others.some(
-    (f) =>
-      f !== ask &&
-      f.claim.kind === "request" &&
-      f.claim.subject === ask.claim.subject &&
-      requested(f) !== requested(ask) &&
-      /收集|汇总|统筹|跟进|催交|协调|汇编/.test(requested(f))
-  );
-  const scoped = others.filter(
-    (f) =>
-      ["fact", "result", "change", "correction", "open"].includes(f.claim.kind) &&
-      f.original.domain === ask.original.domain &&
-      f.original.category !== "sent" &&
-      f.claim.topic === ask.claim.topic &&
-      f.claim.period === ask.claim.period &&
-      f.claim.group === ask.claim.group &&
-      (!f.claim.subject || f.claim.subject === focus) &&
-      Date.parse(f.original.when) >= threshold &&
-      Date.parse(f.original.when) <= Date.parse(ctx.at)
-  );
-  const returns =
-    purpose === "催交"
-      ? scoped.flatMap((f) => {
-          const state = returnedMaterial(ctx, f, focus);
-          return state ? [{ time: Date.parse(f.original.when), state }] : [];
-        })
-      : [];
-  const lastReturn = returns.reduce((n, r) => Math.max(n, r.time), -Infinity);
-  const texts = scoped.map((f) => ({
-    text: originalText(f),
-    tentative: f.claim.kind === "open",
-    time: Date.parse(f.original.when),
-  }));
-  // Untimed notes can explain the old receipt, but cannot date it after an
-  // explicit rejection. Only a later, verified receipt resolves that return.
-  if (!returns.length)
-    texts.push(...ctx.notes.map((text) => ({ text, tentative: false, time: Date.parse(ctx.at) })));
-  let pending = returns.some((r) => r.time === lastReturn && r.state === "returned");
-  const statusOf = (line: string) =>
-    ambiguous && !line.includes(clean(ctx.matter.topic))
-      ? undefined
-      : belongs(line, ctx.matter, focus, purpose, proof);
-  for (const { text, tentative, time } of texts.sort(
-    (a, b) => b.time - a.time || a.text.localeCompare(b.text)
-  )) {
-    if (!text.includes(focus) || time < lastReturn) continue;
-    for (const line of clauses(text)) {
-      const status = statusOf(line);
-      if (!status) continue;
-      if (!tentative && time > lastReturn) return { focus, status };
-      pending = true;
-    }
-    if (possible(text).some(statusOf)) pending = true;
-  }
-  // A tentative owner report can pause this one reminder. It cannot be
-  // promoted to a receipt or overwrite the committed document.
-  if (ctx.memory?.hints.some((h) => !h.earlier && h.kind === "correction" && possible(h.text).some(statusOf)))
-    pending = true;
-  if (pending) return { focus, status: purpose === "催交" ? "提交情况待核对" : "澄清情况待核对" };
-}
-
-export const progressRules =
-  "progress 是本次分工中明确的最新进展，仅用对象和状态。旧缺口不得继续催交或重复澄清。补交或提交不等于通过核验、可用、办结或本人执行，不增加核验数量。待核对只暂停催办，不能认定已交或已澄清。";
-
-export function checkPlanProgress(text: string, progress: Progress[]) {
-  if (progress.length)
-    check(
-      !/(?:补交|收到).{0,12}(?:视为|算作|当作|计入|纳入|认定为).{0,3}(?:已核验|已验收|可用)/.test(text),
-      "收到材料不能当作已通过核验"
-    );
-  for (const { focus, status } of progress) {
-    const clauses = text.split(/[，,。；;！!？?\n]/).filter((s) => s.includes(focus));
-    for (const part of clauses) {
-      const s = part.replace(/(?:无需|不必|不用|不再)(?:继续|再)?(?:催交|催办|催促|追交|澄清)/g, "");
-      if (status.endsWith("待核对"))
-        check(!/已(?:经)?(?:交|补交|提交|澄清|明确|收到)/.test(s), "尚未核实的进展不能写成已完成");
-      check(
-        status.includes("澄清")
-          ? !/(?:仍|再|需|待|请|要|进一步).{0,12}(?:澄清|明确|确认)|口径不明/.test(s)
-          : !/催交|催促|催办|追交|未交|未提交|未报送|未上报|待提交|待补交|未收到|尚缺|请.{0,12}(?:提交|补交)/.test(
-              s
-            ),
-        "方案仍在催办已有明确进展的对象"
-      );
-      if (!status.includes("澄清"))
-        check(
-          !/(?:已|均|全部|确认)(?:经|完成|通过|计入)?(?:核验|复核|可用|采用|合格|验收)|核验通过|验收通过|计入可用/.test(
-            s.replace(/尚未通过|未通过/g, "")
-          ),
-          "收到材料不能当作已通过核验"
-        );
-    }
-  }
 }

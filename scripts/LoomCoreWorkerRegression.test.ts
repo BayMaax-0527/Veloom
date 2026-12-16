@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
-import { mkdir, rename, utimes, writeFile } from "node:fs/promises";
+import { mkdir, rename, writeFile } from "node:fs/promises";
 import { createServer, type AddressInfo, type Socket } from "node:net";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
@@ -245,7 +245,7 @@ test("T7 actual desktop storage worker, isolated bundles and services", { timeou
           const after = await loom.overview();
           assert.equal(loom.background.waiting, 0);
           assert.deepEqual(reads, shouldResume ? [source, source] : [source]);
-          assert.deepEqual(stages, shouldResume ? ["S1", "S1", "S2", "S3"] : ["S1"]);
+          assert.deepEqual(stages, shouldResume ? ["S1", "S1", "S2"] : ["S1"]);
           assert.equal(after.documents.length, shouldResume ? 1 : 0);
           if (shouldResume) {
             assert.equal(after.progress?.status, "completed");
@@ -433,87 +433,6 @@ test("T7 actual desktop storage worker, isolated bundles and services", { timeou
       await loom.close();
     }
   });
-
-  await t.test(
-    "exact lookback crosses two independent desktop workers and the host checks the real historical file",
-    async (t) => {
-      const { rt, selection } = await runtime(t);
-      const stamp = Date.now() - 65 * 86400000;
-      const previous = join(root, "PriorWorker.cjs");
-      await build({
-        entryPoints: [fileURLToPath(new URL("../apps/desktop/src/CoreWorker.ts", import.meta.url))],
-        bundle: true,
-        platform: "node",
-        target: "node24",
-        format: "cjs",
-        outfile: previous,
-        banner: { js: "Date.now=()=>" + stamp + ";" },
-      });
-      const project = rt.db.listProjects()[0];
-      const oldFile = join(project.path, "project.md");
-      const old = samples.approved.replace("四季度", "三季度") + "仅限内部。";
-      const oldDate = new Date(stamp - 120000);
-      await writeFile(oldFile, old);
-      await utimes(oldFile, oldDate, oldDate);
-      const store = isolatedRoot(t);
-      const targets: string[] = [];
-      const calls: string[] = [];
-      const enter = (url: URL) => {
-        const loom = new DesktopLoom(rt);
-        const client = new CoreWorkerClient(
-          store,
-          async (job, signal) => {
-            const q = job.query;
-            if (q.kind === "infer") {
-              calls.push(q.request.input);
-              net.fetch = async () => completion(JSON.stringify(replay(q.request)));
-            }
-            if (q.kind === "lookback") targets.push(q.target.object);
-            const session = Reflect.get(loom, "current") as InstanceType<typeof ReadSession>;
-            return session.handle(job, signal);
-          },
-          () => {},
-          (message) => assert.fail(message),
-          url
-        );
-        Object.assign(loom, { connection: client });
-        return loom;
-      };
-      const first = enter(pathToFileURL(previous));
-      try {
-        await first.configure(selection, 0);
-        const run = await first.run();
-        assert.equal(run.status, "completed", run.issues.join());
-        assert.equal((await first.overview()).documents[0].evidence[0].type, "decision");
-      } finally {
-        await first.close();
-      }
-      assert.deepEqual(targets, []);
-      calls.length = 0;
-      const name = join(project.path, "当期.md");
-      await writeFile(name, "运营组 2026年四季度 人才盘点。陈澈，请核对上次批准的口径，本批尚未决定。");
-      const today = new Date(Date.now() - 30000);
-      await utimes(name, today, today);
-      const current = enter(bundle);
-      try {
-        const run = await current.run();
-        assert.equal(run.status, "completed", run.issues.join());
-        const view = await current.overview();
-        const doc = view.documents.find((d) => d.status === "current")!;
-        assert.deepEqual(targets, ["project.md"]);
-        assert.equal(doc.lookback?.quote, old);
-        assert.ok(doc.risk && doc.lookback.risk);
-        assert.equal(doc.evidence.length, 1);
-        assert.equal(view.coverage[0].received, 1);
-        assert.ok(calls.length > 0 && calls.every((p) => !p.includes("15人")));
-        assert.equal(view.actions.length, 0);
-        assert.equal((await current.run()).calls.length, 0);
-        assert.deepEqual(targets, ["project.md"]);
-      } finally {
-        await current.close();
-      }
-    }
-  );
 
   await t.test(
     "a single-matter review completes in the desktop worker without asking the host to retrieve anything",
@@ -791,7 +710,7 @@ test("T7 actual desktop storage worker, isolated bundles and services", { timeou
         assert.equal(documents.length, 1);
         assert.match(documents[0].body, /张总/);
         assert.equal(fixture.usage.length, run.calls.length);
-        assert.ok(fixture.usage.length >= 3);
+        assert.ok(fixture.usage.length >= 2);
       } finally {
         session.close();
         await client.close();

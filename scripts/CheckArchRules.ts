@@ -53,19 +53,15 @@ export const ALLOWED_PACKAGE_DEPS: Record<string, ReadonlySet<string>> = {
  * Adding new members is forbidden, and any member removed from a cycle MUST be deleted from this set.
  */
 export const LEGACY_RUNTIME_CYCLE_MEMBERS = new Set([
-  "packages/context-loom/src/core/ArtifactStatus.ts",
   "packages/context-loom/src/core/CaptureBacklog.ts",
   "packages/context-loom/src/core/DeadlineReview.ts",
   "packages/context-loom/src/core/Duties.ts",
-  "packages/context-loom/src/core/DutyIdentity.ts",
   "packages/context-loom/src/core/Evidence.ts",
   "packages/context-loom/src/core/ExtractionOrder.ts",
   "packages/context-loom/src/core/Forget.ts",
   "packages/context-loom/src/core/Journal.ts",
   "packages/context-loom/src/core/LibraryCorrections.ts",
   "packages/context-loom/src/core/LibraryLinks.ts",
-  "packages/context-loom/src/core/LibraryReadings.ts",
-  "packages/context-loom/src/core/LibraryReview.ts",
   "packages/context-loom/src/core/MatterRecheck.ts",
   "packages/context-loom/src/core/Memory.ts",
   "packages/context-loom/src/core/Obligations.ts",

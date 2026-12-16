@@ -144,10 +144,10 @@
 - **定位代码**：[OfficePreview.ts](../apps/desktop/src/OfficePreview.ts)（第 77–125、456–486 行）、[OfficeDocPreview.tsx](../packages/ui/src/components/OfficeDocPreview.tsx)（第 74–77 行）。
 
 ### P1-17 · 【ChatGPT 首轮新增 `10`】脉络记忆正文（`LibraryWriter`）将同文件旧版作废数字与跨文件口径差异平铺拼接
-- **定位代码**：[LibraryWriter.ts](../packages/context-loom/src/core/LibraryWriter.ts) 第 121–137、250–355 行。
+- **定位代码**：`LibraryWriter.ts`（已于 LLM-Native 重构退役，由 [NativeStore.ts](../packages/context-loom/src/core/NativeStore.ts) 替代）第 121–137、250–355 行。
 
 ### P1-18 · 【ChatGPT 首轮新增 `11`】脉络 S2/S3 `grounded()` 字面量时间校验未兼容中文日期空格，合法紧凑日期被误判幻觉打回
-- **定位代码**：[ReasoningAnalysis.ts](../packages/context-loom/src/core/ReasoningAnalysis.ts) 第 179–188 行。
+- **定位代码**：`ReasoningAnalysis.ts`（已于 LLM-Native 重构退役，由 [NativeReasoning.ts](../packages/context-loom/src/core/NativeReasoning.ts) 替代）第 179–188 行。
 
 ### P1-19 · 【ChatGPT 首轮新增 `12`】脉络同一句本人承诺在多份关联文档间按 `matter.id` 扇出多条重复 AI 待办
 - **定位代码**：[HandCommitments.ts](../packages/context-loom/src/core/HandCommitments.ts)（第 103–163 行）、[DutyIdentity.ts](../packages/context-loom/src/core/DutyIdentity.ts)（第 95–126 行）、[Tasks.ts](../packages/context-loom/src/core/Tasks.ts)（第 127–143 行）。
@@ -189,7 +189,7 @@
 ### P1-26 · 【ChatGPT 二轮新增 `P1·11` · 源码已核实】日历来源显示 `已归纳 3/3 段`，但因 `LibraryMeaning` 校验未通过实际写入 0 份日历文档，计数误导且缺重试成文提示
 - **定位代码**：
   - [LoomCoverageCard.tsx](../packages/ui/src/components/LoomCoverageCard.tsx)（第 48 行：`已归纳 ${c.processed}/${c.blocks} 段` 统计的是 S1 分块提取数，而非最终落库成文数）
-  - [LibraryMeaning.ts](../packages/context-loom/src/core/LibraryMeaning.ts)（第 318–346 行：`verified()` 因短日程摘要触发 `"请归纳意义，不能直接照搬原句"` 或 `"段落漏掉关键数值"` 抛错导致 `partial` 零成文）
+  - `LibraryMeaning.ts`（已于 LLM-Native 重构退役，由 [NativeSynthesis.ts](../packages/context-loom/src/core/NativeSynthesis.ts) 替代）
   - [CoreCalendar.ts](../apps/desktop/src/CoreCalendar.ts)（第 146–170 行）
 - **修复方案**：
   1. 在 `LoomCoverageCard` 中准确区分「已读取原件 / 已提取片段 / 已生成记忆文档」计数，当提取完成但成文校验未通过时明确提示“N 条日程尚未生成文档”并提供一键重试；
@@ -219,7 +219,7 @@
 - **定位代码**：[TodoManuscripts.tsx](../packages/ui/src/components/TodoManuscripts.tsx) 第 214–273 行、[Tasks.ts](../packages/context-loom/src/core/Tasks.ts) 第 156–160 行。
 
 ### P2-8 · 【ChatGPT 首轮新增 `18` ∩ 二轮 `11`】脉络 `Pipeline` 将面向大模型的内部重试指令原文直接暴露到用户状态面板
-- **定位代码**：[Pipeline.ts](../packages/context-loom/src/core/Pipeline.ts)（第 101–106、297、377、456 行）、[LibraryWriter.ts](../packages/context-loom/src/core/LibraryWriter.ts)（第 392 行）。
+- **定位代码**：[Pipeline.ts](../packages/context-loom/src/core/Pipeline.ts)、`LibraryWriter.ts`（已退役）。
 
 ### P2-9 · 【ChatGPT 二轮新增 `P2·12` · 源码已核实】备份恢复完成后前端侧栏项目、会话脉络开关、引擎与任务未同步热刷新，且备份页历史查看说明与实测不符
 - **定位代码**：[BackupIpc.ts](../apps/desktop/src/BackupIpc.ts)（第 19–40 行）、[SettingsDataStorageSection.tsx](../packages/ui/src/components/SettingsDataStorageSection.tsx)（第 315–317、347–362 行）。恢复成功后触发前端全量状态重拉（`projects`、`sessions`、`messages`、`preferences`、`providers`、`schedules`），并将文案校准为“恢复后可直接查阅历史脉络参考摘要；如需继续自动采集或签发执行，请重新核实外部来源授权与模型密钥”。

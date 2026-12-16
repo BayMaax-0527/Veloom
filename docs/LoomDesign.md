@@ -1,7 +1,7 @@
 # 脉络（Context Loom）设计、定型与治理总纲
 
-> **文档定位**：本文件是 Veloom「脉络」子系统的唯一权威设计与定型文档（2026-12-14 收敛定稿，基线 `main @ 96489d6`）。
-> 本文完整整合了脉络核心重构的 **50 项讨论定型（01–50）**、**三项补充定稿**、**12 月 11 日 31 项架构审计不变式**、**四阶段真实可用重构**以及 **二次与全局深度审计纠偏**。旧版 CoALA / L3-L2-L1 目录落盘 / 硬性五条上限 / 3 次碰撞自动改写等历史方案均已正式退役，不再作为开发依据。
+> **文档定位**：本文件是 Veloom「脉络」子系统的唯一权威设计与定型文档（2026-12-16 升级为 LLM-Native 两阶段管线）。
+> 本文完整整合了脉络核心重构的 **50 项讨论定型（01–50）**、**三项补充定稿**、**架构安全与受控交付不变式**、**多引擎与连接器真实可用架构**以及 **2026-12-16 LLM-Native 轻量化重构**（退役 26 个脆弱的中文启发式正则/逐句重算中间层模块，由 `NativeSynthesis` + `NativeReasoning` + `NativeStore` + `NativeAnchor` 两阶段管线承接语义归纳与跨篇推演，外围所有只读采集、版本历史、人工编辑保护与受控交付防线保持 100% 确定性执行）。
 
 ---
 
@@ -40,15 +40,15 @@
 - **独立存储与管线 Worker（`CoreWorker.ts` + `packages/context-loom/src/core/`）**：运行在主线程外的 `node:worker_threads`（无环境变量密钥注入），独占打开 `loom-core/state.sqlite`（`FORMAT = veloom.matter-store.1`，`user_version = 3`，`locking_mode = EXCLUSIVE`，`busy_timeout = 3000ms`）。所有写操作在短事务内完成，网络、磁盘扫描与模型推理均在事务之外。
 - **原子校验与代次隔离**：每次命令校验 `scopeRevision`、阶段、代次（`generation`）、请求号、基线与全部引用；取消、撤权、超时或过期结果不能复活。损坏、半初始化或未来版本数据库绝不静默覆盖；历史 v1/v2 新内核库在结构与完整性校验后事务升级至 v3，退役的旧版内核数据永不自动迁入生产库。
 
-### 2.2 五阶段确定性管线（`S0`–`S4`）
+### 2.2 LLM-Native 两阶段推理管线（`S0` 采集 → `S1` 归纳成文 → `S2` 关联推演与待办）
+
+为消除旧版 5 阶段逐句正则审核导致的调用膨胀、机械改写死锁与高思考模式超时，管线收敛为**「外围确定性安全围栏 + 内部两阶段 LLM 原生理解」**（对外进度仍兼容 `S0`–`S4` 状态机推进）：
 
 | 阶段 | 职责与核心模块 | 关键契约与容错边界 |
 | :--- | :--- | :--- |
 | **`S0` 授权采集与能力核验** | `CoreAccess.ts`、`CoreSources.ts`、`CoreMail.ts`、`CoreCalendar.ts`、`CoreCaptures.ts`、`CoreConnectors.ts`、`CoreAutonomousSensor.ts` | 按来源并行拉取（`runLanes`），近 7 天深读、第 8–30 天概览，每来源单轮最多 15 页；签收原件位置、账号、时间、对象、版本、指纹与缺口；S0 宿主侧模型调用（自主规划/识图）统一通过 `page.calls` 计入总调用上限与费用账本。 |
-| **`S1` 多引擎并行单源提取** | `Pipeline.ts`、`ExtractionOrder.ts`、`Evidence.ts`、`CoreRoutes.ts` | 支持全局初筛与按来源覆盖（`selection.readers`），按 `(provider, credential)` 划分独立并发通道（`runLanes`）并行提取；逐块校验事实与出处，记录 `facts / irrelevant / unclear / duplicate`；单轮总调用上限 `PIPELINE_MAX_CALLS = 40`（S1 最多 20 次），单步最多重试 2 次。 |
-| **`S2` 文档归并与跨源关联推演** | `LibraryWriter.ts`、`LibraryMeaning.ts`、`LibraryReview.ts`、`Evidence.ts`、`Reasoning.ts`、`Lookback.ts` | 先将事实归并写入/更新记忆文档与版本化段落，再基于已保存段落与引文做跨源关联、矛盾辨析、口径复算与跨篇风险/进展观察；支持部分作用域（无 `group` 或 `period` 仍按标准化 `topic`）跨源合并，以及单轮最多 3 个高价值历史线索的定向回查。 |
-| **`S3` 责任判定、优先级与低打扰决策** | `Reasoning.ts`、`Obligations.ts`、`Awareness.ts`、`SelfCommitments.ts`、`OwnerIntent.ts`、`DutyTiming.ts` | 核实本人身份与别名/敬称/英文代称、本人手写承诺、已回复/已办结反证与时间精力冲突；按轻重缓急排序，无固定 5 条上限，允许零行动；旁观组织动态仅产出 `insights` 观察而不自动派活；可选求证随非紧急简报出现且每周至多 1 条、90 天不重复。 |
-| **`S4` 待办登记、预览准备与受控交付** | `Duties.ts`、`Preview.ts`、`Writing.ts`、`Delivery*.ts`、`CoreDelivery*.ts` | 先登记核验通过的待办，再按返工成本准备回复草稿、局部补丁或同版本方案/导图；支持本地报告成品生成（经指标核验生成 XLSX + HTML 图表）与多通道审批签发。 |
+| **`S1` 单源整篇归纳成文与出处锚定** | `Pipeline.ts`、`NativeSynthesis.ts`、`NativeAnchor.ts`、`NativeStore.ts`、`CoreRoutes.ts` | 支持全局初筛与按来源覆盖（`selection.readers`），按 `(provider, credential)` 并行批处理（常规每批 ≤ 18,000 字 / 16 份原件，高思考强度自动收紧至 8,000 字 / 12 份原件；遇截断/上下文超限/单次超时自适应二分）；`.vmap` 脑图自动渲染为可读大纲；模型直接输出自然中文文档段落、短编号来源 `O1..On` 与事项线索；`NativeAnchor` 保证任意改写/日期格式转换均锚定到真实原件字节切片，绝不误判拒绝；`NativeStore` 严格校验授权来源白名单并原样保留全部 `human: true` 人工编辑段落，同时清理已删除原件的陈旧模型段落。 |
+| **`S2` 全景跨篇关联推演、事项投影与待办/预览登记** | `NativeReasoning.ts`、`NativeStore.ts`、`LibraryCatalog.ts`、`Duties.ts`、`MatterRecheck.ts` | 将可见记忆文档（`D1:P1` 短编号）、已发送核验状态与既有拍板决定一次性送入主推理模型，直接完成跨源关联（`support/detail/conflict/revision/correction/dependency/sequence`）、未解事项、风险/进展洞察与行动建议（`todo/decision/draft/patch/plan/document`）；上下文超限或截断时自动按当前负载递减压缩重试；工作区未勾选清单与明确待跟进项直接进入可追踪事项与可执行待办；任何写/发/改预览强制绑定规范 `p.id`/`targetRef`/`documentRefs` 并在受控交付层执行 `CoreConfirm` + `permit()`；外发与内容补丁仍由 `DeliveryMaterial.ts` 实施确定性权限与数值出处核验。 |
 
 ---
 
@@ -118,25 +118,25 @@
 | :---: | :--- | :--- | :--- |
 | **01** | 按需定向补查 | 在授权范围内主动感知，按问题、对象、时窗与预算定向补查，找到即停。 | `Lookback.ts`、`CoreLookback.ts` |
 | **02** | 分层时间窗 | 先识别本人（支持连接器自动发现）；近 7 天深读，第 8–30 天概览，长期事项按线索回查。 | `CoreAutonomousSensor.ts`、`Evidence.ts` |
-| **03** | 组织动态洞察 | 对本人可见的组织动态可主动识别风险、机会与阻碍，但旁观绝不推导本人义务。 | `Awareness.ts` |
-| **04** | 反证优先跟进 | 按证据变化唤醒关注，先查解决、撤回、替代等反证，再有条件跟进。 | `Awareness.ts`、`LibrarySignals.ts` |
+| **03** | 组织动态洞察 | 对本人可见的组织动态可主动识别风险、机会与阻碍，但多人团队动态中的他人任务不误派给本人。 | `NativeReasoning.ts` |
+| **04** | 反证优先跟进 | 按证据变化唤醒关注，先查解决、撤回、替代等反证，再有条件跟进。 | `NativeReasoning.ts`、`NativeStore.ts` |
 | **05** | 低打扰桌面提醒 | 桌面提醒共享 3 小时冷却、24 小时 2 批上限、合并与免打扰；重复输入零提醒。 | `Brief.ts`、`CoreContinuity.ts` |
-| **06** | 文档先于推演 | 多源先归纳为可见文档段落，长期进展跨篇汇合；纯查阅可零待办、零跟进对象。 | `LibraryWriter.ts`、`LibraryMeaning.ts` |
-| **07** | 模型提案程序核验 | 模型提出语义关联与假设，程序逐项核验出处与逻辑，未核线索绝不背书。 | `Pipeline.ts`、`Reasoning.ts` |
+| **06** | 文档先于推演 | 多源先归纳为可见文档段落，再跨篇推演事项与行动建议；个人工作区开放清单自动进入待办与追踪。 | `NativeSynthesis.ts`、`NativeStore.ts` |
+| **07** | 模型语义程序守边界 | 模型负责语义归纳、分组、关联与待办推演，程序严格把守出处白名单、权限、人工编辑保护与受控交付边界。 | `Pipeline.ts`、`NativeStore.ts`、`DeliveryMaterial.ts` |
 | **08** | 多引擎平等与分工 | 单模型可走通；API（OpenAI/Anthropic/Gemini）与就绪 ACP CLI 平等支持并发分工，失败绝不擅自改派。 | `CoreProvider.ts`、`CoreRoutes.ts`、`CoreAcpModel.ts` |
 | **09** | 记忆召回不增信 | 历史按相关性、时效与可信度取舍，单纯召回或重放不提升可信度。 | `MemoryRecall.ts`、`MemoryRetention.ts` |
-| **10** | 总量控制与整理 | 主动增改同主题原篇、合并重复段与分续篇；后台记忆仅入 SQLite，持续回收冷页。 | `LibraryRetention.ts`、`LibraryWriter.ts` |
+| **10** | 总量控制与整理 | 主动增改同主题原篇、保留人工编辑段落并清理已删原件的陈旧模型段落；后台记忆仅入 SQLite。 | `LibraryRetention.ts`、`NativeStore.ts` |
 | **11** | 价值分层存留 | 按长期价值、有效期与原件可恢复性存留；保护规律、分母、反证、人工修改、规则与未结责任。 | `LibraryRetention.ts`、`LibraryStorage.ts` |
-| **12** | 旧记忆定向复查 | 旧记忆影响当前判断时，按唯一位置、权限与版本回查；核回引文标注原期次，不沿用旧批准。 | `Lookback.ts`、`HistoricalCitation.ts` |
-| **13** | 偏好与方法复用 | 学习稳定的结构偏好与复核方法，区分长期原则、临时妥协与反例；跨期复用先核场景。 | `MemoryMethods.ts`、`Writing.ts` |
+| **12** | 旧记忆定向复查 | 旧记忆影响当前判断时，按唯一位置、权限与版本回查；核回引文标注原期次，不沿用旧批准。 | `Lookback.ts`、`CoreLookback.ts` |
+| **13** | 偏好与方法复用 | 学习稳定的结构偏好与复核方法，区分长期原则、临时妥协与反例；跨期复用先核场景。 | `MemoryMethods.ts`、`NativeReasoning.ts` |
 | **14** | 零压力求证 | 可选求证不建待办、不催促、不加角标，用户忽略完全不阻塞后续流程。 | `Brief.ts`、`Obligations.ts` |
 | **15** | 敏感信息提示 | 敏感来源可进入分析，醒目标注位置与间接识别/披露风险，风险提示绝不混入正文。 | `DeliveryMaterial.ts`、`CoreOverview.ts` |
 | **16** | 对话按需介入 | 普通对话默认不接入脉络；按段落/事项显式授权引用并钉扎模型实例，简单工作不启额外模型。 | `MatterAttachment.ts`、`MainTurnExecution.ts` |
 | **17** | 想法自然淡出 | 无新依据且无长期关联的未成熟想法约 90 天淡出，改写或重放不续期。 | `MemoryRetention.ts` |
 | **18** | 休眠与状态严谨 | 事项可休眠并随新证据唤醒；区分暂停、恢复、完成、终止与归档，久无回复不推定完成。 | `LibraryTimeline.ts`、`FactStatus.ts` |
 | **19** | 外部待办去重聚合 | 按执行人、未结状态、期限与优先级整合外部待办；同一责任在待办和简报各出现一次，关联同组方案与多份草稿。 | `Duties.ts`、`Tasks.ts` |
-| **20** | 真实待办先于预制 | 主动预制必须先登记真实待办；低成本直接成稿，高成本先出方案；用户自建与对话委托独立。 | `Preview.ts`、`Pipeline.ts` |
-| **21** | 同版本方案与导图 | 方案聚焦决策、路径与风险，正文与思维导图共用同一数据版本，不盲目试制。 | `Writing.ts`、`LoomPlanWork.ts` |
+| **20** | 真实待办先于预制 | 主动预制必须先登记真实待办；低成本直接成稿，高成本先出方案；用户自建与对话委托独立。 | `NativeReasoning.ts`、`Duties.ts` |
+| **21** | 同版本方案与导图 | 方案聚焦决策、路径与风险，正文与思维导图共用同一数据版本，不盲目试制。 | `NativeReasoning.ts`、`LoomPlanWork.ts` |
 | **22** | 变更溯源与差异 | 清晰标明用户改动与 AI 建议，完整保留版本历史与差异对照。 | `Documents.ts`、`LibraryEdits.ts` |
 | **23** | 局部变更精准停步 | 已授权范围内自主调整，关键目标或局部材料变化时仅暂停关联步骤，不波及无关项。 | `CorePlanHost.ts`、`MatterRecheck.ts` |
 | **24** | 本地成品核验 | 获批本地成果（如 XLSX 与图表报告）核对数值、文件与渲染，独立复核严守预算。 | `CorePlanHost.ts`、`LoomPlanWork.ts` |
@@ -149,20 +149,20 @@
 | **31** | 一句话批量处置简报 | 支持用一段指令整体安排简报，严格绑定原顺序与对象版本，歧义项保留不动，不直接签发外发。 | `Brief.ts`、`CoreWorker.ts` |
 | **32** | 收集与对话分入口 | 快速收集箱与对话分属独立入口，记录素材与主动交代任务互不串用。 | `QuickInbox.ts`、`CoreCaptures.ts` |
 | **33** | 速记附件与可选识图 | 速记与积压记录进入归纳；图片/PDF 按授权轻量提取或必要时识图（多页合并），正文内指令不授权。 | `CoreCaptureAttachments.ts`、`CoreCaptureVision.ts` |
-| **34** | 统一证据核验口径 | 速记与各类系统来源走统一证据与口径对比流程，不搞双重标准。 | `Evidence.ts`、`Reasoning.ts` |
+| **34** | 统一证据核验口径 | 速记与各类系统来源走统一出处锚定与授权白名单流程，不搞双重标准。 | `NativeAnchor.ts`、`NativeStore.ts` |
 | **35** | 暂停/移除/清除解耦 | 三者语义严格分离；部分清除按段落保留独立内容与人工修改，日常更新不擅自找回。 | `Forget.ts`、`CoreScope.ts` |
 | **36** | 跨身份时间精力权衡 | 跨工作与个人场景统一核对连续空档、精力投入与可委派性，严格防止私事外泄。 | `DutyTiming.ts`、`CoreCalendar.ts` |
-| **37** | 目标偏离先查进展 | 发现目标偏离时，先核对替代进展、临时让步与新决定再提示。 | `Awareness.ts`、`LibrarySignals.ts` |
+| **37** | 目标偏离先查进展 | 发现目标偏离时，先核对替代进展、临时让步与新决定再提示。 | `NativeReasoning.ts` |
 | **38** | 备份与主动恢复 | 退役旧内核数据；主动恢复备份还原全部已保存记忆且无需重连原来源，不恢复凭据与审批。 | `Snapshot.ts`、`BackupArchive.ts` |
 | **39** | 内置编辑、差异与导出 | 记忆文档在 Veloom 内直接编辑、版本对照与显式导出；星图与依据可精准定位原段。 | `LoomWorkbenchV2View.tsx`、`CoreExport.ts` |
 | **40** | 纠正限定对象与可撤销 | 单句纠正仅作用于唯一对应对象，撤销不影响后续独立变化。 | `LibraryCorrections.ts` |
 | **41** | 事实与意愿分离 | 客观事实与个人意愿分开记录，绝不以冲突次数自动授权 AI 覆写用户手改。 | `LibraryEdits.ts`、`OwnerIntent.ts` |
-| **42** | 动态优先级无硬上限 | 按真实截止日与重要性排序，高优超过 5 条不截断，普通动态允许零行动。 | `DutyTiming.ts`、`Preview.ts` |
+| **42** | 动态优先级无硬上限 | 按真实截止日与重要性排序，高优超过 5 条不截断，普通动态允许零行动。 | `DutyTiming.ts`、`NativeReasoning.ts` |
 | **43** | 证据变则建议撤 | 已答复或已补交后自动撤下重复建议，手工待办不受影响；退回重交重新立项。 | `Obligations.ts`、`Tasks.ts` |
-| **44** | 纠错与事后变化分离 | 区分"原值即错（纠错）"与"事后新变（修订）"，前者按更正值复算，后者保留原时点并按实发版本追查影响。 | `Calculations.ts`、`DeliveryImpact.ts` |
-| **45** | 受控偏好不盲学 | 同场景应用经采用验证的稳定偏好，反例、换岗或停用即时阻断；仅改职级不抹除姓名未变的既有记忆。 | `Memory.ts`、`Writing.ts` |
-| **46** | 协作人画像克制 | 协作对象仅维护关键职责与适用范围，不建群成员流水账。 | `LibraryKnowledge.ts`、`LibraryAppointments.ts` |
-| **47** | 闭环结果实证复盘 | 分别核实建议采纳、实际外发与业务完成，不把"已回复/已接受"等同于"已办结"。 | `Reasoning.ts`、`Delivery.ts` |
+| **44** | 纠错与事后变化分离 | 区分"原值即错（纠错）"与"事后新变（修订）"，前者按更正值复算，后者保留原时点并按实发版本追查影响。 | `NativeReasoning.ts`、`DeliveryImpact.ts` |
+| **45** | 受控偏好不盲学 | 同场景应用经采用验证的稳定偏好，反例、换岗或停用即时阻断；仅改职级不抹除姓名未变的既有记忆。 | `Memory.ts`、`NativeReasoning.ts` |
+| **46** | 协作人画像克制 | 协作对象仅维护关键职责与适用范围，不建群成员流水账。 | `NativeSynthesis.ts`、`LibraryCatalog.ts` |
+| **47** | 闭环结果实证复盘 | 分别核实建议采纳、实际外发与业务完成，不把"已回复/已接受"等同于"已办结"。 | `NativeReasoning.ts`、`Delivery.ts` |
 | **48** | 普通模型独立达标 | 普通模型组必须独立核对模型、反例与可审成品，高智力组或混合组不能抵消普通组失败。 | `scripts/loom-eval/` |
 | **49** | 不替用户做模型决定 | 仅提示引擎基础就绪状态，不拦保存、不测评用户、不擅自更换用户所选引擎或模型。 | `CoreProvider.ts`、`CoreSettingsModels.tsx` |
 | **50** | 固定时钟与真实历史放行 | 评测固定时钟并严格隔离未来信息；正式放行另需连续真实历史回放与实地复核。 | [LoomReplay.md](LoomReplay.md) |
@@ -177,8 +177,8 @@
 npm run check:rules     # 工程铁则守卫（单文件 ≤ 950 行 + PascalCase 无 "-" + 禁止永久删除）
 npm run typecheck       # 全仓 TypeScript 类型检查
 npm run build           # 后端 6 产物与前端 Vite 构建
-npm run test:loom-eval  # 脉络离线回放、录制实测模型哈希重放与时钟隔离评测（24 项）
-npm run test:audit      # 全量安全、连接器、多引擎、交付与桌面回归测试（1,612 项）
+npm run test:loom-eval  # 脉络 30 天真实 SQLite 离线回放、提醒去重与宿主授权隔离评测（22 项）
+npm run test:audit      # 全量安全、连接器、多引擎、LLM-Native 管线、受控交付与桌面回归测试
 ```
 
 连续 30 天多组历史回放命令行与目录规范见 [LoomReplay.md](LoomReplay.md)。

@@ -268,9 +268,11 @@ test("F an enabled control with no high-priority scenario cannot prove reminder 
     ...source,
     async infer(day, i, route, req, signal) {
       const response = await source.infer(day, i, route, req, signal);
-      if (req.stage !== "S3") return response;
+      if (req.stage !== "S2") return response;
       const answer = JSON.parse(response.text);
-      for (const action of answer.actions) action.priority = "normal";
+      for (const matter of answer.matters ?? []) {
+        for (const proposal of matter.proposals ?? []) proposal.priority = "normal";
+      }
       return { ...response, text: JSON.stringify(answer) };
     },
   });

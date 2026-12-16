@@ -29,7 +29,6 @@ import { projectActivePreviews } from "../packages/context-loom/src/core/Deliver
 import { Documents } from "../packages/context-loom/src/core/Documents.js";
 import { Journal } from "../packages/context-loom/src/core/Journal.js";
 import { Pipeline } from "../packages/context-loom/src/core/Pipeline.js";
-import { sanitizeModelDraftOutput } from "../packages/context-loom/src/core/Preview.js";
 import { openCli, prepareCli } from "../apps/desktop/src/CoreConnectorCli.js";
 import { cliOutput, program, safeConnectorCustomEnv } from "../apps/desktop/src/CoreConnectorProcess.js";
 import { readRows } from "../apps/desktop/src/CoreConnectorRows.js";
@@ -332,119 +331,104 @@ test("Barrier 1 & 3: DingTalk group chat S0 auto-binds Original.dispatch -> S1..
       },
       async infer(req) {
         if (req.stage === "S1") {
+          const parsed = JSON.parse(req.input) as { origins: Array<{ id: string }> };
+          const oid = parsed.origins[0]!.id;
           return {
             reported: fixtureModel,
             text: JSON.stringify({
-              results: [
+              documents: [
                 {
-                  block: 1,
-                  status: "facts",
-                  reason: "",
-                  claims: [
+                  title: "容灾演练",
+                  topic: "容灾演练",
+                  group: "",
+                  role: "matter",
+                  paragraphs: [
                     {
-                      topic: "容灾演练",
-                      period: "",
-                      group: "",
+                      text: "王明在群里请陈澈确认容灾演练压测并发并回复。",
+                      kind: "request",
+                      originIds: [oid],
+                      quote: "@陈澈 请确认容灾演练压测并发并在群里回复。",
                       subject: "@陈澈",
                       attribute: "群聊确认",
                       value: "群里回复",
-                      kind: "request",
-                      quote: "@陈澈 请确认容灾演练压测并发并在群里回复。",
                       effective: "",
                     },
                     {
-                      topic: "容灾演练",
-                      period: "",
-                      group: "",
+                      text: "评审委员会已批准本批压测并发按120组上报。",
+                      kind: "decision",
+                      originIds: [oid],
+                      quote: "评审委员会已批准，本批压测并发按120组上报。",
                       subject: "评审委员会",
                       attribute: "批准并发",
                       value: "120组",
-                      kind: "decision",
-                      quote: "评审委员会已批准，本批压测并发按120组上报。",
                       effective: "",
                     },
                   ],
                 },
               ],
+              matters: [
+                {
+                  topic: "容灾演练",
+                  title: "容灾演练",
+                  summary: "评审委员会已批准压测并发按120组上报，待本人在群里回复确认。",
+                  status: "active",
+                  participants: ["陈澈", "王明"],
+                  originIds: [oid],
+                },
+              ],
+              ignoredOrigins: [],
             }),
           };
         }
         if (req.stage === "S2") {
-          const parsedInput = JSON.parse(req.input) as {
-            composition?: boolean;
-            units?: Array<{ unit: number }>;
+          const parsed = JSON.parse(req.input) as {
+            documents: Array<{ paragraphs: Array<{ id: string }> }>;
           };
-          if (parsedInput.composition && parsedInput.units) {
-            return {
-              reported: fixtureModel,
-              text: JSON.stringify({
-                paragraphs: [
-                  {
-                    units: parsedInput.units.map((u) => u.unit),
-                    text: "评审委员会针对容灾演练确定压测并发口径为120组，目前需陈澈在群内给出回复确认。",
-                  },
-                ],
-              }),
-            };
-          }
-          if (parsedInput.units) {
-            return {
-              reported: fixtureModel,
-              text: JSON.stringify({
-                paragraphs: parsedInput.units.map((u) => ({
-                  unit: u.unit,
-                  text:
-                    u.unit === 1
-                      ? "关于容灾演练压测并发，目前需要陈澈在群内给出回复确认。"
-                      : "评审委员会针对容灾演练确定压测并发口径为120组。",
-                })),
-              }),
-            };
-          }
+          const pids = parsed.documents.flatMap((d) => d.paragraphs.map((p) => p.id));
           return {
             reported: fixtureModel,
             text: JSON.stringify({
-              summary: "评审委员会已批准压测并发按120组上报，待本人在群里回复确认。",
-              refs: [1, 2],
-              links: [{ left: 1, right: 2, relation: "support", why: "同一事项的群内请求与已批准口径" }],
-              unknowns: [],
-              calculations: [],
-            }),
-          };
-        }
-        if (req.stage === "S3") {
-          return {
-            reported: fixtureModel,
-            text: JSON.stringify({
-              conclusion: "压测并发120组已获批准，可在群内直接回复确认。",
-              refs: [1, 2],
-              reasons: [],
-              actions: [
+              matters: [
                 {
-                  kind: "draft",
-                  title: "在群里回复确认压测并发",
-                  why: "评审委员会已批准120组口径",
-                  request: 1,
-                  refs: [1, 2],
-                  target: 1,
-                  due: "",
-                  priority: "high",
-                  options: [],
-                  cost: "low",
+                  topic: "容灾演练",
+                  title: "容灾演练",
+                  group: "",
+                  period: "",
+                  summary: "评审委员会已批准压测并发按120组上报，待本人在群里回复确认。",
+                  conclusion: "压测并发120组已获批准，可在群内直接回复确认。",
+                  status: "active",
+                  participants: ["陈澈", "王明"],
+                  paragraphIds: pids,
+                  links:
+                    pids.length >= 2
+                      ? [
+                          {
+                            left: pids[0]!,
+                            right: pids[1]!,
+                            relation: "support",
+                            why: "同一事项的群内请求与已批准口径",
+                          },
+                        ]
+                      : [],
+                  unknowns: [],
                   risk: "",
+                  insights: [],
+                  proposals: [
+                    {
+                      kind: "draft",
+                      title: "在群里回复确认压测并发",
+                      why: "评审委员会已批准120组口径",
+                      due: "",
+                      priority: "high",
+                      paragraphIds: pids,
+                      target: cliBinding.label,
+                      risk: "",
+                      options: [],
+                      body: "收到，按本批压测并发120组上报。",
+                    },
+                  ],
                 },
               ],
-            }),
-          };
-        }
-        if (req.stage === "S4") {
-          return {
-            reported: fixtureModel,
-            text: JSON.stringify({
-              body: "王总，您好：\n收到，我们将按本批压测并发120组上报。\n祝好",
-              before: "",
-              after: "",
-              risk: "",
             }),
           };
         }
@@ -465,13 +449,6 @@ test("Barrier 1 & 3: DingTalk group chat S0 auto-binds Original.dispatch -> S1..
   assert.ok(draftProp, "DingTalk group reply must produce a draft proposal");
   assert.equal(draftProp.state, "preview");
   assert.equal(draftProp.body, "收到，按本批压测并发120组上报。");
-
-  // Unverified timeline promise must STILL be preserved so validateDraft rejects it
-  const promised = sanitizeModelDraftOutput(
-    { body: "王总，您好：\n我会再确认。", before: "", after: "", risk: "" },
-    "draft"
-  ) as { body: string };
-  assert.match(promised.body, /我会再确认/);
 
   // Execute approval-gated delivery end-to-end via DesktopDelivery + DeliveryJournal
   const deliveryJournal = new DeliveryJournal(journal);

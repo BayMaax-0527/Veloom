@@ -1,82 +1,71 @@
-import { reviewOverviews } from "./OverviewReview.js";
-import { orderForPreparation } from "./DutyTiming.js";
-import { reviewLibrary, type Review } from "./LibraryReview.js";
-import { invalidateContexts } from "./LibraryLinks.js";
-import { persistLibrary } from "./LibraryWriter.js";
-import { clearDuties, stageDuties } from "./Duties.js";
-import { recheckMatter } from "./MatterRecheck.js";
-import { reviewHint, reviewInput, reviewLookbacks, type LookbackRecord } from "./Lookback.js";
-import { reasoningEngine } from "./ModelScope.js";
-import type { CoreCall, CoreProposal, CoreStage } from "../../../shared/src/LoomCoreTypes.js";
+import type { CoreCall, CoreStage, LibraryDocument } from "../../../shared/src/LoomCoreTypes.js";
+import { extractStructuredJson } from "../../../shared/src/LlmResilience.js";
 import { formatUserFacingLoomIssue } from "../../../shared/src/LoomIssueFormatter.js";
 import {
+  authorityMap,
   check,
-  date,
-  type Grant,
   hash,
   iso,
   key,
   matchesReportedModel,
-  type ModelResponse,
   readableError,
+  type Grant,
+  type ModelResponse,
   type Request,
   type Services,
 } from "./Contracts.js";
-import { eventDigest, readResource, routeKey, runLanes, selectedForRun } from "./ReadPlan.js";
-import { extractionWaves } from "./ExtractionOrder.js";
-import { mixedHeads } from "./WindowAging.js";
-import { memoryRequest } from "./Memory.js";
-import { needsSentCheck } from "./Obligations.js";
 import { Documents } from "./Documents.js";
-import { acceptBlocks, batches, extractRequest, responsible } from "./Evidence.js";
 import type { Journal } from "./Journal.js";
+import { projectDocument, readableHeads } from "./LibraryStorage.js";
+import { recheckMatter } from "./MatterRecheck.js";
+import { buildReasoningRequest, validateReasoningOutput } from "./NativeReasoning.js";
 import {
-  draftRequest,
-  needsPreview,
-  prioritize,
-  sanitizeModelDraftOutput,
-  validateDraft,
-} from "./Preview.js";
+  commitReasoningResult,
+  commitSynthesisBatch,
+  loadExistingDocDigests,
+  loadStage1Hints,
+  pruneRetiredDocuments,
+} from "./NativeStore.js";
 import {
-  type Analysis,
-  analyze,
-  analyzeRequest,
-  checkedAnalysis,
-  type Context,
-  disposition,
-  type Judgment,
-  judge,
-  judgeRequest,
-} from "./Reasoning.js";
-import { extractStructuredJson } from "@veloom/shared/LlmResilience.js";
-import {
-  isHighThoughtLevel,
-  isSplittableBatchError,
-  MAX_PROMPT_INPUT_CHARS,
-  MEMORY_CORRECTION_HEADROOM_CHARS,
-  MIN_COMPACT_INPUT_CHARS,
-} from "./PromptBudget.js";
-
-interface Work {
-  ctx: Context;
-  basis: string;
-  revision: number;
-  summary: Analysis;
-  judgment?: Judgment;
-}
+  buildSynthesisBatches,
+  buildSynthesisRequest,
+  validateSynthesisOutput,
+  type SynthesisBatch,
+} from "./NativeSynthesis.js";
+import { isSplittableBatchError, MAX_PROMPT_INPUT_CHARS, MIN_COMPACT_INPUT_CHARS } from "./PromptBudget.js";
+import { eventDigest, readResource, routeKey, runLanes, selectedForRun } from "./ReadPlan.js";
 
 const MAX_ATTEMPTS = 2;
 export const PIPELINE_MAX_CALLS = 40;
 const MAX_CALLS = PIPELINE_MAX_CALLS;
 const MAX_PAGES = 15;
 const TIMEOUT_MS = 360000;
-const HIGH_THOUGHT_S1_MAX_BLOCKS = 2;
-const HIGH_THOUGHT_S1_MAX_CHARS = 1800;
 const SOFT_LEASE_BUFFER_MS = 45000;
 const SOFT_LEASE_ISSUE = "达到本轮时间上限，已保存当前进度，更新时继续";
 
-function parse(text: string) {
-  const content = text.trim().replace(/^\x60\x60\x60(?:json)?\s*([\s\S]*?)\s*\x60\x60\x60$/i, "$1");
+const NON_RETRYABLE_HINTS = [
+  "超出单次处理范围",
+  "已取消",
+  "超时",
+  "限额",
+  "上限",
+  "授权",
+  "无法核实响应模型",
+  "版本失效",
+  "已编辑",
+  "aborted",
+  "timed out",
+];
+
+function retryable(reason: string): boolean {
+  const lower = reason.toLowerCase();
+  if (NON_RETRYABLE_HINTS.some((hint) => lower.includes(hint))) return false;
+  if (/HTTP (?:40[0134]|429)/i.test(reason)) return false;
+  return true;
+}
+
+function parseJsonObject(text: string): unknown {
+  const content = text.trim().replace(/^```(?:json)?\s*([\s\S]*?)\s*```$/i, "$1");
   if (content.startsWith("{") && content.endsWith("}")) {
     try {
       return JSON.parse(content);
@@ -99,10 +88,9 @@ function parse(text: string) {
 export class Pipeline {
   readonly docs: Documents;
   private count = 0;
-  private reviews: LookbackRecord[] = [];
-  private comparisons: Review[] = [];
   private readonly priority = new Set<string>();
   private readonly issues: string[] = [];
+
   constructor(
     readonly journal: Journal,
     readonly grant: Grant,
@@ -141,7 +129,7 @@ export class Pipeline {
     reason: string,
     validate: (value: unknown) => T,
     current?: () => void
-  ) {
+  ): Promise<T> {
     const { grant, journal } = this;
     const stage = request.stage;
     check(this.count < MAX_CALLS, "达到本轮调用上限，其余判断留待继续");
@@ -155,7 +143,9 @@ export class Pipeline {
       ? {
           ...request,
           system:
-            request.system + "\n上次结果校验失败，请按当前输入从头返回完整结果，注意修正以下问题。" + reason,
+            request.system +
+            "\n上次结果校验失败，请按当前输入重新返回完整合法 JSON，注意修正以下问题：" +
+            reason,
         }
       : request;
     corrected.hash = hash(stage, corrected.system, corrected.input);
@@ -170,10 +160,7 @@ export class Pipeline {
       elapsedMs: 0,
       attempt,
     };
-    // A check may yield to an edit or a scope change. Revalidate immediately before
-    // each dispatch, even when retrying a malformed answer with the same input.
     current?.();
-    // A refused reservation never reached the provider. Only log actual dispatches.
     check(this.count < (stage === "S1" ? MAX_CALLS / 2 : MAX_CALLS), "已达本轮调用上限");
     this.count++;
     try {
@@ -184,7 +171,7 @@ export class Pipeline {
       await this.authorize(stage);
       check(matchesReportedModel(entry.model, answer.reported), "无法核实响应模型，已保留断点");
       check(!answer.rejected, answer.rejected || "模型输出不完整");
-      return validate(parse(answer.text));
+      return validate(parseJsonObject(answer.text));
     } catch (e) {
       if (!this.signal.aborted && callTimeout.aborted) {
         const timeoutErr = new Error("模型单次响应超时，已保留当前断点");
@@ -201,108 +188,21 @@ export class Pipeline {
     }
   }
 
-  private async cached<T>(
-    work: Pick<Work, "ctx" | "revision">,
-    subject: string,
-    request: Request,
-    validate: (json: unknown, isFinalAttempt: boolean) => T,
-    reuse?: (prior: T) => T | undefined,
-    compact?: (maxChars: number) => Request
-  ) {
-    const { db } = this.journal;
-    const factSignature = work.ctx.matter.facts.map((f) => [
-      f.view.id,
-      f.original.id,
-      f.original.source,
-      f.original.account,
-      f.original.locator,
-    ]);
-    const engine = reasoningEngine(
-      db.auth,
-      work.ctx.matter.facts.map((f) => f.original.source)
-    );
-    const computeDigest = (req: Request) => hash(this.grant.model, engine, req.hash, factSignature);
-
-    let activeRequest = memoryRequest(work.ctx.memory, request);
-    this.guard(activeRequest.stage);
-    this.docs.guard(work.ctx, work.revision);
-    let digest = computeDigest(activeRequest);
-    const previous = db.cached<T>(activeRequest.stage, subject, digest);
-    if (previous) {
-      const accepted = reuse ? reuse(previous) : previous;
-      if (accepted) return accepted;
-    }
-    let reason = "";
-    let shrinkSteps = 0;
-    const maxShrinkSteps = 2;
-    for (let i = 1; i <= MAX_ATTEMPTS + shrinkSteps; i++) {
-      const isFinalAttempt = i >= MAX_ATTEMPTS + shrinkSteps;
-      try {
-        return await this.ask(
-          activeRequest,
-          i,
-          reason,
-          (json) => {
-            const accepted = validate(json, isFinalAttempt);
-            return db.tx(() => {
-              this.guard(activeRequest.stage);
-              this.docs.guard(work.ctx, work.revision);
-              db.remember(activeRequest.stage, subject, digest, accepted);
-              return accepted;
-            });
-          },
-          () => {
-            this.guard(activeRequest.stage);
-            this.docs.guard(work.ctx, work.revision);
-            if (this.grant.recheck) recheckMatter(this.journal, this.grant.recheck, iso(this.journal.now()));
-          }
-        );
-      } catch (e) {
-        reason = readableError(e);
-        if (compact && shrinkSteps < maxShrinkSteps && isSplittableBatchError(reason)) {
-          const nextBudget = Math.max(MIN_COMPACT_INPUT_CHARS, Math.floor(activeRequest.input.length * 0.5));
-          if (nextBudget < activeRequest.input.length) {
-            const shrunk = memoryRequest(
-              work.ctx.memory,
-              compact(nextBudget),
-              Math.max(MAX_PROMPT_INPUT_CHARS, nextBudget + MEMORY_CORRECTION_HEADROOM_CHARS)
-            );
-            if (shrunk.input.length < activeRequest.input.length) {
-              activeRequest = shrunk;
-              digest = computeDigest(activeRequest);
-              const cachedShrunk = db.cached<T>(activeRequest.stage, subject, digest);
-              if (cachedShrunk) {
-                const accepted = reuse ? reuse(cachedShrunk) : cachedShrunk;
-                if (accepted) return accepted;
-              }
-              shrinkSteps += 1;
-              reason = "";
-              continue;
-            }
-          }
-        }
-        if (!retryable(reason)) break;
-      }
-    }
-    throw new Error(reason);
-  }
-
   private async read() {
     const bindings = this.journal.db.auth.bindings.filter((b) => selectedForRun(this.grant, b.source));
     await runLanes(bindings, readResource, this.signal, async (binding) => {
       await this.authorize("S0");
-      let cursor = "",
-        received = false;
+      let cursor = "";
+      let received = false;
       const seen = new Set<string>();
-      let pages = 0,
-        total = 0;
+      let pages = 0;
+      let total = 0;
       const deadline = Math.max(1, Math.min(90000, this.grant.expires - this.journal.now()));
       const signal = AbortSignal.any([this.signal, AbortSignal.timeout(deadline)]);
       const part = (state: "running" | "complete" | "partial" | "failed") =>
         this.services.progress(this.journal.sourceProgress(this.grant, binding.source, state, total));
       part("running");
       try {
-        // Always re-list membership. A positional cursor alone can miss an item inserted ahead of it.
         const known = this.journal.index(this.grant, binding.source);
         const priority = this.grant.priority?.[binding.source];
         const stream = this.services.read(binding, {
@@ -329,8 +229,7 @@ export class Pipeline {
           this.journal.receive(this.grant, page, seen, cursor);
           if (priority?.length) {
             for (const id of page.priority ?? []) if (seen.has(id)) this.priority.add(id);
-            // Direct capture/chat hints use a different, host-issued identity than listed feeds.
-            if (binding.category === "capture" || binding.category === "chat")
+            if (binding.category === "capture" || binding.category === "chat") {
               for (const item of page.items) {
                 const hint = eventDigest(
                   binding.source,
@@ -340,6 +239,7 @@ export class Pipeline {
                 const id = key(binding.source, binding.fingerprint, item.object, item.version);
                 if (priority.includes(hint) && seen.has(id)) this.priority.add(id);
               }
+            }
           }
           received = true;
           if (page.gaps.length) this.issues.push(binding.label + " · " + page.gaps[0]);
@@ -348,11 +248,14 @@ export class Pipeline {
         }
         check(received, "没有实际读取凭证");
         check(!cursor, "尚有未读取的分页");
-        part(
-          this.journal.coverage().find((c) => c.source === binding.source)?.status === "complete"
-            ? "complete"
-            : "partial"
-        );
+        const cov = this.journal.coverage().find((c) => c.source === binding.source);
+        const complete = cov?.status === "complete";
+        if (!complete) {
+          const gapNote = cov?.gaps[0] || "覆盖范围尚有缺口";
+          const line = binding.label + " · " + gapNote;
+          if (!this.issues.includes(line)) this.issues.push(line);
+        }
+        part(complete ? "complete" : "partial");
       } catch (error) {
         this.guard("S0");
         const message = readableError(error);
@@ -363,420 +266,259 @@ export class Pipeline {
     });
   }
 
-  private async extract() {
-    const queue = batches(this.journal.db, this.grant.asOf, Math.floor(MAX_CALLS / 2) + 1, [
-      ...this.priority,
-    ]);
+  private async synthesize() {
+    const { db } = this.journal;
+    const s1Ceiling = Math.floor(MAX_CALLS / 2);
+    const initialBatches = buildSynthesisBatches(db, this.grant, s1Ceiling + 1, [...this.priority]);
+    if (!initialBatches.length) return;
+
+    const allowed = authorityMap(db.auth.bindings);
     const sourceBatchCap = new Map<string, number>();
-    const processGroup = async (initialGroup: (typeof queue)[number]) => {
-      const source = initialGroup[0].evidence.source;
-      const readerThought = this.grant.readers?.[source]?.thoughtLevel ?? this.grant.thoughtLevel;
+
+    const processBatch = async (initialBatch: SynthesisBatch) => {
+      const source = initialBatch.source;
+      const scope = allowed.get(source);
+      if (!scope) return;
+
       const cap = sourceBatchCap.get(source);
-      const pendingGroups: Array<(typeof queue)[number]> = [];
-      if (cap && cap < initialGroup.length) {
-        for (let offset = 0; offset < initialGroup.length; offset += cap) {
-          pendingGroups.push(initialGroup.slice(offset, offset + cap));
+      const pending: SynthesisBatch[] = [];
+      if (cap && cap < initialBatch.items.length) {
+        for (let offset = 0; offset < initialBatch.items.length; offset += cap) {
+          pending.push({
+            source: initialBatch.source,
+            domain: initialBatch.domain,
+            items: initialBatch.items.slice(offset, offset + cap),
+          });
         }
-      } else if (
-        isHighThoughtLevel(readerThought) &&
-        initialGroup.length > 1 &&
-        initialGroup.reduce((sum, item) => sum + item.content.length, 0) > HIGH_THOUGHT_S1_MAX_CHARS
-      ) {
-        let bucket: (typeof queue)[number] = [];
-        let bucketChars = 0;
-        for (const item of initialGroup) {
-          if (
-            bucket.length > 0 &&
-            (bucket.length >= HIGH_THOUGHT_S1_MAX_BLOCKS ||
-              bucketChars + item.content.length > HIGH_THOUGHT_S1_MAX_CHARS)
-          ) {
-            pendingGroups.push(bucket);
-            bucket = [];
-            bucketChars = 0;
-          }
-          bucket.push(item);
-          bucketChars += item.content.length;
-        }
-        if (bucket.length) pendingGroups.push(bucket);
       } else {
-        pendingGroups.push(initialGroup);
+        pending.push(initialBatch);
       }
-      while (pendingGroups.length) {
+
+      while (pending.length > 0) {
         if (this.recordSoftLeasePause()) return;
-        if (this.count >= Math.floor(MAX_CALLS / 2)) {
-          this.issues.push("已达本轮归纳限额，保留未处理的材料块，更新时继续");
+        if (this.count >= s1Ceiling) {
+          this.issues.push("已达本轮归纳限额，保留未处理的材料，更新时继续");
           return;
         }
-        let group = pendingGroups.shift()!;
+        const batch = pending.shift()!;
         this.guard("S1");
         let reason = "";
+        let done = false;
         let splitHandled = false;
-        for (let i = 1; group.length && i <= MAX_ATTEMPTS && this.count < Math.floor(MAX_CALLS / 2); i++) {
-          const request = { ...extractRequest(group, this.grant.asOf), source };
+
+        for (let attempt = 1; attempt <= MAX_ATTEMPTS && this.count < s1Ceiling; attempt += 1) {
+          const existingDocs = loadExistingDocDigests(db, scope, batch.domain);
+          const built = buildSynthesisRequest(batch, existingDocs, this.grant.asOf);
           try {
-            await this.ask(request, i, reason, (json) => {
-              const result = acceptBlocks(this.journal, this.grant, group, json, request.hash);
-              group = result.pending;
-              check(!group.length, result.error);
+            await this.ask(built.request, attempt, reason, (raw) => {
+              const validated = validateSynthesisOutput(raw, built.originMap);
+              commitSynthesisBatch(
+                this.journal,
+                this.grant,
+                batch,
+                validated,
+                built.originMap,
+                built.docMap,
+                built.paragraphMap,
+                built.request.hash
+              );
             });
+            done = true;
+            break;
           } catch (error) {
             reason = readableError(error);
-            if (group.length > 1 && isSplittableBatchError(reason)) {
-              const mid = Math.ceil(group.length / 2);
+            if (batch.items.length > 1 && isSplittableBatchError(reason)) {
+              const mid = Math.ceil(batch.items.length / 2);
               const prevCap = sourceBatchCap.get(source);
               sourceBatchCap.set(source, prevCap ? Math.min(prevCap, mid) : mid);
-              pendingGroups.unshift(group.slice(0, mid), group.slice(mid));
+              pending.unshift(
+                { source: batch.source, domain: batch.domain, items: batch.items.slice(0, mid) },
+                { source: batch.source, domain: batch.domain, items: batch.items.slice(mid) }
+              );
               splitHandled = true;
               break;
             }
             if (!retryable(reason)) break;
           }
         }
-        if (splitHandled) continue;
-        if (group.length) {
-          this.issues.push("S1 · " + group.length + " 块尚未归纳 · " + reason);
-          // Put repeatedly bad blocks behind fresh material on the next pass.
-          const { db } = this.journal;
-          db.tx(() => {
-            this.guard("S1");
-            for (const b of group)
+        if (splitHandled || done) continue;
+        const blockCount = batch.items.reduce((sum, item) => sum + item.blockIds.length, 0);
+        this.issues.push(`S1 · ${blockCount} 块尚未归纳 · ${reason}`);
+        db.tx(() => {
+          this.guard("S1");
+          for (const item of batch.items) {
+            for (const blockId of item.blockIds) {
               db.run(
                 "UPDATE blocks SET attempted=? WHERE id=? AND result IS NULL",
                 this.grant.generation,
-                b.id
+                blockId
               );
-          });
-        }
+            }
+          }
+        });
       }
     };
-    for (const wave of extractionWaves(queue, this.grant.asOf)) {
-      await runLanes(
-        wave,
-        (group) => routeKey(this.grant, group[0].evidence.source),
-        this.signal,
-        processGroup
-      );
+
+    // Group batches into waves where each source runs at most once per wave in parallel lanes.
+    const waves: SynthesisBatch[][] = [];
+    const remaining = [...initialBatches];
+    while (remaining.length > 0) {
+      const wave: SynthesisBatch[] = [];
+      const seenSources = new Set<string>();
+      for (let i = 0; i < remaining.length; ) {
+        const b = remaining[i]!;
+        if (!seenSources.has(b.source)) {
+          seenSources.add(b.source);
+          wave.push(b);
+          remaining.splice(i, 1);
+        } else {
+          i += 1;
+        }
+      }
+      if (wave.length > 0) waves.push(wave);
     }
-    this.issues.push(
-      ...(await reviewOverviews(
-        this.journal,
-        this.grant,
-        Math.floor(MAX_CALLS / 2) - this.count,
-        (request, validate) => this.ask(request, 1, "", validate)
-      ))
-    );
+
+    for (const wave of waves) {
+      if (this.recordSoftLeasePause() || this.count >= s1Ceiling) break;
+      await runLanes(wave, (b) => routeKey(this.grant, b.source), this.signal, processBatch);
+    }
   }
 
-  private async author<T>(
-    id: string,
-    request: Request,
-    verify: (raw: unknown) => T,
-    guard: () => void,
-    splittable = false
-  ) {
+  private async reason(readIssues: number, s1Issues: number) {
+    if (this.recordSoftLeasePause()) return;
+    if (this.count >= MAX_CALLS) {
+      this.issues.push("已达本轮调用上限，其余推演留待下次更新继续");
+      return;
+    }
+
     const { db } = this.journal;
-    const fingerprint = hash(this.grant.model, db.auth.engine, request.hash);
-    guard();
-    const cached = db.verifiedCache("author", id, fingerprint, verify);
-    if (cached) return cached;
-    return this.verifiedRequest(
-      request,
-      (raw) => {
-        const result = verify(raw);
-        db.tx(() => {
-          guard();
-          db.remember("author", id, fingerprint, raw);
-        });
-        return result;
-      },
-      guard,
-      splittable
-    );
-  }
+    const auth = db.auth;
+    if (!this.grant.recheck) {
+      pruneRetiredDocuments(this.journal, this.grant);
+    }
+    const allDocs: LibraryDocument[] = readableHeads(db, undefined, true)
+      .filter((h) => h.state === "current")
+      .map((h) => projectDocument(db, h))
+      .filter((doc) => doc.paragraphs.length > 0);
 
-  private async verifiedRequest<T>(
-    request: Request,
-    verify: (raw: unknown) => T,
-    guard: () => void,
-    splittable = false
-  ) {
+    let targetDocs = allDocs;
+    let fullScope = readIssues === 0 && s1Issues === 0 && !this.grant.focus?.length;
+
+    if (this.grant.recheck) {
+      const checked = recheckMatter(this.journal, this.grant.recheck, iso(this.journal.now()));
+      const refDocIds = new Set((checked.doc.documentRefs ?? []).map((r) => r.id));
+      targetDocs = allDocs.filter((d) => refDocIds.has(d.id));
+      fullScope = false;
+      if (targetDocs.length === 0) return;
+    } else if (this.grant.focus?.length) {
+      const focusSet = new Set(this.grant.focus);
+      const focusedDocs = allDocs.filter((d) => d.evidence.some((e) => focusSet.has(e.source)));
+      if (focusedDocs.length === 0) return;
+      // Include sibling docs sharing the same topic so cross-source matters stay cohesive.
+      const focusedTopics = new Set(focusedDocs.map((d) => d.topic));
+      targetDocs = allDocs.filter((d) => focusedTopics.has(d.topic));
+      fullScope = false;
+    }
+
+    if (targetDocs.length === 0) return;
+
+    const coverage = this.journal.coverage();
+    const existingMatters = db.items<import("../../../shared/src/LoomCoreTypes.js").CoreDocument>(
+      "SELECT data FROM matters WHERE state IN ('current','pending') ORDER BY rowid DESC"
+    );
+    const hints = loadStage1Hints(db, this.grant.generation);
+
+    const basisDigest = hash(
+      "native-s2-v1",
+      this.grant.model,
+      auth.engine,
+      auth.selection.name,
+      auth.selection.role,
+      auth.selection.rules,
+      targetDocs.map((d) => [d.id, d.revision, d.paragraphs.map((p) => [p.id, p.revision, p.digest])]),
+      existingMatters.filter((m) => m.decisions.length > 0).map((m) => [m.id, m.decisions]),
+      coverage
+        .filter((c) => c.category === "mail" || c.category === "sent")
+        .map((c) => [c.source, c.status, c.gaps.length, c.next ?? ""])
+    );
+
+    const cachedS2 =
+      !this.grant.recheck && fullScope
+        ? db.cached<{ docs: string[]; matters: string[] }>("native_s2", "scope", basisDigest)
+        : undefined;
+    if (
+      cachedS2 &&
+      cachedS2.matters.every((id) =>
+        Boolean(db.sql.prepare("SELECT 1 FROM matters WHERE id=? AND state='current'").get(id))
+      )
+    ) {
+      return;
+    }
+
+    let maxChars = MAX_PROMPT_INPUT_CHARS;
     let reason = "";
-    for (let i = 1; i <= MAX_ATTEMPTS; i++) {
+    const maxShrinks = 2;
+    let shrinks = 0;
+
+    for (let attempt = 1; attempt <= MAX_ATTEMPTS + shrinks; attempt += 1) {
+      if (this.recordSoftLeasePause()) return;
+      const built = buildReasoningRequest({
+        docs: targetDocs,
+        auth,
+        asOf: this.grant.asOf,
+        coverage,
+        existingMatters,
+        hints,
+        maxChars,
+      });
       try {
-        return await this.ask(
-          request,
-          i,
+        await this.ask(
+          built.request,
+          attempt,
           reason,
           (raw) => {
-            guard();
-            return verify(raw);
+            const validated = validateReasoningOutput(raw, built.paragraphMap);
+            if (this.grant.recheck) {
+              recheckMatter(this.journal, this.grant.recheck, iso(this.journal.now()));
+            }
+            commitReasoningResult(
+              this.journal,
+              this.grant,
+              targetDocs,
+              validated,
+              built.paragraphMap,
+              basisDigest,
+              fullScope
+            );
           },
-          guard
+          () => {
+            this.guard("S2");
+            if (this.grant.recheck) {
+              recheckMatter(this.journal, this.grant.recheck, iso(this.journal.now()));
+            }
+          }
         );
+        return;
       } catch (error) {
         reason = readableError(error);
-        if ((splittable && isSplittableBatchError(reason)) || !retryable(reason)) break;
-      }
-    }
-    throw new Error(reason);
-  }
-
-  private async relate() {
-    const { grant, journal } = this;
-    const affected =
-      !grant.recheck && grant.focus
-        ? new Set(
-            journal.db.sql
-              .prepare(
-                "SELECT DISTINCT matter FROM dependencies JOIN originals ON originals.id=origin WHERE source IN (SELECT value FROM json_each(?))"
-              )
-              .all(JSON.stringify(grant.focus))
-              .map((r) => String(r.matter))
-          )
-        : undefined;
-    const aged = affected && mixedHeads(journal.db, grant.asOf);
-    const saved = grant.recheck
-      ? { grouped: [recheckMatter(journal, grant.recheck, grant.asOf)], pending: new Set<string>() }
-      : await persistLibrary(journal, grant, this.issues, this.author.bind(this));
-    const grouped = saved.grouped.filter(
-      (m) =>
-        !affected ||
-        affected.has(m.id) ||
-        aged?.has(m.id) ||
-        m.facts.some((f) => selectedForRun(grant, f.original.source))
-    );
-    const recent = (m: (typeof grouped)[number]) => Math.max(...m.facts.map((f) => date(f.original.when)));
-    // A few permanently bad matters must not use up every subsequent run. Only a stable key and the
-    // generation are retained, never a copy of the input. A different scope clears the retry queue.
-    const attempts = new Map(
-      journal.db.sql
-        .prepare("SELECT subject,generation FROM work WHERE stage='retry'")
-        .all()
-        .map((row) => [String(row.subject), Number(row.generation)])
-    );
-    grouped.sort(
-      (a, b) =>
-        (attempts.get(a.id) ?? 0) - (attempts.get(b.id) ?? 0) ||
-        recent(b) - recent(a) ||
-        a.id.localeCompare(b.id)
-    );
-    const work: Work[] = [];
-    if (!grant.recheck)
-      this.docs.retireAbsent(grant, new Set([...saved.pending, ...grouped.map((m) => m.id)]), affected);
-    if (!grant.recheck && this.services.lookback) {
-      this.reviews = await reviewLookbacks(
-        journal,
-        grant,
-        this.services,
-        this.signal,
-        grouped.map(reviewInput)
-      );
-    }
-    for (const input of grouped) {
-      if (this.recordSoftLeasePause()) break;
-      try {
-        // The facts and sent-folder coverage are still as of the original read.
-        // Only the owner's corrections and decisions are newer.
-        const ctx = this.docs.context(input, grant.recheck?.readAt ?? grant.asOf);
-        const { matter } = ctx;
-        ctx.historyCheck = reviewHint(journal, matter, date(grant.asOf), this.reviews);
-        const engine = reasoningEngine(
-          journal.db.auth,
-          matter.facts.map((f) => f.original.source)
-        );
-        const signature = (retained = false) =>
-          hash(
-            grant.model,
-            engine,
-            ctx.me.name,
-            ctx.me.role,
-            ctx.me.rules,
-            ctx.documentRefs,
-            "memory-body-v3",
-            ctx.backupHistory,
-            ctx.rulings,
-            ctx.notes,
-            ...(ctx.historyCheck ? [ctx.historyCheck] : []),
-            ...(ctx.memory ? [ctx.memory.digest] : []),
-            matter.facts.map((f) => {
-              const unchecked = responsible(f, ctx.me) && needsSentCheck(ctx, f);
-              // The old receipt can explain a *previous* decision. It never certifies a new judgment.
-              const previous =
-                retained &&
-                unchecked &&
-                ctx.coverage.find(
-                  (c) =>
-                    c.retained &&
-                    c.source === "sent:" + f.original.source.slice(5) &&
-                    c.status === "complete" &&
-                    !c.gaps.length &&
-                    !c.next &&
-                    c.processed === c.blocks &&
-                    c.until <= ctx.at &&
-                    c.until >= f.original.when &&
-                    c.from <= f.original.when
-                );
-              return [{ ...f.view, positions: [] }, disposition(f, ctx.at), unchecked && !previous];
-            })
+        const currentLen = built.request.input.length;
+        if (shrinks < maxShrinks && isSplittableBatchError(reason)) {
+          const floor = Math.min(MIN_COMPACT_INPUT_CHARS, 2_000);
+          const nextMax = Math.max(
+            floor,
+            Math.min(Math.floor(maxChars * 0.5), Math.floor(currentLen * 0.65))
           );
-        const basis = signature();
-        const prior = grant.focus && this.docs.current(matter.id);
-        const unchanged =
-          prior && prior.state === "current" && prior.basis !== basis && prior.basis === signature(true);
-        const revision = this.docs.begin(grant, matter, unchanged ? String(prior.basis) : basis);
-        if (revision === null) continue;
-        // Start fewer new matters if doing so would consume all remaining judgment and preview calls.
-        if (this.count + (work.length + 1) * 2 >= MAX_CALLS) {
-          this.issues.push("已达本轮关联限额，尚有事项待判断");
-          continue;
+          if (nextMax < currentLen) {
+            maxChars = nextMax;
+            shrinks += 1;
+            reason = "";
+            continue;
+          }
         }
-        try {
-          const request = analyzeRequest(ctx);
-          const summary = await this.cached(
-            { ctx, revision },
-            matter.id,
-            request,
-            (value) => analyze(ctx, value),
-            (previous) => checkedAnalysis(ctx, previous),
-            (maxChars) => analyzeRequest(ctx, maxChars)
-          );
-          work.push({ ctx, revision, summary, basis });
-        } catch (error) {
-          this.problem("S2", ctx, error);
-        }
-      } catch (error) {
-        this.guard("S2");
-        this.issues.push(["S2", input.topic, readableError(error)].join(" · "));
-        journal.db.tx(() => {
-          invalidateContexts(journal, [input.id]);
-          journal.db.remember("retry", input.id, "", true);
-        });
+        if (!retryable(reason)) break;
       }
     }
-    return work;
-  }
-
-  private problem(stage: CoreStage, ctx: Context, e: unknown) {
-    this.guard(stage);
-    this.issues.push([stage, ctx.matter.topic, readableError(e)].join(" · "));
-    this.journal.db.tx(() => {
-      this.guard(stage);
-      this.journal.db.remember("retry", ctx.matter.id, "", true);
-    });
-  }
-
-  private async decide(work: Work[]) {
-    for (const w of work) {
-      if (this.recordSoftLeasePause()) break;
-      const { ctx, summary } = w;
-      try {
-        w.judgment = await this.cached(
-          w,
-          ctx.matter.id,
-          judgeRequest(ctx, summary),
-          (value, isFinalAttempt) => judge(ctx, summary, value, isFinalAttempt),
-          undefined,
-          (maxChars) => judgeRequest(ctx, summary, maxChars)
-        );
-      } catch (error) {
-        this.problem("S3", ctx, error);
-      }
-    }
-  }
-
-  private async preview(work: Work[]) {
-    const urgent = work.flatMap((w) =>
-      w.judgment ? prioritize(w.ctx, w.summary, w.judgment).map((i) => i.proposal) : []
-    );
-    const busy =
-      new Set(
-        [...urgent, ...this.docs.list().flatMap((d) => d.proposals)]
-          .filter((p) => p.priority === "critical")
-          .map((p) => p.taskId ?? p.id)
-      ).size >= 3;
-    for (const w of orderForPreparation(work)) {
-      const { ctx, summary } = w;
-      const previews: CoreProposal[] = [];
-      const judgment: Judgment = w.judgment ?? {
-        conclusion: "",
-        candidates: [],
-        reasons: ["判断尚未完成，请重新更新"],
-        support: [],
-      };
-      let partial = !w.judgment;
-      const intents = prioritize(ctx, summary, judgment, busy);
-      if (w.judgment) {
-        try {
-          this.journal.db.tx(() => {
-            this.guard("S4");
-            this.docs.guard(ctx, w.revision);
-            stageDuties(
-              this.journal.db,
-              ctx,
-              w.basis,
-              intents.map((i) => i.proposal),
-              summary
-            );
-          });
-        } catch (error) {
-          this.problem("S4", ctx, error);
-          continue;
-        }
-      }
-      for (const intent of intents) {
-        if (!needsPreview(intent.proposal)) {
-          previews.push(intent.proposal);
-          continue;
-        }
-        if (this.recordSoftLeasePause()) {
-          partial = true;
-          previews.push(intent.proposal);
-          continue;
-        }
-        try {
-          const draftSummary = ctx.historyCheck?.reference ? { ...summary, summary: "" } : summary;
-          previews.push(
-            await this.cached(
-              w,
-              intent.proposal.id,
-              draftRequest(ctx, draftSummary, intent),
-              (raw) =>
-                validateDraft(ctx, intent, sanitizeModelDraftOutput(raw, intent.proposal.kind), summary),
-              (prior) =>
-                prior.id === intent.proposal.id && prior.state === "preview" && prior.body && !prior.edited
-                  ? {
-                      ...intent.proposal,
-                      state: "preview" as const,
-                      body: prior.body,
-                      risk: [
-                        ...new Set(
-                          [intent.proposal.risk, prior.risk].flatMap((v) => v.split("。")).filter(Boolean)
-                        ),
-                      ].join("。"),
-                    }
-                  : undefined
-            )
-          );
-        } catch (error) {
-          partial = true;
-          this.problem("S4", ctx, error);
-          previews.push(intent.proposal);
-        }
-      }
-      await this.authorize("S4");
-      if (this.grant.recheck) {
-        if (partial) continue;
-        recheckMatter(this.journal, this.grant.recheck, iso(this.journal.now()));
-      }
-      try {
-        this.docs.publish(this.grant, ctx, w.revision, w.basis, summary, judgment, previews, partial);
-      } catch (error) {
-        // A model draft failure leaves the registered task intact. A rejected publication
-        // transaction has no verified head. Never project the failed transaction as a ready task.
-        this.journal.db.tx(() => clearDuties(this.journal.db, ctx.matter.id));
-        this.problem("S4", ctx, error);
-      }
-    }
+    this.issues.push("S2 · 关联推演未完成 · " + reason);
   }
 
   async execute() {
@@ -784,48 +526,27 @@ export class Pipeline {
       this.services.progress(this.journal.assert(this.grant));
       const advance = (stage: CoreStage) => this.services.progress(this.journal.advance(this.grant, stage));
       let readIssues = 0;
-      if (this.grant.recheck) await this.authorize("S2");
-      else {
+      let s1Issues = 0;
+      if (this.grant.recheck) {
+        await this.authorize("S2");
+      } else {
         await this.read();
         readIssues = this.issues.length;
         advance("S1");
-        await this.extract();
+        await this.synthesize();
+        s1Issues = this.issues.length - readIssues;
         advance("S2");
       }
-      const work = await this.relate();
-      // Keep comparison work behind direct obligations. Reserve dispatches for
-      // the outstanding judgments and drafts, including a correction attempt.
-      const spare = MAX_CALLS - this.count - work.length * 4;
-      if (!this.grant.recheck && spare >= 2 && this.issues.length === 0 && !this.hasSoftLeaseExpired()) {
-        try {
-          this.comparisons = await reviewLibrary(
-            this.journal,
-            this.grant,
-            (request, verify, guard) => this.verifiedRequest(request, verify, guard),
-            Math.min(2, Math.floor(spare / 2)),
-            (error) => {
-              this.guard("S2");
-              const reason = readableError(error);
-              this.issues.push("跨篇核对 · " + reason);
-              return retryable(reason);
-            }
-          );
-        } catch (error) {
-          this.guard("S2");
-          this.issues.push("跨篇核对 · " + readableError(error));
-        }
-      }
+      await this.reason(readIssues, s1Issues);
       advance("S3");
-      await this.decide(work);
       advance("S4");
-      await this.preview(work);
       return this.journal.finish(
         this.grant,
         this.issues.map(formatUserFacingLoomIssue),
         false,
-        this.reviews,
+        [],
         readIssues,
-        this.comparisons
+        []
       );
     } catch (error) {
       return this.journal.finish(
@@ -835,11 +556,4 @@ export class Pipeline {
       );
     }
   }
-}
-
-function retryable(reason: string) {
-  if (reason.includes("超出单次处理范围")) return false;
-  return !/已取消|超时|限额|上限|授权|无法核实响应模型|版本失效|已编辑|HTTP (?:40[0134]|429)|aborted|timed out/i.test(
-    reason
-  );
 }

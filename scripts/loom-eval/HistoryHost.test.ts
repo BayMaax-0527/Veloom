@@ -253,7 +253,7 @@ test("F abort after a verified response can resume only the unsealed day, preser
   const day = report.results[0].days[2];
   assert.equal(day.calls[0].tokens, 12);
   assert.equal(day.calls[0].interrupted, true);
-  assert.equal(day.calls.length, 4);
+  assert.equal(day.calls.length, 3);
   assert.equal(day.newActions, 0);
 });
 

@@ -1,5 +1,4 @@
 import { captureBounds, checkCapturePage, settleCaptures } from "./CaptureBacklog.js";
-import { saveLibraryReviews, type Review } from "./LibraryReview.js";
 import { maintainLibrary } from "./LibraryRetention.js";
 import { releaseLibrary, withholdLibrary } from "./LibraryBackup.js";
 import { mirrorSources, primaryEngine, readerEngine, verifiedModels } from "./ModelScope.js";
@@ -485,7 +484,7 @@ export class Journal {
     failed = false,
     reviews: LookbackRecord[] = [],
     readIssues = 0,
-    comparisons: Review[] = []
+    _comparisons: unknown[] = []
   ) {
     if (grant.recheck) {
       const r = this.local;
@@ -536,7 +535,6 @@ export class Journal {
         if (!grant.focus && (!issues.length || this.verifiedSources().size > 0)) {
           maintainLibrary(this.db, date(grant.asOf));
         }
-        saveLibraryReviews(this, grant, comparisons);
         saveLookbacks(this, grant, reviews);
         trimWatermarks(this.db, date(grant.asOf));
         // Old catch-up rows are released like other aged originals. Keep coverage

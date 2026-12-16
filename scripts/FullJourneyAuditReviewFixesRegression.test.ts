@@ -12,13 +12,7 @@ import { VeloomDatabase } from "../apps/desktop/src/Database.js";
 import { prepareMessagesForModelVision } from "../packages/acp-gateway/src/ApiClientProviders.js";
 import { CoreDatabase } from "../packages/context-loom/src/core/Database.js";
 import { Journal } from "../packages/context-loom/src/core/Journal.js";
-import { applyAmendments } from "../packages/context-loom/src/core/LibraryComposition.js";
-import type { LibraryDraft } from "../packages/context-loom/src/core/LibraryDraft.js";
-import { completeParagraphs } from "../packages/context-loom/src/core/LibraryMeaning.js";
-import type { StoredClaim } from "../packages/context-loom/src/core/LibraryStorage.js";
-import { grounded } from "../packages/context-loom/src/core/Reasoning.js";
 import { changeTask, listTasks } from "../packages/context-loom/src/core/Tasks.js";
-import type { Binding, StoredOriginal } from "../packages/context-loom/src/core/Contracts.js";
 import { extractPureUserChatTextForLoom } from "../packages/shared/src/ChatUserTextFilter.js";
 import type { CoreDocument } from "../packages/shared/src/LoomCoreTypes.js";
 import { createDefaultMindMap } from "../packages/shared/src/Mindmap.js";
@@ -292,100 +286,6 @@ test("P1 fixes: vision guard handles doc images & vl models, runtime guidance ig
       "Error: ENOENT: no such file or directory, open '/tmp/foo.json'"
     ),
     null
-  );
-
-  // ReasoningAnalysis: "本周 日报" and "本周 一共" in source text must not falsely compact into weekdays ("本周日"/"本周一")
-  assert.throws(() => grounded("定于本周日提交。", ["通知：本周 日报已汇总。"]), /数字或时间/);
-  assert.throws(() => grounded("定于本周一提交。", ["通知：本周 一共三项。"]), /数字或时间/);
-  assert.doesNotThrow(() => grounded("改至下周五提交。", ["通知：改至 下周 五 提交。"]));
-
-  // LibraryComposition: retroactive amendment (ae.start < oe.start) must NOT retire later fact
-  const label = { id: "r1", domain: "work" as const, group: "组", topic: "预算", period: "Q4" };
-  const mkClaim = (
-    id: string,
-    origin: string,
-    type: StoredClaim["evidence"]["type"],
-    value: string,
-    quote: string,
-    start: number
-  ): StoredClaim => ({
-    authority: "a1",
-    physical: origin,
-    label,
-    evidence: {
-      id,
-      source: "workspace:w1",
-      origin,
-      version: "v1",
-      locator: origin,
-      when: "2026-12-10T00:00:00.000Z",
-      actor: "",
-      title: origin,
-      start,
-      end: start + quote.length,
-      positions: [origin],
-      quote,
-      type,
-      subject: "预算",
-      attribute: "金额",
-      value,
-      effective: "",
-    },
-  });
-  const earlyCorr = mkClaim("c1", "f.md", "correction", "120万元", "将100万元改至120万元", 0);
-  const laterFact = mkClaim("c2", "f.md", "fact", "100万元", "实际预算为100万元", 80);
-  const kept = applyAmendments(
-    [
-      { key: "p1", topic: "预算", period: "Q4", text: "120万元", refs: [{ record: "r1", ref: "c1" }] },
-      { key: "p2", topic: "预算", period: "Q4", text: "100万元", refs: [{ record: "r1", ref: "c2" }] },
-    ],
-    new Map([
-      ["c1", earlyCorr],
-      ["c2", laterFact],
-    ])
-  );
-  assert.equal(kept.length, 2, "Earlier correction must not retroactively retire a later fact");
-
-  // LibraryMeaning: incompatible measure units (12天 vs 80万元) must NOT merge as discrepancy
-  const wsBinding: Binding = {
-    source: "workspace:w1",
-    category: "workspace",
-    label: "空间",
-    account: "p1",
-    domain: "work",
-    fingerprint: "a".repeat(64),
-  };
-  const daysClaim = mkClaim("u1", "a.md", "fact", "12天", "周期12天", 0);
-  const moneyClaim = mkClaim("u2", "b.md", "fact", "80万元", "金额80万元", 0);
-  const unitDraft: LibraryDraft = {
-    slot: "slot-u",
-    role: "domain",
-    title: "预算",
-    priority: 50,
-    parts: [
-      { key: "u-a", topic: "预算", period: "Q4", text: "周期12天", refs: [{ record: "r1", ref: "u1" }] },
-      { key: "u-b", topic: "预算", period: "Q4", text: "金额80万元", refs: [{ record: "r1", ref: "u2" }] },
-    ],
-  };
-  const origMap = new Map<string, StoredOriginal>();
-  await completeParagraphs(
-    [unitDraft],
-    wsBinding,
-    new Map([
-      ["u1", daysClaim],
-      ["u2", moneyClaim],
-    ]),
-    [wsBinding],
-    async () => {
-      throw new Error("unexpected LLM call");
-    },
-    () => {},
-    origMap
-  );
-  assert.equal(
-    unitDraft.parts.length,
-    2,
-    "Incompatible units (天 vs 万元) must not collapse into discrepancy"
   );
 
   // Tasks: proposal-backed AI duty (todo + draft in same group) cannot be manually completed
