@@ -5,6 +5,7 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -16,14 +17,15 @@ concurrency:
 jobs:
   verify-macos:
     runs-on: macos-latest
-    env:
-      VELOOM_TRASH_DIR: ${{ runner.temp }}/veloom-ci-trash
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 24
           cache: npm
+      - name: Configure isolated trash directory
+        shell: bash
+        run: node -e 'const fs=require("node:fs"),p=require("node:path");fs.appendFileSync(process.env.GITHUB_ENV,`VELOOM_TRASH_DIR=${p.join(process.env.RUNNER_TEMP,"veloom-ci-trash")}\n`);'
       - run: npm ci
       - run: npm run check:rules
       - run: npm run check:supply-chain
@@ -47,14 +49,15 @@ jobs:
       matrix:
         os: [windows-latest, ubuntu-latest]
     runs-on: ${{ matrix.os }}
-    env:
-      VELOOM_TRASH_DIR: ${{ runner.temp }}/veloom-ci-trash
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 24
           cache: npm
+      - name: Configure isolated trash directory
+        shell: bash
+        run: node -e 'const fs=require("node:fs"),p=require("node:path");fs.appendFileSync(process.env.GITHUB_ENV,`VELOOM_TRASH_DIR=${p.join(process.env.RUNNER_TEMP,"veloom-ci-trash")}\n`);'
       - run: npm ci
       - run: npm run check:rules
       - run: npm run check:supply-chain
