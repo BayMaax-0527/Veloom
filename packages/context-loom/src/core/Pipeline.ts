@@ -167,6 +167,18 @@ export class Pipeline {
     current?.();
     check(this.count < (stage === "S1" ? MAX_CALLS / 2 : MAX_CALLS), "已达本轮调用上限");
     this.count++;
+    const activeId = key("call", stage, String(this.count), String(attempt), entry.inputHash);
+    if (!this.signal.aborted && journal.latest()?.status === "running" && journal.now() <= grant.expires) {
+      this.services.progress(
+        journal.callStart(grant, {
+          id: activeId,
+          stage,
+          model: entry.model,
+          attempt,
+          ...(entry.source ? { source: entry.source } : {}),
+        })
+      );
+    }
     try {
       answer = await this.services.infer(corrected, timed);
       entry.reported = answer.reported;
@@ -187,7 +199,7 @@ export class Pipeline {
     } finally {
       entry.elapsedMs = Date.now() - started;
       if (!this.signal.aborted && journal.latest()?.status === "running" && journal.now() <= grant.expires) {
-        this.services.progress(journal.call(grant, entry));
+        this.services.progress(journal.call(grant, entry, activeId));
       }
     }
   }

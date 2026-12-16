@@ -13,7 +13,8 @@ import {
   type SynthesisBatch,
 } from "../packages/context-loom/src/core/NativeSynthesis.js";
 import { changeTask, listTasks } from "../packages/context-loom/src/core/Tasks.js";
-import type { LibraryDocument } from "../packages/shared/src/LoomCoreTypes.js";
+import type { CoreProgress, LibraryDocument } from "../packages/shared/src/LoomCoreTypes.js";
+import { progressText } from "../packages/ui/src/components/CoreOverview.js";
 import { MarkdownBlocks, separateCompactTables } from "../packages/ui/src/components/MarkdownView.js";
 import { setUp, task } from "./fixtures/CoreHarness.js";
 import { fixtureModel } from "./fixtures/CoreReplay.js";
@@ -569,4 +570,106 @@ test("5. Large-scale S1 full directory index (>30 docs) and S2 multi-cluster par
     callsAfterRun1,
     "Multi-cluster scope cache must prevent duplicate S2 calls on replay"
   );
+});
+
+test("6. Live running progress exposes in-flight activeCalls and human-friendly stage + elapsed text", async (t) => {
+  const h = setUp(t, [workspace]);
+  h.set(workspace, original("# 进度提示测试\n用于验证实时调用进度提示。", "progress.md"));
+
+  const seenProgress: CoreProgress[] = [];
+  const service: Services = {
+    ...h.service,
+    progress(p) {
+      seenProgress.push(structuredClone(p));
+      h.service.progress(p);
+    },
+    async infer(req, signal) {
+      signal.throwIfAborted();
+      // At this moment, Pipeline must already have published an activeCalls entry for this stage.
+      const latest = seenProgress.at(-1);
+      assert.ok(latest?.activeCalls?.length === 1, `Expected 1 activeCall during ${req.stage}`);
+      assert.equal(latest.activeCalls[0]!.stage, req.stage);
+      assert.equal(latest.activeCalls[0]!.model, fixtureModel);
+      if (req.stage === "S1") {
+        const input = JSON.parse(req.input) as { origins: Array<{ id: string }> };
+        return {
+          reported: fixtureModel,
+          tokens: 100,
+          text: JSON.stringify({
+            documents: [
+              {
+                title: "进度提示测试",
+                topic: "进度提示测试",
+                group: "",
+                role: "matter",
+                sections: [
+                  {
+                    heading: "背景",
+                    markdown: "- 用于验证实时调用进度提示。",
+                    kind: "fact",
+                    originIds: [input.origins[0]!.id],
+                    quote: "用于验证实时调用进度提示。",
+                  },
+                ],
+              },
+            ],
+            ignoredOrigins: [],
+          }),
+        };
+      }
+      const s2Input = JSON.parse(req.input) as { documents: Array<{ paragraphs: Array<{ id: string }> }> };
+      return {
+        reported: fixtureModel,
+        tokens: 100,
+        text: JSON.stringify({
+          matters: [
+            {
+              title: "进度提示验证",
+              topic: "进度提示测试",
+              group: "",
+              period: "2026-12",
+              status: "active",
+              participants: [],
+              paragraphIds: [s2Input.documents[0]!.paragraphs[0]!.id],
+              brief: "验证实时进度。",
+              conclusion: "进度正常。",
+              unknowns: [],
+              privacyRisk: "",
+              links: [],
+              insights: [],
+              proposals: [],
+            },
+          ],
+        }),
+      };
+    },
+  };
+
+  const res = await h.run(service);
+  assert.equal(res.status, "completed", JSON.stringify(res.issues));
+  assert.equal(res.activeCalls, undefined, "Completed progress must clear activeCalls");
+
+  const runningS2 = seenProgress.find(
+    (p) => p.status === "running" && p.stage === "S2" && p.activeCalls?.length
+  );
+  assert.ok(runningS2, "Expected a running S2 progress snapshot with activeCalls");
+  const baseMs = Date.parse(runningS2.activeCalls![0]!.startedAt);
+  const at24s = progressText(runningS2, baseMs + 24_000);
+  assert.ok(at24s.includes("推演事项与待办"), at24s);
+  assert.ok(at24s.includes(`正在调用 ${fixtureModel}`), at24s);
+  assert.ok(at24s.includes("已等待 24 秒"), at24s);
+  assert.ok(!at24s.includes("0 次模型调用"), at24s);
+
+  const at75s = progressText(runningS2, baseMs + 75_000);
+  assert.ok(at75s.includes("已等待 1 分 15 秒"), at75s);
+
+  const runningS0: CoreProgress = {
+    runId: "r-s0",
+    stage: "S0",
+    status: "running",
+    startedAt: new Date(baseMs).toISOString(),
+    issues: [],
+    calls: [],
+  };
+  assert.equal(progressText(runningS0, baseMs + 500), "正在核对来源…");
 });
