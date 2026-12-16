@@ -251,6 +251,7 @@ export function mountCatalog() {
   const frame = () =>
     new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
   const wait = async () => {
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
     await frame();
     for (let i = 0; i < 60 && document.querySelector(".lc-document .dp-placeholder"); i++) await frame();
   };
