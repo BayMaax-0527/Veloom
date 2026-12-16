@@ -10,6 +10,11 @@ import { dutyGroups, dutyTitle, manualMatches } from "./DutyIdentity.js";
 import { compareTiming, proposalTiming } from "./DutyTiming.js";
 import { occupiedProposals } from "./Brief.js";
 import { Documents } from "./Documents.js";
+import {
+  markProposalCloseHintDismissed,
+  markProposalViewed,
+  setProposalLocked,
+} from "./NativeActionState.js";
 
 const id = z.string().min(1).max(256);
 const date = z
@@ -29,7 +34,11 @@ const command = z.discriminatedUnion("op", [
   z.strictObject({ op: z.literal("update"), actionId: id, ...editable }),
   z.strictObject({ op: z.literal("domain"), actionId: id, domainScope }),
   z.strictObject({ op: z.literal("snooze"), actionId: id, until: date }),
-  z.strictObject({ op: z.enum(["complete", "reopen", "delete", "dismiss"]), actionId: id }),
+  z.strictObject({
+    op: z.enum(["complete", "reopen", "delete", "dismiss", "view", "pin", "unpin"]),
+    actionId: id,
+  }),
+  z.strictObject({ op: z.literal("dismissCloseHint"), actionId: id, hint: z.string().max(600) }),
 ]);
 export type TaskOperation = z.infer<typeof command>;
 
@@ -249,6 +258,21 @@ export function changeTask(journal: Journal, input: unknown) {
   const { db } = journal;
   return db.tx(() => {
     const now = iso(journal.now());
+    if (
+      action.op === "view" ||
+      action.op === "pin" ||
+      action.op === "unpin" ||
+      action.op === "dismissCloseHint"
+    ) {
+      if (action.op === "view") {
+        markProposalViewed(db, action.actionId, now);
+      } else if (action.op === "pin" || action.op === "unpin") {
+        setProposalLocked(db, action.actionId, action.op === "pin", now);
+      } else if (action.op === "dismissCloseHint") {
+        markProposalCloseHintDismissed(db, action.actionId, action.hint, now);
+      }
+      return base(action.actionId, "", "work", now);
+    }
     if (action.op === "complete" || action.op === "reopen" || action.op === "dismiss") {
       const manualExisting = db.get<Personal>("SELECT data FROM personal WHERE id=?", action.actionId);
       if (!manualExisting) {

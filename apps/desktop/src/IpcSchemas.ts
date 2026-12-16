@@ -121,8 +121,13 @@ const manualTaskCommandSchema = z.discriminatedUnion("op", [
     until: z.string().max(80).nullish(),
   }),
   z.looseObject({
-    op: z.enum(["complete", "reopen", "delete", "dismiss", "undismiss", "pin", "unpin"]),
+    op: z.enum(["complete", "reopen", "delete", "dismiss", "undismiss", "pin", "unpin", "view"]),
     actionId: boundedId,
+  }),
+  z.looseObject({
+    op: z.literal("dismissCloseHint"),
+    actionId: boundedId,
+    hint: z.string().max(600),
   }),
 ]);
 

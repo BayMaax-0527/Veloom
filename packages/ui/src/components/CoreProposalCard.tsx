@@ -1,4 +1,4 @@
-import { getVeloomClient } from "../services/VeloomClient.js";
+import { getVeloomClient, tryGetVeloomClient } from "../services/VeloomClient.js";
 import type React from "react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Check, FilePenLine } from "lucide-react";
@@ -11,12 +11,15 @@ import { CoreRedaction, DisclosureNotice } from "./CoreRedaction.js";
 import { HeldDocumentInput } from "./CoreDocumentAccess.js";
 import { previewIdentity, usePreviewAccess } from "./CorePreviewAccess.js";
 import { confirmAction } from "./ConfirmDialog.js";
+import { CoreDraftRevisionBar, PinProposalButton } from "./CoreDraftRevisionBar.js";
 import { CoreExport } from "./CoreExport.js";
 import { recheckSaved } from "./CoreRecheck.js";
 import { pushFloatingToast } from "./FloatingToast.js";
 import { CoreReprepare, sameProposal } from "./CoreReprepare.js";
 import { kindLabel, sharedPassages } from "./LoomStarMapCanvas.js";
 import { MarkdownBlocks } from "./MarkdownView.js";
+
+const viewedProposalsSent = new Set<string>();
 
 function hasRichMarkdown(text: string): boolean {
   return /(?:^|\n)(?:#{1,6}\s|[-*•]\s|\d+\.\s|\|)/m.test(text) || /\*\*[^*\n]+\*\*/.test(text);
@@ -134,6 +137,14 @@ export function CoreProposalCard({
   const mapRevision = dirty || body !== p.body ? version.current : doc.revision;
   const core = getVeloomClient().loom2.core;
   const refs = doc.evidence.filter((e) => p.refs.includes(e.id));
+  useEffect(() => {
+    if (restricted || obsolete || p.viewedAt || p.edited || viewedProposalsSent.has(p.id)) return;
+    const timer = window.setTimeout(() => {
+      viewedProposalsSent.add(p.id);
+      void tryGetVeloomClient()?.loom2?.markProposalViewed?.(p.id);
+    }, 800);
+    return () => window.clearTimeout(timer);
+  }, [p.id, p.viewedAt, p.edited, restricted, obsolete]);
   useLayoutEffect(() => {
     if (restricted) {
       selection.current = null;
@@ -402,7 +413,9 @@ export function CoreProposalCard({
           </span>
           {!obsolete && priority && <span className="lc-urgent">{priority}</span>}
           {!obsolete && p.due && <span>{p.due}</span>}
-          <small>{p.edited ? "本人已修改" : "AI 建议"} · 仅供审阅</small>
+          <small>
+            {p.edited ? "本人已修改" : p.locked ? "已固定" : p.viewedAt ? "已阅" : "AI 建议"} · 仅供审阅
+          </small>
         </div>
       )}
       <DisclosureNotice
@@ -521,8 +534,19 @@ export function CoreProposalCard({
           </button>
         </div>
       )}
+      {!showEditor && !obsolete && (
+        <CoreDraftRevisionBar
+          doc={doc}
+          proposal={p}
+          disabled={working || saving || busy}
+          onRefresh={onRefresh}
+        />
+      )}
       {!review && (
         <div className="lc-row lc-proposal-actions">
+          {!obsolete && (
+            <PinProposalButton proposal={p} disabled={working || saving || busy} onRefresh={onRefresh} />
+          )}
           {allowEdit && (
             <>
               <button

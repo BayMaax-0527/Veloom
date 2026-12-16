@@ -19,8 +19,13 @@ import type { Journal } from "./Journal.js";
 import { projectDocument, readableHeads } from "./LibraryStorage.js";
 import { recheckMatter } from "./MatterRecheck.js";
 import { activeOwnerPreferences } from "./Memory.js";
+import { loadProposalUserStates } from "./NativeActionState.js";
 import { buildReasoningRequest, validateReasoningOutput } from "./NativeReasoning.js";
-import { loadActionFeedbackForReasoning, partitionReasoningClusters } from "./NativeScale.js";
+import {
+  loadActionFeedbackForReasoning,
+  partitionReasoningClusters,
+  selectDirtyReasoningScope,
+} from "./NativeScale.js";
 import {
   commitReasoningResult,
   commitSynthesisBatch,
@@ -456,30 +461,43 @@ export class Pipeline {
     if (targetDocs.length === 0) return;
 
     const coverage = this.journal.coverage();
-    const existingMatters = db.items<import("../../../shared/src/LoomCoreTypes.js").CoreDocument>(
-      "SELECT data FROM matters WHERE state IN ('current','pending') ORDER BY rowid DESC"
-    );
+    const matterRows = db.sql
+      .prepare(
+        "SELECT id, state, basis, data FROM matters WHERE state IN ('current','pending') ORDER BY rowid DESC"
+      )
+      .all() as Array<{ id: string; state: string; basis: string; data: string }>;
+    const matterMeta = new Map<string, { state: string; basis: string }>();
+    const existingMatters: import("../../../shared/src/LoomCoreTypes.js").CoreDocument[] = [];
+    for (const row of matterRows) {
+      matterMeta.set(row.id, { state: row.state, basis: row.basis });
+      existingMatters.push(JSON.parse(row.data));
+    }
     const hints = loadStage1Hints(db, this.grant.generation);
     const ownerPreferences = activeOwnerPreferences(db, this.journal.now());
-    const { resolvedActions, manualTodos } = loadActionFeedbackForReasoning(
+    const proposalUserStates = loadProposalUserStates(db);
+    const { resolvedActions, manualTodos, closedTodoIds } = loadActionFeedbackForReasoning(
       db,
       existingMatters,
       this.journal.now()
     );
 
-    const basisDigest = hash(
-      "native-s2-v5",
+    const globalConfigHash = hash(
+      "native-s2-v6",
       this.grant.model,
       auth.engine,
       auth.selection.name,
       auth.selection.role,
       auth.selection.rules,
       ownerPreferences,
-      targetDocs.map((d) => [d.id, d.revision, d.paragraphs.map((p) => [p.id, p.revision, p.digest])]),
-      existingMatters.filter((m) => m.decisions.length > 0).map((m) => [m.id, m.decisions]),
       coverage
         .filter((c) => c.category === "mail" || c.category === "sent")
         .map((c) => [c.source, c.status, c.gaps.length, c.next ?? ""])
+    );
+
+    const basisDigest = hash(
+      globalConfigHash,
+      targetDocs.map((d) => [d.id, d.revision, d.paragraphs.map((p) => [p.id, p.revision, p.digest])]),
+      existingMatters.filter((m) => m.decisions.length > 0).map((m) => [m.id, m.decisions])
     );
 
     const cachedS2 =
@@ -495,7 +513,21 @@ export class Pipeline {
       return;
     }
 
-    const clusters = partitionReasoningClusters(targetDocs);
+    const { dirtyDocs, preservedMatterIds } =
+      !this.grant.recheck && fullScope
+        ? selectDirtyReasoningScope({ targetDocs, existingMatters, matterMeta, globalConfigHash })
+        : { dirtyDocs: targetDocs, preservedMatterIds: [] as string[] };
+
+    if (dirtyDocs.length === 0) {
+      if (fullScope && preservedMatterIds.length > 0) {
+        finalizeReasoningScope(this.journal, this.grant, targetDocs, preservedMatterIds, basisDigest);
+      }
+      return;
+    }
+
+    const preservedSet = new Set(preservedMatterIds);
+    const activeExistingMatters = existingMatters.filter((m) => !preservedSet.has(m.id));
+    const clusters = partitionReasoningClusters(dirtyDocs);
     const allWrittenMatterIds: string[] = [];
     let allClustersSucceeded = true;
 
@@ -523,11 +555,13 @@ export class Pipeline {
           auth,
           asOf: this.grant.asOf,
           coverage,
-          existingMatters,
+          existingMatters: activeExistingMatters,
           hints,
           ownerPreferences,
           resolvedActions,
           manualTodos,
+          proposalUserStates,
+          closedTodoIds,
           maxChars,
         });
         try {
@@ -547,8 +581,15 @@ export class Pipeline {
                 validated,
                 built.paragraphMap,
                 basisDigest,
-                fullScope && clusters.length === 1,
-                built.matterMap
+                fullScope && clusters.length === 1 && preservedMatterIds.length === 0,
+                {
+                  matterMap: built.matterMap,
+                  actionIdByProposalId: built.actionIdByProposalId,
+                  proposalUserStates,
+                  closedTodoIds,
+                  globalConfigHash,
+                  preservedMatterIds,
+                }
               );
             },
             () => {
@@ -587,8 +628,14 @@ export class Pipeline {
       }
     }
 
-    if (fullScope && clusters.length > 1 && allClustersSucceeded) {
-      finalizeReasoningScope(this.journal, this.grant, targetDocs, allWrittenMatterIds, basisDigest);
+    if (fullScope && (clusters.length > 1 || preservedMatterIds.length > 0) && allClustersSucceeded) {
+      finalizeReasoningScope(
+        this.journal,
+        this.grant,
+        targetDocs,
+        [...preservedMatterIds, ...allWrittenMatterIds],
+        basisDigest
+      );
     }
   }
 

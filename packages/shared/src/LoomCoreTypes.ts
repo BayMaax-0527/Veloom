@@ -140,6 +140,17 @@ export interface CoreChoice {
   text: string;
   impact: string;
 }
+export interface CoreProposalUpdate {
+  at: string;
+  note: string;
+  source?: string;
+}
+export interface CoreDraftRevision {
+  body: string;
+  reason: string;
+  at: string;
+  hash: string;
+}
 export interface CoreProposal {
   id: string;
   /** A duty survives the preparation or withdrawal of an individual deliverable. */
@@ -161,6 +172,16 @@ export interface CoreProposal {
   /** Only shown alongside the checked replacement of the same plan. */
   planReasons?: Array<{ section: string; why: string }>;
   previousRevision?: number;
+  /** Append-only factual progress updates recorded after initial proposal creation. */
+  updates?: CoreProposalUpdate[];
+  /** Non-destructive completion/cancellation hint when new evidence suggests this viewed/locked action is closed. */
+  closeHint?: string;
+  /** Non-destructive candidate revision for a viewed or edited draft/plan/document/patch. */
+  draftRevision?: CoreDraftRevision;
+  /** Projected timestamp when the user first viewed this proposal detail. */
+  viewedAt?: string;
+  /** True when user explicitly pinned, edited, or adopted a revision for this proposal. */
+  locked?: boolean;
   /** An advisory view never contains authorization or outbound arguments. */
   state: "pending" | "preview" | "changed";
   targetRef?: string;
@@ -349,6 +370,8 @@ export type CorePreviewEdit = CoreChange & { proposal: string } & (
     | { body: string }
     | { reprepare: true; accept?: number[] }
     | { adjustPlan: true }
+    | { acceptDraftRevision: true }
+    | { rejectDraftRevision: true }
   );
 export interface LoomCoreBridge extends LoomDeliveryBridge {
   planWork(

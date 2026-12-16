@@ -23,6 +23,7 @@ import { exportableProposal } from "../../../shared/src/LoomExport.js";
 import { redactionPreview, redactionSummary } from "../../../shared/src/LoomRedaction.js";
 import { unavailableDocument } from "./CoreDocumentAccess.js";
 import { CoreDeliveryReview } from "./CoreDeliveryReview.js";
+import { PinProposalButton } from "./CoreDraftRevisionBar.js";
 import { CorePlanReview } from "./CorePlanReview.js";
 import { CoreExport } from "./CoreExport.js";
 import { CoreLearning } from "./CoreLearning.js";
@@ -348,6 +349,9 @@ function ReviewTools({
             >
               <Pencil size={15} />
             </button>
+          )}
+          {isPureAiReminder && (
+            <PinProposalButton proposal={p} disabled={disabled || togglingTodo} onRefresh={onRefresh} />
           )}
           {isPureAiReminder && (
             <button

@@ -506,6 +506,9 @@ export interface VeloomApi {
       snoozedUntil: string | null
     ) => Promise<import("./LoomTypes.js").LoomActionItem>;
     reopenAction: (actionId: string) => Promise<import("./LoomTypes.js").LoomActionItem>;
+    markProposalViewed?: (actionId: string) => Promise<{ ok: boolean }>;
+    pinProposal?: (actionId: string, locked: boolean) => Promise<{ ok: boolean; locked: boolean }>;
+    dismissCloseHint?: (actionId: string, hint: string) => Promise<{ ok: boolean }>;
     onUpdated: (listener: (payload: { projectId: string; reason: string }) => void) => () => void;
     onProgress: (listener: (progress: import("./LoomCoreTypes.js").CoreProgress) => void) => () => void;
     onTrayNavigate: (

@@ -23,6 +23,8 @@ export const previewChangeSchema = z.union([
     accept: z.array(z.number().int().nonnegative()).max(256).optional(),
   }),
   previewSchema.omit({ body: true }).extend({ adjustPlan: z.literal(true) }),
+  previewSchema.omit({ body: true }).extend({ acceptDraftRevision: z.literal(true) }),
+  previewSchema.omit({ body: true }).extend({ rejectDraftRevision: z.literal(true) }),
 ]);
 
 type Held = CoreProposal & {
