@@ -384,7 +384,11 @@ export async function* readConnector(
   known: ReadIndex = [],
   guard?: ConnectorGuard,
   priority?: string[],
-  autonomous?: { complete: AutonomousCollectorComplete; ownerName?: string }
+  autonomous?: {
+    complete: AutonomousCollectorComplete;
+    ownerName?: string;
+    coveredBuiltInSources?: readonly string[];
+  }
 ): AsyncGenerator<ReadPage> {
   const run = operation(rt, grant.instance, signal, false, grant, guard);
   const { session } = run;
@@ -400,6 +404,7 @@ export async function* readConnector(
         profile: capability.autonomous.profile,
         profileFlag: capability.autonomous.profileFlag,
         ownerName: autonomous.ownerName,
+        coveredBuiltInSources: autonomous.coveredBuiltInSources,
         guides: capability.autonomous.guides,
         chatDispatch: capability.autonomous.chatDispatch,
         from,

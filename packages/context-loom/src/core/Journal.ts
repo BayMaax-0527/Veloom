@@ -47,7 +47,7 @@ import { confirmedSources, dependsOnRenewal, releaseHistory, withholdHistory } f
 const SIZE = 2800;
 export const blockSize = SIZE;
 export { dayMs, windowStart } from "./WindowAging.js";
-const leaseDuration = 15 * 60000;
+const leaseDuration = 30 * 60000;
 const bySource = (a: Binding, b: Binding) => a.source.localeCompare(b.source);
 
 function invalidate(db: CoreDatabase, origin: string, lost = false) {
@@ -63,6 +63,7 @@ function invalidate(db: CoreDatabase, origin: string, lost = false) {
 /** A page is signed for one binding and one time window by the host adapter, never by the model. */
 export class Journal {
   private lease?: Grant;
+  private leaseDeadline = 0;
   // Local model work has no S0 listing. Keep it out of the source ledger, coverage,
   // event cursors and housekeeping. The pending human revision is already durable.
   private local?: CoreProgress;
@@ -353,8 +354,19 @@ export class Journal {
         calls: [],
       };
     this.lease = Object.freeze(grant);
+    this.leaseDeadline = grant.expires;
     this.review = undefined;
     return grant;
+  }
+
+  leaseExpires(grant: Grant): number {
+    return this.lease?.runId === grant.runId ? this.leaseDeadline : grant.expires;
+  }
+
+  private renewLease(grant: Grant) {
+    if (this.lease?.runId === grant.runId) {
+      this.leaseDeadline = Math.max(this.leaseDeadline, this.now() + leaseDuration);
+    }
   }
 
   assert(grant: Grant, stage?: CoreStage) {
@@ -369,7 +381,7 @@ export class Journal {
         this.db.auth.revision === grant.revision &&
         run.startedAt === grant.asOf &&
         now >= grant.expires - leaseDuration &&
-        now <= grant.expires,
+        now <= this.leaseDeadline,
       "任务已取消、授权过期或运行版本失效"
     );
     check(!stage || run.stage === stage, "阶段已变更");
@@ -431,7 +443,7 @@ export class Journal {
       !this.review ||
       !this.lease ||
       this.review.run !== this.lease.runId ||
-      this.now() > this.lease.expires
+      this.now() > this.leaseDeadline
     )
       return new Set();
     return this.review.confirmed;
@@ -492,6 +504,7 @@ export class Journal {
   callStart(grant: Grant, entry: Omit<CoreActiveCall, "startedAt">) {
     return this.db.tx(() => {
       const r = this.assert(grant, entry.stage);
+      this.renewLease(grant);
       const next: CoreActiveCall = { ...entry, startedAt: iso(this.now()) };
       r.activeCalls = [...(r.activeCalls ?? []).filter((item) => item.id !== entry.id), next];
       return this.save(r);
@@ -501,6 +514,7 @@ export class Journal {
   call(grant: Grant, entry: CoreCall, activeId?: string) {
     return this.db.tx(() => {
       const r = this.assert(grant, entry.stage);
+      this.renewLease(grant);
       if (activeId && r.activeCalls?.length) {
         const remaining = r.activeCalls.filter((item) => item.id !== activeId);
         if (remaining.length) r.activeCalls = remaining;
@@ -523,7 +537,7 @@ export class Journal {
       const r = this.local;
       check(r?.runId === grant.runId, "过时结果不能更新新任务");
       if (r.status === "running") {
-        const expired = this.now() > grant.expires;
+        const expired = this.now() > this.leaseExpires(grant);
         if (!expired && !failed) this.assert(grant, "S4");
         r.status = failed || expired ? "failed" : issues.length ? "partial" : "completed";
         r.finishedAt = iso(this.now());
@@ -532,13 +546,14 @@ export class Journal {
       }
       this.local = undefined;
       this.lease = undefined;
+      this.leaseDeadline = 0;
       return this.forScope(r);
     }
     const result = this.db.tx(() => {
       const r = this.latest();
       check(r?.runId === grant.runId, "过时结果不能更新新任务");
       if (r.status !== "running") return r;
-      const expired = this.now() > grant.expires;
+      const expired = this.now() > this.leaseExpires(grant);
       if (!failed && !expired) {
         this.assert(grant, "S4");
         const { selection, bindings } = this.db.auth;
@@ -750,6 +765,7 @@ export class Journal {
     const pageHash = hash(page);
     this.db.tx(() => {
       this.assert(grant, "S0");
+      this.renewLease(grant);
       const last = this.db.get<SourceCoverage>("SELECT data FROM coverage WHERE id=?", page.source);
       check(
         cursor ? last?.next === cursor && last.until === grant.asOf && last.from === page.from : !seen.size,

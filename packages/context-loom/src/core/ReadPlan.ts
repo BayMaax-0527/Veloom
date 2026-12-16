@@ -55,21 +55,26 @@ export function selectedForRun(grant: Grant, source: string) {
 
 export function readResource(b: Binding) {
   if (b.category === "mail" || b.category === "sent") return "mail:" + b.account;
-  // Both capture domains share their day file. A shared command or stdio session cannot cross accounts.
+  // Both capture domains share their day file. A shared MCP stdio session cannot cross concurrent calls.
   if (b.category === "capture") return "capture";
+  // Stateless read-only CLI tools spawn isolated subprocesses and can safely run in parallel.
+  if (b.category === "cli") return "cli:" + b.source;
   return b.category + ":" + (b.resource || b.account);
 }
 
-/** FIFO within a shared credential or process. Other independent resources may overlap. */
+/** Bounded scheduler per resource limit, with optional per-item exclusive locks (e.g. per source). */
 export async function runLanes<T>(
   input: readonly T[],
   resource: (v: T) => string,
   signal: AbortSignal,
   run: (item: T) => Promise<void>,
-  width = 3
+  width = 3,
+  limit: (resource: string) => number = () => 1,
+  exclusive?: (item: T) => string
 ) {
   const queue = [...input];
-  const locks = new Set<string>();
+  const active = new Map<string, number>();
+  const exclusiveLocks = new Set<string>();
   const waiters: Array<() => void> = [];
   let failure: { error: unknown } | undefined;
   const wakeAll = () => {
@@ -77,7 +82,7 @@ export async function runLanes<T>(
   };
   const waitForUnlock = () =>
     new Promise<void>((resolve) => {
-      if (signal.aborted || failure || locks.size === 0) {
+      if (signal.aborted || failure || active.size === 0) {
         resolve();
         return;
       }
@@ -91,21 +96,32 @@ export async function runLanes<T>(
   async function lane() {
     while (queue.length && !failure) {
       signal.throwIfAborted();
-      const index = queue.findIndex((item) => !locks.has(resource(item)));
+      const index = queue.findIndex((item) => {
+        const id = resource(item);
+        const cap = Math.max(1, limit(id));
+        if ((active.get(id) ?? 0) >= cap) return false;
+        const ex = exclusive?.(item);
+        return ex === undefined || !exclusiveLocks.has(ex);
+      });
       if (index < 0) {
-        if (locks.size === 0) break;
+        if (active.size === 0) break;
         await waitForUnlock();
         continue;
       }
       const [item] = queue.splice(index, 1);
       const id = resource(item);
-      locks.add(id);
+      const ex = exclusive?.(item);
+      active.set(id, (active.get(id) ?? 0) + 1);
+      if (ex !== undefined) exclusiveLocks.add(ex);
       try {
         await run(item);
       } catch (error) {
         failure ??= { error };
       } finally {
-        locks.delete(id);
+        const left = (active.get(id) ?? 1) - 1;
+        if (left <= 0) active.delete(id);
+        else active.set(id, left);
+        if (ex !== undefined) exclusiveLocks.delete(ex);
         wakeAll();
       }
     }
@@ -135,4 +151,11 @@ export function pairedTargets(bindings: Binding[], ids: string[]) {
 export function routeKey(grant: Grant, source: string) {
   const reader = grant.readers?.[source];
   return key(reader?.lane ?? (reader?.provider || grant.provider || grant.model));
+}
+
+export function routeConcurrency(grant: Grant, source?: string) {
+  if (source && grant.readers && source in grant.readers) {
+    return Math.max(1, grant.readers[source]?.maxConcurrency ?? 1);
+  }
+  return Math.max(1, grant.maxConcurrency ?? 1);
 }

@@ -108,7 +108,7 @@ async function readReply(
   signal: AbortSignal,
   protocol: ApiProviderProfile["protocol"],
   model: string,
-  streamIdleTimeoutMs = 45_000
+  streamIdleTimeoutMs = 120_000
 ) {
   if (isSseContentType(response)) {
     return readSseStreamReply(protocol, model, response, signal, maxReplyBytes, streamIdleTimeoutMs);
@@ -668,7 +668,7 @@ export async function coreCompletion(
   };
 
   await ensureOkResponse(response, consumedErrorText);
-  const idleMs = resilience?.streamIdleTimeoutMs ?? 90_000;
+  const idleMs = resilience?.streamIdleTimeoutMs ?? 120_000;
   let data = await readReply(response, signal, protocol, model, idleMs);
   signal.throwIfAborted();
   let { result, charge } = parseApiReply(protocol, model, data);
@@ -758,7 +758,7 @@ export async function coreEngineCompletion(
     unlockTruncatedOutput: true,
     allowStreamFallback: true,
     preferStream: isHighThoughtLevel(thoughtLevel),
-    streamIdleTimeoutMs: 90_000,
+    streamIdleTimeoutMs: 120_000,
   };
   return coreCompletion(
     profile,

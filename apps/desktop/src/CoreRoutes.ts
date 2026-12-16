@@ -108,6 +108,23 @@ function laneIdentity(route: CoreRoute) {
   return key(url.origin, pairs);
 }
 
+function isLoopbackHost(rawHost: string): boolean {
+  const host = rawHost.trim().toLowerCase();
+  if (host === "localhost" || host === "[::1]" || host === "::1") return true;
+  return /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(host);
+}
+
+function routeLaneLimit(route: CoreRoute): number {
+  if (route.kind === "acp" || !route.profile || route.unavailable) return 1;
+  try {
+    const { url } = coreApiTarget(route.profile, route.model);
+    if (url.protocol !== "https:" || isLoopbackHost(url.hostname)) return 1;
+    return 3;
+  } catch {
+    return 1;
+  }
+}
+
 export function routeReceipt(routes: ReadRoutes, bindings: Binding[]): RunOptions {
   const readers: NonNullable<RunOptions["readers"]> = {};
   const lanes = new Map<string, string>();
@@ -118,16 +135,20 @@ export function routeReceipt(routes: ReadRoutes, bindings: Binding[]): RunOption
     // Only an opaque number minted for this batch crosses the worker boundary.
     const lane = lanes.get(identity) ?? String(lanes.size);
     lanes.set(identity, lane);
+    const maxConcurrency = routeLaneLimit(route);
     readers[binding.source] = {
       provider: route.provider,
       model: route.model,
       lane,
       ...(route.thoughtLevel ? { thoughtLevel: route.thoughtLevel } : {}),
+      ...(maxConcurrency > 1 ? { maxConcurrency } : {}),
     };
   }
+  const primaryConcurrency = routeLaneLimit(coreRoute(routes.primary, "S2"));
   return {
     provider: routes.primary.provider ?? "",
     ...(routes.primary.thoughtLevel ? { thoughtLevel: routes.primary.thoughtLevel } : {}),
+    ...(primaryConcurrency > 1 ? { maxConcurrency: primaryConcurrency } : {}),
     readers,
   };
 }

@@ -182,21 +182,30 @@ function pageResult(raw: unknown, cap: Capability, input: Query, count: Count) {
 }
 
 function timeOf(raw: string) {
+  const trimmed = raw.trim();
   let n: number;
-  if (/^\d{10}(?:\d{3})?$/.test(raw)) n = Number(raw) * (raw.length === 10 ? 1000 : 1);
-  else {
-    const iso = raw.match(
-      /^(\d{4}-\d\d-\d\d)T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,9})?(?:Z|[+-]\d\d:?\d\d)$/i
+  if (/^\d{10}(?:\d{3})?$/.test(trimmed)) {
+    n = Number(trimmed) * (trimmed.length === 10 ? 1000 : 1);
+  } else {
+    const iso = trimmed.match(
+      /^(\d{4}-\d\d-\d\d)(?:[T ](?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,9})?(?:Z|[+-]\d\d:?\d\d)?)?$/i
     );
     ensure(iso && new Date(iso[1]).toISOString().slice(0, 10) === iso[1], "原件时间不可核实");
-    n = Date.parse(raw);
+    const normalized =
+      trimmed.length === 10
+        ? `${trimmed}T00:00:00.000Z`
+        : trimmed.includes(" ")
+          ? trimmed.replace(" ", "T")
+          : trimmed;
+    n = Date.parse(normalized);
   }
   ensure(Number.isFinite(n), "原件时间不可核实");
   return new Date(n).toISOString();
 }
 const idPaths = "id|objectId|recordId|messageId|taskId|taskUuid|eventId";
-const timePaths = "updatedAt|updated_at|modifiedAt|eventAt|createdAt|createTime|sentTime|when|timestamp";
-const revPaths = "version|revision|etag|updatedAt|updated_at|modifiedAt";
+const timePaths =
+  "updatedAt|updated_at|modifiedAt|gmtModified|modifiedTime|updateTime|eventAt|createdAt|createTime|gmtCreate|createdTime|recordStartTime|meetingStartTime|startTime|beginTime|sentTime|when|timestamp";
+const revPaths = "version|revision|etag|updatedAt|updated_at|modifiedAt|gmtModified|modifiedTime";
 const secretUrl =
   /https?:\/\/[^\s<>"\]]+(?:[?&](?:x-(?:oss|amz)-[^=]+|signature|access_token|token|api_key|key)=[^\s<>"\]]*)/gi;
 function textOf(raw: unknown, path: string) {
@@ -228,7 +237,7 @@ function openTask(item: unknown, paths: RecordPaths, q: Query) {
   const raw = field(item, paths.timePath);
   const changed = field(
     item,
-    "todoTask.modifiedAt|todoTask.updatedAt|updatedAt|updated_at|modifiedAt|todoTask.createTime|createdAt|createTime"
+    "todoTask.modifiedAt|todoTask.updatedAt|todoTask.modifiedTime|todoTask.gmtModified|updatedAt|updated_at|modifiedAt|modifiedTime|gmtModified|updateTime|todoTask.createTime|todoTask.createdTime|todoTask.gmtCreate|createdAt|createTime|createdTime|gmtCreate"
   );
   const deadline = raw ? timeOf(raw) : undefined;
   const updated = changed ? timeOf(changed) : undefined;
@@ -250,11 +259,18 @@ function openTask(item: unknown, paths: RecordPaths, q: Query) {
     (deadline < q.from || Date.parse(deadline) > Date.parse(q.until) + 30 * dayMs)
   )
     return null;
-  ensure(updated || deadline, "待办缺少可核实的日期");
+  // Undated open tasks remain active responsibility anchored to this run's observation time.
   if (updated && updated < q.from && !deadline) return null;
   return { taskState, when: updated && updated >= q.from ? updated : q.until };
 }
-function lineage(item: unknown, paths: RecordPaths, input: Query, account: string, scope?: string) {
+function lineage(
+  item: unknown,
+  paths: RecordPaths,
+  input: Query,
+  account: string,
+  scope?: string,
+  allowDeferredTime = false
+) {
   ensure(record(item), "原件不是对象");
   accountOf(item, account);
   completeRecord(item);
@@ -263,15 +279,31 @@ function lineage(item: unknown, paths: RecordPaths, input: Query, account: strin
   // A task deadline may be months ahead of a change to the task itself.
   const changed =
     paths.timePath && /(?:due|finishdate)/i.test(paths.timePath)
-      ? field(item, timePaths + "|todoTask.modifiedAt|todoTask.updatedAt|todoTask.createTime")
+      ? field(
+          item,
+          timePaths +
+            "|todoTask.modifiedAt|todoTask.updatedAt|todoTask.modifiedTime|todoTask.gmtModified|todoTask.createTime|todoTask.createdTime|todoTask.gmtCreate"
+        )
       : "";
   const task = openTask(item, paths, input);
   if (task === null) return null;
-  const when = task?.when ?? timeOf(changed || field(item, paths.timePath || timePaths));
+  const rawWhen = changed || field(item, paths.timePath || timePaths);
+  let when: string;
+  let timeDeferred = false;
+  if (task) {
+    when = task.when;
+  } else if (rawWhen) {
+    when = timeOf(rawWhen);
+  } else if (allowDeferredTime) {
+    when = input.until;
+    timeDeferred = true;
+  } else {
+    when = timeOf("");
+  }
   const thread = field(item, paths.threadPath || "threadId|chatId|conversationId");
   if (scope) ensure(thread === scope, "无法确认原件在选定的范围内");
   if (when < input.from || when > input.until) return null;
-  return { id, when, revision: field(item, revPaths), thread, taskState: task?.taskState };
+  return { id, when, timeDeferred, revision: field(item, revPaths), thread, taskState: task?.taskState };
 }
 
 type ReadOutcome = Original | { object: string; deferred: true } | { object: string; unchanged: string };
@@ -293,7 +325,9 @@ async function original(
   hints: ReadonlyMap<string, ReadIndex[number]>,
   session: Session
 ): Promise<ReadOutcome> {
-  const { id, when, revision, thread, object, title, actor, token, proof } = row;
+  const { id, revision, thread, object, title, actor, token, proof } = row;
+  let when = row.when;
+  let versionTime = row.timeDeferred ? "" : row.when;
   let text = row.text;
   let detailVersion = "";
   let stamp: string | undefined;
@@ -312,7 +346,16 @@ async function original(
     const returnedId = field(detail, cap.paths.idPath || idPaths) || field(detail, idPaths);
     ensure(returnedId === id, "详情与列表对象不符");
     const detailTime = field(detail, cap.paths.timePath || timePaths) || field(detail, timePaths);
-    if (detailTime) ensure(timeOf(detailTime) === when, "详情与列表时间不符");
+    if (detailTime) {
+      const parsedDetailTime = timeOf(detailTime);
+      if (row.timeDeferred) {
+        ensure(parsedDetailTime <= input.until, "详情时间晚于本次读取");
+        versionTime = parsedDetailTime;
+        when = parsedDetailTime >= input.from ? parsedDetailTime : input.until;
+      } else {
+        ensure(parsedDetailTime === when, "详情与列表时间不符");
+      }
+    }
     detailVersion = field(detail, revPaths);
     if (revision && detailVersion) ensure(revision === detailVersion, "详情与列表版本不符");
     text = textOf(detail, cap.paths.detailTextPath || "text|content|body");
@@ -333,7 +376,7 @@ async function original(
     ]
       .filter(Boolean)
       .join("，");
-    const current = (text.trim() ? text : title) + "\n【待办字段】" + source;
+    const current = source ? (text.trim() ? text : title) + "\n【待办字段】" + source : text.trim() || title;
     const proof = "task:" + hash(object, revision, detailVersion, thread, title, actor, current);
     const previous = hints.get(object);
     if (previous?.stamp === proof) return { object, unchanged: previous.id };
@@ -369,7 +412,7 @@ async function original(
     ...(dispatch ? { dispatch } : {}),
     object,
     origin: key(binding.source, id, thread),
-    version: hash(object, when, revision, detailVersion, thread, clean, stamp),
+    version: hash(object, versionTime, revision, detailVersion, thread, clean, stamp),
     stamp,
     title: clean[0],
     actor: clean[1],
@@ -409,7 +452,7 @@ export async function* readRows(
       try {
         // The queue cannot introduce an ID, thread or version. Only the current, authorized
         // listing supplies detail arguments. A stale signal simply loses priority.
-        const row = lineage(raw, cap.paths, query, binding.account, cap.scope);
+        const row = lineage(raw, cap.paths, query, binding.account, cap.scope, Boolean(cap.detail));
         if (!row) continue;
         const object = key(binding.source, row.id);
         ensure(!objects.has(object), "插件分页中出现重复或冲突对象");
