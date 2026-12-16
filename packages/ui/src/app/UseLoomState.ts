@@ -2,7 +2,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { flushAllAutoSaves } from "../components/AutoSaveRegistry.js";
 import { pushFloatingToast } from "../components/FloatingToast.js";
 import type { LoomActionItem, LoomOverview, LoomRegistryState } from "../../../shared/src/Types.js";
-import { progressText, toSnapshot } from "../components/CoreOverview.js";
+import {
+  MAX_AUTO_CONTINUATION_ROUNDS,
+  progressText,
+  shouldAutoContinueBacklog,
+  toSnapshot,
+} from "../components/CoreOverview.js";
 import { buildLoomCatalog } from "../components/LoomCatalog.js";
 import { formatIpcError } from "./ErrorMessages.js";
 import type { LoomDocCategoryFilter } from "../components/LoomSidebarV2.js";
@@ -141,7 +146,15 @@ export function useLoomState(params: UseLoomStateParams) {
     if (loom2RunningCycle || !(await flushAllAutoSaves("loom"))) return;
     setLoom2RunningCycle(true);
     try {
-      const report = await window.veloom.loom2.core.run();
+      let report = await window.veloom.loom2.core.run();
+      let round = 1;
+      while (round < MAX_AUTO_CONTINUATION_ROUNDS && shouldAutoContinueBacklog(report)) {
+        await refreshLoom2State();
+        round += 1;
+        const next = await window.veloom.loom2.core.run();
+        if (next.runId === report.runId) break;
+        report = next;
+      }
       if (report.status !== "completed" && (report.status !== "partial" || navTab !== "loom")) {
         setLoom2Feedback({ tone: report.status === "failed" ? "error" : "info", text: progressText(report) });
       }

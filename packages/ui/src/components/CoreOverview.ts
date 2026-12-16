@@ -257,6 +257,35 @@ export function hasSourceGap(s: SourceCoverage) {
   return !s.paused && (s.status !== "complete" || !!s.gaps.length || !!s.next || s.processed < s.blocks);
 }
 
+const BACKLOG_CONTINUATION_PHRASES = [
+  "达到本轮调用上限",
+  "已达本轮调用上限",
+  "已达本轮归纳限额",
+  "已达本轮关联限额",
+  "尚有未读取的分页",
+  "还有较早的速记待归纳",
+  "存在未签收或未归纳的材料",
+  "达到本轮时间上限",
+] as const;
+
+export const MAX_AUTO_CONTINUATION_ROUNDS = 5;
+
+export function isBacklogContinuationIssue(issue: string): boolean {
+  return BACKLOG_CONTINUATION_PHRASES.some((phrase) => issue.includes(phrase));
+}
+
+export function shouldAutoContinueBacklog(progress: CoreProgress | undefined): boolean {
+  if (!progress || progress.status !== "partial" || progress.issues.length === 0) return false;
+  if (!progress.issues.every(isBacklogContinuationIssue)) return false;
+  const madeModelProgress = progress.calls.some((c) => !c.error);
+  const madeReadProgress = Boolean(progress.sources?.some((s) => s.pages > 0 && s.status !== "failed"));
+  return madeModelProgress || madeReadProgress;
+}
+
+export function continuableSources(state: Pick<CoreState, "coverage">): string[] {
+  return state.coverage.filter(hasSourceGap).map((c) => c.source);
+}
+
 /** Compare an edit only with the matching draft for the same target. Old snapshots may lack the first AI text. */
 export function previewChange(entries: CoreRevision[], index: number) {
   const edit = entries[index]?.editedPreview;

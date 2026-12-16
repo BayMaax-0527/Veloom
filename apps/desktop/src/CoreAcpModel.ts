@@ -1,6 +1,7 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { AcpGatewaySession } from "../../../packages/acp-gateway/src/Index.js";
+import { isContextOverflowError } from "../../../packages/shared/src/LlmResilience.js";
 import type { ProviderConfigState, ProviderInfo, UsageInfo } from "../../../packages/shared/src/Types.js";
 import {
   check,
@@ -277,6 +278,9 @@ export async function runCoreAcpCompletion(
     if (overflowed) {
       result.text = "";
       result.rejected = "模型响应超出大小限制";
+    } else if (promptResult.stopReason === "max_tokens") {
+      result.text = "";
+      result.rejected = "模型输出截断，请限制关系数量和摘要篇幅";
     } else if (promptResult.stopReason === "cancelled") {
       result.text = "";
       result.rejected = "CLI 引擎已中断本次执行";
@@ -305,6 +309,9 @@ export async function runCoreAcpCompletion(
     if (signal.aborted) signal.throwIfAborted();
     if (timeoutSignal.aborted) {
       throw new Error(`CLI 引擎「${provider.label}」响应超时，已保留断点`);
+    }
+    if (isContextOverflowError(error)) {
+      throw new Error("本次输入超出所选模型上下文上限");
     }
     throw error;
   } finally {

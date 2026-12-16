@@ -1,11 +1,12 @@
 import { z } from "zod";
-import { check, key, requireItem, unique, type StoredOriginal } from "./Contracts.js";
+import { check, key, readableError, requireItem, unique, type StoredOriginal } from "./Contracts.js";
 import { prompt } from "./Evidence.js";
 import { normal, references } from "./LibraryClaims.js";
 import type { LibraryDraft, LibraryPart } from "./LibraryDraft.js";
 import { completeClaim, copied, measureClause, unverifiedStatus } from "./LibraryLanguage.js";
 import type { Author } from "./LibraryMeaning.js";
 import type { Paragraph, StoredClaim } from "./LibraryStorage.js";
+import { isSplittableBatchError } from "./PromptBudget.js";
 
 type Unit = { part: LibraryPart; claims: StoredClaim[] };
 type Validate = (text: string, proof: StoredClaim[]) => string;
@@ -294,27 +295,42 @@ export async function writeNarrative(
       group.flatMap((u) => u.claims.map(({ evidence: e }) => key(e.origin, e.start, e.end)))
     );
     if (passages.size < 2 && !group.some((u) => u.part.members)) continue;
+    const pendingBatches: Unit[][] = [];
     for (let offset = 0; offset < group.length; ) {
       let batch = group.slice(offset, offset + 16);
       while (batch.length > 1 && narrativeRequest(batch, validate).request.input.length > 48000)
         batch = batch.slice(0, Math.ceil(batch.length / 2));
       offset += batch.length;
+      pendingBatches.push(batch);
+    }
+    while (pendingBatches.length) {
+      const batch = pendingBatches.shift()!;
       const { request, verify } = narrativeRequest(batch, validate);
-      const result = await author(
-        key(
-          "compose",
-          draft.slot,
-          batch.map((u) => u.part.key)
-        ),
-        request,
-        verify,
-        guard
-      );
-      for (const { part } of batch) {
-        replace.set(part, []);
-        if (!result.some((p) => p.key === part.key)) prior.retire.add(part.key);
+      try {
+        const result = await author(
+          key(
+            "compose",
+            draft.slot,
+            batch.map((u) => u.part.key)
+          ),
+          request,
+          verify,
+          guard,
+          batch.length > 1
+        );
+        for (const { part } of batch) {
+          replace.set(part, []);
+          if (!result.some((p) => p.key === part.key)) prior.retire.add(part.key);
+        }
+        replace.set(batch[0].part, result);
+      } catch (error) {
+        if (batch.length > 1 && isSplittableBatchError(readableError(error))) {
+          const mid = Math.ceil(batch.length / 2);
+          pendingBatches.unshift(batch.slice(0, mid), batch.slice(mid));
+          continue;
+        }
+        throw error;
       }
-      replace.set(batch[0].part, result);
     }
   }
   draft.parts = draft.parts.flatMap((p) => replace.get(p) ?? [p]);

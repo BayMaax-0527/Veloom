@@ -116,7 +116,8 @@ test("T7 model request is scoped to one configured endpoint, model and effort, w
       assert.equal(input.model, fixtureModel);
       assert.equal(input.reasoning_effort, "medium");
       assert.equal(input.stream, false);
-      assert.ok(input.max_tokens > 0);
+      assert.equal(input.max_tokens, undefined);
+      assert.equal(input.max_completion_tokens, undefined);
       assert.ok(!input.tools && !input.functions);
       return completion(body);
     },

@@ -8,6 +8,12 @@ import { contractNumber, type Matter, type Observation, prompt, responsible } fr
 import { checkMeasures, completeFormulas, quantity } from "./Calculations.js";
 import { conflictEvidence } from "./ConflictEvidence.js";
 import { checkAppointment, disposition, uncertain } from "./FactStatus.js";
+import {
+  COMPACTION_NOTICE,
+  compactMatterMaterial,
+  MAX_PROMPT_INPUT_CHARS,
+  MEMORY_CORRECTION_HEADROOM_CHARS,
+} from "./PromptBudget.js";
 export { disposition } from "./FactStatus.js";
 
 export const short = z.string().trim().min(1).max(260);
@@ -144,7 +150,7 @@ export function readingRules(ctx: Context) {
       : "")
   );
 }
-export function analyzeRequest(ctx: Context) {
+export function analyzeRequest(ctx: Context, maxInputChars?: number) {
   const { facts, group, period, topic } = ctx.matter;
   // A shared document heading and an explicit assignment already frame a
   // concrete comparison. Name-only candidates must be free to remain apart.
@@ -166,7 +172,11 @@ export function analyzeRequest(ctx: Context) {
         "有多份原件时必须呈现跨原件实质关联。",
         "候选可能无关，编号冲突不能相互背书。没有可靠关联时 links 填 []，refs 覆盖各原件，summary 说明无关或关联证据不足，禁止跨原件计算。"
       );
-  return prompt("S2", rules + readingRules(ctx), material(ctx));
+  const rawMaterial = material(ctx);
+  const budget = maxInputChars ?? MAX_PROMPT_INPUT_CHARS - MEMORY_CORRECTION_HEADROOM_CHARS;
+  const { payload, compacted } = compactMatterMaterial(rawMaterial, facts, ctx.at, budget);
+  const systemRules = rules + readingRules(ctx) + (compacted ? "\n" + COMPACTION_NOTICE : "");
+  return prompt("S2", systemRules, payload);
 }
 
 export function fact(m: Matter, index: number) {

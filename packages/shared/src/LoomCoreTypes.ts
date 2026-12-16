@@ -306,6 +306,8 @@ export interface CoreProgress {
   startedAt: string;
   finishedAt?: string;
   issues: string[];
+  /** Retained diagnostic reasons from the immediately preceding same-scope run when a retry was cancelled before calling the model. */
+  previousIssues?: string[];
   calls: CoreCall[];
 }
 export interface CoreState {

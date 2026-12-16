@@ -48,6 +48,13 @@ import {
   judge,
   judgeRequest,
 } from "./Reasoning.js";
+import {
+  isContextOverflowMessage,
+  isSplittableBatchError,
+  MAX_PROMPT_INPUT_CHARS,
+  MEMORY_CORRECTION_HEADROOM_CHARS,
+  MIN_COMPACT_INPUT_CHARS,
+} from "./PromptBudget.js";
 
 interface Work {
   ctx: Context;
@@ -110,7 +117,7 @@ export class Pipeline {
     const { grant, journal } = this;
     const stage = request.stage;
     check(this.count < MAX_CALLS, "达到本轮调用上限，其余判断留待继续");
-    check(request.input.length <= 56000, "本次材料超出单次处理范围，尚未处理");
+    check(request.input.length <= MAX_PROMPT_INPUT_CHARS, "本次材料超出单次处理范围，尚未处理");
     await this.authorize(stage);
     const timed = AbortSignal.any([
       this.signal,
@@ -168,56 +175,80 @@ export class Pipeline {
     subject: string,
     request: Request,
     validate: (json: unknown) => T,
-    reuse?: (prior: T) => T | undefined
+    reuse?: (prior: T) => T | undefined,
+    compact?: (maxChars: number) => Request
   ) {
-    request = memoryRequest(work.ctx.memory, request);
     const { db } = this.journal;
-    this.guard(request.stage);
-    this.docs.guard(work.ctx, work.revision);
-    const digest = hash(
-      this.grant.model,
-      reasoningEngine(
-        db.auth,
-        work.ctx.matter.facts.map((f) => f.original.source)
-      ),
-      request.hash,
-      work.ctx.matter.facts.map((f) => [
-        f.view.id,
-        f.original.id,
-        f.original.source,
-        f.original.account,
-        f.original.locator,
-      ])
+    const factSignature = work.ctx.matter.facts.map((f) => [
+      f.view.id,
+      f.original.id,
+      f.original.source,
+      f.original.account,
+      f.original.locator,
+    ]);
+    const engine = reasoningEngine(
+      db.auth,
+      work.ctx.matter.facts.map((f) => f.original.source)
     );
-    const previous = db.cached<T>(request.stage, subject, digest);
+    const computeDigest = (req: Request) => hash(this.grant.model, engine, req.hash, factSignature);
+
+    let activeRequest = memoryRequest(work.ctx.memory, request);
+    this.guard(activeRequest.stage);
+    this.docs.guard(work.ctx, work.revision);
+    let digest = computeDigest(activeRequest);
+    const previous = db.cached<T>(activeRequest.stage, subject, digest);
     if (previous) {
       const accepted = reuse ? reuse(previous) : previous;
       if (accepted) return accepted;
     }
     let reason = "";
-    for (let i = 1; i <= MAX_ATTEMPTS; i++) {
+    let shrinkSteps = 0;
+    const maxShrinkSteps = 2;
+    for (let i = 1; i <= MAX_ATTEMPTS + shrinkSteps; i++) {
       try {
         return await this.ask(
-          request,
+          activeRequest,
           i,
           reason,
           (json) => {
             const accepted = validate(json);
             return db.tx(() => {
-              this.guard(request.stage);
+              this.guard(activeRequest.stage);
               this.docs.guard(work.ctx, work.revision);
-              db.remember(request.stage, subject, digest, accepted);
+              db.remember(activeRequest.stage, subject, digest, accepted);
               return accepted;
             });
           },
           () => {
-            this.guard(request.stage);
+            this.guard(activeRequest.stage);
             this.docs.guard(work.ctx, work.revision);
             if (this.grant.recheck) recheckMatter(this.journal, this.grant.recheck, iso(this.journal.now()));
           }
         );
       } catch (e) {
         reason = readableError(e);
+        if (compact && shrinkSteps < maxShrinkSteps && isContextOverflowMessage(reason)) {
+          const nextBudget = Math.max(MIN_COMPACT_INPUT_CHARS, Math.floor(activeRequest.input.length * 0.5));
+          if (nextBudget < activeRequest.input.length) {
+            const shrunk = memoryRequest(
+              work.ctx.memory,
+              compact(nextBudget),
+              Math.max(MAX_PROMPT_INPUT_CHARS, nextBudget + MEMORY_CORRECTION_HEADROOM_CHARS)
+            );
+            if (shrunk.input.length < activeRequest.input.length) {
+              activeRequest = shrunk;
+              digest = computeDigest(activeRequest);
+              const cachedShrunk = db.cached<T>(activeRequest.stage, subject, digest);
+              if (cachedShrunk) {
+                const accepted = reuse ? reuse(cachedShrunk) : cachedShrunk;
+                if (accepted) return accepted;
+              }
+              shrinkSteps += 1;
+              reason = "";
+              continue;
+            }
+          }
+        }
         if (!retryable(reason)) break;
       }
     }
@@ -304,39 +335,63 @@ export class Pipeline {
     const queue = batches(this.journal.db, this.grant.asOf, Math.floor(MAX_CALLS / 2) + 1, [
       ...this.priority,
     ]);
-    const processGroup = async (group: (typeof queue)[number]) => {
-      if (this.count >= Math.floor(MAX_CALLS / 2)) {
-        this.issues.push("已达本轮归纳限额，保留未处理的材料块，更新时继续");
-        return;
-      }
-      this.guard("S1");
-      let reason = "";
-      for (let i = 1; group.length && i <= MAX_ATTEMPTS && this.count < Math.floor(MAX_CALLS / 2); i++) {
-        const request = { ...extractRequest(group, this.grant.asOf), source: group[0].evidence.source };
-        try {
-          await this.ask(request, i, reason, (json) => {
-            const result = acceptBlocks(this.journal, this.grant, group, json, request.hash);
-            group = result.pending;
-            check(!group.length, result.error);
-          });
-        } catch (error) {
-          reason = readableError(error);
-          if (!retryable(reason)) break;
+    const sourceBatchCap = new Map<string, number>();
+    const processGroup = async (initialGroup: (typeof queue)[number]) => {
+      const source = initialGroup[0].evidence.source;
+      const cap = sourceBatchCap.get(source);
+      const pendingGroups: Array<(typeof queue)[number]> = [];
+      if (cap && cap < initialGroup.length) {
+        for (let offset = 0; offset < initialGroup.length; offset += cap) {
+          pendingGroups.push(initialGroup.slice(offset, offset + cap));
         }
+      } else {
+        pendingGroups.push(initialGroup);
       }
-      if (group.length) {
-        this.issues.push("S1 · " + group.length + " 块尚未归纳 · " + reason);
-        // Put repeatedly bad blocks behind fresh material on the next pass.
-        const { db } = this.journal;
-        db.tx(() => {
-          this.guard("S1");
-          for (const b of group)
-            db.run(
-              "UPDATE blocks SET attempted=? WHERE id=? AND result IS NULL",
-              this.grant.generation,
-              b.id
-            );
-        });
+      while (pendingGroups.length) {
+        if (this.count >= Math.floor(MAX_CALLS / 2)) {
+          this.issues.push("已达本轮归纳限额，保留未处理的材料块，更新时继续");
+          return;
+        }
+        let group = pendingGroups.shift()!;
+        this.guard("S1");
+        let reason = "";
+        let splitHandled = false;
+        for (let i = 1; group.length && i <= MAX_ATTEMPTS && this.count < Math.floor(MAX_CALLS / 2); i++) {
+          const request = { ...extractRequest(group, this.grant.asOf), source };
+          try {
+            await this.ask(request, i, reason, (json) => {
+              const result = acceptBlocks(this.journal, this.grant, group, json, request.hash);
+              group = result.pending;
+              check(!group.length, result.error);
+            });
+          } catch (error) {
+            reason = readableError(error);
+            if (group.length > 1 && isSplittableBatchError(reason)) {
+              const mid = Math.ceil(group.length / 2);
+              const prevCap = sourceBatchCap.get(source);
+              sourceBatchCap.set(source, prevCap ? Math.min(prevCap, mid) : mid);
+              pendingGroups.unshift(group.slice(0, mid), group.slice(mid));
+              splitHandled = true;
+              break;
+            }
+            if (!retryable(reason)) break;
+          }
+        }
+        if (splitHandled) continue;
+        if (group.length) {
+          this.issues.push("S1 · " + group.length + " 块尚未归纳 · " + reason);
+          // Put repeatedly bad blocks behind fresh material on the next pass.
+          const { db } = this.journal;
+          db.tx(() => {
+            this.guard("S1");
+            for (const b of group)
+              db.run(
+                "UPDATE blocks SET attempted=? WHERE id=? AND result IS NULL",
+                this.grant.generation,
+                b.id
+              );
+          });
+        }
       }
     };
     for (const wave of extractionWaves(queue, this.grant.asOf)) {
@@ -357,7 +412,13 @@ export class Pipeline {
     );
   }
 
-  private async author<T>(id: string, request: Request, verify: (raw: unknown) => T, guard: () => void) {
+  private async author<T>(
+    id: string,
+    request: Request,
+    verify: (raw: unknown) => T,
+    guard: () => void,
+    splittable = false
+  ) {
     const { db } = this.journal;
     const fingerprint = hash(this.grant.model, db.auth.engine, request.hash);
     guard();
@@ -373,11 +434,17 @@ export class Pipeline {
         });
         return result;
       },
-      guard
+      guard,
+      splittable
     );
   }
 
-  private async verifiedRequest<T>(request: Request, verify: (raw: unknown) => T, guard: () => void) {
+  private async verifiedRequest<T>(
+    request: Request,
+    verify: (raw: unknown) => T,
+    guard: () => void,
+    splittable = false
+  ) {
     let reason = "";
     for (let i = 1; i <= MAX_ATTEMPTS; i++) {
       try {
@@ -393,7 +460,7 @@ export class Pipeline {
         );
       } catch (error) {
         reason = readableError(error);
-        if (!retryable(reason)) break;
+        if ((splittable && isSplittableBatchError(reason)) || !retryable(reason)) break;
       }
     }
     throw new Error(reason);
@@ -514,7 +581,8 @@ export class Pipeline {
             matter.id,
             request,
             (value) => analyze(ctx, value),
-            (previous) => checkedAnalysis(ctx, previous)
+            (previous) => checkedAnalysis(ctx, previous),
+            (maxChars) => analyzeRequest(ctx, maxChars)
           );
           work.push({ ctx, revision, summary, basis });
         } catch (error) {
@@ -545,8 +613,13 @@ export class Pipeline {
     for (const w of work) {
       const { ctx, summary } = w;
       try {
-        w.judgment = await this.cached(w, ctx.matter.id, judgeRequest(ctx, summary), (value) =>
-          judge(ctx, summary, value)
+        w.judgment = await this.cached(
+          w,
+          ctx.matter.id,
+          judgeRequest(ctx, summary),
+          (value) => judge(ctx, summary, value),
+          undefined,
+          (maxChars) => judgeRequest(ctx, summary, maxChars)
         );
       } catch (error) {
         this.problem("S3", ctx, error);
@@ -703,6 +776,7 @@ export class Pipeline {
 }
 
 function retryable(reason: string) {
+  if (reason.includes("超出单次处理范围")) return false;
   return !/已取消|超时|限额|上限|授权|无法核实响应模型|版本失效|已编辑|HTTP (?:40[0134]|429)|aborted|timed out/i.test(
     reason
   );
