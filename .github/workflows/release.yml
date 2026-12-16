@@ -22,14 +22,15 @@ concurrency:
 jobs:
   verify:
     runs-on: macos-latest
-    env:
-      VELOOM_TRASH_DIR: ${{ runner.temp }}/veloom-release-trash
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 24
           cache: npm
+      - name: Configure isolated trash directory
+        shell: bash
+        run: node -e 'const fs=require("node:fs"),p=require("node:path");fs.appendFileSync(process.env.GITHUB_ENV,`VELOOM_TRASH_DIR=${p.join(process.env.RUNNER_TEMP,"veloom-release-trash")}\n`);'
       - run: npm ci
       - run: npm run check:rules
       - run: npm run check:supply-chain
@@ -62,7 +63,6 @@ jobs:
             arch: x64
     runs-on: ${{ matrix.os }}
     env:
-      VELOOM_TRASH_DIR: ${{ runner.temp }}/veloom-release-trash
       CSC_LINK: ${{ secrets.CSC_LINK }}
       CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
       WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
@@ -84,6 +84,9 @@ jobs:
         with:
           node-version: 24
           cache: npm
+      - name: Configure isolated trash directory
+        shell: bash
+        run: node -e 'const fs=require("node:fs"),p=require("node:path");fs.appendFileSync(process.env.GITHUB_ENV,`VELOOM_TRASH_DIR=${p.join(process.env.RUNNER_TEMP,"veloom-release-trash")}\n`);'
       - run: npm ci
       - name: Release preflight (${{ matrix.target }})
         shell: bash
