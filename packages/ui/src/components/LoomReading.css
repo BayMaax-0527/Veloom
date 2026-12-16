@@ -335,6 +335,26 @@
     padding: 16px;
     margin: 16px 0;
   }
+  .lc .lc-proposal .lc-draft.lc-draft-md {
+    white-space: normal;
+  }
+  .lc .lc-matter-concerns {
+    margin: 20px 0 12px;
+  }
+  .lc .lc-matter-concerns h3 {
+    margin: 0 0 8px;
+    font-size: var(--vl-text-sm);
+    font-weight: 600;
+    color: var(--vl-ink-2);
+  }
+  .lc .lc-matter-concerns ul {
+    margin: 0;
+    padding-left: 20px;
+  }
+  .lc .lc-matter-concerns li {
+    margin: 4px 0;
+    line-height: 1.7;
+  }
   .lc .lc-proposal .lc-plan-map[open] + .lc-draft {
     display: none;
   }

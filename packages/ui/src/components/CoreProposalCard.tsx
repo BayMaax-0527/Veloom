@@ -16,6 +16,11 @@ import { recheckSaved } from "./CoreRecheck.js";
 import { pushFloatingToast } from "./FloatingToast.js";
 import { CoreReprepare, sameProposal } from "./CoreReprepare.js";
 import { kindLabel, sharedPassages } from "./LoomStarMapCanvas.js";
+import { MarkdownBlocks } from "./MarkdownView.js";
+
+function hasRichMarkdown(text: string): boolean {
+  return /(?:^|\n)(?:#{1,6}\s|[-*•]\s|\d+\.\s|\|)/m.test(text) || /\*\*[^*\n]+\*\*/.test(text);
+}
 
 function selectRange(editor: HTMLTextAreaElement | null, range: PlanRange) {
   if (!editor || editor.readOnly || editor.value.slice(range.start, range.end) !== range.text) return;
@@ -406,7 +411,7 @@ export function CoreProposalCard({
         file={p.kind === "patch"}
         recipient={p.kind === "draft" && p.targetRef ? p.target.split(" · ")[0] : undefined}
       />
-      {!obsolete && (!review || (!p.body && p.why)) && <p>{p.why}</p>}
+      {!obsolete && p.why && (!review || p.kind === "todo" || !p.body) && <p>{p.why}</p>}
       {!!p.target && (
         <p className="lc-secondary">
           {isPatch ? "原文件" : p.kind === "draft" ? "原邮件" : "相关材料"} · {p.target}
@@ -440,10 +445,19 @@ export function CoreProposalCard({
       {!(review && showMap && planMap) &&
         !showEditor &&
         !!p.body &&
-        (!isPatch || (!obsolete && verified === doc.revision)) && (
-          <div className={"lc-draft" + (repeatsTitle ? " is-titled" : "")}>
-            {isPatch
-              ? p.body.split("\n").map((s, i) => (
+        (!isPatch || (!obsolete && verified === doc.revision)) &&
+        (() => {
+          const renderMarkdown = !isPatch && (p.kind === "todo" || (manuscript && hasRichMarkdown(p.body)));
+          return (
+            <div
+              className={
+                "lc-draft" +
+                (repeatsTitle ? " is-titled" : "") +
+                (renderMarkdown ? " lc-draft-md lc-memory" : "")
+              }
+            >
+              {isPatch ? (
+                p.body.split("\n").map((s, i) => (
                   <div
                     key={i}
                     className={
@@ -453,9 +467,14 @@ export function CoreProposalCard({
                     {s}
                   </div>
                 ))
-              : p.body}
-          </div>
-        )}
+              ) : renderMarkdown ? (
+                <MarkdownBlocks content={p.body} passive />
+              ) : (
+                p.body
+              )}
+            </div>
+          );
+        })()}
       {showEditor && (
         <textarea
           autoFocus={!!review}

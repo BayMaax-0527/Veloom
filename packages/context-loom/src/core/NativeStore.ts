@@ -42,12 +42,13 @@ import {
 import { anchorQuote, buildEvidenceView } from "./NativeAnchor.js";
 import type { ParagraphBinding, ReasoningResponse } from "./NativeReasoning.js";
 import { selectedForRun } from "./ReadPlan.js";
-import type {
-  BatchOriginal,
-  ExistingDocDigest,
-  SynthesisBatch,
-  SynthesisMatterHint,
-  SynthesisResponse,
+import {
+  SYNTHESIS_SCHEMA_VERSION,
+  type BatchOriginal,
+  type ExistingDocDigest,
+  type SynthesisBatch,
+  type SynthesisMatterHint,
+  type SynthesisResponse,
 } from "./NativeSynthesis.js";
 import { samePreview } from "./Reprepare.js";
 import { readableRevision } from "./RevisionAccess.js";
@@ -56,6 +57,16 @@ import { historicalCapture } from "./WindowAging.js";
 
 function normalizeTopicKey(topic: string): string {
   return topic.trim().toLowerCase().replace(/\s+/g, " ");
+}
+
+function compactSectionText(text: string): string {
+  return text
+    .replace(/\r\n?/g, "\n")
+    .split("\n")
+    .map((line) => line.trimEnd())
+    .filter((line) => line.trim().length > 0)
+    .join("\n")
+    .trim();
 }
 
 function replacePromptRefs(text: string, paragraphMap: ReadonlyMap<string, ParagraphBinding>): string {
@@ -318,6 +329,7 @@ export function commitSynthesisBatch(
     for (const item of batch.items) {
       const matchedClaims = claimsByOrigin.get(item.origin.id) ?? [];
       const payload = JSON.stringify({
+        schemaVersion: SYNTHESIS_SCHEMA_VERSION,
         status: matchedClaims.length > 0 ? "facts" : "irrelevant",
         reason: matchedClaims.length > 0 ? "" : "无新增需归档内容",
         claims: [],
@@ -644,9 +656,10 @@ export function commitReasoningResult(
         const formattedBody =
           pOut.kind === "patch" && pOut.before && pOut.after
             ? `− ${pOut.before}\n+ ${pOut.after}`
-            : pOut.body;
-        const hasPreviewBody =
-          pOut.kind !== "todo" && pOut.kind !== "decision" && formattedBody.trim().length > 0;
+            : replacePromptRefs(pOut.body, paragraphMap);
+        const isManuscriptKind = pOut.kind !== "todo" && pOut.kind !== "decision";
+        const hasPreviewBody = isManuscriptKind && formattedBody.trim().length > 0;
+        const savedBody = pOut.kind === "decision" ? "" : formattedBody.trim();
         const propPrivacyRisk = (pOut.privacyRisk || pOut.risk).trim();
         const candidate: CoreProposal = {
           id: propId,
@@ -666,7 +679,7 @@ export function commitReasoningResult(
           target: targetLabel,
           ...(targetRef ? { targetRef } : {}),
           risk: propPrivacyRisk,
-          body: hasPreviewBody ? formattedBody : "",
+          body: savedBody,
           edited: false,
           state: hasPreviewBody ? "preview" : "pending",
         };
@@ -692,18 +705,21 @@ export function commitReasoningResult(
         reserved.add(id);
         sections.push({ id, text, refs, human: false });
       };
-      const cleanSummary = replacePromptRefs(mOut.summary, paragraphMap);
+      const cleanSummary = compactSectionText(replacePromptRefs(mOut.summary, paragraphMap));
       const cleanUnknowns = mOut.unknowns.map((u) => replacePromptRefs(u, paragraphMap)).filter(Boolean);
       const cleanConclusion = replacePromptRefs(mOut.conclusion || mOut.summary, paragraphMap).slice(0, 1200);
       const matterPrivacyRisk = (mOut.privacyRisk || mOut.risk).trim();
 
       const allEvIds = evidence.map((e) => e.id);
-      pushSection("summary", "## 当前情况\n" + cleanSummary, allEvIds);
+      if (cleanSummary) {
+        pushSection("summary", cleanSummary, allEvIds);
+      }
       if (cleanUnknowns.length > 0) {
-        pushSection("open", "## 仍需留意\n" + cleanUnknowns.join("\n"), allEvIds);
+        const bullets = cleanUnknowns.map((u) => (/^[-*•]\s/.test(u) ? u : `- ${u}`)).join("\n");
+        pushSection("open", "## 待确认\n" + bullets, allEvIds);
       }
       if (humanSections.length > 0) {
-        pushSection("notes", "## 本人原文", []);
+        pushSection("notes", "## 本人补充", []);
         sections.push(...humanSections);
       }
 

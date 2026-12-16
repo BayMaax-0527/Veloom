@@ -18,6 +18,9 @@ import {
 import { LoomReadingSheet } from "./LoomReadingSheet.js";
 import { LOOM_ROLE_LABEL } from "./LoomSidebarV2.js";
 import { shortTime } from "./LoomStarMapCanvas.js";
+import { MarkdownBlocks } from "./MarkdownView.js";
+
+const INSIGHT_LABELS = { risk: "风险", opportunity: "机会", problem: "问题", goal: "目标" } as const;
 
 type Links = { catalog: LoomCatalog; open: OpenLoomItem };
 const domainLabel = (domain: string) => (domain === "personal" ? "个人" : "工作");
@@ -79,13 +82,16 @@ export function DocumentList({
   );
 }
 
+function firstBodySection(body: string): string {
+  const first = body.split("\n\n")[0]?.trim() ?? "";
+  return first.replace(/^## 当前情况\n/, "").trim();
+}
+
 function progress(m: TrackedMatter, catalog: LoomCatalog) {
   const latest = m.timeline.at(-1);
   const entry = latest && catalog.lookup(latest.ref, m.domain);
   const summary = m.summary.trim();
   if (entry?.paragraph.human || !summary || summary === m.title) return entry?.paragraph.text || "";
-  // The analysis describes progress. A short action conclusion can simply
-  // repeat the title and is not a substitute for that account.
   const current = catalog
     .linkedContexts(m)
     .filter(
@@ -96,7 +102,7 @@ function progress(m: TrackedMatter, catalog: LoomCatalog) {
     );
   const last = current.sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))[0];
   if (last && last.conclusion.trim() === summary && !last.pendingStage && !last.decisions.length) {
-    const account = /^## 当前情况\n([\s\S]*?)(?:\n\n|$)/.exec(last.body)?.[1]?.trim();
+    const account = firstBodySection(last.body);
     if (account && account.length > summary.length) return account;
   }
   return summary;
@@ -243,7 +249,9 @@ export function MatterHistory({ catalog, matter: m, open }: Links & { matter: Tr
             {rows.map(([target, { when, text, entry }]) => (
               <li key={target}>
                 {Number.isFinite(Date.parse(when)) && <time dateTime={when}>{shortTime(when)}</time>}
-                <p>{text}</p>
+                <div className="lc-memory">
+                  <MarkdownBlocks content={text} passive />
+                </div>
                 <button
                   type="button"
                   className="lc-citation"
@@ -276,13 +284,19 @@ export function MatterDetail({
   const current = catalog
     .linkedContexts(m)
     .filter((c) => c.status === "current" && c.documentRefs?.every((ref) => !!catalog.lookup(ref, c.domain)));
+  const lastCurrent = [...current].sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))[0];
   const summary = progress(m, catalog);
-  const facts = new Set([summary, m.title, ""]);
+  const conclusion = lastCurrent?.conclusion.trim() || "";
+  const showConclusion = !!conclusion && conclusion !== summary && conclusion !== m.title;
+  const facts = new Set([summary, conclusion, m.title, ""]);
   const unique = (value: string) => {
     if (!value.trim() || facts.has(value)) return false;
     facts.add(value);
     return true;
   };
+  const insights = current
+    .flatMap((c) => (c.pendingStage ? [] : (c.insights ?? [])))
+    .filter((item) => unique(item.note));
   const concerns = current
     .flatMap((c) => [...c.links.filter((l) => l.relation === "conflict").map((l) => l.why), ...c.unknowns])
     .filter(unique);
@@ -300,15 +314,36 @@ export function MatterDetail({
           <b>可能含敏感信息，请核对外发范围</b> {m.risk}
         </p>
       )}
-      {summary && <p>{summary}</p>}
+      {showConclusion && (
+        <div className="lc-summary">
+          <b>核心判断</b>
+          <p>{conclusion}</p>
+        </div>
+      )}
+      {summary && (
+        <div className="lc-memory">
+          <MarkdownBlocks content={summary} passive />
+        </div>
+      )}
+      {insights.map((item, idx) => (
+        <section className="lc-summary" key={item.kind + ":" + idx}>
+          <b>{INSIGHT_LABELS[item.kind]}</b>
+          <p>{item.note}</p>
+        </section>
+      ))}
       {decisions.map((text) => (
         <p key={text}>{text}</p>
       ))}
-      {concerns.map((text) => (
-        <p key={text}>
-          <strong>待核实</strong>　{text}
-        </p>
-      ))}
+      {concerns.length > 0 && (
+        <section className="lc-matter-concerns" aria-label="待核实">
+          <h3>待核实</h3>
+          <ul>
+            {concerns.map((text) => (
+              <li key={text}>{text}</li>
+            ))}
+          </ul>
+        </section>
+      )}
       {compact && <MatterHistory catalog={catalog} matter={m} open={open} />}
     </article>
   );
