@@ -5,11 +5,14 @@ import type { ProjectRecord } from "../../../shared/src/Types.js";
 import type { CoreProgress } from "../../../shared/src/LoomCoreTypes.js";
 import { flushAllAutoSaves } from "./AutoSaveRegistry.js";
 import {
+  continuableSources,
   isSensitiveMatter,
   judgmentText,
+  MAX_AUTO_CONTINUATION_ROUNDS,
   pendingJudgment,
   progressText,
   progressWarning,
+  shouldAutoContinueBacklog,
   type LoomWorkspaceSnapshot,
 } from "./CoreOverview.js";
 import { formatIpcError } from "../app/ErrorMessages.js";
@@ -224,12 +227,21 @@ export function LoomWorkbenchV2View(props: LoomWorkbenchV2ViewProps) {
     }
   }
   const canRun = enabled && !options.unavailable && coverage.some((c) => !c.paused);
+  const gapSources = continuableSources(s);
   async function retry(sources: string[]) {
     if (pending || busy || !(await flushAllAutoSaves("loom"))) return;
     setPending(true);
     setError("");
     try {
-      await window.veloom.loom2.core.retry(sources);
+      let report = await window.veloom.loom2.core.retry(sources);
+      let round = 1;
+      while (round < MAX_AUTO_CONTINUATION_ROUNDS && shouldAutoContinueBacklog(report)) {
+        await onRefreshAll();
+        round += 1;
+        const next = await window.veloom.loom2.core.retry(sources);
+        if (next.runId === report.runId) break;
+        report = next;
+      }
     } catch (e) {
       setError(formatIpcError(e, "重新核对失败"));
     } finally {
@@ -311,6 +323,11 @@ export function LoomWorkbenchV2View(props: LoomWorkbenchV2ViewProps) {
           {options.scopeIssue && (
             <button type="button" onClick={() => void openSettings("sources")}>
               核对范围
+            </button>
+          )}
+          {retryGaps && gapSources.length > 0 && (
+            <button type="button" onClick={() => void retryGaps(gapSources)}>
+              继续处理剩余部分
             </button>
           )}
           {(coverage.length > 0 || Boolean(s.progress)) && (

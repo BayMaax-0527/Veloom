@@ -3,6 +3,7 @@ import { structuralStyle, inferredOrder, editReceipt } from "./MemoryStyle.js";
 import type { CoreDocument, EvidenceView } from "../../../shared/src/LoomCoreTypes.js";
 import type { MemoryView } from "../../../shared/src/LoomMemoryTypes.js";
 import { check, date, hash, iso, key, type Request, type StoredOriginal } from "./Contracts.js";
+import { MAX_PROMPT_INPUT_CHARS } from "./PromptBudget.js";
 import { disclosure } from "./Disclosure.js";
 import type { Matter, Observation } from "./Evidence.js";
 import { disposition, uncertain } from "./FactStatus.js";
@@ -721,7 +722,11 @@ const memoryRules = [
   "个人偏好仅在与本次要求相容时使用。历史、猜测、偏好、本人反馈均不可作为授权、回执或事实引用，不可照抄进正文。",
 ].join("\n");
 
-export function memoryRequest(memory: MemoryContext | undefined, request: Request): Request {
+export function memoryRequest(
+  memory: MemoryContext | undefined,
+  request: Request,
+  maxInputChars = MAX_PROMPT_INPUT_CHARS
+): Request {
   if (!memory || request.stage === "S1") return request;
   const source = JSON.parse(request.input) as Record<string, unknown>;
   if (
@@ -744,7 +749,7 @@ export function memoryRequest(memory: MemoryContext | undefined, request: Reques
   while (
     memoryLines.length &&
     (JSON.stringify({ memory: memoryLines }).length > hintLimit ||
-      JSON.stringify({ ...source, memory: memoryLines }).length > 56000)
+      JSON.stringify({ ...source, memory: memoryLines }).length > maxInputChars)
   )
     memoryLines.pop();
   check(memoryLines.length >= corrections, "本次材料过长，无法带上本人的纠正，已暂停该事项的判断");

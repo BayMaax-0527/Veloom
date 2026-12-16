@@ -37,6 +37,12 @@ import {
   supportingRequest,
 } from "./Obligations.js";
 import { type Observation, prompt, responsible } from "./Evidence.js";
+import {
+  COMPACTION_NOTICE,
+  compactMatterMaterial,
+  MAX_PROMPT_INPUT_CHARS,
+  MEMORY_CORRECTION_HEADROOM_CHARS,
+} from "./PromptBudget.js";
 export { disposition } from "./FactStatus.js";
 import {
   analyze,
@@ -133,7 +139,7 @@ function requestsForOwner(ctx: Context) {
   return { myRequests, backgroundRequests };
 }
 
-export function judgeRequest(ctx: Context, analysis: Analysis) {
+export function judgeRequest(ctx: Context, analysis: Analysis, maxInputChars?: number) {
   const { matter, me } = ctx;
   const { myRequests: assigned, backgroundRequests } = requestsForOwner(ctx);
   // Only collapse identical sets of collection messages. A deadline and a
@@ -258,6 +264,40 @@ export function judgeRequest(ctx: Context, analysis: Analysis) {
       });
     }) &&
     "明确要求将工作区指定纯文本文件的内容或数值更新为已核实口径时，用 patch，target 填工作区目标文件中的事实编号。";
+  const rawPayload = {
+    ...material(ctx),
+    ...(awareness && me.role ? { role: me.role } : {}),
+    summary: analysis.summary,
+    unknowns: analysis.unknowns,
+    calculations: analysis.calculations.length
+      ? "核算在正文单独展示。判断与理由只写有原文依据的数字，不写运算结果。"
+      : "",
+    myRequests,
+    answered,
+    unchecked,
+    decided,
+    missing,
+    ...(selfCommitments.length ? { selfCommitments } : {}),
+    ...(outputs.length ? { outputs } : {}),
+    ...(progress.length ? { progress } : {}),
+    ...(deadlines.length ? { deadlines } : {}),
+    ...(backgroundRequests.length ? { backgroundRequests } : {}),
+    rules: myRequests.length ? me.rules : undefined,
+  };
+  const pinned = new Set<number>([
+    ...myRequests,
+    ...backgroundRequests,
+    ...answered,
+    ...unchecked,
+    ...decided,
+    ...missing,
+    ...selfCommitments,
+    ...outputs.flatMap((o) => [o.request, o.artifact.fact]),
+    ...progress.flatMap((p) => [p.request, p.fact]),
+    ...deadlines.map((d) => d.request),
+  ]);
+  const budget = maxInputChars ?? MAX_PROMPT_INPUT_CHARS - MEMORY_CORRECTION_HEADROOM_CHARS;
+  const { payload, compacted } = compactMatterMaterial(rawPayload, matter.facts, ctx.at, budget, pinned);
   return prompt(
     "S3",
     [
@@ -273,27 +313,10 @@ export function judgeRequest(ctx: Context, analysis: Analysis) {
       progress.length && progressRules,
     ]
       .filter(Boolean)
-      .join("\n") + readingRules(ctx),
-    {
-      ...material(ctx),
-      ...(awareness && me.role ? { role: me.role } : {}),
-      summary: analysis.summary,
-      unknowns: analysis.unknowns,
-      calculations: analysis.calculations.length
-        ? "核算在正文单独展示。判断与理由只写有原文依据的数字，不写运算结果。"
-        : "",
-      myRequests,
-      answered,
-      unchecked,
-      decided,
-      missing,
-      ...(selfCommitments.length ? { selfCommitments } : {}),
-      ...(outputs.length ? { outputs } : {}),
-      ...(progress.length ? { progress } : {}),
-      ...(deadlines.length ? { deadlines } : {}),
-      ...(backgroundRequests.length ? { backgroundRequests } : {}),
-      rules: myRequests.length ? me.rules : undefined,
-    }
+      .join("\n") +
+      readingRules(ctx) +
+      (compacted ? "\n" + COMPACTION_NOTICE : ""),
+    payload
   );
 }
 

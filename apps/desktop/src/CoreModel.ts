@@ -15,8 +15,8 @@ import {
   EndpointCircuitBreaker,
   extractStructuredJson,
   fetchWithResilience,
+  isContextOverflowError,
 } from "../../../packages/shared/src/LlmResilience.js";
-import { findModelSpec } from "../../../packages/shared/src/ModelRegistry.js";
 import type { ApiProviderProfile } from "../../../packages/shared/src/Types.js";
 import type { CoreAcpRunner, CoreCharge, CoreUsageReceipt } from "./CoreAcpModel.js";
 import { coreApiTarget } from "./CoreEngineEndpoint.js";
@@ -24,6 +24,49 @@ import type { CoreRoute } from "./CoreProvider.js";
 import { veloomLogger } from "./VeloomLogger.js";
 
 const maxReplyBytes = 4 * 1024 * 1024;
+const maxErrorSnippetBytes = 4096;
+const ANTHROPIC_DEFAULT_MAX_TOKENS = 16384;
+const ANTHROPIC_VISION_MAX_TOKENS = 8192;
+
+/** Read a small bounded prefix of an HTTP error body for classification only. Never persist raw bodies. */
+async function readBoundedErrorText(response: Response): Promise<string> {
+  const reader = response.body?.getReader();
+  if (!reader) return "";
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (total < maxErrorSnippetBytes) {
+      const part = await reader.read().catch(() => ({ done: true as const, value: undefined }));
+      if (part.done || !part.value) break;
+      const remain = maxErrorSnippetBytes - total;
+      const slice = part.value.byteLength > remain ? part.value.subarray(0, remain) : part.value;
+      chunks.push(slice);
+      total += slice.byteLength;
+      if (part.value.byteLength >= remain) break;
+    }
+  } finally {
+    await reader.cancel().catch(() => {});
+    try {
+      reader.releaseLock();
+    } catch {
+      // Reader already released
+    }
+  }
+  return new TextDecoder("utf-8", { fatal: false }).decode(Buffer.concat(chunks));
+}
+
+function parseAnthropicMaxTokensFallback(errText: string, currentMax: number): number | null {
+  if (!errText || !/max_tokens/i.test(errText) || isContextOverflowError(errText)) return null;
+  if (!/(?:exceed|greater|maximum|limit|at most|must be <=|<=|>)/i.test(errText)) return null;
+  const matched =
+    errText.match(/(?:<=|at most|maximum(?:\s+allowed)?(?:\s+is)?|limit(?:\s+of)?)\s*:?\s*(\d{4,6})/i) ??
+    errText.match(/max_tokens\s*[:=]\s*\d+\s*>\s*(\d{4,6})/i);
+  const parsed = matched?.[1] ? Number(matched[1]) : NaN;
+  if (Number.isSafeInteger(parsed) && parsed >= 1024 && parsed < currentMax) return parsed;
+  if (currentMax > 8192) return 8192;
+  if (currentMax > 4096) return 4096;
+  return null;
+}
 
 export interface CoreResilienceOptions {
   maxRetries?: number;
@@ -158,19 +201,6 @@ function detectBase64ImageMime(base64: string): "image/jpeg" | "image/png" | "im
   return null;
 }
 
-function isOpenAiReasoningModel(model: string): boolean {
-  const spec = findModelSpec(model);
-  if (spec && spec.family === "openai") return spec.supportsReasoning;
-  const bare = model.trim().toLowerCase().split("/").pop() ?? "";
-  return /^(?:o[134](?:[-.]|$)|gpt-5(?:[-.]|$))/.test(bare);
-}
-
-function supportsGeminiReasoning(model: string): boolean {
-  const spec = findModelSpec(model);
-  if (spec && spec.family === "gemini") return spec.supportsReasoning;
-  return /gemini-(?:2\.5|3)/i.test(model);
-}
-
 function buildApiPayload(
   protocol: ApiProviderProfile["protocol"],
   model: string,
@@ -179,7 +209,6 @@ function buildApiPayload(
   jpeg?: string,
   imageMime: "image/jpeg" | "image/png" | "image/webp" = "image/jpeg"
 ): Record<string, unknown> {
-  const maxTokens = jpeg ? 4096 : 8192;
   if (protocol === "anthropic") {
     const content: Array<Record<string, unknown>> = jpeg
       ? [
@@ -187,8 +216,9 @@ function buildApiPayload(
           { type: "text", text: request.input },
         ]
       : [{ type: "text", text: request.input }];
+    const baseMaxTokens = jpeg ? ANTHROPIC_VISION_MAX_TOKENS : ANTHROPIC_DEFAULT_MAX_TOKENS;
     const budgetTokens = mapAnthropicBudget(thoughtLevel ?? null);
-    const effectiveMax = budgetTokens ? Math.max(maxTokens, budgetTokens + 4096) : maxTokens;
+    const effectiveMax = budgetTokens ? Math.max(baseMaxTokens, budgetTokens + 8192) : baseMaxTokens;
     return {
       model,
       max_tokens: effectiveMax,
@@ -202,20 +232,10 @@ function buildApiPayload(
       ? [{ inline_data: { mime_type: imageMime, data: jpeg } }, { text: request.input }]
       : [{ text: request.input }];
     const thinkingConfig = geminiThinkingConfig(model, thoughtLevel ?? null);
-    const budgetVal =
-      typeof (thinkingConfig as { thinkingBudget?: number } | undefined)?.thinkingBudget === "number"
-        ? Math.max(0, Number((thinkingConfig as { thinkingBudget?: number }).thinkingBudget))
-        : supportsGeminiReasoning(model)
-          ? 8192
-          : 0;
-    const geminiMaxOutput = budgetVal > 0 ? Math.max(maxTokens, budgetVal + maxTokens) : maxTokens;
     return {
       systemInstruction: { parts: [{ text: request.system }] },
       contents: [{ role: "user", parts }],
-      generationConfig: {
-        maxOutputTokens: geminiMaxOutput,
-        ...(thinkingConfig ? { thinkingConfig } : {}),
-      },
+      ...(thinkingConfig ? { generationConfig: { thinkingConfig } } : {}),
     };
   }
   const content = jpeg
@@ -224,7 +244,8 @@ function buildApiPayload(
         { type: "image_url", image_url: { url: `data:${imageMime};base64,${jpeg}` } },
       ]
     : request.input;
-  const openAiReasoning = isOpenAiReasoningModel(model);
+  // OpenAI-compatible endpoints use each model's native output limit when max_tokens is omitted,
+  // avoiding artificial truncation on unregistered reasoning models (DeepSeek, Qwen, custom proxies, etc.).
   return {
     model,
     stream: false,
@@ -235,7 +256,6 @@ function buildApiPayload(
     ...(thoughtLevel && !["none", "off", "disabled"].includes(thoughtLevel.toLowerCase())
       ? { reasoning_effort: thoughtLevel }
       : {}),
-    ...(openAiReasoning ? { max_completion_tokens: Math.max(maxTokens, 16384) } : { max_tokens: maxTokens }),
   };
 }
 
@@ -436,40 +456,53 @@ export async function coreCompletion(
     }
   };
   let response = await dispatchRequest(payload);
-  if (
-    protocol === "openai-compatible" &&
-    !response.redirected &&
-    response.status === 400 &&
-    ("reasoning_effort" in payload || "max_completion_tokens" in payload || "max_tokens" in payload)
-  ) {
-    const errText = await response.text().catch(() => "");
+  let consumedErrorText: string | null = null;
+  if (!response.redirected && response.status === 400) {
+    consumedErrorText = await readBoundedErrorText(response);
     signal.throwIfAborted();
-    const fallbackPayload: Record<string, unknown> = { ...payload };
-    let changed = false;
     if (
-      "reasoning_effort" in fallbackPayload &&
-      (/reasoning_effort|unknown|unrecognized|unsupported|extra|invalid/i.test(errText) || !errText)
+      protocol === "openai-compatible" &&
+      "reasoning_effort" in payload &&
+      !isContextOverflowError(consumedErrorText) &&
+      (/reasoning_effort|unknown|unrecognized|unsupported|extra|invalid/i.test(consumedErrorText) ||
+        !consumedErrorText)
     ) {
+      const fallbackPayload: Record<string, unknown> = { ...payload };
       delete fallbackPayload.reasoning_effort;
-      changed = true;
-    }
-    if ("max_tokens" in fallbackPayload && /max_completion_tokens|max_tokens/i.test(errText)) {
-      const limitVal = Number(fallbackPayload.max_tokens) || 8192;
-      delete fallbackPayload.max_tokens;
-      fallbackPayload.max_completion_tokens = Math.max(limitVal, 16384);
-      changed = true;
-    } else if ("max_completion_tokens" in fallbackPayload && /max_completion_tokens/i.test(errText)) {
-      fallbackPayload.max_tokens = jpeg ? 4096 : 8192;
-      delete fallbackPayload.max_completion_tokens;
-      changed = true;
-    }
-    if (changed) {
+      consumedErrorText = null;
       response = await dispatchRequest(fallbackPayload);
+    } else if (protocol === "anthropic" && typeof payload.max_tokens === "number") {
+      const loweredMax = parseAnthropicMaxTokensFallback(consumedErrorText, payload.max_tokens);
+      if (loweredMax !== null) {
+        const fallbackPayload: Record<string, unknown> = { ...payload, max_tokens: loweredMax };
+        const thinking = fallbackPayload.thinking as { budget_tokens?: number } | undefined;
+        if (thinking && typeof thinking.budget_tokens === "number" && thinking.budget_tokens >= loweredMax) {
+          if (loweredMax > 2048) {
+            fallbackPayload.thinking = { type: "enabled", budget_tokens: loweredMax - 1024 };
+          } else {
+            delete fallbackPayload.thinking;
+          }
+        }
+        consumedErrorText = null;
+        response = await dispatchRequest(fallbackPayload);
+      }
     }
   }
   if (response.redirected || !response.ok) {
-    await response.body?.cancel().catch(() => {});
-    check(!response.redirected, "模型服务发生重定向，已拒绝该响应");
+    if (response.redirected) {
+      await response.body?.cancel().catch(() => {});
+      throw new Error("模型服务发生重定向，已拒绝该响应");
+    }
+    const errSnippet =
+      consumedErrorText !== null
+        ? consumedErrorText
+        : response.status === 400 || response.status === 413 || response.status === 422
+          ? await readBoundedErrorText(response)
+          : (await response.body?.cancel().catch(() => {}), "");
+    signal.throwIfAborted();
+    if (response.status === 413 || isContextOverflowError(errSnippet)) {
+      throw new Error("本次输入超出所选模型上下文上限");
+    }
     throw new Error("模型请求失败，HTTP " + response.status);
   }
   const data = await readReply(response, signal);

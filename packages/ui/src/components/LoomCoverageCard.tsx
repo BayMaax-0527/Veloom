@@ -120,6 +120,10 @@ export function LoomCoverageCard({ state, retry, children }: LoomCoverageCardPro
           {formatUserFacingLoomIssue(issue)}
         </p>
       ))}
+      {progress?.status === "cancelled" &&
+        progress.previousIssues?.map((issue, i) => (
+          <small key={`prev-${i}`}>上次未完成原因：{formatUserFacingLoomIssue(issue)}</small>
+        ))}
       <div className="lc-source-row">
         <span>
           {options.provider} ·{" "}

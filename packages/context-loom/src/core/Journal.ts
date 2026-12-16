@@ -215,9 +215,27 @@ export class Journal {
   // Older diagnostics can contain revoked file names or topics. Never project them onto a new scope.
   visibleProgress() {
     const last = this.latest();
-    if (last && (last.scopeRevision === this.db.auth.revision || last.status === "cancelled")) {
-      return this.forScope(last);
+    if (!last || (last.scopeRevision !== this.db.auth.revision && last.status !== "cancelled")) return;
+    const projected = this.forScope(last);
+    if (
+      projected.status === "cancelled" &&
+      projected.calls.length === 0 &&
+      projected.scopeRevision === this.db.auth.revision
+    ) {
+      const prior = this.db.get<CoreProgress>(
+        "SELECT data FROM runs WHERE id!=? ORDER BY generation DESC LIMIT 1",
+        projected.runId
+      );
+      if (
+        prior &&
+        prior.scopeRevision === this.db.auth.revision &&
+        (prior.status === "partial" || prior.status === "failed") &&
+        prior.issues.length > 0
+      ) {
+        return { ...projected, previousIssues: prior.issues.slice(0, 5) };
+      }
     }
+    return projected;
   }
 
   private forScope(run: CoreProgress): CoreProgress {

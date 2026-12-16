@@ -250,6 +250,7 @@ test("CoreModel integrates LlmResilience retry/circuit-breaker, ModelRegistry re
   };
 
   let calls = 0;
+  let observedMaxTokens: unknown;
   let observedMaxCompletionTokens: unknown;
   const breaker = new EndpointCircuitBreaker({ failureThreshold: 2, cooldownMs: 10_000 });
 
@@ -261,6 +262,7 @@ test("CoreModel integrates LlmResilience retry/circuit-breaker, ModelRegistry re
     async (_url, init) => {
       calls += 1;
       const body = JSON.parse(String(init?.body));
+      observedMaxTokens = body.max_tokens;
       observedMaxCompletionTokens = body.max_completion_tokens;
       if (calls === 1) {
         return new Response("rate limited", { status: 429, headers: { "Retry-After": "0" } });
@@ -283,7 +285,8 @@ test("CoreModel integrates LlmResilience retry/circuit-breaker, ModelRegistry re
   );
 
   assert.equal(calls, 2);
-  assert.equal(observedMaxCompletionTokens, 16384);
+  assert.equal(observedMaxTokens, undefined);
+  assert.equal(observedMaxCompletionTokens, undefined);
   assert.equal(reply.text, '{"items":[1,2]}');
 
   // Consecutive 503 failures trip the circuit breaker

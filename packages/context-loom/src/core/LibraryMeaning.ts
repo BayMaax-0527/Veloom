@@ -10,18 +10,29 @@ import {
   unverifiedStatus,
 } from "./LibraryLanguage.js";
 import type { StoredOriginal } from "./Contracts.js";
-import { type Binding, check, hash, key, requireItem, type Request, unique } from "./Contracts.js";
+import {
+  type Binding,
+  check,
+  hash,
+  key,
+  readableError,
+  requireItem,
+  type Request,
+  unique,
+} from "./Contracts.js";
 import { prompt } from "./Evidence.js";
 import { inline, line, normal, references } from "./LibraryClaims.js";
 import type { LibraryDraft, LibraryPart } from "./LibraryDraft.js";
 import { terminology } from "./LibraryRouting.js";
 import type { StoredClaim } from "./LibraryStorage.js";
+import { isSplittableBatchError } from "./PromptBudget.js";
 
 export type Author = <T>(
   name: string,
   request: Request,
   verify: (raw: unknown) => T,
-  guard: () => void
+  guard: () => void,
+  splittable?: boolean
 ) => Promise<T>;
 const clean = (text: string) => line(text).replace(/[。；，;,.!?！？]+$/, "");
 const uncertain =
@@ -603,26 +614,41 @@ export async function completeParagraphs(
         delete p.needsSynthesis;
       } else complex.push({ part: p, proof: supports });
     }
+    const pendingBatches: Unit[][] = [];
     for (let offset = 0; offset < complex.length; ) {
       let batch = complex.slice(offset, offset + 12);
       while (batch.length > 1 && authorRequest(batch).request.input.length > 56000)
         batch = batch.slice(0, Math.ceil(batch.length / 2));
       offset += batch.length;
+      pendingBatches.push(batch);
+    }
+    while (pendingBatches.length) {
+      const batch = pendingBatches.shift()!;
       const { request, verify } = authorRequest(batch);
-      const text = await author(
-        key(
-          "author",
-          binding.source,
-          draft.slot,
-          batch.map((item) => item.part.key)
-        ),
-        request,
-        verify,
-        guard
-      );
-      for (const [i, item] of batch.entries()) {
-        item.part.text = text[i];
-        delete item.part.needsSynthesis;
+      try {
+        const text = await author(
+          key(
+            "author",
+            binding.source,
+            draft.slot,
+            batch.map((item) => item.part.key)
+          ),
+          request,
+          verify,
+          guard,
+          batch.length > 1
+        );
+        for (const [i, item] of batch.entries()) {
+          item.part.text = text[i];
+          delete item.part.needsSynthesis;
+        }
+      } catch (error) {
+        if (batch.length > 1 && isSplittableBatchError(readableError(error))) {
+          const mid = Math.ceil(batch.length / 2);
+          pendingBatches.unshift(batch.slice(0, mid), batch.slice(mid));
+          continue;
+        }
+        throw error;
       }
     }
     // A combined paragraph can carry several independent claims. Do not duplicate the same understanding.

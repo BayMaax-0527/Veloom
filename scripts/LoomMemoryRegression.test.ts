@@ -16,6 +16,7 @@ import {
   recallMemory,
 } from "../packages/context-loom/src/core/Memory.js";
 import { entries, storage } from "../packages/context-loom/src/core/MemoryStore.js";
+import { MAX_PROMPT_INPUT_CHARS } from "../packages/context-loom/src/core/PromptBudget.js";
 import { makeSnapshot } from "../packages/context-loom/src/core/Snapshot.js";
 import { setUp, task } from "./fixtures/CoreHarness.js";
 import { fixtureModel } from "./fixtures/CoreReplay.js";
@@ -359,9 +360,9 @@ test("D15 scoped memory is stage-limited, immutable, bounded and never supplies 
   }
   const patch = prompt("S4", "保留", { kind: "patch" });
   assert.strictEqual(memoryRequest(next, patch), patch);
-  const full = prompt("S3", "保留", { facts: "x".repeat(55988) });
+  const full = prompt("S3", "保留", { facts: "x".repeat(MAX_PROMPT_INPUT_CHARS - 12) });
   assert.strictEqual(memoryRequest(next, full), full);
-  const fullAnalysis = prompt("S2", "保留", { facts: "x".repeat(55988) });
+  const fullAnalysis = prompt("S2", "保留", { facts: "x".repeat(MAX_PROMPT_INPUT_CHARS - 12) });
   assert.throws(() => memoryRequest(next, fullAnalysis), /无法带上本人的纠正/);
   const oversized = { ...next, hints: Array.from({ length: 30 }, () => next.hints[0]) };
   const req = prompt("S3", "保留", {});
