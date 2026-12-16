@@ -24,7 +24,7 @@ export type CoreAcpRunner = (
   jpeg?: string
 ) => Promise<ModelResponse>;
 
-const ACP_STAGE_TIMEOUT_MS = 180_000;
+const ACP_IDLE_TIMEOUT_MS = 180_000;
 const MAX_ACP_REPLY_CHARS = 2 * 1024 * 1024;
 const ACP_POOL_IDLE_TTL_MS = 45_000;
 
@@ -55,6 +55,7 @@ interface PooledAcpClient {
   sandboxDir: string;
   busy: boolean;
   idleTimer?: ReturnType<typeof setTimeout>;
+  onActivity?: () => void;
   onTextDelta?: (chunk: string) => void;
   onToolAttempt?: () => void;
   onUsageUpdate?: (usage: UsageInfo) => void;
@@ -149,6 +150,7 @@ async function acquirePooledClient(
       return { outcome: { outcome: "cancelled" } };
     },
     onEvent: (event) => {
+      entry.onActivity?.();
       if (event.type === "text_delta") {
         entry.onTextDelta?.(event.text);
       } else if (event.type === "tool_call") {
@@ -196,7 +198,15 @@ export async function runCoreAcpCompletion(
     VELOOM_LOOM_ISOLATED: "1",
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
   };
-  const timeoutSignal = AbortSignal.timeout(ACP_STAGE_TIMEOUT_MS);
+  const idleController = new AbortController();
+  let idleTimer: ReturnType<typeof setTimeout> | undefined;
+  const resetIdleTimer = () => {
+    if (idleTimer) clearTimeout(idleTimer);
+    idleTimer = setTimeout(() => idleController.abort(), ACP_IDLE_TIMEOUT_MS);
+    idleTimer.unref?.();
+  };
+  resetIdleTimer();
+  const timeoutSignal = idleController.signal;
   const combined = AbortSignal.any([signal, timeoutSignal]);
 
   let text = "";
@@ -208,6 +218,9 @@ export async function runCoreAcpCompletion(
   const { entry, pooled } = await acquirePooledClient(rt, provider, sandboxDir, env);
   const { client } = entry;
 
+  entry.onActivity = () => {
+    resetIdleTimer();
+  };
   entry.onTextDelta = (chunk) => {
     if (overflowed) return;
     if (text.length + chunk.length > MAX_ACP_REPLY_CHARS) {
@@ -327,7 +340,9 @@ export async function runCoreAcpCompletion(
     }
     throw error;
   } finally {
+    if (idleTimer) clearTimeout(idleTimer);
     combined.removeEventListener("abort", onAbort);
+    entry.onActivity = undefined;
     entry.onTextDelta = undefined;
     entry.onToolAttempt = undefined;
     entry.onUsageUpdate = undefined;

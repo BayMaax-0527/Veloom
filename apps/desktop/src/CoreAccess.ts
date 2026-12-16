@@ -38,6 +38,7 @@ import {
   listConnectorReads,
   readConnector,
 } from "./CoreConnectors.js";
+import { sourceFor } from "./CoreConnectorSession.js";
 import { discoverOwnerIdentity, type DiscoveredIdentity } from "./CoreAutonomousSensor.js";
 import { program, safeConnectorCustomEnv } from "./CoreConnectorProcess.js";
 import { managedConnectorSearchDirs } from "./ManagedConnectorCli.js";
@@ -440,14 +441,16 @@ type Reader = {
   busy: boolean;
 };
 
+const READ_SESSION_IDLE_MS = 30 * 60_000;
+
 /** One short-lived capability. Paths, account secrets and network handles remain here. */
 export class ReadSession {
   readonly token = randomUUID();
   readonly controller = new AbortController();
   private readonly reviewed = new Set<string>();
   private readonly streams = new Map<string, Reader>();
-  private readonly expires = Date.now() + 15 * 60000;
-  private readonly timer = setTimeout(() => this.close(), 15 * 60000).unref();
+  private expires = Date.now() + READ_SESSION_IDLE_MS;
+  private timer = setTimeout(() => this.close(), READ_SESSION_IDLE_MS).unref();
   private readonly days: CaptureReads = new Map();
   private readonly captureBudget = { images: 0, documents: 0, sent: 0, bytes: 0 };
   private readonly pendingSourceCalls = new Map<string, CoreCall[]>();
@@ -460,6 +463,12 @@ export class ReadSession {
     private readonly focus?: string[],
     private readonly trigger = "manual"
   ) {}
+  private touch() {
+    if (this.controller.signal.aborted) return;
+    this.expires = Date.now() + READ_SESSION_IDLE_MS;
+    clearTimeout(this.timer);
+    this.timer = setTimeout(() => this.close(), READ_SESSION_IDLE_MS).unref();
+  }
   close() {
     clearTimeout(this.timer);
     this.controller.abort();
@@ -545,8 +554,24 @@ export class ReadSession {
       const grant = grantForBinding(b, access.auth.selection.connectors ?? []);
       const ownerName =
         access.auth.selection.name.trim() || access.options.suggestedIdentity?.name || undefined;
+      const pausedSet = new Set(access.auth.selection.paused ?? []);
+      const coveredBuiltInSources = (access.auth.selection.connectors ?? [])
+        .filter(
+          (other) =>
+            other.instance === grant.instance &&
+            other.account === grant.account &&
+            other.tool !== grant.tool &&
+            other.tool !== "__autonomous_cli__" &&
+            !pausedSet.has(sourceFor(other).source)
+        )
+        .map((other) => {
+          const otherSource = sourceFor(other).source;
+          const otherBinding = access.auth.bindings.find((item) => item.source === otherSource);
+          return otherBinding ? `${otherBinding.label} (${other.tool})` : other.tool;
+        });
       return readConnector(rt, b, grant, until, signal, known, () => this.revalidate(signal), priority, {
         ownerName,
+        coveredBuiltInSources,
         complete: (req, callSignal) =>
           this.complete({ ...req, source: b.source }, callSignal, undefined, false, b.source),
       });
@@ -583,6 +608,7 @@ export class ReadSession {
     const { token, query } = job;
     signal.throwIfAborted();
     check(token === this.token && Date.now() < this.expires, "读取授权已过期");
+    this.touch();
     if (query.kind === "release") return this.release(query.source);
     const { rt, access } = this;
     const { auth } = access;
@@ -648,6 +674,7 @@ export class ReadSession {
         const pages = await reader.pages;
         reader.controller.signal.throwIfAborted();
         const next = await pages.next();
+        this.touch();
         signal.throwIfAborted();
         reader.controller.signal.throwIfAborted();
         reader.cursor = next.done ? "" : next.value.next;
@@ -690,6 +717,7 @@ export class ReadSession {
     s0Source?: string
   ) {
     check(++this.totalCalls <= PIPELINE_MAX_CALLS, "已达到单轮模型调用上限");
+    this.touch();
     const { stage, source } = request;
     const { rt, access, token } = this;
     const route =
@@ -763,6 +791,7 @@ export class ReadSession {
         });
         check(verifiedModel, "无法核实响应模型，已停止本次读取规划");
       }
+      this.touch();
       return result;
     } catch (error) {
       // A lost response may still incur a charge. Keep the existing cancellation semantics for

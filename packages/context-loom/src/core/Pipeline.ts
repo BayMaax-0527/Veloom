@@ -42,13 +42,19 @@ import {
   type SynthesisBatch,
 } from "./NativeSynthesis.js";
 import { isSplittableBatchError, MAX_PROMPT_INPUT_CHARS, MIN_COMPACT_INPUT_CHARS } from "./PromptBudget.js";
-import { eventDigest, readResource, routeKey, runLanes, selectedForRun } from "./ReadPlan.js";
+import {
+  eventDigest,
+  readResource,
+  routeConcurrency,
+  routeKey,
+  runLanes,
+  selectedForRun,
+} from "./ReadPlan.js";
 
 const MAX_ATTEMPTS = 2;
 export const PIPELINE_MAX_CALLS = 40;
 const MAX_CALLS = PIPELINE_MAX_CALLS;
 const MAX_PAGES = 15;
-const TIMEOUT_MS = 360000;
 const SOFT_LEASE_BUFFER_MS = 45000;
 const SOFT_LEASE_ISSUE = "达到本轮时间上限，已保存当前进度，更新时继续";
 
@@ -110,7 +116,10 @@ export class Pipeline {
   }
 
   private hasSoftLeaseExpired(): boolean {
-    return !this.grant.recheck && this.grant.expires - this.journal.now() <= SOFT_LEASE_BUFFER_MS;
+    return (
+      !this.grant.recheck &&
+      this.journal.leaseExpires(this.grant) - this.journal.now() <= SOFT_LEASE_BUFFER_MS
+    );
   }
 
   private recordSoftLeasePause(): boolean {
@@ -144,8 +153,6 @@ export class Pipeline {
     check(this.count < MAX_CALLS, "达到本轮调用上限，其余判断留待继续");
     check(request.input.length <= MAX_PROMPT_INPUT_CHARS, "本次材料超出单次处理范围，尚未处理");
     await this.authorize(stage);
-    const callTimeout = AbortSignal.timeout(Math.min(TIMEOUT_MS, Math.max(1, grant.expires - journal.now())));
-    const timed = AbortSignal.any([this.signal, callTimeout]);
     const started = Date.now();
     let answer: ModelResponse | undefined;
     const corrected = reason
@@ -173,7 +180,11 @@ export class Pipeline {
     check(this.count < (stage === "S1" ? MAX_CALLS / 2 : MAX_CALLS), "已达本轮调用上限");
     this.count++;
     const activeId = key("call", stage, String(this.count), String(attempt), entry.inputHash);
-    if (!this.signal.aborted && journal.latest()?.status === "running" && journal.now() <= grant.expires) {
+    if (
+      !this.signal.aborted &&
+      journal.latest()?.status === "running" &&
+      journal.now() <= journal.leaseExpires(grant)
+    ) {
       this.services.progress(
         journal.callStart(grant, {
           id: activeId,
@@ -184,6 +195,10 @@ export class Pipeline {
         })
       );
     }
+    // Only bound by the rolling anti-stall crash-recovery lease and user cancellation;
+    // stream-level idle timeouts inside CoreModel/CoreAcpModel catch hung connections.
+    const leaseTimeout = AbortSignal.timeout(Math.max(1, journal.leaseExpires(grant) - journal.now()));
+    const timed = AbortSignal.any([this.signal, leaseTimeout]);
     try {
       answer = await this.services.infer(corrected, timed);
       entry.reported = answer.reported;
@@ -194,7 +209,7 @@ export class Pipeline {
       check(!answer.rejected, answer.rejected || "模型输出不完整");
       return validate(parseJsonObject(answer.text));
     } catch (e) {
-      if (!this.signal.aborted && callTimeout.aborted) {
+      if (!this.signal.aborted && leaseTimeout.aborted) {
         const timeoutErr = new Error("模型单次响应超时，已保留当前断点");
         entry.error = timeoutErr.message;
         throw timeoutErr;
@@ -203,7 +218,11 @@ export class Pipeline {
       throw e;
     } finally {
       entry.elapsedMs = Date.now() - started;
-      if (!this.signal.aborted && journal.latest()?.status === "running" && journal.now() <= grant.expires) {
+      if (
+        !this.signal.aborted &&
+        journal.latest()?.status === "running" &&
+        journal.now() <= journal.leaseExpires(grant)
+      ) {
         this.services.progress(journal.call(grant, entry, activeId));
       }
     }
@@ -218,8 +237,7 @@ export class Pipeline {
       const seen = new Set<string>();
       let pages = 0;
       let total = 0;
-      const deadline = Math.max(1, Math.min(90000, this.grant.expires - this.journal.now()));
-      const signal = AbortSignal.any([this.signal, AbortSignal.timeout(deadline)]);
+      const signal = this.signal;
       const part = (state: "running" | "complete" | "partial" | "failed") =>
         this.services.progress(this.journal.sourceProgress(this.grant, binding.source, state, total));
       part("running");
@@ -335,7 +353,8 @@ export class Pipeline {
       while (pending.length > 0) {
         if (this.recordSoftLeasePause()) return;
         if (this.count >= s1Ceiling) {
-          this.issues.push("已达本轮归纳限额，保留未处理的材料，更新时继续");
+          const limitMsg = "已达本轮归纳限额，保留未处理的材料，更新时继续";
+          if (!this.issues.includes(limitMsg)) this.issues.push(limitMsg);
           return;
         }
         const batch = pending.shift()!;
@@ -397,29 +416,40 @@ export class Pipeline {
       }
     };
 
-    // Group batches into waves where each source runs at most once per wave in parallel lanes.
-    const waves: SynthesisBatch[][] = [];
+    // Interleave batches round-robin across sources so every source progresses fairly.
+    // Within the same source, exclusive(source) enforces strict ordering so batch N+1 sees
+    // batch N's newly synthesized documents; across sources, cloud HTTPS routes run up to 3-way parallel.
+    const orderedBatches: SynthesisBatch[] = [];
     const remaining = [...initialBatches];
     while (remaining.length > 0) {
-      const wave: SynthesisBatch[] = [];
       const seenSources = new Set<string>();
       for (let i = 0; i < remaining.length; ) {
         const b = remaining[i]!;
         if (!seenSources.has(b.source)) {
           seenSources.add(b.source);
-          wave.push(b);
+          orderedBatches.push(b);
           remaining.splice(i, 1);
         } else {
           i += 1;
         }
       }
-      if (wave.length > 0) waves.push(wave);
+    }
+    const laneLimits = new Map<string, number>();
+    for (const b of orderedBatches) {
+      const rk = routeKey(this.grant, b.source);
+      const limit = routeConcurrency(this.grant, b.source);
+      laneLimits.set(rk, Math.max(laneLimits.get(rk) ?? 1, limit));
     }
 
-    for (const wave of waves) {
-      if (this.recordSoftLeasePause() || this.count >= s1Ceiling) break;
-      await runLanes(wave, (b) => routeKey(this.grant, b.source), this.signal, processBatch);
-    }
+    await runLanes(
+      orderedBatches,
+      (b) => routeKey(this.grant, b.source),
+      this.signal,
+      processBatch,
+      3,
+      (rk) => laneLimits.get(rk) ?? 1,
+      (b) => b.source
+    );
   }
 
   private async reason(readIssues: number, s1Issues: number) {
@@ -528,18 +558,52 @@ export class Pipeline {
     const preservedSet = new Set(preservedMatterIds);
     const activeExistingMatters = existingMatters.filter((m) => !preservedSet.has(m.id));
     const clusters = partitionReasoningClusters(dirtyDocs);
-    const allWrittenMatterIds: string[] = [];
-    let allClustersSucceeded = true;
+    const clusterDocSets = clusters.map((docs) => new Set(docs.map((d) => d.id)));
+    const clusterMatters: Array<typeof activeExistingMatters> = clusters.map(() => []);
+    if (clusters.length === 1) {
+      clusterMatters[0] = activeExistingMatters;
+    } else {
+      for (const matter of activeExistingMatters) {
+        let bestIdx = -1;
+        let bestOverlap = 0;
+        const refDocIds = new Set((matter.documentRefs ?? []).map((r) => r.id));
+        for (let i = 0; i < clusters.length; i += 1) {
+          if (clusters[i]![0]?.domain !== matter.domain) continue;
+          let overlap = 0;
+          for (const docId of refDocIds) {
+            if (clusterDocSets[i]!.has(docId)) overlap += 1;
+          }
+          if (overlap > bestOverlap) {
+            bestOverlap = overlap;
+            bestIdx = i;
+          }
+        }
+        if (bestIdx < 0) {
+          bestIdx = clusters.findIndex((docs) => docs[0]?.domain === matter.domain);
+        }
+        if (bestIdx >= 0) clusterMatters[bestIdx]!.push(matter);
+      }
+    }
 
-    for (const clusterDocs of clusters) {
+    const writtenByCluster: string[][] = clusters.map(() => []);
+    let allClustersSucceeded = true;
+    const s2Width = Math.min(3, routeConcurrency(this.grant));
+
+    const runCluster = async (entry: {
+      clusterDocs: LibraryDocument[];
+      index: number;
+      clusterExisting: typeof activeExistingMatters;
+    }) => {
+      const { clusterDocs, index, clusterExisting } = entry;
       if (this.recordSoftLeasePause()) {
         allClustersSucceeded = false;
-        break;
+        return;
       }
       if (this.count >= MAX_CALLS) {
-        this.issues.push("已达本轮调用上限，其余推演留待下次更新继续");
+        const limitMsg = "已达本轮调用上限，其余推演留待下次更新继续";
+        if (!this.issues.includes(limitMsg)) this.issues.push(limitMsg);
         allClustersSucceeded = false;
-        break;
+        return;
       }
 
       let maxChars = MAX_PROMPT_INPUT_CHARS;
@@ -555,7 +619,7 @@ export class Pipeline {
           auth,
           asOf: this.grant.asOf,
           coverage,
-          existingMatters: activeExistingMatters,
+          existingMatters: clusterExisting,
           hints,
           ownerPreferences,
           resolvedActions,
@@ -570,7 +634,7 @@ export class Pipeline {
             attempt,
             reason,
             (raw) => {
-              const validated = validateReasoningOutput(raw, built.paragraphMap);
+              const validated = validateReasoningOutput(raw, built.paragraphMap, built.matterMap);
               if (this.grant.recheck) {
                 recheckMatter(this.journal, this.grant.recheck, iso(this.journal.now()));
               }
@@ -599,7 +663,7 @@ export class Pipeline {
               }
             }
           );
-          allWrittenMatterIds.push(...committed.matterIds);
+          writtenByCluster[index]!.push(...committed.matterIds);
           clusterOk = true;
           break;
         } catch (error) {
@@ -626,7 +690,22 @@ export class Pipeline {
         allClustersSucceeded = false;
         this.issues.push("S2 · 关联推演未完成 · " + reason);
       }
-    }
+    };
+
+    await runLanes(
+      clusters.map((clusterDocs, index) => ({
+        clusterDocs,
+        index,
+        clusterExisting: clusterMatters[index] ?? [],
+      })),
+      () => "s2",
+      this.signal,
+      runCluster,
+      s2Width,
+      () => s2Width
+    );
+
+    const allWrittenMatterIds = writtenByCluster.flat();
 
     if (fullScope && (clusters.length > 1 || preservedMatterIds.length > 0) && allClustersSucceeded) {
       finalizeReasoningScope(

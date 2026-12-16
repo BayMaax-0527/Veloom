@@ -3,8 +3,7 @@ import { check, readableError } from "../../../packages/context-loom/src/core/Co
 import type { HostJob, HostResult, Response, ToHost, WireApi } from "./CoreWire.js";
 
 const DEFAULT_RPC_TIMEOUT_MS = 90_000;
-const BEGIN_MAX_IDLE_MS = 400_000;
-const BEGIN_MAX_WALL_MS = 16 * 60_000;
+const BEGIN_MAX_IDLE_MS = 300_000;
 
 /** The main process never opens the database, including during backup/restore. */
 export class CoreWorkerClient {
@@ -94,18 +93,12 @@ export class CoreWorkerClient {
     return new Promise((resolve, reject) => {
       check(!this.fault && !this.stopping, this.fault || "脉络已关闭");
       const id = ++this.sequence;
-      const startedAt = Date.now();
       const armWatchdog = () => {
         const prev = this.timers.get(id);
         if (prev) clearTimeout(prev);
-        const remainingWall =
-          operation === "begin"
-            ? Math.max(1000, BEGIN_MAX_WALL_MS - (Date.now() - startedAt))
-            : DEFAULT_RPC_TIMEOUT_MS;
-        const waitMs =
-          operation === "begin" ? Math.min(BEGIN_MAX_IDLE_MS, remainingWall) : DEFAULT_RPC_TIMEOUT_MS;
+        const waitMs = operation === "begin" ? BEGIN_MAX_IDLE_MS : DEFAULT_RPC_TIMEOUT_MS;
         const timer = setTimeout(() => {
-          if (operation === "begin" && this.calls.size > 0 && Date.now() - startedAt < BEGIN_MAX_WALL_MS) {
+          if (operation === "begin" && this.calls.size > 0) {
             armWatchdog();
             return;
           }

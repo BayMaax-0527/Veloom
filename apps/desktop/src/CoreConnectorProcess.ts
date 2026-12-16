@@ -320,7 +320,7 @@ export function cliOutput(
         throw err;
       }
     },
-    options?.timeoutMs ?? 10_000,
+    options?.timeoutMs ?? 60_000,
     options?.isolateTimeout ?? false
   );
 }

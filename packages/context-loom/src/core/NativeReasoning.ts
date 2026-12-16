@@ -83,7 +83,11 @@ const reasoningProposalSchema = z
     why: z.string().trim().min(1).max(600),
     due: optStr(80),
     priority: z.enum(PRIORITIES).catch("normal"),
-    paragraphIds: z.array(z.string().trim().min(1).max(40)).min(1).max(24),
+    paragraphIds: z
+      .array(z.string().trim().min(1).max(40))
+      .max(24)
+      .nullish()
+      .transform((v) => v ?? []),
     target: optStr(260),
     privacyRisk: optStr(400),
     risk: optStr(400),
@@ -147,7 +151,11 @@ const reasoningMatterSchema = z
       .max(24)
       .nullish()
       .transform((v) => v ?? []),
-    paragraphIds: z.array(z.string().trim().min(1).max(40)).min(1).max(64),
+    paragraphIds: z
+      .array(z.string().trim().min(1).max(40))
+      .max(64)
+      .nullish()
+      .transform((v) => v ?? []),
     links: z
       .array(reasoningLinkSchema)
       .max(32)
@@ -412,12 +420,44 @@ export function buildReasoningRequest(params: {
 
 export function validateReasoningOutput(
   raw: unknown,
-  paragraphMap: ReadonlyMap<string, ParagraphBinding>
+  paragraphMap: ReadonlyMap<string, ParagraphBinding>,
+  matterMap?: ReadonlyMap<string, CoreDocument>
 ): ReasoningResponse {
   const parsed = reasoningResponseSchema.parse(raw);
   const validMatters: ReasoningMatterOutput[] = [];
   for (const m of parsed.matters) {
-    const validParagraphIds = [...new Set(m.paragraphIds.filter((id) => paragraphMap.has(id)))];
+    let validParagraphIds = [...new Set(m.paragraphIds.filter((id) => paragraphMap.has(id)))];
+    if (validParagraphIds.length === 0) {
+      const recovered = new Set<string>();
+      for (const l of m.links) {
+        if (paragraphMap.has(l.left)) recovered.add(l.left);
+        if (paragraphMap.has(l.right)) recovered.add(l.right);
+      }
+      for (const ins of m.insights) {
+        for (const id of ins.paragraphIds) {
+          if (paragraphMap.has(id)) recovered.add(id);
+        }
+      }
+      for (const p of m.proposals) {
+        for (const id of p.paragraphIds) {
+          if (paragraphMap.has(id)) recovered.add(id);
+        }
+      }
+      if (recovered.size === 0 && m.matterId && matterMap?.has(m.matterId)) {
+        const existing = matterMap.get(m.matterId)!;
+        const refPairs = new Set((existing.documentRefs ?? []).map((r) => `${r.id}\0${r.anchor}`));
+        const refDocIds = new Set((existing.documentRefs ?? []).map((r) => r.id));
+        for (const [keyId, binding] of paragraphMap.entries()) {
+          if (refPairs.has(`${binding.doc.id}\0${binding.paragraph.id}`)) recovered.add(keyId);
+        }
+        if (recovered.size === 0) {
+          for (const [keyId, binding] of paragraphMap.entries()) {
+            if (refDocIds.has(binding.doc.id)) recovered.add(keyId);
+          }
+        }
+      }
+      validParagraphIds = [...recovered];
+    }
     if (validParagraphIds.length === 0) continue;
     const validLinks = m.links.filter((l) => paragraphMap.has(l.left) && paragraphMap.has(l.right));
     const validInsights = m.insights.map((ins) => ({

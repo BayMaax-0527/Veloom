@@ -159,7 +159,7 @@ export function bindingFor(grant: ConnectorReadGrant, label: string) {
 export class Session {
   readonly signal: AbortSignal;
   private readonly controller = new AbortController();
-  private readonly deadline: AbortSignal;
+  private readonly deadline?: AbortSignal;
   private calls = 0;
   private bytes = 0;
   private readonly closeHandlers = new Set<() => void>();
@@ -169,8 +169,12 @@ export class Session {
     private readonly guard?: ConnectorGuard,
     metadata = false
   ) {
-    this.deadline = AbortSignal.timeout(metadata ? 15_000 : 180_000);
-    this.signal = AbortSignal.any([parent, this.deadline, this.controller.signal]);
+    // Only lightweight metadata probes enforce a total wall deadline; full read sessions
+    // rely on per-command anti-stall timeouts and parent cancellation instead of killing long syncs.
+    this.deadline = metadata ? AbortSignal.timeout(20_000) : undefined;
+    this.signal = this.deadline
+      ? AbortSignal.any([parent, this.deadline, this.controller.signal])
+      : AbortSignal.any([parent, this.controller.signal]);
     this.signal.addEventListener(
       "abort",
       () => {
@@ -194,7 +198,7 @@ export class Session {
   }
   check() {
     if (this.reason) throw this.reason;
-    if (this.deadline.aborted) throw new ConnectorIssue("插件读取超时，尚未核实完整范围");
+    if (this.deadline?.aborted) throw new ConnectorIssue("插件读取超时，尚未核实完整范围");
     if (this.signal.aborted) throw new ConnectorIssue("插件读取已取消");
   }
   async verify() {
@@ -219,7 +223,7 @@ export class Session {
   }
   async call<T>(
     operation: (signal: AbortSignal) => Promise<T>,
-    timeout = 10_000,
+    timeout = 60_000,
     isolateTimeout = false
   ): Promise<T> {
     await this.verify();
@@ -234,7 +238,7 @@ export class Session {
   /** Local configuration and authorization can also stall while a session is cancelled. */
   async wait<T>(
     operation: (signal: AbortSignal) => Promise<T>,
-    timeout = 10_000,
+    timeout = 60_000,
     isolateTimeout = false
   ): Promise<T> {
     this.check();
@@ -246,13 +250,13 @@ export class Session {
     });
     const stop = () => {
       const singleCmdTimeout =
-        isolateTimeout && timer.aborted && !this.deadline.aborted && !this.signal.aborted;
+        isolateTimeout && timer.aborted && !this.deadline?.aborted && !this.signal.aborted;
       const reason =
         this.reason ??
         new ConnectorIssue(
           singleCmdTimeout
             ? "单条只读命令响应超时"
-            : timer.aborted || this.deadline.aborted
+            : timer.aborted || this.deadline?.aborted
               ? "插件读取超时，尚未核实完整范围"
               : "插件读取已取消"
         );

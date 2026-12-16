@@ -158,9 +158,13 @@ export interface RunOptions {
   trigger?: import("../../../shared/src/LoomCoreTypes.js").RunTrigger;
   /** A targeted run never refreshes or signs off on a different source. */
   focus?: string[];
-  readers?: Record<string, { provider: string; model: string; lane?: string; thoughtLevel?: string }>;
+  readers?: Record<
+    string,
+    { provider: string; model: string; lane?: string; thoughtLevel?: string; maxConcurrency?: number }
+  >;
   provider?: string;
   thoughtLevel?: string;
+  maxConcurrency?: number;
 }
 export interface Grant extends RunOptions {
   pulseCursor?: number;
