@@ -255,12 +255,10 @@ export async function runCoreAcpCompletion(
     const extracted = extractAcpPromptUsage(promptResult, lastUsage);
     // Report the actual model verified by the ACP session config; never blindly echo requestedModel
     // unless the adapter exposes model options and confirmed requestedModel is in its advertised list.
-    const adapterExposesModelCatalog = Boolean(config.models && config.models.length > 0);
     const confirmedFromOptions =
       !config.currentModelId &&
       requestedModel &&
-      (!adapterExposesModelCatalog ||
-        config.models?.some((m) => matchesReportedModel(requestedModel, m.value)))
+      config.models?.some((m) => matchesReportedModel(requestedModel, m.value))
         ? requestedModel
         : null;
     const rawReported =

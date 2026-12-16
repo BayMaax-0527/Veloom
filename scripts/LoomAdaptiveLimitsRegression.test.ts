@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { coreCompletion, resetCoreModelCircuitBreaker } from "../apps/desktop/src/CoreModel.js";
+import {
+  coreCompletion,
+  coreEngineCompletion,
+  resetCoreModelCircuitBreaker,
+} from "../apps/desktop/src/CoreModel.js";
+import { coreProvider, coreRoute } from "../apps/desktop/src/CoreProvider.js";
+import { Pipeline } from "../packages/context-loom/src/core/Pipeline.js";
 import { hash, type Request, type Services } from "../packages/context-loom/src/core/Contracts.js";
 import { completeParagraphs } from "../packages/context-loom/src/core/LibraryMeaning.js";
 import type { LibraryDraft } from "../packages/context-loom/src/core/LibraryDraft.js";
@@ -535,4 +541,174 @@ test("Journal.visibleProgress retains same-scope previousIssues across zero-call
     },
   ];
   assert.deepEqual(continuableSources({ coverage: cov }), ["workspace:a"]);
+});
+
+test("High thoughtLevel streams SSE by default, rejects truncated SSE streams without finish_reason, unlocks reasoning-only caps, and S1 batches/splits cleanly on high effort & timeout", async (t) => {
+  resetCoreModelCircuitBreaker();
+  const profile: ApiProviderProfile = {
+    id: "opencode-high",
+    name: "OpenCode High",
+    protocol: "openai-compatible",
+    baseUrl: "https://opencode.example.test/v1",
+    apiKey: "sk-high",
+    models: ["deepseek-v4.1-flash"],
+    defaultModel: "deepseek-v4.1-flash",
+    enabled: true,
+  };
+  const plan = coreProvider(
+    {
+      defaultProviderId: "api:opencode-high",
+      defaultModelId: "deepseek-v4.1-flash",
+      defaultThoughtLevel: "high",
+    },
+    [profile]
+  );
+  const route = coreRoute(plan, "S1");
+
+  // 1. High thoughtLevel automatically requests SSE stream + stream_options and falls back if stream_options is unsupported
+  const seenPayloads: Array<{ stream?: boolean; stream_options?: unknown; reasoning_effort?: string }> = [];
+  const sseReply = await coreEngineCompletion(
+    route,
+    makeReq("S1"),
+    new AbortController().signal,
+    async (_url, init) => {
+      const body = JSON.parse(String(init?.body)) as {
+        stream?: boolean;
+        stream_options?: unknown;
+        reasoning_effort?: string;
+      };
+      seenPayloads.push(body);
+      if (body.stream_options) {
+        return new Response('{"error":{"message":"Unknown field stream_options"}}', { status: 400 });
+      }
+      const sse = [
+        "data: " +
+          JSON.stringify({
+            model: "deepseek-v4.1-flash",
+            choices: [{ delta: { role: "assistant", reasoning_content: "deep thought..." } }],
+          }),
+        "data: " +
+          JSON.stringify({
+            model: "deepseek-v4.1-flash",
+            choices: [{ delta: { content: '{"results":[]}' }, finish_reason: "stop" }],
+            usage: { prompt_tokens: 100, completion_tokens: 2400, total_tokens: 2500 },
+          }),
+        "data: [DONE]",
+        "",
+      ].join("\n\n");
+      return new Response(sse, { status: 200, headers: { "content-type": "text/event-stream" } });
+    }
+  );
+  assert.equal(seenPayloads.length, 2);
+  assert.equal(seenPayloads[0]?.stream, true);
+  assert.equal(seenPayloads[0]?.reasoning_effort, "high");
+  assert.ok(seenPayloads[0]?.stream_options);
+  assert.equal(seenPayloads[1]?.stream, true);
+  assert.equal(seenPayloads[1]?.stream_options, undefined);
+  assert.equal(sseReply.text, '{"results":[]}');
+  assert.equal(sseReply.tokens, 2500);
+
+  // 2. Dropped SSE stream without finish_reason must be REJECTED (never fabricated as "stop")
+  const droppedReply = await coreEngineCompletion(
+    route,
+    makeReq("S1"),
+    new AbortController().signal,
+    async () => {
+      const partialSse =
+        "data: " +
+        JSON.stringify({
+          model: "deepseek-v4.1-flash",
+          choices: [{ delta: { role: "assistant", content: '{"results":[]}' } }],
+        }) +
+        "\n\n";
+      return new Response(partialSse, { status: 200, headers: { "content-type": "text/event-stream" } });
+    },
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    { maxRetries: 0, preferStream: true }
+  );
+  assert.equal(droppedReply.text, "");
+  assert.ok(droppedReply.rejected?.includes("不完整"));
+
+  // 3. Reasoning-only truncation (empty content + finish_reason="length" + outputTokens=8192) still unlocks max_tokens
+  resetCoreModelCircuitBreaker();
+  const unlockMaxSeen: Array<number | undefined> = [];
+  const unlockedReasoning = await coreEngineCompletion(
+    route,
+    makeReq("S1"),
+    new AbortController().signal,
+    async (_url, init) => {
+      const body = JSON.parse(String(init?.body)) as { max_tokens?: number };
+      unlockMaxSeen.push(body.max_tokens);
+      if (body.max_tokens === undefined) {
+        return Response.json({
+          model: "deepseek-v4.1-flash",
+          choices: [{ finish_reason: "length", message: { role: "assistant", content: "" } }],
+          usage: { prompt_tokens: 2000, completion_tokens: 8192, total_tokens: 10192 },
+        });
+      }
+      return Response.json({
+        model: "deepseek-v4.1-flash",
+        choices: [{ finish_reason: "stop", message: { role: "assistant", content: '{"ok":true}' } }],
+        usage: { prompt_tokens: 2000, completion_tokens: 11200, total_tokens: 13200 },
+      });
+    },
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    { maxRetries: 0, unlockTruncatedOutput: true, preferStream: false }
+  );
+  assert.deepEqual(unlockMaxSeen, [undefined, 32768]);
+  assert.equal(unlockedReasoning.text, '{"ok":true}');
+
+  // 4. High thoughtLevel S1 splits 6 rich files into <=2-block batches proactively AND splits 2->1+1 on call timeout
+  const h = setUp(t, [workspace]);
+  const sixDocs = Array.from({ length: 6 }, (_, i) =>
+    original(
+      `运营组 2026年四季度 华东高思考专项。第${i + 1}号排查记录：` +
+        `场地与管网方案背景补充说明。`.repeat(24) +
+        `分项${i + 1}预算测算为${(i + 1) * 10}万元。`,
+      `h${i + 1}.md`
+    )
+  );
+  h.set(workspace, ...sixDocs);
+
+  const highBatchSizes: number[] = [];
+  let timedOutOnce = false;
+  const grant = h.journal.start(fixtureModel, h.db.auth.revision, undefined, {
+    trigger: "manual",
+    thoughtLevel: "high",
+    readers: {
+      [workspace.source]: { provider: "api:opencode-high", model: fixtureModel, thoughtLevel: "high" },
+    },
+  });
+  const highRes = await new Pipeline(
+    h.journal,
+    grant,
+    {
+      ...h.service,
+      async infer(req, signal) {
+        if (req.stage === "S1") {
+          const parsed = JSON.parse(req.input) as { blocks: unknown[] };
+          highBatchSizes.push(parsed.blocks.length);
+          if (!timedOutOnce && parsed.blocks.length === 2) {
+            timedOutOnce = true;
+            throw new Error("模型单次响应超时，已保留当前断点");
+          }
+        }
+        return h.service.infer(req, signal);
+      },
+    },
+    new AbortController().signal
+  ).execute();
+  assert.equal(highRes.status, "completed", JSON.stringify(highRes.issues));
+  assert.equal(h.journal.coverage()[0]?.processed, 6);
+  assert.ok(
+    highBatchSizes.every((n) => n <= 2),
+    `Expected <=2 blocks for high thinking: ${highBatchSizes}`
+  );
+  assert.ok(highBatchSizes.includes(1), `Expected 2->1+1 split after timeout: ${highBatchSizes}`);
 });

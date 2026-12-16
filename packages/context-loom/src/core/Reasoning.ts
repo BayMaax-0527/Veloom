@@ -335,7 +335,12 @@ function blanketDismissal(text: string, name: string) {
   });
 }
 
-export function judge(ctx: Context, analysis: Analysis, raw: unknown): Judgment {
+export function judge(
+  ctx: Context,
+  analysis: Analysis,
+  raw: unknown,
+  isolateInvalidActions = true
+): Judgment {
   // Unknown output metadata must not fall back to an ordinary, potentially
   // addressable action. Reject the malformed sibling without losing the task.
   const provided = raw && typeof raw === "object" && "actions" in raw ? raw.actions : undefined;
@@ -383,7 +388,7 @@ export function judge(ctx: Context, analysis: Analysis, raw: unknown): Judgment 
   const candidates: Candidate[] = [];
   const formatted: Observation[] = [];
   const isolatedActionErrors: unknown[] = [];
-  const allowActionIsolation = value.actions.length > 1;
+  const allowActionIsolation = isolateInvalidActions && value.actions.length > 1;
   for (const entry of value.actions) {
     try {
       const candidate = completeDescriptor(ctx, analysis, entry, value.actions);

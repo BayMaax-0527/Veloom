@@ -3,7 +3,7 @@ import { check, readableError } from "../../../packages/context-loom/src/core/Co
 import type { HostJob, HostResult, Response, ToHost, WireApi } from "./CoreWire.js";
 
 const DEFAULT_RPC_TIMEOUT_MS = 90_000;
-const BEGIN_MAX_IDLE_MS = 180_000;
+const BEGIN_MAX_IDLE_MS = 400_000;
 const BEGIN_MAX_WALL_MS = 16 * 60_000;
 
 /** The main process never opens the database, including during backup/restore. */

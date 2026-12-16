@@ -50,6 +50,7 @@ import {
 } from "./Reasoning.js";
 import { extractStructuredJson } from "@veloom/shared/LlmResilience.js";
 import {
+  isHighThoughtLevel,
   isSplittableBatchError,
   MAX_PROMPT_INPUT_CHARS,
   MEMORY_CORRECTION_HEADROOM_CHARS,
@@ -68,7 +69,9 @@ const MAX_ATTEMPTS = 2;
 export const PIPELINE_MAX_CALLS = 40;
 const MAX_CALLS = PIPELINE_MAX_CALLS;
 const MAX_PAGES = 15;
-const TIMEOUT_MS = 150000;
+const TIMEOUT_MS = 360000;
+const HIGH_THOUGHT_S1_MAX_BLOCKS = 2;
+const HIGH_THOUGHT_S1_MAX_CHARS = 1800;
 const SOFT_LEASE_BUFFER_MS = 45000;
 const SOFT_LEASE_ISSUE = "达到本轮时间上限，已保存当前进度，更新时继续";
 
@@ -144,10 +147,8 @@ export class Pipeline {
     check(this.count < MAX_CALLS, "达到本轮调用上限，其余判断留待继续");
     check(request.input.length <= MAX_PROMPT_INPUT_CHARS, "本次材料超出单次处理范围，尚未处理");
     await this.authorize(stage);
-    const timed = AbortSignal.any([
-      this.signal,
-      AbortSignal.timeout(Math.min(TIMEOUT_MS, Math.max(1, grant.expires - journal.now()))),
-    ]);
+    const callTimeout = AbortSignal.timeout(Math.min(TIMEOUT_MS, Math.max(1, grant.expires - journal.now())));
+    const timed = AbortSignal.any([this.signal, callTimeout]);
     const started = Date.now();
     let answer: ModelResponse | undefined;
     const corrected = reason
@@ -185,6 +186,11 @@ export class Pipeline {
       check(!answer.rejected, answer.rejected || "模型输出不完整");
       return validate(parse(answer.text));
     } catch (e) {
+      if (!this.signal.aborted && callTimeout.aborted) {
+        const timeoutErr = new Error("模型单次响应超时，已保留当前断点");
+        entry.error = timeoutErr.message;
+        throw timeoutErr;
+      }
       entry.error = readableError(e);
       throw e;
     } finally {
@@ -199,7 +205,7 @@ export class Pipeline {
     work: Pick<Work, "ctx" | "revision">,
     subject: string,
     request: Request,
-    validate: (json: unknown) => T,
+    validate: (json: unknown, isFinalAttempt: boolean) => T,
     reuse?: (prior: T) => T | undefined,
     compact?: (maxChars: number) => Request
   ) {
@@ -230,13 +236,14 @@ export class Pipeline {
     let shrinkSteps = 0;
     const maxShrinkSteps = 2;
     for (let i = 1; i <= MAX_ATTEMPTS + shrinkSteps; i++) {
+      const isFinalAttempt = i >= MAX_ATTEMPTS + shrinkSteps;
       try {
         return await this.ask(
           activeRequest,
           i,
           reason,
           (json) => {
-            const accepted = validate(json);
+            const accepted = validate(json, isFinalAttempt);
             return db.tx(() => {
               this.guard(activeRequest.stage);
               this.docs.guard(work.ctx, work.revision);
@@ -363,12 +370,34 @@ export class Pipeline {
     const sourceBatchCap = new Map<string, number>();
     const processGroup = async (initialGroup: (typeof queue)[number]) => {
       const source = initialGroup[0].evidence.source;
+      const readerThought = this.grant.readers?.[source]?.thoughtLevel ?? this.grant.thoughtLevel;
       const cap = sourceBatchCap.get(source);
       const pendingGroups: Array<(typeof queue)[number]> = [];
       if (cap && cap < initialGroup.length) {
         for (let offset = 0; offset < initialGroup.length; offset += cap) {
           pendingGroups.push(initialGroup.slice(offset, offset + cap));
         }
+      } else if (
+        isHighThoughtLevel(readerThought) &&
+        initialGroup.length > 1 &&
+        initialGroup.reduce((sum, item) => sum + item.content.length, 0) > HIGH_THOUGHT_S1_MAX_CHARS
+      ) {
+        let bucket: (typeof queue)[number] = [];
+        let bucketChars = 0;
+        for (const item of initialGroup) {
+          if (
+            bucket.length > 0 &&
+            (bucket.length >= HIGH_THOUGHT_S1_MAX_BLOCKS ||
+              bucketChars + item.content.length > HIGH_THOUGHT_S1_MAX_CHARS)
+          ) {
+            pendingGroups.push(bucket);
+            bucket = [];
+            bucketChars = 0;
+          }
+          bucket.push(item);
+          bucketChars += item.content.length;
+        }
+        if (bucket.length) pendingGroups.push(bucket);
       } else {
         pendingGroups.push(initialGroup);
       }
@@ -645,7 +674,7 @@ export class Pipeline {
           w,
           ctx.matter.id,
           judgeRequest(ctx, summary),
-          (value) => judge(ctx, summary, value),
+          (value, isFinalAttempt) => judge(ctx, summary, value, isFinalAttempt),
           undefined,
           (maxChars) => judgeRequest(ctx, summary, maxChars)
         );

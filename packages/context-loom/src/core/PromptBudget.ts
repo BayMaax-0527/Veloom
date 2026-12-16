@@ -18,6 +18,15 @@ const OVERFLOW_PHRASES = ["超出所选模型上下文上限", "超出单次处�
 
 const TRUNCATION_PHRASES = ["模型输出截断"] as const;
 
+const TIMEOUT_PHRASES = ["模型单次响应超时", "空闲超时", "响应超时"] as const;
+
+const HIGH_THOUGHT_LEVEL_RE = /^(?:high|max|xhigh|extra[_-]?high|very[_-]?high|extended)$/i;
+
+export function isHighThoughtLevel(level?: string | null): boolean {
+  if (!level) return false;
+  return HIGH_THOUGHT_LEVEL_RE.test(level.trim());
+}
+
 export function isContextOverflowMessage(reason: string): boolean {
   if (!reason) return false;
   return OVERFLOW_PHRASES.some((phrase) => reason.includes(phrase)) || isContextOverflowError(reason);
@@ -28,8 +37,18 @@ export function isOutputTruncationMessage(reason: string): boolean {
   return TRUNCATION_PHRASES.some((phrase) => reason.includes(phrase));
 }
 
+export function isCallTimeoutMessage(reason: string): boolean {
+  if (!reason) return false;
+  return (
+    TIMEOUT_PHRASES.some((phrase) => reason.includes(phrase)) ||
+    /aborted due to timeout|timed out|TimeoutError/i.test(reason)
+  );
+}
+
 export function isSplittableBatchError(reason: string): boolean {
-  return isContextOverflowMessage(reason) || isOutputTruncationMessage(reason);
+  return (
+    isContextOverflowMessage(reason) || isOutputTruncationMessage(reason) || isCallTimeoutMessage(reason)
+  );
 }
 
 export interface CompactableFactItem {

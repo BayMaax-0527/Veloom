@@ -118,7 +118,16 @@ export function routeReceipt(routes: ReadRoutes, bindings: Binding[]): RunOption
     // Only an opaque number minted for this batch crosses the worker boundary.
     const lane = lanes.get(identity) ?? String(lanes.size);
     lanes.set(identity, lane);
-    readers[binding.source] = { provider: route.provider, model: route.model, lane };
+    readers[binding.source] = {
+      provider: route.provider,
+      model: route.model,
+      lane,
+      ...(route.thoughtLevel ? { thoughtLevel: route.thoughtLevel } : {}),
+    };
   }
-  return { provider: routes.primary.provider ?? "", readers };
+  return {
+    provider: routes.primary.provider ?? "",
+    ...(routes.primary.thoughtLevel ? { thoughtLevel: routes.primary.thoughtLevel } : {}),
+    readers,
+  };
 }

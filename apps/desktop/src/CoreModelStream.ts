@@ -64,6 +64,18 @@ export function isStreamRequiredHttpError(errText: string): boolean {
   return /\bstream(?:ing)?\b[^.\n]{0,64}\b(?:true|required|must|only)\b/i.test(errText);
 }
 
+export function isStreamUnsupportedHttpError(errText: string): boolean {
+  if (!errText || isContextOverflowError(errText)) return false;
+  return /\bstream(?:ing)?\b[^.\n]{0,64}\b(?:false|unsupported|not supported|disallowed|forbidden)\b/i.test(
+    errText
+  );
+}
+
+export function isStreamOptionsUnsupportedError(errText: string): boolean {
+  if (!errText || isContextOverflowError(errText)) return false;
+  return /\b(?:stream_options|include_usage)\b/i.test(errText);
+}
+
 export function isGatewayTimeoutStatus(status: number): boolean {
   return status === 504 || status === 524;
 }
@@ -95,8 +107,8 @@ export function looksLikeRawSsePayload(rawText: string): boolean {
 
 async function readChunkWithIdleTimeout(
   reader: ReadableStreamDefaultReader<Uint8Array>,
-  signal: AbortSignal,
-  idleTimeoutMs: number
+  idleTimeoutMs: number,
+  onTimeout: () => void
 ): Promise<ReadableStreamReadResult<Uint8Array>> {
   if (idleTimeoutMs <= 0) return reader.read();
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -105,6 +117,7 @@ async function readChunkWithIdleTimeout(
       reader.read(),
       new Promise<never>((_, reject) => {
         timer = setTimeout(() => {
+          onTimeout();
           reject(new Error("模型流式响应空闲超时，已保留当前断点"));
         }, idleTimeoutMs);
         timer.unref?.();
@@ -123,7 +136,7 @@ export function assembleSyntheticJsonFromSseEvents(
   if (protocol === "anthropic") {
     let reportedModel = "";
     let role = "assistant";
-    let stopReason = "end_turn";
+    let stopReason = "";
     let usage: AnthropicUsage = {};
     const blocks = new Map<number, Record<string, unknown>>();
     for (const ev of events) {
@@ -137,7 +150,10 @@ export function assembleSyntheticJsonFromSseEvents(
       const type = String(parsed.type ?? ev.event ?? "");
       if (type === "error") {
         const errObj = parsed.error as { message?: string } | undefined;
-        throw new Error(errObj?.message || "模型流式响应中断");
+        if (isContextOverflowError(errObj?.message ?? "")) {
+          throw new Error("本次输入超出所选模型上下文上限");
+        }
+        throw new Error("模型流式响应中断");
       }
       if (type === "message_start") {
         const msg = (parsed.message ?? {}) as Record<string, unknown>;
@@ -190,6 +206,9 @@ export function assembleSyntheticJsonFromSseEvents(
         continue;
       }
       if (parsed.error) {
+        if (isContextOverflowError(JSON.stringify(parsed.error))) {
+          throw new Error("本次输入超出所选模型上下文上限");
+        }
         throw new Error("模型流式响应返回错误");
       }
       if (typeof parsed.modelVersion === "string" && parsed.modelVersion) {
@@ -212,8 +231,7 @@ export function assembleSyntheticJsonFromSseEvents(
     }
     return {
       modelVersion,
-      candidates:
-        parts.length || finishReason ? [{ finishReason: finishReason || "STOP", content: { parts } }] : [],
+      candidates: parts.length || finishReason ? [{ finishReason, content: { parts } }] : [],
       ...(usageMetadata ? { usageMetadata } : {}),
     };
   }
@@ -234,6 +252,9 @@ export function assembleSyntheticJsonFromSseEvents(
       continue;
     }
     if (parsed.error) {
+      if (isContextOverflowError(JSON.stringify(parsed.error))) {
+        throw new Error("本次输入超出所选模型上下文上限");
+      }
       throw new Error("模型流式响应返回错误");
     }
     if (typeof parsed.model === "string" && parsed.model) {
@@ -260,7 +281,7 @@ export function assembleSyntheticJsonFromSseEvents(
     model: reportedModel,
     choices: [
       {
-        finish_reason: finishReason ?? "stop",
+        finish_reason: finishReason,
         message: {
           role,
           content,
@@ -312,7 +333,7 @@ export async function readSseStreamReply(
         stop();
         signal.throwIfAborted();
       }
-      const part = await readChunkWithIdleTimeout(reader, signal, idleTimeoutMs).catch((err) => {
+      const part = await readChunkWithIdleTimeout(reader, idleTimeoutMs, stop).catch((err) => {
         signal.throwIfAborted();
         if (err instanceof Error && err.message.includes("空闲超时")) throw err;
         throw new Error("模型响应读取中断，保留当前断点");

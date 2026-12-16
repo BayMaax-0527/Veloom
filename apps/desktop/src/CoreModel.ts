@@ -10,6 +10,7 @@ import {
   type ModelResponse,
   type Request,
 } from "../../../packages/context-loom/src/core/Contracts.js";
+import { isHighThoughtLevel } from "../../../packages/context-loom/src/core/PromptBudget.js";
 import {
   CircuitOpenError,
   EndpointCircuitBreaker,
@@ -28,8 +29,10 @@ import {
   isGatewayTimeoutStatus,
   isNonStreamingTimeoutDrop,
   isSseContentType,
+  isStreamOptionsUnsupportedError,
   isStreamPreferredForEndpoint,
   isStreamRequiredHttpError,
+  isStreamUnsupportedHttpError,
   looksLikeRawSsePayload,
   markStreamPreferredForEndpoint,
   parseMaxTokensLimitFromError,
@@ -82,6 +85,8 @@ export interface CoreResilienceOptions {
   unlockTruncatedOutput?: boolean;
   /** Fall back to SSE streaming when a proxy requires stream:true or drops long non-streaming connections. */
   allowStreamFallback?: boolean;
+  /** Start directly with SSE streaming (e.g. for high-thinking models that generate long traces before finalizing). */
+  preferStream?: boolean;
   streamIdleTimeoutMs?: number;
 }
 
@@ -463,9 +468,26 @@ export async function coreCompletion(
     }
   }
   const allowStreamFallback = Boolean(resilience?.allowStreamFallback);
-  let useStream = allowStreamFallback && isStreamPreferredForEndpoint(capKey);
-  if (useStream && protocol !== "gemini") {
-    payload.stream = true;
+  const applyStreamingFields = (
+    base: Record<string, unknown>,
+    streaming: boolean,
+    includeUsageOption = true
+  ): Record<string, unknown> => {
+    if (protocol === "gemini") return { ...base };
+    const next: Record<string, unknown> = { ...base, stream: streaming };
+    if (protocol === "openai-compatible") {
+      if (streaming && includeUsageOption) {
+        next.stream_options = { include_usage: true };
+      } else {
+        delete next.stream_options;
+      }
+    }
+    return next;
+  };
+  let useStream =
+    Boolean(resilience?.preferStream) || (allowStreamFallback && isStreamPreferredForEndpoint(capKey));
+  if (useStream) {
+    Object.assign(payload, applyStreamingFields(payload, true));
   }
   const streamUrlHref =
     protocol === "gemini"
@@ -531,7 +553,7 @@ export async function coreCompletion(
     ) {
       useStream = true;
       markStreamPreferredForEndpoint(capKey);
-      activePayload = protocol === "gemini" ? { ...activePayload } : { ...activePayload, stream: true };
+      activePayload = applyStreamingFields(activePayload, true);
       response = await dispatchRequest(activePayload, true);
     } else {
       throw err;
@@ -539,15 +561,34 @@ export async function coreCompletion(
   }
 
   let consumedErrorText: string | null = null;
-  if (!response.redirected && (response.status === 400 || response.status === 422)) {
+  for (let fallbackRound = 0; fallbackRound < 2; fallbackRound += 1) {
+    if (response.redirected || (response.status !== 400 && response.status !== 422)) break;
     consumedErrorText = await readBoundedErrorText(response);
     signal.throwIfAborted();
     if (allowStreamFallback && !useStream && isStreamRequiredHttpError(consumedErrorText)) {
       useStream = true;
       markStreamPreferredForEndpoint(capKey);
-      activePayload = protocol === "gemini" ? { ...activePayload } : { ...activePayload, stream: true };
+      activePayload = applyStreamingFields(activePayload, true);
       consumedErrorText = null;
       response = await dispatchRequest(activePayload, true);
+    } else if (
+      useStream &&
+      protocol === "openai-compatible" &&
+      "stream_options" in activePayload &&
+      isStreamOptionsUnsupportedError(consumedErrorText)
+    ) {
+      activePayload = applyStreamingFields(activePayload, true, false);
+      consumedErrorText = null;
+      response = await dispatchRequest(activePayload, true);
+    } else if (
+      useStream &&
+      Boolean(resilience?.preferStream) &&
+      isStreamUnsupportedHttpError(consumedErrorText)
+    ) {
+      useStream = false;
+      activePayload = applyStreamingFields(activePayload, false);
+      consumedErrorText = null;
+      response = await dispatchRequest(activePayload, false);
     } else if (
       protocol === "openai-compatible" &&
       "reasoning_effort" in activePayload &&
@@ -576,6 +617,8 @@ export async function coreCompletion(
         activePayload = fallbackPayload;
         consumedErrorText = null;
         response = await dispatchRequest(activePayload, useStream);
+      } else {
+        break;
       }
     } else if (protocol === "gemini" && activePayload.generationConfig) {
       const genCfg = activePayload.generationConfig as Record<string, unknown>;
@@ -588,19 +631,19 @@ export async function coreCompletion(
         activePayload = fallbackPayload;
         consumedErrorText = null;
         response = await dispatchRequest(activePayload, useStream);
+      } else {
+        break;
       }
+    } else {
+      break;
     }
-  } else if (
-    !response.redirected &&
-    allowStreamFallback &&
-    !useStream &&
-    isGatewayTimeoutStatus(response.status)
-  ) {
+  }
+  if (!response.redirected && allowStreamFallback && !useStream && isGatewayTimeoutStatus(response.status)) {
     await response.body?.cancel().catch(() => {});
     signal.throwIfAborted();
     useStream = true;
     markStreamPreferredForEndpoint(capKey);
-    activePayload = protocol === "gemini" ? { ...activePayload } : { ...activePayload, stream: true };
+    activePayload = applyStreamingFields(activePayload, true);
     response = await dispatchRequest(activePayload, true);
   }
 
@@ -625,13 +668,13 @@ export async function coreCompletion(
   };
 
   await ensureOkResponse(response, consumedErrorText);
-  const idleMs = resilience?.streamIdleTimeoutMs ?? 45_000;
+  const idleMs = resilience?.streamIdleTimeoutMs ?? 90_000;
   let data = await readReply(response, signal, protocol, model, idleMs);
   signal.throwIfAborted();
   let { result, charge } = parseApiReply(protocol, model, data);
 
   // Reactive OpenAI-compatible max_tokens unlock: if max_tokens was omitted and the server
-  // truncated a substantial non-empty output due to a low implicit server default (e.g. 4096/8192),
+  // truncated output due to a low implicit server default (e.g. 4096/8192, including reasoning tokens),
   // retry once with an explicit 32768 ceiling (and downscale if the server reports a smaller limit).
   const firstChoice = (
     data as { choices?: Array<{ finish_reason?: string; message?: { content?: string } }> }
@@ -644,7 +687,6 @@ export async function coreCompletion(
     activePayload.max_tokens === undefined &&
     activePayload.max_completion_tokens === undefined &&
     firstChoice?.finish_reason === "length" &&
-    rawFirstContent.trim().length > 0 &&
     (result.outputTokens !== undefined
       ? result.outputTokens >= 512 && result.outputTokens <= 16384
       : rawFirstContent.length >= 1024);
@@ -715,6 +757,8 @@ export async function coreEngineCompletion(
     breaker: coreEndpointCircuitBreaker,
     unlockTruncatedOutput: true,
     allowStreamFallback: true,
+    preferStream: isHighThoughtLevel(thoughtLevel),
+    streamIdleTimeoutMs: 90_000,
   };
   return coreCompletion(
     profile,

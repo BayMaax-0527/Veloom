@@ -68,7 +68,7 @@ export function isTrustedLocalOrLanHttpHost(rawHost: string): boolean {
   }
   if (host.startsWith("[") && host.endsWith("]")) {
     const ipv6 = host.slice(1, -1);
-    return /^f[cd][0-9a-f]{0,2}:/i.test(ipv6) || /^fe[89ab][0-9a-f]:/i.test(ipv6);
+    return /^f[cd][0-9a-f]{0,2}:/i.test(ipv6);
   }
   const ipv4Match = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
   if (!ipv4Match) return false;
@@ -78,7 +78,6 @@ export function isTrustedLocalOrLanHttpHost(rawHost: string): boolean {
   if (a === 127 || a === 10) return true;
   if (a === 192 && b === 168) return true;
   if (a === 172 && b >= 16 && b <= 31) return true;
-  if (a === 169 && b === 254) return true;
   if (a === 100 && b >= 64 && b <= 127) return true;
   return false;
 }

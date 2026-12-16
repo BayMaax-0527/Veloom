@@ -20,6 +20,7 @@ const PHRASE_REPLACEMENTS: ReadonlyArray<readonly [string, string]> = [
   ["段落漏掉关键数值", "模型归纳遗漏了关键数值，已暂缓写入"],
   ["模型没有返回完整对象", "模型输出被截断或未返回完整结果，下次更新将自动继续"],
   ["模型返回了无效 JSON", "模型返回格式异常，下次更新将自动重试"],
+  ["The operation was aborted due to timeout", "模型单次响应超时，已保留当前断点"],
 ];
 
 export function formatUserFacingLoomIssue(raw: string): string {
