@@ -27,31 +27,70 @@ const PROXY_ENV_KEYS = [
   "all_proxy",
 ] as const;
 const SAFE_INHERITED_ENV_KEYS = [
-  "DWS_DISABLE_KEYCHAIN",
   "XDG_CONFIG_HOME",
   "XDG_DATA_HOME",
   "SSL_CERT_FILE",
   "SSL_CERT_DIR",
   "NODE_EXTRA_CA_CERTS",
 ] as const;
-const SAFE_CUSTOM_CONNECTOR_ENV_RE =
-  /^(?:DWS_DISABLE_KEYCHAIN|DWS_[A-Z0-9_]+|LARK_[A-Z0-9_]+|FEISHU_[A-Z0-9_]+|WECOM_[A-Z0-9_]+|XDG_CONFIG_HOME|XDG_DATA_HOME|SSL_CERT_FILE|SSL_CERT_DIR|NODE_EXTRA_CA_CERTS)$/;
+const STANDARD_SAFE_ENV_KEYS = new Set<string>(SAFE_INHERITED_ENV_KEYS);
+const SECRET_ENV_KEY_RE =
+  /(?:^|_)(?:API_?KEY|ACCESS_?KEY|SECRET|PASSWORD|PASSWD|TOKEN|PRIVATE_?KEY|CREDENTIAL|AUTH|COOKIE|SESSION|BEARER)(?:$|_)/i;
 const shellValue = /[\0\r\n]|\$\{|\{\{|^enc:v1:|^•+$|^\(\)/;
 const SAFE_MODULE_NAME = /^[a-zA-Z_][a-zA-Z0-9_.-]{0,120}$/;
 
 export interface ProgramOptions {
   allowPackageRunners?: boolean;
+  /** Declarative safe env overrides applied if a CLI fails due to unavailable OS keychain/keyring. */
+  keychainFallbackEnv?: Record<string, string>;
 }
 
 export function configuredValue(value: unknown) {
   return typeof value === "string" && !!value.trim() && !shellValue.test(value);
 }
 
-export function safeConnectorCustomEnv(customVars?: Record<string, string> | null): Record<string, string> {
+function deriveCommandEnvPrefixes(command?: string, allowedEnvPrefixes?: readonly string[]): string[] {
+  const out = new Set<string>();
+  if (command?.trim()) {
+    const base = basename(command.trim())
+      .replace(/\.(?:exe|cmd|bat)$/i, "")
+      .toUpperCase()
+      .replace(/[^A-Z0-9]+/g, "_")
+      .replace(/^_+|_+$/g, "");
+    if (base.length >= 2) {
+      out.add(`${base}_`);
+      const stem = base.replace(/_CLI$/, "");
+      if (stem.length >= 2 && stem !== base) out.add(`${stem}_`);
+    }
+  }
+  for (const raw of allowedEnvPrefixes ?? []) {
+    const clean = raw
+      .trim()
+      .toUpperCase()
+      .replace(/[^A-Z0-9_]/g, "");
+    if (clean.length >= 2) out.add(clean.endsWith("_") ? clean : `${clean}_`);
+  }
+  return [...out];
+}
+
+export function safeConnectorCustomEnv(
+  customVars?: Record<string, string> | null,
+  command?: string,
+  allowedEnvPrefixes?: readonly string[]
+): Record<string, string> {
   if (!customVars || typeof customVars !== "object") return {};
+  const prefixes = deriveCommandEnvPrefixes(command, allowedEnvPrefixes);
   const out: Record<string, string> = {};
   for (const [k, v] of Object.entries(customVars)) {
-    if (SAFE_CUSTOM_CONNECTOR_ENV_RE.test(k) && configuredValue(v)) {
+    if (!configuredValue(v)) continue;
+    if (STANDARD_SAFE_ENV_KEYS.has(k)) {
+      out[k] = v.trim();
+      continue;
+    }
+    if (!/^[A-Z][A-Z0-9_]{1,63}$/.test(k) || unsafeEnv.test(k) || SECRET_ENV_KEY_RE.test(k)) {
+      continue;
+    }
+    if (prefixes.length === 0 || prefixes.some((prefix) => k.startsWith(prefix))) {
       out[k] = v.trim();
     }
   }
@@ -109,6 +148,11 @@ export async function program(
   options: ProgramOptions = {}
 ) {
   checkedEnv(env);
+  let keychainFallbackEnv: Record<string, string> | undefined;
+  if (options.keychainFallbackEnv && Object.keys(options.keychainFallbackEnv).length > 0) {
+    checkedEnv(options.keychainFallbackEnv);
+    keychainFallbackEnv = { ...options.keychainFallbackEnv };
+  }
   ensure(
     configuredValue(command) && (isAbsolute(command) || !/[\\/]/.test(command)),
     "请配置可用的本地插件程序"
@@ -168,6 +212,11 @@ export async function program(
   for (const key of SAFE_INHERITED_ENV_KEYS) {
     if (configuredValue(process.env[key])) base[key] = process.env[key]!.trim();
   }
+  if (keychainFallbackEnv) {
+    for (const key of Object.keys(keychainFallbackEnv)) {
+      if (configuredValue(process.env[key])) base[key] = process.env[key]!.trim();
+    }
+  }
   if (process.platform === "win32") {
     for (const name of ["USERPROFILE", "APPDATA", "LOCALAPPDATA", "SYSTEMROOT", "TEMP"]) {
       if (process.env[name]) base[name] = process.env[name];
@@ -180,7 +229,8 @@ export async function program(
     args,
     cwd,
     env: { ...base, ...env },
-    stamp: hash(resolved.stamp, script?.stamp, args, env, path),
+    ...(keychainFallbackEnv ? { keychainFallbackEnv } : {}),
+    stamp: hash(resolved.stamp, script?.stamp, args, env, keychainFallbackEnv ?? null, path),
   };
 }
 export type Program = Awaited<ReturnType<typeof program>>;
@@ -305,16 +355,18 @@ export function cliOutput(
       } catch (err) {
         const meta = err as { stderr?: string; hadStdout?: boolean } | null;
         const stderr = meta?.stderr ?? "";
-        const isDws = /^dws(?:\.exe)?$/i.test(basename(spec.executable));
+        const fallbackEnv = spec.keychainFallbackEnv;
+        const needsFallback = Boolean(
+          fallbackEnv && Object.entries(fallbackEnv).some(([k, v]) => spec.env[k] !== v)
+        );
         if (
           options?.allowKeychainFallback !== false &&
-          isDws &&
-          !spec.env.DWS_DISABLE_KEYCHAIN &&
+          needsFallback &&
           !cmdSignal.aborted &&
           !meta?.hadStdout &&
           KEYCHAIN_FAILURE_RE.test(stderr)
         ) {
-          const fallbackSpec: Program = { ...spec, env: { ...spec.env, DWS_DISABLE_KEYCHAIN: "1" } };
+          const fallbackSpec: Program = { ...spec, env: { ...spec.env, ...fallbackEnv } };
           return (await runCliOnce(session, fallbackSpec, args, cmdSignal)).stdout;
         }
         throw err;

@@ -61,7 +61,7 @@ import {
   submitMcpPluginDispatch,
 } from "./CoreDeliveryPlugin.js";
 
-import { autoDetectedLocalDwsPlugin } from "./CoreConnectors.js";
+import { autoDetectedLocalCliPlugins } from "./CoreConnectors.js";
 import type { SkillInfo } from "../../../packages/shared/src/Types.js";
 
 type Runtime = {
@@ -281,7 +281,7 @@ export class DesktopDelivery implements LoomDeliveryBridge {
           this.rt.configStore.listPlugins &&
           this.rt.configStore.listMcpServers
         ) {
-          const autoDws = await autoDetectedLocalDwsPlugin(
+          const autoPlugins = await autoDetectedLocalCliPlugins(
             {
               dataDir: this.rt.dataDir,
               bundledPluginsDir: this.rt.bundledPluginsDir,
@@ -293,8 +293,8 @@ export class DesktopDelivery implements LoomDeliveryBridge {
               },
             },
             allPlugins
-          ).catch(() => null);
-          if (autoDws?.id === m.pluginDispatch.pluginId) plugin = autoDws;
+          ).catch(() => []);
+          plugin = autoPlugins.find((p) => p.id === m.pluginDispatch!.pluginId);
         }
         const verifiedPlugin = requireItem(plugin, "目标 CLI 插件未启用");
         return {

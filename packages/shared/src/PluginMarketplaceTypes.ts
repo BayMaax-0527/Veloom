@@ -266,6 +266,14 @@ export interface PluginCliConfig {
   loginCommand?: string;
   /** Non-shell argv to trigger official CLI browser login directly from Veloom (e.g. ["login"] or ["auth", "login"]). */
   loginArgs?: string[];
+  /** Optional read-only argv to query current user identity (e.g. ["whoami", "--json"]) when authProbe lacks user details. */
+  identityArgs?: string[];
+  /** Optional safe env overrides applied when a CLI fails due to unavailable OS keychain/keyring. */
+  keychainFallbackEnv?: Record<string, string>;
+  /** Optional safe custom env var prefixes allowed for this CLI (e.g. ["GH_", "MYCLI_"]). */
+  allowedEnvPrefixes?: string[];
+  /** Optional skill-name prefixes associated with this CLI beyond pluginId / commandBase auto-derivation. */
+  skillPrefixes?: string[];
   authProbe?: PluginCliAuthProbeSpec;
 }
 

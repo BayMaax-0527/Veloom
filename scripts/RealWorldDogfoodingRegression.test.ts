@@ -159,7 +159,9 @@ test("Barrier 2: StoreConnectors persists XOAUTH2 tokens (hasPassword=true witho
   });
   assert.deepEqual(safeEnv, { DWS_CORP_HINT: "corp_custom_ok" });
 
-  const proc = await program(mockDwsPath, [], safeEnv);
+  const proc = await program(mockDwsPath, [], safeEnv, [], {
+    keychainFallbackEnv: { DWS_DISABLE_KEYCHAIN: "1" },
+  });
   const session = new Session(new AbortController().signal, undefined, false);
   try {
     const out = JSON.parse(await cliOutput(session, proc, ["auth", "status", "--format", "json"]));

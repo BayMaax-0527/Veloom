@@ -183,8 +183,14 @@ export async function prepareCli(
   // Allow user-configured cliCommand override when it resolves to the same expected binary basename
   const effectiveCmd =
     basename(configuredCmd) === basename(plugin.cli.command) ? configuredCmd : plugin.cli.command;
-  const customEnv = safeConnectorCustomEnv(host.cachedPreferences?.runtimeEnv?.customVars);
-  const proc = await program(effectiveCmd, [], customEnv, dirs);
+  const customEnv = safeConnectorCustomEnv(
+    host.cachedPreferences?.runtimeEnv?.customVars,
+    effectiveCmd,
+    trusted.cli?.allowedEnvPrefixes ?? plugin.cli.allowedEnvPrefixes
+  );
+  const proc = await program(effectiveCmd, [], customEnv, dirs, {
+    keychainFallbackEnv: trusted.cli?.keychainFallbackEnv ?? plugin.cli.keychainFallbackEnv,
+  });
   const dispatchSpecs: PluginDispatchActionSpec[] = bundled
     ? (trusted.dispatchActions ?? [])
     : (plugin.dispatchActions ?? []);
