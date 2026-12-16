@@ -248,12 +248,19 @@ export function mountCatalog() {
     );
   }
   flushSync(render);
+  const tick = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
   const frame = () =>
     new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
   const wait = async () => {
-    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    await tick();
     await frame();
-    for (let i = 0; i < 60 && document.querySelector(".lc-document .dp-placeholder"); i++) await frame();
+    for (let i = 0; i < 60 && document.querySelector(".lc-document .dp-placeholder"); i++) {
+      await tick();
+      await frame();
+    }
+    // Let passive effects and follow-up rAF callbacks from any just-resolved React.lazy subtree settle.
+    await tick();
+    await frame();
   };
   const button = (label: string, from: ParentNode = document) =>
     [...from.querySelectorAll("button")].find((b) => b.textContent?.trim() === label);
