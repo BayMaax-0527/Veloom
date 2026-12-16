@@ -290,25 +290,25 @@ export function mountCatalog() {
       width = w;
       height = h;
       document.documentElement.dataset.theme = dark ? "dark" : "light";
-      render();
+      flushSync(render);
       await wait();
     },
     async show(id: string, target: string | null = null, isRight = false) {
       extra = undefined;
       right = isRight;
       page = { view: "docs", id, target, search: "" };
-      render();
+      flushSync(render);
       await wait();
     },
     async list(view: "todos" | "catalog") {
       extra = view;
-      render();
+      flushSync(render);
       await wait();
     },
     async access(next: boolean) {
       scope++;
       visible = next;
-      render();
+      flushSync(render);
       await wait();
       await wait();
     },

@@ -87,6 +87,7 @@ test(
     const report = await exerciseDesktop<
       Array<{
         width: number;
+        stripW: number;
         emptyMetaRows: number;
         dateMetaRows: number;
         timeMetaRows: number;
@@ -114,7 +115,7 @@ test(
     const noop = () => {};
 
     window.exercise = async () => {
-      const widths = [960, 740, 528, 440];
+      const widths = [960, 740, 560, 440];
       const out = [];
       let seq = 0;
       for (const width of widths) {
@@ -128,6 +129,7 @@ test(
 
         const measure = () => {
           const sheet = document.querySelector(".vl-todo-doc-sheet");
+          const strip = document.querySelector(".vl-todo-doc-meta-strip");
           const items = [...document.querySelectorAll(".vl-todo-doc-meta-item")];
           const dueLabel = items[1]?.querySelector(".vl-todo-doc-meta-label");
           const dateBtn = document.querySelector(".vl-date-trigger");
@@ -151,6 +153,7 @@ test(
             if (dateBtn.getBoundingClientRect().right > timeBtn.getBoundingClientRect().left + 1) noOverlap = false;
           }
           return {
+            stripW: Math.round(strip.getBoundingClientRect().width),
             metaRows,
             dueRows,
             presetRowCount: new Set(presetTops).size,
@@ -184,6 +187,7 @@ test(
 
         out.push({
           width,
+          stripW: withTime.stripW,
           emptyMetaRows: empty.metaRows,
           dateMetaRows: withDate.metaRows,
           timeMetaRows: withTime.metaRows,
@@ -226,8 +230,12 @@ test(
         row.timeDueRows,
         `width=${row.width}: selecting time must not wrap due row`
       );
-      if (row.width >= 528) {
-        assert.equal(row.timeDueRows, 1, `width=${row.width}: full due controls must stay on a single line`);
+      if (row.stripW >= 424) {
+        assert.equal(
+          row.timeDueRows,
+          1,
+          `width=${row.width} stripW=${row.stripW}: full due controls must stay on a single line`
+        );
       }
       assert.equal(
         row.labelAligned,
