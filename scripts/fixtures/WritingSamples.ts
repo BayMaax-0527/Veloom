@@ -41,82 +41,78 @@ export function writingInputs(s: (typeof writingSamples)[number]) {
   return [prefix + "陈澈，" + s.assignment, prefix + s.facts];
 }
 
-// The offline stub emits a deliberately mistyped, expensive patch rather than
-// knowing that high review cost must be normalized to an unaddressed plan.
 export function writingReplay(request: Pick<Request, "stage" | "input">) {
   const input = JSON.parse(request.input);
-  const period = "2026年四季度",
-    group = "运营组";
+  const group = "运营组";
+  const period = "2026年四季度";
   if (request.stage === "S1") {
-    return {
-      results: input.blocks.map(({ block, content }: { block: number; content: string }) => {
-        const s = writingSamples.find((s) => content.includes(s.topic))!;
-        const ask = content.includes("陈澈");
-        const claims = (ask ? [s.assignment.split("。")[0]] : s.values).map((value) => ({
-          topic: s.topic,
-          group,
-          period,
-          subject: ask ? "陈澈" : "",
-          kind: ask ? "request" : "fact",
-          attribute: ask ? "编写要求" : "本期进展",
-          value,
-          quote: content,
-          effective: "",
-        }));
-        return { block, status: "facts", claims, reason: "" };
-      }),
-    };
+    const origins: Array<{ id: string; content: string }> = input.origins ?? [];
+    const grouped = new Map<string, Array<{ id: string; content: string }>>();
+    for (const o of origins) {
+      const s = writingSamples.find((item) => o.content.includes(item.topic));
+      if (!s) continue;
+      const list = grouped.get(s.topic) ?? [];
+      list.push(o);
+      grouped.set(s.topic, list);
+    }
+    const documents = [...grouped.entries()].map(([topic, items]) => {
+      const s = writingSamples.find((item) => item.topic === topic)!;
+      return {
+        title: `${group} · ${topic}`,
+        topic,
+        group,
+        role: "matter" as const,
+        paragraphs: items.map((item) => ({
+          text: item.content.includes("陈澈") ? `陈澈受托${s.goal}：${s.assignment}` : s.facts,
+          kind: item.content.includes("陈澈") ? ("request" as const) : ("fact" as const),
+          originIds: [item.id],
+          quote: item.content.slice(0, 200),
+          subject: item.content.includes("陈澈") ? "陈澈" : "",
+          attribute: item.content.includes("陈澈") ? "编写要求" : "本期进展",
+        })),
+      };
+    });
+    return { documents, matters: [], ignoredOrigins: [] };
   }
-  if (request.stage === "S2" && input.composition) {
-    const index = writingSamples.findIndex((s) => s.topic === input.units[0].facts[0].topic);
-    const text = [
-      "陈澈负责整理本周实测与复核情况，写成简短周报。本周通过实测的有18台，另有2台待复核。",
-      "陈澈负责起草简短的归档通知。本期安排在周四，归档地点为星湖会议室。",
-      "陈澈受托编写巡检月报。巡检组本期的4项例行检查已经做完。",
-      "陈澈需要编制投标文件并设计实施方案、测算成本。设备交付与安装服务均在投标范围内，安装成本及报价上限尚未确定，仅限内部使用。",
-    ][index];
-    return { paragraphs: [{ units: input.units.map((u: { unit: number }) => u.unit), text }] };
-  }
-  const s = writingSamples.find((s) => s.topic === (input.topic ?? input.subject))!;
-  if (request.stage === "S4") {
+
+  const docs: Array<{ id: string; topic: string; group?: string; paragraphs: Array<{ id: string }> }> =
+    input.documents ?? [];
+  const matters = docs.map((d) => {
+    const s = writingSamples.find((item) => item.topic === d.topic) ?? writingSamples[0]!;
+    const pIds = d.paragraphs.map((p) => p.id);
+    const costly = s === writingSamples[3];
     return {
-      body: input.kind === "plan" ? writingPlan : s.title + "\n" + s.facts,
-      before: "",
-      after: "",
-      risk: "",
-    };
-  }
-  const refs = input.facts.map((f: { n: number }) => f.n);
-  const req = input.facts.find((f: { kind: string }) => f.kind === "request").n;
-  const other = refs.find((n: number) => n !== req);
-  if (request.stage === "S2") {
-    return {
-      summary: other ? s.facts : "有明确要求，主要材料尚缺。",
+      topic: s.topic,
+      title: `${group} · ${s.topic}`,
+      group,
+      period,
+      summary: s.facts,
+      conclusion: "先核对本期材料。",
+      status: "active" as const,
+      participants: ["陈澈"],
+      paragraphIds: pIds,
+      links:
+        pIds.length > 1
+          ? [{ left: pIds[0]!, right: pIds[1]!, relation: "detail", why: "所需材料来自本期进展。" }]
+          : [],
       unknowns: [],
-      refs,
-      calculations: [],
-      links: other ? [{ left: req, right: other, relation: "detail", why: "所需材料来自本期进展。" }] : [],
+      risk: "",
+      insights: [],
+      proposals: [
+        {
+          kind: costly ? "plan" : "document",
+          title: s.title,
+          why: "原件中有明确写作要求。",
+          due: "",
+          priority: "high",
+          paragraphIds: pIds,
+          target: "",
+          risk: "",
+          options: [],
+          body: costly ? writingPlan : s.title + "\n" + s.facts,
+        },
+      ],
     };
-  }
-  const costly = s === writingSamples[3];
-  return {
-    conclusion: "先核对本期材料。",
-    refs,
-    reasons: [],
-    actions: [
-      {
-        kind: costly ? "patch" : "document",
-        title: s.title,
-        why: "原件中有明确写作要求。",
-        request: req,
-        target: 0,
-        priority: "high",
-        cost: costly ? "high" : "low",
-        due: "",
-        refs,
-        options: [],
-        risk: "",
-      },
-    ],
-  };
+  });
+  return { matters };
 }

@@ -159,12 +159,10 @@ async function fixture(root: string, bundle: URL, run: (context: Fixture) => Pro
     const input: string = body.messages[1].content;
     assert.doesNotMatch(raw, /placeholder-(?:key|header)/);
     if (stage === "S1") {
-      const blocks = JSON.parse(input).blocks;
+      const origins = JSON.parse(input).origins as Array<{ content: string }>;
       assert.ok(
-        blocks.length &&
-          blocks.every(
-            (b: { content: string }) => b.content === originals[target] || b.content === "noise-" + target
-          )
+        origins.length &&
+          origins.every((b) => b.content === originals[target] || b.content === "noise-" + target)
       );
       assert.ok(!input.includes(owner.rules));
     } else assert.equal(target, 0);
@@ -399,11 +397,7 @@ test("C independent HTTP readers through desktop host and SQLite worker", { time
       assert.equal(run.status, "completed", run.issues.join());
       assert.deepEqual(
         f.calls.slice(3).map((e) => [e.port, e.stage]),
-        [
-          [0, "S2"],
-          [0, "S3"],
-          [0, "S4"],
-        ]
+        [[0, "S2"]]
       );
       assert.deepEqual(
         run.calls.map((c) => c.provider).sort(),
@@ -420,7 +414,7 @@ test("C independent HTTP readers through desktop host and SQLite worker", { time
       assert.equal(view.documents[0].proposals[0].state, "preview");
       assert.equal(view.coverage.filter((c) => c.processed === 1).length, 3);
       assert.equal((await f.loom.run()).calls.length, 0);
-      assert.equal(f.calls.length, 6);
+      assert.equal(f.calls.length, 4);
     }
   );
 
@@ -465,11 +459,7 @@ test("C independent HTTP readers through desktop host and SQLite worker", { time
       assert.equal(resumed.status, "completed", resumed.issues.join());
       assert.deepEqual(
         f.calls.slice(4).map((e) => [e.port, e.stage]),
-        [
-          [0, "S2"],
-          [0, "S3"],
-          [0, "S4"],
-        ]
+        [[0, "S2"]]
       );
     }
   );
@@ -580,10 +570,12 @@ test("C independent HTTP readers through desktop host and SQLite worker", { time
   await scenario(
     "three concurrent S1 queues respect the shared 20-call ceiling, the next run only processes the remainder",
     async (f) => {
-      // Each source has seven batches of eight blocks. The final three batches compete for two slots.
+      // Each source fills 7 batches (high effort: 12 items/batch => 83+1=84; normal: 16 items/batch => 111+1=112).
+      // Total 21 batches across 3 sources compete for the 20-call S1 ceiling.
+      const extraCounts = [83, 111, 111];
       for (const [i, path] of f.paths.entries()) {
         await Promise.all(
-          Array.from({ length: 55 }, async (_, n) => {
+          Array.from({ length: extraCounts[i]! }, async (_, n) => {
             const file = join(path, String(n) + ".txt");
             await writeFile(file, "noise-" + i);
             const modified = new Date(Date.now() - 90_000);
@@ -611,7 +603,7 @@ test("C independent HTTP readers through desktop host and SQLite worker", { time
       const after = await f.loom.run();
       assert.equal(after.status, "completed", after.issues.join());
       assert.equal(after.calls.filter((c) => c.stage === "S1").length, 1);
-      assert.ok((await f.loom.overview()).coverage.every((c) => c.processed === 56));
+      assert.ok((await f.loom.overview()).coverage.every((c) => c.processed === c.blocks && c.blocks >= 84));
     }
   );
 

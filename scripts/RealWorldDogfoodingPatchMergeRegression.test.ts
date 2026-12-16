@@ -22,6 +22,7 @@ import { CoreDatabase } from "../packages/context-loom/src/core/Database.js";
 import { DeliveryJournal } from "../packages/context-loom/src/core/Delivery.js";
 import { deliveryMaterial, fileTarget } from "../packages/context-loom/src/core/DeliveryMaterial.js";
 import { projectActivePreviews } from "../packages/context-loom/src/core/DeliveryProjection.js";
+import { outputProof } from "../packages/context-loom/src/core/Duties.js";
 import { Documents } from "../packages/context-loom/src/core/Documents.js";
 import {
   canonicalTopicStem,
@@ -31,19 +32,11 @@ import {
 } from "../packages/context-loom/src/core/Evidence.js";
 import { Journal } from "../packages/context-loom/src/core/Journal.js";
 import { Pipeline, PIPELINE_MAX_CALLS } from "../packages/context-loom/src/core/Pipeline.js";
-import {
-  draftRequest,
-  prioritize,
-  sanitizeModelDraftOutput,
-  validateDraft,
-} from "../packages/context-loom/src/core/Preview.js";
-import { analyze, judge } from "../packages/context-loom/src/core/Reasoning.js";
-import { concisePlan } from "../packages/context-loom/src/core/Writing.js";
 import { matchesSafePattern } from "../apps/desktop/src/CoreConnectorSession.js";
 import { DesktopDelivery } from "../apps/desktop/src/CoreDelivery.js";
 import { projectBinding, readProject } from "../apps/desktop/src/CoreSources.js";
 import { fixtureModel } from "./fixtures/CoreReplay.js";
-import { noon, original, owner, workspace } from "./fixtures/CoreSamples.js";
+import { noon, original, owner } from "./fixtures/CoreSamples.js";
 
 function makeTempDir(t: TestContext, prefix: string): string {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), prefix)));
@@ -126,155 +119,125 @@ test("Barrier 4: Grounded workspace content patch succeeds end-to-end while ungr
       async infer(req) {
         if (req.stage === "S1") {
           const parsed = JSON.parse(req.input) as {
-            blocks: Array<{ block: number; title: string; content: string }>;
+            origins: Array<{ id: string; title: string; content: string }>;
           };
+          const budgetOrig = parsed.origins.find((o) => o.title.includes("预算表"))!;
+          const memoOrig = parsed.origins.find((o) => !o.title.includes("预算表"))!;
           return {
             reported: fixtureModel,
             text: JSON.stringify({
-              results: parsed.blocks.map((b) => {
-                if (b.title.includes("预算表")) {
-                  return {
-                    block: b.block,
-                    status: "facts",
-                    reason: "",
-                    claims: [
-                      {
-                        topic: "容灾演练",
-                        period: "2026年四季度",
-                        group: "基础架构组",
-                        subject: "",
-                        attribute: "预算总额",
-                        value: "1200万元",
-                        kind: "fact",
-                        quote: "当前预算总额为1200万元。",
-                        effective: "",
-                      },
-                    ],
-                  };
-                }
-                return {
-                  block: b.block,
-                  status: "facts",
-                  reason: "",
-                  claims: [
+              documents: [
+                {
+                  title: "基础架构组 · 容灾演练",
+                  topic: "容灾演练",
+                  group: "基础架构组",
+                  role: "matter",
+                  paragraphs: [
                     {
-                      topic: "容灾演练",
-                      period: "2026年四季度",
-                      group: "基础架构组",
+                      text: "预算表当前载明2026年四季度容灾演练预算总额为1200万元。",
+                      kind: "fact",
+                      originIds: [budgetOrig.id],
+                      quote: "当前预算总额为1200万元。",
+                      subject: "",
+                      attribute: "预算总额",
+                      value: "1200万元",
+                      effective: "",
+                    },
+                    {
+                      text: "财务核定同期重复统计，原预算总额1200万元应更正为980万元。",
+                      kind: "correction",
+                      originIds: [memoOrig.id],
+                      quote: "财务核定同期重复统计，原预算总额1200万元应更正为980万元。",
                       subject: "财务",
                       attribute: "预算总额",
                       value: "980万元",
-                      kind: "correction",
-                      quote: "财务核定同期重复统计，原预算总额1200万元应更正为980万元。",
                       effective: "",
                     },
                     {
-                      topic: "容灾演练",
-                      period: "2026年四季度",
-                      group: "基础架构组",
+                      text: "通知请陈澈将预算表中的预算总额更新为980万元。",
+                      kind: "request",
+                      originIds: [memoOrig.id],
+                      quote: "陈澈，请将预算表中的预算总额更新为980万元。",
                       subject: "陈澈",
                       attribute: "文件更新",
                       value: "980万元",
-                      kind: "request",
-                      quote: "陈澈，请将预算表中的预算总额更新为980万元。",
                       effective: "",
                     },
                   ],
-                };
-              }),
+                },
+              ],
+              matters: [
+                {
+                  topic: "容灾演练",
+                  title: "基础架构组 · 容灾演练",
+                  summary: "财务核定预算总额更正为980万元，需更新预算表。",
+                  status: "active",
+                  participants: ["陈澈", "财务"],
+                  originIds: [budgetOrig.id, memoOrig.id],
+                },
+              ],
+              ignoredOrigins: [],
             }),
           };
         }
         if (req.stage === "S2") {
-          const parsedInput = JSON.parse(req.input) as {
-            composition?: boolean;
-            units?: Array<{ unit: number }>;
-            facts?: Array<{ n: number; kind: string }>;
+          const parsed = JSON.parse(req.input) as {
+            documents: Array<{ paragraphs: Array<{ id: string; text: string }> }>;
           };
-          if (parsedInput.composition && parsedInput.units) {
-            return {
-              reported: fixtureModel,
-              text: JSON.stringify({
-                paragraphs: [
-                  {
-                    units: parsedInput.units.map((u) => u.unit),
-                    text: "基础架构组容灾演练的预算总额起初记录为1200万元，经财务排查重复统计后订正为980万元，目前需陈澈把预算表更新为980万元。",
-                  },
-                ],
-              }),
-            };
-          }
-          if (parsedInput.units) {
-            return {
-              reported: fixtureModel,
-              text: JSON.stringify({
-                paragraphs: parsedInput.units.map((u) => ({
-                  unit: u.unit,
-                  text: "基础架构组容灾演练预算经财务核定由1200万元订正为980万元，需陈澈同步更新预算表。",
-                })),
-              }),
-            };
-          }
-          const s2Facts = parsedInput.facts!;
-          const nFact = s2Facts.find((f) => f.kind === "fact")!.n;
-          const nCorr = s2Facts.find((f) => f.kind === "correction")!.n;
-          const nReq = s2Facts.find((f) => f.kind === "request")!.n;
+          const paras = parsed.documents.flatMap((d) => d.paragraphs);
+          const pids = paras.map((p) => p.id);
           return {
             reported: fixtureModel,
             text: JSON.stringify({
-              summary: "财务核定原预算总额1200万元有误，更正为980万元，待更新预算表。",
-              refs: [1, 2, 3],
-              links: [
+              matters: [
                 {
-                  left: nFact,
-                  right: nCorr,
-                  relation: "correction",
-                  why: "财务核定原值重复统计，更正为980万元",
-                },
-                { left: nCorr, right: nReq, relation: "sequence", why: "按核定值更新预算表" },
-              ],
-              unknowns: [],
-              calculations: [{ label: "预算核减差额", op: "difference", left: nFact, right: nCorr }],
-            }),
-          };
-        }
-        if (req.stage === "S3") {
-          const idxFile = (
-            JSON.parse(req.input) as { facts: Array<{ n: number; title: string }> }
-          ).facts.find((f) => f.title.includes("预算表"))!.n;
-          const idxReq = (JSON.parse(req.input) as { myRequests: number[] }).myRequests[0];
-          return {
-            reported: fixtureModel,
-            text: JSON.stringify({
-              conclusion: "财务已更正预算为980万元，需更新预算表。",
-              refs: [1, 2, 3],
-              reasons: [],
-              actions: [
-                {
-                  kind: "patch",
-                  title: "将预算表中的预算总额更新为980万元",
-                  why: "财务已核定更正为980万元",
-                  request: idxReq,
-                  refs: [1, 2, 3],
-                  target: idxFile,
-                  due: "",
-                  priority: "high",
-                  options: [],
-                  cost: "low",
+                  topic: "容灾演练",
+                  title: "基础架构组 · 容灾演练",
+                  group: "基础架构组",
+                  period: "2026年四季度",
+                  summary: "财务核定原预算总额1200万元有误，更正为980万元，待更新预算表。",
+                  conclusion: "财务已更正预算为980万元，需更新预算表。",
+                  status: "active",
+                  participants: ["陈澈", "财务"],
+                  paragraphIds: pids,
+                  links:
+                    pids.length >= 3
+                      ? [
+                          {
+                            left: pids[0]!,
+                            right: pids[1]!,
+                            relation: "correction",
+                            why: "财务核定原值重复统计，更正为980万元",
+                          },
+                          {
+                            left: pids[1]!,
+                            right: pids[2]!,
+                            relation: "sequence",
+                            why: "按核定值更新预算表",
+                          },
+                        ]
+                      : [],
+                  unknowns: [],
                   risk: "",
+                  insights: [],
+                  proposals: [
+                    {
+                      kind: "patch",
+                      title: "将预算表中的预算总额更新为980万元",
+                      why: "财务已核定更正为980万元",
+                      due: "",
+                      priority: "high",
+                      paragraphIds: pids,
+                      target: "预算表.md",
+                      risk: "将修改原文件实质内容，请核对新旧金额。",
+                      options: [],
+                      body: "",
+                      before: "当前预算总额为1200万元。",
+                      after: "当前预算总额为980万元。",
+                    },
+                  ],
                 },
               ],
-            }),
-          };
-        }
-        if (req.stage === "S4") {
-          return {
-            reported: fixtureModel,
-            text: JSON.stringify({
-              body: "",
-              before: "当前预算总额为1200万元。",
-              after: "当前预算总额为980万元。",
-              risk: "",
             }),
           };
         }
@@ -345,118 +308,36 @@ test("Barrier 4: Grounded workspace content patch succeeds end-to-end while ungr
   );
   assert.equal(projectActivePreviews(db, docs)[0].proposals.length, 0);
 
-  // Also verify S4 validateDraft rejects ungrounded number on content patch
-  const mkObs = (quote: string, kind: Claim["kind"], title: string, subject = ""): Observation => {
-    const id = key(title, quote);
-    const o: StoredOriginal = {
-      ...original(quote, title, { when: noon }),
-      ...workspace,
-      collected: noon,
-      id,
-    };
-    const claim: Claim = {
-      topic: "容灾演练",
-      period: "2026年四季度",
-      group: "基础架构组",
-      subject,
-      attribute: "预算",
-      value: quote,
-      kind,
-      quote,
-      effective: "",
-      start: 0,
-      end: quote.length,
-    };
-    return {
-      original: o,
-      claim,
-      alternatives: [id],
-      view: {
-        ...claim,
-        id,
-        origin: id,
-        source: o.source,
-        type: kind,
-        version: o.version,
-        actor: "",
-        when: noon,
-        title: o.title,
-        locator: o.locator,
-        positions: [o.locator],
-      },
-    };
+  // Also verify deliveryMaterial fails closed if a content patch introduces an ungrounded number (850万元)
+  const badBody = "− 当前预算总额为1200万元。\n+ 当前预算总额为850万元。";
+  const badDoc = {
+    ...docs[0],
+    proposals: docs[0].proposals.map((p) => (p.id === patchProp.id ? { ...p, body: badBody } : p)),
   };
-  const fFile = mkObs("当前预算总额为1200万元。", "fact", "预算表.md");
-  const fReqContent = mkObs("陈澈，请将预算表中的预算总额更新为980万元。", "request", "通知.md", "陈澈");
-  const contentCtx = {
-    matter: {
-      id: "m-test",
-      topic: "容灾演练",
-      period: "2026年四季度",
-      group: "基础架构组",
-      facts: [fFile, fReqContent],
-    },
-    me: owner,
-    decisions: [],
-    rulings: [],
-    notes: [],
-    at: noon,
-    coverage: [],
-  };
-  const contentAnalysis = analyze(contentCtx, {
-    summary: "要求将预算总额更新为980万元。",
-    refs: [1, 2],
-    links: [{ left: 1, right: 2, relation: "sequence", why: "更新要求" }],
-    unknowns: [],
-    calculations: [],
-  });
-  const contentJudgment = judge(contentCtx, contentAnalysis, {
-    conclusion: "需更新预算表。",
-    refs: [1, 2],
-    reasons: [],
-    actions: [
-      {
-        kind: "patch",
-        title: "更新预算表为980万元",
-        why: "按通知更新",
-        request: 2,
-        refs: [1, 2],
-        target: 1,
-        due: "",
-        priority: "high",
-        options: [],
-        cost: "low",
-        risk: "",
-      },
-    ],
-  });
-  const [contentIntent] = prioritize(contentCtx, contentAnalysis, contentJudgment);
-  assert.match(draftRequest(contentCtx, contentAnalysis, contentIntent).system, /局部内容更新/);
+  db.run("UPDATE matters SET data=? WHERE id=?", JSON.stringify(badDoc), docs[0].id);
+  const badProp = badDoc.proposals.find((p) => p.id === patchProp.id)!;
+  db.run(
+    "UPDATE duty_outputs SET data=?, proof=? WHERE id=?",
+    JSON.stringify(badProp),
+    outputProof(badProp),
+    patchProp.id
+  );
   assert.throws(
     () =>
-      validateDraft(
-        contentCtx,
-        contentIntent,
-        {
-          body: "",
-          before: "当前预算总额为1200万元。",
-          after: "当前预算总额为850万元。",
-          risk: "",
-        },
-        contentAnalysis
-      ),
-    /数字|数量/
+      deliveryMaterial(journal, {
+        id: docs[0].id,
+        revision: docs[0].revision,
+        proposal: patchProp.id,
+      }),
+    /依据|数字|数量|850/
   );
 });
 
-test("Barrier 5 & 3b: canonicalTopicStem merges cross-source topic variants, concisePlan merges multi-line wrapped sections, and budget/safety guards stay intact", () => {
+test("Barrier 5 & 3b: canonicalTopicStem merges cross-source topic variants and budget/safety guards stay intact", () => {
   assert.equal(PIPELINE_MAX_CALLS, 40);
   assert.equal(matchesSafePattern("(a+)+$", "aaaaaaaa"), false, "ReDoS pattern must fail closed");
   assert.equal(matchesSafePattern("[invalid", "cid_1"), false, "Invalid regex pattern must fail closed");
   assert.equal(matchesSafePattern("^[A-Za-z0-9_]+$", "cid_1"), true);
-  assert.deepEqual(sanitizeModelDraftOutput({ body: "王总：\n收到，我会按此口径整理。\n祝好" }, "draft"), {
-    body: "收到，按此口径整理。",
-  });
   assert.equal(canonicalTopicStem("容灾演练方案"), "容灾演练");
   assert.equal(canonicalTopicStem("容灾演练会议纪要"), "容灾演练");
   assert.equal(canonicalTopicStem("容灾演练进展"), "容灾演练");
@@ -582,25 +463,4 @@ test("Barrier 5 & 3b: canonicalTopicStem merges cross-source topic variants, con
     "Unscoped workspace + CLI connector sharing >=4-char topic stem must cluster"
   );
   assert.equal(groupedUnscoped[0].facts.length, 2);
-
-  // Multi-line wrapped 4-section LLM plan output normalizes cleanly in concisePlan
-  const wrappedPlan = [
-    "**目标**：完成容灾演练方案汇总与压测复核",
-    "**路径**：",
-    "- 核对主备切换耗时与网关错误率",
-    "- 汇总各服务负责人反馈后更新台账",
-    "**待确认**：压测窗口是否避开周五晚高峰",
-    "**风险**：部分下游服务尚未提供回滚预案",
-  ].join("\n");
-  const normalizedPlan = concisePlan(wrappedPlan);
-  assert.equal(normalizedPlan.split("\n").length, 4);
-  assert.equal(
-    normalizedPlan,
-    [
-      "目标　完成容灾演练方案汇总与压测复核",
-      "路径　核对主备切换耗时与网关错误率；汇总各服务负责人反馈后更新台账",
-      "需决定　压测窗口是否避开周五晚高峰",
-      "风险　部分下游服务尚未提供回滚预案",
-    ].join("\n")
-  );
 });

@@ -223,6 +223,8 @@ export interface CoreDocument extends CoreRevision {
   group: string;
   topic: string;
   status: "current" | "pending" | "restricted" | "history";
+  trackStatus?: TrackedMatter["status"];
+  participants?: string[];
   evidence: EvidenceView[];
   links: CoreLink[];
   conclusion: string;

@@ -1,6 +1,5 @@
 import type { CoreDocument, CoreProposal, EvidenceView } from "../../../shared/src/LoomCoreTypes.js";
 import { iso } from "./Contracts.js";
-import type { Candidate, Context, Judgment } from "./Reasoning.js";
 
 // A due label is quoted from a request, not a scheduled appointment. Never invent a clock time
 // for “Friday”, "tomorrow" or a date without time. Local forms require a full date and clock.
@@ -73,7 +72,7 @@ function minutes(number: string, unit: string) {
   return Number.isSafeInteger(result) && result > 0 && result <= 365 * 1440 ? result : 0;
 }
 
-function timing(duty: Pick<Candidate, "due" | "priority">, request?: EvidenceView): DutyTiming {
+function timing(duty: Pick<CoreProposal, "due" | "priority">, request?: EvidenceView): DutyTiming {
   const due = exactDue(duty.due);
   const text = assignment(request);
   const durations = [
@@ -105,23 +104,4 @@ export function proposalTiming(doc: Pick<CoreDocument, "evidence">, proposal: Co
 // the real deadline and whether someone else could help. None of these replaces the due date.
 export function compareTiming(a: DutyTiming, b: DutyTiming) {
   return a.rank - b.rank || a.start - b.start || a.due - b.due || Number(a.delegable) - Number(b.delegable);
-}
-
-export function orderCandidates(ctx: Context, candidates: Candidate[]) {
-  return candidates
-    .map((c) => ({ c, slot: timing(c, ctx.matter.facts[c.request - 1]?.view) }))
-    .sort((a, b) => compareTiming(a.slot, b.slot) || a.c.request - b.c.request)
-    .map((row) => row.c);
-}
-
-export function orderForPreparation<T extends { ctx: Context; judgment?: Judgment }>(work: readonly T[]) {
-  const first = (w: T) =>
-    w.judgment?.candidates
-      .filter((c) => c.priority !== "low")
-      .map((c) => timing(c, w.ctx.matter.facts[c.request - 1]?.view))
-      .sort(compareTiming)[0];
-  return work
-    .map((w) => ({ w, slot: first(w) }))
-    .sort((a, b) => (a.slot && b.slot ? compareTiming(a.slot, b.slot) : Number(!!b.slot) - Number(!!a.slot)))
-    .map((entry) => entry.w);
 }

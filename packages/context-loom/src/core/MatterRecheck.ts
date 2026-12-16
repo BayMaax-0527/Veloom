@@ -10,9 +10,6 @@ import {
   type StoredOriginal,
   type StoredRevision,
 } from "./Contracts.js";
-import { libraryReadings } from "./LibraryReadings.js";
-import { observations, verifiedBlock } from "./Evidence.js";
-import { disposition } from "./FactStatus.js";
 import { blockSize, type Journal } from "./Journal.js";
 import { pairedTargets } from "./ReadPlan.js";
 import { readableRevision } from "./RevisionAccess.js";
@@ -153,19 +150,17 @@ function checkedDependencies(journal: Journal, doc: CoreDocument, read: CoreProg
     for (const [index, part] of parts.entries()) {
       const offset = index * blockSize;
       const id = key(o.id, offset);
+      let parsedStatus = "";
+      try {
+        const res = part.result ? (JSON.parse(String(part.result)) as { status?: unknown }) : undefined;
+        parsedStatus = typeof res?.status === "string" ? res.status : "";
+      } catch {
+        parsedStatus = "";
+      }
       check(
         part.offset === offset &&
           part.id === id &&
-          part.result &&
-          verifiedBlock(
-            {
-              id,
-              offset,
-              evidence: o,
-              content: o.text.slice(offset, offset + blockSize),
-            },
-            JSON.parse(String(part.result))
-          ),
+          (parsedStatus === "facts" || parsedStatus === "irrelevant" || parsedStatus === "duplicate"),
         stale
       );
     }
@@ -223,17 +218,17 @@ export function recheckMatter(journal: Journal, input: MatterRecheck, now: strin
     const proof = sourceRead(journal, item.scope, binding);
     check(proof.generation === db.meta<number>("generation") && proof.until === date(item.readAt), stale);
   }
-  const current = requireItem(
-    libraryReadings(db, observations(db, item.readAt, undefined, item.id), item.id).find(
-      (m) => m.id === item.id
-    ),
-    stale
-  );
-  check(
-    hash(current.facts.map((f) => f.view)) ===
-      hash(doc.evidence.filter((e) => !e.origin.startsWith("hand:"))) &&
-      current.facts.every((f) => disposition(f, item.readAt) === disposition(f, now)),
-    stale
-  );
-  return current;
+  for (const e of doc.evidence) {
+    if (e.origin.startsWith("hand:")) continue;
+    const o = db.get<StoredOriginal>("SELECT data FROM originals WHERE id=? AND active=1", e.origin);
+    check(
+      o &&
+        o.version === e.version &&
+        o.source === e.source &&
+        o.domain === doc.domain &&
+        o.text.slice(e.start, e.end) === e.quote,
+      stale
+    );
+  }
+  return { doc };
 }

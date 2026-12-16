@@ -8,9 +8,6 @@ import {
 import { coreProvider, coreRoute } from "../apps/desktop/src/CoreProvider.js";
 import { Pipeline } from "../packages/context-loom/src/core/Pipeline.js";
 import { hash, type Request, type Services } from "../packages/context-loom/src/core/Contracts.js";
-import { completeParagraphs } from "../packages/context-loom/src/core/LibraryMeaning.js";
-import type { LibraryDraft } from "../packages/context-loom/src/core/LibraryDraft.js";
-import type { StoredClaim } from "../packages/context-loom/src/core/LibraryStorage.js";
 import { compactMatterMaterial } from "../packages/context-loom/src/core/PromptBudget.js";
 import type { Observation } from "../packages/context-loom/src/core/Evidence.js";
 import type { CoreProgress, SourceCoverage } from "../packages/shared/src/LoomCoreTypes.js";
@@ -180,10 +177,10 @@ test("S1 adaptively splits batches on output truncation and context overflow, ex
     ...h.service,
     async infer(req, signal) {
       if (req.stage !== "S1") return h.service.infer(req, signal);
-      const parsed = JSON.parse(req.input) as { blocks: unknown[] };
-      observedBatchSizes.push(parsed.blocks.length);
-      // Simulate a model that truncates whenever more than 2 blocks are sent in a single S1 prompt.
-      if (parsed.blocks.length > 2) {
+      const parsed = JSON.parse(req.input) as { origins: unknown[] };
+      observedBatchSizes.push(parsed.origins.length);
+      // Simulate a model that truncates whenever more than 2 origins are sent in a single S1 prompt.
+      if (parsed.origins.length > 2) {
         return {
           reported: fixtureModel,
           text: "",
@@ -317,14 +314,14 @@ test("S2/S3 lifts the old 56k char wall and reactively compacts oversized matter
   const originsKept = new Set(compacted.payload.facts.map((f) => manyObs[f.n - 1]!.original.origin));
   assert.equal(originsKept.size, 4);
 
-  // End-to-end: test S2 analyzeRequest reactive shrink when small model overflows
+  // End-to-end: test S2 consolidated reasoning reactive shrink when small model overflows
   const analyzeInputSizes: number[] = [];
   const tightContextService: Services = {
     ...h.service,
     async infer(req, signal) {
       if (req.stage === "S2") {
-        const parsed = JSON.parse(req.input) as { facts?: unknown[] };
-        if (Array.isArray(parsed.facts)) {
+        const parsed = JSON.parse(req.input) as { documents?: unknown[] };
+        if (Array.isArray(parsed.documents)) {
           analyzeInputSizes.push(req.input.length);
           if (analyzeInputSizes.length === 1) {
             throw new Error("本次输入超出所选模型上下文上限");
@@ -338,110 +335,8 @@ test("S2/S3 lifts the old 56k char wall and reactively compacts oversized matter
   assert.equal(runResult.status, "completed", JSON.stringify(runResult.issues));
   assert.ok(
     analyzeInputSizes.length >= 2 && analyzeInputSizes[1]! < analyzeInputSizes[0]!,
-    `Expected S2 analyzeRequest to shrink reactively, saw: ${JSON.stringify(analyzeInputSizes)}`
+    `Expected S2 reasoning payload to shrink reactively, saw: ${JSON.stringify(analyzeInputSizes)}`
   );
-});
-
-test("S2 memory authoring (completeParagraphs) adaptively splits multi-unit batches on truncation or context overflow", async () => {
-  const proof = new Map<string, StoredClaim>();
-  const originals = new Map();
-  const parts: LibraryDraft["parts"] = [];
-  for (let i = 1; i <= 4; i += 1) {
-    const refId = `ref-${i}`;
-    const originId = `orig-${i}`;
-    const quote = `2026年四季度分项${i}仅在满足验收条件并且财务复核通过时才拨付${i * 10}万元，除非另行通知。`;
-    originals.set(originId, {
-      id: originId,
-      source: workspace.source,
-      object: `p${i}.md`,
-      origin: originId,
-      version: "v1",
-      locator: `p${i}.md`,
-      title: `p${i}.md`,
-      when: `2026-12-0${i}T04:00:00.000Z`,
-      actor: "tester",
-      text: quote,
-      collected: "2026-12-08T04:00:00.000Z",
-      account: workspace.account,
-      domain: "work",
-      category: "workspace",
-    });
-    proof.set(refId, {
-      authority: workspace.source,
-      physical: workspace.source,
-      label: {
-        id: `rec-${i}`,
-        domain: "work",
-        group: "运营组",
-        topic: `专案${i}`,
-        period: "2026年四季度",
-      },
-      evidence: {
-        id: refId,
-        source: workspace.source,
-        locator: `p${i}.md`,
-        version: "v1",
-        origin: originId,
-        when: `2026-12-0${i}T04:00:00.000Z`,
-        actor: "tester",
-        title: `p${i}.md`,
-        quote,
-        start: 0,
-        end: quote.length,
-        positions: [`p${i}.md`],
-        type: "fact",
-        subject: `分项${i}`,
-        attribute: "拨付条件",
-        value: `${i * 10}万元`,
-        effective: "",
-      },
-    });
-    parts.push({
-      key: `part-${i}`,
-      topic: `专案${i}`,
-      period: "2026年四季度",
-      refs: [{ record: `rec-${i}`, ref: refId }],
-      text: "",
-      needsSynthesis: true,
-    });
-  }
-  const draft: LibraryDraft = {
-    slot: "slot-split",
-    title: "测试分批",
-    role: "matter",
-    priority: 1,
-    parts,
-  };
-
-  const unitCounts: number[] = [];
-  await completeParagraphs(
-    [draft],
-    workspace,
-    proof,
-    [workspace],
-    async (_name, request, verify, _guard, splittable) => {
-      const parsed = JSON.parse(request.input) as {
-        units: Array<{ unit: number; facts: Array<{ topic: string; value: string }> }>;
-      };
-      unitCounts.push(parsed.units.length);
-      if (parsed.units.length > 2) {
-        assert.equal(splittable, true);
-        throw new Error("模型输出截断，请限制关系数量和摘要篇幅");
-      }
-      return verify({
-        paragraphs: parsed.units.map((u) => ({
-          unit: u.unit,
-          text: `${u.facts[0]!.topic}只有在满足验收条件且财务复核通过的前提下才予以拨付${u.facts[0]!.value}，除非另行通知。`,
-        })),
-      });
-    },
-    () => {},
-    originals
-  );
-
-  assert.deepEqual(unitCounts, [4, 2, 2]);
-  assert.equal(draft.parts.length, 4);
-  assert.ok(draft.parts.every((p) => !p.needsSynthesis && p.text.length > 10));
 });
 
 test("Journal.visibleProgress retains same-scope previousIssues across zero-call manual cancel and backlog helpers gate auto-continuation", async (t) => {
@@ -664,12 +559,12 @@ test("High thoughtLevel streams SSE by default, rejects truncated SSE streams wi
   assert.deepEqual(unlockMaxSeen, [undefined, 32768]);
   assert.equal(unlockedReasoning.text, '{"ok":true}');
 
-  // 4. High thoughtLevel S1 splits 6 rich files into <=2-block batches proactively AND splits 2->1+1 on call timeout
+  // 4. High thoughtLevel S1 splits 6 rich files into <=2-origin batches proactively AND splits 2->1+1 on call timeout
   const h = setUp(t, [workspace]);
   const sixDocs = Array.from({ length: 6 }, (_, i) =>
     original(
       `运营组 2026年四季度 华东高思考专项。第${i + 1}号排查记录：` +
-        `场地与管网方案背景补充说明。`.repeat(24) +
+        `场地与管网方案背景补充说明。`.repeat(220) +
         `分项${i + 1}预算测算为${(i + 1) * 10}万元。`,
       `h${i + 1}.md`
     )
@@ -692,9 +587,9 @@ test("High thoughtLevel streams SSE by default, rejects truncated SSE streams wi
       ...h.service,
       async infer(req, signal) {
         if (req.stage === "S1") {
-          const parsed = JSON.parse(req.input) as { blocks: unknown[] };
-          highBatchSizes.push(parsed.blocks.length);
-          if (!timedOutOnce && parsed.blocks.length === 2) {
+          const parsed = JSON.parse(req.input) as { origins: unknown[] };
+          highBatchSizes.push(parsed.origins.length);
+          if (!timedOutOnce && parsed.origins.length === 2) {
             timedOutOnce = true;
             throw new Error("模型单次响应超时，已保留当前断点");
           }
@@ -705,10 +600,11 @@ test("High thoughtLevel streams SSE by default, rejects truncated SSE streams wi
     new AbortController().signal
   ).execute();
   assert.equal(highRes.status, "completed", JSON.stringify(highRes.issues));
-  assert.equal(h.journal.coverage()[0]?.processed, 6);
+  assert.equal(h.journal.coverage()[0]?.processed, h.journal.coverage()[0]?.blocks);
+  assert.ok((h.journal.coverage()[0]?.blocks ?? 0) >= 6);
   assert.ok(
     highBatchSizes.every((n) => n <= 2),
-    `Expected <=2 blocks for high thinking: ${highBatchSizes}`
+    `Expected <=2 origins for high thinking: ${highBatchSizes}`
   );
   assert.ok(highBatchSizes.includes(1), `Expected 2->1+1 split after timeout: ${highBatchSizes}`);
 });

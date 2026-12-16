@@ -493,7 +493,9 @@ test("P0-13 & P0-19: sourceRead isolates non-target gaps while failing closed on
         return {
           reported: fixtureModel,
           text: JSON.stringify({
-            results: [{ block: 1, status: "irrelevant", reason: "无需归纳", claims: [] }],
+            documents: [],
+            matters: [],
+            ignoredOrigins: [{ originId: "O1", reason: "无需归纳" }],
           }),
         };
       },

@@ -207,12 +207,18 @@ test("F fixed model parameters, missed actions, failed ordinary group and mixed 
         assert.deepEqual(route, input.plan.models[expected]);
         assert.deepEqual(route, selectModel(input.plan, group, req.stage));
         const answer = await model.infer(day, i, route, req, signal);
-        if (group === "ordinary" && req.stage === "S3") {
+        if (group === "ordinary" && req.stage === "S2") {
+          const parsed = JSON.parse(answer.text) as {
+            matters?: Array<Record<string, unknown>>;
+          };
           answer.text = JSON.stringify({
-            ...JSON.parse(answer.text),
-            actions: [],
-            conclusion: "待核",
-            reasons: ["待核"],
+            ...parsed,
+            matters: (parsed.matters ?? []).map((m) => ({
+              ...m,
+              proposals: [],
+              conclusion: "待核",
+              unknowns: ["待核"],
+            })),
           });
         }
         return answer;

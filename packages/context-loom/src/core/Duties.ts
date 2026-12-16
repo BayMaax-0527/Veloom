@@ -3,16 +3,7 @@ import type { CoreDocument, CoreProposal, DocumentReference } from "../../../sha
 import { check, hash, key, originalKey, unique, type StoredOriginal } from "./Contracts.js";
 import type { CoreDatabase } from "./Database.js";
 import { markDisclosures } from "./Disclosure.js";
-import {
-  allowedCommitmentResult,
-  dutyGroups,
-  dutyTitle,
-  inactiveAssignment,
-  taskIdentity,
-} from "./DutyIdentity.js";
-import { responsible } from "./Evidence.js";
-import { needsSentCheck, obligation, replied } from "./Obligations.js";
-import type { Analysis, Context } from "./Reasoning.js";
+import { dutyGroups, dutyTitle } from "./DutyIdentity.js";
 import { windowState } from "./WindowAging.js";
 
 export { dutySchema } from "./DutySchema.js";
@@ -100,119 +91,6 @@ export function clearDuties(db: CoreDatabase, contextId: string) {
   db.run("DELETE FROM duties WHERE context=?", contextId);
 }
 
-/** Call under the same grant and source/paragraph guards as S3, before any S4 call.
- * A successful empty judgment retracts prior obligations. A failed S3 must not call this. */
-export function stageDuties(
-  db: CoreDatabase,
-  ctx: Context,
-  basis: string,
-  proposals: readonly CoreProposal[],
-  summary: Analysis
-) {
-  check(db.sql.isTransaction && basis, "待办须在有依据的事务中登记");
-  const { matter: m } = ctx;
-  if (!proposals.length) return clearDuties(db, m.id);
-  const domain = m.facts[0].original.domain;
-  const evidence = m.facts.map((f) => f.view);
-  const all = new Set(evidence.map((f) => f.id));
-  const tasks = dutyGroups(proposals).map((group) => duty(m.id, domain, group, evidence));
-  const auth = db.auth;
-  check(
-    m.facts.every(
-      ({ original: o }) =>
-        o.domain === domain &&
-        !auth.selection.paused?.includes(o.source) &&
-        auth.bindings.some(
-          (b) =>
-            b.domain === domain &&
-            b.source === o.source &&
-            b.category === o.category &&
-            !b.localOnly &&
-            b.account === o.account
-        )
-    ),
-    "待办来源不在当前授权范围"
-  );
-  check(
-    auth.selection.name === ctx.me.name &&
-      !!ctx.me.name &&
-      proposals.every(
-        (p) =>
-          p.state === "pending" &&
-          !p.body &&
-          !p.edited &&
-          p.refs.length &&
-          p.refs.every((ref) => all.has(ref)) &&
-          m.facts.some(
-            (f) =>
-              p.refs.includes(f.view.id) &&
-              responsible(f, ctx.me) &&
-              !inactiveAssignment(ctx, f) &&
-              allowedCommitmentResult(f, p.kind, p.target || p.targetRef, p.artifact) &&
-              !needsSentCheck(ctx, f) &&
-              !replied(m, f) &&
-              obligation(f) === p.request &&
-              taskIdentity(ctx, f) === p.taskId
-          )
-      ),
-    "待办与本次责任或依据不一致"
-  );
-  removeExcept(
-    db,
-    m.id,
-    tasks.map((t) => t.id)
-  );
-  for (const task of tasks) {
-    const saved = db.run(
-      `INSERT INTO duties(id,context,basis,phase,data) VALUES(?,?,?,'staged',?)
-      ON CONFLICT(id) DO UPDATE SET basis=excluded.basis,phase=excluded.phase,data=excluded.data
-      WHERE duties.context=excluded.context`,
-      task.id,
-      m.id,
-      basis,
-      JSON.stringify(task)
-    );
-    check(saved.changes === 1, "责任与原判断范围不一致");
-  }
-  const revision = Number(db.sql.prepare("SELECT revision FROM matters WHERE id=?").get(m.id)?.revision ?? 0);
-  // One temporary, data-only reading per context. No model output body, choices,
-  // file path for dispatch, target reference, delivery material or approval.
-  const doc: CoreDocument = {
-    id: m.id,
-    group: m.group,
-    topic: m.topic,
-    period: m.period,
-    domain,
-    revision: revision + 1,
-    title: [m.group, m.period, m.topic].filter(Boolean).join(" · "),
-    body: summary.summary,
-    createdAt: ctx.at,
-    note: "待办已保存，预览尚未完成",
-    status: "current",
-    pendingStage: "S4",
-    author: "model",
-    evidence,
-    documentRefs: ctx.documentRefs,
-    links: summary.links,
-    conclusion: summary.summary,
-    unknowns: summary.unknowns,
-    decisions: [],
-    reasons: [],
-    proposals: [],
-  };
-  db.run(
-    `INSERT INTO duty_queue(context,basis,scope,generation,revision,data) VALUES(?,?,?,?,?,?)
-    ON CONFLICT(context) DO UPDATE SET basis=excluded.basis,scope=excluded.scope,
-    generation=excluded.generation,revision=excluded.revision,data=excluded.data`,
-    m.id,
-    basis,
-    auth.revision,
-    db.meta<number>("generation"),
-    revision,
-    JSON.stringify(doc)
-  );
-}
-
 const output = (p: CoreProposal) =>
   p.kind !== "decision" &&
   p.kind !== "todo" &&
@@ -280,6 +158,58 @@ export function publishDuties(db: CoreDatabase, doc: CoreDocument, basis: string
       JSON.stringify(task),
       task.id,
       doc.id
+    );
+    ids.push(task.id);
+    const outputs = group.filter(output);
+    db.run(
+      "DELETE FROM duty_outputs WHERE duty=? AND id NOT IN (SELECT value FROM json_each(?))",
+      task.id,
+      JSON.stringify(outputs.map((p) => p.id))
+    );
+    for (const p of outputs) storeOutput(db, p, task.id);
+  }
+  removeExcept(db, doc.id, ids);
+  db.run("DELETE FROM duty_queue WHERE context=?", doc.id);
+}
+
+/**
+ * LLM-Native duty registration: enforces real authorization, domain isolation, and
+ * evidence-reference integrity inside a single transaction without brittle name regexes.
+ */
+export function syncNativeDuties(db: CoreDatabase, doc: CoreDocument, basis: string) {
+  check(db.sql.isTransaction && basis, "待办与成果必须在有效事务中登记");
+  if (doc.status !== "current") return clearDuties(db, doc.id);
+  const auth = db.auth;
+  const paused = new Set(auth.selection.paused);
+  const allowedSources = new Set(
+    auth.bindings
+      .filter((b) => b.domain === doc.domain && !b.localOnly && !paused.has(b.source))
+      .map((b) => b.source)
+  );
+  const evById = new Map(doc.evidence.map((e) => [e.id, e]));
+  const eligible = doc.proposals.filter(
+    (p) =>
+      p.taskId &&
+      p.request &&
+      p.state !== "changed" &&
+      p.refs.length > 0 &&
+      p.refs.every((r) => {
+        const ev = evById.get(r);
+        return Boolean(ev && allowedSources.has(ev.source));
+      })
+  );
+  if (!eligible.length) return clearDuties(db, doc.id);
+  const ids: string[] = [];
+  for (const group of dutyGroups(eligible)) {
+    const task = duty(doc.id, doc.domain, group, doc.evidence);
+    db.run(
+      `INSERT INTO duties(id,context,basis,phase,data) VALUES(?,?,?,'current',?)
+      ON CONFLICT(id) DO UPDATE SET basis=excluded.basis,phase='current',data=excluded.data
+      WHERE duties.context=excluded.context`,
+      task.id,
+      doc.id,
+      basis,
+      JSON.stringify(task)
     );
     ids.push(task.id);
     const outputs = group.filter(output);

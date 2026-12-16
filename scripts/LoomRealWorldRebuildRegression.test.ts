@@ -31,7 +31,6 @@ import { checkDeliveryAccess, fileTarget } from "../packages/context-loom/src/co
 import { pendingSubmission } from "../packages/context-loom/src/core/DeliveryCondition.js";
 import { directHandover, routineIntent } from "../packages/context-loom/src/core/OwnerIntent.js";
 import { matchesOwnerKey, ownerKey } from "../packages/context-loom/src/core/MemoryStore.js";
-import { observedChanges } from "../packages/context-loom/src/core/Awareness.js";
 import { DEFAULT_APP_PREFERENCES } from "../packages/config-store/src/StoreHelpers.js";
 import type { ApiProviderProfile, PluginManifest, ProviderInfo } from "../packages/shared/src/Types.js";
 
@@ -594,7 +593,7 @@ console.log(JSON.stringify({ ok: true, data: { messageId: "msg-9988", sentArgs: 
   assert.ok(outcome.result);
 });
 
-test("Stage 4A: de-regexed Awareness and OwnerIntent handle natural English and multi-clause Chinese cleanly", () => {
+test("Stage 4A: OwnerIntent handles natural English and multi-clause Chinese cleanly", () => {
   // Direct English routine opt-out
   const enIntent = routineIntent(
     [
@@ -626,85 +625,4 @@ test("Stage 4A: de-regexed Awareness and OwnerIntent handle natural English and 
     false
   ); // extra unrecognized clause still safely fails closed
   assert.equal(directHandover("去年已经移交给李四，我只负责重大决策，日常工作不用提醒我", "测试项目"), true);
-
-  // LLM-nominated English risk accepted by Awareness without Chinese trigger crutches
-  const quote = "Vendor API quota is nearing exhaustion before Friday launch.";
-  const orig = {
-    id: "orig-en",
-    source: "mcp:m1",
-    category: "mcp",
-    account: "ops",
-    domain: "work",
-    object: "1",
-    origin: "orig-en",
-    version: "v1",
-    title: "Ops Alert",
-    actor: "bot",
-    locator: "alert#1",
-    text: quote,
-    when: "2026-12-13T00:00:00.000Z",
-    collected: "2026-12-13T00:00:00.000Z",
-  } as never;
-  const view = {
-    id: "ev-1",
-    source: "mcp:m1",
-    locator: "alert#1",
-    version: "v1",
-    origin: "orig-en",
-    when: "2026-12-13T00:00:00.000Z",
-    actor: "bot",
-    title: "Ops Alert",
-    quote,
-    start: 0,
-    end: quote.length,
-    positions: ["alert#1"],
-    type: "fact",
-    subject: "Vendor API",
-    attribute: "quota",
-    value: "nearing exhaustion",
-    effective: "",
-  };
-  const ctx = {
-    matter: {
-      id: "m1",
-      domain: "work",
-      group: "Platform",
-      topic: "Launch",
-      period: "2026-12",
-      facts: [
-        {
-          original: orig,
-          claim: {
-            kind: "fact",
-            topic: "Launch",
-            group: "Platform",
-            period: "2026-12",
-            subject: "Vendor API",
-            attribute: "quota",
-            value: "nearing exhaustion",
-            effective: "",
-            quote,
-            start: 0,
-            end: quote.length,
-          },
-          view,
-          alternatives: [],
-        },
-      ],
-    },
-    me: { name: "Alex", role: "Lead", projectIds: [], mailIds: [], captures: false, rules: "" },
-    decisions: [],
-    rulings: [],
-    notes: [],
-    at: "2026-12-14T00:00:00.000Z",
-    coverage: [],
-  } as never;
-  const insights = observedChanges(
-    ctx,
-    { summary: "", support: [], links: [], unknowns: [], calculations: [] },
-    [{ kind: "risk", ref: 1, excerpt: quote }]
-  );
-  assert.equal(insights.length, 1);
-  assert.equal(insights[0].kind, "risk");
-  assert.equal(insights[0].note, quote);
 });

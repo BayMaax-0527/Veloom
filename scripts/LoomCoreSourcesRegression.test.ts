@@ -50,16 +50,13 @@ async function list(stream: AsyncIterable<ReadPage>) {
 }
 function irrelevant(req: Request) {
   assert.equal(req.stage, "S1");
-  const { blocks } = JSON.parse(req.input);
+  const { origins } = JSON.parse(req.input) as { origins: Array<{ id: string }> };
   return {
     reported: fixtureModel,
     text: JSON.stringify({
-      results: blocks.map((b: { block: number }) => ({
-        block: b.block,
-        status: "irrelevant",
-        reason: "无业务信息",
-        claims: [],
-      })),
+      documents: [],
+      matters: [],
+      ignoredOrigins: origins.map((o) => ({ originId: o.id, reason: "无业务信息" })),
     }),
   };
 }
@@ -87,13 +84,13 @@ test("T7 project crosses multiple runs, restart, no-op, same size and mtime chan
   const first = await h.run(services);
   assert.equal(first.status, "partial");
   assert.ok(first.issues.some((x) => x.includes("分页")));
-  assert.equal(first.calls.length, 20);
+  assert.equal(first.calls.length, 15);
   assert.equal(seen.length, 240);
   const [progress] = h.journal.coverage();
   assert.equal(progress.status, "partial");
   assert.ok(progress.next && progress.fingerprint);
   assert.equal(progress.received, 240);
-  assert.equal(progress.processed, 160);
+  assert.equal(progress.processed, 240);
   h.db.close();
   const db = new CoreDatabase(h.root);
   t.after(() => db.close());
