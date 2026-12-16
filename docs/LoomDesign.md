@@ -128,8 +128,8 @@
 | **10** | 总量控制与整理 | 主动增改同主题原篇、保留人工编辑段落并清理已删原件的陈旧模型段落；后台记忆仅入 SQLite。 | `LibraryRetention.ts`、`NativeStore.ts` |
 | **11** | 价值分层存留 | 按长期价值、有效期与原件可恢复性存留；保护规律、分母、反证、人工修改、规则与未结责任。 | `LibraryRetention.ts`、`LibraryStorage.ts` |
 | **12** | 旧记忆定向复查 | 旧记忆影响当前判断时，按唯一位置、权限与版本回查；核回引文标注原期次，不沿用旧批准。 | `Lookback.ts`、`CoreLookback.ts` |
-| **13** | 偏好与方法复用 | 学习稳定的结构偏好与复核方法，区分长期原则、临时妥协与反例；跨期复用先核场景。 | `MemoryMethods.ts`、`NativeReasoning.ts` |
-| **14** | 零压力求证 | 可选求证不建待办、不催促、不加角标，用户忽略完全不阻塞后续流程。 | `Brief.ts`、`Obligations.ts` |
+| **13** | 偏好与方法复用 | 学习稳定的结构偏好与复核方法，区分长期原则、临时妥协与反例；跨期复用先核场景。 | `MemoryRecall.ts`、`NativeReasoning.ts` |
+| **14** | 零压力求证 | 可选求证不建待办、不催促、不加角标，用户忽略完全不阻塞后续流程。 | `Brief.ts`、`NativeReasoning.ts` |
 | **15** | 敏感信息提示 | 敏感来源可进入分析，醒目标注位置与间接识别/披露风险，风险提示绝不混入正文。 | `DeliveryMaterial.ts`、`CoreOverview.ts` |
 | **16** | 对话按需介入 | 普通对话默认不接入脉络；按段落/事项显式授权引用并钉扎模型实例，简单工作不启额外模型。 | `MatterAttachment.ts`、`MainTurnExecution.ts` |
 | **17** | 想法自然淡出 | 无新依据且无长期关联的未成熟想法约 90 天淡出，改写或重放不续期。 | `MemoryRetention.ts` |
@@ -156,9 +156,9 @@
 | **38** | 备份与主动恢复 | 退役旧内核数据；主动恢复备份还原全部已保存记忆且无需重连原来源，不恢复凭据与审批。 | `Snapshot.ts`、`BackupArchive.ts` |
 | **39** | 内置编辑、差异与导出 | 记忆文档在 Veloom 内直接编辑、版本对照与显式导出；星图与依据可精准定位原段。 | `LoomWorkbenchV2View.tsx`、`CoreExport.ts` |
 | **40** | 纠正限定对象与可撤销 | 单句纠正仅作用于唯一对应对象，撤销不影响后续独立变化。 | `LibraryCorrections.ts` |
-| **41** | 事实与意愿分离 | 客观事实与个人意愿分开记录，绝不以冲突次数自动授权 AI 覆写用户手改。 | `LibraryEdits.ts`、`OwnerIntent.ts` |
+| **41** | 事实与意愿分离 | 客观事实与个人意愿分开记录，绝不以冲突次数自动授权 AI 覆写用户手改。 | `LibraryEdits.ts`、`MemoryRecall.ts` |
 | **42** | 动态优先级无硬上限 | 按真实截止日与重要性排序，高优超过 5 条不截断，普通动态允许零行动。 | `DutyTiming.ts`、`NativeReasoning.ts` |
-| **43** | 证据变则建议撤 | 已答复或已补交后自动撤下重复建议，手工待办不受影响；退回重交重新立项。 | `Obligations.ts`、`Tasks.ts` |
+| **43** | 证据变则建议撤 | 已答复或已补交后自动撤下重复建议，手工待办不受影响；退回重交重新立项。 | `NativeReasoning.ts`、`Tasks.ts` |
 | **44** | 纠错与事后变化分离 | 区分"原值即错（纠错）"与"事后新变（修订）"，前者按更正值复算，后者保留原时点并按实发版本追查影响。 | `NativeReasoning.ts`、`DeliveryImpact.ts` |
 | **45** | 受控偏好不盲学 | 同场景应用经采用验证的稳定偏好，反例、换岗或停用即时阻断；仅改职级不抹除姓名未变的既有记忆。 | `Memory.ts`、`NativeReasoning.ts` |
 | **46** | 协作人画像克制 | 协作对象仅维护关键职责与适用范围，不建群成员流水账。 | `NativeSynthesis.ts`、`LibraryCatalog.ts` |

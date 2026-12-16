@@ -108,6 +108,8 @@ export interface SourceCoverage {
   retained?: boolean;
   fingerprint?: string;
   next?: string;
+  clearedAt?: string;
+  clearedSkipped?: number;
 }
 export interface EvidenceView {
   id: string;
@@ -347,6 +349,7 @@ export interface LoomCoreBridge extends LoomDeliveryBridge {
   ): Promise<import("./LoomExport.js").ExportResult>;
   arrange(input: import("./LoomBrief.js").BriefCommand): Promise<import("./LoomBrief.js").BriefReply>;
   clearSource(source: string, revision: number): Promise<{ cleared: boolean; matters: number }>;
+  resetSourceClear(source: string, revision: number): Promise<{ reset: boolean }>;
   remember(input: import("./LoomMemoryTypes.js").MemoryInput): Promise<void>;
   overview(): Promise<CoreState>;
   setEnabled(enabled: boolean): Promise<void>;

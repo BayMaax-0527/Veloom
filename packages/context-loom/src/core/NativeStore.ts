@@ -58,6 +58,17 @@ function normalizeTopicKey(topic: string): string {
   return topic.trim().toLowerCase().replace(/\s+/g, " ");
 }
 
+function replacePromptRefs(text: string, paragraphMap: ReadonlyMap<string, ParagraphBinding>): string {
+  if (!text || !text.includes(":P")) return text.trim();
+  return text
+    .replace(/\bD\d+:P\d+\b/g, (token) => {
+      const bound = paragraphMap.get(token);
+      return bound ? `「${bound.doc.title}」` : "";
+    })
+    .replace(/[ \t]{2,}/g, " ")
+    .trim();
+}
+
 export function loadExistingDocDigests(
   db: CoreDatabase,
   scope: string,
@@ -520,13 +531,18 @@ export function commitReasoningResult(
         const leftRef = bindingFirstRef.get(l.left);
         const rightRef = bindingFirstRef.get(l.right);
         if (leftRef && rightRef && leftRef !== rightRef) {
-          links.push({ left: leftRef, right: rightRef, relation: l.relation, why: l.why });
+          links.push({
+            left: leftRef,
+            right: rightRef,
+            relation: l.relation,
+            why: replacePromptRefs(l.why, paragraphMap),
+          });
         }
       }
 
       const insights: CoreInsight[] = mOut.insights.map((ins) => ({
         kind: ins.kind,
-        note: ins.note,
+        note: replacePromptRefs(ins.note, paragraphMap),
         refs: unique(
           ins.paragraphIds.map((pid) => bindingFirstRef.get(pid)).filter((r): r is string => Boolean(r))
         ),
@@ -631,21 +647,25 @@ export function commitReasoningResult(
             : pOut.body;
         const hasPreviewBody =
           pOut.kind !== "todo" && pOut.kind !== "decision" && formattedBody.trim().length > 0;
+        const propPrivacyRisk = (pOut.privacyRisk || pOut.risk).trim();
         const candidate: CoreProposal = {
           id: propId,
           taskId,
           request: requestKey,
           kind: pOut.kind,
-          title: pOut.title.trim(),
-          why: pOut.why.trim(),
+          title: replacePromptRefs(pOut.title, paragraphMap),
+          why: replacePromptRefs(pOut.why, paragraphMap),
           due: pOut.due.trim(),
           priority: pOut.priority,
           refs: finalRefs,
           documentRefs: pDocRefs.length > 0 ? pDocRefs : documentRefs.slice(0, 3),
-          options: pOut.options.map((o) => ({ text: o.text.trim(), impact: o.impact.trim() })),
+          options: pOut.options.map((o) => ({
+            text: replacePromptRefs(o.text, paragraphMap),
+            impact: replacePromptRefs(o.impact, paragraphMap),
+          })),
           target: targetLabel,
           ...(targetRef ? { targetRef } : {}),
-          risk: pOut.risk.trim(),
+          risk: propPrivacyRisk,
           body: hasPreviewBody ? formattedBody : "",
           edited: false,
           state: hasPreviewBody ? "preview" : "pending",
@@ -672,10 +692,15 @@ export function commitReasoningResult(
         reserved.add(id);
         sections.push({ id, text, refs, human: false });
       };
+      const cleanSummary = replacePromptRefs(mOut.summary, paragraphMap);
+      const cleanUnknowns = mOut.unknowns.map((u) => replacePromptRefs(u, paragraphMap)).filter(Boolean);
+      const cleanConclusion = replacePromptRefs(mOut.conclusion || mOut.summary, paragraphMap).slice(0, 1200);
+      const matterPrivacyRisk = (mOut.privacyRisk || mOut.risk).trim();
+
       const allEvIds = evidence.map((e) => e.id);
-      pushSection("summary", "## 当前情况\n" + mOut.summary.trim(), allEvIds);
-      if (mOut.unknowns.length > 0) {
-        pushSection("open", "## 仍需留意\n" + mOut.unknowns.join("\n"), allEvIds);
+      pushSection("summary", "## 当前情况\n" + cleanSummary, allEvIds);
+      if (cleanUnknowns.length > 0) {
+        pushSection("open", "## 仍需留意\n" + cleanUnknowns.join("\n"), allEvIds);
       }
       if (humanSections.length > 0) {
         pushSection("notes", "## 本人原文", []);
@@ -690,7 +715,10 @@ export function commitReasoningResult(
       const doc: CoreDocument = {
         id: matterId,
         revision: nextRevNum,
-        title: editableRev && humanSections.length > 0 ? editableRev.title : mOut.title.trim(),
+        title:
+          editableRev && humanSections.length > 0
+            ? editableRev.title
+            : replacePromptRefs(mOut.title, paragraphMap),
         body,
         topic: mOut.topic.trim(),
         group: mOut.group.trim(),
@@ -706,9 +734,9 @@ export function commitReasoningResult(
         evidence,
         links,
         ...(insights.length ? { insights } : {}),
-        ...(mOut.risk.trim() ? { risk: mOut.risk.trim() } : {}),
-        conclusion: (mOut.conclusion.trim() || mOut.summary.trim()).slice(0, 1200),
-        unknowns: mOut.unknowns,
+        ...(matterPrivacyRisk ? { risk: matterPrivacyRisk } : {}),
+        conclusion: cleanConclusion,
+        unknowns: cleanUnknowns,
         reasons: [],
         decisions: priorDoc?.decisions ?? [],
         proposals,

@@ -119,17 +119,7 @@ export function storage(db: CoreDatabase) {
 }
 
 function activityKey(facts: EvidenceView[]) {
-  const tasks = facts
-    .filter((e) => e.type === "request")
-    .flatMap((e) => {
-      const parts: string[] = [];
-      if (/回复|答复|回函|回邮/.test(e.quote)) parts.push("reply");
-      if (/审阅|复核|审批|签发|审查/.test(e.quote)) parts.push("review");
-      if (/调整|修订|修改|更改/.test(e.quote)) parts.push("edit");
-      if (/提交|上报|上传|交付/.test(e.quote)) parts.push("submit");
-      return parts.length ? parts : ["other"];
-    });
-  return key(unique(tasks).sort());
+  return key(unique(facts.map((e) => e.type)).sort());
 }
 
 function describe(
@@ -259,19 +249,19 @@ export function sameScope(item: Entry, target: Scene) {
 
 function periodRange(period: string): [number, number] | undefined {
   const s = normalize(period);
-  const match = s.match(/^(\d{4})(?:年|[-/])?(.*)$/);
+  const match = s.match(/^(\d{4})[-/]?(.*)$/);
   if (!match) return;
   const start = Number(match[1]) * 12;
-  const tail = match[2].replace(/^第/, "");
-  if (!tail || tail === "度") return [start, start + 11];
-  const quarter = tail.match(/^(?:q([1-4])|([一二三四1-4])季度?)$/);
+  const tail = match[2];
+  if (!tail) return [start, start + 11];
+  const quarter = tail.match(/^q([1-4])$/);
   if (quarter) {
-    const q = quarter[1] ?? quarter[2];
-    const n = Number(q) || "一二三四".indexOf(q) + 1;
+    const n = Number(quarter[1]);
     return [start + (n - 1) * 3, start + n * 3 - 1];
   }
-  if (/^[上下]半年$/.test(tail)) return tail[0] === "上" ? [start, start + 5] : [start + 6, start + 11];
-  const month = tail.match(/^(0?[1-9]|1[012])月?$/);
+  const half = tail.match(/^h([12])$/);
+  if (half) return half[1] === "1" ? [start, start + 5] : [start + 6, start + 11];
+  const month = tail.match(/^(0?[1-9]|1[012])$/);
   if (month) return [start + Number(month[1]) - 1, start + Number(month[1]) - 1];
 }
 

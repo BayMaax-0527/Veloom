@@ -4,7 +4,6 @@ import type { CoreEdit } from "../../../shared/src/LoomCoreTypes.js";
 import { check, hash, key, requireItem } from "./Contracts.js";
 import type { Journal } from "./Journal.js";
 import { invalidateContexts, invalidatedBy } from "./LibraryLinks.js";
-import { noteDependents } from "./LibraryUnderstanding.js";
 import {
   asRevision,
   content,
@@ -105,8 +104,7 @@ export function editDocument(journal: Journal, edit: CoreEdit, affected?: Set<st
     );
     const current = loadParts(db, update.v);
     recordPromises(db, id, sections, current, update.changes, update.v.createdAt, !!restored);
-    const extra = current.filter((p) => update.changes.has(p.id) && p.human && !p.refs.length);
-    const impacted = [...invalidatedBy(db, h.id, update.changes), ...noteDependents(db, h.id, extra)];
+    const impacted = invalidatedBy(db, h.id, update.changes);
     invalidateContexts(journal, impacted, true);
     if (affected) for (const context of impacted) affected.add(context);
     db.run("INSERT INTO library_requests VALUES(?,?,?,?)", edit.requestId, digest, h.id, update.v.revision);

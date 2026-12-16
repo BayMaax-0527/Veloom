@@ -1,7 +1,6 @@
 import type { CoreDocument, SourceCoverage } from "../../../shared/src/LoomCoreTypes.js";
 import { check, date, hash, iso, type StoredOriginal } from "./Contracts.js";
 import type { CoreDatabase } from "./Database.js";
-import { deadlineBasis, pruneDeadlineReviews } from "./DeadlineReview.js";
 
 export const dayMs = 86400000;
 const span = 30 * dayMs;
@@ -98,7 +97,7 @@ export function ageWindow(db: CoreDatabase, generation: number, until: string) {
   check(db.sql.isTransaction, "时窗更新须与本轮启动同时提交");
   const at = date(until);
   const oldest = at - span;
-  pruneDeadlineReviews(db, until);
+  db.run("DELETE FROM meta WHERE id GLOB 'deadlineReview:*'");
   if (!db.sql.prepare("SELECT 1 FROM originals WHERE occurred<? LIMIT 1").get(oldest)) return;
   recordRetirements(db, at);
   const due = db.items<CoreDocument>(
@@ -109,8 +108,7 @@ export function ageWindow(db: CoreDatabase, generation: number, until: string) {
   for (const doc of due) {
     const status = windowState(doc, at);
     if (status === "current") continue;
-    const basis = status === "history" ? deadlineBasis(db, doc, until) : "";
-    db.run("UPDATE matters SET state=?,basis=? WHERE id=?", status, basis, doc.id);
+    db.run("UPDATE matters SET state=?,basis='' WHERE id=?", status, doc.id);
     db.run(
       "DELETE FROM work WHERE subject=? OR (stage='S4' AND subject IN (SELECT value FROM json_each(?)))",
       doc.id,

@@ -37,6 +37,7 @@ export type ClearImpact = {
 export interface ForgetWire {
   impact(sources: string[], revision: number, saveTo?: string, expectedSeal?: string): Promise<ClearImpact>;
   forget(authorization: Authorization, impact: ClearImpact): Promise<void>;
+  resetClear(source: string, revision: number): Promise<void>;
 }
 
 const prefix = "clear:v1:";
@@ -277,6 +278,35 @@ function saveWatermark(db: CoreDatabase, bindings: Binding[], now: number) {
     db.set("taskClearedAt:" + clearIdentity(first), at);
   if (first.category === "capture") db.set("captureClearedAt", at);
   db.set(prefix + clearIdentity(first), next);
+}
+
+export function clearWatermarkAt(db: CoreDatabase, b: Binding): number | undefined {
+  const saved = watermark(db, b);
+  if (saved?.at) return saved.at;
+  const legacy = db.get<number>(
+    "SELECT value AS data FROM meta WHERE id=?",
+    "forget:" + key(b.source, b.fingerprint)
+  );
+  return typeof legacy === "number" && Number.isFinite(legacy) ? legacy : undefined;
+}
+
+export function resetClearWatermark(db: CoreDatabase, source: string, revision: number) {
+  db.tx(() => {
+    const auth = db.auth;
+    check(auth.revision === revision, "该来源的授权已改变，请刷新后再试");
+    const target = auth.bindings.find((b) => b.source === source);
+    check(target, "该来源尚未授权，无法重置清除记录");
+    const cid = clearIdentity(target);
+    const matched = auth.bindings.filter((b) => clearIdentity(b) === cid);
+    db.run("DELETE FROM meta WHERE id=?", prefix + cid);
+    db.run("DELETE FROM meta WHERE id=?", recentCalendar + cid);
+    db.run("DELETE FROM meta WHERE id=?", "taskClearedAt:" + cid);
+    for (const b of matched) {
+      db.run("DELETE FROM meta WHERE id=?", "forget:" + key(b.source, b.fingerprint));
+      if (b.category === "capture") db.run("DELETE FROM meta WHERE id=?", "captureClearedAt");
+      db.run("DELETE FROM coverage WHERE id=?", b.source);
+    }
+  });
 }
 
 /** One lookup per input page. A binding's authorization fingerprint is deliberately

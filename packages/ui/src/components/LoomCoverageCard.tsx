@@ -1,8 +1,9 @@
 import type React from "react";
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { RefreshCw } from "lucide-react";
 import type { CoreState, SourceCoverage } from "../../../shared/src/LoomCoreTypes.js";
 import { formatUserFacingLoomIssue } from "../../../shared/src/LoomIssueFormatter.js";
+import { getVeloomClient } from "../services/VeloomClient.js";
 import { hasSourceGap } from "./CoreOverview.js";
 import { shortTime } from "./LoomStarMapCanvas.js";
 
@@ -22,6 +23,27 @@ export interface LoomCoverageCardProps {
 
 export function LoomCoverageCard({ state, retry, children }: LoomCoverageCardProps) {
   const { coverage, progress, options, library } = state;
+  const [resettingSource, setResettingSource] = useState<string | null>(null);
+  const [resetError, setResetError] = useState("");
+
+  async function handleResetClear(source: string) {
+    if (resettingSource) return;
+    const api = getVeloomClient().loom2?.core;
+    if (!api?.resetSourceClear) return;
+    setResettingSource(source);
+    setResetError("");
+    try {
+      const res = await api.resetSourceClear(source, options.revision);
+      if (res?.reset) {
+        if (retry) retry([source]);
+        else await api.run();
+      }
+    } catch (e) {
+      setResetError(e instanceof Error ? e.message : "未能解除历史跳过限制");
+    } finally {
+      setResettingSource(null);
+    }
+  }
 
   const writtenBySource = useMemo(() => {
     const counts = new Map<string, number>();
@@ -66,8 +88,13 @@ export function LoomCoverageCard({ state, retry, children }: LoomCoverageCardPro
         const writtenCount = writtenBySource.get(c.source) ?? 0;
         const showWritten = library !== undefined && c.category !== "sent";
         const zeroDocRetry = needsSynthesisRetry(c);
+        const skippedByClear = Boolean(c.clearedAt && ((c.clearedSkipped ?? 0) > 0 || c.received === 0));
         const zeroWorkspaceHint =
-          c.category === "workspace" && c.status === "complete" && c.received === 0 && c.gaps.length === 0;
+          !skippedByClear &&
+          c.category === "workspace" &&
+          c.status === "complete" &&
+          c.received === 0 &&
+          c.gaps.length === 0;
         return (
           <div className="lc-source-row" key={c.source}>
             <div className="lc-bar">
@@ -92,6 +119,24 @@ export function LoomCoverageCard({ state, retry, children }: LoomCoverageCardPro
                 已提取 {c.processed} 段内容，但尚未通过校验生成记忆文档，可点击下方按钮重试成文。
               </p>
             )}
+            {skippedByClear && c.clearedAt && (
+              <div className="lc-warn">
+                <p>
+                  {c.clearedSkipped
+                    ? `已按你于 ${shortTime(c.clearedAt)} 执行的清除记录跳过 ${c.clearedSkipped} 条更早的原件（重新勾选来源默认仅纳入清除之后新增或修改的内容）。`
+                    : `你于 ${shortTime(c.clearedAt)} 清除过该来源记录，默认仅纳入此后新增或修改的原件。`}
+                </p>
+                <button
+                  type="button"
+                  className="vl-modal-pill-btn"
+                  disabled={resettingSource !== null}
+                  onClick={() => void handleResetClear(c.source)}
+                >
+                  <RefreshCw size={13} />
+                  {resettingSource === c.source ? "正在解除限制..." : "允许重新读取清除前的文件"}
+                </button>
+              </div>
+            )}
             {zeroWorkspaceHint && (
               <small>
                 近 30 天窗口内未发现修改过的可直读文档（早于 30 天的历史文件不自动纳入；如需读取
@@ -115,6 +160,7 @@ export function LoomCoverageCard({ state, retry, children }: LoomCoverageCardPro
           {gaps.some((c) => !c.paused) ? "重试有缺口或未成文的来源" : "重试未成文的来源"}
         </button>
       )}
+      {resetError && <p className="lc-alert">{resetError}</p>}
       {progress?.issues.map((issue, i) => (
         <p className="lc-alert" key={i}>
           {formatUserFacingLoomIssue(issue)}

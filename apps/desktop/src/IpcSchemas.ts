@@ -527,6 +527,7 @@ export const DEFAULT_IPC_ARGS_SCHEMAS: Readonly<Record<string, z.ZodType>> = {
   "veloom:core:exportDocuments": z.tuple([exportRequestSchema]),
   "veloom:core:arrange": z.tuple([briefCommandSchema]),
   "veloom:core:clearSource": z.tuple([nonEmptyStr, finiteNum]),
+  "veloom:core:resetSourceClear": z.tuple([nonEmptyStr, finiteNum]),
   "veloom:core:deliveryIssue": z.tuple([deliveryIssueSchema]),
   "veloom:core:deliveryBatch": z.tuple([deliveryBatchSchema]),
   "veloom:core:deliveryVerify": z.tuple([nonEmptyStr]),

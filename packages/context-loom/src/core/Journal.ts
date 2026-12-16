@@ -24,7 +24,13 @@ import {
   type StoredOriginal,
   unique,
 } from "./Contracts.js";
-import { clearedInput, forgetInTransaction, trimWatermarks, type ClearImpact } from "./Forget.js";
+import {
+  clearedInput,
+  clearWatermarkAt,
+  forgetInTransaction,
+  trimWatermarks,
+  type ClearImpact,
+} from "./Forget.js";
 import { discardPulse, pulseCursor, pulsePriorities, resetPulse, settlePulse } from "./Pulse.js";
 import { maintainMemory, pruneMemory } from "./Memory.js";
 import { readPlan, selectedForRun } from "./ReadPlan.js";
@@ -665,6 +671,8 @@ export class Journal {
     check(page.complete || page.gaps.length || page.next, "缺少读取完成凭证");
     const rows: StoredOriginal[] = [];
     const cleared = clearedInput(this.db, binding);
+    const watermarkAt = clearWatermarkAt(this.db, binding);
+    let clearedSkipped = 0;
     const historical = checkCapturePage(this.db, binding, page);
     for (const item of page.items) {
       check(item.object && item.origin && item.version && item.locator && item.text.trim(), "缺少原件或定位");
@@ -672,7 +680,10 @@ export class Journal {
         date(item.when) <= date(grant.asOf) && (date(item.when) >= date(page.from) || historical(item)),
         "原件超出本次读取时点"
       );
-      if (cleared(item)) continue;
+      if (cleared(item)) {
+        clearedSkipped += 1;
+        continue;
+      }
       check(
         item.text.length <= 256000 && (!item.mail || ["mail", "sent"].includes(binding.category)),
         "原件超出授权范围"
@@ -805,6 +816,8 @@ export class Journal {
         captureThrough: page.captureIncomplete ? undefined : page.captureThrough,
       };
       this.db.run("INSERT INTO receipts VALUES(?,?,?)", rid, page.source, JSON.stringify(receipt));
+      const totalClearedSkipped = (cursor ? (last?.clearedSkipped ?? 0) : 0) + clearedSkipped;
+      const receivedTotal = seen.size + ids.length;
       this.setCoverage({
         source: binding.source,
         category: binding.category,
@@ -813,11 +826,17 @@ export class Journal {
         from: page.from,
         until: page.until,
         status: page.complete && !gaps.length ? "complete" : "partial",
-        received: seen.size + ids.length,
+        received: receivedTotal,
         blocks: 0,
         processed: 0,
         fingerprint: pageHash,
         next: page.next || undefined,
+        ...(watermarkAt && (totalClearedSkipped > 0 || receivedTotal === 0)
+          ? {
+              clearedAt: iso(watermarkAt),
+              ...(totalClearedSkipped > 0 ? { clearedSkipped: totalClearedSkipped } : {}),
+            }
+          : {}),
       });
     });
     for (const id of ids) seen.add(id);

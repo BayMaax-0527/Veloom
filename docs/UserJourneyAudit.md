@@ -183,7 +183,7 @@
 - **修复方案**：为消息记录或元数据补齐 `turnStatus?: "completed" | "cancelled" | "failed"`（或对中止消息持久化非正文状态徽标并在导出 Markdown 时注明 `[生成已中止]`；对未产生任何有效回复的报错轮次标记 `failed`，在界面显示「发送失败 · 点击重试」且默认不将失败指令混入后续新提问的模型上下文）。
 
 ### P1-25 · 【ChatGPT 二轮新增 `P1·10` · 源码已核实】来信明确要求回复确认时，补入工作区签收记录后分成同名双文档且把「已签收」误判为「无需回复」导致 0 待办
-- **定位代码**：`packages/context-loom/src/core/` 跨源事项归并与职责完成度判定链路（`LibraryRouting.ts` / `DutyIdentity.ts` / `HandCommitments.ts`）。
+- **定位代码**：`packages/context-loom/src/core/` 跨源事项归并与职责完成度判定链路（`NativeReasoning.ts` / `DutyIdentity.ts` / `HandCommitments.ts`）。
 - **修复方案**：将「内部材料签收/核对事实」与「对外邮件回复动作」分开核验——只要外部来信对本人提出了明确回复要求且 `sent` 已发送邮件来源中无对应回复证据，即使工作区存在内部签收明细，也应合并至同一项目事项下并保留「待确认是否已回复」或可审阅回复草稿，不因内部已签收而静默消掉对外回复待办。
 
 ### P1-26 · 【ChatGPT 二轮新增 `P1·11` · 源码已核实】日历来源显示 `已归纳 3/3 段`，但因 `LibraryMeaning` 校验未通过实际写入 0 份日历文档，计数误导且缺重试成文提示
