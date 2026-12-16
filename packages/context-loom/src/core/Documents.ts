@@ -31,6 +31,11 @@ import { editDocument } from "./LibraryEdits.js";
 import { currentReferences } from "./LibraryLinks.js";
 import { libraryHistory, projectDocument, readableHeads } from "./LibraryStorage.js";
 import { offerAfterEdit, readingForEdit, recheckOffer } from "./MatterRecheck.js";
+import {
+  markProposalRevisionRejected,
+  projectProposalUserState,
+  setProposalLocked,
+} from "./NativeActionState.js";
 import { merge } from "./ParagraphEdits.js";
 import {
   activatePreview,
@@ -98,6 +103,7 @@ export class Documents {
             : windowState(doc, now)
           : (r.state as CoreDocument["status"]);
       projectPreviews(this.journal, doc, status === "current" ? String(r.basis) : "");
+      projectProposalUserState(this.db, doc);
       markDisclosures(doc, rules);
       if (status === "current") return doc;
       if (status === "pending") {
@@ -271,6 +277,27 @@ export class Documents {
               before,
             };
           } else v.note = "本人选择了按当前依据重新准备的预览";
+        } else if ("acceptDraftRevision" in input) {
+          check(proposal.state !== "changed", "预览已失效，不能沿用");
+          const rev = requireItem(proposal.draftRevision, "当前没有待采纳的修订版本");
+          const before = proposal.body;
+          proposal.body = rev.body;
+          proposal.edited = true;
+          delete proposal.draftRevision;
+          setProposalLocked(this.db, proposal.id, true, iso(this.journal.now()));
+          v.note = "本人采纳了基于新依据的草稿修订";
+          v.editedPreview = {
+            id: proposal.id,
+            title: proposal.title,
+            target: proposal.target,
+            body: proposal.body,
+            before,
+          };
+        } else if ("rejectDraftRevision" in input) {
+          const rev = requireItem(proposal.draftRevision, "当前没有待处理的修订版本");
+          markProposalRevisionRejected(this.db, proposal.id, rev.hash, iso(this.journal.now()));
+          delete proposal.draftRevision;
+          v.note = "本人保留了原草稿版本";
         } else if ("choice" in input) {
           check(proposal.state !== "changed", "预览已失效，不能沿用");
           check(proposal.kind === "decision", "只能采纳当前决策选项");
@@ -303,6 +330,8 @@ export class Documents {
           const before = proposal.body;
           proposal.body = input.body;
           proposal.edited = true;
+          delete proposal.draftRevision;
+          setProposalLocked(this.db, proposal.id, true, iso(this.journal.now()));
           v.editedPreview = {
             id: proposal.id,
             title: proposal.title,

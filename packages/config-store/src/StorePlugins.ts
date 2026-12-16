@@ -321,12 +321,15 @@ export async function listPluginsOp(
             .slice(0, 12)
         : [];
       const validLoginArgs = sanitizedLoginArgs.length > 0 ? sanitizedLoginArgs : undefined;
+      const effectiveVersionArgs = Array.isArray(raw.cli?.versionArgs)
+        ? raw.cli.versionArgs.filter((a): a is string => typeof a === "string")
+        : Array.isArray(tpl?.cli?.versionArgs)
+          ? tpl.cli.versionArgs.filter((a): a is string => typeof a === "string")
+          : undefined;
       const cliConfig: PluginCliConfig | undefined = raw.cli?.command
         ? {
             command: mergedSettings.cliCommand?.trim() || raw.cli.command.trim(),
-            versionArgs: Array.isArray(raw.cli.versionArgs)
-              ? raw.cli.versionArgs.filter((a): a is string => typeof a === "string")
-              : undefined,
+            versionArgs: effectiveVersionArgs,
             hint: typeof raw.cli.hint === "string" ? raw.cli.hint : undefined,
             installCommand: typeof raw.cli.installCommand === "string" ? raw.cli.installCommand : undefined,
             loginCommand: typeof raw.cli.loginCommand === "string" ? raw.cli.loginCommand : undefined,
@@ -340,10 +343,16 @@ export async function listPluginsOp(
               authProbe: validAuthProbe,
             }
           : undefined;
+      const templateBackfilled = Boolean(
+        tpl?.version &&
+          raw.cli?.command?.trim() &&
+          raw.cli.command.trim() === tpl.cli?.command?.trim() &&
+          (!raw.cli.authProbe || !raw.senseSources?.length)
+      );
       const baseManifest: PluginManifest = {
         id: raw.id,
         name: raw.name,
-        version: raw.version ?? "0.1.0",
+        version: templateBackfilled ? tpl!.version! : (raw.version ?? "0.1.0"),
         description: raw.description ?? "",
         bundled,
         enabled,

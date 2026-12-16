@@ -39,8 +39,10 @@ import {
   type Entry,
   type StoredClaim,
 } from "./LibraryStorage.js";
+import { applyAnchoredProposalUpdates, type ProposalUserState } from "./NativeActionState.js";
 import { anchorQuote, buildEvidenceView } from "./NativeAnchor.js";
 import type { ParagraphBinding, ReasoningResponse } from "./NativeReasoning.js";
+import { matterEvidenceBasis } from "./NativeScale.js";
 import { pruneIgnoredOriginParagraphs, pruneRetiredDocuments } from "./NativeStoreCleanup.js";
 export { pruneRetiredDocuments };
 import { selectedForRun } from "./ReadPlan.js";
@@ -384,6 +386,15 @@ export function loadStage1Hints(db: CoreDatabase, generation: number): Synthesis
 
 const joinSections = (items: Section[]) => items.map((s) => s.text).join("\n\n");
 
+export interface CommitReasoningContext {
+  matterMap?: ReadonlyMap<string, CoreDocument>;
+  actionIdByProposalId?: ReadonlyMap<string, string>;
+  proposalUserStates?: ReadonlyMap<string, ProposalUserState>;
+  closedTodoIds?: ReadonlySet<string>;
+  globalConfigHash?: string;
+  preservedMatterIds?: readonly string[];
+}
+
 export function commitReasoningResult(
   journal: Journal,
   grant: Grant,
@@ -392,12 +403,19 @@ export function commitReasoningResult(
   paragraphMap: ReadonlyMap<string, ParagraphBinding>,
   basisDigest: string,
   fullScope: boolean,
-  matterMap?: ReadonlyMap<string, CoreDocument>
+  contextOrMatterMap?: CommitReasoningContext | ReadonlyMap<string, CoreDocument>
 ): { matterIds: string[] } {
+  const context: CommitReasoningContext =
+    contextOrMatterMap && "get" in contextOrMatterMap && typeof contextOrMatterMap.get === "function"
+      ? { matterMap: contextOrMatterMap }
+      : ((contextOrMatterMap as CommitReasoningContext | undefined) ?? {});
+  const matterMap = context.matterMap;
   const { db } = journal;
   const now = journal.now();
+  const nowIso = iso(now);
   const allowed = authorityMap(db.auth.bindings);
   const paused = new Set(db.auth.selection.paused);
+  const docsById = new Map(docs.map((d) => [d.id, d]));
   const writtenMatterIds: string[] = [];
   const usedMatterIds = new Set<string>();
 
@@ -498,10 +516,33 @@ export function commitReasoningResult(
         ),
       }));
 
-      const proposals: CoreProposal[] = [];
-      const seenProposalIds = new Set<string>();
+      const anchoredProposals =
+        priorDoc && context.actionIdByProposalId?.size
+          ? applyAnchoredProposalUpdates({
+              priorProposals: priorDoc.proposals,
+              actionIdByProposalId: context.actionIdByProposalId,
+              actionUpdates: mOut.actionUpdates ?? [],
+              userStates: context.proposalUserStates ?? new Map(),
+              closedTodoIds: context.closedTodoIds ?? new Set(),
+              evidence,
+              evidenceById,
+              documentRefs,
+              cleanText: (text) => replacePromptRefs(text, paragraphMap),
+              nowIso,
+            })
+          : [];
+
+      const proposals: CoreProposal[] = [...anchoredProposals];
+      const seenProposalIds = new Set<string>(anchoredProposals.map((p) => p.id));
+      const seenAnchoredTitles = new Set<string>(
+        anchoredProposals.map((p) => `${p.kind}:${normalizeTopicKey(p.title)}`)
+      );
       for (let i = 0; i < mOut.proposals.length; i += 1) {
         const pOut = mOut.proposals[i]!;
+        const cleanTitle = replacePromptRefs(pOut.title, paragraphMap);
+        if (seenAnchoredTitles.has(`${pOut.kind}:${normalizeTopicKey(cleanTitle)}`)) {
+          continue;
+        }
         const pBindings = pOut.paragraphIds
           .map((pid) => paragraphMap.get(pid))
           .filter((b): b is ParagraphBinding => Boolean(b && b.doc.domain === domain));
@@ -696,7 +737,10 @@ export function commitReasoningResult(
         proposals,
       };
 
-      const matterBasis = hash("native-matter-basis", basisDigest, matterId, documentRefs);
+      const refDocIds = unique(documentRefs.map((r) => r.id));
+      const matterBasis = context.globalConfigHash
+        ? matterEvidenceBasis(context.globalConfigHash, matterId, refDocIds, docsById, doc.decisions)
+        : hash("native-matter-basis", basisDigest, matterId, documentRefs);
 
       // Skip growing revision history if nothing substantively changed.
       const unchanged =
@@ -754,7 +798,12 @@ export function commitReasoningResult(
     }
 
     if (fullScope) {
-      pruneAndCacheReasoningScope(db, docs, writtenMatterIds, basisDigest);
+      pruneAndCacheReasoningScope(
+        db,
+        docs,
+        unique([...(context.preservedMatterIds ?? []), ...writtenMatterIds]),
+        basisDigest
+      );
     }
   });
 

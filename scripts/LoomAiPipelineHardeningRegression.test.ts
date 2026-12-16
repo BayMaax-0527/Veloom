@@ -277,8 +277,8 @@ test("2. Explicit M1 matterId anchoring preserves matter identity, history, and 
     "existingMatters must not expose openProposalTitles so S2 never omits active proposals as 'already open'"
   );
   assert.ok(
-    seenSystemPrompt.includes("全量待办/决策列表"),
-    "S2 prompt must state full-snapshot replacement semantics for proposals"
+    seenSystemPrompt.includes("actionUpdates"),
+    "S2 prompt must describe anchored actionUpdates stabilization protocol"
   );
 
   const afterMatters = h.docs.list().filter((m) => m.status === "current");

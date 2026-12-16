@@ -420,6 +420,18 @@ const api: VeloomApi = {
     snoozeAction: (actionId, until) =>
       ipcRenderer.invoke("veloom:core:manual", { op: "snooze", actionId, until }),
     reopenAction: (actionId) => ipcRenderer.invoke("veloom:core:manual", { op: "reopen", actionId }),
+    markProposalViewed: async (actionId) => {
+      await ipcRenderer.invoke("veloom:core:manual", { op: "view", actionId });
+      return { ok: true };
+    },
+    pinProposal: async (actionId, locked) => {
+      await ipcRenderer.invoke("veloom:core:manual", { op: locked ? "pin" : "unpin", actionId });
+      return { ok: true, locked };
+    },
+    dismissCloseHint: async (actionId, hint) => {
+      await ipcRenderer.invoke("veloom:core:manual", { op: "dismissCloseHint", actionId, hint });
+      return { ok: true };
+    },
     deleteAction: async (_projectId, actionId) => {
       await ipcRenderer.invoke("veloom:core:manual", { op: "delete", actionId });
       return { deleted: true };

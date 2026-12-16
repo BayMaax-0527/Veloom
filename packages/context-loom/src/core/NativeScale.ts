@@ -1,4 +1,5 @@
 import type { CoreDocument, LibraryDocument, LoomDomain } from "../../../shared/src/LoomCoreTypes.js";
+import { hash } from "./Contracts.js";
 import type { CoreDatabase } from "./Database.js";
 import type { ExistingDocDigest, SynthesisBatch } from "./NativeSynthesis.js";
 
@@ -167,6 +168,140 @@ export function partitionReasoningClusters(
   return clusters;
 }
 
+export function matterEvidenceBasis(
+  globalConfigHash: string,
+  matterId: string,
+  docIds: readonly string[],
+  docsById: ReadonlyMap<string, LibraryDocument>,
+  decisions: readonly string[]
+): string {
+  const sortedDocIds = [...new Set(docIds)].sort();
+  const docSig = sortedDocIds.map((id) => {
+    const d = docsById.get(id);
+    if (!d) return [id, "missing"];
+    return [d.id, d.revision, d.paragraphs.map((p) => [p.id, p.revision, p.digest])];
+  });
+  return hash("native-matter-basis-v2", globalConfigHash, matterId, docSig, decisions);
+}
+
+/**
+ * Physically freeze matters whose referenced library documents, user decisions, and global
+ * reasoning settings have not changed — and that do not share topic/group/title tokens with
+ * any dirty or newly added document. Unchanged matters skip S2 completely (0 tokens, 0 drift).
+ */
+export function selectDirtyReasoningScope(params: {
+  targetDocs: readonly LibraryDocument[];
+  existingMatters: readonly CoreDocument[];
+  matterMeta: ReadonlyMap<string, { state: string; basis: string }>;
+  globalConfigHash: string;
+}): {
+  dirtyDocs: LibraryDocument[];
+  preservedMatterIds: string[];
+} {
+  const { targetDocs, existingMatters, matterMeta, globalConfigHash } = params;
+  if (targetDocs.length === 0 || existingMatters.length === 0) {
+    return { dirtyDocs: [...targetDocs], preservedMatterIds: [] };
+  }
+
+  const docsById = new Map(targetDocs.map((d) => [d.id, d]));
+  const cleanMatters: Array<{ matter: CoreDocument; docIds: string[] }> = [];
+
+  for (const m of existingMatters) {
+    const meta = matterMeta.get(m.id);
+    if (!meta || meta.state !== "current" || !meta.basis) continue;
+    const refDocIds = [...new Set((m.documentRefs ?? []).map((r) => r.id))];
+    if (refDocIds.length === 0) continue;
+    if (!refDocIds.every((id) => docsById.has(id))) continue;
+    const expectedBasis = matterEvidenceBasis(globalConfigHash, m.id, refDocIds, docsById, m.decisions);
+    if (meta.basis !== expectedBasis) continue;
+    cleanMatters.push({ matter: m, docIds: refDocIds });
+  }
+
+  if (cleanMatters.length === 0) {
+    return { dirtyDocs: [...targetDocs], preservedMatterIds: [] };
+  }
+
+  const cleanDocIds = new Set(cleanMatters.flatMap((entry) => entry.docIds));
+  const dirtyDocSet = new Set<string>(targetDocs.filter((d) => !cleanDocIds.has(d.id)).map((d) => d.id));
+  const preserved = new Set<string>(cleanMatters.map((entry) => entry.matter.id));
+
+  // Propagate dirtiness if any dirty doc shares topic/group or strong title/topic token overlap with a clean matter.
+  let expanded = true;
+  while (expanded) {
+    expanded = false;
+    const dirtyDocsList = [...dirtyDocSet]
+      .map((id) => docsById.get(id))
+      .filter((d): d is LibraryDocument => Boolean(d));
+    if (dirtyDocsList.length === 0) break;
+
+    for (const entry of cleanMatters) {
+      if (!preserved.has(entry.matter.id)) continue;
+      const m = entry.matter;
+      const mDocs = entry.docIds
+        .map((id) => docsById.get(id))
+        .filter((d): d is LibraryDocument => Boolean(d));
+      const mTopics = new Set(
+        [m.topic, ...mDocs.map((d) => d.topic)].map((t) => t.trim().toLowerCase()).filter(Boolean)
+      );
+      const mGroups = new Set(
+        [m.group, ...mDocs.map((d) => d.group)].map((g) => g.trim().toLowerCase()).filter(Boolean)
+      );
+      const mTokens = normalizedTokens(
+        `${m.title} ${m.topic} ${mDocs.map((d) => `${d.title} ${d.topic}`).join(" ")}`
+      );
+
+      let overlaps = false;
+      for (const dirtyDoc of dirtyDocsList) {
+        if (dirtyDoc.domain !== m.domain) continue;
+        const dTopic = dirtyDoc.topic.trim().toLowerCase();
+        const dGroup = dirtyDoc.group.trim().toLowerCase();
+        if ((dTopic && mTopics.has(dTopic)) || (dGroup && mGroups.has(dGroup))) {
+          overlaps = true;
+          break;
+        }
+        const dTokens = normalizedTokens(`${dirtyDoc.title} ${dirtyDoc.topic}`);
+        let hits = 0;
+        for (const tok of dTokens) {
+          if (mTokens.has(tok)) {
+            hits += 1;
+            if (hits >= 2) break;
+          }
+        }
+        if (hits >= 2) {
+          overlaps = true;
+          break;
+        }
+      }
+
+      if (overlaps) {
+        preserved.delete(m.id);
+        for (const docId of entry.docIds) {
+          if (!dirtyDocSet.has(docId)) {
+            dirtyDocSet.add(docId);
+            expanded = true;
+          }
+        }
+      }
+    }
+  }
+
+  // If a document is referenced by BOTH a dirty matter and a preserved matter, keep it in dirtyDocs
+  // while still preserving the untouched matter? No: pull that matter dirty to avoid stale split ownership.
+  for (const entry of cleanMatters) {
+    if (!preserved.has(entry.matter.id)) continue;
+    if (entry.docIds.some((id) => dirtyDocSet.has(id))) {
+      preserved.delete(entry.matter.id);
+      for (const id of entry.docIds) dirtyDocSet.add(id);
+    }
+  }
+
+  const dirtyDocs = targetDocs.filter((d) => dirtyDocSet.has(d.id));
+  return {
+    dirtyDocs,
+    preservedMatterIds: [...preserved],
+  };
+}
+
 /**
  * Load user-resolved AI todo states (completed/dismissed) and active manual todos so S2
  * avoids resurrecting handled items or duplicating user-created tasks.
@@ -175,7 +310,11 @@ export function loadActionFeedbackForReasoning(
   db: CoreDatabase,
   existingMatters: readonly CoreDocument[],
   now: number
-): { resolvedActions: ResolvedActionHint[]; manualTodos: ManualTodoHint[] } {
+): {
+  resolvedActions: ResolvedActionHint[];
+  manualTodos: ManualTodoHint[];
+  closedTodoIds: Set<string>;
+} {
   const proposalIndex = new Map<string, { title: string; matter: string }>();
   for (const m of existingMatters) {
     for (const p of m.proposals) {
@@ -185,13 +324,13 @@ export function loadActionFeedbackForReasoning(
 
   const cutoff = now - FEEDBACK_WINDOW_MS;
   const resolvedActions: ResolvedActionHint[] = [];
+  const closedTodoIds = new Set<string>();
   const seenResolved = new Set<string>();
   const rows = db.sql
     .prepare("SELECT subject, result FROM work WHERE stage='ai_todo_state' ORDER BY rowid DESC")
     .all();
 
   for (const row of rows) {
-    if (resolvedActions.length >= MAX_RESOLVED_ACTIONS) break;
     try {
       const parsed = JSON.parse(String(row.result)) as {
         status?: string;
@@ -200,6 +339,8 @@ export function loadActionFeedbackForReasoning(
         matterTitle?: string;
       };
       if (parsed.status !== "completed_manually" && parsed.status !== "dismissed") continue;
+      closedTodoIds.add(String(row.subject));
+      if (resolvedActions.length >= MAX_RESOLVED_ACTIONS) continue;
       const updatedMs = parsed.updatedAt ? Date.parse(parsed.updatedAt) : now;
       if (Number.isFinite(updatedMs) && updatedMs < cutoff) continue;
       const fallback = proposalIndex.get(String(row.subject));
@@ -243,5 +384,5 @@ export function loadActionFeedbackForReasoning(
     }
   }
 
-  return { resolvedActions, manualTodos };
+  return { resolvedActions, manualTodos, closedTodoIds };
 }

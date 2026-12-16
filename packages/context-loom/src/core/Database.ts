@@ -390,7 +390,7 @@ export class CoreDatabase {
   /** Retain durable document history separately from rolling raw inputs and transient computations. */
   trim(generation: number, oldest: number) {
     this.run(
-      "DELETE FROM work WHERE stage NOT IN ('retry','ai_todo_state','native_s2') AND generation<?",
+      "DELETE FROM work WHERE stage NOT IN ('retry','ai_todo_state','native_s2','proposal_state') AND generation<?",
       generation - 9
     );
     this.run(
