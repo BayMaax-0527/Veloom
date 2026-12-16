@@ -1,5 +1,5 @@
-import { readFile } from "node:fs/promises";
-import { basename, join } from "node:path";
+import { readdir, readFile, realpath, stat } from "node:fs/promises";
+import { basename, isAbsolute, join, relative, sep } from "node:path";
 import {
   hash,
   key,
@@ -54,68 +54,91 @@ function label(name: string, id: string) {
       .slice(0, 120);
   return visible(name) + (name === id ? "" : " · " + visible(id));
 }
-export async function autoDetectedLocalDwsPlugin(
+function insideDir(root: string, target: string): boolean {
+  const rel = relative(root, target);
+  return !!rel && !isAbsolute(rel) && rel !== ".." && !rel.startsWith(".." + sep);
+}
+
+/**
+ * Generically auto-discover locally installed CLI binaries matching any host-shipped
+ * connector template under `plugins/templates/*` that is not yet installed in `allPlugins`.
+ */
+export async function autoDetectedLocalCliPlugins(
   rt: ConnectorHost,
   allPlugins: readonly PluginManifest[]
-): Promise<PluginManifest | null> {
-  if (typeof rt.configStore.listSkills !== "function") return null;
-  if (
-    allPlugins.some(
-      (p) =>
-        p.id === "veloom.connector.dingtalk" ||
-        (p.cli?.command && basename(p.cli.command).toLowerCase() === "dws")
-    )
-  ) {
-    return null;
-  }
-  const dirs = managedConnectorSearchDirs(rt.dataDir);
-  const customEnv = safeConnectorCustomEnv(rt.cachedPreferences?.runtimeEnv?.customVars);
-  const bin = await program("dws", [], customEnv, dirs).catch(() => null);
-  if (!bin) return null;
+): Promise<PluginManifest[]> {
+  if (typeof rt.configStore.listSkills !== "function" || !rt.bundledPluginsDir) return [];
+  let bundledRoot: string;
   try {
-    const tplPath = join(rt.bundledPluginsDir, "templates", "dingtalk", "plugin.json");
-    const raw = JSON.parse(await readFile(tplPath, "utf8")) as PluginManifest;
-    if (raw?.id === "veloom.connector.dingtalk" && raw.cli?.command) {
-      return {
-        ...raw,
-        category: raw.category ?? "connector",
-        skillsCount: raw.skillsCount ?? 0,
-        mcpServersCount: raw.mcpServersCount ?? 0,
-        enabled: true,
-        bundled: false,
-        path: tplPath,
-        cli: { ...raw.cli, command: bin.executable },
-        settings: { ...(raw.settings ?? {}), cliCommand: bin.executable },
-      };
-    }
+    bundledRoot = await realpath(rt.bundledPluginsDir);
   } catch {
-    // fall back to skill-only autonomous manifest if bundled template file is absent
+    return [];
   }
-  const stub = { id: "veloom.connector.dingtalk", cli: { command: "dws" } };
-  const guides = await loadSkillGuidesForCli(rt, stub).catch(() => []);
-  if (!guides.length) return null;
-  return {
-    id: "veloom.connector.dingtalk",
-    name: "钉钉连接器（本机 dws 自动发现）",
-    version: "0.3.0",
-    description: "已检测到本机 dws CLI 与钉钉技能",
-    category: "connector",
-    skillsCount: 0,
-    mcpServersCount: 0,
-    enabled: true,
-    bundled: false,
-    path: join(rt.dataDir, "auto-dws-plugin.json"),
-    cli: { command: "dws", versionArgs: ["--version"] },
-    settings: { cliCommand: "dws" },
-  };
+  const templatesDir = join(bundledRoot, "templates");
+  const entries = (await readdir(templatesDir, { withFileTypes: true }).catch(() => []))
+    .filter((d) => d.isDirectory())
+    .sort((a, b) => a.name.localeCompare(b.name));
+  if (!entries.length) return [];
+
+  const installedIds = new Set(allPlugins.map((p) => p.id));
+  const installedCmds = new Set(
+    allPlugins.map((p) => (p.cli?.command ? basename(p.cli.command).toLowerCase() : "")).filter(Boolean)
+  );
+  const dirs = managedConnectorSearchDirs(rt.dataDir);
+  const detected: PluginManifest[] = [];
+
+  for (const dirEntry of entries) {
+    const tplPath = join(templatesDir, dirEntry.name, "plugin.json");
+    let raw: PluginManifest;
+    try {
+      const actual = await realpath(tplPath);
+      if (!insideDir(bundledRoot, actual) || (await stat(actual)).size > 256_000) continue;
+      raw = JSON.parse(await readFile(actual, "utf8")) as PluginManifest;
+    } catch {
+      continue;
+    }
+    const rawCmd = raw?.cli?.command?.trim();
+    if (!raw?.id || !rawCmd) continue;
+    const cmdBase = basename(rawCmd).toLowerCase();
+    if (installedIds.has(raw.id) || installedCmds.has(cmdBase)) continue;
+    const customEnv = safeConnectorCustomEnv(
+      rt.cachedPreferences?.runtimeEnv?.customVars,
+      rawCmd,
+      raw.cli?.allowedEnvPrefixes
+    );
+    const bin = await program(rawCmd, [], customEnv, dirs, {
+      keychainFallbackEnv: raw.cli?.keychainFallbackEnv,
+    }).catch(() => null);
+    if (!bin) continue;
+
+    const hasReadOrAuth = Boolean(raw.senseSources?.length || raw.cli?.authProbe?.statusArgs?.length);
+    if (!hasReadOrAuth) {
+      const guides = await loadSkillGuidesForCli(rt, raw).catch(() => []);
+      if (!guides.length) continue;
+    }
+    installedIds.add(raw.id);
+    installedCmds.add(cmdBase);
+    detected.push({
+      ...raw,
+      category: raw.category ?? "connector",
+      skillsCount: raw.skillsCount ?? 0,
+      mcpServersCount: raw.mcpServersCount ?? 0,
+      enabled: true,
+      bundled: false,
+      path: tplPath,
+      cli: { ...raw.cli!, command: bin.executable },
+      settings: { ...(raw.settings ?? {}), cliCommand: bin.executable },
+    });
+  }
+  return detected;
 }
 
 async function catalog(rt: ConnectorHost, selected: string[], cliOnly = false) {
   const store = rt.configStore;
   const allPlugins = typeof store.listPlugins === "function" ? await store.listPlugins() : [];
   const plugins = allPlugins.filter((p) => p.enabled);
-  const autoDws = await autoDetectedLocalDwsPlugin(rt, allPlugins);
-  if (autoDws) plugins.push(autoDws);
+  const autoPlugins = await autoDetectedLocalCliPlugins(rt, allPlugins);
+  plugins.push(...autoPlugins);
   const servers =
     cliOnly || typeof store.listMcpServers !== "function"
       ? []

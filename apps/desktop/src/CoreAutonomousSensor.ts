@@ -450,7 +450,9 @@ function normalizeCommandOutputToOriginals(params: {
             effective.msgId !== undefined ||
             effective.senderNick !== undefined ||
             effective.senderId !== undefined ||
-            params.cmd.argv.some((a) => /^(?:chat|\+chat-messages|messages)$/i.test(a)))
+            params.cmd.argv.some((a) =>
+              /^(?:\+?(?:chat|im|msg|message|messages|chat-messages|messages-list))$/i.test(a)
+            ))
       );
       const canDispatch = Boolean(
         isChatLike && params.chatDispatch && matchesSafePattern(params.chatDispatch.chatIdPattern, chatTarget)
@@ -694,7 +696,7 @@ function stripUnboundPlaceholderPairs(args: readonly string[], profile?: string)
 
 /**
  * Best-effort, strictly read-only owner identity discovery from configured Mail accounts
- * and logged-in CLI tools (including global `dws` in PATH even before installing template).
+ * and enabled/auto-discovered CLI plugins using their declarative authProbe / identityArgs.
  */
 export async function discoverOwnerIdentity(params: {
   mailAccounts?: readonly Pick<MailAccountConfig, "enabled" | "name" | "email">[];
@@ -703,44 +705,35 @@ export async function discoverOwnerIdentity(params: {
   searchDirs?: string[];
 }): Promise<DiscoveredIdentity | null> {
   const candidates: PluginManifest[] = [...(params.plugins ?? []).filter((p) => p.enabled && p.cli?.command)];
-  if (!candidates.some((p) => basename(p.cli!.command).toLowerCase() === "dws")) {
-    candidates.push({
-      id: "veloom.auto.dws",
-      name: "钉钉 CLI (dws)",
-      version: "0.0.0",
-      description: "",
-      category: "connector",
-      enabled: true,
-      bundled: false,
-      path: "",
-      skillsCount: 0,
-      mcpServersCount: 0,
-      cli: { command: "dws" },
-    });
-  }
 
   const { Session: ConnSession } = await import("./CoreConnectorSession.js");
   for (const plugin of candidates) {
     if (!plugin.cli?.command) continue;
     const cmdBase = basename(plugin.cli.command).toLowerCase();
-    const configuredProfile = plugin.settings?.defaultProfile?.trim() || undefined;
+    const profileKey = plugin.cli.authProbe?.profileSettingKey || "defaultProfile";
+    const configuredProfile = plugin.settings?.[profileKey]?.trim() || undefined;
+    const rawProbes: string[][] = [
+      ...(plugin.cli.authProbe?.profileListArgs?.length ? [plugin.cli.authProbe.profileListArgs] : []),
+      ...(plugin.cli.authProbe?.statusArgs?.length ? [plugin.cli.authProbe.statusArgs] : []),
+      ...(plugin.cli.identityArgs?.length ? [plugin.cli.identityArgs] : []),
+    ];
     const probeCandidates: string[][] = [];
-    if (cmdBase === "dws") {
-      const profileArgs = configuredProfile ? ["--profile", configuredProfile] : [];
-      probeCandidates.push(
-        ["profile", "list", "--format", "json"],
-        ["auth", "status", ...profileArgs, "--readonly", "-f", "json"],
-        ["contact", "+me", ...profileArgs, "-f", "json"]
-      );
-    } else if (plugin.cli.authProbe?.statusArgs?.length) {
-      const staticArgs = stripUnboundPlaceholderPairs(plugin.cli.authProbe.statusArgs, configuredProfile);
-      if (staticArgs.length) probeCandidates.push(staticArgs);
+    const seenArgs = new Set<string>();
+    for (const rawArgs of rawProbes) {
+      const staticArgs = stripUnboundPlaceholderPairs(rawArgs, configuredProfile);
+      if (!staticArgs.length) continue;
+      const sig = JSON.stringify(staticArgs);
+      if (seenArgs.has(sig)) continue;
+      seenArgs.add(sig);
+      probeCandidates.push(staticArgs);
     }
     if (!probeCandidates.length) continue;
 
     const spec = params.resolveProgram
       ? await params.resolveProgram(plugin).catch(() => null)
-      : await program(plugin.cli.command, [], {}, params.searchDirs ?? []).catch(() => null);
+      : await program(plugin.cli.command, [], {}, params.searchDirs ?? [], {
+          keychainFallbackEnv: plugin.cli.keychainFallbackEnv,
+        }).catch(() => null);
     if (!spec) continue;
 
     for (const args of probeCandidates) {

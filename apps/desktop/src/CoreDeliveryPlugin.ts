@@ -188,7 +188,13 @@ export async function submitCliPluginDispatch(
       : req.plugin.cli.command;
   const effectiveCmd =
     basename(configuredCmd) === basename(req.plugin.cli.command) ? configuredCmd : req.plugin.cli.command;
-  const proc = await program(effectiveCmd, [], safeConnectorCustomEnv(req.customVars), dirs);
+  const proc = await program(
+    effectiveCmd,
+    [],
+    safeConnectorCustomEnv(req.customVars, effectiveCmd, req.plugin.cli.allowedEnvPrefixes),
+    dirs,
+    { keychainFallbackEnv: req.plugin.cli.keychainFallbackEnv }
+  );
 
   let dispatched = false;
   const session = new Session(signal, undefined, false);

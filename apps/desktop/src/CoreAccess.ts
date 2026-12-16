@@ -33,7 +33,7 @@ import { planReaders, sameReaders, selectedReader } from "./CoreRoutes.js";
 import { chatBinding, readChat } from "./CoreChatSource.js";
 import { calendarBinding, readCalendar } from "./CoreCalendar.js";
 import {
-  autoDetectedLocalDwsPlugin,
+  autoDetectedLocalCliPlugins,
   grantForBinding,
   listConnectorReads,
   readConnector,
@@ -89,16 +89,22 @@ export async function cachedSuggestedIdentity(
     typeof rt.configStore.listPlugins === "function"
       ? await rt.configStore.listPlugins().catch(() => [])
       : [];
-  const autoDws = await autoDetectedLocalDwsPlugin(rt, allPlugins).catch(() => null);
-  const plugins = autoDws ? [...allPlugins, autoDws] : allPlugins;
-  const customEnv = safeConnectorCustomEnv(rt.cachedPreferences?.runtimeEnv?.customVars);
+  const autoPlugins = await autoDetectedLocalCliPlugins(rt, allPlugins).catch(() => []);
+  const plugins = [...allPlugins, ...autoPlugins];
   const value = await discoverOwnerIdentity({
     mailAccounts: accounts,
     plugins,
     resolveProgram: async (plugin) => {
       if (!plugin.cli?.command) return null;
       const dirs = managedConnectorSearchDirs(rt.dataDir);
-      return program(plugin.cli.command, [], customEnv, dirs).catch(() => null);
+      const customEnv = safeConnectorCustomEnv(
+        rt.cachedPreferences?.runtimeEnv?.customVars,
+        plugin.cli.command,
+        plugin.cli.allowedEnvPrefixes
+      );
+      return program(plugin.cli.command, [], customEnv, dirs, {
+        keychainFallbackEnv: plugin.cli.keychainFallbackEnv,
+      }).catch(() => null);
     },
   }).catch(() => null);
   identityCache.set(rt, { expiresAt: Date.now() + 5 * 60_000, value });

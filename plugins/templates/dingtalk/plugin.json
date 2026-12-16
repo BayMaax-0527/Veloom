@@ -60,7 +60,18 @@
     },
     "loginArgs": [
       "login"
-    ]
+    ],
+    "identityArgs": [
+      "contact",
+      "+me",
+      "--profile",
+      "{{profile}}",
+      "--format",
+      "json"
+    ],
+    "keychainFallbackEnv": {
+      "DWS_DISABLE_KEYCHAIN": "1"
+    }
   },
   "senseSources": [
     {

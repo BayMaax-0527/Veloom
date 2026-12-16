@@ -416,7 +416,7 @@ if (args[0] === "contact" && args[1] === "+me") {
     path: dir,
     skillsCount: 2,
     mcpServersCount: 0,
-    cli: { command: mockDws },
+    cli: { command: mockDws, identityArgs: ["contact", "+me", "-f", "json"] },
   };
   const discovered = await discoverOwnerIdentity({
     plugins: [plugin],

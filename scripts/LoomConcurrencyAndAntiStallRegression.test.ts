@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { chmod, writeFile } from "node:fs/promises";
+import { chmod, mkdir, writeFile } from "node:fs/promises";
 import test from "node:test";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -21,10 +21,13 @@ import { readResource, routeConcurrency, runLanes } from "../packages/context-lo
 import type { CoreDocument, LibraryDocument } from "../packages/shared/src/LoomCoreTypes.js";
 import type { ApiProviderProfile, AppPreferences, ProviderInfo } from "../packages/shared/src/Types.js";
 import {
+  discoverOwnerIdentity,
   runAutonomousCliCollection,
   type SkillGuideEntry,
 } from "../apps/desktop/src/CoreAutonomousSensor.js";
-import { program } from "../apps/desktop/src/CoreConnectorProcess.js";
+import { skillMatchesCommand } from "../apps/desktop/src/CoreAutonomousSkillGuard.js";
+import { cliOutput, program, safeConnectorCustomEnv } from "../apps/desktop/src/CoreConnectorProcess.js";
+import { autoDetectedLocalCliPlugins } from "../apps/desktop/src/CoreConnectors.js";
 import { readRows } from "../apps/desktop/src/CoreConnectorRows.js";
 import { Session, type Capability } from "../apps/desktop/src/CoreConnectorSession.js";
 import { planReaders, routeReceipt } from "../apps/desktop/src/CoreRoutes.js";
@@ -752,4 +755,127 @@ test("Pipeline executes independent S2 clusters concurrently on cloud HTTPS rout
   assert.equal(result.status, "completed", JSON.stringify(result.issues));
   assert.equal(s1Peak, 2, "2 distinct sources on cloud HTTPS lane should run S1 concurrently");
   assert.equal(s2Peak, 2, "2 disjoint S2 clusters on cloud HTTPS route should run concurrently");
+});
+
+test("Generic CLI template discovery, declarative keychain fallback, identity probe, env scoping, and skill matching work for any CLI vendor", async (t) => {
+  const root = isolatedRoot(t);
+  const bundledDir = join(root, "bundled-plugins");
+  const acmeTplDir = join(bundledDir, "templates", "acme");
+  const runtimeBinDir = join(root, "plugin-cli-runtime");
+  await mkdir(acmeTplDir, { recursive: true });
+  await mkdir(runtimeBinDir, { recursive: true });
+
+  const mockAcme = join(runtimeBinDir, "acme-cli");
+  await writeFile(
+    mockAcme,
+    `#!/usr/bin/env node
+const args = process.argv.slice(2);
+if (process.env.ACME_NO_KEYRING !== "1") {
+  console.error("Error: OS keyring unavailable");
+  process.exit(1);
+}
+if (args[0] === "whoami") {
+  console.log(JSON.stringify({ data: { name: "林致远", title: "架构师", email: "lin@acme.test", tenant: process.env.ACME_TENANT || "" } }));
+  process.exit(0);
+}
+console.log(JSON.stringify({ ok: true, tenant: process.env.ACME_TENANT || "" }));
+`
+  );
+  await chmod(mockAcme, 0o755);
+
+  await writeFile(
+    join(acmeTplDir, "plugin.json"),
+    JSON.stringify({
+      id: "veloom.connector.acme",
+      name: "Acme 工作台 CLI",
+      version: "1.0.0",
+      description: "Generic third-party CLI template",
+      category: "connector",
+      cli: {
+        command: "acme-cli",
+        versionArgs: ["--version"],
+        identityArgs: ["whoami", "--format", "json"],
+        keychainFallbackEnv: { ACME_NO_KEYRING: "1" },
+        authProbe: {
+          statusArgs: ["auth", "status", "--format", "json"],
+          authenticatedPath: "authenticated",
+        },
+      },
+    })
+  );
+
+  // 1. Generic template auto-discovery detects arbitrary bundled CLI template without vendor hardcoding
+  const discoveredPlugins = await autoDetectedLocalCliPlugins(
+    {
+      dataDir: root,
+      bundledPluginsDir: bundledDir,
+      cachedPreferences: {
+        runtimeEnv: {
+          customVars: {
+            ACME_TENANT: "prod-cn",
+            OTHER_TOOL_MODE: "isolated",
+            ACME_API_KEY: "must-block-secret",
+            LD_PRELOAD: "/tmp/evil.so",
+          },
+        },
+      },
+      configStore: {
+        listPlugins: async () => [],
+        listMcpServers: async () => [],
+        listSkills: async () => [],
+      },
+    },
+    []
+  );
+  assert.equal(discoveredPlugins.length, 1);
+  assert.equal(discoveredPlugins[0]!.id, "veloom.connector.acme");
+
+  // 2. Per-command custom env scoping blocks secrets and unrelated tool vars
+  const scopedEnv = safeConnectorCustomEnv(
+    {
+      ACME_TENANT: "prod-cn",
+      OTHER_TOOL_MODE: "isolated",
+      ACME_API_KEY: "must-block-secret",
+      LD_PRELOAD: "/tmp/evil.so",
+    },
+    "acme-cli"
+  );
+  assert.deepEqual(scopedEnv, { ACME_TENANT: "prod-cn" });
+
+  // 3. Declarative keychainFallbackEnv retries any CLI on keyring failure
+  const acmeSpec = await program(mockAcme, [], scopedEnv, [], {
+    keychainFallbackEnv: discoveredPlugins[0]!.cli?.keychainFallbackEnv,
+  });
+  const sess = new Session(new AbortController().signal, undefined, false);
+  try {
+    const out = JSON.parse(await cliOutput(sess, acmeSpec, ["whoami", "--format", "json"]));
+    assert.equal(out.data.name, "林致远");
+    assert.equal(out.data.tenant, "prod-cn");
+  } finally {
+    sess.close();
+  }
+
+  // 4. Declarative discoverOwnerIdentity resolves identity for arbitrary CLI via identityArgs + keychainFallbackEnv
+  const identity = await discoverOwnerIdentity({
+    plugins: discoveredPlugins,
+    searchDirs: [runtimeBinDir],
+  });
+  assert.equal(identity?.name, "林致远");
+  assert.equal(identity?.role, "架构师");
+  assert.equal(identity?.email, "lin@acme.test");
+
+  // 5. Generic skill prefix matching works for arbitrary plugins without hardcoded vendor names
+  const makeSkill = (name: string, description = "") => ({
+    name,
+    description,
+    path: `/tmp/${name}/SKILL.md`,
+    scope: "global" as const,
+  });
+  assert.equal(skillMatchesCommand(makeSkill("github-pr"), "gh", "veloom.connector.github"), true);
+  assert.equal(skillMatchesCommand(makeSkill("gh-issues"), "gh", "veloom.connector.github"), true);
+  assert.equal(skillMatchesCommand(makeSkill("lark-calendar"), "lark-cli", "veloom.connector.feishu"), true);
+  assert.equal(skillMatchesCommand(makeSkill("feishu-doc"), "lark-cli", "veloom.connector.feishu"), true);
+  assert.equal(skillMatchesCommand(makeSkill("linear-triage"), "linear-cli", "acme.connector.linear"), true);
+  assert.equal(skillMatchesCommand(makeSkill("custom-ops"), "foo", "acme.connector.foo", ["custom"]), true);
+  assert.equal(skillMatchesCommand(makeSkill("unrelated-skill"), "gh", "veloom.connector.github"), false);
 });

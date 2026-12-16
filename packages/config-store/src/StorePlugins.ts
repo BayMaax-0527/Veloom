@@ -304,23 +304,60 @@ export async function listPluginsOp(
         effectiveAuthProbe.statusArgs.length > 0
           ? effectiveAuthProbe
           : undefined;
-      const rawLoginArgs = raw.cli?.loginArgs ?? tpl?.cli?.loginArgs;
-      const sanitizedLoginArgs = Array.isArray(rawLoginArgs)
-        ? rawLoginArgs
-            .filter((a): a is string => typeof a === "string")
-            .map((a) => a.trim())
-            .filter(
-              (a) =>
-                a.length > 0 &&
-                a.length <= 120 &&
-                Array.from(a).every((ch) => {
-                  const code = ch.charCodeAt(0);
-                  return code >= 0x20 && code !== 0x7f;
-                })
-            )
-            .slice(0, 12)
-        : [];
-      const validLoginArgs = sanitizedLoginArgs.length > 0 ? sanitizedLoginArgs : undefined;
+      const sanitizeCliArgs = (input: unknown): string[] | undefined => {
+        if (!Array.isArray(input)) return undefined;
+        const cleaned = input
+          .filter((a): a is string => typeof a === "string")
+          .map((a) => a.trim())
+          .filter(
+            (a) =>
+              a.length > 0 &&
+              a.length <= 120 &&
+              Array.from(a).every((ch) => {
+                const code = ch.charCodeAt(0);
+                return code >= 0x20 && code !== 0x7f;
+              })
+          )
+          .slice(0, 16);
+        return cleaned.length > 0 ? cleaned : undefined;
+      };
+      const sanitizeCliEnvMap = (input: unknown): Record<string, string> | undefined => {
+        if (!input || typeof input !== "object" || Array.isArray(input)) return undefined;
+        const out: Record<string, string> = {};
+        for (const [k, v] of Object.entries(input as Record<string, unknown>)) {
+          if (
+            /^[A-Z][A-Z0-9_]{1,63}$/.test(k) &&
+            typeof v === "string" &&
+            v.trim().length > 0 &&
+            v.trim().length <= 120 &&
+            !/[\0\r\n]|\$\{|\{\{/.test(v)
+          ) {
+            out[k] = v.trim();
+          }
+        }
+        return Object.keys(out).length > 0 ? out : undefined;
+      };
+      const sanitizePrefixList = (input: unknown, upper: boolean): string[] | undefined => {
+        if (!Array.isArray(input)) return undefined;
+        const cleaned = input
+          .filter((item): item is string => typeof item === "string")
+          .map((item) => item.trim())
+          .filter((item) =>
+            upper ? /^[A-Z][A-Z0-9_]{0,31}_?$/.test(item) : /^[a-z0-9][a-z0-9_-]{0,48}$/i.test(item)
+          )
+          .slice(0, 12);
+        return cleaned.length > 0 ? cleaned : undefined;
+      };
+      const validLoginArgs = sanitizeCliArgs(raw.cli?.loginArgs ?? tpl?.cli?.loginArgs);
+      const validIdentityArgs = sanitizeCliArgs(raw.cli?.identityArgs ?? tpl?.cli?.identityArgs);
+      const validKeychainFallbackEnv = sanitizeCliEnvMap(
+        raw.cli?.keychainFallbackEnv ?? tpl?.cli?.keychainFallbackEnv
+      );
+      const validAllowedEnvPrefixes = sanitizePrefixList(
+        raw.cli?.allowedEnvPrefixes ?? tpl?.cli?.allowedEnvPrefixes,
+        true
+      );
+      const validSkillPrefixes = sanitizePrefixList(raw.cli?.skillPrefixes ?? tpl?.cli?.skillPrefixes, false);
       const effectiveVersionArgs = Array.isArray(raw.cli?.versionArgs)
         ? raw.cli.versionArgs.filter((a): a is string => typeof a === "string")
         : Array.isArray(tpl?.cli?.versionArgs)
@@ -334,12 +371,20 @@ export async function listPluginsOp(
             installCommand: typeof raw.cli.installCommand === "string" ? raw.cli.installCommand : undefined,
             loginCommand: typeof raw.cli.loginCommand === "string" ? raw.cli.loginCommand : undefined,
             loginArgs: validLoginArgs,
+            ...(validIdentityArgs ? { identityArgs: validIdentityArgs } : {}),
+            ...(validKeychainFallbackEnv ? { keychainFallbackEnv: validKeychainFallbackEnv } : {}),
+            ...(validAllowedEnvPrefixes ? { allowedEnvPrefixes: validAllowedEnvPrefixes } : {}),
+            ...(validSkillPrefixes ? { skillPrefixes: validSkillPrefixes } : {}),
             authProbe: validAuthProbe,
           }
         : mergedSettings.cliCommand?.trim()
           ? {
               command: mergedSettings.cliCommand.trim(),
               loginArgs: validLoginArgs,
+              ...(validIdentityArgs ? { identityArgs: validIdentityArgs } : {}),
+              ...(validKeychainFallbackEnv ? { keychainFallbackEnv: validKeychainFallbackEnv } : {}),
+              ...(validAllowedEnvPrefixes ? { allowedEnvPrefixes: validAllowedEnvPrefixes } : {}),
+              ...(validSkillPrefixes ? { skillPrefixes: validSkillPrefixes } : {}),
               authProbe: validAuthProbe,
             }
           : undefined;

@@ -275,10 +275,65 @@ export function isSafeReadOnlyCliArgv(argv: readonly string[], expectedCommandNa
   return true;
 }
 
-function skillMatchesCommand(skill: SkillInfo, commandBase: string, pluginId: string): boolean {
-  const cmd = commandBase.toLowerCase();
-  const text = `${skill.name} ${skill.description}`.toLowerCase();
-  const pluginLower = pluginId.toLowerCase();
+const GENERIC_PLUGIN_SEGMENTS = new Set([
+  "veloom",
+  "connector",
+  "plugin",
+  "cli",
+  "mcp",
+  "tool",
+  "app",
+  "official",
+  "builtin",
+  "auto",
+]);
+
+function deriveSkillPrefixes(
+  commandBase: string,
+  pluginId: string,
+  extraPrefixes?: readonly string[]
+): string[] {
+  const prefixes = new Set<string>();
+  const cmd = commandBase
+    .trim()
+    .toLowerCase()
+    .replace(/\.(?:exe|cmd|bat)$/i, "");
+  if (cmd.length >= 2) {
+    prefixes.add(cmd);
+    const stem = cmd.replace(/[-_]cli$/, "");
+    if (stem.length >= 2) prefixes.add(stem);
+  }
+  const segments = pluginId
+    .trim()
+    .toLowerCase()
+    .split(/[.:/]+/)
+    .filter(Boolean);
+  const lastSeg = segments.at(-1);
+  if (lastSeg && lastSeg.length >= 2 && !GENERIC_PLUGIN_SEGMENTS.has(lastSeg)) {
+    prefixes.add(lastSeg);
+  }
+  for (const raw of extraPrefixes ?? []) {
+    const clean = raw
+      .trim()
+      .toLowerCase()
+      .replace(/[-_]+$/, "");
+    if (clean.length >= 2) prefixes.add(clean);
+  }
+  return [...prefixes];
+}
+
+export function skillMatchesCommand(
+  skill: SkillInfo,
+  commandBase: string,
+  pluginId: string,
+  extraPrefixes?: readonly string[]
+): boolean {
+  const cmd = commandBase
+    .trim()
+    .toLowerCase()
+    .replace(/\.(?:exe|cmd|bat)$/i, "");
+  const skillName = skill.name.trim().toLowerCase();
+  const text = `${skillName} ${skill.description.toLowerCase()}`;
   if (
     cmd &&
     (text.includes(`${cmd} `) ||
@@ -288,15 +343,11 @@ function skillMatchesCommand(skill: SkillInfo, commandBase: string, pluginId: st
   ) {
     return true;
   }
-  if (pluginLower.includes("dingtalk") && skill.name.toLowerCase().startsWith("dingtalk-")) return true;
-  if (
-    pluginLower.includes("feishu") &&
-    (skill.name.toLowerCase().startsWith("feishu-") || skill.name.toLowerCase().startsWith("lark-"))
-  )
-    return true;
-  if (pluginLower.includes("wecom") && skill.name.toLowerCase().startsWith("wecom-")) return true;
-  if (cmd && skill.name.toLowerCase().startsWith(`${cmd}-`)) return true;
-  return false;
+  const prefixes = deriveSkillPrefixes(commandBase, pluginId, extraPrefixes);
+  return prefixes.some(
+    (prefix) =>
+      skillName === prefix || skillName.startsWith(`${prefix}-`) || skillName.startsWith(`${prefix}_`)
+  );
 }
 
 /**
@@ -399,7 +450,7 @@ export async function loadSkillGuidesForCli(
     }
   }
   const matched = [...deduped.values()]
-    .filter((s) => skillMatchesCommand(s, commandBase, plugin.id))
+    .filter((s) => skillMatchesCommand(s, commandBase, plugin.id, plugin.cli?.skillPrefixes))
     .sort((a, b) => a.name.localeCompare(b.name));
   const guides: SkillGuideEntry[] = [];
   let totalChars = 0;
