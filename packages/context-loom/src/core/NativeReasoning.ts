@@ -186,12 +186,12 @@ const REASONING_SYSTEM = [
   "   - conclusion：一句高信息密度的核心判断或首要动作建议，不要机械缩写 brief；",
   "   - insights 与 unknowns 宁缺毋滥：只有真正影响推进的实质风险、矛盾、机会或关键信息缺口时才写，没有就留空数组 []；不要对静态资料或测试规范强行挑刺；",
   "   - paragraphIds 只列入直接属于本事项核心主题的章节，不要因文中顺带提到另一份文件名就把别的事项拖进来。标有 human=true 的用户手改段落和 ownerPreferences 优先级最高，必须尊重。",
-  "3. 待办与提案（proposals）少而精、不复活、不重复：",
-  "   - 尊重用户处理状态：resolvedActions 中标为 done（已处理）或 dismissed（已忽略）的项，除非有新的退回/变更反证，绝不要换个标题重新建出来；manualTodos 中用户已手建的待办也不要重复创建。",
+  "3. 待办与提案（proposals）全量输出、少而精、不复活：",
+  "   - 全量输出当前待办：每个事项的 proposals 必须是当前仍需推进的全量待办/决策列表（系统会以本次输出全量更新该事项的待办，未输出即视为不再需要）；只有 resolvedActions 中标为 done（已处理）或 dismissed（已忽略）的项（除非有新退回/变更反证）以及 manualTodos 中用户已手建的待办才不要重复创建。",
   "   - 主动合并同类项：把同一事项下紧密关联的零碎任务收拢为 1–3 条真正值得进待办的核心动作，不要把原文清单 1:1 拆成一堆零散卡片；",
   "   - todo 支持填写 notes（2–4 条简洁 Markdown 执行要点或核对清单）；why 用人话说清为什么现在要做、不做有什么影响，绝不写“某某文档列为待办”这类复读机句式；",
   "   - 仅在确实存在需要用户拍板的未决路线分歧时才建 decision；仅在确需多阶段协作方案时才建 plan（用自然 Markdown 章节书写 body，如 ## 目标 / ## 执行步骤 / ## 风险与应对）；",
-  "   - 若明确要求修改文件或回复外部消息，可提供 patch/draft 预览 body 供审阅（绝不声称已发送或已修改）；多人沟通中明确指派给他人的任务不要建成本人待办；已发箱（sentCoverage）未完整读取时不要假设未回复；若全是已完成或纯背景资料，proposals 留空 []。",
+  "   - 若明确要求修改文件或回复外部消息，可提供 patch/draft 预览 body 供审阅（绝不声称已发送或已修改）；多人沟通中明确指派给他人的任务不要建成本人待办；已发箱（sentCoverage）未完整读取时不要假设未回复；若全是已完成、纯背景资料、静态规范或虚构测试样例（无真实待推进工作），proposals 留空 []。",
   "4. 两条硬边界：",
   "   - 编号与正文隔离：matterId、paragraphIds、links.left、links.right 只能使用本次输入的编号（M1、D1:P1），严禁出现在面向用户的 title、brief、conclusion、why、note、notes、body 中。",
   '   - privacyRisk 仅用于真涉密/隐私：只有真正包含密钥、证件号、手机号、薪酬底价、保密协议或明示“禁止外发”时才填写 privacyRisk；普通项目进度、预算、漏测等业务风险一律放进 insights 或 brief，privacyRisk 留空 ""（非空会触发界面打码为“敏感事项/敏感待办”）。',
@@ -246,10 +246,6 @@ export function buildReasoningRequest(params: {
   const existingSummary = relevantExisting.map((m, idx) => {
     const mId = `M${idx + 1}`;
     matterMap.set(mId, m);
-    const openProposalTitles = m.proposals
-      .filter((p) => p.state !== "changed")
-      .slice(0, 6)
-      .map((p) => p.title);
     return {
       matterId: mId,
       topic: m.topic,
@@ -257,7 +253,6 @@ export function buildReasoningRequest(params: {
       ...(m.group ? { group: m.group } : {}),
       status: m.trackStatus ?? (m.status === "pending" ? "active" : undefined),
       ...(m.decisions.length ? { decisions: m.decisions.slice(0, 8) } : {}),
-      ...(openProposalTitles.length ? { openProposalTitles } : {}),
     };
   });
 
@@ -336,7 +331,7 @@ export function buildReasoningRequest(params: {
     stage: "S2",
     system: REASONING_SYSTEM,
     input,
-    hash: hash("native-s2-v4", REASONING_SYSTEM, input),
+    hash: hash("native-s2-v5", REASONING_SYSTEM, input),
   };
   return { request, paragraphMap, matterMap };
 }

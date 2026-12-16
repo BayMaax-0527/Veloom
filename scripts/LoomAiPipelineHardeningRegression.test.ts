@@ -143,7 +143,8 @@ test("2. Explicit M1 matterId anchoring preserves matter identity, history, and 
   h.set(workspace, original("# 供应商选型\n星海云 19.6 万，极光智联 16.2 万，需拍板。", "vendor.md"));
 
   let phase = 1;
-  let seenExistingMatters: Array<{ matterId: string; decisions?: string[] }> = [];
+  let seenSystemPrompt = "";
+  let seenExistingMatters: Array<Record<string, unknown>> = [];
   const service: Services = {
     ...h.service,
     async infer(req, signal) {
@@ -177,8 +178,9 @@ test("2. Explicit M1 matterId anchoring preserves matter identity, history, and 
       }
       const s2Input = JSON.parse(req.input) as {
         documents: Array<{ paragraphs: Array<{ id: string }> }>;
-        existingMatters?: Array<{ matterId: string; decisions?: string[] }>;
+        existingMatters?: Array<Record<string, unknown>>;
       };
+      seenSystemPrompt = req.system;
       seenExistingMatters = s2Input.existingMatters ?? [];
       const pid = s2Input.documents[0]!.paragraphs[0]!.id;
       if (phase === 1) {
@@ -228,7 +230,7 @@ test("2. Explicit M1 matterId anchoring preserves matter identity, history, and 
         text: JSON.stringify({
           matters: [
             {
-              matterId: seenExistingMatters[0]!.matterId,
+              matterId: String(seenExistingMatters[0]!.matterId),
               title: "云帆 2.3 上线收尾（已拍板星海云）",
               topic: "云帆 2.3 封板收尾",
               group: "",
@@ -268,6 +270,15 @@ test("2. Explicit M1 matterId anchoring preserves matter identity, history, and 
 
   assert.equal(seenExistingMatters[0]?.matterId, "M1");
   assert.deepEqual(seenExistingMatters[0]?.decisions, ["星海云续签（压至 17.5 万）"]);
+  assert.equal(
+    "openProposalTitles" in (seenExistingMatters[0] ?? {}),
+    false,
+    "existingMatters must not expose openProposalTitles so S2 never omits active proposals as 'already open'"
+  );
+  assert.ok(
+    seenSystemPrompt.includes("全量待办/决策列表"),
+    "S2 prompt must state full-snapshot replacement semantics for proposals"
+  );
 
   const afterMatters = h.docs.list().filter((m) => m.status === "current");
   assert.equal(afterMatters.length, 1, "Must continue the exact same matter instead of splitting");
