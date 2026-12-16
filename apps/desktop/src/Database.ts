@@ -97,19 +97,27 @@ export class VeloomDatabase {
       mkdirSync(dirname(dbPath), { recursive: true });
     }
     this.db = new DatabaseSync(dbPath);
-    this.db.exec("PRAGMA busy_timeout = 5000;");
-    this.db.exec("PRAGMA journal_mode = WAL;");
-    this.db.exec("PRAGMA synchronous = NORMAL;");
-    this.db.exec("PRAGMA foreign_keys = ON;");
-    if (dbPath !== ":memory:") {
-      const check = verifyDatabaseIntegrity(this.db);
-      if (!check.ok) {
-        this.db.close();
-        veloomLogger.error("db-integrity", "主数据库完整性自检失败", { dbPath, detail: check.detail });
-        throw new Error(`本地数据库完整性校验失败（${check.detail}），请先使用备份恢复或隔离损坏库`);
+    try {
+      this.db.exec("PRAGMA busy_timeout = 5000;");
+      this.db.exec("PRAGMA journal_mode = WAL;");
+      this.db.exec("PRAGMA synchronous = NORMAL;");
+      this.db.exec("PRAGMA foreign_keys = ON;");
+      if (dbPath !== ":memory:") {
+        const check = verifyDatabaseIntegrity(this.db);
+        if (!check.ok) {
+          veloomLogger.error("db-integrity", "主数据库完整性自检失败", { dbPath, detail: check.detail });
+          throw new Error(`本地数据库完整性校验失败（${check.detail}），请先使用备份恢复或隔离损坏库`);
+        }
       }
+      this.fts = migrateDatabase(this.db, dbPath);
+    } catch (err) {
+      try {
+        this.db.close();
+      } catch {
+        // ignore secondary close error
+      }
+      throw err;
     }
-    this.fts = migrateDatabase(this.db, dbPath);
   }
 
   private mapSession(r: Record<string, unknown>): SessionRecord {
