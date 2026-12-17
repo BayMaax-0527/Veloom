@@ -1,13 +1,13 @@
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import type { DeliveryReceipt, DeliveryReview } from "@veloom/shared/LoomDelivery";
+import type { LiteCardView, LiteRequest, LiteView, LiteWorkView } from "@veloom/shared/LoomLite";
 import { StrictMode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, cleanup, render, screen, waitFor, within } from "@testing-library/react";
-import type { LiteCardView, LiteRequest, LiteView, LiteWorkView } from "@veloom/shared/LoomLite";
-import type { DeliveryReceipt, DeliveryReview } from "@veloom/shared/LoomDelivery";
-import { createEmptyCoreState, installMockVeloomClient } from "../services/VeloomClient.js";
 import { useProactiveAgent } from "../app/UseProactiveAgent.js";
+import { createEmptyCoreState, installMockVeloomClient } from "../services/VeloomClient.js";
 import { ProactiveAgentView, type VeloProps } from "./ProactiveAgentView.js";
-import { VeloDialog } from "./VeloDialog.js";
 import { RightAgentWorkTab } from "./RightAgentWorkTab.js";
+import { VeloDialog } from "./VeloDialog.js";
 
 const snapshot = createEmptyCoreState();
 snapshot.options.enabled = true;
@@ -17,6 +17,7 @@ type HostProps = { active?: boolean; signal?: number } & Partial<
   Pick<
     VeloProps,
     | "snapshot"
+    | "veloAppearance"
     | "onUpdateVeloAppearance"
     | "rightPaneOpen"
     | "onToggleRightPane"
@@ -327,20 +328,32 @@ describe("Velo 初次启用与轻量浮层", () => {
     await waitFor(() => expect(controlBackground).toHaveBeenCalledExactlyOnceWith("resume"));
   });
 
-  it("右上角独立活动入口与跟进互不遮挡，并支持展开与折叠右侧栏", async () => {
+  it("右上角独立纯图标入口互不遮挡，且展开右侧栏后隐藏顶栏展开按钮", async () => {
     const onToggleRightPane = vi.fn();
     const { rerender } = setup(current, { rightPaneOpen: false, onToggleRightPane });
-    fireEvent.click(await screen.findByRole("button", { name: "跟进 3" }));
+    const followBtn = await screen.findByRole("button", { name: "跟进 3" });
+    const activityBtn = screen.getByRole("button", { name: "活动" });
+    const scopeBtn = screen.getByRole("button", { name: /视野/ });
+    expect(followBtn.textContent).toBe("");
+    expect(activityBtn.textContent).toBe("");
+    expect(scopeBtn.textContent).toBe("");
+    fireEvent.click(followBtn);
     fireEvent.click(screen.getByRole("button", { name: "等待回复 1" }));
     expect(screen.getByText("等待材料")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "活动" }));
+    fireEvent.click(activityBtn);
     expect(screen.getByRole("dialog", { name: "活动" })).toBeTruthy();
     expect(screen.queryByRole("dialog", { name: "跟进" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "展开右侧栏" }));
     expect(onToggleRightPane).toHaveBeenCalledTimes(1);
-    rerender(<Host rightPaneOpen onToggleRightPane={onToggleRightPane} />);
-    fireEvent.click(screen.getByRole("button", { name: "折叠右侧栏" }));
-    expect(onToggleRightPane).toHaveBeenCalledTimes(2);
+    rerender(
+      <Host
+        rightPaneOpen
+        onToggleRightPane={onToggleRightPane}
+        veloAppearance={{ species: "miu", palette: "mint", mouth: "smile", iconStyle: "eyes" }}
+      />
+    );
+    expect(document.querySelector('[data-palette="mint"]')).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "展开右侧栏" })).toBeNull();
   });
 });
 
@@ -523,6 +536,7 @@ describe("私有动态与工作右栏", () => {
     const { lite, rerender } = setup();
     await screen.findByText("1.");
     fireEvent.click(screen.getByRole("button", { name: "记一条" }));
+    expect(screen.getByRole("button", { name: "回到对话" })).toBeTruthy();
     fireEvent.click(screen.getByLabelText("记录方式"));
     fireEvent.click(screen.getByText("新建待办"));
     fireEvent.change(screen.getByLabelText("记录待办"), { target: { value: "稍后查看" } });

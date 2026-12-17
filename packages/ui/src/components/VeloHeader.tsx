@@ -1,15 +1,15 @@
-import { useState } from "react";
-import { BellOff, ChevronDown, ChevronRight, History, ListChecks, PanelRight, X } from "lucide-react";
 import type { LiteWorkView } from "@veloom/shared/LoomLite";
+import { BellOff, ChevronDown, ChevronRight, History, ListChecks, PanelRight, X } from "lucide-react";
+import { useState } from "react";
 import { unfinished } from "../app/UseProactiveAgent.js";
 import { Popover } from "../primitives/Popover.js";
 import { AgentHistory } from "./AgentDelivery.js";
-import { VeloAvatar } from "./VeloAvatar.js";
-import { VeloAppearancePicker } from "./VeloAppearancePicker.js";
-import { VeloScope } from "./VeloScope.js";
-import { openCard, Risk } from "./VeloProducts.js";
 import type { VeloProps } from "./ProactiveAgentView.js";
+import { VeloAppearancePicker } from "./VeloAppearancePicker.js";
+import { VeloAvatar } from "./VeloAvatar.js";
 import styles from "./VeloHeader.module.css";
+import { openCard, Risk } from "./VeloProducts.js";
+import { VeloScope } from "./VeloScope.js";
 
 const clock = new Intl.DateTimeFormat("zh-CN", { hour: "2-digit", minute: "2-digit" });
 const date = new Intl.DateTimeFormat("zh-CN", { month: "numeric", day: "numeric" });
@@ -170,12 +170,11 @@ export function VeloHeader({
               {...props}
               onClick={toggle}
               aria-label={"跟进 " + count}
-              data-tooltip="待跟进事项"
+              data-tooltip={count > 0 ? `跟进 (${count})` : "跟进"}
               data-tooltip-align="end"
             >
-              <ListChecks size={15} strokeWidth={1.75} aria-hidden />
-              <span className={styles.label}>跟进</span>
-              <span className={styles.count}>{count}</span>
+              <ListChecks size={16} strokeWidth={1.75} aria-hidden />
+              {count > 0 && <span className={styles.badgeDot} aria-hidden="true" />}
             </button>
           )}
         >
@@ -217,11 +216,10 @@ export function VeloHeader({
               {...props}
               onClick={toggle}
               aria-label="活动"
-              data-tooltip="草稿与交付活动"
+              data-tooltip="活动"
               data-tooltip-align="end"
             >
-              <History size={15} strokeWidth={1.75} aria-hidden />
-              <span className={styles.label}>活动</span>
+              <History size={16} strokeWidth={1.75} aria-hidden />
             </button>
           )}
         >
@@ -252,25 +250,20 @@ export function VeloHeader({
           onSettings={onSettings}
           request={scopeRequest}
           buttonClassName={styles.tool}
-          labelClassName={styles.label}
         />
 
-        {onToggleRightPane && (
-          <>
-            <span className={styles.sep} aria-hidden="true" />
-            <button
-              type="button"
-              className={`vl-icon-button ${styles.paneBtn}`}
-              data-active={rightPaneOpen || undefined}
-              data-tooltip={rightPaneOpen ? "折叠右侧栏 (⌘\\)" : "展开右侧栏 (⌘\\)"}
-              data-tooltip-align="end"
-              aria-label={rightPaneOpen ? "折叠右侧栏" : "展开右侧栏"}
-              aria-expanded={Boolean(rightPaneOpen)}
-              onClick={onToggleRightPane}
-            >
-              <PanelRight size={16} strokeWidth={1.75} />
-            </button>
-          </>
+        {onToggleRightPane && !rightPaneOpen && (
+          <button
+            type="button"
+            className={styles.tool}
+            data-tooltip="展开右侧栏 (⌘\)"
+            data-tooltip-align="end"
+            aria-label="展开右侧栏"
+            aria-expanded={false}
+            onClick={onToggleRightPane}
+          >
+            <PanelRight size={16} strokeWidth={1.75} />
+          </button>
         )}
       </div>
     </header>

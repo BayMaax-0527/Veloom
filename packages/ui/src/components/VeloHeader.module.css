@@ -18,7 +18,6 @@
   .face,
   .status,
   .tools,
-  .tool,
   .title,
   .work {
     display: flex;
@@ -65,39 +64,47 @@
   .dot[data-active] {
     background: var(--vl-success);
   }
-  /* Align vertically 1:1 with 40px (--vl-titlebar-height) window chrome & left sidebar */
+  /* 1:1 pure icon buttons aligned with 40px (--vl-titlebar-height) window chrome */
   .tools {
     position: absolute;
     top: 6px;
-    right: 14px;
-    gap: 2px;
+    right: 16px;
+    gap: 4px;
   }
   .tool {
-    height: var(--vl-control-md);
-    min-width: var(--vl-control-md);
-    padding: 0 8px;
-    justify-content: center;
-    gap: 6px;
+    position: relative;
+    width: var(--vl-icon-button-size);
+    height: var(--vl-icon-button-size);
+    padding: 0;
     border-radius: var(--vl-radius-sm);
+    display: grid;
+    place-items: center;
     background: transparent;
-    color: var(--vl-ink-2);
-    font-size: var(--vl-text-sm);
-    font-weight: var(--vl-weight-regular);
+    color: var(--vl-icon);
+    flex-shrink: 0;
     transition:
       background-color var(--vl-duration-fast) ease,
       color var(--vl-duration-fast) ease;
   }
-  .tool > svg {
-    flex-shrink: 0;
-    color: var(--vl-icon);
-    transition: color var(--vl-duration-fast) ease;
+  .tool:hover {
+    background: var(--vl-hover);
+    color: var(--vl-icon-active);
   }
-  .count,
-  .tool span:not(.label) {
-    font-weight: var(--vl-weight-regular);
-    font-size: var(--vl-text-xs);
-    color: var(--vl-muted);
-    font-variant-numeric: tabular-nums;
+  .tool[aria-expanded="true"],
+  .tool[data-active="true"] {
+    background: var(--vl-selected);
+    color: var(--vl-icon-active);
+  }
+  .badgeDot {
+    position: absolute;
+    top: 4px;
+    right: 4px;
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--vl-accent);
+    box-shadow: 0 0 0 1.5px var(--vl-bg);
+    pointer-events: none;
   }
   .work small,
   .work time,
@@ -105,34 +112,6 @@
     font-weight: var(--vl-weight-regular);
     font-size: var(--vl-text-xs);
     color: var(--vl-ink-2);
-  }
-  .tool:hover {
-    background: var(--vl-hover);
-    color: var(--vl-ink);
-  }
-  .tool:hover > svg {
-    color: var(--vl-icon-active);
-  }
-  .tool[aria-expanded="true"],
-  .tool[data-active="true"] {
-    background: var(--vl-nav-active);
-    color: var(--vl-ink);
-    font-weight: var(--vl-weight-medium);
-  }
-  .tool[aria-expanded="true"] > svg,
-  .tool[data-active="true"] > svg {
-    color: var(--vl-icon-active);
-  }
-  .sep {
-    width: 1px;
-    height: 14px;
-    margin: 0 4px;
-    background: var(--vl-border-l2);
-    flex-shrink: 0;
-  }
-  .paneBtn[data-active] {
-    background: var(--vl-nav-active);
-    color: var(--vl-icon-active);
   }
   button.face:hover .status,
   .face[aria-expanded="true"] .status {
@@ -250,18 +229,10 @@
     padding: 12px 4px;
     text-align: center;
   }
-  @container (max-width: 580px) {
+  @container (max-width: 480px) {
     .tools {
       right: 8px;
-      gap: 0;
-    }
-    .tool {
-      padding: 0 6px;
-    }
-  }
-  @container (max-width: 480px) {
-    .tool .label {
-      display: none;
+      gap: 2px;
     }
   }
 }

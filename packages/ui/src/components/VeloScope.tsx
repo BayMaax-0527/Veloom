@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from "react";
+import type { CoreOptions, CoreSelection, CoreState, SourceOption } from "@veloom/shared/LoomCoreTypes";
+import { formatUserFacingLoomIssue } from "@veloom/shared/LoomIssueFormatter";
 import {
   CalendarDays,
   ChevronLeft,
@@ -8,6 +9,7 @@ import {
   FileSearch,
   Folder,
   Inbox,
+  type LucideIcon,
   Mail,
   MessagesSquare,
   Pause,
@@ -17,10 +19,8 @@ import {
   RefreshCw,
   Square,
   UserRound,
-  type LucideIcon,
 } from "lucide-react";
-import type { CoreOptions, CoreSelection, CoreState, SourceOption } from "@veloom/shared/LoomCoreTypes";
-import { formatUserFacingLoomIssue } from "@veloom/shared/LoomIssueFormatter";
+import { useEffect, useRef, useState } from "react";
 import { formatIpcError } from "../app/ErrorMessages.js";
 import { saveVeloSelection } from "../app/SaveVeloSelection.js";
 import { Popover } from "../primitives/Popover.js";
@@ -30,21 +30,21 @@ import { hasSourceGap } from "./CoreOverview.js";
 import { manualOnly, sourceGroups } from "./CoreSettingsScope.js";
 import { CoreSettingsSources, type ScopeCategory } from "./CoreSettingsSources.js";
 import { saveBeforeLoomScopeChange } from "./LoomEditorSaves.js";
+import styles from "./VeloScope.module.css";
 import {
+  scopeTime,
   VeloCadence,
   VeloIdentity,
   VeloReadReview,
   VeloSourceActions,
-  scopeTime,
 } from "./VeloScopeDetails.js";
 import {
   categoryNames,
   permissionReview,
+  type ReadReview,
   sourceCategory,
   sourceSummary,
-  type ReadReview,
 } from "./VeloScopePermissions.js";
-import styles from "./VeloScope.module.css";
 
 type Refresh = () => Promise<unknown>;
 
@@ -109,7 +109,7 @@ type ScopeProps = {
   onSettings: (tab?: "models" | "sources" | "manage" | "updates" | "records" | "plugins") => void;
   request?: number;
   buttonClassName: string;
-  labelClassName: string;
+  labelClassName?: string;
 };
 
 const icons: Record<ScopeCategory, LucideIcon> = {
@@ -311,7 +311,6 @@ export function VeloScope({
   onSettings,
   request,
   buttonClassName,
-  labelClassName,
 }: ScopeProps) {
   const [open, setOpen] = useState(false);
   const [page, setPage] = useState<Page>();
@@ -400,13 +399,11 @@ export function VeloScope({
           onClick={toggle}
           aria-label={"视野 " + count}
           data-active={visible || undefined}
-          data-tooltip="Velo 读取范围与计划"
+          data-tooltip={!options ? "视野" : !enabled ? "视野（未启用）" : `视野（已启用 ${count} 类）`}
           data-tooltip-align="end"
           {...aria}
         >
-          <CircleDot size={15} strokeWidth={1.75} aria-hidden />
-          <span className={labelClassName}>视野</span>
-          <span>{count}</span>
+          <CircleDot size={16} strokeWidth={1.75} aria-hidden />
         </button>
       )}
     >

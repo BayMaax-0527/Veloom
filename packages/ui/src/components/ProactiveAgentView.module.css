@@ -114,21 +114,27 @@
   }
   [data-palette="sky"] {
     --velo-tint: var(--vl-velo-sky-s2);
+    --velo-send-bg: color-mix(in srgb, var(--vl-velo-sky-s2) 55%, var(--vl-velo-sky-shadow));
+    --velo-send-hover: color-mix(in srgb, var(--vl-velo-sky-shadow) 84%, var(--vl-velo-sky-eye));
   }
   [data-palette="mint"] {
     --velo-tint: var(--vl-velo-mint-s2);
+    --velo-send-bg: color-mix(in srgb, var(--vl-velo-mint-shadow) 82%, var(--vl-velo-mint-eye));
+    --velo-send-hover: color-mix(in srgb, var(--vl-velo-mint-shadow) 66%, var(--vl-velo-mint-eye));
   }
   [data-palette="iris"] {
     --velo-tint: var(--vl-velo-iris-s2);
+    --velo-send-bg: color-mix(in srgb, var(--vl-velo-iris-s2) 65%, var(--vl-velo-iris-shadow));
+    --velo-send-hover: color-mix(in srgb, var(--vl-velo-iris-shadow) 84%, var(--vl-velo-iris-eye));
   }
   [data-palette="peach"] {
     --velo-tint: var(--vl-velo-peach-s2);
+    --velo-send-bg: color-mix(in srgb, var(--vl-velo-peach-shadow) 86%, var(--vl-velo-peach-eye));
+    --velo-send-hover: color-mix(in srgb, var(--vl-velo-peach-shadow) 72%, var(--vl-velo-peach-eye));
   }
   .user .bubble {
     background: color-mix(in srgb, var(--velo-tint, var(--vl-accent)) 13%, var(--vl-subtle));
     color: var(--vl-ink);
-    box-shadow: inset 0 0 0 var(--vl-border-width)
-      color-mix(in srgb, var(--velo-tint, var(--vl-accent)) 22%, transparent);
     max-width: 82%;
     white-space: pre-wrap;
   }

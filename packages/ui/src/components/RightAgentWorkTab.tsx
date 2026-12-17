@@ -1,4 +1,12 @@
-import { useState } from "react";
+import type {
+  LiteCardView,
+  LiteCitation,
+  LiteFactView,
+  LiteFilePlan,
+  LiteReplyDraft,
+  LiteState,
+  LiteWorkView,
+} from "@veloom/shared/LoomLite";
 import {
   AlertTriangle,
   ArrowUpRight,
@@ -14,37 +22,29 @@ import {
   FolderTree,
   Maximize2,
   Minimize2,
+  PanelRight,
   PencilLine,
-  X,
 } from "lucide-react";
-import type {
-  LiteCitation,
-  LiteWorkView,
-  LiteFactView,
-  LiteCardView,
-  LiteReplyDraft,
-  LiteFilePlan,
-  LiteState,
-} from "@veloom/shared/LoomLite";
+import { useState } from "react";
 import { type AgentController, unfinished } from "../app/UseProactiveAgent.js";
 import { Button } from "../primitives/Button.js";
 import {
   Dialog,
+  DialogBody,
   DialogContent,
+  DialogDescription,
+  DialogFooter,
   DialogHeader,
   DialogTitle,
-  DialogBody,
-  DialogFooter,
-  DialogDescription,
 } from "../primitives/Dialog.js";
 import { Input } from "../primitives/Input.js";
-import { pushFloatingToast } from "./FloatingToast.js";
-import { Workbook, products, productName, ProductIcon, VeloProducts } from "./VeloProducts.js";
-import { FileMenuButton } from "./FileActionMenu.js";
-import { MarkdownView } from "./MarkdownView.js";
-import { MarkdownEditor } from "./LazyMarkdownEditor.js";
 import { AgentDelivery, useDeliveryHistory } from "./AgentDelivery.js";
+import { FileMenuButton } from "./FileActionMenu.js";
+import { pushFloatingToast } from "./FloatingToast.js";
+import { MarkdownEditor } from "./LazyMarkdownEditor.js";
+import { MarkdownView } from "./MarkdownView.js";
 import styles from "./ProactiveAgentView.module.css";
+import { ProductIcon, productName, products, VeloProducts, Workbook } from "./VeloProducts.js";
 
 const date = new Intl.DateTimeFormat("zh-CN", {
   year: "numeric",
@@ -695,8 +695,15 @@ function AgentDetails({
             {fullscreen ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
           </button>
         )}
-        <button type="button" className="vl-icon-button" onClick={close} aria-label="收起右侧栏">
-          <X size={16} />
+        <button
+          type="button"
+          className="vl-icon-button"
+          onClick={close}
+          data-tooltip="收起右侧栏"
+          data-tooltip-align="end"
+          aria-label="收起右侧栏"
+        >
+          <PanelRight size={16} strokeWidth={1.75} />
         </button>
       </div>
       {!work && !card ? (

@@ -127,16 +127,17 @@
     width: var(--vl-control-lg);
     padding: 0;
     border-radius: 50%;
-    background: var(--primary-bg);
-    color: var(--primary-fg);
+    background: var(--velo-send-bg, color-mix(in srgb, var(--vl-velo-sky-s2) 55%, var(--vl-velo-sky-shadow)));
+    color: var(--vl-on-vivid);
   }
   .send:hover:not(:disabled) {
-    background: var(--primary-bg-hover);
+    background: var(
+      --velo-send-hover,
+      color-mix(in srgb, var(--vl-velo-sky-shadow) 84%, var(--vl-velo-sky-eye))
+    );
   }
   .send:disabled {
-    background: var(--vl-nav-active);
-    color: var(--vl-muted);
-    opacity: 0.65;
+    opacity: 0.38;
     cursor: default;
   }
   .mode:disabled {

@@ -1,23 +1,22 @@
-import { useLayoutEffect, useRef, useState } from "react";
 import {
   ArrowUp,
   Check,
   ChevronDown,
   FileText,
-  ListTodo,
   MessageSquareText,
   NotebookPen,
   Paperclip,
   X,
 } from "lucide-react";
-import type { AgentController, useVeloDrafts } from "../app/UseProactiveAgent.js";
+import { useLayoutEffect, useRef, useState } from "react";
 import { formatIpcError } from "../app/ErrorMessages.js";
+import type { AgentController, useVeloDrafts } from "../app/UseProactiveAgent.js";
 import { useVeloomClient } from "../services/VeloomClient.js";
 import { FileMenuButton } from "./FileActionMenu.js";
 import { pushFloatingToast } from "./FloatingToast.js";
+import type { VeloProps } from "./ProactiveAgentView.js";
 import { SpeechInlineOverlays, SpeechMicButton, SpeechVoiceCapsule } from "./SpeechVoiceBar.js";
 import { useSpeechRecorder } from "./UseSpeechRecorder.js";
-import type { VeloProps } from "./ProactiveAgentView.js";
 import styles from "./VeloComposer.module.css";
 
 type Drafts = ReturnType<typeof useVeloDrafts> & Pick<AgentController, "setError" | "pending">;
@@ -327,49 +326,31 @@ export function VeloComposer({
           </div>
         )}
         <div className={styles.line}>
-          {chat && enabled && (
+          {enabled && (
             <button
               className={styles.mode}
               type="button"
               disabled={busy}
-              data-tooltip="切换为记本机或新建待办"
-              aria-label="记一条"
-              onClick={() => change("record")}
+              data-tooltip={chat ? "记一条" : "回到对话"}
+              aria-label={chat ? "记一条" : "回到对话"}
+              onClick={() => change(chat ? "record" : "chat")}
             >
-              <NotebookPen size={16} />
+              {chat ? <NotebookPen size={16} /> : <MessageSquareText size={16} />}
             </button>
           )}
-          {!chat &&
-            (agent.create ? (
-              <FileMenuButton
-                className={styles.choose}
-                label="记录方式"
-                items={[
-                  ...(enabled
-                    ? [{ label: "回到对话", checked: false, disabled: busy, run: () => change("chat") }]
-                    : []),
-                  { label: "记一条", checked: record, disabled: busy, run: () => change("record") },
-                  { label: "新建待办", checked: todo, disabled: busy, run: () => change("todo") },
-                ]}
-              >
-                {todo ? <ListTodo size={14} /> : <NotebookPen size={14} />}
-                <span>{todo ? "待办" : "记录"}</span>
-                <ChevronDown size={12} />
-              </FileMenuButton>
-            ) : (
-              enabled && (
-                <button
-                  className={styles.mode}
-                  type="button"
-                  disabled={busy}
-                  data-tooltip="回到对话"
-                  aria-label="回到对话"
-                  onClick={() => change("chat")}
-                >
-                  <MessageSquareText size={16} />
-                </button>
-              )
-            ))}
+          {!chat && agent.create && (
+            <FileMenuButton
+              className={styles.choose}
+              label="记录方式"
+              items={[
+                { label: "记一条", checked: record, disabled: busy, run: () => change("record") },
+                { label: "新建待办", checked: todo, disabled: busy, run: () => change("todo") },
+              ]}
+            >
+              <span>{todo ? "待办" : "记录"}</span>
+              <ChevronDown size={12} />
+            </FileMenuButton>
+          )}
           <textarea
             id="agent-input"
             aria-label={chat ? "给 Velo 发消息" : todo ? "记录待办" : "记一条"}
