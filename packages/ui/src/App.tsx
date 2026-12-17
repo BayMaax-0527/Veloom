@@ -169,46 +169,6 @@ export function App() {
         data-rightbar-fullscreen={nav.rightbarFullscreen ? "true" : undefined}
         style={shellStyle}
       >
-        <ErrorBoundary variant="inline" resetKey={navTab} title="标题栏异常">
-          <AppTitlebar
-            navTab={navTab}
-            sidebarCollapsed={nav.sidebarCollapsed}
-            rightbarFullscreen={nav.rightbarFullscreen}
-            showRightPane={showRightPane}
-            canGoBack={nav.visits.before.length > 0}
-            canGoForward={nav.visits.after.length > 0}
-            activeProject={activeProject}
-            activeSession={activeSession}
-            activeSessionId={activeSessionId}
-            messageCount={messages.length}
-            quickChatReturnTab={nav.quickChatReturnOrigin?.tab ?? null}
-            spaceCategory={nav.spaceCategory}
-            spaceLocation={nav.spaceLocation}
-            pluginsNavView={nav.pluginsNavView}
-            installedPluginEntries={ext.installedPluginEntries}
-            marketplaceCatalog={ext.marketplace.catalog}
-            onToggleSidebar={() => nav.setSidebarCollapsed((v) => !v)}
-            onTravel={(back) => void nav.travel(back)}
-            onBrowseSpaceBreadcrumb={(path, category) => {
-              nav.recordVisit();
-              nav.browseDirectory(path, category);
-            }}
-            onOpenPluginHome={nav.openPluginHome}
-            onCollapseToQuickChat={() => void nav.collapseBackToQuickChat()}
-            onRenameSession={async (id, title) => {
-              const updated = await window.veloom.sessions.rename(id, title);
-              setSessions((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
-            }}
-            onExportConversation={() => void actions.handleExportConversation()}
-            onExportConversationDocx={() => void actions.handleExportConversationDocx()}
-            onOpenPalette={() => app.openPaletteWith({ mode: "all" })}
-            onExpandRightPane={() => {
-              nav.setRightFullscreen(false);
-              setShowRightPane(true);
-            }}
-          />
-        </ErrorBoundary>
-
         {/* Unified Single Left Sidebar — Permanent Global Navigation + Inline Project Tree + Footer */}
         <div className="vl-context-track" aria-hidden={nav.sidebarCollapsed}>
           <ErrorBoundary variant="inline" resetKey="unified-sidebar" title="侧边栏渲染异常">
@@ -457,6 +417,49 @@ export function App() {
             </ErrorBoundary>
           )}
         </section>
+
+        {/* Rendered after .vl-workbench in DOM order so Electron/Blink -webkit-app-region: drag
+            headers inside the workbench (VeloHeader, rightbar tabstrip, fullscreen work topbar)
+            never overwrite the collapsed top-left no-drag buttons on macOS. */}
+        <ErrorBoundary variant="inline" resetKey={navTab} title="标题栏异常">
+          <AppTitlebar
+            navTab={navTab}
+            sidebarCollapsed={nav.sidebarCollapsed}
+            rightbarFullscreen={nav.rightbarFullscreen}
+            showRightPane={showRightPane}
+            canGoBack={nav.visits.before.length > 0}
+            canGoForward={nav.visits.after.length > 0}
+            activeProject={activeProject}
+            activeSession={activeSession}
+            activeSessionId={activeSessionId}
+            messageCount={messages.length}
+            quickChatReturnTab={nav.quickChatReturnOrigin?.tab ?? null}
+            spaceCategory={nav.spaceCategory}
+            spaceLocation={nav.spaceLocation}
+            pluginsNavView={nav.pluginsNavView}
+            installedPluginEntries={ext.installedPluginEntries}
+            marketplaceCatalog={ext.marketplace.catalog}
+            onToggleSidebar={() => nav.setSidebarCollapsed((v) => !v)}
+            onTravel={(back) => void nav.travel(back)}
+            onBrowseSpaceBreadcrumb={(path, category) => {
+              nav.recordVisit();
+              nav.browseDirectory(path, category);
+            }}
+            onOpenPluginHome={nav.openPluginHome}
+            onCollapseToQuickChat={() => void nav.collapseBackToQuickChat()}
+            onRenameSession={async (id, title) => {
+              const updated = await window.veloom.sessions.rename(id, title);
+              setSessions((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
+            }}
+            onExportConversation={() => void actions.handleExportConversation()}
+            onExportConversationDocx={() => void actions.handleExportConversationDocx()}
+            onOpenPalette={() => app.openPaletteWith({ mode: "all" })}
+            onExpandRightPane={() => {
+              nav.setRightFullscreen(false);
+              setShowRightPane(true);
+            }}
+          />
+        </ErrorBoundary>
 
         <ErrorBoundary variant="inline" resetKey="modals-host" title="弹层视图异常">
           <AppModalsHost app={app} />

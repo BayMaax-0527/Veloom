@@ -231,3 +231,31 @@ test("Loom and task breadcrumbs do not copy a sensitive title into labels or too
   assert.equal(todo.items.length, 2);
   assert.doesNotMatch(JSON.stringify([loom, todo]), /@example|EXAMPLE_PRIVATE_FIXTURE/);
 });
+
+test("AppTitlebar mounts after .vl-workbench in DOM order so collapsed leading buttons stay no-drag on macOS", async () => {
+  const [appSrc, shellCss] = await Promise.all([
+    readFile("packages/ui/src/App.tsx", "utf8"),
+    readFile("packages/ui/src/styles/theme/ThemeShell.css", "utf8"),
+  ]);
+  const workbenchEnd = appSrc.indexOf("</section>");
+  const titlebarStart = appSrc.indexOf("<AppTitlebar");
+  const modalsStart = appSrc.indexOf("<AppModalsHost");
+  assert.ok(
+    workbenchEnd > 0 && titlebarStart > workbenchEnd,
+    "AppTitlebar must follow .vl-workbench in DOM order"
+  );
+  assert.ok(modalsStart > titlebarStart, "AppModalsHost must remain after AppTitlebar in DOM order");
+  assert.match(
+    shellCss,
+    /\.vl-shell\[data-velo\] \.vl-window-chrome\s*\{[^}]*z-index:\s*var\(--vl-z-chrome\)/
+  );
+  assert.match(
+    shellCss,
+    /\.vl-shell\[data-velo\]\[data-sidebar-collapsed="true"\] \.vl-window-chrome\s*\{[^}]*grid-column:\s*1 \/ -1/
+  );
+  assert.match(shellCss, /\.vl-shell\[data-rightbar-docked="true"\]:not\(\[data-velo\]\) \.vl-window-chrome/);
+  assert.match(
+    shellCss,
+    /\.vl-shell\[data-sidebar-collapsed="true"\] \.vl-window-leading\s*\{[^}]*-webkit-app-region:\s*no-drag/
+  );
+});
