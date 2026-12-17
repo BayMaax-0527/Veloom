@@ -1,13 +1,15 @@
 import React, { createContext, useContext } from "react";
-import type {
-  AppPreferences,
-  BudgetStatusSnapshot,
-  PermissionPolicy,
-  RuntimeEnvProbeResult,
-  StorageBreakdownResult,
-  UsageRange,
-  UsageStatsSummary,
-  VeloomApi,
+import {
+  type AppPreferences,
+  type BudgetStatusSnapshot,
+  DEFAULT_VELO_APPEARANCE,
+  type PermissionPolicy,
+  type RuntimeEnvProbeResult,
+  type StorageBreakdownResult,
+  type UsageRange,
+  type UsageStatsSummary,
+  type VeloomApi,
+  normalizeVeloAppearance,
 } from "@veloom/shared";
 import type { CoreState } from "@veloom/shared/LoomCoreTypes";
 
@@ -81,6 +83,7 @@ export const MOCK_DEFAULT_PREFERENCES: AppPreferences = {
     scheduleCompleted: true,
     permissionNeededInBackground: true,
   },
+  veloAppearance: { ...DEFAULT_VELO_APPEARANCE },
 };
 
 export const MOCK_DEFAULT_PERMISSION_POLICY: PermissionPolicy = {
@@ -347,6 +350,12 @@ export function createMockVeloomClient(overrides: VeloomClientOverrides = {}): V
             ...currentPrefs,
             ...patch,
             notifications: { ...currentPrefs.notifications, ...(patch.notifications ?? {}) },
+            veloAppearance: patch.veloAppearance
+              ? normalizeVeloAppearance(
+                  patch.veloAppearance,
+                  normalizeVeloAppearance(currentPrefs.veloAppearance)
+                )
+              : currentPrefs.veloAppearance,
           } as AppPreferences;
           return currentPrefs;
         },

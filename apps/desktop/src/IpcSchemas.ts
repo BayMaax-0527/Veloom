@@ -1,4 +1,5 @@
 import { liteCommand } from "@veloom/context-loom/lite/LoomConversation";
+import { VELO_ICON_STYLES, VELO_MOUTH_STYLES, VELO_PALETTE_IDS, VELO_SPECIES_IDS } from "@veloom/shared";
 import { z } from "zod";
 
 const nonEmptyStr = z.string().min(1);
@@ -319,6 +320,14 @@ const appPreferencesPatchSchema = z.looseObject({
       cloudProfileId: z.string().max(256).nullish(),
       cloudModel: z.string().max(256).optional(),
       injectLoomGlossary: z.boolean().optional(),
+    })
+    .optional(),
+  veloAppearance: z
+    .looseObject({
+      species: z.enum(VELO_SPECIES_IDS).optional(),
+      palette: z.enum(VELO_PALETTE_IDS).optional(),
+      mouth: z.enum(VELO_MOUTH_STYLES).optional(),
+      iconStyle: z.enum(VELO_ICON_STYLES).optional(),
     })
     .optional(),
 });

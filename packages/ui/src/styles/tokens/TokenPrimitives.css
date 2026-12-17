@@ -61,6 +61,44 @@
   --vl-palette-teal-300: #5eead4;
   --vl-palette-teal-700: #0f766e;
 
+  /* Velo Spirit Frosted Sea-Glass Palette Primitives */
+  --vl-palette-velo-sky-0: #ebf4ff;
+  --vl-palette-velo-sky-1: #b4d3ff;
+  --vl-palette-velo-sky-2: #4b82f4;
+  --vl-palette-velo-sky-eye: #1d3770;
+  --vl-palette-velo-sky-inner: #7eb1ff;
+  --vl-palette-velo-sky-shadow: #3b6fe8;
+  --vl-palette-velo-sky-cheek: #ff9bb8;
+
+  --vl-palette-velo-mint-0: #e8fff4;
+  --vl-palette-velo-mint-1: #a0e8d0;
+  --vl-palette-velo-mint-2: #35af98;
+  --vl-palette-velo-mint-eye: #164a42;
+  --vl-palette-velo-mint-inner: #6fd4bc;
+  --vl-palette-velo-mint-shadow: #2ba38c;
+  --vl-palette-velo-mint-cheek: #ffa4ae;
+
+  --vl-palette-velo-iris-0: #f0ecff;
+  --vl-palette-velo-iris-1: #c4bdff;
+  --vl-palette-velo-iris-2: #686af0;
+  --vl-palette-velo-iris-eye: #2c276b;
+  --vl-palette-velo-iris-inner: #9b96ff;
+  --vl-palette-velo-iris-shadow: #5c5ce6;
+  --vl-palette-velo-iris-cheek: #ffa3c7;
+
+  --vl-palette-velo-peach-0: #fff1ec;
+  --vl-palette-velo-peach-1: #ffc7b6;
+  --vl-palette-velo-peach-2: #ea7868;
+  --vl-palette-velo-peach-eye: #632924;
+  --vl-palette-velo-peach-inner: #ffa494;
+  --vl-palette-velo-peach-shadow: #df6d5e;
+  --vl-palette-velo-peach-cheek: #ff7d8c;
+
+  --vl-palette-velo-beak: #f2b45a;
+  --vl-palette-velo-sprout-stem: #42b883;
+  --vl-palette-velo-sprout-leaf: #6ee0ad;
+  --vl-palette-velo-sprout-bud: #9af0c8;
+
   /* ── Spacing Scale (4/8px Grid) ── */
   --vl-space-0-5: 2px;
   --vl-space-1: 4px;

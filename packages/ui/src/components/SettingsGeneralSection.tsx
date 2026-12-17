@@ -3,6 +3,7 @@ import * as Switch from "@radix-ui/react-switch";
 import { Keyboard, Monitor, Moon, Sparkles, Sun } from "lucide-react";
 import type { AppPreferences, AppPreferencesPatch, ThemePreference } from "../../../shared/src/Types.js";
 import { formatIpcError } from "../app/ErrorMessages.js";
+import { VeloAppearancePicker } from "./VeloAppearancePicker.js";
 
 function formatAcceleratorLabel(accel: string | null | undefined): string {
   if (!accel) return "已关闭";
@@ -221,6 +222,19 @@ export function SettingsGeneralSection({
               ))}
             </div>
           </div>
+        </div>
+      </section>
+
+      <section className="vl-settings-section">
+        <header>
+          <h3>Velo 伙伴形象</h3>
+        </header>
+        <div className="vl-settings-list">
+          <VeloAppearancePicker
+            variant="settings"
+            value={preferences.veloAppearance}
+            onChange={(patch) => onUpdatePreferences({ veloAppearance: patch })}
+          />
         </div>
       </section>
 
