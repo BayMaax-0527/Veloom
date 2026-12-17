@@ -535,7 +535,10 @@ export interface VeloomApi {
       theme: "dark" | "light";
       enabled: boolean;
       readsRecords?: boolean;
+      unavailable?: boolean;
       pinned?: boolean;
+      contentFontSize?: number;
+      codeFontSize?: number;
       enterKeyMode: AppPreferences["enterKeyMode"];
       appearance: AppPreferences["veloAppearance"];
       domain: "work" | "personal";

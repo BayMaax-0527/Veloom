@@ -42,7 +42,11 @@
   grid-column: 1;
   justify-self: start;
   width: max-content;
+  z-index: var(--vl-z-chrome);
   padding-inline-end: 0;
+}
+.vl-shell[data-velo][data-sidebar-collapsed="true"] .vl-window-chrome {
+  grid-column: 1 / -1;
 }
 .vl-shell[data-velo] .vl-window-location,
 .vl-shell[data-velo] .vl-window-actions {

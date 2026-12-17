@@ -80,10 +80,11 @@ test("offline capture keeps all original IDs and file provenance without a dupli
 
 test("a failed multi-file capture leaves copies, day and queue intact and a repaired input can be retried", async (t) => {
   const dataDir = await scratch(t);
+  const externalDir = await scratch(t);
   const projectRoot = join(dataDir, "project");
   await mkdir(projectRoot);
-  const source = join(dataDir, "source.txt");
-  const large = join(dataDir, "large.bin");
+  const source = join(externalDir, "source.txt");
+  const large = join(externalDir, "large.bin");
   await writeFile(source, "selected");
   const fd = await open(large, "wx");
   try {

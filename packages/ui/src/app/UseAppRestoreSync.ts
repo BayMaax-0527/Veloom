@@ -6,6 +6,8 @@ import type {
   ConversationOrganization,
   MessageRecord,
   ProjectRecord,
+  ProviderConfigState,
+  ProviderId,
   ScheduledTaskRecord,
   SessionRecord,
 } from "@veloom/shared";
@@ -16,6 +18,43 @@ import {
   type LiveTurnState,
 } from "./AppTypes.js";
 import { patchPersistedWorkspace } from "./WorkspaceSessionStorage.js";
+
+export function useDraftProviderDefaults(preferences: AppPreferences) {
+  const [draftProviderId, setDraftProviderId] = useState<ProviderId>("antigravity");
+  const [draftModelId, setDraftModelId] = useState<string | null>(null);
+  const [draftThoughtLevel, setDraftThoughtLevel] = useState<string | null>(null);
+  const [draftModeId, setDraftModeId] = useState<string | null>(null);
+  const [draftLoomRef, setDraftLoomRef] = useState<boolean>(false);
+  const [providerConfigs, setProviderConfigs] = useState<Partial<Record<ProviderId, ProviderConfigState>>>(
+    {}
+  );
+  const [loadingConfig, setLoadingConfig] = useState(false);
+
+  useEffect(() => {
+    setDraftLoomRef(Boolean(preferences.defaultLoomReferenceEnabled));
+  }, [preferences.defaultLoomReferenceEnabled]);
+
+  useEffect(() => {
+    setDraftModeId(preferences.defaultModesByProvider?.[draftProviderId] ?? null);
+  }, [draftProviderId, preferences.defaultModesByProvider]);
+
+  return {
+    draftProviderId,
+    setDraftProviderId,
+    draftModelId,
+    setDraftModelId,
+    draftThoughtLevel,
+    setDraftThoughtLevel,
+    draftModeId,
+    setDraftModeId,
+    draftLoomRef,
+    setDraftLoomRef,
+    providerConfigs,
+    setProviderConfigs,
+    loadingConfig,
+    setLoadingConfig,
+  };
+}
 
 export function useWorkspaceSessionSync(
   navTab: AppNavTab,

@@ -235,4 +235,9 @@
       gap: 2px;
     }
   }
+  @container (max-width: 640px) {
+    :global(.vl-shell[data-sidebar-collapsed="true"]) .bar:not([data-empty]) {
+      padding-top: var(--vl-titlebar-height);
+    }
+  }
 }

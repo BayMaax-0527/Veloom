@@ -86,6 +86,26 @@ function makeMinimalSinglePageVectorPdf(): Buffer {
 
 test("CrashGuard enforces host URL confinement, transient classification, and reload loop guard", () => {
   assert.equal(isAllowedMainWindowUrl("file:///Applications/Veloom/index.html"), true);
+  assert.equal(
+    isAllowedMainWindowUrl(
+      "file:///Applications/Veloom/dist/ui/index.html#velo-dialog",
+      undefined,
+      "file:///Applications/Veloom/dist/ui/index.html"
+    ),
+    true
+  );
+  assert.equal(
+    isAllowedMainWindowUrl("file:///etc/passwd", undefined, "file:///Applications/Veloom/dist/ui/index.html"),
+    false
+  );
+  assert.equal(
+    isAllowedMainWindowUrl(
+      "file:///tmp/evil/index.html",
+      undefined,
+      "file:///Applications/Veloom/dist/ui/index.html"
+    ),
+    false
+  );
   assert.equal(isAllowedMainWindowUrl("devtools://devtools/bundled/inspector.html"), true);
   assert.equal(isAllowedMainWindowUrl("about:blank"), true);
   assert.equal(isAllowedMainWindowUrl("http://localhost:5179/#quick-capture", "http://localhost:5179"), true);

@@ -62,6 +62,13 @@ test("interrupted bootstrap, corruption, wrong format, or missing database canno
       mkdirSync(join(dir, "loom-core"), { recursive: true });
       assert.throws(() => new CoreDatabase(dir));
       assert.ok(!existsSync(path));
+      // When loom-core/ contains ONLY loom-lite.sqlite (Lite initialized first), seeding state.sqlite is allowed.
+      const liteOnlyDir = join(root, "lite-first");
+      mkdirSync(join(liteOnlyDir, "loom-core"), { recursive: true });
+      writeFileSync(join(liteOnlyDir, "loom-core", "loom-lite.sqlite"), "lite-placeholder");
+      const seeded = new CoreDatabase(liteOnlyDir);
+      seeded.close();
+      assert.ok(existsSync(databasePath(liteOnlyDir)));
       continue;
     }
     const db = new CoreDatabase(dir);

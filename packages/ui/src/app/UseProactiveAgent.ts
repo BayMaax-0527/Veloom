@@ -130,6 +130,7 @@ export function useProactiveAgent(active: boolean, refreshSignal: number) {
 
   const focus = useCallback((target?: AgentSelection) => {
     setBrief(undefined);
+    if (target) setFilter("all");
     select(target);
   }, []);
   const focusWork = useCallback((workId: string) => focus({ workId }), [focus]);

@@ -1,8 +1,9 @@
 import { createHash, randomUUID } from "node:crypto";
 import { lstatSync } from "node:fs";
-import { readFile, realpath, stat } from "node:fs/promises";
+import { lstat, readFile, realpath, stat } from "node:fs/promises";
 import { basename, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { resolveProjectPath } from "../../../packages/shared/src/ProjectFiles.js";
+import { isBlockedSensitiveHostPath } from "../../../packages/shared/src/SecurityRules.js";
 import type {
   LoomEvidenceRecord,
   QuickInboxDayDetail,
@@ -70,13 +71,31 @@ function dayName(date: string): string {
   return date + ".md";
 }
 
-async function prepareFile(input: QuickInboxFileInput, root: string | null, workspaceId: string | null) {
+async function prepareFile(
+  input: QuickInboxFileInput,
+  root: string | null,
+  workspaceId: string | null,
+  security: { dataDir: string; allowedDataSubdirs?: string[]; protectedFilePatterns?: string[] }
+) {
   const raw = input.path?.trim();
   if (!raw) throw new Error("文件路径不能为空");
+  const rawStat = await lstat(raw);
+  if (rawStat.isSymbolicLink()) {
+    throw new Error(`暂不支持直接收集符号链接文件：${basename(raw)}`);
+  }
   const path = await realpath(raw);
   const info = await stat(path);
   const name = basename(path);
   if (!info.isFile()) throw new Error(`仅支持收集文件，暂不支持目录：${name}`);
+  const blocked = isBlockedSensitiveHostPath({
+    realTargetPath: path,
+    dataDir: security.dataDir,
+    allowedDataSubdirs: security.allowedDataSubdirs,
+    protectedFilePatterns: security.protectedFilePatterns,
+  });
+  if (blocked.blocked) {
+    throw new Error(`已阻止收集受保护路径「${name}」（${blocked.reason}）`);
+  }
   const rel = root ? relative(root, path) : "";
   const inside = !!root && !!rel && rel !== ".." && !rel.startsWith(".." + sep) && !isAbsolute(rel);
   const copied = !inside && !!input.copyToProject;
@@ -147,6 +166,8 @@ export async function saveQuickInboxCapture(params: {
   workspaceId?: string | null;
   input: QuickInboxSubmitInput;
   ownerPrincipal?: string | null;
+  allowedDataSubdirs?: string[];
+  protectedFilePatterns?: string[];
   now?: Date;
 }): Promise<{
   result: QuickInboxSubmitResult;
@@ -191,12 +212,18 @@ export async function saveQuickInboxCapture(params: {
   }
   const screenshots = images.map((image) => clipboardAsset(image, date));
   const files: Awaited<ReturnType<typeof prepareFile>>[] = [];
+  const allowedDataSubdirs = params.allowedDataSubdirs ?? (root ? [root] : []);
   for (const inputFile of fileInputs)
     files.push(
       await prepareFile(
         inputFile,
         root,
-        params.workspaceId ?? (scope !== "default" ? params.projectId : null)
+        params.workspaceId ?? (scope !== "default" ? params.projectId : null),
+        {
+          dataDir: data,
+          allowedDataSubdirs,
+          protectedFilePatterns: params.protectedFilePatterns,
+        }
       )
     );
 

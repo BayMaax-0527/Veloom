@@ -56,7 +56,7 @@ test(
       root.render(<App/>); await tick();
       type(question); await tick();
       const off = !hint() && !selected.length;
-      click(find('[aria-label="脉络"]')); await tick();
+      click(find('[aria-label="Velo"]')); await tick();
       const offered = !!hint() && !selected.length && text().includes("数字与记录可能有出入");
       click(find(".vl-library-hint summary")); await tick();
       const preview = text().includes("候补 3 人单列") && !text().includes("东楼") &&

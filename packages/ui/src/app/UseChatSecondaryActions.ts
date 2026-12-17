@@ -307,7 +307,7 @@ export function createChatSecondaryActions(params: UseChatSecondaryActionsParams
       return;
     }
     if (item.kind === "todo") {
-      if (!(await setNavTab("todo"))) return;
+      if (!(await setNavTab("loom"))) return;
       setTodoFilter("all");
       focusTodoAction(item.targetId);
       return;

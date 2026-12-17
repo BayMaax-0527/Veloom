@@ -248,7 +248,7 @@ export function AppModalsHost({ app }: { app: AppState }) {
         action: {
           label: "查看",
           onClick: async () => {
-            if (!(await nav.setNavTab("todo"))) return;
+            if (!(await nav.setNavTab("loom"))) return;
             app.agent.focusWork(created.actionId);
           },
         },
@@ -291,7 +291,7 @@ export function AppModalsHost({ app }: { app: AppState }) {
       return;
     }
     if (rec.kind === "todo") {
-      if (!(await nav.setNavTab("todo"))) return;
+      if (!(await nav.setNavTab("loom"))) return;
       app.agent.focusWork(rec.targetId);
       return;
     }

@@ -456,29 +456,29 @@ const generateOfficeSchema = z.looseObject({
   markdown: z.string().max(500_000).optional(),
 });
 
-const quickInboxSubmitSchema = z.looseObject({
+const quickInboxSubmitSchema = z.strictObject({
   projectId: z.string().max(256).optional(),
   domainScope: domainScopeEnum.optional(),
   text: z.string().max(100_000).optional(),
   images: z
     .array(
-      z.looseObject({
+      z.strictObject({
         fileName: z.string().max(512).optional(),
         name: z.string().max(512).optional(),
         mimeType: z.string().max(128),
-        dataBase64: z.string(),
+        dataBase64: z.string().max(21_000_000),
       })
     )
-    .max(32)
+    .max(6)
     .optional(),
   files: z
     .array(
-      z.looseObject({
-        path: nonEmptyStr,
+      z.strictObject({
+        path: z.string().min(1).max(4096),
         copyToProject: z.boolean().optional(),
       })
     )
-    .max(64)
+    .max(8)
     .optional(),
 });
 
@@ -529,15 +529,15 @@ export const DEFAULT_IPC_ARGS_SCHEMAS: Readonly<Record<string, z.ZodType>> = {
   "veloom:core:controlBackground": z.tuple([z.enum(["pause", "resume"])]),
   "veloom:core:configure": z.tuple([
     z.looseObject({
-      name: z.string(),
-      role: z.string(),
-      rules: z.string(),
-      projectIds: z.array(z.string()),
+      name: z.string().max(256),
+      role: z.string().max(256),
+      rules: z.string().max(40_000),
+      projectIds: z.array(z.string().max(256)).max(200),
     }),
     finiteNum,
-    nonEmptyStr.optional(),
+    z.string().min(1).max(128).optional(),
   ]),
-  "veloom:core:retry": z.tuple([z.array(nonEmptyStr)]),
+  "veloom:core:retry": z.tuple([z.array(z.string().min(1).max(512)).max(128)]),
   "veloom:core:recheck": z.tuple([z.looseObject({ id: nonEmptyStr })]),
   "veloom:core:inspectConnector": z.tuple([nonEmptyStr]),
   "veloom:core:remember": z.tuple([memoryInputSchema]),
@@ -763,7 +763,7 @@ export const DEFAULT_IPC_ARGS_SCHEMAS: Readonly<Record<string, z.ZodType>> = {
     }),
   ]),
   "veloom:files:pickLocalAttachments": z.tuple([nullableStr]),
-  "veloom:files:inspectLocalPaths": z.tuple([z.array(z.string()), nullableStr]),
+  "veloom:files:inspectLocalPaths": z.tuple([z.array(z.string().max(4096)).max(64), nullableStr]),
   "veloom:files:searchContent": z.tuple([nonEmptyStr, z.string(), contentSearchOptsSchema]),
   "veloom:files:generateOffice": z.tuple([generateOfficeSchema]),
 

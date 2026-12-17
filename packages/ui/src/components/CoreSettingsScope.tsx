@@ -172,6 +172,15 @@ export function busyOnly(form: CoreSelection, source: SourceOption) {
   );
 }
 
+export function autoChatCovered(form: CoreSelection, options: CoreOptions, item: SourceOption) {
+  return Boolean(
+    form.autoProjectChats &&
+      item.category === "chat" &&
+      item.selectionId &&
+      options.chats?.some((c) => c.id === item.selectionId && form.projectIds.includes(c.projectId))
+  );
+}
+
 /** Removing a source removes subordinate settings only on save. Undo before save is lossless. */
 export function settingsForSave(form: CoreSelection, options: CoreOptions) {
   const projectIds = form.projectIds.filter((id) => options.projects.some((p) => p.id === id));
@@ -189,15 +198,10 @@ export function settingsForSave(form: CoreSelection, options: CoreOptions) {
     personalChatIds: form.personalChatIds?.filter((id) => chatIds?.includes(id)),
     busyCalendarIds: form.busyCalendarIds?.filter((id) => calendarIds?.includes(id)),
   };
-  const autoChatCovered = (s: SourceOption) =>
-    Boolean(
-      next.autoProjectChats &&
-        s.category === "chat" &&
-        s.selectionId &&
-        options.chats?.some((c) => c.id === s.selectionId && projectIds.includes(c.projectId))
-    );
   const retained = (source: string) =>
-    options.sources?.find((s) => s.source === source && (included(next, s) || autoChatCovered(s)));
+    options.sources?.find(
+      (s) => s.source === source && (included(next, s) || autoChatCovered(next, options, s))
+    );
   if (options.sources) next.paused = next.paused?.filter((id) => retained(id));
   if (options.sources)
     next.readers = next.readers?.filter((r) => {

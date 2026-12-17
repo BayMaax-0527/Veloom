@@ -103,7 +103,16 @@ export function registerUsabilityIpc(rt: MainRuntime): void {
         title: "选择要记录的文件",
         properties: ["openFile", "multiSelections"],
       });
-      return picked.canceled ? [] : picked.filePaths;
+      if (picked.canceled) return [];
+      for (const p of picked.filePaths) {
+        rt.selectedExternalPaths.add(p);
+        try {
+          rt.selectedExternalPaths.add(await realpath(p));
+        } catch {
+          // ignore unreadable path
+        }
+      }
+      return picked.filePaths;
     } finally {
       if (popup) rt.pickingVeloFile = false;
     }
@@ -120,11 +129,14 @@ export function registerUsabilityIpc(rt: MainRuntime): void {
       return { ok: false, error: "目标项目不可用，请重新选择或保留文件原位。" };
     }
     try {
+      const policy = await rt.configStore.getPermissionPolicy().catch(() => null);
       const { result } = await saveQuickInboxCapture({
         dataDir: rt.dataDir,
         projectId: GLOBAL_LOOM_ID,
         projectRoot: workspace?.path ?? null,
         workspaceId: workspace?.id ?? null,
+        allowedDataSubdirs: rt.db.listProjects().map((p) => p.path),
+        protectedFilePatterns: policy?.protectedFilePatterns,
         input,
         ownerPrincipal: null,
       });

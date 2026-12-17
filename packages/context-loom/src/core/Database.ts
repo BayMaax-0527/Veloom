@@ -112,12 +112,21 @@ const CORE_SCHEMA_MIGRATIONS: readonly CoreSchemaMigration[] = [
 
 const blankAuth: Authorization = { revision: 0, selection: emptySelection, engine: "", bindings: [] };
 
+function canSeedIntoExistingFolder(folder: string): boolean {
+  if (!existsSync(folder) || !lstatSync(folder).isDirectory()) return false;
+  const entries = readdirSync(folder);
+  return (
+    entries.length > 0 && entries.every((name) => /^loom-lite\.sqlite(?:-wal|-shm|-journal)?$/.test(name))
+  );
+}
+
 function prepare(root: string): { file: string; existedBeforeOpen: boolean } {
   mkdirSync(root, { recursive: true, mode: 0o700 });
   const folder = join(root, CORE_DIRECTORY);
   const file = databasePath(root);
   const existedBeforeOpen = existsSync(file);
-  if (!existedBeforeOpen) {
+  const folderExists = existsSync(folder);
+  if (!existedBeforeOpen && (!folderExists || canSeedIntoExistingFolder(folder))) {
     // A crash before the atomic publish leaves an unreferenced staging directory,
     // never a live empty file that could be mistaken for a user's database.
     const stage = mkdtempSync(join(root, ".loom-init-"));
@@ -143,6 +152,7 @@ function prepare(root: string): { file: string; existedBeforeOpen: boolean } {
     if (!existsSync(folder)) {
       renameSync(stage, folder);
     } else {
+      check(canSeedIntoExistingFolder(folder), "脉络初始化未完成或数据库缺失，已停止写入");
       check(!existsSync(file), "脉络正在另一窗口初始化");
       renameSync(stagedFile, file);
       void moveToSystemTrash(stage).catch(() => {});

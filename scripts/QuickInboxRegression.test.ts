@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
 import {
@@ -176,4 +176,68 @@ test("QuickInbox stores originals without queue or automatic distillation and lo
 
   await assert.rejects(readFile(path), { code: "ENOENT" });
   assert.equal(await readFile(capture.result.rawFilePath!, "utf8"), original);
+});
+
+test("QuickInbox rejects symlinks and sensitive host files (e.g. dataDir or protected files)", async (t) => {
+  const root = isolatedRoot(t);
+  const dataDir = join(root, "app-data");
+  const projectRoot = join(root, "project-space");
+  const externalDir = join(root, "desktop-external");
+  await mkdir(dataDir, { recursive: true });
+  await mkdir(projectRoot, { recursive: true });
+  await mkdir(externalDir, { recursive: true });
+
+  const internalSecret = join(dataDir, "app.sqlite");
+  await writeFile(internalSecret, "PRIVATE_SQLITE_BYTES", "utf8");
+
+  const normalFile = join(externalDir, "safe.txt");
+  await writeFile(normalFile, "safe content", "utf8");
+  const linkPath = join(externalDir, "alias.txt");
+  await symlink(normalFile, linkPath);
+
+  const envFile = join(externalDir, ".env");
+  await writeFile(envFile, "API_KEY=secret", "utf8");
+
+  await assert.rejects(
+    saveQuickInboxCapture({
+      dataDir,
+      projectId: "proj-sec",
+      projectRoot,
+      allowedDataSubdirs: [projectRoot],
+      input: {
+        projectId: "proj-sec",
+        files: [{ path: internalSecret, copyToProject: true }],
+      },
+    }),
+    /受保护|应用数据目录/
+  );
+
+  await assert.rejects(
+    saveQuickInboxCapture({
+      dataDir,
+      projectId: "proj-sec",
+      projectRoot,
+      allowedDataSubdirs: [projectRoot],
+      input: {
+        projectId: "proj-sec",
+        files: [{ path: linkPath, copyToProject: false }],
+      },
+    }),
+    /符号链接/
+  );
+
+  await assert.rejects(
+    saveQuickInboxCapture({
+      dataDir,
+      projectId: "proj-sec",
+      projectRoot,
+      allowedDataSubdirs: [projectRoot],
+      protectedFilePatterns: [".env"],
+      input: {
+        projectId: "proj-sec",
+        files: [{ path: envFile, copyToProject: true }],
+      },
+    }),
+    /受保护/
+  );
 });

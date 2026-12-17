@@ -315,8 +315,10 @@ export class LiteAssistant {
     const { store } = this;
     syncLiteSources(store, access);
     if (r.op === "view") return viewLoom(store.db, access.enabled, r.limit);
-    if (r.op === "create") createManual(store, r, Date.now(), { local: !access.enabled });
-    else if (r.op === "update") updateWork(store, r, Date.now(), access.enabled);
+    if (r.op === "create") {
+      const workId = createManual(store, r, Date.now(), { local: !access.enabled });
+      return { ...viewLoom(store.db, access.enabled), workId };
+    } else if (r.op === "update") updateWork(store, r, Date.now(), access.enabled);
     else {
       check(access.enabled, "请先开启智能体");
       if (r.op === "read")

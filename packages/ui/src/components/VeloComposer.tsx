@@ -8,7 +8,7 @@ import {
   Paperclip,
   X,
 } from "lucide-react";
-import { useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type MutableRefObject } from "react";
 import { formatIpcError } from "../app/ErrorMessages.js";
 import type { AgentController, useVeloDrafts } from "../app/UseProactiveAgent.js";
 import { useVeloomClient } from "../services/VeloomClient.js";
@@ -28,6 +28,9 @@ type ComposerProps = Pick<VeloProps, "enterKeyMode" | "defaultDomain" | "project
   enabled: boolean;
   readsRecords?: boolean;
   unavailable?: boolean;
+  onSpeechActiveChange?: (active: boolean) => void;
+  cancelSpeechRef?: MutableRefObject<(() => void) | null>;
+  onPickingFilesChange?: (picking: boolean) => void;
 };
 
 export function attachFiles(agent: Drafts, paths: string[], enabled = true) {
@@ -35,23 +38,24 @@ export function attachFiles(agent: Drafts, paths: string[], enabled = true) {
   const effectiveMode = agent.mode === "chat" && !enabled ? "record" : agent.mode;
   const todo = effectiveMode === "todo";
   const chat = effectiveMode === "chat";
-  const currentList = todo ? agent.paths : chat ? agent.chatFiles : agent.recordFiles;
   const limit = todo ? 40 : 8;
-  const next = [...new Set([...currentList, ...paths])];
-  if (next.length > limit) {
-    agent.setError(
-      todo
-        ? "一条待办最多关联 40 个文件。"
-        : chat
-          ? "单次对话最多关联 8 个文件。"
-          : "一条记录最多附带 8 个文件。"
-    );
-    return;
-  }
-  if (todo) agent.setPaths(next);
-  else if (chat) agent.setChatFiles(next);
+  const limitMsg = todo
+    ? "一条待办最多关联 40 个文件。"
+    : chat
+      ? "单次对话最多关联 8 个文件。"
+      : "一条记录最多附带 8 个文件。";
+  const merge = (prev: string[]) => {
+    const next = [...new Set([...prev, ...paths])];
+    if (next.length > limit) {
+      agent.setError(limitMsg);
+      return prev;
+    }
+    return next;
+  };
+  if (todo) agent.setPaths(merge);
+  else if (chat) agent.setChatFiles(merge);
   else {
-    agent.setRecordFiles(next);
+    agent.setRecordFiles(merge);
     agent.openRecord();
   }
 }
@@ -64,6 +68,9 @@ export function VeloComposer({
   defaultDomain,
   enterKeyMode,
   project,
+  onSpeechActiveChange,
+  cancelSpeechRef,
+  onPickingFilesChange,
 }: ComposerProps) {
   const { brief, card, work, mode, images, copies } = agent;
   const { quickInbox } = useVeloomClient();
@@ -103,6 +110,18 @@ export function VeloComposer({
     disabled: pending,
     onNotice: (message) => pushFloatingToast(message),
   });
+  useEffect(() => {
+    onSpeechActiveChange?.(speech.active);
+  }, [speech.active, onSpeechActiveChange]);
+  useEffect(() => {
+    if (!cancelSpeechRef) return;
+    cancelSpeechRef.current = () => {
+      if (speech.active) void speech.cancel();
+    };
+    return () => {
+      cancelSpeechRef.current = null;
+    };
+  }, [cancelSpeechRef, speech]);
   const busy = pending || speech.active || reading > 0;
   const blocked = busy || !(input.trim() || paths.length || (record && images.length));
   const lastSignal = useRef(0);
@@ -162,10 +181,10 @@ export function VeloComposer({
   async function send() {
     if (blocked || locked.current) return;
     locked.current = true;
+    setSaving(true);
     try {
       agent.setError("");
       if (record) {
-        setSaving(true);
         const result = await quickInbox.submit({
           projectId: project?.id,
           domainScope: domain,
@@ -193,15 +212,20 @@ export function VeloComposer({
       } else {
         agent.setFilter?.("all");
         const fileNames = paths.map((p) => p.split(/[\\/]/).at(-1) || p);
-        if (paths.length > 0 && readsRecords && enabled) {
-          await quickInbox
-            .submit({
-              projectId: project?.id,
-              domainScope: domain,
-              text: input.trim() || `关联文件：${fileNames.join("、")}`,
-              files: paths.map((path) => ({ path, copyToProject: false })),
-            })
-            .catch(() => {});
+        if (paths.length > 0) {
+          if (!readsRecords) {
+            agent.setError(
+              "尚未开启 Velo 读取本机记录，请点击「转为待办」或「仅记本机」，或在视野中开启记录来源。"
+            );
+            return;
+          }
+          const saved = await quickInbox.submit({
+            projectId: project?.id,
+            domainScope: domain,
+            text: input.trim() || `关联文件：${fileNames.join("、")}`,
+            files: paths.map((path) => ({ path, copyToProject: false })),
+          });
+          if (!saved.ok) throw Error(saved.error || "关联文件保存失败，请核对后重试");
         }
         const chatText =
           paths.length > 0
@@ -389,10 +413,13 @@ export function VeloComposer({
                 data-tooltip="添加文件"
                 disabled={busy}
                 onClick={async () => {
+                  onPickingFilesChange?.(true);
                   try {
                     attachFiles(agent, await quickInbox.pickFiles(), enabled);
                   } catch (err) {
                     agent.setError(formatIpcError(err, "无法选择文件"));
+                  } finally {
+                    onPickingFilesChange?.(false);
                   }
                 }}
               >

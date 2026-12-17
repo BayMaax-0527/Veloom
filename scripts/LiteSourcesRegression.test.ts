@@ -23,7 +23,7 @@ import {
   importLiteClear,
 } from "../apps/desktop/src/LiteSources.js";
 import { mailboxServer } from "./fixtures/CoreMailbox.js";
-import { workspace, original } from "./fixtures/CoreSamples.js";
+import { isolatedRoot, workspace, original } from "./fixtures/CoreSamples.js";
 import { findAccess, ReadSession, runtime } from "./LoomCoreWorkerTestHarness.js";
 
 function memory(t: TestContext) {
@@ -432,7 +432,8 @@ test("Lite capture consent narrows to the typed note and re-enabling does not re
   const { rt, selection } = await runtime(t),
     store = memory(t);
   await mkdir(rt.dataDir, { recursive: true });
-  const file = join(rt.dataDir, "note.txt");
+  const externalDir = isolatedRoot(t);
+  const file = join(externalDir, "note.txt");
   await writeFile(file, "附件名单九十八人");
   await saveQuickInboxCapture({
     dataDir: rt.dataDir,
