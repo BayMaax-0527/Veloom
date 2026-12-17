@@ -109,7 +109,7 @@ describe("Veloom production UI components (Wave 5)", () => {
       );
 
       await waitFor(() => expect(overviewSpy).toHaveBeenCalledTimes(1));
-      const step2Tab = screen.getByRole("tab", { name: "工作区" });
+      const step2Tab = screen.getByRole("tab", { name: "工作区与偏好" });
       fireEvent.click(step2Tab);
       expect(step2Tab.getAttribute("aria-selected")).toBe("true");
 
@@ -125,7 +125,7 @@ describe("Veloom production UI components (Wave 5)", () => {
         </VeloomClientProvider>
       );
 
-      const step1Tab = await screen.findByRole("tab", { name: "AI 引擎" });
+      const step1Tab = await screen.findByRole("tab", { name: "连接引擎" });
       expect(step1Tab.getAttribute("aria-selected")).toBe("true");
     } finally {
       restore();
@@ -176,7 +176,7 @@ describe("Veloom production UI components (Wave 5)", () => {
       await waitFor(() => expect(overviewSpy).toHaveBeenCalledTimes(1));
 
       // Move to step 2 and simulate picking a folder -> must stay on step 2 without resetting
-      fireEvent.click(screen.getByRole("tab", { name: "工作区" }));
+      fireEvent.click(screen.getByRole("tab", { name: "工作区与偏好" }));
       const pickedProject = {
         id: "proj-1",
         name: "Demo",
@@ -189,10 +189,10 @@ describe("Veloom production UI components (Wave 5)", () => {
           <OnboardingWizard open={true} activeProject={pickedProject} {...baseProps} />
         </VeloomClientProvider>
       );
-      expect(screen.getByRole("tab", { name: "工作区" }).getAttribute("aria-selected")).toBe("true");
+      expect(screen.getByRole("tab", { name: "工作区与偏好" }).getAttribute("aria-selected")).toBe("true");
 
       // Advance to step 3 without turning Velo on -> finish succeeds without calling configure
-      fireEvent.click(screen.getByRole("tab", { name: "Velo" }));
+      fireEvent.click(screen.getByRole("tab", { name: "Velo 设置" }));
       fireEvent.click(screen.getByRole("button", { name: /完成并开始使用/ }));
       await waitFor(() => expect(onCompleteSpy).toHaveBeenCalledTimes(1));
       expect(setEnabledSpy).not.toHaveBeenCalled();
@@ -211,14 +211,19 @@ describe("Veloom production UI components (Wave 5)", () => {
       );
       await waitFor(() => expect(overviewSpy).toHaveBeenCalledTimes(2));
       fireEvent.click(screen.getByRole("switch", { name: "启用 Velo" }));
-      const nameInput = screen.getByPlaceholderText("例如：张明");
+      const nameInput = screen.getByPlaceholderText("留空也可以，随时对话告诉它");
       fireEvent.change(nameInput, { target: { value: "陈澈" } });
-      fireEvent.click(screen.getByRole("button", { name: /完成并开始使用/ }));
+      fireEvent.click(screen.getByRole("button", { name: /和 Velo 打个招呼/ }));
 
       await waitFor(() => expect(configureSpy).toHaveBeenCalledTimes(1));
       expect(setEnabledSpy).toHaveBeenCalledWith(true);
       expect(configureSpy).toHaveBeenCalledWith(
-        expect.objectContaining({ name: "陈澈", captures: true, autoProjectChats: true }),
+        expect.objectContaining({
+          name: "陈澈",
+          captures: true,
+          autoProjectChats: true,
+          automation: expect.objectContaining({ digestTime: "09:00" }),
+        }),
         2
       );
     } finally {

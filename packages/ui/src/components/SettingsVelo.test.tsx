@@ -9,7 +9,13 @@ import {
   installMockVeloomClient,
   MOCK_DEFAULT_PREFERENCES,
 } from "../services/VeloomClient.js";
-import { normalizeSettingsSection, SettingsView, type SettingsSection } from "./SettingsView.js";
+import {
+  normalizeSettingsSection,
+  normalizeSettingsTarget,
+  SettingsView,
+  type SettingsSection,
+} from "./SettingsView.js";
+import { SettingsModal } from "./SettingsModal.js";
 
 let restore: (() => void) | undefined;
 afterEach(() => {
@@ -140,17 +146,17 @@ function setup(section: SettingsSection, requestedDate?: string) {
   };
 }
 
-it("keeps Velo models in view on both service tabs, and edits only one mail direction", async () => {
-  expect(normalizeSettingsSection("loom")).toBe("providers");
-  const { configure, settings, update } = setup("providers");
+it("keeps Velo models expanded on the dedicated Velo page and edits only one mail direction", async () => {
+  expect(normalizeSettingsSection("loom")).toBe("velo");
+  expect(normalizeSettingsTarget("usage")).toEqual({ section: "providers", modelsTab: "usage" });
+  expect(normalizeSettingsTarget("network")).toEqual({ section: "data", dataTab: "network" });
+  const { configure, settings, update } = setup("velo");
   const provider = screen.getByLabelText("脉络初筛引擎");
   expect(
     provider.compareDocumentPosition(screen.getByLabelText("后台脉络整理引擎")) &
       Node.DOCUMENT_POSITION_FOLLOWING
   ).toBeTruthy();
   expect(screen.getAllByText("当前使用 · 接口 · large · 思考强度 high")).toHaveLength(2);
-  fireEvent.click(screen.getByRole("tab", { name: "直连 API" }));
-  expect(screen.getByLabelText("脉络初筛引擎")).toBe(provider);
   expect(screen.getByLabelText("主邮箱 · a@example.invalid · 收件箱的初筛模型")).toBeTruthy();
   const label = "主邮箱 · a@example.invalid · 已发送的初筛模型";
   expect(screen.queryByLabelText(label)).toBeNull();
@@ -183,8 +189,8 @@ it("keeps Velo models in view on both service tabs, and edits only one mail dire
   });
 });
 
-it("keeps digest time, desktop notifications and quiet hours independent", async () => {
-  const { configure, settings, update } = setup("notifications");
+it("keeps Velo digest time, desktop notifications, and general quiet hours independent", async () => {
+  const { configure, settings } = setup("velo");
   const digest = screen.getByText("每天汇总");
   fireEvent.click(digest);
   fireEvent.click(digest);
@@ -202,8 +208,6 @@ it("keeps digest time, desktop notifications and quiet hours independent", async
       9
     )
   );
-  fireEvent.click(screen.getByLabelText("勿扰时段"));
-  expect(update).toHaveBeenCalledWith({ quietHours: { enabled: true } });
   fireEvent.click(screen.getByText("及时提醒"));
   await waitFor(() =>
     expect(configure).toHaveBeenLastCalledWith(
@@ -213,12 +217,22 @@ it("keeps digest time, desktop notifications and quiet hours independent", async
       10
     )
   );
+
+  cleanup();
+  restore?.();
+  const notif = setup("notifications");
+  fireEvent.click(screen.getByLabelText("勿扰时段"));
+  expect(notif.update).toHaveBeenCalledWith({ quietHours: { enabled: true } });
 });
 
-it("changes the shortcut and background separately and rejects stale scope saves", async () => {
-  const { update, configure, stale } = setup("general");
+it("changes the Velo shortcut, background, new-chat reference, and outbound lock separately and rejects stale saves", async () => {
+  const { update, configure, stale } = setup("velo");
   fireEvent.click(screen.getByRole("tab", { name: "⌘⇧Space" }));
   expect(update).toHaveBeenCalledWith({ globalShortcut: "CommandOrControl+Shift+Space" });
+
+  fireEvent.click(screen.getByLabelText("新对话默认开启 Velo 引用"));
+  expect(update).toHaveBeenCalledWith({ defaultLoomReferenceEnabled: true });
+
   const toggle = screen.getByLabelText("退出 Veloom 后继续运行 Velo");
   stale();
   fireEvent.click(toggle);
@@ -233,13 +247,14 @@ it("changes the shortcut and background separately and rejects stale scope saves
       8
     )
   );
-});
 
-it("updates the new chat preference without editing read permissions", () => {
-  const { update, configure } = setup("chat");
-  fireEvent.click(screen.getByLabelText("新对话默认开启 Velo 引用"));
-  expect(update).toHaveBeenCalledWith({ defaultLoomReferenceEnabled: true });
-  expect(configure).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByLabelText("禁止 Velo 外发消息和邮件"));
+  await waitFor(() =>
+    expect(configure).toHaveBeenLastCalledWith(
+      expect.objectContaining({ blockOutbound: true, rules: "保持原有规则" }),
+      9
+    )
+  );
 });
 
 it("opens a specific record in storage and allows switching dates", async () => {
@@ -252,7 +267,7 @@ it("opens a specific record in storage and allows switching dates", async () => 
   expect(screen.queryByText("内容 2026-12-09")).toBeNull();
 });
 
-it("keeps the MCP write policy separate from Velo delivery approval", async () => {
+it("keeps the MCP write policy separate from Velo delivery approval on the Security page", async () => {
   const { configure } = setup("security");
   const toggle = screen.getByLabelText("外发与写入类 MCP 操作始终要求确认");
   await waitFor(() => expect((toggle as HTMLButtonElement).disabled).toBe(false));
@@ -260,11 +275,36 @@ it("keeps the MCP write policy separate from Velo delivery approval", async () =
   await waitFor(() => expect(toggle.getAttribute("aria-checked")).toBe("false"));
   expect(screen.getByText((text) => text.includes("Velo 的外发草稿仍需你审阅并签发"))).toBeTruthy();
   expect(configure).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByLabelText("禁止 Velo 外发消息和邮件"));
-  await waitFor(() =>
-    expect(configure).toHaveBeenCalledWith(
-      expect.objectContaining({ blockOutbound: true, rules: "保持原有规则" }),
-      7
-    )
+});
+
+it("SettingsModal renders the 3-group 7-item nav and jumps directly via live search", () => {
+  const onNavigate = vi.fn();
+  const client = installMockVeloomClient();
+  restore = client.restore;
+  render(
+    <SettingsModal
+      open={true}
+      onOpenChange={() => {}}
+      section="general"
+      onChangeSection={() => {}}
+      onNavigateSection={onNavigate}
+      themePreference="light"
+      onChangeThemePreference={() => {}}
+      preferences={MOCK_DEFAULT_PREFERENCES}
+      onUpdatePreferences={async () => {}}
+      project={null}
+      providers={[]}
+      onRefreshProviders={async () => {}}
+    />
   );
+
+  expect(screen.getByText("偏好")).toBeTruthy();
+  expect(screen.getByText("引擎与边界")).toBeTruthy();
+  expect(screen.getByText("系统")).toBeTruthy();
+
+  const searchInput = screen.getByPlaceholderText("搜索设置（如 代理、热键）");
+  fireEvent.change(searchInput, { target: { value: "代理" } });
+  const hit = screen.getByRole("button", { name: /网络代理/ });
+  fireEvent.click(hit);
+  expect(onNavigate).toHaveBeenCalledWith("data", { providersTab: undefined, dataTab: "network" });
 });

@@ -19,7 +19,9 @@ const hooks = registerHooks({
   },
 });
 
-const { normalizeSettingsSection } = await import("../packages/ui/src/components/SettingsView.js");
+const { normalizeSettingsSection, normalizeSettingsTarget } = await import(
+  "../packages/ui/src/components/SettingsView.js"
+);
 const { SettingsProvidersSection } = await import(
   "../packages/ui/src/components/SettingsProvidersSection.js"
 );
@@ -31,21 +33,51 @@ const { SettingsSpeechSection } = await import("../packages/ui/src/components/Se
 const { SettingsNotificationsSection } = await import(
   "../packages/ui/src/components/SettingsNotificationsSection.js"
 );
+const { SettingsVeloSection } = await import("../packages/ui/src/components/SettingsVeloSection.js");
 const { SettingsApiProfileForm } = await import("../packages/ui/src/components/SettingsApiProfileForm.js");
 hooks.deregister();
 
-test("normalizeSettingsSection maps legacy section ids and preserves all redesigned sections", () => {
+test("normalizeSettingsSection and normalizeSettingsTarget map legacy section ids cleanly to the 7-section IA", () => {
   assert.equal(normalizeSettingsSection("engines"), "providers");
-  assert.equal(normalizeSettingsSection("agent"), "chat");
   assert.equal(normalizeSettingsSection("providers"), "providers");
+  assert.equal(normalizeSettingsSection("usage"), "providers");
+  assert.equal(normalizeSettingsSection("agent"), "chat");
   assert.equal(normalizeSettingsSection("chat"), "chat");
-  assert.equal(normalizeSettingsSection("loom"), "providers");
-  assert.equal(normalizeSettingsSection("speech"), "speech");
+  assert.equal(normalizeSettingsSection("speech"), "chat");
+  assert.equal(normalizeSettingsSection("loom"), "velo");
+  assert.equal(normalizeSettingsSection("velo"), "velo");
+  assert.equal(normalizeSettingsSection("network"), "data");
+  assert.equal(normalizeSettingsSection("data"), "data");
   assert.equal(normalizeSettingsSection("unknown"), "general");
   assert.equal(normalizeSettingsSection(undefined), "general");
+
+  assert.deepEqual(normalizeSettingsTarget("usage"), { section: "providers", modelsTab: "usage" });
+  assert.deepEqual(normalizeSettingsTarget("network"), { section: "data", dataTab: "network" });
+  assert.deepEqual(normalizeSettingsTarget("loom"), { section: "velo" });
 });
 
-test("SettingsProvidersSection exposes Velo models with ACP and API without duplicating chat preferences", () => {
+test("SettingsVeloSection hosts expanded Velo models, appearance, reminders, domain default, and outbound lock", () => {
+  const html = renderToStaticMarkup(
+    createElement(SettingsVeloSection, {
+      preferences: DEFAULT_APP_PREFERENCES,
+      providers: [],
+      onUpdatePreferences: async () => {},
+      onOpenProviders: () => {},
+      onOpenVeloScope: () => {},
+      onNotice: () => {},
+    })
+  );
+  assert.match(html, /Velo 主动助理/);
+  assert.match(html, /打开视野/);
+  assert.match(html, /Velo 模型.*初筛模型.*整理模型/);
+  assert.match(html, /管理接入通道/);
+  assert.match(html, /提醒节拍.*及时提醒.*每天汇总/);
+  assert.match(html, /新对话默认开启「Velo」引用/);
+  assert.match(html, /快捷新建待办默认归属域/);
+  assert.match(html, /禁止 Velo 外发消息和邮件/);
+});
+
+test("SettingsProvidersSection focuses cleanly on ACP, Direct API, and Usage without Velo model clutter", () => {
   const acpHtml = renderToStaticMarkup(
     createElement(SettingsProvidersSection, {
       initialTab: "acp",
@@ -58,10 +90,9 @@ test("SettingsProvidersSection exposes Velo models with ACP and API without dupl
   );
   assert.match(acpHtml, /本机 CLI \(ACP\)/);
   assert.match(acpHtml, /直连 API/);
-  assert.match(acpHtml, /Velo 模型.*初筛模型.*整理模型/);
+  assert.match(acpHtml, /用量与预算/);
+  assert.doesNotMatch(acpHtml, /Velo 模型/);
   assert.doesNotMatch(acpHtml, /设置为默认引擎/);
-  assert.doesNotMatch(acpHtml, /脉络整理模型/);
-  assert.doesNotMatch(acpHtml, /对话摘要与上下文压缩专用模型/);
 
   const apiHtml = renderToStaticMarkup(
     createElement(SettingsProvidersSection, {
@@ -78,7 +109,7 @@ test("SettingsProvidersSection exposes Velo models with ACP and API without dupl
   assert.match(apiHtml, /查看全部 20\+ 厂商或接入自定义兼容网关/);
 });
 
-test("SettingsChatAgentSection unites chat defaults, instructions, compaction, and summary model", () => {
+test("SettingsChatAgentSection unites chat defaults, collapsible instructions, embedded speech, and collapsible compaction", () => {
   const html = renderToStaticMarkup(
     createElement(SettingsChatAgentSection, {
       preferences: DEFAULT_APP_PREFERENCES,
@@ -88,8 +119,10 @@ test("SettingsChatAgentSection unites chat defaults, instructions, compaction, a
     })
   );
   assert.match(html, /默认对话模型/);
-  assert.match(html, /管理模型服务/);
+  assert.match(html, /管理接入通道/);
   assert.match(html, /全局自定义指令/);
+  assert.match(html, /语音输入/);
+  assert.match(html, /长对话上下文与执行上限/);
   assert.match(html, /自动上下文压缩/);
   assert.match(html, /对话摘要与上下文压缩专用模型/);
   assert.match(html, /单轮最大工具调用步数/);
@@ -97,7 +130,7 @@ test("SettingsChatAgentSection unites chat defaults, instructions, compaction, a
   assert.doesNotMatch(html, /快捷新建待办默认归属域/);
 });
 
-test("SettingsGeneralSection owns default todo domain; Speech removes dead glossary switch; Notifications owns Velo delivery timing", () => {
+test("SettingsGeneralSection stays focused on appearance/window/shortcuts; Speech hides local pack in cloud mode; Notifications stays calm", () => {
   const generalHtml = renderToStaticMarkup(
     createElement(SettingsGeneralSection, {
       themePreference: "system",
@@ -106,10 +139,14 @@ test("SettingsGeneralSection owns default todo domain; Speech removes dead gloss
       onUpdatePreferences: async () => {},
     })
   );
-  assert.match(generalHtml, /快捷新建待办默认归属域/);
+  assert.match(generalHtml, /外观与排版/);
+  assert.match(generalHtml, /窗口与交互/);
+  assert.match(generalHtml, /全部键盘快捷键/);
+  assert.doesNotMatch(generalHtml, /快捷新建待办默认归属域/);
 
   const speechHtml = renderToStaticMarkup(
     createElement(SettingsSpeechSection, {
+      embedded: true,
       preferences: {
         ...DEFAULT_APP_PREFERENCES,
         speech: { ...DEFAULT_APP_PREFERENCES.speech!, engine: "cloud_api" },
@@ -118,17 +155,20 @@ test("SettingsGeneralSection owns default todo domain; Speech removes dead gloss
       onOpenApiProviders: () => {},
     })
   );
+  assert.doesNotMatch(speechHtml, /离线语音包状态/);
   assert.doesNotMatch(speechHtml, /脉络术语词表增强/);
-  assert.match(speechHtml, /前往模型服务/);
+  assert.match(speechHtml, /前往模型与用量/);
 
   const notifHtml = renderToStaticMarkup(
     createElement(SettingsNotificationsSection, {
       preferences: DEFAULT_APP_PREFERENCES,
       onUpdatePreferences: async () => {},
+      onOpenVelo: () => {},
     })
   );
-  assert.match(notifHtml, /Velo 提醒.*及时提醒.*每天汇总.*Velo 桌面提醒/);
-  assert.doesNotMatch(notifHtml, /前往设置/);
+  assert.match(notifHtml, /桌面事件通知/);
+  assert.match(notifHtml, /勿扰时段/);
+  assert.match(notifHtml, /前往 Velo 设置/);
 });
 
 test("ApiProviderCatalog and SettingsApiProfileForm provide grouped vendors, URL normalization, and progressive disclosure", () => {
@@ -170,6 +210,5 @@ test("ApiProviderCatalog and SettingsApiProfileForm provide grouped vendors, URL
   assert.match(configHtml, /拉取可用模型/);
   assert.match(configHtml, /deepseek-chat/);
   assert.match(configHtml, /高级连接设置/);
-  // Preset collapses advanced details by default
   assert.doesNotMatch(configHtml, /<details[^>]*class="[^"]*vl-api-advanced[^"]*"[^>]*open/);
 });

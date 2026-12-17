@@ -7,12 +7,14 @@ interface QuickInboxHistoryCardProps {
   projectId: string;
   refreshSignal?: number;
   requestedDate?: string | null;
+  embedded?: boolean;
 }
 
 export function QuickInboxHistoryCard({
   projectId,
   refreshSignal = 0,
   requestedDate,
+  embedded = false,
 }: QuickInboxHistoryCardProps) {
   const activeDay = useRef<HTMLButtonElement>(null);
   const [issue, setIssue] = useState("");
@@ -90,94 +92,97 @@ export function QuickInboxHistoryCard({
   const markdown = detail?.markdown ?? "";
   const heading = "# " + detail?.date + " 本地快速收集记录\n\n";
   const body = markdown.startsWith(heading) ? markdown.slice(heading.length) : markdown;
-  return (
-    <section className="vl-settings-section vl-loom-embedded">
-      <header>
-        <h3>Velo 本机记录</h3>
-      </header>
-      <div className="vl-settings-list">
-        {days.length === 0 ? (
-          <div className="vl-settings-row-empty">
-            {issue || "还没有记录。在 Velo 输入框选择「记一条」，可以保留文字、截图和文件。"}
-          </div>
-        ) : (
-          <div className="vl-inbox-history">
-            <div className="vl-inbox-day-strip" role="tablist" aria-label="按日期查看本地收集原件">
-              {days.map((day) => {
-                const active = selectedDate === day.date;
-                return (
-                  <button
-                    key={day.date}
-                    ref={active ? activeDay : undefined}
-                    type="button"
-                    role="tab"
-                    aria-selected={active}
-                    className={`vl-inbox-day-pill${active ? " active" : ""}`}
-                    onClick={() => setSelectedDate(active ? null : day.date)}
-                  >
-                    <span>{day.date}</span>
-                    <span className="vl-inbox-day-count">{day.entryCount} 条</span>
-                  </button>
-                );
-              })}
+  const content =
+    days.length === 0 ? (
+      <div className="vl-settings-row-empty">
+        {issue || "还没有记录。在 Velo 输入框选择「记一条」，可以保留文字、截图和文件。"}
+      </div>
+    ) : (
+      <div className="vl-inbox-history">
+        <div className="vl-inbox-day-strip" role="tablist" aria-label="按日期查看本地收集原件">
+          {days.map((day) => {
+            const active = selectedDate === day.date;
+            return (
+              <button
+                key={day.date}
+                ref={active ? activeDay : undefined}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                className={`vl-inbox-day-pill${active ? " active" : ""}`}
+                onClick={() => setSelectedDate(active ? null : day.date)}
+              >
+                <span>{day.date}</span>
+                <span className="vl-inbox-day-count">{day.entryCount} 条</span>
+              </button>
+            );
+          })}
+        </div>
+
+        {detail && detail.date === selectedDate && (
+          <div className="vl-inbox-day-viewer">
+            <div className="vl-inbox-day-viewer-head">
+              <strong>{detail.date} 原件记录</strong>
+              <div className="vl-inbox-day-actions">
+                <button
+                  type="button"
+                  className="vl-modal-text-btn"
+                  onClick={() =>
+                    void window.veloom.quickInbox.revealLocalPath(projectId, detail.filePath, detail.date)
+                  }
+                >
+                  <span>访达打开</span>
+                  <ArrowUpRight size={12} />
+                </button>
+                <button
+                  type="button"
+                  className="vl-modal-text-btn"
+                  disabled={busy}
+                  onClick={() => void handlePromote(detail.date)}
+                >
+                  <FolderInput size={12} />
+                  <span>转存工作区</span>
+                </button>
+              </div>
             </div>
 
-            {detail && detail.date === selectedDate && (
-              <div className="vl-inbox-day-viewer">
-                <div className="vl-inbox-day-viewer-head">
-                  <strong>{detail.date} 原件记录</strong>
-                  <div className="vl-inbox-day-actions">
+            <pre className="vl-inbox-day-body">{body}</pre>
+
+            {detail.externalPaths.length > 0 && (
+              <div className="vl-inbox-ext-links">
+                <span>原地引用的外部文件：</span>
+                {detail.externalPaths.map((extPath) => {
+                  const name = extPath.split(/[\\/]/).pop() || extPath;
+                  return (
                     <button
+                      key={extPath}
                       type="button"
-                      className="vl-modal-text-btn"
+                      className="vl-inbox-ext-link"
+                      title={extPath}
                       onClick={() =>
-                        void window.veloom.quickInbox.revealLocalPath(projectId, detail.filePath, detail.date)
+                        void window.veloom.quickInbox.revealLocalPath(projectId, extPath, detail.date)
                       }
                     >
-                      <span>访达打开</span>
-                      <ArrowUpRight size={12} />
+                      <ExternalLink size={11} />
+                      <span>{name}</span>
                     </button>
-                    <button
-                      type="button"
-                      className="vl-modal-text-btn"
-                      disabled={busy}
-                      onClick={() => void handlePromote(detail.date)}
-                    >
-                      <FolderInput size={12} />
-                      <span>转存工作区</span>
-                    </button>
-                  </div>
-                </div>
-
-                <pre className="vl-inbox-day-body">{body}</pre>
-
-                {detail.externalPaths.length > 0 && (
-                  <div className="vl-inbox-ext-links">
-                    <span>原地引用的外部文件：</span>
-                    {detail.externalPaths.map((extPath) => {
-                      const name = extPath.split(/[\\/]/).pop() || extPath;
-                      return (
-                        <button
-                          key={extPath}
-                          type="button"
-                          className="vl-inbox-ext-link"
-                          title={extPath}
-                          onClick={() =>
-                            void window.veloom.quickInbox.revealLocalPath(projectId, extPath, detail.date)
-                          }
-                        >
-                          <ExternalLink size={11} />
-                          <span>{name}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
+                  );
+                })}
               </div>
             )}
           </div>
         )}
       </div>
+    );
+
+  if (embedded) return content;
+
+  return (
+    <section className="vl-settings-section vl-loom-embedded">
+      <header>
+        <h3>Velo 本机记录</h3>
+      </header>
+      <div className="vl-settings-list">{content}</div>
     </section>
   );
 }

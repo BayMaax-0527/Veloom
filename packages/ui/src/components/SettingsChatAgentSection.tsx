@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import * as Switch from "@radix-ui/react-switch";
-import { ArrowUpRight, RotateCcw } from "lucide-react";
+import { ArrowUpRight, ChevronRight, RotateCcw } from "lucide-react";
 import type {
   ApiProviderProfile,
   AppPreferences,
@@ -10,9 +10,9 @@ import type {
   ProviderInfo,
 } from "../../../shared/src/Types.js";
 import { thoughtLevelsForModel } from "../../../shared/src/CoreTypes.js";
-import { formatIpcError } from "../app/ErrorMessages.js";
 import { useDebouncedAutoSave } from "./AutoSaveRegistry.js";
 import type { ProvidersSubTab } from "./SettingsProvidersSection.js";
+import { SettingsSpeechSection } from "./SettingsSpeechSection.js";
 
 const INSTRUCTION_PRESETS: ReadonlyArray<{ label: string; text: string }> = [
   {
@@ -121,23 +121,31 @@ export function SettingsChatAgentSection({
   });
 
   const enabledApiProfiles = apiProfiles.filter((p) => p.enabled);
+  const matchedPreset = INSTRUCTION_PRESETS.find((p) => p.text === instructions.trim());
+  const instructionSummary = instructions.trim()
+    ? matchedPreset
+      ? `当前模板：${matchedPreset.label}（${instructions.length} 字）`
+      : `自定义指令（${instructions.length} 字）`
+    : "未设置，点击展开套用模板或自定义回答风格";
+
+  const advancedSummary = `${
+    agent.autoCompactEnabled
+      ? `满 ${agent.autoCompactThresholdPercent}% 自动压缩 · 保留近 ${agent.autoCompactKeepRecentMessages} 条`
+      : "已关闭自动压缩"
+  } · 单轮最多 ${agent.maxToolRounds} 步`;
 
   return (
     <div className="vl-settings-stack">
       <header className="vl-settings-page-head">
-        <h2>对话与 Agent</h2>
-        <p>配置新对话默认使用的引擎与模型、全局回答指令、上下文自动压缩以及工具执行上限。</p>
+        <h2>对话与输入</h2>
       </header>
 
       <section className="vl-settings-section">
-        <header style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
-          <div>
-            <h3>默认对话模型</h3>
-            <p>新建会话与定时任务默认使用的模型服务，可在会话输入框随时临时切换。</p>
-          </div>
+        <header>
+          <h3>默认对话模型</h3>
           {onOpenProviders && (
             <button type="button" className="vl-modal-text-btn" onClick={() => onOpenProviders()}>
-              <span>管理模型服务</span>
+              <span>管理接入通道</span>
               <ArrowUpRight size={12} />
             </button>
           )}
@@ -148,7 +156,7 @@ export function SettingsChatAgentSection({
             <div className="vl-settings-row">
               <div>
                 <div className="vl-setting-label">尚未就绪任何模型服务</div>
-                <p>请先在「模型服务」登录本机 CLI (ACP) 或添加直连 API 通道。</p>
+                <p>请先在「模型与用量」登录本机 CLI (ACP) 或添加直连 API 通道。</p>
               </div>
               <button
                 type="button"
@@ -163,6 +171,7 @@ export function SettingsChatAgentSection({
           <div className="vl-settings-row">
             <div>
               <div className="vl-setting-label">默认引擎</div>
+              <p>新建会话与定时任务默认使用，可在输入框随时切换</p>
             </div>
             <select
               className="text-input vl-settings-select"
@@ -199,8 +208,8 @@ export function SettingsChatAgentSection({
                 {loadingDefaultCfg
                   ? "正在读取该引擎可用模型列表…"
                   : defaultProviderCfg?.models.length
-                    ? `当前引擎已发现 ${defaultProviderCfg.models.length} 个可用模型。`
-                    : "将跟随目标引擎的默认模型。"}
+                    ? `当前引擎已发现 ${defaultProviderCfg.models.length} 个可用模型`
+                    : "将跟随目标引擎的默认模型"}
               </p>
             </div>
             <select
@@ -254,7 +263,7 @@ export function SettingsChatAgentSection({
             <div className="vl-settings-row">
               <div>
                 <div className="vl-setting-label">默认官方授权模式 (ACP)</div>
-                <p>新建会话启动该 CLI 时自动带入此官方授权模式。</p>
+                <p>新建会话启动该 CLI 时自动带入此官方授权模式</p>
               </div>
               <select
                 className="text-input vl-settings-select"
@@ -281,239 +290,227 @@ export function SettingsChatAgentSection({
               </select>
             </div>
           )}
-          <div className="vl-settings-row">
-            <div>
-              <div className="vl-setting-label">新对话默认开启「Velo」引用</div>
-              <p>允许新对话按需查询已授权的记忆和工作进展。采集对话内容需另行授权。</p>
-            </div>
-            <Switch.Root
-              className="switch-root"
-              aria-label="新对话默认开启 Velo 引用"
-              checked={Boolean(preferences.defaultLoomReferenceEnabled)}
-              onCheckedChange={(checked) =>
-                void onUpdatePreferences({ defaultLoomReferenceEnabled: checked }).catch((error) =>
-                  onNotice?.(formatIpcError(error, "无法保存 Velo 引用偏好"))
-                )
-              }
-            >
-              <Switch.Thumb className="switch-thumb" />
-            </Switch.Root>
-          </div>
-        </div>
-      </section>
 
-      <section className="vl-settings-section">
-        <header>
-          <h3>全局自定义指令</h3>
-          <p>自动注入每一次新对话的系统上下文中，适用于所有直连 API 与本机 CLI 引擎。</p>
-        </header>
-        <div className="vl-settings-list">
-          <div
-            className="vl-settings-row"
-            style={{ flexDirection: "column", alignItems: "stretch", gap: 10 }}
-          >
-            <div className="vl-settings-preset-chips">
-              {INSTRUCTION_PRESETS.map((preset) => {
-                const isActive = instructions.trim() === preset.text;
-                return (
+          <details className="vl-settings-disclosure">
+            <summary>
+              <div className="vl-disclosure-summary-copy">
+                <span className="vl-setting-label">全局自定义指令</span>
+                <span className="vl-disclosure-summary-sub">{instructionSummary}</span>
+              </div>
+              <ChevronRight size={14} />
+            </summary>
+            <div className="vl-disclosure-body vl-disclosure-stack">
+              <div className="vl-settings-preset-chips">
+                {INSTRUCTION_PRESETS.map((preset) => {
+                  const isActive = instructions.trim() === preset.text;
+                  return (
+                    <button
+                      key={preset.label}
+                      type="button"
+                      className={`vl-modal-pill-btn${isActive ? " is-active" : ""}`}
+                      onClick={() => {
+                        setInstructions(preset.text);
+                        void onUpdatePreferences({ agent: { customInstructions: preset.text } });
+                        onNotice?.(`已套用「${preset.label}」全局指令模板`);
+                      }}
+                    >
+                      {preset.label}
+                    </button>
+                  );
+                })}
+                {instructions.trim() && (
                   <button
-                    key={preset.label}
                     type="button"
-                    className={`vl-modal-pill-btn${isActive ? " is-active" : ""}`}
+                    className="vl-modal-text-btn"
                     onClick={() => {
-                      setInstructions(preset.text);
-                      void onUpdatePreferences({ agent: { customInstructions: preset.text } });
-                      onNotice?.(`已套用「${preset.label}」全局指令模板`);
+                      setInstructions("");
+                      void onUpdatePreferences({ agent: { customInstructions: "" } });
+                      onNotice?.("已清空全局自定义指令");
                     }}
                   >
-                    {preset.label}
+                    <RotateCcw size={12} />
+                    <span>清空</span>
                   </button>
-                );
-              })}
-              {instructions.trim() && (
-                <button
-                  type="button"
-                  className="vl-modal-text-btn"
-                  onClick={() => {
-                    setInstructions("");
-                    void onUpdatePreferences({ agent: { customInstructions: "" } });
-                    onNotice?.("已清空全局自定义指令");
-                  }}
-                >
-                  <RotateCcw size={12} />
-                  <span>清空</span>
-                </button>
-              )}
+                )}
+              </div>
+              <textarea
+                className="text-input vl-settings-textarea"
+                rows={4}
+                aria-label="全局自定义指令"
+                placeholder="例如：默认使用简体中文、结论先行；生成周报和方案时按「背景 / 结论 / 行动项」结构输出…"
+                value={instructions}
+                onChange={(e) => setInstructions(e.target.value)}
+                onBlur={() => void flushInstructions()}
+              />
+              <div className="vl-settings-inline-hint">
+                <span>{instructions.length} / 6000 字</span>
+                <span>{instructionsDirty ? "自动保存中…" : "已自动保存"}</span>
+              </div>
             </div>
-            <textarea
-              className="text-input vl-settings-textarea"
-              rows={4}
-              aria-label="全局自定义指令"
-              placeholder="例如：默认使用简体中文、结论先行；生成周报和方案时按「背景 / 结论 / 行动项」结构输出…"
-              value={instructions}
-              onChange={(e) => setInstructions(e.target.value)}
-              onBlur={() => void flushInstructions()}
-            />
-            <div className="vl-settings-inline-hint">
-              <span>{instructions.length} / 6000 字</span>
-              <span>{instructionsDirty ? "自动保存中…" : "已自动保存"}</span>
-            </div>
-          </div>
+          </details>
         </div>
       </section>
 
+      <SettingsSpeechSection
+        embedded
+        preferences={preferences}
+        onUpdatePreferences={onUpdatePreferences}
+        onOpenApiProviders={onOpenProviders ? () => onOpenProviders("api") : undefined}
+        onNotice={onNotice}
+      />
+
       <section className="vl-settings-section">
-        <header>
-          <h3>上下文管理与执行步数</h3>
-          <p>防止长对话超出模型上下文窗口或陷入无限工具调用循环。</p>
-        </header>
         <div className="vl-settings-list">
-          <div className="vl-settings-row">
-            <div>
-              <div className="vl-setting-label">自动上下文压缩</div>
-              <p>当单次会话的上下文占用达到阈值后，自动将早期轮次浓缩为摘要并保留最近消息。</p>
-            </div>
-            <Switch.Root
-              className="switch-root"
-              aria-label="自动上下文压缩"
-              checked={agent.autoCompactEnabled}
-              onCheckedChange={(checked) =>
-                void onUpdatePreferences({ agent: { autoCompactEnabled: checked } })
-              }
-            >
-              <Switch.Thumb className="switch-thumb" />
-            </Switch.Root>
-          </div>
-
-          {agent.autoCompactEnabled && (
-            <>
+          <details className="vl-settings-disclosure">
+            <summary>
+              <div className="vl-disclosure-summary-copy">
+                <span className="vl-setting-label">长对话上下文与执行上限</span>
+                <span className="vl-disclosure-summary-sub">{advancedSummary}</span>
+              </div>
+              <span className="pill-tag">高级</span>
+              <ChevronRight size={14} />
+            </summary>
+            <div className="vl-disclosure-rows">
               <div className="vl-settings-row">
                 <div>
-                  <div className="vl-setting-label">自动压缩触发阈值</div>
-                  <p>上下文占用达到该比例时，在当前轮完成后自动浓缩。</p>
+                  <div className="vl-setting-label">自动上下文压缩</div>
+                  <p>当单次会话的上下文占用达到阈值后，自动浓缩早期轮次并保留最近消息</p>
                 </div>
-                <div className="vl-segmented" role="tablist" aria-label="自动压缩触发阈值">
-                  {[65, 75, 80, 90].map((pct) => (
-                    <button
-                      key={pct}
-                      type="button"
-                      role="tab"
-                      aria-selected={agent.autoCompactThresholdPercent === pct}
-                      className="vl-segmented-tab"
-                      onClick={() =>
-                        void onUpdatePreferences({ agent: { autoCompactThresholdPercent: pct } })
-                      }
-                    >
-                      <span>{pct}%</span>
-                    </button>
-                  ))}
-                </div>
+                <Switch.Root
+                  className="switch-root"
+                  aria-label="自动上下文压缩"
+                  checked={agent.autoCompactEnabled}
+                  onCheckedChange={(checked) =>
+                    void onUpdatePreferences({ agent: { autoCompactEnabled: checked } })
+                  }
+                >
+                  <Switch.Thumb className="switch-thumb" />
+                </Switch.Root>
               </div>
+
+              {agent.autoCompactEnabled && (
+                <>
+                  <div className="vl-settings-row">
+                    <div>
+                      <div className="vl-setting-label">自动压缩触发阈值</div>
+                      <p>上下文占用达到该比例时在当前轮完成后浓缩</p>
+                    </div>
+                    <div className="vl-segmented" role="tablist" aria-label="自动压缩触发阈值">
+                      {[65, 75, 80, 90].map((pct) => (
+                        <button
+                          key={pct}
+                          type="button"
+                          role="tab"
+                          aria-selected={agent.autoCompactThresholdPercent === pct}
+                          className="vl-segmented-tab"
+                          onClick={() =>
+                            void onUpdatePreferences({ agent: { autoCompactThresholdPercent: pct } })
+                          }
+                        >
+                          <span>{pct}%</span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="vl-settings-row">
+                    <div>
+                      <div className="vl-setting-label">压缩后保留最近消息条数</div>
+                      <p>保留近期轮次细节同时释放早期上下文</p>
+                    </div>
+                    <div className="vl-segmented" role="tablist" aria-label="保留最近消息条数">
+                      {[4, 6, 8, 12].map((count) => (
+                        <button
+                          key={count}
+                          type="button"
+                          role="tab"
+                          aria-selected={agent.autoCompactKeepRecentMessages === count}
+                          className="vl-segmented-tab"
+                          onClick={() =>
+                            void onUpdatePreferences({ agent: { autoCompactKeepRecentMessages: count } })
+                          }
+                        >
+                          <span>{count} 条</span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </>
+              )}
 
               <div className="vl-settings-row">
                 <div>
-                  <div className="vl-setting-label">压缩后保留最近消息条数</div>
-                  <p>确保最近几轮细节不被过度概括，同时显著释放历史上下文空间。</p>
+                  <div className="vl-setting-label">对话摘要与上下文压缩专用模型</div>
+                  <p>
+                    自动压缩与 <code>/compact</code> 时优先使用的轻量直连 API 模型
+                  </p>
                 </div>
-                <div className="vl-segmented" role="tablist" aria-label="保留最近消息条数">
-                  {[4, 6, 8, 12].map((count) => (
-                    <button
-                      key={count}
-                      type="button"
-                      role="tab"
-                      aria-selected={agent.autoCompactKeepRecentMessages === count}
-                      className="vl-segmented-tab"
-                      onClick={() =>
-                        void onUpdatePreferences({ agent: { autoCompactKeepRecentMessages: count } })
-                      }
-                    >
-                      <span>{count} 条</span>
-                    </button>
-                  ))}
-                </div>
-              </div>
-            </>
-          )}
-
-          <div className="vl-settings-row">
-            <div>
-              <div className="vl-setting-label">对话摘要与上下文压缩专用模型</div>
-              <p>
-                长对话自动压缩与 <code>/compact</code> 手动浓缩时优先使用的轻量直连 API 模型，兼顾速度与成本。
-              </p>
-            </div>
-            <div
-              style={{
-                display: "flex",
-                flexDirection: "column",
-                alignItems: "flex-end",
-                gap: 6,
-                flexShrink: 0,
-              }}
-            >
-              <select
-                className="text-input vl-settings-select"
-                aria-label="对话摘要与压缩引擎"
-                value={preferences.summaryProviderId ?? ""}
-                onChange={(e) =>
-                  void onUpdatePreferences({
-                    summaryProviderId: (e.target.value || null) as ProviderId | null,
-                    summaryModelId: null,
-                  })
-                }
-              >
-                <option value="">跟随当前会话或首个可用 API</option>
-                {enabledApiProfiles.map((p) => (
-                  <option key={p.id} value={`api:${p.id}`}>
-                    {p.name}（直连 API）
-                  </option>
-                ))}
-              </select>
-              {(() => {
-                const sid = preferences.summaryProviderId;
-                const matchedProfile = sid?.startsWith("api:")
-                  ? enabledApiProfiles.find((p) => `api:${p.id}` === sid)
-                  : null;
-                if (!matchedProfile || matchedProfile.models.length === 0) return null;
-                return (
+                <div className="vl-settings-select-col">
                   <select
                     className="text-input vl-settings-select"
-                    aria-label="对话摘要与压缩模型"
-                    value={preferences.summaryModelId ?? ""}
-                    onChange={(e) => void onUpdatePreferences({ summaryModelId: e.target.value || null })}
+                    aria-label="对话摘要与压缩引擎"
+                    value={preferences.summaryProviderId ?? ""}
+                    onChange={(e) =>
+                      void onUpdatePreferences({
+                        summaryProviderId: (e.target.value || null) as ProviderId | null,
+                        summaryModelId: null,
+                      })
+                    }
                   >
-                    <option value="">使用该通道默认模型（{matchedProfile.defaultModel}）</option>
-                    {matchedProfile.models.map((m) => (
-                      <option key={m} value={m}>
-                        {m}
+                    <option value="">跟随当前会话或首个可用 API</option>
+                    {enabledApiProfiles.map((p) => (
+                      <option key={p.id} value={`api:${p.id}`}>
+                        {p.name}（直连 API）
                       </option>
                     ))}
                   </select>
-                );
-              })()}
-            </div>
-          </div>
+                  {(() => {
+                    const sid = preferences.summaryProviderId;
+                    const matchedProfile = sid?.startsWith("api:")
+                      ? enabledApiProfiles.find((p) => `api:${p.id}` === sid)
+                      : null;
+                    if (!matchedProfile || matchedProfile.models.length === 0) return null;
+                    return (
+                      <select
+                        className="text-input vl-settings-select"
+                        aria-label="对话摘要与压缩模型"
+                        value={preferences.summaryModelId ?? ""}
+                        onChange={(e) => void onUpdatePreferences({ summaryModelId: e.target.value || null })}
+                      >
+                        <option value="">使用该通道默认模型（{matchedProfile.defaultModel}）</option>
+                        {matchedProfile.models.map((m) => (
+                          <option key={m} value={m}>
+                            {m}
+                          </option>
+                        ))}
+                      </select>
+                    );
+                  })()}
+                </div>
+              </div>
 
-          <div className="vl-settings-row">
-            <div>
-              <div className="vl-setting-label">单轮最大工具调用步数</div>
-              <p>限制直连 API 模式下 AI 单轮连续调用读写、MCP 与命令工具的上限，避免失控消耗。</p>
+              <div className="vl-settings-row">
+                <div>
+                  <div className="vl-setting-label">单轮最大工具调用步数</div>
+                  <p>限制直连 API 模式下 AI 单轮连续调用工具的上限</p>
+                </div>
+                <div className="vl-segmented" role="tablist" aria-label="单轮最大工具调用步数">
+                  {[6, 12, 20, 30].map((rounds) => (
+                    <button
+                      key={rounds}
+                      type="button"
+                      role="tab"
+                      aria-selected={agent.maxToolRounds === rounds}
+                      className="vl-segmented-tab"
+                      onClick={() => void onUpdatePreferences({ agent: { maxToolRounds: rounds } })}
+                    >
+                      <span>{rounds} 步</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
             </div>
-            <div className="vl-segmented" role="tablist" aria-label="单轮最大工具调用步数">
-              {[6, 12, 20, 30].map((rounds) => (
-                <button
-                  key={rounds}
-                  type="button"
-                  role="tab"
-                  aria-selected={agent.maxToolRounds === rounds}
-                  className="vl-segmented-tab"
-                  onClick={() => void onUpdatePreferences({ agent: { maxToolRounds: rounds } })}
-                >
-                  <span>{rounds} 步</span>
-                </button>
-              ))}
-            </div>
-          </div>
+          </details>
         </div>
       </section>
     </div>

@@ -24,18 +24,18 @@ import type {
   AppPreferences,
   AppPreferencesPatch,
   CliTestResult,
+  ProjectRecord,
   ProviderInfo,
 } from "../../../shared/src/Types.js";
 import { API_VENDOR_CATALOG, type ApiVendorPreset } from "./ApiProviderCatalog.js";
-import { CoreSettingsModels } from "./CoreSettingsModels.js";
-import { SettingsVeloReaders } from "./SettingsVeloReaders.js";
+import { LightUsageSection } from "./LightUsageSection.js";
 import type { VeloSettings } from "./SettingsVeloControls.js";
 import { ProviderBrandIcon } from "./ProviderBrandIcon.js";
 import { SettingsApiProfileForm } from "./SettingsApiProfileForm.js";
 import { SettingsCliAddDialog } from "./SettingsCliAddDialog.js";
 import { SettingsCliAuthPanel } from "./SettingsCliAuthPanel.js";
 
-export type ProvidersSubTab = "acp" | "api";
+export type ProvidersSubTab = "acp" | "api" | "usage";
 
 const QUICK_START_VENDOR_IDS = [
   "deepseek",
@@ -51,6 +51,7 @@ const QUICK_START_VENDOR_IDS = [
 interface SettingsProvidersSectionProps {
   initialTab?: ProvidersSubTab;
   velo?: VeloSettings;
+  project?: ProjectRecord | null;
   preferences: AppPreferences;
   onUpdatePreferences: (patch: AppPreferencesPatch) => Promise<AppPreferences | void>;
   providers: ProviderInfo[];
@@ -60,6 +61,7 @@ interface SettingsProvidersSectionProps {
 
 export function SettingsProvidersSection({
   initialTab = "acp",
+  project = null,
   preferences,
   onUpdatePreferences: updatePreferences,
   velo,
@@ -236,31 +238,11 @@ export function SettingsProvidersSection({
   return (
     <div className="vl-settings-stack">
       <header className="vl-settings-page-head">
-        <h2>模型服务</h2>
+        <h2>模型与用量</h2>
       </header>
 
-      <section className="vl-settings-section vl-velo-models">
-        <header>
-          <h3>Velo 模型</h3>
-          <p className="vl-settings-section-note">
-            已授权的材料、身份和规则会交给所选模型。仅比对忙闲的日历留在本机。
-          </p>
-        </header>
-        <div className="vl-settings-list">
-          <CoreSettingsModels
-            providers={visibleProviders}
-            preferences={preferences}
-            effective={velo?.options}
-            disabled={velo?.saving}
-            onUpdatePreferences={onUpdatePreferences}
-            onNotice={onNotice}
-          />
-          <SettingsVeloReaders velo={velo} />
-        </div>
-      </section>
-
       <div className="vl-settings-subtab-bar">
-        <div className="vl-loom-cfg-tabs" role="tablist" aria-label="模型服务通道类型">
+        <div className="vl-loom-cfg-tabs" role="tablist" aria-label="模型与用量视图">
           <button
             type="button"
             role="tab"
@@ -285,6 +267,18 @@ export function SettingsProvidersSection({
           >
             直连 API
             {apiProfiles.length > 0 && <span className="vl-subtab-count">{apiProfiles.length}</span>}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={subTab === "usage"}
+            className={`vl-loom-cfg-tab${subTab === "usage" ? " active" : ""}`}
+            onClick={() => {
+              setSubTab("usage");
+              closeApiForm();
+            }}
+          >
+            用量与预算
           </button>
         </div>
 
@@ -312,7 +306,7 @@ export function SettingsProvidersSection({
                 <span>添加 CLI</span>
               </button>
             </>
-          ) : (
+          ) : subTab === "api" ? (
             !apiFormOpen && (
               <button
                 type="button"
@@ -323,17 +317,24 @@ export function SettingsProvidersSection({
                 <span>添加模型服务</span>
               </button>
             )
-          )}
+          ) : null}
         </div>
       </div>
+
+      {subTab === "usage" && (
+        <LightUsageSection
+          project={project}
+          providers={providers}
+          preferences={preferences}
+          onUpdatePreferences={onUpdatePreferences}
+        />
+      )}
 
       {subTab === "acp" && (
         <section className="vl-settings-section">
           <header>
             <h3>已接入的本机 CLI 引擎</h3>
-            <p>
-              支持主流官方 CLI 与 ACP 生态代理，接入后可在「对话与 Agent」和上方的「Velo 模型」中分别选用。
-            </p>
+            <p>支持主流官方 CLI 与 ACP 生态代理，接入后可在「对话与输入」与「Velo」中分别选用。</p>
           </header>
 
           <div className="vl-provider-cards">

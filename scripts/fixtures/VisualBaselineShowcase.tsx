@@ -298,14 +298,23 @@ function SceneTimelineAndRightPane() {
 }
 
 function SceneSettingsModal({ section }: { section: "general" | "usage" }) {
-  const [cur, setCur] = useState(section);
+  const [cur, setCur] = useState<"general" | "providers">(section === "usage" ? "providers" : "general");
+  const [providersTab, setProvidersTab] = useState<"acp" | "api" | "usage">(
+    section === "usage" ? "usage" : "acp"
+  );
   return (
     <div style={{ width: "100%", height: "100%", background: "var(--vl-bg)" }}>
       <SettingsModal
         open={true}
         onOpenChange={noop}
         section={cur}
-        onChangeSection={(s) => setCur(s === "usage" ? "usage" : "general")}
+        providersTab={providersTab}
+        onChangeSection={(s) => setCur(s === "providers" ? "providers" : "general")}
+        onNavigateSection={(s, opts) => {
+          setCur(s === "providers" ? "providers" : "general");
+          if (opts?.providersTab) setProvidersTab(opts.providersTab);
+        }}
+        loomState={sampleCoreState}
         themePreference="light"
         onChangeThemePreference={noop}
         preferences={samplePrefs}
@@ -575,6 +584,8 @@ function SceneOnboarding() {
       open
       providers={[sampleProvider]}
       activeProject={null}
+      themePreference="light"
+      preferences={samplePrefs}
       onOpenSettingsProviders={noop}
       onPickProject={async () => {}}
       onComplete={async () => {}}

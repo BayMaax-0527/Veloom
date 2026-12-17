@@ -43,6 +43,7 @@ export function AppModalsHost({ app }: { app: AppState }) {
     settingsSection,
     setSettingsSection,
     settingsProvidersTab,
+    settingsDataTab,
     requestScope,
     settingsLoomDate,
     setSettingsLoomDate,
@@ -80,10 +81,7 @@ export function AppModalsHost({ app }: { app: AppState }) {
       onNewSession: () => void actions.handleNewSession(),
       onSelectTab: nav.setNavTab,
       onOpenPluginHome: nav.openPluginHome,
-      onOpenUsage: () => {
-        setSettingsSection("usage");
-        setSettingsOpen(true);
-      },
+      onOpenUsage: () => openSettings("providers", { providersTab: "usage" }),
       onOpenSettings: () => setSettingsOpen(true),
       onToggleTheme: () => prefs.handleChangeThemePreference(prefs.theme === "light" ? "dark" : "light"),
     });
@@ -140,19 +138,28 @@ export function AppModalsHost({ app }: { app: AppState }) {
         },
       },
       {
-        id: "open-settings-providers",
-        label: "打开设置：模型服务（ACP / API）",
-        subtitle: "调整 Velo 初筛与整理模型，管理 CLI 引擎与直连 API",
-        keywords: "provider engine model cli acp api key 模型 服务 引擎 接口 Velo 初筛 整理",
+        id: "open-settings-velo",
+        label: "打开设置：Velo 主动助理与模型",
+        subtitle: "配置 Velo 形象、初筛与整理模型、小窗热键、提醒节拍与外发保护",
+        keywords: "velo loom avatar model shortcut reminder digest 脉络 形象 模型 快捷键 提醒",
         icon: "settings",
         group: "快捷动作",
-        onRun: () => openSettings("providers"),
+        onRun: () => openSettings("velo"),
+      },
+      {
+        id: "open-settings-providers",
+        label: "打开设置：模型与用量（ACP / API）",
+        subtitle: "管理本机 CLI 引擎、直连 API 通道、Token 用量与预算上限",
+        keywords: "provider engine model cli acp api key usage budget 模型 服务 引擎 接口 用量 预算",
+        icon: "settings",
+        group: "快捷动作",
+        onRun: () => openSettings("providers", { providersTab: "acp" }),
       },
       {
         id: "open-settings-agent",
-        label: "打开设置：对话与 Agent",
-        subtitle: "配置默认对话模型、全局指令、自动上下文压缩与工具步数上限",
-        keywords: "agent chat instructions compact rounds 对话 指令 压缩 步数",
+        label: "打开设置：对话与输入",
+        subtitle: "配置默认对话模型、全局指令、语音输入与长对话自动压缩",
+        keywords: "agent chat instructions speech compact rounds 对话 指令 语音 压缩 步数",
         icon: "settings",
         group: "快捷动作",
         onRun: () => openSettings("chat"),
@@ -372,9 +379,14 @@ export function AppModalsHost({ app }: { app: AppState }) {
         initialStep={onboardingInitialStep}
         providers={providers}
         activeProject={activeProject}
+        themePreference={prefs.themePreference}
+        onChangeThemePreference={prefs.handleChangeThemePreference}
+        preferences={prefs.preferences}
+        onUpdatePreferences={prefs.handleUpdatePreferences}
+        onRefreshProviders={actions.refreshProviders}
         onOpenSettingsProviders={() => {
           setResumeOnboardingAfterSettings(true);
-          openSettings("providers");
+          openSettings("providers", { providersTab: "api" });
         }}
         onPickProject={actions.handlePickProject}
         onComplete={async () => {
@@ -384,6 +396,7 @@ export function AppModalsHost({ app }: { app: AppState }) {
           setOnboardingOpen(false);
         }}
         onFirstEnableRun={() => void loom.handleRunLoom2FastCycle()}
+        onOpenVelo={() => void nav.setNavTab("loom")}
         onClose={() => {
           setOnboardingInitialStep(1);
           setOnboardingOpen(false);
@@ -408,6 +421,7 @@ export function AppModalsHost({ app }: { app: AppState }) {
         section={settingsSection}
         onChangeSection={setSettingsSection}
         providersTab={settingsProvidersTab}
+        dataTab={settingsDataTab}
         loomRequestedDate={settingsLoomDate}
         loomState={loom.loom2Snapshot}
         loomRefreshSignal={loom.loom2RefreshSignal}
@@ -416,6 +430,11 @@ export function AppModalsHost({ app }: { app: AppState }) {
           loom.setLoom2RefreshSignal((n) => n + 1);
         }}
         onNavigateSection={navigateSettings}
+        onOpenVeloScope={() => {
+          void nav.setNavTab("loom").then((ok) => {
+            if (ok) requestScope((value) => value + 1);
+          });
+        }}
         themePreference={prefs.themePreference}
         onChangeThemePreference={prefs.handleChangeThemePreference}
         preferences={prefs.preferences}

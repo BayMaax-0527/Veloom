@@ -7,7 +7,7 @@ import { AppModalsHost } from "./app/AppModalsHost.js";
 import { AppQuickChat } from "./app/AppQuickChat.js";
 import { AppRightPaneHost } from "./app/AppRightPaneHost.js";
 import { AppTitlebar } from "./app/AppTitlebar.js";
-import { normalizeSettingsSection } from "./components/SettingsSectionMeta.js";
+import { normalizeSettingsTarget } from "./components/SettingsSectionMeta.js";
 import { LOOM_OVERVIEW_PATH, buildProjectReference } from "./app/AppTypes.js";
 import { AppPluginsPage, ProactiveAgentView, SchedulesView, SpaceView } from "./app/LazyAppViews.js";
 import { MatterCorrectionProvider } from "./components/MatterCorrection.js";
@@ -98,7 +98,11 @@ export function App() {
     if (!window.veloom?.loom2?.onTrayNavigate) return;
     return window.veloom.loom2.onTrayNavigate(async (payload) => {
       if (payload.settingsSection) {
-        app.openSettings(normalizeSettingsSection(payload.settingsSection));
+        const target = normalizeSettingsTarget(payload.settingsSection);
+        app.openSettings(target.section, {
+          providersTab: target.modelsTab === "usage" ? "usage" : undefined,
+          dataTab: target.dataTab,
+        });
         if (!payload.tab) return;
       }
       if (!payload.tab) return;
@@ -202,10 +206,7 @@ export function App() {
               onToggleTheme={() =>
                 prefs.handleChangeThemePreference(prefs.theme === "light" ? "dark" : "light")
               }
-              onOpenUsage={() => {
-                app.setSettingsSection("usage");
-                setSettingsOpen(true);
-              }}
+              onOpenUsage={() => app.openSettings("providers", { providersTab: "usage" })}
               onOpenSettings={() => app.openSettings(app.settingsSection)}
               setSessions={setSessions}
               setActiveSessionId={setActiveSessionId}
@@ -336,7 +337,7 @@ export function App() {
                 scopeRequest={app.scopeRequest}
                 onSettings={(tab) => {
                   if (tab === "plugins") void nav.openPluginHome();
-                  else if (tab === "models") app.openSettings("providers");
+                  else if (tab === "models") app.openSettings("velo");
                   else if (tab === "records") app.openSettings("data");
                   else app.requestScope((value) => value + 1);
                 }}

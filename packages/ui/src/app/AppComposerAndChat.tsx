@@ -151,10 +151,10 @@ export function renderAppComposer(
         onSelectThoughtLevel={(level) => void actions.handleSelectThoughtLevel(level)}
         onSelectMode={(modeId) => void actions.handleSelectMode(modeId)}
         onOpenEngineSettings={() => {
-          app.openSettings("providers");
+          app.openSettings("providers", { providersTab: "acp" });
         }}
         onOpenSpeechSettings={() => {
-          app.openSettings("speech");
+          app.openSettings("chat");
         }}
         onSend={() => void actions.handleSend(inline)}
         onQueueSend={!inline ? chatMemory.enqueueFollowUp : undefined}

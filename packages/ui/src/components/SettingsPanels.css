@@ -538,4 +538,348 @@
     font-size: var(--vl-text-sm);
     margin-bottom: 6px;
   }
+
+  /* ── Settings Modal Live Search & Rail Indicators ── */
+  .vl-settings-header-tools {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+  }
+
+  .vl-settings-search {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 30px;
+    width: 212px;
+    padding: 0 10px;
+    border-radius: var(--vl-radius-pill);
+    corner-shape: round;
+    border: var(--vl-border-width) solid var(--vl-modal-stroke);
+    background: var(--vl-modal-group);
+    color: var(--vl-ink);
+    transition:
+      border-color 120ms ease,
+      background-color 120ms ease;
+  }
+
+  .vl-settings-search:focus-within {
+    border-color: var(--vl-border-l4);
+    background: var(--vl-modal-control);
+  }
+
+  .vl-settings-search-icon {
+    color: var(--vl-muted);
+    flex-shrink: 0;
+  }
+
+  .vl-settings-search input {
+    border: 0;
+    background: transparent;
+    color: var(--vl-ink);
+    font-size: var(--vl-text-xs);
+    width: 100%;
+    min-width: 0;
+    outline: none;
+  }
+
+  .vl-settings-search input::placeholder {
+    color: var(--vl-muted);
+  }
+
+  .vl-settings-search-clear {
+    border: 0;
+    background: transparent;
+    color: var(--vl-muted);
+    padding: 0;
+    width: 16px;
+    height: 16px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 50%;
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+
+  .vl-settings-search-clear:hover {
+    background: var(--vl-hover);
+    color: var(--vl-ink);
+  }
+
+  .vl-settings-search-hit {
+    width: 100%;
+    border-top: 0;
+    border-left: 0;
+    border-right: 0;
+    background: transparent;
+    text-align: left;
+    cursor: pointer;
+    transition: background-color 120ms ease;
+  }
+
+  .vl-settings-search-hit:hover {
+    background: var(--vl-hover);
+  }
+
+  .vl-settings-nav-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--vl-success);
+    flex-shrink: 0;
+  }
+
+  .vl-settings-nav-ext {
+    color: var(--vl-muted);
+    flex-shrink: 0;
+  }
+
+  /* ── Settings Velo Hero Card & Swatches ── */
+  .vl-velo-hero-row {
+    gap: 16px;
+  }
+
+  .vl-velo-hero-lead {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    min-width: 0;
+    flex: 1;
+  }
+
+  .vl-velo-hero-avatar {
+    width: 48px;
+    height: 48px;
+    border-radius: var(--vl-radius-lg);
+    background: var(--vl-modal-control);
+    border: var(--vl-border-width) solid var(--vl-modal-hair);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+
+  .vl-velo-hero-copy {
+    min-width: 0;
+    flex: 1;
+  }
+
+  .vl-velo-hero-title {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  .vl-velo-hero-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    flex-shrink: 0;
+  }
+
+  .vl-settings-status-pill {
+    display: inline-flex;
+    align-items: center;
+    height: 20px;
+    padding: 0 8px;
+    border-radius: var(--vl-radius-pill);
+    corner-shape: round;
+    font-size: var(--vl-text-2xs);
+    font-weight: 500;
+    background: var(--vl-hover);
+    color: var(--vl-ink-2);
+  }
+
+  .vl-settings-status-pill.is-ok {
+    background: var(--vl-success-soft);
+    color: var(--vl-success-ink);
+  }
+
+  .vl-velo-swatch-row {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    flex-shrink: 0;
+  }
+
+  .vl-velo-swatch-btn {
+    padding: 0;
+    border: 0;
+    background: transparent;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+  }
+
+  /* ── Unified Settings Disclosure Summary & Nested Row Helpers ── */
+  .vl-disclosure-summary-copy {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+    flex: 1;
+  }
+
+  .vl-disclosure-summary-sub {
+    font-size: var(--vl-text-xs);
+    font-weight: 400;
+    color: var(--vl-muted);
+    line-height: 1.45;
+  }
+
+  .vl-disclosure-stack {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .vl-disclosure-rows {
+    border-top: var(--vl-border-width) solid var(--vl-modal-hair);
+    background: color-mix(in srgb, var(--vl-modal-canvas) 35%, var(--vl-modal-group));
+  }
+
+  .vl-settings-row-flush {
+    padding: 0;
+    border-bottom: 0;
+  }
+
+  /* ── Security 3-Tier Preset Cards ── */
+  .vl-security-preset-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
+    padding: 12px 14px;
+  }
+
+  .vl-security-preset-card {
+    padding: 10px 12px;
+    border-radius: var(--vl-radius-md);
+    border: 1px solid var(--vl-modal-hair);
+    background: var(--vl-modal-control);
+    text-align: left;
+    cursor: pointer;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    transition:
+      border-color 120ms ease,
+      background-color 120ms ease;
+  }
+
+  .vl-security-preset-card:hover:not(:disabled) {
+    border-color: var(--vl-border-l3);
+  }
+
+  .vl-security-preset-card.is-active {
+    border-color: var(--vl-accent-border);
+    background: var(--vl-accent-soft);
+  }
+
+  .vl-security-preset-card:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+  }
+
+  .vl-security-preset-title {
+    font-size: var(--vl-text-sm);
+    font-weight: 500;
+    color: var(--vl-ink);
+  }
+
+  .vl-security-preset-desc {
+    font-size: var(--vl-text-xs);
+    line-height: 1.45;
+    color: var(--vl-muted);
+  }
+
+  /* ── Semantic Layout Helpers (zero inline styles in JSX) ── */
+  .vl-settings-flex-fill {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .vl-settings-inline-row {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .vl-settings-inline-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    flex-shrink: 0;
+  }
+
+  .vl-settings-inline-spread {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+
+  .vl-settings-row-col {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+
+  .vl-settings-select-col {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 6px;
+    flex-shrink: 0;
+  }
+
+  .vl-settings-mono {
+    font-family: var(--mono);
+  }
+
+  .vl-settings-muted-icon {
+    color: var(--vl-muted);
+    flex-shrink: 0;
+  }
+
+  .vl-settings-header-meta {
+    font-size: var(--vl-text-xs);
+    color: var(--vl-muted);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .vl-settings-status-line {
+    font-size: var(--vl-text-xs);
+    line-height: 1.45;
+  }
+
+  .vl-settings-status-line.is-ok {
+    color: var(--vl-success-ink);
+  }
+
+  .vl-settings-status-line.is-err {
+    color: var(--vl-danger);
+  }
+
+  .vl-settings-env-key {
+    flex: 0 1 224px;
+    font-family: var(--mono);
+  }
+
+  .vl-settings-env-val {
+    flex: 1;
+    font-family: var(--mono);
+  }
+
+  @media (max-width: 640px) {
+    .vl-security-preset-grid {
+      grid-template-columns: 1fr;
+    }
+    .vl-settings-search {
+      width: 156px;
+    }
+  }
 }

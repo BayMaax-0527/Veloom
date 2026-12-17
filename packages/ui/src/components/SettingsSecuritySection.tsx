@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react";
 import * as Switch from "@radix-ui/react-switch";
-import { FolderPlus, Plus, RotateCcw, ShieldAlert, X } from "lucide-react";
-import { canConfigureVelo, VeloUnavailable, type VeloSettings } from "./SettingsVeloControls.js";
+import { ArrowUpRight, ChevronRight, FolderPlus, Plus, RotateCcw, ShieldAlert, X } from "lucide-react";
 import type { PermissionPolicy } from "../../../shared/src/Types.js";
 
 const DEFAULT_SHELL_ALLOW = [
@@ -34,8 +33,71 @@ const DEFAULT_PROTECTED_FILES = [
   "*secret*",
 ];
 
+type SecurityPresetId = "strict" | "balanced" | "fluid";
+
+const SECURITY_PRESETS: ReadonlyArray<{
+  id: SecurityPresetId;
+  title: string;
+  desc: string;
+  patch: Partial<PermissionPolicy>;
+}> = [
+  {
+    id: "strict",
+    title: "严格审批",
+    desc: "读写、Shell 与 MCP 均需逐次确认",
+    patch: {
+      autoApproveProjectReads: false,
+      autoApproveProjectWrites: false,
+      requireConfirmForShell: true,
+      autoApproveExternalMcpReads: false,
+      requireConfirmForExternalWrites: true,
+    },
+  },
+  {
+    id: "balanced",
+    title: "标准开发（推荐）",
+    desc: "项目与只读 MCP 免确认，写入和命令确认",
+    patch: {
+      autoApproveProjectReads: true,
+      autoApproveProjectWrites: false,
+      requireConfirmForShell: true,
+      autoApproveExternalMcpReads: true,
+      requireConfirmForExternalWrites: true,
+    },
+  },
+  {
+    id: "fluid",
+    title: "高效工作区",
+    desc: "项目内读写自动放行，危险命令仍拦截",
+    patch: {
+      autoApproveProjectReads: true,
+      autoApproveProjectWrites: true,
+      requireConfirmForShell: true,
+      autoApproveExternalMcpReads: true,
+      requireConfirmForExternalWrites: true,
+    },
+  },
+];
+
+function detectSecurityPreset(policy: PermissionPolicy | null): SecurityPresetId | null {
+  if (!policy) return null;
+  for (const preset of SECURITY_PRESETS) {
+    const p = preset.patch;
+    if (
+      Boolean(policy.autoApproveProjectReads) === Boolean(p.autoApproveProjectReads) &&
+      Boolean(policy.autoApproveProjectWrites) === Boolean(p.autoApproveProjectWrites) &&
+      Boolean(policy.requireConfirmForShell) === Boolean(p.requireConfirmForShell) &&
+      Boolean(policy.autoApproveExternalMcpReads) === Boolean(p.autoApproveExternalMcpReads) &&
+      (policy.requireConfirmForExternalWrites !== false) === Boolean(p.requireConfirmForExternalWrites)
+    ) {
+      return preset.id;
+    }
+  }
+  return null;
+}
+
 interface SettingsSecuritySectionProps {
-  velo?: VeloSettings;
+  onOpenVelo?: () => void;
   onNotice: (message: string | null) => void;
 }
 
@@ -132,7 +194,7 @@ function RuleTagEditor({
   );
 }
 
-export function SettingsSecuritySection({ onNotice, velo }: SettingsSecuritySectionProps) {
+export function SettingsSecuritySection({ onOpenVelo, onNotice }: SettingsSecuritySectionProps) {
   const [policy, setPolicy] = useState<PermissionPolicy | null>(null);
   const [saving, setSaving] = useState(false);
 
@@ -186,47 +248,54 @@ export function SettingsSecuritySection({ onNotice, velo }: SettingsSecuritySect
     );
   }
 
+  const activePreset = detectSecurityPreset(policy);
+  const denyCount = policy?.shellDenyPatterns?.length ?? 0;
+  const allowCount = policy?.shellAllowPatterns?.length ?? 0;
+  const protectedCount = policy?.protectedFilePatterns?.length ?? 0;
+  const trustedCount = policy?.trustedExternalReadDirs?.length ?? 0;
+
   return (
     <div className="vl-settings-stack">
       <header className="vl-settings-page-head">
         <h2>权限与安全</h2>
-        <p>细粒度划定工作区读写、Shell 命令黑白名单、敏感文件保护、外部 MCP 工具与项目外目录的安全边界。</p>
       </header>
 
       <section className="vl-settings-section">
         <header>
-          <h3>Velo 外发</h3>
+          <h3>安全档位预设</h3>
         </header>
         <div className="vl-settings-list">
-          <div className="vl-settings-row">
-            <div>
-              <div className="vl-setting-label">禁止 Velo 外发消息和邮件</div>
-              <p>开启后仍可准备草稿。关闭后仍需本人签发，并遵守已有的外发限制。</p>
-              {velo?.options && !velo.options.enabled && <p>请先启用 Velo。</p>}
-              {velo?.options?.scopeIssue && <p>请先在「视野」核对已变化的来源。</p>}
-            </div>
-            <Switch.Root
-              className="switch-root"
-              aria-label="禁止 Velo 外发消息和邮件"
-              disabled={!canConfigureVelo(velo)}
-              checked={!!velo?.options?.selection.blockOutbound}
-              onCheckedChange={(blockOutbound) => void velo?.save({ blockOutbound })}
-            >
-              <Switch.Thumb className="switch-thumb" />
-            </Switch.Root>
+          <div className="vl-security-preset-grid" role="radiogroup" aria-label="安全档位预设">
+            {SECURITY_PRESETS.map((preset) => {
+              const selected = activePreset === preset.id;
+              return (
+                <button
+                  key={preset.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={selected}
+                  disabled={!policy || saving}
+                  className={`vl-security-preset-card${selected ? " is-active" : ""}`}
+                  onClick={() => void updatePolicy(preset.patch, `已切换安全档位：${preset.title}`)}
+                >
+                  <div className="vl-security-preset-title">{preset.title}</div>
+                  <div className="vl-security-preset-desc">{preset.desc}</div>
+                </button>
+              );
+            })}
           </div>
-          <VeloUnavailable velo={velo} />
         </div>
       </section>
+
       <section className="vl-settings-section">
         <header>
-          <h3>基础工作区读写策略</h3>
+          <h3>核心读写与执行策略</h3>
         </header>
         <div className="vl-settings-list">
           <div className="vl-settings-row">
             <div>
               <div className="vl-setting-label">自动放行项目只读与检索</div>
-              <p>AI 读取当前项目内非敏感文件或搜索项目内容时自动放行。</p>
+              <p>AI 读取当前项目内非敏感文件或搜索内容时自动放行</p>
             </div>
             <Switch.Root
               className="switch-root"
@@ -242,7 +311,7 @@ export function SettingsSecuritySection({ onNotice, velo }: SettingsSecuritySect
           <div className="vl-settings-row">
             <div>
               <div className="vl-setting-label">自动放行项目内文件写入</div>
-              <p>允许 AI 直接写入当前项目目录内非敏感文件（始终禁止越界路径与受保护密钥文件）。</p>
+              <p>允许直接写入当前项目内非敏感文件（始终禁止越界与密钥文件）</p>
             </div>
             <Switch.Root
               className="switch-root"
@@ -258,7 +327,7 @@ export function SettingsSecuritySection({ onNotice, velo }: SettingsSecuritySect
           <div className="vl-settings-row">
             <div>
               <div className="vl-setting-label">执行本机 Shell 命令前必须确认</div>
-              <p>未命中白名单的 Shell 命令均弹出审批卡片供你核对完整命令；命中黑名单将直接拒绝。</p>
+              <p>未命中白名单的命令弹窗核对；命中黑名单将直接拒绝</p>
             </div>
             <Switch.Root
               className="switch-root"
@@ -274,16 +343,16 @@ export function SettingsSecuritySection({ onNotice, velo }: SettingsSecuritySect
           <div className="vl-settings-row">
             <div>
               <div className="vl-setting-label">当前会话记住已批准操作</div>
-              <p>同一对话中批准过的同类操作后续不再重复弹窗，可随时一键清空缓存。</p>
+              <p>同一对话中批准过的同类操作不再重复弹窗</p>
             </div>
-            <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+            <div className="vl-settings-inline-actions">
               <button
                 type="button"
                 className="vl-modal-pill-btn"
                 onClick={() => void handleClearSessionApprovals()}
               >
                 <RotateCcw size={13} />
-                <span>清空授权缓存</span>
+                <span>清空缓存</span>
               </button>
               <Switch.Root
                 className="switch-root"
@@ -296,82 +365,11 @@ export function SettingsSecuritySection({ onNotice, velo }: SettingsSecuritySect
               </Switch.Root>
             </div>
           </div>
-        </div>
-      </section>
-
-      <section className="vl-settings-section">
-        <header>
-          <h3>Shell 命令规则</h3>
-          <p>
-            支持通配符 <code>*</code>；黑名单优先级最高，即便是串联命令（<code>&amp;&amp;</code> /{" "}
-            <code>;</code> / <code>|</code>）也会逐段校验。
-          </p>
-        </header>
-        <div className="vl-settings-list">
-          <div className="vl-settings-row" style={{ flexDirection: "column", alignItems: "stretch", gap: 8 }}>
-            <div className="vl-setting-label" style={{ display: "flex", alignItems: "center", gap: 6 }}>
-              <ShieldAlert size={14} />
-              <span>永久拦截黑名单</span>
-            </div>
-            <RuleTagEditor
-              items={policy?.shellDenyPatterns ?? []}
-              placeholder="新增拦截规则，例如：curl * | sh 或 rm -rf *"
-              ariaLabel="新增 Shell 拦截规则"
-              tone="danger"
-              disabled={!policy || saving}
-              onChange={(next) => void updatePolicy({ shellDenyPatterns: next })}
-              onReset={() =>
-                void updatePolicy({ shellDenyPatterns: DEFAULT_SHELL_DENY }, "已恢复默认 Shell 黑名单")
-              }
-            />
-          </div>
-
-          <div className="vl-settings-row" style={{ flexDirection: "column", alignItems: "stretch", gap: 8 }}>
-            <div className="vl-setting-label">自动放行白名单</div>
-            <RuleTagEditor
-              items={policy?.shellAllowPatterns ?? []}
-              placeholder="新增自动放行命令，例如：npm test* 或 pytest*"
-              ariaLabel="新增 Shell 自动放行规则"
-              disabled={!policy || saving}
-              onChange={(next) => void updatePolicy({ shellAllowPatterns: next })}
-              onReset={() =>
-                void updatePolicy({ shellAllowPatterns: DEFAULT_SHELL_ALLOW }, "已恢复默认 Shell 白名单")
-              }
-            />
-          </div>
-        </div>
-      </section>
-
-      <section className="vl-settings-section">
-        <header>
-          <h3>敏感文件保护与外部 MCP 边界</h3>
-        </header>
-        <div className="vl-settings-list">
-          <div className="vl-settings-row" style={{ flexDirection: "column", alignItems: "stretch", gap: 8 }}>
-            <div>
-              <div className="vl-setting-label">受保护敏感文件规则</div>
-              <p>命中下列文件名或通配符的文件将禁止 AI 自动读取或覆盖写入。</p>
-            </div>
-            <RuleTagEditor
-              items={policy?.protectedFilePatterns ?? []}
-              placeholder="例如：.env、*.pem、*token*"
-              ariaLabel="新增敏感文件保护规则"
-              tone="danger"
-              disabled={!policy || saving}
-              onChange={(next) => void updatePolicy({ protectedFilePatterns: next })}
-              onReset={() =>
-                void updatePolicy(
-                  { protectedFilePatterns: DEFAULT_PROTECTED_FILES },
-                  "已恢复默认敏感文件保护列表"
-                )
-              }
-            />
-          </div>
 
           <div className="vl-settings-row">
             <div>
               <div className="vl-setting-label">自动放行只读型外部 MCP 工具</div>
-              <p>仅对声明为只读查询的 MCP 工具免确认放行（如检索文档、读取日历列表）。</p>
+              <p>仅对声明为只读查询的 MCP 工具免确认放行（如检索文档、读取日历）</p>
             </div>
             <Switch.Root
               className="switch-root"
@@ -399,49 +397,154 @@ export function SettingsSecuritySection({ onNotice, velo }: SettingsSecuritySect
               <Switch.Thumb className="switch-thumb" />
             </Switch.Root>
           </div>
+        </div>
+      </section>
 
-          <div className="vl-settings-row" style={{ flexDirection: "column", alignItems: "stretch", gap: 8 }}>
-            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
-              <div>
-                <div className="vl-setting-label">项目外只读信任目录</div>
-                <p>允许 AI 在当前空间外只读参考指定目录（如桌面、下载或公共资料库），严禁写入。</p>
+      <section className="vl-settings-section">
+        <header>
+          <h3>高级命令与文件边界</h3>
+        </header>
+        <div className="vl-settings-list">
+          <details className="vl-settings-disclosure">
+            <summary>
+              <div className="vl-disclosure-summary-copy">
+                <span className="vl-setting-label">Shell 命令黑 / 白名单</span>
+                <span className="vl-disclosure-summary-sub">
+                  支持通配符 * 与串联命令逐段校验，黑名单优先级最高
+                </span>
               </div>
-              <button
-                type="button"
-                className="vl-modal-pill-btn"
+              <span className="pill-tag">
+                拦截 {denyCount} · 放行 {allowCount}
+              </span>
+              <ChevronRight size={14} />
+            </summary>
+            <div className="vl-disclosure-rows">
+              <div className="vl-settings-row vl-settings-row-col">
+                <div className="vl-setting-label vl-settings-inline-row">
+                  <ShieldAlert size={14} />
+                  <span>永久拦截黑名单</span>
+                </div>
+                <RuleTagEditor
+                  items={policy?.shellDenyPatterns ?? []}
+                  placeholder="新增拦截规则，例如：curl * | sh 或 rm -rf *"
+                  ariaLabel="新增 Shell 拦截规则"
+                  tone="danger"
+                  disabled={!policy || saving}
+                  onChange={(next) => void updatePolicy({ shellDenyPatterns: next })}
+                  onReset={() =>
+                    void updatePolicy({ shellDenyPatterns: DEFAULT_SHELL_DENY }, "已恢复默认 Shell 黑名单")
+                  }
+                />
+              </div>
+              <div className="vl-settings-row vl-settings-row-col">
+                <div className="vl-setting-label">自动放行白名单</div>
+                <RuleTagEditor
+                  items={policy?.shellAllowPatterns ?? []}
+                  placeholder="新增自动放行命令，例如：npm test* 或 pytest*"
+                  ariaLabel="新增 Shell 自动放行规则"
+                  disabled={!policy || saving}
+                  onChange={(next) => void updatePolicy({ shellAllowPatterns: next })}
+                  onReset={() =>
+                    void updatePolicy({ shellAllowPatterns: DEFAULT_SHELL_ALLOW }, "已恢复默认 Shell 白名单")
+                  }
+                />
+              </div>
+            </div>
+          </details>
+
+          <details className="vl-settings-disclosure">
+            <summary>
+              <div className="vl-disclosure-summary-copy">
+                <span className="vl-setting-label">受保护敏感文件规则</span>
+                <span className="vl-disclosure-summary-sub">
+                  命中规则的密钥与凭据文件严禁自动读取或覆盖写入
+                </span>
+              </div>
+              <span className="pill-tag">{protectedCount} 条规则</span>
+              <ChevronRight size={14} />
+            </summary>
+            <div className="vl-disclosure-body">
+              <RuleTagEditor
+                items={policy?.protectedFilePatterns ?? []}
+                placeholder="例如：.env、*.pem、*token*"
+                ariaLabel="新增敏感文件保护规则"
+                tone="danger"
                 disabled={!policy || saving}
-                onClick={() => void handleAddTrustedDir()}
-              >
-                <FolderPlus size={13} />
-                <span>添加目录</span>
+                onChange={(next) => void updatePolicy({ protectedFilePatterns: next })}
+                onReset={() =>
+                  void updatePolicy(
+                    { protectedFilePatterns: DEFAULT_PROTECTED_FILES },
+                    "已恢复默认敏感文件保护列表"
+                  )
+                }
+              />
+            </div>
+          </details>
+
+          <details className="vl-settings-disclosure">
+            <summary>
+              <div className="vl-disclosure-summary-copy">
+                <span className="vl-setting-label">项目外只读信任目录</span>
+                <span className="vl-disclosure-summary-sub">允许在当前空间外只读参考指定目录，严禁写入</span>
+              </div>
+              <span className="pill-tag">{trustedCount} 个目录</span>
+              <ChevronRight size={14} />
+            </summary>
+            <div className="vl-disclosure-body vl-disclosure-stack">
+              <div className="vl-settings-inline-spread">
+                <span className="vl-disclosure-summary-sub">添加桌面、下载或公共资料库供 AI 只读查阅</span>
+                <button
+                  type="button"
+                  className="vl-modal-pill-btn"
+                  disabled={!policy || saving}
+                  onClick={() => void handleAddTrustedDir()}
+                >
+                  <FolderPlus size={13} />
+                  <span>添加目录</span>
+                </button>
+              </div>
+              {trustedCount > 0 ? (
+                <div className="vl-trusted-dir-list">
+                  {(policy?.trustedExternalReadDirs ?? []).map((dir) => (
+                    <div className="vl-trusted-dir-item" key={dir}>
+                      <span title={dir}>{dir}</span>
+                      <button
+                        type="button"
+                        className="icon-btn-sm"
+                        data-tooltip={`移除信任目录 ${dir}`}
+                        aria-label={`移除信任目录 ${dir}`}
+                        disabled={saving}
+                        onClick={() =>
+                          void updatePolicy({
+                            trustedExternalReadDirs: (policy?.trustedExternalReadDirs ?? []).filter(
+                              (d) => d !== dir
+                            ),
+                          })
+                        }
+                      >
+                        <X size={13} />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <span className="vl-rule-empty">暂未添加项目外信任目录</span>
+              )}
+            </div>
+          </details>
+
+          {onOpenVelo && (
+            <div className="vl-settings-row">
+              <div>
+                <div className="vl-setting-label">Velo 外发保护与草稿边界</div>
+                <p>控制是否完全禁止 Velo 外发消息和邮件，可在「Velo」页面集中调整</p>
+              </div>
+              <button type="button" className="vl-modal-text-btn" onClick={onOpenVelo}>
+                <span>前往 Velo 设置</span>
+                <ArrowUpRight size={12} />
               </button>
             </div>
-            {(policy?.trustedExternalReadDirs?.length ?? 0) > 0 && (
-              <div className="vl-trusted-dir-list">
-                {(policy?.trustedExternalReadDirs ?? []).map((dir) => (
-                  <div className="vl-trusted-dir-item" key={dir}>
-                    <span title={dir}>{dir}</span>
-                    <button
-                      type="button"
-                      className="icon-btn-sm"
-                      data-tooltip={`移除信任目录 ${dir}`}
-                      aria-label={`移除信任目录 ${dir}`}
-                      disabled={saving}
-                      onClick={() =>
-                        void updatePolicy({
-                          trustedExternalReadDirs: (policy?.trustedExternalReadDirs ?? []).filter(
-                            (d) => d !== dir
-                          ),
-                        })
-                      }
-                    >
-                      <X size={13} />
-                    </button>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
+          )}
         </div>
       </section>
     </div>
