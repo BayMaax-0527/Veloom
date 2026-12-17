@@ -12,6 +12,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type MutableRefObject } f
 import { formatIpcError } from "../app/ErrorMessages.js";
 import type { AgentController, useVeloDrafts } from "../app/UseProactiveAgent.js";
 import { useVeloomClient } from "../services/VeloomClient.js";
+import { computeNextQuickBarExpanded } from "./ComposerHelpers.js";
 import { FileMenuButton } from "./FileActionMenu.js";
 import { pushFloatingToast } from "./FloatingToast.js";
 import type { VeloProps } from "./ProactiveAgentView.js";
@@ -77,7 +78,11 @@ export function VeloComposer({
   const area = useRef<HTMLTextAreaElement>(null);
   const [saving, setSaving] = useState(false);
   const [reading, setReading] = useState(0);
+  const [expanded, setExpanded] = useState(false);
+  const [dragActive, setDragActive] = useState(false);
   const locked = useRef(false);
+  const collapsedWidthRef = useRef<number>(0);
+  const measureCanvasRef = useRef<HTMLCanvasElement | null>(null);
 
   const current = mode === "chat" && !enabled ? "record" : mode;
   const chat = current === "chat",
@@ -124,17 +129,67 @@ export function VeloComposer({
   }, [cancelSpeechRef, speech]);
   const busy = pending || speech.active || reading > 0;
   const blocked = busy || !(input.trim() || paths.length || (record && images.length));
+  const hasLeading = enabled || (!chat && Boolean(agent.create));
   const lastSignal = useRef(0);
   useLayoutEffect(() => {
     const el = area.current;
     if (!el) return;
-    el.style.height = "auto";
-    if (input) el.style.height = el.scrollHeight + "px";
     if (agent.recordSignal !== lastSignal.current) {
       lastSignal.current = agent.recordSignal;
       el.focus();
     }
-  }, [input, agent.recordSignal]);
+    const cs = window.getComputedStyle(el);
+    const padX = (parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.paddingRight) || 0);
+    const padY = (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0);
+    const lineH = parseFloat(cs.lineHeight) || 20;
+    const singleLineHeight = Math.max(32, Math.round(lineH + padY));
+    if (!expanded) {
+      const usable = Math.max(0, el.clientWidth - padX);
+      if (usable > 40) collapsedWidthRef.current = usable;
+    }
+
+    el.style.height = "auto";
+    const scrollH = el.scrollHeight;
+
+    let measuredTextWidth: number | null = null;
+    if (expanded && input && !input.includes("\n")) {
+      if (!measureCanvasRef.current) {
+        measureCanvasRef.current = document.createElement("canvas");
+      }
+      const ctx = measureCanvasRef.current.getContext("2d");
+      if (ctx) {
+        ctx.font = cs.font || `${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
+        measuredTextWidth = ctx.measureText(input).width;
+      }
+    }
+
+    const fallbackCollapsedWidth = Math.max(0, el.clientWidth - 220);
+    const effectiveCollapsedWidth = expanded
+      ? collapsedWidthRef.current > 0
+        ? Math.min(collapsedWidthRef.current, Math.max(100, fallbackCollapsedWidth))
+        : fallbackCollapsedWidth
+      : collapsedWidthRef.current;
+
+    const nextExpanded = computeNextQuickBarExpanded({
+      currentlyExpanded: expanded,
+      value: input,
+      scrollHeight: scrollH,
+      singleLineHeightThreshold: singleLineHeight + 6,
+      measuredTextWidth,
+      collapsedInnerWidth: effectiveCollapsedWidth,
+    });
+
+    if (nextExpanded !== expanded) {
+      setExpanded(nextExpanded);
+      return;
+    }
+
+    if (input) {
+      el.style.height = `${Math.min(160, Math.max(singleLineHeight, scrollH))}px`;
+    } else {
+      el.style.height = "";
+    }
+  }, [input, current, hasLeading, expanded, agent.recordSignal]);
   function change(next: typeof mode) {
     if (busy) return;
     if (chat && agent.chatFiles.length > 0 && next !== "chat") {
@@ -273,7 +328,21 @@ export function VeloComposer({
   return (
     <footer className={styles.wrap}>
       <SpeechInlineOverlays speech={speech} compact />
-      <div className={styles.box}>
+      <div
+        className={`${styles.box}${expanded ? ` ${styles.boxExpanded}` : ""}${dragActive ? ` ${styles.dragActive}` : ""}`}
+        onDragOver={(e) => {
+          if (busy || !e.dataTransfer.types.includes("Files")) return;
+          e.preventDefault();
+          if (!dragActive) setDragActive(true);
+        }}
+        onDragLeave={(e) => {
+          if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
+          if (dragActive) setDragActive(false);
+        }}
+        onDrop={() => {
+          if (dragActive) setDragActive(false);
+        }}
+      >
         {chat && brief && (
           <div className={styles.context}>
             <span>一起安排这 {brief.cardIds.length} 项</span>
@@ -349,31 +418,37 @@ export function VeloComposer({
             )}
           </div>
         )}
-        <div className={styles.line}>
-          {enabled && (
-            <button
-              className={styles.mode}
-              type="button"
-              disabled={busy}
-              data-tooltip={chat ? "记一条" : "回到对话"}
-              aria-label={chat ? "记一条" : "回到对话"}
-              onClick={() => change(chat ? "record" : "chat")}
-            >
-              {chat ? <NotebookPen size={16} /> : <MessageSquareText size={16} />}
-            </button>
-          )}
-          {!chat && agent.create && (
-            <FileMenuButton
-              className={styles.choose}
-              label="记录方式"
-              items={[
-                { label: "记一条", checked: record, disabled: busy, run: () => change("record") },
-                { label: "新建待办", checked: todo, disabled: busy, run: () => change("todo") },
-              ]}
-            >
-              <span>{todo ? "待办" : "记录"}</span>
-              <ChevronDown size={12} />
-            </FileMenuButton>
+        <div
+          className={`${styles.line}${!hasLeading ? ` ${styles.lineNoLeading}` : ""}${expanded ? ` ${styles.lineExpanded}` : ""}`}
+        >
+          {hasLeading && (
+            <div className={styles.leading}>
+              {enabled && (
+                <button
+                  className={styles.mode}
+                  type="button"
+                  disabled={busy}
+                  data-tooltip={chat ? "记一条" : "回到对话"}
+                  aria-label={chat ? "记一条" : "回到对话"}
+                  onClick={() => change(chat ? "record" : "chat")}
+                >
+                  {chat ? <NotebookPen size={16} /> : <MessageSquareText size={16} />}
+                </button>
+              )}
+              {!chat && agent.create && (
+                <FileMenuButton
+                  className={styles.choose}
+                  label="记录方式"
+                  items={[
+                    { label: "记一条", checked: record, disabled: busy, run: () => change("record") },
+                    { label: "新建待办", checked: todo, disabled: busy, run: () => change("todo") },
+                  ]}
+                >
+                  <span>{todo ? "待办" : "记录"}</span>
+                  <ChevronDown size={12} />
+                </FileMenuButton>
+              )}
+            </div>
           )}
           <textarea
             id="agent-input"
@@ -402,63 +477,65 @@ export function VeloComposer({
               }
             }}
           />
-          {speech.active ? (
-            <SpeechVoiceCapsule speech={speech} size="panel" />
-          ) : (
-            <>
-              <button
-                className={styles.mode}
-                type="button"
-                aria-label="添加文件"
-                data-tooltip="添加文件"
-                disabled={busy}
-                onClick={async () => {
-                  onPickingFilesChange?.(true);
-                  try {
-                    attachFiles(agent, await quickInbox.pickFiles(), enabled);
-                  } catch (err) {
-                    agent.setError(formatIpcError(err, "无法选择文件"));
-                  } finally {
-                    onPickingFilesChange?.(false);
-                  }
-                }}
-              >
-                <Paperclip size={16} />
-              </button>
-              <SpeechMicButton speech={speech} disabled={busy} />
-              {!focused ? (
-                <FileMenuButton
-                  className={styles.scope}
-                  label={"选择范围，当前为" + scope}
-                  items={(
-                    [
-                      { value: "work", label: "工作" },
-                      { value: "personal", label: "个人" },
-                    ] as const
-                  ).map(({ value, label }) => ({
-                    label,
-                    checked: domain === value,
-                    disabled: busy,
-                    run: () => setDomain(value),
-                  }))}
+          <div className={styles.trailing}>
+            {speech.active ? (
+              <SpeechVoiceCapsule speech={speech} size="panel" />
+            ) : (
+              <>
+                <button
+                  className={styles.mode}
+                  type="button"
+                  aria-label="添加文件"
+                  data-tooltip="添加文件"
+                  disabled={busy}
+                  onClick={async () => {
+                    onPickingFilesChange?.(true);
+                    try {
+                      attachFiles(agent, await quickInbox.pickFiles(), enabled);
+                    } catch (err) {
+                      agent.setError(formatIpcError(err, "无法选择文件"));
+                    } finally {
+                      onPickingFilesChange?.(false);
+                    }
+                  }}
                 >
-                  {scope}
-                  <ChevronDown size={12} />
-                </FileMenuButton>
-              ) : (
-                domain === "personal" && <span className={styles.scope}>个人</span>
-              )}
-              <button
-                type="button"
-                disabled={blocked}
-                className={styles.send}
-                aria-label={chat ? "发送给 Velo" : todo ? "保存待办" : "保存记录"}
-                onClick={() => void send()}
-              >
-                {chat ? <ArrowUp size={16} strokeWidth={2.2} /> : <Check size={16} strokeWidth={2.2} />}
-              </button>
-            </>
-          )}
+                  <Paperclip size={16} />
+                </button>
+                <SpeechMicButton speech={speech} disabled={busy} />
+                {!focused ? (
+                  <FileMenuButton
+                    className={styles.scope}
+                    label={"选择范围，当前为" + scope}
+                    items={(
+                      [
+                        { value: "work", label: "工作" },
+                        { value: "personal", label: "个人" },
+                      ] as const
+                    ).map(({ value, label }) => ({
+                      label,
+                      checked: domain === value,
+                      disabled: busy,
+                      run: () => setDomain(value),
+                    }))}
+                  >
+                    {scope}
+                    <ChevronDown size={12} />
+                  </FileMenuButton>
+                ) : (
+                  domain === "personal" && <span className={styles.scope}>个人</span>
+                )}
+                <button
+                  type="button"
+                  disabled={blocked}
+                  className={styles.send}
+                  aria-label={chat ? "发送给 Velo" : todo ? "保存待办" : "保存记录"}
+                  onClick={() => void send()}
+                >
+                  {chat ? <ArrowUp size={16} strokeWidth={2.2} /> : <Check size={16} strokeWidth={2.2} />}
+                </button>
+              </>
+            )}
+          </div>
         </div>
       </div>
     </footer>
