@@ -27,6 +27,10 @@ export interface LiteIO {
   /** Limit a source retry to the selected inputs. It never grants additional read rights. */
   focus?: string[];
   checkedSources?: string[];
+  /** Sources with explicit per-source S1 reader overrides from SettingsVeloReaders. */
+  readerSources?: ReadonlySet<string>;
+  /** True when a dedicated global S1 screening model is configured separately from S2. */
+  hasLightModel?: boolean;
   gaps?: (domain: LiteDomain) => string[];
   clock?: boolean;
   batched?: boolean;
@@ -204,18 +208,29 @@ export function inputWork(w: Work, id: string) {
     updated: new Date(w.updated_at).toISOString(),
   };
 }
-export function inputFacts(rows: Fact[]) {
-  return rows.map((f, i) => ({
-    id: "F" + (i + 1),
-    kind: f.fact_kind,
-    basis: f.basis_kind,
-    topic: f.topic_key,
-    target: f.scope_target,
-    dimension: f.supersession_key,
-    text: f.narrative,
-    from: localStamp(f.valid_from),
-    until: f.invalid_at == null ? undefined : localStamp(f.invalid_at),
-  }));
+export function inputFacts(rows: Fact[], maxNarrative = 1200, maxTotalChars = 32000) {
+  let used = 0;
+  const out: Array<Record<string, unknown>> = [];
+  for (let i = 0; i < rows.length; i++) {
+    const f = rows[i];
+    const remaining = Math.max(200, maxTotalChars - used);
+    if (used >= maxTotalChars && out.length >= 8) break;
+    const cap = Math.min(maxNarrative, remaining);
+    const text = f.narrative.length > cap ? f.narrative.slice(0, cap) + "…" : f.narrative;
+    used += text.length + f.topic_key.length;
+    out.push({
+      id: "F" + (i + 1),
+      kind: f.fact_kind,
+      basis: f.basis_kind,
+      topic: f.topic_key,
+      target: f.scope_target,
+      dimension: f.supersession_key,
+      text,
+      from: localStamp(f.valid_from),
+      until: f.invalid_at == null ? undefined : localStamp(f.invalid_at),
+    });
+  }
+  return out;
 }
 export function productSnapshot(facets: LiteFacets) {
   return { filePlans: facets.filePlans, replyDrafts: facets.replyDrafts };

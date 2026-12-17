@@ -23,13 +23,32 @@ const refs = z
   .array(z.object({ originalId: id, quote: z.string().max(1000).nullish() }))
   .max(24)
   .default([]);
-const moment = z.iso.datetime({ offset: true }).nullish();
+const moment = z
+  .union([
+    z.iso.datetime({ offset: true }),
+    z.iso.date().transform((s) => new Date(s + "T09:00:00").toISOString()),
+  ])
+  .nullish();
+const dueMoment = z.union([z.iso.datetime({ offset: true }), z.iso.date()]).nullish();
 const effective = z
   .union([
     z.iso.datetime({ offset: true }),
     z.iso.date().transform((s) => new Date(s + "T00:00:00").toISOString()),
   ])
   .nullish();
+const bareDateRe = /^\d{4}-\d{2}-\d{2}$/;
+function safeTimeZone(candidate?: string | null, fallback?: string | null): string {
+  for (const tz of [candidate, fallback, Intl.DateTimeFormat().resolvedOptions().timeZone, "UTC"]) {
+    if (!tz) continue;
+    try {
+      new Intl.DateTimeFormat("zh-CN", { timeZone: tz });
+      return tz;
+    } catch {
+      // Ignore invalid non-IANA timezone labels produced by models.
+    }
+  }
+  return "UTC";
+}
 const memory = z.object({
   op: z.enum(["add", "update", "correct", "withdraw"]).default("add"),
   factKind: z.enum(["constraint", "decision", "event", "preference", "hypothesis"]),
@@ -54,7 +73,7 @@ const work = z.object({
   fileRef: id.nullish(),
   title: text,
   progressNote: z.string().max(1600).nullish(),
-  dueAt: moment,
+  dueAt: dueMoment,
   dueText: z.string().max(200).nullish(),
   timeZone: z.string().max(100).nullish(),
   citations: refs,
@@ -161,7 +180,8 @@ export function commitDecisions(store: LoomLiteDb, ctx: Context, out: Outcome) {
       const basis = ctx.os.filter((o) => citations.some((r) => r.originalId === o.original_id));
       const owner = basis.some((o) => o.origin_class === "owner");
       const since = time(f.validFrom) ?? Math.max(...basis.map((o) => o.occurred_at));
-      const until = time(f.invalidAt);
+      const rawUntil = time(f.invalidAt);
+      const until = rawUntil !== undefined && rawUntil > since ? rawUntil : undefined;
       if (f.op === "withdraw") {
         check(prev && prev.recorded_until == null, "待撤回的记忆版本无效");
         if (prev.basis_kind === "owner" && !owner) continue;
@@ -266,12 +286,14 @@ export function commitDecisions(store: LoomLiteDb, ctx: Context, out: Outcome) {
       if (!old && ctx.pending.some((o) => o.category === "agent_decision" && o.ingest_status === "pending"))
         continue;
       if (!old && ["done", "cancelled"].includes(item.progressState)) continue;
+      const bareDueDate = typeof item.dueAt === "string" && bareDateRe.test(item.dueAt) ? item.dueAt : null;
       const due =
         item.dueAt === undefined && item.dueText === undefined
           ? (old?.due_at ?? null)
-          : (time(item.dueAt) ?? null);
-      const zone = item.timeZone || old?.time_zone || Intl.DateTimeFormat().resolvedOptions().timeZone;
-      new Intl.DateTimeFormat("zh-CN", { timeZone: zone });
+          : bareDueDate
+            ? null
+            : (time(item.dueAt) ?? null);
+      const zone = safeTimeZone(item.timeZone, old?.time_zone);
       const title = old?.origin === "manual" && !ctx.user ? old.title : item.title;
       const change = out.workDecisions.find((d) => d.workIndex === i);
       const prev = old ? steps(old) : {};
@@ -324,7 +346,7 @@ export function commitDecisions(store: LoomLiteDb, ctx: Context, out: Outcome) {
         point?.thread_key || old?.thread_key || "",
         file?.locator || old?.target_file_path || "",
         due,
-        item.dueText ?? (item.dueAt === undefined ? (old?.due_text ?? "") : ""),
+        item.dueText ?? bareDueDate ?? (item.dueAt === undefined ? (old?.due_text ?? "") : ""),
         zone,
         nextCheck(s),
         JSON.stringify(s),
@@ -370,7 +392,9 @@ export function commitDecisions(store: LoomLiteDb, ctx: Context, out: Outcome) {
       }
       changes.push(id);
     }
-    const done = db.prepare("UPDATE originals SET ingest_status='processed' WHERE original_id=?");
+    const done = db.prepare(
+      "UPDATE originals SET ingest_status='processed', metadata_json=json_remove(metadata_json,'$.failCount','$.deferredUntil') WHERE original_id=?"
+    );
     for (const o of ctx.pending) done.run(o.original_id);
   });
   return changes;

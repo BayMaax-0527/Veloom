@@ -46,8 +46,8 @@ const file = z.object({
     z.object({ op: z.literal("move_detail"), rowRef: tiny, destinationSheet: tiny }),
     z.object({
       op: z.literal("replace_text"),
-      before: z.string().min(1).max(16000),
-      after: z.string().max(32000),
+      before: z.string().min(1).max(4000),
+      after: z.string().max(4000),
     }),
   ]),
 });

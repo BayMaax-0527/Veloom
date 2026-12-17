@@ -90,11 +90,17 @@ function slot(db: DatabaseSync, now: number) {
   next.setDate(next.getDate() + 1);
   return next.getTime();
 }
-function notify(db: DatabaseSync, io: Pick<LiteIO, "now" | "quiet">, w: Work) {
+function notify(db: DatabaseSync, io: Pick<LiteIO, "now" | "quiet">, w: Work, digestAt?: number) {
   const s = steps(w);
-  if ((s.notifyAt ?? Infinity) > io.now) return false;
+  const cutoff = digestAt ?? io.now;
+  if ((s.notifyAt ?? Infinity) > cutoff) return false;
   if (w.muted || w.notify_count >= 3) {
     s.notifyAt = undefined;
+  } else if (digestAt !== undefined) {
+    if (w.last_notified_at == null || dayStart(w.last_notified_at) < dayStart(digestAt)) return true;
+    const nextDay = new Date(dayStart(digestAt));
+    nextDay.setDate(nextDay.getDate() + 1);
+    s.notifyAt = nextDay.getTime();
   } else {
     const allowed = Math.max(
       io.quiet ? io.now + 15 * minute : 0,
@@ -130,7 +136,7 @@ function publishTurns(store: LoomLiteDb, io: Pick<LiteIO, "now" | "quiet">, dige
   store.tx(() => {
     const all = dueWork(db, at);
     for (const domain of ["work", "personal"] as const) {
-      const digestId = digestAt === undefined ? undefined : key("digest", domain, dayStart(at));
+      const digestId = digestAt === undefined ? undefined : key("digest", domain, at);
       if (digestId && db.prepare("SELECT 1 FROM agent_turns WHERE turn_id=?").get(digestId)) continue;
       const list = all.filter((w) => {
         if (w.domain !== domain || (steps(w).notifyAt ?? Infinity) > at) return false;
@@ -138,12 +144,9 @@ function publishTurns(store: LoomLiteDb, io: Pick<LiteIO, "now" | "quiet">, dige
           const card = currentCard(db, w.work_id);
           if (!activeEvidence(db, w) || (card && !activeEvidence(db, card))) return false;
         }
-        return notify(db, io, w);
+        return notify(db, io, w, digestAt);
       });
-      const alerts =
-        digestId && slot(db, io.now) <= io.now
-          ? observations(db, domain, at, true).slice(0, 128 - list.length)
-          : [];
+      const alerts = digestId ? observations(db, domain, at, true).slice(0, 128 - list.length) : [];
       if (!list.length && !alerts.length) continue;
       const id =
         digestId ??
@@ -267,8 +270,14 @@ function checkDue(db: DatabaseSync, io: Pick<LiteIO, "now" | "checkedSources" | 
   for (const w of dueWork(db, io.now, io.digestTime)) {
     const s = steps(w);
     if ((s.checkAt ?? Infinity) > io.now) continue;
+    if (w.muted || w.notify_count >= 3) {
+      s.checkAt = undefined;
+      s.notifyAt = undefined;
+      saveSteps(db, w, s);
+      continue;
+    }
     const coverage = db.prepare(
-      "SELECT s.category,s.source_id,s.last_gap_note,s.collection_state,o.thread_key FROM sources_cursor s JOIN originals o USING(source_id) WHERE o.original_id=?"
+      "SELECT s.category,s.source_id,s.last_gap_note,s.collection_state,s.last_synced_at,o.thread_key FROM sources_cursor s JOIN originals o USING(source_id) WHERE o.original_id=?"
     );
     const required = refsOf(w)
       .map((ref) => coverage.get(ref.originalId))
@@ -281,7 +290,9 @@ function checkDue(db: DatabaseSync, io: Pick<LiteIO, "now" | "checkedSources" | 
             !src ||
             src.last_gap_note ||
             src.collection_state !== "active" ||
-            !io.checkedSources?.includes(String(src.source_id))
+            (io.checkedSources
+              ? !io.checkedSources.includes(String(src.source_id))
+              : Number(src.last_synced_at ?? 0) <= 0)
           )
             return true;
           return !!db

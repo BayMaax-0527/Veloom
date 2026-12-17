@@ -263,16 +263,26 @@ export class LoomLiteDb {
       .run(now, ...args, JSON.stringify(work.map((r) => r.work_id)));
   }
 
-  fact(input: LiteFact, now = input.created_at ?? Date.now()): string {
-    return this.tx(() => this.recordFact(input, now));
+  fact(input: LiteFact, now = input.created_at ?? Date.now(), opts?: { invalidate?: boolean }): string {
+    return this.tx(() => this.recordFact(input, now, undefined, undefined, opts?.invalidate ?? true));
   }
-  private recordFact(input: LiteFact, now: number, replacement?: LiteCitation, correctedId?: string): string {
+  private recordFact(
+    input: LiteFact,
+    now: number,
+    replacement?: LiteCitation,
+    correctedId?: string,
+    invalidateRelated = true
+  ): string {
     const domain = input.domain ?? "work",
       scope = input.scope_target ?? "*",
       start = input.valid_from;
     const sources = citedSources(this.db, input.citations_json ?? "[]", { domain });
     check(sources, "原件不可用或权限已变化");
     check(input.narrative.trim() && Number.isSafeInteger(start), "事实或生效时间无效");
+    check(
+      input.invalid_at == null || (Number.isSafeInteger(input.invalid_at) && input.invalid_at > start),
+      "失效时间必须晚于生效时间"
+    );
     const id =
       input.fact_id ??
       hash(
@@ -342,7 +352,7 @@ export class LoomLiteDb {
       if (end !== null && (prior.invalid_at === null || prior.invalid_at > end))
         this.slice(prior, end, prior.invalid_at, now);
     }
-    if (start <= now && (end === null || end > now)) {
+    if (invalidateRelated && start <= now && (end === null || end > now)) {
       const originals = changed.flatMap((row) =>
         (JSON.parse(row.citations_json) as LiteCitation[]).flatMap((r) =>
           r.originalId ? [r.originalId] : []
