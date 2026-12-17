@@ -1,6 +1,14 @@
 import { createRoot } from "react-dom/client";
 import { flushSync } from "react-dom";
 import "../../packages/ui/src/styles/Theme.css";
+import "../../packages/ui/src/components/LoomLibrary.css";
+import "../../packages/ui/src/components/LoomStars.css";
+import "../../packages/ui/src/components/LoomReading.css";
+import "../../packages/ui/src/components/CorePanorama.css";
+import "../../packages/ui/src/components/CoreLearning.css";
+import "../../packages/ui/src/components/CoreExport.css";
+import "../../packages/ui/src/components/CoreReprepare.css";
+
 import { buildLoomCatalog } from "../../packages/ui/src/components/LoomCatalog.js";
 import { toSnapshot } from "../../packages/ui/src/components/CoreOverview.js";
 import {

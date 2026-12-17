@@ -62,6 +62,7 @@ export interface MarkdownEditorHeaderProps {
   backLabel: string;
   fileActions?: React.ReactNode;
   embeddedActions?: ToolbarActionItem[];
+  manualSave?: boolean;
   headerStart?: React.ReactNode;
   effectiveAiStatus: DocumentAiStatus | null;
   browsedAi: boolean;
@@ -111,6 +112,7 @@ export function MarkdownEditorHeader({
   backLabel,
   fileActions,
   embeddedActions,
+  manualSave,
   headerStart,
   effectiveAiStatus,
   browsedAi,
@@ -311,14 +313,14 @@ export function MarkdownEditorHeader({
         <button
           type="button"
           className="vl-capsule-pill vl-capsule-neutral"
-          title="完成编辑并返回阅读（内容已自动保存）"
+          title={manualSave ? "预览当前修改" : "完成编辑并返回阅读（内容已自动保存）"}
           onClick={() => {
-            if (dirty) onSave();
+            if (dirty && !manualSave) onSave();
             onSetMode("preview");
           }}
         >
           <Check size={14} />
-          <span>{saving ? "保存中…" : "完成"}</span>
+          <span>{saving ? "保存中…" : manualSave ? "预览" : "完成"}</span>
         </button>
       )}
     </>

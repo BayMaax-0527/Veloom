@@ -245,7 +245,7 @@ export function SettingsDataStorageSection({
                 {conversationScope === "all"
                   ? `导出全部对话历史与消息附图（当前共 ${storage?.sessionCount ?? 0} 个会话）。`
                   : conversationScope === "none"
-                    ? "仅备份配置、脉络文档、收集箱与定时规则，不将任何聊天会话与对话图片打入备份包。"
+                    ? "仅备份配置、脉络数据、收集箱与定时规则，不将任何聊天会话与对话图片打入备份包。"
                     : `仅导出已开启「脉络引用」的会话及其消息与附图（当前 ${storage?.loomSessionCount ?? 0} / ${storage?.sessionCount ?? 0} 个会话）。`}
               </p>
             </div>

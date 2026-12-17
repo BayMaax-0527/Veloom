@@ -1,0 +1,441 @@
+import { join } from "node:path";
+import { randomUUID } from "node:crypto";
+import { combineHistory } from "@veloom/context-loom/lite/LoomRetention";
+import { LoomLiteDb } from "@veloom/context-loom/lite/LoomLiteDb";
+import { runLoom, type LiteIO } from "@veloom/context-loom/lite/LoomUnderstand";
+import {
+  actOnCard,
+  chat,
+  createManual,
+  learnPreference,
+  parseCommand,
+  updateWork,
+} from "@veloom/context-loom/lite/LoomConversation";
+import { dueWork, nextWake } from "@veloom/context-loom/lite/LoomSchedule";
+import { viewLoom, visibleWork } from "@veloom/context-loom/lite/LoomView";
+import { getWork, steps, saveSteps, refsOf, permitted, type Work } from "@veloom/context-loom/lite/LoomWork";
+import { base, command, type TaskOperation } from "@veloom/context-loom/core/Tasks";
+import {
+  check,
+  hash,
+  iso,
+  matchesReportedModel,
+  requireItem,
+  type ModelResponse,
+} from "@veloom/context-loom/core/Contracts";
+import type { CoreProgress, CoreState, RunTrigger } from "@veloom/shared/LoomCoreTypes.js";
+import type { LiteRequest } from "@veloom/shared/LoomLite.js";
+import type { LoomActionItem } from "@veloom/shared/LoomTypes.js";
+import { parseSnapshot, type CoreBackup, type Personal } from "@veloom/context-loom/core/Snapshot";
+import type { CoreWorkerClient } from "./CoreWorkerClient.js";
+import { isWithinQuietHours } from "./BackupDiagnostics.js";
+import type { MainRuntime } from "./MainRuntime.js";
+import { showDesktopNotification } from "./MainRuntime.js";
+import { sendTypedRendererEvent } from "./SecureIpcPush.js";
+import { ReadSession, type Access } from "./CoreAccess.js";
+import { selectedReader } from "./CoreRoutes.js";
+import { coreRoute } from "./CoreProvider.js";
+import {
+  collectLiteSources,
+  importLiteClear,
+  lookupLiteOriginals,
+  readingsLite,
+  syncLiteSources,
+} from "./LiteSources.js";
+import { readLiteFile, verifyLitePlan } from "./LiteFile.js";
+import type { AppliedProduct } from "./ActionDelivery.js";
+
+function action(w: Work): LoomActionItem {
+  const v = base(w.work_id, w.title, w.domain, iso(w.created_at), iso(w.updated_at));
+  const s = steps(w);
+  v.origin = w.origin === "manual" ? "user" : "ai";
+  v.reasoningView.origin = v.origin === "user" ? "本人添加" : "智能体";
+  v.reasoningView.goal = w.progress_note;
+  v.dueAt = w.due_at ? iso(w.due_at) : null;
+  v.draftText = w.progress_note;
+  v.snoozedUntil = s.deferred ? iso(s.deferred) : null;
+  v.status =
+    w.progress_state === "done"
+      ? "completed_manually"
+      : w.progress_state === "cancelled"
+        ? "dismissed"
+        : "pending";
+  if (s.sensitive) v.reasoningView.risks = [s.sensitive];
+  return v;
+}
+export class LiteAssistant {
+  readonly store: LoomLiteDb;
+  progress?: CoreProgress;
+  private readonly foreground = new Set<ReadSession>();
+  private retryAfter = 0;
+  private lastPrune = 0;
+  constructor(
+    private readonly rt: MainRuntime,
+    private readonly access: () => Promise<Access>,
+    private readonly notify: (reason: string) => void
+  ) {
+    this.store = new LoomLiteDb(join(rt.dataDir, "loom-core", "loom-lite.sqlite"));
+  }
+  async open(worker: CoreWorkerClient) {
+    importLiteClear(this.store, await worker.call("clearWatermarks"));
+    this.importPersonal(await worker.call("handover"));
+  }
+  private importPersonal(items: Personal[]) {
+    this.store.tx(() => {
+      for (const item of items) {
+        if (item.status === "deleted") continue;
+        createManual(
+          this.store,
+          {
+            op: "create",
+            requestId: item.id,
+            title: item.title,
+            domain: item.domain,
+            dueAt: item.dueAt ? Date.parse(item.dueAt) : undefined,
+          },
+          Date.parse(item.createdAt),
+          {
+            id: item.id,
+            local: true,
+            note: item.notes,
+            state: item.status === "done" ? "done" : item.status === "dismissed" ? "cancelled" : "open",
+          }
+        );
+      }
+    });
+  }
+  snapshot(legacy: CoreBackup, guards: string[] = []): CoreBackup {
+    const deliveryGuards = [...new Set([...(legacy.data.deliveryGuards ?? []), ...guards])].sort();
+    const data = {
+      ...legacy.data,
+      ...(deliveryGuards.length ? { deliveryGuards } : {}),
+      lite: { ...this.store.backup() },
+    };
+    return { data, digest: hash(data) };
+  }
+  prepareRestore(value: CoreBackup) {
+    parseSnapshot(value);
+    const scratch = new LoomLiteDb(":memory:");
+    try {
+      if (value.data.lite) scratch.restore(value.data.lite);
+      const history = combineHistory(this.store.backup(), scratch.backup());
+      scratch.restore(history);
+      return () => {
+        this.store.restore(history);
+        this.importPersonal(value.data.personal);
+        this.progress = undefined;
+      };
+    } finally {
+      scratch.close();
+    }
+  }
+  cancel() {
+    for (const s of this.foreground) s.close();
+  }
+  close() {
+    this.cancel();
+    this.store.close();
+  }
+  project(access: Access): CoreState {
+    syncLiteSources(this.store, access);
+    return {
+      options: access.options,
+      coverage: access.enabled ? readingsLite(this.store, access) : [],
+      documents: [],
+      library: [],
+      matters: [],
+      actions: visibleWork(this.store.db, access.enabled)
+        .filter((w) => w.item_kind === "owner_todo" && !w.muted)
+        .map(action),
+      progress:
+        access.enabled && access.auth.revision === this.progress?.scopeRevision ? this.progress : undefined,
+    };
+  }
+  legacy(raw: TaskOperation, enabled: boolean) {
+    const r = command.parse(raw);
+    const db = this.store.db,
+      now = Date.now();
+    if (r.op === "create") {
+      const id = "manual:" + randomUUID();
+      createManual(
+        this.store,
+        {
+          op: "create",
+          requestId: id,
+          title: r.title,
+          domain: r.domainScope,
+          dueAt: r.dueAt ? Date.parse(r.dueAt) : undefined,
+        },
+        now,
+        { id, note: r.notes, local: !enabled }
+      );
+      return action(requireItem(getWork(db, id)));
+    }
+    const w = requireItem(getWork(db, r.actionId), "未找到工作");
+    check(permitted(db, w, false) && (enabled || w.origin === "manual"), "工作不可用");
+    if (r.op === "snooze" || r.op === "pin" || r.op === "unpin") {
+      const s = steps(w);
+      if (r.op === "snooze") {
+        s.deferred = r.until ? Date.parse(r.until) : undefined;
+        s.notifyAt = s.deferred;
+      } else s.pin = r.op === "pin";
+      saveSteps(db, w, s);
+    } else if (r.op === "domain" || (r.op === "update" && r.domainScope !== w.domain)) {
+      check(w.origin === "manual", "不能更改来源授权域");
+      check(w.domain === r.domainScope, "请在指定范围内重新记录，避免跨域共享材料");
+    } else if (r.op !== "view" && r.op !== "dismissCloseHint") {
+      updateWork(
+        this.store,
+        {
+          op: "update",
+          workId: r.actionId,
+          revision: w.revision,
+          ...(r.op === "update"
+            ? { title: r.title, dueAt: r.dueAt ? Date.parse(r.dueAt) : null }
+            : { progress: r.op === "complete" ? "done" : r.op === "reopen" ? "open" : "cancelled" }),
+        },
+        now,
+        enabled,
+        r.op === "update" ? r.notes : undefined
+      );
+    }
+    return action(requireItem(getWork(db, r.actionId)));
+  }
+  private io(session: ReadSession, progress?: CoreProgress): LiteIO {
+    const access = session.access;
+    const sel = access.auth.selection;
+    const signal = session.controller.signal;
+    const send = () => {
+      if (progress) sendTypedRendererEvent(this.rt.mainWindow, "veloom:core:progress", progress);
+    };
+    return {
+      now: Date.now(),
+      owner: sel.name || access.options.suggestedIdentity?.name || "",
+      role: sel.role,
+      rules: sel.rules,
+      signal,
+      quiet: isWithinQuietHours(this.rt.cachedPreferences.quietHours),
+      onChange: () => this.notify("progress"),
+      readFile: (id) => readLiteFile(access, this.store.db, id),
+      verifyPlan: (p) => verifyLitePlan(access, this.store.db, p),
+      lookup: (ids) => lookupLiteOriginals(this.store, session, ids),
+      infer: async (request) => {
+        const route =
+          request.stage === "S1"
+            ? selectedReader(access.routes, request.source)
+            : coreRoute(access.routes.primary, request.stage);
+        const start = Date.now();
+        const job = { type: "request" as const, id: 0, token: session.token };
+        if (progress) {
+          progress.stage = request.stage;
+          progress.activeCalls = [
+            {
+              id: request.hash,
+              startedAt: iso(start),
+              attempt: 1,
+              model: route.model,
+              stage: request.stage,
+              source: request.source,
+            },
+          ];
+          send();
+        }
+        let response: ModelResponse | undefined, error: string | undefined;
+        try {
+          response = (await session.handle(
+            { ...job, query: { kind: "infer", request } },
+            signal
+          )) as ModelResponse;
+          signal.throwIfAborted();
+          check(
+            !response.rejected && matchesReportedModel(route.model, response.reported),
+            response.rejected || "模型回报与所选模型不符"
+          );
+          await session.handle({ ...job, query: { kind: "check" } }, signal);
+          return response.text;
+        } catch (e) {
+          error = e instanceof Error ? e.message : "推理未完成";
+          throw e;
+        } finally {
+          if (progress) {
+            progress.activeCalls = [];
+            progress.calls.push({
+              stage: request.stage,
+              source: request.source,
+              provider: route.provider,
+              model: route.model,
+              reported: response?.reported ?? "",
+              inputHash: request.hash,
+              elapsedMs: Date.now() - start,
+              tokens: response?.tokens,
+              attempt: 1,
+              error,
+            });
+            send();
+          }
+        }
+      },
+    };
+  }
+  async command(raw: LiteRequest) {
+    const r = parseCommand(raw);
+    const access = await this.access();
+    const { store } = this;
+    syncLiteSources(store, access);
+    if (r.op === "view") return viewLoom(store.db, access.enabled, r.limit);
+    if (r.op === "create") createManual(store, r, Date.now(), { local: !access.enabled });
+    else if (r.op === "update") updateWork(store, r, Date.now(), access.enabled);
+    else {
+      check(access.enabled, "请先开启智能体");
+      if (r.op === "read")
+        store.db
+          .prepare("UPDATE agent_turns SET unread=0 WHERE turn_id IN (SELECT value FROM json_each(?))")
+          .run(JSON.stringify(r.turnIds));
+      else if (r.op === "correct" || r.op === "undo") {
+        const changed = r.op === "correct" ? store.correct(r.factId, r.text, r.validFrom) : undefined;
+        if (!changed) store.undoCorrection(r.factId);
+        this.notify("correction");
+        if (!access.options.unavailable) {
+          const source = store.db
+            .prepare(
+              "SELECT o.source_id FROM narrative_facts f JOIN originals o ON o.original_id=json_extract(f.citations_json,'$[0].originalId') JOIN sources_cursor s ON s.source_id=o.source_id WHERE f.fact_id=? AND s.access_tier='full'"
+            )
+            .get(changed ?? r.factId)?.source_id;
+          if (source) {
+            const session = new ReadSession(this.rt, access);
+            this.foreground.add(session);
+            try {
+              await runLoom(store, { ...this.io(session), focus: [String(source)], quiet: true });
+            } finally {
+              session.close();
+              this.foreground.delete(session);
+            }
+          }
+        }
+      } else {
+        const session = new ReadSession(this.rt, access);
+        this.foreground.add(session);
+        try {
+          const io = this.io(session);
+          if (r.op === "chat") {
+            await chat(store, io, r, !!access.options.unavailable);
+          } else await actOnCard(store, r, io);
+        } finally {
+          session.close();
+          this.foreground.delete(session);
+        }
+      }
+    }
+    return viewLoom(store.db, access.enabled);
+  }
+  async preference(applied: AppliedProduct) {
+    const access = await this.access();
+    if (!access.enabled || access.options.unavailable || !this.store.db.isOpen) return;
+    const session = new ReadSession(this.rt, access, undefined, undefined, "event");
+    this.foreground.add(session);
+    try {
+      await learnPreference(this.store, this.io(session), applied);
+    } finally {
+      session.close();
+      this.foreground.delete(session);
+    }
+  }
+  due() {
+    const now = Date.now();
+    if (nextWake(this.store.db) > now) return;
+    if (this.retryAfter > now && !dueWork(this.store.db, now).length) return;
+    const targets = new Set<string>();
+    const find = this.store.db.prepare("SELECT source_id FROM originals WHERE original_id=?");
+    for (const w of dueWork(this.store.db, now)) {
+      const s = steps(w);
+      if (!s.condition || (s.checkAt ?? Infinity) > now) continue;
+      for (const r of refsOf(w)) {
+        const src = find.get(r.originalId)?.source_id;
+        if (src) targets.add(String(src));
+      }
+    }
+    this.retryAfter = now + 60000;
+    return [...targets];
+  }
+  async run(
+    session: ReadSession,
+    trigger: RunTrigger,
+    worker: CoreWorkerClient,
+    focus?: string[],
+    clock = false
+  ) {
+    const { access } = session;
+    const progress: CoreProgress = {
+      runId: session.token,
+      scopeRevision: access.auth.revision,
+      trigger,
+      stage: "S0",
+      startedAt: iso(Date.now()),
+      calls: [],
+      issues: [],
+      status: "running",
+    };
+    this.progress = progress;
+    sendTypedRendererEvent(this.rt.mainWindow, "veloom:core:progress", progress);
+    const { cursor, priority } = await worker.call("priorities");
+    try {
+      syncLiteSources(this.store, access);
+      const result =
+        clock && !focus?.length
+          ? { added: 0, sources: [], calls: [], gaps: [] }
+          : await collectLiteSources(this.store, session, focus, priority);
+      progress.issues.push(...result.gaps);
+      progress.calls.push(...result.calls);
+      const coverage = readingsLite(this.store, access);
+      progress.sources = coverage
+        .filter((c) => result.sources.includes(c.source))
+        .map((c) => ({
+          source: c.source,
+          enqueuedAt: progress.startedAt,
+          finishedAt: iso(Date.now()),
+          status: c.status === "complete" ? "complete" : c.status === "failed" ? "failed" : "partial",
+          pages: 1,
+        }));
+      const io = this.io(session, progress);
+      const response = await runLoom(this.store, {
+        ...io,
+        gaps: (domain) =>
+          coverage
+            .filter((c) =>
+              access.auth.bindings.some((b) => b.source === c.source && b.domain === domain && !b.localOnly)
+            )
+            .flatMap((c) => c.gaps.map((note) => c.label + " · " + note))
+            .slice(0, 24),
+        checkedSources: progress.sources.filter((s) => s.status === "complete").map((s) => s.source),
+        focus: clock ? undefined : focus,
+        clock,
+        batched: !clock && ["chat", "event", "capture"].includes(trigger),
+        review: trigger === "periodic" || trigger === "manual",
+      });
+      progress.issues.push(...response.issues);
+      if (response.issues.length) this.retryAfter = Date.now() + 1800000;
+      if (
+        response.published &&
+        !io.quiet &&
+        access.auth.selection.automation?.notifications &&
+        trigger !== "manual" &&
+        trigger !== "retry"
+      ) {
+        showDesktopNotification("智能体", "有新的工作进展，点击查看", this.rt.openBrief, () => {});
+      }
+      if (Date.now() - this.lastPrune >= 86400000) {
+        this.store.prune();
+        this.lastPrune = Date.now();
+      }
+      progress.status = progress.issues.length ? "partial" : "completed";
+    } catch (e) {
+      progress.status = session.controller.signal.aborted ? "cancelled" : "failed";
+      if (progress.status === "failed") progress.issues.push(e instanceof Error ? e.message : "更新未完成");
+    } finally {
+      progress.finishedAt = iso(Date.now());
+      if (!clock && !session.controller.signal.aborted) await worker.call("settled", progress, cursor);
+      sendTypedRendererEvent(this.rt.mainWindow, "veloom:core:progress", progress);
+    }
+    return progress;
+  }
+}

@@ -116,6 +116,7 @@ const omittedLibrary = z
   })
   .refine((c) => c.documents <= c.versions);
 const payload = z.strictObject({
+  lite: z.record(z.string(), z.unknown()).optional(),
   library: libraryPayload.optional(),
   takenAt: z.iso.datetime().optional(),
   archivedEntries: z

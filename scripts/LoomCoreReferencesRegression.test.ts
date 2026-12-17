@@ -781,13 +781,18 @@ async function chooseWelcomeCard(h: ChatFixture, prompt: string, target: Welcome
   await act(async () => onInsert(prompt, { id: "test", title: "样本卡片", target }));
 }
 
-test("Suggested matter text from a welcome card is not made permanent by adding a manual task", async (t) => {
+test("Retired welcome cards cannot inject references or tasks. A workspace prompt replaces a removable suggestion", async (t) => {
   const h = await mount(t);
   await chooseWelcomeCard(h, suggestion, { kind: "loom_doc", docId: "x" });
+  assert.equal(h.app.input, "");
+  assert.equal(h.app.attachments.length, 0);
+  await insertMatter(h);
   assert.equal(h.app.input, suggestion);
   assert.equal(h.app.attachments[0].name, doc.title);
   const task = "请帮我推进手动待办";
   await chooseWelcomeCard(h, task, { kind: "todo", actionId: "manual" });
+  assert.equal(h.app.input, suggestion);
+  await chooseWelcomeCard(h, task, { kind: "space_file", relativePath: "sample.md" });
   assert.equal(h.app.input, task);
   await act(async () => h.app.setAttachments([]));
   assert.equal(h.app.input, task);

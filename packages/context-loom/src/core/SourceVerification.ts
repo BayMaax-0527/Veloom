@@ -12,7 +12,7 @@ const ISOLATED_WORKSPACE_GAP =
 const ISOLATED_MAIL_GAP =
   /^UID (\d+) (?:邮件过大，正文未读取|附件较大，已仅核实邮件正文部分|日期或正文不完整)$/;
 
-function allowsIsolatedNonTargetGaps(
+export function allowsIsolatedNonTargetGaps(
   binding: Binding,
   gaps: readonly string[],
   citedObjects?: ReadonlySet<string>

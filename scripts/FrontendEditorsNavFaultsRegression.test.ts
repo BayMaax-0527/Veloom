@@ -242,7 +242,7 @@ test("LoomWorkbenchV2DocDetail, RightLoomV2Tab, UseWorkspaceBootstrap, RightBrow
 
   const modals = readSource("packages/ui/src/app/AppModalsHost.tsx");
   assert.match(modals, /nav\.openSpaceFileInProject\(rec\.targetId,\s*rec\.projectId\)/);
-  assert.match(modals, /loom\.focusTodoAction\(rec\.targetId\)/);
+  assert.match(modals, /app\.agent\.focusWork\(rec\.targetId\)/);
   assert.match(modals, /if\s*\(\s*isStreaming\s*\)/);
 
   const nav = readSource("packages/ui/src/app/UseAppNavigation.ts");

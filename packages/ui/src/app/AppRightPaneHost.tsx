@@ -1,4 +1,5 @@
 import { RightWorkbenchPane } from "../components/RightWorkbenchPane.js";
+import { RightAgentWorkTab } from "./LazyAppViews.js";
 import { addReference } from "./AppTypes.js";
 import type { AppState } from "./UseAppState.js";
 
@@ -28,6 +29,8 @@ export function AppRightPaneHost({ app }: { app: AppState }) {
     insertChatPrompt,
   } = app;
 
+  const agentPage = app.navTab === "loom" || app.navTab === "todo";
+  const { agent } = app;
   return (
     <RightWorkbenchPane
       key={activeProjectId || "no-project"}
@@ -37,26 +40,14 @@ export function AppRightPaneHost({ app }: { app: AppState }) {
       projectId={activeProjectId}
       projectRoot={activeProject?.path ?? null}
       projectName={activeProject?.name ?? null}
-      loom2Docs={
-        (loom.loomCatalog?.legacy ? loom.loom2Snapshot?.docs : loom.loom2Snapshot?.libraryCards) ?? []
+      agentTab={
+        agentPage && agent.selection
+          ? {
+              title: agent.card?.title ?? agent.work?.title ?? "工作详情",
+              body: <RightAgentWorkTab agent={agent} refreshSignal={loom.loom2RefreshSignal} />,
+            }
+          : undefined
       }
-      loomCatalog={loom.loomCatalog ?? null}
-      loom2Actions={loom.loom2Actions}
-      onRefreshLoom2={async () => {
-        await loom.refreshLoom2State(activeProjectId);
-        loom.setLoom2RefreshSignal((n) => n + 1);
-      }}
-      onOpenLoom2DocInMain={async (docId, anchor) => {
-        if (!(await nav.setNavTab("loom"))) return;
-        loom.setLoomDocReturnTarget("list");
-        loom.setLoomSelectedDocId(docId);
-        loom.setLoomHighlightedAnchorId(anchor ?? null);
-        loom.setLoomSubView(loom.loomCatalog?.matters.has(docId) ? "matters" : "docs");
-        if (nav.rightFullscreen) nav.setRightFullscreen(false);
-      }}
-      onOpenTodoActionInMain={async (actionId) => {
-        if (await nav.setNavTab("todo")) loom.focusTodoAction(actionId);
-      }}
       requestedFilePath={requestedFilePath}
       requestedFileLine={requestedFileLine}
       onConsumeRequestedFile={() => {
@@ -72,7 +63,8 @@ export function AppRightPaneHost({ app }: { app: AppState }) {
       onToggleFullscreen={() => nav.setRightFullscreen((v) => !v)}
       onCollapse={() => {
         nav.setRightFullscreen(false);
-        setShowRightPane(false);
+        if (agentPage) agent.focus();
+        else setShowRightPane(false);
       }}
       drafts={thisProjectDrafts}
       onRefreshDrafts={refreshDrafts}

@@ -29,7 +29,7 @@ const editable = {
   domainScope,
   dueAt: date,
 };
-const command = z.discriminatedUnion("op", [
+export const command = z.discriminatedUnion("op", [
   z.strictObject({ op: z.literal("create"), ...editable }),
   z.strictObject({ op: z.literal("update"), actionId: id, ...editable }),
   z.strictObject({ op: z.literal("domain"), actionId: id, domainScope }),
@@ -42,7 +42,7 @@ const command = z.discriminatedUnion("op", [
 ]);
 export type TaskOperation = z.infer<typeof command>;
 
-function base(
+export function base(
   actionId: string,
   title: string,
   domain: LoomDomainScope,

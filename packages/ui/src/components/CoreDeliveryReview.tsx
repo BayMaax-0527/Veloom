@@ -35,6 +35,7 @@ import {
   targetLabel,
   time,
   type Reviewed,
+  type ReviewMaterial,
   type Schedule,
 } from "./CoreDeliveryReviewParts.js";
 
@@ -78,14 +79,14 @@ function SchedulePoint({
   );
 }
 
-function Timing({
+export function Timing({
   value,
   update,
   reviews,
 }: {
   value: Schedule | null;
   update: (schedule: Schedule | null) => void;
-  reviews: Reviewed[];
+  reviews: ReviewMaterial[];
 }) {
   const eligible = canSchedulePending(reviews);
   return (

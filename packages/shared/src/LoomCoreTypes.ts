@@ -374,6 +374,7 @@ export type CorePreviewEdit = CoreChange & { proposal: string } & (
     | { rejectDraftRevision: true }
   );
 export interface LoomCoreBridge extends LoomDeliveryBridge {
+  lite(request: import("./LoomLite.js").LiteRequest): Promise<import("./LoomLite.js").LiteView>;
   planWork(
     input: import("./LoomPlanWork.js").PlanWorkRequest
   ): Promise<import("./LoomPlanWork.js").PlanWorkReview>;

@@ -12,7 +12,11 @@ import { prepareInteractiveProviderLaunch } from "./AcpProviderLaunchRegistry.js
 import { detectDesktopAcpProviders } from "./MainIpcCliAgents.js";
 import type { ScheduledTaskRecord, UsageInfo } from "../../../packages/shared/src/Types.js";
 import { approveScheduledExternal, type ToolPermission } from "./ExternalToolPermissions.js";
-import { OFFICE_TOOL_NAMES } from "../../../packages/workspace-mcp/src/OfficeWriteApproval.js";
+import { scopedTools } from "./LiteTools.js";
+import {
+  OFFICE_TOOL_NAMES,
+  openOfficeWriteApproval,
+} from "../../../packages/workspace-mcp/src/OfficeWriteApproval.js";
 import { buildMcpServersForSession } from "./MainAcpSession.js";
 import {
   electronFetch,
@@ -176,6 +180,7 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
       allowLoom: false,
     });
     const toolset = await buildApiWorkspaceToolset({
+      loom: rt.loomCore ? scopedTools(rt, project.id, undefined, signal) : undefined,
       mcpFetch: electronFetch,
       mcpSignal: rt.extensionConnections.signal,
       projectRoot: project.path,
@@ -290,6 +295,7 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
       if (timeline) emit(timeline);
     },
   });
+  let loomBridge: Awaited<ReturnType<typeof openOfficeWriteApproval>> | undefined;
   let guardedMcp: Awaited<ReturnType<typeof openScheduledMcp>> | undefined;
   let abortClose: Promise<void> | undefined;
   const stop = () => {
@@ -298,7 +304,14 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
   signal.addEventListener("abort", stop, { once: true });
   try {
     await client.connect();
-    const servers = await buildMcpServersForSession(rt, project, task);
+    if (rt.loomCore && task.permissions.nativeAgent && !scheduleBlockReason(task)) {
+      loomBridge = await openOfficeWriteApproval(
+        async () => false,
+        undefined,
+        scopedTools(rt, project.id, undefined, signal)
+      );
+    }
+    const servers = await buildMcpServersForSession(rt, project, task, undefined, loomBridge?.endpoint);
     const workspaceServer = servers[0];
     if (task.permissions.externalMcp) {
       const connectorSignal = AbortSignal.any([signal, rt.extensionConnections.signal]);
@@ -341,6 +354,7 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
     if (workspaceServer) {
       const tools: string[] = [];
       if (task.permissions.projectWrites) tools.push(...OFFICE_TOOL_NAMES);
+      if (loomBridge) tools.push("veloom_loom_search", "veloom_loom_work");
       relayGuard.bind(created.sessionId, workspaceServer.name, tools);
     }
     if (guardedMcp) relayGuard.bind(created.sessionId, guardedMcp.definition.name, guardedMcp.toolNames);
@@ -369,6 +383,7 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
     try {
       await (abortClose ?? client.close());
     } finally {
+      await loomBridge?.close();
       await guardedMcp?.close();
     }
   }

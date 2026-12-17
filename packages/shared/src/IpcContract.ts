@@ -72,6 +72,7 @@ export interface VeloomInvokeContractMap {
 
   // Context Loom Core (all 25 LoomCoreBridge methods)
   "veloom:core:overview": FnContract<VeloomApi["loom2"]["core"]["overview"]>;
+  "veloom:core:lite": FnContract<VeloomApi["loom2"]["core"]["lite"]>;
   "veloom:core:setEnabled": FnContract<VeloomApi["loom2"]["core"]["setEnabled"]>;
   "veloom:core:configure": FnContract<VeloomApi["loom2"]["core"]["configure"]>;
   "veloom:core:run": FnContract<VeloomApi["loom2"]["core"]["run"]>;

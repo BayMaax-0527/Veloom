@@ -1,5 +1,7 @@
+import type { ActionMaterial } from "../../../packages/context-loom/src/lite/ActionMaterial.js";
+import type { MailAttachment } from "./CoreDeliveryAttachments.js";
 import { randomUUID } from "node:crypto";
-import { resolve } from "node:path";
+import { basename, resolve } from "node:path";
 import type {
   DeliveryBatch,
   DeliveryBatchResult,
@@ -8,11 +10,11 @@ import type {
   DeliveryReview,
   DeliverySelection,
   LoomDeliveryBridge,
-} from "../../../packages/shared/src/LoomDelivery.js";
-import type { CoreSelection } from "../../../packages/shared/src/LoomCoreTypes.js";
-import type { MailAccountConfig } from "../../../packages/shared/src/OfficeConnectorTypes.js";
+} from "@veloom/shared/LoomDelivery.js";
+import type { CoreSelection } from "@veloom/shared/LoomCoreTypes.js";
+import type { MailAccountConfig } from "@veloom/shared/OfficeConnectorTypes.js";
 import type { McpReadServer } from "../../../packages/config-store/src/StoreMcp.js";
-import type { PluginManifest } from "../../../packages/shared/src/PluginMarketplaceTypes.js";
+import type { PluginManifest } from "@veloom/shared/PluginMarketplaceTypes.js";
 import {
   check,
   date,
@@ -38,6 +40,7 @@ import {
 import { mailBinding } from "./CoreMail.js";
 import {
   fileRoute,
+  signedFile,
   submitPatch,
   verifyCapture,
   verifyFileResult,
@@ -62,7 +65,7 @@ import {
 } from "./CoreDeliveryPlugin.js";
 
 import { autoDetectedLocalCliPlugins } from "./CoreConnectors.js";
-import type { SkillInfo } from "../../../packages/shared/src/Types.js";
+import type { SkillInfo } from "@veloom/shared/Types.js";
 
 type Runtime = {
   dataDir: string;
@@ -71,9 +74,7 @@ type Runtime = {
   configStore: {
     listMailAccountsWithSecrets(): Promise<MailAccountConfig[]>;
     listPlugins?(): Promise<PluginManifest[]>;
-    listMcpServers?(): Promise<
-      import("../../../packages/shared/src/PluginMarketplaceTypes.js").McpServerConfig[]
-    >;
+    listMcpServers?(): Promise<import("@veloom/shared/PluginMarketplaceTypes.js").McpServerConfig[]>;
     listSkills?(projectPath?: string): Promise<SkillInfo[]>;
     listMcpServersWithSecrets?(): Promise<McpReadServer[]>;
   };
@@ -94,13 +95,14 @@ type Options = {
   trash?: Trash;
   written?: (path: string) => void;
   confirmBatch?: ConfirmDeliveryBatch;
+  parseItem?: (item: DeliverySelection) => ReturnType<typeof deliverySelection.safeParse>;
 };
 
 const noGrant = "授权已改变，请重新核实来源和预览";
 const stale = "预览、内容或执行目标已变化，请重新审阅";
 const limit = 32;
 
-function files(access: DeliveryAccess, binding: Binding): FileContext {
+export function deliveryFileContext(access: DeliveryAccess, binding: Binding): FileContext {
   const project = requireItem(
     access.options.projects.find((p) => p.id === binding.account),
     noGrant
@@ -126,6 +128,18 @@ function selected(access: DeliveryAccess, source: string) {
     access.auth.bindings.find((b) => b.source === source),
     noGrant
   );
+}
+
+export async function reviewedFiles(access: DeliveryAccess, m: ActionMaterial): Promise<MailAttachment[]> {
+  const files: MailAttachment[] = [];
+  for (const ref of m.attachments ?? []) {
+    check(m.refs.includes(ref), noGrant);
+    const ctx = deliveryFileContext(access, selected(access, ref.source));
+    await verifyFileSource(ctx, ref);
+    const { bytes } = await signedFile(ctx, ref);
+    files.push({ name: basename(ref.locator), bytes });
+  }
+  return files;
 }
 
 function remote(accounts: MailAccountConfig[], access: DeliveryAccess, binding: Binding) {
@@ -208,7 +222,7 @@ export class DesktopDelivery implements LoomDeliveryBridge {
     for (const source of new Set(sources)) {
       const b = selected(access, source);
       if (b.category === "capture") check(access.options.selection.captures, noGrant);
-      if (b.category === "workspace") files(access, b);
+      if (b.category === "workspace") deliveryFileContext(access, b);
       if (b.category === "mail" || b.category === "sent") remote(accounts, access, b);
       if (b.category === "calendar")
         check(access.options.selection.calendarIds?.includes(b.account), noGrant);
@@ -233,7 +247,7 @@ export class DesktopDelivery implements LoomDeliveryBridge {
             await verifyMailSource(remote(accounts, access, b), b, refs, m, signal);
             break;
           case "workspace":
-            for (const ref of refs) await verifyFileSource(files(access, b), ref);
+            for (const ref of refs) await verifyFileSource(deliveryFileContext(access, b), ref);
             break;
           case "capture":
             for (const ref of refs) verifyCapture(this.rt.dataDir, b, ref);
@@ -256,7 +270,7 @@ export class DesktopDelivery implements LoomDeliveryBridge {
       }
     }
     if (m.kind === "patch") {
-      const ctx = files(access, binding);
+      const ctx = deliveryFileContext(access, binding);
       if (!checkSources) await verifyFileSource(ctx, m.refs[0]);
       return {
         kind: "patch" as const,
@@ -345,7 +359,7 @@ export class DesktopDelivery implements LoomDeliveryBridge {
     return { m, route, target };
   }
 
-  private display(m: DeliveryMaterial, target: string, reviewId: string, expiresAt: string): DeliveryReview {
+  private display(m: ActionMaterial, target: string, reviewId: string, expiresAt: string): DeliveryReview {
     const { item, kind, title, from, subject, thread, body, risk } = m;
     const specialChannel = m.pluginDispatch
       ? m.pluginDispatch.kind === "cli"
@@ -355,6 +369,7 @@ export class DesktopDelivery implements LoomDeliveryBridge {
         ? ("mail_standalone" as const)
         : undefined;
     return {
+      ...(m.attachments?.length ? { attachmentNames: m.attachments.map((a) => a.locator) } : {}),
       ...(m.pendingSubject ? { pendingSubject: m.pendingSubject } : {}),
       ...(specialChannel ? { channel: specialChannel } : {}),
       item: { ...item },
@@ -373,7 +388,7 @@ export class DesktopDelivery implements LoomDeliveryBridge {
 
   async deliveryReview(input: DeliverySelection): Promise<DeliveryReview> {
     check(!this.suspended, "后台已暂停，请恢复后再审阅签发");
-    const item = deliverySelection.safeParse(input);
+    const item = this.options.parseItem?.(input) ?? deliverySelection.safeParse(input);
     check(item.success, "只能选择当前事项的指定版本和预览");
     const signal = this.epoch.signal;
     const { m, route, target } = await this.preview(item.data, signal);
@@ -544,7 +559,7 @@ export class DesktopDelivery implements LoomDeliveryBridge {
         const account = remote(await this.rt.configStore.listMailAccountsWithSecrets(), access, b);
         result = await verifyMailResult(account, b, v, signal);
       } else {
-        result = await verifyFileResult(files(access, b), v);
+        result = await verifyFileResult(deliveryFileContext(access, b), v);
       }
     } catch {
       throw new Error("暂未找到可确认的原始成品，请在原位置核实。不会重复执行。");
@@ -575,7 +590,7 @@ export class DesktopDelivery implements LoomDeliveryBridge {
   private async attempt(ticket: string, signal: AbortSignal): Promise<DeliveryReceipt> {
     const prepared = await this.call({ op: "prepare", ticket });
     if (prepared.receipt) return prepared.receipt;
-    const m = requireItem(prepared.material);
+    const m: ActionMaterial = requireItem(prepared.material);
     const seal = m.seal,
       route = requireItem(prepared.route);
     let target: Awaited<ReturnType<typeof this.route>>;
@@ -612,6 +627,7 @@ export class DesktopDelivery implements LoomDeliveryBridge {
     };
     let out: Outcome;
     try {
+      const files = m.attachments?.length ? await reviewedFiles(await this.scope(signal, m.grant), m) : [];
       if (target.kind === "draft" || target.kind === "standalone-mail") {
         const current = await this.route(m, signal);
         check(
@@ -624,7 +640,7 @@ export class DesktopDelivery implements LoomDeliveryBridge {
       }
       signal.throwIfAborted();
       if (target.kind === "draft") {
-        out = await submitReply(target.account, target.binding, m, ticket, permit, signal);
+        out = await submitReply(target.account, target.binding, m, ticket, permit, signal, files);
       } else if (target.kind === "standalone-mail") {
         out = await submitStandaloneMail(
           target.account,
@@ -637,7 +653,9 @@ export class DesktopDelivery implements LoomDeliveryBridge {
           },
           ticket,
           permit,
-          signal
+          signal,
+          files,
+          m.output
         );
       } else if (target.kind === "cli-dispatch") {
         out = await submitCliPluginDispatch(

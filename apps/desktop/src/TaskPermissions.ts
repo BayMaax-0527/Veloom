@@ -106,6 +106,8 @@ export function allowsScheduledTool(task: ScheduledTaskRecord, name: string, ext
     case "read_project_file":
     case "veloom_read_document":
     case "search_project_files":
+    case "veloom_loom_search":
+    case "veloom_loom_work":
     case "veloom_read_skill":
       return true;
     case "web_fetch":

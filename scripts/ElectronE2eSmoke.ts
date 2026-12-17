@@ -17,6 +17,7 @@ interface DeepSmokeProbePayload {
   rootChildren: number;
   sandboxIsolated: boolean;
   ipcProjectsOk: boolean;
+  ipcAgentOk: boolean;
   ipcPreferencesOk: boolean;
   ipcBudgetOk: boolean;
   cssCascadeValid: boolean;
@@ -84,7 +85,7 @@ async function main() {
     if (!probe.sandboxIsolated) {
       throw new Error(`Renderer contextIsolation / sandbox check failed: ${JSON.stringify(probe)}`);
     }
-    if (!probe.ipcProjectsOk || !probe.ipcPreferencesOk || !probe.ipcBudgetOk) {
+    if (!probe.ipcAgentOk || !probe.ipcProjectsOk || !probe.ipcPreferencesOk || !probe.ipcBudgetOk) {
       throw new Error(
         `Renderer -> Preload -> SecureIpc -> SQLite round-trip failed: ${JSON.stringify(probe)}`
       );
@@ -102,6 +103,10 @@ async function main() {
     const loomDbPath = join(userDataDir, "veloom-data", "loom-core", "state.sqlite");
     if (!existsSync(dbPath)) {
       throw new Error(`Expected initialized desktop SQLite database at ${dbPath}`);
+    }
+    for (const name of ["loom-lite.sqlite", "actions.sqlite"]) {
+      if (!existsSync(join(userDataDir, "veloom-data", "loom-core", name)))
+        throw new Error("Missing agent database " + name);
     }
     if (!existsSync(loomDbPath)) {
       throw new Error(`Expected initialized Loom worker SQLite database at ${loomDbPath}`);

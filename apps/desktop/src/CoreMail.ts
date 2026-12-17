@@ -101,6 +101,8 @@ export function parseOriginal(
   check(stamp, "邮件缺少日期");
   const message = safeId(headers.get("message-id"));
   const replyTo = safeId(headers.get("in-reply-to"));
+  const threadRoot = safeId(headers.get("references")?.trim().split(/\s+/, 1)[0]);
+  const submitted = headers.get("auto-submitted")?.split(";", 1)[0].trim().toLowerCase();
   if (allowTruncatedAttachmentTail) {
     const ct = headers.get("content-type") ?? "";
     const bMatch = ct.match(/boundary\s*=\s*(?:"([^"]+)"|([^;\s]+))/i);
@@ -135,6 +137,8 @@ export function parseOriginal(
     mail: {
       message,
       replyTo,
+      ...(threadRoot ? { threadRoot } : {}),
+      ...(submitted && submitted !== "no" ? { autoSubmitted: true } : {}),
       recipient: to.join(", "),
       direct,
       sentBySelf: binding.category === "sent" && actor === binding.account,

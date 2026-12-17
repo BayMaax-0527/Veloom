@@ -50,18 +50,22 @@ test("L4 UI exposes zero CoALA academic jargon to human users", () => {
   }
 });
 
-test("App shell wires unified single sidebar with Todo badge, manual todos, evidence and review-only previews with no legacy cycles", () => {
+test("App shell has one agent entry, work filters, native previews and no legacy page routes", () => {
   const appSrc = readSrc("packages/ui/src/App.tsx");
   const unifiedSrc = readSrc("packages/ui/src/components/UnifiedSidebar.tsx");
   assert.match(appSrc, /type NavTab = "chat" \| "todo" \| "space" \| "loom" \| "schedules" \| "plugins";/);
   assert.doesNotMatch(appSrc, /className="vl-rail"/);
   assert.match(appSrc, /<AppUnifiedSidebar/);
   assert.match(unifiedSrc, /vl-sidebar-nav-badge/);
-  assert.match(appSrc, /<TodoReviewHubView/);
-  assert.match(appSrc, /<LoomWorkbenchV2View/);
-  assert.match(appSrc, /onSelectCategory=\{/);
-  assert.match(appSrc, /onSelectRoleFilter=\{/);
-
+  assert.doesNotMatch(appSrc, /<TodoReviewHubView|<LoomWorkbenchV2View/);
+  assert.match(appSrc, /<ProactiveAgentView/);
+  assert.match(unifiedSrc, /onSelectNavTab\("loom"\)/);
+  assert.doesNotMatch(unifiedSrc, /onSelectNavTab\("todo"\)/);
+  const right = readSrc("packages/ui/src/app/AppRightPaneHost.tsx");
+  assert.match(right, /<RightAgentWorkTab/);
+  assert.ok(right.includes("agentPage && agent.selection"));
+  const ipcLite = readSrc("apps/desktop/src/IpcSchemas.ts");
+  assert.match(ipcLite, /"veloom:core:lite":\s*z.tuple\(\[liteCommand\]\)/);
   const todoSrc = readSrc("packages/ui/src/components/TodoReviewHubView.tsx");
   assert.ok(todoSrc.includes('action?.origin === "user"'));
   for (const apiCall of [

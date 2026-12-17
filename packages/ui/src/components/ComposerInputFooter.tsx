@@ -272,8 +272,8 @@ export function ComposerStandardInput(
               disabled={!projectRoot || isStreaming}
               title={
                 loomReferenceEnabled
-                  ? "可用 @ 选择资料，也可查看本地匹配的段落。只发送你选中的资料。若还在来源设置中授权了本对话，脉络可读取你的发言。"
-                  : "开启后可用 @ 选择脉络资料，查看本地匹配的相关段落。已有手动附件不受影响。"
+                  ? "对话可按需查询本项目获准的记忆和工作进展，结果会提供给当前模型。采集本对话中的发言需另行授权。"
+                  : "开启后，当前模型可以按需查询本项目获准的记忆和工作进展。手动附件不受影响。"
               }
               onClick={onToggleLoomReference}
             >

@@ -2,12 +2,9 @@
  * Loaded once via Theme.css so lazy JS chunks never inject global @layer components
  * styles in click-dependent order. New UI components must use *.module.css instead. */
 @import "../components/LoomCore.css";
-@import "../components/CorePanorama.css";
 @import "../components/FileWorkspace.css";
-@import "../components/CoreBriefPanel.css";
 @import "../components/LibrarySuggestion.css";
 @import "../components/MatterCorrection.css";
-@import "../components/TodoManuscripts.css";
 @import "../components/EditorTools.css";
 @import "../components/SchedulesView.css";
 @import "../components/ScheduleTaskEditor.css";

@@ -292,14 +292,13 @@ export function refreshTrayMenu(rt: MainRuntime): void {
   const template: Electron.MenuItemConstructorOptions[] = rt.openInteractive
     ? [
         { label: "打开 Veloom", click: () => showMainWindow(rt) },
-        { label: "查看脉络简报", click: () => sendAppNavigate(rt, { tab: "todo", openBrief: true }) },
+        { label: "查看智能体动态", click: () => sendAppNavigate(rt, { tab: "todo", openBrief: true }) },
         { type: "separator" },
         ...tools,
         { label: "退出后台进程", click: () => app.quit() },
       ]
     : [
         ...tools,
-        { label: "查看脉络简报", click: () => sendAppNavigate(rt, { tab: "todo", openBrief: true }) },
         { label: todoHeader, click: () => sendTrayNavigate(rt, { tab: "todo" }) },
         ...topTodos.map((t) => ({
           label: `  [${t.domainScope === "personal" ? "个人" : "工作"}] ${t.title.length > 26 ? `${t.title.slice(0, 25)}…` : t.title}`,
@@ -307,7 +306,7 @@ export function refreshTrayMenu(rt: MainRuntime): void {
         })),
         { type: "separator" },
         { label: "打开快速收集浮窗", click: () => showQuickCaptureWindow(rt) },
-        { label: "立即更新脉络", click: () => sendTrayNavigate(rt, { tab: "loom", runCycle: true }) },
+        { label: "立即更新智能体", click: () => sendTrayNavigate(rt, { tab: "loom", runCycle: true }) },
         { label: `后台定时任务（${enabledCount} 个已启用）`, enabled: false },
         { type: "separator" },
         { label: "打开 Veloom 主窗口", click: () => showMainWindow(rt) },

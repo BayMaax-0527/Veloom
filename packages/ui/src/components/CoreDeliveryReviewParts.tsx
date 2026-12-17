@@ -19,6 +19,13 @@ export interface Schedule {
   end: string;
   onlyIfPending?: true;
 }
+export type ReviewMaterial = {
+  view: DeliveryReview;
+  proposal: Pick<
+    CoreProposal,
+    "id" | "kind" | "state" | "targetRef" | "refs" | "body" | "target" | "title" | "risk" | "edited"
+  >;
+};
 export type Reviewed = { proposal: CoreProposal; view: DeliveryReview; basis?: string };
 export const reviewBasis = (doc: CoreDocument, p: CoreProposal) =>
   JSON.stringify([previewIdentity(doc, p), p.taskId, p.body, p.documentRefs, p.risk, p.edited, doc.risk]);
@@ -107,10 +114,11 @@ export function isPluginChannelView(view: Pick<DeliveryReview, "kind" | "channel
   return view.channel === "plugin_cli" || view.channel === "plugin_mcp";
 }
 
-export function targetLabel(p: CoreProposal) {
+export function targetLabel(p: Pick<CoreProposal, "kind" | "target">) {
   return p.kind === "draft" ? p.target.split(" · ")[0] : p.target;
 }
-export const itemLabel = (p: CoreProposal) => p.title + " · " + targetLabel(p);
+export const itemLabel = (p: Pick<CoreProposal, "kind" | "target" | "title">) =>
+  p.title + " · " + targetLabel(p);
 
 export async function readReviews(
   core: Pick<LoomDeliveryBridge, "deliveryReview">,
@@ -200,7 +208,7 @@ export async function recheckReviews(
 
 // The host alone derives the condition. A title, suggested recipient or a
 // free-form instruction must never create, widen or substitute for one.
-export function canSchedulePending(entries: Reviewed[]) {
+export function canSchedulePending(entries: ReviewMaterial[]) {
   return (
     !!entries.length &&
     entries.every(
@@ -227,7 +235,7 @@ export function canSchedulePending(entries: Reviewed[]) {
 /** Only host-issued review IDs and optional times cross the signing boundary. */
 export async function requestDelivery(
   core: Pick<LoomDeliveryBridge, "deliveryIssue" | "deliveryBatch">,
-  views: Reviewed[],
+  views: ReviewMaterial[],
   schedule: Schedule | null,
   now: number
 ) {
@@ -268,7 +276,7 @@ export async function requestDelivery(
   return { receipts, errors };
 }
 
-export function ReviewContent({ entry, fallbackRisk }: { entry: Reviewed; fallbackRisk?: string }) {
+export function ReviewContent({ entry, fallbackRisk }: { entry: ReviewMaterial; fallbackRisk?: string }) {
   const { view, proposal } = entry;
   const outbound = view.kind === "draft";
   const pluginChannel = isPluginChannelView(view);
@@ -298,6 +306,18 @@ export function ReviewContent({ entry, fallbackRisk }: { entry: Reviewed; fallba
         <dd>
           <bdi dir="ltr">{view.from}</bdi>
         </dd>
+        {!!view.attachmentNames?.length && (
+          <>
+            <dt>附件</dt>
+            <dd>
+              {view.attachmentNames.map((name) => (
+                <div key={name}>
+                  <bdi>{name}</bdi>
+                </div>
+              ))}
+            </dd>
+          </>
+        )}
         {outbound && (
           <>
             <dt>{pluginChannel ? "关联事项" : "主题"}</dt>
@@ -317,6 +337,7 @@ export function ReviewContent({ entry, fallbackRisk }: { entry: Reviewed; fallba
       </dl>
       <div
         className="lc-delivery-copy"
+        role="group"
         aria-label={pluginChannel ? "通道发送内容" : outbound ? "回复正文" : "文件修改对比"}
       >
         {split < 0 ? (
@@ -332,7 +353,7 @@ export function ReviewContent({ entry, fallbackRisk }: { entry: Reviewed; fallba
   );
 }
 
-const statuses: Record<DeliveryStatus, string> = {
+export const statuses: Record<DeliveryStatus, string> = {
   authorized: "已授权，等待执行",
   attempting: "正在执行",
   accepted: "发信服务器已接受",

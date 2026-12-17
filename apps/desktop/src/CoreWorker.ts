@@ -1,13 +1,19 @@
 import { parentPort, workerData } from "node:worker_threads";
 import { CoreDatabase } from "../../../packages/context-loom/src/core/Database.js";
 import { resetClearWatermark, sourceImpact } from "../../../packages/context-loom/src/core/Forget.js";
-import { controlPulse } from "../../../packages/context-loom/src/core/Pulse.js";
+import {
+  controlPulse,
+  pulseCursor,
+  pulsePriorities,
+  settlePulse,
+} from "../../../packages/context-loom/src/core/Pulse.js";
 import {
   arrangeBrief,
   briefProjection,
   claimNotice,
   noticeFailed,
 } from "../../../packages/context-loom/src/core/Brief.js";
+import { deliveryGuards } from "@veloom/context-loom/core/DeliveryGuards";
 import { DeliveryJournal } from "../../../packages/context-loom/src/core/Delivery.js";
 import { projectActivePreviews } from "../../../packages/context-loom/src/core/DeliveryProjection.js";
 import { projectLookbacks, type LookbackReply } from "../../../packages/context-loom/src/core/Lookback.js";
@@ -27,6 +33,7 @@ import { changeTask, listTasks } from "../../../packages/context-loom/src/core/T
 import {
   check,
   editSchema,
+  emptySelection,
   hash,
   iso,
   readableError,
@@ -215,6 +222,47 @@ async function run(job: Job) {
       resetClearWatermark(db, ...job.args);
       return;
     }
+    case "clearWatermarks":
+      return Object.fromEntries(
+        db.sql
+          .prepare(
+            "SELECT id,value FROM meta WHERE id GLOB 'clear:v1:*' OR id GLOB 'taskClearedAt:*' OR id='captureClearedAt' OR id GLOB 'forget:*'"
+          )
+          .all()
+          .flatMap(({ id, value }) => {
+            const v = JSON.parse(String(value));
+            const events: Array<[string, number]> = Array.isArray(v?.events)
+              ? v.events.map(([stamp, , , until]: [string, unknown, unknown, number]) => [
+                  "event:" + String(id).slice("clear:v1:".length) + ":" + stamp,
+                  until,
+                ])
+              : [];
+            const at = typeof v === "number" ? v : v?.at;
+            if (Number.isFinite(at)) events.push([String(id), at]);
+            return events;
+          })
+      );
+    case "guardKeys":
+      return deliveryGuards(db, true);
+    case "handover":
+      delivery.handle({ op: "invalidate" });
+      return db.items("SELECT data FROM personal WHERE json_extract(data,'$.status')!='deleted'");
+    case "priorities":
+      return { cursor: pulseCursor(db), priority: pulsePriorities(db, journal.now()) };
+    case "settled": {
+      const [result, cursor] = job.args;
+      if (result.scopeRevision === db.auth.revision)
+        db.tx(() =>
+          settlePulse(
+            db,
+            { trigger: result.trigger, pulseCursor: cursor },
+            result,
+            journal.now(),
+            new Set(result.sources?.filter((x) => x.status === "complete").map((x) => x.source))
+          )
+        );
+      return;
+    }
     case "auth":
       return db.auth;
     case "planJournal":
@@ -296,6 +344,18 @@ async function run(job: Job) {
     case "restore": {
       check(!active, "请先停止更新");
       const restored = restoreSnapshot(db, job.args[0], "explicit");
+      if (job.args[0].data.lite || job.args[1]) {
+        const { revision } = db.auth;
+        journal.configure(
+          {
+            selection: { ...emptySelection, ...job.args[0].data.profile },
+            bindings: [],
+            engine: "",
+            revision,
+          },
+          revision
+        );
+      }
       deferredWrites.clear();
       return restored;
     }

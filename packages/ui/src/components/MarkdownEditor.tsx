@@ -57,6 +57,7 @@ interface Props {
   /** Database documents own their revision, conflict and flush lifecycle. */
   managed?: {
     id: string;
+    manualSave?: boolean;
     dirty: boolean;
     saving: boolean;
     change(value: string): void;
@@ -529,6 +530,7 @@ function MarkdownEditorDocument({
       <MarkdownEditorHeader
         mode={mode}
         embeddedActions={managed?.actions}
+        manualSave={managed?.manualSave}
         headerStart={managed && (mode === "preview" ? managed.navigation : managed.titleInput)}
         isMarkdown={isMarkdown}
         isRichMode={isRichMode}
@@ -559,7 +561,7 @@ function MarkdownEditorDocument({
             : undefined
         }
         onSetMode={async (nextMode) => {
-          if (nextMode === "preview" && dirty && !(await handleSave())) return;
+          if (nextMode === "preview" && dirty && !managed?.manualSave && !(await handleSave())) return;
           setMode(nextMode);
         }}
         onUndo={handleUndo}
@@ -802,6 +804,7 @@ function MarkdownEditorDocument({
       )}
 
       <MarkdownStatusBar
+        manualSave={managed?.manualSave}
         lineCount={lineCount}
         charCount={body.length}
         isMarkdown={isMarkdown}

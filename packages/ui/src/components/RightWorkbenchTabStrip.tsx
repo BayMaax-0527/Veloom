@@ -20,7 +20,8 @@ import {
 import { isMindMapFileName } from "../../../shared/src/AttachmentTypes.js";
 import { IMAGE_EXTS, type RightTabItem } from "./RightWorkbenchTypes.js";
 
-function TabIcon({ tab }: { tab: RightTabItem }) {
+type StripTab = RightTabItem | { kind: "agent"; id: "agent"; title: string };
+function TabIcon({ tab }: { tab: StripTab }) {
   switch (tab.kind) {
     case "guide":
       return <Plus size={13} />;
@@ -34,6 +35,7 @@ function TabIcon({ tab }: { tab: RightTabItem }) {
       return <Terminal size={13} />;
     case "browser":
       return <Globe size={13} />;
+    case "agent":
     case "loom_note":
     case "loom2_doc":
       return <Sparkles size={13} />;
@@ -52,13 +54,13 @@ function TabIcon({ tab }: { tab: RightTabItem }) {
 }
 
 interface RightWorkbenchTabStripProps {
-  tabs: RightTabItem[];
+  tabs: StripTab[];
   activeTabId: string;
   visible: boolean;
   fullscreen: boolean;
   onSelectTab: (tabId: string) => void;
   onCloseTab: (tabId: string) => void;
-  onOpenGuide: () => void;
+  onOpenGuide?: () => void;
   onToggleFullscreen: () => void;
   onCollapse: () => void;
 }
@@ -149,17 +151,19 @@ export function RightWorkbenchTabStrip({
                   }
                 }}
                 title={
-                  tab.kind === "browser"
-                    ? tab.currentUrl || "内置浏览器"
-                    : tab.kind === "preview"
-                      ? tab.entry.relativePath
-                      : tab.kind === "loom_note"
-                        ? `脉络 · ${tab.relativePath}`
-                        : tab.kind === "catalog"
-                          ? "项目内容索引"
-                          : tab.kind === "files"
-                            ? "工作区完整本地文件树"
-                            : "开始"
+                  tab.kind === "agent"
+                    ? tab.title
+                    : tab.kind === "browser"
+                      ? tab.currentUrl || "内置浏览器"
+                      : tab.kind === "preview"
+                        ? tab.entry.relativePath
+                        : tab.kind === "loom_note"
+                          ? `脉络 · ${tab.relativePath}`
+                          : tab.kind === "catalog"
+                            ? "项目内容索引"
+                            : tab.kind === "files"
+                              ? "工作区完整本地文件树"
+                              : "开始"
                 }
               >
                 <span className="rp-tab-icon" data-tab-kind={tab.kind}>
@@ -186,7 +190,7 @@ export function RightWorkbenchTabStrip({
         })}
       </div>
 
-      {!tabs.some((t) => t.kind === "guide") && (
+      {onOpenGuide && !tabs.some((t) => t.kind === "guide") && (
         <button
           type="button"
           className="rp-add-btn"

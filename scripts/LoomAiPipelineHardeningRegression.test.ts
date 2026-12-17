@@ -655,7 +655,7 @@ test("6. Live running progress exposes in-flight activeCalls and human-friendly 
   assert.ok(runningS2, "Expected a running S2 progress snapshot with activeCalls");
   const baseMs = Date.parse(runningS2.activeCalls![0]!.startedAt);
   const at24s = progressText(runningS2, baseMs + 24_000);
-  assert.ok(at24s.includes("推演事项与待办"), at24s);
+  assert.ok(at24s.includes("核对工作进展"), at24s);
   assert.ok(at24s.includes(`正在调用 ${fixtureModel}`), at24s);
   assert.ok(at24s.includes("已等待 24 秒"), at24s);
   assert.ok(!at24s.includes("0 次模型调用"), at24s);

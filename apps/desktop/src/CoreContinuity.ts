@@ -22,6 +22,7 @@ export interface BackgroundPort {
   run(trigger: RunTrigger, sources: string[] | undefined, revision: number): Promise<CoreProgress>;
   busy(): boolean;
   notify(): Promise<void>;
+  due?(access: Access): Promise<boolean>;
   statusChanged?(): void;
 }
 
@@ -218,6 +219,7 @@ export class CoreContinuity {
       signal.throwIfAborted();
       this.changed(plan.status);
       if (!plan.status.running || isWithinQuietHours(this.rt.cachedPreferences.quietHours)) return;
+      if (await this.port.due?.(access)) return;
       if (access.auth.selection.automation?.notifications) await this.port.notify();
       signal.throwIfAborted();
       if (this.port.busy()) return;

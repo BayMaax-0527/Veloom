@@ -13,6 +13,7 @@ import { WorkbookStyles, WorksheetCells } from "./OfficeWorksheetCells.js";
 import { deleteRows, insertRows, updateStructuralFormulas } from "./OfficeWorksheetStructure.js";
 export {
   editPptxInPlace,
+  editPptxBuffer,
   replaceTextInDrawingXml,
   type PptxEditOp,
   type PptxInPlaceEditResult,
@@ -109,7 +110,17 @@ async function editXlsxLocked(filePath: string, ops: XlsxEditOp[]): Promise<Xlsx
       `Excel 文件体积过大（${Math.round(info.size / (1024 * 1024))} MB），超出 32 MB 原地编辑安全上限`
     );
   }
-  const workbook = await OfficeWorkbookPackage.load(await readFile(filePath));
+  const { buffer, ...result } = await editXlsxBuffer(await readFile(filePath), ops);
+  if (result.appliedOps) await writeBufferAtomically(filePath, buffer);
+  return { path: filePath, ...result };
+}
+
+/** Shares the exact Office transformation between an in-memory preview and a file edit. */
+export async function editXlsxBuffer(
+  rawBuf: Buffer,
+  ops: XlsxEditOp[]
+): Promise<Omit<XlsxInPlaceEditResult, "path"> & { buffer: Buffer }> {
+  const workbook = await OfficeWorkbookPackage.load(rawBuf);
   const catalog = await workbook.xml(workbook.path);
   const styles = new WorkbookStyles(workbook);
   const sheets = new Map<SheetPart, WorksheetCells>();
@@ -148,7 +159,9 @@ async function editXlsxLocked(filePath: string, ops: XlsxEditOp[]): Promise<Xlsx
         const bold = await styles.bold();
         row.setAttribute("s", bold);
         row.setAttribute("customFormat", "1");
-        op.headers.forEach((title, i) => cells.setHeader(row, i + 1, title, bold));
+        op.headers.forEach((title, i) => {
+          cells.setHeader(row, i + 1, title, bold);
+        });
       }
       await cells.addRows(op.rows ?? [], styles, false);
       cells.updateDimension();
@@ -224,12 +237,11 @@ async function editXlsxLocked(filePath: string, ops: XlsxEditOp[]): Promise<Xlsx
   const appliedOps = summaryParts.length;
   if (appliedOps) {
     await workbook.invalidateCalculationChain();
-    await writeBufferAtomically(filePath, await workbook.buffer());
   }
 
   return {
     ok: true,
-    path: filePath,
+    buffer: appliedOps ? await workbook.buffer() : rawBuf,
     appliedOps,
     changedSheets: Array.from(changedSheets),
     summary: summaryParts.join("；") || "已完成工作簿更新",
@@ -500,7 +512,16 @@ async function editDocxLocked(filePath: string, ops: DocxEditOp[]): Promise<Docx
       `Word 文档体积过大（${Math.round(info.size / (1024 * 1024))} MB），超出 32 MB 原地编辑安全上限`
     );
   }
-  const rawBuf = await readFile(filePath);
+  const { buffer, ...result } = await editDocxBuffer(await readFile(filePath), ops);
+  await writeBufferAtomically(filePath, buffer);
+  return { path: filePath, ...result };
+}
+
+/** Shares the exact Office transformation between an in-memory preview and a file edit. */
+export async function editDocxBuffer(
+  rawBuf: Buffer,
+  ops: DocxEditOp[]
+): Promise<Omit<DocxInPlaceEditResult, "path"> & { buffer: Buffer }> {
   const zip = await loadBoundedOfficeZip(rawBuf);
   const docEntry = zip.file("word/document.xml");
   if (!docEntry) {
@@ -593,11 +614,10 @@ async function editDocxLocked(filePath: string, ops: DocxEditOp[]): Promise<Docx
   }
 
   const outBuf = await zip.generateAsync({ type: "nodebuffer", compression: "DEFLATE" });
-  await writeBufferAtomically(filePath, outBuf);
 
   return {
     ok: true,
-    path: filePath,
+    buffer: outBuf,
     replacements,
     appendedParagraphs,
     warnings,

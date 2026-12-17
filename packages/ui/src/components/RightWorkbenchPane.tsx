@@ -32,6 +32,7 @@ import {
 export type { ArtifactPreviewRequest, WorkbenchTabs } from "./RightWorkbenchTypes.js";
 
 interface RightWorkbenchPaneProps {
+  agentTab?: { title: string; body: React.ReactNode };
   initialState?: WorkbenchTabs;
   onTabsChange: (state: WorkbenchTabs) => void;
   visible: boolean;
@@ -72,6 +73,7 @@ interface RightWorkbenchPaneProps {
 }
 
 export function RightWorkbenchPane({
+  agentTab,
   initialState,
   onTabsChange,
   visible,
@@ -108,11 +110,15 @@ export function RightWorkbenchPane({
 }: RightWorkbenchPaneProps) {
   const [tabs, setTabs] = useState<RightTabItem[]>(
     () =>
-      initialState?.tabs.map((tab) =>
-        tab.kind === "browser" ? { ...tab, initialUrl: tab.currentUrl } : tab
-      ) ?? [createGuideTab()]
+      initialState?.tabs
+        .filter((tab) => tab.kind !== "loom2_doc" && tab.kind !== "loom2_action")
+        .map((tab) => (tab.kind === "browser" ? { ...tab, initialUrl: tab.currentUrl } : tab)) ?? [
+        createGuideTab(),
+      ]
   );
-  const [activeTabId, setActiveTabId] = useState(() => initialState?.activeTabId ?? tabs[0]?.id ?? "");
+  const [activeTabId, setActiveTabId] = useState(
+    () => tabs.find((t) => t.id === initialState?.activeTabId)?.id ?? tabs[0]?.id ?? ""
+  );
   const tabsRef = useRef(tabs);
   tabsRef.current = tabs;
   const activeTabIdRef = useRef(activeTabId);
@@ -566,13 +572,15 @@ export function RightWorkbenchPane({
     >
       {/* 40px Shell Top-Chrome Dockkit Tab Strip */}
       <RightWorkbenchTabStrip
-        tabs={visibleTabs}
-        activeTabId={activeTabId}
+        tabs={agentTab ? [{ kind: "agent", id: "agent", title: agentTab.title }] : visibleTabs}
+        activeTabId={agentTab ? "agent" : activeTabId}
         visible={visible}
         fullscreen={fullscreen}
-        onSelectTab={setActiveTabId}
-        onCloseTab={(tabId) => void closeTab(tabId)}
-        onOpenGuide={openOrFocusGuide}
+        onSelectTab={(id) => {
+          if (!agentTab) setActiveTabId(id);
+        }}
+        onCloseTab={agentTab ? onCollapse : (tabId) => void closeTab(tabId)}
+        onOpenGuide={agentTab ? undefined : openOrFocusGuide}
         onToggleFullscreen={onToggleFullscreen}
         onCollapse={onCollapse}
       />
@@ -582,7 +590,8 @@ export function RightWorkbenchPane({
         <div className="rp-content-shell">
           <FloatingToastViewport scope="right" />
           {/* Compact Pending Drafts Banner (opens aggregated Changes & Drafts tab instead of crowding viewport) */}
-          {externalDrafts.length > 0 && activeTab?.kind !== "changes" && (
+          {agentTab?.body}
+          {!agentTab && externalDrafts.length > 0 && activeTab?.kind !== "changes" && (
             <div className="rp-draft-strip" role="status">
               <span className="rp-draft-strip-text">
                 <FileDiff size={13} />
@@ -602,7 +611,8 @@ export function RightWorkbenchPane({
           <RightWorkbenchTabBody
             tabs={visibleTabs}
             activeTabId={activeTabId}
-            visible={visible}
+            visible={visible && !agentTab}
+            hidden={!!agentTab}
             projectId={projectId}
             projectRoot={projectRoot}
             projectName={projectName}
@@ -646,7 +656,7 @@ export function RightWorkbenchPane({
 
           {/* Unified EverCalc-style Left-Edge Floating "Send to AI" Pill (replaces inconsistent per-tab top AI buttons) */}
           <RightWorkbenchSendToAiPill
-            activeTab={allowReference ? activeTab : null}
+            activeTab={!agentTab && allowReference ? activeTab : null}
             activeTabId={activeTabId}
             tabSendActionRef={tabSendActionRef}
             onAskAiForSelection={onAskAiForSelection}

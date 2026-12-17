@@ -2,12 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { flushAllAutoSaves } from "../components/AutoSaveRegistry.js";
 import { pushFloatingToast } from "../components/FloatingToast.js";
 import type { LoomActionItem, LoomOverview, LoomRegistryState } from "../../../shared/src/Types.js";
-import {
-  MAX_AUTO_CONTINUATION_ROUNDS,
-  progressText,
-  shouldAutoContinueBacklog,
-  toSnapshot,
-} from "../components/CoreOverview.js";
+import { progressText, toSnapshot } from "../components/CoreOverview.js";
 import { buildLoomCatalog } from "../components/LoomCatalog.js";
 import { formatIpcError } from "./ErrorMessages.js";
 import type { LoomDocCategoryFilter } from "../components/LoomSidebarV2.js";
@@ -35,22 +30,12 @@ export interface UseLoomStateParams {
 }
 
 export function useLoomState(params: UseLoomStateParams) {
-  const {
-    activeProjectId,
-    navTab,
-    loomEnabledPreference,
-    recordVisitRef,
-    onSelectChatWithPrompt,
-    setSessionToast,
-  } = params;
+  const { activeProjectId, navTab, loomEnabledPreference, setSessionToast } = params;
 
   // Legacy Loom V1 registry/profile state (used by RightWorkbenchPane, PluginsWorkbenchView, Composer, SchedulesView)
   const [loomRegistry, setLoomRegistry] = useState<LoomRegistryState>({ activeLoomId: null, looms: [] });
-  const [loomOverview, setLoomOverview] = useState<LoomOverview | null>(null);
-  const [loomSelectedFile, setLoomSelectedFile] = useState<string>(LOOM_OVERVIEW_PATH);
-  const [loomEditorMode, setLoomEditorMode] = useState<MarkdownEditorMode>("preview");
-  const loomSelection = useRef<{ loomId: string; file: string } | null>(null);
-  const loomProfileRequest = useRef(0);
+  const [loomOverview] = useState<LoomOverview | null>(null);
+  const [loomSelectedFile] = useState<string>(LOOM_OVERVIEW_PATH);
   const loomDirtyRef = useRef(false);
 
   // M7 Single-Space Loom & Foreground Todo Review Hub State
@@ -146,15 +131,7 @@ export function useLoomState(params: UseLoomStateParams) {
     if (loom2RunningCycle || !(await flushAllAutoSaves("loom"))) return;
     setLoom2RunningCycle(true);
     try {
-      let report = await window.veloom.loom2.core.run();
-      let round = 1;
-      while (round < MAX_AUTO_CONTINUATION_ROUNDS && shouldAutoContinueBacklog(report)) {
-        await refreshLoom2State();
-        round += 1;
-        const next = await window.veloom.loom2.core.run();
-        if (next.runId === report.runId) break;
-        report = next;
-      }
+      const report = await window.veloom.loom2.core.run();
       if (report.status === "completed") {
         setLoom2Feedback({ tone: "info", text: progressText(report) });
       } else if (report.status !== "partial" || navTab !== "loom") {
@@ -269,7 +246,7 @@ export function useLoomState(params: UseLoomStateParams) {
         if (!saved.ok) throw new Error(saved.error || "未能收集");
         setSessionToast(
           loom2Snapshot?.options.selection.captures
-            ? "已存入快速收集，下次手动更新时归纳"
+            ? "已存入快速收集，下次更新时归纳"
             : "已存入快速收集，尚未授权脉络读取"
         );
       } catch (error) {

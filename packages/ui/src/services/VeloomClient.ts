@@ -235,6 +235,7 @@ export function createMockVeloomClient(overrides: VeloomClientOverrides = {}): V
   const coreBridge = makeNamespaceProxy<VeloomApi["loom2"]["core"]>(
     {
       overview: async () => createEmptyCoreState(),
+      lite: async () => ({ turns: [], cards: [], work: [], gaps: [] }),
       history: async () => [],
       deliveryList: async () => [],
     },

@@ -609,6 +609,11 @@ export class ReadSession {
       throw new Error("身份、范围或模型配置已经改变，旧授权失效");
     }
   }
+  includesSource(source: string) {
+    return (
+      (!this.focus || this.focus.includes(source)) && !this.access.auth.selection.paused?.includes(source)
+    );
+  }
   async handle(job: HostJob, interrupt: AbortSignal): Promise<HostResult> {
     const signal = AbortSignal.any([interrupt, this.controller.signal]);
     const { token, query } = job;
@@ -626,12 +631,7 @@ export class ReadSession {
         auth.bindings.find((b) => b.source === binding.source && hash(b) === hash(binding)),
         "历史原件不在当前授权内"
       );
-      check(
-        !selected.localOnly &&
-          !auth.selection.paused?.includes(selected.source) &&
-          (!this.focus || this.focus.includes(selected.source)),
-        "来源已暂停或不在本轮范围"
-      );
+      check(!selected.localOnly && this.includesSource(selected.source), "来源已暂停或不在本轮范围");
       check(this.reviewed.size < lookupLimit && !this.reviewed.has(target.origin), "已达到本轮定向核对上限");
       this.reviewed.add(target.origin);
       const part = AbortSignal.any([signal, AbortSignal.timeout(10000)]);
@@ -648,10 +648,7 @@ export class ReadSession {
         auth.bindings.find((b) => b.source === source && hash(b) === hash(binding)),
         "来源不在授权范围"
       );
-      check(
-        !auth.selection.paused?.includes(source) && (!this.focus || this.focus.includes(source)),
-        "该来源已暂停或不在本轮范围"
-      );
+      check(this.includesSource(source), "该来源已暂停或不在本轮范围");
       let reader = this.streams.get(source);
       if (!reader) {
         check(!query.cursor, "分页读取缺少起始页");
@@ -707,8 +704,7 @@ export class ReadSession {
     if (stage === "S1" && (source || auth.bindings.length)) {
       check(
         source &&
-          (!this.focus || this.focus.includes(source)) &&
-          !auth.selection.paused?.includes(source) &&
+          this.includesSource(source) &&
           auth.bindings.some((b) => b.source === source && !b.localOnly),
         "来源不允许交给初筛模型"
       );

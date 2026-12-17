@@ -291,6 +291,7 @@ export interface MarkdownStatusBarProps {
   readOnly?: boolean;
   dirty: boolean;
   saving?: boolean;
+  manualSave?: boolean;
 }
 
 export function MarkdownStatusBar({
@@ -303,8 +304,19 @@ export function MarkdownStatusBar({
   readOnly = false,
   dirty,
   saving = false,
+  manualSave,
 }: MarkdownStatusBarProps) {
-  const statusText = saving ? "保存中…" : dirty ? "待自动保存…" : readOnly ? "只读预览" : "已自动保存";
+  const statusText = saving
+    ? "保存中…"
+    : manualSave
+      ? dirty
+        ? "尚未保存"
+        : ""
+      : dirty
+        ? "待自动保存…"
+        : readOnly
+          ? "只读预览"
+          : "已自动保存";
   return (
     <div className="mde-statusbar">
       <span>

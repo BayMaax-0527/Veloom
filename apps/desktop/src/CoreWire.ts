@@ -35,6 +35,11 @@ export type WireApi = import("../../../packages/context-loom/src/core/Brief.js")
     resolveReview(item: ReviewTarget): Promise<MatterRecheck | undefined>;
     authorize(input: Authorization, expected: number): Promise<Authorization>;
     auth(): Promise<Authorization>;
+    clearWatermarks(): Promise<Record<string, number>>;
+    guardKeys(): Promise<string[]>;
+    handover(): Promise<import("../../../packages/context-loom/src/core/Snapshot.js").Personal[]>;
+    priorities(): Promise<{ cursor: number; priority?: Record<string, string[]> }>;
+    settled(run: CoreProgress, cursor: number): Promise<void>;
     planJournal(
       command: import("./CorePlanJournal.js").PlanJournal
     ): Promise<import("./CorePlanJournal.js").PlanProgress | undefined>;
@@ -45,7 +50,7 @@ export type WireApi = import("../../../packages/context-loom/src/core/Brief.js")
     begin(token: string, model: string, revision: number, options?: RunOptions): Promise<CoreProgress>;
     interruptRun(): Promise<void>;
     backup(): Promise<CoreBackup>;
-    restore(snapshot: CoreBackup): Promise<string>;
+    restore(snapshot: CoreBackup, resetScope?: boolean): Promise<string>;
     stop(): Promise<void>;
   };
 export type Job = {

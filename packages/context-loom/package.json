@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./lite/*": "./src/lite/*.ts",
     "./core/*": "./src/core/*.ts"
   }
 }

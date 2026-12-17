@@ -1,3 +1,9 @@
+import {
+  attachFiles,
+  attachmentOutput,
+  splitAttachments,
+  type MailAttachment,
+} from "./CoreDeliveryAttachments.js";
 import net from "node:net";
 import tls from "node:tls";
 import { once } from "node:events";
@@ -9,10 +15,7 @@ import {
   type SourceCheck,
 } from "../../../packages/context-loom/src/core/DeliveryMaterial.js";
 import type { DeliveryOutcome, Verification } from "../../../packages/context-loom/src/core/Delivery.js";
-import {
-  normalizeMailConnection,
-  type MailAccountConfig,
-} from "../../../packages/shared/src/OfficeConnectorTypes.js";
+import { normalizeMailConnection, type MailAccountConfig } from "@veloom/shared/OfficeConnectorTypes.js";
 import { mailBinding, parseOriginal } from "./CoreMail.js";
 import {
   buildRfc822Mail,
@@ -316,7 +319,9 @@ export async function verifyMailSource(
   }
 }
 
-function readOutput(raw: string, expectedId: string, allowStandalone = false) {
+function readOutput(source: string, expectedId: string, allowStandalone = false) {
+  const { message: raw, files } = splitAttachments(source);
+  if (files.length) strictHeaders(source);
   const h = strictHeaders(raw);
   const parsed = parseRawMimeMessage(raw, 30000, "complete");
   const thread = h.get("in-reply-to");
@@ -340,9 +345,12 @@ function readOutput(raw: string, expectedId: string, allowStandalone = false) {
   );
   const fromAddr = singleAddress(h.get("from"));
   const toAddr = singleAddress(h.get("to"));
-  return thread
-    ? mailOutput(fromAddr, toAddr, parsed.subject, thread, text)
-    : hash("mail-standalone", fromAddr, [toAddr], [], parsed.subject, text);
+  return attachmentOutput(
+    thread
+      ? mailOutput(fromAddr, toAddr, parsed.subject, thread, text)
+      : hash("mail-standalone", fromAddr, [toAddr], [], parsed.subject, text),
+    files
+  );
 }
 
 export async function verifyMailResult(a: Account, b: Binding, v: Verification, signal: AbortSignal) {
@@ -476,15 +484,16 @@ function conversation(socket: net.Socket, signal: AbortSignal) {
 }
 class Refused extends Error {}
 
-/** Exactly one RFC 5322 plain-text reply. The only recipient is the original author.
- * No API here accepts cc/bcc, file paths, arbitrary headers or an attachment payload. */
+/** Exactly one RFC 5322 reply to the original author. Attachments are host-verified
+ * byte snapshots, never renderer-provided paths or arbitrary headers. */
 export async function submitReply(
   a: Account,
   b: Binding,
   m: DeliveryMaterial,
   ticket: string,
   permit: SubmitGate,
-  signal: AbortSignal
+  signal: AbortSignal,
+  files: MailAttachment[] = []
 ): Promise<Outcome> {
   check(mailRoute(a, b) && m.mail && b.account === m.from && mailbox(m.target), "原邮箱或收件人不可用");
   const id = msgId(ticket, m.from);
@@ -496,7 +505,10 @@ export async function submitReply(
     inReplyTo: m.mail.message,
     references: m.mail.message,
   });
-  const payload = generated.rawMessage.replace("Message-ID: " + generated.messageId, "Message-ID: " + id);
+  const payload = attachFiles(
+    generated.rawMessage.replace("Message-ID: " + generated.messageId, "Message-ID: " + id),
+    files
+  );
   check(
     readOutput(payload, id) === m.output &&
       payload.split("\r\n").every((line) => Buffer.byteLength(line) < 998),
@@ -581,7 +593,9 @@ export async function submitStandaloneMail(
   input: StandaloneMailInput,
   ticket: string,
   permit: SubmitGate,
-  signal: AbortSignal
+  signal: AbortSignal,
+  files: MailAttachment[] = [],
+  expectedOutput?: string
 ): Promise<Outcome> {
   const cred = mailSecret(a);
   check(
@@ -613,8 +627,21 @@ export async function submitStandaloneMail(
     inReplyTo: input.inReplyTo,
     references: input.inReplyTo,
   });
-  const payload = generated.rawMessage.replace("Message-ID: " + generated.messageId, "Message-ID: " + id);
-  const outputHash = hash("mail-standalone", input.from, toList, ccList, input.subject, input.body);
+  const payload = attachFiles(
+    generated.rawMessage.replace("Message-ID: " + generated.messageId, "Message-ID: " + id),
+    files
+  );
+  const outputHash = attachmentOutput(
+    hash("mail-standalone", input.from, toList, ccList, input.subject, input.body),
+    files
+  );
+  if (files.length)
+    check(
+      expectedOutput === outputHash &&
+        readOutput(payload, id, true) === expectedOutput &&
+        payload.split("\r\n").every((line) => Buffer.byteLength(line) < 998),
+      "附件或邮件正文与审阅内容不一致"
+    );
   signal.throwIfAborted();
   const tlsEndpoint = {
     host: a.smtpHost,

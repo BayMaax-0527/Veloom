@@ -1,3 +1,4 @@
+import { liteCommand } from "@veloom/context-loom/lite/LoomConversation";
 import { z } from "zod";
 
 const nonEmptyStr = z.string().min(1);
@@ -509,7 +510,8 @@ const speechStartSessionSchema = z
  * Zero hollow empty-object schemas are permitted; every object schema validates concrete fields.
  */
 export const DEFAULT_IPC_ARGS_SCHEMAS: Readonly<Record<string, z.ZodType>> = {
-  // --- CoreLoomIpc (all 26 veloom:core:* channels: 4 zero-arg + 22 parameterized) ---
+  // --- CoreLoomIpc ---
+  "veloom:core:lite": z.tuple([liteCommand]),
   "veloom:core:overview": emptyTuple,
   "veloom:core:setEnabled": z.tuple([z.boolean()]),
   "veloom:core:run": emptyTuple,

@@ -1,0 +1,135 @@
+export type LiteDomain = "work" | "personal";
+export type LiteState = "open" | "acknowledged" | "in_progress" | "done" | "cancelled";
+export interface LiteFilePlan {
+  id: string;
+  revision: number;
+  fileRef: string;
+  title?: string;
+  optionId?: string;
+  intent:
+    | { op: "move_detail"; rowRef: string; destinationSheet: string }
+    | { op: "replace_text"; before: string; after: string };
+  preview?: string;
+  verified?: boolean;
+  seal?: string;
+  error?: string;
+  edited?: boolean;
+  dependencies?: LiteCitation[];
+}
+export interface LiteReplyDraft {
+  id: string;
+  revision: number;
+  sourceRef: string;
+  bodyText: string;
+  subject: string;
+  channel: "email" | "plugin";
+  recipient?: string;
+  attachmentRefs?: string[];
+  edited?: boolean;
+  dependencies?: LiteCitation[];
+}
+export interface LiteCitation {
+  originalId: string;
+  quote?: string;
+  title?: string;
+  text?: string;
+  at?: number;
+  locator?: string;
+  factId?: string;
+}
+export interface LiteFactView {
+  id: string;
+  text: string;
+  validFrom: number;
+  invalidAt?: number;
+  createdAt: number;
+  recordedUntil?: number;
+  ownerCorrection?: boolean;
+  citations: LiteCitation[];
+}
+export interface LiteFacets {
+  chosenOptionId?: string;
+  advice?: {
+    summary?: string;
+    options?: Array<{ id: string; title: string }>;
+    steps?: string[];
+    evidence?: LiteCitation[];
+  };
+  filePlans?: LiteFilePlan[];
+  replyDrafts?: LiteReplyDraft[];
+  memoryInspect?: string[];
+  sensitive?: string;
+}
+export interface LiteCardView {
+  id: string;
+  workId?: string;
+  turnId?: string;
+  title: string;
+  statusBadge: string;
+  dueLabel?: string;
+  preparedSummary: string;
+  facets: LiteFacets;
+  citations: LiteCitation[];
+  facts: LiteFactView[];
+  state: "open" | "prepared" | "superseded" | "handled" | "dismissed";
+  updatedAt: number;
+  domain: LiteDomain;
+}
+export interface LiteWorkView {
+  id: string;
+  revision: number;
+  kind: "owner_todo" | "awaiting_other" | "standing_watch";
+  domain: LiteDomain;
+  title: string;
+  progress: LiteState;
+  note: string;
+  muted: boolean;
+  dueAt?: number;
+  dueLabel?: string;
+  paths: string[];
+  citations: LiteCitation[];
+  sensitive?: string;
+  updatedAt: number;
+}
+export interface LiteTurn {
+  id: string;
+  role: "assistant_proactive" | "user" | "assistant_reply";
+  text: string;
+  createdAt: number;
+  domain: LiteDomain;
+  unread: boolean;
+}
+export interface LiteView {
+  turns: LiteTurn[];
+  cards: LiteCardView[];
+  work: LiteWorkView[];
+  gaps: string[];
+  more?: boolean;
+}
+export type LiteRequest =
+  | { op: "view"; limit?: number }
+  | { op: "read"; turnIds: string[] }
+  | { op: "create"; requestId: string; title: string; paths?: string[]; dueAt?: number; domain?: LiteDomain }
+  | {
+      op: "update";
+      workId: string;
+      revision: number;
+      progress?: LiteState;
+      muted?: boolean;
+      title?: string;
+      dueAt?: number | null;
+    }
+  | {
+      op: "chat";
+      text: string;
+      focusedCardId?: string;
+      focusedTurnId?: string;
+      focusedCardIds?: string[];
+      workId?: string;
+      domain?: LiteDomain;
+    }
+  | { op: "choose"; cardId: string; optionId: string }
+  | { op: "dismiss"; cardId: string }
+  | { op: "correct"; factId: string; text: string; validFrom?: number }
+  | { op: "undo"; factId: string }
+  | { op: "edit"; cardId: string; productId: string; revision: number; bodyText: string; subject?: string };

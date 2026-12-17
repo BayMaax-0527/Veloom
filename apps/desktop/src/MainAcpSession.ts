@@ -10,6 +10,7 @@ import type {
   ElicitationDecisionPayload,
   PermissionRequestPayload,
 } from "../../../packages/shared/src/Types.js";
+import { scopedTools } from "./LiteTools.js";
 import { buildMcpServersForSession, probeProviderConfig } from "./MainAcpConfig.js";
 
 export { buildMcpServersForSession, probeProviderConfig };
@@ -820,6 +821,12 @@ export async function ensureLiveSession(
         rt.loomCore?.workspaceSaved?.(writtenPath);
         const rel = relative(project.path, writtenPath);
         if (rel && !rel.startsWith("..")) entry.turnWrittenFiles.add(rel);
+      },
+      async (name, query) => {
+        const turn = rt.activeTurns.get(sessionId);
+        if (!entry.inTurn || !turn || rt.liveSessions.get(sessionId) !== entry)
+          throw new Error("当前会话不可用");
+        return scopedTools(rt, project.id, sessionId, turn.signal)(name, query);
       }
     );
     entry.closeOfficeApproval = approval.close;

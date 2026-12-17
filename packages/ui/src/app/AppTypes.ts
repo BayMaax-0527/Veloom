@@ -91,7 +91,7 @@ export const NAV_LABEL: Record<AppNavTab, string> = {
   chat: "对话",
   todo: "待办",
   space: "空间",
-  loom: "脉络",
+  loom: "智能体",
   schedules: "定时任务",
   plugins: "插件",
 };
@@ -386,13 +386,13 @@ export function buildCommandPaletteActions(params: {
       onRun: onNewSession,
     },
     {
-      id: "open-todo",
-      label: "打开待办",
-      subtitle: "审阅当前空间的决策建议、预制草稿与人工待办",
-      keywords: "todo action decision draft 待办 决策 草稿 审批",
-      icon: "todo",
+      id: "open-loom",
+      label: "打开智能体",
+      subtitle: "查看脉络动态、未完成的工作和等待中的回复",
+      keywords: "loom memory todo agent 智能体 脉络 待办 决策 草稿",
+      icon: "loom",
       badge: "⌘2",
-      onRun: () => onSelectTab("todo"),
+      onRun: () => onSelectTab("loom"),
     },
     {
       id: "open-space",
@@ -401,14 +401,6 @@ export function buildCommandPaletteActions(params: {
       keywords: "space files markdown mindmap 空间 文件",
       icon: "space",
       onRun: () => onSelectTab("space"),
-    },
-    {
-      id: "open-loom",
-      label: "打开脉络",
-      subtitle: "浏览脉络星图、管理自我定位与亲定规则、修订脉络文档",
-      keywords: "loom memory starmap rules 脉络 星图 规则 文档",
-      icon: "loom",
-      onRun: () => onSelectTab("loom"),
     },
     {
       id: "open-schedules",

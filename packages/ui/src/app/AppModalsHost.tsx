@@ -92,7 +92,7 @@ export function AppModalsHost({ app }: { app: AppState }) {
       {
         id: "open-quick-inbox",
         label: "打开快速收集箱",
-        subtitle: "保存到本机收集箱。手动更新脉络时只读取已授权的速记文字",
+        subtitle: "保存到本机收集箱。授权后智能体可读取速记",
         keywords: "inbox quick note capture 速记 快速收集 收集箱",
         icon: "inbox",
         group: "快捷动作",
@@ -102,7 +102,7 @@ export function AppModalsHost({ app }: { app: AppState }) {
       {
         id: "toggle-loom-ref",
         label: loomRefOn ? "关闭当前会话的脉络引用" : "开启当前会话的脉络引用",
-        subtitle: loomRefOn ? "隐藏 @ 中的脉络资料和相关段落提示" : "用 @ 选择资料，或采纳本地匹配的相关段落",
+        subtitle: loomRefOn ? "停止向当前模型提供脉络查询" : "允许当前模型按需查询本项目获准的记忆和工作进展",
         keywords: "loom reference memory context toggle 脉络 引用 开关 记忆",
         icon: "loom-toggle",
         group: "快捷动作",
@@ -121,18 +121,18 @@ export function AppModalsHost({ app }: { app: AppState }) {
       },
       {
         id: "refresh-loom-cycle",
-        label: "检查更新脉络与待办",
+        label: "让智能体检查更新",
         subtitle: "仅整理已允许读取的材料，核对需要本人处理的事项",
         keywords: "loom refresh sync distill update 脉络 检查 更新 整理 同步",
         icon: "loom-refresh",
         group: "快捷动作",
         onRun: () => {
           if (loom.loom2RunningCycle) {
-            pushFloatingToast("脉络与待办更新已在后台运行中…");
+            pushFloatingToast("智能体已在后台检查更新…");
             return;
           }
           void loom.handleRunLoom2FastCycle();
-          pushFloatingToast("正在检查更新脉络与待办…");
+          pushFloatingToast("智能体正在检查更新…");
         },
       },
       {
@@ -254,7 +254,7 @@ export function AppModalsHost({ app }: { app: AppState }) {
           label: "查看",
           onClick: async () => {
             if (!(await nav.setNavTab("todo"))) return;
-            loom.focusTodoAction(created.actionId);
+            app.agent.focusWork(created.actionId);
           },
         },
       });
@@ -273,7 +273,7 @@ export function AppModalsHost({ app }: { app: AppState }) {
         text: clean,
       });
       if (!res.ok) throw new Error(res.error || "速记写入失败");
-      pushFloatingToast("已存入快速收集箱，授权后可手动更新脉络", { tone: "success" });
+      pushFloatingToast("已存入快速收集箱，授权后智能体可读取", { tone: "success" });
     } catch (err) {
       pushFloatingToast(err instanceof Error ? err.message : "速记写入失败", { tone: "error" });
     }
@@ -297,7 +297,7 @@ export function AppModalsHost({ app }: { app: AppState }) {
     }
     if (rec.kind === "todo") {
       if (!(await nav.setNavTab("todo"))) return;
-      loom.focusTodoAction(rec.targetId);
+      app.agent.focusWork(rec.targetId);
       return;
     }
     if (rec.kind === "loom") {

@@ -7,11 +7,11 @@ const LazySpaceView = lazy(async () => ({
 const LazySchedulesView = lazy(async () => ({
   default: (await import("../components/SchedulesView.js")).SchedulesView,
 }));
-const LazyTodoReviewHubView = lazy(async () => ({
-  default: (await import("../components/TodoReviewHubView.js")).TodoReviewHubView,
+const LazyProactiveAgentView = lazy(async () => ({
+  default: (await import("../components/ProactiveAgentView.js")).ProactiveAgentView,
 }));
-const LazyLoomWorkbenchV2View = lazy(async () => ({
-  default: (await import("../components/LoomWorkbenchV2View.js")).LoomWorkbenchV2View,
+const LazyRightAgentWorkTab = lazy(async () => ({
+  default: (await import("../components/RightAgentWorkTab.js")).RightAgentWorkTab,
 }));
 const LazyAppPluginsPage = lazy(async () => ({
   default: (await import("./AppPluginsPage.js")).AppPluginsPage,
@@ -55,29 +55,24 @@ export function SchedulesView(props: ComponentProps<typeof LazySchedulesView>) {
   );
 }
 
-export function TodoReviewHubView(props: ComponentProps<typeof LazyTodoReviewHubView>) {
+export function ProactiveAgentView(props: ComponentProps<typeof LazyProactiveAgentView>) {
   return (
-    <ErrorBoundary
-      variant="panel"
-      resetKey={props.action?.actionId ?? props.activeCategory}
-      title="待办中心加载异常"
-    >
-      <Suspense fallback={<ViewLoadingFallback label="待办中心" />}>
-        <LazyTodoReviewHubView {...props} />
+    <ErrorBoundary variant="panel" resetKey="agent" title="智能体加载异常">
+      <Suspense fallback={<ViewLoadingFallback label="智能体" />}>
+        <LazyProactiveAgentView {...props} />
       </Suspense>
     </ErrorBoundary>
   );
 }
-
-export function LoomWorkbenchV2View(props: ComponentProps<typeof LazyLoomWorkbenchV2View>) {
+export function RightAgentWorkTab(props: ComponentProps<typeof LazyRightAgentWorkTab>) {
   return (
     <ErrorBoundary
       variant="panel"
-      resetKey={`${props.subView}:${props.selectedDocId ?? ""}`}
-      title="脉络工作台加载异常"
+      resetKey={props.agent.card?.id ?? props.agent.work?.id ?? "work"}
+      title="工作详情加载异常"
     >
-      <Suspense fallback={<ViewLoadingFallback label="脉络工作台" />}>
-        <LazyLoomWorkbenchV2View {...props} />
+      <Suspense fallback={<ViewLoadingFallback label="工作详情" />}>
+        <LazyRightAgentWorkTab {...props} />
       </Suspense>
     </ErrorBoundary>
   );

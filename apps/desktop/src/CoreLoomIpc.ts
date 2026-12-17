@@ -20,6 +20,7 @@ export function registerCoreLoomIpc(rt: MainRuntime) {
     );
   }
   handle("overview", core.overview);
+  handle("lite", core.lite);
   handle("setEnabled", core.setEnabled);
   handle("configure", core.configure);
   handle("run", core.run);

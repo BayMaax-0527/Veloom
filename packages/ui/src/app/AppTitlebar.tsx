@@ -5,7 +5,6 @@ import {
   FileDown,
   FileText,
   Inbox,
-  ListTodo,
   Minimize2,
   PanelLeft,
   PanelRight,
@@ -13,7 +12,6 @@ import {
 } from "lucide-react";
 import type { MarketplaceCatalogResponse, ProjectRecord, SessionRecord } from "../../../shared/src/Types.js";
 import { FileMenuButton } from "../components/FileActionMenu.js";
-import type { LoomSubView, LoomWorkspaceSnapshot } from "../components/LoomWorkbenchV2View.js";
 import type { InstalledPluginEntry, PluginsNavView } from "../components/PluginsSidebar.js";
 import type { SpaceCategory } from "../components/SpaceView.js";
 import { buildTitlebarBreadcrumbs } from "./AppTitlebarBreadcrumbs.js";
@@ -36,15 +34,6 @@ export interface AppTitlebarProps {
   pluginsNavView: PluginsNavView;
   installedPluginEntries: InstalledPluginEntry[];
   marketplaceCatalog: MarketplaceCatalogResponse | null;
-  loomSubView: LoomSubView;
-  loom2Snapshot: LoomWorkspaceSnapshot | null;
-  loomSelectedDocId: string | null;
-  todoSelectedTitle: string | null;
-  todoCreating: boolean;
-  pendingTodoCount?: number;
-  onOpenTodo?: () => void;
-  onReturnTodoList: () => void;
-  onReturnLoomHome: () => void;
   onToggleSidebar: () => void;
   onTravel: (back: boolean) => void;
   onBrowseSpaceBreadcrumb: (path: string, category?: SpaceCategory) => void;
@@ -76,15 +65,6 @@ export function AppTitlebar(props: AppTitlebarProps) {
     pluginsNavView,
     installedPluginEntries,
     marketplaceCatalog,
-    loomSubView,
-    loom2Snapshot,
-    loomSelectedDocId,
-    todoSelectedTitle,
-    todoCreating,
-    pendingTodoCount = 0,
-    onOpenTodo,
-    onReturnTodoList,
-    onReturnLoomHome,
     onToggleSidebar,
     onTravel,
     onBrowseSpaceBreadcrumb,
@@ -117,14 +97,7 @@ export function AppTitlebar(props: AppTitlebarProps) {
           pluginsNavView,
           installedPluginEntries,
           marketplaceCatalog,
-          loomSubView,
-          loom2Snapshot,
-          loomSelectedDocId,
-          todoSelectedTitle,
-          todoCreating,
           onBrowseSpaceBreadcrumb,
-          onReturnTodoList,
-          onReturnLoomHome,
           onOpenPluginHome,
         });
 
@@ -212,22 +185,6 @@ export function AppTitlebar(props: AppTitlebarProps) {
             <Inbox size={16} strokeWidth={1.75} />
           </button>
         )}
-        {sidebarCollapsed &&
-          !rightbarFullscreen &&
-          pendingTodoCount > 0 &&
-          navTab !== "todo" &&
-          onOpenTodo && (
-            <button
-              type="button"
-              className="vl-icon-button vl-titlebar-todo-btn"
-              data-tooltip={`待办（${pendingTodoCount} 条待处理）`}
-              aria-label={`打开待办（${pendingTodoCount} 条待处理）`}
-              onClick={onOpenTodo}
-            >
-              <ListTodo size={16} strokeWidth={1.75} />
-              <span className="vl-titlebar-todo-dot" aria-hidden="true" />
-            </button>
-          )}
         <div className="vl-window-history">
           <button
             type="button"

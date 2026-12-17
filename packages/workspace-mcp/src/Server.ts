@@ -18,7 +18,12 @@ import {
   type XlsxEditOp,
 } from "../../shared/src/OfficeInPlaceEditor.js";
 import { isProtectedSensitiveFile } from "../../shared/src/SecurityRules.js";
-import { notifyOfficeFileWritten, requestOfficeWriteApproval } from "./OfficeWriteApproval.js";
+import { loomTools } from "@veloom/shared/LoomTools";
+import {
+  notifyOfficeFileWritten,
+  requestOfficeWriteApproval,
+  queryDesktopLoom,
+} from "./OfficeWriteApproval.js";
 import { writeStateJson } from "../../shared/src/StateFiles.js";
 import { createUniqueProjectFile, resolveProjectPath } from "../../shared/src/ProjectFiles.js";
 import type { CanvasDraftRecord } from "../../shared/src/Types.js";
@@ -297,6 +302,19 @@ if (projectRoot && (draftsDir || stateFile)) {
 
 const officeMode = process.env.VELOOM_OFFICE_WRITE_MODE;
 const approvalEndpoint = process.env.VELOOM_OFFICE_APPROVAL_SOCKET;
+const loomMode = process.env.VELOOM_LOOM_TOOLS;
+if (approvalEndpoint && projectRoot && !rawPhase && (loomMode === "read" || loomMode === "chat")) {
+  for (const t of loomTools) {
+    if (loomMode === "read" && t.name === "veloom_loom_watch") continue;
+    server.registerTool(
+      t.name,
+      { description: t.description, inputSchema: { query: z.string().max(500).default("") } },
+      async ({ query }) => ({
+        content: [{ type: "text" as const, text: await queryDesktopLoom(approvalEndpoint, t.name, query) }],
+      })
+    );
+  }
+}
 function canOfferOfficeTools() {
   if (rawPhase && rawPhase !== "chat_read") return false;
   return (officeMode === "task" && !rawPhase) || (officeMode === "interactive" && Boolean(approvalEndpoint));

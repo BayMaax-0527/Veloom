@@ -2,14 +2,18 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { desktopOptions, exerciseDesktop } from "./fixtures/ReactDesktop.js";
 
-// Mount the production host, tab strip, editors and main reader. Only application
-// state and the IPC bridge are local doubles. A PDF preview is never opened here.
+// The archive reader is no longer routed by App. Exercise its components in isolation.
 const renderer = `
   import React from "react";
   import { createRoot } from "react-dom/client";
   import "./packages/ui/src/styles/Theme.css";
   import "./packages/ui/src/components/LoomCore.css";
-  import { AppRightPaneHost } from "./packages/ui/src/app/AppRightPaneHost";
+  import "./packages/ui/src/components/LoomLibrary.css";
+  import "./packages/ui/src/components/LoomReading.css";
+  import "./packages/ui/src/components/LoomStars.css";
+  import { RightWorkbenchTabStrip } from "./packages/ui/src/components/RightWorkbenchTabStrip";
+  import { RightContentCatalog } from "./packages/ui/src/components/RightContentCatalog";
+  import { RightLoomV2DocTab } from "./packages/ui/src/components/RightLoomV2Tab";
   import { LoomWorkbenchV2View } from "./packages/ui/src/components/LoomWorkbenchV2View";
   import { buildLoomCatalog, targetFor } from "./packages/ui/src/components/LoomCatalog";
   import { toSnapshot } from "./packages/ui/src/components/CoreOverview";
@@ -24,7 +28,29 @@ const renderer = `
   mail.body = mail.paragraphs[0].text = "归档凭据仅限本人核实。";
   const root = createRoot(document.getElementById("app"));
   const main = {};
-  let tabs;
+  const tabs={activeTabId:"catalog",tabs:[{id:"catalog",kind:"catalog",title:"内容索引"}]};
+  function Archive({catalog,snapshot}){
+    const [,refresh]=React.useReducer(v=>v+1,0);
+    const select=id=>{tabs.activeTabId=id;refresh()};
+    const open=(id,title,anchor)=>{
+      let doc=tabs.tabs.find(t=>t.id===id);
+      if(!doc){doc={id,title,kind:"loom2_doc",anchorSeq:0};tabs.tabs.push(doc)}
+      doc.anchor=anchor;doc.anchorSeq++;select(id);
+    };
+    return <aside className="right-pane">
+      <RightWorkbenchTabStrip tabs={[...tabs.tabs]} activeTabId={tabs.activeTabId} visible onSelectTab={select}/>
+      <div className="rp-content-shell"><div className="rp-body">
+        <div className="rp-pane-slot" style={{display:tabs.activeTabId==="catalog"?"flex":"none"}}>
+          <RightContentCatalog loom2Docs={snapshot.libraryCards} loomCatalog={catalog} loom2Actions={[]} onOpenLoom2Doc={open}/>
+        </div>
+        {tabs.tabs.slice(1).map(t=><RightLoomV2DocTab key={t.id} docId={t.id} projectId="sample"
+          anchor={t.anchor} anchorSeq={t.anchorSeq} active={t.id===tabs.activeTabId} catalog={catalog}
+          onDirtyChange={value=>{t.dirty=value}} onOpenInLoomMain={(id,target)=>{
+            Object.assign(main,{id,origin:"list",target,view:"docs"});void render()
+          }}/>)}
+      </div></div>
+    </aside>;
+  }
   window.veloom = { loom2: { core: { edit: async () => { throw Error("离线样本禁止保存"); } },
     onProgress: () => () => {} } };
   const frame = () => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done())));
@@ -35,19 +61,11 @@ const renderer = `
   async function render() {
     const snapshot = toSnapshot(structuredClone(state));
     const catalog = buildLoomCatalog(snapshot);
-    const app = {
-      activeProjectId: "sample", rightTabsByProject: { current: new Map() }, saveRightTabs: value => { tabs = value; },
-      stream: {}, actions: {}, thisProjectDrafts: [], nav: { rightbarVisible: true, setNavTab: async tab => tab === "loom" },
-      loom: { loom2Snapshot: snapshot, loomCatalog: catalog, loom2Actions: [],
-        setLoomDocReturnTarget: origin => { main.origin = origin; },
-        setLoomSelectedDocId: id => { main.id = id; }, setLoomHighlightedAnchorId: target => { main.target = target; },
-        setLoomSubView: view => { main.view = view; void render(); } },
-    };
     root.render(<div style={{display:"grid", gridTemplateColumns:"1fr 350px",gridTemplateRows:"640px"}}>
       <main>{main.id && <LoomWorkbenchV2View snapshot={snapshot} catalog={catalog} selectedDocId={main.id}
         highlightedAnchorId={main.target} docReturnTarget={main.origin} subView={main.view} searchQuery=""
         onRefreshAll={async () => {}}/>}</main>
-      <AppRightPaneHost app={app}/>
+      <Archive snapshot={snapshot} catalog={catalog}/>
     </div>);
     await wait(); await wait();
   }
@@ -82,7 +100,7 @@ const renderer = `
     b.textContent.trim() === label && b.getClientRects().length));
   window.exercise = async () => {
     await render();
-    await action("内容索引");
+
     const row = await catalog("电子行程单");
     const snippet = row.title.includes("第 2 段") && row.querySelector("mark")?.innerText === "电子行程单" &&
       row.querySelector("mark").getBoundingClientRect().right <= row.querySelector(".rcat-item-sub").getBoundingClientRect().right;

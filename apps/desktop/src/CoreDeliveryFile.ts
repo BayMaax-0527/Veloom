@@ -15,6 +15,7 @@ import {
   writeFileSync,
   type Stats,
 } from "node:fs";
+import { createHash } from "node:crypto";
 import { basename, dirname, join } from "node:path";
 import {
   check,
@@ -30,16 +31,20 @@ import {
   type SourceCheck,
 } from "../../../packages/context-loom/src/core/DeliveryMaterial.js";
 import type { Verification } from "../../../packages/context-loom/src/core/Delivery.js";
-import { GLOBAL_LOOM_ID } from "../../../packages/shared/src/LoomTypes.js";
-import { resolveProjectPath } from "../../../packages/shared/src/ProjectFiles.js";
+import { GLOBAL_LOOM_ID } from "@veloom/shared/LoomTypes.js";
+import { resolveProjectPath } from "@veloom/shared/ProjectFiles.js";
 import type { Outcome, SubmitGate } from "./CoreDeliveryMail.js";
 import {
   captureBinding,
   excludedLocation,
   projectBinding,
   verifyWorkspaceVersion,
+  verifyWorkspaceExcerpt,
   workspaceFileStamp,
 } from "./CoreSources.js";
+import { maxOfficeBytes, officeStamp, officeTypes } from "./CoreOffice.js";
+import { officeDigest, renderOfficePlan } from "./LiteFileOffice.js";
+import type { LiteFilePlan } from "@veloom/shared/LoomLite.js";
 import { readOptional, resolveUnder } from "./BackupFiles.js";
 import { resolveQuickInboxDir } from "./QuickInbox.js";
 import { dayEntries } from "./QuickInboxStorage.js";
@@ -72,6 +77,10 @@ const currentProject: (
 ) => Promise<Binding> = projectBinding;
 
 export async function verifyFileSource(ctx: FileContext, ref: SourceCheck) {
+  if (officeTypes.test(ref.locator)) {
+    await signedFile(ctx, ref);
+    return;
+  }
   const { project, binding, excludedRoot, office } = ctx;
   check(
     await verify(
@@ -132,14 +141,17 @@ const noFollow = constants.O_NOFOLLOW | constants.O_NONBLOCK;
 
 // Keep the last inode, exact bytes and reviewed version together. O_NOFOLLOW is
 // required for the final component. realpath and the project binding protect its parents.
-function snapshot(path: string) {
+function snapshot(path: string, binary = false) {
   safeTarget(path);
   const fd = openSync(path, constants.O_RDONLY | noFollow);
   try {
     const stat = fstatSync(fd);
     check(
-      stat.isFile() && stat.nlink === 1 && stat.size <= 256000 && !(stat.mode & 0o7000),
-      "文件不是可独立编辑的文本"
+      stat.isFile() &&
+        stat.nlink === 1 &&
+        stat.size <= (binary ? maxOfficeBytes : 256000) &&
+        !(stat.mode & 0o7000),
+      "文件无法独立核验"
     );
     const scratch = Buffer.alloc(stat.size + 1);
     const count = readSync(fd, scratch, 0, scratch.length, 0);
@@ -151,9 +163,9 @@ function snapshot(path: string) {
       "读取期间文件已改变"
     );
     const bytes = scratch.subarray(0, count);
-    const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    const text = binary ? "" : new TextDecoder("utf-8", { fatal: true }).decode(bytes);
     const withBom = bytes.subarray(0, 3).equals(bom);
-    const version = hash(text, identity(stat));
+    const version = hash(binary ? createHash("sha256").update(bytes).digest("hex") : text, identity(stat));
     return { stat, text, bytes, withBom, version };
   } finally {
     closeSync(fd);
@@ -177,18 +189,54 @@ function fileDestination(ctx: FileContext, locator: string, withBom: boolean) {
   return hash("file", ctx.binding.source, ctx.project.id, ctx.project.path, locator, withBom);
 }
 
+export async function signedFile(ctx: FileContext, ref: SourceCheck) {
+  const path = await checkedPath(ctx, ref.locator);
+  const binary = officeTypes.test(ref.locator);
+  if (!binary) {
+    const current = snapshot(path);
+    check(current.version === ref.version, "原文件版本已变化");
+    return { ...current, path, binary };
+  }
+  const { project, binding, excludedRoot, office } = ctx;
+  const text = requireItem(
+    await verifyWorkspaceExcerpt(
+      project,
+      binding.source,
+      ref.locator,
+      ref.version,
+      binding.domain,
+      excludedRoot,
+      office,
+      ctx.exportOrigins
+    ),
+    "Office 文件版本、项目或读取范围已变化"
+  );
+  const current = snapshot(path, true);
+  const stamp = officeStamp + identity(current.stat);
+  check(
+    (ref.stamp === stamp || ref.stamp === stamp + ":partial") &&
+      hash(ref.stamp, createHash("sha256").update(current.bytes).digest("hex"), text) === ref.version,
+    "Office 文件内容已变化"
+  );
+  return { ...current, path, text, binary };
+}
+
 export async function fileRoute(ctx: FileContext, ref: SourceCheck) {
-  const current = snapshot(await checkedPath(ctx, ref.locator));
-  check(current.version === ref.version, "原文件版本已变化");
+  const current = await signedFile(ctx, ref);
   return fileDestination(ctx, ref.locator, current.withBom);
 }
 
 export async function verifyFileResult(ctx: FileContext, v: Verification) {
   const locator = requireItem(v.locator);
-  check(/\.(?:md|mdx|txt|rst|csv|tsv|json)$/i.test(locator), "原文件位置不一致");
+  check(/\.(?:md|mdx|txt|rst|csv|tsv|json|vmap|docx|xlsx|pptx)$/i.test(locator), "原文件位置不一致");
   const path = await checkedPath(ctx, locator);
-  const current = snapshot(path);
+  const binary = officeTypes.test(locator);
+  const current = snapshot(path, binary);
   check(fileDestination(ctx, locator, current.withBom) === v.route, "原文件位置或编码标记不一致");
+  if (binary) {
+    check(ctx.office, "Office 访问已关闭");
+    return officeDigest(current.bytes);
+  }
   const { project, binding, excludedRoot, office } = ctx;
   check(
     await verify(
@@ -208,9 +256,9 @@ export async function verifyFileResult(ctx: FileContext, v: Verification) {
 
 /** Stage beside the original. Never overwrite a file which appears during publication.
  * A failed copy may only put back that exact original, and only into a still-empty slot. */
-function replace(path: string, area: string, version: string, expected: Buffer) {
+function replace(path: string, area: string, version: string, expected: Buffer, binary: boolean) {
   const original = join(area, basename(path));
-  const prior = snapshot(path);
+  const prior = snapshot(path, binary);
   check(prior.version === version, "原文件已变化");
   const staged = join(area, ".approved");
   const fd = openSync(staged, constants.O_WRONLY | constants.O_EXCL | constants.O_CREAT | noFollow, 0o600);
@@ -222,16 +270,16 @@ function replace(path: string, area: string, version: string, expected: Buffer) 
     closeSync(fd);
   }
   check(
-    snapshot(staged).bytes.equals(expected) && snapshot(path).version === version,
+    snapshot(staged, binary).bytes.equals(expected) && snapshot(path, binary).version === version,
     "暂存成品或原文件已变化"
   );
   renameSync(path, original);
   try {
-    const saved = snapshot(original);
+    const saved = snapshot(original, binary);
     check(sameObject(prior.stat, saved.stat) && saved.bytes.equals(prior.bytes), "保全的原件不符");
     safeTarget(dirname(path));
     copyFileSync(staged, path, constants.COPYFILE_EXCL);
-    const current = snapshot(path);
+    const current = snapshot(path, binary);
     check(current.bytes.equals(expected), "文件成品未通过核验");
   } catch (error) {
     // Exclusive copy refuses concurrent edits, links or another writer's replacement.
@@ -253,7 +301,7 @@ function replace(path: string, area: string, version: string, expected: Buffer) 
 
 export async function submitPatch(
   ctx: FileContext,
-  m: DeliveryMaterial,
+  m: DeliveryMaterial & { officePlan?: LiteFilePlan },
   ticket: string,
   permit: SubmitGate,
   signal: AbortSignal,
@@ -261,23 +309,33 @@ export async function submitPatch(
 ): Promise<Outcome> {
   ticketId.parse(ticket);
   const ref = m.refs[0];
-  check(m.patch && m.source === ctx.binding.source && ref.locator === m.target, "原工作区文件不匹配");
-  const path = await checkedPath(ctx, m.target);
-  const current = snapshot(path);
-  check(current.version === ref.version, "原文件版本已变化");
-  const next = applyPatch(current.text, m.patch);
-  const expected = Buffer.concat([current.withBom ? bom : Buffer.alloc(0), Buffer.from(next)]);
-  check(expected.length <= 256000 && hash("file-result", next) === m.output, "待写入文本与签发内容不一致");
+  check(m.source === ctx.binding.source && ref.locator === m.target, "原工作区文件不匹配");
+  const current = await signedFile(ctx, ref);
+  const { path, binary, version } = current;
+  let expected: Buffer;
+  if (binary) {
+    const plan = requireItem(m.officePlan, "缺少 Office 变更预览");
+    const result = await renderOfficePlan(path, current.bytes, ref.version, plan.intent);
+    check(
+      result.preview === plan.preview && (await officeDigest(result.buffer)) === m.output,
+      "Office 内容与审阅稿不一致"
+    );
+    expected = result.buffer;
+  } else {
+    const next = applyPatch(current.text, requireItem(m.patch));
+    expected = Buffer.concat([current.withBom ? bom : Buffer.alloc(0), Buffer.from(next)]);
+    check(expected.length <= 256000 && hash("file-result", next) === m.output, "待写入文本与签发内容不一致");
+  }
   await permit();
   signal.throwIfAborted();
   const area = join(dirname(path), ".veloom-original-" + ticket);
   safeTarget(dirname(path));
-  check(snapshot(path).version === ref.version, "原件已变化，未写入");
+  check(snapshot(path, binary).version === version, "原件已变化，未写入");
   mkdirSync(area, { mode: 0o700 });
   const created = lstatSync(area);
   let published = false;
   try {
-    replace(path, area, ref.version, expected);
+    replace(path, area, version, expected, binary);
     published = true;
   } finally {
     // Never trash another writer's substituted directory. If interrupted after the rename,
@@ -286,7 +344,10 @@ export async function submitPatch(
     check(sameObject(created, lstatSync(area)), "原件保全位置已变化");
     if (published || !lstatSync(join(area, basename(path)), { throwIfNoEntry: false })) await trash(area);
   }
-  const result = snapshot(path);
+  const result = snapshot(path, binary);
   check(result.bytes.equals(expected), "文件已再次变更，请在原目录核对");
-  return { status: "verified", result: hash("file-result", result.text) };
+  return {
+    status: "verified",
+    result: binary ? await officeDigest(result.bytes) : hash("file-result", result.text),
+  };
 }

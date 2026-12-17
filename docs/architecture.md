@@ -1,7 +1,7 @@
 # Veloom 架构与产品边界总纲
 
-> **更新日期**：2026-12-14 · **代码基线**：`Wave 6 Comprehensive Hardening (from main @ de3c285)`
-> **关联文档**：[脉络设计与 50 项定型总纲](LoomDesign.md) · [脉络连续历史回放规范](LoomReplay.md) · [前端工程与设计系统约定](FrontendConventions.md) · [开发待办与路线清单](TODO.md) · [工程铁则](../AGENTS.md)
+> **更新日期**：2026-12-17 · 脉络入口与存储已更新至 v2
+> **关联文档**：[主动式轻量脉络 v2](LoomProactiveArchitecture.md) · [脉络历史设计与迁移](LoomDesign.md) · [脉络连续历史回放规范](LoomReplay.md) · [前端工程与设计系统约定](FrontendConventions.md) · [开发待办与路线清单](TODO.md) · [工程铁则](../AGENTS.md)
 
 > **Veloom**（`Vela` 借风 + `Loom` 编织）：以「脉络」为核心的本地优先个人工作代理台。
 > **核心理念**：模型厂商竞争底层推理能力，Veloom 做属于用户自己的中立本地工作台——通过持续、只读地梳理多来源工作动态，在「脉络」中沉淀可见可编辑的证据化记忆，将繁杂变化提炼为清晰的待办、判断与可审阅预览，经用户核对并明示授权后通过原通道安全交付。
@@ -17,8 +17,8 @@ Veloom 的全部架构与功能决策均围绕以下闭环展开：
 ```mermaid
 flowchart LR
   SENSE["1. 多源只读采集（Sense）<br/>工作区 · Office/PDF · 邮箱 · 日历<br/>对话 · 快速收集 · CLI/Skill · MCP"]
-  SYNTH["2. 脉络归纳与记忆（Synthesize）<br/>多引擎并行提取 S1 → 写入可见记忆文档 S2<br/>跨源关联、矛盾辨析与口径复算"]
-  PREP["3. 责任判断与预制（Reason & Prepare）<br/>高信噪比待办、风险洞察与决策建议 S3<br/>按返工成本预制草稿、补丁或方案 S4"]
+  SYNTH["2. 脉络归纳与记忆（Synthesize）<br/>增量原件 → 分域理解与事实更新<br/>按适用时间、来源与权限召回"]
+  PREP["3. 责任判断与预制（Reason & Prepare）<br/>分别决定工作进度、通知与准备<br/>按需生成建议、文件预览或回信"]
   DELIVER["4. 审阅签发与受控交付（Review & Deliver）<br/>用户核对正文、版本与披露风险<br/>明示授权后经原通道执行并回收回执"]
 
   SENSE --> SYNTH --> PREP --> DELIVER
@@ -29,8 +29,8 @@ flowchart LR
 
 | 模块 | 角色 | 职责边界 |
 | :--- | :--- | :--- |
-| **待办（Foreground Review Hub）** | 前台核心交付面 | 承接脉络登记的工作与用户手工待办，提供简报统一安排、方案与同版本导图切换、草稿编辑、依据溯源、批量审阅与逐项签发，以及本地报告成品生成。 |
-| **脉络（Context Loom）** | 证据化长期记忆与推理引擎 | 独立 Worker + 单库 SQLite（`loom-core/state.sqlite` v3）；提供全景星图、事项经过、可编辑记忆文档（复用编辑器与差异对比）、身份/范围/多引擎分派设置与可选独立后台服务。完整设计见 [LoomDesign.md](LoomDesign.md)。 |
+| **智能体（脉络）** | 持续对话与受控交付 | 一个入口承接主动汇报、手动记录、静默工作和跟进。右栏核对建议、依据、文件修订与草稿。每一项交付独立核验和签发。 |
+| **脉络内核** | 原件、记忆与工作 | [Lite v2](LoomProactiveArchitecture.md) 按授权来源增量读取，六表和两份全文索引保存历史。项目对话和定时任务共用检索权限。定时任务不能登记关注。 |
 | **对话（Chat & Quick Chat）** | 多引擎深度协作入口 | 平等支持原生官方 CLI（ACP：Antigravity / Codex / Claude Code / OpenCode 等）与直连 API（OpenAI 兼容 / Anthropic / Gemini）；支持快捷输入条、内联语音转文字、按需引用脉络（实例钉扎与原地重发）、历史分支 Fork 与会话自动命名。 |
 | **空间（Space & Canvas）** | 本地资产与编辑落地点 | 项目文件树、高保真预览（Markdown 双态编辑 / 思维导图 / PDF / Word / Excel / PPT / 代码 / 媒体）、定点 Diff 修订、Office 成品生成与原地编辑（防 Zip Bomb 限额）、全格式正文检索。 |
 | **插件工作台（Skill + MCP + CLI）** | 感官与手脚 | 统一管理标准 Agent Skills（兼容 `~/.agents`、`~/.claude`、`~/.codex`、`~/.gemini`、项目级及软链接目录）、远程/本地 MCP（含 PKCE OAuth 授权窗口）与本机 CLI 连接器（内置邮箱/日历，模板支持钉钉/飞书/企微/火山，并自动发现本机 `dws` + 技能）。 |
@@ -48,7 +48,7 @@ flowchart LR
    - 仅调用官方未修改 CLI（标准 ACP 与公开子命令）或用户自有官方 API Key；严禁反代、抓包、偷读 CLI 认证凭证或访问非官方配额接口。
 3. **明确不做（保持克制）**：
    - 不做云端账号托管、闭源商店或社交体系；
-   - 不做 Obsidian Vault 文件格式或语法生态兼容（`.obsidian/` / `[[wikilinks]]`），脉络文档以结构化数据库为核心、仅在显式导出时落盘副本；
+   - 不做 Obsidian Vault 文件格式或语法生态兼容（`.obsidian/` / `[[wikilinks]]`），脉络记忆只保存在数据库内；
    - 不做重型手动 Office 套件、重型 BI 仪表盘或低代码编排器。
 
 ---
@@ -69,9 +69,11 @@ flowchart LR
 
 ```mermaid
 flowchart TB
-  UI["表现层 (packages/ui)<br/>React 19 + Radix UI<br/>对话 · 待办 · 脉络 · 空间 · 定时任务 · 插件 · 设置"]
+  UI["表现层 (packages/ui)<br/>React 19 + Radix UI<br/>对话 · 智能体 · 空间 · 定时任务 · 插件 · 设置"]
   DESKTOP["Electron 主进程 (apps/desktop)<br/>IPC 帧校验 · 安全工具集 · 连接器与受控交付 · 调度与预算熔断"]
-  WORKER["脉络独立 Worker (CoreWorker.cjs)<br/>独占 loom-core/state.sqlite (v3)<br/>S0–S4 管线 · 记忆库 · 交付状态机"]
+  WORKER["脉络独立 Worker (CoreWorker.cjs)<br/>独占 loom-core/state.sqlite (v3)<br/>范围授权 · 事件调度 · 历史记录"]
+  LITE["LiteAssistant · ActionDelivery<br/>loom-lite.sqlite · actions.sqlite"]
+  DESKTOP <--> LITE
   ACP["统一引擎网关 (packages/acp-gateway)<br/>进程组隔离 ACP (agy/codex/claude/opencode) + 直连 API (OpenAI/Anthropic/Gemini)"]
   MCP["内置工作区 MCP (packages/workspace-mcp)<br/>画布选区 · 版本草稿 · 受保护规则拦截的 Office 工具"]
   STORE["配置与插件层 (packages/config-store + plugins/)<br/>原子串行落盘 · 钥匙串加密 · Skills/MCP/CLI 注册表 · PKCE OAuth"]
@@ -107,7 +109,8 @@ Veloom/
 ├── README.md                                    # 仓库总览与文档入口
 ├── docs/
 │   ├── architecture.md                          # 本架构与安全边界总纲（唯一架构真源）
-│   ├── LoomDesign.md                            # 脉络设计、50 项定型与治理总纲（唯一脉络设计真源）
+│   ├── LoomProactiveArchitecture.md             # 主动式轻量脉络定稿
+│   ├── LoomDesign.md                            # 迁移说明与历史设计
 │   ├── LoomReplay.md                            # 脉络连续历史回放评测规范与 CLI 用法
 │   └── TODO.md                                  # 当前开发待办与正式放行路线清单
 ├── apps/desktop/src/
@@ -127,6 +130,7 @@ Veloom/
 │   ├── SpeechInstaller.ts / SpeechIpc.ts / CliAgentInstaller.ts / SafeArchiveExtract.ts
 │   ├── QuickInbox.ts / CliToolMediaStore.ts / BackupArchive.ts / BackupConfig.ts / BackupDatabase.ts
 ├── packages/
+│   ├── context-loom/src/lite/                   # 检索、综合理解、时钟、准备与动作日志
 │   ├── context-loom/src/core/                   # 脉络确定性核心（Database/Journal/Pipeline/Evidence/Reasoning/Library*/Delivery*/Memory*/Snapshot）
 │   ├── acp-gateway/src/                         # ACP Client（进程组清理）、官方 CLI 探测、直连 API 流式与外部 MCP 桥
 │   ├── config-store/src/                        # 原子串行配置、钥匙串加密、偏好设置与统一插件/技能/MCP 存储

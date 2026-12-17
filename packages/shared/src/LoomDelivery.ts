@@ -24,6 +24,7 @@ export type DeliveryChannelKind =
   "mail_reply" | "mail_standalone" | "plugin_cli" | "plugin_mcp" | "file_patch";
 
 export interface DeliveryReview {
+  attachmentNames?: string[];
   pendingSubject?: string;
   channel?: DeliveryChannelKind;
   reviewId: string;

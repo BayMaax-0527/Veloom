@@ -1,0 +1,351 @@
+import type { DatabaseSync } from "node:sqlite";
+import { check, hash } from "../core/Contracts.js";
+import type { LiteCitation } from "./LoomSearch.js";
+
+const tables = [
+  "sources_cursor",
+  "originals",
+  "narrative_facts",
+  "work_items",
+  "agent_turns",
+  "work_cards",
+] as const;
+type Table = (typeof tables)[number];
+type RecordRow = Record<string, number | string | null>;
+type Payload = { [K in Table]: RecordRow[] };
+export interface LiteBackup {
+  format: "veloom.loom-lite.1";
+  data: Payload;
+  digest: string;
+}
+
+function snapshotRow(table: Table, row: RecordRow) {
+  // Restore references, never the live cursor, connector plan, executable grants or scheduled actions.
+  if (table === "sources_cursor") {
+    try {
+      const { physical, fingerprint, cleared, calendar } = JSON.parse(String(row.cursor_token));
+      row.cursor_token = JSON.stringify({ physical, fingerprint, cleared, calendar });
+    } catch {
+      row.cursor_token = "";
+    }
+    row.last_synced_at = 0;
+    row.plan_cache_json = null;
+    row.last_gap_note = "";
+    if (row.collection_state !== "removed") row.collection_state = "restored";
+  }
+  if (table === "originals") {
+    if (row.ingest_status === "pending") row.ingest_status = "processed";
+    const { stamp, mail, taskState, calendar, origin, compacted, question } = JSON.parse(
+      String(row.metadata_json)
+    );
+    // Whitelist addressing information, without exporting transport parameters.
+    const safeMail =
+      mail &&
+      Object.fromEntries(
+        Object.entries(mail).filter(([key]) =>
+          [
+            "message",
+            "replyTo",
+            "recipient",
+            "direct",
+            "sentBySelf",
+            "standalone",
+            "account",
+            "threadRoot",
+            "autoSubmitted",
+          ].includes(key)
+        )
+      );
+    row.metadata_json = JSON.stringify({
+      stamp,
+      mail: safeMail,
+      taskState,
+      calendar,
+      origin,
+      compacted,
+      question,
+    });
+  }
+  if (table === "work_items") {
+    const { paths, sensitive } = JSON.parse(String(row.next_steps_json));
+    row.next_steps_json = JSON.stringify({ paths, sensitive });
+    row.next_check_at = null;
+  }
+  if (table === "agent_turns") row.unread = 0;
+  if (table === "work_cards") {
+    if (row.card_state === "prepared" || row.card_state === "open") row.card_state = "superseded";
+    for (const field of ["facets_json", "initial_snap_json"]) {
+      row[field] = JSON.stringify(JSON.parse(String(row[field])), (key, value) => {
+        if (
+          ["seal", "verified", "dispatch", "nonce", "grant", "ticket", "permit", "deliveryTicket"].includes(
+            key
+          )
+        )
+          return undefined;
+        return value;
+      });
+    }
+  }
+  return row;
+}
+export function backupLite(db: DatabaseSync): LiteBackup {
+  const data = {} as Payload;
+  for (const table of tables) {
+    data[table] = db
+      .prepare("SELECT * FROM " + table + " ORDER BY rowid")
+      .all()
+      .map((row) => snapshotRow(table, row as RecordRow));
+  }
+  return { format: "veloom.loom-lite.1", data, digest: hash(data) };
+}
+
+/** Import history without overwriting local work or carrying live grants into the archive. */
+export function combineHistory(current: LiteBackup, incoming: LiteBackup): LiteBackup {
+  const data = {} as Payload;
+  const ids = {
+    sources_cursor: "source_id",
+    originals: "original_id",
+    narrative_facts: "fact_id",
+    work_items: "work_id",
+    agent_turns: "turn_id",
+    work_cards: "card_id",
+  };
+  for (const records of [current.data, incoming.data])
+    for (const row of [...records.sources_cursor, ...records.originals]) {
+      if (String(row.source_id).startsWith("owner:")) row.source_id = "restored:" + row.source_id;
+    }
+  for (const table of tables) {
+    const id = ids[table];
+    const keep = new Map(current.data[table].map((row) => [row[id], row]));
+    for (const item of incoming.data[table]) {
+      const prior = keep.get(item[id]);
+      if (!prior || (table === "originals" && !prior.external_object && item.external_object))
+        keep.set(item[id], item);
+      if (prior && table === "sources_cursor") {
+        check(
+          prior.domain === item.domain &&
+            prior.category === item.category &&
+            prior.project_scope_id === item.project_scope_id,
+          "备份来源与本机范围冲突"
+        );
+        if (item.access_tier === "local_only") prior.access_tier = "local_only";
+        if (item.collection_state === "restored") prior.collection_state = "restored";
+      }
+    }
+    data[table] = [...keep.values()];
+  }
+  return { format: "veloom.loom-lite.1", data, digest: hash(data) };
+}
+
+export function restoreLite(db: DatabaseSync, snapshot: unknown) {
+  const b = snapshot as LiteBackup;
+  check(b?.format === "veloom.loom-lite.1" && b.data && b.digest === hash(b.data), "备份无效");
+  // Called inside a transaction. Any malformed value rolls back both the replacement and FTS changes.
+  db.exec("PRAGMA defer_foreign_keys=ON");
+  for (const table of tables.toReversed()) db.exec("DELETE FROM " + table);
+  for (const table of tables) {
+    const columns = db.prepare("PRAGMA table_info(" + table + ")").all();
+    check(Array.isArray(b.data[table]), "备份无效");
+    const insert = db.prepare("INSERT INTO " + table + " VALUES(" + columns.map(() => "?").join(",") + ")");
+    for (const raw of b.data[table]) {
+      check(raw && typeof raw === "object" && Object.keys(raw).length === columns.length, "备份无效");
+      const row = snapshotRow(table, { ...raw });
+      const values = columns.map((c) => {
+        const key = String(c.name),
+          v = row[key];
+        check(
+          v === null
+            ? !c.notnull
+            : c.type === "TEXT"
+              ? typeof v === "string"
+              : typeof v === "number" && Number.isFinite(v),
+          "备份无效"
+        );
+        if (key.endsWith("_json") || key === "watch_keywords") {
+          if (typeof v === "string") {
+            const parsed = JSON.parse(v);
+            check(
+              key === "citations_json" || key === "watch_keywords"
+                ? Array.isArray(parsed)
+                : parsed && typeof parsed === "object",
+              "备份无效"
+            );
+          }
+        }
+        return v;
+      });
+      insert.run(...values);
+    }
+  }
+  check(!db.prepare("PRAGMA foreign_key_check").get(), "备份缺少引用");
+  for (const table of ["originals_fts", "facts_fts"]) {
+    db.exec(
+      "INSERT INTO " +
+        table +
+        "(" +
+        table +
+        ") VALUES('rebuild');INSERT INTO " +
+        table +
+        "(" +
+        table +
+        ",rank) VALUES('integrity-check',1)"
+    );
+  }
+}
+
+function refs(row: Record<string, unknown>): LiteCitation[] {
+  return JSON.parse(String(row.citations_json));
+}
+
+// Called only inside the clearing transaction. Incompatible mixed summaries are discarded.
+// Reprocess the surviving originals instead of trying to separate their text by guessing.
+export function clearOriginals(db: DatabaseSync, ids: string[], keepMarker: boolean) {
+  const removed = new Set(ids),
+    facts = new Set<string>(),
+    remaining = new Set<string>();
+  const affected = (refs: LiteCitation[]) =>
+    refs.some((c) => (c.originalId && removed.has(c.originalId)) || (c.factId && facts.has(c.factId)));
+  const remember = (refs: LiteCitation[]) => {
+    for (const c of refs) if (c.originalId && !removed.has(c.originalId)) remaining.add(c.originalId);
+  };
+  const factRows = db
+    .prepare("SELECT fact_id,citations_json FROM narrative_facts")
+    .all()
+    .map((r) => ({ id: String(r.fact_id), refs: refs(r) }));
+  let before = 0;
+  do {
+    before = facts.size;
+    for (const r of factRows)
+      if (!facts.has(r.id) && affected(r.refs)) {
+        remember(r.refs);
+        facts.add(r.id);
+      }
+  } while (facts.size !== before);
+
+  const workIds = new Set<string>(),
+    now = Date.now();
+  const resetManual = db.prepare(
+    "UPDATE work_items SET revision=revision+1, topic_key='', counterparty_id='',counterparty_name='',thread_key='',target_file_path='',progress_note='',next_check_at=NULL,next_steps_json=?,citations_json=?,evidence_orig_id=NULL,updated_at=? WHERE work_id=?"
+  );
+  const manual = new Set<string>();
+  for (const w of db
+    .prepare("SELECT work_id,evidence_orig_id,origin,citations_json,next_steps_json FROM work_items")
+    .all()) {
+    const c = refs(w);
+    if (!affected(c) && !removed.has(String(w.evidence_orig_id))) continue;
+    const id = String(w.work_id);
+    workIds.add(id);
+    remember(c);
+    if (w.origin === "manual") {
+      manual.add(id);
+      const { paths } = JSON.parse(String(w.next_steps_json));
+      resetManual.run(JSON.stringify({ paths }), JSON.stringify(c.filter((r) => !affected([r]))), now, id);
+    }
+  }
+  const cardIds = new Set<string>(),
+    turnIds = new Set<string>();
+  for (const c of db.prepare("SELECT card_id,turn_id,work_id,citations_json FROM work_cards").all()) {
+    const links = refs(c);
+    if (!affected(links) && !workIds.has(String(c.work_id))) continue;
+    remember(links);
+    cardIds.add(String(c.card_id));
+    if (c.turn_id) turnIds.add(String(c.turn_id));
+  }
+  const detach = db.prepare("UPDATE agent_turns SET focused_card_id=NULL WHERE turn_id=?");
+  for (const t of db.prepare("SELECT turn_id,focused_card_id,citations_json,role FROM agent_turns").all()) {
+    const links = refs(t);
+    if (!affected(links)) {
+      if (!cardIds.has(String(t.focused_card_id))) continue;
+      if (t.role === "user") {
+        detach.run(t.turn_id);
+        continue;
+      }
+    }
+    remember(links);
+    turnIds.add(String(t.turn_id));
+  }
+  db.prepare("DELETE FROM work_cards WHERE card_id IN (SELECT value FROM json_each(?))").run(
+    JSON.stringify([...cardIds])
+  );
+  db.prepare("DELETE FROM agent_turns WHERE turn_id IN (SELECT value FROM json_each(?))").run(
+    JSON.stringify([...turnIds])
+  );
+  db.prepare("DELETE FROM work_items WHERE work_id IN (SELECT value FROM json_each(?))").run(
+    JSON.stringify([...workIds].filter((id) => !manual.has(id)))
+  );
+  db.prepare("DELETE FROM narrative_facts WHERE fact_id IN (SELECT value FROM json_each(?))").run(
+    JSON.stringify([...facts])
+  );
+  db.prepare(
+    "UPDATE originals SET ingest_status='pending' WHERE original_id IN (SELECT value FROM json_each(?)) AND active=1 AND ingest_status='processed' AND source_id IN (SELECT source_id FROM sources_cursor WHERE collection_state='active')"
+  ).run(JSON.stringify([...remaining]));
+  if (keepMarker) {
+    db.prepare(
+      `UPDATE originals SET external_object='',version_stamp='',origin_class='system',channel_kind='human',actor_id='',actor_name='',recipient_scope='',thread_key='',title='',locator='',raw_text='',metadata_json='{}',est_tokens=0,fast_wake=0,ingest_status='system_ignored',occurred_at=0,observed_at=0,active=0 WHERE original_id IN (SELECT value FROM json_each(?))`
+    ).run(JSON.stringify(ids));
+  } else
+    db.prepare("DELETE FROM originals WHERE original_id IN (SELECT value FROM json_each(?))").run(
+      JSON.stringify(ids)
+    );
+}
+
+const day = 86400000;
+export function storageUsage(db: DatabaseSync) {
+  const n = (sql: string) => Number(db.prepare(sql).get()?.n ?? 0);
+  const live = n("SELECT page_count*page_size AS n FROM pragma_page_count,pragma_page_size");
+  let indexBytes: number | undefined;
+  try {
+    indexBytes = n(
+      "SELECT sum(pgsize) AS n FROM dbstat WHERE name GLOB 'originals_fts*' OR name GLOB 'facts_fts*'"
+    );
+  } catch {
+    // Some host SQLite builds omit the optional dbstat virtual table. Do not report a guessed value.
+  }
+  return {
+    databaseBytes: live,
+    indexBytes,
+    rawBytes: n("SELECT sum(octet_length(raw_text)) AS n FROM originals"),
+    messageBytes: n("SELECT sum(octet_length(content_md)) AS n FROM agent_turns"),
+    snapshotBytes: n("SELECT sum(octet_length(initial_snap_json)) AS n FROM work_cards"),
+  };
+}
+
+export function pruneLite(db: DatabaseSync, now: number) {
+  const cold = now - 180 * day;
+  const stale = db
+    .prepare(`SELECT fact_id FROM narrative_facts AS f WHERE fact_kind='hypothesis' AND basis_kind!='owner' AND created_at<=?
+    AND NOT EXISTS(SELECT 1 FROM narrative_facts nf,json_each(nf.citations_json) j WHERE json_extract(j.value,'$.factId')=f.fact_id)
+    AND NOT EXISTS(SELECT 1 FROM work_items w WHERE w.domain=f.domain AND w.progress_state NOT IN ('done','cancelled') AND
+      (w.topic_key=f.topic_key AND w.topic_key<>'' OR EXISTS (SELECT 1 FROM json_each(w.citations_json) WHERE json_extract(value,'$.factId')=f.fact_id)))
+    AND NOT EXISTS (SELECT 1 FROM json_each(f.citations_json) j JOIN originals o ON o.original_id=json_extract(j.value,'$.originalId') WHERE o.observed_at>?)
+    LIMIT 256`)
+    .all(now - 90 * day, now - 90 * day);
+  if (stale.length) {
+    const staleIds = JSON.stringify(stale.map((r) => r.fact_id));
+    const links =
+      "EXISTS (SELECT 1 FROM json_each(citations_json) WHERE json_extract(value,'$.factId') IN (SELECT value FROM json_each(?)))";
+    db.prepare("DELETE FROM agent_turns WHERE role='assistant_proactive' AND " + links).run(staleIds);
+    db.prepare("DELETE FROM work_cards WHERE work_id IS NULL AND " + links).run(staleIds);
+    db.prepare("DELETE FROM narrative_facts WHERE fact_id IN (SELECT value FROM json_each(?))").run(staleIds);
+  }
+  // Cold, independently re-readable evidence can be compacted. Never truncate an active citation.
+  db.prepare(`WITH cold AS (SELECT o.original_id,octet_length(o.raw_text) AS bytes,o.observed_at FROM originals o JOIN sources_cursor s USING(source_id)
+   WHERE s.category IN ('mail','sent','workspace','calendar','cli','mcp') AND s.collection_state='active' AND o.observed_at<?
+   AND o.origin_class NOT IN ('owner','system') AND o.ingest_status!='pending' AND length(o.raw_text)>420
+   AND o.original_id NOT IN (SELECT evidence_orig_id FROM work_items WHERE evidence_orig_id IS NOT NULL)
+   AND o.original_id NOT IN (
+     SELECT json_extract(value,'$.originalId') FROM (
+       SELECT citations_json FROM narrative_facts UNION ALL SELECT citations_json FROM work_items
+       UNION ALL SELECT citations_json FROM agent_turns UNION ALL SELECT citations_json FROM work_cards
+     ),json_each(citations_json) WHERE json_type(value,'$.originalId')='text'
+   ) ORDER BY o.observed_at LIMIT 256),
+   batch AS (SELECT original_id, sum(bytes) OVER(ORDER BY observed_at,original_id)-bytes AS processed FROM cold)
+   UPDATE originals SET raw_text=substr(raw_text,1,420),metadata_json=json_set(metadata_json,'$.compacted',json('true'))
+   WHERE original_id IN (SELECT original_id FROM batch WHERE processed<4194304)`).run(cold);
+  db.prepare(
+    "UPDATE work_cards SET initial_snap_json='{}' WHERE updated_at<? AND card_state IN ('handled','superseded','dismissed') AND initial_snap_json<>'{}'"
+  ).run(cold);
+  db.prepare(
+    "DELETE FROM agent_turns WHERE role='assistant_proactive' AND unread=0 AND created_at<? AND citations_json='[]' AND NOT EXISTS (SELECT 1 FROM work_cards WHERE work_cards.turn_id=agent_turns.turn_id)"
+  ).run(cold);
+}

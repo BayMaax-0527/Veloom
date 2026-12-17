@@ -1,6 +1,18 @@
 # 脉络（Context Loom）设计、定型与治理总纲
 
-> **文档定位**：本文件是 Veloom「脉络」子系统的唯一权威设计与定型文档（2026-12-16 升级为 LLM-Native 两阶段管线）。
+## 当前实现
+
+自 2026 年 12 月 17 日起，脉络采用[主动式轻量脉络 v2](LoomProactiveArchitecture.md)。独立的「智能体」入口承载动态、未完成工作与等待回复。原件直接支撑事实、工作及产物。通过对话核查记忆，在右栏更正或撤销。普通项目和定时任务仅按各自权限调用工具。
+
+- [理解与准备](../packages/context-loom/src/lite/LoomUnderstand.ts)按授权域分批处理。模型判断业务含义，宿主复核原件、时间、版本、引用和交付条件。
+- [桌面宿主](../apps/desktop/src/LiteAssistant.ts)在 `loom-core/loom-lite.sqlite` 保存六张业务表和两张全文索引。回执与防重记录独立保存在 `actions.sqlite`。
+- `state.sqlite` 保留范围配置、事件、旧手记、历史材料和旧交付记录。启动时接管本人手记，停止旧预约并保留不确定回执。原百科内容保留在旧库，未自动作为新事实导入。主动恢复后历史仅供本机查阅，重新授权才可恢复采集。恢复不重新签发动作。
+- 本地验证见 [智能体](../scripts/LiteAgentRegression.test.ts)、[存储](../scripts/LiteStorageRegression.test.ts)、[来源](../scripts/LiteSourcesRegression.test.ts)、[交付](../scripts/LiteDeliveryRegression.test.ts)及[显式在线对照](../scripts/loom-eval/LiteAcceptance.ts)。
+
+## 历史方案（截至 2026 年 12 月 16 日）
+
+以下保留前版设计与 50 项原始决定，供历史数据、迁移与回归核对。涉及记忆文档、星图、待办页面和运行顺序的描述已由上述 v2 方案取代。
+
 > 本文完整整合了脉络核心重构的 **50 项讨论定型（01–50）**、**三项补充定稿**、**架构安全与受控交付不变式**、**多引擎与连接器真实可用架构**以及 **2026-12-16 LLM-Native 轻量化重构**（退役 26 个脆弱的中文启发式正则/逐句重算中间层模块，由 `NativeSynthesis` + `NativeReasoning` + `NativeStore` + `NativeAnchor` 两阶段管线承接语义归纳与跨篇推演，外围所有只读采集、版本历史、人工编辑保护与受控交付防线保持 100% 确定性执行）。
 
 ---

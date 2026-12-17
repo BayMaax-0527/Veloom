@@ -31,6 +31,7 @@ import {
 } from "./AppTypes.js";
 
 export interface UseAppNavigationParams {
+  agent?: Pick<import("./UseProactiveAgent.js").AgentController, "selection" | "focus" | "setFilter">;
   navTab: AppNavTab;
   selectTab: React.Dispatch<React.SetStateAction<AppNavTab>>;
   projects: ProjectRecord[];
@@ -401,6 +402,11 @@ export function useAppNavigation(params: UseAppNavigationParams) {
       if (displayedTab.current === "todo" && !(await saveTodoBeforeLeaving())) return false;
       if (displayedTab.current === "loom" && !(await saveLoomBeforeLeaving())) return false;
     }
+    if (tab === "todo" && params.agent) {
+      tab = "loom";
+      params.agent.setFilter("owner_todo");
+      params.agent.focus();
+    }
     if (tab === displayedTab.current) return true;
     recordVisit();
     if (tab === "space") setVisitedSpace(true);
@@ -690,8 +696,9 @@ export function useAppNavigation(params: UseAppNavigationParams) {
     setQuickOpen(true);
   }
 
-  const rightbarVisible = navTab === "chat" && showRightPane;
-  const quickAvailable = navTab !== "chat";
+  const agentPage = navTab === "loom" || navTab === "todo";
+  const rightbarVisible = agentPage ? !!params.agent?.selection : navTab === "chat" && showRightPane;
+  const quickAvailable = navTab !== "chat" && !agentPage;
   const quickVisible = quickAvailable && quickOpen;
   const quickTranscriptActive = quickVisible && (quickShowTranscript || quickPinned);
   const columns = workspaceColumns(
@@ -724,9 +731,10 @@ export function useAppNavigation(params: UseAppNavigationParams) {
         if (next <= COLLAPSE_WIDTH) {
           setRightFullscreen(false);
           if (quickDocked) setQuickOpen(false);
+          else if (agentPage) params.agent?.focus();
           else setShowRightPane(false);
         } else {
-          if (!quickDocked) setShowRightPane(true);
+          if (!quickDocked && !agentPage) setShowRightPane(true);
           setRightFullscreen(false);
           setRightPreference(Math.min(columns.rightMax, Math.max(240, next)));
         }

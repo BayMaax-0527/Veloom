@@ -417,7 +417,7 @@ function isPulseBacklogContinuation(run: CoreProgress): boolean {
 
 export function settlePulse(
   db: CoreDatabase,
-  grant: Grant,
+  grant: Pick<Grant, "trigger" | "focus" | "pulseCursor">,
   run: CoreProgress,
   now: number,
   processed?: ReadonlySet<string>

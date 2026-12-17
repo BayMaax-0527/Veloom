@@ -1,3 +1,5 @@
+import type { LoomLiteDb } from "@veloom/context-loom/lite/LoomLiteDb";
+import { clearLiteScope, clearLiteImpact, syncLiteSources } from "./LiteSourcesScope.js";
 import { dialog, shell } from "electron";
 import { mkdtemp } from "node:fs/promises";
 import { join } from "node:path";
@@ -86,6 +88,7 @@ export function withoutSource(options: CoreOptions, id: string, bindings?: Bindi
       break;
     case "capture":
       next.captures = false;
+      delete next.captureAttachments;
       break;
     case "cli":
     case "mcp":
@@ -104,7 +107,8 @@ export async function removeSource(
   access: Access,
   source: string,
   revision: number,
-  stop: () => Promise<void>
+  stop: () => Promise<void>,
+  store?: LoomLiteDb
 ) {
   const win = rt.mainWindow;
   check(
@@ -116,6 +120,12 @@ export async function removeSource(
     source,
     access.auth.bindings
   );
+  const binding = requireItem(
+    access.auth.bindings.find((b) => b.source === source),
+    "该来源尚未授权"
+  );
+  if (store) syncLiteSources(store, access);
+  const before = store ? clearLiteImpact(store, binding) : undefined;
   const impact = await client.call("impact", sources, revision);
   const { library } = impact;
   const answer = await dialog.showMessageBox(win, {
@@ -123,15 +133,20 @@ export async function removeSource(
     message: "清除这些来源在脉络中的记录？",
     detail: [
       labels.join("、"),
-      "将移除 " +
-        impact.originals +
-        " 条原件摘录、" +
-        impact.notes +
-        " 条记忆和 " +
-        impact.matters +
-        " 个事项的 " +
-        impact.versions +
-        " 个相关版本。",
+      before &&
+        "将清除智能体中的 " +
+          before.count +
+          " 条来源记录及仅依赖这些记录的内容。保留其他独立依据和本人手改。清除后仅能通过先前备份恢复。",
+      (!before || impact.originals || impact.matters || impact.notes) &&
+        "将移除 " +
+          impact.originals +
+          " 条原件摘录、" +
+          impact.notes +
+          " 条记忆和 " +
+          impact.matters +
+          " 个事项的 " +
+          impact.versions +
+          " 个相关版本。",
       library.versions &&
         "将核对 " +
           library.documents +
@@ -139,7 +154,10 @@ export async function removeSource(
           library.versions +
           " 个版本，保留由其他来源独立支持的段落及手改。混合结论和无法独立核对的批注会移除。",
       "清除范围包括同一来源的其他名称。重新选择来源也不会重新导入已清除的旧记录。",
-      "清除前会将当前可读资料存入系统废纸篓内的独立数据库。其余来源下次更新时重新整理。",
+      (!before || impact.originals || impact.matters || impact.notes || library.versions) &&
+        (before
+          ? "仅旧版脉络可读记录将另存至系统废纸篓。"
+          : "清除前会将当前可读资料存入系统废纸篓内的独立数据库。其余来源下次更新时重新整理。"),
       impact.withheld &&
         "有 " + impact.withheld + " 个事项版本已撤权或尚未解锁，无法复制，清除后无法从废纸篓找回。",
       library.withheld.versions &&
@@ -184,7 +202,10 @@ export async function removeSource(
       !rt.isQuitting,
     "授权或窗口已改变，请重新核对"
   );
+  if (store && before)
+    check(clearLiteImpact(store, binding).seal === before.seal, "确认期间来源内容已变化，请重新核对");
   await client.call("forget", remaining.auth, impact);
+  if (store) clearLiteScope(store, binding);
   return { cleared: true, matters: impact.matters };
 }
 
@@ -194,7 +215,8 @@ export async function allowClearedSource(
   access: Access,
   source: string,
   revision: number,
-  stop: () => Promise<void>
+  stop: () => Promise<void>,
+  store?: LoomLiteDb
 ): Promise<{ reset: boolean }> {
   const win = rt.mainWindow;
   check(
@@ -222,5 +244,6 @@ export async function allowClearedSource(
   check(!win.isDestroyed() && !rt.isQuitting && rt.mainWindow === win, "窗口已改变");
   await stop();
   await client.call("resetClear", source, revision);
+  if (store) clearLiteScope(store, binding, true);
   return { reset: true };
 }

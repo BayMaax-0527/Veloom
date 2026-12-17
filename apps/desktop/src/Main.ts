@@ -252,6 +252,12 @@ async function openInteractive() {
               const projects = await window.veloom.projects.list();
               const prefs = await window.veloom.settings.getPreferences();
               const budget = await window.veloom.settings.getBudgetStatus();
+              const lite = window.veloom.loom2.core.lite;
+              const created = await lite({op:"create",requestId:"smoke",title:"核对采购表"});
+              const manual = created.work.find(w => w.title==="核对采购表");
+              await lite({op:"update",workId:manual.id,revision:manual.revision,progress:"done"});
+              const updated = await lite({op:"view"});
+              const ipcAgentOk = updated.work.some(w => w.id === manual.id && w.progress==="done" && w.revision===manual.revision+1);
               const segProbe = document.createElement("button");
               segProbe.className = "vl-segmented-tab";
               segProbe.textContent = "Probe";
@@ -298,7 +304,7 @@ async function openInteractive() {
                 rootMounted: rootChildren > 0,
                 rootChildren,
                 sandboxIsolated,
-                ipcProjectsOk: Array.isArray(projects),
+                ipcProjectsOk: Array.isArray(projects),ipcAgentOk,
                 ipcPreferencesOk: Boolean(prefs && typeof prefs.theme === "string"),
                 ipcBudgetOk: Boolean(budget && typeof budget.dailyExceeded === "boolean"),
                 cssCascadeValid,

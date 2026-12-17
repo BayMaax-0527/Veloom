@@ -57,14 +57,6 @@ function SceneShellAndChat() {
         pluginsNavView={{ kind: "marketplace" }}
         installedPluginEntries={[]}
         marketplaceCatalog={null}
-        loomSubView="docs"
-        loom2Snapshot={null}
-        loomSelectedDocId={null}
-        todoSelectedTitle={null}
-        todoCreating={false}
-        pendingTodoCount={3}
-        onReturnTodoList={noop}
-        onReturnLoomHome={noop}
         onToggleSidebar={noop}
         onTravel={noop}
         onBrowseSpaceBreadcrumb={noop}
@@ -81,10 +73,7 @@ function SceneShellAndChat() {
               <span className="vl-sidebar-nav-badge">3</span>
             </button>
             <button type="button" className="vl-sidebar-nav-item">
-              <span className="vl-sidebar-nav-label">待办</span>
-            </button>
-            <button type="button" className="vl-sidebar-nav-item">
-              <span className="vl-sidebar-nav-label">脉络</span>
+              <span className="vl-sidebar-nav-label">智能体</span>
             </button>
             <button type="button" className="vl-sidebar-nav-item">
               <span className="vl-sidebar-nav-label">定时任务</span>

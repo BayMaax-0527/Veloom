@@ -25,16 +25,16 @@ export interface BuildTitlebarBreadcrumbsInput {
   pluginsNavView: PluginsNavView;
   installedPluginEntries: ReadonlyArray<Pick<InstalledPluginEntry, "key" | "displayName">>;
   marketplaceCatalog: Pick<MarketplaceCatalogResponse, "items"> | null;
-  loomSubView: LoomSubView;
-  loom2Snapshot:
+  loomSubView?: LoomSubView;
+  loom2Snapshot?:
     | (Pick<LoomWorkspaceSnapshot, "docs"> & Partial<Pick<LoomWorkspaceSnapshot, "libraryCards" | "matters">>)
     | null;
-  loomSelectedDocId: string | null;
-  todoSelectedTitle: string | null;
-  todoCreating: boolean;
+  loomSelectedDocId?: string | null;
+  todoSelectedTitle?: string | null;
+  todoCreating?: boolean;
   onBrowseSpaceBreadcrumb: (path: string, category?: SpaceCategory) => void;
-  onReturnTodoList: () => void;
-  onReturnLoomHome: () => void;
+  onReturnTodoList?: () => void;
+  onReturnLoomHome?: () => void;
   onOpenPluginHome: () => void;
 }
 

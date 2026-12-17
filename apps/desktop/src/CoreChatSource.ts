@@ -49,6 +49,8 @@ export async function* readChat(
     const items: Original[] = [];
     const unchanged: string[] = [];
     for (const row of rows) {
+      // A copied turn belongs to the original session. A fork cannot reauthorize it.
+      if (row.origin) continue;
       const pureText = extractPureUserChatTextForLoom(row.content);
       if (!pureText.trim()) continue;
       if (pureText.length > 256000) {
@@ -66,7 +68,7 @@ export async function* readChat(
           actor: "本人输入，未经事实核验",
           title: "本人对话记录",
           locator: "本人对话 · " + row.at,
-          origin: key("chat", row.origin || row.id),
+          origin: key("chat", row.id),
           text: pureText,
         });
     }

@@ -312,8 +312,8 @@ export function useChatActions(params: UseChatActionsParams) {
       if (!next) forgetHint();
       setSessionToast(
         next
-          ? "可用 @ 选择脉络资料，也可采纳相关段落。只有选中的内容会随消息发给模型。"
-          : "已关闭脉络候选和段落引用，手工添加的文档仍保留。"
+          ? "当前模型可按需查询本项目获准的记忆和工作进展。"
+          : "已关闭本对话的脉络查询，手动添加的文档仍保留。"
       );
       return true;
     } catch (reason) {

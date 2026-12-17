@@ -72,6 +72,7 @@ import { runApiAutoSessionTitleTask } from "./SessionAutoTitle.js";
 import { sendAppNavigate } from "./MainWindow.js";
 import { compactSessionHistory } from "./SettingsSystemIpc.js";
 import { apiTurnEvents } from "./TurnEvents.js";
+import { scopedTools } from "./LiteTools.js";
 import { buildApiWorkspaceToolset } from "./WorkspaceTools.js";
 
 export interface RetryTurn {
@@ -329,6 +330,7 @@ async function executeReservedChatTurn(
           mcpSignal: rt.extensionConnections.signal,
           projectRoot: project.path,
           projectName: project.name,
+          loom: sess.loomReferenceEnabled ? scopedTools(rt, project.id, sessionId, signal) : undefined,
           authorizedLocalPaths: sessionAuthorizedPaths,
           dataDir: rt.dataDir,
           canvasFile: projectCanvasFile(rt.canvasRuntimeDir, project.path),

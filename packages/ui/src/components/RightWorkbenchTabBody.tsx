@@ -1,11 +1,10 @@
-import {
-  GLOBAL_LOOM_ID,
-  type CanvasDraftRecord,
-  type FileEntry,
-  type LoomActionItem,
-  type LoomDocSummaryCard,
-  type PromptAttachment,
-  type SearchLocation,
+import type {
+  CanvasDraftRecord,
+  FileEntry,
+  LoomActionItem,
+  LoomDocSummaryCard,
+  PromptAttachment,
+  SearchLocation,
 } from "../../../shared/src/Types.js";
 import type { DocumentAiStatus } from "./DocumentAiStatusCapsule.js";
 import { DocumentPreviewTab } from "./DocumentPreviewTab.js";
@@ -16,13 +15,13 @@ import { RightBrowserTab } from "./RightBrowserTab.js";
 import { RightChangesTab } from "./RightChangesTab.js";
 import { RightContentCatalog } from "./RightContentCatalog.js";
 import type { LoomCatalog, OpenLoomItem } from "./LoomCatalog.js";
-import { RightLoomV2ActionTab, RightLoomV2DocTab } from "./RightLoomV2Tab.js";
 import { ArtifactPreviewTab, LoomNoteRightTab } from "./RightWorkbenchArtifacts.js";
 import { RightWorkbenchGuide } from "./RightWorkbenchGuide.js";
 import { buildFileEntryFromPath, type RightTabItem } from "./RightWorkbenchTypes.js";
 import { WorkspaceFileTree } from "./WorkspaceFileTree.js";
 
 interface RightWorkbenchTabBodyProps {
+  hidden?: boolean;
   tabs: RightTabItem[];
   activeTabId: string;
   visible: boolean;
@@ -78,6 +77,7 @@ interface RightWorkbenchTabBodyProps {
 }
 
 export function RightWorkbenchTabBody({
+  hidden,
   tabs,
   activeTabId,
   visible,
@@ -122,7 +122,7 @@ export function RightWorkbenchTabBody({
   onRegisterActiveTabSendAction,
 }: RightWorkbenchTabBodyProps) {
   return (
-    <div className="rp-body">
+    <div className="rp-body" style={hidden ? { display: "none" } : undefined}>
       {tabs.map((tab) => {
         const isTabActive = visible && activeTabId === tab.id;
 
@@ -254,53 +254,7 @@ export function RightWorkbenchTabBody({
           );
         }
 
-        if (tab.kind === "loom2_doc") {
-          return (
-            <RightLoomV2DocTab
-              key={tab.id}
-              projectId={projectId ?? GLOBAL_LOOM_ID}
-              projectRoot={projectRoot}
-              docId={tab.docId}
-              anchor={tab.anchor}
-              anchorSeq={tab.anchorSeq}
-              catalog={loomCatalog}
-              fallbackTitle={tab.title}
-              active={isTabActive}
-              onDirtyChange={(dirty) => onSetTabDirty(tab.id, dirty)}
-              onSaved={onRefreshLoom2}
-              onOpenInLoomMain={onOpenLoom2DocInMain}
-              onOpenCatalog={() => onOpenCatalog()}
-              onOpenLocalFile={(filePath) => {
-                if (projectRoot) {
-                  onOpenFile(buildFileEntryFromPath(filePath, projectRoot), "preview", false);
-                }
-              }}
-              onOpenWebUrl={(url) => onOpenBrowser(url)}
-              onRegisterSendAction={isTabActive ? onRegisterActiveTabSendAction : undefined}
-              onSendDocPromptToChat={onAskAiForSelection}
-            />
-          );
-        }
-
-        if (tab.kind === "loom2_action") {
-          const matchedAction = loom2Actions.find((a) => a.actionId === tab.actionId) ?? null;
-          return (
-            <RightLoomV2ActionTab
-              key={tab.id}
-              action={matchedAction}
-              catalog={loomCatalog}
-              fallbackTitle={tab.title}
-              active={isTabActive}
-              onOpenInTodoMain={onOpenTodoActionInMain}
-              onOpenLoomDoc={(docId, title) => {
-                const found = loom2Docs.find((d) => d.docId === docId);
-                onOpenLoom2Doc(docId, found?.title || title);
-              }}
-              onRegisterSendAction={isTabActive ? onRegisterActiveTabSendAction : undefined}
-              onSendActionPromptToChat={onAskAiForSelection}
-            />
-          );
-        }
+        if (tab.kind === "loom2_doc" || tab.kind === "loom2_action") return null;
 
         if (tab.kind === "artifact") {
           return (

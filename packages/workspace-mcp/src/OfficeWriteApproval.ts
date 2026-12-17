@@ -1,3 +1,4 @@
+import type { LoomToolCall } from "@veloom/shared/LoomTools";
 import { randomUUID } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { createServer, request } from "node:http";
@@ -17,7 +18,8 @@ export const OFFICE_TOOL_NAMES = [
 /** Interactive workspace subprocesses ask the owning desktop session about the resolved output. */
 export async function openOfficeWriteApproval(
   approve: (path: string, signal: AbortSignal) => Promise<boolean>,
-  onWritten?: (path: string) => void
+  onWritten?: (path: string) => void,
+  loom?: LoomToolCall
 ) {
   const privateDir = process.platform === "win32" ? null : await mkdtemp(join(tmpdir(), "vl-office-"));
   const endpoint = privateDir
@@ -25,6 +27,24 @@ export async function openOfficeWriteApproval(
     : "\\\\.\\pipe\\veloom-office-" + randomUUID();
   const lifecycle = new AbortController();
   const server = createServer(async (req, res) => {
+    if (req.url === "/loom" && req.method === "POST" && loom) {
+      try {
+        const input = JSON.parse(decodeURIComponent(String(req.headers["x-veloom-query"])));
+        if (
+          lifecycle.signal.aborted ||
+          typeof input.name !== "string" ||
+          typeof input.query !== "string" ||
+          input.query.length > 500
+        )
+          throw new Error();
+        const answer = await loom(input.name, input.query);
+        if (lifecycle.signal.aborted) throw new Error();
+        res.writeHead(200, { "content-type": "application/json;charset=utf-8" }).end(JSON.stringify(answer));
+      } catch {
+        res.writeHead(403).end();
+      }
+      return;
+    }
     const writtenHeader = req.headers["x-veloom-written"];
     if (req.method === "POST" && typeof writtenHeader === "string") {
       try {
@@ -75,6 +95,44 @@ export async function openOfficeWriteApproval(
   }
 }
 
+export function queryDesktopLoom(endpoint: string, name: string, query: string) {
+  return new Promise<string>((resolve, reject) => {
+    const denied = () => reject(new Error("当前会话未获准使用这些脉络材料"));
+    const req = request(
+      {
+        socketPath: endpoint,
+        path: "/loom",
+        method: "POST",
+        agent: false,
+        headers: { "x-veloom-query": encodeURIComponent(JSON.stringify({ name, query })) },
+      },
+      (res) => {
+        if (res.statusCode !== 200) {
+          res.resume();
+          denied();
+          return;
+        }
+        let value = "";
+        res.setEncoding("utf8");
+        res.on("data", (part) => {
+          value += part;
+          if (value.length > 96000) res.destroy();
+        });
+        res.once("error", denied);
+        res.once("aborted", denied);
+        res.once("end", () => {
+          try {
+            resolve(JSON.parse(value));
+          } catch {
+            denied();
+          }
+        });
+      }
+    );
+    req.once("error", denied);
+    req.end();
+  });
+}
 export function requestOfficeWriteApproval(endpoint: string, path: string): Promise<boolean> {
   return new Promise((resolve) => {
     const req = request(

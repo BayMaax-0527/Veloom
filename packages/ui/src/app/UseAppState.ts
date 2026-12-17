@@ -28,6 +28,7 @@ import {
   useProjectDraftState,
   useWorkspaceSessionSync,
 } from "./UseAppRestoreSync.js";
+import { useProactiveAgent } from "./UseProactiveAgent.js";
 import { useChatActions } from "./UseChatActions.js";
 import { useChatSessionMemory, useChatText } from "./UseChatSessionMemory.js";
 import { useChatScroll } from "./UseChatScroll.js";
@@ -41,7 +42,10 @@ import { useWorkspaceBootstrap } from "./UseWorkspaceBootstrap.js";
 import { loadPersistedWorkspace } from "./WorkspaceSessionStorage.js";
 
 export function useAppState() {
-  const [navTab, selectTab] = useState<AppNavTab>(() => loadPersistedWorkspace().navTab ?? "chat");
+  const [navTab, selectTab] = useState<AppNavTab>(() => {
+    const saved = loadPersistedWorkspace().navTab;
+    return saved === "todo" ? "loom" : (saved ?? "chat");
+  });
   const overlays = useOverlayModals();
   const prefs = useAppPreferences({
     onTogglePalette: overlays.togglePalette,
@@ -221,7 +225,9 @@ export function useAppState() {
     hasNativeCompactCommand,
   } = stream;
 
+  const agent = useProactiveAgent(navTab === "loom" || navTab === "todo", loom.loom2RefreshSignal);
   const nav = useAppNavigation({
+    agent,
     navTab,
     selectTab,
     projects,
@@ -463,7 +469,7 @@ export function useAppState() {
     setInboxRequest: overlays.setInboxRequest,
     setLoomSubView: loom.setLoomSubView,
     setSelectedTodoActionId: loom.setSelectedTodoActionId,
-    focusTodoAction: loom.focusTodoAction,
+    focusTodoAction: agent.focusWork,
     setTodoFilter: loom.setTodoFilter,
     rightTabsByProject: rightPane.rightTabsByProject,
     spacesByProject: nav.spacesByProject,
@@ -550,6 +556,7 @@ export function useAppState() {
   } = overlays;
 
   return {
+    agent,
     navTab,
     ...publicOverlays,
     prefs,

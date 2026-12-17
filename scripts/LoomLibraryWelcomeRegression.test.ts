@@ -126,7 +126,7 @@ test("Readable paused and partial sources stay local. Stale scope, version, sens
 });
 
 test(
-  "New chat opens the visible document and rechecks each explicit, removable citation in the original draft",
+  "Project welcome never imports proactive cards or history. Existing draft citations remain removable, session-bound and version-checked",
   desktopOptions,
   async (t) => {
     const { state, doc } = sample();
@@ -138,7 +138,7 @@ test(
     import { createRoot } from "react-dom/client";
     import { ChatWelcomeHero } from "./packages/ui/src/components/ChatWelcomeHero";
     import { ComposerAttachmentRail } from "./packages/ui/src/components/ChatAttachments";
-    import { FloatingToastViewport } from "./packages/ui/src/components/FloatingToast";
+    import { verifiedWelcomeReference } from "./packages/ui/src/components/ChatWelcomeLaunchpadModel";
     import { toSnapshot } from "./packages/ui/src/components/CoreOverview";
     import { addReference } from "./packages/ui/src/app/AppTypes";
     import { useMatterDrafts } from "./packages/ui/src/app/UseMatterDrafts";
@@ -159,94 +159,73 @@ test(
       button.click();
       await tick();
     }
-    let live = structuredClone(state), snapshot = toSnapshot(state), current = "a";
-    let selected, prompt, inserts = 0, refreshes = 0, reads = 0, release, blocked = false;
-    const activeSessionRef = { current }, displayedProjectId = { current: "p" };
-    const dest = {};
-    const nav = { displayedProjectId, setNavTab: async tab => { dest.tab = tab; return true; } };
+    const row = ${JSON.stringify(rows(state)[0])};
+    let snapshot = toSnapshot(state), current = "a", reads = 0, inserts = 0;
+    let selected, prompt, attach;
+    const activeSessionRef = { current };
     window.veloom = {
       extensions: { listMailAccounts: async () => [] },
-      loom2: { core: { overview: async () => {
-        reads++;
-        if (!live) throw Error("offline");
-        if (blocked) await new Promise(resolve => { release = resolve; });
-        return live;
-      } } }
+      loom2: { core: { overview: async () => { reads++; return state; } } }
     };
     function Host() {
       const drafts = useMatterDrafts("p", current, snapshot);
       selected = drafts.attachments;
       prompt = drafts.suggestion;
+      attach = () => {
+        const ref = verifiedWelcomeReference(row, state);
+        if (ref) drafts.setAttachments(list => addReference(list, ref), row.chatPrompt);
+      };
       const app = {
-        activeProjectId: "p", activeSessionId: current, activeSessionRef, nav, input: prompt || "", stream: {}, ext: {},
-        loom: {
-          loom2Snapshot: snapshot, loom2Actions: [],
-          setLoomDocRoleFilter: value => { dest.role = value; }, setLoomDocSearchQuery: value => { dest.query = value; },
-          setLoomSubView: value => { dest.view = value; }, setLoomDocReturnTarget: value => { dest.back = value; },
-          setLoomSelectedDocId: value => { dest.doc = value; }, setLoomHighlightedAnchorId: value => { dest.anchor = value; },
-          refreshLoom2State: async () => { refreshes++; },
-        },
-        insertChatPrompt: (text, ref) => {
-          inserts++;
-          drafts.setAttachments(list => addReference(list, ref), text);
-        }
+        activeProjectId: "p", activeSessionId: current, activeSessionRef,
+        nav: {}, input: prompt || "", stream: {}, ext: {},
+        loom: { loom2Snapshot: snapshot, loom2Actions: [{ title: "跨域待办", id: "other" }] },
+        insertChatPrompt: () => { inserts++; }
       };
       const rail = <ComposerAttachmentRail attachments={selected} onRemove={() => drafts.setAttachments([])}/>;
-      return <><ChatWelcomeHero app={app} composerSlot={rail} onOpenAuthTarget={()=>{}}/><FloatingToastViewport scope="app"/></>;
+      return <ChatWelcomeHero app={app} composerSlot={rail} onOpenAuthTarget={()=>{}}/>;
     }
     async function render() { activeSessionRef.current = current; root.render(<Host/>); await tick(); }
     window.exercise = async () => {
       await render();
-      const title = find(".vl-welcome-row-title").innerText;
-      const initialClean = !selected.length && !reads && !document.body.innerText.includes("旧判断");
-      await click(".vl-welcome-card-head");
-      const openedList = { ...dest };
-      await click(".vl-welcome-row");
-      const openedDoc = { ...dest };
-      const ask = ".vl-welcome-row-ask";
-      await click(ask);
+      const hidden = () => !find(".vl-welcome-card") && !find(".vl-welcome-row-ask")
+        && !["住宿", "旧判断", "跨域待办"].some(word => document.body.innerText.includes(word));
+      const initialClean = !selected.length && !prompt && hidden();
+      attach(); await tick();
       const attached = selected[0], generic = !!prompt && !prompt.includes("住宿");
+      current = "b"; await render();
+      const isolated = !selected.length && !prompt && hidden();
+      current = "a"; await render();
       await click('[aria-label^="移除脉络引用"]');
       const removed = !selected.length && !prompt;
+      attach(); await tick();
+      const live = structuredClone(state);
       live.library[0].revision++;
-      await click(ask);
-      const refused = !selected.length && !prompt && document.body.innerText.includes("未带入对话");
-      live = structuredClone(state);
-      live.options.sources = [];
-      await click(ask);
-      live = null;
-      await click(ask);
-      live = structuredClone(state);
-      blocked = true;
-      await click(ask);
-      current = "b"; await render();
-      current = "a"; await render();
-      release(); await tick();
-      const isolated = !selected.length && !prompt && inserts === 1;
-      live.coverage[0].paused = true;
       snapshot = toSnapshot(live); await render();
-      const paused = !find(ask) && !!find(".vl-welcome-row");
-      snapshot = toSnapshot({ ...live, library: [] }); await render();
-      const hidden = !find(".vl-welcome-card") && !document.body.innerText.includes("住宿");
-      return { title, initialClean, openedList, openedDoc, attached, generic, removed, refused, isolated, paused, hidden, reads, refreshes };
+      const refused = !selected.length && !prompt && !verifiedWelcomeReference(row, live);
+      snapshot = toSnapshot(state); await render();
+      const notReinstated = !selected.length && !prompt;
+      attach(); await tick();
+      const restricted = structuredClone(state);
+      restricted.options.sources = [];
+      snapshot = toSnapshot(restricted); await render();
+      const revoked = !selected.length && !prompt && !verifiedWelcomeReference(row, restricted);
+      snapshot = toSnapshot({ ...state, coverage: [{ ...state.coverage[0], paused: true }] }); await render();
+      return { initialClean, attached, generic, removed, refused, isolated, notReinstated, revoked, hidden: hidden(), reads, inserts };
     };
   `
     );
-    const list = { tab: "loom", view: "docs", back: "list", doc: null, anchor: null, role: "all", query: "" };
     assert.deepEqual(result, {
-      title: doc.title,
       initialClean: true,
-      openedList: list,
-      openedDoc: { ...list, doc: doc.id },
       attached: libraryAttachment(doc),
       generic: true,
       removed: true,
       refused: true,
       isolated: true,
-      paused: true,
+      notReinstated: true,
+      revoked: true,
       hidden: true,
-      reads: 5,
-      refreshes: 3,
+      reads: 0,
+      inserts: 0,
     });
   }
 );

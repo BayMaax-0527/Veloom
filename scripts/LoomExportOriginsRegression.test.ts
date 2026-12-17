@@ -5,6 +5,10 @@ import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import test from "node:test";
 import { build } from "esbuild";
+import {
+  openOfficeWriteApproval,
+  queryDesktopLoom,
+} from "../packages/workspace-mcp/src/OfficeWriteApproval.js";
 import { exportFolder, writeMarkdown } from "../apps/desktop/src/CoreExportFiles.js";
 import {
   exportOrigin,
@@ -21,17 +25,12 @@ import {
 } from "../apps/desktop/src/CoreSources.js";
 import { verifyFileSource } from "../apps/desktop/src/CoreDeliveryFile.js";
 import type { MainRuntime } from "../apps/desktop/src/MainRuntime.js";
-import {
-  hash,
-  type Original,
-  type ReadIndex,
-  type Request,
-} from "../packages/context-loom/src/core/Contracts.js";
+import { hash, type Original, type ReadIndex } from "../packages/context-loom/src/core/Contracts.js";
 import { CoreDatabase } from "../packages/context-loom/src/core/Database.js";
 import { makeSnapshot, parseSnapshot } from "../packages/context-loom/src/core/Snapshot.js";
 import { exportMarkdown, exportPrefix } from "../packages/shared/src/LoomExport.js";
 import { isolatedRoot, owner, samples } from "./fixtures/CoreSamples.js";
-import { fixtureModel, replay } from "./fixtures/CoreReplay.js";
+import { fixtureModel } from "./fixtures/CoreReplay.js";
 
 const signal = new AbortController().signal;
 
@@ -331,16 +330,19 @@ test("D desktop single writer reloads exclusions before scanning, with no change
     budget: { dailyLimitUsd: 5, monthlyLimitUsd: null, pauseBackgroundOnLimit: true },
   };
   const config = structuredClone({ profile, prefs });
+  let optedIn = true;
   const rt = {
     dataDir: join(root, "app", "veloom-data"),
     cachedPreferences: prefs,
     isQuitting: false,
     mainWindow: {
+      isVisible: () => true,
       isDestroyed: () => false,
       webContents: { isDestroyed: () => false, mainFrame: {}, send() {} },
     },
     db: {
       listProjects: () => [project],
+      getSession: () => ({ projectId: project.id, loomReferenceEnabled: optedIn }),
       getUsageStats: () => ({ totals: { costsByCurrency: { USD: 0 } } }),
       recordUsageEvent() {},
     },
@@ -359,11 +361,22 @@ test("D desktop single writer reloads exclusions before scanning, with no change
   net.fetch = async (_url, init) => {
     const data = JSON.parse(String(init?.body));
     const input: string = data.messages[1].content;
-    const stage = data.messages[0].content.match(/\bS[1-4]\b/)[0] as Request["stage"];
+    const material = JSON.parse(input).context.materials[0];
+    const answer = {
+      memoryOps: [
+        {
+          factKind: "decision",
+          topicKey: "分工",
+          narrative: material.text,
+          citations: [{ originalId: material.id }],
+        },
+      ],
+      workOps: [],
+    };
     requests.push(input);
     return Response.json({
       model: fixtureModel,
-      choices: [{ finish_reason: "stop", message: { content: JSON.stringify(replay({ stage, input })) } }],
+      choices: [{ finish_reason: "stop", message: { content: JSON.stringify(answer) } }],
     });
   };
   dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [project.path] });
@@ -378,13 +391,21 @@ test("D desktop single writer reloads exclusions before scanning, with no change
     assert.equal(first.status, "completed", first.issues.join());
     const before = await loom.overview();
     assert.equal(before.coverage[0].received, 1);
-    const doc = before.documents[0];
+    const memory = (await loom.snapshot()).data.lite as {
+      data: { narrative_facts: { narrative: string }[] };
+    };
+    const doc = { title: "分工", body: memory.data.narrative_facts[0].narrative };
     assert.match(doc.body, /张总/);
     const backup = await loom.snapshot();
     const calls = requests.length;
     assert.ok(calls > 0);
-    const result = await loom.exportDocuments({ documents: [{ id: doc.id, revision: doc.revision }] });
-    const item = result.items[0];
+    const item = await writeMarkdown(
+      await exportFolder(project.path),
+      doc.title,
+      exportMarkdown(doc),
+      () => true,
+      loom["recordOrigin"]
+    );
     assert.equal(item.status, "written");
     const exported = join(project.path, item.file);
     assert.equal(await readFile(exported, "utf8"), exportMarkdown(doc));
@@ -420,14 +441,43 @@ test("D desktop single writer reloads exclusions before scanning, with no change
       assert.equal(progress.status, "completed", progress.issues.join());
       const view = await loom.overview();
       assert.equal(view.coverage[0].received, 1);
-      assert.equal(view.documents[0].body, doc.body);
-      assert.equal(view.documents[0].revision, doc.revision);
+      assert.equal(view.documents.length, 0);
+      const current = (await loom.snapshot()).data.lite as typeof memory;
+      assert.deepEqual(current.data.narrative_facts, memory.data.narrative_facts);
       assert.deepEqual(view.options, before.options);
       assert.equal(requests.length, calls);
       assert.ok(!JSON.stringify([view, requests, await loom.snapshot()]).includes(digest));
       assert.doesNotMatch(JSON.stringify([view, requests]), /isolated-secret|李总|独立工作文档/);
       assert.deepEqual({ profile, prefs }, config);
     }
+    const bridge = await openOfficeWriteApproval(
+      async () => false,
+      undefined,
+      (name, query) => loom.loomTool(project.id, "session", name, query)
+    );
+    try {
+      const ask = (name: string, query: string) => queryDesktopLoom(bridge.endpoint, name, query);
+      assert.match(await ask("veloom_loom_search", "张总"), /张总/);
+      await assert.rejects(loom.loomTool("other", "session", "veloom_loom_search", "分工"), /授权/);
+      await assert.rejects(loom.loomTool(project.id, undefined, "veloom_loom_watch", "交接"), /前台/);
+      optedIn = false;
+      await assert.rejects(ask("veloom_loom_search", "分工"), /未获准/);
+      optedIn = true;
+      await ask("veloom_loom_watch", "交接变更");
+      assert.match(await ask("veloom_loom_work", "交接变更"), /standing_watch/);
+    } finally {
+      await bridge.close();
+    }
+    const invalidBackup = structuredClone(backup);
+    invalidBackup.data.lite!.digest = "bad";
+    invalidBackup.digest = hash(invalidBackup.data);
+    await assert.rejects(loom.restore(invalidBackup), /备份/);
+    assert.deepEqual((await loom.overview()).options.selection.projectIds, [project.id]);
+    await loom.restore(backup);
+    assert.deepEqual((await loom.overview()).options.selection.projectIds, []);
+    const local = await loom.lite({ op: "chat", text: "张总" });
+    assert.ok(local.cards.some((c) => c.title === "本机记忆"));
+    assert.equal(requests.length, calls);
     await loom.close();
     const invalid = new CoreDatabase(rt.dataDir);
     try {

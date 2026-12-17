@@ -11,7 +11,6 @@ import {
   FolderPlus,
   Inbox,
   List,
-  ListTodo,
   Loader2,
   Moon,
   MoreHorizontal,
@@ -229,28 +228,17 @@ export function UnifiedSidebar(props: UnifiedSidebarProps) {
         <button
           type="button"
           className="vl-sidebar-nav-item"
-          aria-current={navTab === "todo" ? "page" : undefined}
-          title="待办（决策拍板 · 预制草稿 · 人工待办 · ⌘2）"
-          onClick={() => onSelectNavTab("todo")}
+          aria-current={navTab === "loom" || navTab === "todo" ? "page" : undefined}
+          title="智能体（脉络） · ⌘2"
+          onClick={() => onSelectNavTab("loom")}
         >
-          <ListTodo size={16} strokeWidth={1.75} />
-          <span className="vl-sidebar-nav-label">待办</span>
+          <LoomGraphIcon size={16} strokeWidth={1.75} />
+          <span className="vl-sidebar-nav-label">智能体</span>
           {pendingTodoCount > 0 && (
             <span className="vl-sidebar-nav-badge" aria-label={`${pendingTodoCount} 条待处理待办`}>
               {pendingTodoCount > 99 ? "99+" : pendingTodoCount}
             </span>
           )}
-        </button>
-
-        <button
-          type="button"
-          className="vl-sidebar-nav-item"
-          aria-current={navTab === "loom" ? "page" : undefined}
-          title="脉络（脉络星图 · 规则与文档 · ⌘4）"
-          onClick={() => onSelectNavTab("loom")}
-        >
-          <LoomGraphIcon size={16} strokeWidth={1.75} />
-          <span className="vl-sidebar-nav-label">脉络</span>
           {loomRunningCycle && <span className="vl-sidebar-nav-dot" title="脉络正在整理更新中" />}
         </button>
 

@@ -318,6 +318,7 @@ type Listed = NonNullable<ReturnType<typeof lineage>> & {
   proof: string;
   hit: boolean;
   rank: number;
+  audience?: Original["audience"];
 };
 async function original(
   row: Listed,
@@ -411,10 +412,20 @@ async function original(
     : undefined;
   return {
     ...(row.taskState ? { taskState: row.taskState } : {}),
+    ...(row.audience ? { audience: row.audience } : {}),
     ...(dispatch ? { dispatch } : {}),
     object,
     origin: key(binding.source, id, thread),
-    version: hash(object, versionTime, revision, detailVersion, thread, clean, stamp),
+    version: hash(
+      object,
+      versionTime,
+      revision,
+      detailVersion,
+      thread,
+      clean,
+      stamp,
+      ...(row.audience ? [row.audience] : [])
+    ),
     stamp,
     title: clean[0],
     actor: clean[1],
@@ -468,13 +479,38 @@ export async function* readRows(
         const title = field(raw, cap.paths.titlePath || "title|subject|name") || binding.label;
         const actor = field(raw, cap.paths.actorPath || "actor|author|sender|from");
         const text = textOf(raw, cap.paths.textPath || "text|body|content|description");
+        const actorId = field(raw, "sender.id|senderId|senderStaffId|actorId|author.id");
+        const direct =
+          record(raw) && (raw.isDirect === true || raw.mentionedMe === true || raw.isAtMe === true);
+        const sentBySelf = record(raw) && raw.sentBySelf === true;
+        const audience: Original["audience"] =
+          row.thread || actorId || direct || sentBySelf
+            ? {
+                thread: row.thread ? key(binding.source, row.thread) : undefined,
+                actorId: actorId ? key(binding.source, actorId) : undefined,
+                direct,
+                sentBySelf,
+              }
+            : undefined;
         const token = cap.detail && !row.taskState ? field(raw, "version|revision|etag") : "";
-        const proof = token && hash("detail-v1", object, token, row.when, row.thread, title, actor, text);
+        const proof =
+          token &&
+          hash(
+            "detail-v1",
+            object,
+            token,
+            row.when,
+            row.thread,
+            title,
+            actor,
+            text,
+            ...(audience ? [audience] : [])
+          );
         const previous = hints.get(object);
         const pending =
           !previous || (!!previous.stamp && (!proof || !previous.stamp.startsWith(proof + ".")));
         const rank = hit ? 0 : (fresh ? 1 : 3) + Number(!pending);
-        listed.push({ ...row, object, title, actor, text, token, proof, hit, rank });
+        listed.push({ ...row, object, title, actor, text, token, proof, hit, rank, audience });
       } catch (error) {
         gaps.add(error instanceof ConnectorIssue ? error.message : "有原件未能核实");
       }

@@ -1,0 +1,383 @@
+import type { DatabaseSync } from "node:sqlite";
+import { basename, isAbsolute } from "node:path";
+import type { DeliverySelection } from "@veloom/shared/LoomDelivery.js";
+import type { LiteCitation, LiteFacets, LiteFilePlan } from "@veloom/shared/LoomLite.js";
+import {
+  check,
+  hash,
+  iso,
+  key,
+  liteOriginalId,
+  requireItem,
+  unique,
+  type Authorization,
+  type Binding,
+  type Original,
+} from "../core/Contracts.js";
+import {
+  checkDeliveryAccess,
+  mailbox,
+  mailOutput,
+  safeLine,
+  type DeliveryMaterial,
+  type SourceCheck,
+} from "../core/DeliveryMaterial.js";
+import { dayMs } from "../core/WindowAging.js";
+import { allowsIsolatedNonTargetGaps } from "../core/SourceVerification.js";
+import { ownerProhibitsMail } from "../core/Disclosure.js";
+
+export type ActionMaterial = DeliveryMaterial & { officePlan?: LiteFilePlan; attachments?: SourceCheck[] };
+const changed = "工作、所用依据或产物已变化，请重新核对。";
+const gap = "相关来源、目标或已发送记录尚未完整核实，请先更新。";
+const hidden = /[\0-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u061c\u200b\u200e\u200f\u202a-\u202e\u2066-\u2069\uFEFF]/u;
+
+function inputs(
+  db: DatabaseSync,
+  auth: Authorization,
+  domain: string,
+  ids: LiteCitation[],
+  outgoing: boolean,
+  now: number
+) {
+  const queue = [...ids];
+  const seen = new Set<string>();
+  const facts: string[] = [];
+  const owners: string[] = [];
+  const sources = new Map<string, Set<string>>();
+  const refs = new Map<string, SourceCheck>();
+  for (const citation of queue) {
+    const { factId, originalId: id } = citation;
+    if (factId && !seen.has(factId)) {
+      seen.add(factId);
+      const fact = requireItem(
+        db
+          .prepare(
+            "SELECT citations_json,narrative FROM narrative_facts WHERE fact_id=? AND domain=? AND recorded_until IS NULL AND created_at<=? AND valid_from<=? AND (invalid_at IS NULL OR invalid_at>?)"
+          )
+          .get(factId, domain, now, now, now),
+        changed
+      );
+      facts.push(hash(factId, fact));
+      queue.push(...JSON.parse(String(fact.citations_json)));
+    }
+    check(seen.size <= 64 && queue.length <= 256 && (id || factId), changed);
+    if (!id || refs.has(id)) continue;
+    const o = requireItem(
+      db
+        .prepare(
+          "SELECT o.*,s.category,s.access_tier FROM originals o JOIN sources_cursor s USING(source_id) WHERE original_id=? AND o.domain=? AND o.active=1 AND o.domain=s.domain AND s.collection_state='active'"
+        )
+        .get(id, domain),
+      changed
+    );
+    const source = String(o.source_id),
+      object = String(o.external_object),
+      version = String(o.version_stamp),
+      locator = String(o.locator);
+    check(
+      object && version && (!outgoing || o.access_tier === "full"),
+      "依据仅限本机使用，请重新核实外发范围。"
+    );
+    if (o.category === "agent_decision") {
+      check(o.origin_class === "owner" && source.startsWith("owner:" + domain + ":"), changed);
+      owners.push(hash(id, source, version, o.raw_text));
+      continue;
+    }
+    const b = requireItem(
+      auth.bindings.find((b) => b.source === source),
+      gap
+    );
+    check(
+      b.domain === domain &&
+        b.category === o.category &&
+        id === liteOriginalId(b, object, version) &&
+        !(outgoing && b.localOnly),
+      changed
+    );
+    const { stamp } = JSON.parse(String(o.metadata_json)) as Pick<Original, "stamp">;
+    refs.set(id, { source, object, version, locator, stamp, when: iso(Number(o.occurred_at)) });
+    if (!sources.has(source)) sources.set(source, new Set());
+    sources.get(source)!.add(object);
+  }
+  const coverage = (b: Binding) => {
+    const row = requireItem(
+      db
+        .prepare("SELECT * FROM sources_cursor WHERE source_id=? AND domain=? AND collection_state='active'")
+        .get(b.source, domain),
+      gap
+    );
+    check(!outgoing || (row.access_tier === "full" && !b.localOnly), gap);
+    const marker = JSON.parse(String(row.cursor_token || "{}"));
+    const gaps = String(row.last_gap_note).split("\n").filter(Boolean);
+    check(
+      marker.fingerprint === b.fingerprint &&
+        !marker.next &&
+        Number.isSafeInteger(marker.at) &&
+        marker.at <= now &&
+        marker.at > now - 30 * dayMs &&
+        (gaps.length
+          ? allowsIsolatedNonTargetGaps(b, gaps, sources.get(b.source))
+          : row.last_synced_at === marker.at),
+      gap
+    );
+  };
+  checkDeliveryAccess(auth, [...sources.keys()]);
+  for (const source of sources.keys()) coverage(requireItem(auth.bindings.find((b) => b.source === source)));
+  return { refs, owners, facts, coverage };
+}
+
+// A renderer chooses only three stored identifiers. The host reconstructs the
+// destination, version, envelope and source bindings on each side of confirmation.
+export function actionMaterial(
+  db: DatabaseSync,
+  auth: Authorization,
+  item: DeliverySelection,
+  now = Date.now()
+): ActionMaterial {
+  const card = requireItem(
+    db
+      .prepare(
+        "SELECT c.*,w.item_kind,w.counterparty_id,w.title work_title,w.next_steps_json FROM work_cards c JOIN work_items w USING(work_id) WHERE c.card_id=? AND c.domain=w.domain AND c.work_revision=w.revision AND c.card_state IN ('prepared','open') AND w.progress_state IN ('open','acknowledged','in_progress')"
+      )
+      .get(item.id),
+    changed
+  );
+  const facets = JSON.parse(String(card.facets_json)) as LiteFacets;
+  const products = [...(facets.filePlans ?? []), ...(facets.replyDrafts ?? [])].filter(
+    (p) => p.id === item.proposal
+  );
+  check(products.length === 1 && products[0].revision === item.revision, changed);
+  const product = products[0];
+  const patch = "fileRef" in product;
+  const origin = patch ? product.fileRef : product.sourceRef;
+  const attachmentIds = patch ? [] : (product.attachmentRefs ?? []);
+  const deps: LiteCitation[] = product.dependencies ?? JSON.parse(String(card.citations_json));
+  const { refs, owners, facts, coverage } = inputs(
+    db,
+    auth,
+    String(card.domain),
+    [{ originalId: origin }, ...attachmentIds.map((originalId) => ({ originalId })), ...deps],
+    !patch,
+    now
+  );
+  const target = requireItem(
+    db.prepare("SELECT * FROM originals WHERE original_id=? AND active=1").get(origin),
+    changed
+  );
+  const ref = requireItem(refs.get(origin), changed);
+  const binding = requireItem(
+    auth.bindings.find((b) => b.source === ref.source),
+    changed
+  );
+  const { mail, dispatch, origin: sourceOrigin } = JSON.parse(String(target.metadata_json)) as Original;
+  const risk = facets.sensitive ?? "";
+  const base = {
+    item,
+    title: String(card.title),
+    risk,
+    source: ref.source,
+    origin,
+    grant: auth.revision,
+    destination: hash(ref.source, ref.object),
+    refs: [...refs.values()],
+  };
+  let material: Omit<ActionMaterial, "seal">;
+  if (patch) {
+    check(
+      binding.category === "workspace" &&
+        ref.locator === ref.object &&
+        !isAbsolute(ref.locator) &&
+        safeLine(ref.locator) &&
+        !ref.locator.split(/[\\/]/).some((p) => !p || p.startsWith(".")),
+      changed
+    );
+    check(
+      product.verified && product.preview && product.seal && /^[a-f0-9]{64}$/.test(product.seal),
+      "文件修改尚未通过程序核验"
+    );
+    if (product.optionId || facets.advice?.options?.length)
+      check(
+        product.optionId &&
+          facets.chosenOptionId === product.optionId &&
+          facets.advice?.options?.some((o) => o.id === product.optionId),
+        "请先确认对应方案，再应用文件修改。"
+      );
+    const office = /\.(?:xlsx|docx|pptx)$/i.test(ref.locator);
+    check(
+      office ||
+        (/\.(?:md|mdx|txt|rst|csv|tsv|json|vmap)$/i.test(ref.locator) &&
+          product.intent.op === "replace_text"),
+      changed
+    );
+    if (!office && product.intent.op === "replace_text")
+      check(product.preview === "− " + product.intent.before + "\n+ " + product.intent.after, changed);
+    material = {
+      ...base,
+      kind: "patch",
+      target: ref.locator,
+      from: binding.label,
+      subject: String(target.title),
+      action: hash("patch", ref.source, ref.locator, ref.version),
+      output: product.seal,
+      body: product.preview,
+      ...(office
+        ? { officePlan: product }
+        : { patch: product.intent.op === "replace_text" ? product.intent : undefined }),
+    };
+  } else {
+    const body = product.bodyText,
+      subject = product.subject;
+    check(
+      target.origin_class !== "owner" &&
+        target.origin_class !== "system" &&
+        body.trim() &&
+        body.length <= 30000 &&
+        !/\r(?!\n)/.test(body) &&
+        !hidden.test(body) &&
+        Buffer.from(body).toString() === body &&
+        safeLine(subject) &&
+        Buffer.byteLength(subject) <= 680,
+      "请核对收件人、主题和正文。"
+    );
+    if (product.channel === "plugin") {
+      check(
+        (binding.category === "cli" || binding.category === "mcp") &&
+          dispatch &&
+          !attachmentIds.length &&
+          safeLine(dispatch.pluginId) &&
+          safeLine(dispatch.actionName),
+        "未找到原件所属的可用插件动作。"
+      );
+      const params = dispatch.params ?? {};
+      const label = dispatch.targetLabel || ref.locator;
+      check(!product.recipient || product.recipient === label, "请核对插件接收对象");
+      const action = hash(
+        "plugin-dispatch",
+        ref.source,
+        dispatch.pluginId,
+        dispatch.actionName,
+        params,
+        ref.object
+      );
+      material = {
+        ...base,
+        kind: "draft",
+        subject,
+        from: binding.label,
+        target: label,
+        action,
+        body,
+        pluginDispatch: {
+          kind: binding.category,
+          pluginId: dispatch.pluginId,
+          actionName: dispatch.actionName,
+          params,
+        },
+        output: hash("plugin-output", action, body),
+      };
+    } else {
+      const from = binding.account,
+        to = String(target.actor_id);
+      check(
+        product.channel === "email" &&
+          binding.category === "mail" &&
+          mail &&
+          !mail.sentBySelf &&
+          mailbox(from) &&
+          mailbox(to) &&
+          to.toLowerCase() !== from.toLowerCase() &&
+          (!product.recipient || product.recipient === to),
+        changed
+      );
+      const matches = auth.bindings.filter(
+        (b) =>
+          b.category === "sent" &&
+          b.fingerprint === binding.fingerprint &&
+          b.account === from &&
+          b.domain === binding.domain
+      );
+      check(matches.length === 1, "无法确定原邮箱的已发送范围");
+      const sentSource = matches[0].source;
+      checkDeliveryAccess(auth, [sentSource]);
+      coverage(matches[0]);
+      check(
+        attachmentIds.length <= 4 && unique(attachmentIds).length === attachmentIds.length,
+        "请核实附件清单。"
+      );
+      const attachments = attachmentIds.map((id) => {
+        const source = requireItem(refs.get(id), changed);
+        check(
+          auth.bindings.some((b) => b.source === source.source && b.category === "workspace") &&
+            source.object === source.locator &&
+            safeLine(source.locator) &&
+            safeLine(basename(source.locator)),
+          changed
+        );
+        return source;
+      });
+      const fields = {
+        ...base,
+        subject,
+        body,
+        from,
+        target: to,
+        ...(attachments.length ? { attachments } : {}),
+      };
+      if (mail.direct) {
+        check(
+          mail.recipient.split(", ").includes(from) &&
+            /^<[^<>@\s]+@[^<>@\s]+>$/.test(mail.message) &&
+            mailbox(mail.message.slice(1, -1)) &&
+            sourceOrigin === key(from, mail.message),
+          changed
+        );
+        const sent = db
+          .prepare(
+            "SELECT external_object,version_stamp FROM originals WHERE active=1 AND source_id=? AND json_extract(metadata_json,'$.mail.replyTo')=? ORDER BY external_object LIMIT 33"
+          )
+          .all(sentSource, mail.message);
+        check(sent.length <= 32, gap);
+        const condition = JSON.parse(String(card.next_steps_json)).condition;
+        const pending =
+          card.item_kind === "awaiting_other" &&
+          card.counterparty_id === to &&
+          typeof condition === "string" &&
+          safeLine(condition);
+        material = {
+          ...fields,
+          kind: "draft",
+          action: hash("reply", from, to, mail.message),
+          output: mailOutput(from, to, subject, mail.message, body),
+          thread: mail.message,
+          ...(pending ? { pendingSubject: condition } : {}),
+          mail: {
+            sentSource,
+            message: mail.message,
+            knownReplies: sent.map((o) => hash(o.external_object, o.version_stamp)),
+          },
+        };
+      } else {
+        material = {
+          ...fields,
+          kind: "draft",
+          action: hash("standalone-mail", from, to, ref.source, ref.object),
+          output: hash("mail-standalone", from, [to], [], subject, body),
+          standaloneMail: { to: [to], sentSource },
+        };
+      }
+    }
+    check(
+      !ownerProhibitsMail(auth.selection.rules, material.target, subject, body),
+      "与本人明确的外发限制冲突，请核对。"
+    );
+  }
+  check(
+    [material.target, material.title, material.from, material.subject].every(safeLine) &&
+      !hidden.test(risk + material.body),
+    "审阅内容含不可显示的控制字符"
+  );
+  return {
+    ...material,
+    seal: hash(material, product, owners, facts, card.work_id, card.work_revision, facets.chosenOptionId),
+  };
+}

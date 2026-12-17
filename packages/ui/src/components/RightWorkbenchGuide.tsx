@@ -367,7 +367,7 @@ export function RightWorkbenchGuide({
             <button
               type="button"
               className="rp-guide-tile"
-              title="按类型查找文档、思维导图与脉络"
+              title="按类型查找文档与思维导图"
               onClick={() => onOpenCatalog(tabId)}
             >
               <span className="rp-guide-tile-top">

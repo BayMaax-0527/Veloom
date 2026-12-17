@@ -170,8 +170,8 @@ export function toSnapshot(state: CoreState): LoomWorkspaceSnapshot {
 }
 export const stageText = {
   S0: "核对来源",
-  S1: "梳理原件并更新文档",
-  S2: "推演事项与待办",
+  S1: "理解新增资料",
+  S2: "核对工作进展",
   S3: "整理结果",
   S4: "保存进度",
 };
@@ -217,7 +217,7 @@ export function progressText(p: CoreProgress, nowMs?: number) {
     case "interrupted":
       return "上次更新中断，可以继续";
     case "partial":
-      return "本次更新未完成，可查看详情并继续";
+      return "本次更新未完成，可继续更新";
     case "completed":
       return p.calls.length === 0 ? "已检查，没有需要重新判断的变化" : "更新完成";
   }

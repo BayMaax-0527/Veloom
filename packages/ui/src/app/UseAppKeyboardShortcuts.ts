@@ -3,7 +3,7 @@ import { useEffect } from "react";
 import type { ProjectRecord } from "../../../shared/src/Types.js";
 import type { AppNavTab } from "./AppTypes.js";
 
-const NAV_TABS: AppNavTab[] = ["chat", "todo", "space", "loom", "schedules", "plugins"];
+const NAV_TABS: AppNavTab[] = ["chat", "loom", "space", "loom", "schedules", "plugins"];
 
 /** Desktop keyboard shortcuts suite (Cmd/Ctrl + N, 1-6, \, Shift+F, Shift+L). */
 export function useAppKeyboardShortcuts(opts: {

@@ -347,7 +347,16 @@ async function editPptxLocked(filePath: string, ops: PptxEditOp[]): Promise<Pptx
   if (info.size > MAX_OFFICE_ARCHIVE_BYTES) {
     throw new Error("PowerPoint 文件体积超出 32 MB 原地编辑安全上限");
   }
-  const rawBuf = await readFile(filePath);
+  const { buffer, ...result } = await editPptxBuffer(await readFile(filePath), ops);
+  if (result.appliedOps) await writeBufferAtomically(filePath, buffer);
+  return { path: filePath, ...result };
+}
+
+/** Shares the exact Office transformation between an in-memory preview and a file edit. */
+export async function editPptxBuffer(
+  rawBuf: Buffer,
+  ops: PptxEditOp[]
+): Promise<Omit<PptxInPlaceEditResult, "path"> & { buffer: Buffer }> {
   const zip = await loadBoundedOfficeZip(rawBuf);
   const tracker: ZipByteTracker = { totalUncompressedBytes: 0 };
 
@@ -700,13 +709,11 @@ async function editPptxLocked(filePath: string, ops: PptxEditOp[]): Promise<Pptx
     zip.file("ppt/presentation.xml", presXml);
     zip.file("ppt/_rels/presentation.xml.rels", presRelsXml);
     zip.file("[Content_Types].xml", contentTypesXml);
-    const outBuf = await zip.generateAsync({ type: "nodebuffer", compression: "DEFLATE" });
-    await writeBufferAtomically(filePath, outBuf);
   }
 
   return {
     ok: true,
-    path: filePath,
+    buffer: appliedOps ? await zip.generateAsync({ type: "nodebuffer", compression: "DEFLATE" }) : rawBuf,
     appliedOps,
     replacements,
     slideCount: orderedSlides.length,

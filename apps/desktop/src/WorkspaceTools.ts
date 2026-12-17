@@ -40,7 +40,9 @@ import { EXTRA_WORKSPACE_TOOLS, executeExtraWorkspaceTool } from "./WorkspaceToo
 
 const execFileAsync = promisify(execFile);
 
+import { loomTools, type LoomToolCall } from "@veloom/shared/LoomTools";
 interface WorkspaceToolsInput {
+  loom?: LoomToolCall;
   mcpFetch?: typeof fetch;
   mcpSignal?: AbortSignal;
   projectRoot: string;
@@ -368,6 +370,20 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
     });
   }
 
+  if (input.loom)
+    for (const t of loomTools) {
+      if (task && t.name === "veloom_loom_watch") continue;
+      tools.push({
+        ...t,
+        kind: "search",
+        inputSchema: {
+          type: "object",
+          properties: { query: { type: "string", maxLength: 500 } },
+          required: t.name === "veloom_loom_work" ? [] : ["query"],
+          additionalProperties: false,
+        },
+      });
+    }
   const exposedTools = task
     ? tools.filter((tool) => allowsScheduledTool(task, tool.name, mcpBridge.hasTool(tool.name)))
     : tools;
@@ -384,6 +400,23 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
     if (!tool) return denied();
     try {
       signal?.throwIfAborted();
+      if (loomTools.some((t) => t.name === name)) {
+        if (!input.loom || mcpBridge.hasTool(name) || (task && name === "veloom_loom_watch")) return denied();
+        const query = typeof args.query === "string" ? args.query : "";
+        if (
+          !task &&
+          name !== "veloom_loom_watch" &&
+          !(await permit({
+            title: "查询本项目的脉络",
+            summary: query || projectName,
+            kind: "read",
+            permKey: JSON.stringify([name, projectRoot, query]),
+            isReadOnly: true,
+          }))
+        )
+          return denied();
+        return { outputText: clipped(await input.loom(name, query)) };
+      }
       if (mcpBridge.hasTool(name)) {
         return await callExternalTool(mcpBridge, name, args, {
           scheduled: Boolean(task),

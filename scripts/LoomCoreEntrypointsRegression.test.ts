@@ -36,9 +36,10 @@ test("T7 production entry graphs exclude the old store, collectors, transport an
   const files = Object.keys(metafile.inputs).map((file) => file.replaceAll("\\", "/"));
   assert.ok(files.includes("apps/desktop/src/CoreLoomIpc.ts"));
   assert.ok(files.includes("packages/context-loom/src/core/Pipeline.ts"));
+  assert.ok(files.includes("packages/context-loom/src/lite/LoomUnderstand.ts"));
   const old = files.filter(
     (f) =>
-      /packages\/context-loom\/src\/(?!core\/)/.test(f) ||
+      /packages\/context-loom\/src\/(?!(?:core|lite)\/)/.test(f) ||
       /apps\/desktop\/src\/(?:LoomRunner|LoomExternalSense|LoomStartup|LoomIpc.*|LoomDeliverableOps|LoomAutoCadence|DeclarativeCliSense|WelcomeGreetingService)\.ts$/.test(
         f
       )

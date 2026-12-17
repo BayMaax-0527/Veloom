@@ -42,6 +42,7 @@ export async function buildMcpServersForSession(
       value: taskOfficeWrites ? "task" : officeApprovalEndpoint && !task ? "interactive" : "disabled",
     },
     { name: "VELOOM_OFFICE_APPROVAL_SOCKET", value: officeApprovalEndpoint ?? "" },
+    { name: "VELOOM_LOOM_TOOLS", value: officeApprovalEndpoint ? (task ? "read" : "chat") : "" },
     {
       name: "VELOOM_CANVAS_STATE_FILE",
       value: task ? "" : projectCanvasFile(rt.canvasRuntimeDir, project.path),
@@ -61,7 +62,7 @@ export async function buildMcpServersForSession(
       : []),
   ];
   const baseServers: acp.McpServer[] =
-    !task || taskOfficeWrites
+    !task || taskOfficeWrites || !!officeApprovalEndpoint
       ? [
           {
             name: task ? `veloom-ws-${randomUUID().slice(0, 12)}` : "veloom-workspace",

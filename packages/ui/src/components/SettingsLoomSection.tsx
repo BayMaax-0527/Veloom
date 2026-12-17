@@ -333,7 +333,7 @@ export function SettingsLoomSection({
                   <div className="vl-setting-label">启用个人脉络</div>
                   <p>
                     {enabled
-                      ? "已启用。可前往「身份与范围」配置允许读取的来源，或在脉络页手动更新。"
+                      ? "已启用。可在「身份与范围」配置智能体允许读取的来源。"
                       : "当前已停用。开启后可按授权范围整理工作区、邮件与速记并生成待办。"}
                   </p>
                 </div>
@@ -351,7 +351,7 @@ export function SettingsLoomSection({
               <div className="vl-settings-row">
                 <div>
                   <div className="vl-setting-label">新对话默认开启「脉络」引用</div>
-                  <p>开启后，可在新对话中通过 @ 选择当前事项。仅引用主动选择的内容。</p>
+                  <p>开启后，新对话中的模型可按需查询本项目获准的记忆和工作进展。采集对话内容需另行授权。</p>
                 </div>
                 <Switch.Root
                   className="switch-root"

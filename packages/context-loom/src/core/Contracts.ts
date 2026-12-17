@@ -99,12 +99,16 @@ export interface Original {
   stamp?: string;
   taskState?: { updated?: string; deadline?: string; assignee?: string };
   calendar?: { start: string; end: string; cancelled: boolean; allDay?: boolean; tentative?: boolean };
+  /** Read-only hints from the selected listing. They never authorize a reply. */
+  audience?: { thread?: string; direct?: boolean; sentBySelf?: boolean; actorId?: string };
   mail?: {
     message: string;
     replyTo: string;
     recipient: string;
     direct: boolean;
     sentBySelf: boolean;
+    threadRoot?: string;
+    autoSubmitted?: boolean;
     standalone?: boolean;
   };
   dispatch?: {
@@ -263,6 +267,14 @@ export const captureFingerprint = (
   mode?: CoreSelection["captureAttachments"]
 ) => (mode ? hash(account, domain, "attachments", mode) : hash(account, domain));
 export const key = (...parts: unknown[]) => hash(...parts).slice(0, 32);
+/** Attachment consent is orthogonal to an owner's typed capture. */
+export function liteOriginalId(b: Binding, object: string, version: string) {
+  const fingerprint =
+    b.category === "capture" && !object.startsWith("asset:")
+      ? captureFingerprint(b.account, b.domain)
+      : b.fingerprint;
+  return key(b.source, fingerprint, object, version);
+}
 export function clearIdentity(b: Binding) {
   const kind = b.category === "sent" ? "mail" : b.category;
   const fallback = kind === "cli" || kind === "mcp" ? key(b.source, b.account) : key(b.account);
