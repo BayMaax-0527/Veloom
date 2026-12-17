@@ -19,6 +19,7 @@ export function useVeloDrafts() {
   const [images, setImages] = useState<(QuickInboxImageInput & { id: string })[]>([]);
   const [copies, setCopies] = useState<Record<string, string>>({});
   const [recordFiles, setRecordFiles] = useState<string[]>([]);
+  const [chatFiles, setChatFiles] = useState<string[]>([]);
   const [recordSignal, requestRecord] = useState(0);
   const openRecord = useCallback(() => {
     setMode("record");
@@ -43,6 +44,8 @@ export function useVeloDrafts() {
     setCopies,
     recordFiles,
     setRecordFiles,
+    chatFiles,
+    setChatFiles,
     openRecord,
     recordSignal,
     paths,

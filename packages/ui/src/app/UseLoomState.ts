@@ -100,7 +100,7 @@ export function useLoomState(params: UseLoomStateParams) {
       setSelectedTodoActionId((prev) => (prev && nonDeleted.some((a) => a.actionId === prev) ? prev : null));
     } catch (e) {
       if (latestLoomRequest.current !== request) return;
-      setLoom2Error(formatIpcError(e, "读取脉络失败"));
+      setLoom2Error(formatIpcError(e, "读取 Velo 状态失败"));
       setLoom2Snapshot(null);
       setLoom2Actions([]);
     } finally {
@@ -247,7 +247,7 @@ export function useLoomState(params: UseLoomStateParams) {
         setSessionToast(
           loom2Snapshot?.options.selection.captures
             ? "已存入 Velo 记录，下次更新时归纳"
-            : "已存入 Velo 记录，尚未授权脉络读取"
+            : "已存入 Velo 记录，尚未在视野中开启读取"
         );
       } catch (error) {
         setSessionToast(formatIpcError(error, "收集失败"));

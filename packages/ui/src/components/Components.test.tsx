@@ -191,14 +191,14 @@ describe("Veloom production UI components (Wave 5)", () => {
       );
       expect(screen.getByRole("tab", { name: "工作区" }).getAttribute("aria-selected")).toBe("true");
 
-      // Advance to step 3 without turning Loom on -> finish succeeds without calling configure
-      fireEvent.click(screen.getByRole("tab", { name: "个人脉络" }));
+      // Advance to step 3 without turning Velo on -> finish succeeds without calling configure
+      fireEvent.click(screen.getByRole("tab", { name: "Velo" }));
       fireEvent.click(screen.getByRole("button", { name: /完成并开始使用/ }));
       await waitFor(() => expect(onCompleteSpy).toHaveBeenCalledTimes(1));
       expect(setEnabledSpy).not.toHaveBeenCalled();
       expect(configureSpy).not.toHaveBeenCalled();
 
-      // Reopen, explicitly enable Loom on step 3, fill name, and finish -> calls setEnabled(true) + fresh revision configure
+      // Reopen, explicitly enable Velo on step 3, fill name, and finish -> calls setEnabled(true) + fresh revision configure
       rerender(
         <VeloomClientProvider client={client}>
           <OnboardingWizard open={false} activeProject={pickedProject} {...baseProps} />
@@ -210,14 +210,17 @@ describe("Veloom production UI components (Wave 5)", () => {
         </VeloomClientProvider>
       );
       await waitFor(() => expect(overviewSpy).toHaveBeenCalledTimes(2));
-      fireEvent.click(screen.getByRole("switch", { name: "启用个人脉络" }));
+      fireEvent.click(screen.getByRole("switch", { name: "启用 Velo" }));
       const nameInput = screen.getByPlaceholderText("例如：张明");
       fireEvent.change(nameInput, { target: { value: "陈澈" } });
       fireEvent.click(screen.getByRole("button", { name: /完成并开始使用/ }));
 
       await waitFor(() => expect(configureSpy).toHaveBeenCalledTimes(1));
       expect(setEnabledSpy).toHaveBeenCalledWith(true);
-      expect(configureSpy).toHaveBeenCalledWith(expect.objectContaining({ name: "陈澈" }), 2);
+      expect(configureSpy).toHaveBeenCalledWith(
+        expect.objectContaining({ name: "陈澈", captures: true, autoProjectChats: true }),
+        2
+      );
     } finally {
       restore();
     }

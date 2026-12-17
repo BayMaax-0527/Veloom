@@ -769,8 +769,27 @@ export const DEFAULT_IPC_ARGS_SCHEMAS: Readonly<Record<string, z.ZodType>> = {
 
   // --- MainIpcUsability ---
   "veloom:velo:hide": emptyTuple,
+  "veloom:velo:setPinned": z.tuple([z.boolean()]),
   "veloom:velo:context": emptyTuple,
   "veloom:velo:chat": z.tuple([z.string().trim().min(1).max(32000), domainScopeEnum]),
+  "veloom:velo:createTodo": z.tuple([
+    z.strictObject({
+      requestId: boundedId,
+      title: z.string().trim().min(1).max(500),
+      domain: domainScopeEnum,
+      paths: z.array(z.string().max(4096)).max(40).optional(),
+    }),
+  ]),
+  "veloom:velo:open": z.tuple([
+    z
+      .strictObject({
+        cardId: boundedId.optional(),
+        workId: boundedId.optional(),
+        productId: boundedId.optional(),
+        openScope: z.boolean().optional(),
+      })
+      .optional(),
+  ]),
   "veloom:quickInbox:pickFiles": emptyTuple,
   "veloom:sessions:exportDocx": z.tuple([
     z.looseObject({

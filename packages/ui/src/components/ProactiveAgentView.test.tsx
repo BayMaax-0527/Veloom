@@ -626,4 +626,124 @@ describe("私有动态与工作右栏", () => {
     );
     expect(deliveryIssue).not.toHaveBeenCalled();
   });
+
+  it("空态一键填入示例指令，对话模式支持文件直挂与转待办，右栏支持内联改期与一键复制回信", async () => {
+    const writeText = vi.fn(async () => {});
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText },
+    });
+    const { lite, rerender } = setup(empty);
+    const starter = await screen.findByRole("button", { name: /整理今天工作区的重点进展/ });
+    fireEvent.click(starter);
+    const chatInput = screen.getByLabelText("给 Velo 发消息") as HTMLTextAreaElement;
+    expect(chatInput.value).toBe("整理今天工作区的重点进展");
+
+    expect(screen.getByRole("button", { name: "添加文件" })).toBeTruthy();
+    fireEvent.drop(chatInput, { dataTransfer: { files: [new File(["预算"], "预算.md")] } });
+    expect(screen.getByText("预算.md")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "转为待办" }));
+    expect((screen.getByLabelText("记录待办") as HTMLTextAreaElement).value).toBe("整理今天工作区的重点进展");
+    fireEvent.click(screen.getByLabelText("保存待办"));
+    await waitFor(() =>
+      expect(lite).toHaveBeenCalledWith(
+        expect.objectContaining({
+          op: "create",
+          title: "整理今天工作区的重点进展",
+          paths: ["/example/预算.md"],
+        })
+      )
+    );
+
+    lite.mockResolvedValue(current);
+    rerender(<Host signal={1} />);
+    fireEvent.click(await screen.findByText("1."));
+    fireEvent.click(screen.getByRole("button", { name: "明天 09:30" }));
+    await waitFor(() =>
+      expect(lite).toHaveBeenCalledWith(
+        expect.objectContaining({
+          op: "update",
+          workId: "work",
+          revision: 5,
+          dueAt: expect.any(Number),
+        })
+      )
+    );
+    fireEvent.click(screen.getByRole("button", { name: "内联编辑工作" }));
+    fireEvent.change(screen.getByLabelText("工作内容"), { target: { value: "预算终审会议" } });
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+    await waitFor(() =>
+      expect(lite).toHaveBeenCalledWith(
+        expect.objectContaining({
+          op: "update",
+          workId: "work",
+          title: "预算终审会议",
+        })
+      )
+    );
+    fireEvent.click(screen.getByText("预算安排"));
+    fireEvent.click(await screen.findByRole("button", { name: "复制草稿" }));
+    expect(writeText).toHaveBeenCalledWith("主题：预算安排\n\n建议分期实施。");
+  });
+
+  it("快捷小窗支持钉住防失焦清空、新建待办及一键跳回主窗口审阅", async () => {
+    const open = vi.fn(async () => {});
+    const setPinned = vi.fn(async (pinned: boolean) => ({ pinned }));
+    const createTodo = vi.fn(async ({ title }: { title: string }) => ({ workId: "w-new", title }));
+    const chat = vi.fn(async () => ({
+      text: "已为你起草好回信草稿。",
+      target: { cardId: "card-1", productId: "draft-1", label: "在主窗口审阅回信草稿" },
+    }));
+    const mock = installMockVeloomClient({
+      veloPopup: {
+        hide: async () => {},
+        setPinned,
+        open,
+        createTodo,
+        chat,
+        context: async () => ({
+          enabled: true,
+          readsRecords: true,
+          pinned: false,
+          project: null,
+          domain: "work",
+          enterKeyMode: "enter",
+          appearance: undefined,
+          theme: "light",
+        }),
+      },
+    });
+    restore = mock.restore;
+    render(<VeloDialog />);
+
+    const input = (await screen.findByLabelText("给 Velo 发消息")) as HTMLTextAreaElement;
+    fireEvent.click(screen.getByRole("button", { name: "钉住小窗" }));
+    await waitFor(() => expect(setPinned).toHaveBeenCalledWith(true));
+
+    fireEvent.change(input, { target: { value: "帮我回封确认邮件" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    await screen.findByText("已为你起草好回信草稿。");
+
+    fireEvent.blur(window);
+    expect(screen.getByText("已为你起草好回信草稿。")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "在主窗口审阅回信草稿" }));
+    expect(open).toHaveBeenCalledWith({
+      cardId: "card-1",
+      productId: "draft-1",
+      label: "在主窗口审阅回信草稿",
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "记一条" }));
+    fireEvent.click(screen.getByLabelText("记录方式"));
+    fireEvent.click(screen.getByText("新建待办"));
+    fireEvent.change(screen.getByLabelText("记录待办"), { target: { value: "周五复核报价单" } });
+    fireEvent.click(screen.getByLabelText("保存待办"));
+    await waitFor(() =>
+      expect(createTodo).toHaveBeenCalledWith(
+        expect.objectContaining({ title: "周五复核报价单", domain: "work" })
+      )
+    );
+    expect(await screen.findByRole("button", { name: "在主窗口查看这项待办" })).toBeTruthy();
+  });
 });

@@ -137,7 +137,7 @@ export function SettingsGeneralSection({
               <div className="vl-setting-label">关闭主窗口时</div>
               <p>
                 {preferences.closeBehavior === "tray"
-                  ? "最小化到菜单栏后，已配置的定时任务和正在进行的脉络更新可继续运行"
+                  ? "最小化到菜单栏后，已配置的定时任务和正在进行的 Velo 更新可继续运行"
                   : "关闭窗口时退出 Veloom，Velo 是否继续更新取决于下方设置"}
               </p>
             </div>
@@ -278,7 +278,7 @@ export function SettingsGeneralSection({
             <div className="vl-settings-row">
               <div>
                 <div className="vl-setting-label">首次使用 3 步引导</div>
-                <p>重新打开 AI 引擎、本地工作区与个人脉络基础配置向导</p>
+                <p>重新打开 AI 引擎、本地工作区与 Velo 基础配置向导</p>
               </div>
               <button type="button" className="vl-modal-pill-btn" onClick={onReopenOnboarding}>
                 <Sparkles size={13} />

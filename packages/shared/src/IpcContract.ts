@@ -66,8 +66,11 @@ export interface VeloomInvokeContractMap {
   "veloom:schedules:list": FnContract<VeloomApi["schedules"]["list"]>;
   "veloom:schedules:upsert": FnContract<VeloomApi["schedules"]["upsert"]>;
   "veloom:velo:hide": FnContract<VeloomApi["veloPopup"]["hide"]>;
+  "veloom:velo:setPinned": FnContract<VeloomApi["veloPopup"]["setPinned"]>;
   "veloom:velo:context": FnContract<VeloomApi["veloPopup"]["context"]>;
   "veloom:velo:chat": FnContract<VeloomApi["veloPopup"]["chat"]>;
+  "veloom:velo:createTodo": FnContract<VeloomApi["veloPopup"]["createTodo"]>;
+  "veloom:velo:open": FnContract<VeloomApi["veloPopup"]["open"]>;
   "veloom:quickInbox:submit": FnContract<VeloomApi["quickInbox"]["submit"]>;
   "veloom:speech:getStatus": FnContract<VeloomApi["speech"]["getStatus"]>;
   "veloom:speech:startSession": FnContract<VeloomApi["speech"]["startSession"]>;

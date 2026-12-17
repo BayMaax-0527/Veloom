@@ -116,7 +116,8 @@ async function start() {
   }
   await applyServicePreferences(rt.cachedPreferences);
   rt.openBrief = () => sendAppNavigate(rt, { tab: "todo", openBrief: true });
-  await rt.loomCore.start(service).catch((error) => veloomLogger.error("loom", "脉络已暂停", { error }));
+  rt.openVeloTarget = (target) => sendAppNavigate(rt, { tab: "loom", ...target });
+  await rt.loomCore.start(service).catch((error) => veloomLogger.error("loom", "Velo 已暂停", { error }));
   if (service) {
     // Never bootstrap a background capability from a command line argument.
     if (!rt.loomCore.background.independent) {
@@ -155,6 +156,7 @@ async function start() {
 
 async function openInteractive() {
   rt.speechService = createSpeechService(rt);
+  rt.toggleVeloPopup = () => toggleVeloPopup(rt);
   setVeloShortcutHandler(() => {
     toggleVeloPopup(rt);
   });

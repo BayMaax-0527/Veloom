@@ -20,6 +20,7 @@ function broadcastSpeechChannel<C extends "veloom:speech:installProgress" | "vel
   payload: VeloomPushEventMap[C]
 ): void {
   sendTypedRendererEvent(rt.mainWindow, channel, payload);
+  sendTypedRendererEvent(rt.veloPopup, channel, payload);
 }
 
 async function resolveMicPermission(request: boolean): Promise<{
@@ -65,9 +66,13 @@ export function createSpeechService(rt: MainRuntime): SpeechService {
 export function registerSpeechIpc(rt: MainRuntime): void {
   const isTrustedHostWebContents = (webContents: Electron.WebContents | null): boolean => {
     if (!webContents) return false;
-    return Boolean(
+    const isMain = Boolean(
       rt.mainWindow && !rt.mainWindow.isDestroyed() && webContents.id === rt.mainWindow.webContents.id
     );
+    const isVelo = Boolean(
+      rt.veloPopup && !rt.veloPopup.isDestroyed() && webContents.id === rt.veloPopup.webContents.id
+    );
+    return isMain || isVelo;
   };
   const ALLOWED_HOST_PERMISSIONS = new Set(["media", "clipboard-read", "clipboard-sanitized-write"]);
 
@@ -81,9 +86,10 @@ export function registerSpeechIpc(rt: MainRuntime): void {
   session.defaultSession.setDevicePermissionHandler(() => false);
 
   const handleMain = createScopedIpcRegistrar(rt, "main-only");
+  const handleShared = createScopedIpcRegistrar(rt, "main-or-velo");
   const sessionIdArg = z.tuple([z.string().min(1)]);
 
-  handleMain("veloom:speech:getStatus", () => rt.speechService.getStatus());
+  handleShared("veloom:speech:getStatus", () => rt.speechService.getStatus());
 
   handleMain("veloom:speech:install", (_e, source?: SpeechDownloadSource) =>
     rt.speechService.install(source)
@@ -96,33 +102,56 @@ export function registerSpeechIpc(rt: MainRuntime): void {
 
   handleMain("veloom:speech:uninstall", () => rt.speechService.uninstall());
 
-  handleMain("veloom:speech:checkMicPermission", (_e, request = false) =>
-    resolveMicPermission(Boolean(request))
-  );
+  handleShared("veloom:speech:checkMicPermission", async (event, request = false) => {
+    const popup = rt.veloPopup?.webContents === event.sender;
+    if (popup && request) rt.veloPopupRecording = true;
+    try {
+      return await resolveMicPermission(Boolean(request));
+    } finally {
+      if (popup && request) rt.veloPopupRecording = false;
+    }
+  });
 
-  handleMain("veloom:speech:startSession", (_e, input?: SpeechStartSessionInput) =>
-    rt.speechService.startSession(input)
-  );
+  handleShared("veloom:speech:startSession", async (event, input?: SpeechStartSessionInput) => {
+    const popup = rt.veloPopup?.webContents === event.sender;
+    if (popup) rt.veloPopupRecording = true;
+    const res = await rt.speechService.startSession(input);
+    if (popup && !res.ok) rt.veloPopupRecording = false;
+    return res;
+  });
 
-  handleMain(
+  handleShared(
     "veloom:speech:pushAudioChunk",
     (_e, sessionId: string, pcm16Base64: string) => rt.speechService.pushAudioChunk(sessionId, pcm16Base64),
     { argsSchema: z.tuple([z.string().min(1), z.string()]) }
   );
 
-  handleMain(
+  handleShared(
     "veloom:speech:stopSession",
-    (_e, sessionId: string) => rt.speechService.stopSession(sessionId),
+    async (event, sessionId: string) => {
+      try {
+        return await rt.speechService.stopSession(sessionId);
+      } finally {
+        if (rt.veloPopup?.webContents === event.sender) rt.veloPopupRecording = false;
+      }
+    },
     { argsSchema: sessionIdArg }
   );
 
-  handleMain(
+  handleShared(
     "veloom:speech:cancelSession",
-    (_e, sessionId: string) => rt.speechService.cancelSession(sessionId),
+    async (event, sessionId: string) => {
+      try {
+        return await rt.speechService.cancelSession(sessionId);
+      } finally {
+        if (rt.veloPopup?.webContents === event.sender) rt.veloPopupRecording = false;
+      }
+    },
     { argsSchema: sessionIdArg }
   );
 
-  handleMain("veloom:speech:openSettings", () => {
+  handleShared("veloom:speech:openSettings", () => {
+    rt.veloPopup?.hide();
     sendAppNavigate(rt, { settingsSection: "speech" });
     return { ok: true };
   });

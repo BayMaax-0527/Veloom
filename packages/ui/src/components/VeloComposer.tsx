@@ -29,15 +29,27 @@ type ComposerProps = Pick<VeloProps, "enterKeyMode" | "defaultDomain" | "project
   readsRecords?: boolean;
   unavailable?: boolean;
 };
-export function attachFiles(agent: Drafts, paths: string[]) {
+
+export function attachFiles(agent: Drafts, paths: string[], enabled = true) {
   if (!paths.length) return;
-  const todo = agent.mode === "todo";
-  const next = [...new Set([...(todo ? agent.paths : agent.recordFiles), ...paths])];
-  if (next.length > (todo ? 40 : 8)) {
-    agent.setError(todo ? "一条待办最多关联 40 个文件。" : "一条记录最多附带 8 个文件。");
+  const effectiveMode = agent.mode === "chat" && !enabled ? "record" : agent.mode;
+  const todo = effectiveMode === "todo";
+  const chat = effectiveMode === "chat";
+  const currentList = todo ? agent.paths : chat ? agent.chatFiles : agent.recordFiles;
+  const limit = todo ? 40 : 8;
+  const next = [...new Set([...currentList, ...paths])];
+  if (next.length > limit) {
+    agent.setError(
+      todo
+        ? "一条待办最多关联 40 个文件。"
+        : chat
+          ? "单次对话最多关联 8 个文件。"
+          : "一条记录最多附带 8 个文件。"
+    );
     return;
   }
   if (todo) agent.setPaths(next);
+  else if (chat) agent.setChatFiles(next);
   else {
     agent.setRecordFiles(next);
     agent.openRecord();
@@ -66,7 +78,16 @@ export function VeloComposer({
     record = current === "record";
   const input = chat ? agent.input : todo ? agent.todo : agent.note;
   const setInput = chat ? agent.setInput : todo ? agent.setTodo : agent.setNote;
-  const paths = todo ? agent.paths : record ? agent.recordFiles : [];
+  const paths = todo ? agent.paths : chat ? agent.chatFiles : agent.recordFiles;
+  const removePath = (target: string) => {
+    const setter = todo
+      ? agent.setPaths
+      : chat
+        ? agent.setChatFiles
+        : agent.recordFiles && agent.setRecordFiles;
+    setter((old) => old.filter((p) => p !== target));
+    agent.setCopies((old) => ({ ...old, [target]: "" }));
+  };
   const focused = chat && (brief || card || work);
   const domain =
     (focused &&
@@ -79,7 +100,7 @@ export function VeloComposer({
     value: input,
     onChange: setInput,
     textareaRef: area,
-    disabled: pending || !record,
+    disabled: pending,
     onNotice: (message) => pushFloatingToast(message),
   });
   const busy = pending || speech.active || reading > 0;
@@ -97,6 +118,16 @@ export function VeloComposer({
   }, [input, agent.recordSignal]);
   function change(next: typeof mode) {
     if (busy) return;
+    if (chat && agent.chatFiles.length > 0 && next !== "chat") {
+      if (next === "todo") {
+        agent.setPaths((prev) => [...new Set([...prev, ...agent.chatFiles])].slice(0, 40));
+        if (!agent.todo.trim() && agent.input.trim()) agent.setTodo(agent.input);
+      } else {
+        agent.setRecordFiles((prev) => [...new Set([...prev, ...agent.chatFiles])].slice(0, 8));
+        if (!agent.note.trim() && agent.input.trim()) agent.setNote(agent.input);
+      }
+      agent.setChatFiles([]);
+    }
     agent.setMode(next);
     area.current?.focus();
   }
@@ -161,10 +192,25 @@ export function VeloComposer({
         agent.setFilter?.("owner_todo");
       } else {
         agent.setFilter?.("all");
+        const fileNames = paths.map((p) => p.split(/[\\/]/).at(-1) || p);
+        if (paths.length > 0 && readsRecords && enabled) {
+          await quickInbox
+            .submit({
+              projectId: project?.id,
+              domainScope: domain,
+              text: input.trim() || `关联文件：${fileNames.join("、")}`,
+              files: paths.map((path) => ({ path, copyToProject: false })),
+            })
+            .catch(() => {});
+        }
+        const chatText =
+          paths.length > 0
+            ? `${input.trim() || "请帮我记录并跟进这份材料"}\n（关联文件：${fileNames.join("、")}）`
+            : input.trim();
         if (
           !(await agent.run({
             op: "chat",
-            text: input.trim(),
+            text: chatText,
             focusedCardId: card?.id,
             workId: work?.id,
             focusedTurnId: brief?.id,
@@ -173,6 +219,7 @@ export function VeloComposer({
           }))
         )
           return;
+        if (paths.length > 0) agent.setChatFiles([]);
         agent.setBrief?.(undefined);
       }
       setInput((previous) => (previous === input ? "" : previous));
@@ -189,13 +236,15 @@ export function VeloComposer({
     ? "记在本机，可粘贴截图或拖入文件…"
     : todo
       ? "记下要做的事，或拖入文件…"
-      : brief
-        ? "按编号一起安排…"
-        : focused
-          ? "继续问这件事…"
-          : unavailable
-            ? "搜索本机记忆…"
-            : "给 Velo 发消息…";
+      : chat && paths.length > 0
+        ? "围绕这些文件吩咐 Velo，或转为待办…"
+        : brief
+          ? "按编号一起安排…"
+          : focused
+            ? "继续问这件事…"
+            : unavailable
+              ? "搜索本机记忆…"
+              : "给 Velo 发消息或直接语音吩咐…";
   const scope = domain === "personal" ? "个人" : "工作";
   return (
     <footer className={styles.wrap}>
@@ -255,16 +304,25 @@ export function VeloComposer({
                     type="button"
                     disabled={busy}
                     aria-label={"移除 " + path}
-                    onClick={() => {
-                      (todo ? agent.setPaths : agent.setRecordFiles)((old) => old.filter((p) => p !== path));
-                      agent.setCopies((old) => ({ ...old, [path]: "" }));
-                    }}
+                    onClick={() => removePath(path)}
                   >
                     <X size={13} />
                   </button>
                 </div>
               );
             })}
+            {chat && paths.length > 0 && (
+              <>
+                {agent.create && (
+                  <button type="button" disabled={busy} onClick={() => change("todo")}>
+                    转为待办
+                  </button>
+                )}
+                <button type="button" disabled={busy} onClick={() => change("record")}>
+                  仅记本机
+                </button>
+              </>
+            )}
           </div>
         )}
         <div className={styles.line}>
@@ -324,25 +382,23 @@ export function VeloComposer({
             <SpeechVoiceCapsule speech={speech} size="panel" />
           ) : (
             <>
-              {!chat && (
-                <button
-                  className={styles.mode}
-                  type="button"
-                  aria-label="添加文件"
-                  title="添加文件"
-                  disabled={busy}
-                  onClick={async () => {
-                    try {
-                      attachFiles(agent, await quickInbox.pickFiles());
-                    } catch (err) {
-                      agent.setError(formatIpcError(err, "无法选择文件"));
-                    }
-                  }}
-                >
-                  <Paperclip size={16} />
-                </button>
-              )}
-              {record && <SpeechMicButton compact speech={speech} disabled={busy} />}
+              <button
+                className={styles.mode}
+                type="button"
+                aria-label="添加文件"
+                title="添加文件"
+                disabled={busy}
+                onClick={async () => {
+                  try {
+                    attachFiles(agent, await quickInbox.pickFiles(), enabled);
+                  } catch (err) {
+                    agent.setError(formatIpcError(err, "无法选择文件"));
+                  }
+                }}
+              >
+                <Paperclip size={16} />
+              </button>
+              <SpeechMicButton compact speech={speech} disabled={busy} />
               {!focused ? (
                 <FileMenuButton
                   className={styles.scope}

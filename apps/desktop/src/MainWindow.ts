@@ -173,6 +173,10 @@ export interface AppNavigatePayload {
   tab?: "todo" | "loom" | "chat" | "schedules" | "space" | "plugins";
   settingsSection?: string;
   actionId?: string;
+  cardId?: string;
+  workId?: string;
+  productId?: string;
+  openScope?: boolean;
   projectId?: string;
   sessionId?: string;
   scheduleTaskId?: string;
@@ -205,6 +209,19 @@ export function sendAppNavigate(rt: MainRuntime, payload: AppNavigatePayload): v
 
 function sendTrayNavigate(rt: MainRuntime, payload: AppNavigatePayload): void {
   sendAppNavigate(rt, payload);
+}
+
+function formatTrayScanTime(lastScan?: string): string | null {
+  if (!lastScan) return null;
+  const ms = Date.parse(lastScan);
+  if (!Number.isFinite(ms)) return null;
+  const mins = Math.floor(Math.max(0, Date.now() - ms) / 60_000);
+  if (mins < 2) return "刚刚已整理";
+  if (mins < 60) return `${mins} 分钟前已整理`;
+  const hours = Math.floor(mins / 60);
+  if (hours < 24) return `${hours} 小时前已整理`;
+  const d = new Date(ms);
+  return `${d.getMonth() + 1}/${d.getDate()} 已整理`;
 }
 
 export function refreshTrayMenu(rt: MainRuntime): void {
@@ -264,9 +281,10 @@ export function refreshTrayMenu(rt: MainRuntime): void {
     // ignore dock badge error
   }
   const todoHeader =
-    totalTodos > 0 ? `待处理待办：工作 ${workCount} · 个人 ${personalCount}` : "待处理待办：暂无待拍板事项";
+    totalTodos > 0 ? `待跟进事项：工作 ${workCount} · 个人 ${personalCount}` : "待跟进事项：暂无待处理工作";
 
   const bg = rt.loomCore?.background;
+  const scanNote = formatTrayScanTime(bg?.lastScan);
   const control = (op: "pause" | "resume" | "stop") => {
     void rt.loomCore
       .controlBackground(op)
@@ -275,36 +293,50 @@ export function refreshTrayMenu(rt: MainRuntime): void {
       })
       .catch(() => showMainWindow(rt));
   };
+  const statusLabel =
+    bg?.issue ||
+    [bg?.independent ? "Velo 独立运行中" : "Velo 随应用运行", scanNote].filter(Boolean).join(" · ");
   const tools: Electron.MenuItemConstructorOptions[] =
-    bg && (bg.independent || bg.running || bg.issue)
+    bg && (bg.independent || bg.running || bg.issue || scanNote)
       ? [
-          { label: bg.issue || (bg.independent ? "脉络独立运行中" : "脉络随应用运行"), enabled: false },
+          { label: statusLabel, enabled: false },
           {
             label: bg.running ? "暂停自动整理一小时" : "恢复自动整理",
             enabled: bg.running || !!bg.pausedUntil,
             click: () => control(bg.running ? "pause" : "resume"),
           },
-          { label: "停止脉络后台运行", click: () => control("stop") },
+          { label: "停止 Velo 后台运行", click: () => control("stop") },
           { type: "separator" },
         ]
       : [];
+  const popupItem: Electron.MenuItemConstructorOptions[] = rt.toggleVeloPopup
+    ? [
+        {
+          label: "唤起 Velo 快捷小窗",
+          accelerator: rt.cachedPreferences?.globalShortcut || "Alt+Space",
+          click: () => rt.toggleVeloPopup?.(),
+        },
+        { type: "separator" },
+      ]
+    : [];
   const template: Electron.MenuItemConstructorOptions[] = rt.openInteractive
     ? [
         { label: "打开 Veloom", click: () => showMainWindow(rt) },
-        { label: "查看智能体动态", click: () => sendAppNavigate(rt, { tab: "todo", openBrief: true }) },
+        { label: "查看 Velo 动态", click: () => sendAppNavigate(rt, { tab: "loom", openBrief: true }) },
         { type: "separator" },
         ...tools,
         { label: "退出后台进程", click: () => app.quit() },
       ]
     : [
+        ...popupItem,
         ...tools,
-        { label: todoHeader, click: () => sendTrayNavigate(rt, { tab: "todo" }) },
+        { label: todoHeader, click: () => sendTrayNavigate(rt, { tab: "loom" }) },
         ...topTodos.map((t) => ({
           label: `  [${t.domainScope === "personal" ? "个人" : "工作"}] ${t.title.length > 26 ? `${t.title.slice(0, 25)}…` : t.title}`,
-          click: () => sendTrayNavigate(rt, { tab: "todo", actionId: t.actionId }),
+          click: () => sendTrayNavigate(rt, { tab: "loom", actionId: t.actionId }),
         })),
         { type: "separator" },
-        { label: "立即更新智能体", click: () => sendTrayNavigate(rt, { tab: "loom", runCycle: true }) },
+        { label: "让 Velo 立即整理", click: () => sendTrayNavigate(rt, { tab: "loom", runCycle: true }) },
         { label: `后台定时任务（${enabledCount} 个已启用）`, enabled: false },
         { type: "separator" },
         { label: "打开 Veloom 主窗口", click: () => showMainWindow(rt) },
@@ -316,7 +348,7 @@ export function refreshTrayMenu(rt: MainRuntime): void {
         },
         { type: "separator" },
         {
-          label: bg?.independent ? "退出 Veloom，保留脉络后台运行" : "退出 Veloom",
+          label: bg?.independent ? "退出 Veloom，保留 Velo 后台运行" : "退出 Veloom",
           click: () => {
             rt.isQuitting = true;
             app.quit();
@@ -326,10 +358,10 @@ export function refreshTrayMenu(rt: MainRuntime): void {
   const menu = Menu.buildFromTemplate(template);
   rt.tray.setToolTip(
     rt.openInteractive
-      ? "Veloom · 脉络后台服务"
+      ? `Veloom · Velo 后台服务${scanNote ? `（${scanNote}）` : ""}`
       : totalTodos > 0
-        ? `Veloom · 待办 ${totalTodos} 条（工作 ${workCount} / 个人 ${personalCount}）`
-        : `Veloom（${enabledCount} 个定时任务已启用）`
+        ? `Veloom · Velo 待跟进 ${totalTodos} 项（工作 ${workCount} / 个人 ${personalCount}）`
+        : `Veloom${scanNote ? ` · Velo ${scanNote}` : `（${enabledCount} 个定时任务已启用）`}`
   );
   rt.tray.setContextMenu(menu);
 }

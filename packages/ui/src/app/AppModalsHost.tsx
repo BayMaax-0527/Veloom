@@ -91,38 +91,40 @@ export function AppModalsHost({ app }: { app: AppState }) {
     const quickUtilityActions: PaletteAction[] = [
       {
         id: "toggle-loom-ref",
-        label: loomRefOn ? "关闭当前会话的脉络引用" : "开启当前会话的脉络引用",
-        subtitle: loomRefOn ? "停止向当前模型提供脉络查询" : "允许当前模型按需查询本项目获准的记忆和工作进展",
-        keywords: "loom reference memory context toggle 脉络 引用 开关 记忆",
+        label: loomRefOn ? "关闭当前会话的 Velo 引用" : "开启当前会话的 Velo 引用",
+        subtitle: loomRefOn
+          ? "停止向当前模型提供 Velo 查询"
+          : "允许当前模型按需查询本项目获准的 Velo 记忆和工作进展",
+        keywords: "velo loom reference memory context toggle 脉络 引用 开关 记忆",
         icon: "loom-toggle",
         group: "快捷动作",
         badge: loomRefOn ? "已开启" : "已关闭",
         onRun: () => {
           if (isStreaming) {
-            pushFloatingToast("当前对话正在运行中，请等待回复完成后再切换脉络引用");
+            pushFloatingToast("当前对话正在运行中，请等待回复完成后再切换 Velo 引用");
             return;
           }
           void actions.handleToggleLoomReference().then((ok) => {
             if (ok && !activeSessionId) {
-              pushFloatingToast(loomRefOn ? "已关闭当前会话脉络引用" : "已开启当前会话脉络引用");
+              pushFloatingToast(loomRefOn ? "已关闭当前会话 Velo 引用" : "已开启当前会话 Velo 引用");
             }
           });
         },
       },
       {
         id: "refresh-loom-cycle",
-        label: "让智能体检查更新",
+        label: "让 Velo 检查更新",
         subtitle: "仅整理已允许读取的材料，核对需要本人处理的事项",
-        keywords: "loom refresh sync distill update 脉络 检查 更新 整理 同步",
+        keywords: "velo loom refresh sync distill update 脉络 检查 更新 整理 同步",
         icon: "loom-refresh",
         group: "快捷动作",
         onRun: () => {
           if (loom.loom2RunningCycle) {
-            pushFloatingToast("智能体已在后台检查更新…");
+            pushFloatingToast("Velo 已在后台检查更新…");
             return;
           }
           void loom.handleRunLoom2FastCycle();
-          pushFloatingToast("智能体正在检查更新…");
+          pushFloatingToast("Velo 正在检查更新…");
         },
       },
       {
@@ -266,7 +268,7 @@ export function AppModalsHost({ app }: { app: AppState }) {
         text: clean,
       });
       if (!res.ok) throw new Error(res.error || "速记写入失败");
-      pushFloatingToast("已存入 Velo 记录，授权后智能体可读取", { tone: "success" });
+      pushFloatingToast("已存入 Velo 记录，授权后 Velo 可读取", { tone: "success" });
     } catch (err) {
       pushFloatingToast(err instanceof Error ? err.message : "速记写入失败", { tone: "error" });
     }
@@ -381,6 +383,7 @@ export function AppModalsHost({ app }: { app: AppState }) {
           await prefs.handleUpdatePreferences({ onboardingCompleted: true });
           setOnboardingOpen(false);
         }}
+        onFirstEnableRun={() => void loom.handleRunLoom2FastCycle()}
         onClose={() => {
           setOnboardingInitialStep(1);
           setOnboardingOpen(false);

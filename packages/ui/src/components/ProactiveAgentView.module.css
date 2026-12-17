@@ -447,4 +447,71 @@
   .receipt {
     width: 100%;
   }
+  .starters {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 8px;
+    max-width: 520px;
+    margin-top: 4px;
+  }
+  .starter,
+  .presetChip,
+  .pathPill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 12px;
+    border-radius: var(--vl-radius-pill);
+    border: 1px solid var(--vl-border-l1);
+    background: var(--vl-subtle);
+    color: var(--vl-ink);
+    font: inherit;
+    font-size: var(--vl-text-xs);
+    cursor: pointer;
+    text-align: left;
+    max-width: 100%;
+  }
+  .starter:hover:not(:disabled),
+  .presetChip:hover:not(:disabled),
+  .pathPill:hover:not(:disabled) {
+    background: var(--vl-hover);
+    color: var(--vl-accent);
+    border-color: var(--vl-border-l2);
+  }
+  .presetChip {
+    padding: 4px 10px;
+  }
+  .presetRow {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+  }
+  .titleRow {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .inlineCard {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 12px;
+    border-radius: var(--vl-radius-md);
+    border: 1px solid var(--vl-border-l2);
+    background: var(--vl-subtle);
+  }
+  .pathRow {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+  }
+  .pathPill span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
 }

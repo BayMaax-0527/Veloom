@@ -149,7 +149,11 @@ export function ChatWelcomeHero({ app, composerSlot, onOpenAuthTarget }: ChatWel
 
   const handleOpenHeader = useCallback(
     (target: WelcomeLaunchpadCard["headerTarget"]) => {
-      if (target === "schedules") {
+      if (target === "todo") {
+        void nav.setNavTab("todo");
+      } else if (target === "loom") {
+        void nav.setNavTab("loom");
+      } else if (target === "schedules") {
         setScheduleView("history");
         setSelectedScheduleTaskId(null);
         setSelectedScheduleRunId(null);
@@ -164,7 +168,13 @@ export function ChatWelcomeHero({ app, composerSlot, onOpenAuthTarget }: ChatWel
   const handleOpenRow = useCallback(
     (row: WelcomeCardRow) => {
       const target = row.target;
-      if (target.kind === "schedule_run") {
+      if (target.kind === "todo") {
+        void Promise.resolve(nav.setNavTab("todo")).then((ok) => {
+          if (ok !== false) app.agent?.focusWork(target.actionId);
+        });
+      } else if (target.kind === "loom_doc") {
+        void nav.setNavTab("loom");
+      } else if (target.kind === "schedule_run") {
         setScheduleView("history");
         setSelectedScheduleTaskId(null);
         setSelectedScheduleRunId(target.runId);
@@ -173,7 +183,7 @@ export function ChatWelcomeHero({ app, composerSlot, onOpenAuthTarget }: ChatWel
         void nav.openSpaceFile(target.relativePath);
       }
     },
-    [nav, setScheduleView, setSelectedScheduleTaskId, setSelectedScheduleRunId]
+    [app.agent, nav, setScheduleView, setSelectedScheduleTaskId, setSelectedScheduleRunId]
   );
 
   return (

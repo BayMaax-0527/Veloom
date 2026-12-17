@@ -145,10 +145,19 @@ export interface MainRuntime {
   mainWindow: BrowserWindow | null;
   veloPopup: BrowserWindow | null;
   pickingVeloFile: boolean;
+  veloPopupPinned: boolean;
+  veloPopupRecording: boolean;
   activeProjectId: string | null;
   pluginAuthManager: PluginAuthWindowManager | null;
   tray: Tray | null;
   refreshTray?: () => void;
+  toggleVeloPopup?: () => void;
+  openVeloTarget?: (target?: {
+    cardId?: string;
+    workId?: string;
+    productId?: string;
+    openScope?: boolean;
+  }) => void;
   /** Set only while a valid independent service owns the single instance. */
   openInteractive?: () => Promise<void>;
   openBrief?: () => void;
@@ -209,6 +218,8 @@ export function createMainRuntime(appRoot: string): MainRuntime {
     mainWindow: null,
     veloPopup: null,
     pickingVeloFile: false,
+    veloPopupPinned: false,
+    veloPopupRecording: false,
     activeProjectId: null,
     pluginAuthManager: null,
     tray: null,

@@ -1,4 +1,5 @@
 import { RightWorkbenchPane } from "../components/RightWorkbenchPane.js";
+import { tryGetVeloomClient } from "../services/VeloomClient.js";
 import { RightAgentWorkTab } from "./LazyAppViews.js";
 import { addReference } from "./AppTypes.js";
 import type { AppState } from "./UseAppState.js";
@@ -49,6 +50,16 @@ export function AppRightPaneHost({ app }: { app: AppState }) {
                   refreshSignal={loom.loom2RefreshSignal}
                   fullscreen={nav.rightbarFullscreen}
                   onToggle={() => nav.setRightFullscreen((v) => !v)}
+                  onOpenFile={(filePath) => app.handleOpenLocalFile(filePath)}
+                  onRevealFile={
+                    activeProject?.path
+                      ? (filePath) => {
+                          void tryGetVeloomClient()
+                            ?.files.revealInFinder(filePath, activeProject.path)
+                            .catch(() => {});
+                        }
+                      : undefined
+                  }
                   onClose={() => {
                     nav.setRightFullscreen(false);
                     agent.focus();

@@ -5,7 +5,24 @@ import type { MainRuntime } from "./MainRuntime.js";
 import { registerTypedIpc } from "./SecureIpc.js";
 
 export function registerVeloPopup(rt: MainRuntime) {
-  registerTypedIpc(rt, "veloom:velo:hide", () => rt.veloPopup?.hide(), { scope: "velo-only" });
+  registerTypedIpc(
+    rt,
+    "veloom:velo:hide",
+    () => {
+      rt.veloPopupRecording = false;
+      rt.veloPopup?.hide();
+    },
+    { scope: "velo-only" }
+  );
+  registerTypedIpc(
+    rt,
+    "veloom:velo:setPinned",
+    (_event, pinned) => {
+      rt.veloPopupPinned = Boolean(pinned);
+      return { pinned: rt.veloPopupPinned };
+    },
+    { scope: "velo-only" }
+  );
   registerTypedIpc(
     rt,
     "veloom:velo:context",
@@ -14,6 +31,8 @@ export function registerVeloPopup(rt: MainRuntime) {
       const project = rt.activeProjectId ? rt.db.getProject(rt.activeProjectId) : null;
       return {
         enabled: rt.loomCore.veloEnabled,
+        readsRecords: rt.loomCore.veloReadsRecords,
+        pinned: rt.veloPopupPinned,
         enterKeyMode: prefs.enterKeyMode,
         domain: prefs.agent?.defaultTodoDomain ?? "work",
         appearance: prefs.veloAppearance,
@@ -34,8 +53,58 @@ export function registerVeloPopup(rt: MainRuntime) {
         (t) => t.id === id && t.role === "assistant_reply" && t.domain === domain
       );
       if (!reply) throw new Error("回复暂不可见，请在 Velo 中核对。");
-      const risk = result.cards.find((c) => c.turnId === id && c.facets.sensitive)?.facets.sensitive;
-      return { text: reply.text, risk };
+      const turnCards = result.cards.filter((c) => c.turnId === id && c.state !== "dismissed");
+      const risk = turnCards.find((c) => c.facets.sensitive)?.facets.sensitive;
+      const actionable =
+        turnCards.find((c) => c.facets.replyDrafts?.length || c.facets.filePlans?.length) ??
+        turnCards.find((c) => c.workId) ??
+        turnCards[0];
+      const draft = actionable?.facets.replyDrafts?.[0];
+      const plan = actionable?.facets.filePlans?.[0];
+      const target = actionable
+        ? {
+            cardId: actionable.id,
+            workId: actionable.workId,
+            productId: draft?.id ?? plan?.id,
+            label: draft
+              ? "在主窗口审阅回信草稿"
+              : plan
+                ? "在主窗口审阅文件改动"
+                : actionable.workId
+                  ? "在主窗口查看这项工作"
+                  : "在主窗口查看记忆与依据",
+          }
+        : undefined;
+      return { text: reply.text, risk, ...(target ? { target } : {}) };
+    },
+    { scope: "velo-only" }
+  );
+  registerTypedIpc(
+    rt,
+    "veloom:velo:createTodo",
+    async (_event, input) => {
+      const result = await rt.loomCore.lite(
+        {
+          op: "create",
+          requestId: input.requestId,
+          title: input.title,
+          domain: input.domain,
+          paths: input.paths,
+        },
+        true
+      );
+      const created = result.work.find((w) => w.title === input.title && w.domain === input.domain);
+      return { workId: created?.id, title: input.title };
+    },
+    { scope: "velo-only" }
+  );
+  registerTypedIpc(
+    rt,
+    "veloom:velo:open",
+    (_event, target) => {
+      rt.veloPopupRecording = false;
+      rt.veloPopup?.hide();
+      rt.openVeloTarget?.(target);
     },
     { scope: "velo-only" }
   );
@@ -46,7 +115,7 @@ function createPopup(rt: MainRuntime) {
     // A macOS panel can accept text without activating Veloom's document windows.
     type: process.platform === "darwin" ? "panel" : undefined,
     width: 620,
-    height: 320,
+    height: 360,
     show: false,
     frame: false,
     transparent: true,
@@ -73,7 +142,9 @@ function createPopup(rt: MainRuntime) {
     win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true });
   }
   win.on("blur", () => {
-    if (!rt.pickingVeloFile && !win.isDestroyed()) win.hide();
+    if (!rt.pickingVeloFile && !rt.veloPopupPinned && !rt.veloPopupRecording && !win.isDestroyed()) {
+      win.hide();
+    }
   });
   win.on("close", (event) => {
     if (rt.isQuitting || rt.shutdown) return;

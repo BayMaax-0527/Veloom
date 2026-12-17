@@ -2,8 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import * as Switch from "@radix-ui/react-switch";
 import { ArrowUpRight, Check, CheckCircle2, Cpu, FolderOpen, Sparkles, UserCheck, X } from "lucide-react";
-import type { LoomDomainScope, ProjectRecord, ProviderInfo } from "../../../shared/src/Types.js";
-import type { CoreOptions } from "../../../shared/src/LoomCoreTypes.js";
+import type { LoomDomainScope, ProjectRecord, ProviderInfo } from "@veloom/shared";
+import type { CoreOptions } from "@veloom/shared/LoomCoreTypes";
 import { formatIpcError } from "../app/ErrorMessages.js";
 import { useVeloomClient } from "../services/VeloomClient.js";
 
@@ -16,11 +16,11 @@ const STEP_COPY = {
   },
   2: {
     title: "选择你的本地工作区文件夹",
-    desc: "工作区文件夹用于存放你的项目文件与交付物，是否纳入个人脉络由你自由决定。",
+    desc: "工作区文件夹用于存放你的项目文件与交付物，是否纳入 Velo 视野由你自由决定。",
   },
   3: {
-    title: "完善个人脉络身份卡（可选）",
-    desc: "个人脉络可整理你选择的工作区文本、邮件和速记。你可以随时在「Velo → 视野」调整读取范围。",
+    title: "完善 Velo 身份与规则（可选）",
+    desc: "Velo 可整理你选择的工作区文本、对话、邮件和随手记。你可以随时在「Velo → 视野」调整读取范围。",
   },
 } as const;
 
@@ -32,6 +32,7 @@ interface OnboardingWizardProps {
   onOpenSettingsProviders: () => void;
   onPickProject: () => Promise<void>;
   onComplete: () => Promise<void>;
+  onFirstEnableRun?: () => void;
   onClose: () => void;
 }
 
@@ -43,6 +44,7 @@ export function OnboardingWizard({
   onOpenSettingsProviders,
   onPickProject,
   onComplete,
+  onFirstEnableRun,
   onClose,
 }: OnboardingWizardProps) {
   const veloom = useVeloomClient();
@@ -94,7 +96,7 @@ export function OnboardingWizard({
         }
       })
       .catch((err) => {
-        if (current === generation.current) setError(formatIpcError(err, "读取个人脉络身份卡失败"));
+        if (current === generation.current) setError(formatIpcError(err, "读取 Velo 设置失败"));
       });
   }, [open, initialStep, veloom]);
 
@@ -114,11 +116,13 @@ export function OnboardingWizard({
     const current = generation.current;
     setSaving(true);
     setError("");
+    let triggerFirstRun = false;
     try {
       if (!skip) {
         const wantsLoom = enableLoom || (Boolean(activeProject) && includeWorkspaceInLoom);
         if (wantsLoom) {
           if (!loaded) throw new Error("尚未读取当前选择，可以稍后设置");
+          const firstEnable = !loaded.enabled;
           let targetOptions = loaded;
           if (!targetOptions.enabled) {
             await veloom.loom2.core.setEnabled(true);
@@ -128,6 +132,7 @@ export function OnboardingWizard({
           }
           if (targetOptions.scopeIssue) throw new Error("部分来源已变化，请在 Velo 视野中核对后再调整。");
           const { selection } = targetOptions;
+          const includeWorkspace = Boolean(activeProject) && includeWorkspaceInLoom;
           const ids = (previous: string[], include: boolean) =>
             !activeProject
               ? previous
@@ -138,22 +143,31 @@ export function OnboardingWizard({
               name: form.ownerName,
               role: form.role,
               rules: form.rules,
-              projectIds: ids(selection.projectIds, Boolean(activeProject) && includeWorkspaceInLoom),
+              captures: firstEnable ? true : selection.captures,
+              autoProjectChats: firstEnable
+                ? (selection.autoProjectChats ?? true)
+                : selection.autoProjectChats,
+              projectIds: ids(selection.projectIds, includeWorkspace),
               officeProjectIds: selection.officeProjectIds?.filter(
                 (id) => id !== activeProject?.id || includeWorkspaceInLoom
               ),
               personalProjectIds: ids(
                 selection.personalProjectIds ?? [],
-                Boolean(activeProject) && includeWorkspaceInLoom && workspaceDomain === "personal"
+                includeWorkspace && workspaceDomain === "personal"
               ),
             },
             targetOptions.revision
           );
+          triggerFirstRun =
+            firstEnable && readyProviders.length > 0 && (includeWorkspace || selection.projectIds.length > 0);
         } else if (loaded?.enabled) {
           await veloom.loom2.core.setEnabled(false);
         }
       }
-      if (current === generation.current) await onComplete();
+      if (current === generation.current) {
+        await onComplete();
+        if (triggerFirstRun) onFirstEnableRun?.();
+      }
     } catch (err) {
       if (current === generation.current) setError(formatIpcError(err, "保存引导设置失败"));
     } finally {
@@ -176,7 +190,6 @@ export function OnboardingWizard({
       </div>
     );
   };
-  // 三步面板叠放在同一网格单元，弹层高度恒取三步最大值，切换步骤时不跳动
   const panelProps = (id: 1 | 2 | 3) => ({
     className: `vl-onboarding-panel${step === id ? " is-active" : ""}`,
     "aria-hidden": step === id ? undefined : true,
@@ -193,7 +206,7 @@ export function OnboardingWizard({
               {[
                 { id: 1 as const, label: "AI 引擎" },
                 { id: 2 as const, label: "工作区" },
-                { id: 3 as const, label: "个人脉络" },
+                { id: 3 as const, label: "Velo" },
               ].map((item) => {
                 const isActive = step === item.id;
                 const isDone = step > item.id;
@@ -305,14 +318,14 @@ export function OnboardingWizard({
 
                 <div className={`vl-onboarding-row${activeProject ? "" : " is-disabled"}`}>
                   <div className="vl-onboarding-row-copy">
-                    <div className="vl-onboarding-row-title">纳入个人脉络感知</div>
+                    <div className="vl-onboarding-row-title">纳入 Velo 视野</div>
                     <p className="vl-onboarding-row-sub">
-                      只保存范围。启用脉络并手动更新时，近期文本会交给所选模型。
+                      只保存范围。启用 Velo 并更新时，近期文本与勾选对话会交给所选模型。
                     </p>
                   </div>
                   <Switch.Root
                     className="vl-switch"
-                    aria-label="将该工作区纳入个人脉络感知"
+                    aria-label="将该工作区纳入 Velo 视野"
                     checked={!!activeProject && includeWorkspaceInLoom}
                     disabled={saving || !loaded || !activeProject}
                     onCheckedChange={(checked) => {
@@ -361,14 +374,14 @@ export function OnboardingWizard({
               <div className="vl-onboarding-group is-form">
                 <div className="vl-onboarding-row">
                   <div className="vl-onboarding-row-copy">
-                    <div className="vl-onboarding-row-title">启用个人脉络（需显式开启）</div>
+                    <div className="vl-onboarding-row-title">启用 Velo（需显式开启）</div>
                     <p className="vl-onboarding-row-sub">
                       未开启时不会读取任何对话或文档；开启后仅在手动或授权计划下整理你勾选的来源。
                     </p>
                   </div>
                   <Switch.Root
                     className="vl-switch"
-                    aria-label="启用个人脉络"
+                    aria-label="启用 Velo"
                     checked={enableLoom}
                     disabled={saving || !loaded}
                     onCheckedChange={(checked) => {

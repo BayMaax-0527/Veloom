@@ -83,6 +83,7 @@ export class DesktopLoom implements LoomCoreBridge, SnapshotPort {
   private epoch = 0;
   private backgroundOnly = false;
   private authorized = false;
+  private readsRecords = false;
   private controlling?: "pause" | "resume" | "stop";
   private started = false;
   private suspendPromise: Promise<void> = Promise.resolve();
@@ -254,6 +255,9 @@ export class DesktopLoom implements LoomCoreBridge, SnapshotPort {
   }
   get veloEnabled() {
     return this.authorized && !this.closing && !this.failure;
+  }
+  get veloReadsRecords() {
+    return this.veloEnabled && this.readsRecords;
   }
   async lite(request: LiteRequest, popup = false) {
     check(!this.closing && !this.failure, "智能体暂不可用");
@@ -571,6 +575,7 @@ export class DesktopLoom implements LoomCoreBridge, SnapshotPort {
   }
   private async project(stale = new Set<string>()) {
     const access = await this.access();
+    this.readsRecords = Boolean(access.options.selection.captures);
     if (this.assistant) {
       const view = this.assistant.project(access);
       this.authorized = access.enabled;

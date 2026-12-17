@@ -1,5 +1,5 @@
 import { useState, useMemo, useEffect, useLayoutEffect, useRef } from "react";
-import { ChevronRight } from "lucide-react";
+import { ChevronRight, RefreshCw, Sparkles } from "lucide-react";
 import type { VeloAppearanceConfig, VeloAppearancePatch } from "@veloom/shared";
 import type { LiteCardView, LiteDomain, LiteTurn } from "@veloom/shared/LoomLite";
 import type { CoreState } from "@veloom/shared/LoomCoreTypes";
@@ -13,6 +13,13 @@ import { VeloFace, VeloHeader, stamp } from "./VeloHeader.js";
 import { VeloComposer, attachFiles } from "./VeloComposer.js";
 import { openCard, products, VeloProducts, Risk } from "./VeloProducts.js";
 import styles from "./ProactiveAgentView.module.css";
+
+const EMPTY_STARTERS = [
+  "整理今天工作区的重点进展",
+  "每天早上 9:00 给我简报",
+  "帮我盯着待回复的事项",
+  "盘点目前未完成的待办",
+] as const;
 
 export interface VeloProps {
   agent: AgentController;
@@ -281,10 +288,9 @@ export function ProactiveAgentView(props: VeloProps) {
   useEffect(() => {
     if (returning && firstVisit()) rememberVisit();
   }, [returning]);
-  const ready =
-    enabled &&
-    !snapshot.options.unavailable &&
-    (!!snapshot.options.sources?.some((s) => !s.paused) || snapshot.coverage.some((c) => !c.paused));
+  const hasActiveSource =
+    !!snapshot?.options.sources?.some((s) => !s.paused) || !!snapshot?.coverage.some((c) => !c.paused);
+  const ready = enabled && !snapshot.options.unavailable && hasActiveSource;
   async function update(operation?: "pause" | "resume") {
     setChanging(true);
     try {
@@ -293,6 +299,9 @@ export function ProactiveAgentView(props: VeloProps) {
       else if (!enabled) {
         await client.loom2.core.setEnabled(true);
         rememberVisit();
+        await Promise.all([agent.refresh(), onRefresh()]);
+        if (!hasActiveSource) onSettings("sources");
+        return;
       } else if (!ready) {
         onSettings("sources");
         return;
@@ -331,7 +340,7 @@ export function ProactiveAgentView(props: VeloProps) {
           return;
         }
 
-        attachFiles(agent, paths);
+        attachFiles(agent, paths, !!enabled);
         document.getElementById("agent-input")?.focus();
       }}
     >
@@ -371,6 +380,31 @@ export function ProactiveAgentView(props: VeloProps) {
             >
               {enabled ? "选择读取范围" : "启用 Velo"}
             </Button>
+          )}
+          {snapshot && enabled && ready && !busy && (
+            <Button variant="secondary" size="sm" disabled={changing} onClick={() => void update()}>
+              <RefreshCw size={13} />
+              立即整理现有来源
+            </Button>
+          )}
+          {snapshot && enabled && !busy && (
+            <div className={styles.starters} aria-label="快捷指令示例">
+              {EMPTY_STARTERS.map((prompt) => (
+                <button
+                  key={prompt}
+                  type="button"
+                  className={styles.starter}
+                  onClick={() => {
+                    agent.setMode("chat");
+                    agent.setInput(prompt);
+                    requestAnimationFrame(() => document.getElementById("agent-input")?.focus());
+                  }}
+                >
+                  <Sparkles size={12} />
+                  <span>{prompt}</span>
+                </button>
+              ))}
+            </div>
           )}
         </div>
       )}

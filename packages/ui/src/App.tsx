@@ -113,8 +113,17 @@ export function App() {
         setActiveSessionId(payload.sessionId);
       }
       if (payload.openBrief) agent.setFilter("all");
-      if ((payload.tab === "todo" || payload.tab === "loom") && payload.actionId) {
-        agent.focusWork(payload.actionId);
+      if (payload.openScope) app.requestScope((v) => v + 1);
+      if (
+        (payload.tab === "todo" || payload.tab === "loom") &&
+        (payload.cardId || payload.workId || payload.productId || payload.actionId)
+      ) {
+        const workId = payload.workId ?? payload.actionId;
+        if (payload.cardId || payload.productId) {
+          agent.focus({ cardId: payload.cardId, workId, productId: payload.productId });
+        } else if (workId) {
+          agent.focusWork(workId);
+        }
       } else if (payload.tab === "loom" && payload.runCycle) {
         void loom.handleRunLoom2FastCycle();
       } else if (payload.tab === "schedules" && payload.scheduleTaskId) {
@@ -127,7 +136,9 @@ export function App() {
   }, [
     activeProjectId,
     app.openSettings,
+    app.requestScope,
     loom.handleRunLoom2FastCycle,
+    agent.focus,
     agent.focusWork,
     agent.setFilter,
     nav.setNavTab,

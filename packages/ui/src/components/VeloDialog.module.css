@@ -35,7 +35,7 @@
   .dialog header {
     display: flex;
     align-items: center;
-    gap: 4px;
+    gap: 6px;
     font-size: var(--vl-text-sm);
     margin: 8px 12px 0;
     min-height: 32px;
@@ -47,7 +47,13 @@
     color: var(--vl-ink-2);
   }
   .dialog header button {
+    -webkit-app-region: no-drag;
+  }
+  .headActions {
     margin-left: auto;
+    display: flex;
+    align-items: center;
+    gap: 4px;
     -webkit-app-region: no-drag;
   }
   .reply {
@@ -65,6 +71,29 @@
     text-overflow: ellipsis;
     overflow: hidden;
     margin-bottom: 8px;
+  }
+  .jumpRow {
+    display: flex;
+    align-items: center;
+    margin-top: 8px;
+  }
+  .jump {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 4px 10px;
+    border-radius: var(--vl-radius-pill);
+    border: 1px solid var(--vl-border-l2);
+    background: var(--vl-subtle);
+    color: var(--vl-ink);
+    font: inherit;
+    font-size: var(--vl-text-xs);
+    font-weight: var(--vl-weight-medium);
+    cursor: pointer;
+  }
+  .jump:hover {
+    background: var(--vl-hover);
+    color: var(--vl-accent);
   }
   .dialog footer {
     padding: 8px 12px 12px;

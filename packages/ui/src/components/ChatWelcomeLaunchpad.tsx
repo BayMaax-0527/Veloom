@@ -1,6 +1,6 @@
 import { CalendarClock, ChevronRight, FolderOpen, ListTodo, MessageSquarePlus } from "lucide-react";
 import { matterCaption } from "./CoreOverview.js";
-import { LoomGraphIcon } from "./LoomGraphIcon.js";
+import { VeloNavIcon } from "./VeloNavIcon.js";
 import type { WelcomeCardRow, WelcomeLaunchpadCard } from "./ChatWelcomeLaunchpadModel.js";
 
 export interface ChatWelcomeLaunchpadProps {
@@ -15,7 +15,7 @@ function CardIcon({ id }: { id: WelcomeLaunchpadCard["id"] }) {
     case "todos":
       return <ListTodo size={14} strokeWidth={1.75} />;
     case "loom":
-      return <LoomGraphIcon size={14} strokeWidth={1.75} />;
+      return <VeloNavIcon size={14} strokeWidth={1.75} />;
     case "schedule":
       return <CalendarClock size={14} strokeWidth={1.75} />;
     case "files":

@@ -516,6 +516,10 @@ export interface VeloomApi {
         tab?: "todo" | "loom" | "chat" | "schedules" | "space" | "plugins";
         settingsSection?: string;
         actionId?: string;
+        cardId?: string;
+        workId?: string;
+        productId?: string;
+        openScope?: boolean;
         projectId?: string;
         sessionId?: string;
         scheduleTaskId?: string;
@@ -526,15 +530,42 @@ export interface VeloomApi {
   };
   veloPopup: {
     hide: () => Promise<void>;
+    setPinned: (pinned: boolean) => Promise<{ pinned: boolean }>;
     context: () => Promise<{
       theme: "dark" | "light";
       enabled: boolean;
+      readsRecords?: boolean;
+      pinned?: boolean;
       enterKeyMode: AppPreferences["enterKeyMode"];
       appearance: AppPreferences["veloAppearance"];
       domain: "work" | "personal";
       project: Pick<ProjectRecord, "id" | "path" | "name"> | null;
     }>;
-    chat: (text: string, domain: "work" | "personal") => Promise<{ text: string; risk?: string }>;
+    chat: (
+      text: string,
+      domain: "work" | "personal"
+    ) => Promise<{
+      text: string;
+      risk?: string;
+      target?: {
+        cardId?: string;
+        workId?: string;
+        productId?: string;
+        label: string;
+      };
+    }>;
+    createTodo: (input: {
+      requestId: string;
+      title: string;
+      domain: "work" | "personal";
+      paths?: string[];
+    }) => Promise<{ workId?: string; title: string }>;
+    open: (target?: {
+      cardId?: string;
+      workId?: string;
+      productId?: string;
+      openScope?: boolean;
+    }) => Promise<void>;
   };
   quickInbox: {
     setActiveProject: (projectId: string | null) => Promise<{ ok: boolean }>;

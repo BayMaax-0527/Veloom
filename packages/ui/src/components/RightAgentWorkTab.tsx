@@ -1,16 +1,20 @@
 import { useState } from "react";
 import {
   AlertTriangle,
-  Check,
-  FileText,
+  ArrowUpRight,
   Bell,
   BellOff,
+  Check,
   ChevronLeft,
   ChevronRight,
+  Clock3,
+  Copy,
+  FileText,
+  FolderOpen,
   Maximize2,
   Minimize2,
-  X,
   PencilLine,
+  X,
 } from "lucide-react";
 import type {
   LiteCitation,
@@ -33,6 +37,7 @@ import {
   DialogDescription,
 } from "../primitives/Dialog.js";
 import { Input } from "../primitives/Input.js";
+import { pushFloatingToast } from "./FloatingToast.js";
 import { Workbook, products, productName, ProductIcon, VeloProducts } from "./VeloProducts.js";
 import { FileMenuButton } from "./FileActionMenu.js";
 import { MarkdownView } from "./MarkdownView.js";
@@ -56,69 +61,90 @@ const progress: Record<LiteState, string> = {
   done: "已完成",
   cancelled: "已取消",
 };
+
+type QuickPresetId = "today_evening" | "tomorrow_morning" | "friday_evening" | "next_monday";
+
+function computeRelativePresetAt(preset: QuickPresetId, baseMs = Date.now()): number {
+  const base = new Date(baseMs);
+  const d = new Date(base.getFullYear(), base.getMonth(), base.getDate());
+  if (preset === "today_evening") {
+    d.setHours(18, 0, 0, 0);
+    if (d.getTime() <= baseMs) d.setDate(d.getDate() + 1);
+    return d.getTime();
+  }
+  if (preset === "tomorrow_morning") {
+    d.setDate(d.getDate() + 1);
+    d.setHours(9, 30, 0, 0);
+    return d.getTime();
+  }
+  if (preset === "friday_evening") {
+    const day = d.getDay();
+    const offset = day <= 5 ? 5 - day : 6;
+    d.setDate(d.getDate() + offset);
+    d.setHours(18, 0, 0, 0);
+    if (d.getTime() <= baseMs) d.setDate(d.getDate() + 7);
+    return d.getTime();
+  }
+  // next_monday
+  const day = d.getDay();
+  const offset = day === 0 ? 1 : 8 - day;
+  d.setDate(d.getDate() + offset);
+  d.setHours(9, 30, 0, 0);
+  return d.getTime();
+}
+
+const TIME_PRESETS: ReadonlyArray<{ id: QuickPresetId; label: string }> = [
+  { id: "today_evening", label: "今天 18:00" },
+  { id: "tomorrow_morning", label: "明天 09:30" },
+  { id: "friday_evening", label: "周五 18:00" },
+  { id: "next_monday", label: "下周一 09:30" },
+];
+
 type Product = LiteReplyDraft | LiteFilePlan;
-type Edit =
-  | { kind: "work"; work: LiteWorkView }
-  | { kind: "fact"; fact: LiteFactView }
-  | { kind: "product"; cardId: string; product: Product };
+type ProductEdit = { cardId: string; product: Product };
+
 interface Props {
   agent: AgentController;
   refreshSignal: number;
   fullscreen?: boolean;
   onToggle?(): void;
   onClose?(): void;
+  onOpenFile?(filePath: string): void;
+  onRevealFile?(filePath: string): void;
 }
 
-function editText(edit: Edit) {
-  if (edit.kind === "work") return edit.work.title;
-  if (edit.kind === "fact") return edit.fact.text;
-  if ("bodyText" in edit.product) return edit.product.bodyText;
-  return edit.product.intent.op === "replace_text" ? edit.product.intent.after : "";
-}
-
-function EditDialog({ agent, edit, close }: { agent: AgentController; edit: Edit; close(): void }) {
-  const initial = editText(edit);
+function ProductEditDialog({
+  agent,
+  edit,
+  close,
+}: {
+  agent: AgentController;
+  edit: ProductEdit;
+  close(): void;
+}) {
+  const draft = "bodyText" in edit.product ? edit.product : undefined;
+  const initial =
+    "bodyText" in edit.product
+      ? edit.product.bodyText
+      : edit.product.intent.op === "replace_text"
+        ? edit.product.intent.after
+        : "";
   const [text, setText] = useState(initial);
-  const draft = edit.kind === "product" && "bodyText" in edit.product ? edit.product : undefined;
   const [subject, setSubject] = useState(draft?.subject);
-  const [when, setWhen] = useState(edit.kind === "work" ? localInput(edit.work.dueAt) : "");
   const [saving, setSaving] = useState(false);
-  const title =
-    edit.kind === "work"
-      ? "编辑工作"
-      : edit.kind === "fact"
-        ? "更正记忆"
-        : draft
-          ? "编辑回信"
-          : "编辑修订内容";
-  const dirty =
-    text !== initial ||
-    subject !== draft?.subject ||
-    when !== (edit.kind === "work" ? localInput(edit.work.dueAt) : "");
+  const title = draft ? "编辑回信" : "编辑修订内容";
+  const dirty = text !== initial || subject !== draft?.subject;
   async function save() {
     if (saving || !dirty || !text.trim() || (!!draft && !subject?.trim())) return false;
     setSaving(true);
-    const at = when ? new Date(when).getTime() : undefined;
-    const saved = await agent.run(
-      edit.kind === "work"
-        ? {
-            op: "update",
-            workId: edit.work.id,
-            revision: edit.work.revision,
-            title: text.trim(),
-            ...(when !== localInput(edit.work.dueAt) ? { dueAt: at ?? null } : {}),
-          }
-        : edit.kind === "fact"
-          ? { op: "correct", factId: edit.fact.id, text: text.trim(), validFrom: at }
-          : {
-              op: "edit",
-              cardId: edit.cardId,
-              productId: edit.product.id,
-              revision: edit.product.revision,
-              bodyText: text,
-              subject,
-            }
-    );
+    const saved = await agent.run({
+      op: "edit",
+      cardId: edit.cardId,
+      productId: edit.product.id,
+      revision: edit.product.revision,
+      bodyText: text,
+      subject,
+    });
     setSaving(false);
     if (saved) close();
     return saved;
@@ -130,16 +156,10 @@ function EditDialog({ agent, edit, close }: { agent: AgentController; edit: Edit
         if (!next && !saving && !dirty) close();
       }}
     >
-      <DialogContent size={edit.kind === "product" ? "lg" : "md"}>
+      <DialogContent size="lg">
         <DialogHeader showClose={!saving && !dirty}>
           <DialogTitle>{title}</DialogTitle>
-          <DialogDescription>
-            {edit.kind === "fact"
-              ? "更新适用范围内的判断，并重新核对相关工作。"
-              : edit.kind === "work"
-                ? "保存后同步更新工作和提醒。"
-                : "仅保存草稿，实际执行需要另行确认。"}
-          </DialogDescription>
+          <DialogDescription>仅保存草稿，实际执行需要另行确认。</DialogDescription>
         </DialogHeader>
         <DialogBody>
           <div className={styles.stack}>
@@ -149,56 +169,25 @@ function EditDialog({ agent, edit, close }: { agent: AgentController; edit: Edit
                 <Input id="agent-subject" value={subject} onChange={(e) => setSubject(e.target.value)} />
               </label>
             )}
-            {edit.kind === "work" ? (
-              <label htmlFor="agent-title">
-                工作内容
-                <Input
-                  id="agent-title"
-                  aria-label="工作内容"
-                  value={text}
-                  onChange={(e) => setText(e.target.value)}
-                />
-              </label>
-            ) : edit.kind === "fact" ? (
-              <textarea
-                aria-label="更正内容"
-                className={styles.note}
-                rows={5}
-                value={text}
-                onChange={(e) => setText(e.target.value)}
+            <div className={styles.editor}>
+              <MarkdownEditor
+                compact
+                initialMode="edit"
+                value={initial}
+                documentTitle={title}
+                managed={{
+                  manualSave: true,
+                  id: edit.cardId + ":" + edit.product.id,
+                  dirty,
+                  saving,
+                  change: setText,
+                  flush: save,
+                  actions: [],
+                  titleInput: null,
+                  preview: (body) => <MarkdownView passive content={body} />,
+                }}
               />
-            ) : (
-              <div className={styles.editor}>
-                <MarkdownEditor
-                  compact
-                  initialMode="edit"
-                  value={initial}
-                  documentTitle={title}
-                  managed={{
-                    manualSave: true,
-                    id: edit.cardId + ":" + edit.product.id,
-                    dirty,
-                    saving,
-                    change: setText,
-                    flush: save,
-                    actions: [],
-                    titleInput: null,
-                    preview: (body) => <MarkdownView passive content={body} />,
-                  }}
-                />
-              </div>
-            )}
-            {edit.kind !== "product" && (
-              <label htmlFor="agent-date">
-                {edit.kind === "fact" ? "生效时间（可选）" : "截止时间（可选）"}
-                <Input
-                  id="agent-date"
-                  type="datetime-local"
-                  value={when}
-                  onChange={(e) => setWhen(e.target.value)}
-                />
-              </label>
-            )}
+            </div>
             {agent.error && (
               <div role="alert" className={styles.warning}>
                 {agent.error}
@@ -221,6 +210,147 @@ function EditDialog({ agent, edit, close }: { agent: AgentController; edit: Edit
         </DialogFooter>
       </DialogContent>
     </Dialog>
+  );
+}
+
+function InlineWorkEditor({
+  agent,
+  work,
+  close,
+}: {
+  agent: AgentController;
+  work: LiteWorkView;
+  close(): void;
+}) {
+  const initialWhen = localInput(work.dueAt);
+  const [text, setText] = useState(work.title);
+  const [when, setWhen] = useState(initialWhen);
+  const [saving, setSaving] = useState(false);
+  const dirty = text !== work.title || when !== initialWhen;
+  async function save() {
+    if (saving || !dirty || !text.trim()) return;
+    setSaving(true);
+    const at = when ? new Date(when).getTime() : undefined;
+    const saved = await agent.run({
+      op: "update",
+      workId: work.id,
+      revision: work.revision,
+      title: text.trim(),
+      ...(when !== initialWhen ? { dueAt: at ?? null } : {}),
+    });
+    setSaving(false);
+    if (saved) close();
+  }
+  return (
+    <div className={styles.inlineCard} role="group" aria-label="编辑工作">
+      <label htmlFor="agent-title">
+        工作内容
+        <Input
+          id="agent-title"
+          aria-label="工作内容"
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+        />
+      </label>
+      <div className={styles.presetRow} role="group" aria-label="快捷截止时间">
+        {TIME_PRESETS.map((preset) => (
+          <button
+            key={preset.id}
+            type="button"
+            className={styles.presetChip}
+            onClick={() => setWhen(localInput(computeRelativePresetAt(preset.id)))}
+          >
+            <Clock3 size={12} />
+            {preset.label}
+          </button>
+        ))}
+        {when && (
+          <button type="button" className={styles.presetChip} onClick={() => setWhen("")}>
+            清除截止期
+          </button>
+        )}
+      </div>
+      <label htmlFor="agent-date">
+        截止时间（可选）
+        <Input id="agent-date" type="datetime-local" value={when} onChange={(e) => setWhen(e.target.value)} />
+      </label>
+      <div className={styles.controls}>
+        <Button size="sm" onClick={close} disabled={saving}>
+          取消
+        </Button>
+        <Button
+          size="sm"
+          variant="primary"
+          loading={saving}
+          disabled={!dirty || !text.trim()}
+          onClick={() => void save()}
+        >
+          保存
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+function InlineFactEditor({
+  agent,
+  fact,
+  close,
+}: {
+  agent: AgentController;
+  fact: LiteFactView;
+  close(): void;
+}) {
+  const [text, setText] = useState(fact.text);
+  const [when, setWhen] = useState("");
+  const [saving, setSaving] = useState(false);
+  const dirty = text !== fact.text || Boolean(when);
+  async function save() {
+    if (saving || !dirty || !text.trim()) return;
+    setSaving(true);
+    const at = when ? new Date(when).getTime() : undefined;
+    const saved = await agent.run({
+      op: "correct",
+      factId: fact.id,
+      text: text.trim(),
+      validFrom: at,
+    });
+    setSaving(false);
+    if (saved) close();
+  }
+  return (
+    <div className={styles.inlineCard} role="group" aria-label="更正记忆">
+      <textarea
+        aria-label="更正内容"
+        className={styles.note}
+        rows={4}
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+      />
+      <label htmlFor={"fact-date-" + fact.id}>
+        生效时间（可选）
+        <Input
+          id={"fact-date-" + fact.id}
+          type="datetime-local"
+          value={when}
+          onChange={(e) => setWhen(e.target.value)}
+        />
+      </label>
+      <div className={styles.controls}>
+        <Button size="sm" onClick={close} disabled={saving}>
+          取消
+        </Button>
+        <Button
+          size="sm"
+          variant="primary"
+          loading={saving}
+          disabled={!dirty || !text.trim()}
+          onClick={() => void save()}
+        >
+          保存
+        </Button>
+      </div>
+    </div>
   );
 }
 
@@ -313,9 +443,14 @@ function ObjectDetail({
   card,
   product: p,
   refreshSignal,
-  edit,
+  editProduct,
   warning,
-}: Props & { card: LiteCardView; product: Product; edit: (e: Edit) => void; warning: React.ReactNode }) {
+}: Props & {
+  card: LiteCardView;
+  product: Product;
+  editProduct: (e: ProductEdit) => void;
+  warning: React.ReactNode;
+}) {
   const history = useDeliveryHistory(refreshSignal, agent.refresh, card.id);
   const draft = "bodyText" in p;
   const current = card.state === "open" || card.state === "prepared";
@@ -324,6 +459,18 @@ function ObjectDetail({
     !draft && p.optionId && p.optionId !== card.facets.chosenOptionId
       ? card.facets.advice?.options?.find((o) => o.id === p.optionId)
       : undefined;
+
+  async function copyReplyDraft() {
+    if (!draft) return;
+    const content = p.subject ? `主题：${p.subject}\n\n${p.bodyText}` : p.bodyText;
+    try {
+      await navigator.clipboard.writeText(content);
+      pushFloatingToast("已复制回信草稿", { tone: "success" });
+    } catch {
+      pushFloatingToast("复制失败，请手动选中文本复制", { tone: "error" });
+    }
+  }
+
   return (
     <>
       <div className={styles.body}>
@@ -398,12 +545,18 @@ function ObjectDetail({
               选用「{option.title}」方案
             </Button>
           )}
+          {draft && (
+            <Button size="sm" variant="secondary" onClick={() => void copyReplyDraft()}>
+              <Copy size={13} />
+              复制草稿
+            </Button>
+          )}
           {current && (draft || rewrite) && (
             <Button
               size="sm"
               variant="secondary"
               disabled={!!agent.pending}
-              onClick={() => edit({ kind: "product", product: p, cardId: card.id })}
+              onClick={() => editProduct({ product: p, cardId: card.id })}
             >
               <PencilLine size={13} />
               编辑
@@ -416,9 +569,19 @@ function ObjectDetail({
   );
 }
 
-function AgentDetails({ agent, refreshSignal, fullscreen, onToggle, onClose }: Props) {
+function AgentDetails({
+  agent,
+  refreshSignal,
+  fullscreen,
+  onToggle,
+  onClose,
+  onOpenFile,
+  onRevealFile,
+}: Props) {
   const { card, work, run, selection } = agent;
-  const [editing, edit] = useState<Edit>();
+  const [editingWork, setEditingWork] = useState(false);
+  const [editingFactId, setEditingFactId] = useState<string>();
+  const [editingProduct, setEditingProduct] = useState<ProductEdit>();
   const f = card?.facets;
   const product = card && products(card).find((p) => p.id === selection?.productId);
   const basis = selection?.basis;
@@ -433,7 +596,7 @@ function AgentDetails({ agent, refreshSignal, fullscreen, onToggle, onClose }: P
     ...new Map(citations.reverse().map((c) => [c.originalId + "\n" + (c.quote ?? ""), c])).values(),
   ];
   const hasSources = !!(originals.length || card?.facts.length);
-  const update = (change: { progress?: LiteState; muted?: boolean }) =>
+  const update = (change: { progress?: LiteState; muted?: boolean; dueAt?: number | null }) =>
     work && void run({ op: "update", revision: work.revision, workId: work.id, ...change });
   const close = () => (onClose ? onClose() : agent.focus());
   const title = basis
@@ -483,7 +646,7 @@ function AgentDetails({ agent, refreshSignal, fullscreen, onToggle, onClose }: P
             items={[
               ...(work
                 ? [
-                    { label: "编辑工作", run: () => edit({ kind: "work", work }) },
+                    { label: "编辑工作", run: () => setEditingWork(true) },
                     {
                       label: work.muted ? "恢复提醒" : "静音提醒",
                       icon: work.muted ? <Bell size={14} /> : <BellOff size={14} />,
@@ -530,7 +693,7 @@ function AgentDetails({ agent, refreshSignal, fullscreen, onToggle, onClose }: P
           agent={agent}
           card={card}
           product={product}
-          edit={edit}
+          editProduct={setEditingProduct}
           refreshSignal={refreshSignal}
           warning={warning}
         />
@@ -542,35 +705,41 @@ function AgentDetails({ agent, refreshSignal, fullscreen, onToggle, onClose }: P
                 {warning}
                 {card?.facts.map((fact) => (
                   <section key={fact.id} className={styles.product}>
-                    <div>{fact.text}</div>
-                    <div className={styles.meta}>
-                      适用期 {date.format(fact.validFrom)} 起
-                      {fact.invalidAt && "，至 " + date.format(fact.invalidAt)}
-                    </div>
-                    <div className={styles.meta}>
-                      {date.format(fact.createdAt)} 记录
-                      {fact.recordedUntil && "，于 " + date.format(fact.recordedUntil) + " 更新"}
-                    </div>
-                    <Sources list={fact.citations} />
-                    {!stale && !fact.recordedUntil && (
-                      <div className={styles.inline}>
-                        <Button
-                          size="sm"
-                          disabled={!!agent.pending}
-                          onClick={() => edit({ kind: "fact", fact })}
-                        >
-                          更正记忆
-                        </Button>
-                        {fact.ownerCorrection && (
-                          <Button
-                            size="sm"
-                            disabled={!!agent.pending}
-                            onClick={() => void run({ op: "undo", factId: fact.id })}
-                          >
-                            撤销更正
-                          </Button>
+                    {editingFactId === fact.id ? (
+                      <InlineFactEditor agent={agent} fact={fact} close={() => setEditingFactId(undefined)} />
+                    ) : (
+                      <>
+                        <div>{fact.text}</div>
+                        <div className={styles.meta}>
+                          适用期 {date.format(fact.validFrom)} 起
+                          {fact.invalidAt && "，至 " + date.format(fact.invalidAt)}
+                        </div>
+                        <div className={styles.meta}>
+                          {date.format(fact.createdAt)} 记录
+                          {fact.recordedUntil && "，于 " + date.format(fact.recordedUntil) + " 更新"}
+                        </div>
+                        <Sources list={fact.citations} />
+                        {!stale && !fact.recordedUntil && (
+                          <div className={styles.inline}>
+                            <Button
+                              size="sm"
+                              disabled={!!agent.pending}
+                              onClick={() => setEditingFactId(fact.id)}
+                            >
+                              更正记忆
+                            </Button>
+                            {fact.ownerCorrection && (
+                              <Button
+                                size="sm"
+                                disabled={!!agent.pending}
+                                onClick={() => void run({ op: "undo", factId: fact.id })}
+                              >
+                                撤销更正
+                              </Button>
+                            )}
+                          </div>
                         )}
-                      </div>
+                      </>
                     )}
                   </section>
                 ))}
@@ -585,11 +754,57 @@ function AgentDetails({ agent, refreshSignal, fullscreen, onToggle, onClose }: P
               </>
             ) : (
               <>
-                <h2>{stale ? card?.title : work?.title || card?.title}</h2>
-                <div className={styles.meta}>
-                  {status}
-                  {due && <time>{due}</time>}
-                </div>
+                {work && editingWork ? (
+                  <InlineWorkEditor agent={agent} work={work} close={() => setEditingWork(false)} />
+                ) : (
+                  <>
+                    <div className={styles.titleRow}>
+                      <h2>{stale ? card?.title : work?.title || card?.title}</h2>
+                      {work && !stale && (
+                        <button
+                          type="button"
+                          className="vl-icon-button"
+                          aria-label="内联编辑工作"
+                          title="编辑标题与截止时间"
+                          disabled={!!agent.pending}
+                          onClick={() => setEditingWork(true)}
+                        >
+                          <PencilLine size={14} />
+                        </button>
+                      )}
+                    </div>
+                    <div className={styles.meta}>
+                      {status}
+                      {due && <time>{due}</time>}
+                    </div>
+                    {work && !stale && unfinished(work) && (
+                      <div className={styles.presetRow} role="group" aria-label="快捷设定截止期">
+                        {TIME_PRESETS.map((preset) => (
+                          <button
+                            key={preset.id}
+                            type="button"
+                            className={styles.presetChip}
+                            disabled={!!agent.pending}
+                            onClick={() => update({ dueAt: computeRelativePresetAt(preset.id) })}
+                          >
+                            <Clock3 size={12} />
+                            {preset.label}
+                          </button>
+                        ))}
+                        {work.dueAt != null && (
+                          <button
+                            type="button"
+                            className={styles.presetChip}
+                            disabled={!!agent.pending}
+                            onClick={() => update({ dueAt: null })}
+                          >
+                            清除截止期
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </>
+                )}
                 {warning}
                 {!stale && work?.note && work.note !== f?.advice?.summary && (
                   <div className={styles.copy}>{work.note}</div>
@@ -599,9 +814,35 @@ function AgentDetails({ agent, refreshSignal, fullscreen, onToggle, onClose }: P
                 )}
                 {!stale &&
                   work?.paths.map((p) => (
-                    <div key={p} className={styles.inline}>
-                      <FileText size={14} />
-                      {p}
+                    <div key={p} className={styles.pathRow}>
+                      {onOpenFile ? (
+                        <button
+                          type="button"
+                          className={styles.pathPill}
+                          title={"在工作台预览 " + p}
+                          onClick={() => onOpenFile(p)}
+                        >
+                          <FileText size={14} />
+                          <span>{p}</span>
+                          <ArrowUpRight size={13} />
+                        </button>
+                      ) : (
+                        <div className={styles.inline}>
+                          <FileText size={14} />
+                          {p}
+                        </div>
+                      )}
+                      {onRevealFile && (
+                        <button
+                          type="button"
+                          className="vl-icon-button"
+                          aria-label={"在访达中定位 " + p}
+                          title="在文件管理器中显示"
+                          onClick={() => onRevealFile(p)}
+                        >
+                          <FolderOpen size={13} />
+                        </button>
+                      )}
                     </div>
                   ))}
                 {card && (
@@ -650,10 +891,13 @@ function AgentDetails({ agent, refreshSignal, fullscreen, onToggle, onClose }: P
           {agent.error}
         </div>
       )}
-      {editing && <EditDialog agent={agent} edit={editing} close={() => edit(undefined)} />}
+      {editingProduct && (
+        <ProductEditDialog agent={agent} edit={editingProduct} close={() => setEditingProduct(undefined)} />
+      )}
     </div>
   );
 }
+
 export function RightAgentWorkTab(props: Props) {
   const { work, card } = props.agent;
   return <AgentDetails key={card?.id ?? work?.id ?? "none"} {...props} />;

@@ -467,6 +467,10 @@ const api: VeloomApi = {
         tab?: "todo" | "loom" | "chat" | "schedules" | "space" | "plugins";
         settingsSection?: string;
         actionId?: string;
+        cardId?: string;
+        workId?: string;
+        productId?: string;
+        openScope?: boolean;
         projectId?: string;
         sessionId?: string;
         scheduleTaskId?: string;
@@ -480,6 +484,10 @@ const api: VeloomApi = {
           tab?: "todo" | "loom" | "chat" | "schedules" | "space" | "plugins";
           settingsSection?: string;
           actionId?: string;
+          cardId?: string;
+          workId?: string;
+          productId?: string;
+          openScope?: boolean;
           projectId?: string;
           sessionId?: string;
           scheduleTaskId?: string;
@@ -493,8 +501,11 @@ const api: VeloomApi = {
   },
   veloPopup: {
     hide: () => invokeContract("veloom:velo:hide"),
+    setPinned: (pinned) => invokeContract("veloom:velo:setPinned", pinned),
     context: () => invokeContract("veloom:velo:context"),
     chat: (text, domain) => invokeContract("veloom:velo:chat", text, domain),
+    createTodo: (input) => invokeContract("veloom:velo:createTodo", input),
+    open: (target) => invokeContract("veloom:velo:open", target),
   },
   quickInbox: {
     setActiveProject: (projectId: string | null) =>
@@ -563,6 +574,7 @@ contextBridge.exposeInMainWorld(
     ? {
         veloPopup: api.veloPopup,
         quickInbox: { pickFiles, submit, getDroppedFilePaths },
+        speech: api.speech,
       }
     : api
 );
