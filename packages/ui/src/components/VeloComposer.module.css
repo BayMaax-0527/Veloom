@@ -7,23 +7,38 @@
     flex: none;
   }
   .box {
-    --velo-composer-radius: calc(var(--vl-radius-xl) + var(--vl-radius-xs));
+    position: relative;
+    min-width: 0;
     min-height: 48px;
     padding: 8px 10px;
-    background: var(--vl-subtle);
-    border-radius: var(--velo-composer-radius);
-    box-shadow: inset 0 0 0 var(--vl-border-width) var(--vl-border-l2);
+    background: var(--vl-capsule-bg);
+    border: var(--vl-border-width) solid var(--vl-capsule-stroke);
+    border-radius: var(--vl-radius-pill);
+    corner-shape: round;
+    box-shadow: var(--vl-capsule-shadow);
     transition:
-      background-color var(--vl-duration-normal) ease,
-      box-shadow var(--vl-duration-normal) ease;
+      box-shadow 160ms ease,
+      border-color var(--vl-duration-normal) ease,
+      background-color var(--vl-duration-normal) ease;
   }
-  .box:focus-within {
-    background: var(--vl-bg);
-    box-shadow:
-      inset 0 0 0 var(--vl-border-width) var(--vl-border-strong),
-      var(--vl-elevation-soft);
+  .box:hover {
+    box-shadow: var(--vl-capsule-shadow-hover);
   }
-  .line,
+  .box:not(.dragActive):focus-within {
+    border-color: var(--vl-border-strong);
+    box-shadow: var(--vl-capsule-shadow-hover);
+  }
+  .box.dragActive {
+    border-color: var(--vl-ink);
+    border-style: dashed;
+    background: var(--vl-subtle);
+  }
+  .box:has(> .context),
+  .box:has(> .files),
+  .boxExpanded {
+    border-radius: var(--vl-radius-xl);
+    corner-shape: var(--vl-corner-shape, round);
+  }
   .files,
   .file,
   .files button,
@@ -31,20 +46,50 @@
   .choose,
   .send,
   .scope,
-  .context {
+  .context,
+  .leading,
+  .trailing {
     display: flex;
     align-items: center;
     gap: 4px;
     min-width: 0;
   }
   .line {
-    align-items: flex-end;
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-areas: "leading input trailing";
+    align-items: center;
+    column-gap: 4px;
+    min-width: 0;
+  }
+  .lineNoLeading {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas: "input trailing";
+  }
+  .lineExpanded {
+    grid-template-areas:
+      "input input input"
+      "leading . trailing";
+    row-gap: 8px;
+  }
+  .lineNoLeading.lineExpanded {
+    grid-template-areas:
+      "input input"
+      ". trailing";
+  }
+  .leading {
+    grid-area: leading;
+  }
+  .trailing {
+    grid-area: trailing;
+    justify-content: flex-end;
   }
   .line textarea {
+    grid-area: input;
+    width: 100%;
     border: 0;
     outline: none;
     resize: none;
-    flex: 1;
     min-width: 0;
     margin: 0;
     min-height: var(--vl-control-lg);
@@ -53,6 +98,7 @@
     font-size: var(--vl-content-font-size);
     line-height: 20px;
     color: var(--vl-ink);
+    caret-color: var(--vl-accent);
     background: transparent;
     padding: 6px 8px;
     overflow: auto;
@@ -213,6 +259,10 @@
       padding-inline: 8px;
     }
     .line {
+      column-gap: 2px;
+    }
+    .leading,
+    .trailing {
       gap: 2px;
     }
     .scope,

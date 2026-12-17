@@ -771,4 +771,53 @@ describe("私有动态与工作右栏", () => {
     );
     expect(await screen.findByRole("button", { name: "在主窗口查看这项待办" })).toBeTruthy();
   });
+
+  it("VeloDialog composer expands on multiline input, collapses when cleared, and highlights file drag-over", async () => {
+    const mock = installMockVeloomClient({
+      quickInbox: {
+        getDroppedFilePaths: vi.fn(() => ["/tmp/demo-brief.pdf"]),
+      },
+      veloPopup: {
+        context: vi.fn().mockResolvedValue({
+          enabled: true,
+          readsRecords: true,
+          pinned: false,
+          project: null,
+          domain: "work",
+          enterKeyMode: "enter",
+          appearance: undefined,
+          theme: "light",
+        }),
+      },
+    });
+    restore = mock.restore;
+    render(<VeloDialog />);
+
+    const input = (await screen.findByLabelText("给 Velo 发消息")) as HTMLTextAreaElement;
+    const line = input.parentElement as HTMLElement;
+    const box = line.parentElement as HTMLElement;
+    expect(box.className).not.toMatch(/boxExpanded/);
+    expect(line.className).not.toMatch(/lineExpanded/);
+
+    fireEvent.change(input, { target: { value: "第一行需求\n第二行补充说明" } });
+    await waitFor(() => {
+      expect(box.className).toMatch(/boxExpanded/);
+      expect(line.className).toMatch(/lineExpanded/);
+    });
+
+    fireEvent.change(input, { target: { value: "" } });
+    await waitFor(() => {
+      expect(box.className).not.toMatch(/boxExpanded/);
+      expect(line.className).not.toMatch(/lineExpanded/);
+    });
+
+    fireEvent.dragOver(box, { dataTransfer: { types: ["Files"], files: [] } });
+    expect(box.className).toMatch(/dragActive/);
+
+    fireEvent.drop(box, {
+      dataTransfer: { types: ["Files"], files: [new File(["hello"], "demo-brief.pdf")] },
+    });
+    expect(box.className).not.toMatch(/dragActive/);
+    expect(await screen.findByText("demo-brief.pdf")).toBeTruthy();
+  });
 });

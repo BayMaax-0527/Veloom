@@ -115,8 +115,8 @@
   .dialog footer {
     width: 100%;
     max-width: none;
-    padding: 6px 14px 14px;
-    max-height: 220px;
+    padding: 8px 14px 18px;
+    max-height: 240px;
     overflow: auto;
   }
 }
