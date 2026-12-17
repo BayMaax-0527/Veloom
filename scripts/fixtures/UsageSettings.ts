@@ -201,7 +201,8 @@ function settings(project: ProjectRecord | null) {
       createElement(SettingsModal, {
         open: true,
         onOpenChange: noop,
-        section: "usage",
+        section: "providers",
+        providersTab: "usage",
         onChangeSection: noop,
         themePreference: "light",
         onChangeThemePreference: noop,

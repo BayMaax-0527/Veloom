@@ -1,6 +1,16 @@
 import { useCallback, useEffect, useState } from "react";
 import * as Switch from "@radix-ui/react-switch";
-import { Activity, CheckCircle2, FolderPlus, Loader2, Plus, RefreshCw, X, XCircle } from "lucide-react";
+import {
+  Activity,
+  CheckCircle2,
+  ChevronRight,
+  FolderPlus,
+  Loader2,
+  Plus,
+  RefreshCw,
+  X,
+  XCircle,
+} from "lucide-react";
 import type {
   AppPreferences,
   AppPreferencesPatch,
@@ -10,12 +20,14 @@ import { formatIpcError } from "../app/ErrorMessages.js";
 import { useDebouncedAutoSave } from "./AutoSaveRegistry.js";
 
 interface SettingsNetworkEnvSectionProps {
+  embedded?: boolean;
   preferences: AppPreferences;
   onUpdatePreferences: (patch: AppPreferencesPatch) => Promise<AppPreferences | void>;
   onNotice?: (message: string | null) => void;
 }
 
 export function SettingsNetworkEnvSection({
+  embedded = false,
   preferences,
   onUpdatePreferences,
   onNotice,
@@ -117,6 +129,8 @@ export function SettingsNetworkEnvSection({
   const extraPathDirs = preferences.runtimeEnv?.extraPathDirs ?? [];
   const customVars = preferences.runtimeEnv?.customVars ?? {};
   const customVarEntries = Object.entries(customVars);
+  const readyToolCount = (envProbe?.tools ?? []).filter((t) => t.available).length;
+  const totalToolCount = envProbe?.tools?.length ?? 0;
 
   async function handleAddPathDir() {
     const picked = await window.veloom.settings.pickDirectory("选择附加到 PATH 的可执行文件目录");
@@ -143,23 +157,17 @@ export function SettingsNetworkEnvSection({
     onNotice?.(`已保存环境变量 ${k}`);
   }
 
-  return (
-    <div className="vl-settings-stack">
-      <header className="vl-settings-page-head">
-        <h2>网络与环境</h2>
-        <p>配置全局网络代理、检测本机 CLI/MCP 依赖工具链，并向子进程注入自定义 PATH 与环境变量。</p>
-      </header>
-
+  const sections = (
+    <>
       <section className="vl-settings-section">
         <header>
           <h3>网络代理</h3>
-          <p>用于直连 API、远程 MCP 与插件库访问；关闭时默认跟随系统网络设置。</p>
         </header>
         <div className="vl-settings-list">
           <div className="vl-settings-row">
             <div>
               <div className="vl-setting-label">启用应用内网络代理</div>
-              <p>支持 HTTP / HTTPS / SOCKS5 代理地址，同步透传给本机 CLI 与远程请求。</p>
+              <p>支持 HTTP / HTTPS / SOCKS5 代理地址，同步透传给本机 CLI 与远程请求</p>
             </div>
             <Switch.Root
               className="switch-root"
@@ -176,14 +184,13 @@ export function SettingsNetworkEnvSection({
             </Switch.Root>
           </div>
 
-          <div className="vl-settings-row" style={{ flexDirection: "column", alignItems: "stretch", gap: 8 }}>
-            <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+          <div className="vl-settings-row vl-settings-row-col">
+            <div className="vl-rule-input-row">
               <input
                 type="text"
                 className="text-input"
                 aria-label="代理地址"
                 placeholder="例如：http://127.0.0.1:7890 或 socks5://127.0.0.1:1080"
-                style={{ flex: "1 1 240px" }}
                 value={proxyUrl}
                 onChange={(e) => setProxyUrl(e.target.value)}
                 onBlur={() => void flushProxySave()}
@@ -210,10 +217,7 @@ export function SettingsNetworkEnvSection({
             {proxyTestMsg && (
               <div
                 role="status"
-                style={{
-                  fontSize: 12,
-                  color: proxyTestMsg.ok ? "var(--vl-success-ink)" : "var(--vl-danger)",
-                }}
+                className={`vl-settings-status-line${proxyTestMsg.ok ? " is-ok" : " is-err"}`}
               >
                 {proxyTestMsg.text}
               </div>
@@ -223,159 +227,199 @@ export function SettingsNetworkEnvSection({
       </section>
 
       <section className="vl-settings-section">
-        <header style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
-          <div>
-            <h3>本机运行环境自检</h3>
-            <p>检查官方 CLI Agent 与本地 MCP 服务依赖的命令行工具是否已就绪。</p>
-          </div>
-          <button
-            type="button"
-            className="vl-modal-pill-btn"
-            disabled={probingEnv}
-            onClick={() => void runEnvProbe()}
-          >
-            <RefreshCw size={12} className={probingEnv ? "spin" : ""} />
-            <span>重新检测</span>
-          </button>
-        </header>
-        <div className="vl-settings-list">
-          <div className="vl-env-grid">
-            {(envProbe?.tools ?? []).map((tool) => (
-              <div className="vl-env-card" key={tool.id}>
-                <div className="vl-env-card-head">
-                  {tool.available ? (
-                    <CheckCircle2 size={14} className="vl-env-ok" />
-                  ) : (
-                    <XCircle size={14} className="vl-env-miss" />
-                  )}
-                  <strong>{tool.label}</strong>
-                  <span className="vl-env-ver">{tool.available ? tool.version : "未检测到"}</span>
-                </div>
-                <div className="vl-env-path" title={tool.path ?? undefined}>
-                  {tool.path || `命令 ${tool.command} 不在当前 PATH 中`}
-                </div>
-              </div>
-            ))}
-          </div>
-          {envProbe && (
-            <div className="vl-settings-row vl-env-runtime-row">
-              <div className="vl-setting-label">运行时版本</div>
-              <span className="vl-env-runtime-val">
-                Veloom {envProbe.appVersion} · Electron {envProbe.electronVersion} · Node{" "}
-                {envProbe.nodeVersion} · {envProbe.platform}-{envProbe.arch}
-              </span>
-            </div>
-          )}
-        </div>
-      </section>
-
-      <section className="vl-settings-section">
         <header>
-          <h3>子进程 PATH 与自定义环境变量</h3>
-          <p>
-            解决桌面端应用找不到 nvm / conda / Homebrew 工具或企业内网镜像源的问题，同步注入 CLI 与 Shell。
-          </p>
+          <h3>运行环境与工具链</h3>
         </header>
         <div className="vl-settings-list">
-          <div className="vl-settings-row" style={{ flexDirection: "column", alignItems: "stretch", gap: 8 }}>
-            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
-              <div>
-                <div className="vl-setting-label">附加可执行目录（PATH）</div>
-                <p>优先拼入子进程 PATH 头部，添加后可点上方「重新检测」立即验证。</p>
+          <details className="vl-settings-disclosure">
+            <summary>
+              <div className="vl-disclosure-summary-copy">
+                <span className="vl-setting-label">本机运行环境自检</span>
+                <span className="vl-disclosure-summary-sub">
+                  {envProbe
+                    ? `Veloom ${envProbe.appVersion} · Electron ${envProbe.electronVersion} · Node ${envProbe.nodeVersion}`
+                    : "检查 CLI Agent 与本地 MCP 依赖的命令行工具"}
+                </span>
               </div>
-              <button type="button" className="vl-modal-pill-btn" onClick={() => void handleAddPathDir()}>
-                <FolderPlus size={13} />
-                <span>添加目录</span>
-              </button>
-            </div>
-            {extraPathDirs.length > 0 && (
-              <div className="vl-trusted-dir-list">
-                {extraPathDirs.map((dir) => (
-                  <div className="vl-trusted-dir-item" key={dir}>
-                    <span title={dir}>{dir}</span>
-                    <button
-                      type="button"
-                      className="icon-btn-sm"
-                      data-tooltip={`移除 PATH 目录 ${dir}`}
-                      aria-label={`移除 PATH 目录 ${dir}`}
-                      onClick={() => {
-                        void onUpdatePreferences({
-                          runtimeEnv: { extraPathDirs: extraPathDirs.filter((d) => d !== dir) },
-                        }).then(() => runEnvProbe());
-                      }}
-                    >
-                      <X size={13} />
-                    </button>
+              {totalToolCount > 0 && (
+                <span className="pill-tag">
+                  {readyToolCount} / {totalToolCount} 就绪
+                </span>
+              )}
+              <ChevronRight size={14} />
+            </summary>
+            <div className="vl-disclosure-rows">
+              <div className="vl-settings-row">
+                <div>
+                  <div className="vl-setting-label">工具链探测状态</div>
+                  <p>核对 Node、Python、Git 等命令行工具是否在 PATH 中</p>
+                </div>
+                <button
+                  type="button"
+                  className="vl-modal-pill-btn"
+                  disabled={probingEnv}
+                  onClick={() => void runEnvProbe()}
+                >
+                  <RefreshCw size={12} className={probingEnv ? "spin" : ""} />
+                  <span>重新检测</span>
+                </button>
+              </div>
+              <div className="vl-env-grid">
+                {(envProbe?.tools ?? []).map((tool) => (
+                  <div className="vl-env-card" key={tool.id}>
+                    <div className="vl-env-card-head">
+                      {tool.available ? (
+                        <CheckCircle2 size={14} className="vl-env-ok" />
+                      ) : (
+                        <XCircle size={14} className="vl-env-miss" />
+                      )}
+                      <strong>{tool.label}</strong>
+                      <span className="vl-env-ver">{tool.available ? tool.version : "未检测到"}</span>
+                    </div>
+                    <div className="vl-env-path" title={tool.path ?? undefined}>
+                      {tool.path || `命令 ${tool.command} 不在当前 PATH 中`}
+                    </div>
                   </div>
                 ))}
               </div>
-            )}
-          </div>
+              {envProbe && (
+                <div className="vl-settings-row vl-env-runtime-row">
+                  <div className="vl-setting-label">运行时版本</div>
+                  <span className="vl-env-runtime-val">
+                    Veloom {envProbe.appVersion} · Electron {envProbe.electronVersion} · Node{" "}
+                    {envProbe.nodeVersion} · {envProbe.platform}-{envProbe.arch}
+                  </span>
+                </div>
+              )}
+            </div>
+          </details>
 
-          <div className="vl-settings-row" style={{ flexDirection: "column", alignItems: "stretch", gap: 8 }}>
-            <div className="vl-setting-label">自定义环境变量（ENV）</div>
-            {customVarEntries.length > 0 && (
-              <div className="vl-trusted-dir-list">
-                {customVarEntries.map(([k, v]) => (
-                  <div className="vl-trusted-dir-item" key={k}>
-                    <span>
-                      <strong>{k}</strong>={v}
-                    </span>
-                    <button
-                      type="button"
-                      className="icon-btn-sm"
-                      data-tooltip={`删除环境变量 ${k}`}
-                      aria-label={`删除环境变量 ${k}`}
-                      onClick={() => {
-                        const next = { ...customVars };
-                        delete next[k];
-                        void onUpdatePreferences({ runtimeEnv: { customVars: next } });
-                      }}
-                    >
-                      <X size={13} />
-                    </button>
-                  </div>
-                ))}
+          <details className="vl-settings-disclosure">
+            <summary>
+              <div className="vl-disclosure-summary-copy">
+                <span className="vl-setting-label">子进程 PATH 与自定义环境变量</span>
+                <span className="vl-disclosure-summary-sub">
+                  解决 nvm / conda / Homebrew 或企业镜像源路径问题
+                </span>
               </div>
-            )}
-            <div className="vl-rule-input-row">
-              <input
-                type="text"
-                className="text-input"
-                aria-label="环境变量名"
-                placeholder="变量名（如 PIP_INDEX_URL）"
-                style={{ flex: "0 1 224px", fontFamily: "var(--mono)" }}
-                value={newVarKey}
-                onChange={(e) => setNewVarKey(e.target.value)}
-              />
-              <input
-                type="text"
-                className="text-input"
-                aria-label="环境变量值"
-                placeholder="变量值"
-                style={{ flex: 1, fontFamily: "var(--mono)" }}
-                value={newVarVal}
-                onChange={(e) => setNewVarVal(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") {
-                    e.preventDefault();
-                    void handleAddEnvVar();
-                  }
-                }}
-              />
-              <button
-                type="button"
-                className="vl-modal-pill-btn"
-                disabled={!newVarKey.trim()}
-                onClick={() => void handleAddEnvVar()}
-              >
-                <Plus size={13} />
-                <span>添加</span>
-              </button>
+              <span className="pill-tag">
+                {extraPathDirs.length + customVarEntries.length > 0
+                  ? `${extraPathDirs.length} 目录 · ${customVarEntries.length} 变量`
+                  : "未配置"}
+              </span>
+              <ChevronRight size={14} />
+            </summary>
+            <div className="vl-disclosure-rows">
+              <div className="vl-settings-row vl-settings-row-col">
+                <div className="vl-settings-inline-spread">
+                  <div>
+                    <div className="vl-setting-label">附加可执行目录（PATH）</div>
+                    <p>优先拼入子进程 PATH 头部，添加后自动重新探测</p>
+                  </div>
+                  <button type="button" className="vl-modal-pill-btn" onClick={() => void handleAddPathDir()}>
+                    <FolderPlus size={13} />
+                    <span>添加目录</span>
+                  </button>
+                </div>
+                {extraPathDirs.length > 0 && (
+                  <div className="vl-trusted-dir-list">
+                    {extraPathDirs.map((dir) => (
+                      <div className="vl-trusted-dir-item" key={dir}>
+                        <span title={dir}>{dir}</span>
+                        <button
+                          type="button"
+                          className="icon-btn-sm"
+                          data-tooltip={`移除 PATH 目录 ${dir}`}
+                          aria-label={`移除 PATH 目录 ${dir}`}
+                          onClick={() => {
+                            void onUpdatePreferences({
+                              runtimeEnv: { extraPathDirs: extraPathDirs.filter((d) => d !== dir) },
+                            }).then(() => runEnvProbe());
+                          }}
+                        >
+                          <X size={13} />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div className="vl-settings-row vl-settings-row-col">
+                <div className="vl-setting-label">自定义环境变量（ENV）</div>
+                {customVarEntries.length > 0 && (
+                  <div className="vl-trusted-dir-list">
+                    {customVarEntries.map(([k, v]) => (
+                      <div className="vl-trusted-dir-item" key={k}>
+                        <span>
+                          <strong>{k}</strong>={v}
+                        </span>
+                        <button
+                          type="button"
+                          className="icon-btn-sm"
+                          data-tooltip={`删除环境变量 ${k}`}
+                          aria-label={`删除环境变量 ${k}`}
+                          onClick={() => {
+                            const next = { ...customVars };
+                            delete next[k];
+                            void onUpdatePreferences({ runtimeEnv: { customVars: next } });
+                          }}
+                        >
+                          <X size={13} />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+                <div className="vl-rule-input-row">
+                  <input
+                    type="text"
+                    className="text-input vl-settings-env-key"
+                    aria-label="环境变量名"
+                    placeholder="变量名（如 PIP_INDEX_URL）"
+                    value={newVarKey}
+                    onChange={(e) => setNewVarKey(e.target.value)}
+                  />
+                  <input
+                    type="text"
+                    className="text-input vl-settings-env-val"
+                    aria-label="环境变量值"
+                    placeholder="变量值"
+                    value={newVarVal}
+                    onChange={(e) => setNewVarVal(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        void handleAddEnvVar();
+                      }
+                    }}
+                  />
+                  <button
+                    type="button"
+                    className="vl-modal-pill-btn"
+                    disabled={!newVarKey.trim()}
+                    onClick={() => void handleAddEnvVar()}
+                  >
+                    <Plus size={13} />
+                    <span>添加</span>
+                  </button>
+                </div>
+              </div>
             </div>
-          </div>
+          </details>
         </div>
       </section>
+    </>
+  );
+
+  if (embedded) return sections;
+
+  return (
+    <div className="vl-settings-stack">
+      <header className="vl-settings-page-head">
+        <h2>网络与环境</h2>
+      </header>
+      {sections}
     </div>
   );
 }

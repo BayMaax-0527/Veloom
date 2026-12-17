@@ -2,7 +2,7 @@ import { useCallback, useRef, useState } from "react";
 import type { PromptAttachment } from "../../../shared/src/Types.js";
 import { mergePromptAttachments } from "../components/ComposerHelpers.js";
 import { pushFloatingToast } from "../components/FloatingToast.js";
-import type { SettingsSection } from "../components/SettingsSectionMeta.js";
+import type { SettingsDataTab, SettingsSection } from "../components/SettingsSectionMeta.js";
 import type { ProvidersSubTab, SettingsNavigateOptions } from "../components/SettingsView.js";
 
 export function useOverlayModals() {
@@ -15,6 +15,7 @@ export function useOverlayModals() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsSection, setSettingsSection] = useState<SettingsSection>("general");
   const [settingsProvidersTab, setSettingsProvidersTab] = useState<ProvidersSubTab>("acp");
+  const [settingsDataTab, setSettingsDataTab] = useState<SettingsDataTab>("storage");
   const [scopeRequest, requestScope] = useState(0);
   const [settingsLoomDate, setSettingsLoomDate] = useState<string | undefined>(undefined);
   const [quickOpen, setQuickOpen] = useState(false);
@@ -25,6 +26,7 @@ export function useOverlayModals() {
   const navigateSettings = useCallback((section: SettingsSection, opts?: SettingsNavigateOptions) => {
     setSettingsSection(section);
     if (opts?.providersTab) setSettingsProvidersTab(opts.providersTab);
+    if (opts?.dataTab) setSettingsDataTab(opts.dataTab);
     setSettingsLoomDate(opts?.loomDate);
   }, []);
 
@@ -70,6 +72,7 @@ export function useOverlayModals() {
     settingsSection,
     setSettingsSection,
     settingsProvidersTab,
+    settingsDataTab,
     scopeRequest,
     requestScope,
     settingsLoomDate,

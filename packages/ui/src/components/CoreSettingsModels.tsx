@@ -127,7 +127,7 @@ function RoutePicker({
           </p>
         )}
         {!light && !provider && !preferences.defaultProviderId && !id && (
-          <p role="status">请直接选择整理引擎，或先在「对话与 Agent」指定默认引擎。</p>
+          <p role="status">请直接选择整理引擎，或先在「对话与输入」指定默认引擎。</p>
         )}
         {independent && effective?.enabled && !id && !unavailable && <p>暂无来源使用此初筛设置。</p>}
         {options && !cfg && <p role="status">无法读取模型列表，已保留原有选择。</p>}

@@ -1,35 +1,34 @@
 import * as Switch from "@radix-ui/react-switch";
-import { VeloReminders, type VeloSettings } from "./SettingsVeloControls.js";
+import { ArrowUpRight } from "lucide-react";
 import type { AppPreferences, AppPreferencesPatch } from "../../../shared/src/Types.js";
 import { TimePickerPopover } from "./TimePickerPopover.js";
 
 interface SettingsNotificationsSectionProps {
   preferences: AppPreferences;
   onUpdatePreferences: (patch: AppPreferencesPatch) => Promise<AppPreferences | void>;
-  velo?: VeloSettings;
+  onOpenVelo?: () => void;
 }
 
 export function SettingsNotificationsSection({
   preferences,
   onUpdatePreferences,
-  velo,
+  onOpenVelo,
 }: SettingsNotificationsSectionProps) {
   return (
     <div className="vl-settings-stack">
       <header className="vl-settings-page-head">
-        <h2>通知与提醒</h2>
-        <p>按事件类型精细控制桌面通知推送，点击通知可直接跳转对应会话、定时任务或待办项。</p>
+        <h2>通知与勿扰</h2>
       </header>
 
       <section className="vl-settings-section">
         <header>
-          <h3>事件通知开关</h3>
+          <h3>桌面事件通知</h3>
         </header>
         <div className="vl-settings-list">
           <div className="vl-settings-row">
             <div>
               <div className="vl-setting-label">后台长对话完成时通知</div>
-              <p>当 Veloom 处于后台或未聚焦状态时，AI 完成当前轮次回复后发送桌面提醒。</p>
+              <p>当 Veloom 处于后台或未聚焦状态时，AI 完成回复后发送桌面提醒</p>
             </div>
             <Switch.Root
               className="switch-root"
@@ -46,7 +45,7 @@ export function SettingsNotificationsSection({
           <div className="vl-settings-row">
             <div>
               <div className="vl-setting-label">定时任务完成或失败时通知</div>
-              <p>后台 Cron 定时任务执行成功或出错时立即推送结果摘要。</p>
+              <p>后台 Cron 定时任务执行成功或出错时立即推送结果摘要</p>
             </div>
             <Switch.Root
               className="switch-root"
@@ -63,7 +62,7 @@ export function SettingsNotificationsSection({
           <div className="vl-settings-row">
             <div>
               <div className="vl-setting-label">AI 请求权限确认时通知（后台）</div>
-              <p>窗口未聚焦期间若 AI 触发文件修改、外发动作或 Shell 命令确认卡片，第一时间提醒你审批。</p>
+              <p>窗口未聚焦期间若 AI 触发写入、外发或命令确认卡片，第一时间提醒审批</p>
             </div>
             <Switch.Root
               className="switch-root"
@@ -80,7 +79,7 @@ export function SettingsNotificationsSection({
           <div className="vl-settings-row">
             <div>
               <div className="vl-setting-label">待办临期提醒</div>
-              <p>仅提醒你手动创建且将在 2 小时内到期的未完成待办，每项每天最多一次。</p>
+              <p>仅提醒手动创建且将在 2 小时内到期的未完成待办，每项每天最多一次</p>
             </div>
             <Switch.Root
               className="switch-root"
@@ -96,22 +95,20 @@ export function SettingsNotificationsSection({
         </div>
       </section>
 
-      <VeloReminders velo={velo} />
-
       <section className="vl-settings-section">
         <header>
           <h3>勿扰时段</h3>
           <p className="vl-settings-section-note">
-            勿扰时段内暂停桌面提醒，Velo 的后台检查与自动更新也会推迟。
+            勿扰时段内暂停桌面提醒，Velo 的后台检查与自动更新也会自动推迟。
           </p>
         </header>
         <div className="vl-settings-list">
           <div className="vl-settings-row">
             <div>
               <div className="vl-setting-label">启用勿扰时段</div>
-              <p>支持跨午夜时段（如 22:00 至次日 08:30）。</p>
+              <p>支持跨午夜时段（如 22:00 至次日 08:30）</p>
             </div>
-            <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+            <div className="vl-settings-inline-actions">
               {preferences.quietHours?.enabled && (
                 <div className="vl-time-range">
                   <TimePickerPopover
@@ -137,6 +134,19 @@ export function SettingsNotificationsSection({
               </Switch.Root>
             </div>
           </div>
+
+          {onOpenVelo && (
+            <div className="vl-settings-row">
+              <div>
+                <div className="vl-setting-label">Velo 提醒节拍与桌面提醒</div>
+                <p>及时提醒、每日汇总时间与 Velo 桌面提醒已在「Velo」页面集中管理</p>
+              </div>
+              <button type="button" className="vl-modal-text-btn" onClick={onOpenVelo}>
+                <span>前往 Velo 设置</span>
+                <ArrowUpRight size={12} />
+              </button>
+            </div>
+          )}
         </div>
       </section>
     </div>

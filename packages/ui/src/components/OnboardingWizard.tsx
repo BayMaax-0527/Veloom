@@ -1,38 +1,43 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import * as Switch from "@radix-ui/react-switch";
-import { ArrowUpRight, Check, CheckCircle2, Cpu, FolderOpen, Sparkles, UserCheck, X } from "lucide-react";
-import type { LoomDomainScope, ProjectRecord, ProviderInfo } from "@veloom/shared";
+import { ArrowRight, Check, CheckCircle2, FolderOpen, Sparkles, UserCheck } from "lucide-react";
+import {
+  normalizeVeloAppearance,
+  type AppPreferences,
+  type AppPreferencesPatch,
+  type LoomDomainScope,
+  type ProjectRecord,
+  type ProviderInfo,
+  type ThemePreference,
+  type VeloAppearancePatch,
+} from "@veloom/shared";
 import type { CoreOptions } from "@veloom/shared/LoomCoreTypes";
 import { formatIpcError } from "../app/ErrorMessages.js";
 import { useVeloomClient } from "../services/VeloomClient.js";
+import { OnboardingEngineStep } from "./OnboardingEngineStep.js";
+import { TimePickerPopover } from "./TimePickerPopover.js";
+import { VeloAvatar, VeloSwatch } from "./VeloAvatar.js";
+import { VELO_MOUTH_CATALOG, VELO_PALETTE_CATALOG, VELO_SPECIES_CATALOG } from "./VeloCatalog.js";
+import { formatAcceleratorLabel } from "./VeloShortcut.js";
 
-const emptyForm = { ownerName: "", role: "", rules: "" };
-
-const STEP_COPY = {
-  1: {
-    title: "欢迎使用 Veloom · 先确认你的 AI 引擎",
-    desc: "支持直连你自己的 OpenAI / Anthropic / Gemini / 兼容 API Key，或本机已登录的官方 CLI 引擎，不绑定厂商云订阅。",
-  },
-  2: {
-    title: "选择你的本地工作区文件夹",
-    desc: "工作区文件夹用于存放你的项目文件与交付物，是否纳入 Velo 视野由你自由决定。",
-  },
-  3: {
-    title: "完善 Velo 身份与规则（可选）",
-    desc: "Velo 可整理你选择的工作区文本、对话、邮件和随手记。你可以随时在「Velo → 视野」调整读取范围。",
-  },
-} as const;
+const FEATURED_SPECIES_IDS = ["miu", "puff", "koko", "pip"] as const;
 
 interface OnboardingWizardProps {
   open: boolean;
   initialStep?: 1 | 2 | 3;
   providers: ProviderInfo[];
   activeProject: ProjectRecord | null;
+  themePreference?: ThemePreference;
+  onChangeThemePreference?: (next: ThemePreference) => void;
+  preferences?: AppPreferences;
+  onUpdatePreferences?: (patch: AppPreferencesPatch) => Promise<AppPreferences | void>;
+  onRefreshProviders?: () => Promise<void>;
   onOpenSettingsProviders: () => void;
   onPickProject: () => Promise<void>;
   onComplete: () => Promise<void>;
   onFirstEnableRun?: () => void;
+  onOpenVelo?: () => void;
   onClose: () => void;
 }
 
@@ -41,19 +46,37 @@ export function OnboardingWizard({
   initialStep = 1,
   providers,
   activeProject,
+  themePreference = "system",
+  onChangeThemePreference,
+  preferences,
+  onUpdatePreferences,
+  onRefreshProviders,
   onOpenSettingsProviders,
   onPickProject,
   onComplete,
   onFirstEnableRun,
+  onOpenVelo,
   onClose,
 }: OnboardingWizardProps) {
   const veloom = useVeloomClient();
   const [step, setStep] = useState<1 | 2 | 3>(initialStep);
-  const [form, setForm] = useState(emptyForm);
   const [loaded, setLoaded] = useState<CoreOptions | null>(null);
+  const [ownerName, setOwnerName] = useState("");
   const [enableLoom, setEnableLoom] = useState(false);
+  const [reminderMode, setReminderMode] = useState<"instant" | "digest">("digest");
+  const [digestTime, setDigestTime] = useState("09:00");
   const [includeWorkspaceInLoom, setIncludeWorkspaceInLoom] = useState(false);
   const [workspaceDomain, setWorkspaceDomain] = useState<LoomDomainScope>("work");
+
+  const [localTheme, setLocalTheme] = useState<ThemePreference>(themePreference);
+  const [localFontSize, setLocalFontSize] = useState<number>(preferences?.contentFontSize ?? 14);
+  const [localEnterMode, setLocalEnterMode] = useState<"enter" | "cmd_enter">(
+    preferences?.enterKeyMode ?? "enter"
+  );
+  const [localAppearance, setLocalAppearance] = useState(() =>
+    normalizeVeloAppearance(preferences?.veloAppearance)
+  );
+
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const generation = useRef(0);
@@ -62,7 +85,21 @@ export function OnboardingWizard({
   const activeProjectId = activeProject?.id ?? null;
   const activeProjectIdRef = useRef<string | null>(activeProjectId);
   activeProjectIdRef.current = activeProjectId;
-  const readyProviders = providers.filter((p) => p.ready);
+
+  const readyProviders = useMemo(() => providers.filter((p) => !p.hidden && p.ready), [providers]);
+  const featuredSpecies = useMemo(
+    () =>
+      FEATURED_SPECIES_IDS.map((id) => VELO_SPECIES_CATALOG.find((s) => s.id === id)).filter(
+        (s): s is NonNullable<typeof s> => Boolean(s)
+      ),
+    []
+  );
+
+  const effectiveTheme = onChangeThemePreference ? themePreference : localTheme;
+  const effectiveFontSize = preferences ? preferences.contentFontSize : localFontSize;
+  const effectiveEnterMode = preferences ? preferences.enterKeyMode : localEnterMode;
+  const appearance = preferences ? normalizeVeloAppearance(preferences.veloAppearance) : localAppearance;
+  const veloShortcutLabel = formatAcceleratorLabel(preferences?.globalShortcut ?? "Alt+Space");
 
   useEffect(() => {
     if (!open) {
@@ -76,9 +113,11 @@ export function OnboardingWizard({
     workspaceTouchedForProjectRef.current = null;
     setStep(initialStep);
     setLoaded(null);
+    setOwnerName("");
     setEnableLoom(false);
+    setReminderMode("digest");
+    setDigestTime("09:00");
     setIncludeWorkspaceInLoom(false);
-    setForm(emptyForm);
     setError("");
     setSaving(false);
     void veloom.loom2.core
@@ -87,9 +126,15 @@ export function OnboardingWizard({
         if (current !== generation.current) return;
         const s = options.selection;
         const pid = activeProjectIdRef.current;
-        setForm({ ownerName: s.name, role: s.role, rules: s.rules });
+        setOwnerName(s.name ?? "");
         setLoaded(options);
         setEnableLoom(Boolean(options.enabled));
+        if (s.automation?.digestTime) {
+          setReminderMode("digest");
+          setDigestTime(s.automation.digestTime);
+        } else if (options.enabled) {
+          setReminderMode("instant");
+        }
         if (workspaceTouchedForProjectRef.current !== pid) {
           setIncludeWorkspaceInLoom(Boolean(options.enabled) && Boolean(pid) && s.projectIds.includes(pid!));
           setWorkspaceDomain(pid && s.personalProjectIds?.includes(pid) ? "personal" : "work");
@@ -112,7 +157,14 @@ export function OnboardingWizard({
     );
   }, [open, activeProjectId, loaded]);
 
-  async function handleFinish(skip = false) {
+  function handlePatchAppearance(patch: VeloAppearancePatch) {
+    setLocalAppearance((prev) => normalizeVeloAppearance({ ...prev, ...patch }));
+    void onUpdatePreferences?.({ veloAppearance: patch });
+  }
+
+  async function handleFinish(opts?: { skip?: boolean; openVeloAfter?: boolean }) {
+    const skip = Boolean(opts?.skip);
+    const openVeloAfter = Boolean(opts?.openVeloAfter);
     const current = generation.current;
     setSaving(true);
     setError("");
@@ -136,12 +188,19 @@ export function OnboardingWizard({
             !activeProject
               ? previous
               : [...previous.filter((id) => id !== activeProject.id), ...(include ? [activeProject.id] : [])];
+          const { digestTime: _prevDigest, ...baseAutomation } = selection.automation ?? {
+            cadence: "manual" as const,
+            events: false,
+            notifications: false,
+            independent: false,
+          };
+          const nextAutomation =
+            reminderMode === "digest" ? { ...baseAutomation, digestTime } : baseAutomation;
           await veloom.loom2.core.configure(
             {
               ...selection,
-              name: form.ownerName,
-              role: form.role,
-              rules: form.rules,
+              name: ownerName.trim(),
+              automation: nextAutomation,
               captures: firstEnable ? true : selection.captures,
               autoProjectChats: firstEnable
                 ? (selection.autoProjectChats ?? true)
@@ -166,6 +225,7 @@ export function OnboardingWizard({
       if (current === generation.current) {
         await onComplete();
         if (triggerFirstRun) onFirstEnableRun?.();
+        if (openVeloAfter && !skip) onOpenVelo?.();
       }
     } catch (err) {
       if (current === generation.current) setError(formatIpcError(err, "保存引导设置失败"));
@@ -174,21 +234,11 @@ export function OnboardingWizard({
     }
   }
 
-  const domainEnabled = !!activeProject && includeWorkspaceInLoom;
-  const renderHead = (id: 1 | 2 | 3) => {
-    const { title, desc } = STEP_COPY[id];
-    return step === id ? (
-      <div className="vl-onboarding-head">
-        <Dialog.Title className="vl-onboarding-title">{title}</Dialog.Title>
-        <Dialog.Description className="vl-onboarding-desc">{desc}</Dialog.Description>
-      </div>
-    ) : (
-      <div className="vl-onboarding-head">
-        <h2 className="vl-onboarding-title">{title}</h2>
-        <p className="vl-onboarding-desc">{desc}</p>
-      </div>
-    );
-  };
+  const domainEnabled = Boolean(activeProject) && includeWorkspaceInLoom;
+  const currentSpeciesName = VELO_SPECIES_CATALOG.find((s) => s.id === appearance.species)?.name ?? "云猫";
+  const currentPaletteLabel =
+    VELO_PALETTE_CATALOG.find((p) => p.id === appearance.palette)?.label ?? "海雾蓝";
+
   const panelProps = (id: 1 | 2 | 3) => ({
     className: `vl-onboarding-panel${step === id ? " is-active" : ""}`,
     "aria-hidden": step === id ? undefined : true,
@@ -199,13 +249,26 @@ export function OnboardingWizard({
     <Dialog.Root open={open} onOpenChange={(next) => !next && !saving && onClose()}>
       <Dialog.Portal>
         <Dialog.Overlay className="vl-dialog-overlay vl-onboarding-overlay" />
-        <Dialog.Content className="vl-dialog-content vl-onboarding-modal">
+        <Dialog.Content
+          className="vl-dialog-content vl-onboarding-modal"
+          aria-describedby={undefined}
+          onPointerDownOutside={(e) => {
+            if ((e.target as HTMLElement | null)?.closest(".vl-picker-popover")) {
+              e.preventDefault();
+            }
+          }}
+          onInteractOutside={(e) => {
+            if ((e.target as HTMLElement | null)?.closest(".vl-picker-popover")) {
+              e.preventDefault();
+            }
+          }}
+        >
           <div className="vl-onboarding-topbar">
             <div className="vl-onboarding-steps" role="tablist" aria-label="引导步骤">
               {[
-                { id: 1 as const, label: "AI 引擎" },
-                { id: 2 as const, label: "工作区" },
-                { id: 3 as const, label: "Velo" },
+                { id: 1 as const, label: "连接引擎" },
+                { id: 2 as const, label: "工作区与偏好" },
+                { id: 3 as const, label: "Velo 设置" },
               ].map((item) => {
                 const isActive = step === item.id;
                 const isDone = step > item.id;
@@ -226,83 +289,65 @@ export function OnboardingWizard({
                 );
               })}
             </div>
-            <Dialog.Close asChild>
-              <button
-                type="button"
-                className="vl-settings-close"
-                aria-label="关闭引导"
-                data-tooltip="关闭引导"
-                disabled={saving}
-              >
-                <X size={15} />
-              </button>
-            </Dialog.Close>
+            <button
+              type="button"
+              className="vl-modal-text-btn"
+              disabled={saving}
+              onClick={() => void handleFinish({ skip: true })}
+            >
+              跳过
+            </button>
           </div>
 
           <div className="vl-onboarding-stage">
             <section {...panelProps(1)}>
-              {renderHead(1)}
-              <div className="vl-onboarding-group">
-                <div className="vl-onboarding-row">
-                  <span className="vl-onboarding-icon-badge" aria-hidden="true">
-                    <Cpu size={16} />
-                  </span>
-                  <div className="vl-onboarding-row-copy">
-                    <div className="vl-onboarding-row-title">
-                      {readyProviders.length > 0
-                        ? `已检测到 ${readyProviders.length} 个可用 AI 引擎`
-                        : "尚未检测到就绪的 AI 引擎"}
-                    </div>
-                    <p className="vl-onboarding-row-sub">
-                      {readyProviders.length > 0
-                        ? readyProviders
-                            .slice(0, 4)
-                            .map((p) => p.label)
-                            .join(" · ")
-                        : "前往设置配置直连 API Key 或登录任意官方 CLI 引擎。"}
-                    </p>
-                  </div>
-                  {readyProviders.length > 0 && <CheckCircle2 size={17} className="vl-onboarding-ok" />}
-                </div>
-
-                <div className="vl-onboarding-row">
-                  <div className="vl-onboarding-row-copy">
-                    <div className="vl-onboarding-row-title">引擎与密钥配置</div>
-                    <p className="vl-onboarding-row-sub">支持自定义模型接口或本机 CLI 授权，随时可增删切换</p>
-                  </div>
-                  <button
-                    type="button"
-                    className="vl-modal-pill-btn vl-onboarding-row-btn"
-                    onClick={() => {
-                      onClose();
-                      onOpenSettingsProviders();
-                    }}
-                  >
-                    <span>前往配置引擎</span>
-                    <ArrowUpRight size={13} />
-                  </button>
-                </div>
-              </div>
+              <OnboardingEngineStep
+                active={step === 1}
+                providers={providers}
+                preferences={preferences}
+                onUpdatePreferences={onUpdatePreferences}
+                onRefreshProviders={onRefreshProviders}
+                onOpenSettingsProviders={onOpenSettingsProviders}
+                onClose={onClose}
+              />
             </section>
 
             <section {...panelProps(2)}>
-              {renderHead(2)}
+              <div className="vl-onboarding-head">
+                {step === 2 ? (
+                  <>
+                    <Dialog.Title className="vl-onboarding-title">工作区与基础偏好</Dialog.Title>
+                    <Dialog.Description className="vl-onboarding-desc">
+                      选一个本地项目文件夹，顺手定好外观、字号与发送习惯，全部留在本地。
+                    </Dialog.Description>
+                  </>
+                ) : (
+                  <>
+                    <h2 className="vl-onboarding-title">工作区与基础偏好</h2>
+                    <p className="vl-onboarding-desc">
+                      选一个本地项目文件夹，顺手定好外观、字号与发送习惯，全部留在本地。
+                    </p>
+                  </>
+                )}
+              </div>
+
               <div className="vl-onboarding-group">
-                <div className="vl-onboarding-row">
-                  <span className="vl-onboarding-icon-badge" aria-hidden="true">
-                    <FolderOpen size={16} />
+                <div className="vl-onboarding-row is-compact">
+                  <span
+                    className={`vl-onboarding-icon-badge${activeProject ? " is-ok" : ""}`}
+                    aria-hidden="true"
+                  >
+                    {activeProject ? <CheckCircle2 size={16} /> : <FolderOpen size={16} />}
                   </span>
                   <div className="vl-onboarding-row-copy">
                     <div className="vl-onboarding-row-title">
-                      {activeProject ? `已打开工作区：${activeProject.name}` : "尚未选择本地工作区"}
+                      {activeProject ? activeProject.name : "选择本地工作区文件夹"}
                     </div>
                     <p
                       className={`vl-onboarding-row-sub${activeProject ? " is-mono" : ""}`}
                       title={activeProject?.path}
                     >
-                      {activeProject
-                        ? activeProject.path
-                        : "建议选择一个专门存放项目文档、资料与方案的本地文件夹。"}
+                      {activeProject ? activeProject.path : "文档、导图与交付物直接存在这里，绝不静默上传"}
                     </p>
                   </div>
                   <button
@@ -311,57 +356,140 @@ export function OnboardingWizard({
                     onClick={() => void onPickProject()}
                   >
                     <FolderOpen size={13} />
-                    <span>{activeProject ? "更换文件夹" : "选择文件夹"}</span>
+                    <span>{activeProject ? "更换" : "选择文件夹…"}</span>
                   </button>
                 </div>
 
-                <div className={`vl-onboarding-row${activeProject ? "" : " is-disabled"}`}>
+                <div className={`vl-onboarding-row is-compact${activeProject ? "" : " is-disabled"}`}>
                   <div className="vl-onboarding-row-copy">
-                    <div className="vl-onboarding-row-title">纳入 Velo 视野</div>
-                    <p className="vl-onboarding-row-sub">
-                      只保存范围。启用 Velo 并更新时，近期文本与勾选对话会交给所选模型。
-                    </p>
+                    <div className="vl-onboarding-row-title">让 Velo 关注此工作区</div>
+                    <p className="vl-onboarding-row-sub">仅按授权梳理进展，工作与个人域严格隔离</p>
                   </div>
-                  <Switch.Root
-                    className="vl-switch"
-                    aria-label="将该工作区纳入 Velo 视野"
-                    checked={!!activeProject && includeWorkspaceInLoom}
-                    disabled={saving || !loaded || !activeProject}
-                    onCheckedChange={(checked) => {
-                      workspaceTouchedForProjectRef.current = activeProjectId;
-                      setIncludeWorkspaceInLoom(checked);
-                      if (checked) setEnableLoom(true);
-                    }}
-                  >
-                    <Switch.Thumb className="vl-switch-thumb" />
-                  </Switch.Root>
+                  <div className="vl-onboarding-inline-controls">
+                    <div className="vl-onboarding-segmented" role="tablist" aria-label="工作区归属域">
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={workspaceDomain === "work"}
+                        className="vl-onboarding-seg-tab"
+                        disabled={!domainEnabled}
+                        onClick={() => setWorkspaceDomain("work")}
+                      >
+                        工作
+                      </button>
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={workspaceDomain === "personal"}
+                        className="vl-onboarding-seg-tab"
+                        disabled={!domainEnabled}
+                        onClick={() => setWorkspaceDomain("personal")}
+                      >
+                        个人
+                      </button>
+                    </div>
+                    <Switch.Root
+                      className="vl-switch"
+                      aria-label="将该工作区纳入 Velo 视野"
+                      checked={Boolean(activeProject) && includeWorkspaceInLoom}
+                      disabled={saving || !loaded || !activeProject}
+                      onCheckedChange={(checked) => {
+                        workspaceTouchedForProjectRef.current = activeProjectId;
+                        setIncludeWorkspaceInLoom(checked);
+                        if (checked) setEnableLoom(true);
+                      }}
+                    >
+                      <Switch.Thumb className="vl-switch-thumb" />
+                    </Switch.Root>
+                  </div>
+                </div>
+              </div>
+
+              <div className="vl-onboarding-group">
+                <div className="vl-onboarding-row is-compact">
+                  <div className="vl-onboarding-row-title">界面外观</div>
+                  <div className="vl-onboarding-segmented" role="tablist" aria-label="界面外观">
+                    {(
+                      [
+                        { id: "light", label: "浅色" },
+                        { id: "dark", label: "深色" },
+                        { id: "system", label: "跟随系统" },
+                      ] as const
+                    ).map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        role="tab"
+                        aria-selected={effectiveTheme === opt.id}
+                        className="vl-onboarding-seg-tab"
+                        onClick={() => {
+                          setLocalTheme(opt.id);
+                          onChangeThemePreference?.(opt.id);
+                        }}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
                 </div>
 
-                <div className={`vl-onboarding-row${domainEnabled ? "" : " is-disabled"}`}>
+                <div className="vl-onboarding-row is-compact">
                   <div className="vl-onboarding-row-copy">
-                    <div className="vl-onboarding-row-title">工作区归属域</div>
-                    <p className="vl-onboarding-row-sub">工作与个人数据按域隔离，默认互不干扰</p>
+                    <div className="vl-onboarding-row-title">正文字号</div>
+                    <p className="vl-onboarding-row-sub">对话正文与文档阅读字号</p>
                   </div>
-                  <div className="vl-onboarding-segmented" role="tablist" aria-label="工作区归属域">
+                  <div className="vl-onboarding-segmented" role="tablist" aria-label="正文字号">
+                    {[13, 14, 15, 16].map((sz) => (
+                      <button
+                        key={sz}
+                        type="button"
+                        role="tab"
+                        aria-selected={effectiveFontSize === sz}
+                        className="vl-onboarding-seg-tab"
+                        onClick={() => {
+                          setLocalFontSize(sz);
+                          void onUpdatePreferences?.({ contentFontSize: sz });
+                        }}
+                      >
+                        {sz}px
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="vl-onboarding-row is-compact">
+                  <div className="vl-onboarding-row-copy">
+                    <div className="vl-onboarding-row-title">发送消息快捷键</div>
+                    <p className="vl-onboarding-row-sub">
+                      {effectiveEnterMode === "enter"
+                        ? "Enter 发送，Shift + Enter 换行"
+                        : "⌘Enter 发送，Enter 换行"}
+                    </p>
+                  </div>
+                  <div className="vl-onboarding-segmented" role="tablist" aria-label="发送消息快捷键">
                     <button
                       type="button"
                       role="tab"
-                      aria-selected={workspaceDomain === "work"}
+                      aria-selected={effectiveEnterMode === "enter"}
                       className="vl-onboarding-seg-tab"
-                      disabled={!domainEnabled}
-                      onClick={() => setWorkspaceDomain("work")}
+                      onClick={() => {
+                        setLocalEnterMode("enter");
+                        void onUpdatePreferences?.({ enterKeyMode: "enter" });
+                      }}
                     >
-                      工作
+                      Enter
                     </button>
                     <button
                       type="button"
                       role="tab"
-                      aria-selected={workspaceDomain === "personal"}
+                      aria-selected={effectiveEnterMode === "cmd_enter"}
                       className="vl-onboarding-seg-tab"
-                      disabled={!domainEnabled}
-                      onClick={() => setWorkspaceDomain("personal")}
+                      onClick={() => {
+                        setLocalEnterMode("cmd_enter");
+                        void onUpdatePreferences?.({ enterKeyMode: "cmd_enter" });
+                      }}
                     >
-                      个人
+                      ⌘Enter
                     </button>
                   </div>
                 </div>
@@ -369,14 +497,114 @@ export function OnboardingWizard({
             </section>
 
             <section {...panelProps(3)}>
-              {renderHead(3)}
-              <div className="vl-onboarding-group is-form">
-                <div className="vl-onboarding-row">
-                  <div className="vl-onboarding-row-copy">
-                    <div className="vl-onboarding-row-title">启用 Velo（需显式开启）</div>
-                    <p className="vl-onboarding-row-sub">
-                      未开启时不会读取任何对话或文档；开启后仅在手动或授权计划下整理你勾选的来源。
+              <div className="vl-onboarding-head">
+                {step === 3 ? (
+                  <>
+                    <Dialog.Title className="vl-onboarding-title">遇见你的 Velo</Dialog.Title>
+                    <Dialog.Description className="vl-onboarding-desc">
+                      挑一个喜欢的灵体伙伴，定好提醒节奏，随时按{" "}
+                      <kbd className="vl-onboarding-kbd">{veloShortcutLabel}</kbd> 呼出小窗。
+                    </Dialog.Description>
+                  </>
+                ) : (
+                  <>
+                    <h2 className="vl-onboarding-title">遇见你的 Velo</h2>
+                    <p className="vl-onboarding-desc">
+                      挑一个喜欢的灵体伙伴，定好提醒节奏，随时按{" "}
+                      <kbd className="vl-onboarding-kbd">{veloShortcutLabel}</kbd> 呼出小窗。
                     </p>
+                  </>
+                )}
+              </div>
+
+              <div className="vl-onboarding-group vl-onboarding-velo-card">
+                <div className="vl-onboarding-velo-stage">
+                  <div className="vl-onboarding-velo-preview">
+                    <VeloAvatar
+                      species={appearance.species}
+                      palette={appearance.palette}
+                      mouth={appearance.mouth}
+                      size={52}
+                      showShadow={false}
+                    />
+                    <span className="vl-onboarding-velo-caption">
+                      {currentSpeciesName} · {currentPaletteLabel}
+                    </span>
+                  </div>
+
+                  <div className="vl-onboarding-velo-picker">
+                    <div
+                      className="vl-onboarding-species-grid"
+                      role="radiogroup"
+                      aria-label="选择 Velo 灵体物种"
+                    >
+                      {featuredSpecies.map((sp) => {
+                        const active = appearance.species === sp.id;
+                        return (
+                          <button
+                            key={sp.id}
+                            type="button"
+                            role="radio"
+                            aria-checked={active}
+                            className={`vl-onboarding-species-btn${active ? " is-active" : ""}`}
+                            onClick={() => handlePatchAppearance({ species: sp.id })}
+                          >
+                            <VeloAvatar
+                              species={sp.id}
+                              palette={appearance.palette}
+                              mouth={appearance.mouth}
+                              size={26}
+                              showShadow={false}
+                              animated={false}
+                            />
+                            <span>{sp.name}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <div className="vl-onboarding-velo-bar">
+                      <div className="vl-onboarding-swatches" role="radiogroup" aria-label="选择 Velo 配色">
+                        {VELO_PALETTE_CATALOG.map((pal) => (
+                          <button
+                            key={pal.id}
+                            type="button"
+                            role="radio"
+                            aria-checked={appearance.palette === pal.id}
+                            aria-label={pal.label}
+                            title={pal.label}
+                            className="vl-onboarding-swatch-btn"
+                            onClick={() => handlePatchAppearance({ palette: pal.id })}
+                          >
+                            <VeloSwatch palette={pal.id} selected={appearance.palette === pal.id} />
+                          </button>
+                        ))}
+                      </div>
+
+                      <div className="vl-onboarding-segmented" role="tablist" aria-label="选择 Velo 表情">
+                        {VELO_MOUTH_CATALOG.map((m) => (
+                          <button
+                            key={m.id}
+                            type="button"
+                            role="tab"
+                            aria-selected={appearance.mouth === m.id}
+                            className="vl-onboarding-seg-tab"
+                            onClick={() => handlePatchAppearance({ mouth: m.id })}
+                          >
+                            {m.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div className="vl-onboarding-group">
+                <div className="vl-onboarding-row is-compact">
+                  <div className="vl-onboarding-row-copy">
+                    <div className="vl-onboarding-row-title">启用 Velo 主动整理</div>
+                    <p className="vl-onboarding-row-sub">仅处理授权来源，任何外发消息与邮件均需本人签发</p>
                   </div>
                   <Switch.Root
                     className="vl-switch"
@@ -391,37 +619,56 @@ export function OnboardingWizard({
                     <Switch.Thumb className="vl-switch-thumb" />
                   </Switch.Root>
                 </div>
-                <div className="vl-onboarding-form-grid">
-                  <label className="vl-onboarding-field">
-                    <span>你的称呼</span>
-                    <input
-                      className="vl-onboarding-input"
-                      placeholder="例如：张明"
-                      value={form.ownerName}
-                      disabled={saving || !loaded || !enableLoom}
-                      onChange={(e) => setForm({ ...form, ownerName: e.target.value })}
-                    />
+
+                <div className={`vl-onboarding-row is-compact${enableLoom ? "" : " is-disabled"}`}>
+                  <div className="vl-onboarding-row-title">提醒节拍</div>
+                  <div className="vl-onboarding-inline-controls">
+                    <div className="vl-onboarding-segmented" role="tablist" aria-label="提醒节拍">
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={reminderMode === "instant"}
+                        className="vl-onboarding-seg-tab"
+                        disabled={!enableLoom || saving}
+                        onClick={() => setReminderMode("instant")}
+                      >
+                        及时提醒
+                      </button>
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={reminderMode === "digest"}
+                        className="vl-onboarding-seg-tab"
+                        disabled={!enableLoom || saving}
+                        onClick={() => setReminderMode("digest")}
+                      >
+                        每日汇总
+                      </button>
+                    </div>
+                    {reminderMode === "digest" && (
+                      <TimePickerPopover
+                        ariaLabel="每日汇总时间"
+                        value={digestTime}
+                        disabled={!enableLoom || saving}
+                        onChange={setDigestTime}
+                      />
+                    )}
+                  </div>
+                </div>
+
+                <div className="vl-onboarding-row is-compact">
+                  <label htmlFor="vl-onboarding-owner-name" className="vl-onboarding-row-title">
+                    怎么称呼你 <span className="vl-onboarding-optional">（可选）</span>
                   </label>
-                  <label className="vl-onboarding-field">
-                    <span>当前岗位角色</span>
-                    <input
-                      className="vl-onboarding-input"
-                      placeholder="例如：产品负责人 / 运营经理"
-                      value={form.role}
-                      disabled={saving || !loaded || !enableLoom}
-                      onChange={(e) => setForm({ ...form, role: e.target.value })}
-                    />
-                  </label>
-                  <label className="vl-onboarding-field is-wide">
-                    <span>需要遵守的规则</span>
-                    <input
-                      className="vl-onboarding-input"
-                      placeholder="例如，实名名册不发群"
-                      value={form.rules}
-                      disabled={saving || !loaded || !enableLoom}
-                      onChange={(e) => setForm({ ...form, rules: e.target.value })}
-                    />
-                  </label>
+                  <input
+                    id="vl-onboarding-owner-name"
+                    type="text"
+                    className="vl-onboarding-input is-inline"
+                    placeholder="留空也可以，随时对话告诉它"
+                    value={ownerName}
+                    disabled={saving || !loaded}
+                    onChange={(e) => setOwnerName(e.target.value)}
+                  />
                 </div>
               </div>
             </section>
@@ -432,44 +679,66 @@ export function OnboardingWizard({
               {error}
             </div>
           )}
+
           <div className="vl-onboarding-footer">
-            <button
-              type="button"
-              className="vl-modal-text-btn vl-onboarding-skip"
-              disabled={saving}
-              onClick={() => void handleFinish(true)}
-            >
-              跳过并关闭引导
-            </button>
+            {step === 1 ? (
+              <span className="vl-onboarding-footer-hint">
+                {readyProviders.length > 0 ? "引擎已就绪 · 下一步选工作区与偏好" : "也可暂不配置，先看看界面"}
+              </span>
+            ) : (
+              <button
+                type="button"
+                className="vl-modal-pill-btn vl-onboarding-nav-btn"
+                disabled={saving}
+                onClick={() => setStep((s) => (s === 3 ? 2 : 1))}
+              >
+                上一步
+              </button>
+            )}
+
             <div className="vl-onboarding-footer-actions">
-              {step > 1 && (
+              {step === 1 && (
                 <button
                   type="button"
-                  className="vl-modal-pill-btn vl-onboarding-nav-btn"
-                  disabled={saving}
-                  onClick={() => setStep((s) => (s === 3 ? 2 : 1))}
+                  className="vl-modal-pill-btn is-primary vl-onboarding-nav-btn"
+                  onClick={() => setStep(2)}
                 >
-                  上一步
+                  <span>{readyProviders.length > 0 ? "下一步" : "暂不配置，继续"}</span>
+                  <ArrowRight size={14} />
                 </button>
               )}
-              {step < 3 ? (
+              {step === 2 && (
                 <button
                   type="button"
                   className="vl-modal-pill-btn is-primary vl-onboarding-nav-btn"
-                  onClick={() => setStep((s) => (s === 1 ? 2 : 3))}
+                  onClick={() => setStep(3)}
                 >
-                  下一步
+                  <span>{activeProject ? "下一步：Velo 设置" : "稍后选目录，继续"}</span>
+                  <ArrowRight size={14} />
                 </button>
-              ) : (
-                <button
-                  type="button"
-                  className="vl-modal-pill-btn is-primary vl-onboarding-nav-btn"
-                  disabled={saving}
-                  onClick={() => void handleFinish()}
-                >
-                  {activeProject ? <UserCheck size={14} /> : <Sparkles size={14} />}
-                  <span>{saving ? "正在保存…" : "完成并开始使用"}</span>
-                </button>
+              )}
+              {step === 3 && (
+                <>
+                  {enableLoom && (
+                    <button
+                      type="button"
+                      className="vl-modal-pill-btn vl-onboarding-nav-btn"
+                      disabled={saving}
+                      onClick={() => void handleFinish({ openVeloAfter: false })}
+                    >
+                      先去对话
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="vl-modal-pill-btn is-primary vl-onboarding-nav-btn"
+                    disabled={saving}
+                    onClick={() => void handleFinish({ openVeloAfter: enableLoom })}
+                  >
+                    {activeProject ? <UserCheck size={14} /> : <Sparkles size={14} />}
+                    <span>{saving ? "正在保存…" : enableLoom ? "和 Velo 打个招呼" : "完成并开始使用"}</span>
+                  </button>
+                </>
               )}
             </div>
           </div>

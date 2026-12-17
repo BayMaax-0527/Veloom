@@ -8,23 +8,27 @@ import type {
   ThemePreference,
 } from "../../../shared/src/Types.js";
 import { useFloatingToast } from "./FloatingToast.js";
-import { LightUsageSection } from "./LightUsageSection.js";
 import { SettingsChatAgentSection } from "./SettingsChatAgentSection.js";
 import { SettingsDataStorageSection } from "./SettingsDataStorageSection.js";
 import { SettingsGeneralSection } from "./SettingsGeneralSection.js";
-import { useVeloSettings } from "./SettingsVeloControls.js";
-import { SettingsNetworkEnvSection } from "./SettingsNetworkEnvSection.js";
 import { SettingsNotificationsSection } from "./SettingsNotificationsSection.js";
 import { SettingsProvidersSection, type ProvidersSubTab } from "./SettingsProvidersSection.js";
 import { SettingsSecuritySection } from "./SettingsSecuritySection.js";
-import { SettingsSpeechSection } from "./SettingsSpeechSection.js";
-import { normalizeSettingsSection, type SettingsSection } from "./SettingsSectionMeta.js";
+import {
+  normalizeSettingsSection,
+  normalizeSettingsTarget,
+  type SettingsDataTab,
+  type SettingsSection,
+} from "./SettingsSectionMeta.js";
+import { useVeloSettings } from "./SettingsVeloControls.js";
+import { SettingsVeloSection } from "./SettingsVeloSection.js";
 
-export { normalizeSettingsSection, type SettingsSection };
+export { normalizeSettingsSection, normalizeSettingsTarget, type SettingsDataTab, type SettingsSection };
 export type { ProvidersSubTab };
 
 export interface SettingsNavigateOptions {
   providersTab?: ProvidersSubTab;
+  dataTab?: SettingsDataTab;
   loomDate?: string;
 }
 
@@ -32,11 +36,13 @@ interface Props {
   inModal?: boolean;
   section: SettingsSection;
   providersTab?: ProvidersSubTab;
+  dataTab?: SettingsDataTab;
   loomRequestedDate?: string;
   loomState?: CoreState | null;
   loomRefreshSignal?: number;
   onRefreshLoom?: () => Promise<void>;
   onNavigateSection?: (section: SettingsSection, opts?: SettingsNavigateOptions) => void;
+  onOpenVeloScope?: () => void;
   themePreference: ThemePreference;
   onChangeThemePreference: (theme: ThemePreference) => void;
   preferences: AppPreferences;
@@ -52,11 +58,13 @@ export function SettingsView({
   inModal = false,
   section,
   providersTab = "acp",
+  dataTab = "storage",
   loomRequestedDate,
   loomState = null,
   loomRefreshSignal = 0,
   onRefreshLoom,
   onNavigateSection,
+  onOpenVeloScope,
   themePreference,
   onChangeThemePreference,
   preferences,
@@ -76,7 +84,7 @@ export function SettingsView({
   );
 
   const velo = useVeloSettings(
-    section === "providers" || section === "general" || section === "notifications" || section === "security",
+    section === "velo" || section === "providers",
     loomState,
     onRefreshLoom,
     handleNotice
@@ -84,8 +92,9 @@ export function SettingsView({
 
   const updateChatPreferences = async (patch: AppPreferencesPatch) => {
     const next = await onUpdatePreferences(patch);
-    if ("defaultProviderId" in patch || "defaultModelId" in patch || "defaultThoughtLevel" in patch)
+    if ("defaultProviderId" in patch || "defaultModelId" in patch || "defaultThoughtLevel" in patch) {
       await velo.refresh?.();
+    }
     return next;
   };
 
@@ -94,24 +103,24 @@ export function SettingsView({
       <div className={inModal ? "vl-settings-inner" : "ext-container"}>
         {section === "general" && (
           <SettingsGeneralSection
-            velo={velo}
             themePreference={themePreference}
             onChangeThemePreference={onChangeThemePreference}
             preferences={preferences}
             onUpdatePreferences={onUpdatePreferences}
             onReopenOnboarding={onReopenOnboarding}
-            onNotice={handleNotice}
           />
         )}
 
-        {section === "providers" && (
-          <SettingsProvidersSection
+        {section === "velo" && (
+          <SettingsVeloSection
             velo={velo}
-            initialTab={providersTab}
             preferences={preferences}
-            onUpdatePreferences={onUpdatePreferences}
             providers={providers}
-            onRefreshProviders={onRefreshProviders}
+            onUpdatePreferences={onUpdatePreferences}
+            onOpenProviders={
+              onNavigateSection ? () => onNavigateSection("providers", { providersTab: "acp" }) : undefined
+            }
+            onOpenVeloScope={onOpenVeloScope}
             onNotice={handleNotice}
           />
         )}
@@ -130,37 +139,37 @@ export function SettingsView({
           />
         )}
 
-        {section === "speech" && (
-          <SettingsSpeechSection
+        {section === "providers" && (
+          <SettingsProvidersSection
+            velo={velo}
+            project={project}
+            initialTab={providersTab}
             preferences={preferences}
             onUpdatePreferences={onUpdatePreferences}
-            onOpenApiProviders={
-              onNavigateSection ? () => onNavigateSection("providers", { providersTab: "api" }) : undefined
-            }
+            providers={providers}
+            onRefreshProviders={onRefreshProviders}
             onNotice={handleNotice}
           />
         )}
 
-        {section === "security" && <SettingsSecuritySection velo={velo} onNotice={handleNotice} />}
+        {section === "security" && (
+          <SettingsSecuritySection
+            onOpenVelo={onNavigateSection ? () => onNavigateSection("velo") : undefined}
+            onNotice={handleNotice}
+          />
+        )}
 
         {section === "notifications" && (
           <SettingsNotificationsSection
-            velo={velo}
             preferences={preferences}
             onUpdatePreferences={onUpdatePreferences}
-          />
-        )}
-
-        {section === "network" && (
-          <SettingsNetworkEnvSection
-            preferences={preferences}
-            onUpdatePreferences={onUpdatePreferences}
-            onNotice={handleNotice}
+            onOpenVelo={onNavigateSection ? () => onNavigateSection("velo") : undefined}
           />
         )}
 
         {section === "data" && (
           <SettingsDataStorageSection
+            initialTab={dataTab}
             requestedDate={loomRequestedDate}
             refreshSignal={loomRefreshSignal}
             preferences={preferences}
@@ -168,15 +177,6 @@ export function SettingsView({
             project={project}
             onPickProject={onPickProject}
             onNotice={handleNotice}
-          />
-        )}
-
-        {section === "usage" && (
-          <LightUsageSection
-            project={project}
-            providers={providers}
-            preferences={preferences}
-            onUpdatePreferences={onUpdatePreferences}
           />
         )}
       </div>

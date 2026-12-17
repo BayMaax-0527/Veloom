@@ -93,7 +93,13 @@ export function canConfigureVelo(velo?: VeloSettings) {
   return Boolean(velo?.options && !settingsHint(velo.options) && !velo.saving && velo.refresh);
 }
 
-export function VeloBackground({ velo }: { velo?: VeloSettings }) {
+export function VeloBackground({
+  velo,
+  showUnavailable = true,
+}: {
+  velo?: VeloSettings;
+  showUnavailable?: boolean;
+}) {
   const settings = velo?.options?.selection.automation ?? manualOnly;
   const inactive = settings.cadence === "manual" && !settings.events;
   const hint = settingsHint(velo?.options);
@@ -115,12 +121,12 @@ export function VeloBackground({ velo }: { velo?: VeloSettings }) {
           <Switch.Thumb className="switch-thumb" />
         </Switch.Root>
       </div>
-      <VeloUnavailable velo={velo} />
+      {showUnavailable && <VeloUnavailable velo={velo} />}
     </>
   );
 }
 
-export function VeloReminders({ velo }: { velo?: VeloSettings }) {
+export function VeloReminderRows({ velo }: { velo?: VeloSettings }) {
   const settings: CoreAutomation = velo?.options?.selection.automation ?? manualOnly;
   const disabled = !canConfigureVelo(velo);
   const hint = settingsHint(velo?.options);
@@ -130,65 +136,75 @@ export function VeloReminders({ velo }: { velo?: VeloSettings }) {
     void velo?.save({ automation });
   };
   return (
+    <>
+      <div className="vl-settings-row">
+        <div>
+          <div className="vl-setting-label">提醒节拍</div>
+          <p>
+            {digestTime
+              ? "每天按本机时间汇总重要变化，减少打断。"
+              : "有重要变化时及时提醒，重复消息自动合并。"}
+          </p>
+          {hint && <p>{hint}</p>}
+        </div>
+        <div className="vl-velo-reminder-controls">
+          <div className="vl-segmented" role="group" aria-label="Velo 提醒时间">
+            <button
+              className="vl-segmented-tab"
+              type="button"
+              aria-pressed={!digestTime}
+              disabled={disabled}
+              onClick={() => digestTime && setTime()}
+            >
+              及时提醒
+            </button>
+            <button
+              className="vl-segmented-tab"
+              type="button"
+              aria-pressed={!!digestTime}
+              disabled={disabled}
+              onClick={() => !digestTime && setTime("09:00")}
+            >
+              每天汇总
+            </button>
+          </div>
+          {digestTime && (
+            <TimePickerPopover
+              ariaLabel="每天汇总时间"
+              value={digestTime}
+              disabled={disabled}
+              onChange={setTime}
+            />
+          )}
+        </div>
+      </div>
+      <div className="vl-settings-row">
+        <div>
+          <div className="vl-setting-label">Velo 桌面提醒</div>
+          <p>仅展示重要变化数量，不含正文内容。至少间隔 3 小时，24 小时内最多 2 次。</p>
+        </div>
+        <Switch.Root
+          className="switch-root"
+          aria-label="Velo 桌面提醒"
+          disabled={disabled}
+          checked={settings.notifications}
+          onCheckedChange={(notifications) => void velo?.save({ automation: { ...settings, notifications } })}
+        >
+          <Switch.Thumb className="switch-thumb" />
+        </Switch.Root>
+      </div>
+    </>
+  );
+}
+
+export function VeloReminders({ velo }: { velo?: VeloSettings }) {
+  return (
     <section className="vl-settings-section">
       <header>
         <h3>Velo 提醒</h3>
       </header>
       <div className="vl-settings-list">
-        <div className="vl-settings-row">
-          <div>
-            <div className="vl-setting-label">提醒时间</div>
-            <p>{digestTime ? "每天按本机时间汇总重要变化。" : "有重要变化时提醒，重复消息会合并。"}</p>
-            {hint && <p>{hint}</p>}
-          </div>
-          <div className="vl-velo-reminder-controls">
-            <div className="vl-segmented" role="group" aria-label="Velo 提醒时间">
-              <button
-                className="vl-segmented-tab"
-                type="button"
-                aria-pressed={!digestTime}
-                disabled={disabled}
-                onClick={() => digestTime && setTime()}
-              >
-                及时提醒
-              </button>
-              <button
-                className="vl-segmented-tab"
-                type="button"
-                aria-pressed={!!digestTime}
-                disabled={disabled}
-                onClick={() => !digestTime && setTime("09:00")}
-              >
-                每天汇总
-              </button>
-            </div>
-            {digestTime && (
-              <TimePickerPopover
-                ariaLabel="每天汇总时间"
-                value={digestTime}
-                disabled={disabled}
-                onChange={setTime}
-              />
-            )}
-          </div>
-        </div>
-        <div className="vl-settings-row">
-          <div>
-            <div className="vl-setting-label">Velo 桌面提醒</div>
-            <p>只显示重要变化的数量，不含正文。至少间隔 3 小时，24 小时内最多 2 次。</p>
-          </div>
-          <Switch.Root
-            className="switch-root"
-            aria-label="Velo 桌面提醒"
-            disabled={disabled}
-            checked={settings.notifications}
-            onCheckedChange={(notifications) =>
-              void velo?.save({ automation: { ...settings, notifications } })
-            }
-          >
-            <Switch.Thumb className="switch-thumb" />
-          </Switch.Root>
-        </div>
+        {VeloReminderRows({ velo })}
         <VeloUnavailable velo={velo} />
       </div>
     </section>

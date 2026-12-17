@@ -290,8 +290,10 @@
 }
 
 .vl-settings-panel .vl-segmented-tab.is-mono {
-  font-family: var(--mono);
+  font-family: var(--sans);
   font-size: var(--vl-text-xs);
+  letter-spacing: 0.02em;
+  font-variant-numeric: tabular-nums;
   padding: 0 10px;
 }
 
@@ -428,12 +430,14 @@
 
 .vl-settings-panel .vl-shortcut-item kbd,
 .cmdk-kbd-cap {
-  font-family: var(--mono);
-  font-size: var(--vl-text-2xs);
+  font-family: var(--sans);
+  font-size: var(--vl-text-xs);
   font-weight: 500;
-  letter-spacing: 0.02em;
-  height: 21px;
-  min-width: 21px;
+  line-height: 1;
+  letter-spacing: 0.03em;
+  font-variant-numeric: tabular-nums;
+  height: 22px;
+  min-width: 22px;
   padding: 0 6px;
   border-radius: var(--vl-radius-xs);
   border: var(--vl-border-width) solid var(--vl-modal-stroke);

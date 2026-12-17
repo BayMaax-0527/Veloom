@@ -1,15 +1,14 @@
 import type React from "react";
-import { useLayoutEffect, useRef } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import {
-  BarChart3,
+  ArrowUpRight,
   Bell,
   Blocks,
   Cpu,
   Database,
-  Globe,
   MessageSquare,
-  Mic,
+  Search,
   ShieldCheck,
   SlidersHorizontal,
   X,
@@ -23,11 +22,13 @@ import type {
   ThemePreference,
 } from "../../../shared/src/Types.js";
 import {
-  SettingsView,
-  type ProvidersSubTab,
-  type SettingsNavigateOptions,
+  SETTINGS_SEARCH_INDEX,
+  type SettingsDataTab,
+  type SettingsSearchEntry,
   type SettingsSection,
-} from "./SettingsView.js";
+} from "./SettingsSectionMeta.js";
+import { SettingsView, type ProvidersSubTab, type SettingsNavigateOptions } from "./SettingsView.js";
+import { VeloNavIcon } from "./VeloNavIcon.js";
 
 interface SettingsModalProps {
   open: boolean;
@@ -35,11 +36,13 @@ interface SettingsModalProps {
   section: SettingsSection;
   onChangeSection: (section: SettingsSection) => void;
   providersTab?: ProvidersSubTab;
+  dataTab?: SettingsDataTab;
   loomRequestedDate?: string;
   loomState?: CoreState | null;
   loomRefreshSignal?: number;
   onRefreshLoom?: () => Promise<void>;
   onNavigateSection?: (section: SettingsSection, opts?: SettingsNavigateOptions) => void;
+  onOpenVeloScope?: () => void;
   themePreference: ThemePreference;
   onChangeThemePreference: (next: ThemePreference) => void;
   preferences: AppPreferences;
@@ -57,32 +60,30 @@ type NavIcon = React.ComponentType<{ size?: number }>;
 interface NavItem {
   id: SettingsSection;
   label: string;
-  Icon: NavIcon;
+  Icon?: NavIcon;
 }
 
 const NAV_GROUPS: ReadonlyArray<{ label: string; items: ReadonlyArray<NavItem> }> = [
   {
-    label: "基础",
+    label: "偏好",
     items: [
       { id: "general", label: "常规", Icon: SlidersHorizontal },
-      { id: "providers", label: "模型服务", Icon: Cpu },
+      { id: "velo", label: "Velo" },
+      { id: "chat", label: "对话与输入", Icon: MessageSquare },
     ],
   },
   {
-    label: "能力",
+    label: "引擎与边界",
     items: [
-      { id: "chat", label: "对话与 Agent", Icon: MessageSquare },
-      { id: "speech", label: "语音输入", Icon: Mic },
+      { id: "providers", label: "模型与用量", Icon: Cpu },
+      { id: "security", label: "权限与安全", Icon: ShieldCheck },
     ],
   },
   {
     label: "系统",
     items: [
-      { id: "security", label: "权限与安全", Icon: ShieldCheck },
-      { id: "notifications", label: "通知与提醒", Icon: Bell },
-      { id: "network", label: "网络与环境", Icon: Globe },
-      { id: "data", label: "数据与存储", Icon: Database },
-      { id: "usage", label: "用量与预算", Icon: BarChart3 },
+      { id: "notifications", label: "通知与勿扰", Icon: Bell },
+      { id: "data", label: "数据与环境", Icon: Database },
     ],
   },
 ];
@@ -95,11 +96,13 @@ export function SettingsModal({
   section,
   onChangeSection,
   providersTab,
+  dataTab,
   loomRequestedDate,
   loomState,
   loomRefreshSignal,
   onRefreshLoom,
   onNavigateSection,
+  onOpenVeloScope,
   themePreference,
   onChangeThemePreference,
   preferences,
@@ -113,19 +116,44 @@ export function SettingsModal({
 }: SettingsModalProps) {
   const optionsRef = useRef<HTMLDivElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
+  const [searchQuery, setSearchQuery] = useState("");
 
   useLayoutEffect(() => {
     optionsRef.current?.scrollTo({ top: 0 });
-  }, [section, loomRequestedDate, providersTab]);
+  }, [section, loomRequestedDate, providersTab, dataTab]);
+
+  useLayoutEffect(() => {
+    if (!open) setSearchQuery("");
+  }, [open]);
 
   const activeNavItem = ALL_NAV_ITEMS.find((item) => item.id === section) ?? ALL_NAV_ITEMS[0];
+  const trimmedQuery = searchQuery.trim().toLowerCase();
+
+  const searchHits = useMemo<ReadonlyArray<SettingsSearchEntry>>(() => {
+    if (!trimmedQuery) return [];
+    return SETTINGS_SEARCH_INDEX.filter(
+      (entry) =>
+        entry.title.toLowerCase().includes(trimmedQuery) ||
+        entry.sectionLabel.toLowerCase().includes(trimmedQuery) ||
+        entry.keywords.toLowerCase().includes(trimmedQuery)
+    );
+  }, [trimmedQuery]);
 
   const handleNavigate = (next: SettingsSection, opts?: SettingsNavigateOptions) => {
+    setSearchQuery("");
     if (onNavigateSection) {
       onNavigateSection(next, opts);
     } else {
       onChangeSection(next);
     }
+  };
+
+  const handleJumpHit = (entry: SettingsSearchEntry) => {
+    handleNavigate(entry.section, {
+      providersTab:
+        entry.modelsTab === "usage" ? "usage" : entry.modelsTab === "channels" ? "acp" : undefined,
+      dataTab: entry.dataTab,
+    });
   };
 
   return (
@@ -137,6 +165,12 @@ export function SettingsModal({
           tabIndex={-1}
           className="vl-settings-panel"
           aria-describedby={undefined}
+          onEscapeKeyDown={(e) => {
+            if (searchQuery.trim()) {
+              e.preventDefault();
+              setSearchQuery("");
+            }
+          }}
           onOpenAutoFocus={(e) => {
             if (panelRef.current) {
               e.preventDefault();
@@ -157,17 +191,41 @@ export function SettingsModal({
           <Dialog.Title className="vl-settings-nav-title">设置</Dialog.Title>
 
           <div className="vl-settings-header">
-            <h2 className="vl-settings-active-title">{activeNavItem.label}</h2>
-            <Dialog.Close asChild>
-              <button
-                type="button"
-                className="vl-settings-close"
-                aria-label="关闭设置"
-                data-tooltip="关闭 (Esc)"
-              >
-                <X size={16} />
-              </button>
-            </Dialog.Close>
+            <h2 className="vl-settings-active-title">
+              {trimmedQuery ? `搜索「${searchQuery.trim()}」` : activeNavItem.label}
+            </h2>
+            <div className="vl-settings-header-tools">
+              <label className="vl-settings-search" aria-label="搜索设置项">
+                <Search size={13} className="vl-settings-search-icon" aria-hidden="true" />
+                <input
+                  type="search"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="搜索设置（如 代理、热键）"
+                  autoComplete="off"
+                />
+                {searchQuery && (
+                  <button
+                    type="button"
+                    className="vl-settings-search-clear"
+                    aria-label="清空搜索"
+                    onClick={() => setSearchQuery("")}
+                  >
+                    <X size={12} />
+                  </button>
+                )}
+              </label>
+              <Dialog.Close asChild>
+                <button
+                  type="button"
+                  className="vl-settings-close"
+                  aria-label="关闭设置"
+                  data-tooltip="关闭 (Esc)"
+                >
+                  <X size={16} />
+                </button>
+              </Dialog.Close>
+            </div>
           </div>
 
           <nav className="vl-settings-nav" aria-label="设置导航">
@@ -176,7 +234,7 @@ export function SettingsModal({
                 <div className="vl-settings-nav-group" key={group.label}>
                   <div className="vl-settings-nav-group-label">{group.label}</div>
                   {group.items.map(({ id, label, Icon }) => {
-                    const active = section === id;
+                    const active = !trimmedQuery && section === id;
                     return (
                       <button
                         key={id}
@@ -186,9 +244,16 @@ export function SettingsModal({
                         onClick={() => handleNavigate(id)}
                       >
                         <span className="vl-settings-nav-icon">
-                          <Icon size={15} />
+                          {id === "velo" ? (
+                            <VeloNavIcon appearance={preferences.veloAppearance} size={15} />
+                          ) : Icon ? (
+                            <Icon size={15} />
+                          ) : null}
                         </span>
                         <span className="vl-settings-nav-label">{label}</span>
+                        {id === "velo" && loomState?.options.enabled && (
+                          <span className="vl-settings-nav-dot" aria-label="Velo 运行中" />
+                        )}
                       </button>
                     );
                   })}
@@ -208,39 +273,81 @@ export function SettingsModal({
                   <span className="vl-settings-nav-icon">
                     <Blocks size={15} />
                   </span>
-                  <span className="vl-settings-nav-label">插件与技能市场</span>
+                  <span className="vl-settings-nav-label">插件与扩展</span>
+                  <ArrowUpRight size={13} className="vl-settings-nav-ext" />
                 </button>
               </div>
             )}
           </nav>
 
           <div className="vl-settings-options" ref={optionsRef}>
-            <SettingsView
-              inModal
-              section={section}
-              providersTab={providersTab}
-              loomRequestedDate={loomRequestedDate}
-              loomState={loomState}
-              loomRefreshSignal={loomRefreshSignal}
-              onRefreshLoom={onRefreshLoom}
-              onNavigateSection={handleNavigate}
-              themePreference={themePreference}
-              onChangeThemePreference={onChangeThemePreference}
-              preferences={preferences}
-              onUpdatePreferences={onUpdatePreferences}
-              project={project}
-              providers={providers}
-              onRefreshProviders={onRefreshProviders}
-              onPickProject={onPickProject}
-              onReopenOnboarding={
-                onReopenOnboarding
-                  ? () => {
-                      onOpenChange(false);
-                      onReopenOnboarding();
-                    }
-                  : undefined
-              }
-            />
+            {trimmedQuery ? (
+              <div className="vl-settings-page">
+                <div className="vl-settings-inner">
+                  <section className="vl-settings-section">
+                    <header>
+                      <h3>匹配到 {searchHits.length} 项设置</h3>
+                    </header>
+                    <div className="vl-settings-list">
+                      {searchHits.length === 0 ? (
+                        <div className="vl-settings-row-empty">
+                          未找到与「{searchQuery.trim()}
+                          」相关的设置项，试试搜索「模型」「代理」「快捷键」或「Velo」。
+                        </div>
+                      ) : (
+                        searchHits.map((entry) => (
+                          <button
+                            key={entry.id}
+                            type="button"
+                            className="vl-settings-row vl-settings-search-hit"
+                            onClick={() => handleJumpHit(entry)}
+                          >
+                            <span className="vl-setting-label">{entry.title}</span>
+                            <span className="pill-tag">{entry.sectionLabel} →</span>
+                          </button>
+                        ))
+                      )}
+                    </div>
+                  </section>
+                </div>
+              </div>
+            ) : (
+              <SettingsView
+                inModal
+                section={section}
+                providersTab={providersTab}
+                dataTab={dataTab}
+                loomRequestedDate={loomRequestedDate}
+                loomState={loomState}
+                loomRefreshSignal={loomRefreshSignal}
+                onRefreshLoom={onRefreshLoom}
+                onNavigateSection={handleNavigate}
+                onOpenVeloScope={
+                  onOpenVeloScope
+                    ? () => {
+                        onOpenChange(false);
+                        onOpenVeloScope();
+                      }
+                    : undefined
+                }
+                themePreference={themePreference}
+                onChangeThemePreference={onChangeThemePreference}
+                preferences={preferences}
+                onUpdatePreferences={onUpdatePreferences}
+                project={project}
+                providers={providers}
+                onRefreshProviders={onRefreshProviders}
+                onPickProject={onPickProject}
+                onReopenOnboarding={
+                  onReopenOnboarding
+                    ? () => {
+                        onOpenChange(false);
+                        onReopenOnboarding();
+                      }
+                    : undefined
+                }
+              />
+            )}
           </div>
         </Dialog.Content>
       </Dialog.Portal>

@@ -1,17 +1,14 @@
 import * as Switch from "@radix-ui/react-switch";
-import { Monitor, Moon, Sparkles, Sun } from "lucide-react";
+import { ChevronRight, Monitor, Moon, Sparkles, Sun } from "lucide-react";
 import type { AppPreferences, AppPreferencesPatch, ThemePreference } from "../../../shared/src/Types.js";
-import { VeloBackground, type VeloSettings } from "./SettingsVeloControls.js";
-import { formatAcceleratorLabel, VeloShortcut } from "./VeloShortcut.js";
+import { formatAcceleratorLabel } from "./VeloShortcut.js";
 
 interface SettingsGeneralSectionProps {
-  velo?: VeloSettings;
   themePreference: ThemePreference;
   onChangeThemePreference: (theme: ThemePreference) => void;
   preferences: AppPreferences;
   onUpdatePreferences: (patch: AppPreferencesPatch) => Promise<AppPreferences | void>;
   onReopenOnboarding?: () => void;
-  onNotice?: (message: string | null) => void;
 }
 
 const SHORTCUT_CHEATSHEET = [
@@ -31,9 +28,12 @@ export function SettingsGeneralSection({
   preferences,
   onUpdatePreferences,
   onReopenOnboarding,
-  onNotice,
-  velo,
 }: SettingsGeneralSectionProps) {
+  const veloShortcutLabel = formatAcceleratorLabel(preferences.globalShortcut);
+  const shortcutSummary = preferences.globalShortcut
+    ? `⌘K 搜索 · ⌘N 新对话 · ${veloShortcutLabel} 呼出 Velo`
+    : "⌘K 搜索 · ⌘N 新对话 · ⌘, 设置";
+
   return (
     <div className="vl-settings-stack">
       <header className="vl-settings-page-head">
@@ -129,7 +129,7 @@ export function SettingsGeneralSection({
 
       <section className="vl-settings-section">
         <header>
-          <h3>桌面驻留</h3>
+          <h3>窗口与交互</h3>
         </header>
         <div className="vl-settings-list">
           <div className="vl-settings-row">
@@ -137,8 +137,8 @@ export function SettingsGeneralSection({
               <div className="vl-setting-label">关闭主窗口时</div>
               <p>
                 {preferences.closeBehavior === "tray"
-                  ? "最小化到菜单栏后，已配置的定时任务和正在进行的 Velo 更新可继续运行"
-                  : "关闭窗口时退出 Veloom，Velo 是否继续更新取决于下方设置"}
+                  ? "最小化到菜单栏后，定时任务和进行中的更新可继续运行"
+                  : "关闭主窗口时直接退出 Veloom（Velo 独立后台可在「Velo」页单独控制）"}
               </p>
             </div>
             <div className="vl-segmented" role="tablist" aria-label="窗口关闭行为">
@@ -166,7 +166,7 @@ export function SettingsGeneralSection({
           <div className="vl-settings-row">
             <div>
               <div className="vl-setting-label">开机自动启动</div>
-              <p>登录系统后在后台静默启动，确保定时任务与提醒按时触发</p>
+              <p>登录系统后在后台静默就绪，确保定时任务与提醒按时触发</p>
             </div>
             <Switch.Root
               className="switch-root"
@@ -177,18 +177,10 @@ export function SettingsGeneralSection({
               <Switch.Thumb className="switch-thumb" />
             </Switch.Root>
           </div>
-          <VeloBackground velo={velo} />
-        </div>
-      </section>
 
-      <section className="vl-settings-section">
-        <header>
-          <h3>输入与快捷键</h3>
-        </header>
-        <div className="vl-settings-list">
           <div className="vl-settings-row">
             <div>
-              <div className="vl-setting-label">发送消息</div>
+              <div className="vl-setting-label">发送消息快捷键</div>
               <p>{preferences.enterKeyMode === "cmd_enter" ? "Enter 换行" : "Shift + Enter 换行"}</p>
             </div>
             <div className="vl-segmented" role="tablist" aria-label="发送快捷键">
@@ -212,82 +204,47 @@ export function SettingsGeneralSection({
               </button>
             </div>
           </div>
-
-          <VeloShortcut
-            preferences={preferences}
-            onUpdatePreferences={onUpdatePreferences}
-            onNotice={onNotice}
-          />
-          <div className="vl-settings-row vl-shortcut-row">
-            <div className="vl-shortcut-grid">
-              {SHORTCUT_CHEATSHEET.map((item) => (
-                <div className="vl-shortcut-item" key={item.label}>
-                  <span>{item.label}</span>
-                  <kbd>
-                    {item.label === "Velo 对话小窗"
-                      ? formatAcceleratorLabel(preferences.globalShortcut)
-                      : item.keys}
-                  </kbd>
-                </div>
-              ))}
-            </div>
-          </div>
         </div>
       </section>
 
       <section className="vl-settings-section">
         <header>
-          <h3>默认偏好</h3>
+          <h3>快捷键与上手</h3>
         </header>
         <div className="vl-settings-list">
-          <div className="vl-settings-row">
-            <div>
-              <div className="vl-setting-label">快捷新建待办默认归属域</div>
-              <p>影响行内快捷新建、⌘K 即时创建与文档选区转待办时的默认分类。</p>
+          <details className="vl-settings-disclosure">
+            <summary>
+              <div className="vl-disclosure-summary-copy">
+                <span className="vl-setting-label">全部键盘快捷键</span>
+                <span className="vl-disclosure-summary-sub">{shortcutSummary}</span>
+              </div>
+              <span className="pill-tag">{SHORTCUT_CHEATSHEET.length} 项</span>
+              <ChevronRight size={14} />
+            </summary>
+            <div className="vl-shortcut-grid">
+              {SHORTCUT_CHEATSHEET.map((item) => (
+                <div className="vl-shortcut-item" key={item.label}>
+                  <span>{item.label}</span>
+                  <kbd>{item.label === "Velo 对话小窗" ? veloShortcutLabel : item.keys}</kbd>
+                </div>
+              ))}
             </div>
-            <div className="vl-segmented" role="tablist" aria-label="快捷新建待办默认归属域">
-              <button
-                type="button"
-                role="tab"
-                aria-selected={(preferences.agent?.defaultTodoDomain ?? "work") === "work"}
-                className="vl-segmented-tab"
-                onClick={() => void onUpdatePreferences({ agent: { defaultTodoDomain: "work" } })}
-              >
-                <span>工作事项</span>
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={preferences.agent?.defaultTodoDomain === "personal"}
-                className="vl-segmented-tab"
-                onClick={() => void onUpdatePreferences({ agent: { defaultTodoDomain: "personal" } })}
-              >
-                <span>个人事务</span>
-              </button>
-            </div>
-          </div>
-        </div>
-      </section>
+          </details>
 
-      {onReopenOnboarding && (
-        <section className="vl-settings-section">
-          <header>
-            <h3>快速上手</h3>
-          </header>
-          <div className="vl-settings-list">
+          {onReopenOnboarding && (
             <div className="vl-settings-row">
               <div>
-                <div className="vl-setting-label">首次使用 3 步引导</div>
-                <p>重新打开 AI 引擎、本地工作区与 Velo 基础配置向导</p>
+                <div className="vl-setting-label">欢迎引导向导</div>
+                <p>重新体验引擎接入、工作区偏好与 Velo 形象挑选</p>
               </div>
               <button type="button" className="vl-modal-pill-btn" onClick={onReopenOnboarding}>
                 <Sparkles size={13} />
                 <span>打开引导</span>
               </button>
             </div>
-          </div>
-        </section>
-      )}
+          )}
+        </div>
+      </section>
     </div>
   );
 }

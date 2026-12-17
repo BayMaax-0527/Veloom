@@ -745,23 +745,33 @@ test("T7 only manual tasks offer deadline notifications, even when legacy remind
       return next(specifier, context);
     },
   });
-  const { SettingsNotificationsSection } = await import(
-    "../packages/ui/src/components/SettingsNotificationsSection.js"
-  ).finally(() => hooks.deregister());
+  const [{ SettingsNotificationsSection }, { SettingsVeloSection }] = await Promise.all([
+    import("../packages/ui/src/components/SettingsNotificationsSection.js"),
+    import("../packages/ui/src/components/SettingsVeloSection.js"),
+  ]).finally(() => hooks.deregister());
   const preferences = {
     ...DEFAULT_APP_PREFERENCES,
     notifications: { ...DEFAULT_APP_PREFERENCES.notifications, loomDecisionReady: true },
   };
-  const ui = renderToStaticMarkup(
+  const notifUi = renderToStaticMarkup(
     createElement(SettingsNotificationsSection, { preferences, onUpdatePreferences: async () => {} })
   );
-  assert.match(ui, /待办临期提醒/);
-  assert.doesNotMatch(ui, /脉络提炼出|后台整理发现/);
-  assert.match(ui, /手动创建.*Velo 提醒.*及时提醒.*每天汇总.*Velo 桌面提醒.*只显示重要变化的数量/);
-  assert.match(ui, /aria-checked="false"[^>]*aria-label="Velo 桌面提醒"/);
-  assert.doesNotMatch(ui, /前往设置|Velo 设置/);
-  assert.match(ui, /至少间隔 3 小时.*24 小时内最多 2 次/);
-  assert.doesNotMatch(ui, /脉络建议只在应用内显示/);
+  assert.match(notifUi, /待办临期提醒/);
+  assert.match(notifUi, /手动创建/);
+  assert.doesNotMatch(notifUi, /脉络提炼出|后台整理发现/);
+  assert.doesNotMatch(notifUi, /脉络建议只在应用内显示/);
+
+  const veloUi = renderToStaticMarkup(
+    createElement(SettingsVeloSection, {
+      preferences,
+      providers: [],
+      onUpdatePreferences: async () => {},
+      onNotice: () => {},
+    })
+  );
+  assert.match(veloUi, /提醒节拍.*及时提醒.*每天汇总.*Velo 桌面提醒.*仅展示重要变化数量/);
+  assert.match(veloUi, /aria-checked="false"[^>]*aria-label="Velo 桌面提醒"/);
+  assert.match(veloUi, /至少间隔 3 小时.*24 小时内最多 2 次/);
 });
 
 test("T7 mail configuration explains read scope and requires separate signature for a restricted reply", () => {
