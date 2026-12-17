@@ -2,6 +2,7 @@
 @layer components {
   .page,
   .panel {
+    --vl-corner-shape: round;
     display: flex;
     flex: 1;
     flex-direction: column;
@@ -11,6 +12,10 @@
     background: var(--vl-bg);
     color: var(--vl-ink);
     overflow-wrap: anywhere;
+  }
+  .page :global(.lucide),
+  .panel :global(.lucide) {
+    stroke-width: 1.75;
   }
   .page[data-drop] {
     outline: 2px dashed var(--vl-accent);
@@ -28,9 +33,9 @@
   }
   .timeline,
   .alert {
-    width: min(100%, 792px);
+    width: min(100%, 680px);
     margin-inline: auto;
-    padding: 16px 20px;
+    padding: 8px 20px 16px;
   }
   .timeline,
   .turn,
@@ -43,7 +48,7 @@
     min-width: 0;
   }
   .timeline {
-    gap: 16px;
+    gap: 14px;
   }
   .turn,
   .user {
@@ -59,7 +64,7 @@
     align-self: center;
     font-size: var(--vl-text-xs);
     color: var(--vl-ink-2);
-    margin-block: 12px;
+    margin-block: 2px;
   }
   .timeline article:first-child .stamp {
     margin-top: 0;
@@ -68,13 +73,15 @@
   .brief,
   .choice {
     max-width: 100%;
-    padding: 10px 16px;
+    padding: 8px 14px;
     background: var(--vl-subtle);
-    border-radius: var(--vl-radius-xl);
+    border-radius: var(--vl-radius-lg);
     user-select: text;
   }
   .bubble {
-    max-width: min(100%, 660px);
+    --velo-bubble-radius: calc((var(--vl-radius-lg) + var(--vl-radius-xl)) / 2);
+    max-width: 92%;
+    border-radius: var(--velo-bubble-radius);
     overflow-x: auto;
   }
   .article,
@@ -97,7 +104,7 @@
   .user .bubble {
     background: var(--velo-fill);
     color: var(--velo-label);
-    max-width: 88%;
+    max-width: 84%;
     white-space: pre-wrap;
   }
   [data-palette="sky"] {
@@ -141,7 +148,7 @@
   .item,
   .activity {
     width: 100%;
-    padding: 12px 0;
+    padding: 8px 0;
     font-size: var(--vl-text-sm);
   }
   .item > span:first-child {
@@ -170,7 +177,7 @@
     flex: none;
   }
   .brief .link {
-    border-top: 1px solid var(--vl-border-l2);
+    border-top: 1px solid var(--vl-border-l1);
     width: 100%;
     padding: 8px 0 4px;
   }
@@ -247,36 +254,41 @@
     flex: 1;
     min-height: 0;
     align-items: center;
-    justify-content: center;
     flex-direction: column;
     gap: 12px;
-    padding: 20px;
+    padding: 16px;
+    overflow: auto;
+    justify-content: safe center;
     text-align: center;
     font-size: var(--vl-text-sm);
     color: var(--vl-ink-2);
   }
-  .empty h2,
+  @media (max-height: 720px) {
+    .empty {
+      padding-bottom: 64px;
+    }
+  }
   .panel h2,
   .panel h3,
   .empty p {
     margin: 0;
   }
-  .empty h2,
   .panel h2,
   .panel h3 {
     font-weight: var(--vl-weight-semibold);
     line-height: 1.5;
     color: var(--vl-ink);
   }
-  .empty h2 {
-    font-size: var(--vl-text-2xl);
-  }
   .empty p {
     max-width: 400px;
+    padding: 4px 12px;
+    background: var(--vl-subtle);
+    font-size: var(--vl-text-xs);
+    border-radius: var(--vl-radius-pill);
     line-height: 1.65;
   }
   .panel h2 {
-    font-size: var(--vl-text-2xl);
+    font-size: var(--vl-text-lg);
   }
   .panel h3 {
     font-size: var(--vl-text-md);
@@ -299,8 +311,8 @@
     justify-content: space-between;
   }
   .panel {
-    padding: 0 28px;
-    gap: 12px;
+    padding: 0 20px;
+    gap: 8px;
     max-width: 840px;
     width: 100%;
     align-self: center;
@@ -310,8 +322,9 @@
     max-width: 100%;
   }
   .top {
-    min-height: 52px;
-    margin-inline: -16px;
+    min-height: 32px;
+    margin: 10px -8px 0;
+    flex: none;
     -webkit-app-region: drag;
     font-size: var(--vl-text-sm);
   }
@@ -328,7 +341,7 @@
   .panel .body {
     line-height: 1.7;
     font-size: var(--vl-content-font-size);
-    gap: 16px;
+    gap: 12px;
   }
   .panel summary {
     color: var(--vl-ink-2);
@@ -350,8 +363,8 @@
     display: flex;
     flex-direction: column;
     gap: 8px;
-    padding: 16px 0 24px;
-    border-top: 1px solid var(--vl-border-l2);
+    padding: 12px 0 16px;
+    border-top: 1px solid var(--vl-border-l1);
     max-height: 45%;
     overflow: auto;
   }
@@ -386,13 +399,13 @@
     gap: 12px;
   }
   .product + .product {
-    border-top: 1px solid var(--vl-border-l2);
+    border-top: 1px solid var(--vl-border-l1);
     padding-top: 16px;
   }
   .panel .option {
     border-radius: var(--vl-radius-md);
     border: 1px solid var(--vl-border-l2);
-    padding: 10px 12px;
+    padding: 8px 12px;
     line-height: 1.65;
   }
   .option small {
@@ -427,7 +440,7 @@
     resize: vertical;
   }
   .actions {
-    border-top: 1px solid var(--vl-border-l2);
+    border-top: 1px solid var(--vl-border-l1);
     padding: 12px 0;
     justify-content: flex-end;
   }

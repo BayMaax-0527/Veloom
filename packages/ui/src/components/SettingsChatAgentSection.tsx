@@ -10,6 +10,7 @@ import type {
   ProviderInfo,
 } from "../../../shared/src/Types.js";
 import { thoughtLevelsForModel } from "../../../shared/src/CoreTypes.js";
+import { formatIpcError } from "../app/ErrorMessages.js";
 import { useDebouncedAutoSave } from "./AutoSaveRegistry.js";
 import type { ProvidersSubTab } from "./SettingsProvidersSection.js";
 
@@ -280,6 +281,24 @@ export function SettingsChatAgentSection({
               </select>
             </div>
           )}
+          <div className="vl-settings-row">
+            <div>
+              <div className="vl-setting-label">新对话默认开启「脉络」引用</div>
+              <p>允许新对话按需查询已授权的记忆和工作进展。采集对话内容需另行授权。</p>
+            </div>
+            <Switch.Root
+              className="switch-root"
+              aria-label="新对话默认开启脉络引用"
+              checked={Boolean(preferences.defaultLoomReferenceEnabled)}
+              onCheckedChange={(checked) =>
+                void onUpdatePreferences({ defaultLoomReferenceEnabled: checked }).catch((error) =>
+                  onNotice?.(formatIpcError(error, "无法保存脉络引用偏好"))
+                )
+              }
+            >
+              <Switch.Thumb className="switch-thumb" />
+            </Switch.Root>
+          </div>
         </div>
       </section>
 

@@ -1,0 +1,196 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import * as Switch from "@radix-ui/react-switch";
+import type {
+  CoreAutomation,
+  CoreOptions,
+  CoreSelection,
+  CoreState,
+} from "../../../shared/src/LoomCoreTypes.js";
+import { formatIpcError } from "../app/ErrorMessages.js";
+import { saveVeloSelection } from "../app/SaveVeloSelection.js";
+import { manualOnly } from "./CoreSettingsScope.js";
+import { TimePickerPopover } from "./TimePickerPopover.js";
+
+export interface VeloSettings {
+  options?: CoreOptions;
+  saving: boolean;
+  save(patch: Partial<CoreSelection>): Promise<boolean>;
+  refresh?: () => Promise<void>;
+}
+
+export function useVeloSettings(
+  active: boolean,
+  state: CoreState | null,
+  onRefresh: (() => Promise<void>) | undefined,
+  notice: (message: string) => void
+): VeloSettings {
+  const [saving, setSaving] = useState(false);
+  const pending = useRef(false);
+  const requested = useRef(false);
+  const options = state?.options;
+
+  const refresh = useCallback(async () => {
+    try {
+      await onRefresh?.();
+    } catch (error) {
+      notice(formatIpcError(error, "无法刷新 Velo 设置，请重试。"));
+    }
+  }, [onRefresh, notice]);
+
+  useEffect(() => {
+    if (!active || state) {
+      requested.current = false;
+    } else if (onRefresh && !requested.current) {
+      requested.current = true;
+      void refresh();
+    }
+  }, [active, state, onRefresh, refresh]);
+
+  async function save(patch: Partial<CoreSelection>) {
+    if (pending.current || !options || !onRefresh) return false;
+    pending.current = true;
+    setSaving(true);
+    try {
+      await saveVeloSelection(options, patch);
+      return true;
+    } catch (error) {
+      notice(formatIpcError(error, "未能保存 Velo 设置"));
+      return false;
+    } finally {
+      await refresh();
+      pending.current = false;
+      setSaving(false);
+    }
+  }
+  return { options, saving, save, refresh: onRefresh && refresh };
+}
+
+export function VeloUnavailable({ velo }: { velo?: VeloSettings }) {
+  if (!velo?.options)
+    return (
+      <div className="vl-settings-row">
+        <div>
+          <p role="status">尚未读取 Velo 配置。</p>
+        </div>
+        {velo?.refresh && (
+          <button type="button" className="vl-modal-pill-btn" onClick={() => void velo.refresh?.()}>
+            重新读取
+          </button>
+        )}
+      </div>
+    );
+  return null;
+}
+
+function settingsHint(options?: CoreOptions) {
+  if (!options) return null;
+  if (!options.enabled) return "请先在「视野」启用 Velo。";
+  if (options.scopeIssue) return "部分来源不可用，请先在「视野」核对。";
+  return null;
+}
+
+export function canConfigureVelo(velo?: VeloSettings) {
+  return Boolean(velo?.options && !settingsHint(velo.options) && !velo.saving && velo.refresh);
+}
+
+export function VeloBackground({ velo }: { velo?: VeloSettings }) {
+  const settings = velo?.options?.selection.automation ?? manualOnly;
+  const inactive = settings.cadence === "manual" && !settings.events;
+  const hint = settingsHint(velo?.options);
+  return (
+    <>
+      <div className="vl-settings-row">
+        <div>
+          <div className="vl-setting-label">退出 Veloom 后继续运行 Velo</div>
+          <p>独立后台按已授权的范围和模型更新，可能产生费用。开机自动启动需另行开启。</p>
+          {hint ? <p>{hint}</p> : settings.independent && inactive && <p>尚未开启定期或变化更新。</p>}
+        </div>
+        <Switch.Root
+          className="switch-root"
+          aria-label="退出 Veloom 后继续运行 Velo"
+          disabled={!canConfigureVelo(velo)}
+          checked={settings.independent}
+          onCheckedChange={(independent) => void velo?.save({ automation: { ...settings, independent } })}
+        >
+          <Switch.Thumb className="switch-thumb" />
+        </Switch.Root>
+      </div>
+      <VeloUnavailable velo={velo} />
+    </>
+  );
+}
+
+export function VeloReminders({ velo }: { velo?: VeloSettings }) {
+  const settings: CoreAutomation = velo?.options?.selection.automation ?? manualOnly;
+  const disabled = !canConfigureVelo(velo);
+  const hint = settingsHint(velo?.options);
+  const { digestTime, ...timely } = settings;
+  const setTime = (time?: string) => {
+    const automation = time ? { ...timely, digestTime: time } : timely;
+    void velo?.save({ automation });
+  };
+  return (
+    <section className="vl-settings-section">
+      <header>
+        <h3>Velo 提醒</h3>
+      </header>
+      <div className="vl-settings-list">
+        <div className="vl-settings-row">
+          <div>
+            <div className="vl-setting-label">提醒时间</div>
+            <p>{digestTime ? "每天按本机时间汇总重要变化。" : "有重要变化时提醒，重复消息会合并。"}</p>
+            {hint && <p>{hint}</p>}
+          </div>
+          <div className="vl-velo-reminder-controls">
+            <div className="vl-segmented" role="group" aria-label="Velo 提醒时间">
+              <button
+                className="vl-segmented-tab"
+                type="button"
+                aria-pressed={!digestTime}
+                disabled={disabled}
+                onClick={() => digestTime && setTime()}
+              >
+                及时提醒
+              </button>
+              <button
+                className="vl-segmented-tab"
+                type="button"
+                aria-pressed={!!digestTime}
+                disabled={disabled}
+                onClick={() => !digestTime && setTime("09:00")}
+              >
+                每天汇总
+              </button>
+            </div>
+            {digestTime && (
+              <TimePickerPopover
+                ariaLabel="每天汇总时间"
+                value={digestTime}
+                disabled={disabled}
+                onChange={setTime}
+              />
+            )}
+          </div>
+        </div>
+        <div className="vl-settings-row">
+          <div>
+            <div className="vl-setting-label">Velo 桌面提醒</div>
+            <p>只显示重要变化的数量，不含正文。至少间隔 3 小时，24 小时内最多 2 次。</p>
+          </div>
+          <Switch.Root
+            className="switch-root"
+            aria-label="Velo 桌面提醒"
+            disabled={disabled}
+            checked={settings.notifications}
+            onCheckedChange={(notifications) =>
+              void velo?.save({ automation: { ...settings, notifications } })
+            }
+          >
+            <Switch.Thumb className="switch-thumb" />
+          </Switch.Root>
+        </div>
+        <VeloUnavailable velo={velo} />
+      </div>
+    </section>
+  );
+}

@@ -14,6 +14,7 @@ import type {
 const id = z.string().trim().min(1).max(256);
 const text = z.string().trim().min(1).max(200);
 export const selectionSchema = z.strictObject({
+  blockOutbound: z.boolean().optional(),
   name: z.string().trim().max(80),
   role: z.string().trim().max(180),
   rules: z.string().trim().max(2000),
@@ -23,6 +24,10 @@ export const selectionSchema = z.strictObject({
       events: z.boolean(),
       independent: z.boolean(),
       notifications: z.boolean(),
+      digestTime: z
+        .string()
+        .regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/)
+        .optional(),
     })
     .optional(),
   projectIds: z.array(id).max(20),

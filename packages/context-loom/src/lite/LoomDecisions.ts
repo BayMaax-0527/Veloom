@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { setting } from "./LoomSettings.js";
 import { check, key } from "../core/Contracts.js";
 import type { LiteCitation, LiteDomain } from "@veloom/shared/LoomLite.js";
 import type { LoomLiteDb } from "./LoomLiteDb.js";
@@ -84,6 +85,7 @@ export const decisions = z.object({
   workOps: z.array(work).max(64).default([]),
   workDecisions: z.array(decision).max(64).default([]),
   answer: z.string().max(12000).nullish(),
+  setting: setting.nullish(),
   factRefs: z.array(id).max(30).default([]),
   citations: refs,
   lookup: z.array(id).max(3).default([]),
@@ -93,6 +95,7 @@ export type Outcome = z.infer<typeof decisions>;
 export interface Context {
   domain: LiteDomain;
   now: number;
+  digestTime?: string;
   os: Original[];
   facts: Fact[];
   works: Work[];
@@ -292,7 +295,7 @@ export function commitDecisions(store: LoomLiteDb, ctx: Context, out: Outcome) {
         s.notifyAt =
           notify.when === "never"
             ? undefined
-            : notify.when === "now"
+            : notify.when === "now" || (notify.when === "next_digest" && ctx.digestTime)
               ? now
               : (time(notify.at) ?? (notify.when === "next_digest" ? now + 3600000 : checkAt));
         s.prepareAt =

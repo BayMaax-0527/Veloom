@@ -3,14 +3,9 @@ import type { PromptAttachment } from "../../../shared/src/Types.js";
 import { mergePromptAttachments } from "../components/ComposerHelpers.js";
 import { pushFloatingToast } from "../components/FloatingToast.js";
 import type { SettingsSection } from "../components/SettingsSectionMeta.js";
-import type {
-  LoomSettingsSubTab,
-  ProvidersSubTab,
-  SettingsNavigateOptions,
-} from "../components/SettingsView.js";
+import type { ProvidersSubTab, SettingsNavigateOptions } from "../components/SettingsView.js";
 
 export function useOverlayModals() {
-  const [inboxRequest, setInboxRequest] = useState<{ date: string } | null>(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [paletteInitialMode, setPaletteInitialMode] = useState<"all" | "content">("all");
   const [paletteInitialQuery, setPaletteInitialQuery] = useState("");
@@ -20,7 +15,7 @@ export function useOverlayModals() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsSection, setSettingsSection] = useState<SettingsSection>("general");
   const [settingsProvidersTab, setSettingsProvidersTab] = useState<ProvidersSubTab>("acp");
-  const [settingsLoomTab, setSettingsLoomTab] = useState<LoomSettingsSubTab>("models");
+  const [scopeRequest, requestScope] = useState(0);
   const [settingsLoomDate, setSettingsLoomDate] = useState<string | undefined>(undefined);
   const [quickOpen, setQuickOpen] = useState(false);
   const [quickShowTranscript, setQuickShowTranscript] = useState(false);
@@ -30,7 +25,6 @@ export function useOverlayModals() {
   const navigateSettings = useCallback((section: SettingsSection, opts?: SettingsNavigateOptions) => {
     setSettingsSection(section);
     if (opts?.providersTab) setSettingsProvidersTab(opts.providersTab);
-    if (opts?.loomTab) setSettingsLoomTab(opts.loomTab);
     setSettingsLoomDate(opts?.loomDate);
   }, []);
 
@@ -55,13 +49,10 @@ export function useOverlayModals() {
   }, []);
 
   const toggleSettings = useCallback(() => {
-    if (!settingsOpen && settingsSection === "loom") setSettingsSection("general");
-    setSettingsOpen(!settingsOpen);
-  }, [settingsOpen, settingsSection]);
+    setSettingsOpen((open) => !open);
+  }, []);
 
   return {
-    inboxRequest,
-    setInboxRequest,
     paletteOpen,
     setPaletteOpen,
     paletteInitialMode,
@@ -79,7 +70,8 @@ export function useOverlayModals() {
     settingsSection,
     setSettingsSection,
     settingsProvidersTab,
-    settingsLoomTab,
+    scopeRequest,
+    requestScope,
     settingsLoomDate,
     setSettingsLoomDate,
     navigateSettings,

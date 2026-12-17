@@ -47,7 +47,14 @@ import { extractSafeGlossaryTerms } from "./LoomGlossaryTerms.js";
 import { exportDocuments, invalidateCoreExports } from "./CoreExport.js";
 import { retainExportOrigin } from "./CoreExportOrigins.js";
 import { CoreContinuity } from "./CoreContinuity.js";
-import { allowClearedSource, approvedTool, preserveChoices, removeSource } from "./CoreScope.js";
+import {
+  allowClearedSource,
+  approvedTool,
+  checkRetainedSources,
+  preserveChoices,
+  reviewAutomation,
+  removeSource,
+} from "./CoreScope.js";
 import { ActionDelivery } from "./ActionDelivery.js";
 import { loomQuery } from "./LiteTools.js";
 import { LiteAssistant } from "./LiteAssistant.js";
@@ -70,13 +77,13 @@ export class DesktopLoom implements LoomCoreBridge, SnapshotPort {
   private readonly continuity: CoreContinuity;
   private pendingRun?: { id: string; task: Promise<CoreProgress> };
   private failure = "";
-  private opening = false;
+  private opening?: RunTrigger;
   private closing = false;
   private accessInFlight?: Promise<Access>;
   private epoch = 0;
   private backgroundOnly = false;
   private authorized = false;
-  private controlling = false;
+  private controlling?: "pause" | "resume" | "stop";
   private started = false;
   private suspendPromise: Promise<void> = Promise.resolve();
   private readonly supervisor: WorkerSupervisor;
@@ -100,10 +107,10 @@ export class DesktopLoom implements LoomCoreBridge, SnapshotPort {
       access: () => this.access(),
       pulse: (input) => this.client.call("pulse", input),
       run: (trigger, targets, revision) => this.queue(trigger, targets, revision),
-      busy: () => !!this.pendingRun || !!this.current || this.opening || this.closing || this.controlling,
+      busy: () => !!this.pendingRun || !!this.current || !!this.opening || this.closing || !!this.controlling,
       notify: () => (this.assistant ? Promise.resolve() : this.notifyBrief()),
       due: async (access) => {
-        const ids = this.assistant?.due();
+        const ids = this.assistant?.due(access.auth.selection.automation?.digestTime);
         if (!ids || this.current || this.pendingRun || this.opening) return false;
         const focus = ids.filter(
           (id) =>
@@ -126,6 +133,7 @@ export class DesktopLoom implements LoomCoreBridge, SnapshotPort {
         }
         return true;
       },
+      digest: (access, at) => this.assistant?.digest(access, at) ?? false,
       statusChanged: () => this.syncDelivery(),
     });
   }
@@ -140,27 +148,30 @@ export class DesktopLoom implements LoomCoreBridge, SnapshotPort {
       !this.authorized ||
       this.failure ||
       this.closing ||
-      this.controlling ||
+      this.controlling === "stop" ||
       this.rt.isQuitting ||
-      this.background.pausedUntil ||
-      (this.backgroundOnly && !(this.background.independent && this.background.running))
+      (this.background.pausedUntil && !this.background.userPaused) ||
+      (this.backgroundOnly &&
+        !(this.background.independent && (this.background.running || this.background.userPaused)))
     )
       this.delivery?.suspend();
     else this.delivery?.start();
   }
   async controlBackground(op: "pause" | "resume" | "stop") {
     check(!this.controlling, "请等待后台状态更新");
-    this.controlling = true;
-    this.delivery?.suspend();
+    this.controlling = op;
     try {
-      if (op !== "resume") {
-        await this.stopRun(op === "pause" ? "interruptRun" : "cancel");
-        if (op === "stop") await this.delivery?.invalidate();
+      if (op === "stop") {
+        this.delivery?.suspend();
+        await this.stopRun("cancel");
+        await this.delivery?.invalidate();
+      } else if (op === "pause" && this.opening !== "manual" && this.opening !== "retry") {
+        await this.stopRun("interruptRun");
       }
       await this.continuity.control(op);
       await this.changed("automation");
     } finally {
-      this.controlling = false;
+      this.controlling = undefined;
       this.syncDelivery();
     }
   }
@@ -261,11 +272,11 @@ export class DesktopLoom implements LoomCoreBridge, SnapshotPort {
   get veloEnabled() {
     return this.authorized && !this.closing && !this.failure;
   }
-  async lite(request: LiteRequest) {
+  async lite(request: LiteRequest, popup = false) {
     check(!this.closing && !this.failure, "智能体暂不可用");
     const assistant = requireItem(this.assistant, "智能体未启动");
     try {
-      return await assistant.command(request);
+      return await assistant.command(request, popup);
     } finally {
       if (request.op !== "view" && request.op !== "read") await this.changed("agent");
     }
@@ -433,7 +444,7 @@ export class DesktopLoom implements LoomCoreBridge, SnapshotPort {
     return { ...access, exportOrigins: this.exportOrigins };
   }
 
-  async configure(input: CoreSelection, revision: number) {
+  async configure(input: CoreSelection, revision: number, approvedPlan?: string) {
     // Read the previously displayed selection without writing an intermediate scope. Compare and
     // commit once below. A concurrent settings or identity change still invalidates this revision.
     invalidateCoreExports(this.rt);
@@ -450,20 +461,10 @@ export class DesktopLoom implements LoomCoreBridge, SnapshotPort {
         "请先在前台核对该插件与账户的只读权限"
       );
     }
-    const retained = (ids: string[], old: string[], available: string[]) =>
-      ids.every((id) => !old.includes(id) || available.includes(id));
-    const prior = existing.selection;
-    const visible = before.options.selection;
-    check(
-      hash(existing.bindings) === hash(before.auth.bindings) ||
-        (retained(input.projectIds, prior.projectIds, visible.projectIds) &&
-          retained(input.mailIds, prior.mailIds, visible.mailIds) &&
-          retained(input.calendarIds ?? [], prior.calendarIds ?? [], visible.calendarIds ?? []) &&
-          retained(input.chatIds ?? [], prior.chatIds ?? [], visible.chatIds ?? [])),
-      "来源身份已经变化，请重新打开设置并核实要保留的来源"
-    );
+    checkRetainedSources(existing, before, input);
     const preserved = preserveChoices(before.options, input, access.options);
     if (hash(preserved) !== hash(input)) access = await findAccess(this.rt, preserved, revision, true);
+    reviewAutomation(before, access, approvedPlan);
     this.continuity.interrupt();
     const auth = await this.client.call("authorize", access.auth, revision);
     if (auth.revision !== revision) {
@@ -850,7 +851,7 @@ export class DesktopLoom implements LoomCoreBridge, SnapshotPort {
   }
   private async execute(trigger: RunTrigger, targets?: string[], revision?: number, recheck?: MatterRecheck) {
     check(!this.current && !this.opening, "脉络正在更新");
-    this.opening = true;
+    this.opening = trigger;
     const epoch = this.epoch;
     try {
       const access = await this.access();
@@ -899,7 +900,7 @@ export class DesktopLoom implements LoomCoreBridge, SnapshotPort {
         await this.changed("finished");
       }
     } finally {
-      this.opening = false;
+      this.opening = undefined;
     }
   }
   cancel() {
@@ -908,7 +909,7 @@ export class DesktopLoom implements LoomCoreBridge, SnapshotPort {
   private async stopRun(operation: "cancel" | "interruptRun") {
     this.continuity.interrupt();
     this.epoch++;
-    this.assistant?.cancel();
+    if (operation === "cancel") this.assistant?.cancel();
     const done = this.client.call(operation);
     this.current?.close();
     await done;

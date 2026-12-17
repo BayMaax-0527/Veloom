@@ -1,9 +1,11 @@
 import * as Switch from "@radix-ui/react-switch";
 import { Monitor, Moon, Sparkles, Sun } from "lucide-react";
 import type { AppPreferences, AppPreferencesPatch, ThemePreference } from "../../../shared/src/Types.js";
-import { formatAcceleratorLabel } from "./VeloShortcut.js";
+import { VeloBackground, type VeloSettings } from "./SettingsVeloControls.js";
+import { formatAcceleratorLabel, VeloShortcut } from "./VeloShortcut.js";
 
 interface SettingsGeneralSectionProps {
+  velo?: VeloSettings;
   themePreference: ThemePreference;
   onChangeThemePreference: (theme: ThemePreference) => void;
   preferences: AppPreferences;
@@ -29,6 +31,8 @@ export function SettingsGeneralSection({
   preferences,
   onUpdatePreferences,
   onReopenOnboarding,
+  onNotice,
+  velo,
 }: SettingsGeneralSectionProps) {
   return (
     <div className="vl-settings-stack">
@@ -134,7 +138,7 @@ export function SettingsGeneralSection({
               <p>
                 {preferences.closeBehavior === "tray"
                   ? "最小化到菜单栏后，已配置的定时任务和正在进行的脉络更新可继续运行"
-                  : "关闭窗口时直接退出 Veloom，后台任务将随之停止"}
+                  : "关闭窗口时退出 Veloom，Velo 是否继续更新取决于下方设置"}
               </p>
             </div>
             <div className="vl-segmented" role="tablist" aria-label="窗口关闭行为">
@@ -173,6 +177,7 @@ export function SettingsGeneralSection({
               <Switch.Thumb className="switch-thumb" />
             </Switch.Root>
           </div>
+          <VeloBackground velo={velo} />
         </div>
       </section>
 
@@ -208,6 +213,11 @@ export function SettingsGeneralSection({
             </div>
           </div>
 
+          <VeloShortcut
+            preferences={preferences}
+            onUpdatePreferences={onUpdatePreferences}
+            onNotice={onNotice}
+          />
           <div className="vl-settings-row vl-shortcut-row">
             <div className="vl-shortcut-grid">
               {SHORTCUT_CHEATSHEET.map((item) => (

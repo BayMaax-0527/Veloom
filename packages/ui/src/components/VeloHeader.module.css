@@ -5,7 +5,8 @@
     display: flex;
     justify-content: center;
     align-items: flex-start;
-    min-height: 100px;
+    padding-top: 12px;
+    min-height: 112px;
     flex: none;
     -webkit-app-region: drag;
     user-select: none;
@@ -14,11 +15,12 @@
     min-height: 52px;
   }
   .face,
+  .status,
   .tools,
   .tool,
   .title,
   .work,
-  .more {
+  .history {
     display: flex;
     align-items: center;
     gap: 8px;
@@ -29,43 +31,43 @@
   }
   .face,
   .tool,
-  .tabs button,
-  .work,
-  .more {
-    cursor: pointer;
+  .work {
     color: var(--vl-ink);
-    border: none;
-    background: none;
-    font: inherit;
   }
   .face {
     flex-direction: column;
     gap: 0;
-    padding: 0;
+    border-radius: var(--vl-radius-pill);
   }
-  .face > span:last-child {
-    display: flex;
-    gap: 4px;
-    align-items: center;
-    justify-content: center;
+  .status {
+    gap: 6px;
     margin-top: -4px;
     height: 26px;
     padding: 0 12px;
     border-radius: var(--vl-radius-pill);
-    box-shadow: var(--vl-elevation-stroke);
-    font-size: var(--vl-text-md);
+    box-shadow: 0 0 0 1px var(--vl-border-l2);
+    font-size: var(--vl-text-sm);
     font-weight: var(--vl-weight-medium);
+  }
+  .dot {
+    height: 6px;
+    width: 6px;
+    border-radius: 50%;
+    background: var(--vl-muted);
+  }
+  .dot[data-active] {
+    background: var(--vl-success);
   }
   .tools {
     position: absolute;
-    top: 10px;
+    top: 12px;
     right: 16px;
     gap: 4px;
   }
   .tool {
     height: 32px;
     min-width: 32px;
-    padding: 0 8px;
+    padding: 0 10px;
     justify-content: center;
     gap: 6px;
     border-radius: var(--vl-radius-pill);
@@ -74,56 +76,71 @@
   }
   .tool span:not(.label),
   .work small,
-  .title small,
   .work time,
   .fly p {
-    font-weight: 400;
+    font-weight: var(--vl-weight-regular);
     font-size: var(--vl-text-xs);
     color: var(--vl-ink-2);
   }
   .tool:hover,
   .tool[aria-expanded="true"],
-  .face:hover > span:last-child,
+  button.face:hover .status,
+  .face[aria-expanded="true"] .status,
   .work:hover,
-  .more:hover {
+  .history:hover {
     background: var(--vl-hover);
   }
   .profile.profile,
   .fly.fly {
+    --vl-corner-shape: round;
     padding: 16px;
     overflow: auto;
     max-height: min(70vh, 560px);
     border-radius: var(--vl-radius-xl);
+    border: 0;
     background: var(--vl-bg);
-    box-shadow: var(--vl-elevation-prominent);
+    box-shadow:
+      0 0 0 1px var(--vl-border-l1),
+      0 4px 12px var(--vl-shadow-prominent-a),
+      0 8px 24px var(--vl-shadow-prominent-b);
     overflow-wrap: anywhere;
   }
   .fly.fly {
-    width: min(352px, 90vw);
+    width: min(320px, 90vw);
   }
-  .title,
-  .more {
-    justify-content: space-between;
-    padding: 0 4px;
-    margin-bottom: 12px;
-    font-size: var(--vl-text-lg);
-    font-weight: var(--vl-weight-semibold);
+  .fly :global(.lucide) {
+    stroke-width: 1.75;
   }
-  .title small,
+  .profile.profile {
+    width: min(306px, 90vw);
+  }
+  .center.profile {
+    max-height: calc(50vh - 64px);
+  }
+  @media (max-height: 720px) {
+    .profile.profile {
+      padding: 12px;
+    }
+  }
+  .title {
+    margin-bottom: 8px;
+    font-size: var(--vl-text-md);
+  }
+  .title b {
+    margin-right: auto;
+  }
   .work small {
     display: block;
     margin-top: 4px;
   }
-  .more {
-    width: 100%;
-    margin: 12px 0 0;
-    font-size: var(--vl-text-sm);
-    font-weight: var(--vl-weight-medium);
-    padding: 8px;
-    border-radius: var(--vl-radius-sm);
+  .history {
+    color: var(--vl-ink-2);
+    font-size: var(--vl-text-xs);
+    gap: 4px;
+    padding: 4px 8px;
+    border-radius: var(--vl-radius-pill);
   }
   .tabs {
-    width: 100%;
     display: flex;
     gap: 4px;
     border-radius: var(--vl-radius-pill);
@@ -132,7 +149,7 @@
     margin-bottom: 8px;
   }
   .tabs button {
-    height: 28px;
+    height: 26px;
     flex: 1;
     color: var(--vl-ink-2);
     border-radius: inherit;
@@ -140,11 +157,11 @@
   .tabs [aria-pressed="true"] {
     background: var(--vl-bg);
     color: var(--vl-ink);
-    box-shadow: var(--vl-elevation-panel);
+    box-shadow: 0 1px 2px var(--vl-border-l2);
   }
   .work {
-    min-height: 64px;
-    padding: 12px 4px;
+    min-height: 48px;
+    padding: 8px 4px;
     text-align: left;
     width: 100%;
     border-radius: var(--vl-radius-sm);
@@ -183,6 +200,8 @@
     .tool {
       padding: 0 6px;
     }
+  }
+  @container (max-width: 428px) {
     .tool .label {
       display: none;
     }

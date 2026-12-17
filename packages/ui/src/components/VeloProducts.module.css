@@ -6,7 +6,7 @@
     width: min(368px, 100%);
     padding: 8px;
     gap: 4px;
-    border-radius: var(--vl-radius-xl);
+    border-radius: var(--vl-radius-lg);
     background: var(--vl-subtle);
   }
   .group[data-detail] {
@@ -31,8 +31,8 @@
   }
   .object[data-file] {
     background: var(--vl-bg);
-    box-shadow: var(--vl-elevation-panel);
-    padding-block: 12px;
+    box-shadow: inset 0 0 0 1px var(--vl-border-l1);
+    padding-block: 10px;
   }
   .object:hover,
   .group[data-detail] .object:hover {
@@ -101,8 +101,8 @@
     margin-left: auto;
   }
   .icon {
-    width: 32px;
-    height: 32px;
+    width: 28px;
+    height: 28px;
     justify-content: center;
     border-radius: var(--vl-radius-sm);
     background: var(--vl-bg);
@@ -129,7 +129,7 @@
   .line,
   .cell {
     padding: 8px 4px;
-    border-top: 1px solid var(--vl-border-l2);
+    border-top: 1px solid var(--vl-border-l1);
   }
   .total > span {
     color: var(--vl-ink-2);

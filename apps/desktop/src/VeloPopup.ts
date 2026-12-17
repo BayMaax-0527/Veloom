@@ -27,7 +27,7 @@ export function registerVeloPopup(rt: MainRuntime) {
     rt,
     "veloom:velo:chat",
     async (_event, text, domain) => {
-      const result = await rt.loomCore.lite({ op: "chat", text, domain });
+      const result = await rt.loomCore.lite({ op: "chat", text, domain }, true);
       // Concurrent main-window replies are never suitable fallbacks for this request.
       const id = "replyId" in result ? result.replyId : undefined;
       const reply = result.turns.find(

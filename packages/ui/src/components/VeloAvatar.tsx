@@ -31,6 +31,26 @@ const PALETTE_CLASS: Record<VeloPaletteId, string> = {
   peach: styles.palettePeach,
 };
 
+/** Draw the colour and selection ring inside one viewport, clear of its edges. */
+export function VeloSwatch({ palette, selected }: { palette: VeloPaletteId; selected: boolean }) {
+  const gradient = useId();
+  return (
+    <svg className={PALETTE_CLASS[palette]} aria-hidden="true" width="30" height="30" viewBox="0 0 30 30">
+      <defs>
+        <linearGradient id={gradient} x1="6" y1="6" x2="24" y2="24" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stopColor="var(--velo-s0)" />
+          <stop offset="48%" stopColor="var(--velo-s1)" />
+          <stop offset="100%" stopColor="var(--velo-s2)" />
+        </linearGradient>
+      </defs>
+      <circle cx="15" cy="15" r="11" fill={`url(#${gradient})`} />
+      {selected && (
+        <circle cx="15" cy="15" r="13.5" stroke="var(--vl-accent)" strokeWidth="1.5" fill="none" />
+      )}
+    </svg>
+  );
+}
+
 const STATE_CLASS: Record<VeloAvatarState, string> = {
   idle: styles.stateIdle,
   thinking: styles.stateThinking,

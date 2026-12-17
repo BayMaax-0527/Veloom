@@ -53,7 +53,7 @@ export interface UseChatSecondaryActionsParams {
   setLoomSelectedDocId: React.Dispatch<React.SetStateAction<string | null>>;
   setLoomHighlightedAnchorId: (id: string | null) => void;
   setLoomDocReturnTarget?: (value: "list" | "graph") => void;
-  setInboxRequest: (request: { date: string }) => void;
+  openInboxDate: (date: string) => void;
   setLoomSubView: React.Dispatch<React.SetStateAction<LoomSubView>>;
   focusTodoAction: (actionId: string) => void;
   setTodoFilter: React.Dispatch<React.SetStateAction<"open" | "snoozed" | "closed" | "all">>;
@@ -96,7 +96,7 @@ export function createChatSecondaryActions(params: UseChatSecondaryActionsParams
     setLoomSelectedDocId,
     setLoomHighlightedAnchorId,
     setLoomDocReturnTarget,
-    setInboxRequest,
+    openInboxDate,
     setLoomSubView,
     focusTodoAction,
     setTodoFilter,
@@ -313,8 +313,7 @@ export function createChatSecondaryActions(params: UseChatSecondaryActionsParams
       return;
     }
     if (item.kind === "quick_inbox") {
-      if (!(await setNavTab("loom"))) return;
-      setInboxRequest({ date: item.targetId });
+      openInboxDate(item.targetId);
       return;
     }
     if (item.kind === "loom_note") {

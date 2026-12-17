@@ -23,6 +23,7 @@ export interface BackgroundPort {
   busy(): boolean;
   notify(): Promise<void>;
   due?(access: Access): Promise<boolean>;
+  digest?(access: Access, at: number): boolean;
   statusChanged?(): void;
 }
 
@@ -56,6 +57,7 @@ export class CoreContinuity {
       this.status.independent !== status.independent ||
       this.status.waiting !== status.waiting ||
       this.status.issue !== status.issue ||
+      this.status.userPaused !== status.userPaused ||
       this.status.pausedUntil !== status.pausedUntil;
     this.status = status;
     if (diff) {
@@ -124,6 +126,17 @@ export class CoreContinuity {
           if (!this.timer) this.wake();
         });
     }, delay).unref();
+  }
+
+  // A report-only grant has no source checks to perform between reports.
+  // Re-evaluate on a bounded interval for system clock and time-zone changes.
+  private waitForReport(time: string) {
+    const now = Date.now();
+    const next = new Date(now);
+    const [hours, minutes] = time.split(":").map(Number);
+    next.setHours(hours, minutes, 0, 0);
+    if (+next <= now) next.setDate(next.getDate() + 1);
+    this.wake(Math.min(+next - now, 15 * 60000));
   }
 
   record(reason: "capture" | "chat", accountOrDomain: string, id: string) {
@@ -219,8 +232,19 @@ export class CoreContinuity {
       signal.throwIfAborted();
       this.changed(plan.status);
       if (!plan.status.running || isWithinQuietHours(this.rt.cachedPreferences.quietHours)) return;
-      if (await this.port.due?.(access)) return;
-      if (access.auth.selection.automation?.notifications) await this.port.notify();
+      const automation = access.auth.selection.automation!;
+      const reportOnly = automation.digestTime && !automation.events && automation.cadence === "manual";
+      const ran = !reportOnly && (await this.port.due?.(access));
+      signal.throwIfAborted();
+      if (this.closed || this.rt.isQuitting || this.port.busy()) return;
+      if (plan.digestAt !== undefined) {
+        if (!this.port.digest?.(access, plan.digestAt)) return;
+        await this.port.pulse({ op: "digested", revision, at: plan.digestAt });
+        signal.throwIfAborted();
+      }
+      if (reportOnly) return this.waitForReport(automation.digestTime!);
+      if (ran) return;
+      if (automation.notifications && !automation.digestTime) await this.port.notify();
       signal.throwIfAborted();
       if (this.port.busy()) return;
       try {

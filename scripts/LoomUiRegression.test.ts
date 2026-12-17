@@ -20,7 +20,10 @@ test("L4 UI and loom2 IPC contain zero hardcoded vendor names", () => {
     "packages/ui/src/components/LoomWorkbenchV2View.tsx",
     "packages/ui/src/components/LoomStarMapCanvas.tsx",
     "apps/desktop/src/CoreLoomIpc.ts",
-    "packages/ui/src/components/SettingsLoomSection.tsx",
+    "packages/ui/src/components/VeloScope.tsx",
+    "packages/ui/src/components/VeloScopeDetails.tsx",
+    "packages/ui/src/components/CoreSettingsSources.tsx",
+    "packages/ui/src/components/CoreSettingsModels.tsx",
     "packages/ui/src/components/LoomCoverageCard.tsx",
     "packages/ui/src/components/CoreProposalCard.tsx",
   ];
@@ -95,7 +98,9 @@ test("App shell has one agent entry, work filters, native previews and no legacy
   for (const roleLabel of ["人物与组织", "事项与项目", "领域与知识", "案例与复盘", "方法与套路"]) {
     assert.ok(loomSideSrc.includes(roleLabel), `LoomSidebarV2 must include 5-role label ${roleLabel}`);
   }
-  const config = readSrc("packages/ui/src/components/SettingsLoomSection.tsx");
+  const config =
+    readSrc("packages/ui/src/components/VeloScopeDetails.tsx") +
+    readSrc("packages/ui/src/app/SaveVeloSelection.ts");
   const coverageCard = readSrc("packages/ui/src/components/LoomCoverageCard.tsx");
   const proposal = readSrc("packages/ui/src/components/CoreProposalCard.tsx");
   const ipc = readSrc("apps/desktop/src/CoreLoomIpc.ts");

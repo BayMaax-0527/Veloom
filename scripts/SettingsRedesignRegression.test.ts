@@ -39,13 +39,13 @@ test("normalizeSettingsSection maps legacy section ids and preserves all redesig
   assert.equal(normalizeSettingsSection("agent"), "chat");
   assert.equal(normalizeSettingsSection("providers"), "providers");
   assert.equal(normalizeSettingsSection("chat"), "chat");
-  assert.equal(normalizeSettingsSection("loom"), "loom");
+  assert.equal(normalizeSettingsSection("loom"), "providers");
   assert.equal(normalizeSettingsSection("speech"), "speech");
   assert.equal(normalizeSettingsSection("unknown"), "general");
   assert.equal(normalizeSettingsSection(undefined), "general");
 });
 
-test("SettingsProvidersSection separates ACP and API with top capsule tabs and excludes business routing", () => {
+test("SettingsProvidersSection exposes Velo models with ACP and API without duplicating chat preferences", () => {
   const acpHtml = renderToStaticMarkup(
     createElement(SettingsProvidersSection, {
       initialTab: "acp",
@@ -58,7 +58,8 @@ test("SettingsProvidersSection separates ACP and API with top capsule tabs and e
   );
   assert.match(acpHtml, /本机 CLI \(ACP\)/);
   assert.match(acpHtml, /直连 API/);
-  assert.doesNotMatch(acpHtml, /默认引擎/);
+  assert.match(acpHtml, /Velo 模型.*初筛模型.*整理模型/);
+  assert.doesNotMatch(acpHtml, /设置为默认引擎/);
   assert.doesNotMatch(acpHtml, /脉络整理模型/);
   assert.doesNotMatch(acpHtml, /对话摘要与上下文压缩专用模型/);
 
@@ -96,7 +97,7 @@ test("SettingsChatAgentSection unites chat defaults, instructions, compaction, a
   assert.doesNotMatch(html, /快捷新建待办默认归属域/);
 });
 
-test("SettingsGeneralSection owns default todo domain; Speech removes dead glossary switch; Notifications links to Loom", () => {
+test("SettingsGeneralSection owns default todo domain; Speech removes dead glossary switch; Notifications owns Velo delivery timing", () => {
   const generalHtml = renderToStaticMarkup(
     createElement(SettingsGeneralSection, {
       themePreference: "system",
@@ -124,11 +125,10 @@ test("SettingsGeneralSection owns default todo domain; Speech removes dead gloss
     createElement(SettingsNotificationsSection, {
       preferences: DEFAULT_APP_PREFERENCES,
       onUpdatePreferences: async () => {},
-      onOpenLoomUpdates: () => {},
     })
   );
-  assert.match(notifHtml, /脉络简报提醒/);
-  assert.match(notifHtml, /前往设置/);
+  assert.match(notifHtml, /Velo 提醒.*及时提醒.*每天汇总.*Velo 桌面提醒/);
+  assert.doesNotMatch(notifHtml, /前往设置/);
 });
 
 test("ApiProviderCatalog and SettingsApiProfileForm provide grouped vendors, URL normalization, and progressive disclosure", () => {

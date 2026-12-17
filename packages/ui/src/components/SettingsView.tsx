@@ -12,7 +12,7 @@ import { LightUsageSection } from "./LightUsageSection.js";
 import { SettingsChatAgentSection } from "./SettingsChatAgentSection.js";
 import { SettingsDataStorageSection } from "./SettingsDataStorageSection.js";
 import { SettingsGeneralSection } from "./SettingsGeneralSection.js";
-import { SettingsLoomSection, type LoomSettingsSubTab } from "./SettingsLoomSection.js";
+import { useVeloSettings } from "./SettingsVeloControls.js";
 import { SettingsNetworkEnvSection } from "./SettingsNetworkEnvSection.js";
 import { SettingsNotificationsSection } from "./SettingsNotificationsSection.js";
 import { SettingsProvidersSection, type ProvidersSubTab } from "./SettingsProvidersSection.js";
@@ -21,11 +21,10 @@ import { SettingsSpeechSection } from "./SettingsSpeechSection.js";
 import { normalizeSettingsSection, type SettingsSection } from "./SettingsSectionMeta.js";
 
 export { normalizeSettingsSection, type SettingsSection };
-export type { LoomSettingsSubTab, ProvidersSubTab };
+export type { ProvidersSubTab };
 
 export interface SettingsNavigateOptions {
   providersTab?: ProvidersSubTab;
-  loomTab?: LoomSettingsSubTab;
   loomDate?: string;
 }
 
@@ -33,11 +32,9 @@ interface Props {
   inModal?: boolean;
   section: SettingsSection;
   providersTab?: ProvidersSubTab;
-  loomTab?: LoomSettingsSubTab;
   loomRequestedDate?: string;
   loomState?: CoreState | null;
   loomRefreshSignal?: number;
-  loomRunningCycle?: boolean;
   onRefreshLoom?: () => Promise<void>;
   onNavigateSection?: (section: SettingsSection, opts?: SettingsNavigateOptions) => void;
   themePreference: ThemePreference;
@@ -55,11 +52,9 @@ export function SettingsView({
   inModal = false,
   section,
   providersTab = "acp",
-  loomTab = "models",
   loomRequestedDate,
   loomState = null,
   loomRefreshSignal = 0,
-  loomRunningCycle = false,
   onRefreshLoom,
   onNavigateSection,
   themePreference,
@@ -80,13 +75,26 @@ export function SettingsView({
     [toast]
   );
 
-  const noopRefreshLoom = useCallback(async () => {}, []);
+  const velo = useVeloSettings(
+    section === "providers" || section === "general" || section === "notifications" || section === "security",
+    loomState,
+    onRefreshLoom,
+    handleNotice
+  );
+
+  const updateChatPreferences = async (patch: AppPreferencesPatch) => {
+    const next = await onUpdatePreferences(patch);
+    if ("defaultProviderId" in patch || "defaultModelId" in patch || "defaultThoughtLevel" in patch)
+      await velo.refresh?.();
+    return next;
+  };
 
   return (
     <div className={inModal ? "vl-settings-page" : "ext-page"}>
       <div className={inModal ? "vl-settings-inner" : "ext-container"}>
         {section === "general" && (
           <SettingsGeneralSection
+            velo={velo}
             themePreference={themePreference}
             onChangeThemePreference={onChangeThemePreference}
             preferences={preferences}
@@ -98,6 +106,7 @@ export function SettingsView({
 
         {section === "providers" && (
           <SettingsProvidersSection
+            velo={velo}
             initialTab={providersTab}
             preferences={preferences}
             onUpdatePreferences={onUpdatePreferences}
@@ -111,29 +120,12 @@ export function SettingsView({
           <SettingsChatAgentSection
             preferences={preferences}
             providers={providers}
-            onUpdatePreferences={onUpdatePreferences}
+            onUpdatePreferences={updateChatPreferences}
             onOpenProviders={
               onNavigateSection
                 ? (tab) => onNavigateSection("providers", tab ? { providersTab: tab } : undefined)
                 : undefined
             }
-            onNotice={handleNotice}
-          />
-        )}
-
-        {section === "loom" && (
-          <SettingsLoomSection
-            initialTab={loomTab}
-            requestedDate={loomRequestedDate}
-            loomState={loomState}
-            refreshSignal={loomRefreshSignal}
-            runningCycle={loomRunningCycle}
-            providers={providers}
-            preferences={preferences}
-            onUpdatePreferences={onUpdatePreferences}
-            onRefreshLoom={onRefreshLoom ?? noopRefreshLoom}
-            onOpenProviders={onNavigateSection ? () => onNavigateSection("providers") : undefined}
-            onOpenGeneralSettings={onNavigateSection ? () => onNavigateSection("general") : undefined}
             onNotice={handleNotice}
           />
         )}
@@ -149,15 +141,13 @@ export function SettingsView({
           />
         )}
 
-        {section === "security" && <SettingsSecuritySection onNotice={handleNotice} />}
+        {section === "security" && <SettingsSecuritySection velo={velo} onNotice={handleNotice} />}
 
         {section === "notifications" && (
           <SettingsNotificationsSection
+            velo={velo}
             preferences={preferences}
             onUpdatePreferences={onUpdatePreferences}
-            onOpenLoomUpdates={
-              onNavigateSection ? () => onNavigateSection("loom", { loomTab: "updates" }) : undefined
-            }
           />
         )}
 
@@ -171,6 +161,8 @@ export function SettingsView({
 
         {section === "data" && (
           <SettingsDataStorageSection
+            requestedDate={loomRequestedDate}
+            refreshSignal={loomRefreshSignal}
             preferences={preferences}
             onUpdatePreferences={onUpdatePreferences}
             project={project}

@@ -40,6 +40,8 @@ export interface CoreAutomation {
   events: boolean;
   independent: boolean;
   notifications: boolean;
+  /** Optional local HH:mm. Only proactive reports are batched. */
+  digestTime?: string;
 }
 
 export interface BackgroundStatus {
@@ -47,11 +49,14 @@ export interface BackgroundStatus {
   independent: boolean;
   waiting: number;
   pausedUntil?: string;
+  /** Only a user hold on automatic organization leaves delivery running. */
+  userPaused?: boolean;
   nextUpdate?: string;
   lastScan?: string;
   issue?: string;
 }
 export interface CoreSelection {
+  blockOutbound?: boolean;
   automation?: CoreAutomation;
   name: string;
   role: string;
@@ -76,18 +81,24 @@ export interface CoreOptions {
   selection: CoreSelection;
   revision: number;
   projects: Array<{ id: string; name: string; path: string }>;
-  mail: Array<{ id: string; name: string; email: string; unavailable?: string }>;
+  mail: Array<{ id: string; name: string; email: string; domain?: LoomDomain; unavailable?: string }>;
   sources?: SourceOption[];
   chats?: Array<{ id: string; name: string; projectId: string }>;
   calendars?: Array<{ id: string; name: string; kind: string; domain: LoomDomain }>;
   connectors?: ConnectorReadOption[];
   engines?: Array<{ id: string; label: string; models: string[] }>;
+  thoughtLevel?: string | null;
+  lightThoughtLevel?: string | null;
   lightModel?: string;
   lightProvider?: string;
+  /** Configured reader for a newly added source, even when no active source uses it yet. */
+  defaultReader?: { provider: string; model: string };
   provider: string;
   model: string;
   unavailable?: string;
   scopeIssue?: string;
+  /** Effective model plan awaiting explicit re-approval for unattended runs. */
+  automationReview?: string;
   /** Best-effort read-only owner identity discovered from configured plugins or mail accounts. */
   suggestedIdentity?: { name: string; role?: string; email?: string; source: string };
   /** Ephemeral, opaque connection IDs for explicitly queued chat references. */
@@ -387,7 +398,7 @@ export interface LoomCoreBridge extends LoomDeliveryBridge {
   remember(input: import("./LoomMemoryTypes.js").MemoryInput): Promise<void>;
   overview(): Promise<CoreState>;
   setEnabled(enabled: boolean): Promise<void>;
-  configure(input: CoreSelection, revision: number): Promise<void>;
+  configure(input: CoreSelection, revision: number, approvedPlan?: string): Promise<void>;
   run(): Promise<CoreProgress>;
   retry(sources: string[]): Promise<CoreProgress>;
   recheck(item: MatterRecheck): Promise<CoreProgress>;

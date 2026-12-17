@@ -1,6 +1,11 @@
-import type { CoreProgress, RunTrigger, BackgroundStatus } from "../../../shared/src/LoomCoreTypes.js";
+import type {
+  CoreAutomation,
+  CoreProgress,
+  RunTrigger,
+  BackgroundStatus,
+} from "../../../shared/src/LoomCoreTypes.js";
 import type { ConnectorChangeSet } from "../../../shared/src/ConnectorReadTypes.js";
-import { check, date, iso, key, type Authorization, type Grant } from "./Contracts.js";
+import { check, date, hash, iso, key, type Authorization, type Grant } from "./Contracts.js";
 import type { CoreDatabase } from "./Database.js";
 import type { Journal } from "./Journal.js";
 
@@ -43,10 +48,14 @@ interface Pulse {
   sources: Record<string, Track>;
   lastScan?: number;
   skipUntil?: number;
+  userPaused?: boolean;
+  digestSince?: number;
 }
 export interface WakePlan {
   status: BackgroundStatus;
   poll: string[];
+  /** Latest elapsed local report boundary. Acknowledged independently of reads. */
+  digestAt?: number;
   from?: Record<string, string>;
   batch?: { trigger: RunTrigger; targets?: string[] };
 }
@@ -56,10 +65,15 @@ type PulseEvent =
   | { op: "failure"; source: string };
 export type PulseCommand = { revision: number } & (
   | PulseEvent
+  | { op: "digested"; at: number }
   | { op: "view" | "pause" | "resume" | "stop" | "defer" }
 );
 export interface PulseWire {
   pulse(command: PulseCommand): Promise<WakePlan>;
+}
+
+export function automationConfigured(a?: CoreAutomation) {
+  return !!a && (a.events || a.cadence !== "manual" || a.notifications || !!a.digestTime);
 }
 
 export function backgroundAllowed(auth: Authorization) {
@@ -67,10 +81,20 @@ export function backgroundAllowed(auth: Authorization) {
   return (
     !!auth.automaticEngine &&
     auth.engine === auth.automaticEngine &&
-    !!a &&
-    (a.events || a.cadence !== "manual" || a.notifications) &&
+    automationConfigured(a) &&
     auth.bindings.some((b) => !auth.selection.paused?.includes(b.source))
   );
+}
+
+function digestBoundary(time: string, now: number) {
+  const [hour, minute] = time.split(":").map(Number);
+  const date = new Date(now);
+  date.setHours(hour, minute, 0, 0);
+  if (+date > now) {
+    date.setDate(date.getDate() - 1);
+    date.setHours(hour, minute, 0, 0);
+  }
+  return +date;
 }
 
 function nextPeriod(auth: Authorization, now: number) {
@@ -92,12 +116,39 @@ function read(db: CoreDatabase, auth: Authorization, now: number): Pulse {
   return { revision: auth.revision, periodic: nextPeriod(auth, now), recent: [], sources: {} };
 }
 
+function readingScope(auth: Authorization) {
+  const { selection, ...grant } = auth;
+  return hash(
+    { ...grant, revision: undefined },
+    { ...selection, automation: { ...selection.automation, digestTime: undefined } }
+  );
+}
+
 /** Reset capability-scoped queue on a settings change. It never stores event bodies, tokens or paths. */
 export function resetPulse(db: CoreDatabase, now: number, previous?: Authorization) {
   const auth = db.auth;
   const old = db.get<Pulse>("SELECT value AS data FROM meta WHERE id=?", queueKey);
   const next = read(db, auth, now);
-  if (backgroundAllowed(auth) && old?.skipUntil && old.skipUntil > now) next.skipUntil = old.skipUntil;
+  if (backgroundAllowed(auth) && old?.skipUntil && old.skipUntil > now) {
+    next.skipUntil = old.skipUntil;
+    next.userPaused = old.userPaused;
+  }
+  const time = auth.selection.automation?.digestTime;
+  // Editing the report clock cannot consume an overdue periodic read.
+  if (
+    previous &&
+    old?.revision === previous.revision &&
+    old.periodic &&
+    readingScope(previous) === readingScope(auth)
+  ) {
+    next.periodic = old.periodic;
+  }
+  if (time && backgroundAllowed(auth)) {
+    next.digestSince =
+      previous?.selection.automation?.digestTime === time && old?.revision === previous.revision
+        ? (old.digestSince ?? now)
+        : now;
+  }
   if (backgroundAllowed(auth) && auth.selection.automation?.events) {
     const retained =
       previous &&
@@ -256,16 +307,21 @@ function observe(state: Pulse, track: Track, source: string, event: PulseEvent, 
 
 export function pulsePlan(auth: Authorization, state: Pulse, now: number): WakePlan {
   const settings = auth.selection.automation;
-  const configured =
-    !!settings && (settings.events || settings.cadence !== "manual" || settings.notifications);
-  if (!configured || !backgroundAllowed(auth)) {
+  const configured = automationConfigured(settings);
+  if (!settings || !configured || !backgroundAllowed(auth)) {
     return {
       poll: [],
       status: {
         running: false,
         independent: false,
         waiting: 0,
-        ...(configured ? { issue: "授权或模型已变化，请核对来源和模型后重新保存。" } : {}),
+        ...(configured
+          ? {
+              issue: !active(auth).length
+                ? "暂无可更新的授权来源。"
+                : "模型已变化，请在「视野」核对后恢复自动整理。",
+            }
+          : {}),
       },
     };
   }
@@ -281,10 +337,13 @@ export function pulsePlan(auth: Authorization, state: Pulse, now: number): WakeP
     independent: settings.independent,
     waiting: waiting.length,
     ...(onHold ? { pausedUntil: iso(state.skipUntil!) } : {}),
+    ...(onHold && state.userPaused ? { userPaused: true } : {}),
     nextUpdate: state.periodic ? iso(state.periodic) : undefined,
     lastScan: state.lastScan ? iso(state.lastScan) : undefined,
     issue: onHold
-      ? "后台已暂停"
+      ? state.userPaused
+        ? "自动整理已暂停"
+        : "后台已暂停"
       : limited
         ? "部分变化无法核实，将按周期或手动更新"
         : throttled && waiting.length
@@ -292,16 +351,20 @@ export function pulsePlan(auth: Authorization, state: Pulse, now: number): WakeP
           : undefined,
   };
   if (onHold) return { poll, status };
-  if (state.periodic && now >= state.periodic) return { poll, status, batch: { trigger: "periodic" } };
-  if (!settings.events) return { poll, status };
+  const wake: WakePlan = { poll, status };
+  if (settings.digestTime) {
+    const boundary = digestBoundary(settings.digestTime, now);
+    if (boundary > (state.digestSince ?? 0)) wake.digestAt = boundary;
+  }
+  if (state.periodic && now >= state.periodic) return { ...wake, batch: { trigger: "periodic" } };
+  if (!settings.events) return wake;
   if (!throttled) {
     const due = waiting
       .map((b) => ({ source: b.source, ...state.sources[b.source].pending! }))
       .filter((p) => p.ready <= now)
       .sort((a, b) => a.at - b.at)
       .slice(0, maxBatch);
-    if (due.length)
-      return { poll, status, batch: { trigger: due[0].reason, targets: due.map((p) => p.source) } };
+    if (due.length) return { ...wake, batch: { trigger: due[0].reason, targets: due.map((p) => p.source) } };
   }
   for (const b of active(auth)) {
     if (!(b.category === "workspace" || ((b.category === "mcp" || b.category === "cli") && b.signals)))
@@ -316,7 +379,7 @@ export function pulsePlan(auth: Authorization, state: Pulse, now: number): WakeP
       from[id] = iso(Math.max(now - 7 * day, source.started, (source.completeAt ?? 0) - 5 * minute));
     }
   }
-  return { poll, status, ...(Object.keys(from).length ? { from } : {}) };
+  return { ...wake, ...(Object.keys(from).length ? { from } : {}) };
 }
 
 export function controlPulse(journal: Journal, input: PulseCommand): WakePlan {
@@ -327,9 +390,19 @@ export function controlPulse(journal: Journal, input: PulseCommand): WakePlan {
   const state = read(db, auth, now);
   if (input.op === "view") return pulsePlan(auth, state, now);
   return db.tx(() => {
-    if (input.op === "pause") state.skipUntil = now + 60 * minute;
-    if (input.op === "resume") delete state.skipUntil;
-    if (input.op === "defer") state.skipUntil = now + 15 * minute;
+    if (input.op === "pause") {
+      state.userPaused = (state.skipUntil ?? 0) <= now || !!state.userPaused;
+      state.skipUntil = now + 60 * minute;
+    }
+    if (input.op === "resume" || input.op === "defer") {
+      delete state.userPaused;
+      if (input.op === "resume") delete state.skipUntil;
+      else state.skipUntil = now + 15 * minute;
+    }
+    if (input.op === "digested") {
+      check(input.at === pulsePlan(auth, state, now).digestAt, "汇报时间已变化");
+      state.digestSince = input.at;
+    }
     if (input.op === "stop") {
       const selection = { ...auth.selection, automation: undefined };
       db.set("auth", { ...auth, selection, automaticEngine: undefined, revision: auth.revision + 1 });

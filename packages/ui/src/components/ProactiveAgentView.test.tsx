@@ -1,17 +1,25 @@
+import { StrictMode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import type { LiteCardView, LiteRequest, LiteView, LiteWorkView } from "@veloom/shared/LoomLite";
 import type { DeliveryReceipt, DeliveryReview } from "@veloom/shared/LoomDelivery";
 import { createEmptyCoreState, installMockVeloomClient } from "../services/VeloomClient.js";
 import { useProactiveAgent } from "../app/UseProactiveAgent.js";
-import { ProactiveAgentView } from "./ProactiveAgentView.js";
+import { ProactiveAgentView, type VeloProps } from "./ProactiveAgentView.js";
 import { VeloDialog } from "./VeloDialog.js";
 import { RightAgentWorkTab } from "./RightAgentWorkTab.js";
 
 const snapshot = createEmptyCoreState();
 snapshot.options.enabled = true;
+snapshot.background = { running: true, independent: false, waiting: 0 };
 
-function Host({ active = true, signal = 0 }: { active?: boolean; signal?: number }) {
+type HostProps = { active?: boolean; signal?: number } & Partial<
+  Pick<
+    VeloProps,
+    "snapshot" | "onUpdateVeloAppearance" | "onSettings" | "running" | "scopeRequest" | "loadError"
+  >
+>;
+function Host({ active = true, signal = 0, ...props }: HostProps) {
   const agent = useProactiveAgent(active, signal);
   return active ? (
     <>
@@ -24,6 +32,7 @@ function Host({ active = true, signal = 0 }: { active?: boolean; signal?: number
         onRefresh={async () => {}}
         onSettings={() => {}}
         agent={agent}
+        {...props}
       />
       {agent.selection && <RightAgentWorkTab agent={agent} refreshSignal={signal} />}
     </>
@@ -133,8 +142,10 @@ let restore: () => void;
 afterEach(() => {
   cleanup();
   restore?.();
+  vi.restoreAllMocks();
+  window.localStorage.removeItem("veloom.velo.firstHintSeen");
 });
-function setup(view = current) {
+function setup(view = current, props: HostProps = {}) {
   const lite = vi.fn(async (_: LiteRequest) => view);
   const deliveryReview = vi.fn(async () => review);
   const deliveryList = vi.fn(async (): Promise<DeliveryReceipt[]> => []);
@@ -149,10 +160,14 @@ function setup(view = current) {
   const deliveryVerify = vi.fn(async () => receipt);
   const submit = vi.fn(async (): Promise<{ ok: boolean; error?: string }> => ({ ok: true }));
   const controlBackground = vi.fn(async () => {});
+  const setEnabled = vi.fn(async () => {});
+  const cancel = vi.fn(async () => {});
   const mock = installMockVeloomClient({
     loom2: {
       core: {
         controlBackground,
+        setEnabled,
+        cancel,
         lite,
         deliveryReview,
         deliveryIssue,
@@ -164,9 +179,11 @@ function setup(view = current) {
     quickInbox: { submit, getDroppedFilePaths: () => ["/example/预算.md"] },
   });
   restore = mock.restore;
-  const { rerender } = render(<Host />);
+  const { rerender } = render(<Host {...props} />);
   return {
     submit,
+    setEnabled,
+    cancel,
     controlBackground,
     lite,
     deliveryIssue,
@@ -177,6 +194,143 @@ function setup(view = current) {
     rerender,
   };
 }
+
+const empty: LiteView = { turns: [], cards: [], work: [], gaps: [] };
+const firstHint = "启用后，直接告诉我跟进什么、何时汇报。";
+
+describe("Velo 初次启用与轻量浮层", () => {
+  it("等待状态和对话加载，严格模式重放与普通刷新保留当次提示，重开不再展示", async () => {
+    const disabled = createEmptyCoreState();
+    const onUpdateVeloAppearance = vi.fn();
+    const { rerender, setEnabled } = setup(empty, { active: false });
+    const page = (state: VeloProps["snapshot"], active = true) => (
+      <StrictMode>
+        <Host active={active} snapshot={state} onUpdateVeloAppearance={onUpdateVeloAppearance} />
+      </StrictMode>
+    );
+    rerender(page(null));
+    await screen.findByLabelText("自定义 Velo 形象");
+    expect(screen.queryByText(firstHint)).toBeNull();
+    rerender(page(disabled));
+    expect(screen.getAllByText(firstHint)).toHaveLength(1);
+    rerender(page({ ...disabled }));
+    expect(screen.getAllByText(firstHint)).toHaveLength(1);
+    rerender(page(disabled, false));
+    rerender(page(disabled));
+    const enable = await screen.findByRole("button", { name: "启用 Velo" });
+    expect(screen.queryByText(firstHint)).toBeNull();
+    fireEvent.click(enable);
+    await waitFor(() => expect(setEnabled).toHaveBeenCalledExactlyOnceWith(true));
+    rerender(page(snapshot));
+    rerender(page(disabled));
+    expect(screen.queryByText(firstHint)).toBeNull();
+  });
+
+  it("后台载入不会消耗首次提示", async () => {
+    const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+    const disabled = createEmptyCoreState();
+    const { rerender } = setup(empty, { snapshot: disabled });
+    await screen.findByRole("button", { name: "启用 Velo" });
+    rerender(<Host active={false} />);
+    hidden.mockRestore();
+    rerender(<Host snapshot={disabled} />);
+    expect(await screen.findByText(firstHint)).toBeTruthy();
+  });
+
+  it("已启用空白页可进入视野，再关闭也不会出现首次提示", async () => {
+    const onSettings = vi.fn();
+    const { rerender } = setup(empty, { onSettings });
+    fireEvent.click(await screen.findByRole("button", { name: "选择读取范围" }));
+    expect(onSettings).toHaveBeenCalledExactlyOnceWith("sources");
+    expect(screen.queryByText(firstHint)).toBeNull();
+    rerender(<Host snapshot={createEmptyCoreState()} />);
+    expect(screen.queryByText(firstHint)).toBeNull();
+  });
+
+  it("历史工作或对话都会阻止首次提示，即使后续清空", async () => {
+    const disabled = createEmptyCoreState();
+    const { rerender, lite } = setup({ ...empty, work: [work] }, { snapshot: disabled });
+    await screen.findByRole("button", { name: "启用 Velo" });
+    expect(screen.queryByText(firstHint)).toBeNull();
+    lite.mockResolvedValueOnce(empty);
+    rerender(<Host active={false} />);
+    rerender(<Host snapshot={disabled} />);
+    await screen.findByRole("button", { name: "启用 Velo" });
+    expect(screen.queryByText(firstHint)).toBeNull();
+  });
+
+  it.each([empty, current])("两种头像入口都只打开同一层形象选项 %#", async (view) => {
+    const onUpdateVeloAppearance = vi.fn();
+    const { controlBackground, deliveryIssue, setEnabled } = setup(view, { onUpdateVeloAppearance });
+    const face = await screen.findByRole("button", { name: "自定义 Velo 形象" });
+    const bar = within(screen.getByRole("banner"));
+    expect(bar.getAllByRole("button")).toHaveLength(view.turns.length ? 3 : 2);
+    expect(face.querySelector("svg")?.getAttribute("width")).toBe(view.turns.length ? "72" : "108");
+    fireEvent.click(face);
+    const picker = within(screen.getByRole("dialog", { name: "Velo 形象" }));
+    expect(picker.getAllByRole("radiogroup")).toHaveLength(3);
+    expect(picker.getAllByRole("radio")).toHaveLength(15);
+    expect(picker.getByText("轻盈浅笑")).toBeTruthy();
+    expect(picker.queryByText("表情与侧栏图标")).toBeNull();
+    expect(picker.queryByText("思考活跃")).toBeNull();
+    expect(picker.queryByText("暂停自动更新 1 小时")).toBeNull();
+    fireEvent.click(picker.getByRole("radio", { name: "云尾狐" }));
+    fireEvent.click(picker.getByRole("radio", { name: "暖云桃" }));
+    fireEvent.click(picker.getByRole("radio", { name: "精致小嘴" }));
+    fireEvent.click(picker.getByRole("button", { name: /切换侧栏图标/ }));
+    expect(onUpdateVeloAppearance.mock.calls).toEqual([
+      [{ species: "foxy" }],
+      [{ palette: "peach" }],
+      [{ mouth: "cat" }],
+      [{ iconStyle: "smile" }],
+    ]);
+    expect(screen.getAllByRole("dialog")).toHaveLength(1);
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.activeElement).toBe(face);
+    expect(controlBackground).not.toHaveBeenCalled();
+    expect(deliveryIssue).not.toHaveBeenCalled();
+    expect(setEnabled).not.toHaveBeenCalled();
+  });
+
+  it("运行时从视野停止更新，暂停后从同一入口恢复", async () => {
+    const { rerender, cancel, controlBackground } = setup(current, { running: true });
+    await screen.findByRole("log");
+    expect(screen.queryByLabelText("停止")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /视野/ }));
+    fireEvent.click(screen.getByRole("button", { name: "停止更新" }));
+    await waitFor(() => expect(cancel).toHaveBeenCalledTimes(1));
+    rerender(
+      <Host
+        snapshot={{
+          ...snapshot,
+          background: {
+            running: false,
+            independent: true,
+            waiting: 0,
+            userPaused: true,
+            pausedUntil: new Date(now + 3600000).toISOString(),
+          },
+        }}
+      />
+    );
+    const resume = screen.getByRole("button", { name: "恢复自动更新" });
+    await waitFor(() => expect((resume as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(resume);
+    await waitFor(() => expect(controlBackground).toHaveBeenCalledExactlyOnceWith("resume"));
+  });
+
+  it("从等待回复进入活动再返回，保留所选列表", async () => {
+    setup();
+    fireEvent.click(await screen.findByRole("button", { name: "跟进 3" }));
+    fireEvent.click(screen.getByRole("button", { name: "等待回复 1" }));
+    fireEvent.click(screen.getByRole("button", { name: "活动" }));
+    expect(screen.getByRole("dialog", { name: "活动" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "返回跟进" }));
+    expect(screen.getByRole("button", { name: "等待回复 1", pressed: true })).toBeTruthy();
+    expect(screen.getByText("等待材料")).toBeTruthy();
+  });
+});
 
 describe("私有动态与工作右栏", () => {
   it("保存本机记录只写原件，失败保留输入，返回对话仍引用原简报和原范围", async () => {
@@ -234,7 +388,9 @@ describe("私有动态与工作右栏", () => {
     fireEvent.click(screen.getByLabelText("返回概览"));
     expect(screen.getByText("标记完成")).toBeTruthy();
     fireEvent.click(screen.getByLabelText("收起右侧栏"));
-    fireEvent.click(screen.getByLabelText("活动"));
+    expect(screen.queryByRole("button", { name: "活动" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "跟进 3" }));
+    fireEvent.click(screen.getByRole("button", { name: "活动" }));
     const history = within(await screen.findByRole("dialog", { name: "活动" }));
     fireEvent.click(await history.findByText(/second@example.org/));
     expect(screen.getByText("仅第二封的内容")).toBeTruthy();
@@ -269,8 +425,9 @@ describe("私有动态与工作右栏", () => {
     });
     fireEvent.click(await screen.findByText("分期采购"));
     expect(lite).toHaveBeenLastCalledWith({ op: "choose", cardId: "card", optionId: "split" });
-    fireEvent.click(screen.getByLabelText("更多"));
-    fireEvent.click(await screen.findByText("暂停自动更新 1 小时"));
+    expect(screen.queryByLabelText("更多")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /视野/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "暂停自动更新 1 小时" }));
     await waitFor(() => expect(controlBackground).toHaveBeenCalledExactlyOnceWith("pause"));
     expect(deliveryReview).not.toHaveBeenCalled();
     expect(deliveryIssue).not.toHaveBeenCalled();

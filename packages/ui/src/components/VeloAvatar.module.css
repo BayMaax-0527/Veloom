@@ -64,7 +64,10 @@
 
   .body {
     transform-origin: 32px 34px;
-    filter: var(--vl-velo-drop-shadow);
+  }
+
+  .shadow + .body {
+    filter: drop-shadow(0 2px 4px color-mix(in srgb, var(--velo-shadow) 12%, transparent));
   }
 
   .face {

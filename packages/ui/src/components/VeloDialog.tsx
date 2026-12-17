@@ -107,12 +107,12 @@ export function VeloDialog() {
         <header>
           <VeloAvatar
             appearance={context?.appearance}
-            size={44}
+            size={32}
             state={pending ? "thinking" : "idle"}
             animated={!!pending}
           />
           <b>Velo</b>
-          {context && !context.enabled && <small>未启用，可以先记一条</small>}
+          {context && !context.enabled && <small>未启用</small>}
           <button
             type="button"
             className="vl-icon-button"

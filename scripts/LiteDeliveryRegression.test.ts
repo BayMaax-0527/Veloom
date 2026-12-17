@@ -173,6 +173,15 @@ async function sample(t: TestContext, office = false) {
   };
 }
 
+test("Velo outbound restriction blocks signing a reply but preserves the draft and local preview", async (t) => {
+  const h = await sample(t);
+  h.access.auth.selection.blockOutbound = true;
+  await assert.rejects(h.desktop.deliveryReview(draft), /外发已在权限与安全中禁用/);
+  assert.equal(h.approved.length, 0);
+  assert.equal((await h.desktop.deliveryReview(patch)).kind, "patch");
+  h.access.auth.selection.blockOutbound = false;
+  assert.equal((await h.desktop.deliveryReview(draft)).body, h.facets.replyDrafts![0].bodyText);
+});
 test("Lite delivery: unchanged paths share a card, not permissions or outcomes", async (t) => {
   const h = await sample(t);
   const f = await h.desktop.deliveryReview(patch),
@@ -387,3 +396,107 @@ test("Lite delivery: an ambiguous SMTP result can be verified without a second s
   assert.deepEqual(h.applied, [{ cardId: "card1", productId: "reply", revision: 1 }]);
   assert.equal(h.events.payloads.length, 1);
 });
+
+for (const backgroundOnly of [false, true])
+  test(
+    "暂停自动整理保留审阅、预约和定时器，手动更新及完整停止互不混淆，独立后台=" + backgroundOnly,
+    async (t) => {
+      const { DesktopLoom } = await import("./LoomCoreWorkerTestHarness.js");
+      const { setUp } = await import("./fixtures/CoreHarness.js");
+      const { controlPulse } = await import("../packages/context-loom/src/core/Pulse.js");
+      const clock = setUp(t);
+      const original = clock.db.auth;
+      const selection = {
+        ...original.selection,
+        automation: {
+          cadence: "manual" as const,
+          events: true,
+          notifications: false,
+          independent: backgroundOnly,
+        },
+      };
+      clock.journal.configure(
+        { ...original, selection, automaticEngine: original.engine },
+        original.revision
+      );
+      t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.now() });
+      const h = await sample(t);
+      const rt = { dataDir: h.root, cachedPreferences: {} } as unknown as MainRuntime;
+      const loom = new DesktopLoom(rt);
+      const calls: string[] = [];
+      Object.assign(loom, {
+        backgroundOnly,
+        authorized: true,
+        delivery: h.desktop,
+        access: async () => ({ auth: clock.db.auth, enabled: true, options: {} }),
+        assistant: {
+          cancel: () => {},
+          run: async (session: import("../apps/desktop/src/CoreAccess.js").ReadSession, trigger: string) => {
+            assert.equal(trigger, "manual");
+            if (loom.background.running) await loom.controlBackground("pause");
+            assert.equal(session.controller.signal.aborted, false);
+            return { status: "completed" };
+          },
+        },
+        refresh: async () =>
+          loom["continuity"].sync({
+            auth: clock.db.auth,
+            enabled: true,
+          } as import("../apps/desktop/src/CoreAccess.js").Access),
+        connection: {
+          call: async (
+            op: string,
+            command: import("../packages/context-loom/src/core/Pulse.js").PulseCommand
+          ) => {
+            calls.push(op);
+            if (op === "pulse") return controlPulse(clock.journal, command);
+            assert.ok(op === "interruptRun" || op === "cancel");
+          },
+        },
+      });
+      t.after(() => loom["continuity"].close());
+      await loom.refresh();
+      const pending = await loom.deliveryReview(draft);
+      const file = await loom.deliveryReview(patch);
+      const delivery = await loom.deliveryIssue({
+        reviewId: file.reviewId,
+        notBefore: iso(Date.now() + 60000),
+      });
+      assert.equal(delivery.status, "authorized");
+      await new Promise((resolve) => setImmediate(resolve));
+      const timer = h.desktop["timer"];
+      assert.ok(timer);
+      await loom.controlBackground("pause");
+      assert.ok(loom.background.userPaused);
+      assert.equal(loom.background.independent, backgroundOnly);
+      assert.equal(h.desktop["timer"], timer);
+      assert.ok(h.desktop["reviews"].has(pending.reviewId));
+      await loom.controlBackground("resume");
+      assert.equal(h.desktop["timer"], timer);
+      assert.ok(h.desktop["reviews"].has(pending.reviewId));
+      assert.equal((await loom.run()).status, "completed");
+      assert.ok(loom.background.userPaused);
+      assert.equal((await loom.run()).status, "completed");
+      assert.equal(calls.filter((c) => c === "interruptRun").length, 1);
+      clock.advance(60000);
+      t.mock.timers.tick(60000);
+      const active = [...h.desktop["active"].values()];
+      assert.equal(active.length, 1);
+      assert.equal((await active[0].result).status, "verified");
+      assert.equal(loom.background.running, false);
+      assert.equal(h.applied.length, 1);
+      assert.match(readFileSync(h.file, "utf8"), /建议分期/);
+      const approval = await loom.deliveryIssue({
+        reviewId: pending.reviewId,
+        notBefore: iso(Date.now() + 60000),
+      });
+      assert.equal(approval.status, "authorized");
+      await loom.controlBackground("stop");
+      assert.equal(
+        (await h.desktop.deliveryList()).find((r) => r.ticket === approval.ticket)?.status,
+        "revoked"
+      );
+      assert.equal(h.desktop["reviews"].size, 0);
+      assert.equal(h.events.smtpConnections, 0);
+    }
+  );

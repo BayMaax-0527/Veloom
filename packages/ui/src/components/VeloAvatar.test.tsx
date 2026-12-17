@@ -6,7 +6,9 @@ import {
   VELO_SPECIES_IDS,
   normalizeVeloAppearance,
   type VeloAvatarState,
+  type VeloAppearancePatch,
 } from "@veloom/shared";
+import { useState } from "react";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { VeloAppearancePicker } from "./VeloAppearancePicker.js";
@@ -14,6 +16,19 @@ import { VeloAvatar } from "./VeloAvatar.js";
 import { VELO_SPECIES_CATALOG } from "./VeloCatalog.js";
 import { VeloNavIcon } from "./VeloNavIcon.js";
 import { UnifiedSidebar } from "./UnifiedSidebar.js";
+
+function AppearanceHost({ onChange }: { onChange(patch: VeloAppearancePatch): void }) {
+  const [value, update] = useState(DEFAULT_VELO_APPEARANCE);
+  return (
+    <VeloAppearancePicker
+      value={value}
+      onChange={(patch) => {
+        onChange(patch);
+        update({ ...value, ...patch });
+      }}
+    />
+  );
+}
 
 describe("VeloAvatar, VeloNavIcon & VeloAppearancePicker", () => {
   afterEach(() => {
@@ -71,49 +86,89 @@ describe("VeloAvatar, VeloNavIcon & VeloAppearancePicker", () => {
         expect(svg?.getAttribute("data-velo-species")).toBe(species);
         expect(svg?.getAttribute("data-velo-icon-style")).toBe(iconStyle);
         expect(svg?.getAttribute("stroke")).toBe("currentColor");
+        expect(svg?.getAttribute("width")).toBe("16");
+        const side = Number(svg?.getAttribute("viewBox")?.split(" ")[2]);
+        expect(side).toBeLessThan(24);
+        expect((Number(svg?.getAttribute("stroke-width")) * 24) / side).toBeCloseTo(1.75);
         unmount();
       }
     }
   });
 
-  it("emits targeted patches when customizing species, palette, mouth, and 16px icon style", () => {
+  it("keeps all appearance controls in one picker and cycles the live sidebar preview", () => {
     const onChange = vi.fn();
-    render(<VeloAppearancePicker variant="settings" value={DEFAULT_VELO_APPEARANCE} onChange={onChange} />);
-
+    render(<AppearanceHost onChange={onChange} />);
     expect(VELO_SPECIES_CATALOG).toHaveLength(8);
-    expect(screen.getByRole("img", { name: "Velo 当前形象：云猫" })).toBeTruthy();
-
-    fireEvent.click(screen.getByRole("radio", { name: /垂耳兔/ }));
+    expect(screen.getAllByRole("radio")).toHaveLength(8 + 4 + 3);
+    expect(screen.getByRole("radio", { name: "云猫", checked: true })).toBeTruthy();
+    expect(screen.queryByText("思考活跃")).toBeNull();
+    expect(onChange).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("radio", { name: "垂耳兔" }));
     expect(onChange).toHaveBeenLastCalledWith({ species: "puff" });
-
     fireEvent.click(screen.getByRole("radio", { name: "薄荷露" }));
     expect(onChange).toHaveBeenLastCalledWith({ palette: "mint" });
-
-    fireEvent.click(screen.getByRole("tab", { name: "精致小嘴" }));
+    fireEvent.click(screen.getByRole("radio", { name: "精致小嘴" }));
     expect(onChange).toHaveBeenLastCalledWith({ mouth: "cat" });
-
-    fireEvent.click(screen.getByRole("tab", { name: "纯净剪影" }));
-    expect(onChange).toHaveBeenLastCalledWith({ iconStyle: "clean" });
-
-    // Local preview state toggle does not trigger persistence patch
-    const countBeforeStateToggle = onChange.mock.calls.length;
-    fireEvent.click(screen.getByRole("tab", { name: "思考活跃" }));
-    expect(onChange.mock.calls.length).toBe(countBeforeStateToggle);
+    for (const [label, style] of [
+      ["极简双眸", "smile"],
+      ["浅弧微弯", "clean"],
+      ["纯净剪影", "eyes"],
+    ]) {
+      const preview = screen.getByRole("button", { name: "切换侧栏图标，当前为" + label });
+      expect(preview.querySelector("svg")?.getAttribute("data-velo-species")).toBe("puff");
+      fireEvent.click(preview);
+      expect(onChange).toHaveBeenLastCalledWith({ iconStyle: style });
+      expect(preview.querySelector("svg")?.getAttribute("data-velo-icon-style")).toBe(style);
+    }
+    expect(onChange).toHaveBeenCalledTimes(6);
   });
 
-  it("supports compact popover variant with species and palette pickers", () => {
+  it("draws a complete colour disc with space for one inset selection ring", () => {
+    render(<AppearanceHost onChange={vi.fn()} />);
+    const group = screen.getByRole("radiogroup", { name: "选择 Velo 色系" });
+    const ids = new Set<string>();
+    for (const button of group.querySelectorAll("button")) {
+      fireEvent.click(button);
+      const svg = button.querySelector("svg")!;
+      const [disk, ring] = svg.querySelectorAll("circle");
+      const gradient = svg.querySelector("linearGradient")!.id;
+      ids.add(gradient);
+      expect(disk.getAttribute("fill")).toBe("url(#" + gradient + ")");
+      expect(group.querySelectorAll("circle[stroke]")).toHaveLength(1);
+      const radius = Number(ring.getAttribute("r")),
+        half = Number(ring.getAttribute("stroke-width")) / 2;
+      expect(radius - half).toBeGreaterThan(Number(disk.getAttribute("r")));
+      expect(radius + half).toBeLessThan(Number(svg.getAttribute("width")) / 2);
+    }
+    expect(ids.size).toBe(4);
+  });
+
+  it("shows the current mouth name before the controls and updates it for clicks and arrow keys", () => {
+    const onChange = vi.fn();
+    render(<AppearanceHost onChange={onChange} />);
+    const group = screen.getByRole("radiogroup", { name: "头像嘴型" });
+    expect(group.previousElementSibling?.textContent).toBe("轻盈浅笑");
+    fireEvent.click(screen.getByRole("radio", { name: "精致小嘴" }));
+    expect(group.previousElementSibling?.textContent).toBe("精致小嘴");
+    fireEvent.keyDown(screen.getByRole("radio", { name: "精致小嘴" }), { key: "ArrowRight" });
+    expect(group.previousElementSibling?.textContent).toBe("极简无嘴");
+    expect(screen.getByRole("radio", { name: "极简无嘴", checked: true })).toBeTruthy();
+  });
+
+  it("supports arrow keys within each group while preserving compact species and palette selection", () => {
     const onChange = vi.fn();
     render(
       <VeloAppearancePicker
-        variant="popover"
         value={{ species: "nori", palette: "iris", mouth: "smile", iconStyle: "eyes" }}
         onChange={onChange}
       />
     );
-
+    fireEvent.keyDown(screen.getByRole("radio", { name: "露珠鲸" }), { key: "ArrowUp" });
+    expect(onChange).toHaveBeenLastCalledWith({ species: "miu" });
+    fireEvent.keyDown(screen.getByRole("radio", { name: "轻盈浅笑" }), { key: "ArrowLeft" });
+    expect(onChange).toHaveBeenLastCalledWith({ mouth: "none" });
     fireEvent.click(screen.getByRole("radio", { name: "云尾狐" }));
     expect(onChange).toHaveBeenLastCalledWith({ species: "foxy" });
-
     fireEvent.click(screen.getByRole("radio", { name: "暖云桃" }));
     expect(onChange).toHaveBeenLastCalledWith({ palette: "peach" });
   });

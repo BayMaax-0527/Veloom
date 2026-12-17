@@ -535,6 +535,7 @@ export const DEFAULT_IPC_ARGS_SCHEMAS: Readonly<Record<string, z.ZodType>> = {
       projectIds: z.array(z.string()),
     }),
     finiteNum,
+    nonEmptyStr.optional(),
   ]),
   "veloom:core:retry": z.tuple([z.array(nonEmptyStr)]),
   "veloom:core:recheck": z.tuple([z.looseObject({ id: nonEmptyStr })]),

@@ -121,7 +121,7 @@ export interface UseChatActionsParams {
   setLoomSelectedDocId: React.Dispatch<React.SetStateAction<string | null>>;
   setLoomHighlightedAnchorId: (id: string | null) => void;
   setLoomDocReturnTarget?: (value: "list" | "graph") => void;
-  setInboxRequest: (request: { date: string }) => void;
+  openInboxDate: (date: string) => void;
   setLoomSubView: React.Dispatch<React.SetStateAction<LoomSubView>>;
   setSelectedTodoActionId: React.Dispatch<React.SetStateAction<string | null>>;
   focusTodoAction: (actionId: string) => void;
@@ -205,7 +205,7 @@ export function useChatActions(params: UseChatActionsParams) {
     handleSelectLoomFile,
     setLoomSelectedDocId,
     setLoomHighlightedAnchorId,
-    setInboxRequest,
+    openInboxDate,
     setLoomSubView,
     setSelectedTodoActionId,
     focusTodoAction,
@@ -726,7 +726,7 @@ export function useChatActions(params: UseChatActionsParams) {
     setLoomSelectedDocId,
     setLoomHighlightedAnchorId,
     setLoomDocReturnTarget: params.setLoomDocReturnTarget,
-    setInboxRequest,
+    openInboxDate,
     setLoomSubView,
     focusTodoAction,
     setTodoFilter,

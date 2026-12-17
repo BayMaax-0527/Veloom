@@ -27,6 +27,9 @@ import type {
   ProviderInfo,
 } from "../../../shared/src/Types.js";
 import { API_VENDOR_CATALOG, type ApiVendorPreset } from "./ApiProviderCatalog.js";
+import { CoreSettingsModels } from "./CoreSettingsModels.js";
+import { SettingsVeloReaders } from "./SettingsVeloReaders.js";
+import type { VeloSettings } from "./SettingsVeloControls.js";
 import { ProviderBrandIcon } from "./ProviderBrandIcon.js";
 import { SettingsApiProfileForm } from "./SettingsApiProfileForm.js";
 import { SettingsCliAddDialog } from "./SettingsCliAddDialog.js";
@@ -47,6 +50,7 @@ const QUICK_START_VENDOR_IDS = [
 
 interface SettingsProvidersSectionProps {
   initialTab?: ProvidersSubTab;
+  velo?: VeloSettings;
   preferences: AppPreferences;
   onUpdatePreferences: (patch: AppPreferencesPatch) => Promise<AppPreferences | void>;
   providers: ProviderInfo[];
@@ -57,11 +61,21 @@ interface SettingsProvidersSectionProps {
 export function SettingsProvidersSection({
   initialTab = "acp",
   preferences,
-  onUpdatePreferences,
+  onUpdatePreferences: updatePreferences,
+  velo,
   providers,
-  onRefreshProviders,
+  onRefreshProviders: refreshProviders,
   onNotice,
 }: SettingsProvidersSectionProps) {
+  const onRefreshProviders = async () => {
+    await refreshProviders();
+    await velo?.refresh?.();
+  };
+  const onUpdatePreferences = async (patch: AppPreferencesPatch) => {
+    const result = await updatePreferences(patch);
+    await velo?.refresh?.();
+    return result;
+  };
   const [subTab, setSubTab] = useState<ProvidersSubTab>(initialTab);
   const [refreshingEngines, setRefreshingEngines] = useState(false);
 
@@ -225,7 +239,26 @@ export function SettingsProvidersSection({
         <h2>模型服务</h2>
       </header>
 
-      {/* Top capsule switcher between ACP & Direct API (matching Loom config top tabs) */}
+      <section className="vl-settings-section vl-velo-models">
+        <header>
+          <h3>Velo 模型</h3>
+          <p className="vl-settings-section-note">
+            已授权的材料、身份和规则会交给所选模型。仅比对忙闲的日历留在本机。
+          </p>
+        </header>
+        <div className="vl-settings-list">
+          <CoreSettingsModels
+            providers={visibleProviders}
+            preferences={preferences}
+            effective={velo?.options}
+            disabled={velo?.saving}
+            onUpdatePreferences={onUpdatePreferences}
+            onNotice={onNotice}
+          />
+          <SettingsVeloReaders velo={velo} />
+        </div>
+      </section>
+
       <div className="vl-settings-subtab-bar">
         <div className="vl-loom-cfg-tabs" role="tablist" aria-label="模型服务通道类型">
           <button
@@ -298,7 +331,9 @@ export function SettingsProvidersSection({
         <section className="vl-settings-section">
           <header>
             <h3>已接入的本机 CLI 引擎</h3>
-            <p>支持主流官方 CLI 与 ACP 生态代理，接入后可在「对话与 Agent」和「脉络」中分别选用。</p>
+            <p>
+              支持主流官方 CLI 与 ACP 生态代理，接入后可在「对话与 Agent」和上方的「Velo 模型」中分别选用。
+            </p>
           </header>
 
           <div className="vl-provider-cards">

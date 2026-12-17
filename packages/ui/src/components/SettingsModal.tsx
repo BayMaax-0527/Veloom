@@ -24,7 +24,6 @@ import type {
 } from "../../../shared/src/Types.js";
 import {
   SettingsView,
-  type LoomSettingsSubTab,
   type ProvidersSubTab,
   type SettingsNavigateOptions,
   type SettingsSection,
@@ -36,11 +35,9 @@ interface SettingsModalProps {
   section: SettingsSection;
   onChangeSection: (section: SettingsSection) => void;
   providersTab?: ProvidersSubTab;
-  loomTab?: LoomSettingsSubTab;
   loomRequestedDate?: string;
   loomState?: CoreState | null;
   loomRefreshSignal?: number;
-  loomRunningCycle?: boolean;
   onRefreshLoom?: () => Promise<void>;
   onNavigateSection?: (section: SettingsSection, opts?: SettingsNavigateOptions) => void;
   themePreference: ThemePreference;
@@ -98,11 +95,9 @@ export function SettingsModal({
   section,
   onChangeSection,
   providersTab,
-  loomTab,
   loomRequestedDate,
   loomState,
   loomRefreshSignal,
-  loomRunningCycle,
   onRefreshLoom,
   onNavigateSection,
   themePreference,
@@ -121,9 +116,8 @@ export function SettingsModal({
 
   useLayoutEffect(() => {
     optionsRef.current?.scrollTo({ top: 0 });
-  }, [section, loomTab, providersTab]);
+  }, [section, loomRequestedDate, providersTab]);
 
-  const velo = section === "loom";
   const activeNavItem = ALL_NAV_ITEMS.find((item) => item.id === section) ?? ALL_NAV_ITEMS[0];
 
   const handleNavigate = (next: SettingsSection, opts?: SettingsNavigateOptions) => {
@@ -142,7 +136,6 @@ export function SettingsModal({
           ref={panelRef}
           tabIndex={-1}
           className="vl-settings-panel"
-          data-velo={velo || undefined}
           aria-describedby={undefined}
           onOpenAutoFocus={(e) => {
             if (panelRef.current) {
@@ -161,14 +154,10 @@ export function SettingsModal({
             }
           }}
         >
-          {!velo && <Dialog.Title className="vl-settings-nav-title">设置</Dialog.Title>}
+          <Dialog.Title className="vl-settings-nav-title">设置</Dialog.Title>
 
           <div className="vl-settings-header">
-            {velo ? (
-              <Dialog.Title className="vl-settings-active-title">Velo 设置</Dialog.Title>
-            ) : (
-              <h2 className="vl-settings-active-title">{activeNavItem.label}</h2>
-            )}
+            <h2 className="vl-settings-active-title">{activeNavItem.label}</h2>
             <Dialog.Close asChild>
               <button
                 type="button"
@@ -181,62 +170,58 @@ export function SettingsModal({
             </Dialog.Close>
           </div>
 
-          {!velo && (
-            <nav className="vl-settings-nav" aria-label="设置导航">
-              <div className="vl-settings-nav-list">
-                {NAV_GROUPS.map((group) => (
-                  <div className="vl-settings-nav-group" key={group.label}>
-                    <div className="vl-settings-nav-group-label">{group.label}</div>
-                    {group.items.map(({ id, label, Icon }) => {
-                      const active = section === id;
-                      return (
-                        <button
-                          key={id}
-                          type="button"
-                          className={`vl-settings-nav-cell ${active ? "active" : ""}`}
-                          aria-current={active ? "page" : undefined}
-                          onClick={() => handleNavigate(id)}
-                        >
-                          <span className="vl-settings-nav-icon">
-                            <Icon size={15} />
-                          </span>
-                          <span className="vl-settings-nav-label">{label}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                ))}
-              </div>
-              {onOpenPlugins && (
-                <div className="vl-settings-nav-shortcut-wrap">
-                  <button
-                    type="button"
-                    className="vl-settings-nav-cell"
-                    onClick={() => {
-                      onOpenChange(false);
-                      onOpenPlugins();
-                    }}
-                  >
-                    <span className="vl-settings-nav-icon">
-                      <Blocks size={15} />
-                    </span>
-                    <span className="vl-settings-nav-label">插件与技能市场</span>
-                  </button>
+          <nav className="vl-settings-nav" aria-label="设置导航">
+            <div className="vl-settings-nav-list">
+              {NAV_GROUPS.map((group) => (
+                <div className="vl-settings-nav-group" key={group.label}>
+                  <div className="vl-settings-nav-group-label">{group.label}</div>
+                  {group.items.map(({ id, label, Icon }) => {
+                    const active = section === id;
+                    return (
+                      <button
+                        key={id}
+                        type="button"
+                        className={`vl-settings-nav-cell ${active ? "active" : ""}`}
+                        aria-current={active ? "page" : undefined}
+                        onClick={() => handleNavigate(id)}
+                      >
+                        <span className="vl-settings-nav-icon">
+                          <Icon size={15} />
+                        </span>
+                        <span className="vl-settings-nav-label">{label}</span>
+                      </button>
+                    );
+                  })}
                 </div>
-              )}
-            </nav>
-          )}
+              ))}
+            </div>
+            {onOpenPlugins && (
+              <div className="vl-settings-nav-shortcut-wrap">
+                <button
+                  type="button"
+                  className="vl-settings-nav-cell"
+                  onClick={() => {
+                    onOpenChange(false);
+                    onOpenPlugins();
+                  }}
+                >
+                  <span className="vl-settings-nav-icon">
+                    <Blocks size={15} />
+                  </span>
+                  <span className="vl-settings-nav-label">插件与技能市场</span>
+                </button>
+              </div>
+            )}
+          </nav>
 
           <div className="vl-settings-options" ref={optionsRef}>
             <SettingsView
               inModal
               section={section}
               providersTab={providersTab}
-              loomTab={loomTab}
               loomRequestedDate={loomRequestedDate}
               loomState={loomState}
               loomRefreshSignal={loomRefreshSignal}
-              loomRunningCycle={loomRunningCycle}
               onRefreshLoom={onRefreshLoom}
               onNavigateSection={handleNavigate}
               themePreference={themePreference}

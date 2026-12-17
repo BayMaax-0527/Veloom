@@ -8,12 +8,10 @@ import type { AgentController } from "../app/UseProactiveAgent.js";
 import { formatIpcError } from "../app/ErrorMessages.js";
 import { useVeloomClient } from "../services/VeloomClient.js";
 import { MarkdownView } from "./MarkdownView.js";
-import { VeloAvatar } from "./VeloAvatar.js";
 import { Button } from "../primitives/Button.js";
-import { VeloHeader, stamp } from "./VeloHeader.js";
+import { VeloFace, VeloHeader, stamp } from "./VeloHeader.js";
 import { VeloComposer, attachFiles } from "./VeloComposer.js";
 import { openCard, products, VeloProducts, Risk } from "./VeloProducts.js";
-import type { LoomSettingsSubTab } from "./SettingsLoomSection.js";
 import styles from "./ProactiveAgentView.module.css";
 
 export interface VeloProps {
@@ -26,7 +24,8 @@ export interface VeloProps {
   running: boolean;
   veloAppearance?: VeloAppearanceConfig;
   onUpdateVeloAppearance?: (patch: VeloAppearancePatch) => void;
-  onSettings(tab?: LoomSettingsSubTab): void;
+  scopeRequest?: number;
+  onSettings(tab?: "models" | "sources" | "manage" | "updates" | "records" | "plugins"): void;
   onRun(): Promise<void>;
   onRefresh(): Promise<unknown>;
 }
@@ -129,7 +128,7 @@ function Timeline({ agent, turns }: { agent: AgentController; turns: LiteTurn[] 
   }, [turns, view?.cards]);
   useLayoutEffect(() => {
     const el = host.current;
-    if (!el) return;
+    if (!el || !turns.length) return;
     if (older.current) {
       el.scrollTop = older.current.top + el.scrollHeight - older.current.height;
       older.current = undefined;
@@ -221,6 +220,42 @@ function Timeline({ agent, turns }: { agent: AgentController; turns: LiteTurn[] 
   );
 }
 
+const firstVisitKey = "veloom.velo.firstHintSeen";
+let seenWithoutStorage = false;
+
+function firstVisit() {
+  try {
+    return !seenWithoutStorage && !window.localStorage.getItem(firstVisitKey);
+  } catch {
+    return !seenWithoutStorage;
+  }
+}
+
+function rememberVisit() {
+  try {
+    window.localStorage.setItem(firstVisitKey, "1");
+  } catch {
+    seenWithoutStorage = true;
+  }
+}
+
+function FirstHint() {
+  // Keep the initial decision for this visit, including React's StrictMode effect replay.
+  const [show] = useState(firstVisit);
+  useEffect(() => {
+    if (!show) return;
+    function visible() {
+      if (document.hidden) return;
+      rememberVisit();
+      document.removeEventListener("visibilitychange", visible);
+    }
+    document.addEventListener("visibilitychange", visible);
+    visible();
+    return () => document.removeEventListener("visibilitychange", visible);
+  }, [show]);
+  return show ? <p>启用后，直接告诉我跟进什么、何时汇报。</p> : null;
+}
+
 export function ProactiveAgentView(props: VeloProps) {
   const { agent, snapshot, running, onRun, onRefresh, onSettings, veloAppearance, loadError } = props;
   const client = useVeloomClient();
@@ -231,6 +266,21 @@ export function ProactiveAgentView(props: VeloProps) {
   useEffect(() => client.loom2.onProgress((report) => setLive(report.status === "running")), [client]);
   const busy = live || running || snapshot?.progress?.status === "running";
   const enabled = snapshot?.options.enabled;
+  const returning = !!(
+    enabled ||
+    view?.turns.length ||
+    view?.cards.length ||
+    view?.work.length ||
+    view?.more ||
+    snapshot?.background?.lastScan ||
+    snapshot?.actions.length ||
+    snapshot?.documents.length ||
+    snapshot?.library?.length ||
+    snapshot?.matters?.length
+  );
+  useEffect(() => {
+    if (returning && firstVisit()) rememberVisit();
+  }, [returning]);
   const ready =
     enabled &&
     !snapshot.options.unavailable &&
@@ -240,8 +290,10 @@ export function ProactiveAgentView(props: VeloProps) {
     try {
       if (operation) await client.loom2.core.controlBackground(operation);
       else if (busy) await client.loom2.core.cancel();
-      else if (!enabled) await client.loom2.core.setEnabled(true);
-      else if (!ready) {
+      else if (!enabled) {
+        await client.loom2.core.setEnabled(true);
+        rememberVisit();
+      } else if (!ready) {
         onSettings("sources");
         return;
       } else await onRun();
@@ -283,13 +335,7 @@ export function ProactiveAgentView(props: VeloProps) {
         document.getElementById("agent-input")?.focus();
       }}
     >
-      <VeloHeader
-        {...props}
-        busy={busy}
-        changing={changing}
-        run={update}
-        empty={!!view && !view.turns.length}
-      />
+      <VeloHeader {...props} busy={busy} changing={changing} run={update} empty={!view?.turns.length} />
       {issue && (
         <div role="alert" className={styles.alert}>
           <span>{issue}</span>
@@ -302,7 +348,7 @@ export function ProactiveAgentView(props: VeloProps) {
                 : onSettings("sources")
             }
           >
-            {agent.error || loadError ? "刷新" : "查看设置"}
+            {agent.error || loadError ? "刷新" : "查看视野"}
           </Button>
         </div>
       )}
@@ -314,24 +360,13 @@ export function ProactiveAgentView(props: VeloProps) {
         <Timeline agent={agent} turns={view.turns} />
       ) : (
         <div className={styles.empty}>
-          <VeloAvatar
-            appearance={veloAppearance}
-            state={busy ? "thinking" : "idle"}
-            animated={busy}
-            size={116}
-          />
-          <h2>{!enabled ? "你好，我是 Velo" : ready ? "今天想先了解什么？" : "从你关心的工作开始"}</h2>
-          <p>
-            {!enabled
-              ? "你可以先记一条，或启用 Velo，让我跟进你授权的工作。"
-              : ready
-                ? "有需要你决定的事，我会在这里告诉你。"
-                : "选择我可以读取的资料，随时调整范围。"}
-          </p>
+          <VeloFace {...props} empty busy={busy} />
+          {snapshot && !issue && !returning && !busy && <FirstHint />}
           {snapshot && (!enabled || !ready) && (
             <Button
-              variant="primary"
-              disabled={changing}
+              variant="secondary"
+              size="sm"
+              disabled={changing || busy}
               onClick={() => (enabled ? onSettings("sources") : void update())}
             >
               {enabled ? "选择读取范围" : "启用 Velo"}

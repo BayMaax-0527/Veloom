@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ArrowUpRight, ExternalLink, FolderInput } from "lucide-react";
 import type { QuickInboxDayDetail, QuickInboxDaySummary } from "../../../shared/src/Types.js";
 import { useFloatingToast } from "./FloatingToast.js";
@@ -14,6 +14,8 @@ export function QuickInboxHistoryCard({
   refreshSignal = 0,
   requestedDate,
 }: QuickInboxHistoryCardProps) {
+  const activeDay = useRef<HTMLButtonElement>(null);
+  const [issue, setIssue] = useState("");
   const [days, setDays] = useState<QuickInboxDaySummary[]>([]);
   const [selectedDate, setSelectedDate] = useState<string | null>(requestedDate ?? null);
   const [detail, setDetail] = useState<QuickInboxDayDetail | null>(null);
@@ -26,6 +28,7 @@ export function QuickInboxHistoryCard({
 
   useEffect(() => {
     let active = true;
+    setIssue("");
     void window.veloom.quickInbox
       .listDays(projectId)
       .then((list) => {
@@ -34,18 +37,25 @@ export function QuickInboxHistoryCard({
         setSelectedDate((prev) => (prev && list.some((d) => d.date === prev) ? prev : null));
       })
       .catch(() => {
-        if (active) setDays([]);
+        if (active) {
+          setIssue("无法读取本机记录，请稍后重试。");
+          setDays([]);
+        }
       });
     return () => {
       active = false;
     };
-  }, [projectId, refreshSignal]);
+  }, [projectId, refreshSignal, requestedDate]);
 
   useEffect(() => {
-    if (!selectedDate) {
-      setDetail(null);
-      return;
+    if (days.some((day) => day.date === selectedDate)) {
+      activeDay.current?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
     }
+  }, [days, selectedDate]);
+
+  useEffect(() => {
+    setDetail(null);
+    if (!selectedDate) return;
     let active = true;
     void window.veloom.quickInbox
       .readDay(projectId, selectedDate)
@@ -69,6 +79,8 @@ export function QuickInboxHistoryCard({
       } else {
         toast.error(res.error || "转存失败");
       }
+    } catch {
+      toast.error("转存失败，请重试");
     } finally {
       setBusy(false);
     }
@@ -79,14 +91,14 @@ export function QuickInboxHistoryCard({
   const heading = "# " + detail?.date + " 本地快速收集记录\n\n";
   const body = markdown.startsWith(heading) ? markdown.slice(heading.length) : markdown;
   return (
-    <section className="vl-settings-section">
+    <section className="vl-settings-section vl-loom-embedded">
       <header>
-        <h3>本机记录 · 按天留存</h3>
+        <h3>Velo 本机记录</h3>
       </header>
       <div className="vl-settings-list">
         {days.length === 0 ? (
           <div className="vl-settings-row-empty">
-            还没有记录。在 Velo 输入框选择「记一条」，可以保留文字、截图和文件。
+            {issue || "还没有记录。在 Velo 输入框选择「记一条」，可以保留文字、截图和文件。"}
           </div>
         ) : (
           <div className="vl-inbox-history">
@@ -96,6 +108,7 @@ export function QuickInboxHistoryCard({
                 return (
                   <button
                     key={day.date}
+                    ref={active ? activeDay : undefined}
                     type="button"
                     role="tab"
                     aria-selected={active}
@@ -109,7 +122,7 @@ export function QuickInboxHistoryCard({
               })}
             </div>
 
-            {detail && (
+            {detail && detail.date === selectedDate && (
               <div className="vl-inbox-day-viewer">
                 <div className="vl-inbox-day-viewer-head">
                   <strong>{detail.date} 原件记录</strong>

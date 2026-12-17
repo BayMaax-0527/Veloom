@@ -11,6 +11,7 @@ import {
   hash,
   requireItem,
   type Binding,
+  type Authorization,
 } from "../../../packages/context-loom/src/core/Contracts.js";
 import type { ClearImpact } from "../../../packages/context-loom/src/core/Forget.js";
 import type { MainRuntime } from "./MainRuntime.js";
@@ -40,6 +41,38 @@ export function preserveChoices(previous: CoreOptions, input: CoreSelection, lat
       return mapped?.localOnly ? [] : [{ ...r, source: mapped?.source ?? r.source }];
     });
   return next;
+}
+
+export function checkRetainedSources(existing: Authorization, before: Access, input: CoreSelection) {
+  const retained = (ids: string[], old: string[], available: string[]) =>
+    ids.every((id) => !old.includes(id) || available.includes(id));
+  const prior = existing.selection;
+  const visible = before.options.selection;
+  check(
+    hash(existing.bindings) === hash(before.auth.bindings) ||
+      (retained(input.projectIds, prior.projectIds, visible.projectIds) &&
+        retained(input.mailIds, prior.mailIds, visible.mailIds) &&
+        retained(input.calendarIds ?? [], prior.calendarIds ?? [], visible.calendarIds ?? []) &&
+        retained(input.chatIds ?? [], prior.chatIds ?? [], visible.chatIds ?? [])),
+    "来源身份已经变化，请重新打开设置并核实要保留的来源"
+  );
+}
+
+// A timing or profile edit cannot authorize a different model to read in the background.
+export function reviewAutomation(before: Access, next: Access, approvedPlan?: string) {
+  const review = before.options.automationReview;
+  if (approvedPlan !== undefined) {
+    check(
+      review === approvedPlan &&
+        next.auth.engine === approvedPlan &&
+        !before.options.scopeIssue &&
+        !next.options.unavailable &&
+        hash(before.options.selection) === hash(next.options.selection),
+      "模型或视野已变化，请重新核对"
+    );
+  } else if (review && next.auth.automaticEngine) {
+    next.auth.automaticEngine = before.auth.automaticEngine;
+  }
 }
 
 export function approvedTool(grant: ConnectorReadGrant) {

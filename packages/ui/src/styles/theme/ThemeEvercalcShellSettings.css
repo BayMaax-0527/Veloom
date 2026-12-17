@@ -143,11 +143,6 @@
   animation: vl-modal-fade 180ms var(--vl-ease);
 }
 
-.vl-settings-panel[data-velo] {
-  grid-template-areas: "header" "options";
-  grid-template-columns: minmax(0, 1fr);
-  width: min(800px, 92vw);
-}
 .vl-settings-panel:focus {
   outline: none;
 }

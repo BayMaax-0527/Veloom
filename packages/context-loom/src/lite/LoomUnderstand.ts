@@ -97,6 +97,7 @@ export function makeContext(
   return {
     domain,
     now: io.now,
+    digestTime: io.digestTime,
     pending,
     os: [...pending, ...context],
     works: chosen,
@@ -155,7 +156,7 @@ export async function evaluate(
           "workOps" in result ||
           "lookup" in result ||
           "alert" in result ||
-          (additional && "answer" in result)),
+          (additional && ("answer" in result || "setting" in result))),
       "模型没有返回判断，原件保留待处理"
     );
     const checked = decisions.safeParse(result);

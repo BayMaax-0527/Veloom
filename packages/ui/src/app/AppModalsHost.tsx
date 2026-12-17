@@ -43,7 +43,7 @@ export function AppModalsHost({ app }: { app: AppState }) {
     settingsSection,
     setSettingsSection,
     settingsProvidersTab,
-    settingsLoomTab,
+    requestScope,
     settingsLoomDate,
     setSettingsLoomDate,
     navigateSettings,
@@ -140,8 +140,8 @@ export function AppModalsHost({ app }: { app: AppState }) {
       {
         id: "open-settings-providers",
         label: "打开设置：模型服务（ACP / API）",
-        subtitle: "管理本机 CLI 引擎授权与直连大模型 API 通道",
-        keywords: "provider engine model cli acp api key 模型 服务 引擎 接口",
+        subtitle: "调整 Velo 初筛与整理模型，管理 CLI 引擎与直连 API",
+        keywords: "provider engine model cli acp api key 模型 服务 引擎 接口 Velo 初筛 整理",
         icon: "settings",
         group: "快捷动作",
         onRun: () => openSettings("providers"),
@@ -157,12 +157,14 @@ export function AppModalsHost({ app }: { app: AppState }) {
       },
       {
         id: "open-settings-loom",
-        label: "打开 Velo 设置",
-        subtitle: "配置脉络整理模型、身份规则、授权读取范围、更新与提醒",
-        keywords: "loom sources scope automation reminder 脉络 来源 范围 提醒",
+        label: "打开 Velo 视野",
+        subtitle: "查看或调整读取范围、身份和自动更新",
+        keywords: "velo loom sources scope automation 脉络 设置 来源 范围",
         icon: "settings",
         group: "快捷动作",
-        onRun: () => openSettings("loom"),
+        onRun: async () => {
+          if (await nav.setNavTab("loom")) requestScope((value) => value + 1);
+        },
       },
     ];
 
@@ -221,6 +223,7 @@ export function AppModalsHost({ app }: { app: AppState }) {
     nav.openPluginHome,
     nav.selectProject,
     nav.setNavTab,
+    requestScope,
     openSettings,
     prefs,
     projects,
@@ -402,11 +405,9 @@ export function AppModalsHost({ app }: { app: AppState }) {
         section={settingsSection}
         onChangeSection={setSettingsSection}
         providersTab={settingsProvidersTab}
-        loomTab={settingsLoomTab}
         loomRequestedDate={settingsLoomDate}
         loomState={loom.loom2Snapshot}
         loomRefreshSignal={loom.loom2RefreshSignal}
-        loomRunningCycle={loom.loom2RunningCycle}
         onRefreshLoom={async () => {
           await loom.refreshLoom2State(activeProjectId);
           loom.setLoom2RefreshSignal((n) => n + 1);

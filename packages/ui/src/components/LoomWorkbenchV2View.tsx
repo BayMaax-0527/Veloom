@@ -26,7 +26,7 @@ import { unavailableDocument } from "./CoreDocumentAccess.js";
 import { buildLoomCatalog, findDocuments, type LoomCatalog } from "./LoomCatalog.js";
 import { DocumentList, MatterDetail, MatterHistory, MatterList } from "./LoomCatalogViews.js";
 import { LoomReadingSheet } from "./LoomReadingSheet.js";
-import type { LoomSettingsSubTab } from "./SettingsLoomSection.js";
+type LoomSettingsSubTab = "sources" | "records";
 
 export { LoomSidebarV2 };
 export type { LoomDocCategoryFilter, LoomSidebarV2Props, LoomWorkspaceSnapshot };

@@ -448,6 +448,7 @@ export function deliveryMaterial(
   let pluginDispatch: PluginDispatchTarget | undefined;
   let patch: FileTarget | undefined;
   if (p.kind === "draft") {
+    check(!auth.selection.blockOutbound, "Velo 外发已在权限与安全中禁用，草稿已保留。");
     if ((binding.category === "cli" || binding.category === "mcp") && target.dispatch) {
       const d = target.dispatch;
       check(safeLine(d.pluginId) && safeLine(d.actionName), "插件外发目标或动作声明不完整");

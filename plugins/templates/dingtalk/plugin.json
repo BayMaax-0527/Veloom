@@ -2,7 +2,7 @@
   "id": "veloom.connector.dingtalk",
   "name": "钉钉连接器（dws）",
   "version": "0.3.0",
-  "description": "在对话中通过本机钉钉 CLI（dws）按权限查询待办、AI 听记与指定群消息。脉络默认不采集。请在脉络设置中核实并勾选账户和只读工具，保存后才允许读取。",
+  "description": "在对话中通过本机钉钉 CLI（dws）按权限查询待办、AI 听记与指定群消息。脉络默认不采集。请在「Velo → 视野」中核实并勾选账户和只读工具，保存后才允许读取。",
   "category": "connector",
   "defaultEnabled": false,
   "settings": {
@@ -21,7 +21,7 @@
       "label": "群聊 ID（可选）",
       "kind": "text",
       "placeholder": "openConversationId",
-      "description": "填写群 ID 不会开启采集。要让脉络读取这个群，请在脉络设置中检查并勾选对应来源。"
+      "description": "填写群 ID 不会开启采集。要让脉络读取这个群，请在「Velo → 视野」中检查并勾选对应来源。"
     }
   ],
   "cli": {

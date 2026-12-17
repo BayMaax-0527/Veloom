@@ -20,7 +20,7 @@ const STEP_COPY = {
   },
   3: {
     title: "完善个人脉络身份卡（可选）",
-    desc: "个人脉络可整理你选择的工作区文本、邮件和速记。你可以随时在脉络中调整读取范围。",
+    desc: "个人脉络可整理你选择的工作区文本、邮件和速记。你可以随时在「Velo → 视野」调整读取范围。",
   },
 } as const;
 
@@ -126,6 +126,7 @@ export function OnboardingWizard({
             targetOptions = refreshed.options;
             if (current === generation.current) setLoaded(targetOptions);
           }
+          if (targetOptions.scopeIssue) throw new Error("部分来源已变化，请在 Velo 视野中核对后再调整。");
           const { selection } = targetOptions;
           const ids = (previous: string[], include: boolean) =>
             !activeProject
@@ -138,6 +139,9 @@ export function OnboardingWizard({
               role: form.role,
               rules: form.rules,
               projectIds: ids(selection.projectIds, Boolean(activeProject) && includeWorkspaceInLoom),
+              officeProjectIds: selection.officeProjectIds?.filter(
+                (id) => id !== activeProject?.id || includeWorkspaceInLoom
+              ),
               personalProjectIds: ids(
                 selection.personalProjectIds ?? [],
                 Boolean(activeProject) && includeWorkspaceInLoom && workspaceDomain === "personal"

@@ -15,7 +15,7 @@ const cssHooks = registerHooks({
       : next(specifier, context);
   },
 });
-const { SettingsLoomSection } = await import("../packages/ui/src/components/SettingsLoomSection.js").finally(
+const { CoreSettingsModels } = await import("../packages/ui/src/components/CoreSettingsModels.js").finally(
   () => cssHooks.deregister()
 );
 
@@ -206,14 +206,10 @@ test("T7 other instances and unused model lists do not interrupt an active run. 
 
 function controls(providers: ProviderInfo[]) {
   const html = renderToStaticMarkup(
-    createElement(SettingsLoomSection, {
-      initialTab: "models",
-      loomState: null,
-      refreshSignal: 0,
+    createElement(CoreSettingsModels, {
       preferences: { ...preferred, ...explicit, loomBackgroundModelId: "custom" },
       providers,
       onNotice() {},
-      async onRefreshLoom() {},
       async onUpdatePreferences() {},
     })
   );

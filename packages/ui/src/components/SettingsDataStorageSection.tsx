@@ -17,8 +17,12 @@ import type {
   ProjectRecord,
   StorageBreakdownResult,
 } from "../../../shared/src/Types.js";
+import { GLOBAL_LOOM_ID } from "../../../shared/src/LoomTypes.js";
+import { QuickInboxHistoryCard } from "./QuickInboxHistoryCard.js";
 
 interface SettingsDataStorageSectionProps {
+  requestedDate?: string;
+  refreshSignal?: number;
   preferences: AppPreferences;
   onUpdatePreferences: (patch: AppPreferencesPatch) => Promise<AppPreferences | void>;
   project: ProjectRecord | null;
@@ -38,6 +42,8 @@ export function SettingsDataStorageSection({
   preferences,
   onUpdatePreferences,
   project,
+  requestedDate,
+  refreshSignal,
   onPickProject,
   onNotice,
 }: SettingsDataStorageSectionProps) {
@@ -112,7 +118,7 @@ export function SettingsDataStorageSection({
   const segments = storage
     ? [
         { label: "对话与账本数据库", bytes: storage.databaseBytes, color: "var(--vl-cat-1)" },
-        { label: "个人脉络与Velo 记录", bytes: storage.loomBytes, color: "var(--vl-cat-2)" },
+        { label: "个人脉络与 Velo 记录", bytes: storage.loomBytes, color: "var(--vl-cat-2)" },
         { label: "草稿与运行缓存", bytes: storage.cacheAndDraftsBytes, color: "var(--vl-cat-3)" },
         { label: "本地自动备份", bytes: storage.backupsBytes, color: "var(--vl-cat-4)" },
       ]
@@ -124,6 +130,12 @@ export function SettingsDataStorageSection({
         <h2>数据与存储</h2>
         <p>查看本地数据空间占用、清理过期运行缓存、配置定时脱敏备份或导出诊断报告。</p>
       </header>
+
+      <QuickInboxHistoryCard
+        projectId={GLOBAL_LOOM_ID}
+        requestedDate={requestedDate}
+        refreshSignal={refreshSignal}
+      />
 
       <section className="vl-settings-section">
         <header>
@@ -385,7 +397,7 @@ export function SettingsDataStorageSection({
                       if (res.ok) void refreshStorage();
                       onNotice?.(
                         res.ok
-                          ? `已从备份恢复 ${res.restoredFiles ?? 0} 个文件。${res.notice ?? "界面状态已自动刷新；如使用直连 API 模型，请前往「模型与引擎」补齐密钥。"}`
+                          ? `已从备份恢复 ${res.restoredFiles ?? 0} 个文件。${res.notice ?? "界面状态已自动刷新；如使用直连 API 模型，请前往「模型服务」补齐密钥。"}`
                           : res.error || "恢复失败"
                       );
                     })

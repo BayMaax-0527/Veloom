@@ -1,4 +1,5 @@
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { automationConfigured } from "../../../packages/context-loom/src/core/Pulse.js";
 import { lookupLimit } from "../../../packages/context-loom/src/core/Lookback.js";
 import { reviewOriginal } from "./CoreLookback.js";
 import { randomUUID } from "node:crypto";
@@ -29,6 +30,7 @@ import { mailBinding, readMailbox } from "./CoreMail.js";
 import { visionRequest, visionText } from "./CoreCaptureVision.js";
 import { coreEngineCompletion } from "./CoreModel.js";
 import { runCoreAcpCompletion } from "./CoreAcpModel.js";
+import { coreProvider } from "./CoreProvider.js";
 import { planReaders, sameReaders, selectedReader } from "./CoreRoutes.js";
 import { chatBinding, readChat } from "./CoreChatSource.js";
 import { calendarBinding, readCalendar } from "./CoreCalendar.js";
@@ -165,7 +167,8 @@ export async function findAccess(
     .map(({ id, name, path }) => ({ id, name, path }));
   const mail = accounts
     .filter((a) => mailEnabled && a.enabled)
-    .map(({ id, name, email, hasPassword }) => ({
+    .map(({ id, name, email, hasPassword, domainScope }) => ({
+      domain: domainScope ?? "work",
       id,
       name,
       email,
@@ -321,7 +324,7 @@ export async function findAccess(
   const { provider, profile, model, thoughtLevel, light } = routes.primary;
   const automation = requested.automation;
   const automaticEngine = explicit
-    ? automation && (automation.events || automation.cadence !== "manual" || automation.notifications)
+    ? automationConfigured(automation)
       ? routes.engine
       : undefined
     : previous?.automaticEngine;
@@ -386,6 +389,8 @@ export async function findAccess(
       }),
   ];
   const chatInstances = observeChatInstances(rt, profiles).ids;
+  const reader =
+    light ?? (prefs.loomLightProviderId ? coreProvider(prefs, profiles, acpProviders).light : undefined);
   const options: CoreOptions = {
     chatInstances,
     enabled,
@@ -398,12 +403,18 @@ export async function findAccess(
     connectors: discovery.options,
     sources,
     engines,
+    thoughtLevel,
+    lightThoughtLevel: light?.thoughtLevel,
     lightModel: light?.model,
     lightProvider: light?.provider,
+    ...(reader?.provider ? { defaultReader: { provider: reader.provider, model: reader.model } } : {}),
     selection: selected,
     revision,
     unavailable,
     scopeIssue,
+    ...(previous && automationConfigured(automation) && previous.automaticEngine !== routes.engine
+      ? { automationReview: routes.engine }
+      : {}),
     ...(suggestedIdentity ? { suggestedIdentity } : {}),
   };
   return { options, auth, enabled, missing, profile, provider, thoughtLevel, routes, excludedRoot };

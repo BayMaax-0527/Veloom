@@ -6,6 +6,7 @@
     background: transparent;
   }
   .shell {
+    --vl-corner-shape: round;
     height: 100vh;
     width: 100%;
     display: flex;
@@ -21,18 +22,29 @@
     width: 100%;
     max-height: 100%;
     background: var(--vl-bg);
-    border-radius: var(--vl-radius-panel);
-    box-shadow: var(--vl-elevation-prominent);
-    border: var(--vl-border-width) solid var(--vl-float-stroke);
+    border-radius: var(--vl-radius-xl);
+    box-shadow:
+      0 0 0 1px var(--vl-border-l1),
+      0 4px 12px var(--vl-shadow-prominent-a),
+      0 8px 24px var(--vl-shadow-prominent-b);
     overflow: hidden;
+  }
+  .shell :global(.lucide) {
+    stroke-width: 1.75;
   }
   .dialog header {
     display: flex;
     align-items: center;
     gap: 4px;
-    font-size: var(--vl-text-md);
-    padding: 8px 20px 0 12px;
+    font-size: var(--vl-text-sm);
+    margin: 8px 12px 0;
+    min-height: 32px;
+    flex: none;
     -webkit-app-region: drag;
+  }
+  .dialog header small {
+    font-size: var(--vl-text-xs);
+    color: var(--vl-ink-2);
   }
   .dialog header button {
     margin-left: auto;
@@ -55,6 +67,7 @@
     margin-bottom: 8px;
   }
   .dialog footer {
+    padding: 8px 12px 12px;
     max-height: 200px;
     overflow: auto;
   }

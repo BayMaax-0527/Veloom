@@ -80,10 +80,19 @@ function renderSilhouette(species: VeloSpeciesId) {
   }
 }
 
-/**
- * Monochrome 24x24 optical-grid companion icon for Velo's sidebar and compact chrome.
- * Matches Lucide's 1.75 stroke weight at 16px while syncing live with the user's chosen spirit species.
- */
+// Center each silhouette in the same optical footprint as the adjacent Lucide icons.
+// The SVG still occupies a 16px column. Compensate stroke weight for the tighter viewBox.
+const opticalBounds: Record<VeloSpeciesId, [cx: number, cy: number, side: number]> = {
+  miu: [12, 12.7, 19.2],
+  puff: [12, 11.8, 21],
+  koko: [12, 12.5, 19.2],
+  pip: [12, 12.2, 19.6],
+  nori: [12.1, 12.6, 20.4],
+  mori: [12, 12.4, 19.6],
+  bloop: [12, 12.8, 19.2],
+  foxy: [12.7, 12.5, 19.6],
+};
+
 export function VeloNavIcon({
   species,
   iconStyle,
@@ -95,6 +104,7 @@ export function VeloNavIcon({
   const resolvedSpecies = species ?? appearance?.species ?? DEFAULT_VELO_APPEARANCE.species;
   const resolvedIconStyle = iconStyle ?? appearance?.iconStyle ?? DEFAULT_VELO_APPEARANCE.iconStyle;
   const meta = getVeloSpeciesMeta(resolvedSpecies);
+  const [x, y, side] = opticalBounds[meta.id];
   const cx = meta.iconEyeCx ?? 12;
   const ey = meta.iconEyeY;
 
@@ -103,10 +113,10 @@ export function VeloNavIcon({
       xmlns="http://www.w3.org/2000/svg"
       width={size}
       height={size}
-      viewBox="0 0 24 24"
+      viewBox={`${x - side / 2} ${y - side / 2} ${side} ${side}`}
       fill="none"
       stroke="currentColor"
-      strokeWidth={strokeWidth}
+      strokeWidth={(strokeWidth * side) / 24}
       strokeLinecap="round"
       strokeLinejoin="round"
       className={className}

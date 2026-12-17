@@ -193,6 +193,7 @@ export function sameScope(a: CoreSelection, b: CoreSelection) {
       name: form.name,
       role: form.role,
       rules: form.rules,
+      blockOutbound: !!form.blockOutbound,
       captures: form.captures,
       captureAttachments: form.captures ? form.captureAttachments : undefined,
       automation: { ...manualOnly, ...form.automation },

@@ -22,6 +22,7 @@ export interface LiteIO {
   lookup?: (ids: string[]) => Promise<Array<{ originalId: string; text?: string; gap?: string }>>;
   review?: boolean;
   quiet?: boolean;
+  digestTime?: string;
   signal?: AbortSignal;
   /** Limit a source retry to the selected inputs. It never grants additional read rights. */
   focus?: string[];

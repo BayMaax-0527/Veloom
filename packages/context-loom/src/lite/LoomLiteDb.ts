@@ -121,6 +121,8 @@ export class LoomLiteDb {
       );
       this.tx(() => {
         this.db.exec(liteSchema);
+        if (!this.db.prepare("SELECT 1 FROM pragma_table_info('agent_turns') WHERE name='desktop_at'").get())
+          this.db.exec("ALTER TABLE agent_turns ADD COLUMN desktop_at INTEGER");
         this.db.exec(
           "INSERT INTO originals_fts(originals_fts,rank) VALUES('secure-delete',1); INSERT INTO facts_fts(facts_fts,rank) VALUES('secure-delete',1);"
         );

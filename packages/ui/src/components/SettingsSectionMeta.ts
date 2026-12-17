@@ -1,21 +1,11 @@
 export type SettingsSection =
-  | "general"
-  | "providers"
-  | "chat"
-  | "loom"
-  | "speech"
-  | "security"
-  | "notifications"
-  | "network"
-  | "data"
-  | "usage";
+  "general" | "providers" | "chat" | "speech" | "security" | "notifications" | "network" | "data" | "usage";
 
 export function normalizeSettingsSection(raw?: string | null): SettingsSection {
-  if (raw === "engines" || raw === "providers") return "providers";
+  if (raw === "loom" || raw === "engines" || raw === "providers") return "providers";
   if (raw === "agent" || raw === "chat") return "chat";
   if (
     raw === "general" ||
-    raw === "loom" ||
     raw === "speech" ||
     raw === "security" ||
     raw === "notifications" ||

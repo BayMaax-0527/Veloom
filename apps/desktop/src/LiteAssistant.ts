@@ -11,7 +11,7 @@ import {
   parseCommand,
   updateWork,
 } from "@veloom/context-loom/lite/LoomConversation";
-import { dueWork, nextWake } from "@veloom/context-loom/lite/LoomSchedule";
+import { dueWork, nextWake, publishDigest, reserveBanner } from "@veloom/context-loom/lite/LoomSchedule";
 import { viewLoom, visibleWork } from "@veloom/context-loom/lite/LoomView";
 import { getWork, steps, saveSteps, refsOf, permitted, type Work } from "@veloom/context-loom/lite/LoomWork";
 import { base, command, type TaskOperation } from "@veloom/context-loom/core/Tasks";
@@ -43,6 +43,7 @@ import {
   syncLiteSources,
 } from "./LiteSources.js";
 import { readLiteFile, verifyLitePlan } from "./LiteFile.js";
+import { VeloSettings } from "./VeloSettings.js";
 import type { AppliedProduct } from "./ActionDelivery.js";
 
 function action(w: Work): LoomActionItem {
@@ -65,6 +66,7 @@ function action(w: Work): LoomActionItem {
 }
 export class LiteAssistant {
   readonly store: LoomLiteDb;
+  private readonly settings: VeloSettings;
   progress?: CoreProgress;
   private readonly foreground = new Set<ReadSession>();
   private retryAfter = 0;
@@ -74,6 +76,7 @@ export class LiteAssistant {
     private readonly access: () => Promise<Access>,
     private readonly notify: (reason: string) => void
   ) {
+    this.settings = new VeloSettings(rt);
     this.store = new LoomLiteDb(join(rt.dataDir, "loom-core", "loom-lite.sqlite"));
   }
   async open(worker: CoreWorkerClient) {
@@ -215,6 +218,7 @@ export class LiteAssistant {
       rules: sel.rules,
       signal,
       quiet: isWithinQuietHours(this.rt.cachedPreferences.quietHours),
+      digestTime: sel.automation?.digestTime,
       onChange: () => this.notify("progress"),
       readFile: (id) => readLiteFile(access, this.store.db, id),
       verifyPlan: (p) => verifyLitePlan(access, this.store.db, p),
@@ -277,7 +281,7 @@ export class LiteAssistant {
       },
     };
   }
-  async command(raw: LiteRequest) {
+  async command(raw: LiteRequest, popup = false) {
     const r = parseCommand(raw);
     const access = await this.access();
     const { store } = this;
@@ -318,7 +322,12 @@ export class LiteAssistant {
         try {
           const io = this.io(session);
           if (r.op === "chat") {
-            const replyId = await chat(store, io, r, !!access.options.unavailable);
+            let changed = false;
+            const replyId = await chat(store, io, r, !!access.options.unavailable, (action) => {
+              changed = action.op !== "inspect" && !popup;
+              return this.settings.handle(action, access.options, r.domain ?? "work", r.text, popup);
+            });
+            if (changed) syncLiteSources(store, await this.access());
             return { ...viewLoom(store.db, access.enabled), replyId };
           } else await actOnCard(store, r, io);
         } finally {
@@ -341,13 +350,45 @@ export class LiteAssistant {
       this.foreground.delete(session);
     }
   }
-  due() {
+  private banner(created: number, digest = false) {
+    if (this.rt.isQuitting || isWithinQuietHours(this.rt.cachedPreferences.quietHours)) return;
+    const release = reserveBanner(this.store, created, Date.now());
+    if (!release) return;
+    const count = this.store.db
+      .prepare("SELECT count(*) n FROM agent_turns WHERE role='assistant_proactive' AND created_at=?")
+      .get(created)?.n;
+    showDesktopNotification(
+      "Velo",
+      (digest ? "今日汇总" : "有新进展") + " · " + count + " 条汇报，点击查看",
+      this.rt.openBrief,
+      release
+    );
+  }
+  digest(access: Access, at: number) {
+    const settings = access.auth.selection.automation;
+    if (
+      !access.enabled ||
+      !settings?.digestTime ||
+      this.rt.isQuitting ||
+      isWithinQuietHours(this.rt.cachedPreferences.quietHours)
+    )
+      return false;
+    syncLiteSources(this.store, access);
     const now = Date.now();
-    if (nextWake(this.store.db) > now) return;
-    if (this.retryAfter > now && !dueWork(this.store.db, now).length) return;
+    if (publishDigest(this.store, at, now, settings.digestTime)) {
+      this.notify("digest");
+      if (settings.notifications) this.banner(now, true);
+    }
+    return true;
+  }
+  due(digestTime?: string) {
+    const now = Date.now();
+    if (nextWake(this.store.db, digestTime) > now) return;
+    const due = dueWork(this.store.db, now, digestTime);
+    if (this.retryAfter > now && !due.length) return;
     const targets = new Set<string>();
     const find = this.store.db.prepare("SELECT source_id FROM originals WHERE original_id=?");
-    for (const w of dueWork(this.store.db, now)) {
+    for (const w of due) {
       const s = steps(w);
       if (!s.condition || (s.checkAt ?? Infinity) > now) continue;
       for (const r of refsOf(w)) {
@@ -417,12 +458,13 @@ export class LiteAssistant {
       if (response.issues.length) this.retryAfter = Date.now() + 1800000;
       if (
         response.published &&
+        !io.digestTime &&
         !io.quiet &&
         access.auth.selection.automation?.notifications &&
         trigger !== "manual" &&
         trigger !== "retry"
       ) {
-        showDesktopNotification("智能体", "有新的工作进展，点击查看", this.rt.openBrief, () => {});
+        this.banner(io.now);
       }
       if (Date.now() - this.lastPrune >= 86400000) {
         this.store.prune();

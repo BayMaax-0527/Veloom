@@ -23,9 +23,11 @@ import {
 } from "../packages/ui/src/components/CoreSettingsScope.js";
 import { CoreSettingsSources, inspectedGrants } from "../packages/ui/src/components/CoreSettingsSources.js";
 import {
-  CoreSettingsAutomation,
-  CoreSettingsManage,
-} from "../packages/ui/src/components/CoreSettingsManage.js";
+  VeloBackground,
+  VeloReminders,
+  type VeloSettings,
+} from "../packages/ui/src/components/SettingsVeloControls.js";
+import { SettingsVeloReaders } from "../packages/ui/src/components/SettingsVeloReaders.js";
 import { CoreSettingsModels, modelChoice } from "../packages/ui/src/components/CoreSettingsModels.js";
 
 const hooks = registerHooks({
@@ -35,9 +37,10 @@ const hooks = registerHooks({
       : next(specifier, context);
   },
 });
-const { SettingsLoomSection } = await import("../packages/ui/src/components/SettingsLoomSection.js").finally(
-  () => hooks.deregister()
-);
+const [{ VeloCadence, VeloSourceActions }, { useVeloChanges }] = await Promise.all([
+  import("../packages/ui/src/components/VeloScopeDetails.js"),
+  import("../packages/ui/src/components/VeloScope.js"),
+]).finally(() => hooks.deregister());
 
 const form: CoreSelection = {
   name: "演示",
@@ -130,7 +133,7 @@ const props = { options, form: configured, patch() {} };
 type Control = ReactElement<{
   children?: ReactNode;
   "aria-label"?: string;
-  clear?(item: SourceOption): Promise<void>;
+  onCheckedChange?(value: boolean): void;
   onClick?(): Promise<void>;
   onChange?(e: { target: { checked?: boolean; value?: string } }): void;
 }>;
@@ -284,7 +287,7 @@ test("C connector discovery is foreground-only, rejects mismatched instances, an
 
 test("C scheduling, independent process and desktop reminders are separate choices, all off before opt-in", () => {
   let patch: Partial<CoreSelection> = {};
-  const node = CoreSettingsAutomation({
+  const node = VeloCadence({
     ...props,
     form,
     patch: (value) => {
@@ -294,17 +297,35 @@ test("C scheduling, independent process and desktop reminders are separate choic
   const html = renderToStaticMarkup(node);
   assert.doesNotMatch(html, /\schecked=|aria-checked="true"/);
   assert.match(html, /value="manual" selected/);
-  assert.match(html, /开机自动启动需在/);
-  assert.match(html, /设置 → 常规/);
-  const inputs = elements(node).filter((i) => i.type === "input");
-  for (const [index, field] of ["events", "independent", "notifications"].entries()) {
-    inputs[index].props.onChange!({ target: { checked: true } });
+  const velo: VeloSettings = {
+    options: { ...options, selection: form },
+    saving: false,
+    refresh: async () => {},
+    save: async (value) => {
+      patch = value;
+      return true;
+    },
+  };
+  const background = VeloBackground({ velo });
+  const reminders = VeloReminders({ velo });
+  assert.match(renderToStaticMarkup(background), /退出 Veloom 后继续运行 Velo.*开机自动启动需另行开启/);
+  assert.doesNotMatch(
+    renderToStaticMarkup(background) + renderToStaticMarkup(reminders),
+    /aria-checked="true"/
+  );
+  elements(node).find((e) => e.type === "input")!.props.onChange!({ target: { checked: true } });
+  assert.deepEqual(patch, { automation: { ...manualOnly, events: true } });
+  for (const [control, field] of [
+    [background, "independent"],
+    [reminders, "notifications"],
+  ] as const) {
+    elements(control).find((e) => e.props.onCheckedChange)!.props.onCheckedChange!(true);
     assert.deepEqual(patch, { automation: { ...manualOnly, [field]: true } });
   }
   elements(node).find((i) => i.type === "select")!.props.onChange!({ target: { value: "weekly" } });
   assert.deepEqual(patch, { automation: { ...manualOnly, cadence: "weekly" } });
   const active = renderToStaticMarkup(
-    createElement(CoreSettingsAutomation, {
+    createElement(VeloCadence, {
       ...props,
       form: { ...form, ...patch },
       status: {
@@ -340,58 +361,65 @@ test("D saved sources link one mailbox's inbox and sent. Pending edits gate clea
   const switched = selectReader(configured, "inbox", { provider: "api:test", model: "two" });
   assert.deepEqual(switched.readers, [{ source: "inbox", provider: "api:test", model: "two" }]);
   assert.deepEqual(selectReader(configured, "inbox").readers, []);
-  const html = renderToStaticMarkup(createElement(CoreSettingsManage, { ...props, dirty: true, clear() {} }));
+  const html = groups
+    .map((group) =>
+      renderToStaticMarkup(
+        createElement(VeloSourceActions, { ...props, group, disabled: true, async clear() {} })
+      )
+    )
+    .join("");
   assert.equal(html.match(/清除 .*? 的脉络数据"/g)?.length, 4);
   assert.match(html, /收件箱和已发送/);
-  assert.match(html, /请先保存范围/);
+  assert.equal(html.match(/清除 .*? 的脉络数据" disabled/g)?.length, 4);
   assert.match(html, /清除 主邮箱 · a@sample.invalid 的脉络数据" disabled/);
-  assert.doesNotMatch(html, /家庭的初筛模型/);
+  const readers = renderToStaticMarkup(
+    createElement(SettingsVeloReaders, {
+      velo: { options, saving: false, save: async () => false, refresh: async () => {} },
+    })
+  );
+  assert.match(readers, /主邮箱 · a@sample.invalid · 收件箱的初筛模型/);
+  assert.match(readers, /主邮箱 · a@sample.invalid · 已发送/);
+  assert.doesNotMatch(readers, /家庭|<details/);
 });
 
-test("D embedded loom settings flushes edits before sending clear to the host and preserves state on a cancelled confirmation", async (t) => {
+test("D Velo scope flushes edits before sending clear to the host and preserves state on a cancelled confirmation", async (t) => {
   const cleared: unknown[] = [];
   let accept = false,
-    refreshed = 0,
-    committed = 0;
+    refreshed = 0;
   host(t, {
     clearSource: async (...args: unknown[]) => {
       cleared.push(args);
       return { cleared: accept, matters: 0 };
     },
   });
-  const ui = capture(() =>
-    SettingsLoomSection({
-      loomState: { options, documents: [], actions: [], coverage: [] },
-      initialTab: "manage",
-      refreshSignal: 1,
-      providers: [],
-      preferences: DEFAULT_APP_PREFERENCES,
-      onNotice() {},
-      async onUpdatePreferences() {},
-      onRefreshLoom: async () => {
-        refreshed++;
-      },
-      onCommitted: () => {
-        committed++;
-      },
-    })
-  );
-  const clear = ui.find((e) => e.type === CoreSettingsManage)!.props.clear!;
+  let changes!: ReturnType<typeof useVeloChanges>;
+  const view = capture(() => {
+    changes = useVeloChanges(async () => {
+      refreshed++;
+    });
+    return createElement(VeloSourceActions, {
+      ...props,
+      group: [inbox, sent],
+      disabled: changes.saving,
+      clear: (item) => changes.clear(options, item),
+    });
+  });
+  const clear = renderChild(view[0]).find(
+    (node) => node.props["aria-label"] === "清除 主邮箱 · a@sample.invalid 的脉络数据"
+  )!.props.onClick!;
   const unsubscribe = registerAutoSaveFlush(async () => false, "loom");
   try {
-    await clear(inbox);
+    await clear();
   } finally {
     unsubscribe();
   }
   assert.deepEqual(cleared, []);
-  await clear(inbox);
+  await clear();
   assert.deepEqual(cleared, [[inbox.source, 7]]);
-  assert.equal(committed, 0);
   assert.equal(refreshed, 0);
   accept = true;
-  await Promise.all([clear(inbox), clear(inbox)]);
+  await Promise.all([clear(), clear()]);
   assert.equal(cleared.length, 2, "one confirmation per user gesture");
-  assert.equal(committed, 1);
   assert.equal(refreshed, 1);
 });
 
@@ -421,7 +449,6 @@ test("C primary and optional screening choices never leak effort across engines,
         loomLightModelId: "custom",
         loomLightThoughtLevel: "low",
       },
-      defaultConfig: null,
       providers: [
         {
           id: "codex",
@@ -452,6 +479,7 @@ test("C source edits use a single pinned revision, keep a matching source assign
   const updates: Array<{ form: CoreSelection; revision: number }> = [];
   let committed = false;
   host(t, {
+    overview: async () => ({ options }),
     configure: async (form: CoreSelection, revision: number) => {
       updates.push({ form, revision });
     },
@@ -460,23 +488,14 @@ test("C source edits use a single pinned revision, keep a matching source assign
     ...configured,
     readers: [...configured.readers!, { source: calendar.source, provider: "api:other", model: "hidden" }],
   };
-  const panel = capture(() =>
-    SettingsLoomSection({
-      loomState: { options: { ...options, selection: field }, documents: [], actions: [], coverage: [] },
-      initialTab: "sources",
-      refreshSignal: 0,
-      providers: [],
-      preferences: DEFAULT_APP_PREFERENCES,
-      onNotice() {},
-      async onUpdatePreferences() {},
-      onRefreshLoom: async () => {},
-      onCommitted: () => {
-        committed = true;
-      },
-    })
-  );
-  const button = panel.find((node) => node.type === "button" && node.props.children === "保存范围")!;
-  await Promise.all([button.props.onClick!(), button.props.onClick!()]);
+  let changes!: ReturnType<typeof useVeloChanges>;
+  capture(() => {
+    changes = useVeloChanges(async () => {
+      committed = true;
+    });
+    return createElement(VeloCadence, props);
+  });
+  await Promise.all([changes.save(options, field), changes.save(options, field)]);
   assert.equal(updates.length, 1);
   assert.equal(updates[0].revision, options.revision);
   assert.ok(sameScope(updates[0].form, configured));

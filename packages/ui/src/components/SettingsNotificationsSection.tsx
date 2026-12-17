@@ -1,18 +1,18 @@
 import * as Switch from "@radix-ui/react-switch";
-import { ArrowUpRight } from "lucide-react";
+import { VeloReminders, type VeloSettings } from "./SettingsVeloControls.js";
 import type { AppPreferences, AppPreferencesPatch } from "../../../shared/src/Types.js";
 import { TimePickerPopover } from "./TimePickerPopover.js";
 
 interface SettingsNotificationsSectionProps {
   preferences: AppPreferences;
   onUpdatePreferences: (patch: AppPreferencesPatch) => Promise<AppPreferences | void>;
-  onOpenLoomUpdates?: () => void;
+  velo?: VeloSettings;
 }
 
 export function SettingsNotificationsSection({
   preferences,
   onUpdatePreferences,
-  onOpenLoomUpdates,
+  velo,
 }: SettingsNotificationsSectionProps) {
   return (
     <div className="vl-settings-stack">
@@ -93,29 +93,17 @@ export function SettingsNotificationsSection({
               <Switch.Thumb className="switch-thumb" />
             </Switch.Root>
           </div>
-          <div className="vl-settings-row">
-            <div>
-              <div className="vl-setting-label">脉络简报提醒</div>
-              <p>
-                默认关闭，可在「Velo 设置 →
-                更新与提醒」单独开启。桌面只显示重要变化的数量，各来源合并提醒（至少间隔 3 小时，24 小时内最多
-                2 次）。
-              </p>
-            </div>
-            {onOpenLoomUpdates && (
-              <button type="button" className="vl-modal-pill-btn" onClick={onOpenLoomUpdates}>
-                <span>前往设置</span>
-                <ArrowUpRight size={12} />
-              </button>
-            )}
-          </div>
         </div>
       </section>
+
+      <VeloReminders velo={velo} />
 
       <section className="vl-settings-section">
         <header>
           <h3>勿扰时段</h3>
-          <p>勿扰时段内暂停桌面提醒，脉络的后台检查与自动更新也会推迟。</p>
+          <p className="vl-settings-section-note">
+            勿扰时段内暂停桌面提醒，Velo 的后台检查与自动更新也会推迟。
+          </p>
         </header>
         <div className="vl-settings-list">
           <div className="vl-settings-row">

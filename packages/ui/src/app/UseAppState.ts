@@ -466,7 +466,7 @@ export function useAppState() {
     setLoomSelectedDocId: loom.setLoomSelectedDocId,
     setLoomHighlightedAnchorId: loom.setLoomHighlightedAnchorId,
     setLoomDocReturnTarget: loom.setLoomDocReturnTarget,
-    setInboxRequest: overlays.setInboxRequest,
+    openInboxDate: (date) => overlays.openSettings("data", { loomDate: date }),
     setLoomSubView: loom.setLoomSubView,
     setSelectedTodoActionId: loom.setSelectedTodoActionId,
     focusTodoAction: agent.focusWork,

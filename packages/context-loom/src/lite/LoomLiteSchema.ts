@@ -160,6 +160,7 @@ CREATE TABLE IF NOT EXISTS agent_turns (
   focused_card_id   TEXT,
   citations_json    TEXT NOT NULL DEFAULT '[]',
   unread            INTEGER NOT NULL DEFAULT 0,
+  desktop_at        INTEGER,
   created_at        INTEGER NOT NULL
 );
 

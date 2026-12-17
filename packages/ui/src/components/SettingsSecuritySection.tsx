@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import * as Switch from "@radix-ui/react-switch";
 import { FolderPlus, Plus, RotateCcw, ShieldAlert, X } from "lucide-react";
+import { canConfigureVelo, VeloUnavailable, type VeloSettings } from "./SettingsVeloControls.js";
 import type { PermissionPolicy } from "../../../shared/src/Types.js";
 
 const DEFAULT_SHELL_ALLOW = [
@@ -34,6 +35,7 @@ const DEFAULT_PROTECTED_FILES = [
 ];
 
 interface SettingsSecuritySectionProps {
+  velo?: VeloSettings;
   onNotice: (message: string | null) => void;
 }
 
@@ -130,7 +132,7 @@ function RuleTagEditor({
   );
 }
 
-export function SettingsSecuritySection({ onNotice }: SettingsSecuritySectionProps) {
+export function SettingsSecuritySection({ onNotice, velo }: SettingsSecuritySectionProps) {
   const [policy, setPolicy] = useState<PermissionPolicy | null>(null);
   const [saving, setSaving] = useState(false);
 
@@ -191,6 +193,31 @@ export function SettingsSecuritySection({ onNotice }: SettingsSecuritySectionPro
         <p>细粒度划定工作区读写、Shell 命令黑白名单、敏感文件保护、外部 MCP 工具与项目外目录的安全边界。</p>
       </header>
 
+      <section className="vl-settings-section">
+        <header>
+          <h3>Velo 外发</h3>
+        </header>
+        <div className="vl-settings-list">
+          <div className="vl-settings-row">
+            <div>
+              <div className="vl-setting-label">禁止 Velo 外发消息和邮件</div>
+              <p>开启后仍可准备草稿。关闭后仍需本人签发，并遵守已有的外发限制。</p>
+              {velo?.options && !velo.options.enabled && <p>请先启用 Velo。</p>}
+              {velo?.options?.scopeIssue && <p>请先在「视野」核对已变化的来源。</p>}
+            </div>
+            <Switch.Root
+              className="switch-root"
+              aria-label="禁止 Velo 外发消息和邮件"
+              disabled={!canConfigureVelo(velo)}
+              checked={!!velo?.options?.selection.blockOutbound}
+              onCheckedChange={(blockOutbound) => void velo?.save({ blockOutbound })}
+            >
+              <Switch.Thumb className="switch-thumb" />
+            </Switch.Root>
+          </div>
+          <VeloUnavailable velo={velo} />
+        </div>
+      </section>
       <section className="vl-settings-section">
         <header>
           <h3>基础工作区读写策略</h3>
@@ -360,7 +387,7 @@ export function SettingsSecuritySection({ onNotice }: SettingsSecuritySectionPro
           <div className="vl-settings-row">
             <div>
               <div className="vl-setting-label">外发与写入类 MCP 操作始终要求确认</div>
-              <p>强烈建议开启；发送邮件、钉钉消息、创建或修改外部系统数据时每次必须经你确认。</p>
+              <p>开启后，通过 MCP 发送消息或修改外部数据时需逐次确认。Velo 的外发草稿仍需你审阅并签发。</p>
             </div>
             <Switch.Root
               className="switch-root"

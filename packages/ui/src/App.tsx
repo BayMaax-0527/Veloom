@@ -81,11 +81,17 @@ export function App() {
   // Subscribe to Loom V2 live updates (global personal Loom)
   useEffect(() => {
     if (!window.veloom?.loom2?.onUpdated) return;
-    return window.veloom.loom2.onUpdated(() => {
+    return window.veloom.loom2.onUpdated(({ reason }) => {
+      if (reason === "settings") {
+        void window.veloom.settings
+          .getPreferences()
+          .then(prefs.setPreferences)
+          .catch(() => {});
+      }
       void loom.refreshLoom2State();
       loom.setLoom2RefreshSignal((n) => n + 1);
     });
-  }, [loom.refreshLoom2State, loom.setLoom2RefreshSignal]);
+  }, [loom.refreshLoom2State, loom.setLoom2RefreshSignal, prefs.setPreferences]);
 
   // Subscribe to macOS Menu Bar Tray & Desktop Notification deep-link navigation
   useEffect(() => {
@@ -134,11 +140,8 @@ export function App() {
   ]);
 
   useEffect(() => {
-    if (navTab === "loom" && app.inboxRequest) {
-      app.openSettings("loom", { loomTab: "records", loomDate: app.inboxRequest.date });
-      app.setInboxRequest(null);
-    }
-  }, [app.inboxRequest, app.openSettings, app.setInboxRequest, navTab]);
+    if (navTab !== "loom" && navTab !== "todo") app.requestScope(0);
+  }, [navTab, app.requestScope]);
 
   return (
     <MatterCorrectionProvider app={app}>
@@ -227,9 +230,7 @@ export function App() {
                 app.setSettingsSection("usage");
                 setSettingsOpen(true);
               }}
-              onOpenSettings={() =>
-                app.openSettings(app.settingsSection === "loom" ? "general" : app.settingsSection)
-              }
+              onOpenSettings={() => app.openSettings(app.settingsSection)}
               setSessions={setSessions}
               setActiveSessionId={setActiveSessionId}
               setOrganization={setOrganization}
@@ -346,7 +347,13 @@ export function App() {
                 }
                 onRefresh={loom.refreshLoom2State}
                 onRun={loom.handleRunLoom2FastCycle}
-                onSettings={(loomTab = "sources") => app.openSettings("loom", { loomTab })}
+                scopeRequest={app.scopeRequest}
+                onSettings={(tab) => {
+                  if (tab === "plugins") void nav.openPluginHome();
+                  else if (tab === "models") app.openSettings("providers");
+                  else if (tab === "records") app.openSettings("data");
+                  else app.requestScope((value) => value + 1);
+                }}
                 project={activeProject}
               />
             )}

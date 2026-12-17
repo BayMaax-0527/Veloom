@@ -6,6 +6,7 @@ import type { LoomLiteDb } from "./LoomLiteDb.js";
 import { searchLoom, isVisible } from "./LoomSearch.js";
 import { collectRefs, commitDecisions, uniqueRefs } from "./LoomDecisions.js";
 import { evaluate, makeContext } from "./LoomUnderstand.js";
+import { settingsInstruction, resolveSetting, type ConfigureVelo } from "./LoomSettings.js";
 import { prepareWork, saveCard } from "./LoomPrepare.js";
 import {
   ask,
@@ -357,7 +358,8 @@ export async function chat(
   store: LoomLiteDb,
   io: LiteIO,
   r: Extract<LiteRequest, { op: "chat" }>,
-  offline = false
+  offline = false,
+  configure?: ConfigureVelo
 ) {
   const { db } = store;
   const focus = r.focusedCardId ? target(store, r.focusedCardId) : undefined;
@@ -484,13 +486,15 @@ export async function chat(
       summary: c.prepared_summary,
     };
   });
+  const standalone = configure && !focus && !brief && !w;
   const out = await evaluate(
     store,
     io,
     { ...ctx, pending: [] },
     {
       instruction:
-        "这是用户主动对话。O1 是本次本人原话。顶层 answer 必须简明直接答复。询问、引用、假设、试写与问答不能生成工作或记忆。结合链接中简报顺序和 W 编号，逐一执行用户明确安排或新承诺，有歧义先保留。显式纠偏用 correct 和 previousFactId。修改建议或草稿为对应工作指定 prepare now，notify never。不要声称已发送或改写文件。涉及记忆时在顶层列出相关 factRefs 和 citations。",
+        "这是用户主动对话。O1 是本次本人原话。顶层 answer 必须简明直接答复。询问、引用、假设、试写与问答不能生成工作或记忆。结合链接中简报顺序和 W 编号，逐一执行用户明确安排或新承诺，有歧义先保留。显式纠偏用 correct 和 previousFactId。修改建议或草稿为对应工作指定 prepare now，notify never。不要声称已发送或改写文件。涉及记忆时在顶层列出相关 factRefs 和 citations。" +
+        (standalone ? "\n" + settingsInstruction : ""),
       body: {
         text: r.text,
         links,
@@ -499,6 +503,20 @@ export async function chat(
       },
     }
   );
+  if (out.setting) {
+    const mixed = out.memoryOps.length || out.workOps.length || out.workDecisions.length || out.alert;
+    const answer =
+      !standalone || mixed
+        ? "请单独告诉我需要调整的设置。本次没有改动。"
+        : await resolveSetting(io, r.text, out.setting, configure);
+    const id = randomUUID();
+    // Keep locally generated settings answers out of model history and memory retrieval.
+    store.tx(() => {
+      insertTurn(db, userId, domain, "user", r.text, io.now, []);
+      insertTurn(db, id, domain, "assistant_reply", answer, io.now, []);
+    });
+    return id;
+  }
   check(out.answer, "本轮未获取到答复");
   const cites = collectRefs(ctx, out.citations, out.factRefs);
   const answer = out.answer;

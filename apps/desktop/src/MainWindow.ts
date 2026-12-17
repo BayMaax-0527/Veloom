@@ -280,7 +280,7 @@ export function refreshTrayMenu(rt: MainRuntime): void {
       ? [
           { label: bg.issue || (bg.independent ? "脉络独立运行中" : "脉络随应用运行"), enabled: false },
           {
-            label: bg.running ? "暂停脉络一小时" : "恢复脉络",
+            label: bg.running ? "暂停自动整理一小时" : "恢复自动整理",
             enabled: bg.running || !!bg.pausedUntil,
             click: () => control(bg.running ? "pause" : "resume"),
           },

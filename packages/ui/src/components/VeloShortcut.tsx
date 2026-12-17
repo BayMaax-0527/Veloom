@@ -83,7 +83,7 @@ export function VeloShortcut({
 }: {
   preferences: AppPreferences;
   onUpdatePreferences: (patch: AppPreferencesPatch) => Promise<AppPreferences | void>;
-  onNotice: (message: string | null) => void;
+  onNotice?: (message: string | null) => void;
 }) {
   const [recordingShortcut, setRecordingShortcut] = useState(false);
 
@@ -115,19 +115,9 @@ export function VeloShortcut({
     <div className="vl-settings-row">
       <div>
         <div className="vl-setting-label">Velo 对话小窗</div>
-        <p>
-          当前 {formatAcceleratorLabel(preferences.globalShortcut)} · 随时与 Velo 对话或记一条，保留当前页面
-        </p>
+        <p>随时打开小窗对话或记一条</p>
       </div>
-      <div
-        style={{
-          display: "flex",
-          alignItems: "center",
-          gap: 6,
-          flexWrap: "wrap",
-          justifyContent: "flex-end",
-        }}
-      >
+      <div className="vl-velo-shortcut-controls">
         <div className="vl-segmented" role="tablist" aria-label="Velo 对话小窗快捷键">
           {[
             { label: "⌥Space", value: "Alt+Space", mono: true },
