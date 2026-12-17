@@ -39,9 +39,11 @@ export function field(data: unknown, names: string) {
 function success(raw: unknown) {
   if (!record(raw)) return;
   const empty = (v: unknown) => v == null || v === false || v === "" || (Array.isArray(v) && v.length === 0);
+  const okFlag = (v: unknown) =>
+    v == null || v === true || (typeof v === "string" && v.trim().toLowerCase() === "true");
   ensure(
-    (raw.success == null || raw.success === true) &&
-      (raw.ok == null || raw.ok === true) &&
+    okFlag(raw.success) &&
+      okFlag(raw.ok) &&
       empty(raw.error) &&
       empty(raw.isError) &&
       empty(raw.failed) &&
@@ -204,7 +206,7 @@ function timeOf(raw: string) {
 }
 const idPaths = "id|objectId|recordId|messageId|taskId|taskUuid|eventId";
 const timePaths =
-  "updatedAt|updated_at|modifiedAt|gmtModified|modifiedTime|updateTime|eventAt|createdAt|createTime|gmtCreate|createdTime|recordStartTime|meetingStartTime|startTime|beginTime|sentTime|when|timestamp";
+  "updatedAt|updated_at|modifiedAt|gmtModified|modifiedTime|updateTime|editTime|lastEditTime|eventAt|createdAt|createTime|gmtCreate|createdTime|recordStartTime|meetingStartTime|startTime|beginTime|accessTime|lastAccessTime|sentTime|sendTime|msgTime|msgtime|when|timestamp";
 const revPaths = "version|revision|etag|updatedAt|updated_at|modifiedAt|gmtModified|modifiedTime";
 const secretUrl =
   /https?:\/\/[^\s<>"\]]+(?:[?&](?:x-(?:oss|amz)-[^=]+|signature|access_token|token|api_key|key)=[^\s<>"\]]*)/gi;
@@ -344,7 +346,7 @@ async function original(
       completeRecord(root);
     }
     const returnedId = field(detail, cap.paths.idPath || idPaths) || field(detail, idPaths);
-    ensure(returnedId === id, "详情与列表对象不符");
+    if (returnedId) ensure(returnedId === id, "详情与列表对象不符");
     const detailTime = field(detail, cap.paths.timePath || timePaths) || field(detail, timePaths);
     if (detailTime) {
       const parsedDetailTime = timeOf(detailTime);
