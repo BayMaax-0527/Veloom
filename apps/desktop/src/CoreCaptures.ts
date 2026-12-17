@@ -25,7 +25,7 @@ export function captureBinding(domain: Binding["domain"], mode?: CaptureOptions[
     category: "capture",
     domain,
     account: GLOBAL_LOOM_ID,
-    label: domain === "work" ? "快速收集 · 工作" : "快速收集 · 个人",
+    label: domain === "work" ? "Velo 记录 · 工作" : "Velo 记录 · 个人",
     fingerprint: captureFingerprint(GLOBAL_LOOM_ID, domain, mode),
   };
 }

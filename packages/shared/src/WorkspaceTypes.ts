@@ -440,5 +440,4 @@ export type StreamEvent =
     }
   | { type: "schedule_run_updated"; taskId: string; run: ScheduledTaskRunRecord }
   | { type: "theme_changed"; resolvedTheme: "light" | "dark" }
-  | { type: "plugin_auth_changed"; result: PluginAuthProbeResult }
-  | { type: "ui_quick_capture" };
+  | { type: "plugin_auth_changed"; result: PluginAuthProbeResult };

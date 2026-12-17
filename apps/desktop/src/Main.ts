@@ -7,6 +7,7 @@ import { moveToSystemTrash } from "../../../packages/shared/src/SafeTrash.js";
 import { scheduleStartupProviderLaunchScan } from "./AcpProviderLaunchSync.js";
 import { pruneExpiredCliScreenshots } from "./CliToolMediaStore.js";
 import { installMainProcessCrashGuards } from "./CrashGuard.js";
+import { registerVeloPopup, toggleVeloPopup } from "./VeloPopup.js";
 import { DesktopLoom } from "./DesktopLoom.js";
 import { VeloomDatabase } from "./Database.js";
 import { registerCliAgentIpc } from "./MainIpcCliAgents.js";
@@ -25,7 +26,7 @@ import {
   electronFetch,
   readDraftsFromDisk,
   sendEvent,
-  setQuickCaptureShortcutHandler,
+  setVeloShortcutHandler,
   showDesktopNotification,
   stopActiveFileWatcher,
   unregisterGlobalShortcuts,
@@ -41,12 +42,6 @@ import {
 } from "./MainWindow.js";
 import { registerVeloomMediaSchemePrivileges } from "./MediaSession.js";
 import { refreshRemoteMcpGrant } from "./PluginAuthWindow.js";
-import {
-  destroyQuickCaptureWindow,
-  ensureQuickCaptureWindow,
-  syncQuickCaptureWindowTheme,
-  toggleQuickCaptureWindow,
-} from "./QuickCaptureWindow.js";
 import { TaskScheduler } from "./Scheduler.js";
 import { createSpeechService, registerSpeechIpc } from "./SpeechIpc.js";
 import { flushVeloomLogger, initVeloomLogger, veloomLogger } from "./VeloomLogger.js";
@@ -79,6 +74,7 @@ function registerIpcHandlers(): void {
   registerLoomSchedulesIpc(rt);
   registerSettingsSystemIpc(rt);
   registerSpeechIpc(rt);
+  registerVeloPopup(rt);
 }
 
 const primaryInstance = app.requestSingleInstanceLock();
@@ -159,13 +155,12 @@ async function start() {
 
 async function openInteractive() {
   rt.speechService = createSpeechService(rt);
-  setQuickCaptureShortcutHandler(() => {
-    toggleQuickCaptureWindow(rt);
+  setVeloShortcutHandler(() => {
+    toggleVeloPopup(rt);
   });
   await applyPreferencesSideEffects(rt.cachedPreferences);
   nativeTheme.on("updated", () => {
     syncSystemIconsForCurrentAppearance(rt);
-    syncQuickCaptureWindowTheme(rt);
     sendEvent(rt, {
       type: "theme_changed",
       resolvedTheme: nativeTheme.shouldUseDarkColors ? "dark" : "light",
@@ -198,9 +193,6 @@ async function openInteractive() {
   registerMediaProtocol(rt);
   registerIpcHandlers();
   createWindow(rt);
-  if (process.env.VELOOM_SMOKE_TEST !== "1") {
-    ensureQuickCaptureWindow(rt);
-  }
   ensureTray(rt);
   syncSystemIconsForCurrentAppearance(rt);
   rt.scheduler.start();
@@ -427,7 +419,7 @@ async function shutDown(): Promise<void> {
   try {
     stopBackgroundLoops?.();
     unregisterGlobalShortcuts();
-    destroyQuickCaptureWindow(rt);
+    rt.veloPopup?.destroy();
     rt.speechService?.dispose();
     rt.pluginAuthManager?.dispose();
     rt.cliAgentInstaller.disposeAll();

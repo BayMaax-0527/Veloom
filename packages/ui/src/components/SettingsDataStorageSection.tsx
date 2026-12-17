@@ -112,7 +112,7 @@ export function SettingsDataStorageSection({
   const segments = storage
     ? [
         { label: "对话与账本数据库", bytes: storage.databaseBytes, color: "var(--vl-cat-1)" },
-        { label: "个人脉络与快速收集", bytes: storage.loomBytes, color: "var(--vl-cat-2)" },
+        { label: "个人脉络与Velo 记录", bytes: storage.loomBytes, color: "var(--vl-cat-2)" },
         { label: "草稿与运行缓存", bytes: storage.cacheAndDraftsBytes, color: "var(--vl-cat-3)" },
         { label: "本地自动备份", bytes: storage.backupsBytes, color: "var(--vl-cat-4)" },
       ]

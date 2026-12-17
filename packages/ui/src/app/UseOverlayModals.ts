@@ -54,7 +54,10 @@ export function useOverlayModals() {
     setPaletteOpen((open) => !open);
   }, []);
 
-  const toggleSettings = useCallback(() => setSettingsOpen((open) => !open), []);
+  const toggleSettings = useCallback(() => {
+    if (!settingsOpen && settingsSection === "loom") setSettingsSection("general");
+    setSettingsOpen(!settingsOpen);
+  }, [settingsOpen, settingsSection]);
 
   return {
     inboxRequest,

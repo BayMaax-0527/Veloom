@@ -94,7 +94,7 @@ function WorkspaceSources({ form, options, patch }: ScopeProps) {
           </div>
         ))}
       </CoreSettingsSection>
-      <CoreSettingsSection title="快速收集" icon={Inbox}>
+      <CoreSettingsSection title="Velo 记录" icon={Inbox}>
         <div className="lc-check">
           <label>
             <input
@@ -107,7 +107,7 @@ function WorkspaceSources({ form, options, patch }: ScopeProps) {
           {form.captures && (
             <select
               className="vl-settings-select"
-              aria-label="快速收集读取范围"
+              aria-label="Velo 记录读取范围"
               value={form.captureAttachments ?? "text"}
               onChange={(e) =>
                 patch({

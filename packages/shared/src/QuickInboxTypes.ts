@@ -56,12 +56,3 @@ export interface QuickInboxDayDetail {
   externalPaths: string[];
   assetPaths: string[];
 }
-
-export interface QuickInboxWindowContext {
-  projects: Array<{ id: string; name: string; path: string }>;
-  activeProjectId: string | null;
-  activeWorkspaceName?: string | null;
-  activeWorkspacePath?: string | null;
-  activeEngineLabel: string | null;
-  theme: "light" | "dark";
-}

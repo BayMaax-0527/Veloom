@@ -10,12 +10,6 @@ import { generateChatWord } from "./ChatWordExport.js";
 import type { MainRuntime } from "./MainRuntime.js";
 import { createScopedIpcRegistrar } from "./SecureIpc.js";
 import {
-  buildQuickInboxWindowContext,
-  hideQuickCaptureWindow,
-  resizeQuickCaptureWindow,
-  showQuickCaptureWindow,
-} from "./QuickCaptureWindow.js";
-import {
   listQuickInboxDays,
   promoteQuickInboxDayToProject,
   readQuickInboxDay,
@@ -35,7 +29,6 @@ function safeDocTitle(raw: string, fallback = "对话记录"): string {
 
 export function registerUsabilityIpc(rt: MainRuntime): void {
   const handle = createScopedIpcRegistrar(rt, "main-only");
-  const handleQuickCapture = createScopedIpcRegistrar(rt, "main-or-quick-capture");
 
   handle(
     "veloom:sessions:forkFromMessage",
@@ -90,29 +83,6 @@ export function registerUsabilityIpc(rt: MainRuntime): void {
   // -------------------------------------------------------------------------
   // Independent Floating Quick Inbox (originals only)
   // -------------------------------------------------------------------------
-  handle("veloom:quickInbox:openWindow", (_e, projectId?: string | null) => {
-    showQuickCaptureWindow(rt, projectId);
-    return { ok: true };
-  });
-
-  handleQuickCapture("veloom:quickInbox:hideWindow", () => {
-    hideQuickCaptureWindow(rt);
-    return { ok: true };
-  });
-
-  handleQuickCapture(
-    "veloom:quickInbox:resizeWindow",
-    (_e, height: number) => {
-      if (Number.isFinite(height)) resizeQuickCaptureWindow(rt, height);
-      return { ok: true };
-    },
-    { argsSchema: z.tuple([z.number()]) }
-  );
-
-  handleQuickCapture("veloom:quickInbox:getContext", (_e, projectId?: string | null) =>
-    buildQuickInboxWindowContext(rt, projectId)
-  );
-
   handle(
     "veloom:quickInbox:setActiveProject",
     (_e, projectId: string | null) => {
@@ -122,40 +92,33 @@ export function registerUsabilityIpc(rt: MainRuntime): void {
     { argsSchema: z.tuple([z.string().nullable()]) }
   );
 
-  handleQuickCapture("veloom:quickInbox:pickFiles", async () => {
-    rt.quickCaptureKeepOpen = true;
+  const handleShared = createScopedIpcRegistrar(rt, "main-or-velo");
+  handleShared("veloom:quickInbox:pickFiles", async (event) => {
+    const popup = rt.veloPopup?.webContents === event.sender;
+    const parent = popup ? rt.veloPopup : rt.mainWindow;
+    if (!parent || parent.isDestroyed()) return [];
+    if (popup) rt.pickingVeloFile = true;
     try {
-      const parent =
-        rt.quickCaptureWindow && !rt.quickCaptureWindow.isDestroyed() ? rt.quickCaptureWindow : undefined;
-      const picked = parent
-        ? await dialog.showOpenDialog(parent, {
-            title: "选择要收集的本地文件",
-            properties: ["openFile", "multiSelections"],
-          })
-        : await dialog.showOpenDialog({
-            title: "选择要收集的本地文件",
-            properties: ["openFile", "multiSelections"],
-          });
-      if (picked.canceled || picked.filePaths.length === 0) return [];
-      return picked.filePaths;
+      const picked = await dialog.showOpenDialog(parent, {
+        title: "选择要记录的文件",
+        properties: ["openFile", "multiSelections"],
+      });
+      return picked.canceled ? [] : picked.filePaths;
     } finally {
-      rt.quickCaptureKeepOpen = false;
-      if (
-        rt.quickCaptureWindow &&
-        !rt.quickCaptureWindow.isDestroyed() &&
-        rt.quickCaptureWindow.isVisible()
-      ) {
-        rt.quickCaptureWindow.focus();
-      }
+      if (popup) rt.pickingVeloFile = false;
     }
   });
-
-  handleQuickCapture("veloom:quickInbox:submit", async (_e, input: QuickInboxSubmitInput) => {
-    const workspace =
-      (input.projectId ? rt.db.getProject(input.projectId) : null) ??
-      (rt.activeProjectId ? rt.db.getProject(rt.activeProjectId) : null) ??
-      rt.db.listProjects()[0] ??
-      null;
+  handleShared("veloom:quickInbox:submit", async (event, input: QuickInboxSubmitInput) => {
+    if (
+      rt.veloPopup?.webContents === event.sender &&
+      input.projectId &&
+      input.projectId !== rt.activeProjectId
+    )
+      return { ok: false, error: "当前项目已变化，请重新打开小窗核对。" };
+    const workspace = input.projectId ? rt.db.getProject(input.projectId) : null;
+    if (input.files?.some((file) => file.copyToProject) && !workspace) {
+      return { ok: false, error: "目标项目不可用，请重新选择或保留文件原位。" };
+    }
     try {
       const { result } = await saveQuickInboxCapture({
         dataDir: rt.dataDir,

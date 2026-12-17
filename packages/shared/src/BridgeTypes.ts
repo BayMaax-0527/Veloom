@@ -524,13 +524,19 @@ export interface VeloomApi {
       }) => void
     ) => () => void;
   };
+  veloPopup: {
+    hide: () => Promise<void>;
+    context: () => Promise<{
+      theme: "dark" | "light";
+      enabled: boolean;
+      enterKeyMode: AppPreferences["enterKeyMode"];
+      appearance: AppPreferences["veloAppearance"];
+      domain: "work" | "personal";
+      project: Pick<ProjectRecord, "id" | "path" | "name"> | null;
+    }>;
+    chat: (text: string, domain: "work" | "personal") => Promise<{ text: string; risk?: string }>;
+  };
   quickInbox: {
-    openWindow: (projectId?: string | null) => Promise<{ ok: boolean }>;
-    hideWindow: () => Promise<{ ok: boolean }>;
-    resizeWindow: (height: number) => Promise<{ ok: boolean }>;
-    getContext: (
-      projectId?: string | null
-    ) => Promise<import("./QuickInboxTypes.js").QuickInboxWindowContext>;
     setActiveProject: (projectId: string | null) => Promise<{ ok: boolean }>;
     pickFiles: () => Promise<string[]>;
     getDroppedFilePaths: (files: File[]) => string[];
@@ -547,9 +553,6 @@ export interface VeloomApi {
       projectId: string,
       date: string
     ) => Promise<{ ok: boolean; path?: string; relativePath?: string; error?: string }>;
-    onContext: (
-      listener: (ctx: import("./QuickInboxTypes.js").QuickInboxWindowContext) => void
-    ) => () => void;
   };
   speech: {
     getStatus: () => Promise<import("./SpeechTypes.js").SpeechRuntimeStatus>;

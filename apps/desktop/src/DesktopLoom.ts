@@ -258,6 +258,9 @@ export class DesktopLoom implements LoomCoreBridge, SnapshotPort {
     if (name === "veloom_loom_watch") this.notify("watch");
     return answer;
   }
+  get veloEnabled() {
+    return this.authorized && !this.closing && !this.failure;
+  }
   async lite(request: LiteRequest) {
     check(!this.closing && !this.failure, "智能体暂不可用");
     const assistant = requireItem(this.assistant, "智能体未启动");

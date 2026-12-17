@@ -203,7 +203,6 @@ test("100% of parameterized desktop IPC channels have Zod argsSchema coverage", 
           callee === "handle" ||
           callee === "handleMain" ||
           callee === "handleShared" ||
-          callee === "handleQuickCapture" ||
           callee === "registerSecureIpc"
         ) {
           const chIdx = callee === "registerSecureIpc" ? 1 : 0;

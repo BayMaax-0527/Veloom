@@ -393,6 +393,7 @@ export interface LoomCoreBridge extends LoomDeliveryBridge {
   recheck(item: MatterRecheck): Promise<CoreProgress>;
   inspectConnector(instance: string): Promise<ConnectorReadOption[]>;
   cancel(): Promise<void>;
+  controlBackground(action: "pause" | "resume"): Promise<void>;
   history(id: string): Promise<CoreRevision[]>;
   edit(input: CoreEdit): Promise<CoreRevision>;
   decide(input: CoreDecision): Promise<CoreRevision>;

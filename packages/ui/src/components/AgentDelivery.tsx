@@ -27,6 +27,7 @@ import {
   type Schedule,
 } from "./CoreDeliveryReviewParts.js";
 import styles from "./ProactiveAgentView.module.css";
+import { products, productName, ProductIcon } from "./VeloProducts.js";
 
 type Product = LiteFilePlan | LiteReplyDraft;
 function title(p: Product) {
@@ -126,59 +127,77 @@ function Receipt({ r, reload, label }: { r: DeliveryReceipt; reload: () => void;
 export function AgentHistory({
   cards,
   refresh,
-  close,
+  onOpen,
 }: {
   cards: LiteCardView[];
   refresh: () => Promise<void>;
-  close: () => void;
+  onOpen: (card: LiteCardView, id: string) => void;
 }) {
   const { records, reload, failed } = useDeliveryHistory(0, refresh);
+  const recent = cards
+    .filter((c) => c.state === "open" || c.state === "prepared")
+    .sort((a, b) => b.updatedAt - a.updatedAt)
+    .flatMap((card) =>
+      products(card).flatMap((p) =>
+        records?.some(
+          (r) => r.item.id === card.id && r.item.proposal === p.id && r.item.revision === p.revision
+        )
+          ? []
+          : [{ card, p }]
+      )
+    )
+    .slice(0, 8);
   return (
-    <Dialog
-      open
-      onOpenChange={(open) => {
-        if (!open) close();
-      }}
-    >
-      <DialogContent size="md">
-        <DialogHeader>
-          <DialogTitle>执行记录</DialogTitle>
-          <DialogDescription>可在提交前撤销预约。结果未知时请先核对。</DialogDescription>
-        </DialogHeader>
-        <DialogBody>
-          <div className={styles.stack}>
-            {!records
-              ? failed
-                ? "无法读取记录"
-                : "正在读取…"
-              : !records.length
-                ? "还没有执行记录"
-                : records.map((r) => {
-                    const card = cards.find((c) => c.id === r.item.id);
-                    const p =
-                      card &&
-                      [...(card.facets.filePlans ?? []), ...(card.facets.replyDrafts ?? [])].find(
-                        (p) => p.id === r.item.proposal && p.revision === r.item.revision
-                      );
-                    return (
-                      <Receipt
-                        key={r.ticket}
-                        r={r}
-                        reload={reload}
-                        label={p ? title(p) : r.kind === "draft" ? "发送回信" : "应用文件修改"}
-                      />
-                    );
-                  })}
-          </div>
-        </DialogBody>
-        <DialogFooter>
-          <Button onClick={reload}>刷新</Button>
-          <Button variant="primary" onClick={close}>
-            关闭
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+    <div className={styles.stack}>
+      {records &&
+        recent.map(({ card, p }) => (
+          <button
+            key={card.id + p.id}
+            type="button"
+            className={styles.activity}
+            onClick={() => onOpen(card, p.id)}
+          >
+            <ProductIcon product={p} />
+            <span>
+              <strong>
+                {"bodyText" in p && p.recipient && <span>{p.recipient} · </span>}
+                {productName(card, p)}
+              </strong>
+              <small>
+                {"bodyText" in p ? "回信草稿" : p.verified ? "文件预览" : "文件待核验"} ·{" "}
+                {time(new Date(card.updatedAt).toISOString())}
+              </small>
+            </span>
+          </button>
+        ))}
+      {!records
+        ? failed
+          ? "无法读取记录"
+          : "正在读取…"
+        : !records.length
+          ? recent.length
+            ? null
+            : "还没有活动"
+          : records.map((r) => {
+              const card = cards.find((c) => c.id === r.item.id);
+              const p =
+                card &&
+                [...(card.facets.filePlans ?? []), ...(card.facets.replyDrafts ?? [])].find(
+                  (p) => p.id === r.item.proposal && p.revision === r.item.revision
+                );
+              return (
+                <Receipt
+                  key={r.ticket}
+                  r={r}
+                  reload={reload}
+                  label={p ? title(p) : r.kind === "draft" ? "发送回信" : "应用文件修改"}
+                />
+              );
+            })}
+      <Button size="sm" variant="ghost" onClick={reload}>
+        刷新
+      </Button>
+    </div>
   );
 }
 
@@ -324,7 +343,7 @@ export function AgentDelivery({
               if (ready?.length === 1) void inspect([product.id]);
             }}
           >
-            审阅{draft ? "发送" : "修改"}
+            {draft ? "发送前核对" : "核对改动"}
           </Button>
         )
       )}
@@ -340,6 +359,11 @@ export function AgentDelivery({
             <DialogDescription>每个动作单独记录结果，提交前可以撤销授权。</DialogDescription>
           </DialogHeader>
           <DialogBody>
+            {card.facets.sensitive && (
+              <p className={styles.warning} role="alert">
+                可能含敏感信息，请核对外发范围。{card.facets.sensitive}
+              </p>
+            )}
             {reviews.length === 0 ? (
               <div className={styles.stack}>
                 {ready?.map((p) => (
@@ -387,6 +411,11 @@ export function AgentDelivery({
             <Button disabled={busy} onClick={reset}>
               取消
             </Button>
+            {card.facets.sensitive && (
+              <p className={styles.warning} role="alert">
+                可能含敏感信息，请核对外发范围。{card.facets.sensitive}
+              </p>
+            )}
             {reviews.length === 0 ? (
               <Button
                 variant="primary"

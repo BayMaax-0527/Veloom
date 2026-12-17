@@ -318,7 +318,8 @@ export class LiteAssistant {
         try {
           const io = this.io(session);
           if (r.op === "chat") {
-            await chat(store, io, r, !!access.options.unavailable);
+            const replyId = await chat(store, io, r, !!access.options.unavailable);
+            return { ...viewLoom(store.db, access.enabled), replyId };
           } else await actOnCard(store, r, io);
         } finally {
           session.close();

@@ -216,6 +216,13 @@ test("Lite delivery: matching totals cannot hide an equal-price row swap; exact 
     optionId: "split",
   });
   assert.match(plan.preview!, /1580000 = 1200000 \+ 380000/);
+  assert.equal(plan.workbook?.row, rows[1].row);
+  assert.equal(plan.workbook?.source, "采购明细");
+  assert.equal(plan.workbook?.destination, "二期");
+  assert.deepEqual(
+    plan.workbook?.totals.map(({ before, remaining, moved }) => [before, remaining, moved]),
+    [[1580000, 1200000, 380000]]
+  );
   assert.deepEqual(readFileSync(h.xlsx), before);
   h.facets.advice = { options: [{ id: "split", title: "分期" }] };
   h.facets.filePlans = [plan];

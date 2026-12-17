@@ -90,16 +90,6 @@ export function AppModalsHost({ app }: { app: AppState }) {
 
     const quickUtilityActions: PaletteAction[] = [
       {
-        id: "open-quick-inbox",
-        label: "打开快速收集箱",
-        subtitle: "保存到本机收集箱。授权后智能体可读取速记",
-        keywords: "inbox quick note capture 速记 快速收集 收集箱",
-        icon: "inbox",
-        group: "快捷动作",
-        badge: "⌘⇧L",
-        onRun: () => void window.veloom.quickInbox?.openWindow(activeProjectId),
-      },
-      {
         id: "toggle-loom-ref",
         label: loomRefOn ? "关闭当前会话的脉络引用" : "开启当前会话的脉络引用",
         subtitle: loomRefOn ? "停止向当前模型提供脉络查询" : "允许当前模型按需查询本项目获准的记忆和工作进展",
@@ -167,7 +157,7 @@ export function AppModalsHost({ app }: { app: AppState }) {
       },
       {
         id: "open-settings-loom",
-        label: "打开设置：脉络",
+        label: "打开 Velo 设置",
         subtitle: "配置脉络整理模型、身份规则、授权读取范围、更新与提醒",
         keywords: "loom sources scope automation reminder 脉络 来源 范围 提醒",
         icon: "settings",
@@ -273,7 +263,7 @@ export function AppModalsHost({ app }: { app: AppState }) {
         text: clean,
       });
       if (!res.ok) throw new Error(res.error || "速记写入失败");
-      pushFloatingToast("已存入快速收集箱，授权后智能体可读取", { tone: "success" });
+      pushFloatingToast("已存入 Velo 记录，授权后智能体可读取", { tone: "success" });
     } catch (err) {
       pushFloatingToast(err instanceof Error ? err.message : "速记写入失败", { tone: "error" });
     }

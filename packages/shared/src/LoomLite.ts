@@ -10,6 +10,14 @@ export interface LiteFilePlan {
     | { op: "move_detail"; rowRef: string; destinationSheet: string }
     | { op: "replace_text"; before: string; after: string };
   preview?: string;
+  /** Bounded display data from the host's independently verified XLSX result. */
+  workbook?: {
+    source: string;
+    row: number;
+    destination: string;
+    cells: { label: string; value: string }[];
+    totals: { label: string; before: number; remaining: number; moved: number }[];
+  };
   verified?: boolean;
   seal?: string;
   error?: string;

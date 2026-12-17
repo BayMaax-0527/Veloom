@@ -526,6 +526,7 @@ export const DEFAULT_IPC_ARGS_SCHEMAS: Readonly<Record<string, z.ZodType>> = {
   "veloom:core:run": emptyTuple,
   "veloom:core:deliveryList": emptyTuple,
   "veloom:core:cancel": emptyTuple,
+  "veloom:core:controlBackground": z.tuple([z.enum(["pause", "resume"])]),
   "veloom:core:configure": z.tuple([
     z.looseObject({
       name: z.string(),
@@ -766,7 +767,9 @@ export const DEFAULT_IPC_ARGS_SCHEMAS: Readonly<Record<string, z.ZodType>> = {
   "veloom:files:generateOffice": z.tuple([generateOfficeSchema]),
 
   // --- MainIpcUsability ---
-  "veloom:quickInbox:hideWindow": emptyTuple,
+  "veloom:velo:hide": emptyTuple,
+  "veloom:velo:context": emptyTuple,
+  "veloom:velo:chat": z.tuple([z.string().trim().min(1).max(32000), domainScopeEnum]),
   "veloom:quickInbox:pickFiles": emptyTuple,
   "veloom:sessions:exportDocx": z.tuple([
     z.looseObject({
@@ -775,8 +778,6 @@ export const DEFAULT_IPC_ARGS_SCHEMAS: Readonly<Record<string, z.ZodType>> = {
       saveToSpace: z.boolean().optional(),
     }),
   ]),
-  "veloom:quickInbox:openWindow": z.tuple([nullableStr]),
-  "veloom:quickInbox:getContext": z.tuple([nullableStr]),
   "veloom:quickInbox:submit": z.tuple([quickInboxSubmitSchema]),
   "veloom:quickInbox:listDays": z.tuple([nullableStr]),
   "veloom:quickInbox:revealLocalPath": z.tuple([z.string(), nonEmptyStr, z.string().optional()]),

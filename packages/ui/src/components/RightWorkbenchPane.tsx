@@ -32,7 +32,7 @@ import {
 export type { ArtifactPreviewRequest, WorkbenchTabs } from "./RightWorkbenchTypes.js";
 
 interface RightWorkbenchPaneProps {
-  agentTab?: { title: string; body: React.ReactNode };
+  agentTab?: { body: React.ReactNode };
   initialState?: WorkbenchTabs;
   onTabsChange: (state: WorkbenchTabs) => void;
   visible: boolean;
@@ -571,19 +571,19 @@ export function RightWorkbenchPane({
       aria-hidden={!visible || undefined}
     >
       {/* 40px Shell Top-Chrome Dockkit Tab Strip */}
-      <RightWorkbenchTabStrip
-        tabs={agentTab ? [{ kind: "agent", id: "agent", title: agentTab.title }] : visibleTabs}
-        activeTabId={agentTab ? "agent" : activeTabId}
-        visible={visible}
-        fullscreen={fullscreen}
-        onSelectTab={(id) => {
-          if (!agentTab) setActiveTabId(id);
-        }}
-        onCloseTab={agentTab ? onCollapse : (tabId) => void closeTab(tabId)}
-        onOpenGuide={agentTab ? undefined : openOrFocusGuide}
-        onToggleFullscreen={onToggleFullscreen}
-        onCollapse={onCollapse}
-      />
+      {!agentTab && (
+        <RightWorkbenchTabStrip
+          tabs={visibleTabs}
+          activeTabId={activeTabId}
+          visible={visible}
+          fullscreen={fullscreen}
+          onSelectTab={setActiveTabId}
+          onCloseTab={(tabId) => void closeTab(tabId)}
+          onOpenGuide={openOrFocusGuide}
+          onToggleFullscreen={onToggleFullscreen}
+          onCollapse={onCollapse}
+        />
+      )}
 
       {/* Content Shell below the 40px Titlebar Seam */}
       <ToastScopeProvider scope="right">

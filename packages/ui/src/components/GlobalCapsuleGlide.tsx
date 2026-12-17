@@ -6,7 +6,6 @@ export const CAPSULE_GLIDE_SELECTOR = [
   ".vl-onboarding-steps",
   ".vl-onboarding-segmented",
   ".vl-domain-toggle",
-  ".vl-float-domain-toggle",
   ".cmdk-mode-seg",
   ".vl-capsule-glide",
   '[data-vl-capsule-glide="true"]',

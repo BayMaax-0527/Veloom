@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { ArrowUpRight, ExternalLink, FolderInput, Inbox } from "lucide-react";
+import { ArrowUpRight, ExternalLink, FolderInput } from "lucide-react";
 import type { QuickInboxDayDetail, QuickInboxDaySummary } from "../../../shared/src/Types.js";
 import { useFloatingToast } from "./FloatingToast.js";
 
@@ -74,24 +74,19 @@ export function QuickInboxHistoryCard({
     }
   }
 
+  // The archive preserves its original on-disk heading. This reader already shows the date.
+  const markdown = detail?.markdown ?? "";
+  const heading = "# " + detail?.date + " 本地快速收集记录\n\n";
+  const body = markdown.startsWith(heading) ? markdown.slice(heading.length) : markdown;
   return (
     <section className="vl-settings-section">
       <header>
-        <h3>本机快速收集原件 · 按天留存</h3>
-        <button
-          type="button"
-          className="vl-modal-pill-btn"
-          onClick={() => void window.veloom.quickInbox.openWindow(projectId)}
-        >
-          <Inbox size={12} />
-          <span>打开收集浮窗</span>
-        </button>
+        <h3>本机记录 · 按天留存</h3>
       </header>
       <div className="vl-settings-list">
         {days.length === 0 ? (
           <div className="vl-settings-row-empty">
-            暂无本地收集记录。随时按下 ⌥Space
-            唤起独立悬浮窗，丢入想法、截图或本地文件后，原件按天保存在本机，允许读取后可在脉络中手动更新。
+            还没有记录。在 Velo 输入框选择「记一条」，可以保留文字、截图和文件。
           </div>
         ) : (
           <div className="vl-inbox-history">
@@ -141,7 +136,7 @@ export function QuickInboxHistoryCard({
                   </div>
                 </div>
 
-                <pre className="vl-inbox-day-body">{detail.markdown}</pre>
+                <pre className="vl-inbox-day-body">{body}</pre>
 
                 {detail.externalPaths.length > 0 && (
                   <div className="vl-inbox-ext-links">

@@ -348,11 +348,6 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
         return;
       }
 
-      if (ev.type === "ui_quick_capture") {
-        void window.veloom.quickInbox?.openWindow();
-        return;
-      }
-
       if (ev.type === "app_state_restored") {
         setLiveTurns({});
         setPendingPermissionsBySession({});

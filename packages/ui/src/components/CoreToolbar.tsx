@@ -1,8 +1,6 @@
 import type React from "react";
-import { BookOpen, Inbox, Layers, RefreshCw, Search, Settings2, Square, X } from "lucide-react";
-import { t } from "@veloom/shared";
+import { BookOpen, Layers, RefreshCw, Search, Settings2, Square, X } from "lucide-react";
 import type { CoreDocument } from "@veloom/shared/LoomCoreTypes";
-import { tryGetVeloomClient } from "../services/VeloomClient.js";
 import { CoreExport } from "./CoreExport.js";
 import { LoomGraphIcon } from "./LoomGraphIcon.js";
 import { ViewFilterStrip } from "./ViewFilterStrip.js";
@@ -102,15 +100,6 @@ export function CoreToolbar(props: Props) {
         )}
         {view === "graph" && !props.actions && (
           <>
-            <button
-              type="button"
-              aria-label={t("loom.quickCapture")}
-              title={t("loom.quickCapture")}
-              className="vl-capsule-pill vl-capsule-neutral vl-capsule-icon"
-              onClick={() => tryGetVeloomClient()?.quickInbox.openWindow()}
-            >
-              <Inbox size={16} />
-            </button>
             <button
               type="button"
               aria-label="脉络设置"

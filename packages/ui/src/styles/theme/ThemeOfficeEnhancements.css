@@ -1,4 +1,4 @@
-/* Space Batch Actions, Inline Chat Images, Floating Quick Capture, Local Quick Inbox History & Onboarding Enhancements */
+/* Space Batch Actions, Inline Chat Images, Local Quick Inbox History & Onboarding Enhancements */
 
 .space-batch-divider {
   width: 1px;
@@ -60,300 +60,6 @@
   display: flex;
   align-items: center;
   gap: 6px;
-}
-
-/* Independent Floating Quick Capture Window (#quick-capture) */
-html.vl-float-root,
-body.vl-float-root,
-html.vl-float-root #root {
-  background: transparent;
-  overflow: hidden;
-  margin: 0;
-  padding: 0;
-  height: auto;
-}
-
-.vl-float-stage {
-  padding: 0;
-  width: 100%;
-  box-sizing: border-box;
-  background: transparent;
-}
-
-.vl-float-card {
-  display: flex;
-  flex-direction: column;
-  border-radius: var(--vl-radius-lg);
-  border: 1px solid var(--vl-border-strong);
-  background: var(--vl-surface);
-  color: var(--vl-ink);
-  box-shadow: none;
-  overflow: hidden;
-  transition:
-    border-color 0.14s ease,
-    box-shadow 0.14s ease;
-}
-
-.vl-float-card.is-dragging {
-  border-color: var(--vl-accent);
-  box-shadow: inset 0 0 0 1.5px var(--vl-accent);
-}
-
-.vl-float-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 8px 10px 8px 12px;
-  border-bottom: var(--vl-border-width) solid var(--vl-border);
-  -webkit-app-region: drag;
-  user-select: none;
-}
-
-.vl-float-head-left {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-  flex: 1;
-}
-
-.vl-float-close {
-  -webkit-app-region: no-drag;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 26px;
-  height: 26px;
-  border-radius: var(--vl-radius-sm);
-  border: 0;
-  background: transparent;
-  color: var(--vl-icon);
-  cursor: pointer;
-  flex-shrink: 0;
-}
-
-.vl-float-close:hover {
-  background: var(--vl-hover);
-  color: var(--vl-icon-active);
-}
-
-.vl-float-input {
-  width: 100%;
-  box-sizing: border-box;
-  border: 0;
-  background: transparent;
-  color: var(--vl-ink);
-  padding: 12px 14px 10px;
-  font-family: inherit;
-  font-size: var(--vl-text-md);
-  line-height: 1.55;
-  resize: none;
-  outline: none;
-  min-height: 82px;
-  max-height: 180px;
-}
-
-.vl-float-input::placeholder {
-  color: var(--vl-muted);
-}
-
-.vl-float-attachments {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  padding: 0 12px 10px;
-  max-height: 116px;
-  overflow-y: auto;
-}
-
-.vl-float-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  max-width: 100%;
-  padding: 4px 6px;
-  border-radius: var(--vl-radius-sm);
-  border: var(--vl-border-width) solid var(--vl-border);
-  background: var(--vl-subtle);
-  color: var(--vl-ink);
-  font-size: var(--vl-text-xs);
-}
-
-.vl-float-chip-thumb {
-  width: 22px;
-  height: 22px;
-  object-fit: cover;
-  border-radius: var(--vl-radius-xs);
-  border: var(--vl-border-width) solid var(--vl-border);
-  flex-shrink: 0;
-}
-
-.vl-float-chip-icon {
-  color: var(--vl-icon);
-  flex-shrink: 0;
-}
-
-.vl-float-chip-name {
-  max-width: 156px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.vl-float-chip-tag {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  font-size: var(--vl-text-2xs);
-  padding: 1px 6px;
-  border-radius: var(--vl-radius-pill);
-  corner-shape: round;
-  border: var(--vl-border-width) solid var(--vl-border);
-  background: var(--vl-surface);
-  color: var(--vl-ink-2);
-  white-space: nowrap;
-}
-
-.vl-float-disposition-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  font-size: var(--vl-text-2xs);
-  padding: 1px 8px;
-  border-radius: var(--vl-radius-pill);
-  corner-shape: round;
-  border: var(--vl-border-width) solid var(--vl-border);
-  background: var(--vl-surface);
-  color: var(--vl-ink-2);
-  cursor: pointer;
-  white-space: nowrap;
-  transition:
-    background 0.14s ease,
-    color 0.14s ease,
-    border-color 0.14s ease;
-}
-
-.vl-float-disposition-btn:hover {
-  background: var(--vl-hover);
-  color: var(--vl-ink);
-}
-
-.vl-float-disposition-btn.is-copy {
-  background: var(--vl-accent-soft);
-  border-color: var(--vl-accent);
-  color: var(--vl-accent);
-  font-weight: 500;
-}
-
-.vl-float-chip-remove {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 18px;
-  height: 18px;
-  border-radius: var(--vl-radius-xs);
-  border: 0;
-  background: transparent;
-  color: var(--vl-muted);
-  cursor: pointer;
-  flex-shrink: 0;
-}
-
-.vl-float-chip-remove:hover {
-  background: var(--vl-hover);
-  color: var(--vl-ink);
-}
-
-.vl-float-error {
-  margin: 0 12px 8px;
-  padding: 6px 10px;
-  border-radius: var(--vl-radius-sm);
-  background: var(--vl-danger-soft);
-  color: var(--vl-danger);
-  font-size: var(--vl-text-xs);
-}
-
-.vl-float-foot {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 8px 12px;
-  border-top: var(--vl-border-width) solid var(--vl-border);
-  background: var(--vl-side);
-}
-
-.vl-float-foot-left {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-width: 0;
-  flex: 1;
-}
-
-.vl-float-attach-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 4px 8px;
-  border-radius: var(--vl-radius-sm);
-  border: var(--vl-border-width) solid var(--vl-border);
-  background: var(--vl-surface);
-  color: var(--vl-ink-2);
-  font-size: var(--vl-text-xs);
-  cursor: pointer;
-  white-space: nowrap;
-  flex-shrink: 0;
-}
-
-.vl-float-attach-btn:hover:not(:disabled) {
-  background: var(--vl-hover);
-  color: var(--vl-ink);
-}
-
-.vl-float-hint {
-  font-size: var(--vl-text-xs);
-  color: var(--vl-muted);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.vl-float-submit {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 6px 12px;
-  border-radius: var(--vl-radius-sm);
-  border: 0;
-  background: var(--primary-bg);
-  color: var(--primary-fg);
-  font-size: var(--vl-text-xs);
-  font-weight: 500;
-  cursor: pointer;
-  white-space: nowrap;
-  flex-shrink: 0;
-  transition:
-    background 0.14s ease,
-    opacity 0.14s ease;
-}
-
-.vl-float-submit:hover:not(:disabled) {
-  background: var(--primary-bg-hover);
-}
-
-.vl-float-submit:disabled {
-  opacity: 0.42;
-  cursor: not-allowed;
-}
-
-.vl-float-submit kbd {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  font-size: var(--vl-text-2xs);
-  padding: 1px 4px;
-  border-radius: var(--vl-radius-xs);
-  opacity: 0.78;
 }
 
 /* Local Quick Inbox Daily Raw History Card (Loom Sources Panel) */
@@ -542,8 +248,7 @@ html.vl-float-root #root {
   padding-top: 10px;
 }
 
-.vl-domain-toggle,
-.vl-float-domain-toggle {
+.vl-domain-toggle {
   -webkit-app-region: no-drag;
   display: inline-flex;
   align-items: center;
@@ -555,8 +260,7 @@ html.vl-float-root #root {
   gap: 2px;
 }
 
-.vl-domain-toggle button,
-.vl-float-domain-toggle button {
+.vl-domain-toggle button {
   padding: 2px 8px;
   border-radius: var(--vl-radius-pill);
   corner-shape: round;
@@ -574,13 +278,11 @@ html.vl-float-root #root {
     color 0.12s ease;
 }
 
-.vl-domain-toggle button:hover:not(:disabled),
-.vl-float-domain-toggle button:hover:not(:disabled) {
+.vl-domain-toggle button:hover:not(:disabled) {
   color: var(--vl-ink);
 }
 
-.vl-domain-toggle button.is-active,
-.vl-float-domain-toggle button.is-active {
+.vl-domain-toggle button.is-active {
   background: var(--vl-nav-active);
   color: var(--vl-ink);
   font-weight: 500;

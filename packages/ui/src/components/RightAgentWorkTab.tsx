@@ -1,5 +1,17 @@
 import { useState } from "react";
-import { AlertTriangle, Check, FileText, Bell, BellOff, PencilLine } from "lucide-react";
+import {
+  AlertTriangle,
+  Check,
+  FileText,
+  Bell,
+  BellOff,
+  ChevronLeft,
+  ChevronRight,
+  Maximize2,
+  Minimize2,
+  X,
+  PencilLine,
+} from "lucide-react";
 import type {
   LiteCitation,
   LiteWorkView,
@@ -21,7 +33,7 @@ import {
   DialogDescription,
 } from "../primitives/Dialog.js";
 import { Input } from "../primitives/Input.js";
-import { ViewFilterStrip } from "./ViewFilterStrip.js";
+import { Workbook, products, productName, ProductIcon, VeloProducts } from "./VeloProducts.js";
 import { FileMenuButton } from "./FileActionMenu.js";
 import { MarkdownView } from "./MarkdownView.js";
 import { MarkdownEditor } from "./LazyMarkdownEditor.js";
@@ -52,6 +64,9 @@ type Edit =
 interface Props {
   agent: AgentController;
   refreshSignal: number;
+  fullscreen?: boolean;
+  onToggle?(): void;
+  onClose?(): void;
 }
 
 function editText(edit: Edit) {
@@ -293,130 +308,174 @@ function Advice({ card, agent }: { card: LiteCardView; agent: AgentController })
   );
 }
 
-function Products({
-  card,
-  items,
-  edit,
+function ObjectDetail({
   agent,
+  card,
+  product: p,
   refreshSignal,
-}: Props & { card: LiteCardView; items: Product[]; edit: (e: Edit) => void }) {
-  const current = card.state === "open" || card.state === "prepared";
+  edit,
+  warning,
+}: Props & { card: LiteCardView; product: Product; edit: (e: Edit) => void; warning: React.ReactNode }) {
   const history = useDeliveryHistory(refreshSignal, agent.refresh, card.id);
+  const draft = "bodyText" in p;
+  const current = card.state === "open" || card.state === "prepared";
+  const rewrite = !draft && p.intent.op === "replace_text" ? p.intent : undefined;
+  const option =
+    !draft && p.optionId && p.optionId !== card.facets.chosenOptionId
+      ? card.facets.advice?.options?.find((o) => o.id === p.optionId)
+      : undefined;
   return (
     <>
-      {items.map((p) => {
-        const draft = "bodyText" in p;
-        const rewrite = !draft && p.intent.op === "replace_text" ? p.intent : undefined;
-        const attachmentNames = draft
-          ? p.attachmentRefs?.map(
-              (ref) => card.citations.find((c) => c.originalId === ref)?.title || "待核实附件"
-            )
-          : [];
-        return (
-          <section key={p.id} className={styles.product}>
-            <h3>{draft ? p.subject : p.title || "文件修订"}</h3>
-            {draft ? (
+      <div className={styles.body}>
+        <div className={styles.inline}>
+          <ProductIcon product={p} />
+          {draft ? (
+            <span>
+              收件人 <bdi>{p.recipient || "待核对"}</bdi>
+            </span>
+          ) : (
+            productName(card, p)
+          )}
+        </div>
+        {draft ? (
+          <>
+            <h2>{p.subject}</h2>
+            <div className={styles.copy}>{p.bodyText}</div>
+            {p.attachmentRefs?.map((ref) => (
+              <div key={ref} className={styles.inline}>
+                <FileText size={14} />
+                {card.citations.find((c) => c.originalId === ref)?.title || "待核实附件"}
+              </div>
+            ))}
+          </>
+        ) : (
+          <>
+            {p.title && p.title !== productName(card, p) && <h2>{p.title}</h2>}
+            {rewrite ? (
+              <div className="lc-delivery-copy" role="group" aria-label="文件修改对比">
+                <del>{rewrite.before}</del>
+                <ins>{rewrite.after}</ins>
+              </div>
+            ) : p.verified && p.workbook ? (
               <>
-                {p.recipient && (
-                  <div className={styles.meta}>
-                    收件人 <bdi>{p.recipient}</bdi>
-                  </div>
-                )}
-                <div className={styles.copy}>{p.bodyText}</div>
-                {attachmentNames?.map((name, i) => (
-                  <div key={i} className={styles.inline}>
-                    <FileText size={14} />
-                    {name}
-                  </div>
-                ))}
+                <Workbook plan={p} />
+                <details>
+                  <summary>核对原行及公式</summary>
+                  <div className={styles.copy}>{p.preview}</div>
+                </details>
               </>
             ) : (
-              <>
-                {rewrite ? (
-                  <div className="lc-delivery-copy" role="group" aria-label="文件修改对比">
-                    <del>{rewrite.before}</del>
-                    <ins>{rewrite.after}</ins>
-                  </div>
-                ) : (
-                  p.preview && <MarkdownView passive content={p.preview} />
-                )}
-                {!p.verified && (
-                  <div className={styles.warning} role="alert">
-                    {p.error || "尚未完成文件核验"}
-                  </div>
-                )}
-                {p.optionId && p.optionId !== card.facets.chosenOptionId && (
-                  <div className={styles.meta}>选定对应方案后才可应用</div>
-                )}
-              </>
+              p.preview && <div className={styles.copy}>{p.preview}</div>
             )}
-            <div className={styles.inline}>
-              {current && (draft || rewrite) && (
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  disabled={!!agent.pending}
-                  onClick={() => edit({ kind: "product", product: p, cardId: card.id })}
-                >
-                  <PencilLine size={13} />
-                  编辑
-                </Button>
-              )}
-              <AgentDelivery
-                key={p.id}
-                product={p}
-                card={card}
-                history={history}
-                disabled={!!agent.pending}
-              />
-            </div>
-          </section>
-        );
-      })}
+            {!p.verified && (
+              <div className={styles.warning} role="alert">
+                {p.error || "尚未完成文件核验"}
+              </div>
+            )}
+          </>
+        )}
+      </div>
+      <div className={styles.foot}>
+        {warning}
+        {current && (
+          <small className={styles.meta}>
+            {draft
+              ? "草稿，发送前请核对收件人与内容"
+              : option
+                ? "选用后仅更新方案，不会改动文件"
+                : "仅预览，应用前请核对原文件"}
+          </small>
+        )}
+        <div className={styles.controls}>
+          {current && option && (
+            <Button
+              size="sm"
+              variant="secondary"
+              title="仅更新方案，不会改动文件"
+              disabled={!!agent.pending}
+              onClick={() => void agent.run({ op: "choose", cardId: card.id, optionId: option.id })}
+            >
+              选用「{option.title}」方案
+            </Button>
+          )}
+          {current && (draft || rewrite) && (
+            <Button
+              size="sm"
+              variant="secondary"
+              disabled={!!agent.pending}
+              onClick={() => edit({ kind: "product", product: p, cardId: card.id })}
+            >
+              <PencilLine size={13} />
+              编辑
+            </Button>
+          )}
+          <AgentDelivery key={p.id} product={p} card={card} history={history} disabled={!!agent.pending} />
+        </div>
+      </div>
     </>
   );
 }
 
-function AgentDetails({ agent, refreshSignal }: Props) {
-  const { card, work, run } = agent;
-  const [section, setSection] = useState<string>();
+function AgentDetails({ agent, refreshSignal, fullscreen, onToggle, onClose }: Props) {
+  const { card, work, run, selection } = agent;
   const [editing, edit] = useState<Edit>();
   const f = card?.facets;
+  const product = card && products(card).find((p) => p.id === selection?.productId);
+  const basis = selection?.basis;
   const stale = card?.state === "superseded" || card?.state === "dismissed";
-  const citations = [...(card?.citations ?? []), ...(work?.citations ?? []), ...(f?.advice?.evidence ?? [])];
+  const risk = f?.sensitive || work?.sensitive;
+  const citations = [
+    ...(card?.citations ?? []),
+    ...(!stale ? (work?.citations ?? []) : []),
+    ...(f?.advice?.evidence ?? []),
+  ];
   const originals = [
     ...new Map(citations.reverse().map((c) => [c.originalId + "\n" + (c.quote ?? ""), c])).values(),
   ];
   const hasSources = !!(originals.length || card?.facts.length);
-  const choices = [
-    ...(work || f?.advice ? [{ id: "advice", label: f?.advice ? "建议" : "进展" }] : []),
-    ...(f?.filePlans?.length ? [{ id: "file", label: "文件", count: f.filePlans.length }] : []),
-    ...(f?.replyDrafts?.length ? [{ id: "draft", label: "回信", count: f.replyDrafts.length }] : []),
-    ...(hasSources ? [{ id: "basis", label: card?.facts.length ? "记忆与依据" : "依据" }] : []),
-  ];
-  const selected =
-    choices.find((c) => c.id === section)?.id ??
-    (card?.facets.memoryInspect?.length && !work && hasSources ? "basis" : choices[0]?.id);
-  const risk = f?.sensitive || work?.sensitive;
-  if (!work && !card)
-    return <div className={styles.empty}>{agent.view ? "当前范围内没有这项工作" : "正在读取…"}</div>;
   const update = (change: { progress?: LiteState; muted?: boolean }) =>
     work && void run({ op: "update", revision: work.revision, workId: work.id, ...change });
+  const close = () => (onClose ? onClose() : agent.focus());
+  const title = basis
+    ? card?.facts.length
+      ? "记忆与依据"
+      : "依据"
+    : product
+      ? "bodyText" in product
+        ? "回信草稿"
+        : "文件调整预览"
+      : f?.advice
+        ? "建议"
+        : "工作进展";
+  const status = stale
+    ? "历史版本"
+    : card?.state === "handled"
+      ? "已处理"
+      : work && !unfinished(work)
+        ? progress[work.progress]
+        : card?.statusBadge || (work && progress[work.progress]);
+  const due = card?.dueLabel || work?.dueLabel || (work?.dueAt && date.format(work.dueAt));
+  const warning = risk ? (
+    <div className={styles.warning} role="alert">
+      <AlertTriangle size={14} />
+      <span>可能含敏感信息，请核对外发范围。{risk}</span>
+    </div>
+  ) : null;
   return (
     <div className={"lc " + styles.panel}>
       <div className={styles.top}>
-        <div className={styles.inline}>
-          <span>
-            {stale
-              ? "历史版本"
-              : work && !unfinished(work)
-                ? progress[work.progress]
-                : card?.statusBadge || (work && progress[work.progress])}
-          </span>
-          <span className={styles.meta}>
-            {work?.dueLabel || card?.dueLabel || (work?.dueAt && date.format(work.dueAt))}
-          </span>
-        </div>
+        {(product || basis) && (
+          <button
+            type="button"
+            className="vl-icon-button"
+            aria-label="返回概览"
+            onClick={() => agent.focus({ workId: selection?.workId, cardId: selection?.cardId })}
+          >
+            <ChevronLeft size={15} />
+          </button>
+        )}
+        <strong>{title}</strong>
+        {(stale || card?.state === "handled") && <span className={styles.meta}>{status}</span>}
         {!stale && (work || card?.state === "open" || card?.state === "prepared") && (
           <FileMenuButton
             label="更多工作操作"
@@ -438,9 +497,9 @@ function AgentDetails({ agent, refreshSignal }: Props) {
               ...(card && (card.state === "open" || card.state === "prepared")
                 ? [
                     {
-                      label: card.workId ? "忽略卡片并静音工作" : "忽略这张卡片",
+                      label: card.workId ? "忽略并静音" : "忽略这条建议",
                       run: async () => {
-                        if (await run({ op: "dismiss", cardId: card.id })) agent.focus();
+                        if (await run({ op: "dismiss", cardId: card.id })) close();
                       },
                     },
                   ]
@@ -448,123 +507,153 @@ function AgentDetails({ agent, refreshSignal }: Props) {
             ]}
           />
         )}
-      </div>
-      <h2>{work?.title || card?.title}</h2>
-      {risk && (
-        <div className={styles.warning} role="alert">
-          <AlertTriangle size={15} />
-          可能含敏感信息，请核对外发范围。{risk}
-        </div>
-      )}
-      {choices.length > 1 && (
-        <ViewFilterStrip
-          ariaLabel="工作内容"
-          items={choices.map((c) => ({ ...c, active: selected === c.id, onSelect: () => setSection(c.id) }))}
-        />
-      )}
-      <div className={styles.body} key={selected}>
-        {(selected === "advice" || !selected) && (
-          <>
-            {work?.note && <div className={styles.copy}>{work.note}</div>}
-            {card?.preparedSummary && !f?.advice?.summary && <div>{card.preparedSummary}</div>}
-            {work?.paths.map((p) => (
-              <div key={p} className={styles.inline}>
-                <FileText size={14} />
-                {p}
-              </div>
-            ))}
-            {card && <Advice card={card} agent={agent} />}
-          </>
-        )}
-        {selected === "basis" && (
-          <>
-            {card?.facts.map((fact) => (
-              <section key={fact.id} className={styles.product}>
-                <div>{fact.text}</div>
-                <div className={styles.meta}>
-                  适用期 {date.format(fact.validFrom)} 起
-                  {fact.invalidAt && "，至 " + date.format(fact.invalidAt)}
-                </div>
-                <div className={styles.meta}>
-                  {date.format(fact.createdAt)} 记录
-                  {fact.recordedUntil && "，于 " + date.format(fact.recordedUntil) + " 更新"}
-                </div>
-                <Sources list={fact.citations} />
-                {!stale && !fact.recordedUntil && (
-                  <div className={styles.inline}>
-                    <Button size="sm" disabled={!!agent.pending} onClick={() => edit({ kind: "fact", fact })}>
-                      更正记忆
-                    </Button>
-                    {fact.ownerCorrection && (
-                      <Button
-                        size="sm"
-                        disabled={!!agent.pending}
-                        onClick={() => void run({ op: "undo", factId: fact.id })}
-                      >
-                        撤销更正
-                      </Button>
-                    )}
-                  </div>
-                )}
-              </section>
-            ))}
-            <Sources
-              list={originals.filter(
-                (c) =>
-                  !card?.facts.some((fact) =>
-                    fact.citations.some((r) => r.originalId === c.originalId && r.quote === c.quote)
-                  )
-              )}
-            />
-          </>
-        )}
-        {card && selected === "file" && (
-          <Products
-            card={card}
-            agent={agent}
-            refreshSignal={refreshSignal}
-            items={f?.filePlans ?? []}
-            edit={edit}
-          />
-        )}
-        {card && selected === "draft" && (
-          <Products
-            card={card}
-            agent={agent}
-            refreshSignal={refreshSignal}
-            items={f?.replyDrafts ?? []}
-            edit={edit}
-          />
-        )}
-      </div>
-      {agent.error && (
-        <div className={styles.warning} role="alert">
-          {agent.error}
-        </div>
-      )}
-      {work && !stale && (
-        <div className={styles.actions}>
-          <Button
-            size="sm"
-            disabled={!!agent.pending}
-            onClick={() => update({ progress: unfinished(work) ? "done" : "open" })}
+
+        {onToggle && (
+          <button
+            type="button"
+            className="vl-icon-button"
+            onClick={onToggle}
+            aria-label={fullscreen ? "恢复分栏" : "放大右栏"}
           >
-            {unfinished(work) ? (
+            {fullscreen ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
+          </button>
+        )}
+        <button type="button" className="vl-icon-button" onClick={close} aria-label="收起右侧栏">
+          <X size={16} />
+        </button>
+      </div>
+      {!work && !card ? (
+        <div className={styles.empty}>{agent.view ? "当前范围内没有这项工作" : "正在读取…"}</div>
+      ) : product && card ? (
+        <ObjectDetail
+          key={product.id}
+          agent={agent}
+          card={card}
+          product={product}
+          edit={edit}
+          refreshSignal={refreshSignal}
+          warning={warning}
+        />
+      ) : (
+        <>
+          <div className={styles.body} key={basis ? "basis" : "work"}>
+            {basis ? (
               <>
-                <Check size={14} />
-                标记完成
+                {warning}
+                {card?.facts.map((fact) => (
+                  <section key={fact.id} className={styles.product}>
+                    <div>{fact.text}</div>
+                    <div className={styles.meta}>
+                      适用期 {date.format(fact.validFrom)} 起
+                      {fact.invalidAt && "，至 " + date.format(fact.invalidAt)}
+                    </div>
+                    <div className={styles.meta}>
+                      {date.format(fact.createdAt)} 记录
+                      {fact.recordedUntil && "，于 " + date.format(fact.recordedUntil) + " 更新"}
+                    </div>
+                    <Sources list={fact.citations} />
+                    {!stale && !fact.recordedUntil && (
+                      <div className={styles.inline}>
+                        <Button
+                          size="sm"
+                          disabled={!!agent.pending}
+                          onClick={() => edit({ kind: "fact", fact })}
+                        >
+                          更正记忆
+                        </Button>
+                        {fact.ownerCorrection && (
+                          <Button
+                            size="sm"
+                            disabled={!!agent.pending}
+                            onClick={() => void run({ op: "undo", factId: fact.id })}
+                          >
+                            撤销更正
+                          </Button>
+                        )}
+                      </div>
+                    )}
+                  </section>
+                ))}
+                <Sources
+                  list={originals.filter(
+                    (c) =>
+                      !card?.facts.some((fact) =>
+                        fact.citations.some((r) => r.originalId === c.originalId && r.quote === c.quote)
+                      )
+                  )}
+                />
               </>
             ) : (
-              "重新打开"
+              <>
+                <h2>{stale ? card?.title : work?.title || card?.title}</h2>
+                <div className={styles.meta}>
+                  {status}
+                  {due && <time>{due}</time>}
+                </div>
+                {warning}
+                {!stale && work?.note && work.note !== f?.advice?.summary && (
+                  <div className={styles.copy}>{work.note}</div>
+                )}
+                {card?.preparedSummary && !f?.advice?.summary && card.preparedSummary !== work?.note && (
+                  <div>{card.preparedSummary}</div>
+                )}
+                {!stale &&
+                  work?.paths.map((p) => (
+                    <div key={p} className={styles.inline}>
+                      <FileText size={14} />
+                      {p}
+                    </div>
+                  ))}
+                {card && (
+                  <>
+                    <Advice card={card} agent={agent} />
+                    <VeloProducts card={card} agent={agent} detail />
+                  </>
+                )}
+                {hasSources && (
+                  <button
+                    type="button"
+                    className={styles.link}
+                    onClick={() => agent.focus({ ...selection, basis: true })}
+                  >
+                    {card?.facts.length ? "记忆与依据" : "查看依据"}
+                    <ChevronRight size={14} />
+                  </button>
+                )}
+              </>
             )}
-          </Button>
+          </div>
+          {work && !stale && !basis && (
+            <div className={styles.foot}>
+              <div className={styles.controls}>
+                <Button
+                  size="sm"
+                  disabled={!!agent.pending}
+                  onClick={() => update({ progress: unfinished(work) ? "done" : "open" })}
+                >
+                  {unfinished(work) ? (
+                    <>
+                      <Check size={14} />
+                      标记完成
+                    </>
+                  ) : (
+                    "重新打开"
+                  )}
+                </Button>
+              </div>
+            </div>
+          )}
+        </>
+      )}
+      {agent.error && (
+        <div role="alert" className={styles.warning}>
+          {agent.error}
         </div>
       )}
       {editing && <EditDialog agent={agent} edit={editing} close={() => edit(undefined)} />}
     </div>
   );
 }
-
 export function RightAgentWorkTab(props: Props) {
   const { work, card } = props.agent;
   return <AgentDetails key={card?.id ?? work?.id ?? "none"} {...props} />;

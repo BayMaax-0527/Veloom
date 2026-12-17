@@ -1,11 +1,10 @@
-import { tryGetVeloomClient } from "../services/VeloomClient.js";
 import { useEffect } from "react";
 import type { ProjectRecord } from "../../../shared/src/Types.js";
 import type { AppNavTab } from "./AppTypes.js";
 
 const NAV_TABS: AppNavTab[] = ["chat", "loom", "space", "loom", "schedules", "plugins"];
 
-/** Desktop keyboard shortcuts suite (Cmd/Ctrl + N, 1-6, \, Shift+F, Shift+L). */
+/** Desktop keyboard shortcuts suite (Cmd/Ctrl + N, 1-6, \, Shift+F). */
 export function useAppKeyboardShortcuts(opts: {
   navTab: AppNavTab;
   activeProject: ProjectRecord | null;
@@ -15,15 +14,7 @@ export function useAppKeyboardShortcuts(opts: {
   handleNewSession: () => Promise<void> | void;
   openPaletteWith: (opts?: { mode?: "all" | "content"; query?: string }) => void;
 }) {
-  const {
-    navTab,
-    activeProject,
-    activeProjectId,
-    setNavTab,
-    setShowRightPane,
-    handleNewSession,
-    openPaletteWith,
-  } = opts;
+  const { navTab, activeProject, setNavTab, setShowRightPane, handleNewSession, openPaletteWith } = opts;
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -38,9 +29,6 @@ export function useAppKeyboardShortcuts(opts: {
       } else if (e.shiftKey && !e.altKey && key === "f") {
         e.preventDefault();
         openPaletteWith({ mode: activeProject ? "content" : "all" });
-      } else if (e.shiftKey && !e.altKey && key === "l") {
-        e.preventDefault();
-        void tryGetVeloomClient()?.quickInbox?.openWindow(activeProjectId);
       } else if (!e.shiftKey && !e.altKey && key >= "1" && key <= "6") {
         const target = NAV_TABS[Number(key) - 1];
         if (target) {
@@ -51,13 +39,5 @@ export function useAppKeyboardShortcuts(opts: {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [
-    navTab,
-    activeProject,
-    activeProjectId,
-    setNavTab,
-    setShowRightPane,
-    handleNewSession,
-    openPaletteWith,
-  ]);
+  }, [navTab, activeProject, setNavTab, setShowRightPane, handleNewSession, openPaletteWith]);
 }

@@ -30,7 +30,7 @@ export function injectSrcDocCsp(rawHtml: string): string {
 
 /**
  * Builds the Content-Security-Policy header applied to Veloom's trusted host
- * renderer windows (MainWindow and QuickCaptureWindow).
+ * renderer windows (MainWindow and VeloPopup).
  */
 export function buildHostWindowCsp(options?: { devUrl?: string | null }): string {
   let devOrigin = "";

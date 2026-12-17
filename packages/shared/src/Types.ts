@@ -23,7 +23,6 @@ export type {
   QuickInboxRecordedFile,
   QuickInboxSubmitInput,
   QuickInboxSubmitResult,
-  QuickInboxWindowContext,
 } from "./QuickInboxTypes.js";
 export * from "./OfficeConnectorTypes.js";
 export * from "./SpeechTypes.js";

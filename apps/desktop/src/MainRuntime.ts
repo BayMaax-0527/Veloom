@@ -60,7 +60,7 @@ export {
   applyServicePreferences,
   createElectronSecretCodec,
   prepareGlobalShortcut,
-  setQuickCaptureShortcutHandler,
+  setVeloShortcutHandler,
   showDesktopNotification,
   syncGlobalShortcut,
   testNetworkProxy,
@@ -143,8 +143,8 @@ export interface MainRuntime {
   readonly pluginIconCache: PluginIconCache;
   readonly llmCircuitBreaker: EndpointCircuitBreaker;
   mainWindow: BrowserWindow | null;
-  quickCaptureWindow: BrowserWindow | null;
-  quickCaptureKeepOpen: boolean;
+  veloPopup: BrowserWindow | null;
+  pickingVeloFile: boolean;
   activeProjectId: string | null;
   pluginAuthManager: PluginAuthWindowManager | null;
   tray: Tray | null;
@@ -207,8 +207,8 @@ export function createMainRuntime(appRoot: string): MainRuntime {
     }),
     llmCircuitBreaker: new EndpointCircuitBreaker({ failureThreshold: 5, cooldownMs: 30_000 }),
     mainWindow: null,
-    quickCaptureWindow: null,
-    quickCaptureKeepOpen: false,
+    veloPopup: null,
+    pickingVeloFile: false,
     activeProjectId: null,
     pluginAuthManager: null,
     tray: null,

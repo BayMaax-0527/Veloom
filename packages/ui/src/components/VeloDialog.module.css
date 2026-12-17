@@ -1,0 +1,61 @@
+@layer tokens, base, vendor, components, themes, overrides;
+@layer components {
+  :global(html[data-velo-popup]),
+  :global(html[data-velo-popup] body),
+  :global(html[data-velo-popup] #root) {
+    background: transparent;
+  }
+  .shell {
+    height: 100vh;
+    width: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 16px;
+    color: var(--vl-ink);
+  }
+  .dialog {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    max-height: 100%;
+    background: var(--vl-bg);
+    border-radius: var(--vl-radius-panel);
+    box-shadow: var(--vl-elevation-prominent);
+    border: var(--vl-border-width) solid var(--vl-float-stroke);
+    overflow: hidden;
+  }
+  .dialog header {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    font-size: var(--vl-text-md);
+    padding: 8px 20px 0 12px;
+    -webkit-app-region: drag;
+  }
+  .dialog header button {
+    margin-left: auto;
+    -webkit-app-region: no-drag;
+  }
+  .reply {
+    padding: 4px 24px;
+    overflow: auto;
+    font-size: var(--vl-content-font-size);
+    line-height: 1.65;
+    overflow-wrap: anywhere;
+    user-select: text;
+  }
+  .question {
+    color: var(--vl-ink-2);
+    font-size: var(--vl-text-xs);
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    overflow: hidden;
+    margin-bottom: 8px;
+  }
+  .dialog footer {
+    max-height: 200px;
+    overflow: auto;
+  }
+}

@@ -74,7 +74,6 @@ export const LEGACY_PATCH_CSS_FILES = new Set([
   "packages/ui/src/styles/theme/ThemeMindmapEditorPart2.css",
   "packages/ui/src/styles/theme/ThemeModalsRefined.css",
   "packages/ui/src/styles/theme/ThemeOnboardingRefined.css",
-  "packages/ui/src/styles/theme/ThemeQuickCaptureRefined.css",
   "packages/ui/src/styles/theme/ThemeRightDevWorkbenchPart2.css",
   "packages/ui/src/styles/theme/ThemeWorkbenchPart2.css",
   "packages/ui/src/styles/theme/ThemeWorkbenchPart3.css",

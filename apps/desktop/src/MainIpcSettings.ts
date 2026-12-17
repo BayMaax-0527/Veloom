@@ -17,7 +17,6 @@ import {
   testNetworkProxy,
 } from "./MainRuntime.js";
 import { invalidateProviderMentionCache } from "./ProviderMentionContext.js";
-import { syncQuickCaptureWindowTheme } from "./QuickCaptureWindow.js";
 import { createScopedIpcRegistrar } from "./SecureIpc.js";
 
 export function registerCoreSettingsIpc(rt: MainRuntime): void {
@@ -73,7 +72,6 @@ export function registerCoreSettingsIpc(rt: MainRuntime): void {
     const previous = rt.cachedPreferences;
     rt.cachedPreferences = updated;
     await applyPreferencesSideEffects(updated, false);
-    if (patch.theme !== undefined) syncQuickCaptureWindowTheme(rt);
     const cliEnvChanged =
       JSON.stringify(updated.cliOverrides) !== prevOverrides ||
       JSON.stringify(updated.runtimeEnv) !== prevRuntimeEnv ||
@@ -129,7 +127,6 @@ export function registerCoreSettingsIpc(rt: MainRuntime): void {
       const normalized: ThemePreference =
         theme === "dark" || theme === "light" || theme === "system" ? theme : "system";
       nativeTheme.themeSource = normalized;
-      syncQuickCaptureWindowTheme(rt);
       return { ok: true, resolvedTheme: nativeTheme.shouldUseDarkColors ? "dark" : "light" };
     },
     { argsSchema: z.tuple([z.enum(["dark", "light", "system"])]) }

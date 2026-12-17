@@ -38,6 +38,19 @@
   user-select: none;
 }
 
+.vl-shell[data-velo] .vl-window-chrome {
+  grid-column: 1;
+  justify-self: start;
+  width: max-content;
+  padding-inline-end: 0;
+}
+.vl-shell[data-velo] .vl-window-location,
+.vl-shell[data-velo] .vl-window-actions {
+  display: none;
+}
+.vl-shell[data-velo] .vl-main {
+  grid-row: 1 / -1;
+}
 /* When rightbar is docked in split mode, chat chrome stops cleanly at the rightbar seam */
 .vl-shell[data-rightbar-docked="true"] .vl-window-chrome {
   margin-inline-end: var(--vl-right-width, 0px);

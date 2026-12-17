@@ -30,7 +30,6 @@ export interface AppUnifiedSidebarProps {
   onRemoveProject: (id: string) => void;
   onNewSession: () => void;
   onSelectSession: (id: string) => void;
-  onOpenQuickCapture?: () => void;
   onToggleTheme: () => void;
   onOpenUsage: () => void;
   onOpenSettings: () => void;
@@ -63,7 +62,6 @@ export function AppUnifiedSidebar(props: AppUnifiedSidebarProps) {
     onRemoveProject,
     onNewSession,
     onSelectSession,
-    onOpenQuickCapture,
     onToggleTheme,
     onOpenUsage,
     onOpenSettings,
@@ -95,7 +93,6 @@ export function AppUnifiedSidebar(props: AppUnifiedSidebarProps) {
       onRemoveProject={onRemoveProject}
       onNewSession={onNewSession}
       onSelectSession={onSelectSession}
-      onOpenQuickCapture={onOpenQuickCapture}
       onToggleTheme={onToggleTheme}
       onOpenUsage={onOpenUsage}
       onOpenSettings={onOpenSettings}

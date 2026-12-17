@@ -207,7 +207,7 @@ export function registerSearchAndUsageIpc(rt: MainRuntime): void {
           results.push({
             id: `inbox:${day.date}`,
             kind: "quick_inbox",
-            title: `快速收集 · ${day.date}`,
+            title: `Velo 记录 · ${day.date}`,
             subtitle: `${day.entryCount} 条记录 · 按天留存本机`,
             targetId: day.date,
             snippet: snippet || undefined,

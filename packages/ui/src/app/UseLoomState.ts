@@ -246,8 +246,8 @@ export function useLoomState(params: UseLoomStateParams) {
         if (!saved.ok) throw new Error(saved.error || "未能收集");
         setSessionToast(
           loom2Snapshot?.options.selection.captures
-            ? "已存入快速收集，下次更新时归纳"
-            : "已存入快速收集，尚未授权脉络读取"
+            ? "已存入 Velo 记录，下次更新时归纳"
+            : "已存入 Velo 记录，尚未授权脉络读取"
         );
       } catch (error) {
         setSessionToast(formatIpcError(error, "收集失败"));

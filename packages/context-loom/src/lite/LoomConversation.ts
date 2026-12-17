@@ -409,7 +409,7 @@ export async function chat(
           io.now
         );
     });
-    return;
+    return id;
   }
   check(!r.workId || (w && permitted(db, w)), "工作仅本机可用或已失效");
   check(
@@ -542,6 +542,7 @@ export async function chat(
     db.prepare("UPDATE work_cards SET turn_id=?,card_state='open' WHERE card_id=?").run(id, c.card_id);
     if ((steps(fresh).prepareAt ?? Infinity) <= io.now) await prepareWork(store, io, fresh);
   }
+  return id;
 }
 export async function learnPreference(
   store: LoomLiteDb,

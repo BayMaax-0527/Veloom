@@ -4,7 +4,6 @@ import {
   ChevronRight,
   FileDown,
   FileText,
-  Inbox,
   Minimize2,
   PanelLeft,
   PanelRight,
@@ -42,7 +41,6 @@ export interface AppTitlebarProps {
   onRenameSession?: (sessionId: string, title: string) => Promise<void> | void;
   onExportConversation: () => void;
   onExportConversationDocx?: () => void;
-  onOpenQuickCapture?: () => void;
   onOpenPalette: () => void;
   onExpandRightPane: () => void;
 }
@@ -73,7 +71,6 @@ export function AppTitlebar(props: AppTitlebarProps) {
     onRenameSession,
     onExportConversation,
     onExportConversationDocx,
-    onOpenQuickCapture,
     onOpenPalette,
     onExpandRightPane,
   } = props;
@@ -174,17 +171,6 @@ export function AppTitlebar(props: AppTitlebarProps) {
         >
           <Search size={16} strokeWidth={1.75} />
         </button>
-        {sidebarCollapsed && !rightbarFullscreen && onOpenQuickCapture && (
-          <button
-            type="button"
-            className="vl-icon-button"
-            data-tooltip="快捷收集 · 速记与截图 (⌥Space)"
-            aria-label="快捷收集"
-            onClick={onOpenQuickCapture}
-          >
-            <Inbox size={16} strokeWidth={1.75} />
-          </button>
-        )}
         <div className="vl-window-history">
           <button
             type="button"

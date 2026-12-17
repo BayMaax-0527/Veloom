@@ -1,0 +1,142 @@
+@layer tokens, base, vendor, components, themes, overrides;
+@layer components {
+  .wrap {
+    width: min(100%, 792px);
+    margin-inline: auto;
+    padding: 12px 20px 20px;
+    flex: none;
+  }
+  .box {
+    background: var(--vl-bg);
+    box-shadow: var(--vl-elevation-soft);
+    border-radius: var(--vl-radius-panel);
+    padding: 8px 10px;
+    border: var(--vl-border-width) solid var(--vl-border-l2);
+  }
+  .box:focus-within {
+    border-color: var(--vl-border-l4);
+  }
+  .line,
+  .files,
+  .file,
+  .files button,
+  .mode,
+  .choose,
+  .send,
+  .scope,
+  .context {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    min-width: 0;
+  }
+  .line {
+    align-items: flex-end;
+  }
+  .line textarea {
+    border: 0;
+    outline: none;
+    resize: none;
+    flex: 1;
+    min-width: 0;
+    margin: 0;
+    min-height: 32px;
+    max-height: 160px;
+    font: inherit;
+    font-size: var(--vl-content-font-size);
+    line-height: 24px;
+    color: var(--vl-ink);
+    background: transparent;
+    padding: 4px 8px;
+    overflow: auto;
+  }
+  .line textarea::placeholder {
+    color: var(--vl-ink-2);
+  }
+  .mode,
+  .send,
+  .choose,
+  .scope,
+  .files button {
+    border: 0;
+    color: var(--vl-ink);
+    background: none;
+    height: 32px;
+    border-radius: var(--vl-radius-pill);
+    font-size: var(--vl-text-xs);
+    padding: 0 8px;
+    cursor: pointer;
+    justify-content: center;
+    flex: none;
+  }
+  .scope {
+    color: var(--vl-ink-2);
+  }
+  .mode,
+  .send {
+    width: 32px;
+    padding: 0;
+  }
+  .mode:hover,
+  .scope:hover,
+  .choose:hover,
+  .files button:hover {
+    background: var(--vl-hover);
+  }
+  .send {
+    background: var(--velo-fill);
+    color: var(--velo-label);
+  }
+  .send:disabled,
+  .mode:disabled {
+    opacity: 0.45;
+    cursor: default;
+  }
+  .context,
+  .files {
+    margin: 4px 8px 8px;
+    max-height: 100px;
+    overflow: auto;
+    color: var(--vl-ink-2);
+    font-size: var(--vl-text-xs);
+    flex-wrap: wrap;
+  }
+  .context {
+    justify-content: space-between;
+  }
+  .files > button,
+  .file,
+  .choose {
+    background: var(--vl-subtle);
+  }
+  .file {
+    border-radius: var(--vl-radius-md);
+    padding-left: 8px;
+    max-width: 100%;
+  }
+  .files img {
+    height: 28px;
+    width: 40px;
+    object-fit: cover;
+    border-radius: var(--vl-radius-xs);
+  }
+  .file span,
+  .file button {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .file span {
+    max-width: 200px;
+  }
+  .file button {
+    max-width: 180px;
+  }
+  .file button[aria-pressed="true"] {
+    color: var(--vl-accent);
+  }
+  .line button:focus-visible,
+  .files button:focus-visible {
+    outline: 2px solid var(--vl-focus-ring);
+  }
+}

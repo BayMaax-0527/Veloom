@@ -163,7 +163,7 @@ test("SecureIpc enforces fail-closed window scope, blocks prototype pollution, v
 
   const rt = {
     mainWindow: { isDestroyed: () => mainDestroyed, webContents: mainWebContents },
-    quickCaptureWindow: { isDestroyed: () => false, webContents: quickWebContents },
+    veloPopup: { isDestroyed: () => false, webContents: quickWebContents },
   } as unknown as MainRuntime;
 
   const mainEvent = { sender: mainWebContents, senderFrame: mainFrame };
@@ -172,7 +172,6 @@ test("SecureIpc enforces fail-closed window scope, blocks prototype pollution, v
   const rogueEvent = { sender: { id: 99 }, senderFrame: {} };
 
   const handleMain = createScopedIpcRegistrar(rt, "main-only");
-  const handleShared = createScopedIpcRegistrar(rt, "main-or-quick-capture");
 
   let secretCalls = 0;
   handleMain(
@@ -184,6 +183,7 @@ test("SecureIpc enforces fail-closed window scope, blocks prototype pollution, v
     { argsSchema: z.tuple([z.string().min(1), z.number().int()]) }
   );
 
+  const handleShared = createScopedIpcRegistrar(rt, "main-or-velo");
   handleShared("veloom:test:quick", (_e, payload: { note: string }) => payload.note);
 
   let denyFallbackCalls = 0;
@@ -210,8 +210,19 @@ test("SecureIpc enforces fail-closed window scope, blocks prototype pollution, v
   await assert.rejects(() => secretHandler(rogueEvent, "veloom", 1), /未授权窗口/);
   assert.equal(secretCalls, 1);
 
-  // QuickCapture is allowed on main-or-quick-capture channels, rogue still rejected
+  // Only the main window and Velo dialog can share the narrow note channels.
+  assert.equal(await quickHandler(mainEvent, { note: "captured" }), "captured");
   assert.equal(await quickHandler(quickEvent, { note: "captured" }), "captured");
+  await assert.rejects(
+    () => quickHandler({ ...quickEvent, senderFrame: {} }, { note: "sub-frame" }),
+    /未授权窗口/
+  );
+  const handlePopup = createScopedIpcRegistrar(rt, "velo-only");
+  handlePopup("veloom:test:chat", () => true);
+  const popup = handlers.get("veloom:test:chat")!;
+  assert.equal(await popup(quickEvent), true);
+  await assert.rejects(() => popup(mainEvent), /未授权窗口/);
+  await assert.rejects(() => popup(rogueEvent), /未授权窗口/);
   await assert.rejects(() => quickHandler(rogueEvent, { note: "evil" }), /未授权窗口/);
 
   // onDeny returns structured response without running handler

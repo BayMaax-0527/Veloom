@@ -200,7 +200,7 @@ test("buildTitlebarBreadcrumbs builds clickable ancestor paths for nested Space,
   assert.equal(pluginReturned, 2);
 });
 
-test("AppTitlebar hides the right-pane toggle on non-chat tabs and Quick Capture sits in sidebar footer with collapsed fallback", async () => {
+test("AppTitlebar hides the right-pane toggle on non-chat tabs and removes the floating capture launcher everywhere", async () => {
   const [titlebarSrc, sidebarSrc] = await Promise.all([
     readFile("packages/ui/src/app/AppTitlebar.tsx", "utf8"),
     readFile("packages/ui/src/components/UnifiedSidebar.tsx", "utf8"),
@@ -208,21 +208,10 @@ test("AppTitlebar hides the right-pane toggle on non-chat tabs and Quick Capture
   assert.match(titlebarSrc, /\{navTab === "chat" && !showRightPane && \(/);
   assert.doesNotMatch(titlebarSrc, /返回对话后使用右侧栏/);
   assert.doesNotMatch(titlebarSrc, /disabled=\{navTab !== "chat"\}/);
-  // Collapsed-only "新建对话" button removed from leading chrome; Quick Capture lives in footer & collapsed fallback only
+  // Collapsed-only "新建对话" button removed from leading chrome
   assert.doesNotMatch(titlebarSrc, /SquarePen/);
   assert.doesNotMatch(titlebarSrc, /aria-label="新建对话"/);
-  const leadingSection = titlebarSrc.slice(
-    titlebarSrc.indexOf('className="vl-window-leading"'),
-    titlebarSrc.indexOf('className="vl-window-location"')
-  );
-  const actionsSection = titlebarSrc.slice(titlebarSrc.indexOf('className="vl-window-actions"'));
-  assert.match(
-    leadingSection,
-    /sidebarCollapsed && !rightbarFullscreen && onOpenQuickCapture[\s\S]*aria-label="快捷收集"[\s\S]*<Inbox/
-  );
-  assert.doesNotMatch(actionsSection, /onOpenQuickCapture/);
-  const footerSection = sidebarSrc.slice(sidebarSrc.indexOf('className="vl-sidebar-footer"'));
-  assert.match(footerSection, /aria-label="快捷收集"[\s\S]*<Inbox/);
+  assert.doesNotMatch(titlebarSrc + sidebarSrc, /onOpenQuickCapture|快捷收集|<Inbox/);
 });
 
 test("Loom and task breadcrumbs do not copy a sensitive title into labels or tooltips", () => {

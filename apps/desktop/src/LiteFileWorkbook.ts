@@ -134,7 +134,12 @@ function verifySum(
       Math.abs(current + moved - total) <= Number.EPSILON * Math.max(1, Math.abs(total)) * 4,
     "明细合计与修改前不符"
   );
-  return (source.rows[0].values[column] ?? match[3]) + " 独立求和 " + total + " = " + current + " + " + moved;
+  return {
+    label: String(source.rows[0].values[column] ?? match[3]),
+    before: total,
+    remaining: current,
+    moved,
+  };
 }
 
 export function checkMovedRows(before: Sheet[], after: Sheet[], intent: Move) {
@@ -148,6 +153,7 @@ export function checkMovedRows(before: Sheet[], after: Sheet[], intent: Move) {
     "新工作表中的明细与已选对象不一致。"
   );
   const remaining = requireItem(after.find((s) => s.name === sheet.name));
+  const totals: NonNullable<LiteFilePlan["workbook"]>["totals"] = [];
   const notes = [
     sheet.name + " 第 " + row.row + " 行 → " + other.name,
     headers.map((label, i) => label + " " + (row.values[i] ?? "")).join(" · "),
@@ -166,7 +172,20 @@ export function checkMovedRows(before: Sheet[], after: Sheet[], intent: Move) {
           });
           if (value !== next) {
             const total = verifySum(value, source.name, sheet, row, remaining, other);
-            notes.push(source.name + " " + value + " → " + next, ...(total ? [total] : []));
+            notes.push(source.name + " " + value + " → " + next);
+            if (total) {
+              notes.push(
+                total.label + " 独立求和 " + total.before + " = " + total.remaining + " + " + total.moved
+              );
+              if (
+                totals.length < 8 &&
+                total.label.length <= 100 &&
+                !totals.some(
+                  (t) => t.label === total.label && t.before === total.before && t.moved === total.moved
+                )
+              )
+                totals.push(total);
+            }
           }
           return next;
         });
@@ -177,7 +196,18 @@ export function checkMovedRows(before: Sheet[], after: Sheet[], intent: Move) {
       "原工作表存在其他变更，明细身份、数量或公式引用不符。"
     );
   }
-  return [...new Set(notes)].join("\n");
+  const cells = headers
+    .flatMap((label, index) => {
+      const value = row.values[index];
+      return value == null || value === "" || label.length > 100 || String(value).length > 200
+        ? []
+        : [{ label, value: String(value) }];
+    })
+    .slice(0, 12);
+  return {
+    preview: [...new Set(notes)].join("\n"),
+    workbook: { source: sheet.name, row: row.row, destination: other.name, cells, totals },
+  };
 }
 
 export async function previewMove(raw: Buffer, version: string, intent: Move) {
@@ -188,5 +218,5 @@ export async function previewMove(raw: Buffer, version: string, intent: Move) {
     { op: "delete_rows", sheet: sheet.name, startRow: row.row, count: 1 },
   ]);
   const after = await workbookRows(buffer, version);
-  return { buffer, preview: checkMovedRows(before, after, intent) };
+  return { buffer, ...checkMovedRows(before, after, intent) };
 }

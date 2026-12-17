@@ -14,7 +14,6 @@ export interface VeloomPushEventMap {
   "veloom:loom2:updated": ListenerPayload<VeloomApi["loom2"]["onUpdated"]>;
   "veloom:core:progress": ListenerPayload<VeloomApi["loom2"]["onProgress"]>;
   "veloom:tray:navigate": ListenerPayload<VeloomApi["loom2"]["onTrayNavigate"]>;
-  "veloom:quickInbox:context": ListenerPayload<VeloomApi["quickInbox"]["onContext"]>;
   "veloom:speech:installProgress": ListenerPayload<VeloomApi["speech"]["onInstallProgress"]>;
   "veloom:speech:event": ListenerPayload<VeloomApi["speech"]["onSessionEvent"]>;
 }
@@ -66,6 +65,9 @@ export interface VeloomInvokeContractMap {
   // Schedules, QuickInbox & Speech
   "veloom:schedules:list": FnContract<VeloomApi["schedules"]["list"]>;
   "veloom:schedules:upsert": FnContract<VeloomApi["schedules"]["upsert"]>;
+  "veloom:velo:hide": FnContract<VeloomApi["veloPopup"]["hide"]>;
+  "veloom:velo:context": FnContract<VeloomApi["veloPopup"]["context"]>;
+  "veloom:velo:chat": FnContract<VeloomApi["veloPopup"]["chat"]>;
   "veloom:quickInbox:submit": FnContract<VeloomApi["quickInbox"]["submit"]>;
   "veloom:speech:getStatus": FnContract<VeloomApi["speech"]["getStatus"]>;
   "veloom:speech:startSession": FnContract<VeloomApi["speech"]["startSession"]>;
@@ -91,6 +93,7 @@ export interface VeloomInvokeContractMap {
   "veloom:core:deliveryVerify": FnContract<VeloomApi["loom2"]["core"]["deliveryVerify"]>;
   "veloom:core:deliveryRevoke": FnContract<VeloomApi["loom2"]["core"]["deliveryRevoke"]>;
   "veloom:core:deliveryReview": FnContract<VeloomApi["loom2"]["core"]["deliveryReview"]>;
+  "veloom:core:controlBackground": FnContract<VeloomApi["loom2"]["core"]["controlBackground"]>;
   "veloom:core:cancel": FnContract<VeloomApi["loom2"]["core"]["cancel"]>;
   "veloom:core:history": FnContract<VeloomApi["loom2"]["core"]["history"]>;
   "veloom:core:inspect": FnContract<VeloomApi["loom2"]["core"]["inspect"]>;

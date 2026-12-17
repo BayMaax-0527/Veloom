@@ -144,6 +144,7 @@ export function App() {
     <MatterCorrectionProvider app={app}>
       <div
         className={`vl-shell ${nav.draggingSide ? "vl-resizing" : ""}`}
+        data-velo={navTab === "loom" || navTab === "todo" || undefined}
         data-sidebar-collapsed={nav.sidebarCollapsed ? "true" : undefined}
         data-rightbar-docked={nav.rightbarDocked ? "true" : undefined}
         data-rightbar-fullscreen={nav.rightbarFullscreen ? "true" : undefined}
@@ -181,7 +182,6 @@ export function App() {
             }}
             onExportConversation={() => void actions.handleExportConversation()}
             onExportConversationDocx={() => void actions.handleExportConversationDocx()}
-            onOpenQuickCapture={() => void window.veloom.quickInbox.openWindow(activeProjectId)}
             onOpenPalette={() => app.openPaletteWith({ mode: "all" })}
             onExpandRightPane={() => {
               nav.setRightFullscreen(false);
@@ -220,7 +220,6 @@ export function App() {
                 setMessageTarget(null);
                 setActiveSessionId(id);
               }}
-              onOpenQuickCapture={() => void window.veloom.quickInbox.openWindow(activeProjectId)}
               onToggleTheme={() =>
                 prefs.handleChangeThemePreference(prefs.theme === "light" ? "dark" : "light")
               }
@@ -228,7 +227,9 @@ export function App() {
                 app.setSettingsSection("usage");
                 setSettingsOpen(true);
               }}
-              onOpenSettings={() => setSettingsOpen(true)}
+              onOpenSettings={() =>
+                app.openSettings(app.settingsSection === "loom" ? "general" : app.settingsSection)
+              }
               setSessions={setSessions}
               setActiveSessionId={setActiveSessionId}
               setOrganization={setOrganization}
@@ -345,7 +346,8 @@ export function App() {
                 }
                 onRefresh={loom.refreshLoom2State}
                 onRun={loom.handleRunLoom2FastCycle}
-                onSettings={() => app.openSettings("loom", { loomTab: "sources" })}
+                onSettings={(loomTab = "sources") => app.openSettings("loom", { loomTab })}
+                project={activeProject}
               />
             )}
             {navTab === "plugins" && <AppPluginsPage app={app} />}

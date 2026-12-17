@@ -84,9 +84,9 @@ export function VeloAppearancePicker({
                   species={item.id}
                   palette={appearance.palette}
                   mouth={appearance.mouth}
-                  size={30}
+                  size={52}
                   showShadow={false}
-                  animated={active}
+                  animated={false}
                 />
                 <span className={[styles.speciesName, styles.speciesNameCompact].join(" ")}>{item.name}</span>
               </button>

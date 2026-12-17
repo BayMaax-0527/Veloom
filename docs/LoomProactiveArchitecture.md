@@ -344,10 +344,11 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_cards_one_current ON work_cards(work_id)
 
 ### 4.1 在同一条对话流里找回工作
 
-左侧「智能体（脉络）」进入连续流。顶部胶囊提供「全部动态 / 未完成 N / 等待回复 M」。筛选时每件工作只显示一次最新进展，点开复用 [RightWorkbenchPane.tsx](../packages/ui/src/components/RightWorkbenchPane.tsx)，保留原来的阅读位置。
+左侧「Velo」进入同一条连续对话。顶部头像调整伙伴形象，右上「跟进」按未完成和等待回复列出各项最新进展，「活动」用于找回成果与核对回执。「更多」可更新、暂停、查看本机记录或打开 Velo 设置。全局设置不再重复列出 Velo。点开具体成果复用 [RightWorkbenchPane.tsx](../packages/ui/src/components/RightWorkbenchPane.tsx)，只显示当前对象，保留原来的阅读位置。
 
 - 「未完成」计本人尚需处理的 `owner_todo`，包括静默登记、已备未发、已读、静音和搁置的工作。「等待回复」计 `awaiting_other`，对方确认收件但尚未交齐材料仍保留。两者排除已完成和已取消的工作。长期关注只在有实质变化时汇报，不占待办数。
-- 支持在输入区快速记一条、拖入文件附在工作上，沿用[现有手动添加能力](../packages/ui/src/components/TodoCatalogList.tsx)。选择「记一条」即可本地保存，来源为 `manual`，模型不可用也能找回、编辑或完成。普通提问和暂未回复的澄清不自动成为待办。
+- 输入区区分对话与「记一条」。文字、截图和文件默认保存在本机记录中，按授权范围读取。明确选择「新建待办」才以来源 manual 创建可跟进的工作，可以附文件，模型不可用也能找回、编辑或完成。三种输入分别保留草稿。
+- 全局快捷键按需唤起 [Velo 对话小窗](../packages/ui/src/components/VeloDialog.tsx)，复用主界面的对话与记录输入。小窗只展示本次答复，不跳转主窗口，不开放历史、外发或改文件接口。收起后回到原操作。
 - 静默工作没有卡片时直接显示工作摘要。需要时在原右栏补充步骤和成果。主动汇报只说变化、影响和需要用户决定的部分。
 
 > **脉络**
@@ -358,7 +359,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_cards_one_current ON work_cards(work_id)
 >
 > 已备好批复依据、采购表调整预览和给林岚的回信草稿。**[查看并处理 →]**
 
-右栏拟用 `RightAgentWorkTab.tsx`，有内容才显示相应部分。
+右栏使用 `RightAgentWorkTab.tsx`，有内容才显示相应部分。
 
 | 内容 | 用户可以做什么 |
 | --- | --- |

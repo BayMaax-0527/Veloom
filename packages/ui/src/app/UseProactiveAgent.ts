@@ -1,13 +1,53 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { LiteRequest, LiteView, LiteWorkView, LiteDomain } from "@veloom/shared/LoomLite";
+import type { QuickInboxImageInput } from "@veloom/shared/Types";
 import { getVeloomClient } from "../services/VeloomClient.js";
 import { formatIpcError } from "./ErrorMessages.js";
 
 export type AgentFilter = "all" | "owner_todo" | "awaiting_other";
-export type AgentSelection = { workId?: string; cardId?: string };
+export type AgentSelection = { workId?: string; cardId?: string; productId?: string; basis?: boolean };
 export type AgentController = ReturnType<typeof useProactiveAgent>;
 export function unfinished(work: LiteWorkView) {
   return work.progress !== "done" && work.progress !== "cancelled";
+}
+
+export function useVeloDrafts() {
+  const [input, setInput] = useState("");
+  const [note, setNote] = useState("");
+  const [mode, setMode] = useState<"chat" | "record" | "todo">("chat");
+  const [todo, setTodo] = useState("");
+  const [images, setImages] = useState<(QuickInboxImageInput & { id: string })[]>([]);
+  const [copies, setCopies] = useState<Record<string, string>>({});
+  const [recordFiles, setRecordFiles] = useState<string[]>([]);
+  const [recordSignal, requestRecord] = useState(0);
+  const openRecord = useCallback(() => {
+    setMode("record");
+    requestRecord((v) => v + 1);
+  }, []);
+  const [domains, setDomains] = useState<Partial<Record<typeof mode, LiteDomain>>>({});
+  const [paths, setPaths] = useState<string[]>([]);
+  return {
+    input,
+    setInput,
+    note,
+    setNote,
+    domains,
+    setDomains,
+    mode,
+    setMode,
+    todo,
+    setTodo,
+    images,
+    setImages,
+    copies,
+    setCopies,
+    recordFiles,
+    setRecordFiles,
+    openRecord,
+    recordSignal,
+    paths,
+    setPaths,
+  };
 }
 
 /** Only the private agent page loads the journal. Project tabs never receive its text. */
@@ -19,11 +59,8 @@ export function useProactiveAgent(active: boolean, refreshSignal: number) {
   const [selection, select] = useState<AgentSelection>();
   const [limit, setLimit] = useState(60);
   const [brief, setBrief] = useState<{ id: string; cardIds: string[] }>();
-  const [input, setInput] = useState("");
-  const [note, setNote] = useState("");
-  const [manual, setManual] = useState(false);
-  const [domain, setDomain] = useState<LiteDomain>();
-  const [paths, setPaths] = useState<string[]>([]);
+  const drafts = useVeloDrafts();
+  const { paths } = drafts;
   const visible = useRef(active);
   const createRequest = useRef<{ key: string; id: string } | null>(null);
   const generation = useRef(0);
@@ -76,12 +113,6 @@ export function useProactiveAgent(active: boolean, refreshSignal: number) {
         // An onUpdated event during an IPC round trip can supersede its snapshot.
         if (token === generation.current && limit === 60) setView(next);
         else if (visible.current) await refresh();
-        if (visible.current && request.op === "chat") {
-          const reply = next.turns.findLast((t) => t.role === "assistant_reply");
-          const memory =
-            reply && next.cards.find((c) => c.turnId === reply.id && c.facets.memoryInspect && !c.workId);
-          if (memory) select({ cardId: memory.id });
-        }
         return true;
       } catch (e) {
         if (visible.current) setError(formatIpcError(e, "操作未完成"));
@@ -126,16 +157,7 @@ export function useProactiveAgent(active: boolean, refreshSignal: number) {
     refresh,
     brief,
     setBrief,
-    input,
-    setInput,
-    note,
-    setNote,
-    domain,
-    setDomain,
-    manual,
-    setManual,
-    paths,
-    setPaths,
+    ...drafts,
     canLoad: limit < 5000,
     loadMore: () => setLimit((n) => Math.min(n + 60, 5000)),
   };

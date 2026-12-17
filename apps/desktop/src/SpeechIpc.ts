@@ -11,7 +11,6 @@ import type {
 } from "../../../packages/shared/src/Types.js";
 import { electronFetch, type MainRuntime } from "./MainRuntime.js";
 import { sendAppNavigate } from "./MainWindow.js";
-import { hideQuickCaptureWindow } from "./QuickCaptureWindow.js";
 import { createScopedIpcRegistrar } from "./SecureIpc.js";
 import { SpeechService } from "./SpeechService.js";
 
@@ -21,13 +20,9 @@ function broadcastSpeechChannel<C extends "veloom:speech:installProgress" | "vel
   payload: VeloomPushEventMap[C]
 ): void {
   sendTypedRendererEvent(rt.mainWindow, channel, payload);
-  sendTypedRendererEvent(rt.quickCaptureWindow, channel, payload);
 }
 
-async function resolveMicPermission(
-  rt: MainRuntime,
-  request: boolean
-): Promise<{
+async function resolveMicPermission(request: boolean): Promise<{
   status: SpeechMicrophonePermission;
   granted: boolean;
 }> {
@@ -35,21 +30,9 @@ async function resolveMicPermission(
     const current = systemPreferences.getMediaAccessStatus("microphone") as SpeechMicrophonePermission;
     if (current === "granted") return { status: "granted", granted: true };
     if (request && current === "not-determined") {
-      rt.quickCaptureKeepOpen = true;
-      try {
-        const granted = await systemPreferences.askForMediaAccess("microphone").catch(() => false);
-        const next = systemPreferences.getMediaAccessStatus("microphone") as SpeechMicrophonePermission;
-        return { status: next, granted: granted || next === "granted" };
-      } finally {
-        rt.quickCaptureKeepOpen = false;
-        if (
-          rt.quickCaptureWindow &&
-          !rt.quickCaptureWindow.isDestroyed() &&
-          rt.quickCaptureWindow.isVisible()
-        ) {
-          rt.quickCaptureWindow.focus();
-        }
-      }
+      const granted = await systemPreferences.askForMediaAccess("microphone").catch(() => false);
+      const next = systemPreferences.getMediaAccessStatus("microphone") as SpeechMicrophonePermission;
+      return { status: next, granted: granted || next === "granted" };
     }
     return { status: current, granted: false };
   }
@@ -83,10 +66,7 @@ export function registerSpeechIpc(rt: MainRuntime): void {
   const isTrustedHostWebContents = (webContents: Electron.WebContents | null): boolean => {
     if (!webContents) return false;
     return Boolean(
-      (rt.mainWindow && !rt.mainWindow.isDestroyed() && webContents.id === rt.mainWindow.webContents.id) ||
-        (rt.quickCaptureWindow &&
-          !rt.quickCaptureWindow.isDestroyed() &&
-          webContents.id === rt.quickCaptureWindow.webContents.id)
+      rt.mainWindow && !rt.mainWindow.isDestroyed() && webContents.id === rt.mainWindow.webContents.id
     );
   };
   const ALLOWED_HOST_PERMISSIONS = new Set(["media", "clipboard-read", "clipboard-sanitized-write"]);
@@ -101,10 +81,9 @@ export function registerSpeechIpc(rt: MainRuntime): void {
   session.defaultSession.setDevicePermissionHandler(() => false);
 
   const handleMain = createScopedIpcRegistrar(rt, "main-only");
-  const handleShared = createScopedIpcRegistrar(rt, "main-or-quick-capture");
   const sessionIdArg = z.tuple([z.string().min(1)]);
 
-  handleShared("veloom:speech:getStatus", () => rt.speechService.getStatus());
+  handleMain("veloom:speech:getStatus", () => rt.speechService.getStatus());
 
   handleMain("veloom:speech:install", (_e, source?: SpeechDownloadSource) =>
     rt.speechService.install(source)
@@ -117,34 +96,33 @@ export function registerSpeechIpc(rt: MainRuntime): void {
 
   handleMain("veloom:speech:uninstall", () => rt.speechService.uninstall());
 
-  handleShared("veloom:speech:checkMicPermission", (_e, request = false) =>
-    resolveMicPermission(rt, Boolean(request))
+  handleMain("veloom:speech:checkMicPermission", (_e, request = false) =>
+    resolveMicPermission(Boolean(request))
   );
 
-  handleShared("veloom:speech:startSession", (_e, input?: SpeechStartSessionInput) =>
+  handleMain("veloom:speech:startSession", (_e, input?: SpeechStartSessionInput) =>
     rt.speechService.startSession(input)
   );
 
-  handleShared(
+  handleMain(
     "veloom:speech:pushAudioChunk",
     (_e, sessionId: string, pcm16Base64: string) => rt.speechService.pushAudioChunk(sessionId, pcm16Base64),
     { argsSchema: z.tuple([z.string().min(1), z.string()]) }
   );
 
-  handleShared(
+  handleMain(
     "veloom:speech:stopSession",
     (_e, sessionId: string) => rt.speechService.stopSession(sessionId),
     { argsSchema: sessionIdArg }
   );
 
-  handleShared(
+  handleMain(
     "veloom:speech:cancelSession",
     (_e, sessionId: string) => rt.speechService.cancelSession(sessionId),
     { argsSchema: sessionIdArg }
   );
 
-  handleShared("veloom:speech:openSettings", () => {
-    hideQuickCaptureWindow(rt);
+  handleMain("veloom:speech:openSettings", () => {
     sendAppNavigate(rt, { settingsSection: "speech" });
     return { ok: true };
   });

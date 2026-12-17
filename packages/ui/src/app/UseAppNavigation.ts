@@ -705,7 +705,7 @@ export function useAppNavigation(params: UseAppNavigationParams) {
     viewport,
     sidebarCollapsed,
     sidebarWidth,
-    rightPreference,
+    rightPreference ?? (agentPage ? Math.min(472, Math.max(416, Math.round(viewport * 0.34))) : null),
     rightbarVisible || (quickTranscriptActive && quickPinned)
   );
   const rightbarFullscreen = rightbarVisible && (rightFullscreen || !columns.canDock);

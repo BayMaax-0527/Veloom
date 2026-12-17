@@ -105,11 +105,10 @@ test("CrashGuard enforces host URL confinement, transient classification, and re
 
   const mainSrc = readFileSync(join(REPO_ROOT, "apps/desktop/src/Main.ts"), "utf8");
   const winSrc = readFileSync(join(REPO_ROOT, "apps/desktop/src/MainWindow.ts"), "utf8");
-  const quickSrc = readFileSync(join(REPO_ROOT, "apps/desktop/src/QuickCaptureWindow.ts"), "utf8");
   const uiMainSrc = readFileSync(join(REPO_ROOT, "packages/ui/src/Main.tsx"), "utf8");
   assert.ok(mainSrc.includes("installMainProcessCrashGuards"));
   assert.ok(winSrc.includes("sandbox: true") && winSrc.includes("attachWindowResilience"));
-  assert.ok(quickSrc.includes("sandbox: true") && quickSrc.includes("attachWindowResilience"));
+  assert.doesNotMatch(mainSrc + winSrc + uiMainSrc, /QuickCaptureWindow|QuickCaptureFloatingApp/);
   assert.ok(uiMainSrc.includes("<ErrorBoundary"));
   const ebSrc = readFileSync(join(REPO_ROOT, "packages/ui/src/components/ErrorBoundary.tsx"), "utf8");
   const ebCss = readFileSync(join(REPO_ROOT, "packages/ui/src/styles/theme/ThemeErrorBoundary.css"), "utf8");

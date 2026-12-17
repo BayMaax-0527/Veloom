@@ -40,6 +40,7 @@ export function registerCoreLoomIpc(rt: MainRuntime) {
   handle("deliveryRevoke", core.deliveryRevoke);
   handle("deliveryReview", core.deliveryReview);
   handle("cancel", core.cancel);
+  handle("controlBackground", core.controlBackground);
   handle("history", core.history);
   handle("inspect", core.inspect);
   handle("edit", core.edit);

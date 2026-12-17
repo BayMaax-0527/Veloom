@@ -130,7 +130,7 @@ function splitRelativePath(relPath: string): { dir: string; name: string } {
 
 function searchKindMeta(item: GlobalSearchItem): string | null {
   if (item.kind === "loom_note") return "脉络";
-  if (item.kind === "quick_inbox") return "收集箱";
+  if (item.kind === "quick_inbox") return "Velo 记录";
   if (item.kind === "file" && item.path) {
     const m = /\.([a-zA-Z0-9]+)$/.exec(item.path);
     return m ? `.${m[1].toLowerCase()}` : "文件";
@@ -160,7 +160,7 @@ function resultGroup(entry: PaletteEntry) {
   if (entry.item.kind === "file") return "工作区文件";
   if (entry.item.kind === "loom_note")
     return entry.item.targetId.startsWith("doc:") ? "脉络文档" : "脉络事项";
-  if (entry.item.kind === "quick_inbox") return "快速收集";
+  if (entry.item.kind === "quick_inbox") return "Velo 记录";
   return "历史对话";
 }
 
@@ -460,8 +460,8 @@ export function CommandPalette({
         id: `instant:inbox:${instant.payload}`,
         action: {
           id: "instant-inbox",
-          label: `速记入脉络：${instant.payload}`,
-          subtitle: "回车立即投入快速收集箱并排入后台整理",
+          label: `记在本机 · ${instant.payload}`,
+          subtitle: "按回车保存，Velo 仅在授权后读取",
           keywords: "",
           icon: "inbox",
           group: "即时动作",
@@ -518,12 +518,12 @@ export function CommandPalette({
           id: `capture:inbox:${rawTrimmed}`,
           action: {
             id: "capture-inbox",
-            label: `速记入脉络：${rawTrimmed}`,
-            subtitle: "直接将输入内容投入快速收集箱",
+            label: `记在本机 · ${rawTrimmed}`,
+            subtitle: "保存文字，Velo 仅在授权后读取",
             keywords: "",
             icon: "inbox",
             group: "即时记录",
-            badge: "快速收集",
+            badge: "Velo 记录",
             onRun: () => onQuickInboxNote(rawTrimmed),
           },
         });

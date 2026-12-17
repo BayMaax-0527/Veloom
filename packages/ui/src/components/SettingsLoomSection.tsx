@@ -19,6 +19,7 @@ import { CoreSettingsSources } from "./CoreSettingsSources.js";
 import { pushFloatingToast } from "./FloatingToast.js";
 import { LoomCoverageCard } from "./LoomCoverageCard.js";
 import { saveBeforeLoomScopeChange } from "./LoomEditorSaves.js";
+import { VeloShortcut } from "./VeloShortcut.js";
 import { QuickInboxHistoryCard } from "./QuickInboxHistoryCard.js";
 
 export type LoomSettingsSubTab = "models" | "sources" | "manage" | "updates" | "records";
@@ -28,7 +29,7 @@ const LOOM_TABS: ReadonlyArray<readonly [LoomSettingsSubTab, string]> = [
   ["sources", "身份与范围"],
   ["manage", "来源管理"],
   ["updates", "更新与提醒"],
-  ["records", "收集记录"],
+  ["records", "本机记录"],
 ];
 
 function buildInitialSelection(options: CoreState["options"]): CoreSelection {
@@ -328,6 +329,11 @@ export function SettingsLoomSection({
               <h3>脉络开关与对话联动</h3>
             </header>
             <div className="vl-settings-list">
+              <VeloShortcut
+                preferences={preferences}
+                onUpdatePreferences={onUpdatePreferences}
+                onNotice={onNotice}
+              />
               <div className="vl-settings-row">
                 <div>
                   <div className="vl-setting-label">启用个人脉络</div>

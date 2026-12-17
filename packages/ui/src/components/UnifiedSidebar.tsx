@@ -9,7 +9,6 @@ import {
   Folder,
   FolderOpen,
   FolderPlus,
-  Inbox,
   List,
   Loader2,
   Moon,
@@ -69,7 +68,6 @@ export interface UnifiedSidebarProps {
   onCreateGroup: (name: string) => Promise<void>;
   onRenameGroup: (groupId: string, name: string) => Promise<void>;
   onRemoveGroup: (groupId: string) => Promise<void>;
-  onOpenQuickCapture?: () => void;
   onToggleTheme: () => void;
   onOpenUsage: () => void;
   onOpenSettings: () => void;
@@ -848,18 +846,6 @@ export function UnifiedSidebar(props: UnifiedSidebarProps) {
         </button>
 
         <div className="vl-sidebar-footer-actions">
-          {props.onOpenQuickCapture && (
-            <button
-              type="button"
-              className="vl-icon-button vl-icon-button-xs"
-              data-tooltip="快捷收集 · 速记与截图 (⌥Space)"
-              data-tooltip-pos="top"
-              aria-label="快捷收集"
-              onClick={props.onOpenQuickCapture}
-            >
-              <Inbox size={14} strokeWidth={1.75} />
-            </button>
-          )}
           <button
             type="button"
             className="vl-icon-button vl-icon-button-xs"

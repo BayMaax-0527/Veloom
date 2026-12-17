@@ -22,7 +22,7 @@ export {
   sendTypedRendererEvent,
 };
 
-export type IpcTrustScope = "main-only" | "main-or-quick-capture";
+export type IpcTrustScope = "main-only" | "velo-only" | "main-or-velo";
 
 export interface SecureIpcOptions {
   scope?: IpcTrustScope;
@@ -43,9 +43,10 @@ export function isTrustedIpcEvent(
   event: IpcMainInvokeEvent,
   scope: IpcTrustScope = "main-only"
 ): boolean {
-  if (isWindowMainFrame(rt.mainWindow, event)) return true;
-  if (scope === "main-or-quick-capture" && isWindowMainFrame(rt.quickCaptureWindow, event)) return true;
-  return false;
+  return (
+    ((scope === "main-only" || scope === "main-or-velo") && isWindowMainFrame(rt.mainWindow, event)) ||
+    ((scope === "velo-only" || scope === "main-or-velo") && isWindowMainFrame(rt.veloPopup, event))
+  );
 }
 
 /**

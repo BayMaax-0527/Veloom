@@ -1,18 +1,12 @@
 import React from "react";
 import { createRoot } from "react-dom/client";
 import "./styles/Theme.css";
+import { VeloDialog } from "./components/VeloDialog.js";
 import { App } from "./App.js";
 import { ErrorBoundary } from "./components/ErrorBoundary.js";
 import { GlobalCapsuleGlide } from "./components/GlobalCapsuleGlide.js";
 import { GlobalOpticalTooltip } from "./components/GlobalOpticalTooltip.js";
-import { QuickCaptureFloatingApp } from "./components/QuickCaptureFloatingApp.js";
 import { VeloomClientProvider } from "./services/VeloomClient.js";
-
-const isQuickCaptureWindow = window.location.hash === "#quick-capture";
-if (isQuickCaptureWindow) {
-  document.documentElement.classList.add("vl-float-root");
-  document.body.classList.add("vl-float-root");
-}
 
 window.addEventListener("error", (event) => {
   const err = event.error instanceof Error ? event.error : null;
@@ -38,16 +32,15 @@ window.addEventListener("unhandledrejection", (event) => {
     .catch(() => {});
 });
 
+const popup = window.location.hash === "#velo";
+if (popup) document.documentElement.dataset.veloPopup = "true";
 const rootEl = document.getElementById("root");
 if (rootEl) {
   createRoot(rootEl).render(
     <React.StrictMode>
       <VeloomClientProvider>
-        <ErrorBoundary
-          variant="page"
-          title={isQuickCaptureWindow ? "随手记浮窗遇到异常" : "Veloom 主界面遇到异常"}
-        >
-          {isQuickCaptureWindow ? <QuickCaptureFloatingApp /> : <App />}
+        <ErrorBoundary variant="page" title={popup ? "Velo 对话遇到异常" : "Veloom 主界面遇到异常"}>
+          {popup ? <VeloDialog /> : <App />}
           <GlobalCapsuleGlide />
           <GlobalOpticalTooltip />
         </ErrorBoundary>

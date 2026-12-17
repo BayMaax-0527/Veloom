@@ -39,7 +39,6 @@
 @import "./theme/ThemeOnboardingRefined.css" layer(components);
 @import "./theme/ThemeCommandPaletteRefined.css" layer(components);
 @import "./theme/ThemeLoomConfigRefined.css" layer(components);
-@import "./theme/ThemeQuickCaptureRefined.css" layer(components);
 @import "./theme/ThemeSpeechInput.css" layer(components);
 @import "./LoomV2.css";
 @import "./theme/ThemeUnifiedDocStage.css" layer(components);

@@ -398,13 +398,13 @@ export function createMockVeloomClient(overrides: VeloomClientOverrides = {}): V
       },
       overrides.loom2 ? { ...overrides.loom2, core: coreBridge } : undefined
     ),
+    veloPopup: makeNamespaceProxy<VeloomApi["veloPopup"]>({}, overrides.veloPopup),
     quickInbox: makeNamespaceProxy<VeloomApi["quickInbox"]>(
       {
         listDays: async () => [],
         readDay: async () => null,
         pickFiles: async () => [],
         getDroppedFilePaths: () => [],
-        onContext: () => () => {},
       },
       overrides.quickInbox
     ),

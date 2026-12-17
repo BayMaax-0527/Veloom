@@ -176,8 +176,7 @@ export function registerBackupIpc(rt: MainRuntime): void {
 
   let rendererErrorWindowStart = Date.now();
   let rendererErrorCount = 0;
-  const handleShared = createScopedIpcRegistrar(rt, "main-or-quick-capture");
-  handleShared(
+  handle(
     "veloom:diagnostics:reportRendererError",
     (
       _event,

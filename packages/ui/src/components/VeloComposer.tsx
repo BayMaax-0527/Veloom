@@ -1,0 +1,383 @@
+import { useLayoutEffect, useRef, useState } from "react";
+import {
+  ArrowUp,
+  Check,
+  ChevronDown,
+  FileText,
+  MessageSquareText,
+  NotebookPen,
+  Paperclip,
+  X,
+} from "lucide-react";
+import type { AgentController, useVeloDrafts } from "../app/UseProactiveAgent.js";
+import { formatIpcError } from "../app/ErrorMessages.js";
+import { useVeloomClient } from "../services/VeloomClient.js";
+import { FileMenuButton } from "./FileActionMenu.js";
+import { pushFloatingToast } from "./FloatingToast.js";
+import { SpeechInlineOverlays, SpeechMicButton, SpeechVoiceCapsule } from "./SpeechVoiceBar.js";
+import { useSpeechRecorder } from "./UseSpeechRecorder.js";
+import type { VeloProps } from "./ProactiveAgentView.js";
+import styles from "./VeloComposer.module.css";
+
+type Drafts = ReturnType<typeof useVeloDrafts> & Pick<AgentController, "setError" | "pending">;
+type Conversation = Drafts &
+  Partial<Pick<AgentController, "card" | "brief" | "work" | "view" | "setBrief" | "create" | "setFilter">> &
+  Pick<AgentController, "run">;
+type ComposerProps = Pick<VeloProps, "enterKeyMode" | "defaultDomain" | "project"> & {
+  agent: Conversation;
+  enabled: boolean;
+  readsRecords?: boolean;
+  unavailable?: boolean;
+};
+export function attachFiles(agent: Drafts, paths: string[]) {
+  if (!paths.length) return;
+  const todo = agent.mode === "todo";
+  const next = [...new Set([...(todo ? agent.paths : agent.recordFiles), ...paths])];
+  if (next.length > (todo ? 40 : 8)) {
+    agent.setError(todo ? "一条待办最多关联 40 个文件。" : "一条记录最多附带 8 个文件。");
+    return;
+  }
+  if (todo) agent.setPaths(next);
+  else {
+    agent.setRecordFiles(next);
+    agent.openRecord();
+  }
+}
+
+export function VeloComposer({
+  agent,
+  enabled,
+  readsRecords,
+  unavailable,
+  defaultDomain,
+  enterKeyMode,
+  project,
+}: ComposerProps) {
+  const { brief, card, work, mode, images, copies } = agent;
+  const { quickInbox } = useVeloomClient();
+  const area = useRef<HTMLTextAreaElement>(null);
+  const [saving, setSaving] = useState(false);
+  const [reading, setReading] = useState(0);
+  const locked = useRef(false);
+
+  const current = mode === "chat" && !enabled ? "record" : mode;
+  const chat = current === "chat",
+    todo = current === "todo",
+    record = current === "record";
+  const input = chat ? agent.input : todo ? agent.todo : agent.note;
+  const setInput = chat ? agent.setInput : todo ? agent.setTodo : agent.setNote;
+  const paths = todo ? agent.paths : record ? agent.recordFiles : [];
+  const focused = chat && (brief || card || work);
+  const domain =
+    (focused &&
+      (card?.domain || work?.domain || agent.view?.turns.find((t) => t.id === brief?.id)?.domain)) ||
+    agent.domains[current] ||
+    defaultDomain;
+  const setDomain = (value: typeof domain) => agent.setDomains((old) => ({ ...old, [current]: value }));
+  const pending = saving || !!agent.pending;
+  const speech = useSpeechRecorder({
+    value: input,
+    onChange: setInput,
+    textareaRef: area,
+    disabled: pending || !record,
+    onNotice: (message) => pushFloatingToast(message),
+  });
+  const busy = pending || speech.active || reading > 0;
+  const blocked = busy || !(input.trim() || paths.length || (record && images.length));
+  const lastSignal = useRef(0);
+  useLayoutEffect(() => {
+    const el = area.current;
+    if (!el) return;
+    el.style.height = "auto";
+    if (input) el.style.height = el.scrollHeight + "px";
+    if (agent.recordSignal !== lastSignal.current) {
+      lastSignal.current = agent.recordSignal;
+      el.focus();
+    }
+  }, [input, agent.recordSignal]);
+  function change(next: typeof mode) {
+    if (busy) return;
+    agent.setMode(next);
+    area.current?.focus();
+  }
+  function paste(event: React.ClipboardEvent) {
+    if (busy || todo) return;
+    const files = Array.from(event.clipboardData.items)
+      .filter((item) => item.type.startsWith("image/"))
+      .map((item) => item.getAsFile())
+      .filter((f): f is File => !!f);
+    if (!files.length) return;
+    event.preventDefault();
+    if (files.length + images.length > 6 || files.some((f) => f.size > 15 * 1024 * 1024)) {
+      agent.setError("每条记录最多 6 张图片，每张不超过 15 MB。");
+      return;
+    }
+    agent.openRecord();
+    for (const file of files) {
+      const reader = new FileReader();
+      setReading((n) => n + 1);
+      reader.onloadend = () => {
+        setReading((n) => n - 1);
+        const dataBase64 = typeof reader.result === "string" ? reader.result.split(",")[1] : undefined;
+        if (!dataBase64) return agent.setError("无法读取图片，请重新粘贴。");
+        agent.setImages((prev) => [
+          ...prev,
+          { id: crypto.randomUUID(), fileName: file.name || "截图.png", mimeType: file.type, dataBase64 },
+        ]);
+      };
+      reader.readAsDataURL(file);
+    }
+  }
+  async function send() {
+    if (blocked || locked.current) return;
+    locked.current = true;
+    try {
+      agent.setError("");
+      if (record) {
+        setSaving(true);
+        const result = await quickInbox.submit({
+          projectId: project?.id,
+          domainScope: domain,
+          text: input.trim(),
+          images: images.map(({ fileName, mimeType, dataBase64 }) => ({ fileName, mimeType, dataBase64 })),
+          files: paths.map((path) => ({ path, copyToProject: !!project && copies[path] === project.id })),
+        });
+        if (!result.ok) throw Error(result.error || "记录未保存");
+        agent.setImages((all) => all.filter((i) => !images.includes(i)));
+        agent.setCopies({});
+        agent.setRecordFiles((files) => files.filter((p) => !paths.includes(p)));
+        pushFloatingToast(readsRecords && enabled ? "已记在本机，Velo 会按授权范围整理" : "已记在本机", {
+          tone: "success",
+        });
+      } else if (todo) {
+        if (input.trim().length > 500) return agent.setError("一条待办最多 500 字。");
+        const title =
+          input.trim() ||
+          (paths.length === 1
+            ? "处理文件 " + paths[0].split(/[\\/]/).at(-1)
+            : "处理 " + paths.length + " 份文件");
+        if (!(await agent.create?.(title, domain))) return;
+        agent.setPaths([]);
+        agent.setFilter?.("owner_todo");
+      } else {
+        agent.setFilter?.("all");
+        if (
+          !(await agent.run({
+            op: "chat",
+            text: input.trim(),
+            focusedCardId: card?.id,
+            workId: work?.id,
+            focusedTurnId: brief?.id,
+            focusedCardIds: brief?.cardIds,
+            domain,
+          }))
+        )
+          return;
+        agent.setBrief?.(undefined);
+      }
+      setInput((previous) => (previous === input ? "" : previous));
+      if (!chat && enabled) agent.setMode("chat");
+      area.current?.focus();
+    } catch (error) {
+      agent.setError(formatIpcError(error, "保存失败"));
+    } finally {
+      locked.current = false;
+      setSaving(false);
+    }
+  }
+  const placeholder = record
+    ? "记在本机，可粘贴截图或拖入文件…"
+    : todo
+      ? "记下要做的事，或拖入文件…"
+      : brief
+        ? "按编号一起安排…"
+        : focused
+          ? "继续问这件事…"
+          : unavailable
+            ? "搜索本机记忆…"
+            : "给 Velo 发消息…";
+  const scope = domain === "personal" ? "个人" : "工作";
+  return (
+    <footer className={styles.wrap}>
+      <SpeechInlineOverlays speech={speech} compact />
+      <div className={styles.box}>
+        {chat && brief && (
+          <div className={styles.context}>
+            一起安排这 {brief.cardIds.length} 项
+            <button
+              aria-label="取消关联"
+              type="button"
+              className="vl-icon-button"
+              onClick={() => agent.setBrief?.(undefined)}
+            >
+              <X size={14} />
+            </button>
+          </div>
+        )}
+        {(paths.length > 0 || (record && images.length > 0)) && (
+          <div className={styles.files}>
+            {record &&
+              images.map((img) => (
+                <button
+                  type="button"
+                  key={img.id}
+                  aria-label={"移除 " + img.fileName}
+                  disabled={busy}
+                  onClick={() => agent.setImages((old) => old.filter((i) => i.id !== img.id))}
+                >
+                  <img src={"data:" + img.mimeType + ";base64," + img.dataBase64} alt={img.fileName} />
+                  <X size={13} />
+                </button>
+              ))}
+            {paths.map((path) => {
+              const inside =
+                project &&
+                path
+                  .replaceAll("\\", "/")
+                  .startsWith(project.path.replaceAll("\\", "/").replace(/\/+$/, "") + "/");
+              const copy = project && copies[path] === project.id;
+              return (
+                <div className={styles.file} key={path}>
+                  <FileText size={14} />
+                  <span title={path}>{path.split(/[\\/]/).at(-1)}</span>
+                  {record && project && !inside && (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      aria-pressed={!!copy}
+                      title={"复制到 " + project.name}
+                      onClick={() => agent.setCopies((old) => ({ ...old, [path]: copy ? "" : project.id }))}
+                    >
+                      {copy ? "复制到 " + project.name : "保留原位"}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    disabled={busy}
+                    aria-label={"移除 " + path}
+                    onClick={() => {
+                      (todo ? agent.setPaths : agent.setRecordFiles)((old) => old.filter((p) => p !== path));
+                      agent.setCopies((old) => ({ ...old, [path]: "" }));
+                    }}
+                  >
+                    <X size={13} />
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        )}
+        <div className={styles.line}>
+          {enabled && (
+            <button
+              className={styles.mode}
+              type="button"
+              disabled={busy}
+              title={chat ? "记一条" : "回到对话"}
+              aria-label={chat ? "记一条" : "回到对话"}
+              onClick={() => change(chat ? "record" : "chat")}
+            >
+              {chat ? <NotebookPen size={18} /> : <MessageSquareText size={18} />}
+            </button>
+          )}
+          {!chat && agent.create && (
+            <FileMenuButton
+              className={styles.choose}
+              label="记录方式"
+              items={[
+                { label: "记一条", checked: record, disabled: busy, run: () => change("record") },
+                { label: "新建待办", checked: todo, disabled: busy, run: () => change("todo") },
+              ]}
+            >
+              {todo ? "待办" : "记录"}
+              <ChevronDown size={12} />
+            </FileMenuButton>
+          )}
+          <textarea
+            id="agent-input"
+            aria-label={chat ? "给 Velo 发消息" : todo ? "记录待办" : "记一条"}
+            placeholder={placeholder}
+            ref={area}
+            rows={1}
+            value={input}
+            readOnly={pending || speech.active}
+            onPaste={paste}
+            onChange={(e) => {
+              if (!focused && !agent.domains[current]) setDomain(domain);
+              if (!enabled && mode === "chat") agent.setMode("record");
+              setInput(e.target.value);
+            }}
+            onKeyDown={(e) => {
+              if (
+                e.key === "Enter" &&
+                !e.nativeEvent.isComposing &&
+                !e.shiftKey &&
+                !e.altKey &&
+                (enterKeyMode === "enter" || e.metaKey || e.ctrlKey)
+              ) {
+                e.preventDefault();
+                void send();
+              }
+            }}
+          />
+          {speech.active ? (
+            <SpeechVoiceCapsule speech={speech} size="panel" />
+          ) : (
+            <>
+              {!chat && (
+                <button
+                  className={styles.mode}
+                  type="button"
+                  aria-label="添加文件"
+                  title="添加文件"
+                  disabled={busy}
+                  onClick={async () => {
+                    try {
+                      attachFiles(agent, await quickInbox.pickFiles());
+                    } catch (err) {
+                      agent.setError(formatIpcError(err, "无法选择文件"));
+                    }
+                  }}
+                >
+                  <Paperclip size={16} />
+                </button>
+              )}
+              {record && <SpeechMicButton compact speech={speech} disabled={busy} />}
+              {!focused ? (
+                <FileMenuButton
+                  className={styles.scope}
+                  label={"选择范围，当前为" + scope}
+                  items={(
+                    [
+                      { value: "work", label: "工作" },
+                      { value: "personal", label: "个人" },
+                    ] as const
+                  ).map(({ value, label }) => ({
+                    label,
+                    checked: domain === value,
+                    disabled: busy,
+                    run: () => setDomain(value),
+                  }))}
+                >
+                  {scope}
+                  <ChevronDown size={12} />
+                </FileMenuButton>
+              ) : (
+                domain === "personal" && <span className={styles.scope}>个人</span>
+              )}
+              <button
+                type="button"
+                disabled={blocked}
+                className={styles.send}
+                aria-label={chat ? "发送给 Velo" : todo ? "保存待办" : "保存记录"}
+                onClick={() => void send()}
+              >
+                {chat ? <ArrowUp size={18} /> : <Check size={18} />}
+              </button>
+            </>
+          )}
+        </div>
+      </div>
+    </footer>
+  );
+}

@@ -3,7 +3,7 @@ import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from
 import { createPortal } from "react-dom";
 import styles from "./Popover.module.css";
 
-export type PopoverAlign = "start" | "end";
+export type PopoverAlign = "start" | "end" | "center";
 export type PopoverSide = "bottom" | "top";
 
 export interface PopoverProps {
@@ -76,7 +76,10 @@ export function Popover({
     } else {
       style.top = Math.min(vh - 48, rect.bottom + gap);
     }
-    if (align === "end") {
+    if (align === "center") {
+      const width = panelRef.current?.offsetWidth ?? 0;
+      style.left = Math.max(8, Math.min(vw - width - 8, (rect.left + rect.right - width) / 2));
+    } else if (align === "end") {
       style.right = Math.max(8, vw - rect.right);
       style.left = "auto";
     } else {

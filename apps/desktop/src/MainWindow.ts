@@ -18,7 +18,6 @@ import {
   stopActiveFileWatcher,
 } from "./MainRuntime.js";
 import { platformAdapter } from "./PlatformAdapter.js";
-import { showQuickCaptureWindow } from "./QuickCaptureWindow.js";
 import { attachWindowStatePersistence, loadWindowState } from "./WindowState.js";
 
 const ALLOWED_WEBVIEW_PARTITIONS = new Set(["persist:veloom-browser"]);
@@ -305,7 +304,6 @@ export function refreshTrayMenu(rt: MainRuntime): void {
           click: () => sendTrayNavigate(rt, { tab: "todo", actionId: t.actionId }),
         })),
         { type: "separator" },
-        { label: "打开快速收集浮窗", click: () => showQuickCaptureWindow(rt) },
         { label: "立即更新智能体", click: () => sendTrayNavigate(rt, { tab: "loom", runCycle: true }) },
         { label: `后台定时任务（${enabledCount} 个已启用）`, enabled: false },
         { type: "separator" },

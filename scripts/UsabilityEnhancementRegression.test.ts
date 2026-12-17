@@ -16,10 +16,6 @@ import { VeloomDatabase } from "../apps/desktop/src/Database.js";
 import { clearRichTextSearchCache, searchWorkspaceRichDocs } from "../apps/desktop/src/FullTextIndexer.js";
 import { writeOfficeDeliverableToProject } from "../apps/desktop/src/OfficeWorkspaceOps.js";
 import { searchProjectContent } from "../apps/desktop/src/ProjectDevtools.js";
-import {
-  QUICK_CAPTURE_SHADOW_PADDING,
-  computeQuickCaptureWindowPosition,
-} from "../apps/desktop/src/QuickCapturePosition.js";
 import { createDefaultMindMap } from "../packages/shared/src/Mindmap.js";
 import { applyStreamEventToBlocks } from "../packages/shared/src/Timeline.js";
 import { formatIpcError } from "../packages/ui/src/app/ErrorMessages.js";
@@ -410,64 +406,24 @@ test("Todo sort modes, due/snooze presets, and in-chat message search match accu
   assert.deepEqual(findMatchingChatMessageIds([], "   "), []);
 });
 
-test("QuickCaptureWindow dynamically centers its visible card on the main window with safe display clamping", async () => {
-  const floatSize = { width: 676, height: 262 };
-  const pad = QUICK_CAPTURE_SHADOW_PADDING;
-
-  // 1. Main window at arbitrary offset & size on primary display
-  const mainA = { x: 140, y: 90, width: 1120, height: 760 };
-  const workAreaA = { x: 0, y: 25, width: 1728, height: 1092 };
-  const posA = computeQuickCaptureWindowPosition({
-    mainWindowBounds: mainA,
-    floatSize,
-    workArea: workAreaA,
-  });
-  const cardCenterXA = posA.x + pad.left + (floatSize.width - pad.left - pad.right) / 2;
-  const cardCenterYA = posA.y + pad.top + (floatSize.height - pad.top - pad.bottom) / 2;
-  assert.equal(cardCenterXA, mainA.x + mainA.width / 2);
-  assert.equal(cardCenterYA, mainA.y + mainA.height / 2);
-
-  // 2. Main window moved to secondary monitor (negative / shifted coordinates) & resized
-  const mainB = { x: -1600, y: 200, width: 1280, height: 900 };
-  const workAreaB = { x: -1920, y: 0, width: 1920, height: 1080 };
-  const posB = computeQuickCaptureWindowPosition({
-    mainWindowBounds: mainB,
-    floatSize,
-    workArea: workAreaB,
-  });
-  const cardCenterXB = posB.x + pad.left + (floatSize.width - pad.left - pad.right) / 2;
-  const cardCenterYB = posB.y + pad.top + (floatSize.height - pad.top - pad.bottom) / 2;
-  assert.equal(cardCenterXB, mainB.x + mainB.width / 2);
-  assert.equal(cardCenterYB, mainB.y + mainB.height / 2);
-  assert.notEqual(posA.x, posB.x);
-  assert.notEqual(posA.y, posB.y);
-
-  // 3. Fallback when main window is hidden/minimized: dead-center of active display workArea
-  const posFallback = computeQuickCaptureWindowPosition({
-    mainWindowBounds: null,
-    floatSize,
-    workArea: workAreaA,
-  });
-  const cardCenterXFallback = posFallback.x + pad.left + (floatSize.width - pad.left - pad.right) / 2;
-  const cardCenterYFallback = posFallback.y + pad.top + (floatSize.height - pad.top - pad.bottom) / 2;
-  assert.equal(cardCenterXFallback, workAreaA.x + workAreaA.width / 2);
-  assert.equal(cardCenterYFallback, workAreaA.y + workAreaA.height / 2);
-
-  // 4. Main window dragged partially off-screen: visible card stays clamped inside workArea
-  const offscreenMain = { x: 1450, y: 850, width: 1000, height: 700 };
-  const posClamped = computeQuickCaptureWindowPosition({
-    mainWindowBounds: offscreenMain,
-    floatSize,
-    workArea: workAreaA,
-  });
-  const visibleRight = posClamped.x + floatSize.width - pad.right;
-  const visibleBottom = posClamped.y + floatSize.height - pad.bottom;
-  assert.ok(visibleRight <= workAreaA.x + workAreaA.width);
-  assert.ok(visibleBottom <= workAreaA.y + workAreaA.height);
-
-  // 5. Verify QuickCaptureWindow wires live mainWindow bounds (no hardcoded height * 0.16 offset)
-  const quickSrc = await readFile(join(process.cwd(), "apps/desktop/src/QuickCaptureWindow.ts"), "utf8");
-  assert.ok(quickSrc.includes("rt.mainWindow"));
-  assert.ok(quickSrc.includes("computeQuickCaptureWindowPosition"));
-  assert.ok(!quickSrc.includes("height * 0.16"));
+test("Velo shortcut preserves the main window and no floating capture bridge survives", async () => {
+  const [main, preload, popup] = await Promise.all(
+    ["Main", "Preload", "VeloPopup"].map((file) =>
+      readFile(join(process.cwd(), "apps/desktop/src", file + ".ts"), "utf8")
+    )
+  );
+  assert.match(main, /setVeloShortcutHandler[\s\S]*toggleVeloPopup\(rt\)/);
+  assert.doesNotMatch(popup, /sendAppNavigate|showMainWindow|\.mainWindow/);
+  assert.doesNotMatch(
+    main + preload,
+    /QuickCaptureWindow|quickInbox:(openWindow|hideWindow|resizeWindow|getContext|context)/
+  );
+  assert.match(preload, /quickInbox:submit/);
+  assert.match(preload, /quickInbox:readDay/);
+  // A regular macOS window activates the main app again when dismissed over another app.
+  assert.match(popup, /type: process\.platform === "darwin" \? "panel" : undefined/);
+  assert.match(popup, /getDisplayNearestPoint\(screen\.getCursorScreenPoint\(\)\)/);
+  assert.match(popup, /attachWindowResilience/);
+  assert.match(popup, /sandbox: true/);
+  assert.match(popup, /webviewTag: false/);
 });

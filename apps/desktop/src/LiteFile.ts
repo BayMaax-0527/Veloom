@@ -109,11 +109,12 @@ export async function verifyLitePlan(
   } else {
     check(intent.op === "move_detail" && safeLine(intent.destinationSheet), "缺少工作表或明细定位");
   }
-  let seal: string, preview: string;
+  let seal: string, preview: string, workbook: LiteFilePlan["workbook"];
   if (file.binary) {
     const result = await renderOfficePlan(file.path, file.bytes, file.version, intent);
     seal = await officeDigest(result.buffer);
     preview = result.preview;
+    workbook = "workbook" in result ? result.workbook : undefined;
   } else {
     check(intent.op === "replace_text", "移动明细需要现有工作簿");
     const next = applyPatch(file.text, intent);
@@ -122,5 +123,5 @@ export async function verifyLitePlan(
     seal = hash("file-result", next);
     preview = "− " + intent.before + "\n+ " + intent.after;
   }
-  return { ...plan, error: undefined, verified: true, preview, seal };
+  return { ...plan, error: undefined, verified: true, preview, workbook, seal };
 }

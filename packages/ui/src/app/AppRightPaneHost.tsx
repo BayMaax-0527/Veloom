@@ -43,8 +43,18 @@ export function AppRightPaneHost({ app }: { app: AppState }) {
       agentTab={
         agentPage && agent.selection
           ? {
-              title: agent.card?.title ?? agent.work?.title ?? "工作详情",
-              body: <RightAgentWorkTab agent={agent} refreshSignal={loom.loom2RefreshSignal} />,
+              body: (
+                <RightAgentWorkTab
+                  agent={agent}
+                  refreshSignal={loom.loom2RefreshSignal}
+                  fullscreen={nav.rightbarFullscreen}
+                  onToggle={() => nav.setRightFullscreen((v) => !v)}
+                  onClose={() => {
+                    nav.setRightFullscreen(false);
+                    agent.focus();
+                  }}
+                />
+              ),
             }
           : undefined
       }

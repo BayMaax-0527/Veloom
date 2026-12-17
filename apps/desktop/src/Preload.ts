@@ -406,6 +406,7 @@ const api: VeloomApi = {
       deliveryRevoke: (ticket) => ipcRenderer.invoke("veloom:core:deliveryRevoke", ticket),
       deliveryReview: (item) => ipcRenderer.invoke("veloom:core:deliveryReview", item),
       cancel: () => ipcRenderer.invoke("veloom:core:cancel"),
+      controlBackground: (action) => ipcRenderer.invoke("veloom:core:controlBackground", action),
       history: (id) => ipcRenderer.invoke("veloom:core:history", id),
       inspect: (id, ref) => ipcRenderer.invoke("veloom:core:inspect", id, ref),
       edit: (input) => ipcRenderer.invoke("veloom:core:edit", input),
@@ -490,13 +491,12 @@ const api: VeloomApi = {
       return () => ipcRenderer.off("veloom:tray:navigate", wrapped);
     },
   },
+  veloPopup: {
+    hide: () => invokeContract("veloom:velo:hide"),
+    context: () => invokeContract("veloom:velo:context"),
+    chat: (text, domain) => invokeContract("veloom:velo:chat", text, domain),
+  },
   quickInbox: {
-    openWindow: (projectId?: string | null) =>
-      ipcRenderer.invoke("veloom:quickInbox:openWindow", projectId ?? null),
-    hideWindow: () => ipcRenderer.invoke("veloom:quickInbox:hideWindow"),
-    resizeWindow: (height: number) => ipcRenderer.invoke("veloom:quickInbox:resizeWindow", height),
-    getContext: (projectId?: string | null) =>
-      ipcRenderer.invoke("veloom:quickInbox:getContext", projectId ?? null),
     setActiveProject: (projectId: string | null) =>
       ipcRenderer.invoke("veloom:quickInbox:setActiveProject", projectId),
     pickFiles: () => ipcRenderer.invoke("veloom:quickInbox:pickFiles"),
@@ -520,14 +520,6 @@ const api: VeloomApi = {
       ipcRenderer.invoke("veloom:quickInbox:revealLocalPath", projectId, targetPath, date),
     promoteDayToProject: (projectId: string, date: string) =>
       ipcRenderer.invoke("veloom:quickInbox:promoteDayToProject", projectId, date),
-    onContext: (listener) => {
-      const wrapped = (
-        _event: Electron.IpcRendererEvent,
-        ctx: import("../../../packages/shared/src/Types.js").QuickInboxWindowContext
-      ) => listener(ctx);
-      ipcRenderer.on("veloom:quickInbox:context", wrapped);
-      return () => ipcRenderer.off("veloom:quickInbox:context", wrapped);
-    },
   },
   speech: {
     getStatus: () => ipcRenderer.invoke("veloom:speech:getStatus"),
@@ -563,4 +555,14 @@ const api: VeloomApi = {
   },
 };
 
-contextBridge.exposeInMainWorld("veloom", api);
+const popup = process.argv.includes("--veloom-velo-popup");
+const { pickFiles, submit, getDroppedFilePaths } = api.quickInbox;
+contextBridge.exposeInMainWorld(
+  "veloom",
+  popup
+    ? {
+        veloPopup: api.veloPopup,
+        quickInbox: { pickFiles, submit, getDroppedFilePaths },
+      }
+    : api
+);
