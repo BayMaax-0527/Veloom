@@ -78,7 +78,7 @@ test("CheckArchRules enforces 0 apps/desktop runtime cycles and downward-only ad
   }
   const report = checkArchRules(repoRoot);
   assert.deepEqual(report.violations, []);
-  assert.equal(report.runtimeSccCount, 1);
+  assert.equal(report.runtimeSccCount, 0);
   assert.ok(report.rawWindowVeloomFiles <= MAX_RAW_WINDOW_VELOOM_FILES);
   assert.ok(report.deepRelativeCrossPkgImports <= MAX_DEEP_RELATIVE_CROSS_PKG_IMPORTS);
 });
@@ -88,7 +88,7 @@ test("CheckArchRules catches stale legacy cycle entries when a synthetic workspa
   try {
     mkdirSync(join(fakeRepo, "packages/context-loom/src/core"), { recursive: true });
     writeFileSync(join(fakeRepo, "packages/context-loom/src/core/Leaf.ts"), "export const x = 1;\n", "utf8");
-    const report = checkArchRules(fakeRepo);
+    const report = checkArchRules(fakeRepo, new Set(["packages/context-loom/src/core/Leaf.ts"]));
     assert.ok(
       report.violations.some((v) => v.rule === "legacy-cycle-stale-entry"),
       "Expected legacy-cycle-stale-entry violation when cycle members are no longer cyclic"

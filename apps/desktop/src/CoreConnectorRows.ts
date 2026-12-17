@@ -7,7 +7,7 @@ import {
   type ReadIndex,
   type ReadPage,
 } from "../../../packages/context-loom/src/core/Contracts.js";
-import { dayMs, windowStart } from "../../../packages/context-loom/src/core/Journal.js";
+import { dayMs, windowStart } from "../../../packages/context-loom/src/core/WindowAging.js";
 import { eventDigest } from "../../../packages/context-loom/src/core/ReadPlan.js";
 import {
   ConnectorIssue,
@@ -696,7 +696,7 @@ export async function metadata(
 export async function historicalDetail(
   cap: Capability,
   binding: Binding,
-  target: import("../../../packages/context-loom/src/core/Lookback.js").LookbackTarget
+  target: import("../../../packages/context-loom/src/core/Contracts.js").LookbackTarget
 ) {
   const { detailId, object, stamp, when, version } = target;
   ensure(

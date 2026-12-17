@@ -13,7 +13,7 @@ import {
   type ReadIndex,
   type ReadPage,
 } from "../../../packages/context-loom/src/core/Contracts.js";
-import { dayMs, windowStart } from "../../../packages/context-loom/src/core/Journal.js";
+import { dayMs, windowStart } from "../../../packages/context-loom/src/core/WindowAging.js";
 import { parseCalendar, type CalendarInstance, type CalendarRemoval } from "./CoreCalendarIcs.js";
 import { macCalendar } from "./CoreCalendarMac.js";
 import { resolveSafePublicHttpTarget } from "./WorkspaceToolsExtra.js";

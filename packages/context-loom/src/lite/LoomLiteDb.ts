@@ -117,7 +117,7 @@ export class LoomLiteDb {
     try {
       if (!memory) chmodSync(file, 0o600);
       this.db.exec(
-        "PRAGMA trusted_schema=OFF; PRAGMA busy_timeout=4000; PRAGMA foreign_keys=ON; PRAGMA auto_vacuum=INCREMENTAL; PRAGMA journal_mode=WAL; PRAGMA secure_delete=ON;"
+        "PRAGMA trusted_schema=OFF; PRAGMA busy_timeout=4000; PRAGMA foreign_keys=ON; PRAGMA auto_vacuum=INCREMENTAL; PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA secure_delete=ON;"
       );
       this.tx(() => {
         this.db.exec(liteSchema);

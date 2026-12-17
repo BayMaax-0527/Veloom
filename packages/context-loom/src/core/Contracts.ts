@@ -37,6 +37,7 @@ export const selectionSchema = z.strictObject({
   busyCalendarIds: z.array(id).max(20).optional(),
   officeProjectIds: z.array(id).max(20).optional(),
   connectors: z.array(connectorReadGrantSchema).max(32).optional(),
+  autoProjectChats: z.boolean().optional(),
   chatIds: z.array(id).max(40).optional(),
   personalChatIds: z.array(id).max(40).optional(),
   paused: z.array(id).max(160).optional(),
@@ -203,10 +204,10 @@ export interface ModelResponse {
 export interface Services {
   lookback?(
     binding: Binding,
-    target: import("./Lookback.js").LookbackTarget,
+    target: LookbackTarget,
     until: string,
     signal: AbortSignal
-  ): Promise<import("./Lookback.js").LookbackReply>;
+  ): Promise<LookbackReply>;
   read(
     binding: Binding,
     options: { cursor: string; until: string; signal: AbortSignal; known: ReadIndex; priority?: string[] }
@@ -399,3 +400,56 @@ export const readableError = (e: unknown) =>
         .map((i) => i.path.join(".") + " " + i.code)
         .join(", ")
     : (e instanceof Error ? e.message : "脉络处理失败").slice(0, 300);
+
+export const FORMAT = "veloom.matter-store.1";
+export const PIPELINE_MAX_CALLS = 40;
+export const blockSize = 2800;
+export const lookupLimit = 3;
+
+export const recheckSchema = z.strictObject({
+  id: z.string().regex(/^[a-f0-9]{32}$/),
+  revision: z.number().int().positive(),
+  scope: z.number().int().positive(),
+  readAt: z.iso.datetime(),
+});
+
+const lookbackDigest = z.string().regex(/^[0-9a-f]{64}$/);
+const lookbackOpaque = z.string().regex(/^[0-9a-f]{32}$/);
+const lookbackField = z
+  .string()
+  .min(1)
+  .max(512)
+  .regex(/^[^\p{Cc}]+$/u);
+
+export const lookbackTarget = z
+  .strictObject({
+    source: lookbackField,
+    object: lookbackField,
+    version: lookbackDigest,
+    origin: lookbackOpaque,
+    when: z.iso.datetime(),
+    stamp: lookbackField.optional(),
+    detailId: lookbackField.optional(),
+    start: z.number().int().nonnegative(),
+    end: z.number().int().positive().max(256000),
+    digest: lookbackDigest,
+  })
+  .refine((p) => p.end > p.start && p.end - p.start <= 420);
+
+export type LookbackTarget = z.infer<typeof lookbackTarget>;
+export type LookbackReply = { origin: string; quote: string } | null;
+
+export function validTarget(b: Binding, t: LookbackTarget) {
+  return (
+    t.source === b.source &&
+    t.origin === key(b.source, b.fingerprint, t.object, t.version) &&
+    (b.category === "workspace"
+      ? /\.(?:md|mdx|txt|csv|tsv|rst)$/i.test(t.object)
+      : b.category === "mail" || b.category === "sent"
+        ? !!t.stamp && /^(?:[a-f0-9]{32}\/)?\d+\/\d+$/.test(t.object)
+        : !!t.detailId &&
+          t.object === key(b.source, t.detailId) &&
+          !!t.stamp &&
+          /^[\da-f]{64}\.[\da-f]{64}$/.test(t.stamp))
+  );
+}

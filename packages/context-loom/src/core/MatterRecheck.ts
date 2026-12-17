@@ -1,27 +1,23 @@
-import { z } from "zod";
 import type { CoreDocument, CoreProgress, MatterRecheck } from "../../../shared/src/LoomCoreTypes.js";
 import {
+  blockSize,
   check,
   date,
   hash,
   key,
   originalKey,
+  recheckSchema,
   requireItem,
   type StoredOriginal,
   type StoredRevision,
 } from "./Contracts.js";
-import { blockSize, type Journal } from "./Journal.js";
+import type { Journal } from "./Journal.js";
 import { pairedTargets } from "./ReadPlan.js";
 import { readableRevision } from "./RevisionAccess.js";
 import { sourceRead } from "./SourceVerification.js";
 import { dayMs, windowState } from "./WindowAging.js";
 
-export const recheckSchema = z.strictObject({
-  id: z.string().regex(/^[a-f0-9]{32}$/),
-  revision: z.number().int().positive(),
-  scope: z.number().int().positive(),
-  readAt: z.iso.datetime(),
-});
+export { recheckSchema };
 const stale = "本次核对所用的事项、授权或依据已变化，请更新脉络后再看。";
 const stage = "recheck";
 

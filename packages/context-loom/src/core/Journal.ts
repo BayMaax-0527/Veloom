@@ -3,7 +3,6 @@ import { maintainLibrary } from "./LibraryRetention.js";
 import { releaseLibrary, withholdLibrary } from "./LibraryBackup.js";
 import { mirrorSources, primaryEngine, readerEngine, verifiedModels } from "./ModelScope.js";
 import { pruneLookbacks, saveLookbacks, type LookbackRecord } from "./Lookback.js";
-import { recheckSchema } from "./MatterRecheck.js";
 import { randomUUID } from "node:crypto";
 import type {
   CoreActiveCall,
@@ -15,6 +14,8 @@ import type {
 import {
   type Authorization,
   type Binding,
+  blockSize,
+  recheckSchema,
   check,
   date,
   type Grant,
@@ -38,14 +39,14 @@ import {
   type ClearImpact,
 } from "./Forget.js";
 import { discardPulse, pulseCursor, pulsePriorities, resetPulse, settlePulse } from "./Pulse.js";
-import { maintainMemory, pruneMemory } from "./Memory.js";
+import { maintainMemory, pruneMemory } from "./MemoryRetention.js";
 import { readPlan, selectedForRun } from "./ReadPlan.js";
 import { ageWindow, recordRetirements, windowStart, type StoredCoverage } from "./WindowAging.js";
 import type { CoreDatabase } from "./Database.js";
 import { confirmedSources, dependsOnRenewal, releaseHistory, withholdHistory } from "./RevisionAccess.js";
 
-const SIZE = 2800;
-export const blockSize = SIZE;
+const SIZE = blockSize;
+export { blockSize };
 export { dayMs, windowStart } from "./WindowAging.js";
 const leaseDuration = 30 * 60000;
 const bySource = (a: Binding, b: Binding) => a.source.localeCompare(b.source);

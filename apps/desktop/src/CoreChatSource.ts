@@ -7,7 +7,7 @@ import {
   type ReadPage,
   type Original,
 } from "../../../packages/context-loom/src/core/Contracts.js";
-import { windowStart } from "../../../packages/context-loom/src/core/Journal.js";
+import { windowStart } from "../../../packages/context-loom/src/core/WindowAging.js";
 import { extractPureUserChatTextForLoom } from "../../../packages/shared/src/ChatUserTextFilter.js";
 import type { VeloomDatabase } from "./Database.js";
 

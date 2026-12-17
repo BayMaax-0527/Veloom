@@ -52,3 +52,13 @@ export function extractSafeGlossaryTerms(
   }
   return [...terms];
 }
+
+export function extractLiteGlossaryTerms(candidates: readonly (string | undefined)[], limit = 36): string[] {
+  const terms = new Set<string>();
+  for (const raw of candidates) {
+    if (terms.size >= limit) break;
+    const ok = isSafeProperNounTerm(raw);
+    if (ok) terms.add(ok);
+  }
+  return [...terms];
+}

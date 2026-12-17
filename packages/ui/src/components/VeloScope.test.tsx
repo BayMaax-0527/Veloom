@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import type { ConnectorReadOption } from "@veloom/shared/ConnectorReadTypes";
 import type { CoreOptions, CoreSelection, CoreState, SourceOption } from "@veloom/shared/LoomCoreTypes";
 import { createEmptyCoreState, installMockVeloomClient } from "../services/VeloomClient.js";
 import { registerAutoSaveFlush } from "./AutoSaveRegistry.js";
@@ -69,7 +70,7 @@ function setup(overrides: Partial<CoreOptions> = {}, request = 1, coverage: Core
     snapshot = { ...snapshot, options: { ...snapshot.options, selection: value, revision: revision + 1 } };
   });
   const clearSource = vi.fn(async () => ({ cleared: false, matters: 0 }));
-  const inspectConnector = vi.fn(async () => [{ ...plugin, grant }]);
+  const inspectConnector = vi.fn(async (): Promise<ConnectorReadOption[]> => [{ ...plugin, grant }]);
   const overview = vi.fn(async () => snapshot);
   const retry = vi.fn(async () => ({
     runId: "a",
@@ -324,5 +325,32 @@ describe("Velo 视野", () => {
     click(/^覆盖与补查/);
     click(/^补查 1 个/);
     await waitFor(() => expect(retry).toHaveBeenCalledWith(["in"]));
+  });
+  it("开启自动纳入已授权项目的对话与插件账户一键授权全部只读能力", async () => {
+    const grantB = { ...grant, tool: "read.calendar" } as const;
+    const { configure, inspectConnector } = setup({
+      selection: { ...selection, projectIds: ["p1"] },
+    });
+    inspectConnector.mockResolvedValueOnce([
+      { ...plugin, grant },
+      { ...plugin, grant: grantB },
+    ]);
+
+    click(/^对话/);
+    check(/自动纳入已授权项目的对话/);
+    expect(configure).not.toHaveBeenCalled();
+    click("确认授权");
+    await waitFor(() => expect(configure).toHaveBeenCalledTimes(1));
+    expect(configure.mock.calls[0][0].autoProjectChats).toBe(true);
+
+    click("返回");
+    click(/^插件和 MCP/);
+    click(/检查 示例 的账户与工具/);
+    const accountBox = await screen.findByRole("checkbox", { name: /授权账户 team 的全部只读能力/ });
+    fireEvent.click(accountBox);
+    expect(configure).toHaveBeenCalledTimes(1);
+    click("确认授权");
+    await waitFor(() => expect(configure).toHaveBeenCalledTimes(2));
+    expect(configure.mock.calls[1][0].connectors).toEqual([grant, grantB]);
   });
 });

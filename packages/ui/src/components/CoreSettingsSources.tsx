@@ -9,6 +9,8 @@ import {
 } from "../../../shared/src/ConnectorReadTypes.js";
 import { formatIpcError } from "../app/ErrorMessages.js";
 import {
+  chooseAccountGrants,
+  chooseAutoProjectChats,
   chooseCalendar,
   chooseChat,
   chooseGrant,
@@ -238,8 +240,23 @@ function ConversationSources({ form, options, patch, actions }: SourceProps) {
     <>
       <CoreSettingsSection title="对话" icon={MessagesSquare}>
         <p className="lc-settings-hint">
-          仅列出开启了脉络引用的对话。勾选后只读取你输入的文字，排除模型回复和附件。
+          仅列出开启了脉络引用的对话。只读取你输入的文字，排除模型回复和附件。
         </p>
+        <div className="lc-source-choice">
+          <div className="lc-check">
+            <label>
+              <input
+                type="checkbox"
+                checked={!!form.autoProjectChats}
+                onChange={(e) => patch(chooseAutoProjectChats(form, e.target.checked))}
+              />
+              <span>
+                自动纳入已授权项目的对话
+                <small>已授权项目内开启脉络引用的新旧对话自动生效，沿用项目归属</small>
+              </span>
+            </label>
+          </div>
+        </div>
         {chats.length > 8 && (
           <input
             type="search"
@@ -251,8 +268,17 @@ function ConversationSources({ form, options, patch, actions }: SourceProps) {
         )}
         {!visible.length && <small>{needle ? "没有匹配的对话。" : "当前没有符合条件的对话。"}</small>}
         {visible.map((c) => {
-          const chosen = !!form.chatIds?.includes(c.id);
+          const autoCovered = !!form.autoProjectChats && form.projectIds.includes(c.projectId);
+          const explicitChosen = !!form.chatIds?.includes(c.id);
+          const chosen = autoCovered || explicitChosen;
           const project = options.projects.find((p) => p.id === c.projectId);
+          const effectiveDomain = autoCovered
+            ? form.personalProjectIds?.includes(c.projectId)
+              ? "personal"
+              : "work"
+            : form.personalChatIds?.includes(c.id)
+              ? "personal"
+              : "work";
           return (
             <div key={c.id} className="lc-source-choice">
               <div className="lc-check">
@@ -260,6 +286,7 @@ function ConversationSources({ form, options, patch, actions }: SourceProps) {
                   <input
                     type="checkbox"
                     checked={chosen}
+                    disabled={autoCovered}
                     onChange={(e) => {
                       const checked = e.target.checked;
                       const value = chooseChat(form, c.id, checked);
@@ -270,13 +297,15 @@ function ConversationSources({ form, options, patch, actions }: SourceProps) {
                   />
                   <span>
                     {c.name || "未命名对话"}
-                    {project && <small>{project.name}</small>}
+                    {project && (
+                      <small>{autoCovered ? project.name + " · 已跟随项目自动纳入" : project.name}</small>
+                    )}
                   </span>
                 </label>
-                {chosen && (
+                {explicitChosen && !autoCovered && (
                   <DomainPicker
                     label={c.name}
-                    domain={form.personalChatIds?.includes(c.id) ? "personal" : "work"}
+                    domain={effectiveDomain}
                     change={(d) =>
                       patch({ personalChatIds: selectId(form.personalChatIds, c.id, d === "personal") })
                     }
@@ -393,38 +422,107 @@ function Connector({
           {error}
         </small>
       )}
-      {[...catalog].map(([id, { grant, issue }]) => {
-        const chosen = granted.find((g) => grantIdentity(g) === id);
-        const changed = chosen && chosen.revision !== grant.revision;
-        const label = grant.account + " · " + grant.tool;
-        return (
-          <div key={id} className="lc-source-choice">
-            <div className="lc-check lc-child-choice">
-              <label>
-                <input
-                  type="checkbox"
-                  checked={!!chosen}
-                  disabled={pending || (!!issue && !chosen)}
-                  onChange={(e) => patch(chooseGrant(form, grant, e.target.checked))}
-                />
-                <span>
-                  {label}
-                  {issue && <small>{issue}</small>}
-                  {changed && <small>工具版本已变化，请撤销授权，重新检查后再授权。</small>}
-                </span>
-              </label>
-              {chosen && (
-                <DomainPicker
-                  label={title + " " + label}
-                  domain={chosen.domain}
-                  change={(domain) => patch(chooseGrant(form, chosen, true, domain))}
-                />
-              )}
+      {(() => {
+        const byAccount = new Map<string, Array<[string, { grant: ConnectorReadGrant; issue?: string }]>>();
+        for (const entry of catalog) {
+          const acc = entry[1].grant.account;
+          const list = byAccount.get(acc) ?? [];
+          list.push(entry);
+          byAccount.set(acc, list);
+        }
+        const renderToolRow = ([id, { grant, issue }]: [
+          string,
+          { grant: ConnectorReadGrant; issue?: string },
+        ]) => {
+          const chosen = granted.find((g) => grantIdentity(g) === id);
+          const changed = chosen && chosen.revision !== grant.revision;
+          const label = grant.account + " · " + grant.tool;
+          return (
+            <div key={id} className="lc-source-choice">
+              <div className="lc-check lc-child-choice">
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={!!chosen}
+                    disabled={pending || (!!issue && !chosen)}
+                    onChange={(e) => patch(chooseGrant(form, grant, e.target.checked))}
+                  />
+                  <span>
+                    {label}
+                    {issue && <small>{issue}</small>}
+                    {changed && <small>工具版本已变化，请撤销授权，重新检查后再授权。</small>}
+                  </span>
+                </label>
+                {chosen && (
+                  <DomainPicker
+                    label={title + " " + label}
+                    domain={chosen.domain}
+                    change={(domain) => patch(chooseGrant(form, chosen, true, domain))}
+                  />
+                )}
+              </div>
+              {chosen && actions?.(base.instance, chosen)}
             </div>
-            {chosen && actions?.(base.instance, chosen)}
-          </div>
-        );
-      })}
+          );
+        };
+        return [...byAccount.entries()].map(([account, entries]) => {
+          if (entries.length <= 1) return entries.map(renderToolRow);
+          const healthyGrants = entries.filter(([, v]) => !v.issue).map(([, v]) => v.grant);
+          const chosenGrants = entries
+            .map(([id]) => granted.find((g) => grantIdentity(g) === id))
+            .filter((g): g is ConnectorReadGrant => Boolean(g));
+          const allHealthyChosen =
+            healthyGrants.length > 0 &&
+            healthyGrants.every((g) => chosenGrants.some((c) => grantIdentity(c) === grantIdentity(g)));
+          const accountChecked = allHealthyChosen || (healthyGrants.length === 0 && chosenGrants.length > 0);
+          const accountDomain: "work" | "personal" = chosenGrants.every((g) => g.domain === "personal")
+            ? "personal"
+            : "work";
+          return (
+            <div key={account} className="lc-source-choice">
+              <div className="lc-check lc-child-choice">
+                <label>
+                  <input
+                    type="checkbox"
+                    aria-label={"授权账户 " + account + " 的全部只读能力"}
+                    checked={accountChecked}
+                    disabled={pending || (!healthyGrants.length && !chosenGrants.length)}
+                    onChange={(e) =>
+                      patch(
+                        chooseAccountGrants(
+                          form,
+                          e.target.checked ? healthyGrants : chosenGrants,
+                          e.target.checked,
+                          chosenGrants[0]?.domain
+                        )
+                      )
+                    }
+                  />
+                  <span>
+                    {account}
+                    <small>
+                      {chosenGrants.length
+                        ? `已启用 ${chosenGrants.length}/${entries.length} 项只读能力`
+                        : `一键启用 ${healthyGrants.length} 项只读能力`}
+                    </small>
+                  </span>
+                </label>
+                {chosenGrants.length > 0 && (
+                  <DomainPicker
+                    label={title + " " + account}
+                    domain={accountDomain}
+                    change={(domain) => patch(chooseAccountGrants(form, chosenGrants, true, domain))}
+                  />
+                )}
+              </div>
+              <details className="lc-child-choice">
+                <summary>查看 {entries.length} 项工具明细</summary>
+                {entries.map(renderToolRow)}
+              </details>
+            </div>
+          );
+        });
+      })()}
     </div>
   );
 }

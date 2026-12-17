@@ -471,3 +471,24 @@ test("Lite 旧制度在高频短词和全文结果中仍可召回，推断偏好
   for (const q of ["预算上限", "预算"])
     assert.equal(searchLoom(db, q, { ...scope, at: day * 500, limit: 1 })[0].id, "cap");
 });
+
+test("Lite WAL NORMAL 同步级别与双字倒排索引增删改一致性", (t) => {
+  const s = seed(t);
+  const { db } = s;
+  assert.equal(db.prepare("PRAGMA synchronous").get()?.synchronous, 1);
+  for (let i = 0; i < 600; i++) {
+    s.ingest(input("doc_" + i, "mail", "常规项目周报记录与进度跟踪文档编号 " + i));
+  }
+  s.ingest(input("hit_2char", "mail", "本季度由张总牵头完成采购复盘"));
+  const t0 = performance.now();
+  const hits = searchLoom(db, "张总", scope);
+  const elapsed = performance.now() - t0;
+  assert.deepEqual(
+    hits.map((h) => h.id),
+    ["hit_2char"]
+  );
+  assert.ok(elapsed < 50, `Expected fast bigram FTS5 lookup, took ${elapsed.toFixed(2)}ms`);
+
+  s.clearOriginals(["hit_2char"], true);
+  assert.deepEqual(searchLoom(db, "张总", scope), []);
+});

@@ -4,11 +4,11 @@ import { join } from "node:path";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { moveToSystemTrash } from "../../../shared/src/SafeTrash.js";
 import { sharedLogger } from "../../../shared/src/StructuredLogger.js";
-import { check, emptySelection, hash, type Authorization } from "./Contracts.js";
+import { check, emptySelection, FORMAT, hash, type Authorization } from "./Contracts.js";
 import { dutySchema } from "./DutySchema.js";
 import { authoredSchema, librarySchema } from "./LibrarySchema.js";
 
-export const FORMAT = "veloom.matter-store.1";
+export { FORMAT };
 const applicationId = 0x564c4d33;
 export const CORE_DIRECTORY = "loom-core";
 export const CORE_BACKUPS_DIRECTORY = "backups";
@@ -115,12 +115,14 @@ const blankAuth: Authorization = { revision: 0, selection: emptySelection, engin
 function prepare(root: string): { file: string; existedBeforeOpen: boolean } {
   mkdirSync(root, { recursive: true, mode: 0o700 });
   const folder = join(root, CORE_DIRECTORY);
-  const existedBeforeOpen = existsSync(folder);
+  const file = databasePath(root);
+  const existedBeforeOpen = existsSync(file);
   if (!existedBeforeOpen) {
     // A crash before the atomic publish leaves an unreferenced staging directory,
     // never a live empty file that could be mistaken for a user's database.
     const stage = mkdtempSync(join(root, ".loom-init-"));
-    const db = new DatabaseSync(join(stage, "state.sqlite"));
+    const stagedFile = join(stage, "state.sqlite");
+    const db = new DatabaseSync(stagedFile);
     try {
       db.exec("BEGIN IMMEDIATE");
       db.exec(schema);
@@ -138,11 +140,14 @@ function prepare(root: string): { file: string; existedBeforeOpen: boolean } {
     } finally {
       db.close();
     }
-    // A concurrent initializer cannot replace a non-empty live directory.
-    check(!existsSync(folder), "脉络正在另一窗口初始化");
-    renameSync(stage, folder);
+    if (!existsSync(folder)) {
+      renameSync(stage, folder);
+    } else {
+      check(!existsSync(file), "脉络正在另一窗口初始化");
+      renameSync(stagedFile, file);
+      void moveToSystemTrash(stage).catch(() => {});
+    }
   }
-  const file = databasePath(root);
   check(lstatSync(folder).isDirectory() && existsSync(file), "脉络初始化未完成或数据库缺失，已停止写入");
   const stat = lstatSync(file);
   check(stat.isFile() && stat.nlink === 1 && stat.size > 0, "脉络数据库异常，已停止写入");

@@ -1,6 +1,6 @@
 import type { IpcMainInvokeEvent } from "electron";
 import type { LoomCoreBridge } from "@veloom/shared/LoomCoreTypes.js";
-import type { TaskOperation } from "../../../packages/context-loom/src/core/Tasks.js";
+import type { TaskOperation } from "../../../packages/context-loom/src/core/TaskContract.js";
 import type { MainRuntime } from "./MainRuntime.js";
 import { isTrustedIpcEvent, registerSecureIpc } from "./SecureIpc.js";
 

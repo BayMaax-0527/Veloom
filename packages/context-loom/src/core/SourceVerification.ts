@@ -1,6 +1,6 @@
-import { remainingOriginals, type StoredCoverage } from "./WindowAging.js";
+import { dayMs, remainingOriginals, windowStart, type StoredCoverage } from "./WindowAging.js";
 import { date, type Binding } from "./Contracts.js";
-import { dayMs, windowStart, type Journal } from "./Journal.js";
+import type { Journal } from "./Journal.js";
 
 class UnverifiedSource extends Error {}
 function check(condition: unknown, reason: string): asserts condition {

@@ -10,7 +10,7 @@ import {
   type ReadIndex,
   type Original,
 } from "../../../packages/context-loom/src/core/Contracts.js";
-import { dayMs, windowStart } from "../../../packages/context-loom/src/core/Journal.js";
+import { dayMs, windowStart } from "../../../packages/context-loom/src/core/WindowAging.js";
 import {
   connectSocket,
   IMAP_LITERAL_KEEP_BYTES,

@@ -19,8 +19,8 @@ import type {
   ReadIndex,
   ModelResponse,
 } from "../../../packages/context-loom/src/core/Contracts.js";
-import type { CoreBackup } from "../../../packages/context-loom/src/core/Snapshot.js";
-import type { TaskOperation } from "../../../packages/context-loom/src/core/Tasks.js";
+import type { CoreBackup } from "../../../packages/context-loom/src/core/SnapshotSchema.js";
+import type { TaskOperation } from "../../../packages/context-loom/src/core/TaskContract.js";
 
 /** A write during a real source read can only be checked once that exact read has finished. */
 export type ReviewTarget = MatterRecheck & { afterRun?: string };

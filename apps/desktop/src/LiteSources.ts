@@ -5,6 +5,8 @@ import {
   iso,
   key,
   liteOriginalId,
+  lookupLimit,
+  validTarget,
   type Binding,
   type Original,
   type ReadIndex,
@@ -12,7 +14,6 @@ import {
 } from "@veloom/context-loom/core/Contracts";
 import { dayMs, windowStart } from "@veloom/context-loom/core/WindowAging";
 import { pairedTargets, readResource, runLanes } from "@veloom/context-loom/core/ReadPlan";
-import { lookupLimit, validTarget } from "@veloom/context-loom/core/Lookback";
 import type { LiteOriginal, LoomLiteDb } from "@veloom/context-loom/lite/LoomLiteDb";
 import type { CoreCall } from "@veloom/shared/LoomCoreTypes.js";
 import type { ReadSession } from "./CoreAccess.js";

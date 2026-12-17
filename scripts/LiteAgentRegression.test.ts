@@ -356,3 +356,79 @@ test("更正与撤销只复核关联工作，撤销后不再将错误说法作�
   await runLoom(s, idle.io);
   assert.equal(idle.calls.length, 0);
 });
+
+test("仅本机忙闲日历命中时不阻断外部问答与对话配置，且严守零外泄边界", async (t) => {
+  const s = seed(t);
+  s.source({
+    source_id: "cal:busy",
+    category: "calendar",
+    collection_state: "active",
+    access_tier: "local_only",
+  });
+  add(s, "m1", now, mail, "周五下午与林岚确认星海采购合同条款");
+  s.db.prepare("UPDATE originals SET ingest_status='processed'").run();
+  s.db.prepare("UPDATE originals SET ingest_status='processed'").run();
+  s.ingest({
+    original_id: "cal1",
+    source_id: "cal:busy",
+    external_object: "cal1",
+    version_stamp: "1",
+    origin_class: "direct",
+    title: "系统日历忙闲",
+    locator: "系统日历 · 周五 15:00",
+    actor_name: "系统日历",
+    raw_text: "周五下午私密就诊占用时段 SECRET_LOCAL_BUSY",
+    observed_at: now,
+    occurred_at: now,
+    ingest_status: "processed",
+  });
+
+  // 1) Mixed full + local_only Q&A: external model IS called, zero local_only text leaks, both answer & local card appear
+  const mixed = model(now + 10, {
+    answer: "周五下午需与林岚确认星海采购合同条款。",
+    citations: [{ originalId: "O2", quote: "确认星海采购合同条款" }],
+  });
+  await chat(s, mixed.io, { op: "chat", text: "周五下午有什么安排？" });
+  assert.equal(mixed.calls.length, 1);
+  assert.doesNotMatch(mixed.calls[0]!, /SECRET_LOCAL_BUSY|私密就诊|系统日历忙闲/);
+  const viewAfterMixed = viewLoom(s.db, true);
+  assert.match(viewAfterMixed.turns.at(-1)?.text ?? "", /确认星海采购合同条款/);
+  assert.ok(viewAfterMixed.cards.some((c) => c.title === "本机记忆" && c.statusBadge === "仅本机"));
+
+  // 2) Pure local_only source active (no active full sources) + conversational setting mentioning "系统日历"
+  const onlyLocal = new LoomLiteDb(":memory:");
+  t.after(() => onlyLocal.close());
+  onlyLocal.source({
+    source_id: "cal:sys",
+    category: "calendar",
+    collection_state: "active",
+    access_tier: "local_only",
+  });
+  onlyLocal.ingest({
+    original_id: "c_only",
+    source_id: "cal:sys",
+    external_object: "c_only",
+    version_stamp: "1",
+    origin_class: "direct",
+    title: "系统日历",
+    locator: "系统日历",
+    actor_name: "系统日历",
+    raw_text: "仅本机忙闲时段 PRIVATE_SLOT_99",
+    observed_at: now,
+    occurred_at: now,
+    ingest_status: "processed",
+  });
+  const configured: unknown[] = [];
+  const cfgModel = model(
+    now + 20,
+    { setting: { op: "source", kind: "calendar", label: "系统日历", action: "pause" } },
+    { approved: true }
+  );
+  await chat(onlyLocal, cfgModel.io, { op: "chat", text: "把系统日历停掉" }, false, async (act) => {
+    configured.push(act);
+    return "已暂停读取。系统日历";
+  });
+  assert.equal(configured.length, 1);
+  assert.ok(cfgModel.calls.every((payload) => !payload.includes("PRIVATE_SLOT_99")));
+  assert.match(viewLoom(onlyLocal.db, true).turns.at(-1)?.text ?? "", /已暂停读取/);
+});

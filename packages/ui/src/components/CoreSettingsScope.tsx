@@ -50,6 +50,10 @@ export function chooseChat(form: CoreSelection, id: string, included: boolean) {
 export function grantIdentity(item: ConnectorReadGrant) {
   return JSON.stringify([item.kind, item.instance, item.account, item.tool]);
 }
+export function chooseAutoProjectChats(_form: CoreSelection, enabled: boolean): Partial<CoreSelection> {
+  return { autoProjectChats: enabled || undefined };
+}
+
 export function chooseGrant(
   form: CoreSelection,
   grant: ConnectorReadGrant,
@@ -58,6 +62,20 @@ export function chooseGrant(
 ) {
   const others = (form.connectors ?? []).filter((g) => grantIdentity(g) !== grantIdentity(grant));
   if (included) others.push({ ...grant, domain });
+  return { connectors: others };
+}
+
+export function chooseAccountGrants(
+  form: CoreSelection,
+  grants: readonly ConnectorReadGrant[],
+  included: boolean,
+  domain?: LoomDomain
+): Partial<CoreSelection> {
+  const targetIds = new Set(grants.map(grantIdentity));
+  const others = (form.connectors ?? []).filter((g) => !targetIds.has(grantIdentity(g)));
+  if (included) {
+    for (const g of grants) others.push({ ...g, domain: domain ?? g.domain });
+  }
   return { connectors: others };
 }
 
@@ -171,7 +189,15 @@ export function settingsForSave(form: CoreSelection, options: CoreOptions) {
     personalChatIds: form.personalChatIds?.filter((id) => chatIds?.includes(id)),
     busyCalendarIds: form.busyCalendarIds?.filter((id) => calendarIds?.includes(id)),
   };
-  const retained = (source: string) => options.sources?.find((s) => s.source === source && included(next, s));
+  const autoChatCovered = (s: SourceOption) =>
+    Boolean(
+      next.autoProjectChats &&
+        s.category === "chat" &&
+        s.selectionId &&
+        options.chats?.some((c) => c.id === s.selectionId && projectIds.includes(c.projectId))
+    );
+  const retained = (source: string) =>
+    options.sources?.find((s) => s.source === source && (included(next, s) || autoChatCovered(s)));
   if (options.sources) next.paused = next.paused?.filter((id) => retained(id));
   if (options.sources)
     next.readers = next.readers?.filter((r) => {
@@ -194,6 +220,7 @@ export function sameScope(a: CoreSelection, b: CoreSelection) {
       role: form.role,
       rules: form.rules,
       blockOutbound: !!form.blockOutbound,
+      autoProjectChats: !!form.autoProjectChats,
       captures: form.captures,
       captureAttachments: form.captures ? form.captureAttachments : undefined,
       automation: { ...manualOnly, ...form.automation },

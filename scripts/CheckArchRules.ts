@@ -52,14 +52,7 @@ export const ALLOWED_PACKAGE_DEPS: Record<string, ReadonlySet<string>> = {
  * Wave 6 eliminated all 6 apps/desktop runtime cycle members (24 -> 18, 0 desktop cycles).
  * Adding new members is forbidden, and any member removed from a cycle MUST be deleted from this set.
  */
-export const LEGACY_RUNTIME_CYCLE_MEMBERS = new Set([
-  "packages/context-loom/src/core/Journal.ts",
-  "packages/context-loom/src/core/LibraryCorrections.ts",
-  "packages/context-loom/src/core/LibraryLinks.ts",
-  "packages/context-loom/src/core/MatterRecheck.ts",
-  "packages/context-loom/src/core/Memory.ts",
-  "packages/context-loom/src/core/SourceVerification.ts",
-]);
+export const LEGACY_RUNTIME_CYCLE_MEMBERS = new Set<string>();
 
 /**
  * Downward-only ratcheted baseline of legacy mechanical split / override CSS files.
@@ -294,7 +287,10 @@ export function findStronglyConnectedCycles(graph: Map<string, string[]>): strin
   return sccs;
 }
 
-export function checkArchRules(repoRoot: string): ArchRulesReport {
+export function checkArchRules(
+  repoRoot: string,
+  legacyCycleBaseline: ReadonlySet<string> = LEGACY_RUNTIME_CYCLE_MEMBERS
+): ArchRulesReport {
   const violations: ArchRuleViolation[] = [];
   const tsFiles = [
     ...walkFiles(join(repoRoot, "apps"), new Set([".ts", ".tsx"])),
@@ -430,7 +426,7 @@ export function checkArchRules(repoRoot: string): ArchRulesReport {
   const activeCycleMembers = new Set<string>();
   for (const scc of sccs) {
     for (const member of scc) activeCycleMembers.add(member);
-    const newMembers = scc.filter((f) => !LEGACY_RUNTIME_CYCLE_MEMBERS.has(f));
+    const newMembers = scc.filter((f) => !legacyCycleBaseline.has(f));
     if (newMembers.length > 0) {
       for (const file of newMembers) {
         violations.push({
@@ -444,7 +440,7 @@ export function checkArchRules(repoRoot: string): ArchRulesReport {
 
   // Only enforce stale-entry ratchet when scanning a real workspace containing context-loom
   if (existsSync(join(repoRoot, "packages/context-loom/src/core"))) {
-    for (const legacyMember of LEGACY_RUNTIME_CYCLE_MEMBERS) {
+    for (const legacyMember of legacyCycleBaseline) {
       if (!activeCycleMembers.has(legacyMember)) {
         violations.push({
           file: legacyMember,

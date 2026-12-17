@@ -42,6 +42,7 @@ CREATE INDEX IF NOT EXISTS idx_originals_buffer ON originals(ingest_status, doma
 CREATE INDEX IF NOT EXISTS idx_originals_source ON originals(source_id, external_object, active);
 CREATE INDEX IF NOT EXISTS idx_originals_thread ON originals(thread_key, occurred_at DESC);
 CREATE INDEX IF NOT EXISTS idx_originals_voice ON originals(origin_class, recipient_scope, occurred_at DESC);
+CREATE INDEX IF NOT EXISTS idx_originals_domain_time ON originals(domain, active, occurred_at DESC);
 
 CREATE VIRTUAL TABLE IF NOT EXISTS originals_fts USING fts5(
   title,

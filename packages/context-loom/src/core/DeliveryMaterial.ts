@@ -1,8 +1,7 @@
 import { pendingSubmission } from "./DeliveryCondition.js";
 import { isAbsolute } from "node:path";
-import { z } from "zod";
 import type { CoreDocument, CoreProposal } from "../../../shared/src/LoomCoreTypes.js";
-import type { DeliveryReview, DeliverySelection } from "../../../shared/src/LoomDelivery.js";
+import type { DeliverySelection } from "../../../shared/src/LoomDelivery.js";
 import {
   check,
   date,
@@ -11,7 +10,6 @@ import {
   originalKey,
   requireItem,
   unique,
-  type Authorization,
   type Binding,
   type StoredOriginal,
   type StoredRevision,
@@ -20,72 +18,58 @@ import type { CoreDatabase } from "./Database.js";
 import { disclosure, markDisclosures, ownerProhibitsMail } from "./Disclosure.js";
 import { outputProof } from "./Duties.js";
 import { isContentPatchRequest, isFormatPatchRequest } from "./HeadingChange.js";
-import { dayMs, type Journal } from "./Journal.js";
+import type { Journal } from "./Journal.js";
 import { currentReferences } from "./LibraryLinks.js";
 import type { StoredClaim } from "./LibraryStorage.js";
 import { readableRevision } from "./RevisionAccess.js";
-import { windowState } from "./WindowAging.js";
+import { dayMs, windowState } from "./WindowAging.js";
+import {
+  applyPatch,
+  checkDeliveryAccess,
+  checkWindow,
+  deliveryBatch,
+  deliveryIssue,
+  deliverySelection,
+  fileTarget,
+  hiddenDeliveryChars as hidden,
+  mailbox,
+  mailOutput,
+  maxWindow,
+  safeLine,
+  ticketId,
+  timeWindow,
+  type DeliveryMaterial,
+  type FileTarget,
+  type MailTarget,
+  type PluginDispatchTarget,
+  type SourceCheck,
+  type StandaloneMailTarget,
+  type WindowSpec,
+} from "./DeliveryPrimitives.js";
+export {
+  applyPatch,
+  checkDeliveryAccess,
+  checkWindow,
+  deliveryBatch,
+  deliveryIssue,
+  deliverySelection,
+  fileTarget,
+  mailbox,
+  mailOutput,
+  maxWindow,
+  safeLine,
+  ticketId,
+  timeWindow,
+  type DeliveryMaterial,
+  type FileTarget,
+  type MailTarget,
+  type PluginDispatchTarget,
+  type SourceCheck,
+  type StandaloneMailTarget,
+  type WindowSpec,
+};
 import { sourceRead } from "./SourceVerification.js";
 import { approvalFingerprint } from "./DeliveryHistory.js";
-
-const opaque = z.string().regex(/^[a-f0-9]{32}$/);
-export const deliverySelection = z.strictObject({
-  id: opaque,
-  revision: z.number().int().positive(),
-  proposal: opaque,
-});
-export const ticketId = z.uuid();
-export const timeWindow = z.strictObject({
-  onlyIfPending: z.literal(true).optional(),
-  notBefore: z.iso.datetime(),
-  expiresAt: z.iso.datetime(),
-});
-export type WindowSpec = z.infer<typeof timeWindow>;
-export const deliveryIssue = timeWindow.partial().extend({ reviewId: ticketId }).strict();
-export const deliveryBatch = timeWindow
-  .partial()
-  .extend({
-    reviewIds: z
-      .array(ticketId)
-      .min(1)
-      .max(8)
-      .refine((ids) => new Set(ids).size === ids.length),
-  })
-  .strict();
-export const maxWindow = dayMs;
-
-const DELIVERABLE_SUPPORT_SOURCES = new Set([
-  "workspace",
-  "mail",
-  "sent",
-  "capture",
-  "calendar",
-  "chat",
-  "cli",
-  "mcp",
-]);
-
-export function checkDeliveryAccess(auth: Authorization, sources: string[]) {
-  const selection: Authorization["selection"] & { paused?: string[] } = auth.selection;
-  for (const source of unique(sources)) {
-    const b = requireItem(
-      auth.bindings.find((b) => b.source === source),
-      "相关来源已撤权"
-    );
-    check(!selection.paused?.includes(source), "相关来源已暂停，请核实来源权限");
-    check(DELIVERABLE_SUPPORT_SOURCES.has(b.category), "相关来源尚不支持执行前独立核验");
-  }
-}
-
-export function checkWindow(window: WindowSpec, now: number) {
-  const end = date(window.expiresAt),
-    start = date(window.notBefore);
-  check(!window.onlyIfPending || start > now, "条件签发须明确指定稍后的核验时段");
-  check(
-    end > now && end <= now + maxWindow && start < end && start >= now - 5 * 60000,
-    "请核对执行时段，授权最长 24 小时"
-  );
-}
 
 /** A proposal ID can survive a human edit. A signature belongs to one version only. */
 export function currentDeliveryPreview(journal: Journal, item: DeliverySelection, seal?: string) {
@@ -149,129 +133,6 @@ function approvedOutput(db: CoreDatabase, doc: CoreDocument, p: CoreProposal) {
     .get(p.id, p.taskId, doc.id, doc.domain, p.request, p.kind, p.targetRef);
   check(output && output.proof === outputProof(p), stale);
   return { task: p.taskId, version: output.version, proof: output.proof };
-}
-
-export type SourceCheck = {
-  source: string;
-  object: string;
-  version: string;
-  locator: string;
-  stamp?: string;
-  when: string;
-};
-export type MailTarget = { message: string; sentSource: string; knownReplies: string[] };
-export type StandaloneMailTarget = { to: string[]; cc?: string[]; sentSource: string };
-export type PluginDispatchTarget = {
-  kind: "cli" | "mcp";
-  pluginId: string;
-  actionName: string;
-  params: Record<string, string | number | boolean>;
-};
-export type FileTarget = { before: string; after: string };
-export type DeliveryMaterial = Omit<DeliveryReview, "reviewId" | "expiresAt"> & {
-  source: string;
-  origin: string;
-  grant: number;
-  action: string;
-  seal: string;
-  output: string;
-  destination: string;
-  refs: SourceCheck[];
-  mail?: MailTarget;
-  standaloneMail?: StandaloneMailTarget;
-  pluginDispatch?: PluginDispatchTarget;
-  patch?: FileTarget;
-};
-
-// Require a single ASCII mailbox. No groups, quoted local parts, routes or header syntax.
-export function mailbox(value: string) {
-  const [local, domain, extra] = value.split("@");
-  return (
-    value.length <= 254 &&
-    extra === undefined &&
-    !!local &&
-    local.length <= 64 &&
-    /^[a-z0-9!#$%&'*+/=?^_{|}~-]+(?:\.[a-z0-9!#$%&'*+/=?^_{|}~-]+)*$/i.test(local) &&
-    !!domain &&
-    domain.includes(".") &&
-    domain.split(".").every((label) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(label))
-  );
-}
-
-const hidden = /[\0-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u061c\u200b\u200e\u200f\u202a-\u202e\u2066-\u2069\uFEFF]/u;
-export function safeLine(value: string) {
-  return (
-    !!value.trim() && value.trim() === value && !hidden.test(value) && !/[\r\n\t\u2028\u2029]/.test(value)
-  );
-}
-
-export function fileTarget(body: string, allowContentUpdate = false) {
-  const parts = body.split("\n+ ");
-  check(body.startsWith("− ") && parts.length === 2, "修改对比不明确，不能提交");
-  const before = parts[0].slice(2),
-    after = parts[1];
-  if (allowContentUpdate) {
-    check(
-      before !== after &&
-        before.trim().length > 0 &&
-        after.trim().length > 0 &&
-        before.length <= 4000 &&
-        after.length <= 4000,
-      "内容修改范围不明确或超出限制"
-    );
-    return { before, after };
-  }
-  // Recognize standard Markdown structural/inline formatting (headings, blockquotes,
-  // list bullets, paired bold/italic/code spans) without altering words, numbers or math.
-  const plain = (s: string) =>
-    s
-      .split(/\r?\n/)
-      .map((line) =>
-        line
-          .replace(/^( {0,3})#{1,6}[\t ]+/, "$1")
-          .replace(/^( {0,3})>[\t ]+(?!\d)/, "$1")
-          .replace(/^( {0,3})[-*+][\t ]+(?!\d)/, "$1")
-          .replace(/(\*\*|__)([^\s*_](?:.*?[^\s*_])?)\1/g, "$2")
-          .replace(/(?<![\dA-Za-z_*])(\*|_)([^\s*_](?:.*?[^\s*_])?)\1(?![\dA-Za-z_*])/g, "$2")
-          .replace(/`([^`\r\n]+)`/g, "$1")
-          .replace(/[\t ]+/g, " ")
-      )
-      .join("\n")
-      .trim();
-  check(
-    before !== after &&
-      before.length <= 4000 &&
-      after.length <= 4000 &&
-      plain(before) &&
-      plain(before) === plain(after),
-    "只支持不改变文字的精确格式修改"
-  );
-  return { before, after };
-}
-
-export function applyPatch(text: string, patch: FileTarget) {
-  const pos = text.indexOf(patch.before);
-  check(pos >= 0 && text.lastIndexOf(patch.before) === pos, "未找到唯一匹配的原文");
-  const following = pos + patch.before.length;
-  if ([patch.before, patch.after].some((s) => /^ {0,3}#{1,6}[\t ]+/m.test(s))) {
-    check(
-      (!pos || text[pos - 1] === "\n") && (following === text.length || /[\r\n]/.test(text[following])),
-      "标题修改须包含唯一完整的原行"
-    );
-  }
-  const edges = [patch.before, patch.after];
-  check(
-    !(/[\d.]/.test(text[pos - 1] || "") && edges.some((s) => /^\s*[\d.*_]/.test(s))) &&
-      !(/[\d.]/.test(text[following] || "") && edges.some((s) => /[\d.*_]\s*$/.test(s))),
-    "修改边界涉及数量或运算，不能按格式提交"
-  );
-  const next = text.slice(0, pos) + patch.after + text.slice(pos + patch.before.length);
-  check(Buffer.byteLength(next) <= 256000, "修改后的文件超出可核验范围");
-  return next;
-}
-
-export function mailOutput(from: string, to: string, subject: string, thread: string, body: string) {
-  return hash("mail-result", from, to, subject, thread, body);
 }
 
 function getMail(journal: Journal, original: StoredOriginal, binding: Binding): MailTarget {

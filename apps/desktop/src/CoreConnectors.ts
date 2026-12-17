@@ -7,7 +7,7 @@ import {
   type ReadIndex,
   type ReadPage,
 } from "../../../packages/context-loom/src/core/Contracts.js";
-import { windowStart } from "../../../packages/context-loom/src/core/Journal.js";
+import { windowStart } from "../../../packages/context-loom/src/core/WindowAging.js";
 import type { McpReadServer } from "../../../packages/config-store/src/StoreMcp.js";
 import {
   connectorReadGrantSchema,

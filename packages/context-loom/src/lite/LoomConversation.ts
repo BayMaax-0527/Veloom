@@ -368,23 +368,90 @@ export async function chat(
     ? db.prepare("SELECT * FROM agent_turns WHERE turn_id=?").get(r.focusedTurnId)
     : undefined;
   const domain = focus?.domain ?? w?.domain ?? (brief?.domain as LiteDomain) ?? r.domain ?? "work";
-  const local = searchLoom(db, r.text, { domain, at: io.now, knownAt: io.now, limit: 12 }).filter(
+  const allHits = searchLoom(db, r.text, { domain, at: io.now, knownAt: io.now, limit: 12 });
+  const local = allHits.filter(
     (h) => offline || !isVisible(db, JSON.stringify(h.citations), { domain, external: true })
   );
-  if (
+  const externalHits = offline ? [] : allHits.filter((h) => !local.includes(h));
+  const hasActiveExternalSource =
+    !offline &&
+    Boolean(
+      db
+        .prepare(
+          "SELECT 1 FROM sources_cursor WHERE domain=? AND access_tier='full' AND collection_state='active' AND category!='agent_decision' LIMIT 1"
+        )
+        .get(domain)
+    );
+  const lowerText = r.text.toLowerCase();
+  const mayConfigure =
+    Boolean(configure) &&
+    !focus &&
+    !brief &&
+    !w &&
+    [
+      "设置",
+      "配置",
+      "视野",
+      "权限",
+      "授权",
+      "撤权",
+      "暂停",
+      "恢复",
+      "停掉",
+      "停用",
+      "关闭",
+      "开启",
+      "打开",
+      "加入",
+      "移除",
+      "清除",
+      "日历",
+      "邮箱",
+      "项目",
+      "工作区",
+      "速记",
+      "插件",
+      "对话",
+      "汇总",
+      "提醒",
+      "通知",
+      "频率",
+      "定期",
+      "每天",
+      "每周",
+      "模型",
+      "初筛",
+      "身份",
+      "职责",
+      "规则",
+      "撤销",
+      "velo",
+      "mcp",
+      "cli",
+    ].some((cue) => lowerText.includes(cue));
+  const localRefs = uniqueRefs(
+    local.flatMap((h) =>
+      h.citations.flatMap((c) =>
+        c.originalId ? [{ originalId: c.originalId, factId: h.kind === "fact" ? h.id : c.factId }] : []
+      )
+    )
+  );
+  const localOnlyShortCircuit =
     offline ||
-    (!focus && !brief && !w && local.length) ||
     (focus && !permitted(db, focus)) ||
-    (w && permitted(db, w, false) && !permitted(db, w))
-  ) {
+    (w && permitted(db, w, false) && !permitted(db, w)) ||
+    (!focus &&
+      !brief &&
+      !w &&
+      local.length > 0 &&
+      !hasActiveExternalSource &&
+      externalHits.length === 0 &&
+      !mayConfigure);
+  if (localOnlyShortCircuit) {
     const refs = uniqueRefs([
       ...(focus ? refsOf(focus) : []),
       ...(w && permitted(db, w, false) ? refsOf(w) : []),
-      ...local.flatMap((h) =>
-        h.citations.flatMap((c) =>
-          c.originalId ? [{ originalId: c.originalId, factId: h.kind === "fact" ? h.id : c.factId }] : []
-        )
-      ),
+      ...localRefs,
     ]);
     const id = randomUUID();
     const text = refs.length
@@ -545,6 +612,23 @@ export async function chat(
           prepared_summary: answer.slice(0, 160),
           facets_json: JSON.stringify({ memoryInspect: cites.flatMap((r) => (r.factId ? [r.factId] : [])) }),
           citations_json: JSON.stringify(cites),
+          card_state: "open",
+        },
+        io.now
+      );
+    if (!focus && !brief && !w && localRefs.length)
+      store.card(
+        {
+          turn_id: id,
+          domain,
+          title: "本机记忆",
+          status_badge: "仅本机",
+          dedupe_key: key(id, "local"),
+          prepared_summary: local[0]?.text.slice(0, 160) ?? "找到仅限本机查看的关联记录。",
+          facets_json: JSON.stringify({
+            memoryInspect: local.filter((h) => h.kind === "fact").map((h) => h.id),
+          }),
+          citations_json: JSON.stringify(localRefs),
           card_state: "open",
         },
         io.now

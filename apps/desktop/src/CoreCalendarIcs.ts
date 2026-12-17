@@ -1,5 +1,5 @@
 import { check, hash } from "../../../packages/context-loom/src/core/Contracts.js";
-import { dayMs } from "../../../packages/context-loom/src/core/Journal.js";
+import { dayMs } from "../../../packages/context-loom/src/core/WindowAging.js";
 import { calendarClock } from "./CalendarSense.js";
 import { type Civil, type Clock, type Range, type Budget, civil, expand } from "./CoreCalendarRecurrence.js";
 

@@ -1,198 +1,43 @@
 import { restoreArchive, savedEntries } from "./LibraryArchive.js";
 import { deliveryGuards, restoreDeliveryGuards } from "./DeliveryGuards.js";
-import { checkLibraryPayload, libraryPayload, packLibrary, stageLibraryRestore } from "./LibraryBackup.js";
-import { z } from "zod";
+import { packLibrary, stageLibraryRestore } from "./LibraryBackup.js";
 import type { CoreDocument } from "../../../shared/src/LoomCoreTypes.js";
 import {
   authorityMap,
   authorizedRevision,
   check,
   clearIdentity,
-  editSchema,
+  FORMAT,
   hash,
-  selectionSchema,
   type StoredRevision,
   unique,
 } from "./Contracts.js";
-import { type CoreDatabase, FORMAT } from "./Database.js";
+import type { CoreDatabase } from "./Database.js";
 import type { Journal } from "./Journal.js";
 import { readableRevision } from "./RevisionAccess.js";
+import {
+  checkStoredRevision,
+  type CoreBackup,
+  type LedgerRevision,
+  logicalHistory,
+  parseSnapshot,
+  type Personal,
+  personalSchema,
+  type SnapshotBody,
+  snapshotPayloadSchema as payload,
+  type SnapshotPort,
+} from "./SnapshotSchema.js";
 
-const id = z.string().min(1).max(256);
-const line = z.string().max(2000);
-const body = editSchema.shape.body;
-const ids = z.array(id).max(5000);
-const domain = z.enum(["work", "personal"]);
-const revision = z.strictObject({
-  id,
-  revision: z.number().int().positive(),
-  title: line,
-  body,
-  author: z.enum(["model", "human", "decision"]),
-  createdAt: z.iso.datetime(),
-  note: line,
-  sections: z.array(z.strictObject({ id, text: body, human: z.boolean(), refs: ids })),
-  sources: ids,
-  authorities: z.array(z.string().regex(/^[a-f0-9]{32}$/)).max(5000),
-  decision: z
-    .strictObject({
-      proposal: id,
-      text: line,
-      basis: ids,
-      request: id,
-      owner: line,
-      memory: z
-        .strictObject({
-          id: id.regex(/^doc:[a-f0-9]{32}$/),
-          anchor: id.regex(/^[a-f0-9]{32}$/),
-          revision: z.number().int().positive(),
-          digest: id.regex(/^[a-f0-9]{64}$/),
-          refs: ids,
-        })
-        .optional(),
-    })
-    .optional(),
-  editedPreview: z.strictObject({ id, title: line, target: line, body, before: body.optional() }).optional(),
-});
-// Restores can unlock after a newer local edit. Its revision number is already visible to
-// callers and idempotency records, so imported versions are appended, never renumbered in place.
-type LedgerRevision = StoredRevision & { fromSnapshot?: true };
-export function logicalHistory(rows: LedgerRevision[]) {
-  return [...rows.filter((v) => v.fromSnapshot), ...rows.filter((v) => !v.fromSnapshot)];
-}
-
-export function checkStoredRevision({ fromSnapshot, ...v }: LedgerRevision) {
-  check(body.safeParse(v.body).success, "合并后的正文超过长度上限，已保留上一版本，请精简正文后重试");
-  check(revision.safeParse(v).success, "版本无法完整备份，已保留上一版本");
-}
-
-const date = z
-  .string()
-  .max(80)
-  .refine((value) => Number.isFinite(Date.parse(value)))
-  .nullable();
-export const personalSchema = z.strictObject({
-  id: id.regex(/^manual:[a-f0-9-]{36}$/),
-  title: z.string().trim().min(1).max(500),
-  notes: body,
-  dueAt: date,
-  domain,
-  status: z.enum(["pending", "done", "deleted", "dismissed"]),
-  snooze: date,
-  createdAt: z.iso.datetime(),
-  updatedAt: z.iso.datetime(),
-});
-export type Personal = z.infer<typeof personalSchema>;
-const entry = z.strictObject({
-  id,
-  domain,
-  period: line,
-  group: line,
-  topic: line,
-  // Unkeyed, erasure-only hints can remove this sealed entry. Never use them to open it or delete local records.
-  clearScopes: z
-    .array(z.string().regex(/^[a-f0-9]{32}$/))
-    .max(160)
-    .optional(),
-  history: z.array(revision).min(1),
-  references: z.array(
-    z.strictObject({
-      id,
-      origin: id,
-      source: id,
-      version: id,
-      start: z.number().int().nonnegative(),
-      end: z.number().int().positive(),
-      locator: line,
-    })
-  ),
-  links: z.array(z.strictObject({ left: id, right: id, relation: line, why: line })),
-  edits: z.array(z.strictObject({ id, title: line, body, target: line })),
-});
-const omittedLibrary = z
-  .strictObject({
-    documents: z.number().int().positive(),
-    versions: z.number().int().positive(),
-  })
-  .refine((c) => c.documents <= c.versions);
-const payload = z.strictObject({
-  lite: z.record(z.string(), z.unknown()).optional(),
-  library: libraryPayload.optional(),
-  takenAt: z.iso.datetime().optional(),
-  archivedEntries: z
-    .array(z.strictObject({ asOf: z.iso.datetime(), owner: z.string().regex(/^[a-f0-9]{32}$/), entry }))
-    .optional(),
-  deliveryGuards: z.array(z.string().regex(/^[a-f0-9]{64}$/)).optional(),
-  format: z.literal(FORMAT),
-  entries: z.array(entry),
-  personal: z.array(personalSchema),
-  profile: selectionSchema.pick({ name: true, role: true, rules: true }),
-  // Counts only. Do not export source identifiers, matter names or bodies from withheld data.
-  withheld: z
-    .strictObject({
-      sealed: z.number().int().nonnegative(),
-      restricted: z.number().int().nonnegative(),
-      library: omittedLibrary.optional(),
-    })
-    .optional(),
-});
-export type SnapshotBody = z.infer<typeof payload>;
-export interface CoreBackup {
-  data: SnapshotBody;
-  digest: string;
-}
-export interface SnapshotPort {
-  snapshot(): Promise<CoreBackup>;
-  restore(data: CoreBackup): Promise<string>;
-}
-
-export function parseSnapshot(raw: unknown): CoreBackup {
-  const value = z.strictObject({ data: payload, digest: z.string() }).parse(raw);
-  check(value.digest === hash(value.data), "脉络快照校验失败");
-  checkLibraryPayload(value.data.library ?? []);
-  check(unique(value.data.entries.map((x) => x.id)).length === value.data.entries.length, "事项重复");
-  check(unique(value.data.personal.map((x) => x.id)).length === value.data.personal.length, "待办重复");
-  for (const e of [...value.data.entries, ...(value.data.archivedEntries ?? []).map((v) => v.entry)]) {
-    check(e.references.length > 0, "事项缺少来源定位");
-    const refs = new Set(e.references.map((r) => r.id));
-    const latest = e.history.at(-1)!;
-    check(
-      e.references.every(
-        (r) => r.start < r.end && r.end <= 256000 && r.locator && latest.sources.includes(r.source)
-      ) && refs.size === e.references.length,
-      "快照包含无效引用或来源"
-    );
-    check(unique(e.edits.map((v) => v.id)).length === e.edits.length, "快照中的手改预览重复");
-    for (const edit of e.edits) {
-      const prior = e.history.findLast(
-        (v) => v.editedPreview?.id === edit.id && v.editedPreview.target === edit.target
-      );
-      check(prior?.editedPreview?.body === edit.body, "快照预览与手改记录不一致");
-    }
-    check(
-      e.links.every((l) => refs.has(l.left) && refs.has(l.right) && l.left !== l.right),
-      "快照缺少关系端点"
-    );
-    e.history.forEach((v, i) => {
-      check(
-        v.id === e.id && v.revision === i + 1 && v.sections.map((p) => p.text).join("\n\n") === v.body,
-        "快照的事项版本缺失或正文不一致"
-      );
-      check(
-        v.sources.length &&
-          unique(v.sources).length === v.sources.length &&
-          v.authorities.length === v.sources.length &&
-          unique(v.authorities).length === v.authorities.length,
-        "快照的授权标签缺失或重复"
-      );
-      check(unique(v.sections.map((s) => s.id)).length === v.sections.length, "快照的段落标识重复");
-      check((v.author === "decision") === !!v.decision, "快照决定缺失或作者不符");
-      if (v.decision) check(v.decision.basis.length > 0 && v.decision.owner.trim(), "快照决定依据无效");
-      if (v.editedPreview) check(v.author === "human", "快照编辑记录无效");
-    });
-  }
-  return value;
-}
+export {
+  checkStoredRevision,
+  type CoreBackup,
+  logicalHistory,
+  parseSnapshot,
+  type Personal,
+  personalSchema,
+  type SnapshotBody,
+  type SnapshotPort,
+};
 
 // The same revision can still be sealed while another copy is readable locally.
 // Limit the two sources independently. A recovery record never selects a local

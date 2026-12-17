@@ -26,7 +26,7 @@ import {
   parseSnapshot,
   type CoreBackup,
   type SnapshotPort,
-} from "../../../packages/context-loom/src/core/Snapshot.js";
+} from "../../../packages/context-loom/src/core/SnapshotSchema.js";
 
 interface Locations {
   dataDir: string;

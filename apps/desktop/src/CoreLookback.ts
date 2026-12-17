@@ -10,8 +10,8 @@ import {
   validTarget,
   type LookbackReply,
   type LookbackTarget,
-} from "../../../packages/context-loom/src/core/Lookback.js";
-import { dayMs } from "../../../packages/context-loom/src/core/Journal.js";
+} from "../../../packages/context-loom/src/core/Contracts.js";
+import { dayMs } from "../../../packages/context-loom/src/core/WindowAging.js";
 import type { Access } from "./CoreAccess.js";
 import type { MainRuntime } from "./MainRuntime.js";
 import { verifiedWorkspaceFile } from "./CoreSources.js";

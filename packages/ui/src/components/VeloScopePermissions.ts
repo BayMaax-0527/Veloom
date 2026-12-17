@@ -1,5 +1,5 @@
 import type { CoreOptions, CoreSelection, LoomDomain, SourceOption } from "@veloom/shared/LoomCoreTypes";
-import { chooseGrant, grantIdentity, isMail, selectId } from "./CoreSettingsScope.js";
+import { chooseAccountGrants, chooseGrant, grantIdentity, isMail, selectId } from "./CoreSettingsScope.js";
 import type { ScopeCategory } from "./CoreSettingsSources.js";
 
 export const categoryNames = {
@@ -27,9 +27,13 @@ export function sourceLabel(item: SourceOption, options: CoreOptions) {
 
 export function sourceSummary(options: CoreOptions, category: ScopeCategory) {
   const f = options.selection;
+  const autoChatIds = f.autoProjectChats
+    ? (options.chats ?? []).filter((c) => f.projectIds.includes(c.projectId)).map((c) => c.id)
+    : [];
+  const effectiveChatCount = new Set([...(f.chatIds ?? []), ...autoChatIds]).size;
   const count = {
     workspace: f.projectIds.length,
-    chat: f.chatIds?.length ?? 0,
+    chat: effectiveChatCount,
     capture: Number(f.captures),
     mail: f.mailIds.length,
     calendar: f.calendarIds?.length ?? 0,
@@ -42,22 +46,25 @@ export function sourceSummary(options: CoreOptions, category: ScopeCategory) {
     (category === "mail" && !options.mail.length) ||
     (category === "plugins" && !options.connectors?.length) ||
     (category === "calendar" && !options.calendars?.length);
-  const status = !count
-    ? disconnected
-      ? "未连接"
-      : "未授权"
-    : off
-      ? "已暂停"
-      : paused
-        ? "部分暂停"
-        : items.some((s) => s.unavailable)
-          ? "需核对"
-          : category === "capture"
-            ? { local: "提取文字", vision: "允许识图", text: "仅文字" }[f.captureAttachments ?? "text"]
-            : category === "calendar" && f.calendarIds?.every((id) => f.busyCalendarIds?.includes(id))
-              ? "仅本机忙闲"
-              : "已授权 " + count;
-  return { status, active: !!count && !off };
+  const autoChatIdle = category === "chat" && !!f.autoProjectChats && !count;
+  const status = autoChatIdle
+    ? "跟随项目"
+    : !count
+      ? disconnected
+        ? "未连接"
+        : "未授权"
+      : off
+        ? "已暂停"
+        : paused
+          ? "部分暂停"
+          : items.some((s) => s.unavailable)
+            ? "需核对"
+            : category === "capture"
+              ? { local: "提取文字", vision: "允许识图", text: "仅文字" }[f.captureAttachments ?? "text"]
+              : category === "calendar" && f.calendarIds?.every((id) => f.busyCalendarIds?.includes(id))
+                ? "仅本机忙闲"
+                : "已授权 " + count;
+  return { status, active: (!!count || (autoChatIdle && f.projectIds.length > 0)) && !off };
 }
 
 type Patch = Partial<CoreSelection>;
@@ -150,13 +157,33 @@ export function permissionReview(options: CoreOptions, patch: Patch): ReadReview
             : "分别整理工作和个人速记。仅读取文字，附件不在授权范围内。",
     };
   }
-  const grant = patch.connectors?.find(
-    (g) =>
-      !f.connectors?.some(
-        (old) =>
-          grantIdentity(g) === grantIdentity(old) && g.domain === old.domain && g.revision === old.revision
-      )
-  );
+  if (next.autoProjectChats && !f.autoProjectChats) {
+    return {
+      title: "自动纳入已授权项目的对话",
+      detail: "自动读取已授权项目中开启了脉络引用的新旧对话，仅读取你输入的文字并沿用项目的归属。",
+    };
+  }
+  const addedGrants =
+    patch.connectors?.filter(
+      (g) =>
+        !f.connectors?.some(
+          (old) =>
+            grantIdentity(g) === grantIdentity(old) && g.domain === old.domain && g.revision === old.revision
+        )
+    ) ?? [];
+  if (addedGrants.length > 1) {
+    const first = addedGrants[0]!;
+    const name = options.connectors?.find((c) => c.instance === first.instance)?.label;
+    return {
+      title: [name, first.instance.slice(-6), first.account, "共 " + addedGrants.length + " 项只读能力"]
+        .filter(Boolean)
+        .join(" · "),
+      detail: "允许通过已核对的账户读取：" + addedGrants.map((g) => g.tool).join("、") + "。",
+      domain: first.domain,
+      setDomain: (d) => chooseAccountGrants(next, addedGrants, true, d),
+    };
+  }
+  const grant = addedGrants[0];
   if (grant) {
     const name = options.connectors?.find((c) => c.instance === grant.instance)?.label;
     return {

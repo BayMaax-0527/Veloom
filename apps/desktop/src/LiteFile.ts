@@ -11,7 +11,7 @@ import {
   applyPatch,
   checkDeliveryAccess,
   safeLine,
-} from "../../../packages/context-loom/src/core/DeliveryMaterial.js";
+} from "../../../packages/context-loom/src/core/DeliveryPrimitives.js";
 import type { LiteFilePlan } from "@veloom/shared/LoomLite.js";
 import { deliveryFileContext, type DeliveryAccess } from "./CoreDelivery.js";
 import { signedFile, verifyFileSource } from "./CoreDeliveryFile.js";

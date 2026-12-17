@@ -14,7 +14,7 @@ import {
 import { dueWork, nextWake, publishDigest, reserveBanner } from "@veloom/context-loom/lite/LoomSchedule";
 import { viewLoom, visibleWork } from "@veloom/context-loom/lite/LoomView";
 import { getWork, steps, saveSteps, refsOf, permitted, type Work } from "@veloom/context-loom/lite/LoomWork";
-import { base, command, type TaskOperation } from "@veloom/context-loom/core/Tasks";
+import { base, command, type TaskOperation } from "@veloom/context-loom/core/TaskContract";
 import {
   check,
   hash,
@@ -26,7 +26,7 @@ import {
 import type { CoreProgress, CoreState, RunTrigger } from "@veloom/shared/LoomCoreTypes.js";
 import type { LiteRequest } from "@veloom/shared/LoomLite.js";
 import type { LoomActionItem } from "@veloom/shared/LoomTypes.js";
-import { parseSnapshot, type CoreBackup, type Personal } from "@veloom/context-loom/core/Snapshot";
+import { parseSnapshot, type CoreBackup, type Personal } from "@veloom/context-loom/core/SnapshotSchema";
 import type { CoreWorkerClient } from "./CoreWorkerClient.js";
 import { isWithinQuietHours } from "./BackupDiagnostics.js";
 import type { MainRuntime } from "./MainRuntime.js";
@@ -43,6 +43,7 @@ import {
   syncLiteSources,
 } from "./LiteSources.js";
 import { readLiteFile, verifyLitePlan } from "./LiteFile.js";
+import { extractLiteGlossaryTerms } from "./LoomGlossaryTerms.js";
 import { VeloSettings } from "./VeloSettings.js";
 import type { AppliedProduct } from "./ActionDelivery.js";
 
@@ -138,6 +139,33 @@ export class LiteAssistant {
   close() {
     this.cancel();
     this.store.close();
+  }
+  glossaryTerms(limit = 36): string[] {
+    const db = this.store.db;
+    if (!db.isOpen) return [];
+    const candidates: string[] = [];
+    const works = db
+      .prepare(
+        "SELECT domain, topic_key, counterparty_name, next_steps_json, citations_json FROM work_items WHERE domain='work' AND progress_state NOT IN ('done','cancelled') ORDER BY updated_at DESC LIMIT 64"
+      )
+      .all() as unknown as Pick<
+      Work,
+      "domain" | "topic_key" | "counterparty_name" | "next_steps_json" | "citations_json"
+    >[];
+    for (const w of works) {
+      if (steps(w as Work).sensitive || !permitted(db, w, true)) continue;
+      candidates.push(w.topic_key, w.counterparty_name);
+    }
+    const facts = db
+      .prepare(
+        "SELECT domain, topic_key, citations_json FROM narrative_facts WHERE domain='work' AND recorded_until IS NULL AND invalid_at IS NULL ORDER BY created_at DESC LIMIT 64"
+      )
+      .all() as { domain: "work"; topic_key: string; citations_json: string }[];
+    for (const f of facts) {
+      if (!permitted(db, f, true)) continue;
+      candidates.push(f.topic_key);
+    }
+    return extractLiteGlossaryTerms(candidates, limit);
   }
   project(access: Access): CoreState {
     syncLiteSources(this.store, access);

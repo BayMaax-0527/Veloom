@@ -112,6 +112,150 @@ export function citedSources(db: DatabaseSync, citationsJson: string, scope: Lit
 }
 
 const wordSegments = new Intl.Segmenter("zh-CN", { granularity: "word" });
+const MAX_FALLBACK_SCAN_ROWS = 2500;
+const shortFtsReady = new WeakSet<DatabaseSync>();
+
+function isIdeographicCodePoint(cp: number): boolean {
+  return (
+    (cp >= 0x3040 && cp <= 0x9fff) ||
+    (cp >= 0xac00 && cp <= 0xd7af) ||
+    (cp >= 0xf900 && cp <= 0xfaff) ||
+    (cp >= 0x20000 && cp <= 0x2fa1f)
+  );
+}
+
+function isAsciiAlnum(cp: number): boolean {
+  return (cp >= 48 && cp <= 57) || (cp >= 65 && cp <= 90) || (cp >= 97 && cp <= 122);
+}
+
+function extractShortTokens(parts: readonly string[]): string {
+  const tokens = new Set<string>();
+  for (const part of parts) {
+    if (!part) continue;
+    let prevChar = "";
+    let prevIdeo = false;
+    let asciiRun = "";
+    for (const ch of part) {
+      const cp = ch.codePointAt(0) ?? 0;
+      const ideo = isIdeographicCodePoint(cp);
+      if (ideo) {
+        if (asciiRun.length === 2) tokens.add(asciiRun.toLowerCase());
+        asciiRun = "";
+        if (prevIdeo) tokens.add(prevChar + ch);
+        prevChar = ch;
+        prevIdeo = true;
+      } else {
+        prevChar = "";
+        prevIdeo = false;
+        if (isAsciiAlnum(cp)) {
+          if (asciiRun.length <= 2) asciiRun += ch;
+        } else {
+          if (asciiRun.length === 2) tokens.add(asciiRun.toLowerCase());
+          asciiRun = "";
+        }
+      }
+    }
+    if (asciiRun.length === 2) tokens.add(asciiRun.toLowerCase());
+  }
+  return [...tokens].join(" ");
+}
+
+function twoCharQueryToken(term: string): string | null {
+  const chars = [...term];
+  if (chars.length !== 2) return null;
+  const cp0 = chars[0]!.codePointAt(0) ?? 0;
+  const cp1 = chars[1]!.codePointAt(0) ?? 0;
+  if (isIdeographicCodePoint(cp0) && isIdeographicCodePoint(cp1)) return term;
+  if (isAsciiAlnum(cp0) && isAsciiAlnum(cp1)) return term.toLowerCase();
+  return null;
+}
+
+function ensureShortFts(db: DatabaseSync): boolean {
+  try {
+    if (!shortFtsReady.has(db)) {
+      db.exec(`
+        CREATE TEMP TABLE IF NOT EXISTS lite_bi_dirty (
+          kind   INTEGER NOT NULL,
+          row_id INTEGER NOT NULL,
+          PRIMARY KEY (kind, row_id)
+        ) WITHOUT ROWID;
+        CREATE VIRTUAL TABLE IF NOT EXISTS temp.originals_bi_fts USING fts5(tokens, tokenize='unicode61');
+        CREATE VIRTUAL TABLE IF NOT EXISTS temp.facts_bi_fts USING fts5(tokens, tokenize='unicode61');
+        CREATE TEMP TRIGGER IF NOT EXISTS originals_bi_ai AFTER INSERT ON main.originals BEGIN
+          INSERT OR IGNORE INTO lite_bi_dirty(kind, row_id) VALUES (0, new.rowid);
+        END;
+        CREATE TEMP TRIGGER IF NOT EXISTS originals_bi_au AFTER UPDATE OF title, actor_name, raw_text ON main.originals BEGIN
+          DELETE FROM originals_bi_fts WHERE rowid = old.rowid;
+          INSERT OR IGNORE INTO lite_bi_dirty(kind, row_id) VALUES (0, new.rowid);
+        END;
+        CREATE TEMP TRIGGER IF NOT EXISTS originals_bi_ad AFTER DELETE ON main.originals BEGIN
+          DELETE FROM originals_bi_fts WHERE rowid = old.rowid;
+          DELETE FROM lite_bi_dirty WHERE kind = 0 AND row_id = old.rowid;
+        END;
+        CREATE TEMP TRIGGER IF NOT EXISTS facts_bi_ai AFTER INSERT ON main.narrative_facts BEGIN
+          INSERT OR IGNORE INTO lite_bi_dirty(kind, row_id) VALUES (1, new.rowid);
+        END;
+        CREATE TEMP TRIGGER IF NOT EXISTS facts_bi_au AFTER UPDATE OF topic_key, tags_text, narrative ON main.narrative_facts BEGIN
+          DELETE FROM facts_bi_fts WHERE rowid = old.rowid;
+          INSERT OR IGNORE INTO lite_bi_dirty(kind, row_id) VALUES (1, new.rowid);
+        END;
+        CREATE TEMP TRIGGER IF NOT EXISTS facts_bi_ad AFTER DELETE ON main.narrative_facts BEGIN
+          DELETE FROM facts_bi_fts WHERE rowid = old.rowid;
+          DELETE FROM lite_bi_dirty WHERE kind = 1 AND row_id = old.rowid;
+        END;
+        DELETE FROM temp.originals_bi_fts;
+        DELETE FROM temp.facts_bi_fts;
+        DELETE FROM temp.lite_bi_dirty;
+        INSERT INTO temp.lite_bi_dirty(kind, row_id)
+          SELECT 0, rowid FROM main.originals WHERE external_object <> '' AND origin_class <> 'system';
+        INSERT INTO temp.lite_bi_dirty(kind, row_id)
+          SELECT 1, rowid FROM main.narrative_facts;
+      `);
+      shortFtsReady.add(db);
+    }
+    if (!db.prepare("SELECT 1 FROM temp.lite_bi_dirty LIMIT 1").get()) return true;
+    const dirtyRows = db.prepare("SELECT kind, row_id FROM temp.lite_bi_dirty").all() as {
+      kind: number;
+      row_id: number;
+    }[];
+    const readOrig = db.prepare(
+      "SELECT title, actor_name, raw_text, external_object, origin_class FROM main.originals WHERE rowid=?"
+    );
+    const readFact = db.prepare(
+      "SELECT topic_key, tags_text, narrative FROM main.narrative_facts WHERE rowid=?"
+    );
+    const delOrigBi = db.prepare("DELETE FROM temp.originals_bi_fts WHERE rowid=?");
+    const insOrigBi = db.prepare("INSERT INTO temp.originals_bi_fts(rowid, tokens) VALUES (?, ?)");
+    const delFactBi = db.prepare("DELETE FROM temp.facts_bi_fts WHERE rowid=?");
+    const insFactBi = db.prepare("INSERT INTO temp.facts_bi_fts(rowid, tokens) VALUES (?, ?)");
+    const clearDirty = db.prepare("DELETE FROM temp.lite_bi_dirty WHERE kind=? AND row_id=?");
+    for (const { kind, row_id } of dirtyRows) {
+      if (kind === 0) {
+        delOrigBi.run(row_id);
+        const row = readOrig.get(row_id);
+        if (row && row.external_object !== "" && row.origin_class !== "system") {
+          const tok = extractShortTokens([String(row.title), String(row.actor_name), String(row.raw_text)]);
+          if (tok) insOrigBi.run(row_id, tok);
+        }
+      } else {
+        delFactBi.run(row_id);
+        const row = readFact.get(row_id);
+        if (row) {
+          const tok = extractShortTokens([
+            String(row.topic_key),
+            String(row.tags_text),
+            String(row.narrative),
+          ]);
+          if (tok) insFactBi.run(row_id, tok);
+        }
+      }
+      clearDirty.run(kind, row_id);
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 function excerpt(body: string, words: string[]) {
   if (body.length <= 1200) return body;
@@ -157,19 +301,44 @@ export function searchLoom(db: DatabaseSync, query: string, scope: LiteScope): L
       }
     }
     // Preserve the full query, especially two-character names that Segmenter splits into single characters.
-    for (const short of [false, true]) {
-      const words = terms.filter((t) => (short ? [...t].length < 3 : [...t].length >= 3));
+    const biFts = facts ? "facts_bi_fts" : "originals_bi_fts";
+    const canUseBi = terms.some((t) => twoCharQueryToken(t) !== null) && ensureShortFts(db);
+    for (const mode of ["trigram", "bigram", "scan"] as const) {
+      const words = terms.filter((t) => {
+        const len = [...t].length;
+        if (mode === "trigram") return len >= 3;
+        const bi = twoCharQueryToken(t);
+        return mode === "bigram" ? canUseBi && bi !== null : len < 3 && (!canUseBi || bi === null);
+      });
       if (!words.length) continue;
-      const join = short ? "" : "JOIN " + fts + " ON " + fts + ".rowid=r.rowid";
-      const cond = short
-        ? words.map(() => fields.map((f) => "instr(r." + f + ",?)>0").join(" OR ")).join(" OR ")
-        : fts + " MATCH ?";
-      const params = short
-        ? words.flatMap((w) => fields.map(() => w))
-        : [words.map((w) => '"' + w.replaceAll('"', '""') + '"').join(" OR ")];
+      const join =
+        mode === "trigram"
+          ? "JOIN " + fts + " ON " + fts + ".rowid=r.rowid"
+          : mode === "bigram"
+            ? "JOIN temp." + biFts + " ON " + biFts + ".rowid=r.rowid"
+            : "";
+      const instrCond = words
+        .map(() => fields.map((f) => "instr(lower(r." + f + "),lower(?))>0").join(" OR "))
+        .join(" OR ");
+      const cond =
+        mode === "trigram"
+          ? fts + " MATCH ?"
+          : mode === "bigram"
+            ? biFts + " MATCH ? AND (" + instrCond + ")"
+            : instrCond;
+      const params: SQLInputValue[] =
+        mode === "trigram"
+          ? [words.map((w) => '"' + w.replaceAll('"', '""') + '"').join(" OR ")]
+          : mode === "bigram"
+            ? [
+                words.map((w) => '"' + twoCharQueryToken(w)!.replaceAll('"', '""') + '"').join(" OR "),
+                ...words.flatMap((w) => fields.map(() => w)),
+              ]
+            : words.flatMap((w) => fields.map(() => w));
       const order =
         (facts ? "(r.fact_kind IN ('constraint','decision','preference')) DESC, " : "") +
-        (short ? (facts ? "r.created_at DESC" : "r.occurred_at DESC") : "rank");
+        (mode === "trigram" ? "rank" : facts ? "r.created_at DESC" : "r.occurred_at DESC");
+      const tail = mode === "scan" ? " LIMIT " + MAX_FALLBACK_SCAN_ROWS : "";
       const sql =
         "SELECT r.* FROM " +
         table +
@@ -180,7 +349,8 @@ export function searchLoom(db: DatabaseSync, query: string, scope: LiteScope): L
         " AND (" +
         cond +
         ") ORDER BY " +
-        order;
+        order +
+        tail;
       let taken = 0;
       for (const row of db.prepare(sql).iterate(...bound, ...params)) {
         const id = String(facts ? row.fact_id : row.original_id);

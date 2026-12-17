@@ -1,12 +1,13 @@
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { automationConfigured } from "../../../packages/context-loom/src/core/Pulse.js";
-import { lookupLimit } from "../../../packages/context-loom/src/core/Lookback.js";
 import { reviewOriginal } from "./CoreLookback.js";
 import { randomUUID } from "node:crypto";
 import {
   check,
   hash,
+  lookupLimit,
   matchesReportedModel,
+  PIPELINE_MAX_CALLS,
   requireItem,
   selectionSchema,
   type Authorization,
@@ -15,7 +16,6 @@ import {
   type ReadIndex,
   type ReadPage,
 } from "../../../packages/context-loom/src/core/Contracts.js";
-import { PIPELINE_MAX_CALLS } from "../../../packages/context-loom/src/core/Pipeline.js";
 import type { CoreCall, CoreOptions, CoreSelection } from "@veloom/shared/LoomCoreTypes.js";
 import type { MailAccountConfig } from "@veloom/shared/OfficeConnectorTypes.js";
 import { modelSupportsVision } from "@veloom/shared/ModelRegistry.js";
@@ -288,6 +288,23 @@ export async function findAccess(
     }
     if (requested.personalChatIds)
       selected.personalChatIds = personalChatIds.filter((id) => selected.chatIds!.includes(id));
+  }
+  if (requested.autoProjectChats) {
+    selected.autoProjectChats = true;
+    const explicitChats = new Set(selected.chatIds ?? []);
+    for (const c of chats) {
+      if (explicitChats.has(c.id) || !selected.projectIds.includes(c.projectId)) continue;
+      const domain =
+        personalProjectIds.includes(c.projectId) || personalChatIds.includes(c.id) ? "personal" : "work";
+      const b = chatBinding(rt.db, c.id, domain);
+      const coveredByPriorAutoProject =
+        !!previous?.selection.autoProjectChats &&
+        previous.bindings.some(
+          (x) => x.category === "workspace" && x.account === c.projectId && x.domain === domain
+        );
+      if (coveredByPriorAutoProject) bindings.push(b);
+      else admit([b]);
+    }
   }
   if (requested.connectors) {
     selected.connectors = [];

@@ -36,7 +36,7 @@ import {
   ticketId,
   type DeliveryMaterial,
   type WindowSpec,
-} from "../../../packages/context-loom/src/core/DeliveryMaterial.js";
+} from "../../../packages/context-loom/src/core/DeliveryPrimitives.js";
 import { mailBinding } from "./CoreMail.js";
 import {
   fileRoute,

@@ -8,6 +8,7 @@ import {
   iso,
   key,
   matchesReportedModel,
+  PIPELINE_MAX_CALLS,
   readableError,
   type Grant,
   type ModelResponse,
@@ -52,7 +53,7 @@ import {
 } from "./ReadPlan.js";
 
 const MAX_ATTEMPTS = 2;
-export const PIPELINE_MAX_CALLS = 40;
+export { PIPELINE_MAX_CALLS };
 const MAX_CALLS = PIPELINE_MAX_CALLS;
 const MAX_PAGES = 15;
 const SOFT_LEASE_BUFFER_MS = 45000;

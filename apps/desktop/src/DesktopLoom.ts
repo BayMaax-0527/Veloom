@@ -1,4 +1,3 @@
-import { sendTypedRendererEvent } from "./SecureIpcPush.js";
 import { randomUUID } from "node:crypto";
 import { dialog } from "electron";
 import { GLOBAL_LOOM_ID, type LoomActionItem } from "../../../packages/shared/src/LoomTypes.js";
@@ -15,10 +14,11 @@ import {
   check,
   emptySelection,
   hash,
+  recheckSchema,
   requireItem,
 } from "../../../packages/context-loom/src/core/Contracts.js";
-import type { CoreBackup, SnapshotPort } from "../../../packages/context-loom/src/core/Snapshot.js";
-import type { TaskOperation } from "../../../packages/context-loom/src/core/Tasks.js";
+import type { CoreBackup, SnapshotPort } from "../../../packages/context-loom/src/core/SnapshotSchema.js";
+import type { TaskOperation } from "../../../packages/context-loom/src/core/TaskContract.js";
 import type { BriefCommand } from "../../../packages/shared/src/LoomBrief.js";
 import {
   closeAllLiveSessions,
@@ -27,11 +27,11 @@ import {
   showDesktopNotification,
   type MainRuntime,
 } from "./MainRuntime.js";
-import { CoreWorkerClient } from "./CoreWorkerClient.js";
+import type { CoreWorkerClient } from "./CoreWorkerClient.js";
+import { LiteStateHost } from "./LiteStateHost.js";
 import { findAccess, invalidateCoreAcpProviderCache, type Access, ReadSession } from "./CoreAccess.js";
 import { closeCoreAcpPool } from "./CoreAcpModel.js";
 import type { CaptureIndex } from "./CoreCaptures.js";
-import { recheckSchema } from "../../../packages/context-loom/src/core/MatterRecheck.js";
 import type { CoreProgress, MatterRecheck, RunTrigger } from "../../../packages/shared/src/LoomCoreTypes.js";
 import type {
   DeliverySelection,
@@ -180,30 +180,13 @@ export class DesktopLoom implements LoomCoreBridge, SnapshotPort {
   }
 
   private async attachWorker(): Promise<void> {
-    const worker = new CoreWorkerClient(
-      this.rt.dataDir,
-      (job, signal) => requireItem(this.current, "任务已停止").handle(job, signal),
-      ({ token, progress }) => {
-        if (this.closing || this.current?.token !== token) return;
-        sendTypedRendererEvent(this.rt.mainWindow, "veloom:core:progress", progress);
-      },
-      (message) => {
-        if (this.connection !== worker) return;
-        this.failure = message;
-        this.delivery?.suspend();
-        this.suspendPromise = this.continuity.suspend().catch(() => {});
-        this.current?.close();
-        this.connection = undefined;
-        this.cachedActions = [];
-        this.notify("unavailable");
-        veloomLogger.warn("loom-worker", "脉络存储 Worker 异常中断", { message });
-        if (this.started && !this.closing && !this.rt.isQuitting) {
-          this.supervisor.reportCrash(message);
-        } else {
-          void this.continuity.close().catch(() => {});
-        }
-      }
-    );
+    let worker: CoreWorkerClient;
+    try {
+      worker = new LiteStateHost(this.rt.dataDir) as unknown as CoreWorkerClient;
+    } catch (error) {
+      this.failure ||= error instanceof Error ? error.message : "脉络状态存储初始化失败";
+      throw error;
+    }
     this.connection = worker;
     try {
       this.exportOrigins = new Set(await worker.call("exportOrigins"));
@@ -591,6 +574,7 @@ export class DesktopLoom implements LoomCoreBridge, SnapshotPort {
     if (this.assistant) {
       const view = this.assistant.project(access);
       this.authorized = access.enabled;
+      this.glossaryTerms = access.enabled ? this.assistant.glossaryTerms() : [];
       await this.continuity.sync(access);
       this.syncDelivery();
       this.cachedActions = view.actions;

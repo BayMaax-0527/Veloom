@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { lstatSync } from "node:fs";
 import { mkdir, readdir, realpath } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
-import type { SnapshotPort } from "../../../packages/context-loom/src/core/Snapshot.js";
+import type { SnapshotPort } from "../../../packages/context-loom/src/core/SnapshotSchema.js";
 import { exportSanitizedBackupBuffer, type SavedArchive } from "./BackupArchive.js";
 import { BackupFileTransaction, backupRoots, existingFile, resolveUnder } from "./BackupFiles.js";
 import { trashBackupPath } from "./BackupTrash.js";

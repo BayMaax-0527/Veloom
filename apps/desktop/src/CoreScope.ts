@@ -103,6 +103,17 @@ export function withoutSource(options: CoreOptions, id: string, bindings?: Bindi
   const ids = group.map((b) => requireItem(b.selectionId, "无法核实来源身份"));
   switch (target.category) {
     case "workspace":
+      if (next.autoProjectChats) {
+        const keepChats = (options.chats ?? []).filter((c) => ids.includes(c.projectId));
+        if (keepChats.length) {
+          next.chatIds = [...new Set([...(next.chatIds ?? []), ...keepChats.map((c) => c.id)])];
+          const keepPersonal = keepChats
+            .filter((c) => next.personalProjectIds?.includes(c.projectId))
+            .map((c) => c.id);
+          if (keepPersonal.length)
+            next.personalChatIds = [...new Set([...(next.personalChatIds ?? []), ...keepPersonal])];
+        }
+      }
       next.projectIds = next.projectIds.filter((p) => !ids.includes(p));
       next.officeProjectIds = next.officeProjectIds?.filter((p) => !ids.includes(p));
       next.personalProjectIds = next.personalProjectIds?.filter((p) => !ids.includes(p));
@@ -116,6 +127,16 @@ export function withoutSource(options: CoreOptions, id: string, bindings?: Bindi
       next.busyCalendarIds = next.busyCalendarIds?.filter((p) => !ids.includes(p));
       break;
     case "chat":
+      if (next.autoProjectChats) {
+        const autoChats = (options.chats ?? []).filter((c) => next.projectIds.includes(c.projectId));
+        next.chatIds = [...new Set([...(next.chatIds ?? []), ...autoChats.map((c) => c.id)])];
+        const autoPersonal = autoChats
+          .filter((c) => next.personalProjectIds?.includes(c.projectId))
+          .map((c) => c.id);
+        if (autoPersonal.length)
+          next.personalChatIds = [...new Set([...(next.personalChatIds ?? []), ...autoPersonal])];
+        delete next.autoProjectChats;
+      }
       next.chatIds = next.chatIds?.filter((p) => p !== value);
       next.personalChatIds = next.personalChatIds?.filter((p) => p !== value);
       break;
@@ -213,12 +234,16 @@ export async function removeSource(
   await stop();
   const current = await findAccess(rt, access.auth.selection, revision, false, access.auth);
   check(current.enabled && hash(current.auth) === hash(access.auth), "授权已改变，请重新核对");
-  const dest = await mkdtemp(join(rt.dataDir, ".loom-clear-"));
   let copy: ClearImpact;
-  try {
-    copy = await client.call("impact", sources, revision, join(dest, "恢复记录.sqlite"), impact.seal);
-  } finally {
-    await shell.trashItem(dest);
+  if (impact.originals || impact.matters || impact.notes || impact.library.versions) {
+    const dest = await mkdtemp(join(rt.dataDir, ".loom-clear-"));
+    try {
+      copy = await client.call("impact", sources, revision, join(dest, "恢复记录.sqlite"), impact.seal);
+    } finally {
+      await shell.trashItem(dest);
+    }
+  } else {
+    copy = await client.call("impact", sources, revision);
   }
   check(impact.seal === copy.seal, "确认期间内容有变化，请重新核对");
   const remaining = await findAccess(rt, next, revision, false, access.auth);

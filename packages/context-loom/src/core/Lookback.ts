@@ -1,45 +1,34 @@
 import { z } from "zod";
 import type { CoreDocument, CoreLookback, EvidenceView } from "../../../shared/src/LoomCoreTypes.js";
-import { date, hash, key, type Authorization, type Binding, type Grant } from "./Contracts.js";
+import {
+  date,
+  hash,
+  key,
+  lookbackTarget,
+  lookupLimit,
+  validTarget,
+  type Authorization,
+  type Binding,
+  type Grant,
+  type LookbackReply,
+  type LookbackTarget,
+} from "./Contracts.js";
 import type { CoreDatabase } from "./Database.js";
 import { disclosure } from "./Disclosure.js";
 import type { Journal } from "./Journal.js";
 import { day, normalize, ownerKey } from "./MemoryStore.js";
 import { reasoningEngine } from "./ModelScope.js";
 
+export { lookbackTarget, lookupLimit, validTarget, type LookbackReply, type LookbackTarget };
+
 const pins = "lookback:v1:pin:";
 const outcomes = "lookback:v1:result:";
 const maxPins = 256;
 const maxResults = 32;
-export const lookupLimit = 3;
 const horizon = 5 * 366 * day;
 const maxQuote = 420;
-const digest = z.string().regex(/^[0-9a-f]{64}$/);
 const opaque = z.string().regex(/^[0-9a-f]{32}$/);
 const iso = z.iso.datetime();
-const field = z
-  .string()
-  .min(1)
-  .max(512)
-  .regex(/^[^\p{Cc}]+$/u);
-
-export const lookbackTarget = z
-  .strictObject({
-    source: field,
-    object: field,
-    version: digest,
-    origin: opaque,
-    when: iso,
-    stamp: field.optional(),
-    detailId: field.optional(),
-    start: z.number().int().nonnegative(),
-    end: z.number().int().positive().max(256000),
-    digest,
-  })
-  .refine((p) => p.end > p.start && p.end - p.start <= maxQuote);
-
-export type LookbackTarget = z.infer<typeof lookbackTarget>;
-export type LookbackReply = { origin: string; quote: string } | null;
 
 const anchor = z.strictObject({
   scope: opaque,
@@ -88,21 +77,6 @@ const pinId = (a: Anchor) => key(a.scope, a.scene, a.kind, a.target.origin, a.ta
 const objectKey = (e: EvidenceView) => key(e.source, e.origin, e.id, e.quote);
 const supports = (b: Binding) =>
   !b.localOnly && ["mail", "sent", "workspace", "cli", "mcp"].includes(b.category);
-
-export function validTarget(b: Binding, t: LookbackTarget) {
-  return (
-    t.source === b.source &&
-    t.origin === key(b.source, b.fingerprint, t.object, t.version) &&
-    (b.category === "workspace"
-      ? /\.(?:md|mdx|txt|csv|tsv|rst)$/i.test(t.object)
-      : b.category === "mail" || b.category === "sent"
-        ? !!t.stamp && /^(?:[a-f0-9]{32}\/)?\d+\/\d+$/.test(t.object)
-        : !!t.detailId &&
-          t.object === key(b.source, t.detailId) &&
-          !!t.stamp &&
-          /^[\da-f]{64}\.[\da-f]{64}$/.test(t.stamp))
-  );
-}
 
 function entries(db: CoreDatabase, prefix: string) {
   return db.sql.prepare("SELECT id,value FROM meta WHERE id GLOB ? ORDER BY rowid DESC").all(prefix + "*");

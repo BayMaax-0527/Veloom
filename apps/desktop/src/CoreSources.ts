@@ -13,7 +13,7 @@ import {
   type ReadIndex,
   type ReadPage,
 } from "../../../packages/context-loom/src/core/Contracts.js";
-import { dayMs, windowStart } from "../../../packages/context-loom/src/core/Journal.js";
+import { dayMs, windowStart } from "../../../packages/context-loom/src/core/WindowAging.js";
 import { eventDigest } from "../../../packages/context-loom/src/core/ReadPlan.js";
 import { homedir } from "node:os";
 import { isLoomExport } from "../../../packages/shared/src/LoomExport.js";

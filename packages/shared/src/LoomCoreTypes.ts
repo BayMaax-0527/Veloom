@@ -67,6 +67,7 @@ export interface CoreSelection {
   busyCalendarIds?: string[];
   officeProjectIds?: string[];
   connectors?: ConnectorReadGrant[];
+  autoProjectChats?: boolean;
   chatIds?: string[];
   personalChatIds?: string[];
   paused?: string[];

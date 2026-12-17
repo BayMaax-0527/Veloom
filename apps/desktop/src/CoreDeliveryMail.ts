@@ -13,7 +13,7 @@ import {
   mailOutput,
   type DeliveryMaterial,
   type SourceCheck,
-} from "../../../packages/context-loom/src/core/DeliveryMaterial.js";
+} from "../../../packages/context-loom/src/core/DeliveryPrimitives.js";
 import type { DeliveryOutcome, Verification } from "../../../packages/context-loom/src/core/Delivery.js";
 import { normalizeMailConnection, type MailAccountConfig } from "@veloom/shared/OfficeConnectorTypes.js";
 import { mailBinding, parseOriginal } from "./CoreMail.js";
