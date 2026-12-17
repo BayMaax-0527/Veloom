@@ -78,7 +78,6 @@ export function useProactiveAgent(active: boolean, refreshSignal: number) {
       setError("");
     } catch (e) {
       if (token !== generation.current) return;
-      setView(undefined);
       setError(formatIpcError(e, "暂时无法读取动态"));
     }
   }, [limit]);

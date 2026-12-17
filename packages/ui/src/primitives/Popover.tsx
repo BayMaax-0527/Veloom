@@ -64,26 +64,31 @@ export function Popover({
     const gap = 6;
     const vw = window.innerWidth || 1280;
     const vh = window.innerHeight || 800;
+    const width = panelRef.current?.offsetWidth ?? 0;
+    const height = panelRef.current?.offsetHeight ?? 0;
     const style: React.CSSProperties = {
       position: "fixed",
       right: "auto",
       bottom: "auto",
       margin: 0,
     };
-    if (side === "top") {
+    const fitsBottom = rect.bottom + gap + height <= vh - 8;
+    const fitsTop = rect.top - gap - height >= 8;
+    const placeTop = side === "top" ? fitsTop || !fitsBottom : !fitsBottom && fitsTop;
+    if (placeTop) {
       style.bottom = Math.max(8, vh - rect.top + gap);
       style.top = "auto";
     } else {
-      style.top = Math.min(vh - 48, rect.bottom + gap);
+      const clampedHeight = height > 0 ? Math.min(height, vh - 16) : 48;
+      style.top = Math.max(8, Math.min(vh - clampedHeight - 8, rect.bottom + gap));
     }
     if (align === "center") {
-      const width = panelRef.current?.offsetWidth ?? 0;
       style.left = Math.max(8, Math.min(vw - width - 8, (rect.left + rect.right - width) / 2));
     } else if (align === "end") {
       style.right = Math.max(8, vw - rect.right);
       style.left = "auto";
     } else {
-      style.left = Math.max(8, Math.min(rect.left, vw - 220));
+      style.left = Math.max(8, Math.min(rect.left, vw - Math.max(width, 220) - 8));
     }
     setPortalStyle(style);
   }, [portal, side, align]);
@@ -98,6 +103,16 @@ export function Popover({
       window.removeEventListener("scroll", updatePortalPosition, true);
     };
   }, [isOpen, portal, updatePortalPosition]);
+
+  useEffect(() => {
+    if (!isOpen || !panelRef.current) return;
+    if (anchorRef.current?.contains(document.activeElement)) {
+      const firstFocusable = panelRef.current.querySelector<HTMLElement>(
+        'button:not(:disabled), [href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])'
+      );
+      (firstFocusable ?? panelRef.current).focus({ preventScroll: true });
+    }
+  }, [isOpen]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -137,6 +152,7 @@ export function Popover({
       ref={panelRef}
       id={panelId}
       role="dialog"
+      tabIndex={-1}
       aria-label={ariaLabel}
       className={panelClasses}
       style={portal ? portalStyle : undefined}

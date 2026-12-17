@@ -160,7 +160,7 @@ export function permissionReview(options: CoreOptions, patch: Patch): ReadReview
   if (next.autoProjectChats && !f.autoProjectChats) {
     return {
       title: "自动纳入已授权项目的对话",
-      detail: "自动读取已授权项目中开启了脉络引用的新旧对话，仅读取你输入的文字并沿用项目的归属。",
+      detail: "自动读取已授权项目中开启了 Velo 引用的新旧对话，仅读取你输入的文字并沿用项目的归属。",
     };
   }
   const addedGrants =

@@ -29,7 +29,7 @@ import type {
   PromptAttachment,
 } from "../../../shared/src/Types.js";
 import { findDocuments, findMatters, isOutput, statusLabel, type LoomCatalog } from "./LoomCatalog.js";
-import { LOOM_ROLE_LABEL } from "./LoomSidebarV2.js";
+import { LOOM_ROLE_LABEL } from "./LoomRoleLabels.js";
 import {
   classifyFileEntry,
   naturalCollator,

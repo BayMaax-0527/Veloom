@@ -118,7 +118,7 @@ export function SettingsDataStorageSection({
   const segments = storage
     ? [
         { label: "对话与账本数据库", bytes: storage.databaseBytes, color: "var(--vl-cat-1)" },
-        { label: "个人脉络与 Velo 记录", bytes: storage.loomBytes, color: "var(--vl-cat-2)" },
+        { label: "Velo 记忆与记录", bytes: storage.loomBytes, color: "var(--vl-cat-2)" },
         { label: "草稿与运行缓存", bytes: storage.cacheAndDraftsBytes, color: "var(--vl-cat-3)" },
         { label: "本地自动备份", bytes: storage.backupsBytes, color: "var(--vl-cat-4)" },
       ]
@@ -245,8 +245,8 @@ export function SettingsDataStorageSection({
         <header>
           <h3>定时自动备份与脱敏导出</h3>
           <p className="vl-settings-section-note">
-            备份会自动移除配置中的 API 密钥、邮箱密码、OAuth
-            令牌与私有日历地址；收集箱原件、脉络正文、手改内容及纳入范围的对话与附图仍可能含敏感信息，请妥善保管备份包。
+            备份会自动移除配置中的 API 密钥、邮箱密码、OAuth 令牌与私有日历地址；收集箱原件、Velo
+            记忆正文、手改内容及纳入范围的对话与附图仍可能含敏感信息，请妥善保管备份包。
           </p>
         </header>
         <div className="vl-settings-list">
@@ -257,13 +257,13 @@ export function SettingsDataStorageSection({
                 {conversationScope === "all"
                   ? `导出全部对话历史与消息附图（当前共 ${storage?.sessionCount ?? 0} 个会话）。`
                   : conversationScope === "none"
-                    ? "仅备份配置、脉络数据、收集箱与定时规则，不将任何聊天会话与对话图片打入备份包。"
-                    : `仅导出已开启「脉络引用」的会话及其消息与附图（当前 ${storage?.loomSessionCount ?? 0} / ${storage?.sessionCount ?? 0} 个会话）。`}
+                    ? "仅备份配置、Velo 数据、收集箱与定时规则，不将任何聊天会话与对话图片打入备份包。"
+                    : `仅导出已开启「Velo 引用」的会话及其消息与附图（当前 ${storage?.loomSessionCount ?? 0} / ${storage?.sessionCount ?? 0} 个会话）。`}
               </p>
             </div>
             <div className="vl-segmented" role="tablist" aria-label="备份包含对话范围">
               {[
-                { label: "仅脉络引用对话", value: "loom_only" as const },
+                { label: "仅 Velo 引用对话", value: "loom_only" as const },
                 { label: "全部对话", value: "all" as const },
                 { label: "不含对话", value: "none" as const },
               ].map((opt) => (
@@ -358,7 +358,9 @@ export function SettingsDataStorageSection({
             <div>
               <div className="vl-setting-label">手动导出 / 恢复脱敏备份包</div>
               <p>
-                包含配置、项目映射、按上方范围纳入的对话记录、脉络记忆、收集箱、定时规则与技能。恢复后可直接查阅已备份的历史与脉络参考摘要；如需继续自动采集或受控外发，请重新核实外部来源授权并补齐模型密钥。
+                包含配置、项目映射、按上方范围纳入的对话记录、Velo
+                记忆、收集箱、定时规则与技能。恢复后可直接查阅已备份的历史与 Velo
+                参考摘要；如需继续自动采集或受控外发，请重新核实外部来源授权并补齐模型密钥。
               </p>
             </div>
             <div style={{ display: "flex", gap: 8 }}>

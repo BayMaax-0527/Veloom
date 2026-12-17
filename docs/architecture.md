@@ -29,7 +29,7 @@ flowchart LR
 
 | 模块 | 角色 | 职责边界 |
 | :--- | :--- | :--- |
-| **智能体（脉络）** | 持续对话与受控交付 | 一个入口承接主动汇报、手动记录、静默工作和跟进。右栏核对建议、依据、文件修订与草稿。每一项交付独立核验和签发。 |
+| **Velo（主动助理）** | 持续对话与受控交付 | 一个入口承接主动汇报、手动记录、静默工作和跟进（含自定义云灵形象与快捷小窗）。右栏核对建议、依据、文件修订与草稿。每一项交付独立核验和签发。 |
 | **脉络内核** | 原件、记忆与工作 | [Lite v2](LoomProactiveArchitecture.md) 按授权来源增量读取，六表和两份全文索引保存历史。项目对话和定时任务共用检索权限。定时任务不能登记关注。 |
 | **对话（Chat & Quick Chat）** | 多引擎深度协作入口 | 平等支持原生官方 CLI（ACP：Antigravity / Codex / Claude Code / OpenCode 等）与直连 API（OpenAI 兼容 / Anthropic / Gemini）；支持快捷输入条、内联语音转文字、按需引用脉络（实例钉扎与原地重发）、历史分支 Fork 与会话自动命名。 |
 | **空间（Space & Canvas）** | 本地资产与编辑落地点 | 项目文件树、高保真预览（Markdown 双态编辑 / 思维导图 / PDF / Word / Excel / PPT / 代码 / 媒体）、定点 Diff 修订、Office 成品生成与原地编辑（防 Zip Bomb 限额）、全格式正文检索。 |
@@ -69,11 +69,12 @@ flowchart LR
 
 ```mermaid
 flowchart TB
-  UI["表现层 (packages/ui)<br/>React 19 + Radix UI<br/>对话 · 智能体 · 空间 · 定时任务 · 插件 · 设置"]
+  UI["表现层 (packages/ui)<br/>React 19 + Radix UI<br/>对话 · Velo · 空间 · 定时任务 · 插件 · 设置"]
   DESKTOP["Electron 主进程 (apps/desktop)<br/>IPC 帧校验 · 安全工具集 · 连接器与受控交付 · 调度与预算熔断"]
-  WORKER["脉络独立 Worker (CoreWorker.cjs)<br/>独占 loom-core/state.sqlite (v3)<br/>范围授权 · 事件调度 · 历史记录"]
+  STATE["LiteStateHost (进程内)<br/>维护 loom-core/state.sqlite (v3)<br/>范围授权 · 事件调度 · 导出防重"]
   LITE["LiteAssistant · ActionDelivery<br/>loom-lite.sqlite · actions.sqlite"]
   DESKTOP <--> LITE
+  DESKTOP <--> STATE
   ACP["统一引擎网关 (packages/acp-gateway)<br/>进程组隔离 ACP (agy/codex/claude/opencode) + 直连 API (OpenAI/Anthropic/Gemini)"]
   MCP["内置工作区 MCP (packages/workspace-mcp)<br/>画布选区 · 版本草稿 · 受保护规则拦截的 Office 工具"]
   STORE["配置与插件层 (packages/config-store + plugins/)<br/>原子串行落盘 · 钥匙串加密 · Skills/MCP/CLI 注册表 · PKCE OAuth"]

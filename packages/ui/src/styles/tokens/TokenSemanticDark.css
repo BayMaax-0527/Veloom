@@ -290,8 +290,6 @@
   --vl-velo-sprout-leaf: var(--vl-palette-velo-sprout-leaf);
   --vl-velo-sprout-bud: var(--vl-palette-velo-sprout-bud);
   --vl-velo-alert-dot: var(--vl-accent);
-  --vl-velo-drop-shadow: drop-shadow(0 2px 7px rgba(122, 170, 255, 0.26));
-  --vl-velo-stage-bg: var(--vl-layer-2);
 
   /* ── Legacy Semantic Aliases ── */
   --status-ready: #4ed17e;

@@ -601,8 +601,8 @@ export function SettingsProvidersSection({
               await onRefreshProviders();
               onNotice(
                 setAsDefault && savedProfile.enabled
-                  ? `已保存「${savedName}」并设为默认主对话引擎，对话、脉络和定时任务现可直接使用。`
-                  : `已保存模型服务「${savedName}」，现在可在对话、脉络和定时任务中选择使用。`
+                  ? `已保存「${savedName}」并设为默认主对话引擎，对话、Velo 和定时任务现可直接使用。`
+                  : `已保存模型服务「${savedName}」，现在可在对话、Velo 和定时任务中选择使用。`
               );
               closeApiForm();
             }}

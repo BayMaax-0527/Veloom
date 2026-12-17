@@ -2,12 +2,12 @@
 
 ## 当前实现
 
-自 2026 年 12 月 17 日起，脉络采用[主动式轻量脉络 v2](LoomProactiveArchitecture.md)。独立的「智能体」入口承载动态、未完成工作与等待回复。原件直接支撑事实、工作及产物。通过对话核查记忆，在右栏更正或撤销。普通项目和定时任务仅按各自权限调用工具。
+自 2026 年 12 月 17 日起，脉络采用[主动式轻量脉络 v2](LoomProactiveArchitecture.md)。独立的 **Velo** 主动助理入口承载连续对话、动态汇报、未完成工作与等待回复（同时支持自定义 Velo 形象与全局对话小窗）。原件直接支撑事实、工作及产物。通过对话核查记忆，在右栏更正或撤销。普通项目和定时任务仅按各自权限调用工具。
 
-- [理解与准备](../packages/context-loom/src/lite/LoomUnderstand.ts)按授权域分批处理。模型判断业务含义，宿主复核原件、时间、版本、引用和交付条件。
-- [桌面宿主](../apps/desktop/src/LiteAssistant.ts)在 `loom-core/loom-lite.sqlite` 保存六张业务表和两张全文索引。回执与防重记录独立保存在 `actions.sqlite`。
-- `state.sqlite` 保留范围配置、事件、旧手记、历史材料和旧交付记录。启动时接管本人手记，停止旧预约并保留不确定回执。原百科内容保留在旧库，未自动作为新事实导入。主动恢复后历史仅供本机查阅，重新授权才可恢复采集。恢复不重新签发动作。
-- 本地验证见 [智能体](../scripts/LiteAgentRegression.test.ts)、[存储](../scripts/LiteStorageRegression.test.ts)、[来源](../scripts/LiteSourcesRegression.test.ts)、[交付](../scripts/LiteDeliveryRegression.test.ts)及[显式在线对照](../scripts/loom-eval/LiteAcceptance.ts)。
+- [理解与准备](../packages/context-loom/src/lite/LoomUnderstand.ts)按授权域分批处理，支持按来源指定 `S1` 初筛模型、上下文预算自适应压缩与单条毒丸隔离。模型判断业务含义，宿主复核原件、时间、版本、引用和交付条件。
+- [桌面宿主](../apps/desktop/src/LiteAssistant.ts)在 `loom-core/loom-lite.sqlite` 保存六张业务表和两张全文索引，并通过进程内 `LiteStateHost` 维护范围授权、调度心跳与导出防重。回执与防重记录独立保存在 `actions.sqlite`。
+- `state.sqlite` 保留范围配置、事件、旧手记、历史材料和旧交付记录。启动时接管本人手记，自动作废未决旧预约并保留不确定回执。原百科内容保留在旧库，未自动作为新事实导入。主动恢复后历史仅供本机查阅，重新授权才可恢复采集。恢复不重新签发动作。
+- 本地验证见 [智能体](../scripts/LiteAgentRegression.test.ts)、[内核硬化](../scripts/LiteCoreHardeningRegression.test.ts)、[存储](../scripts/LiteStorageRegression.test.ts)、[来源](../scripts/LiteSourcesRegression.test.ts)、[交付](../scripts/LiteDeliveryRegression.test.ts)及[显式在线对照](../scripts/loom-eval/LiteAcceptance.ts)。
 
 ## 历史方案（截至 2026 年 12 月 16 日）
 

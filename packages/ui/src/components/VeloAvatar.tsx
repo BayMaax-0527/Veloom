@@ -73,6 +73,14 @@ function renderMouth(meta: VeloSpeciesMeta, mouth: VeloMouthStyle, state: VeloAv
     if (mouth === "none") {
       return <circle cx={cx} cy={y + 0.5} r={1.45} fill="var(--vl-velo-beak)" />;
     }
+    if (mouth === "cat") {
+      return (
+        <path
+          d={`M${cx - 2.7} ${y - 0.1} Q${cx} ${y - 1.9} ${cx + 2.7} ${y - 0.1} Q${cx + 1.1} ${y + 2.3} ${cx} ${y + 1.4} Q${cx - 1.1} ${y + 2.3} ${cx - 2.7} ${y - 0.1} Z`}
+          fill="var(--vl-velo-beak)"
+        />
+      );
+    }
     return (
       <path
         d={`M${cx - 2.4} ${y - 0.2} Q${cx} ${y - 1.4} ${cx + 2.4} ${y - 0.2} Q${cx} ${y + 2.8} ${cx - 2.4} ${y - 0.2} Z`}

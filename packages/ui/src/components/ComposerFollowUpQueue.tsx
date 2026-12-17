@@ -32,7 +32,7 @@ export function ComposerFollowUpQueue({ items, onEdit, onRemove }: ComposerFollo
           const snippet =
             item.text.trim().replace(/\s+/g, " ") ||
             (item.attachments.length ? `（${item.attachments.length} 个附件）` : "");
-          const notice = item.review === "reselect" ? "需重新选择脉络" : item.review ? "待编辑" : "";
+          const notice = item.review === "reselect" ? "需重新选择 Velo" : item.review ? "待编辑" : "";
           return (
             <div className="vl-followup-queue-item" key={item.id}>
               <CornerDownLeft size={12} className="vl-followup-queue-arrow" aria-hidden="true" />

@@ -5,7 +5,7 @@ import type { LoomActionItem, LoomOverview, LoomRegistryState } from "../../../s
 import { progressText, toSnapshot } from "../components/CoreOverview.js";
 import { buildLoomCatalog } from "../components/LoomCatalog.js";
 import { formatIpcError } from "./ErrorMessages.js";
-import type { LoomDocCategoryFilter } from "../components/LoomSidebarV2.js";
+import type { LoomDocCategoryFilter } from "../components/LoomRoleLabels.js";
 import type { LoomSubView, LoomWorkspaceSnapshot } from "../components/LoomWorkbenchV2View.js";
 import type { MarkdownEditorMode } from "../components/MarkdownEditor.js";
 import type {

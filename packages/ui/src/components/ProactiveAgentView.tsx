@@ -156,20 +156,33 @@ function Timeline({ agent, turns }: { agent: AgentController; turns: LiteTurn[] 
   useEffect(() => {
     const el = host.current;
     if (!el || !turns.some((t) => t.unread) || !window.IntersectionObserver) return;
+    const visibleUnread = new Set<string>();
+    const flushVisible = () => {
+      if (document.hidden || !document.hasFocus() || !visibleUnread.size) return;
+      const turnIds = [...visibleUnread];
+      visibleUnread.clear();
+      void core.lite({ op: "read", turnIds }).catch(() => {});
+    };
     const observer = new IntersectionObserver(
       (entries) => {
-        if (document.hidden || !document.hasFocus()) return;
-        const turnIds = entries.flatMap((e) =>
-          e.isIntersecting && e.target instanceof HTMLElement && e.target.dataset.unread
-            ? [e.target.dataset.unread]
-            : []
-        );
-        if (turnIds.length) void core.lite({ op: "read", turnIds }).catch(() => {});
+        for (const e of entries) {
+          const id = e.target instanceof HTMLElement ? e.target.dataset.unread : undefined;
+          if (!id) continue;
+          if (e.isIntersecting) visibleUnread.add(id);
+          else visibleUnread.delete(id);
+        }
+        flushVisible();
       },
       { root: el }
     );
     for (const target of el.querySelectorAll("[data-unread]")) observer.observe(target);
-    return () => observer.disconnect();
+    window.addEventListener("focus", flushVisible);
+    document.addEventListener("visibilitychange", flushVisible);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("focus", flushVisible);
+      document.removeEventListener("visibilitychange", flushVisible);
+    };
   }, [turns, core]);
   return (
     <div
@@ -301,8 +314,14 @@ export function ProactiveAgentView(props: VeloProps) {
       else if (!enabled) {
         await client.loom2.core.setEnabled(true);
         rememberVisit();
-        await Promise.all([agent.refresh(), onRefresh()]);
-        if (!hasActiveSource) onSettings("sources");
+        const [fresh] = await Promise.all([
+          client.loom2.core.overview().catch(() => snapshot),
+          agent.refresh(),
+          onRefresh(),
+        ]);
+        const activeNow =
+          !!fresh?.options.sources?.some((s) => !s.paused) || !!fresh?.coverage.some((c) => !c.paused);
+        if (!activeNow) onSettings("sources");
         return;
       } else if (!ready) {
         onSettings("sources");
