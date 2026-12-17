@@ -542,6 +542,15 @@ export function useAppState() {
     activeProjectId,
     setNavTab: nav.setNavTab,
     setShowRightPane: rightPane.setShowRightPane,
+    onToggleVeloRightPane: () => {
+      nav.setRightFullscreen(false);
+      if (nav.rightbarVisible) {
+        agent.focus();
+        rightPane.setShowRightPane(false);
+      } else {
+        rightPane.setShowRightPane(true);
+      }
+    },
     handleNewSession: actions.handleNewSession,
     openPaletteWith: overlays.openPaletteWith,
   });

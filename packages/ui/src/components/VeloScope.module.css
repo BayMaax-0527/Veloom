@@ -4,17 +4,14 @@
   .panel[role="dialog"] {
     --vl-corner-shape: round;
     corner-shape: round;
-    width: min(316px, calc(100vw - 32px));
+    width: min(320px, calc(100vw - 32px));
     max-height: calc(100vh - 108px);
     overflow-y: auto;
     overscroll-behavior: contain;
     border: 0;
-    box-shadow:
-      0 0 0 1px var(--vl-border-l1),
-      0 4px 12px var(--vl-shadow-prominent-a),
-      0 8px 24px var(--vl-shadow-prominent-b);
+    box-shadow: var(--vl-float-card-shadow);
     border-radius: var(--vl-radius-xl);
-    padding: var(--vl-space-3);
+    padding: var(--vl-space-4);
     background: var(--vl-bg);
     overflow-wrap: anywhere;
     -webkit-app-region: no-drag;
@@ -81,7 +78,7 @@
   .footer {
     margin-top: var(--vl-space-1);
     padding-top: var(--vl-space-1);
-    border-top: var(--vl-border-width) solid var(--vl-border-l2);
+    border-top: var(--vl-border-width) solid var(--vl-border-l1);
   }
 
   .footer {

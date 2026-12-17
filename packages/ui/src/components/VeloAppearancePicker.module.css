@@ -4,7 +4,7 @@
     display: grid;
     gap: 12px;
     color: var(--vl-ink);
-    font-size: var(--vl-text-md);
+    font-size: var(--vl-text-sm);
   }
   .header,
   .controls,
@@ -19,13 +19,25 @@
   .controls {
     justify-content: space-between;
   }
+  .header strong {
+    font-size: var(--vl-text-md);
+    font-weight: var(--vl-weight-semibold);
+  }
   .preview {
     font-size: var(--vl-text-xs);
     font-weight: var(--vl-weight-medium);
-    padding: 4px 8px;
-    border-radius: var(--vl-radius-sm);
+    padding: 4px 10px;
+    border-radius: var(--vl-radius-pill);
+    border: var(--vl-border-width) solid var(--vl-border-l2);
     background: var(--vl-subtle);
+    color: var(--vl-ink-2);
     gap: 6px;
+    transition:
+      background-color var(--vl-duration-fast) ease,
+      color var(--vl-duration-fast) ease;
+  }
+  .preview > svg {
+    color: var(--vl-icon);
   }
   .species {
     display: grid;
@@ -44,11 +56,19 @@
     font-size: var(--vl-text-2xs);
     font-weight: var(--vl-weight-medium);
     color: var(--vl-ink-2);
+    transition:
+      background-color var(--vl-duration-fast) ease,
+      border-color var(--vl-duration-fast) ease,
+      color var(--vl-duration-fast) ease;
   }
   .preview:hover,
   .species button:hover {
     color: var(--vl-ink);
     background: var(--vl-hover);
+    border-color: var(--vl-border-l2);
+  }
+  .preview:hover > svg {
+    color: var(--vl-icon-active);
   }
   .species button[aria-checked="true"] {
     background: var(--vl-accent-soft);
@@ -58,25 +78,27 @@
   }
   .controls {
     padding-top: 10px;
-    gap: 4px;
+    gap: 6px;
     border-top: var(--vl-border-width) solid var(--vl-border-l1);
   }
   .mouthLabel {
     margin-inline-start: auto;
-    color: var(--vl-ink-2);
-    font-size: var(--vl-text-xs);
+    color: var(--vl-muted);
+    font-size: var(--vl-text-2xs);
     white-space: nowrap;
   }
   .mouths {
-    gap: 0;
+    gap: 2px;
     padding: 2px;
     border-radius: var(--vl-radius-pill);
+    border: var(--vl-border-width) solid var(--vl-capsule-stroke);
     background: var(--vl-subtle);
   }
   .mouths button {
-    width: 28px;
-    height: 24px;
+    width: 26px;
+    height: 22px;
     border-radius: inherit;
+    font-size: var(--vl-text-xs);
     color: var(--vl-ink-2);
   }
   .mouths button:hover,
@@ -85,18 +107,20 @@
     background: var(--vl-bg);
   }
   .mouths button[aria-checked="true"] {
-    box-shadow: 0 1px 2px var(--vl-border-l3);
+    font-weight: var(--vl-weight-semibold);
+    box-shadow: var(--vl-capsule-thumb-shadow);
   }
   .swatches {
-    gap: 0;
+    gap: 6px;
     flex: none;
   }
   .swatches button {
     display: grid;
     border-radius: 50%;
+    transition: transform var(--vl-duration-fast) ease;
   }
   .swatches button:hover {
-    transform: scale(1.06);
+    transform: scale(1.08);
   }
   @media (max-height: 720px) {
     .picker {

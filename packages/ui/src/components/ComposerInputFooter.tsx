@@ -10,6 +10,7 @@ import { ComposerAddMenu } from "./ComposerMenus.js";
 import { EnginePicker } from "./EnginePicker.js";
 import { SpeechMicButton, SpeechVoiceCapsule } from "./SpeechVoiceBar.js";
 import type { SpeechRecorderController } from "./UseSpeechRecorder.js";
+import { VeloNavIcon } from "./VeloNavIcon.js";
 
 export interface ComposerInputAreaProps {
   textareaRef: React.RefObject<HTMLTextAreaElement | null>;
@@ -277,6 +278,7 @@ export function ComposerStandardInput(
               }
               onClick={onToggleLoomReference}
             >
+              <VeloNavIcon size={14} />
               <span className="lv2-composer-loom-switch-label">Velo</span>
               <span className="lv2-composer-loom-switch-track" aria-hidden="true">
                 <span className="lv2-composer-loom-switch-thumb" />

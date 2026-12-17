@@ -85,15 +85,26 @@
   cursor: pointer;
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   transition:
     background-color 120ms var(--vl-ease),
     color 120ms var(--vl-ease);
 }
 
+.lv2-composer-loom-switch > svg {
+  flex-shrink: 0;
+  color: var(--vl-icon);
+  transition: color 120ms var(--vl-ease);
+}
+
 .lv2-composer-loom-switch:hover:not(:disabled) {
   background: var(--vl-hover);
   color: var(--vl-ink);
+}
+
+.lv2-composer-loom-switch:hover:not(:disabled) > svg,
+.lv2-composer-loom-switch.is-active > svg {
+  color: var(--vl-icon-active);
 }
 
 .lv2-composer-loom-switch.is-active {

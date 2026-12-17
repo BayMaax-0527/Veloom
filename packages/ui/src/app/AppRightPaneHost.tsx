@@ -50,7 +50,23 @@ export function AppRightPaneHost({ app }: { app: AppState }) {
                   refreshSignal={loom.loom2RefreshSignal}
                   fullscreen={nav.rightbarFullscreen}
                   onToggle={() => nav.setRightFullscreen((v) => !v)}
-                  onOpenFile={(filePath) => app.handleOpenLocalFile(filePath)}
+                  onShowWorkbench={() => {
+                    agent.focus();
+                    setShowRightPane(true);
+                  }}
+                  onOpenFile={(filePath) => {
+                    const rootPrefix = activeProject?.path
+                      ? `${activeProject.path.replace(/\/+$/, "")}/`
+                      : null;
+                    if (rootPrefix && filePath.startsWith(rootPrefix)) {
+                      agent.focus();
+                      setShowRightPane(true);
+                      setRequestedFilePath(filePath);
+                      setRequestedFileLine(null);
+                    } else {
+                      void app.handleOpenLocalFile(filePath);
+                    }
+                  }}
                   onRevealFile={
                     activeProject?.path
                       ? (filePath) => {
@@ -63,6 +79,7 @@ export function AppRightPaneHost({ app }: { app: AppState }) {
                   onClose={() => {
                     nav.setRightFullscreen(false);
                     agent.focus();
+                    setShowRightPane(false);
                   }}
                 />
               ),
@@ -85,7 +102,7 @@ export function AppRightPaneHost({ app }: { app: AppState }) {
       onCollapse={() => {
         nav.setRightFullscreen(false);
         if (agentPage) agent.focus();
-        else setShowRightPane(false);
+        setShowRightPane(false);
       }}
       drafts={thisProjectDrafts}
       onRefreshDrafts={refreshDrafts}

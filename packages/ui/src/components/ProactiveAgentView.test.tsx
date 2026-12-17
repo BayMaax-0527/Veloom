@@ -16,7 +16,14 @@ snapshot.background = { running: true, independent: false, waiting: 0 };
 type HostProps = { active?: boolean; signal?: number } & Partial<
   Pick<
     VeloProps,
-    "snapshot" | "onUpdateVeloAppearance" | "onSettings" | "running" | "scopeRequest" | "loadError"
+    | "snapshot"
+    | "onUpdateVeloAppearance"
+    | "rightPaneOpen"
+    | "onToggleRightPane"
+    | "onSettings"
+    | "running"
+    | "scopeRequest"
+    | "loadError"
   >
 >;
 function Host({ active = true, signal = 0, ...props }: HostProps) {
@@ -264,8 +271,8 @@ describe("Velo 初次启用与轻量浮层", () => {
     const { controlBackground, deliveryIssue, setEnabled } = setup(view, { onUpdateVeloAppearance });
     const face = await screen.findByRole("button", { name: "自定义 Velo 形象" });
     const bar = within(screen.getByRole("banner"));
-    expect(bar.getAllByRole("button")).toHaveLength(view.turns.length ? 3 : 2);
-    expect(face.querySelector("svg")?.getAttribute("width")).toBe(view.turns.length ? "72" : "108");
+    expect(bar.getAllByRole("button")).toHaveLength(view.turns.length ? 4 : 3);
+    expect(face.querySelector("svg")?.getAttribute("width")).toBe(view.turns.length ? "60" : "108");
     fireEvent.click(face);
     const picker = within(screen.getByRole("dialog", { name: "Velo 形象" }));
     expect(picker.getAllByRole("radiogroup")).toHaveLength(3);
@@ -320,15 +327,20 @@ describe("Velo 初次启用与轻量浮层", () => {
     await waitFor(() => expect(controlBackground).toHaveBeenCalledExactlyOnceWith("resume"));
   });
 
-  it("从等待回复进入活动再返回，保留所选列表", async () => {
-    setup();
+  it("右上角独立活动入口与跟进互不遮挡，并支持展开与折叠右侧栏", async () => {
+    const onToggleRightPane = vi.fn();
+    const { rerender } = setup(current, { rightPaneOpen: false, onToggleRightPane });
     fireEvent.click(await screen.findByRole("button", { name: "跟进 3" }));
     fireEvent.click(screen.getByRole("button", { name: "等待回复 1" }));
+    expect(screen.getByText("等待材料")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "活动" }));
     expect(screen.getByRole("dialog", { name: "活动" })).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "返回跟进" }));
-    expect(screen.getByRole("button", { name: "等待回复 1", pressed: true })).toBeTruthy();
-    expect(screen.getByText("等待材料")).toBeTruthy();
+    expect(screen.queryByRole("dialog", { name: "跟进" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "展开右侧栏" }));
+    expect(onToggleRightPane).toHaveBeenCalledTimes(1);
+    rerender(<Host rightPaneOpen onToggleRightPane={onToggleRightPane} />);
+    fireEvent.click(screen.getByRole("button", { name: "折叠右侧栏" }));
+    expect(onToggleRightPane).toHaveBeenCalledTimes(2);
   });
 });
 
@@ -388,8 +400,7 @@ describe("私有动态与工作右栏", () => {
     fireEvent.click(screen.getByLabelText("返回概览"));
     expect(screen.getByText("标记完成")).toBeTruthy();
     fireEvent.click(screen.getByLabelText("收起右侧栏"));
-    expect(screen.queryByRole("button", { name: "活动" })).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "跟进 3" }));
+    expect(screen.getByRole("button", { name: "活动" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "活动" }));
     const history = within(await screen.findByRole("dialog", { name: "活动" }));
     fireEvent.click(await history.findByText(/second@example.org/));

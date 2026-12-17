@@ -1,21 +1,27 @@
 @layer tokens, base, vendor, components, themes, overrides;
 @layer components {
   .wrap {
-    width: min(100%, 680px);
+    width: min(100%, calc(var(--vl-chat-content-width, 748px) + 40px));
     margin-inline: auto;
     padding: 8px 20px 20px;
     flex: none;
   }
   .box {
     --velo-composer-radius: calc(var(--vl-radius-xl) + var(--vl-radius-xs));
-    min-height: 46px;
-    padding: 8px;
+    min-height: 48px;
+    padding: 8px 10px;
     background: var(--vl-subtle);
     border-radius: var(--velo-composer-radius);
-    box-shadow: inset 0 0 0 1px var(--vl-border-l1);
+    box-shadow: inset 0 0 0 var(--vl-border-width) var(--vl-border-l2);
+    transition:
+      background-color var(--vl-duration-normal) ease,
+      box-shadow var(--vl-duration-normal) ease;
   }
   .box:focus-within {
-    box-shadow: inset 0 0 0 1px var(--vl-border-l3);
+    background: var(--vl-bg);
+    box-shadow:
+      inset 0 0 0 var(--vl-border-width) var(--vl-border-strong),
+      var(--vl-elevation-soft);
   }
   .line,
   .files,
@@ -41,14 +47,14 @@
     flex: 1;
     min-width: 0;
     margin: 0;
-    min-height: 30px;
+    min-height: var(--vl-control-lg);
     max-height: 160px;
     font: inherit;
     font-size: var(--vl-content-font-size);
-    line-height: max(22px, 1.4em);
+    line-height: 20px;
     color: var(--vl-ink);
     background: transparent;
-    padding: 4px 8px;
+    padding: 6px 8px;
     overflow: auto;
   }
   .line textarea::placeholder {
@@ -60,61 +66,122 @@
   .scope,
   .files button {
     border: 0;
-    color: var(--vl-ink);
+    color: var(--vl-ink-2);
     background: none;
-    height: 30px;
+    height: var(--vl-control-lg);
     border-radius: var(--vl-radius-pill);
     font-size: var(--vl-text-xs);
     padding: 0 8px;
     cursor: pointer;
     justify-content: center;
     flex: none;
+    transition:
+      background-color var(--vl-duration-fast) ease,
+      color var(--vl-duration-fast) ease,
+      opacity var(--vl-duration-fast) ease;
+  }
+  .mode {
+    color: var(--vl-icon);
+    width: var(--vl-control-lg);
+    padding: 0;
+  }
+  .line :global(.vl-speech-mic-btn) {
+    width: var(--vl-control-lg);
+    height: var(--vl-control-lg);
+    color: var(--vl-icon);
+  }
+  .line :global(.vl-speech-mic-btn:hover:not(:disabled)) {
+    background: var(--vl-hover);
+    color: var(--vl-ink);
   }
   .scope {
     color: var(--vl-ink-2);
+    gap: 4px;
   }
-  .mode,
-  .send {
-    width: 30px;
-    padding: 0;
+  .choose {
+    background: var(--vl-bg);
+    color: var(--vl-ink);
+    font-weight: var(--vl-weight-medium);
+    padding: 0 10px;
+    gap: 4px;
+    box-shadow: var(--vl-capsule-thumb-shadow);
   }
-  .mode:hover,
-  .scope:hover,
-  .choose:hover,
-  .files button:hover {
+  .choose > svg:first-child {
+    color: var(--vl-icon);
+  }
+  .choose > svg:last-child,
+  .scope > svg {
+    color: var(--vl-muted);
+  }
+  .mode:hover:not(:disabled),
+  .scope:hover:not(:disabled),
+  .files button:hover:not(:disabled) {
     background: var(--vl-hover);
+    color: var(--vl-ink);
+  }
+  .choose:hover:not(:disabled) {
+    background: var(--vl-hover-solid);
+    color: var(--vl-ink);
   }
   .send {
+    width: var(--vl-control-lg);
+    padding: 0;
     border-radius: 50%;
-    background: var(--velo-fill);
-    color: var(--velo-label);
+    background: var(--primary-bg);
+    color: var(--primary-fg);
   }
-  .send:disabled,
+  .send:hover:not(:disabled) {
+    background: var(--primary-bg-hover);
+  }
+  .send:disabled {
+    background: var(--vl-nav-active);
+    color: var(--vl-muted);
+    opacity: 0.65;
+    cursor: default;
+  }
   .mode:disabled {
     opacity: 0.45;
     cursor: default;
   }
   .context,
   .files {
-    margin: 4px 8px 8px;
+    margin: 2px 6px 8px;
     max-height: 100px;
     overflow: auto;
     color: var(--vl-ink-2);
     font-size: var(--vl-text-xs);
     flex-wrap: wrap;
+    gap: 6px;
   }
   .context {
     justify-content: space-between;
+    padding: 2px 6px;
   }
   .files > button,
-  .file,
-  .choose {
+  .file {
     background: var(--vl-bg);
+    box-shadow: inset 0 0 0 var(--vl-border-width) var(--vl-border-l2);
+  }
+  .files > button {
+    height: 28px;
+    padding: 0 10px;
+    color: var(--vl-ink);
   }
   .file {
-    border-radius: var(--vl-radius-md);
+    height: 28px;
+    border-radius: var(--vl-radius-sm);
     padding-left: 8px;
+    padding-right: 2px;
     max-width: 100%;
+    color: var(--vl-ink);
+  }
+  .file > svg {
+    color: var(--vl-icon);
+    flex: none;
+  }
+  .file button {
+    height: 24px;
+    padding: 0 6px;
   }
   .files img {
     height: 28px;
@@ -142,11 +209,11 @@
       padding-inline: 8px;
     }
     .line {
-      gap: 0;
+      gap: 2px;
     }
     .scope,
     .choose {
-      padding-inline: 4px;
+      padding-inline: 6px;
     }
   }
   .line button:focus-visible,

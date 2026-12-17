@@ -11,6 +11,7 @@ import {
   Copy,
   FileText,
   FolderOpen,
+  FolderTree,
   Maximize2,
   Minimize2,
   PencilLine,
@@ -108,6 +109,7 @@ interface Props {
   refreshSignal: number;
   fullscreen?: boolean;
   onToggle?(): void;
+  onShowWorkbench?(): void;
   onClose?(): void;
   onOpenFile?(filePath: string): void;
   onRevealFile?(filePath: string): void;
@@ -164,7 +166,7 @@ function ProductEditDialog({
         <DialogBody>
           <div className={styles.stack}>
             {draft && (
-              <label htmlFor="agent-subject">
+              <label className={styles.fieldLabel} htmlFor="agent-subject">
                 主题
                 <Input id="agent-subject" value={subject} onChange={(e) => setSubject(e.target.value)} />
               </label>
@@ -243,7 +245,7 @@ function InlineWorkEditor({
   }
   return (
     <div className={styles.inlineCard} role="group" aria-label="编辑工作">
-      <label htmlFor="agent-title">
+      <label className={styles.fieldLabel} htmlFor="agent-title">
         工作内容
         <Input
           id="agent-title"
@@ -270,7 +272,7 @@ function InlineWorkEditor({
           </button>
         )}
       </div>
-      <label htmlFor="agent-date">
+      <label className={styles.fieldLabel} htmlFor="agent-date">
         截止时间（可选）
         <Input id="agent-date" type="datetime-local" value={when} onChange={(e) => setWhen(e.target.value)} />
       </label>
@@ -327,7 +329,7 @@ function InlineFactEditor({
         value={text}
         onChange={(e) => setText(e.target.value)}
       />
-      <label htmlFor={"fact-date-" + fact.id}>
+      <label className={styles.fieldLabel} htmlFor={"fact-date-" + fact.id}>
         生效时间（可选）
         <Input
           id={"fact-date-" + fact.id}
@@ -574,6 +576,7 @@ function AgentDetails({
   refreshSignal,
   fullscreen,
   onToggle,
+  onShowWorkbench,
   onClose,
   onOpenFile,
   onRevealFile,
@@ -671,6 +674,17 @@ function AgentDetails({
           />
         )}
 
+        {onShowWorkbench && (
+          <button
+            type="button"
+            className="vl-icon-button"
+            onClick={onShowWorkbench}
+            data-tooltip="切换到本地文件工作台"
+            aria-label="切换到本地文件工作台"
+          >
+            <FolderTree size={15} />
+          </button>
+        )}
         {onToggle && (
           <button
             type="button"

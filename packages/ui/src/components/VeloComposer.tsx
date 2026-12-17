@@ -4,6 +4,7 @@ import {
   Check,
   ChevronDown,
   FileText,
+  ListTodo,
   MessageSquareText,
   NotebookPen,
   Paperclip,
@@ -252,7 +253,7 @@ export function VeloComposer({
       <div className={styles.box}>
         {chat && brief && (
           <div className={styles.context}>
-            一起安排这 {brief.cardIds.length} 项
+            <span>一起安排这 {brief.cardIds.length} 项</span>
             <button
               aria-label="取消关联"
               type="button"
@@ -326,31 +327,49 @@ export function VeloComposer({
           </div>
         )}
         <div className={styles.line}>
-          {enabled && (
+          {chat && enabled && (
             <button
               className={styles.mode}
               type="button"
               disabled={busy}
-              title={chat ? "记一条" : "回到对话"}
-              aria-label={chat ? "记一条" : "回到对话"}
-              onClick={() => change(chat ? "record" : "chat")}
+              data-tooltip="切换为记本机或新建待办"
+              aria-label="记一条"
+              onClick={() => change("record")}
             >
-              {chat ? <NotebookPen size={18} /> : <MessageSquareText size={18} />}
+              <NotebookPen size={16} />
             </button>
           )}
-          {!chat && agent.create && (
-            <FileMenuButton
-              className={styles.choose}
-              label="记录方式"
-              items={[
-                { label: "记一条", checked: record, disabled: busy, run: () => change("record") },
-                { label: "新建待办", checked: todo, disabled: busy, run: () => change("todo") },
-              ]}
-            >
-              {todo ? "待办" : "记录"}
-              <ChevronDown size={12} />
-            </FileMenuButton>
-          )}
+          {!chat &&
+            (agent.create ? (
+              <FileMenuButton
+                className={styles.choose}
+                label="记录方式"
+                items={[
+                  ...(enabled
+                    ? [{ label: "回到对话", checked: false, disabled: busy, run: () => change("chat") }]
+                    : []),
+                  { label: "记一条", checked: record, disabled: busy, run: () => change("record") },
+                  { label: "新建待办", checked: todo, disabled: busy, run: () => change("todo") },
+                ]}
+              >
+                {todo ? <ListTodo size={14} /> : <NotebookPen size={14} />}
+                <span>{todo ? "待办" : "记录"}</span>
+                <ChevronDown size={12} />
+              </FileMenuButton>
+            ) : (
+              enabled && (
+                <button
+                  className={styles.mode}
+                  type="button"
+                  disabled={busy}
+                  data-tooltip="回到对话"
+                  aria-label="回到对话"
+                  onClick={() => change("chat")}
+                >
+                  <MessageSquareText size={16} />
+                </button>
+              )
+            ))}
           <textarea
             id="agent-input"
             aria-label={chat ? "给 Velo 发消息" : todo ? "记录待办" : "记一条"}
@@ -386,7 +405,7 @@ export function VeloComposer({
                 className={styles.mode}
                 type="button"
                 aria-label="添加文件"
-                title="添加文件"
+                data-tooltip="添加文件"
                 disabled={busy}
                 onClick={async () => {
                   try {
@@ -398,7 +417,7 @@ export function VeloComposer({
               >
                 <Paperclip size={16} />
               </button>
-              <SpeechMicButton compact speech={speech} disabled={busy} />
+              <SpeechMicButton speech={speech} disabled={busy} />
               {!focused ? (
                 <FileMenuButton
                   className={styles.scope}
@@ -428,7 +447,7 @@ export function VeloComposer({
                 aria-label={chat ? "发送给 Velo" : todo ? "保存待办" : "保存记录"}
                 onClick={() => void send()}
               >
-                {chat ? <ArrowUp size={18} /> : <Check size={18} />}
+                {chat ? <ArrowUp size={16} strokeWidth={2.2} /> : <Check size={16} strokeWidth={2.2} />}
               </button>
             </>
           )}

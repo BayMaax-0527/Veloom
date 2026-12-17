@@ -356,6 +356,16 @@ export function App() {
                 onUpdateVeloAppearance={(patch) =>
                   void prefs.handleUpdatePreferences({ veloAppearance: patch })
                 }
+                rightPaneOpen={nav.rightbarVisible}
+                onToggleRightPane={() => {
+                  nav.setRightFullscreen(false);
+                  if (nav.rightbarVisible) {
+                    agent.focus();
+                    setShowRightPane(false);
+                  } else {
+                    setShowRightPane(true);
+                  }
+                }}
                 onRefresh={loom.refreshLoom2State}
                 onRun={loom.handleRunLoom2FastCycle}
                 scopeRequest={app.scopeRequest}

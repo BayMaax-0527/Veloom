@@ -175,11 +175,11 @@ export function VeloDialog() {
         <header>
           <VeloAvatar
             appearance={context?.appearance}
-            size={32}
+            size={28}
             state={pending ? "thinking" : "idle"}
             animated={!!pending}
           />
-          <b>Velo</b>
+          <b className={styles.brand}>Velo</b>
           {context && !context.enabled && (
             <>
               <small>未启用</small>

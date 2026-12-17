@@ -11,10 +11,19 @@ export function useAppKeyboardShortcuts(opts: {
   activeProjectId: string | null;
   setNavTab: (tab: AppNavTab) => Promise<boolean> | void;
   setShowRightPane: React.Dispatch<React.SetStateAction<boolean>>;
+  onToggleVeloRightPane?: () => void;
   handleNewSession: () => Promise<void> | void;
   openPaletteWith: (opts?: { mode?: "all" | "content"; query?: string }) => void;
 }) {
-  const { navTab, activeProject, setNavTab, setShowRightPane, handleNewSession, openPaletteWith } = opts;
+  const {
+    navTab,
+    activeProject,
+    setNavTab,
+    setShowRightPane,
+    onToggleVeloRightPane,
+    handleNewSession,
+    openPaletteWith,
+  } = opts;
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -26,6 +35,9 @@ export function useAppKeyboardShortcuts(opts: {
       } else if (!e.shiftKey && !e.altKey && key === "\\") {
         e.preventDefault();
         if (navTab === "chat") setShowRightPane((v) => !v);
+        else if ((navTab === "loom" || navTab === "todo") && onToggleVeloRightPane) {
+          onToggleVeloRightPane();
+        }
       } else if (e.shiftKey && !e.altKey && key === "f") {
         e.preventDefault();
         openPaletteWith({ mode: activeProject ? "content" : "all" });
@@ -39,5 +51,13 @@ export function useAppKeyboardShortcuts(opts: {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [navTab, activeProject, setNavTab, setShowRightPane, handleNewSession, openPaletteWith]);
+  }, [
+    navTab,
+    activeProject,
+    setNavTab,
+    setShowRightPane,
+    onToggleVeloRightPane,
+    handleNewSession,
+    openPaletteWith,
+  ]);
 }

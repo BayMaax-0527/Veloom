@@ -399,10 +399,12 @@ export function VeloScope({
           className={buttonClassName}
           onClick={toggle}
           aria-label={"视野 " + count}
-          data-active={visible}
+          data-active={visible || undefined}
+          data-tooltip="Velo 读取范围与计划"
+          data-tooltip-align="end"
           {...aria}
         >
-          <CircleDot size={16} strokeWidth={1.75} aria-hidden />
+          <CircleDot size={15} strokeWidth={1.75} aria-hidden />
           <span className={labelClassName}>视野</span>
           <span>{count}</span>
         </button>

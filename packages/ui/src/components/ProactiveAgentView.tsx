@@ -31,6 +31,8 @@ export interface VeloProps {
   running: boolean;
   veloAppearance?: VeloAppearanceConfig;
   onUpdateVeloAppearance?: (patch: VeloAppearancePatch) => void;
+  rightPaneOpen?: boolean;
+  onToggleRightPane?: () => void;
   scopeRequest?: number;
   onSettings(tab?: "models" | "sources" | "manage" | "updates" | "records" | "plugins"): void;
   onRun(): Promise<void>;

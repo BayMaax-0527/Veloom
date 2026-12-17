@@ -697,7 +697,9 @@ export function useAppNavigation(params: UseAppNavigationParams) {
   }
 
   const agentPage = navTab === "loom" || navTab === "todo";
-  const rightbarVisible = agentPage ? !!params.agent?.selection : navTab === "chat" && showRightPane;
+  const rightbarVisible = agentPage
+    ? Boolean(params.agent?.selection) || showRightPane
+    : navTab === "chat" && showRightPane;
   const quickAvailable = navTab !== "chat" && !agentPage;
   const quickVisible = quickAvailable && quickOpen;
   const quickTranscriptActive = quickVisible && (quickShowTranscript || quickPinned);
@@ -731,10 +733,12 @@ export function useAppNavigation(params: UseAppNavigationParams) {
         if (next <= COLLAPSE_WIDTH) {
           setRightFullscreen(false);
           if (quickDocked) setQuickOpen(false);
-          else if (agentPage) params.agent?.focus();
-          else setShowRightPane(false);
+          else {
+            if (agentPage) params.agent?.focus();
+            setShowRightPane(false);
+          }
         } else {
-          if (!quickDocked && !agentPage) setShowRightPane(true);
+          if (!quickDocked) setShowRightPane(true);
           setRightFullscreen(false);
           setRightPreference(Math.min(columns.rightMax, Math.max(240, next)));
         }

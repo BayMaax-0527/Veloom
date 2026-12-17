@@ -115,7 +115,7 @@ function createPopup(rt: MainRuntime) {
     // A macOS panel can accept text without activating Veloom's document windows.
     type: process.platform === "darwin" ? "panel" : undefined,
     width: 620,
-    height: 360,
+    height: 440,
     show: false,
     frame: false,
     transparent: true,
@@ -177,7 +177,7 @@ export function toggleVeloPopup(rt: MainRuntime) {
   const bounds = win.getBounds();
   win.setPosition(
     Math.round(x + Math.max(0, width - bounds.width) / 2),
-    Math.round(y + Math.max(0, height - bounds.height) / 2),
+    Math.round(y + Math.max(36, Math.min(180, height * 0.18))),
     false
   );
   win.show();
