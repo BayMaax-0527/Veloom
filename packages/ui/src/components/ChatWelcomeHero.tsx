@@ -169,7 +169,7 @@ export function ChatWelcomeHero({ app, composerSlot, onOpenAuthTarget }: ChatWel
     (row: WelcomeCardRow) => {
       const target = row.target;
       if (target.kind === "todo") {
-        void Promise.resolve(nav.setNavTab("todo")).then((ok) => {
+        void Promise.resolve(nav.setNavTab("loom")).then((ok) => {
           if (ok !== false) app.agent?.focusWork(target.actionId);
         });
       } else if (target.kind === "loom_doc") {

@@ -29,13 +29,28 @@ export function isBenignTransientError(error: unknown): boolean {
  * Verifies whether a navigation target is permitted inside Veloom's own
  * trusted Electron host windows (main window / Velo dialog).
  */
-export function isAllowedMainWindowUrl(rawUrl: string, devUrl?: string | null): boolean {
+export function isAllowedMainWindowUrl(
+  rawUrl: string,
+  devUrl?: string | null,
+  allowedEntryFileUrl?: string | null
+): boolean {
   const trimmed = (rawUrl || "").trim();
   if (!trimmed) return false;
   if (trimmed === "about:blank") return true;
   try {
     const parsed = new URL(trimmed);
-    if (parsed.protocol === "file:" || parsed.protocol === "devtools:") return true;
+    if (parsed.protocol === "devtools:") return true;
+    if (parsed.protocol === "file:") {
+      if (allowedEntryFileUrl) {
+        try {
+          const expected = new URL(allowedEntryFileUrl);
+          return expected.protocol === "file:" && parsed.pathname === expected.pathname;
+        } catch {
+          return false;
+        }
+      }
+      return parsed.pathname.endsWith("/index.html");
+    }
     if (devUrl) {
       try {
         const expected = new URL(devUrl);

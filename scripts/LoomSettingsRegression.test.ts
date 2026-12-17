@@ -380,6 +380,34 @@ test("D saved sources link one mailbox's inbox and sent. Pending edits gate clea
   assert.match(readers, /主邮箱 · a@sample.invalid · 收件箱的初筛模型/);
   assert.match(readers, /主邮箱 · a@sample.invalid · 已发送/);
   assert.doesNotMatch(readers, /家庭|<details/);
+  const autoChatOptions: CoreOptions = {
+    ...options,
+    chats: [{ id: "chat-auto", projectId: "p1", name: "自动纳入会话" }],
+    sources: [
+      ...(options.sources ?? []),
+      {
+        source: "chat:chat-auto",
+        category: "chat",
+        selectionId: "chat-auto",
+        label: "自动纳入会话",
+        account: "",
+        domain: "work",
+        paused: false,
+      },
+    ],
+    selection: {
+      ...options.selection,
+      projectIds: ["p1"],
+      chatIds: [],
+      autoProjectChats: true,
+    },
+  };
+  const autoChatReaders = renderToStaticMarkup(
+    createElement(SettingsVeloReaders, {
+      velo: { options: autoChatOptions, saving: false, save: async () => false, refresh: async () => {} },
+    })
+  );
+  assert.match(autoChatReaders, /自动纳入会话/);
 });
 
 test("D Velo scope flushes edits before sending clear to the host and preserves state on a cancelled confirmation", async (t) => {

@@ -1,12 +1,4 @@
-import type {
-  LiteCardView,
-  LiteCitation,
-  LiteFactView,
-  LiteFilePlan,
-  LiteReplyDraft,
-  LiteState,
-  LiteWorkView,
-} from "@veloom/shared/LoomLite";
+import type { LiteCardView, LiteState } from "@veloom/shared/LoomLite";
 import {
   AlertTriangle,
   ArrowUpRight,
@@ -28,33 +20,24 @@ import {
 import { useState } from "react";
 import { type AgentController, unfinished } from "../app/UseProactiveAgent.js";
 import { Button } from "../primitives/Button.js";
-import {
-  Dialog,
-  DialogBody,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "../primitives/Dialog.js";
-import { Input } from "../primitives/Input.js";
 import { AgentDelivery, useDeliveryHistory } from "./AgentDelivery.js";
 import { FileMenuButton } from "./FileActionMenu.js";
 import { pushFloatingToast } from "./FloatingToast.js";
-import { MarkdownEditor } from "./LazyMarkdownEditor.js";
 import { MarkdownView } from "./MarkdownView.js";
 import styles from "./ProactiveAgentView.module.css";
+import {
+  computeRelativePresetAt,
+  InlineFactEditor,
+  InlineWorkEditor,
+  ProductEditDialog,
+  TIME_PRESETS,
+  workDateFormatter as date,
+  type WorkProduct as Product,
+  type WorkProductEdit as ProductEdit,
+  WorkSources as Sources,
+} from "./RightAgentWorkEditors.js";
 import { ProductIcon, productName, products, VeloProducts, Workbook } from "./VeloProducts.js";
 
-const date = new Intl.DateTimeFormat("zh-CN", {
-  year: "numeric",
-  month: "numeric",
-  day: "numeric",
-  hour: "2-digit",
-  minute: "2-digit",
-});
-const localInput = (at?: number) =>
-  at == null ? "" : new Date(at - new Date(at).getTimezoneOffset() * 60000).toISOString().slice(0, 16);
 const progress: Record<LiteState, string> = {
   open: "待处理",
   acknowledged: "已知悉",
@@ -62,47 +45,6 @@ const progress: Record<LiteState, string> = {
   done: "已完成",
   cancelled: "已取消",
 };
-
-type QuickPresetId = "today_evening" | "tomorrow_morning" | "friday_evening" | "next_monday";
-
-function computeRelativePresetAt(preset: QuickPresetId, baseMs = Date.now()): number {
-  const base = new Date(baseMs);
-  const d = new Date(base.getFullYear(), base.getMonth(), base.getDate());
-  if (preset === "today_evening") {
-    d.setHours(18, 0, 0, 0);
-    if (d.getTime() <= baseMs) d.setDate(d.getDate() + 1);
-    return d.getTime();
-  }
-  if (preset === "tomorrow_morning") {
-    d.setDate(d.getDate() + 1);
-    d.setHours(9, 30, 0, 0);
-    return d.getTime();
-  }
-  if (preset === "friday_evening") {
-    const day = d.getDay();
-    const offset = day <= 5 ? 5 - day : 6;
-    d.setDate(d.getDate() + offset);
-    d.setHours(18, 0, 0, 0);
-    if (d.getTime() <= baseMs) d.setDate(d.getDate() + 7);
-    return d.getTime();
-  }
-  // next_monday
-  const day = d.getDay();
-  const offset = day === 0 ? 1 : 8 - day;
-  d.setDate(d.getDate() + offset);
-  d.setHours(9, 30, 0, 0);
-  return d.getTime();
-}
-
-const TIME_PRESETS: ReadonlyArray<{ id: QuickPresetId; label: string }> = [
-  { id: "today_evening", label: "今天 18:00" },
-  { id: "tomorrow_morning", label: "明天 09:30" },
-  { id: "friday_evening", label: "周五 18:00" },
-  { id: "next_monday", label: "下周一 09:30" },
-];
-
-type Product = LiteReplyDraft | LiteFilePlan;
-type ProductEdit = { cardId: string; product: Product };
 
 interface Props {
   agent: AgentController;
@@ -113,298 +55,6 @@ interface Props {
   onClose?(): void;
   onOpenFile?(filePath: string): void;
   onRevealFile?(filePath: string): void;
-}
-
-function ProductEditDialog({
-  agent,
-  edit,
-  close,
-}: {
-  agent: AgentController;
-  edit: ProductEdit;
-  close(): void;
-}) {
-  const draft = "bodyText" in edit.product ? edit.product : undefined;
-  const initial =
-    "bodyText" in edit.product
-      ? edit.product.bodyText
-      : edit.product.intent.op === "replace_text"
-        ? edit.product.intent.after
-        : "";
-  const [text, setText] = useState(initial);
-  const [subject, setSubject] = useState(draft?.subject);
-  const [saving, setSaving] = useState(false);
-  const title = draft ? "编辑回信" : "编辑修订内容";
-  const dirty = text !== initial || subject !== draft?.subject;
-  async function save() {
-    if (saving || !dirty || !text.trim() || (!!draft && !subject?.trim())) return false;
-    setSaving(true);
-    const saved = await agent.run({
-      op: "edit",
-      cardId: edit.cardId,
-      productId: edit.product.id,
-      revision: edit.product.revision,
-      bodyText: text,
-      subject,
-    });
-    setSaving(false);
-    if (saved) close();
-    return saved;
-  }
-  return (
-    <Dialog
-      open
-      onOpenChange={(next) => {
-        if (!next && !saving && !dirty) close();
-      }}
-    >
-      <DialogContent size="lg">
-        <DialogHeader showClose={!saving && !dirty}>
-          <DialogTitle>{title}</DialogTitle>
-          <DialogDescription>仅保存草稿，实际执行需要另行确认。</DialogDescription>
-        </DialogHeader>
-        <DialogBody>
-          <div className={styles.stack}>
-            {draft && (
-              <label className={styles.fieldLabel} htmlFor="agent-subject">
-                主题
-                <Input id="agent-subject" value={subject} onChange={(e) => setSubject(e.target.value)} />
-              </label>
-            )}
-            <div className={styles.editor}>
-              <MarkdownEditor
-                compact
-                initialMode="edit"
-                value={initial}
-                documentTitle={title}
-                managed={{
-                  manualSave: true,
-                  id: edit.cardId + ":" + edit.product.id,
-                  dirty,
-                  saving,
-                  change: setText,
-                  flush: save,
-                  actions: [],
-                  titleInput: null,
-                  preview: (body) => <MarkdownView passive content={body} />,
-                }}
-              />
-            </div>
-            {agent.error && (
-              <div role="alert" className={styles.warning}>
-                {agent.error}
-              </div>
-            )}
-          </div>
-        </DialogBody>
-        <DialogFooter>
-          <Button onClick={close} disabled={saving}>
-            取消
-          </Button>
-          <Button
-            variant="primary"
-            onClick={() => void save()}
-            loading={saving}
-            disabled={!dirty || !text.trim() || (!!draft && !subject?.trim())}
-          >
-            保存
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
-  );
-}
-
-function InlineWorkEditor({
-  agent,
-  work,
-  close,
-}: {
-  agent: AgentController;
-  work: LiteWorkView;
-  close(): void;
-}) {
-  const initialWhen = localInput(work.dueAt);
-  const [text, setText] = useState(work.title);
-  const [when, setWhen] = useState(initialWhen);
-  const [saving, setSaving] = useState(false);
-  const dirty = text !== work.title || when !== initialWhen;
-  async function save() {
-    if (saving || !dirty || !text.trim()) return;
-    setSaving(true);
-    const at = when ? new Date(when).getTime() : undefined;
-    const saved = await agent.run({
-      op: "update",
-      workId: work.id,
-      revision: work.revision,
-      title: text.trim(),
-      ...(when !== initialWhen ? { dueAt: at ?? null } : {}),
-    });
-    setSaving(false);
-    if (saved) close();
-  }
-  return (
-    <div className={styles.inlineCard} role="group" aria-label="编辑工作">
-      <label className={styles.fieldLabel} htmlFor="agent-title">
-        工作内容
-        <Input
-          id="agent-title"
-          aria-label="工作内容"
-          value={text}
-          onChange={(e) => setText(e.target.value)}
-        />
-      </label>
-      <div className={styles.presetRow} role="group" aria-label="快捷截止时间">
-        {TIME_PRESETS.map((preset) => (
-          <button
-            key={preset.id}
-            type="button"
-            className={styles.presetChip}
-            onClick={() => setWhen(localInput(computeRelativePresetAt(preset.id)))}
-          >
-            <Clock3 size={12} />
-            {preset.label}
-          </button>
-        ))}
-        {when && (
-          <button type="button" className={styles.presetChip} onClick={() => setWhen("")}>
-            清除截止期
-          </button>
-        )}
-      </div>
-      <label className={styles.fieldLabel} htmlFor="agent-date">
-        截止时间（可选）
-        <Input id="agent-date" type="datetime-local" value={when} onChange={(e) => setWhen(e.target.value)} />
-      </label>
-      <div className={styles.controls}>
-        <Button size="sm" onClick={close} disabled={saving}>
-          取消
-        </Button>
-        <Button
-          size="sm"
-          variant="primary"
-          loading={saving}
-          disabled={!dirty || !text.trim()}
-          onClick={() => void save()}
-        >
-          保存
-        </Button>
-      </div>
-    </div>
-  );
-}
-
-function InlineFactEditor({
-  agent,
-  fact,
-  close,
-}: {
-  agent: AgentController;
-  fact: LiteFactView;
-  close(): void;
-}) {
-  const [text, setText] = useState(fact.text);
-  const [when, setWhen] = useState("");
-  const [saving, setSaving] = useState(false);
-  const dirty = text !== fact.text || Boolean(when);
-  async function save() {
-    if (saving || !dirty || !text.trim()) return;
-    setSaving(true);
-    const at = when ? new Date(when).getTime() : undefined;
-    const saved = await agent.run({
-      op: "correct",
-      factId: fact.id,
-      text: text.trim(),
-      validFrom: at,
-    });
-    setSaving(false);
-    if (saved) close();
-  }
-  return (
-    <div className={styles.inlineCard} role="group" aria-label="更正记忆">
-      <textarea
-        aria-label="更正内容"
-        className={styles.note}
-        rows={4}
-        value={text}
-        onChange={(e) => setText(e.target.value)}
-      />
-      <label className={styles.fieldLabel} htmlFor={"fact-date-" + fact.id}>
-        生效时间（可选）
-        <Input
-          id={"fact-date-" + fact.id}
-          type="datetime-local"
-          value={when}
-          onChange={(e) => setWhen(e.target.value)}
-        />
-      </label>
-      <div className={styles.controls}>
-        <Button size="sm" onClick={close} disabled={saving}>
-          取消
-        </Button>
-        <Button
-          size="sm"
-          variant="primary"
-          loading={saving}
-          disabled={!dirty || !text.trim()}
-          onClick={() => void save()}
-        >
-          保存
-        </Button>
-      </div>
-    </div>
-  );
-}
-
-function Sources({ list }: { list: LiteCitation[] }) {
-  const [chosen, setOpen] = useState<LiteCitation>();
-  const open =
-    chosen &&
-    list.find(
-      (r) => r.originalId === chosen.originalId && r.quote === chosen.quote && r.text === chosen.text
-    );
-  const index = open?.quote && open.text ? open.text.indexOf(open.quote) : -1;
-  return (
-    <>
-      {list.map((c, i) => (
-        <blockquote key={c.originalId + ":" + i} className={styles.source}>
-          <div className={styles.meta}>
-            {c.title || "原始记录"}
-            {c.at && <time>{date.format(c.at)}</time>}
-          </div>
-          {c.quote && <div>{c.quote}</div>}
-          {c.text && (
-            <Button size="sm" variant="ghost" onClick={() => setOpen(c)}>
-              查看原文
-            </Button>
-          )}
-        </blockquote>
-      ))}
-      {open && (
-        <Dialog open onOpenChange={() => setOpen(undefined)}>
-          <DialogContent size="lg">
-            <DialogHeader>
-              <DialogTitle>{open.title || "原始记录"}</DialogTitle>
-              <DialogDescription>{open.at ? date.format(open.at) : "原文依据"}</DialogDescription>
-            </DialogHeader>
-            <DialogBody>
-              <div className={styles.copy}>
-                {open.quote && index >= 0 ? (
-                  <>
-                    {open.text?.slice(0, index)}
-                    <mark>{open.quote}</mark>
-                    {open.text?.slice(index + open.quote.length)}
-                  </>
-                ) : (
-                  open.text
-                )}
-              </div>
-            </DialogBody>
-          </DialogContent>
-        </Dialog>
-      )}
-    </>
-  );
 }
 
 function Advice({ card, agent }: { card: LiteCardView; agent: AgentController }) {

@@ -1,3 +1,5 @@
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { ipcMain, type BrowserWindow, type IpcMainInvokeEvent } from "electron";
 import type { z } from "zod";
 import type {
@@ -5,6 +7,7 @@ import type {
   IpcInvokeResult,
   VeloomTypedInvokeChannel,
 } from "../../../packages/shared/src/IpcContract.js";
+import { isAllowedMainWindowUrl } from "./CrashGuardPolicy.js";
 import { DEFAULT_IPC_ARGS_SCHEMAS } from "./IpcSchemas.js";
 import type { MainRuntime } from "./MainRuntime.js";
 import {
@@ -31,11 +34,23 @@ export interface SecureIpcOptions {
   argsSchema?: z.ZodType;
 }
 
-function isWindowMainFrame(win: BrowserWindow | null | undefined, event: IpcMainInvokeEvent): boolean {
+function isWindowMainFrame(
+  rt: MainRuntime,
+  win: BrowserWindow | null | undefined,
+  event: IpcMainInvokeEvent
+): boolean {
   if (!win || win.isDestroyed()) return false;
   const wc = win.webContents;
   if (!wc) return false;
-  return event.sender === wc && event.senderFrame === wc.mainFrame;
+  if (!(event.sender === wc && event.senderFrame === wc.mainFrame)) return false;
+  const frameUrl = typeof event.senderFrame?.url === "string" ? event.senderFrame.url : "";
+  if (frameUrl) {
+    const allowedEntryFileUrl = rt.appRoot
+      ? pathToFileURL(join(rt.appRoot, "dist", "ui", "index.html")).href
+      : null;
+    if (!isAllowedMainWindowUrl(frameUrl, process.env.VELOOM_DEV_URL, allowedEntryFileUrl)) return false;
+  }
+  return true;
 }
 
 export function isTrustedIpcEvent(
@@ -44,8 +59,8 @@ export function isTrustedIpcEvent(
   scope: IpcTrustScope = "main-only"
 ): boolean {
   return (
-    ((scope === "main-only" || scope === "main-or-velo") && isWindowMainFrame(rt.mainWindow, event)) ||
-    ((scope === "velo-only" || scope === "main-or-velo") && isWindowMainFrame(rt.veloPopup, event))
+    ((scope === "main-only" || scope === "main-or-velo") && isWindowMainFrame(rt, rt.mainWindow, event)) ||
+    ((scope === "velo-only" || scope === "main-or-velo") && isWindowMainFrame(rt, rt.veloPopup, event))
   );
 }
 

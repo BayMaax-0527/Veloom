@@ -160,7 +160,7 @@ async function openInteractive() {
   setVeloShortcutHandler(() => {
     toggleVeloPopup(rt);
   });
-  await applyPreferencesSideEffects(rt.cachedPreferences);
+  await applyPreferencesSideEffects(rt.cachedPreferences, false);
   nativeTheme.on("updated", () => {
     syncSystemIconsForCurrentAppearance(rt);
     sendEvent(rt, {
@@ -195,6 +195,7 @@ async function openInteractive() {
   registerMediaProtocol(rt);
   registerIpcHandlers();
   createWindow(rt);
+  await applyPreferencesSideEffects(rt.cachedPreferences, true);
   ensureTray(rt);
   syncSystemIconsForCurrentAppearance(rt);
   rt.scheduler.start();

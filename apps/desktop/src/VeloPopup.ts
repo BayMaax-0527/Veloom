@@ -2,6 +2,7 @@ import { join } from "node:path";
 import { BrowserWindow, nativeTheme, screen } from "electron";
 import { attachWindowResilience } from "./CrashGuard.js";
 import type { MainRuntime } from "./MainRuntime.js";
+import { installHostSessionCsp } from "./MainWindow.js";
 import { registerTypedIpc } from "./SecureIpc.js";
 
 export function registerVeloPopup(rt: MainRuntime) {
@@ -29,14 +30,25 @@ export function registerVeloPopup(rt: MainRuntime) {
     () => {
       const prefs = rt.cachedPreferences;
       const project = rt.activeProjectId ? rt.db.getProject(rt.activeProjectId) : null;
+      const theme =
+        prefs.theme === "dark"
+          ? "dark"
+          : prefs.theme === "light"
+            ? "light"
+            : nativeTheme.shouldUseDarkColors
+              ? "dark"
+              : "light";
       return {
         enabled: rt.loomCore.veloEnabled,
         readsRecords: rt.loomCore.veloReadsRecords,
+        unavailable: rt.loomCore.veloUnavailable,
         pinned: rt.veloPopupPinned,
+        contentFontSize: prefs.contentFontSize,
+        codeFontSize: prefs.codeFontSize,
         enterKeyMode: prefs.enterKeyMode,
         domain: prefs.agent?.defaultTodoDomain ?? "work",
         appearance: prefs.veloAppearance,
-        theme: nativeTheme.shouldUseDarkColors ? "dark" : "light",
+        theme,
         project: project ? { id: project.id, name: project.name, path: project.path } : null,
       };
     },
@@ -93,8 +105,11 @@ export function registerVeloPopup(rt: MainRuntime) {
         },
         true
       );
-      const created = result.work.find((w) => w.title === input.title && w.domain === input.domain);
-      return { workId: created?.id, title: input.title };
+      const workId =
+        "workId" in result && typeof result.workId === "string"
+          ? result.workId
+          : result.work.find((w) => w.title === input.title && w.domain === input.domain)?.id;
+      return { workId, title: input.title };
     },
     { scope: "velo-only" }
   );
@@ -111,6 +126,7 @@ export function registerVeloPopup(rt: MainRuntime) {
 }
 
 function createPopup(rt: MainRuntime) {
+  installHostSessionCsp();
   const win = new BrowserWindow({
     // A macOS panel can accept text without activating Veloom's document windows.
     type: process.platform === "darwin" ? "panel" : undefined,

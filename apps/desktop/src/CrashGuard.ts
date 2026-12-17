@@ -1,3 +1,5 @@
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import * as electron from "electron";
 import { app, dialog, shell, type BrowserWindow } from "electron";
 import { appendRuntimeDiagnostic } from "./BackupDiagnostics.js";
@@ -83,8 +85,11 @@ export function attachWindowResilience(
   const tracker = new CrashReloadTracker();
   const wc = win.webContents;
 
+  const allowedEntryFileUrl = rt.appRoot
+    ? pathToFileURL(join(rt.appRoot, "dist", "ui", "index.html")).href
+    : null;
   wc.on("will-navigate", (event, targetUrl) => {
-    if (isAllowedMainWindowUrl(targetUrl, options.devUrl)) return;
+    if (isAllowedMainWindowUrl(targetUrl, options.devUrl, allowedEntryFileUrl)) return;
     event.preventDefault();
     appendRuntimeDiagnostic("warn", "security", `[${options.label}] Blocked host navigation to ${targetUrl}`);
     try {

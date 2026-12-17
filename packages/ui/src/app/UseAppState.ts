@@ -1,5 +1,5 @@
 import type React from "react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { insertWelcomePrompt } from "../components/ChatWelcomeLaunchpadModel.js";
 import { pushFloatingToast } from "../components/FloatingToast.js";
 import type {
@@ -7,7 +7,6 @@ import type {
   MessageRecord,
   ProjectRecord,
   PromptAttachment,
-  ProviderConfigState,
   ProviderId,
   ProviderInfo,
   SessionRecord,
@@ -24,6 +23,7 @@ import { useAppNavigation } from "./UseAppNavigation.js";
 import { useAppPreferences } from "./UseAppPreferences.js";
 import {
   syncAppStateAfterRestore,
+  useDraftProviderDefaults,
   useInlineAiStatusSummary,
   useProjectDraftState,
   useWorkspaceSessionSync,
@@ -60,7 +60,6 @@ export function useAppState() {
   const [searchQuery, setSearchQuery] = useState("");
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
   const [messages, setMessages] = useState<MessageRecord[]>([]);
-  const sessionToast: string | null = null;
   const setSessionToast = useCallback<React.Dispatch<React.SetStateAction<string | null>>>((next) => {
     const resolved = typeof next === "function" ? next(null) : next;
     if (resolved) pushFloatingToast(resolved);
@@ -70,24 +69,22 @@ export function useAppState() {
     null
   );
 
-  const [draftProviderId, setDraftProviderId] = useState<ProviderId>("antigravity");
-  const [draftModelId, setDraftModelId] = useState<string | null>(null);
-  const [draftThoughtLevel, setDraftThoughtLevel] = useState<string | null>(null);
-  const [draftModeId, setDraftModeId] = useState<string | null>(null);
-  const [draftLoomRef, setDraftLoomRef] = useState<boolean>(false);
-  const [providerConfigs, setProviderConfigs] = useState<Partial<Record<ProviderId, ProviderConfigState>>>(
-    {}
-  );
-  const [loadingConfig, setLoadingConfig] = useState(false);
-
-  // Sync draft defaults when preferences load or change (only affects unsent draft before session creation)
-  useEffect(() => {
-    setDraftLoomRef(Boolean(prefs.preferences.defaultLoomReferenceEnabled));
-  }, [prefs.preferences.defaultLoomReferenceEnabled]);
-
-  useEffect(() => {
-    setDraftModeId(prefs.preferences.defaultModesByProvider?.[draftProviderId] ?? null);
-  }, [draftProviderId, prefs.preferences.defaultModesByProvider]);
+  const {
+    draftProviderId,
+    setDraftProviderId,
+    draftModelId,
+    setDraftModelId,
+    draftThoughtLevel,
+    setDraftThoughtLevel,
+    draftModeId,
+    setDraftModeId,
+    draftLoomRef,
+    setDraftLoomRef,
+    providerConfigs,
+    setProviderConfigs,
+    loadingConfig,
+    setLoadingConfig,
+  } = useDraftProviderDefaults(prefs.preferences);
 
   const {
     input,
@@ -130,10 +127,6 @@ export function useAppState() {
   const currentProviderConfig = providerConfigs[currentProviderId] ?? null;
   // Match EnginePicker even when the session follows its provider's default.
   const visibleModelId = currentModelId ?? currentProviderConfig?.currentModelId ?? null;
-
-  const flashSessionToast = useCallback((msg: string) => {
-    pushFloatingToast(msg);
-  }, []);
 
   const { drafts, setDrafts, inlineAiTasksByFile, setInlineAiTasksByFile, refreshDrafts, thisProjectDrafts } =
     useProjectDraftState(activeProjectPath, activeProjectPathRef);
@@ -295,7 +288,7 @@ export function useAppState() {
     quickPinned: overlays.quickPinned,
     setQuickPinned: overlays.setQuickPinned,
     setInlineAiTasksByFile,
-    flashSessionToast,
+    flashSessionToast: pushFloatingToast,
   });
 
   recordVisitRef.current = nav.recordVisit;
@@ -596,7 +589,7 @@ export function useAppState() {
     activeSessionRef,
     messages,
     setMessages,
-    sessionToast,
+    sessionToast: null as string | null,
     errorText,
     setErrorText,
     messageTarget,

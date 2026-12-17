@@ -27,6 +27,10 @@ export function VeloDialog() {
   const drafts = useVeloDrafts();
   const visible = useRef(true);
   const pinnedRef = useRef(false);
+  const speechActiveRef = useRef(false);
+  const pickingFilesRef = useRef(false);
+  const cancelSpeechRef = useRef<(() => void) | null>(null);
+  const loadSeqRef = useRef(0);
   const visit = useRef(0);
   const todoRequest = useRef<{ key: string; id: string } | null>(null);
   const answer = useRef<HTMLDivElement>(null);
@@ -34,38 +38,62 @@ export function VeloDialog() {
   useEffect(() => {
     let active = true;
     async function load() {
+      const seq = ++loadSeqRef.current;
       visible.current = true;
       try {
         const ctx = await veloPopup.context();
-        if (!active) return;
+        if (!active || seq !== loadSeqRef.current) return;
         document.documentElement.dataset.theme = ctx.theme;
+        if (typeof ctx.contentFontSize === "number") {
+          document.documentElement.style.setProperty(
+            "--vl-content-font-size",
+            `calc(${ctx.contentFontSize}px * var(--vl-font-scale, 1))`
+          );
+        }
+        if (typeof ctx.codeFontSize === "number") {
+          document.documentElement.style.setProperty(
+            "--vl-code-font-size",
+            `calc(${ctx.codeFontSize}px * var(--vl-font-scale, 1))`
+          );
+        }
         setContext(ctx);
         const nextPinned = Boolean(ctx.pinned);
         pinnedRef.current = nextPinned;
         setPinned(nextPinned);
         requestAnimationFrame(() => document.getElementById("agent-input")?.focus());
       } catch (e) {
+        if (!active || seq !== loadSeqRef.current) return;
         setError(formatIpcError(e, "无法读取 Velo 设置"));
       }
     }
     function clear() {
       visible.current = false;
       visit.current++;
+      setPending(undefined);
       setQuestion("");
       setReply(undefined);
       setError("");
     }
     function onBlur() {
-      if (!pinnedRef.current) clear();
+      if (!pinnedRef.current && !pickingFilesRef.current && !speechActiveRef.current) clear();
     }
     function onEscape(event: KeyboardEvent) {
-      if (event.key === "Escape" && !event.isComposing && !document.querySelector('[role="menu"]')) {
-        clear();
+      if (
+        event.key === "Escape" &&
+        !event.isComposing &&
+        !speechActiveRef.current &&
+        !document.querySelector('[role="menu"]')
+      ) {
+        cancelSpeechRef.current?.();
+        if (!pinnedRef.current) clear();
         void veloPopup.hide();
       }
     }
     function visibility() {
-      if (document.hidden && !pinnedRef.current) clear();
+      if (document.hidden) {
+        cancelSpeechRef.current?.();
+        if (!pinnedRef.current) clear();
+      }
     }
     void load();
     document.addEventListener("visibilitychange", visibility);
@@ -131,7 +159,7 @@ export function VeloDialog() {
         if (visible.current && visit.current === origin) setError(formatIpcError(e, "新建待办未完成"));
         return false;
       } finally {
-        setPending(undefined);
+        if (visit.current === origin) setPending(undefined);
       }
     },
     run: async (request: LiteRequest) => {
@@ -151,7 +179,7 @@ export function VeloDialog() {
         if (visible.current && visit.current === origin) setError(formatIpcError(e, "对话未完成"));
         return false;
       } finally {
-        setPending(undefined);
+        if (visit.current === origin) setPending(undefined);
       }
     },
   };
@@ -186,7 +214,10 @@ export function VeloDialog() {
               <button
                 type="button"
                 className={styles.jump}
-                onClick={() => void veloPopup.open({ openScope: true })}
+                onClick={() => {
+                  cancelSpeechRef.current?.();
+                  void veloPopup.open({ openScope: true });
+                }}
               >
                 前往启用
                 <ArrowUpRight size={12} />
@@ -208,7 +239,10 @@ export function VeloDialog() {
               type="button"
               className="vl-icon-button"
               aria-label="收起小窗"
-              onClick={() => void veloPopup.hide()}
+              onClick={() => {
+                cancelSpeechRef.current?.();
+                void veloPopup.hide();
+              }}
             >
               <X size={15} />
             </button>
@@ -225,7 +259,10 @@ export function VeloDialog() {
                 <button
                   type="button"
                   className={styles.jump}
-                  onClick={() => void veloPopup.open(reply.target)}
+                  onClick={() => {
+                    cancelSpeechRef.current?.();
+                    void veloPopup.open(reply.target);
+                  }}
                 >
                   <span>{reply.target.label}</span>
                   <ArrowUpRight size={13} />
@@ -244,9 +281,17 @@ export function VeloDialog() {
             agent={agent}
             enabled={context.enabled}
             readsRecords={context.readsRecords}
+            unavailable={context.unavailable}
             defaultDomain={context.domain}
             enterKeyMode={context.enterKeyMode}
             project={context.project}
+            cancelSpeechRef={cancelSpeechRef}
+            onSpeechActiveChange={(active) => {
+              speechActiveRef.current = active;
+            }}
+            onPickingFilesChange={(picking) => {
+              pickingFilesRef.current = picking;
+            }}
           />
         )}
         <FloatingToastViewport scope="app" />

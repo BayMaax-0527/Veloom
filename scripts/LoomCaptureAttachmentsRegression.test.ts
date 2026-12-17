@@ -177,9 +177,10 @@ test("Capture visual fallback requires explicit permission, a low-confidence loc
 
 test("Capture dropped text and Office files use verified snapshots, not live Markdown paths, even after restore", async (t) => {
   const dataDir = isolatedRoot(t),
+    externalDir = isolatedRoot(t),
     restored = isolatedRoot(t);
-  const txt = join(dataDir, "不能按文件名判断.md"),
-    doc = join(dataDir, "不能按文件名判断.docx");
+  const txt = join(externalDir, "不能按文件名判断.md"),
+    doc = join(externalDir, "不能按文件名判断.docx");
   await writeFile(txt, "旧内容");
   await writeFile(doc, await generateDocxBuffer({ title: "印刷", markdown: "会议安排在周四" }));
   const fingerprint = exportOrigin(await stat(txt));

@@ -123,7 +123,7 @@ export function registerSpeechIpc(rt: MainRuntime): void {
   handleShared(
     "veloom:speech:pushAudioChunk",
     (_e, sessionId: string, pcm16Base64: string) => rt.speechService.pushAudioChunk(sessionId, pcm16Base64),
-    { argsSchema: z.tuple([z.string().min(1), z.string()]) }
+    { argsSchema: z.tuple([z.string().min(1).max(256), z.string().max(1_000_000)]) }
   );
 
   handleShared(

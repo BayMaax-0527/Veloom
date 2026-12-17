@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { CoreOptions, ReadingEngine, SourceOption } from "../../../shared/src/LoomCoreTypes.js";
-import { busyOnly, included, isMail, selectReader } from "./CoreSettingsScope.js";
+import { autoChatCovered, busyOnly, included, isMail, selectReader } from "./CoreSettingsScope.js";
 import { canConfigureVelo, VeloUnavailable, type VeloSettings } from "./SettingsVeloControls.js";
 
 function readerLabel(source: SourceOption, options: CoreOptions) {
@@ -78,7 +78,7 @@ export function SettingsVeloReaders({ velo }: { velo?: VeloSettings }) {
   const form = options.selection;
   const readers = new Map(form.readers?.map((reader) => [reader.source, reader]));
   const sources = (options.sources ?? []).filter(
-    (s) => included(form, s) && !s.localOnly && !busyOnly(form, s)
+    (s) => (included(form, s) || autoChatCovered(form, options, s)) && !s.localOnly && !busyOnly(form, s)
   );
   const available = sources.filter((s) => !readers.has(s.source));
   const assigned = sources.filter((s) => readers.has(s.source));

@@ -102,7 +102,12 @@ export function App() {
         if (!payload.tab) return;
       }
       if (!payload.tab) return;
-      if (!(await nav.setNavTab(payload.tab, payload.projectId))) return;
+      const hasVeloTarget = Boolean(
+        (payload.tab === "todo" || payload.tab === "loom") &&
+          (payload.cardId || payload.workId || payload.productId || payload.actionId)
+      );
+      const targetTab = hasVeloTarget && payload.tab === "todo" ? "loom" : payload.tab;
+      if (!(await nav.setNavTab(targetTab, payload.projectId))) return;
       if (payload.projectId && payload.projectId !== activeProjectId) {
         if (payload.sessionId) pendingJumpSessionIdRef.current = payload.sessionId;
         if (payload.tab === "schedules" && payload.scheduleTaskId) {

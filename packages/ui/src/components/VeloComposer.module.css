@@ -127,13 +127,16 @@
     width: var(--vl-control-lg);
     padding: 0;
     border-radius: 50%;
-    background: var(--velo-send-bg, color-mix(in srgb, var(--vl-velo-sky-s2) 55%, var(--vl-velo-sky-shadow)));
+    background: var(
+      --velo-send-bg,
+      color-mix(in srgb, var(--vl-velo-sky-shadow) 95%, var(--vl-velo-sky-eye))
+    );
     color: var(--vl-on-vivid);
   }
   .send:hover:not(:disabled) {
     background: var(
       --velo-send-hover,
-      color-mix(in srgb, var(--vl-velo-sky-shadow) 84%, var(--vl-velo-sky-eye))
+      color-mix(in srgb, var(--vl-velo-sky-shadow) 80%, var(--vl-velo-sky-eye))
     );
   }
   .send:disabled {
