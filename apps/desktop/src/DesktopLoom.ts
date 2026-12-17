@@ -1,9 +1,7 @@
-import { randomUUID } from "node:crypto";
 import { dialog } from "electron";
 import { GLOBAL_LOOM_ID, type LoomActionItem } from "../../../packages/shared/src/LoomTypes.js";
 import type {
   CoreDecision,
-  CoreDocument,
   CoreEdit,
   CorePreviewEdit,
   CoreSelection,
@@ -24,7 +22,6 @@ import {
   closeAllLiveSessions,
   notifyLoom2Updated,
   revokeExtensionConnections,
-  showDesktopNotification,
   type MainRuntime,
 } from "./MainRuntime.js";
 import type { CoreWorkerClient } from "./CoreWorkerClient.js";
@@ -43,7 +40,7 @@ import { pairedTargets } from "../../../packages/context-loom/src/core/ReadPlan.
 import { routeReceipt } from "./CoreRoutes.js";
 import { inspectConnectorReads } from "./CoreConnectors.js";
 import { DesktopDelivery } from "./CoreDelivery.js";
-import { extractSafeGlossaryTerms } from "./LoomGlossaryTerms.js";
+import { isLegacyProposalValid, notifyLegacyBrief, projectLegacyCoreState } from "./DesktopLoomLegacy.js";
 import { exportDocuments, invalidateCoreExports } from "./CoreExport.js";
 import { retainExportOrigin } from "./CoreExportOrigins.js";
 import { CoreContinuity } from "./CoreContinuity.js";
@@ -59,7 +56,6 @@ import { ActionDelivery } from "./ActionDelivery.js";
 import { loomQuery } from "./LiteTools.js";
 import { LiteAssistant } from "./LiteAssistant.js";
 import type { LiteRequest } from "@veloom/shared/LoomLite.js";
-import { verifyWorkspaceVersion } from "./CoreSources.js";
 import { migrateQuickInbox } from "./QuickInboxMigration.js";
 import { veloomLogger } from "./VeloomLogger.js";
 import { WorkerSupervisor, type WorkerHealthSnapshot } from "./WorkerSupervisor.js";
@@ -113,26 +109,13 @@ export class DesktopLoom implements LoomCoreBridge, SnapshotPort {
       notify: () => (this.assistant ? Promise.resolve() : this.notifyBrief()),
       due: async (access) => {
         const ids = this.assistant?.due(access.auth.selection.automation?.digestTime);
-        if (!ids || this.current || this.pendingRun || this.opening) return false;
+        if (!ids || this.current || this.pendingRun || this.opening || this.closing || this.controlling)
+          return false;
         const focus = ids.filter(
           (id) =>
             access.auth.bindings.some((b) => b.source === id) && !access.auth.selection.paused?.includes(id)
         );
-        const session = new ReadSession(
-          this.rt,
-          access,
-          this.captureIndex,
-          focus.length ? focus : undefined,
-          "event"
-        );
-        this.current = session;
-        try {
-          await this.assistant!.run(session, "event", this.client, focus, true);
-        } finally {
-          session.close();
-          this.current = undefined;
-          await this.changed("clock");
-        }
+        await this.queueClock(access, focus);
         return true;
       },
       digest: (access, at) => this.assistant?.digest(access, at) ?? false,
@@ -513,43 +496,14 @@ export class DesktopLoom implements LoomCoreBridge, SnapshotPort {
     }
     return result;
   }
-  private async valid(doc: CoreDocument, proposal: string, access: Access) {
-    const p = doc.proposals.find((p) => p.id === proposal);
-    if (!p || doc.status !== "current" || p.state !== "preview") return false;
-    if (doc.evidence.some((e) => access.auth.selection.paused?.includes(e.source))) return false;
-    if (p.kind !== "patch") return true;
-    const ref = doc.evidence.find((e) => e.id === p.targetRef);
-    const binding = access.auth.bindings.find((b) => b.source === ref?.source && b.category === "workspace");
-    const project = access.options.projects.find((x) => x.id === binding?.account);
-    if (!project || !ref || !binding) return false;
-    return verifyWorkspaceVersion(
-      project,
-      ref.source,
-      ref.locator,
-      ref.version,
-      binding.domain,
-      access.excludedRoot,
-      access.auth.selection.officeProjectIds?.includes(project.id),
-      access.exportOrigins
-    );
-  }
-  private async notifyBrief() {
-    if (!this.background.running || this.closing || this.rt.isQuitting) return;
-    const view = await this.client.call("view");
-    if (!view.brief?.notify) return;
-    const stale = new Set<string>();
-    const live = await this.project(stale);
-    if (!live.options.enabled || !live.brief?.notify || !this.background.running || this.rt.isQuitting)
-      return;
-    const token = randomUUID();
-    const writer = this.client;
-    const count = await writer.call("claimNotice", live.brief.readId, [...stale], token);
-    if (!count) return;
-    const failed = () => {
-      void writer.call("noticeFailed", token).catch(() => {});
-    };
-    if (this.closing || this.rt.isQuitting || !this.background.running) return failed();
-    showDesktopNotification("脉络简报", count + " 项重要变化，点击一起查看", this.rt.openBrief, failed);
+  private notifyBrief() {
+    return notifyLegacyBrief({
+      rt: this.rt,
+      client: this.client,
+      isRunning: () => this.background.running,
+      isClosing: () => this.closing,
+      project: (stale) => this.project(stale),
+    });
   }
   private recordOrigin = async (digest: string) => {
     await this.client.call("recordExportOrigin", digest);
@@ -590,30 +544,14 @@ export class DesktopLoom implements LoomCoreBridge, SnapshotPort {
       this.cachedActions = view.actions;
       return { ...view, background: this.background };
     }
-    let view = await this.client.call("view");
-    if (!access.enabled) {
-      view.documents = [];
-      view.library = [];
-      view.matters = [];
-      view.actions = view.actions.filter((a) => a.origin === "user");
-      view.coverage = [];
-      delete view.brief;
-      delete view.progress;
-    }
-    for (const doc of view.documents) {
-      for (const p of doc.proposals) {
-        if (p.kind === "patch" && p.state === "preview" && !(await this.valid(doc, p.id, access))) {
-          p.state = "changed";
-          p.body = "";
-          stale.add(p.id);
-        }
-      }
-    }
-    if (stale.size && access.enabled) view = await this.client.call("view", [...stale]);
-    check(access.auth.revision === (await this.client.call("auth")).revision, "授权已改变，请刷新");
-    check(!this.closing, "脉络正在关闭");
+    const { view, glossaryTerms } = await projectLegacyCoreState({
+      client: this.client,
+      access,
+      stale,
+      isClosing: () => this.closing,
+    });
     this.authorized = access.enabled;
-    this.glossaryTerms = access.enabled ? extractSafeGlossaryTerms(view.documents, view.library ?? []) : [];
+    this.glossaryTerms = glossaryTerms;
     await this.continuity.sync(access);
     this.syncDelivery();
     this.cachedActions = view.actions;
@@ -653,6 +591,7 @@ export class DesktopLoom implements LoomCoreBridge, SnapshotPort {
     return (await this.project()).actions;
   }
   async checkPreview(id: string, revision: number, proposal: string) {
+    this.requireArchive();
     // A final focus event can reach the patch card while the storage worker drains.
     const closed = { valid: false, message: "脉络正在关闭" };
     if (this.closing) return closed;
@@ -662,7 +601,10 @@ export class DesktopLoom implements LoomCoreBridge, SnapshotPort {
       const doc = (await this.client.call("view")).documents.find((d) => d.id === id);
       if (this.closing) return closed;
       const valid =
-        !!doc && access.enabled && doc.revision === revision && (await this.valid(doc, proposal, access));
+        !!doc &&
+        access.enabled &&
+        doc.revision === revision &&
+        (await isLegacyProposalValid(doc, proposal, access));
       if (this.closing) return closed;
       if (!valid && this.cachedActions.some((a) => a.actionId === proposal)) {
         this.cachedActions = this.cachedActions.filter((a) => a.actionId !== proposal);
@@ -681,10 +623,12 @@ export class DesktopLoom implements LoomCoreBridge, SnapshotPort {
     check((await this.access()).enabled, "脉络已停用");
   }
   async history(id: string) {
+    this.requireArchive();
     await this.canRead();
     return this.client.call("history", id);
   }
   async inspect(id: string, ref: string) {
+    this.requireArchive();
     await this.canRead();
     return this.client.call("inspect", id, ref);
   }
@@ -748,7 +692,15 @@ export class DesktopLoom implements LoomCoreBridge, SnapshotPort {
   async deliveryVerify(ticket: string) {
     await this.canRead();
     const legacy = await this.client.call("delivery", { op: "list" });
-    if (!legacy.list?.some((r) => r.ticket === ticket)) return this.sender.deliveryVerify(ticket);
+    const archived = legacy.list?.find((r) => r.ticket === ticket);
+    if (!archived) return this.sender.deliveryVerify(ticket);
+    if (this.assistant) {
+      check(
+        archived.status === "verified" || archived.status === "accepted" || archived.status === "revoked",
+        "旧版执行记录已归档，请直接核对目标邮箱或文件"
+      );
+      return archived;
+    }
     const verifier = new DesktopDelivery(
       this.rt,
       this.client,
@@ -816,6 +768,38 @@ export class DesktopLoom implements LoomCoreBridge, SnapshotPort {
     this.requireArchive();
     const target = recheckSchema.parse(item);
     return this.queue("retry", undefined, undefined, target);
+  }
+  private queueClock(access: Access, focus: string[]) {
+    const id = hash(this.epoch, "clock", focus.toSorted());
+    if (this.pendingRun?.id === id) return this.pendingRun.task;
+    const previous = this.pendingRun?.task;
+    const epoch = this.epoch;
+    const task = (async () => {
+      if (previous) await previous.catch(() => {});
+      check(!this.closing && !this.controlling && this.epoch === epoch, "更新已取消");
+      check(!this.current && !this.opening, "脉络正在更新");
+      this.opening = "event";
+      const session = new ReadSession(
+        this.rt,
+        access,
+        this.captureIndex,
+        focus.length ? focus : undefined,
+        "event"
+      );
+      this.current = session;
+      try {
+        return await this.assistant!.run(session, "event", this.client, focus, true);
+      } finally {
+        session.close();
+        this.current = undefined;
+        this.opening = undefined;
+        await this.changed("clock");
+      }
+    })().finally(() => {
+      if (this.pendingRun?.task === task) this.pendingRun = undefined;
+    });
+    this.pendingRun = { id, task };
+    return task;
   }
   private queue(trigger: RunTrigger, targets?: string[], revision?: number, recheck?: MatterRecheck) {
     const id = hash(this.epoch, trigger, targets?.toSorted(), revision, recheck);

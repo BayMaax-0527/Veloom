@@ -75,7 +75,7 @@ function locate(sheets: Sheet[], intent: Move) {
   const matches = sheets.flatMap((sheet) =>
     sheet.rows.filter((r) => r.rowRef === intent.rowRef).map((row) => ({ sheet, row }))
   );
-  check(matches.length === 1, "采购明细已变化或同一行有多个匹配，请重新核对。");
+  check(matches.length === 1, "表格内容已变化或同一行有多个匹配，请重新核对。");
   const { sheet, row } = matches[0];
   const headers = sheet.rows[0]?.values;
   check(

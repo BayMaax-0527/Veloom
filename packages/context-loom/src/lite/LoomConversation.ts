@@ -243,11 +243,13 @@ export async function actOnCard(
   const f = parse<LiteFacets>(c.facets_json);
   const db = store.db;
   if (r.op === "dismiss") {
-    db.prepare("UPDATE work_cards SET card_state='dismissed',updated_at=? WHERE card_id=?").run(
-      io.now,
-      c.card_id
-    );
-    if (c.work_id) db.prepare("UPDATE work_items SET muted=1 WHERE work_id=?").run(c.work_id);
+    store.tx(() => {
+      db.prepare("UPDATE work_cards SET card_state='dismissed',updated_at=? WHERE card_id=?").run(
+        io.now,
+        c.card_id
+      );
+      if (c.work_id) db.prepare("UPDATE work_items SET muted=1 WHERE work_id=?").run(c.work_id);
+    });
     return;
   }
   if (r.op === "choose") {
@@ -320,7 +322,8 @@ export async function actOnCard(
           valid_from: io.now,
           citations_json: JSON.stringify(refs),
         },
-        io.now
+        io.now,
+        { invalidate: false }
       );
       insertTurn(db, randomUUID(), c.domain, "user", text, io.now, refs, c.card_id);
       if (f.replyDrafts?.some((d) => !d.edited)) {
@@ -428,6 +431,31 @@ export async function chat(
       "velo",
       "mcp",
       "cli",
+      "setting",
+      "config",
+      "scope",
+      "permission",
+      "pause",
+      "resume",
+      "disable",
+      "enable",
+      "remove",
+      "clear",
+      "calendar",
+      "mail",
+      "email",
+      "project",
+      "workspace",
+      "plugin",
+      "digest",
+      "notify",
+      "notification",
+      "schedule",
+      "model",
+      "reader",
+      "role",
+      "rule",
+      "undo",
     ].some((cue) => lowerText.includes(cue));
   const localRefs = uniqueRefs(
     local.flatMap((h) =>
@@ -554,87 +582,118 @@ export async function chat(
     };
   });
   const standalone = configure && !focus && !brief && !w;
-  const out = await evaluate(
-    store,
-    io,
-    { ...ctx, pending: [] },
-    {
-      instruction:
-        "这是用户主动对话。O1 是本次本人原话。顶层 answer 必须简明直接答复。询问、引用、假设、试写与问答不能生成工作或记忆。结合链接中简报顺序和 W 编号，逐一执行用户明确安排或新承诺，有歧义先保留。显式纠偏用 correct 和 previousFactId。修改建议或草稿为对应工作指定 prepare now，notify never。不要声称已发送或改写文件。涉及记忆时在顶层列出相关 factRefs 和 citations。" +
-        (standalone ? "\n" + settingsInstruction : ""),
-      body: {
-        text: r.text,
-        links,
-        work: w ? "W" + (ctx.works.findIndex((row) => row.work_id === w.work_id) + 1) : undefined,
-        history: history.map((h) => ({ role: h.role, text: h.content_md.slice(0, 1600) })),
-      },
-    }
-  );
+  const dropOrphanOwnerOriginal = () => {
+    db.prepare("DELETE FROM originals WHERE original_id=?").run(o);
+  };
+  let out: Awaited<ReturnType<typeof evaluate>>;
+  try {
+    out = await evaluate(
+      store,
+      io,
+      { ...ctx, pending: [] },
+      {
+        instruction:
+          "这是用户主动对话。O1 是本次本人原话。顶层 answer 必须简明直接答复。询问、引用、假设、试写与问答不能生成工作或记忆。结合链接中简报顺序和 W 编号，逐一执行用户明确安排或新承诺，有歧义先保留。显式纠偏用 correct 和 previousFactId。修改建议或草稿为对应工作指定 prepare now，notify never。不要声称已发送或改写文件。涉及记忆时在顶层列出相关 factRefs 和 citations。" +
+          (standalone ? "\n" + settingsInstruction : ""),
+        body: {
+          text: r.text,
+          links,
+          work: w ? "W" + (ctx.works.findIndex((row) => row.work_id === w.work_id) + 1) : undefined,
+          history: history.map((h) => ({ role: h.role, text: h.content_md.slice(0, 1600) })),
+        },
+      }
+    );
+  } catch (err) {
+    dropOrphanOwnerOriginal();
+    throw err;
+  }
   if (out.setting) {
     const mixed = out.memoryOps.length || out.workOps.length || out.workDecisions.length || out.alert;
-    const answer =
-      !standalone || mixed
-        ? "请单独告诉我需要调整的设置。本次没有改动。"
-        : await resolveSetting(io, r.text, out.setting, configure);
+    let answer: string;
+    try {
+      answer =
+        !standalone || mixed
+          ? "请单独告诉我需要调整的设置。本次没有改动。"
+          : await resolveSetting(io, r.text, out.setting, configure);
+    } catch (err) {
+      dropOrphanOwnerOriginal();
+      throw err;
+    }
     const id = randomUUID();
     // Keep locally generated settings answers out of model history and memory retrieval.
     store.tx(() => {
+      dropOrphanOwnerOriginal();
       insertTurn(db, userId, domain, "user", r.text, io.now, []);
       insertTurn(db, id, domain, "assistant_reply", answer, io.now, []);
     });
     return id;
   }
-  check(out.answer, "本轮未获取到答复");
-  const cites = collectRefs(ctx, out.citations, out.factRefs);
-  const answer = out.answer;
+  let cites: ReturnType<typeof collectRefs>;
+  let answer: string;
+  try {
+    check(out.answer, "本轮未获取到答复");
+    cites = collectRefs(ctx, out.citations, out.factRefs);
+    answer = out.answer;
+  } catch (err) {
+    dropOrphanOwnerOriginal();
+    throw err;
+  }
   const id = randomUUID();
-  const changed = store.tx(() => {
-    for (const c of selected) {
-      const live = target(store, c.card_id);
-      check(live.updated_at === c.updated_at && live.card_state === c.card_state, "简报已更新，请重新核对");
-    }
-    const ids = commitDecisions(store, { ...ctx, pending: [], user: r.text }, out);
-    if (ids.length || out.memoryOps.length)
-      db.prepare(
-        "UPDATE originals SET metadata_json=json_remove(metadata_json,'$.question') WHERE original_id=?"
-      ).run(o);
-    const inputs = uniqueRefs([{ originalId: o }, ...cites, ...selected.flatMap(refsOf)]);
-    insertTurn(db, userId, domain, "user", r.text, io.now, inputs, focus?.card_id);
-    insertTurn(db, id, domain, "assistant_reply", answer, io.now, inputs);
-    if (cites.length && !ids.length)
-      store.card(
-        {
-          turn_id: id,
-          domain,
-          title: "记忆核查",
-          status_badge: "记忆核查",
-          dedupe_key: key(id),
-          prepared_summary: answer.slice(0, 160),
-          facets_json: JSON.stringify({ memoryInspect: cites.flatMap((r) => (r.factId ? [r.factId] : [])) }),
-          citations_json: JSON.stringify(cites),
-          card_state: "open",
-        },
-        io.now
-      );
-    if (!focus && !brief && !w && localRefs.length)
-      store.card(
-        {
-          turn_id: id,
-          domain,
-          title: "本机记忆",
-          status_badge: "仅本机",
-          dedupe_key: key(id, "local"),
-          prepared_summary: local[0]?.text.slice(0, 160) ?? "找到仅限本机查看的关联记录。",
-          facets_json: JSON.stringify({
-            memoryInspect: local.filter((h) => h.kind === "fact").map((h) => h.id),
-          }),
-          citations_json: JSON.stringify(localRefs),
-          card_state: "open",
-        },
-        io.now
-      );
-    return ids;
-  });
+  let changed: string[];
+  try {
+    changed = store.tx(() => {
+      for (const c of selected) {
+        const live = target(store, c.card_id);
+        check(live.updated_at === c.updated_at && live.card_state === c.card_state, "简报已更新，请重新核对");
+      }
+      const ids = commitDecisions(store, { ...ctx, pending: [], user: r.text }, out);
+      if (ids.length || out.memoryOps.length)
+        db.prepare(
+          "UPDATE originals SET metadata_json=json_remove(metadata_json,'$.question') WHERE original_id=?"
+        ).run(o);
+      const inputs = uniqueRefs([{ originalId: o }, ...cites, ...selected.flatMap(refsOf)]);
+      insertTurn(db, userId, domain, "user", r.text, io.now, inputs, focus?.card_id);
+      insertTurn(db, id, domain, "assistant_reply", answer, io.now, inputs);
+      if (cites.length && !ids.length)
+        store.card(
+          {
+            turn_id: id,
+            domain,
+            title: "记忆核查",
+            status_badge: "记忆核查",
+            dedupe_key: key(id),
+            prepared_summary: answer.slice(0, 160),
+            facets_json: JSON.stringify({
+              memoryInspect: cites.flatMap((r) => (r.factId ? [r.factId] : [])),
+            }),
+            citations_json: JSON.stringify(cites),
+            card_state: "open",
+          },
+          io.now
+        );
+      if (!focus && !brief && !w && localRefs.length)
+        store.card(
+          {
+            turn_id: id,
+            domain,
+            title: "本机记忆",
+            status_badge: "仅本机",
+            dedupe_key: key(id, "local"),
+            prepared_summary: local[0]?.text.slice(0, 160) ?? "找到仅限本机查看的关联记录。",
+            facets_json: JSON.stringify({
+              memoryInspect: local.filter((h) => h.kind === "fact").map((h) => h.id),
+            }),
+            citations_json: JSON.stringify(localRefs),
+            card_state: "open",
+          },
+          io.now
+        );
+      return ids;
+    });
+  } catch (err) {
+    dropOrphanOwnerOriginal();
+    throw err;
+  }
   for (const workId of changed) {
     const fresh = getWork(db, workId);
     if (!fresh || ["done", "cancelled"].includes(fresh.progress_state)) continue;
@@ -642,7 +701,13 @@ export async function chat(
     const c = currentCard(db, workId);
     if (!c) continue;
     db.prepare("UPDATE work_cards SET turn_id=?,card_state='open' WHERE card_id=?").run(id, c.card_id);
-    if ((steps(fresh).prepareAt ?? Infinity) <= io.now) await prepareWork(store, io, fresh);
+    if ((steps(fresh).prepareAt ?? Infinity) <= io.now) {
+      try {
+        await prepareWork(store, io, fresh);
+      } catch {
+        io.signal?.throwIfAborted();
+      }
+    }
   }
   return id;
 }
@@ -689,9 +754,17 @@ export async function learnPreference(
   if (!response.preference || !permitted(store.db, card)) return;
   const prior = store.db
     .prepare(
-      "SELECT confidence FROM narrative_facts WHERE domain=? AND fact_kind='preference' AND scope_target=? AND narrative=? AND recorded_until IS NULL AND basis_kind='inferred'"
+      "SELECT fact_id, confidence FROM narrative_facts WHERE domain=? AND fact_kind='preference' AND scope_target=? AND narrative=? AND recorded_until IS NULL AND basis_kind='inferred'"
     )
-    .get(card.domain, subject, response.preference);
+    .get(card.domain, subject, response.preference) as
+    | { fact_id: string; confidence: number | null }
+    | undefined;
+  if (prior) {
+    store.db
+      .prepare("UPDATE narrative_facts SET confidence=? WHERE fact_id=?")
+      .run(Math.max(Number(prior.confidence ?? 0.25), 0.55), prior.fact_id);
+    return;
+  }
   store.fact(
     {
       fact_id: key(applied),
@@ -701,11 +774,12 @@ export async function learnPreference(
       scope_target: subject,
       topic_key: card.title,
       narrative: response.preference,
-      confidence: prior ? 0.55 : 0.25,
+      confidence: 0.25,
       valid_from: io.now,
       citations_json: card.citations_json,
       supersession_key: key("style", subject, response.preference),
     },
-    io.now
+    io.now,
+    { invalidate: false }
   );
 }

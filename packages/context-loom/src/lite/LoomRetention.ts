@@ -110,14 +110,49 @@ export function combineHistory(current: LiteBackup, incoming: LiteBackup): LiteB
     agent_turns: "turn_id",
     work_cards: "card_id",
   };
-  for (const records of [current.data, incoming.data])
-    for (const row of [...records.sources_cursor, ...records.originals]) {
-      if (String(row.source_id).startsWith("owner:")) row.source_id = "restored:" + row.source_id;
-    }
+  const currentData: Payload = {
+    sources_cursor: current.data.sources_cursor.map((r) => ({ ...r })),
+    originals: current.data.originals.map((r) => ({ ...r })),
+    narrative_facts: current.data.narrative_facts.map((r) => ({ ...r })),
+    work_items: current.data.work_items.map((r) => ({ ...r })),
+    agent_turns: current.data.agent_turns.map((r) => ({ ...r })),
+    work_cards: current.data.work_cards.map((r) => ({ ...r })),
+  };
+  const incomingData: Payload = {
+    sources_cursor: incoming.data.sources_cursor.map((r) => ({ ...r })),
+    originals: incoming.data.originals.map((r) => ({ ...r })),
+    narrative_facts: incoming.data.narrative_facts.map((r) => ({ ...r })),
+    work_items: incoming.data.work_items.map((r) => ({ ...r })),
+    agent_turns: incoming.data.agent_turns.map((r) => ({ ...r })),
+    work_cards: incoming.data.work_cards.map((r) => ({ ...r })),
+  };
+  // Only incoming restored owner records move under `restored:owner:*` so they can never be
+  // implicitly reactivated for external sends, while local `owner:*` stays cleanly addressable.
+  for (const row of [...incomingData.sources_cursor, ...incomingData.originals]) {
+    if (String(row.source_id).startsWith("owner:")) row.source_id = "restored:" + row.source_id;
+  }
+  const cardRemap = new Map<string, string>();
   for (const table of tables) {
     const id = ids[table];
-    const keep = new Map(current.data[table].map((row) => [row[id], row]));
-    for (const item of incoming.data[table]) {
+    const keep = new Map(currentData[table].map((row) => [row[id], row]));
+    if (table === "work_cards") {
+      const seenDedupe = new Map<string, string>(
+        [...keep.values()].map((row) => [String(row.dedupe_key), String(row.card_id)])
+      );
+      for (const item of incomingData.work_cards) {
+        if (keep.has(item.card_id)) continue;
+        const dupId = seenDedupe.get(String(item.dedupe_key));
+        if (dupId) {
+          cardRemap.set(String(item.card_id), dupId);
+          continue;
+        }
+        keep.set(item.card_id, item);
+        seenDedupe.set(String(item.dedupe_key), String(item.card_id));
+      }
+      data.work_cards = [...keep.values()];
+      continue;
+    }
+    for (const item of incomingData[table]) {
       const prior = keep.get(item[id]);
       if (!prior || (table === "originals" && !prior.external_object && item.external_object))
         keep.set(item[id], item);
@@ -134,6 +169,13 @@ export function combineHistory(current: LiteBackup, incoming: LiteBackup): LiteB
     }
     data[table] = [...keep.values()];
   }
+  if (cardRemap.size) {
+    for (const turn of data.agent_turns) {
+      if (typeof turn.focused_card_id === "string" && cardRemap.has(turn.focused_card_id)) {
+        turn.focused_card_id = cardRemap.get(turn.focused_card_id)!;
+      }
+    }
+  }
   return { format: "veloom.loom-lite.1", data, digest: hash(data) };
 }
 
@@ -145,14 +187,21 @@ export function restoreLite(db: DatabaseSync, snapshot: unknown) {
   for (const table of tables.toReversed()) db.exec("DELETE FROM " + table);
   for (const table of tables) {
     const columns = db.prepare("PRAGMA table_info(" + table + ")").all();
+    const colNames = new Set(columns.map((c) => String(c.name)));
     check(Array.isArray(b.data[table]), "备份无效");
     const insert = db.prepare("INSERT INTO " + table + " VALUES(" + columns.map(() => "?").join(",") + ")");
     for (const raw of b.data[table]) {
-      check(raw && typeof raw === "object" && Object.keys(raw).length === columns.length, "备份无效");
+      check(
+        raw &&
+          typeof raw === "object" &&
+          !Array.isArray(raw) &&
+          Object.keys(raw).every((k) => colNames.has(k)),
+        "备份无效"
+      );
       const row = snapshotRow(table, { ...raw });
       const values = columns.map((c) => {
         const key = String(c.name),
-          v = row[key];
+          v = key in row ? row[key] : null;
         check(
           v === null
             ? !c.notnull
@@ -315,8 +364,12 @@ export function pruneLite(db: DatabaseSync, now: number) {
   const stale = db
     .prepare(`SELECT fact_id FROM narrative_facts AS f WHERE fact_kind='hypothesis' AND basis_kind!='owner' AND created_at<=?
     AND NOT EXISTS(SELECT 1 FROM narrative_facts nf,json_each(nf.citations_json) j WHERE json_extract(j.value,'$.factId')=f.fact_id)
-    AND NOT EXISTS(SELECT 1 FROM work_items w WHERE w.domain=f.domain AND w.progress_state NOT IN ('done','cancelled') AND
-      (w.topic_key=f.topic_key AND w.topic_key<>'' OR EXISTS (SELECT 1 FROM json_each(w.citations_json) WHERE json_extract(value,'$.factId')=f.fact_id)))
+    AND NOT EXISTS(SELECT 1 FROM work_items w WHERE w.domain=f.domain AND (
+      (w.progress_state NOT IN ('done','cancelled') AND w.topic_key=f.topic_key AND w.topic_key<>'')
+      OR EXISTS (SELECT 1 FROM json_each(w.citations_json) WHERE json_extract(value,'$.factId')=f.fact_id)
+    ))
+    AND NOT EXISTS(SELECT 1 FROM work_cards wc WHERE wc.work_id IS NOT NULL AND EXISTS (SELECT 1 FROM json_each(wc.citations_json) WHERE json_extract(value,'$.factId')=f.fact_id))
+    AND NOT EXISTS(SELECT 1 FROM agent_turns at WHERE at.role!='assistant_proactive' AND EXISTS (SELECT 1 FROM json_each(at.citations_json) WHERE json_extract(value,'$.factId')=f.fact_id))
     AND NOT EXISTS (SELECT 1 FROM json_each(f.citations_json) j JOIN originals o ON o.original_id=json_extract(j.value,'$.originalId') WHERE o.observed_at>?)
     LIMIT 256`)
     .all(now - 90 * day, now - 90 * day);
@@ -324,7 +377,10 @@ export function pruneLite(db: DatabaseSync, now: number) {
     const staleIds = JSON.stringify(stale.map((r) => r.fact_id));
     const links =
       "EXISTS (SELECT 1 FROM json_each(citations_json) WHERE json_extract(value,'$.factId') IN (SELECT value FROM json_each(?)))";
-    db.prepare("DELETE FROM agent_turns WHERE role='assistant_proactive' AND " + links).run(staleIds);
+    db.prepare(
+      "DELETE FROM agent_turns WHERE role='assistant_proactive' AND NOT EXISTS (SELECT 1 FROM work_cards wc WHERE wc.turn_id=agent_turns.turn_id AND wc.work_id IS NOT NULL) AND " +
+        links
+    ).run(staleIds);
     db.prepare("DELETE FROM work_cards WHERE work_id IS NULL AND " + links).run(staleIds);
     db.prepare("DELETE FROM narrative_facts WHERE fact_id IN (SELECT value FROM json_each(?))").run(staleIds);
   }

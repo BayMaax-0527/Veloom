@@ -234,16 +234,17 @@ export class CoreContinuity {
       if (!plan.status.running || isWithinQuietHours(this.rt.cachedPreferences.quietHours)) return;
       const automation = access.auth.selection.automation!;
       const reportOnly = automation.digestTime && !automation.events && automation.cadence === "manual";
-      const ran = !reportOnly && (await this.port.due?.(access));
-      signal.throwIfAborted();
-      if (this.closed || this.rt.isQuitting || this.port.busy()) return;
-      if (plan.digestAt !== undefined) {
-        if (!this.port.digest?.(access, plan.digestAt)) return;
+      const publishDueDigest = async () => {
+        if (plan.digestAt === undefined) return false;
+        if (!this.port.digest?.(access, plan.digestAt)) return false;
         await this.port.pulse({ op: "digested", revision, at: plan.digestAt });
         signal.throwIfAborted();
+        return true;
+      };
+      if (reportOnly) {
+        await publishDueDigest();
+        return this.waitForReport(automation.digestTime!);
       }
-      if (reportOnly) return this.waitForReport(automation.digestTime!);
-      if (ran) return;
       if (automation.notifications && !automation.digestTime) await this.port.notify();
       signal.throwIfAborted();
       if (this.port.busy()) return;
@@ -251,6 +252,7 @@ export class CoreContinuity {
         budget(this.rt);
         check(!access.options.unavailable, "模型不可用");
       } catch (error) {
+        await publishDueDigest();
         const deferred = await this.port.pulse({ op: "defer", revision });
         signal.throwIfAborted();
         const reason =
@@ -263,13 +265,22 @@ export class CoreContinuity {
         this.changed({ ...deferred.status, issue: reason });
         return;
       }
+      let ran = false;
       if (plan.batch) {
         try {
           await this.port.run(plan.batch.trigger, plan.batch.targets, revision);
         } catch {
           if (!signal.aborted) await this.port.pulse({ op: "defer", revision });
         }
+        signal.throwIfAborted();
+        if (this.closed || this.rt.isQuitting || this.port.busy()) return;
+        await publishDueDigest();
       } else {
+        ran = Boolean(await this.port.due?.(access));
+        signal.throwIfAborted();
+        if (this.closed || this.rt.isQuitting || this.port.busy()) return;
+        await publishDueDigest();
+        if (ran) return;
         for (const source of plan.poll) {
           signal.throwIfAborted();
           if (this.port.busy()) break;

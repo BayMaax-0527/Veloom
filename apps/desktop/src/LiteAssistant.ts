@@ -112,6 +112,7 @@ export class LiteAssistant {
     const deliveryGuards = [...new Set([...(legacy.data.deliveryGuards ?? []), ...guards])].sort();
     const data = {
       ...legacy.data,
+      personal: [],
       ...(deliveryGuards.length ? { deliveryGuards } : {}),
       lite: { ...this.store.backup() },
     };
@@ -247,6 +248,8 @@ export class LiteAssistant {
       signal,
       quiet: isWithinQuietHours(this.rt.cachedPreferences.quietHours),
       digestTime: sel.automation?.digestTime,
+      readerSources: new Set(access.routes.approved.keys()),
+      hasLightModel: Boolean(access.routes.primary.light),
       onChange: () => this.notify("progress"),
       readFile: (id) => readLiteFile(access, this.store.db, id),
       verifyPlan: (p) => verifyLitePlan(access, this.store.db, p),

@@ -181,10 +181,12 @@ function ensureShortFts(db: DatabaseSync): boolean {
         ) WITHOUT ROWID;
         CREATE VIRTUAL TABLE IF NOT EXISTS temp.originals_bi_fts USING fts5(tokens, tokenize='unicode61');
         CREATE VIRTUAL TABLE IF NOT EXISTS temp.facts_bi_fts USING fts5(tokens, tokenize='unicode61');
+        INSERT INTO temp.originals_bi_fts(originals_bi_fts, rank) VALUES('secure-delete', 1);
+        INSERT INTO temp.facts_bi_fts(facts_bi_fts, rank) VALUES('secure-delete', 1);
         CREATE TEMP TRIGGER IF NOT EXISTS originals_bi_ai AFTER INSERT ON main.originals BEGIN
           INSERT OR IGNORE INTO lite_bi_dirty(kind, row_id) VALUES (0, new.rowid);
         END;
-        CREATE TEMP TRIGGER IF NOT EXISTS originals_bi_au AFTER UPDATE OF title, actor_name, raw_text ON main.originals BEGIN
+        CREATE TEMP TRIGGER IF NOT EXISTS originals_bi_au AFTER UPDATE OF title, actor_name, raw_text, active ON main.originals BEGIN
           DELETE FROM originals_bi_fts WHERE rowid = old.rowid;
           INSERT OR IGNORE INTO lite_bi_dirty(kind, row_id) VALUES (0, new.rowid);
         END;
@@ -207,7 +209,7 @@ function ensureShortFts(db: DatabaseSync): boolean {
         DELETE FROM temp.facts_bi_fts;
         DELETE FROM temp.lite_bi_dirty;
         INSERT INTO temp.lite_bi_dirty(kind, row_id)
-          SELECT 0, rowid FROM main.originals WHERE external_object <> '' AND origin_class <> 'system';
+          SELECT 0, rowid FROM main.originals WHERE active = 1 AND external_object <> '' AND origin_class <> 'system';
         INSERT INTO temp.lite_bi_dirty(kind, row_id)
           SELECT 1, rowid FROM main.narrative_facts;
       `);
@@ -219,7 +221,7 @@ function ensureShortFts(db: DatabaseSync): boolean {
       row_id: number;
     }[];
     const readOrig = db.prepare(
-      "SELECT title, actor_name, raw_text, external_object, origin_class FROM main.originals WHERE rowid=?"
+      "SELECT title, actor_name, raw_text, external_object, origin_class, active FROM main.originals WHERE rowid=?"
     );
     const readFact = db.prepare(
       "SELECT topic_key, tags_text, narrative FROM main.narrative_facts WHERE rowid=?"
@@ -229,27 +231,39 @@ function ensureShortFts(db: DatabaseSync): boolean {
     const delFactBi = db.prepare("DELETE FROM temp.facts_bi_fts WHERE rowid=?");
     const insFactBi = db.prepare("INSERT INTO temp.facts_bi_fts(rowid, tokens) VALUES (?, ?)");
     const clearDirty = db.prepare("DELETE FROM temp.lite_bi_dirty WHERE kind=? AND row_id=?");
-    for (const { kind, row_id } of dirtyRows) {
-      if (kind === 0) {
-        delOrigBi.run(row_id);
-        const row = readOrig.get(row_id);
-        if (row && row.external_object !== "" && row.origin_class !== "system") {
-          const tok = extractShortTokens([String(row.title), String(row.actor_name), String(row.raw_text)]);
-          if (tok) insOrigBi.run(row_id, tok);
+    db.exec("SAVEPOINT lite_bi_sync");
+    try {
+      for (const { kind, row_id } of dirtyRows) {
+        if (kind === 0) {
+          delOrigBi.run(row_id);
+          const row = readOrig.get(row_id);
+          if (
+            row &&
+            Number(row.active) === 1 &&
+            row.external_object !== "" &&
+            row.origin_class !== "system"
+          ) {
+            const tok = extractShortTokens([String(row.title), String(row.actor_name), String(row.raw_text)]);
+            if (tok) insOrigBi.run(row_id, tok);
+          }
+        } else {
+          delFactBi.run(row_id);
+          const row = readFact.get(row_id);
+          if (row) {
+            const tok = extractShortTokens([
+              String(row.topic_key),
+              String(row.tags_text),
+              String(row.narrative),
+            ]);
+            if (tok) insFactBi.run(row_id, tok);
+          }
         }
-      } else {
-        delFactBi.run(row_id);
-        const row = readFact.get(row_id);
-        if (row) {
-          const tok = extractShortTokens([
-            String(row.topic_key),
-            String(row.tags_text),
-            String(row.narrative),
-          ]);
-          if (tok) insFactBi.run(row_id, tok);
-        }
+        clearDirty.run(kind, row_id);
       }
-      clearDirty.run(kind, row_id);
+      db.exec("RELEASE lite_bi_sync");
+    } catch (err) {
+      db.exec("ROLLBACK TO lite_bi_sync; RELEASE lite_bi_sync");
+      throw err;
     }
     return true;
   } catch {
@@ -271,7 +285,7 @@ export function searchLoom(db: DatabaseSync, query: string, scope: LiteScope): L
     known = scope.knownAt ?? Date.now();
   const limit = Math.max(1, Math.min(100, Math.trunc(scope.limit ?? 20)));
   const terms = [phrase];
-  if ([...phrase].length > 4)
+  if ([...phrase].length >= 4)
     for (const { segment, isWordLike } of wordSegments.segment(phrase)) {
       if (isWordLike && [...segment].length >= 2 && !terms.includes(segment)) terms.push(segment);
       if (terms.length >= 10) break;
@@ -302,7 +316,7 @@ export function searchLoom(db: DatabaseSync, query: string, scope: LiteScope): L
     }
     // Preserve the full query, especially two-character names that Segmenter splits into single characters.
     const biFts = facts ? "facts_bi_fts" : "originals_bi_fts";
-    const canUseBi = terms.some((t) => twoCharQueryToken(t) !== null) && ensureShortFts(db);
+    const canUseBi = !scope.history && terms.some((t) => twoCharQueryToken(t) !== null) && ensureShortFts(db);
     for (const mode of ["trigram", "bigram", "scan"] as const) {
       const words = terms.filter((t) => {
         const len = [...t].length;
@@ -338,19 +352,30 @@ export function searchLoom(db: DatabaseSync, query: string, scope: LiteScope): L
       const order =
         (facts ? "(r.fact_kind IN ('constraint','decision','preference')) DESC, " : "") +
         (mode === "trigram" ? "rank" : facts ? "r.created_at DESC" : "r.occurred_at DESC");
-      const tail = mode === "scan" ? " LIMIT " + MAX_FALLBACK_SCAN_ROWS : "";
       const sql =
-        "SELECT r.* FROM " +
-        table +
-        " r " +
-        join +
-        " WHERE " +
-        where.join(" AND ") +
-        " AND (" +
-        cond +
-        ") ORDER BY " +
-        order +
-        tail;
+        mode === "scan"
+          ? "SELECT r.* FROM (SELECT * FROM " +
+            table +
+            " r WHERE " +
+            where.join(" AND ") +
+            " ORDER BY " +
+            (facts ? "r.created_at DESC" : "r.occurred_at DESC") +
+            " LIMIT " +
+            MAX_FALLBACK_SCAN_ROWS +
+            ") r WHERE (" +
+            cond +
+            ") ORDER BY " +
+            order
+          : "SELECT r.* FROM " +
+            table +
+            " r " +
+            join +
+            " WHERE " +
+            where.join(" AND ") +
+            " AND (" +
+            cond +
+            ") ORDER BY " +
+            order;
       let taken = 0;
       for (const row of db.prepare(sql).iterate(...bound, ...params)) {
         const id = String(facts ? row.fact_id : row.original_id);

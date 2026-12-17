@@ -85,13 +85,20 @@ export function makeContext(
       chosen.filter(related).flatMap((w) => refsOf(w)),
       picked.flatMap((f) => refsOf(f))
     );
+  const dedicatedSourceId =
+    pending.length > 0 &&
+    pending.every((o) => o.source_id === pending[0].source_id) &&
+    io.readerSources?.has(pending[0].source_id)
+      ? pending[0].source_id
+      : undefined;
   const context = materials(db, domain, refs)
     .filter(
       (o) =>
         o.active &&
         !pending.some((p) => p.original_id === o.original_id) &&
         o.ingest_status !== "pending" &&
-        o.observed_at <= io.now
+        o.observed_at <= io.now &&
+        (!dedicatedSourceId || o.source_id === dedicatedSourceId)
     )
     .slice(0, 18);
   return {
@@ -105,6 +112,28 @@ export function makeContext(
   } satisfies Context;
 }
 
+function isOverflowError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err ?? "");
+  return (
+    msg.includes("上下文上限") ||
+    /context_length_exceeded|maximum context length|too many tokens|prompt is too long|input is too long|request too large|\b413\b/i.test(
+      msg
+    )
+  );
+}
+
+function isValidationOrModelOutputError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err ?? "");
+  return (
+    msg.includes("模型输出不符合约定") ||
+    msg.includes("模型没有返回判断") ||
+    msg.includes("模型未返回完整 JSON") ||
+    msg.includes("模型引用的编号") ||
+    msg.includes("缺少记忆原件") ||
+    msg.includes("工作缺少可核对的依据")
+  );
+}
+
 export async function evaluate(
   store: LoomLiteDb,
   io: LiteIO,
@@ -112,51 +141,72 @@ export async function evaluate(
   additional?: { instruction: string; body: unknown }
 ) {
   const one = ctx.pending[0];
-  const light =
+  const dedicatedReader =
     !additional &&
-    !io.review &&
-    one &&
+    !!one &&
     one.category !== "agent_decision" &&
-    ctx.os.every((o) => o.source_id === one.source_id) &&
-    !ctx.facts.length &&
-    !ctx.works.length;
-  const request = async (extra?: unknown) => {
+    Boolean(io.readerSources?.has(one.source_id)) &&
+    ctx.pending.every((o) => o.source_id === one.source_id);
+  const light =
+    dedicatedReader ||
+    (!additional &&
+      !io.review &&
+      !!one &&
+      one.category !== "agent_decision" &&
+      ctx.os.every((o) => o.source_id === one.source_id) &&
+      ((!ctx.facts.length && !ctx.works.length) || Boolean(io.hasLightModel)));
+  const request = async (extra?: unknown, compact = false) => {
+    const pendingTotal = compact ? 20000 : 48000;
+    const contextCap = compact ? 500 : 1000;
+    const maxContextCount = compact ? 6 : 18;
+    const osSlice = compact
+      ? [...ctx.pending, ...ctx.os.slice(ctx.pending.length, ctx.pending.length + maxContextCount)]
+      : ctx.os;
+    const factsSlice = compact ? inputFacts(ctx.facts.slice(0, 16), 400, 10000) : inputFacts(ctx.facts);
+    const worksSlice = compact ? ctx.works.slice(0, 20) : ctx.works;
     const result = await ask(
       io,
       light ? "S1" : "S2",
       understand +
         "\n" +
         (additional?.instruction ?? "") +
-        (io.review
+        (io.review && !dedicatedReader
           ? "\n合并回顾近期不同主题的变化。检查跨来源累积的机会、风险和反证，避免跨部门误连。证据不足只保留假设。"
           : ""),
       {
         newCount: ctx.pending.length,
         gaps: io.gaps?.(ctx.domain),
-        materials: ctx.os.map((o, i) =>
+        materials: osSlice.map((o, i) =>
           inputOriginal(
             o,
             "O" + (i + 1),
             i < ctx.pending.length
-              ? Math.min(48000, Math.max(4800, Math.floor(48000 / ctx.pending.length)))
-              : 1000
+              ? Math.min(pendingTotal, Math.max(2400, Math.floor(pendingTotal / ctx.pending.length)))
+              : contextCap
           )
         ),
-        facts: inputFacts(ctx.facts),
-        works: ctx.works.map((w, i) => inputWork(w, "W" + (i + 1))),
+        facts: factsSlice,
+        works: worksSlice.map((w, i) => inputWork(w, "W" + (i + 1))),
         conversation: additional?.body,
         extra,
       },
       light ? one.source_id : undefined
     );
-    check(
+    const emptyNoop =
+      !additional &&
       result &&
-        typeof result === "object" &&
-        ("memoryOps" in result ||
-          "workOps" in result ||
-          "lookup" in result ||
-          "alert" in result ||
-          (additional && ("answer" in result || "setting" in result))),
+      typeof result === "object" &&
+      !Array.isArray(result) &&
+      Object.keys(result).length === 0;
+    check(
+      emptyNoop ||
+        (result &&
+          typeof result === "object" &&
+          ("memoryOps" in result ||
+            "workOps" in result ||
+            "lookup" in result ||
+            "alert" in result ||
+            (additional && ("answer" in result || "setting" in result)))),
       "模型没有返回判断，原件保留待处理"
     );
     const checked = decisions.safeParse(result);
@@ -170,17 +220,28 @@ export async function evaluate(
       );
     return checked.data;
   };
-  let outcome = await request();
+  let compact = false;
+  let outcome: Awaited<ReturnType<typeof request>>;
+  try {
+    outcome = await request(undefined, false);
+  } catch (err) {
+    if (!isOverflowError(err)) throw err;
+    compact = true;
+    outcome = await request(undefined, true);
+  }
   if (outcome.lookup.length) {
     const selected = outcome.lookup.map((id) => byRef(ctx.os, "O", id));
     const ids = selected.map((o) => o.original_id);
     const fresh = (await io.lookup?.(ids)) ?? [];
     const extra = selected.map((o, i) => ({
       id: outcome.lookup[i],
-      text: (fresh.find((x) => x.originalId === o.original_id)?.text ?? o.raw_text).slice(0, 16000),
+      text: (fresh.find((x) => x.originalId === o.original_id)?.text ?? o.raw_text).slice(
+        0,
+        compact ? 8000 : 16000
+      ),
       gap: fresh.find((x) => x.originalId === o.original_id)?.gap,
     }));
-    outcome = await request(extra);
+    outcome = await request(extra, compact);
   }
   io.signal?.throwIfAborted();
   for (const f of ctx.facts)
@@ -196,9 +257,9 @@ function inputs(store: LoomLiteDb, io: LiteIO, domain: LiteDomain) {
   const limit = io.focus ? JSON.stringify(io.focus) : null;
   const rows = store.db
     .prepare(
-      "SELECT o.*,s.category FROM originals o JOIN sources_cursor s USING(source_id) WHERE o.domain=? AND o.active=1 AND o.ingest_status='pending' AND o.observed_at<=? AND s.collection_state='active' AND s.access_tier='full' AND (? IS NULL OR o.source_id IN (SELECT value FROM json_each(?))) ORDER BY o.fast_wake DESC,o.observed_at,o.rowid LIMIT 256"
+      "SELECT o.*,s.category FROM originals o JOIN sources_cursor s USING(source_id) WHERE o.domain=? AND o.active=1 AND o.ingest_status='pending' AND o.observed_at<=? AND s.collection_state='active' AND s.access_tier='full' AND (? IS NULL OR o.source_id IN (SELECT value FROM json_each(?))) AND (? IS NOT NULL OR COALESCE(json_extract(o.metadata_json,'$.deferredUntil'),0)<=?) ORDER BY COALESCE(json_extract(o.metadata_json,'$.failCount'),0) ASC,o.fast_wake DESC,o.observed_at,o.rowid LIMIT 256"
     )
-    .all(domain, io.now, limit, limit) as unknown as Original[];
+    .all(domain, io.now, limit, limit, limit, io.now) as unknown as Original[];
   if (
     io.batched &&
     rows.reduce((n, o) => n + o.est_tokens, 0) < 1500 &&
@@ -207,9 +268,36 @@ function inputs(store: LoomLiteDb, io: LiteIO, domain: LiteDomain) {
     return [];
   return rows;
 }
+const MAX_ORIGINAL_FAILURES = 3;
+const DEFER_FAILED_ORIGINAL_MS = 6 * 3600000;
+function recordOriginalFailure(store: LoomLiteDb, originalId: string, now: number) {
+  const row = store.db.prepare("SELECT metadata_json FROM originals WHERE original_id=?").get(originalId);
+  if (!row) return;
+  let prev = 0;
+  try {
+    prev = Number(JSON.parse(String(row.metadata_json))?.failCount ?? 0);
+  } catch {
+    prev = 0;
+  }
+  const next = prev + 1;
+  if (next >= MAX_ORIGINAL_FAILURES) {
+    store.db
+      .prepare(
+        "UPDATE originals SET fast_wake=0, metadata_json=json_set(metadata_json,'$.failCount',?,'$.deferredUntil',?) WHERE original_id=?"
+      )
+      .run(next, now + DEFER_FAILED_ORIGINAL_MS, originalId);
+  } else {
+    store.db
+      .prepare(
+        "UPDATE originals SET metadata_json=json_set(metadata_json,'$.failCount',?) WHERE original_id=?"
+      )
+      .run(next, originalId);
+  }
+}
 export async function runLoom(store: LoomLiteDb, io: LiteIO) {
   const issues: string[] = [];
   let published = 0;
+  const isDedicated = (o: Original) => Boolean(io.readerSources?.has(o.source_id));
   for (const domain of ["work", "personal"] as const) {
     const pending = inputs(store, io, domain);
     const cursor = "review:" + domain;
@@ -219,20 +307,24 @@ export async function runLoom(store: LoomLiteDb, io: LiteIO) {
     );
     const reviewOnly = !!io.review && !pending.length && since > 0;
     let batches = 0;
-    while ((pending.length || (reviewOnly && !batches)) && batches++ < 12) {
+    let maxBatchLen = 28;
+    while ((pending.length || (reviewOnly && !batches)) && batches++ < 16) {
       let size = 0;
       const take: Original[] = [];
       while (
         pending.length &&
-        take.length < 28 &&
+        take.length < maxBatchLen &&
         (!take.length ||
-          (take[0].category === "agent_decision") === (pending[0].category === "agent_decision")) &&
+          ((take[0].category === "agent_decision") === (pending[0].category === "agent_decision") &&
+            isDedicated(take[0]) === isDedicated(pending[0]) &&
+            (!isDedicated(take[0]) || take[0].source_id === pending[0].source_id))) &&
         (size + pending[0].raw_text.length <= 48000 || !take.length)
       ) {
         const o = pending.shift()!;
         take.push(o);
         size += o.raw_text.length;
       }
+      maxBatchLen = 28;
       const ctx = makeContext(store, io, domain, take);
       const correction = take.some((o) => o.category === "agent_decision");
       if (correction && !ctx.works.length) {
@@ -320,6 +412,17 @@ export async function runLoom(store: LoomLiteDb, io: LiteIO) {
         if (out.workOps.length) io.onChange?.();
       } catch (e) {
         io.signal?.throwIfAborted();
+        if (take.length > 1 && (isOverflowError(e) || isValidationOrModelOutputError(e))) {
+          const half = Math.ceil(take.length / 2);
+          pending.unshift(...take);
+          maxBatchLen = half;
+          continue;
+        }
+        if (take.length === 1 && (isOverflowError(e) || isValidationOrModelOutputError(e))) {
+          recordOriginalFailure(store, take[0].original_id, io.now);
+          issues.push(e instanceof Error ? e.message : "本批分析未完成");
+          continue;
+        }
         issues.push(e instanceof Error ? e.message : "本批分析未完成");
         break;
       }

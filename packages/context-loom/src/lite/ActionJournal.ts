@@ -222,7 +222,8 @@ export class ActionJournal {
       }
       if (command.op === "authorize" || command.op === "review") {
         const m = material(command.item);
-        this.available(m, material);
+        const effectiveOutput = attachmentOutput ?? m.output;
+        this.available({ ...m, output: effectiveOutput }, material);
         if (command.op === "review") return { material: m };
         const window = timeWindow.parse(command.window);
         checkWindow(window, this.now());
@@ -247,7 +248,7 @@ export class ActionJournal {
             sources,
             plugin: !!m.pluginDispatch,
             destination: m.destination,
-            output: attachmentOutput ?? m.output,
+            output: effectiveOutput,
           },
           "authorized"
         );

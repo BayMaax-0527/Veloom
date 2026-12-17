@@ -315,7 +315,8 @@ export async function lookupLiteOriginals(
         output.push({ originalId, text });
         continue;
       }
-      const { stamp } = JSON.parse(String(row.metadata_json));
+      const meta = JSON.parse(String(row.metadata_json)) as { stamp?: string; compacted?: boolean };
+      const { stamp, compacted } = meta;
       const detailId = String(row.locator).slice((binding.label + " · ").length);
       const quote = text.slice(0, 420);
       const target = {
@@ -338,7 +339,11 @@ export async function lookupLiteOriginals(
         "原件版本已变化"
       );
       sourceCursor(store, binding);
-      output.push({ originalId, text: response.quote });
+      output.push(
+        compacted
+          ? { originalId, text: response.quote, gap: "该历史原件已精简，仅保留前 420 字摘要" }
+          : { originalId, text }
+      );
     } catch {
       session.controller.signal.throwIfAborted();
       output.push(missing);

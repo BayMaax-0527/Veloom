@@ -121,14 +121,31 @@ async function readReply(
   signal.addEventListener("abort", stop, { once: true });
   let total = 0;
   const chunks: Uint8Array[] = [];
+  const readChunkWithTimeout = async () => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      return await Promise.race([
+        reader.read(),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => {
+            stop();
+            reject(new Error("模型响应读取超时，保留当前断点"));
+          }, streamIdleTimeoutMs);
+        }),
+      ]);
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  };
   try {
     while (true) {
       if (signal.aborted) {
         stop();
         signal.throwIfAborted();
       }
-      const part = await reader.read().catch(() => {
+      const part = await readChunkWithTimeout().catch((err) => {
         signal.throwIfAborted();
+        if (err instanceof Error && err.message.includes("超时")) throw err;
         throw new Error("模型响应读取中断，保留当前断点");
       });
       signal.throwIfAborted();
@@ -498,7 +515,9 @@ export async function coreCompletion(
         )
       : url.href;
   const maxRetries = Math.max(0, resilience?.maxRetries ?? 0);
+  const idleMs = resilience?.streamIdleTimeoutMs ?? 120_000;
   const dispatchRequest = async (bodyObj: Record<string, unknown>, streaming = false): Promise<Response> => {
+    const attemptSignal = !streaming ? AbortSignal.any([signal, AbortSignal.timeout(idleMs)]) : signal;
     try {
       return await fetchWithResilience({
         fetchImpl: send,
@@ -506,13 +525,13 @@ export async function coreCompletion(
         init: {
           method: "POST",
           headers,
-          signal,
+          signal: attemptSignal,
           redirect: "error",
           credentials: "omit",
           body: JSON.stringify(bodyObj),
         },
         providerName: profile.name || profile.id || protocol,
-        signal,
+        signal: attemptSignal,
         maxRetries,
         breaker: resilience?.breaker,
         sleep: resilience?.sleep,
@@ -532,8 +551,11 @@ export async function coreCompletion(
       signal.throwIfAborted();
       if (error instanceof CircuitOpenError || (error instanceof Error && error.name === "CoreBudgetError"))
         throw error;
-      const wrapped = new Error("模型连接失败，请核对服务地址和网络");
-      if (isNonStreamingTimeoutDrop(error)) {
+      const timedOutLocally = !streaming && attemptSignal.aborted && !signal.aborted;
+      const wrapped = new Error(
+        timedOutLocally ? "模型响应超时，请稍后重试" : "模型连接失败，请核对服务地址和网络"
+      );
+      if (timedOutLocally || isNonStreamingTimeoutDrop(error)) {
         (wrapped as Error & { timeoutDrop?: boolean }).timeoutDrop = true;
       }
       throw wrapped;
@@ -561,7 +583,7 @@ export async function coreCompletion(
   }
 
   let consumedErrorText: string | null = null;
-  for (let fallbackRound = 0; fallbackRound < 2; fallbackRound += 1) {
+  for (let fallbackRound = 0; fallbackRound < 3; fallbackRound += 1) {
     if (response.redirected || (response.status !== 400 && response.status !== 422)) break;
     consumedErrorText = await readBoundedErrorText(response);
     signal.throwIfAborted();
@@ -601,8 +623,11 @@ export async function coreCompletion(
       activePayload = fallbackPayload;
       consumedErrorText = null;
       response = await dispatchRequest(activePayload, useStream);
-    } else if (protocol === "anthropic" && typeof activePayload.max_tokens === "number") {
-      const loweredMax = parseMaxTokensLimitFromError(consumedErrorText, activePayload.max_tokens);
+    } else if (protocol === "anthropic") {
+      const loweredMax =
+        typeof activePayload.max_tokens === "number"
+          ? parseMaxTokensLimitFromError(consumedErrorText, activePayload.max_tokens)
+          : null;
       if (loweredMax !== null) {
         if (resilience) setLearnedMaxOutputTokens(capKey, loweredMax);
         const fallbackPayload: Record<string, unknown> = { ...activePayload, max_tokens: loweredMax };
@@ -614,6 +639,12 @@ export async function coreCompletion(
             delete fallbackPayload.thinking;
           }
         }
+        activePayload = fallbackPayload;
+        consumedErrorText = null;
+        response = await dispatchRequest(activePayload, useStream);
+      } else if ("thinking" in activePayload && !isContextOverflowError(consumedErrorText)) {
+        const fallbackPayload: Record<string, unknown> = { ...activePayload };
+        delete fallbackPayload.thinking;
         activePayload = fallbackPayload;
         consumedErrorText = null;
         response = await dispatchRequest(activePayload, useStream);
@@ -668,7 +699,6 @@ export async function coreCompletion(
   };
 
   await ensureOkResponse(response, consumedErrorText);
-  const idleMs = resilience?.streamIdleTimeoutMs ?? 120_000;
   let data = await readReply(response, signal, protocol, model, idleMs);
   signal.throwIfAborted();
   let { result, charge } = parseApiReply(protocol, model, data);

@@ -196,9 +196,26 @@ export class LiteStateHost {
       case "guardKeys":
         return deliveryGuards(this.db, true) as Awaited<ReturnType<WireApi[K]>>;
       case "handover":
-        return this.db.items<Personal>(
-          "SELECT data FROM personal WHERE json_extract(data,'$.status')!='deleted'"
-        ) as Awaited<ReturnType<WireApi[K]>>;
+        return this.db.tx(() => {
+          const nowIso = iso(Date.now());
+          for (const row of this.db.sql
+            .prepare("SELECT id, value FROM meta WHERE id GLOB 'delivery:*'")
+            .all()) {
+            try {
+              const parsed = JSON.parse(String(row.value)) as DeliveryReceipt & { submitted?: boolean };
+              if (parsed && (parsed.status === "authorized" || parsed.status === "attempting")) {
+                parsed.status = parsed.submitted ? "unknown" : "revoked";
+                parsed.updatedAt = nowIso;
+                this.db.run("UPDATE meta SET value=? WHERE id=?", JSON.stringify(parsed), String(row.id));
+              }
+            } catch {
+              /* ignore malformed legacy row */
+            }
+          }
+          return this.db.items<Personal>(
+            "SELECT data FROM personal WHERE json_extract(data,'$.status')!='deleted'"
+          );
+        }) as Awaited<ReturnType<WireApi[K]>>;
       case "delivery":
         return { list: this.retiredDeliveries() } as Awaited<ReturnType<WireApi[K]>>;
       case "impact": {

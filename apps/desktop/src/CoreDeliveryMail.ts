@@ -635,13 +635,16 @@ export async function submitStandaloneMail(
     hash("mail-standalone", input.from, toList, ccList, input.subject, input.body),
     files
   );
-  if (files.length)
-    check(
-      expectedOutput === outputHash &&
-        readOutput(payload, id, true) === expectedOutput &&
-        payload.split("\r\n").every((line) => Buffer.byteLength(line) < 998),
-      "附件或邮件正文与审阅内容不一致"
-    );
+  check(
+    payload.split("\r\n").every((line) => Buffer.byteLength(line) < 998),
+    "邮件行长度超过 RFC 5322 限制"
+  );
+  if (expectedOutput !== undefined || files.length > 0) {
+    check(expectedOutput === outputHash, "附件或邮件正文与审阅内容不一致");
+    if (files.length > 0 || (toList.length === 1 && ccList.length === 0)) {
+      check(readOutput(payload, id, true) === expectedOutput, "附件或邮件正文与审阅内容不一致");
+    }
+  }
   signal.throwIfAborted();
   const tlsEndpoint = {
     host: a.smtpHost,
