@@ -25,6 +25,7 @@ import {
   loadSkillGuidesForCli,
   runAutonomousCliCollection,
   type AutonomousCollectorComplete,
+  type AutonomousPlanCacheEntry,
 } from "./CoreAutonomousSensor.js";
 import {
   bindingFor,
@@ -398,6 +399,17 @@ async function selectedCapability(
   return capability;
 }
 
+const autonomousPlanCaches = new WeakMap<ConnectorHost, Map<string, AutonomousPlanCacheEntry>>();
+
+function hostPlanCache(rt: ConnectorHost): Map<string, AutonomousPlanCacheEntry> {
+  let cache = autonomousPlanCaches.get(rt);
+  if (!cache) {
+    cache = new Map();
+    autonomousPlanCaches.set(rt, cache);
+  }
+  return cache;
+}
+
 export async function* readConnector(
   rt: ConnectorHost,
   binding: Binding,
@@ -435,6 +447,7 @@ export async function* readConnector(
         session,
         complete: autonomous.complete,
         verifyActor: capability.autonomous.verifyActor,
+        planCache: hostPlanCache(rt),
       });
       const hints = new Map(known.map((item) => [item.object, item]));
       const freshItems = [];

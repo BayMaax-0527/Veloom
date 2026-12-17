@@ -484,3 +484,158 @@ export function skillGuidesFingerprint(guides: readonly SkillGuideEntry[]): stri
     guides.map((g) => [g.name, g.commandPrefix, g.description, g.excerpt])
   );
 }
+
+export interface AutonomousPlanCacheEntry {
+  fingerprint: string;
+  expiresAt: number;
+  commands: Array<{ argvTemplate: string[]; purpose: string }>;
+}
+
+const VALUE_FLAGS = new Set([
+  "--profile",
+  "-p",
+  "-f",
+  "--format",
+  "--output",
+  "-o",
+  "--limit",
+  "--max",
+  "--size",
+  "--page",
+  "--page-size",
+  "--page-token",
+  "--cursor",
+  "--from",
+  "--to",
+  "--start",
+  "--end",
+  "--since",
+  "--until",
+  "--start-time",
+  "--end-time",
+  "--days",
+  "--status",
+  "--type",
+  "--query",
+  "-q",
+  "--keyword",
+]);
+
+const META_INSPECTION_SUBCOMMANDS = new Set(["help", "schema", "version", "man"]);
+const START_TIME_FLAGS = new Set(["--from", "--start", "--since", "--start-time"]);
+const END_TIME_FLAGS = new Set(["--to", "--end", "--until", "--end-time"]);
+const ISO_TS_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?$/i;
+const DATE_ONLY_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+export function stableCommandCategory(argv: readonly string[], profileFlag?: string): string {
+  const tokens: string[] = [];
+  const pFlag = profileFlag?.toLowerCase();
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+    const lower = arg.toLowerCase();
+    if (arg.startsWith("-")) {
+      const eqIdx = lower.indexOf("=");
+      if (eqIdx < 0 && (VALUE_FLAGS.has(lower) || (pFlag && lower === pFlag))) {
+        i += 1;
+      }
+      continue;
+    }
+    if (/^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?)?$/i.test(arg)) {
+      continue;
+    }
+    tokens.push(lower);
+    if (tokens.length >= 3) break;
+  }
+  return tokens.join(":");
+}
+
+export function isMetaInspectionCommand(argv: readonly string[], profileFlag?: string): boolean {
+  if (argv.some((a) => /^(?:--help|-h|--version)$/i.test(a))) return true;
+  const first = stableCommandCategory(argv, profileFlag).split(":")[0];
+  return Boolean(first && META_INSPECTION_SUBCOMMANDS.has(first));
+}
+
+export function templateizeArgv(argv: readonly string[], from: string, until: string): string[] {
+  const fromDate = from.slice(0, 10);
+  const untilDate = until.slice(0, 10);
+  const out: string[] = [];
+  let pendingRole: "from" | "until" | null = null;
+  for (const arg of argv) {
+    const lower = arg.toLowerCase();
+    const eqIdx = arg.indexOf("=");
+    if (eqIdx > 0) {
+      const flag = lower.slice(0, eqIdx);
+      const val = arg.slice(eqIdx + 1);
+      if (START_TIME_FLAGS.has(flag) && (ISO_TS_RE.test(val) || DATE_ONLY_RE.test(val))) {
+        out.push(`${arg.slice(0, eqIdx + 1)}${DATE_ONLY_RE.test(val) ? "{{fromDate}}" : "{{fromIso}}"}`);
+        pendingRole = null;
+        continue;
+      }
+      if (END_TIME_FLAGS.has(flag) && (ISO_TS_RE.test(val) || DATE_ONLY_RE.test(val))) {
+        out.push(`${arg.slice(0, eqIdx + 1)}${DATE_ONLY_RE.test(val) ? "{{untilDate}}" : "{{untilIso}}"}`);
+        pendingRole = null;
+        continue;
+      }
+    }
+    if (pendingRole && (ISO_TS_RE.test(arg) || DATE_ONLY_RE.test(arg))) {
+      out.push(
+        pendingRole === "from"
+          ? DATE_ONLY_RE.test(arg)
+            ? "{{fromDate}}"
+            : "{{fromIso}}"
+          : DATE_ONLY_RE.test(arg)
+            ? "{{untilDate}}"
+            : "{{untilIso}}"
+      );
+      pendingRole = null;
+      continue;
+    }
+    pendingRole = START_TIME_FLAGS.has(lower) ? "from" : END_TIME_FLAGS.has(lower) ? "until" : null;
+    if (arg === from) out.push("{{fromIso}}");
+    else if (arg === until) out.push("{{untilIso}}");
+    else if (arg === fromDate) out.push("{{fromDate}}");
+    else if (arg === untilDate) out.push("{{untilDate}}");
+    else out.push(arg);
+  }
+  return out;
+}
+
+export function materializeArgv(argvTemplate: readonly string[], from: string, until: string): string[] {
+  const fromDate = from.slice(0, 10);
+  const untilDate = until.slice(0, 10);
+  return argvTemplate.map((arg) =>
+    arg
+      .replaceAll("{{fromIso}}", from)
+      .replaceAll("{{untilIso}}", until)
+      .replaceAll("{{fromDate}}", fromDate)
+      .replaceAll("{{untilDate}}", untilDate)
+  );
+}
+
+const VOLATILE_ENVELOPE_KEYS = new Set([
+  "requestId",
+  "request_id",
+  "traceId",
+  "trace_id",
+  "serverTime",
+  "server_time",
+  "now",
+  "nextToken",
+  "next_token",
+  "cursor",
+  "expireTime",
+  "expiresAt",
+  "signedUrl",
+  "downloadUrl",
+]);
+
+export function stripVolatileFields(value: unknown, depth = 0): unknown {
+  if (depth > 2 || !value || typeof value !== "object") return value;
+  if (Array.isArray(value)) return value.map((item) => stripVolatileFields(item, depth + 1));
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+    if (VOLATILE_ENVELOPE_KEYS.has(k)) continue;
+    out[k] = stripVolatileFields(v, depth + 1);
+  }
+  return out;
+}
