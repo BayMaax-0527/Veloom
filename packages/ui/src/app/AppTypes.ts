@@ -92,7 +92,7 @@ export const NAV_LABEL: Record<AppNavTab, string> = {
   chat: "对话",
   todo: "待办",
   space: "空间",
-  loom: "智能体",
+  loom: "Velo",
   schedules: "定时任务",
   plugins: "插件",
 };
@@ -389,9 +389,9 @@ export function buildCommandPaletteActions(params: {
     },
     {
       id: "open-loom",
-      label: "打开智能体",
-      subtitle: "查看脉络动态、未完成的工作和等待中的回复",
-      keywords: "loom memory todo agent 智能体 脉络 待办 决策 草稿",
+      label: "打开 Velo",
+      subtitle: "查看 Velo 动态、未完成的工作和等待中的回复",
+      keywords: "velo loom memory todo agent 智能体 脉络 待办 决策 草稿",
       icon: "loom",
       badge: "⌘2",
       onRun: () => onSelectTab("loom"),

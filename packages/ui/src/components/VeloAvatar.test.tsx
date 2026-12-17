@@ -13,6 +13,7 @@ import { VeloAppearancePicker } from "./VeloAppearancePicker.js";
 import { VeloAvatar } from "./VeloAvatar.js";
 import { VELO_SPECIES_CATALOG } from "./VeloCatalog.js";
 import { VeloNavIcon } from "./VeloNavIcon.js";
+import { UnifiedSidebar } from "./UnifiedSidebar.js";
 
 describe("VeloAvatar, VeloNavIcon & VeloAppearancePicker", () => {
   afterEach(() => {
@@ -115,5 +116,63 @@ describe("VeloAvatar, VeloNavIcon & VeloAppearancePicker", () => {
 
     fireEvent.click(screen.getByRole("radio", { name: "暖云桃" }));
     expect(onChange).toHaveBeenLastCalledWith({ palette: "peach" });
+  });
+
+  it("updates UnifiedSidebar left nav icon immediately when veloAppearance changes", () => {
+    const noop = () => {};
+    const noopAsync = async () => {};
+    const baseProps = {
+      navTab: "chat" as const,
+      pendingTodoCount: 0,
+      loomRunningCycle: false,
+      theme: "light" as const,
+      settingsOpen: false,
+      projects: [],
+      activeProject: null,
+      sessions: [],
+      activeSessionId: null,
+      streamingSessionId: null,
+      organization: { grouped: false, order: "manual" as const, archive: "hide" as const, groups: [] },
+      searchQuery: "",
+      onSelectNavTab: noop,
+      onSearchQueryChange: noop,
+      onSelectProject: noop,
+      onPickProject: noop,
+      onRemoveProject: noop,
+      onNewSession: noop,
+      onSelectSession: noop,
+      onRenameSession: noopAsync,
+      onTogglePin: noopAsync,
+      onToggleArchive: noopAsync,
+      onMoveToGroup: noopAsync,
+      onDeleteSession: noopAsync,
+      onReorderSession: noopAsync,
+      onUpdateOrganization: noopAsync,
+      onCreateGroup: noopAsync,
+      onRenameGroup: noopAsync,
+      onRemoveGroup: noopAsync,
+      onToggleTheme: noop,
+      onOpenUsage: noop,
+      onOpenSettings: noop,
+    };
+
+    const { container, rerender } = render(
+      <UnifiedSidebar
+        {...baseProps}
+        veloAppearance={{ species: "miu", palette: "sky", mouth: "smile", iconStyle: "eyes" }}
+      />
+    );
+    const veloBtn = screen.getByRole("button", { name: "Velo" });
+    expect(veloBtn.querySelector("svg")?.getAttribute("data-velo-species")).toBe("miu");
+    expect(veloBtn.querySelector("svg")?.getAttribute("data-velo-icon-style")).toBe("eyes");
+
+    rerender(
+      <UnifiedSidebar
+        {...baseProps}
+        veloAppearance={{ species: "nori", palette: "mint", mouth: "cat", iconStyle: "clean" }}
+      />
+    );
+    expect(container.querySelector('svg[data-velo-species="nori"]')).not.toBeNull();
+    expect(veloBtn.querySelector("svg")?.getAttribute("data-velo-icon-style")).toBe("clean");
   });
 });

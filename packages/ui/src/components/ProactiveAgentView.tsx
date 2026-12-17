@@ -12,6 +12,7 @@ import {
   Square,
   X,
 } from "lucide-react";
+import type { VeloAppearanceConfig, VeloAppearancePatch } from "@veloom/shared";
 import type { LiteCardView, LiteDomain, LiteWorkView, LiteTurn } from "@veloom/shared/LoomLite";
 import type { CoreState } from "@veloom/shared/LoomCoreTypes";
 import type { EnterKeyMode } from "@veloom/shared/CoreTypes";
@@ -20,10 +21,12 @@ import { formatIpcError } from "../app/ErrorMessages.js";
 import { useVeloomClient } from "../services/VeloomClient.js";
 import { ViewFilterStrip } from "./ViewFilterStrip.js";
 import { MarkdownView } from "./MarkdownView.js";
-import { LoomGraphIcon } from "./LoomGraphIcon.js";
 import { AgentHistory } from "./AgentDelivery.js";
 import { FileMenuButton } from "./FileActionMenu.js";
+import { VeloAppearancePicker } from "./VeloAppearancePicker.js";
+import { VeloAvatar } from "./VeloAvatar.js";
 import { Button } from "../primitives/Button.js";
+import { Popover } from "../primitives/Popover.js";
 import styles from "./ProactiveAgentView.module.css";
 
 interface Props {
@@ -33,6 +36,8 @@ interface Props {
   defaultDomain: LiteDomain;
   enterKeyMode: EnterKeyMode;
   running: boolean;
+  veloAppearance?: VeloAppearanceConfig;
+  onUpdateVeloAppearance?: (patch: VeloAppearancePatch) => void;
   onSettings(): void;
   onRun(): Promise<void>;
   onRefresh(): Promise<unknown>;
@@ -98,7 +103,15 @@ function WorkRow({
   );
 }
 
-function Timeline({ agent, turns }: { agent: AgentController; turns: LiteTurn[] }) {
+function Timeline({
+  agent,
+  turns,
+  veloAppearance,
+}: {
+  agent: AgentController;
+  turns: LiteTurn[];
+  veloAppearance?: VeloAppearanceConfig;
+}) {
   const core = useVeloomClient().loom2.core;
   const host = useRef<HTMLDivElement>(null);
   const pinned = useRef(true);
@@ -173,7 +186,17 @@ function Timeline({ agent, turns }: { agent: AgentController; turns: LiteTurn[] 
             className={turn.role === "user" ? styles.user : styles.turn}
           >
             <div className={styles.meta}>
-              {turn.role !== "user" && <strong>脉络</strong>}
+              {turn.role !== "user" && (
+                <>
+                  <VeloAvatar
+                    appearance={veloAppearance}
+                    state={turn.unread ? "alert" : "idle"}
+                    size={22}
+                    showShadow={false}
+                  />
+                  <strong>Velo</strong>
+                </>
+              )}
               <time>{stamp.format(turn.createdAt)}</time>
               {turn.domain === "personal" && "个人"}
             </div>
@@ -411,7 +434,17 @@ function Compose({
 }
 
 export function ProactiveAgentView(props: Props) {
-  const { agent, loadError, snapshot, running, onRun, onRefresh, onSettings } = props;
+  const {
+    agent,
+    loadError,
+    snapshot,
+    running,
+    veloAppearance,
+    onUpdateVeloAppearance,
+    onRun,
+    onRefresh,
+    onSettings,
+  } = props;
   const client = useVeloomClient();
   const { view, filter, setFilter } = agent;
   const [drop, setDrop] = useState(false);
@@ -503,6 +536,36 @@ export function ProactiveAgentView(props: Props) {
           />
         </div>
         <div className="vl-catalog-actions">
+          {onUpdateVeloAppearance && (
+            <Popover
+              align="end"
+              ariaLabel="自定义 Velo 形象"
+              panelClassName={styles.avatarPickerPanel}
+              trigger={({ toggle, ...triggerProps }) => (
+                <button
+                  type="button"
+                  title="自定义 Velo 形象"
+                  aria-label="自定义 Velo 形象"
+                  className="vl-capsule-pill vl-capsule-neutral vl-capsule-icon"
+                  onClick={toggle}
+                  {...triggerProps}
+                >
+                  <VeloAvatar
+                    appearance={veloAppearance}
+                    state={busy ? "thinking" : "idle"}
+                    size={20}
+                    showShadow={false}
+                  />
+                </button>
+              )}
+            >
+              <VeloAppearancePicker
+                variant="popover"
+                value={veloAppearance}
+                onChange={onUpdateVeloAppearance}
+              />
+            </Popover>
+          )}
           <FileMenuButton
             label="脉络设置与执行记录"
             className="vl-capsule-pill vl-capsule-neutral vl-capsule-icon"
@@ -555,11 +618,11 @@ export function ProactiveAgentView(props: Props) {
         </div>
       ) : filter === "all" ? (
         view.turns.length ? (
-          <Timeline agent={agent} turns={view.turns} />
+          <Timeline agent={agent} turns={view.turns} veloAppearance={veloAppearance} />
         ) : (
           <div className={styles.empty}>
-            <LoomGraphIcon size={32} />
-            <h2>{!enabled ? "让脉络了解你的工作" : ready ? "今天想先了解什么？" : "从你关心的工作开始"}</h2>
+            <VeloAvatar appearance={veloAppearance} state={busy ? "thinking" : "idle"} size={64} />
+            <h2>{!enabled ? "让 Velo 了解你的工作" : ready ? "今天想先了解什么？" : "从你关心的工作开始"}</h2>
             <p>
               {!enabled
                 ? "启用后，脉络会根据你授权的资料跟进工作。你也可以先在下方手动记录。"

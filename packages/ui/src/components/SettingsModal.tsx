@@ -22,7 +22,7 @@ import type {
   ProviderInfo,
   ThemePreference,
 } from "../../../shared/src/Types.js";
-import { LoomGraphIcon } from "./LoomGraphIcon.js";
+import { VeloNavIcon } from "./VeloNavIcon.js";
 import {
   SettingsView,
   type LoomSettingsSubTab,
@@ -76,7 +76,7 @@ const NAV_GROUPS: ReadonlyArray<{ label: string; items: ReadonlyArray<NavItem> }
     label: "能力",
     items: [
       { id: "chat", label: "对话与 Agent", Icon: MessageSquare },
-      { id: "loom", label: "脉络", Icon: LoomGraphIcon },
+      { id: "loom", label: "Velo", Icon: VeloNavIcon },
       { id: "speech", label: "语音输入", Icon: Mic },
     ],
   },
@@ -193,7 +193,11 @@ export function SettingsModal({
                         onClick={() => handleNavigate(id)}
                       >
                         <span className="vl-settings-nav-icon">
-                          <Icon size={15} />
+                          {id === "loom" ? (
+                            <VeloNavIcon appearance={preferences.veloAppearance} size={15} />
+                          ) : (
+                            <Icon size={15} />
+                          )}
                         </span>
                         <span className="vl-settings-nav-label">{label}</span>
                       </button>

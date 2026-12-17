@@ -329,4 +329,7 @@
   .receipt {
     width: 100%;
   }
+  .avatarPickerPanel {
+    padding: var(--vl-space-3);
+  }
 }
