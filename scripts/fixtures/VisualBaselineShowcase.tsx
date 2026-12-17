@@ -8,6 +8,7 @@ import { DisclosureNotice } from "../../packages/ui/src/components/CoreRedaction
 import { LoomCoverageCard } from "../../packages/ui/src/components/LoomCoverageCard.js";
 import { OnboardingWizard } from "../../packages/ui/src/components/OnboardingWizard.js";
 import { SettingsModal } from "../../packages/ui/src/components/SettingsModal.js";
+import { VeloNavIcon } from "../../packages/ui/src/components/VeloNavIcon.js";
 import {
   Badge,
   Button,
@@ -73,7 +74,8 @@ function SceneShellAndChat() {
               <span className="vl-sidebar-nav-badge">3</span>
             </button>
             <button type="button" className="vl-sidebar-nav-item">
-              <span className="vl-sidebar-nav-label">智能体</span>
+              <VeloNavIcon size={16} strokeWidth={1.75} />
+              <span className="vl-sidebar-nav-label">Velo</span>
             </button>
             <button type="button" className="vl-sidebar-nav-item">
               <span className="vl-sidebar-nav-label">定时任务</span>

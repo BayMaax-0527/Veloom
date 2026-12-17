@@ -446,7 +446,7 @@ export function CommandPalette({
         action: {
           id: "instant-todo",
           label: `新建待办：${instant.payload}`,
-          subtitle: "回车添加到「智能体 · 未完成」",
+          subtitle: "回车添加到「Velo · 未完成」",
           keywords: "",
           icon: "todo",
           group: "即时动作",

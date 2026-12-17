@@ -197,6 +197,7 @@ export function App() {
               navTab={navTab}
               pendingTodoCount={loom.pendingTodoCount}
               loomRunningCycle={loom.loom2RunningCycle}
+              veloAppearance={prefs.preferences.veloAppearance}
               theme={prefs.theme}
               settingsOpen={settingsOpen}
               projects={projects}
@@ -338,6 +339,10 @@ export function App() {
                 defaultDomain={prefs.preferences.agent?.defaultTodoDomain ?? "work"}
                 enterKeyMode={prefs.preferences.enterKeyMode}
                 running={loom.loom2RunningCycle}
+                veloAppearance={prefs.preferences.veloAppearance}
+                onUpdateVeloAppearance={(patch) =>
+                  void prefs.handleUpdatePreferences({ veloAppearance: patch })
+                }
                 onRefresh={loom.refreshLoom2State}
                 onRun={loom.handleRunLoom2FastCycle}
                 onSettings={() => app.openSettings("loom", { loomTab: "sources" })}
