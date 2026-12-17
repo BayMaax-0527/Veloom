@@ -109,7 +109,6 @@ type ScopeProps = {
   onSettings: (tab?: "models" | "sources" | "manage" | "updates" | "records" | "plugins") => void;
   request?: number;
   buttonClassName: string;
-  labelClassName?: string;
 };
 
 const icons: Record<ScopeCategory, LucideIcon> = {

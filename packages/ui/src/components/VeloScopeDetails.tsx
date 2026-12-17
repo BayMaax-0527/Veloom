@@ -104,7 +104,7 @@ export function VeloSourceActions({
         </button>
         <button
           type="button"
-          aria-label={"清除 " + label + " 的脉络数据"}
+          aria-label={"清除 " + label + " 的 Velo 数据"}
           disabled={disabled}
           onClick={() => clear(item)}
         >

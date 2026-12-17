@@ -8,7 +8,7 @@ import type {
 } from "../../../shared/src/Types.js";
 import { flushAllAutoSaves } from "../components/AutoSaveRegistry.js";
 import { saveRightPane } from "../components/LoomEditorSaves.js";
-import type { LoomDocCategoryFilter } from "../components/LoomSidebarV2.js";
+import type { LoomDocCategoryFilter } from "../components/LoomRoleLabels.js";
 import type { LoomSubView } from "../components/LoomWorkbenchV2View.js";
 import type { MarkdownEditorMode } from "../components/MarkdownEditor.js";
 import type { PluginsNavView } from "../components/PluginsSidebar.js";

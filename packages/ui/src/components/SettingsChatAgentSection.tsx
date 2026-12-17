@@ -283,16 +283,16 @@ export function SettingsChatAgentSection({
           )}
           <div className="vl-settings-row">
             <div>
-              <div className="vl-setting-label">新对话默认开启「脉络」引用</div>
+              <div className="vl-setting-label">新对话默认开启「Velo」引用</div>
               <p>允许新对话按需查询已授权的记忆和工作进展。采集对话内容需另行授权。</p>
             </div>
             <Switch.Root
               className="switch-root"
-              aria-label="新对话默认开启脉络引用"
+              aria-label="新对话默认开启 Velo 引用"
               checked={Boolean(preferences.defaultLoomReferenceEnabled)}
               onCheckedChange={(checked) =>
                 void onUpdatePreferences({ defaultLoomReferenceEnabled: checked }).catch((error) =>
-                  onNotice?.(formatIpcError(error, "无法保存脉络引用偏好"))
+                  onNotice?.(formatIpcError(error, "无法保存 Velo 引用偏好"))
                 )
               }
             >

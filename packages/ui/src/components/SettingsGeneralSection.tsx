@@ -22,7 +22,7 @@ const SHORTCUT_CHEATSHEET = [
   { label: "Velo 对话小窗", keys: "⌥Space" },
   { label: "对话内搜索", keys: "⌘F" },
   { label: "打开应用设置", keys: "⌘," },
-  { label: "主导航快速切换", keys: "⌘1~6" },
+  { label: "主导航快速切换", keys: "⌘1~5" },
 ];
 
 export function SettingsGeneralSection({

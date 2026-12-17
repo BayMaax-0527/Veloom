@@ -368,10 +368,10 @@ test("D saved sources link one mailbox's inbox and sent. Pending edits gate clea
       )
     )
     .join("");
-  assert.equal(html.match(/清除 .*? 的脉络数据"/g)?.length, 4);
+  assert.equal(html.match(/清除 .*? 的 Velo 数据"/g)?.length, 4);
   assert.match(html, /收件箱和已发送/);
-  assert.equal(html.match(/清除 .*? 的脉络数据" disabled/g)?.length, 4);
-  assert.match(html, /清除 主邮箱 · a@sample.invalid 的脉络数据" disabled/);
+  assert.equal(html.match(/清除 .*? 的 Velo 数据" disabled/g)?.length, 4);
+  assert.match(html, /清除 主邮箱 · a@sample.invalid 的 Velo 数据" disabled/);
   const readers = renderToStaticMarkup(
     createElement(SettingsVeloReaders, {
       velo: { options, saving: false, save: async () => false, refresh: async () => {} },
@@ -433,7 +433,7 @@ test("D Velo scope flushes edits before sending clear to the host and preserves 
     });
   });
   const clear = renderChild(view[0]).find(
-    (node) => node.props["aria-label"] === "清除 主邮箱 · a@sample.invalid 的脉络数据"
+    (node) => node.props["aria-label"] === "清除 主邮箱 · a@sample.invalid 的 Velo 数据"
   )!.props.onClick!;
   const unsubscribe = registerAutoSaveFlush(async () => false, "loom");
   try {

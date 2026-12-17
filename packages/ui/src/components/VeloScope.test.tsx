@@ -97,7 +97,6 @@ function setup(overrides: Partial<CoreOptions> = {}, request = 1, coverage: Core
         run={run}
         onSettings={onSettings}
         buttonClassName=""
-        labelClassName=""
       />
     );
   }

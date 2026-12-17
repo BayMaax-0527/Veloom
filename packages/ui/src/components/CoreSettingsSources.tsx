@@ -240,7 +240,7 @@ function ConversationSources({ form, options, patch, actions }: SourceProps) {
     <>
       <CoreSettingsSection title="对话" icon={MessagesSquare}>
         <p className="lc-settings-hint">
-          仅列出开启了脉络引用的对话。只读取你输入的文字，排除模型回复和附件。
+          仅列出开启了 Velo 引用的对话。只读取你输入的文字，排除模型回复和附件。
         </p>
         <div className="lc-source-choice">
           <div className="lc-check">
@@ -252,7 +252,7 @@ function ConversationSources({ form, options, patch, actions }: SourceProps) {
               />
               <span>
                 自动纳入已授权项目的对话
-                <small>已授权项目内开启脉络引用的新旧对话自动生效，沿用项目归属</small>
+                <small>已授权项目内开启 Velo 引用的新旧对话自动生效，沿用项目归属</small>
               </span>
             </label>
           </div>

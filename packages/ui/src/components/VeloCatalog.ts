@@ -1,10 +1,4 @@
-import type {
-  VeloAvatarState,
-  VeloIconStyle,
-  VeloMouthStyle,
-  VeloPaletteId,
-  VeloSpeciesId,
-} from "@veloom/shared";
+import type { VeloIconStyle, VeloMouthStyle, VeloPaletteId, VeloSpeciesId } from "@veloom/shared";
 
 export interface VeloSpeciesMeta {
   id: VeloSpeciesId;
@@ -33,11 +27,6 @@ export interface VeloMouthMeta {
 
 export interface VeloIconStyleMeta {
   id: VeloIconStyle;
-  label: string;
-}
-
-export interface VeloStateMeta {
-  id: VeloAvatarState;
   label: string;
 }
 
@@ -152,12 +141,6 @@ export const VELO_ICON_STYLE_CATALOG: ReadonlyArray<VeloIconStyleMeta> = [
   { id: "eyes", label: "极简双眸" },
   { id: "smile", label: "浅弧微弯" },
   { id: "clean", label: "纯净剪影" },
-];
-
-export const VELO_STATE_CATALOG: ReadonlyArray<VeloStateMeta> = [
-  { id: "idle", label: "待机呼吸" },
-  { id: "thinking", label: "思考活跃" },
-  { id: "alert", label: "主动提醒" },
 ];
 
 const SPECIES_BY_ID = new Map<VeloSpeciesId, VeloSpeciesMeta>(

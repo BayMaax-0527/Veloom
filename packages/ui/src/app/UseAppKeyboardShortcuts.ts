@@ -2,9 +2,9 @@ import { useEffect } from "react";
 import type { ProjectRecord } from "../../../shared/src/Types.js";
 import type { AppNavTab } from "./AppTypes.js";
 
-const NAV_TABS: AppNavTab[] = ["chat", "loom", "space", "loom", "schedules", "plugins"];
+const NAV_TABS: AppNavTab[] = ["chat", "loom", "space", "schedules", "plugins"];
 
-/** Desktop keyboard shortcuts suite (Cmd/Ctrl + N, 1-6, \, Shift+F). */
+/** Desktop keyboard shortcuts suite (Cmd/Ctrl + N, 1-5, \, Shift+F). */
 export function useAppKeyboardShortcuts(opts: {
   navTab: AppNavTab;
   activeProject: ProjectRecord | null;
@@ -41,7 +41,7 @@ export function useAppKeyboardShortcuts(opts: {
       } else if (e.shiftKey && !e.altKey && key === "f") {
         e.preventDefault();
         openPaletteWith({ mode: activeProject ? "content" : "all" });
-      } else if (!e.shiftKey && !e.altKey && key >= "1" && key <= "6") {
+      } else if (!e.shiftKey && !e.altKey && key >= "1" && key <= "5") {
         const target = NAV_TABS[Number(key) - 1];
         if (target) {
           e.preventDefault();

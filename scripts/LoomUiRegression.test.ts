@@ -105,7 +105,9 @@ test("App shell has one agent entry, work filters, native previews and no legacy
   const proposal = readSrc("packages/ui/src/components/CoreProposalCard.tsx");
   const ipc = readSrc("apps/desktop/src/CoreLoomIpc.ts");
   const preload = readSrc("apps/desktop/src/Preload.ts");
-  const star = readSrc("packages/ui/src/components/LoomStarMapCanvas.tsx");
+  const star =
+    readSrc("packages/ui/src/components/LoomStarMapCanvas.tsx") +
+    readSrc("packages/ui/src/components/CoreEvidenceDialog.tsx");
   const sched = readSrc("packages/ui/src/components/ScheduleTaskEditor.tsx");
   assert.ok((loomSrc + coverageCard).includes("读取与处理范围") && loomSrc.includes("onProgress"));
   assert.ok(loomSrc.includes("onSearchQueryChange") && loomSrc.includes("更新脉络"));

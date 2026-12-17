@@ -161,7 +161,7 @@ export function ComposerContextBar({
               refAttachments.length > 0
                 ? `已选引用来源：${refAttachments.map((a) => a.name).join("、")}`
                 : projectName
-                  ? `从「${projectName}」选择要引用的文件或脉络文档`
+                  ? `从「${projectName}」选择要引用的文件或 Velo 资料`
                   : "选择引用来源"
             }
             disabled={isStreaming}
@@ -200,7 +200,7 @@ export function ComposerContextBar({
                     type="text"
                     value={refQuery}
                     onChange={(e) => setRefQuery(e.target.value)}
-                    placeholder="筛选空间文件或脉络文档…"
+                    placeholder="筛选空间文件或 Velo 资料…"
                     aria-label="筛选引用来源"
                   />
                   {refQuery && (
@@ -244,7 +244,7 @@ export function ComposerContextBar({
                     className={refCategory === "loom_note" ? "is-active" : undefined}
                     onClick={() => setRefCategory("loom_note")}
                   >
-                    脉络文档 ({allLoomCandidates.length})
+                    Velo 资料 ({allLoomCandidates.length})
                   </button>
                 </div>
               )}
@@ -252,14 +252,14 @@ export function ComposerContextBar({
               <div className="vl-ref-menu-list">
                 {filteredRefLoom.length === 0 && filteredRefFiles.length === 0 ? (
                   <div className="vl-ref-menu-empty">
-                    {refQuery.trim() ? "没有匹配的文件或脉络文档" : "当前空间暂无可引用的文件或脉络文档"}
+                    {refQuery.trim() ? "没有匹配的文件或 Velo 资料" : "当前空间暂无可引用的文件或 Velo 资料"}
                   </div>
                 ) : (
                   <>
                     {filteredRefLoom.length > 0 && (
                       <>
                         {refCategory === "all" && filteredRefFiles.length > 0 && (
-                          <div className="vl-ref-menu-group">脉络文档</div>
+                          <div className="vl-ref-menu-group">Velo 资料</div>
                         )}
                         {filteredRefLoom.map((opt) => {
                           const checked = isReferenceSelected(opt);
@@ -380,7 +380,7 @@ export function ComposerAutocompletePopover({
   const mentionSections = useMemo(() => {
     if (mode !== "at") return [];
     const order: Array<{ kind: MentionOption["kind"]; label: string }> = [
-      { kind: "loom_note", label: "脉络资料" },
+      { kind: "loom_note", label: "Velo 资料" },
       { kind: "rule", label: "规则" },
       { kind: "plugin", label: "插件与 MCP" },
       { kind: "conversation", label: "历史对话" },
@@ -455,7 +455,7 @@ export function ComposerAutocompletePopover({
               </React.Fragment>
             ))
           ) : (
-            <div className="composer-popover-empty">暂无匹配的脉络、规则、插件、对话或工作区文件</div>
+            <div className="composer-popover-empty">暂无匹配的 Velo、规则、插件、对话或工作区文件</div>
           )
         ) : slashSections.length > 0 ? (
           slashSections.map((section) => (

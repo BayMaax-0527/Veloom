@@ -237,7 +237,7 @@ it("changes the shortcut and background separately and rejects stale scope saves
 
 it("updates the new chat preference without editing read permissions", () => {
   const { update, configure } = setup("chat");
-  fireEvent.click(screen.getByLabelText("新对话默认开启脉络引用"));
+  fireEvent.click(screen.getByLabelText("新对话默认开启 Velo 引用"));
   expect(update).toHaveBeenCalledWith({ defaultLoomReferenceEnabled: true });
   expect(configure).not.toHaveBeenCalled();
 });

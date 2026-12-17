@@ -123,13 +123,12 @@ export function OnboardingWizard({
         if (wantsLoom) {
           if (!loaded) throw new Error("尚未读取当前选择，可以稍后设置");
           const firstEnable = !loaded.enabled;
-          let targetOptions = loaded;
-          if (!targetOptions.enabled) {
+          if (!loaded.enabled) {
             await veloom.loom2.core.setEnabled(true);
-            const refreshed = await veloom.loom2.core.overview();
-            targetOptions = refreshed.options;
-            if (current === generation.current) setLoaded(targetOptions);
           }
+          const refreshed = await veloom.loom2.core.overview();
+          const targetOptions = refreshed.options;
+          if (current === generation.current) setLoaded(targetOptions);
           if (targetOptions.scopeIssue) throw new Error("部分来源已变化，请在 Velo 视野中核对后再调整。");
           const { selection } = targetOptions;
           const includeWorkspace = Boolean(activeProject) && includeWorkspaceInLoom;

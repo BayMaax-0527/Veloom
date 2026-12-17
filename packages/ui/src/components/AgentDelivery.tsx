@@ -355,7 +355,14 @@ export function AgentDelivery({
       >
         <DialogContent className="lc" size="lg">
           <DialogHeader showClose={!busy}>
-            <DialogTitle>审阅{reviews.length > 1 ? "所选内容" : draft ? "回信" : "文件修订"}</DialogTitle>
+            <DialogTitle>
+              审阅
+              {reviews.length > 1
+                ? "所选内容"
+                : (reviews[0] ? reviews[0].view.kind === "draft" : draft)
+                  ? "回信"
+                  : "文件修订"}
+            </DialogTitle>
             <DialogDescription>每个动作单独记录结果，提交前可以撤销授权。</DialogDescription>
           </DialogHeader>
           <DialogBody>

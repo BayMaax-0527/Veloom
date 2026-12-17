@@ -258,7 +258,7 @@ export function UnifiedSidebar(props: UnifiedSidebarProps) {
           type="button"
           className="vl-sidebar-nav-item"
           aria-current={navTab === "schedules" ? "page" : undefined}
-          title="定时任务 (⌘5)"
+          title="定时任务 (⌘4)"
           onClick={() => onSelectNavTab("schedules")}
         >
           <Clock size={16} strokeWidth={1.75} />
@@ -269,7 +269,7 @@ export function UnifiedSidebar(props: UnifiedSidebarProps) {
           type="button"
           className="vl-sidebar-nav-item"
           aria-current={navTab === "plugins" ? "page" : undefined}
-          title="插件与技能市场 (⌘6)"
+          title="插件与技能市场 (⌘5)"
           onClick={() => onSelectNavTab("plugins")}
         >
           <Blocks size={16} strokeWidth={1.75} />

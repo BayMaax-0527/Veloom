@@ -18,8 +18,13 @@ export function formatAcceleratorLabel(accel: string | null | undefined): string
 
 function eventToElectronAccelerator(event: KeyboardEvent): string | null {
   const mods: string[] = [];
-  if (event.metaKey) mods.push("CommandOrControl");
-  else if (event.ctrlKey) mods.push("Control");
+  if (event.metaKey && event.ctrlKey) {
+    mods.push("Command", "Control");
+  } else if (event.metaKey) {
+    mods.push("CommandOrControl");
+  } else if (event.ctrlKey) {
+    mods.push("Control");
+  }
   if (event.altKey) mods.push("Alt");
   if (event.shiftKey) mods.push("Shift");
   if (mods.length === 0) return null;
