@@ -1,3 +1,4 @@
+import { DEFAULT_VELO_APPEARANCE } from "@veloom/shared";
 import { matterSelectionKey } from "../../../shared/src/MatterAttachment.js";
 import { isSensitiveMatter } from "../components/CoreOverview.js";
 import { libraryAttachment, matchesLibraryPin } from "../../../shared/src/LibraryAccess.js";
@@ -170,6 +171,7 @@ export const DEFAULT_PREFERENCES: AppPreferences = {
     monthlyLimitUsd: null,
     pauseBackgroundOnLimit: false,
   },
+  veloAppearance: { ...DEFAULT_VELO_APPEARANCE },
 };
 
 /** Drafts retain an ID only. Revoked titles and old raw references cannot survive an overview refresh. */

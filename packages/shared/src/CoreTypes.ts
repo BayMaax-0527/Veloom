@@ -499,6 +499,7 @@ export interface AppPreferences {
   budget?: UsageBudgetConfig;
   loomCadence?: LoomAutoCadenceConfig;
   speech?: import("./SpeechTypes.js").SpeechPreferences;
+  veloAppearance?: import("./VeloTypes.js").VeloAppearanceConfig;
   onboardingCompleted?: boolean;
 }
 
@@ -516,6 +517,7 @@ export type AppPreferencesPatch = Partial<
     | "budget"
     | "loomCadence"
     | "speech"
+    | "veloAppearance"
   >
 > & {
   notifications?: Partial<NotificationSettings>;
@@ -529,6 +531,7 @@ export type AppPreferencesPatch = Partial<
   budget?: Partial<UsageBudgetConfig>;
   loomCadence?: Partial<LoomAutoCadenceConfig>;
   speech?: Partial<import("./SpeechTypes.js").SpeechPreferences>;
+  veloAppearance?: Partial<import("./VeloTypes.js").VeloAppearanceConfig>;
 };
 
 export interface CliTestResult {

@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
+import { normalizeVeloAppearance } from "@veloom/shared";
 import { writeStateJson } from "../../shared/src/StateFiles.js";
 import type {
   ApiProviderProfile,
@@ -219,6 +220,9 @@ export function setAppPreferencesOp(
             injectLoomGlossary: patch.speech.injectLoomGlossary ?? current.speech?.injectLoomGlossary ?? true,
           }
         : current.speech,
+      veloAppearance: patch.veloAppearance
+        ? normalizeVeloAppearance(patch.veloAppearance, normalizeVeloAppearance(current.veloAppearance))
+        : current.veloAppearance,
       cliOverrides: nextCliOverrides,
     });
     const change = prepare?.(merged);
