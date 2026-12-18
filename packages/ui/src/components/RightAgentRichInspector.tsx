@@ -5,7 +5,7 @@ import type {
   LiteEventProposal,
   LiteTableView,
 } from "@veloom/shared/LoomLite";
-import { Calendar, Code2, Copy, FileSpreadsheet, FileText, GitBranch } from "lucide-react";
+import { Calendar, Code2, Copy, FileSpreadsheet, FileText, GitBranch, Mail } from "lucide-react";
 import { useState } from "react";
 import { injectSrcDocCsp } from "../../../shared/src/HtmlPreviewCsp.js";
 import type { AgentController } from "../app/UseProactiveAgent.js";
@@ -56,70 +56,77 @@ export function TableInspector({
     : table.rows;
 
   return (
-    <>
-      <div className={common.body}>
-        <div className={insp.objHead}>
-          <div className={insp.objTitleRow}>
+    <div className={insp.canvasScroll}>
+      <div className={insp.canvasInner}>
+        <article className={`${cardStyles.card} ${insp.paneCard}`} aria-label={table.title}>
+          <div className={cardStyles.head}>
             <span className={`${cardStyles.icon} ${cardStyles.toneSheet}`}>
               <FileSpreadsheet size={15} />
             </span>
-            <h2 className={insp.objTitle}>{table.title}</h2>
+            <div className={cardStyles.headMain}>
+              <h2 className={insp.cardTitleLg}>{table.title}</h2>
+              <div className={insp.propRow}>
+                <span className={`${cardStyles.tag} ${cardStyles.tagSuccess}`}>
+                  {table.columns.length} 列 × {table.totalRows ?? table.rows.length} 行
+                </span>
+                {table.sourceLabel && <span className={cardStyles.tag}>{table.sourceLabel}</span>}
+              </div>
+            </div>
           </div>
-          <div className={insp.propRow}>
-            <span className={`${cardStyles.tag} ${cardStyles.tagSuccess}`}>
-              {table.columns.length} 列 × {table.totalRows ?? table.rows.length} 行
-            </span>
-            {table.sourceLabel && <span className={cardStyles.tag}>{table.sourceLabel}</span>}
-          </div>
-        </div>
-        <Input
-          aria-label="筛选表格内容"
-          placeholder="筛选表格内容…"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-        />
-        <div className={cardStyles.tableWrap}>
-          <table className={cardStyles.table}>
-            <thead>
-              <tr>
-                {table.columns.map((col) => (
-                  <th key={col.key} className={col.align === "right" ? cardStyles.cellRight : undefined}>
-                    {col.label}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((row, idx) => (
-                <tr key={idx}>
-                  {table.columns.map((col) => (
-                    <td key={col.key} className={col.align === "right" ? cardStyles.cellRight : undefined}>
-                      {String(row[col.key] ?? "")}
-                    </td>
+          <div className={cardStyles.body}>
+            <Input
+              aria-label="筛选表格内容"
+              placeholder="筛选表格内容…"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+            />
+            <div className={cardStyles.tableWrap}>
+              <table className={cardStyles.table}>
+                <thead>
+                  <tr>
+                    {table.columns.map((col) => (
+                      <th key={col.key} className={col.align === "right" ? cardStyles.cellRight : undefined}>
+                        {col.label}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {rows.map((row, idx) => (
+                    <tr key={idx}>
+                      {table.columns.map((col) => (
+                        <td
+                          key={col.key}
+                          className={col.align === "right" ? cardStyles.cellRight : undefined}
+                        >
+                          {String(row[col.key] ?? "")}
+                        </td>
+                      ))}
+                    </tr>
                   ))}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-        {table.summary && <div className={common.meta}>{table.summary}</div>}
+                </tbody>
+              </table>
+            </div>
+            {table.summary && <div className={common.meta}>{table.summary}</div>}
+          </div>
+          <div className={cardStyles.foot}>
+            <div className={insp.cardFootBar}>
+              <div className={insp.footGroup}>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => void copyContent(tableToMarkdown(table), "已复制 Markdown 表格")}
+                >
+                  <Copy size={13} />
+                  复制表格
+                </Button>
+              </div>
+            </div>
+          </div>
+        </article>
         <RightAgentWorkEvidence agent={agent} card={card} originals={originals} stale={stale} />
       </div>
-      <div className={insp.splitFoot}>
-        <div className={insp.splitBar}>
-          <div className={insp.footGroup}>
-            <Button
-              size="sm"
-              variant="ghost"
-              onClick={() => void copyContent(tableToMarkdown(table), "已复制 Markdown 表格")}
-            >
-              <Copy size={13} />
-              复制表格
-            </Button>
-          </div>
-        </div>
-      </div>
-    </>
+    </div>
   );
 }
 
@@ -138,109 +145,182 @@ export function EventInspector({
 }) {
   const [preferSuggested, setPreferSuggested] = useState(false);
   const suggested = event.conflict?.suggestedSlot;
+  const rescheduleDraftText = suggested
+    ? `关于「${event.title}」：原时段（${clockFmt.format(event.startAt)}–${clockFmt.format(event.endAt)}）与「${event.conflict?.title ?? "已有日程"}」重叠，建议改期至 ${formatEventSpan(suggested.startAt, suggested.endAt)}，方便确认吗？`
+    : "";
+
+  const fillReschedulePrompt = () => {
+    if (!suggested) return;
+    agent.setMode("chat");
+    agent.edit(agent.chatKey, {
+      text: `请帮我起草改期回复，把「${event.title}」改到 ${formatEventSpan(suggested.startAt, suggested.endAt)}`,
+    });
+    document.getElementById("agent-input")?.focus();
+  };
 
   return (
-    <>
-      <div className={common.body}>
-        <div className={insp.objHead}>
-          <div className={insp.objTitleRow}>
-            <span className={`${cardStyles.icon} ${cardStyles.toneEvent}`}>
-              <Calendar size={15} />
-            </span>
-            <h2 className={insp.objTitle}>{event.title}</h2>
-          </div>
-          <div className={insp.propRow}>
-            {event.conflict ? (
-              <span className={`${cardStyles.tag} ${cardStyles.tagWarn}`}>
-                <span className={cardStyles.statusDot} />
-                {event.conflict.overlapMinutes
-                  ? `与 1 项日程重叠 ${event.conflict.overlapMinutes} 分钟`
-                  : "存在日程冲突"}
+    <div className={insp.canvasScroll}>
+      <div className={insp.canvasInner}>
+        <div className={`${insp.cardGrid}${preferSuggested && suggested ? ` ${insp.cardGridPair}` : ""}`}>
+          <article className={`${cardStyles.card} ${insp.paneCard}`} aria-label={event.title}>
+            <div className={cardStyles.head}>
+              <span className={`${cardStyles.icon} ${cardStyles.toneEvent}`}>
+                <Calendar size={15} />
               </span>
-            ) : (
-              <span className={`${cardStyles.tag} ${cardStyles.tagSuccess}`}>
-                <span className={cardStyles.statusDot} />
-                时段空闲
-              </span>
+              <div className={cardStyles.headMain}>
+                <h2 className={insp.cardTitleLg}>{event.title}</h2>
+                <div className={insp.propRow}>
+                  {event.conflict ? (
+                    <span className={`${cardStyles.tag} ${cardStyles.tagWarn}`}>
+                      <span className={cardStyles.statusDot} />
+                      {event.conflict.overlapMinutes
+                        ? `与 1 项日程重叠 ${event.conflict.overlapMinutes} 分钟`
+                        : "存在日程冲突"}
+                    </span>
+                  ) : (
+                    <span className={`${cardStyles.tag} ${cardStyles.tagSuccess}`}>
+                      <span className={cardStyles.statusDot} />
+                      时段空闲
+                    </span>
+                  )}
+                  {event.sourceLabel && <span className={cardStyles.tag}>{event.sourceLabel}</span>}
+                </div>
+              </div>
+            </div>
+
+            <div className={cardStyles.body}>
+              <div className={insp.calTimeline} role="group" aria-label="日程时段对照">
+                <div className={`${insp.calSlot}${event.conflict ? ` ${insp.calSlotConflict}` : ""}`}>
+                  <span className={insp.calSlotTime}>
+                    {clockFmt.format(event.startAt)}–{clockFmt.format(event.endAt)}
+                  </span>
+                  <div className={insp.calSlotMain}>
+                    <strong>{event.title}</strong>
+                    <small>
+                      {[event.location, event.organizer ? `${event.organizer} 发起` : ""]
+                        .filter(Boolean)
+                        .join(" · ") || formatEventSpan(event.startAt, event.endAt)}
+                    </small>
+                  </div>
+                  {!preferSuggested && (
+                    <span className={`${cardStyles.tag} ${cardStyles.tagWarn}`}>原时段</span>
+                  )}
+                </div>
+
+                {event.conflict && (
+                  <div className={insp.calSlot}>
+                    <span className={insp.calSlotTime}>
+                      {clockFmt.format(event.conflict.startAt)}–{clockFmt.format(event.conflict.endAt)}
+                    </span>
+                    <div className={insp.calSlotMain}>
+                      <strong>{event.conflict.title}</strong>
+                      <small>已有日程</small>
+                    </div>
+                  </div>
+                )}
+
+                {suggested && (
+                  <button
+                    type="button"
+                    className={`${insp.calSlot} ${insp.calSlotFree}`}
+                    aria-pressed={preferSuggested}
+                    onClick={() => setPreferSuggested((v) => !v)}
+                  >
+                    <span className={insp.calSlotTime}>
+                      {clockFmt.format(suggested.startAt)}–{clockFmt.format(suggested.endAt)}
+                    </span>
+                    <div className={insp.calSlotMain}>
+                      <strong>推荐改期时段</strong>
+                      <small>
+                        {preferSuggested
+                          ? "已选中此空闲时段，改期草稿卡已联动生成"
+                          : suggested.note || "点击选用该空闲时段"}
+                      </small>
+                    </div>
+                    <span className={`${cardStyles.tag} ${cardStyles.tagSuccess}`}>
+                      {preferSuggested ? "已选" : "空闲"}
+                    </span>
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {suggested && (
+              <div className={cardStyles.foot}>
+                <div className={insp.cardFootBar}>
+                  <div className={insp.footGroup} />
+                  <div className={insp.footGroup}>
+                    <Button
+                      size="sm"
+                      variant={preferSuggested ? "primary" : "secondary"}
+                      onClick={fillReschedulePrompt}
+                    >
+                      提议改至 {clockFmt.format(suggested.startAt)}
+                    </Button>
+                  </div>
+                </div>
+              </div>
             )}
-            {event.sourceLabel && <span className={cardStyles.tag}>{event.sourceLabel}</span>}
-          </div>
-        </div>
+          </article>
 
-        <div className={insp.calTimeline} role="group" aria-label="日程时段对照">
-          <div className={`${insp.calSlot}${event.conflict ? ` ${insp.calSlotConflict}` : ""}`}>
-            <span className={insp.calSlotTime}>
-              {clockFmt.format(event.startAt)}–{clockFmt.format(event.endAt)}
-            </span>
-            <div className={insp.calSlotMain}>
-              <strong>{event.title}</strong>
-              <small>
-                {[event.location, event.organizer ? `${event.organizer} 发起` : ""]
-                  .filter(Boolean)
-                  .join(" · ") || formatEventSpan(event.startAt, event.endAt)}
-              </small>
-            </div>
-            {!preferSuggested && <span className={`${cardStyles.tag} ${cardStyles.tagWarn}`}>原时段</span>}
-          </div>
-
-          {event.conflict && (
-            <div className={insp.calSlot}>
-              <span className={insp.calSlotTime}>
-                {clockFmt.format(event.conflict.startAt)}–{clockFmt.format(event.conflict.endAt)}
-              </span>
-              <div className={insp.calSlotMain}>
-                <strong>{event.conflict.title}</strong>
-                <small>已有日程</small>
-              </div>
-            </div>
-          )}
-
-          {suggested && (
-            <button
-              type="button"
-              className={`${insp.calSlot} ${insp.calSlotFree}`}
-              aria-pressed={preferSuggested}
-              onClick={() => setPreferSuggested((v) => !v)}
+          {preferSuggested && suggested && (
+            <article
+              className={`${cardStyles.card} ${insp.paneCard} ${insp.cardFocused} ${insp.cardSynced}`}
+              aria-label="改期建议草稿"
             >
-              <span className={insp.calSlotTime}>
-                {clockFmt.format(suggested.startAt)}–{clockFmt.format(suggested.endAt)}
-              </span>
-              <div className={insp.calSlotMain}>
-                <strong>推荐改期时段</strong>
-                <small>{suggested.note || "点击选用该空闲时段"}</small>
+              <div className={cardStyles.head}>
+                <span className={`${cardStyles.icon} ${cardStyles.toneComm}`}>
+                  <Mail size={15} />
+                </span>
+                <div className={cardStyles.headMain}>
+                  <div className={insp.cardTitle}>改期建议消息草稿</div>
+                  <div className={cardStyles.metaRow}>
+                    <span className={`${cardStyles.tag} ${cardStyles.tagAccent}`}>
+                      <span className={cardStyles.statusDot} />随 {clockFmt.format(suggested.startAt)}{" "}
+                      时段自动编排
+                    </span>
+                  </div>
+                </div>
               </div>
-              <span className={`${cardStyles.tag} ${cardStyles.tagSuccess}`}>
-                {preferSuggested ? "已选" : "空闲"}
-              </span>
-            </button>
+              <div className={cardStyles.body}>
+                <dl className={cardStyles.kvBox}>
+                  {event.organizer && (
+                    <>
+                      <dt>发起人</dt>
+                      <dd>{event.organizer}</dd>
+                    </>
+                  )}
+                  <dt>建议时段</dt>
+                  <dd>{formatEventSpan(suggested.startAt, suggested.endAt)}</dd>
+                </dl>
+                <div className={insp.draftCopy}>{rescheduleDraftText}</div>
+              </div>
+              <div className={cardStyles.foot}>
+                <div className={insp.cardFootBar}>
+                  <div className={insp.footGroup}>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => void copyContent(rescheduleDraftText, "已复制改期建议")}
+                    >
+                      <Copy size={13} />
+                      复制消息
+                    </Button>
+                  </div>
+                  <div className={insp.footGroup}>
+                    <Button size="sm" variant="primary" onClick={fillReschedulePrompt}>
+                      在对话中起草回复
+                    </Button>
+                  </div>
+                </div>
+              </div>
+            </article>
           )}
         </div>
 
         <RightAgentWorkEvidence agent={agent} card={card} originals={originals} stale={stale} />
       </div>
-      <div className={insp.splitFoot}>
-        <div className={insp.splitBar}>
-          <div className={insp.footGroup} />
-          <div className={insp.footGroup}>
-            {suggested && (
-              <Button
-                size="sm"
-                variant={preferSuggested ? "primary" : "secondary"}
-                onClick={() => {
-                  agent.setMode("chat");
-                  agent.edit(agent.chatKey, {
-                    text: `请帮我起草改期回复，把「${event.title}」改到 ${formatEventSpan(suggested.startAt, suggested.endAt)}`,
-                  });
-                  document.getElementById("agent-input")?.focus();
-                }}
-              >
-                提议改至 {clockFmt.format(suggested.startAt)}
-              </Button>
-            )}
-          </div>
-        </div>
-      </div>
-    </>
+    </div>
   );
 }
 
@@ -267,112 +347,118 @@ export function ArtifactInspector({
   const safeHtml = isHtml && artifact.content ? injectSrcDocCsp(artifact.content) : undefined;
 
   return (
-    <>
-      <div className={common.body}>
-        <div className={insp.objHead}>
-          <div className={insp.objTitleRow}>
+    <div className={insp.canvasScroll}>
+      <div className={insp.canvasInner}>
+        <article className={`${cardStyles.card} ${insp.paneCard}`} aria-label={artifact.title}>
+          <div className={cardStyles.head}>
             <span className={`${cardStyles.icon} ${iconTone}`}>
               <Icon size={15} />
             </span>
-            <h2 className={insp.objTitle}>{artifact.title}</h2>
-          </div>
-          <div className={insp.propRow}>
-            <span
-              className={`${cardStyles.tag} ${
-                isMap ? cardStyles.tagTeal : isHtml ? cardStyles.tagPurple : ""
-              }`}
-            >
-              {isMap ? "思维导图" : isHtml ? "HTML 交互视图" : "Markdown 文档"}
-            </span>
-            {isHtml && (
-              <span className={`${cardStyles.tag} ${cardStyles.tagSuccess}`}>
-                <span className={cardStyles.statusDot} />
-                CSP 沙箱隔离
-              </span>
-            )}
-            {artifact.meta && <span className={cardStyles.tag}>{artifact.meta}</span>}
-          </div>
-        </div>
-
-        {isHtml && artifact.content && (
-          <div className={insp.subSeg} role="tablist" aria-label="HTML 视图模式">
-            <button
-              type="button"
-              role="tab"
-              aria-selected={htmlMode === "preview"}
-              className={insp.subSegBtn}
-              onClick={() => setHtmlMode("preview")}
-            >
-              <span>实时预览</span>
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={htmlMode === "code"}
-              className={insp.subSegBtn}
-              onClick={() => setHtmlMode("code")}
-            >
-              <span>查看源码</span>
-            </button>
-          </div>
-        )}
-
-        {isHtml && safeHtml ? (
-          htmlMode === "preview" ? (
-            <iframe
-              title={artifact.title}
-              sandbox="allow-scripts"
-              srcDoc={safeHtml}
-              className={insp.sandboxFrame}
-            />
-          ) : (
-            <pre className={insp.codeBlock}>{artifact.content}</pre>
-          )
-        ) : isMap && artifact.branches?.length ? (
-          <div className={cardStyles.mapPreview}>
-            {artifact.branches.map((b, idx) => (
-              <div key={idx} className={cardStyles.mapBranch}>
-                <span>{b.title}</span>
-                {typeof b.count === "number" && <small>{b.count} 节点</small>}
+            <div className={cardStyles.headMain}>
+              <h2 className={insp.cardTitleLg}>{artifact.title}</h2>
+              <div className={insp.propRow}>
+                <span
+                  className={`${cardStyles.tag} ${
+                    isMap ? cardStyles.tagTeal : isHtml ? cardStyles.tagPurple : ""
+                  }`}
+                >
+                  {isMap ? "思维导图" : isHtml ? "HTML 交互视图" : "Markdown 文档"}
+                </span>
+                {isHtml && (
+                  <span className={`${cardStyles.tag} ${cardStyles.tagSuccess}`}>
+                    <span className={cardStyles.statusDot} />
+                    CSP 沙箱隔离
+                  </span>
+                )}
+                {artifact.meta && <span className={cardStyles.tag}>{artifact.meta}</span>}
               </div>
-            ))}
+            </div>
+            {isHtml && artifact.content && (
+              <div className={insp.deckPills} role="tablist" aria-label="HTML 视图模式">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={htmlMode === "preview"}
+                  className={insp.deckPill}
+                  onClick={() => setHtmlMode("preview")}
+                >
+                  <span>实时预览</span>
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={htmlMode === "code"}
+                  className={insp.deckPill}
+                  onClick={() => setHtmlMode("code")}
+                >
+                  <span>查看源码</span>
+                </button>
+              </div>
+            )}
           </div>
-        ) : artifact.content ? (
-          <MarkdownView passive content={artifact.content} />
-        ) : (
-          artifact.summary && <div className={common.copy}>{artifact.summary}</div>
-        )}
+
+          <div className={cardStyles.body}>
+            {isHtml && safeHtml ? (
+              htmlMode === "preview" ? (
+                <iframe
+                  title={artifact.title}
+                  sandbox="allow-scripts"
+                  srcDoc={safeHtml}
+                  className={insp.sandboxFrame}
+                />
+              ) : (
+                <pre className={insp.codeBlock}>{artifact.content}</pre>
+              )
+            ) : isMap && artifact.branches?.length ? (
+              <div className={cardStyles.mapPreview}>
+                {artifact.branches.map((b, idx) => (
+                  <div key={idx} className={cardStyles.mapBranch}>
+                    <span>{b.title}</span>
+                    {typeof b.count === "number" && <small>{b.count} 节点</small>}
+                  </div>
+                ))}
+              </div>
+            ) : artifact.content ? (
+              <MarkdownView passive content={artifact.content} />
+            ) : (
+              artifact.summary && <div className={insp.draftCopy}>{artifact.summary}</div>
+            )}
+          </div>
+
+          {(artifact.content || artifact.summary || (artifact.filePath && onOpenFile)) && (
+            <div className={cardStyles.foot}>
+              <div className={insp.cardFootBar}>
+                <div className={insp.footGroup}>
+                  {(artifact.content || artifact.summary) && (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() =>
+                        void copyContent(
+                          artifact.content || artifact.summary || artifact.title,
+                          isHtml ? "已复制 HTML 源码" : "已复制内容"
+                        )
+                      }
+                    >
+                      <Copy size={13} />
+                      {isHtml ? "复制源码" : "复制内容"}
+                    </Button>
+                  )}
+                </div>
+                <div className={insp.footGroup}>
+                  {artifact.filePath && onOpenFile && (
+                    <Button size="sm" variant="primary" onClick={() => onOpenFile(artifact.filePath!)}>
+                      在工作台打开
+                    </Button>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
+        </article>
 
         <RightAgentWorkEvidence agent={agent} card={card} originals={originals} stale={stale} />
       </div>
-      <div className={insp.splitFoot}>
-        <div className={insp.splitBar}>
-          <div className={insp.footGroup}>
-            {(artifact.content || artifact.summary) && (
-              <Button
-                size="sm"
-                variant="ghost"
-                onClick={() =>
-                  void copyContent(
-                    artifact.content || artifact.summary || artifact.title,
-                    isHtml ? "已复制 HTML 源码" : "已复制内容"
-                  )
-                }
-              >
-                <Copy size={13} />
-                {isHtml ? "复制源码" : "复制内容"}
-              </Button>
-            )}
-          </div>
-          <div className={insp.footGroup}>
-            {artifact.filePath && onOpenFile && (
-              <Button size="sm" variant="secondary" onClick={() => onOpenFile(artifact.filePath!)}>
-                在工作台打开
-              </Button>
-            )}
-          </div>
-        </div>
-      </div>
-    </>
+    </div>
   );
 }
