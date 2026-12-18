@@ -797,7 +797,7 @@ export function registerPluginsIpc(rt: MainRuntime): void {
               if (!npmRes.ok) cliInstallError = npmRes.error;
             }
           } else if (spec.pluginId === LIBREOFFICE_PLUGIN_ID) {
-            const loRes = await installOfficialLibreOfficeCli(searchDirs);
+            const loRes = await installOfficialLibreOfficeCli(searchDirs, electronFetch);
             if (!loRes.ok) cliInstallError = loRes.error;
           }
           await rt.loomCore?.sourceChanged?.("plugin");

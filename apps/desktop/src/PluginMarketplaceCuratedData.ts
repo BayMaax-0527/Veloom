@@ -779,7 +779,7 @@ export const CURATED_OPEN_MCP_CATALOG: ReadonlyArray<CuratedPluginSeed> = [
     capabilities: ["cli", "skill"],
     capabilityLabels: ["官方 CLI", "版式渲染", "MPL-2.0"],
     brandColor: "#18A303",
-    logoUrl: "https://github.com/LibreOffice.png?size=128",
+    logoUrl: "https://cdn.simpleicons.org/libreoffice/18A303",
     logoFallbacks: [
       "https://www.libreoffice.org/favicon.ico",
       "https://www.google.com/s2/favicons?domain=libreoffice.org&sz=128",

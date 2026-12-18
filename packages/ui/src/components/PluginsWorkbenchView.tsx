@@ -304,9 +304,6 @@ export function PluginsWorkbenchView({
         showNotice(`安装「${item.displayName}」失败：${res.error || "未知错误"}`, "error");
         return;
       }
-      await onReloadExtensions();
-      await onRefreshCatalog(item.sourceKind === "codex" || item.sourceKind === "antigravity");
-
       const nextKey = res.installedMcpId
         ? `mcp:${res.installedMcpId}`
         : res.installedPluginId
@@ -315,14 +312,13 @@ export function PluginsWorkbenchView({
             ? `ext:${item.id}`
             : item.id;
 
-      if (
-        res.authProbe &&
-        mounted.current &&
-        !currentAuthProbes.current[nextKey] &&
-        !authRequests.current.has(nextKey)
-      ) {
+      // Publish the installer's authoritative authProbe BEFORE reloading extensions so
+      // mounting the installed detail view doesn't race and overwrite cliInstallError details.
+      if (res.authProbe && mounted.current) {
         onUpdateAuthProbe({ ...res.authProbe, pluginKey: nextKey }, null);
       }
+      await onReloadExtensions();
+      await onRefreshCatalog(item.sourceKind === "codex" || item.sourceKind === "antigravity");
       if (
         mounted.current &&
         latestView.current === from &&

@@ -1,8 +1,14 @@
 import { execFile } from "node:child_process";
-import { access } from "node:fs/promises";
-import { homedir } from "node:os";
+import { createHash } from "node:crypto";
+import { createWriteStream } from "node:fs";
+import { access, mkdir, mkdtemp, rename } from "node:fs/promises";
+import { homedir, tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
+import { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
+import type { ReadableStream as WebReadableStream } from "node:stream/web";
 import { promisify } from "node:util";
+import { moveToSystemTrash } from "../../../packages/shared/src/SafeTrash.js";
 import type { PluginManifest } from "../../../packages/shared/src/Types.js";
 import { findSofficeBinary, resetSofficeBinaryCache, setCustomSofficeBinaryPath } from "./OfficePreview.js";
 
@@ -10,6 +16,7 @@ const execFileAsync = promisify(execFile);
 
 export const LIBREOFFICE_PLUGIN_ID = "veloom.tool.libreoffice";
 export const LIBREOFFICE_DOWNLOAD_URL = "https://www.libreoffice.org/download/download-libreoffice/";
+const LIBREOFFICE_STABLE_INDEX_URL = "https://download.documentfoundation.org/libreoffice/stable/";
 
 export function getLibreOfficeSearchDirs(): string[] {
   if (process.platform === "win32") {
@@ -42,13 +49,59 @@ export function getLibreOfficeInstallPreview(): string {
   if (process.platform === "linux") {
     return "sudo apt install libreoffice";
   }
-  return "brew install --cask libreoffice";
+  return "brew update && brew install --cask libreoffice";
 }
 
 export function syncLibreOfficePluginPreference(plugin: PluginManifest | undefined): void {
   const custom = plugin?.enabled ? plugin.settings?.cliCommand?.trim() : "";
   setCustomSofficeBinaryPath(custom && custom !== "soffice" ? custom : null);
   resetSofficeBinaryCache();
+}
+
+function compareSemverTuple(a: string, b: string): number {
+  const pa = a.split(".").map((n) => Number(n));
+  const pb = b.split(".").map((n) => Number(n));
+  const len = Math.max(pa.length, pb.length);
+  for (let i = 0; i < len; i += 1) {
+    const diff = (pa[i] ?? 0) - (pb[i] ?? 0);
+    if (diff !== 0) return diff;
+  }
+  return 0;
+}
+
+export function parseLatestLibreOfficeVersion(indexHtml: string): string | null {
+  const versions = Array.from(
+    new Set(Array.from(indexHtml.matchAll(/(?:href=["'])?(\d+\.\d+\.\d+)\//g), (m) => m[1]!).filter(Boolean))
+  );
+  if (!versions.length) return null;
+  versions.sort(compareSemverTuple);
+  return versions[versions.length - 1] ?? null;
+}
+
+export function parseLibreOfficeSha256File(shaText: string): string | null {
+  const match = /\b([0-9a-f]{64})\b/i.exec(shaText);
+  return match ? match[1]!.toLowerCase() : null;
+}
+
+export async function resolveLatestLibreOfficeMacRelease(
+  fetchImpl: typeof fetch = fetch,
+  arch: NodeJS.Architecture = process.arch
+): Promise<{ version: string; dmgUrl: string; sha256Url: string; fileName: string }> {
+  const indexRes = await fetchImpl(LIBREOFFICE_STABLE_INDEX_URL, {
+    redirect: "follow",
+    signal: AbortSignal.timeout(20_000),
+  });
+  if (!indexRes.ok) {
+    throw new Error(`无法获取 LibreOffice 官方版本列表（HTTP ${indexRes.status}）`);
+  }
+  const version = parseLatestLibreOfficeVersion(await indexRes.text());
+  if (!version) {
+    throw new Error("未能从官方目录解析 LibreOffice 最新稳定版本号");
+  }
+  const macArch = arch === "arm64" ? "aarch64" : "x86_64";
+  const fileName = `LibreOffice_${version}_MacOS_${macArch}.dmg`;
+  const baseUrl = `${LIBREOFFICE_STABLE_INDEX_URL}${version}/mac/${macArch}/${fileName}`;
+  return { version, dmgUrl: baseUrl, sha256Url: `${baseUrl}.sha256`, fileName };
 }
 
 async function resolveExecutable(candidates: string[]): Promise<string | null> {
@@ -63,6 +116,78 @@ async function resolveExecutable(candidates: string[]): Promise<string | null> {
   return null;
 }
 
+async function installOfficialMacDmg(fetchImpl: typeof fetch): Promise<string> {
+  const release = await resolveLatestLibreOfficeMacRelease(fetchImpl);
+  const shaRes = await fetchImpl(release.sha256Url, {
+    redirect: "follow",
+    signal: AbortSignal.timeout(20_000),
+  });
+  if (!shaRes.ok) {
+    throw new Error(`无法获取官方校验文件（HTTP ${shaRes.status}）`);
+  }
+  const expectedSha = parseLibreOfficeSha256File(await shaRes.text());
+  if (!expectedSha) {
+    throw new Error("官方 SHA-256 校验文件格式无效");
+  }
+
+  const workDir = await mkdtemp(join(tmpdir(), "veloom-lo-install-"));
+  const dmgPath = join(workDir, release.fileName);
+  const mountDir = join(workDir, "mnt");
+  let mounted = false;
+
+  try {
+    const dmgRes = await fetchImpl(release.dmgUrl, {
+      redirect: "follow",
+      signal: AbortSignal.timeout(480_000),
+    });
+    if (!dmgRes.ok || !dmgRes.body) {
+      throw new Error(`官方安装包下载失败（HTTP ${dmgRes.status}）`);
+    }
+
+    const hash = createHash("sha256");
+    const reader = Readable.fromWeb(dmgRes.body as unknown as WebReadableStream<Uint8Array>);
+    reader.on("data", (chunk: Buffer) => hash.update(chunk));
+    await pipeline(reader, createWriteStream(dmgPath));
+
+    const actualSha = hash.digest("hex").toLowerCase();
+    if (actualSha !== expectedSha) {
+      throw new Error("官方安装包 SHA-256 校验不匹配，已中止安装");
+    }
+
+    await mkdir(mountDir, { recursive: true });
+    await execFileAsync(
+      "/usr/bin/hdiutil",
+      ["attach", "-nobrowse", "-readonly", "-mountpoint", mountDir, dmgPath],
+      { timeout: 60_000 }
+    );
+    mounted = true;
+
+    const sourceApp = join(mountDir, "LibreOffice.app");
+    await access(join(sourceApp, "Contents", "MacOS", "soffice"));
+
+    const userAppsDir = join(homedir(), "Applications");
+    await mkdir(userAppsDir, { recursive: true });
+    const stageApp = join(userAppsDir, `.LibreOffice-${Date.now()}.app`);
+    const targetApp = join(userAppsDir, "LibreOffice.app");
+
+    await execFileAsync("/usr/bin/ditto", [sourceApp, stageApp], { timeout: 180_000 });
+    await moveToSystemTrash(targetApp).catch(() => {});
+    await rename(stageApp, targetApp);
+
+    const installedSoffice = join(targetApp, "Contents", "MacOS", "soffice");
+    await access(installedSoffice);
+    resetSofficeBinaryCache();
+    return installedSoffice;
+  } finally {
+    if (mounted) {
+      await execFileAsync("/usr/bin/hdiutil", ["detach", mountDir, "-force"], { timeout: 30_000 }).catch(
+        () => {}
+      );
+    }
+    await moveToSystemTrash(workDir).catch(() => {});
+  }
+}
+
 export interface LibreOfficeInstallResult {
   ok: boolean;
   alreadyInstalled?: boolean;
@@ -72,11 +197,15 @@ export interface LibreOfficeInstallResult {
 }
 
 /**
- * Installs unmodified official LibreOffice through the host OS package manager
- * (Homebrew Cask on macOS, winget on Windows) without redistributing any binaries.
+ * Installs unmodified official LibreOffice (MPL-2.0, The Document Foundation)
+ * without redistributing any binaries:
+ * - macOS: downloads latest official DMG + verifies official SHA-256 into ~/Applications/LibreOffice.app
+ *   (zero Homebrew/sudo dependency, immune to stale Homebrew cask cache), falling back to fresh `brew update && brew install --cask libreoffice`.
+ * - Windows: invokes official `winget install --id TheDocumentFoundation.LibreOffice --exact`.
  */
 export async function installOfficialLibreOfficeCli(
-  extraSearchDirs: string[] = []
+  extraSearchDirs: string[] = [],
+  fetchImpl: typeof fetch = fetch
 ): Promise<LibreOfficeInstallResult> {
   const existing = await findSofficeBinary(true);
   if (existing) {
@@ -95,34 +224,41 @@ export async function installOfficialLibreOfficeCli(
   const env: NodeJS.ProcessEnv = { ...process.env, PATH: pathEnv };
 
   if (process.platform === "darwin") {
-    const brew = await resolveExecutable(["/opt/homebrew/bin/brew", "/usr/local/bin/brew"]);
-    if (!brew) {
-      return {
-        ok: false,
-        fallbackUrl: LIBREOFFICE_DOWNLOAD_URL,
-        error: `未检测到 Homebrew，请从官方页面下载安装（${LIBREOFFICE_DOWNLOAD_URL}），或先安装 Homebrew 后执行 brew install --cask libreoffice`,
-      };
-    }
+    let dmgError = "";
     try {
-      await execFileAsync(brew, ["install", "--cask", "libreoffice"], {
-        env,
-        timeout: 600_000,
-        maxBuffer: 8 * 1024 * 1024,
-      });
+      const cliPath = await installOfficialMacDmg(fetchImpl);
+      return { ok: true, cliPath };
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      return {
-        ok: false,
-        fallbackUrl: LIBREOFFICE_DOWNLOAD_URL,
-        error: `Homebrew 安装未完成（${msg.slice(0, 180)}），也可从官网直接下载安装包：${LIBREOFFICE_DOWNLOAD_URL}`,
-      };
+      dmgError = err instanceof Error ? err.message : String(err);
     }
-    const installedPath = await findSofficeBinary(true);
-    if (installedPath) return { ok: true, cliPath: installedPath };
+
+    // Secondary fallback via Homebrew with stale auto-update lock cleared
+    const brew = await resolveExecutable(["/opt/homebrew/bin/brew", "/usr/local/bin/brew"]);
+    if (brew) {
+      const brewEnv: NodeJS.ProcessEnv = { ...env };
+      delete brewEnv.HOMEBREW_NO_AUTO_UPDATE;
+      try {
+        await execFileAsync(brew, ["update", "--quiet"], {
+          env: brewEnv,
+          timeout: 120_000,
+          maxBuffer: 8 * 1024 * 1024,
+        }).catch(() => {});
+        await execFileAsync(brew, ["install", "--cask", "libreoffice"], {
+          env: brewEnv,
+          timeout: 600_000,
+          maxBuffer: 8 * 1024 * 1024,
+        });
+        const installedPath = await findSofficeBinary(true);
+        if (installedPath) return { ok: true, cliPath: installedPath };
+      } catch {
+        // report primary error with official download fallback
+      }
+    }
+
     return {
       ok: false,
       fallbackUrl: LIBREOFFICE_DOWNLOAD_URL,
-      error: "已完成包管理器执行但未探测到 soffice，请检查 /Applications/LibreOffice.app 并点击重新检测",
+      error: `官方安装包自动安装未完成（${dmgError.slice(0, 140)}），请前往官网下载安装（${LIBREOFFICE_DOWNLOAD_URL}）或执行 brew update && brew install --cask libreoffice`,
     };
   }
 
