@@ -116,6 +116,7 @@
     background: none;
     height: var(--vl-control-lg);
     border-radius: var(--vl-radius-pill);
+    corner-shape: round;
     font-size: var(--vl-text-xs);
     padding: 0 8px;
     cursor: pointer;
@@ -173,6 +174,7 @@
     width: var(--vl-control-lg);
     padding: 0;
     border-radius: 50%;
+    corner-shape: round;
     background: var(
       --velo-send-bg,
       color-mix(in srgb, var(--vl-velo-sky-shadow) 95%, var(--vl-velo-sky-eye))
@@ -206,6 +208,16 @@
   .context {
     justify-content: space-between;
     padding: 2px 6px;
+  }
+  .context > span,
+  .focusLabel {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .context > .scope {
+    max-width: 100%;
+    background: var(--vl-subtle);
   }
   .files > button,
   .file {

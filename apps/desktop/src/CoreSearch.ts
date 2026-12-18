@@ -139,7 +139,7 @@ export function searchCore(state: CoreState, query: string): GlobalSearchItem[] 
       id: "todo:" + a.actionId,
       kind: "todo",
       title: safeCaption(a.title, "敏感待办"),
-      subtitle: "决策待办" + status + " · " + domain + " · " + (masked ? "可能含敏感信息" : detail),
+      subtitle: "待办事项" + status + " · " + domain + " · " + (masked ? "可能含敏感信息" : detail),
       targetId: a.actionId,
       domainScope: a.domainScope,
     });

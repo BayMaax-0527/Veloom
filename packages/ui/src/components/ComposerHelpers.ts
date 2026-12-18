@@ -13,7 +13,6 @@ import type {
   SkillInfo,
 } from "../../../shared/src/Types.js";
 
-export const MAX_IMAGES_PER_MESSAGE = 10;
 export const MAX_IMAGE_BYTES = 15 * 1024 * 1024;
 
 /** A bare matter ID is context only. Clearing its instructions must disable send and queue. */
@@ -467,33 +466,22 @@ export function mergePromptAttachments(
   incoming: PromptAttachment[],
   warnings: string[] = []
 ): { added: PromptAttachment[]; nextAttachments: PromptAttachment[]; warning: string | null } {
-  const existingImages = current.filter((a) => a.kind === "image").length;
-  let nextImages = existingImages;
   const existingKeys = new Set(current.filter((a) => a.kind !== "image").map((a) => attachmentDedupKey(a)));
 
   const added: PromptAttachment[] = [];
-  const extraWarnings = [...warnings];
-
   for (const att of incoming) {
-    if (att.kind === "image") {
-      if (nextImages >= MAX_IMAGES_PER_MESSAGE) {
-        extraWarnings.push(`一条消息最多添加 ${MAX_IMAGES_PER_MESSAGE} 张图片`);
-        continue;
-      }
-      nextImages += 1;
-      added.push(att);
-    } else {
+    if (att.kind !== "image") {
       const key = attachmentDedupKey(att);
       if (existingKeys.has(key)) continue;
       existingKeys.add(key);
-      added.push(att);
     }
+    added.push(att);
   }
 
   return {
     added,
     nextAttachments: added.length > 0 ? [...current, ...added] : current,
-    warning: extraWarnings.length > 0 ? extraWarnings[0] : null,
+    warning: warnings[0] ?? null,
   };
 }
 

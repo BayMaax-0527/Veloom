@@ -49,7 +49,11 @@ function publicEntry(e: Entry): DeliveryReceipt {
     expiresAt,
     updatedAt,
     ...(proof ? { proof } : {}),
-    detail: status === "verified" && e.plugin ? "已取得插件服务回执。" : detail[status],
+    ...(e.plugin && (status === "accepted" || status === "unknown") ? { readback: "manual" as const } : {}),
+    detail:
+      e.plugin && (status === "accepted" || status === "verified")
+        ? "已取得插件响应，未核实最终送达。请在目标平台核对，不会自动重发。"
+        : detail[status],
   };
 }
 
@@ -230,7 +234,7 @@ export class ActionJournal {
         check(!window.onlyIfPending || m.pendingSubject, "无法核实等待对象或条件");
         check(m.seal === command.seal && /^[a-f0-9]{64}$/.test(command.route), "预览内容或执行目标已变化");
         check(this.pending().length < 64, "请先核对未执行的预约");
-        const sources = Array.from(new Set(m.refs.map((r) => r.source)));
+        const sources = Array.from(new Set([m.source, ...m.refs.map((r) => r.source)]));
         const sent = m.mail?.sentSource ?? m.standaloneMail?.sentSource;
         if (sent && !sources.includes(sent)) sources.push(sent);
         return this.set(
@@ -294,8 +298,10 @@ export class ActionJournal {
             command.result &&
             /^[a-f0-9]{64}$/.test(command.result)
           ) {
-            e.output = command.result;
-            return this.set(e, "verified");
+            // A plugin response proves acceptance only. Keep the reviewed output
+            // for replay prevention even if the returned identifier changes.
+            e.proof = hash("plugin-accepted", e.ticket, e.output, e.route, command.result);
+            return this.set(e, "accepted");
           }
           if (command.result !== e.output) return this.set(e, "unknown");
           if (command.status === "accepted" && e.kind === "draft") return this.set(e, "accepted");

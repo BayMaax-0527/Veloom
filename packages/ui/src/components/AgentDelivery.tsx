@@ -34,6 +34,11 @@ function title(p: Product) {
   return "bodyText" in p ? p.recipient || p.subject : p.title || "文件修订";
 }
 function allowed(c: LiteCardView, p: Product, records: DeliveryReceipt[]) {
+  if (
+    "bodyText" in p &&
+    (p.deliveryAvailable === false || (!p.sourceRef && (!p.deliveryAvailable || !p.recipient?.trim())))
+  )
+    return false;
   if ("intent" in p) {
     if (!p.verified) return false;
     if (
@@ -59,6 +64,7 @@ export function useDeliveryHistory(signal: number, refresh: () => Promise<void>,
   const [failed, setFailed] = useState(false);
   const key = [signal, retry, cardId].join(":");
   useEffect(() => {
+    if (signal < 0) return;
     let active = true;
     void core
       .deliveryList()
@@ -77,7 +83,7 @@ export function useDeliveryHistory(signal: number, refresh: () => Promise<void>,
     return () => {
       active = false;
     };
-  }, [core, key, cardId]);
+  }, [core, key, cardId, signal]);
   function reload() {
     setSnapshot(undefined);
     setRetry((n) => n + 1);
@@ -115,10 +121,14 @@ function Receipt({ r, reload, label }: { r: DeliveryReceipt; reload: () => void;
           {error}
         </p>
       )}
-      {needsAttention(r) && (
-        <Button size="sm" disabled={pending} onClick={() => void check()}>
-          {canVerify(r.status) ? "核对结果" : r.status === "attempting" ? "尝试撤销" : "撤销预约"}
-        </Button>
+      {r.readback === "manual" ? (
+        <span>请在原服务核对结果</span>
+      ) : (
+        needsAttention(r) && (
+          <Button size="sm" disabled={pending} onClick={() => void check()}>
+            {canVerify(r.status) ? "核对结果" : r.status === "attempting" ? "尝试撤销" : "撤销预约"}
+          </Button>
+        )
       )}
     </div>
   );
@@ -276,6 +286,8 @@ export function AgentDelivery({
                 view.body !== p.bodyText ||
                 view.subject !== p.subject ||
                 (p.attachmentRefs?.length ?? 0) !== (view.attachmentNames?.length ?? 0) ||
+                (!p.sourceRef &&
+                  (view.attachmentNames?.length ?? 0) !== (view.attachmentVersions?.length ?? 0)) ||
                 (p.recipient && p.recipient !== view.target)
               : view.kind !== "patch" || view.body !== p.preview)
           )
@@ -418,11 +430,6 @@ export function AgentDelivery({
             <Button disabled={busy} onClick={reset}>
               取消
             </Button>
-            {card.facets.sensitive && (
-              <p className={styles.warning} role="alert">
-                可能含敏感信息，请核对外发范围。{card.facets.sensitive}
-              </p>
-            )}
             {reviews.length === 0 ? (
               <Button
                 variant="primary"

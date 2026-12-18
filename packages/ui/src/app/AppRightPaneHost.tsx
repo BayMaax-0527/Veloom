@@ -1,3 +1,4 @@
+import { getVeloDisplayName } from "@veloom/shared";
 import { RightWorkbenchPane } from "../components/RightWorkbenchPane.js";
 import { tryGetVeloomClient } from "../services/VeloomClient.js";
 import { addReference } from "./AppTypes.js";
@@ -32,6 +33,7 @@ export function AppRightPaneHost({ app }: { app: AppState }) {
 
   const agentPage = app.navTab === "loom" || app.navTab === "todo";
   const { agent } = app;
+  const veloName = getVeloDisplayName(app.prefs.preferences.veloAppearance);
   return (
     <RightWorkbenchPane
       key={activeProjectId || "no-project"}
@@ -41,9 +43,9 @@ export function AppRightPaneHost({ app }: { app: AppState }) {
       projectId={activeProjectId}
       projectRoot={activeProject?.path ?? null}
       projectName={activeProject?.name ?? null}
-      veloAgent={agentPage ? { agent, refreshSignal: loom.loom2RefreshSignal } : undefined}
+      veloAgent={agentPage ? { agent, refreshSignal: loom.loom2RefreshSignal, veloName } : undefined}
       agentTab={
-        agentPage && agent.selection
+        agentPage && agent.selection && !agent.selection.inWorkbench
           ? {
               body: (
                 <RightAgentWorkTab
@@ -55,17 +57,22 @@ export function AppRightPaneHost({ app }: { app: AppState }) {
                     agent.focus();
                     setShowRightPane(true);
                   }}
+                  project={activeProject}
+                  veloName={veloName}
                   onOpenFile={(filePath) => {
+                    const normFile = filePath.replaceAll("\\", "/");
                     const rootPrefix = activeProject?.path
-                      ? `${activeProject.path.replace(/\/+$/, "")}/`
+                      ? `${activeProject.path.replaceAll("\\", "/").replace(/\/+$/, "")}/`
                       : null;
-                    if (rootPrefix && filePath.startsWith(rootPrefix)) {
-                      agent.focus();
+                    if (rootPrefix && normFile.startsWith(rootPrefix)) {
+                      agent.focus(
+                        agent.selection?.productId ? { ...agent.selection, inWorkbench: true } : undefined
+                      );
                       setShowRightPane(true);
                       setRequestedFilePath(filePath);
                       setRequestedFileLine(null);
                     } else {
-                      void app.handleOpenLocalFile(filePath);
+                      agent.setError("该文件不在当前项目内，请先切换至原项目。");
                     }
                   }}
                   onRevealFile={

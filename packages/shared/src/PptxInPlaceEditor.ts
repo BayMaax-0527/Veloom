@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { readFile, realpath, rename, stat, unlink, writeFile } from "node:fs/promises";
+import { open, readFile, realpath, rename, stat, unlink } from "node:fs/promises";
 import { basename, dirname, extname, join } from "node:path";
 import { withPathWriteLock } from "./DirectoryWriteLock.js";
 import {
@@ -78,8 +78,8 @@ function encodeXmlText(text: string): string {
 
 function readXmlAttr(tagText: string, attrName: string): string | null {
   const escaped = attrName.replace(/[.*+?^$()|[\]\\{}]/g, "\\$&");
-  const m = new RegExp("(?:^|\\s)" + escaped + '="([^"]*)"', "i").exec(tagText);
-  return m ? decodeXmlEntities(m[1]!) : null;
+  const m = new RegExp(`(?:^|\\s)${escaped}=(?:"([^"]*)"|'([^']*)')`, "i").exec(tagText);
+  return m ? decodeXmlEntities(m[1] ?? m[2] ?? "") : null;
 }
 
 function normalizePptRelTarget(rawTarget: string, baseDir = "ppt"): string {
@@ -105,6 +105,10 @@ export function replaceTextInDrawingXml(
 
   const replaceParagraph = (paraXml: string): string => {
     if (!replaceAll && totalCount >= 1) return paraXml;
+    const segments = paraXml.split(/(<a:br\b[^>]*\/>|<a:fld\b[^>]*>[\s\S]*?<\/a:fld>)/g);
+    if (segments.length > 1) {
+      return segments.map((seg, idx) => (idx % 2 === 1 ? seg : replaceParagraph(seg))).join("");
+    }
     const nodes: Array<{
       start: number;
       end: number;
@@ -244,87 +248,89 @@ function buildStandaloneSlideXml(params: { title: string; subtitle?: string; bul
   );
 }
 
-function updateSlideXmlTitleAndBullets(slideXml: string, nextTitle?: string, nextBullets?: string[]): string {
-  let updated = slideXml;
-  let replacedTitle = false;
-  let replacedBody = false;
+const TX_BODY_RE = /<p:txBody\b[^>]*>([\s\S]*?)<\/p:txBody>/;
 
-  updated = updated.replace(/<p:sp\b[^>]*>[\s\S]*?<\/p:sp>/g, (spXml) => {
-    const hasTxBody = spXml.includes("<p:txBody>");
-    if (!hasTxBody) return spXml;
-    const isTitleShape =
-      /<p:ph\b[^>]*type="(?:title|ctrTitle)"/i.test(spXml) ||
-      /name="(?:SlideTitle|CoverTitle|Title[^"]*)"/i.test(spXml);
-    const isFooterShape = /name="Footer"/i.test(spXml);
-    if (isFooterShape) return spXml;
-
-    if (nextTitle !== undefined && !replacedTitle && isTitleShape) {
-      replacedTitle = true;
-      return spXml.replace(/<p:txBody>([\s\S]*?)<\/p:txBody>/, (_m, inner: string) => {
-        const bodyPr =
-          /<a:bodyPr\b[^>]*\/>|<a:bodyPr\b[^>]*>[\s\S]*?<\/a:bodyPr>/.exec(inner)?.[0] ?? "<a:bodyPr/>";
-        const lstStyle =
-          /<a:lstStyle\b[^>]*\/>|<a:lstStyle\b[^>]*>[\s\S]*?<\/a:lstStyle>/.exec(inner)?.[0] ??
-          "<a:lstStyle/>";
-        return (
-          "<p:txBody>" +
-          bodyPr +
-          lstStyle +
-          buildDrawingParagraphXml(nextTitle, { size: 2800, bold: true, color: "0F172A" }) +
-          "</p:txBody>"
-        );
-      });
-    }
-
-    if (nextBullets !== undefined && !replacedBody && !isTitleShape) {
-      replacedBody = true;
-      return spXml.replace(/<p:txBody>([\s\S]*?)<\/p:txBody>/, (_m, inner: string) => {
-        const bodyPr =
-          /<a:bodyPr\b[^>]*\/>|<a:bodyPr\b[^>]*>[\s\S]*?<\/a:bodyPr>/.exec(inner)?.[0] ?? "<a:bodyPr/>";
-        const lstStyle =
-          /<a:lstStyle\b[^>]*\/>|<a:lstStyle\b[^>]*>[\s\S]*?<\/a:lstStyle>/.exec(inner)?.[0] ??
-          "<a:lstStyle/>";
-        const paras =
-          nextBullets.length > 0
-            ? nextBullets
-                .map((b) => buildDrawingParagraphXml(b, { size: 1850, bullet: true, color: "1E293B" }))
-                .join("")
-            : '<a:p><a:endParaRPr lang="zh-CN"/></a:p>';
-        return "<p:txBody>" + bodyPr + lstStyle + paras + "</p:txBody>";
-      });
-    }
-    return spXml;
+function rewriteTxBody(spXml: string, nextParas: string): string {
+  return spXml.replace(TX_BODY_RE, (full, inner: string) => {
+    const openTag = /^<p:txBody\b[^>]*>/.exec(full)?.[0] ?? "<p:txBody>";
+    const bodyPr =
+      /<a:bodyPr\b[^>]*\/>|<a:bodyPr\b[^>]*>[\s\S]*?<\/a:bodyPr>/.exec(inner)?.[0] ?? "<a:bodyPr/>";
+    const lstStyle =
+      /<a:lstStyle\b[^>]*\/>|<a:lstStyle\b[^>]*>[\s\S]*?<\/a:lstStyle>/.exec(inner)?.[0] ?? "<a:lstStyle/>";
+    return `${openTag}${bodyPr}${lstStyle}${nextParas}</p:txBody>`;
   });
-
-  // Fallback: if slide had no explicit title placeholder, treat first text shape as title
-  if (nextTitle !== undefined && !replacedTitle) {
-    let firstDone = false;
-    updated = updated.replace(/<p:sp\b[^>]*>[\s\S]*?<\/p:sp>/g, (spXml) => {
-      if (firstDone || !spXml.includes("<p:txBody>") || /name="Footer"/i.test(spXml)) return spXml;
-      firstDone = true;
-      return spXml.replace(/<p:txBody>([\s\S]*?)<\/p:txBody>/, (_m, inner: string) => {
-        const bodyPr =
-          /<a:bodyPr\b[^>]*\/>|<a:bodyPr\b[^>]*>[\s\S]*?<\/a:bodyPr>/.exec(inner)?.[0] ?? "<a:bodyPr/>";
-        const lstStyle =
-          /<a:lstStyle\b[^>]*\/>|<a:lstStyle\b[^>]*>[\s\S]*?<\/a:lstStyle>/.exec(inner)?.[0] ??
-          "<a:lstStyle/>";
-        return (
-          "<p:txBody>" +
-          bodyPr +
-          lstStyle +
-          buildDrawingParagraphXml(nextTitle, { size: 2800, bold: true, color: "0F172A" }) +
-          "</p:txBody>"
-        );
-      });
-    });
-  }
-  return updated;
 }
 
-async function writeBufferAtomically(targetPath: string, data: Buffer): Promise<void> {
+function updateSlideXmlTitleAndBullets(slideXml: string, nextTitle?: string, nextBullets?: string[]): string {
+  const shapes: Array<{ start: number; end: number; xml: string; isTitle: boolean }> = [];
+  const spRe = /<p:sp\b[^>]*>[\s\S]*?<\/p:sp>/g;
+  let m: RegExpExecArray | null;
+  while ((m = spRe.exec(slideXml)) !== null) {
+    const spXml = m[0];
+    if (!TX_BODY_RE.test(spXml) || /name=["']Footer["']/i.test(spXml)) continue;
+    const isTitle =
+      /<p:ph\b[^>]*type=["'](?:title|ctrTitle)["']/i.test(spXml) ||
+      /name=["'](?:SlideTitle|CoverTitle|Title[^"']*)["']/i.test(spXml);
+    shapes.push({ start: m.index, end: m.index + spXml.length, xml: spXml, isTitle });
+  }
+  if (!shapes.length) return slideXml;
+
+  let titleIndex = -1;
+  if (nextTitle !== undefined) {
+    titleIndex = shapes.findIndex((s) => s.isTitle);
+    if (titleIndex < 0) titleIndex = 0;
+  }
+  let bodyIndex = -1;
+  if (nextBullets !== undefined) {
+    bodyIndex = shapes.findIndex((s, idx) => idx !== titleIndex && !s.isTitle);
+    if (bodyIndex < 0) bodyIndex = shapes.findIndex((_, idx) => idx !== titleIndex);
+  }
+
+  let out = "";
+  let pos = 0;
+  for (let i = 0; i < shapes.length; i++) {
+    const shape = shapes[i]!;
+    out += slideXml.slice(pos, shape.start);
+    if (i === titleIndex && nextTitle !== undefined) {
+      out += rewriteTxBody(
+        shape.xml,
+        buildDrawingParagraphXml(nextTitle, { size: 2800, bold: true, color: "0F172A" })
+      );
+    } else if (i === bodyIndex && nextBullets !== undefined) {
+      const paras =
+        nextBullets.length > 0
+          ? nextBullets
+              .map((b) => buildDrawingParagraphXml(b, { size: 1850, bullet: true, color: "1E293B" }))
+              .join("")
+          : '<a:p><a:endParaRPr lang="zh-CN"/></a:p>';
+      out += rewriteTxBody(shape.xml, paras);
+    } else {
+      out += shape.xml;
+    }
+    pos = shape.end;
+  }
+  out += slideXml.slice(pos);
+  return out;
+}
+
+async function writeBufferAtomically(
+  targetPath: string,
+  data: Buffer,
+  recheck?: () => Promise<void>
+): Promise<void> {
+  const existingMode = await stat(targetPath)
+    .then((s) => s.mode & 0o777)
+    .catch(() => 0o600);
   const tmpPath = join(dirname(targetPath), ".veloom-tmp-" + randomUUID().slice(0, 8) + extname(targetPath));
   try {
-    await writeFile(tmpPath, data);
+    const fh = await open(tmpPath, "wx", existingMode);
+    try {
+      await fh.writeFile(data);
+      await fh.sync();
+    } finally {
+      await fh.close();
+    }
+    await recheck?.();
     await rename(tmpPath, targetPath);
   } catch (err) {
     await unlink(tmpPath).catch(() => {}); // iron-rule-3-allow: atomic-temp
@@ -332,23 +338,32 @@ async function writeBufferAtomically(targetPath: string, data: Buffer): Promise<
   }
 }
 
-export async function editPptxInPlace(filePath: string, ops: PptxEditOp[]): Promise<PptxInPlaceEditResult> {
+export async function editPptxInPlace(
+  filePath: string,
+  ops: PptxEditOp[],
+  recheck?: () => Promise<void>
+): Promise<PptxInPlaceEditResult> {
   if (extname(filePath).toLowerCase() !== ".pptx") {
     throw new Error("原地修改仅支持 .pptx 演示文稿格式");
   }
   if (!Array.isArray(ops) || ops.length === 0) {
     throw new Error("请至少提供一项 PPT 修改操作 (ops)");
   }
-  return withPathWriteLock(await realpath(filePath), () => editPptxLocked(filePath, ops));
+  return withPathWriteLock(await realpath(filePath), () => editPptxLocked(filePath, ops, recheck));
 }
 
-async function editPptxLocked(filePath: string, ops: PptxEditOp[]): Promise<PptxInPlaceEditResult> {
+async function editPptxLocked(
+  filePath: string,
+  ops: PptxEditOp[],
+  recheck?: () => Promise<void>
+): Promise<PptxInPlaceEditResult> {
+  await recheck?.();
   const info = await stat(filePath);
   if (info.size > MAX_OFFICE_ARCHIVE_BYTES) {
     throw new Error("PowerPoint 文件体积超出 32 MB 原地编辑安全上限");
   }
   const { buffer, ...result } = await editPptxBuffer(await readFile(filePath), ops);
-  if (result.appliedOps) await writeBufferAtomically(filePath, buffer);
+  if (result.appliedOps) await writeBufferAtomically(filePath, buffer, recheck);
   return { path: filePath, ...result };
 }
 
@@ -359,10 +374,23 @@ export async function editPptxBuffer(
 ): Promise<Omit<PptxInPlaceEditResult, "path"> & { buffer: Buffer }> {
   const zip = await loadBoundedOfficeZip(rawBuf);
   const tracker: ZipByteTracker = { totalUncompressedBytes: 0 };
-
+  const xmlCache = new Map<string, string>();
+  const writeZipXml = (entryPath: string, xml: string) => {
+    xmlCache.set(entryPath, xml);
+    zip.file(entryPath, xml);
+  };
+  const removeZipXml = (entryPath: string) => {
+    xmlCache.delete(entryPath);
+    zip.remove(entryPath);
+  };
   const readZipXml = async (entryPath: string): Promise<string | null> => {
+    if (xmlCache.has(entryPath)) return xmlCache.get(entryPath)!;
     const f = zip.file(entryPath);
-    return f ? readBoundedZipText(f, tracker) : null;
+    if (!f) return null;
+    const xml = await readBoundedZipText(f, tracker);
+    if (/<!DOCTYPE/i.test(xml)) throw new Error("PPT XML 含不安全的 DOCTYPE 声明");
+    xmlCache.set(entryPath, xml);
+    return xml;
   };
 
   let presXml = await readZipXml("ppt/presentation.xml");
@@ -469,8 +497,8 @@ export async function editPptxBuffer(
           nextN +
           '.xml"/></Relationships>'
       );
-      zip.file(relsPath, slideRels);
-      zip.file(
+      writeZipXml(relsPath, slideRels);
+      writeZipXml(
         "ppt/notesSlides/_rels/notesSlide" + nextN + ".xml.rels",
         '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="../slides/' +
           slideName +
@@ -485,7 +513,7 @@ export async function editPptxBuffer(
         );
       }
     }
-    zip.file(
+    writeZipXml(
       notePath,
       '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><p:notes xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><p:cSld><p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/><p:sp><p:nvSpPr><p:cNvPr id="2" name="Notes"/><p:cNvSpPr/><p:nvPr><p:ph type="body" idx="1"/></p:nvPr></p:nvSpPr><p:spPr/><p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr lang="zh-CN"/><a:t>' +
         encodeXmlText(notesText) +
@@ -520,7 +548,7 @@ export async function editPptxBuffer(
         if (xml) {
           const res = replaceTextInDrawingXml(xml, find, replace, replaceAll);
           if (res.count > 0) {
-            zip.file(entry.slidePath, res.xml);
+            writeZipXml(entry.slidePath, res.xml);
             opCount += res.count;
             changedSlides.add(idx + 1);
             if (!replaceAll) break;
@@ -536,7 +564,7 @@ export async function editPptxBuffer(
             if (noteXml) {
               const nRes = replaceTextInDrawingXml(noteXml, find, replace, replaceAll);
               if (nRes.count > 0) {
-                zip.file(notePath, nRes.xml);
+                writeZipXml(notePath, nRes.xml);
                 opCount += nRes.count;
                 changedSlides.add(idx + 1);
                 if (!replaceAll) break;
@@ -569,7 +597,7 @@ export async function editPptxBuffer(
         typeof rawOp.title === "string" ? rawOp.title : undefined,
         Array.isArray(rawOp.bullets) ? rawOp.bullets.map(String) : undefined
       );
-      zip.file(target.slidePath, nextXml);
+      writeZipXml(target.slidePath, nextXml);
       if (typeof rawOp.notes === "string") {
         await ensureSlideNotes(target.slidePath, rawOp.notes);
       }
@@ -593,7 +621,7 @@ export async function editPptxBuffer(
       const maxSldId = orderedSlides.reduce((mx, s) => Math.max(mx, s.sldId), 255);
       const newSldId = maxSldId + 1;
 
-      zip.file(
+      writeZipXml(
         newSlidePath,
         buildStandaloneSlideXml({
           title: String(rawOp.title ?? "新增幻灯片"),
@@ -602,7 +630,7 @@ export async function editPptxBuffer(
         })
       );
       const defaultLayoutTarget = await resolveDefaultSlideLayoutRelTarget();
-      zip.file(
+      writeZipXml(
         "ppt/slides/_rels/slide" + nextFileNum + ".xml.rels",
         '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout" Target="' +
           encodeXmlText(defaultLayoutTarget) +
@@ -672,14 +700,14 @@ export async function editPptxBuffer(
               }
             }
             if (!noteStillUsed) {
-              zip.remove(notePath);
-              zip.remove("ppt/notesSlides/_rels/" + basename(notePath) + ".rels");
+              removeZipXml(notePath);
+              removeZipXml("ppt/notesSlides/_rels/" + basename(notePath) + ".rels");
               removedParts.add("/" + notePath);
             }
           }
         }
-        zip.remove(removed.slidePath);
-        zip.remove(removedSlideRelsPath);
+        removeZipXml(removed.slidePath);
+        removeZipXml(removedSlideRelsPath);
         const escapedRId = removed.rId.replace(/[.*+?^$()|[\]\\{}]/g, "\\$&");
         presRelsXml = presRelsXml.replace(
           new RegExp(
@@ -706,9 +734,9 @@ export async function editPptxBuffer(
   }
 
   if (appliedOps > 0) {
-    zip.file("ppt/presentation.xml", presXml);
-    zip.file("ppt/_rels/presentation.xml.rels", presRelsXml);
-    zip.file("[Content_Types].xml", contentTypesXml);
+    writeZipXml("ppt/presentation.xml", presXml);
+    writeZipXml("ppt/_rels/presentation.xml.rels", presRelsXml);
+    writeZipXml("[Content_Types].xml", contentTypesXml);
   }
 
   return {

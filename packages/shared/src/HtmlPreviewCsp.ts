@@ -7,25 +7,23 @@ export const SRC_DOC_PREVIEW_CSP =
   "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; connect-src 'none'; form-action 'none'; base-uri 'none';";
 
 const EXISTING_CSP_META_RE = /<meta\b[^>]*http-equiv\s*=\s*["']?content-security-policy["']?[^>]*>/gi;
-const HEAD_OPEN_RE = /<head\b[^>]*>/i;
 const DOCTYPE_RE = /^\s*<!doctype\b[^>]*>/i;
 
 /**
  * Injects an offline CSP <meta> tag into raw HTML before passing it to a
  * sandboxed <iframe srcDoc>, stripping any author-supplied CSP meta tags first.
+ * Prepends immediately after any leading DOCTYPE (never into a regex-matched
+ * <head>, which could appear inside HTML comments or attributes).
  */
 export function injectSrcDocCsp(rawHtml: string): string {
   const cleaned = (rawHtml ?? "").replace(EXISTING_CSP_META_RE, "");
   const metaTag = `<meta http-equiv="Content-Security-Policy" content="${SRC_DOC_PREVIEW_CSP}">`;
-  if (HEAD_OPEN_RE.test(cleaned)) {
-    return cleaned.replace(HEAD_OPEN_RE, (match) => `${match}${metaTag}`);
-  }
   const doctypeMatch = DOCTYPE_RE.exec(cleaned);
   if (doctypeMatch) {
     const idx = doctypeMatch.index + doctypeMatch[0].length;
-    return `${cleaned.slice(0, idx)}<head>${metaTag}</head>${cleaned.slice(idx)}`;
+    return `${cleaned.slice(0, idx)}${metaTag}${cleaned.slice(idx)}`;
   }
-  return `<head>${metaTag}</head>${cleaned}`;
+  return `${metaTag}${cleaned}`;
 }
 
 /**

@@ -24,7 +24,9 @@ import {
 } from "../core/DeliveryMaterial.js";
 import { dayMs } from "../core/WindowAging.js";
 import { allowsIsolatedNonTargetGaps } from "../core/SourceVerification.js";
-import { ownerProhibitsMail } from "../core/Disclosure.js";
+import { bodyWarning, disclosure, ownerProhibitsMail } from "../core/Disclosure.js";
+import { sentBindings, turnAuthority } from "./ActionScope.js";
+export { standaloneRecipient, standaloneSender, standaloneSnapshot } from "./ActionScope.js";
 
 export type ActionMaterial = DeliveryMaterial & { officePlan?: LiteFilePlan; attachments?: SourceCheck[] };
 const changed = "工作、所用依据或产物已变化，请重新核对。";
@@ -134,57 +136,106 @@ export function actionMaterial(
   item: DeliverySelection,
   now = Date.now()
 ): ActionMaterial {
-  const card = requireItem(
-    db
-      .prepare(
-        "SELECT c.*,w.item_kind,w.counterparty_id,w.title work_title,w.next_steps_json FROM work_cards c JOIN work_items w USING(work_id) WHERE c.card_id=? AND c.domain=w.domain AND c.work_revision=w.revision AND c.card_state IN ('prepared','open') AND w.progress_state IN ('open','acknowledged','in_progress')"
-      )
-      .get(item.id),
-    changed
-  );
+  const work = db
+    .prepare(
+      "SELECT c.*,w.item_kind,w.counterparty_id,w.title work_title,w.next_steps_json FROM work_cards c JOIN work_items w USING(work_id) WHERE c.card_id=? AND c.domain=w.domain AND c.work_revision=w.revision AND c.card_state IN ('prepared','open') AND w.progress_state IN ('open','acknowledged','in_progress')"
+    )
+    .get(item.id);
+  const card =
+    work ??
+    requireItem(
+      db
+        .prepare(
+          "SELECT * FROM work_cards WHERE card_id=? AND work_id IS NULL AND work_revision IS NULL AND card_state IN ('open','prepared')"
+        )
+        .get(item.id),
+      changed
+    );
   const facets = JSON.parse(String(card.facets_json)) as LiteFacets;
   const products = [...(facets.filePlans ?? []), ...(facets.replyDrafts ?? [])].filter(
     (p) => p.id === item.proposal
   );
   check(products.length === 1 && products[0].revision === item.revision, changed);
   const product = products[0];
+  check(
+    !("deliveryAvailable" in product && product.deliveryAvailable === false),
+    "请先核实最新内容和发件渠道。"
+  );
+  const turn = work ? undefined : turnAuthority(db, auth, card, product);
   const patch = "fileRef" in product;
   const origin = patch ? product.fileRef : product.sourceRef;
   const attachmentIds = patch ? [] : (product.attachmentRefs ?? []);
-  const deps: LiteCitation[] = product.dependencies ?? JSON.parse(String(card.citations_json));
+  const deps: LiteCitation[] = turn
+    ? [...turn.citations, ...(product.dependencies ?? [])]
+    : (product.dependencies ?? JSON.parse(String(card.citations_json)));
+  const citations: LiteCitation[] = [
+    ...(turn?.sender ? [] : [{ originalId: origin }]),
+    ...attachmentIds.map((originalId) => ({ originalId })),
+    ...deps,
+  ];
   const { refs, owners, facts, coverage } = inputs(
     db,
     auth,
     String(card.domain),
-    [{ originalId: origin }, ...attachmentIds.map((originalId) => ({ originalId })), ...deps],
+    turn ? [...new Map(citations.map((c) => [hash(c.originalId, c.factId), c])).values()] : citations,
     !patch,
     now
   );
-  const target = requireItem(
-    db.prepare("SELECT * FROM originals WHERE original_id=? AND active=1").get(origin),
-    changed
-  );
-  const ref = requireItem(refs.get(origin), changed);
-  const binding = requireItem(
-    auth.bindings.find((b) => b.source === ref.source),
-    changed
-  );
-  const { mail, dispatch, origin: sourceOrigin } = JSON.parse(String(target.metadata_json)) as Original;
-  const risk = facets.sensitive ?? "";
+  const target = turn?.sender
+    ? undefined
+    : requireItem(
+        db.prepare("SELECT * FROM originals WHERE original_id=? AND active=1").get(origin),
+        changed
+      );
+  const binding =
+    turn?.sender ??
+    requireItem(
+      auth.bindings.find((b) => b.source === refs.get(origin)?.source),
+      changed
+    );
+  const {
+    mail,
+    dispatch,
+    origin: sourceOrigin,
+  } = JSON.parse(String(target?.metadata_json ?? "{}")) as Original;
+  let workSensitive = "";
+  if (work?.next_steps_json) {
+    try {
+      const parsedSteps = JSON.parse(String(work.next_steps_json)) as { sensitive?: unknown };
+      if (typeof parsedSteps.sensitive === "string") workSensitive = parsedSteps.sensitive;
+    } catch {
+      // ignore malformed legacy next_steps_json
+    }
+  }
+  const contentText = patch ? (product.preview ?? "") : `${product.subject}\n${product.bodyText}`;
+  const risk = unique(
+    [
+      facets.sensitive ?? "",
+      workSensitive,
+      patch ? "" : bodyWarning(product.bodyText),
+      disclosure(contentText, auth.selection.rules, !patch),
+    ]
+      .map((s) => s.trim().replace(/。+$/, ""))
+      .filter(Boolean)
+  ).join("。");
   const base = {
     item,
     title: String(card.title),
     risk,
-    source: ref.source,
-    origin,
+    source: binding.source,
+    origin: turn?.sender ? String(card.turn_id) : origin,
     grant: auth.revision,
-    destination: hash(ref.source, ref.object),
+    destination: turn?.sender
+      ? hash("mailbox", binding.account, turn.to.toLowerCase())
+      : hash(binding.source, requireItem(refs.get(origin), changed).object),
     refs: [...refs.values()],
   };
   let material: Omit<ActionMaterial, "seal">;
   if (patch) {
+    const ref = requireItem(refs.get(origin), changed);
     check(
-      binding.category === "workspace" &&
+      target &&
+        binding.category === "workspace" &&
         ref.locator === ref.object &&
         !isAbsolute(ref.locator) &&
         safeLine(ref.locator) &&
@@ -228,8 +279,7 @@ export function actionMaterial(
     const body = product.bodyText,
       subject = product.subject;
     check(
-      target.origin_class !== "owner" &&
-        target.origin_class !== "system" &&
+      (turn?.sender || (target && target.origin_class !== "owner" && target.origin_class !== "system")) &&
         body.trim() &&
         body.length <= 30000 &&
         !/\r(?!\n)/.test(body) &&
@@ -241,6 +291,7 @@ export function actionMaterial(
     );
     check(!auth.selection.blockOutbound, "Loomi 外发已在权限与安全中禁用，草稿已保留。");
     if (product.channel === "plugin") {
+      const ref = requireItem(refs.get(origin), changed);
       check(
         (binding.category === "cli" || binding.category === "mcp") &&
           dispatch &&
@@ -278,29 +329,22 @@ export function actionMaterial(
       };
     } else {
       const from = binding.account,
-        to = String(target.actor_id);
+        to = turn?.to ?? String(target?.actor_id);
       check(
         product.channel === "email" &&
           binding.category === "mail" &&
-          mail &&
-          !mail.sentBySelf &&
+          (turn?.sender || (mail && !mail.sentBySelf)) &&
           mailbox(from) &&
           mailbox(to) &&
           to.toLowerCase() !== from.toLowerCase() &&
           (!product.recipient || product.recipient === to),
         changed
       );
-      const matches = auth.bindings.filter(
-        (b) =>
-          b.category === "sent" &&
-          b.fingerprint === binding.fingerprint &&
-          b.account === from &&
-          b.domain === binding.domain
-      );
+      const matches = sentBindings(auth, binding);
       check(matches.length === 1, "无法确定原邮箱的已发送范围");
       const sentSource = matches[0].source;
       checkDeliveryAccess(auth, [sentSource]);
-      coverage(matches[0]);
+      if (!turn?.sender) coverage(matches[0]);
       check(
         attachmentIds.length <= 4 && unique(attachmentIds).length === attachmentIds.length,
         "请核实附件清单。"
@@ -324,7 +368,7 @@ export function actionMaterial(
         target: to,
         ...(attachments.length ? { attachments } : {}),
       };
-      if (mail.direct) {
+      if (mail?.direct) {
         check(
           mail.recipient.split(", ").includes(from) &&
             /^<[^<>@\s]+@[^<>@\s]+>$/.test(mail.message) &&
@@ -338,7 +382,7 @@ export function actionMaterial(
           )
           .all(sentSource, mail.message);
         check(sent.length <= 32, gap);
-        const condition = JSON.parse(String(card.next_steps_json)).condition;
+        const condition = work && JSON.parse(String(card.next_steps_json)).condition;
         const pending =
           card.item_kind === "awaiting_other" &&
           card.counterparty_id === to &&
@@ -361,7 +405,15 @@ export function actionMaterial(
         material = {
           ...fields,
           kind: "draft",
-          action: hash("standalone-mail", from, to, ref.source, ref.object),
+          action: turn?.sender
+            ? hash("turn-mail", card.turn_id, item.proposal, from, to)
+            : hash(
+                "standalone-mail",
+                from,
+                to,
+                binding.source,
+                requireItem(refs.get(origin), changed).object
+              ),
           output: hash("mail-standalone", from, [to], [], subject, body),
           standaloneMail: { to: [to], sentSource },
         };
@@ -379,6 +431,15 @@ export function actionMaterial(
   );
   return {
     ...material,
-    seal: hash(material, product, owners, facts, card.work_id, card.work_revision, facets.chosenOptionId),
+    seal: hash(
+      material,
+      product,
+      owners,
+      facts,
+      card.work_id,
+      card.work_revision,
+      facets.chosenOptionId,
+      ...(turn ? [turn.proof] : [])
+    ),
   };
 }

@@ -199,6 +199,7 @@ export function registerCoreIpc(rt: MainRuntime): void {
         await closeLiveSession(rt, sess.id);
       }
       rt.db.hideProject(projectId);
+      if (rt.activeProjectId === projectId) rt.activeProjectId = null;
       await rt.loomCore.settingsChanged();
       return { ok: true };
     },

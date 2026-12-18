@@ -229,11 +229,11 @@ function assign(cell: Element, value?: XlsxCellScalar, formula?: string, literal
   const expression =
     typeof formula === "string" && formula.trim()
       ? formula.trim().replace(/^=/, "")
-      : !literal && typeof value === "string" && value.length > 1 && value[0] === "="
+      : !literal && typeof value === "string" && value.length > 1 && value[0] === "=" && value[1] !== "="
         ? value.slice(1)
         : undefined;
   if (expression !== undefined) {
-    insert("f").textContent = expression;
+    insert("f").textContent = expression.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, "");
   } else if (typeof value === "string") {
     cell.setAttribute("t", "inlineStr");
     const t = append(insert("is"), "t");
@@ -243,7 +243,8 @@ function assign(cell: Element, value?: XlsxCellScalar, formula?: string, literal
   } else if (typeof value === "boolean") {
     cell.setAttribute("t", "b");
     insert("v").textContent = value ? "1" : "0";
-  } else if (typeof value === "number" && Number.isFinite(value)) {
+  } else if (typeof value === "number") {
+    if (!Number.isFinite(value)) throw new Error("单元格数值无效");
     insert("v").textContent = String(value);
   }
 }

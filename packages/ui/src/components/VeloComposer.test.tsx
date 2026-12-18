@@ -3,7 +3,8 @@ import type { LiteRequest, LiteView, LiteWorkView } from "@veloom/shared/LoomLit
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { useProactiveAgent } from "../app/UseProactiveAgent.js";
 import { createEmptyCoreState, installMockVeloomClient } from "../services/VeloomClient.js";
-import { ProactiveAgentView } from "./ProactiveAgentView.js";
+import { mergePromptAttachments } from "./ComposerHelpers.js";
+import { ProactiveAgentView, type VeloProps } from "./ProactiveAgentView.js";
 import { VeloDialog } from "./VeloDialog.js";
 
 const snapshot = createEmptyCoreState();
@@ -30,10 +31,14 @@ const view: LiteView = {
 };
 const onSettings = vi.fn();
 function Host({
+  requests,
+  respond,
   projectId = "a",
   signal = 0,
   defaultDomain = "work",
 }: {
+  requests?: VeloProps["requests"];
+  respond?: VeloProps["respond"];
   projectId?: string;
   signal?: number;
   defaultDomain?: "work" | "personal";
@@ -52,6 +57,8 @@ function Host({
       </button>
       <ProactiveAgentView
         agent={agent}
+        requests={requests}
+        respond={respond}
         snapshot={snapshot}
         defaultDomain={defaultDomain}
         project={{ id: projectId, path: "/project", name: "项目" }}
@@ -71,6 +78,7 @@ afterEach(() => {
   restore();
   window.sessionStorage.removeItem("veloom.velo.pendingAnswers");
   window.localStorage.removeItem("veloom.velo.firstHintSeen");
+  window.localStorage.removeItem("veloom.velo.chatModel");
   vi.clearAllMocks();
 });
 function setup() {
@@ -185,44 +193,290 @@ describe("Loomi 的草稿与提交回执", () => {
       })
     );
   });
-  it("两次回答失败后刷新重试，切换项目隔离，成功后同文新发可再次记入", async () => {
+  it("失败后保留同一批材料，按项目隔离且同文新发具有独立请求标识", async () => {
     const { lite, submit } = setup();
-    const { rerender, unmount } = render(<Host />);
+    const { rerender } = render(<Host />);
     await screen.findByText("整理今天工作区的重点进展");
     write("费用含税吗");
     drop();
-    click("发送时记在本机 · 本轮只附文件名");
-    expect(onSettings).toHaveBeenCalledWith("sources");
     lite.mockRejectedValueOnce(Error("回答失败"));
     click("发送给 Loomi");
     fireEvent.keyDown(input(), { key: "Enter" });
-    await screen.findByText("已记在本机，回答未完成");
-    expect(lite).toHaveBeenLastCalledWith(
-      expect.objectContaining({ op: "chat", text: "费用含税吗\n（关联文件：报价.txt）" })
-    );
-    rerender(<Host signal={1} />);
-    await waitFor(() => expect(screen.queryByText("回答失败")).toBeNull());
-    lite.mockRejectedValueOnce(Error("回答失败"));
-    click("重试回答");
     await screen.findByText("回答失败");
-    expect(submit).toHaveBeenCalledTimes(1);
-    unmount();
-    const next = render(<Host projectId="b" />);
-    await screen.findByText("整理今天工作区的重点进展");
+    const chats = () => lite.mock.calls.flatMap(([r]) => (r.op === "chat" ? [r] : []));
+    expect(chats()).toHaveLength(1);
+    expect(chats()[0]).toMatchObject({
+      text: "费用含税吗",
+      projectId: "a",
+      attachments: [{ path: "/private/报价.txt", kind: "file" }],
+    });
+    rerender(<Host signal={1} projectId="b" />);
+    await waitFor(() => expect(screen.queryByText("回答失败")).toBeNull());
     expect(input().value).toBe("");
     expect(screen.queryByText("报价.txt")).toBeNull();
-    next.rerender(<Host />);
+    rerender(<Host signal={1} />);
     expect(input().value).toBe("费用含税吗");
-    click("重试回答");
+    lite.mockRejectedValueOnce(Error("回答失败"));
+    click("发送给 Loomi");
+    await screen.findByText("回答失败");
+    click("发送给 Loomi");
     await waitFor(() => expect(input().value).toBe(""));
-    expect(submit).toHaveBeenCalledTimes(1);
-    expect(lite.mock.calls.filter(([r]) => r.op === "chat")).toHaveLength(3);
+    expect(chats()).toHaveLength(3);
+    expect(new Set(chats().map((item) => item.attachments?.[0].id)).size).toBe(1);
     expect(window.sessionStorage.getItem("veloom.velo.pendingAnswers")).toBeNull();
     write("费用含税吗");
     drop();
     click("发送给 Loomi");
     await waitFor(() => expect(input().value).toBe(""));
-    expect(submit).toHaveBeenCalledTimes(2);
+    expect(chats()[3].requestId).not.toBe(chats()[2].requestId);
+    expect(submit).not.toHaveBeenCalled();
+  });
+  it("旧版只传文件名的问题恢复时不得自动读取旧路径", async () => {
+    const { lite } = setup();
+    window.sessionStorage.setItem(
+      "veloom.velo.pendingAnswers",
+      JSON.stringify([
+        { key: 'chat:"a":chat', text: "历史问题", domain: "work", entryId: "a", paths: ["/private/旧材料"] },
+      ])
+    );
+    render(<Host />);
+    await screen.findByText(/已恢复旧问题/);
+    expect(input().value).toBe("历史问题");
+    click("发送给 Loomi");
+    await waitFor(() =>
+      expect(lite).toHaveBeenCalledWith(expect.objectContaining({ op: "chat", text: "历史问题" }))
+    );
+    expect(lite.mock.calls.at(-1)?.[0]).not.toHaveProperty("attachments");
+  });
+  it("普通对话合并不丢弃第十一张图", () => {
+    const images = Array.from({ length: 11 }, (_, index) => ({
+      id: "img-" + index,
+      kind: "image" as const,
+      name: "图.png",
+      dataBase64: btoa(String(index)),
+    }));
+    const merged = mergePromptAttachments(images.slice(0, 8), images.slice(8));
+    expect(merged.nextAttachments).toEqual(images);
+    expect(merged.warning).toBeNull();
+  });
+  it("禁用记录读取仍按选择顺序发送多份文件与截图，不切换至记录", async () => {
+    const lite = vi.fn(async (_request: LiteRequest) => view);
+    const submit = vi.fn();
+    const paths = Array.from({ length: 51 }, (_, index) => "/project/" + index + ".txt");
+    restore = installMockVeloomClient({
+      loom2: { core: { lite } },
+      quickInbox: { submit, pickFiles: async () => paths },
+    }).restore;
+    snapshot.options.selection.captures = false;
+    try {
+      render(<Host />);
+      await screen.findByText("整理今天工作区的重点进展");
+      click("添加文件");
+      await screen.findByText("50.txt");
+      const items = Array.from({ length: 11 }, (_, index) => ({
+        type: "image/png",
+        getAsFile: () => new File(["frame" + index], "图" + index + ".png", { type: "image/png" }),
+      }));
+      fireEvent.paste(input(), { clipboardData: { items } });
+      await screen.findByLabelText("移除 图10.png");
+      write("对比图片");
+      click("发送给 Loomi");
+      await waitFor(() => expect(input().value).toBe(""));
+      const req = lite.mock.calls.at(-1)?.[0];
+      if (req?.op !== "chat") throw Error("没有发起对话");
+      expect(req.attachments?.map((item) => item.name)).toEqual([
+        ...paths.map((p) => p.slice(9)),
+        ...items.map((i) => i.getAsFile().name),
+      ]);
+      expect(req.attachments?.at(-1)?.dataBase64).toBe(btoa("frame10"));
+      expect(submit).not.toHaveBeenCalled();
+    } finally {
+      snapshot.options.selection.captures = true;
+    }
+  });
+  it("前台模型按本轮切换，也能固定给小窗使用", async () => {
+    const { lite } = setup();
+    const models = [{ providerId: "p", modelId: "m", label: "视觉模型" }];
+    lite.mockResolvedValue({ ...view, models });
+    const main = render(<Host />);
+    const choose = async () => {
+      fireEvent.click(await screen.findByRole("button", { name: /选择前台模型/ }));
+      fireEvent.click(screen.getByText("视觉模型"));
+    };
+    await choose();
+    write("一");
+    click("发送给 Loomi");
+    await waitFor(() => expect(input().value).toBe(""));
+    expect(lite).toHaveBeenLastCalledWith(
+      expect.objectContaining({ op: "chat", providerId: "p", modelId: "m" })
+    );
+    write("二");
+    click("发送给 Loomi");
+    await waitFor(() => expect(lite).toHaveBeenLastCalledWith(expect.objectContaining({ text: "二" })));
+    expect(lite.mock.calls.at(-1)?.[0]).not.toHaveProperty("providerId");
+    await choose();
+    fireEvent.click(screen.getByRole("button", { name: /选择前台模型/ }));
+    fireEvent.click(screen.getByText("设为 Loomi 默认模型"));
+    main.unmount();
+    restore();
+    const chat = vi.fn(async () => ({ text: "已查看" }));
+    restore = installMockVeloomClient({
+      veloPopup: {
+        chat,
+        context: async () => ({
+          enabled: true,
+          project: null,
+          appearance: undefined,
+          domain: "work",
+          theme: "light",
+          enterKeyMode: "enter",
+          models,
+        }),
+      },
+      quickInbox: { getDroppedFilePaths: () => ["/private/报价.txt"] },
+    }).restore;
+    render(<VeloDialog />);
+    await screen.findByLabelText("给 Loomi 发消息");
+    write("三");
+    drop();
+    click("发送给 Loomi");
+    await screen.findByText("已查看");
+    expect(screen.getByLabelText("你的消息").textContent).toBe("三");
+    expect(screen.getByLabelText("Loomi 回复").textContent).toBe("已查看");
+    expect(chat).toHaveBeenCalledExactlyOnceWith(
+      "三",
+      "work",
+      expect.objectContaining({
+        requestId: expect.any(String),
+        providerId: "p",
+        modelId: "m",
+        attachments: [expect.objectContaining({ path: "/private/报价.txt" })],
+      })
+    );
+  });
+  it("小窗和主窗同时运行时专门停止当前请求，刷新只显示真实进度", async () => {
+    const { lite } = setup();
+    const executions = [
+      { requestId: "popup", sequence: 2, origin: "popup" as const, label: "正在读取报价", startedAt: 1 },
+    ];
+    lite.mockResolvedValue({ ...view, executions });
+    const host = render(<Host />);
+    await screen.findByText(/正在读取报价/);
+    let finish!: (value: LiteView) => void;
+    lite.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        })
+    );
+    write("新任务");
+    click("发送给 Loomi");
+    const req = lite.mock.calls.at(-1)?.[0];
+    if (req?.op !== "chat" || !req.requestId) throw Error("缺少请求标识");
+    lite.mockResolvedValueOnce({
+      ...view,
+      executions: [
+        ...executions,
+        { requestId: req.requestId, origin: "main", label: "正在计算运费", sequence: 1, startedAt: 2 },
+      ],
+    });
+    host.rerender(<Host signal={1} />);
+    await screen.findByText(/正在计算运费/);
+    click("停止主窗执行");
+    await waitFor(() => expect(lite).toHaveBeenCalledWith({ op: "stop", requestId: req.requestId }));
+    expect(lite).not.toHaveBeenCalledWith({ op: "stop", requestId: "popup" });
+    finish({ ...view, executions });
+    await waitFor(() => expect(screen.queryByText(/正在计算运费/)).toBeNull());
+    expect(screen.getByText(/正在读取报价/)).toBeTruthy();
+  });
+  it("小窗重开只恢复自身进度，主窗表单由用户点开，停止仅带当前标识", async () => {
+    const stop = vi.fn(async () => {});
+    const open = vi.fn(async () => {});
+    const hide = vi.fn(async () => {});
+    const lite = vi.fn(async () => view);
+    restore = installMockVeloomClient({
+      loom2: { core: { lite } },
+      veloPopup: {
+        stop,
+        open,
+        hide,
+        context: async () => ({
+          enabled: true,
+          project: null,
+          appearance: undefined,
+          domain: "work",
+          theme: "light",
+          enterKeyMode: "enter",
+          executions: [
+            { requestId: "main", sequence: 4, startedAt: 1, label: "主窗进度", origin: "main" },
+            {
+              requestId: "popup",
+              sequence: 3,
+              startedAt: 2,
+              label: "待填写",
+              origin: "popup",
+              waitingForInput: true,
+            },
+          ],
+        }),
+      },
+    }).restore;
+    render(<VeloDialog />);
+    await screen.findByText("待填写");
+    expect(screen.queryByText("主窗进度")).toBeNull();
+    expect(open).not.toHaveBeenCalled();
+    fireEvent.keyDown(input(), { key: "Escape" });
+    expect(hide).toHaveBeenCalledOnce();
+    expect(stop).not.toHaveBeenCalled();
+    fireEvent.focus(window);
+    await screen.findByText("待填写");
+    click("停止执行");
+    expect(stop).toHaveBeenCalledExactlyOnceWith("popup");
+    click("在主窗口填写");
+    expect(open).toHaveBeenCalledExactlyOnceWith({});
+    expect(lite).not.toHaveBeenCalled();
+  });
+  it("主窗只处理当前执行的表单，回调绑定执行及表单标识", async () => {
+    const { lite } = setup();
+    lite.mockResolvedValue({
+      ...view,
+      executions: [
+        {
+          requestId: "active",
+          sequence: 1,
+          startedAt: 1,
+          label: "等待许可",
+          origin: "popup",
+          waitingForInput: true,
+        },
+      ],
+    });
+    const respond = vi.fn(async () => {});
+    render(
+      <Host
+        respond={respond}
+        requests={[
+          {
+            sessionId: "velo:ended",
+            requestId: "form",
+            mode: "form",
+            title: "过期表单",
+            message: "已经结束",
+          },
+          {
+            sessionId: "velo:active",
+            requestId: "form",
+            mode: "form",
+            title: "本轮表单",
+            message: "是否继续",
+          },
+        ]}
+      />
+    );
+    await screen.findByText("是否继续");
+    expect(screen.queryByText("已经结束")).toBeNull();
+    click("拒绝");
+    expect(respond).toHaveBeenCalledExactlyOnceWith("velo:active", "form", { action: "decline" });
   });
   it.each([true, false])("小窗启用 %s 时跳转只发定位键，失败仍可重试同一项", async (enabled) => {
     const createTodo = vi.fn(async () => ({ workId: "w-1", title: "核对报价" }));

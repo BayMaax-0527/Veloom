@@ -12,8 +12,12 @@ import type { AgentController } from "../app/UseProactiveAgent.js";
 import { Button } from "../primitives/Button.js";
 import { Input } from "../primitives/Input.js";
 import { pushFloatingToast } from "./FloatingToast.js";
+import { VeloFilePreview } from "./VeloFilePreview.js";
 import { MarkdownView } from "./MarkdownView.js";
 import common from "./ProactiveAgentView.module.css";
+import { ProductEditDialog, type WorkProductEdit } from "./RightAgentWorkEditors.js";
+import { type EditableTable, VeloTableEditor } from "./VeloTableEditor.js";
+import { artifactLabel } from "./VeloOutcomeList.js";
 import { RightAgentWorkEvidence } from "./RightAgentWorkEvidence.js";
 import insp from "./RightAgentWorkInspector.module.css";
 import cardStyles from "./VeloCards.module.css";
@@ -44,8 +48,11 @@ export function TableInspector({
   stale: boolean;
 }) {
   const [query, setQuery] = useState("");
+  const [sort, setSort] = useState<{ key: string; descending: boolean }>();
+  const [editing, setEditing] = useState<EditableTable>();
+  const partial = (table.totalRows ?? table.rows.length) > table.rows.length;
   const needle = query.trim().toLowerCase();
-  const rows = needle
+  const filtered = needle
     ? table.rows.filter((row) =>
         table.columns.some((col) =>
           String(row[col.key] ?? "")
@@ -54,6 +61,17 @@ export function TableInspector({
         )
       )
     : table.rows;
+  const rows = sort
+    ? [...filtered].sort((a, b) => {
+        const x = a[sort.key],
+          y = b[sort.key];
+        const cmp =
+          typeof x === "number" && typeof y === "number"
+            ? x - y
+            : String(x ?? "").localeCompare(String(y ?? ""), "zh-CN", { numeric: true });
+        return sort.descending ? -cmp : cmp;
+      })
+    : filtered;
 
   return (
     <div className={insp.canvasScroll}>
@@ -69,6 +87,15 @@ export function TableInspector({
                 <span className={`${cardStyles.tag} ${cardStyles.tagSuccess}`}>
                   {table.columns.length} 列 × {table.totalRows ?? table.rows.length} 行
                 </span>
+                {table.revision !== undefined && (
+                  <span className={cardStyles.tag}>
+                    v{table.revision}
+                    {table.edited && " · 已编辑"}
+                  </span>
+                )}
+                {partial && (
+                  <span className={cardStyles.tag}>仅载入 {table.rows.length} 行，无法复制全表</span>
+                )}
                 {table.sourceLabel && <span className={cardStyles.tag}>{table.sourceLabel}</span>}
               </div>
             </div>
@@ -85,8 +112,29 @@ export function TableInspector({
                 <thead>
                   <tr>
                     {table.columns.map((col) => (
-                      <th key={col.key} className={col.align === "right" ? cardStyles.cellRight : undefined}>
-                        {col.label}
+                      <th
+                        key={col.key}
+                        aria-sort={
+                          sort?.key === col.key ? (sort.descending ? "descending" : "ascending") : "none"
+                        }
+                        className={col.align === "right" ? cardStyles.cellRight : undefined}
+                      >
+                        <button
+                          type="button"
+                          className={cardStyles.sortHeading}
+                          onClick={() =>
+                            setSort((prev) =>
+                              prev?.key !== col.key
+                                ? { key: col.key, descending: false }
+                                : !prev.descending
+                                  ? { key: col.key, descending: true }
+                                  : undefined
+                            )
+                          }
+                        >
+                          {col.label}
+                          {sort?.key === col.key ? (sort.descending ? " ↓" : " ↑") : " ↕"}
+                        </button>
                       </th>
                     ))}
                   </tr>
@@ -115,15 +163,26 @@ export function TableInspector({
                 <Button
                   size="sm"
                   variant="ghost"
+                  disabled={partial}
                   onClick={() => void copyContent(tableToMarkdown(table), "已复制 Markdown 表格")}
                 >
                   <Copy size={13} />
                   复制表格
                 </Button>
+                {!partial && card && table.revision !== undefined && !stale && card.state === "open" && (
+                  <Button
+                    size="sm"
+                    disabled={!!agent.pending}
+                    onClick={() => setEditing({ cardId: card.id, table, revision: table.revision! })}
+                  >
+                    编辑表格
+                  </Button>
+                )}
               </div>
             </div>
           </div>
         </article>
+        {editing && <VeloTableEditor edit={editing} agent={agent} close={() => setEditing(undefined)} />}
         <RightAgentWorkEvidence agent={agent} card={card} originals={originals} stale={stale} />
       </div>
     </div>
@@ -178,10 +237,7 @@ export function EventInspector({
                         : "存在日程冲突"}
                     </span>
                   ) : (
-                    <span className={`${cardStyles.tag} ${cardStyles.tagSuccess}`}>
-                      <span className={cardStyles.statusDot} />
-                      时段空闲
-                    </span>
+                    <span className={cardStyles.tag}>忙闲待核实</span>
                   )}
                   {event.sourceLabel && <span className={cardStyles.tag}>{event.sourceLabel}</span>}
                 </div>
@@ -331,6 +387,8 @@ export function ArtifactInspector({
   originals,
   stale,
   onOpenFile,
+  project,
+  veloName = "Loomi",
 }: {
   artifact: LiteArtifactView;
   agent: AgentController;
@@ -338,8 +396,25 @@ export function ArtifactInspector({
   originals: LiteCitation[];
   stale: boolean;
   onOpenFile?: (filePath: string) => void;
+  project?: { id: string; path: string } | null;
+  veloName?: string;
 }) {
   const [htmlMode, setHtmlMode] = useState<"preview" | "code">("preview");
+  const [editing, setEditing] = useState<WorkProductEdit>();
+  const pinned =
+    card && artifact.revision !== undefined
+      ? { cardId: card.id, productId: artifact.id, revision: artifact.revision }
+      : undefined;
+  const workbench = !!(
+    onOpenFile &&
+    artifact.filePath &&
+    (project === undefined ||
+      (project &&
+        (!artifact.projectId || artifact.projectId === project.id) &&
+        artifact.filePath
+          .replaceAll("\\", "/")
+          .startsWith(project.path.replaceAll("\\", "/").replace(/\/+$/, "") + "/")))
+  );
   const isMap = artifact.kind === "mindmap";
   const isHtml = artifact.kind === "html";
   const Icon = isMap ? GitBranch : isHtml ? Code2 : FileText;
@@ -362,15 +437,23 @@ export function ArtifactInspector({
                     isMap ? cardStyles.tagTeal : isHtml ? cardStyles.tagPurple : ""
                   }`}
                 >
-                  {isMap ? "思维导图" : isHtml ? "HTML 交互视图" : "Markdown 文档"}
+                  {artifactLabel(artifact)}
                 </span>
-                {isHtml && (
+                {safeHtml && (
                   <span className={`${cardStyles.tag} ${cardStyles.tagSuccess}`}>
                     <span className={cardStyles.statusDot} />
                     CSP 沙箱隔离
                   </span>
                 )}
-                {artifact.meta && <span className={cardStyles.tag}>{artifact.meta}</span>}
+                {pinned && (
+                  <span className={cardStyles.tag}>
+                    v{pinned.revision}
+                    {artifact.edited && " · 已编辑"}
+                  </span>
+                )}
+                {artifact.meta && artifact.meta !== artifact.title && (
+                  <span className={cardStyles.tag}>{artifact.meta}</span>
+                )}
               </div>
             </div>
             {isHtml && artifact.content && (
@@ -398,11 +481,20 @@ export function ArtifactInspector({
           </div>
 
           <div className={cardStyles.body}>
-            {isHtml && safeHtml ? (
+            {artifact.filePath && pinned && !stale && card?.state === "open" && artifact.digest ? (
+              <VeloFilePreview
+                key={JSON.stringify(pinned)}
+                pin={pinned}
+                title={artifact.title}
+                agent={agent}
+                veloName={veloName}
+              />
+            ) : isHtml && safeHtml ? (
               htmlMode === "preview" ? (
                 <iframe
                   title={artifact.title}
                   sandbox="allow-scripts"
+                  referrerPolicy="no-referrer"
                   srcDoc={safeHtml}
                   className={insp.sandboxFrame}
                 />
@@ -425,7 +517,7 @@ export function ArtifactInspector({
             )}
           </div>
 
-          {(artifact.content || artifact.summary || (artifact.filePath && onOpenFile)) && (
+          {(artifact.content || artifact.summary || artifact.filePath) && (
             <div className={cardStyles.foot}>
               <div className={insp.cardFootBar}>
                 <div className={insp.footGroup}>
@@ -446,10 +538,62 @@ export function ArtifactInspector({
                   )}
                 </div>
                 <div className={insp.footGroup}>
-                  {artifact.filePath && onOpenFile && (
-                    <Button size="sm" variant="primary" onClick={() => onOpenFile(artifact.filePath!)}>
-                      在工作台打开
-                    </Button>
+                  {pinned &&
+                    !stale &&
+                    card?.state === "open" &&
+                    artifact.kind === "document" &&
+                    artifact.content &&
+                    !artifact.filePath && (
+                      <Button
+                        size="sm"
+                        variant="primary"
+                        disabled={!!agent.pending}
+                        onClick={() =>
+                          setEditing({
+                            cardId: pinned.cardId,
+                            product: {
+                              id: artifact.id,
+                              revision: pinned.revision,
+                              content: artifact.content!,
+                            },
+                          })
+                        }
+                      >
+                        编辑文档
+                      </Button>
+                    )}
+                  {artifact.filePath && !stale && (
+                    <>
+                      {pinned && card?.state === "open" && (
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          disabled={!!agent.pending}
+                          onClick={() => void agent.run({ op: "saveProduct", ...pinned })}
+                        >
+                          另存为
+                        </Button>
+                      )}
+                      {workbench ? (
+                        <Button size="sm" variant="primary" onClick={() => onOpenFile?.(artifact.filePath!)}>
+                          在工作台打开
+                        </Button>
+                      ) : pinned && card?.state === "open" ? (
+                        <Button
+                          size="sm"
+                          variant="primary"
+                          disabled={!!agent.pending}
+                          onClick={() => void agent.run({ op: "openProduct", ...pinned })}
+                        >
+                          在本机查看
+                        </Button>
+                      ) : (
+                        <span className={common.meta}>请在原项目查看</span>
+                      )}
+                    </>
+                  )}
+                  {artifact.filePath && stale && (
+                    <span className={common.meta}>历史版本，仅显示当时的记录</span>
                   )}
                 </div>
               </div>
@@ -457,6 +601,7 @@ export function ArtifactInspector({
           )}
         </article>
 
+        {editing && <ProductEditDialog agent={agent} edit={editing} close={() => setEditing(undefined)} />}
         <RightAgentWorkEvidence agent={agent} card={card} originals={originals} stale={stale} />
       </div>
     </div>

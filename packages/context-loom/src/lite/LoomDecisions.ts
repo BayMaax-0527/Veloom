@@ -15,6 +15,7 @@ import {
   type Original,
   type Steps,
   type Work,
+  type Card,
 } from "./LoomWork.js";
 
 const id = z.string().min(1).max(128),
@@ -401,4 +402,56 @@ export function commitDecisions(store: LoomLiteDb, ctx: Context, out: Outcome) {
 }
 function parseRefs(value: unknown) {
   return JSON.parse(String(value)) as LiteCitation[];
+}
+
+// Brief numbering belongs to the snapshot the user saw. Do not retarget a stale
+// instruction by position or let it undo successful changes to other items.
+export function commitBrief(store: LoomLiteDb, ctx: Context, out: Outcome, cards: Card[]) {
+  const changed: string[] = [];
+  const skipped = new Set<string>();
+  const seen = new Set<string>();
+  for (const d of out.workDecisions) check(d.workIndex < out.workOps.length, "准备或提醒指向不存在的工作");
+  commitDecisions(store, ctx, { ...out, workOps: [], workDecisions: [] });
+  for (const [i, op] of out.workOps.entries()) {
+    const ref = op.existingWorkId;
+    const work = ref ? byRef(ctx.works, "W", ref) : undefined;
+    const card = work && cards.find((c) => c.work_id === work.work_id);
+    if (!card || !work || !ref) {
+      skipped.add("未匹配的安排");
+      continue;
+    }
+    if (seen.has(ref)) continue;
+    seen.add(ref);
+    const live = store.db.prepare("SELECT * FROM work_cards WHERE card_id=?").get(card.card_id) as unknown as
+      | Card
+      | undefined;
+    if (
+      out.workOps.some((other, j) => i !== j && other.existingWorkId === ref) ||
+      live?.card_state !== "open" ||
+      card.card_state !== "open" ||
+      live.work_id !== work.work_id ||
+      live.turn_id !== card.turn_id ||
+      live.updated_at !== card.updated_at ||
+      live.facets_json !== card.facets_json ||
+      work.revision !== card.work_revision ||
+      live.work_revision !== work.revision ||
+      getWork(store.db, work.work_id)?.revision !== work.revision ||
+      !permitted(store.db, live)
+    ) {
+      skipped.add("「" + card.title + "」");
+      continue;
+    }
+    const workDecisions = out.workDecisions
+      .filter((d) => d.workIndex === i)
+      .map((d) => ({ ...d, workIndex: 0 }));
+    changed.push(...commitDecisions(store, ctx, { ...out, memoryOps: [], workOps: [op], workDecisions }));
+  }
+  return {
+    changed,
+    notice: skipped.size
+      ? (changed.length ? "已更新 " + changed.length + " 项。" : "") +
+        [...skipped].join("、") +
+        "未更新，请核对最新内容后再安排。"
+      : undefined,
+  };
 }

@@ -141,8 +141,14 @@ test("生产 MCP 构建在 Node 和 Electron/Node 握手、按会话权限列举
       );
     });
   }
+  const swapped = join(dir, "during-review.docx");
+  await writeFile(swapped, "prior");
   const approved: string[] = [];
   const approval = await openOfficeWriteApproval(async (path) => {
+    if (path === swapped) {
+      await writeFile(swapped, "replacement");
+      return true;
+    }
     approved.push(path);
     return path === join(dir, "accepted.docx");
   });
@@ -151,6 +157,13 @@ test("生产 MCP 构建在 Node 和 Electron/Node 握手、按会话权限列举
       process.execPath,
       { VELOOM_OFFICE_WRITE_MODE: "interactive", VELOOM_OFFICE_APPROVAL_SOCKET: approval.endpoint },
       async (client) => {
+        const stale = await client.callTool({
+          name: "veloom_edit_docx",
+          arguments: { path: swapped, ops: [{ op: "append_paragraph", text: "should not be applied" }] },
+        });
+        assert.equal(stale.isError, true);
+        assert.match(JSON.stringify(stale.content), /确认期间已变化/);
+        assert.equal(await readFile(swapped, "utf8"), "replacement");
         for (const path of ["declined.docx", "accepted.docx"]) {
           const result = await client.callTool({
             name: "veloom_generate_docx",

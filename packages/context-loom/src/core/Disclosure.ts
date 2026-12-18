@@ -48,7 +48,7 @@ export function disclosure(material: string, rules: string, general = true) {
 
 // Inspect the displayed body separately. A sender, delivery address or message ID
 // belongs to the envelope and must not mark every routine reply as sensitive.
-function bodyWarning(body: string) {
+export function bodyWarning(body: string) {
   const locations = findRedactions(body);
   if (locations.some((l) => l.kind === "个人薪酬")) return redactionSummary(locations) + "，请核对外发范围";
   const kinds = new Set(locations.map((item) => item.kind));

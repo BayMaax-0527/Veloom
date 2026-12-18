@@ -23,7 +23,7 @@ import { VeloMattersPanel } from "./VeloMattersPanel.js";
 import { WorkspaceFileTree } from "./WorkspaceFileTree.js";
 
 interface RightWorkbenchTabBodyProps {
-  veloAgent?: { agent: AgentController; refreshSignal: number };
+  veloAgent?: { agent: AgentController; refreshSignal: number; veloName?: string };
   hidden?: boolean;
   tabs: RightTabItem[];
   activeTabId: string;
@@ -137,6 +137,7 @@ export function RightWorkbenchTabBody({
                 key={tab.id}
                 agent={veloAgent.agent}
                 refreshSignal={veloAgent.refreshSignal}
+                veloName={veloAgent.veloName}
                 active={activeTabId === tab.id}
                 pendingDraftsCount={pendingDrafts.length}
                 onOpenFiles={() => onOpenFiles()}

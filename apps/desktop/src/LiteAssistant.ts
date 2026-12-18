@@ -1,3 +1,6 @@
+import { VeloRuns } from "./VeloRuns.js";
+import { foregroundModel, foregroundModels, executeVelo } from "./VeloExecution.js";
+import { handleProduct } from "./VeloFiles.js";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { combineHistory } from "@veloom/context-loom/lite/LoomRetention";
@@ -68,6 +71,11 @@ function action(w: Work): LoomActionItem {
 }
 export class LiteAssistant {
   readonly store: LoomLiteDb;
+  private readonly runs: VeloRuns;
+  private models: ReturnType<typeof foregroundModels> = [];
+  state(popup = false) {
+    return { models: this.models, executions: this.runs.list(popup) };
+  }
   private readonly settings: VeloSettings;
   progress?: CoreProgress;
   private readonly foreground = new Set<ReadSession>();
@@ -80,6 +88,7 @@ export class LiteAssistant {
   ) {
     this.settings = new VeloSettings(rt);
     this.store = new LoomLiteDb(join(rt.dataDir, "loom-core", "loom-lite.sqlite"));
+    this.runs = new VeloRuns(rt, this.store, () => this.notify("execution"));
   }
   async open(worker: CoreWorkerClient) {
     importLiteClear(this.store, await worker.call("clearWatermarks"));
@@ -136,6 +145,7 @@ export class LiteAssistant {
     }
   }
   cancel() {
+    this.runs.cancel();
     for (const s of this.foreground) s.close();
   }
   close() {
@@ -170,6 +180,7 @@ export class LiteAssistant {
     return extractLiteGlossaryTerms(candidates, limit);
   }
   project(access: Access): CoreState {
+    this.models = foregroundModels(access);
     syncLiteSources(this.store, access);
     return {
       options: access.options,
@@ -315,13 +326,27 @@ export class LiteAssistant {
   }
   async command(raw: LiteRequest, popup = false) {
     const r = parseCommand(raw);
+    if (r.op === "stop") this.runs.cancel(r.requestId, popup);
     const access = await this.access();
     const { store } = this;
     syncLiteSources(store, access);
-    if (r.op === "view") return viewLoom(store.db, access.enabled, r.limit);
+    this.models = foregroundModels(access);
+    const view = (limit?: number) => ({ ...viewLoom(store.db, access.enabled, limit), ...this.state(popup) });
+    if (r.op === "view" || r.op === "stop") return view(r.op === "view" ? r.limit : undefined);
+    if (r.op === "previewProduct") {
+      check(access.enabled && !popup, "请在主窗口打开成果");
+      const preview = await handleProduct(this.rt, store, r, access);
+      check((await this.access()).enabled, "当前不可查看该成果");
+      return { turns: [], cards: [], work: [], gaps: [], preview };
+    }
+    if (r.op === "openProduct" || r.op === "saveProduct") {
+      check(access.enabled && !popup, "请在主窗口打开成果");
+      await handleProduct(this.rt, store, r, access);
+      return view();
+    }
     if (r.op === "create") {
       const workId = createManual(store, r, Date.now(), { local: !access.enabled });
-      return { ...viewLoom(store.db, access.enabled), workId };
+      return { ...view(), workId };
     } else if (r.op === "update") updateWork(store, r, Date.now(), access.enabled);
     else {
       check(access.enabled, "请先开启智能体");
@@ -357,12 +382,31 @@ export class LiteAssistant {
           const io = this.io(session);
           if (r.op === "chat") {
             let changed = false;
-            const replyId = await chat(store, io, r, !!access.options.unavailable, (action) => {
+            const model = foregroundModel(this.rt, r, access);
+            const configure: import("@veloom/context-loom/lite/LoomSettings").ConfigureVelo = (action) => {
               changed = action.op !== "inspect" && !popup;
               return this.settings.handle(action, access.options, r.domain ?? "work", r.text, popup);
-            });
+            };
+            if (!model && r.attachments?.length) throw new Error("请选择可用的对话模型，附件尚未发送");
+            const replyId = model
+              ? await this.runs.run(r, popup, async (run) => {
+                  const live = {
+                    ...io,
+                    now: Date.now(),
+                    signal: AbortSignal.any([session.controller.signal, run.signal]),
+                  };
+                  return chat(store, live, r, false, configure, {
+                    userId: run.userId,
+                    replyId: run.replyId,
+                    finish: run.finish,
+                    auth: access.auth,
+                    execute: (input) =>
+                      executeVelo(this.rt, store, live, r, run, input, access, this.access, model, popup),
+                  });
+                })
+              : await chat(store, io, r, true, configure);
             if (changed) syncLiteSources(store, await this.access());
-            return { ...viewLoom(store.db, access.enabled), replyId };
+            return { ...view(), replyId };
           } else await actOnCard(store, r, io);
         } finally {
           session.close();
@@ -370,7 +414,7 @@ export class LiteAssistant {
         }
       }
     }
-    return viewLoom(store.db, access.enabled);
+    return view();
   }
   async preference(applied: AppliedProduct) {
     const access = await this.access();

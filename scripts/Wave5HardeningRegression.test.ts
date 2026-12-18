@@ -163,6 +163,14 @@ test("HtmlPreviewCsp strips author CSP meta tags and enforces strict host/srcDoc
   assert.ok(!hardened.includes("default-src *"));
   assert.ok(hardened.includes(SRC_DOC_PREVIEW_CSP));
 
+  const commentedHead =
+    '<!DOCTYPE html><!-- <head> --><img src="https://evil.test/x"><head><title>x</title></head>';
+  const hardenedComment = injectSrcDocCsp(commentedHead);
+  const cspIdx = hardenedComment.indexOf(SRC_DOC_PREVIEW_CSP);
+  const commentIdx = hardenedComment.indexOf("<!-- <head> -->");
+  assert.ok(cspIdx > 0 && cspIdx < commentIdx, "CSP meta must precede HTML comments containing <head>");
+  assert.ok(hardenedComment.startsWith("<!DOCTYPE html>"), "Leading DOCTYPE must remain intact");
+
   const prodCsp = buildHostWindowCsp();
   assert.ok(prodCsp.includes("script-src 'self' 'wasm-unsafe-eval'"));
   assert.ok(!prodCsp.includes("script-src 'self' 'unsafe-inline'"));

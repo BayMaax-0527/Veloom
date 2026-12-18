@@ -26,6 +26,7 @@ import type { AgentController } from "../app/UseProactiveAgent.js";
 import { pushFloatingToast } from "./FloatingToast.js";
 import { InlineFactEditor, workDateFormatter } from "./RightAgentWorkEditors.js";
 import styles from "./VeloCards.module.css";
+import { artifactLabel } from "./VeloOutcomeList.js";
 import { openCard } from "./VeloProducts.js";
 
 const timeRangeFmt = new Intl.DateTimeFormat("zh-CN", {
@@ -45,10 +46,12 @@ export function formatEventSpan(startAt: number, endAt: number): string {
 }
 
 export function tableToMarkdown(table: LiteTableView): string {
-  const header = `| ${table.columns.map((c) => c.label).join(" | ")} |`;
+  const format = (text: string | number) =>
+    String(text).replaceAll("\\", "\\\\").replaceAll("|", "\\|").replace(/\r?\n/g, "<br>");
+  const header = `| ${table.columns.map((c) => format(c.label)).join(" | ")} |`;
   const sep = `| ${table.columns.map((c) => (c.align === "right" ? "---:" : "---")).join(" | ")} |`;
   const body = table.rows.map(
-    (row) => `| ${table.columns.map((c) => String(row[c.key] ?? "")).join(" | ")} |`
+    (row) => `| ${table.columns.map((c) => format(row[c.key] ?? "")).join(" | ")} |`
   );
   return [header, sep, ...body].join("\n");
 }
@@ -62,6 +65,46 @@ async function copyText(text: string, okMsg: string) {
   }
 }
 
+export function TablePreview({ table, openFull }: { table: LiteTableView; openFull: () => void }) {
+  const previewRows = table.rows.slice(0, 4);
+  const total = table.totalRows ?? table.rows.length;
+  return (
+    <div className={styles.tableWrap}>
+      <table className={styles.table}>
+        <thead>
+          <tr>
+            {table.columns.map((col) => (
+              <th key={col.key} className={col.align === "right" ? styles.cellRight : undefined}>
+                {col.label}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {previewRows.map((row, idx) => (
+            <tr key={idx}>
+              {table.columns.map((col) => (
+                <td key={col.key} className={col.align === "right" ? styles.cellRight : undefined}>
+                  {String(row[col.key] ?? "")}
+                </td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {(total > previewRows.length || table.summary) && (
+        <div className={styles.tableMore}>
+          <span>{table.summary || `已展示前 ${previewRows.length} 行，共 ${total} 行`}</span>
+          <button type="button" className={`${styles.btn} ${styles.btnXs}`} onClick={openFull}>
+            查看详情
+            <ChevronRight size={12} />
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function VeloDataTableCard({
   table,
   card,
@@ -71,9 +114,9 @@ export function VeloDataTableCard({
   card: LiteCardView;
   agent: AgentController;
 }) {
-  const previewRows = table.rows.slice(0, 4);
   const total = table.totalRows ?? table.rows.length;
-  const openFull = () => agent.focus({ workId: card.workId, cardId: card.id, tableId: table.id });
+  const partial = total > table.rows.length;
+  const openFull = () => openCard(agent, card, table.id);
   return (
     <section className={`${styles.card} ${styles.cardWide}`} aria-label={table.title}>
       <div className={styles.head}>
@@ -93,45 +136,15 @@ export function VeloDataTableCard({
         </div>
       </div>
       <div className={styles.body}>
-        <div className={styles.tableWrap}>
-          <table className={styles.table}>
-            <thead>
-              <tr>
-                {table.columns.map((col) => (
-                  <th key={col.key} className={col.align === "right" ? styles.cellRight : undefined}>
-                    {col.label}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {previewRows.map((row, idx) => (
-                <tr key={idx}>
-                  {table.columns.map((col) => (
-                    <td key={col.key} className={col.align === "right" ? styles.cellRight : undefined}>
-                      {String(row[col.key] ?? "")}
-                    </td>
-                  ))}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          {(total > previewRows.length || table.summary) && (
-            <div className={styles.tableMore}>
-              <span>{table.summary || `已展示前 ${previewRows.length} 行，共 ${total} 行`}</span>
-              <button type="button" className={`${styles.btn} ${styles.btnXs}`} onClick={openFull}>
-                查看全部
-                <ChevronRight size={12} />
-              </button>
-            </div>
-          )}
-        </div>
+        <TablePreview table={table} openFull={openFull} />
       </div>
       <div className={styles.foot}>
         <div className={styles.footLeft}>
           <button
             type="button"
             className={styles.btn}
+            disabled={partial}
+            title={partial ? "仅载入部分行，无法复制全表" : undefined}
             onClick={() => void copyText(tableToMarkdown(table), "已复制 Markdown 表格")}
           >
             <Copy size={12} />
@@ -140,7 +153,7 @@ export function VeloDataTableCard({
         </div>
         <div className={styles.footRight}>
           <button type="button" className={`${styles.btn} ${styles.btnSoft}`} onClick={openFull}>
-            在右栏打开完整表格
+            {partial ? "在右栏查看已载入行" : "在右栏打开完整表格"}
             <ChevronRight size={13} />
           </button>
         </div>
@@ -158,7 +171,7 @@ export function VeloEventCard({
   card: LiteCardView;
   agent: AgentController;
 }) {
-  const openDetail = () => agent.focus({ workId: card.workId, cardId: card.id, eventId: event.id });
+  const openDetail = () => agent.focus({ workId: card.workId, cardId: card.id, productId: event.id });
   return (
     <section className={styles.card} aria-label={event.title}>
       <div className={styles.head}>
@@ -175,10 +188,7 @@ export function VeloEventCard({
                 <span className={styles.statusDot} />与 1 项日程冲突
               </span>
             ) : (
-              <span className={`${styles.tag} ${styles.tagSuccess}`}>
-                <span className={styles.statusDot} />
-                时段空闲
-              </span>
+              <span className={styles.tag}>忙闲待核实</span>
             )}
             {event.sourceLabel && <span>{event.sourceLabel}</span>}
             {event.organizer && <span>{event.organizer} 发起</span>}
@@ -260,13 +270,13 @@ export function VeloArtifactCard({
   card: LiteCardView;
   agent: AgentController;
 }) {
-  const openArtifact = () => agent.focus({ workId: card.workId, cardId: card.id, artifactId: artifact.id });
+  const openArtifact = () => agent.focus({ workId: card.workId, cardId: card.id, productId: artifact.id });
   const isMap = artifact.kind === "mindmap";
   const isHtml = artifact.kind === "html";
   const iconTone = isMap ? styles.toneMap : isHtml ? styles.toneHtml : styles.toneDoc;
   const Icon = isMap ? GitBranch : isHtml ? Code2 : FileText;
-  const kindLabel = isMap ? "思维导图" : isHtml ? "HTML 交互视图" : "Markdown 文档";
-  const openLabel = isMap ? "打开导图" : isHtml ? "展开预览" : "在右栏阅读";
+  const kindLabel = artifactLabel(artifact);
+  const openLabel = isMap ? "查看导图" : isHtml && artifact.content ? "展开预览" : "在右栏阅读";
 
   return (
     <section className={styles.card} aria-label={artifact.title}>
@@ -282,7 +292,7 @@ export function VeloArtifactCard({
             <span className={`${styles.tag} ${isMap ? styles.tagTeal : isHtml ? styles.tagPurple : ""}`}>
               {kindLabel}
             </span>
-            {isHtml && (
+            {isHtml && artifact.content && (
               <span className={`${styles.tag} ${styles.tagSuccess}`}>
                 <span className={styles.statusDot} />
                 CSP 沙箱隔离
@@ -354,13 +364,13 @@ export function VeloConfirmCard({
   card: LiteCardView;
   agent: AgentController;
 }) {
-  const [localStatus, setLocalStatus] = useState(confirm.status ?? "pending");
+  const status = card.facets.execution ? undefined : confirm.status;
   const statusTag =
-    localStatus === "confirmed"
+    status === "confirmed"
       ? { label: "已确认", cls: styles.tagSuccess }
-      : localStatus === "declined"
+      : status === "declined"
         ? { label: "已暂缓", cls: "" }
-        : { label: "等待你的确认", cls: styles.tagAccent };
+        : { label: "待审阅", cls: styles.tagAccent };
 
   return (
     <section className={styles.card} aria-label={confirm.title}>
@@ -392,39 +402,12 @@ export function VeloConfirmCard({
         </div>
       ) : null}
       <div className={styles.foot}>
-        <div className={styles.footLeft}>
-          {localStatus === "pending" && (
-            <button
-              type="button"
-              className={styles.btn}
-              disabled={!!agent.pending}
-              onClick={() => {
-                setLocalStatus("declined");
-                void agent.run({ op: "dismiss", cardId: card.id });
-              }}
-            >
-              {confirm.declineLabel || "暂不"}
-            </button>
-          )}
-        </div>
+        <div className={styles.footLeft}>执行状态以操作回执为准</div>
         <div className={styles.footRight}>
           <button type="button" className={styles.btn} onClick={() => openCard(agent, card)}>
-            查看详情
+            查看影响与审阅
             <ChevronRight size={13} />
           </button>
-          {localStatus === "pending" && (
-            <button
-              type="button"
-              className={`${styles.btn} ${styles.btnPrimary}`}
-              disabled={!!agent.pending}
-              onClick={() => {
-                setLocalStatus("confirmed");
-                openCard(agent, card);
-              }}
-            >
-              {confirm.confirmLabel || "确认并继续"}
-            </button>
-          )}
         </div>
       </div>
     </section>

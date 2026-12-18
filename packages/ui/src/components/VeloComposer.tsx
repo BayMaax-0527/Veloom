@@ -12,7 +12,8 @@ import {
 import { type MutableRefObject, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { formatIpcError } from "../app/ErrorMessages.js";
 import type { AgentController } from "../app/UseProactiveAgent.js";
-import type { useVeloDrafts } from "../app/UseVeloDrafts.js";
+import type { LiteView } from "@veloom/shared/LoomLite";
+import type { VeloAttachment, useVeloDrafts } from "../app/UseVeloDrafts.js";
 import { useVeloomClient } from "../services/VeloomClient.js";
 import { computeNextQuickBarExpanded } from "./ComposerHelpers.js";
 import { FileMenuButton } from "./FileActionMenu.js";
@@ -21,18 +22,21 @@ import type { VeloProps } from "./ProactiveAgentView.js";
 import { SpeechInlineOverlays, SpeechMicButton, SpeechVoiceCapsule } from "./SpeechVoiceBar.js";
 import { useSpeechRecorder } from "./UseSpeechRecorder.js";
 import styles from "./VeloComposer.module.css";
+import { useVeloModel } from "./VeloModelChoice.js";
 
 type Drafts = ReturnType<typeof useVeloDrafts> &
   Pick<AgentController, "setError" | "pending"> &
   Partial<Pick<AgentController, "focusedDomain" | "selection" | "brief">>;
 type Conversation = Drafts &
-  Partial<Pick<AgentController, "card" | "work" | "setBrief" | "create" | "setFilter">> &
+  Partial<
+    Pick<AgentController, "card" | "work" | "setBrief" | "create" | "setFilter" | "product" | "focus">
+  > &
   Pick<AgentController, "run">;
 type ComposerProps = Pick<VeloProps, "enterKeyMode" | "defaultDomain" | "project" | "veloAppearance"> & {
   agent: Conversation;
   enabled: boolean;
   readsRecords?: boolean;
-  onScope: () => void;
+  models?: LiteView["models"];
   unavailable?: boolean;
   onSpeechActiveChange?: (active: boolean) => void;
   cancelSpeechRef?: MutableRefObject<(() => void) | null>;
@@ -51,24 +55,51 @@ export function attachFiles(
   const chat = effectiveMode === "chat";
   if (chat && (agent.selection || agent.brief) && !agent.focusedDomain)
     return agent.setError("尚未确认当前事项的范围，请稍后重试。");
-  const limit = todo ? 40 : 8;
-  const limitMsg = todo
-    ? "一条待办最多关联 40 个文件。"
-    : chat
-      ? "单次对话最多关联 8 个文件。"
-      : "一条记录最多附带 8 个文件。";
-  const next = [...new Set([...draft.paths, ...paths])];
-  if (next.length > limit) return agent.setError(limitMsg);
-  if (next.length === draft.paths.length) return;
-  agent.edit(key, { paths: next, domain: draft.domain ?? ((chat && agent.focusedDomain) || defaultDomain) });
+  const present = new Set(draft.attachments.flatMap((a) => (a.kind === "file" ? [a.path] : [])));
+  const additions = [...new Set(paths)].filter((path) => !present.has(path));
+  if (!additions.length) return;
+  if (!chat && additions.length + present.size > (todo ? 40 : 8))
+    return agent.setError(todo ? "一条待办最多关联 40 个文件。" : "一条记录最多附带 8 个文件。");
+  const files = additions.map(
+    (path): VeloAttachment => ({
+      id: crypto.randomUUID(),
+      kind: "file",
+      path,
+      isExternal: true,
+      name: path.split(/[\\/]/).at(-1) || path,
+    })
+  );
+  agent.edit(key, (prev) => ({
+    attachments: [...prev.attachments, ...files],
+    domain: prev.domain ?? ((chat && agent.focusedDomain) || defaultDomain),
+  }));
   if (!chat && !todo) agent.openRecord();
+}
+
+function readImage(file: File): Promise<VeloAttachment> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onloadend = () => {
+      const dataBase64 = typeof reader.result === "string" ? reader.result.split(",")[1] : undefined;
+      if (!dataBase64) return reject(Error("无法读取图片，请重新粘贴。"));
+      resolve({
+        id: crypto.randomUUID(),
+        kind: "image",
+        name: file.name || "截图.png",
+        mimeType: file.type,
+        dataBase64,
+        size: file.size,
+      });
+    };
+    reader.readAsDataURL(file);
+  });
 }
 
 export function VeloComposer({
   agent,
   enabled,
   readsRecords,
-  onScope,
+  models,
   unavailable,
   defaultDomain,
   enterKeyMode,
@@ -78,19 +109,23 @@ export function VeloComposer({
   cancelSpeechRef,
   onPickingFilesChange,
 }: ComposerProps) {
+  const veloName = getVeloDisplayName(veloAppearance);
   const { brief, card, work } = agent;
   const { quickInbox } = useVeloomClient();
   const area = useRef<HTMLTextAreaElement>(null);
   const { saving, setSaving, locked } = agent;
   const [reading, setReading] = useState(0);
-  const [submittingChat, setSubmittingChat] = useState(false);
+  const [submittingChatKey, setSubmittingChatKey] = useState<string | null>(null);
   const [expanded, setExpanded] = useState(false);
   const [dragActive, setDragActive] = useState(false);
   const collapsedWidthRef = useRef<number>(0);
   const measureCanvasRef = useRef<HTMLCanvasElement | null>(null);
 
   const { mode: current, key, draft } = agent.current(enabled);
-  const { text: input, paths, images, copies, receipt } = draft;
+  const submittingChat = submittingChatKey === key;
+  const { text: input, attachments, copies } = draft;
+  const paths = attachments.flatMap((item) => (item.kind === "file" ? [item.path] : []));
+  const images = attachments.filter((item) => item.kind === "image");
   const chat = current === "chat",
     todo = current === "todo",
     record = current === "record";
@@ -100,8 +135,11 @@ export function VeloComposer({
     if (value !== domain) agent.edit(key, { domain: value });
   };
   const setInput = (text: string) => agent.edit(key, { text, domain });
-  const removePath = (target: string) => {
-    agent.edit(key, { paths: paths.filter((p) => p !== target), copies: { ...copies, [target]: "" } });
+  const remove = (item: VeloAttachment) => {
+    agent.edit(key, (prev) => ({
+      attachments: prev.attachments.filter((a) => a.id !== item.id),
+      copies: item.kind === "file" ? { ...prev.copies, [item.path]: "" } : prev.copies,
+    }));
   };
   const pending = saving || !!agent.pending || (!!focused && !agent.focusedDomain);
   const speech = useSpeechRecorder({
@@ -128,7 +166,8 @@ export function VeloComposer({
     };
   }, [cancelSpeechRef, speech]);
   const busy = pending || speech.active || reading > 0;
-  const blocked = busy || !(input.trim() || paths.length || (record && images.length));
+  const model = useVeloModel(models, busy, agent.setError, veloName);
+  const blocked = busy || !(input.trim() || attachments.length);
   const hasLeading = enabled || (!chat && Boolean(agent.create));
   const lastSignal = useRef(0);
   useLayoutEffect(() => {
@@ -195,7 +234,7 @@ export function VeloComposer({
     agent.setMode(next);
     area.current?.focus();
   }
-  function paste(event: React.ClipboardEvent) {
+  async function paste(event: React.ClipboardEvent) {
     if (busy || todo) return;
     const files = Array.from(event.clipboardData.items)
       .filter((item) => item.type.startsWith("image/"))
@@ -203,32 +242,39 @@ export function VeloComposer({
       .filter((f): f is File => !!f);
     if (!files.length) return;
     event.preventDefault();
-    const destination = agent.current(false);
-    if (files.length + destination.draft.images.length > 6 || files.some((f) => f.size > 15 * 1024 * 1024)) {
+    if (record && (files.length + images.length > 6 || files.some((f) => f.size > 15 * 1024 * 1024))) {
       agent.setError("每条记录最多 6 张图片，每张不超过 15 MB。");
       return;
     }
-    agent.openRecord();
-    for (const file of files) {
-      const reader = new FileReader();
-      setReading((n) => n + 1);
-      reader.onloadend = () => {
-        setReading((n) => n - 1);
-        const dataBase64 = typeof reader.result === "string" ? reader.result.split(",")[1] : undefined;
-        if (!dataBase64) return agent.setError("无法读取图片，请重新粘贴。");
-        const image = {
-          id: crypto.randomUUID(),
-          fileName: file.name || "截图.png",
-          mimeType: file.type,
-          dataBase64,
-        };
-        agent.edit(destination.key, (prev) => ({
-          images: [...prev.images, image],
-          domain: prev.domain ?? domain,
-        }));
-      };
-      reader.readAsDataURL(file);
+    if (chat && files.some((f) => f.size > 15 * 1024 * 1024)) {
+      agent.setError("单张图片不超过 15 MB。");
+      return;
     }
+    if (record) agent.openRecord();
+    setReading((n) => n + 1);
+    try {
+      // Read in clipboard order, with only a single FileReader in flight.
+      const batch: VeloAttachment[] = [];
+      for (const file of files) batch.push(await readImage(file));
+      agent.edit(key, (prev) => ({
+        attachments: [...prev.attachments, ...batch],
+        domain: prev.domain ?? domain,
+      }));
+    } catch (err) {
+      agent.setError(formatIpcError(err, "无法读取图片，请重新粘贴。"));
+    } finally {
+      setReading((n) => n - 1);
+    }
+  }
+  function transfer(mode: "record" | "todo") {
+    if (mode === "todo" && (paths.length > 40 || images.length))
+      return agent.setError("待办最多关联 40 个文件，请先移除粘贴的图片。");
+    if (
+      mode === "record" &&
+      (paths.length > 8 || images.length > 6 || images.some((image) => image.size > 15 * 1024 * 1024))
+    )
+      return agent.setError("一条记录最多附带 8 个文件、6 张图片，每张不超过 15 MB。");
+    agent.transfer(mode, domain);
   }
   async function send() {
     if (blocked || locked.current) return;
@@ -236,19 +282,21 @@ export function VeloComposer({
     setSaving(true);
     try {
       agent.setError("");
-      let sent = draft;
       if (record) {
         const result = await quickInbox.submit({
           projectId: project?.id,
           domainScope: domain,
           text: input.trim(),
-          images: images.map(({ fileName, mimeType, dataBase64 }) => ({ fileName, mimeType, dataBase64 })),
+          images: images.map(({ name, mimeType, dataBase64 }) => ({ fileName: name, mimeType, dataBase64 })),
           files: paths.map((path) => ({ path, copyToProject: !!project && copies[path] === project.id })),
         });
         if (!result.ok) throw Error(result.error || "记录未保存");
-        pushFloatingToast(readsRecords && enabled ? "已记在本机，Loomi 会按授权范围整理" : "已记在本机", {
-          tone: "success",
-        });
+        pushFloatingToast(
+          readsRecords && enabled ? `已记在本机，${veloName} 会按授权范围整理` : "已记在本机",
+          {
+            tone: "success",
+          }
+        );
       } else if (todo) {
         if (input.trim().length > 500) return agent.setError("一条待办最多 500 字。");
         const title =
@@ -260,32 +308,19 @@ export function VeloComposer({
         agent.setFilter?.("owner_todo");
       } else {
         agent.setFilter?.("all");
-        const fileNames = paths.map((p) => p.split(/[\\/]/).at(-1) || p);
-        if (paths.length > 0) {
-          if (!readsRecords) {
-            agent.setError("尚未开启 Loomi 读取本机记录，可转为待办，或在视野中开启记录来源。");
-            return;
-          }
-          if (!receipt) {
-            const saved = await quickInbox.submit({
-              projectId: project?.id,
-              domainScope: domain,
-              text: input.trim() || `关联文件：${fileNames.join("、")}`,
-              files: paths.map((path) => ({ path, copyToProject: false })),
-            });
-            if (!saved.ok) throw Error(saved.error || "关联文件保存失败，请核对后重试");
-            sent = agent.markSaved(key, draft, domain, saved.entryId);
-          }
-        }
-        const isReceiptRetry = Boolean(receipt);
-        const chatText =
-          paths.length > 0
-            ? `${input.trim() || "请帮我记录并跟进这份材料"}\n（关联文件：${fileNames.join("、")}）`
-            : input.trim();
-        if (!isReceiptRetry) setSubmittingChat(true);
+        if (model.missing) return agent.setError("所选前台模型不可用，请选择其他模型或恢复默认设置。");
+        if (agent.selection?.cardId && !card) return agent.setError("当前卡片已不可用，请重新选择。");
+        if (agent.selection?.productId && !agent.product)
+          return agent.setError("这份成果已不可用，请重新选择。");
+        setSubmittingChatKey(key);
         const ok = await agent.run({
           op: "chat",
-          text: chatText,
+          requestId: crypto.randomUUID(),
+          text: input.trim() || "请查看这些材料，概括主要内容。",
+          ...(attachments.length ? { attachments } : {}),
+          ...(project && !focused ? { projectId: project.id } : {}),
+          ...(agent.product ? { productId: agent.product.id, productRevision: agent.product.revision } : {}),
+          ...model.choice,
           focusedCardId: card?.id,
           workId: work?.id,
           focusedTurnId: brief?.id,
@@ -293,35 +328,35 @@ export function VeloComposer({
           domain,
         });
         if (!ok) {
-          setSubmittingChat(false);
+          setSubmittingChatKey(null);
           return;
         }
+        model.reset();
         if (brief) agent.setBrief?.((old) => (old === brief ? undefined : old));
       }
-      agent.finish(key, sent);
-      setSubmittingChat(false);
+      agent.finish(key, draft);
+      setSubmittingChatKey(null);
       if (!chat && enabled) agent.setMode("chat");
-      area.current?.focus();
+      if (!chat) area.current?.focus();
     } catch (error) {
-      setSubmittingChat(false);
+      setSubmittingChatKey(null);
       agent.setError(formatIpcError(error, "保存失败"));
     } finally {
       locked.current = false;
       setSaving(false);
     }
   }
-  const veloName = getVeloDisplayName(veloAppearance);
   const placeholder = record
     ? "记在本机，可粘贴截图或拖入文件…"
     : todo
       ? "记下要做的事，或拖入文件…"
-      : chat && paths.length > 0
-        ? "输入问题，或转为待办…"
+      : chat && attachments.length > 0
+        ? "想让我怎样处理这些材料？"
         : brief
           ? "按编号一起安排…"
           : focused
             ? "继续问这件事…"
-            : unavailable
+            : unavailable && !models?.length
               ? "搜索本机记忆…"
               : `给 ${veloName} 发消息或直接语音吩咐…`;
   const scope = domain === "personal" ? "个人" : "工作";
@@ -356,31 +391,55 @@ export function VeloComposer({
             </button>
           </div>
         )}
-        {!submittingChat && (paths.length > 0 || (record && images.length > 0)) && (
-          <div className={styles.files}>
-            {chat && (
-              <button type="button" disabled={busy} onClick={onScope} title={`查看 ${veloName} 读取范围`}>
-                {!readsRecords
-                  ? "未开启记录读取，查看授权"
-                  : receipt
-                    ? "本轮只附文件名，不附正文"
-                    : "发送时记在本机 · 本轮只附文件名"}
+        {chat && !submittingChat && (draft.legacy || model.hint || agent.product) && (
+          <div className={styles.context}>
+            {draft.legacy && <span>已恢复旧问题。如需读取原文件，请重新选择。</span>}
+            {agent.product && (
+              <button
+                type="button"
+                disabled={busy}
+                className={styles.scope}
+                aria-label="取消关联成果"
+                onClick={() => agent.focus?.()}
+              >
+                <span className={styles.focusLabel}>
+                  {agent.product.title}
+                  {agent.product.revision !== undefined ? " · v" + agent.product.revision : ""}
+                </span>
+                <X size={12} />
               </button>
             )}
-            {record &&
-              images.map((img) => (
-                <button
-                  type="button"
-                  key={img.id}
-                  aria-label={"移除 " + img.fileName}
-                  disabled={busy}
-                  onClick={() => agent.edit(key, { images: images.filter((i) => i.id !== img.id) })}
-                >
-                  <img src={"data:" + img.mimeType + ";base64," + img.dataBase64} alt={img.fileName} />
-                  <X size={13} />
-                </button>
-              ))}
-            {paths.map((path) => {
+            {agent.selection?.inWorkbench && agent.product && (
+              <button
+                className={styles.scope}
+                disabled={busy}
+                type="button"
+                onClick={() => agent.focus?.({ ...agent.selection, inWorkbench: false })}
+              >
+                返回成果
+              </button>
+            )}
+            {model.hint && <span>{model.hint}</span>}
+          </div>
+        )}
+        {!submittingChat && attachments.length > 0 && (
+          <div className={styles.files}>
+            {chat && <span>本轮使用{project && !focused ? " · " + project.name : ""}</span>}
+            {attachments.map((item) => {
+              if (item.kind === "image")
+                return (
+                  <button
+                    type="button"
+                    key={item.id}
+                    aria-label={"移除 " + item.name}
+                    disabled={busy}
+                    onClick={() => remove(item)}
+                  >
+                    <img src={"data:" + item.mimeType + ";base64," + item.dataBase64} alt={item.name} />
+                    <X size={13} />
+                  </button>
+                );
+              const { path } = item;
               const inside =
                 project &&
                 path
@@ -408,35 +467,25 @@ export function VeloComposer({
                     type="button"
                     disabled={busy}
                     aria-label={"移除 " + path}
-                    onClick={() => removePath(path)}
+                    onClick={() => remove(item)}
                   >
                     <X size={13} />
                   </button>
                 </div>
               );
             })}
-            {chat && paths.length > 0 && (
+            {chat && attachments.length > 0 && (
               <>
-                {agent.create && (
-                  <button type="button" disabled={busy} onClick={() => agent.transfer("todo", domain)}>
+                {agent.create && !images.length && (
+                  <button type="button" disabled={busy} onClick={() => transfer("todo")}>
                     转为待办
                   </button>
                 )}
-                {!receipt && (
-                  <button type="button" disabled={busy} onClick={() => agent.transfer("record", domain)}>
-                    仅记本机
-                  </button>
-                )}
+                <button type="button" disabled={busy} onClick={() => transfer("record")}>
+                  仅记本机
+                </button>
               </>
             )}
-          </div>
-        )}
-        {chat && !submittingChat && receipt && (
-          <div className={styles.context} role="status">
-            <span>{pending ? "已记在本机，正在等待回答…" : "已记在本机，回答未完成"}</span>
-            <button type="button" className={styles.scope} disabled={blocked} onClick={() => void send()}>
-              重试回答
-            </button>
           </div>
         )}
         <div
@@ -521,6 +570,7 @@ export function VeloComposer({
                 >
                   <Paperclip size={16} />
                 </button>
+                {chat && model.menu}
                 <SpeechMicButton speech={speech} disabled={busy} />
                 {!focused ? (
                   <FileMenuButton

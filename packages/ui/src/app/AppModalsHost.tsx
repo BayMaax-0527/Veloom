@@ -1,3 +1,4 @@
+import { getVeloDisplayName } from "@veloom/shared";
 import { useEffect, useLayoutEffect, useMemo, useState } from "react";
 import { AttachmentImageLightbox } from "../components/ChatAttachments.js";
 import { CommandPalette, type PaletteAction } from "../components/CommandPalette.js";
@@ -74,10 +75,13 @@ export function AppModalsHost({ app }: { app: AppState }) {
   }, [paletteOpen, loom.loom2Snapshot]);
 
   const loomRefOn = activeSession ? Boolean(activeSession.loomReferenceEnabled) : draftLoomRef;
+  const veloAppearance = prefs.preferences.veloAppearance;
+  const veloName = getVeloDisplayName(veloAppearance);
 
   const paletteActions = useMemo<PaletteAction[]>(() => {
     const base = buildCommandPaletteActions({
       theme: prefs.theme,
+      veloName,
       onNewSession: () => void actions.handleNewSession(),
       onSelectTab: nav.setNavTab,
       onOpenPluginHome: nav.openPluginHome,
@@ -89,40 +93,42 @@ export function AppModalsHost({ app }: { app: AppState }) {
     const quickUtilityActions: PaletteAction[] = [
       {
         id: "toggle-loom-ref",
-        label: loomRefOn ? "关闭当前会话的 Loomi 引用" : "开启当前会话的 Loomi 引用",
+        label: loomRefOn ? `关闭当前会话的 ${veloName} 引用` : `开启当前会话的 ${veloName} 引用`,
         subtitle: loomRefOn
-          ? "停止向当前模型提供 Loomi 查询"
-          : "允许当前模型按需查询本项目获准的 Loomi 记忆和工作进展",
-        keywords: "loomi velo loom reference memory context toggle 脉络 引用 开关 记忆",
+          ? `停止向当前模型提供 ${veloName} 查询`
+          : `允许当前模型按需查询本项目获准的 ${veloName} 记忆和工作进展`,
+        keywords: `${veloName} loomi velo loom reference memory context toggle 脉络 引用 开关 记忆`,
         icon: "loom-toggle",
         group: "快捷动作",
         badge: loomRefOn ? "已开启" : "已关闭",
         onRun: () => {
           if (isStreaming) {
-            pushFloatingToast("当前对话正在运行中，请等待回复完成后再切换 Loomi 引用");
+            pushFloatingToast(`当前对话正在运行中，请等待回复完成后再切换 ${veloName} 引用`);
             return;
           }
           void actions.handleToggleLoomReference().then((ok) => {
             if (ok && !activeSessionId) {
-              pushFloatingToast(loomRefOn ? "已关闭当前会话 Loomi 引用" : "已开启当前会话 Loomi 引用");
+              pushFloatingToast(
+                loomRefOn ? `已关闭当前会话 ${veloName} 引用` : `已开启当前会话 ${veloName} 引用`
+              );
             }
           });
         },
       },
       {
         id: "refresh-loom-cycle",
-        label: "让 Loomi 检查更新",
+        label: `让 ${veloName} 检查更新`,
         subtitle: "仅整理已允许读取的材料，核对需要本人处理的事项",
-        keywords: "loomi velo loom refresh sync distill update 脉络 检查 更新 整理 同步",
+        keywords: `${veloName} loomi velo loom refresh sync distill update 脉络 检查 更新 整理 同步`,
         icon: "loom-refresh",
         group: "快捷动作",
         onRun: () => {
           if (loom.loom2RunningCycle) {
-            pushFloatingToast("Loomi 已在后台检查更新…");
+            pushFloatingToast(`${veloName} 已在后台检查更新…`);
             return;
           }
           void loom.handleRunLoom2FastCycle();
-          pushFloatingToast("Loomi 正在检查更新…");
+          pushFloatingToast(`${veloName} 正在检查更新…`);
         },
       },
       {
@@ -139,9 +145,9 @@ export function AppModalsHost({ app }: { app: AppState }) {
       },
       {
         id: "open-settings-velo",
-        label: "打开设置：Loomi 主动助理与模型",
-        subtitle: "配置 Loomi 形象、初筛与整理模型、小窗热键、提醒节拍与外发保护",
-        keywords: "loomi velo loom avatar model shortcut reminder digest 脉络 形象 模型 快捷键 提醒",
+        label: `打开设置：${veloName} 与模型`,
+        subtitle: `配置 ${veloName} 形象、初筛与整理模型、小窗热键、提醒节拍与外发保护`,
+        keywords: `${veloName} loomi velo loom avatar model shortcut reminder digest 脉络 形象 模型 快捷键 提醒`,
         icon: "settings",
         group: "快捷动作",
         onRun: () => openSettings("velo"),
@@ -166,10 +172,10 @@ export function AppModalsHost({ app }: { app: AppState }) {
       },
       {
         id: "open-settings-loom",
-        label: "打开 Loomi 视野",
-        subtitle: "查看或调整读取范围、身份和自动更新",
-        keywords: "loomi velo loom sources scope automation 脉络 设置 来源 范围",
-        icon: "settings",
+        label: `打开 ${veloName} 视野`,
+        subtitle: "查看或调整读取来源、身份规则与自动更新",
+        keywords: `${veloName} loomi velo loom sources scope automation 脉络 设置 来源 范围 视野`,
+        icon: "loom",
         group: "快捷动作",
         onRun: async () => {
           if (await nav.setNavTab("loom")) requestScope((value) => value + 1);
@@ -239,47 +245,8 @@ export function AppModalsHost({ app }: { app: AppState }) {
     providers,
     setSettingsOpen,
     setSettingsSection,
+    veloName,
   ]);
-
-  async function handleQuickCreateTodo(title: string) {
-    const clean = title.trim();
-    if (!clean) return;
-    try {
-      const created = await window.veloom.loom2.createManualTodo({
-        title: clean.slice(0, 80),
-        domainScope: prefs.preferences.agent?.defaultTodoDomain ?? "work",
-      });
-      await loom.refreshLoom2State(activeProjectId);
-      pushFloatingToast(`已新建待办：${created.title}`, {
-        tone: "success",
-        action: {
-          label: "查看",
-          onClick: async () => {
-            if (!(await nav.setNavTab("loom"))) return;
-            app.agent.focusWork(created.actionId);
-          },
-        },
-      });
-    } catch (err) {
-      pushFloatingToast(err instanceof Error ? err.message : "新建待办失败", { tone: "error" });
-    }
-  }
-
-  async function handleQuickInboxNote(text: string) {
-    const clean = text.trim();
-    if (!clean) return;
-    try {
-      const res = await window.veloom.quickInbox.submit({
-        projectId: activeProjectId ?? undefined,
-        domainScope: "work",
-        text: clean,
-      });
-      if (!res.ok) throw new Error(res.error || "速记写入失败");
-      pushFloatingToast("已存入 Loomi 记录，授权后 Loomi 可读取", { tone: "success" });
-    } catch (err) {
-      pushFloatingToast(err instanceof Error ? err.message : "速记写入失败", { tone: "error" });
-    }
-  }
 
   async function handleOpenRecentItem(rec: RecentPaletteRecord) {
     if (rec.kind === "session") {
@@ -324,7 +291,7 @@ export function AppModalsHost({ app }: { app: AppState }) {
         projectId={activeProjectId}
         projectRoot={activeProject?.path ?? null}
         projectName={activeProject?.name}
-        loomName={loom.loomEnabled ? loom.activeLoomProfile?.name : undefined}
+        veloAppearance={veloAppearance}
         initialMode={app.paletteInitialMode}
         initialQuery={app.paletteInitialQuery}
         theme={prefs.theme}
@@ -332,8 +299,6 @@ export function AppModalsHost({ app }: { app: AppState }) {
         recentItems={recentItems}
         loomRefreshSignal={loom.loom2RefreshSignal}
         onOpenRecentItem={handleOpenRecentItem}
-        onQuickCreateTodo={(title) => void handleQuickCreateTodo(title)}
-        onQuickInboxNote={(text) => void handleQuickInboxNote(text)}
         onOpenSearchItem={(item, query) => {
           if (item.kind === "session" || item.kind === "message") {
             recordRecentPaletteItem({

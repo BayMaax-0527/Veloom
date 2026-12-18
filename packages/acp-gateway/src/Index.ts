@@ -1,3 +1,4 @@
+export { ApiMaterials } from "./ApiMaterials.js";
 export {
   AcpGatewaySession,
   MAX_TOOL_OUTPUT_IMAGES,
@@ -31,6 +32,9 @@ export {
   type StructuredJsonResult,
 } from "./LlmResilience.js";
 export {
+  type ApiMaterialProgress,
+  type ApiMaterialImage,
+  type ApiMaterialText,
   iterateSseEvents,
   mergeAnthropicUsage,
   normalizeStrictAlternationMessages,

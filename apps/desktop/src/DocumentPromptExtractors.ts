@@ -1,5 +1,7 @@
+import { constants } from "node:fs";
 import { createHash } from "node:crypto";
-import { readFile, realpath, stat } from "node:fs/promises";
+import { detectImageMime } from "@veloom/shared/DocumentVisual.js";
+import { open, stat } from "node:fs/promises";
 import { basename, isAbsolute, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -10,35 +12,45 @@ import {
   isOfficeDocExt,
   isSpreadsheetExt,
   isTextReviewableExt,
-} from "../../../packages/shared/src/AttachmentTypes.js";
-import { parseMindMapJson, serializeMindMapToPlaybook } from "../../../packages/shared/src/Mindmap.js";
+} from "@veloom/shared/AttachmentTypes.js";
+import { readStructuredDocument } from "@veloom/shared/DocumentReader.js";
+import { type DocumentVersion, type DocumentAccess, resolveAttachmentPath } from "./DocumentPromptAccess.js";
 import { formatByteSize, formatHomeShortPath, inferImageMimeType } from "./ChatAttachments.js";
-import { extractOfficePlainText } from "./OfficePreview.js";
-import { formatSpreadsheetExcerpt } from "./Spreadsheet.js";
 
 export const MAX_ASSET_IMAGE_BYTES = 10 * 1024 * 1024;
-export const MAX_EXTRACTED_DOC_IMAGES = 8;
+// Per-image decode guard, independent of the number of images.
 export const MAX_EXTRACTED_DOC_IMAGE_BYTES = 10 * 1024 * 1024;
-export const MAX_DOC_PROMPT_TEXT_CHARS = 16_000;
-export const MAX_LINKED_FILE_EXCERPT_CHARS = 2_800;
-export const MAX_TOTAL_LINKED_EXCERPT_CHARS = 10_000;
-export const MAX_SOURCE_FILE_BYTES = 25 * 1024 * 1024;
 
 export interface CompiledPromptImage {
   mimeType: string;
   data: string;
   label: string;
+  imageNumber: number;
+  page?: number;
 }
 
 export interface CompiledPromptAttachment {
   textRef: string;
+  documentRef?: DocumentVersion;
+  totalChars?: number;
+  totalPages?: number;
+  sheets?: string[];
+  remaining?: string[];
+  unavailable?: string[];
   images: CompiledPromptImage[];
 }
 
 export interface ImageCollector {
+  unavailable: string[];
+  skip(label: string, reason: string): null;
   images: CompiledPromptImage[];
   addDataUrl(dataUrl: string, label: string): number | null;
-  addLocalPath(rawTarget: string, label: string, baseDir: string | null): Promise<number | null>;
+  addLocalPath(
+    rawTarget: string,
+    label: string,
+    baseDir: string | null,
+    alreadyResolved?: boolean
+  ): Promise<number | null>;
 }
 
 export interface LinkedFileInfo {
@@ -104,174 +116,151 @@ export function stripUrlQueryAndHash(raw: string): string {
   }
 }
 
-export async function resolveAuthorizedReadableFile(params: {
-  rawTarget: string;
-  baseDir: string | null;
+interface LinkAccess
+  extends Pick<DocumentAccess, "authorizedLocalPaths" | "protectedFilePatterns" | "dataDir" | "signal"> {
+  imageRevisions?: Record<string, string>;
   projectRoot?: string | null;
-  authorizedLocalPaths: Set<string>;
-  assertInsideProject?: (targetPath: string, projectRoot: string) => Promise<string>;
-}): Promise<{ readablePath: string; insideProject: boolean } | null> {
-  const target = params.rawTarget.trim();
-  if (!target || /^(?:https?:|mailto:|javascript:|data:|#)/i.test(target)) return null;
-
-  const candidates: string[] = [];
-  if (isAbsolute(target)) {
-    candidates.push(resolve(target));
-  } else {
-    if (params.baseDir) candidates.push(resolve(params.baseDir, target));
-    if (params.projectRoot) candidates.push(resolve(params.projectRoot, target));
-  }
-
-  for (const candidate of candidates) {
-    if (params.projectRoot && params.assertInsideProject) {
-      try {
-        const safe = await params.assertInsideProject(candidate, params.projectRoot);
-        const info = await stat(safe);
-        if (info.isFile()) return { readablePath: safe, insideProject: true };
-      } catch {
-        // try next or check authorized external paths
-      }
-    }
-    if (isAbsolute(target)) {
-      try {
-        const real = await realpath(candidate);
-        if (params.authorizedLocalPaths.has(real)) {
-          const info = await stat(real);
-          if (info.isFile()) return { readablePath: real, insideProject: false };
-        }
-      } catch {
-        // unauthorized or missing
-      }
-    }
-  }
-  return null;
+  assertInsideProject?: DocumentAccess["assertInsideProject"];
 }
 
-export function createImageCollector(params: {
-  budget: number;
-  startIndex?: number;
-  projectRoot?: string | null;
-  authorizedLocalPaths: Set<string>;
-  assertInsideProject?: (targetPath: string, projectRoot: string) => Promise<string>;
-}): ImageCollector {
-  const images: CompiledPromptImage[] = [];
-  const keyToIndex = new Map<string, number>();
-  const startIndex = Math.max(1, params.startIndex ?? 1);
+async function resolveAuthorizedReadableFile(
+  params: LinkAccess & {
+    rawTarget: string;
+    baseDir: string | null;
+  }
+) {
+  const target = params.rawTarget.trim();
+  if (!target || /^(?:https?:|mailto:|javascript:|data:|#)/i.test(target)) return null;
+  if (!params.projectRoot || !params.assertInsideProject) return null;
+  const candidate = resolve(params.baseDir ?? params.projectRoot, target);
+  const file = await resolveAttachmentPath(candidate, {
+    ...params,
+    projectRoot: params.projectRoot,
+    assertInsideProject: params.assertInsideProject,
+  });
+  return file?.info.isFile() ? file : null;
+}
 
-  function pushImage(mimeType: string, data: string, label: string, dedupeKey: string): number | null {
-    const existing = keyToIndex.get(dedupeKey);
-    if (existing !== undefined) return existing;
-    if (images.length >= params.budget) return null;
+export function createImageCollector(params: LinkAccess & { startIndex?: number }): ImageCollector {
+  const images: CompiledPromptImage[] = [];
+  const unavailable: string[] = [];
+  const startIndex = Math.max(1, params.startIndex ?? 1);
+  let imageNumber = 0;
+
+  function skip(label: string, reason: string) {
+    unavailable.push(`原件图片 #${++imageNumber}（${label}）：${reason}`);
+    return null;
+  }
+  function pushImage(mimeType: string, data: string, label: string) {
+    params.signal?.throwIfAborted();
     const index = startIndex + images.length;
-    images.push({ mimeType, data, label });
-    keyToIndex.set(dedupeKey, index);
+    images.push({ mimeType, data, label, imageNumber: ++imageNumber });
     return index;
   }
 
   return {
     images,
+    unavailable,
+    skip,
     addDataUrl(dataUrl: string, label: string): number | null {
       const m = /^data:(image\/[a-z0-9.+-]+);base64,([A-Za-z0-9+/=\s]+)$/i.exec(dataUrl.trim());
-      if (!m) return null;
+      if (!m) return skip(label, "无法解码");
       const mimeType = normalizeVisionMime(m[1]);
-      if (!mimeType) return null;
+      if (!mimeType) return skip(label, "不支持的图片格式");
       const b64 = m[2].replace(/\s+/g, "");
-      const approxBytes = Math.floor((b64.length * 3) / 4);
-      if (approxBytes <= 0 || approxBytes > MAX_EXTRACTED_DOC_IMAGE_BYTES) return null;
-      const digest = createHash("sha256").update(b64).digest("hex");
-      return pushImage(mimeType, b64, label, `b64:${digest}`);
+      if (!b64 || Buffer.byteLength(b64, "base64") > MAX_EXTRACTED_DOC_IMAGE_BYTES)
+        return skip(label, "图片为空或超过单图解码安全上限");
+      const bytes = Buffer.from(b64, "base64");
+      if (bytes.toString("base64").replace(/={1,2}$/, "") !== b64.replace(/={1,2}$/, ""))
+        return skip(label, "无法解码");
+      try {
+        if (detectImageMime(bytes) !== mimeType) return skip(label, "图片格式与声明不符");
+      } catch {
+        return skip(label, "图片签名无效");
+      }
+      return pushImage(mimeType, b64, label);
     },
-    async addLocalPath(rawTarget: string, label: string, baseDir: string | null): Promise<number | null> {
-      const cleaned = stripUrlQueryAndHash(rawTarget);
-      if (!cleaned) return null;
-      const resolved = await resolveAuthorizedReadableFile({
-        rawTarget: cleaned,
-        baseDir,
-        projectRoot: params.projectRoot,
-        authorizedLocalPaths: params.authorizedLocalPaths,
-        assertInsideProject: params.assertInsideProject,
-      });
-      if (!resolved) return null;
+    async addLocalPath(
+      rawTarget: string,
+      label: string,
+      baseDir: string | null,
+      alreadyResolved = false
+    ): Promise<number | null> {
+      const cleaned = alreadyResolved ? rawTarget : stripUrlQueryAndHash(rawTarget);
+      const resolved = await resolveAuthorizedReadableFile({ ...params, rawTarget: cleaned, baseDir });
+      if (!resolved) return skip(label, "文件不存在或未获授权");
       const mime = inferImageMimeType(resolved.readablePath);
       const visionMime = mime ? normalizeVisionMime(mime) : null;
-      if (!visionMime) return null;
+      if (!visionMime) return skip(label, "不支持的图片格式");
+      const file = await open(
+        resolved.readablePath,
+        constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK
+      ).catch(() => null);
+      if (!file) return skip(label, "图片读取失败");
       try {
-        const info = await stat(resolved.readablePath);
-        if (!info.isFile() || info.size <= 0 || info.size > MAX_EXTRACTED_DOC_IMAGE_BYTES) {
-          return null;
+        const info = await file.stat();
+        if (!info.isFile() || info.dev !== resolved.info.dev || info.ino !== resolved.info.ino)
+          return skip(label, "图片已变化");
+        if (info.size <= 0 || info.size > MAX_EXTRACTED_DOC_IMAGE_BYTES)
+          return skip(label, "图片为空或超过单图解码安全上限");
+        const bytes = Buffer.alloc(info.size);
+        let offset = 0;
+        while (offset < info.size) {
+          const { bytesRead } = await file.read(bytes, offset, info.size - offset, offset);
+          if (!bytesRead) break;
+          offset += bytesRead;
         }
-        const buf = await readFile(resolved.readablePath);
-        const digest = createHash("sha256").update(buf).digest("hex");
-        return pushImage(visionMime, buf.toString("base64"), label, `file:${digest}`);
+        if (offset !== info.size || (await file.stat()).ctimeMs !== info.ctimeMs)
+          return skip(label, "图片已变化");
+        if (
+          params.imageRevisions &&
+          params.imageRevisions[resolved.readablePath] !== createHash("sha256").update(bytes).digest("hex")
+        )
+          return skip(label, "引用图片版本或授权已变更");
+        if (detectImageMime(bytes) !== visionMime) return skip(label, "图片格式与扩展名不符");
+        return pushImage(visionMime, bytes.toString("base64"), label);
       } catch {
-        return null;
+        params.signal?.throwIfAborted();
+        return skip(label, "图片读取失败");
+      } finally {
+        await file.close();
       }
     },
   };
 }
 
-export async function extractLinkedFileExcerpt(
-  filePath: string,
-  maxChars: number
-): Promise<string | undefined> {
-  if (maxChars < 120) return undefined;
+async function linkedContent(filePath: string, signal?: AbortSignal) {
+  const ext = extractLowerExt(filePath);
+  if (!isOfficeDocExt(ext) && !isSpreadsheetExt(ext) && !isTextReviewableExt(ext)) return;
+  // Linked mind maps never inherit a grant to read other branches.
+  if (isMindMapFilePath(filePath)) return;
   try {
-    const info = await stat(filePath);
-    if (!info.isFile() || info.size <= 0 || info.size > MAX_SOURCE_FILE_BYTES) {
-      return undefined;
-    }
-
-    if (isMindMapFilePath(filePath)) {
-      const raw = await readFile(filePath, "utf8");
-      const doc = parseMindMapJson(raw, basename(filePath));
-      const outline = serializeMindMapToPlaybook(doc, undefined, { includeImageData: false }).trim();
-      if (!outline) return undefined;
-      return outline.length > maxChars ? `${outline.slice(0, maxChars)}\n…（已截断）` : outline;
-    }
-
-    const ext = extractLowerExt(filePath);
-    if (isOfficeDocExt(ext)) {
-      const office = await extractOfficePlainText(filePath, maxChars);
-      return office?.text || undefined;
-    }
-
-    if (isSpreadsheetExt(ext)) {
-      return (await formatSpreadsheetExcerpt(filePath, maxChars)) ?? undefined;
-    }
-
-    if (ext && isTextReviewableExt(ext)) {
-      const raw = await readFile(filePath, "utf8");
-      // Strip inline base64 data URIs so HTML/Markdown/SVG excerpts stay crisp and informative
-      const cleaned = raw
-        .replace(/data:image\/[a-z0-9.+-]+;base64,[A-Za-z0-9+/=\s]{80,}/gi, "[内嵌图片已省略]")
-        .trim();
-      if (!cleaned) return undefined;
-      return cleaned.length > maxChars ? `${cleaned.slice(0, maxChars)}\n…（已截断）` : cleaned;
-    }
+    const result = await readStructuredDocument({ filePath, layer: "text", signal });
+    return [
+      result.text.replace(/data:image\/[a-z0-9.+-]+;base64,[A-Za-z0-9+/=]+/gi, "[内嵌图片]"),
+      ...result.remaining,
+      ...result.unavailable,
+    ].join("\n");
   } catch {
-    return undefined;
+    signal?.throwIfAborted();
+    return "未能读取关联文件内容。";
   }
-  return undefined;
 }
 
-export async function inspectLinkedFileRef(params: {
-  rawTarget: string;
-  label: string;
-  baseDir: string | null;
-  projectRoot?: string | null;
-  authorizedLocalPaths: Set<string>;
-  assertInsideProject?: (targetPath: string, projectRoot: string) => Promise<string>;
-  imageCollector?: ImageCollector;
-  excerptBudget?: { remaining: number };
-}): Promise<LinkedFileInfo> {
+export async function inspectLinkedFileRef(
+  params: LinkAccess & {
+    rawTarget: string;
+    label: string;
+    baseDir: string | null;
+    imageCollector?: ImageCollector;
+    includeLinkedContent: boolean;
+  }
+): Promise<LinkedFileInfo> {
   const cleaned = stripUrlQueryAndHash(params.rawTarget);
   const kindLabel = formatAttachmentKindLabel(cleaned || params.label);
   const resolved = await resolveAuthorizedReadableFile({
+    ...params,
     rawTarget: cleaned,
-    baseDir: params.baseDir,
-    projectRoot: params.projectRoot,
-    authorizedLocalPaths: params.authorizedLocalPaths,
-    assertInsideProject: params.assertInsideProject,
   });
 
   if (resolved) {
@@ -293,19 +282,16 @@ export async function inspectLinkedFileRef(params: {
       const idx = await params.imageCollector.addLocalPath(
         resolved.readablePath,
         params.label || basename(resolved.readablePath),
-        params.baseDir
+        params.baseDir,
+        true
       );
       if (idx !== null) attachedImageIndex = idx;
     }
 
-    let excerpt: string | undefined;
-    if (!imgMime && params.excerptBudget && params.excerptBudget.remaining >= 160) {
-      const sliceLimit = Math.min(MAX_LINKED_FILE_EXCERPT_CHARS, params.excerptBudget.remaining);
-      excerpt = await extractLinkedFileExcerpt(resolved.readablePath, sliceLimit);
-      if (excerpt) {
-        params.excerptBudget.remaining = Math.max(0, params.excerptBudget.remaining - excerpt.length);
-      }
-    }
+    const excerpt =
+      !imgMime && params.includeLinkedContent
+        ? await linkedContent(resolved.readablePath, params.signal)
+        : undefined;
 
     return {
       label: params.label || basename(resolved.readablePath),
@@ -320,6 +306,7 @@ export async function inspectLinkedFileRef(params: {
     };
   }
 
+  if (inferImageMimeType(cleaned)) params.imageCollector?.skip(params.label, "文件不存在或未获授权");
   if (isAbsolute(cleaned)) {
     return {
       label: params.label || basename(cleaned) || cleaned,
@@ -351,7 +338,7 @@ export function formatManifestSections(params: {
   if (params.images.length > 0) {
     const lines = params.images.map((img, idx) => {
       const num = params.imageStartIndex + idx;
-      return `- 视觉图片 #${num}：${img.label}（已随本轮消息按序作为第 ${num} 张图像输入附带）`;
+      return `- 视觉图片 #${num}：${img.label}（原件图片 #${img.imageNumber}，以本次实际收到的图像为准）`;
     });
     sections.push(`<attached_visual_images>\n${lines.join("\n")}\n</attached_visual_images>`);
   }
@@ -372,7 +359,7 @@ export function formatManifestSections(params: {
         headerLine = `- [引用路径${kindTag}] ${f.label}：\`${f.displayPath}\`（未在当前工作区找到对应文件）`;
       }
       if (f.excerpt) {
-        return `${headerLine}\n  内容摘录：\n\`\`\`\n${f.excerpt}\n\`\`\``;
+        return `${headerLine}\n  关联文件正文：\n\`\`\`\n${f.excerpt}\n\`\`\``;
       }
       return headerLine;
     });

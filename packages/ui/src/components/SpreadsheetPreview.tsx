@@ -20,6 +20,7 @@ interface Props {
   fileName?: string;
   data: SpreadsheetPreviewData;
   target?: SpreadsheetSearchLocation;
+  readWindow?: (target: SpreadsheetSearchLocation) => Promise<SpreadsheetPreviewData>;
   filePath: string;
   projectRoot: string;
   compact?: boolean;
@@ -46,7 +47,7 @@ function colIndexToLetter(idx: number): string {
 const naturalCollator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
 
 export function SpreadsheetPreview(props: Props) {
-  const { data, target, filePath, projectRoot } = props;
+  const { data, target, filePath, projectRoot, readWindow } = props;
   const sheet = data.sheets.find((item) => item.name === target?.sheet);
   const needsWindow = Boolean(
     target && sheet && (target.row > sheet.rows.length || target.column > (sheet.rows[0]?.length ?? 0))
@@ -56,6 +57,16 @@ export function SpreadsheetPreview(props: Props) {
     data: SpreadsheetPreviewData;
   } | null>(null);
   const [pagingBusy, setPagingBusy] = useState(false);
+  const [pagingError, setPagingError] = useState("");
+  const loadSeqRef = useRef(0);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      loadSeqRef.current++;
+    };
+  }, []);
   const [windowResult, setWindowResult] = useState<{
     source: SpreadsheetPreviewData;
     target: SpreadsheetSearchLocation;
@@ -66,7 +77,9 @@ export function SpreadsheetPreview(props: Props) {
   useEffect(() => {
     if (!target || !needsWindow) return;
     let cancelled = false;
-    void window.veloom.files.readSpreadsheet(filePath, projectRoot, target).then(
+    void (
+      readWindow ? readWindow(target) : window.veloom.files.readSpreadsheet(filePath, projectRoot, target)
+    ).then(
       (next) => {
         if (!cancelled) setWindowResult({ source: data, target, data: next });
       },
@@ -79,22 +92,29 @@ export function SpreadsheetPreview(props: Props) {
     return () => {
       cancelled = true;
     };
-  }, [target, data, needsWindow, filePath, projectRoot]);
+  }, [target, data, needsWindow, filePath, projectRoot, readWindow]);
 
   const handleLoadWindow = async (sheetName: string, centerRow: number, centerColumn: number) => {
+    const seq = ++loadSeqRef.current;
     setPagingBusy(true);
+    setPagingError("");
     try {
-      const next = await window.veloom.files.readSpreadsheet(filePath, projectRoot, {
+      const location: SpreadsheetSearchLocation = {
         kind: "spreadsheet",
         sheet: sheetName,
         row: Math.max(1, centerRow),
         column: Math.max(1, centerColumn),
-      });
+      };
+      const next = await (readWindow
+        ? readWindow(location)
+        : window.veloom.files.readSpreadsheet(filePath, projectRoot, location));
+      if (!mountedRef.current || seq !== loadSeqRef.current) return;
       setManualWindow({ source: data, data: next });
-    } catch {
-      // ignore transient window load error
+    } catch (err) {
+      if (!mountedRef.current || seq !== loadSeqRef.current) return;
+      setPagingError(formatIpcError(err, "翻页加载失败"));
     } finally {
-      setPagingBusy(false);
+      if (mountedRef.current && seq === loadSeqRef.current) setPagingBusy(false);
     }
   };
 
@@ -118,6 +138,7 @@ export function SpreadsheetPreview(props: Props) {
       {...props}
       data={activeData ?? data}
       pagingBusy={pagingBusy}
+      pagingError={pagingError}
       onLoadWindow={handleLoadWindow}
     />
   );
@@ -137,9 +158,11 @@ function SpreadsheetGrid({
   onRangeSelected,
   onAskAiForRange,
   pagingBusy = false,
+  pagingError = "",
   onLoadWindow,
 }: Props & {
   pagingBusy?: boolean;
+  pagingError?: string;
   onLoadWindow?: (sheetName: string, centerRow: number, centerColumn: number) => void;
 }) {
   const [sheetIdx, setSheetIdx] = useState(0);
@@ -435,7 +458,7 @@ function SpreadsheetGrid({
       {selection && (
         <div className="selection-bar">
           <span className="sheet-sel-label">已选区域：{selection.range}</span>
-          <div style={{ display: "flex", alignItems: "center", gap: 5, flexShrink: 0 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 4, flexShrink: 0 }}>
             <button
               type="button"
               className="btn-primary mm-tool-btn"
@@ -492,6 +515,11 @@ function SpreadsheetGrid({
         )}
 
         <div className="vl-viewer-statusbar-right">
+          {pagingError && (
+            <span className="sheet-footer-meta" role="alert">
+              {pagingError}
+            </span>
+          )}
           <span className="sheet-footer-meta">
             {filterText.trim()
               ? `匹配 ${matchedBodyRows} / ${totalBodyRows} 行`

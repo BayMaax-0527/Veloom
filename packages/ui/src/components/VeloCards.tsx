@@ -22,8 +22,10 @@ import { pushFloatingToast } from "./FloatingToast.js";
 import { workDateFormatter } from "./RightAgentWorkEditors.js";
 import styles from "./VeloCards.module.css";
 import { VeloDuePill } from "./VeloDuePill.js";
+import { outcomeItems, VeloOutcomeList } from "./VeloOutcomeList.js";
 import { openCard, type Product, productName, products, Risk, Workbook } from "./VeloProducts.js";
 import {
+  TablePreview,
   VeloArtifactCard,
   VeloConfirmCard,
   VeloDataTableCard,
@@ -43,7 +45,7 @@ const PROGRESS_TEXT: Record<LiteState, string> = {
 
 function cardBriefKind(card: LiteCardView, work?: LiteWorkView) {
   const isTodo = work?.kind === "owner_todo";
-  const hasDeliverables = products(card).length > 0 || (card.facets.tables?.length ?? 0) > 0;
+  const hasDeliverables = products(card).length > 0 || outcomeItems(card).length > 0;
   const hasAdvice = Boolean(card.facets.advice?.options?.length || card.facets.advice?.summary);
   return { isTodo, hasDeliverables, hasAdvice };
 }
@@ -307,13 +309,21 @@ function DeliverableSubRow({
   );
 }
 
-function SingleTurnCard({ card, agent }: { card: LiteCardView; agent: AgentController }) {
+function SingleTurnCard({
+  card,
+  agent,
+  reply,
+}: {
+  card: LiteCardView;
+  agent: AgentController;
+  reply: string;
+}) {
   const allProducts = products(card);
   const count = allProducts.length;
   const { advice, sensitive, chosenOptionId, tables, events, artifacts, confirm } = card.facets;
   const current = card.state === "open" || card.state === "prepared";
   const memoryOnly = !!card.facets.memoryInspect && !card.workId;
-  const work = agent.view?.work.find((w) => w.id === card.workId);
+  const work = card.state === "superseded" ? undefined : agent.view?.work.find((w) => w.id === card.workId);
   const isTodo = work?.kind === "owner_todo";
   const isWaiting = work?.kind === "awaiting_other";
   const isInProgress = work?.progress === "in_progress";
@@ -341,7 +351,9 @@ function SingleTurnCard({ card, agent }: { card: LiteCardView; agent: AgentContr
   }
 
   // Dedicated rich facet cards alongside or standalone
-  const richBlocks = (
+  const richCount = outcomeItems(card).length;
+  const combined = Boolean(card.facets.execution && (richCount || confirm));
+  const richBlocks = !combined && (
     <>
       {confirm && <VeloConfirmCard confirm={confirm} card={card} agent={agent} />}
       {events?.map((ev) => (
@@ -358,7 +370,8 @@ function SingleTurnCard({ card, agent }: { card: LiteCardView; agent: AgentContr
 
   // If this card ONLY exists to host dedicated rich facets with no work/advice/deliverables, return them directly
   const hasCoreSection = Boolean(
-    work ||
+    combined ||
+      work ||
       count > 0 ||
       advice?.options?.length ||
       advice?.summary ||
@@ -371,25 +384,30 @@ function SingleTurnCard({ card, agent }: { card: LiteCardView; agent: AgentContr
     count <= 2
       ? allProducts
       : [allProducts[0], firstDraft && firstDraft !== allProducts[0] ? firstDraft : allProducts[1]];
-  const singleProduct = count === 1 ? allProducts[0] : undefined;
+  const singleProduct = count === 1 && !combined ? allProducts[0] : undefined;
   const singleDraft = singleProduct && "bodyText" in singleProduct ? singleProduct : undefined;
   const singlePlan = singleProduct && !("bodyText" in singleProduct) ? singleProduct : undefined;
   const hasOptions = Boolean(advice?.options?.length);
-  const isPureTodo = isTodo && Boolean(work) && count === 0 && !hasOptions;
+  const isPureTodo = isTodo && Boolean(work) && count === 0 && !hasOptions && !combined;
   const verifiedPlanCount = (card.facets.filePlans ?? []).filter((p) => p.verified).length;
   const draftCount = card.facets.replyDrafts?.length ?? 0;
   const summaryText =
     advice?.summary ||
-    (card.preparedSummary && card.preparedSummary !== card.title ? card.preparedSummary : "") ||
+    (card.preparedSummary &&
+    card.preparedSummary !== card.title &&
+    !reply.trim().startsWith(card.preparedSummary.trim())
+      ? card.preparedSummary
+      : "") ||
     (work?.note && work.note !== card.title ? work.note : "");
 
-  const statusLabel = work
-    ? PROGRESS_TEXT[work.progress]
-    : !current
-      ? card.state === "superseded"
-        ? "历史版本"
-        : "已处理"
-      : card.statusBadge || "待处理";
+  const statusLabel =
+    work && card.state !== "superseded"
+      ? PROGRESS_TEXT[work.progress]
+      : !current
+        ? card.state === "superseded"
+          ? "历史版本"
+          : "已处理"
+        : card.statusBadge || "待处理";
   const statusTagCls = done
     ? styles.tagSuccess
     : cancelled || !current
@@ -420,7 +438,7 @@ function SingleTurnCard({ card, agent }: { card: LiteCardView; agent: AgentContr
       <section
         className={[
           styles.card,
-          count > 1 ? styles.cardWide : "",
+          count > 1 || combined ? styles.cardWide : "",
           done ? styles.cardDone : "",
           cancelled ? styles.cardCancelled : "",
         ]
@@ -553,28 +571,31 @@ function SingleTurnCard({ card, agent }: { card: LiteCardView; agent: AgentContr
           <div className={`${styles.body}${isPureTodo ? ` ${styles.bodyIndented}` : ""}`}>
             {summaryText && !singleDraft && <div className={styles.summary2L}>{summaryText}</div>}
 
-            {current && card.workId && advice?.options && advice.options.length > 0 && (
-              <div className={styles.options} role="group" aria-label="建议方案">
-                {advice.options.map((o) => {
-                  const selected = chosenOptionId === o.id;
-                  return (
-                    <button
-                      key={o.id}
-                      type="button"
-                      aria-pressed={selected}
-                      className={styles.option}
-                      disabled={!!agent.pending || selected}
-                      title="只更新方案，文件和回信需要另行确认"
-                      onClick={() => void agent.run({ op: "choose", cardId: card.id, optionId: o.id })}
-                    >
-                      <span className={styles.radioDot} aria-hidden="true" />
-                      <span className={styles.optionTitle}>{o.title}</span>
-                      {selected && <span className={styles.optionBadge}>已选</span>}
-                    </button>
-                  );
-                })}
-              </div>
-            )}
+            {current &&
+              (card.workId || card.facets.execution) &&
+              advice?.options &&
+              advice.options.length > 0 && (
+                <div className={styles.options} role="group" aria-label="建议方案">
+                  {advice.options.map((o) => {
+                    const selected = chosenOptionId === o.id;
+                    return (
+                      <button
+                        key={o.id}
+                        type="button"
+                        aria-pressed={selected}
+                        className={styles.option}
+                        disabled={!!agent.pending || selected}
+                        title="只更新方案，文件和回信需要另行确认"
+                        onClick={() => void agent.run({ op: "choose", cardId: card.id, optionId: o.id })}
+                      >
+                        <span className={styles.radioDot} aria-hidden="true" />
+                        <span className={styles.optionTitle}>{o.title}</span>
+                        {selected && <span className={styles.optionBadge}>已选</span>}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
 
             {singleDraft && (
               <>
@@ -625,8 +646,13 @@ function SingleTurnCard({ card, agent }: { card: LiteCardView; agent: AgentContr
           </div>
         )}
 
-        {/* Multi-Content Bundle Sublist when > 1 deliverable */}
-        {count > 1 && (
+        {combined && tables?.[0] && (
+          <div className={styles.body}>
+            <TablePreview table={tables[0]} openFull={() => openCard(agent, card, tables[0].id)} />
+          </div>
+        )}
+        {combined && <VeloOutcomeList agent={agent} card={card} />}
+        {(count > 1 || (combined && count > 0)) && (
           <div className={styles.sublist}>
             {shownProducts.map((product) => (
               <DeliverableSubRow key={product.id} card={card} product={product} agent={agent} />
@@ -722,5 +748,5 @@ export function VeloTurnCards({
 }) {
   if (!cards.length) return null;
   if (cards.length > 1) return <MultiBriefCard cards={cards} agent={agent} turn={turn} />;
-  return <SingleTurnCard card={cards[0]} agent={agent} />;
+  return <SingleTurnCard card={cards[0]} agent={agent} reply={turn.text} />;
 }

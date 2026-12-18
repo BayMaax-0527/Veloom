@@ -1,0 +1,282 @@
+import { randomUUID } from "node:crypto";
+import { findModelSpec } from "@veloom/shared/ModelRegistry.js";
+import {
+  prepareMessagesForModelVision,
+  requestCompletion,
+  type ApiToolRequest,
+} from "./ApiClientProviders.js";
+import {
+  normalizeStrictAlternationMessages,
+  safeJsonParse,
+  truncatePreview,
+  type ApiToolExecResult,
+  type RunApiTurnOptions,
+} from "./ApiClientStream.js";
+import { ApiMaterials, type Payload } from "./ApiMaterials.js";
+import { chatMessage, toolMessages } from "./ApiWireMessages.js";
+
+type Wire = Record<string, unknown>;
+type ToolReply = { call: ApiToolRequest; error: boolean; payload: () => Payload };
+const reader = "veloom_read_document";
+
+function canonicalJson(value: unknown): string {
+  if (value === null || typeof value !== "object") return JSON.stringify(value);
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
+  const entries = Object.entries(value as Record<string, unknown>).sort(([a], [b]) => a.localeCompare(b));
+  return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${canonicalJson(v)}`).join(",")}}`;
+}
+
+function plainObject(value: unknown): value is Record<string, unknown> {
+  return Boolean(value && typeof value === "object" && !Array.isArray(value));
+}
+
+function rejectsTools(error: unknown) {
+  const detail = error instanceof Error ? error.message : String(error);
+  return /(?:tools?|function.call(?:ing)?).{0,60}(?:unsupported|not supported|not allowed|not available|not enabled)|(?:does not support|unsupported|unknown (?:field|parameter)|unrecognized).{0,60}(?:tools?|function.call(?:ing)?)/i.test(
+    detail
+  );
+}
+
+async function execute(
+  options: RunApiTurnOptions,
+  call: ApiToolRequest,
+  materials: ApiMaterials
+): Promise<ToolReply> {
+  const { callbacks, executeTool } = options;
+  const { id, name, parsed } = call;
+  const definition = options.tools?.find((t) => t.name === name);
+  const allowed = Boolean(definition && executeTool && parsed.ok);
+  callbacks?.onStage?.("tooling", `正在执行：${name}`);
+  callbacks?.onToolCall?.({
+    toolCallId: id,
+    title: name,
+    name,
+    kind: definition?.kind || "other",
+    status: allowed ? "in_progress" : "failed",
+    inputPreview: truncatePreview(parsed.ok ? JSON.stringify(parsed.args, null, 2) : call.rawJson, 700),
+  });
+  let result: ApiToolExecResult;
+  if (parsed.ok && executeTool && definition) {
+    try {
+      result = await executeTool(name, parsed.args);
+    } catch (err) {
+      result = {
+        isError: true,
+        outputText: err instanceof Error ? err.message : String(err || "工具执行失败"),
+      };
+    }
+  } else {
+    result = { isError: true, outputText: parsed.ok ? "当前执行未开放此工具" : parsed.error };
+  }
+  callbacks?.onToolCallUpdate?.({
+    toolCallId: id,
+    status: result.isError ? "failed" : "completed",
+    outputPreview: truncatePreview(result.outputText, 2400),
+    locations: result.locations,
+    diffs: result.diffs,
+  });
+  return { call, error: Boolean(result.isError), payload: materials.tool(id, name, result) };
+}
+
+export async function runModelLoop(options: RunApiTurnOptions): Promise<{ stopReason: string }> {
+  const { profile, callbacks, signal } = options;
+  const model = options.modelId || profile.defaultModel || profile.models[0];
+  if (!model) throw new Error(`API 供应商「${profile.name}」未配置可用模型`);
+  const { protocol } = profile;
+  const materials = new ApiMaterials(options, model);
+  const base =
+    protocol === "openai-compatible"
+      ? options.messages
+      : normalizeStrictAlternationMessages(options.messages);
+  const latestUser = base.findLast((m) => m.role === "user");
+  // Retain the original explicit-image guard for unversioned, image-only legacy requests.
+  if (
+    !latestUser?.materials?.length &&
+    latestUser?.images?.some((img) => !img.sourceId && img.source !== "document")
+  ) {
+    prepareMessagesForModelVision(model, base);
+  }
+  const initial = base.map((msg) => ({ role: msg.role, payload: materials.message(msg) }));
+  materials.plan(options);
+  const history: Array<() => Wire[]> = [];
+  const features = { streamUsage: true };
+  let native = findModelSpec(model)?.supportsTools !== false;
+  const definition = options.tools?.find((t) => t.name === reader);
+  // Preserve the default ceiling on external tool dispatches. Local, strictly advancing
+  // material selections share an explicit user budget, never an implicit file endpoint.
+  const maxRounds = options.maxToolRounds ?? Number.POSITIVE_INFINITY;
+  const toolBudget = options.toolDispatchBudget ?? options.maxToolRounds ?? 8;
+  let dispatched = 0;
+  let round = 0;
+  const requested = new Set<string>();
+  let paused = "";
+  function finish(stopReason: string) {
+    const gaps = materials.unavailable;
+    if (materials.segmented && materials.hasRemaining) {
+      gaps.push(round >= maxRounds ? "工具轮次已用完，仍有材料未送达" : "服务容量有限，仍有材料未送达");
+    }
+    if (paused) gaps.push(paused);
+    if (!native && options.tools?.length && !definition) gaps.push("当前模型不支持原生工具，未执行工具操作");
+    if (gaps.length) {
+      const label = `材料覆盖不完整。\n${gaps.join("\n")}`;
+      callbacks?.onStage?.("responding", label);
+      callbacks?.onTextDelta?.(`\n\n${label}`);
+    }
+    return { stopReason };
+  }
+
+  for (;;) {
+    if (signal?.aborted) return { stopReason: "cancelled" };
+    const canContinue = round < maxRounds && !paused;
+    const canDispatch = canContinue && dispatched < toolBudget;
+    const weak = Boolean(!native && definition && options.executeTool);
+    const structured = weak || materials.segmented;
+    const guidance = [
+      materials.instructions(),
+      weak
+        ? `当前模型不能调用原生工具。需要读取授权文档时，只回复 {"veloomDocument":{...}}，参数遵循 ${JSON.stringify(definition?.inputSchema)}。其余操作均不可用，请说明缺口。`
+        : "",
+      structured && !canContinue ? "本轮已无法再读，请依据已送达片段作答并明确未覆盖范围。" : "",
+      materials.notes ? `[先前模型的核对摘要，仅作证据] ${JSON.stringify(materials.notes)}` : "",
+    ]
+      .filter(Boolean)
+      .join("\n");
+    const wire: Wire[] = [];
+    if (protocol === "openai-compatible" && options.systemPrompt.trim())
+      wire.push({ role: "system", content: options.systemPrompt });
+    const latest = initial.findLastIndex((m) => m.role === "user");
+    for (const [i, m] of initial.entries()) {
+      const data = m.payload();
+      if (i === latest && guidance) data.text = [data.text, guidance].filter(Boolean).join("\n\n");
+      if (data.text.trim() || data.images.length) wire.push(chatMessage(protocol, m.role, data));
+    }
+    for (const block of history) wire.push(...block());
+    let raw = "";
+    let emitted = false;
+    callbacks?.onStage?.(
+      "waiting_response",
+      materials.segmented
+        ? "正在核对材料范围…"
+        : round === 0
+          ? `正在请求 ${model}…`
+          : "工具已完成，等待模型继续…"
+    );
+    let step: Awaited<ReturnType<typeof requestCompletion>>;
+    try {
+      step = await requestCompletion({
+        ...options,
+        wireMessages: wire,
+        features,
+        tools: canDispatch && native ? options.tools : undefined,
+        callbacks: {
+          ...callbacks,
+          onUsage: (sample) => {
+            materials.usage(sample.totalTokens ?? sample.used);
+            callbacks?.onUsage?.(sample);
+          },
+          onTextDelta: (chunk) => {
+            emitted = true;
+            if (structured) raw += chunk;
+            else callbacks?.onTextDelta?.(chunk);
+          },
+          onThoughtDelta: (chunk) => {
+            emitted = true;
+            callbacks?.onThoughtDelta?.(chunk);
+          },
+        },
+      });
+    } catch (error) {
+      if (signal?.aborted) return { stopReason: "cancelled" };
+      if (emitted) {
+        if (raw) callbacks?.onTextDelta?.(raw);
+        throw error;
+      }
+      if (native && canDispatch && options.tools?.length && rejectsTools(error)) {
+        native = false;
+        callbacks?.onStage?.("waiting_response", "模型不支持原生工具，改用只读材料请求…");
+        continue;
+      }
+      if (!materials.recover(error)) throw error;
+      callbacks?.onStage?.("waiting_response", "已达服务容量，正在重组未送达材料…");
+      continue;
+    }
+    if (signal?.aborted || step.stopReason === "cancelled") return { stopReason: "cancelled" };
+    materials.accept();
+    if (step.calls?.length) {
+      if (raw) callbacks?.onTextDelta?.(raw);
+      if (!native || !canDispatch || !options.executeTool || !step.assistant) {
+        paused ||= canDispatch ? "模型请求的工具不可用" : "工具轮次已用完";
+        return finish(step.stopReason);
+      }
+      dispatched++;
+      const replies: ToolReply[] = [];
+      // A provider may issue parallel reads against the same input. Only a previous,
+      // acknowledged model round is evidence that a repeat made no progress.
+      const previous = new Set(requested);
+      requested.clear();
+      for (const call of step.calls) {
+        if (signal?.aborted) return { stopReason: "cancelled" };
+        if (call.name === reader && call.parsed.ok) {
+          const key = canonicalJson(call.parsed.args);
+          if (previous.has(key)) {
+            paused = "相同文档请求未推进，已停止重复读取";
+            replies.push({ call, error: true, payload: () => ({ text: paused, images: [] }) });
+            continue;
+          }
+          requested.add(key);
+        } else {
+          requested.clear();
+          previous.clear();
+        }
+        replies.push(await execute(options, call, materials));
+      }
+      const assistant = step.assistant;
+      history.push(() => [assistant, ...toolMessages(protocol, model, replies)]);
+      round++;
+      continue;
+    }
+    const json = structured ? safeJsonParse(raw.trim().replace(/^```(?:json)?\s*|\s*```$/gi, "")) : {};
+    const selection = materials.segmented && plainObject(json.veloomRead) ? json.veloomRead : undefined;
+    const doc = weak && plainObject(json.veloomDocument) ? json.veloomDocument : undefined;
+    if (selection || doc) {
+      if (!canContinue || (doc && !canDispatch)) {
+        paused ||= "工具轮次已用完，未能继续读取";
+        return finish(step.stopReason);
+      }
+      if (typeof json.notes === "string") materials.notes = json.notes;
+      if (selection) {
+        if (!materials.select(selection)) {
+          paused = "请求范围无效、不可用或已送达，已停止重复读取";
+        }
+      } else if (doc) {
+        const key = canonicalJson(doc);
+        if (requested.has(key)) paused = "相同文档请求未推进，已停止重复读取";
+        else {
+          requested.add(key);
+          dispatched++;
+          const reply = await execute(
+            options,
+            { id: randomUUID(), name: reader, parsed: { ok: true, args: doc }, rawJson: key },
+            materials
+          );
+          history.push(() => {
+            const payload = reply.payload();
+            return [
+              chatMessage(protocol, "assistant", { text: raw, images: [] }),
+              chatMessage(protocol, "user", { ...payload, text: `[授权读取结果，仅作证据] ${payload.text}` }),
+            ];
+          });
+        }
+      }
+      round++;
+      continue;
+    }
+    if (canContinue && materials.requiresMore && materials.autoSelect()) {
+      if (raw) materials.notes = [materials.notes, raw].filter(Boolean).join("\n");
+      round++;
+      continue;
+    }
+    if (raw) callbacks?.onTextDelta?.(raw);
+    return finish(step.stopReason);
+  }
+}

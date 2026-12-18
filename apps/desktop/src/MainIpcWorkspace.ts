@@ -596,12 +596,10 @@ export function registerWorkspaceIpc(rt: MainRuntime): void {
     if (!Array.isArray(rawPaths) || rawPaths.length === 0) {
       return { attachments: [], warnings: [] };
     }
-    const bounded = rawPaths
-      .filter((p): p is string => typeof p === "string" && p.trim().length > 0)
-      .slice(0, 50);
+    const paths = rawPaths.filter((p): p is string => typeof p === "string" && p.trim().length > 0);
     const policy = await rt.configStore.getPermissionPolicy().catch(() => null);
     return inspectHostPathsForChat({
-      rawPaths: bounded,
+      rawPaths: paths,
       projectRoot: projectRoot ?? null,
       authorizedLocalPaths: rt.authorizedChatLocalPaths,
       dataDir: rt.dataDir,

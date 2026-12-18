@@ -71,15 +71,37 @@ function snapshotRow(table: Table, row: RecordRow) {
     row.next_steps_json = JSON.stringify({ paths, sensitive });
     row.next_check_at = null;
   }
-  if (table === "agent_turns") row.unread = 0;
+  if (table === "agent_turns") {
+    row.unread = 0;
+    if (row.execution_json) {
+      const { requestId, attachments, replyId, fingerprint, status } = JSON.parse(String(row.execution_json));
+      row.execution_json = JSON.stringify({
+        requestId,
+        attachments,
+        replyId,
+        fingerprint,
+        status: status === "running" ? "interrupted" : status,
+      });
+    }
+  }
   if (table === "work_cards") {
     if (row.card_state === "prepared" || row.card_state === "open") row.card_state = "superseded";
     for (const field of ["facets_json", "initial_snap_json"]) {
       row[field] = JSON.stringify(JSON.parse(String(row[field])), (key, value) => {
         if (
-          ["seal", "verified", "dispatch", "nonce", "grant", "ticket", "permit", "deliveryTicket"].includes(
-            key
-          )
+          [
+            "seal",
+            "verified",
+            "dispatch",
+            "nonce",
+            "grant",
+            "ticket",
+            "permit",
+            "deliveryTicket",
+            "delivery",
+            "scope",
+            "workspace",
+          ].includes(key)
         )
           return undefined;
         return value;
@@ -198,10 +220,10 @@ export function restoreLite(db: DatabaseSync, snapshot: unknown) {
           Object.keys(raw).every((k) => colNames.has(k)),
         "备份无效"
       );
-      const row = snapshotRow(table, { ...raw });
-      const values = columns.map((c) => {
+      const rawRow = { ...raw } as RecordRow;
+      for (const c of columns) {
         const key = String(c.name),
-          v = key in row ? row[key] : null;
+          v = key in rawRow ? rawRow[key] : null;
         check(
           v === null
             ? !c.notnull
@@ -210,18 +232,25 @@ export function restoreLite(db: DatabaseSync, snapshot: unknown) {
               : typeof v === "number" && Number.isFinite(v),
           "备份无效"
         );
-        if (key.endsWith("_json") || key === "watch_keywords") {
-          if (typeof v === "string") {
-            const parsed = JSON.parse(v);
-            check(
-              key === "citations_json" || key === "watch_keywords"
-                ? Array.isArray(parsed)
-                : parsed && typeof parsed === "object",
-              "备份无效"
-            );
+        if ((key.endsWith("_json") || key === "watch_keywords") && typeof v === "string") {
+          let parsed: unknown;
+          try {
+            parsed = JSON.parse(v);
+          } catch {
+            throw new Error("备份无效");
           }
+          check(
+            key === "citations_json" || key === "watch_keywords"
+              ? Array.isArray(parsed)
+              : parsed && typeof parsed === "object" && !Array.isArray(parsed),
+            "备份无效"
+          );
         }
-        return v;
+      }
+      const row = snapshotRow(table, rawRow);
+      const values = columns.map((c) => {
+        const key = String(c.name);
+        return key in row ? row[key] : null;
       });
       insert.run(...values);
     }

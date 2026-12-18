@@ -32,7 +32,7 @@ export function confirmBatch(rt: MainRuntime): ConfirmDeliveryBatch {
           ? [
               "插件账户　" + review.from,
               "接收对象　" + review.target,
-              "提交后无法从此处撤回。",
+              "提交后无法从此处撤回。插件响应只能确认受理，最终结果请在目标平台核对。",
               "",
               review.body,
             ]
@@ -42,7 +42,12 @@ export function confirmBatch(rt: MainRuntime): ConfirmDeliveryBatch {
                 "唯一收件人　" + review.target,
                 "主题　" + review.subject,
                 review.thread ? "原邮件　" + review.thread : "独立发信",
-                ...(attachments?.length ? attachments.map((name) => "附件　" + name) : ["无附件。"]),
+                ...(attachments?.length
+                  ? attachments.map((name, i) => {
+                      const version = review.attachmentVersions?.[i];
+                      return "附件　" + name + (version ? "　版本 " + version.slice(0, 12) : "");
+                    })
+                  : ["无附件。"]),
                 "无抄送或密送。提交后不能撤回。",
                 "",
                 review.body,

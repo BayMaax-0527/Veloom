@@ -1,0 +1,111 @@
+import { z } from "zod";
+import type { LiteRequest } from "@veloom/shared/LoomLite.js";
+
+const token = z.string().min(1).max(512);
+const title = z.string().trim().min(1).max(500);
+const date = z.number().int().nonnegative().max(8640000000000000);
+const domain = z.enum(["work", "personal"]).optional();
+
+const foregroundAttachmentSchema = z.strictObject({
+  id: z.string().min(1).max(8192),
+  name: z.string().min(1).max(1024),
+  kind: z.enum(["file", "image", "pasted_text"]),
+  path: z.string().min(1).max(4096).optional(),
+  mimeType: z.string().max(256).optional(),
+  size: z.number().nonnegative().optional(),
+  dataBase64: z.string().optional(),
+  previewText: z.string().optional(),
+  nodeIds: z.array(token).optional(),
+  relativePath: z.string().max(4096).optional(),
+  isExternal: z.boolean().optional(),
+  isDirectory: z.boolean().optional(),
+  fileIdentity: token.optional(),
+});
+
+export const popupForegroundOptions = z.strictObject({
+  requestId: token.optional(),
+  projectId: token.optional(),
+  providerId: token.optional(),
+  modelId: token.optional(),
+  attachments: z.array(foregroundAttachmentSchema).optional(),
+});
+
+export const foregroundOptions = z.strictObject({
+  ...popupForegroundOptions.shape,
+  productId: token.optional(),
+  productRevision: z.number().int().positive().optional(),
+  focusedCardId: token.optional(),
+  focusedTurnId: token.optional(),
+  focusedCardIds: z.array(token).max(128).optional(),
+  workId: token.optional(),
+});
+
+export const liteCommand = z.discriminatedUnion("op", [
+  z.strictObject({
+    op: z.literal("previewProduct"),
+    cardId: token,
+    productId: token,
+    revision: z.number().int().positive(),
+    target: z
+      .strictObject({
+        kind: z.literal("spreadsheet"),
+        sheet: token,
+        row: z.number().int().positive(),
+        column: z.number().int().positive(),
+      })
+      .optional(),
+  }),
+  z.strictObject({
+    op: z.enum(["openProduct", "saveProduct"]),
+    cardId: token,
+    productId: token,
+    revision: z.number().int().positive(),
+  }),
+  z.strictObject({ op: z.literal("stop"), requestId: token }),
+  z.strictObject({ op: z.literal("view"), limit: z.number().int().positive().max(5000).optional() }),
+  z.strictObject({ op: z.literal("read"), turnIds: z.array(token).max(5000) }),
+  z.strictObject({
+    op: z.literal("create"),
+    title,
+    requestId: token,
+    domain,
+    dueAt: date.optional(),
+    paths: z.array(z.string().max(4096)).max(40).optional(),
+  }),
+  z.strictObject({
+    op: z.literal("update"),
+    workId: token,
+    revision: z.number().int().positive(),
+    progress: z.enum(["open", "acknowledged", "in_progress", "done", "cancelled"]).optional(),
+    title: title.optional(),
+    muted: z.boolean().optional(),
+    dueAt: date.nullish(),
+  }),
+  z
+    .strictObject({
+      op: z.literal("chat"),
+      domain,
+      text: z.string().trim(),
+      ...foregroundOptions.shape,
+    })
+    .refine((r) => Boolean(r.text || r.attachments?.length), "消息不能为空"),
+  z.strictObject({ op: z.literal("choose"), cardId: token, optionId: token }),
+  z.strictObject({
+    op: z.literal("edit"),
+    cardId: token,
+    productId: token,
+    revision: z.number().int().positive(),
+    bodyText: z.string(),
+    subject: z.string().max(500).optional(),
+  }),
+  z.strictObject({ op: z.literal("dismiss"), cardId: token }),
+  z.strictObject({
+    op: z.literal("correct"),
+    factId: token,
+    text: z.string().trim().min(1).max(16000),
+    validFrom: date.optional(),
+  }),
+  z.strictObject({ op: z.literal("undo"), factId: token }),
+]);
+
+export const parseCommand = (data: unknown): LiteRequest => liteCommand.parse(data);

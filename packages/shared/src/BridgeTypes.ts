@@ -530,11 +530,14 @@ export interface VeloomApi {
     ) => () => void;
   };
   veloPopup: {
+    stop: (requestId: string) => Promise<void>;
     hide: () => Promise<void>;
     setPinned: (pinned: boolean) => Promise<{ pinned: boolean }>;
     context: () => Promise<{
       theme: "dark" | "light";
       enabled: boolean;
+      executions?: import("./LoomLite.js").LiteView["executions"];
+      models?: import("./LoomLite.js").LiteView["models"];
       readsRecords?: boolean;
       unavailable?: boolean;
       pinned?: boolean;
@@ -547,7 +550,8 @@ export interface VeloomApi {
     }>;
     chat: (
       text: string,
-      domain: "work" | "personal"
+      domain: "work" | "personal",
+      options?: Omit<Extract<import("./LoomLite.js").LiteRequest, { op: "chat" }>, "op" | "text" | "domain">
     ) => Promise<{
       text: string;
       risk?: string;

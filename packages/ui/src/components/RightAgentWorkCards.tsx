@@ -97,6 +97,10 @@ export function DeliverableCard({
             <span className={insp.cardTitle}>{cardHeading}</span>
           </button>
           <div className={cardStyles.metaRow}>
+            <span className={cardStyles.tag}>
+              v{p.revision}
+              {p.edited && " · 已编辑"}
+            </span>
             {draft ? (
               <>
                 <span className={`${cardStyles.tag} ${cardStyles.tagAccent}`}>
@@ -107,7 +111,13 @@ export function DeliverableCard({
                       ? "消息"
                       : "邮件"}
                 </span>
-                {current && <span className={`${cardStyles.tag} ${cardStyles.tagWarn}`}>待核对发送</span>}
+                {current && (
+                  <span className={`${cardStyles.tag} ${cardStyles.tagWarn}`}>
+                    {p.deliveryAvailable === false || (!p.sourceRef && (!p.recipient || !p.deliveryAvailable))
+                      ? "仅草稿"
+                      : "待核对发送"}
+                  </span>
+                )}
               </>
             ) : (
               <>

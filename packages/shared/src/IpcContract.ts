@@ -68,6 +68,8 @@ export interface VeloomInvokeContractMap {
   "veloom:velo:hide": FnContract<VeloomApi["veloPopup"]["hide"]>;
   "veloom:velo:setPinned": FnContract<VeloomApi["veloPopup"]["setPinned"]>;
   "veloom:velo:context": FnContract<VeloomApi["veloPopup"]["context"]>;
+  "veloom:velo:drop": { args: [string[]]; result: void };
+  "veloom:velo:stop": FnContract<VeloomApi["veloPopup"]["stop"]>;
   "veloom:velo:chat": FnContract<VeloomApi["veloPopup"]["chat"]>;
   "veloom:velo:createTodo": FnContract<VeloomApi["veloPopup"]["createTodo"]>;
   "veloom:velo:open": FnContract<VeloomApi["veloPopup"]["open"]>;

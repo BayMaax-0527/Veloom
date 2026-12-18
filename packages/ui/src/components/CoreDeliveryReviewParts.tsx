@@ -310,9 +310,15 @@ export function ReviewContent({ entry, fallbackRisk }: { entry: ReviewMaterial; 
           <>
             <dt>附件</dt>
             <dd>
-              {view.attachmentNames.map((name) => (
-                <div key={name}>
+              {view.attachmentNames.map((name, index) => (
+                <div key={index}>
                   <bdi>{name}</bdi>
+                  {view.attachmentVersions?.[index] && (
+                    <small title={view.attachmentVersions[index]}>
+                      {" "}
+                      · SHA-256 {view.attachmentVersions[index].slice(0, 12)}
+                    </small>
+                  )}
                 </div>
               ))}
             </dd>
@@ -393,7 +399,7 @@ export function ReceiptLine({
   const matchedProposal = p ?? doc.proposals.find((item) => item.id === r.item.proposal);
   const pluginChannel = matchedProposal ? isPluginChannelProposal(doc, matchedProposal) : false;
   const name = p ? itemLabel(p) : pluginChannel ? "外部通道发送" : mail ? "原邮件回复" : "文件修改";
-  const verify = canVerify(r.status);
+  const verify = r.readback !== "manual" && canVerify(r.status);
   const canCancel = canRevoke(r.status);
   const status = statuses[r.status];
   const detail = r.detail.startsWith(status + "，") ? r.detail.slice(status.length + 1) : r.detail;
@@ -436,6 +442,7 @@ export function ReceiptLine({
           </small>
         )}
         <small>{detail}</small>
+        {r.readback === "manual" && <small>请在原服务核对结果</small>}
         {r.impact && <CoreDeliveryImpact doc={doc} receipt={r} open={open} />}
       </div>
       {(verify || canCancel) && (

@@ -25,6 +25,7 @@ export interface LiteFilePlan {
   dependencies?: LiteCitation[];
 }
 export interface LiteReplyDraft {
+  deliveryAvailable?: boolean;
   id: string;
   revision: number;
   sourceRef: string;
@@ -61,6 +62,8 @@ export interface LiteTableColumn {
   align?: "left" | "right";
 }
 export interface LiteTableView {
+  revision?: number;
+  edited?: boolean;
   id: string;
   title: string;
   columns: LiteTableColumn[];
@@ -70,6 +73,7 @@ export interface LiteTableView {
   sourceLabel?: string;
 }
 export interface LiteEventProposal {
+  revision?: number;
   id: string;
   title: string;
   startAt: number;
@@ -87,6 +91,10 @@ export interface LiteEventProposal {
   };
 }
 export interface LiteArtifactView {
+  revision?: number;
+  edited?: boolean;
+  projectId?: string;
+  digest?: string;
   id: string;
   kind: "document" | "mindmap" | "html";
   title: string;
@@ -106,6 +114,7 @@ export interface LiteConfirmProposal {
   status?: "pending" | "confirmed" | "declined";
 }
 export interface LiteFacets {
+  execution?: { projectId?: string; workspace?: string; scope?: string; previousCardId?: string };
   chosenOptionId?: string;
   advice?: {
     summary?: string;
@@ -154,6 +163,8 @@ export interface LiteWorkView {
   updatedAt: number;
 }
 export interface LiteTurn {
+  requestId?: string;
+  attachments?: { id: string; name: string }[];
   id: string;
   role: "assistant_proactive" | "user" | "assistant_reply";
   text: string;
@@ -161,7 +172,22 @@ export interface LiteTurn {
   domain: LiteDomain;
   unread: boolean;
 }
+export interface LiteExecution {
+  requestId: string;
+  label: string;
+  origin: "main" | "popup";
+  startedAt: number;
+  sequence: number;
+  waitingForInput?: boolean;
+}
+export type LiteProductPreview =
+  | { kind: "sheet"; data: import("./WorkspaceTypes.js").SpreadsheetPreviewData }
+  | { kind: "office"; data: import("./WorkspaceTypes.js").OfficePreviewData }
+  | { kind: "text" | "mindmap"; text: string };
 export interface LiteView {
+  preview?: LiteProductPreview;
+  executions?: LiteExecution[];
+  models?: { providerId: string; modelId?: string; label: string }[];
   turns: LiteTurn[];
   cards: LiteCardView[];
   work: LiteWorkView[];
@@ -169,6 +195,16 @@ export interface LiteView {
   more?: boolean;
 }
 export type LiteRequest =
+  | {
+      op: "previewProduct";
+      cardId: string;
+      productId: string;
+      revision: number;
+      target?: import("./CoreTypes.js").SpreadsheetSearchLocation;
+    }
+  | { op: "openProduct"; cardId: string; productId: string; revision: number }
+  | { op: "saveProduct"; cardId: string; productId: string; revision: number }
+  | { op: "stop"; requestId: string }
   | { op: "view"; limit?: number }
   | { op: "read"; turnIds: string[] }
   | { op: "create"; requestId: string; title: string; paths?: string[]; dueAt?: number; domain?: LiteDomain }
@@ -183,6 +219,13 @@ export type LiteRequest =
     }
   | {
       op: "chat";
+      requestId?: string;
+      attachments?: import("./CoreTypes.js").PromptAttachment[];
+      projectId?: string;
+      productId?: string;
+      productRevision?: number;
+      providerId?: string;
+      modelId?: string;
       text: string;
       focusedCardId?: string;
       focusedTurnId?: string;

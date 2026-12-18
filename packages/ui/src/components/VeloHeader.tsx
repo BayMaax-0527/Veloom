@@ -39,7 +39,12 @@ export function VeloFace({
   const enabled = snapshot?.options.enabled;
   const unread = agent.view?.turns.some((turn) => turn.unread);
   const veloName = getVeloDisplayName(veloAppearance);
-  const state = busy || agent.pending === "chat" ? "thinking" : unread ? "alert" : "idle";
+  const state =
+    busy || agent.pending === "chat" || Boolean(agent.view?.executions?.length)
+      ? "thinking"
+      : unread
+        ? "alert"
+        : "idle";
   const status =
     state === "thinking" ? "正在处理" : paused ? "已暂停" : enabled === false ? "未启用" : veloName;
   const face = (

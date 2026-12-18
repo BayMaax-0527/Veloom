@@ -37,6 +37,7 @@ import { RightAgentWorkEvidence } from "./RightAgentWorkEvidence.js";
 import insp from "./RightAgentWorkInspector.module.css";
 import cardStyles from "./VeloCards.module.css";
 import { VeloDuePill } from "./VeloDuePill.js";
+import { VeloOutcomeList, VersionLinks } from "./VeloOutcomeList.js";
 import { products } from "./VeloProducts.js";
 
 const progress: Record<LiteState, string> = {
@@ -54,6 +55,8 @@ interface Props {
   onToggle?(): void;
   onShowWorkbench?(): void;
   onClose?(): void;
+  project?: { id: string; path: string } | null;
+  veloName?: string;
   onOpenFile?(filePath: string): void;
   onRevealFile?(filePath: string): void;
 }
@@ -245,6 +248,8 @@ function AgentDetails({
   onClose,
   onOpenFile,
   onRevealFile,
+  project,
+  veloName,
 }: Props) {
   const { card, work, run, selection } = agent;
   const [editingWork, setEditingWork] = useState(false);
@@ -253,9 +258,9 @@ function AgentDetails({
   const f = card?.facets;
   const allProducts = card ? products(card) : [];
   const product = allProducts.find((p) => p.id === selection?.productId);
-  const selectedTable = f?.tables?.find((t) => t.id === selection?.tableId);
-  const selectedEvent = f?.events?.find((ev) => ev.id === selection?.eventId);
-  const selectedArtifact = f?.artifacts?.find((a) => a.id === selection?.artifactId);
+  const selectedTable = f?.tables?.find((t) => t.id === selection?.productId);
+  const selectedEvent = f?.events?.find((ev) => ev.id === selection?.productId);
+  const selectedArtifact = f?.artifacts?.find((a) => a.id === selection?.productId);
   const basis = Boolean(selection?.basis);
   const stale = card?.state === "superseded" || card?.state === "dismissed";
   const risk = f?.sensitive || work?.sensitive;
@@ -314,7 +319,8 @@ function AgentDetails({
       : isInProgress || isWaiting
         ? cardStyles.tagWarn
         : cardStyles.tagAccent;
-  const canDismiss = !stale && Boolean(card && (card.state === "open" || card.state === "prepared"));
+  const canDismiss =
+    !stale && Boolean(card && !card.facets.execution && (card.state === "open" || card.state === "prepared"));
   const canCancel = !stale && Boolean(work && unfinished(work));
   const headingTitle = stale ? card?.title : work?.title || card?.title;
   const domain = card?.domain ?? work?.domain ?? "work";
@@ -482,6 +488,7 @@ function AgentDetails({
           )}
           {(subViewActive || onShowWorkbench) && <span className={insp.crumbSep}>/</span>}
           <strong className={insp.topTitle}>{topTitle}</strong>
+          {card && <VersionLinks agent={agent} card={card} />}
         </div>
 
         <div className={insp.topRight}>
@@ -516,16 +523,33 @@ function AgentDetails({
       {!work && !card ? (
         <div className={styles.empty}>{agent.view ? "当前范围内没有这项工作" : "正在读取…"}</div>
       ) : selectedTable ? (
-        <TableInspector table={selectedTable} agent={agent} card={card} originals={originals} stale={stale} />
-      ) : selectedEvent ? (
-        <EventInspector event={selectedEvent} agent={agent} card={card} originals={originals} stale={stale} />
-      ) : selectedArtifact ? (
-        <ArtifactInspector
-          artifact={selectedArtifact}
+        <TableInspector
+          key={selectedTable.id}
+          table={selectedTable}
           agent={agent}
           card={card}
           originals={originals}
           stale={stale}
+        />
+      ) : selectedEvent ? (
+        <EventInspector
+          key={selectedEvent.id}
+          event={selectedEvent}
+          agent={agent}
+          card={card}
+          originals={originals}
+          stale={stale}
+        />
+      ) : selectedArtifact ? (
+        <ArtifactInspector
+          key={selectedArtifact.id}
+          artifact={selectedArtifact}
+          project={project}
+          agent={agent}
+          card={card}
+          originals={originals}
+          stale={stale}
+          veloName={veloName}
           onOpenFile={onOpenFile}
         />
       ) : (
@@ -643,6 +667,7 @@ function AgentDetails({
                   </div>
                 )}
 
+                {card && <VeloOutcomeList agent={agent} card={card} overview />}
                 {hasMasterFooter && (
                   <div className={cardStyles.foot}>
                     <div className={insp.cardFootBar}>

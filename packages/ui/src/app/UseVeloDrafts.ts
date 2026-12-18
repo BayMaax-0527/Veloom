@@ -1,41 +1,36 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { LiteDomain } from "@veloom/shared/LoomLite";
-import type { QuickInboxImageInput } from "@veloom/shared/Types";
 
 type Mode = "chat" | "record" | "todo";
 type Destination = Exclude<Mode, "chat">;
+export type VeloAttachment =
+  | { id: string; kind: "file"; name: string; path: string; isExternal: true }
+  | { id: string; kind: "image"; name: string; mimeType: string; dataBase64: string; size: number };
 interface Draft {
   text: string;
-  paths: string[];
   domain?: LiteDomain;
-  images: (QuickInboxImageInput & { id: string })[];
+  attachments: VeloAttachment[];
   copies: Record<string, string>;
-  receipt?: { entryId?: string };
+  legacy?: boolean;
   source?: Draft;
 }
 type Drafts = Record<string, Draft>;
-const empty: Draft = { text: "", paths: [], images: [], copies: {} };
+const empty: Draft = { text: "", attachments: [], copies: {} };
 const retries = "veloom.velo.pendingAnswers";
 
-// Only already-saved questions survive a reload in this window. Never store image bytes,
-// reply content or ordinary unsent drafts, and never submit automatically on restore.
+// Prior versions recorded only names in chat. An old path isn't consent to send the file.
 function restored(): Drafts {
   const result: Drafts = {};
   try {
     const saved = JSON.parse(window.sessionStorage.getItem(retries) || "[]");
-    for (const { key, text, paths, domain, entryId } of saved) {
+    for (const { key, text, domain } of saved) {
       if (
         typeof key === "string" &&
         (key === "chat" || key.startsWith("chat:")) &&
         typeof text === "string" &&
-        Array.isArray(paths) &&
-        paths.length &&
-        paths.length <= 8 &&
-        paths.every((p) => typeof p === "string" && p.length <= 4096) &&
-        (domain === "work" || domain === "personal") &&
-        typeof entryId === "string"
+        (domain === "work" || domain === "personal")
       )
-        result[key] = { ...empty, text, paths, domain, receipt: { entryId } };
+        result[key] = { ...empty, text, domain, legacy: true };
     }
   } catch {
     // Session storage can be unavailable.
@@ -52,8 +47,8 @@ export function useVeloDrafts(projectId?: string | null, focus = "chat") {
   const [target, setTarget] = useState<{ mode: Mode; origin?: string }>({ mode: "chat" });
   const [recordSignal, requestRecord] = useState(0);
   const setMode = useCallback((mode: Mode) => setTarget({ mode }), []);
-  const pending = Object.entries(drafts).flatMap(([key, { text, paths, domain, receipt }]) =>
-    receipt?.entryId ? [{ key, text, paths, domain, entryId: receipt.entryId }] : []
+  const pending = Object.entries(drafts).flatMap(([key, { text, domain, legacy }]) =>
+    legacy ? [{ key, text, domain }] : []
   );
   const serialized = pending.length ? JSON.stringify(pending) : "";
   useEffect(() => {
@@ -61,16 +56,18 @@ export function useVeloDrafts(projectId?: string | null, focus = "chat") {
       if (serialized) window.sessionStorage.setItem(retries, serialized);
       else window.sessionStorage.removeItem(retries);
     } catch {
-      // The in-memory receipt still covers focus changes and view refreshes.
+      // New drafts and attachment payloads always stay in memory.
     }
   }, [serialized]);
 
-  const read = (key: string) => drafts[key] ?? empty;
+  const read = (key: string) => drafts[key] ?? (key.endsWith(":chat") ? drafts.chat : undefined) ?? empty;
   function edit(key: string, patch: Partial<Draft> | ((draft: Draft) => Partial<Draft>)) {
     setDrafts((all) => {
-      const previous = all[key] ?? empty;
+      const previous = all[key] ?? (key.endsWith(":chat") ? all.chat : undefined) ?? empty;
       const changes = typeof patch === "function" ? patch(previous) : patch;
-      return { ...all, [key]: { ...previous, receipt: undefined, ...changes } };
+      const next: Drafts = { ...all, [key]: { ...previous, legacy: undefined, ...changes } };
+      if (key.endsWith(":chat") && next.chat) delete next.chat;
+      return next;
     });
   }
   function current(enabled: boolean) {
@@ -84,35 +81,32 @@ export function useVeloDrafts(projectId?: string | null, focus = "chat") {
     requestRecord((v) => v + 1);
   }
   function transfer(mode: Destination, domain: LiteDomain) {
-    // Stage separately so pre-existing notes and tasks (including images and copy flags)
-    // are never merged with the transferred material.
+    // Stage separately so pre-existing notes and tasks are never merged with transferred material.
     const key = mode + ":" + chatKey;
     setDrafts((all) => {
       const source = all[chatKey];
       if (!source || all[key]?.source === source) return all;
-      return { ...all, [key]: { ...empty, text: source.text, paths: source.paths, domain, source } };
+      const attachments = source.attachments.filter((item) => mode === "record" || item.kind === "file");
+      return { ...all, [key]: { ...empty, text: source.text, attachments, domain, source } };
     });
     setTarget({ mode, origin: chatKey });
-  }
-  function markSaved(key: string, draft: Draft, domain: LiteDomain, entryId?: string) {
-    const saved = { ...draft, domain, receipt: { entryId } };
-    setDrafts((all) => (all[key] === draft ? { ...all, [key]: saved } : all));
-    return saved;
   }
   function finish(key: string, sent: Draft) {
     setDrafts((all) => {
       const next = { ...all };
-      const draft = next[key];
-      if (draft !== sent) return all;
-      if (sent.source || key === chatKey) delete next[key];
+      const isLegacyMatch = key.endsWith(":chat") && !next[key] && next.chat === sent;
+      if (next[key] !== sent && !isLegacyMatch) return all;
+      if (isLegacyMatch) delete next.chat;
+      else if (sent.source || key === chatKey) delete next[key];
       else next[key] = { ...empty, domain: sent.domain };
       const origin = sent.source ? target.origin : key === chatKey ? key : undefined;
       if (origin && (origin === key || next[origin] === sent.source)) {
         const source = sent.source ?? sent;
-        const paths = source.paths.filter((path) => !sent.paths.includes(path));
+        const submitted = new Set(sent.attachments.map((item) => item.id));
+        const attachments = source.attachments.filter((item) => !submitted.has(item.id));
         const text = sent.text === source.text ? "" : source.text;
-        if (paths.length || text || origin.endsWith(":chat")) {
-          next[origin] = { ...empty, domain: source.domain, text, paths };
+        if (attachments.length || text || origin.endsWith(":chat")) {
+          next[origin] = { ...empty, domain: source.domain, text, attachments };
         } else delete next[origin];
         delete next["record:" + origin];
         delete next["todo:" + origin];
@@ -131,7 +125,6 @@ export function useVeloDrafts(projectId?: string | null, focus = "chat") {
     setMode,
     transfer,
     finish,
-    markSaved,
     openRecord,
     recordSignal,
   };

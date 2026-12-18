@@ -46,18 +46,20 @@ export class ActionDelivery extends DesktopDelivery {
       // Terminal commands must still be recordable while the configuration store
       // is locked for restore or shutdown. Never wait for the lock in that path.
       const needsAccess = ["authorize", "review", "list", "claim", "permit", "prepare"].includes(command.op);
-      const scope = needsAccess ? await access() : undefined;
+      let scope = needsAccess ? await access() : undefined;
       const material = (item: DeliverySelection) => {
         check(scope?.enabled, "当前授权已停用");
         return actionMaterial(db, scope.auth, item, now());
       };
       let digest: string | undefined;
-      if (command.op === "authorize") {
+      if (command.op === "authorize" || command.op === "review") {
         const m = material(command.item);
         if (m.attachments?.length) {
-          check(scope && m.seal === command.seal, "附件清单或版本已变化");
+          check(scope && (command.op === "review" || m.seal === command.seal), "附件清单或版本已变化");
           const files = await reviewedFiles(scope, m);
           digest = attachmentOutput(m.output, files);
+          scope = await access();
+          check(material(command.item).seal === m.seal, "审阅期间材料或权限已变化");
         }
       }
       const result = journal.handle(command, material, digest);

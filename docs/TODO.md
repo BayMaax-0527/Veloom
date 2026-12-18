@@ -19,6 +19,13 @@
 
 ---
 
+## 共享读取与 Loomi 前台
+
+- [x] **VEL-ATT-01 · 附件固定截断与续读提前结束**。移除首轮 16,000 字符、8 张文档图等应用层固定截断，修复独立图片载荷丢失、Excel 源行列不可达和分页误报结束。由模型根据任务自主分段，直连 API、原生 CLI、普通对话与 Loomi 共用读取和覆盖校验。见[实测与修复设计](VeloAgentArchitecture.md#2-先修共享附件读取缺陷)及[验收 R01–R06](VeloAgentArchitecture.md#9-验收矩阵)。
+- [ ] 按[实施核对记录](LoomiExecutionVerification.md)继续验证真实原生 CLI、视觉模型和跨天复合交付，保留各渠道的独立验收结论。
+
+---
+
 ## 一、P0 — 脉络正式放行实证（F 阶段）
 
 当前自动化工程回归（`test:audit` 1,690+ 项 + `test:loom-eval` 24 项 + `test:ui` + `test:e2e` + `visual:baseline` + `bench:scale`）已全绿，但仍处于开发验证态（`formalRelease: false`），正式放行前需补齐以下实地证据：

@@ -208,7 +208,7 @@ export function loadRecentPaletteItems(state?: PaletteState | null): RecentPalet
             {
               ...item,
               title: safeCaption(task.title, "敏感待办"),
-              subtitle: task.origin === "user" ? "自建待办" : "脉络 · AI 建议",
+              subtitle: task.origin === "user" ? "自建待办" : "待办事项",
             },
           ]
         : [];

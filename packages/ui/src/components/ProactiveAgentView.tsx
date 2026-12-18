@@ -1,5 +1,10 @@
 import { getVeloDisplayName, type VeloAppearanceConfig, type VeloAppearancePatch } from "@veloom/shared";
-import type { EnterKeyMode, ProjectRecord } from "@veloom/shared/CoreTypes";
+import type {
+  ElicitationDecisionPayload,
+  ElicitationRequestPayload,
+  EnterKeyMode,
+  ProjectRecord,
+} from "@veloom/shared/CoreTypes";
 import type { CoreProgress, CoreState } from "@veloom/shared/LoomCoreTypes";
 import type { LiteCardView, LiteDomain, LiteTurn } from "@veloom/shared/LoomLite";
 import { RefreshCw, Sparkles } from "lucide-react";
@@ -8,7 +13,7 @@ import { formatIpcError } from "../app/ErrorMessages.js";
 import type { AgentController } from "../app/UseProactiveAgent.js";
 import { Button } from "../primitives/Button.js";
 import { useVeloomClient } from "../services/VeloomClient.js";
-import { stageText } from "./CoreOverview.js";
+import { ElicitationCard } from "./ElicitationCard.js";
 import { MarkdownView } from "./MarkdownView.js";
 import type { InstalledPluginEntry } from "./PluginsSidebar.js";
 import styles from "./ProactiveAgentView.module.css";
@@ -25,6 +30,8 @@ const EMPTY_STARTERS = [
 ] as const;
 
 export interface VeloProps {
+  requests?: ElicitationRequestPayload[];
+  respond?: (sessionId: string, requestId: string, decision: ElicitationDecisionPayload) => Promise<void>;
   agent: AgentController;
   snapshot: CoreState | null;
   loadError?: string;
@@ -49,15 +56,16 @@ function Timeline({
   turns,
   appearance,
   veloName,
-  activityLabel,
-}: {
+  requests,
+  respond,
+}: Pick<VeloProps, "requests" | "respond"> & {
   agent: AgentController;
   turns: LiteTurn[];
   appearance?: VeloAppearanceConfig;
   veloName: string;
-  activityLabel?: string;
 }) {
-  const core = useVeloomClient().loom2.core;
+  const client = useVeloomClient();
+  const core = client.loom2.core;
   const host = useRef<HTMLDivElement>(null);
   const pinned = useRef(true);
   const older = useRef<{ top: number; height: number } | undefined>(undefined);
@@ -73,14 +81,27 @@ function Timeline({
     return turns.map((turn) => ({ turn, cards: byTurn.get(turn.id) ?? [] }));
   }, [turns, view?.cards]);
   const pendingChat = agent.pendingChat;
+  const executions = [...(view?.executions ?? [])];
+  if (pendingChat?.requestId && !executions.some((e) => e.requestId === pendingChat.requestId))
+    executions.push({
+      requestId: pendingChat.requestId,
+      origin: "main",
+      label: "正在提交请求",
+      startedAt: pendingChat.createdAt,
+      sequence: 0,
+    });
+  const showPending =
+    pendingChat &&
+    (!pendingChat.requestId ||
+      !turns.some((turn) => turn.requestId === pendingChat.requestId && turn.role === "user"));
   useLayoutEffect(() => {
     const el = host.current;
-    if (!el || (!turns.length && !pendingChat)) return;
+    if (!el || (!turns.length && !pendingChat && !requests?.length && !view?.executions?.length)) return;
     if (older.current) {
       el.scrollTop = older.current.top + el.scrollHeight - older.current.height;
       older.current = undefined;
     } else if (pinned.current || pendingChat) el.scrollTop = el.scrollHeight;
-  }, [turns, pendingChat]);
+  }, [turns, pendingChat, requests?.length, view?.executions?.length]);
   useLayoutEffect(() => {
     const el = host.current;
     if (!el || !window.ResizeObserver) return;
@@ -171,26 +192,49 @@ function Timeline({
                     <MarkdownView passive content={turn.text} />
                   </div>
                 ))}
+              {turn.role === "user" && !!turn.attachments?.length && (
+                <small className={styles.meta}>{turn.attachments.map((a) => a.name).join(" · ")}</small>
+              )}
               <VeloTurnCards cards={cards} agent={agent} turn={turn} />
             </article>
           );
         })}
 
-        {pendingChat && (
-          <>
-            <article className={styles.user} data-optimistic="true">
-              {(!turns.length ||
-                pendingChat.createdAt - turns[turns.length - 1]!.createdAt >= 15 * 60000) && (
-                <time className={styles.stamp}>{stamp(pendingChat.createdAt)}</time>
-              )}
-              {pendingChat.domain === "personal" && <small className={styles.meta}>个人</small>}
-              <div className={styles.bubble}>{pendingChat.text}</div>
-            </article>
-            <article className={styles.turn}>
-              <VeloThinkingBubble appearance={appearance} activityLabel={activityLabel} />
-            </article>
-          </>
+        {showPending && (
+          <article className={styles.user} data-optimistic="true">
+            {(!turns.length || pendingChat.createdAt - turns[turns.length - 1]!.createdAt >= 15 * 60000) && (
+              <time className={styles.stamp}>{stamp(pendingChat.createdAt)}</time>
+            )}
+            {pendingChat.domain === "personal" && <small className={styles.meta}>个人</small>}
+            <div className={styles.bubble}>{pendingChat.text}</div>
+            {!!pendingChat.attachments?.length && (
+              <small className={styles.meta}>{pendingChat.attachments.map((a) => a.name).join(" · ")}</small>
+            )}
+          </article>
         )}
+        {executions.map((execution) => {
+          const queue = requests?.filter((item) => item.sessionId === "velo:" + execution.requestId);
+          const request = queue?.[0];
+          return (
+            <article className={styles.turn} key={execution.requestId}>
+              <VeloThinkingBubble
+                appearance={appearance}
+                activityLabel={execution.label}
+                origin={execution.origin === "popup" ? "小窗" : executions.length > 1 ? "主窗" : undefined}
+                onStop={() => agent.stop(execution.requestId)}
+              />
+              {request && respond && (
+                <ElicitationCard
+                  request={request}
+                  key={request.requestId}
+                  queueCount={queue.length}
+                  onDecision={(requestId, decision) => respond(request.sessionId, requestId, decision)}
+                  onOpenExternalUrl={async (url) => Boolean((await client.files.openExternalUrl(url))?.ok)}
+                />
+              )}
+            </article>
+          );
+        })}
       </div>
     </div>
   );
@@ -294,7 +338,7 @@ export function ProactiveAgentView(props: VeloProps) {
     }
   }
   const veloName = getVeloDisplayName(veloAppearance);
-  const empty = !view?.turns.length && !agent.pendingChat;
+  const empty = !view?.turns.length && !agent.pendingChat && !view?.executions?.length;
   const issue = agent.error || loadError || (enabled && (snapshot.options.unavailable || view?.gaps[0]));
   return (
     <div
@@ -317,8 +361,8 @@ export function ProactiveAgentView(props: VeloProps) {
         if (agent.pending) return;
         const files = Array.from(event.dataTransfer.files);
         const paths = client.quickInbox.getDroppedFilePaths(files);
-        if (!paths.length) {
-          agent.setError("没有可关联的文件，请重新拖入。");
+        if (!paths.length || paths.length !== files.length) {
+          agent.setError("部分文件无法识别，请重新拖入或通过按钮选择。");
           return;
         }
 
@@ -347,19 +391,14 @@ export function ProactiveAgentView(props: VeloProps) {
         <div role="status" className={styles.empty}>
           {agent.error ? "暂时无法查看对话" : "正在读取…"}
         </div>
-      ) : view.turns.length || agent.pendingChat ? (
+      ) : view.turns.length || agent.pendingChat || view.executions?.length ? (
         <Timeline
           agent={agent}
           turns={view.turns}
           appearance={veloAppearance}
           veloName={veloName}
-          activityLabel={
-            liveReport
-              ? stageText[liveReport.stage]
-              : agent.selection || agent.brief
-                ? "结合当前事项思考"
-                : undefined
-          }
+          requests={props.requests}
+          respond={props.respond}
         />
       ) : (
         <div className={styles.empty}>
@@ -409,7 +448,7 @@ export function ProactiveAgentView(props: VeloProps) {
         {...props}
         enabled={!!enabled}
         readsRecords={snapshot?.options.selection.captures}
-        onScope={() => onSettings("sources")}
+        models={view?.models}
         unavailable={!!snapshot?.options.unavailable}
       />
     </div>

@@ -243,6 +243,9 @@ export class DesktopLoom implements LoomCoreBridge, SnapshotPort {
   get veloReadsRecords() {
     return this.veloEnabled && this.readsRecords;
   }
+  popupState() {
+    return this.assistant?.state(true) ?? {};
+  }
   get veloUnavailable() {
     return this.modelUnavailable;
   }
@@ -252,7 +255,8 @@ export class DesktopLoom implements LoomCoreBridge, SnapshotPort {
     try {
       return await assistant.command(request, popup);
     } finally {
-      if (request.op !== "view" && request.op !== "read") await this.changed("agent");
+      if (request.op !== "view" && request.op !== "previewProduct" && request.op !== "read")
+        await this.changed("agent");
     }
   }
 

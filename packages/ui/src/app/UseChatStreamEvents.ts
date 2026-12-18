@@ -416,12 +416,8 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
   const pendingElicitationCount = pendingElicitationQueue.length;
   const activeUsage = activeSessionId ? (sessionUsages[activeSessionId] ?? null) : null;
 
-  const handleElicitationDecision = useCallback(
-    async (requestId: string, decision: ElicitationDecisionPayload) => {
-      const target =
-        pendingElicitationQueue.find((item) => item.requestId === requestId) ?? pendingElicitation;
-      if (!target || target.requestId !== requestId) return;
-      const { sessionId } = target;
+  const submitElicitation = useCallback(
+    async (sessionId: string, requestId: string, decision: ElicitationDecisionPayload) => {
       const res = await window.veloom.chat.respondElicitation(requestId, decision, sessionId);
       if (!res?.ok) throw new Error("提交响应失败，请重试");
       setPendingElicitationsBySession((prev) => {
@@ -434,7 +430,35 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
         return next;
       });
     },
-    [pendingElicitation, pendingElicitationQueue]
+    []
+  );
+
+  const handleElicitationDecision = useCallback(
+    async (requestId: string, decision: ElicitationDecisionPayload) => {
+      const target = pendingElicitationQueue.find((item) => item.requestId === requestId);
+      if (target) await submitElicitation(target.sessionId, requestId, decision);
+    },
+    [pendingElicitationQueue, submitElicitation]
+  );
+  const veloElicitations = useMemo(
+    () =>
+      Object.entries(pendingElicitationsBySession).flatMap(([sessionId, queue]) =>
+        sessionId.startsWith("velo:") ? queue.filter((item) => item.sessionId === sessionId) : []
+      ),
+    [pendingElicitationsBySession]
+  );
+  const respondToVelo = useCallback(
+    async (sessionId: string, requestId: string, decision: ElicitationDecisionPayload) => {
+      if (
+        !sessionId.startsWith("velo:") ||
+        !pendingElicitationsBySession[sessionId]?.some(
+          (item) => item.sessionId === sessionId && item.requestId === requestId
+        )
+      )
+        throw new Error("这次请求已结束，请查看执行状态。");
+      await submitElicitation(sessionId, requestId, decision);
+    },
+    [pendingElicitationsBySession, submitElicitation]
   );
 
   const activeAvailableCommands =
@@ -447,6 +471,8 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
 
   return {
     liveTurns,
+    veloElicitations,
+    respondToVelo,
     sessionUsages,
     pendingPermissionsBySession,
     setPendingPermissionsBySession,

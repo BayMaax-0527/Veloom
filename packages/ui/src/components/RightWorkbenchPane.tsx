@@ -34,7 +34,7 @@ import {
 export type { ArtifactPreviewRequest, WorkbenchTabs } from "./RightWorkbenchTypes.js";
 
 interface RightWorkbenchPaneProps {
-  veloAgent?: { agent: AgentController; refreshSignal: number };
+  veloAgent?: { agent: AgentController; refreshSignal: number; veloName?: string };
   agentTab?: { body: React.ReactNode };
   initialState?: WorkbenchTabs;
   onTabsChange: (state: WorkbenchTabs) => void;
@@ -342,7 +342,9 @@ export function RightWorkbenchPane({
   // Open local file requested externally (chat diff card, deliverable card, file:// link, file:line)
   useEffect(() => {
     if (!requestedFilePath || !projectRoot) return;
-    if (requestedFilePath.startsWith(projectRoot.replace(/\/$/, "") + "/")) {
+    const normReq = requestedFilePath.replaceAll("\\", "/");
+    const normRoot = projectRoot.replaceAll("\\", "/").replace(/\/+$/, "") + "/";
+    if (normReq.startsWith(normRoot)) {
       openFileInTab(
         buildFileEntryFromPath(requestedFilePath, projectRoot),
         "preview",

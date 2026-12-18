@@ -363,6 +363,7 @@ export function buildInlineAiStatusMap(
 
 export function buildCommandPaletteActions(params: {
   theme: "light" | "dark";
+  veloName?: string;
   onNewSession: () => void;
   onSelectTab: (tab: AppNavTab) => void;
   onOpenPluginHome: () => void;
@@ -370,14 +371,22 @@ export function buildCommandPaletteActions(params: {
   onOpenSettings: () => void;
   onToggleTheme: () => void;
 }): PaletteAction[] {
-  const { theme, onNewSession, onSelectTab, onOpenPluginHome, onOpenUsage, onOpenSettings, onToggleTheme } =
-    params;
+  const {
+    theme,
+    veloName = "Loomi",
+    onNewSession,
+    onSelectTab,
+    onOpenPluginHome,
+    onOpenUsage,
+    onOpenSettings,
+    onToggleTheme,
+  } = params;
 
   return [
     {
       id: "new-chat",
       label: "新建对话",
-      subtitle: "在当前项目中发起新的 AI 会话",
+      subtitle: "在当前空间中发起新的对话",
       keywords: "new chat session 对话 新建",
       icon: "new-chat",
       badge: "⌘N",
@@ -385,9 +394,9 @@ export function buildCommandPaletteActions(params: {
     },
     {
       id: "open-loom",
-      label: "打开 Loomi",
-      subtitle: "查看 Loomi 动态、未完成的工作和等待中的回复",
-      keywords: "loomi velo loom memory todo agent 智能体 脉络 待办 决策 草稿",
+      label: `打开 ${veloName}`,
+      subtitle: `查看 ${veloName} 动态、待办事项与工作进展`,
+      keywords: `${veloName} loomi velo loom memory todo agent 智能体 脉络 待办 草稿`,
       icon: "loom",
       badge: "⌘2",
       onRun: () => onSelectTab("loom"),
@@ -395,7 +404,7 @@ export function buildCommandPaletteActions(params: {
     {
       id: "open-space",
       label: "打开空间",
-      subtitle: "管理与全屏编辑 Markdown、思维导图、PDF/Word/PPT",
+      subtitle: "浏览与编辑空间文档、表格、PDF 与思维导图",
       keywords: "space files markdown mindmap 空间 文件",
       icon: "space",
       onRun: () => onSelectTab("space"),
@@ -403,7 +412,7 @@ export function buildCommandPaletteActions(params: {
     {
       id: "open-schedules",
       label: "打开定时任务",
-      subtitle: "配置后台 Cron 自动执行任务与运行历史",
+      subtitle: "配置后台定时自动执行任务与运行历史",
       keywords: "schedule cron task 定时 任务",
       icon: "schedules",
       onRun: () => onSelectTab("schedules"),
@@ -427,14 +436,15 @@ export function buildCommandPaletteActions(params: {
     {
       id: "open-settings",
       label: "打开设置",
-      subtitle: "管理外观、模型引擎、后台权限与用量统计 (⌘,)",
+      subtitle: "管理外观、模型引擎、后台权限与用量统计",
       keywords: "settings config theme 设置 权限 模型",
       icon: "settings",
+      badge: "⌘,",
       onRun: onOpenSettings,
     },
     {
       id: "toggle-theme",
-      label: theme === "light" ? "切换到深色炭黑主题" : "切换到浅色极简白主题",
+      label: theme === "light" ? "切换到深色主题" : "切换到浅色主题",
       subtitle: "即时切换工作台配色模式",
       keywords: "theme dark light 主题 深色 浅色",
       icon: "theme",

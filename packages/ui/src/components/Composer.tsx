@@ -31,7 +31,6 @@ import {
 } from "./ComposerInputFooter.js";
 import { useFloatingToast } from "./FloatingToast.js";
 import {
-  MAX_IMAGES_PER_MESSAGE,
   MAX_IMAGE_BYTES,
   attachmentDedupKey,
   buildFileMentionCandidates,
@@ -717,7 +716,7 @@ export function Composer({
         <ChatDropOverlay
           disabled={!canAcceptDrop}
           title={canAcceptDrop ? "文件、图片或文件夹拖动到此处即可添加" : "当前无法添加文件或文件夹"}
-          desc={`支持任意本地文件、文件夹（路径）及图片；图片最多 ${MAX_IMAGES_PER_MESSAGE} 张，单张不超过 15 MB`}
+          desc="可添加本地文件、文件夹路径及图片"
         />
       )}
 

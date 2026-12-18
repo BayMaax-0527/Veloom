@@ -1,3 +1,4 @@
+import { getVeloDisplayName, type VeloAppearanceConfig } from "@veloom/shared";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   BarChart3,
@@ -8,11 +9,11 @@ import {
   FileText,
   FolderOpen,
   History,
-  Inbox,
   ListTodo,
   Loader2,
   MessageSquare,
   Moon,
+  NotebookPen,
   Plus,
   RefreshCw,
   Search,
@@ -20,7 +21,7 @@ import {
   Sparkles,
   Sun,
 } from "lucide-react";
-import { LoomGraphIcon } from "./LoomGraphIcon.js";
+import { VeloNavIcon } from "./VeloNavIcon.js";
 import type {
   GlobalSearchItem,
   ProjectContentSearchResult,
@@ -35,7 +36,6 @@ export type PaletteActionIcon =
   | "loom"
   | "loom-toggle"
   | "loom-refresh"
-  | "inbox"
   | "project"
   | "engine"
   | "schedules"
@@ -63,7 +63,7 @@ interface CommandPaletteProps {
   projectId: string | null;
   projectRoot?: string | null;
   projectName?: string;
-  loomName?: string;
+  veloAppearance?: VeloAppearanceConfig;
   initialMode?: CommandPaletteMode;
   initialQuery?: string;
   theme: "light" | "dark";
@@ -71,8 +71,6 @@ interface CommandPaletteProps {
   recentItems?: RecentPaletteRecord[];
   loomRefreshSignal?: number;
   onOpenRecentItem?: (item: RecentPaletteRecord) => void;
-  onQuickCreateTodo?: (title: string) => void;
-  onQuickInboxNote?: (text: string) => void;
   onOpenSearchItem: (item: GlobalSearchItem, query: string) => void;
 }
 
@@ -128,9 +126,9 @@ function splitRelativePath(relPath: string): { dir: string; name: string } {
   return { dir: relPath.slice(0, slash + 1), name: relPath.slice(slash + 1) };
 }
 
-function searchKindMeta(item: GlobalSearchItem): string | null {
-  if (item.kind === "loom_note") return "脉络";
-  if (item.kind === "quick_inbox") return "Loomi 记录";
+function searchKindMeta(item: GlobalSearchItem, veloName: string): string | null {
+  if (item.kind === "loom_note" || item.kind === "todo") return veloName;
+  if (item.kind === "quick_inbox") return "本机记录";
   if (item.kind === "file" && item.path) {
     const m = /\.([a-zA-Z0-9]+)$/.exec(item.path);
     return m ? `.${m[1].toLowerCase()}` : "文件";
@@ -138,33 +136,27 @@ function searchKindMeta(item: GlobalSearchItem): string | null {
   return null;
 }
 
-function parseInstantCommand(raw: string): { kind: "todo" | "inbox"; payload: string } | null {
-  const trimmed = raw.trim();
-  if (!trimmed) return null;
-  const todoMatch = /^(?:新建待办|待办|todo|t)\s+(.+)$/i.exec(trimmed);
-  if (todoMatch?.[1]?.trim()) {
-    return { kind: "todo", payload: todoMatch[1].trim() };
-  }
-  const inboxMatch = /^(?:速记|记|收集|inbox|note)\s+(.+)$/i.exec(trimmed);
-  if (inboxMatch?.[1]?.trim()) {
-    return { kind: "inbox", payload: inboxMatch[1].trim() };
-  }
-  return null;
-}
-
-function resultGroup(entry: PaletteEntry) {
+function resultGroup(entry: PaletteEntry, veloName: string) {
   if (entry.kind === "recent") return "最近访问";
   if (entry.kind === "action") return entry.action.group || "快捷动作";
   if (entry.groupOverride) return entry.groupOverride;
-  if (entry.item.kind === "todo") return "决策待办";
-  if (entry.item.kind === "file") return "工作区文件";
+  if (entry.item.kind === "todo") return `${veloName} 待办`;
+  if (entry.item.kind === "file") return "空间文件";
   if (entry.item.kind === "loom_note")
-    return entry.item.targetId.startsWith("doc:") ? "脉络文档" : "脉络事项";
-  if (entry.item.kind === "quick_inbox") return "Loomi 记录";
+    return entry.item.targetId.startsWith("doc:") ? `${veloName} 文档` : `${veloName} 事项`;
+  if (entry.item.kind === "quick_inbox") return "本机记录";
   return "历史对话";
 }
 
-function ActionIcon({ icon, theme }: { icon: PaletteActionIcon; theme: "light" | "dark" }) {
+function ActionIcon({
+  icon,
+  theme,
+  veloAppearance,
+}: {
+  icon: PaletteActionIcon;
+  theme: "light" | "dark";
+  veloAppearance?: VeloAppearanceConfig;
+}) {
   switch (icon) {
     case "new-chat":
       return <Plus size={16} />;
@@ -174,13 +166,11 @@ function ActionIcon({ icon, theme }: { icon: PaletteActionIcon; theme: "light" |
     case "project":
       return <FolderOpen size={16} />;
     case "loom":
-      return <LoomGraphIcon size={16} />;
+      return <VeloNavIcon appearance={veloAppearance} size={16} />;
     case "loom-toggle":
       return <Sparkles size={16} />;
     case "loom-refresh":
       return <RefreshCw size={16} />;
-    case "inbox":
-      return <Inbox size={16} />;
     case "engine":
       return <Cpu size={16} />;
     case "schedules":
@@ -196,14 +186,20 @@ function ActionIcon({ icon, theme }: { icon: PaletteActionIcon; theme: "light" |
   }
 }
 
-function RecentIcon({ kind }: { kind: RecentPaletteRecord["kind"] }) {
+function RecentIcon({
+  kind,
+  veloAppearance,
+}: {
+  kind: RecentPaletteRecord["kind"];
+  veloAppearance?: VeloAppearanceConfig;
+}) {
   switch (kind) {
     case "todo":
       return <ListTodo size={16} />;
     case "file":
       return <FileText size={16} />;
     case "loom":
-      return <LoomGraphIcon size={16} />;
+      return <VeloNavIcon appearance={veloAppearance} size={16} />;
     case "schedule":
       return <Clock size={16} />;
     case "session":
@@ -218,7 +214,7 @@ export function CommandPalette({
   projectId,
   projectRoot = null,
   projectName,
-  loomName,
+  veloAppearance,
   initialMode = "all",
   initialQuery = "",
   theme,
@@ -226,17 +222,15 @@ export function CommandPalette({
   recentItems = [],
   loomRefreshSignal,
   onOpenRecentItem,
-  onQuickCreateTodo,
-  onQuickInboxNote,
   onOpenSearchItem,
 }: CommandPaletteProps) {
+  const veloName = getVeloDisplayName(veloAppearance);
   const [mode, setMode] = useState<CommandPaletteMode>("all");
   const [query, setQuery] = useState("");
   const [caseSensitive, setCaseSensitive] = useState(false);
   const [regex, setRegex] = useState(false);
   const [globalResult, setGlobalResult] = useState<{
     projectId: string | null;
-    loomName?: string;
     loomRefreshSignal?: number;
     query: string;
     items: GlobalSearchItem[] | null;
@@ -258,7 +252,6 @@ export function CommandPalette({
   const globalResolved =
     globalResult?.query === query &&
     globalResult.projectId === projectId &&
-    globalResult.loomName === loomName &&
     globalResult.loomRefreshSignal === loomRefreshSignal;
   const globalFailed = globalResolved && globalResult.items === null;
   const globalLoading = !globalResolved;
@@ -348,14 +341,13 @@ export function CommandPalette({
           .global(projectId, query)
           .then((items) => {
             if (!cancelled) {
-              setGlobalResult({ projectId, loomName, loomRefreshSignal, query, items, error: null });
+              setGlobalResult({ projectId, loomRefreshSignal, query, items, error: null });
             }
           })
           .catch((err) => {
             if (!cancelled) {
               setGlobalResult({
                 projectId,
-                loomName,
                 loomRefreshSignal,
                 query,
                 items: null,
@@ -371,7 +363,7 @@ export function CommandPalette({
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [open, mode, projectId, projectRoot, loomName, loomRefreshSignal, query, caseSensitive, regex, attempt]);
+  }, [open, mode, projectId, projectRoot, loomRefreshSignal, query, caseSensitive, regex, attempt]);
 
   const entries = useMemo<PaletteEntry[]>(() => {
     const rawTrimmed = query.trim();
@@ -436,40 +428,6 @@ export function CommandPalette({
     }
 
     const q = rawTrimmed.toLowerCase();
-    const instant = parseInstantCommand(rawTrimmed);
-
-    const instantEntries: PaletteEntry[] = [];
-    if (instant?.kind === "todo" && onQuickCreateTodo) {
-      instantEntries.push({
-        kind: "action",
-        id: `instant:todo:${instant.payload}`,
-        action: {
-          id: "instant-todo",
-          label: `新建待办：${instant.payload}`,
-          subtitle: "回车添加到「Loomi · 未完成」",
-          keywords: "",
-          icon: "todo",
-          group: "即时动作",
-          badge: "Enter 创建",
-          onRun: () => onQuickCreateTodo(instant.payload),
-        },
-      });
-    } else if (instant?.kind === "inbox" && onQuickInboxNote) {
-      instantEntries.push({
-        kind: "action",
-        id: `instant:inbox:${instant.payload}`,
-        action: {
-          id: "instant-inbox",
-          label: `记在本机 · ${instant.payload}`,
-          subtitle: "按回车保存，Loomi 仅在授权后读取",
-          keywords: "",
-          icon: "inbox",
-          group: "即时动作",
-          badge: "Enter 速记",
-          onRun: () => onQuickInboxNote(instant.payload),
-        },
-      });
-    }
 
     const recentEntries: PaletteEntry[] =
       !q && onOpenRecentItem
@@ -489,63 +447,24 @@ export function CommandPalette({
         a.subtitle.toLowerCase().includes(q) ||
         a.keywords.toLowerCase().includes(q)
     );
-    if (globalFailed && q) return instantEntries;
-    const ordered = (["todo", "message", "session", "file", "loom_note", "quick_inbox"] as const)
-      .flatMap((kind) => searchItems.filter((item) => item.kind === kind))
-      .filter((item) => q || !recentIds.has(item.id));
-
-    const fallbackCapture: PaletteEntry[] = [];
-    if (rawTrimmed.length >= 2 && !instant && !globalLoading && !globalFailed) {
-      if (onQuickCreateTodo) {
-        fallbackCapture.push({
-          kind: "action",
-          id: `capture:todo:${rawTrimmed}`,
-          action: {
-            id: "capture-todo",
-            label: `新建待办：${rawTrimmed}`,
-            subtitle: "直接将输入内容记录为一条人工待办",
-            keywords: "",
-            icon: "todo",
-            group: "即时记录",
-            badge: "快速创建",
-            onRun: () => onQuickCreateTodo(rawTrimmed),
-          },
-        });
-      }
-      if (onQuickInboxNote) {
-        fallbackCapture.push({
-          kind: "action",
-          id: `capture:inbox:${rawTrimmed}`,
-          action: {
-            id: "capture-inbox",
-            label: `记在本机 · ${rawTrimmed}`,
-            subtitle: "保存文字，Loomi 仅在授权后读取",
-            keywords: "",
-            icon: "inbox",
-            group: "即时记录",
-            badge: "Loomi 记录",
-            onRun: () => onQuickInboxNote(rawTrimmed),
-          },
-        });
-      }
-    }
+    const ordered =
+      globalFailed && q
+        ? []
+        : (["todo", "message", "session", "file", "loom_note", "quick_inbox"] as const)
+            .flatMap((kind) => searchItems.filter((item) => item.kind === kind))
+            .filter((item) => q || !recentIds.has(item.id));
 
     return [
-      ...instantEntries,
       ...recentEntries,
       ...ordered.map((item) => ({ kind: "search" as const, id: item.id, item })),
       ...matchedActions.map((action) => ({ kind: "action" as const, id: "act:" + action.id, action })),
-      ...fallbackCapture,
     ];
   }, [
     actions,
     contentResult,
     globalFailed,
-    globalLoading,
     mode,
     onOpenRecentItem,
-    onQuickCreateTodo,
-    onQuickInboxNote,
     projectId,
     query,
     recentItems,
@@ -608,7 +527,7 @@ export function CommandPalette({
             if (targetEl && targetEl !== inputRef.current && targetEl.tagName === "BUTTON") return;
             e.preventDefault();
             const picked = entries[activeIndex];
-            if (loading && (mode === "content" || (query.trim() && !parseInstantCommand(query.trim()))))
+            if (loading && (mode === "content" || (Boolean(query.trim()) && picked?.kind !== "action")))
               return;
             if (picked) runEntry(picked);
           }
@@ -630,8 +549,8 @@ export function CommandPalette({
             className="cmdk-input"
             placeholder={
               mode === "content"
-                ? `在「${projectName || "当前工作区"}」代码、配置与文档正文中搜索…`
-                : "搜索待办、脉络、对话与文件，或输入「待办 …」「速记 …」"
+                ? `在「${projectName || "当前空间"}」代码、配置与文档正文中搜索…`
+                : `搜索对话、文件、${veloName} 事项或命令…`
             }
             value={query}
             onChange={(e) => {
@@ -711,7 +630,7 @@ export function CommandPalette({
         <div className="cmdk-list" role="listbox" aria-label="搜索结果" id="palette-results">
           {mode === "content" && contentResult && trimmedQuery && !failed && (
             <div className="cmdk-summary-line">
-              <span>工作区 · {projectName || "当前工作区"}</span>
+              <span>空间 · {projectName || "当前空间"}</span>
               <span>
                 {contentResult.files.length} 个文件 · {contentResult.totalMatches} 处命中
                 {contentResult.truncated ? "（已截断）" : ""}
@@ -726,8 +645,8 @@ export function CommandPalette({
                     : mode === "content" && !query.trim()
                       ? "输入关键词跨文件检索代码、配置、Markdown、Office 与导图正文"
                       : mode === "content"
-                        ? `在「${projectName || "当前项目"}」中未找到「${query.trim()}」`
-                        : "未找到匹配的对话、文档或命令"}
+                        ? `在「${projectName || "当前空间"}」中未找到「${query.trim()}」`
+                        : "未找到匹配的对话、文件、事项或命令"}
                 </div>
               )
             : entries.map((entry, idx) => {
@@ -735,12 +654,12 @@ export function CommandPalette({
                 const item = entry.kind === "search" ? entry.item : null;
                 const action = entry.kind === "action" ? entry.action : null;
                 const recent = entry.kind === "recent" ? entry.recent : null;
-                const group = resultGroup(entry);
+                const group = resultGroup(entry, veloName);
                 const isContentHit = entry.kind === "search" && Boolean(entry.lineTag);
-                const showGroupHead = idx === 0 || resultGroup(entries[idx - 1]) !== group;
+                const showGroupHead = idx === 0 || resultGroup(entries[idx - 1], veloName) !== group;
                 const fileParts =
                   entry.kind === "search" && entry.fileRelPath ? splitRelativePath(entry.fileRelPath) : null;
-                const metaLabel = action?.badge ?? (item ? searchKindMeta(item) : null);
+                const metaLabel = action?.badge ?? (item ? searchKindMeta(item, veloName) : null);
 
                 return (
                   <React.Fragment key={entry.id}>
@@ -780,17 +699,17 @@ export function CommandPalette({
                       ) : (
                         <span className="cmdk-item-icon">
                           {action ? (
-                            <ActionIcon icon={action.icon} theme={theme} />
+                            <ActionIcon icon={action.icon} theme={theme} veloAppearance={veloAppearance} />
                           ) : recent ? (
-                            <RecentIcon kind={recent.kind} />
+                            <RecentIcon kind={recent.kind} veloAppearance={veloAppearance} />
                           ) : item?.kind === "todo" ? (
                             <CheckSquare size={16} />
                           ) : item?.kind === "quick_inbox" ? (
-                            <Inbox size={16} />
+                            <NotebookPen size={16} />
                           ) : item?.kind === "file" ? (
                             <FileText size={16} />
                           ) : item?.kind === "loom_note" ? (
-                            <LoomGraphIcon size={16} />
+                            <VeloNavIcon appearance={veloAppearance} size={16} />
                           ) : (
                             <MessageSquare size={16} />
                           )}
@@ -850,7 +769,9 @@ export function CommandPalette({
           {mode === "content" ? (
             <kbd className="cmdk-kbd-cap">⌘⇧F</kbd>
           ) : (
-            <span>支持「待办 …」「速记 …」即时写入</span>
+            <span className="cmdk-footer-hint">
+              <kbd className="cmdk-kbd-cap">Esc</kbd> 关闭
+            </span>
           )}
         </div>
       </div>

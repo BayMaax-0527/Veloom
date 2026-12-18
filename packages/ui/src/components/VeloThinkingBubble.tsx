@@ -1,23 +1,35 @@
 import { getVeloDisplayName, type VeloAppearanceConfig } from "@veloom/shared";
-import { useEffect, useState } from "react";
+import { Square } from "lucide-react";
+import { useRef, useState } from "react";
 import styles from "./ProactiveAgentView.module.css";
 import { VeloAvatar } from "./VeloAvatar.js";
 
 export function VeloThinkingBubble({
   appearance,
   activityLabel,
+  onStop,
+  origin,
 }: {
   appearance?: VeloAppearanceConfig;
   activityLabel?: string;
+  onStop?: () => Promise<void>;
+  origin?: string;
 }) {
-  const [elapsed, setElapsed] = useState(false);
-  useEffect(() => {
-    setElapsed(false);
-    const timer = window.setTimeout(() => setElapsed(true), 1600);
-    return () => window.clearTimeout(timer);
-  }, []);
+  const [stopping, setStopping] = useState(false);
+  const locked = useRef(false);
+  async function stop() {
+    if (locked.current || !onStop) return;
+    locked.current = true;
+    setStopping(true);
+    try {
+      await onStop();
+    } finally {
+      locked.current = false;
+      setStopping(false);
+    }
+  }
   const veloName = getVeloDisplayName(appearance);
-  const text = activityLabel || (elapsed ? "正在整理回复" : "正在检索记忆");
+  const text = stopping ? "正在请求停止" : activityLabel || "正在提交请求";
   return (
     <div
       className={styles.thinkingBubble}
@@ -31,7 +43,22 @@ export function VeloThinkingBubble({
         <span className={styles.thinkingDot} />
         <span className={styles.thinkingDot} />
       </span>
-      <span className={styles.thinkingText}>{text}</span>
+      <span className={styles.thinkingText} title={text}>
+        {origin && origin + " · "}
+        {text}
+      </span>
+      {onStop && (
+        <button
+          type="button"
+          className="vl-icon-button"
+          aria-label={"停止" + (origin || "") + "执行"}
+          title="停止执行"
+          disabled={stopping}
+          onClick={() => void stop()}
+        >
+          <Square size={12} fill="currentColor" />
+        </button>
+      )}
     </div>
   );
 }

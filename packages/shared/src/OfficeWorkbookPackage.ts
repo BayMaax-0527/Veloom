@@ -36,6 +36,7 @@ export function remove(node: Node): void {
 }
 
 function parse(xml: string): Document {
+  if (/<!DOCTYPE/i.test(xml)) throw new Error("无法读取 Excel XML：含不安全的 DOCTYPE 声明");
   const fail = (message: string) => {
     throw new Error(`无法读取 Excel XML：${message}`);
   };
@@ -49,9 +50,19 @@ function relPath(path: string): string {
   return posix.join(posix.dirname(path), "_rels", posix.basename(path) + ".rels");
 }
 
+function safeDecodeUri(raw: string): string {
+  try {
+    return decodeURI(raw);
+  } catch {
+    return raw;
+  }
+}
+
 function targetPath(owner: string, rel: Element): string {
-  const target = decodeURI(rel.getAttribute("Target")!);
-  return target.startsWith("/") ? target.slice(1) : posix.normalize(posix.join(posix.dirname(owner), target));
+  const target = safeDecodeUri(rel.getAttribute("Target")!);
+  return target.startsWith("/")
+    ? posix.normalize(target).replace(/^\/+/, "")
+    : posix.normalize(posix.join(posix.dirname(owner), target));
 }
 
 export interface SheetPart {

@@ -13,6 +13,7 @@ import { detectDesktopAcpProviders } from "./MainIpcCliAgents.js";
 import {
   applyPreferencesSideEffects,
   closeAllLiveSessions,
+  closeLiveSession,
   type MainRuntime,
   prepareGlobalShortcut,
   testNetworkProxy,
@@ -44,6 +45,14 @@ export function registerCoreSettingsIpc(rt: MainRuntime): void {
       }
       for (const entry of rt.liveSessions.values()) {
         entry.approvedPermissionKeys.clear();
+      }
+    }
+    if (policy.trustedExternalReadDirs !== undefined || policy.protectedFilePatterns !== undefined) {
+      rt.liveSessionRevision += 1;
+      for (const [sid, entry] of rt.liveSessions) {
+        if (!entry.inTurn) {
+          void closeLiveSession(rt, sid).catch(() => {});
+        }
       }
     }
     return updated;

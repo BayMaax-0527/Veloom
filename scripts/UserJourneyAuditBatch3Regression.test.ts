@@ -181,11 +181,11 @@ test("P0-3 & P1-5: veloom_read_document and read_project_file support authorized
   });
   assert.equal(intake.attachments.length, 2);
 
-  // Check UI truncation badge (file > 20,000 bytes)
+  // A file size alone cannot predict what the model will receive.
   const metaLabel = attachmentMetaText(intake.attachments[0]!);
-  assert.ok(metaLabel.includes("自动节选（AI 可续读）"), `unexpected badge: ${metaLabel}`);
+  assert.ok(metaLabel.length > 0 && !metaLabel.includes("自动节选"), `unexpected badge: ${metaLabel}`);
 
-  // Check prompt snippet continuation hint
+  // Complete text and an explicit route to re-read the original.
   const refSnippet = await formatFileAttachmentPromptRef({
     attachment: intake.attachments[0]!,
     projectRoot,
@@ -193,7 +193,7 @@ test("P0-3 & P1-5: veloom_read_document and read_project_file support authorized
     assertInsideProject: (target, proj) => resolveProjectPath(proj, target),
   });
   assert.ok(refSnippet.includes("veloom_read_document"));
-  assert.ok(!refSnippet.includes("TAIL_MARKER_AT_END_8848"));
+  assert.ok(refSnippet.includes("TAIL_MARKER_AT_END_8848"));
 
   // Direct API toolset can read second half via both read_project_file and veloom_read_document
   const toolset = await buildApiWorkspaceToolset({

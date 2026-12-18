@@ -1,16 +1,19 @@
+import { guardDocumentEdit } from "@veloom/shared/DocumentReader.js";
 import { lookup as dnsLookup } from "node:dns/promises";
 import { request as httpRequest } from "node:http";
 import { request as httpsRequest } from "node:https";
 import { isIP } from "node:net";
 import { relative } from "node:path";
-import type { ApiToolDefinition, ApiToolExecResult } from "../../../packages/acp-gateway/src/Index.js";
-import { readStructuredDocument, resolveAuthorizedReadTarget } from "@veloom/shared/DocumentReader.js";
+import type { ApiToolDefinition, ApiToolExecResult } from "@veloom/acp-gateway";
 import {
-  readEditableText,
-  resolveProjectPath,
-  saveEditableText,
-} from "../../../packages/shared/src/ProjectFiles.js";
-import type { PermissionPolicy } from "../../../packages/shared/src/Types.js";
+  documentReadSchema,
+  documentToolDescription,
+  readDocumentTool,
+  type DocumentScope,
+} from "@veloom/shared/DocumentReader.js";
+import { z } from "zod";
+import { readEditableText, resolveProjectPath, saveEditableText } from "@veloom/shared/ProjectFiles.js";
+import type { PermissionPolicy } from "@veloom/shared/Types.js";
 import type { ToolPermission } from "./ExternalToolPermissions.js";
 import { editDocxInPlace, editXlsxInPlace, type DocxEditOp, type XlsxEditOp } from "./OfficeInPlaceEditor.js";
 import { searchProjectContent } from "./ProjectDevtools.js";
@@ -29,38 +32,8 @@ export const EXTRA_WORKSPACE_TOOLS: ApiToolDefinition[] = [
   {
     name: "veloom_read_document",
     kind: "read",
-    description:
-      "Read structured plain text from PDF (.pdf), Word (.docx/.doc), PowerPoint (.pptx), Excel/CSV (.xlsx/.csv/.tsv), MindMap (.vmap), or long UTF-8 text files inside the project or user-attached chat files, supporting page/slide ranges, worksheet selection, and character offset pagination.",
-    inputSchema: {
-      type: "object",
-      properties: {
-        path: {
-          type: "string",
-          description: "Relative project path or absolute path of a user-attached local file",
-        },
-        startPage: {
-          type: "number",
-          description: "Optional 1-based start page/slide number (for .pdf and .pptx)",
-        },
-        endPage: {
-          type: "number",
-          description: "Optional 1-based end page/slide number (for .pdf and .pptx)",
-        },
-        sheet: {
-          type: "string",
-          description: "Optional worksheet tab name (for .xlsx)",
-        },
-        offset: {
-          type: "number",
-          description: "Optional 0-based character offset for reading subsequent chunks of long files",
-        },
-        maxChars: {
-          type: "number",
-          description: "Maximum characters to return in this chunk (default 16000, max 32000)",
-        },
-      },
-      required: ["path"],
-    },
+    description: documentToolDescription,
+    inputSchema: z.toJSONSchema(documentReadSchema, { target: "draft-7" }),
   },
   {
     name: "edit_project_file",
@@ -712,6 +685,7 @@ export async function fetchPublicWebPage(params: {
 export interface ExtraWorkspaceToolContext {
   projectRoot: string;
   authorizedLocalPaths?: ReadonlySet<string>;
+  documentScopes?: ReadonlyMap<string, DocumentScope>;
   dataDir?: string | null;
   permissionPolicy?: PermissionPolicy;
   fetchImpl?: typeof fetch;
@@ -728,26 +702,15 @@ export async function executeExtraWorkspaceTool(
   ctx: ExtraWorkspaceToolContext
 ): Promise<ApiToolExecResult | null> {
   if (name === "veloom_read_document") {
-    const targetPath = await resolveAuthorizedReadTarget({
-      rawPath: String(args.path ?? ""),
+    return readDocumentTool(args, {
       projectRoot: ctx.projectRoot,
       authorizedLocalPaths: ctx.authorizedLocalPaths,
+      documentScopes: ctx.documentScopes,
       trustedExternalReadDirs: ctx.permissionPolicy?.trustedExternalReadDirs,
       protectedFilePatterns: ctx.permissionPolicy?.protectedFilePatterns,
       dataDir: ctx.dataDir,
+      signal: ctx.signal,
     });
-    const docRes = await readStructuredDocument({
-      filePath: targetPath,
-      startPage: typeof args.startPage === "number" ? args.startPage : undefined,
-      endPage: typeof args.endPage === "number" ? args.endPage : undefined,
-      sheet: typeof args.sheet === "string" ? args.sheet : undefined,
-      offset: typeof args.offset === "number" ? args.offset : undefined,
-      maxChars: typeof args.maxChars === "number" ? args.maxChars : undefined,
-    });
-    return {
-      outputText: JSON.stringify(docRes, null, 2),
-      locations: [{ path: targetPath }],
-    };
   }
 
   if (name === "edit_project_file") {
@@ -881,6 +844,13 @@ export async function executeExtraWorkspaceTool(
       };
     }
     const label = relative(ctx.projectRoot, targetPath);
+    const recheck = await guardDocumentEdit(
+      ctx.projectRoot,
+      rawPath,
+      targetPath,
+      ctx.documentScopes?.get(targetPath),
+      ctx.signal
+    );
     const formatLabel = name === "veloom_edit_xlsx" ? "Excel (.xlsx)" : "Word (.docx)";
     if (
       !(await ctx.permit({
@@ -888,6 +858,7 @@ export async function executeExtraWorkspaceTool(
         title: `原地修改 ${formatLabel}：${label}`,
         summary: `对现有文件「${label}」执行 ${ops.length} 项定向修改（保留原版式）`,
         permKey: `office_edit::${label}`,
+        onceOnly: true,
       }))
     ) {
       return ctx.denied();
@@ -895,8 +866,8 @@ export async function executeExtraWorkspaceTool(
     ctx.signal?.throwIfAborted();
     const res =
       name === "veloom_edit_xlsx"
-        ? await editXlsxInPlace(targetPath, ops as XlsxEditOp[])
-        : await editDocxInPlace(targetPath, ops as DocxEditOp[]);
+        ? await editXlsxInPlace(targetPath, ops as XlsxEditOp[], recheck)
+        : await editDocxInPlace(targetPath, ops as DocxEditOp[], recheck);
     ctx.onWrite(targetPath);
     return {
       outputText: JSON.stringify({ ...res, relativePath: label }, null, 2),

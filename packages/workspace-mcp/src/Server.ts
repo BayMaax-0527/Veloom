@@ -1,6 +1,11 @@
 import { readFile } from "node:fs/promises";
 import { basename, extname, relative } from "node:path";
-import { readStructuredDocument, resolveAuthorizedReadTarget } from "@veloom/shared/DocumentReader.js";
+import {
+  guardDocumentEdit,
+  documentReadSchema,
+  documentToolDescription,
+  readDocumentTool,
+} from "@veloom/shared/DocumentReader.js";
 import { makeCanvasDraft, readActiveCanvas, writeCanvasDraft } from "../../shared/src/CanvasState.js";
 import {
   generateDocxBuffer,
@@ -49,30 +54,30 @@ const trustedExternalReadDirs: string[] = (() => {
     return [];
   }
 })();
-async function readLiveAuthorizedChatPaths(): Promise<string[]> {
-  const list = new Set<string>();
-  if (process.env.VELOOM_AUTHORIZED_CHAT_PATHS) {
-    try {
-      const parsed = JSON.parse(process.env.VELOOM_AUTHORIZED_CHAT_PATHS);
-      if (Array.isArray(parsed)) {
-        for (const item of parsed) if (typeof item === "string" && item) list.add(item);
-      }
-    } catch {
-      // ignore malformed env
-    }
-  }
+const liveGrantSchema = z.object({
+  paths: z.array(z.string().min(1)),
+  scopes: z
+    .record(
+      z.string(),
+      z.object({
+        revision: z.string().min(1),
+        sourceId: z.string().min(1).optional(),
+        imageRevisions: z.record(z.string(), z.string().min(1)).optional(),
+        allowedNodeIds: z.array(z.string().min(1)).nonempty().optional(),
+      })
+    )
+    .optional(),
+});
+async function readLiveAuthorizedChatPaths() {
+  // A live grant supersedes the old process snapshot. Missing or malformed state is a revocation.
   if (authorizedPathsFile) {
     try {
-      const raw = await readFile(authorizedPathsFile, "utf8");
-      const parsed = JSON.parse(raw) as { paths?: unknown };
-      if (Array.isArray(parsed?.paths)) {
-        for (const item of parsed.paths) if (typeof item === "string" && item) list.add(item);
-      }
+      return liveGrantSchema.parse(JSON.parse(await readFile(authorizedPathsFile, "utf8")));
     } catch {
-      // file may not exist yet before first external chat attachment
+      throw new Error("本轮附件授权已失效，请重新选择");
     }
   }
-  return [...list];
+  return liveGrantSchema.parse({ paths: JSON.parse(process.env.VELOOM_AUTHORIZED_CHAT_PATHS || "[]") });
 }
 const DEFAULT_MCP_PROTECTED_PATTERNS = [
   ".env",
@@ -138,46 +143,42 @@ if (projectRoot && (!rawPhase || rawPhase === "chat_read")) {
   server.registerTool(
     "veloom_read_document",
     {
-      title: "Read Structured Document or Paginated File",
-      description:
-        "Read structured plain text from PDF (.pdf), Word (.docx/.doc), PowerPoint (.pptx), Excel/CSV (.xlsx/.csv/.tsv), MindMap (.vmap), or long UTF-8 text files inside the project or user-attached chat files, supporting page/slide ranges, worksheet selection, and character offset pagination.",
-      inputSchema: {
-        path: z.string().describe("Relative project path or absolute path of a user-attached local file"),
-        startPage: z
-          .number()
-          .int()
-          .positive()
-          .optional()
-          .describe("Optional 1-based start page/slide number"),
-        endPage: z.number().int().positive().optional().describe("Optional 1-based end page/slide number"),
-        sheet: z.string().optional().describe("Optional Excel worksheet tab name"),
-        offset: z.number().int().nonnegative().optional().describe("Optional 0-based character offset"),
-        maxChars: z.number().int().positive().optional().describe("Optional max characters per chunk"),
-      },
+      title: "Read document text, images or spreadsheet totals",
+      description: documentToolDescription,
+      inputSchema: documentReadSchema.shape,
     },
-    async ({ path, startPage, endPage, sheet, offset, maxChars }) => {
-      assertNotProtectedMcpTarget(path);
-      const liveAuthorized = await readLiveAuthorizedChatPaths();
-      const targetPath = await resolveAuthorizedReadTarget({
-        rawPath: path,
+    async (args, extra) => {
+      const grant = await readLiveAuthorizedChatPaths();
+      const res = await readDocumentTool(args, {
         projectRoot,
-        authorizedLocalPaths: liveAuthorized,
+        authorizedLocalPaths: grant.paths,
+        documentScopes: new Map(Object.entries(grant.scopes ?? {})),
         trustedExternalReadDirs,
         protectedFilePatterns: protectedPatterns,
         dataDir,
+        signal: extra.signal,
       });
-      assertNotProtectedMcpTarget(targetPath);
-      const res = await readStructuredDocument({
-        filePath: targetPath,
-        startPage,
-        endPage,
-        sheet,
-        offset,
-        maxChars,
-      });
-      return { content: [{ type: "text", text: JSON.stringify(res, null, 2) }] };
+      if (JSON.stringify(grant) !== JSON.stringify(await readLiveAuthorizedChatPaths()))
+        throw new Error("本轮附件授权已变化");
+      return {
+        content: [
+          { type: "text" as const, text: res.outputText },
+          ...res.images.map((img) => ({
+            type: "image" as const,
+            mimeType: img.mimeType,
+            data: img.dataBase64,
+          })),
+        ],
+      };
     }
   );
+}
+
+async function assertNoBranchRestriction() {
+  const grant = await readLiveAuthorizedChatPaths();
+  if (Object.values(grant.scopes ?? {}).some((scope) => (scope.allowedNodeIds?.length ?? 0) > 0)) {
+    throw new Error("当前仅授权查看指定导图分支，请通过 veloom_read_document 读取授权分支内容");
+  }
 }
 
 if (canvasFile) {
@@ -188,14 +189,17 @@ if (canvasFile) {
       description: "Read the current selection in this Veloom project's open canvas.",
       inputSchema: {},
     },
-    async () => ({
-      content: [
-        {
-          type: "text",
-          text: JSON.stringify({ workspace: workspaceName, activeCanvas: await activeCanvas() }),
-        },
-      ],
-    })
+    async () => {
+      await assertNoBranchRestriction();
+      return {
+        content: [
+          {
+            type: "text",
+            text: JSON.stringify({ workspace: workspaceName, activeCanvas: await activeCanvas() }),
+          },
+        ],
+      };
+    }
   );
 }
 
@@ -219,6 +223,7 @@ if (projectRoot && (draftsDir || stateFile)) {
       },
     },
     async ({ targetId, replacement, filePath, originalText, rationale }) => {
+      await assertNoBranchRestriction();
       if (filePath) assertNotProtectedMcpTarget(filePath);
       if (targetId) assertNotProtectedMcpTarget(targetId);
       const draft = await makeCanvasDraft({
@@ -285,6 +290,7 @@ if (projectRoot && (draftsDir || stateFile)) {
       },
     },
     async ({ filePath, rationale, ops }) => {
+      await assertNoBranchRestriction();
       if (filePath) assertNotProtectedMcpTarget(filePath);
       const draft = await makeCanvasDraft({
         projectRoot,
@@ -309,9 +315,12 @@ if (approvalEndpoint && projectRoot && !rawPhase && (loomMode === "read" || loom
     server.registerTool(
       t.name,
       { description: t.description, inputSchema: { query: z.string().max(500).default("") } },
-      async ({ query }) => ({
-        content: [{ type: "text" as const, text: await queryDesktopLoom(approvalEndpoint, t.name, query) }],
-      })
+      async ({ query }) => {
+        await assertNoBranchRestriction();
+        return {
+          content: [{ type: "text" as const, text: await queryDesktopLoom(approvalEndpoint, t.name, query) }],
+        };
+      }
     );
   }
 }
@@ -321,6 +330,31 @@ function canOfferOfficeTools() {
 }
 
 if (projectRoot && canOfferOfficeTools()) {
+  const approveEdit = async (path: string) => {
+    assertNotProtectedMcpTarget(path);
+    const target = await resolveProjectPath(projectRoot, path);
+    assertNotProtectedMcpTarget(target);
+    assertNotProtectedMcpTarget(relative(projectRoot, target));
+    const grants = await readLiveAuthorizedChatPaths();
+    // Task mode has no approval wait. Unversioned edits serialize on the existing
+    // path lock and operate on the latest document after taking the lock.
+    const grant = grants.scopes?.[target];
+    if (officeMode === "task" && !grant) return { absPath: target, recheck: undefined };
+    const verify = await guardDocumentEdit(projectRoot, path, target, grant);
+    if (
+      !canOfferOfficeTools() ||
+      (officeMode === "interactive" && !(await requestOfficeWriteApproval(approvalEndpoint!, target)))
+    )
+      throw new Error("未获准原地修改此 Office 文件");
+    return {
+      absPath: target,
+      recheck: async () => {
+        if (JSON.stringify(grants) !== JSON.stringify(await readLiveAuthorizedChatPaths()))
+          throw new Error("本轮附件授权已变化，请重新选择");
+        await verify();
+      },
+    };
+  };
   const writeOfficeFile = async (
     relPath: string,
     ext: ".docx" | ".xlsx" | ".pptx" | ".vmap",
@@ -391,7 +425,21 @@ if (projectRoot && canOfferOfficeTools()) {
             z.object({
               name: z.string(),
               headers: z.array(z.string()).optional(),
-              rows: z.array(z.array(z.any())),
+              rows: z
+                .array(
+                  z.array(
+                    z.union([
+                      z.number(),
+                      z.string(),
+                      z.boolean(),
+                      z.null(),
+                      z.object({ formula: z.string(), result: z.union([z.number(), z.string()]).optional() }),
+                    ])
+                  )
+                )
+                .describe(
+                  "Use JSON numbers for amounts and quantities, strings for text and exact identifiers."
+                ),
               freezeHeader: z.boolean().optional(),
               autoFilter: z.boolean().optional(),
             })
@@ -467,16 +515,8 @@ if (projectRoot && canOfferOfficeTools()) {
       },
     },
     async (input) => {
-      assertNotProtectedMcpTarget(input.path);
-      const absPath = await resolveProjectPath(projectRoot, input.path, false);
-      assertNotProtectedMcpTarget(absPath);
-      if (
-        !canOfferOfficeTools() ||
-        (officeMode === "interactive" && !(await requestOfficeWriteApproval(approvalEndpoint!, absPath)))
-      ) {
-        throw new Error("未获准原地修改此 Excel 文件");
-      }
-      const res = await editXlsxInPlace(absPath, input.ops as unknown as XlsxEditOp[]);
+      const { absPath, recheck } = await approveEdit(input.path);
+      const res = await editXlsxInPlace(absPath, input.ops as unknown as XlsxEditOp[], recheck);
       if (approvalEndpoint) await notifyOfficeFileWritten(approvalEndpoint, absPath);
       return { content: [{ type: "text", text: JSON.stringify(res, null, 2) }] };
     }
@@ -505,16 +545,8 @@ if (projectRoot && canOfferOfficeTools()) {
       },
     },
     async (input) => {
-      assertNotProtectedMcpTarget(input.path);
-      const absPath = await resolveProjectPath(projectRoot, input.path, false);
-      assertNotProtectedMcpTarget(absPath);
-      if (
-        !canOfferOfficeTools() ||
-        (officeMode === "interactive" && !(await requestOfficeWriteApproval(approvalEndpoint!, absPath)))
-      ) {
-        throw new Error("未获准原地修改此 Word 文件");
-      }
-      const res = await editDocxInPlace(absPath, input.ops as unknown as DocxEditOp[]);
+      const { absPath, recheck } = await approveEdit(input.path);
+      const res = await editDocxInPlace(absPath, input.ops as unknown as DocxEditOp[], recheck);
       if (approvalEndpoint) await notifyOfficeFileWritten(approvalEndpoint, absPath);
       return { content: [{ type: "text", text: JSON.stringify(res, null, 2) }] };
     }
@@ -545,16 +577,8 @@ if (projectRoot && canOfferOfficeTools()) {
       },
     },
     async (input) => {
-      assertNotProtectedMcpTarget(input.path);
-      const absPath = await resolveProjectPath(projectRoot, input.path, false);
-      assertNotProtectedMcpTarget(absPath);
-      if (
-        !canOfferOfficeTools() ||
-        (officeMode === "interactive" && !(await requestOfficeWriteApproval(approvalEndpoint!, absPath)))
-      ) {
-        throw new Error("未获准原地修改此 PowerPoint 文件");
-      }
-      const res = await editPptxInPlace(absPath, input.ops as unknown as PptxEditOp[]);
+      const { absPath, recheck } = await approveEdit(input.path);
+      const res = await editPptxInPlace(absPath, input.ops as unknown as PptxEditOp[], recheck);
       if (approvalEndpoint) await notifyOfficeFileWritten(approvalEndpoint, absPath);
       return { content: [{ type: "text", text: JSON.stringify(res, null, 2) }] };
     }

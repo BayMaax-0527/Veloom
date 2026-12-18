@@ -58,21 +58,21 @@ export function registerSearchAndUsageIpc(rt: MainRuntime): void {
       }
 
       if (projectId) {
-        const sessions = rt.db.listSessions(projectId, query.trim() || undefined).slice(0, 8);
+        const project = rt.db.listProjects().find((p) => p.id === projectId);
+        const sessions = project ? rt.db.listSessions(projectId, query.trim() || undefined).slice(0, 8) : [];
         for (const s of sessions) {
           if (seenSessionIds.has(s.id)) continue;
           results.push({
             id: `session:${s.id}`,
             kind: "session",
             title: s.title,
-            subtitle: `对话 · ${s.providerId}${s.pinned ? " · 已置顶" : ""}`,
+            subtitle: `对话 · ${project!.name}${s.pinned ? " · 已置顶" : ""}`,
             targetId: s.id,
             projectId: s.projectId,
             sessionId: s.id,
           });
         }
 
-        const project = rt.db.getProject(projectId);
         if (project) {
           const policy = await rt.configStore.getPermissionPolicy().catch(() => undefined);
           const protectedPatterns = policy?.protectedFilePatterns;
@@ -185,13 +185,13 @@ export function registerSearchAndUsageIpc(rt: MainRuntime): void {
         }
       }
 
-      try {
-        const days = await listQuickInboxDays(rt.dataDir, GLOBAL_LOOM_ID);
-        let addedInbox = 0;
-        for (const day of q ? days : days.slice(0, 2)) {
-          if (addedInbox >= 5) break;
-          let snippet = "";
-          if (q) {
+      if (q) {
+        try {
+          const days = await listQuickInboxDays(rt.dataDir, GLOBAL_LOOM_ID);
+          let addedInbox = 0;
+          for (const day of days) {
+            if (addedInbox >= 5) break;
+            let snippet = "";
             const detail = await readQuickInboxDay(rt.dataDir, GLOBAL_LOOM_ID, day.date);
             const body = detail?.markdown ?? "";
             const idx = body.toLowerCase().indexOf(q);
@@ -203,19 +203,19 @@ export function registerSearchAndUsageIpc(rt: MainRuntime): void {
                 .replace(/\s+/g, " ")
                 .trim();
             }
+            results.push({
+              id: `inbox:${day.date}`,
+              kind: "quick_inbox",
+              title: `本机记录 · ${day.date}`,
+              subtitle: `${day.entryCount} 条记录 · 按天留存本机`,
+              targetId: day.date,
+              snippet: snippet || undefined,
+            });
+            addedInbox += 1;
           }
-          results.push({
-            id: `inbox:${day.date}`,
-            kind: "quick_inbox",
-            title: `Loomi 记录 · ${day.date}`,
-            subtitle: `${day.entryCount} 条记录 · 按天留存本机`,
-            targetId: day.date,
-            snippet: snippet || undefined,
-          });
-          addedInbox += 1;
+        } catch {
+          // ignore missing quick inbox
         }
-      } catch {
-        // ignore missing quick inbox
       }
 
       if (ownsLoomFrame(rt, _e)) {

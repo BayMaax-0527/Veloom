@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { readFile, realpath, rename, stat, unlink, writeFile } from "node:fs/promises";
+import { open, readFile, realpath, rename, stat, unlink } from "node:fs/promises";
 import { dirname, extname, join } from "node:path";
 import { withPathWriteLock } from "./DirectoryWriteLock.js";
 import { elements, OfficeWorkbookPackage, type SheetPart } from "./OfficeWorkbookPackage.js";
@@ -78,10 +78,24 @@ function sanitizeSheetName(raw: string): string {
   return cleaned || "Sheet1";
 }
 
-async function writeBufferAtomically(targetPath: string, data: Buffer): Promise<void> {
+async function writeBufferAtomically(
+  targetPath: string,
+  data: Buffer,
+  recheck?: () => Promise<void>
+): Promise<void> {
+  const existingMode = await stat(targetPath)
+    .then((s) => s.mode & 0o777)
+    .catch(() => 0o600);
   const tmpPath = join(dirname(targetPath), `.veloom-tmp-${randomUUID().slice(0, 8)}${extname(targetPath)}`);
   try {
-    await writeFile(tmpPath, data);
+    const fh = await open(tmpPath, "wx", existingMode);
+    try {
+      await fh.writeFile(data);
+      await fh.sync();
+    } finally {
+      await fh.close();
+    }
+    await recheck?.();
     await rename(tmpPath, targetPath);
   } catch (err) {
     await unlink(tmpPath).catch(() => {}); // iron-rule-3-allow: atomic-temp
@@ -92,7 +106,11 @@ async function writeBufferAtomically(targetPath: string, data: Buffer): Promise<
 /**
  * Edits existing worksheet parts while preserving the workbook package and its relationships.
  */
-export async function editXlsxInPlace(filePath: string, ops: XlsxEditOp[]): Promise<XlsxInPlaceEditResult> {
+export async function editXlsxInPlace(
+  filePath: string,
+  ops: XlsxEditOp[],
+  recheck?: () => Promise<void>
+): Promise<XlsxInPlaceEditResult> {
   if (extname(filePath).toLowerCase() !== ".xlsx") {
     throw new Error("原地修改仅支持 .xlsx 工作簿格式");
   }
@@ -100,10 +118,15 @@ export async function editXlsxInPlace(filePath: string, ops: XlsxEditOp[]): Prom
     throw new Error("请至少提供一项 Excel 修改操作 (ops)");
   }
 
-  return withPathWriteLock(await realpath(filePath), () => editXlsxLocked(filePath, ops));
+  return withPathWriteLock(await realpath(filePath), () => editXlsxLocked(filePath, ops, recheck));
 }
 
-async function editXlsxLocked(filePath: string, ops: XlsxEditOp[]): Promise<XlsxInPlaceEditResult> {
+async function editXlsxLocked(
+  filePath: string,
+  ops: XlsxEditOp[],
+  recheck?: () => Promise<void>
+): Promise<XlsxInPlaceEditResult> {
+  await recheck?.();
   const info = await stat(filePath);
   if (info.size > MAX_OFFICE_ARCHIVE_BYTES) {
     throw new Error(
@@ -111,7 +134,7 @@ async function editXlsxLocked(filePath: string, ops: XlsxEditOp[]): Promise<Xlsx
     );
   }
   const { buffer, ...result } = await editXlsxBuffer(await readFile(filePath), ops);
-  if (result.appliedOps) await writeBufferAtomically(filePath, buffer);
+  if (result.appliedOps) await writeBufferAtomically(filePath, buffer, recheck);
   return { path: filePath, ...result };
 }
 
@@ -220,10 +243,10 @@ export async function editXlsxBuffer(
       }
     } else if (op.op === "delete_rows") {
       const startRow = Math.floor(Number(op.startRow));
-      const count = Math.max(1, Math.floor(Number(op.count ?? 1)));
+      const count = Math.floor(Number(op.count ?? 1));
       if (!Number.isSafeInteger(startRow) || startRow < 1)
         throw new Error("delete_rows 需要有效的 1-based startRow");
-      if (!Number.isSafeInteger(count)) throw new Error("delete_rows 需要有效的行数");
+      if (!Number.isSafeInteger(count) || count < 1) throw new Error("delete_rows 需要有效的行数");
       await updateStructuralFormulas(workbook, sheet, { startRow, count });
       await deleteRows(workbook, sheet, { startRow, count });
       sheets.delete(sheet);
@@ -494,7 +517,11 @@ function buildWordParagraphXml(text: string, headingLevel?: 1 | 2 | 3): string {
  * Edits an existing `.docx` document in place while preserving original
  * styles, templates, headers/footers, embedded images, and tables.
  */
-export async function editDocxInPlace(filePath: string, ops: DocxEditOp[]): Promise<DocxInPlaceEditResult> {
+export async function editDocxInPlace(
+  filePath: string,
+  ops: DocxEditOp[],
+  recheck?: () => Promise<void>
+): Promise<DocxInPlaceEditResult> {
   if (extname(filePath).toLowerCase() !== ".docx") {
     throw new Error("原地修改仅支持 .docx Word 文档格式（旧版 .doc 请先转为 .docx）");
   }
@@ -502,10 +529,15 @@ export async function editDocxInPlace(filePath: string, ops: DocxEditOp[]): Prom
     throw new Error("请至少提供一项 Word 修改操作 (ops)");
   }
 
-  return withPathWriteLock(await realpath(filePath), () => editDocxLocked(filePath, ops));
+  return withPathWriteLock(await realpath(filePath), () => editDocxLocked(filePath, ops, recheck));
 }
 
-async function editDocxLocked(filePath: string, ops: DocxEditOp[]): Promise<DocxInPlaceEditResult> {
+async function editDocxLocked(
+  filePath: string,
+  ops: DocxEditOp[],
+  recheck?: () => Promise<void>
+): Promise<DocxInPlaceEditResult> {
+  await recheck?.();
   const info = await stat(filePath);
   if (info.size > MAX_OFFICE_ARCHIVE_BYTES) {
     throw new Error(
@@ -513,7 +545,9 @@ async function editDocxLocked(filePath: string, ops: DocxEditOp[]): Promise<Docx
     );
   }
   const { buffer, ...result } = await editDocxBuffer(await readFile(filePath), ops);
-  await writeBufferAtomically(filePath, buffer);
+  if (result.replacements > 0 || result.appendedParagraphs > 0) {
+    await writeBufferAtomically(filePath, buffer, recheck);
+  }
   return { path: filePath, ...result };
 }
 
