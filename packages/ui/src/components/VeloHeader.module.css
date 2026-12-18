@@ -1,19 +1,17 @@
 @layer tokens, base, vendor, components, themes, overrides;
 @layer components {
-  /* 40px (--vl-titlebar-height) borderless overlay bar aligned with regular chat chrome;
-     creature floats directly over scrolling messages with no backing box. */
+  /* 40px (--vl-titlebar-height) borderless titlebar shell aligned 1:1 with regular chat;
+     creature overflows seamlessly below the 40px shell directly over messages with no backing box. */
   .bar {
-    position: absolute;
-    top: 0;
-    left: 0;
-    right: 0;
+    position: relative;
+    flex: none;
     height: var(--vl-titlebar-height);
     display: flex;
     justify-content: center;
     align-items: flex-start;
     padding-top: 4px;
     overflow: visible;
-    background: transparent;
+    background: var(--vl-bg);
     -webkit-app-region: drag;
     user-select: none;
     z-index: var(--vl-z-raised);
