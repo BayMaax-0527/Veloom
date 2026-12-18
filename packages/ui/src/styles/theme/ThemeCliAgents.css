@@ -560,8 +560,8 @@
   padding: var(--vl-menu-padding);
   gap: 0;
   width: max-content;
-  min-width: min(244px, calc(100% - 20px));
-  max-width: min(356px, calc(100% - 20px));
+  min-width: min(264px, calc(100vw - 24px));
+  max-width: min(356px, calc(100vw - 24px));
   max-height: min(360px, calc(100vh - 140px));
   overflow: hidden;
   border: var(--vl-border-width) solid var(--vl-float-stroke);
@@ -833,7 +833,8 @@
 .ec-engine-manage-row {
   color: var(--vl-ink-2);
   font-size: var(--vl-text-sm);
-  gap: 6px;
+  gap: 8px;
+  white-space: nowrap;
 }
 
 .ec-engine-manage-row:hover {
