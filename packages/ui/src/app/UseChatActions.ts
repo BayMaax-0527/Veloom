@@ -1,5 +1,6 @@
 import { runInlineAiRewriteAction } from "./UseChatInlineRewrite.js";
 import { createSendingSession } from "./ChatSendSession.js";
+import { useSyncDraftProvider } from "./UseAppRestoreSync.js";
 import { useCallback, useRef, useState } from "react";
 import {
   briefTurnIssue,
@@ -27,13 +28,14 @@ import {
   addReference,
   type AppNavTab,
   type InlineAiTaskState,
-  type ProjectComposerCache,
   type QuickSourceItem,
   type SpaceLocation,
 } from "./AppTypes.js";
 import { createChatSecondaryActions } from "./UseChatSecondaryActions.js";
 import { useRejectedChatDraft, type MatterAccess, type SetChatAttachments } from "./UseMatterDrafts.js";
 import type { useChatText, useChatSessionMemory } from "./UseChatSessionMemory.js";
+import { invalidMindMapBranch } from "../components/mindmap/MindMapBranchSelection.js";
+import { MIND_MAP_BRANCH_ERROR } from "../../../shared/src/Mindmap.js";
 import { hasChatPayload } from "../components/ComposerHelpers.js";
 
 export interface UseChatActionsParams {
@@ -128,7 +130,7 @@ export interface UseChatActionsParams {
   setTodoFilter: React.Dispatch<React.SetStateAction<"open" | "snoozed" | "closed" | "all">>;
   rightTabsByProject: React.MutableRefObject<Map<string, WorkbenchTabs>>;
   spacesByProject: React.MutableRefObject<Map<string, { space: SpaceLocation; category: SpaceCategory }>>;
-  composerByProject: React.MutableRefObject<Map<string, ProjectComposerCache>>;
+  forgetProjectDrafts: (projectId: string) => void;
 }
 
 export function useChatActions(params: UseChatActionsParams) {
@@ -212,7 +214,6 @@ export function useChatActions(params: UseChatActionsParams) {
     setTodoFilter,
     rightTabsByProject,
     spacesByProject,
-    composerByProject,
   } = params;
 
   const sending = useRef(new Set<string>());
@@ -244,27 +245,26 @@ export function useChatActions(params: UseChatActionsParams) {
     if (activeProjectPathRef.current === root) setDrafts(list);
   }, [activeProjectPathRef, setDrafts]);
 
+  const { defaultChoice, previousChoice } = useSyncDraftProvider(params);
   const refreshProviders = useCallback(async () => {
     const provs = await window.veloom.providers.list();
     setProviders(provs);
     let targetId = currentProviderId;
     const activeProv = provs.find((p) => p.id === currentProviderId);
-    if (!activeSessionId && !activeProv?.ready) {
+    if (
+      previousChoice.current === defaultChoice &&
+      !activeSessionId &&
+      !activeProv?.ready &&
+      !activeProv?.credentialsUnavailable &&
+      !preferences?.defaultProviderId
+    ) {
       const visibleProvs = provs.filter((p) => !p.hidden);
-      const fallbackReady =
-        (preferences?.defaultProviderId &&
-        visibleProvs.some((p) => p.id === preferences.defaultProviderId && p.ready)
-          ? preferences.defaultProviderId
-          : null) ?? visibleProvs.find((p) => p.ready)?.id;
+      const fallbackReady = visibleProvs.find((p) => p.ready)?.id;
       if (fallbackReady && fallbackReady !== draftProviderId) {
         targetId = fallbackReady;
         setDraftProviderId(fallbackReady);
-        setDraftModelId(
-          fallbackReady === preferences?.defaultProviderId ? (preferences.defaultModelId ?? null) : null
-        );
-        setDraftThoughtLevel(
-          fallbackReady === preferences?.defaultProviderId ? (preferences.defaultThoughtLevel ?? null) : null
-        );
+        setDraftModelId(null);
+        setDraftThoughtLevel(null);
       }
     }
     const resolvedProv = provs.find((p) => p.id === targetId);
@@ -277,9 +277,9 @@ export function useChatActions(params: UseChatActionsParams) {
     activeSessionId,
     currentProviderId,
     draftProviderId,
-    preferences?.defaultModelId,
+    defaultChoice,
+    previousChoice,
     preferences?.defaultProviderId,
-    preferences?.defaultThoughtLevel,
     setDraftModelId,
     setDraftProviderId,
     setDraftThoughtLevel,
@@ -351,7 +351,7 @@ export function useChatActions(params: UseChatActionsParams) {
     await window.veloom.projects.remove(projectId);
     rightTabsByProject.current.delete(projectId);
     spacesByProject.current.delete(projectId);
-    composerByProject.current.delete(projectId);
+    params.forgetProjectDrafts(projectId);
     const list = await window.veloom.projects.list();
     setProjects(list);
     if (displayedProjectId.current === projectId) {
@@ -367,7 +367,7 @@ export function useChatActions(params: UseChatActionsParams) {
       if (!(await setNavTab("chat"))) return;
       const preferredProvider =
         preferences.defaultProviderId &&
-        providers.some((p) => p.id === preferences.defaultProviderId && p.ready)
+        providers.some((p) => p.id === preferences.defaultProviderId && (p.ready || p.credentialsUnavailable))
           ? preferences.defaultProviderId
           : currentProviderId;
       const preferredModel =
@@ -481,6 +481,15 @@ export function useChatActions(params: UseChatActionsParams) {
         ? quickSources.reduce((list, source) => addReference(list, source.reference), quickAttachments)
         : attachments
     ).map(matterAttachmentHandle);
+    if (sentAttachments.some((a) => a.fileIdentity === "pending")) {
+      flashSessionToast("正在核对附件，请稍后再发送。");
+      return;
+    }
+    const missing = sentAttachments.find((a) => a.fileIdentity === "missing");
+    if (missing) {
+      flashSessionToast(`「${missing.name}」已失效，请移除后重新选择文件。`);
+      return;
+    }
     const brief = hasBrief(sentAttachments);
     if (
       sentAttachments.some((a) => a.library?.anchor) &&
@@ -527,6 +536,10 @@ export function useChatActions(params: UseChatActionsParams) {
     let sessionId = activeSessionId;
     let optimisticId: string | undefined;
     try {
+      if (sentAttachments.some(invalidMindMapBranch)) {
+        flashSessionToast(MIND_MAP_BRANCH_ERROR);
+        return;
+      }
       let ensuredProject: ProjectRecord | null = null;
       if (!projectId) {
         if (!(await saveBeforeProjectChange())) return;

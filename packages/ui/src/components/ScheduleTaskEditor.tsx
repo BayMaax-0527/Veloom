@@ -1,4 +1,5 @@
 import type React from "react";
+import { MAX_SCHEDULED_CALENDARS, scheduledCalendarOptions } from "@veloom/shared/ScheduledCalendars.js";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import * as Switch from "@radix-ui/react-switch";
 import { ChevronDown, FolderOpen, FolderPlus, ShieldCheck, X } from "lucide-react";
@@ -52,7 +53,7 @@ const TEMPLATES: Array<{
     name: "工作日晨间简报",
     cron: "50 8 * * 1-5",
     prompt:
-      "结合本空间可读取的资料、今日日历会议与最新邮件/文档变更，生成一份 1 分钟可读完的《晨间行动简报》：列出今日最重要 3 件事、即将召开的会议与待回复事项，并给出建议处理顺序。",
+      "结合本空间可读取的资料、所附日历（如有）与最新邮件/文档变更，生成一份 1 分钟可读完的《晨间行动简报》：列出今日最重要 3 件事、即将召开的会议与待回复事项，并给出建议处理顺序。",
   },
   {
     id: "pre_meeting",
@@ -60,7 +61,7 @@ const TEMPLATES: Array<{
     name: "工作日会前背景简报",
     cron: "30 9 * * 1-5",
     prompt:
-      "检查今日日历会议列表，结合已授权的参考资料中的人物、历史决议与关联文档，为每场重要会议准备 3-5 条会前背景摘要、未决问题与建议确认口径。",
+      "检查所附日历中的今日会议（未附日历时说明缺少资料），结合已授权的参考资料中的人物、历史决议与关联文档，为每场重要会议准备 3-5 条会前背景摘要、未决问题与建议确认口径。",
   },
   {
     id: "evening_recap",
@@ -174,6 +175,13 @@ function ActiveTaskEditor({
     Boolean(task?.modelId || task?.thoughtLevel || initialModelId)
   );
   const [permissions, setPermissions] = useState<Partial<ScheduledTaskPermissions>>(task?.permissions ?? {});
+  const projectWritesOverridden = useRef(false);
+  const [calendars, setCalendars] = useState<ReturnType<typeof scheduledCalendarOptions>>([]);
+  const calendarSources = permissions.calendarSources ?? [];
+  const availableCount = calendarSources.filter((source) =>
+    calendars.some((c) => c.source === source)
+  ).length;
+  const unavailableCount = calendarSources.length - availableCount;
   const [files, setFiles] = useState<FileEntry[]>([]);
   const [mindmapPath, setMindmapPath] = useState(task?.mindmapPath ?? "");
   const [docPaths, setDocPaths] = useState<string[]>(task?.docPaths ?? []);
@@ -186,7 +194,8 @@ function ActiveTaskEditor({
   const native = !providerId.startsWith("api:");
   const mindmaps = files.filter(isMindMap);
   const documents = files.filter((item) => !isMindMap(item));
-  const attachments = docPaths.length + externalPaths.length + Number(Boolean(mindmapPath));
+  const attachments =
+    docPaths.length + externalPaths.length + Number(Boolean(mindmapPath)) + calendarSources.length;
   const provider = providers.find((item) => item.id === providerId);
   const providerLabel = provider?.label ?? providerId;
   const needsNative = native && !permissions.nativeAgent && (task?.enabled ?? true);
@@ -195,6 +204,9 @@ function ActiveTaskEditor({
   const grantLabels: string[] = [...extraGrants];
   if (native && permissions.nativeAgent) grantLabels.unshift("本机引擎后台运行");
   if (externalPaths.length) grantLabels.push(`读取 ${externalPaths.length} 项外部资料`);
+
+  if (availableCount) grantLabels.push(`读取 ${availableCount} 个工作日历`);
+  if (unavailableCount) grantLabels.push(`${unavailableCount} 个日历不可用`);
 
   const contextSummaryParts: string[] = [];
   if (attachments > 0) contextSummaryParts.push(`${attachments} 项资料`);
@@ -222,6 +234,25 @@ function ActiveTaskEditor({
     };
   }, [hidden, project.path]);
   useEffect(() => {
+    if (hidden) return;
+    let revision = 0;
+    const refresh = async () => {
+      const request = ++revision;
+      try {
+        const { options } = await window.veloom.loom2.core.overview();
+        if (request === revision) setCalendars(scheduledCalendarOptions(options, project.id));
+      } catch {
+        if (request === revision) setCalendars([]);
+      }
+    };
+    void refresh();
+    const off = window.veloom.loom2.onUpdated(refresh);
+    return () => {
+      revision++;
+      off();
+    };
+  }, [hidden, project.id]);
+  useEffect(() => {
     let active = true;
     setConfig(null);
     if (showModelOptions && !hidden && provider?.ready) {
@@ -245,12 +276,9 @@ function ActiveTaskEditor({
     setPrompt(template.prompt);
     setCron(template.cron);
     setTimingVersion((previous) => previous + 1);
-    if (template.id === "mindmap") {
-      if (mindmaps[0]) setMindmapPath(mindmaps[0].relativePath);
-    } else {
-      if (template.projectWrites) {
-        setPermissions((previous) => ({ ...previous, projectWrites: true }));
-      }
+    if (template.id === "mindmap" && mindmaps[0]) setMindmapPath(mindmaps[0].relativePath);
+    if (!projectWritesOverridden.current) {
+      setPermissions((previous) => ({ ...previous, projectWrites: template.projectWrites === true }));
     }
   }
 
@@ -467,7 +495,7 @@ function ActiveTaskEditor({
                   .map((item) => (
                     <option key={item.id} value={item.id} disabled={!item.ready}>
                       {item.label}
-                      {item.ready ? "" : "（未就绪）"}
+                      {item.credentialsUnavailable ? "（待补密钥）" : item.ready ? "" : "（未就绪）"}
                     </option>
                   ))}
               </select>
@@ -561,7 +589,7 @@ function ActiveTaskEditor({
             <details className="vl-sched-inner-disclosure" open={extraGrants.length > 0 || undefined}>
               <summary className="vl-sched-disclosure-sum">
                 <span>额外操作权限</span>
-                <small>{extraGrants.length > 0 ? `已开 ${extraGrants.length} 项` : "仅读取项目"}</small>
+                <small>{extraGrants.length > 0 ? `已开 ${extraGrants.length} 项` : "未开启"}</small>
                 <ChevronDown size={14} className="vl-sched-chev" />
               </summary>
               <div className="vl-sched-disclosure-body">
@@ -576,7 +604,10 @@ function ActiveTaskEditor({
                         className="vl-switch"
                         checked={Boolean(permissions[key])}
                         aria-label={label}
-                        onCheckedChange={(checked) => setPermissions({ ...permissions, [key]: checked })}
+                        onCheckedChange={(checked) => {
+                          if (key === "projectWrites") projectWritesOverridden.current = true;
+                          setPermissions({ ...permissions, [key]: checked });
+                        }}
                       >
                         <Switch.Thumb className="vl-switch-thumb" />
                       </Switch.Root>
@@ -598,6 +629,59 @@ function ActiveTaskEditor({
                 <ChevronDown size={14} className="vl-sched-chev" />
               </summary>
               <div className="vl-sched-disclosure-body">
+                <label className="vl-sched-row">
+                  <span className="vl-sched-row-k">工作日历</span>
+                  <select
+                    className="vl-sched-inline-select"
+                    value=""
+                    disabled={!calendars.length || calendarSources.length >= MAX_SCHEDULED_CALENDARS}
+                    onChange={(event) => {
+                      const source = event.target.value;
+                      if (source)
+                        setPermissions({ ...permissions, calendarSources: [...calendarSources, source] });
+                    }}
+                  >
+                    <option value="">
+                      {!calendars.length
+                        ? "暂无可用日历"
+                        : availableCount === calendars.length
+                          ? "已全部添加"
+                          : "添加日历…"}
+                    </option>
+                    {calendars
+                      .filter((item) => !calendarSources.includes(item.source))
+                      .map((item) => (
+                        <option key={item.source} value={item.source}>
+                          {item.label}
+                        </option>
+                      ))}
+                  </select>
+                </label>
+                <div className="vl-sched-switch-row">
+                  <div className="vl-sched-switch-copy">
+                    <p>
+                      在「Velo →
+                      视野」允许整理工作日历详情后可选。仅将所选日历的近期标题、时间和地点交给任务引擎。
+                    </p>
+                  </div>
+                </div>
+                {calendarSources.length > 0 && (
+                  <div className="vl-sched-tags-row">
+                    <PathList
+                      paths={calendarSources}
+                      labelFor={(source) =>
+                        calendars.find((item) => item.source === source)?.label ?? "不可用的日历"
+                      }
+                      onRemove={(source) =>
+                        setPermissions({
+                          ...permissions,
+                          calendarSources: calendarSources.filter((s) => s !== source),
+                        })
+                      }
+                    />
+                  </div>
+                )}
+
                 <label className="vl-sched-row">
                   <span className="vl-sched-row-k">思维导图</span>
                   <select
@@ -752,16 +836,24 @@ function ActiveTaskEditor({
   );
 }
 
-function PathList({ paths, onRemove }: { paths: string[]; onRemove: (path: string) => void }) {
+function PathList({
+  paths,
+  onRemove,
+  labelFor = (path) => path,
+}: {
+  paths: string[];
+  onRemove: (path: string) => void;
+  labelFor?: (path: string) => string;
+}) {
   return (
     <div className="sched-ext-list">
       {paths.map((path) => (
         <span className="sched-ext-tag" key={path}>
-          <span title={path}>{path}</span>
+          <span title={labelFor(path)}>{labelFor(path)}</span>
           <button
             type="button"
-            title={`移除 ${path}`}
-            aria-label={`移除 ${path}`}
+            title={`移除 ${labelFor(path)}`}
+            aria-label={`移除 ${labelFor(path)}`}
             onClick={() => onRemove(path)}
           >
             <X size={12} />

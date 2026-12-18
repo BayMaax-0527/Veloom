@@ -1,3 +1,4 @@
+import { useProjectPathChange } from "../app/ProjectPathChanges.js";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AtSign,
@@ -226,6 +227,14 @@ export function WorkspaceFileTree({
     }
   }, [projectRoot, expandedDirs, loadDir, showHidden, searchFocused, searchQuery]);
 
+  useProjectPathChange(({ root, from, to }) => {
+    if (root !== projectRoot) return;
+    setSearchRevision((value) => value + 1);
+    for (const dir of new Set([getParentDir(from), getParentDir(to)])) {
+      if (dir === projectRoot || expandedDirs[dir]) void loadDir(dir, showHidden);
+    }
+  });
+
   // Reload when showHidden changes
   useEffect(() => {
     if (!projectRoot) return;
@@ -415,16 +424,14 @@ export function WorkspaceFileTree({
     setRenamingEntry(null);
     if (!trimmed || trimmed === target.name) return;
     try {
-      const flushed = await flushAllAutoSaves("workbench");
+      const flushed = (await flushAllAutoSaves("workbench")) && (await flushAllAutoSaves("space"));
       if (!flushed) {
         showToast("有未保存的编辑未能落盘，请先保存后再重命名");
         return;
       }
       const res = await window.veloom.files.renameItem(target.path, trimmed, projectRoot);
       if (res.ok) {
-        setSearchRevision((value) => value + 1);
-        const parent = getParentDir(target.path);
-        await loadDir(parent, showHidden);
+        onFileRenamed?.(target.path, res.newPath, target.isDirectory);
         if (target.isDirectory && expandedDirs[target.path]) {
           setExpandedDirs((prev) => {
             const next = { ...prev };
@@ -434,7 +441,6 @@ export function WorkspaceFileTree({
           });
           await loadDir(res.newPath, showHidden);
         }
-        onFileRenamed?.(target.path, res.newPath, target.isDirectory);
         showToast(`已重命名为「${trimmed}」`);
       }
     } catch (err) {

@@ -88,6 +88,7 @@ export function registerCoreSettingsIpc(rt: MainRuntime): void {
       await rt.loomCore?.settingsChanged?.();
     } else if (
       [
+        "loomBackgroundDeferred",
         "loomBackgroundProviderId",
         "loomBackgroundModelId",
         "loomBackgroundThoughtLevel",

@@ -4,11 +4,14 @@ import { basename, dirname, extname, join, relative } from "node:path";
 import type { PromptAttachment } from "../../../packages/shared/src/Types.js";
 import {
   collectBranchIds,
+  MIND_MAP_BRANCH_ERROR,
+  validMindMapBranch,
   parseMindMapJson,
   serializeMindMapToPlaybook,
   type MindMapDocument,
   type MindMapNode,
 } from "../../../packages/shared/src/Mindmap.js";
+import { readEditableText } from "../../../packages/shared/src/ProjectFiles.js";
 import { formatFileAttachmentPromptRef } from "./ChatAttachments.js";
 import { extractOfficePlainText, readPdfPages } from "./OfficePreview.js";
 import { assessPdfTextLayer, extractScannedPdfFallback } from "./ScannedPdfFallback.js";
@@ -190,6 +193,30 @@ function collectOrderedMindMapNodes(doc: MindMapDocument, scopedStartIds?: strin
   return ordered;
 }
 
+function branchDocument(raw: string, attachment: PromptAttachment) {
+  const doc = parseMindMapJson(raw, attachment.name);
+  if (attachment.nodeIds !== undefined && !validMindMapBranch(doc, attachment.nodeIds)) {
+    throw new Error(MIND_MAP_BRANCH_ERROR);
+  }
+  return doc;
+}
+
+// Validate before recording a new turn or retry. Compilation rechecks the exact bytes sent.
+export async function assertMindMapBranches(
+  attachments: PromptAttachment[],
+  access: { projectRoot: string; assertInsideProject: (path: string, root: string) => Promise<string> }
+) {
+  for (const att of attachments) {
+    if (att.nodeIds === undefined) continue;
+    if (att.kind !== "file" || !att.path || att.isDirectory || !isMindMapFilePath(att.path)) {
+      throw new Error(MIND_MAP_BRANCH_ERROR);
+    }
+    const path = await access.assertInsideProject(att.path, access.projectRoot);
+    const { content } = await readEditableText(path, MAX_SOURCE_FILE_BYTES);
+    branchDocument(content, att);
+  }
+}
+
 async function compileMindMapAttachment(params: {
   attachment: PromptAttachment;
   readablePath: string;
@@ -203,6 +230,7 @@ async function compileMindMapAttachment(params: {
   const { attachment: att, readablePath, projectRoot } = params;
   const info = await stat(readablePath);
   if (info.size > MAX_SOURCE_FILE_BYTES) {
+    if (att.nodeIds !== undefined) throw new Error(MIND_MAP_BRANCH_ERROR);
     return {
       textRef: await formatFileAttachmentPromptRef({
         attachment: att,
@@ -215,10 +243,10 @@ async function compileMindMapAttachment(params: {
   }
 
   const raw = await readFile(readablePath, "utf8");
-  const doc = parseMindMapJson(raw, att.name);
-  const validNodeIds = (att.nodeIds ?? []).filter((id) => Boolean(doc.nodes[id]));
-  const isBranchScoped = validNodeIds.length > 0 && !validNodeIds.includes(doc.rootId);
-  const scopeStartIds = isBranchScoped ? validNodeIds : undefined;
+  const doc = branchDocument(raw, att);
+  const validNodeIds = att.nodeIds ?? [];
+  const isBranchScoped = att.nodeIds !== undefined;
+  const scopeStartIds = att.nodeIds;
   const scopedNodes = collectOrderedMindMapNodes(doc, scopeStartIds);
   const scopeCount = isBranchScoped
     ? collectBranchIds(doc, validNodeIds).size
@@ -570,6 +598,9 @@ export async function compileFileAttachmentForPrompt(params: {
   const budget = params.remainingImageBudget ?? MAX_EXTRACTED_DOC_IMAGES;
   const imageIndexOffset = params.imageIndexOffset ?? 0;
 
+  if (att.nodeIds !== undefined && (!att.path || att.isDirectory || !isMindMapFilePath(att.path))) {
+    throw new Error(MIND_MAP_BRANCH_ERROR);
+  }
   if (!att.path || att.isDirectory) {
     return {
       textRef: await formatFileAttachmentPromptRef({
@@ -598,6 +629,9 @@ export async function compileFileAttachmentForPrompt(params: {
     }
   }
 
+  if (att.nodeIds !== undefined && (!readablePath || !isMindMapFilePath(readablePath))) {
+    throw new Error(MIND_MAP_BRANCH_ERROR);
+  }
   if (!readablePath) {
     return {
       textRef: await formatFileAttachmentPromptRef({
@@ -613,6 +647,7 @@ export async function compileFileAttachmentForPrompt(params: {
   try {
     const info = await stat(readablePath);
     if (!info.isFile()) {
+      if (att.nodeIds !== undefined) throw new Error(MIND_MAP_BRANCH_ERROR);
       return {
         textRef: await formatFileAttachmentPromptRef({
           attachment: att,
@@ -751,7 +786,9 @@ export async function compileFileAttachmentForPrompt(params: {
         };
       }
     }
-  } catch {
+  } catch (error) {
+    // A generic file reference would grant access beyond the selected branch.
+    if (att.nodeIds !== undefined || isMindMapFilePath(readablePath)) throw error;
     // fallback cleanly to standard reference formatter
   }
 

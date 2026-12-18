@@ -17,6 +17,7 @@ import {
   X,
   XCircle,
 } from "lucide-react";
+import { apiCredentialIssue } from "../../../shared/src/CoreTypes.js";
 import type { ApiProtocol, ApiProviderProfile, ApiTestResult } from "../../../shared/src/Types.js";
 import {
   API_VENDOR_CATALOG,
@@ -124,6 +125,10 @@ export function SettingsApiProfileForm({
   const [apiHeadersText, setApiHeadersText] = useState(
     initialProfile ? formatKeyValueLines(initialProfile.headers, ":") : ""
   );
+  const credentialIssue = apiCredentialIssue(initialProfile, {
+    apiKey,
+    headers: parseKeyValueLines(apiHeadersText, ":"),
+  });
   const [advancedOpen, setAdvancedOpen] = useState<boolean>(
     Boolean(
       initialPreset?.isCustom ||
@@ -307,7 +312,7 @@ export function SettingsApiProfileForm({
 
   async function handleSaveApiProfile(e: React.FormEvent) {
     e.preventDefault();
-    if (saving) return;
+    if (saving || credentialIssue) return;
     const draft = buildDraftApiProfile();
     if (!draft.baseUrl) {
       setAdvancedOpen(true);
@@ -322,6 +327,8 @@ export function SettingsApiProfileForm({
     try {
       const updated = await window.veloom.providers.upsertApiProfile(draft);
       await onSaved(updated, draft.name, draft, setAsDefaultChat);
+    } catch (error) {
+      onNotice(error instanceof Error ? error.message : String(error));
     } finally {
       setSaving(false);
     }
@@ -470,13 +477,14 @@ export function SettingsApiProfileForm({
             <button
               type="button"
               className="vl-modal-pill-btn"
-              disabled={fetchingApiModels || !apiBaseUrl.trim()}
+              disabled={!!credentialIssue || fetchingApiModels || !apiBaseUrl.trim()}
               onClick={() => void handleFetchDraftModels()}
             >
               {fetchingApiModels ? <Loader2 size={13} className="spin" /> : <Download size={13} />}
               <span>{fetchingApiModels ? "拉取中…" : "拉取可用模型"}</span>
             </button>
           </div>
+          {credentialIssue && <p role="status">{credentialIssue}</p>}
           {urlHint && <p className="vl-api-url-hint">{urlHint}</p>}
         </div>
 
@@ -724,7 +732,7 @@ export function SettingsApiProfileForm({
         <button
           type="button"
           className="vl-modal-pill-btn is-concentric"
-          disabled={testingDraft || !apiBaseUrl.trim() || selectedModels.length === 0}
+          disabled={!!credentialIssue || testingDraft || !apiBaseUrl.trim() || selectedModels.length === 0}
           onClick={() => void handleTestDraftApi()}
         >
           {testingDraft ? <Loader2 size={13} className="spin" /> : <Activity size={13} />}
@@ -733,7 +741,7 @@ export function SettingsApiProfileForm({
         <button
           className="vl-modal-pill-btn is-primary is-concentric"
           type="submit"
-          disabled={saving || !apiBaseUrl.trim() || selectedModels.length === 0}
+          disabled={!!credentialIssue || saving || !apiBaseUrl.trim() || selectedModels.length === 0}
         >
           {saving ? "保存中…" : editingApiId ? "保存修改" : "保存并启用"}
         </button>

@@ -51,6 +51,7 @@ export function OfficeConnectorsPanel({
   const [calendarFeeds, setCalendarFeeds] = useState<CalendarFeedConfig[]>([]);
   const [showMailForm, setShowMailForm] = useState(false);
   const [mailForm, setMailForm] = useState<MailAccountUpsertInput>(EMPTY_MAIL_FORM);
+  const [usernameEdited, setUsernameEdited] = useState(false);
   const [testingMail, setTestingMail] = useState(false);
   const [testResult, setTestResult] = useState<MailConnectionTestResult | null>(null);
   const [savingMail, setSavingMail] = useState(false);
@@ -100,6 +101,7 @@ export function OfficeConnectorsPanel({
   }
 
   function startEditMail(acc: MailAccountConfig) {
+    setUsernameEdited(Boolean(acc.username && acc.username !== acc.email));
     setMailForm({
       id: acc.id,
       name: acc.name,
@@ -321,6 +323,7 @@ export function OfficeConnectorsPanel({
               type="button"
               className="lv2-btn sm"
               onClick={() => {
+                setUsernameEdited(false);
                 setMailForm(EMPTY_MAIL_FORM);
                 setTestResult(null);
                 setShowMailForm((prev) => !prev);
@@ -369,7 +372,7 @@ export function OfficeConnectorsPanel({
                       setMailForm((p) => ({
                         ...p,
                         email: e.target.value,
-                        username: p.username || e.target.value,
+                        username: usernameEdited ? p.username : e.target.value,
                       }))
                     }
                   />
@@ -405,7 +408,10 @@ export function OfficeConnectorsPanel({
                     className="lv2-input"
                     placeholder="通常与邮箱地址相同"
                     value={mailForm.username}
-                    onChange={(e) => setMailForm((p) => ({ ...p, username: e.target.value }))}
+                    onChange={(e) => {
+                      setUsernameEdited(true);
+                      setMailForm((p) => ({ ...p, username: e.target.value }));
+                    }}
                   />
                 </label>
                 <label className="lv2-field">

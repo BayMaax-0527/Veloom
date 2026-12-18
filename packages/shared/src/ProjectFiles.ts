@@ -16,6 +16,8 @@ import {
 import { lstat, mkdir, open, realpath, rm } from "node:fs/promises";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
+import { parseMindMapJson } from "./Mindmap.js";
+
 const MAX_EDITABLE_BYTES = 8 * 1024 * 1024;
 const noFollow = constants.O_NOFOLLOW ?? 0;
 
@@ -83,6 +85,20 @@ function revisionOf(buffer: Buffer): string {
 
 function fileIdentity(info: Stats): string {
   return `${info.dev}:${info.ino}:${info.size}:${info.mtimeMs}:${info.ctimeMs}`;
+}
+
+// A draft follows the same filesystem object across renames and in-place edits. Only our
+// own successful atomic saves transfer that identity to a different object.
+const savedIdentities = new Map<string, string>();
+function physicalIdentity(info: Stats) {
+  return createHash("sha256").update([info.dev, info.ino, info.birthtimeMs].join(":")).digest("hex");
+}
+
+export async function projectFileIdentity(safePath: string) {
+  const info = await lstat(safePath);
+  if (!info.isFile() && !info.isDirectory()) throw new Error("请选择普通文件或目录");
+  const identity = physicalIdentity(info);
+  return savedIdentities.get(identity) ?? identity;
 }
 
 async function readSnapshot(filePath: string, maxBytes: number) {
@@ -177,6 +193,10 @@ export async function saveEditableText(
   const current = await readSnapshot(target, maxBytes);
   const conflict = "磁盘文件已变更，请核对最新内容后再保存";
   if (current.revision !== expectedRevision) throw new Error(conflict);
+  if (extname(target).toLowerCase() === ".vmap") {
+    parseMindMapJson(current.content);
+    parseMindMapJson(content);
+  }
   const bytes = textBuffer(content, maxBytes);
   const revision = revisionOf(bytes);
   if (current.revision === revision) return revision;
@@ -192,7 +212,13 @@ export async function saveEditableText(
     }
     const safeFile = await resolveProjectPath(rootPath, filePath);
     if (fileIdentity(lstatSync(safeFile)) !== fileIdentity(current.info)) throw new Error(conflict);
+    const previous = physicalIdentity(current.info);
+    const replacement = physicalIdentity(lstatSync(temp));
+    const identity = savedIdentities.get(previous) ?? previous;
     renameSync(temp, safeFile);
+    savedIdentities.delete(previous);
+    savedIdentities.set(replacement, identity);
+    if (savedIdentities.size > 4096) savedIdentities.delete(savedIdentities.keys().next().value!);
     return revision;
   } finally {
     await rm(temp, { force: true }); // iron-rule-3-allow: atomic-temp

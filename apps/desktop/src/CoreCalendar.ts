@@ -151,7 +151,13 @@ async function loadUrl(location: string, signal: AbortSignal) {
 type Timed = Original & {
   calendar: { start: string; end: string; cancelled: boolean; allDay?: boolean; tentative?: boolean };
 };
-function original(event: CalendarInstance, binding: Binding, from: string, until: string): Timed {
+function original(
+  event: CalendarInstance,
+  binding: Binding,
+  from: string,
+  until: string,
+  brief: boolean
+): Timed {
   const { uid, instance, changed, sequence, cancelled, allDay } = event;
   const object = key("series", uid) + "/" + instance;
   const origin = key("calendar", uid, instance);
@@ -167,10 +173,10 @@ function original(event: CalendarInstance, binding: Binding, from: string, until
     (allDay ? "全天 " : "") + start + " 至 " + end,
     ...(!privateEvent && !cancelled
       ? [
-          event.organizer && "组织者 " + event.organizer,
+          !brief && event.organizer && "组织者 " + event.organizer,
           event.location && "地点 " + event.location,
-          event.attendees.length ? "受邀者 " + event.attendees.join("、") : "",
-          event.description,
+          !brief && event.attendees.length ? "受邀者 " + event.attendees.join("、") : "",
+          !brief && event.description,
         ]
       : []),
   ]
@@ -256,7 +262,8 @@ export async function* readCalendar(
   binding: Binding,
   until: string,
   signal: AbortSignal,
-  known: ReadIndex = []
+  known: ReadIndex = [],
+  view: "full" | "brief" = "full"
 ): AsyncGenerator<ReadPage> {
   signal.throwIfAborted();
   const mode = binding.localOnly == null ? undefined : binding.localOnly ? "busy" : "details";
@@ -295,7 +302,7 @@ export async function* readCalendar(
     ...snapshot.items,
     ...clear.filter((e) => !listed.has(key("series", e.uid) + "/" + e.instance)),
   ]) {
-    const item = original(event, binding, from, until);
+    const item = original(event, binding, from, until, view === "brief");
     const previous = prior.get(item.object);
     const meta = previous?.stamp?.match(revisionHint);
     if (

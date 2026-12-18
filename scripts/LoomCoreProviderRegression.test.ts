@@ -4,7 +4,7 @@ import test from "node:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { MainRuntime } from "../apps/desktop/src/MainRuntime.js";
-import { DEFAULT_APP_PREFERENCES } from "../packages/config-store/src/StoreHelpers.js";
+import { DEFAULT_APP_PREFERENCES, sanitizePreferences } from "../packages/config-store/src/StoreHelpers.js";
 import { emptySelection, hash } from "../packages/context-loom/src/core/Contracts.js";
 import type { ApiProviderProfile, AppPreferences, ProviderInfo } from "../packages/shared/src/Types.js";
 import { buildApiProviderInfo } from "../packages/acp-gateway/src/ApiClient.js";
@@ -110,6 +110,30 @@ function fake(prefs: Partial<AppPreferences> = {}, initial = [primary, secondary
       handlers.get("veloom:providers:" + action + "ApiProfile")!(trustedEvent, ...args),
   };
 }
+
+test("Deferring Velo routing survives IPC and reload, suppresses fallback and leaves chat defaults intact", async () => {
+  const h = fake({ loomLightProviderId: "api:other" });
+  assert.equal((await h.access()).provider, "api:chosen");
+  await h.set({ loomBackgroundDeferred: true });
+  assert.equal(h.resets(), 1);
+  const saved = sanitizePreferences(JSON.parse(JSON.stringify(h.rt.cachedPreferences)));
+  assert.equal(saved.defaultProviderId, "api:chosen");
+  const reopened = fake(saved);
+  const paused = await reopened.access();
+  assert.equal(paused.provider, null);
+  assert.equal(paused.options.defaultReader, undefined);
+  assert.match(paused.options.unavailable ?? "", /暂停模型整理/);
+  await reopened.set({ defaultProviderId: "api:other" });
+  assert.equal((await reopened.access()).provider, null);
+  await reopened.set({
+    loomBackgroundDeferred: false,
+    loomBackgroundProviderId: "api:chosen",
+    loomBackgroundModelId: "plus",
+  });
+  assert.equal((await reopened.access()).options.model, "plus");
+  await reopened.set({ loomBackgroundProviderId: null, loomBackgroundModelId: null });
+  assert.equal((await reopened.access()).provider, "api:other");
+});
 
 test("T7 following the engine default and explicitly choosing that same model both send the selected effort", async () => {
   for (const prefs of [{}, explicit, { ...explicit, loomBackgroundModelId: null }]) {

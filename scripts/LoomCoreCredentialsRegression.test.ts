@@ -6,6 +6,7 @@ import test from "node:test";
 import { restoreConfig, sanitizeConfig } from "../apps/desktop/src/BackupConfig.js";
 import { coreCompletion } from "../apps/desktop/src/CoreModel.js";
 import type { MainRuntime } from "../apps/desktop/src/MainRuntime.js";
+import { buildApiProviderInfo, testApiProfile } from "../packages/acp-gateway/src/ApiClient.js";
 import { ConfigStore } from "../packages/config-store/src/Store.js";
 import type { ApiProviderProfile, MailAccountConfig } from "../packages/shared/src/Types.js";
 import { isolatedRoot, owner } from "./fixtures/CoreSamples.js";
@@ -143,9 +144,25 @@ test("T7 scrubbed profiles require the missing fields, local matching secrets an
   const restored = await store.listApiProfiles();
   for (const p of restored) {
     assert.equal(p.apiKey, "");
+    const info = buildApiProviderInfo(p);
+    assert.equal(info.ready, p.id === "open");
+    assert.equal(Boolean(info.credentialsUnavailable), p.id !== "open");
+    if (p.id !== "open") {
+      let calls = 0;
+      const result = await testApiProfile(p, async () => {
+        calls++;
+        throw new Error("unexpected network");
+      });
+      assert.match(result.error || "", /凭据不可用/);
+      assert.equal(calls, 0);
+    }
     await checkRequest({ ...p, id: profile.id }, p.id !== "open");
   }
+  await assert.rejects(store.upsertApiProfile({ ...restored[0], apiKey: "only-key" }), /X-Org/);
+  await assert.rejects(store.upsertApiProfile({ ...restored[0], headers: profiles[0].headers }), /API Key/);
+  assert.equal((await store.listApiProfiles())[0].credentialsUnavailable, true);
   await store.upsertApiProfile(profiles[0]);
+  assert.equal(buildApiProviderInfo((await store.listApiProfiles())[0]).ready, true);
   await checkRequest((await store.listApiProfiles())[0], false);
   const target = isolatedRoot(t);
   const local = { profiles: [profiles[0], { ...profiles[2], apiKey: "local", headers: {} }] };

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { LiteRequest, LiteView, LiteWorkView, LiteDomain } from "@veloom/shared/LoomLite";
-import type { QuickInboxImageInput } from "@veloom/shared/Types";
+import { useVeloDrafts } from "./UseVeloDrafts.js";
 import { getVeloomClient } from "../services/VeloomClient.js";
 import { formatIpcError } from "./ErrorMessages.js";
 
@@ -11,50 +11,8 @@ export function unfinished(work: LiteWorkView) {
   return work.progress !== "done" && work.progress !== "cancelled";
 }
 
-export function useVeloDrafts() {
-  const [input, setInput] = useState("");
-  const [note, setNote] = useState("");
-  const [mode, setMode] = useState<"chat" | "record" | "todo">("chat");
-  const [todo, setTodo] = useState("");
-  const [images, setImages] = useState<(QuickInboxImageInput & { id: string })[]>([]);
-  const [copies, setCopies] = useState<Record<string, string>>({});
-  const [recordFiles, setRecordFiles] = useState<string[]>([]);
-  const [chatFiles, setChatFiles] = useState<string[]>([]);
-  const [recordSignal, requestRecord] = useState(0);
-  const openRecord = useCallback(() => {
-    setMode("record");
-    requestRecord((v) => v + 1);
-  }, []);
-  const [domains, setDomains] = useState<Partial<Record<typeof mode, LiteDomain>>>({});
-  const [paths, setPaths] = useState<string[]>([]);
-  return {
-    input,
-    setInput,
-    note,
-    setNote,
-    domains,
-    setDomains,
-    mode,
-    setMode,
-    todo,
-    setTodo,
-    images,
-    setImages,
-    copies,
-    setCopies,
-    recordFiles,
-    setRecordFiles,
-    chatFiles,
-    setChatFiles,
-    openRecord,
-    recordSignal,
-    paths,
-    setPaths,
-  };
-}
-
 /** Only the private agent page loads the journal. Project tabs never receive its text. */
-export function useProactiveAgent(active: boolean, refreshSignal: number) {
+export function useProactiveAgent(active: boolean, refreshSignal: number, projectId?: string | null) {
   const [view, setView] = useState<LiteView>();
   const [pending, setPending] = useState<LiteRequest["op"]>();
   const [error, setError] = useState("");
@@ -62,8 +20,7 @@ export function useProactiveAgent(active: boolean, refreshSignal: number) {
   const [selection, select] = useState<AgentSelection>();
   const [limit, setLimit] = useState(60);
   const [brief, setBrief] = useState<{ id: string; cardIds: string[] }>();
-  const drafts = useVeloDrafts();
-  const { paths } = drafts;
+
   const visible = useRef(active);
   const createRequest = useRef<{ key: string; id: string } | null>(null);
   const generation = useRef(0);
@@ -127,16 +84,37 @@ export function useProactiveAgent(active: boolean, refreshSignal: number) {
     [refresh, limit]
   );
 
-  const focus = useCallback((target?: AgentSelection) => {
-    setBrief(undefined);
-    if (target) setFilter("all");
-    select(target);
-  }, []);
-  const focusWork = useCallback((workId: string) => focus({ workId }), [focus]);
   const work = view?.work.find((w) => w.id === selection?.workId);
   const card = selection?.cardId
     ? view?.cards.find((c) => c.id === selection.cardId)
     : work && view?.cards.find((c) => c.workId === work.id && (c.state === "open" || c.state === "prepared"));
+  const focusedDomain = card?.domain ?? work?.domain ?? view?.turns.find((t) => t.id === brief?.id)?.domain;
+  const chatKey =
+    brief || selection
+      ? "chat:" +
+        JSON.stringify([
+          selection?.workId,
+          selection?.cardId,
+          selection?.productId,
+          brief?.id,
+          brief?.cardIds,
+          focusedDomain,
+        ])
+      : "chat";
+  const drafts = useVeloDrafts(projectId, chatKey);
+  const { setMode } = drafts;
+  const focus = useCallback(
+    (target?: AgentSelection) => {
+      setBrief(undefined);
+      if (target) {
+        setFilter("all");
+        setMode("chat");
+      }
+      select(target);
+    },
+    [setMode]
+  );
+  const focusWork = useCallback((workId: string) => focus({ workId }), [focus]);
   return {
     view,
     pending,
@@ -145,12 +123,13 @@ export function useProactiveAgent(active: boolean, refreshSignal: number) {
     filter,
     setFilter,
     selection,
+    focusedDomain,
     focus,
     focusWork,
     card,
     work,
     run,
-    create: async (title: string, domain: LiteDomain) => {
+    create: async (title: string, domain: LiteDomain, paths: string[]) => {
       const key = JSON.stringify([title, domain, paths]);
       if (createRequest.current?.key !== key) createRequest.current = { key, id: crypto.randomUUID() };
       const ok = await run({ op: "create", requestId: createRequest.current.id, title, domain, paths });

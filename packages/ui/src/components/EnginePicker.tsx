@@ -129,7 +129,13 @@ export function EnginePicker({
   const effortLabel = activeThought?.name ?? null;
   const modeLabel = activeMode?.name ?? null;
 
-  const triggerPrimary = activeModel?.name ? activeModel.name : loadingConfig ? "加载模型…" : providerLabel;
+  const triggerPrimary = activeProvider?.credentialsUnavailable
+    ? providerLabel + " · 待补密钥"
+    : activeModel?.name
+      ? activeModel.name
+      : loadingConfig
+        ? "加载模型…"
+        : providerLabel;
   const fullTooltip = [
     providerLabel,
     activeModel?.name ?? null,
@@ -388,7 +394,13 @@ export function EnginePicker({
                         aria-checked={isSelected}
                         className="ec-engine-option"
                         disabled={!p.ready}
-                        title={p.ready ? `${p.label} (${p.vendor})` : `${p.label}（未启用或缺少配置）`}
+                        title={
+                          p.credentialsUnavailable
+                            ? p.label + "（待补密钥）"
+                            : p.ready
+                              ? `${p.label} (${p.vendor})`
+                              : `${p.label}（未启用或缺少配置）`
+                        }
                         onClick={() => {
                           onSelectProvider(p.id);
                           submenu.closeSubmenuImmediate();
@@ -400,7 +412,9 @@ export function EnginePicker({
                         </span>
                         <span className="ec-engine-option-copy">
                           <span className="ec-engine-option-name">{p.label}</span>
-                          <span className="ec-engine-option-desc">{p.vendor}</span>
+                          <span className="ec-engine-option-desc">
+                            {p.credentialsUnavailable ? "待补密钥" : p.vendor}
+                          </span>
                         </span>
                         <span className="ec-engine-check">{isSelected ? <Check size={14} /> : null}</span>
                       </button>

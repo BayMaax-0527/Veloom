@@ -217,7 +217,11 @@ export function OnboardingWizard({
             targetOptions.revision
           );
           triggerFirstRun =
-            firstEnable && readyProviders.length > 0 && (includeWorkspace || selection.projectIds.length > 0);
+            firstEnable &&
+            !targetOptions.unavailable &&
+            !preferences?.loomBackgroundDeferred &&
+            readyProviders.length > 0 &&
+            (includeWorkspace || selection.projectIds.length > 0);
         } else if (loaded?.enabled) {
           await veloom.loom2.core.setEnabled(false);
         }
@@ -279,6 +283,7 @@ export function OnboardingWizard({
                     role="tab"
                     aria-selected={isActive}
                     className={`vl-onboarding-step-pill${isActive ? " is-active" : ""}${isDone ? " is-done" : ""}`}
+                    disabled={saving}
                     onClick={() => setStep(item.id)}
                   >
                     <span className="vl-onboarding-step-num" aria-hidden="true">
@@ -308,6 +313,7 @@ export function OnboardingWizard({
                 onUpdatePreferences={onUpdatePreferences}
                 onRefreshProviders={onRefreshProviders}
                 onOpenSettingsProviders={onOpenSettingsProviders}
+                onSavingChange={setSaving}
                 onClose={onClose}
               />
             </section>
@@ -604,7 +610,11 @@ export function OnboardingWizard({
                 <div className="vl-onboarding-row is-compact">
                   <div className="vl-onboarding-row-copy">
                     <div className="vl-onboarding-row-title">启用 Velo 主动整理</div>
-                    <p className="vl-onboarding-row-sub">仅处理授权来源，任何外发消息与邮件均需本人签发</p>
+                    <p className="vl-onboarding-row-sub">
+                      {preferences?.loomBackgroundDeferred
+                        ? "模型整理已暂停，可稍后在「设置 → Velo」选择整理模型"
+                        : "仅处理授权来源，任何外发消息与邮件均需本人签发"}
+                    </p>
                   </div>
                   <Switch.Root
                     className="vl-switch"
@@ -701,6 +711,7 @@ export function OnboardingWizard({
                 <button
                   type="button"
                   className="vl-modal-pill-btn is-primary vl-onboarding-nav-btn"
+                  disabled={saving}
                   onClick={() => setStep(2)}
                 >
                   <span>{readyProviders.length > 0 ? "下一步" : "暂不配置，继续"}</span>

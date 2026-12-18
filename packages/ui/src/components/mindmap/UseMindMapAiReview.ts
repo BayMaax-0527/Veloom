@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   applySelectedMindMapDiffs,
+  MIND_MAP_BRANCH_ERROR,
   parseMindMapDraftItems,
   parseMindMapJson,
   type MindMapDiffItem,
@@ -88,6 +89,10 @@ export function useMindMapAiReview(params: UseMindMapAiReviewParams) {
       const trimmed = instruction.trim();
       if (!trimmed || nodeIds.length === 0) return;
       const base = flushTypingToDoc();
+      if (nodeIds.some((id) => !Object.hasOwn(base.nodes, id))) {
+        setNotice(MIND_MAP_BRANCH_ERROR);
+        return;
+      }
       onAskAiForBranch(
         buildMindMapAiPrompt({
           doc: base,
@@ -100,7 +105,7 @@ export function useMindMapAiReview(params: UseMindMapAiReviewParams) {
       setInlineRewriteIds(null);
       setLocalAiAnchorIds([...nodeIds]);
     },
-    [flushTypingToDoc, onAskAiForBranch, relativePath]
+    [flushTypingToDoc, onAskAiForBranch, relativePath, setNotice]
   );
 
   const submitAiPromptDialog = useCallback(() => {
@@ -111,6 +116,13 @@ export function useMindMapAiReview(params: UseMindMapAiReviewParams) {
         : analysisScope === "branch" && selected.length > 0
           ? selected
           : undefined;
+    if (
+      (analysisScope === "branch" && !scopeIds) ||
+      (scopeIds && (!scopeIds.length || scopeIds.some((id) => !Object.hasOwn(doc.nodes, id))))
+    ) {
+      setNotice(MIND_MAP_BRANCH_ERROR);
+      return;
+    }
     const scopeLabel =
       dialog?.kind === "aiRewrite"
         ? `所选 ${dialog.nodeIds.length} 个节点`
@@ -128,7 +140,17 @@ export function useMindMapAiReview(params: UseMindMapAiReviewParams) {
       })
     );
     setDialog(null);
-  }, [analysisScope, dialog, dialogValue, doc, onAskAiForBranch, relativePath, selected, setDialog]);
+  }, [
+    analysisScope,
+    dialog,
+    dialogValue,
+    doc,
+    onAskAiForBranch,
+    relativePath,
+    selected,
+    setDialog,
+    setNotice,
+  ]);
 
   const handleApplySelectedAiDraft = useCallback(async () => {
     if (!activeAiDraft) return;

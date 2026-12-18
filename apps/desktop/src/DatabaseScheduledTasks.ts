@@ -83,7 +83,7 @@ function mapTaskRun(r: Record<string, unknown>): ScheduledTaskRunRecord {
   };
 }
 
-function getTaskRun(db: DatabaseSync, id: string): ScheduledTaskRunRecord | null {
+export function getTaskRun(db: DatabaseSync, id: string): ScheduledTaskRunRecord | null {
   const row = db.prepare("SELECT * FROM scheduled_task_runs WHERE id = ?").get(id) as
     | Record<string, unknown>
     | undefined;

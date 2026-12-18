@@ -27,12 +27,15 @@ export { normalizeSettingsSection, normalizeSettingsTarget, type SettingsDataTab
 export type { ProvidersSubTab };
 
 export interface SettingsNavigateOptions {
+  repairProfileId?: string;
   providersTab?: ProvidersSubTab;
   dataTab?: SettingsDataTab;
   loomDate?: string;
 }
 
 interface Props {
+  repairProfileId?: string;
+  onCredentialsSaved?: () => void;
   inModal?: boolean;
   section: SettingsSection;
   providersTab?: ProvidersSubTab;
@@ -58,6 +61,8 @@ export function SettingsView({
   inModal = false,
   section,
   providersTab = "acp",
+  repairProfileId,
+  onCredentialsSaved,
   dataTab = "storage",
   loomRequestedDate,
   loomState = null,
@@ -144,6 +149,8 @@ export function SettingsView({
             velo={velo}
             project={project}
             initialTab={providersTab}
+            repairProfileId={repairProfileId}
+            onCredentialsSaved={onCredentialsSaved}
             preferences={preferences}
             onUpdatePreferences={onUpdatePreferences}
             providers={providers}

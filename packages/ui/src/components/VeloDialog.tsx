@@ -2,13 +2,13 @@ import { useEffect, useRef, useState } from "react";
 import { ArrowUpRight, Pin, PinOff, X } from "lucide-react";
 import type { VeloomApi } from "@veloom/shared/Types";
 import type { LiteDomain, LiteRequest } from "@veloom/shared/LoomLite";
-import { useVeloDrafts } from "../app/UseProactiveAgent.js";
+import { useVeloDrafts } from "../app/UseVeloDrafts.js";
 import { formatIpcError } from "../app/ErrorMessages.js";
 import { useVeloomClient } from "../services/VeloomClient.js";
 import { VeloAvatar } from "./VeloAvatar.js";
 import { VeloComposer, attachFiles } from "./VeloComposer.js";
 import { MarkdownView } from "./MarkdownView.js";
-import { FloatingToastViewport, pushFloatingToast } from "./FloatingToast.js";
+import { FloatingToastViewport } from "./FloatingToast.js";
 import styles from "./VeloDialog.module.css";
 import common from "./ProactiveAgentView.module.css";
 
@@ -24,7 +24,7 @@ export function VeloDialog() {
   const [error, setError] = useState("");
   const [pinned, setPinned] = useState(false);
   const [pending, setPending] = useState<"chat" | "create">();
-  const drafts = useVeloDrafts();
+  const drafts = useVeloDrafts(context?.project?.id);
   const visible = useRef(true);
   const pinnedRef = useRef(false);
   const speechActiveRef = useRef(false);
@@ -122,14 +122,26 @@ export function VeloDialog() {
     }
   }
 
+  async function open(target: Parameters<Popup["open"]>[0]) {
+    cancelSpeechRef.current?.();
+    const origin = visit.current;
+    setError("");
+    try {
+      await veloPopup.open(target);
+    } catch (error) {
+      if (visible.current && visit.current === origin) {
+        setError("主窗口未打开，请重试。" + formatIpcError(error, ""));
+      }
+    }
+  }
   const agent = {
     ...drafts,
     pending,
     setError,
-    create: async (title: string, domain: LiteDomain) => {
+    create: async (title: string, domain: LiteDomain, paths: string[]) => {
       if (pending) return false;
       const origin = visit.current;
-      const key = JSON.stringify([title, domain, drafts.paths]);
+      const key = JSON.stringify([title, domain, paths]);
       if (todoRequest.current?.key !== key) {
         todoRequest.current = { key, id: crypto.randomUUID() };
       }
@@ -140,18 +152,19 @@ export function VeloDialog() {
           requestId: todoRequest.current.id,
           title,
           domain,
-          paths: drafts.paths.length ? drafts.paths : undefined,
+          paths: paths.length ? paths : undefined,
         });
         todoRequest.current = null;
-        pushFloatingToast(`已新建待办：${created.title}`, { tone: "success" });
-        if (visible.current && visit.current === origin && created.workId) {
+        if (visible.current && visit.current === origin) {
           setQuestion("");
           setReply({
             text: `已记入待跟进事项：**${created.title}**`,
-            target: {
-              workId: created.workId,
-              label: "在主窗口查看这项待办",
-            },
+            target: created.workId
+              ? {
+                  workId: created.workId,
+                  label: "在主窗口查看这项待办",
+                }
+              : undefined,
           });
         }
         return true;
@@ -195,7 +208,8 @@ export function VeloDialog() {
           attachFiles(
             agent,
             quickInbox.getDroppedFilePaths(Array.from(e.dataTransfer.files)),
-            !!context?.enabled
+            !!context?.enabled,
+            context?.domain ?? "work"
           );
       }}
     >
@@ -211,14 +225,7 @@ export function VeloDialog() {
           {context && !context.enabled && (
             <>
               <small>未启用</small>
-              <button
-                type="button"
-                className={styles.jump}
-                onClick={() => {
-                  cancelSpeechRef.current?.();
-                  void veloPopup.open({ openScope: true });
-                }}
-              >
+              <button type="button" className={styles.jump} onClick={() => void open({ openScope: true })}>
                 前往启用
                 <ArrowUpRight size={12} />
               </button>
@@ -260,8 +267,13 @@ export function VeloDialog() {
                   type="button"
                   className={styles.jump}
                   onClick={() => {
-                    cancelSpeechRef.current?.();
-                    void veloPopup.open(reply.target);
+                    if (!reply.target) return;
+                    const { workId, cardId, productId } = reply.target;
+                    void open({
+                      ...(workId && { workId }),
+                      ...(cardId && { cardId }),
+                      ...(productId && { productId }),
+                    });
                   }}
                 >
                   <span>{reply.target.label}</span>
@@ -281,6 +293,7 @@ export function VeloDialog() {
             agent={agent}
             enabled={context.enabled}
             readsRecords={context.readsRecords}
+            onScope={() => void open({ openScope: true })}
             unavailable={context.unavailable}
             defaultDomain={context.domain}
             enterKeyMode={context.enterKeyMode}

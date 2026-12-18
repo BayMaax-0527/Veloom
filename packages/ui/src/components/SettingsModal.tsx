@@ -36,6 +36,7 @@ interface SettingsModalProps {
   section: SettingsSection;
   onChangeSection: (section: SettingsSection) => void;
   providersTab?: ProvidersSubTab;
+  repairProfileId?: string;
   dataTab?: SettingsDataTab;
   loomRequestedDate?: string;
   loomState?: CoreState | null;
@@ -96,6 +97,7 @@ export function SettingsModal({
   section,
   onChangeSection,
   providersTab,
+  repairProfileId,
   dataTab,
   loomRequestedDate,
   loomState,
@@ -316,6 +318,8 @@ export function SettingsModal({
                 inModal
                 section={section}
                 providersTab={providersTab}
+                repairProfileId={repairProfileId}
+                onCredentialsSaved={repairProfileId ? () => onOpenChange(false) : undefined}
                 dataTab={dataTab}
                 loomRequestedDate={loomRequestedDate}
                 loomState={loomState}

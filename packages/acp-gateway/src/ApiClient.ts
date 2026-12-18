@@ -45,7 +45,10 @@ function providerProtocolEnum(protocol: ApiProtocol): ProviderInfo["protocol"] {
 
 export function buildApiProviderInfo(profile: ApiProviderProfile): ProviderInfo {
   const ready = Boolean(
-    profile.enabled && profile.baseUrl.trim() && (profile.defaultModel || profile.models.length > 0)
+    profile.enabled &&
+      !profile.credentialsUnavailable &&
+      profile.baseUrl.trim() &&
+      (profile.defaultModel || profile.models.length > 0)
   );
   return {
     id: `api:${profile.id}`,
@@ -54,6 +57,7 @@ export function buildApiProviderInfo(profile: ApiProviderProfile): ProviderInfo 
     protocol: providerProtocolEnum(profile.protocol),
     kind: "api",
     apiProfileId: profile.id,
+    ...(profile.credentialsUnavailable ? { credentialsUnavailable: true } : {}),
     cliInstalled: true,
     cliPath: profile.baseUrl || null,
     cliVersion: profile.defaultModel || profile.models[0] || null,
@@ -247,6 +251,11 @@ export async function testApiProfile(
 }
 
 export async function runApiTurn(options: RunApiTurnOptions): Promise<{ stopReason: string }> {
+  if (options.profile.credentialsUnavailable) {
+    throw new Error(
+      `模型服务「${options.profile.name}」凭据不可用，请在「设置 → 模型与用量 → 直连 API」补齐密钥和请求头。`
+    );
+  }
   if (options.profile.protocol === "anthropic") {
     return runAnthropicTurn(options);
   }

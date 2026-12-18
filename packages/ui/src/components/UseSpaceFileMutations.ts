@@ -1,3 +1,5 @@
+import { publishProjectPathChange } from "../app/ProjectPathChanges.js";
+import { flushAllAutoSaves } from "./AutoSaveRegistry.js";
 import { MINDMAP_DEFAULT_EXT, stripMindMapExt } from "../../../shared/src/AttachmentTypes.js";
 import { createDefaultMindMap } from "../../../shared/src/Mindmap.js";
 import type { FileEntry } from "../../../shared/src/Types.js";
@@ -16,6 +18,7 @@ export interface SpaceFileMutationsInput {
   moveDestination: string;
   moving: boolean;
   selectedPaths: string[];
+  hiddenPaths: Set<string>;
   setCreateModal: (v: "folder" | "markdown" | "mindmap" | null) => void;
   setCreateName: (v: string) => void;
   setRenameTarget: (v: FileEntry | null) => void;
@@ -24,7 +27,7 @@ export interface SpaceFileMutationsInput {
   setMoveDestination: (v: string) => void;
   setMoving: (v: boolean) => void;
   setOpenFile: (v: FileEntry | null) => void;
-  setSelectedPaths: (updater: string[] | ((prev: string[]) => string[])) => void;
+  clearSelected: (removed?: Set<string>) => void;
   setSelectionMode: (v: boolean) => void;
   setStatusMessage: (v: string | null) => void;
   refreshFiles: () => Promise<void>;
@@ -44,6 +47,7 @@ export function createSpaceFileMutations(ctx: SpaceFileMutationsInput) {
     moveDestination,
     moving,
     selectedPaths,
+    hiddenPaths,
     setCreateModal,
     setCreateName,
     setRenameTarget,
@@ -52,7 +56,7 @@ export function createSpaceFileMutations(ctx: SpaceFileMutationsInput) {
     setMoveDestination,
     setMoving,
     setOpenFile,
-    setSelectedPaths,
+    clearSelected,
     setSelectionMode,
     setStatusMessage,
     refreshFiles,
@@ -133,7 +137,15 @@ export function createSpaceFileMutations(ctx: SpaceFileMutationsInput) {
   async function handleRenameSubmit() {
     if (!projectRoot || !renameTarget || !renameValue.trim()) return;
     try {
-      await window.veloom.files.renameItem(renameTarget.path, renameValue.trim(), projectRoot);
+      if (!(await flushAllAutoSaves("workbench"))) throw new Error("请先保存右栏的编辑");
+      const result = await window.veloom.files.renameItem(renameTarget.path, renameValue.trim(), projectRoot);
+      if (!result.ok) throw new Error("请检查文件是否仍在原位置");
+      publishProjectPathChange({
+        root: projectRoot,
+        from: renameTarget.path,
+        to: result.newPath,
+        directory: renameTarget.isDirectory,
+      });
       setRenameTarget(null);
       setRenameValue("");
       await refreshFiles();
@@ -149,7 +161,7 @@ export function createSpaceFileMutations(ctx: SpaceFileMutationsInput) {
       if (openFile?.path === entry.path) {
         setOpenFile(null);
       }
-      setSelectedPaths((prev) => prev.filter((p) => p !== entry.path));
+      clearSelected(new Set([entry.path]));
       setStatusMessage(`已移至废纸篓：${entry.name}`);
       await refreshFiles();
     } catch (error) {
@@ -180,14 +192,17 @@ export function createSpaceFileMutations(ctx: SpaceFileMutationsInput) {
     if (moving || !projectRoot || !moveTargets?.length || !moveDestination) return;
     setMoving(true);
     try {
+      if (!(await flushAllAutoSaves("workbench"))) throw new Error("请先保存右栏的编辑");
       const res = await window.veloom.files.moveItems(moveTargets, moveDestination, projectRoot);
+      // Remove completed sources before broadcasting the new paths to selection listeners.
+      clearSelected(new Set(res.moved.map((item) => item.from)));
+      for (const { from, to } of res.moved)
+        publishProjectPathChange({ root: projectRoot, from, to, directory: true });
       if (res.error) {
-        const completed = new Set(res.moved.map((item) => item.from));
-        setSelectedPaths((paths) => paths.filter((path) => !completed.has(path)));
         const destinations = res.moved.map((item) => item.to.slice(projectRoot.length + 1)).join("、");
         setStatusMessage(`已移动 ${res.moved.length} 项（${destinations}）。其余项目移动中断：${res.error}`);
       } else {
-        setSelectedPaths([]);
+        clearSelected();
         setSelectionMode(false);
         setStatusMessage(`已移动 ${res.moved.length} 项到目标目录`);
       }
@@ -205,7 +220,13 @@ export function createSpaceFileMutations(ctx: SpaceFileMutationsInput) {
     if (
       !(await confirmAction({
         title: "移至废纸篓？",
-        description: `确定将选中的 ${selectedPaths.length} 项移至系统废纸篓吗？`,
+        description: [
+          `确定将选中的 ${selectedPaths.length} 项移至系统废纸篓吗？`,
+          ...selectedPaths.map(
+            (path) =>
+              path.slice(projectRoot.length).replace(/^\/+/, "") + (hiddenPaths.has(path) ? "（已隐藏）" : "")
+          ),
+        ].join("\n"),
         confirmLabel: "移至废纸篓",
         tone: "danger",
       }))
@@ -219,11 +240,11 @@ export function createSpaceFileMutations(ctx: SpaceFileMutationsInput) {
         deleted.add(target);
       }
       setStatusMessage(`已将 ${deleted.size} 项移至废纸篓`);
-      setSelectedPaths([]);
+      clearSelected();
       setSelectionMode(false);
     } catch (error) {
       if (deleted.size > 0) {
-        setSelectedPaths((prev) => prev.filter((p) => !deleted.has(p)));
+        clearSelected(deleted);
       }
       setStatusMessage(
         deleted.size > 0

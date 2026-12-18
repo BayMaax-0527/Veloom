@@ -1,0 +1,215 @@
+import { ReactFlowProvider } from "@xyflow/react";
+import { act, cleanup, fireEvent, render, renderHook, screen } from "@testing-library/react";
+import { afterEach, expect, it, vi } from "vitest";
+import {
+  createDefaultMindMap,
+  MIND_MAP_BRANCH_ERROR,
+  parseMindMapJson,
+} from "../../../../shared/src/Mindmap.js";
+import { useChatActions, type UseChatActionsParams } from "../../app/UseChatActions.js";
+import { installMockVeloomClient } from "../../services/VeloomClient.js";
+import { flushAllAutoSaves } from "../AutoSaveRegistry.js";
+import { MindMapCanvas } from "../MindMapCanvas.js";
+import { MindMapBranchLabel, useLiveMindMap } from "./MindMapBranchSelection.js";
+import { FollowToolbarOverlay } from "./MindMapOverlays.js";
+import { layoutMindMap } from "./Layout.js";
+import { useMindMapDocument } from "./UseMindMapDocument.js";
+
+vi.mock("../EditorDrafts.js", () => ({
+  useEditorDraft: () => ({ record: vi.fn(), forget: vi.fn(), checking: false }),
+}));
+
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
+
+const filePath = "/project/plan.vmap";
+const parsed = createDefaultMindMap("项目记录");
+const editor = {
+  filePath,
+  parsed,
+  rawContent: JSON.stringify(parsed),
+  projectRoot: "/project",
+  initialMode: "edit" as const,
+  setNotice: vi.fn(),
+  setOpenMenu: vi.fn(),
+};
+
+it("locks an unreadable map without mounting an autosaving editor and offers reload or a byte copy", async () => {
+  const duplicateItem = vi.fn(async () => ({ ok: true, newPath: "/project/plan-副本.vmap" }));
+  const { restore } = installMockVeloomClient({ files: { duplicateItem } });
+  try {
+    const onReload = vi.fn(async () => {});
+    const onSave = vi.fn(async () => {});
+    const view = render(
+      <MindMapCanvas
+        {...editor}
+        fileName="plan.vmap"
+        relativePath="plan.vmap"
+        rawContent={'{"note":"K107",'}
+        onReload={onReload}
+        onSave={onSave}
+        onAnchorChange={vi.fn()}
+        onAskAiForBranch={vi.fn()}
+      />
+    );
+    expect(screen.getByRole("alert").textContent).toContain("原文件已保留");
+    expect(view.container.querySelector(".mm-canvas")).toBeNull();
+    fireEvent.click(screen.getByText("重新读取"));
+    expect(onReload).toHaveBeenCalledOnce();
+    fireEvent.click(screen.getByText("另存副本"));
+    expect((await screen.findByRole("status")).textContent).toContain("plan-副本.vmap");
+    expect(duplicateItem).toHaveBeenCalledWith(filePath, "/project");
+    view.unmount();
+    expect(await flushAllAutoSaves()).toBe(true);
+    expect(onSave).not.toHaveBeenCalled();
+  } finally {
+    restore();
+  }
+});
+
+it.each(["immediately", "during save", "after save"])(
+  "cancels text %s without reverting another node or creating undo entries",
+  async (timing) => {
+    vi.useFakeTimers();
+    let resolveSave!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      resolveSave = resolve;
+    });
+    let disk = editor.rawContent;
+    const onSave = vi.fn(async (text: string) => {
+      await gate;
+      disk = text;
+    });
+    const { result, unmount } = renderHook(() => useMindMapDocument({ ...editor, onSave }));
+    act(() =>
+      result.current.commitDoc(
+        result.current.updateNode(parsed, "n-1", (n) => ({ ...n, label: "其他已确认" }))
+      )
+    );
+    act(() => result.current.startRename("n-2"));
+    act(() => result.current.setTypingText("n-2", "试填尚未确认"));
+    if (timing === "immediately") act(() => result.current.cancelTyping());
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(700);
+    });
+    expect(onSave).toHaveBeenCalledOnce();
+    expect(onSave.mock.calls[0][0]).not.toContain("试填尚未确认");
+    if (timing === "during save") act(() => result.current.cancelTyping());
+    await act(async () => {
+      resolveSave();
+      await flushAllAutoSaves();
+    });
+    if (timing === "after save") act(() => result.current.cancelTyping());
+    expect(result.current.doc.nodes["n-1"].label).toBe("其他已确认");
+    expect(result.current.doc.nodes["n-2"].label).toBe(parsed.nodes["n-2"].label);
+    expect(result.current.past).toHaveLength(1);
+    expect(result.current.future).toHaveLength(0);
+    unmount();
+    await flushAllAutoSaves();
+    expect(parseMindMapJson(disk).nodes["n-1"].label).toBe("其他已确认");
+    expect(parseMindMapJson(disk).nodes["n-2"].label).toBe(parsed.nodes["n-2"].label);
+    expect(onSave).toHaveBeenCalledOnce();
+  }
+);
+
+it("confirms a node once on explicit save and discards an unconfirmed link caption", async () => {
+  const onSave = vi.fn(async (_text: string) => {});
+  const { result } = renderHook(() => useMindMapDocument({ ...editor, onSave }));
+  act(() => result.current.startRename("n-1"));
+  act(() => result.current.setTypingText("n-1", "已确认"));
+  await act(async () => {
+    await result.current.saveNow();
+  });
+  expect(onSave).toHaveBeenCalledOnce();
+  expect(parseMindMapJson(onSave.mock.calls[0][0]).nodes["n-1"].label).toBe("已确认");
+  act(() => result.current.setRelation({ kind: "branch", id: "n-1", point: { x: 0, y: 0 } }));
+  act(() => result.current.changeCaption("仅预览"));
+  await act(async () => {
+    await flushAllAutoSaves();
+  });
+  act(() => result.current.finishCaption(true));
+  expect(result.current.past).toHaveLength(1);
+  expect(result.current.doc.nodes["n-1"].branchLabel).toBeUndefined();
+  expect(onSave).toHaveBeenCalledOnce();
+});
+
+it("shows deleted branches on the source card and blocks repeated sends without clearing the draft", async () => {
+  const ref = {
+    kind: "file" as const,
+    id: "ref",
+    name: "plan.vmap",
+    path: filePath,
+    nodeIds: ["n-1", "n-2"],
+  };
+  const setQuickInput = vi.fn();
+  const setQuickSources = vi.fn();
+  const setSessionToast = vi.fn();
+  const send = vi.fn();
+  const { restore } = installMockVeloomClient({ chat: { send } });
+  try {
+    const params = {
+      activeProjectId: "p",
+      activeSessionId: "s",
+      activeSession: { id: "s", projectId: "p" },
+      displayedProjectId: { current: "p" },
+      activeSessionRef: { current: "s" },
+      quickInput: "保留草稿",
+      quickPrompt: () => "保留草稿",
+      quickSources: [{ label: "plan", reference: ref, text: "" }],
+      quickAttachments: [],
+      setQuickInput,
+      setQuickSources,
+      setSessionToast,
+    } as unknown as UseChatActionsParams;
+    const { result } = renderHook(() => {
+      const editorState = useMindMapDocument({ ...editor, onSave: vi.fn() });
+      useLiveMindMap(filePath, editorState.doc);
+      return { editorState, actions: useChatActions(params) };
+    });
+    render(<MindMapBranchLabel reference={ref} label="所选分支" />);
+    expect(screen.getByText("所选分支")).toBeTruthy();
+    act(() => result.current.editorState.setSelected(["n-2"]));
+    act(() => result.current.editorState.removeSelectedNodes());
+    expect(screen.getByRole("alert").textContent).toBe(MIND_MAP_BRANCH_ERROR);
+    await act(async () => {
+      await result.current.actions.handleSend(true);
+      await result.current.actions.handleSend(true);
+    });
+    expect(setSessionToast).toHaveBeenCalledWith(MIND_MAP_BRANCH_ERROR);
+    expect(send).not.toHaveBeenCalled();
+    expect(setQuickInput).not.toHaveBeenCalled();
+    expect(setQuickSources).not.toHaveBeenCalled();
+    act(() => result.current.editorState.handleUndo());
+    expect(screen.getByText("所选分支")).toBeTruthy();
+  } finally {
+    restore();
+  }
+});
+
+it("measures the mounted toolbar at the right edge and flips it below the upper corner", () => {
+  const pane = document.createElement("div");
+  Object.defineProperties(pane, { clientWidth: { value: 720 }, clientHeight: { value: 500 } });
+  const width = vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(395);
+  const height = vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(37);
+  try {
+    const geometry = layoutMindMap(parsed);
+    Object.assign(geometry.root, { x: 670, y: 28, w: 80, h: 32 });
+    const view = render(
+      <ReactFlowProvider>
+        <FollowToolbarOverlay ids={[parsed.rootId]} geometry={geometry} canvasRef={{ current: pane }}>
+          <button type="button">更多节点操作</button>
+        </FollowToolbarOverlay>
+      </ReactFlowProvider>
+    );
+    const bar = view.container.querySelector<HTMLElement>(".mm-follow-bar")!;
+    expect(bar.style.visibility).toBe("visible");
+    expect(parseFloat(bar.style.left) + 395).toBeLessThanOrEqual(712);
+    expect(parseFloat(bar.style.top)).toBeGreaterThanOrEqual(44);
+    expect(bar.hasAttribute("data-clear-top-right")).toBe(true);
+  } finally {
+    width.mockRestore();
+    height.mockRestore();
+  }
+});

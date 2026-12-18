@@ -1,3 +1,5 @@
+import { movedEntry, movedPath, useProjectPathChange } from "../app/ProjectPathChanges.js";
+import { spaceSelection } from "./SpaceSelection.js";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { FolderOpen } from "lucide-react";
 import { isMarkdownExt, isTextReviewableExt } from "../../../shared/src/AttachmentTypes.js";
@@ -63,7 +65,12 @@ interface Props {
     prompt: string;
   }) => Promise<{ requestId: string; sessionId: string } | null>;
   onOpenInlineAiReply?: (filePath: string) => void;
-  onOpenFullChat?: (promptText: string, filePath?: string, extraFilePaths?: string[]) => void;
+  onOpenFullChat?: (
+    promptText: string,
+    filePath?: string,
+    extraFilePaths?: string[],
+    fileIdentity?: string
+  ) => void;
 }
 
 export function SpaceView({
@@ -102,7 +109,7 @@ export function SpaceView({
   const [viewMode, setViewMode] = useState<"list" | "grid">("list");
   const [showHidden, setShowHidden] = useState(false);
   const [selectionMode, setSelectionMode] = useState(false);
-  const [selectedPaths, setSelectedPaths] = useState<string[]>([]);
+  const [selectedEntries, setSelectedEntries] = useState<FileEntry[]>([]);
   const [moveTargets, setMoveTargets] = useState<string[] | null>(null);
   const [moveDestination, setMoveDestination] = useState<string>("");
   const [moving, setMoving] = useState(false);
@@ -119,6 +126,7 @@ export function SpaceView({
   const [editorDirty, setEditorDirty] = useState(false);
   const [externalConflict, setExternalConflict] = useState(false);
   const readSequence = useRef(0);
+  const visitedFiles = useRef(new Map<string, string>());
   const watchReadSequence = useRef(0);
   const [diskReloadVersion, setDiskReloadVersion] = useState(0);
   const refreshSequence = useRef(0);
@@ -161,6 +169,7 @@ export function SpaceView({
   useEffect(() => {
     if (previousProject.current === projectRoot) return;
     previousProject.current = projectRoot;
+    visitedFiles.current.clear();
     readSequence.current++;
     selectedAnchor.current = null;
     setCurrentDir(projectRoot);
@@ -170,7 +179,7 @@ export function SpaceView({
     setOfficeData(null);
     setSearchQuery("");
     setStatusMessage(null);
-    setSelectedPaths([]);
+    setSelectedEntries([]);
     setMoveTargets(null);
     setSelectionMode(false);
   }, [projectRoot]);
@@ -249,7 +258,6 @@ export function SpaceView({
       if (target !== undefined) {
         setCurrentDir(target);
         setSearchQuery("");
-        setSelectedPaths([]);
       }
       return true;
     },
@@ -261,13 +269,7 @@ export function SpaceView({
     if (previousCategory.current === category) return;
     if (requestedFilePath || (directoryRequest && handledDirectory.current !== directoryRequest.seq)) return;
     previousCategory.current = category;
-    let cancelled = false;
-    void returnToDirectory().then((ok) => {
-      if (!cancelled && ok) setSelectedPaths([]);
-    });
-    return () => {
-      cancelled = true;
-    };
+    void returnToDirectory();
   }, [category]);
 
   useEffect(() => {
@@ -371,7 +373,8 @@ export function SpaceView({
     async (
       entry: FileEntry,
       mode: MarkdownEditorMode = "preview",
-      reason: "open" | "reload" | "watch" = "open"
+      reason: "open" | "reload" | "watch" = "open",
+      requireOriginal = false
     ) => {
       if (!projectRoot) return false;
       if (entry.isDirectory) return returnToDirectory(entry.path);
@@ -391,6 +394,13 @@ export function SpaceView({
       const sequence = watching ? readSequence.current : ++readSequence.current;
       if (!watching) setStatusMessage(null);
       try {
+        const identity = await window.veloom.files
+          .inspectProjectFile(entry.path, projectRoot)
+          .catch(() => null);
+        const expected = visitedFiles.current.get(entry.path);
+        if (!identity || (requireOriginal && expected && identity !== expected)) {
+          throw new Error(`「${entry.name}」已移动、被替换或无法读取，请在文件列表中重新选择。`);
+        }
         const kind = classifyFileEntry(entry);
         const isSvg = entry.ext.toLowerCase() === ".svg";
         const text =
@@ -419,6 +429,10 @@ export function SpaceView({
           if (snapshot) clearEditorDraft(entry.path, kind === "mindmap" ? "map" : "md");
           setDiskReloadVersion((v) => v + 1);
         }
+        const visited = visitedFiles.current;
+        visited.delete(entry.path);
+        visited.set(entry.path, identity);
+        if (visited.size > 64) visited.delete(visited.keys().next().value!);
         setOpenFile(entry);
         setMediaZoom(1);
         setFileContent(snapshot?.content ?? "");
@@ -510,7 +524,7 @@ export function SpaceView({
   useEffect(() => {
     if (!fileChangedSignal || !openFile || !projectRoot) return;
     if (fileChangedSignal.filePath !== openFile.path) return;
-    void openEntry(openFile, initialEditorMode, "watch").then((loaded) => {
+    void openEntry(openFile, initialEditorMode, "watch", true).then((loaded) => {
       if (loaded) toast.info("已同步外部文件更新");
     });
   }, [fileChangedSignal?.seq]);
@@ -532,14 +546,19 @@ export function SpaceView({
     const rel = requestedFilePath.slice(prefix.length);
     const name = rel.split("/").pop() || rel;
     const dot = name.lastIndexOf(".");
-    void openEntry({
-      name,
-      path: requestedFilePath,
-      relativePath: rel,
-      isDirectory: false,
-      size: 0,
-      ext: dot >= 0 ? name.slice(dot).toLowerCase() : "",
-    }).then((result) => {
+    void openEntry(
+      {
+        name,
+        path: requestedFilePath,
+        relativePath: rel,
+        isDirectory: false,
+        size: 0,
+        ext: dot >= 0 ? name.slice(dot).toLowerCase() : "",
+      },
+      "preview",
+      "open",
+      true
+    ).then((result) => {
       if (handledFileRequest.current !== requestedFilePath) return;
       if (result === true) {
         previousCategory.current = category;
@@ -559,6 +578,25 @@ export function SpaceView({
     onNavigationCancelled,
     onLocationChange,
   ]);
+
+  useProjectPathChange((change) => {
+    if (change.root !== projectRoot) return;
+    visitedFiles.current = new Map(
+      [...visitedFiles.current].map(([path, id]) => [movedPath(path, change), id])
+    );
+    setSelectedEntries((entries) => entries.map((entry) => movedEntry(entry, change)));
+    setOpenFile((entry) => entry && movedEntry(entry, change));
+    setCurrentDir((dir) => dir && movedPath(dir, change));
+    setDirEntries((entries) => entries.map((entry) => movedEntry(entry, change)));
+    setAllProjectFiles((entries) => entries.map((entry) => movedEntry(entry, change)));
+    if (selectedAnchor.current)
+      selectedAnchor.current.filePath = movedPath(selectedAnchor.current.filePath, change);
+  });
+
+  const selection = useMemo(
+    () => spaceSelection(selectedEntries, visibleEntries),
+    [selectedEntries, visibleEntries]
+  );
 
   const {
     handleCreateSubmit,
@@ -580,7 +618,8 @@ export function SpaceView({
     moveTargets,
     moveDestination,
     moving,
-    selectedPaths,
+    selectedPaths: selection.paths,
+    hiddenPaths: selection.hidden,
     setCreateModal,
     setCreateName,
     setRenameTarget,
@@ -589,7 +628,8 @@ export function SpaceView({
     setMoveDestination,
     setMoving,
     setOpenFile,
-    setSelectedPaths,
+    clearSelected: (removed) =>
+      setSelectedEntries((prev) => (removed ? prev.filter((entry) => !removed.has(entry.path)) : [])),
     setSelectionMode,
     setStatusMessage,
     refreshFiles,
@@ -597,8 +637,12 @@ export function SpaceView({
   });
 
   function toggleSelectPath(filePath: string) {
-    setSelectedPaths((prev) =>
-      prev.includes(filePath) ? prev.filter((p) => p !== filePath) : [...prev, filePath]
+    const entry = visibleEntries.find((candidate) => candidate.path === filePath);
+    if (!entry) return;
+    setSelectedEntries((prev) =>
+      prev.some((item) => item.path === filePath)
+        ? prev.filter((item) => item.path !== filePath)
+        : [...prev, entry]
     );
   }
 
@@ -617,17 +661,13 @@ export function SpaceView({
     return items;
   }, [project, currentDir]);
 
-  const selectedFileEntries = useMemo(
-    () => visibleEntries.filter((entry) => !entry.isDirectory && selectedPaths.includes(entry.path)),
-    [visibleEntries, selectedPaths]
-  );
   const clearSelection = useCallback(() => {
     setSelectionMode(false);
-    setSelectedPaths([]);
+    setSelectedEntries([]);
   }, []);
   const officeHandlers = useSpaceOfficeHandlers({
     project,
-    selectedFileEntries,
+    selectedFileEntries: selection.files,
     refreshFiles,
     setStatusMessage,
     clearSelection,
@@ -680,7 +720,9 @@ export function SpaceView({
         onReturnToDirectory={() => {
           void returnToDirectory();
         }}
-        onReloadFromDisk={() => openEntry(openFile, initialEditorMode, "reload")}
+        onReloadFromDisk={(preserveDraft) =>
+          openEntry(openFile, initialEditorMode, preserveDraft ? "watch" : "reload")
+        }
         onDismissConflict={() => setExternalConflict(false)}
         onChangeMediaZoom={setMediaZoom}
         onUpdateSavedContent={(nextContent, nextRevision, message) => {
@@ -702,7 +744,11 @@ export function SpaceView({
         onAskAiInChat={onAskAiInChat}
         onInlineAiRewrite={onInlineAiRewrite}
         onOpenInlineAiReply={onOpenInlineAiReply}
-        onOpenFullChat={onOpenFullChat}
+        onOpenFullChat={
+          onOpenFullChat &&
+          ((prompt, path) =>
+            onOpenFullChat(prompt, path, undefined, path ? visitedFiles.current.get(path) : undefined))
+        }
       />
     );
   }
@@ -727,7 +773,7 @@ export function SpaceView({
         viewMode={viewMode}
         showHidden={showHidden}
         selectionMode={selectionMode}
-        selectedPaths={selectedPaths}
+        selection={selection}
         statusMessage={modalError}
         contextMenu={contextMenu}
         moveTargets={moveTargets}
@@ -748,7 +794,7 @@ export function SpaceView({
         }}
         onToggleSelectionMode={() => {
           setSelectionMode((current) => !current);
-          setSelectedPaths([]);
+          setSelectedEntries([]);
         }}
         onExitSelectionMode={clearSelection}
         onToggleShowHidden={() => setShowHidden((current) => !current)}
@@ -760,11 +806,7 @@ export function SpaceView({
         }}
         onOpenEntry={(entry) => void openEntry(entry)}
         onToggleSelectPath={toggleSelectPath}
-        onSelectAllOrNone={() =>
-          setSelectedPaths(
-            selectedPaths.length === visibleEntries.length ? [] : visibleEntries.map((entry) => entry.path)
-          )
-        }
+        onSelectAllOrNone={() => setSelectedEntries(selection.toggleVisible())}
         onOpenCreateModal={(kind) => {
           setCreateName("");
           setStatusMessage(null);

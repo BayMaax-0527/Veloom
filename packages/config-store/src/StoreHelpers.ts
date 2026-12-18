@@ -180,6 +180,7 @@ export const DEFAULT_APP_PREFERENCES: AppPreferences = {
   defaultThoughtLevel: null,
   defaultModesByProvider: {},
   defaultLoomReferenceEnabled: false,
+  loomBackgroundDeferred: false,
   loomBackgroundProviderId: null,
   loomBackgroundModelId: null,
   loomBackgroundThoughtLevel: null,
@@ -522,6 +523,9 @@ export function sanitizePreferences(raw: Partial<AppPreferences> | null | undefi
     loomLightModelId: typeof raw?.loomLightModelId === "string" ? raw.loomLightModelId.trim() || null : null,
     loomLightThoughtLevel:
       typeof raw?.loomLightThoughtLevel === "string" ? raw.loomLightThoughtLevel.trim() || null : null,
+    loomBackgroundDeferred:
+      raw?.loomBackgroundDeferred === true &&
+      !(typeof raw.loomBackgroundProviderId === "string" && raw.loomBackgroundProviderId.trim()),
     loomBackgroundProviderId:
       typeof raw?.loomBackgroundProviderId === "string" && raw.loomBackgroundProviderId.trim()
         ? (raw.loomBackgroundProviderId.trim() as AppPreferences["loomBackgroundProviderId"])

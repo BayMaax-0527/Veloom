@@ -1,3 +1,4 @@
+import { movedPath, movedRelative, useProjectPathChange } from "./ProjectPathChanges.js";
 import type React from "react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type {
@@ -25,7 +26,6 @@ import {
   type AppNavTab,
   type InlineAiTaskState,
   type PageVisit,
-  type ProjectComposerCache,
   type QuickSourceItem,
   type SpaceLocation,
 } from "./AppTypes.js";
@@ -212,7 +212,6 @@ export function useAppNavigation(params: UseAppNavigationParams) {
     location?: SearchLocation;
   } | null>(null);
   const replaySpace = useRef<SpaceLocation | null>(null);
-  const composerByProject = useRef(new Map<string, ProjectComposerCache>());
   const displayedProjectId = useRef(activeProjectId);
   const displayedSessionId = useRef(activeSessionId);
   useLayoutEffect(() => {
@@ -245,15 +244,6 @@ export function useAppNavigation(params: UseAppNavigationParams) {
 
   useLayoutEffect(() => {
     if (displayedProjectId.current === activeProjectId) return;
-    const previous = displayedProjectId.current;
-    if (previous && projects.some((project) => project.id === previous)) {
-      composerByProject.current.set(previous, {
-        attachments: attachments.filter((a) => a.kind !== "loom_note"),
-        quickAttachments: quickAttachments.filter((a) => a.kind !== "loom_note"),
-        quickSources: quickSources.filter((a) => a.kind !== "loom" && a.reference?.kind !== "loom_note"),
-      });
-    }
-    const saved = activeProjectId ? composerByProject.current.get(activeProjectId) : undefined;
     displayedProjectId.current = activeProjectId;
     pendingSpaceVisit.current = null;
     setVisits({ before: [], after: [] });
@@ -305,11 +295,6 @@ export function useAppNavigation(params: UseAppNavigationParams) {
     setQuickPinned(false);
     setQuickChatReturnOrigin(null);
     setInlineAiTasksByFile({});
-    setQuickAttachments((prev) => [
-      ...(saved?.quickAttachments ?? []),
-      ...prev.filter((a) => a.kind === "loom_note"),
-    ]);
-    setQuickSources((prev) => [...(saved?.quickSources ?? []), ...prev.filter((a) => a.kind === "loom")]);
     setActiveSessionId(null);
     setMessages([]);
     setErrorText(null);
@@ -317,8 +302,28 @@ export function useAppNavigation(params: UseAppNavigationParams) {
     const pendingTaskId = pendingJumpScheduleTaskIdRef.current;
     pendingJumpScheduleTaskIdRef.current = null;
     setSelectedScheduleTaskId(pendingTaskId);
-    setAttachments((prev) => [...(saved?.attachments ?? []), ...prev.filter((a) => a.kind === "loom_note")]);
   }, [activeProjectId]);
+
+  useProjectPathChange((change) => {
+    if (!activeProjectId || change.root !== activeProject?.path) return;
+    const location = (space: SpaceLocation) => ({ ...space, path: movedRelative(space.path, change) });
+    const visit = (page: PageVisit) => ({ ...page, space: location(page.space) });
+    const history = (stack: typeof visits) => ({
+      before: stack.before.map(visit),
+      after: stack.after.map(visit),
+    });
+    const saved = spacesByProject.current.get(activeProjectId);
+    if (saved) spacesByProject.current.set(activeProjectId, { ...saved, space: location(saved.space) });
+    const pending = pendingSpaceVisit.current;
+    if (pending) pendingSpaceVisit.current = { page: visit(pending.page), history: history(pending.history) };
+    if (replaySpace.current) replaySpace.current = location(replaySpace.current);
+    setVisits(history);
+    setSpaceLocation(location);
+    setDirectoryRequest((req) => req && { ...req, relativePath: movedRelative(req.relativePath, change) });
+    setSpaceSearchTarget((target) => target && { ...target, filePath: movedPath(target.filePath, change) });
+    setRequestedSpaceFilePath((path) => path && movedPath(path, change));
+    setRequestedFilePath((path) => path && movedPath(path, change));
+  });
 
   const currentPage: PageVisit = {
     tab: navTab,
@@ -641,15 +646,21 @@ export function useAppNavigation(params: UseAppNavigationParams) {
     setQuickOpen(true);
   }
 
-  async function moveToChat(prompt: string, filePath?: string, extraFilePaths?: string[]) {
+  async function moveToChat(
+    prompt: string,
+    filePath?: string,
+    extraFilePaths?: string[],
+    fileIdentity?: string
+  ) {
     if (!sameDraft() || !(await setNavTab("chat")) || !sameDraft()) return false;
     setInput((previous) => [previous.trimEnd(), prompt].filter(Boolean).join("\n\n"));
     const allPaths = [filePath, ...(extraFilePaths ?? [])].filter((p): p is string => Boolean(p));
     setAttachments((previous) =>
-      allPaths.reduce(
-        (list, path) => addReference(list, buildProjectReference(activeProject, path)),
-        previous
-      )
+      allPaths.reduce((list, path) => {
+        const ref = buildProjectReference(activeProject, path);
+        if (ref && path === filePath && fileIdentity) ref.fileIdentity = fileIdentity;
+        return addReference(list, ref);
+      }, previous)
     );
     if (filePath) {
       setShowRightPane(true);
@@ -774,7 +785,6 @@ export function useAppNavigation(params: UseAppNavigationParams) {
     setRightFullscreen,
     draggingSide,
     spacesByProject,
-    composerByProject,
     displayedProjectId,
     quickRootRef,
     quickLauncherRef,

@@ -18,6 +18,7 @@ import {
   ScrollText,
   X,
 } from "lucide-react";
+import { MindMapBranchLabel } from "./mindmap/MindMapBranchSelection.js";
 import { ChatCorrection } from "./MatterCorrection.js";
 import { matterCaption } from "./CoreOverview.js";
 import { LoomGraphIcon } from "./LoomGraphIcon.js";
@@ -150,6 +151,8 @@ export function historyLabels(message: MessageRecord): MessageRecord {
 }
 
 export function attachmentMetaText(att: PromptAttachment): string {
+  if (att.kind === "schedule_run") return att.sourceLabel || "定时产出";
+  if (att.fileIdentity === "missing") return "文件失效，请重新选择";
   const createSuffix = att.promptIntent === "create" ? " · 创作素材" : "";
   if (att.kind === "pasted_text") {
     const chars = att.previewText?.length ?? att.size ?? 0;
@@ -675,7 +678,11 @@ export function ComposerAttachmentRail({
                         : undefined
                     }
                   >
-                    {attachmentMetaText(att)}
+                    {att.nodeIds ? (
+                      <MindMapBranchLabel reference={att} label={attachmentMetaText(att)} />
+                    ) : (
+                      attachmentMetaText(att)
+                    )}
                   </span>
                 </span>
                 {allowCorrection && att.kind === "loom_note" && <ChatCorrection item={att} />}

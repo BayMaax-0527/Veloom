@@ -1,3 +1,5 @@
+import { assertMindMapBranches } from "./DocumentPromptCompiler.js";
+import { assertProjectFileIdentities } from "./ProjectFileIdentity.js";
 import { join, relative } from "node:path";
 import type * as acp from "@agentclientprotocol/sdk";
 import { writeStateJson } from "@veloom/shared/StateFiles.js";
@@ -182,11 +184,13 @@ async function executeReservedChatTurn(
     authorizedLocalPaths: rt.authorizedChatLocalPaths,
     assertInsideProject: (path: string, root: string) => assertInsideProject(rt, path, root),
   };
-  const resolveMentions = createChatMentionResolver(rt.db, sess.providerId, project.path);
+  await assertProjectFileIdentities(handles, imageAccess);
+  await assertMindMapBranches(handles, imageAccess);
+  const resolveMentions = createChatMentionResolver(rt.db, sess.providerId, project.path, project.id);
   const brief = hasBrief(handles);
   const safeAttachments = brief
     ? handles
-    : await resolveMentions(await restoreChatImageAttachments(handles, imageAccess), Boolean(retry));
+    : await resolveMentions(await restoreChatImageAttachments(handles, imageAccess), Boolean(retry), true);
   const matters = await prepareChatMatters(rt, safeAttachments, destination, trimmed);
   if (matters) signal.throwIfAborted();
   if (!brief && !retry && sess.title === "新对话") {
@@ -212,6 +216,7 @@ async function executeReservedChatTurn(
   // Display the verified disclosure warning after reopening, even if the model omits it.
   // The renderer cannot clear it. Keep the original text, scope and titles out of history.
   const recorded = safeAttachments.map((a) => {
+    if (a.kind === "schedule_run") return { ...a, resolvedReferenceText: undefined };
     if (a.kind !== "loom_note") return a;
     const label = matters?.briefLabel(matterSelectionKey(a));
     return label || brief ? { ...a, sourceLabel: label ?? "可能含敏感信息" } : a;
@@ -272,12 +277,12 @@ async function executeReservedChatTurn(
       : (destination?.profile ??
         (await rt.configStore.listApiProfiles()).find((item) => item.id === profileId && item.enabled));
   if (profileId !== null && !profile) {
-    const err = `未找到已启用的 API 模型配置「${profileId}」，请到设置 → 模型与引擎中检查。`;
+    const err = `未找到已启用的 API 模型配置「${profileId}」，请到设置 → 模型与用量 → 直连 API中检查。`;
     markSavedUserTurnFailed(err);
     sendEvent(rt, { type: "turn_error", sessionId, error: err });
     return { ok: false, error: err, outcome: "error" };
   }
-  if (profile?.credentialsUnavailable && !profile.apiKey.trim()) {
+  if (profile?.credentialsUnavailable) {
     try {
       assertApiProfileCredentialsAvailable(profile, "chat");
     } catch (credErr) {

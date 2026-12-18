@@ -1,3 +1,4 @@
+import { movedAttachment, movedPrompt, useProjectPathChange } from "./ProjectPathChanges.js";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { PromptAttachment, SessionRecord } from "../../../shared/src/Types.js";
 import {
@@ -156,6 +157,17 @@ export function useChatSessionMemory({
     setQueuedBySession(next);
   }, []);
 
+  useProjectPathChange((change) => {
+    for (const [id, items] of Object.entries(queuedRef.current)) {
+      const next = items.map((item) => {
+        const attachments = item.attachments.map((ref) => movedAttachment(ref, change));
+        if (attachments.every((ref, index) => ref === item.attachments[index])) return item;
+        return { ...item, attachments, text: movedPrompt(item.text, change) };
+      });
+      if (items.some((item, index) => item !== next[index])) replaceQueue(id, next);
+    }
+  });
+
   const key = scope({ projectId: activeProjectId, sessionId: activeSessionId });
   const current = useRef({ key, activeSession });
   useLayoutEffect(() => {
@@ -297,6 +309,10 @@ export function useChatSessionMemory({
       !hasChatPayload(text.trim(), attachments)
     )
       return;
+    if (attachments.some((a) => a.fileIdentity === "pending")) {
+      pushFloatingToast("正在核对附件，请稍后再加入队列。");
+      return;
+    }
     if (hasBrief(attachments)) {
       pushFloatingToast("简报需要在新对话中审核。指令已保留，请等当前回复结束后再发送。");
       return;

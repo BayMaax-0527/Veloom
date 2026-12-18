@@ -84,6 +84,9 @@ function setup(section: SettingsSection, requestedDate?: string) {
     date,
     filePath: date,
     markdown: "内容 " + date,
+    preview: {
+      entries: [{ time: "11:30", domain: "work" as const, text: "内容 " + date, externalPaths: [] }],
+    },
     assetPaths: [],
     externalPaths: [],
   }));

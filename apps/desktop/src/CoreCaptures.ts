@@ -58,9 +58,8 @@ function decode(day: string, bytes: Buffer) {
   const entries = dayEntries(data, true);
   check(entries.length > 0 && unique(entries.map((e) => e.id)).length === entries.length, "速记条目不完整");
   return entries.map((entry) => {
-    const time = /^### (\d\d:\d\d)(?: · (个人|工作))?/.exec(entry.body);
-    check(time && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(time[1]), "速记时间有误");
-    const minute = day + "T" + time[1];
+    check(/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(entry.time), "速记时间有误");
+    const minute = day + "T" + entry.time;
     if (entry.at !== undefined) {
       check(
         entry.at.startsWith(minute + ":") &&
@@ -69,7 +68,7 @@ function decode(day: string, bytes: Buffer) {
       );
     }
     const when = new Date(entry.at ?? minute + ":00").toISOString();
-    const domain = time[2] === "个人" ? ("personal" as const) : ("work" as const);
+    const domain = entry.domain;
     const body = entry.body.split("\n").slice(1).join("\n");
     const { content, assets, missing } = captureBody(body, day);
     const gap =

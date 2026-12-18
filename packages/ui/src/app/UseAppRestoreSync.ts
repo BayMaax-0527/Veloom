@@ -1,5 +1,6 @@
 import type React from "react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { UseChatActionsParams } from "./UseChatActions.js";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type {
   AppPreferences,
   CanvasDraftRecord,
@@ -54,6 +55,63 @@ export function useDraftProviderDefaults(preferences: AppPreferences) {
     loadingConfig,
     setLoadingConfig,
   };
+}
+
+export function useSyncDraftProvider({
+  preferences,
+  activeSessionId,
+  input,
+  attachments,
+  quickInput,
+  quickAttachments,
+  quickSources,
+  setDraftProviderId,
+  setDraftModelId,
+  setDraftThoughtLevel,
+  setDraftModeId,
+}: UseChatActionsParams) {
+  // Keep the first empty composer in sync when onboarding changes the default.
+  // A provider refresh alone must not reset an intentional manual selection.
+  const defaultChoice = JSON.stringify([
+    preferences?.defaultProviderId,
+    preferences?.defaultModelId,
+    preferences?.defaultThoughtLevel,
+  ]);
+  const previousChoice = useRef(defaultChoice);
+  useLayoutEffect(() => {
+    if (previousChoice.current === defaultChoice) return;
+    previousChoice.current = defaultChoice;
+    const target = preferences.defaultProviderId;
+    if (
+      !target ||
+      activeSessionId ||
+      input ||
+      attachments.length ||
+      quickInput ||
+      quickAttachments.length ||
+      quickSources.length
+    )
+      return;
+    setDraftProviderId(target);
+    setDraftModelId(preferences.defaultModelId);
+    setDraftThoughtLevel(preferences.defaultThoughtLevel);
+    setDraftModeId(preferences.defaultModesByProvider?.[target] ?? null);
+  }, [
+    defaultChoice,
+    activeSessionId,
+    input,
+    attachments,
+    quickInput,
+    quickAttachments,
+    quickSources,
+    preferences,
+    setDraftProviderId,
+    setDraftModelId,
+    setDraftThoughtLevel,
+    setDraftModeId,
+  ]);
+
+  return { defaultChoice, previousChoice };
 }
 
 export function useWorkspaceSessionSync(

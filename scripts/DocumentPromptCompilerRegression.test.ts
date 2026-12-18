@@ -1,9 +1,18 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import {
+  readFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import test from "node:test";
 import {
+  assertMindMapBranches,
   compileFileAttachmentForPrompt,
   compileLoomNoteForPrompt,
   saveImageAssetToProject,
@@ -14,7 +23,12 @@ import {
   formatAttachmentKindLabel,
   isPreviewableAttachment,
 } from "../packages/shared/src/AttachmentTypes.js";
-import { parseMindMapJson, type MindMapDocument } from "../packages/shared/src/Mindmap.js";
+import { saveEditableText, readEditableText } from "../packages/shared/src/ProjectFiles.js";
+import {
+  createDefaultMindMap,
+  parseMindMapJson,
+  type MindMapDocument,
+} from "../packages/shared/src/Mindmap.js";
 import ExcelJS from "exceljs";
 import JSZip from "jszip";
 import { Document, Packer, Paragraph } from "docx";
@@ -245,6 +259,71 @@ test("compileFileAttachmentForPrompt compiles MindMap with local + base64 images
       !scoped.textRef.includes("- 外部未授权路径隔离测试"),
       "sibling branch nodes must not be serialized in scoped outline"
     );
+    assert.doesNotMatch(scoped.textRef, /外部未授权路径隔离测试|联动|面向投资人/);
+
+    const access = {
+      projectRoot: projectDir,
+      authorizedLocalPaths,
+      assertInsideProject: mockAssertInsideProject,
+    };
+    const ref = {
+      id: "branch",
+      kind: "file" as const,
+      name: "launch.vmap",
+      path: mapPath,
+      nodeIds: ["branch-a"],
+    };
+    await assertMindMapBranches([ref], access);
+    const replacement = createDefaultMindMap("已更新的导图");
+    replacement.nodes["n-1"].label = mapDoc.nodes["branch-a"].label;
+    replacement.nodes["n-2"].note = "仅内部 Q732-181";
+    replacement.frames = [{ id: "f2", name: "跨范围外框", ids: ["n-1", "n-2"] }];
+    await saveEditableText(
+      projectDir,
+      mapPath,
+      JSON.stringify(replacement),
+      (await readEditableText(mapPath)).revision
+    );
+    for (const nodeIds of [["branch-a"], ["branch-a", "n-1"], [], ["root"], ["toString"]]) {
+      const attachment = { ...ref, nodeIds };
+      await assert.rejects(assertMindMapBranches([attachment], access), /重新选择/);
+      await assert.rejects(compileFileAttachmentForPrompt({ ...access, attachment }), /重新选择/);
+    }
+    const selected = await compileFileAttachmentForPrompt({
+      ...access,
+      attachment: { ...ref, nodeIds: ["n-1"] },
+    });
+    assert.doesNotMatch(selected.textRef, /Q732-181|跨范围外框/);
+    const full = await compileFileAttachmentForPrompt({
+      ...access,
+      attachment: { ...ref, nodeIds: undefined },
+    });
+    assert.match(full.textRef, /Q732-181/);
+    const valid = JSON.stringify(replacement);
+    const bad = [
+      '{"note":"K107",',
+      JSON.stringify({ ...replacement, version: 2 }),
+      "{}",
+      "",
+      '{"rootId":"r","nodes":{"r":{"label":"x","children":["missing"]}}}',
+    ];
+    for (const [index, raw] of bad.entries()) {
+      const path = join(projectDir, `broken${index}.vmap`);
+      writeFileSync(path, raw);
+      const before = await readEditableText(path);
+      assert.throws(() => parseMindMapJson(raw), /原文件已保留/);
+      await assert.rejects(saveEditableText(projectDir, path, valid, before.revision), /原文件已保留/);
+      await assert.rejects(
+        compileFileAttachmentForPrompt({ ...access, attachment: { ...ref, path } }),
+        /原文件已保留/
+      );
+      assert.deepEqual(readFileSync(path), Buffer.from(raw));
+    }
+    await assert.rejects(
+      saveEditableText(projectDir, mapPath, bad[0], (await readEditableText(mapPath)).revision),
+      /原文件已保留/
+    );
+    assert.equal(readFileSync(mapPath, "utf8"), valid);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

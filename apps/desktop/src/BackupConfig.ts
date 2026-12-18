@@ -218,7 +218,7 @@ export function restoreConfig(
           ...profile,
           apiKey: old?.apiKey ?? "",
           headers,
-          ...(missing ? { credentialsUnavailable: true } : {}),
+          ...(missing ? { credentialsUnavailable: true, requiresKey, requiredHeaders } : {}),
         };
       }),
     };

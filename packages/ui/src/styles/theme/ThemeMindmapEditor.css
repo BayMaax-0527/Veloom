@@ -12,6 +12,14 @@
   overflow: hidden;
 }
 
+.mm-wrap.mm-unreadable {
+  justify-content: center;
+  align-items: center;
+  gap: 12px;
+  padding: 16px;
+  overflow-wrap: anywhere;
+}
+
 .mm-btn-group {
   display: inline-flex;
   align-items: center;

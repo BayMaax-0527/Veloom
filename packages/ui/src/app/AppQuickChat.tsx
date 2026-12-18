@@ -7,6 +7,7 @@ import type {
   ProviderInfo,
   SessionRecord,
 } from "../../../shared/src/Types.js";
+import { MindMapBranchLabel } from "../components/mindmap/MindMapBranchSelection.js";
 import { extractDroppedPayload } from "../components/ChatAttachments.js";
 import { QuickConversationOptions } from "../components/QuickConversationOptions.js";
 import { VeloomBrandMark } from "../components/VeloomBrandMark.js";
@@ -99,7 +100,11 @@ export function AppQuickChat(props: AppQuickChatProps) {
   const renderQuickSources = (compactBar = false) => {
     if (!quickSources.length) return null;
     return (
-      <div className={`vl-quick-sources${compactBar ? " is-bar" : ""}`} aria-label="本次询问的来源">
+      <div
+        className={`vl-quick-sources${compactBar ? " is-bar" : ""}`}
+        role="group"
+        aria-label="本次询问的来源"
+      >
         {quickSources.map((source) => {
           const isCreate = source.reference?.promptIntent === "create" && !source.text;
           const isTodo = source.kind === "todo";
@@ -110,13 +115,25 @@ export function AppQuickChat(props: AppQuickChatProps) {
             >
               {isCreate ? (
                 <div className="vl-quick-create-body">
-                  <div className="vl-quick-create-head" title={source.label}>
+                  <div
+                    className="vl-quick-create-head"
+                    title={source.reference?.nodeIds ? source.reference.name : source.label}
+                  >
                     <Wand2 size={13} />
-                    <span className="vl-quick-create-title">{source.label}</span>
+                    <span className="vl-quick-create-title">
+                      {source.reference?.nodeIds ? source.reference.name : source.label}
+                    </span>
                     <span className="vl-quick-create-tag">创作素材</span>
                   </div>
                   <div className="vl-quick-create-hint">
-                    自动编译正文、文内图片与挂载附件；直接输入想生成的目标产物即可
+                    {source.reference?.nodeIds ? (
+                      <MindMapBranchLabel
+                        reference={source.reference}
+                        label={`所选分支（${source.reference.nodeIds.length} 节点）· 含分支内图片与附件`}
+                      />
+                    ) : (
+                      "自动编译正文、文内图片与挂载附件；直接输入想生成的目标产物即可"
+                    )}
                   </div>
                 </div>
               ) : (

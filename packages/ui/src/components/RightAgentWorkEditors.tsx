@@ -6,7 +6,7 @@ import type {
   LiteWorkView,
 } from "@veloom/shared/LoomLite";
 import { Clock3 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { AgentController } from "../app/UseProactiveAgent.js";
 import { Button } from "../primitives/Button.js";
 import {
@@ -64,12 +64,68 @@ export function computeRelativePresetAt(preset: QuickPresetId, baseMs = Date.now
   return d.getTime();
 }
 
-export const TIME_PRESETS: ReadonlyArray<{ id: QuickPresetId; label: string }> = [
-  { id: "today_evening", label: "今天 18:00" },
-  { id: "tomorrow_morning", label: "明天 09:30" },
-  { id: "friday_evening", label: "周五 18:00" },
-  { id: "next_monday", label: "下周一 09:30" },
-];
+const presetIds: QuickPresetId[] = ["today_evening", "tomorrow_morning", "friday_evening", "next_monday"];
+
+export function duePresets(now: number) {
+  const midnight = new Date(now);
+  midnight.setHours(24, 0, 0, 0);
+  const dayAfter = new Date(midnight);
+  dayAfter.setDate(midnight.getDate() + 1);
+  const seen = new Set<number>();
+  return presetIds.flatMap((id) => {
+    const at = computeRelativePresetAt(id, now);
+    if (seen.has(at)) return [];
+    seen.add(at);
+    const date = new Date(at);
+    const day =
+      at < +midnight
+        ? "今天"
+        : at < +dayAfter
+          ? "明天"
+          : (id === "friday_evening" ? "周五" : "周一") + " " + (date.getMonth() + 1) + "/" + date.getDate();
+    return [{ id, at, label: day + " " + localInput(at).slice(-5) }];
+  });
+}
+
+export function DuePresetButtons({
+  disabled,
+  onSelect,
+}: {
+  disabled?: boolean;
+  onSelect: (at: number) => void;
+}) {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const refresh = () => setNow(Date.now());
+    const boundary = new Date(now);
+    boundary.setHours(boundary.getHours() < 18 ? 18 : 24, 0, 0, 0);
+    const timer = window.setTimeout(refresh, Math.max(1, +boundary - Date.now() + 1));
+    window.addEventListener("focus", refresh);
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("focus", refresh);
+      document.removeEventListener("visibilitychange", refresh);
+    };
+  }, [now]);
+  return duePresets(now).map(({ id, at, label }) => (
+    <button
+      key={id}
+      type="button"
+      className={styles.presetChip}
+      disabled={disabled}
+      onClick={() => {
+        const current = Date.now();
+        // After sleep never apply a different day than the one still on screen.
+        if (computeRelativePresetAt(id, current) !== at) return setNow(current);
+        onSelect(at);
+      }}
+    >
+      <Clock3 size={12} />
+      {label}
+    </button>
+  ));
+}
 
 export type WorkProduct = LiteReplyDraft | LiteFilePlan;
 export type WorkProductEdit = { cardId: string; product: WorkProduct };
@@ -215,17 +271,7 @@ export function InlineWorkEditor({
         />
       </label>
       <div className={styles.presetRow} role="group" aria-label="快捷截止时间">
-        {TIME_PRESETS.map((preset) => (
-          <button
-            key={preset.id}
-            type="button"
-            className={styles.presetChip}
-            onClick={() => setWhen(localInput(computeRelativePresetAt(preset.id)))}
-          >
-            <Clock3 size={12} />
-            {preset.label}
-          </button>
-        ))}
+        <DuePresetButtons disabled={saving} onSelect={(at) => setWhen(localInput(at))} />
         {when && (
           <button type="button" className={styles.presetChip} onClick={() => setWhen("")}>
             清除截止期

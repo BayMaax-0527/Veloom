@@ -1,3 +1,10 @@
+import { insertWelcomePrompt } from "../components/ChatWelcomeLaunchpadModel.js";
+import {
+  movedAttachment,
+  movedPrompt,
+  useProjectPathChange,
+  type ProjectPathChange,
+} from "./ProjectPathChanges.js";
 import {
   useCallback,
   useEffect,
@@ -19,22 +26,35 @@ import { addReference, syncMatterReferences, type QuickSourceItem } from "./AppT
 import type { UseChatActionsParams } from "./UseChatActions.js";
 
 type Selection = { id: string; index: number; grant: symbol } & Pick<PromptAttachment, "brief" | "library">;
-type MatterSelection = { items: Selection[]; suggestion?: string };
-type Draft<T> = { ordinary: T[]; selections: Map<string, MatterSelection> };
+type Draft<T> = { ordinary: T[]; items: Selection[]; suggestion?: string };
+type OnDraftMoved = (scope: string, change: ProjectPathChange) => void;
 export type SetChatAttachments = (change: SetStateAction<PromptAttachment[]>, suggestion?: string) => void;
 type Projection<T> = {
   isMatter: (item: T) => boolean;
   reference: (item: T) => PromptAttachment | undefined;
   display: (item: PromptAttachment) => T;
+  replace: (item: T, reference: PromptAttachment, change?: ProjectPathChange) => T;
 };
 const attachment: Projection<PromptAttachment> = {
   isMatter: (item) => item.kind === "loom_note",
   reference: (item) => item,
   display: (item) => item,
+  replace: (_, reference) => reference,
 };
 const quickSource: Projection<QuickSourceItem> = {
   isMatter: (item) => item.kind === "loom" || item.reference?.kind === "loom_note",
   reference: (item) => item.reference,
+  replace: (item, reference, change) => ({
+    ...item,
+    reference,
+    text: change ? movedPrompt(item.text, change) : item.text,
+    label:
+      item.label === item.reference?.relativePath
+        ? (reference.relativePath ?? item.label)
+        : item.label === item.reference?.name
+          ? reference.name
+          : item.label,
+  }),
   // No cached source text in quickPrompt(). The desktop resolves the user's selection at send time.
   display: (reference) => ({ kind: "loom", label: reference.name, text: "", reference }),
 };
@@ -117,13 +137,13 @@ function authorizedSelection(items: Selection[], access: MatterAccess) {
 }
 
 function materialize<T>(
-  draft: Draft<T>,
-  scope: string,
+  draft: Draft<T> | undefined,
   documents: readonly CoreDocument[],
   projection: Projection<T>,
   access: MatterAccess
 ) {
-  const selected = draft.selections.get(scope)?.items;
+  if (!draft) return [];
+  const selected = draft.items;
   if (!selected?.length) return draft.ordinary;
   const items = [...draft.ordinary];
   for (const { id, index, brief, library } of authorizedSelection(selected, access)) {
@@ -140,18 +160,20 @@ function materialize<T>(
   return items;
 }
 
-/** Ordinary files keep their existing project cache. Matter drafts live only in memory as ordered
- * IDs with optional generic instructions, separately for each project/session pair. */
+/** Keep the composer together by project/session. Only ephemeral IDs are retained for matters. */
 function useScopedDraft<T>(
   scope: string,
   documents: readonly CoreDocument[],
   projection: Projection<T>,
-  access: MatterAccess
+  access: MatterAccess,
+  projectRoot?: string,
+  onDraftMoved?: OnDraftMoved
 ) {
-  const [draft, setDraft] = useState<Draft<T>>(() => ({ ordinary: [], selections: new Map() }));
+  const [drafts, setDrafts] = useState(() => new Map<string, Draft<T>>());
+  const draft = drafts.get(scope);
   const visible = useMemo(
-    () => materialize(draft, scope, documents, projection, access),
-    [draft, scope, documents, projection, access]
+    () => materialize(draft, documents, projection, access),
+    [draft, documents, projection, access]
   );
   const active = useRef({ scope, documents, draft, visible });
   useLayoutEffect(() => {
@@ -160,40 +182,104 @@ function useScopedDraft<T>(
 
   useLayoutEffect(() => {
     // Revocation also forgets the selection in inactive drafts. Reauthorizing cannot resurrect it.
-    setDraft((prev) => {
-      let selections = prev.selections;
-      for (const [owner, selection] of prev.selections) {
-        const valid = authorizedSelection(selection.items, access);
-        if (valid.length === selection.items.length) continue;
-        if (selections === prev.selections) selections = new Map(selections);
-        if (valid.length)
-          selections.set(owner, {
+    setDrafts((prev) => {
+      let next = prev;
+      for (const [owner, stored] of prev) {
+        const valid = authorizedSelection(stored.items, access);
+        if (valid.length === stored.items.length) continue;
+        if (next === prev) next = new Map(prev);
+        if (!valid.length && !stored.ordinary.length) next.delete(owner);
+        else
+          next.set(owner, {
+            ...stored,
             items: valid,
-            suggestion: selection.items.some((i) => i.brief) ? undefined : selection.suggestion,
+            suggestion: !valid.length || stored.items.some((i) => i.brief) ? undefined : stored.suggestion,
           });
-        else selections.delete(owner);
       }
-      return selections === prev.selections ? prev : { ...prev, selections };
+      return next;
     });
   }, [access]);
+
+  useProjectPathChange((change) => {
+    if (projectRoot !== change.root) return;
+    const affected = (entry: Draft<T>) =>
+      entry.ordinary.some((item) => {
+        const ref = projection.reference(item);
+        return ref && movedAttachment(ref, change) !== ref;
+      });
+    if (onDraftMoved)
+      for (const [owner, stored] of drafts) {
+        if (affected(stored)) onDraftMoved(owner, change);
+      }
+    setDrafts((prev) => {
+      const next = new Map(prev);
+      for (const [owner, stored] of prev) {
+        if (!affected(stored)) continue;
+        const ordinary = stored.ordinary.map((item) => {
+          const ref = projection.reference(item);
+          if (!ref) return item;
+          const moved = movedAttachment(ref, change);
+          return moved === ref ? item : projection.replace(item, moved, change);
+        });
+        next.set(owner, { ...stored, ordinary });
+      }
+      return next;
+    });
+  });
+
+  const inspecting = useRef(new WeakSet<PromptAttachment>());
+  // Bind an attachment once. A late response can only update that exact draft item, even
+  // if the user switches sessions, removes the file or explicitly selects it again.
+  useLayoutEffect(() => {
+    if (!projectRoot || !draft) return;
+    for (const item of draft.ordinary) {
+      const ref = projection.reference(item);
+      if (!ref?.path || ref.fileIdentity !== "pending" || inspecting.current.has(ref)) continue;
+      inspecting.current.add(ref);
+      void window.veloom.files
+        .inspectProjectFile(ref.path, projectRoot)
+        .catch(() => "missing")
+        .then((fileIdentity) => {
+          inspecting.current.delete(ref);
+          setDrafts((prev) => {
+            const stored = prev.get(scope);
+            if (!stored?.ordinary.includes(item)) return prev;
+            const ordinary = stored.ordinary.map((old) =>
+              old === item ? projection.replace(old, { ...ref, fileIdentity }) : old
+            );
+            return new Map(prev).set(scope, { ...stored, ordinary });
+          });
+        });
+    }
+  }, [draft, projectRoot, projection, scope]);
+
+  const forget = useCallback((projectId: string) => {
+    setDrafts((prev) => new Map([...prev].filter(([key]) => JSON.parse(key)[0] !== projectId)));
+  }, []);
 
   const update = useCallback(
     (change: SetStateAction<T[]>, suggestion?: string) => {
       const context = active.current;
       if (context.scope !== scope) return;
-      setDraft((prev) => {
+      setDrafts((drafts) => {
+        const prev = drafts.get(scope);
         const previous =
-          context.draft === prev
-            ? context.visible
-            : materialize(prev, scope, context.documents, projection, access);
+          context.draft === prev ? context.visible : materialize(prev, context.documents, projection, access);
         const next = typeof change === "function" ? change(previous) : change;
-        if (next === previous) return prev;
+        if (next === previous) return drafts;
         const ordinary: T[] = [];
         const selected: Selection[] = [];
         const ids = new Set<string>();
         next.forEach((item) => {
           if (!projection.isMatter(item)) {
-            ordinary.push(item);
+            const ref = projection.reference(item);
+            const pin =
+              projectRoot &&
+              ref?.kind === "file" &&
+              !ref.isExternal &&
+              ref.path?.startsWith(projectRoot.replace(/\/+$/, "") + "/") &&
+              ref.fileIdentity === undefined;
+            ordinary.push(pin ? projection.replace(item, { ...ref, fileIdentity: "pending" }) : item);
             return;
           }
           const ref = projection.reference(item);
@@ -214,42 +300,42 @@ function useScopedDraft<T>(
             });
           }
         });
-        const selections = new Map(prev.selections);
-        selections.delete(scope);
-        if (selected.length) {
-          // Extending a selection must not refill a suggestion that the user already cleared.
-          const prior = prev.selections.get(scope);
-          const retained =
-            prior?.items.some((item) => ids.has(matterSelectionKey(item))) &&
-            (!prior.items.some((item) => item.brief) || selected.some((item) => item.brief));
-          selections.set(scope, { items: selected, suggestion: retained ? prior?.suggestion : suggestion });
-        }
-        // Match the existing text draft limit. Never persist selections in localStorage.
-        if (selections.size > 40) selections.delete(selections.keys().next().value!);
-        return { ordinary, selections };
+        const retained =
+          prev?.items.some((item) => ids.has(matterSelectionKey(item))) &&
+          (!prev.items.some((item) => item.brief) || selected.some((item) => item.brief));
+        const result = new Map(drafts);
+        result.delete(scope);
+        if (ordinary.length || selected.length)
+          result.set(scope, {
+            ordinary,
+            items: selected,
+            suggestion: selected.length ? (retained ? prev?.suggestion : suggestion) : undefined,
+          });
+        if (result.size > 40) result.delete(result.keys().next().value!);
+        return result;
       });
     },
-    [scope, projection, access]
+    [scope, projection, access, projectRoot]
   );
-  const suggestion = visible.some(projection.isMatter) ? draft.selections.get(scope)?.suggestion : undefined;
+  const suggestion = visible.some(projection.isMatter) ? draft?.suggestion : undefined;
   const dismiss = useCallback(() => {
     if (active.current.scope !== scope) return;
-    setDraft((prev) => {
-      const selection = prev.selections.get(scope);
+    setDrafts((prev) => {
+      const selection = prev.get(scope);
       if (!selection?.suggestion) return prev;
-      const selections = new Map(prev.selections);
-      selections.set(scope, { items: selection.items });
-      return { ...prev, selections };
+      return new Map(prev).set(scope, { ...selection, suggestion: undefined });
     });
   }, [scope]);
-  return [visible, update, suggestion, dismiss] as const;
+  return [visible, update, suggestion, dismiss, forget] as const;
 }
 
 const empty: CoreDocument[] = [];
 export function useMatterDrafts(
   projectId: string | null,
   sessionId: string | null,
-  snapshot: CoreState | null
+  snapshot: CoreState | null,
+  projectRoot?: string,
+  onDraftMoved?: OnDraftMoved
 ) {
   const scope = JSON.stringify([projectId, sessionId]);
   const revision =
@@ -264,20 +350,34 @@ export function useMatterDrafts(
     return [...chatContexts(snapshot, library), ...library];
   }, [snapshot, revision]);
   const access = useMatterAccess(documents, revision, snapshot?.options.chatInstances, snapshot?.brief);
-  const [attachments, setAttachments, suggestion, dismiss] = useScopedDraft(
+  const [attachments, setAttachments, suggestion, dismiss, forget] = useScopedDraft(
     scope,
     documents,
     attachment,
-    access
+    access,
+    projectRoot,
+    onDraftMoved
   );
-  const [quickAttachments, setQuickAttachments, quickSuggestion, dismissQuick] = useScopedDraft(
+  const [quickAttachments, setQuickAttachments, quickSuggestion, dismissQuick, forgetQuick] = useScopedDraft(
     scope,
     documents,
     attachment,
-    access
+    access,
+    projectRoot
   );
-  const [quickSources, setQuickSources] = useScopedDraft(scope, documents, quickSource, access);
+  const [quickSources, setQuickSources, , , forgetSources] = useScopedDraft(
+    scope,
+    documents,
+    quickSource,
+    access,
+    projectRoot
+  );
   return {
+    forgetProjectDrafts(projectId: string) {
+      forget(projectId);
+      forgetQuick(projectId);
+      forgetSources(projectId);
+    },
     access,
     attachments,
     setAttachments,
@@ -290,6 +390,51 @@ export function useMatterDrafts(
     quickSources,
     setQuickSources,
   };
+}
+
+export function useChatInputBindings({
+  input,
+  setInput,
+  setAttachments,
+  activeSessionId,
+  activeSessionRef,
+  activeProjectId,
+  displayedProjectId,
+  suggestion,
+  dismiss,
+  matterSuggestion,
+}: Pick<
+  UseChatActionsParams,
+  | "input"
+  | "setInput"
+  | "setAttachments"
+  | "activeSessionId"
+  | "activeSessionRef"
+  | "activeProjectId"
+  | "displayedProjectId"
+  | "matterSuggestion"
+> & { suggestion?: string; dismiss: () => void }) {
+  const editInput = useCallback<typeof setInput>(
+    (change) => {
+      if (activeSessionRef.current !== activeSessionId || displayedProjectId.current !== activeProjectId)
+        return;
+      if (suggestion) dismiss();
+      setInput((prev) => (typeof change === "function" ? change(prev || matterSuggestion || "") : change));
+    },
+    [activeSessionId, activeProjectId, displayedProjectId, matterSuggestion, suggestion, dismiss, setInput]
+  );
+  const insertChatPrompt = useCallback(
+    (prompt: string, note?: PromptAttachment) => {
+      if (note?.kind === "schedule_run") {
+        setAttachments((prev) => addReference(prev, note));
+        if (!input.trim()) editInput(prompt);
+      } else if (note) setAttachments((prev) => addReference(prev, note), input ? undefined : prompt);
+      else editInput(insertWelcomePrompt(input, prompt));
+    },
+    [input, editInput, setAttachments]
+  );
+
+  return { editInput, insertChatPrompt };
 }
 
 type RejectedDraft = {
@@ -333,7 +478,11 @@ export function useRejectedChatDraft(params: UseChatActionsParams) {
       const restore = failed.inline ? restoreQuickText : restoreText;
       const files = failed.attachments.filter((a) => a.kind !== "loom_note");
       const { expected } = failed;
-      if ((same && occupied) || !restore(failed, failed.text)) {
+      if (
+        (!same && (files.length || failed.sources.some((source) => !quickSource.isMatter(source)))) ||
+        (same && occupied) ||
+        !restore(failed, failed.text)
+      ) {
         retainUnsent(failed, failed.text, files, Boolean(expected));
         continue;
       }

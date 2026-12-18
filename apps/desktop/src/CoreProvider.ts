@@ -12,6 +12,7 @@ type Preferences = Pick<
   | "defaultProviderId"
   | "defaultModelId"
   | "defaultThoughtLevel"
+  | "loomBackgroundDeferred"
   | "loomBackgroundProviderId"
   | "loomBackgroundModelId"
 > & {
@@ -129,6 +130,13 @@ export function coreProvider(
   profiles: readonly ApiProviderProfile[],
   acpProviders?: readonly ProviderInfo[]
 ): CorePlan {
+  if (prefs.loomBackgroundDeferred && !prefs.loomBackgroundProviderId) {
+    return {
+      ...route(prefs, profiles, ""),
+      provider: null,
+      unavailable: "已暂停模型整理，请在「设置 → Velo」选择整理模型。",
+    };
+  }
   const autoFallback =
     prefs.defaultProviderId === undefined
       ? profiles.find((p) => p.enabled && !p.credentialsUnavailable)

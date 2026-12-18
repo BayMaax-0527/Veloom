@@ -72,7 +72,7 @@ export function managedAsset(date: string, bytes: Buffer, extension: string): st
 
 // The first format has minute precision only. Keep matching it for backups and merged day files.
 const entryHeading =
-  /^### \d{2}:\d{2}(?: · (?:工作|个人))? <!-- (cap_[a-f0-9]{12}) -->(?: <!-- at=([^\r\n]*?) -->)?[ \t]*\r?$/gm;
+  /^### (\d{2}:\d{2})(?: · (工作|个人))? <!-- (cap_[a-f0-9]{12}) -->(?: <!-- at=([^\r\n]*?) -->)?[ \t]*\r?$/gm;
 
 // A damaged closing comment is still a record boundary. Never append the following
 // personal text to a preceding work entry. Escape pasted examples of either form.
@@ -87,14 +87,16 @@ export function escapeCaptureHeadings(text: string) {
 export function dayEntries(
   markdown: string,
   strict = false
-): Array<{ id: string; at?: string; body: string }> {
+): Array<{ id: string; at?: string; body: string; time: string; domain: "personal" | "work" }> {
   const heads = [...markdown.matchAll(entryHeading)];
   if (strict && [...markdown.matchAll(candidateHeading)].length !== heads.length) {
     throw new Error("收集记录分隔不完整，暂不合并或归纳当日内容");
   }
   return heads.map((head, index) => ({
-    id: head[1],
-    at: head[2],
+    id: head[3],
+    at: head[4],
+    time: head[1],
+    domain: head[2] === "个人" ? "personal" : "work",
     body: markdown.slice(head.index!, heads[index + 1]?.index ?? markdown.length),
   }));
 }

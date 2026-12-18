@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
+import { apiCredentialIssue } from "../../shared/src/CoreTypes.js";
 import { normalizeVeloAppearance } from "@veloom/shared";
 import { writeStateJson } from "../../shared/src/StateFiles.js";
 import type {
@@ -258,7 +259,17 @@ export function decodeApiProfile(profile: ApiProviderProfile, codec?: SecretCode
     profile.credentialsUnavailable ||
     (profile.apiKey && !apiKey) ||
     Object.entries(profile.headers ?? {}).some(([key, v]) => Boolean(v) && !headers?.[key]);
-  return { ...profile, apiKey, headers, ...(missing ? { credentialsUnavailable: true } : {}) };
+  if (!missing) return { ...profile, apiKey, headers };
+  return {
+    ...profile,
+    apiKey,
+    headers,
+    credentialsUnavailable: true,
+    ...(profile.apiKey && !apiKey ? { requiresKey: true } : {}),
+    ...(!profile.requiredHeaders && headers
+      ? { requiredHeaders: Object.keys(headers).filter((key) => !headers[key]) }
+      : {}),
+  };
 }
 
 export async function readApiProfilesOp(
@@ -278,6 +289,10 @@ export async function readApiProfilesOp(
         baseUrl: String(p.baseUrl ?? "").trim(),
         apiKey: String(p.apiKey ?? ""),
         ...(p.credentialsUnavailable === true ? { credentialsUnavailable: true } : {}),
+        ...(typeof p.requiresKey === "boolean" ? { requiresKey: p.requiresKey } : {}),
+        ...(Array.isArray(p.requiredHeaders)
+          ? { requiredHeaders: p.requiredHeaders.filter((key) => typeof key === "string") }
+          : {}),
         defaultModel: String(p.defaultModel ?? "").trim(),
         models: Array.isArray(p.models) ? p.models.map((m) => String(m).trim()).filter(Boolean) : [],
         thoughtLevels: Array.isArray(p.thoughtLevels)
@@ -337,6 +352,8 @@ export function upsertApiProfileOp(
     const list = await readApiProfilesOp(apiProvidersPath, secretCodec, true);
     const idx = list.findIndex((p) => p.id === cleanId);
     if (idx >= 0) {
+      const issue = apiCredentialIssue(decodeApiProfile(list[idx], secretCodec), normalized);
+      if (issue) throw new Error(issue);
       list[idx] = normalized;
     } else {
       list.push(normalized);

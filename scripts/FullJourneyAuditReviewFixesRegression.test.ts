@@ -1,3 +1,4 @@
+import { scheduledCalendarFixture } from "./ScheduledCalendarFixture.js";
 import assert from "node:assert/strict";
 import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -203,16 +204,25 @@ test("P0-9, P0-10 & P0-11: glossary filters non-current/localReadingOnly docs, c
     const db = new VeloomDatabase(join(dir, "veloom.sqlite"));
     try {
       const proj = db.upsertProject("工作空间", dir);
+      const icsPath = join(dir, "cal.ics");
+      const { host, permissions } = scheduledCalendarFixture(db, proj.id, {
+        id: "c1",
+        name: "工作日历",
+        sourceKind: "ics_file",
+        location: icsPath,
+        enabled: true,
+        domainScope: "work",
+      });
       const task = db.upsertScheduledTask({
         projectId: proj.id,
         name: "晨间简报",
+        permissions,
         cron: "0 9 * * *",
         enabled: true,
         providerId: "api:p1",
         prompt: "整理今日日程与晨间简报",
       });
       const run = db.createTaskRun(task, null, null)!;
-      const icsPath = join(dir, "cal.ics");
       await writeFile(
         icsPath,
         [
@@ -238,18 +248,7 @@ test("P0-9, P0-10 & P0-11: glossary filters non-current/localReadingOnly docs, c
           signal: new AbortController().signal,
           emit: () => {},
         },
-        {
-          calendarFeeds: [
-            {
-              id: "c1",
-              name: "工作日历",
-              sourceKind: "ics_file",
-              location: icsPath,
-              enabled: true,
-              domainScope: "work",
-            },
-          ],
-        }
+        host
       );
       assert.match(built.prompt, /<untrusted_calendar_data>/);
       assert.doesNotMatch(built.prompt, /alice@secret\.corp/);

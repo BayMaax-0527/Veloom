@@ -157,10 +157,22 @@ function sanitizeRefs(raw: unknown): MindMapRef[] | undefined {
   return out.length > 0 ? out : undefined;
 }
 
+export const MIND_MAP_READ_ERROR = "导图未完整读取，原文件已保留";
+export const MIND_MAP_BRANCH_ERROR = "分支已删除或失效，请重新选择";
+
+export function validMindMapBranch(doc: MindMapDocument, ids: string[]): boolean {
+  return (
+    Array.isArray(ids) &&
+    ids.length > 0 &&
+    ids.every((id) => typeof id === "string" && id !== doc.rootId && Object.hasOwn(doc.nodes, id))
+  );
+}
+
 export function parseMindMapJson(raw: string, fallbackTitle = "思维导图"): MindMapDocument {
   try {
     const parsed = JSON.parse(raw) as Record<string, unknown>;
-    if (!parsed || typeof parsed !== "object") return createDefaultMindMap(fallbackTitle);
+    if (!parsed || typeof parsed !== "object" || (parsed.version !== undefined && parsed.version !== 1))
+      throw new Error();
 
     const layout = normalizeLayout(parsed.layout);
     const edgeStyle = normalizeEdgeStyle(parsed.edgeStyle ?? parsed.stroke);
@@ -168,15 +180,16 @@ export function parseMindMapJson(raw: string, fallbackTitle = "思维导图"): M
     const updatedAt = typeof parsed.updatedAt === "string" ? parsed.updatedAt : new Date().toISOString();
 
     let rootId = "";
-    const nodes: Record<string, MindMapNode> = {};
+    const nodes: Record<string, MindMapNode> = Object.create(null);
 
     // Support evercalc-next array format: { nodes: [{ id, parent, text, ... }] }
     if (Array.isArray(parsed.nodes) && parsed.nodes.length > 0) {
       const list = parsed.nodes as Array<Record<string, unknown>>;
       for (const item of list) {
-        if (!item || typeof item.id !== "string") continue;
+        if (!item || typeof item.id !== "string" || !item.id || nodes[item.id]) throw new Error();
         const legacyData =
           item.data && typeof item.data === "object" ? (item.data as Record<string, unknown>) : {};
+        if (typeof (item.text ?? item.label ?? legacyData.label) !== "string") throw new Error();
         const note = item.note ?? legacyData.note;
         const label = String(item.text ?? item.label ?? legacyData.label ?? "未命名主题").slice(
           0,
@@ -223,7 +236,16 @@ export function parseMindMapJson(raw: string, fallbackTitle = "思维导图"): M
       rootId = parsed.rootId;
       const rawMap = parsed.nodes as Record<string, Record<string, unknown>>;
       for (const [id, item] of Object.entries(rawMap)) {
-        if (!item || typeof item !== "object") continue;
+        if (
+          !id ||
+          !item ||
+          typeof item !== "object" ||
+          Array.isArray(item) ||
+          (item.id !== undefined && item.id !== id) ||
+          typeof (item.label ?? item.text) !== "string" ||
+          (item.children !== undefined && !Array.isArray(item.children))
+        )
+          throw new Error();
         const label = String(item.label ?? item.text ?? "未命名主题").slice(0, MINDMAP_MAX_TEXT_LENGTH);
         const refs = sanitizeRefs(item.refs);
         // Migrate legacy first file/url ref cleanly if url/filePath absent
@@ -250,13 +272,23 @@ export function parseMindMapJson(raw: string, fallbackTitle = "思维导图"): M
               : undefined,
         };
       }
-      // Clean dangling child references
-      for (const node of Object.values(nodes)) {
-        node.children = node.children.filter((cid) => Boolean(nodes[cid]) && cid !== node.id);
-      }
     }
 
     if (rootId && nodes[rootId]) {
+      // Only a complete tree may be edited or used to determine branch boundaries.
+      const seen = new Set<string>();
+      const queue = [rootId];
+      if (nodes[rootId].parentId !== null) throw new Error();
+      while (queue.length) {
+        const id = queue.pop()!;
+        if (seen.has(id)) throw new Error();
+        seen.add(id);
+        for (const child of nodes[id].children) {
+          if (nodes[child]?.parentId !== id) throw new Error();
+          queue.push(child);
+        }
+      }
+      if (seen.size !== Object.keys(nodes).length) throw new Error();
       const links: MindMapLink[] = Array.isArray(parsed.links)
         ? (parsed.links as Array<Record<string, unknown>>)
             .filter(
@@ -309,9 +341,9 @@ export function parseMindMapJson(raw: string, fallbackTitle = "思维导图"): M
       };
     }
   } catch {
-    // fallback to default mindmap if invalid JSON
+    // Never substitute an editable example for an existing document.
   }
-  return createDefaultMindMap(fallbackTitle);
+  throw new Error(MIND_MAP_READ_ERROR);
 }
 
 export function reviseMindMapText(node: MindMapNode, nextText: string): MindMapNode {
@@ -385,7 +417,10 @@ export function serializeMindMapToPlaybook(
   const includeImageData = Boolean(opts.includeImageData);
   const root = doc.nodes[doc.rootId];
   if (!root) return "";
-  const lines: string[] = [`# ${root.label}`, ""];
+  const startList = typeof startNodeIdOrIds === "string" ? [startNodeIdOrIds] : startNodeIdOrIds;
+  if (startList && (!startList.length || startList.some((id) => !Object.hasOwn(doc.nodes, id)))) return "";
+  const isScoped = startList && !startList.includes(doc.rootId);
+  const lines: string[] = isScoped ? [] : [`# ${root.label}`, ""];
   const visited = new Set<string>();
 
   function visit(nodeId: string, depth: number) {
@@ -426,13 +461,6 @@ export function serializeMindMapToPlaybook(
     }
   }
 
-  const startList = Array.isArray(startNodeIdOrIds)
-    ? startNodeIdOrIds.filter((id) => Boolean(doc.nodes[id]))
-    : startNodeIdOrIds && doc.nodes[startNodeIdOrIds]
-      ? [startNodeIdOrIds]
-      : [];
-  const isScoped = startList.length > 0 && !startList.includes(doc.rootId);
-
   if (isScoped) {
     const startSet = new Set(startList);
     for (const id of startList) {
@@ -458,7 +486,7 @@ export function serializeMindMapToPlaybook(
   }
 
   const visibleLinks = isScoped
-    ? doc.links.filter((l) => visited.has(l.from) || visited.has(l.to))
+    ? doc.links.filter((l) => visited.has(l.from) && visited.has(l.to))
     : doc.links;
   if (visibleLinks.length > 0) {
     lines.push("", "## 跨节点连接", "");
@@ -469,7 +497,9 @@ export function serializeMindMapToPlaybook(
     }
   }
 
-  const visibleFrames = isScoped ? doc.frames.filter((f) => f.ids.some((id) => visited.has(id))) : doc.frames;
+  const visibleFrames = isScoped
+    ? doc.frames.filter((f) => f.ids.every((id) => visited.has(id)))
+    : doc.frames;
   if (visibleFrames.length > 0) {
     lines.push("", "## 外框分组", "");
     for (const f of visibleFrames) {

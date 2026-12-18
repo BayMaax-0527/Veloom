@@ -21,7 +21,7 @@ interface Props {
 }
 
 type Snapshot = { source: ProviderInfo; config: ProviderConfigState | null };
-function useProviderOptions(provider?: ProviderInfo) {
+export function useProviderOptions(provider?: ProviderInfo) {
   const [options, setOptions] = useState<Snapshot>();
   useEffect(() => {
     if (!provider?.ready) {
@@ -46,6 +46,8 @@ function useProviderOptions(provider?: ProviderInfo) {
   return provider?.ready && options?.source === provider ? options : undefined;
 }
 
+export const DEFER_ORGANIZING = ":defer:";
+
 export function modelChoice(
   route: Route,
   field: "provider" | "model" | "thought",
@@ -55,7 +57,8 @@ export function modelChoice(
   if (route === "organize") {
     if (field === "provider")
       return {
-        loomBackgroundProviderId: value,
+        loomBackgroundDeferred: value === DEFER_ORGANIZING,
+        loomBackgroundProviderId: value === DEFER_ORGANIZING ? null : value,
         loomBackgroundModelId: null,
         loomBackgroundThoughtLevel: null,
       };
@@ -86,6 +89,7 @@ function RoutePicker({
 }) {
   const light = route === "screen";
   const provider = (light ? preferences.loomLightProviderId : preferences.loomBackgroundProviderId) || "";
+  const deferred = !light && !provider && preferences.loomBackgroundDeferred;
   const model = (light ? preferences.loomLightModelId : preferences.loomBackgroundModelId) || "";
   const thought = (light ? preferences.loomLightThoughtLevel : preferences.loomBackgroundThoughtLevel) || "";
   const prefix = light ? "脉络初筛" : "后台脉络整理";
@@ -116,7 +120,7 @@ function RoutePicker({
         <p>
           {light ? "从大量材料中提取事实，建议选用成本较低的模型。" : "关联不同来源的信息，推理并起草回复。"}
         </p>
-        {effective?.enabled && id && !unavailable && (
+        {!deferred && effective?.enabled && id && !unavailable && (
           <p>
             {effective.unavailable ? "当前配置" : "当前使用"} · {summary}
           </p>
@@ -126,7 +130,8 @@ function RoutePicker({
             所选引擎不可用，不会自动换用其他模型。
           </p>
         )}
-        {!light && !provider && !preferences.defaultProviderId && !id && (
+        {deferred && <p role="status">已暂停依赖模型的整理，请先选择引擎。</p>}
+        {!deferred && !light && !provider && !preferences.defaultProviderId && !id && (
           <p role="status">请直接选择整理引擎，或先在「对话与输入」指定默认引擎。</p>
         )}
         {independent && effective?.enabled && !id && !unavailable && <p>暂无来源使用此初筛设置。</p>}
@@ -137,19 +142,26 @@ function RoutePicker({
           className="text-input vl-settings-select"
           aria-label={prefix + "引擎"}
           disabled={saving}
-          value={provider}
+          value={deferred ? DEFER_ORGANIZING : provider}
           onChange={(e) => void change("provider", e.target.value)}
         >
           <option value="">{inheritedOptionLabel}</option>
+          {!light && <option value={DEFER_ORGANIZING}>稍后配置 · 暂停整理</option>}
           {provider && !current && (
             <option value={provider} disabled>
               {provider} · 不可用
             </option>
           )}
           {providers.map((p) => (
-            <option key={p.id} value={p.id}>
+            <option key={p.id} value={p.id} disabled={p.credentialsUnavailable}>
               {p.label}（{p.kind === "api" ? "直连 API" : p.vendor}）
-              {p.authStatus === "needs_login" ? " · 待登录" : !p.ready ? " · 未就绪" : ""}
+              {p.credentialsUnavailable
+                ? " · 待补密钥"
+                : p.authStatus === "needs_login"
+                  ? " · 待登录"
+                  : !p.ready
+                    ? " · 未就绪"
+                    : ""}
             </option>
           ))}
         </select>
@@ -202,9 +214,9 @@ function RoutePicker({
 
 export function CoreSettingsModels(props: Props) {
   const { providers, preferences } = props;
-  const organize = providers.find(
-    (p) => p.id === (preferences.loomBackgroundProviderId || preferences.defaultProviderId)
-  );
+  const organize = preferences.loomBackgroundDeferred
+    ? undefined
+    : providers.find((p) => p.id === (preferences.loomBackgroundProviderId || preferences.defaultProviderId));
   const screen = providers.find((p) => p.id === preferences.loomLightProviderId);
   const primary = useProviderOptions(organize);
   const secondary = useProviderOptions(screen === organize ? undefined : screen);

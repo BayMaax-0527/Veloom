@@ -55,4 +55,13 @@ export interface QuickInboxDayDetail {
   markdown: string;
   externalPaths: string[];
   assetPaths: string[];
+  preview?: {
+    entries: Array<{ time: string; domain: "work" | "personal"; externalPaths: string[]; text: string }>;
+    target?: { id: string; path: string; name: string; domain: "work" | "personal"; revision: string };
+  };
+}
+
+export interface QuickInboxPromotion {
+  domain: "work" | "personal";
+  revision: string;
 }

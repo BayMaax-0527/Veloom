@@ -52,6 +52,7 @@ interface Props {
   loomEnabled?: boolean;
   onTasksChange?: (tasks: ScheduledTaskRecord[]) => void;
   onClearSelection?: () => void;
+  onRepairCredentials?: (profileId: string) => void;
   onOpenLocalFile?: (filePath: string) => void;
   onOpenLoom?: (loomId?: string) => void;
   onDistillRunToLoom?: (taskName: string, output: string) => void;
@@ -95,6 +96,7 @@ function ScheduleWorkspace({
   loomEnabled = false,
   onTasksChange,
   onClearSelection,
+  onRepairCredentials,
   onOpenLocalFile,
   onOpenLoom,
   onDistillRunToLoom,
@@ -106,6 +108,7 @@ function ScheduleWorkspace({
   const [search, setSearch] = useState("");
   const [searchExpanded, setSearchExpanded] = useState(false);
   const [filter, setFilter] = useState<StatusFilter>(activeView === "history" ? "all" : activeView);
+  const [repairRunId, setRepairRunId] = useState<string | null>(null);
   const [panel, setPanel] = useState<Panel | null>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const toast = useFloatingToast();
@@ -304,6 +307,38 @@ function ScheduleWorkspace({
     }
   }
   const runActions = {
+    credentialAction: (run: ScheduledTaskRunRecord) => {
+      if (!onRepairCredentials || run.status !== "failed") return;
+      const provider = providers.find((p) => p.id === run.providerId);
+      const profile = provider?.apiProfileId;
+      if (!profile) return;
+      if (provider.credentialsUnavailable) {
+        return {
+          label: "补齐密钥",
+          perform: () => {
+            setRepairRunId(run.id);
+            onRepairCredentials(profile);
+          },
+        };
+      }
+      const task = tasks.find((t) => t.id === run.taskId && t.providerId === run.providerId);
+      if (
+        repairRunId === run.id &&
+        provider.ready &&
+        task &&
+        !task.retiredReason &&
+        task.lastRunStatus !== "running"
+      ) {
+        return {
+          label: "按当前任务配置重试一次",
+          disabled: busyIds.has(task.id),
+          perform: () => {
+            setRepairRunId(null);
+            void taskAction(task, "run");
+          },
+        };
+      }
+    },
     onSaveOutput: saveOutput,
     onOpenLocalFile,
     onOpenLoom: loomEnabled ? onOpenLoom : undefined,

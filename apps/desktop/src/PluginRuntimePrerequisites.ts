@@ -12,7 +12,7 @@ export function assertApiProfileCredentialsAvailable(
   if (profile.credentialsUnavailable) {
     const suffix = scene === "chat" ? "补齐后再发送。" : "补齐后再运行";
     throw new Error(
-      `模型配置「${profile.name}」凭据不可用（例如恢复备份后尚未补齐密钥或必需请求头），请前往「设置 → 模型与引擎」${suffix}`
+      `模型服务「${profile.name}」凭据不可用，请到「设置 → 模型与用量 → 直连 API」检查密钥和请求头，${suffix}`
     );
   }
 }

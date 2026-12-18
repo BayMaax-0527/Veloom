@@ -453,6 +453,7 @@ test("D Velo scope flushes edits before sending clear to the host and preserves 
 
 test("C primary and optional screening choices never leak effort across engines, and preserve missing and restricted selections", () => {
   assert.deepEqual(modelChoice("organize", "provider", "codex"), {
+    loomBackgroundDeferred: false,
     loomBackgroundProviderId: "codex",
     loomBackgroundModelId: null,
     loomBackgroundThoughtLevel: null,

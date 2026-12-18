@@ -361,7 +361,7 @@ export function ProactiveAgentView(props: VeloProps) {
           return;
         }
 
-        attachFiles(agent, paths, !!enabled);
+        attachFiles(agent, paths, !!enabled, props.defaultDomain);
         document.getElementById("agent-input")?.focus();
       }}
     >
@@ -417,7 +417,10 @@ export function ProactiveAgentView(props: VeloProps) {
                   className={styles.starter}
                   onClick={() => {
                     agent.setMode("chat");
-                    agent.setInput(prompt);
+                    agent.edit(agent.chatKey, {
+                      text: prompt,
+                      domain: agent.read(agent.chatKey).domain ?? props.defaultDomain,
+                    });
                     requestAnimationFrame(() => document.getElementById("agent-input")?.focus());
                   }}
                 >
@@ -433,6 +436,7 @@ export function ProactiveAgentView(props: VeloProps) {
         {...props}
         enabled={!!enabled}
         readsRecords={snapshot?.options.selection.captures}
+        onScope={() => onSettings("sources")}
         unavailable={!!snapshot?.options.unavailable}
       />
     </div>

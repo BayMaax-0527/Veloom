@@ -18,6 +18,9 @@ export function formatScheduleTime(iso: string | null) {
 }
 
 interface RunActions {
+  credentialAction?: (
+    run: ScheduledTaskRunRecord
+  ) => { label: string; disabled?: boolean; perform: () => void } | undefined;
   onSaveOutput: (taskName: string, run: ScheduledTaskRunRecord) => void;
   onOpenLocalFile?: (path: string) => void;
   onOpenLoom?: () => void;
@@ -35,11 +38,13 @@ export function ScheduleRunDetails({
   name,
   retiredReason,
   providerLabel,
+  credentialAction,
   onSaveOutput,
   onOpenLocalFile,
   onOpenLoom,
   onDistill,
 }: RunDetailProps) {
+  const repair = !retiredReason && credentialAction?.(run);
   return (
     <article className="schedule-run-detail" aria-label={`${name}的运行详情`}>
       <div className="schedule-run-heading">
@@ -63,6 +68,16 @@ export function ScheduleRunDetails({
       )}
       {run.status !== "running" && (
         <div className="schedule-run-actions">
+          {repair && (
+            <button
+              type="button"
+              className="schedule-text-action"
+              disabled={repair.disabled}
+              onClick={repair.perform}
+            >
+              {repair.label}
+            </button>
+          )}
           {retiredReason && onOpenLoom && (
             <button type="button" className="schedule-text-action" onClick={() => onOpenLoom()}>
               <LoomGraphIcon size={14} />

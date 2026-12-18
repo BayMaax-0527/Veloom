@@ -160,20 +160,7 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
       }
     };
 
-    const isPersonalProject = await (async () => {
-      try {
-        const ov = await rt.loomCore?.overview?.();
-        return Boolean(ov?.options?.selection?.personalProjectIds?.includes(project.id));
-      } catch {
-        return false;
-      }
-    })();
-    const workCalendarFeeds = isPersonalProject
-      ? []
-      : (await rt.configStore.listCalendarFeeds()).filter(
-          (feed) => feed.enabled && (feed.domainScope ?? "work") === "work"
-        );
-    const { prompt } = await buildScheduledPrompt(context, { calendarFeeds: workCalendarFeeds, signal });
+    const { prompt, checkCalendarAccess } = await buildScheduledPrompt(context, rt);
     const skillContext = await loadSkillContext(rt.configStore, project.path, task.prompt, {
       allowCommands: task.permissions.commands,
       allowExternalMcp: task.permissions.externalMcp,
@@ -217,7 +204,11 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
         modelId: task.modelId,
         thoughtLevel: task.thoughtLevel,
         signal,
-        fetchImpl: electronFetch,
+        // The API gateway can retry or continue with tools. Revalidate before every transmission.
+        fetchImpl: async (input, init) => {
+          await checkCalendarAccess?.();
+          return electronFetch(input, init);
+        },
         breaker: rt.llmCircuitBreaker,
         systemPrompt: [`你是 Veloom 定时任务执行器。当前项目：${project.name}`, skillContext.prompt]
           .filter(Boolean)
@@ -243,23 +234,7 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
   }
 
   if (lacksNativeAuthorization(task)) throw new Error(nativeAuthorizationMessage);
-  const isPersonalProject = await (async () => {
-    try {
-      const ov = await rt.loomCore?.overview?.();
-      return Boolean(ov?.options?.selection?.personalProjectIds?.includes(project.id));
-    } catch {
-      return false;
-    }
-  })();
-  const workCalendarFeeds = isPersonalProject
-    ? []
-    : (await rt.configStore.listCalendarFeeds()).filter(
-        (feed) => feed.enabled && (feed.domainScope ?? "work") === "work"
-      );
-  const { prompt, additionalDirectories } = await buildScheduledPrompt(context, {
-    calendarFeeds: workCalendarFeeds,
-    signal,
-  });
+  const { prompt, additionalDirectories, checkCalendarAccess } = await buildScheduledPrompt(context, rt);
   const provider = (
     await detectDesktopAcpProviders(rt, { onlyInstalledOrAdded: false, includeAuthStatus: true })
   ).find((item) => item.id === task.providerId);
@@ -360,6 +335,7 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
     if (guardedMcp) relayGuard.bind(created.sessionId, guardedMcp.definition.name, guardedMcp.toolNames);
     const config = await client.applySessionPreferences(task, created.configOptions);
     signal.throwIfAborted();
+    await checkCalendarAccess?.();
     const result = await client.prompt([skillContext.prompt, prompt].filter(Boolean).join("\n\n"));
     if (result.stopReason === "cancelled") throw new Error("引擎已停止执行");
     try {

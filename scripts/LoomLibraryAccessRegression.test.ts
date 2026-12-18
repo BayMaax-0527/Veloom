@@ -326,6 +326,22 @@ test("Navigation and suggestions keep the exact object openable without its priv
   assert.equal(a.title, "确认 key-owner@example.test");
 });
 
+test("Searching for a finished task flags its exact result without promoting it back to active work", () => {
+  const { state } = libraryCase();
+  const [a] = state.actions;
+  a.title = "复核青松报价";
+  const hit = () => searchCore(state, a.title).find((item) => item.targetId === a.actionId);
+  assert.doesNotMatch(hit()!.subtitle, /已完成/);
+  for (const status of ["completed_manually", "completed"] as const) {
+    a.status = status;
+    assert.match(hit()!.subtitle, /已完成/);
+    assert.equal(
+      searchCore(state, "").some((item) => item.targetId === a.actionId),
+      false
+    );
+  }
+});
+
 test("D14 project-scoped recall considers each paragraph and all of its dependencies", () => {
   const { state, doc, p, target } = accessSample();
   const other = { ...state.options.sources![0], source: "workspace:another", account: "others" };

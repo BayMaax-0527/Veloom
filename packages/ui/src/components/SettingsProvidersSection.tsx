@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import * as Switch from "@radix-ui/react-switch";
 import {
   Activity,
@@ -50,6 +50,8 @@ const QUICK_START_VENDOR_IDS = [
 
 interface SettingsProvidersSectionProps {
   initialTab?: ProvidersSubTab;
+  repairProfileId?: string;
+  onCredentialsSaved?: () => void;
   velo?: VeloSettings;
   project?: ProjectRecord | null;
   preferences: AppPreferences;
@@ -61,6 +63,8 @@ interface SettingsProvidersSectionProps {
 
 export function SettingsProvidersSection({
   initialTab = "acp",
+  repairProfileId,
+  onCredentialsSaved,
   project = null,
   preferences,
   onUpdatePreferences: updatePreferences,
@@ -88,10 +92,6 @@ export function SettingsProvidersSection({
   const visibleProviders = providers.filter((p) => !p.hidden);
   const visibleAcpProviders = visibleProviders.filter((p) => p.kind !== "api");
   const hiddenAcpProviders = providers.filter((p) => p.kind !== "api" && p.hidden);
-  const hasConfiguredReadyDefault = Boolean(
-    preferences.defaultProviderId &&
-      visibleProviders.some((p) => p.id === preferences.defaultProviderId && p.ready)
-  );
   const targetProviderId = preferences.defaultProviderId ?? null;
   const preferencesRef = useRef(preferences);
   preferencesRef.current = preferences;
@@ -117,12 +117,21 @@ export function SettingsProvidersSection({
   const [expandedApiIds, setExpandedApiIds] = useState<Record<string, boolean>>({});
   const [keychainEncrypted, setKeychainEncrypted] = useState<boolean>(false);
 
+  const startEditApiProfile = useCallback((p: ApiProviderProfile) => {
+    setEditingProfile(p);
+    setSelectedQuickPreset(null);
+    setFormSessionKey((n) => n + 1);
+    setApiFormOpen(true);
+  }, []);
+
   useEffect(() => {
     let active = true;
     void Promise.all([window.veloom.providers.listApiProfiles(), window.veloom.providers.getSecurityStatus()])
       .then(([profiles, security]) => {
         if (active) {
           setApiProfiles(profiles);
+          const target = profiles.find((p) => p.id === repairProfileId && p.credentialsUnavailable);
+          if (target) startEditApiProfile(target);
           setKeychainEncrypted(Boolean(security?.keychainEncrypted));
         }
       })
@@ -132,18 +141,11 @@ export function SettingsProvidersSection({
     return () => {
       active = false;
     };
-  }, [onNotice]);
+  }, [onNotice, repairProfileId, startEditApiProfile]);
 
   function openNewApiForm(preset: ApiVendorPreset | null = null) {
     setEditingProfile(null);
     setSelectedQuickPreset(preset);
-    setFormSessionKey((n) => n + 1);
-    setApiFormOpen(true);
-  }
-
-  function startEditApiProfile(p: ApiProviderProfile) {
-    setEditingProfile(p);
-    setSelectedQuickPreset(null);
     setFormSessionKey((n) => n + 1);
     setApiFormOpen(true);
   }
@@ -587,7 +589,7 @@ export function SettingsProvidersSection({
             initialProfile={editingProfile}
             initialPreset={selectedQuickPreset}
             keychainEncrypted={keychainEncrypted}
-            suggestSetAsDefault={!hasConfiguredReadyDefault}
+            suggestSetAsDefault={!targetProviderId}
             onCancel={closeApiForm}
             onNotice={onNotice}
             onSaved={async (updated, savedName, savedProfile, setAsDefault) => {
@@ -600,6 +602,13 @@ export function SettingsProvidersSection({
                 });
               }
               await onRefreshProviders();
+              if (
+                savedProfile.id === repairProfileId &&
+                updated.some((p) => p.id === repairProfileId && !p.credentialsUnavailable)
+              ) {
+                onCredentialsSaved?.();
+                return;
+              }
               onNotice(
                 setAsDefault && savedProfile.enabled
                   ? `已保存「${savedName}」并设为默认主对话引擎，对话、Velo 和定时任务现可直接使用。`
@@ -659,7 +668,11 @@ export function SettingsProvidersSection({
                   const isTesting = testingApiId === prof.id;
                   const isExpanded = Boolean(expandedApiIds[prof.id]);
                   const provider = providers.find((item) => item.apiProfileId === prof.id);
-                  const dotClass = !prof.enabled ? "missing" : provider?.ready ? "ready" : "warn";
+                  const dotClass = !prof.enabled
+                    ? "missing"
+                    : provider?.ready && !prof.credentialsUnavailable
+                      ? "ready"
+                      : "warn";
                   const primaryModel = prof.defaultModel || prof.models[0] || "";
                   return (
                     <div className="vl-cli-card" key={prof.id}>
@@ -689,6 +702,7 @@ export function SettingsProvidersSection({
                             className="vl-engine-brand"
                           />
                           <strong>{prof.name}</strong>
+                          {prof.credentialsUnavailable && <span className="pill-tag">待补密钥</span>}
                           {primaryModel && <small className="vl-api-card-model">{primaryModel}</small>}
                           {prof.models.length > 1 && <small>共 {prof.models.length} 个</small>}
                           {targetProviderId === `api:${prof.id}` && (
@@ -719,7 +733,7 @@ export function SettingsProvidersSection({
                           <button
                             type="button"
                             className="icon-btn-sm"
-                            disabled={isTesting}
+                            disabled={isTesting || prof.credentialsUnavailable}
                             data-tooltip="测试连通性"
                             aria-label={`测试 ${prof.name} 连通性`}
                             onClick={() => void handleTestSavedApi(prof)}

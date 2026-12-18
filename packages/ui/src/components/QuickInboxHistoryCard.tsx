@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { ArrowUpRight, ExternalLink, FolderInput } from "lucide-react";
 import type { QuickInboxDayDetail, QuickInboxDaySummary } from "../../../shared/src/Types.js";
+import { confirmAction } from "./ConfirmDialog.js";
 import { useFloatingToast } from "./FloatingToast.js";
 
 interface QuickInboxHistoryCardProps {
@@ -22,6 +23,7 @@ export function QuickInboxHistoryCard({
   const [selectedDate, setSelectedDate] = useState<string | null>(requestedDate ?? null);
   const [detail, setDetail] = useState<QuickInboxDayDetail | null>(null);
   const [busy, setBusy] = useState(false);
+  const [scope, setScope] = useState<"personal" | "work">("work");
   const toast = useFloatingToast();
 
   useEffect(() => {
@@ -62,7 +64,14 @@ export function QuickInboxHistoryCard({
     void window.veloom.quickInbox
       .readDay(projectId, selectedDate)
       .then((res) => {
-        if (active) setDetail(res);
+        if (!active) return;
+        setDetail(res);
+        const target = res?.preview?.target?.domain;
+        setScope(
+          res?.preview?.entries.some((e) => e.domain === target) && target
+            ? target
+            : (res?.preview?.entries[0]?.domain ?? "work")
+        );
       })
       .catch(() => {
         if (active) setDetail(null);
@@ -72,12 +81,39 @@ export function QuickInboxHistoryCard({
     };
   }, [projectId, selectedDate, refreshSignal]);
 
+  const target = detail?.preview?.target;
+  const entries = detail?.preview?.entries ?? [];
+  const selected = entries.filter((entry) => entry.domain === scope);
+  const files = [...new Set(selected.flatMap((entry) => entry.externalPaths))];
+  const labels = { work: "工作", personal: "个人" };
+  const count = selected.length + " 条" + labels[scope] + "记录";
+
   async function handlePromote(date: string) {
+    if (!target || target.id !== projectId || !selected.length || busy) return;
     setBusy(true);
     try {
-      const res = await window.veloom.quickInbox.promoteDayToProject(projectId, date);
-      if (res.ok && res.relativePath) {
-        toast.success(`已转存到当前工作区：${res.relativePath}`);
+      if (
+        scope !== target.domain &&
+        !(await confirmAction({
+          title: "转存到" + labels[target.domain] + "项目？",
+          description: count + "会写入「" + target.name + "」的项目目录。",
+          confirmLabel: "确认转存",
+        }))
+      )
+        return;
+      const res = await window.veloom.quickInbox.promoteDayToProject(projectId, date, {
+        revision: target.revision,
+        domain: scope,
+      });
+      const path = res.path;
+      if (res.ok && path) {
+        toast.show("已转存到「" + target.name + "」", {
+          tone: "success",
+          action: {
+            label: "显示文件",
+            onClick: () => void window.veloom.files.revealInFinder(path, target.path),
+          },
+        });
       } else {
         toast.error(res.error || "转存失败");
       }
@@ -88,10 +124,6 @@ export function QuickInboxHistoryCard({
     }
   }
 
-  // The archive preserves its original on-disk heading. This reader already shows the date.
-  const markdown = detail?.markdown ?? "";
-  const heading = "# " + detail?.date + " 本地快速收集记录\n\n";
-  const body = markdown.startsWith(heading) ? markdown.slice(heading.length) : markdown;
   const content =
     days.length === 0 ? (
       <div className="vl-settings-row-empty">
@@ -122,53 +154,81 @@ export function QuickInboxHistoryCard({
         {detail && detail.date === selectedDate && (
           <div className="vl-inbox-day-viewer">
             <div className="vl-inbox-day-viewer-head">
-              <strong>{detail.date} 原件记录</strong>
-              <div className="vl-inbox-day-actions">
-                <button
-                  type="button"
-                  className="vl-modal-text-btn"
-                  onClick={() =>
-                    void window.veloom.quickInbox.revealLocalPath(projectId, detail.filePath, detail.date)
-                  }
-                >
-                  <span>访达打开</span>
-                  <ArrowUpRight size={12} />
-                </button>
-                <button
-                  type="button"
-                  className="vl-modal-text-btn"
-                  disabled={busy}
-                  onClick={() => void handlePromote(detail.date)}
-                >
-                  <FolderInput size={12} />
-                  <span>转存工作区</span>
-                </button>
-              </div>
-            </div>
-
-            <pre className="vl-inbox-day-body">{body}</pre>
-
-            {detail.externalPaths.length > 0 && (
-              <div className="vl-inbox-ext-links">
-                <span>原地引用的外部文件：</span>
-                {detail.externalPaths.map((extPath) => {
-                  const name = extPath.split(/[\\/]/).pop() || extPath;
-                  return (
+              <div className="vl-inbox-day-actions" role="group" aria-label="查看记录范围">
+                {(["work", "personal"] as const).map((domain) => {
+                  const total = entries.filter((entry) => entry.domain === domain).length;
+                  return total ? (
                     <button
-                      key={extPath}
+                      key={domain}
                       type="button"
-                      className="vl-inbox-ext-link"
-                      title={extPath}
-                      onClick={() =>
-                        void window.veloom.quickInbox.revealLocalPath(projectId, extPath, detail.date)
-                      }
+                      aria-pressed={scope === domain}
+                      className={"vl-inbox-day-pill" + (scope === domain ? " active" : "")}
+                      onClick={() => setScope(domain)}
                     >
-                      <ExternalLink size={11} />
-                      <span>{name}</span>
+                      {labels[domain]} · {total}
                     </button>
-                  );
+                  ) : null;
                 })}
               </div>
+              <button
+                type="button"
+                className="vl-modal-text-btn"
+                title="在访达中显示当天原件"
+                onClick={() =>
+                  void window.veloom.quickInbox.revealLocalPath(projectId, detail.filePath, detail.date)
+                }
+              >
+                查看原件 <ArrowUpRight size={12} />
+              </button>
+            </div>
+            {detail.preview ? (
+              <>
+                <div className="vl-inbox-day-body">
+                  {selected.length
+                    ? selected.map(({ time, text }, index) => (
+                        <div key={time + ":" + index}>
+                          <time>{time}</time>　<span>{text}</span>
+                        </div>
+                      ))
+                    : "当天没有" + labels[scope] + "记录"}
+                </div>
+                {files.length > 0 && (
+                  <div className="vl-inbox-ext-links">
+                    {files.map((path) => (
+                      <button
+                        type="button"
+                        key={path}
+                        className="vl-inbox-ext-link"
+                        title={path}
+                        onClick={() =>
+                          void window.veloom.quickInbox.revealLocalPath(projectId, path, detail.date)
+                        }
+                      >
+                        <ExternalLink size={12} />
+                        {path.split(/[\\/]/).pop()}
+                      </button>
+                    ))}
+                  </div>
+                )}
+                <div className="vl-inbox-day-actions">
+                  {target && target.id === projectId ? (
+                    <button
+                      type="button"
+                      className="vl-modal-text-btn"
+                      title={target.path}
+                      disabled={busy || !selected.length}
+                      onClick={() => void handlePromote(detail.date)}
+                    >
+                      <FolderInput size={12} />
+                      转存 {count}到「{target.name}」
+                    </button>
+                  ) : (
+                    <span className="vl-settings-row-empty">打开目标项目后可转存记录</span>
+                  )}
+                </div>
+              </>
+            ) : (
+              <span className="vl-settings-row-empty">记录格式不完整，请查看原件</span>
             )}
           </div>
         )}

@@ -82,12 +82,6 @@ export interface InlineAiTaskState {
   dismissed?: boolean;
 }
 
-export interface ProjectComposerCache {
-  attachments: PromptAttachment[];
-  quickAttachments: PromptAttachment[];
-  quickSources: QuickSourceItem[];
-}
-
 export const NAV_LABEL: Record<AppNavTab, string> = {
   chat: "对话",
   todo: "待办",
@@ -225,7 +219,9 @@ export function addReference(list: PromptAttachment[], reference?: PromptAttachm
       (reference.kind === "loom_note"
         ? a.id === reference.id &&
           (!a.brief || !reference.brief || matterSelectionKey(a) === matterSelectionKey(reference))
-        : a.path === reference.path)
+        : reference.kind === "schedule_run"
+          ? a.id === reference.id
+          : a.path === reference.path)
   );
   if (existingIdx === -1) return [...list, reference];
   const next = [...list];

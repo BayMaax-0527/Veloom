@@ -1,4 +1,5 @@
 import { relative } from "node:path";
+import { validCalendarSources } from "@veloom/shared/ScheduledCalendars.js";
 import type * as acp from "@agentclientprotocol/sdk";
 import { resolveProjectPath } from "@veloom/shared/ProjectFiles.js";
 import type {
@@ -10,6 +11,9 @@ import { evaluateShellCommandPolicy, isProtectedSensitiveFile } from "./Security
 
 export function taskPermissions(input?: Partial<ScheduledTaskPermissions> | null): ScheduledTaskPermissions {
   return {
+    ...(validCalendarSources(input?.calendarSources) && input.calendarSources.length
+      ? { calendarSources: [...input.calendarSources] }
+      : {}),
     projectWrites: input?.projectWrites === true,
     commands: input?.commands === true,
     externalMcp: input?.externalMcp === true,
@@ -44,6 +48,7 @@ export function scheduleBlockReason(task: ScheduleFlags): string | undefined {
     permissions != null &&
     (typeof permissions !== "object" ||
       Array.isArray(permissions) ||
+      (permissions.calendarSources !== undefined && !validCalendarSources(permissions.calendarSources)) ||
       (Object.hasOwn(permissions, "loomWrites") && typeof permissions.loomWrites !== "boolean"))
   ) {
     return invalidPermissions;

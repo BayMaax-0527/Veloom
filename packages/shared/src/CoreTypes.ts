@@ -11,11 +11,36 @@ export interface ApiProviderProfile {
   apiKey: string;
   /** Key or headers were configured but could not be read or restored. Never send a matter without them. */
   credentialsUnavailable?: boolean;
+  /** Presence requirements from a backup, never the original values. */
+  requiresKey?: boolean;
+  requiredHeaders?: string[];
   defaultModel: string;
   models: string[];
   thoughtLevels?: string[];
   enabled: boolean;
   headers?: Record<string, string>;
+}
+
+/** An edit must actually repair unavailable credentials. Deliberately keyless profiles stay keyless. */
+export function apiCredentialIssue(
+  previous: ApiProviderProfile | null,
+  draft: Pick<ApiProviderProfile, "apiKey" | "headers">
+) {
+  if (!previous?.credentialsUnavailable) return "";
+  const required =
+    previous.requiredHeaders ?? Object.keys(previous.headers ?? {}).filter((key) => !previous.headers?.[key]);
+  const needsKey = previous.requiresKey ?? (!previous.apiKey && !required.length);
+  const supplied = new Set(
+    Object.entries(draft.headers ?? {})
+      .filter(([, value]) => value.trim())
+      .map(([key]) => key.toLowerCase())
+  );
+  const missing = required.filter((key) => !supplied.has(key.toLowerCase()));
+  const fields = [
+    needsKey && !draft.apiKey.trim() && "API Key",
+    missing.length > 0 && "请求头 " + missing.join("、"),
+  ].filter(Boolean);
+  return fields.length ? "请补齐" + fields.join("和") : "";
 }
 
 export interface ApiTestResult {
@@ -32,6 +57,7 @@ export interface ProviderInfo {
   protocol: "acp-native" | "acp-adapter" | "api-openai" | "api-anthropic" | "api-gemini";
   kind?: "acp" | "api";
   apiProfileId?: string;
+  credentialsUnavailable?: boolean;
   cliInstalled: boolean;
   cliPath: string | null;
   cliVersion: string | null;
@@ -264,12 +290,14 @@ export type TurnStage =
   | "compacting";
 
 export interface PromptAttachment {
+  /** Opaque identity of a project file selected in an unsent draft. Never grants read access. */
+  fileIdentity?: string;
   /** A selected numbered briefing remains bound to this matter's version and original position. */
   brief?: { signal: string; scope: number; revision: number; position: number };
   /** An explicit document or one suggested paragraph. No text, paths or source data. */
   library?: { revision: number; anchor?: string; paragraphRevision?: number; digest?: string };
   id: string;
-  kind: "image" | "file" | "loom_note" | "rule" | "conversation" | "plugin" | "pasted_text";
+  kind: "image" | "file" | "loom_note" | "rule" | "conversation" | "plugin" | "pasted_text" | "schedule_run";
   name: string;
   path?: string;
   relativePath?: string;
@@ -476,6 +504,8 @@ export interface AppPreferences {
   defaultModesByProvider?: Record<string, string>;
   loomEnabled?: boolean;
   defaultLoomReferenceEnabled?: boolean;
+  /** No inherited route until a model is explicitly selected. */
+  loomBackgroundDeferred?: boolean;
   loomBackgroundProviderId?: ProviderId | null;
   loomBackgroundModelId?: string | null;
   loomBackgroundThoughtLevel?: string | null;

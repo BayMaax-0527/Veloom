@@ -1,3 +1,4 @@
+import { SelectionPreview, MovePreview, type SpaceSelection } from "./SpaceSelection.js";
 import type React from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import {
@@ -67,7 +68,7 @@ interface SpaceViewCatalogProps {
   viewMode: "list" | "grid";
   showHidden: boolean;
   selectionMode: boolean;
-  selectedPaths: string[];
+  selection: SpaceSelection;
   statusMessage: string | null;
   contextMenu: { anchor: FileMenuAnchor; entry: FileEntry } | null;
   moveTargets: string[] | null;
@@ -130,7 +131,7 @@ export function SpaceViewCatalog({
   viewMode,
   showHidden,
   selectionMode,
-  selectedPaths,
+  selection,
   statusMessage,
   contextMenu,
   moveTargets,
@@ -174,6 +175,7 @@ export function SpaceViewCatalog({
   onSetContextMenu,
   onAttachEntryToChat,
 }: SpaceViewCatalogProps) {
+  const selectedPaths = selection.paths;
   const createItems: FileMenuItem[] = [
     ...(["markdown", "mindmap", "folder"] as const).map((kind) => ({
       label: kind === "markdown" ? "新建 Markdown 文档" : kind === "mindmap" ? "新建思维导图" : "新建文件夹",
@@ -408,18 +410,17 @@ export function SpaceViewCatalog({
 
       {selectionMode &&
         (() => {
-          const selectedFileCount = visibleEntries.filter(
-            (entry) => !entry.isDirectory && selectedPaths.includes(entry.path)
-          ).length;
+          const selectedFileCount = selection.files.length;
           return (
             <div className="space-batch-bar" role="group" aria-label="批量管理">
-              <span className="vl-capsule-count">已选 {selectedPaths.length} 项</span>
+              <SelectionPreview selection={selection} />
               <button
                 type="button"
                 className="vl-capsule-pill vl-capsule-neutral"
+                disabled={!visibleEntries.length}
                 onClick={onSelectAllOrNone}
               >
-                {selectedPaths.length === visibleEntries.length ? "全不选" : "全选"}
+                {selection.allVisible ? "取消全选可见项" : "全选可见项"}
               </button>
               <button
                 type="button"
@@ -711,6 +712,7 @@ export function SpaceViewCatalog({
             <Dialog.Description className="vl-dialog-desc">
               选择当前项目内的目标文件夹（同名项将自动加编号防覆盖）。
             </Dialog.Description>
+            {moveTargets && <MovePreview paths={moveTargets} root={project.path} hidden={selection.hidden} />}
             <div className="space-move-dir-list">
               {projectDirs.map((dir) => {
                 const insideSelection = moveTargets?.some(

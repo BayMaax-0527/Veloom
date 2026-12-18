@@ -630,9 +630,17 @@ function DocumentPreviewFile({
         {loading ? (
           <div className="dp-placeholder">正在读取文件…</div>
         ) : errorText ? (
-          <div className="dp-placeholder">读取失败：{errorText}</div>
+          <div className="dp-placeholder">
+            读取失败：{errorText}
+            {isMap && (
+              <button type="button" className="btn-ghost mm-tool-btn" onClick={() => void loadContent()}>
+                重新读取
+              </button>
+            )}
+          </div>
         ) : isMap ? (
           <MindMapCanvas
+            onReload={() => loadContent()}
             searchLocation={location?.kind === "mindmap" ? location : undefined}
             filePath={entry.path}
             relativePath={entry.relativePath}

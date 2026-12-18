@@ -1,3 +1,4 @@
+import { publishProjectPathChange, useProjectPathChange } from "../app/ProjectPathChanges.js";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { FileDiff } from "lucide-react";
 import type {
@@ -559,6 +560,10 @@ export function RightWorkbenchPane({
         : !!loomCatalog?.chatDocuments.has(activeTab.docId)
       : activeTab?.kind !== "loom2_action" ||
         loom2Actions.some((a) => a.actionId === activeTab.actionId && a.origin === "user");
+  useProjectPathChange(({ root, from, to, directory }) => {
+    if (root === projectRoot) handleFileRenamed(from, to, directory);
+  });
+
   const activePreviewPath = activeTab?.kind === "preview" ? activeTab.entry.path : null;
   const activeLoom2DocId = activeTab?.kind === "loom2_doc" ? activeTab.docId : null;
   const activeLoom2ActionId = activeTab?.kind === "loom2_action" ? activeTab.actionId : null;
@@ -644,7 +649,9 @@ export function RightWorkbenchPane({
             onOpenLoom2Action={openLoom2ActionInTab}
             onOpenGlobalSearch={onOpenGlobalSearch}
             onOpenFile={openFileInTab}
-            onFileRenamed={handleFileRenamed}
+            onFileRenamed={(from, to, directory) => {
+              if (projectRoot) publishProjectPathChange({ root: projectRoot, from, to, directory });
+            }}
             onFileDeleted={handleFileDeleted}
             onSetTabDirty={setTabDirty}
             onUpdateTabTitle={handleUpdateTabTitle}

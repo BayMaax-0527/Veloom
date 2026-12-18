@@ -110,6 +110,7 @@ export function TopicNode({ data }: NodeProps<Node<TopicNodeData>>) {
             onPointerDown={(e) => e.stopPropagation()}
             onSelect={(e) => api.recordRange(e.currentTarget.selectionStart, e.currentTarget.selectionEnd)}
             onKeyUp={(e) => api.recordRange(e.currentTarget.selectionStart, e.currentTarget.selectionEnd)}
+            onBlur={() => api.finishTyping()}
             onChange={(e) => api.setTypingText(n.id, e.target.value)}
             onKeyDown={(e) => {
               if (e.nativeEvent.isComposing) return;

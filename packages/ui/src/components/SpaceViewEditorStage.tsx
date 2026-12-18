@@ -55,7 +55,7 @@ interface SpaceViewEditorStageProps {
   inlineAiStatus: DocumentAiStatus | null;
   getSelectedAnchor: () => CanvasAnchor | undefined;
   onReturnToDirectory: () => void;
-  onReloadFromDisk: () => Promise<boolean>;
+  onReloadFromDisk: (preserveDraft?: boolean) => Promise<boolean>;
   onDismissConflict: () => void;
   onChangeMediaZoom: React.Dispatch<React.SetStateAction<number>>;
   onUpdateSavedContent: (
@@ -388,6 +388,7 @@ export function SpaceViewEditorStage({
             onBack={onReturnToDirectory}
             onAskHere={() => askAboutFile(onAskAiInChat)}
             onCreateFromMap={(nodeIds) => createFromOpenFile(nodeIds)}
+            onReload={() => onReloadFromDisk(true)}
             filePath={openFile.path}
             relativePath={openFile.relativePath}
             fileName={openFile.name}

@@ -88,6 +88,8 @@ const api: VeloomApi = {
   files: {
     list: (dirPath: string, projectRoot: string, includeHidden?: boolean) =>
       ipcRenderer.invoke("veloom:files:list", dirPath, projectRoot, Boolean(includeHidden)),
+    inspectProjectFile: (filePath: string, projectRoot: string) =>
+      ipcRenderer.invoke("veloom:files:inspectProjectFile", filePath, projectRoot),
     listProjectFiles: (projectRoot: string, includeHidden?: boolean) =>
       ipcRenderer.invoke("veloom:files:listProjectFiles", projectRoot, Boolean(includeHidden)),
     readText: (filePath: string, projectRoot: string) =>
@@ -529,8 +531,8 @@ const api: VeloomApi = {
       ipcRenderer.invoke("veloom:quickInbox:readDay", projectId, date),
     revealLocalPath: (projectId: string, targetPath: string, date?: string) =>
       ipcRenderer.invoke("veloom:quickInbox:revealLocalPath", projectId, targetPath, date),
-    promoteDayToProject: (projectId: string, date: string) =>
-      ipcRenderer.invoke("veloom:quickInbox:promoteDayToProject", projectId, date),
+    promoteDayToProject: (projectId, date, selection) =>
+      ipcRenderer.invoke("veloom:quickInbox:promoteDayToProject", projectId, date, selection),
   },
   speech: {
     getStatus: () => ipcRenderer.invoke("veloom:speech:getStatus"),

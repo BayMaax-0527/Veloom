@@ -110,6 +110,7 @@ export interface VeloomApi {
   };
   files: {
     list: (dirPath: string, projectRoot: string, includeHidden?: boolean) => Promise<FileEntry[]>;
+    inspectProjectFile: (filePath: string, projectRoot: string) => Promise<string>;
     listProjectFiles: (projectRoot: string, includeHidden?: boolean) => Promise<FileEntry[]>;
     readText: (
       filePath: string,
@@ -585,7 +586,8 @@ export interface VeloomApi {
     revealLocalPath: (projectId: string, targetPath: string, date?: string) => Promise<{ ok: boolean }>;
     promoteDayToProject: (
       projectId: string,
-      date: string
+      date: string,
+      selection: import("./QuickInboxTypes.js").QuickInboxPromotion
     ) => Promise<{ ok: boolean; path?: string; relativePath?: string; error?: string }>;
   };
   speech: {

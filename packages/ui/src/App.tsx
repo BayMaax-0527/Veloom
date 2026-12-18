@@ -271,6 +271,9 @@ export function App() {
             )}
             {navTab === "schedules" && (
               <SchedulesView
+                onRepairCredentials={(profileId) =>
+                  app.openSettings("providers", { providersTab: "api", repairProfileId: profileId })
+                }
                 backgroundProviderId={prefs.preferences.loomBackgroundProviderId}
                 backgroundModelId={prefs.preferences.loomBackgroundModelId}
                 project={activeProject}

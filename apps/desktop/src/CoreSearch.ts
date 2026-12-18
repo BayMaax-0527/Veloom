@@ -132,13 +132,14 @@ export function searchCore(state: CoreState, query: string): GlobalSearchItem[] 
     );
   for (const a of actions.slice(0, 8)) {
     const domain = a.domainScope === "personal" ? "个人" : "工作";
+    const status = a.status === "completed" || a.status === "completed_manually" ? " · 已完成" : "";
     const detail = a.reasoningView.origin || a.shortLabel;
     const masked = !!a.reasoningView.risks?.length || privateText(a.title + "\n" + detail);
     results.push({
       id: "todo:" + a.actionId,
       kind: "todo",
       title: safeCaption(a.title, "敏感待办"),
-      subtitle: "决策待办 · " + domain + " · " + (masked ? "可能含敏感信息" : detail),
+      subtitle: "决策待办" + status + " · " + domain + " · " + (masked ? "可能含敏感信息" : detail),
       targetId: a.actionId,
       domainScope: a.domainScope,
     });

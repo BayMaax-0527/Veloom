@@ -1,6 +1,7 @@
 import { liteCommand } from "@veloom/context-loom/lite/LoomConversation";
 import { VELO_ICON_STYLES, VELO_MOUTH_STYLES, VELO_PALETTE_IDS, VELO_SPECIES_IDS } from "@veloom/shared";
 import { z } from "zod";
+import { validCalendarSources } from "@veloom/shared/ScheduledCalendars.js";
 
 const nonEmptyStr = z.string().min(1);
 const boundedId = z.string().min(1).max(512);
@@ -157,8 +158,18 @@ const sessionConfigPatchSchema = z.looseObject({
 });
 
 const promptAttachmentSchema = z.looseObject({
+  fileIdentity: z.string().max(64).optional(),
   id: boundedId,
-  kind: z.enum(["image", "file", "loom_note", "rule", "conversation", "plugin", "pasted_text"]),
+  kind: z.enum([
+    "image",
+    "file",
+    "loom_note",
+    "rule",
+    "conversation",
+    "plugin",
+    "pasted_text",
+    "schedule_run",
+  ]),
   name: z.string().max(1024).optional(),
   path: z.string().max(4096).optional(),
   relativePath: z.string().max(4096).optional(),
@@ -230,6 +241,7 @@ const appPreferencesPatchSchema = z.looseObject({
   defaultModesByProvider: z.record(z.string(), z.string().nullable()).optional(),
   loomEnabled: z.boolean().optional(),
   defaultLoomReferenceEnabled: z.boolean().optional(),
+  loomBackgroundDeferred: z.boolean().optional(),
   loomBackgroundProviderId: z.string().max(256).nullish(),
   loomBackgroundModelId: z.string().max(256).nullish(),
   loomBackgroundThoughtLevel: z.string().max(64).nullish(),
@@ -504,6 +516,11 @@ const scheduledTaskInputSchema = z.looseObject({
   externalPaths: z.array(z.string().max(4096)).max(200).optional(),
   loomId: z.string().max(256).nullish(),
   loomCycleMode: z.enum(["fast", "slow"]).nullish(),
+  permissions: z
+    .looseObject({
+      calendarSources: z.custom<string[]>(validCalendarSources).optional(),
+    })
+    .optional(),
 });
 
 const speechStartSessionSchema = z
@@ -801,7 +818,11 @@ export const DEFAULT_IPC_ARGS_SCHEMAS: Readonly<Record<string, z.ZodType>> = {
   "veloom:quickInbox:submit": z.tuple([quickInboxSubmitSchema]),
   "veloom:quickInbox:listDays": z.tuple([nullableStr]),
   "veloom:quickInbox:revealLocalPath": z.tuple([z.string(), nonEmptyStr, z.string().optional()]),
-  "veloom:quickInbox:promoteDayToProject": z.tuple([nonEmptyStr, nonEmptyStr]),
+  "veloom:quickInbox:promoteDayToProject": z.tuple([
+    nonEmptyStr,
+    nonEmptyStr,
+    z.strictObject({ domain: z.enum(["work", "personal"]), revision: z.string().length(64) }),
+  ]),
 
   // --- MainIpcCliAgents ---
   "veloom:providers:pickCliInstallDir": emptyTuple,

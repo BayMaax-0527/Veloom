@@ -10,6 +10,7 @@ import {
   createTextFile,
   isExistingFile,
   readEditableText,
+  projectFileIdentity,
   renameProjectItem,
   resolveProjectPath,
   saveEditableText,
@@ -107,6 +108,13 @@ export function registerWorkspaceIpc(rt: MainRuntime): void {
       return files.sort((a, b) => naturalFileCollator.compare(a.relativePath, b.relativePath));
     },
     { argsSchema: z.tuple([z.string().min(1), z.boolean().optional()]) }
+  );
+
+  handle(
+    "veloom:files:inspectProjectFile",
+    async (_e, filePath: string, projectRoot: string) =>
+      projectFileIdentity(await assertInside(filePath, projectRoot)),
+    { argsSchema: twoPathsArgs }
   );
 
   handle(

@@ -756,7 +756,6 @@ describe("私有动态与工作右栏", () => {
     expect(open).toHaveBeenCalledWith({
       cardId: "card-1",
       productId: "draft-1",
-      label: "在主窗口审阅回信草稿",
     });
 
     fireEvent.click(screen.getByRole("button", { name: "记一条" }));

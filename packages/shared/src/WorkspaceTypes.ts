@@ -212,6 +212,8 @@ export interface LoomTodoItem {
 }
 
 export interface ScheduledTaskPermissions {
+  /** Explicitly attached detail bindings only. Missing in older jobs, which never opt in implicitly. */
+  calendarSources?: string[];
   projectWrites: boolean;
   commands: boolean;
   externalMcp: boolean;

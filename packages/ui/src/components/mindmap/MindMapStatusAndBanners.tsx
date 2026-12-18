@@ -109,19 +109,29 @@ export function MindMapStatusBar({
   editing = false,
   dirty = false,
   saving = false,
+  inlineDraft = false,
 }: {
   doc: MindMapDocument;
   notice: string | null;
   editing?: boolean;
   dirty?: boolean;
   saving?: boolean;
+  inlineDraft?: boolean;
 }) {
   const currentLayoutName = MINDMAP_LAYOUTS.find(([k]) => k === doc.layout)?.[1] ?? "思维导图";
   const allNodesList = Object.values(doc.nodes);
   const nodeCount = allNodesList.length;
   const imageNodeCount = allNodesList.filter((n) => Boolean(n.image)).length;
   const attachedRefCount = allNodesList.reduce((acc, n) => acc + getNodeFileRefs(n).length, 0);
-  const statusLabel = saving ? "保存中…" : dirty ? "待自动保存…" : editing ? "已自动保存" : "只读预览";
+  const statusLabel = inlineDraft
+    ? "回车确认 · Esc 取消"
+    : saving
+      ? "保存中…"
+      : dirty
+        ? "待自动保存…"
+        : editing
+          ? "已自动保存"
+          : "只读预览";
 
   const summaryParts = [
     currentLayoutName,

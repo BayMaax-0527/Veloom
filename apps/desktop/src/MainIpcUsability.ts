@@ -5,6 +5,8 @@ import { z } from "zod";
 import { createUniqueProjectFile } from "../../../packages/shared/src/ProjectFiles.js";
 import { GLOBAL_LOOM_ID, type QuickInboxSubmitInput } from "../../../packages/shared/src/Types.js";
 import { appendRuntimeDiagnostic } from "./BackupDiagnostics.js";
+import type { QuickInboxPromotion } from "../../../packages/shared/src/QuickInboxTypes.js";
+import { inboxEntries, inboxRevision, type InboxTarget } from "./QuickInboxPromotion.js";
 import { registerBackupIpc } from "./BackupIpc.js";
 import { generateChatWord } from "./ChatWordExport.js";
 import type { MainRuntime } from "./MainRuntime.js";
@@ -151,10 +153,29 @@ export function registerUsabilityIpc(rt: MainRuntime): void {
     return listQuickInboxDays(rt.dataDir, GLOBAL_LOOM_ID);
   });
 
+  async function inboxTarget(id: string): Promise<InboxTarget | undefined> {
+    if (id === GLOBAL_LOOM_ID || id !== rt.activeProjectId) return;
+    const state = await rt.loomCore.overview().catch(() => null);
+    const project = rt.db.getProject(id);
+    if (!state?.options.selection || !project || id !== rt.activeProjectId) return;
+    const personal = state.options.selection.personalProjectIds?.includes(id);
+    return { id, name: project.name, path: project.path, domain: personal ? "personal" : "work" };
+  }
   handle(
     "veloom:quickInbox:readDay",
-    (_e, _projectId: string, date: string) => {
-      return readQuickInboxDay(rt.dataDir, GLOBAL_LOOM_ID, date);
+    async (_e, projectId: string, date: string) => {
+      const detail = await readQuickInboxDay(rt.dataDir, GLOBAL_LOOM_ID, date);
+      if (!detail) return null;
+      const target = await inboxTarget(projectId);
+      try {
+        detail.preview = {
+          entries: inboxEntries(detail),
+          target: target && { ...target, revision: inboxRevision(detail.markdown, target) },
+        };
+      } catch {
+        // A damaged day can still be opened locally. Never guess its domain.
+      }
+      return detail;
     },
     { argsSchema: z.tuple([z.string(), z.string().min(1)]) }
   );
@@ -184,25 +205,25 @@ export function registerUsabilityIpc(rt: MainRuntime): void {
     }
   );
 
-  handle("veloom:quickInbox:promoteDayToProject", async (_e, projectId: string, date: string) => {
-    const project =
-      (projectId && projectId !== GLOBAL_LOOM_ID ? rt.db.getProject(projectId) : null) ??
-      (rt.activeProjectId ? rt.db.getProject(rt.activeProjectId) : null) ??
-      rt.db.listProjects()[0] ??
-      null;
-    if (!project) return { ok: false, error: "请先打开一个本地工作区文件夹再转存" };
-    try {
-      const saved = await promoteQuickInboxDayToProject({
-        dataDir: rt.dataDir,
-        projectId: GLOBAL_LOOM_ID,
-        projectRoot: project.path,
-        date,
-      });
-      return { ok: true, ...saved };
-    } catch (err) {
-      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  handle(
+    "veloom:quickInbox:promoteDayToProject",
+    async (_e, projectId: string, date: string, selection: QuickInboxPromotion) => {
+      try {
+        const target = await inboxTarget(projectId);
+        if (!target) return { ok: false, error: "请先打开目标项目，再重新查看这一天的记录" };
+        const saved = await promoteQuickInboxDayToProject({
+          dataDir: rt.dataDir,
+          projectId: GLOBAL_LOOM_ID,
+          projectRoot: target.path,
+          date,
+          selection: { ...selection, target },
+        });
+        return { ok: true, ...saved };
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : String(err) };
+      }
     }
-  });
+  );
 
   registerBackupIpc(rt);
 }

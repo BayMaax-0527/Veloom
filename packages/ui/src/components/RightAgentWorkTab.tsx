@@ -7,7 +7,6 @@ import {
   Check,
   ChevronLeft,
   ChevronRight,
-  Clock3,
   Copy,
   FileText,
   FolderOpen,
@@ -26,11 +25,10 @@ import { pushFloatingToast } from "./FloatingToast.js";
 import { MarkdownView } from "./MarkdownView.js";
 import styles from "./ProactiveAgentView.module.css";
 import {
-  computeRelativePresetAt,
+  DuePresetButtons,
   InlineFactEditor,
   InlineWorkEditor,
   ProductEditDialog,
-  TIME_PRESETS,
   workDateFormatter as date,
   type WorkProduct as Product,
   type WorkProductEdit as ProductEdit,
@@ -450,18 +448,10 @@ function AgentDetails({
                     </div>
                     {work && !stale && unfinished(work) && (
                       <div className={styles.presetRow} role="group" aria-label="快捷设定截止期">
-                        {TIME_PRESETS.map((preset) => (
-                          <button
-                            key={preset.id}
-                            type="button"
-                            className={styles.presetChip}
-                            disabled={!!agent.pending}
-                            onClick={() => update({ dueAt: computeRelativePresetAt(preset.id) })}
-                          >
-                            <Clock3 size={12} />
-                            {preset.label}
-                          </button>
-                        ))}
+                        <DuePresetButtons
+                          disabled={!!agent.pending}
+                          onSelect={(dueAt) => update({ dueAt })}
+                        />
                         {work.dueAt != null && (
                           <button
                             type="button"

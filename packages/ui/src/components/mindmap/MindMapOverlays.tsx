@@ -196,50 +196,49 @@ export function FollowToolbarOverlay({
   const { x, y, zoom } = useViewport();
   const [canvasDim, setCanvasDim] = useState({ width: 0, height: 0 });
   const ref = useRef<HTMLDivElement | null>(null);
-  const [size, setSize] = useState({ w: 280, h: 36 });
+  const [size, setSize] = useState({ w: 0, h: 0 });
+  const bounds = frameBounds(ids, geometry.boxes);
+  const hasBounds = Boolean(bounds);
 
   useLayoutEffect(() => {
     const pane = canvasRef.current;
-    if (!pane) return;
-    const update = () => setCanvasDim({ width: pane.clientWidth, height: pane.clientHeight });
+    const bar = ref.current;
+    if (!hasBounds || !pane || !bar) return;
+    const update = () => {
+      setCanvasDim({ width: pane.clientWidth, height: pane.clientHeight });
+      setSize({ w: bar.offsetWidth, h: bar.offsetHeight });
+    };
     update();
     const ro = new ResizeObserver(update);
     ro.observe(pane);
+    ro.observe(bar);
     return () => ro.disconnect();
-  }, [canvasRef]);
+  }, [canvasRef, hasBounds]);
 
   const { width, height } = canvasDim;
-
-  useLayoutEffect(() => {
-    if (!ref.current) return;
-    const ro = new ResizeObserver(([entry]) => {
-      const el = entry.target as HTMLElement;
-      setSize({ w: el.offsetWidth || 280, h: el.offsetHeight || 36 });
-    });
-    ro.observe(ref.current);
-    return () => ro.disconnect();
-  }, []);
-
-  const bounds = frameBounds(ids, geometry.boxes);
-  if (!bounds || width <= 0 || height <= 0) return null;
-
+  if (!bounds) return null;
   const left = bounds.x * zoom + x;
   const right = (bounds.x + bounds.w) * zoom + x;
   const top = bounds.y * zoom + y;
   const bottom = (bounds.y + bounds.h) * zoom + y;
-  const outside = right < 0 || left > width || bottom < 0 || top > height;
-
-  const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
-  const candidates = [top - size.h - 10, bottom + 10].map((cy) => ({
-    x: clamp((left + right - size.w) / 2, 8, Math.max(8, width - size.w - 8)),
-    y: clamp(cy, 8, Math.max(8, height - size.h - 8)),
-  }));
-  const chosen = candidates[0].y >= 8 && top - size.h - 10 >= 8 ? candidates[0] : candidates[1];
-
+  const outside = !size.w || right < 0 || left > width || bottom < 0 || top > height;
+  const clamp = (v: number, limit: number) => Math.max(8, Math.min(limit - 8, v));
+  const above = top - size.h - 8;
+  const below = bottom + 8;
+  const preferAbove = above >= 8 || (below + size.h > height - 8 && top > height - bottom);
+  const chosen = {
+    x: clamp((left + right - size.w) / 2, width - size.w),
+    y: clamp(preferAbove ? above : below, height - size.h),
+  };
   return (
     <div
       ref={ref}
       className="mm-follow-bar nodrag nopan"
+      data-menu-above={chosen.y > height - chosen.y - size.h || undefined}
+      data-clear-top-right={(!outside && ids.length === 1 && top < 56 && right > width - 184) || undefined}
+      data-clear-bottom-left={
+        (!outside && ids.length === 1 && bottom > height - 96 && left < 136) || undefined
+      }
       style={{
         visibility: outside ? "hidden" : "visible",
         left: chosen.x,

@@ -14,6 +14,7 @@ import type {
   QuickInboxSubmitInput,
   QuickInboxSubmitResult,
 } from "../../../packages/shared/src/Types.js";
+import { inboxExternalPaths, inboxEntries, inboxRevision, type InboxTarget } from "./QuickInboxPromotion.js";
 import { exportOrigin } from "./CoreExportOrigins.js";
 import { maxOfficeBytes, officeTypes } from "./CoreOffice.js";
 import { appendRuntimeDiagnostic } from "./BackupDiagnostics.js";
@@ -353,9 +354,7 @@ export async function readQuickInboxDay(
   const bytes = readOptional(filePath);
   if (!bytes) return null;
   const markdown = bytes.toString("utf8");
-  const externalPaths = [...markdown.matchAll(/^- 本地文件（留在原地）：[^\n]*?·\s*路径：`([^`]+)`/gm)].map(
-    (m) => m[1]
-  );
+  const externalPaths = inboxExternalPaths(markdown);
   const assets = new Set<string>();
   mapDayAssets(markdown, date, (rel) => {
     const path = resolveUnder(dir, rel);
@@ -370,30 +369,39 @@ export async function promoteQuickInboxDayToProject(params: {
   projectId: string;
   projectRoot: string;
   date: string;
+  selection?: { target: InboxTarget; domain: InboxTarget["domain"]; revision: string };
 }): Promise<{ path: string; relativePath: string }> {
   const { dataDir, projectId, date } = params;
   const detail = await readQuickInboxDay(dataDir, projectId, date);
   if (!detail) throw new Error(`未找到 ${date} 的本地收集记录`);
+  const { selection } = params;
+  if (
+    selection &&
+    (selection.target.path !== params.projectRoot ||
+      inboxRevision(detail.markdown, selection.target) !== selection.revision)
+  )
+    throw new Error("记录或目标项目已变化，请重新打开当天记录再转存");
   const root = await resolveProjectPath(params.projectRoot, params.projectRoot);
   const dir = resolveQuickInboxDir(dataDir, projectId);
   const output = uniqueProjectName(root, `收集整理-${date}.md`, new Set());
   const assetDir = `收集整理-${date}-附件-${randomUUID().slice(0, 8)}`;
   const assets = new Map<string, FileChange>();
-  const markdown = mapDayAssets(
-    detail.markdown,
-    date,
-    (rel) => {
-      const dest = assetDir + "/" + basename(rel);
-      if (!assets.has(dest)) {
-        const bytes = readOptional(resolveUnder(dir, rel));
-        if (!bytes) throw new Error(`收集箱原图缺失：${rel}`);
-        if (!matchesInboxAsset(rel, bytes)) throw new Error(`收集箱原图已改变，未转存：${rel}`);
-        assets.set(dest, plannedFile(root, dest, bytes, true));
-      }
-      return dest;
-    },
-    "promote"
-  );
+  const entries = inboxEntries(detail, selection?.domain, (rel) => {
+    const dest = assetDir + "/" + basename(rel);
+    if (!assets.has(dest)) {
+      const bytes = readOptional(resolveUnder(dir, rel));
+      if (!bytes) throw new Error(`收集箱原图缺失：${rel}`);
+      if (!matchesInboxAsset(rel, bytes)) throw new Error(`收集箱原图已改变，未转存：${rel}`);
+      assets.set(dest, plannedFile(root, dest, bytes, true));
+    }
+    return dest;
+  });
+  if (!entries.length) throw new Error("当前范围没有可转存的记录");
+  const markdown =
+    [
+      "# " + date + " · " + (entries[0].domain === "personal" ? "个人" : "工作") + "记录",
+      ...entries.map((entry) => "### " + entry.time + "\n\n" + entry.text),
+    ].join("\n\n") + "\n";
   await commitInboxFiles([...assets.values(), plannedFile(root, output, markdown, true)]);
   return { path: join(root, output), relativePath: output };
 }

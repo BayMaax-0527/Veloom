@@ -195,7 +195,8 @@ export function SettingsChatAgentSection({
                 )}
               {visibleProviders.map((p) => (
                 <option key={p.id} value={p.id} disabled={!p.ready}>
-                  {p.label}（{p.kind === "api" ? "直连 API" : p.vendor}）{p.ready ? "" : " · 未就绪"}
+                  {p.label}（{p.kind === "api" ? "直连 API" : p.vendor}）
+                  {p.credentialsUnavailable ? " · 待补密钥" : p.ready ? "" : " · 未就绪"}
                 </option>
               ))}
             </select>
@@ -459,8 +460,8 @@ export function SettingsChatAgentSection({
                   >
                     <option value="">跟随当前会话或首个可用 API</option>
                     {enabledApiProfiles.map((p) => (
-                      <option key={p.id} value={`api:${p.id}`}>
-                        {p.name}（直连 API）
+                      <option key={p.id} value={`api:${p.id}`} disabled={p.credentialsUnavailable}>
+                        {p.name}（直连 API）{p.credentialsUnavailable ? " · 待补密钥" : ""}
                       </option>
                     ))}
                   </select>
@@ -469,7 +470,12 @@ export function SettingsChatAgentSection({
                     const matchedProfile = sid?.startsWith("api:")
                       ? enabledApiProfiles.find((p) => `api:${p.id}` === sid)
                       : null;
-                    if (!matchedProfile || matchedProfile.models.length === 0) return null;
+                    if (
+                      !matchedProfile ||
+                      matchedProfile.credentialsUnavailable ||
+                      matchedProfile.models.length === 0
+                    )
+                      return null;
                     return (
                       <select
                         className="text-input vl-settings-select"

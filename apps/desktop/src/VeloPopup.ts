@@ -105,10 +105,8 @@ export function registerVeloPopup(rt: MainRuntime) {
         },
         true
       );
-      const workId =
-        "workId" in result && typeof result.workId === "string"
-          ? result.workId
-          : result.work.find((w) => w.title === input.title && w.domain === input.domain)?.id;
+      // A matching title may belong to an older task. Only link the creation receipt.
+      const workId = "workId" in result && typeof result.workId === "string" ? result.workId : undefined;
       return { workId, title: input.title };
     },
     { scope: "velo-only" }
@@ -117,9 +115,10 @@ export function registerVeloPopup(rt: MainRuntime) {
     rt,
     "veloom:velo:open",
     (_event, target) => {
+      if (!rt.openVeloTarget || rt.isQuitting) throw new Error("主窗口暂不可用。");
+      rt.openVeloTarget(target);
       rt.veloPopupRecording = false;
       rt.veloPopup?.hide();
-      rt.openVeloTarget?.(target);
     },
     { scope: "velo-only" }
   );

@@ -1,12 +1,11 @@
+import { movedPrompt } from "./ProjectPathChanges.js";
 import type React from "react";
 import { useCallback, useMemo, useRef, useState } from "react";
-import { insertWelcomePrompt } from "../components/ChatWelcomeLaunchpadModel.js";
 import { pushFloatingToast } from "../components/FloatingToast.js";
 import type {
   ConversationOrganization,
   MessageRecord,
   ProjectRecord,
-  PromptAttachment,
   ProviderId,
   ProviderInfo,
   SessionRecord,
@@ -14,7 +13,6 @@ import type {
 import {
   DEFAULT_ORG,
   FALLBACK_PROVIDER_LABELS,
-  addReference,
   resolveProviderDisplayLabel,
   type AppNavTab,
 } from "./AppTypes.js";
@@ -35,7 +33,7 @@ import { useChatScroll } from "./UseChatScroll.js";
 import { useChatStreamEvents } from "./UseChatStreamEvents.js";
 import { useExtensionsState } from "./UseExtensionsState.js";
 import { useLoomState } from "./UseLoomState.js";
-import { useMatterDrafts } from "./UseMatterDrafts.js";
+import { useMatterDrafts, useChatInputBindings } from "./UseMatterDrafts.js";
 import { useOverlayModals, useQuickChatDropHandler } from "./UseOverlayModals.js";
 import { useRightPaneHandlers, useRightPaneState } from "./UseRightPaneState.js";
 import { useWorkspaceBootstrap } from "./UseWorkspaceBootstrap.js";
@@ -155,6 +153,7 @@ export function useAppState() {
 
   const {
     access,
+    forgetProjectDrafts,
     attachments,
     setAttachments,
     suggestion,
@@ -165,7 +164,17 @@ export function useAppState() {
     dismissQuick,
     quickSources,
     setQuickSources,
-  } = useMatterDrafts(activeProjectId, activeSessionId, loom.loom2Snapshot);
+  } = useMatterDrafts(
+    activeProjectId,
+    activeSessionId,
+    loom.loom2Snapshot,
+    activeProjectPath,
+    (scope, change) => {
+      const previous = readScopedDraft(scope);
+      const text = movedPrompt(previous, change);
+      if (text !== previous) writeScopedDraft(scope, text);
+    }
+  );
   // The editable suggestion belongs to the live selection, never to the persisted text draft.
   const matterSuggestion = input ? undefined : suggestion;
   const quickInput = actualQuickInput || quickSuggestion || "";
@@ -218,7 +227,11 @@ export function useAppState() {
     hasNativeCompactCommand,
   } = stream;
 
-  const agent = useProactiveAgent(navTab === "loom" || navTab === "todo", loom.loom2RefreshSignal);
+  const agent = useProactiveAgent(
+    navTab === "loom" || navTab === "todo",
+    loom.loom2RefreshSignal,
+    activeProjectId
+  );
   const nav = useAppNavigation({
     agent,
     navTab,
@@ -294,30 +307,18 @@ export function useAppState() {
   recordVisitRef.current = nav.recordVisit;
   navigateRef.current = nav.setNavTab;
 
-  const editInput = useCallback<typeof setInput>(
-    (change) => {
-      if (activeSessionRef.current !== activeSessionId || nav.displayedProjectId.current !== activeProjectId)
-        return;
-      if (suggestion) dismiss();
-      setInput((prev) => (typeof change === "function" ? change(prev || matterSuggestion || "") : change));
-    },
-    [
-      activeSessionId,
-      activeProjectId,
-      nav.displayedProjectId,
-      matterSuggestion,
-      suggestion,
-      dismiss,
-      setInput,
-    ]
-  );
-  const insertChatPrompt = useCallback(
-    (prompt: string, note?: PromptAttachment) => {
-      if (note) setAttachments((prev) => addReference(prev, note), input ? undefined : prompt);
-      else editInput(insertWelcomePrompt(input, prompt));
-    },
-    [input, editInput, setAttachments]
-  );
+  const { editInput, insertChatPrompt } = useChatInputBindings({
+    input,
+    setInput,
+    setAttachments,
+    activeSessionId,
+    activeSessionRef,
+    activeProjectId,
+    displayedProjectId: nav.displayedProjectId,
+    suggestion,
+    dismiss,
+    matterSuggestion,
+  });
 
   const scroll = useChatScroll({
     navTab,
@@ -466,7 +467,7 @@ export function useAppState() {
     setTodoFilter: loom.setTodoFilter,
     rightTabsByProject: rightPane.rightTabsByProject,
     spacesByProject: nav.spacesByProject,
-    composerByProject: nav.composerByProject,
+    forgetProjectDrafts,
   });
 
   handleAppStateRestoredRef.current = () => {

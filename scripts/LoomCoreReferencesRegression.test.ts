@@ -20,14 +20,18 @@ test("Draft matter citations stay with their chat in both composers, including p
   });
   assert.equal(h.app.attachments[1].id, note.id);
   await act(async () => h.app.setActiveSessionId("b"));
-  assert.deepEqual(h.app.attachments, [file]);
+  // A new owner never inherits a file. B can explicitly select the same document.
+  assert.deepEqual([...h.app.attachments], []);
+  await act(async () => h.app.setAttachments([file]));
+  assert.deepEqual([...h.app.attachments], [file]);
   assert.deepEqual([...h.app.quickAttachments], []);
   assert.deepEqual([...h.app.quickSources], []);
   await act(async () => h.app.setInput("继续"));
   await act(async () => h.app.actions.handleSend());
   assert.deepEqual(h.sent, [{ id: "b", text: "继续", attachments: [file] }]);
   await act(async () => h.app.setActiveSessionId("a"));
-  assert.equal(h.app.attachments[0].id, note.id);
+  assert.deepEqual(h.app.attachments[0], file);
+  assert.equal(h.app.attachments[1].id, note.id);
   assert.equal(h.app.quickAttachments[0].id, note.id);
   await act(async () => h.app.setActiveProjectId("q"));
   assert.equal(h.app.activeSessionId, "c");
@@ -38,7 +42,8 @@ test("Draft matter citations stay with their chat in both composers, including p
   assert.deepEqual([...h.app.attachments], []);
   assert.deepEqual([...h.app.quickAttachments], []);
   await act(async () => h.app.setActiveSessionId("a"));
-  assert.equal(h.app.attachments[0].id, note.id);
+  assert.deepEqual(h.app.attachments[0], file);
+  assert.equal(h.app.attachments[1].id, note.id);
   assert.equal(h.app.quickAttachments[0].id, note.id);
   assert.doesNotMatch(JSON.stringify([...h.storage]), /样本内部|loom2:x/);
 });

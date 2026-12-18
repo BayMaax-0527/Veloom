@@ -1,3 +1,4 @@
+import { scheduledCalendarFixture } from "./ScheduledCalendarFixture.js";
 import assert from "node:assert/strict";
 import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -153,9 +154,19 @@ test("P1-21, P2-13 & P1-9: credentialsUnavailable blocks scheduled run clearly, 
     const db = new VeloomDatabase(join(dir, "veloom.sqlite"));
     try {
       const proj = db.upsertProject("工作空间", dir);
+      const icsPath = join(dir, "work.ics");
+      const { host, permissions } = scheduledCalendarFixture(db, proj.id, {
+        id: "cal-1",
+        name: "研发日历",
+        sourceKind: "ics_file",
+        location: icsPath,
+        enabled: true,
+        domainScope: "work",
+      });
       const task = db.upsertScheduledTask({
         projectId: proj.id,
         name: "工作日晨间简报",
+        permissions,
         cron: "50 8 * * 1-5",
         enabled: true,
         providerId: "api:restored-prof",
@@ -170,7 +181,7 @@ test("P1-21, P2-13 & P1-9: credentialsUnavailable blocks scheduled run clearly, 
             { name: "DeepSeek 生产", credentialsUnavailable: true },
             "schedule"
           ),
-        /凭据不可用.*模型与引擎.*补齐后再运行/
+        /凭据不可用.*模型与用量.*直连 API.*补齐后再运行/
       );
       assert.throws(
         () =>
@@ -178,7 +189,7 @@ test("P1-21, P2-13 & P1-9: credentialsUnavailable blocks scheduled run clearly, 
             { name: "DeepSeek 生产", credentialsUnavailable: true },
             "chat"
           ),
-        /凭据不可用.*模型与引擎.*补齐后再发送/
+        /凭据不可用.*模型与用量.*直连 API.*补齐后再发送/
       );
       assert.doesNotThrow(() =>
         assertApiProfileCredentialsAvailable(
@@ -231,11 +242,10 @@ test("P1-21, P2-13 & P1-9: credentialsUnavailable blocks scheduled run clearly, 
           signal: new AbortController().signal,
           emit: () => {},
         },
-        { calendarFeeds: [] }
+        { ...host, configStore: { ...host.configStore, listCalendarFeeds: async () => [] } }
       );
       assert.match(noCalBuilt.prompt, /尚未在「插件与连接 → 日历与会议上下文」配置已启用的工作日程源/);
 
-      const icsPath = join(dir, "work.ics");
       await writeFile(
         icsPath,
         [
@@ -261,18 +271,7 @@ test("P1-21, P2-13 & P1-9: credentialsUnavailable blocks scheduled run clearly, 
           signal: new AbortController().signal,
           emit: () => {},
         },
-        {
-          calendarFeeds: [
-            {
-              id: "cal-1",
-              name: "研发日历",
-              sourceKind: "ics_file",
-              location: icsPath,
-              enabled: true,
-              domainScope: "work",
-            },
-          ],
-        }
+        host
       );
       assert.match(withCalBuilt.prompt, /已接入只读日历快照/);
       assert.match(withCalBuilt.prompt, /架构评审周会/);

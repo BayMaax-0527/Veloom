@@ -1,8 +1,10 @@
+import { assertProjectFileIdentities } from "./ProjectFileIdentity.js";
 import { matterSelectionKey } from "../../../packages/shared/src/MatterAttachment.js";
 import type * as acp from "@agentclientprotocol/sdk";
 import type { PromptAttachment } from "../../../packages/shared/src/Types.js";
 import { MAX_CHAT_IMAGES_PER_MESSAGE } from "./ChatAttachments.js";
 import { prepareChatMatters, type ChatMatterReferences } from "./ChatMatterReferences.js";
+import { isChatMention } from "./ChatMentionReferences.js";
 import { normalizeSupportedVisionMime } from "./ChatImageHistory.js";
 import { compileFileAttachmentForPrompt } from "./DocumentPromptCompiler.js";
 import { assemblePromptContentBlocks } from "./SessionAutoTitle.js";
@@ -67,14 +69,17 @@ export async function buildPromptBlocks(
       matters ??= await prepareChatMatters(rt, attachments);
       if (!matters) throw new Error("请重新选择脉络事项");
       refLines.push(att.brief ? matters.prompt(matterSelectionKey(att)) : matters.prompt(att.id));
-    } else if (
-      (att.kind === "rule" || att.kind === "conversation" || att.kind === "plugin") &&
-      att.resolvedReferenceText
-    ) {
+    } else if (isChatMention(att) && att.resolvedReferenceText) {
       refLines.push(att.resolvedReferenceText);
     }
   }
 
+  // A file can be replaced while the provider or tools are starting up. Recheck the
+  // complete batch before any compiled data is allowed to leave the host.
+  await assertProjectFileIdentities(attachments, {
+    projectRoot: params.projectRoot,
+    assertInsideProject: assertInside,
+  });
   if (!params.matters && matters) await matters.assertCurrent();
   return assemblePromptContentBlocks({
     text: params.text,

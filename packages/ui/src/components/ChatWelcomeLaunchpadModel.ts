@@ -62,6 +62,7 @@ export interface WelcomeCardRow {
   meta?: string;
   /** Concise prompt text if the user clicks the subtle hover "带入对话" action. */
   chatPrompt?: string;
+  runReference?: PromptAttachment;
   citation?: Citation;
   target:
     | { kind: "todo"; actionId: string }
@@ -265,7 +266,25 @@ export function buildWelcomeLaunchpadCards(params: {
         badge: run.status === "failed" ? "失败" : undefined,
         badgeTone: run.status === "failed" ? "danger" : undefined,
         meta: formatRelativeTimeCompact(run.finishedAt ?? run.startedAt, nowMs),
-        chatPrompt: `基于定时任务「${run.taskName.trim()}」的最新产出，帮我提炼需要立即处理的事项。`,
+        chatPrompt:
+          run.status === "failed"
+            ? "请根据这次运行记录分析失败原因，给出下一步建议。"
+            : "请根据所选定时产出，提炼需要立即处理的事项。",
+        runReference: {
+          id: run.id,
+          kind: "schedule_run",
+          name: run.taskName.trim() || "定时任务",
+          sourceLabel:
+            (run.status === "failed" ? "失败记录" : "定时产出") +
+            " · " +
+            new Date(run.finishedAt ?? run.startedAt).toLocaleString("zh-CN", {
+              month: "numeric",
+              day: "numeric",
+              hour: "2-digit",
+              minute: "2-digit",
+              hour12: false,
+            }),
+        },
         target: { kind: "schedule_run", runId: run.id, taskId: run.taskId },
       })),
     });

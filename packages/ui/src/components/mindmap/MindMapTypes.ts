@@ -2,6 +2,7 @@ import type React from "react";
 import { createContext } from "react";
 import { AlignHorizontalSpaceAround, GitFork, ListTree, Network, Rows3 } from "lucide-react";
 import {
+  collectBranchIds,
   serializeMindMapToPlaybook,
   type MindMapDocument,
   type MindMapLayout,
@@ -43,6 +44,7 @@ export interface MindMapCanvasProps {
   onBack?: () => void;
   backLabel?: string;
   onSave: (nextJson: string) => Promise<void>;
+  onReload: () => Promise<unknown>;
   onDirtyChange?: (dirty: boolean) => void;
   onAnchorChange: (anchor: { nodeId: string; nodePath: string[]; summary: string } | null) => void;
   onAskAiForBranch: (promptText: string) => void;
@@ -184,7 +186,9 @@ export function buildMindMapAiPrompt(params: {
 }): string {
   const { doc, relativePath, scopeLabel, scopeIds, instruction } = params;
   const outlineText = serializeMindMapToPlaybook(doc, scopeIds);
+  const included = scopeIds && collectBranchIds(doc, scopeIds);
   const idIndex = Object.values(doc.nodes)
+    .filter((n) => !included || included.has(n.id))
     .slice(0, 80)
     .map((n) => `${n.id}: ${n.label}`)
     .join(" | ");

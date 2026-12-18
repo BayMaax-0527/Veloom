@@ -207,8 +207,9 @@ export function ChatWelcomeHero({ app, composerSlot, onOpenAuthTarget }: ChatWel
           onOpenHeader={handleOpenHeader}
           onOpenRow={handleOpenRow}
           onInsertPrompt={(prompt, row) => {
-            if (row.target.kind === "space_file" || row.target.kind === "schedule_run")
-              insertChatPrompt(prompt);
+            if (row.target.kind === "schedule_run" && row.runReference)
+              insertChatPrompt(prompt, row.runReference);
+            if (row.target.kind === "space_file") insertChatPrompt(prompt);
           }}
         />
       </div>

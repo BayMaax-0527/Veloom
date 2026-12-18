@@ -1,11 +1,14 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Background, MiniMap, ReactFlow, ReactFlowProvider, type Edge } from "@xyflow/react";
 import "../styles/vendor/VendorXyFlow.css";
 import {
   getNodePathLabels,
+  MIND_MAP_READ_ERROR,
+  type MindMapDocument,
   parseMindMapJson,
   serializeMindMapToPlaybook,
 } from "../../../shared/src/Mindmap.js";
+import { stripMindMapExt } from "../../../shared/src/AttachmentTypes.js";
 import { frameBounds, pathMidpoint } from "./mindmap/Layout.js";
 import { DocumentAiStatusCapsule } from "./DocumentAiStatusCapsule.js";
 import { useFloatingToast } from "./FloatingToast.js";
@@ -38,9 +41,11 @@ import { MindMapModals } from "./mindmap/MindMapModals.js";
 import { useMindMapDocument } from "./mindmap/UseMindMapDocument.js";
 import { useMindMapShortcuts } from "./mindmap/UseMindMapShortcuts.js";
 import { useMindMapAiReview } from "./mindmap/UseMindMapAiReview.js";
+import { useLiveMindMap } from "./mindmap/MindMapBranchSelection.js";
 import { useMindMapGraph } from "./mindmap/UseMindMapGraph.js";
 
 function MindMapInner({
+  parsed,
   filePath,
   relativePath,
   fileName,
@@ -65,7 +70,7 @@ function MindMapInner({
   inlineAiStatus = null,
   onOpenInlineAiReply,
   onResolveAiDraft,
-}: MindMapCanvasProps) {
+}: MindMapCanvasProps & { parsed: MindMapDocument }) {
   const [openMenu, setOpenMenu] = useState<string | null>(null);
   const [dialog, setDialog] = useState<ModalDialog>(null);
   const [dialogValue, setDialogValue] = useState("");
@@ -94,7 +99,7 @@ function MindMapInner({
 
   const state = useMindMapDocument({
     filePath,
-    fileName,
+    parsed,
     projectRoot,
     rawContent,
     initialMode,
@@ -159,6 +164,7 @@ function MindMapInner({
     handleExport,
   } = state;
 
+  useLiveMindMap(filePath, doc);
   const ai = useMindMapAiReview({
     doc,
     liveDoc,
@@ -320,11 +326,10 @@ function MindMapInner({
   const triggerCreateFromMap = useCallback(
     async (scopeNodeIds?: string[]) => {
       if (!onCreateFromMap) return;
-      finishTyping();
-      if (dirty && !(await saveNow())) return;
+      if (!(await saveNow())) return;
       onCreateFromMap(scopeNodeIds);
     },
-    [dirty, finishTyping, onCreateFromMap, saveNow]
+    [onCreateFromMap, saveNow]
   );
 
   const isSingleSelected = selected.length === 1 && Boolean(primaryNode);
@@ -405,10 +410,14 @@ function MindMapInner({
         selectedCount={selected.length}
         onRestoreRecovery={() => {
           if (!recovery.candidate) return;
-          const restored = parseMindMapJson(recovery.candidate.content, fileName);
-          commitDoc(restored);
-          setSelected([restored.rootId]);
-          setEditMode("edit");
+          try {
+            const restored = parseMindMapJson(recovery.candidate.content, fileName);
+            commitDoc(restored);
+            setSelected([restored.rootId]);
+            setEditMode("edit");
+          } catch {
+            setNotice("草稿读取失败，原导图已保留");
+          }
         }}
         onForgetRecovery={() => recovery.candidate && recovery.forget(recovery.candidate.content)}
         onAddFrameForSelected={() => addFrameForIds(selected)}
@@ -656,7 +665,14 @@ function MindMapInner({
         </div>
       </CanvasApiContext.Provider>
 
-      <MindMapStatusBar doc={doc} notice={notice} editing={editing} dirty={dirty} saving={saving} />
+      <MindMapStatusBar
+        inlineDraft={Boolean(typing || relation?.point)}
+        doc={doc}
+        notice={notice}
+        editing={editing}
+        dirty={dirty}
+        saving={saving}
+      />
 
       <input
         ref={imageInputRef}
@@ -696,10 +712,63 @@ function MindMapInner({
   );
 }
 
+function UnreadableMap({ filePath, projectRoot, onReload, onBack }: MindMapCanvasProps) {
+  useLiveMindMap(filePath, null);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+  async function copyOriginal() {
+    if (!projectRoot) return;
+    setBusy(true);
+    try {
+      const copy = await window.veloom.files.duplicateItem(filePath, projectRoot);
+      setMessage("已另存原件副本：" + copy.newPath.split("/").pop());
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : String(error));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="mm-wrap mm-unreadable">
+      <span role="alert">{MIND_MAP_READ_ERROR}</span>
+      <div className="disk-conflict-actions">
+        {onBack && (
+          <button type="button" className="btn-ghost mm-tool-btn" onClick={onBack}>
+            返回文件列表
+          </button>
+        )}
+        <button type="button" className="btn-primary mm-tool-btn" onClick={() => void onReload()}>
+          重新读取
+        </button>
+        {projectRoot && (
+          <button
+            type="button"
+            className="btn-ghost mm-tool-btn"
+            disabled={busy}
+            onClick={() => void copyOriginal()}
+          >
+            另存副本
+          </button>
+        )}
+      </div>
+      {message && <span role="status">{message}</span>}
+    </div>
+  );
+}
+
 export function MindMapCanvas(props: MindMapCanvasProps) {
+  const parsed = useMemo(() => {
+    try {
+      return parseMindMapJson(props.rawContent, stripMindMapExt(props.fileName));
+    } catch {
+      return null;
+    }
+  }, [props.rawContent, props.fileName]);
+  if (!parsed) return <UnreadableMap key={props.filePath} {...props} />;
   return (
     <ReactFlowProvider key={props.filePath}>
-      <MindMapInner {...props} />
+      <MindMapInner {...props} parsed={parsed} />
     </ReactFlowProvider>
   );
 }

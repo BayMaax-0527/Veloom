@@ -116,6 +116,9 @@
 
 .vl-confirm-desc {
   margin: 0;
+  max-height: 48vh;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
   font-size: var(--vl-text-sm);
   line-height: 1.6;
   color: var(--vl-muted);

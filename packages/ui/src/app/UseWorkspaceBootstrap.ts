@@ -101,7 +101,9 @@ export function useWorkspaceBootstrap(params: UseWorkspaceBootstrapParams): void
       const visibleProvs = provs.filter((p) => !p.hidden);
       const preferredReady =
         savedPrefs.defaultProviderId &&
-        visibleProvs.some((p) => p.id === savedPrefs.defaultProviderId && p.ready)
+        visibleProvs.some(
+          (p) => p.id === savedPrefs.defaultProviderId && (p.ready || p.credentialsUnavailable)
+        )
           ? savedPrefs.defaultProviderId
           : null;
       const firstReady =

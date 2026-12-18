@@ -456,17 +456,17 @@ export function SettingsDataStorageSection({
               <details className="vl-settings-disclosure" open={Boolean(requestedDate)}>
                 <summary>
                   <div className="vl-disclosure-summary-copy">
-                    <span className="vl-setting-label">Velo 本机记录（快速收集箱）</span>
+                    <span className="vl-setting-label">Velo 本机记录</span>
                     <span className="vl-disclosure-summary-sub">
                       按日期查看「记一条」留存的文字、截图与原件
                     </span>
                   </div>
                   <ChevronRight size={14} />
                 </summary>
-                <div className="vl-disclosure-body">
+                <div className="vl-disclosure-body vl-loom-embedded">
                   <QuickInboxHistoryCard
                     embedded
-                    projectId={GLOBAL_LOOM_ID}
+                    projectId={project?.id ?? GLOBAL_LOOM_ID}
                     requestedDate={requestedDate}
                     refreshSignal={refreshSignal}
                   />

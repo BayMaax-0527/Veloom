@@ -1,0 +1,13 @@
+.paths {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  overflow-wrap: anywhere;
+  max-height: 24vh;
+  overflow-y: auto;
+  font-size: var(--vl-text-sm);
+  color: var(--vl-ink);
+}
+.paths li {
+  padding: 4px 0;
+}

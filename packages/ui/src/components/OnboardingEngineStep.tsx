@@ -12,6 +12,7 @@ import type {
 import { formatIpcError } from "../app/ErrorMessages.js";
 import { useVeloomClient } from "../services/VeloomClient.js";
 import { API_VENDOR_CATALOG } from "./ApiProviderCatalog.js";
+import { DEFER_ORGANIZING, modelChoice, useProviderOptions } from "./CoreSettingsModels.js";
 import { VeloomBrandMark } from "./VeloomBrandMark.js";
 
 const QUICK_VENDOR_IDS = ["deepseek", "openai", "anthropic", "gemini", "ollama"] as const;
@@ -28,6 +29,7 @@ interface OnboardingEngineStepProps {
   onUpdatePreferences?: (patch: AppPreferencesPatch) => Promise<AppPreferences | void>;
   onRefreshProviders?: () => Promise<void>;
   onOpenSettingsProviders: () => void;
+  onSavingChange?: (saving: boolean) => void;
   onClose: () => void;
 }
 
@@ -38,6 +40,7 @@ export function OnboardingEngineStep({
   onUpdatePreferences,
   onRefreshProviders,
   onOpenSettingsProviders,
+  onSavingChange,
   onClose,
 }: OnboardingEngineStepProps) {
   const veloom = useVeloomClient();
@@ -47,11 +50,40 @@ export function OnboardingEngineStep({
   const [connectingApi, setConnectingApi] = useState(false);
   const [probingCli, setProbingCli] = useState(false);
   const [inlineApiNotice, setInlineApiNotice] = useState<{ ok: boolean; text: string } | null>(null);
-  const [shareEngineWithVelo, setShareEngineWithVelo] = useState(!preferences?.loomBackgroundProviderId);
+  const [savingChoice, setSavingChoice] = useState(false);
+  const [choiceError, setChoiceError] = useState("");
+  const dedicated = preferences?.loomBackgroundProviderId;
+  const shareEngineWithVelo = !dedicated && !preferences?.loomBackgroundDeferred;
 
   const visibleProviders = useMemo(() => providers.filter((p) => !p.hidden), [providers]);
   const readyProviders = useMemo(() => visibleProviders.filter((p) => p.ready), [visibleProviders]);
-  const selectedProviderId = preferences?.defaultProviderId ?? readyProviders[0]?.id ?? null;
+  const selectedProviderId = preferences?.defaultProviderId;
+  const organizer = visibleProviders.find(
+    (p) => p.id === (shareEngineWithVelo ? selectedProviderId : dedicated)
+  );
+  const config = useProviderOptions(active ? organizer : undefined)?.config;
+  const model = shareEngineWithVelo ? preferences?.defaultModelId : preferences?.loomBackgroundModelId;
+  const defaultModel =
+    (organizer?.kind === "api" && organizer.cliVersion) || config?.currentModelId || "引擎默认模型";
+  const summary = organizer?.ready
+    ? organizer.label + " · " + (model || defaultModel)
+    : dedicated || (selectedProviderId && shareEngineWithVelo)
+      ? "所选引擎不可用，整理已暂停"
+      : "选择整理模型前，依赖模型的整理将暂停";
+
+  async function choose(patch: AppPreferencesPatch) {
+    setChoiceError("");
+    setSavingChoice(true);
+    onSavingChange?.(true);
+    try {
+      await onUpdatePreferences?.(patch);
+    } catch (error) {
+      setChoiceError(formatIpcError(error, "保存模型选择失败"));
+    } finally {
+      setSavingChoice(false);
+      onSavingChange?.(false);
+    }
+  }
 
   const quickVendors = useMemo(
     () =>
@@ -63,13 +95,15 @@ export function OnboardingEngineStep({
   const activeVendor = quickVendors.find((v) => v.id === selectedVendorId) ?? quickVendors[0];
 
   const step1Providers = useMemo(() => {
+    const selected = readyProviders.find((p) => p.id === selectedProviderId);
     const ready = readyProviders.slice(0, 3);
+    if (selected && !ready.includes(selected)) ready[2] = selected;
     if (ready.length >= 3) return ready;
     const pendingCli = visibleProviders
       .filter((p) => p.kind !== "api" && !p.ready && p.cliInstalled)
       .slice(0, 3 - ready.length);
     return [...ready, ...pendingCli];
-  }, [readyProviders, visibleProviders]);
+  }, [readyProviders, visibleProviders, selectedProviderId]);
 
   const supplementalClis = useMemo(() => {
     if (step1Providers.length >= 3) return [];
@@ -88,6 +122,7 @@ export function OnboardingEngineStep({
       return;
     }
     setConnectingApi(true);
+    onSavingChange?.(true);
     setInlineApiNotice(null);
     try {
       const profile: ApiProviderProfile = {
@@ -114,7 +149,6 @@ export function OnboardingEngineStep({
         defaultProviderId: `api:${profile.id}` as ProviderId,
         defaultModelId: profile.defaultModel || null,
         defaultThoughtLevel: null,
-        ...(shareEngineWithVelo ? { loomBackgroundProviderId: null, loomBackgroundModelId: null } : {}),
       });
       setApiKeyDraft("");
       setShowInlineApi(false);
@@ -123,6 +157,7 @@ export function OnboardingEngineStep({
       setInlineApiNotice({ ok: false, text: formatIpcError(err, "连接模型服务失败") });
     } finally {
       setConnectingApi(false);
+      onSavingChange?.(false);
     }
   }
 
@@ -201,11 +236,12 @@ export function OnboardingEngineStep({
                   role="radio"
                   aria-checked={isSelected}
                   className={`vl-onboarding-row is-compact is-selectable${isSelected ? " is-selected" : ""}`}
+                  disabled={savingChoice}
                   onClick={() =>
-                    void onUpdatePreferences?.({
+                    void choose({
                       defaultProviderId: p.id,
-                      defaultModelId: null,
-                      defaultThoughtLevel: null,
+                      defaultModelId: isSelected ? preferences?.defaultModelId : null,
+                      defaultThoughtLevel: isSelected ? preferences?.defaultThoughtLevel : null,
                     })
                   }
                 >
@@ -251,25 +287,67 @@ export function OnboardingEngineStep({
             <div className="vl-onboarding-row is-compact">
               <div className="vl-onboarding-row-copy">
                 <div className="vl-onboarding-row-title">同时用于 Velo 主动整理</div>
-                <p className="vl-onboarding-row-sub">开箱即用；之后可在「设置 → Velo」另指定轻量初筛模型</p>
+                <p className="vl-onboarding-row-sub">{summary}</p>
               </div>
               <Switch.Root
                 className="vl-switch"
                 aria-label="同时用于 Velo 主动整理"
                 checked={shareEngineWithVelo}
-                onCheckedChange={(checked) => {
-                  setShareEngineWithVelo(checked);
-                  if (checked) {
-                    void onUpdatePreferences?.({
-                      loomBackgroundProviderId: null,
-                      loomBackgroundModelId: null,
-                    });
-                  }
-                }}
+                disabled={savingChoice}
+                onCheckedChange={(checked) =>
+                  void choose(modelChoice("organize", "provider", checked ? "" : DEFER_ORGANIZING))
+                }
               >
                 <Switch.Thumb className="vl-switch-thumb" />
               </Switch.Root>
             </div>
+            {!shareEngineWithVelo && (
+              <div className="vl-onboarding-row is-compact">
+                <select
+                  className="vl-onboarding-input"
+                  aria-label="Velo 整理引擎"
+                  value={dedicated || DEFER_ORGANIZING}
+                  disabled={savingChoice}
+                  onChange={(e) => void choose(modelChoice("organize", "provider", e.target.value))}
+                >
+                  <option value={DEFER_ORGANIZING}>稍后配置 · 暂停整理</option>
+                  {dedicated && !organizer?.ready && (
+                    <option disabled value={dedicated}>
+                      {organizer?.label || dedicated} · 不可用
+                    </option>
+                  )}
+                  {readyProviders.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.label}
+                    </option>
+                  ))}
+                </select>
+                {dedicated && (
+                  <select
+                    className="vl-onboarding-input"
+                    aria-label="Velo 整理模型"
+                    value={model || ""}
+                    disabled={savingChoice || !config?.models.length}
+                    onChange={(e) => void choose(modelChoice("organize", "model", e.target.value))}
+                  >
+                    <option value="">默认 · {defaultModel}</option>
+                    {model && !config?.models.some((m) => m.value === model) && (
+                      <option value={model}>{model}</option>
+                    )}
+                    {config?.models.map((m) => (
+                      <option key={m.value} value={m.value}>
+                        {m.name}
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </div>
+            )}
+            {choiceError && (
+              <p role="alert" className="vl-onboarding-inline-msg is-err">
+                {choiceError}
+              </p>
+            )}
           </div>
         </>
       ) : (

@@ -407,13 +407,27 @@ test("Retry takes its matter handles from the original message and leaves histor
   assert.deepEqual(h.db.listMessages(h.session.id), messages);
 });
 
+test("Ordinary API chat cannot send with a readable key but a missing required header", async (t) => {
+  const h = setup(t);
+  h.profile.credentialsUnavailable = true;
+  h.profile.headers = { "x-tenant": "" };
+  h.profile.requiredHeaders = ["x-tenant"];
+  const result = await h.send({ ...h.target, providerId: "unused" }, []);
+  blocked(h, result);
+  assert.match(result.error ?? "", /模型与用量.*直连 API.*补齐后再发送/);
+});
+
 test("Ordinary API and ACP turns ignore unused matter guards and retain existing behavior", async (t) => {
   for (const acp of [true, false]) {
     const h = setup(t, acp);
     h.runtime.loomCore.overview = async () => {
       throw new Error("unexpected");
     };
-    h.profile.credentialsUnavailable = true;
+    // Only the unrelated API profile is missing credentials. The selected API is usable.
+    h.runtime.configStore.listApiProfiles = async () => [
+      { ...h.profile, id: "unused", credentialsUnavailable: true },
+      h.profile,
+    ];
     h.entry.configState.currentModelId = "fallback";
     const result = await h.send({ ...h.target, providerId: "unused" }, []);
     assert.equal(result.ok, true, result.error);

@@ -421,6 +421,7 @@ export function AppModalsHost({ app }: { app: AppState }) {
         section={settingsSection}
         onChangeSection={setSettingsSection}
         providersTab={settingsProvidersTab}
+        repairProfileId={app.repairProfileId}
         dataTab={settingsDataTab}
         loomRequestedDate={settingsLoomDate}
         loomState={loom.loom2Snapshot}

@@ -28,6 +28,7 @@ import {
   deleteScheduledTask as deleteScheduledTaskRow,
   finishTaskRun as finishTaskRunRow,
   getScheduledTask as getScheduledTaskRow,
+  getTaskRun as getTaskRunRow,
   grantScheduledRead as grantScheduledReadRow,
   hasScheduledReadGrant as hasScheduledReadGrantRow,
   listAllEnabledScheduledTasks as listAllEnabledScheduledTasksRows,
@@ -633,6 +634,10 @@ export class VeloomDatabase {
 
   listAllEnabledScheduledTasks(): ScheduledTaskRecord[] {
     return listAllEnabledScheduledTasksRows(this.db);
+  }
+
+  getTaskRun(runId: string): ScheduledTaskRunRecord | null {
+    return getTaskRunRow(this.db, runId);
   }
 
   getScheduledTask(taskId: string): ScheduledTaskRecord | null {
