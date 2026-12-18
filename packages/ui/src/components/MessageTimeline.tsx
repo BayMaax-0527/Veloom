@@ -8,6 +8,7 @@ import {
   FileDown,
   GitFork,
   Info,
+  Loader2,
   Maximize2,
   RotateCcw,
 } from "lucide-react";
@@ -23,7 +24,9 @@ import {
   ThoughtBlockView,
   ToolBlockView,
   extractDeliverables,
+  extractThoughtPreview,
   formatTokenCount,
+  formatToolActionLabel,
 } from "./MessageTimelineItems.js";
 
 interface MessageTimelineProps {
@@ -50,7 +53,40 @@ interface MessageTimelineProps {
 }
 
 function isProcessBlock(block: TimelineBlock): boolean {
-  return block.type === "thought" || block.type === "tool" || block.type === "compaction";
+  return (
+    block.type === "thought" ||
+    block.type === "tool" ||
+    block.type === "compaction" ||
+    block.type === "plan" ||
+    block.type === "loom_recall"
+  );
+}
+
+function summarizeProcessStep(block: TimelineBlock, preferLatestLine: boolean): string {
+  switch (block.type) {
+    case "thought": {
+      const snippet = extractThoughtPreview(block.text, preferLatestLine);
+      return snippet || "正在思考…";
+    }
+    case "tool": {
+      const action = formatToolActionLabel(block.tool.kind, block.tool.status);
+      return block.tool.title ? `${action} · ${block.tool.title}` : action;
+    }
+    case "text": {
+      const snippet = extractThoughtPreview(block.text, preferLatestLine);
+      return snippet || "正在输出中间过程…";
+    }
+    case "plan":
+      return "更新执行计划";
+    case "compaction":
+      return block.status === "in_progress" ? "正在压缩会话上下文…" : "已完成上下文压缩";
+    case "loom_recall":
+      return `参考了 ${block.hits.length} 篇脉络`;
+    case "notice":
+      return block.title;
+    case "image":
+      return block.alt || "生成图片";
+  }
 }
 
 export function MessageTimeline({
@@ -126,28 +162,41 @@ export function MessageTimeline({
     [blocks]
   );
 
-  // Split leading process blocks from final response blocks to support DSH TurnProcessNodeView folding
-  // when a finished turn ran >= 4 steps (keeping 1-3 steps directly visible as ultra-light 24px rows).
+  // Fold thinking, tool calls, and any interleaved intermediate output up through the last
+  // process step into a single-line collapsible bar (both while streaming and after completion)
+  // so long multi-step turns stay compact until the final summary renders below.
   const { leadingProcesses, trailingBlocks, foldLeadingProcesses } = useMemo(() => {
-    const firstTextIdx = blocks.findIndex((b) => b.type === "text");
-    if (isStreaming || firstTextIdx < 4) {
-      return { leadingProcesses: [] as TimelineBlock[], trailingBlocks: blocks, foldLeadingProcesses: false };
+    let lastProcessIdx = -1;
+    for (let i = blocks.length - 1; i >= 0; i -= 1) {
+      if (isProcessBlock(blocks[i]!)) {
+        lastProcessIdx = i;
+        break;
+      }
     }
-    const prefix = blocks.slice(0, firstTextIdx);
-    if (!prefix.every(isProcessBlock)) {
+    if (lastProcessIdx < 1) {
       return { leadingProcesses: [] as TimelineBlock[], trailingBlocks: blocks, foldLeadingProcesses: false };
     }
     return {
-      leadingProcesses: prefix,
-      trailingBlocks: blocks.slice(firstTextIdx),
+      leadingProcesses: blocks.slice(0, lastProcessIdx + 1),
+      trailingBlocks: blocks.slice(lastProcessIdx + 1),
       foldLeadingProcesses: true,
     };
-  }, [blocks, isStreaming]);
+  }, [blocks]);
 
   const processToolCount = useMemo(
     () => leadingProcesses.filter((b) => b.type === "tool").length,
     [leadingProcesses]
   );
+
+  const isProcessStreaming = isStreaming && trailingBlocks.length === 0;
+  const rollingStepPreview = useMemo(() => {
+    if (!leadingProcesses.length) return "";
+    const runningTool = [...leadingProcesses]
+      .reverse()
+      .find((b) => b.type === "tool" && (b.tool.status === "in_progress" || b.tool.status === "pending"));
+    const target = runningTool ?? leadingProcesses[leadingProcesses.length - 1]!;
+    return summarizeProcessStep(target, isProcessStreaming);
+  }, [leadingProcesses, isProcessStreaming]);
 
   function handleCopyReply() {
     if (!plainReplyText) return;
@@ -157,7 +206,7 @@ export function MessageTimeline({
     });
   }
 
-  function renderSingleBlock(block: TimelineBlock, isLast: boolean) {
+  function renderSingleBlock(block: TimelineBlock, isLast: boolean, inProcessGroup = false) {
     if (block.type === "loom_recall") {
       return <LoomRecallBlockView key={block.id} block={block} onOpenLoomDoc={onOpenLoomDoc} />;
     }
@@ -218,10 +267,14 @@ export function MessageTimeline({
     }
 
     return (
-      <div className="msg-body" key={block.id} data-chat-part="response">
+      <div
+        className={inProcessGroup ? "msg-body tl-process-note" : "msg-body"}
+        key={block.id}
+        data-chat-part={inProcessGroup ? "process-note" : "response"}
+      >
         <MarkdownView
           content={block.text}
-          trailingCursor={Boolean(isStreaming && isLast)}
+          trailingCursor={Boolean(isStreaming && isLast && !inProcessGroup)}
           onOpenLocalFile={onOpenLocalFile}
           onOpenWebUrl={onOpenWebUrl}
           onPreviewArtifact={onPreviewArtifact}
@@ -248,23 +301,48 @@ export function MessageTimeline({
       ) : (
         <div className="tl-blocks">
           {foldLeadingProcesses && (
-            <div className="tl-process-summary">
+            <div className="tl-process-summary" data-streaming={isProcessStreaming ? "true" : undefined}>
               <button
                 type="button"
                 className="tl-process-toggle"
                 data-open={processGroupOpen ? "true" : undefined}
                 aria-expanded={processGroupOpen}
+                title={processGroupOpen ? "收起思考与执行过程" : "展开思考与执行过程"}
                 onClick={() => setProcessGroupOpen((v) => !v)}
               >
+                {isProcessStreaming && (
+                  <span className="tl-process-leading" aria-hidden="true">
+                    <Loader2 size={13} className="spin" />
+                  </span>
+                )}
                 <span className="tl-process-label">
-                  已完成 {leadingProcesses.length} 步过程
-                  {processToolCount > 0 ? `（含 ${processToolCount} 次工具调用）` : ""}
+                  {isProcessStreaming
+                    ? `思考与执行 · ${leadingProcesses.length} 步`
+                    : `已完成 ${leadingProcesses.length} 步过程${
+                        processToolCount > 0 ? `（含 ${processToolCount} 次工具调用）` : ""
+                      }`}
                 </span>
-                <ChevronDown size={14} className="tl-process-chevron" />
+                {!processGroupOpen && rollingStepPreview && (
+                  <>
+                    <span className="tl-disc-sep" aria-hidden="true" />
+                    <span
+                      className={`tl-process-rolling${isProcessStreaming ? " is-streaming" : ""}`}
+                      title={rollingStepPreview}
+                    >
+                      {rollingStepPreview}
+                    </span>
+                  </>
+                )}
+                {isProcessStreaming && elapsedLabel && (
+                  <span className="tl-process-elapsed">{elapsedLabel}</span>
+                )}
+                <ChevronDown size={14} className="tl-process-chevron" aria-hidden="true" />
               </button>
               {processGroupOpen && (
                 <div className="tl-process-list">
-                  {leadingProcesses.map((b) => renderSingleBlock(b, false))}
+                  {leadingProcesses.map((b, idx) =>
+                    renderSingleBlock(b, isProcessStreaming && idx === leadingProcesses.length - 1, true)
+                  )}
                 </div>
               )}
             </div>
@@ -289,7 +367,7 @@ export function MessageTimeline({
         </div>
       )}
 
-      {isStreaming && blocks.length > 0 && (
+      {isStreaming && blocks.length > 0 && !isProcessStreaming && (
         <div className="tl-running-row is-tail">
           <span className="stream-pulse-dot" />
           <span className="tl-running-text" data-stage={stage ?? undefined}>

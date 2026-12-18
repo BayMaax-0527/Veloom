@@ -64,12 +64,58 @@ export interface WordBlockPreview {
   rows?: string[][];
 }
 
+export interface PptTextRunPreview {
+  text: string;
+  fontSizePt?: number;
+  bold?: boolean;
+  italic?: boolean;
+  underline?: boolean;
+  strike?: boolean;
+  color?: string;
+  fontFamily?: string;
+}
+
+export interface PptParagraphPreview {
+  align?: "left" | "center" | "right" | "justify";
+  bullet?: string;
+  level?: number;
+  spaceBeforePt?: number;
+  spaceAfterPt?: number;
+  lineHeight?: number;
+  runs: PptTextRunPreview[];
+}
+
+export interface PptTableCellPreview {
+  text: string;
+  colSpan?: number;
+  rowSpan?: number;
+  fill?: string;
+  color?: string;
+  bold?: boolean;
+  align?: "left" | "center" | "right";
+  fontSizePt?: number;
+}
+
 export interface PptBlockPreview {
   id: string;
-  kind: "title" | "text" | "table";
+  kind: "title" | "text" | "table" | "image" | "shape";
   text: string;
   rows?: string[][];
   box?: PdfRegionRect;
+  decorative?: boolean;
+  rotation?: number;
+  shapeKind?: "rect" | "roundRect" | "ellipse" | "line";
+  fill?: string;
+  borderColor?: string;
+  borderWidthPt?: number;
+  textAlign?: "left" | "center" | "right" | "justify";
+  verticalAlign?: "top" | "middle" | "bottom";
+  paddingPt?: [number, number, number, number];
+  paragraphs?: PptParagraphPreview[];
+  imageDataUrl?: string;
+  objectFit?: "contain" | "cover";
+  styledRows?: PptTableCellPreview[][];
+  colWidths?: number[];
 }
 
 export interface PptSlidePreview {
@@ -77,6 +123,10 @@ export interface PptSlidePreview {
   title: string;
   blocks: PptBlockPreview[];
   notes: string;
+  background?: string;
+  backgroundImageDataUrl?: string;
+  slideWidthPx?: number;
+  slideHeightPx?: number;
 }
 
 export interface OfficePreviewData {

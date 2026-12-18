@@ -20,6 +20,7 @@ import type {
 } from "../../../shared/src/Types.js";
 import type { ComponentProps } from "react";
 import { ResponsiveToolbarActions, type ToolbarActionItem } from "./EditorTools.js";
+import { PptSlideCanvas, PptSlideThumbSwatch } from "./PptSlideCanvas.js";
 import { ViewFilterStrip } from "./ViewFilterStrip.js";
 const LazyPdf = React.lazy(async () => ({ default: (await import("./PdfPreview.js")).PdfPreview }));
 
@@ -78,8 +79,11 @@ export function OfficeDocPreview({
 }: Props) {
   const displayName = fileName || relativePath.split("/").pop() || relativePath;
   const hasPdfLayer = Boolean(data.pdfBase64);
-  const [viewMode, setViewMode] = useState<"pdf" | "structured">(
-    data.kind === "pdf" || (hasPdfLayer && !data.pdfCjkDegraded) ? "pdf" : "structured"
+  const canUsePdfLayout = hasPdfLayer && !data.pdfCjkDegraded;
+  const defaultNonPdfMode: "canvas" | "structured" =
+    data.kind === "ppt" && (data.pptSlides?.length ?? 0) > 0 ? "canvas" : "structured";
+  const [viewMode, setViewMode] = useState<"pdf" | "canvas" | "structured">(
+    data.kind === "pdf" || canUsePdfLayout ? "pdf" : defaultNonPdfMode
   );
 
   // Word anchor state
@@ -100,11 +104,15 @@ export function OfficeDocPreview({
       location?.kind === "ppt" ? data.pptSlides?.find((s) => s.slideNumber === location.slide) : undefined;
     const block = location?.kind === "ppt" ? slide?.blocks.find((b) => b.id === location.blockId) : undefined;
     setViewMode(
-      word || slide
+      word
         ? "structured"
-        : data.kind === "pdf" || (data.pdfBase64 && !data.pdfCjkDegraded)
-          ? "pdf"
-          : "structured"
+        : slide
+          ? "canvas"
+          : data.kind === "pdf" || (data.pdfBase64 && !data.pdfCjkDegraded)
+            ? "pdf"
+            : data.kind === "ppt" && (data.pptSlides?.length ?? 0) > 0
+              ? "canvas"
+              : "structured"
     );
     setSelectedWordBlock(word ?? null);
     setWordPhrase("");
@@ -398,7 +406,11 @@ export function OfficeDocPreview({
             <FileText size={12} />
             <span>Word 文档 · {blocks.length} 个内容块</span>
           </span>
-          <span className="vl-viewer-statusbar-right">只读预览</span>
+          <span className="vl-viewer-statusbar-right">
+            {viewMode === "canvas" && !hasPdfLayer
+              ? "内置版式预览 · 可安装 LibreOffice 插件增强"
+              : "只读预览"}
+          </span>
         </footer>
       </div>
     );
@@ -529,11 +541,11 @@ export function OfficeDocPreview({
                     },
                   ]
                 : []),
-              ...(hasPdfLayer
+              ...(slides.length > 0
                 ? [
                     {
                       id: "ppt-view-mode",
-                      label: "切换版式预览 (PDF)",
+                      label: viewMode === "structured" ? "切换到版式预览" : "切换到结构大纲",
                       icon: <Layers size={14} />,
                       priority: 15,
                       control: (
@@ -542,23 +554,28 @@ export function OfficeDocPreview({
                           groupKey={`office-mode:${relativePath}`}
                           items={[
                             {
-                              id: "pdf",
+                              id: canUsePdfLayout ? "pdf" : "canvas",
                               label: "版式",
-                              title: "按原版式渲染 (PDF)",
-                              active: false,
-                              onSelect: () => setViewMode("pdf"),
+                              title: canUsePdfLayout
+                                ? "按原版式渲染 (LibreOffice PDF)"
+                                : "按幻灯片样式与排版预览",
+                              active: viewMode !== "structured",
+                              onSelect: () => setViewMode(canUsePdfLayout ? "pdf" : "canvas"),
                             },
                             {
                               id: "structured",
                               label: "结构",
-                              title: "按页面结构阅读与锚定",
-                              active: true,
+                              title: "按页面文本结构阅读与锚定",
+                              active: viewMode === "structured",
                               onSelect: () => setViewMode("structured"),
                             },
                           ]}
                         />
                       ),
-                      onSelect: () => setViewMode("pdf"),
+                      onSelect: () =>
+                        setViewMode(
+                          viewMode === "structured" ? (canUsePdfLayout ? "pdf" : "canvas") : "structured"
+                        ),
                     },
                   ]
                 : []),
@@ -601,6 +618,7 @@ export function OfficeDocPreview({
               onClick={() => goSlide(idx)}
               title={s.title}
             >
+              <PptSlideThumbSwatch slide={s} />
               <span className="ppt-thumb-num">{s.slideNumber}</span>
               <span className="ppt-thumb-title">{s.title}</span>
             </button>
@@ -613,47 +631,70 @@ export function OfficeDocPreview({
           <div className="space-empty">未解析出幻灯片内容。</div>
         ) : (
           <>
-            <div
-              className={`ppt-slide-card ${anchorWholeSlide ? "anchored" : ""}`}
-              style={{ aspectRatio: String(data.aspectRatio ?? 16 / 9) }}
-            >
-              {currentSlide.blocks.length === 0 ? (
-                <div className="space-empty">本页暂无文本或表格内容（可能为纯图片页）</div>
-              ) : (
-                <div className="ppt-slide-blocks">
-                  {currentSlide.blocks.map((block, bIdx) => {
-                    const isSelected = selectedSlideBlock?.id === block.id;
-                    return (
-                      <div
-                        key={block.id}
-                        ref={isSelected ? selectedElement : undefined}
-                        className={`ppt-block kind-${block.kind} ${isSelected ? "selected" : ""}`}
-                        onClick={() => handleSelectSlideBlock(block)}
-                      >
-                        <span className="ppt-block-tag">#{bIdx + 1}</span>
-                        {block.kind === "table" && block.rows ? (
-                          <div className="md-table-wrap" style={{ margin: 0 }}>
-                            <table className="md-table">
-                              <tbody>
-                                {block.rows.map((row, ri) => (
-                                  <tr key={ri}>
-                                    {row.map((cell, ci) =>
-                                      ri === 0 ? <th key={ci}>{cell}</th> : <td key={ci}>{cell}</td>
-                                    )}
-                                  </tr>
-                                ))}
-                              </tbody>
-                            </table>
+            {viewMode === "canvas" ? (
+              <PptSlideCanvas
+                slide={currentSlide}
+                aspectRatio={data.aspectRatio ?? 16 / 9}
+                selectedBlockId={selectedSlideBlock?.id ?? null}
+                anchoredWholeSlide={anchorWholeSlide}
+                selectedBlockRef={selectedElement}
+                onSelectBlock={handleSelectSlideBlock}
+              />
+            ) : (
+              <div
+                className={`ppt-slide-card ${anchorWholeSlide ? "anchored" : ""}`}
+                style={{ aspectRatio: String(data.aspectRatio ?? 16 / 9) }}
+              >
+                {(() => {
+                  const structuredBlocks = currentSlide.blocks.filter(
+                    (b) => !b.decorative && (b.text.trim() || b.kind === "table" || b.kind === "image")
+                  );
+                  if (structuredBlocks.length === 0) {
+                    return <div className="space-empty">本页暂无文本或表格内容</div>;
+                  }
+                  return (
+                    <div className="ppt-slide-blocks">
+                      {structuredBlocks.map((block, bIdx) => {
+                        const isSelected = selectedSlideBlock?.id === block.id;
+                        return (
+                          <div
+                            key={block.id}
+                            ref={isSelected ? selectedElement : undefined}
+                            className={`ppt-block kind-${block.kind} ${isSelected ? "selected" : ""}`}
+                            onClick={() => handleSelectSlideBlock(block)}
+                          >
+                            <span className="ppt-block-tag">#{bIdx + 1}</span>
+                            {block.kind === "table" && block.rows ? (
+                              <div className="md-table-wrap" style={{ margin: 0 }}>
+                                <table className="md-table">
+                                  <tbody>
+                                    {block.rows.map((row, ri) => (
+                                      <tr key={ri}>
+                                        {row.map((cell, ci) =>
+                                          ri === 0 ? <th key={ci}>{cell}</th> : <td key={ci}>{cell}</td>
+                                        )}
+                                      </tr>
+                                    ))}
+                                  </tbody>
+                                </table>
+                              </div>
+                            ) : block.kind === "image" && block.imageDataUrl ? (
+                              <img
+                                src={block.imageDataUrl}
+                                alt={block.text || "幻灯片图片"}
+                                style={{ maxWidth: "100%", maxHeight: 240, objectFit: "contain" }}
+                              />
+                            ) : (
+                              <div className="ppt-block-text">{block.text}</div>
+                            )}
                           </div>
-                        ) : (
-                          <div className="ppt-block-text">{block.text}</div>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
+                        );
+                      })}
+                    </div>
+                  );
+                })()}
+              </div>
+            )}
 
             {currentSlide.notes && (
               <div className="ppt-notes-card" ref={anchorWholeSlide ? selectedElement : undefined}>
@@ -718,7 +759,9 @@ export function OfficeDocPreview({
             演示文稿 · 第 {currentSlide ? currentSlide.slideNumber : 0} / {slides.length} 页
           </span>
         </span>
-        <span className="vl-viewer-statusbar-right">只读预览</span>
+        <span className="vl-viewer-statusbar-right">
+          {viewMode === "canvas" && !hasPdfLayer ? "内置版式预览 · 可安装 LibreOffice 插件增强" : "只读预览"}
+        </span>
       </footer>
     </div>
   );

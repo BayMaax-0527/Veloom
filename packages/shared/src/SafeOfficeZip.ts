@@ -46,15 +46,15 @@ export async function loadBoundedOfficeZip(
 }
 
 /**
- * Streams a single XML/text entry from `JSZip` with strict per-entry and cumulative
+ * Streams a single entry from `JSZip` as a raw `Buffer` with strict per-entry and cumulative
  * uncompressed byte caps to prevent Zip Bomb main-process OOM.
  */
-export async function readBoundedZipText(
+export async function readBoundedZipBuffer(
   entry: JSZip.JSZipObject,
   tracker?: ZipByteTracker,
   maxEntryBytes = MAX_OFFICE_SINGLE_XML_BYTES
-): Promise<string> {
-  return new Promise<string>((resolve, reject) => {
+): Promise<Buffer> {
+  return new Promise<Buffer>((resolve, reject) => {
     const chunks: Buffer[] = [];
     let entryBytes = 0;
     let settled = false;
@@ -96,7 +96,20 @@ export async function readBoundedZipText(
     stream.on("end", () => {
       if (settled) return;
       settled = true;
-      resolve(Buffer.concat(chunks).toString("utf8"));
+      resolve(Buffer.concat(chunks));
     });
   });
+}
+
+/**
+ * Streams a single XML/text entry from `JSZip` with strict per-entry and cumulative
+ * uncompressed byte caps to prevent Zip Bomb main-process OOM.
+ */
+export async function readBoundedZipText(
+  entry: JSZip.JSZipObject,
+  tracker?: ZipByteTracker,
+  maxEntryBytes = MAX_OFFICE_SINGLE_XML_BYTES
+): Promise<string> {
+  const buf = await readBoundedZipBuffer(entry, tracker, maxEntryBytes);
+  return buf.toString("utf8");
 }

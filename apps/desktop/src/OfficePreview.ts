@@ -15,11 +15,10 @@ import {
 import { moveToSystemTrash } from "../../../packages/shared/src/SafeTrash.js";
 import type {
   OfficePreviewData,
-  PdfRegionRect,
-  PptBlockPreview,
   PptSlidePreview,
   WordBlockPreview,
 } from "../../../packages/shared/src/Types.js";
+import { parseStyledPptxSlides } from "./PptxPreviewParser.js";
 
 const execFileAsync = promisify(execFile);
 const MAX_PDF_BYTES = 40 * 1024 * 1024;
@@ -54,9 +53,32 @@ async function prunePreviewCache(cacheDir: string): Promise<void> {
 }
 
 let cachedSofficePath: string | null | undefined;
+let customSofficePath: string | null = null;
 
-async function findSofficeBinary(): Promise<string | null> {
+export function setCustomSofficeBinaryPath(binaryPath: string | null): void {
+  const cleaned = binaryPath?.trim() || null;
+  if (cleaned !== customSofficePath) {
+    customSofficePath = cleaned;
+    cachedSofficePath = undefined;
+  }
+}
+
+export function resetSofficeBinaryCache(): void {
+  cachedSofficePath = undefined;
+}
+
+export async function findSofficeBinary(forceRefresh = false): Promise<string | null> {
+  if (forceRefresh) cachedSofficePath = undefined;
   if (cachedSofficePath !== undefined) return cachedSofficePath;
+  if (customSofficePath) {
+    try {
+      await access(customSofficePath);
+      cachedSofficePath = customSofficePath;
+      return customSofficePath;
+    } catch {
+      // fall through to standard detection
+    }
+  }
   const stableCandidates =
     process.platform === "win32"
       ? [
@@ -216,12 +238,6 @@ export function decodeXmlEntities(text: string): string {
     .replace(/&quot;/g, '"')
     .replace(/&apos;/g, "'")
     .replace(/&amp;/g, "&");
-}
-
-function readXmlAttr(tagText: string, attrName: string): string | null {
-  const escaped = attrName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const m = new RegExp(`(?:^|\\s)${escaped}="([^"]*)"`, "i").exec(tagText);
-  return m ? decodeXmlEntities(m[1]) : null;
 }
 
 export function normalizePptxTargetPath(rawTarget: string, baseDir = "ppt"): string {
@@ -442,198 +458,12 @@ export async function readWordBlocks(
   return { blocks, warnings };
 }
 
-function extractParagraphsFromXml(xmlFragment: string): string {
-  const paraRe = /<a:p\b[^>]*>([\s\S]*?)<\/a:p>/g;
-  const paragraphs: string[] = [];
-  let pMatch: RegExpExecArray | null;
-  while ((pMatch = paraRe.exec(xmlFragment)) !== null) {
-    const tRe = /<a:t\b[^>]*>([\s\S]*?)<\/a:t>/g;
-    let tMatch: RegExpExecArray | null;
-    const parts: string[] = [];
-    while ((tMatch = tRe.exec(pMatch[1])) !== null) {
-      parts.push(decodeXmlEntities(tMatch[1]));
-    }
-    const line = parts.join("").trim();
-    if (line) paragraphs.push(line);
-  }
-  return paragraphs.join("\n");
-}
-
-function extractBoxFromXml(xmlFragment: string, slideW: number, slideH: number): PdfRegionRect | undefined {
-  const xfrmMatch = /<a:xfrm\b[^>]*>([\s\S]*?)<\/a:xfrm>/.exec(xmlFragment);
-  if (!xfrmMatch) return undefined;
-  const offTag = /<a:off\b([^>]*)\/?>/.exec(xfrmMatch[1])?.[1];
-  const extTag = /<a:ext\b([^>]*)\/?>/.exec(xfrmMatch[1])?.[1];
-  if (!offTag || !extTag || slideW <= 0 || slideH <= 0) return undefined;
-  const xRaw = readXmlAttr(offTag, "x");
-  const yRaw = readXmlAttr(offTag, "y");
-  const cxRaw = readXmlAttr(extTag, "cx");
-  const cyRaw = readXmlAttr(extTag, "cy");
-  if (xRaw === null || yRaw === null || cxRaw === null || cyRaw === null) return undefined;
-
-  const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
-  const x = clamp01(Number(xRaw) / slideW);
-  const y = clamp01(Number(yRaw) / slideH);
-  const w = clamp01(Number(cxRaw) / slideW);
-  const h = clamp01(Number(cyRaw) / slideH);
-  if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(w) || !Number.isFinite(h))
-    return undefined;
-  if (w < 0.02 || h < 0.02) return undefined;
-  return { x, y, w, h };
-}
-
 export async function readPptxSlides(filePath: string): Promise<{
   slides: PptSlidePreview[];
   aspectRatio: number;
   warnings: string[];
 }> {
-  const buf = await readFile(filePath);
-  const zip = await loadBoundedOfficeZip(buf);
-  const tracker: ZipByteTracker = { totalUncompressedBytes: 0 };
-  const readZipText = async (entryPath: string): Promise<string | undefined> => {
-    const f = zip.file(entryPath);
-    return f ? readBoundedZipText(f, tracker) : undefined;
-  };
-  const warnings: string[] = [];
-
-  // Default 16:9 EMU dimensions (12192000 x 6858000)
-  let slideW = 12192000;
-  let slideH = 6858000;
-  let slidePaths: string[] = [];
-
-  const presXml = await readZipText("ppt/presentation.xml");
-  const presRelsXml = await readZipText("ppt/_rels/presentation.xml.rels");
-
-  if (presXml) {
-    const sldSzTag = /<p:sldSz\b([^>]*)\/?>/.exec(presXml)?.[1];
-    if (sldSzTag) {
-      const cx = Number(readXmlAttr(sldSzTag, "cx"));
-      const cy = Number(readXmlAttr(sldSzTag, "cy"));
-      if (cx > 0) slideW = cx;
-      if (cy > 0) slideH = cy;
-    }
-
-    if (presRelsXml) {
-      const relMap = new Map<string, string>();
-      const relTagRe = /<Relationship\b([^>]*)\/?>/g;
-      let rmMatch: RegExpExecArray | null;
-      while ((rmMatch = relTagRe.exec(presRelsXml)) !== null) {
-        const id = readXmlAttr(rmMatch[1], "Id");
-        const target = readXmlAttr(rmMatch[1], "Target");
-        if (id && target) relMap.set(id, target);
-      }
-      const sldIdTagRe = /<p:sldId\b([^>]*)\/?>/g;
-      let sm: RegExpExecArray | null;
-      while ((sm = sldIdTagRe.exec(presXml)) !== null) {
-        const rId = readXmlAttr(sm[1], "r:id");
-        const target = rId ? relMap.get(rId) : undefined;
-        if (target) {
-          const normalized = normalizePptxTargetPath(target, "ppt");
-          if (normalized) slidePaths.push(normalized);
-        }
-      }
-    }
-  }
-
-  if (slidePaths.length === 0) {
-    slidePaths = Object.keys(zip.files)
-      .filter((k) => /^ppt\/slides\/slide\d+\.xml$/.test(k))
-      .sort((a, b) => {
-        const na = Number(/slide(\d+)\.xml$/.exec(a)?.[1] ?? 0);
-        const nb = Number(/slide(\d+)\.xml$/.exec(b)?.[1] ?? 0);
-        return na - nb;
-      });
-  }
-
-  const slides: PptSlidePreview[] = [];
-
-  for (let i = 0; i < slidePaths.length; i += 1) {
-    const slidePath = slidePaths[i];
-    const slideXml = await readZipText(slidePath);
-    if (!slideXml) continue;
-
-    const blocks: PptBlockPreview[] = [];
-    let slideTitle = "";
-
-    // Shapes <p:sp>
-    const spRe = /<p:sp\b[^>]*>([\s\S]*?)<\/p:sp>/g;
-    let spMatch: RegExpExecArray | null;
-    let blockSeq = 0;
-    while ((spMatch = spRe.exec(slideXml)) !== null) {
-      const spXml = spMatch[1];
-      const text = extractParagraphsFromXml(spXml);
-      if (!text) continue;
-      const isTitle = /<p:ph\b[^>]*type="(title|ctrTitle)"/.test(spXml);
-      if (isTitle && !slideTitle) {
-        slideTitle = text.split("\n")[0];
-      }
-      blockSeq += 1;
-      blocks.push({
-        id: `s${i + 1}-b${blockSeq}`,
-        kind: isTitle ? "title" : "text",
-        text,
-        box: extractBoxFromXml(spXml, slideW, slideH),
-      });
-    }
-
-    // Tables <p:graphicFrame> containing <a:tbl>
-    const gfRe = /<p:graphicFrame\b[^>]*>([\s\S]*?)<\/p:graphicFrame>/g;
-    let gfMatch: RegExpExecArray | null;
-    while ((gfMatch = gfRe.exec(slideXml)) !== null) {
-      const gfXml = gfMatch[1];
-      if (!gfXml.includes("<a:tbl")) continue;
-      const rows: string[][] = [];
-      const trRe = /<a:tr\b[^>]*>([\s\S]*?)<\/a:tr>/g;
-      let tr: RegExpExecArray | null;
-      while ((tr = trRe.exec(gfXml)) !== null) {
-        const cells: string[] = [];
-        const tcRe = /<a:tc\b[^>]*>([\s\S]*?)<\/a:tc>/g;
-        let tc: RegExpExecArray | null;
-        while ((tc = tcRe.exec(tr[1])) !== null) {
-          cells.push(extractParagraphsFromXml(tc[1]));
-        }
-        if (cells.length > 0) rows.push(cells);
-      }
-      if (rows.length > 0) {
-        blockSeq += 1;
-        blocks.push({
-          id: `s${i + 1}-b${blockSeq}`,
-          kind: "table",
-          text: rows.map((r) => r.join(" | ")).join("\n"),
-          rows,
-          box: extractBoxFromXml(gfXml, slideW, slideH),
-        });
-      }
-    }
-
-    // Speaker notes if linked
-    let notes = "";
-    const slideName = basename(slidePath);
-    const slideRelsXml = await readZipText(`ppt/slides/_rels/${slideName}.rels`);
-    if (slideRelsXml) {
-      const noteRel = /Target="([^"]*notesSlides\/notesSlide\d+\.xml)"/.exec(slideRelsXml);
-      if (noteRel) {
-        const notePath = normalizePptxTargetPath(noteRel[1], "ppt/slides");
-        const noteXml = await readZipText(notePath);
-        if (noteXml) {
-          notes = extractParagraphsFromXml(noteXml);
-        }
-      }
-    }
-
-    slides.push({
-      slideNumber: i + 1,
-      title: slideTitle || blocks[0]?.text.split("\n")[0]?.slice(0, 48) || `第 ${i + 1} 页幻灯片`,
-      blocks,
-      notes,
-    });
-  }
-
-  return {
-    slides,
-    aspectRatio: slideH > 0 ? slideW / slideH : 16 / 9,
-    warnings,
-  };
+  return parseStyledPptxSlides(filePath);
 }
 
 export async function readOfficePreviewData(filePath: string, cacheDir: string): Promise<OfficePreviewData> {

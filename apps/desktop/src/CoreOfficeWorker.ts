@@ -191,10 +191,10 @@ function relationships(parts: Parts, base: string, name: string, allowed: RegExp
     valid(!index.has(id));
     index.set(id, full);
   }
-  return (el: Element) => {
+  return (el: Element, optional = false) => {
     const path = index.get(el.getAttribute("r:id") ?? "");
-    valid(path);
-    return path;
+    if (!optional) valid(path);
+    return path ?? "";
   };
 }
 
@@ -274,7 +274,7 @@ function parseDateStyleIndexes(parts: Parts): Set<number> {
 
 function sheet(parts: Parts, out: Text) {
   const book = parts.xml("xl/workbook.xml", "workbook");
-  const get = relationships(parts, "xl", "workbook.xml", /^xl\/worksheets\/sheet\d+\.xml$/);
+  const get = relationships(parts, "xl", "workbook.xml", /^xl\/worksheets\/[^/]+\.xml$/i);
   const dateStyles = parseDateStyleIndexes(parts);
   const strings = parts.entries.has("xl/sharedStrings.xml")
     ? elements(parts.xml("xl/sharedStrings.xml", "sst"), "si").map(richString)
@@ -288,7 +288,12 @@ function sheet(parts: Parts, out: Text) {
       out.partial = true;
       continue;
     }
-    const root = parts.xml(get(tab), "worksheet");
+    const sheetPath = get(tab, true);
+    if (!sheetPath || !parts.entries.has(sheetPath)) {
+      out.partial = true;
+      continue;
+    }
+    const root = parts.xml(sheetPath, "worksheet");
     const hidden: [number, number][] = [];
     for (const col of elements(root, "col")) {
       if (!/^(1|true)$/.test(col.getAttribute("hidden") || "")) continue;
@@ -330,8 +335,13 @@ function sheet(parts: Parts, out: Text) {
           }
           value += "（公式缓存，未复算）";
         } else if (type === "s") {
-          valid(/^\d+$/.test(value) && typeof strings[Number(value)] === "string");
-          value = strings[Number(value)];
+          const trimmed = value.trim();
+          if (!trimmed) {
+            value = "";
+          } else {
+            valid(/^\d+$/.test(trimmed) && typeof strings[Number(trimmed)] === "string");
+            value = strings[Number(trimmed)];
+          }
         } else if (type === "inlineStr") value = richString(cell);
         else if (type === "b") value = value === "1" ? "TRUE" : "FALSE";
         else if (type === "n") {
@@ -461,7 +471,7 @@ async function extract(type: string, bytes: Uint8Array) {
   else {
     const packageParts = new Parts(Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength));
     if (type === ".docx") word(packageParts, out);
-    else if (type === ".xlsx") sheet(packageParts, out);
+    else if (type === ".xlsx" || type === ".xlsm") sheet(packageParts, out);
     else if (type === ".pptx") presentation(packageParts, out);
     else throw new Error("格式不适用");
   }

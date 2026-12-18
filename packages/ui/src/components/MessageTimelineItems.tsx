@@ -65,7 +65,7 @@ export function formatTokenCount(n: number): string {
   return String(n);
 }
 
-function formatToolActionLabel(kind: string, status: string): string {
+export function formatToolActionLabel(kind: string, status: string): string {
   const running = status === "in_progress" || status === "pending";
   switch (kind) {
     case "execute":
@@ -87,12 +87,14 @@ function formatToolActionLabel(kind: string, status: string): string {
   }
 }
 
-function extractThoughtSummary(text: string): string {
-  const first = text
+export function extractThoughtPreview(text: string, preferLatest = false): string {
+  const lines = text
     .split(/\r?\n/)
     .map((l) => l.trim().replace(/^[#>*`\-•]+\s*/, ""))
-    .find(Boolean);
-  return first ? first.slice(0, 120) : "";
+    .filter(Boolean);
+  if (!lines.length) return "";
+  const chosen = preferLatest ? lines[lines.length - 1]! : lines[0]!;
+  return chosen.slice(0, 120);
 }
 
 function countDiffLines(diffs: ToolCallDiffPreview[]): { added: number; removed: number } {
@@ -195,7 +197,8 @@ export function DeliverableIcon({ ext, name }: { ext: string; name?: string }) {
   if (ext === ".vmap" || (name ?? "").toLowerCase().endsWith(".vmap")) {
     return <GitBranch size={18} />;
   }
-  if (ext === ".xlsx" || ext === ".xls" || ext === ".csv") return <FileSpreadsheet size={18} />;
+  if (ext === ".xlsx" || ext === ".xlsm" || ext === ".xls" || ext === ".csv" || ext === ".tsv")
+    return <FileSpreadsheet size={18} />;
   if ([".ts", ".tsx", ".js", ".jsx", ".json", ".css", ".html", ".py", ".sh"].includes(ext)) {
     return <FileCode2 size={18} />;
   }
@@ -224,11 +227,10 @@ function ToolKindIcon({ kind }: { kind: string }) {
   }
 }
 
-/** DSH-aligned frameless 24px ReasoningRow with idle-icon -> hover-chevron swap */
+/** Single-line rolling ReasoningRow with always-visible lightweight expand/collapse chevron */
 export function ThoughtBlockView({ text, isActiveTrailing }: { text: string; isActiveTrailing: boolean }) {
-  const [userExpanded, setUserExpanded] = useState<boolean | null>(null);
-  const expanded = userExpanded !== null ? userExpanded : isActiveTrailing;
-  const preview = useMemo(() => extractThoughtSummary(text), [text]);
+  const [expanded, setExpanded] = useState(false);
+  const preview = useMemo(() => extractThoughtPreview(text, isActiveTrailing), [text, isActiveTrailing]);
 
   return (
     <div
@@ -239,7 +241,8 @@ export function ThoughtBlockView({ text, isActiveTrailing }: { text: string; isA
         type="button"
         className="tl-disc-row"
         aria-expanded={expanded}
-        onClick={() => setUserExpanded(!expanded)}
+        title={expanded ? "收起思考过程" : "展开思考过程"}
+        onClick={() => setExpanded((v) => !v)}
       >
         <span className="tl-disc-leading" aria-hidden="true">
           <span className="tl-disc-icon-idle">
@@ -258,6 +261,12 @@ export function ThoughtBlockView({ text, isActiveTrailing }: { text: string; isA
             </span>
           </>
         )}
+        <ChevronDown
+          size={14}
+          className="tl-disc-trailing-chevron"
+          data-open={expanded ? "true" : undefined}
+          aria-hidden="true"
+        />
       </button>
 
       {expanded && (
@@ -511,16 +520,6 @@ export function ToolBlockView({
             </button>
           )}
           {isRunning && <span className="tl-tool-running-dot" aria-label="执行中" />}
-          {toolImages.length > 0 && (
-            <button
-              type="button"
-              className="tl-tool-loc clickable"
-              title="点击展开或收起工具截图"
-              onClick={() => setExpanded((v) => !v)}
-            >
-              {toolImages.length} 张截图
-            </button>
-          )}
           {isFailed && <span className="tl-tool-fail-tag">失败</span>}
         </div>
       </div>

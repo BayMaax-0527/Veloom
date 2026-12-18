@@ -1,0 +1,30 @@
+{
+  "id": "veloom.tool.libreoffice",
+  "name": "LibreOffice 版式引擎（soffice）",
+  "version": "1.0.0",
+  "description": "集成官方 LibreOffice 命令行（soffice，MPL-2.0）作为独立子进程渲染与格式转换引擎，为右栏 .pptx/.ppt/.docx/.doc 提供像素级原版式 PDF 预览及本地文档转换能力。Veloom 不内嵌或分发 LibreOffice 二进制，仅调用用户本机安装的官方原版程序。",
+  "category": "workspace",
+  "defaultEnabled": true,
+  "settings": {
+    "cliCommand": "soffice"
+  },
+  "settingsSchema": [
+    {
+      "key": "cliCommand",
+      "label": "soffice 可执行路径（可选）",
+      "kind": "text",
+      "placeholder": "默认自动探测（如 /Applications/LibreOffice.app/Contents/MacOS/soffice）",
+      "description": "留空或保持 soffice 将自动搜索系统与默认安装目录；若使用便携版或自定义安装目录，可填写完整路径后点击重新检测。"
+    }
+  ],
+  "cli": {
+    "command": "soffice",
+    "versionArgs": ["--version"],
+    "hint": "The Document Foundation 官方 LibreOffice CLI（soffice · MPL-2.0）",
+    "installCommand": "brew install --cask libreoffice"
+  },
+  "skills": [
+    "skills/libreoffice-cli"
+  ],
+  "mcpServers": []
+}

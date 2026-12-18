@@ -1,0 +1,160 @@
+@layer tokens, base, vendor, components, themes, overrides;
+
+@layer components {
+  .canvasFrame {
+    position: relative;
+    width: 100%;
+    max-width: 960px;
+    border-radius: var(--vl-radius-lg);
+    overflow: hidden;
+    background: var(--vl-surface);
+    border: var(--vl-border-width) solid var(--vl-border-l1);
+    box-shadow: var(--vl-elevation-panel);
+    transition:
+      border-color 140ms ease,
+      box-shadow 140ms ease;
+  }
+
+  .canvasFrame.anchored {
+    border-color: var(--vl-accent);
+    box-shadow:
+      0 0 0 2px var(--vl-accent-soft),
+      var(--vl-elevation-panel);
+  }
+
+  .stage {
+    position: absolute;
+    top: 0;
+    left: 0;
+    transform-origin: top left;
+    background-color: var(--vl-surface);
+    background-size: cover;
+    background-position: center;
+    background-repeat: no-repeat;
+    overflow: hidden;
+    user-select: text;
+  }
+
+  .block {
+    position: absolute;
+    box-sizing: border-box;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    border-radius: 0;
+    transition:
+      outline-color 120ms ease,
+      box-shadow 120ms ease;
+  }
+
+  .blockRoundRect {
+    border-radius: var(--vl-radius-lg);
+  }
+
+  .blockEllipse {
+    border-radius: 50%;
+    corner-shape: round;
+  }
+
+  .blockLine {
+    overflow: visible;
+    justify-content: center;
+  }
+
+  .blockDecorative {
+    pointer-events: none;
+    user-select: none;
+  }
+
+  .blockInteractive {
+    cursor: pointer;
+    outline: 2px solid transparent;
+    outline-offset: -1px;
+  }
+
+  .blockInteractive:hover {
+    outline-color: var(--vl-accent-border);
+  }
+
+  .blockSelected {
+    outline: 2px solid var(--vl-accent);
+    outline-offset: -1px;
+    box-shadow: 0 0 0 4px var(--vl-accent-soft);
+    z-index: var(--vl-z-above);
+  }
+
+  .lineRule {
+    width: 100%;
+    height: 0;
+    border-top-style: solid;
+  }
+
+  .textFlow {
+    width: 100%;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    word-break: break-word;
+    overflow-wrap: anywhere;
+  }
+
+  .paragraph {
+    margin: 0;
+    line-height: 1.3;
+    white-space: pre-wrap;
+  }
+
+  .bullet {
+    display: inline-block;
+    margin-right: 8px;
+  }
+
+  .blockImage {
+    width: 100%;
+    height: 100%;
+    display: block;
+    user-select: none;
+  }
+
+  .tableWrap {
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+  }
+
+  .table {
+    width: 100%;
+    height: 100%;
+    border-collapse: collapse;
+    table-layout: fixed;
+  }
+
+  .tableCell {
+    border: var(--vl-border-width) solid var(--vl-border-l2);
+    padding: 4px 8px;
+    vertical-align: middle;
+    word-break: break-word;
+    overflow-wrap: anywhere;
+    line-height: 1.3;
+  }
+
+  .emptySlide {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--vl-muted);
+    font-size: var(--vl-text-md);
+  }
+
+  .thumbSwatch {
+    width: 24px;
+    height: 16px;
+    border-radius: var(--vl-radius-xs);
+    border: var(--vl-border-width) solid var(--vl-border-l2);
+    flex-shrink: 0;
+    background-size: cover;
+    background-position: center;
+  }
+}

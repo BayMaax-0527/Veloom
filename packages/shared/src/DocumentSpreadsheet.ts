@@ -5,9 +5,11 @@ import { DocumentTextWindow } from "./DocumentText.js";
 import type { DocumentContent, DocumentReadOptions } from "./DocumentReadContract.js";
 import {
   loadBoundedOfficeZip,
+  readBoundedZipBuffer,
   readBoundedZipText,
   MAX_OFFICE_TOTAL_UNCOMPRESSED_BYTES,
 } from "./SafeOfficeZip.js";
+import { extractExcelJsCell, extractExcelJsImageCoords, parseXlsxOoxmlFallback } from "./SpreadsheetOoxml.js";
 
 function columnIndex(name: string) {
   let value = 0;
@@ -50,21 +52,6 @@ interface Cell {
   numeric?: number;
   formula?: string;
   issue?: string;
-}
-function excelValue(cell: ExcelJS.Cell, col: number): Cell {
-  // ExcelJS drops falsy results (0 and false) in its value copy. Use result directly.
-  const isFormula = cell.type === ExcelJS.ValueType.Formula;
-  const formula = isFormula ? cell.formula || "[shared]" : undefined;
-  const value = isFormula ? cell.result : cell.value;
-  if (value == null) return { col, formula, text: "", issue: isFormula ? "公式无缓存值" : undefined };
-  if (typeof value === "number") return { col, formula, text: String(value), numeric: value };
-  if (value instanceof Date) return { col, formula, text: value.toISOString() };
-  if (typeof value === "object") {
-    if ("error" in value) return { col, formula, text: value.error, issue: value.error };
-    if ("richText" in value) return { col, formula, text: value.richText.map((t) => t.text).join("") };
-    if ("text" in value) return { col, formula, text: value.text };
-  }
-  return { col, formula, text: String(value) };
 }
 function delimitedValue(text: string, index: number): Cell {
   const value = text.trim();
@@ -236,52 +223,88 @@ export async function readSpreadsheet(opts: DocumentReadOptions, ext: string): P
     };
     return { row, finish };
   }
-  if (ext === ".xlsx") {
+  if (ext === ".xlsx" || ext === ".xlsm") {
     const raw = await readFile(opts.filePath, { signal: opts.signal });
     const zip = await loadBoundedOfficeZip(raw);
     const tracker = { totalUncompressedBytes: 0 };
     // ExcelJS also inflates media and auxiliary entries. Validate before giving it the archive.
     for (const entry of Object.values(zip.files)) {
       opts.signal?.throwIfAborted();
-      if (!entry.dir)
-        await readBoundedZipText(
-          entry,
-          tracker,
-          /\.(xml|rels)$/i.test(entry.name) ? undefined : MAX_OFFICE_TOTAL_UNCOMPRESSED_BYTES
-        );
-    }
-    const book = new ExcelJS.Workbook();
-    await book.xlsx.load(raw as unknown as ExcelJS.Buffer);
-    out.sheets = book.worksheets.map((ws) => ws.name);
-    let figure = 0;
-    for (const ws of book.worksheets) {
-      opts.signal?.throwIfAborted();
-      const selected = !sheet || sheet.toLowerCase() === ws.name.toLowerCase();
-      for (const image of ws.getImages()) {
-        figure++;
-        const col = Math.floor(image.range.tl.col) + 1,
-          row = Math.floor(image.range.tl.row) + 1;
-        if (!selected || row < r1 || row > r2 || col < c1 || col > c2) continue;
-        out.figures.push({
-          number: figure,
-          label: `${ws.name}!${columnName(col)}${row}`,
-          load: async () => {
-            const bytes = book.getImage(Number(image.imageId)).buffer;
-            if (!bytes) throw new Error("缺少工作簿图片");
-            return Buffer.from(bytes);
-          },
-        });
+      if (entry.dir) continue;
+      if (/\.(xml|rels)$/i.test(entry.name)) {
+        await readBoundedZipText(entry, tracker);
+      } else {
+        await readBoundedZipBuffer(entry, tracker, MAX_OFFICE_TOTAL_UNCOMPRESSED_BYTES);
       }
-      if (!selected) continue;
-      const table = visit(ws.name);
-      ws.eachRow((row, number) => {
-        const cells: Cell[] = [];
-        row.eachCell((cell, col) => {
-          if (cell.type !== ExcelJS.ValueType.Merge) cells.push(excelValue(cell, col));
+    }
+    let book: ExcelJS.Workbook | null = null;
+    try {
+      const candidate = new ExcelJS.Workbook();
+      await candidate.xlsx.load(raw as unknown as ExcelJS.Buffer);
+      if (candidate.worksheets.length > 0) book = candidate;
+    } catch (err) {
+      if (opts.signal?.aborted) throw err;
+      book = null;
+    }
+    if (book) {
+      out.sheets = book.worksheets.map((ws) => ws.name);
+      let figure = 0;
+      for (const ws of book.worksheets) {
+        opts.signal?.throwIfAborted();
+        const selected = !sheet || sheet.toLowerCase() === ws.name.toLowerCase();
+        for (const image of ws.getImages()) {
+          figure++;
+          const { col, row } = extractExcelJsImageCoords(image);
+          if (!selected || row < r1 || row > r2 || col < c1 || col > c2) continue;
+          out.figures.push({
+            number: figure,
+            label: `${ws.name}!${columnName(col)}${row}`,
+            load: async () => {
+              const bytes = book.getImage(Number(image.imageId))?.buffer;
+              if (!bytes) throw new Error("缺少工作簿图片");
+              return Buffer.from(bytes);
+            },
+          });
+        }
+        if (!selected) continue;
+        const table = visit(ws.name);
+        ws.eachRow((row, number) => {
+          const cells: Cell[] = [];
+          row.eachCell((cell, col) => {
+            if (cell.type !== ExcelJS.ValueType.Merge) cells.push(extractExcelJsCell(cell, col));
+          });
+          table.row(number, cells);
         });
-        table.row(number, cells);
+        table.finish();
+      }
+    } else {
+      const fallbackSheets = await parseXlsxOoxmlFallback(zip, {
+        signal: opts.signal,
+        includeImages: true,
       });
-      table.finish();
+      out.sheets = fallbackSheets.map((ws) => ws.name);
+      let figure = 0;
+      for (const ws of fallbackSheets) {
+        opts.signal?.throwIfAborted();
+        const selected = !sheet || sheet.toLowerCase() === ws.name.toLowerCase();
+        for (const image of ws.images) {
+          figure++;
+          if (!selected || image.row < r1 || image.row > r2 || image.col < c1 || image.col > c2) continue;
+          out.figures.push({
+            number: figure,
+            label: `${ws.name}!${columnName(image.col)}${image.row}`,
+            load: image.load,
+          });
+        }
+        if (!selected) continue;
+        const table = visit(ws.name);
+        const rowNumbers = [...ws.rows.keys()].sort((a, b) => a - b);
+        for (const number of rowNumbers) {
+          const cells = ws.rows.get(number);
+          if (cells?.length) table.row(number, cells);
+        }
+        table.finish();
+      }
     }
   } else {
     const name = ext === ".tsv" ? "TSV" : "CSV";

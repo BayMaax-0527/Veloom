@@ -230,7 +230,7 @@ export async function handleProduct(
   if (r.op === "previewProduct") {
     let preview: LiteProductPreview;
     const ext = extname(file).toLowerCase();
-    if ([".xlsx", ".csv", ".tsv"].includes(ext))
+    if ([".xlsx", ".xlsm", ".csv", ".tsv"].includes(ext))
       preview = { kind: "sheet", data: await readSpreadsheetPreview(file, r.target) };
     else if ([".pdf", ".docx", ".pptx"].includes(ext))
       preview = {
@@ -249,9 +249,20 @@ export async function handleProduct(
   }
   if (r.op === "openProduct") {
     if (
-      ![".pdf", ".txt", ".md", ".docx", ".xlsx", ".pptx", ".png", ".jpg", ".jpeg", ".webp", ".csv"].includes(
-        extname(file).toLowerCase()
-      )
+      ![
+        ".pdf",
+        ".txt",
+        ".md",
+        ".docx",
+        ".xlsx",
+        ".xlsm",
+        ".pptx",
+        ".png",
+        ".jpg",
+        ".jpeg",
+        ".webp",
+        ".csv",
+      ].includes(extname(file).toLowerCase())
     ) {
       shell.showItemInFolder(file);
       return;
