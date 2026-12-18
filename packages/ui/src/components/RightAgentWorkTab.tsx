@@ -6,6 +6,7 @@ import {
   BellOff,
   Check,
   ChevronLeft,
+  Clock3,
   Copy,
   FileSpreadsheet,
   FileText,
@@ -20,6 +21,7 @@ import {
 import { useState } from "react";
 import { type AgentController, unfinished } from "../app/UseProactiveAgent.js";
 import { Button } from "../primitives/Button.js";
+import { Popover } from "../primitives/Popover.js";
 import { AgentDelivery, useDeliveryHistory } from "./AgentDelivery.js";
 import { pushFloatingToast } from "./FloatingToast.js";
 import { MarkdownView } from "./MarkdownView.js";
@@ -36,7 +38,7 @@ import { RightAgentWorkEvidence } from "./RightAgentWorkEvidence.js";
 import insp from "./RightAgentWorkInspector.module.css";
 import cardStyles from "./VeloCards.module.css";
 import { VeloDuePill } from "./VeloDuePill.js";
-import { ProductIcon, productName, products, VeloProducts, Workbook } from "./VeloProducts.js";
+import { productName, products, VeloProducts, Workbook } from "./VeloProducts.js";
 
 const progress: Record<LiteState, string> = {
   open: "待处理",
@@ -110,6 +112,7 @@ function ObjectDetail({
   refreshSignal,
   editProduct,
   warning,
+  objectHeader,
   subSeg,
   originals,
   stale,
@@ -118,6 +121,7 @@ function ObjectDetail({
   product: Product;
   editProduct: (e: ProductEdit) => void;
   warning: React.ReactNode;
+  objectHeader: React.ReactNode;
   subSeg: React.ReactNode;
   originals: LiteCitation[];
   stale: boolean;
@@ -145,58 +149,72 @@ function ObjectDetail({
   return (
     <>
       <div className={styles.body}>
+        {objectHeader}
         {subSeg}
-        <div className={styles.inline}>
-          <ProductIcon product={p} />
-          {draft ? (
-            <span>
-              收件人 <bdi>{p.recipient || "待核对"}</bdi>
-            </span>
-          ) : (
-            productName(card, p)
-          )}
-        </div>
         {draft ? (
           <>
-            <h2>{p.subject}</h2>
-            <div className={styles.copy}>{p.bodyText}</div>
-            {p.attachmentRefs?.map((ref) => (
-              <div key={ref} className={styles.inline}>
-                <FileText size={14} />
-                {card.citations.find((c) => c.originalId === ref)?.title || "待核实附件"}
+            <dl className={cardStyles.kvBox}>
+              <dt>收件人</dt>
+              <dd>
+                <bdi>{p.recipient || "待核对"}</bdi>
+              </dd>
+              <dt>主题</dt>
+              <dd>{p.subject || productName(card, p)}</dd>
+            </dl>
+            <div className={insp.draftCopy}>{p.bodyText}</div>
+            {p.attachmentRefs && p.attachmentRefs.length > 0 && (
+              <div className={insp.attachRow}>
+                {p.attachmentRefs.map((ref) => (
+                  <span key={ref} className={insp.attachChip}>
+                    <FileText size={12} />
+                    <span>{card.citations.find((c) => c.originalId === ref)?.title || "待核实附件"}</span>
+                  </span>
+                ))}
               </div>
-            ))}
+            )}
+            {warning}
           </>
         ) : (
           <>
-            {p.title && p.title !== productName(card, p) && <h2>{p.title}</h2>}
-            {rewrite ? (
-              <div className={cardStyles.diffBox} role="group" aria-label="文件修改对比">
-                <div className={cardStyles.diffDel}>− {rewrite.before}</div>
-                <div className={cardStyles.diffAdd}>+ {rewrite.after}</div>
+            <div className={insp.proofBox}>
+              <div className={insp.proofHead}>
+                <strong>{productName(card, p)}</strong>
+                <span
+                  className={`${cardStyles.tag} ${p.verified ? cardStyles.tagSuccess : cardStyles.tagWarn}`}
+                >
+                  <span className={cardStyles.statusDot} />
+                  {p.verified ? "已独立核验" : "待核验"}
+                </span>
               </div>
-            ) : p.verified && p.workbook ? (
-              <>
-                <Workbook plan={p} />
-                <details>
-                  <summary>核对原行及公式</summary>
-                  <div className={styles.copy}>{p.preview}</div>
-                </details>
-              </>
-            ) : (
-              p.preview && <div className={styles.copy}>{p.preview}</div>
-            )}
+              {rewrite ? (
+                <div className={cardStyles.diffBox} role="group" aria-label="文件修改对比">
+                  <div className={cardStyles.diffDel}>− {rewrite.before}</div>
+                  <div className={cardStyles.diffAdd}>+ {rewrite.after}</div>
+                </div>
+              ) : p.verified && p.workbook ? (
+                <>
+                  <Workbook plan={p} />
+                  <details>
+                    <summary>核对原行及公式</summary>
+                    <div className={insp.draftCopy}>{p.preview}</div>
+                  </details>
+                </>
+              ) : (
+                p.preview && <div className={insp.draftCopy}>{p.preview}</div>
+              )}
+            </div>
             {!p.verified && (
-              <div className={styles.warning} role="alert">
-                {p.error || "尚未完成文件核验"}
+              <div className={cardStyles.riskBar} role="alert">
+                <AlertTriangle size={14} />
+                <span>{p.error || "尚未完成文件核验"}</span>
               </div>
             )}
+            {warning}
           </>
         )}
         <RightAgentWorkEvidence agent={agent} card={card} originals={originals} stale={stale} />
       </div>
       <div className={insp.splitFoot}>
-        {warning}
         {current && (
           <small className={styles.meta}>
             {draft
@@ -347,8 +365,13 @@ function AgentDetails({
             className={insp.subSegBtn}
             onClick={() => agent.focus({ workId: selection?.workId, cardId: card.id, productId: p.id })}
           >
-            {isDraft ? <Mail size={12} /> : <FileSpreadsheet size={12} />}
+            {isDraft ? (
+              <Mail size={12} className={insp.subTabIconBlue} />
+            ) : (
+              <FileSpreadsheet size={12} className={insp.subTabIconGreen} />
+            )}
             <span>{label}</span>
+            {isDraft && !stale && <span className={insp.subDotBadge} aria-hidden="true" />}
           </button>
         );
       })}
@@ -356,11 +379,23 @@ function AgentDetails({
   ) : null;
 
   const isDone = work?.progress === "done";
+  const isInProgress = work?.progress === "in_progress";
+  const isWaiting = work?.kind === "awaiting_other";
   const isCancelled = work?.progress === "cancelled";
-  const statusTone = isDone ? cardStyles.tagSuccess : isCancelled || stale ? "" : cardStyles.tagAccent;
+  const statusTone = isDone
+    ? cardStyles.tagSuccess
+    : isCancelled || stale
+      ? ""
+      : isInProgress || isWaiting
+        ? cardStyles.tagWarn
+        : cardStyles.tagAccent;
   const canDismiss = !stale && Boolean(card && (card.state === "open" || card.state === "prepared"));
   const canCancel = !stale && Boolean(work && unfinished(work));
   const headingTitle = stale ? card?.title : work?.title || card?.title;
+  const domain = card?.domain ?? work?.domain ?? "work";
+  const singleProduct = allProducts.length === 1 ? allProducts[0] : undefined;
+  const singleDraft = singleProduct && "bodyText" in singleProduct;
+  const singlePlan = singleProduct && !("bodyText" in singleProduct);
   const cleanNote =
     !stale && work?.note && work.note !== f?.advice?.summary && work.note !== headingTitle ? work.note : "";
   const cleanPrepared =
@@ -370,6 +405,148 @@ function AgentDetails({
     card.preparedSummary !== headingTitle
       ? card.preparedSummary
       : "";
+
+  const objectHeader =
+    work && editingWork ? (
+      <InlineWorkEditor agent={agent} work={work} close={() => setEditingWork(false)} />
+    ) : (
+      <div className={insp.objHead}>
+        <div className={insp.objTitleRow}>
+          {work?.kind === "owner_todo" && !stale ? (
+            <button
+              type="button"
+              className={`${cardStyles.check}${isDone ? ` ${cardStyles.checkChecked}` : ""}`}
+              aria-label={isDone ? "重新打开工作" : "快捷标记完成"}
+              disabled={!!agent.pending}
+              onClick={() => update({ progress: isDone ? "open" : "done" })}
+            >
+              <Check size={12} strokeWidth={2.6} />
+            </button>
+          ) : (
+            <span
+              className={`${cardStyles.icon} ${
+                f?.advice?.options?.length
+                  ? cardStyles.toneDecide
+                  : singleDraft
+                    ? cardStyles.toneComm
+                    : singlePlan
+                      ? cardStyles.toneSheet
+                      : isWaiting
+                        ? cardStyles.toneEvent
+                        : cardStyles.toneAction
+              }`}
+            >
+              {f?.advice?.options?.length ? (
+                <GitBranch size={15} />
+              ) : singleDraft ? (
+                <Mail size={15} />
+              ) : singlePlan ? (
+                <FileSpreadsheet size={15} />
+              ) : isWaiting ? (
+                <Clock3 size={15} />
+              ) : (
+                <FileText size={15} />
+              )}
+            </span>
+          )}
+          <h2 className={`${insp.objTitle}${isDone ? ` ${insp.objTitleDone}` : ""}`}>{headingTitle}</h2>
+          {work && !stale && (
+            <div className={insp.objTools}>
+              <button
+                type="button"
+                className={`${cardStyles.iconBtn}${work.muted ? ` ${cardStyles.iconBtnMuted}` : ""}`}
+                aria-label={work.muted ? "恢复提醒" : "静音提醒"}
+                aria-pressed={work.muted}
+                title={work.muted ? "已静音，点击恢复提醒" : "静音提醒"}
+                disabled={!!agent.pending}
+                onClick={() => update({ muted: !work.muted })}
+              >
+                {work.muted ? <BellOff size={14} /> : <Bell size={14} />}
+              </button>
+              <button
+                type="button"
+                className={cardStyles.iconBtn}
+                aria-label="内联编辑工作"
+                title="编辑标题与截止时间"
+                disabled={!!agent.pending}
+                onClick={() => setEditingWork(true)}
+              >
+                <PencilLine size={14} />
+              </button>
+            </div>
+          )}
+        </div>
+
+        {/* Single Sleek Property Pill Row (Interactive Status + Clickable Due Pill + Domain + Risk) */}
+        <div className={insp.propRow}>
+          {status &&
+            (work && !stale ? (
+              <Popover
+                align="start"
+                ariaLabel="切换工作状态"
+                panelClassName={cardStyles.duePanel}
+                trigger={({ toggle, open: _, ...props }) => (
+                  <button
+                    type="button"
+                    {...props}
+                    disabled={!!agent.pending}
+                    aria-label={`切换工作状态，当前${status}`}
+                    className={`${cardStyles.tag} ${statusTone} ${insp.statusPopBtn}`}
+                    onClick={toggle}
+                  >
+                    <span className={cardStyles.statusDot} />
+                    <span>{status}</span>
+                  </button>
+                )}
+              >
+                {({ close: closeMenu }) => (
+                  <>
+                    {(
+                      [
+                        ["open", "待处理", insp.statusMenuDotOpen],
+                        ["in_progress", "进行中", insp.statusMenuDotProgress],
+                        ["done", "已完成", insp.statusMenuDotDone],
+                      ] as const
+                    ).map(([nextState, label, dotCls]) => (
+                      <button
+                        key={nextState}
+                        type="button"
+                        disabled={!!agent.pending}
+                        onClick={() => {
+                          update({ progress: nextState });
+                          closeMenu();
+                        }}
+                      >
+                        <span className={`${insp.statusMenuDot} ${dotCls}`} />
+                        <span>{label}</span>
+                        {work.progress === nextState && <Check size={12} className={insp.statusMenuCheck} />}
+                      </button>
+                    ))}
+                  </>
+                )}
+              </Popover>
+            ) : (
+              <span className={`${cardStyles.tag} ${statusTone}`}>
+                <span className={cardStyles.statusDot} />
+                {status}
+              </span>
+            ))}
+          {work && !stale && unfinished(work) ? (
+            <VeloDuePill
+              dueLabel={due}
+              hasDue={Boolean(work.dueAt || due)}
+              disabled={!!agent.pending}
+              onSelect={(dueAt) => update({ dueAt })}
+              onClear={work.dueAt != null ? () => update({ dueAt: null }) : undefined}
+            />
+          ) : (
+            due && <span className={cardStyles.tag}>{due}</span>
+          )}
+          <span className={cardStyles.tag}>{domain === "personal" ? "个人" : "工作"}</span>
+          {risk && <span className={`${cardStyles.tag} ${cardStyles.tagWarn}`}>需核对敏感信息</span>}
+        </div>
+      </div>
+    );
 
   return (
     <div className={styles.panel}>
@@ -444,6 +621,7 @@ function AgentDetails({
           editProduct={setEditingProduct}
           refreshSignal={refreshSignal}
           warning={warning}
+          objectHeader={objectHeader}
           subSeg={subSeg}
           originals={originals}
           stale={stale}
@@ -464,86 +642,7 @@ function AgentDetails({
       ) : (
         <>
           <div className={styles.body}>
-            {work && editingWork ? (
-              <InlineWorkEditor agent={agent} work={work} close={() => setEditingWork(false)} />
-            ) : (
-              <div className={insp.objHead}>
-                <div className={insp.objTitleRow}>
-                  {work?.kind === "owner_todo" && !stale ? (
-                    <button
-                      type="button"
-                      className={`${cardStyles.check}${isDone ? ` ${cardStyles.checkChecked}` : ""}`}
-                      aria-label={isDone ? "重新打开工作" : "快捷标记完成"}
-                      disabled={!!agent.pending}
-                      onClick={() => update({ progress: isDone ? "open" : "done" })}
-                    >
-                      <Check size={12} strokeWidth={2.6} />
-                    </button>
-                  ) : (
-                    <span
-                      className={`${cardStyles.icon} ${
-                        f?.advice?.options?.length ? cardStyles.toneDecide : cardStyles.toneAction
-                      }`}
-                    >
-                      {f?.advice?.options?.length ? <GitBranch size={15} /> : <FileText size={15} />}
-                    </span>
-                  )}
-                  <h2 className={`${insp.objTitle}${isDone ? ` ${insp.objTitleDone}` : ""}`}>
-                    {headingTitle}
-                  </h2>
-                  {work && !stale && (
-                    <div className={insp.objTools}>
-                      <button
-                        type="button"
-                        className={`${cardStyles.iconBtn}${work.muted ? ` ${cardStyles.iconBtnMuted}` : ""}`}
-                        aria-label={work.muted ? "恢复提醒" : "静音提醒"}
-                        aria-pressed={work.muted}
-                        title={work.muted ? "已静音，点击恢复提醒" : "静音提醒"}
-                        disabled={!!agent.pending}
-                        onClick={() => update({ muted: !work.muted })}
-                      >
-                        {work.muted ? <BellOff size={14} /> : <Bell size={14} />}
-                      </button>
-                      <button
-                        type="button"
-                        className={cardStyles.iconBtn}
-                        aria-label="内联编辑工作"
-                        title="编辑标题与截止时间"
-                        disabled={!!agent.pending}
-                        onClick={() => setEditingWork(true)}
-                      >
-                        <PencilLine size={14} />
-                      </button>
-                    </div>
-                  )}
-                </div>
-
-                {/* Single Sleek Property Pill Row (Status + Clickable Due Pill + Domain) */}
-                <div className={insp.propRow}>
-                  {status && (
-                    <span className={`${cardStyles.tag} ${statusTone}`}>
-                      <span className={cardStyles.statusDot} />
-                      {status}
-                    </span>
-                  )}
-                  {work && !stale && unfinished(work) ? (
-                    <VeloDuePill
-                      dueLabel={due}
-                      hasDue={Boolean(work.dueAt || due)}
-                      disabled={!!agent.pending}
-                      onSelect={(dueAt) => update({ dueAt })}
-                      onClear={work.dueAt != null ? () => update({ dueAt: null }) : undefined}
-                    />
-                  ) : (
-                    due && <span className={cardStyles.tag}>{due}</span>
-                  )}
-                  {(card?.domain ?? work?.domain) === "personal" && (
-                    <span className={cardStyles.tag}>个人</span>
-                  )}
-                </div>
-              </div>
-            )}
-
+            {objectHeader}
             {subSeg}
             {warning}
             {cleanNote && <div className={styles.copy}>{cleanNote}</div>}
@@ -610,6 +709,7 @@ function AgentDetails({
                     <Button
                       size="sm"
                       variant="ghost"
+                      className={insp.dangerGhostBtn}
                       disabled={!!agent.pending}
                       onClick={() => update({ progress: "cancelled" })}
                     >

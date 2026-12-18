@@ -291,6 +291,38 @@
   --vl-velo-sprout-bud: var(--vl-palette-velo-sprout-bud);
   --vl-velo-alert-dot: var(--vl-accent);
 
+  /* ── Component Tokens: Velo Unified Cards & Right-Pane Inspector (Dark) ── */
+  --vl-velo-card-bg: var(--vl-palette-velo-dark-card);
+  --vl-velo-card-inset: var(--vl-palette-velo-dark-inset);
+  --vl-velo-card-inset-hover: var(--vl-palette-gray-800);
+  --vl-velo-card-foot-bg: color-mix(in srgb, var(--vl-palette-velo-dark-inset) 70%, transparent);
+  --vl-velo-card-shadow: 0 1px 2px rgba(0, 0, 0, 0.24);
+  --vl-velo-card-shadow-hover: 0 2px 8px rgba(0, 0, 0, 0.36);
+
+  --vl-velo-blue-ink: var(--vl-palette-blue-400);
+  --vl-velo-blue-soft: color-mix(in srgb, var(--vl-palette-blue-400) 16%, var(--vl-bg));
+  --vl-velo-blue-border: color-mix(in srgb, var(--vl-palette-blue-400) 36%, transparent);
+
+  --vl-velo-green-ink: var(--vl-palette-green-400);
+  --vl-velo-green-soft: var(--vl-palette-green-950);
+  --vl-velo-green-border: color-mix(in srgb, var(--vl-palette-green-400) 32%, transparent);
+
+  --vl-velo-amber-ink: var(--vl-palette-amber-400);
+  --vl-velo-amber-soft: var(--vl-palette-amber-950);
+  --vl-velo-amber-border: color-mix(in srgb, var(--vl-palette-amber-400) 32%, transparent);
+
+  --vl-velo-red-ink: var(--vl-palette-red-400);
+  --vl-velo-red-soft: color-mix(in srgb, var(--vl-palette-red-400) 16%, var(--vl-bg));
+  --vl-velo-red-border: color-mix(in srgb, var(--vl-palette-red-400) 36%, transparent);
+
+  --vl-velo-purple-ink: var(--vl-palette-purple-300);
+  --vl-velo-purple-soft: color-mix(in srgb, var(--vl-palette-purple-300) 15%, var(--vl-bg));
+  --vl-velo-purple-border: color-mix(in srgb, var(--vl-palette-purple-300) 34%, transparent);
+
+  --vl-velo-teal-ink: var(--vl-palette-teal-300);
+  --vl-velo-teal-soft: color-mix(in srgb, var(--vl-palette-teal-300) 14%, var(--vl-bg));
+  --vl-velo-teal-border: color-mix(in srgb, var(--vl-palette-teal-300) 34%, transparent);
+
   /* ── Legacy Semantic Aliases ── */
   --status-ready: #4ed17e;
 }

@@ -99,6 +99,15 @@
   --vl-palette-velo-sprout-leaf: #6ee0ad;
   --vl-palette-velo-sprout-bud: #9af0c8;
 
+  /* Velo Card Luminous Semantic Primitives (Aligned with Speech Capsule & Prototypes) */
+  --vl-palette-velo-blue-500: #3b71eb;
+  --vl-palette-velo-green-600: #169648;
+  --vl-palette-velo-red-600: #dc2626;
+  --vl-palette-velo-purple-500: #7c5cff;
+  --vl-palette-velo-teal-600: #0f9d90;
+  --vl-palette-velo-dark-card: #202024;
+  --vl-palette-velo-dark-inset: #1a1a1e;
+
   /* ── Spacing Scale (4/8px Grid) ── */
   --vl-space-0-5: 2px;
   --vl-space-1: 4px;

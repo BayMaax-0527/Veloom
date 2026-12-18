@@ -6,6 +6,7 @@ import { useProactiveAgent } from "../app/UseProactiveAgent.js";
 import { createEmptyCoreState, installMockVeloomClient } from "../services/VeloomClient.js";
 import { ProactiveAgentView } from "./ProactiveAgentView.js";
 import { RightAgentWorkTab } from "./RightAgentWorkTab.js";
+import { collectVeloMatters, VeloMattersPanel } from "./VeloMattersPanel.js";
 
 const snapshot = createEmptyCoreState();
 snapshot.options.enabled = true;
@@ -517,7 +518,7 @@ describe("Velo 统一对话卡片体系与右侧栏审查器", () => {
       ],
       updatedAt: now,
     };
-    const { restore } = setupView({
+    const { lite, restore } = setupView({
       turns: [
         {
           id: "t-insp",
@@ -534,11 +535,24 @@ describe("Velo 统一对话卡片体系与右侧栏审查器", () => {
     });
     try {
       const log = within(await screen.findByRole("log"));
+      // Draft card attached to an owner_todo uses its Mail archetype icon (not a todo check circle)
+      expect(log.queryByRole("button", { name: "完成 确认预算回信" })).toBeNull();
+      expect(log.getByText("邮件草稿")).toBeTruthy();
+
       fireEvent.click(log.getByRole("button", { name: "详情与依据" }));
 
       // No detached top-bar overflow menu
       expect(await screen.findByText("事项详情")).toBeTruthy();
       expect(screen.queryByLabelText("更多工作操作")).toBeNull();
+
+      // Interactive status pill popover transitions open -> in_progress
+      fireEvent.click(screen.getByRole("button", { name: "切换工作状态，当前待处理" }));
+      fireEvent.click(await screen.findByRole("button", { name: "进行中" }));
+      await waitFor(() =>
+        expect(lite).toHaveBeenCalledWith(
+          expect.objectContaining({ op: "update", workId: "w-insp", progress: "in_progress" })
+        )
+      );
 
       // Standard maximize / restore toggle in top bar
       fireEvent.click(screen.getByRole("button", { name: "放大右栏" }));
@@ -549,18 +563,119 @@ describe("Velo 统一对话卡片体系与右侧栏审查器", () => {
       expect(screen.getByText("预算上限为 120 万元")).toBeTruthy();
       expect(screen.getByText("事项详情")).toBeTruthy();
 
-      // In-pane segmented switch toggles between Overview and Draft smoothly
+      // In-pane segmented switch toggles between Overview and Draft smoothly while keeping Object Header pinned
       fireEvent.click(
         within(screen.getByRole("tablist", { name: "事项视图切换" })).getByRole("tab", { name: "回信草稿" })
       );
       expect(await screen.findAllByText("同意按 120 万元执行。")).toHaveLength(2);
       expect(screen.getByRole("button", { name: "返回概览" })).toBeTruthy();
+      expect(screen.getByRole("heading", { name: "确认预算回信" })).toBeTruthy();
       fireEvent.click(
         within(screen.getByRole("tablist", { name: "事项视图切换" })).getByRole("tab", { name: "概览" })
       );
       expect(await screen.findByText("事项详情")).toBeTruthy();
     } finally {
       restore();
+    }
+  });
+
+  it("右侧栏 L1 事项面板收录日程与数据表事项并渲染快捷交付胶囊与顶栏搜索入口", async () => {
+    const startAt = new Date(2026, 11, 19, 14, 0).getTime();
+    const endAt = new Date(2026, 11, 19, 15, 0).getTime();
+    const view: LiteView = {
+      turns: [],
+      work: [
+        {
+          id: "w-m1",
+          revision: 1,
+          kind: "owner_todo",
+          domain: "work",
+          title: "运费结算确认",
+          note: "",
+          progress: "in_progress",
+          muted: false,
+          paths: [],
+          citations: [],
+          updatedAt: now,
+        },
+      ],
+      cards: [
+        {
+          id: "c-m1",
+          turnId: "t1",
+          workId: "w-m1",
+          domain: "work",
+          title: "运费结算确认",
+          statusBadge: "进行中",
+          preparedSummary: "",
+          state: "prepared",
+          facets: {
+            replyDrafts: [
+              {
+                id: "d-m1",
+                revision: 1,
+                channel: "email",
+                recipient: "zhou@example.org",
+                subject: "分期结算确认",
+                sourceRef: "o1",
+                bodyText: "同意分两期结算。",
+              },
+            ],
+          },
+          citations: [],
+          facts: [],
+          updatedAt: now,
+        },
+        {
+          id: "c-ev",
+          turnId: "t2",
+          domain: "work",
+          title: "Q4 预算终审同步会",
+          statusBadge: "日程冲突",
+          preparedSummary: "",
+          state: "open",
+          facets: {
+            events: [
+              {
+                id: "ev-m1",
+                title: "Q4 预算终审同步会",
+                startAt,
+                endAt,
+                conflict: { title: "设计系统评审", startAt, endAt, overlapMinutes: 30 },
+              },
+            ],
+          },
+          citations: [],
+          facts: [],
+          updatedAt: now - 1000,
+        },
+      ],
+      gaps: [],
+    };
+    expect(collectVeloMatters(view)).toHaveLength(2);
+
+    const onOpenGlobalSearch = vi.fn();
+    const mock = installMockVeloomClient({ loom2: { core: { lite: vi.fn(async () => view) } } });
+    function MattersHost() {
+      const agent = useProactiveAgent(true, 0);
+      return (
+        <VeloMattersPanel
+          agent={agent}
+          refreshSignal={0}
+          onOpenFiles={() => {}}
+          onOpenGlobalSearch={onOpenGlobalSearch}
+        />
+      );
+    }
+    try {
+      render(<MattersHost />);
+      expect(await screen.findByText("进行中")).toBeTruthy();
+      expect(screen.getByText("日程冲突")).toBeTruthy();
+      expect(screen.getByRole("button", { name: /zhou@example.org/ })).toBeTruthy();
+      fireEvent.click(within(screen.getByRole("toolbar", { name: "事项筛选" })).getByLabelText("全文搜索"));
+      expect(onOpenGlobalSearch).toHaveBeenCalledTimes(1);
+    } finally {
+      mock.restore();
     }
   });
 });

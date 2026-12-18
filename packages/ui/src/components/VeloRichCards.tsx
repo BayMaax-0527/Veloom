@@ -85,7 +85,7 @@ export function VeloDataTableCard({
             <span className={styles.title}>{table.title}</span>
           </button>
           <div className={styles.metaRow}>
-            <span className={styles.tag}>
+            <span className={`${styles.tag} ${styles.tagSuccess}`}>
               数据表 · {table.columns.length} 列 × {total} 行
             </span>
             {table.sourceLabel && <span>{table.sourceLabel}</span>}
@@ -279,7 +279,9 @@ export function VeloArtifactCard({
             <span className={styles.title}>{artifact.title}</span>
           </button>
           <div className={styles.metaRow}>
-            <span className={styles.tag}>{kindLabel}</span>
+            <span className={`${styles.tag} ${isMap ? styles.tagTeal : isHtml ? styles.tagPurple : ""}`}>
+              {kindLabel}
+            </span>
             {isHtml && (
               <span className={`${styles.tag} ${styles.tagSuccess}`}>
                 <span className={styles.statusDot} />
