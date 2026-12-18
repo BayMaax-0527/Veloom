@@ -301,7 +301,9 @@ describe("Loomi 的草稿与提交回执", () => {
     const main = render(<Host />);
     const choose = async () => {
       fireEvent.click(await screen.findByRole("button", { name: /选择前台模型/ }));
-      fireEvent.click(screen.getByText("视觉模型"));
+      fireEvent.click(screen.getByRole("menuitem", { name: /^模型/ }));
+      const option = await screen.findByText("视觉模型");
+      fireEvent.click(option.closest('[role="menuitemradio"]') ?? option);
     };
     await choose();
     write("一");
