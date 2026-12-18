@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type {
   ElicitationRequestPayload,
   MessageRecord,
@@ -34,13 +34,54 @@ export function useChatScroll(params: {
   const chatScrollRef = useRef<HTMLDivElement | null>(null);
   const chatEndRef = useRef<HTMLDivElement | null>(null);
   const stickToBottomRef = useRef(true);
+  const hydratedSessionRef = useRef<string | null>(null);
   const [showJumpBottom, setShowJumpBottom] = useState(false);
 
-  useEffect(() => {
-    if (!stickToBottomRef.current || messageTarget?.sessionId === activeSessionId) return;
+  useLayoutEffect(() => {
+    if (navTab !== "chat" || !activeSessionId) {
+      hydratedSessionRef.current = null;
+      return;
+    }
+    if (hydratedSessionRef.current && hydratedSessionRef.current !== activeSessionId) {
+      hydratedSessionRef.current = null;
+    }
+    if (messageTarget?.sessionId === activeSessionId) return;
     if (document.activeElement?.closest(".elicit-card")) return;
-    chatEndRef.current?.scrollIntoView({ behavior: isStreaming ? "auto" : "smooth" });
+
+    const el = chatScrollRef.current;
+    const isInitialEntry = hydratedSessionRef.current !== activeSessionId;
+    if (!isInitialEntry && !stickToBottomRef.current) return;
+
+    const hasSessionContent =
+      (messages.length > 0 && messages.every((m) => !m.sessionId || m.sessionId === activeSessionId)) ||
+      Boolean(activeLiveTurn);
+
+    if (isInitialEntry) {
+      stickToBottomRef.current = true;
+      setShowJumpBottom(false);
+      if (el) {
+        el.scrollTop = el.scrollHeight;
+      } else {
+        chatEndRef.current?.scrollIntoView({ behavior: "auto" });
+      }
+      if (hasSessionContent) {
+        hydratedSessionRef.current = activeSessionId;
+      }
+      return;
+    }
+
+    if (isStreaming) {
+      if (el) {
+        el.scrollTop = el.scrollHeight;
+      } else {
+        chatEndRef.current?.scrollIntoView({ behavior: "auto" });
+      }
+      return;
+    }
+
+    chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [
+    navTab,
     messages,
     activeLiveTurn,
     pendingPermission,
@@ -50,9 +91,25 @@ export function useChatScroll(params: {
     messageTarget?.sessionId,
   ]);
 
+  // Keep viewport glued to bottom when post-mount assets (images, code blocks) expand content height
+  useLayoutEffect(() => {
+    if (navTab !== "chat") return;
+    const el = chatScrollRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => {
+      if (!stickToBottomRef.current || messageTarget?.sessionId === activeSessionId) return;
+      if (document.activeElement?.closest(".elicit-card")) return;
+      el.scrollTop = el.scrollHeight;
+    });
+    observer.observe(el);
+    if (el.firstElementChild) observer.observe(el.firstElementChild);
+    return () => observer.disconnect();
+  }, [navTab, activeSessionId, messageTarget?.sessionId]);
+
   function handleChatScroll() {
     const el = chatScrollRef.current;
     if (!el) return;
+    if (hydratedSessionRef.current !== activeSessionId) return;
     const distance = el.scrollHeight - el.scrollTop - el.clientHeight;
     const nearBottom = distance < 88;
     stickToBottomRef.current = nearBottom;
@@ -73,6 +130,7 @@ export function useChatScroll(params: {
     );
     if (!row) return;
     stickToBottomRef.current = false;
+    hydratedSessionRef.current = activeSessionId;
     let target = row;
     const walker = document.createTreeWalker(row, NodeFilter.SHOW_TEXT);
     const needle = messageTarget.query.toLowerCase();

@@ -17,6 +17,12 @@ import { tencentLocationEndpoint } from "../../../packages/shared/src/PluginMark
 import { syncProviderAfterLifecycleChange } from "./AcpProviderLaunchSync.js";
 import { executePluginCliBrowserLogin } from "./PluginBrowserAuthHelpers.js";
 import { probeDeclarativeCliAuth } from "./PluginCliAuth.js";
+import {
+  getCliPluginSearchDirs,
+  installOfficialLibreOfficeCli,
+  LIBREOFFICE_PLUGIN_ID,
+  syncLibreOfficePluginPreference,
+} from "./LibreOfficeRuntime.js";
 import { withTerminalLoginCommand } from "./ManagedConnectorCli.js";
 import {
   formatRuntimePrerequisiteGuidance,
@@ -131,6 +137,7 @@ export function registerPluginsIpc(rt: MainRuntime): void {
     "veloom:ext:togglePlugin",
     async (_e, id: string, enabled: boolean) => {
       const updated = await rt.configStore.togglePlugin(id, enabled);
+      if (id === LIBREOFFICE_PLUGIN_ID) syncLibreOfficePluginPreference(updated.find((p) => p.id === id));
       if (["veloom.connector.mail", "veloom.connector.calendar"].includes(id))
         await rt.loomCore.settingsChanged();
       else await rt.loomCore?.sourceChanged?.("plugin");
@@ -145,6 +152,7 @@ export function registerPluginsIpc(rt: MainRuntime): void {
     "veloom:ext:updatePluginSetting",
     async (_e, id: string, key: string, value: string) => {
       const updated = await rt.configStore.updatePluginSetting(id, key, value);
+      if (id === LIBREOFFICE_PLUGIN_ID) syncLibreOfficePluginPreference(updated.find((p) => p.id === id));
       await rt.loomCore?.sourceChanged?.("plugin");
       return updated;
     },
@@ -199,6 +207,7 @@ export function registerPluginsIpc(rt: MainRuntime): void {
     async (_e, id: string) => {
       try {
         const plugins = await rt.configStore.deleteUserPlugin(id);
+        if (id === LIBREOFFICE_PLUGIN_ID) syncLibreOfficePluginPreference(undefined);
         marketIndex.registrationChanged("installedPluginId", id);
         await rt.loomCore?.sourceChanged?.("plugin");
         await revokeExtensionConnections(rt);
@@ -216,10 +225,15 @@ export function registerPluginsIpc(rt: MainRuntime): void {
       if (autoPluginId !== undefined) {
         const plugin = (await rt.configStore.listPlugins()).find((item) => item.id === autoPluginId);
         if (!plugin?.enabled || !plugin.cli?.command) throw new Error("插件已停用");
+        if (autoPluginId === LIBREOFFICE_PLUGIN_ID) syncLibreOfficePluginPreference(plugin);
         const effectiveCmd = plugin.settings?.cliCommand?.trim() || plugin.cli.command;
-        return probeLocalCliCommand(effectiveCmd, plugin.cli.versionArgs, searchDirs);
+        return probeLocalCliCommand(
+          effectiveCmd,
+          plugin.cli.versionArgs,
+          getCliPluginSearchDirs(effectiveCmd, searchDirs)
+        );
       }
-      return probeLocalCliCommand(command, versionArgs, searchDirs);
+      return probeLocalCliCommand(command, versionArgs, getCliPluginSearchDirs(command, searchDirs));
     }
   );
   handle(
@@ -401,11 +415,12 @@ export function registerPluginsIpc(rt: MainRuntime): void {
     if (!plugin?.cli)
       return { pluginKey: input.pluginKey, state: "needs_config", detail: "未找到该本机 CLI 插件" };
     if (!plugin.enabled) return { pluginKey: input.pluginKey, state: "disabled", detail: "已停用" };
-    const cmd = plugin.cli.command;
+    if (plugin.id === LIBREOFFICE_PLUGIN_ID) syncLibreOfficePluginPreference(plugin);
+    const cmd = plugin.settings?.cliCommand?.trim() || plugin.cli.command;
     const probed = await probeLocalCliCommand(
       cmd,
       plugin.cli.versionArgs,
-      rt.cliAgentInstaller.getSearchDirs()
+      getCliPluginSearchDirs(cmd, rt.cliAgentInstaller.getSearchDirs())
     );
     const loginCommand = withTerminalLoginCommand(plugin, rt.dataDir).cli?.loginCommand;
     const loginTip = loginCommand ? ` · 如需登录授权请在终端运行：${loginCommand}` : "";
@@ -781,6 +796,9 @@ export function registerPluginsIpc(rt: MainRuntime): void {
               const npmRes = await installManagedNpmCliPackage(spec.npmPackage);
               if (!npmRes.ok) cliInstallError = npmRes.error;
             }
+          } else if (spec.pluginId === LIBREOFFICE_PLUGIN_ID) {
+            const loRes = await installOfficialLibreOfficeCli(searchDirs);
+            if (!loRes.ok) cliInstallError = loRes.error;
           }
           await rt.loomCore?.sourceChanged?.("plugin");
           const pluginKey = `veloom:${installed.installedPluginId}`;

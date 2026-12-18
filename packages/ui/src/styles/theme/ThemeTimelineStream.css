@@ -42,7 +42,7 @@
   margin-top: 10px;
 }
 
-/* DSH TurnProcessNodeView (collapsible >=4 steps header) */
+/* Collapsible 1-line rolling process header */
 .tl-process-summary {
   display: flex;
   flex-direction: column;
@@ -63,6 +63,7 @@
   color: var(--vl-muted);
   font-size: var(--vl-text-sm);
   text-align: left;
+  cursor: pointer;
   transition: color 100ms ease;
 }
 
@@ -70,17 +71,53 @@
   color: var(--vl-ink-2);
 }
 
+.tl-process-leading {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-right: 8px;
+  color: var(--vl-accent);
+}
+
 .tl-process-label {
+  flex: none;
+  white-space: nowrap;
+}
+
+.tl-process-rolling {
+  flex: 1 1 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  color: var(--vl-muted);
+}
+
+.tl-process-rolling.is-streaming {
+  color: var(--vl-ink-2);
+}
+
+.tl-process-elapsed {
+  flex: none;
+  margin-left: 8px;
+  font-size: var(--vl-text-xs);
+  color: var(--vl-caption);
+  font-variant-numeric: tabular-nums;
 }
 
 .tl-process-chevron {
   flex: none;
-  margin-left: 4px;
-  transition: transform 120ms ease;
+  margin-left: auto;
+  padding-left: 8px;
+  color: var(--vl-caption);
+  transition:
+    transform 120ms ease,
+    color 100ms ease;
+}
+
+.tl-process-toggle:hover .tl-process-chevron {
+  color: var(--vl-ink-2);
 }
 
 .tl-process-toggle[data-open="true"] .tl-process-chevron {
@@ -92,6 +129,31 @@
   flex-direction: column;
   gap: 4px;
   padding: 8px 0 4px;
+}
+
+.tl-process-note {
+  padding: 4px 0 4px 24px;
+  font-size: var(--vl-text-sm);
+  line-height: 20px;
+  color: var(--vl-ink-2);
+}
+
+.tl-disc-trailing-chevron {
+  flex: none;
+  margin-left: auto;
+  padding-left: 8px;
+  color: var(--vl-caption);
+  transition:
+    transform 120ms ease,
+    color 100ms ease;
+}
+
+.tl-disc-row:hover .tl-disc-trailing-chevron {
+  color: var(--vl-ink-2);
+}
+
+.tl-disc-trailing-chevron[data-open="true"] {
+  transform: rotate(180deg);
 }
 
 /* Shared DSH DisclosureRow (24px frameless process rows: Thought / Tool / Edit / Compaction) */

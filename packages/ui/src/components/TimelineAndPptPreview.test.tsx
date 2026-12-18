@@ -1,0 +1,241 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import type { MessageRecord, OfficePreviewData, TimelineBlock } from "../../../shared/src/Types.js";
+import { useChatScroll } from "../app/UseChatScroll.js";
+import { MessageTimeline } from "./MessageTimeline.js";
+import { ThoughtBlockView } from "./MessageTimelineItems.js";
+import { OfficeDocPreview } from "./OfficeDocPreview.js";
+
+afterEach(() => cleanup());
+
+describe("MessageTimeline rolling 1-line process folding", () => {
+  it("folds interleaved thoughts, intermediate outputs, and tools into a 1-line rolling bar while streaming and expands on click", () => {
+    const streamingBlocks: TimelineBlock[] = [
+      { id: "b1", type: "thought", text: "第一步思考\n正在分析数据结构" },
+      {
+        id: "b2",
+        type: "tool",
+        tool: { toolCallId: "t1", name: "read", title: "sales.xlsx", kind: "read", status: "completed" },
+      },
+      { id: "b3", type: "text", text: "中间汇报：表格已经读取完毕，接下来检查演示文稿。" },
+      {
+        id: "b4",
+        type: "tool",
+        tool: { toolCallId: "t2", name: "read", title: "deck.pptx", kind: "read", status: "in_progress" },
+      },
+    ];
+
+    const { rerender } = render(
+      <MessageTimeline blocks={streamingBlocks} providerLabel="OpenCode" isStreaming isLatest />
+    );
+
+    const toggle = screen.getByRole("button", { name: /思考与执行 · 4 步/ });
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(toggle.textContent).toContain("正在读取 · deck.pptx");
+    // Intermediate output stays folded until expanded
+    expect(screen.queryByText(/中间汇报：表格已经读取完毕/)).toBeNull();
+
+    // Clicking expands the full process trace including intermediate text
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByText(/中间汇报：表格已经读取完毕/)).toBeTruthy();
+
+    // Clicking again folds it back cleanly
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByText(/中间汇报：表格已经读取完毕/)).toBeNull();
+
+    // Once the final summary arrives and streaming ends, summary renders visibly below the folded process bar
+    const finalBlocks: TimelineBlock[] = [
+      ...streamingBlocks.slice(0, 3),
+      {
+        id: "b4",
+        type: "tool",
+        tool: { toolCallId: "t2", name: "read", title: "deck.pptx", kind: "read", status: "completed" },
+      },
+      { id: "b5", type: "text", text: "最终结论：已完成 Excel 与 PPT 核查。" },
+    ];
+
+    rerender(<MessageTimeline blocks={finalBlocks} providerLabel="OpenCode" isStreaming={false} isLatest />);
+    const doneToggle = screen.getByRole("button", { name: /已完成 4 步过程（含 2 次工具调用）/ });
+    expect(doneToggle.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.getByText(/最终结论：已完成 Excel 与 PPT 核查/)).toBeTruthy();
+  });
+
+  it("renders a standalone streaming ThoughtBlockView as 1-line rolling preview collapsed by default", () => {
+    render(<ThoughtBlockView text={"初始想法\n正在校验最后一个字段"} isActiveTrailing />);
+    const btn = screen.getByRole("button", { name: /思考中/ });
+    expect(btn.getAttribute("aria-expanded")).toBe("false");
+    expect(btn.textContent).toContain("正在校验最后一个字段");
+    expect(screen.queryByText(/初始想法/)).toBeNull();
+
+    fireEvent.click(btn);
+    expect(btn.getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByText(/初始想法/)).toBeTruthy();
+  });
+});
+
+describe("OfficeDocPreview built-in styled PPTX canvas", () => {
+  it("defaults to styled canvas mode without LibreOffice, supports block anchoring and mode toggle", () => {
+    const onAnchorChange = vi.fn();
+    const onAskAi = vi.fn();
+    const data: OfficePreviewData = {
+      kind: "ppt",
+      aspectRatio: 16 / 9,
+      pptSlides: [
+        {
+          slideNumber: 1,
+          title: "Q4 汇报",
+          notes: "演示备注内容",
+          background: "linear-gradient(135deg, #0F172A 0%, #1D4ED8 100%)",
+          slideWidthPx: 1280,
+          slideHeightPx: 720,
+          blocks: [
+            {
+              id: "s1-ms-b1",
+              kind: "shape",
+              text: "",
+              decorative: true,
+              fill: "#F97316",
+              box: { x: 0, y: 0, w: 1, h: 0.03 },
+            },
+            {
+              id: "s1-b1",
+              kind: "title",
+              text: "Q4 汇报",
+              box: { x: 0.06, y: 0.08, w: 0.88, h: 0.14 },
+              paragraphs: [
+                {
+                  align: "left",
+                  runs: [{ text: "Q4 汇报", fontSizePt: 34, bold: true, color: "#FFFFFF" }],
+                },
+              ],
+            },
+            {
+              id: "s1-b2",
+              kind: "image",
+              text: "品牌图示",
+              imageDataUrl:
+                "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2dIAAAAASUVORK5CYII=",
+              box: { x: 0.6, y: 0.25, w: 0.3, h: 0.4 },
+            },
+          ],
+        },
+      ],
+    };
+
+    const { container } = render(
+      <OfficeDocPreview
+        relativePath="slides/q4.pptx"
+        data={data}
+        onAnchorChange={onAnchorChange}
+        onAskAi={onAskAi}
+      />
+    );
+
+    // Defaults to styled proportional canvas (not flat structured outline)
+    expect(container.querySelector('[data-ppt-canvas="true"]')).toBeTruthy();
+    expect(screen.getByAltText("品牌图示")).toBeTruthy();
+
+    // Clicking decorative shape does nothing; clicking content block anchors it
+    onAnchorChange.mockClear();
+    const decoEl = container.querySelector('[data-ppt-block-id="s1-ms-b1"]') as HTMLElement;
+    fireEvent.click(decoEl);
+    expect(onAnchorChange).not.toHaveBeenCalled();
+
+    const titleEl = container.querySelector('[data-ppt-block-id="s1-b1"]') as HTMLElement;
+    fireEvent.click(titleEl);
+    expect(onAnchorChange).toHaveBeenCalledWith(
+      expect.objectContaining({ kind: "ppt", slideNumber: 1, slideBlockId: "s1-b1" })
+    );
+    expect(screen.getByRole("button", { name: "定点优化该页" })).toBeTruthy();
+
+    // Toggle to structured outline and back to styled canvas
+    fireEvent.click(screen.getByRole("button", { name: "结构" }));
+    expect(container.querySelector('[data-ppt-canvas="true"]')).toBeNull();
+    expect(container.querySelector(".ppt-slide-blocks")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "版式" }));
+    expect(container.querySelector('[data-ppt-canvas="true"]')).toBeTruthy();
+  });
+});
+
+describe("useChatScroll initial session entry", () => {
+  it("snaps directly to the bottom before paint without smooth-scrolling from top when entering a conversation", () => {
+    const smoothScrollSpy = vi.fn();
+    let setScrollHeight = 1600;
+
+    function ScrollHarness({
+      navTab,
+      sessionId,
+      messages,
+    }: {
+      navTab: "chat" | "loom";
+      sessionId: string | null;
+      messages: MessageRecord[];
+    }) {
+      const scroll = useChatScroll({
+        navTab,
+        activeSessionId: sessionId,
+        messages,
+        activeLiveTurn: null,
+        pendingPermission: null,
+        pendingElicitation: null,
+        isStreaming: false,
+        messageTarget: null,
+        setMessageTarget: vi.fn(),
+      });
+      return (
+        <div
+          data-testid="chat-scroller"
+          ref={(node) => {
+            if (node) {
+              Object.defineProperty(node, "scrollHeight", { configurable: true, get: () => setScrollHeight });
+              Object.defineProperty(node, "clientHeight", { configurable: true, get: () => 400 });
+            }
+            scroll.chatScrollRef.current = node;
+          }}
+        >
+          <div
+            ref={(node) => {
+              if (node) node.scrollIntoView = smoothScrollSpy;
+              scroll.chatEndRef.current = node;
+            }}
+          />
+        </div>
+      );
+    }
+
+    const msg1: MessageRecord = {
+      id: "m1",
+      sessionId: "s-1",
+      role: "assistant",
+      content: "历史回复一",
+      thought: "",
+      toolCalls: [],
+      providerId: "opencode",
+      createdAt: "2026-12-18T00:00:00Z",
+    };
+
+    // Initial mount with session loading (messages empty), then messages arrive asynchronously
+    const { rerender } = render(<ScrollHarness navTab="chat" sessionId="s-1" messages={[]} />);
+    rerender(<ScrollHarness navTab="chat" sessionId="s-1" messages={[msg1]} />);
+    const scroller = screen.getByTestId("chat-scroller");
+    expect(scroller.scrollTop).toBe(1600);
+    expect(smoothScrollSpy).not.toHaveBeenCalled();
+
+    // Appending a new message inside the already-open conversation smoothly scrolls
+    const msg2: MessageRecord = { ...msg1, id: "m2", content: "最新追问" };
+    rerender(<ScrollHarness navTab="chat" sessionId="s-1" messages={[msg1, msg2]} />);
+    expect(smoothScrollSpy).toHaveBeenCalledWith({ behavior: "smooth" });
+
+    // Switching to another tab and returning back to chat snaps instantaneously (no smooth scroll from top!)
+    smoothScrollSpy.mockClear();
+    scroller.scrollTop = 0;
+    setScrollHeight = 2400;
+    rerender(<ScrollHarness navTab="loom" sessionId="s-1" messages={[msg1, msg2]} />);
+    rerender(<ScrollHarness navTab="chat" sessionId="s-1" messages={[msg1, msg2]} />);
+    expect(scroller.scrollTop).toBe(2400);
+    expect(smoothScrollSpy).not.toHaveBeenCalled();
+  });
+});

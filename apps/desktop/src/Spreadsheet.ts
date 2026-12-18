@@ -6,7 +6,19 @@ import type {
   SpreadsheetSearchLocation,
   SpreadsheetSheetPreview,
 } from "../../../packages/shared/src/Types.js";
-import { loadBoundedOfficeZip, readBoundedZipText, type ZipByteTracker } from "./SafeOfficeZip.js";
+import {
+  formatExcelJsPreviewCell,
+  parseXlsxOoxmlFallback,
+  type ParsedSpreadsheetCell,
+  type ParsedSpreadsheetSheet,
+} from "../../../packages/shared/src/SpreadsheetOoxml.js";
+import {
+  loadBoundedOfficeZip,
+  MAX_OFFICE_TOTAL_UNCOMPRESSED_BYTES,
+  readBoundedZipBuffer,
+  readBoundedZipText,
+  type ZipByteTracker,
+} from "./SafeOfficeZip.js";
 
 const MAX_ROWS = 200;
 const MAX_COLS = 40;
@@ -64,46 +76,19 @@ export function parseDelimitedRows(rawText: string, delimiter: "," | "\t" = ",")
   return rows;
 }
 
-function formatExcelCell(cell: ExcelJS.Cell): string {
-  const val = cell.value;
-  if (val === null || val === undefined) return "";
-  if (typeof val === "string" || typeof val === "number" || typeof val === "boolean") {
-    return String(val);
+type LoadedWorkbook =
+  { kind: "exceljs"; workbook: ExcelJS.Workbook } | { kind: "ooxml"; sheets: ParsedSpreadsheetSheet[] };
+
+function formatFallbackPreviewCell(cell?: ParsedSpreadsheetCell): string {
+  if (!cell) return "";
+  if (cell.text) {
+    if (/^\d{4}-\d{2}-\d{2}T00:00:00\.000Z$/.test(cell.text)) return cell.text.slice(0, 10);
+    return cell.text;
   }
-  if (val instanceof Date) {
-    return val.toISOString().slice(0, 10);
+  if (cell.formula && cell.formula !== "[shared]") {
+    return cell.formula.startsWith("=") ? cell.formula : `=${cell.formula}`;
   }
-  if (typeof val === "object") {
-    if ("result" in val && val.result !== undefined && val.result !== null) {
-      if (val.result instanceof Date) return val.result.toISOString().slice(0, 10);
-      if (typeof val.result === "object" && "error" in val.result && typeof val.result.error === "string") {
-        return val.result.error;
-      }
-      return String(val.result);
-    }
-    if ("formula" in val && typeof val.formula === "string" && val.formula.trim()) {
-      const f = val.formula.trim();
-      return f.startsWith("=") ? f : `=${f}`;
-    }
-    if ("sharedFormula" in val && typeof val.sharedFormula === "string" && val.sharedFormula.trim()) {
-      const f = val.sharedFormula.trim();
-      return f.startsWith("=") ? f : `=${f}`;
-    }
-    if ("error" in val && typeof val.error === "string") {
-      return val.error;
-    }
-    if ("richText" in val && Array.isArray(val.richText)) {
-      return val.richText.map((part) => part.text ?? "").join("");
-    }
-    if ("text" in val && typeof val.text === "string") {
-      return val.text;
-    }
-  }
-  try {
-    return cell.text ?? String(val);
-  } catch {
-    return "";
-  }
+  return cell.issue ?? "";
 }
 
 function decodeDelimitedBuffer(buf: Buffer): string {
@@ -124,19 +109,29 @@ async function readDelimitedSheet(filePath: string, ext: string) {
   return { name: ext === ".tsv" ? "TSV" : "CSV", rows };
 }
 
-async function readWorkbook(filePath: string) {
+async function readWorkbook(filePath: string): Promise<LoadedWorkbook> {
   const rawBuf = await readFile(filePath);
   const zip = await loadBoundedOfficeZip(rawBuf);
   const tracker: ZipByteTracker = { totalUncompressedBytes: 0 };
-  for (const name of Object.keys(zip.files)) {
-    if (name.endsWith(".xml") || name.endsWith(".rels")) {
-      const f = zip.file(name);
-      if (f) await readBoundedZipText(f, tracker);
+  for (const entry of Object.values(zip.files)) {
+    if (entry.dir) continue;
+    if (/\.(xml|rels)$/i.test(entry.name)) {
+      await readBoundedZipText(entry, tracker);
+    } else {
+      await readBoundedZipBuffer(entry, tracker, MAX_OFFICE_TOTAL_UNCOMPRESSED_BYTES);
     }
   }
-  const workbook = new ExcelJS.Workbook();
-  await workbook.xlsx.load(rawBuf as unknown as ExcelJS.Buffer);
-  return workbook;
+  try {
+    const workbook = new ExcelJS.Workbook();
+    await workbook.xlsx.load(rawBuf as unknown as ExcelJS.Buffer);
+    if (workbook.worksheets.length > 0) {
+      return { kind: "exceljs", workbook };
+    }
+  } catch {
+    // Fall back to resilient OOXML parser when ExcelJS crashes on real-world drawings/shared formulas
+  }
+  const sheets = await parseXlsxOoxmlFallback(zip, { includeImages: false });
+  return { kind: "ooxml", sheets };
 }
 
 async function assertSpreadsheetWithinSizeLimit(filePath: string): Promise<void> {
@@ -164,16 +159,30 @@ export async function readSpreadsheetCells(filePath: string) {
       }
     }
   } else {
-    const workbook = await readWorkbook(filePath);
-    for (const sheet of workbook.worksheets) {
-      if (cells.length >= MAX_INDEX_CELLS) break;
-      sheet.eachRow((row, r) => {
-        if (cells.length >= MAX_INDEX_CELLS) return;
-        row.eachCell((cell, c) => {
+    const loaded = await readWorkbook(filePath);
+    if (loaded.kind === "exceljs") {
+      for (const sheet of loaded.workbook.worksheets) {
+        if (cells.length >= MAX_INDEX_CELLS) break;
+        sheet.eachRow((row, r) => {
           if (cells.length >= MAX_INDEX_CELLS) return;
-          if (!cell.isMerged || cell.master === cell) add(sheet.name, r, c, formatExcelCell(cell));
+          row.eachCell((cell, c) => {
+            if (cells.length >= MAX_INDEX_CELLS) return;
+            if (!cell.isMerged || cell.master === cell) add(sheet.name, r, c, formatExcelJsPreviewCell(cell));
+          });
         });
-      });
+      }
+    } else {
+      for (const sheet of loaded.sheets) {
+        if (cells.length >= MAX_INDEX_CELLS) break;
+        const rowNumbers = [...sheet.rows.keys()].sort((a, b) => a - b);
+        for (const r of rowNumbers) {
+          if (cells.length >= MAX_INDEX_CELLS) break;
+          for (const cell of sheet.rows.get(r) ?? []) {
+            if (cells.length >= MAX_INDEX_CELLS) break;
+            add(sheet.name, r, cell.col, formatFallbackPreviewCell(cell));
+          }
+        }
+      }
     }
   }
   return cells;
@@ -217,11 +226,28 @@ export async function readSpreadsheetPreview(
     const width = sheet.rows.reduce((max, row) => Math.max(max, row.length), 0);
     preview(sheet.name, sheet.rows.length, width, (r, c) => sheet.rows[r][c] ?? "");
   } else {
-    const workbook = await readWorkbook(filePath);
-    for (const sheet of workbook.worksheets) {
-      preview(sheet.name, sheet.rowCount, sheet.columnCount, (r, c) =>
-        formatExcelCell(sheet.getCell(r + 1, c + 1))
-      );
+    const loaded = await readWorkbook(filePath);
+    if (loaded.kind === "exceljs") {
+      for (const sheet of loaded.workbook.worksheets) {
+        preview(sheet.name, sheet.rowCount, sheet.columnCount, (r, c) =>
+          formatExcelJsPreviewCell(sheet.getCell(r + 1, c + 1))
+        );
+      }
+    } else {
+      for (const sheet of loaded.sheets) {
+        const rowIndex = new Map<number, Map<number, string>>();
+        for (const [rNum, rowCells] of sheet.rows) {
+          const cols = new Map<number, string>();
+          for (const cell of rowCells) cols.set(cell.col, formatFallbackPreviewCell(cell));
+          rowIndex.set(rNum, cols);
+        }
+        preview(
+          sheet.name,
+          sheet.totalRows,
+          sheet.totalCols,
+          (r, c) => rowIndex.get(r + 1)?.get(c + 1) ?? ""
+        );
+      }
     }
   }
   return { sheets, truncated };

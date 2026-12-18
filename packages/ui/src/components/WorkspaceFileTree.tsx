@@ -112,7 +112,8 @@ function FileIcon({ entry, expanded }: { entry: FileEntry; expanded?: boolean })
     return expanded ? <FolderOpen size={14} /> : <Folder size={14} />;
   }
   if (isMindMapName(entry.name)) return <GitBranch size={14} />;
-  if (entry.ext === ".xlsx" || entry.ext === ".csv") return <FileSpreadsheet size={14} />;
+  if (entry.ext === ".xlsx" || entry.ext === ".xlsm" || entry.ext === ".csv" || entry.ext === ".tsv")
+    return <FileSpreadsheet size={14} />;
   if (entry.ext === ".pptx" || entry.ext === ".ppt") return <Presentation size={14} />;
   if (IMAGE_EXTS.has(entry.ext)) return <FileImage size={14} />;
   if (CODE_EXTS.has(entry.ext)) return <FileCode2 size={14} />;

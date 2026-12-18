@@ -24,7 +24,7 @@ export const PDF_EXTS = new Set([".pdf"]);
 export const WORD_EXTS = new Set([".docx", ".doc"]);
 export const PPT_EXTS = new Set([".pptx", ".ppt"]);
 export const OFFICE_DOC_EXTS = new Set([...PDF_EXTS, ...WORD_EXTS, ...PPT_EXTS]);
-export const SPREADSHEET_EXTS = new Set([".xlsx", ".csv", ".tsv"]);
+export const SPREADSHEET_EXTS = new Set([".xlsx", ".xlsm", ".csv", ".tsv"]);
 export const HTML_EXTS = new Set([".html", ".htm"]);
 export const PLAIN_TEXT_EXTS = new Set(["", ".txt", ".log", ".ini", ".conf", ".env"]);
 

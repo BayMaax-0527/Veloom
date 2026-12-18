@@ -1,4 +1,9 @@
 import type { MarketplacePluginItem } from "../../../packages/shared/src/Types.js";
+import {
+  getLibreOfficeInstallPreview,
+  LIBREOFFICE_DOWNLOAD_URL,
+  LIBREOFFICE_PLUGIN_ID,
+} from "./LibreOfficeRuntime.js";
 
 export type CuratedPluginSeed = Omit<
   MarketplacePluginItem,
@@ -757,6 +762,40 @@ export const CURATED_OPEN_MCP_CATALOG: ReadonlyArray<CuratedPluginSeed> = [
       serverName: "Higgsfield",
     },
     featured: false,
+    benchmarkAligned: true,
+  },
+  {
+    id: "cli:libreoffice",
+    name: "libreoffice-engine",
+    displayName: "LibreOffice 版式引擎",
+    shortDescription: "集成官方 LibreOffice（soffice）提供像素级 PPT/Word 版式预览与本地格式转换",
+    longDescription:
+      "通过独立子进程调用用户本机安装的官方原版 LibreOffice（soffice，MPL-2.0 协议，Veloom 不打包或分发任何二进制），为右栏 .pptx/.ppt/.docx/.doc 启用像素级 PDF 原版式预览（完整支持复杂图表、SmartArt 与旧版 .ppt/.doc），并在对话中提供命令行格式转换技能。",
+    developer: "The Document Foundation (MPL-2.0)",
+    category: "知识与文档",
+    engineScope: "all",
+    capabilities: ["cli", "skill"],
+    capabilityLabels: ["官方 CLI", "版式渲染", "MPL-2.0"],
+    brandColor: "#18A303",
+    logoUrl: "https://github.com/LibreOffice.png?size=128",
+    logoFallbacks: [
+      "https://www.libreoffice.org/favicon.ico",
+      "https://www.google.com/s2/favicons?domain=libreoffice.org&sz=128",
+    ],
+    homepageUrl: LIBREOFFICE_DOWNLOAD_URL,
+    defaultPrompts: [
+      "用 soffice 把当前项目的汇报方案.pptx 转换为 PDF 放到导出目录",
+      "把工作空间里的旧版 .ppt 和 .doc 文件批量转换为 .pptx / .docx",
+    ],
+    installSpec: {
+      kind: "cli_connector",
+      pluginId: LIBREOFFICE_PLUGIN_ID,
+      templateName: "libreoffice",
+      command: "soffice",
+      versionArgs: ["--version"],
+      installCommandPreview: getLibreOfficeInstallPreview(),
+    },
+    featured: true,
     benchmarkAligned: true,
   },
 ];

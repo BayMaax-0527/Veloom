@@ -146,12 +146,12 @@ function assertSelectors(opts: DocumentReadOptions, ext: string, map: boolean, i
     throw new Error("仅 .docx 支持段落、标题或表格选择");
   if (
     (opts.sheet || opts.range || opts.filter || opts.mode === "aggregate") &&
-    ![".xlsx", ".csv", ".tsv"].includes(ext)
+    ![".xlsx", ".xlsm", ".csv", ".tsv"].includes(ext)
   )
     throw new Error("该文件不支持工作表或单元格操作");
   if (
     (opts.startLine || opts.endLine) &&
-    (map || image || [".pdf", ".pptx", ".docx", ".doc", ".xlsx", ".csv", ".tsv"].includes(ext))
+    (map || image || [".pdf", ".pptx", ".docx", ".doc", ".xlsx", ".xlsm", ".csv", ".tsv"].includes(ext))
   )
     throw new Error("仅纯文本支持行号选择");
   if (opts.mode === "search" && !opts.query) throw new Error("请提供检索词 query");
@@ -220,7 +220,7 @@ export async function readStructuredDocument(
   };
   assertSelectors(opts, ext, map, image);
   const info = await stat(path);
-  if ([".xlsx", ".docx", ".pptx"].includes(ext) && info.size > MAX_OFFICE_ARCHIVE_BYTES)
+  if ([".xlsx", ".xlsm", ".docx", ".pptx"].includes(ext) && info.size > MAX_OFFICE_ARCHIVE_BYTES)
     throw new Error("Office 文档超出安全解压范围");
   if ((map || ext === ".doc") && info.size > MAX_WHOLE_DOCUMENT_BYTES)
     throw new Error("当前格式需要整体解码，超出安全装载范围");
@@ -306,7 +306,7 @@ export async function readStructuredDocument(
   }
   if (ext === ".pdf") return readPdf(opts, consume);
   if ([".docx", ".doc", ".pptx"].includes(ext)) return consume(await readOffice(opts, ext));
-  if ([".xlsx", ".csv", ".tsv"].includes(ext)) return consume(await readSpreadsheet(opts, ext));
+  if ([".xlsx", ".xlsm", ".csv", ".tsv"].includes(ext)) return consume(await readSpreadsheet(opts, ext));
   if (map) return consume(await readMap(opts));
   if (image)
     return consume({
