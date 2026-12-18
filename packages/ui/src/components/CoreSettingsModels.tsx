@@ -229,7 +229,7 @@ export function CoreSettingsModels(props: Props) {
     try {
       await props.onUpdatePreferences(patch);
     } catch (error) {
-      props.onNotice(formatIpcError(error, "未能保存 Velo 模型选择"));
+      props.onNotice(formatIpcError(error, "未能保存 Loomi 模型选择"));
     } finally {
       pending.current = false;
       setSaving(false);

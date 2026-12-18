@@ -147,9 +147,9 @@ export function PluginsInstalledGroupView({
             {!scopeMeta.isMemoryInternal && scopeMeta.canEnterVeloScope && (
               <span
                 className="vl-mp-scope-tag"
-                title="具备只读数据源，可在 Velo「视野 -> 添加来源」中一键接入"
+                title="具备只读数据源，可在 Loomi「视野 -> 添加来源」中一键接入"
               >
-                可入 Velo 视野
+                可入 Loomi 视野
               </span>
             )}
             {!entry.enabled && <span className="vl-mp-scope-tag">已停用</span>}

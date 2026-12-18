@@ -197,7 +197,7 @@ export async function captureSelectedTextToLoom(text: string, sourceLabel?: stri
       text: payload,
     });
     if (!res.ok) throw new Error(res.error || "写入失败");
-    pushFloatingToast("已存入 Velo 记录", { tone: "success" });
+    pushFloatingToast("已存入 Loomi 记录", { tone: "success" });
   } catch (err) {
     pushFloatingToast(err instanceof Error ? `投入脉络失败：${err.message}` : "投入脉络失败", {
       tone: "error",

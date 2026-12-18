@@ -356,7 +356,7 @@ export async function findAccess(
   const scopeIssue = missing.length
     ? missing.length + " 个来源已离线、移除或身份改变。已暂停读取，请核对并重新保存范围。"
     : undefined;
-  const unavailable = !enabled ? "Velo 已停用" : routes.primary.unavailable;
+  const unavailable = !enabled ? "Loomi 已停用" : routes.primary.unavailable;
   const sourceSelection = (b: Binding) => {
     if (b.category === "cli" || b.category === "mcp") {
       const grant = grantForBinding(b, selected.connectors ?? []);
@@ -462,7 +462,7 @@ export function budget(rt: MainRuntime, automatic = true) {
   if (automatic && status.loomBudgetGap) {
     const period = status.loomBudgetGap === "daily" ? "今日" : "近 30 天";
     throw new CoreBudgetError(
-      period + "有 Velo 费用无法计入美元预算，无法核实剩余限额。已暂停自动更新，仍可手动更新。"
+      period + "有 Loomi 费用无法计入美元预算，无法核实剩余限额。已暂停自动更新，仍可手动更新。"
     );
   }
 }

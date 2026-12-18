@@ -428,6 +428,7 @@ export async function chat(
       "职责",
       "规则",
       "撤销",
+      "loomi",
       "velo",
       "mcp",
       "cli",

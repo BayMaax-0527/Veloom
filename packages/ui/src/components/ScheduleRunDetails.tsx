@@ -97,7 +97,7 @@ export function ScheduleRunDetails({
               onClick={() => onDistill(name, run.output)}
             >
               <Sparkles size={14} />
-              存入 Velo 记录
+              存入 Loomi 记录
             </button>
           )}
         </div>

@@ -210,7 +210,7 @@ export const welcomeCards: WelcomeLaunchpadCard[] = [
   },
   {
     id: "loom",
-    title: "Velo 动态",
+    title: "Loomi 动态",
     headerMeta: "2 条",
     headerTarget: "loom",
     rows: [

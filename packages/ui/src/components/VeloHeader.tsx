@@ -39,7 +39,7 @@ export function VeloFace({
   const unread = agent.view?.turns.some((turn) => turn.unread);
   const state = busy || agent.pending === "chat" ? "thinking" : unread ? "alert" : "idle";
   const status =
-    state === "thinking" ? "正在处理" : paused ? "已暂停" : enabled === false ? "未启用" : "Velo";
+    state === "thinking" ? "正在处理" : paused ? "已暂停" : enabled === false ? "未启用" : "Loomi";
   const face = (
     <>
       <VeloAvatar appearance={veloAppearance} state={state} size={empty ? 108 : 60} />
@@ -56,7 +56,7 @@ export function VeloFace({
   return (
     <Popover
       align="center"
-      ariaLabel="Velo 形象"
+      ariaLabel="Loomi 形象"
       panelClassName={empty ? styles.profile + " " + styles.center : styles.profile}
       trigger={({ toggle, open: _, ...props }) => (
         <button
@@ -64,7 +64,7 @@ export function VeloFace({
           {...props}
           onClick={toggle}
           className={styles.face}
-          aria-label="自定义 Velo 形象"
+          aria-label="自定义 Loomi 形象"
           aria-description={empty ? undefined : status}
         >
           {face}

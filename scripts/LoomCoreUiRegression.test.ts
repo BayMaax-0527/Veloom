@@ -769,8 +769,8 @@ test("T7 only manual tasks offer deadline notifications, even when legacy remind
       onNotice: () => {},
     })
   );
-  assert.match(veloUi, /提醒节拍.*及时提醒.*每天汇总.*Velo 桌面提醒.*仅展示重要变化数量/);
-  assert.match(veloUi, /aria-checked="false"[^>]*aria-label="Velo 桌面提醒"/);
+  assert.match(veloUi, /提醒节拍.*及时提醒.*每天汇总.*Loomi 桌面提醒.*仅展示重要变化数量/);
+  assert.match(veloUi, /aria-checked="false"[^>]*aria-label="Loomi 桌面提醒"/);
   assert.match(veloUi, /至少间隔 3 小时.*24 小时内最多 2 次/);
 });
 

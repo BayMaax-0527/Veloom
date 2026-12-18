@@ -143,7 +143,7 @@ function toggleSwitch(name: string | RegExp) {
   fireEvent.click(screen.getByRole("switch", { name }));
 }
 
-describe("Velo 视野（轻量控制中心卡片 + 设置页完整治理）", () => {
+describe("Loomi 视野（轻量控制中心卡片 + 设置页完整治理）", () => {
   it("剥离插件内部包名与 MCP 十六进制后缀，不在轻量浮层暴露未授权调试行", () => {
     expect(cleanConnectorLabel("GitHub · mcp-89d12e85b65eb13cef202702")).toBe("GitHub");
     expect(cleanConnectorLabel("示例 · app.connector.demo")).toBe("示例");
@@ -303,17 +303,17 @@ describe("Velo 视野（轻量控制中心卡片 + 设置页完整治理）", ()
     expect(onOpenPluginDetail).toHaveBeenCalledWith("mcp:mcp-998877665544");
   });
 
-  it("关闭 Velo 前先核对编辑，停用不会重写来源", async () => {
+  it("关闭 Loomi 前先核对编辑，停用不会重写来源", async () => {
     const { configure, setEnabled } = setup();
     const unsubscribe = registerAutoSaveFlush(async () => false, "loomPane");
     try {
-      toggleSwitch("启用 Velo");
+      toggleSwitch("启用 Loomi");
       await screen.findByRole("alert");
       expect(setEnabled).not.toHaveBeenCalled();
     } finally {
       unsubscribe();
     }
-    toggleSwitch("启用 Velo");
+    toggleSwitch("启用 Loomi");
     await waitFor(() => expect(setEnabled).toHaveBeenCalledWith(false));
     expect(configure).not.toHaveBeenCalled();
   });
@@ -323,7 +323,7 @@ describe("Velo 视野（轻量控制中心卡片 + 设置页完整治理）", ()
     expect(screen.getByRole("button", { name: "视野 关" })).toBeTruthy();
     expect(screen.queryByRole("switch", { name: "甲" })).toBeNull();
     expect(screen.queryByRole("button", { name: "立即更新" })).toBeNull();
-    toggleSwitch("启用 Velo");
+    toggleSwitch("启用 Loomi");
     expect(run).toHaveBeenCalledTimes(1);
     expect(configure).not.toHaveBeenCalled();
   });
@@ -396,7 +396,7 @@ describe("Velo 视野（轻量控制中心卡片 + 设置页完整治理）", ()
 
   it("速记胶囊轮转切换附件识字/识图并要求明确授权，失败保持原状态", async () => {
     const { configure } = setup({ selection: { ...selection, captures: true } });
-    const tag = screen.getByRole("button", { name: "Velo 记录读取范围" });
+    const tag = screen.getByRole("button", { name: "Loomi 记录读取范围" });
     expect(tag.textContent).toBe("仅文字");
     fireEvent.click(tag);
     expect(screen.getByText(/在本机提取附件文字/)).toBeTruthy();
@@ -405,7 +405,7 @@ describe("Velo 视野（轻量控制中心卡片 + 设置页完整治理）", ()
     click("确认授权");
     await screen.findByRole("alert");
     click("取消");
-    expect(screen.getByRole("button", { name: "Velo 记录读取范围" }).textContent).toBe("仅文字");
+    expect(screen.getByRole("button", { name: "Loomi 记录读取范围" }).textContent).toBe("仅文字");
   });
 
   it("已授权插件账号在浮层中干净展示为一栏开关并支持一键撤权", async () => {

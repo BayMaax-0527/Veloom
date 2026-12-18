@@ -125,7 +125,7 @@ function Timeline({
       ref={host}
       className={styles.scroll}
       role="log"
-      aria-label="Velo 对话"
+      aria-label="Loomi 对话"
       onScroll={(e) => {
         const el = e.currentTarget;
         pinned.current = el.scrollHeight - el.scrollTop - el.clientHeight < 56;
@@ -373,7 +373,7 @@ export function ProactiveAgentView(props: VeloProps) {
               disabled={changing || busy}
               onClick={() => (enabled ? onSettings("sources") : void update())}
             >
-              {enabled ? "选择读取范围" : "启用 Velo"}
+              {enabled ? "选择读取范围" : "启用 Loomi"}
             </Button>
           )}
           {snapshot && enabled && ready && !busy && (

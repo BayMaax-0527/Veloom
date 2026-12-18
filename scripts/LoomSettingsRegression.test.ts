@@ -303,7 +303,7 @@ test("C scheduling, independent process and desktop reminders are separate choic
   assert.match(html, /aria-pressed="true"[^>]*><span>手动<\/span>/);
   const background = VeloBackground({ velo });
   const reminders = VeloReminders({ velo });
-  assert.match(renderToStaticMarkup(background), /退出 Veloom 后继续运行 Velo.*开机自动启动需另行开启/);
+  assert.match(renderToStaticMarkup(background), /退出 Veloom 后继续运行 Loomi.*开机自动启动需另行开启/);
   assert.doesNotMatch(
     renderToStaticMarkup(background) + renderToStaticMarkup(reminders),
     /aria-checked="true"/
@@ -365,10 +365,10 @@ test("D saved sources link one mailbox's inbox and sent. Pending edits gate clea
       )
     )
     .join("");
-  assert.equal(html.match(/清除 .*? 的 Velo 数据"/g)?.length, 4);
+  assert.equal(html.match(/清除 .*? 的 Loomi 数据"/g)?.length, 4);
   assert.match(html, /收件箱和已发送/);
-  assert.equal(html.match(/清除 .*? 的 Velo 数据" disabled/g)?.length, 4);
-  assert.match(html, /清除 主邮箱 · a@sample.invalid 的 Velo 数据" disabled/);
+  assert.equal(html.match(/清除 .*? 的 Loomi 数据" disabled/g)?.length, 4);
+  assert.match(html, /清除 主邮箱 · a@sample.invalid 的 Loomi 数据" disabled/);
   const readers = renderToStaticMarkup(
     createElement(SettingsVeloReaders, {
       velo: { options, saving: false, save: async () => false, refresh: async () => {} },
@@ -407,7 +407,7 @@ test("D saved sources link one mailbox's inbox and sent. Pending edits gate clea
   assert.match(autoChatReaders, /自动纳入会话/);
 });
 
-test("D Velo scope flushes edits before sending clear to the host and preserves state on a cancelled confirmation", async (t) => {
+test("D Loomi scope flushes edits before sending clear to the host and preserves state on a cancelled confirmation", async (t) => {
   const cleared: unknown[] = [];
   let accept = false,
     refreshed = 0;
@@ -430,7 +430,7 @@ test("D Velo scope flushes edits before sending clear to the host and preserves 
     });
   });
   const clear = renderChild(view[0]).find(
-    (node) => node.props["aria-label"] === "清除 主邮箱 · a@sample.invalid 的 Velo 数据"
+    (node) => node.props["aria-label"] === "清除 主邮箱 · a@sample.invalid 的 Loomi 数据"
   )!.props.onClick!;
   const unsubscribe = registerAutoSaveFlush(async () => false, "loom");
   try {

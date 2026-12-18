@@ -125,7 +125,7 @@ describe("VeloAvatar, VeloNavIcon & VeloAppearancePicker", () => {
 
   it("draws a complete colour disc with space for one inset selection ring", () => {
     render(<AppearanceHost onChange={vi.fn()} />);
-    const group = screen.getByRole("radiogroup", { name: "选择 Velo 色系" });
+    const group = screen.getByRole("radiogroup", { name: "选择 Loomi 色系" });
     const ids = new Set<string>();
     for (const button of group.querySelectorAll("button")) {
       fireEvent.click(button);
@@ -217,7 +217,7 @@ describe("VeloAvatar, VeloNavIcon & VeloAppearancePicker", () => {
         veloAppearance={{ species: "miu", palette: "sky", mouth: "smile", iconStyle: "eyes" }}
       />
     );
-    const veloBtn = screen.getByRole("button", { name: "Velo" });
+    const veloBtn = screen.getByRole("button", { name: "Loomi" });
     expect(veloBtn.querySelector("svg")?.getAttribute("data-velo-species")).toBe("miu");
     expect(veloBtn.querySelector("svg")?.getAttribute("data-velo-icon-style")).toBe("eyes");
 

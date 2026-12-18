@@ -286,12 +286,12 @@ export function OnboardingEngineStep({
           <div className="vl-onboarding-group">
             <div className="vl-onboarding-row is-compact">
               <div className="vl-onboarding-row-copy">
-                <div className="vl-onboarding-row-title">同时用于 Velo 主动整理</div>
+                <div className="vl-onboarding-row-title">同时用于 Loomi 主动整理</div>
                 <p className="vl-onboarding-row-sub">{summary}</p>
               </div>
               <Switch.Root
                 className="vl-switch"
-                aria-label="同时用于 Velo 主动整理"
+                aria-label="同时用于 Loomi 主动整理"
                 checked={shareEngineWithVelo}
                 disabled={savingChoice}
                 onCheckedChange={(checked) =>
@@ -305,7 +305,7 @@ export function OnboardingEngineStep({
               <div className="vl-onboarding-row is-compact">
                 <select
                   className="vl-onboarding-input"
-                  aria-label="Velo 整理引擎"
+                  aria-label="Loomi 整理引擎"
                   value={dedicated || DEFER_ORGANIZING}
                   disabled={savingChoice}
                   onChange={(e) => void choose(modelChoice("organize", "provider", e.target.value))}
@@ -325,7 +325,7 @@ export function OnboardingEngineStep({
                 {dedicated && (
                   <select
                     className="vl-onboarding-input"
-                    aria-label="Velo 整理模型"
+                    aria-label="Loomi 整理模型"
                     value={model || ""}
                     disabled={savingChoice || !config?.models.length}
                     onChange={(e) => void choose(modelChoice("organize", "model", e.target.value))}

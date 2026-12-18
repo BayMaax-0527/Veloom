@@ -335,7 +335,7 @@ export function OfficeConnectorsPanel({
           </div>
 
           <p style={{ margin: 0, fontSize: 12.5, color: "var(--vl-muted)", lineHeight: 1.5 }}>
-            默认不采集。请在「Velo → 视野」核实并勾选账号，授权后才会通过 IMAP
+            默认不采集。请在「Loomi → 视野」核实并勾选账号，授权后才会通过 IMAP
             只读访问收件箱和已发送邮件，将正文交给所选模型整理。
             <br />
             <strong>外发前请核对收件人和正文。</strong>单独签发后，脉络可通过 SMTP
@@ -581,7 +581,7 @@ export function OfficeConnectorsPanel({
           </div>
 
           <p style={{ margin: 0, fontSize: 12.5, color: "var(--vl-muted)", lineHeight: 1.5 }}>
-            可添加 HTTPS 订阅、本地 .ics 文件或已授权的 macOS 日历。默认不采集。请在「Velo →
+            可添加 HTTPS 订阅、本地 .ics 文件或已授权的 macOS 日历。默认不采集。请在「Loomi →
             视野」核实并勾选日历，选择只在本机比对忙闲，或将详情交给所选模型整理。
           </p>
 

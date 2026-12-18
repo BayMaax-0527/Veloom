@@ -185,7 +185,7 @@ export function QuickConversationOptions({
             onClick={onToggleLoomReference}
           >
             <VeloNavIcon size={14} />
-            <span className="vl-quick-opts-label">Velo</span>
+            <span className="vl-quick-opts-label">Loomi</span>
             <span className="vl-quick-opts-value">{loomReferenceEnabled ? "已开启" : "已关闭"}</span>
             {loomReferenceEnabled && <Check size={13} className="vl-quick-opts-check" />}
           </button>

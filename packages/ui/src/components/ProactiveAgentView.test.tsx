@@ -224,7 +224,7 @@ function setup(view = current, props: HostProps = {}) {
 const empty: LiteView = { turns: [], cards: [], work: [], gaps: [] };
 const firstHint = "启用后，直接告诉我跟进什么、何时汇报。";
 
-describe("Velo 初次启用与轻量浮层", () => {
+describe("Loomi 初次启用与轻量浮层", () => {
   it("等待状态和对话加载，严格模式重放与普通刷新保留当次提示，重开不再展示", async () => {
     const disabled = createEmptyCoreState();
     const onUpdateVeloAppearance = vi.fn();
@@ -235,7 +235,7 @@ describe("Velo 初次启用与轻量浮层", () => {
       </StrictMode>
     );
     rerender(page(null));
-    await screen.findByLabelText("自定义 Velo 形象");
+    await screen.findByLabelText("自定义 Loomi 形象");
     expect(screen.queryByText(firstHint)).toBeNull();
     rerender(page(disabled));
     expect(screen.getAllByText(firstHint)).toHaveLength(1);
@@ -243,7 +243,7 @@ describe("Velo 初次启用与轻量浮层", () => {
     expect(screen.getAllByText(firstHint)).toHaveLength(1);
     rerender(page(disabled, false));
     rerender(page(disabled));
-    const enable = await screen.findByRole("button", { name: "启用 Velo" });
+    const enable = await screen.findByRole("button", { name: "启用 Loomi" });
     expect(screen.queryByText(firstHint)).toBeNull();
     fireEvent.click(enable);
     await waitFor(() => expect(setEnabled).toHaveBeenCalledExactlyOnceWith(true));
@@ -256,7 +256,7 @@ describe("Velo 初次启用与轻量浮层", () => {
     const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
     const disabled = createEmptyCoreState();
     const { rerender } = setup(empty, { snapshot: disabled });
-    await screen.findByRole("button", { name: "启用 Velo" });
+    await screen.findByRole("button", { name: "启用 Loomi" });
     rerender(<Host active={false} />);
     hidden.mockRestore();
     rerender(<Host snapshot={disabled} />);
@@ -276,24 +276,24 @@ describe("Velo 初次启用与轻量浮层", () => {
   it("历史工作或对话都会阻止首次提示，即使后续清空", async () => {
     const disabled = createEmptyCoreState();
     const { rerender, lite } = setup({ ...empty, work: [work] }, { snapshot: disabled });
-    await screen.findByRole("button", { name: "启用 Velo" });
+    await screen.findByRole("button", { name: "启用 Loomi" });
     expect(screen.queryByText(firstHint)).toBeNull();
     lite.mockResolvedValueOnce(empty);
     rerender(<Host active={false} />);
     rerender(<Host snapshot={disabled} />);
-    await screen.findByRole("button", { name: "启用 Velo" });
+    await screen.findByRole("button", { name: "启用 Loomi" });
     expect(screen.queryByText(firstHint)).toBeNull();
   });
 
   it.each([empty, current])("两种头像入口都只打开同一层形象选项 %#", async (view) => {
     const onUpdateVeloAppearance = vi.fn();
     const { controlBackground, deliveryIssue, setEnabled } = setup(view, { onUpdateVeloAppearance });
-    const face = await screen.findByRole("button", { name: "自定义 Velo 形象" });
+    const face = await screen.findByRole("button", { name: "自定义 Loomi 形象" });
     const bar = within(screen.getByRole("banner"));
     expect(bar.getAllByRole("button")).toHaveLength(view.turns.length ? 2 : 1);
     expect(face.querySelector("svg")?.getAttribute("width")).toBe(view.turns.length ? "60" : "108");
     fireEvent.click(face);
-    const picker = within(screen.getByRole("dialog", { name: "Velo 形象" }));
+    const picker = within(screen.getByRole("dialog", { name: "Loomi 形象" }));
     expect(picker.getAllByRole("radiogroup")).toHaveLength(3);
     expect(picker.getAllByRole("radio")).toHaveLength(15);
     expect(picker.getByText("轻盈浅笑")).toBeTruthy();
@@ -377,7 +377,7 @@ describe("私有动态与工作右栏", () => {
   it("保存本机记录只写原件，失败保留输入，返回对话仍引用原简报和原范围", async () => {
     const { lite, submit } = setup();
     fireEvent.click(await screen.findByText("一起安排这 2 项"));
-    fireEvent.change(screen.getByLabelText("给 Velo 发消息"), { target: { value: "第一项先放着" } });
+    fireEvent.change(screen.getByLabelText("给 Loomi 发消息"), { target: { value: "第一项先放着" } });
     fireEvent.click(screen.getByRole("button", { name: "记一条" }));
     fireEvent.change(screen.getByRole("textbox"), { target: { value: "文件先留在这里" } });
     fireEvent.drop(screen.getByRole("textbox"), { dataTransfer: { files: [new File(["预算"], "预算.md")] } });
@@ -389,7 +389,7 @@ describe("私有动态与工作右栏", () => {
     expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe("文件先留在这里");
     expect(screen.getByText("预算.md")).toBeTruthy();
     fireEvent.click(screen.getByLabelText("保存记录"));
-    const chat = (await screen.findByLabelText("给 Velo 发消息")) as HTMLTextAreaElement;
+    const chat = (await screen.findByLabelText("给 Loomi 发消息")) as HTMLTextAreaElement;
     expect(submit).toHaveBeenLastCalledWith(
       expect.objectContaining({
         domainScope: "personal",
@@ -498,7 +498,7 @@ describe("私有动态与工作右栏", () => {
     });
     restore = mock.restore;
     render(<VeloDialog />);
-    const input = (await screen.findByLabelText("给 Velo 发消息")) as HTMLTextAreaElement;
+    const input = (await screen.findByLabelText("给 Loomi 发消息")) as HTMLTextAreaElement;
     fireEvent.change(input, { target: { value: "进展如何" } });
     fireEvent.keyDown(input, { key: "Enter", isComposing: true });
     expect(chat).not.toHaveBeenCalled();
@@ -532,7 +532,7 @@ describe("私有动态与工作右栏", () => {
   it("一段指令保留简报范围，不自行生成待办、确认或执行", async () => {
     const { lite, deliveryIssue } = setup();
     fireEvent.click(await screen.findByText("一起安排这 2 项"));
-    const input = screen.getByLabelText("给 Velo 发消息");
+    const input = screen.getByLabelText("给 Loomi 发消息");
     fireEvent.change(input, { target: { value: "第一项改期，第二项先放着" } });
     fireEvent.keyDown(input, { key: "Enter" });
     await waitFor(() =>
@@ -678,7 +678,7 @@ describe("私有动态与工作右栏", () => {
     const { lite, rerender } = setup(empty);
     const starter = await screen.findByRole("button", { name: /整理今天工作区的重点进展/ });
     fireEvent.click(starter);
-    const chatInput = screen.getByLabelText("给 Velo 发消息") as HTMLTextAreaElement;
+    const chatInput = screen.getByLabelText("给 Loomi 发消息") as HTMLTextAreaElement;
     expect(chatInput.value).toBe("整理今天工作区的重点进展");
 
     expect(screen.getByRole("button", { name: "添加文件" })).toBeTruthy();
@@ -763,7 +763,7 @@ describe("私有动态与工作右栏", () => {
     restore = mock.restore;
     render(<VeloDialog />);
 
-    const input = (await screen.findByLabelText("给 Velo 发消息")) as HTMLTextAreaElement;
+    const input = (await screen.findByLabelText("给 Loomi 发消息")) as HTMLTextAreaElement;
     fireEvent.click(screen.getByRole("button", { name: "钉住小窗" }));
     await waitFor(() => expect(setPinned).toHaveBeenCalledWith(true));
 
@@ -797,7 +797,7 @@ describe("私有动态与工作右栏", () => {
     let resolveChat!: (value: LiteView) => void;
     let rejectChat!: (reason: Error) => void;
     const { lite } = setup(empty);
-    const input = (await screen.findByLabelText("给 Velo 发消息")) as HTMLTextAreaElement;
+    const input = (await screen.findByLabelText("给 Loomi 发消息")) as HTMLTextAreaElement;
 
     lite.mockImplementationOnce(
       () =>
@@ -808,11 +808,11 @@ describe("私有动态与工作右栏", () => {
     fireEvent.change(input, { target: { value: "帮我看看今天有什么重点" } });
     fireEvent.keyDown(input, { key: "Enter" });
 
-    // 立即清空输入框，对话区立刻出现用户消息与 Velo 思考动画气泡
+    // 立即清空输入框，对话区立刻出现用户消息与 Loomi 思考动画气泡
     expect(input.value).toBe("");
-    const log = await screen.findByRole("log", { name: "Velo 对话" });
+    const log = await screen.findByRole("log", { name: "Loomi 对话" });
     expect(within(log).getByText("帮我看看今天有什么重点")).toBeTruthy();
-    expect(within(log).getByRole("status", { name: /Velo 正在/ })).toBeTruthy();
+    expect(within(log).getByRole("status", { name: /Loomi 正在/ })).toBeTruthy();
 
     resolveChat({
       ...empty,
@@ -836,7 +836,7 @@ describe("私有动态与工作右栏", () => {
       ],
     });
     expect(await screen.findByText("今天有 1 项预算复核待确认。")).toBeTruthy();
-    expect(screen.queryByRole("status", { name: /Velo 正在/ })).toBeNull();
+    expect(screen.queryByRole("status", { name: /Loomi 正在/ })).toBeNull();
 
     // 发送失败时自动把未成功发送的文本回填回输入框，防止丢失
     lite.mockImplementationOnce(
@@ -874,7 +874,7 @@ describe("私有动态与工作右栏", () => {
     restore = mock.restore;
     render(<VeloDialog />);
 
-    const input = (await screen.findByLabelText("给 Velo 发消息")) as HTMLTextAreaElement;
+    const input = (await screen.findByLabelText("给 Loomi 发消息")) as HTMLTextAreaElement;
     const line = input.parentElement as HTMLElement;
     const box = line.parentElement as HTMLElement;
     expect(box.className).not.toMatch(/boxExpanded/);

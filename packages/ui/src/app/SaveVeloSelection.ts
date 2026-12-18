@@ -16,7 +16,7 @@ export function saveVeloSelection(
   const request = pending.then(async () => {
     if (!(await saveBeforeLoomScopeChange())) throw new Error("还有编辑尚未保存，请先核对后重试。");
     const { options: live } = await core.overview();
-    if (!live.enabled) throw new Error("请先启用 Velo。");
+    if (!live.enabled) throw new Error("请先启用 Loomi。");
     if (
       !options.enabled ||
       live.revision !== options.revision ||
@@ -26,7 +26,7 @@ export function saveVeloSelection(
       throw new Error("视野或设置已变化，请刷新后重试。");
     const { next, lost } = settingsForSave({ ...live.selection, ...patch }, live);
     if (lost || (live.scopeIssue && !acceptMissing))
-      throw new Error("部分来源不可用，请在 Velo 的「视野」里核对后再保存。");
+      throw new Error("部分来源不可用，请在 Loomi 的「视野」里核对后再保存。");
     if (approvedPlan) {
       if (live.automationReview !== approvedPlan) throw new Error("模型已变化，请重新核对。");
       await core.configure(live.selection, live.revision, approvedPlan);

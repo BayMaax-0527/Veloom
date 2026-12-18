@@ -98,7 +98,7 @@ export function describeInstalledPluginScope(entry: InstalledPluginEntry): {
     return {
       invocationBadge: "技能采集",
       invocationCardBadge: "API & CLI 通用",
-      invocationTip: "由 Velo 推理模型按本地技能指南规划只读命令采集，API 直连与 CLI 引擎均支持",
+      invocationTip: "由 Loomi 推理模型按本地技能指南规划只读命令采集，API 直连与 CLI 引擎均支持",
       canEnterVeloScope: true,
       isMemoryInternal,
       isSkillDrivenRead: true,
@@ -383,7 +383,7 @@ export function VeloScopeAddDrawer({
         id: base.instance,
         title,
         badge: `仅 ${cliName}`,
-        reason: `当前 Velo 为 ${modelMode.modeLabel}，切换至 ${cliName} CLI 引擎后可调用`,
+        reason: `当前 Loomi 为 ${modelMode.modeLabel}，切换至 ${cliName} CLI 引擎后可调用`,
         detailKey: entry.key,
       });
       continue;
@@ -428,7 +428,7 @@ export function VeloScopeAddDrawer({
         id: entry.key,
         title: entry.displayName,
         badge: meta.invocationBadge,
-        reason: `当前 Velo 为 ${modelMode.modeLabel}，仅在 ${cliName} CLI 引擎下可用`,
+        reason: `当前 Loomi 为 ${modelMode.modeLabel}，仅在 ${cliName} CLI 引擎下可用`,
         detailKey: entry.key,
       });
     } else {
@@ -446,7 +446,7 @@ export function VeloScopeAddDrawer({
     <div className={styles.addDrawer} role="region" aria-label="添加已安装来源">
       <div className={styles.drawerHead}>
         <span>添加已安装来源</span>
-        <span className={styles.enginePill} title="当前 Velo 整理模型的调用方式">
+        <span className={styles.enginePill} title="当前 Loomi 整理模型的调用方式">
           {modelMode.modeLabel}
         </span>
       </div>

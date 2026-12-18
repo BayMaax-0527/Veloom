@@ -99,7 +99,7 @@ export function SettingsNotificationsSection({
         <header>
           <h3>勿扰时段</h3>
           <p className="vl-settings-section-note">
-            勿扰时段内暂停桌面提醒，Velo 的后台检查与自动更新也会自动推迟。
+            勿扰时段内暂停桌面提醒，Loomi 的后台检查与自动更新也会自动推迟。
           </p>
         </header>
         <div className="vl-settings-list">
@@ -138,11 +138,11 @@ export function SettingsNotificationsSection({
           {onOpenVelo && (
             <div className="vl-settings-row">
               <div>
-                <div className="vl-setting-label">Velo 提醒节拍与桌面提醒</div>
-                <p>及时提醒、每日汇总时间与 Velo 桌面提醒已在「Velo」页面集中管理</p>
+                <div className="vl-setting-label">Loomi 提醒节拍与桌面提醒</div>
+                <p>及时提醒、每日汇总时间与 Loomi 桌面提醒已在「Loomi」页面集中管理</p>
               </div>
               <button type="button" className="vl-modal-text-btn" onClick={onOpenVelo}>
-                <span>前往 Velo 设置</span>
+                <span>前往 Loomi 设置</span>
                 <ArrowUpRight size={12} />
               </button>
             </div>

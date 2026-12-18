@@ -21,7 +21,7 @@ export interface SettingsSearchEntry {
 }
 
 export function normalizeSettingsSection(raw?: string | null): SettingsSection {
-  if (raw === "velo" || raw === "loom") return "velo";
+  if (raw === "loomi" || raw === "velo" || raw === "loom") return "velo";
   if (raw === "engines" || raw === "providers" || raw === "models" || raw === "usage") return "providers";
   if (raw === "agent" || raw === "chat" || raw === "speech") return "chat";
   if (raw === "network" || raw === "data") return "data";
@@ -73,51 +73,51 @@ export const SETTINGS_SEARCH_INDEX: ReadonlyArray<SettingsSearchEntry> = [
   },
   {
     id: "velo-status",
-    title: "Velo 总开关、灵体配色与形象",
+    title: "Loomi 总开关、灵体配色与形象",
     section: "velo",
-    sectionLabel: "Velo",
-    keywords: "velo loom avatar spirit species palette 脉络 智能体 形象 头像 启用 灵体",
+    sectionLabel: "Loomi",
+    keywords: "loomi velo loom avatar spirit species palette 脉络 智能体 形象 头像 启用 灵体",
   },
   {
     id: "velo-models",
-    title: "Velo 初筛模型、整理模型与按来源路由",
+    title: "Loomi 初筛模型、整理模型与按来源路由",
     section: "velo",
-    sectionLabel: "Velo",
-    keywords: "velo model screen organize reader 初筛 整理 模型 来源 路由",
+    sectionLabel: "Loomi",
+    keywords: "loomi velo model screen organize reader 初筛 整理 模型 来源 路由",
   },
   {
     id: "velo-shortcut",
-    title: "Velo 对话小窗全局快捷键",
+    title: "Loomi 对话小窗全局快捷键",
     section: "velo",
-    sectionLabel: "Velo",
+    sectionLabel: "Loomi",
     keywords: "shortcut quick chat ⌥Space 小窗 热键 快捷键 速记",
   },
   {
     id: "velo-background",
-    title: "退出 Veloom 后独立后台运行 Velo",
+    title: "退出 Veloom 后独立后台运行 Loomi",
     section: "velo",
-    sectionLabel: "Velo",
+    sectionLabel: "Loomi",
     keywords: "background independent 后台 驻留 常驻 独立",
   },
   {
     id: "velo-reminders",
-    title: "Velo 提醒节拍（及时提醒 / 每天汇总）与桌面提醒",
+    title: "Loomi 提醒节拍（及时提醒 / 每天汇总）与桌面提醒",
     section: "velo",
-    sectionLabel: "Velo",
+    sectionLabel: "Loomi",
     keywords: "digest reminder notification 简报 汇总 提醒 推送 节拍",
   },
   {
     id: "velo-ref-domain",
-    title: "新对话默认开启 Velo 引用与快捷待办默认归属域",
+    title: "新对话默认开启 Loomi 引用与快捷待办默认归属域",
     section: "velo",
-    sectionLabel: "Velo",
+    sectionLabel: "Loomi",
     keywords: "reference todo domain work personal 引用 待办 归属域 工作 个人",
   },
   {
     id: "velo-outbound",
-    title: "禁止 Velo 外发消息和邮件",
+    title: "禁止 Loomi 外发消息和邮件",
     section: "velo",
-    sectionLabel: "Velo",
+    sectionLabel: "Loomi",
     keywords: "outbound block mail draft 外发 邮件 草稿 禁止 安全",
   },
   {
@@ -194,7 +194,7 @@ export const SETTINGS_SEARCH_INDEX: ReadonlyArray<SettingsSearchEntry> = [
   },
   {
     id: "data-storage",
-    title: "本地存储占用、清理缓存、自动脱敏备份与 Velo 本机记录",
+    title: "本地存储占用、清理缓存、自动脱敏备份与 Loomi 本机记录",
     section: "data",
     sectionLabel: "数据与环境",
     dataTab: "storage",

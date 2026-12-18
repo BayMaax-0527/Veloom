@@ -16,7 +16,7 @@ import type { InstalledPluginEntry, PluginsNavView } from "./PluginsSidebar.js";
 import { readArgs } from "./PluginPresentation.js";
 import { errorMessage, formatKeyValueLines, parseKeyValueLines } from "./PluginsWorkbenchHelpers.js";
 
-const loomReadHint = "脉络默认不采集。在「Velo → 视野」检查账户与工具，核实并勾选只读来源后保存授权。";
+const loomReadHint = "脉络默认不采集。在「Loomi → 视野」检查账户与工具，核实并勾选只读来源后保存授权。";
 
 export interface PluginsWorkbenchDetailConfigProps {
   open: boolean;
@@ -221,7 +221,7 @@ export function PluginsWorkbenchDetailConfig({
   async function handleSaveInlineMcp() {
     if (!(await persistInlineMcp())) return;
     showNotice(
-      `已保存「${entry.displayName}」连接配置，正在复检连接… 如已在脉络启用此来源，请前往「Velo → 视野」重新检查账户与工具。`
+      `已保存「${entry.displayName}」连接配置，正在复检连接… 如已在脉络启用此来源，请前往「Loomi → 视野」重新检查账户与工具。`
     );
     recheckWithSavedConfig(entry.key);
   }
@@ -293,7 +293,7 @@ export function PluginsWorkbenchDetailConfig({
       recheckWithSavedConfig(entry.key);
       showNotice(
         entry.manifest?.senseSources?.length
-          ? `已保存「${label}」并重新探测状态；请前往「Velo → 视野」重新检查读取范围。`
+          ? `已保存「${label}」并重新探测状态；请前往「Loomi → 视野」重新检查读取范围。`
           : `已保存「${label}」并重新探测状态。`
       );
     });

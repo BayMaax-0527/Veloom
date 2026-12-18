@@ -134,27 +134,27 @@ it("synchronizes the empty composer and preserves deferred and independent choic
   fireEvent.click(screen.getByRole("radio", { name: /青松/ }));
   await screen.findByText("青松 · chat");
   await waitFor(() => expect(screen.getByTestId("composer").textContent).toBe("api:talk"));
-  const share = () => screen.getByRole("switch", { name: "同时用于 Velo 主动整理" });
+  const share = () => screen.getByRole("switch", { name: "同时用于 Loomi 主动整理" });
   fireEvent.click(share());
-  await screen.findByLabelText("Velo 整理引擎");
+  await screen.findByLabelText("Loomi 整理引擎");
   reopen();
   expect(share().getAttribute("aria-checked")).toBe("false");
   expect(screen.getByText(/稍后配置 · 暂停整理/)).toBeTruthy();
-  change(screen.getByLabelText("Velo 整理引擎"), dedicated.id);
+  change(screen.getByLabelText("Loomi 整理引擎"), dedicated.id);
   await screen.findByRole("option", { name: "custom" });
-  change(screen.getByLabelText("Velo 整理模型"), "custom");
+  change(screen.getByLabelText("Loomi 整理模型"), "custom");
   await screen.findByText("整理服务 · custom");
   reopen();
-  expect(value("Velo 整理引擎")).toBe(dedicated.id);
-  expect(value("Velo 整理模型")).toBe("custom");
+  expect(value("Loomi 整理引擎")).toBe(dedicated.id);
+  expect(value("Loomi 整理模型")).toBe("custom");
   fireEvent.click(share());
   await screen.findByText("青松 · chat");
   reopen();
   expect(share().getAttribute("aria-checked")).toBe("true");
-  expect(screen.queryByLabelText("Velo 整理引擎")).toBeNull();
+  expect(screen.queryByLabelText("Loomi 整理引擎")).toBeNull();
 });
 
-it("keeps Velo off when disabled and does not trigger an initial run for a deferred model", async () => {
+it("keeps Loomi off when disabled and does not trigger an initial run for a deferred model", async () => {
   const state = createEmptyCoreState();
   state.options.selection.projectIds = ["p"];
   const setEnabled = vi.fn(async (enabled: boolean) => {
@@ -185,7 +185,7 @@ it("keeps Velo off when disabled and does not trigger an initial run for a defer
     />
   );
   const view = render(wizard(true));
-  const toggle = () => screen.getByRole("switch", { name: "启用 Velo" });
+  const toggle = () => screen.getByRole("switch", { name: "启用 Loomi" });
   await waitFor(() => expect(toggle().hasAttribute("disabled")).toBe(false));
   fireEvent.click(toggle());
   fireEvent.click(screen.getByText("先去对话"));

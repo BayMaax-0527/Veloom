@@ -191,14 +191,14 @@ describe("Veloom production UI components (Wave 5)", () => {
       );
       expect(screen.getByRole("tab", { name: "工作区与偏好" }).getAttribute("aria-selected")).toBe("true");
 
-      // Advance to step 3 without turning Velo on -> finish succeeds without calling configure
-      fireEvent.click(screen.getByRole("tab", { name: "Velo 设置" }));
+      // Advance to step 3 without turning Loomi on -> finish succeeds without calling configure
+      fireEvent.click(screen.getByRole("tab", { name: "Loomi 设置" }));
       fireEvent.click(screen.getByRole("button", { name: /完成并开始使用/ }));
       await waitFor(() => expect(onCompleteSpy).toHaveBeenCalledTimes(1));
       expect(setEnabledSpy).not.toHaveBeenCalled();
       expect(configureSpy).not.toHaveBeenCalled();
 
-      // Reopen, explicitly enable Velo on step 3, fill name, and finish -> calls setEnabled(true) + fresh revision configure
+      // Reopen, explicitly enable Loomi on step 3, fill name, and finish -> calls setEnabled(true) + fresh revision configure
       rerender(
         <VeloomClientProvider client={client}>
           <OnboardingWizard open={false} activeProject={pickedProject} {...baseProps} />
@@ -210,10 +210,10 @@ describe("Veloom production UI components (Wave 5)", () => {
         </VeloomClientProvider>
       );
       await waitFor(() => expect(overviewSpy).toHaveBeenCalledTimes(2));
-      fireEvent.click(screen.getByRole("switch", { name: "启用 Velo" }));
+      fireEvent.click(screen.getByRole("switch", { name: "启用 Loomi" }));
       const nameInput = screen.getByPlaceholderText("留空也可以，随时对话告诉它");
       fireEvent.change(nameInput, { target: { value: "陈澈" } });
-      fireEvent.click(screen.getByRole("button", { name: /和 Velo 打个招呼/ }));
+      fireEvent.click(screen.getByRole("button", { name: /和 Loomi 打个招呼/ }));
 
       await waitFor(() => expect(configureSpy).toHaveBeenCalledTimes(1));
       expect(setEnabledSpy).toHaveBeenCalledWith(true);

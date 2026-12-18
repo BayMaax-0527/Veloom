@@ -64,7 +64,7 @@ export function registerVeloPopup(rt: MainRuntime) {
       const reply = result.turns.find(
         (t) => t.id === id && t.role === "assistant_reply" && t.domain === domain
       );
-      if (!reply) throw new Error("回复暂不可见，请在 Velo 中核对。");
+      if (!reply) throw new Error("回复暂不可见，请在 Loomi 中核对。");
       const turnCards = result.cards.filter((c) => c.turnId === id && c.state !== "dismissed");
       const risk = turnCards.find((c) => c.facets.sensitive)?.facets.sensitive;
       const actionable =

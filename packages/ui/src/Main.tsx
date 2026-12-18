@@ -39,7 +39,7 @@ if (rootEl) {
   createRoot(rootEl).render(
     <React.StrictMode>
       <VeloomClientProvider>
-        <ErrorBoundary variant="page" title={popup ? "Velo 对话遇到异常" : "Veloom 主界面遇到异常"}>
+        <ErrorBoundary variant="page" title={popup ? "Loomi 对话遇到异常" : "Veloom 主界面遇到异常"}>
           {popup ? <VeloDialog /> : <App />}
           <GlobalCapsuleGlide />
           <GlobalOpticalTooltip />

@@ -239,7 +239,7 @@ export function actionMaterial(
         Buffer.byteLength(subject) <= 680,
       "请核对收件人、主题和正文。"
     );
-    check(!auth.selection.blockOutbound, "Velo 外发已在权限与安全中禁用，草稿已保留。");
+    check(!auth.selection.blockOutbound, "Loomi 外发已在权限与安全中禁用，草稿已保留。");
     if (product.channel === "plugin") {
       check(
         (binding.category === "cli" || binding.category === "mcp") &&

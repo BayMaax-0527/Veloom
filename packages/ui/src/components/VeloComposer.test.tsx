@@ -89,7 +89,7 @@ const click = (name: string) => fireEvent.click(screen.getByRole("button", { nam
 const write = (value: string) => fireEvent.change(input(), { target: { value } });
 const drop = () => fireEvent.drop(input(), { dataTransfer: { files: [new File(["费用含税"], "报价.txt")] } });
 
-describe("Velo 的草稿与提交回执", () => {
+describe("Loomi 的草稿与提交回执", () => {
   it("切换模式独立保留草稿，显式转存带走个人范围，失败可返回，成功只清原稿", async () => {
     const { submit } = setup();
     render(<Host />);
@@ -115,7 +115,7 @@ describe("Velo 的草稿与提交回执", () => {
     expect(input().value).toBe("家里的维修报价");
     click("仅记本机");
     click("保存记录");
-    await screen.findByLabelText("给 Velo 发消息");
+    await screen.findByLabelText("给 Loomi 发消息");
     expect(submit).toHaveBeenCalledTimes(2);
     expect(submit).toHaveBeenLastCalledWith(
       expect.objectContaining({
@@ -139,7 +139,7 @@ describe("Velo 的草稿与提交回执", () => {
     click("仅记本机");
     click("移除 /private/报价.txt");
     click("保存记录");
-    await screen.findByLabelText("给 Velo 发消息");
+    await screen.findByLabelText("给 Loomi 发消息");
     expect(submit).toHaveBeenCalledWith(
       expect.objectContaining({ domainScope: "personal", text: "只记正文", files: [] })
     );
@@ -162,7 +162,7 @@ describe("Velo 的草稿与提交回执", () => {
     write("个人回复");
     click("工作待办");
     expect(input().value).toBe("工作回复");
-    click("发送给 Velo");
+    click("发送给 Loomi");
     await waitFor(() => expect(input().value).toBe(""));
     expect(lite).toHaveBeenLastCalledWith(
       expect.objectContaining({ op: "chat", text: "工作回复", domain: "work", workId: "done" })
@@ -194,7 +194,7 @@ describe("Velo 的草稿与提交回执", () => {
     click("发送时记在本机 · 本轮只附文件名");
     expect(onSettings).toHaveBeenCalledWith("sources");
     lite.mockRejectedValueOnce(Error("回答失败"));
-    click("发送给 Velo");
+    click("发送给 Loomi");
     fireEvent.keyDown(input(), { key: "Enter" });
     await screen.findByText("已记在本机，回答未完成");
     expect(lite).toHaveBeenLastCalledWith(
@@ -220,7 +220,7 @@ describe("Velo 的草稿与提交回执", () => {
     expect(window.sessionStorage.getItem("veloom.velo.pendingAnswers")).toBeNull();
     write("费用含税吗");
     drop();
-    click("发送给 Velo");
+    click("发送给 Loomi");
     await waitFor(() => expect(input().value).toBe(""));
     expect(submit).toHaveBeenCalledTimes(2);
   });

@@ -73,8 +73,8 @@ export async function sourceSetting(
     if (!added) return choose;
     const message =
       kind === "capture"
-        ? "允许 Velo 读取本机记录？"
-        : "加入 Velo 的" + (domain === "personal" ? "个人" : "工作") + "视野？";
+        ? "允许 Loomi 读取本机记录？"
+        : "加入 Loomi 的" + (domain === "personal" ? "个人" : "工作") + "视野？";
     if (
       !(await confirm(
         rt,
@@ -115,7 +115,7 @@ export async function sourceSetting(
     if (
       !(await confirm(
         rt,
-        "撤销 Velo 读取权限？",
+        "撤销 Loomi 读取权限？",
         removed.labels.join("、") + "。相关内容将不再用于跟进，不清除历史。"
       ))
     )

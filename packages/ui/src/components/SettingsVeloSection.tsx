@@ -73,9 +73,9 @@ export function SettingsVeloSection({
     try {
       await veloom.loom2.core.setEnabled(next);
       await velo?.refresh?.();
-      onNotice(next ? "已启用 Velo 主动助理" : "已停用 Velo 主动助理");
+      onNotice(next ? "已启用 Loomi 主动助理" : "已停用 Loomi 主动助理");
     } catch (error) {
-      onNotice(formatIpcError(error, "未能切换 Velo 状态"));
+      onNotice(formatIpcError(error, "未能切换 Loomi 状态"));
     } finally {
       setTogglingEnabled(false);
     }
@@ -84,7 +84,7 @@ export function SettingsVeloSection({
   return (
     <div className="vl-settings-stack">
       <header className="vl-settings-page-head">
-        <h2>Velo</h2>
+        <h2>Loomi</h2>
       </header>
 
       <section className="vl-settings-section">
@@ -96,7 +96,7 @@ export function SettingsVeloSection({
               </div>
               <div className="vl-velo-hero-copy">
                 <div className="vl-setting-label vl-velo-hero-title">
-                  <span>Velo 主动助理</span>
+                  <span>Loomi 主动助理</span>
                   <span className={`vl-settings-status-pill${veloEnabled ? " is-ok" : ""}`}>
                     {options ? (veloEnabled ? "运行中" : "已停用") : "待读取"}
                   </span>
@@ -106,7 +106,7 @@ export function SettingsVeloSection({
                     ? veloEnabled
                       ? `已授权 ${authorizedSourceCount} 个来源 · 可在右上角「视野」一键开关`
                       : "未启用时不会读取任何对话或文档；开启后仅整理已授权来源"
-                    : "正在读取 Velo 状态…"}
+                    : "正在读取 Loomi 状态…"}
                 </p>
               </div>
             </div>
@@ -119,7 +119,7 @@ export function SettingsVeloSection({
               )}
               <Switch.Root
                 className="switch-root"
-                aria-label="启用 Velo 主动助理"
+                aria-label="启用 Loomi 主动助理"
                 disabled={!options || togglingEnabled || velo?.saving}
                 checked={veloEnabled}
                 onCheckedChange={(checked) => void handleToggleEnabled(checked)}
@@ -132,9 +132,9 @@ export function SettingsVeloSection({
           <div className="vl-settings-row">
             <div>
               <div className="vl-setting-label">灵体配色</div>
-              <p>随时切换 Velo 灵体色系，展开下方可更换物种与表情</p>
+              <p>随时切换 Loomi 灵体色系，展开下方可更换物种与表情</p>
             </div>
-            <div className="vl-velo-swatch-row" role="radiogroup" aria-label="选择 Velo 灵体配色">
+            <div className="vl-velo-swatch-row" role="radiogroup" aria-label="选择 Loomi 灵体配色">
               {VELO_PALETTE_CATALOG.map((item) => (
                 <button
                   key={item.id}
@@ -177,7 +177,7 @@ export function SettingsVeloSection({
       <section className="vl-settings-section vl-velo-models">
         <header>
           <div>
-            <h3>Velo 模型</h3>
+            <h3>Loomi 模型</h3>
             <p className="vl-settings-section-note">
               已授权的材料、身份和规则会交给所选模型。仅比对忙闲的日历留在本机。
             </p>
@@ -218,16 +218,16 @@ export function SettingsVeloSection({
 
           <div className="vl-settings-row">
             <div>
-              <div className="vl-setting-label">新对话默认开启「Velo」引用</div>
+              <div className="vl-setting-label">新对话默认开启「Loomi」引用</div>
               <p>允许新对话按需查询已授权的记忆和工作进展，采集对话内容需另行授权。</p>
             </div>
             <Switch.Root
               className="switch-root"
-              aria-label="新对话默认开启 Velo 引用"
+              aria-label="新对话默认开启 Loomi 引用"
               checked={Boolean(preferences.defaultLoomReferenceEnabled)}
               onCheckedChange={(checked) =>
                 void updatePreferences({ defaultLoomReferenceEnabled: checked }).catch((error) =>
-                  onNotice(formatIpcError(error, "无法保存 Velo 引用偏好"))
+                  onNotice(formatIpcError(error, "无法保存 Loomi 引用偏好"))
                 )
               }
             >
@@ -264,14 +264,14 @@ export function SettingsVeloSection({
 
           <div className="vl-settings-row">
             <div>
-              <div className="vl-setting-label">禁止 Velo 外发消息和邮件</div>
+              <div className="vl-setting-label">禁止 Loomi 外发消息和邮件</div>
               <p>开启后仅准备草稿；关闭后仍需你本人逐条签发，并遵守已有的外发限制。</p>
-              {velo?.options && !velo.options.enabled && <p>请先启用 Velo。</p>}
+              {velo?.options && !velo.options.enabled && <p>请先启用 Loomi。</p>}
               {velo?.options?.scopeIssue && <p>请先在「视野」核对已变化的来源。</p>}
             </div>
             <Switch.Root
               className="switch-root"
-              aria-label="禁止 Velo 外发消息和邮件"
+              aria-label="禁止 Loomi 外发消息和邮件"
               disabled={!canConfigureVelo(velo)}
               checked={!!velo?.options?.selection.blockOutbound}
               onCheckedChange={(blockOutbound) => void velo?.save({ blockOutbound })}
