@@ -117,7 +117,7 @@ async function start() {
   await applyServicePreferences(rt.cachedPreferences);
   rt.openBrief = () => sendAppNavigate(rt, { tab: "todo", openBrief: true });
   rt.openVeloTarget = (target) => sendAppNavigate(rt, { tab: "loom", ...target });
-  await rt.loomCore.start(service).catch((error) => veloomLogger.error("loom", "Velo 已暂停", { error }));
+  await rt.loomCore.start(service).catch((error) => veloomLogger.error("loom", "Loomi 已暂停", { error }));
   if (service) {
     // Never bootstrap a background capability from a command line argument.
     if (!rt.loomCore.background.independent) {

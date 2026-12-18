@@ -42,7 +42,7 @@ export function registerLoomSchedulesIpc(rt: MainRuntime): void {
       (source) => !existing?.permissions.calendarSources?.includes(source)
     );
     if (added?.length && (await scheduledCalendarFeeds(rt, project.id, added)).size !== added.length) {
-      throw new Error("日历不可用，请在「Velo → 视野」确认工作日历详情授权后重新选择");
+      throw new Error("日历不可用，请在「Loomi → 视野」确认工作日历详情授权后重新选择");
     }
     for (const path of [input.mindmapPath, ...(input.docPaths ?? [])]) {
       if (path) await resolveProjectPath(project.path, path);

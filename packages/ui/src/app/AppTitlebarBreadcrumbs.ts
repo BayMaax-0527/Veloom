@@ -135,10 +135,10 @@ export function buildTitlebarBreadcrumbs(input: BuildTitlebarBreadcrumbsInput): 
         loom2Snapshot?.libraryCards?.find((d) => d.docId === loomSelectedDocId)?.title ??
         loom2Snapshot?.matters?.find((m) => m.id === loomSelectedDocId)?.title ??
         loom2Snapshot?.docs.find((doc) => doc.docId === loomSelectedDocId)?.title ??
-        "Velo 详情";
-      const docTitle = safeCaption(rawTitle, "Velo 详情");
+        "Loomi 详情";
+      const docTitle = safeCaption(rawTitle, "Loomi 详情");
       return {
-        ariaLabel: "Velo 位置",
+        ariaLabel: "Loomi 位置",
         items: [
           { id: "loom-root", label: NAV_LABEL.loom, onClick: onReturnLoomHome },
           { id: "loom-doc", label: docTitle, title: docTitle },
@@ -146,7 +146,7 @@ export function buildTitlebarBreadcrumbs(input: BuildTitlebarBreadcrumbsInput): 
       };
     }
     return {
-      ariaLabel: "Velo 位置",
+      ariaLabel: "Loomi 位置",
       items: [{ id: "loom-root", label: NAV_LABEL.loom }],
     };
   }

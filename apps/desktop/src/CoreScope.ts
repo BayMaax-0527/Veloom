@@ -184,11 +184,11 @@ export async function removeSource(
   const { library } = impact;
   const answer = await dialog.showMessageBox(win, {
     type: "warning",
-    message: "清除这些来源在 Velo 中的记录？",
+    message: "清除这些来源在 Loomi 中的记录？",
     detail: [
       labels.join("、"),
       before &&
-        "将清除 Velo 中的 " +
+        "将清除 Loomi 中的 " +
           before.count +
           " 条来源记录及仅依赖这些记录的内容。保留其他独立依据和本人手改。清除后仅能通过先前备份恢复。",
       (!before || impact.originals || impact.matters || impact.notes) &&
@@ -290,8 +290,8 @@ export async function allowClearedSource(
     message: "允许重新读取该来源此前已清除的旧原件？",
     detail: [
       binding.label,
-      "你之前清除过该来源的 Velo 记录，系统默认仅纳入清除之后新增或修改的文件。",
-      "确认后将解除该来源的历史跳过限制，下次点击「更新 Velo」时会重新扫描近 30 天内的旧原件。不会影响其他来源。",
+      "你之前清除过该来源的 Loomi 记录，系统默认仅纳入清除之后新增或修改的文件。",
+      "确认后将解除该来源的历史跳过限制，下次点击「更新 Loomi」时会重新扫描近 30 天内的旧原件。不会影响其他来源。",
     ].join("\n\n"),
     buttons: ["取消", "允许重新读取"],
     defaultId: 0,

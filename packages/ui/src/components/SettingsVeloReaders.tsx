@@ -97,7 +97,7 @@ export function SettingsVeloReaders({ velo }: { velo?: VeloSettings }) {
     if (await velo.save(selectReader(form, source, model))) setSelected("");
   };
   const hint = !options.enabled
-    ? "请先在「视野」启用 Velo。"
+    ? "请先在「视野」启用 Loomi。"
     : options.scopeIssue
       ? "部分来源不可用，请先在「视野」核对。"
       : !sources.length
@@ -116,7 +116,7 @@ export function SettingsVeloReaders({ velo }: { velo?: VeloSettings }) {
             !options.unavailable &&
             sources.some((s) => !s.paused) && (
               <p role="status" className="vl-velo-warning">
-                模型已变化，请在 Velo 的「视野」核对后恢复自动整理。
+                模型已变化，请在 Loomi 的「视野」核对后恢复自动整理。
               </p>
             )}
           {options.enabled && options.unavailable && (

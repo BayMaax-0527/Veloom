@@ -35,7 +35,7 @@ export function useVeloSettings(
     try {
       await onRefresh?.();
     } catch (error) {
-      notice(formatIpcError(error, "无法刷新 Velo 设置，请重试。"));
+      notice(formatIpcError(error, "无法刷新 Loomi 设置，请重试。"));
     }
   }, [onRefresh, notice]);
 
@@ -56,7 +56,7 @@ export function useVeloSettings(
       await saveVeloSelection(options, patch);
       return true;
     } catch (error) {
-      notice(formatIpcError(error, "未能保存 Velo 设置"));
+      notice(formatIpcError(error, "未能保存 Loomi 设置"));
       return false;
     } finally {
       await refresh();
@@ -72,7 +72,7 @@ export function VeloUnavailable({ velo }: { velo?: VeloSettings }) {
     return (
       <div className="vl-settings-row">
         <div>
-          <p role="status">尚未读取 Velo 配置。</p>
+          <p role="status">尚未读取 Loomi 配置。</p>
         </div>
         {velo?.refresh && (
           <button type="button" className="vl-modal-pill-btn" onClick={() => void velo.refresh?.()}>
@@ -86,7 +86,7 @@ export function VeloUnavailable({ velo }: { velo?: VeloSettings }) {
 
 function settingsHint(options?: CoreOptions) {
   if (!options) return null;
-  if (!options.enabled) return "请先在「视野」启用 Velo。";
+  if (!options.enabled) return "请先在「视野」启用 Loomi。";
   if (options.scopeIssue) return "部分来源不可用，请先在「视野」核对。";
   return null;
 }
@@ -115,7 +115,7 @@ export function VeloCadenceRows({ velo, status }: { velo?: VeloSettings; status?
       ]
         .filter(Boolean)
         .join(" · ")
-    : "启用 Velo 后按此频率自动整理";
+    : "启用 Loomi 后按此频率自动整理";
 
   const patchAutomation = (value: Partial<CoreAutomation>) =>
     void velo?.save({ automation: { ...settings, ...value } });
@@ -178,13 +178,13 @@ export function VeloBackground({
     <>
       <div className="vl-settings-row">
         <div>
-          <div className="vl-setting-label">退出 Veloom 后继续运行 Velo</div>
+          <div className="vl-setting-label">退出 Veloom 后继续运行 Loomi</div>
           <p>独立后台按已授权的范围和模型更新，可能产生费用。开机自动启动需另行开启。</p>
           {hint ? <p>{hint}</p> : settings.independent && inactive && <p>尚未开启定期或变化更新。</p>}
         </div>
         <Switch.Root
           className="switch-root"
-          aria-label="退出 Veloom 后继续运行 Velo"
+          aria-label="退出 Veloom 后继续运行 Loomi"
           disabled={!canConfigureVelo(velo)}
           checked={settings.independent}
           onCheckedChange={(independent) => void velo?.save({ automation: { ...settings, independent } })}
@@ -219,7 +219,7 @@ export function VeloReminderRows({ velo }: { velo?: VeloSettings }) {
           {hint && <p>{hint}</p>}
         </div>
         <div className="vl-velo-reminder-controls">
-          <div className="vl-segmented" role="group" aria-label="Velo 提醒时间">
+          <div className="vl-segmented" role="group" aria-label="Loomi 提醒时间">
             <button
               className="vl-segmented-tab"
               type="button"
@@ -251,12 +251,12 @@ export function VeloReminderRows({ velo }: { velo?: VeloSettings }) {
       </div>
       <div className="vl-settings-row">
         <div>
-          <div className="vl-setting-label">Velo 桌面提醒</div>
+          <div className="vl-setting-label">Loomi 桌面提醒</div>
           <p>仅展示重要变化数量，不含正文内容。至少间隔 3 小时，24 小时内最多 2 次。</p>
         </div>
         <Switch.Root
           className="switch-root"
-          aria-label="Velo 桌面提醒"
+          aria-label="Loomi 桌面提醒"
           disabled={disabled}
           checked={settings.notifications}
           onCheckedChange={(notifications) => void velo?.save({ automation: { ...settings, notifications } })}
@@ -272,7 +272,7 @@ export function VeloReminders({ velo }: { velo?: VeloSettings }) {
   return (
     <section className="vl-settings-section">
       <header>
-        <h3>Velo 提醒</h3>
+        <h3>Loomi 提醒</h3>
       </header>
       <div className="vl-settings-list">
         {VeloReminderRows({ velo })}

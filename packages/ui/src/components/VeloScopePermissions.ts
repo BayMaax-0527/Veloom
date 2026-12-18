@@ -5,7 +5,7 @@ import type { ScopeCategory } from "./CoreSettingsSources.js";
 export const categoryNames = {
   workspace: "项目",
   chat: "对话",
-  capture: "Velo 记录",
+  capture: "Loomi 记录",
   mail: "邮箱",
   calendar: "日历",
   plugins: "插件和 MCP",
@@ -148,7 +148,7 @@ export function permissionReview(options: CoreOptions, patch: Patch): ReadReview
       (next.captureAttachments === "local" && !f.captureAttachments))
   ) {
     return {
-      title: "Velo 记录",
+      title: "Loomi 记录",
       detail:
         next.captureAttachments === "vision"
           ? "附件文字会交给模型。本机读不清时，允许将图片或扫描页发送给该来源的初筛模型。"
@@ -160,7 +160,7 @@ export function permissionReview(options: CoreOptions, patch: Patch): ReadReview
   if (next.autoProjectChats && !f.autoProjectChats) {
     return {
       title: "自动纳入已授权项目的对话",
-      detail: "自动读取已授权项目中开启了 Velo 引用的新旧对话，仅读取你输入的文字并沿用项目的归属。",
+      detail: "自动读取已授权项目中开启了 Loomi 引用的新旧对话，仅读取你输入的文字并沿用项目的归属。",
     };
   }
   const addedGrants =

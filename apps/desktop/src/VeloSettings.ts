@@ -74,7 +74,7 @@ export function inspectSettings(
   if (topic === "profile" || topic === "all")
     answer.push(
       describeProfile(s, o.suggestedIdentity),
-      s.blockOutbound ? "已禁止 Velo 对外发送消息和邮件。" : "对外发送消息和邮件须逐次确认。"
+      s.blockOutbound ? "已禁止 Loomi 对外发送消息和邮件。" : "对外发送消息和邮件须逐次确认。"
     );
   if (topic === "models" || topic === "all") {
     const model = (p?: string, m?: string, t?: string | null) =>
@@ -153,7 +153,7 @@ export class VeloSettings {
       s = o.selection;
     if (!o.enabled || original.revision !== o.revision || hash(original.selection) !== hash(s)) return stale;
     if (request.op === "inspect") return inspectSettings(o, state.background, domain, request.topic);
-    if (popup) return "请在主窗口的 Velo 对话里调整设置。小窗不会更改设置。";
+    if (popup) return "请在主窗口的 Loomi 对话里调整设置。小窗不会更改设置。";
     if (request.op === "background") {
       const paused = !!state.background?.pausedUntil;
       if (request.action === "pause" && !state.background?.running)
@@ -195,7 +195,7 @@ export class VeloSettings {
         if (
           !(await this.confirm(
             rt,
-            "调整 Velo 自动整理？",
+            "调整 Loomi 自动整理？",
             describeTiming(automation) + " 自动整理将读取已授权来源并调用所选模型，可能产生费用。"
           ))
         )
@@ -254,7 +254,7 @@ export class VeloSettings {
     const title = label + " · " + model;
     const accepted = await this.confirm(
       rt,
-      "将 Velo " + name + "模型切换为 " + title + "？",
+      "将 Loomi " + name + "模型切换为 " + title + "？",
       (screen
         ? "未单独指定模型的来源会用它读取材料。"
         : "已授权资料和相关记忆会交给此模型处理，跟随它的初筛模型也会变化。") +
@@ -271,7 +271,7 @@ export class VeloSettings {
     await rt.loomCore.settingsChanged();
     const updated = await rt.loomCore.overview();
     return (
-      "已将 Velo " +
+      "已将 Loomi " +
       name +
       "模型设为 " +
       title +

@@ -18,7 +18,7 @@ export function VeloThinkingBubble({
   }, []);
   const text = activityLabel || (elapsed ? "正在整理回复" : "正在检索记忆");
   return (
-    <div className={styles.thinkingBubble} role="status" aria-live="polite" aria-label={`Velo ${text}`}>
+    <div className={styles.thinkingBubble} role="status" aria-live="polite" aria-label={`Loomi ${text}`}>
       <VeloAvatar appearance={appearance} size={20} state="thinking" showShadow={false} />
       <span className={styles.thinkingDots} aria-hidden="true">
         <span className={styles.thinkingDot} />

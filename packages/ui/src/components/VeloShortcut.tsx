@@ -105,7 +105,7 @@ export function VeloShortcut({
       if (!accel) return;
       setRecordingShortcut(false);
       void onUpdatePreferences({ globalShortcut: accel })
-        .then(() => onNotice?.(`已将 Velo 对话快捷键更新为 ${formatAcceleratorLabel(accel)}`))
+        .then(() => onNotice?.(`已将 Loomi 对话快捷键更新为 ${formatAcceleratorLabel(accel)}`))
         .catch((err) => onNotice?.(formatIpcError(err, "快捷键注册失败，可能已被其他应用占用")));
     };
     window.addEventListener("keydown", onKeyDown, true);
@@ -119,11 +119,11 @@ export function VeloShortcut({
   return (
     <div className="vl-settings-row">
       <div>
-        <div className="vl-setting-label">Velo 对话小窗</div>
+        <div className="vl-setting-label">Loomi 对话小窗</div>
         <p>随时打开小窗对话或记一条</p>
       </div>
       <div className="vl-velo-shortcut-controls">
-        <div className="vl-segmented" role="tablist" aria-label="Velo 对话小窗快捷键">
+        <div className="vl-segmented" role="tablist" aria-label="Loomi 对话小窗快捷键">
           {[
             { label: "⌥Space", value: "Alt+Space", mono: true },
             { label: "⌘⇧Space", value: "CommandOrControl+Shift+Space", mono: true },

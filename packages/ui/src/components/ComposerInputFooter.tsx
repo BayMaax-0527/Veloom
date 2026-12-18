@@ -268,18 +268,18 @@ export function ComposerStandardInput(
               type="button"
               role="switch"
               aria-checked={loomReferenceEnabled}
-              aria-label="Velo"
+              aria-label="Loomi"
               className={`lv2-composer-loom-switch${loomReferenceEnabled ? " is-active" : ""}`}
               disabled={!projectRoot || isStreaming}
               title={
                 loomReferenceEnabled
-                  ? "对话可按需查询本项目获准的 Velo 记忆与工作进展，结果会提供给当前模型。纳入本对话发言可在 Velo 视野中调整。"
-                  : "开启后，当前模型可以按需查询本项目获准的 Velo 记忆与工作进展。手动附件不受影响。"
+                  ? "对话可按需查询本项目获准的 Loomi 记忆与工作进展，结果会提供给当前模型。纳入本对话发言可在 Loomi 视野中调整。"
+                  : "开启后，当前模型可以按需查询本项目获准的 Loomi 记忆与工作进展。手动附件不受影响。"
               }
               onClick={onToggleLoomReference}
             >
               <VeloNavIcon size={14} />
-              <span className="lv2-composer-loom-switch-label">Velo</span>
+              <span className="lv2-composer-loom-switch-label">Loomi</span>
               <span className="lv2-composer-loom-switch-track" aria-hidden="true">
                 <span className="lv2-composer-loom-switch-thumb" />
               </span>

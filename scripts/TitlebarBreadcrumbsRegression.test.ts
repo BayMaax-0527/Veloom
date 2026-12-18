@@ -48,13 +48,13 @@ test("buildTitlebarBreadcrumbs keeps root views single-level without repeating c
   const loomGraph = buildTitlebarBreadcrumbs(makeBaseInput({ navTab: "loom", loomSubView: "graph" }));
   assert.deepEqual(
     loomGraph.items.map((i) => i.label),
-    ["Velo"]
+    ["Loomi"]
   );
 
   const loomDocsList = buildTitlebarBreadcrumbs(makeBaseInput({ navTab: "loom", loomSubView: "docs" }));
   assert.deepEqual(
     loomDocsList.items.map((i) => i.label),
-    ["Velo"]
+    ["Loomi"]
   );
 
   const schedules = buildTitlebarBreadcrumbs(makeBaseInput({ navTab: "schedules" }));
@@ -161,7 +161,7 @@ test("buildTitlebarBreadcrumbs builds clickable ancestor paths for nested Space,
   );
   assert.deepEqual(
     loomDoc.items.map((i) => i.label),
-    ["Velo", "架构笔记"]
+    ["Loomi", "架构笔记"]
   );
   loomDoc.items[0].onClick?.();
   assert.equal(loomReturned, 1);

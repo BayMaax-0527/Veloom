@@ -134,7 +134,7 @@ export function coreProvider(
     return {
       ...route(prefs, profiles, ""),
       provider: null,
-      unavailable: "已暂停模型整理，请在「设置 → Velo」选择整理模型。",
+      unavailable: "已暂停模型整理，请在「设置 → Loomi」选择整理模型。",
     };
   }
   const autoFallback =

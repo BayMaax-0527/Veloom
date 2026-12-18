@@ -68,7 +68,7 @@ function setupView(initial: LiteView, onOpenFile?: (path: string) => void) {
   return { ...utils, lite, restore: mock.restore };
 }
 
-describe("Velo 统一对话卡片体系与右侧栏审查器", () => {
+describe("Loomi 统一对话卡片体系与右侧栏审查器", () => {
   afterEach(() => {
     cleanup();
     vi.restoreAllMocks();

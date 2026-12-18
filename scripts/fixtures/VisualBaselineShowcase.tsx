@@ -75,7 +75,7 @@ function SceneShellAndChat() {
             </button>
             <button type="button" className="vl-sidebar-nav-item">
               <VeloNavIcon size={16} strokeWidth={1.75} />
-              <span className="vl-sidebar-nav-label">Velo</span>
+              <span className="vl-sidebar-nav-label">Loomi</span>
             </button>
             <button type="button" className="vl-sidebar-nav-item">
               <span className="vl-sidebar-nav-label">定时任务</span>

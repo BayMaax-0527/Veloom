@@ -89,40 +89,40 @@ export function AppModalsHost({ app }: { app: AppState }) {
     const quickUtilityActions: PaletteAction[] = [
       {
         id: "toggle-loom-ref",
-        label: loomRefOn ? "关闭当前会话的 Velo 引用" : "开启当前会话的 Velo 引用",
+        label: loomRefOn ? "关闭当前会话的 Loomi 引用" : "开启当前会话的 Loomi 引用",
         subtitle: loomRefOn
-          ? "停止向当前模型提供 Velo 查询"
-          : "允许当前模型按需查询本项目获准的 Velo 记忆和工作进展",
-        keywords: "velo loom reference memory context toggle 脉络 引用 开关 记忆",
+          ? "停止向当前模型提供 Loomi 查询"
+          : "允许当前模型按需查询本项目获准的 Loomi 记忆和工作进展",
+        keywords: "loomi velo loom reference memory context toggle 脉络 引用 开关 记忆",
         icon: "loom-toggle",
         group: "快捷动作",
         badge: loomRefOn ? "已开启" : "已关闭",
         onRun: () => {
           if (isStreaming) {
-            pushFloatingToast("当前对话正在运行中，请等待回复完成后再切换 Velo 引用");
+            pushFloatingToast("当前对话正在运行中，请等待回复完成后再切换 Loomi 引用");
             return;
           }
           void actions.handleToggleLoomReference().then((ok) => {
             if (ok && !activeSessionId) {
-              pushFloatingToast(loomRefOn ? "已关闭当前会话 Velo 引用" : "已开启当前会话 Velo 引用");
+              pushFloatingToast(loomRefOn ? "已关闭当前会话 Loomi 引用" : "已开启当前会话 Loomi 引用");
             }
           });
         },
       },
       {
         id: "refresh-loom-cycle",
-        label: "让 Velo 检查更新",
+        label: "让 Loomi 检查更新",
         subtitle: "仅整理已允许读取的材料，核对需要本人处理的事项",
-        keywords: "velo loom refresh sync distill update 脉络 检查 更新 整理 同步",
+        keywords: "loomi velo loom refresh sync distill update 脉络 检查 更新 整理 同步",
         icon: "loom-refresh",
         group: "快捷动作",
         onRun: () => {
           if (loom.loom2RunningCycle) {
-            pushFloatingToast("Velo 已在后台检查更新…");
+            pushFloatingToast("Loomi 已在后台检查更新…");
             return;
           }
           void loom.handleRunLoom2FastCycle();
-          pushFloatingToast("Velo 正在检查更新…");
+          pushFloatingToast("Loomi 正在检查更新…");
         },
       },
       {
@@ -139,9 +139,9 @@ export function AppModalsHost({ app }: { app: AppState }) {
       },
       {
         id: "open-settings-velo",
-        label: "打开设置：Velo 主动助理与模型",
-        subtitle: "配置 Velo 形象、初筛与整理模型、小窗热键、提醒节拍与外发保护",
-        keywords: "velo loom avatar model shortcut reminder digest 脉络 形象 模型 快捷键 提醒",
+        label: "打开设置：Loomi 主动助理与模型",
+        subtitle: "配置 Loomi 形象、初筛与整理模型、小窗热键、提醒节拍与外发保护",
+        keywords: "loomi velo loom avatar model shortcut reminder digest 脉络 形象 模型 快捷键 提醒",
         icon: "settings",
         group: "快捷动作",
         onRun: () => openSettings("velo"),
@@ -166,9 +166,9 @@ export function AppModalsHost({ app }: { app: AppState }) {
       },
       {
         id: "open-settings-loom",
-        label: "打开 Velo 视野",
+        label: "打开 Loomi 视野",
         subtitle: "查看或调整读取范围、身份和自动更新",
-        keywords: "velo loom sources scope automation 脉络 设置 来源 范围",
+        keywords: "loomi velo loom sources scope automation 脉络 设置 来源 范围",
         icon: "settings",
         group: "快捷动作",
         onRun: async () => {
@@ -275,7 +275,7 @@ export function AppModalsHost({ app }: { app: AppState }) {
         text: clean,
       });
       if (!res.ok) throw new Error(res.error || "速记写入失败");
-      pushFloatingToast("已存入 Velo 记录，授权后 Velo 可读取", { tone: "success" });
+      pushFloatingToast("已存入 Loomi 记录，授权后 Loomi 可读取", { tone: "success" });
     } catch (err) {
       pushFloatingToast(err instanceof Error ? err.message : "速记写入失败", { tone: "error" });
     }

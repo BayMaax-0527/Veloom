@@ -64,7 +64,7 @@ export function VeloDialog() {
         requestAnimationFrame(() => document.getElementById("agent-input")?.focus());
       } catch (e) {
         if (!active || seq !== loadSeqRef.current) return;
-        setError(formatIpcError(e, "无法读取 Velo 设置"));
+        setError(formatIpcError(e, "无法读取 Loomi 设置"));
       }
     }
     function clear() {
@@ -214,7 +214,7 @@ export function VeloDialog() {
           );
       }}
     >
-      <div className={styles.dialog} role="dialog" aria-label="Velo 对话小窗">
+      <div className={styles.dialog} role="dialog" aria-label="Loomi 对话小窗">
         <header>
           <VeloAvatar
             appearance={context?.appearance}
@@ -222,7 +222,7 @@ export function VeloDialog() {
             state={pending ? "thinking" : "idle"}
             animated={!!pending}
           />
-          <b className={styles.brand}>Velo</b>
+          <b className={styles.brand}>Loomi</b>
           {context && !context.enabled && (
             <>
               <small>未启用</small>

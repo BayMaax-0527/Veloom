@@ -128,7 +128,7 @@ export function SettingsDataStorageSection({
   const segments = storage
     ? [
         { label: "对话与账本数据库", bytes: storage.databaseBytes, color: "var(--vl-cat-1)" },
-        { label: "Velo 记忆与记录", bytes: storage.loomBytes, color: "var(--vl-cat-2)" },
+        { label: "Loomi 记忆与记录", bytes: storage.loomBytes, color: "var(--vl-cat-2)" },
         { label: "草稿与运行缓存", bytes: storage.cacheAndDraftsBytes, color: "var(--vl-cat-3)" },
         { label: "本地自动备份", bytes: storage.backupsBytes, color: "var(--vl-cat-4)" },
       ]
@@ -274,7 +274,7 @@ export function SettingsDataStorageSection({
             <header>
               <h3>定时自动备份与脱敏导出</h3>
               <p className="vl-settings-section-note">
-                备份会自动移除 API 密钥、邮箱密码与 OAuth 令牌；收集箱、Velo
+                备份会自动移除 API 密钥、邮箱密码与 OAuth 令牌；收集箱、Loomi
                 记忆及纳入范围的对话仍可能含敏感内容，请妥善保管。
               </p>
             </header>
@@ -286,13 +286,13 @@ export function SettingsDataStorageSection({
                     {conversationScope === "all"
                       ? `导出全部对话历史与消息附图（当前共 ${storage?.sessionCount ?? 0} 个会话）`
                       : conversationScope === "none"
-                        ? "仅备份配置、Velo 数据、收集箱与定时规则，不含聊天会话"
-                        : `仅导出已开启「Velo 引用」的会话及附图（当前 ${storage?.loomSessionCount ?? 0} / ${storage?.sessionCount ?? 0} 个会话）`}
+                        ? "仅备份配置、Loomi 数据、收集箱与定时规则，不含聊天会话"
+                        : `仅导出已开启「Loomi 引用」的会话及附图（当前 ${storage?.loomSessionCount ?? 0} / ${storage?.sessionCount ?? 0} 个会话）`}
                   </p>
                 </div>
                 <div className="vl-segmented" role="tablist" aria-label="备份包含对话范围">
                   {[
-                    { label: "仅 Velo 引用", value: "loom_only" as const },
+                    { label: "仅 Loomi 引用", value: "loom_only" as const },
                     { label: "全部对话", value: "all" as const },
                     { label: "不含对话", value: "none" as const },
                   ].map((opt) => (
@@ -393,7 +393,7 @@ export function SettingsDataStorageSection({
               <div className="vl-settings-row">
                 <div>
                   <div className="vl-setting-label">手动导出 / 恢复脱敏备份包</div>
-                  <p>包含配置、项目映射、按上方范围纳入的对话、Velo 记忆、收集箱、定时规则与技能</p>
+                  <p>包含配置、项目映射、按上方范围纳入的对话、Loomi 记忆、收集箱、定时规则与技能</p>
                 </div>
                 <div className="vl-settings-inline-actions">
                   <button
@@ -456,7 +456,7 @@ export function SettingsDataStorageSection({
               <details className="vl-settings-disclosure" open={Boolean(requestedDate)}>
                 <summary>
                   <div className="vl-disclosure-summary-copy">
-                    <span className="vl-setting-label">Velo 本机记录</span>
+                    <span className="vl-setting-label">Loomi 本机记录</span>
                     <span className="vl-disclosure-summary-sub">
                       按日期查看「记一条」留存的文字、截图与原件
                     </span>

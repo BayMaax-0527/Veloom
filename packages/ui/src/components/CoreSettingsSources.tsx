@@ -116,7 +116,7 @@ function WorkspaceSources({ form, options, patch, category, actions }: SourcePro
         </CoreSettingsSection>
       )}
       {(!category || category === "capture") && (
-        <CoreSettingsSection title="Velo 记录" icon={Inbox}>
+        <CoreSettingsSection title="Loomi 记录" icon={Inbox}>
           <div className="lc-check">
             <label>
               <input
@@ -129,7 +129,7 @@ function WorkspaceSources({ form, options, patch, category, actions }: SourcePro
             {form.captures && (
               <select
                 className="vl-settings-select"
-                aria-label="Velo 记录读取范围"
+                aria-label="Loomi 记录读取范围"
                 value={form.captureAttachments ?? "text"}
                 onChange={(e) =>
                   patch({
@@ -238,7 +238,7 @@ function ConversationSources({ form, options, patch, hideAutoChatToggle, actions
   return (
     <CoreSettingsSection title="对话" icon={MessagesSquare}>
       <p className="lc-settings-hint">
-        仅列出开启了 Velo 引用的对话。只读取你输入的文字，排除模型回复和附件。
+        仅列出开启了 Loomi 引用的对话。只读取你输入的文字，排除模型回复和附件。
       </p>
       {!hideAutoChatToggle && (
         <div className="lc-source-choice">
@@ -251,7 +251,7 @@ function ConversationSources({ form, options, patch, hideAutoChatToggle, actions
               />
               <span>
                 自动纳入已授权项目的对话
-                <small>已授权项目内开启 Velo 引用的新旧对话自动生效，沿用项目归属</small>
+                <small>已授权项目内开启 Loomi 引用的新旧对话自动生效，沿用项目归属</small>
               </span>
             </label>
           </div>

@@ -336,7 +336,7 @@ export function SettingsProvidersSection({
         <section className="vl-settings-section">
           <header>
             <h3>已接入的本机 CLI 引擎</h3>
-            <p>支持主流官方 CLI 与 ACP 生态代理，接入后可在「对话与输入」与「Velo」中分别选用。</p>
+            <p>支持主流官方 CLI 与 ACP 生态代理，接入后可在「对话与输入」与「Loomi」中分别选用。</p>
           </header>
 
           <div className="vl-provider-cards">
@@ -611,8 +611,8 @@ export function SettingsProvidersSection({
               }
               onNotice(
                 setAsDefault && savedProfile.enabled
-                  ? `已保存「${savedName}」并设为默认主对话引擎，对话、Velo 和定时任务现可直接使用。`
-                  : `已保存模型服务「${savedName}」，现在可在对话、Velo 和定时任务中选择使用。`
+                  ? `已保存「${savedName}」并设为默认主对话引擎，对话、Loomi 和定时任务现可直接使用。`
+                  : `已保存模型服务「${savedName}」，现在可在对话、Loomi 和定时任务中选择使用。`
               );
               closeApiForm();
             }}

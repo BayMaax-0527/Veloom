@@ -166,7 +166,7 @@ export function RightWorkbenchTabStrip({
                             : tab.kind === "files"
                               ? "工作区完整本地文件树"
                               : veloMode
-                                ? "Velo 事项卡与本地工具"
+                                ? "Loomi 事项卡与本地工具"
                                 : "开始"
                 }
               >

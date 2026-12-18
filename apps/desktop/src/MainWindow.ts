@@ -295,7 +295,7 @@ export function refreshTrayMenu(rt: MainRuntime): void {
   };
   const statusLabel =
     bg?.issue ||
-    [bg?.independent ? "Velo 独立运行中" : "Velo 随应用运行", scanNote].filter(Boolean).join(" · ");
+    [bg?.independent ? "Loomi 独立运行中" : "Loomi 随应用运行", scanNote].filter(Boolean).join(" · ");
   const tools: Electron.MenuItemConstructorOptions[] =
     bg && (bg.independent || bg.running || bg.issue || scanNote)
       ? [
@@ -305,14 +305,14 @@ export function refreshTrayMenu(rt: MainRuntime): void {
             enabled: bg.running || !!bg.pausedUntil,
             click: () => control(bg.running ? "pause" : "resume"),
           },
-          { label: "停止 Velo 后台运行", click: () => control("stop") },
+          { label: "停止 Loomi 后台运行", click: () => control("stop") },
           { type: "separator" },
         ]
       : [];
   const popupItem: Electron.MenuItemConstructorOptions[] = rt.toggleVeloPopup
     ? [
         {
-          label: "唤起 Velo 快捷小窗",
+          label: "唤起 Loomi 快捷小窗",
           accelerator: rt.cachedPreferences?.globalShortcut || "Alt+Space",
           click: () => rt.toggleVeloPopup?.(),
         },
@@ -322,7 +322,7 @@ export function refreshTrayMenu(rt: MainRuntime): void {
   const template: Electron.MenuItemConstructorOptions[] = rt.openInteractive
     ? [
         { label: "打开 Veloom", click: () => showMainWindow(rt) },
-        { label: "查看 Velo 动态", click: () => sendAppNavigate(rt, { tab: "loom", openBrief: true }) },
+        { label: "查看 Loomi 动态", click: () => sendAppNavigate(rt, { tab: "loom", openBrief: true }) },
         { type: "separator" },
         ...tools,
         { label: "退出后台进程", click: () => app.quit() },
@@ -336,7 +336,7 @@ export function refreshTrayMenu(rt: MainRuntime): void {
           click: () => sendTrayNavigate(rt, { tab: "loom", actionId: t.actionId }),
         })),
         { type: "separator" },
-        { label: "让 Velo 立即整理", click: () => sendTrayNavigate(rt, { tab: "loom", runCycle: true }) },
+        { label: "让 Loomi 立即整理", click: () => sendTrayNavigate(rt, { tab: "loom", runCycle: true }) },
         { label: `后台定时任务（${enabledCount} 个已启用）`, enabled: false },
         { type: "separator" },
         { label: "打开 Veloom 主窗口", click: () => showMainWindow(rt) },
@@ -348,7 +348,7 @@ export function refreshTrayMenu(rt: MainRuntime): void {
         },
         { type: "separator" },
         {
-          label: bg?.independent ? "退出 Veloom，保留 Velo 后台运行" : "退出 Veloom",
+          label: bg?.independent ? "退出 Veloom，保留 Loomi 后台运行" : "退出 Veloom",
           click: () => {
             rt.isQuitting = true;
             app.quit();
@@ -358,10 +358,10 @@ export function refreshTrayMenu(rt: MainRuntime): void {
   const menu = Menu.buildFromTemplate(template);
   rt.tray.setToolTip(
     rt.openInteractive
-      ? `Veloom · Velo 后台服务${scanNote ? `（${scanNote}）` : ""}`
+      ? `Veloom · Loomi 后台服务${scanNote ? `（${scanNote}）` : ""}`
       : totalTodos > 0
-        ? `Veloom · Velo 待跟进 ${totalTodos} 项（工作 ${workCount} / 个人 ${personalCount}）`
-        : `Veloom${scanNote ? ` · Velo ${scanNote}` : `（${enabledCount} 个定时任务已启用）`}`
+        ? `Veloom · Loomi 待跟进 ${totalTodos} 项（工作 ${workCount} / 个人 ${personalCount}）`
+        : `Veloom${scanNote ? ` · Loomi ${scanNote}` : `（${enabledCount} 个定时任务已启用）`}`
   );
   rt.tray.setContextMenu(menu);
 }

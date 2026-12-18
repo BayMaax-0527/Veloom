@@ -16,7 +16,7 @@ const SHORTCUT_CHEATSHEET = [
   { label: "项目文件全文搜索", keys: "⌘⇧F" },
   { label: "新建对话", keys: "⌘N" },
   { label: "切换右侧工作台", keys: "⌘\\" },
-  { label: "Velo 对话小窗", keys: "⌥Space" },
+  { label: "Loomi 对话小窗", keys: "⌥Space" },
   { label: "对话内搜索", keys: "⌘F" },
   { label: "打开应用设置", keys: "⌘," },
   { label: "主导航快速切换", keys: "⌘1~5" },
@@ -31,7 +31,7 @@ export function SettingsGeneralSection({
 }: SettingsGeneralSectionProps) {
   const veloShortcutLabel = formatAcceleratorLabel(preferences.globalShortcut);
   const shortcutSummary = preferences.globalShortcut
-    ? `⌘K 搜索 · ⌘N 新对话 · ${veloShortcutLabel} 呼出 Velo`
+    ? `⌘K 搜索 · ⌘N 新对话 · ${veloShortcutLabel} 呼出 Loomi`
     : "⌘K 搜索 · ⌘N 新对话 · ⌘, 设置";
 
   return (
@@ -138,7 +138,7 @@ export function SettingsGeneralSection({
               <p>
                 {preferences.closeBehavior === "tray"
                   ? "最小化到菜单栏后，定时任务和进行中的更新可继续运行"
-                  : "关闭主窗口时直接退出 Veloom（Velo 独立后台可在「Velo」页单独控制）"}
+                  : "关闭主窗口时直接退出 Veloom（Loomi 独立后台可在「Loomi」页单独控制）"}
               </p>
             </div>
             <div className="vl-segmented" role="tablist" aria-label="窗口关闭行为">
@@ -225,7 +225,7 @@ export function SettingsGeneralSection({
               {SHORTCUT_CHEATSHEET.map((item) => (
                 <div className="vl-shortcut-item" key={item.label}>
                   <span>{item.label}</span>
-                  <kbd>{item.label === "Velo 对话小窗" ? veloShortcutLabel : item.keys}</kbd>
+                  <kbd>{item.label === "Loomi 对话小窗" ? veloShortcutLabel : item.keys}</kbd>
                 </div>
               ))}
             </div>
@@ -235,7 +235,7 @@ export function SettingsGeneralSection({
             <div className="vl-settings-row">
               <div>
                 <div className="vl-setting-label">欢迎引导向导</div>
-                <p>重新体验引擎接入、工作区偏好与 Velo 形象挑选</p>
+                <p>重新体验引擎接入、工作区偏好与 Loomi 形象挑选</p>
               </div>
               <button type="button" className="vl-modal-pill-btn" onClick={onReopenOnboarding}>
                 <Sparkles size={13} />

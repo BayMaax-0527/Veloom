@@ -44,7 +44,7 @@ function hasCardAdvice(card?: LiteCardView): boolean {
 
 /**
  * Collects user-actionable Matter Cards (待办 / 草稿 / 方案 / 建议).
- * Velo's internal tracking (standing_watch & passive awaiting_other without deliverables/decisions) stays hidden.
+ * Loomi's internal tracking (standing_watch & passive awaiting_other without deliverables/decisions) stays hidden.
  */
 export function collectVeloMatters(view?: LiteView): VeloMatterItem[] {
   if (!view) return [];
@@ -93,7 +93,7 @@ export function collectVeloMatters(view?: LiteView): VeloMatterItem[] {
     const hasRich = Boolean(
       c.facets.events?.length || c.facets.tables?.length || c.facets.artifacts?.length || c.facets.confirm
     );
-    // Passive awaiting_other without drafts, file plans, advice, or rich facets stays in Velo's background memory
+    // Passive awaiting_other without drafts, file plans, advice, or rich facets stays in Loomi's background memory
     if (!deliverables.length && !advice && !hasRich) continue;
 
     if (c.workId) seenWorkIds.add(c.workId);
@@ -278,7 +278,7 @@ export function VeloMattersPanel({
                     ? "当前没有待拍板的建议"
                     : "当前没有需要你处理的事项"}
             </strong>
-            <span>Velo 自己的后台跟进不会打扰这里，有需要你拍板的草稿、方案或待办时会自动生成事项卡。</span>
+            <span>Loomi 自己的后台跟进不会打扰这里，有需要你拍板的草稿、方案或待办时会自动生成事项卡。</span>
           </div>
         ) : (
           filtered.map((item) => {

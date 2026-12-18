@@ -57,8 +57,8 @@ export function SchedulesView(props: ComponentProps<typeof LazySchedulesView>) {
 
 export function ProactiveAgentView(props: ComponentProps<typeof LazyProactiveAgentView>) {
   return (
-    <ErrorBoundary variant="panel" resetKey="agent" title="Velo 加载异常">
-      <Suspense fallback={<ViewLoadingFallback label="Velo" />}>
+    <ErrorBoundary variant="panel" resetKey="agent" title="Loomi 加载异常">
+      <Suspense fallback={<ViewLoadingFallback label="Loomi" />}>
         <LazyProactiveAgentView {...props} />
       </Suspense>
     </ErrorBoundary>

@@ -141,7 +141,7 @@ export function OnboardingWizard({
         }
       })
       .catch((err) => {
-        if (current === generation.current) setError(formatIpcError(err, "读取 Velo 设置失败"));
+        if (current === generation.current) setError(formatIpcError(err, "读取 Loomi 设置失败"));
       });
   }, [open, initialStep, veloom]);
 
@@ -181,7 +181,7 @@ export function OnboardingWizard({
           const refreshed = await veloom.loom2.core.overview();
           const targetOptions = refreshed.options;
           if (current === generation.current) setLoaded(targetOptions);
-          if (targetOptions.scopeIssue) throw new Error("部分来源已变化，请在 Velo 视野中核对后再调整。");
+          if (targetOptions.scopeIssue) throw new Error("部分来源已变化，请在 Loomi 视野中核对后再调整。");
           const { selection } = targetOptions;
           const includeWorkspace = Boolean(activeProject) && includeWorkspaceInLoom;
           const ids = (previous: string[], include: boolean) =>
@@ -272,7 +272,7 @@ export function OnboardingWizard({
               {[
                 { id: 1 as const, label: "连接引擎" },
                 { id: 2 as const, label: "工作区与偏好" },
-                { id: 3 as const, label: "Velo 设置" },
+                { id: 3 as const, label: "Loomi 设置" },
               ].map((item) => {
                 const isActive = step === item.id;
                 const isDone = step > item.id;
@@ -368,7 +368,7 @@ export function OnboardingWizard({
 
                 <div className={`vl-onboarding-row is-compact${activeProject ? "" : " is-disabled"}`}>
                   <div className="vl-onboarding-row-copy">
-                    <div className="vl-onboarding-row-title">让 Velo 关注此工作区</div>
+                    <div className="vl-onboarding-row-title">让 Loomi 关注此工作区</div>
                     <p className="vl-onboarding-row-sub">仅按授权梳理进展，工作与个人域严格隔离</p>
                   </div>
                   <div className="vl-onboarding-inline-controls">
@@ -396,7 +396,7 @@ export function OnboardingWizard({
                     </div>
                     <Switch.Root
                       className="vl-switch"
-                      aria-label="将该工作区纳入 Velo 视野"
+                      aria-label="将该工作区纳入 Loomi 视野"
                       checked={Boolean(activeProject) && includeWorkspaceInLoom}
                       disabled={saving || !loaded || !activeProject}
                       onCheckedChange={(checked) => {
@@ -506,7 +506,7 @@ export function OnboardingWizard({
               <div className="vl-onboarding-head">
                 {step === 3 ? (
                   <>
-                    <Dialog.Title className="vl-onboarding-title">遇见你的 Velo</Dialog.Title>
+                    <Dialog.Title className="vl-onboarding-title">遇见你的 Loomi</Dialog.Title>
                     <Dialog.Description className="vl-onboarding-desc">
                       挑一个喜欢的灵体伙伴，定好提醒节奏，随时按{" "}
                       <kbd className="vl-onboarding-kbd">{veloShortcutLabel}</kbd> 呼出小窗。
@@ -514,7 +514,7 @@ export function OnboardingWizard({
                   </>
                 ) : (
                   <>
-                    <h2 className="vl-onboarding-title">遇见你的 Velo</h2>
+                    <h2 className="vl-onboarding-title">遇见你的 Loomi</h2>
                     <p className="vl-onboarding-desc">
                       挑一个喜欢的灵体伙伴，定好提醒节奏，随时按{" "}
                       <kbd className="vl-onboarding-kbd">{veloShortcutLabel}</kbd> 呼出小窗。
@@ -542,7 +542,7 @@ export function OnboardingWizard({
                     <div
                       className="vl-onboarding-species-grid"
                       role="radiogroup"
-                      aria-label="选择 Velo 灵体物种"
+                      aria-label="选择 Loomi 灵体物种"
                     >
                       {featuredSpecies.map((sp) => {
                         const active = appearance.species === sp.id;
@@ -570,7 +570,7 @@ export function OnboardingWizard({
                     </div>
 
                     <div className="vl-onboarding-velo-bar">
-                      <div className="vl-onboarding-swatches" role="radiogroup" aria-label="选择 Velo 配色">
+                      <div className="vl-onboarding-swatches" role="radiogroup" aria-label="选择 Loomi 配色">
                         {VELO_PALETTE_CATALOG.map((pal) => (
                           <button
                             key={pal.id}
@@ -587,7 +587,7 @@ export function OnboardingWizard({
                         ))}
                       </div>
 
-                      <div className="vl-onboarding-segmented" role="tablist" aria-label="选择 Velo 表情">
+                      <div className="vl-onboarding-segmented" role="tablist" aria-label="选择 Loomi 表情">
                         {VELO_MOUTH_CATALOG.map((m) => (
                           <button
                             key={m.id}
@@ -609,16 +609,16 @@ export function OnboardingWizard({
               <div className="vl-onboarding-group">
                 <div className="vl-onboarding-row is-compact">
                   <div className="vl-onboarding-row-copy">
-                    <div className="vl-onboarding-row-title">启用 Velo 主动整理</div>
+                    <div className="vl-onboarding-row-title">启用 Loomi 主动整理</div>
                     <p className="vl-onboarding-row-sub">
                       {preferences?.loomBackgroundDeferred
-                        ? "模型整理已暂停，可稍后在「设置 → Velo」选择整理模型"
+                        ? "模型整理已暂停，可稍后在「设置 → Loomi」选择整理模型"
                         : "仅处理授权来源，任何外发消息与邮件均需本人签发"}
                     </p>
                   </div>
                   <Switch.Root
                     className="vl-switch"
-                    aria-label="启用 Velo"
+                    aria-label="启用 Loomi"
                     checked={enableLoom}
                     disabled={saving || !loaded}
                     onCheckedChange={(checked) => {
@@ -724,7 +724,7 @@ export function OnboardingWizard({
                   className="vl-modal-pill-btn is-primary vl-onboarding-nav-btn"
                   onClick={() => setStep(3)}
                 >
-                  <span>{activeProject ? "下一步：Velo 设置" : "稍后选目录，继续"}</span>
+                  <span>{activeProject ? "下一步：Loomi 设置" : "稍后选目录，继续"}</span>
                   <ArrowRight size={14} />
                 </button>
               )}
@@ -747,7 +747,7 @@ export function OnboardingWizard({
                     onClick={() => void handleFinish({ openVeloAfter: enableLoom })}
                   >
                     {activeProject ? <UserCheck size={14} /> : <Sparkles size={14} />}
-                    <span>{saving ? "正在保存…" : enableLoom ? "和 Velo 打个招呼" : "完成并开始使用"}</span>
+                    <span>{saving ? "正在保存…" : enableLoom ? "和 Loomi 打个招呼" : "完成并开始使用"}</span>
                   </button>
                 </>
               )}

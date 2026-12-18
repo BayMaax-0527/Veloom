@@ -394,8 +394,8 @@ export function MessageTimeline({
             <button
               type="button"
               className="msg-icon-action"
-              title="将这条回复存入 Velo 记录"
-              aria-label="存入 Velo 记录"
+              title="将这条回复存入 Loomi 记录"
+              aria-label="存入 Loomi 记录"
               onClick={onDistillToLoom}
             >
               <LoomGraphIcon size={15} strokeWidth={1.75} />

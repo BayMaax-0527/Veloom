@@ -356,7 +356,7 @@ async function scanProject(
         if (!metadata) {
           skipped(
             !includeOffice && officeTypes.test(e.name)
-              ? rel + " · 默认未读 Office/PDF（可在 Velo 视野中授权读取）"
+              ? rel + " · 默认未读 Office/PDF（可在 Loomi 视野中授权读取）"
               : rel + " · 此格式暂未读取"
           );
         }

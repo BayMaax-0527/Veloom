@@ -56,7 +56,7 @@ test("normalizeSettingsSection and normalizeSettingsTarget map legacy section id
   assert.deepEqual(normalizeSettingsTarget("loom"), { section: "velo" });
 });
 
-test("SettingsVeloSection hosts expanded Velo models, appearance, reminders, domain default, and outbound lock", () => {
+test("SettingsVeloSection hosts expanded Loomi models, appearance, reminders, domain default, and outbound lock", () => {
   const html = renderToStaticMarkup(
     createElement(SettingsVeloSection, {
       preferences: DEFAULT_APP_PREFERENCES,
@@ -67,17 +67,17 @@ test("SettingsVeloSection hosts expanded Velo models, appearance, reminders, dom
       onNotice: () => {},
     })
   );
-  assert.match(html, /Velo 主动助理/);
+  assert.match(html, /Loomi 主动助理/);
   assert.match(html, /打开视野/);
-  assert.match(html, /Velo 模型.*初筛模型.*整理模型/);
+  assert.match(html, /Loomi 模型.*初筛模型.*整理模型/);
   assert.match(html, /管理接入通道/);
   assert.match(html, /提醒节拍.*及时提醒.*每天汇总/);
-  assert.match(html, /新对话默认开启「Velo」引用/);
+  assert.match(html, /新对话默认开启「Loomi」引用/);
   assert.match(html, /快捷新建待办默认归属域/);
-  assert.match(html, /禁止 Velo 外发消息和邮件/);
+  assert.match(html, /禁止 Loomi 外发消息和邮件/);
 });
 
-test("SettingsProvidersSection focuses cleanly on ACP, Direct API, and Usage without Velo model clutter", () => {
+test("SettingsProvidersSection focuses cleanly on ACP, Direct API, and Usage without Loomi model clutter", () => {
   const acpHtml = renderToStaticMarkup(
     createElement(SettingsProvidersSection, {
       initialTab: "acp",
@@ -91,7 +91,7 @@ test("SettingsProvidersSection focuses cleanly on ACP, Direct API, and Usage wit
   assert.match(acpHtml, /本机 CLI \(ACP\)/);
   assert.match(acpHtml, /直连 API/);
   assert.match(acpHtml, /用量与预算/);
-  assert.doesNotMatch(acpHtml, /Velo 模型/);
+  assert.doesNotMatch(acpHtml, /Loomi 模型/);
   assert.doesNotMatch(acpHtml, /设置为默认引擎/);
 
   const apiHtml = renderToStaticMarkup(
@@ -168,7 +168,7 @@ test("SettingsGeneralSection stays focused on appearance/window/shortcuts; Speec
   );
   assert.match(notifHtml, /桌面事件通知/);
   assert.match(notifHtml, /勿扰时段/);
-  assert.match(notifHtml, /前往 Velo 设置/);
+  assert.match(notifHtml, /前往 Loomi 设置/);
 });
 
 test("ApiProviderCatalog and SettingsApiProfileForm provide grouped vendors, URL normalization, and progressive disclosure", () => {

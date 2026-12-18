@@ -385,7 +385,7 @@ export function SettingsSecuritySection({ onOpenVelo, onNotice }: SettingsSecuri
           <div className="vl-settings-row">
             <div>
               <div className="vl-setting-label">外发与写入类 MCP 操作始终要求确认</div>
-              <p>开启后，通过 MCP 发送消息或修改外部数据时需逐次确认。Velo 的外发草稿仍需你审阅并签发。</p>
+              <p>开启后，通过 MCP 发送消息或修改外部数据时需逐次确认。Loomi 的外发草稿仍需你审阅并签发。</p>
             </div>
             <Switch.Root
               className="switch-root"
@@ -536,11 +536,11 @@ export function SettingsSecuritySection({ onOpenVelo, onNotice }: SettingsSecuri
           {onOpenVelo && (
             <div className="vl-settings-row">
               <div>
-                <div className="vl-setting-label">Velo 外发保护与草稿边界</div>
-                <p>控制是否完全禁止 Velo 外发消息和邮件，可在「Velo」页面集中调整</p>
+                <div className="vl-setting-label">Loomi 外发保护与草稿边界</div>
+                <p>控制是否完全禁止 Loomi 外发消息和邮件，可在「Loomi」页面集中调整</p>
               </div>
               <button type="button" className="vl-modal-text-btn" onClick={onOpenVelo}>
-                <span>前往 Velo 设置</span>
+                <span>前往 Loomi 设置</span>
                 <ArrowUpRight size={12} />
               </button>
             </div>

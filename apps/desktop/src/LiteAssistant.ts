@@ -391,7 +391,7 @@ export class LiteAssistant {
       .prepare("SELECT count(*) n FROM agent_turns WHERE role='assistant_proactive' AND created_at=?")
       .get(created)?.n;
     showDesktopNotification(
-      "Velo",
+      "Loomi",
       (digest ? "今日汇总" : "有新进展") + " · " + count + " 条汇报，点击查看",
       this.rt.openBrief,
       release

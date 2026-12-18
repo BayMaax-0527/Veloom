@@ -660,7 +660,7 @@ function ActiveTaskEditor({
                 <div className="vl-sched-switch-row">
                   <div className="vl-sched-switch-copy">
                     <p>
-                      在「Velo →
+                      在「Loomi →
                       视野」允许整理工作日历详情后可选。仅将所选日历的近期标题、时间和地点交给任务引擎。
                     </p>
                   </div>

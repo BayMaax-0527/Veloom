@@ -61,7 +61,7 @@ export function VeloSourceActions({
           <button
             type="button"
             className={`${styles.sourceActionBtn} ${styles.sourceActionDanger}`}
-            aria-label={"清除 " + label + " 的 Velo 数据"}
+            aria-label={"清除 " + label + " 的 Loomi 数据"}
             disabled={disabled}
             onClick={() => clear(item)}
           >
@@ -227,7 +227,7 @@ export function VeloIdentity({ options, save }: { options: CoreOptions; save: Sa
       {!draft.name.trim() && suggestion && (
         <div className={styles.suggestionBar}>
           <span>
-            <Sparkles size={12} aria-hidden /> 未填姓名时，Velo 会使用{suggestion.source}中的「
+            <Sparkles size={12} aria-hidden /> 未填姓名时，Loomi 会使用{suggestion.source}中的「
             {suggestion.name}」{suggestion.role && !draft.role.trim() ? ` · ${suggestion.role}` : ""}
           </span>
           <Button

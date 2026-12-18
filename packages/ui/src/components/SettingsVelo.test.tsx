@@ -149,7 +149,7 @@ function setup(section: SettingsSection, requestedDate?: string) {
   };
 }
 
-it("keeps Velo models expanded on the dedicated Velo page and edits only one mail direction", async () => {
+it("keeps Loomi models expanded on the dedicated Loomi page and edits only one mail direction", async () => {
   expect(normalizeSettingsSection("loom")).toBe("velo");
   expect(normalizeSettingsTarget("usage")).toEqual({ section: "providers", modelsTab: "usage" });
   expect(normalizeSettingsTarget("network")).toEqual({ section: "data", dataTab: "network" });
@@ -192,7 +192,7 @@ it("keeps Velo models expanded on the dedicated Velo page and edits only one mai
   });
 });
 
-it("keeps Velo digest time, desktop notifications, and general quiet hours independent", async () => {
+it("keeps Loomi digest time, desktop notifications, and general quiet hours independent", async () => {
   const { configure, settings } = setup("velo");
   const digest = screen.getByText("每天汇总");
   fireEvent.click(digest);
@@ -202,7 +202,7 @@ it("keeps Velo digest time, desktop notifications, and general quiet hours indep
   fireEvent.click(time);
   fireEvent.click(within(screen.getByLabelText("分钟", { selector: "div" })).getByText("30"));
   await waitFor(() => expect(screen.getByLabelText("每天汇总时间").textContent).toBe("09:30"));
-  fireEvent.click(screen.getByLabelText("Velo 桌面提醒"));
+  fireEvent.click(screen.getByLabelText("Loomi 桌面提醒"));
   await waitFor(() =>
     expect(configure).toHaveBeenLastCalledWith(
       expect.objectContaining({
@@ -228,15 +228,15 @@ it("keeps Velo digest time, desktop notifications, and general quiet hours indep
   expect(notif.update).toHaveBeenCalledWith({ quietHours: { enabled: true } });
 });
 
-it("changes the Velo shortcut, background, new-chat reference, and outbound lock separately and rejects stale saves", async () => {
+it("changes the Loomi shortcut, background, new-chat reference, and outbound lock separately and rejects stale saves", async () => {
   const { update, configure, stale } = setup("velo");
   fireEvent.click(screen.getByRole("tab", { name: "⌘⇧Space" }));
   expect(update).toHaveBeenCalledWith({ globalShortcut: "CommandOrControl+Shift+Space" });
 
-  fireEvent.click(screen.getByLabelText("新对话默认开启 Velo 引用"));
+  fireEvent.click(screen.getByLabelText("新对话默认开启 Loomi 引用"));
   expect(update).toHaveBeenCalledWith({ defaultLoomReferenceEnabled: true });
 
-  const toggle = screen.getByLabelText("退出 Veloom 后继续运行 Velo");
+  const toggle = screen.getByLabelText("退出 Veloom 后继续运行 Loomi");
   stale();
   fireEvent.click(toggle);
   await waitFor(() => expect((toggle as HTMLButtonElement).disabled).toBe(false));
@@ -251,7 +251,7 @@ it("changes the Velo shortcut, background, new-chat reference, and outbound lock
     )
   );
 
-  fireEvent.click(screen.getByLabelText("禁止 Velo 外发消息和邮件"));
+  fireEvent.click(screen.getByLabelText("禁止 Loomi 外发消息和邮件"));
   await waitFor(() =>
     expect(configure).toHaveBeenLastCalledWith(
       expect.objectContaining({ blockOutbound: true, rules: "保持原有规则" }),
@@ -290,13 +290,13 @@ it("opens a specific record in storage and allows switching dates", async () => 
   expect(screen.queryByText("内容 2026-12-09")).toBeNull();
 });
 
-it("keeps the MCP write policy separate from Velo delivery approval on the Security page", async () => {
+it("keeps the MCP write policy separate from Loomi delivery approval on the Security page", async () => {
   const { configure } = setup("security");
   const toggle = screen.getByLabelText("外发与写入类 MCP 操作始终要求确认");
   await waitFor(() => expect((toggle as HTMLButtonElement).disabled).toBe(false));
   fireEvent.click(toggle);
   await waitFor(() => expect(toggle.getAttribute("aria-checked")).toBe("false"));
-  expect(screen.getByText((text) => text.includes("Velo 的外发草稿仍需你审阅并签发"))).toBeTruthy();
+  expect(screen.getByText((text) => text.includes("Loomi 的外发草稿仍需你审阅并签发"))).toBeTruthy();
   expect(configure).not.toHaveBeenCalled();
 });
 

@@ -37,7 +37,7 @@ export function VeloAppearancePicker({ value, onChange }: VeloAppearancePickerPr
   return (
     <div className={styles.picker}>
       <div className={styles.header}>
-        <strong>Velo 形象</strong>
+        <strong>Loomi 形象</strong>
         <button
           className={styles.preview}
           type="button"
@@ -52,7 +52,7 @@ export function VeloAppearancePicker({ value, onChange }: VeloAppearancePickerPr
       <div
         className={styles.species}
         role="radiogroup"
-        aria-label="选择 Velo 伙伴生物"
+        aria-label="选择 Loomi 伙伴生物"
         onKeyDown={(event) => navigate(event, 4)}
       >
         {VELO_SPECIES_CATALOG.map((item) => (
@@ -77,7 +77,7 @@ export function VeloAppearancePicker({ value, onChange }: VeloAppearancePickerPr
         ))}
       </div>
       <div className={styles.controls}>
-        <div className={styles.swatches} role="radiogroup" aria-label="选择 Velo 色系" onKeyDown={navigate}>
+        <div className={styles.swatches} role="radiogroup" aria-label="选择 Loomi 色系" onKeyDown={navigate}>
           {VELO_PALETTE_CATALOG.map((item) => (
             <button
               key={item.id}

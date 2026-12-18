@@ -230,17 +230,17 @@ export function UnifiedSidebar(props: UnifiedSidebarProps) {
           type="button"
           className="vl-sidebar-nav-item"
           aria-current={navTab === "loom" || navTab === "todo" ? "page" : undefined}
-          title="Velo（主动助理 · ⌘2）"
+          title="Loomi（主动助理 · ⌘2）"
           onClick={() => onSelectNavTab("loom")}
         >
           <VeloNavIcon appearance={veloAppearance} size={16} strokeWidth={1.75} />
-          <span className="vl-sidebar-nav-label">Velo</span>
+          <span className="vl-sidebar-nav-label">Loomi</span>
           {pendingTodoCount > 0 && (
             <span className="vl-sidebar-nav-badge" aria-label={`${pendingTodoCount} 条待处理待办`}>
               {pendingTodoCount > 99 ? "99+" : pendingTodoCount}
             </span>
           )}
-          {loomRunningCycle && <span className="vl-sidebar-nav-dot" title="Velo 正在整理更新中" />}
+          {loomRunningCycle && <span className="vl-sidebar-nav-dot" title="Loomi 正在整理更新中" />}
         </button>
 
         <button

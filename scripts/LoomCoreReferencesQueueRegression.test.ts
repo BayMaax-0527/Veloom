@@ -70,7 +70,7 @@ test("An IPC rejection retires a queued matter even after a later ordinary turn"
   const markup = renderToStaticMarkup(
     createElement(ComposerFollowUpQueue, { items: [review], onEdit: noop, onRemove: noop })
   );
-  assert.match(markup, /重新选择 Velo/);
+  assert.match(markup, /重新选择 Loomi/);
   assert.doesNotMatch(markup, /将依次自动发送/);
   await act(async () => h.app.chatMemory.editQueuedFollowUp(review));
   assert.equal(h.app.input, written);

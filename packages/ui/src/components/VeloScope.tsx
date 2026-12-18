@@ -358,7 +358,7 @@ export function VeloScope({
       open={open}
       onOpenChange={setOpen}
       align="end"
-      ariaLabel="Velo 视野"
+      ariaLabel="Loomi 视野"
       panelClassName={styles.panel}
       trigger={({ toggle, open: visible, ...aria }) => (
         <button
@@ -377,7 +377,7 @@ export function VeloScope({
     >
       <div className={styles.head}>
         <div className={styles.titleWrap}>
-          <h3>Velo 视野</h3>
+          <h3>Loomi 视野</h3>
           {options && (
             <span className={styles.statusBadge}>
               <span
@@ -416,7 +416,7 @@ export function VeloScope({
           )}
           <Switch
             size="sm"
-            aria-label="启用 Velo"
+            aria-label="启用 Loomi"
             checked={enabled}
             disabled={!options || locked || busy}
             onCheckedChange={(next) => {
@@ -553,7 +553,7 @@ export function VeloScope({
 
           {!enabled ? (
             <div className={styles.disabledHint}>
-              开启后即可在此一键勾选允许 Velo 读取的项目、速记与账号。
+              开启后即可在此一键勾选允许 Loomi 读取的项目、速记与账号。
             </div>
           ) : (
             <fieldset className={styles.details} disabled={locked}>
@@ -636,7 +636,7 @@ export function VeloScope({
                         type="button"
                         className={styles.microTag}
                         data-lit="true"
-                        aria-label="Velo 记录读取范围"
+                        aria-label="Loomi 记录读取范围"
                         data-tooltip="点击切换附件读取方式（仅文字 / 本机识字 / 模型识图）"
                         onClick={() => {
                           const cur = form.captureAttachments ?? "text";
@@ -662,7 +662,7 @@ export function VeloScope({
                 <div className={styles.row} data-on={Boolean(form.autoProjectChats) || undefined}>
                   <div
                     className={styles.rowLead}
-                    title="自动纳入已授权项目中开启了 Velo 引用的对话（仅读取你输入的文字）"
+                    title="自动纳入已授权项目中开启了 Loomi 引用的对话（仅读取你输入的文字）"
                   >
                     <MessagesSquare size={15} className={styles.rowIcon} aria-hidden />
                     <span className={styles.rowTitle}>项目内对话</span>

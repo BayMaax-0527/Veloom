@@ -127,7 +127,7 @@ export function QuickInboxHistoryCard({
   const content =
     days.length === 0 ? (
       <div className="vl-settings-row-empty">
-        {issue || "还没有记录。在 Velo 输入框选择「记一条」，可以保留文字、截图和文件。"}
+        {issue || "还没有记录。在 Loomi 输入框选择「记一条」，可以保留文字、截图和文件。"}
       </div>
     ) : (
       <div className="vl-inbox-history">
@@ -240,7 +240,7 @@ export function QuickInboxHistoryCard({
   return (
     <section className="vl-settings-section vl-loom-embedded">
       <header>
-        <h3>Velo 本机记录</h3>
+        <h3>Loomi 本机记录</h3>
       </header>
       <div className="vl-settings-list">{content}</div>
     </section>

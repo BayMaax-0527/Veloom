@@ -227,7 +227,7 @@ export function buildWelcomeLaunchpadCards(params: {
     const newestLabel = formatRelativeTimeCompact(activeDocs[0]?.updatedAt, nowMs);
     cards.push({
       id: "loom",
-      title: "Velo 动态",
+      title: "Loomi 动态",
       headerMeta: newestLabel || `${activeDocs.length} 篇`,
       headerTarget: "loom",
       rows: activeDocs.slice(0, 2).map((doc) => ({

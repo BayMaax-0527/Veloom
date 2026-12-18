@@ -69,7 +69,7 @@ const NAV_GROUPS: ReadonlyArray<{ label: string; items: ReadonlyArray<NavItem> }
     label: "偏好",
     items: [
       { id: "general", label: "常规", Icon: SlidersHorizontal },
-      { id: "velo", label: "Velo" },
+      { id: "velo", label: "Loomi" },
       { id: "chat", label: "对话与输入", Icon: MessageSquare },
     ],
   },
@@ -254,7 +254,7 @@ export function SettingsModal({
                         </span>
                         <span className="vl-settings-nav-label">{label}</span>
                         {id === "velo" && loomState?.options.enabled && (
-                          <span className="vl-settings-nav-dot" aria-label="Velo 运行中" />
+                          <span className="vl-settings-nav-dot" aria-label="Loomi 运行中" />
                         )}
                       </button>
                     );
@@ -294,7 +294,7 @@ export function SettingsModal({
                       {searchHits.length === 0 ? (
                         <div className="vl-settings-row-empty">
                           未找到与「{searchQuery.trim()}
-                          」相关的设置项，试试搜索「模型」「代理」「快捷键」或「Velo」。
+                          」相关的设置项，试试搜索「模型」「代理」「快捷键」或「Loomi」。
                         </div>
                       ) : (
                         searchHits.map((entry) => (
