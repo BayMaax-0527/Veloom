@@ -1,4 +1,3 @@
-import { useCallback, useEffect, useRef, useState } from "react";
 import {
   CheckSquare,
   Eye,
@@ -17,14 +16,15 @@ import {
   Terminal,
   X,
 } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { isMindMapFileName } from "../../../shared/src/AttachmentTypes.js";
 import { IMAGE_EXTS, type RightTabItem } from "./RightWorkbenchTypes.js";
 
 type StripTab = RightTabItem | { kind: "agent"; id: "agent"; title: string };
-function TabIcon({ tab }: { tab: StripTab }) {
+function TabIcon({ tab, veloMode }: { tab: StripTab; veloMode?: boolean }) {
   switch (tab.kind) {
     case "guide":
-      return <Plus size={13} />;
+      return veloMode ? <Sparkles size={13} /> : <Plus size={13} />;
     case "catalog":
       return <Layers size={13} />;
     case "files":
@@ -54,6 +54,7 @@ function TabIcon({ tab }: { tab: StripTab }) {
 }
 
 interface RightWorkbenchTabStripProps {
+  veloMode?: boolean;
   tabs: StripTab[];
   activeTabId: string;
   visible: boolean;
@@ -66,6 +67,7 @@ interface RightWorkbenchTabStripProps {
 }
 
 export function RightWorkbenchTabStrip({
+  veloMode,
   tabs,
   activeTabId,
   visible,
@@ -128,7 +130,7 @@ export function RightWorkbenchTabStrip({
           const nextIsActive = tabs[idx + 1]?.id === activeTabId;
           const isSoleGuide = tabs.length === 1 && tab.kind === "guide";
           const canClose = !isSoleGuide;
-          const displayTitle = tab.kind === "guide" ? "新标签页" : tab.title;
+          const displayTitle = tab.kind === "guide" ? (veloMode ? "事项" : "新标签页") : tab.title;
           return (
             <div
               key={tab.id}
@@ -163,11 +165,13 @@ export function RightWorkbenchTabStrip({
                             ? "项目内容索引"
                             : tab.kind === "files"
                               ? "工作区完整本地文件树"
-                              : "开始"
+                              : veloMode
+                                ? "Velo 事项卡与本地工具"
+                                : "开始"
                 }
               >
                 <span className="rp-tab-icon" data-tab-kind={tab.kind}>
-                  <TabIcon tab={tab} />
+                  <TabIcon tab={tab} veloMode={veloMode} />
                 </span>
                 <span className="rp-tab-title">{displayTitle}</span>
                 {canClose && (
@@ -194,11 +198,11 @@ export function RightWorkbenchTabStrip({
         <button
           type="button"
           className="rp-add-btn"
-          title="新建标签页"
-          aria-label="新建标签页"
+          title={veloMode ? "打开事项列表" : "新建标签页"}
+          aria-label={veloMode ? "打开事项列表" : "新建标签页"}
           onClick={onOpenGuide}
         >
-          <Plus size={14} strokeWidth={1.75} />
+          {veloMode ? <Sparkles size={14} strokeWidth={1.75} /> : <Plus size={14} strokeWidth={1.75} />}
         </button>
       )}
 

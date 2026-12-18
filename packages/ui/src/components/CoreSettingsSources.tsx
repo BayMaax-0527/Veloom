@@ -1,13 +1,12 @@
-import { getVeloomClient } from "../services/VeloomClient.js";
-import { CoreSettingsSection } from "./CoreSettingsSection.js";
-import { useRef, useState } from "react";
 import { CalendarDays, Folder, Inbox, Mail, MessagesSquare, Plug } from "lucide-react";
+import { useRef, useState } from "react";
 import {
-  connectorReadGrantSchema,
   type ConnectorReadGrant,
   type ConnectorReadOption,
+  connectorReadGrantSchema,
 } from "../../../shared/src/ConnectorReadTypes.js";
 import { formatIpcError } from "../app/ErrorMessages.js";
+import { getVeloomClient } from "../services/VeloomClient.js";
 import {
   chooseAccountGrants,
   chooseAutoProjectChats,
@@ -17,13 +16,15 @@ import {
   chooseProject,
   DomainPicker,
   grantIdentity,
-  selectId,
   type ScopeProps,
+  selectId,
 } from "./CoreSettingsScope.js";
+import { CoreSettingsSection } from "./CoreSettingsSection.js";
 
 export type ScopeCategory = "workspace" | "mail" | "capture" | "calendar" | "chat" | "plugins";
 interface SourceProps extends ScopeProps {
   category?: ScopeCategory;
+  hideAutoChatToggle?: boolean;
   actions?(id: string, grant?: ConnectorReadGrant): React.ReactNode;
 }
 
@@ -170,62 +171,60 @@ function CalendarSources({ form, options, patch, actions }: SourceProps) {
   const kind = (name: string) =>
     name === "macos_calendar" ? "系统日历" : name === "ics_file" ? "日历文件" : "订阅日历";
   return (
-    <>
-      <CoreSettingsSection title="日历" icon={CalendarDays}>
-        {calendars.length ? (
-          <p className="lc-settings-hint">查看最近 30 天和未来 7 天的日程。仅比对忙闲时，时段留在本机。</p>
-        ) : (
-          <small>可在插件的日历设置中添加文件、订阅或已授权的系统日历。</small>
-        )}
-        {calendars.map((c) => {
-          const checked = !!form.calendarIds?.includes(c.id);
-          const busy = !!form.busyCalendarIds?.includes(c.id);
-          return (
-            <div className="lc-source-choice" key={c.id}>
-              <div className="lc-check">
-                <label>
-                  <input
-                    type="checkbox"
-                    checked={checked}
-                    onChange={(e) =>
-                      patch(chooseCalendar(form, c.id, e.target.checked, c.domain === "personal"))
-                    }
-                  />
-                  <span>
-                    {c.name}
-                    <small>
-                      {c.domain === "personal" ? "个人" : "工作"} · {kind(c.kind)}
-                    </small>
-                  </span>
-                </label>
-                {checked && (
-                  <select
-                    className="vl-settings-select"
-                    aria-label={c.name + "读取方式"}
-                    value={busy ? "busy" : "detail"}
-                    onChange={(e) => patch(chooseCalendar(form, c.id, true, e.target.value === "busy"))}
-                  >
-                    <option value="busy">只在本机比对忙闲</option>
-                    <option value="detail">交给模型整理详情</option>
-                  </select>
-                )}
-              </div>
-              {checked && actions?.(c.id)}
-              {checked && !busy && c.domain === "personal" && (
-                <p className="lc-warn lc-child-choice">此个人日历的标题、地点和描述等内容会交给所选模型。</p>
+    <CoreSettingsSection title="日历" icon={CalendarDays}>
+      {calendars.length ? (
+        <p className="lc-settings-hint">查看最近 30 天和未来 7 天的日程。仅比对忙闲时，时段留在本机。</p>
+      ) : (
+        <small>可在插件的日历设置中添加文件、订阅或已授权的系统日历。</small>
+      )}
+      {calendars.map((c) => {
+        const checked = !!form.calendarIds?.includes(c.id);
+        const busy = !!form.busyCalendarIds?.includes(c.id);
+        return (
+          <div className="lc-source-choice" key={c.id}>
+            <div className="lc-check">
+              <label>
+                <input
+                  type="checkbox"
+                  checked={checked}
+                  onChange={(e) =>
+                    patch(chooseCalendar(form, c.id, e.target.checked, c.domain === "personal"))
+                  }
+                />
+                <span>
+                  {c.name}
+                  <small>
+                    {c.domain === "personal" ? "个人" : "工作"} · {kind(c.kind)}
+                  </small>
+                </span>
+              </label>
+              {checked && (
+                <select
+                  className="vl-settings-select"
+                  aria-label={c.name + "读取方式"}
+                  value={busy ? "busy" : "detail"}
+                  onChange={(e) => patch(chooseCalendar(form, c.id, true, e.target.value === "busy"))}
+                >
+                  <option value="busy">只在本机比对忙闲</option>
+                  <option value="detail">交给模型整理详情</option>
+                </select>
               )}
             </div>
-          );
-        })}
-        {calendars.some((c) => c.kind === "macos_calendar") && (
-          <small>系统日历须已有读取权限，且完整名称仅对应一本日历。</small>
-        )}
-      </CoreSettingsSection>
-    </>
+            {checked && actions?.(c.id)}
+            {checked && !busy && c.domain === "personal" && (
+              <p className="lc-warn lc-child-choice">此个人日历的标题、地点和描述等内容会交给所选模型。</p>
+            )}
+          </div>
+        );
+      })}
+      {calendars.some((c) => c.kind === "macos_calendar") && (
+        <small>系统日历须已有读取权限，且完整名称仅对应一本日历。</small>
+      )}
+    </CoreSettingsSection>
   );
 }
 
-function ConversationSources({ form, options, patch, actions }: SourceProps) {
+function ConversationSources({ form, options, patch, hideAutoChatToggle, actions }: SourceProps) {
   const [search, setSearch] = useState("");
   const chats = options.chats ?? [];
   const needle = search.trim().toLocaleLowerCase();
@@ -237,11 +236,11 @@ function ConversationSources({ form, options, patch, actions }: SourceProps) {
         .includes(needle)
   );
   return (
-    <>
-      <CoreSettingsSection title="对话" icon={MessagesSquare}>
-        <p className="lc-settings-hint">
-          仅列出开启了 Velo 引用的对话。只读取你输入的文字，排除模型回复和附件。
-        </p>
+    <CoreSettingsSection title="对话" icon={MessagesSquare}>
+      <p className="lc-settings-hint">
+        仅列出开启了 Velo 引用的对话。只读取你输入的文字，排除模型回复和附件。
+      </p>
+      {!hideAutoChatToggle && (
         <div className="lc-source-choice">
           <div className="lc-check">
             <label>
@@ -257,68 +256,72 @@ function ConversationSources({ form, options, patch, actions }: SourceProps) {
             </label>
           </div>
         </div>
-        {chats.length > 8 && (
-          <input
-            type="search"
-            aria-label="查找对话"
-            placeholder="按对话或工作区名称查找"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-          />
-        )}
-        {!visible.length && <small>{needle ? "没有匹配的对话。" : "当前没有符合条件的对话。"}</small>}
-        {visible.map((c) => {
-          const autoCovered = !!form.autoProjectChats && form.projectIds.includes(c.projectId);
-          const explicitChosen = !!form.chatIds?.includes(c.id);
-          const chosen = autoCovered || explicitChosen;
-          const project = options.projects.find((p) => p.id === c.projectId);
-          const effectiveDomain = autoCovered
-            ? form.personalProjectIds?.includes(c.projectId)
-              ? "personal"
-              : "work"
-            : form.personalChatIds?.includes(c.id)
-              ? "personal"
-              : "work";
-          return (
-            <div key={c.id} className="lc-source-choice">
-              <div className="lc-check">
-                <label>
-                  <input
-                    type="checkbox"
-                    checked={chosen}
-                    disabled={autoCovered}
-                    onChange={(e) => {
-                      const checked = e.target.checked;
-                      const value = chooseChat(form, c.id, checked);
-                      if (checked && form.personalProjectIds?.includes(c.projectId))
-                        value.personalChatIds = selectId(value.personalChatIds, c.id, true);
-                      patch(value);
-                    }}
-                  />
-                  <span>
-                    {c.name || "未命名对话"}
-                    {project && (
-                      <small>{autoCovered ? project.name + " · 已跟随项目自动纳入" : project.name}</small>
-                    )}
-                  </span>
-                </label>
-                {explicitChosen && !autoCovered && (
-                  <DomainPicker
-                    label={c.name}
-                    domain={effectiveDomain}
-                    change={(d) =>
-                      patch({ personalChatIds: selectId(form.personalChatIds, c.id, d === "personal") })
-                    }
-                  />
-                )}
-              </div>
-              {chosen && actions?.(c.id)}
+      )}
+      {chats.length > 8 && (
+        <input
+          type="search"
+          aria-label="查找对话"
+          placeholder="按对话或工作区名称查找"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+        />
+      )}
+      {!visible.length && <small>{needle ? "没有匹配的对话。" : "当前没有符合条件的对话。"}</small>}
+      {visible.map((c) => {
+        const autoCovered = !!form.autoProjectChats && form.projectIds.includes(c.projectId);
+        const explicitChosen = !!form.chatIds?.includes(c.id);
+        const chosen = autoCovered || explicitChosen;
+        const project = options.projects.find((p) => p.id === c.projectId);
+        const effectiveDomain = autoCovered
+          ? form.personalProjectIds?.includes(c.projectId)
+            ? "personal"
+            : "work"
+          : form.personalChatIds?.includes(c.id)
+            ? "personal"
+            : "work";
+        return (
+          <div key={c.id} className="lc-source-choice">
+            <div className="lc-check">
+              <label>
+                <input
+                  type="checkbox"
+                  checked={chosen}
+                  disabled={autoCovered}
+                  onChange={(e) => {
+                    const checked = e.target.checked;
+                    const value = chooseChat(form, c.id, checked);
+                    if (checked && form.personalProjectIds?.includes(c.projectId))
+                      value.personalChatIds = selectId(value.personalChatIds, c.id, true);
+                    patch(value);
+                  }}
+                />
+                <span>
+                  {c.name || "未命名对话"}
+                  {project && (
+                    <small>{autoCovered ? project.name + " · 已跟随项目自动纳入" : project.name}</small>
+                  )}
+                </span>
+              </label>
+              {explicitChosen && !autoCovered && (
+                <DomainPicker
+                  label={c.name}
+                  domain={effectiveDomain}
+                  change={(d) =>
+                    patch({ personalChatIds: selectId(form.personalChatIds, c.id, d === "personal") })
+                  }
+                />
+              )}
             </div>
-          );
-        })}
-      </CoreSettingsSection>
-    </>
+            {chosen && actions?.(c.id)}
+          </div>
+        );
+      })}
+    </CoreSettingsSection>
   );
+}
+
+export function cleanConnectorLabel(raw: string): string {
+  return raw.replace(/\s*·\s*(?:mcp-[0-9a-f]{8,}|[a-z0-9_]+(?:\.[a-z0-9_-]+){2,})$/i, "");
 }
 
 export function inspectedGrants(base: ConnectorReadOption, rows: ConnectorReadOption[]) {
@@ -388,7 +391,8 @@ function Connector({
         issue: results ? "本次未能核实，仍可移除" : prior?.unavailable,
       });
     }
-  const title = base.label + (ambiguous ? " · " + base.instance.slice(-6) : "");
+  const cleanBase = cleanConnectorLabel(base.label);
+  const title = cleanBase + (ambiguous ? " · " + base.instance.slice(-6) : "");
   const notes = [
     ...new Set((results ?? defaults).filter((r) => !r.grant && r.unavailable).map((r) => r.unavailable)),
   ];
@@ -554,7 +558,10 @@ export function CoreSettingsSources(props: SourceProps) {
               key={rows[0].instance}
               base={rows[0]}
               defaults={rows}
-              ambiguous={choices.some((other) => other !== rows && other[0].label === rows[0].label)}
+              ambiguous={choices.some(
+                (other) =>
+                  other !== rows && cleanConnectorLabel(other[0].label) === cleanConnectorLabel(rows[0].label)
+              )}
             />
           ))}
         </CoreSettingsSection>

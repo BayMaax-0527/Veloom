@@ -1,15 +1,20 @@
-import type { CoreOptions, CoreSelection, CoreState, SourceOption } from "@veloom/shared/LoomCoreTypes";
-import { formatUserFacingLoomIssue } from "@veloom/shared/LoomIssueFormatter";
+import type { ConnectorReadGrant } from "@veloom/shared/ConnectorReadTypes";
+import type { ProjectRecord } from "@veloom/shared/CoreTypes";
+import type {
+  CoreAutomation,
+  CoreOptions,
+  CoreSelection,
+  CoreState,
+  LoomDomain,
+  SourceOption,
+} from "@veloom/shared/LoomCoreTypes";
 import {
+  ArrowUpRight,
   CalendarDays,
-  ChevronLeft,
-  ChevronRight,
+  ChevronDown,
   CircleDot,
-  Clock3,
-  FileSearch,
   Folder,
   Inbox,
-  type LucideIcon,
   Mail,
   MessagesSquare,
   Pause,
@@ -18,33 +23,30 @@ import {
   Plus,
   RefreshCw,
   Square,
-  UserRound,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { formatIpcError } from "../app/ErrorMessages.js";
 import { saveVeloSelection } from "../app/SaveVeloSelection.js";
+import { Button } from "../primitives/Button.js";
 import { Popover } from "../primitives/Popover.js";
 import { Switch } from "../primitives/Switch.js";
 import { getVeloomClient } from "../services/VeloomClient.js";
 import { hasSourceGap } from "./CoreOverview.js";
-import { manualOnly, sourceGroups } from "./CoreSettingsScope.js";
-import { CoreSettingsSources, type ScopeCategory } from "./CoreSettingsSources.js";
+import {
+  chooseAccountGrants,
+  chooseAutoProjectChats,
+  chooseCalendar,
+  chooseProject,
+  manualOnly,
+  selectId,
+} from "./CoreSettingsScope.js";
+import { cleanConnectorLabel, type ScopeCategory } from "./CoreSettingsSources.js";
 import { saveBeforeLoomScopeChange } from "./LoomEditorSaves.js";
+import type { InstalledPluginEntry } from "./PluginsSidebar.js";
 import styles from "./VeloScope.module.css";
-import {
-  scopeTime,
-  VeloCadence,
-  VeloIdentity,
-  VeloReadReview,
-  VeloSourceActions,
-} from "./VeloScopeDetails.js";
-import {
-  categoryNames,
-  permissionReview,
-  type ReadReview,
-  sourceCategory,
-  sourceSummary,
-} from "./VeloScopePermissions.js";
+import { summarizeAddableSources, VeloScopeAddDrawer } from "./VeloScopeAddDrawer.js";
+import { scopeTime } from "./VeloScopeDetails.js";
+import { permissionReview, type ReadReview, sourceSummary } from "./VeloScopePermissions.js";
 
 type Refresh = () => Promise<unknown>;
 
@@ -102,6 +104,9 @@ export function useVeloChanges(onRefresh: Refresh) {
 
 type ScopeProps = {
   snapshot: CoreState | null;
+  activeProject?: Pick<ProjectRecord, "id" | "path" | "name"> | null;
+  installedPlugins?: readonly InstalledPluginEntry[];
+  onOpenPluginDetail?: (itemKey: string) => void;
   busy: boolean;
   changing: boolean;
   run: (op?: "pause" | "resume") => void;
@@ -109,200 +114,125 @@ type ScopeProps = {
   onSettings: (tab?: "models" | "sources" | "manage" | "updates" | "records" | "plugins") => void;
   request?: number;
   buttonClassName: string;
+  labelClassName?: string;
 };
 
-const icons: Record<ScopeCategory, LucideIcon> = {
-  workspace: Folder,
-  chat: MessagesSquare,
-  capture: Inbox,
-  mail: Mail,
-  calendar: CalendarDays,
-  plugins: Plug,
-};
-const pages = { ...categoryNames, identity: "身份与规则", cadence: "整理频率", coverage: "覆盖与补查" };
-type Page = keyof typeof pages;
 type Change = {
   options: CoreOptions;
   patch: Partial<CoreSelection>;
   review?: ReadReview;
   approvedPlan?: string;
 };
-type Changes = ReturnType<typeof useVeloChanges>;
 
-function Coverage({ snapshot, changes, busy }: { snapshot: CoreState; changes: Changes; busy: boolean }) {
-  const { coverage, options, progress } = snapshot;
-  const missing = coverage.filter(hasSourceGap);
-  const batch = missing.slice(0, 160);
-  const status = {
-    complete: "已读",
-    failed: "失败",
-    pending: "未读取",
-    partial: "有缺口",
-    disabled: "未启用",
-  };
-  function retry(ids: string[], reset?: string) {
-    return changes.commit(async () => {
-      await flushEditors();
-      const core = getVeloomClient().loom2.core;
-      if (reset && !(await core.resetSourceClear(reset, options.revision)).reset) return false;
-      await core.retry(ids);
-    });
+const ALL_CATEGORIES: ScopeCategory[] = ["workspace", "chat", "capture", "mail", "calendar", "plugins"];
+const CAPTURE_MODES = ["text", "local", "vision"] as const;
+const CAPTURE_LABELS = { text: "仅文字", local: "识字", vision: "识图" } as const;
+const CADENCE_ITEMS: Array<{ value: CoreAutomation["cadence"]; label: string }> = [
+  { value: "manual", label: "手动" },
+  { value: "daily", label: "每日" },
+  { value: "weekly", label: "每周" },
+];
+
+function cleanReviewTitle(title: string): string {
+  // Strip verbose absolute path suffixes in quick review header while keeping human project/account name
+  const parts = title.split(" · ");
+  if (parts.length === 2 && (parts[1]?.startsWith("/") || parts[1]?.includes(":\\"))) {
+    return parts[0]!;
   }
-  return (
-    <>
-      <p>仅统计已授权的来源。暂停后保留上次核对结果。</p>
-      {!coverage.length && <small>暂无读取记录。</small>}
-      {missing.length > 0 && (
-        <button
-          type="button"
-          className={styles.link}
-          disabled={busy || !!options.unavailable}
-          onClick={() => retry(batch.map((c) => c.source))}
-        >
-          补查 {batch.length} 个未完成的来源
-        </button>
-      )}
-      {progress?.issues.map((issue, index) => (
-        <p key={index}>{formatUserFacingLoomIssue(issue)}</p>
-      ))}
-      {progress?.status === "cancelled" &&
-        progress.previousIssues?.map((issue, index) => (
-          <p key={index}>上次未完成 · {formatUserFacingLoomIssue(issue)}</p>
-        ))}
-      {coverage.map((c) => (
-        <div key={c.source} className={styles.section}>
-          <div className={styles.split}>
-            <strong>{c.label}</strong>
-            <small>{c.paused ? "已暂停" : status[c.status]}</small>
-          </div>
-          {c.from && (
-            <small>
-              {scopeTime(c.from)} 至 {scopeTime(c.until)}
-            </small>
-          )}
-          <p>
-            收到 {c.received} 条 · 已处理 {c.processed}/{c.blocks} 条{c.next ? " · 还有下一页" : ""}
-          </p>
-          {c.gaps.map((gap, i) => (
-            <p key={i}>{gap}</p>
-          ))}
-          {c.clearedAt && (
-            <>
-              <p>
-                仅纳入 {scopeTime(c.clearedAt)} 清除后新增或修改的内容。
-                {c.clearedSkipped ? "已跳过 " + c.clearedSkipped + " 条。" : ""}
-              </p>
-              <button
-                className={styles.link}
-                type="button"
-                disabled={busy || c.paused || !!options.unavailable}
-                onClick={() => retry([c.source], c.source)}
-              >
-                允许重新读取清除前的原件…
-              </button>
-            </>
-          )}
-          {hasSourceGap(c) && missing.length > 1 && (
-            <button
-              className={styles.link}
-              type="button"
-              disabled={busy || !!options.unavailable}
-              onClick={() => retry([c.source])}
-            >
-              补查此来源
-            </button>
-          )}
-        </div>
-      ))}
-      {progress && (
-        <div className={styles.section}>
-          <strong>最近一次整理 · {scopeTime(progress.finishedAt || progress.startedAt)}</strong>
-          <p>
-            {progress.calls.length} 次调用 · 已知用量{" "}
-            {progress.calls.reduce((n, c) => n + (c.tokens ?? 0), 0).toLocaleString()} tokens
-          </p>
-          {progress.calls.map((c, i) => (
-            <small key={i}>
-              {c.reported || "未返回型号"} · {Math.round(c.elapsedMs / 100) / 10} 秒
-              {c.error && " · " + formatUserFacingLoomIssue(c.error)}
-            </small>
-          ))}
-        </div>
-      )}
-    </>
-  );
+  return cleanConnectorLabel(title);
 }
 
-function SourcePicker({
-  category,
-  options,
-  patch,
-  changes,
-  settings,
+function QuickReviewCard({
+  change,
+  stale,
+  locked,
+  onCancel,
+  onConfirm,
 }: {
-  category: ScopeCategory;
-  options: CoreOptions;
-  patch(value: Partial<CoreSelection>): void;
-  changes: Changes;
-  settings: ScopeProps["onSettings"];
+  change: Change;
+  stale: boolean;
+  locked: boolean;
+  onCancel: () => void;
+  onConfirm: (domain?: LoomDomain) => void;
 }) {
-  const form = {
-    ...options.selection,
-    paused: options.selection.paused ?? options.sources?.filter((s) => s.paused).map((s) => s.source),
-  };
-  const groups = sourceGroups(options.sources?.filter((s) => sourceCategory(s) === category));
+  const { review, options } = change;
+  const [domain, setDomain] = useState<LoomDomain | undefined>(review?.domain);
+  useEffect(() => {
+    setDomain(review?.domain);
+  }, [review]);
+
+  const describe = (id: string, model?: string) =>
+    [options.engines?.find((e) => e.id === id)?.label ?? id, model === "default" ? "默认模型" : model]
+      .filter(Boolean)
+      .join(" · ");
+  const modelText = [
+    describe(options.provider, options.model),
+    options.defaultReader
+      ? "初筛 " + describe(options.defaultReader.provider, options.defaultReader.model)
+      : options.lightProvider && "初筛 " + describe(options.lightProvider, options.lightModel),
+  ]
+    .filter(Boolean)
+    .join("，");
+
   return (
-    <div className={styles.picker}>
-      <CoreSettingsSources
-        form={form}
-        options={options}
-        patch={patch}
-        category={category}
-        actions={(id, grant) =>
-          groups
-            .filter(
-              ([s]) =>
-                (category === "capture" || s.selectionId === id) &&
-                (!grant ||
-                  (s.category === grant.kind && s.tool === grant.tool && s.account === grant.account))
-            )
-            .map((group) => (
-              <VeloSourceActions
-                key={group[0].source}
-                options={options}
-                form={form}
-                patch={patch}
-                group={group}
-                disabled={changes.saving}
-                clear={(item) => changes.clear(options, item)}
-              />
-            ))
-        }
-      />
-      {groups.length > 0 && (
-        <p>
-          暂停会保留已读资料。取消勾选会撤销读取授权，相关资料随即停用。清除还会移除本机相关记录，原件不受影响。
+    <div className={styles.reviewCard}>
+      {review && (
+        <>
+          <strong className={styles.reviewTitle}>{cleanReviewTitle(review.title)}</strong>
+          <p className={styles.reviewCopy}>{review.detail}</p>
+          {domain && review.setDomain && (
+            <div className={styles.reviewDomainRow}>
+              <span>归属范围</span>
+              <div className={styles.segmented} role="group" aria-label="归属">
+                {(
+                  [
+                    { value: "work", label: "工作" },
+                    { value: "personal", label: "个人" },
+                  ] as const
+                ).map((item) => (
+                  <button
+                    key={item.value}
+                    type="button"
+                    className={styles.segBtn}
+                    aria-pressed={domain === item.value}
+                    onClick={() => setDomain(item.value)}
+                  >
+                    {item.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+          {!review.localOnly && modelText && (
+            <p className={styles.reviewMeta}>将由 {modelText} 按工作/个人分区整理。</p>
+          )}
+        </>
+      )}
+      {options.scopeIssue && (
+        <p className={styles.reviewCopy}>{options.scopeIssue}，确认后将移除失效授权。</p>
+      )}
+      {stale && (
+        <p role="alert" className={styles.reviewCopy}>
+          视野已变化，请取消后重新操作。
         </p>
       )}
-      {["mail", "calendar", "plugins"].includes(category) && (
-        <button className={styles.link} type="button" onClick={() => settings("plugins")}>
-          <Plus size={14} aria-hidden />
-          连接账号
-        </button>
-      )}
+      <div className={styles.reviewActions}>
+        <Button size="sm" variant="ghost" disabled={locked} onClick={onCancel}>
+          取消
+        </Button>
+        <Button size="sm" variant="primary" disabled={locked || stale} onClick={() => onConfirm(domain)}>
+          {review ? "确认授权" : "确认移除失效授权"}
+        </Button>
+      </div>
     </div>
   );
 }
 
-function focusHeading(header: HTMLHeadingElement | null) {
-  if (!header) return;
-  header.focus({ preventScroll: true });
-  const panel = header.closest('[role="dialog"]');
-  if (panel) panel.scrollTop = 0;
-}
-
 export function VeloScope({
   snapshot,
+  activeProject,
+  installedPlugins,
+  onOpenPluginDetail,
   busy,
   changing,
   run,
@@ -312,78 +242,117 @@ export function VeloScope({
   buttonClassName,
 }: ScopeProps) {
   const [open, setOpen] = useState(false);
-  const [page, setPage] = useState<Page>();
+  const [addingOpen, setAddingOpen] = useState(false);
+  const [writeOnlyInstances, setWriteOnlyInstances] = useState<ReadonlySet<string>>(() => new Set());
   const [change, setChange] = useState<Change>();
   const changes = useVeloChanges(onRefresh);
   const consumed = useRef<number>(0);
+
   const options = snapshot?.options;
-  const enabled = !!options?.enabled;
+  const enabled = Boolean(options?.enabled);
   const background = snapshot?.background;
   const paused = background?.pausedUntil;
-  const rows = (Object.keys(icons) as ScopeCategory[]).map((key) => ({
+  const rows = ALL_CATEGORIES.map((key) => ({
     key,
     ...(options ? sourceSummary(options, key) : { active: false, status: "" }),
   }));
   const count = !options ? "…" : !enabled ? "关" : rows.filter((r) => r.active).length;
-  const gaps = snapshot?.coverage.filter(hasSourceGap).length ?? 0;
+  const missingSources = snapshot?.coverage.filter(hasSourceGap) ?? [];
   const automation = options?.selection.automation ?? manualOnly;
-  const cadence =
-    [{ manual: "", daily: "每天", weekly: "每周一" }[automation.cadence], automation.events && "变化时"]
-      .filter(Boolean)
-      .join(" · ") || "手动";
   const ready =
     enabled &&
-    !options.unavailable &&
-    (options.sources?.some((s) => !s.paused) || snapshot?.coverage.some((c) => !c.paused));
+    !options?.unavailable &&
+    Boolean(options?.sources?.some((s) => !s.paused) || snapshot?.coverage.some((c) => !c.paused));
   const locked = changes.saving || changing || changes.outdated;
 
   function settings(tab?: Parameters<ScopeProps["onSettings"]>[0]) {
     setOpen(false);
     onSettings(tab);
   }
-  function navigate(next?: Page) {
-    if (!changes.outdated) changes.setError("");
-    setChange(undefined);
-    setPage(next);
-  }
+
   useEffect(() => {
     if (!request) {
       consumed.current = 0;
     } else if (consumed.current !== request) {
       consumed.current = request;
-      setPage(undefined);
       setChange(undefined);
       setOpen(true);
     }
   }, [request]);
+
   useEffect(() => {
     if (!enabled || !open) {
-      setPage(undefined);
       setChange(undefined);
+      if (!open) setAddingOpen(false);
     }
   }, [enabled, open]);
+
+  const addSummary = options
+    ? summarizeAddableSources(options, installedPlugins, writeOnlyInstances)
+    : { addableCount: 0, restrictedCount: 0 };
+
   function patch(value: Partial<CoreSelection>) {
     if (!options || !enabled || locked) return;
     const review = permissionReview(options, value);
     if (review || options.scopeIssue) setChange({ options, patch: value, review });
     else void changes.save(options, value);
   }
-  function row(key: Page, Icon: LucideIcon, note: string, active?: boolean) {
-    return (
-      <button
-        key={key}
-        type="button"
-        className={styles.row}
-        onClick={() => navigate(key)}
-        disabled={!enabled || changes.saving}
-      >
-        <Icon size={16} aria-hidden />
-        <span>{pages[key]}</span>
-        <small data-active={active}>{note}</small>
-        <ChevronRight size={14} aria-hidden />
-      </button>
-    );
+
+  function retryGaps() {
+    if (!options || !missingSources.length) return;
+    const ids = missingSources.slice(0, 160).map((c) => c.source);
+    return changes.commit(async () => {
+      await flushEditors();
+      await getVeloomClient().loom2.core.retry(ids);
+    });
   }
+
+  const form = options?.selection;
+  const canQuickAddCurrentProject = Boolean(
+    enabled &&
+      activeProject &&
+      options?.projects.some((p) => p.id === activeProject.id) &&
+      !form?.projectIds.includes(activeProject.id)
+  );
+
+  // Group already-authorized plugin grants cleanly by (instance, account) — zero unconfigured raw hex hashes!
+  const authorizedPluginAccounts = (() => {
+    if (!options || !form?.connectors?.length) return [];
+    const map = new Map<
+      string,
+      { key: string; title: string; domain: LoomDomain; grants: ConnectorReadGrant[] }
+    >();
+    for (const g of form.connectors) {
+      const k = `${g.instance}::${g.account}`;
+      const existing = map.get(k);
+      if (existing) {
+        existing.grants.push(g);
+        if (g.domain !== "personal") existing.domain = "work";
+      } else {
+        const rawLabel = options.connectors?.find((c) => c.instance === g.instance)?.label ?? g.account;
+        const baseName = cleanConnectorLabel(rawLabel);
+        const title = baseName && baseName !== g.account ? `${baseName} · ${g.account}` : g.account;
+        map.set(k, { key: k, title, domain: g.domain, grants: [g] });
+      }
+    }
+    return [...map.values()];
+  })();
+
+  const hasExternalRows = Boolean(
+    options &&
+      (options.mail.length > 0 || (options.calendars?.length ?? 0) > 0 || authorizedPluginAccounts.length > 0)
+  );
+
+  const statusLabel = !enabled
+    ? "已停用"
+    : paused
+      ? "暂停至 " + scopeTime(paused)
+      : busy
+        ? "整理中"
+        : background?.running
+          ? "运行中"
+          : "待机";
+
   return (
     <Popover
       open={open}
@@ -407,21 +376,46 @@ export function VeloScope({
       )}
     >
       <div className={styles.head}>
-        {(page || change) && (
-          <button
-            type="button"
-            aria-label="返回"
-            disabled={changes.saving}
-            onClick={() => navigate(change ? page : undefined)}
-          >
-            <ChevronLeft size={18} aria-hidden />
-          </button>
-        )}
-        <h3 key={change ? "review" : (page ?? "home")} ref={focusHeading} tabIndex={-1}>
-          {change ? "核对授权" : page ? pages[page] : "Velo 视野"}
-        </h3>
-        {!page && !change && (
+        <div className={styles.titleWrap}>
+          <h3>Velo 视野</h3>
+          {options && (
+            <span className={styles.statusBadge}>
+              <span
+                className={styles.statusDot}
+                data-active={Boolean(enabled && !paused && (busy || background?.running)) || undefined}
+              />
+              <span>{statusLabel}</span>
+            </span>
+          )}
+        </div>
+
+        <div className={styles.headActions}>
+          {options && enabled && (background?.running || (paused && background?.userPaused)) && (
+            <button
+              type="button"
+              className={styles.iconBtn}
+              disabled={locked}
+              onClick={() => run(paused ? "resume" : "pause")}
+              aria-label={paused ? "恢复自动更新" : "暂停自动更新 1 小时"}
+              data-tooltip={paused ? "恢复自动更新" : "暂停 1 小时"}
+            >
+              {paused ? <Play size={13} aria-hidden /> : <Pause size={13} aria-hidden />}
+            </button>
+          )}
+          {options && enabled && (
+            <button
+              type="button"
+              className={styles.iconBtn}
+              disabled={!busy && (locked || !ready)}
+              onClick={() => run()}
+              aria-label={busy ? "停止更新" : "立即更新"}
+              data-tooltip={busy ? "停止更新" : "立即更新"}
+            >
+              {busy ? <Square size={12} aria-hidden /> : <RefreshCw size={13} aria-hidden />}
+            </button>
+          )}
           <Switch
+            size="sm"
             aria-label="启用 Velo"
             checked={enabled}
             disabled={!options || locked || busy}
@@ -434,162 +428,456 @@ export function VeloScope({
                 });
             }}
           />
-        )}
+        </div>
       </div>
+
       {changes.error && (
-        <div role="alert" className={styles.error}>
-          {changes.error}
-          <button type="button" onClick={changes.refresh} disabled={changes.saving}>
+        <div role="alert" className={styles.alertStrip}>
+          <span className={styles.noticeText}>{changes.error}</span>
+          <button
+            type="button"
+            className={styles.stripAction}
+            onClick={changes.refresh}
+            disabled={changes.saving}
+          >
             刷新
           </button>
         </div>
       )}
-      {!options || !snapshot ? (
-        <button type="button" className={styles.link} onClick={changes.refresh} disabled={changes.saving}>
+
+      {!options || !snapshot || !form ? (
+        <button
+          type="button"
+          className={styles.footerLink}
+          onClick={changes.refresh}
+          disabled={changes.saving}
+        >
           重新加载视野
         </button>
       ) : (
         <>
-          {!page && !change && (
-            <>
-              <div className={styles.pause}>
-                <small>
-                  {!enabled
-                    ? "已停用"
-                    : paused
-                      ? "暂停至 " + scopeTime(paused)
-                      : busy
-                        ? "正在整理"
-                        : background?.running
-                          ? "后台运行中"
-                          : "后台未运行"}
-                </small>
-                {enabled && (background?.running || (paused && background?.userPaused)) && (
+          {ready && options.automationReview && !options.scopeIssue && (
+            <div className={styles.noticeStrip}>
+              <span className={styles.noticeText}>
+                <span className={styles.warnDot} />
+                <span>模型已变更，需确认自动整理</span>
+              </span>
+              <button
+                type="button"
+                className={styles.stripAction}
+                disabled={locked}
+                onClick={() =>
+                  setChange({
+                    options,
+                    patch: {},
+                    approvedPlan: options.automationReview,
+                    review: {
+                      title: "恢复自动整理",
+                      detail: "模型已变化。确认后会按原有范围和频率继续整理，可能产生费用。",
+                    },
+                  })
+                }
+              >
+                核对并恢复
+              </button>
+            </div>
+          )}
+
+          {enabled && options.scopeIssue && (
+            <div className={styles.alertStrip}>
+              <span className={styles.noticeText}>{options.scopeIssue}</span>
+              <button
+                type="button"
+                className={styles.stripAction}
+                disabled={locked}
+                onClick={() => patch({})}
+              >
+                核对
+              </button>
+            </div>
+          )}
+
+          {enabled && options.unavailable && (
+            <div className={styles.alertStrip}>
+              <span className={styles.noticeText}>{options.unavailable}</span>
+              <button type="button" className={styles.stripAction} onClick={() => settings("models")}>
+                模型设置
+              </button>
+            </div>
+          )}
+
+          {enabled && missingSources.length > 0 && (
+            <div className={styles.noticeStrip}>
+              <span className={styles.noticeText}>
+                <span className={styles.warnDot} />
+                <span>{missingSources.length} 个来源未完整读取</span>
+              </span>
+              <button
+                type="button"
+                className={styles.stripAction}
+                disabled={busy || locked || Boolean(options.unavailable)}
+                aria-label={`补查 ${Math.min(missingSources.length, 160)} 个来源`}
+                onClick={() => void retryGaps()}
+              >
+                补查
+              </button>
+            </div>
+          )}
+
+          {enabled && change && (
+            <QuickReviewCard
+              change={change}
+              locked={locked}
+              stale={
+                options.revision !== change.options.revision ||
+                options.scopeIssue !== change.options.scopeIssue ||
+                options.automationReview !== change.options.automationReview
+              }
+              onCancel={() => setChange(undefined)}
+              onConfirm={(chosenDomain) => {
+                const extra =
+                  chosenDomain && change.review?.setDomain ? change.review.setDomain(chosenDomain) : {};
+                if (change.approvedPlan) {
+                  void changes.commit(
+                    () => saveVeloSelection(change.options, {}, false, change.approvedPlan),
+                    () => setChange(undefined)
+                  );
+                } else {
+                  void changes.save(change.options, { ...change.patch, ...extra }, true, () =>
+                    setChange(undefined)
+                  );
+                }
+              }}
+            />
+          )}
+
+          {!enabled ? (
+            <div className={styles.disabledHint}>
+              开启后即可在此一键勾选允许 Velo 读取的项目、速记与账号。
+            </div>
+          ) : (
+            <fieldset className={styles.details} disabled={locked}>
+              {canQuickAddCurrentProject && activeProject && (
+                <div className={styles.quickStrip}>
+                  <span className={styles.noticeText}>当前项目「{activeProject.name}」未纳入</span>
                   <button
                     type="button"
-                    disabled={locked}
-                    onClick={() => run(paused ? "resume" : "pause")}
-                    aria-label={paused ? "恢复自动更新" : "暂停自动更新 1 小时"}
+                    className={styles.stripAction}
+                    onClick={() => patch(chooseProject(form, activeProject.id, true))}
                   >
-                    {paused ? <Play size={12} aria-hidden /> : <Pause size={12} aria-hidden />}
-                    {paused ? "恢复" : "暂停 1 小时"}
+                    纳入视野
                   </button>
-                )}
-              </div>
-              {ready && options.automationReview && !options.scopeIssue && (
-                <button
-                  className={styles.review}
-                  type="button"
-                  disabled={locked}
-                  onClick={() =>
-                    setChange({
-                      options,
-                      patch: {},
-                      approvedPlan: options.automationReview,
-                      review: {
-                        title: "恢复自动整理",
-                        detail: "模型已变化。确认后会按原有范围和频率继续整理，可能产生费用。",
-                      },
-                    })
-                  }
-                >
-                  模型已变化 · 核对并恢复自动整理
-                </button>
-              )}
-              {enabled && options.scopeIssue && (
-                <button type="button" className={styles.error} disabled={locked} onClick={() => patch({})}>
-                  {options.scopeIssue} 核对授权
-                </button>
-              )}
-              {enabled && options.unavailable && (
-                <button className={styles.error} type="button" onClick={() => settings("models")}>
-                  {options.unavailable} · 模型设置
-                </button>
-              )}
-              <div className={styles.section}>
-                {rows.map((r) => row(r.key, icons[r.key], r.status, r.active))}
-              </div>
-              <div className={styles.section}>
-                {row(
-                  "identity",
-                  UserRound,
-                  options.selection.name || options.suggestedIdentity?.name || "核对"
-                )}
-                {row("cadence", Clock3, cadence)}
-                {row("coverage", FileSearch, gaps ? gaps + " 项待查" : snapshot.coverage.length + " 项")}
-              </div>
-              <div className={styles.footer}>
-                <button type="button" className={styles.link} onClick={() => settings("plugins")}>
-                  <Plus size={14} aria-hidden />
-                  连接账号
-                </button>
-                <button
-                  type="button"
-                  className={styles.link}
-                  disabled={!busy && (locked || !ready)}
-                  onClick={() => run()}
-                >
-                  {busy ? <Square size={13} aria-hidden /> : <RefreshCw size={13} aria-hidden />}
-                  {busy ? "停止更新" : "立即更新"}
-                </button>
-              </div>
-            </>
-          )}
-          {enabled && (
-            <fieldset className={styles.details} disabled={locked}>
-              {change && (
-                <VeloReadReview
-                  change={change}
-                  stale={
-                    options.revision !== change.options.revision ||
-                    options.scopeIssue !== change.options.scopeIssue ||
-                    options.automationReview !== change.options.automationReview
-                  }
-                  cancel={() => navigate(page)}
-                  save={(base, value) =>
-                    change.approvedPlan
-                      ? changes.commit(
-                          () => saveVeloSelection(base, {}, false, change.approvedPlan),
-                          () => navigate()
-                        )
-                      : changes.save(base, value, true, () =>
-                          navigate(page === "identity" ? undefined : page)
-                        )
-                  }
-                />
-              )}
-              {page && (
-                <div hidden={!!change}>
-                  {page === "identity" ? (
-                    <VeloIdentity
-                      options={options}
-                      save={async (base, value) => {
-                        if (base.scopeIssue) setChange({ options: base, patch: value });
-                        else await changes.save(base, value, false, () => navigate());
-                      }}
-                    />
-                  ) : page === "cadence" ? (
-                    <VeloCadence
-                      options={options}
-                      form={options.selection}
-                      patch={patch}
-                      status={background}
-                    />
-                  ) : page === "coverage" ? (
-                    <Coverage snapshot={snapshot} changes={changes} busy={busy} />
-                  ) : (
-                    <SourcePicker
-                      category={page}
-                      options={options}
-                      patch={patch}
-                      changes={changes}
-                      settings={settings}
-                    />
-                  )}
                 </div>
               )}
+
+              <div className={styles.cardGroup}>
+                {options.projects.map((p) => {
+                  const checked = form.projectIds.includes(p.id);
+                  const office = Boolean(form.officeProjectIds?.includes(p.id));
+                  const isPersonal = Boolean(form.personalProjectIds?.includes(p.id));
+                  return (
+                    <div key={p.id} className={styles.row} data-on={checked || undefined}>
+                      <div className={styles.rowLead} title={p.path}>
+                        <Folder size={15} className={styles.rowIcon} aria-hidden />
+                        <span className={styles.rowTitle}>{p.name}</span>
+                      </div>
+                      <div className={styles.rowTrail}>
+                        {checked && (
+                          <>
+                            <button
+                              type="button"
+                              className={styles.microTag}
+                              aria-pressed={office}
+                              aria-label={p.name + "读取 Office 和 PDF 正文"}
+                              data-tooltip={office ? "已包含 Office / PDF 正文" : "点击同时读取 Office / PDF"}
+                              onClick={() =>
+                                patch({
+                                  officeProjectIds: selectId(form.officeProjectIds, p.id, !office),
+                                })
+                              }
+                            >
+                              文档
+                            </button>
+                            <button
+                              type="button"
+                              className={styles.microTag}
+                              data-lit="true"
+                              aria-label={p.name + "归属"}
+                              data-tooltip="点击切换工作/个人归属"
+                              onClick={() =>
+                                patch({
+                                  personalProjectIds: selectId(form.personalProjectIds, p.id, !isPersonal),
+                                })
+                              }
+                            >
+                              {isPersonal ? "个人" : "工作"}
+                            </button>
+                          </>
+                        )}
+                        <Switch
+                          size="sm"
+                          aria-label={p.name}
+                          checked={checked}
+                          onCheckedChange={(next) => patch(chooseProject(form, p.id, next))}
+                        />
+                      </div>
+                    </div>
+                  );
+                })}
+
+                <div className={styles.row} data-on={form.captures || undefined}>
+                  <div className={styles.rowLead} title="工作与个人速记">
+                    <Inbox size={15} className={styles.rowIcon} aria-hidden />
+                    <span className={styles.rowTitle}>速记与收集</span>
+                  </div>
+                  <div className={styles.rowTrail}>
+                    {form.captures && (
+                      <button
+                        type="button"
+                        className={styles.microTag}
+                        data-lit="true"
+                        aria-label="Velo 记录读取范围"
+                        data-tooltip="点击切换附件读取方式（仅文字 / 本机识字 / 模型识图）"
+                        onClick={() => {
+                          const cur = form.captureAttachments ?? "text";
+                          const nextMode =
+                            CAPTURE_MODES[(CAPTURE_MODES.indexOf(cur) + 1) % CAPTURE_MODES.length]!;
+                          patch({
+                            captureAttachments: nextMode === "text" ? undefined : nextMode,
+                          });
+                        }}
+                      >
+                        {CAPTURE_LABELS[form.captureAttachments ?? "text"]}
+                      </button>
+                    )}
+                    <Switch
+                      size="sm"
+                      aria-label="工作和个人速记"
+                      checked={form.captures}
+                      onCheckedChange={(next) => patch({ captures: next, captureAttachments: undefined })}
+                    />
+                  </div>
+                </div>
+
+                <div className={styles.row} data-on={Boolean(form.autoProjectChats) || undefined}>
+                  <div
+                    className={styles.rowLead}
+                    title="自动纳入已授权项目中开启了 Velo 引用的对话（仅读取你输入的文字）"
+                  >
+                    <MessagesSquare size={15} className={styles.rowIcon} aria-hidden />
+                    <span className={styles.rowTitle}>项目内对话</span>
+                  </div>
+                  <div className={styles.rowTrail}>
+                    <Switch
+                      size="sm"
+                      aria-label="自动纳入已授权项目的对话"
+                      checked={Boolean(form.autoProjectChats)}
+                      onCheckedChange={(next) => patch(chooseAutoProjectChats(form, next))}
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {hasExternalRows && (
+                <div className={styles.cardGroup}>
+                  {options.mail.map((m) => {
+                    const checked = !m.unavailable && form.mailIds.includes(m.id);
+                    return (
+                      <div key={m.id} className={styles.row} data-on={checked || undefined}>
+                        <div className={styles.rowLead} title={m.unavailable || m.email}>
+                          <Mail size={15} className={styles.rowIcon} aria-hidden />
+                          <span className={styles.rowTitle}>{m.name}</span>
+                        </div>
+                        <div className={styles.rowTrail}>
+                          <Switch
+                            size="sm"
+                            aria-label={m.name + " · " + m.email}
+                            disabled={Boolean(m.unavailable)}
+                            checked={checked}
+                            onCheckedChange={(next) => patch({ mailIds: selectId(form.mailIds, m.id, next) })}
+                          />
+                        </div>
+                      </div>
+                    );
+                  })}
+
+                  {(options.calendars ?? []).map((c) => {
+                    const checked = Boolean(form.calendarIds?.includes(c.id));
+                    const busyOnly = Boolean(form.busyCalendarIds?.includes(c.id));
+                    return (
+                      <div key={c.id} className={styles.row} data-on={checked || undefined}>
+                        <div className={styles.rowLead}>
+                          <CalendarDays size={15} className={styles.rowIcon} aria-hidden />
+                          <span className={styles.rowTitle}>{c.name}</span>
+                        </div>
+                        <div className={styles.rowTrail}>
+                          {checked && (
+                            <button
+                              type="button"
+                              className={styles.microTag}
+                              data-lit="true"
+                              aria-label={c.name + "读取方式"}
+                              data-tooltip={
+                                busyOnly
+                                  ? "仅本机比对忙闲，点击切换为读取详情"
+                                  : "允许整理日程详情，点击切回仅忙闲"
+                              }
+                              onClick={() => patch(chooseCalendar(form, c.id, true, !busyOnly))}
+                            >
+                              {busyOnly ? "忙闲" : "详情"}
+                            </button>
+                          )}
+                          <Switch
+                            size="sm"
+                            aria-label={c.name}
+                            checked={checked}
+                            onCheckedChange={(next) =>
+                              patch(chooseCalendar(form, c.id, next, c.domain === "personal"))
+                            }
+                          />
+                        </div>
+                      </div>
+                    );
+                  })}
+
+                  {authorizedPluginAccounts.map((acc) => (
+                    <div key={acc.key} className={styles.row} data-on="true">
+                      <div className={styles.rowLead}>
+                        <Plug size={15} className={styles.rowIcon} aria-hidden />
+                        <span className={styles.rowTitle}>{acc.title}</span>
+                      </div>
+                      <div className={styles.rowTrail}>
+                        <button
+                          type="button"
+                          className={styles.microTag}
+                          data-lit="true"
+                          aria-label={acc.title + "归属"}
+                          data-tooltip="点击切换工作/个人归属"
+                          onClick={() =>
+                            patch(
+                              chooseAccountGrants(
+                                form,
+                                acc.grants,
+                                true,
+                                acc.domain === "personal" ? "work" : "personal"
+                              )
+                            )
+                          }
+                        >
+                          {acc.domain === "personal" ? "个人" : "工作"}
+                        </button>
+                        <Switch
+                          size="sm"
+                          aria-label={acc.title}
+                          checked
+                          onCheckedChange={(next) => {
+                            if (!next) patch(chooseAccountGrants(form, acc.grants, false));
+                          }}
+                        />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              <div className={styles.cadenceBar}>
+                <span className={styles.cadenceLabel}>自动整理</span>
+                <div className={styles.cadenceRight}>
+                  <div className={styles.segmented} role="group" aria-label="定期整理">
+                    {CADENCE_ITEMS.map((item) => (
+                      <button
+                        key={item.value}
+                        type="button"
+                        className={styles.segBtn}
+                        aria-pressed={automation.cadence === item.value}
+                        onClick={() => {
+                          if (automation.cadence !== item.value) {
+                            patch({
+                              automation: {
+                                ...automation,
+                                cadence: item.value,
+                              },
+                            });
+                          }
+                        }}
+                      >
+                        {item.label}
+                      </button>
+                    ))}
+                  </div>
+                  <button
+                    type="button"
+                    className={styles.livePill}
+                    aria-pressed={automation.events}
+                    aria-label="变化时自动整理"
+                    data-tooltip="来源有新变化时自动增量整理"
+                    onClick={() =>
+                      patch({
+                        automation: {
+                          ...automation,
+                          events: !automation.events,
+                        },
+                      })
+                    }
+                  >
+                    实时
+                  </button>
+                </div>
+              </div>
             </fieldset>
           )}
+
+          {enabled && addingOpen && (
+            <VeloScopeAddDrawer
+              options={options}
+              locked={locked}
+              installedPlugins={installedPlugins}
+              writeOnlyInstances={writeOnlyInstances}
+              onMarkWriteOnly={(inst) =>
+                setWriteOnlyInstances((prev) => {
+                  const next = new Set(prev);
+                  next.add(inst);
+                  return next;
+                })
+              }
+              onPatch={patch}
+              onOpenPluginDetail={
+                onOpenPluginDetail
+                  ? (itemKey) => {
+                      setOpen(false);
+                      onOpenPluginDetail(itemKey);
+                    }
+                  : undefined
+              }
+              onOpenMarketplace={() => settings("plugins")}
+            />
+          )}
+
+          <div className={styles.footer}>
+            {enabled ? (
+              <button
+                type="button"
+                className={styles.footerLink}
+                aria-expanded={addingOpen}
+                onClick={() => setAddingOpen((v) => !v)}
+              >
+                {addingOpen ? <ChevronDown size={13} aria-hidden /> : <Plus size={13} aria-hidden />}
+                <span>{addingOpen ? "收起添加" : "添加来源"}</span>
+                {!addingOpen && addSummary.addableCount > 0 && (
+                  <span className={styles.footerCount}>{addSummary.addableCount}</span>
+                )}
+              </button>
+            ) : (
+              <button type="button" className={styles.footerLink} onClick={() => settings("plugins")}>
+                <Plus size={13} aria-hidden />
+                <span>管理插件</span>
+              </button>
+            )}
+            <button type="button" className={styles.footerLink} onClick={() => settings("models")}>
+              <span>更多范围与规则</span>
+              <ArrowUpRight size={13} aria-hidden />
+            </button>
+          </div>
         </>
       )}
     </Popover>

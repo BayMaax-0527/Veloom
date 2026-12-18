@@ -1,9 +1,12 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { ConnectorReadOption } from "@veloom/shared/ConnectorReadTypes";
 import type { CoreOptions, CoreSelection, CoreState, SourceOption } from "@veloom/shared/LoomCoreTypes";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createEmptyCoreState, installMockVeloomClient } from "../services/VeloomClient.js";
 import { registerAutoSaveFlush } from "./AutoSaveRegistry.js";
+import { cleanConnectorLabel } from "./CoreSettingsSources.js";
+import type { InstalledPluginEntry } from "./PluginsSidebar.js";
+import { SettingsVeloScopeSections } from "./SettingsVeloScopeSections.js";
 import { VeloScope } from "./VeloScope.js";
 
 let restore: () => void;
@@ -39,8 +42,19 @@ const grant = {
   domain: "work",
   revision: "c".repeat(64) + "." + "d".repeat(64) + ".1",
 } as const;
-const plugin = { instance: grant.instance, label: "示例", kind: "cli", inspect: true } as const;
-function setup(overrides: Partial<CoreOptions> = {}, request = 1, coverage: CoreState["coverage"] = []) {
+const plugin = {
+  instance: grant.instance,
+  label: "示例 · app.connector.demo",
+  kind: "cli",
+  inspect: true,
+} as const;
+function setup(
+  overrides: Partial<CoreOptions> = {},
+  request = 1,
+  coverage: CoreState["coverage"] = [],
+  activeProject: { id: string; name: string; path: string } | null = null,
+  installedPlugins?: readonly InstalledPluginEntry[]
+) {
   let snapshot: CoreState = {
     ...createEmptyCoreState(),
     coverage,
@@ -86,10 +100,14 @@ function setup(overrides: Partial<CoreOptions> = {}, request = 1, coverage: Core
   }).restore;
   const run = vi.fn();
   const onSettings = vi.fn();
+  const onOpenPluginDetail = vi.fn();
   function view(signal = request) {
     return (
       <VeloScope
         snapshot={snapshot}
+        activeProject={activeProject}
+        installedPlugins={installedPlugins}
+        onOpenPluginDetail={onOpenPluginDetail}
         request={signal}
         busy={false}
         changing={false}
@@ -103,6 +121,7 @@ function setup(overrides: Partial<CoreOptions> = {}, request = 1, coverage: Core
   const refresh = vi.fn(async () => result.rerender(view()));
   const result = render(view());
   return {
+    getSnapshot: () => snapshot,
     configure,
     overview,
     refresh,
@@ -112,6 +131,7 @@ function setup(overrides: Partial<CoreOptions> = {}, request = 1, coverage: Core
     retry,
     run,
     onSettings,
+    onOpenPluginDetail,
     signal: (id: number) => result.rerender(view(id)),
   };
 }
@@ -119,14 +139,20 @@ function setup(overrides: Partial<CoreOptions> = {}, request = 1, coverage: Core
 function click(name: string | RegExp) {
   fireEvent.click(screen.getByRole("button", { name }));
 }
-function check(name: string | RegExp) {
-  fireEvent.click(screen.getByRole("checkbox", { name }));
+function toggleSwitch(name: string | RegExp) {
+  fireEvent.click(screen.getByRole("switch", { name }));
 }
-function choose(name: string | RegExp, value: string) {
-  fireEvent.change(screen.getByRole("combobox", { name }), { target: { value } });
-}
-describe("Velo 视野", () => {
-  it("换模型后在视野核对真实型号，未运行时不提供暂停", async () => {
+
+describe("Velo 视野（轻量控制中心卡片 + 设置页完整治理）", () => {
+  it("剥离插件内部包名与 MCP 十六进制后缀，不在轻量浮层暴露未授权调试行", () => {
+    expect(cleanConnectorLabel("GitHub · mcp-89d12e85b65eb13cef202702")).toBe("GitHub");
+    expect(cleanConnectorLabel("示例 · app.connector.demo")).toBe("示例");
+    setup();
+    expect(screen.queryByText(/app\.connector\.demo/)).toBeNull();
+    expect(screen.queryByRole("button", { name: /检查账户与工具/ })).toBeNull();
+  });
+
+  it("换模型后在视野内联核对真实型号，未运行时不提供暂停", async () => {
     const { configure } = setup({
       automationReview: "pending",
       provider: "p",
@@ -140,7 +166,8 @@ describe("Velo 视野", () => {
     click("确认授权");
     await waitFor(() => expect(configure).toHaveBeenCalledWith(selection, 7, "pending"));
   });
-  it("只消费一次外部打开请求，暂停和连接账号互相独立", () => {
+
+  it("只消费一次外部打开请求，添加来源原地展开不跳走，市场兜底与更多范围跳转互相独立", () => {
     const { run, configure, signal, onSettings } = setup();
     click("暂停自动更新 1 小时");
     expect(run).toHaveBeenCalledWith("pause");
@@ -148,95 +175,217 @@ describe("Velo 视野", () => {
     signal(1);
     expect(screen.queryByRole("dialog")).toBeNull();
     signal(2);
-    click("连接账号");
+    click(/更多范围与规则/);
     expect(screen.queryByRole("dialog")).toBeNull();
+    expect(onSettings).toHaveBeenCalledWith("models");
+    signal(3);
+    click(/添加来源/);
+    expect(screen.getByRole("dialog")).toBeTruthy();
+    expect(screen.getByRole("region", { name: "添加已安装来源" })).toBeTruthy();
+    expect(onSettings).toHaveBeenCalledTimes(1);
+    click(/去插件市场安装新来源/);
     expect(onSettings).toHaveBeenCalledWith("plugins");
     expect(configure).not.toHaveBeenCalled();
   });
+
+  it("原地展开添加来源：点 + 自动探活并一键纳入视野，按 API 直连与 CLI 引擎精准区分可用范围及待登录直达", async () => {
+    const mcpNeedsAuth: ConnectorReadOption = {
+      instance: "mcp:" + "b".repeat(32),
+      label: "GitHub · mcp-998877665544",
+      kind: "mcp",
+      inspect: true,
+    };
+    const installed: InstalledPluginEntry[] = [
+      {
+        key: "veloom:app.connector.demo",
+        name: "app.connector.demo",
+        displayName: "示例",
+        shortDescription: "通用连接器",
+        category: "协作与办公",
+        sourceName: "内置",
+        sourceKind: "veloom",
+        engineScope: "all",
+        capabilities: ["cli"],
+        enabled: true,
+        authState: "ready",
+        skills: [],
+        manifest: {
+          id: "app.connector.demo",
+          name: "示例",
+          version: "1.0.0",
+          description: "",
+          enabled: true,
+          bundled: true,
+          path: "/p",
+          category: "connector",
+          skillsCount: 0,
+          mcpServersCount: 0,
+          cli: { command: "demo-cli" },
+          senseSources: [{ senseId: "tasks", label: "任务", argsTemplate: ["list"] }],
+        },
+      },
+      {
+        key: "mcp:mcp-998877665544",
+        name: "GitHub",
+        displayName: "GitHub",
+        shortDescription: "Remote MCP",
+        category: "开发与代码",
+        sourceName: "本机配置",
+        sourceKind: "mcp",
+        engineScope: "all",
+        capabilities: ["mcp"],
+        enabled: true,
+        authState: "needs_login",
+        skills: [],
+      },
+      {
+        key: "ext:codex-review",
+        name: "codex-review",
+        displayName: "代码审查扩展",
+        shortDescription: "Codex 专属",
+        category: "开发与代码",
+        sourceName: "Codex",
+        sourceKind: "codex",
+        engineScope: "codex",
+        capabilities: ["skill"],
+        enabled: true,
+        authState: "ready",
+        skills: [{ name: "review", description: "review" }],
+      },
+      {
+        key: "veloom:pure-skill",
+        name: "pure-skill",
+        displayName: "周报润色技能",
+        shortDescription: "纯对话技能",
+        category: "知识与文档",
+        sourceName: "本地导入",
+        sourceKind: "veloom",
+        engineScope: "all",
+        capabilities: ["skill"],
+        enabled: true,
+        authState: "ready",
+        skills: [{ name: "weekly", description: "weekly" }],
+      },
+    ];
+
+    const { configure, inspectConnector, onOpenPluginDetail } = setup(
+      {
+        provider: "api:deepseek",
+        engines: [{ id: "api:deepseek", label: "DeepSeek", models: ["deepseek-chat"] }],
+        connectors: [plugin, mcpNeedsAuth],
+      },
+      1,
+      [],
+      null,
+      installed
+    );
+
+    click(/添加来源/);
+    expect(screen.getByText("API 直连（DeepSeek）")).toBeTruthy();
+
+    // 1. 受限项折叠区准确收纳“仅 Codex”与“仅对话”技能并给出原因
+    click("受模型范围或能力限制 (2)");
+    expect(screen.getByText("代码审查扩展")).toBeTruthy();
+    expect(screen.getByText("仅 Codex")).toBeTruthy();
+    expect(screen.getByText("周报润色技能")).toBeTruthy();
+    expect(screen.getByText("仅对话")).toBeTruthy();
+
+    // 2. 通用连接器点击 + 自动后台探活 -> 内联确认授权 -> 直接升入顶部常驻开关列表
+    click("添加 示例");
+    expect(inspectConnector).toHaveBeenCalledWith(grant.instance);
+    fireEvent.click(await screen.findByRole("button", { name: "确认授权" }));
+    await waitFor(() => expect(configure).toHaveBeenCalledTimes(1));
+    expect(configure.mock.calls[0][0].connectors).toEqual([grant]);
+    expect(screen.getByRole("switch", { name: "示例 · team" }).getAttribute("aria-checked")).toBe("true");
+
+    // 3. 待登录插件点击「去配置」精准跳进该插件自己的详情页，而非盲跳市场首页
+    click("去配置 GitHub");
+    expect(onOpenPluginDetail).toHaveBeenCalledWith("mcp:mcp-998877665544");
+  });
+
   it("关闭 Velo 前先核对编辑，停用不会重写来源", async () => {
     const { configure, setEnabled } = setup();
     const unsubscribe = registerAutoSaveFlush(async () => false, "loomPane");
     try {
-      fireEvent.click(screen.getByRole("switch", { name: "启用 Velo" }));
+      toggleSwitch("启用 Velo");
       await screen.findByRole("alert");
       expect(setEnabled).not.toHaveBeenCalled();
     } finally {
       unsubscribe();
     }
-    fireEvent.click(screen.getByRole("switch", { name: "启用 Velo" }));
+    toggleSwitch("启用 Velo");
     await waitFor(() => expect(setEnabled).toHaveBeenCalledWith(false));
     expect(configure).not.toHaveBeenCalled();
   });
-  it("停用时不会自动授权或执行更新，开关只请求启用", () => {
+
+  it("停用时隐藏来源开关与更新入口，开启开关只请求启用不自动越权", () => {
     const { configure, run } = setup({ enabled: false });
     expect(screen.getByRole("button", { name: "视野 关" })).toBeTruthy();
-    expect((screen.getByRole("button", { name: /^项目/ }) as HTMLButtonElement).disabled).toBe(true);
-    expect((screen.getByRole("button", { name: "立即更新" }) as HTMLButtonElement).disabled).toBe(true);
-    fireEvent.click(screen.getByRole("switch", { name: "启用 Velo" }));
+    expect(screen.queryByRole("switch", { name: "甲" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "立即更新" })).toBeNull();
+    toggleSwitch("启用 Velo");
     expect(run).toHaveBeenCalledTimes(1);
     expect(configure).not.toHaveBeenCalled();
   });
-  it("撤权写入失败恢复原项，成功后刷新失败不重复写入", async () => {
+
+  it("当前打开项目未纳入视野时支持顶部轻提示一键纳入", async () => {
+    const { configure } = setup({}, 1, [], { id: "p2", name: "乙", path: "/b" });
+    expect(screen.getByText(/当前项目「乙」未纳入/)).toBeTruthy();
+    click("纳入视野");
+    expect(configure).not.toHaveBeenCalled();
+    click("确认授权");
+    await waitFor(() => expect(configure).toHaveBeenCalledTimes(1));
+    expect(configure.mock.calls[0][0].projectIds).toEqual(["p2"]);
+  });
+
+  it("撤权写入失败保持原开关，成功后刷新失败不重复写入", async () => {
     const { configure, refresh } = setup();
-    click(/^邮箱/);
     configure.mockRejectedValueOnce(new Error("写入失败"));
-    check(/主邮箱/);
+    toggleSwitch(/主邮箱/);
     await screen.findByRole("alert");
-    expect((screen.getByRole("checkbox") as HTMLInputElement).checked).toBe(true);
+    expect(screen.getByRole("switch", { name: /主邮箱/ }).getAttribute("aria-checked")).toBe("true");
     refresh.mockRejectedValueOnce(new Error("刷新失败"));
-    check(/主邮箱/);
+    toggleSwitch(/主邮箱/);
     await screen.findByText(/无法获取最新状态/);
     click("刷新");
-    await waitFor(() => expect((screen.getByRole("checkbox") as HTMLInputElement).checked).toBe(false));
+    await waitFor(() =>
+      expect(screen.getByRole("switch", { name: /主邮箱/ }).getAttribute("aria-checked")).toBe("false")
+    );
     expect(configure).toHaveBeenCalledTimes(2);
   });
-  it("先选择归属再授权单个项目，Office 正文单独确认，取消不改变原授权", async () => {
+
+  it("统一使用轻开关授权单个项目与分段归属，文档胶囊单独核对，取消不改变原授权", async () => {
     const { configure } = setup();
-    click(/^项目/);
-    check(/甲/);
+    toggleSwitch("甲");
     expect(screen.getAllByRole("dialog")).toHaveLength(1);
     expect(configure).not.toHaveBeenCalled();
-    choose(/归属/, "personal");
+    click("个人");
     click("确认授权");
-    await screen.findByRole("checkbox", { name: /读取 Office/ });
+    const docTag = await screen.findByRole("button", { name: /读取 Office/ });
     expect(configure.mock.calls[0][0]).toMatchObject({
       ...selection,
       projectIds: ["p1"],
       personalProjectIds: ["p1"],
     });
     expect(configure.mock.calls[0][0].officeProjectIds).toBeUndefined();
-    check(/读取 Office/);
+    fireEvent.click(docTag);
     click("取消");
     expect(configure).toHaveBeenCalledTimes(1);
-    check(/读取 Office/);
+    fireEvent.click(screen.getByRole("button", { name: /读取 Office/ }));
     click("确认授权");
     await waitFor(() => expect(configure).toHaveBeenCalledTimes(2));
     expect(configure.mock.calls[1][0].officeProjectIds).toEqual(["p1"]);
   });
-  it("已授权项目不涵盖会话，只按选中会话授权并沿用个人归属", async () => {
-    const { configure } = setup({
-      selection: { ...selection, projectIds: ["p1"], personalProjectIds: ["p1"] },
-    });
-    click(/^对话/);
-    check(/复核/);
-    expect(configure).not.toHaveBeenCalled();
-    click("确认授权");
-    await waitFor(() => expect(configure).toHaveBeenCalledTimes(1));
-    expect(configure.mock.calls[0][0]).toMatchObject({
-      chatIds: ["c"],
-      personalChatIds: ["c"],
-      personalProjectIds: ["p1"],
-    });
-  });
-  it("个人日历先在本机比对，切换详情要求新核对，版本变化不会重放", async () => {
+
+  it("个人日历先在本机比对忙闲，点击忙闲胶囊切详情要求新核对，版本变化不会重放", async () => {
     const { configure, overview } = setup();
-    click(/^日历/);
-    check(/家庭/);
+    toggleSwitch("家庭");
     expect(screen.getByText(/只在本机比对忙闲时段/)).toBeTruthy();
     click("确认授权");
-    await screen.findByRole("combobox", { name: /读取方式/ });
+    const modeTag = await screen.findByRole("button", { name: "家庭读取方式" });
+    expect(modeTag.textContent).toBe("忙闲");
     expect(configure.mock.calls[0][0].busyCalendarIds).toEqual(["cal"]);
-    choose(/读取方式/, "detail");
+    fireEvent.click(modeTag);
     expect(configure).toHaveBeenCalledTimes(1);
     const live = await overview();
     overview.mockResolvedValueOnce({ ...live, options: { ...live.options, revision: 9 } });
@@ -244,70 +393,42 @@ describe("Velo 视野", () => {
     expect((await screen.findByRole("alert")).textContent).toContain("已变化");
     expect(configure).toHaveBeenCalledTimes(1);
   });
-  it("附件识图需明确授权，模型保存失败保持原选项", async () => {
+
+  it("速记胶囊轮转切换附件识字/识图并要求明确授权，失败保持原状态", async () => {
     const { configure } = setup({ selection: { ...selection, captures: true } });
-    click(/^Velo 记录/);
-    choose(/读取范围/, "vision");
-    expect(screen.getByText(/图片或扫描页发送/)).toBeTruthy();
+    const tag = screen.getByRole("button", { name: "Velo 记录读取范围" });
+    expect(tag.textContent).toBe("仅文字");
+    fireEvent.click(tag);
+    expect(screen.getByText(/在本机提取附件文字/)).toBeTruthy();
     expect(configure).not.toHaveBeenCalled();
     configure.mockRejectedValueOnce(new Error("未能保存"));
     click("确认授权");
     await screen.findByRole("alert");
     click("取消");
-    expect((screen.getByRole("combobox") as HTMLSelectElement).value).toBe("text");
+    expect(screen.getByRole("button", { name: "Velo 记录读取范围" }).textContent).toBe("仅文字");
   });
-  it("检查账户不授权，只允许明确选中的工具", async () => {
-    const { configure, inspectConnector } = setup();
-    click(/^插件和 MCP/);
-    expect(inspectConnector).not.toHaveBeenCalled();
-    click(/检查 示例 的账户与工具/);
-    await screen.findByRole("checkbox", { name: /read.tasks/ });
-    check(/read.tasks/);
-    expect(configure).not.toHaveBeenCalled();
-    click("确认授权");
+
+  it("已授权插件账号在浮层中干净展示为一栏开关并支持一键撤权", async () => {
+    const { configure } = setup({
+      selection: { ...selection, connectors: [grant] },
+    });
+    const sw = screen.getByRole("switch", { name: "示例 · team" });
+    expect(sw.getAttribute("aria-checked")).toBe("true");
+    fireEvent.click(sw);
     await waitFor(() => expect(configure).toHaveBeenCalledTimes(1));
-    expect(configure.mock.calls[0][0].connectors).toEqual([grant]);
+    expect(configure.mock.calls[0][0].connectors).toEqual([]);
   });
-  it("邮箱成对暂停，清除需先保存编辑，原生取消与撤权分开处理", async () => {
-    const { configure, clearSource, refresh } = setup();
-    click(/^邮箱/);
-    click(/^暂停 主邮箱/);
-    await screen.findByRole("button", { name: /恢复 主邮箱/ });
-    expect(configure.mock.calls[0][0]).toMatchObject({ paused: ["in", "out"], mailIds: ["work"] });
-    const unsubscribe = registerAutoSaveFlush(async () => false, "loom");
-    try {
-      click(/^清除 主邮箱/);
-      await screen.findByRole("alert");
-      expect(clearSource).not.toHaveBeenCalled();
-    } finally {
-      unsubscribe();
-    }
-    click(/^清除 主邮箱/);
-    await waitFor(() => expect(clearSource).toHaveBeenCalledWith("in", 8));
-    expect(refresh).toHaveBeenCalledTimes(1);
-    check(/主邮箱/);
-    await waitFor(() => expect(configure).toHaveBeenCalledTimes(2));
-    expect(configure.mock.calls[1][0]).toMatchObject({ mailIds: [], paused: [], readers: [] });
-  });
-  it("失效来源需单独核对，修改整理频率保留其他自动化选项", async () => {
+
+  it("失效来源需单独核对，分段自动整理胶囊修改频率时保留其他自动化选项", async () => {
     const { configure } = setup({ scopeIssue: "部分来源已失效" });
-    click(/^整理频率/);
-    choose("定期整理", "weekly");
+    click("每周");
     expect(configure).not.toHaveBeenCalled();
     click("确认移除失效授权");
     await waitFor(() => expect(configure).toHaveBeenCalledTimes(1));
     expect(configure.mock.calls[0][0].automation).toEqual({ ...selection.automation, cadence: "weekly" });
   });
-  it("建议身份只按需填入，保留已有职责", async () => {
-    const { configure } = setup({ suggestedIdentity: { source: "通讯录", name: "李明", role: "项目经理" } });
-    click(/^身份与规则/);
-    click("填入");
-    expect(configure).not.toHaveBeenCalled();
-    click("保存身份与规则");
-    await waitFor(() => expect(configure).toHaveBeenCalledTimes(1));
-    expect(configure.mock.calls[0][0]).toMatchObject({ name: "李明", role: "主管" });
-  });
-  it("补查只发未暂停且有缺口的来源", async () => {
+
+  it("顶部轻量缺口提示一键补查未暂停且有缺口的来源", async () => {
     const row = {
       source: "in",
       category: "mail" as const,
@@ -321,35 +442,69 @@ describe("Velo 视野", () => {
       processed: 0,
     };
     const { retry } = setup({}, 1, [row, { ...row, source: "out", paused: true }]);
-    click(/^覆盖与补查/);
-    click(/^补查 1 个/);
+    click("补查 1 个来源");
     await waitFor(() => expect(retry).toHaveBeenCalledWith(["in"]));
   });
-  it("开启自动纳入已授权项目的对话与插件账户一键授权全部只读能力", async () => {
+
+  it("设置页完整治理区承载插件工具发现、单来源暂停/清除、建议身份填入与覆盖诊断", async () => {
     const grantB = { ...grant, tool: "read.calendar" } as const;
-    const { configure, inspectConnector } = setup({
-      selection: { ...selection, projectIds: ["p1"] },
-    });
+    const row = {
+      source: "in",
+      category: "mail" as const,
+      label: "收件箱",
+      status: "failed" as const,
+      received: 3,
+      from: "",
+      until: "",
+      gaps: ["读取超时"],
+      blocks: 3,
+      processed: 1,
+    };
+    const { configure, clearSource, inspectConnector, retry, getSnapshot } = setup(
+      {
+        selection: { ...selection, projectIds: ["p1"] },
+        suggestedIdentity: { source: "通讯录", name: "李明", role: "项目经理" },
+      },
+      0,
+      [row]
+    );
     inspectConnector.mockResolvedValueOnce([
       { ...plugin, grant },
       { ...plugin, grant: grantB },
     ]);
+    cleanup();
+    const view = () => (
+      <SettingsVeloScopeSections
+        state={getSnapshot()}
+        onRefresh={async () => {
+          r.rerender(view());
+        }}
+      />
+    );
+    const r = render(view());
 
-    click(/^对话/);
-    check(/自动纳入已授权项目的对话/);
-    expect(configure).not.toHaveBeenCalled();
-    click("确认授权");
+    // 1. 建议身份按需填入
+    click("填入");
+    click("保存身份与规则");
     await waitFor(() => expect(configure).toHaveBeenCalledTimes(1));
-    expect(configure.mock.calls[0][0].autoProjectChats).toBe(true);
+    expect(configure.mock.calls[0][0]).toMatchObject({ name: "李明", role: "主管" });
 
-    click("返回");
-    click(/^插件和 MCP/);
+    // 2. 插件工具检查与账户一键授权（标题已自动剥离 app.connector.demo）
     click(/检查 示例 的账户与工具/);
     const accountBox = await screen.findByRole("checkbox", { name: /授权账户 team 的全部只读能力/ });
     fireEvent.click(accountBox);
-    expect(configure).toHaveBeenCalledTimes(1);
     click("确认授权");
     await waitFor(() => expect(configure).toHaveBeenCalledTimes(2));
     expect(configure.mock.calls[1][0].connectors).toEqual([grant, grantB]);
+
+    // 3. 单来源暂停与清除数据
+    click(/^暂停 主邮箱/);
+    await screen.findByRole("button", { name: /恢复 主邮箱/ });
+    click(/^清除 主邮箱/);
+    await waitFor(() => expect(clearSource).toHaveBeenCalledWith("in", 10));
+
+    // 4. 覆盖诊断补查
+    click(/补查 1 个未完成的来源/);
+    await waitFor(() => expect(retry).toHaveBeenCalledWith(["in"]));
   });
 });

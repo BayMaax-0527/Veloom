@@ -1,5 +1,3 @@
-import type React from "react";
-import { useMemo, useState } from "react";
 import {
   Blocks,
   ChevronDown,
@@ -13,6 +11,8 @@ import {
   Terminal,
   X,
 } from "lucide-react";
+import type React from "react";
+import { useMemo, useState } from "react";
 import type { ProviderInfo } from "../../../shared/src/Types.js";
 import {
   buildInstalledPluginGroups,
@@ -20,8 +20,9 @@ import {
   getInstalledGroupLabel,
   normalizeUnifiedCategory,
 } from "./PluginPresentation.js";
-import { PluginAvatar, type InstalledPluginEntry } from "./PluginsSidebar.js";
+import { type InstalledPluginEntry, PluginAvatar } from "./PluginsSidebar.js";
 import { ActionMenu } from "./PluginsWorkbenchHelpers.js";
+import { describeInstalledPluginScope } from "./VeloScopeAddDrawer.js";
 
 export interface PluginsInstalledGroupViewProps {
   navCapsule?: React.ReactNode;
@@ -111,6 +112,7 @@ export function PluginsInstalledGroupView({
   function renderInstalledCard(entry: InstalledPluginEntry) {
     const needsLogin = entry.enabled && entry.authState === "needs_login";
     const needsConfig = entry.enabled && entry.authState === "needs_config";
+    const scopeMeta = describeInstalledPluginScope(entry);
 
     return (
       <article
@@ -137,6 +139,19 @@ export function PluginsInstalledGroupView({
             >
               {entry.displayName}
             </button>
+            {!scopeMeta.isMemoryInternal && (
+              <span className="vl-mp-scope-tag" title={scopeMeta.invocationTip}>
+                {scopeMeta.invocationCardBadge}
+              </span>
+            )}
+            {!scopeMeta.isMemoryInternal && scopeMeta.canEnterVeloScope && (
+              <span
+                className="vl-mp-scope-tag"
+                title="具备只读数据源，可在 Velo「视野 -> 添加来源」中一键接入"
+              >
+                可入 Velo 视野
+              </span>
+            )}
             {!entry.enabled && <span className="vl-mp-scope-tag">已停用</span>}
             {needsLogin && <span className="vl-mp-scope-tag is-warn">待登录</span>}
             {needsConfig && <span className="vl-mp-scope-tag is-warn">待配置</span>}

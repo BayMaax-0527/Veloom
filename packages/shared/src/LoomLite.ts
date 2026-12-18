@@ -55,6 +55,56 @@ export interface LiteFactView {
   ownerCorrection?: boolean;
   citations: LiteCitation[];
 }
+export interface LiteTableColumn {
+  key: string;
+  label: string;
+  align?: "left" | "right";
+}
+export interface LiteTableView {
+  id: string;
+  title: string;
+  columns: LiteTableColumn[];
+  rows: Array<Record<string, string | number>>;
+  totalRows?: number;
+  summary?: string;
+  sourceLabel?: string;
+}
+export interface LiteEventProposal {
+  id: string;
+  title: string;
+  startAt: number;
+  endAt: number;
+  location?: string;
+  organizer?: string;
+  attendees?: string[];
+  sourceLabel?: string;
+  conflict?: {
+    title: string;
+    startAt: number;
+    endAt: number;
+    overlapMinutes?: number;
+    suggestedSlot?: { startAt: number; endAt: number; note?: string };
+  };
+}
+export interface LiteArtifactView {
+  id: string;
+  kind: "document" | "mindmap" | "html";
+  title: string;
+  summary?: string;
+  filePath?: string;
+  content?: string;
+  meta?: string;
+  branches?: Array<{ title: string; count?: number }>;
+}
+export interface LiteConfirmProposal {
+  id: string;
+  title: string;
+  subtitle?: string;
+  impacts: Array<{ label: string; value: string }>;
+  confirmLabel?: string;
+  declineLabel?: string;
+  status?: "pending" | "confirmed" | "declined";
+}
 export interface LiteFacets {
   chosenOptionId?: string;
   advice?: {
@@ -65,6 +115,10 @@ export interface LiteFacets {
   };
   filePlans?: LiteFilePlan[];
   replyDrafts?: LiteReplyDraft[];
+  tables?: LiteTableView[];
+  events?: LiteEventProposal[];
+  artifacts?: LiteArtifactView[];
+  confirm?: LiteConfirmProposal;
   memoryInspect?: string[];
   sensitive?: string;
 }

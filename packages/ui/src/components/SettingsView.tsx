@@ -12,19 +12,19 @@ import { SettingsChatAgentSection } from "./SettingsChatAgentSection.js";
 import { SettingsDataStorageSection } from "./SettingsDataStorageSection.js";
 import { SettingsGeneralSection } from "./SettingsGeneralSection.js";
 import { SettingsNotificationsSection } from "./SettingsNotificationsSection.js";
-import { SettingsProvidersSection, type ProvidersSubTab } from "./SettingsProvidersSection.js";
-import { SettingsSecuritySection } from "./SettingsSecuritySection.js";
+import { type ProvidersSubTab, SettingsProvidersSection } from "./SettingsProvidersSection.js";
 import {
   normalizeSettingsSection,
   normalizeSettingsTarget,
   type SettingsDataTab,
   type SettingsSection,
 } from "./SettingsSectionMeta.js";
+import { SettingsSecuritySection } from "./SettingsSecuritySection.js";
 import { useVeloSettings } from "./SettingsVeloControls.js";
 import { SettingsVeloSection } from "./SettingsVeloSection.js";
 
-export { normalizeSettingsSection, normalizeSettingsTarget, type SettingsDataTab, type SettingsSection };
 export type { ProvidersSubTab };
+export { normalizeSettingsSection, normalizeSettingsTarget, type SettingsDataTab, type SettingsSection };
 
 export interface SettingsNavigateOptions {
   repairProfileId?: string;
@@ -119,6 +119,8 @@ export function SettingsView({
         {section === "velo" && (
           <SettingsVeloSection
             velo={velo}
+            loomState={loomState}
+            onRefreshLoom={onRefreshLoom}
             preferences={preferences}
             providers={providers}
             onUpdatePreferences={onUpdatePreferences}

@@ -1,11 +1,19 @@
+import type { LiteDomain, LiteRequest, LiteView, LiteWorkView } from "@veloom/shared/LoomLite";
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { LiteRequest, LiteView, LiteWorkView, LiteDomain } from "@veloom/shared/LoomLite";
-import { useVeloDrafts } from "./UseVeloDrafts.js";
 import { getVeloomClient } from "../services/VeloomClient.js";
 import { formatIpcError } from "./ErrorMessages.js";
+import { useVeloDrafts } from "./UseVeloDrafts.js";
 
-export type AgentFilter = "all" | "owner_todo" | "awaiting_other";
-export type AgentSelection = { workId?: string; cardId?: string; productId?: string; basis?: boolean };
+export type AgentFilter = "all" | "owner_todo" | "deliverables" | "advice" | "awaiting_other";
+export type AgentSelection = {
+  workId?: string;
+  cardId?: string;
+  productId?: string;
+  tableId?: string;
+  eventId?: string;
+  artifactId?: string;
+  basis?: boolean;
+};
 export type AgentController = ReturnType<typeof useProactiveAgent>;
 export function unfinished(work: LiteWorkView) {
   return work.progress !== "done" && work.progress !== "cancelled";
@@ -15,6 +23,7 @@ export function unfinished(work: LiteWorkView) {
 export function useProactiveAgent(active: boolean, refreshSignal: number, projectId?: string | null) {
   const [view, setView] = useState<LiteView>();
   const [pending, setPending] = useState<LiteRequest["op"]>();
+  const [pendingChat, setPendingChat] = useState<{ text: string; domain: LiteDomain; createdAt: number }>();
   const [error, setError] = useState("");
   const [filter, setFilter] = useState<AgentFilter>("all");
   const [selection, select] = useState<AgentSelection>();
@@ -47,6 +56,7 @@ export function useProactiveAgent(active: boolean, refreshSignal: number, projec
     visible.current = active;
     if (!active) {
       setView(undefined);
+      setPendingChat(undefined);
       select(undefined);
       setBrief(undefined);
       return;
@@ -66,6 +76,13 @@ export function useProactiveAgent(active: boolean, refreshSignal: number, projec
       writing.current = true;
       const token = ++generation.current;
       setPending(request.op);
+      if (request.op === "chat") {
+        setPendingChat({
+          text: request.text,
+          domain: request.domain ?? "work",
+          createdAt: Date.now(),
+        });
+      }
       setError("");
       try {
         const next = await getVeloomClient().loom2.core.lite(request);
@@ -79,6 +96,7 @@ export function useProactiveAgent(active: boolean, refreshSignal: number, projec
       } finally {
         writing.current = false;
         setPending(undefined);
+        if (request.op === "chat") setPendingChat(undefined);
       }
     },
     [refresh, limit]
@@ -107,7 +125,6 @@ export function useProactiveAgent(active: boolean, refreshSignal: number, projec
     (target?: AgentSelection) => {
       setBrief(undefined);
       if (target) {
-        setFilter("all");
         setMode("chat");
       }
       select(target);
@@ -118,6 +135,7 @@ export function useProactiveAgent(active: boolean, refreshSignal: number, projec
   return {
     view,
     pending,
+    pendingChat,
     error,
     setError,
     filter,

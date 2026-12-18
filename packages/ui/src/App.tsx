@@ -1,17 +1,17 @@
 import { useEffect } from "react";
-import { ErrorBoundary } from "./components/ErrorBoundary.js";
-import { FloatingToastViewport } from "./components/FloatingToast.js";
-import { AppUnifiedSidebar } from "./app/AppUnifiedSidebar.js";
 import { AppChatMainStage, renderAppComposer, renderAppTimeline } from "./app/AppComposerAndChat.js";
 import { AppModalsHost } from "./app/AppModalsHost.js";
 import { AppQuickChat } from "./app/AppQuickChat.js";
 import { AppRightPaneHost } from "./app/AppRightPaneHost.js";
 import { AppTitlebar } from "./app/AppTitlebar.js";
-import { normalizeSettingsTarget } from "./components/SettingsSectionMeta.js";
-import { LOOM_OVERVIEW_PATH, buildProjectReference } from "./app/AppTypes.js";
+import { buildProjectReference, LOOM_OVERVIEW_PATH } from "./app/AppTypes.js";
+import { AppUnifiedSidebar } from "./app/AppUnifiedSidebar.js";
 import { AppPluginsPage, ProactiveAgentView, SchedulesView, SpaceView } from "./app/LazyAppViews.js";
-import { MatterCorrectionProvider } from "./components/MatterCorrection.js";
 import { useAppState } from "./app/UseAppState.js";
+import { ErrorBoundary } from "./components/ErrorBoundary.js";
+import { FloatingToastViewport } from "./components/FloatingToast.js";
+import { MatterCorrectionProvider } from "./components/MatterCorrection.js";
+import { normalizeSettingsTarget } from "./components/SettingsSectionMeta.js";
 
 type NavTab = "chat" | "todo" | "space" | "loom" | "schedules" | "plugins";
 
@@ -73,7 +73,6 @@ export function App() {
     showRightPane,
     setShowRightPane,
     settingsOpen,
-    setSettingsOpen,
     handleOpenLocalFile,
     shellStyle,
   } = app;
@@ -338,6 +337,8 @@ export function App() {
                 onRefresh={loom.refreshLoom2State}
                 onRun={loom.handleRunLoom2FastCycle}
                 scopeRequest={app.scopeRequest}
+                installedPlugins={ext.installedPluginEntries}
+                onOpenPluginDetail={(itemKey) => void nav.openPluginView({ kind: "detail", itemKey })}
                 onSettings={(tab) => {
                   if (tab === "plugins") void nav.openPluginHome();
                   else if (tab === "models") app.openSettings("velo");

@@ -6,21 +6,24 @@ import type {
   PromptAttachment,
   SearchLocation,
 } from "../../../shared/src/Types.js";
+import type { AgentController } from "../app/UseProactiveAgent.js";
 import type { DocumentAiStatus } from "./DocumentAiStatusCapsule.js";
 import { DocumentPreviewTab } from "./DocumentPreviewTab.js";
 import { ErrorBoundary } from "./ErrorBoundary.js";
 import { RightTerminalTab } from "./LazyDocumentEditors.js";
+import type { LoomCatalog, OpenLoomItem } from "./LoomCatalog.js";
 import type { MarkdownEditorMode } from "./MarkdownEditor.js";
 import { RightBrowserTab } from "./RightBrowserTab.js";
 import { RightChangesTab } from "./RightChangesTab.js";
 import { RightContentCatalog } from "./RightContentCatalog.js";
-import type { LoomCatalog, OpenLoomItem } from "./LoomCatalog.js";
 import { ArtifactPreviewTab, LoomNoteRightTab } from "./RightWorkbenchArtifacts.js";
 import { RightWorkbenchGuide } from "./RightWorkbenchGuide.js";
 import { buildFileEntryFromPath, type RightTabItem } from "./RightWorkbenchTypes.js";
+import { VeloMattersPanel } from "./VeloMattersPanel.js";
 import { WorkspaceFileTree } from "./WorkspaceFileTree.js";
 
 interface RightWorkbenchTabBodyProps {
+  veloAgent?: { agent: AgentController; refreshSignal: number };
   hidden?: boolean;
   tabs: RightTabItem[];
   activeTabId: string;
@@ -77,6 +80,7 @@ interface RightWorkbenchTabBodyProps {
 }
 
 export function RightWorkbenchTabBody({
+  veloAgent,
   hidden,
   tabs,
   activeTabId,
@@ -127,6 +131,22 @@ export function RightWorkbenchTabBody({
         const isTabActive = visible && activeTabId === tab.id;
 
         if (tab.kind === "guide") {
+          if (veloAgent) {
+            return (
+              <VeloMattersPanel
+                key={tab.id}
+                agent={veloAgent.agent}
+                refreshSignal={veloAgent.refreshSignal}
+                active={activeTabId === tab.id}
+                pendingDraftsCount={pendingDrafts.length}
+                onOpenFiles={() => onOpenFiles()}
+                onOpenCatalog={() => onOpenCatalog()}
+                onOpenChanges={() => onOpenChanges(pendingDrafts.length > 0 ? "drafts" : "git")}
+                onOpenTerminal={() => onOpenTerminal()}
+                onOpenGlobalSearch={onOpenGlobalSearch ? () => onOpenGlobalSearch() : undefined}
+              />
+            );
+          }
           return (
             <RightWorkbenchGuide
               key={tab.id}

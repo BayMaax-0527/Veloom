@@ -270,6 +270,10 @@ export function InlineWorkEditor({
           onChange={(e) => setText(e.target.value)}
         />
       </label>
+      <label className={styles.fieldLabel} htmlFor="agent-date">
+        截止时间（可选）
+        <Input id="agent-date" type="datetime-local" value={when} onChange={(e) => setWhen(e.target.value)} />
+      </label>
       <div className={styles.presetRow} role="group" aria-label="快捷截止时间">
         <DuePresetButtons disabled={saving} onSelect={(at) => setWhen(localInput(at))} />
         {when && (
@@ -278,10 +282,6 @@ export function InlineWorkEditor({
           </button>
         )}
       </div>
-      <label className={styles.fieldLabel} htmlFor="agent-date">
-        截止时间（可选）
-        <Input id="agent-date" type="datetime-local" value={when} onChange={(e) => setWhen(e.target.value)} />
-      </label>
       <div className={styles.controls}>
         <Button size="sm" onClick={close} disabled={saving}>
           取消

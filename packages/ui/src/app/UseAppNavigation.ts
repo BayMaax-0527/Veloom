@@ -1,11 +1,10 @@
-import { movedPath, movedRelative, useProjectPathChange } from "./ProjectPathChanges.js";
 import type React from "react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type {
   MessageRecord,
   ProjectRecord,
-  SearchLocation,
   PromptAttachment,
+  SearchLocation,
 } from "../../../shared/src/Types.js";
 import { flushAllAutoSaves } from "../components/AutoSaveRegistry.js";
 import { saveRightPane } from "../components/LoomEditorSaves.js";
@@ -18,17 +17,18 @@ import type { SpaceCategory } from "../components/SpaceView.js";
 import type { TodoSidebarCategory } from "../components/TodoReviewHubView.js";
 import type { MarketplaceCatalog } from "../MarketplaceCatalog.js";
 import { COLLAPSE_WIDTH, workspaceColumns } from "../WorkspaceLayout.js";
-import { loadPersistedLayout, savePersistedLayout } from "./WorkspaceSessionStorage.js";
 import {
-  DEFAULT_SPACE_CATEGORY_COUNTS,
+  type AppNavTab,
   addReference,
   buildProjectReference,
-  type AppNavTab,
+  DEFAULT_SPACE_CATEGORY_COUNTS,
   type InlineAiTaskState,
   type PageVisit,
   type QuickSourceItem,
   type SpaceLocation,
 } from "./AppTypes.js";
+import { movedPath, movedRelative, useProjectPathChange } from "./ProjectPathChanges.js";
+import { loadPersistedLayout, savePersistedLayout } from "./WorkspaceSessionStorage.js";
 
 export interface UseAppNavigationParams {
   agent?: Pick<import("./UseProactiveAgent.js").AgentController, "selection" | "focus" | "setFilter">;
@@ -411,6 +411,7 @@ export function useAppNavigation(params: UseAppNavigationParams) {
       tab = "loom";
       params.agent.setFilter("owner_todo");
       params.agent.focus();
+      setShowRightPane(true);
     }
     if (tab === displayedTab.current) return true;
     recordVisit();
