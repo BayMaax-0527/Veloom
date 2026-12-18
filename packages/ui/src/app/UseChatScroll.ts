@@ -96,14 +96,22 @@ export function useChatScroll(params: {
     if (navTab !== "chat") return;
     const el = chatScrollRef.current;
     if (!el || typeof ResizeObserver === "undefined") return;
+    let rafId = 0;
     const observer = new ResizeObserver(() => {
-      if (!stickToBottomRef.current || messageTarget?.sessionId === activeSessionId) return;
-      if (document.activeElement?.closest(".elicit-card")) return;
-      el.scrollTop = el.scrollHeight;
+      if (rafId) return;
+      rafId = requestAnimationFrame(() => {
+        rafId = 0;
+        if (!stickToBottomRef.current || messageTarget?.sessionId === activeSessionId) return;
+        if (document.activeElement?.closest(".elicit-card")) return;
+        el.scrollTop = el.scrollHeight;
+      });
     });
     observer.observe(el);
     if (el.firstElementChild) observer.observe(el.firstElementChild);
-    return () => observer.disconnect();
+    return () => {
+      if (rafId) cancelAnimationFrame(rafId);
+      observer.disconnect();
+    };
   }, [navTab, activeSessionId, messageTarget?.sessionId]);
 
   function handleChatScroll() {

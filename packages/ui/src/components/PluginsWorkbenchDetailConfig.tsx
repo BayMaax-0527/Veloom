@@ -687,6 +687,43 @@ export function PluginsWorkbenchDetailConfig({
                   </div>
                 )}
                 <div className="vl-detail-config-actions">
+                  {entry.marketplaceItem?.installSpec.kind === "cli_connector" &&
+                    authProbe?.state === "needs_config" && (
+                      <button
+                        type="button"
+                        className="vl-mp-primary-btn"
+                        disabled={busyKeys.has("reinstall-cli")}
+                        onClick={() =>
+                          void runAction("reinstall-cli", async () => {
+                            showNotice(`正在自动获取并安装「${entry.displayName}」官方程序，请稍候…`);
+                            const res = await window.veloom.extensions.installMarketplaceItem(
+                              entry.marketplaceItem!
+                            );
+                            if (!res.ok) {
+                              showNotice(res.error || "自动安装失败", "error");
+                              return;
+                            }
+                            await onReloadExtensions();
+                            if (res.authProbe?.state === "ready") {
+                              recheckWithSavedConfig(entry.key);
+                              showNotice(`「${entry.displayName}」已完成安装并就绪。`);
+                            } else {
+                              showNotice(
+                                res.authProbe?.detail || "未检测到本机程序，请查看下方官方安装说明。",
+                                "error"
+                              );
+                            }
+                          })
+                        }
+                      >
+                        {busyKeys.has("reinstall-cli") ? (
+                          <Loader2 size={13} className="spin" />
+                        ) : (
+                          <RefreshCw size={13} />
+                        )}
+                        <span>{busyKeys.has("reinstall-cli") ? "正在下载并安装…" : "自动安装官方程序"}</span>
+                      </button>
+                    )}
                   <button
                     type="button"
                     className="vl-mp-secondary-btn"

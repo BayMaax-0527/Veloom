@@ -9,6 +9,9 @@ import JSZip from "jszip";
 import {
   getCliPluginSearchDirs,
   LIBREOFFICE_PLUGIN_ID,
+  parseLatestLibreOfficeVersion,
+  parseLibreOfficeSha256File,
+  resolveLatestLibreOfficeMacRelease,
   syncLibreOfficePluginPreference,
 } from "../apps/desktop/src/LibreOfficeRuntime.js";
 import { readPptxSlides, resetSofficeBinaryCache } from "../apps/desktop/src/OfficePreview.js";
@@ -518,4 +521,29 @@ test("LibreOffice Marketplace plugin installs cleanly from official template wit
   assert.ok(searchDirs.length > 1);
   syncLibreOfficePluginPreference(manifest);
   resetSofficeBinaryCache();
+
+  // Official Document Foundation stable version + SHA-256 resolver
+  assert.equal(
+    parseLatestLibreOfficeVersion(
+      '<a href="25.8.7/">25.8.7/</a><a href="26.2.7/">26.2.7/</a><a href="26.8.3/">26.8.3/</a>'
+    ),
+    "26.8.3"
+  );
+  assert.equal(
+    parseLibreOfficeSha256File(
+      "66524a2350123ab7dfd48c76be86f3e8e371fb2e2acb606cd0e734e9aa455454  LibreOffice_26.8.3_MacOS_aarch64.dmg\n"
+    ),
+    "66524a2350123ab7dfd48c76be86f3e8e371fb2e2acb606cd0e734e9aa455454"
+  );
+  const mockFetch = (async () =>
+    new Response('<a href="26.2.7/">26.2.7/</a><a href="26.8.3/">26.8.3/</a>', {
+      status: 200,
+    })) as unknown as typeof fetch;
+  const resolved = await resolveLatestLibreOfficeMacRelease(mockFetch, "arm64");
+  assert.equal(resolved.version, "26.8.3");
+  assert.equal(
+    resolved.dmgUrl,
+    "https://download.documentfoundation.org/libreoffice/stable/26.8.3/mac/aarch64/LibreOffice_26.8.3_MacOS_aarch64.dmg"
+  );
+  assert.equal(resolved.sha256Url, `${resolved.dmgUrl}.sha256`);
 });

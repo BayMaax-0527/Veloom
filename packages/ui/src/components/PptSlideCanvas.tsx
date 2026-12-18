@@ -75,12 +75,21 @@ export function PptSlideCanvas({
     };
     sync();
     if (typeof ResizeObserver === "undefined") return;
+    let rafId = 0;
     const observer = new ResizeObserver((entries) => {
       const w = entries[0]?.contentRect.width ?? el.getBoundingClientRect().width;
-      if (w > 0) setMeasuredWidth(w);
+      if (w <= 0) return;
+      if (rafId) cancelAnimationFrame(rafId);
+      rafId = requestAnimationFrame(() => {
+        rafId = 0;
+        setMeasuredWidth(w);
+      });
     });
     observer.observe(el);
-    return () => observer.disconnect();
+    return () => {
+      if (rafId) cancelAnimationFrame(rafId);
+      observer.disconnect();
+    };
   }, []);
 
   const scale = measuredWidth > 0 ? measuredWidth / baseW : 0.5;
