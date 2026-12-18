@@ -1,0 +1,260 @@
+import { projectCanvasFile } from "@veloom/shared/CanvasState.js";
+import { resolveProjectPath } from "@veloom/shared/ProjectFiles.js";
+import type { ContentBlock } from "@agentclientprotocol/sdk";
+import type {
+  ApiChatTurnMessage,
+  ApiTurnCallbacks,
+  ApiToolDefinition,
+  ApiToolExecResult,
+} from "@veloom/acp-gateway";
+import { runApiTurn } from "@veloom/acp-gateway";
+import type {
+  ApiProviderProfile,
+  PromptAttachment,
+  ProjectRecord,
+  SessionRecord,
+  MessageRecord,
+} from "@veloom/shared/Types.js";
+import type { LoomToolCall } from "@veloom/shared/LoomTools";
+import { writeStateJson } from "@veloom/shared/StateFiles.js";
+import type { DocumentScope } from "@veloom/shared/DocumentReader.js";
+import type { ChatMatterReferences } from "./ChatMatterReferences.js";
+import { createTurnScreenshotBudget } from "./CliToolMediaStore.js";
+import { requestDirectPermission } from "./DirectPermission.js";
+import {
+  electronFetch,
+  emitStage,
+  markAppWritten,
+  syncNewDraftsFromDisk,
+  type MainRuntime,
+  type LiveSessionEntry,
+} from "./MainRuntime.js";
+import {
+  buildConversationHandoff,
+  buildPromptBlocks,
+  promptImages,
+  promptMaterials,
+  promptText,
+} from "./MainPromptBuilder.js";
+import { loadSkillContext } from "./SkillContext.js";
+import { buildApiWorkspaceToolset } from "./WorkspaceTools.js";
+import { promptNative } from "./NativeMaterials.js";
+import { relative } from "node:path";
+
+type Workspace = Pick<ProjectRecord, "id" | "name" | "path">;
+export type TurnModel = Pick<SessionRecord, "providerId" | "modelId" | "thoughtLevel" | "modeId">;
+type TurnInput = {
+  rt: MainRuntime;
+  sessionId: string;
+  project: Workspace;
+  trimmed: string;
+  signal: AbortSignal;
+  sessionAuthorizedPaths: Set<string>;
+  documentScopes: ReadonlyMap<string, DocumentScope>;
+};
+
+export async function openDirectWorkspace({
+  rt,
+  sessionId,
+  project,
+  trimmed,
+  signal,
+  sessionAuthorizedPaths,
+  documentScopes,
+  loom,
+  managed,
+  verify,
+  turnWrittenFiles,
+}: TurnInput & {
+  verify?: () => Promise<void>;
+  managed?: boolean;
+  loom?: LoomToolCall;
+  turnWrittenFiles: string[];
+}) {
+  const systemParts: string[] = [];
+  const skillContext = await loadSkillContext(rt.configStore, project.path, trimmed, {
+    allowCommands: true,
+  });
+  const permissionPolicy = await rt.configStore.getPermissionPolicy();
+  const toolset = await buildApiWorkspaceToolset({
+    mcpFetch: electronFetch,
+    mcpSignal: rt.extensionConnections.signal,
+    projectRoot: project.path,
+    projectName: project.name,
+    loom,
+    documentScopes,
+    authorizedLocalPaths: sessionAuthorizedPaths,
+    dataDir: rt.dataDir,
+    canvasFile: projectCanvasFile(rt.canvasRuntimeDir, project.path),
+    draftsDir: rt.draftsDir,
+    permissionPolicy,
+    runtimeEnv: rt.cachedPreferences.runtimeEnv,
+    authorize: async (permission, connectorSignal) => {
+      const granted =
+        managed &&
+        permission.kind === "edit" &&
+        (permission.permKey.startsWith('["office_generate",') || permission.permKey.startsWith("edit::"))
+          ? true
+          : await requestDirectPermission(rt, sessionId, permission, connectorSignal);
+      if (granted) await verify?.();
+      return granted;
+    },
+    skills: skillContext.skills,
+    listMcpServers: () => rt.configStore.listMcpServersWithAuth(),
+    onDraft: () => syncNewDraftsFromDisk(rt),
+    onWrite: (writtenPath) => {
+      markAppWritten(rt, writtenPath);
+      rt.loomCore?.workspaceSaved?.(writtenPath);
+      turnWrittenFiles.push(relative(project.path, writtenPath));
+    },
+    signal,
+  });
+
+  systemParts.push(
+    `你是 Veloom 本地工作台中的 AI 助手。当前项目名称：${project.name}，项目根目录：${project.path}。`,
+    "请尽量直接给出结构清晰的 Markdown 回复；需要读取 PDF/Word/Excel/PPT 或分页续读长文件（含用户附加的本地文件）时调用 veloom_read_document 或 read_project_file；需要检索、局部修改项目文件、读取公开网页或运行命令时可调用 search_project_files、edit_project_file、web_fetch、veloom_run_command 及外部 MCP 工具；修改用户正在查看的文档时优先调用 veloom_propose_edit 提交可对比采纳的草稿，修改思维导图 (.vmap) 时优先调用 veloom_propose_mindmap_edit 提交可逐项勾选的修订；需要新建正式 Word/Excel/PPT 成品时调用 veloom_generate_docx / veloom_generate_xlsx / veloom_generate_pptx，需要在保留原格式的前提下修改现有 Excel (.xlsx) 或 Word (.docx) 文件时优先调用 veloom_edit_xlsx / veloom_edit_docx。"
+  );
+  const customInstructions = rt.cachedPreferences.agent?.customInstructions?.trim();
+  if (customInstructions) {
+    systemParts.push(`<veloom_user_instructions>\n${customInstructions}\n</veloom_user_instructions>`);
+  }
+  if (skillContext.prompt) systemParts.push(skillContext.prompt);
+
+  return { toolset, systemParts };
+}
+
+export function apiPrompt(blocks: ContentBlock[]): ApiChatTurnMessage {
+  const images = promptImages(blocks);
+  return {
+    role: "user",
+    content: promptText(blocks),
+    images: images.length ? images : undefined,
+    materials: promptMaterials(blocks),
+  };
+}
+
+export function executeDirect(
+  rt: MainRuntime,
+  model: TurnModel,
+  profile: ApiProviderProfile,
+  params: {
+    systemPrompt: string;
+    messages: ApiChatTurnMessage[];
+    tools?: ApiToolDefinition[];
+    executeTool?: (name: string, args: Record<string, unknown>) => Promise<ApiToolExecResult>;
+    signal: AbortSignal;
+    callbacks: ApiTurnCallbacks;
+    fetchImpl?: typeof fetch;
+    brief?: boolean;
+  }
+) {
+  const { brief, ...options } = params;
+  return runApiTurn({
+    profile,
+    modelId: model.modelId,
+    thoughtLevel: model.thoughtLevel,
+    toolDispatchBudget: brief ? 0 : (rt.cachedPreferences.agent?.maxToolRounds ?? 12),
+    breaker: rt.llmCircuitBreaker,
+    fetchImpl: electronFetch,
+    ...options,
+  });
+}
+
+export async function executeNative({
+  rt,
+  sessionId,
+  project,
+  trimmed,
+  signal,
+  sessionAuthorizedPaths,
+  documentScopes,
+  entry,
+  safeAttachments,
+  matters,
+  prior,
+  verifyAcp,
+  onMaterialProgress,
+  instructions,
+}: TurnInput & {
+  entry: LiveSessionEntry;
+  safeAttachments: PromptAttachment[];
+  prior: MessageRecord[];
+  matters?: ChatMatterReferences;
+  verifyAcp?: () => void | Promise<void>;
+  onMaterialProgress?: import("@veloom/acp-gateway").ApiTurnCallbacks["onMaterialProgress"];
+  instructions?: string;
+}) {
+  entry.inTurn = false;
+  entry.currentBlocks = [];
+  entry.turnWrittenFiles.clear();
+  entry.mediaWorkQueue = Promise.resolve();
+  entry.turnScreenshotBudget = createTurnScreenshotBudget();
+  entry.lastStageKey = null;
+  entry.lastTurnUsage = null;
+  emitStage(rt, sessionId, entry, "waiting_response", "等待模型响应…");
+
+  const commandName = /^\/([^\s/]+)/u.exec(trimmed)?.[1].toLowerCase();
+  const nativeCommand = Boolean(commandName && entry.nativeCommands.has(commandName));
+  entry.loomInjected = true;
+
+  let handoff: string | null = null;
+  if (!nativeCommand && !entry.handoffInjected) {
+    handoff = buildConversationHandoff(prior);
+    entry.handoffInjected = true;
+  }
+
+  const skillContext = nativeCommand
+    ? null
+    : await loadSkillContext(rt.configStore, project.path, trimmed, { allowCommands: true, native: true });
+  const customInstructions = rt.cachedPreferences.agent?.customInstructions?.trim();
+  const customPrefix =
+    !nativeCommand && customInstructions && !entry.customInstructionsInjected
+      ? `<veloom_user_instructions>\n${customInstructions}\n</veloom_user_instructions>`
+      : "";
+  if (customPrefix) {
+    entry.customInstructionsInjected = true;
+  }
+  const injectedLead = [customPrefix, skillContext?.prompt ?? ""].filter(Boolean).join("\n\n");
+  const contentBlocks = await buildPromptBlocks(rt, {
+    text: trimmed,
+    assertInsideProject: instructions ? (path, root) => resolveProjectPath(root, path) : undefined,
+    attachments: safeAttachments,
+    matters,
+    projectRoot: project.path,
+    projectId: project.id,
+    model: entry.configState?.currentModelId ?? undefined,
+    loomInjection: [instructions, injectedLead].filter(Boolean).join("\n\n"),
+    signal,
+    authorizedLocalPaths: sessionAuthorizedPaths,
+    handoff,
+  });
+
+  const file = entry.authorizationFile;
+  if (file)
+    await writeStateJson(file, {
+      paths: [...sessionAuthorizedPaths],
+      scopes: Object.fromEntries(documentScopes),
+    });
+  try {
+    const result = await promptNative(
+      rt,
+      sessionId,
+      entry,
+      contentBlocks,
+      signal,
+      async () => {
+        if (matters) await matters.assertCurrent();
+        await verifyAcp?.();
+        entry.inTurn = true;
+      },
+      onMaterialProgress
+    );
+    await entry.mediaWorkQueue.catch(() => {});
+    await syncNewDraftsFromDisk(rt);
+
+    return result;
+  } finally {
+    entry.inTurn = false;
+    if (file) await writeStateJson(file, { paths: [], scopes: {} }).catch(() => entry.client.close());
+  }
+}

@@ -1,4 +1,4 @@
-import type { LiteDomain, LiteRequest } from "@veloom/shared/LoomLite";
+import type { LiteDomain, LiteExecution, LiteRequest } from "@veloom/shared/LoomLite";
 import type { VeloomApi } from "@veloom/shared/Types";
 import { ArrowUpRight, Pin, PinOff, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
@@ -21,6 +21,7 @@ export function VeloDialog() {
   const { veloPopup, quickInbox } = useVeloomClient();
   const [context, setContext] = useState<Awaited<ReturnType<Popup["context"]>>>();
   const [reply, setReply] = useState<PopupReply>();
+  const [execution, setExecution] = useState<LiteExecution>();
   const [question, setQuestion] = useState("");
   const [error, setError] = useState("");
   const [pinned, setPinned] = useState(false);
@@ -33,8 +34,48 @@ export function VeloDialog() {
   const cancelSpeechRef = useRef<(() => void) | null>(null);
   const loadSeqRef = useRef(0);
   const visit = useRef(0);
+  const resumed = useRef<string | undefined>(undefined);
   const todoRequest = useRef<{ key: string; id: string } | null>(null);
   const answer = useRef<HTMLDivElement>(null);
+  const requestId = execution?.requestId;
+  // The popup has no access to the journal. Reconnect only to its own active request.
+  useEffect(() => {
+    if (!requestId) return;
+    let disposed = false;
+    let timer: number | undefined;
+    async function observe() {
+      if (disposed) return;
+      try {
+        if (!document.hidden && visible.current) {
+          const ctx = await veloPopup.context();
+          if (disposed) return;
+          const next = ctx.executions?.find(
+            (item) => item.origin === "popup" && item.requestId === requestId
+          );
+          setExecution((previous) =>
+            !previous || previous.requestId !== requestId || (next && next.sequence < previous.sequence)
+              ? previous
+              : next
+          );
+        }
+      } catch {
+        // A temporary disconnect need not end the pending chat.
+      }
+      if (!disposed) timer = window.setTimeout(observe, 750);
+    }
+    timer = window.setTimeout(observe, 350);
+    return () => {
+      disposed = true;
+      window.clearTimeout(timer);
+    };
+  }, [requestId, veloPopup]);
+  async function stop(id: string) {
+    try {
+      await veloPopup.stop(id);
+    } catch (error) {
+      setError(formatIpcError(error, "停止失败，请重试。"));
+    }
+  }
 
   useEffect(() => {
     let active = true;
@@ -58,6 +99,16 @@ export function VeloDialog() {
           );
         }
         setContext(ctx);
+        const running = ctx.executions?.find((item) => item.origin === "popup");
+        resumed.current = running?.requestId;
+        setExecution((previous) =>
+          previous &&
+          running &&
+          previous.requestId === running.requestId &&
+          previous.sequence > running.sequence
+            ? previous
+            : running
+        );
         const nextPinned = Boolean(ctx.pinned);
         pinnedRef.current = nextPinned;
         setPinned(nextPinned);
@@ -69,8 +120,10 @@ export function VeloDialog() {
     }
     function clear() {
       visible.current = false;
+      loadSeqRef.current++;
+      resumed.current = undefined;
       visit.current++;
-      setPending(undefined);
+      setExecution(undefined);
       setQuestion("");
       setReply(undefined);
       setError("");
@@ -137,7 +190,7 @@ export function VeloDialog() {
   }
   const agent = {
     ...drafts,
-    pending,
+    pending: pending ?? (execution ? ("chat" as const) : undefined),
     setError,
     create: async (title: string, domain: LiteDomain, paths: string[]) => {
       if (pending) return false;
@@ -173,27 +226,39 @@ export function VeloDialog() {
         if (visible.current && visit.current === origin) setError(formatIpcError(e, "新建待办未完成"));
         return false;
       } finally {
-        if (visit.current === origin) setPending(undefined);
+        setPending(undefined);
       }
     },
     run: async (request: LiteRequest) => {
-      if (request.op !== "chat" || pending) return false;
+      if (request.op !== "chat" || pending || execution) return false;
+      const { op: _, text, domain, ...options } = request;
+      const id = options.requestId ?? crypto.randomUUID();
+      setExecution({
+        requestId: id,
+        sequence: 0,
+        label: "正在提交请求",
+        origin: "popup",
+        startedAt: Date.now(),
+      });
       const origin = visit.current;
       setQuestion(request.text);
       setPending("chat");
       setReply(undefined);
       try {
-        const result = await veloPopup.chat(request.text, request.domain ?? "work");
-        if (visible.current && visit.current === origin) {
+        const result = await veloPopup.chat(text, domain ?? "work", { ...options, requestId: id });
+        if (visible.current && (visit.current === origin || resumed.current === id)) {
           setReply(result);
           requestAnimationFrame(() => answer.current?.scrollTo({ top: 0 }));
         }
         return true;
       } catch (e) {
-        if (visible.current && visit.current === origin) setError(formatIpcError(e, "对话未完成"));
+        if (visible.current && (visit.current === origin || resumed.current === id))
+          setError(formatIpcError(e, "对话未完成"));
         return false;
       } finally {
-        if (visit.current === origin) setPending(undefined);
+        if (resumed.current === id) resumed.current = undefined;
+        setExecution((previous) => (previous?.requestId === id ? undefined : previous));
+        setPending(undefined);
       }
     },
   };
@@ -205,13 +270,12 @@ export function VeloDialog() {
       onDragOver={(e) => e.preventDefault()}
       onDrop={(e) => {
         e.preventDefault();
-        if (!pending)
-          attachFiles(
-            agent,
-            quickInbox.getDroppedFilePaths(Array.from(e.dataTransfer.files)),
-            !!context?.enabled,
-            context?.domain ?? "work"
-          );
+        if (agent.pending) return;
+        const files = Array.from(e.dataTransfer.files);
+        const paths = quickInbox.getDroppedFilePaths(files);
+        if (!paths.length || paths.length !== files.length)
+          return setError("部分文件无法识别，请重新拖入或通过按钮选择。");
+        attachFiles(agent, paths, !!context?.enabled, context?.domain ?? "work");
       }}
     >
       <div className={styles.dialog} role="dialog" aria-label="Loomi 对话小窗">
@@ -219,8 +283,8 @@ export function VeloDialog() {
           <VeloAvatar
             appearance={context?.appearance}
             size={28}
-            state={pending ? "thinking" : "idle"}
-            animated={!!pending}
+            state={agent.pending ? "thinking" : "idle"}
+            animated={!!agent.pending}
           />
           <b className={styles.brand}>Loomi</b>
           {context && !context.enabled && (
@@ -256,17 +320,37 @@ export function VeloDialog() {
             </button>
           </div>
         </header>
-        {(reply || pending || error) && (
+        {(reply || agent.pending || error) && (
           <div ref={answer} className={styles.reply} role="status">
-            {question && <div className={styles.question}>{question}</div>}
-            {pending &&
+            {question && (
+              <div className={common.user} aria-label="你的消息">
+                <div className={common.bubble}>{question}</div>
+              </div>
+            )}
+            {agent.pending &&
               (pending === "create" ? (
                 "正在保存待办…"
               ) : (
-                <VeloThinkingBubble appearance={context?.appearance} />
+                <VeloThinkingBubble
+                  appearance={context?.appearance}
+                  activityLabel={execution?.label || "正在等待回复"}
+                  onStop={requestId ? () => stop(requestId) : undefined}
+                />
               ))}
+            {execution?.waitingForInput && (
+              <button type="button" className={styles.jump} onClick={() => void open({})}>
+                在主窗口填写
+                <ArrowUpRight size={13} />
+              </button>
+            )}
             {reply?.risk && <span className={common.warning}>可能含敏感信息。{reply.risk}</span>}
-            {reply && <MarkdownView passive content={reply.text} />}
+            {reply?.text && (
+              <div className={common.turn} aria-label="Loomi 回复">
+                <div className={common.bubble}>
+                  <MarkdownView passive content={reply.text} />
+                </div>
+              </div>
+            )}
             {reply?.target && (
               <div className={styles.jumpRow}>
                 <button
@@ -299,7 +383,7 @@ export function VeloDialog() {
             agent={agent}
             enabled={context.enabled}
             readsRecords={context.readsRecords}
-            onScope={() => void open({ openScope: true })}
+            models={context.models}
             unavailable={context.unavailable}
             defaultDomain={context.domain}
             enterKeyMode={context.enterKeyMode}

@@ -427,10 +427,13 @@ describe("Loomi 统一对话卡片体系与右侧栏审查器", () => {
     try {
       const log = within(await screen.findByRole("log"));
 
-      // Confirm card decline triggers op: dismiss; verify impact row renders
+      // Opening an impact preview grants no permission and leaves sibling products intact.
       expect(log.getByText("3 份过期草稿")).toBeTruthy();
-      fireEvent.click(log.getByRole("button", { name: "暂不归档" }));
-      await waitFor(() => expect(lite).toHaveBeenCalledWith({ op: "dismiss", cardId: "c-rich" }));
+      expect(log.queryByRole("button", { name: "暂不归档" })).toBeNull();
+      expect(log.queryByRole("button", { name: "确认归档" })).toBeNull();
+      fireEvent.click(log.getByRole("button", { name: "查看影响与审阅" }));
+      expect(log.queryByText("已确认")).toBeNull();
+      expect(lite).not.toHaveBeenCalledWith({ op: "dismiss", cardId: "c-rich" });
 
       // Table card copies Markdown & opens TableInspector with live filter
       fireEvent.click(log.getByRole("button", { name: "复制表格" }));

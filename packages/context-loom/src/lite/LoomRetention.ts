@@ -71,7 +71,19 @@ function snapshotRow(table: Table, row: RecordRow) {
     row.next_steps_json = JSON.stringify({ paths, sensitive });
     row.next_check_at = null;
   }
-  if (table === "agent_turns") row.unread = 0;
+  if (table === "agent_turns") {
+    row.unread = 0;
+    if (row.execution_json) {
+      const { requestId, attachments, replyId, fingerprint, status } = JSON.parse(String(row.execution_json));
+      row.execution_json = JSON.stringify({
+        requestId,
+        attachments,
+        replyId,
+        fingerprint,
+        status: status === "running" ? "interrupted" : status,
+      });
+    }
+  }
   if (table === "work_cards") {
     if (row.card_state === "prepared" || row.card_state === "open") row.card_state = "superseded";
     for (const field of ["facets_json", "initial_snap_json"]) {

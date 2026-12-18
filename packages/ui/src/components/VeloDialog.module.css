@@ -75,16 +75,8 @@
     overflow-wrap: anywhere;
     user-select: text;
   }
-  .question {
-    padding: 4px 10px;
-    border-radius: var(--vl-radius-sm);
-    background: var(--vl-subtle);
-    color: var(--vl-ink-2);
-    font-size: var(--vl-text-xs);
-    white-space: nowrap;
-    text-overflow: ellipsis;
-    overflow: hidden;
-    margin-bottom: 8px;
+  .reply > * + * {
+    margin-top: 12px;
   }
   .jumpRow {
     display: flex;

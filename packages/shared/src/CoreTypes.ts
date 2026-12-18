@@ -290,6 +290,8 @@ export type TurnStage =
   | "compacting";
 
 export interface PromptAttachment {
+  /** Host-observed source version for replay. Never grants access to a file or branch. */
+  documentRef?: { sourceId: string; revision: string; imageRevisions?: Record<string, string> };
   /** Opaque identity of a project file selected in an unsent draft. Never grants read access. */
   fileIdentity?: string;
   /** A selected numbered briefing remains bound to this matter's version and original position. */

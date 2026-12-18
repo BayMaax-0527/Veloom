@@ -1,26 +1,35 @@
-import { execFile } from "node:child_process";
-import { readFile, realpath, stat } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { promisify } from "node:util";
-import ExcelJS from "exceljs";
-import mammoth from "mammoth";
-import { parseMindMapJson, serializeMindMapToPlaybook } from "./Mindmap.js";
+import { documentIdentity, documentStamp } from "./DocumentIdentity.js";
+import {
+  documentReadSchema,
+  type DocumentContent,
+  type DocumentImage,
+  type DocumentReadOptions,
+  type DocumentScope,
+} from "./DocumentReadContract.js";
+import { readOffice } from "./DocumentOffice.js";
+import { readSpreadsheet } from "./DocumentSpreadsheet.js";
+import { readMap, readText } from "./DocumentText.js";
+import { loadImageFile, readPdf, selectImages } from "./DocumentVisual.js";
+import { MAX_OFFICE_ARCHIVE_BYTES } from "./SafeOfficeZip.js";
 import { resolveProjectPath } from "./ProjectFiles.js";
-import { loadBoundedOfficeZip, readBoundedZipText, type ZipByteTracker } from "./SafeOfficeZip.js";
 import {
   isBlockedSensitiveHostPath,
   isProtectedSensitiveFile,
   resolveTrustedExternalPath,
 } from "./SecurityRules.js";
 
-const execFileAsync = promisify(execFile);
-
-const MAX_READABLE_DOC_BYTES = 40 * 1024 * 1024;
-const MAX_READABLE_TEXT_BYTES = 20 * 1024 * 1024;
-const DEFAULT_READ_DOC_MAX_CHARS = 16_000;
-const MIN_READ_DOC_MAX_CHARS = 200;
-const MAX_READ_DOC_MAX_CHARS = 32_000;
+export { documentIdentity, guardDocumentEdit } from "./DocumentIdentity.js";
+export const MAX_WHOLE_DOCUMENT_BYTES = 40 * 1024 * 1024;
+export {
+  documentReadSchema,
+  documentToolDescription,
+  type DocumentScope,
+  type DocumentReadOptions,
+} from "./DocumentReadContract.js";
 
 function expandTildePath(rawPath: string): string {
   const trimmed = rawPath.trim();
@@ -64,7 +73,8 @@ export async function resolveAuthorizedReadTarget(params: {
     if (realCandidate && params.authorizedLocalPaths) {
       for (const entry of params.authorizedLocalPaths) {
         if (!entry) continue;
-        const realAuth = await realpath(entry).catch(() => resolve(entry));
+        const realAuth = await realpath(entry).catch(() => null);
+        if (!realAuth || realAuth !== resolve(entry)) continue;
         if (realCandidate === realAuth || isContainedWithin(realCandidate, realAuth)) {
           resolvedTarget = realCandidate;
           break;
@@ -83,6 +93,7 @@ export async function resolveAuthorizedReadTarget(params: {
     }
   }
 
+  resolvedTarget = await realpath(resolvedTarget);
   const resolvedProt = isProtectedSensitiveFile(resolvedTarget, params.protectedFilePatterns);
   if (resolvedProt.protected) {
     throw new Error(`拒绝读取敏感文件（命中保护规则「${resolvedProt.matchedRule}」）`);
@@ -99,490 +110,252 @@ export async function resolveAuthorizedReadTarget(params: {
   return resolvedTarget;
 }
 
-function safeCodePoint(code: number, fallback: string): string {
-  if (!Number.isInteger(code) || code < 0 || code > 0x10ffff) return fallback;
-  return String.fromCodePoint(code);
-}
-
-function decodeXmlText(text: string): string {
-  return text
-    .replace(/&#x([0-9a-fA-F]+);/g, (m, hex) => safeCodePoint(parseInt(hex, 16), m))
-    .replace(/&#(\d+);/g, (m, dec) => safeCodePoint(parseInt(dec, 10), m))
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/&quot;/g, '"')
-    .replace(/&apos;/g, "'")
-    .replace(/&amp;/g, "&");
-}
-
-function parseDelimitedText(rawText: string, delimiter: "," | "\t"): string[][] {
-  const text = rawText.charCodeAt(0) === 0xfeff ? rawText.slice(1) : rawText;
-  const rows: string[][] = [];
-  let row: string[] = [];
-  let field = "";
-  let inQuotes = false;
-
-  for (let i = 0; i < text.length; i += 1) {
-    const ch = text[i]!;
-    const next = text[i + 1];
-    if (inQuotes) {
-      if (ch === '"' && next === '"') {
-        field += '"';
-        i += 1;
-      } else if (ch === '"') {
-        inQuotes = false;
-      } else {
-        field += ch;
-      }
-      continue;
-    }
-    if (ch === '"' && field.length === 0) {
-      inQuotes = true;
-    } else if (ch === delimiter) {
-      row.push(field);
-      field = "";
-    } else if (ch === "\r" && next === "\n") {
-      row.push(field);
-      rows.push(row);
-      row = [];
-      field = "";
-      i += 1;
-    } else if (ch === "\n" || ch === "\r") {
-      row.push(field);
-      rows.push(row);
-      row = [];
-      field = "";
-    } else {
-      field += ch;
-    }
-  }
-  if (field.length > 0 || row.length > 0) {
-    row.push(field);
-    rows.push(row);
-  }
-  return rows;
-}
-
-function formatExcelCellValue(cell: ExcelJS.Cell): string {
-  const val = cell.value;
-  if (val === null || val === undefined) return "";
-  if (typeof val === "string" || typeof val === "number" || typeof val === "boolean") return String(val);
-  if (val instanceof Date) return val.toISOString().slice(0, 10);
-  if (typeof val === "object") {
-    if ("result" in val && val.result !== undefined && val.result !== null) {
-      if (val.result instanceof Date) return val.result.toISOString().slice(0, 10);
-      if (typeof val.result === "object" && "error" in val.result && typeof val.result.error === "string") {
-        return val.result.error;
-      }
-      return String(val.result);
-    }
-    if ("formula" in val && typeof val.formula === "string" && val.formula.trim()) {
-      const f = val.formula.trim();
-      return f.startsWith("=") ? f : `=${f}`;
-    }
-    if ("richText" in val && Array.isArray(val.richText)) {
-      return val.richText.map((p) => p.text ?? "").join("");
-    }
-    if ("text" in val && typeof val.text === "string") return val.text;
-  }
-  try {
-    return cell.text ?? String(val);
-  } catch {
-    return "";
-  }
-}
-
-async function extractPdfDocumentText(
-  filePath: string,
-  startPage?: number,
-  endPage?: number
-): Promise<{ text: string; totalPages: number; pageRange: [number, number] }> {
-  const buf = await readFile(filePath);
-  const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
-  const task = pdfjs.getDocument({ data: new Uint8Array(buf), useSystemFonts: true, verbosity: 0 });
-  try {
-    const doc = await task.promise;
-    const totalPages = doc.numPages;
-    if (totalPages <= 0) {
-      return { text: "", totalPages: 0, pageRange: [0, 0] };
-    }
-    const from = Math.max(1, Math.min(totalPages, Math.floor(Number(startPage) || 1)));
-    const defaultEnd = Math.min(totalPages, from + 29);
-    const to = Math.max(from, Math.min(totalPages, Math.floor(Number(endPage) || defaultEnd)));
-    const chunks: string[] = [];
-    for (let pageNo = from; pageNo <= to; pageNo += 1) {
-      const page = await doc.getPage(pageNo);
-      const content = await page.getTextContent();
-      const pageText = content.items
-        .map((item) => ("str" in item ? item.str : ""))
-        .join(" ")
-        .replace(/\s+/g, " ")
-        .trim();
-      page.cleanup();
-      chunks.push(`[第 ${pageNo} 页 / 共 ${totalPages} 页]\n${pageText || "（本页无内嵌文字层）"}`);
-    }
-    return { text: chunks.join("\n\n"), totalPages, pageRange: [from, to] };
-  } finally {
-    await task.destroy();
-  }
-}
-
-async function extractWordDocumentText(filePath: string, ext: string): Promise<string> {
-  if (ext === ".doc") {
-    if (process.platform === "darwin") {
-      const { stdout } = await execFileAsync("/usr/bin/textutil", ["-convert", "txt", "-stdout", filePath], {
-        timeout: 10_000,
-        maxBuffer: 8 * 1024 * 1024,
-      });
-      return stdout.trim();
-    }
-    throw new Error("旧版 .doc 二进制文档暂不支持直接提取，请先另存为 .docx");
-  }
-  const rawBuf = await readFile(filePath);
-  const zip = await loadBoundedOfficeZip(rawBuf);
-  const tracker: ZipByteTracker = { totalUncompressedBytes: 0 };
-  for (const name of Object.keys(zip.files)) {
-    if (name.endsWith(".xml") || name.endsWith(".rels")) {
-      const f = zip.file(name);
-      if (f) await readBoundedZipText(f, tracker);
-    }
-  }
-  const htmlRes = await mammoth.convertToHtml({ buffer: rawBuf });
-  const html = htmlRes.value || "";
-  if (html.trim()) {
-    const cleaned = decodeXmlText(
-      html
-        .replace(
-          /<h([1-6])\b[^>]*>([\s\S]*?)<\/h\1>/gi,
-          (_m, lvl, inner) => `\n${"#".repeat(Number(lvl))} ${inner}\n`
-        )
-        .replace(/<li\b[^>]*>/gi, "\n• ")
-        .replace(/<\/tr>/gi, "\n")
-        .replace(/<(?:td|th)\b[^>]*>/gi, " | ")
-        .replace(/<br\s*\/?>/gi, "\n")
-        .replace(/<\/(?:p|div|table|ul|ol)>/gi, "\n")
-        .replace(/<[^>]+>/g, "")
-    )
-      .split(/\r?\n/)
-      .map((line) =>
-        line
-          .replace(/[ \t]+/g, " ")
-          .replace(/^\|\s*/, "")
-          .trim()
-      )
-      .filter(Boolean)
-      .join("\n");
-    if (cleaned) return cleaned;
-  }
-  const raw = await mammoth.extractRawText({ buffer: rawBuf });
-  return (raw.value || "").trim();
-}
-
-function extractPptParagraphs(xmlFragment: string): string {
-  const paraRe = /<a:p(?:\s[^>]*)?(?<!\/)>([\s\S]*?)<\/a:p>/g;
-  const paragraphs: string[] = [];
-  let pMatch: RegExpExecArray | null;
-  while ((pMatch = paraRe.exec(xmlFragment)) !== null) {
-    const tRe = /<a:t(?:\s[^>]*)?(?<!\/)>([\s\S]*?)<\/a:t>/g;
-    let tMatch: RegExpExecArray | null;
-    const parts: string[] = [];
-    while ((tMatch = tRe.exec(pMatch[1]!)) !== null) {
-      parts.push(decodeXmlText(tMatch[1]!));
-    }
-    const line = parts.join("").trim();
-    if (line) paragraphs.push(line);
-  }
-  return paragraphs.join("\n");
-}
-
-function normalizePptZipTarget(rawTarget: string, baseDir = "ppt"): string {
-  const trimmed = rawTarget.trim().replace(/\\/g, "/");
-  if (!trimmed) return "";
-  if (trimmed.startsWith("/")) return trimmed.replace(/^\/+/, "");
-  const stripped = trimmed.replace(/^\.\//, "");
-  if (stripped.startsWith("ppt/")) return stripped;
-  if (stripped.startsWith("../")) return `ppt/${stripped.replace(/^(?:\.\.\/)+/, "")}`;
-  return `${baseDir.replace(/\/+$/, "")}/${stripped}`;
-}
-
-async function extractPptxDocumentText(
-  filePath: string,
-  startSlide?: number,
-  endSlide?: number
-): Promise<{ text: string; totalPages: number; pageRange: [number, number] }> {
-  const rawBuf = await readFile(filePath);
-  const zip = await loadBoundedOfficeZip(rawBuf);
-  const tracker: ZipByteTracker = { totalUncompressedBytes: 0 };
-  let slideFiles: string[] = [];
-  const presEntry = zip.file("ppt/presentation.xml");
-  const presRelsEntry = zip.file("ppt/_rels/presentation.xml.rels");
-  if (presEntry && presRelsEntry) {
-    const presXml = await readBoundedZipText(presEntry, tracker);
-    const presRelsXml = await readBoundedZipText(presRelsEntry, tracker);
-    const relMap = new Map<string, string>();
-    const relRe = /<Relationship\b([^>]*)\/?>/g;
-    let rm: RegExpExecArray | null;
-    while ((rm = relRe.exec(presRelsXml)) !== null) {
-      const id = /\bId="([^"]+)"/.exec(rm[1]!)?.[1];
-      const target = /\bTarget="([^"]+)"/.exec(rm[1]!)?.[1];
-      if (id && target) relMap.set(id, target);
-    }
-    const sldRe = /<p:sldId\b([^>]*)\/?>/g;
-    let sm: RegExpExecArray | null;
-    while ((sm = sldRe.exec(presXml)) !== null) {
-      const rId = /\br:id="([^"]+)"/.exec(sm[1]!)?.[1];
-      const target = rId ? relMap.get(rId) : undefined;
-      if (target) {
-        const normalized = normalizePptZipTarget(target, "ppt");
-        if (normalized && zip.file(normalized)) slideFiles.push(normalized);
-      }
-    }
-  }
-  if (slideFiles.length === 0) {
-    slideFiles = Object.keys(zip.files)
-      .filter((k) => /^ppt\/slides\/slide\d+\.xml$/.test(k))
-      .sort((a, b) => {
-        const na = Number(/slide(\d+)\.xml$/.exec(a)?.[1] ?? 0);
-        const nb = Number(/slide(\d+)\.xml$/.exec(b)?.[1] ?? 0);
-        return na - nb;
-      });
-  }
-  const totalPages = slideFiles.length;
-  if (totalPages === 0) return { text: "", totalPages: 0, pageRange: [0, 0] };
-
-  const from = Math.max(1, Math.min(totalPages, Math.floor(Number(startSlide) || 1)));
-  const to = Math.max(from, Math.min(totalPages, Math.floor(Number(endSlide) || totalPages)));
-  const blocks: string[] = [];
-
-  for (let idx = from - 1; idx < to; idx += 1) {
-    const slidePath = slideFiles[idx]!;
-    const entry = zip.file(slidePath);
-    if (!entry) continue;
-    const xml = await readBoundedZipText(entry, tracker);
-    const lines: string[] = [];
-    const spRe = /<p:sp\b[^>]*>([\s\S]*?)<\/p:sp>/g;
-    let sp: RegExpExecArray | null;
-    while ((sp = spRe.exec(xml)) !== null) {
-      const text = extractPptParagraphs(sp[1]!);
-      if (text) lines.push(text);
-    }
-    const gfRe = /<p:graphicFrame\b[^>]*>([\s\S]*?)<\/p:graphicFrame>/g;
-    let gf: RegExpExecArray | null;
-    while ((gf = gfRe.exec(xml)) !== null) {
-      if (!gf[1]!.includes("<a:tbl")) continue;
-      const trRe = /<a:tr\b[^>]*>([\s\S]*?)<\/a:tr>/g;
-      let tr: RegExpExecArray | null;
-      while ((tr = trRe.exec(gf[1]!)) !== null) {
-        const cells: string[] = [];
-        const tcRe = /<a:tc\b[^>]*>([\s\S]*?)<\/a:tc>/g;
-        let tc: RegExpExecArray | null;
-        while ((tc = tcRe.exec(tr[1]!)) !== null) {
-          cells.push(extractPptParagraphs(tc[1]!).replace(/\s+/g, " "));
-        }
-        if (cells.length > 0) lines.push(`| ${cells.join(" | ")} |`);
-      }
-    }
-
-    const slideName = basename(slidePath);
-    const relEntry = zip.file(`ppt/slides/_rels/${slideName}.rels`);
-    if (relEntry) {
-      const relXml = await readBoundedZipText(relEntry, tracker);
-      const noteMatch = /Target="([^"]*notesSlides\/notesSlide\d+\.xml)"/.exec(relXml);
-      if (noteMatch?.[1]) {
-        const cleanNote = normalizePptZipTarget(noteMatch[1], "ppt/slides");
-        const noteEntry = zip.file(cleanNote);
-        if (noteEntry) {
-          const noteText = extractPptParagraphs(await readBoundedZipText(noteEntry, tracker));
-          if (noteText) lines.push(`演讲备注：${noteText}`);
-        }
-      }
-    }
-
-    blocks.push(`### 第 ${idx + 1} 页 / 共 ${totalPages} 页\n${lines.join("\n") || "（空白幻灯片）"}`);
-  }
-
-  return { text: blocks.join("\n\n"), totalPages, pageRange: [from, to] };
-}
-
-async function extractSpreadsheetDocumentText(
-  filePath: string,
-  ext: string,
-  targetSheet?: string
-): Promise<{ text: string; sheets: string[] }> {
-  if (ext === ".csv" || ext === ".tsv") {
-    const rawBuf = await readFile(filePath);
-    let decoded: string;
-    try {
-      decoded = new TextDecoder("utf-8", { fatal: true }).decode(rawBuf);
-    } catch {
-      decoded = new TextDecoder("gb18030", { fatal: false }).decode(rawBuf);
-    }
-    const rows = parseDelimitedText(decoded, ext === ".tsv" ? "\t" : ",");
-    const name = ext === ".tsv" ? "TSV" : "CSV";
-    const lines = rows.map((r) => `| ${r.map((c) => c.replace(/[\r\n|]+/g, " ").trim()).join(" | ")} |`);
-    return {
-      sheets: [name],
-      text: `### 工作表：${name}（共 ${rows.length} 行）\n${lines.join("\n")}`,
-    };
-  }
-
-  const rawBuf = await readFile(filePath);
-  const zip = await loadBoundedOfficeZip(rawBuf);
-  const tracker: ZipByteTracker = { totalUncompressedBytes: 0 };
-  for (const name of Object.keys(zip.files)) {
-    if (name.endsWith(".xml") || name.endsWith(".rels")) {
-      const f = zip.file(name);
-      if (f) await readBoundedZipText(f, tracker);
-    }
-  }
-  const wb = new ExcelJS.Workbook();
-  await wb.xlsx.load(rawBuf as unknown as ExcelJS.Buffer);
-  const sheetNames = wb.worksheets.map((ws) => ws.name);
-  const wanted = targetSheet?.trim().toLowerCase();
-  const selected = wanted ? wb.worksheets.filter((ws) => ws.name.toLowerCase() === wanted) : wb.worksheets;
-  if (wanted && selected.length === 0) {
-    throw new Error(`未找到工作表「${targetSheet}」（可用工作表：${sheetNames.join("、") || "无"}）`);
-  }
-
-  const sections: string[] = [];
-  const MAX_SHEET_NONEMPTY_ROWS = 4000;
-  const MAX_TOTAL_SHEET_CHARS = 500_000;
-  let totalChars = 0;
-  for (const ws of selected) {
-    if (totalChars >= MAX_TOTAL_SHEET_CHARS) break;
-    const lines: string[] = [`### 工作表：${ws.name}（共 ${ws.rowCount} 行 × ${ws.columnCount} 列）`];
-    const colCount = Math.min(60, Math.max(1, ws.columnCount));
-    let emittedRows = 0;
-    let truncatedRows = false;
-    ws.eachRow({ includeEmpty: false }, (row, rowNumber) => {
-      if (emittedRows >= MAX_SHEET_NONEMPTY_ROWS || totalChars >= MAX_TOTAL_SHEET_CHARS) {
-        truncatedRows = true;
-        return;
-      }
-      const cells: string[] = [];
-      let nonEmpty = false;
-      let lastNonEmptyCol = 0;
-      for (let c = 1; c <= colCount; c += 1) {
-        const val = formatExcelCellValue(row.getCell(c))
-          .replace(/[\r\n|]+/g, " ")
-          .trim();
-        if (val) {
-          nonEmpty = true;
-          lastNonEmptyCol = c;
-        }
-        cells.push(val);
-      }
-      if (nonEmpty) {
-        const trimmedLine = `${rowNumber}: | ${cells.slice(0, lastNonEmptyCol).join(" | ")} |`;
-        lines.push(trimmedLine);
-        emittedRows += 1;
-        totalChars += trimmedLine.length + 1;
-      }
-    });
-    if (truncatedRows) {
-      lines.push(`…（工作表「${ws.name}」有效行较多，已按上限截断，可按工作表名分页读取）`);
-    }
-    sections.push(lines.join("\n"));
-  }
-  return { sheets: sheetNames, text: sections.join("\n\n") };
-}
-
 export interface StructuredDocumentReadResult {
   path: string;
-  kind: "pdf" | "word" | "ppt" | "spreadsheet" | "mindmap" | "text";
+  kind: DocumentContent["kind"];
+  sourceId: string;
+  revision: string;
+  scope: { nodeIds?: string[] };
+  modalities: string[];
+  mode: NonNullable<DocumentReadOptions["mode"]>;
   totalChars: number;
   offset: number;
   returnedChars: number;
   nextOffset: number | null;
+  nextCursor: string | null;
   hasMore: boolean;
   totalPages?: number;
+  totalLines?: number;
   pageRange?: [number, number];
   sheets?: string[];
   text: string;
+  requested: string[];
+  delivered: string[];
+  remaining: string[];
+  unavailable: string[];
+  complete: boolean;
+  images: DocumentImage[];
 }
 
-export async function readStructuredDocument(params: {
-  filePath: string;
-  startPage?: number;
-  endPage?: number;
-  sheet?: string;
-  offset?: number;
-  maxChars?: number;
-}): Promise<StructuredDocumentReadResult> {
-  const info = await stat(params.filePath);
-  if (!info.isFile()) {
-    throw new Error("目标路径不是文件");
+function assertSelectors(opts: DocumentReadOptions, ext: string, map: boolean, image: boolean) {
+  if (opts.allowedNodeIds !== undefined && !map) throw new Error("分支授权不能用于其他文件类型");
+  if (opts.nodeIds && !map) throw new Error("该文件不支持导图节点选择");
+  if ((opts.startPage || opts.endPage) && ![".pdf", ".pptx"].includes(ext))
+    throw new Error("该文件不支持页码选择");
+  if ((opts.startParagraph || opts.endParagraph || opts.heading || opts.table) && ext !== ".docx")
+    throw new Error("仅 .docx 支持段落、标题或表格选择");
+  if (
+    (opts.sheet || opts.range || opts.filter || opts.mode === "aggregate") &&
+    ![".xlsx", ".csv", ".tsv"].includes(ext)
+  )
+    throw new Error("该文件不支持工作表或单元格操作");
+  if (
+    (opts.startLine || opts.endLine) &&
+    (map || image || [".pdf", ".pptx", ".docx", ".doc", ".xlsx", ".csv", ".tsv"].includes(ext))
+  )
+    throw new Error("仅纯文本支持行号选择");
+  if (opts.mode === "search" && !opts.query) throw new Error("请提供检索词 query");
+  if (opts.mode !== "search" && opts.query) throw new Error("检索请使用 mode=search");
+  if (opts.mode !== "read" && (opts.imageNumbers || opts.region || opts.layer !== "text"))
+    throw new Error("读取图片请使用 mode=read");
+  if (opts.imageNumbers && opts.layer === "text") throw new Error("读取图片请指定图片层");
+  if (opts.region) {
+    const { x, y, width, height } = opts.region;
+    if (opts.layer !== "image" || x + width > 1 || y + height > 1)
+      throw new Error("请使用 layer=image 和图片范围内的归一化坐标");
   }
-  if (info.size > MAX_READABLE_DOC_BYTES) {
-    throw new Error(`文件体积超过 40 MB 读取上限（当前 ${Math.round(info.size / (1024 * 1024))} MB）`);
+}
+
+function search(text: string, query: string) {
+  const hits: string[] = [];
+  let start = 0,
+    line = 1;
+  while (start < text.length) {
+    const hit = text.indexOf(query, start);
+    if (hit < 0) break;
+    for (let i = start; i < hit; i++) if (text[i] === "\n") line++;
+    hits.push(`offset:${hit} line:${line}`);
+    start = hit + 1;
   }
+  return hits.join("\n");
+}
 
-  const ext = extname(params.filePath).toLowerCase();
-  const maxChars = Math.max(
-    MIN_READ_DOC_MAX_CHARS,
-    Math.min(MAX_READ_DOC_MAX_CHARS, Math.floor(Number(params.maxChars) || DEFAULT_READ_DOC_MAX_CHARS))
-  );
-  const rawOffset = Math.max(0, Math.floor(Number(params.offset) || 0));
-
-  let kind: StructuredDocumentReadResult["kind"] = "text";
-  let fullText = "";
-  let totalPages: number | undefined;
-  let pageRange: [number, number] | undefined;
-  let sheets: string[] | undefined;
-
-  if (ext === ".pdf") {
-    kind = "pdf";
-    const res = await extractPdfDocumentText(params.filePath, params.startPage, params.endPage);
-    fullText = res.text;
-    totalPages = res.totalPages;
-    pageRange = res.pageRange;
-  } else if (ext === ".docx" || ext === ".doc") {
-    kind = "word";
-    fullText = await extractWordDocumentText(params.filePath, ext);
-  } else if (ext === ".pptx") {
-    kind = "ppt";
-    const res = await extractPptxDocumentText(params.filePath, params.startPage, params.endPage);
-    fullText = res.text;
-    totalPages = res.totalPages;
-    pageRange = res.pageRange;
-  } else if (ext === ".xlsx" || ext === ".csv" || ext === ".tsv") {
-    kind = "spreadsheet";
-    const res = await extractSpreadsheetDocumentText(params.filePath, ext, params.sheet);
-    fullText = res.text;
-    sheets = res.sheets;
-  } else if (ext === ".vmap" || params.filePath.toLowerCase().endsWith(".mindmap.json")) {
-    kind = "mindmap";
-    const raw = await readFile(params.filePath, "utf8");
-    const doc = parseMindMapJson(raw, basename(params.filePath));
-    fullText = serializeMindMapToPlaybook(doc);
-  } else {
-    if (info.size > MAX_READABLE_TEXT_BYTES) {
-      throw new Error("文本文件超过 20 MB 读取上限");
-    }
-    const buf = await readFile(params.filePath);
-    if (buf.subarray(0, Math.min(buf.length, 8192)).includes(0)) {
-      throw new Error(`暂不支持直接按文本解析二进制文件（${ext || "无扩展名"}）`);
-    }
-    fullText = buf.toString("utf8");
-  }
-
-  const totalChars = fullText.length;
-  const safeOffset = Math.min(rawOffset, totalChars);
-  const sliced = fullText.slice(safeOffset, safeOffset + maxChars);
-  const nextOffset = safeOffset + sliced.length < totalChars ? safeOffset + sliced.length : null;
-  const hasMorePages = Boolean(totalPages && pageRange && pageRange[1] < totalPages);
-
-  return {
-    path: params.filePath,
-    kind,
-    totalChars,
-    offset: safeOffset,
-    returnedChars: sliced.length,
-    nextOffset,
-    hasMore: nextOffset !== null || hasMorePages,
-    ...(totalPages !== undefined ? { totalPages } : {}),
-    ...(pageRange !== undefined ? { pageRange } : {}),
-    ...(sheets !== undefined ? { sheets } : {}),
-    text: sliced,
+function cursorKey(opts: DocumentReadOptions, sourceId: string, revision: string) {
+  const spec = {
+    ...documentReadSchema.parse({ ...opts, path: opts.filePath, revision }),
+    allowedNodeIds: opts.allowedNodeIds,
+    imageRevisions: opts.imageRevisions,
+    offset: undefined,
+    maxChars: undefined,
+    cursor: undefined,
+    sourceId,
+    revision,
   };
+  return createHash("sha256").update(JSON.stringify(spec)).digest("base64url");
+}
+
+export async function readStructuredDocument(
+  params: DocumentReadOptions
+): Promise<StructuredDocumentReadResult> {
+  const { filePath, allowedNodeIds, authorizeImage, signal } = params;
+  signal?.throwIfAborted();
+  const { path, ...selectors } = documentReadSchema.parse({ ...params, path: filePath });
+  const ext = extname(path).toLowerCase();
+  const map = ext === ".vmap" || path.toLowerCase().endsWith(".mindmap.json");
+  const image = [".png", ".jpg", ".jpeg", ".webp", ".gif"].includes(ext);
+  const mode = selectors.mode ?? (selectors.query ? "search" : "read");
+  const layer =
+    selectors.layer ??
+    (mode === "read" && (image || selectors.imageNumbers || selectors.region) ? "image" : "text");
+  const opts: DocumentReadOptions = {
+    ...selectors,
+    filePath: path,
+    mode,
+    layer,
+    allowedNodeIds,
+    authorizeImage,
+    imageRevisions: params.imageRevisions,
+    onImageReference: params.onImageReference,
+    signal,
+  };
+  assertSelectors(opts, ext, map, image);
+  const info = await stat(path);
+  if ([".xlsx", ".docx", ".pptx"].includes(ext) && info.size > MAX_OFFICE_ARCHIVE_BYTES)
+    throw new Error("Office 文档超出安全解压范围");
+  if ((map || ext === ".doc") && info.size > MAX_WHOLE_DOCUMENT_BYTES)
+    throw new Error("当前格式需要整体解码，超出安全装载范围");
+  const { stamp } = await documentStamp(path);
+  const identity = await documentIdentity(path, signal);
+  if (opts.revision && opts.revision !== identity.revision)
+    throw new Error("文件版本已变更，不能继续拼接旧内容");
+  const key = cursorKey(opts, identity.sourceId, identity.revision);
+  if (opts.cursor) {
+    const [token, position, extra] = opts.cursor.split(".");
+    const offset = Number(position);
+    if (
+      token !== key ||
+      extra !== undefined ||
+      !position ||
+      !Number.isSafeInteger(offset) ||
+      offset < 0 ||
+      (opts.offset !== undefined && offset !== opts.offset)
+    ) {
+      throw new Error("续读游标无效，文件版本、授权范围或所选内容已变化");
+    }
+    opts.offset = offset;
+  }
+
+  async function consume(content: DocumentContent): Promise<StructuredDocumentReadResult> {
+    signal?.throwIfAborted();
+    const { kind, location, totalPages, totalLines, pageRange, sheets, unavailable } = content;
+    const images = await selectImages(opts, content, identity);
+    const modalities = [
+      ...(kind !== "image" ? ["text"] : []),
+      ...(content.figures.length || kind === "pdf" ? ["image"] : []),
+    ];
+    if (kind === "image" && layer === "text" && mode !== "catalog")
+      unavailable.push("图片无文字层，请用 layer=image");
+    let body = content.text;
+    if (mode === "catalog")
+      body = [...content.catalog, ...content.figures.map((f) => `image:${f.number} ${f.label}`)].join("\n");
+    else if (mode === "search" && content.offset === undefined) body = search(body, opts.query!);
+    else if (layer === "image") body = "";
+    const totalChars = content.totalChars ?? body.length;
+    const offset = opts.offset ?? 0;
+    if (offset > totalChars) throw new Error(`偏移超出所选内容范围（共 ${totalChars} 字符）`);
+    const start = offset - (content.offset ?? 0);
+    let end = Math.min(body.length, start + (opts.maxChars ?? Infinity));
+    if (end < body.length && /[\uD800-\uDBFF]/.test(body[end - 1])) end += end - start === 1 ? 1 : -1;
+    const text = body.slice(start, end);
+    const after = offset + text.length;
+    const nextOffset = after < totalChars ? after : null;
+    const nextCursor = nextOffset === null ? null : `${key}.${nextOffset}`;
+    const target = `${mode} ${location} ${layer}${opts.region ? " crop=" + JSON.stringify(opts.region) : ""}`;
+    const requested = [target];
+    if (opts.imageNumbers) requested.push(...opts.imageNumbers.map((n) => `image:${n}`));
+    const delivered = images.map((img) => `image:${img.imageNumber} ${img.label} id=${img.imageId}`);
+    if (text.length) delivered.unshift(`${target} [${offset},${after})`);
+    const remaining = nextOffset !== null ? [`${target} [${after},${totalChars})`] : [];
+    signal?.throwIfAborted();
+    if ((await documentStamp(path)).stamp !== stamp) throw new Error("原件已变化，请重新读取该范围");
+    return {
+      path,
+      kind,
+      ...identity,
+      scope: { nodeIds: allowedNodeIds },
+      modalities,
+      mode,
+      totalChars,
+      offset,
+      returnedChars: text.length,
+      nextOffset,
+      nextCursor,
+      hasMore: nextOffset !== null,
+      totalPages,
+      totalLines,
+      pageRange,
+      sheets,
+      text,
+      requested,
+      delivered,
+      remaining,
+      unavailable,
+      complete: !remaining.length && !unavailable.length,
+      images,
+    };
+  }
+  if (ext === ".pdf") return readPdf(opts, consume);
+  if ([".docx", ".doc", ".pptx"].includes(ext)) return consume(await readOffice(opts, ext));
+  if ([".xlsx", ".csv", ".tsv"].includes(ext)) return consume(await readSpreadsheet(opts, ext));
+  if (map) return consume(await readMap(opts));
+  if (image)
+    return consume({
+      kind: "image",
+      text: "",
+      location: "image:1",
+      catalog: [],
+      figures: [{ number: 1, label: basename(path), load: () => loadImageFile(path, signal) }],
+      unavailable: [],
+    });
+  return consume(await readText(opts, [".md", ".markdown", ".html", ".htm"].includes(ext)));
+}
+
+export type DocumentToolAccess = Omit<Parameters<typeof resolveAuthorizedReadTarget>[0], "rawPath"> & {
+  documentScopes?: ReadonlyMap<string, DocumentScope>;
+  signal?: AbortSignal;
+};
+export async function readDocumentTool(args: unknown, access: DocumentToolAccess) {
+  // Only host code supplies grants, scope, image resolver and cancellation.
+  const { path, ...selection } = documentReadSchema.parse(args);
+  const resolveTarget = (rawPath: string) => resolveAuthorizedReadTarget({ ...access, rawPath });
+  const filePath = await resolveTarget(path);
+  const scope = access.documentScopes?.get(filePath);
+  if (scope && selection.revision && selection.revision !== scope.revision)
+    throw new Error("请求版本不在本轮授权范围内");
+  const { images, ...result } = await readStructuredDocument({
+    ...selection,
+    filePath,
+    revision: scope?.revision ?? selection.revision,
+    allowedNodeIds: scope?.allowedNodeIds,
+    imageRevisions: scope?.imageRevisions,
+    signal: access.signal,
+    authorizeImage: async (raw) => {
+      const target = await resolveTarget(raw);
+      const grant = access.documentScopes?.get(target);
+      const projectAsset =
+        isContainedWithin(filePath, access.projectRoot) && isContainedWithin(target, access.projectRoot);
+      const explicit = grant || Array.from(access.authorizedLocalPaths ?? []).includes(target);
+      if (!projectAsset && !explicit) throw new Error("文档链接未获独立授权");
+      if (
+        grant &&
+        (grant.allowedNodeIds || (await documentIdentity(target, access.signal)).revision !== grant.revision)
+      )
+        throw new Error("图片授权失效");
+      return target;
+    },
+  });
+  if (scope?.sourceId && scope.sourceId !== result.sourceId) throw new Error("文件身份已变更，请重新授权");
+  if ((await resolveTarget(path)) !== filePath || access.documentScopes?.get(filePath) !== scope)
+    throw new Error("文件授权已变化");
+  return { outputText: JSON.stringify(result), images, locations: [{ path: filePath }] };
 }

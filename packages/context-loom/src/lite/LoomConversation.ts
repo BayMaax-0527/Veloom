@@ -4,7 +4,8 @@ import { check, key, requireItem } from "../core/Contracts.js";
 import type { LiteDomain, LiteFacets, LiteRequest, LiteState } from "@veloom/shared/LoomLite.js";
 import type { LoomLiteDb } from "./LoomLiteDb.js";
 import { searchLoom, isVisible } from "./LoomSearch.js";
-import { collectRefs, commitDecisions, uniqueRefs } from "./LoomDecisions.js";
+import { commitBrief, collectRefs, commitDecisions, uniqueRefs } from "./LoomDecisions.js";
+import { savePresentation, verifyFocus, rows, type ConversationExecution } from "./ConversationProducts.js";
 import { evaluate, makeContext } from "./LoomUnderstand.js";
 import { settingsInstruction, resolveSetting, type ConfigureVelo } from "./LoomSettings.js";
 import { prepareWork, saveCard } from "./LoomPrepare.js";
@@ -30,7 +31,59 @@ const token = z.string().min(1).max(512);
 const title = z.string().trim().min(1).max(500);
 const date = z.number().int().nonnegative().max(8640000000000000);
 const domain = z.enum(["work", "personal"]).optional();
+export const foregroundOptions = z.strictObject({
+  requestId: token.optional(),
+  projectId: token.optional(),
+  providerId: token.optional(),
+  modelId: token.optional(),
+  productId: token.optional(),
+  productRevision: z.number().int().positive().optional(),
+  attachments: z
+    .array(
+      z.strictObject({
+        id: z.string().min(1).max(8192),
+        name: z.string().min(1).max(1024),
+        kind: z.enum(["file", "image", "pasted_text"]),
+        path: z.string().min(1).max(4096).optional(),
+        mimeType: z.string().max(256).optional(),
+        size: z.number().nonnegative().optional(),
+        dataBase64: z.string().optional(),
+        previewText: z.string().optional(),
+        nodeIds: z.array(token).optional(),
+        relativePath: z.string().max(4096).optional(),
+        isExternal: z.boolean().optional(),
+        isDirectory: z.boolean().optional(),
+        fileIdentity: token.optional(),
+      })
+    )
+    .optional(),
+  focusedCardId: token.optional(),
+  focusedTurnId: token.optional(),
+  focusedCardIds: z.array(token).max(128).optional(),
+  workId: token.optional(),
+});
 export const liteCommand = z.discriminatedUnion("op", [
+  z.strictObject({
+    op: z.literal("previewProduct"),
+    cardId: token,
+    productId: token,
+    revision: z.number().int().positive(),
+    target: z
+      .strictObject({
+        kind: z.literal("spreadsheet"),
+        sheet: token,
+        row: z.number().int().positive(),
+        column: z.number().int().positive(),
+      })
+      .optional(),
+  }),
+  z.strictObject({
+    op: z.enum(["openProduct", "saveProduct"]),
+    cardId: token,
+    productId: token,
+    revision: z.number().int().positive(),
+  }),
+  z.strictObject({ op: z.literal("stop"), requestId: token }),
   z.strictObject({ op: z.literal("view"), limit: z.number().int().positive().max(5000).optional() }),
   z.strictObject({ op: z.literal("read"), turnIds: z.array(token).max(5000) }),
   z.strictObject({
@@ -50,22 +103,21 @@ export const liteCommand = z.discriminatedUnion("op", [
     muted: z.boolean().optional(),
     dueAt: date.nullish(),
   }),
-  z.strictObject({
-    op: z.literal("chat"),
-    domain,
-    text: z.string().trim().min(1).max(32000),
-    focusedCardId: token.optional(),
-    focusedTurnId: token.optional(),
-    focusedCardIds: z.array(token).max(128).optional(),
-    workId: token.optional(),
-  }),
+  z
+    .strictObject({
+      op: z.literal("chat"),
+      domain,
+      text: z.string().trim(),
+      ...foregroundOptions.shape,
+    })
+    .refine((r) => Boolean(r.text || r.attachments?.length), "消息不能为空"),
   z.strictObject({ op: z.literal("choose"), cardId: token, optionId: token }),
   z.strictObject({
     op: z.literal("edit"),
     cardId: token,
     productId: token,
     revision: z.number().int().positive(),
-    bodyText: z.string().max(120000),
+    bodyText: z.string(),
     subject: z.string().max(500).optional(),
   }),
   z.strictObject({ op: z.literal("dismiss"), cardId: token }),
@@ -253,7 +305,7 @@ export async function actOnCard(
     return;
   }
   if (r.op === "choose") {
-    check(c.work_id && permitted(db, c), "当前工作只能本机查看");
+    check(permitted(db, c), "当前工作只能本机查看");
     const selected = f.advice?.options?.find((o) => o.id === r.optionId);
     check(selected, "选项不存在");
     if (f.chosenOptionId === r.optionId) return;
@@ -262,7 +314,32 @@ export async function actOnCard(
     for (const plan of f.filePlans ?? []) plan.revision++;
   } else {
     const draft = f.replyDrafts?.find((p) => p.id === r.productId);
-    if (draft) {
+    const document = f.artifacts?.find((p) => p.id === r.productId);
+    const table = f.tables?.find((p) => p.id === r.productId);
+    if (document) {
+      check(
+        !document.filePath && document.revision === r.revision && r.bodyText.trim(),
+        "内容已更新或需在文件编辑器修改"
+      );
+      document.content = r.bodyText;
+      document.edited = true;
+      document.revision++;
+    } else if (table) {
+      check(table.revision === r.revision, "表格已更新，请重新打开");
+      const values = rows.parse(JSON.parse(r.bodyText));
+      check(
+        values.every((row) => table.columns.every((c) => Object.hasOwn(row, c.key))),
+        "表格缺少列"
+      );
+      table.rows = values;
+      table.totalRows = values.length;
+      table.revision++;
+      table.edited = true;
+      for (const dependent of f.replyDrafts ?? []) {
+        dependent.revision++;
+        dependent.deliveryAvailable = false;
+      }
+    } else if (draft) {
       check(draft.revision === r.revision && r.bodyText.trim(), "回信已变化或内容为空");
       draft.bodyText = r.bodyText;
       draft.subject = r.subject ?? draft.subject;
@@ -305,7 +382,11 @@ export async function actOnCard(
         !permitted(db, c)
       );
       const refs = [...refsOf(c), { originalId }];
-      const work = requireItem(getWork(db, c.work_id!));
+      if (!c.work_id) {
+        insertTurn(db, randomUUID(), c.domain, "user", text, io.now, refs, c.card_id);
+        return;
+      }
+      const work = requireItem(getWork(db, c.work_id));
       check(work.revision === c.work_revision, "工作已更新");
       db.prepare("UPDATE work_items SET citations_json=? WHERE work_id=?").run(
         JSON.stringify([...refsOf(work), { originalId }]),
@@ -362,7 +443,8 @@ export async function chat(
   io: LiteIO,
   r: Extract<LiteRequest, { op: "chat" }>,
   offline = false,
-  configure?: ConfigureVelo
+  configure?: ConfigureVelo,
+  driver?: ConversationExecution
 ) {
   const { db } = store;
   const focus = r.focusedCardId ? target(store, r.focusedCardId) : undefined;
@@ -371,6 +453,22 @@ export async function chat(
     ? db.prepare("SELECT * FROM agent_turns WHERE turn_id=?").get(r.focusedTurnId)
     : undefined;
   const domain = focus?.domain ?? w?.domain ?? (brief?.domain as LiteDomain) ?? r.domain ?? "work";
+  check(!r.domain || r.domain === domain, "请切回该材料所属范围");
+  verifyFocus(focus, r);
+  const userId = driver?.userId ?? randomUUID();
+  const replyAt = () => (driver ? Math.max(io.now, Date.now()) : io.now);
+  const record = (refs: ReturnType<typeof uniqueRefs>, focused?: string) => {
+    if (driver) {
+      check(
+        db
+          .prepare(
+            "UPDATE agent_turns SET citations_json=?,domain=?,focused_card_id=? WHERE turn_id=? AND role='user'"
+          )
+          .run(JSON.stringify(refs), domain, focused ?? null, userId).changes === 1,
+        "本轮请求已取消"
+      );
+    } else insertTurn(db, userId, domain, "user", r.text, io.now, refs, focused);
+  };
   const allHits = searchLoom(db, r.text, { domain, at: io.now, knownAt: io.now, limit: 12 });
   const local = allHits.filter(
     (h) => offline || !isVisible(db, JSON.stringify(h.citations), { domain, external: true })
@@ -475,20 +573,22 @@ export async function chat(
       local.length > 0 &&
       !hasActiveExternalSource &&
       externalHits.length === 0 &&
-      !mayConfigure);
+      !mayConfigure &&
+      !r.attachments?.length);
   if (localOnlyShortCircuit) {
     const refs = uniqueRefs([
       ...(focus ? refsOf(focus) : []),
       ...(w && permitted(db, w, false) ? refsOf(w) : []),
       ...localRefs,
     ]);
-    const id = randomUUID();
+    const id = driver?.replyId ?? randomUUID();
     const text = refs.length
       ? "找到本机记录，可在右栏核对原文。此次未调用外部模型。"
       : "本机没有找到相关记录，模型暂不可用。";
     store.tx(() => {
-      insertTurn(db, randomUUID(), domain, "user", r.text, io.now, refs);
-      insertTurn(db, id, domain, "assistant_reply", text, io.now, refs);
+      record(refs);
+      driver?.finish(id);
+      insertTurn(db, id, domain, "assistant_reply", text, replyAt(), refs);
       if (refs.length)
         store.card(
           {
@@ -518,7 +618,6 @@ export async function chat(
     "简报仅本机可用或已失效"
   );
   check(!focus || permitted(db, focus), "当前卡片的材料不能发给所选模型");
-  const userId = randomUUID();
   const o = ownerOriginal(store, domain, "本人对话", r.text, io.now, userId);
   db.prepare(
     "UPDATE originals SET metadata_json=json_set(metadata_json,'$.question',1) WHERE original_id=?"
@@ -559,9 +658,10 @@ export async function chat(
   const history = (
     db
       .prepare(
-        "SELECT domain,role,content_md,citations_json FROM agent_turns WHERE domain=? ORDER BY created_at DESC,rowid DESC LIMIT 10"
+        "SELECT turn_id,domain,role,content_md,citations_json FROM agent_turns WHERE domain=? AND turn_id<>? ORDER BY created_at DESC,rowid DESC LIMIT 10"
       )
-      .all(domain) as unknown as {
+      .all(domain, userId) as unknown as {
+      turn_id: string;
       domain: LiteDomain;
       role: string;
       content_md: string;
@@ -582,28 +682,41 @@ export async function chat(
       summary: c.prepared_summary,
     };
   });
-  const standalone = configure && !focus && !brief && !w;
+  const standalone = configure && !focus && !brief && !w && !r.attachments?.length;
   const dropOrphanOwnerOriginal = () => {
     db.prepare("DELETE FROM originals WHERE original_id=?").run(o);
   };
   let out: Awaited<ReturnType<typeof evaluate>>;
+  let result: Awaited<ReturnType<ConversationExecution["execute"]>> | undefined;
   try {
-    out = await evaluate(
-      store,
-      io,
-      { ...ctx, pending: [] },
-      {
-        instruction:
-          "这是用户主动对话。O1 是本次本人原话。顶层 answer 必须简明直接答复。询问、引用、假设、试写与问答不能生成工作或记忆。结合链接中简报顺序和 W 编号，逐一执行用户明确安排或新承诺，有歧义先保留。显式纠偏用 correct 和 previousFactId。修改建议或草稿为对应工作指定 prepare now，notify never。不要声称已发送或改写文件。涉及记忆时在顶层列出相关 factRefs 和 citations。" +
-          (standalone ? "\n" + settingsInstruction : ""),
-        body: {
-          text: r.text,
-          links,
-          work: w ? "W" + (ctx.works.findIndex((row) => row.work_id === w.work_id) + 1) : undefined,
-          history: history.map((h) => ({ role: h.role, text: h.content_md.slice(0, 1600) })),
-        },
-      }
-    );
+    if (driver) {
+      result = await driver.execute({
+        ctx: { ...ctx, pending: [] },
+        selected,
+        links,
+        history,
+        standalone: !!standalone,
+        work: w ? "W" + (ctx.works.findIndex((row) => row.work_id === w.work_id) + 1) : undefined,
+      });
+      io.signal?.throwIfAborted();
+      out = result.outcome;
+    } else
+      out = await evaluate(
+        store,
+        io,
+        { ...ctx, pending: [] },
+        {
+          instruction:
+            "这是用户主动对话。O1 是本次本人原话。顶层 answer 必须简明直接答复。询问、引用、假设、试写与问答不能生成工作或记忆。结合链接中简报顺序和 W 编号，逐一执行用户明确安排或新承诺，有歧义先保留。显式纠偏用 correct 和 previousFactId。修改建议或草稿为对应工作指定 prepare now，notify never。不要声称已发送或改写文件。涉及记忆时在顶层列出相关 factRefs 和 citations。" +
+            (standalone ? "\n" + settingsInstruction : ""),
+          body: {
+            text: r.text,
+            links,
+            work: w ? "W" + (ctx.works.findIndex((row) => row.work_id === w.work_id) + 1) : undefined,
+            history: history.map((h) => ({ role: h.role, text: h.content_md.slice(0, 1600) })),
+          },
+        }
+      );
   } catch (err) {
     dropOrphanOwnerOriginal();
     throw err;
@@ -620,12 +733,13 @@ export async function chat(
       dropOrphanOwnerOriginal();
       throw err;
     }
-    const id = randomUUID();
+    const id = driver?.replyId ?? randomUUID();
     // Keep locally generated settings answers out of model history and memory retrieval.
     store.tx(() => {
       dropOrphanOwnerOriginal();
-      insertTurn(db, userId, domain, "user", r.text, io.now, []);
-      insertTurn(db, id, domain, "assistant_reply", answer, io.now, []);
+      record([]);
+      driver?.finish(id);
+      insertTurn(db, id, domain, "assistant_reply", answer, replyAt(), []);
     });
     return id;
   }
@@ -639,23 +753,41 @@ export async function chat(
     dropOrphanOwnerOriginal();
     throw err;
   }
-  const id = randomUUID();
+  const id = driver?.replyId ?? randomUUID();
   let changed: string[];
   try {
     changed = store.tx(() => {
-      for (const c of selected) {
-        const live = target(store, c.card_id);
-        check(live.updated_at === c.updated_at && live.card_state === c.card_state, "简报已更新，请重新核对");
+      const liveContext = { ...ctx, pending: [], user: r.text };
+      let ids: string[];
+      if (driver && brief && out.workOps.length) {
+        const batch = commitBrief(store, liveContext, out, selected);
+        ids = batch.changed;
+        if (batch.notice) answer = out.answer = batch.notice;
+      } else {
+        for (const c of selected) {
+          const live = target(store, c.card_id);
+          check(
+            live.updated_at === c.updated_at && live.card_state === c.card_state,
+            "简报已更新，请重新核对"
+          );
+        }
+        ids = commitDecisions(store, liveContext, out);
       }
-      const ids = commitDecisions(store, { ...ctx, pending: [], user: r.text }, out);
       if (ids.length || out.memoryOps.length)
         db.prepare(
           "UPDATE originals SET metadata_json=json_remove(metadata_json,'$.question') WHERE original_id=?"
         ).run(o);
-      const inputs = uniqueRefs([{ originalId: o }, ...cites, ...selected.flatMap(refsOf)]);
-      insertTurn(db, userId, domain, "user", r.text, io.now, inputs, focus?.card_id);
-      insertTurn(db, id, domain, "assistant_reply", answer, io.now, inputs);
-      if (cites.length && !ids.length)
+      const inputs = uniqueRefs([
+        { originalId: o },
+        ...cites,
+        ...selected.flatMap(refsOf),
+        ...(result?.references ?? []),
+      ]);
+      record(inputs, focus?.card_id);
+      driver?.finish(id);
+      insertTurn(db, id, domain, "assistant_reply", answer, replyAt(), inputs);
+      if (result?.facets && driver) savePresentation(store, driver, ctx, result, inputs);
+      else if (cites.length && !ids.length)
         store.card(
           {
             turn_id: id,

@@ -25,6 +25,8 @@ export type DeliveryChannelKind =
 
 export interface DeliveryReview {
   attachmentNames?: string[];
+  /** Host-verified source revisions in the same order as attachmentNames. */
+  attachmentVersions?: string[];
   pendingSubject?: string;
   channel?: DeliveryChannelKind;
   reviewId: string;
@@ -80,6 +82,8 @@ export interface DeliveryReceipt {
   updatedAt: string;
   detail: string;
   proof?: string;
+  /** The transport has no independent result lookup. Do not offer an automatic check. */
+  readback?: "manual";
   /** A different draft changed. This signature still matches its original recipient and text. */
   matchingRevision?: number;
   impact?: DeliveryImpact;

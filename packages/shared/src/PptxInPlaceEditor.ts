@@ -321,10 +321,15 @@ function updateSlideXmlTitleAndBullets(slideXml: string, nextTitle?: string, nex
   return updated;
 }
 
-async function writeBufferAtomically(targetPath: string, data: Buffer): Promise<void> {
+async function writeBufferAtomically(
+  targetPath: string,
+  data: Buffer,
+  recheck?: () => Promise<void>
+): Promise<void> {
   const tmpPath = join(dirname(targetPath), ".veloom-tmp-" + randomUUID().slice(0, 8) + extname(targetPath));
   try {
     await writeFile(tmpPath, data);
+    await recheck?.();
     await rename(tmpPath, targetPath);
   } catch (err) {
     await unlink(tmpPath).catch(() => {}); // iron-rule-3-allow: atomic-temp
@@ -332,23 +337,32 @@ async function writeBufferAtomically(targetPath: string, data: Buffer): Promise<
   }
 }
 
-export async function editPptxInPlace(filePath: string, ops: PptxEditOp[]): Promise<PptxInPlaceEditResult> {
+export async function editPptxInPlace(
+  filePath: string,
+  ops: PptxEditOp[],
+  recheck?: () => Promise<void>
+): Promise<PptxInPlaceEditResult> {
   if (extname(filePath).toLowerCase() !== ".pptx") {
     throw new Error("原地修改仅支持 .pptx 演示文稿格式");
   }
   if (!Array.isArray(ops) || ops.length === 0) {
     throw new Error("请至少提供一项 PPT 修改操作 (ops)");
   }
-  return withPathWriteLock(await realpath(filePath), () => editPptxLocked(filePath, ops));
+  return withPathWriteLock(await realpath(filePath), () => editPptxLocked(filePath, ops, recheck));
 }
 
-async function editPptxLocked(filePath: string, ops: PptxEditOp[]): Promise<PptxInPlaceEditResult> {
+async function editPptxLocked(
+  filePath: string,
+  ops: PptxEditOp[],
+  recheck?: () => Promise<void>
+): Promise<PptxInPlaceEditResult> {
+  await recheck?.();
   const info = await stat(filePath);
   if (info.size > MAX_OFFICE_ARCHIVE_BYTES) {
     throw new Error("PowerPoint 文件体积超出 32 MB 原地编辑安全上限");
   }
   const { buffer, ...result } = await editPptxBuffer(await readFile(filePath), ops);
-  if (result.appliedOps) await writeBufferAtomically(filePath, buffer);
+  if (result.appliedOps) await writeBufferAtomically(filePath, buffer, recheck);
   return { path: filePath, ...result };
 }
 

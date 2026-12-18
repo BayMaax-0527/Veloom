@@ -1,3 +1,4 @@
+import { selectFiles } from "./VeloFiles.js";
 import { realpath, writeFile } from "node:fs/promises";
 import { isAbsolute, join, relative, sep } from "node:path";
 import { dialog, shell } from "electron";
@@ -102,10 +103,11 @@ export function registerUsabilityIpc(rt: MainRuntime): void {
     if (popup) rt.pickingVeloFile = true;
     try {
       const picked = await dialog.showOpenDialog(parent, {
-        title: "选择要记录的文件",
+        title: "选择文件",
         properties: ["openFile", "multiSelections"],
       });
       if (picked.canceled) return [];
+      selectFiles(event.sender, picked.filePaths);
       for (const p of picked.filePaths) {
         rt.selectedExternalPaths.add(p);
         try {

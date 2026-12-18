@@ -1,6 +1,6 @@
 import { scheduleBlockReason } from "./TaskPermissions.js";
 import { randomUUID } from "node:crypto";
-import { join } from "node:path";
+
 import type * as acp from "@agentclientprotocol/sdk";
 import {
   AcpGatewaySession,
@@ -18,7 +18,12 @@ import type {
   ScheduledTaskRecord,
 } from "../../../packages/shared/src/Types.js";
 import { detectDesktopAcpProviders } from "./MainIpcCliAgents.js";
-import { emptyProviderConfig, engineSpawnEnv, type MainRuntime } from "./MainRuntime.js";
+import {
+  emptyProviderConfig,
+  engineSpawnEnv,
+  type MainRuntime,
+  type LiveSessionEntry,
+} from "./MainRuntime.js";
 import { mergeInteractiveMcpServersWithOfficialPrecedence } from "./StdioMcpPathResolver.js";
 
 export async function buildMcpServersForSession(
@@ -27,7 +32,11 @@ export async function buildMcpServersForSession(
   task?: ScheduledTaskRecord,
   configuredServers?: McpServerConfig[],
   officeApprovalEndpoint?: string,
-  vendorLaunch?: { officialToolKeys?: ReadonlySet<string>; extraMcpServers?: acp.McpServer[] }
+  vendorLaunch?: {
+    officialToolKeys?: ReadonlySet<string>;
+    extraMcpServers?: acp.McpServer[];
+    authorizationFile?: string;
+  }
 ): Promise<acp.McpServer[]> {
   const taskOfficeWrites = Boolean(
     task?.permissions.nativeAgent && task.permissions.projectWrites && !scheduleBlockReason(task)
@@ -52,7 +61,7 @@ export async function buildMcpServersForSession(
     { name: "VELOOM_DATA_DIR", value: rt.dataDir },
     {
       name: "VELOOM_AUTHORIZED_PATHS_FILE",
-      value: task ? "" : join(rt.canvasRuntimeDir, "authorized-chat-paths.json"),
+      value: task ? "" : (vendorLaunch?.authorizationFile ?? ""),
     },
     ...(!task && policy?.trustedExternalReadDirs?.length
       ? [{ name: "VELOOM_TRUSTED_EXTERNAL_DIRS", value: JSON.stringify(policy.trustedExternalReadDirs) }]
@@ -195,5 +204,25 @@ export async function probeProviderConfig(
     return await task;
   } finally {
     delete scope.pending;
+  }
+}
+
+export async function applyAcpMode(entry: LiveSessionEntry, desiredMode: string): Promise<void> {
+  if (entry.configState.currentModeId === desiredMode) return;
+  const config = entry.configState;
+  if (config.modeSource === "config_option" && config.modeConfigId) {
+    const response = await entry.client.setConfigOption(config.modeConfigId, desiredMode);
+    entry.configState = extractProviderConfigState(
+      entry.providerId,
+      response.configOptions,
+      undefined,
+      config
+    );
+  } else if (config.modeSource === "session_mode") {
+    await entry.client.setMode(desiredMode);
+    entry.configState = { ...entry.configState, currentModeId: desiredMode };
+  }
+  if (entry.configState.currentModeId !== desiredMode) {
+    throw new Error(`引擎未确认所选授权模式「${desiredMode}」`);
   }
 }

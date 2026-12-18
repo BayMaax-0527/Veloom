@@ -504,7 +504,11 @@ describe("私有动态与工作右栏", () => {
     expect(chat).not.toHaveBeenCalled();
     fireEvent.keyDown(input, { key: "Enter" });
     await screen.findByText("这是这次的回复");
-    expect(chat).toHaveBeenCalledExactlyOnceWith("进展如何", "personal");
+    expect(chat).toHaveBeenCalledExactlyOnceWith(
+      "进展如何",
+      "personal",
+      expect.objectContaining({ requestId: expect.any(String) })
+    );
     fireEvent.change(input, { target: { value: "不要发出去" } });
     fireEvent.keyDown(input, { key: "Escape" });
     expect(hide).toHaveBeenCalledTimes(1);

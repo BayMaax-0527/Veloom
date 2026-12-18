@@ -225,8 +225,8 @@ test("compileFileAttachmentForPrompt compiles MindMap with local + base64 images
     assert.ok(whole.textRef.includes("<linked_files>"));
     assert.ok(whole.textRef.includes("[空间文件 · CSV] budget.csv"));
     assert.ok(
-      whole.textRef.includes("infra | 1000"),
-      "CSV linked attachment should include structured table excerpt"
+      whole.textRef.includes('A2: "infra"\nB2: "1000"'),
+      "CSV linked attachment should preserve source coordinates and values"
     );
     assert.ok(whole.textRef.includes("[已授权本地文件 · PDF] client-deck.pdf"));
     assert.ok(whole.textRef.includes("[外部路径提示 · 图片]"));

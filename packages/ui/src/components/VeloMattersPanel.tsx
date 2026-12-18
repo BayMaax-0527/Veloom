@@ -86,7 +86,8 @@ export function collectVeloMatters(view?: LiteView): VeloMatterItem[] {
     if (c.workId && seenWorkIds.has(c.workId)) continue;
     const linkedWork = c.workId ? view.work.find((w) => w.id === c.workId) : undefined;
     if (linkedWork && (!unfinished(linkedWork) || linkedWork.kind === "standing_watch")) continue;
-    if (c.facets.memoryInspect && !c.workId) continue;
+    // A user-requested deliverable with no continuing responsibility belongs to its conversation.
+    if (!c.workId && (c.facets.memoryInspect || c.facets.execution)) continue;
 
     const deliverables = products(c);
     const advice = hasCardAdvice(c);
@@ -150,10 +151,18 @@ function DeliveryAlertRow({
         </small>
         {err && <small role="alert">{err}</small>}
       </div>
-      {needsAttention(receipt) && (
-        <Button size="sm" variant="secondary" disabled={busy} onClick={() => void act()}>
-          {canVerify(receipt.status) ? "核对结果" : receipt.status === "attempting" ? "尝试撤销" : "撤销预约"}
-        </Button>
+      {receipt.readback === "manual" ? (
+        <small>请在原服务核对结果</small>
+      ) : (
+        needsAttention(receipt) && (
+          <Button size="sm" variant="secondary" disabled={busy} onClick={() => void act()}>
+            {canVerify(receipt.status)
+              ? "核对结果"
+              : receipt.status === "attempting"
+                ? "尝试撤销"
+                : "撤销预约"}
+          </Button>
+        )
       )}
     </div>
   );
@@ -186,10 +195,14 @@ export function VeloMattersPanel({
   const { records, reload } = useDeliveryHistory(active ? refreshSignal : -1, agent.refresh);
   const allItems = collectVeloMatters(view);
 
+  const hasDeliverable = (item: VeloMatterItem) =>
+    Boolean(
+      item.deliverables.length || item.card?.facets.tables?.length || item.card?.facets.artifacts?.length
+    );
   const counts = {
     all: allItems.length,
     owner_todo: allItems.filter((i) => i.isTodo).length,
-    deliverables: allItems.filter((i) => i.deliverables.length > 0).length,
+    deliverables: allItems.filter(hasDeliverable).length,
     advice: allItems.filter((i) => i.hasAdvice).length,
   };
 
@@ -198,7 +211,7 @@ export function VeloMattersPanel({
 
   const filtered = allItems.filter((item) => {
     if (activeFilter === "owner_todo") return item.isTodo;
-    if (activeFilter === "deliverables") return item.deliverables.length > 0;
+    if (activeFilter === "deliverables") return hasDeliverable(item);
     if (activeFilter === "advice") return item.hasAdvice;
     return true;
   });
@@ -299,17 +312,25 @@ export function VeloMattersPanel({
 
             const openMatter = () => {
               if (card) {
-                if (!work && !deliverables.length && !hasAdvice) {
+                if (
+                  !work &&
+                  !deliverables.length &&
+                  !hasAdvice &&
+                  (card.facets.events?.length ?? 0) +
+                    (card.facets.tables?.length ?? 0) +
+                    (card.facets.artifacts?.length ?? 0) ===
+                    1
+                ) {
                   if (firstEvent) {
-                    agent.focus({ workId: card.workId, cardId: card.id, eventId: firstEvent.id });
+                    agent.focus({ workId: card.workId, cardId: card.id, productId: firstEvent.id });
                     return;
                   }
                   if (firstTable) {
-                    agent.focus({ workId: card.workId, cardId: card.id, tableId: firstTable.id });
+                    agent.focus({ workId: card.workId, cardId: card.id, productId: firstTable.id });
                     return;
                   }
                   if (firstArtifact) {
-                    agent.focus({ workId: card.workId, cardId: card.id, artifactId: firstArtifact.id });
+                    agent.focus({ workId: card.workId, cardId: card.id, productId: firstArtifact.id });
                     return;
                   }
                 }

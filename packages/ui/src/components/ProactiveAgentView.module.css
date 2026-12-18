@@ -140,6 +140,7 @@
   }
 
   .thinkingBubble {
+    max-width: 100%;
     display: inline-flex;
     align-items: center;
     gap: 10px;
@@ -172,6 +173,8 @@
     animation-delay: 0.36s;
   }
   .thinkingText {
+    overflow: hidden;
+    text-overflow: ellipsis;
     font-size: var(--vl-text-xs);
     color: var(--vl-ink-2);
     white-space: nowrap;

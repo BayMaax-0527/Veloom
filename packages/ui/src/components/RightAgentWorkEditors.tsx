@@ -128,7 +128,10 @@ export function DuePresetButtons({
 }
 
 export type WorkProduct = LiteReplyDraft | LiteFilePlan;
-export type WorkProductEdit = { cardId: string; product: WorkProduct };
+export type WorkProductEdit = {
+  cardId: string;
+  product: WorkProduct | { id: string; revision: number; content: string };
+};
 
 export function ProductEditDialog({
   agent,
@@ -143,14 +146,16 @@ export function ProductEditDialog({
   const initial =
     "bodyText" in edit.product
       ? edit.product.bodyText
-      : edit.product.intent.op === "replace_text"
-        ? edit.product.intent.after
-        : "";
+      : "content" in edit.product
+        ? edit.product.content
+        : edit.product.intent.op === "replace_text"
+          ? edit.product.intent.after
+          : "";
   const initialSubject = draft?.subject ?? "";
   const [text, setText] = useState(initial);
   const [subject, setSubject] = useState(initialSubject);
   const [saving, setSaving] = useState(false);
-  const title = draft ? "编辑回信" : "编辑修订内容";
+  const title = draft ? "编辑回信" : "content" in edit.product ? "编辑文档" : "编辑修订内容";
   const dirty = text !== initial || (!!draft && subject !== initialSubject);
   async function save() {
     if (saving || !dirty || !text.trim() || (!!draft && !subject.trim())) return false;

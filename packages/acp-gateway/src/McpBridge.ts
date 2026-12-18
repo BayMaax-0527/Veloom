@@ -281,10 +281,15 @@ function inferToolKind(toolName: string, description = ""): ApiToolDefinition["k
   return "other";
 }
 
-function formatMcpContentResult(result: unknown): string {
+function formatMcpContentResult(
+  result: unknown,
+  sourceId: string,
+  images: NonNullable<ApiToolExecResult["images"]>
+): string {
   if (!result || typeof result !== "object") return String(result ?? "");
   const rec = result as { content?: unknown[]; structuredContent?: unknown };
   const parts: string[] = [];
+  let number = 0;
   if (Array.isArray(rec.content)) {
     for (const block of rec.content) {
       if (!block || typeof block !== "object") continue;
@@ -296,7 +301,31 @@ function formatMcpContentResult(result: unknown): string {
         if (typeof r.text === "string") parts.push(r.text);
         else if (typeof r.uri === "string") parts.push(`[resource: ${r.uri}]`);
       } else if (b.type === "image") {
-        parts.push(`[image: ${String(b.mimeType ?? "image/*")}]`);
+        number++;
+        const mimeType =
+          typeof b.mimeType === "string"
+            ? b.mimeType.trim().toLowerCase().replace("image/jpg", "image/jpeg")
+            : "";
+        const dataBase64 = typeof b.data === "string" ? b.data.replace(/\s/g, "") : "";
+        if (
+          !/^image\/(?:png|jpeg|webp|gif)$/.test(mimeType) ||
+          !/^[A-Za-z0-9+/]+={0,2}$/.test(dataBase64) ||
+          dataBase64.length % 4 === 1
+        ) {
+          parts.push(`[工具图片 ${number} 格式或数据无效，未送达]`);
+          continue;
+        }
+        const revision = createHash("sha256").update(dataBase64).digest("hex");
+        images.push({
+          source: "document",
+          sourceId,
+          revision,
+          imageNumber: number,
+          imageId: `${sourceId}:${number}:${revision}`,
+          mimeType,
+          dataBase64,
+        });
+        parts.push(`[工具图片 ${number}：${mimeType}]`);
       } else {
         parts.push(JSON.stringify(b));
       }
@@ -305,10 +334,7 @@ function formatMcpContentResult(result: unknown): string {
   if (parts.length === 0 && rec.structuredContent !== undefined) {
     parts.push(JSON.stringify(rec.structuredContent, null, 2));
   }
-  const merged = parts.join("\n").trim() || JSON.stringify(result);
-  return merged.length > 24_000
-    ? `${merged.slice(0, 24_000)}\n…（MCP 返回已截断，共 ${merged.length} 字符）`
-    : merged;
+  return parts.join("\n").trim() || JSON.stringify(result);
 }
 
 /**
@@ -488,9 +514,10 @@ export class ExternalMcpBridge {
         timeout: 30_000,
         signal,
       });
-      const outputText = formatMcpContentResult(res);
+      const images: NonNullable<ApiToolExecResult["images"]> = [];
+      const outputText = formatMcpContentResult(res, exposedName, images);
       const isError = Boolean((res as { isError?: boolean })?.isError);
-      return { outputText, isError };
+      return { outputText, isError, ...(images.length && { images }) };
     } catch (err) {
       return {
         outputText: `MCP 工具「${route.serverName}/${route.originalToolName}」调用失败：${err instanceof Error ? err.message : String(err)}`,

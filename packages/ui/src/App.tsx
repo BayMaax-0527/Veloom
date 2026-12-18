@@ -314,6 +314,8 @@ export function App() {
             )}
             {(navTab === "loom" || navTab === "todo") && (
               <ProactiveAgentView
+                requests={stream.veloElicitations}
+                respond={stream.respondToVelo}
                 agent={agent}
                 snapshot={loom.loom2Snapshot}
                 loadError={loom.loom2Error}

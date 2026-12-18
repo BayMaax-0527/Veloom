@@ -1,3 +1,4 @@
+import { selectFiles } from "./VeloFiles.js";
 import { join } from "node:path";
 import { BrowserWindow, nativeTheme, screen } from "electron";
 import { attachWindowResilience } from "./CrashGuard.js";
@@ -6,6 +7,17 @@ import { installHostSessionCsp } from "./MainWindow.js";
 import { registerTypedIpc } from "./SecureIpc.js";
 
 export function registerVeloPopup(rt: MainRuntime) {
+  registerTypedIpc(rt, "veloom:velo:drop", (event, paths) => selectFiles(event.sender, paths), {
+    scope: "main-or-velo",
+  });
+  registerTypedIpc(
+    rt,
+    "veloom:velo:stop",
+    async (_event, requestId) => {
+      await rt.loomCore.lite({ op: "stop", requestId }, true);
+    },
+    { scope: "velo-only" }
+  );
   registerTypedIpc(
     rt,
     "veloom:velo:hide",
@@ -27,7 +39,7 @@ export function registerVeloPopup(rt: MainRuntime) {
   registerTypedIpc(
     rt,
     "veloom:velo:context",
-    () => {
+    async () => {
       const prefs = rt.cachedPreferences;
       const project = rt.activeProjectId ? rt.db.getProject(rt.activeProjectId) : null;
       const theme =
@@ -39,6 +51,7 @@ export function registerVeloPopup(rt: MainRuntime) {
               ? "dark"
               : "light";
       return {
+        ...rt.loomCore.popupState(),
         enabled: rt.loomCore.veloEnabled,
         readsRecords: rt.loomCore.veloReadsRecords,
         unavailable: rt.loomCore.veloUnavailable,
@@ -57,8 +70,8 @@ export function registerVeloPopup(rt: MainRuntime) {
   registerTypedIpc(
     rt,
     "veloom:velo:chat",
-    async (_event, text, domain) => {
-      const result = await rt.loomCore.lite({ op: "chat", text, domain }, true);
+    async (_event, text, domain, options) => {
+      const result = await rt.loomCore.lite({ ...options, op: "chat", text, domain }, true);
       // Concurrent main-window replies are never suitable fallbacks for this request.
       const id = "replyId" in result ? result.replyId : undefined;
       const reply = result.turns.find(
@@ -73,18 +86,22 @@ export function registerVeloPopup(rt: MainRuntime) {
         turnCards[0];
       const draft = actionable?.facets.replyDrafts?.[0];
       const plan = actionable?.facets.filePlans?.[0];
+      const product =
+        actionable?.facets.tables?.[0] ?? actionable?.facets.artifacts?.[0] ?? actionable?.facets.events?.[0];
       const target = actionable
         ? {
             cardId: actionable.id,
             workId: actionable.workId,
-            productId: draft?.id ?? plan?.id,
+            productId: draft?.id ?? plan?.id ?? product?.id,
             label: draft
               ? "在主窗口审阅回信草稿"
               : plan
                 ? "在主窗口审阅文件改动"
-                : actionable.workId
-                  ? "在主窗口查看这项工作"
-                  : "在主窗口查看记忆与依据",
+                : product
+                  ? "在主窗口查看成果"
+                  : actionable.workId
+                    ? "在主窗口查看这项工作"
+                    : "在主窗口查看记忆与依据",
           }
         : undefined;
       return { text: reply.text, risk, ...(target ? { target } : {}) };

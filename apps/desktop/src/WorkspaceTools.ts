@@ -3,25 +3,21 @@ import { existsSync, type Dirent } from "node:fs";
 import { mkdir, readdir, stat } from "node:fs/promises";
 import { dirname, extname, join, relative } from "node:path";
 import { promisify } from "node:util";
+import { ExternalMcpBridge, type ApiToolDefinition, type ApiToolExecResult } from "@veloom/acp-gateway";
+import { makeCanvasDraft, readActiveCanvas, writeCanvasDraft } from "@veloom/shared/CanvasState.js";
 import {
-  ExternalMcpBridge,
-  type ApiToolDefinition,
-  type ApiToolExecResult,
-} from "../../../packages/acp-gateway/src/Index.js";
-import {
-  makeCanvasDraft,
-  readActiveCanvas,
-  writeCanvasDraft,
-} from "../../../packages/shared/src/CanvasState.js";
-import { resolveAuthorizedReadTarget } from "@veloom/shared/DocumentReader.js";
-import { platformAdapter } from "../../../packages/shared/src/PlatformAdapter.js";
+  resolveAuthorizedReadTarget,
+  documentIdentity,
+  type DocumentScope,
+} from "@veloom/shared/DocumentReader.js";
+import { platformAdapter } from "@veloom/shared/PlatformAdapter.js";
 import {
   createTextFile,
   isMissingFile,
   readEditableText,
   resolveProjectPath,
   saveEditableText,
-} from "../../../packages/shared/src/ProjectFiles.js";
+} from "@veloom/shared/ProjectFiles.js";
 import type {
   FileEntry,
   McpServerConfig,
@@ -29,7 +25,7 @@ import type {
   RuntimeEnvConfig,
   ScheduledTaskRecord,
   SkillInfo,
-} from "../../../packages/shared/src/Types.js";
+} from "@veloom/shared/Types.js";
 import { readExternalReference } from "./ScheduledContext.js";
 import { allowsScheduledTool } from "./TaskPermissions.js";
 import { callExternalTool, type ToolPermission } from "./ExternalToolPermissions.js";
@@ -47,6 +43,7 @@ interface WorkspaceToolsInput {
   mcpSignal?: AbortSignal;
   projectRoot: string;
   projectName: string;
+  documentScopes?: ReadonlyMap<string, DocumentScope>;
   authorizedLocalPaths?: ReadonlySet<string>;
   dataDir?: string | null;
   canvasFile?: string;
@@ -119,7 +116,7 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
           },
           maxChars: {
             type: "number",
-            description: "Optional maximum characters to return (default 24000, max 32000)",
+            description: "Choose the range length in characters or omit to read the remainder",
           },
         },
         required: ["path"],
@@ -206,7 +203,27 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
                 headers: { type: "array", items: { type: "string" } },
                 rows: {
                   type: "array",
-                  items: { type: "array", items: { type: "string" } },
+                  description:
+                    "Use JSON numbers for amounts and quantities, strings for text and exact identifiers such as 001. Never stringify numbers used for calculations.",
+                  items: {
+                    type: "array",
+                    items: {
+                      anyOf: [
+                        { type: "number" },
+                        { type: "string" },
+                        { type: "boolean" },
+                        { type: "null" },
+                        {
+                          type: "object",
+                          properties: {
+                            formula: { type: "string" },
+                            result: { anyOf: [{ type: "number" }, { type: "string" }] },
+                          },
+                          required: ["formula"],
+                        },
+                      ],
+                    },
+                  },
                 },
                 freezeHeader: { type: "boolean" },
                 autoFilter: { type: "boolean" },
@@ -400,6 +417,23 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
     if (!tool) return denied();
     try {
       signal?.throwIfAborted();
+      if (
+        input.documentScopes &&
+        [...input.documentScopes.values()].some((s) => s.allowedNodeIds) &&
+        (mcpBridge.hasTool(name) ||
+          ![
+            "veloom_read_document",
+            "veloom_read_skill",
+            "list_project_files",
+            "read_project_file",
+            "web_fetch",
+            "veloom_generate_docx",
+            "veloom_generate_pptx",
+            "veloom_generate_xlsx",
+            "veloom_generate_mindmap",
+          ].includes(name))
+      )
+        return { outputText: "本轮仅授权导图选区，无法用其他工具绕过选区读取原件", isError: true };
       if (loomTools.some((t) => t.name === name)) {
         if (!input.loom || mcpBridge.hasTool(name) || (task && name === "veloom_loom_watch")) return denied();
         const query = typeof args.query === "string" ? args.query : "";
@@ -415,7 +449,7 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
           }))
         )
           return denied();
-        return { outputText: clipped(await input.loom(name, query)) };
+        return { outputText: await input.loom(name, query) };
       }
       if (mcpBridge.hasTool(name)) {
         return await callExternalTool(mcpBridge, name, args, {
@@ -451,6 +485,7 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
       const extraRes = await executeExtraWorkspaceTool(name, args, {
         projectRoot,
         authorizedLocalPaths: input.authorizedLocalPaths,
+        documentScopes: input.documentScopes,
         dataDir: input.dataDir,
         permissionPolicy: input.permissionPolicy,
         fetchImpl: input.mcpFetch,
@@ -491,9 +526,17 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
             isError: true,
           };
         }
+        const bound = input.documentScopes?.get(targetPath);
+        if (bound?.allowedNodeIds)
+          return { outputText: "仅授权所选导图分支，请使用 veloom_read_document", isError: true };
         const rawContent = (await readEditableText(targetPath)).content;
+        if (bound) {
+          const current = await documentIdentity(targetPath, signal);
+          if ((bound.sourceId && current.sourceId !== bound.sourceId) || current.revision !== bound.revision)
+            return { outputText: "附件已变化，请重新选择", isError: true };
+        }
         const startOffset = Math.max(0, Math.min(rawContent.length, Math.floor(Number(args.offset) || 0)));
-        const limit = Math.max(200, Math.min(32_000, Math.floor(Number(args.maxChars) || 24_000)));
+        const limit = Math.max(1, Math.floor(Number(args.maxChars) || rawContent.length));
         const chunk = rawContent.slice(startOffset, startOffset + limit);
         const nextOffset = startOffset + chunk.length < rawContent.length ? startOffset + chunk.length : null;
         const outputText =

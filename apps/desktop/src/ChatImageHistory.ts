@@ -1,21 +1,14 @@
+import { constants } from "node:fs";
 import { open } from "node:fs/promises";
-import type { ApiChatTurnMessage } from "../../../packages/acp-gateway/src/Index.js";
-import type { MessageRecord, PromptAttachment } from "../../../packages/shared/src/Types.js";
-import {
-  inferImageMimeType,
-  MAX_CHAT_IMAGE_BYTES,
-  MAX_CHAT_IMAGE_BASE64_LENGTH,
-  MAX_CHAT_IMAGES_PER_MESSAGE,
-} from "./ChatAttachments.js";
-import { resolveAuthorizedReadableFile } from "./DocumentPromptExtractors.js";
+import type { ApiChatTurnMessage } from "@veloom/acp-gateway";
+import type { MessageRecord, PromptAttachment } from "@veloom/shared/Types.js";
+import { inferImageMimeType, MAX_CHAT_IMAGE_BYTES, MAX_CHAT_IMAGE_BASE64_LENGTH } from "./ChatAttachments.js";
+import { documentIdentity } from "@veloom/shared/DocumentReader.js";
+import { type DocumentAccess, inlineVersion, resolveAttachmentPath } from "./DocumentPromptAccess.js";
+import { explicitImage } from "./DocumentPromptBlocks.js";
+export { bindDocumentScopes } from "./DocumentPromptAccess.js";
 import { isChatMention } from "./ChatMentionReferences.js";
 import { isFailedUserTurnMessage } from "./DatabaseMessages.js";
-
-interface ImageAccess {
-  projectRoot: string;
-  authorizedLocalPaths: Set<string>;
-  assertInsideProject: (targetPath: string, projectRoot: string) => Promise<string>;
-}
 
 export interface ApiHistoryBudgetOptions {
   maxMessages?: number;
@@ -25,13 +18,6 @@ export interface ApiHistoryBudgetOptions {
   maxRecentImageMessages?: number;
   maxOlderRefChars?: number;
 }
-
-const DEFAULT_MAX_HISTORY_MESSAGES = 32;
-const DEFAULT_MAX_HISTORY_CHARS = 64_000;
-const DEFAULT_MAX_SINGLE_MSG_CHARS = 12_000;
-const DEFAULT_MAX_HISTORICAL_IMAGES = 4;
-const DEFAULT_MAX_RECENT_IMAGE_MESSAGES = 4;
-const DEFAULT_MAX_OLDER_REF_CHARS = 2_400;
 
 const SUPPORTED_VISION_MIMES = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
 
@@ -44,39 +30,64 @@ export function normalizeSupportedVisionMime(raw?: string | null): string | null
 
 export async function restoreChatImageAttachments(
   items: PromptAttachment[],
-  access: ImageAccess
+  access: DocumentAccess
 ): Promise<PromptAttachment[]> {
   const restored: PromptAttachment[] = [];
-  let imageCount = 0;
+
   for (const item of items) {
     if (item.kind !== "image") {
       restored.push(item);
       continue;
     }
-    if (++imageCount > MAX_CHAT_IMAGES_PER_MESSAGE) {
+    access.signal?.throwIfAborted();
+    // Pasted images have no path. A path-backed snapshot must still be
+    // authorized, even if its original payload is present in history.
+    const file = item.path ? await resolveAttachmentPath(item.path, access) : null;
+    if (item.path && !file?.info.isFile()) {
       restored.push({ ...item, dataBase64: undefined });
       continue;
     }
+    if (file && item.documentRef) {
+      const ref = await documentIdentity(file.readablePath, access.signal).catch(() => {
+        access.signal?.throwIfAborted();
+        return null;
+      });
+      if (!ref || ref.revision !== item.documentRef.revision || ref.sourceId !== item.documentRef.sourceId) {
+        restored.push({ ...item, dataBase64: undefined });
+        continue;
+      }
+    }
     if (item.dataBase64) {
       if (item.dataBase64.length > MAX_CHAT_IMAGE_BASE64_LENGTH) throw new Error("对话图片超过 15 MB");
-      const validMime = normalizeSupportedVisionMime(item.mimeType);
-      if (validMime) {
+      const validMime = normalizeSupportedVisionMime(item.mimeType || "image/png");
+      if (
+        validMime &&
+        (!file ||
+          !item.documentRef ||
+          inlineVersion(item, item.dataBase64, "base64").revision === item.documentRef.revision)
+      ) {
         restored.push({ ...item, mimeType: validMime });
       } else {
         restored.push({ ...item, dataBase64: undefined });
       }
       continue;
     }
-    const source = item.path || item.relativePath;
-    const file =
-      source && (await resolveAuthorizedReadableFile({ ...access, rawTarget: source, baseDir: null }));
     const mimeType = file && normalizeSupportedVisionMime(inferImageMimeType(file.readablePath));
     if (file && mimeType) {
-      const handle = await open(file.readablePath, "r").catch(() => null);
+      const handle = await open(
+        file.readablePath,
+        constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK
+      ).catch(() => null);
       if (handle) {
         try {
           const info = await handle.stat();
-          if (info.isFile() && info.size > 0 && info.size <= MAX_CHAT_IMAGE_BYTES) {
+          if (
+            info.isFile() &&
+            info.dev === file.info.dev &&
+            info.ino === file.info.ino &&
+            info.size > 0 &&
+            info.size <= MAX_CHAT_IMAGE_BYTES
+          ) {
             const bytes = Buffer.alloc(info.size);
             let read = 0;
             while (read < bytes.length) {
@@ -84,7 +95,13 @@ export async function restoreChatImageAttachments(
               if (!chunk.bytesRead) break;
               read += chunk.bytesRead;
             }
-            if (read === bytes.length) {
+            if (
+              read === bytes.length &&
+              (await handle.stat()).ctimeMs === info.ctimeMs &&
+              (!item.documentRef ||
+                inlineVersion(item, bytes.toString("base64"), "base64").revision ===
+                  item.documentRef.revision)
+            ) {
               restored.push({ ...item, mimeType, dataBase64: bytes.toString("base64") });
               continue;
             }
@@ -117,7 +134,15 @@ function summarizeNonImageAttachments(attachments: PromptAttachment[], pastedLim
       parts.push(`<veloom_pasted_text name="${safeName}">\n${clipped}\n</veloom_pasted_text>`);
     } else if (att.kind === "file") {
       const label = att.relativePath || att.name || att.path || "文件";
-      parts.push(`[历史文件附件：${label}]`);
+      const ref = att.documentRef
+        ? JSON.stringify({
+            sourceId: att.documentRef.sourceId,
+            revision: att.documentRef.revision,
+            path: att.path,
+            allowedNodeIds: att.nodeIds,
+          })
+        : "仅保留历史名称";
+      parts.push(`[历史文件附件：${label} · ${ref}]`);
     } else if (att.kind === "loom_note") {
       // Legacy messages can still have cached names. A new turn has no grant to replay them.
       parts.push("[历史脉络引用已省略]");
@@ -162,21 +187,19 @@ function cleanHistoryEntries(entries: ApiChatTurnMessage[]): ApiChatTurnMessage[
 export async function buildApiChatHistory(
   messages: MessageRecord[],
   getAttachments: (message: MessageRecord) => PromptAttachment[],
-  access: ImageAccess,
+  access: DocumentAccess,
   restoreMentions?: (items: PromptAttachment[], fromHistory: boolean) => Promise<PromptAttachment[]>,
   budget?: ApiHistoryBudgetOptions
 ): Promise<ApiChatTurnMessage[]> {
-  const maxMessages = Math.max(2, budget?.maxMessages ?? DEFAULT_MAX_HISTORY_MESSAGES);
-  const maxTotalChars = Math.max(4_000, budget?.maxTotalChars ?? DEFAULT_MAX_HISTORY_CHARS);
-  const maxSingleMsgChars = Math.max(1_000, budget?.maxMessageChars ?? DEFAULT_MAX_SINGLE_MSG_CHARS);
-  const maxHistoricalImages = Math.max(0, budget?.maxHistoricalImages ?? DEFAULT_MAX_HISTORICAL_IMAGES);
-  const maxRecentImageMessages = Math.max(
-    0,
-    budget?.maxRecentImageMessages ?? DEFAULT_MAX_RECENT_IMAGE_MESSAGES
-  );
-  const maxOlderRefChars = Math.max(400, budget?.maxOlderRefChars ?? DEFAULT_MAX_OLDER_REF_CHARS);
-
-  const candidates = messages.slice(-maxMessages);
+  // Unspecified budgets deliberately have no implicit cutoff. Only an
+  // actual turn constraint may reduce the selected history.
+  const maxMessages = Math.max(0, budget?.maxMessages ?? Infinity);
+  const maxTotalChars = Math.max(0, budget?.maxTotalChars ?? Infinity);
+  const maxSingleMsgChars = Math.max(0, budget?.maxMessageChars ?? Infinity);
+  const maxHistoricalImages = Math.max(0, budget?.maxHistoricalImages ?? Infinity);
+  const maxRecentImageMessages = Math.max(0, budget?.maxRecentImageMessages ?? Infinity);
+  const maxOlderRefChars = Math.max(0, budget?.maxOlderRefChars ?? Infinity);
+  const candidates = maxMessages ? messages.slice(-maxMessages) : [];
   let latestSystemSummaryIdx = -1;
   for (let i = candidates.length - 1; i >= 0; i -= 1) {
     if (candidates[i].role === "system") {
@@ -191,14 +214,14 @@ export async function buildApiChatHistory(
     const sysMsg = candidates[latestSystemSummaryIdx];
     const summaryText = clipHistoricalText(
       `<veloom_compacted_history>\n${sysMsg.content}\n</veloom_compacted_history>`,
-      Math.min(5_200, Math.floor(maxTotalChars * 0.25))
+      Math.min(maxSingleMsgChars, maxTotalChars)
     );
     summaryEntry = { role: "user", content: summaryText };
     reservedSummaryCost = summaryText.length;
   }
 
   const selectedReverse: ApiChatTurnMessage[] = [];
-  let remainingChars = Math.max(2_000, maxTotalChars - reservedSummaryCost);
+  let remainingChars = Math.max(0, maxTotalChars - reservedSummaryCost);
   let remainingImages = maxHistoricalImages;
   let seenUserMessagesFromEnd = 0;
   let includedSummaryIndex = false;
@@ -218,13 +241,13 @@ export async function buildApiChatHistory(
     if (message.role === "user") seenUserMessagesFromEnd += 1;
 
     let content = clipHistoricalText(message.content || "", maxSingleMsgChars);
-    let images: Array<{ mimeType: string; dataBase64: string }> | undefined;
+    let images: ApiChatTurnMessage["images"];
 
     const msgAttachments = message.attachments ?? [];
     if (message.role === "user" && msgAttachments.length > 0) {
       const nonImageParts = summarizeNonImageAttachments(
         msgAttachments,
-        ageFromEnd >= 4 ? maxOlderRefChars : Math.min(maxSingleMsgChars, 6_000)
+        ageFromEnd > 0 ? Math.min(maxOlderRefChars, maxSingleMsgChars) : maxSingleMsgChars
       );
       if (nonImageParts.length > 0) {
         content = content ? `${nonImageParts.join("\n\n")}\n\n${content}` : nonImageParts.join("\n\n");
@@ -235,29 +258,26 @@ export async function buildApiChatHistory(
         const canAttachImages = seenUserMessagesFromEnd <= maxRecentImageMessages && remainingImages > 0;
         if (canAttachImages) {
           const items = await restoreChatImageAttachments(getAttachments(message), access);
-          const restoredImgs = items
-            .flatMap((item) => {
-              const validMime = normalizeSupportedVisionMime(item.mimeType || "image/png");
-              return item.kind === "image" && item.dataBase64 && validMime
-                ? [{ mimeType: validMime, dataBase64: item.dataBase64 }]
-                : [];
-            })
-            .slice(0, remainingImages);
-          if (restoredImgs.length > 0) {
-            images = restoredImgs;
-            remainingImages -= restoredImgs.length;
+          const selectedImages: NonNullable<ApiChatTurnMessage["images"]> = [];
+          const omitted: string[] = [];
+          for (const item of items) {
+            if (item.kind !== "image") continue;
+            const mime = normalizeSupportedVisionMime(item.mimeType || "image/png");
+            if (!mime || !item.dataBase64 || remainingImages <= 0) {
+              omitted.push(item.name);
+              continue;
+            }
+            selectedImages.push(explicitImage(item, mime, item.dataBase64));
+            remainingImages--;
           }
-          const omittedCount = imgAttachments.length - restoredImgs.length;
-          if (omittedCount > 0) {
-            content = `${content}\n[另有 ${omittedCount} 张历史图片附件未重复发送]`.trim();
+          if (selectedImages.length) images = selectedImages;
+          if (omitted.length) {
+            content =
+              `${content}\n[另有 ${omitted.length} 张历史图片附件未重复发送，文件可能已变化、不可访问或超出本轮预算：${omitted.join("、")}]`.trim();
           }
         } else {
-          const names = imgAttachments
-            .map((img) => img.name || "图片")
-            .slice(0, 3)
-            .join("、");
-          content =
-            `${content}\n[历史图片附件已省略：${names}${imgAttachments.length > 3 ? ` 等 ${imgAttachments.length} 张` : ""}]`.trim();
+          const names = imgAttachments.map((img) => img.name || "图片").join("、");
+          content = `${content}\n[历史图片附件已省略：${names}]`.trim();
         }
       }
 
@@ -268,7 +288,7 @@ export async function buildApiChatHistory(
           .filter(Boolean)
           .join("\n\n");
         if (body) {
-          const refLimit = ageFromEnd >= 4 ? maxOlderRefChars : Math.min(maxSingleMsgChars, 6_000);
+          const refLimit = ageFromEnd > 0 ? Math.min(maxOlderRefChars, maxSingleMsgChars) : maxSingleMsgChars;
           if (body.length > refLimit) {
             body = `${body.slice(0, refLimit)}\n…（历史引用上下文已裁剪）`;
           }
@@ -285,7 +305,7 @@ export async function buildApiChatHistory(
       }
     }
 
-    const effectiveCost = content.length + (images?.length ?? 0) * 1_200;
+    const effectiveCost = content.length;
     if (selectedReverse.length > 0 && remainingChars - effectiveCost < 0) {
       // Stop walking backward to keep a contiguous recent suffix (no cherry-picked gaps)
       break;

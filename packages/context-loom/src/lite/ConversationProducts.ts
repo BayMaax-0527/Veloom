@@ -1,0 +1,320 @@
+import { randomUUID } from "node:crypto";
+import { z } from "zod";
+import type {
+  LiteFacets,
+  LiteArtifactView,
+  LiteRequest,
+  LiteCitation,
+  LiteDomain,
+} from "@veloom/shared/LoomLite.js";
+import { check, key, type Authorization } from "../core/Contracts.js";
+import { decisions, byRef, collectRefs, uniqueRefs, type Context, type Outcome } from "./LoomDecisions.js";
+import type { LoomLiteDb } from "./LoomLiteDb.js";
+import { parse, permitted, refsOf, type LiteIO, type Card } from "./LoomWork.js";
+import { standaloneSender, standaloneRecipient, standaloneSnapshot } from "./ActionScope.js";
+
+const title = z.string().trim().min(1),
+  id = title.optional();
+export const rows = z.array(z.record(z.string(), z.union([z.string(), z.number()])));
+const table = z
+  .object({
+    id,
+    title,
+    columns: z
+      .array(z.object({ key: title, label: title, align: z.enum(["left", "right"]).optional() }))
+      .min(1),
+    rows,
+    summary: z.string().optional(),
+  })
+  .refine(
+    (t) =>
+      new Set(t.columns.map((c) => c.key)).size === t.columns.length &&
+      t.rows.every((r) => t.columns.every((c) => Object.hasOwn(r, c.key))),
+    "表头与行数据不符"
+  );
+const document = z.object({
+  id,
+  title,
+  kind: z.enum(["document", "mindmap", "html"]).default("document"),
+  summary: z.string().optional(),
+  content: title,
+});
+const reply = z.object({
+  id,
+  subject: z.string().default(""),
+  bodyText: title,
+  recipient: id,
+  sourceRef: z.string().optional(),
+  attachmentRefs: z.array(title).optional(),
+});
+const date = z.union([
+  z.iso.datetime({ offset: true }).transform((s) => Date.parse(s)),
+  z.number().int().positive().max(8640000000000000),
+]);
+const event = z
+  .object({ id, title, startAt: date, endAt: date, location: id, attendees: z.array(title).optional() })
+  .refine((e) => e.startAt < e.endAt, "结束应晚于开始");
+const advice = z.object({
+  summary: id,
+  steps: z.array(title).optional(),
+  options: z.array(z.object({ id: title, title })).optional(),
+});
+const change = z.object({
+  id,
+  title,
+  fileRef: title,
+  optionId: id,
+  intent: z.discriminatedUnion("op", [
+    z.object({ op: z.literal("replace_text"), before: title, after: z.string() }),
+    z.object({ op: z.literal("move_detail"), rowRef: title, destinationSheet: title }),
+  ]),
+});
+const products = z.object({
+  tables: z.array(table).optional(),
+  artifacts: z.array(document).optional(),
+  replyDrafts: z.array(reply).optional(),
+  events: z.array(event).optional(),
+  advice: advice.optional(),
+  sensitive: id,
+  filePlans: z.array(change).optional(),
+});
+export const presentation = decisions.extend({
+  answer: z.string().optional(),
+  title: id,
+  facets: products.optional(),
+});
+export type Presentation = z.infer<typeof presentation>;
+export type ChatRequest = Extract<LiteRequest, { op: "chat" }>;
+export type Preparation = {
+  ctx: Context;
+  links: unknown[];
+  history: { turn_id?: string; role: string; content_md: string }[];
+  selected: Card[];
+  standalone: boolean;
+  work?: string;
+};
+export interface ConversationExecution {
+  userId: string;
+  replyId: string;
+  finish: (id: string) => void;
+  auth: Authorization;
+  execute: (input: Preparation) => Promise<{
+    outcome: Outcome;
+    facets?: LiteFacets;
+    title?: string;
+    references?: LiteCitation[];
+    previous?: Card;
+  }>;
+}
+
+export function allProducts(f: LiteFacets) {
+  return [
+    ...(f.tables ?? []),
+    ...(f.artifacts ?? []),
+    ...(f.events ?? []),
+    ...(f.replyDrafts ?? []),
+    ...(f.filePlans ?? []),
+  ];
+}
+export function verifyFocus(card: Card | undefined, r: ChatRequest) {
+  const f = card ? parse<LiteFacets>(card.facets_json) : undefined;
+  if (r.productId || r.productRevision) {
+    const item = f && allProducts(f).find((p) => p.id === r.productId);
+    check(
+      item && (!r.productRevision || r.productRevision === item.revision),
+      "选中的成果已更新，请重新打开"
+    );
+  }
+  return f;
+}
+
+function collision(store: LoomLiteDb, domain: LiteDomain, start: number, end: number) {
+  const entries = store.db
+    .prepare(`SELECT o.metadata_json FROM originals o JOIN sources_cursor s USING(source_id)
+ WHERE o.domain=? AND s.category='calendar' AND o.active=1 AND s.collection_state='active'
+ AND json_type(o.metadata_json,'$.calendar')='object'`)
+    .all(domain);
+  for (const row of entries) {
+    const c = JSON.parse(String(row.metadata_json)).calendar;
+    const a = Date.parse(c.start),
+      b = Date.parse(c.end);
+    if (!c.cancelled && !c.free && a < end && b > start)
+      return {
+        title: "已有安排",
+        startAt: a,
+        endAt: b,
+        overlapMinutes: Math.ceil((Math.min(b, end) - Math.max(a, start)) / 60000),
+      };
+  }
+}
+
+export async function present(
+  store: LoomLiteDb,
+  io: LiteIO,
+  ctx: Context,
+  auth: Authorization,
+  raw: Presentation,
+  written: LiteArtifactView[],
+  previous?: Card
+) {
+  const data = raw.facets ?? {},
+    prior = previous ? parse<LiteFacets>(previous.facets_json) : {};
+  const next: LiteFacets = {};
+  const revised = new Set<string>();
+  function version<T extends { id: string; revision?: number }>(id: string | undefined, items?: T[]) {
+    const old = id && items?.find((v) => v.id === id);
+    if (old) {
+      check(!revised.has(old.id), "成果重复");
+      revised.add(old.id);
+    }
+    return { id: old ? old.id : randomUUID(), revision: old ? (old.revision ?? 0) + 1 : 1 };
+  }
+  const dependencies = collectRefs(ctx, raw.citations, raw.factRefs);
+  if (data.tables?.length)
+    next.tables = data.tables.map((t) => ({
+      ...t,
+      ...version(t.id, prior.tables),
+      totalRows: t.rows.length,
+    }));
+  if (data.artifacts?.length)
+    next.artifacts = data.artifacts.map((p) => ({
+      ...p,
+      ...version(
+        p.id,
+        prior.artifacts?.filter((a) => !a.filePath)
+      ),
+    }));
+  for (const artifact of written) {
+    const old = prior.artifacts?.find((p) => p.filePath === artifact.filePath);
+    (next.artifacts ??= []).push({ ...artifact, ...version(old?.id, prior.artifacts) });
+  }
+  if (data.events?.length)
+    next.events = data.events.map((e) => ({
+      ...e,
+      ...version(e.id, prior.events),
+      conflict: collision(store, ctx.domain, e.startAt, e.endAt),
+      sourceLabel: "日程提议 · 尚未预约",
+    }));
+  if (data.replyDrafts?.length)
+    next.replyDrafts = data.replyDrafts.map((d) => {
+      const source = d.sourceRef ? byRef(ctx.os, "O", d.sourceRef) : undefined;
+      const address = source
+        ? JSON.parse(source.metadata_json).dispatch?.targetLabel || source.actor_name || source.actor_id
+        : d.recipient?.trim().toLowerCase();
+      const attachments = (d.attachmentRefs ?? []).map((id) => {
+        const o = byRef(ctx.os, "O", id);
+        check(o.category === "workspace", "附件未核实");
+        return o.original_id;
+      });
+      const sourceRef = source?.original_id ?? "";
+      const old = prior.replyDrafts?.find((p) => p.id === d.id);
+      if (old) check(old.recipient === address && old.sourceRef === sourceRef, "回信对象已变化，请另拟一份");
+      const links = [...attachments, sourceRef].filter(Boolean).map((originalId) => ({ originalId }));
+      dependencies.push(...links);
+      return {
+        ...version(d.id, prior.replyDrafts),
+        sourceRef,
+        recipient: address,
+        bodyText: d.bodyText,
+        subject: d.subject,
+        attachmentRefs: attachments,
+        channel: source && source.category !== "mail" ? "plugin" : "email",
+        deliveryAvailable: source
+          ? ["mail", "cli", "mcp"].includes(source.category)
+          : Boolean(
+              address &&
+                standaloneRecipient(ctx.os[0].raw_text, address) &&
+                standaloneSender(auth, ctx.domain)
+            ),
+      };
+    });
+  for (const p of data.filePlans ?? []) {
+    const file = byRef(ctx.os, "O", p.fileRef);
+    check(file.category === "workspace" && io.verifyPlan, "修改对象未获授权");
+    const verified = await io.verifyPlan({
+      ...p,
+      ...version(p.id, prior.filePlans),
+      fileRef: file.original_id,
+    });
+    (next.filePlans ??= []).push(verified);
+    dependencies.push({ originalId: file.original_id });
+  }
+  if (data.advice) next.advice = data.advice;
+  if (data.sensitive) next.sensitive = data.sensitive;
+  const linked =
+    previous && revised.size > 0 && !previous.work_id && previous.card_state === "open"
+      ? previous
+      : undefined;
+  if (linked) {
+    const merge = <T extends { id: string }>(items: T[] | undefined, old: T[] | undefined) => [
+      ...(items ?? []),
+      ...(old ?? []).filter((p) => !revised.has(p.id)),
+    ];
+    next.artifacts = merge(next.artifacts, prior.artifacts);
+    next.tables = merge(next.tables, prior.tables);
+    next.events = merge(next.events, prior.events);
+    next.replyDrafts = merge(next.replyDrafts, prior.replyDrafts).map((d) =>
+      d.sourceRef ? d : { ...d, deliveryAvailable: false }
+    );
+    next.filePlans = merge(next.filePlans, prior.filePlans);
+    next.sensitive ??= prior.sensitive;
+    dependencies.push(...refsOf(linked));
+  }
+  return {
+    facets: Object.keys(next).length ? next : undefined,
+    previous: linked,
+    references: uniqueRefs(dependencies),
+  };
+}
+
+export function savePresentation(
+  store: LoomLiteDb,
+  driver: ConversationExecution,
+  ctx: Context,
+  result: Awaited<ReturnType<ConversationExecution["execute"]>>,
+  inputs: LiteCitation[]
+) {
+  const { facets, previous } = result;
+  if (!facets) return;
+  const { db } = store;
+  if (previous) {
+    const live = db
+      .prepare("SELECT * FROM work_cards WHERE card_id=?")
+      .get(previous.card_id) as unknown as Card;
+    check(
+      live?.card_state === "open" && live.facets_json === previous.facets_json && permitted(db, live),
+      "成果已更新，请从最新版本继续"
+    );
+    db.prepare("UPDATE work_cards SET card_state='superseded',updated_at=? WHERE card_id=?").run(
+      ctx.now,
+      live.card_id
+    );
+  }
+  const { replyId, userId, auth } = driver;
+  const snap = standaloneSnapshot(auth, ctx.domain, replyId, userId, facets);
+  const references = uniqueRefs([...inputs, ...(result.references ?? [])]);
+  const facts = references.flatMap((r) => (r.factId ? [r.factId] : []));
+  if (facts.length) facets.memoryInspect = facts;
+  store.card(
+    {
+      domain: ctx.domain,
+      turn_id: replyId,
+      title:
+        result.title ??
+        previous?.title ??
+        facets.tables?.[0]?.title ??
+        facets.artifacts?.[0]?.title ??
+        facets.events?.[0]?.title ??
+        facets.replyDrafts?.[0]?.subject ??
+        "本轮成果",
+      status_badge: facets.filePlans?.length || facets.replyDrafts?.length ? "待核对" : "成果",
+      prepared_summary: result.outcome.answer?.slice(0, 160) ?? "",
+      facets_json: JSON.stringify(facets),
+      initial_snap_json: JSON.stringify(snap),
+      citations_json: JSON.stringify(references),
+      card_state: "open",
+      dedupe_key: key(replyId, "products"),
+    },
+    ctx.now
+  );
+}

@@ -1,4 +1,4 @@
-import type { LiteDomain, LiteRequest, LiteView, LiteWorkView } from "@veloom/shared/LoomLite";
+import type { LiteTurn, LiteDomain, LiteRequest, LiteView, LiteWorkView } from "@veloom/shared/LoomLite";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getVeloomClient } from "../services/VeloomClient.js";
 import { formatIpcError } from "./ErrorMessages.js";
@@ -9,10 +9,8 @@ export type AgentSelection = {
   workId?: string;
   cardId?: string;
   productId?: string;
-  tableId?: string;
-  eventId?: string;
-  artifactId?: string;
   basis?: boolean;
+  inWorkbench?: boolean;
 };
 export type AgentController = ReturnType<typeof useProactiveAgent>;
 export function unfinished(work: LiteWorkView) {
@@ -23,7 +21,8 @@ export function unfinished(work: LiteWorkView) {
 export function useProactiveAgent(active: boolean, refreshSignal: number, projectId?: string | null) {
   const [view, setView] = useState<LiteView>();
   const [pending, setPending] = useState<LiteRequest["op"]>();
-  const [pendingChat, setPendingChat] = useState<{ text: string; domain: LiteDomain; createdAt: number }>();
+  const [pendingChat, setPendingChat] =
+    useState<Pick<LiteTurn, "requestId" | "text" | "domain" | "createdAt" | "attachments">>();
   const [error, setError] = useState("");
   const [filter, setFilter] = useState<AgentFilter>("all");
   const [selection, select] = useState<AgentSelection>();
@@ -79,6 +78,8 @@ export function useProactiveAgent(active: boolean, refreshSignal: number, projec
       if (request.op === "chat") {
         setPendingChat({
           text: request.text,
+          requestId: request.requestId,
+          attachments: request.attachments?.map(({ id, name }) => ({ id, name })),
           domain: request.domain ?? "work",
           createdAt: Date.now(),
         });
@@ -102,10 +103,40 @@ export function useProactiveAgent(active: boolean, refreshSignal: number, projec
     [refresh, limit]
   );
 
+  // Cancellation must bypass the mutation lock held by an in-flight chat.
+  const stop = useCallback(
+    async (requestId: string) => {
+      try {
+        await getVeloomClient().loom2.core.lite({ op: "stop", requestId });
+        await refresh();
+      } catch (e) {
+        if (visible.current) setError(formatIpcError(e, "停止失败，请重试。"));
+      }
+    },
+    [refresh]
+  );
   const work = view?.work.find((w) => w.id === selection?.workId);
   const card = selection?.cardId
     ? view?.cards.find((c) => c.id === selection.cardId)
     : work && view?.cards.find((c) => c.workId === work.id && (c.state === "open" || c.state === "prepared"));
+  const product =
+    card && selection?.productId
+      ? [
+          ...(card.facets.replyDrafts ?? []).map((draft) => ({
+            id: draft.id,
+            title: draft.subject || "回信草稿",
+            revision: draft.revision,
+          })),
+          ...(card.facets.filePlans ?? []).map((plan) => ({
+            id: plan.id,
+            title: plan.title || "文件修订",
+            revision: plan.revision,
+          })),
+          ...(card.facets.tables ?? []),
+          ...(card.facets.events ?? []),
+          ...(card.facets.artifacts ?? []),
+        ].find((item) => item.id === selection.productId)
+      : undefined;
   const focusedDomain = card?.domain ?? work?.domain ?? view?.turns.find((t) => t.id === brief?.id)?.domain;
   const chatKey =
     brief || selection
@@ -136,6 +167,8 @@ export function useProactiveAgent(active: boolean, refreshSignal: number, projec
     view,
     pending,
     pendingChat,
+    product,
+    stop,
     error,
     setError,
     filter,

@@ -20,6 +20,7 @@ interface Props {
   fileName?: string;
   data: SpreadsheetPreviewData;
   target?: SpreadsheetSearchLocation;
+  readWindow?: (target: SpreadsheetSearchLocation) => Promise<SpreadsheetPreviewData>;
   filePath: string;
   projectRoot: string;
   compact?: boolean;
@@ -46,7 +47,7 @@ function colIndexToLetter(idx: number): string {
 const naturalCollator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
 
 export function SpreadsheetPreview(props: Props) {
-  const { data, target, filePath, projectRoot } = props;
+  const { data, target, filePath, projectRoot, readWindow } = props;
   const sheet = data.sheets.find((item) => item.name === target?.sheet);
   const needsWindow = Boolean(
     target && sheet && (target.row > sheet.rows.length || target.column > (sheet.rows[0]?.length ?? 0))
@@ -66,7 +67,9 @@ export function SpreadsheetPreview(props: Props) {
   useEffect(() => {
     if (!target || !needsWindow) return;
     let cancelled = false;
-    void window.veloom.files.readSpreadsheet(filePath, projectRoot, target).then(
+    void (
+      readWindow ? readWindow(target) : window.veloom.files.readSpreadsheet(filePath, projectRoot, target)
+    ).then(
       (next) => {
         if (!cancelled) setWindowResult({ source: data, target, data: next });
       },
@@ -79,17 +82,20 @@ export function SpreadsheetPreview(props: Props) {
     return () => {
       cancelled = true;
     };
-  }, [target, data, needsWindow, filePath, projectRoot]);
+  }, [target, data, needsWindow, filePath, projectRoot, readWindow]);
 
   const handleLoadWindow = async (sheetName: string, centerRow: number, centerColumn: number) => {
     setPagingBusy(true);
     try {
-      const next = await window.veloom.files.readSpreadsheet(filePath, projectRoot, {
+      const location: SpreadsheetSearchLocation = {
         kind: "spreadsheet",
         sheet: sheetName,
         row: Math.max(1, centerRow),
         column: Math.max(1, centerColumn),
-      });
+      };
+      const next = await (readWindow
+        ? readWindow(location)
+        : window.veloom.files.readSpreadsheet(filePath, projectRoot, location));
       setManualWindow({ source: data, data: next });
     } catch {
       // ignore transient window load error

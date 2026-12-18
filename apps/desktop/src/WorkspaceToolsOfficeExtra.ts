@@ -1,9 +1,10 @@
+import { guardDocumentEdit } from "@veloom/shared/DocumentReader.js";
 import { mkdir } from "node:fs/promises";
 import { dirname, extname, relative } from "node:path";
-import type { ApiToolDefinition, ApiToolExecResult } from "../../../packages/acp-gateway/src/Index.js";
+import type { ApiToolDefinition, ApiToolExecResult } from "@veloom/acp-gateway";
 import { generateMindMapJson, type MindMapGenerationInput } from "@veloom/shared/MindmapGenerator.js";
 import { editPptxInPlace, type PptxEditOp } from "@veloom/shared/OfficeInPlaceEditor.js";
-import { createUniqueProjectFile, resolveProjectPath } from "../../../packages/shared/src/ProjectFiles.js";
+import { createUniqueProjectFile, resolveProjectPath } from "@veloom/shared/ProjectFiles.js";
 import { isProtectedSensitiveFile } from "./SecurityRules.js";
 import type { ExtraWorkspaceToolContext } from "./WorkspaceToolsExtra.js";
 
@@ -108,18 +109,26 @@ export async function executeOfficeExtraWorkspaceTool(
       };
     }
     const label = relative(ctx.projectRoot, targetPath);
+    const recheck = await guardDocumentEdit(
+      ctx.projectRoot,
+      rawPath,
+      targetPath,
+      ctx.documentScopes?.get(targetPath),
+      ctx.signal
+    );
     if (
       !(await ctx.permit({
         kind: "edit",
         title: `原地修改 PowerPoint (.pptx)：${label}`,
         summary: `对现有演示文稿「${label}」执行 ${ops.length} 项定向修改（保留母版与主题）`,
         permKey: `office_edit::${label}`,
+        onceOnly: true,
       }))
     ) {
       return ctx.denied();
     }
     ctx.signal?.throwIfAborted();
-    const res = await editPptxInPlace(targetPath, ops as PptxEditOp[]);
+    const res = await editPptxInPlace(targetPath, ops as PptxEditOp[], recheck);
     ctx.onWrite(targetPath);
     return {
       outputText: JSON.stringify({ ...res, relativePath: label }, null, 2),

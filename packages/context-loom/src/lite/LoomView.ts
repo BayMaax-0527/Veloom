@@ -69,14 +69,21 @@ export function viewLoom(db: DatabaseSync, enabled: boolean, limit = 100): LiteV
   if (!enabled) return { work, turns: [], cards: [], gaps: [] };
   const records = db
     .prepare(
-      "SELECT turn_id id,domain,role,content_md text,created_at createdAt,unread,citations_json FROM agent_turns ORDER BY created_at DESC,rowid DESC LIMIT ?"
+      "SELECT turn_id id,domain,role,content_md text,created_at createdAt,unread,citations_json,execution_json FROM agent_turns ORDER BY created_at DESC,rowid DESC LIMIT ?"
     )
-    .all(limit + 1) as unknown as (LiteTurn & { citations_json: string })[];
+    .all(limit + 1) as unknown as (LiteTurn & { citations_json: string; execution_json?: string })[];
   const turns = records
     .slice(0, limit)
     .reverse()
     .filter((t) => permitted(db, t, false))
-    .map(({ citations_json: _, ...t }) => ({ ...t, unread: !!t.unread }));
+    .map(({ citations_json: _, execution_json, ...t }) => {
+      const run = execution_json ? JSON.parse(execution_json) : null;
+      return {
+        ...t,
+        unread: !!t.unread,
+        ...(run?.requestId ? { requestId: run.requestId, attachments: run.attachments } : {}),
+      };
+    });
   const rows = db
     .prepare(
       "SELECT * FROM work_cards WHERE card_state IN ('prepared','open') OR turn_id IN (SELECT value FROM json_each(?)) ORDER BY created_at,rowid"

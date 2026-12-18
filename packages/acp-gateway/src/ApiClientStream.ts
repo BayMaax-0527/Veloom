@@ -16,7 +16,40 @@ export interface ApiToolDefinition {
   kind?: string;
 }
 
+export interface ApiMaterialText {
+  sourceId: string;
+  revision: string;
+  text: string;
+  label?: string;
+}
+
+export interface ApiMaterialImage {
+  mimeType: string;
+  dataBase64: string;
+  source?: "user" | "document";
+  sourceId?: string;
+  revision?: string;
+  imageId?: string;
+  label?: string;
+  page?: number;
+  imageNumber?: number;
+  imageIndex?: number;
+}
+
+/** Only reports payloads accepted by the provider, never the read queue. */
+export interface ApiMaterialProgress {
+  sourceId: string;
+  revision?: string;
+  requested: string[];
+  delivered: string[];
+  remaining: string[];
+  unavailable: string[];
+  complete: boolean;
+  toolCallId?: string;
+}
+
 export interface ApiToolExecResult {
+  images?: ApiMaterialImage[];
   outputText: string;
   isError?: boolean;
   locations?: ToolCallLocationItem[];
@@ -26,10 +59,12 @@ export interface ApiToolExecResult {
 export interface ApiChatTurnMessage {
   role: "user" | "assistant";
   content: string;
-  images?: Array<{ mimeType: string; dataBase64: string; source?: "user" | "document" }>;
+  images?: ApiMaterialImage[];
+  materials?: ApiMaterialText[];
 }
 
 export interface ApiTurnCallbacks {
+  onMaterialProgress?: (progress: ApiMaterialProgress) => void;
   onStage?: (stage: TurnStage, label: string) => void;
   onTextDelta?: (text: string) => void;
   onThoughtDelta?: (text: string) => void;
@@ -58,6 +93,8 @@ export interface RunApiTurnOptions {
   callbacks?: ApiTurnCallbacks;
   signal?: AbortSignal;
   maxToolRounds?: number;
+  /** Budget for external dispatches only. Local delivery of authorized bytes is not a tool call. */
+  toolDispatchBudget?: number;
   maxRetries?: number;
   retrySleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
   breaker?: import("./LlmResilience.js").EndpointCircuitBreaker;
@@ -373,11 +410,12 @@ export function normalizeStrictAlternationMessages(messages: ApiChatTurnMessage[
   for (const item of messages) {
     const text = item.content.trim();
     const hasImages = Boolean(item.images && item.images.length > 0);
-    if (!text && !hasImages) continue;
+    if (!text && !hasImages && !item.materials?.length) continue;
     const normalized: ApiChatTurnMessage = {
       role: item.role,
       content: text || "[图片附件]",
       images: hasImages ? item.images : undefined,
+      ...(item.materials?.length && { materials: item.materials }),
     };
     if (cleaned.length === 0 && normalized.role === "assistant") {
       continue;
@@ -385,6 +423,7 @@ export function normalizeStrictAlternationMessages(messages: ApiChatTurnMessage[
     const prev = cleaned[cleaned.length - 1];
     if (prev && prev.role === normalized.role) {
       prev.content = `${prev.content}\n\n${normalized.content}`;
+      if (normalized.materials?.length) prev.materials = [...(prev.materials ?? []), ...normalized.materials];
       if (normalized.images?.length) {
         prev.images = [...(prev.images ?? []), ...normalized.images];
       }
@@ -399,8 +438,13 @@ export async function readErrorBody(res: Response): Promise<string> {
   try {
     const text = await res.text();
     try {
-      const json = JSON.parse(text) as { error?: { message?: string } | string; message?: string };
+      const json = JSON.parse(text) as {
+        error?: { message?: string; code?: string } | string;
+        message?: string;
+      };
       if (typeof json.error === "string") return json.error;
+      if (json.error?.code === "context_length_exceeded")
+        return [json.error.code, json.error.message].filter(Boolean).join(" ");
       if (json.error?.message) return json.error.message;
       if (json.message) return json.message;
     } catch {

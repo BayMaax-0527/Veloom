@@ -179,7 +179,7 @@ export function SettingsVeloSection({
           <div>
             <h3>Loomi 模型</h3>
             <p className="vl-settings-section-note">
-              已授权的材料、身份和规则会交给所选模型。仅比对忙闲的日历留在本机。
+              前台对话默认跟随常规对话，可在输入栏临时切换或固定模型。下方设置只用于后台初筛与整理。已授权的材料、身份和规则会交给所选模型。仅比对忙闲的日历留在本机。
             </p>
           </div>
           {onOpenProviders && (

@@ -121,6 +121,10 @@ export class LoomLiteDb {
       );
       this.tx(() => {
         this.db.exec(liteSchema);
+        if (
+          !this.db.prepare("SELECT 1 FROM pragma_table_info('agent_turns') WHERE name='execution_json'").get()
+        )
+          this.db.exec("ALTER TABLE agent_turns ADD COLUMN execution_json TEXT");
         if (!this.db.prepare("SELECT 1 FROM pragma_table_info('agent_turns') WHERE name='desktop_at'").get())
           this.db.exec("ALTER TABLE agent_turns ADD COLUMN desktop_at INTEGER");
         this.db.exec(

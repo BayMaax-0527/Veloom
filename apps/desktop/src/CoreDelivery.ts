@@ -209,7 +209,7 @@ export class DesktopDelivery implements LoomDeliveryBridge {
 
   private async route(m: DeliveryMaterial, signal: AbortSignal, checkSources = false) {
     const access = await this.scope(signal, m.grant);
-    const sources = m.refs.map((r) => r.source);
+    const sources = [m.source, ...m.refs.map((r) => r.source)];
     if (m.mail) sources.push(m.mail.sentSource);
     if (m.standaloneMail) sources.push(m.standaloneMail.sentSource);
     checkDeliveryAccess(access.auth, sources);
@@ -367,11 +367,18 @@ export class DesktopDelivery implements LoomDeliveryBridge {
         : ("plugin_mcp" as const)
       : m.standaloneMail
         ? ("mail_standalone" as const)
-        : undefined;
+        : m.kind === "patch"
+          ? ("file_patch" as const)
+          : ("mail_reply" as const);
     return {
-      ...(m.attachments?.length ? { attachmentNames: m.attachments.map((a) => a.locator) } : {}),
+      ...(m.attachments?.length
+        ? {
+            attachmentNames: m.attachments.map((a) => a.locator),
+            attachmentVersions: m.attachments.map((a) => a.version),
+          }
+        : {}),
       ...(m.pendingSubject ? { pendingSubject: m.pendingSubject } : {}),
-      ...(specialChannel ? { channel: specialChannel } : {}),
+      channel: specialChannel,
       item: { ...item },
       kind,
       title,

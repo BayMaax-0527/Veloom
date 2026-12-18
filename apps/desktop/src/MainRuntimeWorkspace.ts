@@ -19,6 +19,10 @@ import type {
 import type { MainRuntime } from "./MainRuntime.js";
 
 export function sendEvent(rt: MainRuntime, event: StreamEvent): void {
+  if ("sessionId" in event && event.sessionId?.startsWith("velo:")) {
+    rt.veloStreams?.get(event.sessionId)?.(event);
+    if (event.type !== "elicitation_request" && event.type !== "elicitation_resolved") return;
+  }
   sendTypedRendererEvent(rt.mainWindow, "veloom:event", event);
 }
 

@@ -505,7 +505,8 @@ const api: VeloomApi = {
     hide: () => invokeContract("veloom:velo:hide"),
     setPinned: (pinned) => invokeContract("veloom:velo:setPinned", pinned),
     context: () => invokeContract("veloom:velo:context"),
-    chat: (text, domain) => invokeContract("veloom:velo:chat", text, domain),
+    chat: (text, domain, options) => invokeContract("veloom:velo:chat", text, domain, options),
+    stop: (requestId) => invokeContract("veloom:velo:stop", requestId),
     createTodo: (input) => invokeContract("veloom:velo:createTodo", input),
     open: (target) => invokeContract("veloom:velo:open", target),
   },
@@ -523,6 +524,7 @@ const api: VeloomApi = {
           // ignore non-host file
         }
       }
+      if (paths.length) void invokeContract("veloom:velo:drop", paths).catch(() => {});
       return paths;
     },
     submit: (input) => ipcRenderer.invoke("veloom:quickInbox:submit", input),

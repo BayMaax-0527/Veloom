@@ -492,13 +492,27 @@
     border-radius: var(--vl-radius-sm);
     border: var(--vl-border-width) solid var(--vl-border-l2);
     background: var(--vl-velo-card-inset);
-    overflow: hidden;
+    overflow: auto;
   }
   .table {
     width: 100%;
     border-collapse: collapse;
     font-size: var(--vl-text-xs);
     font-variant-numeric: tabular-nums;
+  }
+  .sortHeading {
+    border: none;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    padding: 4px 0;
+    cursor: pointer;
+  }
+  .sortHeading:hover {
+    color: var(--vl-ink);
+  }
+  .cellEditor {
+    min-width: 132px;
   }
   .table th {
     text-align: left;

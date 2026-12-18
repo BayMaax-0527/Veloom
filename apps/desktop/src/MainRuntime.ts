@@ -82,6 +82,8 @@ export {
 } from "./MainRuntimeWorkspace.js";
 
 export interface LiveSessionEntry {
+  authorizationFile?: string;
+  materialReply?: string;
   mcpHeaderKey: string;
   launchFingerprint: string;
   effectiveLaunchSignature: string;
@@ -127,6 +129,7 @@ export interface MainRuntime {
   readonly knownDraftIds: Set<string>;
   readonly resolvingDrafts: Set<string>;
   readonly liveSessions: Map<string, LiveSessionEntry>;
+  readonly veloStreams?: Map<string, (event: import("@veloom/shared/Types.js").StreamEvent) => void>;
   readonly activeTurns: Map<string, AbortController>;
   readonly apiSessionApprovedPermissions: Map<string, Set<string>>;
   readonly pendingPermissions: Map<string, { sessionId: string; resolve: (optionId: string | null) => void }>;
@@ -197,6 +200,7 @@ export function createMainRuntime(appRoot: string): MainRuntime {
     knownDraftIds: new Set<string>(),
     resolvingDrafts: new Set<string>(),
     liveSessions: new Map<string, LiveSessionEntry>(),
+    veloStreams: new Map(),
     activeTurns: new Map<string, AbortController>(),
     apiSessionApprovedPermissions: new Map<string, Set<string>>(),
     pendingPermissions: new Map<string, { sessionId: string; resolve: (optionId: string | null) => void }>(),

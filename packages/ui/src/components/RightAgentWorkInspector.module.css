@@ -2,6 +2,13 @@
 
 @layer components {
   /* ── Unified Card-Canvas Right-Pane Shell (Zero Left Accent Stripes) ── */
+  .filePreview {
+    display: flex;
+    flex-direction: column;
+    height: clamp(320px, 52vh, 720px);
+    overflow: auto;
+    min-width: 0;
+  }
   .canvasPanel {
     --vl-corner-shape: round;
     display: flex;

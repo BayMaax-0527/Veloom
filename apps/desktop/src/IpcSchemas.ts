@@ -1,4 +1,4 @@
-import { liteCommand } from "@veloom/context-loom/lite/LoomConversation";
+import { liteCommand, foregroundOptions } from "@veloom/context-loom/lite/LoomConversation";
 import { VELO_ICON_STYLES, VELO_MOUTH_STYLES, VELO_PALETTE_IDS, VELO_SPECIES_IDS } from "@veloom/shared";
 import { z } from "zod";
 import { validCalendarSources } from "@veloom/shared/ScheduledCalendars.js";
@@ -788,7 +788,9 @@ export const DEFAULT_IPC_ARGS_SCHEMAS: Readonly<Record<string, z.ZodType>> = {
   "veloom:velo:hide": emptyTuple,
   "veloom:velo:setPinned": z.tuple([z.boolean()]),
   "veloom:velo:context": emptyTuple,
-  "veloom:velo:chat": z.tuple([z.string().trim().min(1).max(32000), domainScopeEnum]),
+  "veloom:velo:drop": z.tuple([z.array(z.string().min(1).max(4096))]),
+  "veloom:velo:stop": z.tuple([boundedId]),
+  "veloom:velo:chat": z.tuple([z.string().trim(), domainScopeEnum, foregroundOptions.optional()]),
   "veloom:velo:createTodo": z.tuple([
     z.strictObject({
       requestId: boundedId,

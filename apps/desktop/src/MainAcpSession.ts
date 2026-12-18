@@ -1,6 +1,6 @@
 import { veloomLogger } from "./VeloomLogger.js";
 import { randomUUID } from "node:crypto";
-import { dirname, relative } from "node:path";
+import { dirname, join, relative } from "node:path";
 import * as acp from "@agentclientprotocol/sdk";
 import { AcpGatewaySession, extractProviderConfigState } from "../../../packages/acp-gateway/src/Index.js";
 import { detectDesktopAcpProviders } from "./MainIpcCliAgents.js";
@@ -11,9 +11,9 @@ import type {
   PermissionRequestPayload,
 } from "../../../packages/shared/src/Types.js";
 import { scopedTools } from "./LiteTools.js";
-import { buildMcpServersForSession, probeProviderConfig } from "./MainAcpConfig.js";
+import { applyAcpMode, buildMcpServersForSession, probeProviderConfig } from "./MainAcpConfig.js";
 
-export { buildMcpServersForSession, probeProviderConfig };
+export { applyAcpMode, buildMcpServersForSession, probeProviderConfig };
 import {
   buildAcpElicitationResponse,
   createAcpMcpApprovalTracker,
@@ -31,7 +31,8 @@ import {
 } from "./CliToolMediaStore.js";
 import { computeRuntimeProviderFingerprint } from "./AcpProviderLaunchSync.js";
 import { invalidateProviderMentionCache } from "./ProviderMentionContext.js";
-import type { ToolPermission } from "./ExternalToolPermissions.js";
+import { requestDirectPermission } from "./DirectPermission.js";
+export { requestDirectPermission };
 import {
   openOfficeWriteApproval,
   OFFICE_TOOL_NAMES,
@@ -55,11 +56,7 @@ import {
 } from "./MainRuntime.js";
 import { acpTurnEvent } from "./TurnEvents.js";
 import { sendAppNavigate } from "./MainWindow.js";
-import {
-  evaluateShellCommandPolicy,
-  isPathInsideTrustedExternalDirs,
-  isProtectedSensitiveFile,
-} from "./SecurityRules.js";
+import { isPathInsideTrustedExternalDirs, isProtectedSensitiveFile } from "./SecurityRules.js";
 
 function pickAllowOption(options: acp.PermissionOption[]): acp.PermissionOption | undefined {
   return (
@@ -84,160 +81,26 @@ function combineSignals(a?: AbortSignal, b?: AbortSignal): AbortSignal | undefin
   return a ?? b;
 }
 
-export async function requestDirectPermission(
-  rt: MainRuntime,
-  sessionId: string,
-  params: ToolPermission,
-  connectorSignal?: AbortSignal
-): Promise<boolean> {
-  const policy = await rt.configStore.getPermissionPolicy();
-  if (rt.activeTurns.get(sessionId)?.signal.aborted || connectorSignal?.aborted) return false;
-  const isMcpCall = params.permKey.startsWith('["mcp",');
-  if (isMcpCall) {
-    if (params.isReadOnly && policy.autoApproveExternalMcpReads) {
-      return true;
-    }
-    if (!params.isReadOnly && policy.requireConfirmForExternalWrites !== false) {
-      // Force confirmation card even if session remembered other approvals
-    }
-  } else {
-    if (params.isReadOnly && policy.autoApproveProjectReads) {
-      return true;
-    }
-    if (params.kind === "edit" && params.permKey.startsWith("edit::") && policy.autoApproveProjectWrites) {
-      const targetRel = params.permKey.slice("edit::".length);
-      if (!isProtectedSensitiveFile(targetRel, policy.protectedFilePatterns).protected) {
-        return true;
-      }
-    }
-    if (params.kind === "execute") {
-      const cmd = params.permKey.startsWith("execute::")
-        ? params.permKey.slice("execute::".length)
-        : params.title;
-      const verdict = evaluateShellCommandPolicy(cmd, policy);
-      if (verdict.decision === "deny") return false;
-      if (verdict.decision === "allow") return true;
-    }
-  }
-  const approvedSet = rt.apiSessionApprovedPermissions.get(sessionId) ?? new Set<string>();
-  const skipRemember = isMcpCall && !params.isReadOnly && policy.requireConfirmForExternalWrites !== false;
-  if (
-    !params.onceOnly &&
-    !skipRemember &&
-    policy.rememberSessionApprovals &&
-    approvedSet.has(params.permKey)
-  ) {
-    return true;
-  }
-
-  const requestId = randomUUID();
-  const payload: PermissionRequestPayload = {
-    requestId,
-    sessionId,
-    title: params.title,
-    kind: params.kind,
-    summary: params.summary,
-    options: [
-      { optionId: "allow_once", name: "本次允许", kind: "allow_once" },
-      ...(params.onceOnly
-        ? []
-        : [{ optionId: "allow_always", name: "本会话同类操作始终允许", kind: "allow_always" }]),
-      { optionId: "reject", name: "拒绝", kind: "reject_once" },
-    ],
-  };
-
-  sendEvent(rt, {
-    type: "turn_stage",
-    sessionId,
-    stage: "waiting_permission",
-    label: `等待你的确认：${params.title}`,
-  });
-  sendEvent(rt, { type: "permission_request", sessionId, request: payload });
-  if (
-    rt.cachedPreferences.notifications.permissionNeededInBackground &&
-    (!rt.mainWindow || rt.mainWindow.isDestroyed() || !rt.mainWindow.isFocused())
-  ) {
-    const targetSess = rt.db.getSession(sessionId);
-    showDesktopNotification("Veloom 需要你的权限确认", params.title, () =>
-      sendAppNavigate(rt, { tab: "chat", projectId: targetSess?.projectId, sessionId })
-    );
-  }
-
-  const chosen = await new Promise<string | null>((resolveChoice) => {
-    const abort = () => {
-      rt.pendingPermissions.delete(requestId);
-      sendEvent(rt, { type: "permission_resolved", sessionId, requestId });
-      resolveChoice(null);
-    };
-    if (connectorSignal?.aborted) {
-      abort();
-      return;
-    }
-    connectorSignal?.addEventListener("abort", abort, { once: true });
-    rt.pendingPermissions.set(requestId, {
-      sessionId,
-      resolve: (value) => {
-        connectorSignal?.removeEventListener("abort", abort);
-        resolveChoice(value);
-      },
-    });
-  });
-
-  if (chosen === "allow_once" || (!params.onceOnly && chosen === "allow_always")) {
-    if (chosen === "allow_always") {
-      approvedSet.add(params.permKey);
-      rt.apiSessionApprovedPermissions.set(sessionId, approvedSet);
-    }
-    sendEvent(rt, {
-      type: "turn_stage",
-      sessionId,
-      stage: "tooling",
-      label: `已确认，继续执行：${params.title}`,
-    });
-    return true;
-  }
-
-  sendEvent(rt, {
-    type: "turn_stage",
-    sessionId,
-    stage: "waiting_response",
-    label: "已拒绝该操作，等待模型继续…",
-  });
-  return false;
-}
-
-export async function applyAcpMode(entry: LiveSessionEntry, desiredMode: string): Promise<void> {
-  if (entry.configState.currentModeId === desiredMode) return;
-  const config = entry.configState;
-  if (config.modeSource === "config_option" && config.modeConfigId) {
-    const response = await entry.client.setConfigOption(config.modeConfigId, desiredMode);
-    entry.configState = extractProviderConfigState(
-      entry.providerId,
-      response.configOptions,
-      undefined,
-      config
-    );
-  } else if (config.modeSource === "session_mode") {
-    await entry.client.setMode(desiredMode);
-    entry.configState = { ...entry.configState, currentModeId: desiredMode };
-  }
-  if (entry.configState.currentModeId !== desiredMode) {
-    throw new Error(`引擎未确认所选授权模式「${desiredMode}」`);
-  }
-}
-
 export async function ensureLiveSession(
   rt: MainRuntime,
   sessionId: string,
   emitStartupStages = false,
   staged = false,
-  turnSignal?: AbortSignal
+  turnSignal?: AbortSignal,
+  foreground?: {
+    model: import("./SharedTurn.js").TurnModel;
+    project: { id: string; path: string; name: string };
+    loom: import("@veloom/shared/LoomTools").LoomToolCall;
+    verify: () => Promise<void>;
+  }
 ): Promise<LiveSessionEntry> {
   const revision = rt.liveSessionRevision;
   const sessionRev = rt.sessionRevisions.get(sessionId) ?? 0;
-  const sess = rt.db.getSession(sessionId);
+  const sess = foreground
+    ? { ...foreground.model, projectId: foreground.project.id }
+    : rt.db.getSession(sessionId);
   if (!sess) throw new Error("会话不存在");
-  const project = rt.db.getProject(sess.projectId);
+  const project = foreground?.project ?? rt.db.getProject(sess.projectId);
   if (!project) throw new Error("关联项目不存在");
   const scope = rt.providerConfigCache.scope(sess.providerId, project.path);
 
@@ -303,6 +166,7 @@ export async function ensureLiveSession(
   }
 
   const entry: LiveSessionEntry = {
+    authorizationFile: join(rt.canvasRuntimeDir, `access-${randomUUID()}.json`),
     mcpHeaderKey,
     launchFingerprint: preparedLaunch.fingerprint || currentLaunchFingerprint,
     effectiveLaunchSignature: preparedLaunch.effectiveSignature,
@@ -348,7 +212,7 @@ export async function ensureLiveSession(
           undefined,
           entry.configState
         );
-        if (rt.liveSessions.get(sessionId) === entry && entry.configState.currentModeId) {
+        if (!foreground && rt.liveSessions.get(sessionId) === entry && entry.configState.currentModeId) {
           try {
             const updated = rt.db.updateSessionConfig(sessionId, { modeId: entry.configState.currentModeId });
             sendEvent(rt, { type: "session_updated", sessionId, session: updated });
@@ -365,7 +229,7 @@ export async function ensureLiveSession(
           ...entry.configState,
           currentModeId: ev.currentModeId,
         };
-        if (rt.liveSessions.get(sessionId) === entry) {
+        if (!foreground && rt.liveSessions.get(sessionId) === entry) {
           try {
             const updated = rt.db.updateSessionConfig(sessionId, { modeId: ev.currentModeId });
             sendEvent(rt, { type: "session_updated", sessionId, session: updated });
@@ -419,6 +283,10 @@ export async function ensureLiveSession(
 
       const rawStreamEvent = acpTurnEvent(ev, sessionId);
       if (!rawStreamEvent) return;
+      if (rawStreamEvent.type === "text_delta" && entry.materialReply !== undefined) {
+        entry.materialReply += rawStreamEvent.text;
+        return;
+      }
       const mediaEnvOptions = {
         dataDir: rt.dataDir,
         codexHome: rt.cachedPreferences?.runtimeEnv?.customVars?.CODEX_HOME,
@@ -515,6 +383,7 @@ export async function ensureLiveSession(
         if (
           (ev.type === "tool_call" || ev.type === "tool_call_update") &&
           ev.kind === "edit" &&
+          ev.status === "completed" &&
           Array.isArray(ev.locations)
         ) {
           for (const loc of ev.locations) {
@@ -573,10 +442,14 @@ export async function ensureLiveSession(
       if (client.sessionId && params.sessionId && params.sessionId !== client.sessionId) {
         return { outcome: { outcome: "cancelled" } };
       }
-      const policy = await rt.configStore.getPermissionPolicy();
+      const prefs = await rt.configStore.getPermissionPolicy();
+      const policy = foreground
+        ? { ...prefs, autoApproveProjectWrites: false, rememberSessionApprovals: false }
+        : prefs;
       const turn = rt.activeTurns.get(sessionId);
       const cancelSignal = combineSignals(turn?.signal, reqSignal);
       if (!entry.inTurn || cancelSignal?.aborted) return { outcome: { outcome: "cancelled" } };
+      await foreground?.verify();
       if (params._meta?.is_mcp_tool_approval === true) {
         const delegated = officeGuard.permission(params);
         if (delegated?.outcome.outcome === "selected") return delegated;
@@ -646,6 +519,7 @@ export async function ensureLiveSession(
       emitStage(rt, sessionId, entry, "waiting_permission", `等待你的确认：${verdict.title}`);
       sendEvent(rt, { type: "permission_request", sessionId, request: payload });
       if (
+        !sessionId.startsWith("velo:") &&
         rt.cachedPreferences.notifications.permissionNeededInBackground &&
         (!rt.mainWindow || rt.mainWindow.isDestroyed() || !rt.mainWindow.isFocused())
       ) {
@@ -681,6 +555,7 @@ export async function ensureLiveSession(
         }
         return { outcome: { outcome: "cancelled" } };
       }
+      await foreground?.verify();
       const chosenOpt = effectiveOptions.find((o) => o.optionId === chosenOptionId);
       if (!chosenOpt) return { outcome: { outcome: "cancelled" } };
       if (chosenOpt.kind === "allow_always" && !permitRemember) {
@@ -739,6 +614,7 @@ export async function ensureLiveSession(
       emitStage(rt, sessionId, entry, "waiting_permission", `等待你的输入：${payload.title}`);
       sendEvent(rt, { type: "elicitation_request", sessionId, request: payload });
       if (
+        !sessionId.startsWith("velo:") &&
         rt.cachedPreferences.notifications.permissionNeededInBackground &&
         (!rt.mainWindow || rt.mainWindow.isDestroyed() || !rt.mainWindow.isFocused())
       ) {
@@ -804,17 +680,20 @@ export async function ensureLiveSession(
         if (!turn || !entry.inTurn || turn.signal.aborted) return false;
         const path = await resolveProjectPath(project.path, target, true);
         const signal = AbortSignal.any([turn.signal, disconnected]);
-        return requestDirectPermission(
+        const granted = await requestDirectPermission(
           rt,
           sessionId,
           {
             kind: "edit",
-            title: "生成 Office 文件",
+            title: "写入 Office 文件",
+            onceOnly: true,
             summary: relative(project.path, path),
             permKey: `edit::office::${path}`,
           },
           signal
         );
+        if (granted) await foreground?.verify();
+        return granted;
       },
       (writtenPath) => {
         markAppWritten(rt, writtenPath);
@@ -826,7 +705,7 @@ export async function ensureLiveSession(
         const turn = rt.activeTurns.get(sessionId);
         if (!entry.inTurn || !turn || rt.liveSessions.get(sessionId) !== entry)
           throw new Error("当前会话不可用");
-        return scopedTools(rt, project.id, sessionId, turn.signal)(name, query);
+        return (foreground?.loom ?? scopedTools(rt, project.id, sessionId, turn.signal))(name, query);
       }
     );
     entry.closeOfficeApproval = approval.close;
@@ -837,6 +716,7 @@ export async function ensureLiveSession(
       configuredServers,
       approval.endpoint,
       {
+        authorizationFile: entry.authorizationFile,
         officialToolKeys: preparedLaunch.officialToolKeys,
         extraMcpServers: preparedLaunch.extraMcpServers,
       }
@@ -924,8 +804,10 @@ export async function ensureLiveSession(
     if (revision !== rt.liveSessionRevision || sessionRev !== (rt.sessionRevisions.get(sessionId) ?? 0)) {
       throw new Error("插件或会话配置已变更，请重新连接");
     }
-    if (!rt.db.getSession(sessionId)) throw new Error("会话已被删除");
-    if (!staged) rt.db.updateSessionAcpId(sessionId, created.sessionId);
+    if (foreground && sess.modelId && sess.modelId !== entry.configState.currentModelId)
+      throw new Error("引擎未确认所选模型，未发送资料");
+    if (!foreground && !rt.db.getSession(sessionId)) throw new Error("会话已被删除");
+    if (!foreground && !staged) rt.db.updateSessionAcpId(sessionId, created.sessionId);
     turnSignal?.removeEventListener("abort", onStartupAbort);
     rt.liveSessions.set(sessionId, entry);
     sendEvent(rt, { type: "config_updated", sessionId, config: entry.configState });

@@ -18,7 +18,7 @@ import {
   type ApiTurnCallbacks,
   type RunApiTurnOptions,
 } from "./ApiClientStream.js";
-import { runAnthropicTurn, runGeminiTurn, runOpenAiCompatibleTurn } from "./ApiClientProviders.js";
+import { runModelLoop } from "./ApiModelLoop.js";
 import { geminiThinkingConfig } from "./GeminiThinking.js";
 
 export type { ApiChatTurnMessage, ApiToolDefinition, ApiToolExecResult, ApiTurnCallbacks, RunApiTurnOptions };
@@ -256,11 +256,5 @@ export async function runApiTurn(options: RunApiTurnOptions): Promise<{ stopReas
       `模型服务「${options.profile.name}」凭据不可用，请在「设置 → 模型与用量 → 直连 API」补齐密钥和请求头。`
     );
   }
-  if (options.profile.protocol === "anthropic") {
-    return runAnthropicTurn(options);
-  }
-  if (options.profile.protocol === "gemini") {
-    return runGeminiTurn(options);
-  }
-  return runOpenAiCompatibleTurn(options);
+  return runModelLoop(options);
 }

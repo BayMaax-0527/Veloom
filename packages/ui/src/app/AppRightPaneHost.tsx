@@ -43,7 +43,7 @@ export function AppRightPaneHost({ app }: { app: AppState }) {
       projectName={activeProject?.name ?? null}
       veloAgent={agentPage ? { agent, refreshSignal: loom.loom2RefreshSignal } : undefined}
       agentTab={
-        agentPage && agent.selection
+        agentPage && agent.selection && !agent.selection.inWorkbench
           ? {
               body: (
                 <RightAgentWorkTab
@@ -55,17 +55,20 @@ export function AppRightPaneHost({ app }: { app: AppState }) {
                     agent.focus();
                     setShowRightPane(true);
                   }}
+                  project={activeProject}
                   onOpenFile={(filePath) => {
                     const rootPrefix = activeProject?.path
                       ? `${activeProject.path.replace(/\/+$/, "")}/`
                       : null;
                     if (rootPrefix && filePath.startsWith(rootPrefix)) {
-                      agent.focus();
+                      agent.focus(
+                        agent.selection?.productId ? { ...agent.selection, inWorkbench: true } : undefined
+                      );
                       setShowRightPane(true);
                       setRequestedFilePath(filePath);
                       setRequestedFileLine(null);
                     } else {
-                      void app.handleOpenLocalFile(filePath);
+                      agent.setError("该文件不在当前项目内，请先切换至原项目。");
                     }
                   }}
                   onRevealFile={
