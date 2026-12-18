@@ -14,6 +14,7 @@ import {
 import { readPptxSlides, resetSofficeBinaryCache } from "../apps/desktop/src/OfficePreview.js";
 import {
   ALL_CURATED_MARKETPLACE_CATALOG,
+  computePluginPopularityScore,
   decorateInstalledStatus,
 } from "../apps/desktop/src/PluginMarketplaceCatalog.js";
 import { readSpreadsheetCells, readSpreadsheetPreview } from "../apps/desktop/src/Spreadsheet.js";
@@ -460,6 +461,24 @@ test("LibreOffice Marketplace plugin installs cleanly from official template wit
   assert.equal(seed.category, "知识与文档");
   assert.match(seed.developer ?? "", /MPL-2\.0/);
   assert.equal(seed.installSpec.kind, "cli_connector");
+  const loScore = computePluginPopularityScore({
+    name: seed.name,
+    displayName: seed.displayName,
+    shortDescription: seed.shortDescription,
+    category: seed.category,
+    featured: seed.featured,
+    logoUrl: seed.logoUrl,
+    hasExplicitIcon: true,
+    homepageUrl: seed.homepageUrl,
+    isRemoteMcp: false,
+    developer: seed.developer,
+    benchmarkAligned: seed.benchmarkAligned,
+    curatedScoreFloor: seed.curatedScoreFloor,
+  });
+  assert.ok(
+    loScore > 343 && loScore < 407,
+    `expected LibreOffice rank #4 score in (343, 407), got ${loScore}`
+  );
   if (seed.installSpec.kind === "cli_connector") {
     assert.equal(seed.installSpec.pluginId, LIBREOFFICE_PLUGIN_ID);
     assert.equal(seed.installSpec.templateName, "libreoffice");

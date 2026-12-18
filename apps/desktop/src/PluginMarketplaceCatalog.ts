@@ -154,6 +154,7 @@ export function computePluginPopularityScore(item: {
   isOfficialOrg?: boolean;
   benchmarkAligned?: boolean;
   domesticPriority?: number;
+  curatedScoreFloor?: number;
 }): number {
   let score = 0;
   const hasStars = typeof item.githubStars === "number" && item.githubStars > 0;
@@ -178,6 +179,9 @@ export function computePluginPopularityScore(item: {
   const hay = `${item.name} ${item.displayName} ${item.developer ?? ""}`;
   if (POPULAR_BRAND_PATTERN.test(hay)) score += 45;
   if (/^(?:com|dev|ai|io\.modelcontextprotocol)\./i.test(item.name)) score += 14;
+  if (typeof item.curatedScoreFloor === "number" && item.curatedScoreFloor > 0) {
+    score = Math.max(score, item.curatedScoreFloor);
+  }
   if (typeof item.domesticPriority === "number" && item.domesticPriority > 0) {
     // Keep verified domestic first-party plugins in deterministic Top-6 slots of each existing category.
     const tierFloor = 600 + item.domesticPriority * 10 + (item.installed ? 2 : 0);
@@ -373,7 +377,7 @@ export function mergeRegistryItems(items: MarketplacePluginItem[]): MarketplaceP
 
     let normalized: MarketplacePluginItem = item;
     if (curated && item.id !== curated.id) {
-      const { benchmarkAligned, domesticPriority, ...curatedFields } = curated;
+      const { benchmarkAligned, domesticPriority, curatedScoreFloor, ...curatedFields } = curated;
       const curatedScore = computePluginPopularityScore({
         name: curatedFields.name,
         displayName: curatedFields.displayName,
@@ -387,6 +391,7 @@ export function mergeRegistryItems(items: MarketplacePluginItem[]): MarketplaceP
         developer: curatedFields.developer,
         benchmarkAligned,
         domesticPriority,
+        curatedScoreFloor,
       });
       // Prefer verified curated first-party Remote MCP & crisp Chinese metadata while absorbing live popularity & version
       normalized = {
