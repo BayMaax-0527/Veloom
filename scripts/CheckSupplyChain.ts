@@ -101,7 +101,9 @@ export function checkSupplyChain(repoRoot: string): SupplyChainReport {
 
   let checkedPackages = 0;
   for (const [pkgKey, meta] of Object.entries(packages)) {
-    if (!pkgKey || meta.link) continue;
+    // Only audit third-party packages under node_modules/; skip root, workspace links,
+    // and first-party workspace directories (which carry Veloom's own AGPL-3.0-only license).
+    if (!pkgKey || meta.link || !pkgKey.startsWith("node_modules/")) continue;
     checkedPackages++;
 
     if (meta.resolved) {
