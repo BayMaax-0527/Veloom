@@ -4,7 +4,6 @@ import {
   Check,
   ChevronDown,
   FileText,
-  FolderOpen,
   MessageSquareText,
   NotebookPen,
   Paperclip,
@@ -781,12 +780,6 @@ export function VeloComposer({
           </div>
         </div>
       </div>
-      {chat && project && (
-        <div className={styles.workspaceHint} title={project.path}>
-          <FolderOpen size={11} />
-          <span>工作区 · {project.name}</span>
-        </div>
-      )}
     </footer>
   );
 }
