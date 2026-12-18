@@ -645,6 +645,11 @@ export interface VeloomApi {
   };
   computerUse: {
     getStatus: () => Promise<import("./ComputerUseTypes.js").ComputerUseStatusSnapshot>;
+    installRuntime: () => Promise<{
+      ok: boolean;
+      status: import("./ComputerUseTypes.js").ComputerUseStatusSnapshot;
+      error?: string;
+    }>;
     openPermissionSettings: (kind: "accessibility" | "screen") => Promise<{ ok: boolean }>;
     revealHelper: () => Promise<{ ok: boolean; path?: string }>;
     setRoutePolicy: (

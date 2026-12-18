@@ -3,12 +3,14 @@ import { z } from "zod";
 import type { ComputerUseStatusSnapshot } from "@veloom/shared/ComputerUseTypes.js";
 import { ensureComputerUseApprovalBridge, getComputerUseKillSwitch } from "./ComputerUseApprovalBridge.js";
 import {
+  DSH_NPM_PACKAGE,
   getComputerUseStatus,
   removeComputerUseAppRule,
   setComputerUseRoutePolicy,
   upsertComputerUseAppRule,
 } from "./ComputerUseRuntime.js";
 import { closeAllLiveSessions, revokeExtensionConnections, type MainRuntime } from "./MainRuntime.js";
+import { installManagedNpmCliPackageForRuntime } from "./PluginRuntimePrerequisites.js";
 import { createScopedIpcRegistrar } from "./SecureIpc.js";
 
 export function registerComputerUseIpc(rt: MainRuntime): void {
@@ -19,6 +21,20 @@ export function registerComputerUseIpc(rt: MainRuntime): void {
     async (): Promise<ComputerUseStatusSnapshot> => {
       const ks = getComputerUseKillSwitch(rt);
       return getComputerUseStatus(rt, Boolean(ks?.isActive()));
+    },
+    { argsSchema: z.tuple([]) }
+  );
+
+  handle(
+    "veloom:cua:installRuntime",
+    async (): Promise<{ ok: boolean; status: ComputerUseStatusSnapshot; error?: string }> => {
+      const res = await installManagedNpmCliPackageForRuntime(rt, DSH_NPM_PACKAGE);
+      if (res.ok) {
+        await closeAllLiveSessions(rt, { preserveActiveTurns: true }).catch(() => {});
+      }
+      const ks = getComputerUseKillSwitch(rt);
+      const status = await getComputerUseStatus(rt, Boolean(ks?.isActive()));
+      return { ok: res.ok && Boolean(status.cliPath && status.versionOk), status, error: res.error };
     },
     { argsSchema: z.tuple([]) }
   );

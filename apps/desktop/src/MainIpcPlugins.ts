@@ -793,7 +793,11 @@ export function registerPluginsIpc(rt: MainRuntime): void {
           const searchDirs = rt.cliAgentInstaller.getSearchDirs();
           let cliInstallError: string | undefined;
           if (spec.npmPackage) {
-            const initialProbe = await probeLocalCliCommand(spec.command, spec.versionArgs, searchDirs);
+            const initialProbe = await probeLocalCliCommand(
+              spec.command,
+              spec.versionArgs,
+              getCliPluginSearchDirs(spec.command, searchDirs)
+            );
             if (!initialProbe.installed) {
               const npmRes = await installManagedNpmCliPackage(spec.npmPackage);
               if (!npmRes.ok) cliInstallError = npmRes.error;

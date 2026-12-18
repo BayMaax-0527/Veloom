@@ -12,7 +12,7 @@
 本方案确立三条核心架构原则：
 
 1. **同一能力内核，双轨交互人格**：Loomi 与常规对话在底层 100% 共用 [SharedTurn.ts](../apps/desktop/src/SharedTurn.ts) 执行引擎、[WorkspaceTools.ts](../apps/desktop/src/WorkspaceTools.ts) 工具集、多模态附件编译器与插件网关；两者的差异严格收敛在**过程展示密度、正文篇幅契约、卡片收纳方式与脉络记忆写入规则**。
-2. **高敏能力独立插件化、后端可插拔、合规零分发**：将 Computer Use 设计为主安装包 **0 MB 增量**的独立可安装插件（`veloom.tool.computer-use`），严格遵守 [AGPL-3.0-only](../LICENSE) 协议，**不内嵌或重新分发任何第三方闭源 Helper 二进制**，采用与 LibreOffice 插件一致的「独立子进程调用本机官方程序」范式；插件协议层、审批桥与权限引导与底层引擎解耦，以 `dsh-cua-mcp` 为首选后端适配器，预留未来接入开源跨平台 AX/UIA 后端的扩展位。
+2. **高敏能力独立插件化、免装桌面客户端、后端可插拔与主包零体积增量**：将 Computer Use 设计为主安装包 **0 MB 增量**的独立可安装插件（`veloom.tool.computer-use`），严格遵守 [AGPL-3.0-only](../LICENSE) 协议，不在 Veloom 主包内打包第三方二进制；优先复用本机已有的官方 `dsh`，在未安装 DeepSeek Harness 桌面客户端的机器上则直接托管安装开源 MIT 协议的独立 `@deepseek-ai/dsh@latest`（内含 `@deepseek-ai/dsh-cua-mcp` 与预签名 macOS/Windows 原生 Helper）到 Veloom 隔离目录，并通过 Veloom 自带 Electron Node（`24.22.3`）启动；协议审批桥与权限引导与底层引擎解耦，预留未来接入其它开源 AX/UIA 后端的扩展位。
 3. **官方原生能力动态优先，默认最小权限与随时急停**：向上统一赋能所有具备视觉能力的 Direct API 模型及缺失原生桌面控制的 ACP CLI；通过四重活探测退让机制，一旦检测到宿主 CLI 已激活原生 Computer Use，自动退让避免双驱动争抢；所有桌面操作必须在**逐应用不可绕过审批、防自我审批硬隔离、全局急停热键与无人值守禁令**四道护栏下执行。
 
 ## 2. Phase 1：Loomi 与常规对话「能力全互通 × 输出强分野」方案
@@ -79,9 +79,9 @@
 
 将桌面操控封装为插件市场精选 CLI/MCP 工具插件 `veloom.tool.computer-use`（显示名：**桌面自动操控 · Computer Use**），Veloom 主安装包体积增量为 **0 MB**：
 
-1. **合规优先探测与官方渠道引导（零闭源分发）**：
-   - **优先复用本机官方安装（0 下载）**：自动探测用户本机已安装的官方 `dsh`（含 `PATH`、`/usr/local/bin/dsh`、`/Applications/DeepSeek Harness.app` 及 Windows 官方安装目录，校验版本 `>= 0.3.0-rc.3`），命中后直接复用其已公证签名的原生 Helper。
-   - **未安装时的合规策略**：严格遵循 [AGPL-3.0-only](../LICENSE)，不打包或二次分发未开源的闭源 Helper；若本机未检测到可用后端，在插件详情页提供「官方渠道下载安装指引」与「自定义可执行路径 / 一键重新检测」（若上游未来发布经官方签名且协议允许独立拉取的轻量 CLI 包，再复用托管目录并校验 SHA-256）。
+1. **优先复用本机 + 独立托管一键安装（免装 DeepSeek Harness 桌面端）**：
+   - **优先复用本机官方安装（0 下载）**：自动探测用户本机已安装的 `dsh`（含 Veloom 独立托管目录、`PATH`、`/usr/local/bin/dsh`、`/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh` 及 Windows 官方安装目录，校验版本 `>= 0.3.0-rc.3`），命中后直接复用，并精准解析 `@deepseek-ai/dsh-cua-macos/native/bin/darwin-<arch>/current.json` 定位已公证签名的 `DSH Computer Use.app`。
+   - **未安装时的独立自动拉取（MIT 开源协议）**：`@deepseek-ai/dsh`、`@deepseek-ai/dsh-cua-mcp`、`@deepseek-ai/dsh-cua-macos`、`@deepseek-ai/dsh-cua-windows` 均以 MIT 协议在 npm 独立发布；用户无需安装 DeepSeek Harness 桌面客户端，在插件市场点「安装」或在插件详情页点「一键安装独立运行时」时，Veloom 通过 [ManagedConnectorCli.ts](../apps/desktop/src/ManagedConnectorCli.ts) 将 `@deepseek-ai/dsh@latest` 安装到 `rt.dataDir/plugin-cli-runtime/packages/computeruse/`，并以 Electron 内置 Node 24.22.3（`ELECTRON_RUN_AS_NODE=1`）运行其 `lib/bin.js --profile cua-mcp`，主安装包仍保持 0 MB 增量。
 2. **统一归口 `rt.dataDir` 运行隔离**：
    - 遵循 [ManagedConnectorCli.ts](../apps/desktop/src/ManagedConnectorCli.ts) 与铁则 3（[SafeTrash.ts](../packages/shared/src/SafeTrash.ts)），不另建 `~/.veloom/` 散落目录，所有运行时状态统一隔离在 Electron `rt.dataDir` 下：
      - `DSH_HOME = join(rt.dataDir, "plugin-cli-runtime", "dsh-cua")`

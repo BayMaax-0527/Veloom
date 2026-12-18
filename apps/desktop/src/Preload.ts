@@ -573,6 +573,7 @@ const api: VeloomApi = {
   },
   computerUse: {
     getStatus: () => invokeContract("veloom:cua:getStatus"),
+    installRuntime: () => invokeContract("veloom:cua:installRuntime"),
     openPermissionSettings: (kind) => invokeContract("veloom:cua:openPermissionSettings", kind),
     revealHelper: () => invokeContract("veloom:cua:revealHelper"),
     setRoutePolicy: (routePolicy) => invokeContract("veloom:cua:setRoutePolicy", routePolicy),
