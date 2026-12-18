@@ -1,16 +1,17 @@
-import { useEffect, useRef, useState } from "react";
-import { ArrowUpRight, Pin, PinOff, X } from "lucide-react";
-import type { VeloomApi } from "@veloom/shared/Types";
 import type { LiteDomain, LiteRequest } from "@veloom/shared/LoomLite";
-import { useVeloDrafts } from "../app/UseVeloDrafts.js";
+import type { VeloomApi } from "@veloom/shared/Types";
+import { ArrowUpRight, Pin, PinOff, X } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 import { formatIpcError } from "../app/ErrorMessages.js";
+import { useVeloDrafts } from "../app/UseVeloDrafts.js";
 import { useVeloomClient } from "../services/VeloomClient.js";
-import { VeloAvatar } from "./VeloAvatar.js";
-import { VeloComposer, attachFiles } from "./VeloComposer.js";
-import { MarkdownView } from "./MarkdownView.js";
 import { FloatingToastViewport } from "./FloatingToast.js";
-import styles from "./VeloDialog.module.css";
+import { MarkdownView } from "./MarkdownView.js";
 import common from "./ProactiveAgentView.module.css";
+import { VeloAvatar } from "./VeloAvatar.js";
+import { attachFiles, VeloComposer } from "./VeloComposer.js";
+import styles from "./VeloDialog.module.css";
+import { VeloThinkingBubble } from "./VeloThinkingBubble.js";
 
 type Popup = VeloomApi["veloPopup"];
 type PopupReply = Awaited<ReturnType<Popup["chat"]>>;
@@ -258,7 +259,12 @@ export function VeloDialog() {
         {(reply || pending || error) && (
           <div ref={answer} className={styles.reply} role="status">
             {question && <div className={styles.question}>{question}</div>}
-            {pending && (pending === "create" ? "正在保存待办…" : "正在整理…")}
+            {pending &&
+              (pending === "create" ? (
+                "正在保存待办…"
+              ) : (
+                <VeloThinkingBubble appearance={context?.appearance} />
+              ))}
             {reply?.risk && <span className={common.warning}>可能含敏感信息。{reply.risk}</span>}
             {reply && <MarkdownView passive content={reply.text} />}
             {reply?.target && (

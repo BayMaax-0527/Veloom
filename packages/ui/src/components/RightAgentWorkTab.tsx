@@ -1,4 +1,4 @@
-import type { LiteCardView, LiteState } from "@veloom/shared/LoomLite";
+import type { LiteCardView, LiteCitation, LiteState } from "@veloom/shared/LoomLite";
 import {
   AlertTriangle,
   ArrowUpRight,
@@ -6,13 +6,14 @@ import {
   BellOff,
   Check,
   ChevronLeft,
-  ChevronRight,
   Copy,
+  FileSpreadsheet,
   FileText,
   FolderOpen,
-  FolderTree,
-  Maximize2,
-  Minimize2,
+  GitBranch,
+  Mail,
+  Maximize,
+  Minimize,
   PanelRight,
   PencilLine,
 } from "lucide-react";
@@ -20,20 +21,21 @@ import { useState } from "react";
 import { type AgentController, unfinished } from "../app/UseProactiveAgent.js";
 import { Button } from "../primitives/Button.js";
 import { AgentDelivery, useDeliveryHistory } from "./AgentDelivery.js";
-import { FileMenuButton } from "./FileActionMenu.js";
 import { pushFloatingToast } from "./FloatingToast.js";
 import { MarkdownView } from "./MarkdownView.js";
 import styles from "./ProactiveAgentView.module.css";
+import { ArtifactInspector, EventInspector, TableInspector } from "./RightAgentRichInspector.js";
 import {
-  DuePresetButtons,
-  InlineFactEditor,
   InlineWorkEditor,
   ProductEditDialog,
   workDateFormatter as date,
   type WorkProduct as Product,
   type WorkProductEdit as ProductEdit,
-  WorkSources as Sources,
 } from "./RightAgentWorkEditors.js";
+import { RightAgentWorkEvidence } from "./RightAgentWorkEvidence.js";
+import insp from "./RightAgentWorkInspector.module.css";
+import cardStyles from "./VeloCards.module.css";
+import { VeloDuePill } from "./VeloDuePill.js";
 import { ProductIcon, productName, products, VeloProducts, Workbook } from "./VeloProducts.js";
 
 const progress: Record<LiteState, string> = {
@@ -58,26 +60,39 @@ interface Props {
 function Advice({ card, agent }: { card: LiteCardView; agent: AgentController }) {
   const { advice, chosenOptionId } = card.facets;
   const available = card.state === "open" || card.state === "prepared";
+  if (!advice) return null;
   return (
     <>
-      {advice?.summary && <MarkdownView passive content={advice.summary} />}
-      {advice?.options?.map((o) => (
-        <button
-          type="button"
-          key={o.id}
-          className={styles.option}
-          aria-pressed={o.id === chosenOptionId}
-          disabled={!!agent.pending || !available || o.id === chosenOptionId}
-          onClick={() => void agent.run({ op: "choose", cardId: card.id, optionId: o.id })}
-        >
-          <span>{o.title}</span>
-          {o.id === chosenOptionId ? <Check size={16} aria-label="已选择" /> : <small>选择</small>}
-        </button>
-      ))}
-      {!!advice?.options?.length && available && (
+      {advice.summary && <MarkdownView passive content={advice.summary} />}
+      {advice.options && advice.options.length > 0 && (
+        <div className={cardStyles.options} role="group" aria-label="建议方案">
+          {advice.options.map((o) => {
+            const selected = o.id === chosenOptionId;
+            return (
+              <button
+                type="button"
+                key={o.id}
+                className={cardStyles.option}
+                aria-pressed={selected}
+                disabled={!!agent.pending || !available || selected}
+                onClick={() => void agent.run({ op: "choose", cardId: card.id, optionId: o.id })}
+              >
+                <span className={cardStyles.radioDot} aria-hidden="true" />
+                <span className={cardStyles.optionTitle}>{o.title}</span>
+                {selected ? (
+                  <Check size={15} aria-label="已选择" className={cardStyles.optionBadge} />
+                ) : (
+                  <small className={cardStyles.footHint}>选择</small>
+                )}
+              </button>
+            );
+          })}
+        </div>
+      )}
+      {!!advice.options?.length && available && (
         <small className={styles.meta}>选择后更新方案，文件和回信需另行确认。</small>
       )}
-      {!!advice?.steps?.length && (
+      {!!advice.steps?.length && (
         <ol>
           {advice.steps.map((s, i) => (
             <li key={i}>{s}</li>
@@ -95,11 +110,17 @@ function ObjectDetail({
   refreshSignal,
   editProduct,
   warning,
+  subSeg,
+  originals,
+  stale,
 }: Props & {
   card: LiteCardView;
   product: Product;
   editProduct: (e: ProductEdit) => void;
   warning: React.ReactNode;
+  subSeg: React.ReactNode;
+  originals: LiteCitation[];
+  stale: boolean;
 }) {
   const history = useDeliveryHistory(refreshSignal, agent.refresh, card.id);
   const draft = "bodyText" in p;
@@ -124,6 +145,7 @@ function ObjectDetail({
   return (
     <>
       <div className={styles.body}>
+        {subSeg}
         <div className={styles.inline}>
           <ProductIcon product={p} />
           {draft ? (
@@ -149,9 +171,9 @@ function ObjectDetail({
           <>
             {p.title && p.title !== productName(card, p) && <h2>{p.title}</h2>}
             {rewrite ? (
-              <div className="lc-delivery-copy" role="group" aria-label="文件修改对比">
-                <del>{rewrite.before}</del>
-                <ins>{rewrite.after}</ins>
+              <div className={cardStyles.diffBox} role="group" aria-label="文件修改对比">
+                <div className={cardStyles.diffDel}>− {rewrite.before}</div>
+                <div className={cardStyles.diffAdd}>+ {rewrite.after}</div>
               </div>
             ) : p.verified && p.workbook ? (
               <>
@@ -171,8 +193,9 @@ function ObjectDetail({
             )}
           </>
         )}
+        <RightAgentWorkEvidence agent={agent} card={card} originals={originals} stale={stale} />
       </div>
-      <div className={styles.foot}>
+      <div className={insp.splitFoot}>
         {warning}
         {current && (
           <small className={styles.meta}>
@@ -183,36 +206,40 @@ function ObjectDetail({
                 : "仅预览，应用前请核对原文件"}
           </small>
         )}
-        <div className={styles.controls}>
-          {current && option && (
-            <Button
-              size="sm"
-              variant="secondary"
-              title="仅更新方案，不会改动文件"
-              disabled={!!agent.pending}
-              onClick={() => void agent.run({ op: "choose", cardId: card.id, optionId: option.id })}
-            >
-              选用「{option.title}」方案
-            </Button>
-          )}
-          {draft && (
-            <Button size="sm" variant="secondary" onClick={() => void copyReplyDraft()}>
-              <Copy size={13} />
-              复制草稿
-            </Button>
-          )}
-          {current && (draft || rewrite) && (
-            <Button
-              size="sm"
-              variant="secondary"
-              disabled={!!agent.pending}
-              onClick={() => editProduct({ product: p, cardId: card.id })}
-            >
-              <PencilLine size={13} />
-              编辑
-            </Button>
-          )}
-          <AgentDelivery key={p.id} product={p} card={card} history={history} disabled={!!agent.pending} />
+        <div className={insp.splitBar}>
+          <div className={insp.footGroup}>
+            {draft && (
+              <Button size="sm" variant="ghost" onClick={() => void copyReplyDraft()}>
+                <Copy size={13} />
+                复制草稿
+              </Button>
+            )}
+            {current && (draft || rewrite) && (
+              <Button
+                size="sm"
+                variant="ghost"
+                disabled={!!agent.pending}
+                onClick={() => editProduct({ product: p, cardId: card.id })}
+              >
+                <PencilLine size={13} />
+                编辑
+              </Button>
+            )}
+          </div>
+          <div className={insp.footGroup}>
+            {current && option && (
+              <Button
+                size="sm"
+                variant="secondary"
+                title="仅更新方案，不会改动文件"
+                disabled={!!agent.pending}
+                onClick={() => void agent.run({ op: "choose", cardId: card.id, optionId: option.id })}
+              >
+                选用「{option.title}」方案
+              </Button>
+            )}
+            <AgentDelivery key={p.id} product={p} card={card} history={history} disabled={!!agent.pending} />
+          </div>
         </div>
       </div>
     </>
@@ -231,11 +258,14 @@ function AgentDetails({
 }: Props) {
   const { card, work, run, selection } = agent;
   const [editingWork, setEditingWork] = useState(false);
-  const [editingFactId, setEditingFactId] = useState<string>();
   const [editingProduct, setEditingProduct] = useState<ProductEdit>();
   const f = card?.facets;
-  const product = card && products(card).find((p) => p.id === selection?.productId);
-  const basis = selection?.basis;
+  const allProducts = card ? products(card) : [];
+  const product = allProducts.find((p) => p.id === selection?.productId);
+  const selectedTable = f?.tables?.find((t) => t.id === selection?.tableId);
+  const selectedEvent = f?.events?.find((ev) => ev.id === selection?.eventId);
+  const selectedArtifact = f?.artifacts?.find((a) => a.id === selection?.artifactId);
+  const basis = Boolean(selection?.basis);
   const stale = card?.state === "superseded" || card?.state === "dismissed";
   const risk = f?.sensitive || work?.sensitive;
   const citations = [
@@ -246,21 +276,27 @@ function AgentDetails({
   const originals = [
     ...new Map(citations.reverse().map((c) => [c.originalId + "\n" + (c.quote ?? ""), c])).values(),
   ];
-  const hasSources = !!(originals.length || card?.facts.length);
   const update = (change: { progress?: LiteState; muted?: boolean; dueAt?: number | null }) =>
     work && void run({ op: "update", revision: work.revision, workId: work.id, ...change });
   const close = () => (onClose ? onClose() : agent.focus());
-  const title = basis
-    ? card?.facts.length
-      ? "记忆与依据"
-      : "依据"
-    : product
-      ? "bodyText" in product
-        ? "回信草稿"
-        : "文件调整预览"
-      : f?.advice
-        ? "建议"
-        : "工作进展";
+
+  const subViewActive = Boolean(product || selectedTable || selectedEvent || selectedArtifact);
+  const topTitle = product
+    ? "bodyText" in product
+      ? "回信草稿"
+      : "文件调整预览"
+    : selectedTable
+      ? "数据表格"
+      : selectedEvent
+        ? "日程详情"
+        : selectedArtifact
+          ? selectedArtifact.kind === "mindmap"
+            ? "思维导图"
+            : selectedArtifact.kind === "html"
+              ? "HTML 预览"
+              : "文档阅读"
+          : "事项详情";
+
   const status = stale
     ? "历史版本"
     : card?.state === "handled"
@@ -268,92 +304,135 @@ function AgentDetails({
       : work && !unfinished(work)
         ? progress[work.progress]
         : card?.statusBadge || (work && progress[work.progress]);
-  const due = card?.dueLabel || work?.dueLabel || (work?.dueAt && date.format(work.dueAt));
+  const due = card?.dueLabel || work?.dueLabel || (work?.dueAt ? date.format(work.dueAt) : "");
   const warning = risk ? (
-    <div className={styles.warning} role="alert">
+    <div className={cardStyles.riskBar} role="alert">
       <AlertTriangle size={14} />
       <span>可能含敏感信息，请核对外发范围。{risk}</span>
     </div>
   ) : null;
-  return (
-    <div className={"lc " + styles.panel}>
-      <div className={styles.top}>
-        {(product || basis) && (
-          <button
-            type="button"
-            className="vl-icon-button"
-            aria-label="返回概览"
-            onClick={() => agent.focus({ workId: selection?.workId, cardId: selection?.cardId })}
-          >
-            <ChevronLeft size={15} />
-          </button>
-        )}
-        <strong>{title}</strong>
-        {(stale || card?.state === "handled") && <span className={styles.meta}>{status}</span>}
-        {!stale && (work || card?.state === "open" || card?.state === "prepared") && (
-          <FileMenuButton
-            label="更多工作操作"
-            className="vl-icon-button"
-            items={[
-              ...(work
-                ? [
-                    { label: "编辑工作", run: () => setEditingWork(true) },
-                    {
-                      label: work.muted ? "恢复提醒" : "静音提醒",
-                      icon: work.muted ? <Bell size={14} /> : <BellOff size={14} />,
-                      run: () => update({ muted: !work.muted }),
-                    },
-                    ...(unfinished(work)
-                      ? [{ label: "取消工作", run: () => update({ progress: "cancelled" }), danger: true }]
-                      : []),
-                  ]
-                : []),
-              ...(card && (card.state === "open" || card.state === "prepared")
-                ? [
-                    {
-                      label: card.workId ? "忽略并静音" : "忽略这条建议",
-                      run: async () => {
-                        if (await run({ op: "dismiss", cardId: card.id })) close();
-                      },
-                    },
-                  ]
-                : []),
-            ]}
-          />
-        )}
 
-        {onShowWorkbench && (
+  const canSwitchSubViews = card && allProducts.length > 0 && allProducts.length <= 2;
+  const draftTotal = allProducts.filter((p) => "bodyText" in p).length;
+  const fileTotal = allProducts.length - draftTotal;
+  let draftOrder = 0;
+  let fileOrder = 0;
+  const subSeg = canSwitchSubViews ? (
+    <div className={insp.subSeg} role="tablist" aria-label="事项视图切换">
+      <button
+        type="button"
+        role="tab"
+        aria-selected={!product}
+        className={insp.subSegBtn}
+        onClick={() => agent.focus({ workId: selection?.workId, cardId: card.id })}
+      >
+        <span>概览</span>
+      </button>
+      {allProducts.map((p) => {
+        const isDraft = "bodyText" in p;
+        const selected = product?.id === p.id;
+        const label = isDraft
+          ? draftTotal === 1
+            ? "回信草稿"
+            : `回信 ${++draftOrder}`
+          : fileTotal === 1
+            ? "文件改动"
+            : `文件 ${++fileOrder}`;
+        return (
+          <button
+            key={p.id}
+            type="button"
+            role="tab"
+            aria-selected={selected}
+            className={insp.subSegBtn}
+            onClick={() => agent.focus({ workId: selection?.workId, cardId: card.id, productId: p.id })}
+          >
+            {isDraft ? <Mail size={12} /> : <FileSpreadsheet size={12} />}
+            <span>{label}</span>
+          </button>
+        );
+      })}
+    </div>
+  ) : null;
+
+  const isDone = work?.progress === "done";
+  const isCancelled = work?.progress === "cancelled";
+  const statusTone = isDone ? cardStyles.tagSuccess : isCancelled || stale ? "" : cardStyles.tagAccent;
+  const canDismiss = !stale && Boolean(card && (card.state === "open" || card.state === "prepared"));
+  const canCancel = !stale && Boolean(work && unfinished(work));
+  const headingTitle = stale ? card?.title : work?.title || card?.title;
+  const cleanNote =
+    !stale && work?.note && work.note !== f?.advice?.summary && work.note !== headingTitle ? work.note : "";
+  const cleanPrepared =
+    card?.preparedSummary &&
+    !f?.advice?.summary &&
+    card.preparedSummary !== work?.note &&
+    card.preparedSummary !== headingTitle
+      ? card.preparedSummary
+      : "";
+
+  return (
+    <div className={styles.panel}>
+      {/* Unified 40px Shell Top Bar — Navigation + Pure Panel Controls Only (Zero detached business menus) */}
+      <div className={insp.topBar}>
+        <div className={insp.topLeft}>
+          {subViewActive ? (
+            <button
+              type="button"
+              className={insp.backBtn}
+              aria-label="返回概览"
+              onClick={() => agent.focus({ workId: selection?.workId, cardId: selection?.cardId })}
+            >
+              <ChevronLeft size={14} />
+              <span>概览</span>
+            </button>
+          ) : (
+            onShowWorkbench && (
+              <button
+                type="button"
+                className={insp.backBtn}
+                data-tooltip="返回事项列表"
+                aria-label="返回事项列表"
+                onClick={onShowWorkbench}
+              >
+                <ChevronLeft size={14} />
+                <span>事项</span>
+              </button>
+            )
+          )}
+          {(subViewActive || onShowWorkbench) && <span className={insp.crumbSep}>/</span>}
+          <strong className={insp.topTitle}>{topTitle}</strong>
+        </div>
+
+        <div className={insp.topRight}>
+          {onToggle && (
+            <button
+              type="button"
+              className="vl-icon-button"
+              onClick={onToggle}
+              title={fullscreen ? "恢复分栏" : "放大右栏"}
+              aria-label={fullscreen ? "恢复分栏" : "放大右栏"}
+            >
+              {fullscreen ? (
+                <Minimize size={16} strokeWidth={1.75} />
+              ) : (
+                <Maximize size={16} strokeWidth={1.75} />
+              )}
+            </button>
+          )}
           <button
             type="button"
             className="vl-icon-button"
-            onClick={onShowWorkbench}
-            data-tooltip="切换到本地文件工作台"
-            aria-label="切换到本地文件工作台"
+            onClick={close}
+            data-tooltip="收起右侧栏"
+            data-tooltip-align="end"
+            aria-label="收起右侧栏"
           >
-            <FolderTree size={15} />
+            <PanelRight size={16} strokeWidth={1.75} />
           </button>
-        )}
-        {onToggle && (
-          <button
-            type="button"
-            className="vl-icon-button"
-            onClick={onToggle}
-            aria-label={fullscreen ? "恢复分栏" : "放大右栏"}
-          >
-            {fullscreen ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
-          </button>
-        )}
-        <button
-          type="button"
-          className="vl-icon-button"
-          onClick={close}
-          data-tooltip="收起右侧栏"
-          data-tooltip-align="end"
-          aria-label="收起右侧栏"
-        >
-          <PanelRight size={16} strokeWidth={1.75} />
-        </button>
+        </div>
       </div>
+
       {!work && !card ? (
         <div className={styles.empty}>{agent.view ? "当前范围内没有这项工作" : "正在读取…"}</div>
       ) : product && card ? (
@@ -365,188 +444,216 @@ function AgentDetails({
           editProduct={setEditingProduct}
           refreshSignal={refreshSignal}
           warning={warning}
+          subSeg={subSeg}
+          originals={originals}
+          stale={stale}
+        />
+      ) : selectedTable ? (
+        <TableInspector table={selectedTable} agent={agent} card={card} originals={originals} stale={stale} />
+      ) : selectedEvent ? (
+        <EventInspector event={selectedEvent} agent={agent} card={card} originals={originals} stale={stale} />
+      ) : selectedArtifact ? (
+        <ArtifactInspector
+          artifact={selectedArtifact}
+          agent={agent}
+          card={card}
+          originals={originals}
+          stale={stale}
+          onOpenFile={onOpenFile}
         />
       ) : (
         <>
-          <div className={styles.body} key={basis ? "basis" : "work"}>
-            {basis ? (
-              <>
-                {warning}
-                {card?.facts.map((fact) => (
-                  <section key={fact.id} className={styles.product}>
-                    {editingFactId === fact.id ? (
-                      <InlineFactEditor agent={agent} fact={fact} close={() => setEditingFactId(undefined)} />
-                    ) : (
-                      <>
-                        <div>{fact.text}</div>
-                        <div className={styles.meta}>
-                          适用期 {date.format(fact.validFrom)} 起
-                          {fact.invalidAt && "，至 " + date.format(fact.invalidAt)}
-                        </div>
-                        <div className={styles.meta}>
-                          {date.format(fact.createdAt)} 记录
-                          {fact.recordedUntil && "，于 " + date.format(fact.recordedUntil) + " 更新"}
-                        </div>
-                        <Sources list={fact.citations} />
-                        {!stale && !fact.recordedUntil && (
-                          <div className={styles.inline}>
-                            <Button
-                              size="sm"
-                              disabled={!!agent.pending}
-                              onClick={() => setEditingFactId(fact.id)}
-                            >
-                              更正记忆
-                            </Button>
-                            {fact.ownerCorrection && (
-                              <Button
-                                size="sm"
-                                disabled={!!agent.pending}
-                                onClick={() => void run({ op: "undo", factId: fact.id })}
-                              >
-                                撤销更正
-                              </Button>
-                            )}
-                          </div>
-                        )}
-                      </>
-                    )}
-                  </section>
-                ))}
-                <Sources
-                  list={originals.filter(
-                    (c) =>
-                      !card?.facts.some((fact) =>
-                        fact.citations.some((r) => r.originalId === c.originalId && r.quote === c.quote)
-                      )
-                  )}
-                />
-              </>
+          <div className={styles.body}>
+            {work && editingWork ? (
+              <InlineWorkEditor agent={agent} work={work} close={() => setEditingWork(false)} />
             ) : (
-              <>
-                {work && editingWork ? (
-                  <InlineWorkEditor agent={agent} work={work} close={() => setEditingWork(false)} />
-                ) : (
-                  <>
-                    <div className={styles.titleRow}>
-                      <h2>{stale ? card?.title : work?.title || card?.title}</h2>
-                      {work && !stale && (
-                        <button
-                          type="button"
-                          className="vl-icon-button"
-                          aria-label="内联编辑工作"
-                          title="编辑标题与截止时间"
-                          disabled={!!agent.pending}
-                          onClick={() => setEditingWork(true)}
-                        >
-                          <PencilLine size={14} />
-                        </button>
-                      )}
+              <div className={insp.objHead}>
+                <div className={insp.objTitleRow}>
+                  {work?.kind === "owner_todo" && !stale ? (
+                    <button
+                      type="button"
+                      className={`${cardStyles.check}${isDone ? ` ${cardStyles.checkChecked}` : ""}`}
+                      aria-label={isDone ? "重新打开工作" : "快捷标记完成"}
+                      disabled={!!agent.pending}
+                      onClick={() => update({ progress: isDone ? "open" : "done" })}
+                    >
+                      <Check size={12} strokeWidth={2.6} />
+                    </button>
+                  ) : (
+                    <span
+                      className={`${cardStyles.icon} ${
+                        f?.advice?.options?.length ? cardStyles.toneDecide : cardStyles.toneAction
+                      }`}
+                    >
+                      {f?.advice?.options?.length ? <GitBranch size={15} /> : <FileText size={15} />}
+                    </span>
+                  )}
+                  <h2 className={`${insp.objTitle}${isDone ? ` ${insp.objTitleDone}` : ""}`}>
+                    {headingTitle}
+                  </h2>
+                  {work && !stale && (
+                    <div className={insp.objTools}>
+                      <button
+                        type="button"
+                        className={`${cardStyles.iconBtn}${work.muted ? ` ${cardStyles.iconBtnMuted}` : ""}`}
+                        aria-label={work.muted ? "恢复提醒" : "静音提醒"}
+                        aria-pressed={work.muted}
+                        title={work.muted ? "已静音，点击恢复提醒" : "静音提醒"}
+                        disabled={!!agent.pending}
+                        onClick={() => update({ muted: !work.muted })}
+                      >
+                        {work.muted ? <BellOff size={14} /> : <Bell size={14} />}
+                      </button>
+                      <button
+                        type="button"
+                        className={cardStyles.iconBtn}
+                        aria-label="内联编辑工作"
+                        title="编辑标题与截止时间"
+                        disabled={!!agent.pending}
+                        onClick={() => setEditingWork(true)}
+                      >
+                        <PencilLine size={14} />
+                      </button>
                     </div>
-                    <div className={styles.meta}>
+                  )}
+                </div>
+
+                {/* Single Sleek Property Pill Row (Status + Clickable Due Pill + Domain) */}
+                <div className={insp.propRow}>
+                  {status && (
+                    <span className={`${cardStyles.tag} ${statusTone}`}>
+                      <span className={cardStyles.statusDot} />
                       {status}
-                      {due && <time>{due}</time>}
+                    </span>
+                  )}
+                  {work && !stale && unfinished(work) ? (
+                    <VeloDuePill
+                      dueLabel={due}
+                      hasDue={Boolean(work.dueAt || due)}
+                      disabled={!!agent.pending}
+                      onSelect={(dueAt) => update({ dueAt })}
+                      onClear={work.dueAt != null ? () => update({ dueAt: null }) : undefined}
+                    />
+                  ) : (
+                    due && <span className={cardStyles.tag}>{due}</span>
+                  )}
+                  {(card?.domain ?? work?.domain) === "personal" && (
+                    <span className={cardStyles.tag}>个人</span>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {subSeg}
+            {warning}
+            {cleanNote && <div className={styles.copy}>{cleanNote}</div>}
+            {cleanPrepared && <div className={styles.copy}>{cleanPrepared}</div>}
+
+            {!stale &&
+              work?.paths.map((p) => (
+                <div key={p} className={styles.pathRow}>
+                  {onOpenFile ? (
+                    <button
+                      type="button"
+                      className={styles.pathPill}
+                      title={"在工作台预览 " + p}
+                      onClick={() => onOpenFile(p)}
+                    >
+                      <FileText size={14} />
+                      <span>{p}</span>
+                      <ArrowUpRight size={13} />
+                    </button>
+                  ) : (
+                    <div className={styles.inline}>
+                      <FileText size={14} />
+                      {p}
                     </div>
-                    {work && !stale && unfinished(work) && (
-                      <div className={styles.presetRow} role="group" aria-label="快捷设定截止期">
-                        <DuePresetButtons
-                          disabled={!!agent.pending}
-                          onSelect={(dueAt) => update({ dueAt })}
-                        />
-                        {work.dueAt != null && (
-                          <button
-                            type="button"
-                            className={styles.presetChip}
-                            disabled={!!agent.pending}
-                            onClick={() => update({ dueAt: null })}
-                          >
-                            清除截止期
-                          </button>
-                        )}
-                      </div>
-                    )}
-                  </>
-                )}
-                {warning}
-                {!stale && work?.note && work.note !== f?.advice?.summary && (
-                  <div className={styles.copy}>{work.note}</div>
-                )}
-                {card?.preparedSummary && !f?.advice?.summary && card.preparedSummary !== work?.note && (
-                  <div>{card.preparedSummary}</div>
-                )}
-                {!stale &&
-                  work?.paths.map((p) => (
-                    <div key={p} className={styles.pathRow}>
-                      {onOpenFile ? (
-                        <button
-                          type="button"
-                          className={styles.pathPill}
-                          title={"在工作台预览 " + p}
-                          onClick={() => onOpenFile(p)}
-                        >
-                          <FileText size={14} />
-                          <span>{p}</span>
-                          <ArrowUpRight size={13} />
-                        </button>
-                      ) : (
-                        <div className={styles.inline}>
-                          <FileText size={14} />
-                          {p}
-                        </div>
-                      )}
-                      {onRevealFile && (
-                        <button
-                          type="button"
-                          className="vl-icon-button"
-                          aria-label={"在访达中定位 " + p}
-                          title="在文件管理器中显示"
-                          onClick={() => onRevealFile(p)}
-                        >
-                          <FolderOpen size={13} />
-                        </button>
-                      )}
-                    </div>
-                  ))}
-                {card && (
-                  <>
-                    <Advice card={card} agent={agent} />
-                    <VeloProducts card={card} agent={agent} detail />
-                  </>
-                )}
-                {hasSources && (
-                  <button
-                    type="button"
-                    className={styles.link}
-                    onClick={() => agent.focus({ ...selection, basis: true })}
-                  >
-                    {card?.facts.length ? "记忆与依据" : "查看依据"}
-                    <ChevronRight size={14} />
-                  </button>
-                )}
+                  )}
+                  {onRevealFile && (
+                    <button
+                      type="button"
+                      className="vl-icon-button"
+                      aria-label={"在访达中定位 " + p}
+                      title="在文件管理器中显示"
+                      onClick={() => onRevealFile(p)}
+                    >
+                      <FolderOpen size={13} />
+                    </button>
+                  )}
+                </div>
+              ))}
+
+            {card && (
+              <>
+                <Advice card={card} agent={agent} />
+                <VeloProducts card={card} agent={agent} detail />
               </>
             )}
+
+            {/* Inline Collapsible Evidence & Memory — Never Isolated! */}
+            <RightAgentWorkEvidence
+              key={`${card?.id ?? work?.id ?? "ev"}:${basis ? "open" : "closed"}`}
+              agent={agent}
+              card={card}
+              originals={originals}
+              stale={stale}
+              defaultOpen={basis}
+            />
           </div>
-          {work && !stale && !basis && (
-            <div className={styles.foot}>
-              <div className={styles.controls}>
-                <Button
-                  size="sm"
-                  disabled={!!agent.pending}
-                  onClick={() => update({ progress: unfinished(work) ? "done" : "open" })}
-                >
-                  {unfinished(work) ? (
-                    <>
-                      <Check size={14} />
-                      标记完成
-                    </>
-                  ) : (
-                    "重新打开"
+
+          {/* Unified Split Decision Footer (Left Soft / Right Primary) */}
+          {(canCancel || canDismiss || (work && !stale)) && (
+            <div className={insp.splitFoot}>
+              <div className={insp.splitBar}>
+                <div className={insp.footGroup}>
+                  {canCancel && (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      disabled={!!agent.pending}
+                      onClick={() => update({ progress: "cancelled" })}
+                    >
+                      取消工作
+                    </Button>
                   )}
-                </Button>
+                  {canDismiss && card && (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      disabled={!!agent.pending}
+                      onClick={async () => {
+                        if (await run({ op: "dismiss", cardId: card.id })) close();
+                      }}
+                    >
+                      {card.workId ? "忽略并静音" : "忽略这条建议"}
+                    </Button>
+                  )}
+                </div>
+                <div className={insp.footGroup}>
+                  {work && !stale && (
+                    <Button
+                      size="sm"
+                      variant={unfinished(work) ? "primary" : "secondary"}
+                      disabled={!!agent.pending}
+                      onClick={() => update({ progress: unfinished(work) ? "done" : "open" })}
+                    >
+                      {unfinished(work) ? (
+                        <>
+                          <Check size={14} />
+                          标记完成
+                        </>
+                      ) : (
+                        "重新打开"
+                      )}
+                    </Button>
+                  )}
+                </div>
               </div>
             </div>
           )}
         </>
       )}
+
       {agent.error && (
         <div role="alert" className={styles.warning}>
           {agent.error}

@@ -8,6 +8,7 @@ import { createEmptyCoreState, installMockVeloomClient } from "../services/Veloo
 import { ProactiveAgentView, type VeloProps } from "./ProactiveAgentView.js";
 import { RightAgentWorkTab } from "./RightAgentWorkTab.js";
 import { VeloDialog } from "./VeloDialog.js";
+import { VeloMattersPanel } from "./VeloMattersPanel.js";
 
 const snapshot = createEmptyCoreState();
 snapshot.options.enabled = true;
@@ -42,7 +43,24 @@ function Host({ active = true, signal = 0, ...props }: HostProps) {
         agent={agent}
         {...props}
       />
-      {agent.selection && <RightAgentWorkTab agent={agent} refreshSignal={signal} />}
+      {agent.selection ? (
+        <RightAgentWorkTab
+          agent={agent}
+          refreshSignal={signal}
+          onShowWorkbench={props.rightPaneOpen ? () => agent.focus() : undefined}
+        />
+      ) : (
+        props.rightPaneOpen && (
+          <VeloMattersPanel
+            agent={agent}
+            refreshSignal={signal}
+            onOpenFiles={() => {}}
+            onOpenCatalog={() => {}}
+            onOpenChanges={() => {}}
+            onOpenTerminal={() => {}}
+          />
+        )
+      )}
     </>
   ) : null;
 }
@@ -272,7 +290,7 @@ describe("Velo 初次启用与轻量浮层", () => {
     const { controlBackground, deliveryIssue, setEnabled } = setup(view, { onUpdateVeloAppearance });
     const face = await screen.findByRole("button", { name: "自定义 Velo 形象" });
     const bar = within(screen.getByRole("banner"));
-    expect(bar.getAllByRole("button")).toHaveLength(view.turns.length ? 4 : 3);
+    expect(bar.getAllByRole("button")).toHaveLength(view.turns.length ? 2 : 1);
     expect(face.querySelector("svg")?.getAttribute("width")).toBe(view.turns.length ? "60" : "108");
     fireEvent.click(face);
     const picker = within(screen.getByRole("dialog", { name: "Velo 形象" }));
@@ -328,21 +346,13 @@ describe("Velo 初次启用与轻量浮层", () => {
     await waitFor(() => expect(controlBackground).toHaveBeenCalledExactlyOnceWith("resume"));
   });
 
-  it("右上角独立纯图标入口互不遮挡，且展开右侧栏后隐藏顶栏展开按钮", async () => {
+  it("顶栏仅保留视野与右侧栏纯图标入口，展开右栏后默认呈现事项卡与降权的本地空间工具", async () => {
     const onToggleRightPane = vi.fn();
     const { rerender } = setup(current, { rightPaneOpen: false, onToggleRightPane });
-    const followBtn = await screen.findByRole("button", { name: "跟进 3" });
-    const activityBtn = screen.getByRole("button", { name: "活动" });
-    const scopeBtn = screen.getByRole("button", { name: /视野/ });
-    expect(followBtn.textContent).toBe("");
-    expect(activityBtn.textContent).toBe("");
+    const scopeBtn = await screen.findByRole("button", { name: /视野/ });
     expect(scopeBtn.textContent).toBe("");
-    fireEvent.click(followBtn);
-    fireEvent.click(screen.getByRole("button", { name: "等待回复 1" }));
-    expect(screen.getByText("等待材料")).toBeTruthy();
-    fireEvent.click(activityBtn);
-    expect(screen.getByRole("dialog", { name: "活动" })).toBeTruthy();
-    expect(screen.queryByRole("dialog", { name: "跟进" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /跟进/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: "活动" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "展开右侧栏" }));
     expect(onToggleRightPane).toHaveBeenCalledTimes(1);
     rerender(
@@ -354,6 +364,12 @@ describe("Velo 初次启用与轻量浮层", () => {
     );
     expect(document.querySelector('[data-palette="mint"]')).toBeTruthy();
     expect(screen.queryByRole("button", { name: "展开右侧栏" })).toBeNull();
+    expect(screen.getByRole("toolbar", { name: "事项筛选" })).toBeTruthy();
+    const toolsBar = screen.getByLabelText("本地空间工具");
+    expect(within(toolsBar).getByRole("button", { name: "本地文件" })).toBeTruthy();
+    expect(within(toolsBar).getByRole("button", { name: "内容索引" })).toBeTruthy();
+    expect(within(toolsBar).getByRole("button", { name: "变更" })).toBeTruthy();
+    expect(within(toolsBar).getByRole("button", { name: "终端" })).toBeTruthy();
   });
 });
 
@@ -395,29 +411,34 @@ describe("私有动态与工作右栏", () => {
       )
     );
   });
-  it("从消息直接打开指定回信，返回工作概览，再从活动进入同一封信", async () => {
+  it("从消息直接打开指定回信，返回事项详情概览，再回到右栏事项卡列表直达同一封草稿", async () => {
     const other = {
       ...card.facets.replyDrafts![0],
       id: "other",
       recipient: "second@example.org",
       bodyText: "仅第二封的内容",
     };
-    const { deliveryIssue, deliveryReview } = setup({
-      ...current,
-      cards: [{ ...card, facets: { ...card.facets, replyDrafts: [card.facets.replyDrafts![0], other] } }],
-    });
-    fireEvent.click(await screen.findByText(/second@example.org/));
+    const { deliveryIssue, deliveryReview } = setup(
+      {
+        ...current,
+        cards: [{ ...card, facets: { ...card.facets, replyDrafts: [card.facets.replyDrafts![0], other] } }],
+      },
+      { rightPaneOpen: true }
+    );
+    const log = within(await screen.findByRole("log"));
+    fireEvent.click(await log.findByText(/second@example.org/));
     expect(await screen.findByText("仅第二封的内容")).toBeTruthy();
     expect(screen.queryByText("建议分期实施。")).toBeNull();
     expect(screen.queryByText("标记完成")).toBeNull();
     fireEvent.click(screen.getByLabelText("返回概览"));
+    expect(screen.getByText("事项详情")).toBeTruthy();
     expect(screen.getByText("标记完成")).toBeTruthy();
-    fireEvent.click(screen.getByLabelText("收起右侧栏"));
-    expect(screen.getByRole("button", { name: "活动" })).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "活动" }));
-    const history = within(await screen.findByRole("dialog", { name: "活动" }));
-    fireEvent.click(await history.findByText(/second@example.org/));
-    expect(screen.getByText("仅第二封的内容")).toBeTruthy();
+    fireEvent.click(screen.getByLabelText("返回事项列表"));
+    const mattersToolbar = screen.getByRole("toolbar", { name: "事项筛选" });
+    fireEvent.click(within(mattersToolbar).getByRole("button", { name: /草稿与方案/ }));
+    const matterButtons = screen.getAllByRole("button", { name: /second@example.org/ });
+    fireEvent.click(matterButtons[matterButtons.length - 1]);
+    expect(await screen.findByText("仅第二封的内容")).toBeTruthy();
     expect(deliveryReview).not.toHaveBeenCalled();
     expect(deliveryIssue).not.toHaveBeenCalled();
   });
@@ -492,23 +513,19 @@ describe("私有动态与工作右栏", () => {
     expect(lite).not.toHaveBeenCalled();
   });
 
-  it("按工作计数，显示静默和已备工作，排除关注和完成", async () => {
-    const { lite } = setup();
+  it("右栏事项卡聚合真实待办、草稿与建议，自动隐藏等待他人回复、常规关注与已完成项", async () => {
+    const { lite } = setup(current, { rightPaneOpen: true });
     await screen.findByText("1.");
-    expect(screen.queryByText("未发布内容")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: /跟进.*3/ }));
-    const todo = screen.getByRole("button", { name: /未完成/ });
-    expect(todo.textContent).toBe("未完成 2");
-    expect(screen.getByRole("button", { name: /等待回复/ }).textContent).toBe("等待回复 1");
-    fireEvent.click(todo);
+    const toolbar = screen.getByRole("toolbar", { name: "事项筛选" });
+    const todoTab = within(toolbar).getByRole("button", { name: /待办/ });
+    expect(todoTab.textContent).toBe("待办2");
     expect(screen.getByText("未发布内容")).toBeTruthy();
+    expect(screen.queryByText("等待材料")).toBeNull();
     expect(screen.queryByText("完结任务")).toBeNull();
     expect(screen.queryByText("常规关注")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: /等待回复/ }));
-    fireEvent.click(screen.getByText("等待材料"));
-    fireEvent.click(screen.getByText("标记完成"));
+    fireEvent.click(screen.getByRole("button", { name: "完成 未发布内容" }));
     await waitFor(() =>
-      expect(lite).toHaveBeenCalledWith({ op: "update", revision: 5, workId: "pending", progress: "done" })
+      expect(lite).toHaveBeenCalledWith({ op: "update", revision: 5, workId: "quiet", progress: "done" })
     );
   });
 
@@ -683,7 +700,8 @@ describe("私有动态与工作右栏", () => {
     lite.mockResolvedValue(current);
     rerender(<Host signal={1} />);
     fireEvent.click(await screen.findByText("1."));
-    fireEvent.click(screen.getByRole("button", { name: "明天 09:30" }));
+    fireEvent.click(screen.getByRole("button", { name: /设置截止时间|调整截止时间/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "明天 09:30" }));
     await waitFor(() =>
       expect(lite).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -695,7 +713,11 @@ describe("私有动态与工作右栏", () => {
       )
     );
     fireEvent.click(screen.getByRole("button", { name: "内联编辑工作" }));
-    fireEvent.change(screen.getByLabelText("工作内容"), { target: { value: "预算终审会议" } });
+    const editCard = screen.getByRole("group", { name: "编辑工作" });
+    expect(editCard.closest(".lc")).toBeNull();
+    const titleInput = screen.getByLabelText("工作内容");
+    expect(titleInput.getAttribute("data-vl-primitive")).toBe("input");
+    fireEvent.change(titleInput, { target: { value: "预算终审会议" } });
     fireEvent.click(screen.getByRole("button", { name: "保存" }));
     await waitFor(() =>
       expect(lite).toHaveBeenCalledWith(
@@ -769,6 +791,66 @@ describe("私有动态与工作右栏", () => {
       )
     );
     expect(await screen.findByRole("button", { name: "在主窗口查看这项待办" })).toBeTruthy();
+  });
+
+  it("发送消息后立即清空输入框并展示乐观消息与思考动画气泡，发送失败时回填原输入", async () => {
+    let resolveChat!: (value: LiteView) => void;
+    let rejectChat!: (reason: Error) => void;
+    const { lite } = setup(empty);
+    const input = (await screen.findByLabelText("给 Velo 发消息")) as HTMLTextAreaElement;
+
+    lite.mockImplementationOnce(
+      () =>
+        new Promise<LiteView>((resolve) => {
+          resolveChat = resolve;
+        })
+    );
+    fireEvent.change(input, { target: { value: "帮我看看今天有什么重点" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+
+    // 立即清空输入框，对话区立刻出现用户消息与 Velo 思考动画气泡
+    expect(input.value).toBe("");
+    const log = await screen.findByRole("log", { name: "Velo 对话" });
+    expect(within(log).getByText("帮我看看今天有什么重点")).toBeTruthy();
+    expect(within(log).getByRole("status", { name: /Velo 正在/ })).toBeTruthy();
+
+    resolveChat({
+      ...empty,
+      turns: [
+        {
+          id: "u1",
+          role: "user",
+          text: "帮我看看今天有什么重点",
+          createdAt: now,
+          domain: "work",
+          unread: false,
+        },
+        {
+          id: "a1",
+          role: "assistant_reply",
+          text: "今天有 1 项预算复核待确认。",
+          createdAt: now + 1000,
+          domain: "work",
+          unread: false,
+        },
+      ],
+    });
+    expect(await screen.findByText("今天有 1 项预算复核待确认。")).toBeTruthy();
+    expect(screen.queryByRole("status", { name: /Velo 正在/ })).toBeNull();
+
+    // 发送失败时自动把未成功发送的文本回填回输入框，防止丢失
+    lite.mockImplementationOnce(
+      () =>
+        new Promise<LiteView>((_, reject) => {
+          rejectChat = reject;
+        })
+    );
+    fireEvent.change(input, { target: { value: "如果网络断了呢" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(input.value).toBe("");
+    rejectChat(new Error("模型连接超时"));
+    await screen.findByText(/模型连接超时/);
+    expect(input.value).toBe("如果网络断了呢");
   });
 
   it("VeloDialog composer expands on multiline input, collapses when cleared, and highlights file drag-over", async () => {

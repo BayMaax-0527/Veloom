@@ -1,0 +1,336 @@
+@layer tokens, base, vendor, components, themes, overrides;
+
+@layer components {
+  /* ── Unified Right-Pane Object Inspector (Zero Left Accent Stripes) ── */
+  .topBar {
+    height: var(--vl-titlebar-height);
+    margin: 0 -4px;
+    padding: 0 6px;
+    flex: none;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    border-bottom: var(--vl-border-width) solid var(--vl-border-l1);
+    -webkit-app-region: drag;
+    font-size: var(--vl-text-sm);
+  }
+  .topBar button {
+    -webkit-app-region: no-drag;
+  }
+  .topLeft {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    min-width: 0;
+    flex: 1;
+  }
+  .backBtn {
+    height: 26px;
+    padding: 0 8px 0 4px;
+    border: 0;
+    border-radius: var(--vl-radius-pill);
+    background: transparent;
+    color: var(--vl-ink-2);
+    font: inherit;
+    font-size: var(--vl-text-xs);
+    font-weight: var(--vl-weight-medium);
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    cursor: pointer;
+    flex: none;
+    transition:
+      background-color var(--vl-duration-fast) ease,
+      color var(--vl-duration-fast) ease;
+  }
+  .backBtn:hover {
+    background: var(--vl-hover);
+    color: var(--vl-ink);
+  }
+  .crumbSep {
+    color: var(--vl-caption);
+    font-size: var(--vl-text-xs);
+    flex: none;
+  }
+  .topTitle {
+    font-weight: var(--vl-weight-medium);
+    color: var(--vl-ink);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .topRight {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    flex: none;
+  }
+
+  /* ── In-Canvas Object Header (Object Controls Stay Attached to Object) ── */
+  .objHead {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .objTitleRow {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    min-width: 0;
+  }
+  .objTitle {
+    flex: 1;
+    min-width: 0;
+    margin: 0;
+    font-size: var(--vl-text-lg);
+    font-weight: var(--vl-weight-semibold);
+    line-height: 1.45;
+    color: var(--vl-ink);
+    overflow-wrap: anywhere;
+  }
+  .objTitleDone {
+    text-decoration: line-through;
+    color: var(--vl-muted);
+  }
+  .objTools {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    flex: none;
+    margin: -2px -4px 0 0;
+  }
+  .propRow {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  /* ── In-Pane Segmented Sub-View Bar (Overview / Draft / Patch) ── */
+  .subSeg {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    padding: 4px;
+    border-radius: var(--vl-radius-md);
+    background: var(--vl-subtle);
+    border: var(--vl-border-width) solid var(--vl-border-l1);
+  }
+  .subSegBtn {
+    flex: 1;
+    min-width: 0;
+    height: var(--vl-control-md);
+    padding: 0 8px;
+    border: 0;
+    border-radius: var(--vl-radius-sm);
+    background: transparent;
+    color: var(--vl-ink-2);
+    font: inherit;
+    font-size: var(--vl-text-xs);
+    font-weight: var(--vl-weight-medium);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    cursor: pointer;
+    transition:
+      background-color var(--vl-duration-fast) ease,
+      color var(--vl-duration-fast) ease,
+      box-shadow var(--vl-duration-fast) ease;
+  }
+  .subSegBtn > span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .subSegBtn:hover {
+    color: var(--vl-ink);
+  }
+  .subSegBtn[aria-selected="true"] {
+    background: var(--vl-layer-1);
+    color: var(--vl-ink);
+    box-shadow: var(--vl-capsule-thumb-shadow);
+  }
+
+  /* ── Inline Collapsible Evidence & Memory (Never Isolated!) ── */
+  .evSection {
+    margin-top: 4px;
+    padding-top: 12px;
+    border-top: var(--vl-border-width) solid var(--vl-border-l1);
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .evToggle {
+    width: 100%;
+    padding: 6px 8px;
+    margin: -6px -8px;
+    border: 0;
+    border-radius: var(--vl-radius-sm);
+    background: transparent;
+    color: var(--vl-ink-2);
+    font: inherit;
+    font-size: var(--vl-text-sm);
+    font-weight: var(--vl-weight-medium);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    cursor: pointer;
+    transition:
+      background-color var(--vl-duration-fast) ease,
+      color var(--vl-duration-fast) ease;
+  }
+  .evToggle:hover {
+    background: var(--vl-hover);
+    color: var(--vl-ink);
+  }
+  .evToggleLeft {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .evToggleHint {
+    font-size: var(--vl-text-2xs);
+    font-weight: var(--vl-weight-regular);
+    color: var(--vl-muted);
+  }
+  .evBody {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .evFactCard {
+    padding: 10px 12px;
+    border-radius: var(--vl-radius-sm);
+    background: var(--vl-card-fill);
+    border: var(--vl-border-width) solid var(--vl-border-l2);
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .evFactText {
+    font-size: var(--vl-text-sm);
+    color: var(--vl-ink);
+    line-height: 1.55;
+  }
+  .evFactMeta {
+    font-size: var(--vl-text-2xs);
+    color: var(--vl-muted);
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    font-variant-numeric: tabular-nums;
+  }
+  .evFactActions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  /* ── Calendar Conflict Timeline (Clean Full-Perimeter Hairline Borders) ── */
+  .calTimeline {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 10px 12px;
+    border-radius: var(--vl-radius-md);
+    background: var(--vl-card-fill);
+    border: var(--vl-border-width) solid var(--vl-border-l1);
+  }
+  .calSlot {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 10px;
+    border-radius: var(--vl-radius-sm);
+    border: var(--vl-border-width) solid var(--vl-border-l2);
+    background: var(--vl-layer-1);
+    font-size: var(--vl-text-xs);
+    font-variant-numeric: tabular-nums;
+    text-align: left;
+    width: 100%;
+  }
+  .calSlotConflict {
+    background: var(--vl-warn-soft);
+    border-color: var(--vl-warn-border);
+  }
+  .calSlotFree {
+    background: var(--vl-success-soft);
+    border-color: var(--vl-success-border);
+    cursor: pointer;
+    transition: border-color var(--vl-duration-fast) ease;
+  }
+  .calSlotFree:hover {
+    border-color: var(--vl-success-ink);
+  }
+  .calSlotTime {
+    width: 84px;
+    flex: none;
+    font-weight: var(--vl-weight-medium);
+    color: var(--vl-ink);
+  }
+  .calSlotMain {
+    flex: 1;
+    min-width: 0;
+  }
+  .calSlotMain strong {
+    display: block;
+    font-size: var(--vl-text-xs);
+    font-weight: var(--vl-weight-medium);
+    color: var(--vl-ink);
+  }
+  .calSlotMain small {
+    font-size: var(--vl-text-2xs);
+    color: var(--vl-ink-2);
+  }
+
+  /* ── HTML Preview / Source View ── */
+  .sandboxFrame {
+    width: 100%;
+    height: 320px;
+    border: var(--vl-border-width) solid var(--vl-border-l2);
+    border-radius: var(--vl-radius-md);
+    background: var(--vl-paper-canvas-bg);
+  }
+  .codeBlock {
+    margin: 0;
+    padding: 12px;
+    border-radius: var(--vl-radius-md);
+    border: var(--vl-border-width) solid var(--vl-border-l2);
+    background: var(--vl-code-bg);
+    color: var(--vl-ink-2);
+    font-family: var(--mono);
+    font-size: var(--vl-code-font-size);
+    line-height: 1.6;
+    overflow: auto;
+    max-height: 360px;
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+
+  /* ── Unified Split Sticky Decision Footer ── */
+  .splitFoot {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 10px 0 14px;
+    border-top: var(--vl-border-width) solid var(--vl-border-l1);
+    max-height: 45%;
+    overflow: auto;
+  }
+  .splitBar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .footGroup {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+}

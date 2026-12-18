@@ -8,10 +8,10 @@ import {
   Paperclip,
   X,
 } from "lucide-react";
-import { useEffect, useLayoutEffect, useRef, useState, type MutableRefObject } from "react";
+import { type MutableRefObject, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { formatIpcError } from "../app/ErrorMessages.js";
-import type { useVeloDrafts } from "../app/UseVeloDrafts.js";
 import type { AgentController } from "../app/UseProactiveAgent.js";
+import type { useVeloDrafts } from "../app/UseVeloDrafts.js";
 import { useVeloomClient } from "../services/VeloomClient.js";
 import { computeNextQuickBarExpanded } from "./ComposerHelpers.js";
 import { FileMenuButton } from "./FileActionMenu.js";
@@ -81,6 +81,7 @@ export function VeloComposer({
   const area = useRef<HTMLTextAreaElement>(null);
   const { saving, setSaving, locked } = agent;
   const [reading, setReading] = useState(0);
+  const [submittingChat, setSubmittingChat] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const [dragActive, setDragActive] = useState(false);
   const collapsedWidthRef = useRef<number>(0);
@@ -274,28 +275,33 @@ export function VeloComposer({
             sent = agent.markSaved(key, draft, domain, saved.entryId);
           }
         }
+        const isReceiptRetry = Boolean(receipt);
         const chatText =
           paths.length > 0
             ? `${input.trim() || "请帮我记录并跟进这份材料"}\n（关联文件：${fileNames.join("、")}）`
             : input.trim();
-        if (
-          !(await agent.run({
-            op: "chat",
-            text: chatText,
-            focusedCardId: card?.id,
-            workId: work?.id,
-            focusedTurnId: brief?.id,
-            focusedCardIds: brief?.cardIds,
-            domain,
-          }))
-        )
+        if (!isReceiptRetry) setSubmittingChat(true);
+        const ok = await agent.run({
+          op: "chat",
+          text: chatText,
+          focusedCardId: card?.id,
+          workId: work?.id,
+          focusedTurnId: brief?.id,
+          focusedCardIds: brief?.cardIds,
+          domain,
+        });
+        if (!ok) {
+          setSubmittingChat(false);
           return;
+        }
         if (brief) agent.setBrief?.((old) => (old === brief ? undefined : old));
       }
       agent.finish(key, sent);
+      setSubmittingChat(false);
       if (!chat && enabled) agent.setMode("chat");
       area.current?.focus();
     } catch (error) {
+      setSubmittingChat(false);
       agent.setError(formatIpcError(error, "保存失败"));
     } finally {
       locked.current = false;
@@ -347,7 +353,7 @@ export function VeloComposer({
             </button>
           </div>
         )}
-        {(paths.length > 0 || (record && images.length > 0)) && (
+        {!submittingChat && (paths.length > 0 || (record && images.length > 0)) && (
           <div className={styles.files}>
             {chat && (
               <button type="button" disabled={busy} onClick={onScope} title="查看 Velo 读取范围">
@@ -422,7 +428,7 @@ export function VeloComposer({
             )}
           </div>
         )}
-        {chat && receipt && (
+        {chat && !submittingChat && receipt && (
           <div className={styles.context} role="status">
             <span>{pending ? "已记在本机，正在等待回答…" : "已记在本机，回答未完成"}</span>
             <button type="button" className={styles.scope} disabled={blocked} onClick={() => void send()}>
@@ -468,7 +474,7 @@ export function VeloComposer({
             placeholder={placeholder}
             ref={area}
             rows={1}
-            value={input}
+            value={chat && submittingChat ? "" : input}
             readOnly={pending || speech.active}
             onPaste={paste}
             onChange={(e) => {

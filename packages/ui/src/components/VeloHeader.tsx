@@ -1,14 +1,10 @@
-import type { LiteWorkView } from "@veloom/shared/LoomLite";
-import { BellOff, ChevronDown, ChevronRight, History, ListChecks, PanelRight, X } from "lucide-react";
-import { useState } from "react";
-import { unfinished } from "../app/UseProactiveAgent.js";
+import { ChevronDown, PanelRight } from "lucide-react";
 import { Popover } from "../primitives/Popover.js";
-import { AgentHistory } from "./AgentDelivery.js";
 import type { VeloProps } from "./ProactiveAgentView.js";
 import { VeloAppearancePicker } from "./VeloAppearancePicker.js";
 import { VeloAvatar } from "./VeloAvatar.js";
 import styles from "./VeloHeader.module.css";
-import { openCard, Risk } from "./VeloProducts.js";
+import { collectVeloMatters } from "./VeloMattersPanel.js";
 import { VeloScope } from "./VeloScope.js";
 
 const clock = new Intl.DateTimeFormat("zh-CN", { hour: "2-digit", minute: "2-digit" });
@@ -22,13 +18,6 @@ export function stamp(at: number) {
     (today ? "今天" : then.toDateString() === now.toDateString() ? "昨天" : date.format(then)) +
     " " +
     clock.format(then)
-  );
-}
-function Close({ close }: { close: () => void }) {
-  return (
-    <button className="vl-icon-button" aria-label="关闭" type="button" onClick={close}>
-      <X size={15} />
-    </button>
   );
 }
 
@@ -89,6 +78,7 @@ export function VeloFace({
 
 export function VeloHeader({
   agent,
+  project,
   veloAppearance,
   onUpdateVeloAppearance,
   rightPaneOpen,
@@ -96,52 +86,15 @@ export function VeloHeader({
   onSettings,
   onRefresh,
   scopeRequest,
+  installedPlugins,
+  onOpenPluginDetail,
   snapshot,
   busy,
   changing,
   run,
   empty,
 }: VeloProps & { busy: boolean; changing: boolean; run: (op?: "pause" | "resume") => void; empty: boolean }) {
-  const { view, filter, setFilter } = agent;
-  const [activityOpen, setActivityOpen] = useState(false);
-  const list = (view?.work ?? []).filter(unfinished);
-  const groups = {
-    owner_todo: list.filter((w) => w.kind === "owner_todo"),
-    awaiting_other: list.filter((w) => w.kind === "awaiting_other"),
-  };
-  const count = groups.owner_todo.length + groups.awaiting_other.length;
-  const current = filter === "all" ? "owner_todo" : filter;
-  function follow(work: LiteWorkView) {
-    const card = view?.cards.find(
-      (c) => c.workId === work.id && (c.state === "open" || c.state === "prepared")
-    );
-    const due = work.dueLabel || card?.dueLabel || (work.dueAt && stamp(work.dueAt));
-    const title = card?.title || work.title;
-    const summary = card?.preparedSummary || work.note || card?.statusBadge;
-    return (
-      <button
-        type="button"
-        className={styles.work}
-        key={work.id}
-        onClick={() => {
-          setFilter("all");
-          agent.focusWork(work.id);
-        }}
-      >
-        <span>
-          <b>{title}</b>
-          {summary && summary !== title && <small title={summary}>{summary}</small>}
-        </span>
-        <span>
-          {due && <time>{due}</time>}
-          {work.muted && <BellOff size={12} aria-label="已静音" />}
-          {work.domain === "personal" && <small>个人</small>}
-          <Risk compact risk={card?.facets.sensitive || work.sensitive} />
-        </span>
-        <ChevronRight size={14} />
-      </button>
-    );
-  }
+  const matterCount = collectVeloMatters(agent.view).length;
   return (
     <header className={styles.bar} data-empty={empty || undefined}>
       {!empty && (
@@ -154,95 +107,11 @@ export function VeloHeader({
         />
       )}
       <div className={styles.tools}>
-        <Popover
-          open={filter !== "all"}
-          onOpenChange={(open) => {
-            if (open) setActivityOpen(false);
-            setFilter(open ? (groups.owner_todo.length || !count ? "owner_todo" : "awaiting_other") : "all");
-          }}
-          ariaLabel="跟进"
-          panelClassName={styles.fly}
-          align="end"
-          trigger={({ open: _, toggle, ...props }) => (
-            <button
-              type="button"
-              className={styles.tool}
-              {...props}
-              onClick={toggle}
-              aria-label={"跟进 " + count}
-              data-tooltip={count > 0 ? `跟进 (${count})` : "跟进"}
-              data-tooltip-align="end"
-            >
-              <ListChecks size={16} strokeWidth={1.75} aria-hidden />
-              {count > 0 && <span className={styles.badgeDot} aria-hidden="true" />}
-            </button>
-          )}
-        >
-          {({ close }) => (
-            <>
-              <div className={styles.title}>
-                <b>跟进</b>
-                <Close close={close} />
-              </div>
-              <div className={styles.tabs}>
-                {(["owner_todo", "awaiting_other"] as const).map((id) => (
-                  <button key={id} type="button" aria-pressed={current === id} onClick={() => setFilter(id)}>
-                    {id === "owner_todo" ? "未完成" : "等待回复"} {groups[id].length}
-                  </button>
-                ))}
-              </div>
-              {groups[current].length ? (
-                groups[current].map(follow)
-              ) : (
-                <p>{current === "owner_todo" ? "没有未完成的工作" : "没有正在等待的回复"}</p>
-              )}
-            </>
-          )}
-        </Popover>
-
-        <Popover
-          open={activityOpen}
-          onOpenChange={(open) => {
-            if (open && filter !== "all") setFilter("all");
-            setActivityOpen(open);
-          }}
-          ariaLabel="活动"
-          panelClassName={styles.fly}
-          align="end"
-          trigger={({ open: _, toggle, ...props }) => (
-            <button
-              type="button"
-              className={styles.tool}
-              {...props}
-              onClick={toggle}
-              aria-label="活动"
-              data-tooltip="活动"
-              data-tooltip-align="end"
-            >
-              <History size={16} strokeWidth={1.75} aria-hidden />
-            </button>
-          )}
-        >
-          {({ close }) => (
-            <>
-              <div className={styles.title}>
-                <b>活动</b>
-                <Close close={close} />
-              </div>
-              <AgentHistory
-                cards={view?.cards ?? []}
-                refresh={agent.refresh}
-                onOpen={(card, id) => {
-                  close();
-                  openCard(agent, card, id);
-                }}
-              />
-            </>
-          )}
-        </Popover>
-
         <VeloScope
           snapshot={snapshot}
+          activeProject={project}
+          installedPlugins={installedPlugins}
+          onOpenPluginDetail={onOpenPluginDetail}
           busy={busy}
           changing={changing}
           run={run}
@@ -256,13 +125,14 @@ export function VeloHeader({
           <button
             type="button"
             className={styles.tool}
-            data-tooltip="展开右侧栏 (⌘\)"
+            data-tooltip={matterCount > 0 ? `展开事项与右侧栏 (${matterCount} 项待处理)` : "展开右侧栏 (⌘\\)"}
             data-tooltip-align="end"
             aria-label="展开右侧栏"
             aria-expanded={false}
             onClick={onToggleRightPane}
           >
             <PanelRight size={16} strokeWidth={1.75} />
+            {matterCount > 0 && <span className={styles.badgeDot} aria-hidden="true" />}
           </button>
         )}
       </div>

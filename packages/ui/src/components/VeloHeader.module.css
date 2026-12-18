@@ -17,9 +17,7 @@
   }
   .face,
   .status,
-  .tools,
-  .title,
-  .work {
+  .tools {
     display: flex;
     align-items: center;
     gap: 8px;
@@ -28,11 +26,8 @@
   .tools {
     -webkit-app-region: no-drag;
   }
-  .face,
-  .work {
-    color: var(--vl-ink);
-  }
   .face {
+    color: var(--vl-ink);
     flex-direction: column;
     gap: 0;
     border-radius: var(--vl-radius-pill);
@@ -106,23 +101,13 @@
     box-shadow: 0 0 0 1.5px var(--vl-bg);
     pointer-events: none;
   }
-  .work small,
-  .work time,
-  .fly p {
-    font-weight: var(--vl-weight-regular);
-    font-size: var(--vl-text-xs);
-    color: var(--vl-ink-2);
-  }
   button.face:hover .status,
   .face[aria-expanded="true"] .status {
     background: var(--vl-subtle);
   }
-  .work:hover {
-    background: var(--vl-hover);
-  }
-  .profile.profile,
-  .fly.fly {
+  .profile.profile {
     --vl-corner-shape: round;
+    width: min(308px, 90vw);
     padding: 16px;
     overflow: auto;
     max-height: min(70vh, 560px);
@@ -132,15 +117,6 @@
     box-shadow: var(--vl-float-card-shadow);
     overflow-wrap: anywhere;
   }
-  .fly.fly {
-    width: min(320px, 90vw);
-  }
-  .fly :global(.lucide) {
-    stroke-width: 1.75;
-  }
-  .profile.profile {
-    width: min(308px, 90vw);
-  }
   .center.profile {
     max-height: calc(50vh - 64px);
   }
@@ -148,86 +124,6 @@
     .profile.profile {
       padding: 12px;
     }
-  }
-  .title {
-    margin-bottom: 10px;
-    font-size: var(--vl-text-md);
-  }
-  .title b {
-    margin-right: auto;
-    font-weight: var(--vl-weight-semibold);
-  }
-  .work small {
-    display: block;
-    margin-top: 4px;
-  }
-  .tabs {
-    display: flex;
-    gap: 2px;
-    border-radius: var(--vl-radius-pill);
-    background: var(--vl-subtle);
-    border: var(--vl-border-width) solid var(--vl-capsule-stroke);
-    padding: 2px;
-    margin-bottom: 10px;
-  }
-  .tabs button {
-    height: 28px;
-    flex: 1;
-    color: var(--vl-ink-2);
-    font-size: var(--vl-text-xs);
-    font-weight: var(--vl-weight-regular);
-    border-radius: inherit;
-    font-variant-numeric: tabular-nums;
-    transition:
-      background-color var(--vl-duration-fast) ease,
-      color var(--vl-duration-fast) ease;
-  }
-  .tabs button:hover {
-    color: var(--vl-ink);
-  }
-  .tabs [aria-pressed="true"] {
-    background: var(--vl-bg);
-    color: var(--vl-ink);
-    font-weight: var(--vl-weight-medium);
-    box-shadow: var(--vl-capsule-thumb-shadow);
-  }
-  .work {
-    min-height: 48px;
-    padding: 8px 6px;
-    text-align: left;
-    width: 100%;
-    border-radius: var(--vl-radius-sm);
-    overflow-wrap: anywhere;
-  }
-  .work > span:first-child {
-    flex: 1;
-    min-width: 0;
-  }
-  .work > span:first-child b {
-    font-weight: var(--vl-weight-medium);
-    font-size: var(--vl-text-sm);
-  }
-  .work > span:nth-child(2) {
-    display: flex;
-    flex-direction: column;
-    align-items: flex-end;
-    gap: 4px;
-    max-width: 40%;
-  }
-  .work b,
-  .work small {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    display: block;
-  }
-  .work > svg {
-    flex: none;
-    color: var(--vl-muted);
-  }
-  .fly p {
-    padding: 12px 4px;
-    text-align: center;
   }
   @container (max-width: 480px) {
     .tools {

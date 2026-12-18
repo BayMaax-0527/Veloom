@@ -139,6 +139,60 @@
     white-space: pre-wrap;
   }
 
+  .thinkingBubble {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    min-height: 38px;
+    padding: 8px 16px;
+    border-radius: var(--vl-radius-pill);
+    background: var(--vl-subtle);
+    user-select: none;
+  }
+  .thinkingDots {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 16px;
+  }
+  .thinkingDot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--velo-send-bg, color-mix(in srgb, var(--vl-velo-sky-s2) 55%, var(--vl-velo-sky-shadow)));
+    opacity: 0.35;
+    animation: veloThinkingWave 1.25s ease-in-out infinite;
+  }
+  .thinkingDot:nth-child(2) {
+    animation-delay: 0.18s;
+  }
+  .thinkingDot:nth-child(3) {
+    animation-delay: 0.36s;
+  }
+  .thinkingText {
+    font-size: var(--vl-text-xs);
+    color: var(--vl-ink-2);
+    white-space: nowrap;
+  }
+  @keyframes veloThinkingWave {
+    0%,
+    80%,
+    100% {
+      transform: translateY(0) scale(0.92);
+      opacity: 0.34;
+    }
+    40% {
+      transform: translateY(-3px) scale(1.22);
+      opacity: 1;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .thinkingDot {
+      animation: none;
+      opacity: 0.7;
+    }
+  }
+
   .brief {
     width: min(480px, 100%);
     padding: 10px 16px;
@@ -442,9 +496,9 @@
     display: flex;
     flex-direction: column;
     gap: 6px;
-    border-inline-start: 2px solid var(--vl-border-l3);
-    border-radius: 0 var(--vl-radius-sm) var(--vl-radius-sm) 0;
-    background: var(--vl-subtle);
+    border: var(--vl-border-width) solid var(--vl-border-l1);
+    border-radius: var(--vl-radius-sm);
+    background: var(--vl-card-fill);
     padding: 8px 12px;
     margin: 0;
     white-space: pre-wrap;
@@ -551,10 +605,16 @@
     display: flex;
     flex-direction: column;
     gap: 12px;
-    padding: 12px;
+    padding: 14px;
     border-radius: var(--vl-radius-md);
     border: var(--vl-border-width) solid var(--vl-border-l2);
-    background: var(--vl-subtle);
+    background: var(--vl-card-fill);
+  }
+  .inlineCard .presetChip {
+    background: var(--vl-input-major);
+  }
+  .inlineCard .presetChip:hover:not(:disabled) {
+    background: var(--vl-hover-solid);
   }
   .fieldLabel {
     display: flex;

@@ -1,12 +1,13 @@
-import { useState } from "react";
 import * as Switch from "@radix-ui/react-switch";
-import { ArrowUpRight, ChevronRight } from "lucide-react";
 import {
-  normalizeVeloAppearance,
   type AppPreferences,
   type AppPreferencesPatch,
+  normalizeVeloAppearance,
   type ProviderInfo,
 } from "@veloom/shared";
+import { ArrowUpRight, ChevronRight } from "lucide-react";
+import { useState } from "react";
+import type { CoreState } from "../../../shared/src/LoomCoreTypes.js";
 import { formatIpcError } from "../app/ErrorMessages.js";
 import { tryGetVeloomClient } from "../services/VeloomClient.js";
 import { CoreSettingsModels } from "./CoreSettingsModels.js";
@@ -15,10 +16,11 @@ import {
   canConfigureVelo,
   VeloBackground,
   VeloReminderRows,
-  VeloUnavailable,
   type VeloSettings,
+  VeloUnavailable,
 } from "./SettingsVeloControls.js";
 import { SettingsVeloReaders } from "./SettingsVeloReaders.js";
+import { SettingsVeloScopeSections } from "./SettingsVeloScopeSections.js";
 import { VeloAppearancePicker } from "./VeloAppearancePicker.js";
 import { VeloAvatar, VeloSwatch } from "./VeloAvatar.js";
 import { VELO_PALETTE_CATALOG } from "./VeloCatalog.js";
@@ -26,6 +28,8 @@ import { VeloShortcut } from "./VeloShortcut.js";
 
 interface SettingsVeloSectionProps {
   velo?: VeloSettings;
+  loomState?: CoreState | null;
+  onRefreshLoom?: () => Promise<void>;
   preferences: AppPreferences;
   providers: ProviderInfo[];
   onUpdatePreferences: (patch: AppPreferencesPatch) => Promise<AppPreferences | void>;
@@ -36,6 +40,8 @@ interface SettingsVeloSectionProps {
 
 export function SettingsVeloSection({
   velo,
+  loomState = null,
+  onRefreshLoom,
   preferences,
   providers,
   onUpdatePreferences: updatePreferences,
@@ -97,7 +103,7 @@ export function SettingsVeloSection({
                 <p>
                   {options
                     ? veloEnabled
-                      ? `已授权 ${authorizedSourceCount} 个来源 · 来源与身份规则在「视野」统一管理`
+                      ? `已授权 ${authorizedSourceCount} 个来源 · 可在右上角「视野」速控，或在下方管理完整来源与身份规则`
                       : "未启用时不会读取任何对话或文档；开启后仅整理已授权来源"
                     : "正在读取 Velo 状态…"}
                 </p>
@@ -164,6 +170,8 @@ export function SettingsVeloSection({
           </details>
         </div>
       </section>
+
+      <SettingsVeloScopeSections state={loomState} onRefresh={onRefreshLoom} />
 
       <section className="vl-settings-section vl-velo-models">
         <header>

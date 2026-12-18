@@ -1,7 +1,7 @@
 import { RightWorkbenchPane } from "../components/RightWorkbenchPane.js";
 import { tryGetVeloomClient } from "../services/VeloomClient.js";
-import { RightAgentWorkTab } from "./LazyAppViews.js";
 import { addReference } from "./AppTypes.js";
+import { RightAgentWorkTab } from "./LazyAppViews.js";
 import type { AppState } from "./UseAppState.js";
 
 export function AppRightPaneHost({ app }: { app: AppState }) {
@@ -41,6 +41,7 @@ export function AppRightPaneHost({ app }: { app: AppState }) {
       projectId={activeProjectId}
       projectRoot={activeProject?.path ?? null}
       projectName={activeProject?.name ?? null}
+      veloAgent={agentPage ? { agent, refreshSignal: loom.loom2RefreshSignal } : undefined}
       agentTab={
         agentPage && agent.selection
           ? {

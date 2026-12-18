@@ -1,0 +1,374 @@
+import type {
+  LiteArtifactView,
+  LiteCardView,
+  LiteCitation,
+  LiteEventProposal,
+  LiteTableView,
+} from "@veloom/shared/LoomLite";
+import { Calendar, Code2, Copy, FileSpreadsheet, FileText, GitBranch } from "lucide-react";
+import { useState } from "react";
+import { injectSrcDocCsp } from "../../../shared/src/HtmlPreviewCsp.js";
+import type { AgentController } from "../app/UseProactiveAgent.js";
+import { Button } from "../primitives/Button.js";
+import { Input } from "../primitives/Input.js";
+import { pushFloatingToast } from "./FloatingToast.js";
+import { MarkdownView } from "./MarkdownView.js";
+import common from "./ProactiveAgentView.module.css";
+import { RightAgentWorkEvidence } from "./RightAgentWorkEvidence.js";
+import insp from "./RightAgentWorkInspector.module.css";
+import cardStyles from "./VeloCards.module.css";
+import { formatEventSpan, tableToMarkdown } from "./VeloRichCards.js";
+
+const clockFmt = new Intl.DateTimeFormat("zh-CN", { hour: "2-digit", minute: "2-digit" });
+
+async function copyContent(text: string, okMsg: string) {
+  try {
+    await navigator.clipboard.writeText(text);
+    pushFloatingToast(okMsg, { tone: "success" });
+  } catch {
+    pushFloatingToast("复制失败，请手动选中复制", { tone: "error" });
+  }
+}
+
+export function TableInspector({
+  table,
+  agent,
+  card,
+  originals,
+  stale,
+}: {
+  table: LiteTableView;
+  agent: AgentController;
+  card?: LiteCardView;
+  originals: LiteCitation[];
+  stale: boolean;
+}) {
+  const [query, setQuery] = useState("");
+  const needle = query.trim().toLowerCase();
+  const rows = needle
+    ? table.rows.filter((row) =>
+        table.columns.some((col) =>
+          String(row[col.key] ?? "")
+            .toLowerCase()
+            .includes(needle)
+        )
+      )
+    : table.rows;
+
+  return (
+    <>
+      <div className={common.body}>
+        <div className={insp.objHead}>
+          <div className={insp.objTitleRow}>
+            <span className={`${cardStyles.icon} ${cardStyles.toneSheet}`}>
+              <FileSpreadsheet size={15} />
+            </span>
+            <h2 className={insp.objTitle}>{table.title}</h2>
+          </div>
+          <div className={insp.propRow}>
+            <span className={`${cardStyles.tag} ${cardStyles.tagSuccess}`}>
+              {table.columns.length} 列 × {table.totalRows ?? table.rows.length} 行
+            </span>
+            {table.sourceLabel && <span className={cardStyles.tag}>{table.sourceLabel}</span>}
+          </div>
+        </div>
+        <Input
+          aria-label="筛选表格内容"
+          placeholder="筛选表格内容…"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+        />
+        <div className={cardStyles.tableWrap}>
+          <table className={cardStyles.table}>
+            <thead>
+              <tr>
+                {table.columns.map((col) => (
+                  <th key={col.key} className={col.align === "right" ? cardStyles.cellRight : undefined}>
+                    {col.label}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((row, idx) => (
+                <tr key={idx}>
+                  {table.columns.map((col) => (
+                    <td key={col.key} className={col.align === "right" ? cardStyles.cellRight : undefined}>
+                      {String(row[col.key] ?? "")}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        {table.summary && <div className={common.meta}>{table.summary}</div>}
+        <RightAgentWorkEvidence agent={agent} card={card} originals={originals} stale={stale} />
+      </div>
+      <div className={insp.splitFoot}>
+        <div className={insp.splitBar}>
+          <div className={insp.footGroup}>
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => void copyContent(tableToMarkdown(table), "已复制 Markdown 表格")}
+            >
+              <Copy size={13} />
+              复制表格
+            </Button>
+          </div>
+        </div>
+      </div>
+    </>
+  );
+}
+
+export function EventInspector({
+  event,
+  agent,
+  card,
+  originals,
+  stale,
+}: {
+  event: LiteEventProposal;
+  agent: AgentController;
+  card?: LiteCardView;
+  originals: LiteCitation[];
+  stale: boolean;
+}) {
+  const [preferSuggested, setPreferSuggested] = useState(false);
+  const suggested = event.conflict?.suggestedSlot;
+
+  return (
+    <>
+      <div className={common.body}>
+        <div className={insp.objHead}>
+          <div className={insp.objTitleRow}>
+            <span className={`${cardStyles.icon} ${cardStyles.toneEvent}`}>
+              <Calendar size={15} />
+            </span>
+            <h2 className={insp.objTitle}>{event.title}</h2>
+          </div>
+          <div className={insp.propRow}>
+            {event.conflict ? (
+              <span className={`${cardStyles.tag} ${cardStyles.tagWarn}`}>
+                <span className={cardStyles.statusDot} />
+                {event.conflict.overlapMinutes
+                  ? `与 1 项日程重叠 ${event.conflict.overlapMinutes} 分钟`
+                  : "存在日程冲突"}
+              </span>
+            ) : (
+              <span className={`${cardStyles.tag} ${cardStyles.tagSuccess}`}>
+                <span className={cardStyles.statusDot} />
+                时段空闲
+              </span>
+            )}
+            {event.sourceLabel && <span className={cardStyles.tag}>{event.sourceLabel}</span>}
+          </div>
+        </div>
+
+        <div className={insp.calTimeline} role="group" aria-label="日程时段对照">
+          <div className={`${insp.calSlot}${event.conflict ? ` ${insp.calSlotConflict}` : ""}`}>
+            <span className={insp.calSlotTime}>
+              {clockFmt.format(event.startAt)}–{clockFmt.format(event.endAt)}
+            </span>
+            <div className={insp.calSlotMain}>
+              <strong>{event.title}</strong>
+              <small>
+                {[event.location, event.organizer ? `${event.organizer} 发起` : ""]
+                  .filter(Boolean)
+                  .join(" · ") || formatEventSpan(event.startAt, event.endAt)}
+              </small>
+            </div>
+            {!preferSuggested && <span className={`${cardStyles.tag} ${cardStyles.tagWarn}`}>原时段</span>}
+          </div>
+
+          {event.conflict && (
+            <div className={insp.calSlot}>
+              <span className={insp.calSlotTime}>
+                {clockFmt.format(event.conflict.startAt)}–{clockFmt.format(event.conflict.endAt)}
+              </span>
+              <div className={insp.calSlotMain}>
+                <strong>{event.conflict.title}</strong>
+                <small>已有日程</small>
+              </div>
+            </div>
+          )}
+
+          {suggested && (
+            <button
+              type="button"
+              className={`${insp.calSlot} ${insp.calSlotFree}`}
+              aria-pressed={preferSuggested}
+              onClick={() => setPreferSuggested((v) => !v)}
+            >
+              <span className={insp.calSlotTime}>
+                {clockFmt.format(suggested.startAt)}–{clockFmt.format(suggested.endAt)}
+              </span>
+              <div className={insp.calSlotMain}>
+                <strong>推荐改期时段</strong>
+                <small>{suggested.note || "点击选用该空闲时段"}</small>
+              </div>
+              <span className={`${cardStyles.tag} ${cardStyles.tagSuccess}`}>
+                {preferSuggested ? "已选" : "空闲"}
+              </span>
+            </button>
+          )}
+        </div>
+
+        <RightAgentWorkEvidence agent={agent} card={card} originals={originals} stale={stale} />
+      </div>
+      <div className={insp.splitFoot}>
+        <div className={insp.splitBar}>
+          <div className={insp.footGroup} />
+          <div className={insp.footGroup}>
+            {suggested && (
+              <Button
+                size="sm"
+                variant={preferSuggested ? "primary" : "secondary"}
+                onClick={() => {
+                  agent.setMode("chat");
+                  agent.edit(agent.chatKey, {
+                    text: `请帮我起草改期回复，把「${event.title}」改到 ${formatEventSpan(suggested.startAt, suggested.endAt)}`,
+                  });
+                  document.getElementById("agent-input")?.focus();
+                }}
+              >
+                提议改至 {clockFmt.format(suggested.startAt)}
+              </Button>
+            )}
+          </div>
+        </div>
+      </div>
+    </>
+  );
+}
+
+export function ArtifactInspector({
+  artifact,
+  agent,
+  card,
+  originals,
+  stale,
+  onOpenFile,
+}: {
+  artifact: LiteArtifactView;
+  agent: AgentController;
+  card?: LiteCardView;
+  originals: LiteCitation[];
+  stale: boolean;
+  onOpenFile?: (filePath: string) => void;
+}) {
+  const [htmlMode, setHtmlMode] = useState<"preview" | "code">("preview");
+  const isMap = artifact.kind === "mindmap";
+  const isHtml = artifact.kind === "html";
+  const Icon = isMap ? GitBranch : isHtml ? Code2 : FileText;
+  const iconTone = isMap ? cardStyles.toneMap : isHtml ? cardStyles.toneHtml : cardStyles.toneDoc;
+  const safeHtml = isHtml && artifact.content ? injectSrcDocCsp(artifact.content) : undefined;
+
+  return (
+    <>
+      <div className={common.body}>
+        <div className={insp.objHead}>
+          <div className={insp.objTitleRow}>
+            <span className={`${cardStyles.icon} ${iconTone}`}>
+              <Icon size={15} />
+            </span>
+            <h2 className={insp.objTitle}>{artifact.title}</h2>
+          </div>
+          <div className={insp.propRow}>
+            <span className={cardStyles.tag}>
+              {isMap ? "思维导图" : isHtml ? "HTML 交互视图" : "Markdown 文档"}
+            </span>
+            {isHtml && (
+              <span className={`${cardStyles.tag} ${cardStyles.tagSuccess}`}>
+                <span className={cardStyles.statusDot} />
+                CSP 沙箱隔离
+              </span>
+            )}
+            {artifact.meta && <span className={cardStyles.tag}>{artifact.meta}</span>}
+          </div>
+        </div>
+
+        {isHtml && artifact.content && (
+          <div className={insp.subSeg} role="tablist" aria-label="HTML 视图模式">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={htmlMode === "preview"}
+              className={insp.subSegBtn}
+              onClick={() => setHtmlMode("preview")}
+            >
+              <span>实时预览</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={htmlMode === "code"}
+              className={insp.subSegBtn}
+              onClick={() => setHtmlMode("code")}
+            >
+              <span>查看源码</span>
+            </button>
+          </div>
+        )}
+
+        {isHtml && safeHtml ? (
+          htmlMode === "preview" ? (
+            <iframe
+              title={artifact.title}
+              sandbox="allow-scripts"
+              srcDoc={safeHtml}
+              className={insp.sandboxFrame}
+            />
+          ) : (
+            <pre className={insp.codeBlock}>{artifact.content}</pre>
+          )
+        ) : isMap && artifact.branches?.length ? (
+          <div className={cardStyles.mapPreview}>
+            {artifact.branches.map((b, idx) => (
+              <div key={idx} className={cardStyles.mapBranch}>
+                <span>{b.title}</span>
+                {typeof b.count === "number" && <small>{b.count} 节点</small>}
+              </div>
+            ))}
+          </div>
+        ) : artifact.content ? (
+          <MarkdownView passive content={artifact.content} />
+        ) : (
+          artifact.summary && <div className={common.copy}>{artifact.summary}</div>
+        )}
+
+        <RightAgentWorkEvidence agent={agent} card={card} originals={originals} stale={stale} />
+      </div>
+      <div className={insp.splitFoot}>
+        <div className={insp.splitBar}>
+          <div className={insp.footGroup}>
+            {(artifact.content || artifact.summary) && (
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() =>
+                  void copyContent(
+                    artifact.content || artifact.summary || artifact.title,
+                    isHtml ? "已复制 HTML 源码" : "已复制内容"
+                  )
+                }
+              >
+                <Copy size={13} />
+                {isHtml ? "复制源码" : "复制内容"}
+              </Button>
+            )}
+          </div>
+          <div className={insp.footGroup}>
+            {artifact.filePath && onOpenFile && (
+              <Button size="sm" variant="secondary" onClick={() => onOpenFile(artifact.filePath!)}>
+                在工作台打开
+              </Button>
+            )}
+          </div>
+        </div>
+      </div>
+    </>
+  );
+}

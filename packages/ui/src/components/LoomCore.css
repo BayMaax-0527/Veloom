@@ -575,8 +575,8 @@
     max-height: 4.5em;
     overflow-y: auto;
   }
-  .lc input:where(:not([type="checkbox"], [class*="vl-"])),
-  .lc textarea {
+  .lc input:where(:not([type="checkbox"], [class*="vl-"], [data-vl-primitive])),
+  .lc textarea:where(:not([class*="vl-"], [data-vl-primitive])) {
     display: block;
     background: var(--vl-modal-control);
     width: 100%;
@@ -589,8 +589,8 @@
     font-weight: 400;
     font-size: var(--vl-text-sm);
   }
-  .lc input:where(:not([type="checkbox"], [class*="vl-"])):focus,
-  .lc textarea:focus {
+  .lc input:where(:not([type="checkbox"], [class*="vl-"], [data-vl-primitive])):focus,
+  .lc textarea:where(:not([class*="vl-"], [data-vl-primitive])):focus {
     border-color: var(--lc-blue);
   }
   .lc input[type="checkbox"] {

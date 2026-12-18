@@ -1,6 +1,6 @@
-import { publishProjectPathChange, useProjectPathChange } from "../app/ProjectPathChanges.js";
-import React, { useCallback, useEffect, useRef, useState } from "react";
 import { FileDiff } from "lucide-react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import { libraryTitle, safeCaption } from "../../../shared/src/LibraryAccess.js";
 import type {
   CanvasDraftRecord,
   FileEntry,
@@ -9,23 +9,24 @@ import type {
   PromptAttachment,
   SearchLocation,
 } from "../../../shared/src/Types.js";
-import type { DocumentAiStatus } from "./DocumentAiStatusCapsule.js";
+import { publishProjectPathChange, useProjectPathChange } from "../app/ProjectPathChanges.js";
+import type { AgentController } from "../app/UseProactiveAgent.js";
 import { flushAllAutoSaves } from "./AutoSaveRegistry.js";
-import { clearEditorDraft } from "./EditorDrafts.js";
 import { confirmAction } from "./ConfirmDialog.js";
-import { FloatingToastViewport, ToastScopeProvider, pushFloatingToast } from "./FloatingToast.js";
-import type { MarkdownEditorMode } from "./MarkdownEditor.js";
 import { matterCaption } from "./CoreOverview.js";
-import { libraryTitle, safeCaption } from "../../../shared/src/LibraryAccess.js";
+import type { DocumentAiStatus } from "./DocumentAiStatusCapsule.js";
+import { clearEditorDraft } from "./EditorDrafts.js";
+import { FloatingToastViewport, pushFloatingToast, ToastScopeProvider } from "./FloatingToast.js";
 import type { LoomCatalog, OpenLoomItem } from "./LoomCatalog.js";
+import type { MarkdownEditorMode } from "./MarkdownEditor.js";
 import { RightWorkbenchSendToAiPill } from "./RightWorkbenchSendToAiPill.js";
 import { RightWorkbenchTabBody } from "./RightWorkbenchTabBody.js";
 import { RightWorkbenchTabStrip } from "./RightWorkbenchTabStrip.js";
 import {
+  type ArtifactPreviewRequest,
   buildFileEntryFromPath,
   createBrowserTabItem,
   createGuideTab,
-  type ArtifactPreviewRequest,
   type RightTabItem,
   type WorkbenchTabs,
 } from "./RightWorkbenchTypes.js";
@@ -33,6 +34,7 @@ import {
 export type { ArtifactPreviewRequest, WorkbenchTabs } from "./RightWorkbenchTypes.js";
 
 interface RightWorkbenchPaneProps {
+  veloAgent?: { agent: AgentController; refreshSignal: number };
   agentTab?: { body: React.ReactNode };
   initialState?: WorkbenchTabs;
   onTabsChange: (state: WorkbenchTabs) => void;
@@ -74,6 +76,7 @@ interface RightWorkbenchPaneProps {
 }
 
 export function RightWorkbenchPane({
+  veloAgent,
   agentTab,
   initialState,
   onTabsChange,
@@ -140,6 +143,23 @@ export function RightWorkbenchPane({
   const registerActiveTabSendAction = useCallback((fn: (() => Promise<boolean> | boolean) | null) => {
     tabSendActionRef.current = fn;
   }, []);
+
+  const veloMode = Boolean(veloAgent);
+  const wasVeloModeRef = useRef(false);
+  useEffect(() => {
+    const enteredVelo = veloMode && !wasVeloModeRef.current;
+    wasVeloModeRef.current = veloMode;
+    if (!enteredVelo) return;
+    if (requestedFilePath || requestedWebUrl || requestedArtifact) return;
+    const existingGuide = tabsRef.current.find((t) => t.kind === "guide");
+    if (existingGuide) {
+      setActiveTabId(existingGuide.id);
+    } else {
+      const g = createGuideTab();
+      setTabs((prev) => [g, ...prev]);
+      setActiveTabId(g.id);
+    }
+  }, [veloMode, requestedFilePath, requestedWebUrl, requestedArtifact]);
 
   // Expanding an empty rightbar installs the default Start Page (Guide) automatically
   useEffect(() => {
@@ -578,6 +598,7 @@ export function RightWorkbenchPane({
       {/* 40px Shell Top-Chrome Dockkit Tab Strip */}
       {!agentTab && (
         <RightWorkbenchTabStrip
+          veloMode={veloMode}
           tabs={visibleTabs}
           activeTabId={activeTabId}
           visible={visible}
@@ -614,6 +635,7 @@ export function RightWorkbenchPane({
 
           {/* Tab Content Host (keepMounted for live browser, preview editors, catalog, and file tree) */}
           <RightWorkbenchTabBody
+            veloAgent={veloAgent}
             tabs={visibleTabs}
             activeTabId={activeTabId}
             visible={visible && !agentTab}

@@ -1,18 +1,21 @@
-import { useState, useMemo, useEffect, useLayoutEffect, useRef } from "react";
-import { ChevronRight, RefreshCw, Sparkles } from "lucide-react";
 import type { VeloAppearanceConfig, VeloAppearancePatch } from "@veloom/shared";
-import type { LiteCardView, LiteDomain, LiteTurn } from "@veloom/shared/LoomLite";
-import type { CoreState } from "@veloom/shared/LoomCoreTypes";
 import type { EnterKeyMode, ProjectRecord } from "@veloom/shared/CoreTypes";
-import type { AgentController } from "../app/UseProactiveAgent.js";
+import type { CoreProgress, CoreState } from "@veloom/shared/LoomCoreTypes";
+import type { LiteCardView, LiteDomain, LiteTurn } from "@veloom/shared/LoomLite";
+import { RefreshCw, Sparkles } from "lucide-react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { formatIpcError } from "../app/ErrorMessages.js";
-import { useVeloomClient } from "../services/VeloomClient.js";
-import { MarkdownView } from "./MarkdownView.js";
+import type { AgentController } from "../app/UseProactiveAgent.js";
 import { Button } from "../primitives/Button.js";
-import { VeloFace, VeloHeader, stamp } from "./VeloHeader.js";
-import { VeloComposer, attachFiles } from "./VeloComposer.js";
-import { openCard, products, VeloProducts, Risk } from "./VeloProducts.js";
+import { useVeloomClient } from "../services/VeloomClient.js";
+import { stageText } from "./CoreOverview.js";
+import { MarkdownView } from "./MarkdownView.js";
+import type { InstalledPluginEntry } from "./PluginsSidebar.js";
 import styles from "./ProactiveAgentView.module.css";
+import { VeloTurnCards } from "./VeloCards.js";
+import { attachFiles, VeloComposer } from "./VeloComposer.js";
+import { stamp, VeloFace, VeloHeader } from "./VeloHeader.js";
+import { VeloThinkingBubble } from "./VeloThinkingBubble.js";
 
 const EMPTY_STARTERS = [
   "整理今天工作区的重点进展",
@@ -34,92 +37,24 @@ export interface VeloProps {
   rightPaneOpen?: boolean;
   onToggleRightPane?: () => void;
   scopeRequest?: number;
+  installedPlugins?: readonly InstalledPluginEntry[];
+  onOpenPluginDetail?: (itemKey: string) => void;
   onSettings(tab?: "models" | "sources" | "manage" | "updates" | "records" | "plugins"): void;
   onRun(): Promise<void>;
   onRefresh(): Promise<unknown>;
 }
 
-function Objects({ cards, agent, turn }: { cards: LiteCardView[]; agent: AgentController; turn: LiteTurn }) {
-  const [card] = cards;
-  if (!card) return null;
-  if (cards.length > 1)
-    return (
-      <div className={styles.brief}>
-        {cards.map((c, i) => (
-          <button
-            key={c.id}
-            type="button"
-            aria-pressed={agent.card?.id === c.id}
-            className={styles.item}
-            onClick={() => openCard(agent, c)}
-          >
-            <span>{i + 1}.</span>
-            <span>
-              <b>{c.title}</b>
-              {c.dueLabel && <time>{c.dueLabel}</time>}
-              {c.preparedSummary && c.preparedSummary !== c.title && <small>{c.preparedSummary}</small>}
-              <Risk risk={c.facets.sensitive} />
-            </span>
-            <ChevronRight size={14} />
-          </button>
-        ))}
-        <button
-          type="button"
-          className={styles.link}
-          onClick={() => {
-            agent.focus();
-            agent.setBrief({ id: turn.id, cardIds: cards.map((c) => c.id) });
-            agent.setMode("chat");
-            document.getElementById("agent-input")?.focus();
-          }}
-        >
-          一起安排这 {cards.length} 项
-        </button>
-      </div>
-    );
-  const count = products(card).length;
-  const { advice, sensitive, chosenOptionId } = card.facets;
-  const current = card.state === "open";
-  const memory = !!card.facets.memoryInspect && !card.workId;
-  const title = memory ? "查看记忆与依据" : card.title;
-  const work = agent.view?.work.find((w) => w.id === card.workId);
-  const due = card.dueLabel || work?.dueLabel;
-  return (
-    <>
-      {count ? <VeloProducts agent={agent} card={card} /> : <Risk risk={sensitive || work?.sensitive} />}
-      <div className={styles.choice}>
-        <button
-          className={styles.link}
-          type="button"
-          onClick={() => openCard(agent, card, undefined, memory)}
-        >
-          {title}
-          {count > 2 && <small>查看全部 {count} 份</small>}
-          <ChevronRight size={13} />
-        </button>
-        {due && <time>{due}</time>}
-        {!current && !count && <small>{card.state === "superseded" ? "历史版本" : "已处理"}</small>}
-        {current &&
-          card.workId &&
-          advice?.options?.map((o) => (
-            <button
-              key={o.id}
-              type="button"
-              aria-pressed={chosenOptionId === o.id}
-              className={styles.decision}
-              disabled={!!agent.pending || o.id === chosenOptionId}
-              title="只更新方案，文件和回信需要另行确认"
-              onClick={() => void agent.run({ op: "choose", cardId: card.id, optionId: o.id })}
-            >
-              {o.title}
-            </button>
-          ))}
-      </div>
-    </>
-  );
-}
-
-function Timeline({ agent, turns }: { agent: AgentController; turns: LiteTurn[] }) {
+function Timeline({
+  agent,
+  turns,
+  appearance,
+  activityLabel,
+}: {
+  agent: AgentController;
+  turns: LiteTurn[];
+  appearance?: VeloAppearanceConfig;
+  activityLabel?: string;
+}) {
   const core = useVeloomClient().loom2.core;
   const host = useRef<HTMLDivElement>(null);
   const pinned = useRef(true);
@@ -135,14 +70,15 @@ function Timeline({ agent, turns }: { agent: AgentController; turns: LiteTurn[] 
     }
     return turns.map((turn) => ({ turn, cards: byTurn.get(turn.id) ?? [] }));
   }, [turns, view?.cards]);
+  const pendingChat = agent.pendingChat;
   useLayoutEffect(() => {
     const el = host.current;
-    if (!el || !turns.length) return;
+    if (!el || (!turns.length && !pendingChat)) return;
     if (older.current) {
       el.scrollTop = older.current.top + el.scrollHeight - older.current.height;
       older.current = undefined;
-    } else if (pinned.current) el.scrollTop = el.scrollHeight;
-  }, [turns]);
+    } else if (pinned.current || pendingChat) el.scrollTop = el.scrollHeight;
+  }, [turns, pendingChat]);
   useLayoutEffect(() => {
     const el = host.current;
     if (!el || !window.ResizeObserver) return;
@@ -233,10 +169,26 @@ function Timeline({ agent, turns }: { agent: AgentController; turns: LiteTurn[] 
                     <MarkdownView passive content={turn.text} />
                   </div>
                 ))}
-              <Objects cards={cards} agent={agent} turn={turn} />
+              <VeloTurnCards cards={cards} agent={agent} turn={turn} />
             </article>
           );
         })}
+
+        {pendingChat && (
+          <>
+            <article className={styles.user} data-optimistic="true">
+              {(!turns.length ||
+                pendingChat.createdAt - turns[turns.length - 1]!.createdAt >= 15 * 60000) && (
+                <time className={styles.stamp}>{stamp(pendingChat.createdAt)}</time>
+              )}
+              {pendingChat.domain === "personal" && <small className={styles.meta}>个人</small>}
+              <div className={styles.bubble}>{pendingChat.text}</div>
+            </article>
+            <article className={styles.turn}>
+              <VeloThinkingBubble appearance={appearance} activityLabel={activityLabel} />
+            </article>
+          </>
+        )}
       </div>
     </div>
   );
@@ -283,9 +235,14 @@ export function ProactiveAgentView(props: VeloProps) {
   const client = useVeloomClient();
   const { view } = agent;
   const [drop, setDrop] = useState(false);
-  const [live, setLive] = useState(false);
+  const [liveReport, setLiveReport] = useState<CoreProgress>();
   const [changing, setChanging] = useState(false);
-  useEffect(() => client.loom2.onProgress((report) => setLive(report.status === "running")), [client]);
+  useEffect(
+    () =>
+      client.loom2.onProgress((report) => setLiveReport(report.status === "running" ? report : undefined)),
+    [client]
+  );
+  const live = Boolean(liveReport);
   const busy = live || running || snapshot?.progress?.status === "running";
   const enabled = snapshot?.options.enabled;
   const returning = !!(
@@ -365,7 +322,13 @@ export function ProactiveAgentView(props: VeloProps) {
         document.getElementById("agent-input")?.focus();
       }}
     >
-      <VeloHeader {...props} busy={busy} changing={changing} run={update} empty={!view?.turns.length} />
+      <VeloHeader
+        {...props}
+        busy={busy}
+        changing={changing}
+        run={update}
+        empty={!view?.turns.length && !agent.pendingChat}
+      />
       {issue && (
         <div role="alert" className={styles.alert}>
           <span>{issue}</span>
@@ -386,8 +349,19 @@ export function ProactiveAgentView(props: VeloProps) {
         <div role="status" className={styles.empty}>
           {agent.error ? "暂时无法查看对话" : "正在读取…"}
         </div>
-      ) : view.turns.length ? (
-        <Timeline agent={agent} turns={view.turns} />
+      ) : view.turns.length || agent.pendingChat ? (
+        <Timeline
+          agent={agent}
+          turns={view.turns}
+          appearance={veloAppearance}
+          activityLabel={
+            liveReport
+              ? stageText[liveReport.stage]
+              : agent.selection || agent.brief
+                ? "结合当前事项思考"
+                : undefined
+          }
+        />
       ) : (
         <div className={styles.empty}>
           <VeloFace {...props} empty busy={busy} />
@@ -409,7 +383,7 @@ export function ProactiveAgentView(props: VeloProps) {
             </Button>
           )}
           {snapshot && enabled && !busy && (
-            <div className={styles.starters} aria-label="快捷指令示例">
+            <div className={styles.starters} role="group" aria-label="快捷指令示例">
               {EMPTY_STARTERS.map((prompt) => (
                 <button
                   key={prompt}
