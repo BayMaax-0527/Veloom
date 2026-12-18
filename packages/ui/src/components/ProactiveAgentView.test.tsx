@@ -901,4 +901,29 @@ describe("私有动态与工作右栏", () => {
     expect(box.className).not.toMatch(/dragActive/);
     expect(await screen.findByText("demo-brief.pdf")).toBeTruthy();
   });
+
+  it("自定义伙伴名称实时同步到顶栏状态胶囊、输入框提示与视野标题", async () => {
+    const onUpdateVeloAppearance = vi.fn();
+    const { rerender } = setup(current, { onUpdateVeloAppearance });
+    const face = await screen.findByRole("button", { name: "自定义 Loomi 形象" });
+    fireEvent.click(face);
+    const picker = within(screen.getByRole("dialog", { name: "Loomi 形象" }));
+    fireEvent.click(picker.getByRole("button", { name: "修改伙伴名称，当前为 Loomi" }));
+    const input = picker.getByRole("textbox", { name: "修改伙伴名称" });
+    fireEvent.change(input, { target: { value: "BayMax" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(onUpdateVeloAppearance).toHaveBeenLastCalledWith({ name: "BayMax" });
+    rerender(
+      <Host
+        onUpdateVeloAppearance={onUpdateVeloAppearance}
+        veloAppearance={{ species: "miu", palette: "sky", mouth: "smile", iconStyle: "eyes", name: "BayMax" }}
+      />
+    );
+    expect(screen.getByRole("button", { name: "自定义 BayMax 形象" }).textContent).toContain("BayMax");
+    expect(screen.getByLabelText("给 BayMax 发消息").getAttribute("placeholder")).toBe(
+      "给 BayMax 发消息或直接语音吩咐…"
+    );
+    fireEvent.click(screen.getByRole("button", { name: /视野/ }));
+    expect(screen.getByRole("dialog", { name: "BayMax 视野" })).toBeTruthy();
+  });
 });

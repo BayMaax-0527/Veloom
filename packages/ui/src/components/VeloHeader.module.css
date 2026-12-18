@@ -1,19 +1,22 @@
 @layer tokens, base, vendor, components, themes, overrides;
 @layer components {
+  /* 40px (--vl-titlebar-height) borderless overlay bar aligned with regular chat chrome;
+     creature floats directly over scrolling messages with no backing box. */
   .bar {
-    position: relative;
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    height: var(--vl-titlebar-height);
     display: flex;
     justify-content: center;
     align-items: flex-start;
-    padding-top: 10px;
-    min-height: 92px;
-    flex: none;
+    padding-top: 4px;
+    overflow: visible;
+    background: transparent;
     -webkit-app-region: drag;
     user-select: none;
     z-index: var(--vl-z-raised);
-  }
-  .bar[data-empty] {
-    min-height: var(--vl-titlebar-height);
   }
   .face,
   .status,
@@ -27,33 +30,50 @@
     -webkit-app-region: no-drag;
   }
   .face {
+    background: transparent;
+    border: 0;
+    padding: 0;
     color: var(--vl-ink);
     flex-direction: column;
     gap: 0;
     border-radius: var(--vl-radius-pill);
+    corner-shape: round;
   }
   .status {
+    position: relative;
+    z-index: var(--vl-z-base);
     gap: 6px;
-    margin-top: -4px;
+    margin-top: -8px;
     height: 24px;
+    max-width: 180px;
     padding: 0 10px;
     border-radius: var(--vl-radius-pill);
+    corner-shape: round;
     background: var(--vl-bg);
     box-shadow:
       0 0 0 var(--vl-border-width) var(--vl-border-l2),
-      0 1px 2px var(--vl-shadow-panel-a);
+      0 2px 6px var(--vl-shadow-panel-a);
     font-size: var(--vl-text-xs);
     font-weight: var(--vl-weight-medium);
     color: var(--vl-ink);
     transition: background-color var(--vl-duration-fast) ease;
   }
+  .statusLabel {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
   .status > svg {
+    flex-shrink: 0;
     color: var(--vl-muted);
   }
   .dot {
+    flex-shrink: 0;
     height: 6px;
     width: 6px;
     border-radius: 50%;
+    corner-shape: round;
     background: var(--vl-muted);
   }
   .dot[data-active] {
@@ -97,6 +117,7 @@
     width: 6px;
     height: 6px;
     border-radius: 50%;
+    corner-shape: round;
     background: var(--vl-accent);
     box-shadow: 0 0 0 1.5px var(--vl-bg);
     pointer-events: none;

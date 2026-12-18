@@ -14,12 +14,13 @@ import {
   X,
 } from "lucide-react";
 import type { CoreState } from "../../../shared/src/LoomCoreTypes.js";
-import type {
-  AppPreferences,
-  AppPreferencesPatch,
-  ProjectRecord,
-  ProviderInfo,
-  ThemePreference,
+import {
+  getVeloDisplayName,
+  type AppPreferences,
+  type AppPreferencesPatch,
+  type ProjectRecord,
+  type ProviderInfo,
+  type ThemePreference,
 } from "../../../shared/src/Types.js";
 import {
   SETTINGS_SEARCH_INDEX,
@@ -118,6 +119,7 @@ export function SettingsModal({
 }: SettingsModalProps) {
   const optionsRef = useRef<HTMLDivElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
+  const veloName = getVeloDisplayName(preferences.veloAppearance);
   const [searchQuery, setSearchQuery] = useState("");
 
   useLayoutEffect(() => {
@@ -237,6 +239,7 @@ export function SettingsModal({
                   <div className="vl-settings-nav-group-label">{group.label}</div>
                   {group.items.map(({ id, label, Icon }) => {
                     const active = !trimmedQuery && section === id;
+                    const navLabel = id === "velo" ? veloName : label;
                     return (
                       <button
                         key={id}
@@ -252,9 +255,9 @@ export function SettingsModal({
                             <Icon size={15} />
                           ) : null}
                         </span>
-                        <span className="vl-settings-nav-label">{label}</span>
+                        <span className="vl-settings-nav-label">{navLabel}</span>
                         {id === "velo" && loomState?.options.enabled && (
-                          <span className="vl-settings-nav-dot" aria-label="Loomi 运行中" />
+                          <span className="vl-settings-nav-dot" aria-label={`${veloName} 运行中`} />
                         )}
                       </button>
                     );

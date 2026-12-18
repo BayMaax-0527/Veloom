@@ -1,3 +1,4 @@
+import { getVeloDisplayName } from "@veloom/shared";
 import {
   ArrowUp,
   Check,
@@ -27,7 +28,7 @@ type Drafts = ReturnType<typeof useVeloDrafts> &
 type Conversation = Drafts &
   Partial<Pick<AgentController, "card" | "work" | "setBrief" | "create" | "setFilter">> &
   Pick<AgentController, "run">;
-type ComposerProps = Pick<VeloProps, "enterKeyMode" | "defaultDomain" | "project"> & {
+type ComposerProps = Pick<VeloProps, "enterKeyMode" | "defaultDomain" | "project" | "veloAppearance"> & {
   agent: Conversation;
   enabled: boolean;
   readsRecords?: boolean;
@@ -72,6 +73,7 @@ export function VeloComposer({
   defaultDomain,
   enterKeyMode,
   project,
+  veloAppearance,
   onSpeechActiveChange,
   cancelSpeechRef,
   onPickingFilesChange,
@@ -308,6 +310,7 @@ export function VeloComposer({
       setSaving(false);
     }
   }
+  const veloName = getVeloDisplayName(veloAppearance);
   const placeholder = record
     ? "记在本机，可粘贴截图或拖入文件…"
     : todo
@@ -320,7 +323,7 @@ export function VeloComposer({
             ? "继续问这件事…"
             : unavailable
               ? "搜索本机记忆…"
-              : "给 Loomi 发消息或直接语音吩咐…";
+              : `给 ${veloName} 发消息或直接语音吩咐…`;
   const scope = domain === "personal" ? "个人" : "工作";
   return (
     <footer className={styles.wrap}>
@@ -356,7 +359,7 @@ export function VeloComposer({
         {!submittingChat && (paths.length > 0 || (record && images.length > 0)) && (
           <div className={styles.files}>
             {chat && (
-              <button type="button" disabled={busy} onClick={onScope} title="查看 Loomi 读取范围">
+              <button type="button" disabled={busy} onClick={onScope} title={`查看 ${veloName} 读取范围`}>
                 {!readsRecords
                   ? "未开启记录读取，查看授权"
                   : receipt
@@ -470,7 +473,7 @@ export function VeloComposer({
           )}
           <textarea
             id="agent-input"
-            aria-label={chat ? "给 Loomi 发消息" : todo ? "记录待办" : "记一条"}
+            aria-label={chat ? `给 ${veloName} 发消息` : todo ? "记录待办" : "记一条"}
             placeholder={placeholder}
             ref={area}
             rows={1}
@@ -545,7 +548,7 @@ export function VeloComposer({
                   type="button"
                   disabled={blocked}
                   className={styles.send}
-                  aria-label={chat ? "发送给 Loomi" : todo ? "保存待办" : "保存记录"}
+                  aria-label={chat ? `发送给 ${veloName}` : todo ? "保存待办" : "保存记录"}
                   onClick={() => void send()}
                 >
                   {chat ? <ArrowUp size={16} strokeWidth={2.2} /> : <Check size={16} strokeWidth={2.2} />}

@@ -1,5 +1,14 @@
-import type { KeyboardEvent } from "react";
-import { normalizeVeloAppearance, type VeloAppearanceConfig, type VeloAppearancePatch } from "@veloom/shared";
+import { PencilLine } from "lucide-react";
+import { type KeyboardEvent, useEffect, useRef, useState } from "react";
+import {
+  DEFAULT_VELO_NAME,
+  getVeloDisplayName,
+  MAX_VELO_NAME_LENGTH,
+  normalizeVeloAppearance,
+  normalizeVeloName,
+  type VeloAppearanceConfig,
+  type VeloAppearancePatch,
+} from "@veloom/shared";
 import { VeloAvatar, VeloSwatch } from "./VeloAvatar.js";
 import {
   VELO_ICON_STYLE_CATALOG,
@@ -31,13 +40,126 @@ function navigate(event: KeyboardEvent<HTMLDivElement>, columns = 1) {
 
 export function VeloAppearancePicker({ value, onChange }: VeloAppearancePickerProps) {
   const appearance = normalizeVeloAppearance(value);
+  const displayName = getVeloDisplayName(appearance);
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(displayName);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const draftRef = useRef(draft);
+  const editingRef = useRef(editing);
+  const cancelledRef = useRef(false);
+  const committedRef = useRef(false);
+  const displayNameRef = useRef(displayName);
+  const onChangeRef = useRef(onChange);
+
+  draftRef.current = draft;
+  editingRef.current = editing;
+  displayNameRef.current = displayName;
+  onChangeRef.current = onChange;
+
+  useEffect(() => {
+    if (!editing) setDraft(displayName);
+  }, [displayName, editing]);
+
+  useEffect(() => {
+    if (!editing) return;
+    const input = inputRef.current;
+    if (!input) return;
+    input.focus();
+    input.select();
+    const onNativeKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.key !== "Escape" || event.isComposing) return;
+      event.preventDefault();
+      event.stopPropagation();
+      cancelledRef.current = true;
+      editingRef.current = false;
+      setEditing(false);
+      setDraft(displayNameRef.current);
+    };
+    input.addEventListener("keydown", onNativeKeyDown);
+    return () => input.removeEventListener("keydown", onNativeKeyDown);
+  }, [editing]);
+
+  // Flush any in-progress rename when the popover closes via outside pointerdown before input blur fires.
+  useEffect(
+    () => () => {
+      if (!editingRef.current || committedRef.current || cancelledRef.current) return;
+      committedRef.current = true;
+      editingRef.current = false;
+      const nextNormalized = normalizeVeloName(draftRef.current);
+      const nextDisplay = nextNormalized ?? DEFAULT_VELO_NAME;
+      if (nextDisplay !== displayNameRef.current) {
+        void onChangeRef.current({ name: nextNormalized ?? "" });
+      }
+    },
+    []
+  );
+
+  function startEdit() {
+    cancelledRef.current = false;
+    committedRef.current = false;
+    draftRef.current = displayName;
+    setDraft(displayName);
+    setEditing(true);
+  }
+
+  function commitEdit() {
+    if (!editingRef.current || committedRef.current || cancelledRef.current) return;
+    committedRef.current = true;
+    editingRef.current = false;
+    const nextNormalized = normalizeVeloName(draftRef.current);
+    const nextDisplay = nextNormalized ?? DEFAULT_VELO_NAME;
+    setEditing(false);
+    setDraft(nextDisplay);
+    if (nextDisplay !== displayNameRef.current) {
+      void onChangeRef.current({ name: nextNormalized ?? "" });
+    }
+  }
+
   const index = VELO_ICON_STYLE_CATALOG.findIndex((style) => style.id === appearance.iconStyle);
   const current = VELO_ICON_STYLE_CATALOG[index];
   const next = VELO_ICON_STYLE_CATALOG[(index + 1) % VELO_ICON_STYLE_CATALOG.length];
   return (
     <div className={styles.picker}>
       <div className={styles.header}>
-        <strong>Loomi 形象</strong>
+        <div className={styles.nameControl}>
+          {editing ? (
+            <div className={styles.nameField}>
+              <input
+                ref={inputRef}
+                type="text"
+                className={styles.nameInput}
+                value={draft}
+                placeholder={DEFAULT_VELO_NAME}
+                maxLength={MAX_VELO_NAME_LENGTH}
+                aria-label="修改伙伴名称"
+                onChange={(event) => {
+                  draftRef.current = event.target.value;
+                  setDraft(event.target.value);
+                }}
+                onBlur={commitEdit}
+                onKeyDown={(event) => {
+                  if (event.nativeEvent.isComposing) return;
+                  if (event.key === "Enter") {
+                    event.preventDefault();
+                    commitEdit();
+                  }
+                }}
+              />
+              <PencilLine size={12} className={styles.nameEditIcon} aria-hidden="true" />
+            </div>
+          ) : (
+            <button
+              type="button"
+              className={styles.namePill}
+              aria-label={`修改伙伴名称，当前为 ${displayName}`}
+              title="点击修改名称"
+              onClick={startEdit}
+            >
+              <span className={styles.nameText}>{displayName}</span>
+              <PencilLine size={12} className={styles.nameEditIcon} aria-hidden="true" />
+            </button>
+          )}
+        </div>
         <button
           className={styles.preview}
           type="button"
@@ -52,7 +174,7 @@ export function VeloAppearancePicker({ value, onChange }: VeloAppearancePickerPr
       <div
         className={styles.species}
         role="radiogroup"
-        aria-label="选择 Loomi 伙伴生物"
+        aria-label={`选择 ${displayName} 伙伴生物`}
         onKeyDown={(event) => navigate(event, 4)}
       >
         {VELO_SPECIES_CATALOG.map((item) => (
@@ -77,7 +199,12 @@ export function VeloAppearancePicker({ value, onChange }: VeloAppearancePickerPr
         ))}
       </div>
       <div className={styles.controls}>
-        <div className={styles.swatches} role="radiogroup" aria-label="选择 Loomi 色系" onKeyDown={navigate}>
+        <div
+          className={styles.swatches}
+          role="radiogroup"
+          aria-label={`选择 ${displayName} 色系`}
+          onKeyDown={navigate}
+        >
           {VELO_PALETTE_CATALOG.map((item) => (
             <button
               key={item.id}

@@ -1,3 +1,4 @@
+import { getVeloDisplayName } from "@veloom/shared";
 import { ChevronDown, PanelRight } from "lucide-react";
 import { Popover } from "../primitives/Popover.js";
 import type { VeloProps } from "./ProactiveAgentView.js";
@@ -37,16 +38,22 @@ export function VeloFace({
   const paused = snapshot?.background?.pausedUntil;
   const enabled = snapshot?.options.enabled;
   const unread = agent.view?.turns.some((turn) => turn.unread);
+  const veloName = getVeloDisplayName(veloAppearance);
   const state = busy || agent.pending === "chat" ? "thinking" : unread ? "alert" : "idle";
   const status =
-    state === "thinking" ? "正在处理" : paused ? "已暂停" : enabled === false ? "未启用" : "Loomi";
+    state === "thinking" ? "正在处理" : paused ? "已暂停" : enabled === false ? "未启用" : veloName;
   const face = (
     <>
-      <VeloAvatar appearance={veloAppearance} state={state} size={empty ? 108 : 60} />
+      <VeloAvatar
+        appearance={veloAppearance}
+        state={state}
+        size={empty ? 108 : 60}
+        showShadow={Boolean(empty)}
+      />
       {!empty && (
         <span className={styles.status}>
           <span className={styles.dot} data-active={(enabled && !paused) || undefined} />
-          {status}
+          <span className={styles.statusLabel}>{status}</span>
           {onUpdateVeloAppearance && <ChevronDown size={12} />}
         </span>
       )}
@@ -56,7 +63,7 @@ export function VeloFace({
   return (
     <Popover
       align="center"
-      ariaLabel="Loomi 形象"
+      ariaLabel={`${veloName} 形象`}
       panelClassName={empty ? styles.profile + " " + styles.center : styles.profile}
       trigger={({ toggle, open: _, ...props }) => (
         <button
@@ -64,7 +71,7 @@ export function VeloFace({
           {...props}
           onClick={toggle}
           className={styles.face}
-          aria-label="自定义 Loomi 形象"
+          aria-label={`自定义 ${veloName} 形象`}
           aria-description={empty ? undefined : status}
         >
           {face}
@@ -95,6 +102,7 @@ export function VeloHeader({
   empty,
 }: VeloProps & { busy: boolean; changing: boolean; run: (op?: "pause" | "resume") => void; empty: boolean }) {
   const matterCount = collectVeloMatters(agent.view).length;
+  const veloName = getVeloDisplayName(veloAppearance);
   return (
     <header className={styles.bar} data-empty={empty || undefined}>
       {!empty && (
@@ -119,6 +127,7 @@ export function VeloHeader({
           onSettings={onSettings}
           request={scopeRequest}
           buttonClassName={styles.tool}
+          veloName={veloName}
         />
 
         {onToggleRightPane && !rightPaneOpen && (

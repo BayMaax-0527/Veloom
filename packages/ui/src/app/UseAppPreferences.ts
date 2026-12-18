@@ -1,5 +1,10 @@
 import { useCallback, useEffect, useState } from "react";
-import type { AppPreferences, AppPreferencesPatch, ThemePreference } from "../../../shared/src/Types.js";
+import {
+  normalizeVeloAppearance,
+  type AppPreferences,
+  type AppPreferencesPatch,
+  type ThemePreference,
+} from "../../../shared/src/Types.js";
 import { useVeloomClient } from "../services/VeloomClient.js";
 import { DEFAULT_PREFERENCES } from "./AppTypes.js";
 
@@ -80,6 +85,16 @@ export function useAppPreferences(params: { onTogglePalette: () => void; onToggl
 
   const handleUpdatePreferences = useCallback(
     async (patch: AppPreferencesPatch) => {
+      if (patch.veloAppearance) {
+        const appearancePatch = patch.veloAppearance;
+        setPreferences((prev) => ({
+          ...prev,
+          veloAppearance: normalizeVeloAppearance(
+            appearancePatch,
+            normalizeVeloAppearance(prev.veloAppearance)
+          ),
+        }));
+      }
       const saved = await veloom.settings.setPreferences(patch);
       setPreferences(saved);
       return saved;

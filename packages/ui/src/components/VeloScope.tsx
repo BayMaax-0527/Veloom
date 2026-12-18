@@ -115,6 +115,7 @@ type ScopeProps = {
   request?: number;
   buttonClassName: string;
   labelClassName?: string;
+  veloName?: string;
 };
 
 type Change = {
@@ -240,6 +241,7 @@ export function VeloScope({
   onSettings,
   request,
   buttonClassName,
+  veloName = "Loomi",
 }: ScopeProps) {
   const [open, setOpen] = useState(false);
   const [addingOpen, setAddingOpen] = useState(false);
@@ -358,7 +360,7 @@ export function VeloScope({
       open={open}
       onOpenChange={setOpen}
       align="end"
-      ariaLabel="Loomi 视野"
+      ariaLabel={`${veloName} 视野`}
       panelClassName={styles.panel}
       trigger={({ toggle, open: visible, ...aria }) => (
         <button
@@ -377,7 +379,7 @@ export function VeloScope({
     >
       <div className={styles.head}>
         <div className={styles.titleWrap}>
-          <h3>Loomi 视野</h3>
+          <h3>{veloName} 视野</h3>
           {options && (
             <span className={styles.statusBadge}>
               <span
@@ -416,7 +418,7 @@ export function VeloScope({
           )}
           <Switch
             size="sm"
-            aria-label="启用 Loomi"
+            aria-label={`启用 ${veloName}`}
             checked={enabled}
             disabled={!options || locked || busy}
             onCheckedChange={(next) => {
