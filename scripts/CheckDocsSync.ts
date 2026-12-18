@@ -60,7 +60,7 @@ export function checkDocsSync(repoRoot: string): DocsSyncReport {
   const violations: DocsSyncViolation[] = [];
   const docRelPaths: string[] = [];
 
-  for (const topDoc of ["AGENTS.md", "README.md"]) {
+  for (const topDoc of ["AGENTS.md", "README.md", "README_EN.md"]) {
     if (existsSync(join(repoRoot, topDoc))) docRelPaths.push(topDoc);
   }
   const docsDir = join(repoRoot, "docs");
