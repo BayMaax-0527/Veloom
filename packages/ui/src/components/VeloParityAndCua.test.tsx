@@ -418,4 +418,62 @@ describe("Loomi Phase 1 互通与 Phase 2 Computer Use UI", () => {
     fireEvent.click(screen.getByRole("button", { name: /卸载离线包/ }));
     expect(onUninstall).toHaveBeenCalledTimes(1);
   });
+
+  it("VeloModelChoice 多引擎与多模型使用与常规对话一致的二级联选浮层，支持搜索与去重前缀", async () => {
+    const manyModels = [
+      { providerId: "antigravity", modelId: "gemini-4-neon", label: "Antigravity · gemini-4-neon" },
+      { providerId: "antigravity", modelId: "claude-opus-5-5", label: "Antigravity · claude-opus-5-5" },
+      {
+        providerId: "opencode",
+        modelId: "opencode/deepseek-v4.1-flash",
+        label: "OpenCode · opencode/deepseek-v4.1-flash",
+      },
+      {
+        providerId: "opencode",
+        modelId: "opencode/claude-sonnet-5",
+        label: "OpenCode · opencode/claude-sonnet-5",
+      },
+      {
+        providerId: "opencode",
+        modelId: "opencode/amazon-ergo-1.0",
+        label: "OpenCode · opencode/amazon-ergo-1.0",
+      },
+      { providerId: "api:deepseek", modelId: "deepseek-flash", label: "DeepSeek · deepseek-flash" },
+    ];
+    const lite = vi.fn(async () => ({
+      ...baseView,
+      models: manyModels,
+    }));
+    restore = installMockVeloomClient({
+      loom2: { core: { lite } },
+    }).restore;
+
+    render(<TestHost defaultModelId="deepseek-flash" />);
+    const trigger = await screen.findByRole("button", { name: /选择前台模型/ });
+    fireEvent.click(trigger);
+
+    // Root popover only renders compact rows (供应商 / 模型), never 30 flat models!
+    expect(screen.getByRole("menuitem", { name: /^供应商/ })).toBeTruthy();
+    expect(screen.getByRole("menuitem", { name: /^模型/ })).toBeTruthy();
+    expect(screen.queryByRole("menuitemradio", { name: "deepseek-v4.1-flash" })).toBeNull();
+
+    // Opening 供应商 flyout groups ACP CLI and Direct API cleanly
+    fireEvent.click(screen.getByRole("menuitem", { name: /^供应商/ }));
+    expect(await screen.findByText("本地 CLI (ACP)")).toBeTruthy();
+    expect(screen.getByText("直连模型 API")).toBeTruthy();
+    const openCodeOpt = screen.getByText("OpenCode").closest('[role="menuitemradio"]');
+    expect(openCodeOpt).toBeTruthy();
+    fireEvent.click(openCodeOpt!);
+
+    // Selecting OpenCode switches the provider and displays its cleaned first model name
+    expect(screen.getByRole("menuitem", { name: /^模型/ }).textContent).toContain("deepseek-v4.1-flash");
+
+    // Opening 模型 flyout under OpenCode strips redundant "opencode/" prefix and lets user pick another model
+    fireEvent.click(screen.getByRole("menuitem", { name: /^模型/ }));
+    const optionText = await screen.findByText("claude-sonnet-5");
+    const optionBtn = optionText.closest('[role="menuitemradio"]');
+    expect(optionBtn).toBeTruthy();
+    fireEvent.click(optionBtn!);
+    expect(trigger.getAttribute("aria-label")).toContain("OpenCode · opencode/claude-sonnet-5");
+  });
 });
