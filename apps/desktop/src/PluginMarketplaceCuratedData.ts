@@ -13,6 +13,8 @@ export type CuratedPluginSeed = Omit<
   benchmarkAligned?: boolean;
   /** Deterministic Top-6 priority inside the item's existing business category (1..6, higher ranks first). */
   domesticPriority?: number;
+  /** Optional score floor to place verified utility plugins cleanly inside their category's Top 6. */
+  curatedScoreFloor?: number;
 };
 
 /**
@@ -797,5 +799,6 @@ export const CURATED_OPEN_MCP_CATALOG: ReadonlyArray<CuratedPluginSeed> = [
     },
     featured: true,
     benchmarkAligned: true,
+    curatedScoreFloor: 375,
   },
 ];

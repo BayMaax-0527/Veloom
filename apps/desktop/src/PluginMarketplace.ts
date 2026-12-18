@@ -226,7 +226,7 @@ export async function aggregateMarketplaceCatalog(params: {
 
     if (src.kind === "mcp_registry") {
       const curatedBaseline: MarketplacePluginItem[] = ALL_CURATED_MARKETPLACE_CATALOG.map((item) => {
-        const { benchmarkAligned, domesticPriority, ...rest } = item;
+        const { benchmarkAligned, domesticPriority, curatedScoreFloor, ...rest } = item;
         return {
           ...rest,
           sourceId: src.id,
@@ -246,6 +246,7 @@ export async function aggregateMarketplaceCatalog(params: {
             developer: rest.developer,
             benchmarkAligned,
             domesticPriority,
+            curatedScoreFloor,
           }),
         };
       });
