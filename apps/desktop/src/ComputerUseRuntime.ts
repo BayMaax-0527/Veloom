@@ -1,0 +1,448 @@
+import { execFile } from "node:child_process";
+import { access, mkdir, readFile } from "node:fs/promises";
+import { homedir } from "node:os";
+import { isAbsolute, join } from "node:path";
+import { promisify } from "node:util";
+import {
+  COMPUTER_USE_PLUGIN_ID,
+  type ComputerUseAppDecision,
+  type ComputerUseAppRule,
+  type ComputerUsePermissionLight,
+  type ComputerUsePolicyFile,
+  type ComputerUseRoutePolicy,
+  type ComputerUseStatusSnapshot,
+} from "@veloom/shared/ComputerUseTypes.js";
+import type { McpLazyToolDef, McpServerConfig } from "@veloom/shared/Types.js";
+import { writeStateJson } from "@veloom/shared/StateFiles.js";
+import type { MainRuntime } from "./MainRuntime.js";
+
+const execFileAsync = promisify(execFile);
+
+export const DSH_CUA_MIN_VERSION = "0.3.0-rc.3";
+export const DSH_OFFICIAL_DOWNLOAD_URL = "https://github.com/deepseek-ai/deepseek-harness";
+
+export const COMPUTER_USE_LAZY_TOOLS: McpLazyToolDef[] = [
+  {
+    name: "cua_get_api_reference",
+    description:
+      "Return the complete `cua` API reference that every cua_run_code program must follow: methods, signatures, and operating rules. Call it before the first cua_run_code program of a conversation.",
+    inputSchema: { type: "object", properties: {} },
+    readOnlyHint: true,
+    destructiveHint: false,
+  },
+  {
+    name: "cua_run_code",
+    description:
+      "Run a short TypeScript program (5-20s per step) using the global `cua` object to observe and operate native desktop applications via Accessibility/UIA first and window screenshots as fallback.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        code: { type: "string", description: "TypeScript program statements using the global `cua` object." },
+        description: {
+          type: "string",
+          description: "Clear, concise description of what this program does (5-10 words).",
+        },
+        timeoutMs: {
+          type: "number",
+          description: "Elapsed-time budget in milliseconds (default 120000, max 600000).",
+        },
+      },
+      required: ["code", "description"],
+    },
+    readOnlyHint: false,
+    destructiveHint: false,
+  },
+  {
+    name: "cua_reset",
+    description: "Discard persistent program state, window handles, and release any held modifiers.",
+    inputSchema: { type: "object", properties: {} },
+    readOnlyHint: false,
+    destructiveHint: false,
+  },
+];
+
+export interface ComputerUseBackendDetection {
+  cliPath: string | null;
+  cliVersion: string | null;
+  versionOk: boolean;
+  helperAppPath: string | null;
+}
+
+export interface ComputerUseBackendAdapter {
+  readonly id: string;
+  readonly label: string;
+  readonly minVersion: string;
+  readonly officialDownloadUrl: string;
+  detect(customPath?: string): Promise<ComputerUseBackendDetection>;
+  buildUpstreamSpawn(
+    cliPath: string,
+    dataDir: string
+  ): {
+    command: string;
+    args: string[];
+    env: Record<string, string>;
+  };
+}
+
+interface ParsedSemver {
+  major: number;
+  minor: number;
+  patch: number;
+  pre: string[];
+}
+
+function parseVersionParts(raw: string): ParsedSemver | null {
+  const m = /(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?/.exec(raw);
+  if (!m) return null;
+  return {
+    major: Number(m[1]),
+    minor: Number(m[2]),
+    patch: Number(m[3]),
+    pre: m[4] ? m[4].split(".") : [],
+  };
+}
+
+export function isVersionAtLeast(actual: string | null | undefined, minVersion: string): boolean {
+  if (!actual) return false;
+  const a = parseVersionParts(actual);
+  const b = parseVersionParts(minVersion);
+  if (!a || !b) return false;
+  if (a.major !== b.major) return a.major > b.major;
+  if (a.minor !== b.minor) return a.minor > b.minor;
+  if (a.patch !== b.patch) return a.patch > b.patch;
+  if (a.pre.length === 0 && b.pre.length === 0) return true;
+  if (a.pre.length === 0) return true;
+  if (b.pre.length === 0) return false;
+  const maxLen = Math.max(a.pre.length, b.pre.length);
+  for (let i = 0; i < maxLen; i += 1) {
+    const left = a.pre[i];
+    const right = b.pre[i];
+    if (left === undefined) return false;
+    if (right === undefined) return true;
+    const leftNum = /^\d+$/.test(left) ? Number(left) : null;
+    const rightNum = /^\d+$/.test(right) ? Number(right) : null;
+    if (leftNum !== null && rightNum !== null) {
+      if (leftNum !== rightNum) return leftNum > rightNum;
+    } else if (left !== right) {
+      return left > right;
+    }
+  }
+  return true;
+}
+
+async function fileExists(target: string): Promise<boolean> {
+  try {
+    await access(target);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function getComputerUseRuntimeRoot(dataDir: string): string {
+  return join(dataDir, "plugin-cli-runtime", "dsh-cua");
+}
+
+export function getComputerUsePolicyPath(dataDir: string): string {
+  return join(getComputerUseRuntimeRoot(dataDir), "policy.json");
+}
+
+export function normalizeAppKey(name: string): string {
+  return name.trim().toLowerCase().replace(/\s+/g, " ");
+}
+
+export async function readComputerUsePolicy(dataDir: string): Promise<ComputerUsePolicyFile> {
+  try {
+    const raw = await readFile(getComputerUsePolicyPath(dataDir), "utf8");
+    const parsed = JSON.parse(raw) as Partial<ComputerUsePolicyFile>;
+    const routePolicy: ComputerUseRoutePolicy =
+      parsed.routePolicy === "direct_only" || parsed.routePolicy === "force_inject"
+        ? parsed.routePolicy
+        : "auto";
+    const appRules = Array.isArray(parsed.appRules)
+      ? parsed.appRules.filter(
+          (r): r is ComputerUseAppRule =>
+            Boolean(r) &&
+            typeof r.appKey === "string" &&
+            typeof r.appName === "string" &&
+            (r.decision === "always_allow" || r.decision === "always_deny") &&
+            typeof r.updatedAt === "string"
+        )
+      : [];
+    return { routePolicy, appRules };
+  } catch {
+    return { routePolicy: "auto", appRules: [] };
+  }
+}
+
+export async function writeComputerUsePolicy(dataDir: string, policy: ComputerUsePolicyFile): Promise<void> {
+  const root = getComputerUseRuntimeRoot(dataDir);
+  await mkdir(root, { recursive: true, mode: 0o700 });
+  await writeStateJson(getComputerUsePolicyPath(dataDir), policy);
+}
+
+export async function setComputerUseRoutePolicy(
+  dataDir: string,
+  routePolicy: ComputerUseRoutePolicy
+): Promise<ComputerUsePolicyFile> {
+  const current = await readComputerUsePolicy(dataDir);
+  const next: ComputerUsePolicyFile = { ...current, routePolicy };
+  await writeComputerUsePolicy(dataDir, next);
+  return next;
+}
+
+export async function upsertComputerUseAppRule(
+  dataDir: string,
+  appName: string,
+  decision: ComputerUseAppDecision
+): Promise<ComputerUsePolicyFile> {
+  const current = await readComputerUsePolicy(dataDir);
+  const appKey = normalizeAppKey(appName);
+  const filtered = current.appRules.filter((r) => r.appKey !== appKey);
+  const next: ComputerUsePolicyFile = {
+    ...current,
+    appRules: [
+      { appKey, appName: appName.trim() || appKey, decision, updatedAt: new Date().toISOString() },
+      ...filtered,
+    ].slice(0, 120),
+  };
+  await writeComputerUsePolicy(dataDir, next);
+  return next;
+}
+
+export async function removeComputerUseAppRule(
+  dataDir: string,
+  appKey: string
+): Promise<ComputerUsePolicyFile> {
+  const current = await readComputerUsePolicy(dataDir);
+  const normalized = normalizeAppKey(appKey);
+  const next: ComputerUsePolicyFile = {
+    ...current,
+    appRules: current.appRules.filter((r) => r.appKey !== normalized),
+  };
+  await writeComputerUsePolicy(dataDir, next);
+  return next;
+}
+
+export function getDshCandidatePaths(customPath?: string): string[] {
+  const list: string[] = [];
+  const trimmed = customPath?.trim();
+  if (trimmed && trimmed !== "dsh" && isAbsolute(trimmed)) {
+    list.push(trimmed);
+  }
+  if (process.platform === "darwin") {
+    list.push(
+      "/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh",
+      join(homedir(), "Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh"),
+      "/usr/local/bin/dsh",
+      "/opt/homebrew/bin/dsh"
+    );
+  } else if (process.platform === "win32") {
+    const localAppData = process.env.LOCALAPPDATA ?? join(homedir(), "AppData", "Local");
+    list.push(
+      join(localAppData, "Programs", "deepseek-harness", "resources", "runtime", "cli", "bin", "dsh.cmd"),
+      join(localAppData, "Programs", "deepseek-harness", "resources", "runtime", "cli", "bin", "dsh.exe")
+    );
+  } else {
+    list.push("/usr/local/bin/dsh", join(homedir(), ".local/bin/dsh"));
+  }
+  return Array.from(new Set(list));
+}
+
+async function detectHelperAppPath(): Promise<string | null> {
+  if (process.platform !== "darwin") return null;
+  const candidates = [
+    "/Applications/DSH Computer Use.app",
+    join(homedir(), "Applications/DSH Computer Use.app"),
+    "/Applications/DeepSeek Harness.app/Contents/Resources/DSH Computer Use.app",
+    "/Applications/DeepSeek Harness.app",
+    join(homedir(), "Applications/DeepSeek Harness.app"),
+  ];
+  for (const p of candidates) {
+    if (await fileExists(p)) return p;
+  }
+  return null;
+}
+
+export class DshCuaBackendAdapter implements ComputerUseBackendAdapter {
+  readonly id = "dsh-cua-mcp";
+  readonly label = "DeepSeek Harness (dsh --profile cua-mcp)";
+  readonly minVersion = DSH_CUA_MIN_VERSION;
+  readonly officialDownloadUrl = DSH_OFFICIAL_DOWNLOAD_URL;
+
+  async detect(customPath?: string): Promise<ComputerUseBackendDetection> {
+    let cliPath: string | null = null;
+    const candidates = getDshCandidatePaths(customPath);
+    for (const candidate of candidates) {
+      if (await fileExists(candidate)) {
+        cliPath = candidate;
+        break;
+      }
+    }
+    if (!cliPath) {
+      const whichCmd = process.platform === "win32" ? "where" : "which";
+      try {
+        const { stdout } = await execFileAsync(whichCmd, ["dsh"], { timeout: 3000 });
+        const found = stdout.trim().split(/\r?\n/)[0]?.trim();
+        if (found) cliPath = found;
+      } catch {
+        cliPath = null;
+      }
+    }
+    const helperAppPath = await detectHelperAppPath();
+    if (!cliPath) {
+      return { cliPath: null, cliVersion: null, versionOk: false, helperAppPath };
+    }
+    let cliVersion: string | null = null;
+    try {
+      const { stdout, stderr } = await execFileAsync(cliPath, ["--version"], { timeout: 5000 });
+      const raw = `${stdout}\n${stderr}`.trim().split(/\r?\n/)[0]?.trim() ?? "";
+      cliVersion = raw || null;
+    } catch {
+      cliVersion = null;
+    }
+    return {
+      cliPath,
+      cliVersion,
+      versionOk: isVersionAtLeast(cliVersion, this.minVersion),
+      helperAppPath,
+    };
+  }
+
+  buildUpstreamSpawn(cliPath: string, dataDir: string) {
+    const dshHome = getComputerUseRuntimeRoot(dataDir);
+    const workspace = join(dshHome, "workspace");
+    return {
+      command: cliPath,
+      args: ["--profile", "cua-mcp"],
+      env: {
+        DSH_HOME: dshHome,
+        DSH_CUA_WORKSPACE: workspace,
+        DSH_CUA_CONSENT: "elicit",
+      },
+    };
+  }
+}
+
+let activeBackendAdapter: ComputerUseBackendAdapter = new DshCuaBackendAdapter();
+
+export function getComputerUseBackendAdapter(): ComputerUseBackendAdapter {
+  return activeBackendAdapter;
+}
+
+export function setComputerUseBackendAdapterForTest(adapter: ComputerUseBackendAdapter): void {
+  activeBackendAdapter = adapter;
+}
+
+export async function probeMacOsComputerUsePermissions(): Promise<{
+  accessibility: ComputerUsePermissionLight;
+  screenRecording: ComputerUsePermissionLight;
+}> {
+  if (process.platform !== "darwin") {
+    return { accessibility: "unsupported", screenRecording: "unsupported" };
+  }
+  try {
+    const electronMod = (await import("electron")) as {
+      systemPreferences?: {
+        isTrustedAccessibilityClient?: (prompt: boolean) => boolean;
+        getMediaAccessStatus?: (mediaType: "screen" | "microphone" | "camera") => string;
+      };
+    };
+    const sp = electronMod.systemPreferences;
+    const acc = sp?.isTrustedAccessibilityClient
+      ? sp.isTrustedAccessibilityClient(false)
+        ? "granted"
+        : "denied"
+      : "unknown";
+    const screenRaw = sp?.getMediaAccessStatus?.("screen");
+    const screen: ComputerUsePermissionLight =
+      screenRaw === "granted"
+        ? "granted"
+        : screenRaw === "denied" || screenRaw === "restricted" || screenRaw === "not-determined"
+          ? "denied"
+          : "unknown";
+    return { accessibility: acc, screenRecording: screen };
+  } catch {
+    return { accessibility: "unknown", screenRecording: "unknown" };
+  }
+}
+
+export async function getComputerUseStatus(
+  rt: MainRuntime,
+  activeKillSwitch = false
+): Promise<ComputerUseStatusSnapshot> {
+  const plugins = await rt.configStore.listPlugins().catch(() => []);
+  const plugin = plugins.find((p) => p.id === COMPUTER_USE_PLUGIN_ID);
+  const customPath =
+    typeof plugin?.settings?.cliCommand === "string" ? plugin.settings.cliCommand : undefined;
+  const adapter = getComputerUseBackendAdapter();
+  const [detected, perms, policy] = await Promise.all([
+    adapter.detect(customPath),
+    probeMacOsComputerUsePermissions(),
+    readComputerUsePolicy(rt.dataDir),
+  ]);
+  return {
+    pluginId: COMPUTER_USE_PLUGIN_ID,
+    installed: Boolean(plugin),
+    enabled: Boolean(plugin?.enabled),
+    backendId: adapter.id,
+    backendLabel: adapter.label,
+    minVersion: adapter.minVersion,
+    cliPath: detected.cliPath,
+    cliVersion: detected.cliVersion,
+    versionOk: detected.versionOk,
+    helperAppPath: detected.helperAppPath,
+    dataDirRoot: getComputerUseRuntimeRoot(rt.dataDir),
+    platform: process.platform,
+    accessibility: perms.accessibility,
+    screenRecording: perms.screenRecording,
+    routePolicy: policy.routePolicy,
+    appRules: policy.appRules,
+    activeKillSwitch,
+    officialDownloadUrl: adapter.officialDownloadUrl,
+  };
+}
+
+export async function buildManagedComputerUseMcpServer(params: {
+  rt: MainRuntime;
+  sessionId: string;
+  visionEnabled: boolean;
+  bridgeEndpoint: string;
+  bridgeToken: string;
+  customCliPath?: string;
+}): Promise<McpServerConfig | null> {
+  const adapter = getComputerUseBackendAdapter();
+  const detected = await adapter.detect(params.customCliPath);
+  if (!detected.cliPath || !detected.versionOk) return null;
+  const upstream = adapter.buildUpstreamSpawn(detected.cliPath, params.rt.dataDir);
+  await mkdir(join(getComputerUseRuntimeRoot(params.rt.dataDir), "workspace"), {
+    recursive: true,
+    mode: 0o700,
+  });
+  const proxyScript = join(params.rt.appRoot, "dist", "desktop", "cua-proxy.js");
+  return {
+    id: `plugin:${COMPUTER_USE_PLUGIN_ID}:cua`,
+    name: `${COMPUTER_USE_PLUGIN_ID}/cua`,
+    transport: "stdio",
+    command: process.execPath,
+    args: [proxyScript],
+    env: {
+      ELECTRON_RUN_AS_NODE: "1",
+      ...upstream.env,
+      VELOOM_CUA_UPSTREAM_CMD: upstream.command,
+      VELOOM_CUA_UPSTREAM_ARGS: JSON.stringify(upstream.args),
+      VELOOM_CUA_BRIDGE_ENDPOINT: params.bridgeEndpoint,
+      VELOOM_CUA_BRIDGE_TOKEN: params.bridgeToken,
+      VELOOM_CUA_SESSION_ID: params.sessionId,
+      VELOOM_CUA_VISION_ENABLED: params.visionEnabled ? "1" : "0",
+      VELOOM_SELF_PID: String(process.pid),
+      VELOOM_SELF_BUNDLE_ID: "com.veloom.desktop",
+    },
+    enabled: true,
+    source: "plugin",
+    connectTimeoutMs: 120_000,
+    toolTimeoutMs: 300_000,
+    sessionScopedLazy: true,
+    lazyToolDefs: COMPUTER_USE_LAZY_TOOLS,
+  };
+}

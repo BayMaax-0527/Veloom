@@ -338,6 +338,7 @@ async function executeReservedChatTurn(
         const workspace = await openDirectWorkspace({
           rt,
           sessionId,
+          modelId: sess.modelId || profile.defaultModel || profile.models[0] || null,
           project,
           trimmed,
           signal,

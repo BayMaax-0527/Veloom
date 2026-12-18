@@ -450,8 +450,23 @@ async function shutDown(): Promise<void> {
       ? settle(rt.scheduler.stop(), "停止定时任务调度器")
       : Promise.resolve();
     const closeSessions = settle(closeAllLiveSessions(rt), "关闭活跃引擎会话");
+    const disposePools = settle(
+      import("./SessionMcpPool.js").then((m) => m.disposeAllSessionMcpPools()),
+      "关闭会话 MCP 连接池"
+    );
+    const closeCuaBridge = settle(
+      import("./ComputerUseApprovalBridge.js").then((m) => m.closeComputerUseApprovalBridge(rt)),
+      "关闭桌面操控审批桥"
+    );
     const disposeAuth = settle(rt.cliAgentAuth.disposeAll(), "清理 CLI 认证子进程");
-    await Promise.all([closeMatterStore, stopScheduler, closeSessions, disposeAuth]);
+    await Promise.all([
+      closeMatterStore,
+      stopScheduler,
+      closeSessions,
+      disposePools,
+      closeCuaBridge,
+      disposeAuth,
+    ]);
   } catch (error) {
     veloomLogger.error("lifecycle", "关闭 Veloom 时发生错误", { error });
   }

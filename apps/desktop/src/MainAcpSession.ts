@@ -57,6 +57,12 @@ import {
 import { acpTurnEvent } from "./TurnEvents.js";
 import { sendAppNavigate } from "./MainWindow.js";
 import { isPathInsideTrustedExternalDirs, isProtectedSensitiveFile } from "./SecurityRules.js";
+import {
+  detectNativeCuaFromHandshake,
+  recordNativeCuaSignal,
+  resolveAcpExtraMcpServersWithCua,
+} from "./NativeCuaDetector.js";
+import { isVeloSessionId } from "./VeloSessionPool.js";
 
 function pickAllowOption(options: acp.PermissionOption[]): acp.PermissionOption | undefined {
   return (
@@ -121,6 +127,9 @@ export async function ensureLiveSession(
       existing.mcpHeaderKey === mcpHeaderKey
   );
   if (baseMatch && existing!.launchFingerprint === currentLaunchFingerprint) {
+    if (foreground) {
+      existing!.foregroundHooks = { verify: foreground.verify, loom: foreground.loom };
+    }
     return existing!;
   }
 
@@ -151,6 +160,9 @@ export async function ensureLiveSession(
   // from live-session teardown: only restart when the effective launch payload actually changed.
   if (baseMatch && existing!.effectiveLaunchSignature === preparedLaunch.effectiveSignature) {
     existing!.launchFingerprint = preparedLaunch.fingerprint || currentLaunchFingerprint;
+    if (foreground) {
+      existing!.foregroundHooks = { verify: foreground.verify, loom: foreground.loom };
+    }
     return existing!;
   }
 
@@ -173,6 +185,7 @@ export async function ensureLiveSession(
     providerId: sess.providerId,
     providerLabel: provider.label,
     projectPath: project.path,
+    foregroundHooks: foreground ? { verify: foreground.verify, loom: foreground.loom } : undefined,
     client: null as unknown as AcpGatewaySession,
     configState: { ...emptyProviderConfig(sess.providerId), commands: undefined },
     inTurn: false,
@@ -249,6 +262,16 @@ export async function ensureLiveSession(
           ...entry.configState,
           commands: ev.commands,
         };
+        const cmdSignal = detectNativeCuaFromHandshake({ commands: ev.commands });
+        if (cmdSignal.detected) {
+          void recordNativeCuaSignal({
+            dataDir: rt.dataDir,
+            providerId: entry.providerId,
+            cliPath: provider.cliPath,
+            hasNativeCua: true,
+            source: "commands",
+          });
+        }
         sendEvent(rt, {
           type: "commands_updated",
           sessionId,
@@ -281,7 +304,8 @@ export async function ensureLiveSession(
         return;
       }
 
-      const rawStreamEvent = acpTurnEvent(ev, sessionId);
+      const eventSessionId = entry.activeEventSessionId ?? sessionId;
+      const rawStreamEvent = acpTurnEvent(ev, eventSessionId);
       if (!rawStreamEvent) return;
       if (rawStreamEvent.type === "text_delta" && entry.materialReply !== undefined) {
         entry.materialReply += rawStreamEvent.text;
@@ -356,14 +380,14 @@ export async function ensureLiveSession(
         streamEvent = cleanUpdate;
       }
 
-      if (ev.type === "text_delta") emitStage(rt, sessionId, entry, "responding", "正在生成回复…");
-      if (ev.type === "thought_delta") emitStage(rt, sessionId, entry, "thinking", "思考中…");
-      if (ev.type === "plan_update") emitStage(rt, sessionId, entry, "planning", "正在更新任务计划…");
+      if (ev.type === "text_delta") emitStage(rt, eventSessionId, entry, "responding", "正在生成回复…");
+      if (ev.type === "thought_delta") emitStage(rt, eventSessionId, entry, "thinking", "思考中…");
+      if (ev.type === "plan_update") emitStage(rt, eventSessionId, entry, "planning", "正在更新任务计划…");
       if (ev.type === "compaction_update" && ev.status === "in_progress") {
-        emitStage(rt, sessionId, entry, "compacting", "正在压缩上下文…");
+        emitStage(rt, eventSessionId, entry, "compacting", "正在压缩上下文…");
       }
       if (ev.type === "tool_call" && (ev.status === "pending" || ev.status === "in_progress")) {
-        emitStage(rt, sessionId, entry, "tooling", `正在执行：${ev.title}`);
+        emitStage(rt, eventSessionId, entry, "tooling", `正在执行：${ev.title}`);
       }
 
       const isTurnScopedEvent =
@@ -432,9 +456,9 @@ export async function ensureLiveSession(
         }
         const running = findActiveRunningTool(entry.currentBlocks);
         if (running) {
-          emitStage(rt, sessionId, entry, "tooling", `正在执行：${running.title}`);
+          emitStage(rt, eventSessionId, entry, "tooling", `正在执行：${running.title}`);
         } else if (ev.status === "completed" || ev.status === "failed") {
-          emitStage(rt, sessionId, entry, "waiting_response", "工具已完成，等待模型继续…");
+          emitStage(rt, eventSessionId, entry, "waiting_response", "工具已完成，等待模型继续…");
         }
       }
     },
@@ -447,16 +471,17 @@ export async function ensureLiveSession(
         ? {
             ...prefs,
             autoApproveProjectWrites: false,
-            rememberSessionApprovals: false,
+            rememberSessionApprovals: prefs.rememberSessionApprovals,
             requireConfirmForShell: true,
             shellAllowPatterns: [],
           }
         : prefs;
-      const turn = rt.activeTurns.get(sessionId);
+      const eventSessionId = entry.activeEventSessionId ?? sessionId;
+      const turn = rt.activeTurns.get(eventSessionId) ?? rt.activeTurns.get(sessionId);
       const cancelSignal = combineSignals(turn?.signal, reqSignal);
       if (!entry.inTurn || cancelSignal?.aborted) return { outcome: { outcome: "cancelled" } };
       try {
-        await foreground?.verify();
+        await entry.foregroundHooks?.verify();
       } catch {
         return { outcome: { outcome: "cancelled" } };
       }
@@ -525,7 +550,7 @@ export async function ensureLiveSession(
       const requestId = randomUUID();
       const payload: PermissionRequestPayload = {
         requestId,
-        sessionId,
+        sessionId: eventSessionId,
         title: verdict.title,
         kind: verdict.kind,
         summary: verdict.summary,
@@ -535,10 +560,10 @@ export async function ensureLiveSession(
           kind: o.kind,
         })),
       };
-      emitStage(rt, sessionId, entry, "waiting_permission", `等待你的确认：${verdict.title}`);
-      sendEvent(rt, { type: "permission_request", sessionId, request: payload });
+      emitStage(rt, eventSessionId, entry, "waiting_permission", `等待你的确认：${verdict.title}`);
+      sendEvent(rt, { type: "permission_request", sessionId: eventSessionId, request: payload });
       if (
-        !sessionId.startsWith("velo:") &&
+        !isVeloSessionId(eventSessionId) &&
         rt.cachedPreferences.notifications.permissionNeededInBackground &&
         (!rt.mainWindow || rt.mainWindow.isDestroyed() || !rt.mainWindow.isFocused())
       ) {
@@ -549,19 +574,19 @@ export async function ensureLiveSession(
       }
       const chosenOptionId = await new Promise<string | null>((resolveChoice) => {
         if (cancelSignal?.aborted) {
-          sendEvent(rt, { type: "permission_resolved", sessionId, requestId });
+          sendEvent(rt, { type: "permission_resolved", sessionId: eventSessionId, requestId });
           resolveChoice(null);
           return;
         }
         const onAbort = () => {
           if (rt.pendingPermissions.delete(requestId)) {
-            sendEvent(rt, { type: "permission_resolved", sessionId, requestId });
+            sendEvent(rt, { type: "permission_resolved", sessionId: eventSessionId, requestId });
             resolveChoice(null);
           }
         };
         cancelSignal?.addEventListener("abort", onAbort, { once: true });
         rt.pendingPermissions.set(requestId, {
-          sessionId,
+          sessionId: eventSessionId,
           resolve: (value) => {
             cancelSignal?.removeEventListener("abort", onAbort);
             resolveChoice(value);
@@ -569,13 +594,13 @@ export async function ensureLiveSession(
         });
       });
       if (!chosenOptionId) {
-        if (!hasRemainingSessionPrompts(rt, sessionId)) {
-          emitStage(rt, sessionId, entry, "waiting_response", "已取消该操作，等待模型响应…");
+        if (!hasRemainingSessionPrompts(rt, eventSessionId)) {
+          emitStage(rt, eventSessionId, entry, "waiting_response", "已取消该操作，等待模型响应…");
         }
         return { outcome: { outcome: "cancelled" } };
       }
       try {
-        await foreground?.verify();
+        await entry.foregroundHooks?.verify();
       } catch {
         return { outcome: { outcome: "cancelled" } };
       }
@@ -590,8 +615,8 @@ export async function ensureLiveSession(
         const onceOpt = params.options.find((o) => o.kind === "allow_once");
         if (onceOpt) wireOptionId = onceOpt.optionId;
       }
-      if (!hasRemainingSessionPrompts(rt, sessionId)) {
-        emitStage(rt, sessionId, entry, "tooling", `已确认，继续执行：${verdict.title}`);
+      if (!hasRemainingSessionPrompts(rt, eventSessionId)) {
+        emitStage(rt, eventSessionId, entry, "tooling", `已确认，继续执行：${verdict.title}`);
       }
       return { outcome: { outcome: "selected", optionId: wireOptionId } };
     },
@@ -605,13 +630,14 @@ export async function ensureLiveSession(
       ) {
         return { action: "cancel" };
       }
-      const turn = rt.activeTurns.get(sessionId);
+      const eventSessionId = entry.activeEventSessionId ?? sessionId;
+      const turn = rt.activeTurns.get(eventSessionId) ?? rt.activeTurns.get(sessionId);
       const cancelSignal = combineSignals(turn?.signal, reqSignal);
       if (!entry.inTurn || cancelSignal?.aborted) {
         return { action: "cancel" };
       }
       try {
-        await foreground?.verify();
+        await entry.foregroundHooks?.verify();
       } catch {
         return { action: "cancel" };
       }
@@ -621,14 +647,14 @@ export async function ensureLiveSession(
       const parsed = parseAcpElicitationRequest(
         params,
         requestId,
-        sessionId,
+        eventSessionId,
         mcpTracker.getToolMeta(toolCallId)
       );
       if (!parsed.ok) {
         if (parsed.reason === "unsafe_url") {
           sendEvent(rt, {
             type: "notice",
-            sessionId,
+            sessionId: eventSessionId,
             severity: "warning",
             title: "已拦截不安全的外部链接请求",
             description: parsed.rawUrl ? `目标地址不在允许范围：${parsed.rawUrl}` : "目标地址格式无效",
@@ -639,10 +665,10 @@ export async function ensureLiveSession(
       }
 
       const payload = parsed.payload;
-      emitStage(rt, sessionId, entry, "waiting_permission", `等待你的输入：${payload.title}`);
-      sendEvent(rt, { type: "elicitation_request", sessionId, request: payload });
+      emitStage(rt, eventSessionId, entry, "waiting_permission", `等待你的输入：${payload.title}`);
+      sendEvent(rt, { type: "elicitation_request", sessionId: eventSessionId, request: payload });
       if (
-        !sessionId.startsWith("velo:") &&
+        !isVeloSessionId(eventSessionId) &&
         rt.cachedPreferences.notifications.permissionNeededInBackground &&
         (!rt.mainWindow || rt.mainWindow.isDestroyed() || !rt.mainWindow.isFocused())
       ) {
@@ -654,19 +680,19 @@ export async function ensureLiveSession(
 
       const decision = await new Promise<ElicitationDecisionPayload>((resolveDecision) => {
         if (cancelSignal?.aborted) {
-          sendEvent(rt, { type: "elicitation_resolved", sessionId, requestId });
+          sendEvent(rt, { type: "elicitation_resolved", sessionId: eventSessionId, requestId });
           resolveDecision({ action: "cancel" });
           return;
         }
         const onAbort = () => {
           if (rt.pendingElicitations.delete(requestId)) {
-            sendEvent(rt, { type: "elicitation_resolved", sessionId, requestId });
+            sendEvent(rt, { type: "elicitation_resolved", sessionId: eventSessionId, requestId });
             resolveDecision({ action: "cancel" });
           }
         };
         cancelSignal?.addEventListener("abort", onAbort, { once: true });
         rt.pendingElicitations.set(requestId, {
-          sessionId,
+          sessionId: eventSessionId,
           elicitationId: payload.elicitationId,
           resolve: (value) => {
             cancelSignal?.removeEventListener("abort", onAbort);
@@ -677,22 +703,22 @@ export async function ensureLiveSession(
 
       if (decision.action === "accept") {
         try {
-          await foreground?.verify();
+          await entry.foregroundHooks?.verify();
         } catch {
           return { action: "cancel" };
         }
       }
-      if (!hasRemainingSessionPrompts(rt, sessionId)) {
+      if (!hasRemainingSessionPrompts(rt, eventSessionId)) {
         if (decision.action === "accept") {
-          emitStage(rt, sessionId, entry, "tooling", `已提交，继续执行：${payload.title}`);
+          emitStage(rt, eventSessionId, entry, "tooling", `已提交，继续执行：${payload.title}`);
         } else {
-          emitStage(rt, sessionId, entry, "waiting_response", "已取消输入请求，等待模型响应…");
+          emitStage(rt, eventSessionId, entry, "waiting_response", "已取消输入请求，等待模型响应…");
         }
       }
       return buildAcpElicitationResponse(payload, decision);
     },
     onElicitationComplete: (params) => {
-      resolveElicitationByProtocolId(rt, sessionId, params.elicitationId);
+      resolveElicitationByProtocolId(rt, entry.activeEventSessionId ?? sessionId, params.elicitationId);
     },
   });
 
@@ -709,16 +735,28 @@ export async function ensureLiveSession(
     if (emitStartupStages) {
       emitStage(rt, sessionId, entry, "creating_session", "正在建立 ACP 会话与挂载 MCP…");
     }
+    const extraMcpWithCua = await resolveAcpExtraMcpServersWithCua({
+      rt,
+      providerId: sess.providerId,
+      cliPath: provider.cliPath,
+      sessionId: entry.activeEventSessionId ?? sessionId,
+      modelId: sess.modelId,
+      agentCapabilities: initialized.agentCapabilities,
+      officialToolKeys: preparedLaunch.officialToolKeys,
+      extraMcpServers: preparedLaunch.extraMcpServers,
+      env: preparedLaunch.env,
+    });
     const approval = await openOfficeWriteApproval(
       async (target, disconnected) => {
-        const turn = rt.activeTurns.get(sessionId);
+        const eventSessionId = entry.activeEventSessionId ?? sessionId;
+        const turn = rt.activeTurns.get(eventSessionId) ?? rt.activeTurns.get(sessionId);
         if (!turn || !entry.inTurn || turn.signal.aborted) return false;
         const path = await resolveProjectPath(project.path, target, true);
         const signal = AbortSignal.any([turn.signal, disconnected]);
         const relTarget = relative(project.path, path);
         const granted = await requestDirectPermission(
           rt,
-          sessionId,
+          eventSessionId,
           {
             kind: "edit",
             title: "写入 Office 文件",
@@ -728,7 +766,7 @@ export async function ensureLiveSession(
           },
           signal
         );
-        if (granted) await foreground?.verify();
+        if (granted) await entry.foregroundHooks?.verify();
         return granted;
       },
       (writtenPath) => {
@@ -738,10 +776,14 @@ export async function ensureLiveSession(
         if (rel && !rel.startsWith("..")) entry.turnWrittenFiles.add(rel);
       },
       async (name, query) => {
-        const turn = rt.activeTurns.get(sessionId);
+        const eventSessionId = entry.activeEventSessionId ?? sessionId;
+        const turn = rt.activeTurns.get(eventSessionId) ?? rt.activeTurns.get(sessionId);
         if (!entry.inTurn || !turn || rt.liveSessions.get(sessionId) !== entry)
           throw new Error("当前会话不可用");
-        return (foreground?.loom ?? scopedTools(rt, project.id, sessionId, turn.signal))(name, query);
+        return (entry.foregroundHooks?.loom ?? scopedTools(rt, project.id, sessionId, turn.signal))(
+          name,
+          query
+        );
       }
     );
     entry.closeOfficeApproval = approval.close;
@@ -754,7 +796,7 @@ export async function ensureLiveSession(
       {
         authorizationFile: entry.authorizationFile,
         officialToolKeys: preparedLaunch.officialToolKeys,
-        extraMcpServers: preparedLaunch.extraMcpServers,
+        extraMcpServers: extraMcpWithCua,
       }
     );
     const installedSkills = await rt.configStore.listSkills(project.path);
@@ -781,6 +823,20 @@ export async function ensureLiveSession(
       mcpServers: supportedServers,
       additionalDirectories,
     });
+    const sessionCua = detectNativeCuaFromHandshake({
+      agentCapabilities: initialized.agentCapabilities,
+      configOptions: created.configOptions,
+      modes: created.modes,
+    });
+    if (sessionCua.detected) {
+      void recordNativeCuaSignal({
+        dataDir: rt.dataDir,
+        providerId: sess.providerId,
+        cliPath: provider.cliPath,
+        hasNativeCua: true,
+        source: sessionCua.source ?? "handshake",
+      });
+    }
     officeGuard.bind(created.sessionId, "veloom-workspace", OFFICE_TOOL_NAMES);
     entry.configState = extractProviderConfigState(sess.providerId, created.configOptions, created.modes, {
       ...entry.configState,

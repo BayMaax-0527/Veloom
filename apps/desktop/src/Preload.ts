@@ -509,6 +509,12 @@ const api: VeloomApi = {
     stop: (requestId) => invokeContract("veloom:velo:stop", requestId),
     createTodo: (input) => invokeContract("veloom:velo:createTodo", input),
     open: (target) => invokeContract("veloom:velo:open", target),
+    respondPermission: (requestId, optionId, sessionId) =>
+      invokeContract("veloom:velo:respondPermission", requestId, optionId, sessionId),
+    respondElicitation: (requestId, decision, sessionId) =>
+      invokeContract("veloom:velo:respondElicitation", requestId, decision, sessionId),
+    listProjectFiles: () => invokeContract("veloom:velo:listProjectFiles"),
+    onEvent: (listener) => subscribePushEvent("veloom:event", listener),
   },
   quickInbox: {
     setActiveProject: (projectId: string | null) =>
@@ -564,6 +570,15 @@ const api: VeloomApi = {
       ipcRenderer.on("veloom:speech:event", wrapped);
       return () => ipcRenderer.off("veloom:speech:event", wrapped);
     },
+  },
+  computerUse: {
+    getStatus: () => invokeContract("veloom:cua:getStatus"),
+    openPermissionSettings: (kind) => invokeContract("veloom:cua:openPermissionSettings", kind),
+    revealHelper: () => invokeContract("veloom:cua:revealHelper"),
+    setRoutePolicy: (routePolicy) => invokeContract("veloom:cua:setRoutePolicy", routePolicy),
+    setAppRule: (appName, decision) => invokeContract("veloom:cua:setAppRule", appName, decision),
+    removeAppRule: (appKey) => invokeContract("veloom:cua:removeAppRule", appKey),
+    emergencyStop: () => invokeContract("veloom:cua:emergencyStop"),
   },
   diagnostics: {
     reportRendererError: (payload) => ipcRenderer.invoke("veloom:diagnostics:reportRendererError", payload),

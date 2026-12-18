@@ -224,6 +224,19 @@ export const MODEL_REGISTRY: readonly ModelSpec[] = [
     supportsTools: true,
     pricingPerMillionUsd: { input: 0.55, output: 2.19, cachedInput: 0.14 },
   },
+  {
+    id: "deepseek-flash",
+    aliases: ["deepseek-v4.1-flash", "deepseek-v4.1-flash-1214", "deepseek-ai/deepseek-v4.1-flash-1214"],
+    family: "deepseek",
+    protocol: "openai-compatible",
+    contextWindow: 128_000,
+    maxOutputTokens: 32_768,
+    supportsReasoning: true,
+    supportsVision: true,
+    supportsTools: true,
+    thoughtLevels: ["low", "medium", "high"],
+    pricingPerMillionUsd: { input: 0.28, output: 1.1, cachedInput: 0.07 },
+  },
 
   // Domestic & Global mainstream families
   {

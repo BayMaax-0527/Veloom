@@ -14,6 +14,7 @@ import {
 } from "./ApiClientStream.js";
 import { ApiMaterials, type Payload } from "./ApiMaterials.js";
 import { chatMessage, toolMessages } from "./ApiWireMessages.js";
+import { isCuaToolName } from "./McpBridge.js";
 
 type Wire = Record<string, unknown>;
 type ToolReply = { call: ApiToolRequest; error: boolean; payload: () => Payload };
@@ -105,7 +106,10 @@ export async function runModelLoop(options: RunApiTurnOptions): Promise<{ stopRe
   // Preserve the default ceiling on external tool dispatches. Local, strictly advancing
   // material selections share an explicit user budget, never an implicit file endpoint.
   const maxRounds = options.maxToolRounds ?? Number.POSITIVE_INFINITY;
-  const toolBudget = options.toolDispatchBudget ?? options.maxToolRounds ?? 8;
+  const baseToolBudget = options.toolDispatchBudget ?? options.maxToolRounds ?? 8;
+  const cuaToolBudget =
+    baseToolBudget > 0 ? Math.max(baseToolBudget, options.cuaToolDispatchBudget ?? 36) : 0;
+  let toolBudget = baseToolBudget;
   let dispatched = 0;
   let round = 0;
   const requested = new Set<string>();
@@ -216,6 +220,9 @@ export async function runModelLoop(options: RunApiTurnOptions): Promise<{ stopRe
       requested.clear();
       for (const call of step.calls) {
         if (signal?.aborted) return { stopReason: "cancelled" };
+        if (cuaToolBudget > toolBudget && isCuaToolName(call.name)) {
+          toolBudget = cuaToolBudget;
+        }
         if (call.name === reader && call.parsed.ok) {
           const key = canonicalJson(call.parsed.args);
           if (previous.has(key)) {

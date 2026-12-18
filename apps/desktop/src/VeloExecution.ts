@@ -13,10 +13,11 @@ import type { LiteFacets, LiteView } from "@veloom/shared/LoomLite.js";
 import { isApiProviderId, extractApiProfileId } from "@veloom/acp-gateway";
 import { extractLegacySummaryFromBlocks } from "@veloom/shared/Timeline.js";
 import { documentIdentity } from "@veloom/shared/DocumentReader.js";
-import { type MainRuntime, extractAcpPromptUsage, electronFetch } from "./MainRuntime.js";
+import { type MainRuntime, closeLiveSession, extractAcpPromptUsage, electronFetch } from "./MainRuntime.js";
 import type { Access } from "./CoreAccess.js";
 import type { ChatInput, ForegroundRun } from "./VeloRuns.js";
-import { ensureLiveSession } from "./MainAcpSession.js";
+import { ensureLiveSession, requestDirectPermission } from "./MainAcpSession.js";
+import { isLocalOnlyModelEndpoint, runInVeloScopePool, veloScopeSessionKey } from "./VeloSessionPool.js";
 import { assertApiProfileCredentialsAvailable } from "./PluginRuntimePrerequisites.js";
 import {
   executeNative,
@@ -99,22 +100,11 @@ export async function executeVelo(
   const signal = io.signal ?? run.signal;
   const { ctx } = input;
   const focus = verifyFocus(input.selected.length === 1 ? input.selected[0] : undefined, r);
-  const requested = access.auth.bindings.find((b) => b.category === "workspace" && b.account === r.projectId);
-  const separate =
-    requested &&
-    (requested.domain !== ctx.domain ||
-      requested.localOnly ||
-      access.auth.selection.paused?.includes(requested.source));
-  const project = await turnProject(rt, separate ? { ...r, projectId: undefined } : r, focus, popup);
+  const project = await turnProject(rt, r, focus, popup);
   const managed = project.id.startsWith("velo:");
-  const binding = access.auth.bindings.find((b) => b.category === "workspace" && b.account === project.id);
-  if (binding)
-    check(
-      !binding.localOnly &&
-        !access.auth.selection.paused?.includes(binding.source) &&
-        binding.domain === ctx.domain,
-      "该项目仅限本机或属于其他范围，请确认当前项目"
-    );
+  const isLocalOnlyProject =
+    !managed &&
+    access.auth.bindings.some((b) => b.category === "workspace" && b.account === project.id && b.localOnly);
   const profileId = isApiProviderId(model.providerId) ? extractApiProfileId(model.providerId) : undefined;
   const selectedProfile = profileId
     ? requireItem(
@@ -122,10 +112,28 @@ export async function executeVelo(
         "前台模型不可用"
       )
     : undefined;
+  const isCloudModel = selectedProfile ? !isLocalOnlyModelEndpoint(selectedProfile.baseUrl) : true;
+  if (isLocalOnlyProject && isCloudModel) {
+    const allowedLocalOnly = await requestDirectPermission(
+      rt,
+      sessionId,
+      {
+        kind: "read",
+        title: "允许云端模型访问仅本机项目",
+        summary: `项目「${project.name}」在视野设置中标记为「仅本机」。允许后仅本轮前台对话可由云端模型读取，不会加入后台定期巡检。`,
+        onceOnly: true,
+        permKey: `local_only_cloud::${project.id}`,
+      },
+      signal
+    );
+    check(allowedLocalOnly, "该项目已设为仅本机，已取消发送至云端模型");
+  }
   const expected = selectedProfile ? hash(selectedProfile) : undefined;
   const scope = hash(
     "conversation-scope",
     model.providerId,
+    model.modelId ?? null,
+    model.thoughtLevel ?? null,
     selectedProfile ? hash(selectedProfile.baseUrl, selectedProfile.apiKey, selectedProfile.headers) : null,
     managed ? null : [project.id, project.path],
     ctx.domain,
@@ -133,6 +141,7 @@ export async function executeVelo(
     access.auth.bindings,
     access.auth.selection.paused
   );
+  const loomSessionKey = veloScopeSessionKey(scope);
   run.bind(scope, project.id);
   const managedWorkspace = managed ? project.id.slice(5) : undefined;
   const context = conversationContext(store, io, r, input, scope, managedWorkspace);
@@ -213,6 +222,8 @@ export async function executeVelo(
       run.update("正在连接模型");
       const { toolset, systemParts } = await openDirectWorkspace({
         ...common,
+        approvalCacheKey: loomSessionKey,
+        modelId,
         verify,
         turnWrittenFiles: written,
         loom,
@@ -297,43 +308,59 @@ export async function executeVelo(
         await toolset.dispose().catch(() => {});
       }
     } else {
-      const entry = await ensureLiveSession(rt, sessionId, true, true, signal, {
-        model,
-        project,
-        loom,
-        verify,
+      await runInVeloScopePool(rt, loomSessionKey, signal, async () => {
+        const unbind = run.bindSession(loomSessionKey);
+        let entry: Awaited<ReturnType<typeof ensureLiveSession>> | undefined;
+        try {
+          entry = await ensureLiveSession(rt, loomSessionKey, true, true, signal, {
+            model,
+            project,
+            loom,
+            verify,
+          });
+          entry.activeEventSessionId = sessionId;
+          await verify();
+          const result = await executeNative({
+            ...common,
+            sessionId,
+            entry,
+            safeAttachments,
+            prior: [],
+            instructions,
+            verifyAcp: verify,
+            onMaterialProgress: run.checkpoint,
+          }).finally(async () => {
+            const paths = [...entry!.turnWrittenFiles];
+            for (const path of paths) run.receipt("已写入 " + basename(path));
+            if (paths.length && managed && !context.focus?.execution)
+              run.saved(await writtenProducts(rt, project, paths));
+          });
+          const summary = extractLegacySummaryFromBlocks(entry.currentBlocks);
+          text = summary.content;
+          operated = Boolean(summary.toolCalls?.length);
+          written.push(...entry.turnWrittenFiles);
+          try {
+            rt.db.recordUsageEvent({
+              ...usage,
+              ...extractAcpPromptUsage(result, entry.lastTurnUsage),
+              durationMs: Date.now() - start,
+              modelId: model.modelId || entry.configState?.currentModelId,
+              cumulativeCostSessionId: entry.client.sessionId,
+            });
+          } catch {
+            // Ignore usage DB write errors so the foreground reply is never lost.
+          }
+          check(result.stopReason !== "cancelled", "已停止");
+        } catch (err) {
+          if (signal.aborted || !entry?.client.isConnected) {
+            await closeLiveSession(rt, loomSessionKey).catch(() => {});
+          }
+          throw err;
+        } finally {
+          if (entry) entry.activeEventSessionId = undefined;
+          unbind();
+        }
       });
-      await verify();
-      const result = await executeNative({
-        ...common,
-        entry,
-        safeAttachments,
-        prior: [],
-        instructions,
-        verifyAcp: verify,
-        onMaterialProgress: run.checkpoint,
-      }).finally(async () => {
-        const paths = [...entry.turnWrittenFiles];
-        for (const path of paths) run.receipt("已写入 " + basename(path));
-        if (paths.length && managed && !context.focus?.execution)
-          run.saved(await writtenProducts(rt, project, paths));
-      });
-      const summary = extractLegacySummaryFromBlocks(entry.currentBlocks);
-      text = summary.content;
-      operated = Boolean(summary.toolCalls?.length);
-      written.push(...entry.turnWrittenFiles);
-      try {
-        rt.db.recordUsageEvent({
-          ...usage,
-          ...extractAcpPromptUsage(result, entry.lastTurnUsage),
-          durationMs: Date.now() - start,
-          modelId: model.modelId || entry.configState?.currentModelId,
-          cumulativeCostSessionId: entry.client.sessionId,
-        });
-      } catch {
-        // Ignore usage DB write errors so the foreground reply is never lost.
-      }
-      check(result.stopReason !== "cancelled", "已停止");
     }
     await verify();
     const targetPrevious = context.previous();

@@ -78,8 +78,17 @@ await Promise.all([
     target: "node24",
     sourcemap: true,
   }),
+  build({
+    entryPoints: [join(root, "apps/desktop/src/ComputerUseProxyEntry.ts")],
+    outfile: join(root, "dist/desktop/cua-proxy.js"),
+    bundle: true,
+    platform: "node",
+    format: "esm",
+    target: "node24",
+    sourcemap: true,
+  }),
 ]);
 
 console.log(
-  "Built Veloom backend bundles (main.js, CoreWorker.cjs, CoreOfficeWorker.js, preload.cjs, speech-worker.cjs, workspace-mcp/server.js)"
+  "Built Veloom backend bundles (main.js, CoreWorker.cjs, CoreOfficeWorker.js, preload.cjs, speech-worker.cjs, cua-proxy.js, workspace-mcp/server.js)"
 );

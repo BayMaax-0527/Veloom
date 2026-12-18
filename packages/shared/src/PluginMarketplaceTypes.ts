@@ -5,6 +5,14 @@ export interface McpTestResult {
   error?: string;
 }
 
+export interface McpLazyToolDef {
+  name: string;
+  description?: string;
+  inputSchema?: Record<string, unknown>;
+  readOnlyHint?: boolean;
+  destructiveHint?: boolean;
+}
+
 export interface McpServerConfig {
   id: string;
   name: string;
@@ -24,6 +32,10 @@ export interface McpServerConfig {
   env?: Record<string, string>;
   enabled: boolean;
   source: "user" | "plugin";
+  connectTimeoutMs?: number;
+  toolTimeoutMs?: number;
+  sessionScopedLazy?: boolean;
+  lazyToolDefs?: McpLazyToolDef[];
 }
 
 export const TENCENT_LOCATION_MCP_URL = "https://mcp.map.qq.com/sse";

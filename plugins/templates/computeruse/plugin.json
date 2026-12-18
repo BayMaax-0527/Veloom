@@ -1,0 +1,30 @@
+{
+  "id": "veloom.tool.computer-use",
+  "name": "桌面自动操控 · Computer Use",
+  "version": "1.0.0",
+  "description": "面向无 API 本地桌面软件的安全自动操控插件。优先通过本机官方无障碍树（macOS Accessibility / Windows UIA）执行语义操作，单窗口局部截图兜底；内建协议层逐应用审批、防自我审批硬隔离、全局急停热键（⌘⇧Esc / Ctrl+Shift+Esc）与原生 CUA 自动退让。Veloom 主包不内嵌或分发第三方闭源 Helper。",
+  "category": "workspace",
+  "defaultEnabled": false,
+  "settings": {
+    "cliCommand": "dsh"
+  },
+  "settingsSchema": [
+    {
+      "key": "cliCommand",
+      "label": "dsh 可执行路径（可选）",
+      "kind": "text",
+      "placeholder": "默认自动探测（如 /Applications/DeepSeek Harness.app/.../dsh）",
+      "description": "留空或保持 dsh 将自动探测本机官方 DeepSeek Harness（≥ 0.3.0-rc.3）及 PATH；也可填写自定义可执行路径。"
+    }
+  ],
+  "cli": {
+    "command": "dsh",
+    "versionArgs": ["--version"],
+    "hint": "DeepSeek Harness（dsh --profile cua-mcp · ≥ 0.3.0-rc.3）独立子进程后端",
+    "installCommand": "请前往官方渠道安装 DeepSeek Harness（≥ 0.3.0-rc.3）后点击重新检测"
+  },
+  "skills": [
+    "skills/computeruse-cli"
+  ],
+  "mcpServers": []
+}

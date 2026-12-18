@@ -73,9 +73,19 @@ export interface VeloomInvokeContractMap {
   "veloom:velo:chat": FnContract<VeloomApi["veloPopup"]["chat"]>;
   "veloom:velo:createTodo": FnContract<VeloomApi["veloPopup"]["createTodo"]>;
   "veloom:velo:open": FnContract<VeloomApi["veloPopup"]["open"]>;
+  "veloom:velo:respondPermission": FnContract<NonNullable<VeloomApi["veloPopup"]["respondPermission"]>>;
+  "veloom:velo:respondElicitation": FnContract<NonNullable<VeloomApi["veloPopup"]["respondElicitation"]>>;
+  "veloom:velo:listProjectFiles": FnContract<NonNullable<VeloomApi["veloPopup"]["listProjectFiles"]>>;
   "veloom:quickInbox:submit": FnContract<VeloomApi["quickInbox"]["submit"]>;
   "veloom:speech:getStatus": FnContract<VeloomApi["speech"]["getStatus"]>;
   "veloom:speech:startSession": FnContract<VeloomApi["speech"]["startSession"]>;
+  "veloom:cua:getStatus": FnContract<VeloomApi["computerUse"]["getStatus"]>;
+  "veloom:cua:openPermissionSettings": FnContract<VeloomApi["computerUse"]["openPermissionSettings"]>;
+  "veloom:cua:revealHelper": FnContract<VeloomApi["computerUse"]["revealHelper"]>;
+  "veloom:cua:setRoutePolicy": FnContract<VeloomApi["computerUse"]["setRoutePolicy"]>;
+  "veloom:cua:setAppRule": FnContract<VeloomApi["computerUse"]["setAppRule"]>;
+  "veloom:cua:removeAppRule": FnContract<VeloomApi["computerUse"]["removeAppRule"]>;
+  "veloom:cua:emergencyStop": FnContract<VeloomApi["computerUse"]["emergencyStop"]>;
 
   // Context Loom Core (all 25 LoomCoreBridge methods)
   "veloom:core:overview": FnContract<VeloomApi["loom2"]["core"]["overview"]>;

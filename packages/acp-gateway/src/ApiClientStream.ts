@@ -95,6 +95,8 @@ export interface RunApiTurnOptions {
   maxToolRounds?: number;
   /** Budget for external dispatches only. Local delivery of authorized bytes is not a tool call. */
   toolDispatchBudget?: number;
+  /** Expanded budget automatically unlocked when Computer Use (CUA) tools are invoked during the turn. */
+  cuaToolDispatchBudget?: number;
   maxRetries?: number;
   retrySleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
   breaker?: import("./LlmResilience.js").EndpointCircuitBreaker;

@@ -447,6 +447,13 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
       ),
     [pendingElicitationsBySession]
   );
+  const veloPermissions = useMemo(
+    () =>
+      Object.entries(pendingPermissionsBySession).flatMap(([sessionId, queue]) =>
+        sessionId.startsWith("velo:") ? queue.filter((item) => item.sessionId === sessionId) : []
+      ),
+    [pendingPermissionsBySession]
+  );
   const respondToVelo = useCallback(
     async (sessionId: string, requestId: string, decision: ElicitationDecisionPayload) => {
       if (
@@ -460,6 +467,29 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
     },
     [pendingElicitationsBySession, submitElicitation]
   );
+  const respondPermissionToVelo = useCallback(
+    async (sessionId: string, requestId: string, optionId: string | null) => {
+      if (
+        !sessionId.startsWith("velo:") ||
+        !pendingPermissionsBySession[sessionId]?.some(
+          (item) => item.sessionId === sessionId && item.requestId === requestId
+        )
+      )
+        throw new Error("这次确认请求已结束，请查看执行状态。");
+      const res = await window.veloom.chat.respondPermission(requestId, optionId);
+      if (!res?.ok) throw new Error("提交确认失败，请重试");
+      setPendingPermissionsBySession((prev) => {
+        const queue = prev[sessionId];
+        if (!queue) return prev;
+        const remaining = queue.filter((item) => item.requestId !== requestId);
+        const next = { ...prev };
+        if (remaining.length === 0) delete next[sessionId];
+        else next[sessionId] = remaining;
+        return next;
+      });
+    },
+    [pendingPermissionsBySession]
+  );
 
   const activeAvailableCommands =
     activeSessionId && commandsBySession[activeSessionId]?.providerId === currentProviderId
@@ -472,7 +502,9 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
   return {
     liveTurns,
     veloElicitations,
+    veloPermissions,
     respondToVelo,
+    respondPermissionToVelo,
     sessionUsages,
     pendingPermissionsBySession,
     setPendingPermissionsBySession,

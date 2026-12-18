@@ -4,11 +4,13 @@ import { Loader2, LogIn, RefreshCw, Terminal } from "lucide-react";
 import {
   BUILTIN_CALENDAR_PLUGIN_ID,
   BUILTIN_MAIL_PLUGIN_ID,
+  COMPUTER_USE_PLUGIN_ID,
   normalizeOAuthCallbackPort,
   type CliProbeResult,
   type McpTestResult,
   type PluginAuthProbeResult,
 } from "@veloom/shared";
+import { ComputerUsePanel } from "./ComputerUsePanel.js";
 import { OfficeConnectorsPanel } from "./OfficeConnectorsPanel.js";
 import { saveBeforeLoomScopeChange } from "./LoomEditorSaves.js";
 import { PluginsHttpMcpAuthFields, PluginsStdioMcpAuthFields } from "./PluginsMcpAuthFields.js";
@@ -752,6 +754,9 @@ export function PluginsWorkbenchDetailConfig({
                 )}
               </div>
             </details>
+            {entry.manifest?.id === COMPUTER_USE_PLUGIN_ID && (
+              <ComputerUsePanel mode="plugin" onNotice={showNotice} />
+            )}
           </div>
         ))}
     </div>

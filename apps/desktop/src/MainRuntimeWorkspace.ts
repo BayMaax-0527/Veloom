@@ -19,9 +19,22 @@ import type {
 import type { MainRuntime } from "./MainRuntime.js";
 
 export function sendEvent(rt: MainRuntime, event: StreamEvent): void {
-  if ("sessionId" in event && event.sessionId?.startsWith("velo:")) {
+  if (
+    "sessionId" in event &&
+    (event.sessionId?.startsWith("velo:") || event.sessionId?.startsWith("velo-scope:"))
+  ) {
     rt.veloStreams?.get(event.sessionId)?.(event);
-    if (event.type !== "elicitation_request" && event.type !== "elicitation_resolved") return;
+    if (
+      event.type !== "elicitation_request" &&
+      event.type !== "elicitation_resolved" &&
+      event.type !== "permission_request" &&
+      event.type !== "permission_resolved"
+    ) {
+      return;
+    }
+    if (rt.veloPopup && !rt.veloPopup.isDestroyed()) {
+      sendTypedRendererEvent(rt.veloPopup, "veloom:event", event);
+    }
   }
   sendTypedRendererEvent(rt.mainWindow, "veloom:event", event);
 }

@@ -28,6 +28,8 @@ import { listProviderMentionContext } from "./ProviderMentionContext.js";
 import { detectDesktopAcpProviders } from "./MainIpcCliAgents.js";
 import { registerSearchAndUsageIpc } from "./MainIpcSearchUsage.js";
 import { registerUsabilityIpc } from "./MainIpcUsability.js";
+import { disposeSessionMcpPool } from "./SessionMcpPool.js";
+import { ensureDefaultPersonalProject } from "./VeloSessionPool.js";
 import {
   assertInsideProject,
   buildCliSpawnEnv,
@@ -178,14 +180,7 @@ export function registerCoreIpc(rt: MainRuntime): void {
     return rt.db.upsertProject(basename(folderPath), folderPath);
   });
 
-  handle("veloom:projects:ensureDefault", async () => {
-    const existing = rt.db.listProjects()[0];
-    if (existing) return existing;
-    const personalDir = join(rt.dataDir, "personal-workspace");
-    await mkdir(personalDir, { recursive: true });
-    const normalizedDir = await realpath(personalDir).catch(() => personalDir);
-    return rt.db.upsertProject("个人工作区", normalizedDir);
-  });
+  handle("veloom:projects:ensureDefault", async () => ensureDefaultPersonalProject(rt));
 
   handle(
     "veloom:projects:remove",
@@ -196,6 +191,7 @@ export function registerCoreIpc(rt: MainRuntime): void {
         rt.apiSessionApprovedPermissions.delete(sess.id);
         rt.autoTitleEligibleSessions.delete(sess.id);
         bumpSessionRevision(rt, sess.id);
+        await disposeSessionMcpPool(sess.id).catch(() => {});
         await closeLiveSession(rt, sess.id);
       }
       rt.db.hideProject(projectId);
@@ -656,6 +652,7 @@ export function registerCoreIpc(rt: MainRuntime): void {
       if (resolver) {
         rt.pendingPermissions.delete(requestId);
         resolver.resolve(optionId);
+        sendEvent(rt, { type: "permission_resolved", sessionId: resolver.sessionId, requestId });
       }
       return { ok: true };
     },
@@ -683,6 +680,7 @@ export function registerCoreIpc(rt: MainRuntime): void {
           ? decision
           : { action: "cancel" };
       resolver.resolve(safeDecision);
+      sendEvent(rt, { type: "elicitation_resolved", sessionId: resolver.sessionId, requestId });
       return { ok: true };
     }
   );

@@ -286,4 +286,19 @@
   .files button:focus-visible {
     outline: 2px solid var(--vl-focus-ring);
   }
+  .workspaceHint {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    margin: 6px 0 0 12px;
+    max-width: calc(100% - 24px);
+    font-size: var(--vl-text-xs);
+    color: var(--vl-muted);
+    line-height: 16px;
+  }
+  .workspaceHint span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
 }

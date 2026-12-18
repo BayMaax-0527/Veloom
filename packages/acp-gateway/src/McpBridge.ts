@@ -238,10 +238,41 @@ interface RoutedMcpTool {
   serverId: string;
   serverName: string;
   originalToolName: string;
+  toolTimeoutMs: number;
   readTrustKey?: string;
   readOnlyHint?: boolean;
   destructiveHint?: boolean;
   client: McpClient;
+}
+
+export function isCuaToolName(name: string): boolean {
+  const lower = name.trim().toLowerCase();
+  return (
+    lower === "cua_run_code" ||
+    lower === "cua_get_api_reference" ||
+    lower === "cua_reset" ||
+    lower.endsWith("__cua_run_code") ||
+    lower.endsWith("__cua_get_api_reference") ||
+    lower.endsWith("__cua_reset")
+  );
+}
+
+export function buildExposedMcpToolName(
+  serverId: string,
+  serverName: string,
+  toolName: string,
+  usedNames: Set<string>
+): string {
+  const srvSlug = sanitizeSegment(serverId || serverName, 20);
+  const toolSlug = sanitizeSegment(toolName, 34);
+  let exposedName = `mcp__${srvSlug}__${toolSlug}`.slice(0, 64);
+  let suffix = 2;
+  while (usedNames.has(exposedName)) {
+    exposedName = `mcp__${srvSlug}__${toolSlug.slice(0, 28)}_${suffix}`.slice(0, 64);
+    suffix += 1;
+  }
+  usedNames.add(exposedName);
+  return exposedName;
 }
 
 function sanitizeSegment(raw: string, maxLen: number): string {
@@ -280,7 +311,7 @@ function stableMcpServerTrustIdentity(srv: McpServerConfig) {
   };
 }
 
-function normalizeInputSchema(schema: unknown): Record<string, unknown> {
+export function normalizeMcpInputSchema(schema: unknown): Record<string, unknown> {
   if (schema && typeof schema === "object" && !Array.isArray(schema)) {
     const rec = schema as Record<string, unknown>;
     return {
@@ -295,7 +326,7 @@ function normalizeInputSchema(schema: unknown): Record<string, unknown> {
   return { type: "object", properties: {} };
 }
 
-function inferToolKind(toolName: string, description = ""): ApiToolDefinition["kind"] {
+export function inferMcpToolKind(toolName: string, description = ""): ApiToolDefinition["kind"] {
   const hay = `${toolName} ${description}`.toLowerCase();
   if (/(?:search|find|query|grep|list|browse)/.test(hay)) return "search";
   if (/(?:read|get|fetch|view|show|inspect|stat|describe)/.test(hay)) return "read";
@@ -400,9 +431,13 @@ export class ExternalMcpBridge {
         const client = new McpClient({ name: "veloom-api-mcp-bridge", version: "0.1.0" });
         let transport: ReturnType<typeof createMcpClientTransport> | null = null;
         try {
-          const deadline = AbortSignal.timeout(connectTimeoutMs);
+          const effectiveConnectTimeout =
+            typeof srv.connectTimeoutMs === "number" && srv.connectTimeoutMs > 0
+              ? srv.connectTimeoutMs
+              : connectTimeoutMs;
+          const deadline = AbortSignal.timeout(effectiveConnectTimeout);
           const options = {
-            timeout: connectTimeoutMs,
+            timeout: effectiveConnectTimeout,
             signal: signal ? AbortSignal.any([signal, deadline]) : deadline,
           };
           transport = await connectMcpWithFallback(client, srv, options, this.fetchImpl);
@@ -460,22 +495,19 @@ export class ExternalMcpBridge {
         transport: item.transport,
       });
 
-      const srvSlug = sanitizeSegment(item.srv.id || item.srv.name, 20);
+      const effectiveToolTimeout =
+        typeof item.srv.toolTimeoutMs === "number" && item.srv.toolTimeoutMs > 0
+          ? item.srv.toolTimeoutMs
+          : 30_000;
       for (const tool of item.tools ?? []) {
-        const toolSlug = sanitizeSegment(tool.name, 34);
-        let exposedName = `mcp__${srvSlug}__${toolSlug}`.slice(0, 64);
-        let suffix = 2;
-        while (usedNames.has(exposedName)) {
-          exposedName = `mcp__${srvSlug}__${toolSlug.slice(0, 28)}_${suffix}`.slice(0, 64);
-          suffix += 1;
-        }
-        usedNames.add(exposedName);
+        const exposedName = buildExposedMcpToolName(item.srv.id, item.srv.name, tool.name, usedNames);
 
         this.routes.set(exposedName, {
           exposedName,
           serverId: item.srv.id,
           serverName: item.srv.name || item.srv.id,
           originalToolName: tool.name,
+          toolTimeoutMs: effectiveToolTimeout,
           readTrustKey:
             tool.annotations?.readOnlyHint === true && tool.annotations?.destructiveHint !== true
               ? createHash("sha256")
@@ -497,12 +529,12 @@ export class ExternalMcpBridge {
           client: item.client,
         });
 
-        const kind = inferToolKind(tool.name, tool.description);
+        const kind = inferMcpToolKind(tool.name, tool.description);
         tools.push({
           name: exposedName,
           kind,
           description: `[MCP: ${item.srv.name || item.srv.id}] ${tool.description || tool.name}`,
-          inputSchema: normalizeInputSchema(tool.inputSchema),
+          inputSchema: normalizeMcpInputSchema(tool.inputSchema),
         });
       }
     }
@@ -545,7 +577,7 @@ export class ExternalMcpBridge {
     }
     try {
       const res = await route.client.callTool({ name: route.originalToolName, arguments: args }, undefined, {
-        timeout: 30_000,
+        timeout: route.toolTimeoutMs,
         signal,
       });
       const images: NonNullable<ApiToolExecResult["images"]> = [];

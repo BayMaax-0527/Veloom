@@ -1,5 +1,6 @@
 import { findModelSpec, modelSupportsVision } from "@veloom/shared/ModelRegistry.js";
 import { isContextOverflowError } from "./ApiClientRetry.js";
+import { isCuaToolName } from "./McpBridge.js";
 import {
   safeJsonParse,
   type ApiChatTurnMessage,
@@ -25,8 +26,12 @@ type Material = {
   unavailable: Map<number, string>;
   all: boolean;
   announced: boolean;
+  isCua?: boolean;
   structured?: Record<string, unknown>;
 };
+
+export const MAX_CUA_WINDOW_SCREENSHOTS = 3;
+export const CUA_FOLDED_SCREENSHOT_NOTICE = "[早期窗口截图已折叠以节省上下文]";
 
 export type Payload = { text: string; images: ApiMaterialImage[] };
 
@@ -157,6 +162,7 @@ function isImageLimit(detail: string) {
 /** Mutable transport state is scoped to one turn. No filesystem capabilities are held here. */
 export class ApiMaterials {
   private readonly items: Material[] = [];
+  private readonly cuaImageItems: Material[] = [];
   private readonly vision: boolean;
   private readonly callbacks: RunApiTurnOptions["callbacks"];
   private readonly contextWindow?: number;
@@ -200,7 +206,8 @@ export class ApiMaterials {
     images: ApiMaterialImage[],
     label?: string,
     toolCallId?: string,
-    structured?: Record<string, unknown>
+    structured?: Record<string, unknown>,
+    isCua = false
   ) {
     const m: Material = {
       ref: this.items.length + 1,
@@ -216,13 +223,16 @@ export class ApiMaterials {
       unavailable: new Map(),
       all: false,
       announced: false,
+      isCua,
       structured,
     };
     images.forEach((_, i) => {
       if (this.vision) m.selected.images.push(i);
+      else if (isCua) m.seen.add(i);
       else m.unavailable.set(i, "纯文本模型未接收图片，请切换视觉模型核对");
     });
     this.items.push(m);
+    if (isCua && images.length > 0) this.cuaImageItems.push(m);
     return m;
   }
 
@@ -259,8 +269,20 @@ export class ApiMaterials {
     };
   }
 
+  private cuaWindowKeepCount(target: Material): number {
+    let remaining = MAX_CUA_WINDOW_SCREENSHOTS;
+    for (let i = this.cuaImageItems.length - 1; i >= 0; i -= 1) {
+      const item = this.cuaImageItems[i];
+      if (item === target) return Math.min(item.images.length, Math.max(0, remaining));
+      remaining -= item.images.length;
+      if (remaining <= 0) return 0;
+    }
+    return 0;
+  }
+
   tool(id: string, name: string, result: ApiToolExecResult): () => Payload {
     const images = result.images ?? [];
+    const isCua = isCuaToolName(name);
     const doc = name === "veloom_read_document" ? safeJsonParse(result.outputText) : {};
     const body = typeof doc.text === "string" ? doc.text : undefined;
     const m = this.add(
@@ -270,9 +292,32 @@ export class ApiMaterials {
       images,
       name,
       id,
-      body === undefined ? undefined : doc
+      body === undefined ? undefined : doc,
+      isCua
     );
-    return () => (full(m) ? { text: result.outputText, images } : content(m));
+    return () => {
+      if (isCua && images.length > 0) {
+        const baseText = full(m) ? result.outputText : content(m).text;
+        if (!this.vision) {
+          return {
+            text: [baseText, "[当前模型不支持视觉，已切换无障碍树模式并略过窗口截图]"]
+              .filter(Boolean)
+              .join("\n"),
+            images: [],
+          };
+        }
+        const keep = this.cuaWindowKeepCount(m);
+        if (keep < images.length) {
+          for (let idx = 0; idx < images.length - keep; idx += 1) m.seen.add(idx);
+          const kept = keep > 0 ? images.slice(images.length - keep) : [];
+          return {
+            text: [baseText, CUA_FOLDED_SCREENSHOT_NOTICE].filter(Boolean).join("\n"),
+            images: kept,
+          };
+        }
+      }
+      return full(m) ? { text: result.outputText, images } : content(m);
+    };
   }
 
   /** Called only after a complete response, never on a rejected request or aborted stream. */

@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import * as Switch from "@radix-ui/react-switch";
 import { ArrowUpRight, ChevronRight, FolderPlus, Plus, RotateCcw, ShieldAlert, X } from "lucide-react";
 import type { PermissionPolicy } from "../../../shared/src/Types.js";
+import { ComputerUsePanel } from "./ComputerUsePanel.js";
 
 const DEFAULT_SHELL_ALLOW = [
   "ls *",
@@ -547,6 +548,7 @@ export function SettingsSecuritySection({ onOpenVelo, onNotice }: SettingsSecuri
           )}
         </div>
       </section>
+      <ComputerUsePanel mode="security" />
     </div>
   );
 }

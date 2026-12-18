@@ -3,7 +3,7 @@ import { existsSync, type Dirent } from "node:fs";
 import { mkdir, readdir, stat } from "node:fs/promises";
 import { dirname, extname, join, relative } from "node:path";
 import { promisify } from "node:util";
-import { ExternalMcpBridge, type ApiToolDefinition, type ApiToolExecResult } from "@veloom/acp-gateway";
+import type { ApiToolDefinition, ApiToolExecResult } from "@veloom/acp-gateway";
 import { makeCanvasDraft, readActiveCanvas, writeCanvasDraft } from "@veloom/shared/CanvasState.js";
 import {
   resolveAuthorizedReadTarget,
@@ -32,12 +32,14 @@ import { callExternalTool, type ToolPermission } from "./ExternalToolPermissions
 import { writeOfficeDeliverableToProject } from "./OfficeWorkspaceOps.js";
 import { evaluateShellCommandPolicy, isProtectedSensitiveFile } from "./SecurityRules.js";
 import { readSkillInstructions } from "./SkillContext.js";
+import { SessionMcpBridgeAdapter } from "./SessionMcpPool.js";
 import { EXTRA_WORKSPACE_TOOLS, executeExtraWorkspaceTool } from "./WorkspaceToolsExtra.js";
 
 const execFileAsync = promisify(execFile);
 
 import { loomTools, type LoomToolCall } from "@veloom/shared/LoomTools";
 interface WorkspaceToolsInput {
+  sessionKey?: string;
   loom?: LoomToolCall;
   mcpFetch?: typeof fetch;
   mcpSignal?: AbortSignal;
@@ -63,7 +65,11 @@ interface WorkspaceToolsInput {
 export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
   const { projectRoot, projectName, canvasFile, task, signal } = input;
   await resolveProjectPath(projectRoot, projectRoot);
-  const mcpBridge = new ExternalMcpBridge(input.mcpFetch);
+  const mcpBridge = new SessionMcpBridgeAdapter({
+    sessionKey: input.sessionKey,
+    fetchImpl: input.mcpFetch,
+    scheduled: Boolean(task),
+  });
   const connectorSignal =
     input.mcpSignal && signal ? AbortSignal.any([input.mcpSignal, signal]) : (input.mcpSignal ?? signal);
   const closeConnectors = () => {

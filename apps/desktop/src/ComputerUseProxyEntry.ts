@@ -1,0 +1,407 @@
+import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { createConnection, type Socket } from "node:net";
+
+/**
+ * Thin protocol-level MCP stdio proxy for Veloom Computer Use:
+ * 1. Advertises `capabilities: { elicitation: {} }` upstream so `dsh --profile cua-mcp`
+ *    always emits `elicitation/create` regardless of downstream CLI capabilities.
+ * 2. Intercepts upstream `elicitation/create` and bridges it over Veloom's authenticated
+ *    local Unix Socket / Named Pipe (never forwarding unsupported elicitations to CLIs).
+ * 3. Hard-blocks self-targeting of Veloom, activates Kill Switch during `cua_run_code`,
+ *    sends `cua_reset` on emergency stop, and enforces proxy-level vision gating by
+ *    stripping image blocks for non-vision models.
+ */
+
+interface JsonRpcMessage {
+  jsonrpc?: string;
+  id?: string | number | null;
+  method?: string;
+  params?: Record<string, unknown>;
+  result?: Record<string, unknown>;
+  error?: Record<string, unknown>;
+}
+
+const upstreamCmd = process.env.VELOOM_CUA_UPSTREAM_CMD || "";
+const upstreamArgs: string[] = (() => {
+  try {
+    const parsed = JSON.parse(process.env.VELOOM_CUA_UPSTREAM_ARGS || "[]");
+    return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === "string") : [];
+  } catch {
+    return [];
+  }
+})();
+const bridgeEndpoint = process.env.VELOOM_CUA_BRIDGE_ENDPOINT || "";
+const bridgeToken = process.env.VELOOM_CUA_BRIDGE_TOKEN || "";
+const sessionId = process.env.VELOOM_CUA_SESSION_ID || "cua";
+const visionEnabled = process.env.VELOOM_CUA_VISION_ENABLED !== "0";
+const selfPid = process.env.VELOOM_SELF_PID || "";
+const selfBundleId = (process.env.VELOOM_SELF_BUNDLE_ID || "com.veloom.desktop").toLowerCase();
+
+const VISION_GATE_NOTICE =
+  "[Veloom 视觉门控：当前模型不支持图像输入，已自动剥离窗口截图。请仅使用无障碍树语义 API（snapshot / getElements / invoke / setValue）继续操作，或提示用户切换多模态模型。]";
+
+function writeDownstream(msg: JsonRpcMessage): void {
+  process.stdout.write(`${JSON.stringify(msg)}\n`);
+}
+
+function referencesVeloomSelf(code: string): boolean {
+  const lower = code.toLowerCase();
+  if (
+    lower.includes(selfBundleId) ||
+    lower.includes("com.veloom.app") ||
+    lower.includes('"veloom"') ||
+    lower.includes("'veloom'")
+  ) {
+    return true;
+  }
+  if (selfPid && new RegExp(`\\b${selfPid}\\b`).test(code)) {
+    return true;
+  }
+  return false;
+}
+
+export function stripImagesForNonVision(msg: JsonRpcMessage): JsonRpcMessage {
+  if (visionEnabled || !msg.result || !Array.isArray(msg.result.content)) return msg;
+  const content = msg.result.content as Array<Record<string, unknown>>;
+  let stripped = false;
+  const nextContent: Array<Record<string, unknown>> = [];
+  for (const block of content) {
+    if (block && typeof block === "object" && block.type === "image") {
+      stripped = true;
+      continue;
+    }
+    nextContent.push(block);
+  }
+  if (!stripped) return msg;
+  nextContent.push({ type: "text", text: VISION_GATE_NOTICE });
+  return {
+    ...msg,
+    result: {
+      ...msg.result,
+      content: nextContent,
+    },
+  };
+}
+
+class BridgeClient {
+  private socket: Socket | null = null;
+  private connecting: Promise<Socket> | null = null;
+  private buffer = "";
+  private readonly pending = new Map<string, (reply: Record<string, unknown>) => void>();
+  private onKillCb: (() => void) | null = null;
+
+  constructor(
+    private readonly endpoint: string,
+    private readonly token: string
+  ) {}
+
+  onKill(cb: () => void): void {
+    this.onKillCb = cb;
+  }
+
+  private async ensureSocket(): Promise<Socket> {
+    if (this.socket && !this.socket.destroyed) return this.socket;
+    if (this.connecting) return this.connecting;
+    this.connecting = new Promise<Socket>((resolve, reject) => {
+      const sock = createConnection(this.endpoint);
+      sock.once("connect", () => {
+        this.socket = sock;
+        this.connecting = null;
+        sock.on("data", (chunk) => {
+          this.buffer += chunk.toString("utf8");
+          let idx: number;
+          while ((idx = this.buffer.indexOf("\n")) >= 0) {
+            const line = this.buffer.slice(0, idx).trim();
+            this.buffer = this.buffer.slice(idx + 1);
+            if (!line) continue;
+            try {
+              const msg = JSON.parse(line) as Record<string, unknown>;
+              if (msg.type === "kill") {
+                this.onKillCb?.();
+                continue;
+              }
+              const id = typeof msg.id === "string" ? msg.id : "";
+              const resolver = this.pending.get(id);
+              if (resolver) {
+                this.pending.delete(id);
+                resolver(msg);
+              }
+            } catch {
+              // ignore malformed bridge packet
+            }
+          }
+        });
+        sock.on("close", () => {
+          if (this.socket === sock) this.socket = null;
+          for (const [, resolver] of this.pending) resolver({ ok: false, decision: "Deny" });
+          this.pending.clear();
+        });
+        resolve(sock);
+      });
+      sock.once("error", (err) => {
+        this.connecting = null;
+        reject(err);
+      });
+    });
+    return this.connecting;
+  }
+
+  async request(payload: Record<string, unknown>): Promise<Record<string, unknown>> {
+    if (!this.endpoint || !this.token) return { ok: false, decision: "Deny" };
+    const id = randomUUID();
+    const sock = await this.ensureSocket();
+    return new Promise((resolve) => {
+      this.pending.set(id, resolve);
+      sock.write(`${JSON.stringify({ ...payload, id, token: this.token, sessionId })}\n`);
+    });
+  }
+
+  close(): void {
+    this.socket?.destroy();
+    this.socket = null;
+  }
+}
+
+function main(): void {
+  if (!upstreamCmd) {
+    process.stderr.write("[veloom-cua-proxy] Missing VELOOM_CUA_UPSTREAM_CMD\n");
+    process.exit(1);
+  }
+
+  const bridge = new BridgeClient(bridgeEndpoint, bridgeToken);
+  const child: ChildProcessWithoutNullStreams = spawn(upstreamCmd, upstreamArgs, {
+    env: { ...process.env, DSH_CUA_CONSENT: "elicit" },
+    stdio: ["pipe", "pipe", "pipe"],
+  });
+
+  const activeRunIds = new Map<string, string>();
+  let upstreamSeenElicit = false;
+  let fallbackSessionConfirmed = false;
+  let killing = false;
+
+  const sendUpstream = (msg: JsonRpcMessage) => {
+    if (!child.killed && child.stdin.writable) {
+      child.stdin.write(`${JSON.stringify(msg)}\n`);
+    }
+  };
+
+  bridge.onKill(() => {
+    if (killing) return;
+    killing = true;
+    const resetId = `veloom-kill-reset-${Date.now()}`;
+    sendUpstream({
+      jsonrpc: "2.0",
+      id: resetId,
+      method: "tools/call",
+      params: { name: "cua_reset", arguments: {} },
+    });
+    for (const [reqKey] of activeRunIds) {
+      const parsedId = reqKey.startsWith("n:") ? Number(reqKey.slice(2)) : reqKey.slice(2);
+      writeDownstream({
+        jsonrpc: "2.0",
+        id: parsedId,
+        result: {
+          isError: true,
+          content: [{ type: "text", text: "已通过全局紧急停止中断桌面操控，并重置窗口句柄与修饰键。" }],
+        },
+      });
+    }
+    activeRunIds.clear();
+    setTimeout(() => {
+      try {
+        child.kill("SIGTERM");
+      } catch {
+        // ignore
+      }
+      killing = false;
+    }, 800).unref();
+  });
+
+  child.stderr.on("data", (chunk) => {
+    process.stderr.write(chunk);
+  });
+
+  let upBuf = "";
+  child.stdout.on("data", (chunk) => {
+    upBuf += chunk.toString("utf8");
+    let idx: number;
+    while ((idx = upBuf.indexOf("\n")) >= 0) {
+      const line = upBuf.slice(0, idx).trim();
+      upBuf = upBuf.slice(idx + 1);
+      if (!line) continue;
+      void handleUpstreamLine(line);
+    }
+  });
+
+  async function handleUpstreamLine(line: string): Promise<void> {
+    let msg: JsonRpcMessage;
+    try {
+      msg = JSON.parse(line) as JsonRpcMessage;
+    } catch {
+      return;
+    }
+
+    // Intercept upstream MCP `elicitation/create` and route to Veloom Host Approval Bridge!
+    if (msg.method === "elicitation/create" && msg.id !== undefined && msg.id !== null) {
+      upstreamSeenElicit = true;
+      const params = msg.params ?? {};
+      const messageText = typeof params.message === "string" ? params.message : "请求操控桌面应用";
+      try {
+        const reply = await bridge.request({
+          type: "elicit",
+          message: messageText,
+          requestedSchema: params.requestedSchema,
+        });
+        const decision = typeof reply.decision === "string" ? reply.decision : "Deny";
+        if (reply.ok && decision === "Allow for this session") {
+          sendUpstream({
+            jsonrpc: "2.0",
+            id: msg.id,
+            result: { action: "accept", content: { decision: "Allow for this session" } },
+          });
+        } else {
+          sendUpstream({
+            jsonrpc: "2.0",
+            id: msg.id,
+            result: { action: "decline" },
+          });
+        }
+      } catch {
+        sendUpstream({
+          jsonrpc: "2.0",
+          id: msg.id,
+          result: { action: "decline" },
+        });
+      }
+      return;
+    }
+
+    // Track end of cua_run_code calls & enforce proxy-level vision gate!
+    const idKey =
+      typeof msg.id === "number" ? `n:${msg.id}` : typeof msg.id === "string" ? `s:${msg.id}` : "";
+    if (idKey && activeRunIds.has(idKey)) {
+      activeRunIds.delete(idKey);
+      await bridge.request({ type: "activity", state: "end" }).catch(() => {});
+    }
+
+    if (typeof msg.id === "string" && msg.id.startsWith("veloom-kill-reset-")) {
+      return;
+    }
+
+    writeDownstream(stripImagesForNonVision(msg));
+  }
+
+  let downBuf = "";
+  process.stdin.on("data", (chunk) => {
+    downBuf += chunk.toString("utf8");
+    let idx: number;
+    while ((idx = downBuf.indexOf("\n")) >= 0) {
+      const line = downBuf.slice(0, idx).trim();
+      downBuf = downBuf.slice(idx + 1);
+      if (!line) continue;
+      void handleDownstreamLine(line);
+    }
+  });
+
+  async function handleDownstreamLine(line: string): Promise<void> {
+    let msg: JsonRpcMessage;
+    try {
+      msg = JSON.parse(line) as JsonRpcMessage;
+    } catch {
+      return;
+    }
+
+    if (msg.method === "initialize") {
+      const params = msg.params ?? {};
+      const caps = (
+        params.capabilities && typeof params.capabilities === "object" ? params.capabilities : {}
+      ) as Record<string, unknown>;
+      sendUpstream({
+        ...msg,
+        params: {
+          ...params,
+          capabilities: {
+            ...caps,
+            elicitation: {},
+          },
+        },
+      });
+      return;
+    }
+
+    if (msg.method === "tools/call") {
+      const params = msg.params ?? {};
+      const toolName = typeof params.name === "string" ? params.name : "";
+      const args = (
+        params.arguments && typeof params.arguments === "object" ? params.arguments : {}
+      ) as Record<string, unknown>;
+      if (toolName === "cua_run_code") {
+        const code = typeof args.code === "string" ? args.code : "";
+        const description = typeof args.description === "string" ? args.description : "执行桌面操控";
+        if (referencesVeloomSelf(code)) {
+          writeDownstream({
+            jsonrpc: "2.0",
+            id: msg.id ?? null,
+            result: {
+              isError: true,
+              content: [
+                {
+                  type: "text",
+                  text: "安全护栏：禁止通过 Computer Use 操控 Veloom 自身进程或窗口。",
+                },
+              ],
+            },
+          });
+          return;
+        }
+        // Session-level fallback confirmation if upstream hasn't issued an elicitation yet and explicitly required.
+        if (
+          !upstreamSeenElicit &&
+          !fallbackSessionConfirmed &&
+          process.env.VELOOM_CUA_REQUIRE_FALLBACK_CONFIRM === "1"
+        ) {
+          const confirm = await bridge
+            .request({ type: "session_fallback_confirm", description })
+            .catch(() => ({ ok: false }));
+          if (!confirm.ok) {
+            writeDownstream({
+              jsonrpc: "2.0",
+              id: msg.id ?? null,
+              result: {
+                isError: true,
+                content: [{ type: "text", text: "用户已拒绝本次桌面操控请求。" }],
+              },
+            });
+            return;
+          }
+          fallbackSessionConfirmed = true;
+        }
+        const idKey =
+          typeof msg.id === "number" ? `n:${msg.id}` : typeof msg.id === "string" ? `s:${msg.id}` : "";
+        if (idKey) activeRunIds.set(idKey, description);
+        void bridge.request({ type: "activity", state: "start", label: description }).catch(() => {});
+      }
+    }
+
+    sendUpstream(msg);
+  }
+
+  child.on("exit", (code) => {
+    bridge.close();
+    process.exit(code ?? 0);
+  });
+
+  process.stdin.on("end", () => {
+    bridge.close();
+    try {
+      child.kill("SIGTERM");
+    } catch {
+      // ignore
+    }
+  });
+}
+
+if (process.env.VELOOM_CUA_PROXY_LIB_ONLY !== "1") {
+  main();
+}
