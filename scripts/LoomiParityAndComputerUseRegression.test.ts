@@ -785,6 +785,10 @@ test("Standalone Computer Use plugin template and marketplace card satisfy AGPL-
 
   const seed = ALL_CURATED_MARKETPLACE_CATALOG.find((item) => item.id === "cli:computer-use");
   assert.ok(seed, "Marketplace must include cli:computer-use");
+  assert.ok(
+    seed.logoUrl?.includes("@deepseek-ai/dsh-cua-mcp"),
+    "cli:computer-use must use official CUA icon"
+  );
   assert.equal(seed.installSpec.kind, "cli_connector");
   if (seed.installSpec.kind === "cli_connector") {
     assert.equal(seed.installSpec.pluginId, "veloom.tool.computer-use");
