@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import * as Switch from "@radix-ui/react-switch";
 import type {
+  BackgroundStatus,
   CoreAutomation,
   CoreOptions,
   CoreSelection,
@@ -10,6 +11,7 @@ import { formatIpcError } from "../app/ErrorMessages.js";
 import { saveVeloSelection } from "../app/SaveVeloSelection.js";
 import { manualOnly } from "./CoreSettingsScope.js";
 import { TimePickerPopover } from "./TimePickerPopover.js";
+import { scopeTime } from "./VeloScopeDetails.js";
 
 export interface VeloSettings {
   options?: CoreOptions;
@@ -91,6 +93,75 @@ function settingsHint(options?: CoreOptions) {
 
 export function canConfigureVelo(velo?: VeloSettings) {
   return Boolean(velo?.options && !settingsHint(velo.options) && !velo.saving && velo.refresh);
+}
+
+const CADENCE_OPTIONS: Array<{ value: CoreAutomation["cadence"]; label: string }> = [
+  { value: "manual", label: "手动" },
+  { value: "daily", label: "每天 09:00" },
+  { value: "weekly", label: "每周一 09:00" },
+];
+
+export function VeloCadenceRows({ velo, status }: { velo?: VeloSettings; status?: BackgroundStatus }) {
+  const settings = velo?.options?.selection.automation ?? manualOnly;
+  const disabled = !canConfigureVelo(velo);
+  const hint = settingsHint(velo?.options);
+  const runnerSummary = velo?.options?.enabled
+    ? [
+        status?.running ? (status.independent ? "独立后台运行中" : "应用内运行中") : "后台待命",
+        status?.waiting ? `${status.waiting} 项等待` : "",
+        status?.pausedUntil ? `暂停至 ${scopeTime(status.pausedUntil)}` : "",
+        status?.nextUpdate ? `下次更新 ${scopeTime(status.nextUpdate)}` : "",
+        status?.lastScan ? `上次检查 ${scopeTime(status.lastScan)}` : "",
+      ]
+        .filter(Boolean)
+        .join(" · ")
+    : "启用 Velo 后按此频率自动整理";
+
+  const patchAutomation = (value: Partial<CoreAutomation>) =>
+    void velo?.save({ automation: { ...settings, ...value } });
+
+  return (
+    <>
+      <div className="vl-settings-row">
+        <div>
+          <div className="vl-setting-label">定期整理</div>
+          <p>{runnerSummary}</p>
+          {status?.issue && <p>{status.issue}</p>}
+          {hint && <p>{hint}</p>}
+        </div>
+        <div className="vl-segmented" role="group" aria-label="定期整理">
+          {CADENCE_OPTIONS.map((opt) => (
+            <button
+              key={opt.value}
+              type="button"
+              className="vl-segmented-tab"
+              aria-pressed={settings.cadence === opt.value}
+              disabled={disabled}
+              onClick={() => settings.cadence !== opt.value && patchAutomation({ cadence: opt.value })}
+            >
+              <span>{opt.label}</span>
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div className="vl-settings-row">
+        <div>
+          <div className="vl-setting-label">发现变化时自动更新</div>
+          <p>每 5 分钟检查支持此功能的来源并合并短时变化；自动整理会调用所选模型，可能产生费用。</p>
+        </div>
+        <Switch.Root
+          className="switch-root"
+          aria-label="发现变化时自动更新"
+          disabled={disabled}
+          checked={settings.events}
+          onCheckedChange={(events) => patchAutomation({ events })}
+        >
+          <Switch.Thumb className="switch-thumb" />
+        </Switch.Root>
+      </div>
+    </>
+  );
 }
 
 export function VeloBackground({

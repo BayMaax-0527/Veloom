@@ -1,16 +1,11 @@
-import { useState } from "react";
-import { Pause, Play } from "lucide-react";
-import type {
-  BackgroundStatus,
-  CoreAutomation,
-  CoreOptions,
-  CoreSelection,
-  SourceOption,
-} from "@veloom/shared/LoomCoreTypes";
+import type { CoreOptions, CoreSelection, SourceOption } from "@veloom/shared/LoomCoreTypes";
+import { Pause, Play, Sparkles } from "lucide-react";
+import { useEffect, useId, useState } from "react";
 import { Button } from "../primitives/Button.js";
-import { DomainPicker, isMail, manualOnly, pauseGroup, type ScopeProps } from "./CoreSettingsScope.js";
-import { sourceLabel, type ReadReview } from "./VeloScopePermissions.js";
-import styles from "./VeloScope.module.css";
+import { Input } from "../primitives/Input.js";
+import { DomainPicker, isMail, pauseGroup, type ScopeProps } from "./CoreSettingsScope.js";
+import styles from "./SettingsVeloScopeSections.module.css";
+import { type ReadReview, sourceLabel } from "./VeloScopePermissions.js";
 
 export function scopeTime(value?: string) {
   return value && Number.isFinite(Date.parse(value))
@@ -21,51 +16,6 @@ export function scopeTime(value?: string) {
         minute: "2-digit",
       })
     : "";
-}
-
-export function VeloCadence({ options, form, patch, status }: ScopeProps & { status?: BackgroundStatus }) {
-  const settings = form.automation ?? manualOnly;
-  const change = (value: Partial<CoreAutomation>) => patch({ automation: { ...settings, ...value } });
-  return (
-    <>
-      <label className={styles.split}>
-        定期整理
-        <select
-          value={settings.cadence}
-          aria-label="定期整理"
-          onChange={(e) => change({ cadence: e.target.value as CoreAutomation["cadence"] })}
-        >
-          <option value="manual">关闭定期更新</option>
-          <option value="daily">每天上午 9 点</option>
-          <option value="weekly">每周一上午 9 点</option>
-        </select>
-      </label>
-      <label className={styles.split}>
-        发现变化时更新
-        <input
-          type="checkbox"
-          checked={settings.events}
-          onChange={(e) => change({ events: e.target.checked })}
-        />
-      </label>
-      <p>每 5 分钟检查支持此功能的来源，合并短时间内的变化。自动整理会调用所选模型，可能产生费用。</p>
-      <div className={styles.section}>
-        <strong>{!options.enabled ? "Velo 已停用" : status?.running ? "后台运行中" : "后台未运行"}</strong>
-        <p>
-          {[
-            status?.independent ? "独立后台" : "应用内",
-            status?.waiting ? status.waiting + " 项等待" : "",
-            status?.pausedUntil && "暂停至 " + scopeTime(status.pausedUntil),
-            status?.nextUpdate && "下次更新 " + scopeTime(status.nextUpdate),
-            status?.lastScan && "上次检查 " + scopeTime(status.lastScan),
-          ]
-            .filter(Boolean)
-            .join(" · ")}
-        </p>
-        {status?.issue && <small>{status.issue}</small>}
-      </div>
-    </>
-  );
 }
 
 export function VeloSourceActions({
@@ -84,32 +34,40 @@ export function VeloSourceActions({
   const paused = group.every((s) => form.paused?.includes(s.source) ?? s.paused);
   const label = sourceLabel(item, options);
   const state = paused ? "恢复" : "暂停";
+  const metaText = [
+    item.domain === "work" ? "工作" : "个人",
+    isMail(item) && "收件箱和已发送",
+    paused && "已暂停",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+
   return (
     <>
       {group.map((s) => s.unavailable && <small key={s.source}>{s.unavailable}</small>)}
-      <div className={styles.actions}>
-        <small>
-          {[item.domain === "work" ? "工作" : "个人", isMail(item) && "收件箱和已发送", paused && "已暂停"]
-            .filter(Boolean)
-            .join(" · ")}
-        </small>
-        <button
-          type="button"
-          aria-label={state + " " + label}
-          disabled={disabled}
-          onClick={() => patch(pauseGroup(form, group, !paused))}
-        >
-          {paused ? <Play size={12} aria-hidden /> : <Pause size={12} aria-hidden />}
-          {state}
-        </button>
-        <button
-          type="button"
-          aria-label={"清除 " + label + " 的 Velo 数据"}
-          disabled={disabled}
-          onClick={() => clear(item)}
-        >
-          清除…
-        </button>
+      <div className={styles.sourceActions}>
+        <span className={styles.sourceActionsMeta}>{metaText}</span>
+        <div className={styles.sourceActionsBtns}>
+          <button
+            type="button"
+            className={styles.sourceActionBtn}
+            aria-label={state + " " + label}
+            disabled={disabled}
+            onClick={() => patch(pauseGroup(form, group, !paused))}
+          >
+            {paused ? <Play size={11} aria-hidden /> : <Pause size={11} aria-hidden />}
+            <span>{state}</span>
+          </button>
+          <button
+            type="button"
+            className={`${styles.sourceActionBtn} ${styles.sourceActionDanger}`}
+            aria-label={"清除 " + label + " 的 Velo 数据"}
+            disabled={disabled}
+            onClick={() => clear(item)}
+          >
+            <span>清除…</span>
+          </button>
+        </div>
       </div>
     </>
   );
@@ -146,15 +104,16 @@ export function VeloReadReview({
   ]
     .filter(Boolean)
     .join("，");
+
   return (
-    <>
+    <div className={`${styles.reviewBanner} lc-config`}>
       {review && (
         <>
-          <strong>{review.title}</strong>
-          <p>{review.detail}</p>
+          <strong className={styles.reviewTitle}>{review.title}</strong>
+          <p className={styles.reviewText}>{review.detail}</p>
           {domain && (
-            <div className={styles.split}>
-              归属
+            <div className={styles.reviewRow}>
+              <span>归属</span>
               {review.setDomain ? (
                 <DomainPicker label={review.title} domain={domain} change={setDomain} />
               ) : (
@@ -163,19 +122,23 @@ export function VeloReadReview({
             </div>
           )}
           {!review.localOnly && (
-            <p>
-              更新时，授权材料、身份与规则会交给所选模型。工作和个人分开整理。
-              {models && "默认模型 · " + models}
-              {!!options.selection.readers?.length && "。已单独指定的初筛模型优先。"}
+            <p className={styles.reviewText}>
+              更新时，授权材料、身份与规则会交给所选模型，工作和个人分开整理。
+              {models && "默认模型：" + models}
+              {!!options.selection.readers?.length && "；已单独指定的初筛模型优先。"}
             </p>
           )}
         </>
       )}
       {options.scopeIssue && (
-        <div className={styles.error}>{options.scopeIssue} 确认后将移除这些失效授权。</div>
+        <div className={styles.reviewWarn}>{options.scopeIssue} 确认后将移除这些失效授权。</div>
       )}
-      {stale && <p role="alert">视野已变化，请返回重新核对。</p>}
-      <div className={styles.footer}>
+      {stale && (
+        <p className={styles.reviewWarn} role="alert">
+          视野已变化，请取消后重新核对。
+        </p>
+      )}
+      <div className={styles.reviewFooter}>
         <Button size="sm" variant="ghost" onClick={cancel}>
           取消
         </Button>
@@ -183,41 +146,93 @@ export function VeloReadReview({
           size="sm"
           variant="primary"
           disabled={stale}
-          onClick={() => save(options, { ...patch, ...(domain && review?.setDomain?.(domain)) })}
+          onClick={() => void save(options, { ...patch, ...(domain && review?.setDomain?.(domain)) })}
         >
           {review ? "确认授权" : "确认移除失效授权"}
         </Button>
       </div>
-    </>
+    </div>
   );
 }
 
 export function VeloIdentity({ options, save }: { options: CoreOptions; save: Save }) {
-  const [base] = useState(options);
+  const nameId = useId();
+  const roleId = useId();
+  const rulesId = useId();
+  const [base, setBase] = useState(options);
   const { name, role, rules } = base.selection;
   const [draft, setDraft] = useState({ name, role, rules });
-  const suggestion = base.suggestedIdentity;
-  const stale = base.revision !== options.revision;
+  const [saving, setSaving] = useState(false);
+
+  const suggestion = options.suggestedIdentity;
   const modified = draft.name !== name || draft.role !== role || draft.rules !== rules;
+
+  useEffect(() => {
+    if (options.revision === base.revision) return;
+    const syncedWithLive =
+      draft.name === options.selection.name &&
+      draft.role === options.selection.role &&
+      draft.rules === options.selection.rules;
+    if (!modified || syncedWithLive) {
+      setBase(options);
+      setDraft({
+        name: options.selection.name,
+        role: options.selection.role,
+        rules: options.selection.rules,
+      });
+    }
+  }, [options, base.revision, modified, draft.name, draft.role, draft.rules]);
+
+  const stale = modified && base.revision !== options.revision;
+
+  async function handleSave() {
+    if (stale || !modified || saving) return;
+    setSaving(true);
+    try {
+      await save(base, draft);
+    } finally {
+      setSaving(false);
+    }
+  }
+
   return (
     <>
-      <label className={styles.field}>
-        我的姓名
-        <input
-          maxLength={80}
-          value={draft.name}
-          placeholder="材料中如何称呼你"
-          onChange={(e) => setDraft({ ...draft, name: e.target.value })}
-        />
-      </label>
+      <div className={styles.identityGrid}>
+        <div className={styles.field}>
+          <label htmlFor={nameId} className={styles.fieldLabel}>
+            我的姓名
+          </label>
+          <Input
+            id={nameId}
+            maxLength={80}
+            value={draft.name}
+            placeholder="材料中如何称呼你"
+            onChange={(e) => setDraft({ ...draft, name: e.target.value })}
+          />
+        </div>
+        <div className={styles.field}>
+          <label htmlFor={roleId} className={styles.fieldLabel}>
+            职责
+          </label>
+          <Input
+            id={roleId}
+            maxLength={180}
+            value={draft.role}
+            placeholder="例如：项目负责人"
+            onChange={(e) => setDraft({ ...draft, role: e.target.value })}
+          />
+        </div>
+      </div>
+
       {!draft.name.trim() && suggestion && (
-        <div className={styles.suggestion}>
+        <div className={styles.suggestionBar}>
           <span>
-            未填姓名时，Velo 会使用{suggestion.source}中的姓名「{suggestion.name}」。
-            {suggestion.role && !draft.role.trim() && "建议职责 · " + suggestion.role}
+            <Sparkles size={12} aria-hidden /> 未填姓名时，Velo 会使用{suggestion.source}中的「
+            {suggestion.name}」{suggestion.role && !draft.role.trim() ? ` · ${suggestion.role}` : ""}
           </span>
-          <button
-            type="button"
+          <Button
+            size="sm"
+            variant="secondary"
             onClick={() =>
               setDraft({
                 ...draft,
@@ -227,33 +242,60 @@ export function VeloIdentity({ options, save }: { options: CoreOptions; save: Sa
             }
           >
             填入
-          </button>
+          </Button>
         </div>
       )}
-      <label className={styles.field}>
-        职责
-        <input
-          maxLength={180}
-          value={draft.role}
-          placeholder="例如，项目负责人"
-          onChange={(e) => setDraft({ ...draft, role: e.target.value })}
-        />
-      </label>
-      <label className={styles.field}>
-        需要遵守的规则
+
+      <div className={styles.field}>
+        <label htmlFor={rulesId} className={styles.fieldLabel}>
+          需要遵守的规则
+        </label>
         <textarea
-          rows={4}
+          id={rulesId}
+          className="text-input vl-settings-textarea"
+          rows={3}
           maxLength={2000}
           value={draft.rules}
-          placeholder="例如，实名名册不发群"
+          placeholder="例如：实名名册不发群；仅同步与我直接相关的评审结论"
           onChange={(e) => setDraft({ ...draft, rules: e.target.value })}
         />
-      </label>
-      <p>身份和规则会交给整理模型。外发限制请在「权限与安全」中设置。</p>
-      {stale && <p role="alert">视野已变化，请返回重新核对。</p>}
-      <Button size="sm" variant="primary" disabled={stale || !modified} onClick={() => save(base, draft)}>
-        保存身份与规则
-      </Button>
+      </div>
+
+      {stale && (
+        <div className={styles.reviewWarn} role="alert">
+          视野配置已在别处更新，请先加载最新内容后再保存。
+        </div>
+      )}
+
+      <div className={styles.formFooter}>
+        <p className={styles.formHint}>身份与规则会交给整理模型；外发限制请在「权限与安全」中设置。</p>
+        <div className={styles.formActions}>
+          {stale && (
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() => {
+                setBase(options);
+                setDraft({
+                  name: options.selection.name,
+                  role: options.selection.role,
+                  rules: options.selection.rules,
+                });
+              }}
+            >
+              加载最新
+            </Button>
+          )}
+          <Button
+            size="sm"
+            variant="primary"
+            disabled={stale || !modified || saving}
+            onClick={() => void handleSave()}
+          >
+            {saving ? "保存中…" : "保存身份与规则"}
+          </Button>
+        </div>
+      </div>
     </>
   );
 }

@@ -15,6 +15,7 @@ import { included } from "./CoreSettingsScope.js";
 import {
   canConfigureVelo,
   VeloBackground,
+  VeloCadenceRows,
   VeloReminderRows,
   type VeloSettings,
   VeloUnavailable,
@@ -103,7 +104,7 @@ export function SettingsVeloSection({
                 <p>
                   {options
                     ? veloEnabled
-                      ? `已授权 ${authorizedSourceCount} 个来源 · 可在右上角「视野」速控，或在下方管理完整来源与身份规则`
+                      ? `已授权 ${authorizedSourceCount} 个来源 · 可在右上角「视野」一键开关`
                       : "未启用时不会读取任何对话或文档；开启后仅整理已授权来源"
                     : "正在读取 Velo 状态…"}
                 </p>
@@ -211,6 +212,7 @@ export function SettingsVeloSection({
             onUpdatePreferences={updatePreferences}
             onNotice={onNotice}
           />
+          <VeloCadenceRows velo={velo} status={loomState?.background} />
           <VeloBackground velo={velo} showUnavailable={false} />
           <VeloReminderRows velo={velo} />
 
