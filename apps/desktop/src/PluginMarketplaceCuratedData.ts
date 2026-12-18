@@ -815,7 +815,13 @@ export const CURATED_OPEN_MCP_CATALOG: ReadonlyArray<CuratedPluginSeed> = [
     engineScope: "all",
     capabilities: ["cli", "mcp", "skill"],
     capabilityLabels: ["免装客户端", "协议层审批", "全局急停"],
-    brandColor: "#2563EB",
+    brandColor: "#5269E1",
+    logoUrl: "https://cdn.jsdelivr.net/npm/@deepseek-ai/dsh-cua-mcp@latest/icon.svg",
+    logoFallbacks: [
+      "https://unpkg.com/@deepseek-ai/dsh-cua-mcp@latest/icon.svg",
+      "https://avatars.githubusercontent.com/u/148330874?s=128&v=4",
+      "https://www.deepseek.com/favicon.ico",
+    ],
     homepageUrl: DSH_OFFICIAL_DOWNLOAD_URL,
     defaultPrompts: [
       "查看当前打开的桌面应用窗口，先读取无障碍树再帮我核对表单内容",
