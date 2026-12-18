@@ -1,7 +1,7 @@
 # Veloom 开发待办与路线清单（TODO）
 
-> **更新日期**：2026-12-17 · **当前基线**：`Velo & Loom Lite v2 + Full Audit Hardening`
-> **权威文档**：[架构与安全总纲](architecture.md) · [主动式轻量脉络 v2](LoomProactiveArchitecture.md) · [脉络历史设计与迁移](LoomDesign.md) · [连续历史回放规范](LoomReplay.md) · [前端工程约定](FrontendConventions.md) · [四轮用户旅程双盲审计总报告](UserJourneyAudit.md) · [工程铁则](../AGENTS.md)
+> **更新日期**：2026-12-18 · **当前基线**：`Loomi & Loom Lite v2 + Full Audit Hardening`
+> **权威文档**：[架构与安全总纲](architecture.md) · [Loomi 互通与桌面操控方案](LoomiParityAndComputerUse.md) · [主动式轻量脉络 v2](LoomProactiveArchitecture.md) · [脉络历史设计与迁移](LoomDesign.md) · [连续历史回放规范](LoomReplay.md) · [前端工程约定](FrontendConventions.md) · [四轮用户旅程双盲审计总报告](UserJourneyAudit.md) · [工程铁则](../AGENTS.md)
 
 ---
 
@@ -23,6 +23,7 @@
 
 - [x] **VEL-ATT-01 · 附件固定截断与续读提前结束**。移除首轮 16,000 字符、8 张文档图等应用层固定截断，修复独立图片载荷丢失、Excel 源行列不可达和分页误报结束。由模型根据任务自主分段，直连 API、原生 CLI、普通对话与 Loomi 共用读取和覆盖校验。见[实测与修复设计](VeloAgentArchitecture.md#2-先修共享附件读取缺陷)及[验收 R01–R06](VeloAgentArchitecture.md#9-验收矩阵)。
 - [ ] 按[实施核对记录](LoomiExecutionVerification.md)继续验证真实原生 CLI、视觉模型和跨天复合交付，保留各渠道的独立验收结论。
+- [ ] **VEL-LOOMI-CUA · Loomi 与常规对话能力全互通及独立 Computer Use 插件**。按 [LoomiParityAndComputerUse.md](LoomiParityAndComputerUse.md) 分两阶段落地：Phase 1 打通前台活跃空间/画布解耦直连、对话流内联 `VeloConfirmCard` 审批队列与按 `scope` 复用的 ACP 热保活池；Phase 2 落地主包 0 MB 增量且 AGPL-3.0 合规的独立桌面操控插件（含后端可插拔抽象、MCP `elicitation` 协议层审批代理桥、防自我审批与全局急停热键、Direct API 懒启动热复用与截图滑动窗口、双端视觉门控及四重原生 CUA 活探测自动退让）。
 
 ---
 
