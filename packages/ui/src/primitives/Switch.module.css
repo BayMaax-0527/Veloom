@@ -9,6 +9,7 @@
     padding: var(--vl-space-0-5);
     border: 0;
     border-radius: var(--vl-radius-pill);
+    corner-shape: round;
     background: var(--vl-modal-switch-off);
     cursor: pointer;
     transition: background-color var(--vl-duration-normal) var(--vl-ease);
@@ -41,6 +42,7 @@
   .thumb {
     display: block;
     border-radius: var(--vl-radius-pill);
+    corner-shape: round;
     background: var(--vl-switch-thumb-off);
     box-shadow: var(--vl-switch-thumb-shadow);
     transition: transform var(--vl-duration-normal) var(--vl-ease);

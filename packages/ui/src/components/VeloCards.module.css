@@ -3,10 +3,12 @@
 @layer components {
   /* ── Unified Velo Card Skeleton (1 Grammar × 4 Core Archetypes) ── */
   .card {
+    --vl-corner-shape: round;
     width: min(540px, 100%);
     background: var(--vl-velo-card-bg);
     border: var(--vl-border-width) solid var(--vl-border-l2);
     border-radius: var(--vl-radius-lg);
+    corner-shape: round;
     box-shadow: var(--vl-velo-card-shadow);
     position: relative;
     transition:
@@ -90,6 +92,7 @@
     margin: 2px 4px 2px 2px;
     padding: 0;
     border-radius: 50%;
+    corner-shape: round;
     border: 1.5px solid var(--vl-border-strong);
     background: var(--vl-velo-card-bg);
     color: transparent;
@@ -168,6 +171,7 @@
     padding: 0;
     border: 0;
     border-radius: 50%;
+    corner-shape: round;
     background: transparent;
     color: var(--vl-muted);
     display: grid;
@@ -194,6 +198,7 @@
     height: var(--vl-control-xs);
     padding: 0 8px;
     border-radius: var(--vl-radius-pill);
+    corner-shape: round;
     font-size: var(--vl-text-2xs);
     font-weight: var(--vl-weight-medium);
     background: var(--vl-subtle);
@@ -205,6 +210,7 @@
     width: 6px;
     height: 6px;
     border-radius: 50%;
+    corner-shape: round;
     background: currentColor;
     flex: none;
   }
@@ -241,6 +247,7 @@
     height: var(--vl-control-sm);
     padding: 0 8px;
     border-radius: var(--vl-radius-pill);
+    corner-shape: round;
     border: var(--vl-border-width) solid var(--vl-border-l2);
     background: var(--vl-velo-card-inset);
     color: var(--vl-ink-2);
@@ -264,6 +271,7 @@
     color: var(--vl-muted);
   }
   .duePanel {
+    --vl-corner-shape: round;
     min-width: 196px;
     padding: var(--vl-menu-padding);
     display: flex;
@@ -450,6 +458,7 @@
     width: 16px;
     height: 16px;
     border-radius: 50%;
+    corner-shape: round;
     border: 1.5px solid var(--vl-border-strong);
     display: grid;
     place-items: center;
@@ -463,6 +472,7 @@
     width: 8px;
     height: 8px;
     border-radius: 50%;
+    corner-shape: round;
     background: var(--vl-velo-blue-ink);
   }
   .optionTitle {
@@ -642,6 +652,7 @@
     height: 22px;
     padding: 0 8px;
     border-radius: var(--vl-radius-pill);
+    corner-shape: round;
     border: var(--vl-border-width) solid transparent;
     background: transparent;
     color: var(--vl-muted);
@@ -734,7 +745,7 @@
   .subIcon {
     width: var(--vl-control-sm);
     height: var(--vl-control-sm);
-    border-radius: var(--vl-radius-xs);
+    border-radius: var(--vl-radius-sm);
     display: grid;
     place-items: center;
     flex: none;
@@ -794,6 +805,7 @@
     height: 26px;
     padding: 0 10px;
     border-radius: var(--vl-radius-pill);
+    corner-shape: round;
     border: var(--vl-border-width) solid transparent;
     background: transparent;
     color: var(--vl-ink-2);

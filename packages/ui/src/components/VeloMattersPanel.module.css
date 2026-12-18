@@ -1,12 +1,13 @@
 @layer tokens, base, vendor, components, themes, overrides;
 @layer components {
   .root {
+    --vl-corner-shape: round;
     display: flex;
     flex-direction: column;
     flex: 1;
     min-height: 0;
     min-width: 0;
-    background: var(--vl-velo-canvas-bg);
+    background: var(--vl-bg);
     color: var(--vl-ink);
   }
   .filterBar {
@@ -34,6 +35,7 @@
     padding: 0 10px;
     border: 0;
     border-radius: var(--vl-radius-pill);
+    corner-shape: round;
     background: transparent;
     color: var(--vl-ink-2);
     font: inherit;
@@ -115,11 +117,18 @@
     transition:
       background-color var(--vl-duration-fast) ease,
       border-color var(--vl-duration-fast) ease,
-      box-shadow var(--vl-duration-fast) ease;
+      box-shadow var(--vl-duration-normal) ease,
+      transform var(--vl-duration-fast) ease;
   }
   .card:hover {
     border-color: var(--vl-border-l3);
     box-shadow: var(--vl-velo-card-shadow-hover);
+    transform: translateY(-1px);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .card:hover {
+      transform: none;
+    }
   }
   .cardHead {
     display: flex;
@@ -133,6 +142,7 @@
     margin-top: 2px;
     padding: 0;
     border-radius: 50%;
+    corner-shape: round;
     border: 1.5px solid var(--vl-border-strong);
     background: var(--vl-velo-card-bg);
     color: transparent;
@@ -157,7 +167,7 @@
   .kindIcon {
     width: var(--vl-control-sm);
     height: var(--vl-control-sm);
-    border-radius: var(--vl-radius-xs);
+    border-radius: var(--vl-radius-sm);
     display: grid;
     place-items: center;
     flex: none;
@@ -236,6 +246,7 @@
     height: var(--vl-control-xs);
     padding: 0 8px;
     border-radius: var(--vl-radius-pill);
+    corner-shape: round;
     background: var(--vl-subtle);
     color: var(--vl-ink-2);
     font-size: var(--vl-text-2xs);
@@ -246,6 +257,7 @@
     width: 6px;
     height: 6px;
     border-radius: 50%;
+    corner-shape: round;
     background: currentColor;
     flex: none;
   }
@@ -280,6 +292,7 @@
     max-width: 100%;
     padding: 0 10px;
     border-radius: var(--vl-radius-pill);
+    corner-shape: round;
     border: var(--vl-border-width) solid var(--vl-border-l2);
     background: var(--vl-velo-card-inset);
     color: var(--vl-ink-2);
@@ -385,6 +398,7 @@
     height: var(--vl-control-md);
     padding: 0 8px;
     border-radius: var(--vl-radius-pill);
+    corner-shape: round;
     border: 0;
     background: transparent;
     color: var(--vl-ink-2);
@@ -408,6 +422,7 @@
     height: var(--vl-control-sm);
     border: 0;
     border-radius: 50%;
+    corner-shape: round;
     background: transparent;
     color: var(--vl-icon);
     display: grid;
@@ -426,6 +441,7 @@
     width: 6px;
     height: 6px;
     border-radius: 50%;
+    corner-shape: round;
     background: var(--vl-velo-blue-ink);
     flex: none;
   }
