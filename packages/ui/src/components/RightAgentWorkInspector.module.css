@@ -1,16 +1,32 @@
 @layer tokens, base, vendor, components, themes, overrides;
 
 @layer components {
-  /* ── Unified Right-Pane Object Inspector (Zero Left Accent Stripes) ── */
+  /* ── Unified Card-Canvas Right-Pane Shell (Zero Left Accent Stripes) ── */
+  .canvasPanel {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-width: 0;
+    min-height: 0;
+    overflow: hidden;
+    background: var(--vl-velo-canvas-bg);
+    color: var(--vl-ink);
+    container-type: inline-size;
+    overflow-wrap: anywhere;
+  }
+  .canvasPanel :global(.lucide) {
+    stroke-width: 1.75;
+  }
+
   .topBar {
     height: var(--vl-titlebar-height);
-    margin: 0 -4px;
-    padding: 0 6px;
+    padding: 0 10px 0 12px;
     flex: none;
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 6px;
+    background: var(--vl-bg);
     border-bottom: var(--vl-border-width) solid var(--vl-border-l1);
     -webkit-app-region: drag;
     font-size: var(--vl-text-sm);
@@ -70,44 +86,158 @@
     flex: none;
   }
 
-  /* ── In-Canvas Object Header (Object Controls Stay Attached to Object) ── */
-  .objHead {
+  /* ── Card Canvas Scroll Container & Adaptive Bento Grid ── */
+  .canvasScroll {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+  .canvasInner {
+    width: 100%;
+    max-width: 1080px;
+    margin-inline: auto;
+    padding: 12px 14px 24px;
     display: flex;
     flex-direction: column;
-    gap: 8px;
-  }
-  .objTitleRow {
-    display: flex;
-    align-items: flex-start;
     gap: 10px;
-    min-width: 0;
   }
-  .objTitle {
-    flex: 1;
-    min-width: 0;
+  .paneCard {
+    width: 100%;
+    max-width: none;
+  }
+  .cardFocused {
+    border-color: var(--vl-velo-blue-border);
+    box-shadow:
+      0 0 0 1px var(--vl-velo-blue-border),
+      var(--vl-velo-card-shadow-hover);
+  }
+  .cardSynced {
+    animation: veloCardSync 650ms ease;
+  }
+  @keyframes veloCardSync {
+    0% {
+      border-color: var(--vl-velo-blue-ink);
+      box-shadow: 0 0 0 2px var(--vl-velo-blue-soft);
+    }
+    100% {
+      border-color: var(--vl-border-l2);
+      box-shadow: var(--vl-velo-card-shadow);
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .cardSynced {
+      animation: none;
+    }
+  }
+
+  .cardGrid {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+    align-items: start;
+  }
+  @container (min-width: 620px) {
+    .cardGridPair {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+
+  /* ── Orchestration Deck Bar (Switch / Focus Deliverable Cards) ── */
+  .deckBar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 4px 2px 0;
+    flex-wrap: wrap;
+  }
+  .deckLabel {
+    font-size: var(--vl-text-2xs);
+    font-weight: var(--vl-weight-semibold);
+    color: var(--vl-muted);
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .deckPills {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    flex-wrap: wrap;
+  }
+  .deckPill {
+    height: var(--vl-control-sm);
+    padding: 0 10px;
+    border-radius: var(--vl-radius-pill);
+    border: var(--vl-border-width) solid transparent;
+    background: transparent;
+    color: var(--vl-ink-2);
+    font: inherit;
+    font-size: var(--vl-text-2xs);
+    font-weight: var(--vl-weight-medium);
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    cursor: pointer;
+    transition:
+      background-color var(--vl-duration-fast) ease,
+      color var(--vl-duration-fast) ease,
+      border-color var(--vl-duration-fast) ease;
+  }
+  .deckPill:hover {
+    background: var(--vl-hover);
+    color: var(--vl-ink);
+  }
+  .deckPill[aria-selected="true"] {
+    background: var(--vl-velo-card-bg);
+    color: var(--vl-ink);
+    border-color: var(--vl-border-l2);
+    box-shadow: var(--vl-capsule-thumb-shadow);
+  }
+  .subTabIconBlue {
+    color: var(--vl-velo-blue-ink);
+    flex: none;
+  }
+  .subTabIconGreen {
+    color: var(--vl-velo-green-ink);
+    flex: none;
+  }
+  .subDotBadge {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--vl-velo-amber-ink);
+    flex: none;
+  }
+
+  /* ── Expanded Card Headers & Titles ── */
+  .cardTitle {
     margin: 0;
-    font-size: var(--vl-text-lg);
+    font-size: var(--vl-text-md);
     font-weight: var(--vl-weight-semibold);
     line-height: 1.45;
     color: var(--vl-ink);
     overflow-wrap: anywhere;
   }
-  .objTitleDone {
+  .cardTitleLg {
+    margin: 0;
+    font-size: var(--vl-text-lg);
+    font-weight: var(--vl-weight-semibold);
+    line-height: 1.42;
+    color: var(--vl-ink);
+    overflow-wrap: anywhere;
+  }
+  .cardTitleDone {
     text-decoration: line-through;
     color: var(--vl-muted);
-  }
-  .objTools {
-    display: inline-flex;
-    align-items: center;
-    gap: 2px;
-    flex: none;
-    margin: -2px -4px 0 0;
   }
   .propRow {
     display: flex;
     align-items: center;
     flex-wrap: wrap;
     gap: 6px;
+    margin-top: 6px;
   }
   .statusPopBtn {
     border: 0;
@@ -146,68 +276,23 @@
     flex: none;
   }
 
-  /* ── In-Pane Segmented Sub-View Bar (Overview / Draft / Patch) ── */
-  .subSeg {
+  /* ── Compact Parent Context Card (When Focusing a Single Deliverable) ── */
+  .contextHead {
     display: flex;
     align-items: center;
-    gap: 2px;
-    padding: 4px;
-    border-radius: var(--vl-radius-md);
-    background: var(--vl-subtle);
-    border: var(--vl-border-width) solid var(--vl-border-l1);
+    gap: 10px;
+    padding: 10px 12px;
+    min-width: 0;
   }
-  .subSegBtn {
+  .contextMain {
     flex: 1;
     min-width: 0;
-    height: var(--vl-control-md);
-    padding: 0 8px;
-    border: 0;
-    border-radius: var(--vl-radius-sm);
-    background: transparent;
-    color: var(--vl-ink-2);
-    font: inherit;
-    font-size: var(--vl-text-xs);
-    font-weight: var(--vl-weight-medium);
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
+    display: flex;
+    flex-direction: column;
     gap: 4px;
-    cursor: pointer;
-    transition:
-      background-color var(--vl-duration-fast) ease,
-      color var(--vl-duration-fast) ease,
-      box-shadow var(--vl-duration-fast) ease;
-  }
-  .subSegBtn > span {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .subSegBtn:hover {
-    color: var(--vl-ink);
-  }
-  .subSegBtn[aria-selected="true"] {
-    background: var(--vl-velo-card-bg);
-    color: var(--vl-ink);
-    box-shadow: var(--vl-capsule-thumb-shadow);
-  }
-  .subTabIconBlue {
-    color: var(--vl-velo-blue-ink);
-    flex: none;
-  }
-  .subTabIconGreen {
-    color: var(--vl-velo-green-ink);
-    flex: none;
-  }
-  .subDotBadge {
-    width: 6px;
-    height: 6px;
-    border-radius: 50%;
-    background: var(--vl-velo-amber-ink);
-    flex: none;
   }
 
-  /* ── Sub-View Body Blocks (Mail Draft / Verified Workbook Proof / Attachments) ── */
+  /* ── Sub-Card Content Blocks (Draft / Proof / Paths / Attachments) ── */
   .draftCopy {
     font-size: var(--vl-text-sm);
     line-height: 1.65;
@@ -242,85 +327,109 @@
     display: flex;
     flex-direction: column;
     gap: 8px;
-    padding: 12px;
-    border-radius: var(--vl-radius-md);
+    padding: 10px 12px;
+    border-radius: var(--vl-radius-sm);
     background: var(--vl-velo-card-inset);
-    border: var(--vl-border-width) solid var(--vl-border-l2);
+    border: var(--vl-border-width) solid var(--vl-border-l1);
   }
-  .proofHead {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
+  .proofDetails {
     font-size: var(--vl-text-xs);
     color: var(--vl-ink-2);
   }
-  .proofHead strong {
-    color: var(--vl-ink);
-    font-weight: var(--vl-weight-medium);
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+  .proofDetails summary {
+    cursor: pointer;
+    color: var(--vl-muted);
+    padding: 4px 0;
+  }
+  .stepsList {
+    margin: 0;
+    padding-left: 18px;
+    font-size: var(--vl-text-sm);
+    color: var(--vl-ink-2);
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
   }
   .dangerGhostBtn:hover:not(:disabled) {
     background: var(--vl-velo-red-soft);
     color: var(--vl-velo-red-ink);
   }
-
-  /* ── Inline Collapsible Evidence & Memory (Never Isolated!) ── */
-  .evSection {
-    margin-top: 4px;
-    padding-top: 12px;
-    border-top: var(--vl-border-width) solid var(--vl-border-l1);
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-  }
-  .evToggle {
+  .cardFootMeta {
     width: 100%;
-    padding: 6px 8px;
-    margin: -6px -8px;
-    border: 0;
-    border-radius: var(--vl-radius-sm);
-    background: transparent;
-    color: var(--vl-ink-2);
-    font: inherit;
-    font-size: var(--vl-text-sm);
-    font-weight: var(--vl-weight-medium);
+    font-size: var(--vl-text-2xs);
+    color: var(--vl-muted);
+    line-height: 1.5;
+  }
+  .cardFootBar {
+    width: 100%;
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 8px;
-    cursor: pointer;
-    transition:
-      background-color var(--vl-duration-fast) ease,
-      color var(--vl-duration-fast) ease;
+    flex-wrap: wrap;
   }
-  .evToggle:hover {
-    background: var(--vl-hover);
-    color: var(--vl-ink);
-  }
-  .evToggleLeft {
+  .footGroup {
     display: inline-flex;
     align-items: center;
     gap: 6px;
+    flex-wrap: wrap;
   }
-  .evToggleHint {
-    font-size: var(--vl-text-2xs);
-    font-weight: var(--vl-weight-regular);
-    color: var(--vl-muted);
-  }
-  .evBody {
+
+  /* ── 1st-Class Collapsible Evidence & Memory Card ── */
+  .evCardBtn {
+    width: 100%;
+    padding: 10px 12px;
+    border: 0;
+    background: transparent;
+    color: var(--vl-ink);
+    font: inherit;
     display: flex;
-    flex-direction: column;
+    align-items: center;
+    justify-content: space-between;
     gap: 10px;
+    text-align: left;
+    cursor: pointer;
+    border-radius: var(--vl-radius-lg);
+    transition: background-color var(--vl-duration-fast) ease;
+  }
+  .evCardBtn:hover {
+    background: var(--vl-hover);
+  }
+  .evCardLeft {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    flex: 1;
+  }
+  .evCardIcon {
+    width: var(--vl-control-sm);
+    height: var(--vl-control-sm);
+    border-radius: var(--vl-radius-xs);
+    background: var(--vl-velo-teal-soft);
+    color: var(--vl-velo-teal-ink);
+    display: grid;
+    place-items: center;
+    flex: none;
+  }
+  .evCardTitle {
+    font-size: var(--vl-text-sm);
+    font-weight: var(--vl-weight-medium);
+    color: var(--vl-ink);
+  }
+  .evCardHint {
+    font-size: var(--vl-text-2xs);
+    color: var(--vl-muted);
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    flex: none;
   }
   .evFactCard {
     padding: 10px 12px;
     border-radius: var(--vl-radius-sm);
     background: var(--vl-velo-card-inset);
-    border: var(--vl-border-width) solid var(--vl-border-l2);
+    border: var(--vl-border-width) solid var(--vl-border-l1);
     display: flex;
     flex-direction: column;
     gap: 6px;
@@ -344,15 +453,11 @@
     gap: 6px;
   }
 
-  /* ── Calendar Conflict Timeline (Clean Full-Perimeter Hairline Borders) ── */
+  /* ── Calendar Conflict Timeline (Uniform Hairline Borders) ── */
   .calTimeline {
     display: flex;
     flex-direction: column;
     gap: 6px;
-    padding: 10px 12px;
-    border-radius: var(--vl-radius-md);
-    background: var(--vl-velo-card-inset);
-    border: var(--vl-border-width) solid var(--vl-border-l1);
   }
   .calSlot {
     display: flex;
@@ -361,7 +466,7 @@
     padding: 8px 10px;
     border-radius: var(--vl-radius-sm);
     border: var(--vl-border-width) solid var(--vl-border-l2);
-    background: var(--vl-velo-card-bg);
+    background: var(--vl-velo-card-inset);
     font-size: var(--vl-text-xs);
     font-variant-numeric: tabular-nums;
     text-align: left;
@@ -401,18 +506,18 @@
     color: var(--vl-ink-2);
   }
 
-  /* ── HTML Preview / Source View ── */
+  /* ── HTML Preview / Source View inside Card ── */
   .sandboxFrame {
     width: 100%;
     height: 320px;
     border: var(--vl-border-width) solid var(--vl-border-l2);
-    border-radius: var(--vl-radius-md);
+    border-radius: var(--vl-radius-sm);
     background: var(--vl-paper-canvas-bg);
   }
   .codeBlock {
     margin: 0;
     padding: 12px;
-    border-radius: var(--vl-radius-md);
+    border-radius: var(--vl-radius-sm);
     border: var(--vl-border-width) solid var(--vl-border-l2);
     background: var(--vl-code-bg);
     color: var(--vl-ink-2);
@@ -423,29 +528,5 @@
     max-height: 360px;
     white-space: pre-wrap;
     word-break: break-word;
-  }
-
-  /* ── Unified Split Sticky Decision Footer ── */
-  .splitFoot {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-    padding: 10px 0 14px;
-    border-top: var(--vl-border-width) solid var(--vl-border-l1);
-    max-height: 45%;
-    overflow: auto;
-  }
-  .splitBar {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    flex-wrap: wrap;
-  }
-  .footGroup {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    flex-wrap: wrap;
   }
 }

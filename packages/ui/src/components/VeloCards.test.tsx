@@ -442,7 +442,7 @@ describe("Velo 统一对话卡片体系与右侧栏审查器", () => {
       expect(screen.getAllByText("市场团队").length).toBeGreaterThanOrEqual(2);
       expect(screen.getAllByText("研发中心")).toHaveLength(1);
 
-      // Event card: propose reschedule fills composer, open detail renders EventInspector timeline
+      // Event card: propose reschedule fills composer, open detail renders EventInspector timeline + orchestrated reschedule draft card
       fireEvent.click(log.getByRole("button", { name: "提议改期" }));
       const composer = document.getElementById("agent-input") as HTMLTextAreaElement;
       expect(composer.value).toContain("Q4 预算终审同步会");
@@ -450,8 +450,13 @@ describe("Velo 统一对话卡片体系与右侧栏审查器", () => {
       expect(await screen.findByText("日程详情")).toBeTruthy();
       expect(screen.getByText("设计系统评审")).toBeTruthy();
       expect(screen.getByText("已有日程")).toBeTruthy();
+      expect(screen.queryByRole("article", { name: "改期建议草稿" })).toBeNull();
       fireEvent.click(screen.getByRole("button", { name: /推荐改期时段/ }));
       expect(screen.getByRole("button", { name: /提议改至/ })).toBeTruthy();
+      const rescheduleCard = screen.getByRole("article", { name: "改期建议草稿" });
+      expect(within(rescheduleCard).getByText(/建议改期至/)).toBeTruthy();
+      fireEvent.click(within(rescheduleCard).getByRole("button", { name: "复制消息" }));
+      expect(writeText).toHaveBeenCalledWith(expect.stringContaining("Q4 预算终审同步会"));
 
       // Document artifact opens ArtifactInspector & forwards onOpenFile
       fireEvent.click(log.getByRole("button", { name: "在右栏阅读" }));
@@ -676,6 +681,119 @@ describe("Velo 统一对话卡片体系与右侧栏审查器", () => {
       expect(onOpenGlobalSearch).toHaveBeenCalledTimes(1);
     } finally {
       mock.restore();
+    }
+  });
+
+  it("右栏复合事项编排同时展开主决策卡、邮件草稿卡、表格改动卡与折叠依据卡，支持单卡折叠与方案联动", async () => {
+    const compoundWork: LiteWorkView = {
+      id: "w-comp",
+      revision: 4,
+      kind: "owner_todo",
+      domain: "work",
+      title: "华东仓运费超支核对与结算安排",
+      note: "",
+      progress: "open",
+      dueLabel: "明天 09:00",
+      muted: false,
+      paths: [],
+      citations: [],
+      updatedAt: now,
+    };
+    const compoundCard: LiteCardView = {
+      id: "c-comp",
+      turnId: "t-comp",
+      workId: "w-comp",
+      domain: "work",
+      title: "华东仓运费超支核对与结算安排",
+      statusBadge: "待处理",
+      preparedSummary: "",
+      state: "open",
+      facets: {
+        advice: {
+          summary: "建议拆成两期验收结算以控制当期预算。",
+          options: [
+            { id: "opt-a", title: "方案 A：分两期结算" },
+            { id: "opt-b", title: "方案 B：全额结算锁折扣" },
+          ],
+        },
+        chosenOptionId: "opt-a",
+        replyDrafts: [
+          {
+            id: "d-comp",
+            revision: 1,
+            channel: "email",
+            recipient: "zhouming@supplier.example",
+            subject: "Re: Q4 报价单分期结算口径确认",
+            sourceRef: "o1",
+            bodyText: "周总您好，建议按两期验收结算。",
+          },
+        ],
+        filePlans: [
+          {
+            id: "fp-comp",
+            revision: 1,
+            fileRef: "f1",
+            title: "Q4采购明细.xlsx",
+            optionId: "opt-a",
+            intent: {
+              op: "replace_text",
+              before: "一次性结清 ¥128,400",
+              after: "首期 ¥84,000 + 尾款 ¥44,400",
+            },
+            verified: true,
+            preview: "首期 ¥84,000 + 尾款 ¥44,400",
+          },
+        ],
+      },
+      citations: [{ originalId: "f1", title: "Q4采购明细.xlsx" }],
+      facts: [
+        { id: "fc-1", text: "华东冷链仓 Q4 单价上浮 11%。", validFrom: now, createdAt: now, citations: [] },
+      ],
+      updatedAt: now,
+    };
+    const { lite, restore } = setupView({
+      turns: [
+        {
+          id: "t-comp",
+          role: "assistant_proactive",
+          domain: "work",
+          text: "已备妥方案与配套材料。",
+          createdAt: now,
+          unread: false,
+        },
+      ],
+      cards: [compoundCard],
+      work: [compoundWork],
+      gaps: [],
+    });
+    try {
+      const log = within(await screen.findByRole("log"));
+      fireEvent.click(log.getByRole("button", { name: "详情与依据" }));
+
+      // Orchestrated deck shows master card + both expanded deliverable cards simultaneously
+      expect(await screen.findByText("配套交付编排 · 2 张展开卡")).toBeTruthy();
+      expect(screen.getByText("周总您好，建议按两期验收结算。")).toBeTruthy();
+      expect(screen.getByText("+ 首期 ¥84,000 + 尾款 ¥44,400")).toBeTruthy();
+
+      // Sibling deliverable cards can collapse and re-expand independently
+      const collapseDraft = screen.getByRole("button", { name: "折叠 回信草稿" });
+      fireEvent.click(collapseDraft);
+      expect(screen.queryByText("周总您好，建议按两期验收结算。")).toBeNull();
+      expect(screen.getByText("+ 首期 ¥84,000 + 尾款 ¥44,400")).toBeTruthy();
+      fireEvent.click(screen.getByRole("button", { name: "展开 回信草稿" }));
+      expect(screen.getByText("周总您好，建议按两期验收结算。")).toBeTruthy();
+
+      // Choosing Option B on the master card sends op: choose for live cross-card linkage
+      fireEvent.click(screen.getAllByRole("button", { name: /方案 B：全额结算锁折扣/ })[1]);
+      await waitFor(() =>
+        expect(lite).toHaveBeenCalledWith({ op: "choose", cardId: "c-comp", optionId: "opt-b" })
+      );
+
+      // Evidence renders as its own collapsible card
+      fireEvent.click(screen.getByRole("button", { name: /记忆与依据/ }));
+      expect(screen.getByText("华东冷链仓 Q4 单价上浮 11%。")).toBeTruthy();
+    } finally {
+      restore();
     }
   });
 });

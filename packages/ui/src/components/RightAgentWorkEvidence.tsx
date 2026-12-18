@@ -1,5 +1,5 @@
 import type { LiteCardView, LiteCitation } from "@veloom/shared/LoomLite";
-import { ChevronDown, ChevronRight } from "lucide-react";
+import { ChevronDown, ChevronRight, Lightbulb } from "lucide-react";
 import { useState } from "react";
 import type { AgentController } from "../app/UseProactiveAgent.js";
 import { Button } from "../primitives/Button.js";
@@ -9,6 +9,7 @@ import {
   WorkSources as Sources,
 } from "./RightAgentWorkEditors.js";
 import insp from "./RightAgentWorkInspector.module.css";
+import cardStyles from "./VeloCards.module.css";
 
 interface RightAgentWorkEvidenceProps {
   agent: AgentController;
@@ -43,18 +44,28 @@ export function RightAgentWorkEvidence({
     .join(" · ");
 
   return (
-    <section className={insp.evSection} aria-label={title}>
-      <button type="button" className={insp.evToggle} aria-expanded={open} onClick={() => setOpen((v) => !v)}>
-        <span className={insp.evToggleLeft}>
-          {open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-          <span>{title}</span>
-          {countSummary && <span className={insp.evToggleHint}>· {countSummary}</span>}
+    <article className={`${cardStyles.card} ${insp.paneCard}`} aria-label={title}>
+      <button
+        type="button"
+        className={insp.evCardBtn}
+        aria-expanded={open}
+        onClick={() => setOpen((v) => !v)}
+      >
+        <span className={insp.evCardLeft}>
+          <span className={insp.evCardIcon} aria-hidden="true">
+            <Lightbulb size={13} />
+          </span>
+          <span className={insp.evCardTitle}>{title}</span>
+          {countSummary && <span className={insp.evCardHint}>· {countSummary}</span>}
         </span>
-        <span className={insp.evToggleHint}>{open ? "收起" : "展开"}</span>
+        <span className={insp.evCardHint}>
+          <span>{open ? "收起" : "展开"}</span>
+          {open ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+        </span>
       </button>
 
       {open && (
-        <div className={insp.evBody}>
+        <div className={cardStyles.body}>
           {facts.map((fact) => (
             <div key={fact.id} className={insp.evFactCard}>
               {editingFactId === fact.id ? (
@@ -102,6 +113,6 @@ export function RightAgentWorkEvidence({
           <Sources list={standaloneOriginals} />
         </div>
       )}
-    </section>
+    </article>
   );
 }

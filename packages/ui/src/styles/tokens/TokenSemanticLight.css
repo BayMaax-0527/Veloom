@@ -318,6 +318,7 @@
   --vl-velo-alert-dot: var(--vl-accent);
 
   /* ── Component Tokens: Velo Unified Cards & Right-Pane Inspector (Light) ── */
+  --vl-velo-canvas-bg: var(--vl-palette-gray-100);
   --vl-velo-card-bg: var(--vl-palette-white);
   --vl-velo-card-inset: var(--vl-palette-gray-50);
   --vl-velo-card-inset-hover: var(--vl-palette-gray-150);
