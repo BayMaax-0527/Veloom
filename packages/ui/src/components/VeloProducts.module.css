@@ -7,12 +7,15 @@
     padding: 8px;
     gap: 4px;
     border-radius: var(--vl-radius-lg);
-    background: var(--vl-subtle);
+    background: var(--vl-velo-card-inset);
+    border: var(--vl-border-width) solid var(--vl-border-l1);
   }
   .group[data-detail] {
     width: 100%;
     background: none;
+    border: 0;
     padding: 0;
+    gap: 6px;
   }
   .object {
     font: inherit;
@@ -24,23 +27,31 @@
     padding: 8px 12px;
     width: 100%;
     text-align: left;
-    border: 0;
+    border: var(--vl-border-width) solid transparent;
     background: transparent;
     border-radius: var(--vl-radius-md);
     cursor: pointer;
+    transition:
+      background-color var(--vl-duration-fast) ease,
+      border-color var(--vl-duration-fast) ease;
+  }
+  .group[data-detail] .object {
+    background: var(--vl-velo-card-inset);
+    border-color: var(--vl-border-l2);
   }
   .object[data-file] {
-    background: var(--vl-bg);
-    box-shadow: inset 0 0 0 1px var(--vl-border-l1);
+    background: var(--vl-velo-card-bg);
+    border-color: var(--vl-border-l2);
     padding-block: 10px;
   }
   .object:hover,
   .group[data-detail] .object:hover {
-    background: var(--vl-hover);
+    background: var(--vl-velo-card-inset-hover);
+    border-color: var(--vl-border-l3);
   }
   .object[aria-pressed="true"] {
-    background: var(--vl-accent-soft);
-    outline: 1px solid var(--vl-focus-ring);
+    background: var(--vl-velo-blue-soft);
+    border-color: var(--vl-velo-blue-border);
   }
   .caption,
   .name,
@@ -66,7 +77,7 @@
     color: var(--vl-ink-2);
   }
   .risk {
-    color: var(--vl-warning-ink);
+    color: var(--vl-velo-amber-ink);
     font-size: var(--vl-text-xs);
     font-weight: var(--vl-weight-medium);
     gap: 4px;
@@ -101,16 +112,16 @@
     margin-left: auto;
   }
   .icon {
-    width: 28px;
-    height: 28px;
+    width: var(--vl-control-md);
+    height: var(--vl-control-md);
     justify-content: center;
     border-radius: var(--vl-radius-sm);
-    background: var(--vl-bg);
-    color: var(--vl-accent);
+    background: var(--vl-velo-blue-soft);
+    color: var(--vl-velo-blue-ink);
   }
   .icon[data-sheet] {
-    background: var(--vl-success-soft);
-    color: var(--vl-success-ink);
+    background: var(--vl-velo-green-soft);
+    color: var(--vl-velo-green-ink);
   }
   .proof {
     width: 100%;
@@ -122,14 +133,16 @@
     font-variant-numeric: tabular-nums;
   }
   .proof strong {
-    margin-bottom: 12px;
-    font-size: var(--vl-text-lg);
+    margin-bottom: 8px;
+    font-size: var(--vl-text-sm);
+    font-weight: var(--vl-weight-semibold);
+    color: var(--vl-ink);
   }
   .total,
   .line,
   .cell {
     padding: 8px 4px;
-    border-top: 1px solid var(--vl-border-l1);
+    border-top: var(--vl-border-width) solid var(--vl-border-l1);
   }
   .total > span {
     color: var(--vl-ink-2);
@@ -140,6 +153,7 @@
     gap: 4px;
     flex-wrap: wrap;
     font-weight: var(--vl-weight-medium);
+    color: var(--vl-velo-green-ink);
     overflow: auto;
   }
   .total b span {

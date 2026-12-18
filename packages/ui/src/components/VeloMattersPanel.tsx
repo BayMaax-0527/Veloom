@@ -1,6 +1,21 @@
 import type { DeliveryReceipt } from "@veloom/shared/LoomDelivery";
 import type { LiteCardView, LiteView, LiteWorkView } from "@veloom/shared/LoomLite";
-import { BellOff, Check, ChevronRight, FileDiff, FolderOpen, Layers, Search, Terminal } from "lucide-react";
+import {
+  BellOff,
+  Calendar,
+  Check,
+  ChevronRight,
+  Code2,
+  FileDiff,
+  FileSpreadsheet,
+  FileText,
+  FolderOpen,
+  GitBranch,
+  Layers,
+  Mail,
+  Search,
+  Terminal,
+} from "lucide-react";
 import { useState } from "react";
 import { formatIpcError } from "../app/ErrorMessages.js";
 import { type AgentController, type AgentFilter, unfinished } from "../app/UseProactiveAgent.js";
@@ -10,7 +25,7 @@ import { useDeliveryHistory } from "./AgentDelivery.js";
 import { canRevoke, canVerify, needsAttention, statuses, time } from "./CoreDeliveryReviewParts.js";
 import { workDateFormatter } from "./RightAgentWorkEditors.js";
 import styles from "./VeloMattersPanel.module.css";
-import { openCard, type Product, ProductIcon, productName, products, Risk } from "./VeloProducts.js";
+import { openCard, type Product, productName, products, Risk } from "./VeloProducts.js";
 
 export interface VeloMatterItem {
   key: string;
@@ -75,8 +90,11 @@ export function collectVeloMatters(view?: LiteView): VeloMatterItem[] {
 
     const deliverables = products(c);
     const advice = hasCardAdvice(c);
-    // Passive awaiting_other without drafts, file plans, or advice stays in Velo's background memory
-    if (!deliverables.length && !advice) continue;
+    const hasRich = Boolean(
+      c.facets.events?.length || c.facets.tables?.length || c.facets.artifacts?.length || c.facets.confirm
+    );
+    // Passive awaiting_other without drafts, file plans, advice, or rich facets stays in Velo's background memory
+    if (!deliverables.length && !advice && !hasRich) continue;
 
     if (c.workId) seenWorkIds.add(c.workId);
     items.push({
@@ -204,25 +222,38 @@ export function VeloMattersPanel({
   return (
     <div className={styles.root} style={{ display: active ? "flex" : "none" }}>
       <div className={styles.filterBar} role="toolbar" aria-label="事项筛选">
-        {(
-          [
-            ["all", "全部", counts.all],
-            ["owner_todo", "待办", counts.owner_todo],
-            ["deliverables", "草稿与方案", counts.deliverables],
-            ["advice", "建议", counts.advice],
-          ] as const
-        ).map(([id, label, num]) => (
+        <div className={styles.filters}>
+          {(
+            [
+              ["all", "全部", counts.all],
+              ["owner_todo", "待办", counts.owner_todo],
+              ["deliverables", "草稿与方案", counts.deliverables],
+              ["advice", "建议", counts.advice],
+            ] as const
+          ).map(([id, label, num]) => (
+            <button
+              key={id}
+              type="button"
+              className={styles.filterPill}
+              aria-pressed={activeFilter === id}
+              onClick={() => setFilter(id)}
+            >
+              <span>{label}</span>
+              {num > 0 && <span className={styles.filterCount}>{num}</span>}
+            </button>
+          ))}
+        </div>
+        {onOpenGlobalSearch && (
           <button
-            key={id}
             type="button"
-            className={styles.filterPill}
-            aria-pressed={activeFilter === id}
-            onClick={() => setFilter(id)}
+            className={styles.toolSearchBtn}
+            title="打开全局全文搜索 (⌘⇧F)"
+            aria-label="全文搜索"
+            onClick={onOpenGlobalSearch}
           >
-            <span>{label}</span>
-            {num > 0 && <span className={styles.filterCount}>{num}</span>}
+            <Search size={13} />
           </button>
-        ))}
+        )}
       </div>
 
       <div className={styles.scroll}>
@@ -259,12 +290,51 @@ export function VeloMattersPanel({
             const risk = card?.facets.sensitive || work?.sensitive;
             const draftCount = card?.facets.replyDrafts?.length ?? 0;
             const planCount = card?.facets.filePlans?.length ?? 0;
+            const tableCount = card?.facets.tables?.length ?? 0;
+            const firstEvent = card?.facets.events?.[0];
+            const firstTable = card?.facets.tables?.[0];
+            const firstArtifact = card?.facets.artifacts?.[0];
             const optionCount = card?.facets.advice?.options?.length ?? 0;
+            const inProgress = work?.progress === "in_progress";
+
+            const openMatter = () => {
+              if (card) {
+                if (!work && !deliverables.length && !hasAdvice) {
+                  if (firstEvent) {
+                    agent.focus({ workId: card.workId, cardId: card.id, eventId: firstEvent.id });
+                    return;
+                  }
+                  if (firstTable) {
+                    agent.focus({ workId: card.workId, cardId: card.id, tableId: firstTable.id });
+                    return;
+                  }
+                  if (firstArtifact) {
+                    agent.focus({ workId: card.workId, cardId: card.id, artifactId: firstArtifact.id });
+                    return;
+                  }
+                }
+                openCard(agent, card);
+              } else if (work) {
+                agent.focusWork(work.id);
+              }
+            };
+
+            const iconTone = firstEvent
+              ? "warn"
+              : draftCount > 0
+                ? "blue"
+                : planCount > 0 || tableCount > 0
+                  ? "green"
+                  : firstArtifact?.kind === "html" || hasAdvice
+                    ? "purple"
+                    : firstArtifact?.kind === "mindmap"
+                      ? "teal"
+                      : "neutral";
 
             return (
               <article key={item.key} className={styles.card}>
                 <div className={styles.cardHead}>
-                  {isTodo && work && (
+                  {isTodo && work ? (
                     <button
                       type="button"
                       className={styles.checkBtn}
@@ -280,18 +350,27 @@ export function VeloMattersPanel({
                         })
                       }
                     >
-                      <Check size={11} strokeWidth={2.4} />
+                      <Check size={11} strokeWidth={2.6} />
                     </button>
+                  ) : (
+                    <span className={styles.kindIcon} data-tone={iconTone} aria-hidden="true">
+                      {firstEvent ? (
+                        <Calendar size={13} />
+                      ) : draftCount > 0 ? (
+                        <Mail size={13} />
+                      ) : planCount > 0 || tableCount > 0 ? (
+                        <FileSpreadsheet size={13} />
+                      ) : firstArtifact?.kind === "html" ? (
+                        <Code2 size={13} />
+                      ) : hasAdvice || firstArtifact?.kind === "mindmap" ? (
+                        <GitBranch size={13} />
+                      ) : (
+                        <FileText size={13} />
+                      )}
+                    </span>
                   )}
 
-                  <button
-                    type="button"
-                    className={styles.mainBtn}
-                    onClick={() => {
-                      if (card) openCard(agent, card);
-                      else if (work) agent.focusWork(work.id);
-                    }}
-                  >
+                  <button type="button" className={styles.mainBtn} onClick={openMatter}>
                     <span className={styles.titleLine}>
                       <span className={styles.titleText}>{title}</span>
                       <ChevronRight size={14} className={styles.chevron} />
@@ -299,8 +378,20 @@ export function VeloMattersPanel({
 
                     <span className={styles.tags}>
                       {isTodo && (
-                        <span className={styles.tag} data-kind="todo">
-                          待办
+                        <span className={styles.tag} data-kind={inProgress ? "warn" : "todo"}>
+                          <span className={styles.statusDot} />
+                          {inProgress ? "进行中" : "待办"}
+                        </span>
+                      )}
+                      {firstEvent && (
+                        <span className={styles.tag} data-kind={firstEvent.conflict ? "warn" : "plan"}>
+                          <span className={styles.statusDot} />
+                          {firstEvent.conflict ? "日程冲突" : "日程"}
+                        </span>
+                      )}
+                      {tableCount > 0 && (
+                        <span className={styles.tag} data-kind="plan">
+                          数据表{firstTable ? ` · ${firstTable.totalRows ?? firstTable.rows.length} 行` : ""}
                         </span>
                       )}
                       {draftCount > 0 && (
@@ -315,7 +406,7 @@ export function VeloMattersPanel({
                       )}
                       {hasAdvice && (
                         <span className={styles.tag} data-kind="advice">
-                          {optionCount > 0 ? `建议 · ${optionCount} 选 1` : "建议"}
+                          {optionCount > 0 ? `${optionCount} 选 1` : "建议"}
                         </span>
                       )}
                       {domain === "personal" && <span>个人</span>}
@@ -327,25 +418,33 @@ export function VeloMattersPanel({
                 </div>
 
                 {card && deliverables.length > 0 && (
-                  <div className={styles.deliverables}>
+                  <div className={styles.quickChips}>
                     {deliverables.slice(0, 2).map((p) => {
                       const isDraft = "bodyText" in p;
+                      const isSheet = !isDraft && p.intent.op === "move_detail";
                       const label = productName(card, p);
+                      const fullLabel = isDraft && p.recipient ? `${p.recipient} · ${label}` : label;
                       return (
                         <button
                           key={p.id}
                           type="button"
-                          className={styles.productBtn}
+                          className={styles.prodChip}
+                          title={fullLabel}
                           onClick={() => openCard(agent, card, p.id)}
                         >
-                          <ProductIcon product={p} />
-                          <span className={styles.productTitle}>
-                            {isDraft && p.recipient ? `${p.recipient} · ` : ""}
-                            {label}
+                          <span
+                            className={styles.prodChipIcon}
+                            data-tone={isDraft ? "blue" : isSheet ? "green" : "neutral"}
+                          >
+                            {isDraft ? (
+                              <Mail size={12} />
+                            ) : isSheet ? (
+                              <FileSpreadsheet size={12} />
+                            ) : (
+                              <FileText size={12} />
+                            )}
                           </span>
-                          <span className={styles.productMeta}>
-                            {isDraft ? "审阅草稿" : p.verified ? "预览方案" : "待核验"}
-                          </span>
+                          <span className={styles.prodChipText}>{fullLabel}</span>
                         </button>
                       );
                     })}
@@ -405,17 +504,6 @@ export function VeloMattersPanel({
               <button type="button" className={styles.toolChip} onClick={onOpenTerminal}>
                 <Terminal size={13} />
                 <span>终端</span>
-              </button>
-            )}
-            {onOpenGlobalSearch && (
-              <button
-                type="button"
-                className={styles.toolSearchBtn}
-                title="打开全局全文搜索 (⌘⇧F)"
-                aria-label="全文搜索"
-                onClick={onOpenGlobalSearch}
-              >
-                <Search size={13} />
               </button>
             )}
           </div>

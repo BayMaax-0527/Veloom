@@ -277,7 +277,11 @@ export function ArtifactInspector({
             <h2 className={insp.objTitle}>{artifact.title}</h2>
           </div>
           <div className={insp.propRow}>
-            <span className={cardStyles.tag}>
+            <span
+              className={`${cardStyles.tag} ${
+                isMap ? cardStyles.tagTeal : isHtml ? cardStyles.tagPurple : ""
+              }`}
+            >
               {isMap ? "思维导图" : isHtml ? "HTML 交互视图" : "Markdown 文档"}
             </span>
             {isHtml && (

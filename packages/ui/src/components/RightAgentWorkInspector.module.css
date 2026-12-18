@@ -18,6 +18,9 @@
   .topBar button {
     -webkit-app-region: no-drag;
   }
+  :global(.vl-shell[data-sidebar-collapsed="true"][data-rightbar-fullscreen="true"]) .topBar {
+    padding-left: 224px;
+  }
   .topLeft {
     display: flex;
     align-items: center;
@@ -106,6 +109,42 @@
     flex-wrap: wrap;
     gap: 6px;
   }
+  .statusPopBtn {
+    border: 0;
+    font: inherit;
+    cursor: pointer;
+    height: var(--vl-control-sm);
+    padding: 0 10px;
+    font-size: var(--vl-text-xs);
+    transition: filter var(--vl-duration-fast) ease;
+  }
+  .statusPopBtn:hover:not(:disabled) {
+    filter: brightness(0.96);
+  }
+  .statusPopBtn:disabled {
+    opacity: 0.55;
+    cursor: default;
+  }
+  .statusMenuDot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    flex: none;
+  }
+  .statusMenuDotOpen {
+    background: var(--vl-velo-blue-ink);
+  }
+  .statusMenuDotProgress {
+    background: var(--vl-velo-amber-ink);
+  }
+  .statusMenuDotDone {
+    background: var(--vl-velo-green-ink);
+  }
+  .statusMenuCheck {
+    margin-left: auto;
+    color: var(--vl-velo-blue-ink);
+    flex: none;
+  }
 
   /* ── In-Pane Segmented Sub-View Bar (Overview / Draft / Patch) ── */
   .subSeg {
@@ -148,9 +187,85 @@
     color: var(--vl-ink);
   }
   .subSegBtn[aria-selected="true"] {
-    background: var(--vl-layer-1);
+    background: var(--vl-velo-card-bg);
     color: var(--vl-ink);
     box-shadow: var(--vl-capsule-thumb-shadow);
+  }
+  .subTabIconBlue {
+    color: var(--vl-velo-blue-ink);
+    flex: none;
+  }
+  .subTabIconGreen {
+    color: var(--vl-velo-green-ink);
+    flex: none;
+  }
+  .subDotBadge {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--vl-velo-amber-ink);
+    flex: none;
+  }
+
+  /* ── Sub-View Body Blocks (Mail Draft / Verified Workbook Proof / Attachments) ── */
+  .draftCopy {
+    font-size: var(--vl-text-sm);
+    line-height: 1.65;
+    color: var(--vl-ink);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    user-select: text;
+  }
+  .attachRow {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .attachChip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: var(--vl-control-sm);
+    padding: 0 10px;
+    border-radius: var(--vl-radius-pill);
+    background: var(--vl-velo-card-inset);
+    border: var(--vl-border-width) solid var(--vl-border-l2);
+    color: var(--vl-ink-2);
+    font-size: var(--vl-text-2xs);
+    font-weight: var(--vl-weight-medium);
+  }
+  .attachChip > svg {
+    color: var(--vl-icon);
+    flex: none;
+  }
+  .proofBox {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 12px;
+    border-radius: var(--vl-radius-md);
+    background: var(--vl-velo-card-inset);
+    border: var(--vl-border-width) solid var(--vl-border-l2);
+  }
+  .proofHead {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: var(--vl-text-xs);
+    color: var(--vl-ink-2);
+  }
+  .proofHead strong {
+    color: var(--vl-ink);
+    font-weight: var(--vl-weight-medium);
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .dangerGhostBtn:hover:not(:disabled) {
+    background: var(--vl-velo-red-soft);
+    color: var(--vl-velo-red-ink);
   }
 
   /* ── Inline Collapsible Evidence & Memory (Never Isolated!) ── */
@@ -204,7 +319,7 @@
   .evFactCard {
     padding: 10px 12px;
     border-radius: var(--vl-radius-sm);
-    background: var(--vl-card-fill);
+    background: var(--vl-velo-card-inset);
     border: var(--vl-border-width) solid var(--vl-border-l2);
     display: flex;
     flex-direction: column;
@@ -236,7 +351,7 @@
     gap: 6px;
     padding: 10px 12px;
     border-radius: var(--vl-radius-md);
-    background: var(--vl-card-fill);
+    background: var(--vl-velo-card-inset);
     border: var(--vl-border-width) solid var(--vl-border-l1);
   }
   .calSlot {
@@ -246,24 +361,24 @@
     padding: 8px 10px;
     border-radius: var(--vl-radius-sm);
     border: var(--vl-border-width) solid var(--vl-border-l2);
-    background: var(--vl-layer-1);
+    background: var(--vl-velo-card-bg);
     font-size: var(--vl-text-xs);
     font-variant-numeric: tabular-nums;
     text-align: left;
     width: 100%;
   }
   .calSlotConflict {
-    background: var(--vl-warn-soft);
-    border-color: var(--vl-warn-border);
+    background: var(--vl-velo-amber-soft);
+    border-color: var(--vl-velo-amber-border);
   }
   .calSlotFree {
-    background: var(--vl-success-soft);
-    border-color: var(--vl-success-border);
+    background: var(--vl-velo-green-soft);
+    border-color: var(--vl-velo-green-border);
     cursor: pointer;
     transition: border-color var(--vl-duration-fast) ease;
   }
   .calSlotFree:hover {
-    border-color: var(--vl-success-ink);
+    border-color: var(--vl-velo-green-ink);
   }
   .calSlotTime {
     width: 84px;

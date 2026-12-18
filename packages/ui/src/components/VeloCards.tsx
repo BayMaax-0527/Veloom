@@ -125,12 +125,17 @@ function MultiBriefCard({
           const firstDraft = card.facets.replyDrafts?.[0];
           const firstEvent = card.facets.events?.[0];
           const firstPlan = card.facets.filePlans?.[0];
+          const optionCount = card.facets.advice?.options?.length ?? 0;
+          const isWaiting = work?.kind === "awaiting_other";
+          const isPureTodo =
+            isTodo && Boolean(work) && allProducts.length === 0 && optionCount === 0 && !firstEvent;
           const due = card.dueLabel || work?.dueLabel;
           const subSummary =
             card.preparedSummary && card.preparedSummary !== card.title ? card.preparedSummary : "";
+          const risk = card.facets.sensitive || work?.sensitive;
           return (
             <div key={card.id} className={`${styles.subitem}${done ? ` ${styles.subitemDone}` : ""}`}>
-              {isTodo && work ? (
+              {isPureTodo && work ? (
                 <button
                   type="button"
                   className={`${styles.check}${done ? ` ${styles.checkChecked}` : ""}`}
@@ -152,19 +157,25 @@ function MultiBriefCard({
                   className={`${styles.subIcon} ${
                     firstDraft
                       ? styles.subIconComm
-                      : firstEvent
-                        ? styles.subIconEvent
-                        : firstPlan
-                          ? styles.subIconSheet
-                          : styles.subIconDoc
+                      : firstPlan
+                        ? styles.subIconSheet
+                        : firstEvent || isWaiting
+                          ? styles.subIconEvent
+                          : optionCount > 0
+                            ? styles.subIconDecide
+                            : styles.subIconDoc
                   }`}
                 >
                   {firstDraft ? (
                     <Mail size={13} />
-                  ) : firstEvent ? (
-                    <Calendar size={13} />
                   ) : firstPlan ? (
                     <FileSpreadsheet size={13} />
+                  ) : firstEvent ? (
+                    <Calendar size={13} />
+                  ) : isWaiting ? (
+                    <Clock3 size={13} />
+                  ) : optionCount > 0 ? (
+                    <GitBranch size={13} />
                   ) : (
                     <FileText size={13} />
                   )}
@@ -180,16 +191,44 @@ function MultiBriefCard({
                   <span className={styles.subIndex}>{index + 1}. </span>
                   {card.title}
                 </span>
-                {(due || subSummary || card.facets.sensitive || allProducts.length > 0) && (
+                {(due || subSummary || risk || allProducts.length > 0) && (
                   <span className={styles.subMeta}>
                     {due && <time>{due}</time>}
                     {subSummary && <span>{subSummary}</span>}
                     {allProducts.length > 0 && <span>{allProducts.length} 份材料</span>}
-                    <Risk compact risk={card.facets.sensitive} />
+                    <Risk compact risk={risk} />
                   </span>
                 )}
               </button>
-              <ChevronRight size={14} className={styles.subChevron} />
+              {done ? (
+                <span className={`${styles.tag} ${styles.tagSuccess}`}>已完成</span>
+              ) : firstDraft ? (
+                <button
+                  type="button"
+                  className={`${styles.btn} ${styles.btnSoft} ${styles.btnXs}`}
+                  onClick={() => openCard(agent, card, firstDraft.id)}
+                >
+                  核对
+                </button>
+              ) : firstPlan ? (
+                <button
+                  type="button"
+                  className={`${styles.btn} ${styles.btnSoft} ${styles.btnXs}`}
+                  onClick={() => openCard(agent, card, firstPlan.id)}
+                >
+                  核对
+                </button>
+              ) : firstEvent?.conflict ? (
+                <span className={`${styles.tag} ${styles.tagWarn}`}>冲突</span>
+              ) : optionCount > 0 ? (
+                <span className={`${styles.tag} ${styles.tagPurple}`}>{optionCount} 选 1</span>
+              ) : isWaiting ? (
+                <span className={`${styles.tag} ${styles.tagWarn}`}>跟进中</span>
+              ) : due ? (
+                <span className={`${styles.tag} ${styles.tagAccent}`}>{due}</span>
+              ) : (
+                <ChevronRight size={14} className={styles.subChevron} />
+              )}
             </div>
           );
         })}
@@ -272,11 +311,12 @@ function SingleTurnCard({ card, agent }: { card: LiteCardView; agent: AgentContr
   const allProducts = products(card);
   const count = allProducts.length;
   const { advice, sensitive, chosenOptionId, tables, events, artifacts, confirm } = card.facets;
-  const current = card.state === "open";
+  const current = card.state === "open" || card.state === "prepared";
   const memoryOnly = !!card.facets.memoryInspect && !card.workId;
   const work = agent.view?.work.find((w) => w.id === card.workId);
   const isTodo = work?.kind === "owner_todo";
   const isWaiting = work?.kind === "awaiting_other";
+  const isInProgress = work?.progress === "in_progress";
   const done = work?.progress === "done";
   const cancelled = work?.progress === "cancelled";
   const due = card.dueLabel || work?.dueLabel || (work?.dueAt ? workDateFormatter.format(work.dueAt) : "");
@@ -334,6 +374,10 @@ function SingleTurnCard({ card, agent }: { card: LiteCardView; agent: AgentContr
   const singleProduct = count === 1 ? allProducts[0] : undefined;
   const singleDraft = singleProduct && "bodyText" in singleProduct ? singleProduct : undefined;
   const singlePlan = singleProduct && !("bodyText" in singleProduct) ? singleProduct : undefined;
+  const hasOptions = Boolean(advice?.options?.length);
+  const isPureTodo = isTodo && Boolean(work) && count === 0 && !hasOptions;
+  const verifiedPlanCount = (card.facets.filePlans ?? []).filter((p) => p.verified).length;
+  const draftCount = card.facets.replyDrafts?.length ?? 0;
   const summaryText =
     advice?.summary ||
     (card.preparedSummary && card.preparedSummary !== card.title ? card.preparedSummary : "") ||
@@ -350,9 +394,13 @@ function SingleTurnCard({ card, agent }: { card: LiteCardView; agent: AgentContr
     ? styles.tagSuccess
     : cancelled || !current
       ? ""
-      : isWaiting
+      : isWaiting || isInProgress
         ? styles.tagWarn
-        : styles.tagAccent;
+        : hasOptions && !singleDraft && !singlePlan
+          ? styles.tagPurple
+          : singlePlan?.verified
+            ? styles.tagSuccess
+            : styles.tagAccent;
 
   async function copyDraftText() {
     if (!singleDraft) return;
@@ -381,7 +429,7 @@ function SingleTurnCard({ card, agent }: { card: LiteCardView; agent: AgentContr
         aria-label={card.title}
       >
         <div className={styles.head}>
-          {isTodo && work ? (
+          {isPureTodo && work ? (
             <button
               type="button"
               className={`${styles.check}${done ? ` ${styles.checkChecked}` : ""}`}
@@ -400,7 +448,7 @@ function SingleTurnCard({ card, agent }: { card: LiteCardView; agent: AgentContr
                     ? styles.toneSheet
                     : count > 1
                       ? styles.toneAction
-                      : advice?.options?.length
+                      : hasOptions
                         ? styles.toneDecide
                         : isWaiting
                           ? styles.toneEvent
@@ -413,7 +461,7 @@ function SingleTurnCard({ card, agent }: { card: LiteCardView; agent: AgentContr
                 <FileSpreadsheet size={15} />
               ) : count > 1 ? (
                 <Package size={15} />
-              ) : advice?.options?.length ? (
+              ) : hasOptions ? (
                 <GitBranch size={15} />
               ) : isWaiting ? (
                 <Clock3 size={15} />
@@ -437,6 +485,28 @@ function SingleTurnCard({ card, agent }: { card: LiteCardView; agent: AgentContr
                 <span className={styles.statusDot} />
                 {statusLabel}
               </span>
+              {singleDraft && (
+                <span className={styles.tag}>
+                  {singleDraft.channel === "plugin" ? "消息草稿" : "邮件草稿"}
+                </span>
+              )}
+              {singlePlan && (
+                <span className={`${styles.tag} ${singlePlan.verified ? styles.tagSuccess : styles.tagWarn}`}>
+                  {singlePlan.verified ? "已独立核验" : "待核验"}
+                </span>
+              )}
+              {count > 1 && verifiedPlanCount > 0 && (
+                <span className={`${styles.tag} ${styles.tagSuccess}`}>
+                  <span className={styles.statusDot} />
+                  {verifiedPlanCount} 份已校验
+                </span>
+              )}
+              {count > 1 && draftCount > 0 && (
+                <span className={`${styles.tag} ${styles.tagWarn}`}>{draftCount} 份待核对发送</span>
+              )}
+              {count > 1 && verifiedPlanCount === 0 && draftCount === 0 && (
+                <span className={`${styles.tag} ${styles.tagAccent}`}>{count} 份材料</span>
+              )}
               {work && unfinished(work) ? (
                 <VeloDuePill
                   dueLabel={due}
@@ -448,8 +518,7 @@ function SingleTurnCard({ card, agent }: { card: LiteCardView; agent: AgentContr
               ) : (
                 due && <time>{due}</time>
               )}
-              {card.domain === "personal" && <span>个人</span>}
-              {count > 1 && <span className={styles.tag}>{count} 份材料</span>}
+              <span>{card.domain === "personal" ? "个人" : "工作"}</span>
             </div>
           </div>
 
@@ -481,9 +550,7 @@ function SingleTurnCard({ card, agent }: { card: LiteCardView; agent: AgentContr
 
         {/* Body: Summary / Proposal Options / Single Draft / Single Patch / Risk */}
         {(summaryText || advice?.options?.length || singleDraft || singlePlan || risk) && (
-          <div
-            className={`${styles.body}${isTodo && !singleDraft && !singlePlan && !advice?.options?.length ? ` ${styles.bodyIndented}` : ""}`}
-          >
+          <div className={`${styles.body}${isPureTodo ? ` ${styles.bodyIndented}` : ""}`}>
             {summaryText && !singleDraft && <div className={styles.summary2L}>{summaryText}</div>}
 
             {current && card.workId && advice?.options && advice.options.length > 0 && (
@@ -539,7 +606,9 @@ function SingleTurnCard({ card, agent }: { card: LiteCardView; agent: AgentContr
 
             {singlePlan &&
               (singlePlan.verified && singlePlan.workbook ? (
-                <Workbook plan={singlePlan} compact />
+                <div className={styles.sheetProof}>
+                  <Workbook plan={singlePlan} compact />
+                </div>
               ) : singlePlan.intent.op === "replace_text" ? (
                 <div className={styles.diffBox}>
                   <div className={styles.diffDel}>− {singlePlan.intent.before}</div>
@@ -623,6 +692,15 @@ function SingleTurnCard({ card, agent }: { card: LiteCardView; agent: AgentContr
                 onClick={() => updateWork({ progress: done ? "open" : "done" })}
               >
                 {done ? "重新打开" : "标记完成"}
+              </button>
+            ) : count === 0 && isWaiting && work ? (
+              <button
+                type="button"
+                className={`${styles.btn} ${done ? styles.btnSoft : styles.btnPrimary}`}
+                disabled={!!agent.pending}
+                onClick={() => updateWork({ progress: done ? "open" : "done" })}
+              >
+                {done ? "重新打开" : "已收到 · 完成"}
               </button>
             ) : null}
           </div>
