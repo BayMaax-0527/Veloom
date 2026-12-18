@@ -852,6 +852,10 @@ export function registerPluginsIpc(rt: MainRuntime): void {
             authProbe: { pluginKey: item.id, state: "ready", detail: "已导入并启用" },
           };
         }
+        if (spec.kind === "speech_runtime") {
+          const res = await rt.speechService.install();
+          return { ok: res.ok, error: res.error };
+        }
         return { ok: false, error: spec.kind === "manual" ? spec.reason : "不支持此安装方式" };
       } catch (err) {
         return { ok: false, error: err instanceof Error ? err.message : String(err) };

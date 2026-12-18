@@ -1,4 +1,5 @@
 import type { MarketplacePluginItem } from "../../../packages/shared/src/Types.js";
+import { SPEECH_MARKETPLACE_ITEM_ID } from "../../../packages/shared/src/PluginMarketplaceTypes.js";
 import { COMPUTER_USE_PLUGIN_ID } from "../../../packages/shared/src/ComputerUseTypes.js";
 import { DSH_NPM_PACKAGE, DSH_OFFICIAL_DOWNLOAD_URL } from "./ComputerUseRuntime.js";
 import {
@@ -800,6 +801,7 @@ export const CURATED_OPEN_MCP_CATALOG: ReadonlyArray<CuratedPluginSeed> = [
       installCommandPreview: getLibreOfficeInstallPreview(),
     },
     featured: true,
+    recommendedRank: 3,
     benchmarkAligned: true,
     curatedScoreFloor: 375,
   },
@@ -837,7 +839,41 @@ export const CURATED_OPEN_MCP_CATALOG: ReadonlyArray<CuratedPluginSeed> = [
       installCommandPreview: `npm install -g ${DSH_NPM_PACKAGE}`,
     },
     featured: true,
+    recommendedRank: 2,
     benchmarkAligned: true,
     curatedScoreFloor: 365,
+  },
+  {
+    id: SPEECH_MARKETPLACE_ITEM_ID,
+    name: "offline-speech-sensevoice",
+    displayName: "本地离线语音输入",
+    shortDescription: "免上传音频的本地实时语音转文字（SenseVoice），支持对话、Loomi 与 ⌥Space 快捷窗",
+    longDescription:
+      "内置开源 SenseVoice INT8 本地语音转文字运行时（约 160 MB，主安装包 0 体积增量），全链路在你的电脑本地完成中/英/粤/日/韩实时语音识别，零音频上传。支持在插件市场直接下载与卸载依赖；安装完成后请前往「设置 → 语音输入」完成麦克风设备、识别语言、云端/本地引擎切换及脉络热词配置。",
+    developer: "Veloom 内置运行时 · SenseVoice (MIT)",
+    category: "设计与媒体",
+    engineScope: "all",
+    capabilities: ["cli"],
+    capabilityLabels: ["本地离线", "实时转写", "免上传音频"],
+    brandColor: "#0EA5A4",
+    logoUrl:
+      "data:image/svg+xml;base64," +
+      Buffer.from(
+        `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" fill="none">` +
+          `<defs><linearGradient id="spBg" x1="4" y1="4" x2="44" y2="44" gradientUnits="userSpaceOnUse"><stop stop-color="#14B8A6"/><stop offset="1" stop-color="#0284C7"/></linearGradient></defs>` +
+          `<rect x="3" y="3" width="42" height="42" rx="11" fill="url(#spBg)"/>` +
+          `<rect x="19" y="10" width="10" height="17" rx="5" fill="#FFFFFF"/>` +
+          `<path d="M14.5 23.5v1.5a9.5 9.5 0 0 0 19 0v-1.5" stroke="#FFFFFF" stroke-width="2.6" stroke-linecap="round"/>` +
+          `<path d="M24 34.5V39M19.5 39h9" stroke="#FFFFFF" stroke-width="2.6" stroke-linecap="round"/>` +
+          `<path d="M10.5 19.5v5M37.5 19.5v5" stroke="#FFFFFF" stroke-opacity="0.72" stroke-width="2.4" stroke-linecap="round"/>` +
+          `</svg>`,
+        "utf8"
+      ).toString("base64"),
+    defaultPrompts: [],
+    installSpec: { kind: "speech_runtime" },
+    featured: true,
+    recommendedRank: 1,
+    benchmarkAligned: true,
+    curatedScoreFloor: 360,
   },
 ];

@@ -5,7 +5,9 @@ import type { LiteView } from "@veloom/shared/LoomLite";
 import { useProactiveAgent } from "../app/UseProactiveAgent.js";
 import { installMockVeloomClient } from "../services/VeloomClient.js";
 import { ComputerUsePanel } from "./ComputerUsePanel.js";
+import { computeMarketSections } from "./PluginsWorkbenchHelpers.js";
 import { ProactiveAgentView, type VeloProps } from "./ProactiveAgentView.js";
+import { SpeechMarketplacePanel } from "./SpeechMarketplacePanel.js";
 import { VeloDialog } from "./VeloDialog.js";
 
 const emptySnapshot: CoreState = {
@@ -315,5 +317,105 @@ describe("Loomi Phase 1 互通与 Phase 2 Computer Use UI", () => {
     fireEvent.click(installBtn);
     await waitFor(() => expect(installRuntime).toHaveBeenCalledTimes(1));
     await screen.findByText(/已就绪 · v0\.3\.0-rc\.4/);
+  });
+
+  it("computeMarketSections 将精品推荐置顶为首个分组并按 recommendedRank 排序，且保留原业务分类", () => {
+    const mkItem = (id: string, displayName: string, category: string, recommendedRank?: number) => ({
+      id,
+      name: id,
+      displayName,
+      shortDescription: displayName,
+      category,
+      sourceId: "mcp-registry",
+      sourceName: "Veloom 插件库",
+      sourceKind: "mcp_registry" as const,
+      engineScope: "all" as const,
+      capabilities: ["cli" as const],
+      installed: false,
+      installSpec:
+        id === "runtime:speech"
+          ? ({ kind: "speech_runtime" } as const)
+          : ({ kind: "manual", reason: "test" } as const),
+      recommendedRank,
+      popularityScore: 350,
+    });
+    const sections = computeMarketSections(
+      [
+        mkItem("cli:wecom", "企业微信", "协作与办公", 6),
+        mkItem("runtime:speech", "本地离线语音输入", "设计与媒体", 1),
+        mkItem("cli:computer-use", "Computer Use", "开发与代码", 2),
+        mkItem("mcp:other", "普通插件", "开发与代码"),
+      ],
+      "all",
+      []
+    );
+    expect(sections[0]?.id).toBe("__recommended__");
+    expect(sections[0]?.title).toBe("精品推荐");
+    expect(sections[0]?.items.map((i) => i.id)).toEqual(["runtime:speech", "cli:computer-use", "cli:wecom"]);
+    expect(sections.some((s) => s.title === "开发与代码")).toBe(true);
+    expect(sections.some((s) => s.title === "协作与办公")).toBe(true);
+  });
+
+  it("SpeechMarketplacePanel 支持在插件市场直接安装/卸载并在就绪后引导前往设置完成配置", () => {
+    const onInstall = vi.fn();
+    const onCancelInstall = vi.fn();
+    const onUninstall = vi.fn();
+    const onOpenSettings = vi.fn();
+    const basePrefs = {
+      engine: "local_sensevoice" as const,
+      downloadSource: "auto" as const,
+      language: "auto" as const,
+      inputDeviceId: null,
+      cloudProfileId: null,
+      cloudModel: "",
+      injectLoomGlossary: true,
+    };
+
+    const baseStatus = {
+      platformSupported: true,
+      platformLabel: "macOS Apple Silicon",
+      runtimeVersion: "1.0.0",
+      modelVersion: "sensevoice-int8",
+      installedBytes: 0,
+      expectedTotalBytes: 160 * 1024 * 1024,
+      installDir: "/tmp/speech",
+      activeSourceLabel: null,
+      sources: [],
+      progress: null,
+      error: null,
+      preferences: basePrefs,
+      cloudProfiles: [],
+    };
+
+    const { rerender } = render(
+      <SpeechMarketplacePanel
+        status={{ ...baseStatus, state: "not_installed" }}
+        progress={null}
+        busy={false}
+        onInstall={onInstall}
+        onCancelInstall={onCancelInstall}
+        onUninstall={onUninstall}
+        onOpenSettings={onOpenSettings}
+      />
+    );
+    fireEvent.click(screen.getByRole("button", { name: /立即安装离线语音包/ }));
+    expect(onInstall).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <SpeechMarketplacePanel
+        status={{ ...baseStatus, state: "ready", activeSourceLabel: "GitHub Official" }}
+        progress={null}
+        busy={false}
+        onInstall={onInstall}
+        onCancelInstall={onCancelInstall}
+        onUninstall={onUninstall}
+        onOpenSettings={onOpenSettings}
+      />
+    );
+    expect(screen.getByText(/请回到「设置 → 语音输入」完成详细设置/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /前往语音设置/ }));
+    expect(onOpenSettings).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole("button", { name: /卸载离线包/ }));
+    expect(onUninstall).toHaveBeenCalledTimes(1);
   });
 });
