@@ -154,6 +154,7 @@
     width: 12px;
     height: 12px;
     border-radius: 50%;
+    corner-shape: round;
     border: 1.5px solid currentColor;
     border-right-color: transparent;
     animation: vlPrimSpin 0.7s linear infinite;

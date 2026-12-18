@@ -292,13 +292,12 @@
   --vl-velo-alert-dot: var(--vl-accent);
 
   /* ── Component Tokens: Velo Unified Cards & Right-Pane Inspector (Dark) ── */
-  --vl-velo-canvas-bg: var(--vl-palette-velo-dark-canvas);
   --vl-velo-card-bg: var(--vl-palette-velo-dark-card);
   --vl-velo-card-inset: var(--vl-palette-velo-dark-inset);
   --vl-velo-card-inset-hover: var(--vl-palette-gray-800);
   --vl-velo-card-foot-bg: color-mix(in srgb, var(--vl-palette-velo-dark-inset) 70%, transparent);
-  --vl-velo-card-shadow: 0 1px 2px rgba(0, 0, 0, 0.24);
-  --vl-velo-card-shadow-hover: 0 2px 8px rgba(0, 0, 0, 0.36);
+  --vl-velo-card-shadow: 0 1px 3px rgba(0, 0, 0, 0.28), 0 4px 12px -4px rgba(0, 0, 0, 0.34);
+  --vl-velo-card-shadow-hover: 0 3px 8px rgba(0, 0, 0, 0.38), 0 8px 22px -6px rgba(0, 0, 0, 0.48);
 
   --vl-velo-blue-ink: var(--vl-palette-blue-400);
   --vl-velo-blue-soft: color-mix(in srgb, var(--vl-palette-blue-400) 16%, var(--vl-bg));

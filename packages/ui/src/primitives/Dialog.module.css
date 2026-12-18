@@ -75,6 +75,7 @@
     padding: 0;
     border: 0;
     border-radius: var(--vl-radius-pill);
+    corner-shape: round;
     background: transparent;
     color: var(--vl-icon);
     cursor: pointer;

@@ -146,6 +146,7 @@
     min-height: 38px;
     padding: 8px 16px;
     border-radius: var(--vl-radius-pill);
+    corner-shape: round;
     background: var(--vl-subtle);
     user-select: none;
   }
@@ -159,6 +160,7 @@
     width: 6px;
     height: 6px;
     border-radius: 50%;
+    corner-shape: round;
     background: var(--velo-send-bg, color-mix(in srgb, var(--vl-velo-sky-s2) 55%, var(--vl-velo-sky-shadow)));
     opacity: 0.35;
     animation: veloThinkingWave 1.25s ease-in-out infinite;
@@ -363,6 +365,7 @@
     background: var(--vl-subtle);
     font-size: var(--vl-text-xs);
     border-radius: var(--vl-radius-pill);
+    corner-shape: round;
     line-height: 1.65;
   }
   .panel h2 {
@@ -555,6 +558,7 @@
     gap: 6px;
     padding: 6px 12px;
     border-radius: var(--vl-radius-pill);
+    corner-shape: round;
     border: var(--vl-border-width) solid var(--vl-border-l2);
     background: var(--vl-card-tint);
     color: var(--vl-ink-2);
