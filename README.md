@@ -10,6 +10,8 @@
 
 **`Vela`（借风）+ `Loom`（编织）—— 以「脉络」为核心的本地优先桌面 Agent 工作台**
 
+**简体中文** · [English](README_EN.md)
+
 [![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL--3.0--only-blue.svg)](LICENSE)
 ![Node.js >= 24](https://img.shields.io/badge/Node.js-%3E%3D24.0-339933.svg)
 ![TypeScript 100%](https://img.shields.io/badge/TypeScript-100%25%20ESM-3178C6.svg)
@@ -22,6 +24,37 @@
 模型厂商竞争底层推理能力，**Veloom** 做属于你自己的中立本地工作台。
 
 Veloom 将**主动助理 Loomi（脉络）**、**多引擎深度对话**、**全格式文件空间与画布**、**统一插件工作台**与**定时自动化**整合在同一个 Electron 桌面应用中。所有记忆与工作上下文保存在本机 SQLite 数据库；所有外部写入、发信与系统调用均遵循**默认只读、人工审阅、明示授权后交付**的底线。
+
+---
+
+## 界面预览
+
+以下截图均采集自真实 Electron 桌面端运行界面（使用隔离演示工作区数据）：
+
+### 1. Loomi 主动助理与「一事一主卡」右栏审查（浅色主题）
+Loomi 持续只读地梳理已授权的工作动态，只在出现值得关注的进展时简短汇报，并围绕「一件事」收敛出一张复合主卡。点开即可在右侧工作台同屏核对决策选项、已独立核验的表格/文件改动预览、外发邮件草稿与原始证据链，确认无误后再签发执行。
+
+![Loomi 主动助理与右栏复合工作卡审查工作台](docs/assets/screenshots/01-loomi-workbench-light.png)
+
+### 2. 多引擎项目对话 + 右栏文档工作台（深色主题）
+平等接入原生官方 CLI（ACP：Antigravity / Codex / Claude Code / Qwen Code / Kimi Code / GitHub Copilot CLI / OpenCode）与直连 API（OpenAI 兼容 / Anthropic / Gemini）。对话中可折叠查看多步工具调用过程、按需开启 Loomi 脉络引用，并在右侧工作台同屏浏览与编辑本地项目文件。
+
+![多引擎项目对话与右栏 Markdown 工作台（深色主题）](docs/assets/screenshots/02-chat-workspace-dark.png)
+
+### 3. 空间与多格式画布：交互式思维导图与办公预览（浅色主题）
+「空间」以本地项目目录为单一真源，集中管理 Markdown、交互式思维导图（`.vmap`，支持彩虹分支、多种布局与「在此询问 / 以此创作」AI 联动）、代码、PDF 以及 `.docx` / `.xlsx` / `.pptx` 原地编辑与 LibreOffice 原版式预览。
+
+![空间交互式思维导图画布](docs/assets/screenshots/03-space-mindmap-light.png)
+
+### 4. 统一插件工作台（Agent Skills · MCP · 官方 CLI 连接器）
+在一个界面里统一管理标准 Agent Skills（兼容 `~/.agents`、`~/.claude`、`~/.codex`、`~/.gemini` 与项目级目录）、本地/远程 MCP（内置 PKCE OAuth 授权窗）以及精选办公与开发生态插件（语雀、Notion、LibreOffice、GitHub、Gitee、Playwright、钉钉、飞书、企业微信等）。
+
+![统一插件工作台与精选插件市场](docs/assets/screenshots/04-plugins-workbench-light.png)
+
+### 5. 项目级 Cron 定时任务（深色主题）
+按严格 Cron 时间表运行无人值守巡检、周报汇总或文档归档任务，同时支持 ACP 与直连 API 双通道、细粒度权限授权、全局并发槽位限流与运行记录追溯。
+
+![项目级 Cron 定时任务与运行状态（深色主题）](docs/assets/screenshots/05-schedules-dark.png)
 
 ---
 
