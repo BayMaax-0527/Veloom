@@ -2,7 +2,17 @@
   "name": "veloom",
   "version": "0.1.0-alpha.1",
   "private": true,
-  "description": "Local-first general-purpose desktop Agent workspace powered by ACP, MCP & Agent Skills",
+  "license": "AGPL-3.0-only",
+  "author": "BayMaax-0527",
+  "description": "Local-first desktop Agent workspace with proactive Loomi assistant, powered by ACP, MCP & Agent Skills",
+  "homepage": "https://github.com/BayMaax-0527/Veloom#readme",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/BayMaax-0527/Veloom.git"
+  },
+  "bugs": {
+    "url": "https://github.com/BayMaax-0527/Veloom/issues"
+  },
   "type": "module",
   "main": "dist/desktop/main.js",
   "engines": {
