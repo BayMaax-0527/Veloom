@@ -12,6 +12,8 @@ import type {
   ProviderId,
   ProviderInfo,
   SkillInfo,
+  SpeechInstallProgress,
+  SpeechRuntimeStatus,
 } from "@veloom/shared";
 import type { InstalledPluginEntry, PluginsNavView } from "./PluginsSidebar.js";
 export { buildInstalledPluginEntries } from "./PluginPresentation.js";
@@ -154,6 +156,57 @@ export function PluginsWorkbenchView({
   const [mcpModalOpen, setMcpModalOpen] = useState(false);
   const [mcpPrefill, setMcpPrefill] = useState<{ name: string; nonce: number } | null>(null);
   const [cliModalOpen, setCliModalOpen] = useState(false);
+  const [speechStatus, setSpeechStatus] = useState<SpeechRuntimeStatus | null>(null);
+  const [speechProgress, setSpeechProgress] = useState<SpeechInstallProgress | null>(null);
+
+  const refreshSpeechStatus = useCallback(async () => {
+    if (typeof window.veloom?.speech?.getStatus !== "function") return;
+    try {
+      const next = await window.veloom.speech.getStatus();
+      if (!mounted.current) return;
+      setSpeechStatus(next);
+      if (
+        next.progress &&
+        (next.state === "downloading" || next.state === "extracting" || next.state === "verifying")
+      ) {
+        setSpeechProgress(next.progress);
+      } else {
+        setSpeechProgress(null);
+      }
+    } catch {
+      // Ignore if speech IPC is unavailable in isolated test hosts.
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshSpeechStatus();
+    const onFocus = () => void refreshSpeechStatus();
+    window.addEventListener("focus", onFocus);
+    const unsub =
+      typeof window.veloom?.speech?.onInstallProgress === "function"
+        ? window.veloom.speech.onInstallProgress((evt) => {
+            if (!mounted.current) return;
+            setSpeechProgress(evt);
+            if (evt.state === "ready" || evt.state === "error" || evt.state === "not_installed") {
+              void refreshSpeechStatus();
+            } else {
+              setSpeechStatus((prev) =>
+                prev
+                  ? {
+                      ...prev,
+                      state: evt.state,
+                      progress: evt,
+                    }
+                  : prev
+              );
+            }
+          })
+        : undefined;
+    return () => {
+      window.removeEventListener("focus", onFocus);
+      unsub?.();
+    };
+  }, [refreshSpeechStatus]);
 
   const searchTimerRef = useRef<number | null>(null);
 
@@ -297,6 +350,21 @@ export function PluginsWorkbenchView({
 
   async function handleInstallMarketItem(item: MarketplacePluginItem, openDetailAfter = false) {
     if (manualReason(item.installSpec)) return;
+    if (item.installSpec.kind === "speech_runtime") {
+      if (openDetailAfter && latestView.current.kind === "marketplace") {
+        openDetail(item.id, item);
+      }
+      await runAction("install:" + item.id, async () => {
+        const res = await window.veloom.speech.install();
+        await refreshSpeechStatus();
+        if (res.ok) {
+          showNotice("离线语音依赖已安装完成，请点击「前往语音设置」完成麦克风与引擎配置。");
+        } else if (res.error && !res.error.includes("取消")) {
+          showNotice(`安装离线语音包失败：${res.error}`, "error");
+        }
+      });
+      return;
+    }
     const from = latestView.current;
     await runAction("install:" + item.id, async () => {
       const res = await window.veloom.extensions.installMarketplaceItem(item);
@@ -486,10 +554,47 @@ export function PluginsWorkbenchView({
   );
   const expandedCategory = activeView.kind === "marketplace" ? (activeView.category ?? null) : null;
 
-  const baseMarketItems = useMemo(
-    () => computeBaseMarketItems(catalog, selectedSourceId, engineFilterOnlyCurrent, activeProviderId),
-    [catalog, selectedSourceId, engineFilterOnlyCurrent, activeProviderId]
-  );
+  const baseMarketItems = useMemo(() => {
+    const items = computeBaseMarketItems(
+      catalog,
+      selectedSourceId,
+      engineFilterOnlyCurrent,
+      activeProviderId
+    );
+    if (!speechStatus) return items;
+    const ready = speechStatus.state === "ready";
+    return items.map((item) =>
+      item.installSpec.kind === "speech_runtime" ? { ...item, installed: ready } : item
+    );
+  }, [catalog, selectedSourceId, engineFilterOnlyCurrent, activeProviderId, speechStatus]);
+
+  const speechInstalling =
+    speechStatus?.state === "downloading" ||
+    speechStatus?.state === "extracting" ||
+    speechStatus?.state === "verifying";
+
+  async function handleCancelSpeechInstall() {
+    if (typeof window.veloom?.speech?.cancelInstall !== "function") return;
+    await window.veloom.speech.cancelInstall();
+    await refreshSpeechStatus();
+    showNotice("已取消离线语音包下载。");
+  }
+
+  async function handleUninstallSpeech() {
+    if (typeof window.veloom?.speech?.uninstall !== "function") return;
+    await runAction("install:runtime:speech", async () => {
+      const res = await window.veloom.speech.uninstall();
+      await refreshSpeechStatus();
+      if (res.ok) showNotice("已将离线语音包移入系统废纸篓。");
+      else showNotice(res.error || "卸载离线语音包失败", "error");
+    });
+  }
+
+  function handleOpenSpeechSettings() {
+    if (typeof window.veloom?.speech?.openSettings === "function") {
+      void window.veloom.speech.openSettings();
+    }
+  }
 
   const allMarketSections = useMemo(
     () => computeMarketSections(baseMarketItems, selectedSourceId, availableSources),
@@ -645,6 +750,7 @@ export function PluginsWorkbenchView({
           matchesMarketQuery={matchesMarketQuery}
           installedEntries={installedEntries}
           busyKeys={busyKeys}
+          speechInstalling={speechInstalling}
           activeProviderId={activeProviderId}
           activeEngineLabel={activeEngineLabel}
           engineFilterOnlyCurrent={engineFilterOnlyCurrent}
@@ -756,6 +862,11 @@ export function PluginsWorkbenchView({
           runAction={runAction}
           showNotice={showNotice}
           onReloadExtensions={onReloadExtensions}
+          speechStatus={speechStatus}
+          speechProgress={speechProgress}
+          onCancelSpeechInstall={handleCancelSpeechInstall}
+          onUninstallSpeech={handleUninstallSpeech}
+          onOpenSpeechSettings={handleOpenSpeechSettings}
         />
       )}
 

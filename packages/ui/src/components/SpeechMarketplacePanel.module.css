@@ -1,0 +1,197 @@
+@layer tokens, base, vendor, components, themes, overrides;
+
+@layer components {
+  .panel {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    margin-bottom: 12px;
+  }
+
+  .card {
+    background: var(--vl-bg);
+    border: var(--vl-border-width) solid var(--vl-border-l2);
+    border-radius: var(--vl-radius-lg);
+    corner-shape: round;
+    padding: 12px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .cardHead {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .titleRow {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    color: var(--vl-ink);
+    font-size: var(--vl-text-sm);
+  }
+
+  .statusPill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 2px 8px;
+    border-radius: var(--vl-radius-pill);
+    corner-shape: round;
+    font-size: var(--vl-text-xs);
+    font-weight: var(--vl-weight-medium);
+    background: var(--vl-subtle);
+    color: var(--vl-muted);
+  }
+
+  .statusReady {
+    background: var(--vl-success-soft);
+    color: var(--vl-success-ink);
+  }
+
+  .statusWarn {
+    background: var(--vl-subtle);
+    color: var(--vl-warning-ink);
+  }
+
+  .kvList {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .kvRow {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+    font-size: var(--vl-text-xs);
+    color: var(--vl-muted);
+  }
+
+  .kvRow strong {
+    color: var(--vl-ink);
+    font-weight: var(--vl-weight-medium);
+    text-align: right;
+  }
+
+  .progressBlock {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .progressMeta {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: var(--vl-text-xs);
+    color: var(--vl-ink-2);
+  }
+
+  .progressTrack {
+    height: 6px;
+    border-radius: var(--vl-radius-pill);
+    background: var(--vl-subtle);
+    overflow: hidden;
+  }
+
+  .progressFill {
+    height: 100%;
+    border-radius: var(--vl-radius-pill);
+    background: var(--vl-accent);
+    transition: width var(--vl-duration-fast) ease;
+  }
+
+  .guidanceBox {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 10px 12px;
+    border-radius: var(--vl-radius-md);
+    background: var(--vl-subtle);
+  }
+
+  .guidanceText {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+  }
+
+  .guidanceText strong {
+    font-size: var(--vl-text-xs);
+    color: var(--vl-ink);
+    font-weight: var(--vl-weight-semibold);
+  }
+
+  .guidanceText span {
+    font-size: var(--vl-text-xs);
+    color: var(--vl-muted);
+    line-height: 1.45;
+  }
+
+  .actionsRow {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .primaryBtn,
+  .ghostBtn,
+  .dangerBtn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: var(--vl-control-sm);
+    padding: 0 12px;
+    border-radius: var(--vl-radius-pill);
+    corner-shape: round;
+    font-size: var(--vl-text-xs);
+    font-weight: var(--vl-weight-medium);
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: background-color var(--vl-duration-fast) ease;
+  }
+
+  .primaryBtn {
+    border: var(--vl-border-width) solid var(--vl-accent);
+    background: var(--vl-accent);
+    color: var(--vl-on-vivid);
+  }
+
+  .ghostBtn {
+    border: var(--vl-border-width) solid var(--vl-border-l2);
+    background: var(--vl-bg);
+    color: var(--vl-ink);
+  }
+
+  .ghostBtn:hover:not(:disabled) {
+    background: var(--vl-hover);
+  }
+
+  .dangerBtn {
+    border: var(--vl-border-width) solid var(--vl-danger-border);
+    background: var(--vl-danger-soft);
+    color: var(--vl-danger);
+  }
+
+  .primaryBtn:disabled,
+  .ghostBtn:disabled,
+  .dangerBtn:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+
+  .errorText {
+    font-size: var(--vl-text-xs);
+    color: var(--vl-danger);
+    line-height: 1.45;
+  }
+}

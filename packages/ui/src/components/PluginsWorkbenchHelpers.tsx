@@ -1,10 +1,12 @@
 import React, { useEffect, useRef, useState } from "react";
-import type {
-  MarketplaceCatalogResponse,
-  MarketplacePluginItem,
-  MarketplaceSourceStatus,
-  PluginAuthProbeResult,
-  ProviderId,
+import {
+  RECOMMENDED_MARKETPLACE_CATEGORY_ID,
+  RECOMMENDED_MARKETPLACE_CATEGORY_TITLE,
+  type MarketplaceCatalogResponse,
+  type MarketplacePluginItem,
+  type MarketplaceSourceStatus,
+  type PluginAuthProbeResult,
+  type ProviderId,
 } from "../../../shared/src/Types.js";
 import { matchesEngineScope, type InstalledPluginEntry, type PluginsNavView } from "./PluginsSidebar.js";
 import { categorySortIndex, normalizeUnifiedCategory } from "./PluginPresentation.js";
@@ -155,9 +157,24 @@ export function computeMarketSections(
       return a.title.localeCompare(b.title);
     });
 
-  // Render clean non-overlapping business categories (each shows top 6 hottest by default)
-  // so no plugin is duplicated across a redundant "热门" banner and its own category.
-  return grouped.map(({ id, title, items }) => ({ id, title, items }));
+  const recommended = baseMarketItems
+    .filter((item) => typeof item.recommendedRank === "number")
+    .sort((a, b) => {
+      const rankDiff =
+        (a.recommendedRank ?? Number.MAX_SAFE_INTEGER) - (b.recommendedRank ?? Number.MAX_SAFE_INTEGER);
+      if (rankDiff !== 0) return rankDiff;
+      return compareByPopularity(a, b);
+    });
+
+  const sections = grouped.map(({ id, title, items }) => ({ id, title, items }));
+  if (recommended.length > 0) {
+    sections.unshift({
+      id: RECOMMENDED_MARKETPLACE_CATEGORY_ID,
+      title: RECOMMENDED_MARKETPLACE_CATEGORY_TITLE,
+      items: recommended,
+    });
+  }
+  return sections;
 }
 
 export function computeActiveFlatItems(

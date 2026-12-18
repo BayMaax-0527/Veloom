@@ -17,9 +17,11 @@ import {
   Plus,
   RefreshCw,
   Search,
+  Settings2,
   SlidersHorizontal,
   Sparkles,
   Trash2,
+  X,
 } from "lucide-react";
 import {
   BUILTIN_CALENDAR_PLUGIN_ID,
@@ -31,6 +33,8 @@ import {
   type PluginManifest,
   type ProjectRecord,
   type ProviderInfo,
+  type SpeechInstallProgress,
+  type SpeechRuntimeStatus,
 } from "@veloom/shared";
 import {
   engineScopeLabel,
@@ -41,6 +45,7 @@ import {
 import { BundleService } from "./PluginBundleTools.js";
 import { ActionMenu, manualReason, type ActivePluginDetail } from "./PluginsWorkbenchHelpers.js";
 import { PluginsWorkbenchDetailConfig } from "./PluginsWorkbenchDetailConfig.js";
+import { SpeechMarketplacePanel } from "./SpeechMarketplacePanel.js";
 
 export interface PluginsWorkbenchDetailProps {
   detailKey: string;
@@ -75,6 +80,11 @@ export interface PluginsWorkbenchDetailProps {
   runAction: (key: string, action: () => Promise<void>) => Promise<void>;
   showNotice: (text: string, kind?: "info" | "error") => void;
   onReloadExtensions: () => Promise<void>;
+  speechStatus?: SpeechRuntimeStatus | null;
+  speechProgress?: SpeechInstallProgress | null;
+  onCancelSpeechInstall?: () => Promise<void>;
+  onUninstallSpeech?: () => Promise<void>;
+  onOpenSpeechSettings?: () => void;
 }
 
 export function PluginsWorkbenchDetail({
@@ -110,6 +120,11 @@ export function PluginsWorkbenchDetail({
   runAction,
   showNotice,
   onReloadExtensions,
+  speechStatus = null,
+  speechProgress = null,
+  onCancelSpeechInstall,
+  onUninstallSpeech,
+  onOpenSpeechSettings,
 }: PluginsWorkbenchDetailProps) {
   const [showAllSkills, setShowAllSkills] = useState(false);
 
@@ -136,6 +151,48 @@ export function PluginsWorkbenchDetail({
     if (activeDetail.kind === "market") {
       const item = activeDetail.market;
       const busy = busyKeys.has("install:" + item.id);
+      if (item.installSpec.kind === "speech_runtime") {
+        const isReady = speechStatus?.state === "ready";
+        const isDownloading =
+          speechStatus?.state === "downloading" ||
+          speechStatus?.state === "extracting" ||
+          speechStatus?.state === "verifying";
+        const pct = Math.max(
+          0,
+          Math.min(100, Math.round(speechProgress?.percent ?? speechStatus?.progress?.percent ?? 0))
+        );
+        if (isReady) {
+          return (
+            <button type="button" className="vl-mp-primary-btn" onClick={() => onOpenSpeechSettings?.()}>
+              <Settings2 size={14} />
+              <span>前往语音设置</span>
+            </button>
+          );
+        }
+        if (isDownloading) {
+          return (
+            <button
+              type="button"
+              className="vl-mp-secondary-btn"
+              onClick={() => void onCancelSpeechInstall?.()}
+            >
+              <X size={14} />
+              <span>下载中 {pct}% · 取消</span>
+            </button>
+          );
+        }
+        return (
+          <button
+            type="button"
+            className="vl-mp-primary-btn"
+            disabled={busy}
+            onClick={() => void onInstallMarketItem(item, true)}
+          >
+            {busy ? <Loader2 size={14} className="spin" /> : <Plus size={14} />}
+            <span>{busy ? "安装中…" : "安装离线语音包"}</span>
+          </button>
+        );
+      }
       if (manualReason(item.installSpec)) {
         if (item.sourceKind === "codex") {
           return (
@@ -534,6 +591,18 @@ export function PluginsWorkbenchDetail({
               <BundleService key={server.id} server={server} enabled={entry.enabled} />
             ))}
           </section>
+        )}
+
+        {market?.installSpec.kind === "speech_runtime" && (
+          <SpeechMarketplacePanel
+            status={speechStatus}
+            progress={speechProgress}
+            busy={busyKeys.has("install:" + market.id)}
+            onInstall={() => void onInstallMarketItem(market, true)}
+            onCancelInstall={() => void onCancelSpeechInstall?.()}
+            onUninstall={() => void onUninstallSpeech?.()}
+            onOpenSettings={() => onOpenSpeechSettings?.()}
+          />
         )}
 
         {/* Inline Configuration Panel (MCP / Mail / Calendar / Generic CLI) */}

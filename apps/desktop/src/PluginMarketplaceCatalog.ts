@@ -338,7 +338,7 @@ function dedupeBucketKey(item: MarketplacePluginItem, curated?: CuratedPluginSee
 }
 
 function installSpecPriority(spec: MarketplacePluginItem["installSpec"]): number {
-  if (spec.kind === "mcp_http" || spec.kind === "cli_connector") return 3;
+  if (spec.kind === "mcp_http" || spec.kind === "cli_connector" || spec.kind === "speech_runtime") return 3;
   if (spec.kind === "mcp_stdio") return 2;
   if (spec.kind === "local_dir") return 1;
   return 0;
@@ -363,6 +363,7 @@ function mergeTwoItems(prev: MarketplacePluginItem, next: MarketplacePluginItem)
     homepageUrl: primary.homepageUrl || secondary.homepageUrl,
     version: primary.version || secondary.version,
     featured: Boolean(primary.featured || secondary.featured),
+    recommendedRank: primary.recommendedRank ?? secondary.recommendedRank,
     popularityScore: bestScore,
   };
 }

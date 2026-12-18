@@ -18,11 +18,12 @@ import {
   Terminal,
   X,
 } from "lucide-react";
-import type {
-  MarketplaceCatalogResponse,
-  MarketplacePluginItem,
-  MarketplaceSourceStatus,
-  ProviderId,
+import {
+  RECOMMENDED_MARKETPLACE_CATEGORY_ID,
+  type MarketplaceCatalogResponse,
+  type MarketplacePluginItem,
+  type MarketplaceSourceStatus,
+  type ProviderId,
 } from "../../../shared/src/Types.js";
 import {
   engineScopeLabel,
@@ -62,6 +63,7 @@ export interface PluginsWorkbenchCatalogProps {
   matchesMarketQuery: (item: MarketplacePluginItem, q: string) => boolean;
   installedEntries: InstalledPluginEntry[];
   busyKeys: ReadonlySet<string>;
+  speechInstalling?: boolean;
   activeProviderId: ProviderId;
   activeEngineLabel: string;
   engineFilterOnlyCurrent: boolean;
@@ -116,6 +118,7 @@ export function PluginsWorkbenchCatalog({
   matchesMarketQuery,
   installedEntries,
   busyKeys,
+  speechInstalling = false,
   activeProviderId,
   activeEngineLabel,
   engineFilterOnlyCurrent,
@@ -142,7 +145,8 @@ export function PluginsWorkbenchCatalog({
   const query = marketSearch.trim();
 
   function renderPluginCard(item: MarketplacePluginItem) {
-    const installing = busyKeys.has("install:" + item.id);
+    const installing =
+      busyKeys.has("install:" + item.id) || (item.installSpec.kind === "speech_runtime" && speechInstalling);
     const reason = manualReason(item.installSpec);
     const installedMatch = installedEntries.find(
       (e) =>
@@ -238,7 +242,11 @@ export function PluginsWorkbenchCatalog({
               ? normalizeUnifiedCategory(item.category)
               : item.category.trim() || "其他工具";
           return (
-            (!expandedCategory || activeView.categoryId === "__hot__" || category === expandedCategory) &&
+            (!expandedCategory ||
+              activeView.categoryId === "__hot__" ||
+              (activeView.categoryId === RECOMMENDED_MARKETPLACE_CATEGORY_ID
+                ? typeof item.recommendedRank === "number"
+                : category === expandedCategory)) &&
             matchesMarketQuery(item, query.toLowerCase())
           );
         }}

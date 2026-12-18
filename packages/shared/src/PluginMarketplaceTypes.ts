@@ -41,6 +41,9 @@ export interface McpServerConfig {
 export const TENCENT_LOCATION_MCP_URL = "https://mcp.map.qq.com/sse";
 export const DEFAULT_STATIC_OAUTH_CALLBACK_PORT = 38472;
 export const PLUGIN_ICON_PROXY_ORIGIN = "veloom-media://plugin-icon";
+export const SPEECH_MARKETPLACE_ITEM_ID = "runtime:speech";
+export const RECOMMENDED_MARKETPLACE_CATEGORY_ID = "__recommended__";
+export const RECOMMENDED_MARKETPLACE_CATEGORY_TITLE = "精品推荐";
 
 export function buildCachedPluginIconUrl(urls: ReadonlyArray<string | undefined>): string | null {
   const unique: string[] = [];
@@ -171,6 +174,9 @@ export type MarketplaceInstallSpec =
   | {
       kind: "builtin";
       pluginId: string;
+    }
+  | {
+      kind: "speech_runtime";
     };
 
 export interface MarketplacePluginItem {
@@ -203,6 +209,7 @@ export interface MarketplacePluginItem {
   skills?: Array<{ name: string; description: string; path?: string }>;
   installSpec: MarketplaceInstallSpec;
   featured?: boolean;
+  recommendedRank?: number;
   popularityScore?: number;
   installPath?: string;
 }
