@@ -193,8 +193,17 @@
   gap: 10px;
 }
 
+.vl-settings-panel .vl-settings-section > header > div,
+.vl-loom-cfg-panel .vl-settings-section > header > div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
 .vl-settings-panel .vl-settings-section > header h3,
 .vl-loom-cfg-panel .vl-settings-section > header h3 {
+  margin: 0;
   font-size: var(--vl-text-xs);
   line-height: 18px;
   font-weight: 600;

@@ -258,6 +258,26 @@ it("changes the Velo shortcut, background, new-chat reference, and outbound lock
       9
     )
   );
+
+  fireEvent.click(screen.getByRole("button", { name: "每天 09:00" }));
+  await waitFor(() =>
+    expect(configure).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        automation: expect.objectContaining({ cadence: "daily", events: true }),
+      }),
+      10
+    )
+  );
+
+  fireEvent.click(screen.getByLabelText("发现变化时自动更新"));
+  await waitFor(() =>
+    expect(configure).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        automation: expect.objectContaining({ cadence: "daily", events: false }),
+      }),
+      11
+    )
+  );
 });
 
 it("opens a specific record in storage and allows switching dates", async () => {

@@ -24,6 +24,7 @@ import {
 import { CoreSettingsSources, inspectedGrants } from "../packages/ui/src/components/CoreSettingsSources.js";
 import {
   VeloBackground,
+  VeloCadenceRows,
   VeloReminders,
   type VeloSettings,
 } from "../packages/ui/src/components/SettingsVeloControls.js";
@@ -37,7 +38,7 @@ const hooks = registerHooks({
       : next(specifier, context);
   },
 });
-const [{ VeloCadence, VeloSourceActions }, { useVeloChanges }] = await Promise.all([
+const [{ VeloSourceActions }, { useVeloChanges }] = await Promise.all([
   import("../packages/ui/src/components/VeloScopeDetails.js"),
   import("../packages/ui/src/components/VeloScope.js"),
 ]).finally(() => hooks.deregister());
@@ -287,16 +288,6 @@ test("C connector discovery is foreground-only, rejects mismatched instances, an
 
 test("C scheduling, independent process and desktop reminders are separate choices, all off before opt-in", () => {
   let patch: Partial<CoreSelection> = {};
-  const node = VeloCadence({
-    ...props,
-    form,
-    patch: (value) => {
-      patch = value;
-    },
-  });
-  const html = renderToStaticMarkup(node);
-  assert.doesNotMatch(html, /\schecked=|aria-checked="true"/);
-  assert.match(html, /value="manual" selected/);
   const velo: VeloSettings = {
     options: { ...options, selection: form },
     saving: false,
@@ -306,6 +297,10 @@ test("C scheduling, independent process and desktop reminders are separate choic
       return true;
     },
   };
+  const node = VeloCadenceRows({ velo });
+  const html = renderToStaticMarkup(node);
+  assert.doesNotMatch(html, /\schecked=|aria-checked="true"/);
+  assert.match(html, /aria-pressed="true"[^>]*><span>手动<\/span>/);
   const background = VeloBackground({ velo });
   const reminders = VeloReminders({ velo });
   assert.match(renderToStaticMarkup(background), /退出 Veloom 后继续运行 Velo.*开机自动启动需另行开启/);
@@ -313,7 +308,7 @@ test("C scheduling, independent process and desktop reminders are separate choic
     renderToStaticMarkup(background) + renderToStaticMarkup(reminders),
     /aria-checked="true"/
   );
-  elements(node).find((e) => e.type === "input")!.props.onChange!({ target: { checked: true } });
+  elements(node).find((e) => e.props.onCheckedChange)!.props.onCheckedChange!(true);
   assert.deepEqual(patch, { automation: { ...manualOnly, events: true } });
   for (const [control, field] of [
     [background, "independent"],
@@ -322,12 +317,14 @@ test("C scheduling, independent process and desktop reminders are separate choic
     elements(control).find((e) => e.props.onCheckedChange)!.props.onCheckedChange!(true);
     assert.deepEqual(patch, { automation: { ...manualOnly, [field]: true } });
   }
-  elements(node).find((i) => i.type === "select")!.props.onChange!({ target: { value: "weekly" } });
+  const weeklyBtn = elements(node).find(
+    (e) => e.type === "button" && renderToStaticMarkup(e).includes("每周一 09:00")
+  );
+  weeklyBtn!.props.onClick!();
   assert.deepEqual(patch, { automation: { ...manualOnly, cadence: "weekly" } });
   const active = renderToStaticMarkup(
-    createElement(VeloCadence, {
-      ...props,
-      form: { ...form, ...patch },
+    createElement(VeloCadenceRows, {
+      velo: { ...velo, options: { ...options, selection: { ...form, ...patch } } },
       status: {
         running: true,
         independent: true,
@@ -337,8 +334,8 @@ test("C scheduling, independent process and desktop reminders are separate choic
       },
     })
   );
-  assert.match(active, /后台运行中/);
-  assert.match(active, /独立后台.*2 项等待.*下次更新/);
+  assert.match(active, /独立后台运行中/);
+  assert.match(active, /2 项等待.*下次更新/);
   assert.match(active, /待核对/);
   assert.match(active, /可能产生费用/);
 });
@@ -522,7 +519,7 @@ test("C source edits use a single pinned revision, keep a matching source assign
     changes = useVeloChanges(async () => {
       committed = true;
     });
-    return createElement(VeloCadence, props);
+    return createElement("div");
   });
   await Promise.all([changes.save(options, field), changes.save(options, field)]);
   assert.equal(updates.length, 1);

@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ConnectorReadOption } from "@veloom/shared/ConnectorReadTypes";
 import type { CoreOptions, CoreSelection, CoreState, SourceOption } from "@veloom/shared/LoomCoreTypes";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -483,11 +483,19 @@ describe("Velo 视野（轻量控制中心卡片 + 设置页完整治理）", ()
     );
     const r = render(view());
 
-    // 1. 建议身份按需填入
+    // 1. 建议身份按需填入，且保存后自动同步修订号不再出现陈旧锁死
     click("填入");
     click("保存身份与规则");
     await waitFor(() => expect(configure).toHaveBeenCalledTimes(1));
     expect(configure.mock.calls[0][0]).toMatchObject({ name: "李明", role: "主管" });
+    expect(screen.queryByRole("alert")).toBeNull();
+
+    // 1b. 来源分类筛选工作正常且保留 .lc-config 作用域
+    const filterBar = screen.getByRole("toolbar", { name: "按来源分类筛选" });
+    fireEvent.click(within(filterBar).getByRole("button", { name: "插件" }));
+    expect(screen.queryByRole("heading", { name: "工作区" })).toBeNull();
+    fireEvent.click(within(filterBar).getByRole("button", { name: "全部" }));
+    expect(screen.getByRole("heading", { name: "工作区" }).closest(".lc-config")).not.toBeNull();
 
     // 2. 插件工具检查与账户一键授权（标题已自动剥离 app.connector.demo）
     click(/检查 示例 的账户与工具/);
