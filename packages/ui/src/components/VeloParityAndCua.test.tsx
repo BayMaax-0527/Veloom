@@ -212,9 +212,9 @@ describe("Loomi Phase 1 互通与 Phase 2 Computer Use UI", () => {
     }).restore;
 
     render(<TestHost defaultModelId="deepseek-flash" />);
-    await screen.findByText("工作区 · 测试空间");
+    const box = (await screen.findByRole("textbox")) as HTMLTextAreaElement;
+    expect(screen.queryByText(/工作区 · 测试空间/)).toBeNull();
 
-    const box = screen.getByRole("textbox") as HTMLTextAreaElement;
     // Trigger @ file mention
     fireEvent.change(box, { target: { value: "请核对 @Bud", selectionStart: 8 } });
     const fileOpt = await screen.findByRole("option", { name: /Budget\.xlsx/ });
