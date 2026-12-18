@@ -5,6 +5,7 @@ import {
   type ComputerUseStatusSnapshot,
 } from "@veloom/shared";
 import {
+  Download,
   ExternalLink,
   FolderSearch,
   MonitorCog,
@@ -99,6 +100,24 @@ export function ComputerUsePanel({ mode, onNotice }: ComputerUsePanelProps) {
       onNotice?.(`已撤销「${appName}」的桌面操控授权`);
     } catch {
       onNotice?.("撤销授权失败", "error");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleInstallRuntime() {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const res = await client.computerUse.installRuntime();
+      setStatus(res.status);
+      if (res.ok) {
+        onNotice?.("独立运行时 @deepseek-ai/dsh 已安装就绪（无需安装 DSH 桌面端）");
+      } else {
+        onNotice?.(res.error || "独立运行时安装失败，请检查本机 npm 与网络", "error");
+      }
+    } catch (err) {
+      onNotice?.(err instanceof Error ? err.message : "独立运行时安装失败", "error");
     } finally {
       setBusy(false);
     }
@@ -202,7 +221,7 @@ export function ComputerUsePanel({ mode, onNotice }: ComputerUsePanelProps) {
         <div className={styles.kvList}>
           <div className={styles.kvRow}>
             <span>首选后端</span>
-            <strong>{status?.backendLabel ?? "DeepSeek Harness (dsh --profile cua-mcp)"}</strong>
+            <strong>{status?.backendLabel ?? "@deepseek-ai/dsh (dsh --profile cua-mcp · MIT)"}</strong>
           </div>
           <div className={styles.kvRow}>
             <span>本机状态</span>
@@ -211,7 +230,7 @@ export function ComputerUsePanel({ mode, onNotice }: ComputerUsePanelProps) {
                 ? status.versionOk
                   ? `已就绪 · v${status.cliVersion}`
                   : `版本过低（当前 ${status.cliVersion ?? "未知"}，需要 ≥ ${status.minVersion}）`
-                : "未检测到本机官方 dsh（请通过官方渠道安装）"}
+                : "未检测到 dsh（可一键安装独立 @deepseek-ai/dsh，无需安装 DSH 桌面端）"}
             </strong>
           </div>
           {status?.dataDirRoot && (
@@ -226,6 +245,16 @@ export function ComputerUsePanel({ mode, onNotice }: ComputerUsePanelProps) {
             <button
               type="button"
               className={styles.primaryBtn}
+              disabled={busy}
+              onClick={() => void handleInstallRuntime()}
+            >
+              <Download size={13} />
+              <span>{busy ? "正在安装独立运行时…" : "一键安装独立运行时（无需装 DSH 桌面端）"}</span>
+            </button>
+            <button
+              type="button"
+              className={styles.ghostBtn}
+              disabled={busy}
               onClick={() =>
                 void client.files.openExternalUrl(
                   status?.officialDownloadUrl || "https://github.com/deepseek-ai/deepseek-harness"
@@ -233,7 +262,7 @@ export function ComputerUsePanel({ mode, onNotice }: ComputerUsePanelProps) {
               }
             >
               <ExternalLink size={13} />
-              <span>前往官方渠道安装（≥ {status?.minVersion ?? "0.3.0-rc.3"}）</span>
+              <span>官方仓库</span>
             </button>
           </div>
         )}

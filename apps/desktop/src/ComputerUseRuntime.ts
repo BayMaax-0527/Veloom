@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
-import { access, mkdir, readFile } from "node:fs/promises";
+import { access, mkdir, readdir, readFile, realpath } from "node:fs/promises";
 import { homedir } from "node:os";
-import { isAbsolute, join } from "node:path";
+import { dirname, isAbsolute, join } from "node:path";
 import { promisify } from "node:util";
 import {
   COMPUTER_USE_PLUGIN_ID,
@@ -19,6 +19,7 @@ import type { MainRuntime } from "./MainRuntime.js";
 const execFileAsync = promisify(execFile);
 
 export const DSH_CUA_MIN_VERSION = "0.3.0-rc.3";
+export const DSH_NPM_PACKAGE = "@deepseek-ai/dsh@latest";
 export const DSH_OFFICIAL_DOWNLOAD_URL = "https://github.com/deepseek-ai/deepseek-harness";
 
 export const COMPUTER_USE_LAZY_TOOLS: McpLazyToolDef[] = [
@@ -73,7 +74,7 @@ export interface ComputerUseBackendAdapter {
   readonly label: string;
   readonly minVersion: string;
   readonly officialDownloadUrl: string;
-  detect(customPath?: string): Promise<ComputerUseBackendDetection>;
+  detect(customPath?: string, dataDir?: string): Promise<ComputerUseBackendDetection>;
   buildUpstreamSpawn(
     cliPath: string,
     dataDir: string
@@ -224,11 +225,47 @@ export async function removeComputerUseAppRule(
   return next;
 }
 
-export function getDshCandidatePaths(customPath?: string): string[] {
+export function getManagedDshPackageDir(dataDir: string): string {
+  return join(dataDir, "plugin-cli-runtime", "packages", "computeruse");
+}
+
+export function getDshSearchDirs(dataDir?: string): string[] {
+  const dirs: string[] = [];
+  if (dataDir) {
+    dirs.push(join(getManagedDshPackageDir(dataDir), "node_modules", ".bin"));
+  }
+  if (process.platform === "darwin") {
+    dirs.push(
+      "/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin",
+      join(homedir(), "Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin"),
+      "/opt/homebrew/bin",
+      "/usr/local/bin"
+    );
+  } else if (process.platform === "win32") {
+    const localAppData = process.env.LOCALAPPDATA ?? join(homedir(), "AppData", "Local");
+    dirs.push(join(localAppData, "Programs", "deepseek-harness", "resources", "runtime", "cli", "bin"));
+  } else {
+    dirs.push("/usr/local/bin", join(homedir(), ".local/bin"));
+  }
+  return Array.from(new Set(dirs));
+}
+
+export function getDshCandidatePaths(customPath?: string, dataDir?: string): string[] {
   const list: string[] = [];
   const trimmed = customPath?.trim();
   if (trimmed && trimmed !== "dsh" && isAbsolute(trimmed)) {
     list.push(trimmed);
+  }
+  if (dataDir) {
+    list.push(
+      join(getManagedDshPackageDir(dataDir), "node_modules", "@deepseek-ai", "dsh", "lib", "bin.js"),
+      join(
+        getManagedDshPackageDir(dataDir),
+        "node_modules",
+        ".bin",
+        process.platform === "win32" ? "dsh.cmd" : "dsh"
+      )
+    );
   }
   if (process.platform === "darwin") {
     list.push(
@@ -249,16 +286,80 @@ export function getDshCandidatePaths(customPath?: string): string[] {
   return Array.from(new Set(list));
 }
 
-async function detectHelperAppPath(): Promise<string | null> {
+function isJsEntrypoint(filePath: string): boolean {
+  return /\.(?:c|m)?js$/i.test(filePath);
+}
+
+async function resolveHelperAppFromNativeBinDir(nativeBinDir: string): Promise<string | null> {
+  try {
+    const raw = await readFile(join(nativeBinDir, "current.json"), "utf8");
+    const parsed = JSON.parse(raw) as { bundle?: unknown };
+    if (typeof parsed.bundle === "string" && parsed.bundle.trim() && !parsed.bundle.includes("..")) {
+      const candidate = join(nativeBinDir, parsed.bundle.trim(), "DSH Computer Use.app");
+      if (await fileExists(candidate)) return candidate;
+    }
+  } catch {
+    // Fall through to directory scan.
+  }
+  try {
+    const entries = await readdir(nativeBinDir, { withFileTypes: true });
+    for (const entry of entries) {
+      if (!entry.isDirectory()) continue;
+      const candidate = join(nativeBinDir, entry.name, "DSH Computer Use.app");
+      if (await fileExists(candidate)) return candidate;
+    }
+  } catch {
+    // Directory missing or unreadable.
+  }
+  return null;
+}
+
+async function detectHelperAppPath(dataDir?: string, cliPath?: string | null): Promise<string | null> {
   if (process.platform !== "darwin") return null;
-  const candidates = [
+  const archDir = `darwin-${process.arch}`;
+  const nativeBinDirs: string[] = [];
+  if (dataDir) {
+    nativeBinDirs.push(
+      join(
+        getManagedDshPackageDir(dataDir),
+        "node_modules",
+        "@deepseek-ai",
+        "dsh-cua-macos",
+        "native",
+        "bin",
+        archDir
+      )
+    );
+  }
+  if (cliPath) {
+    const resolvedCli = await realpath(cliPath).catch(() => cliPath);
+    if (isJsEntrypoint(resolvedCli)) {
+      nativeBinDirs.push(join(dirname(resolvedCli), "..", "..", "dsh-cua-macos", "native", "bin", archDir));
+    }
+  }
+  nativeBinDirs.push(
+    join(
+      "/Applications/DeepSeek Harness.app/Contents/Resources/app.asar.unpacked/dsh/node_modules/@deepseek-ai/dsh-cua-macos/native/bin",
+      archDir
+    ),
+    join(
+      homedir(),
+      "Applications/DeepSeek Harness.app/Contents/Resources/app.asar.unpacked/dsh/node_modules/@deepseek-ai/dsh-cua-macos/native/bin",
+      archDir
+    )
+  );
+  for (const dir of nativeBinDirs) {
+    const found = await resolveHelperAppFromNativeBinDir(dir);
+    if (found) return found;
+  }
+  const fallbacks = [
     "/Applications/DSH Computer Use.app",
     join(homedir(), "Applications/DSH Computer Use.app"),
     "/Applications/DeepSeek Harness.app/Contents/Resources/DSH Computer Use.app",
     "/Applications/DeepSeek Harness.app",
     join(homedir(), "Applications/DeepSeek Harness.app"),
   ];
-  for (const p of candidates) {
+  for (const p of fallbacks) {
     if (await fileExists(p)) return p;
   }
   return null;
@@ -266,13 +367,13 @@ async function detectHelperAppPath(): Promise<string | null> {
 
 export class DshCuaBackendAdapter implements ComputerUseBackendAdapter {
   readonly id = "dsh-cua-mcp";
-  readonly label = "DeepSeek Harness (dsh --profile cua-mcp)";
+  readonly label = "@deepseek-ai/dsh (dsh --profile cua-mcp · MIT)";
   readonly minVersion = DSH_CUA_MIN_VERSION;
   readonly officialDownloadUrl = DSH_OFFICIAL_DOWNLOAD_URL;
 
-  async detect(customPath?: string): Promise<ComputerUseBackendDetection> {
+  async detect(customPath?: string, dataDir?: string): Promise<ComputerUseBackendDetection> {
     let cliPath: string | null = null;
-    const candidates = getDshCandidatePaths(customPath);
+    const candidates = getDshCandidatePaths(customPath, dataDir);
     for (const candidate of candidates) {
       if (await fileExists(candidate)) {
         cliPath = candidate;
@@ -289,13 +390,22 @@ export class DshCuaBackendAdapter implements ComputerUseBackendAdapter {
         cliPath = null;
       }
     }
-    const helperAppPath = await detectHelperAppPath();
+    if (cliPath) {
+      const resolved = await realpath(cliPath).catch(() => cliPath);
+      if (resolved && isJsEntrypoint(resolved)) {
+        cliPath = resolved;
+      }
+    }
+    const helperAppPath = await detectHelperAppPath(dataDir, cliPath);
     if (!cliPath) {
       return { cliPath: null, cliVersion: null, versionOk: false, helperAppPath };
     }
     let cliVersion: string | null = null;
     try {
-      const { stdout, stderr } = await execFileAsync(cliPath, ["--version"], { timeout: 5000 });
+      const execCmd = isJsEntrypoint(cliPath) ? process.execPath : cliPath;
+      const execArgs = isJsEntrypoint(cliPath) ? [cliPath, "--version"] : ["--version"];
+      const execEnv = isJsEntrypoint(cliPath) ? { ...process.env, ELECTRON_RUN_AS_NODE: "1" } : process.env;
+      const { stdout, stderr } = await execFileAsync(execCmd, execArgs, { timeout: 5000, env: execEnv });
       const raw = `${stdout}\n${stderr}`.trim().split(/\r?\n/)[0]?.trim() ?? "";
       cliVersion = raw || null;
     } catch {
@@ -309,9 +419,24 @@ export class DshCuaBackendAdapter implements ComputerUseBackendAdapter {
     };
   }
 
-  buildUpstreamSpawn(cliPath: string, dataDir: string) {
+  buildUpstreamSpawn(
+    cliPath: string,
+    dataDir: string
+  ): { command: string; args: string[]; env: Record<string, string> } {
     const dshHome = getComputerUseRuntimeRoot(dataDir);
     const workspace = join(dshHome, "workspace");
+    if (isJsEntrypoint(cliPath)) {
+      return {
+        command: process.execPath,
+        args: [cliPath, "--profile", "cua-mcp"],
+        env: {
+          ELECTRON_RUN_AS_NODE: "1",
+          DSH_HOME: dshHome,
+          DSH_CUA_WORKSPACE: workspace,
+          DSH_CUA_CONSENT: "elicit",
+        },
+      };
+    }
     return {
       command: cliPath,
       args: ["--profile", "cua-mcp"],
@@ -377,7 +502,7 @@ export async function getComputerUseStatus(
     typeof plugin?.settings?.cliCommand === "string" ? plugin.settings.cliCommand : undefined;
   const adapter = getComputerUseBackendAdapter();
   const [detected, perms, policy] = await Promise.all([
-    adapter.detect(customPath),
+    adapter.detect(customPath, rt.dataDir),
     probeMacOsComputerUsePermissions(),
     readComputerUsePolicy(rt.dataDir),
   ]);
@@ -412,7 +537,7 @@ export async function buildManagedComputerUseMcpServer(params: {
   customCliPath?: string;
 }): Promise<McpServerConfig | null> {
   const adapter = getComputerUseBackendAdapter();
-  const detected = await adapter.detect(params.customCliPath);
+  const detected = await adapter.detect(params.customCliPath, params.rt.dataDir);
   if (!detected.cliPath || !detected.versionOk) return null;
   const upstream = adapter.buildUpstreamSpawn(detected.cliPath, params.rt.dataDir);
   await mkdir(join(getComputerUseRuntimeRoot(params.rt.dataDir), "workspace"), {

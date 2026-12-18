@@ -824,6 +824,7 @@ export const DEFAULT_IPC_ARGS_SCHEMAS: Readonly<Record<string, z.ZodType>> = {
   ]),
   "veloom:velo:listProjectFiles": emptyTuple,
   "veloom:cua:getStatus": emptyTuple,
+  "veloom:cua:installRuntime": emptyTuple,
   "veloom:cua:openPermissionSettings": z.tuple([z.enum(["accessibility", "screen"])]),
   "veloom:cua:revealHelper": emptyTuple,
   "veloom:cua:setRoutePolicy": z.tuple([z.enum(["auto", "direct_only", "force_inject"])]),

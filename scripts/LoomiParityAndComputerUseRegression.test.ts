@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -25,12 +25,18 @@ const { evaluateComputerUseTargetPolicy, parseDshElicitationMessage } = await im
 );
 const {
   COMPUTER_USE_LAZY_TOOLS,
+  DSH_NPM_PACKAGE,
+  DshCuaBackendAdapter,
+  getDshCandidatePaths,
+  getManagedDshPackageDir,
   isVersionAtLeast,
   readComputerUsePolicy,
   removeComputerUseAppRule,
   setComputerUseRoutePolicy,
   upsertComputerUseAppRule,
 } = await import("../apps/desktop/src/ComputerUseRuntime.js");
+const { getCliPluginSearchDirs } = await import("../apps/desktop/src/LibreOfficeRuntime.js");
+const { managedConnectorSearchDirs } = await import("../apps/desktop/src/ManagedConnectorCli.js");
 const {
   detectNativeCuaFromHandshake,
   evaluateAcpComputerUseInjectionDecision,
@@ -783,5 +789,63 @@ test("Standalone Computer Use plugin template and marketplace card satisfy AGPL-
   if (seed.installSpec.kind === "cli_connector") {
     assert.equal(seed.installSpec.pluginId, "veloom.tool.computer-use");
     assert.equal(seed.installSpec.templateName, "computeruse");
+    assert.equal(seed.installSpec.npmPackage, DSH_NPM_PACKAGE);
   }
+});
+
+test("Standalone @deepseek-ai/dsh detection, search dirs, Electron-Node spawn, and macOS helper discovery work without DSH desktop app", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "veloom-cua-standalone-"));
+  t.after(async () => {
+    await moveToSystemTrash(dir);
+  });
+
+  // 1. CLI search dirs include managed package prefix and platform DSH locations.
+  const managedDirs = managedConnectorSearchDirs(dir);
+  assert.ok(managedDirs.includes(getManagedDshPackageDir(dir)));
+  const cliDirs = getCliPluginSearchDirs("dsh", managedDirs);
+  if (process.platform === "darwin") {
+    assert.ok(
+      cliDirs.includes("/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin"),
+      "darwin dsh search dirs must include DeepSeek Harness.app cli bin"
+    );
+  }
+
+  // 2. Managed standalone @deepseek-ai/dsh lib/bin.js + current.json helper bundle are detected cleanly.
+  const pkgRoot = getManagedDshPackageDir(dir);
+  const fakeBinJs = join(pkgRoot, "node_modules", "@deepseek-ai", "dsh", "lib", "bin.js");
+  await mkdir(dirname(fakeBinJs), { recursive: true });
+  await writeFile(fakeBinJs, 'console.log("0.3.0-rc.4");\n', "utf8");
+
+  const archDir = `darwin-${process.arch}`;
+  const nativeBinDir = join(
+    pkgRoot,
+    "node_modules",
+    "@deepseek-ai",
+    "dsh-cua-macos",
+    "native",
+    "bin",
+    archDir
+  );
+  const helperApp = join(nativeBinDir, "abc123bundle", "DSH Computer Use.app");
+  await mkdir(helperApp, { recursive: true });
+  await writeFile(join(nativeBinDir, "current.json"), JSON.stringify({ bundle: "abc123bundle" }), "utf8");
+
+  const candidates = getDshCandidatePaths(undefined, dir);
+  assert.equal(candidates[0], fakeBinJs);
+
+  const adapter = new DshCuaBackendAdapter();
+  const detected = await adapter.detect(undefined, dir);
+  assert.equal(detected.cliPath, await realpath(fakeBinJs));
+  assert.equal(detected.cliVersion, "0.3.0-rc.4");
+  assert.equal(detected.versionOk, true);
+  if (process.platform === "darwin") {
+    assert.equal(detected.helperAppPath, helperApp);
+  }
+
+  // 3. JS entrypoint spawns through process.execPath + ELECTRON_RUN_AS_NODE=1 for Node engine parity.
+  const spawnSpec = adapter.buildUpstreamSpawn(fakeBinJs, dir);
+  assert.equal(spawnSpec.command, process.execPath);
+  assert.deepEqual(spawnSpec.args, [fakeBinJs, "--profile", "cua-mcp"]);
+  assert.equal(spawnSpec.env.ELECTRON_RUN_AS_NODE, "1");
+  assert.equal(spawnSpec.env.DSH_CUA_CONSENT, "elicit");
 });

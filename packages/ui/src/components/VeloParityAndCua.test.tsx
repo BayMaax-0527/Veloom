@@ -274,4 +274,46 @@ describe("Loomi Phase 1 互通与 Phase 2 Computer Use UI", () => {
     fireEvent.click(screen.getByRole("button", { name: "撤销" }));
     await waitFor(() => expect(removeAppRule).toHaveBeenCalledExactlyOnceWith("访达"));
   });
+
+  it("ComputerUsePanel 未检测到 dsh 时支持一键安装独立 @deepseek-ai/dsh 运行时", async () => {
+    const missingStatus = {
+      pluginId: "veloom.tool.computer-use" as const,
+      installed: true,
+      enabled: true,
+      backendId: "dsh-cua-mcp",
+      backendLabel: "@deepseek-ai/dsh (dsh --profile cua-mcp · MIT)",
+      minVersion: "0.3.0-rc.3",
+      cliPath: null,
+      cliVersion: null,
+      versionOk: false,
+      helperAppPath: null,
+      dataDirRoot: "/tmp/data/plugin-cli-runtime/dsh-cua",
+      platform: "darwin",
+      accessibility: "denied" as const,
+      screenRecording: "denied" as const,
+      routePolicy: "auto" as const,
+      appRules: [],
+      activeKillSwitch: false,
+      officialDownloadUrl: "https://github.com/deepseek-ai/deepseek-harness",
+    };
+    const readyStatus = {
+      ...missingStatus,
+      cliPath: "/tmp/data/plugin-cli-runtime/packages/computeruse/node_modules/@deepseek-ai/dsh/lib/bin.js",
+      cliVersion: "0.3.0-rc.4",
+      versionOk: true,
+    };
+    const installRuntime = vi.fn(async () => ({ ok: true, status: readyStatus }));
+    restore = installMockVeloomClient({
+      computerUse: {
+        getStatus: async () => missingStatus,
+        installRuntime,
+      },
+    }).restore;
+
+    render(<ComputerUsePanel mode="plugin" />);
+    const installBtn = await screen.findByRole("button", { name: /一键安装独立运行时/ });
+    fireEvent.click(installBtn);
+    await waitFor(() => expect(installRuntime).toHaveBeenCalledTimes(1));
+    await screen.findByText(/已就绪 · v0\.3\.0-rc\.4/);
+  });
 });

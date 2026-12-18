@@ -1,6 +1,6 @@
 import type { MarketplacePluginItem } from "../../../packages/shared/src/Types.js";
 import { COMPUTER_USE_PLUGIN_ID } from "../../../packages/shared/src/ComputerUseTypes.js";
-import { DSH_OFFICIAL_DOWNLOAD_URL } from "./ComputerUseRuntime.js";
+import { DSH_NPM_PACKAGE, DSH_OFFICIAL_DOWNLOAD_URL } from "./ComputerUseRuntime.js";
 import {
   getLibreOfficeInstallPreview,
   LIBREOFFICE_DOWNLOAD_URL,
@@ -807,14 +807,14 @@ export const CURATED_OPEN_MCP_CATALOG: ReadonlyArray<CuratedPluginSeed> = [
     id: "cli:computer-use",
     name: "computer-use",
     displayName: "桌面自动操控 · Computer Use",
-    shortDescription: "无障碍树优先的本地桌面应用自动操控插件，内建逐应用审批、防自我审批与全局急停",
+    shortDescription: "免装 DSH 桌面端的一键桌面操控插件，自动接入 @deepseek-ai/dsh（MIT）并内建审批与急停",
     longDescription:
-      "通过独立子进程对接本机官方 DeepSeek Harness（dsh --profile cua-mcp，≥ 0.3.0-rc.3；遵循 AGPL-3.0 协议，Veloom 不内嵌或分发第三方闭源 Helper），为所有具备视觉能力的直连模型与缺失原生 CUA 的 CLI 引擎提供无障碍树优先、单窗口截图兜底的桌面应用操控能力，并内建协议层逐应用审批、高敏应用护栏、⌘⇧Esc 全局急停与原生 CUA 自动退让。",
-    developer: "Veloom 安全插件 · 可插拔后端",
+      "基于开源 MIT 协议的独立 @deepseek-ai/dsh 运行时（dsh --profile cua-mcp，≥ 0.3.0-rc.3；无需安装 DeepSeek Harness 桌面客户端，点击安装即自动复用本机已有 dsh 或拉取官方独立 npm 包及 macOS/Windows 原生 Helper 到隔离目录），为具备视觉能力的直连模型与缺失原生 CUA 的 CLI 引擎提供无障碍树优先、单窗口截图兜底的桌面应用操控能力，并内建协议层逐应用审批、高敏应用护栏、⌘⇧Esc 全局急停与原生 CUA 自动退让。",
+    developer: "DeepSeek Harness (MIT) · Veloom 安全适配",
     category: "开发与代码",
     engineScope: "all",
     capabilities: ["cli", "mcp", "skill"],
-    capabilityLabels: ["桌面操控", "协议层审批", "全局急停"],
+    capabilityLabels: ["免装客户端", "协议层审批", "全局急停"],
     brandColor: "#2563EB",
     homepageUrl: DSH_OFFICIAL_DOWNLOAD_URL,
     defaultPrompts: [
@@ -827,7 +827,8 @@ export const CURATED_OPEN_MCP_CATALOG: ReadonlyArray<CuratedPluginSeed> = [
       templateName: "computeruse",
       command: "dsh",
       versionArgs: ["--version"],
-      installCommandPreview: "安装官方 DeepSeek Harness（≥ 0.3.0-rc.3）后点击重新检测",
+      npmPackage: DSH_NPM_PACKAGE,
+      installCommandPreview: `npm install -g ${DSH_NPM_PACKAGE}`,
     },
     featured: true,
     benchmarkAligned: true,

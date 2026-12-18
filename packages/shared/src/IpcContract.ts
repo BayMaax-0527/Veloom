@@ -80,6 +80,7 @@ export interface VeloomInvokeContractMap {
   "veloom:speech:getStatus": FnContract<VeloomApi["speech"]["getStatus"]>;
   "veloom:speech:startSession": FnContract<VeloomApi["speech"]["startSession"]>;
   "veloom:cua:getStatus": FnContract<VeloomApi["computerUse"]["getStatus"]>;
+  "veloom:cua:installRuntime": FnContract<VeloomApi["computerUse"]["installRuntime"]>;
   "veloom:cua:openPermissionSettings": FnContract<VeloomApi["computerUse"]["openPermissionSettings"]>;
   "veloom:cua:revealHelper": FnContract<VeloomApi["computerUse"]["revealHelper"]>;
   "veloom:cua:setRoutePolicy": FnContract<VeloomApi["computerUse"]["setRoutePolicy"]>;

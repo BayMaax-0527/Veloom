@@ -34,6 +34,10 @@
   - **待核对**。[架构总纲 §1.2](LoomProactiveArchitecture.md#L27) 与 [§3.1 过滤及条件检查](LoomProactiveArchitecture.md#L270)、[§3.2 准备失败时的提醒](LoomProactiveArchitecture.md#L310)、[§6.1 宿主排时示例](LoomProactiveArchitecture.md#L513) 的职责边界需统一。区分已获决定的投递和新业务判断。另查 [营销标记跳过处理](../packages/context-loom/src/lite/LoomLiteDb.ts#L219) 的适用路径，当前未证实桌面采集会设置该标记。
   - **验收**。复核[到点收件测试](../scripts/LiteAgentRegression.test.ts#L153)中把零推理与条件结论绑定的断言。覆盖上述四例、缺页、恢复后重查与防重。检查时间只能触发复核，模型不可用时保留进度，恢复后依最新证据判断。保留用户已明确指定的定时投递和无变化时零调用的保障。
 
+- [ ] **VEL-LOOMI-02 · 合并唤醒时漏掉已采集的中间版本**。按第 46 题决定，在授权范围内保留尚未交给模型理解的变化过程，当前有效版本与历史证据分开标识。
+  - **复现**（`857e3ec`，内存 SQLite、模拟模型）。同一收款资料每分钟入库一个版本，账户依次为 A → B → A。第 5 分钟运行 `runLoom`，三版都在库中，前两版仍为 `pending`，模型只收到最后的 A。[入库时旧版失效](../packages/context-loom/src/lite/LoomLiteDb.ts#L212)，[待处理查询只选有效版本](../packages/context-loom/src/lite/LoomUnderstand.ts#L256)。
+  - **验收**。合并唤醒后模型仍能核对三次记录的顺序和内容，明确当前账户为 A。大文件可先给出版本和可核验差异，按需读取。失败后可续查，旧版本不得恢复执行资格。由模型判断记忆价值，按现有权限和保留规则清退。来源只返回变更信号时标明缺失版本，禁止推测中间内容。
+
 ---
 
 ## 一、P0 — 脉络正式放行实证（F 阶段）

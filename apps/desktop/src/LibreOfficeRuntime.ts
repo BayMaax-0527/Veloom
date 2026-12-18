@@ -10,6 +10,7 @@ import type { ReadableStream as WebReadableStream } from "node:stream/web";
 import { promisify } from "node:util";
 import { moveToSystemTrash } from "../../../packages/shared/src/SafeTrash.js";
 import type { PluginManifest } from "../../../packages/shared/src/Types.js";
+import { getDshSearchDirs } from "./ComputerUseRuntime.js";
 import { findSofficeBinary, resetSofficeBinaryCache, setCustomSofficeBinaryPath } from "./OfficePreview.js";
 
 const execFileAsync = promisify(execFile);
@@ -38,6 +39,14 @@ export function getCliPluginSearchDirs(command: string, baseSearchDirs: string[]
   const lower = command.trim().toLowerCase();
   if (lower === "soffice" || lower.endsWith("/soffice") || lower.endsWith("\\soffice.exe")) {
     return Array.from(new Set([...baseSearchDirs, ...getLibreOfficeSearchDirs()]));
+  }
+  if (
+    lower === "dsh" ||
+    lower.endsWith("/dsh") ||
+    lower.endsWith("\\dsh.cmd") ||
+    lower.endsWith("\\dsh.exe")
+  ) {
+    return Array.from(new Set([...baseSearchDirs, ...getDshSearchDirs()]));
   }
   return baseSearchDirs;
 }

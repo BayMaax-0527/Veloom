@@ -4,13 +4,16 @@ import { mkdir } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import { promisify } from "node:util";
 import type { MarketplaceInstallSpec, PluginManifest } from "../../../packages/shared/src/Types.js";
+import { CURATED_OPEN_MCP_CATALOG } from "./PluginMarketplaceCuratedData.js";
 import { CURATED_DOMESTIC_OFFICIAL_CATALOG } from "./PluginMarketplaceDomesticData.js";
 
 const execute = promisify(execFile);
-const npmConnectors = CURATED_DOMESTIC_OFFICIAL_CATALOG.map((card) => card.installSpec).filter(
-  (spec): spec is Extract<MarketplaceInstallSpec, { kind: "cli_connector" }> =>
-    spec.kind === "cli_connector" && Boolean(spec.npmPackage)
-);
+const npmConnectors = [...CURATED_DOMESTIC_OFFICIAL_CATALOG, ...CURATED_OPEN_MCP_CATALOG]
+  .map((card) => card.installSpec)
+  .filter(
+    (spec): spec is Extract<MarketplaceInstallSpec, { kind: "cli_connector" }> =>
+      spec.kind === "cli_connector" && Boolean(spec.npmPackage)
+  );
 const pendingInstalls = new Map<string, Promise<void>>();
 
 function packagePrefix(dataDir: string, template: string): string {
@@ -39,8 +42,8 @@ export function installManagedConnectorCli(
     await mkdir(prefix, { recursive: true });
     await execute(npm, ["install", "--prefix", prefix, "--no-audit", "--no-fund", "--no-save", npmPackage], {
       env,
-      timeout: 90_000,
-      maxBuffer: 4 * 1024 * 1024,
+      timeout: 240_000,
+      maxBuffer: 8 * 1024 * 1024,
     });
   })().finally(() => pendingInstalls.delete(prefix));
   pendingInstalls.set(prefix, install);
