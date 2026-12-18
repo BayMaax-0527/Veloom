@@ -24,7 +24,7 @@ function AppearanceHost({ onChange }: { onChange(patch: VeloAppearancePatch): vo
       value={value}
       onChange={(patch) => {
         onChange(patch);
-        update({ ...value, ...patch });
+        update((prev) => normalizeVeloAppearance(patch, prev));
       }}
     />
   );
@@ -224,10 +224,66 @@ describe("VeloAvatar, VeloNavIcon & VeloAppearancePicker", () => {
     rerender(
       <UnifiedSidebar
         {...baseProps}
-        veloAppearance={{ species: "nori", palette: "mint", mouth: "cat", iconStyle: "clean" }}
+        veloAppearance={{
+          species: "nori",
+          palette: "mint",
+          mouth: "cat",
+          iconStyle: "clean",
+          name: "BayMax",
+        }}
       />
     );
+    const renamedBtn = screen.getByRole("button", { name: "BayMax" });
     expect(container.querySelector('svg[data-velo-species="nori"]')).not.toBeNull();
-    expect(veloBtn.querySelector("svg")?.getAttribute("data-velo-icon-style")).toBe("clean");
+    expect(renamedBtn.querySelector("svg")?.getAttribute("data-velo-icon-style")).toBe("clean");
+    expect(renamedBtn.getAttribute("title")).toContain("BayMax");
+  });
+
+  it("supports inline pill renaming via Enter, blur, unmount flush, Escape cancel, and empty reset", () => {
+    const onChange = vi.fn();
+    const { unmount } = render(<AppearanceHost onChange={onChange} />);
+
+    // Default displays Loomi inside editable pill
+    const pill = screen.getByRole("button", { name: "修改伙伴名称，当前为 Loomi" });
+    expect(pill.textContent).toBe("Loomi");
+    expect(pill.querySelector("svg")).not.toBeNull();
+
+    // Click pill -> edit -> Enter commits
+    fireEvent.click(pill);
+    const input = screen.getByRole("textbox", { name: "修改伙伴名称" }) as HTMLInputElement;
+    expect(input.value).toBe("Loomi");
+    fireEvent.change(input, { target: { value: "  BayMax  " } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(onChange).toHaveBeenCalledTimes(1);
+    expect(onChange).toHaveBeenLastCalledWith({ name: "BayMax" });
+    expect(screen.getByRole("button", { name: "修改伙伴名称，当前为 BayMax" }).textContent).toBe("BayMax");
+
+    // Click pill -> type -> Escape cancels without saving or bubbling
+    fireEvent.click(screen.getByRole("button", { name: "修改伙伴名称，当前为 BayMax" }));
+    const cancelInput = screen.getByRole("textbox", { name: "修改伙伴名称" });
+    fireEvent.change(cancelInput, { target: { value: "临时取消" } });
+    const docEscape = vi.fn();
+    document.addEventListener("keydown", docEscape);
+    fireEvent.keyDown(cancelInput, { key: "Escape" });
+    document.removeEventListener("keydown", docEscape);
+    expect(docEscape).not.toHaveBeenCalled();
+    expect(onChange).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("button", { name: "修改伙伴名称，当前为 BayMax" })).toBeTruthy();
+
+    // Click pill -> clear -> blur resets to default Loomi
+    fireEvent.click(screen.getByRole("button", { name: "修改伙伴名称，当前为 BayMax" }));
+    const resetInput = screen.getByRole("textbox", { name: "修改伙伴名称" });
+    fireEvent.change(resetInput, { target: { value: "   " } });
+    fireEvent.blur(resetInput);
+    expect(onChange).toHaveBeenCalledTimes(2);
+    expect(onChange).toHaveBeenLastCalledWith({ name: "" });
+    expect(screen.getByRole("button", { name: "修改伙伴名称，当前为 Loomi" })).toBeTruthy();
+
+    // Click pill -> type -> unmount before blur (popover outside pointerdown) still commits
+    fireEvent.click(screen.getByRole("button", { name: "修改伙伴名称，当前为 Loomi" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "修改伙伴名称" }), { target: { value: "小云" } });
+    unmount();
+    expect(onChange).toHaveBeenCalledTimes(3);
+    expect(onChange).toHaveBeenLastCalledWith({ name: "小云" });
   });
 });

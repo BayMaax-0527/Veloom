@@ -1,4 +1,4 @@
-import type { VeloAppearanceConfig, VeloAppearancePatch } from "@veloom/shared";
+import { getVeloDisplayName, type VeloAppearanceConfig, type VeloAppearancePatch } from "@veloom/shared";
 import type { EnterKeyMode, ProjectRecord } from "@veloom/shared/CoreTypes";
 import type { CoreProgress, CoreState } from "@veloom/shared/LoomCoreTypes";
 import type { LiteCardView, LiteDomain, LiteTurn } from "@veloom/shared/LoomLite";
@@ -48,11 +48,13 @@ function Timeline({
   agent,
   turns,
   appearance,
+  veloName,
   activityLabel,
 }: {
   agent: AgentController;
   turns: LiteTurn[];
   appearance?: VeloAppearanceConfig;
+  veloName: string;
   activityLabel?: string;
 }) {
   const core = useVeloomClient().loom2.core;
@@ -125,7 +127,7 @@ function Timeline({
       ref={host}
       className={styles.scroll}
       role="log"
-      aria-label="Loomi 对话"
+      aria-label={`${veloName} 对话`}
       onScroll={(e) => {
         const el = e.currentTarget;
         pinned.current = el.scrollHeight - el.scrollTop - el.clientHeight < 56;
@@ -291,6 +293,8 @@ export function ProactiveAgentView(props: VeloProps) {
       setChanging(false);
     }
   }
+  const veloName = getVeloDisplayName(veloAppearance);
+  const empty = !view?.turns.length && !agent.pendingChat;
   const issue = agent.error || loadError || (enabled && (snapshot.options.unavailable || view?.gaps[0]));
   return (
     <div
@@ -322,15 +326,9 @@ export function ProactiveAgentView(props: VeloProps) {
         document.getElementById("agent-input")?.focus();
       }}
     >
-      <VeloHeader
-        {...props}
-        busy={busy}
-        changing={changing}
-        run={update}
-        empty={!view?.turns.length && !agent.pendingChat}
-      />
+      <VeloHeader {...props} busy={busy} changing={changing} run={update} empty={empty} />
       {issue && (
-        <div role="alert" className={styles.alert}>
+        <div role="alert" className={styles.alert} data-has-face={!empty || undefined}>
           <span>{issue}</span>
           <Button
             variant="ghost"
@@ -354,6 +352,7 @@ export function ProactiveAgentView(props: VeloProps) {
           agent={agent}
           turns={view.turns}
           appearance={veloAppearance}
+          veloName={veloName}
           activityLabel={
             liveReport
               ? stageText[liveReport.stage]
@@ -373,7 +372,7 @@ export function ProactiveAgentView(props: VeloProps) {
               disabled={changing || busy}
               onClick={() => (enabled ? onSettings("sources") : void update())}
             >
-              {enabled ? "选择读取范围" : "启用 Loomi"}
+              {enabled ? "选择读取范围" : `启用 ${veloName}`}
             </Button>
           )}
           {snapshot && enabled && ready && !busy && (

@@ -340,6 +340,7 @@ const appPreferencesPatchSchema = z.looseObject({
       palette: z.enum(VELO_PALETTE_IDS).optional(),
       mouth: z.enum(VELO_MOUTH_STYLES).optional(),
       iconStyle: z.enum(VELO_ICON_STYLES).optional(),
+      name: z.string().max(64).optional(),
     })
     .optional(),
 });

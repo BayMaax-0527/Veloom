@@ -23,6 +23,7 @@ import {
   requireItem,
   type ModelResponse,
 } from "@veloom/context-loom/core/Contracts";
+import { getVeloDisplayName } from "@veloom/shared";
 import type { CoreProgress, CoreState, RunTrigger } from "@veloom/shared/LoomCoreTypes.js";
 import type { LiteRequest } from "@veloom/shared/LoomLite.js";
 import type { LoomActionItem } from "@veloom/shared/LoomTypes.js";
@@ -391,7 +392,7 @@ export class LiteAssistant {
       .prepare("SELECT count(*) n FROM agent_turns WHERE role='assistant_proactive' AND created_at=?")
       .get(created)?.n;
     showDesktopNotification(
-      "Loomi",
+      getVeloDisplayName(this.rt.cachedPreferences.veloAppearance),
       (digest ? "今日汇总" : "有新进展") + " · " + count + " 条汇报，点击查看",
       this.rt.openBrief,
       release

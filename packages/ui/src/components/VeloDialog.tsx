@@ -1,3 +1,4 @@
+import { getVeloDisplayName } from "@veloom/shared";
 import type { LiteDomain, LiteRequest } from "@veloom/shared/LoomLite";
 import type { VeloomApi } from "@veloom/shared/Types";
 import { ArrowUpRight, Pin, PinOff, X } from "lucide-react";
@@ -198,6 +199,7 @@ export function VeloDialog() {
     },
   };
 
+  const veloName = getVeloDisplayName(context?.appearance);
   return (
     <div
       className={styles.shell}
@@ -214,7 +216,7 @@ export function VeloDialog() {
           );
       }}
     >
-      <div className={styles.dialog} role="dialog" aria-label="Loomi 对话小窗">
+      <div className={styles.dialog} role="dialog" aria-label={`${veloName} 对话小窗`}>
         <header>
           <VeloAvatar
             appearance={context?.appearance}
@@ -222,7 +224,7 @@ export function VeloDialog() {
             state={pending ? "thinking" : "idle"}
             animated={!!pending}
           />
-          <b className={styles.brand}>Loomi</b>
+          <b className={styles.brand}>{veloName}</b>
           {context && !context.enabled && (
             <>
               <small>未启用</small>
@@ -304,6 +306,7 @@ export function VeloDialog() {
             defaultDomain={context.domain}
             enterKeyMode={context.enterKeyMode}
             project={context.project}
+            veloAppearance={context.appearance}
             cancelSpeechRef={cancelSpeechRef}
             onSpeechActiveChange={(active) => {
               speechActiveRef.current = active;

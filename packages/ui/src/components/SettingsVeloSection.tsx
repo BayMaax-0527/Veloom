@@ -1,5 +1,6 @@
 import * as Switch from "@radix-ui/react-switch";
 import {
+  getVeloDisplayName,
   type AppPreferences,
   type AppPreferencesPatch,
   normalizeVeloAppearance,
@@ -54,6 +55,7 @@ export function SettingsVeloSection({
 
   const visibleProviders = providers.filter((p) => !p.hidden);
   const appearance = normalizeVeloAppearance(preferences.veloAppearance);
+  const veloName = getVeloDisplayName(appearance);
   const options = velo?.options;
   const veloEnabled = Boolean(options?.enabled);
   const authorizedSourceCount = options
@@ -73,9 +75,9 @@ export function SettingsVeloSection({
     try {
       await veloom.loom2.core.setEnabled(next);
       await velo?.refresh?.();
-      onNotice(next ? "已启用 Loomi 主动助理" : "已停用 Loomi 主动助理");
+      onNotice(next ? `已启用 ${veloName} 主动助理` : `已停用 ${veloName} 主动助理`);
     } catch (error) {
-      onNotice(formatIpcError(error, "未能切换 Loomi 状态"));
+      onNotice(formatIpcError(error, `未能切换 ${veloName} 状态`));
     } finally {
       setTogglingEnabled(false);
     }
@@ -84,7 +86,7 @@ export function SettingsVeloSection({
   return (
     <div className="vl-settings-stack">
       <header className="vl-settings-page-head">
-        <h2>Loomi</h2>
+        <h2>{veloName}</h2>
       </header>
 
       <section className="vl-settings-section">
@@ -96,7 +98,7 @@ export function SettingsVeloSection({
               </div>
               <div className="vl-velo-hero-copy">
                 <div className="vl-setting-label vl-velo-hero-title">
-                  <span>Loomi 主动助理</span>
+                  <span>{veloName} 主动助理</span>
                   <span className={`vl-settings-status-pill${veloEnabled ? " is-ok" : ""}`}>
                     {options ? (veloEnabled ? "运行中" : "已停用") : "待读取"}
                   </span>
@@ -106,7 +108,7 @@ export function SettingsVeloSection({
                     ? veloEnabled
                       ? `已授权 ${authorizedSourceCount} 个来源 · 可在右上角「视野」一键开关`
                       : "未启用时不会读取任何对话或文档；开启后仅整理已授权来源"
-                    : "正在读取 Loomi 状态…"}
+                    : `正在读取 ${veloName} 状态…`}
                 </p>
               </div>
             </div>
@@ -119,7 +121,7 @@ export function SettingsVeloSection({
               )}
               <Switch.Root
                 className="switch-root"
-                aria-label="启用 Loomi 主动助理"
+                aria-label={`启用 ${veloName} 主动助理`}
                 disabled={!options || togglingEnabled || velo?.saving}
                 checked={veloEnabled}
                 onCheckedChange={(checked) => void handleToggleEnabled(checked)}
@@ -132,9 +134,9 @@ export function SettingsVeloSection({
           <div className="vl-settings-row">
             <div>
               <div className="vl-setting-label">灵体配色</div>
-              <p>随时切换 Loomi 灵体色系，展开下方可更换物种与表情</p>
+              <p>随时切换 {veloName} 灵体色系，展开下方可改名及更换物种与表情</p>
             </div>
-            <div className="vl-velo-swatch-row" role="radiogroup" aria-label="选择 Loomi 灵体配色">
+            <div className="vl-velo-swatch-row" role="radiogroup" aria-label={`选择 ${veloName} 灵体配色`}>
               {VELO_PALETTE_CATALOG.map((item) => (
                 <button
                   key={item.id}
@@ -155,9 +157,9 @@ export function SettingsVeloSection({
           <details className="vl-settings-disclosure">
             <summary>
               <div className="vl-disclosure-summary-copy">
-                <span className="vl-setting-label">自定义物种、嘴型与侧栏图标</span>
+                <span className="vl-setting-label">自定义名称、物种、嘴型与侧栏图标</span>
                 <span className="vl-disclosure-summary-sub">
-                  8 种海玻璃云灵与 3 种表情，实时同步到侧栏与主页
+                  自定义伙伴称呼、8 种海玻璃云灵与 3 种表情，实时同步到侧栏与主页
                 </span>
               </div>
               <ChevronRight size={14} />
@@ -177,7 +179,7 @@ export function SettingsVeloSection({
       <section className="vl-settings-section vl-velo-models">
         <header>
           <div>
-            <h3>Loomi 模型</h3>
+            <h3>{veloName} 模型</h3>
             <p className="vl-settings-section-note">
               已授权的材料、身份和规则会交给所选模型。仅比对忙闲的日历留在本机。
             </p>

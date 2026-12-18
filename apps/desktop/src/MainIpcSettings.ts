@@ -1,3 +1,4 @@
+import { getVeloDisplayName } from "@veloom/shared";
 import { dialog, nativeTheme, shell } from "electron";
 import { z } from "zod";
 import type {
@@ -72,6 +73,9 @@ export function registerCoreSettingsIpc(rt: MainRuntime): void {
     const previous = rt.cachedPreferences;
     rt.cachedPreferences = updated;
     await applyPreferencesSideEffects(updated, false);
+    if (getVeloDisplayName(previous.veloAppearance) !== getVeloDisplayName(updated.veloAppearance)) {
+      rt.refreshTray?.();
+    }
     const cliEnvChanged =
       JSON.stringify(updated.cliOverrides) !== prevOverrides ||
       JSON.stringify(updated.runtimeEnv) !== prevRuntimeEnv ||
