@@ -189,6 +189,39 @@ export function normalizeMcpCanonicalKey(raw: string): string {
   return second || first || base;
 }
 
+export const CAP_COMPUTER_USE = "cap:computer-use" as const;
+
+const EXACT_NATIVE_CUA_CANONICAL_NAMES = new Set([
+  "computer-use",
+  "unified-computer-use",
+  "computer_use",
+  "cua",
+  "cua-driver",
+  "dsh-cua",
+  "desktop-automation",
+  "gui-agent",
+  "veloom-tool-computer-use",
+  "veloom-tool-computer-use-cua",
+]);
+
+const EXCLUDED_NON_CUA_NAMES = new Set([
+  "desktop-commander",
+  "remote-desktop-commander",
+  "desktop_commander",
+  "remote_desktop_commander",
+]);
+
+export function resolveCapabilityFamilyKey(raw: string): string | null {
+  const canonical = normalizeMcpCanonicalKey(raw);
+  if (!canonical) return null;
+  if (EXCLUDED_NON_CUA_NAMES.has(canonical)) return null;
+  if (EXACT_NATIVE_CUA_CANONICAL_NAMES.has(canonical)) return CAP_COMPUTER_USE;
+  const rawLower = raw.trim().toLowerCase();
+  if (rawLower.includes("desktop-commander") || rawLower.includes("desktop_commander")) return null;
+  if (rawLower.includes("veloom.tool.computer-use")) return CAP_COMPUTER_USE;
+  return null;
+}
+
 export function collectOfficialKeysFromNames(
   names: ReadonlyArray<string>,
   target: Set<string> = new Set<string>()
@@ -199,6 +232,8 @@ export function collectOfficialKeysFromNames(
     target.add(lower);
     const canonical = normalizeMcpCanonicalKey(lower);
     if (canonical) target.add(canonical);
+    const capKey = resolveCapabilityFamilyKey(lower);
+    if (capKey) target.add(capKey);
   }
   return target;
 }
@@ -214,12 +249,16 @@ export function shouldPreferOfficialOverGenericMcp(
   if (officialKeys.has(cleanName)) return true;
   const canonicalName = normalizeMcpCanonicalKey(cleanName);
   if (canonicalName && officialKeys.has(canonicalName)) return true;
+  const nameCap = resolveCapabilityFamilyKey(cleanName);
+  if (nameCap && officialKeys.has(nameCap)) return true;
   if (genericId) {
     const cleanId = genericId.trim().toLowerCase();
     if (cleanId && cleanId !== "veloom-workspace") {
       if (officialKeys.has(cleanId)) return true;
       const canonicalId = normalizeMcpCanonicalKey(cleanId);
       if (canonicalId && officialKeys.has(canonicalId)) return true;
+      const idCap = resolveCapabilityFamilyKey(cleanId);
+      if (idCap && officialKeys.has(idCap)) return true;
     }
   }
   return false;

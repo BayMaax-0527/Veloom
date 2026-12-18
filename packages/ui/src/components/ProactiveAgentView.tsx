@@ -3,6 +3,7 @@ import type {
   ElicitationDecisionPayload,
   ElicitationRequestPayload,
   EnterKeyMode,
+  PermissionRequestPayload,
   ProjectRecord,
 } from "@veloom/shared/CoreTypes";
 import type { CoreProgress, CoreState } from "@veloom/shared/LoomCoreTypes";
@@ -20,6 +21,7 @@ import styles from "./ProactiveAgentView.module.css";
 import { VeloTurnCards } from "./VeloCards.js";
 import { attachFiles, VeloComposer } from "./VeloComposer.js";
 import { stamp, VeloFace, VeloHeader } from "./VeloHeader.js";
+import { VeloPermissionCard } from "./VeloPermissionCard.js";
 import { VeloThinkingBubble } from "./VeloThinkingBubble.js";
 
 const EMPTY_STARTERS = [
@@ -32,6 +34,9 @@ const EMPTY_STARTERS = [
 export interface VeloProps {
   requests?: ElicitationRequestPayload[];
   respond?: (sessionId: string, requestId: string, decision: ElicitationDecisionPayload) => Promise<void>;
+  permissions?: PermissionRequestPayload[];
+  respondPermission?: (sessionId: string, requestId: string, optionId: string | null) => Promise<void>;
+  defaultModelId?: string | null;
   agent: AgentController;
   snapshot: CoreState | null;
   loadError?: string;
@@ -58,7 +63,9 @@ function Timeline({
   veloName,
   requests,
   respond,
-}: Pick<VeloProps, "requests" | "respond"> & {
+  permissions,
+  respondPermission,
+}: Pick<VeloProps, "requests" | "respond" | "permissions" | "respondPermission"> & {
   agent: AgentController;
   turns: LiteTurn[];
   appearance?: VeloAppearanceConfig;
@@ -96,12 +103,20 @@ function Timeline({
       !turns.some((turn) => turn.requestId === pendingChat.requestId && turn.role === "user"));
   useLayoutEffect(() => {
     const el = host.current;
-    if (!el || (!turns.length && !pendingChat && !requests?.length && !view?.executions?.length)) return;
+    if (
+      !el ||
+      (!turns.length &&
+        !pendingChat &&
+        !requests?.length &&
+        !permissions?.length &&
+        !view?.executions?.length)
+    )
+      return;
     if (older.current) {
       el.scrollTop = older.current.top + el.scrollHeight - older.current.height;
       older.current = undefined;
     } else if (pinned.current || pendingChat) el.scrollTop = el.scrollHeight;
-  }, [turns, pendingChat, requests?.length, view?.executions?.length]);
+  }, [turns, pendingChat, requests?.length, permissions?.length, view?.executions?.length]);
   useLayoutEffect(() => {
     const el = host.current;
     if (!el || !window.ResizeObserver) return;
@@ -213,6 +228,8 @@ function Timeline({
           </article>
         )}
         {executions.map((execution) => {
+          const permQueue = permissions?.filter((item) => item.sessionId === "velo:" + execution.requestId);
+          const permRequest = permQueue?.[0];
           const queue = requests?.filter((item) => item.sessionId === "velo:" + execution.requestId);
           const request = queue?.[0];
           return (
@@ -223,6 +240,14 @@ function Timeline({
                 origin={execution.origin === "popup" ? "小窗" : executions.length > 1 ? "主窗" : undefined}
                 onStop={() => agent.stop(execution.requestId)}
               />
+              {permRequest && respondPermission && (
+                <VeloPermissionCard
+                  key={permRequest.requestId}
+                  request={permRequest}
+                  queueCount={permQueue.length}
+                  onRespond={respondPermission}
+                />
+              )}
               {request && respond && (
                 <ElicitationCard
                   request={request}
@@ -399,6 +424,8 @@ export function ProactiveAgentView(props: VeloProps) {
           veloName={veloName}
           requests={props.requests}
           respond={props.respond}
+          permissions={props.permissions}
+          respondPermission={props.respondPermission}
         />
       ) : (
         <div className={styles.empty}>

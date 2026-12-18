@@ -1,17 +1,24 @@
 import { getVeloDisplayName } from "@veloom/shared";
 import type { LiteDomain, LiteExecution, LiteRequest } from "@veloom/shared/LoomLite";
-import type { VeloomApi } from "@veloom/shared/Types";
+import type {
+  ElicitationDecisionPayload,
+  ElicitationRequestPayload,
+  PermissionRequestPayload,
+  VeloomApi,
+} from "@veloom/shared/Types";
 import { ArrowUpRight, Pin, PinOff, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { formatIpcError } from "../app/ErrorMessages.js";
 import { useVeloDrafts } from "../app/UseVeloDrafts.js";
 import { useVeloomClient } from "../services/VeloomClient.js";
+import { ElicitationCard } from "./ElicitationCard.js";
 import { FloatingToastViewport } from "./FloatingToast.js";
 import { MarkdownView } from "./MarkdownView.js";
 import common from "./ProactiveAgentView.module.css";
 import { VeloAvatar } from "./VeloAvatar.js";
 import { attachFiles, VeloComposer } from "./VeloComposer.js";
 import styles from "./VeloDialog.module.css";
+import { VeloPermissionCard } from "./VeloPermissionCard.js";
 import { VeloThinkingBubble } from "./VeloThinkingBubble.js";
 
 type Popup = VeloomApi["veloPopup"];
@@ -27,6 +34,8 @@ export function VeloDialog() {
   const [error, setError] = useState("");
   const [pinned, setPinned] = useState(false);
   const [pending, setPending] = useState<"chat" | "create">();
+  const [pendingPermissions, setPendingPermissions] = useState<PermissionRequestPayload[]>([]);
+  const [pendingElicitations, setPendingElicitations] = useState<ElicitationRequestPayload[]>([]);
   const drafts = useVeloDrafts(context?.project?.id);
   const visible = useRef(true);
   const pinnedRef = useRef(false);
@@ -53,6 +62,9 @@ export function VeloDialog() {
         if (!document.hidden && visible.current) {
           const ctx = await veloPopup.context();
           if (disposed) return;
+          setContext((prev) => (prev ? { ...prev, ...ctx } : ctx));
+          if (ctx.pendingPermissions) setPendingPermissions(ctx.pendingPermissions);
+          if (ctx.pendingElicitations) setPendingElicitations(ctx.pendingElicitations);
           const next = ctx.executions?.find((item) => item.origin === "popup" && item.requestId === activeId);
           if (!next && resumed.current === activeId && activeRequestIdRef.current !== activeId) {
             resumed.current = undefined;
@@ -115,6 +127,8 @@ export function VeloDialog() {
           );
         }
         setContext(ctx);
+        if (ctx.pendingPermissions) setPendingPermissions(ctx.pendingPermissions);
+        if (ctx.pendingElicitations) setPendingElicitations(ctx.pendingElicitations);
         const running = ctx.executions?.find((item) => item.origin === "popup");
         resumed.current = running?.requestId;
         setExecution((previous) =>
@@ -170,8 +184,24 @@ export function VeloDialog() {
     window.addEventListener("keydown", onEscape);
     window.addEventListener("focus", load);
     window.addEventListener("blur", onBlur);
+    const unsubEvent = veloPopup.onEvent?.((ev) => {
+      if (ev.type === "permission_request" && ev.sessionId.startsWith("velo:")) {
+        setPendingPermissions((prev) =>
+          prev.some((item) => item.requestId === ev.request.requestId) ? prev : [...prev, ev.request]
+        );
+      } else if (ev.type === "permission_resolved") {
+        setPendingPermissions((prev) => prev.filter((item) => item.requestId !== ev.requestId));
+      } else if (ev.type === "elicitation_request" && ev.sessionId.startsWith("velo:")) {
+        setPendingElicitations((prev) =>
+          prev.some((item) => item.requestId === ev.request.requestId) ? prev : [...prev, ev.request]
+        );
+      } else if (ev.type === "elicitation_resolved") {
+        setPendingElicitations((prev) => prev.filter((item) => item.requestId !== ev.requestId));
+      }
+    });
     return () => {
       active = false;
+      unsubEvent?.();
       document.removeEventListener("visibilitychange", visibility);
       window.removeEventListener("keydown", onEscape);
       window.removeEventListener("focus", load);
@@ -285,6 +315,31 @@ export function VeloDialog() {
   };
 
   const veloName = getVeloDisplayName(context?.appearance);
+  const activeSessionKey = requestId ? `velo:${requestId}` : null;
+  const activePermQueue = activeSessionKey
+    ? pendingPermissions.filter((item) => item.sessionId === activeSessionKey)
+    : [];
+  const activePerm = activePermQueue[0];
+  const activeElicitQueue = activeSessionKey
+    ? pendingElicitations.filter((item) => item.sessionId === activeSessionKey)
+    : [];
+  const activeElicit = activeElicitQueue[0];
+
+  async function respondPopupPermission(sessionId: string, reqId: string, optionId: string | null) {
+    const res = await veloPopup.respondPermission?.(reqId, optionId, sessionId);
+    if (res && !res.ok) throw new Error("提交确认失败，请重试");
+    setPendingPermissions((prev) => prev.filter((item) => item.requestId !== reqId));
+  }
+
+  async function respondPopupElicitation(
+    sessionId: string,
+    reqId: string,
+    decision: ElicitationDecisionPayload
+  ) {
+    const res = await veloPopup.respondElicitation?.(reqId, decision, sessionId);
+    if (res && !res.ok) throw new Error("提交响应失败，请重试");
+    setPendingElicitations((prev) => prev.filter((item) => item.requestId !== reqId));
+  }
   return (
     <div
       className={styles.shell}
@@ -359,7 +414,26 @@ export function VeloDialog() {
                   onStop={requestId ? () => stop(requestId) : undefined}
                 />
               ))}
-            {execution?.waitingForInput && (
+            {activePerm && (
+              <VeloPermissionCard
+                key={activePerm.requestId}
+                request={activePerm}
+                queueCount={activePermQueue.length}
+                onRespond={respondPopupPermission}
+              />
+            )}
+            {activeElicit && (
+              <ElicitationCard
+                key={activeElicit.requestId}
+                request={activeElicit}
+                queueCount={activeElicitQueue.length}
+                onDecision={(reqId, decision) =>
+                  respondPopupElicitation(activeElicit.sessionId, reqId, decision)
+                }
+                onOpenExternalUrl={async () => false}
+              />
+            )}
+            {execution?.waitingForInput && !activePerm && !activeElicit && (
               <button type="button" className={styles.jump} onClick={() => void open({})}>
                 在主窗口填写
                 <ArrowUpRight size={13} />
@@ -410,6 +484,9 @@ export function VeloDialog() {
             defaultDomain={context.domain}
             enterKeyMode={context.enterKeyMode}
             project={context.project}
+            defaultModelId={context.defaultModelId}
+            skills={context.skills}
+            listProjectFiles={veloPopup.listProjectFiles}
             veloAppearance={context.appearance}
             cancelSpeechRef={cancelSpeechRef}
             onSpeechActiveChange={(active) => {

@@ -23,7 +23,16 @@
 
 - [x] **VEL-ATT-01 · 附件固定截断与续读提前结束**。移除首轮 16,000 字符、8 张文档图等应用层固定截断，修复独立图片载荷丢失、Excel 源行列不可达和分页误报结束。由模型根据任务自主分段，直连 API、原生 CLI、普通对话与 Loomi 共用读取和覆盖校验。见[实测与修复设计](VeloAgentArchitecture.md#2-先修共享附件读取缺陷)及[验收 R01–R06](VeloAgentArchitecture.md#9-验收矩阵)。
 - [ ] 按[实施核对记录](LoomiExecutionVerification.md)继续验证真实原生 CLI、视觉模型和跨天复合交付，保留各渠道的独立验收结论。
-- [ ] **VEL-LOOMI-CUA · Loomi 与常规对话能力全互通及独立 Computer Use 插件**。按 [LoomiParityAndComputerUse.md](LoomiParityAndComputerUse.md) 分两阶段落地：Phase 1 打通前台活跃空间/画布解耦直连、对话流内联 `VeloConfirmCard` 审批队列与按 `scope` 复用的 ACP 热保活池；Phase 2 落地主包 0 MB 增量且 AGPL-3.0 合规的独立桌面操控插件（含后端可插拔抽象、MCP `elicitation` 协议层审批代理桥、防自我审批与全局急停热键、Direct API 懒启动热复用与截图滑动窗口、双端视觉门控及四重原生 CUA 活探测自动退让）。
+- [x] **VEL-LOOMI-CUA · Loomi 与常规对话能力全互通及独立 Computer Use 插件**。已按 [LoomiParityAndComputerUse.md](LoomiParityAndComputerUse.md) 完成两阶段全部落地与回归覆盖（[LoomiParityAndComputerUseRegression.test.ts](../scripts/LoomiParityAndComputerUseRegression.test.ts)、[VeloParityAndCua.test.tsx](../packages/ui/src/components/VeloParityAndCua.test.tsx)）：Phase 1 完成前台空间/右栏画布与后台采集视野解耦（含 `localOnly` 云端确认护栏与当前工作区轻提示）、对话流与 `⌥Space` 小窗内联 `VeloPermissionCard` / `ElicitationCard` 审批队列（移除 `dialog.showMessageBox`）、`velo-scope:<scope>` ACP 热保活池（串行排队 + 10 分钟空闲回收）以及 `VeloComposer` `@` 文件引用、`/` 技能补全与剪贴板贴图视觉校验；Phase 2 完成 `deepseek-flash` 模型注册、Direct API 懒启动热复用 MCP 池（[SessionMcpPool.ts](../apps/desktop/src/SessionMcpPool.ts)）、分级超时、动态 CUA 轮次预算与最近 3 帧截图滑动窗口、主包 0 MB 增量的独立 `veloom.tool.computer-use` 插件与 `ComputerUseBackendAdapter` 可插拔后端、协议层 MCP `elicitation/create` 审批代理桥（`cua-proxy.js` + 鉴权 Socket/Named Pipe）、防自我审批与高敏应用护栏、`⌘⇧Esc` 全局急停与不抢焦点悬浮停机条、定时任务硬禁止、四重原生 CUA 活探测退让及双端视觉门控。
+
+---
+
+## Loomi 后台判断与事件触发
+
+- [ ] **VEL-LOOMI-01 · 到点检查会绕过模型的静默决定**。程序只负责唤醒模型和执行必要约束。是否满足业务条件、是否提醒以及提醒内容均由模型决定。复查 [`checkDue`](../packages/context-loom/src/lite/LoomSchedule.ts#L269) 将检查时间转为通知时间的逻辑，以及 [`notify.when` 的写入](../packages/context-loom/src/lite/LoomDecisions.ts#L301)。
+  - **复现**（`857e3ec`，内存 SQLite、模拟模型，观察会话内主动消息）。模型给出 `notify.when = never` 后，等待报价确认到检查时间、提交报价到截止时间两例均在零次新推理下各发布一条提醒。完成回复已入队但推理失败时仍发布“提交报价已到期”。对照组中新审批推理失败，原件保持 `pending`，未发布消息。
+  - **待核对**。[架构总纲 §1.2](LoomProactiveArchitecture.md#L27) 与 [§3.1 过滤及条件检查](LoomProactiveArchitecture.md#L270)、[§3.2 准备失败时的提醒](LoomProactiveArchitecture.md#L310)、[§6.1 宿主排时示例](LoomProactiveArchitecture.md#L513) 的职责边界需统一。区分已获决定的投递和新业务判断。另查 [营销标记跳过处理](../packages/context-loom/src/lite/LoomLiteDb.ts#L219) 的适用路径，当前未证实桌面采集会设置该标记。
+  - **验收**。复核[到点收件测试](../scripts/LiteAgentRegression.test.ts#L153)中把零推理与条件结论绑定的断言。覆盖上述四例、缺页、恢复后重查与防重。检查时间只能触发复核，模型不可用时保留进度，恢复后依最新证据判断。保留用户已明确指定的定时投递和无变化时零调用的保障。
 
 ---
 

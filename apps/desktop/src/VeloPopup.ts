@@ -1,11 +1,42 @@
 import { getVeloDisplayName } from "@veloom/shared";
 import { selectFiles } from "./VeloFiles.js";
-import { join } from "node:path";
+import type { Dirent } from "node:fs";
+import { readdir } from "node:fs/promises";
+import { join, relative } from "node:path";
 import { BrowserWindow, nativeTheme, screen } from "electron";
 import { attachWindowResilience } from "./CrashGuard.js";
-import type { MainRuntime } from "./MainRuntime.js";
+import { sendEvent, type MainRuntime } from "./MainRuntime.js";
 import { installHostSessionCsp } from "./MainWindow.js";
 import { registerTypedIpc } from "./SecureIpc.js";
+import { ensureDefaultPersonalProject } from "./VeloSessionPool.js";
+
+async function collectPopupProjectFiles(
+  root: string,
+  limit = 160
+): Promise<Array<{ name: string; relativePath: string }>> {
+  const out: Array<{ name: string; relativePath: string }> = [];
+  const queue: Array<{ dir: string; depth: number }> = [{ dir: root, depth: 0 }];
+  while (queue.length > 0 && out.length < limit) {
+    const current = queue.shift()!;
+    let entries: Dirent[];
+    try {
+      entries = await readdir(current.dir, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const entry of entries) {
+      if (out.length >= limit) break;
+      if (entry.name.startsWith(".") || entry.name === "node_modules" || entry.name === "dist") continue;
+      const fullPath = join(current.dir, entry.name);
+      if (entry.isFile()) {
+        out.push({ name: entry.name, relativePath: relative(root, fullPath).replaceAll("\\", "/") });
+      } else if (entry.isDirectory() && current.depth < 2) {
+        queue.push({ dir: fullPath, depth: current.depth + 1 });
+      }
+    }
+  }
+  return out;
+}
 
 export function registerVeloPopup(rt: MainRuntime) {
   registerTypedIpc(rt, "veloom:velo:drop", (event, paths) => selectFiles(event.sender, paths), {
@@ -42,9 +73,13 @@ export function registerVeloPopup(rt: MainRuntime) {
     "veloom:velo:context",
     async () => {
       const prefs = rt.cachedPreferences;
-      const project = rt.activeProjectId
-        ? (rt.db.listProjects().find((p) => p.id === rt.activeProjectId) ?? null)
-        : null;
+      const project =
+        (rt.activeProjectId ? rt.db.listProjects().find((p) => p.id === rt.activeProjectId) : null) ??
+        (await ensureDefaultPersonalProject(rt).catch(() => null));
+      const skills = await rt.configStore
+        .listSkills(project?.path)
+        .then((list) => list.slice(0, 60).map((s) => ({ name: s.name, description: s.description })))
+        .catch(() => []);
       const theme =
         prefs.theme === "dark"
           ? "dark"
@@ -59,6 +94,8 @@ export function registerVeloPopup(rt: MainRuntime) {
         readsRecords: rt.loomCore.veloReadsRecords,
         unavailable: rt.loomCore.veloUnavailable,
         pinned: rt.veloPopupPinned,
+        skills,
+        defaultModelId: prefs.defaultModelId ?? null,
         contentFontSize: prefs.contentFontSize,
         codeFontSize: prefs.codeFontSize,
         enterKeyMode: prefs.enterKeyMode,
@@ -151,6 +188,53 @@ export function registerVeloPopup(rt: MainRuntime) {
       rt.openVeloTarget(target);
       rt.veloPopupRecording = false;
       rt.veloPopup?.hide();
+    },
+    { scope: "velo-only" }
+  );
+  registerTypedIpc(
+    rt,
+    "veloom:velo:respondPermission",
+    (_event, requestId, optionId, sessionId) => {
+      const resolver = rt.pendingPermissions.get(requestId);
+      if (!resolver) return { ok: false };
+      if (sessionId && resolver.sessionId !== sessionId) return { ok: false };
+      if (!rt.loomCore.isPopupVeloSession(resolver.sessionId)) return { ok: false };
+      rt.pendingPermissions.delete(requestId);
+      resolver.resolve(optionId);
+      sendEvent(rt, { type: "permission_resolved", sessionId: resolver.sessionId, requestId });
+      return { ok: true };
+    },
+    { scope: "velo-only" }
+  );
+  registerTypedIpc(
+    rt,
+    "veloom:velo:respondElicitation",
+    (_event, requestId, decision, sessionId) => {
+      const resolver = rt.pendingElicitations.get(requestId);
+      if (!resolver) return { ok: false };
+      if (sessionId && resolver.sessionId !== sessionId) return { ok: false };
+      if (!rt.loomCore.isPopupVeloSession(resolver.sessionId)) return { ok: false };
+      rt.pendingElicitations.delete(requestId);
+      const safeDecision =
+        decision &&
+        (decision.action === "accept" || decision.action === "decline" || decision.action === "cancel")
+          ? decision
+          : ({ action: "cancel" } as const);
+      resolver.resolve(safeDecision);
+      sendEvent(rt, { type: "elicitation_resolved", sessionId: resolver.sessionId, requestId });
+      return { ok: true };
+    },
+    { scope: "velo-only" }
+  );
+  registerTypedIpc(
+    rt,
+    "veloom:velo:listProjectFiles",
+    async () => {
+      const project =
+        (rt.activeProjectId ? rt.db.listProjects().find((p) => p.id === rt.activeProjectId) : null) ??
+        (await ensureDefaultPersonalProject(rt).catch(() => null));
+      if (!project) return [];
+      return collectPopupProjectFiles(project.path);
     },
     { scope: "velo-only" }
   );

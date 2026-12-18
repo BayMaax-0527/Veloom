@@ -44,7 +44,9 @@ import { ProviderConfigCache } from "./ProviderConfigCache.js";
 import type { TaskScheduler } from "./Scheduler.js";
 import { sendTypedRendererEvent } from "./SecureIpcPush.js";
 import { validateCliProbeRequest } from "./SecurityRules.js";
+import { disposeAllSessionMcpPools } from "./SessionMcpPool.js";
 import type { SpeechService } from "./SpeechService.js";
+import { disposeVeloSessionPool } from "./VeloSessionPool.js";
 
 export { extractAcpPromptUsage } from "./AcpPromptUsage.js";
 export {
@@ -85,6 +87,11 @@ export {
 export interface LiveSessionEntry {
   authorizationFile?: string;
   activeDocumentScopes?: ReadonlyMap<string, DocumentScope>;
+  activeEventSessionId?: string;
+  foregroundHooks?: {
+    verify: () => Promise<void>;
+    loom: import("@veloom/shared/LoomTools").LoomToolCall;
+  };
   materialReply?: string;
   mcpHeaderKey: string;
   launchFingerprint: string;
@@ -337,6 +344,9 @@ export async function closeAllLiveSessions(
   rt.liveSessionRevision++;
   invalidateProviderLaunchCache();
   const preserveActive = options?.preserveActiveTurns === true;
+  if (!preserveActive) {
+    await disposeVeloSessionPool(rt).catch(() => {});
+  }
   await Promise.all(
     [...rt.liveSessions.keys()].map((id) => {
       if (preserveActive && rt.activeTurns.has(id)) {
@@ -355,6 +365,7 @@ export async function revokeExtensionConnections(
 ): Promise<void> {
   rt.extensionConnections.abort(new Error("插件或 MCP 授权已变更，请重新运行以加载当前配置"));
   rt.extensionConnections = new AbortController();
+  await disposeAllSessionMcpPools().catch(() => {});
   await closeAllLiveSessions(rt, options);
 }
 

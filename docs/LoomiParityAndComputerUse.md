@@ -1,6 +1,6 @@
 # Loomi 与常规对话能力互通及独立 Computer Use 插件架构方案
 
-> **制定日期**：2026-12-18（修订定稿） · **适用范围**：`apps/desktop` · `packages/acp-gateway` · `packages/context-loom` · `packages/shared` · `packages/ui` · `packages/workspace-mcp`
+> **制定日期**：2026-12-18（已实施并验收） · **适用范围**：`apps/desktop` · `packages/acp-gateway` · `packages/context-loom` · `packages/shared` · `packages/ui` · `packages/workspace-mcp`
 > **关联文档**：[架构与安全总纲](architecture.md) · [Loomi 共享执行底座](VeloAgentArchitecture.md) · [前台执行与交付核对记录](LoomiExecutionVerification.md) · [开发待办与路线清单](TODO.md) · [开源协议](../LICENSE)
 
 ## 1. 背景与总体架构原则
@@ -175,3 +175,14 @@
    - 完成 `deepseek-flash` 模型注册、Direct API 懒启动热复用 MCP 池、分级连接/调用超时、CUA 轮次预算与历史截图滑动窗口；
    - 完成 `veloom.tool.computer-use` 市场卡片、后端可插拔抽象、`rt.dataDir` 隔离、macOS 双权限三步状态灯引导；
    - 完成基于 MCP `elicitation` 拦截 + 本地 Socket/Named Pipe 鉴权桥的逐应用审批、防自我审批与高敏应用黑名单、全局急停热键与悬浮停机条、后台定时任务硬禁止、四重原生 CUA 活探测退让与 Proxy 层强制视觉门控，并补齐单元测试与全量门禁回归（`npm run check:rules`、`npm run typecheck`、`npm run test:ui`、`npm run test:e2e`、`npm run test:audit`、`npm run check:bundle`）。
+
+## 5. 实施与验收记录
+
+- **Phase 1 核心落地**：
+  - [VeloSessionPool.ts](../apps/desktop/src/VeloSessionPool.ts)、[VeloExecution.ts](../apps/desktop/src/VeloExecution.ts)、[VeloRuns.ts](../apps/desktop/src/VeloRuns.ts)、[VeloFiles.ts](../apps/desktop/src/VeloFiles.ts)、[VeloPopup.ts](../apps/desktop/src/VeloPopup.ts)：解耦前台工作区/右栏活跃画布与后台采集视野（保留 `localOnly` 云端拦截）、移除原生 `dialog.showMessageBox`、拆分 `requestId` 与 `velo-scope:<scope>` 热保活会话池与同会话 FIFO 串行排队；
+  - [VeloPermissionCard.tsx](../packages/ui/src/components/VeloPermissionCard.tsx)、[VeloComposerMenu.tsx](../packages/ui/src/components/VeloComposerMenu.tsx)、[VeloComposer.tsx](../packages/ui/src/components/VeloComposer.tsx)、[ProactiveAgentView.tsx](../packages/ui/src/components/ProactiveAgentView.tsx)、[VeloDialog.tsx](../packages/ui/src/components/VeloDialog.tsx)：主窗与 `⌥Space` 小窗双端内联审批与 `ElicitationCard`、剪贴板贴图（含视觉能力预检）、`@` 文件引用、`/` 技能唤起及当前工作区轻提示。
+- **Phase 2 核心落地**：
+  - 实测本机 `dsh 0.3.0-rc.3`（`dsh --profile cua-mcp` + `DSH_CUA_CONSENT=elicit`），确认工具清单（`cua_get_api_reference` / `cua_run_code` / `cua_reset`）及真实 `elicitation/create` 表单契约；
+  - [ComputerUseRuntime.ts](../apps/desktop/src/ComputerUseRuntime.ts)、[ComputerUseApprovalBridge.ts](../apps/desktop/src/ComputerUseApprovalBridge.ts)、[ComputerUseKillSwitch.ts](../apps/desktop/src/ComputerUseKillSwitch.ts)、[ComputerUseProxyEntry.ts](../apps/desktop/src/ComputerUseProxyEntry.ts)、[MainIpcComputerUse.ts](../apps/desktop/src/MainIpcComputerUse.ts)、[NativeCuaDetector.ts](../apps/desktop/src/NativeCuaDetector.ts)、[SessionMcpPool.ts](../apps/desktop/src/SessionMcpPool.ts)：实现可插拔后端、鉴权 Socket/Named Pipe 审批桥、防自我审批与高敏黑名单、全局 `⌘⇧Esc` / `Ctrl+Shift+Esc` 急停与非聚焦悬浮停机条、Direct API 懒启动热复用 MCP 池、CUA 36 轮预算与最近 3 帧截图滑动窗口、四重原生 CUA 活探测退让与 Proxy 层强制视觉门控；
+  - [plugin.json](../plugins/templates/computeruse/plugin.json)、[SKILL.md](../plugins/templates/computeruse/skills/computeruse-cli/SKILL.md)、[ComputerUsePanel.tsx](../packages/ui/src/components/ComputerUsePanel.tsx)、[ModelRegistry.ts](../packages/shared/src/ModelRegistry.ts)：独立零闭源内嵌插件模板与市场条目、`deepseek-flash` 模型注册、插件详情与「设置 → 权限与安全」双入口管理面板。
+- **回归与门禁验证**：新增 [LoomiParityAndComputerUseRegression.test.ts](../scripts/LoomiParityAndComputerUseRegression.test.ts) 与 [VeloParityAndCua.test.tsx](../packages/ui/src/components/VeloParityAndCua.test.tsx)，14 项强制门禁全部零违规通过。

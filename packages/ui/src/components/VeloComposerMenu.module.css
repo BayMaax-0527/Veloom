@@ -1,0 +1,86 @@
+@layer tokens, base, vendor, components, themes, overrides;
+
+@layer components {
+  .popover {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: calc(100% + 8px);
+    z-index: var(--vl-z-popover);
+    background: var(--vl-bg);
+    border: var(--vl-border-width) solid var(--vl-border-l2);
+    border-radius: var(--vl-radius-lg);
+    corner-shape: round;
+    box-shadow: var(--vl-elevation-prominent);
+    padding: 6px;
+    max-height: 220px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .header {
+    padding: 4px 8px 2px;
+    font-size: var(--vl-text-xs);
+    font-weight: var(--vl-weight-medium);
+    color: var(--vl-muted);
+  }
+
+  .list {
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .item {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    border: 0;
+    background: transparent;
+    color: var(--vl-ink);
+    border-radius: var(--vl-radius-sm);
+    padding: 6px 8px;
+    text-align: left;
+    cursor: pointer;
+    transition: background-color var(--vl-duration-fast) ease;
+  }
+
+  .item:hover,
+  .itemActive {
+    background: var(--vl-hover);
+  }
+
+  .itemIcon {
+    color: var(--vl-icon);
+    display: grid;
+    place-items: center;
+    flex: none;
+  }
+
+  .itemText {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    gap: 2px;
+  }
+
+  .itemLabel {
+    font-size: var(--vl-text-sm);
+    font-weight: var(--vl-weight-medium);
+    color: var(--vl-ink);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .itemSub {
+    font-size: var(--vl-text-xs);
+    color: var(--vl-muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+}

@@ -570,6 +570,9 @@ export function writeMcpServerOp(
           }),
       env,
       enabled: server.enabled,
+      ...(typeof server.connectTimeoutMs === "number" ? { connectTimeoutMs: server.connectTimeoutMs } : {}),
+      ...(typeof server.toolTimeoutMs === "number" ? { toolTimeoutMs: server.toolTimeoutMs } : {}),
+      ...(server.sessionScopedLazy ? { sessionScopedLazy: true } : {}),
     };
     await writeMcpFile(ctx.mcpFilePath, ctx.secretCodec, file);
     return readRegisteredMcpServersOp(ctx, "public");

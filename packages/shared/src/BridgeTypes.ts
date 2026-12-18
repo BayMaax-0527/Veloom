@@ -16,11 +16,13 @@ import type {
   CliTestResult,
   ConversationOrganization,
   ElicitationDecisionPayload,
+  ElicitationRequestPayload,
   GlobalSearchItem,
   SpreadsheetSearchLocation,
   LocalAttachmentIntakeResult,
   MessageRecord,
   PermissionPolicy,
+  PermissionRequestPayload,
   ProjectRecord,
   PromptAttachment,
   ProviderConfigState,
@@ -533,11 +535,27 @@ export interface VeloomApi {
     stop: (requestId: string) => Promise<void>;
     hide: () => Promise<void>;
     setPinned: (pinned: boolean) => Promise<{ pinned: boolean }>;
+    respondPermission?: (
+      requestId: string,
+      optionId: string | null,
+      sessionId?: string
+    ) => Promise<{ ok: boolean }>;
+    respondElicitation?: (
+      requestId: string,
+      decision: ElicitationDecisionPayload,
+      sessionId?: string
+    ) => Promise<{ ok: boolean }>;
+    listProjectFiles?: () => Promise<Array<{ name: string; relativePath: string }>>;
+    onEvent?: (listener: (event: StreamEvent) => void) => () => void;
     context: () => Promise<{
       theme: "dark" | "light";
       enabled: boolean;
       executions?: import("./LoomLite.js").LiteView["executions"];
       models?: import("./LoomLite.js").LiteView["models"];
+      pendingPermissions?: PermissionRequestPayload[];
+      pendingElicitations?: ElicitationRequestPayload[];
+      skills?: Array<{ name: string; description: string }>;
+      defaultModelId?: string | null;
       readsRecords?: boolean;
       unavailable?: boolean;
       pinned?: boolean;
@@ -624,6 +642,20 @@ export interface VeloomApi {
       listener: (progress: import("./SpeechTypes.js").SpeechInstallProgress) => void
     ) => () => void;
     onSessionEvent: (listener: (event: import("./SpeechTypes.js").SpeechSessionEvent) => void) => () => void;
+  };
+  computerUse: {
+    getStatus: () => Promise<import("./ComputerUseTypes.js").ComputerUseStatusSnapshot>;
+    openPermissionSettings: (kind: "accessibility" | "screen") => Promise<{ ok: boolean }>;
+    revealHelper: () => Promise<{ ok: boolean; path?: string }>;
+    setRoutePolicy: (
+      routePolicy: import("./ComputerUseTypes.js").ComputerUseRoutePolicy
+    ) => Promise<import("./ComputerUseTypes.js").ComputerUseStatusSnapshot>;
+    setAppRule: (
+      appName: string,
+      decision: import("./ComputerUseTypes.js").ComputerUseAppDecision
+    ) => Promise<import("./ComputerUseTypes.js").ComputerUseStatusSnapshot>;
+    removeAppRule: (appKey: string) => Promise<import("./ComputerUseTypes.js").ComputerUseStatusSnapshot>;
+    emergencyStop: () => Promise<{ ok: boolean; abortedCount: number }>;
   };
   diagnostics?: {
     reportRendererError: (payload: {

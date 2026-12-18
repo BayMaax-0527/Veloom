@@ -10,6 +10,7 @@ export const DESKTOP_BUNDLE_BUDGETS_BYTES: Record<string, number> = {
   "dist/desktop/CoreWorker.cjs": 4 * MIB,
   "dist/desktop/CoreOfficeWorker.js": 2 * MIB,
   "dist/desktop/speech-worker.cjs": 1.5 * MIB,
+  "dist/desktop/cua-proxy.js": 256 * KIB,
   "dist/desktop/preload.cjs": 160 * KIB,
   "dist/workspace-mcp/server.js": 2.5 * MIB,
 };

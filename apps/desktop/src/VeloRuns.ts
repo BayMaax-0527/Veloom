@@ -1,13 +1,16 @@
 import { randomUUID } from "node:crypto";
-import { dialog } from "electron";
 import { check, key } from "@veloom/context-loom/core/Contracts";
 import type { LoomLiteDb } from "@veloom/context-loom/lite/LoomLiteDb";
 import { insertTurn } from "@veloom/context-loom/lite/LoomWork";
 import type { ApiMaterialProgress } from "@veloom/acp-gateway";
 import type { LiteDomain, LiteExecution, LiteRequest, LiteArtifactView } from "@veloom/shared/LoomLite.js";
-import type { StreamEvent } from "@veloom/shared/Types.js";
+import type {
+  ElicitationRequestPayload,
+  PermissionRequestPayload,
+  StreamEvent,
+} from "@veloom/shared/Types.js";
 import type { MainRuntime } from "./MainRuntime.js";
-import { clearTurnPermissions, closeLiveSession } from "./MainRuntime.js";
+import { clearTurnPermissions, closeLiveSession, showDesktopNotification } from "./MainRuntime.js";
 export type ChatInput = Extract<LiteRequest, { op: "chat" }>;
 export interface ForegroundRun {
   id: string;
@@ -16,6 +19,7 @@ export interface ForegroundRun {
   sessionId: string;
   signal: AbortSignal;
   connect: () => void;
+  bindSession: (loomSessionKey: string) => () => void;
   update: (label: string, waiting?: boolean) => void;
   receipt: (label: string) => void;
   saved: (files: LiteArtifactView[]) => void;
@@ -25,9 +29,12 @@ export interface ForegroundRun {
 }
 type Active = {
   state: LiteExecution;
+  sessionId: string;
   controller: AbortController;
   fingerprint: string;
   result: Promise<string>;
+  permissions: Map<string, PermissionRequestPayload>;
+  elicitations: Map<string, ElicitationRequestPayload>;
 };
 // Interrupted results are local, read-only receipts. They carry neither a
 // reusable model grant nor a delivery authorization. Opening rechecks the digest.
@@ -54,7 +61,6 @@ function recoverFiles(
 }
 export class VeloRuns {
   private readonly active = new Map<string, Active>();
-  private dialogQueue: Promise<void> = Promise.resolve();
   private resolveDomain(input: ChatInput): LiteDomain {
     const db = this.store.db;
     if (input.focusedCardId) {
@@ -115,6 +121,29 @@ export class VeloRuns {
     return Array.from(this.active.values(), ({ state }) => ({ ...state })).filter(
       (s) => !popup || s.origin === "popup"
     );
+  }
+  pendingPrompts(popup = false): {
+    permissions: PermissionRequestPayload[];
+    elicitations: ElicitationRequestPayload[];
+  } {
+    const permissions: PermissionRequestPayload[] = [];
+    const elicitations: ElicitationRequestPayload[] = [];
+    for (const job of this.active.values()) {
+      if (popup && job.state.origin !== "popup") continue;
+      for (const req of job.permissions.values()) {
+        if (this.rt.pendingPermissions.has(req.requestId)) permissions.push(req);
+      }
+      for (const req of job.elicitations.values()) {
+        if (this.rt.pendingElicitations.has(req.requestId)) elicitations.push(req);
+      }
+    }
+    return { permissions, elicitations };
+  }
+  isPopupSession(sessionId: string): boolean {
+    for (const job of this.active.values()) {
+      if (job.state.origin === "popup" && job.sessionId === sessionId) return true;
+    }
+    return false;
   }
   cancel(id?: string, popup = false) {
     for (const job of this.active.values())
@@ -187,6 +216,18 @@ export class VeloRuns {
       );
     };
     let connected = false;
+    let boundPoolSessionKey: string | null = null;
+    const permissions = new Map<string, PermissionRequestPayload>();
+    const elicitations = new Map<string, ElicitationRequestPayload>();
+    const notifyWaitingIfHidden = (title: string, detail: string) => {
+      if (!rt.cachedPreferences.notifications?.permissionNeededInBackground) return;
+      const targetWin = popup ? rt.veloPopup : rt.mainWindow;
+      const visibleAndFocused = Boolean(
+        targetWin && !targetWin.isDestroyed() && targetWin.isVisible() && targetWin.isFocused()
+      );
+      if (visibleAndFocused) return;
+      showDesktopNotification(title, detail, () => rt.openVeloTarget?.({}));
+    };
     const run: ForegroundRun = {
       connect: () => {
         signal.throwIfAborted();
@@ -194,6 +235,20 @@ export class VeloRuns {
         rt.veloStreams?.set(sessionId, auth);
         signal.addEventListener("abort", abort, { once: true });
         connected = true;
+      },
+      bindSession: (loomSessionKey: string) => {
+        boundPoolSessionKey = loomSessionKey;
+        rt.activeTurns.set(loomSessionKey, controller);
+        rt.veloStreams?.set(loomSessionKey, auth);
+        return () => {
+          if (boundPoolSessionKey === loomSessionKey) boundPoolSessionKey = null;
+          if (rt.activeTurns.get(loomSessionKey) === controller) {
+            rt.activeTurns.delete(loomSessionKey);
+          }
+          if (rt.veloStreams?.get(loomSessionKey) === auth) {
+            rt.veloStreams.delete(loomSessionKey);
+          }
+        };
       },
       id,
       userId,
@@ -227,7 +282,7 @@ export class VeloRuns {
     const auth = (ev: StreamEvent) => {
       if (ev.type === "turn_stage") {
         const labels: Record<string, string> = {
-          waiting_permission: "等待确认",
+          waiting_permission: "等待你的确认",
           connecting: "正在连接",
           tooling: "正在处理",
           thinking: "正在思考",
@@ -235,54 +290,37 @@ export class VeloRuns {
           waiting_response: "正在核对",
           compacting: "正在整理上下文",
         };
-        update(labels[ev.stage] ?? "正在处理");
-      } else if (ev.type === "elicitation_request") update("等待在主窗填写", true);
-      else if (ev.type === "elicitation_resolved") update("正在继续");
-      else if (ev.type === "permission_request") {
-        update("等待你的确认");
-        const p = ev.request;
-        this.dialogQueue = this.dialogQueue
-          .then(async () => {
-            const pending = rt.pendingPermissions.get(p.requestId);
-            if (!pending || pending.sessionId !== sessionId) return;
-            const usingPopup = Boolean(
-              popup && rt.veloPopup && !rt.veloPopup.isDestroyed() && rt.veloPopup.isVisible()
-            );
-            const owner = usingPopup ? rt.veloPopup : rt.mainWindow;
-            const allowed = p.options.find((o) => o.kind === "allow_once");
-            let choice: string | null = null;
-            const prevPicking = rt.pickingVeloFile;
-            if (usingPopup) rt.pickingVeloFile = true;
-            try {
-              if (allowed && owner && !owner.isDestroyed() && owner.isVisible() && !signal.aborted) {
-                const answer = await dialog.showMessageBox(owner, {
-                  message: p.title,
-                  detail: p.summary,
-                  buttons: ["拒绝", "仅允许本次"],
-                  cancelId: 0,
-                  defaultId: 0,
-                  noLink: true,
-                  type: "question",
-                  signal,
-                });
-                if (answer.response === 1 && !signal.aborted && !owner.isDestroyed())
-                  choice = allowed.optionId;
-              }
-            } catch {
-              /* Window closed before the decision. */
-            } finally {
-              if (usingPopup) rt.pickingVeloFile = prevPicking;
-            }
-            if (rt.pendingPermissions.get(p.requestId) === pending) {
-              rt.pendingPermissions.delete(p.requestId);
-              pending.resolve(choice);
-            }
-          })
-          .catch(() => {});
+        const waiting = ev.stage === "waiting_permission" || permissions.size > 0 || elicitations.size > 0;
+        update(labels[ev.stage] ?? "正在处理", waiting);
+      } else if (ev.type === "elicitation_request") {
+        elicitations.set(ev.request.requestId, ev.request);
+        update("等待补充信息", true);
+        notifyWaitingIfHidden("Loomi 需要你补充信息", ev.request.title);
+      } else if (ev.type === "elicitation_resolved") {
+        elicitations.delete(ev.requestId);
+        const stillWaiting = permissions.size > 0 || elicitations.size > 0;
+        update(stillWaiting ? "等待你的确认" : "正在继续", stillWaiting);
+      } else if (ev.type === "permission_request") {
+        permissions.set(ev.request.requestId, ev.request);
+        update("等待你的确认", true);
+        notifyWaitingIfHidden("Loomi 需要你的确认", ev.request.title);
+      } else if (ev.type === "permission_resolved") {
+        permissions.delete(ev.requestId);
+        const stillWaiting = permissions.size > 0 || elicitations.size > 0;
+        update(stillWaiting ? "等待你的确认" : "正在继续", stillWaiting);
       }
     };
     const abort = () => {
+      permissions.clear();
+      elicitations.clear();
       clearTurnPermissions(rt, sessionId);
+      if (boundPoolSessionKey) {
+        clearTurnPermissions(rt, boundPoolSessionKey);
+        void rt.liveSessions
+          .get(boundPoolSessionKey)
+          ?.client.cancel()
+          .catch(() => {});
+      }
       void rt.liveSessions
         .get(sessionId)
         ?.client.cancel()
@@ -326,6 +364,8 @@ export class VeloRuns {
         }
         throw error;
       } finally {
+        permissions.clear();
+        elicitations.clear();
         if (connected) {
           signal.removeEventListener("abort", abort);
           clearTurnPermissions(rt, sessionId);
@@ -338,7 +378,7 @@ export class VeloRuns {
         this.notify();
       }
     });
-    this.active.set(id, { state, controller, fingerprint, result });
+    this.active.set(id, { state, sessionId, controller, fingerprint, result, permissions, elicitations });
 
     this.notify();
     return result;

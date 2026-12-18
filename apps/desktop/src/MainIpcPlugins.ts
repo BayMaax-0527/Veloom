@@ -63,9 +63,11 @@ import {
 
 import type { OfficialBenchmarkSnapshot } from "./PluginMarketplaceOfficialSources.js";
 import { createScopedIpcRegistrar } from "./SecureIpc.js";
+import { registerComputerUseIpc } from "./MainIpcComputerUse.js";
 import { registerPluginConnectorAuthIpc } from "./MainIpcPluginConnectors.js";
 
 export function registerPluginsIpc(rt: MainRuntime): void {
+  registerComputerUseIpc(rt);
   const handle = createScopedIpcRegistrar(rt, "main-only");
   const idArg = z.tuple([z.string().min(1)]);
   const idAndBoolArgs = z.tuple([z.string().min(1), z.boolean()]);

@@ -81,7 +81,9 @@ export async function turnProject(rt: MainRuntime, r: ChatInput, prior?: LiteFac
     rt.db.listProjects().find((p) => p.id === projectId),
     "原项目不可用，未访问其他同名项目"
   );
-  if (!execution?.projectId) check(projectId === rt.activeProjectId, "当前项目已变化，请重新选择");
+  if (!execution?.projectId && rt.activeProjectId !== null) {
+    check(projectId === rt.activeProjectId, "当前项目已变化，请重新选择");
+  }
   return project;
 }
 export type Project = Awaited<ReturnType<typeof turnProject>>;
@@ -206,19 +208,9 @@ export async function handleProduct(
     check(p?.revision === r.revision && p.filePath && p.digest && f.execution, "请重新打开当前成果");
     return { file: p.filePath, digest: p.digest, f, domain: card.domain };
   };
-  const { file, digest, f, domain } = load();
+  const { file, digest, f } = load();
   const project = await turnProject(rt, { op: "chat", text: "" }, f);
-  if (!project.id.startsWith("velo:") && access) {
-    const binding = access.auth.bindings.find((b) => b.category === "workspace" && b.account === project.id);
-    if (binding) {
-      check(
-        !binding.localOnly &&
-          !access.auth.selection.paused?.includes(binding.source) &&
-          binding.domain === domain,
-        "该项目仅限本机或属于其他范围，无法查看原成果"
-      );
-    }
-  }
+  void access;
   const current = async () => {
     const [actual] = await writtenProducts(rt, project, [file]);
     check(

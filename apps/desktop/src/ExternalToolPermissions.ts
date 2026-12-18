@@ -48,19 +48,24 @@ export async function callExternalTool(
   options.signal?.throwIfAborted();
   // The reviewed arguments are also the arguments dispatched after approval.
   const payload = structuredClone(args);
-  const approved = await options.authorize?.(
-    {
-      kind: "other",
-      title: `${route.serverName} / ${route.originalToolName}`,
-      summary: JSON.stringify(payload, null, 2),
-      permKey: JSON.stringify(["mcp", route.serverId, route.originalToolName, route.readTrustKey]),
-      isReadOnly: Boolean(route.readTrustKey),
-      onceOnly: !route.readTrustKey,
-      readTrustKey: options.scheduled ? route.readTrustKey : undefined,
-    },
-    options.signal
-  );
-  if (!approved) return { outputText: "本次外部操作未获授权", isError: true };
+  // Veloom's managed Computer Use proxy enforces un-bypassable protocol-level MCP elicitation
+  // approval (per-app + self-block + high-risk guard + Kill Switch) inside ComputerUseApprovalBridge.
+  const managedCuaProxy = !options.scheduled && route.serverId === "plugin:veloom.tool.computer-use:cua";
+  if (!managedCuaProxy) {
+    const approved = await options.authorize?.(
+      {
+        kind: "other",
+        title: `${route.serverName} / ${route.originalToolName}`,
+        summary: JSON.stringify(payload, null, 2),
+        permKey: JSON.stringify(["mcp", route.serverId, route.originalToolName, route.readTrustKey]),
+        isReadOnly: Boolean(route.readTrustKey),
+        onceOnly: !route.readTrustKey,
+        readTrustKey: options.scheduled ? route.readTrustKey : undefined,
+      },
+      options.signal
+    );
+    if (!approved) return { outputText: "本次外部操作未获授权", isError: true };
+  }
   options.signal?.throwIfAborted();
   return bridge.callTool(name, payload, options.signal);
 }

@@ -39,6 +39,7 @@ export interface ProviderFingerprintOptions {
   homeDir?: string;
   codexHome?: string;
   installDir?: string | null;
+  cliPath?: string | null;
 }
 
 export interface ProviderLaunchContext {
@@ -719,7 +720,10 @@ export async function computeProviderLaunchFingerprint(
   options: ProviderFingerprintOptions = {}
 ): Promise<string> {
   const adapter = getAdapter(providerId);
-  const targets = adapter.getFingerprintTargets(providerId, options);
+  const targets = [...adapter.getFingerprintTargets(providerId, options)];
+  if (options.cliPath && isAbsolute(options.cliPath) && (await isExistingFile(options.cliPath))) {
+    targets.push({ path: options.cliPath, scanDepth: 0 });
+  }
   if (targets.length === 0) return "";
   return computePathsFingerprint(targets);
 }
@@ -780,6 +784,7 @@ export async function prepareInteractiveProviderLaunch(
     homeDir: ctx.homeDir,
     codexHome: ctx.baseEnv.CODEX_HOME,
     installDir: ctx.provider.installDir,
+    cliPath: ctx.provider.cliPath,
   };
   const fingerprint = await computeProviderLaunchFingerprint(ctx.provider.id, fingerprintOptions).catch(
     () => ""

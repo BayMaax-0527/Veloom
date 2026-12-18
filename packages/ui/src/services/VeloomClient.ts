@@ -398,7 +398,15 @@ export function createMockVeloomClient(overrides: VeloomClientOverrides = {}): V
       },
       overrides.loom2 ? { ...overrides.loom2, core: coreBridge } : undefined
     ),
-    veloPopup: makeNamespaceProxy<VeloomApi["veloPopup"]>({}, overrides.veloPopup),
+    veloPopup: makeNamespaceProxy<VeloomApi["veloPopup"]>(
+      {
+        respondPermission: async () => ({ ok: true }),
+        respondElicitation: async () => ({ ok: true }),
+        listProjectFiles: async () => [],
+        onEvent: () => () => {},
+      },
+      overrides.veloPopup
+    ),
     quickInbox: makeNamespaceProxy<VeloomApi["quickInbox"]>(
       {
         listDays: async () => [],
@@ -415,6 +423,34 @@ export function createMockVeloomClient(overrides: VeloomClientOverrides = {}): V
         onSessionEvent: () => () => {},
       },
       overrides.speech
+    ),
+    computerUse: makeNamespaceProxy<VeloomApi["computerUse"]>(
+      {
+        getStatus: async () => ({
+          pluginId: "veloom.tool.computer-use",
+          installed: false,
+          enabled: false,
+          backendId: "dsh-cua-mcp",
+          backendLabel: "DeepSeek Harness (dsh --profile cua-mcp)",
+          minVersion: "0.3.0-rc.3",
+          cliPath: null,
+          cliVersion: null,
+          versionOk: false,
+          helperAppPath: null,
+          dataDirRoot: "",
+          platform: "darwin",
+          accessibility: "unknown",
+          screenRecording: "unknown",
+          routePolicy: "auto",
+          appRules: [],
+          activeKillSwitch: false,
+          officialDownloadUrl: "https://github.com/deepseek-ai/deepseek-harness",
+        }),
+        openPermissionSettings: async () => ({ ok: true }),
+        revealHelper: async () => ({ ok: false }),
+        emergencyStop: async () => ({ ok: true, abortedCount: 0 }),
+      },
+      overrides.computerUse
     ),
     diagnostics: {
       reportRendererError: async () => ({ ok: true }),

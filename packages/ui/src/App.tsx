@@ -316,6 +316,9 @@ export function App() {
               <ProactiveAgentView
                 requests={stream.veloElicitations}
                 respond={stream.respondToVelo}
+                permissions={stream.veloPermissions}
+                respondPermission={stream.respondPermissionToVelo}
+                defaultModelId={prefs.preferences.defaultModelId}
                 agent={agent}
                 snapshot={loom.loom2Snapshot}
                 loadError={loom.loom2Error}
@@ -347,7 +350,7 @@ export function App() {
                   else if (tab === "records") app.openSettings("data");
                   else app.requestScope((value) => value + 1);
                 }}
-                project={activeProject}
+                project={activeProject ?? projects[0] ?? null}
               />
             )}
             {navTab === "plugins" && <AppPluginsPage app={app} />}

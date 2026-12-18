@@ -1,0 +1,278 @@
+@layer tokens, base, vendor, components, themes, overrides;
+
+@layer components {
+  .panel {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    margin-bottom: 12px;
+  }
+
+  .card {
+    background: var(--vl-bg);
+    border: var(--vl-border-width) solid var(--vl-border-l2);
+    border-radius: var(--vl-radius-lg);
+    corner-shape: round;
+    padding: 12px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .cardHead {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .titleRow {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    color: var(--vl-ink);
+    font-size: var(--vl-text-sm);
+  }
+
+  .headActions {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .mutedHint {
+    font-size: var(--vl-text-xs);
+    color: var(--vl-muted);
+  }
+
+  .kvList {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .kvRow {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+    font-size: var(--vl-text-xs);
+    color: var(--vl-muted);
+  }
+
+  .kvRow strong {
+    color: var(--vl-ink);
+    font-weight: var(--vl-weight-medium);
+    text-align: right;
+  }
+
+  .codePath {
+    font-size: var(--vl-text-xs);
+    color: var(--vl-ink-2);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    max-width: 72%;
+  }
+
+  .lightGrid {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .lightItem {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 10px;
+    border-radius: var(--vl-radius-md);
+    background: var(--vl-subtle);
+  }
+
+  .dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    corner-shape: round;
+    flex: none;
+  }
+
+  .dotOk {
+    background: var(--vl-success);
+  }
+
+  .dotWarn {
+    background: var(--vl-warning-ink);
+  }
+
+  .dotNeutral {
+    background: var(--vl-muted);
+  }
+
+  .lightText {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    flex: 1;
+    min-width: 0;
+  }
+
+  .lightText strong {
+    font-size: var(--vl-text-sm);
+    font-weight: var(--vl-weight-medium);
+    color: var(--vl-ink);
+  }
+
+  .lightText span {
+    font-size: var(--vl-text-xs);
+    color: var(--vl-muted);
+  }
+
+  .actionsRow {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .radioList {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .radioItem {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+    width: 100%;
+    text-align: left;
+    padding: 8px 10px;
+    border-radius: var(--vl-radius-md);
+    border: var(--vl-border-width) solid var(--vl-border-l2);
+    background: var(--vl-bg);
+    cursor: pointer;
+    transition:
+      border-color var(--vl-duration-fast) ease,
+      background-color var(--vl-duration-fast) ease;
+  }
+
+  .radioItem:hover:not(:disabled) {
+    background: var(--vl-hover);
+  }
+
+  .radioItemActive {
+    border-color: var(--vl-accent);
+    background: var(--vl-subtle);
+  }
+
+  .radioLabel {
+    font-size: var(--vl-text-sm);
+    font-weight: var(--vl-weight-medium);
+    color: var(--vl-ink);
+  }
+
+  .radioDesc {
+    font-size: var(--vl-text-xs);
+    color: var(--vl-muted);
+  }
+
+  .ruleList {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .ruleRow {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 8px 10px;
+    border-radius: var(--vl-radius-md);
+    background: var(--vl-subtle);
+  }
+
+  .ruleInfo {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+
+  .ruleName {
+    font-size: var(--vl-text-sm);
+    font-weight: var(--vl-weight-medium);
+    color: var(--vl-ink);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .ruleBadge {
+    font-size: var(--vl-text-xs);
+    color: var(--vl-ink-2);
+    background: var(--vl-bg);
+    border: var(--vl-border-width) solid var(--vl-border-l2);
+    border-radius: var(--vl-radius-pill);
+    corner-shape: round;
+    padding: 2px 8px;
+  }
+
+  .ghostBtn,
+  .primaryBtn,
+  .dangerBtn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: var(--vl-control-sm);
+    padding: 0 10px;
+    border-radius: var(--vl-radius-pill);
+    corner-shape: round;
+    font-size: var(--vl-text-xs);
+    font-weight: var(--vl-weight-medium);
+    cursor: pointer;
+    border: var(--vl-border-width) solid var(--vl-border-l2);
+    background: var(--vl-bg);
+    color: var(--vl-ink);
+    transition: background-color var(--vl-duration-fast) ease;
+  }
+
+  .ghostBtn:hover:not(:disabled) {
+    background: var(--vl-hover);
+  }
+
+  .primaryBtn {
+    border-color: var(--vl-accent);
+    background: var(--vl-accent);
+    color: var(--vl-on-vivid);
+  }
+
+  .dangerBtn {
+    border-color: var(--vl-danger);
+    background: var(--vl-danger);
+    color: var(--vl-on-vivid);
+  }
+
+  .empty {
+    font-size: var(--vl-text-xs);
+    color: var(--vl-muted);
+    padding: 4px 0;
+  }
+
+  .securityWrap {
+    padding: 12px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .securityNote {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: var(--vl-text-xs);
+    color: var(--vl-ink-2);
+  }
+}

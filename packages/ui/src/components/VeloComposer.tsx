@@ -1,27 +1,29 @@
-import { getVeloDisplayName } from "@veloom/shared";
+import { getVeloDisplayName, modelSupportsVision } from "@veloom/shared";
 import {
   ArrowUp,
   Check,
   ChevronDown,
   FileText,
+  FolderOpen,
   MessageSquareText,
   NotebookPen,
   Paperclip,
   X,
 } from "lucide-react";
-import { type MutableRefObject, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type MutableRefObject, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { formatIpcError } from "../app/ErrorMessages.js";
 import type { AgentController } from "../app/UseProactiveAgent.js";
 import type { LiteView } from "@veloom/shared/LoomLite";
 import type { VeloAttachment, useVeloDrafts } from "../app/UseVeloDrafts.js";
 import { useVeloomClient } from "../services/VeloomClient.js";
-import { computeNextQuickBarExpanded } from "./ComposerHelpers.js";
+import { computeNextQuickBarExpanded, detectAtTrigger, detectSlashTrigger } from "./ComposerHelpers.js";
 import { FileMenuButton } from "./FileActionMenu.js";
 import { pushFloatingToast } from "./FloatingToast.js";
 import type { VeloProps } from "./ProactiveAgentView.js";
 import { SpeechInlineOverlays, SpeechMicButton, SpeechVoiceCapsule } from "./SpeechVoiceBar.js";
 import { useSpeechRecorder } from "./UseSpeechRecorder.js";
 import styles from "./VeloComposer.module.css";
+import { VeloComposerMenu, type VeloComposerMenuItem } from "./VeloComposerMenu.js";
 import { useVeloModel } from "./VeloModelChoice.js";
 
 type Drafts = ReturnType<typeof useVeloDrafts> &
@@ -37,6 +39,9 @@ type ComposerProps = Pick<VeloProps, "enterKeyMode" | "defaultDomain" | "project
   enabled: boolean;
   readsRecords?: boolean;
   models?: LiteView["models"];
+  defaultModelId?: string | null;
+  skills?: Array<{ name: string; description: string }>;
+  listProjectFiles?: () => Promise<Array<{ name: string; relativePath: string }>>;
   unavailable?: boolean;
   onSpeechActiveChange?: (active: boolean) => void;
   cancelSpeechRef?: MutableRefObject<(() => void) | null>;
@@ -100,6 +105,9 @@ export function VeloComposer({
   enabled,
   readsRecords,
   models,
+  defaultModelId,
+  skills: propSkills,
+  listProjectFiles,
   unavailable,
   defaultDomain,
   enterKeyMode,
@@ -111,13 +119,21 @@ export function VeloComposer({
 }: ComposerProps) {
   const veloName = getVeloDisplayName(veloAppearance);
   const { brief, card, work } = agent;
-  const { quickInbox } = useVeloomClient();
+  const client = useVeloomClient();
+  const { quickInbox } = client;
   const area = useRef<HTMLTextAreaElement>(null);
   const { saving, setSaving, locked } = agent;
   const [reading, setReading] = useState(0);
   const [submittingChatKey, setSubmittingChatKey] = useState<string | null>(null);
   const [expanded, setExpanded] = useState(false);
   const [dragActive, setDragActive] = useState(false);
+  const [caretPos, setCaretPos] = useState(0);
+  const [menuDismissed, setMenuDismissed] = useState(false);
+  const [menuIndex, setMenuIndex] = useState(0);
+  const [projectFiles, setProjectFiles] = useState<Array<{ name: string; relativePath: string }>>([]);
+  const [loadedSkills, setLoadedSkills] = useState<Array<{ name: string; description: string }>>([]);
+  const filesLoadedForRef = useRef<string | null>(null);
+  const skillsLoadedForRef = useRef<string | null>(null);
   const collapsedWidthRef = useRef<number>(0);
   const measureCanvasRef = useRef<HTMLCanvasElement | null>(null);
 
@@ -167,6 +183,113 @@ export function VeloComposer({
   }, [cancelSpeechRef, speech]);
   const busy = pending || speech.active || reading > 0;
   const model = useVeloModel(models, busy, agent.setError, veloName);
+  const effectiveModelId = model.choice?.modelId || defaultModelId || null;
+  const atTrigger = useMemo(
+    () => (chat && !menuDismissed && project ? detectAtTrigger(input, caretPos) : null),
+    [chat, menuDismissed, project, input, caretPos]
+  );
+  const slashTrigger = useMemo(
+    () => (chat && !menuDismissed && !atTrigger ? detectSlashTrigger(input, caretPos) : null),
+    [chat, menuDismissed, atTrigger, input, caretPos]
+  );
+  useEffect(() => {
+    if (!atTrigger || !project) return;
+    if (filesLoadedForRef.current === project.path) return;
+    filesLoadedForRef.current = project.path;
+    let active = true;
+    const loader = listProjectFiles
+      ? listProjectFiles()
+      : client.files?.listProjectFiles?.(project.path, false)?.then((list) =>
+          list
+            .filter((entry) => !entry.isDirectory)
+            .slice(0, 160)
+            .map((entry) => ({ name: entry.name, relativePath: entry.relativePath }))
+        );
+    void Promise.resolve(loader)
+      .then((list) => {
+        if (active && Array.isArray(list)) setProjectFiles(list);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [atTrigger, project, listProjectFiles, client.files]);
+  useEffect(() => {
+    if (!slashTrigger) return;
+    if (propSkills) {
+      setLoadedSkills(propSkills);
+      return;
+    }
+    const keyScope = project?.path ?? "__global__";
+    if (skillsLoadedForRef.current === keyScope) return;
+    skillsLoadedForRef.current = keyScope;
+    let active = true;
+    void Promise.resolve(client.extensions?.listSkills?.(project?.path))
+      .then((list) => {
+        if (active && Array.isArray(list)) {
+          setLoadedSkills(list.map((s) => ({ name: s.name, description: s.description })));
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [slashTrigger, propSkills, project?.path, client.extensions]);
+  const menuKind: "file" | "skill" | null = atTrigger ? "file" : slashTrigger ? "skill" : null;
+  const menuItems = useMemo<VeloComposerMenuItem[]>(() => {
+    if (atTrigger) {
+      const q = atTrigger.query.trim().toLowerCase();
+      return projectFiles
+        .filter((f) => !q || f.name.toLowerCase().includes(q) || f.relativePath.toLowerCase().includes(q))
+        .slice(0, 8)
+        .map((f) => ({
+          id: `file:${f.relativePath}`,
+          kind: "file",
+          label: f.name,
+          subtitle: f.relativePath,
+          insertText: `@${f.relativePath} `,
+        }));
+    }
+    if (slashTrigger) {
+      const q = slashTrigger.query.trim().toLowerCase();
+      const source = propSkills ?? loadedSkills;
+      return source
+        .filter((s) => !q || s.name.toLowerCase().includes(q) || s.description.toLowerCase().includes(q))
+        .slice(0, 8)
+        .map((s) => ({
+          id: `skill:${s.name}`,
+          kind: "skill",
+          label: `/${s.name}`,
+          subtitle: s.description,
+          insertText: `/${s.name} `,
+        }));
+    }
+    return [];
+  }, [atTrigger, slashTrigger, projectFiles, propSkills, loadedSkills]);
+  useEffect(() => {
+    setMenuIndex(0);
+  }, [menuKind, atTrigger?.query, slashTrigger?.query]);
+  function applyMenuItem(item: VeloComposerMenuItem) {
+    let nextText = input;
+    let nextCaret = caretPos;
+    if (atTrigger) {
+      nextText = input.slice(0, atTrigger.start) + item.insertText + input.slice(caretPos);
+      nextCaret = atTrigger.start + item.insertText.length;
+    } else if (slashTrigger) {
+      nextText = item.insertText + input.slice(caretPos);
+      nextCaret = item.insertText.length;
+    }
+    setInput(nextText);
+    setCaretPos(nextCaret);
+    setMenuDismissed(true);
+    requestAnimationFrame(() => {
+      const el = area.current;
+      if (el) {
+        el.focus();
+        el.setSelectionRange(nextCaret, nextCaret);
+      }
+    });
+  }
   const blocked = busy || !(input.trim() || attachments.length);
   const hasLeading = enabled || (!chat && Boolean(agent.create));
   const lastSignal = useRef(0);
@@ -236,10 +359,20 @@ export function VeloComposer({
   }
   async function paste(event: React.ClipboardEvent) {
     if (busy || todo) return;
-    const files = Array.from(event.clipboardData.items)
-      .filter((item) => item.type.startsWith("image/"))
+    const allFiles = Array.from(event.clipboardData.items)
+      .filter((item) => item.type.startsWith("image/") || item.kind === "file")
       .map((item) => item.getAsFile())
       .filter((f): f is File => !!f);
+    const files = allFiles.filter((f) => f.type.startsWith("image/"));
+    const nonImages = allFiles.filter((f) => !f.type.startsWith("image/"));
+    if (nonImages.length && !files.length) {
+      const droppedPaths = quickInbox.getDroppedFilePaths(nonImages);
+      if (droppedPaths.length) {
+        event.preventDefault();
+        attachFiles(agent, droppedPaths, enabled, defaultDomain);
+        return;
+      }
+    }
     if (!files.length) return;
     event.preventDefault();
     if (record && (files.length + images.length > 6 || files.some((f) => f.size > 15 * 1024 * 1024))) {
@@ -249,6 +382,11 @@ export function VeloComposer({
     if (chat && files.some((f) => f.size > 15 * 1024 * 1024)) {
       agent.setError("单张图片不超过 15 MB。");
       return;
+    }
+    if (chat && effectiveModelId && !modelSupportsVision(effectiveModelId)) {
+      pushFloatingToast(`当前模型（${effectiveModelId}）不支持直接看图，建议切换多模态模型`, {
+        tone: "info",
+      });
     }
     if (record) agent.openRecord();
     setReading((n) => n + 1);
@@ -318,7 +456,7 @@ export function VeloComposer({
           requestId: crypto.randomUUID(),
           text: input.trim() || "请查看这些材料，概括主要内容。",
           ...(attachments.length ? { attachments } : {}),
-          ...(project && !focused ? { projectId: project.id } : {}),
+          ...(project ? { projectId: project.id } : {}),
           ...(agent.product ? { productId: agent.product.id, productRevision: agent.product.revision } : {}),
           ...model.choice,
           focusedCardId: card?.id,
@@ -378,6 +516,15 @@ export function VeloComposer({
           if (dragActive) setDragActive(false);
         }}
       >
+        {menuKind && menuItems.length > 0 && (
+          <VeloComposerMenu
+            kind={menuKind}
+            items={menuItems}
+            activeIndex={menuIndex}
+            onHover={setMenuIndex}
+            onSelect={applyMenuItem}
+          />
+        )}
         {chat && brief && (
           <div className={styles.context}>
             <span>一起安排这 {brief.cardIds.length} 项</span>
@@ -529,11 +676,37 @@ export function VeloComposer({
             value={chat && submittingChat ? "" : input}
             readOnly={pending || speech.active}
             onPaste={paste}
+            onSelect={(e) => setCaretPos(e.currentTarget.selectionStart ?? e.currentTarget.value.length)}
             onChange={(e) => {
               if (!enabled && record && !draft.source) agent.setMode("record");
+              setMenuDismissed(false);
+              setCaretPos(e.target.selectionStart ?? e.target.value.length);
               setInput(e.target.value);
             }}
             onKeyDown={(e) => {
+              if (menuKind && menuItems.length > 0) {
+                if (e.key === "ArrowDown") {
+                  e.preventDefault();
+                  setMenuIndex((idx) => (idx + 1) % menuItems.length);
+                  return;
+                }
+                if (e.key === "ArrowUp") {
+                  e.preventDefault();
+                  setMenuIndex((idx) => (idx - 1 + menuItems.length) % menuItems.length);
+                  return;
+                }
+                if ((e.key === "Enter" || e.key === "Tab") && !e.nativeEvent.isComposing) {
+                  e.preventDefault();
+                  const chosen = menuItems[menuIndex];
+                  if (chosen) applyMenuItem(chosen);
+                  return;
+                }
+                if (e.key === "Escape") {
+                  e.preventDefault();
+                  setMenuDismissed(true);
+                  return;
+                }
+              }
               if (
                 e.key === "Enter" &&
                 !e.nativeEvent.isComposing &&
@@ -608,6 +781,12 @@ export function VeloComposer({
           </div>
         </div>
       </div>
+      {chat && project && (
+        <div className={styles.workspaceHint} title={project.path}>
+          <FolderOpen size={11} />
+          <span>工作区 · {project.name}</span>
+        </div>
+      )}
     </footer>
   );
 }

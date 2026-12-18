@@ -30,6 +30,9 @@ export interface PersistedMcpFile {
       oauthCallbackPort?: number;
       env?: Record<string, string>;
       enabled?: boolean;
+      connectTimeoutMs?: number;
+      toolTimeoutMs?: number;
+      sessionScopedLazy?: boolean;
     }
   >;
 }

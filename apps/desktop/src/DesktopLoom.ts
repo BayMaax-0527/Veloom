@@ -246,6 +246,9 @@ export class DesktopLoom implements LoomCoreBridge, SnapshotPort {
   popupState() {
     return this.assistant?.state(true) ?? {};
   }
+  isPopupVeloSession(sessionId: string) {
+    return this.assistant?.isPopupSession(sessionId) ?? false;
+  }
   get veloUnavailable() {
     return this.modelUnavailable;
   }

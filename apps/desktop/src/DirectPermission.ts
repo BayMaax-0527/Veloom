@@ -4,13 +4,20 @@ import type { ToolPermission } from "./ExternalToolPermissions.js";
 import { sendAppNavigate } from "./MainWindow.js";
 import { type MainRuntime, sendEvent, showDesktopNotification } from "./MainRuntime.js";
 import { evaluateShellCommandPolicy, isProtectedSensitiveFile } from "./SecurityRules.js";
+
+function isVeloSessionId(sessionId?: string | null): boolean {
+  return Boolean(sessionId && (sessionId.startsWith("velo:") || sessionId.startsWith("velo-scope:")));
+}
 export async function requestDirectPermission(
   rt: MainRuntime,
   sessionId: string,
   params: ToolPermission,
-  connectorSignal?: AbortSignal
+  connectorSignal?: AbortSignal,
+  approvalCacheKey?: string
 ): Promise<boolean> {
   const policy = await rt.configStore.getPermissionPolicy();
+  const cacheKey = approvalCacheKey ?? sessionId;
+  const isVelo = isVeloSessionId(sessionId);
   if (rt.activeTurns.get(sessionId)?.signal.aborted || connectorSignal?.aborted) return false;
   const isMcpCall = params.permKey.startsWith('["mcp",');
   if (isMcpCall) {
@@ -25,7 +32,7 @@ export async function requestDirectPermission(
       return true;
     }
     if (
-      !sessionId.startsWith("velo:") &&
+      !isVelo &&
       !params.onceOnly &&
       params.kind === "edit" &&
       params.permKey.startsWith("edit::") &&
@@ -42,10 +49,10 @@ export async function requestDirectPermission(
         : params.title;
       const verdict = evaluateShellCommandPolicy(cmd, policy);
       if (verdict.decision === "deny") return false;
-      if (verdict.decision === "allow" && !sessionId.startsWith("velo:")) return true;
+      if (verdict.decision === "allow" && !isVelo) return true;
     }
   }
-  const approvedSet = rt.apiSessionApprovedPermissions.get(sessionId) ?? new Set<string>();
+  const approvedSet = rt.apiSessionApprovedPermissions.get(cacheKey) ?? new Set<string>();
   const skipRemember = isMcpCall && !params.isReadOnly && policy.requireConfirmForExternalWrites !== false;
   if (
     !params.onceOnly &&
@@ -80,7 +87,7 @@ export async function requestDirectPermission(
   });
   sendEvent(rt, { type: "permission_request", sessionId, request: payload });
   if (
-    !sessionId.startsWith("velo:") &&
+    !isVelo &&
     rt.cachedPreferences.notifications.permissionNeededInBackground &&
     (!rt.mainWindow || rt.mainWindow.isDestroyed() || !rt.mainWindow.isFocused())
   ) {
@@ -113,7 +120,7 @@ export async function requestDirectPermission(
   if (chosen === "allow_once" || (!params.onceOnly && chosen === "allow_always")) {
     if (chosen === "allow_always") {
       approvedSet.add(params.permKey);
-      rt.apiSessionApprovedPermissions.set(sessionId, approvedSet);
+      rt.apiSessionApprovedPermissions.set(cacheKey, approvedSet);
     }
     sendEvent(rt, {
       type: "turn_stage",

@@ -197,6 +197,10 @@ function parsePluginMcpServers(
           : undefined,
       enabled: entry.enabled !== false,
       source: "plugin",
+      ...(typeof entry.connectTimeoutMs === "number" ? { connectTimeoutMs: entry.connectTimeoutMs } : {}),
+      ...(typeof entry.toolTimeoutMs === "number" ? { toolTimeoutMs: entry.toolTimeoutMs } : {}),
+      ...(entry.sessionScopedLazy ? { sessionScopedLazy: true } : {}),
+      ...(Array.isArray(entry.lazyToolDefs) ? { lazyToolDefs: entry.lazyToolDefs } : {}),
     });
   }
   return [...servers.values()];

@@ -9,6 +9,7 @@ export const desktopEntries = [
   "dist/desktop/CoreWorker.cjs",
   "dist/desktop/CoreOfficeWorker.js",
   "dist/desktop/speech-worker.cjs",
+  "dist/desktop/cua-proxy.js",
   "dist/workspace-mcp/server.js",
   "dist/workspace-mcp/relay.js",
 ];
@@ -118,7 +119,7 @@ const dynamicEntries = [
 export const bundledPlugins = [
   "connectors/calendar/plugin.json",
   "connectors/mail/plugin.json",
-  ...["dingtalk", "feishu", "libreoffice", "volcengine", "wecom"].flatMap((id) => [
+  ...["computeruse", "dingtalk", "feishu", "libreoffice", "volcengine", "wecom"].flatMap((id) => [
     "templates/" + id + "/plugin.json",
     "templates/" + id + "/skills/" + (id === "dingtalk" ? "dingtalk-distill" : id + "-cli") + "/SKILL.md",
   ]),

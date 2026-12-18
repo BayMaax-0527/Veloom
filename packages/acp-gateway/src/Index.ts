@@ -85,7 +85,13 @@ export {
   deduplicateProvidersByRealpath,
   probeOpenCodeAuthStatus,
 } from "./CliExecutableDiscovery.js";
-export { ExternalMcpBridge } from "./McpBridge.js";
+export {
+  ExternalMcpBridge,
+  buildExposedMcpToolName,
+  inferMcpToolKind,
+  isCuaToolName,
+  normalizeMcpInputSchema,
+} from "./McpBridge.js";
 export {
   buildCliEnv,
   detectProviders,

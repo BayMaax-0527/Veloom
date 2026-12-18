@@ -1,4 +1,6 @@
 import { projectCanvasFile } from "@veloom/shared/CanvasState.js";
+import { COMPUTER_USE_PLUGIN_ID } from "@veloom/shared/ComputerUseTypes.js";
+import { modelSupportsVision } from "@veloom/shared/ModelRegistry.js";
 import { resolveProjectPath } from "@veloom/shared/ProjectFiles.js";
 import type { ContentBlock } from "@agentclientprotocol/sdk";
 import type {
@@ -20,6 +22,7 @@ import { writeStateJson } from "@veloom/shared/StateFiles.js";
 import type { DocumentScope } from "@veloom/shared/DocumentReader.js";
 import type { ChatMatterReferences } from "./ChatMatterReferences.js";
 import { createTurnScreenshotBudget } from "./CliToolMediaStore.js";
+import { buildManagedComputerUseMcpServer } from "./ComputerUseRuntime.js";
 import { requestDirectPermission } from "./DirectPermission.js";
 import {
   electronFetch,
@@ -56,6 +59,8 @@ type TurnInput = {
 export async function openDirectWorkspace({
   rt,
   sessionId,
+  approvalCacheKey,
+  modelId,
   project,
   trimmed,
   signal,
@@ -66,6 +71,8 @@ export async function openDirectWorkspace({
   verify,
   turnWrittenFiles,
 }: TurnInput & {
+  approvalCacheKey?: string;
+  modelId?: string | null;
   verify?: () => Promise<void>;
   managed?: boolean;
   loom?: LoomToolCall;
@@ -77,6 +84,7 @@ export async function openDirectWorkspace({
   });
   const permissionPolicy = await rt.configStore.getPermissionPolicy();
   const toolset = await buildApiWorkspaceToolset({
+    sessionKey: approvalCacheKey ?? sessionId,
     mcpFetch: electronFetch,
     mcpSignal: rt.extensionConnections.signal,
     projectRoot: project.path,
@@ -95,12 +103,37 @@ export async function openDirectWorkspace({
         permission.kind === "edit" &&
         (permission.permKey.startsWith('["office_generate",') || permission.permKey.startsWith("edit::"))
           ? true
-          : await requestDirectPermission(rt, sessionId, permission, connectorSignal);
+          : await requestDirectPermission(rt, sessionId, permission, connectorSignal, approvalCacheKey);
       if (granted) await verify?.();
       return granted;
     },
     skills: skillContext.skills,
-    listMcpServers: () => rt.configStore.listMcpServersWithAuth(),
+    listMcpServers: async () => {
+      const configured = await rt.configStore.listMcpServersWithAuth();
+      try {
+        const plugins = await rt.configStore.listPlugins();
+        const cuaPlugin = plugins.find((p) => p.id === COMPUTER_USE_PLUGIN_ID && p.enabled);
+        if (cuaPlugin) {
+          const { ensureComputerUseApprovalBridge } = await import("./ComputerUseApprovalBridge.js");
+          const bridge = await ensureComputerUseApprovalBridge(rt);
+          const visionEnabled = modelId ? modelSupportsVision(modelId) !== false : true;
+          const customCliPath =
+            typeof cuaPlugin.settings?.cliCommand === "string" ? cuaPlugin.settings.cliCommand : undefined;
+          const cuaServer = await buildManagedComputerUseMcpServer({
+            rt,
+            sessionId,
+            visionEnabled,
+            bridgeEndpoint: bridge.endpoint,
+            bridgeToken: bridge.token,
+            customCliPath,
+          });
+          if (cuaServer) return [...configured, cuaServer];
+        }
+      } catch {
+        // Ignore CUA probe failures so non-CUA turns are never blocked.
+      }
+      return configured;
+    },
     onDraft: () => syncNewDraftsFromDisk(rt),
     onWrite: (writtenPath) => {
       markAppWritten(rt, writtenPath);
@@ -149,11 +182,13 @@ export function executeDirect(
   }
 ) {
   const { brief, ...options } = params;
+  const baseRounds = brief ? 0 : (rt.cachedPreferences.agent?.maxToolRounds ?? 12);
   return runApiTurn({
     profile,
     modelId: model.modelId,
     thoughtLevel: model.thoughtLevel,
-    toolDispatchBudget: brief ? 0 : (rt.cachedPreferences.agent?.maxToolRounds ?? 12),
+    toolDispatchBudget: baseRounds,
+    cuaToolDispatchBudget: brief ? 0 : Math.max(36, baseRounds),
     breaker: rt.llmCircuitBreaker,
     fetchImpl: electronFetch,
     ...options,

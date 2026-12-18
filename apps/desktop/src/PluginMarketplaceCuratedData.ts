@@ -1,4 +1,6 @@
 import type { MarketplacePluginItem } from "../../../packages/shared/src/Types.js";
+import { COMPUTER_USE_PLUGIN_ID } from "../../../packages/shared/src/ComputerUseTypes.js";
+import { DSH_OFFICIAL_DOWNLOAD_URL } from "./ComputerUseRuntime.js";
 import {
   getLibreOfficeInstallPreview,
   LIBREOFFICE_DOWNLOAD_URL,
@@ -800,5 +802,35 @@ export const CURATED_OPEN_MCP_CATALOG: ReadonlyArray<CuratedPluginSeed> = [
     featured: true,
     benchmarkAligned: true,
     curatedScoreFloor: 375,
+  },
+  {
+    id: "cli:computer-use",
+    name: "computer-use",
+    displayName: "桌面自动操控 · Computer Use",
+    shortDescription: "无障碍树优先的本地桌面应用自动操控插件，内建逐应用审批、防自我审批与全局急停",
+    longDescription:
+      "通过独立子进程对接本机官方 DeepSeek Harness（dsh --profile cua-mcp，≥ 0.3.0-rc.3；遵循 AGPL-3.0 协议，Veloom 不内嵌或分发第三方闭源 Helper），为所有具备视觉能力的直连模型与缺失原生 CUA 的 CLI 引擎提供无障碍树优先、单窗口截图兜底的桌面应用操控能力，并内建协议层逐应用审批、高敏应用护栏、⌘⇧Esc 全局急停与原生 CUA 自动退让。",
+    developer: "Veloom 安全插件 · 可插拔后端",
+    category: "开发与代码",
+    engineScope: "all",
+    capabilities: ["cli", "mcp", "skill"],
+    capabilityLabels: ["桌面操控", "协议层审批", "全局急停"],
+    brandColor: "#2563EB",
+    homepageUrl: DSH_OFFICIAL_DOWNLOAD_URL,
+    defaultPrompts: [
+      "查看当前打开的桌面应用窗口，先读取无障碍树再帮我核对表单内容",
+      "帮我在本机已打开的客户端里找到今天的日程并汇总",
+    ],
+    installSpec: {
+      kind: "cli_connector",
+      pluginId: COMPUTER_USE_PLUGIN_ID,
+      templateName: "computeruse",
+      command: "dsh",
+      versionArgs: ["--version"],
+      installCommandPreview: "安装官方 DeepSeek Harness（≥ 0.3.0-rc.3）后点击重新检测",
+    },
+    featured: true,
+    benchmarkAligned: true,
+    curatedScoreFloor: 365,
   },
 ];

@@ -74,7 +74,17 @@ export class LiteAssistant {
   private readonly runs: VeloRuns;
   private models: ReturnType<typeof foregroundModels> = [];
   state(popup = false) {
-    return { models: this.models, executions: this.runs.list(popup) };
+    const prompts = popup ? this.runs.pendingPrompts(true) : undefined;
+    return {
+      models: this.models,
+      executions: this.runs.list(popup),
+      ...(prompts
+        ? { pendingPermissions: prompts.permissions, pendingElicitations: prompts.elicitations }
+        : {}),
+    };
+  }
+  isPopupSession(sessionId: string): boolean {
+    return this.runs.isPopupSession(sessionId);
   }
   private readonly settings: VeloSettings;
   progress?: CoreProgress;

@@ -33,3 +33,4 @@ export * from "./LlmResilience.js";
 export * from "./IpcContract.js";
 export * from "./I18n.js";
 export * from "./PluginTokenGuides.js";
+export * from "./ComputerUseTypes.js";

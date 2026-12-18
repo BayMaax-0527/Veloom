@@ -18,6 +18,7 @@ import type {
   ScheduledTaskRecord,
 } from "../../../packages/shared/src/Types.js";
 import { detectDesktopAcpProviders } from "./MainIpcCliAgents.js";
+import { detectNativeCuaFromHandshake, recordNativeCuaSignal } from "./NativeCuaDetector.js";
 import {
   emptyProviderConfig,
   engineSpawnEnv,
@@ -180,7 +181,7 @@ export async function probeProviderConfig(
       },
     });
     try {
-      await probeClient.connect();
+      const initialized = await probeClient.connect();
       const created = await probeClient.createSession({ cwd, mcpServers: [], timeoutMs: 20_000 });
       if (!receivedCommands) {
         let timer: NodeJS.Timeout | undefined;
@@ -192,6 +193,19 @@ export async function probeProviderConfig(
         ]);
         clearTimeout(timer);
       }
+      const nativeCua = detectNativeCuaFromHandshake({
+        agentCapabilities: initialized.agentCapabilities,
+        configOptions: created.configOptions,
+        modes: created.modes,
+        commands: capturedCommands,
+      });
+      await recordNativeCuaSignal({
+        dataDir: rt.dataDir,
+        providerId,
+        cliPath: provider.cliPath,
+        hasNativeCua: nativeCua.detected,
+        source: nativeCua.source ?? "handshake",
+      });
       const state: ProviderConfigState = {
         ...extractProviderConfigState(providerId, created.configOptions, created.modes),
         commands: capturedCommands,

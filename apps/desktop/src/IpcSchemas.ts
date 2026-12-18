@@ -356,6 +356,9 @@ const mcpServerUpsertSchema = z.looseObject({
   headers: z.record(z.string(), z.string()).optional(),
   oauthClientId: z.string().max(512).optional(),
   oauthClientSecret: z.string().max(2048).optional(),
+  connectTimeoutMs: z.number().int().min(1000).max(600_000).optional(),
+  toolTimeoutMs: z.number().int().min(1000).max(600_000).optional(),
+  sessionScopedLazy: z.boolean().optional(),
   oauthScopes: z.string().max(2048).optional(),
   oauthCallbackPort: z.number().int().min(1024).max(65535).nullish(),
   env: z.record(z.string(), z.string()).optional(),
@@ -810,6 +813,26 @@ export const DEFAULT_IPC_ARGS_SCHEMAS: Readonly<Record<string, z.ZodType>> = {
       })
       .optional(),
   ]),
+  "veloom:velo:respondPermission": z.tuple([boundedId, z.string().nullable(), boundedId.optional()]),
+  "veloom:velo:respondElicitation": z.tuple([
+    boundedId,
+    z.looseObject({
+      action: z.enum(["accept", "decline", "cancel"]),
+      content: z.record(z.string(), z.unknown()).optional(),
+    }),
+    boundedId.optional(),
+  ]),
+  "veloom:velo:listProjectFiles": emptyTuple,
+  "veloom:cua:getStatus": emptyTuple,
+  "veloom:cua:openPermissionSettings": z.tuple([z.enum(["accessibility", "screen"])]),
+  "veloom:cua:revealHelper": emptyTuple,
+  "veloom:cua:setRoutePolicy": z.tuple([z.enum(["auto", "direct_only", "force_inject"])]),
+  "veloom:cua:setAppRule": z.tuple([
+    z.string().trim().min(1).max(256),
+    z.enum(["always_allow", "always_deny"]),
+  ]),
+  "veloom:cua:removeAppRule": z.tuple([z.string().trim().min(1).max(256)]),
+  "veloom:cua:emergencyStop": emptyTuple,
   "veloom:quickInbox:pickFiles": emptyTuple,
   "veloom:sessions:exportDocx": z.tuple([
     z.looseObject({
