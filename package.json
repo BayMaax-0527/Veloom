@@ -4,7 +4,7 @@
   "private": true,
   "license": "AGPL-3.0-only",
   "author": "BayMaax-0527",
-  "description": "Local-first desktop Agent workspace with proactive Loomi assistant, powered by ACP, MCP & Agent Skills",
+  "description": "Open-source local-first desktop Agent workspace with proactive Loomi assistant, multi-engine ACP/API chat, and visual Computer Use",
   "homepage": "https://github.com/BayMaax-0527/Veloom#readme",
   "repository": {
     "type": "git",
