@@ -173,6 +173,7 @@ export interface MainRuntime {
   /** Set only while a valid independent service owns the single instance. */
   openInteractive?: () => Promise<void>;
   openBrief?: () => void;
+  onComputerUseTurnEnded?: (sessionId: string) => void;
   isQuitting: boolean;
   shutdown: Promise<void> | null;
   shutdownComplete: boolean;

@@ -342,3 +342,111 @@ test("Computer Use skill and lazy tool schema enforce background-first execution
   assert.match(runTool.description ?? "", /background by default/i);
   assert.match(runTool.description ?? "", /app\.activate\(\)/);
 });
+
+test("ComputerUseKillSwitch and MonitorHub hold steady across multi-step turns, preserve open popovers, and support idle grace", async () => {
+  const fakeRuntime = {
+    dataDir: tmpdir(),
+    mainWindow: {
+      isDestroyed: () => false,
+      isFocused: () => true,
+      on: () => {},
+      webContents: { isDestroyed: () => false, send: () => {} },
+    },
+    configStore: { listPlugins: async () => [] },
+  } as unknown as MainRuntime;
+
+  const ks = new ComputerUseKillSwitch({ idleGraceMs: 40, doneHoldMs: 35 });
+  const hub = new ComputerUseMonitorHub(fakeRuntime, ks, async () => {}, { idleGraceMs: 40 });
+
+  try {
+    let killedCount = 0;
+    const turnOpts = { turnBound: true, turnSessionIds: ["pool-1", "turn-1"] };
+
+    // Step 1 starts and completes rapidly within the same active turn
+    ks.startActivity(
+      "pool-1",
+      "读取窗口结构",
+      () => {
+        killedCount += 1;
+      },
+      turnOpts
+    );
+    hub.onRunActivity("turn-1", "start", "读取窗口结构", turnOpts);
+    const firstRunId = hub.getSnapshot().runId;
+
+    ks.endActivity("pool-1");
+    hub.onRunActivity("turn-1", "end");
+
+    // Between rapid steps, top bar & kill-switch stay armed and PiP stays running without flashing done
+    assert.equal(ks.isActive(), true);
+    assert.equal(ks.isBarVisibleIntended(), true);
+    assert.equal(hub.getSnapshot().phase, "running");
+
+    // Step 2 starts inside the same turn without bumping runId
+    ks.startActivity(
+      "pool-1",
+      "点击导出按钮",
+      () => {
+        killedCount += 1;
+      },
+      turnOpts
+    );
+    hub.onRunActivity("turn-1", "start", "点击导出按钮", turnOpts);
+    assert.equal(hub.getSnapshot().runId, firstRunId);
+    ks.endActivity("pool-1");
+    hub.onRunActivity("turn-1", "end");
+
+    // Open popover before turn ends: bar must NOT snap shut under the user's cursor
+    ks.setPopoverOpenState(true);
+    ks.onTurnEnded("turn-1");
+    hub.onTurnEnded("turn-1");
+    assert.equal(ks.isActive(), false);
+    assert.equal(hub.getSnapshot().phase, "done");
+    assert.equal(ks.isBarVisibleIntended(), true);
+
+    await new Promise((r) => setTimeout(r, 55));
+    // Still open because user has the grant popover expanded
+    assert.equal(ks.isBarVisibleIntended(), true);
+    ks.setPopoverOpenState(false);
+    assert.equal(ks.isBarVisibleIntended(), false);
+    assert.equal(ks.getBarState().phase, "idle");
+
+    // Emergency stop during the inter-step thinking gap must still abort the turn immediately
+    ks.startActivity(
+      "pool-2",
+      "输入表单",
+      () => {
+        killedCount += 1;
+      },
+      { turnBound: true, turnSessionIds: ["pool-2", "turn-2"] }
+    );
+    hub.onRunActivity("turn-2", "start", "输入表单", {
+      turnBound: true,
+      turnSessionIds: ["pool-2", "turn-2"],
+    });
+    ks.endActivity("pool-2");
+    hub.onRunActivity("turn-2", "end");
+    const aborted = await ks.trigger("hotkey");
+    assert.equal(aborted, 1);
+    assert.equal(killedCount, 1);
+    assert.equal(ks.isBarVisibleIntended(), false);
+    assert.equal(ks.getBarState().phase, "stopped");
+
+    // Non-turn-bound fallback holds steady during idleGraceMs and hides after inactivity
+    ks.startActivity("detached-1", "外部 CLI 操作", () => {});
+    hub.onRunActivity("detached-1", "start", "外部 CLI 操作");
+    ks.endActivity("detached-1");
+    hub.onRunActivity("detached-1", "end");
+    assert.equal(ks.isActive(), true);
+    assert.equal(ks.isBarVisibleIntended(), true);
+    assert.equal(hub.getSnapshot().phase, "running");
+
+    await new Promise((r) => setTimeout(r, 65));
+    assert.equal(ks.isActive(), false);
+    assert.equal(ks.isBarVisibleIntended(), false);
+    assert.equal(hub.getSnapshot().phase, "done");
+  } finally {
+    hub.dispose();
+    ks.dispose();
+  }
+});

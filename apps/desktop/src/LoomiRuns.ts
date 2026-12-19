@@ -1,9 +1,9 @@
 import { randomUUID } from "node:crypto";
+import type { ApiMaterialProgress } from "@veloom/acp-gateway";
 import { check, key } from "@veloom/context-loom/core/Contracts";
 import type { LoomLiteDb } from "@veloom/context-loom/lite/LoomLiteDb";
 import { insertTurn } from "@veloom/context-loom/lite/LoomWork";
-import type { ApiMaterialProgress } from "@veloom/acp-gateway";
-import type { LiteDomain, LiteExecution, LiteRequest, LiteArtifactView } from "@veloom/shared/LoomLite.js";
+import type { LiteArtifactView, LiteDomain, LiteExecution, LiteRequest } from "@veloom/shared/LoomLite.js";
 import type {
   ElicitationRequestPayload,
   PermissionRequestPayload,
@@ -253,6 +253,7 @@ export class LoomiRuns {
           if (rt.activeTurns.get(loomSessionKey) === controller) {
             rt.activeTurns.delete(loomSessionKey);
           }
+          rt.onComputerUseTurnEnded?.(loomSessionKey);
           if (rt.loomiStreams?.get(loomSessionKey) === auth) {
             rt.loomiStreams.delete(loomSessionKey);
           }
@@ -380,6 +381,7 @@ export class LoomiRuns {
           await closeLiveSession(rt, sessionId).catch(() => {});
           rt.apiSessionApprovedPermissions.delete(sessionId);
           rt.activeTurns.delete(sessionId);
+          rt.onComputerUseTurnEnded?.(sessionId);
           rt.loomiStreams?.delete(sessionId);
         }
         this.active.delete(id);
