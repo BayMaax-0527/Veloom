@@ -1,8 +1,8 @@
-import { shell } from "electron";
+import { clipboard, shell } from "electron";
 import { z } from "zod";
 import type { ComputerUseStatusSnapshot } from "@veloom/shared/ComputerUseTypes.js";
 import { ensureComputerUseApprovalBridge, getComputerUseKillSwitch } from "./ComputerUseApprovalBridge.js";
-import { launchDshNativeMacPermissionGuide } from "./ComputerUseNativeMacHelper.js";
+import { closeDshNativeMacPermissionGuide } from "./ComputerUseNativeMacHelper.js";
 import {
   DSH_NPM_PACKAGE,
   getComputerUseStatus,
@@ -42,22 +42,23 @@ export function registerComputerUseIpc(rt: MainRuntime): void {
 
   handle(
     "veloom:cua:openPermissionSettings",
-    async (_e, kind: "accessibility" | "screen"): Promise<{ ok: boolean }> => {
+    async (_e, kind: "accessibility" | "screen"): Promise<{ ok: boolean; copiedPath?: string }> => {
       if (process.platform === "darwin") {
+        // Dismiss any previously opened upstream floating bar (incompatible with macOS 27's non-droppable list)
+        // and instead stage the real LaunchServices DSH Computer Use.app, copy its exact path to clipboard,
+        // and open the matching System Settings privacy pane cleanly.
+        closeDshNativeMacPermissionGuide();
         const status = await getComputerUseStatus(rt);
-        if (status.helperAppPath) {
-          const guided = await launchDshNativeMacPermissionGuide(status.helperAppPath, kind);
-          if (guided.ok) return { ok: true };
+        const copiedPath = status.helperAppPath ?? undefined;
+        if (copiedPath) {
+          clipboard.writeText(copiedPath);
         }
         const url =
           kind === "screen"
             ? "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"
             : "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility";
         await shell.openExternal(url).catch(() => {});
-        if (status.helperAppPath) {
-          shell.showItemInFolder(status.helperAppPath);
-        }
-        return { ok: true };
+        return { ok: true, copiedPath };
       }
       if (process.platform === "win32") {
         await shell.openExternal("ms-settings:privacy").catch(() => {});

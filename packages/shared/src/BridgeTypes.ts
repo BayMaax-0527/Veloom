@@ -650,7 +650,9 @@ export interface VeloomApi {
       status: import("./ComputerUseTypes.js").ComputerUseStatusSnapshot;
       error?: string;
     }>;
-    openPermissionSettings: (kind: "accessibility" | "screen") => Promise<{ ok: boolean }>;
+    openPermissionSettings: (
+      kind: "accessibility" | "screen"
+    ) => Promise<{ ok: boolean; copiedPath?: string }>;
     revealHelper: () => Promise<{ ok: boolean; path?: string }>;
     setRoutePolicy: (
       routePolicy: import("./ComputerUseTypes.js").ComputerUseRoutePolicy
