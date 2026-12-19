@@ -27,7 +27,8 @@ concurrency:
 
 jobs:
   verify-macos:
-    if: github.event_name != 'workflow_dispatch' || inputs.platform == 'all' || inputs.platform == 'macos'
+    # Full macOS verification runs locally; only run remote macOS runners when explicitly dispatched.
+    if: github.event_name == 'workflow_dispatch' && (inputs.platform == 'all' || inputs.platform == 'macos')
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
