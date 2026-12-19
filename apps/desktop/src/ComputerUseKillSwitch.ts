@@ -59,7 +59,7 @@ html,body{background:transparent;overflow:hidden;user-select:none}
 .stop:hover{background:#b91c1c}
 .sq{width:6px;height:6px;border-radius:1.5px;background:#fff;display:inline-block}
 .stop kbd{font-family:ui-monospace,Menlo,monospace;font-size:10px;opacity:.85;font-weight:500}
-.pop{display:none;width:280px;padding:10px;border-radius:14px;background:rgba(26,28,34,.96);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);border:1px solid rgba(255,255,255,.15);box-shadow:0 16px 36px rgba(0,0,0,.42);color:#f5f7fa;flex-direction:column;gap:6px}
+.pop{display:none;width:280px;padding:8px;border-radius:16px;background:rgba(26,28,34,.96);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);border:1px solid rgba(255,255,255,.15);box-shadow:0 16px 36px rgba(0,0,0,.42);color:#f5f7fa;flex-direction:column;gap:6px}
 .pop.open{display:flex}
 .pop-head{display:flex;justify-content:space-between;font-size:11px;color:rgba(255,255,255,.62);padding:0 4px 4px;border-bottom:1px solid rgba(255,255,255,.1)}
 .g-row{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:5px 6px;border-radius:8px;background:rgba(255,255,255,.06);font-size:12px}
