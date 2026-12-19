@@ -2,9 +2,11 @@
 
 @layer components {
   .card {
+    --vl-corner-shape: round;
     border: var(--vl-border-width) solid var(--vl-border-l2);
     background: var(--vl-surface);
     border-radius: var(--vl-radius-lg);
+    corner-shape: round;
     padding: var(--vl-space-3) var(--vl-space-4);
     box-shadow: var(--vl-float-shadow);
     display: flex;
@@ -26,6 +28,7 @@
     width: var(--vl-control-lg);
     height: var(--vl-control-lg);
     border-radius: var(--vl-radius-sm);
+    corner-shape: round;
     display: grid;
     place-items: center;
     flex: none;
@@ -63,6 +66,7 @@
     font-weight: var(--vl-weight-medium);
     padding: var(--vl-space-0-5) var(--vl-space-2);
     border-radius: var(--vl-radius-pill);
+    corner-shape: round;
     background: var(--vl-accent-soft);
     color: var(--vl-accent);
   }
@@ -86,7 +90,8 @@
     line-height: var(--vl-leading-snug);
     color: var(--vl-ink-2);
     padding: var(--vl-space-2) var(--vl-space-3);
-    border-radius: var(--vl-radius-md);
+    border-radius: var(--vl-radius-sm);
+    corner-shape: round;
     background: var(--vl-subtle);
     white-space: pre-wrap;
     word-break: break-word;
@@ -121,6 +126,7 @@
     height: var(--vl-control-md);
     padding: 0 var(--vl-space-3);
     border-radius: var(--vl-radius-pill);
+    corner-shape: round;
     cursor: pointer;
     transition:
       background-color var(--vl-duration-fast) var(--vl-ease),

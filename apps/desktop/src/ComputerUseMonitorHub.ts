@@ -1,7 +1,6 @@
 import { randomUUID } from "node:crypto";
 import {
   COMPUTER_USE_PLUGIN_ID,
-  type ComputerUseActionCategory,
   type ComputerUseKeyCue,
   type ComputerUseMonitorPhase,
   type ComputerUseMonitorSnapshot,
@@ -16,6 +15,16 @@ import {
 import { ComputerUseDesktopOverlay } from "./ComputerUseDesktopOverlay.js";
 import type { ComputerUseKillSwitch } from "./ComputerUseKillSwitch.js";
 import {
+  clamp01,
+  classifyCuaActionCategory,
+  compressBase64FrameToJpegDataUrl,
+  formatCuaMethodLabel,
+  formatKeyChordDisplay,
+  type ObserverFinishPayload,
+  type ObserverPreparePayload,
+  type ObserverSubmitPayload,
+} from "./ComputerUseMonitorHelpers.js";
+import {
   bringDshNativeMacWindowToFront,
   captureDshNativeMacWindowPreview,
   getDshNativeMacWindowInfo,
@@ -24,198 +33,32 @@ import { getComputerUseBackendAdapter, normalizeAppKey } from "./ComputerUseRunt
 import type { MainRuntime } from "./MainRuntime.js";
 import { sendTypedRendererEvent } from "./SecureIpcPush.js";
 
+export {
+  classifyCuaActionCategory,
+  formatCuaMethodLabel,
+  formatKeyChordDisplay,
+  type ObserverFinishPayload,
+  type ObserverPreparePayload,
+  type ObserverSubmitPayload,
+};
+
 const MAX_WINDOWS = 6;
 const MAX_STEPS = 24;
-const PREVIEW_MAX_LONG_EDGE = 960;
 const POLL_INTERVAL_MS = 650;
 const AUTO_CLEAR_DONE_MS = 16_000;
 const AUTO_CLEAR_STOPPED_MS = 7_000;
 const FOREGROUND_DONE_HIDE_MS = 2_500;
 
-export interface ObserverSubmitPayload {
-  opId?: string;
-  method: string;
-  target?: { appId?: string; appName?: string; windowId?: string };
-  useSystemInput?: boolean;
-  at?: number;
+export interface ComputerUseMonitorHubOptions {
+  /** Idle grace window for non-turn-bound CUA runs before transitioning running -> done. */
+  idleGraceMs?: number;
 }
 
-export interface ObserverFinishPayload {
-  opId?: string;
-  method: string;
-  target?: { appId?: string; appName?: string; windowId?: string };
-  windowId?: string;
-  at?: number;
-}
-
-export interface ObserverPreparePayload {
-  method: string;
-  windowId?: string;
-  input?:
-    | { type: "pointer"; x: number; y: number; gesture?: Record<string, unknown> }
-    | { type: "key"; key: string; modifiers?: string[]; direction?: "down" | "up" }
-    | { type: "text"; length: number };
-  at?: number;
-}
-
-export function classifyCuaActionCategory(method: string): ComputerUseActionCategory {
-  const m = method.trim();
-  if (
-    m === "click" ||
-    m === "mouseMove" ||
-    m === "drag" ||
-    m === "scroll" ||
-    m === "toggleMouse" ||
-    m === "invoke" ||
-    m === "performAction" ||
-    m === "selectText"
-  ) {
-    return "pointer";
-  }
-  if (m === "typeText" || m === "paste" || m === "pressKey" || m === "sendKeyEvent" || m === "setValue") {
-    return "keyboard";
-  }
-  if (m === "screenshot") return "screenshot";
-  return "window";
-}
-
-export function formatCuaMethodLabel(method: string, appName?: string): string {
-  const app = appName?.trim() || "";
-  switch (method) {
-    case "getApp":
-      return app ? `连接应用 · ${app}` : "连接目标应用";
-    case "launchApp":
-      return app ? `启动应用 · ${app}` : "启动目标应用";
-    case "activate":
-      return app ? `激活窗口 · ${app}` : "激活目标窗口";
-    case "show":
-      return app ? `恢复窗口 · ${app}` : "恢复目标窗口";
-    case "listWindows":
-      return app ? `获取窗口列表 · ${app}` : "获取窗口列表";
-    case "getState":
-      return app ? `读取界面结构 · ${app}` : "读取界面结构";
-    case "screenshot":
-      return app ? `截取窗口画面 · ${app}` : "截取窗口画面";
-    case "click":
-      return "点击目标位置";
-    case "mouseMove":
-      return "移动光标";
-    case "drag":
-      return "拖拽目标元素";
-    case "scroll":
-      return "滚动窗口内容";
-    case "invoke":
-    case "performAction":
-      return "触发控件操作";
-    case "setValue":
-      return "写入控件内容";
-    case "typeText":
-      return "输入文本";
-    case "paste":
-      return "粘贴内容";
-    case "pressKey":
-    case "sendKeyEvent":
-      return "发送快捷键";
-    case "selectText":
-      return "选中文本范围";
-    default:
-      return app ? `${method} · ${app}` : method;
-  }
-}
-
-export function formatKeyChordDisplay(key: string, modifiers?: readonly string[]): string {
-  const isMac = process.platform === "darwin";
-  const modMap: Record<string, string> = isMac
-    ? {
-        command: "⌘",
-        cmd: "⌘",
-        meta: "⌘",
-        control: "⌃",
-        ctrl: "⌃",
-        option: "⌥",
-        alt: "⌥",
-        shift: "⇧",
-        fn: "fn",
-      }
-    : {
-        command: "Win",
-        cmd: "Win",
-        meta: "Win",
-        control: "Ctrl",
-        ctrl: "Ctrl",
-        option: "Alt",
-        alt: "Alt",
-        shift: "Shift",
-        fn: "Fn",
-      };
-  const parts: string[] = [];
-  for (const mod of modifiers ?? []) {
-    const mapped = modMap[mod.toLowerCase()] ?? mod;
-    if (!parts.includes(mapped)) parts.push(mapped);
-  }
-  const cleanKey = key.trim();
-  if (cleanKey) {
-    parts.push(cleanKey.length === 1 ? cleanKey.toUpperCase() : cleanKey);
-  }
-  return parts.join(" + ") || "按键";
-}
-
-function clamp01(n: number): number {
-  if (!Number.isFinite(n)) return 0.5;
-  return Math.min(1, Math.max(0, n));
-}
-
-async function compressBase64FrameToJpegDataUrl(
-  base64Data: string,
-  fallbackMime: string
-): Promise<{
-  dataUrl: string;
-  width: number;
-  height: number;
-  sourceWidth: number;
-  sourceHeight: number;
-} | null> {
-  try {
-    const buf = Buffer.from(base64Data, "base64");
-    if (buf.length < 32) return null;
-    const { nativeImage } = await import("electron");
-    const img = nativeImage.createFromBuffer(buf);
-    if (img.isEmpty()) return null;
-    const size = img.getSize();
-    const longEdge = Math.max(size.width, size.height);
-    const resized =
-      longEdge > PREVIEW_MAX_LONG_EDGE
-        ? size.width >= size.height
-          ? img.resize({ width: PREVIEW_MAX_LONG_EDGE })
-          : img.resize({ height: PREVIEW_MAX_LONG_EDGE })
-        : img;
-    const outSize = resized.getSize();
-    const jpeg = resized.toJPEG(78);
-    if (jpeg.length > 0) {
-      return {
-        dataUrl: `data:image/jpeg;base64,${jpeg.toString("base64")}`,
-        width: outSize.width,
-        height: outSize.height,
-        sourceWidth: size.width,
-        sourceHeight: size.height,
-      };
-    }
-    return {
-      dataUrl: `data:${fallbackMime};base64,${base64Data}`,
-      width: size.width,
-      height: size.height,
-      sourceWidth: size.width,
-      sourceHeight: size.height,
-    };
-  } catch {
-    return {
-      dataUrl: `data:${fallbackMime};base64,${base64Data}`,
-      width: 0,
-      height: 0,
-      sourceWidth: 0,
-      sourceHeight: 0,
-    };
-  }
+export interface RunActivityOptions {
+  /** True when the CUA call belongs to an active Veloom conversation turn / Loomi run. */
+  turnBound?: boolean;
+  /** Session keys tracked in MainRuntime.activeTurns that should finalize this run on turn end. */
+  turnSessionIds?: readonly string[];
 }
 
 export class ComputerUseMonitorHub {
@@ -233,11 +76,14 @@ export class ComputerUseMonitorHub {
   private pendingAuth: ComputerUsePendingAuthSummary | null = null;
   private foregroundWindowId: string | null = null;
   private activeRunCount = 0;
+  private readonly turnBoundSessionIds = new Set<string>();
+  private readonly idleGraceMs: number;
   private inFlightScreenshots = 0;
   private capturingPreview = false;
   private cachedHelperAppPath: string | null = null;
   private pollTimer: ReturnType<typeof setInterval> | null = null;
   private postActionTimer: ReturnType<typeof setTimeout> | null = null;
+  private idleGraceTimer: ReturnType<typeof setTimeout> | null = null;
   private autoClearTimer: ReturnType<typeof setTimeout> | null = null;
   private foregroundDoneTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly desktopOverlay = new ComputerUseDesktopOverlay();
@@ -246,8 +92,10 @@ export class ComputerUseMonitorHub {
   constructor(
     private readonly rt: MainRuntime,
     private readonly killSwitch: ComputerUseKillSwitch,
-    private readonly onRevokeGrantCallback: (appKey: string) => Promise<void>
+    private readonly onRevokeGrantCallback: (appKey: string) => Promise<void>,
+    options?: ComputerUseMonitorHubOptions
   ) {
+    this.idleGraceMs = Math.max(0, options?.idleGraceMs ?? 0);
     this.killSwitch.setCallbacks({
       onFocusVeloom: () => this.returnToVeloom(),
       onRevokeGrant: (appKey) => this.revokeSessionGrant(appKey),
@@ -287,21 +135,38 @@ export class ComputerUseMonitorHub {
 
   dismissMonitor(): void {
     this.killSwitch.setInAppOverlayVisible(false);
-    if (this.activeRunCount > 0 || this.pendingAuth) return;
+    if (this.activeRunCount > 0 || this.pendingAuth || this.turnBoundSessionIds.size > 0) return;
     this.clearToIdle();
   }
 
-  onRunActivity(sessionId: string, state: "start" | "end", label?: string): void {
+  onRunActivity(
+    sessionId: string,
+    state: "start" | "end",
+    label?: string,
+    options?: RunActivityOptions
+  ): void {
     this.bindMainWindowFocusSync();
     if (state === "start") {
       this.cancelAutoClearTimers();
+      this.clearIdleGraceTimer();
       const startingFresh = this.phase === "idle" || this.phase === "stopped";
-      if (startingFresh || (this.sessionId && this.sessionId !== sessionId && this.activeRunCount === 0)) {
+      const switchingSession =
+        Boolean(this.sessionId) &&
+        this.sessionId !== sessionId &&
+        this.activeRunCount === 0 &&
+        !this.turnBoundSessionIds.has(sessionId);
+      if (startingFresh || switchingSession) {
         this.resetSessionState(sessionId);
         this.runId += 1;
       } else {
         this.sessionId = sessionId;
         if (this.phase === "done") this.runId += 1;
+      }
+      if (options?.turnBound) {
+        this.turnBoundSessionIds.add(sessionId);
+        for (const tid of options.turnSessionIds ?? []) {
+          if (tid) this.turnBoundSessionIds.add(tid);
+        }
       }
       this.activeRunCount += 1;
       if (!this.pendingAuth) this.phase = "running";
@@ -310,17 +175,38 @@ export class ComputerUseMonitorHub {
     } else {
       this.activeRunCount = Math.max(0, this.activeRunCount - 1);
       if (this.activeRunCount === 0 && this.phase === "running") {
-        this.phase = "done";
-        this.pointerCue = null;
-        this.stopPolling();
-        if (this.foregroundWindowId) {
-          this.syncDesktopOverlay();
-          this.scheduleForegroundDoneHide();
+        if (this.turnBoundSessionIds.size > 0) {
+          // Hold "running" across inter-step LLM thinking pauses inside the same turn
+          // so PiP phase, runId, and status dot stay steady without flashing done/running.
+          this.pointerCue = null;
+          this.stopPolling();
+          this.activeLabel = this.activeAppName ? `思考下一步 · ${this.activeAppName}` : "正在思考下一步…";
+        } else if (this.idleGraceMs > 0) {
+          this.pointerCue = null;
+          this.stopPolling();
+          this.activeLabel = this.activeAppName ? `思考下一步 · ${this.activeAppName}` : "正在思考下一步…";
+          this.scheduleIdleGrace();
+        } else {
+          this.finishRunToDone();
         }
-        this.scheduleAutoClear(AUTO_CLEAR_DONE_MS);
       }
     }
     this.broadcast();
+  }
+
+  onTurnEnded(sessionId: string): void {
+    const matchesTurn = this.turnBoundSessionIds.has(sessionId);
+    const matchesCurrent = this.sessionId === sessionId;
+    if (!matchesTurn && !matchesCurrent) return;
+    if (matchesTurn) {
+      this.turnBoundSessionIds.clear();
+    }
+    this.clearIdleGraceTimer();
+    this.activeRunCount = 0;
+    if (this.phase === "running") {
+      this.finishRunToDone();
+      this.broadcast();
+    }
   }
 
   onPendingAuth(sessionId: string, pending: ComputerUsePendingAuthSummary): void {
@@ -375,7 +261,8 @@ export class ComputerUseMonitorHub {
       });
     }
     if (this.phase === "pending_auth") {
-      this.phase = this.activeRunCount > 0 ? "running" : granted ? "done" : "idle";
+      const stillActive = this.activeRunCount > 0 || this.turnBoundSessionIds.size > 0;
+      this.phase = stillActive ? "running" : granted ? "done" : "idle";
       if (this.phase === "done") this.scheduleAutoClear(AUTO_CLEAR_DONE_MS);
     }
     if (sessionId) this.sessionId = sessionId;
@@ -604,6 +491,8 @@ export class ComputerUseMonitorHub {
   }
 
   onEmergencyStop(): void {
+    this.clearIdleGraceTimer();
+    this.turnBoundSessionIds.clear();
     this.activeRunCount = 0;
     this.inFlightScreenshots = 0;
     this.pendingAuth = null;
@@ -666,9 +555,41 @@ export class ComputerUseMonitorHub {
   }
 
   dispose(): void {
+    this.clearIdleGraceTimer();
     this.cancelAutoClearTimers();
     this.stopPolling();
     this.desktopOverlay.dispose();
+  }
+
+  private clearIdleGraceTimer(): void {
+    if (this.idleGraceTimer) {
+      clearTimeout(this.idleGraceTimer);
+      this.idleGraceTimer = null;
+    }
+  }
+
+  private scheduleIdleGrace(): void {
+    this.clearIdleGraceTimer();
+    this.idleGraceTimer = setTimeout(() => {
+      this.idleGraceTimer = null;
+      if (this.activeRunCount > 0 || this.turnBoundSessionIds.size > 0 || this.phase !== "running") return;
+      this.finishRunToDone();
+      this.broadcast();
+    }, this.idleGraceMs);
+    this.idleGraceTimer.unref?.();
+  }
+
+  private finishRunToDone(): void {
+    this.clearIdleGraceTimer();
+    this.phase = "done";
+    this.pointerCue = null;
+    this.activeLabel = this.activeAppName ? `已完成 · ${this.activeAppName}` : "桌面操控已完成";
+    this.stopPolling();
+    if (this.foregroundWindowId) {
+      this.syncDesktopOverlay();
+      this.scheduleForegroundDoneHide();
+    }
+    this.scheduleAutoClear(AUTO_CLEAR_DONE_MS);
   }
 
   private cancelAutoClearTimers(): void {
@@ -686,7 +607,7 @@ export class ComputerUseMonitorHub {
     if (this.foregroundDoneTimer) clearTimeout(this.foregroundDoneTimer);
     this.foregroundDoneTimer = setTimeout(() => {
       this.foregroundDoneTimer = null;
-      if (this.activeRunCount > 0 || this.pendingAuth) return;
+      if (this.activeRunCount > 0 || this.pendingAuth || this.turnBoundSessionIds.size > 0) return;
       this.foregroundWindowId = null;
       this.desktopOverlay.hideSoon(0);
       this.broadcast();
@@ -698,13 +619,15 @@ export class ComputerUseMonitorHub {
     if (this.autoClearTimer) clearTimeout(this.autoClearTimer);
     this.autoClearTimer = setTimeout(() => {
       this.autoClearTimer = null;
-      if (this.activeRunCount > 0 || this.pendingAuth) return;
+      if (this.activeRunCount > 0 || this.pendingAuth || this.turnBoundSessionIds.size > 0) return;
       this.clearToIdle();
     }, delayMs);
     this.autoClearTimer.unref?.();
   }
 
   private clearToIdle(): void {
+    this.clearIdleGraceTimer();
+    this.turnBoundSessionIds.clear();
     this.cancelAutoClearTimers();
     this.stopPolling();
     this.phase = "idle";
@@ -721,6 +644,8 @@ export class ComputerUseMonitorHub {
   }
 
   private resetSessionState(nextSessionId: string): void {
+    this.clearIdleGraceTimer();
+    this.turnBoundSessionIds.clear();
     this.sessionId = nextSessionId;
     this.windows.clear();
     this.steps = [];

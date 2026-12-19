@@ -1,27 +1,21 @@
-import { assertMindMapBranches } from "./DocumentPromptCompiler.js";
-import { assertProjectFileIdentities } from "./ProjectFileIdentity.js";
-import { apiPrompt, executeDirect, openDirectWorkspace, executeNative } from "./SharedTurn.js";
 import {
   extractApiProfileId,
   isApiProviderId,
   isContextOverflowError,
   markCliAuthNeedsLogin,
 } from "../../../packages/acp-gateway/src/Index.js";
-import { invalidateCoreAcpProviderCache } from "./CoreAcpCache.js";
-
 import {
   briefTurnIssue,
   hasBrief,
+  type MatterTurnTarget,
   matterAttachmentHandle,
   matterSelectionKey,
-  type MatterTurnTarget,
 } from "../../../packages/shared/src/MatterAttachment.js";
 import {
   applyStreamEventToBlocks,
   extractLegacySummaryFromBlocks,
   sanitizeBlocksForPersistence,
 } from "../../../packages/shared/src/Timeline.js";
-
 import type {
   MessageRecord,
   PromptAttachment,
@@ -29,10 +23,14 @@ import type {
   TimelineBlock,
 } from "../../../packages/shared/src/Types.js";
 import { bindDocumentScopes, buildApiChatHistory, restoreChatImageAttachments } from "./ChatImageHistory.js";
+import { bindMatterDestination, type MatterDestination, prepareChatMatters } from "./ChatMatterReferences.js";
 import { createChatMentionResolver } from "./ChatMentionReferences.js";
-import { bindMatterDestination, prepareChatMatters, type MatterDestination } from "./ChatMatterReferences.js";
+import { invalidateCoreAcpProviderCache } from "./CoreAcpCache.js";
 import type { MessageInput } from "./Database.js";
 import { CANCELLED_ASSISTANT_NOTICE_TITLE, FAILED_USER_TURN_BLOCK_ID } from "./DatabaseMessages.js";
+import { assertMindMapBranches } from "./DocumentPromptCompiler.js";
+import { assertProjectFileIdentities } from "./ProjectFileIdentity.js";
+import { apiPrompt, executeDirect, executeNative, openDirectWorkspace } from "./SharedTurn.js";
 
 function appendCancelledNoticeBlock(blocks: TimelineBlock[]): TimelineBlock[] {
   if (blocks.some((b) => b.type === "notice" && b.title === CANCELLED_ASSISTANT_NOTICE_TITLE)) {
@@ -49,6 +47,8 @@ function appendCancelledNoticeBlock(blocks: TimelineBlock[]): TimelineBlock[] {
     },
   ];
 }
+
+import { scopedTools } from "./LiteTools.js";
 import { ensureLiveSession } from "./MainAcpSession.js";
 import { buildPromptBlocks } from "./MainPromptBuilder.js";
 import {
@@ -63,13 +63,11 @@ import {
   showDesktopNotification,
   syncNewDraftsFromDisk,
 } from "./MainRuntime.js";
-import { assertApiProfileCredentialsAvailable } from "./PluginRuntimePrerequisites.js";
-
-import { runApiAutoSessionTitleTask } from "./SessionAutoTitle.js";
 import { sendAppNavigate } from "./MainWindow.js";
+import { assertApiProfileCredentialsAvailable } from "./PluginRuntimePrerequisites.js";
+import { runApiAutoSessionTitleTask } from "./SessionAutoTitle.js";
 import { compactSessionHistory } from "./SettingsSystemIpc.js";
 import { apiTurnEvents } from "./TurnEvents.js";
-import { scopedTools } from "./LiteTools.js";
 import type { buildApiWorkspaceToolset } from "./WorkspaceTools.js";
 
 export interface RetryTurn {
@@ -138,6 +136,7 @@ export async function executeChatTurn(
       if (!succeeded || forceCloseLiveSession) await closeLiveSession(rt, sessionId);
     } finally {
       rt.activeTurns.delete(sessionId);
+      rt.onComputerUseTurnEnded?.(sessionId);
       sendEvent(rt, { type: "turn_released", sessionId, outcome: turnOutcome });
     }
     if (shouldAutoCompact && turnOutcome === "completed" && !controller.signal.aborted) {

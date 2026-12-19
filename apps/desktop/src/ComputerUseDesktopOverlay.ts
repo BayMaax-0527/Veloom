@@ -28,7 +28,7 @@ function buildDesktopOverlayHtml(): string {
 *{box-sizing:border-box;margin:0;padding:0;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","Segoe UI",sans-serif}
 html,body{width:100vw;height:100vh;background:transparent;overflow:hidden;user-select:none;pointer-events:none}
 .frame{position:fixed;inset:${BORDER_PAD}px;border-radius:14px;pointer-events:none}
-.ring{position:absolute;inset:-3px;border-radius:16px;border:2.5px solid #3b71eb;box-shadow:0 0 0 1px rgba(122,170,255,.65) inset,0 0 16px 2px rgba(59,113,235,.48),0 0 34px 4px rgba(59,113,235,.22);animation:breathe 2.4s ease-in-out infinite;transition:border-color .22s,box-shadow .22s}
+.ring{position:absolute;inset:-3px;border-radius:17px;border:2.5px solid #3b71eb;box-shadow:0 0 0 1px rgba(122,170,255,.65) inset,0 0 16px 2px rgba(59,113,235,.48),0 0 34px 4px rgba(59,113,235,.22);animation:breathe 2.4s ease-in-out infinite;transition:border-color .22s,box-shadow .22s}
 .ring.pending{border-color:#f59e0b;box-shadow:0 0 0 1px rgba(255,197,141,.65) inset,0 0 16px 2px rgba(245,158,11,.45),0 0 32px 4px rgba(245,158,11,.20)}
 .ring.stopped{border-color:#dc2626;animation:none;box-shadow:0 0 16px 2px rgba(220,38,38,.40)}
 .ring.done{border-color:rgba(59,113,235,.55);animation:none;box-shadow:0 0 12px 1px rgba(59,113,235,.22)}

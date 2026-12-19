@@ -588,7 +588,11 @@ export function ComputerUseLiveOverlay({ snapshot, rightOffset = 20 }: ComputerU
           title={isFinished ? "关闭桌面监控浮窗" : `立即停止桌面操控 (${shortcutHint})`}
           onClick={() => void handleFooterAction()}
         >
-          {!isFinished && <span className={styles.stopSquare} />}
+          {!isFinished && (
+            <svg className={styles.stopSquare} viewBox="0 0 6 6" aria-hidden="true">
+              <rect width="6" height="6" rx="1.5" fill="currentColor" />
+            </svg>
+          )}
           <span>{isFinished ? "关闭" : "停止"}</span>
         </button>
       </div>

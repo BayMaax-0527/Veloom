@@ -228,6 +228,16 @@ export function getComputerUseMonitorHub(rt: MainRuntime): ComputerUseMonitorHub
 }
 
 /**
+ * Notifies Computer Use monitor & kill-switch that a conversation turn or Loomi run has ended,
+ * releasing turn-bound top-bar hold cleanly without flickering between rapid tool steps.
+ */
+export function notifyComputerUseTurnEnded(rt: MainRuntime, sessionId: string): void {
+  if (!sessionId) return;
+  getComputerUseKillSwitch(rt)?.onTurnEnded(sessionId);
+  getComputerUseMonitorHub(rt)?.onTurnEnded(sessionId);
+}
+
+/**
  * Revokes an application's in-memory session approval cache, top-bar grant badge,
  * and active CUA MCP connections so denied/revoked rules take effect immediately.
  */
@@ -269,11 +279,22 @@ async function createBridgeHost(rt: MainRuntime): Promise<ComputerUseBridgeHost>
   const token = randomBytes(24).toString("hex");
   const killSwitch = new ComputerUseKillSwitch();
   killSwitchByRuntime.set(rt, killSwitch);
-  const monitorHub = new ComputerUseMonitorHub(rt, killSwitch, async (appKey) => {
-    await removeComputerUseAppRule(rt.dataDir, appKey).catch(() => {});
-    await clearComputerUseAppGrantState(rt, appKey);
-  });
+  const monitorHub = new ComputerUseMonitorHub(
+    rt,
+    killSwitch,
+    async (appKey) => {
+      await removeComputerUseAppRule(rt.dataDir, appKey).catch(() => {});
+      await clearComputerUseAppGrantState(rt, appKey);
+    },
+    { idleGraceMs: 7_000 }
+  );
   monitorHubByRuntime.set(rt, monitorHub);
+  const handleTurnEnded = (sessionId: string) => {
+    if (!sessionId) return;
+    killSwitch.onTurnEnded(sessionId);
+    monitorHub.onTurnEnded(sessionId);
+  };
+  rt.onComputerUseTurnEnded = handleTurnEnded;
   killSwitch.onKill(() => {
     monitorHub.onEmergencyStop();
     invalidateComputerUseMcpPools(1100);
@@ -314,8 +335,15 @@ async function createBridgeHost(rt: MainRuntime): Promise<ComputerUseBridgeHost>
       for (const [sid, sock] of proxySocketsBySession) {
         if (sock === socket) {
           proxySocketsBySession.delete(sid);
-          killSwitch.endActivity(sid);
-          monitorHub.onRunActivity(sid, "end");
+          const liveEventId = resolvePoolEventSession(rt, sid);
+          const turnStillActive = rt.activeTurns.has(liveEventId) || rt.activeTurns.has(sid);
+          if (turnStillActive) {
+            killSwitch.endActivity(sid);
+            monitorHub.onRunActivity(liveEventId, "end");
+          } else {
+            killSwitch.onTurnEnded(sid);
+            monitorHub.onTurnEnded(liveEventId);
+          }
         }
       }
     });
@@ -383,16 +411,24 @@ async function createBridgeHost(rt: MainRuntime): Promise<ComputerUseBridgeHost>
     if (msg.type === "activity") {
       if (msg.state === "start") {
         proxySocketsBySession.set(poolSessionId, socket);
-        killSwitch.startActivity(poolSessionId, msg.label || "正在操控桌面", () => {
-          const liveEventId = resolvePoolEventSession(rt, poolSessionId);
-          const err = new Error("已触发桌面操控紧急停止");
-          rt.activeTurns.get(liveEventId)?.abort(err);
-          if (liveEventId !== poolSessionId) {
-            rt.activeTurns.get(poolSessionId)?.abort(err);
-          }
-          send({ type: "kill", sessionId: poolSessionId });
-        });
-        monitorHub.onRunActivity(eventSessionId, "start", msg.label);
+        const turnBound = rt.activeTurns.has(eventSessionId) || rt.activeTurns.has(poolSessionId);
+        const turnSessionIds =
+          eventSessionId !== poolSessionId ? [poolSessionId, eventSessionId] : [poolSessionId];
+        killSwitch.startActivity(
+          poolSessionId,
+          msg.label || "正在操控桌面",
+          () => {
+            const liveEventId = resolvePoolEventSession(rt, poolSessionId);
+            const err = new Error("已触发桌面操控紧急停止");
+            rt.activeTurns.get(liveEventId)?.abort(err);
+            if (liveEventId !== poolSessionId) {
+              rt.activeTurns.get(poolSessionId)?.abort(err);
+            }
+            send({ type: "kill", sessionId: poolSessionId });
+          },
+          { turnBound, turnSessionIds }
+        );
+        monitorHub.onRunActivity(eventSessionId, "start", msg.label, { turnBound, turnSessionIds });
       } else {
         killSwitch.endActivity(poolSessionId);
         monitorHub.onRunActivity(eventSessionId, "end");
@@ -535,6 +571,9 @@ async function createBridgeHost(rt: MainRuntime): Promise<ComputerUseBridgeHost>
     killSwitch,
     monitorHub,
     async close() {
+      if (rt.onComputerUseTurnEnded === handleTurnEnded) {
+        rt.onComputerUseTurnEnded = undefined;
+      }
       monitorHub.dispose();
       killSwitch.dispose();
       for (const sock of activeSockets) sock.destroy();

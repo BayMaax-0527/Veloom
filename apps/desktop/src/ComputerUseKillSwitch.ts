@@ -10,9 +10,28 @@ const KILL_SHORTCUT = "CommandOrControl+Shift+Escape";
 const TOP_BAR_WIDTH = 660;
 const TOP_BAR_HEIGHT_COLLAPSED = 46;
 const TOP_BAR_HEIGHT_EXPANDED = 220;
+const DEFAULT_IDLE_GRACE_MS = 7_000;
+const DEFAULT_DONE_HOLD_MS = 1_500;
+
+export interface ComputerUseKillSwitchOptions {
+  /** Grace window after a non-turn-bound CUA call ends before hiding the top bar. */
+  idleGraceMs?: number;
+  /** Brief "done" dwell after a CUA turn finishes before hiding the top bar. */
+  doneHoldMs?: number;
+}
+
+export interface StartActivityOptions {
+  /** True when the CUA call belongs to an active Veloom conversation turn / Loomi run. */
+  turnBound?: boolean;
+  /** Session keys tracked in MainRuntime.activeTurns that should release this entry on turn end. */
+  turnSessionIds?: readonly string[];
+}
 
 interface ActiveCuaEntry {
   sessionId: string;
+  turnSessionIds: Set<string>;
+  turnBound: boolean;
+  inFlightCount: number;
   label: string;
   startedAt: number;
   onKill: () => void | Promise<void>;
@@ -41,13 +60,12 @@ html,body{background:transparent;overflow:hidden;user-select:none}
 .bar{height:36px;padding:0 7px 0 11px;border-radius:999px;background:rgba(22,24,29,.90);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);color:#f5f7fa;border:1px solid rgba(255,255,255,.16);box-shadow:0 12px 32px rgba(0,0,0,.34),0 0 0 1px rgba(59,113,235,.22);display:inline-flex;align-items:center;gap:8px;font-size:12px;max-width:640px;white-space:nowrap}
 .bar.pending{border-color:rgba(245,158,11,.48);box-shadow:0 12px 32px rgba(0,0,0,.34),0 0 0 1px rgba(245,158,11,.45)}
 .bar.stopped{border-color:rgba(242,90,90,.48);box-shadow:0 12px 32px rgba(0,0,0,.34),0 0 0 1px rgba(242,90,90,.36)}
-.dot{width:6px;height:6px;border-radius:50%;background:#3b71eb;flex:none;position:relative}
-.dot.running::after{content:"";position:absolute;inset:-3px;border-radius:50%;border:1.5px solid #3b71eb;opacity:.55;animation:dotPulse 1.4s ease-out infinite}
-.dot.pending{background:#f59e0b}
-.dot.pending::after{content:"";position:absolute;inset:-3px;border-radius:50%;border:1.5px solid #f59e0b;opacity:.6;animation:dotPulse 1.4s ease-out infinite}
+.dot{width:6px;height:6px;border-radius:50%;background:#3b71eb;flex:none}
+.dot.running{animation:dotBlink 1.2s ease-in-out infinite}
+.dot.pending{background:#f59e0b;animation:dotBlink 1.2s ease-in-out infinite}
 .dot.stopped{background:#f25a5a}
 .dot.done{background:#22c55e}
-@keyframes dotPulse{0%{transform:scale(.8);opacity:.7}100%{transform:scale(2);opacity:0}}
+@keyframes dotBlink{0%,100%{opacity:1}50%{opacity:.22}}
 .btn-soft{border:1px solid rgba(255,255,255,.15);background:rgba(255,255,255,.08);color:#f5f7fa;font:inherit;font-size:11px;font-weight:500;height:24px;padding:0 9px;border-radius:999px;cursor:pointer;display:inline-flex;align-items:center;gap:5px}
 .btn-soft:hover{background:rgba(255,255,255,.16)}
 .btn-soft.pending{background:rgba(245,158,11,.18);border-color:rgba(245,158,11,.45);color:#ffd08a}
@@ -59,7 +77,7 @@ html,body{background:transparent;overflow:hidden;user-select:none}
 .stop:hover{background:#b91c1c}
 .sq{width:6px;height:6px;border-radius:1.5px;background:#fff;display:inline-block}
 .stop kbd{font-family:ui-monospace,Menlo,monospace;font-size:10px;opacity:.85;font-weight:500}
-.pop{display:none;width:280px;padding:10px;border-radius:14px;background:rgba(26,28,34,.96);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);border:1px solid rgba(255,255,255,.15);box-shadow:0 16px 36px rgba(0,0,0,.42);color:#f5f7fa;flex-direction:column;gap:6px}
+.pop{display:none;width:280px;padding:8px;border-radius:16px;background:rgba(26,28,34,.96);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);border:1px solid rgba(255,255,255,.15);box-shadow:0 16px 36px rgba(0,0,0,.42);color:#f5f7fa;flex-direction:column;gap:6px}
 .pop.open{display:flex}
 .pop-head{display:flex;justify-content:space-between;font-size:11px;color:rgba(255,255,255,.62);padding:0 4px 4px;border-bottom:1px solid rgba(255,255,255,.1)}
 .g-row{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:5px 6px;border-radius:8px;background:rgba(255,255,255,.06);font-size:12px}
@@ -171,11 +189,16 @@ window.__veloomCuaBarUpdate = function(s){
 
 export class ComputerUseKillSwitch {
   private readonly active = new Map<string, ActiveCuaEntry>();
+  private readonly idleGraceMs: number;
+  private readonly doneHoldMs: number;
   private overlay: BrowserWindow | null = null;
   private overlayLoaded = false;
   private popoverOpen = false;
+  private pendingHideOnPopoverClose = false;
   private inAppOverlayVisible = false;
   private shortcutRegistered = false;
+  private idleGraceTimer: ReturnType<typeof setTimeout> | null = null;
+  private doneHoldTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly killListeners = new Set<(reason: string) => void>();
   private callbacks: KillSwitchCallbacks = {};
   private barState: KillSwitchBarState = {
@@ -186,12 +209,25 @@ export class ComputerUseKillSwitch {
     foregroundActive: false,
   };
 
+  constructor(options?: ComputerUseKillSwitchOptions) {
+    this.idleGraceMs = Math.max(0, options?.idleGraceMs ?? DEFAULT_IDLE_GRACE_MS);
+    this.doneHoldMs = Math.max(0, options?.doneHoldMs ?? DEFAULT_DONE_HOLD_MS);
+  }
+
   setCallbacks(callbacks: KillSwitchCallbacks): void {
     this.callbacks = callbacks;
   }
 
   isActive(): boolean {
     return this.active.size > 0;
+  }
+
+  isBarVisibleIntended(): boolean {
+    return this.shouldShowTopBar();
+  }
+
+  getBarState(): Readonly<KillSwitchBarState> {
+    return this.barState;
   }
 
   onKill(listener: (reason: string) => void): () => void {
@@ -208,23 +244,62 @@ export class ComputerUseKillSwitch {
     return this.inAppOverlayVisible;
   }
 
+  setPopoverOpenState(open: boolean): void {
+    this.popoverOpen = open;
+    if (!open && this.pendingHideOnPopoverClose) {
+      this.pendingHideOnPopoverClose = false;
+      if (!this.shouldShowTopBar()) {
+        this.barState = { ...this.barState, phase: "idle" };
+        this.hideOverlay();
+        return;
+      }
+    }
+    this.repositionIfOpen();
+  }
+
   updateBarState(next: Partial<KillSwitchBarState>): void {
     this.barState = { ...this.barState, ...next };
     this.reconcileOverlayVisibility();
     this.pushBarState();
   }
 
-  startActivity(sessionId: string, label: string, onKill: () => void | Promise<void>): void {
-    this.active.set(sessionId, {
-      sessionId,
-      label: label || "正在操控桌面",
-      startedAt: Date.now(),
-      onKill,
-    });
+  startActivity(
+    sessionId: string,
+    label: string,
+    onKill: () => void | Promise<void>,
+    options?: StartActivityOptions
+  ): void {
+    this.clearLifecycleTimers();
+    this.pendingHideOnPopoverClose = false;
+    const existing = this.active.get(sessionId);
+    const nextLabel = label || existing?.label || "正在操控桌面";
+    if (existing) {
+      existing.inFlightCount += 1;
+      existing.label = nextLabel;
+      existing.onKill = onKill;
+      if (options?.turnBound) existing.turnBound = true;
+      for (const tid of options?.turnSessionIds ?? []) {
+        if (tid) existing.turnSessionIds.add(tid);
+      }
+    } else {
+      const turnSessionIds = new Set<string>([sessionId]);
+      for (const tid of options?.turnSessionIds ?? []) {
+        if (tid) turnSessionIds.add(tid);
+      }
+      this.active.set(sessionId, {
+        sessionId,
+        turnSessionIds,
+        turnBound: Boolean(options?.turnBound),
+        inFlightCount: 1,
+        label: nextLabel,
+        startedAt: Date.now(),
+        onKill,
+      });
+    }
     this.barState = {
       ...this.barState,
       phase: this.barState.pendingAuth ? "pending_auth" : "running",
-      label: label || "正在操控桌面",
+      label: nextLabel,
     };
     this.ensureShortcut();
     this.reconcileOverlayVisibility();
@@ -232,31 +307,54 @@ export class ComputerUseKillSwitch {
   }
 
   endActivity(sessionId: string): void {
-    this.active.delete(sessionId);
-    if (this.active.size === 0) {
-      this.releaseShortcut();
-      this.barState = {
-        ...this.barState,
-        phase: "idle",
-        pendingAuth: null,
-      };
-      this.popoverOpen = false;
-      if (!this.barState.foregroundActive) {
-        this.hideOverlay();
-      } else {
+    const entry = this.active.get(sessionId);
+    if (!entry) return;
+    entry.inFlightCount = Math.max(0, entry.inFlightCount - 1);
+    if (entry.inFlightCount > 0) return;
+
+    if (entry.turnBound) {
+      // Keep the top bar & global kill-switch armed throughout the active turn so
+      // multi-step CUA calls never flicker or drop emergency-stop protection between steps.
+      const anyInFlight = [...this.active.values()].some((e) => e.inFlightCount > 0);
+      if (!anyInFlight && !this.barState.pendingAuth && this.barState.phase === "running") {
+        this.barState = { ...this.barState, label: "思考下一步…" };
         this.pushBarState();
       }
-    } else {
+      return;
+    }
+
+    // Non-turn-bound fallback (e.g. standalone/external CLI): hold briefly across fast steps.
+    this.scheduleIdleGrace();
+  }
+
+  onTurnEnded(sessionId: string): void {
+    let removed = false;
+    for (const [key, entry] of this.active) {
+      if (key === sessionId || entry.turnSessionIds.has(sessionId)) {
+        this.active.delete(key);
+        removed = true;
+      }
+    }
+    if (!removed) return;
+
+    if (this.active.size > 0) {
       const next = this.active.values().next().value;
       if (next) {
         this.barState = { ...this.barState, label: next.label };
         this.pushBarState();
       }
+      const allNonTurnIdle = [...this.active.values()].every((e) => !e.turnBound && e.inFlightCount === 0);
+      if (allNonTurnIdle) this.scheduleIdleGrace();
+      return;
     }
+
+    this.finishAllActive("turn_end");
   }
 
   async trigger(reason: "hotkey" | "overlay" | "ipc" = "hotkey"): Promise<number> {
     const entries = [...this.active.values()];
+    this.clearLifecycleTimers();
+    this.pendingHideOnPopoverClose = false;
     this.active.clear();
     this.releaseShortcut();
     this.popoverOpen = false;
@@ -293,6 +391,8 @@ export class ComputerUseKillSwitch {
   }
 
   dispose(): void {
+    this.clearLifecycleTimers();
+    this.pendingHideOnPopoverClose = false;
     this.active.clear();
     this.releaseShortcut();
     if (this.overlay && !this.overlay.isDestroyed()) {
@@ -302,10 +402,111 @@ export class ComputerUseKillSwitch {
     this.overlayLoaded = false;
   }
 
+  private clearLifecycleTimers(): void {
+    if (this.idleGraceTimer) {
+      clearTimeout(this.idleGraceTimer);
+      this.idleGraceTimer = null;
+    }
+    if (this.doneHoldTimer) {
+      clearTimeout(this.doneHoldTimer);
+      this.doneHoldTimer = null;
+    }
+  }
+
+  private scheduleIdleGrace(): void {
+    if (this.idleGraceTimer) clearTimeout(this.idleGraceTimer);
+    if (this.idleGraceMs <= 0) {
+      this.flushIdleGraceExpired();
+      return;
+    }
+    this.idleGraceTimer = setTimeout(() => {
+      this.idleGraceTimer = null;
+      this.flushIdleGraceExpired();
+    }, this.idleGraceMs);
+    this.idleGraceTimer.unref?.();
+  }
+
+  private flushIdleGraceExpired(): void {
+    let removed = false;
+    for (const [key, entry] of this.active) {
+      if (!entry.turnBound && entry.inFlightCount === 0) {
+        this.active.delete(key);
+        removed = true;
+      }
+    }
+    if (!removed) return;
+    if (this.active.size === 0) {
+      this.finishAllActive("idle_grace");
+    }
+  }
+
+  private finishAllActive(reason: "turn_end" | "idle_grace"): void {
+    if (this.idleGraceTimer) {
+      clearTimeout(this.idleGraceTimer);
+      this.idleGraceTimer = null;
+    }
+    this.releaseShortcut();
+    if (this.barState.phase === "stopped") {
+      this.hideOverlay();
+      return;
+    }
+    const holdMs = reason === "turn_end" ? this.doneHoldMs : 0;
+    if (holdMs > 0) {
+      this.barState = {
+        ...this.barState,
+        phase: "done",
+        pendingAuth: null,
+        label: "桌面操控已完成",
+      };
+      this.pushBarState();
+      if (this.doneHoldTimer) clearTimeout(this.doneHoldTimer);
+      this.doneHoldTimer = setTimeout(() => {
+        this.doneHoldTimer = null;
+        this.finalizeHideAfterCompletion();
+      }, holdMs);
+      this.doneHoldTimer.unref?.();
+      return;
+    }
+    this.finalizeHideAfterCompletion();
+  }
+
+  private finalizeHideAfterCompletion(): void {
+    if (this.active.size > 0 || this.barState.pendingAuth) return;
+    if (this.barState.foregroundActive) {
+      this.barState = { ...this.barState, phase: "done" };
+      this.pushBarState();
+      return;
+    }
+    if (this.popoverOpen) {
+      this.pendingHideOnPopoverClose = true;
+      this.barState = { ...this.barState, phase: "done" };
+      this.pushBarState();
+      return;
+    }
+    this.barState = { ...this.barState, phase: "idle", pendingAuth: null };
+    this.hideOverlay();
+  }
+
   private shouldShowTopBar(): boolean {
-    // Keep the top run-authorization & emergency-stop bar visible throughout active CUA execution,
-    // pending approvals, and foreground highlight mode, then hide cleanly once finished.
-    return this.active.size > 0 || Boolean(this.barState.pendingAuth) || this.barState.foregroundActive;
+    // Keep the top run-authorization & emergency-stop bar visible throughout active CUA turns,
+    // idle grace windows, pending approvals, brief completion dwell, open grant popovers,
+    // and foreground highlight mode, then hide cleanly once finished.
+    return (
+      this.active.size > 0 ||
+      Boolean(this.barState.pendingAuth) ||
+      this.barState.foregroundActive ||
+      this.doneHoldTimer !== null ||
+      (this.popoverOpen && this.pendingHideOnPopoverClose)
+    );
+  }
+
+  private repositionIfOpen(): void {
+    if (!this.overlay || this.overlay.isDestroyed()) return;
+    void import("electron")
+      .then(({ screen }) => {
+        this.positionOverlay(screen);
+      })
+      .catch(() => {});
   }
 
   private reconcileOverlayVisibility(): void {
@@ -389,11 +590,9 @@ export class ComputerUseKillSwitch {
             } else if (title.startsWith("VELOOM_CUA_FOCUS_")) {
               this.callbacks.onFocusVeloom?.();
             } else if (title.startsWith("VELOOM_CUA_POP_OPEN_")) {
-              this.popoverOpen = true;
-              this.positionOverlay(screen);
+              this.setPopoverOpenState(true);
             } else if (title.startsWith("VELOOM_CUA_POP_CLOSE_")) {
-              this.popoverOpen = false;
-              this.positionOverlay(screen);
+              this.setPopoverOpenState(false);
             } else if (title.startsWith("VELOOM_CUA_REVOKE_")) {
               const body = title.slice("VELOOM_CUA_REVOKE_".length);
               const lastUnderscore = body.lastIndexOf("_");
