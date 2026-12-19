@@ -389,6 +389,10 @@ export function stdio(session: Session, spec: Program): Transport {
         stop();
       };
       child.once("close", () => transport.onclose?.());
+      // Keep this independent of the protocol byte budget. Diagnostics may contain credentials.
+      // Drain continuously without retaining or forwarding them, even on long-lived subscriptions.
+      child.stderr.once("error", fail);
+      child.stderr.resume();
       child.stdout.once("error", fail);
       child.stdout.on("data", (chunk: Buffer) => {
         try {

@@ -236,7 +236,7 @@ test("T7 read-only IMAP sessions use EXAMINE and PEEK, resume after 240, check m
   assert.equal(h.journal.coverage()[0].received, 3);
   assert.ok(
     service.commands.every((c) =>
-      /^(LOGIN$|EXAMINE "INBOX"$|UID SEARCH SINCE |UID FETCH \d+ \(UID BODY\.PEEK\[\]\)$|UID FETCH \d+(?:,\d+){0,15} \(UID RFC822\.SIZE BODY\.PEEK\[HEADER\.FIELDS \(DATE\)\]\)$)/.test(
+      /^(LOGIN$|EXAMINE "INBOX"$|UID SEARCH SINCE |UID FETCH \d+ \(UID BODY\.PEEK\[\]\)$|UID FETCH \d+(?:,\d+){0,15} \(UID RFC822\.SIZE BODY\.PEEK\[HEADER\.FIELDS \(DATE\)\] INTERNALDATE\)$)/.test(
         c
       )
     )
@@ -396,10 +396,10 @@ test("T7 a 33 MiB literal cannot interrupt its page or force repeated transfers 
   assert.deepEqual(
     server.commands.filter((c) => c.startsWith("UID FETCH")),
     [
-      "UID FETCH 3,2,1 (UID RFC822.SIZE BODY.PEEK[HEADER.FIELDS (DATE)])",
+      "UID FETCH 3,2,1 (UID RFC822.SIZE BODY.PEEK[HEADER.FIELDS (DATE)] INTERNALDATE)",
       "UID FETCH 3 (UID BODY.PEEK[])",
       "UID FETCH 1 (UID BODY.PEEK[])",
-      "UID FETCH 2 (UID RFC822.SIZE BODY.PEEK[HEADER.FIELDS (DATE)])",
+      "UID FETCH 2 (UID RFC822.SIZE BODY.PEEK[HEADER.FIELDS (DATE)] INTERNALDATE)",
     ]
   );
 });

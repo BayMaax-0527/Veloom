@@ -1,18 +1,28 @@
+import { mailAddress } from "@veloom/context-loom/lite/ActionAddress";
 import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import { check } from "../../../packages/context-loom/src/core/Contracts.js";
 import type { DeliveryCommand, DeliveryResult } from "../../../packages/context-loom/src/core/Delivery.js";
 import { ActionJournal } from "../../../packages/context-loom/src/lite/ActionJournal.js";
+import type { LoomLiteDb } from "@veloom/context-loom/lite/LoomLiteDb";
 import { actionMaterial } from "../../../packages/context-loom/src/lite/ActionMaterial.js";
 import type { DeliverySelection } from "@veloom/shared/LoomDelivery.js";
 import {
   DesktopDelivery,
   reviewedFiles,
+  remote,
+  deliveryFileContext,
   type ConfirmDelivery,
   type ConfirmDeliveryBatch,
   type DeliveryAccess,
 } from "./CoreDelivery.js";
+import { mailCoverage } from "./ActionMailCoverage.js";
+import { ActionDelegations } from "./ActionDelegations.js";
+import { mandateMail } from "@veloom/context-loom/lite/ActionDelegationReview";
+import { mandateFile } from "@veloom/context-loom/lite/ActionDelegationFile";
+import { fileRoute } from "./CoreDeliveryFile.js";
+import { mailRoute } from "./CoreDeliveryMail.js";
 import { attachmentOutput } from "./CoreDeliveryAttachments.js";
 import type { MainRuntime } from "./MainRuntime.js";
 
@@ -27,6 +37,7 @@ export type AppliedProduct = { cardId: string; productId: string; revision: numb
 // Only the writer changes. Native consent, route verification, revocation, timers
 // and transports all go through the same DesktopDelivery implementation.
 export class ActionDelivery extends DesktopDelivery {
+  readonly delegations: ActionDelegations;
   private readonly journal: ActionJournal;
   constructor(
     rt: MainRuntime,
@@ -42,6 +53,7 @@ export class ActionDelivery extends DesktopDelivery {
   ) {
     const now = options.now ?? Date.now;
     const journal = new ActionJournal(join(rt.dataDir, "loom-core"), db, now);
+    let delegations: ActionDelegations;
     const call = async (_op: "delivery", command: DeliveryCommand): Promise<DeliveryResult> => {
       // Terminal commands must still be recordable while the configuration store
       // is locked for restore or shutdown. Never wait for the lock in that path.
@@ -49,6 +61,11 @@ export class ActionDelivery extends DesktopDelivery {
       let scope = needsAccess ? await access() : undefined;
       const material = (item: DeliverySelection) => {
         check(scope?.enabled, "当前授权已停用");
+        if (command.op !== "review" && item.id.startsWith("mandate:")) {
+          const m = delegations.material(item, scope.auth);
+          check(m, "本次委托已失效");
+          return m;
+        }
         return actionMaterial(db, scope.auth, item, now());
       };
       let digest: string | undefined;
@@ -66,7 +83,7 @@ export class ActionDelivery extends DesktopDelivery {
       if (result.applied && result.receipt) {
         const { id, proposal, revision } = result.receipt.item;
         try {
-          changed({ cardId: id, productId: proposal, revision });
+          changed(id.startsWith("mandate:") ? undefined : { cardId: id, productId: proposal, revision });
         } catch {
           /* The receipt is already committed. */
         }
@@ -90,6 +107,29 @@ export class ActionDelivery extends DesktopDelivery {
       }
     );
     this.journal = journal;
+    delegations = this.delegations = new ActionDelegations(
+      db,
+      journal.mandates,
+      access,
+      async (scope, grant, domain) => {
+        if (grant.operation === "replace_file_text") {
+          const { binding, ref } = mandateFile(db, scope.auth, domain, grant, now());
+          return fileRoute(deliveryFileContext(scope, binding), ref);
+        }
+        const { sender } = mandateMail(db, scope.auth, domain, grant.from);
+        const account = remote(await rt.configStore.listMailAccountsWithSecrets(), scope, sender);
+        check(mailAddress(account.email) === mailAddress(grant.from), "发件地址与授权账号不符");
+        return mailRoute(account, sender);
+      },
+      (m, route, until, verify) => this.dispatchDelegation(m, route, until, verify),
+      (store, m, live, signal) => mailCoverage(rt, access, now, store, m, signal, live),
+      now
+    );
+  }
+  reconfigure(store?: LoomLiteDb, previous?: DeliveryAccess["auth"], next?: DeliveryAccess["auth"]) {
+    this.resetApprovals();
+    const revoked = this.journal.reconfigure(previous, next);
+    if (store) for (const m of revoked) this.delegations.noticeRevocation(store, m);
   }
   guards() {
     return this.journal.guards();

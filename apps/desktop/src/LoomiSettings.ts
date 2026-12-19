@@ -1,4 +1,5 @@
 import { hash, selectionSchema } from "@veloom/context-loom/core/Contracts";
+import { defaultEventBatchLimit, eventBatchNames } from "@veloom/shared/LoomCoreTypes.js";
 import type { LoomiSetting } from "@veloom/context-loom/lite/LoomSettings";
 import type {
   CoreOptions,
@@ -15,6 +16,8 @@ const off: CoreAutomation = { cadence: "manual", events: false, notifications: f
 const cadence = { manual: "只手动整理", daily: "每天 09:00 整理", weekly: "每周一 09:00 整理" };
 
 function describeTiming(s: CoreAutomation, status?: BackgroundStatus) {
+  const limit = s.eventBatchLimit ?? defaultEventBatchLimit;
+  const quota = status?.eventQuota;
   const clock =
     status?.pausedUntil &&
     new Date(status.pausedUntil).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" });
@@ -22,8 +25,13 @@ function describeTiming(s: CoreAutomation, status?: BackgroundStatus) {
     [
       (s.cadence === "manual" && s.events ? "未设定期整理" : cadence[s.cadence]) +
         (s.events ? "，发现变化时也会更新" : "，不检查来源变化"),
+      `事件采集为${eventBatchNames[limit]}档，滚动 24 小时最多 ${limit} 批` +
+        (s.events && quota?.limit === limit ? `，还可采集 ${quota.remaining} 批` : ""),
       s.digestTime ? "每天 " + s.digestTime + " 汇总新进展" : "有重要进展时及时汇报",
       s.notifications ? "桌面提醒已开启" : "桌面提醒已关闭",
+      s.allowQuietOverride ? "已允许重大风险提醒突破应用勿扰" : "遵守应用勿扰时段",
+      s.crossDomain ? "已允许关联工作与个人范围内的同一事项，原隐私和披露限制不变" : "工作和个人范围保持隔离",
+      s.publicResearch ? "已允许针对具体事件联网求证" : "未授权联网求证",
       clock
         ? (status?.userPaused ? "自动整理暂停至 " : "系统暂缓至 ") + clock
         : status &&
@@ -56,7 +64,7 @@ export function inspectSettings(
 ) {
   const s = o.selection;
   if (topic === "help")
-    return "你可以问我在跟进什么、何时整理、用哪个模型，也可以让我调整汇报时间、暂停整理、修改职责或规则。你可以给初筛和整理分别指定模型。新增读取范围、切换模型和清除历史都需要你确认。插件账号要先在「视野」里核对。";
+    return "你可以问我在跟进什么、何时整理、用哪个模型，也可以让我调整汇报时间、切换事件采集档位（节省、均衡、积极）、暂停整理、修改职责或规则。你可以给初筛和整理分别指定模型。新增读取范围、切换模型和清除历史都需要你确认。插件账号要先在「视野」里核对。";
   const answer: string[] = [];
   const sources = o.sources?.filter((item) => item.domain === domain) ?? [];
   if (topic === "sources" || topic === "all") {
@@ -74,7 +82,7 @@ export function inspectSettings(
   if (topic === "profile" || topic === "all")
     answer.push(
       describeProfile(s, o.suggestedIdentity),
-      s.blockOutbound ? "已禁止 Loomi 对外发送消息和邮件。" : "对外发送消息和邮件须逐次确认。"
+      s.blockOutbound ? "已禁止 Loomi 对外发送消息和邮件。" : "对外发送消息和邮件须有明确授权。"
     );
   if (topic === "models" || topic === "all") {
     const model = (p?: string, m?: string, t?: string | null) =>
@@ -153,6 +161,8 @@ export class LoomiSettings {
       s = o.selection;
     if (!o.enabled || original.revision !== o.revision || hash(original.selection) !== hash(s)) return stale;
     if (request.op === "inspect") return inspectSettings(o, state.background, domain, request.topic);
+    if (request.op === "temporary") return "请在 Loomi 对话中调整临时关注。";
+    if (request.op === "delegation") throw new Error("需在本人对话中办理委托");
     if (popup) return "请在主窗口的 Loomi 对话里调整设置。小窗不会更改设置。";
     if (request.op === "background") {
       const paused = !!state.background?.pausedUntil;
@@ -202,13 +212,19 @@ export class LoomiSettings {
           return unchanged;
       }
     } else {
-      const { name, role, rule } = request;
+      const { name, role, rule, blockOutbound } = request;
       if (![name, role, rule].every((v) => !v || text.includes(v)))
         return "请直接提供要写入的姓名、职责或规则。";
       previous = { name: s.name, role: s.role, rules: s.rules };
       const rules =
         rule && !s.rules.split("\n").includes(rule) ? [s.rules, rule].filter(Boolean).join("\n") : s.rules;
-      next = { ...s, name: name ?? s.name, role: role ?? s.role, rules };
+      next = {
+        ...s,
+        name: name ?? s.name,
+        role: role ?? s.role,
+        rules,
+        ...(blockOutbound ? { blockOutbound: true } : {}),
+      };
       if (hash(next) === hash(s)) return describeProfile(s);
       if (next.rules.length > 2000) return "规则已超出长度限制，请先在「视野」里整理已有规则。";
     }
@@ -216,23 +232,28 @@ export class LoomiSettings {
     const live = await host.overview();
     if (live.options.revision !== o.revision + 1 || !live.options.enabled)
       return "设置已更新，请核对最新状态。";
-    this.last = {
-      revision: live.options.revision,
-      domain,
-      patch: previous,
-      after: hash(live.options.selection),
-    };
+    this.last =
+      request.op === "profile" && request.blockOutbound
+        ? undefined
+        : {
+            revision: live.options.revision,
+            domain,
+            patch: previous,
+            after: hash(live.options.selection),
+          };
     const answer =
       request.op === "timing"
         ? describeTiming(live.options.selection.automation ?? off, live.background)
         : [
             request.name && "姓名已改为「" + request.name + "」。",
             request.role && "职责已改为「" + request.role + "」。",
+            request.blockOutbound &&
+              "已禁止外发消息和邮件。如需恢复，请在我的设置中关闭「禁止外发消息和邮件」。",
             request.rule && "已记下规则「" + request.rule + "」。",
           ]
             .filter(Boolean)
             .join("");
-    return answer + "可直接告诉我撤销这次更改。";
+    return this.last ? answer + "可直接告诉我撤销这次更改。" : answer;
   }
 
   private async changeModel(action: Extract<LoomiSetting, { op: "model" }>, o: CoreOptions, text: string) {

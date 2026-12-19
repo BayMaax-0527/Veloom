@@ -1,3 +1,4 @@
+import { mailAddress } from "./ActionAddress.js";
 import type { DatabaseSync, SQLOutputValue } from "node:sqlite";
 import type {
   LiteCitation,
@@ -42,7 +43,7 @@ export function sentBindings(auth: Authorization, sender: Binding) {
 export function standaloneRecipient(text: string, candidate: string): boolean {
   if (!mailbox(candidate)) return false;
   const tokens = text.match(/[a-z0-9.!#$%&'*+/=?^_`{|}~@-]+/gi) ?? [];
-  return tokens.some((t) => t.replace(/\.$/, "").toLowerCase() === candidate.toLowerCase());
+  return tokens.some((t) => mailAddress(t.replace(/\.$/, "")) === mailAddress(candidate));
 }
 
 const principal = (auth: Authorization, domain: LiteDomain) =>
@@ -160,5 +161,5 @@ export function turnAuthority(db: DatabaseSync, auth: Authorization, card: Row, 
     }
     check(tokenFingerprint === b.fingerprint, senderChanged);
   }
-  return { proof, citations, sender, to: product.recipient };
+  return { proof, citations, sender, to: mailAddress(product.recipient) };
 }

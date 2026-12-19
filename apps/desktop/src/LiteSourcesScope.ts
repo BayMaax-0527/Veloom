@@ -1,15 +1,16 @@
 import {
+  type Binding,
   check,
   clearIdentity,
   date,
   iso,
   key,
-  type Binding,
   type Original,
 } from "@veloom/context-loom/core/Contracts";
 import { windowStart } from "@veloom/context-loom/core/WindowAging";
 import type { LiteSource, LoomLiteDb } from "@veloom/context-loom/lite/LoomLiteDb";
 import type { CoreState } from "@veloom/shared/LoomCoreTypes.js";
+import { forgetTemporaryBuffer } from "./LiteTemporaryBuffer.js";
 import type { Access } from "./CoreAccess.js";
 
 /** The cursor contains coverage and erasure metadata only. It never authorizes a source. */
@@ -23,6 +24,11 @@ export interface SourceCursor {
   received?: number;
   skipped?: number;
   next?: string;
+  temporaryTarget?: string;
+  temporaryProject?: string;
+  temporaryAccount?: string;
+  temporaryTool?: string;
+  temporaryKind?: string;
 }
 
 const previousClears = new WeakMap<
@@ -52,8 +58,24 @@ function cursor(value: unknown): Partial<SourceCursor> {
 
 function storedSources(store: LoomLiteDb) {
   return store.db
-    .prepare("SELECT * FROM sources_cursor WHERE category<>'agent_decision'")
-    .all() as unknown as Required<LiteSource>[];
+    .prepare(
+      "SELECT source_id,category,domain,collection_state,access_tier,project_scope_id,cursor_token,last_synced_at,last_gap_note FROM sources_cursor WHERE category NOT IN ('agent_decision','supplement')"
+    )
+    .all() as unknown as Omit<Required<LiteSource>, "plan_cache_json">[];
+}
+
+export function expireSupplements(store: LoomLiteDb) {
+  store.db
+    .prepare(`
+      UPDATE sources_cursor SET plan_cache_json=NULL
+      WHERE category='supplement' AND plan_cache_json IS NOT NULL AND (
+        json_extract(plan_cache_json,'$.until') IS NULL OR
+        unixepoch(json_extract(plan_cache_json,'$.until'),'subsec')*1000<=? OR
+        NOT EXISTS (SELECT 1 FROM originals o JOIN sources_cursor s USING(source_id)
+          WHERE o.original_id=json_extract(sources_cursor.plan_cache_json,'$.evidence') AND o.active=1 AND
+            s.collection_state='active' AND s.access_tier='full'))
+    `)
+    .run(Date.now());
 }
 
 export function sourceCursor(store: LoomLiteDb, b: Binding) {
@@ -73,8 +95,29 @@ export function syncLiteSources(store: LoomLiteDb, access: Access) {
     const rows = storedSources(store);
     const active = new Set(bindings.map((b) => b.source));
     const marks = new Map<string, Partial<SourceCursor>>();
+    const revoked = new Set(
+      rows
+        .filter(
+          (row) =>
+            row.category !== "temporary" &&
+            !active.has(row.source_id) &&
+            (row.collection_state === "active" || row.collection_state === "paused")
+        )
+        .map((row) => cursor(row.cursor_token).physical)
+        .filter(Boolean)
+    );
     for (const row of rows) {
       const mark = cursor(row.cursor_token);
+      if (row.category === "temporary") {
+        if (mark.physical && revoked.has(mark.physical) && row.collection_state === "active") {
+          forgetTemporaryBuffer(store, row.source_id);
+          store.remove(row.source_id);
+          store.db
+            .prepare("UPDATE sources_cursor SET cursor_token=? WHERE source_id=?")
+            .run(row.cursor_token, row.source_id);
+        }
+        continue;
+      }
       if (mark.physical && mark.cleared && (marks.get(mark.physical)?.cleared ?? 0) < mark.cleared)
         marks.set(mark.physical, mark);
       if (
@@ -127,7 +170,7 @@ export function syncLiteSources(store: LoomLiteDb, access: Access) {
         project_scope_id: projectId ?? null,
         cursor_token: JSON.stringify(next),
       };
-      if (row && Object.entries(input).every(([k, v]) => row[k as keyof LiteSource] === v)) continue;
+      if (row && Object.entries(input).every(([k, v]) => row[k as keyof typeof row] === v)) continue;
       // Attachment consent changes the capture fingerprint without changing the source ID.
       if (row && !same) {
         check(b.category === "capture" || !before.fingerprint, "来源身份已改变");
@@ -144,6 +187,7 @@ export function syncLiteSources(store: LoomLiteDb, access: Access) {
       }
       store.source(input);
     }
+    expireSupplements(store);
   });
 }
 
@@ -210,6 +254,17 @@ function aliases(store: LoomLiteDb, physical: string) {
   return storedSources(store).filter((row) => cursor(row.cursor_token).physical === physical);
 }
 
+// A temporary grant cannot override an earlier erasure, even when its parent is no longer selected.
+export function lastLiteClear(store: LoomLiteDb, b: Binding) {
+  const physical = clearIdentity(b);
+  const prior = previousClears.get(store)?.values;
+  return Math.max(
+    prior?.["clear:v1:" + physical] ?? 0,
+    prior?.["forget:" + key(b.source, b.fingerprint)] ?? 0,
+    ...aliases(store, physical).map((row) => cursor(row.cursor_token).cleared ?? 0)
+  );
+}
+
 export function clearLiteImpact(store: LoomLiteDb, b: Binding) {
   const rows = aliases(store, clearIdentity(b));
   const ids = JSON.stringify(rows.map((r) => r.source_id));
@@ -244,6 +299,7 @@ export function clearLiteScope(store: LoomLiteDb, b: Binding, reset = false) {
       const next: Partial<SourceCursor> = { physical, fingerprint: marker.fingerprint };
       if (reset) store.resetClear(row.source_id);
       else {
+        if (row.category === "temporary") forgetTemporaryBuffer(store, row.source_id);
         store.clear(row.source_id);
         next.cleared = at;
         if (events.size) next.calendar = [...events].slice(-4096);
@@ -254,6 +310,7 @@ export function clearLiteScope(store: LoomLiteDb, b: Binding, reset = false) {
         )
         .run(JSON.stringify(next), row.source_id);
     }
+    expireSupplements(store);
     const old = previousClears.get(store);
     if (reset && old) {
       delete old.values["clear:v1:" + physical];

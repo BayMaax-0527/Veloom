@@ -47,6 +47,7 @@ export interface CliTarget extends Instance {
   specs: ReadSpec[];
   chatDispatchAction?: { actionName: string; chatIdPattern?: string };
   skillGuides: SkillGuideEntry[];
+  skillSpecs: ReadSpec[];
   scopes: ReadonlyMap<string, string>;
   settings: Record<string, string>;
   probe?: PluginCliAuthProbeSpec;
@@ -57,12 +58,8 @@ function inside(root: string, path: string) {
   const rel = relative(root, path);
   return !!rel && !isAbsolute(rel) && rel !== ".." && !rel.startsWith(".." + sep);
 }
-/** Match against a host-shipped template when one exists; otherwise allow user-installed
- * enabled CLI plugins that have installed Skills or valid read declarations. */
-async function trustedSource(
-  host: ConnectorHost,
-  plugin: PluginManifest
-): Promise<{ manifest: PluginManifest; bundled: boolean }> {
+/** Local skills provide guidance only. A read needs a matching host-shipped declaration. */
+async function trustedSource(host: ConnectorHost, plugin: PluginManifest): Promise<PluginManifest> {
   const matches: PluginManifest[] = [];
   try {
     const bundled = await realpath(host.bundledPluginsDir);
@@ -85,11 +82,49 @@ async function trustedSource(
   } catch {
     /* Bundled directory unavailable in test or custom environment */
   }
-  if (matches.length === 1) return { manifest: matches[0], bundled: true };
-  if (matches.length > 1) ensure(false, "未找到唯一的内置只读插件声明");
-  // User-installed enabled CLI plugin with matching installed skills (non-bundled)
-  ensure(plugin.enabled && plugin.cli?.command, "未找到可核实的只读插件声明");
-  return { manifest: plugin, bundled: false };
+  ensure(matches.length === 1, "未找到唯一的内置只读插件声明");
+  const trusted = matches[0];
+  ensure(
+    trusted.cli?.command &&
+      plugin.cli?.command &&
+      trusted.version === plugin.version &&
+      basename(trusted.cli.command.trim()) === basename(plugin.cli.command.trim()) &&
+      hash(trusted.cli.authProbe ?? null) === hash(plugin.cli.authProbe ?? null),
+    "插件程序、版本或账号检查声明未通过核对"
+  );
+  return trusted;
+}
+
+function connectorSearchDirs(host: ConnectorHost, pluginId: string) {
+  // Another connector's private installation must not override a binary with the same name.
+  return managedConnectorSearchDirs(host.dataDir).filter(
+    (path) => basename(path) === "plugin-cli-runtime" || "veloom.connector." + basename(path) === pluginId
+  );
+}
+
+/** Background identity discovery has no general permission to execute plugin-supplied arguments. */
+export async function trustedIdentityPlugins(host: ConnectorHost, plugins: readonly PluginManifest[]) {
+  const approved: PluginManifest[] = [];
+  for (const plugin of plugins) {
+    if (!plugin.enabled || !plugin.cli?.command) continue;
+    const trusted = await trustedSource(host, plugin).catch(() => undefined);
+    if (!trusted?.cli || hash(trusted.cli.identityArgs ?? null) !== hash(plugin.cli.identityArgs ?? null))
+      continue;
+    const profile = plugin.settings?.[trusted.cli.authProbe?.profileSettingKey ?? "defaultProfile"];
+    if (profile && !safeArg(profile)) continue;
+    const resolved = await program(trusted.cli.command, [], {}, connectorSearchDirs(host, trusted.id)).catch(
+      () => undefined
+    );
+    if (!resolved) continue;
+    if (
+      plugin.cli.command !== trusted.cli.command &&
+      (!isAbsolute(plugin.cli.command) ||
+        (await realpath(plugin.cli.command).catch(() => "")) !== resolved.executable)
+    )
+      continue;
+    approved.push({ ...plugin, cli: { ...trusted.cli, command: resolved.executable } });
+  }
+  return approved;
 }
 
 function safeArg(value: unknown): value is string {
@@ -109,7 +144,7 @@ export async function prepareCli(
   plugin: PluginManifest
 ): Promise<CliTarget> {
   ensure(plugin.enabled && plugin.cli?.command, "插件没有声明可读取的程序");
-  const [{ manifest: trusted, bundled }, skillGuides] = await Promise.all([
+  const [trusted, skillGuides] = await Promise.all([
     trustedSource(host, plugin),
     loadSkillGuidesForCli(host, plugin),
   ]);
@@ -119,25 +154,12 @@ export async function prepareCli(
   );
   const probe = trusted.cli?.authProbe;
   const versionArgs = trusted.cli?.versionArgs?.length ? trusted.cli.versionArgs : ["--version"];
-  if (bundled) {
-    const trustedCommand = trusted.cli?.command?.trim() ?? "";
-    const pluginCommand = plugin.cli.command.trim();
-    const sameBaseCommand =
-      trustedCommand === pluginCommand || basename(pluginCommand) === basename(trustedCommand);
-    const probeValid = probe
-      ? Boolean(
-          probe.authenticatedPath && probe.statusArgs?.length && hash(probe) === hash(plugin.cli.authProbe)
-        )
-      : plugin.cli.authProbe === undefined;
-    ensure(
-      trusted.version === plugin.version &&
-        sameBaseCommand &&
-        probeValid &&
-        Boolean(trusted.cli?.versionArgs?.length) &&
-        hash(trusted.cli?.versionArgs) === hash(plugin.cli.versionArgs),
-      "插件程序、版本或账号检查声明未通过核对"
-    );
-  }
+  ensure(
+    (!probe || (probe.authenticatedPath && probe.statusArgs?.length)) &&
+      trusted.cli?.versionArgs?.length &&
+      hash(trusted.cli.versionArgs) === hash(plugin.cli.versionArgs),
+    "插件程序、版本或账号检查声明未通过核对"
+  );
   const settings = plugin.settings ?? {};
   const selectedSettings = (keys: Iterable<string>) =>
     Object.fromEntries([...keys].map((k) => [k, settings[k] ?? ""]));
@@ -148,7 +170,7 @@ export async function prepareCli(
   const auth = selectedSettings(keys);
   const inputs = new Map<string, Record<string, string>>();
   const specs: ReadSpec[] = [];
-  const declarations: ReadSpec[] = bundled ? (trusted.senseSources ?? []) : [];
+  const declarations: ReadSpec[] = trusted.senseSources ?? [];
   for (const spec of declarations) {
     const selected = (plugin.senseSources ?? []).filter((other) => other.senseId === spec.senseId);
     if (selected.length !== 1 || hash(selected[0]) !== hash(spec)) continue;
@@ -168,14 +190,8 @@ export async function prepareCli(
     inputs.set(spec.senseId, selectedSettings(required));
     specs.push(spec);
   }
-  ensure(
-    specs.length > 0 || skillGuides.length > 0,
-    "没有范围完整且与内置声明一致的只读来源，请核对插件设置"
-  );
-  // Another connector's private installation must not override a binary with the same name.
-  const dirs = managedConnectorSearchDirs(host.dataDir).filter(
-    (path) => basename(path) === "plugin-cli-runtime" || "veloom.connector." + basename(path) === trusted.id
-  );
+  ensure(specs.length > 0, "没有范围完整且与内置声明一致的只读来源，请核对插件设置");
+  const dirs = connectorSearchDirs(host, trusted.id);
   const configuredCmd =
     typeof settings.cliCommand === "string" && settings.cliCommand.trim()
       ? settings.cliCommand.trim()
@@ -186,14 +202,12 @@ export async function prepareCli(
   const customEnv = safeConnectorCustomEnv(
     host.cachedPreferences?.runtimeEnv?.customVars,
     effectiveCmd,
-    trusted.cli?.allowedEnvPrefixes ?? plugin.cli.allowedEnvPrefixes
+    trusted.cli.allowedEnvPrefixes
   );
   const proc = await program(effectiveCmd, [], customEnv, dirs, {
-    keychainFallbackEnv: trusted.cli?.keychainFallbackEnv ?? plugin.cli.keychainFallbackEnv,
+    keychainFallbackEnv: trusted.cli.keychainFallbackEnv,
   });
-  const dispatchSpecs: PluginDispatchActionSpec[] = bundled
-    ? (trusted.dispatchActions ?? [])
-    : (plugin.dispatchActions ?? []);
+  const dispatchSpecs: PluginDispatchActionSpec[] = trusted.dispatchActions ?? [];
   const chatAction = dispatchSpecs.find((d) => {
     const names = d.params.map((p) => p.name);
     const reqs = d.params.filter((p) => p.required).map((p) => p.name);
@@ -216,10 +230,15 @@ export async function prepareCli(
     auth
   );
   const scopes = new Map(specs.map((spec) => [spec.senseId, hash(shared, spec, inputs.get(spec.senseId))]));
-  if (skillGuides.length > 0) {
+  // Bind the independent skill grant to verified local declarations, not just an untrusted guide.
+  // A configured group belongs to its own scoped grant and cannot become an autonomous target.
+  const skillSpecs = specs.filter(
+    (spec) => !settingNames(spec.argsTemplate).length && !spec.requiredSettings?.length
+  );
+  if (skillGuides.length > 0 && skillSpecs.length) {
     scopes.set(
       AUTONOMOUS_SKILLS_TOOL,
-      hash(shared, AUTONOMOUS_SKILLS_TOOL, skillGuidesFingerprint(skillGuides))
+      hash(shared, AUTONOMOUS_SKILLS_TOOL, skillGuidesFingerprint(skillGuides), skillSpecs)
     );
   }
   return {
@@ -235,6 +254,7 @@ export async function prepareCli(
     probe,
     specs,
     skillGuides,
+    skillSpecs,
     versionArgs,
     local: hash([...scopes]),
     scopes,
@@ -365,6 +385,7 @@ export async function openCli(source: CliTarget, session: Session, selected?: st
         events,
         spec.label
       );
+      seen.effects = spec.readEffects;
       const scope = spec.threadPath && settings.length === 1 ? source.settings[settings[0]] : undefined;
       const chatDispatch: ChatDispatchBindingSpec | undefined =
         source.chatDispatchAction && spec.threadPath
@@ -380,6 +401,7 @@ export async function openCli(source: CliTarget, session: Session, selected?: st
       capabilities.push({
         option: seen,
         paths: spec,
+        description: spec.description,
         scope,
         ...(chatDispatch ? { chatDispatch } : {}),
         cost: 3,
@@ -431,6 +453,17 @@ export async function openCli(source: CliTarget, session: Session, selected?: st
           profile: profile || undefined,
           profileFlag,
           guides: source.skillGuides,
+          reads: source.skillSpecs.map((spec) => ({
+            label: spec.label,
+            effects: spec.readEffects,
+            argvTemplate: argv(source, spec.argsTemplate, profile, {
+              from: "{{fromIso}}",
+              until: "{{untilIso}}",
+              metadataOnly: false,
+              page: 1,
+              cursor: "",
+            }),
+          })),
           ...(autoChatDispatch ? { chatDispatch: autoChatDispatch } : {}),
           verifyActor,
         },

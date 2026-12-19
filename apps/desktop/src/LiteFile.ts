@@ -3,7 +3,6 @@ import {
   check,
   hash,
   iso,
-  key,
   requireItem,
   type Original,
 } from "../../../packages/context-loom/src/core/Contracts.js";
@@ -12,6 +11,7 @@ import {
   checkDeliveryAccess,
   safeLine,
 } from "../../../packages/context-loom/src/core/DeliveryPrimitives.js";
+import { validLiteOriginalId } from "@veloom/context-loom/lite/LoomOriginalVersions";
 import type { LiteFilePlan } from "@veloom/shared/LoomLite.js";
 import { deliveryFileContext, type DeliveryAccess } from "./CoreDelivery.js";
 import { signedFile, verifyFileSource } from "./CoreDeliveryFile.js";
@@ -48,43 +48,78 @@ async function readFile(access: DeliveryAccess, db: DatabaseSync, id: string) {
     record.domain === binding.domain &&
       ref.locator === ref.object &&
       safeLine(ref.locator) &&
-      id === key(source, binding.fingerprint, ref.object, ref.version),
+      validLiteOriginalId(binding, record),
     "文件身份或版本已变化"
   );
   if (!ctx.office || !/\.(?:xlsx|docx|pptx|pdf)$/i.test(ref.locator)) await verifyFileSource(ctx, ref);
   const file = await signedFile(ctx, ref);
-  return { ...file, version: ref.version, path: ref.locator };
+  return {
+    ...file,
+    version: ref.version,
+    path: ref.locator,
+    partial: stamp?.endsWith(":partial") || undefined,
+  };
 }
 
 export type LiteFileContext = {
   fileRef: string;
   path: string;
   text?: string;
+  offset: number;
+  length: number;
+  next?: number;
+  partial?: boolean;
   sheets?: Awaited<ReturnType<typeof workbookRows>>;
 };
 
 export async function readLiteFile(
   access: DeliveryAccess,
   db: DatabaseSync,
-  originalId: string
+  originalId: string,
+  offset = 0
 ): Promise<LiteFileContext> {
+  check(Number.isSafeInteger(offset) && offset >= 0, "文件读取起点无效");
   const file = await readFile(access, db, originalId);
-  const base = { fileRef: originalId, path: file.path };
+  const base = { fileRef: originalId, path: file.path, offset };
+  const invalid = "文件读取起点超出范围";
   if (/\.xlsx$/i.test(file.path)) {
-    const sheets = await workbookRows(file.bytes, file.version);
-    let remaining = 24000;
-    for (const sheet of sheets) {
-      const selected: typeof sheet.rows = [];
+    const all = await workbookRows(file.bytes, file.version);
+    const length = all.reduce((n, s) => n + s.rows.length, 0);
+    check(offset === 0 || offset < length, invalid);
+    let remaining = 24000,
+      cursor = 0;
+    const sheets: typeof all = [];
+    for (const sheet of all) {
       for (const row of sheet.rows) {
+        if (cursor < offset) {
+          cursor++;
+          continue;
+        }
         remaining -= JSON.stringify(row).length;
-        if (remaining < 0) break;
-        selected.push(row);
+        if (remaining < 0) {
+          check(cursor > offset, "工作表单行超出可核验范围");
+          return { ...base, sheets, length, next: cursor };
+        }
+        if (sheets.at(-1)?.name !== sheet.name) sheets.push({ name: sheet.name, rows: [] });
+        sheets.at(-1)!.rows.push(row);
+        cursor++;
       }
-      sheet.rows = selected;
     }
-    return { ...base, sheets: sheets.filter((s) => s.rows.length > 0) };
+    return { ...base, length, sheets };
   }
-  return { ...base, text: file.text.slice(0, 24000) };
+  const { length } = file.text;
+  check(offset === 0 || offset < length, invalid);
+  const start = /[\uDC00-\uDFFF]/.test(file.text.charAt(offset)) ? offset - 1 : offset;
+  let end = Math.min(length, start + 24000);
+  if (/[\uDC00-\uDFFF]/.test(file.text.charAt(end))) end--;
+  return {
+    ...base,
+    offset: start,
+    length,
+    text: file.text.slice(start, end),
+    next: end < length ? end : undefined,
+    partial: file.partial,
+  };
 }
 
 // The renderer can edit a proposed replacement, but it cannot assert that an edit

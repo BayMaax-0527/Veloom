@@ -1,15 +1,18 @@
+import { askDraft } from "./LoomDraftReading.js";
+import { reviewable } from "./LoomFactReview.js";
 import { z } from "zod";
 import { check, key } from "../core/Contracts.js";
 import type { LiteCitation, LiteFacets, LiteFilePlan, LiteReplyDraft } from "@veloom/shared/LoomLite.js";
 import type { LoomLiteDb } from "./LoomLiteDb.js";
-import { byRef, uniqueRefs } from "./LoomDecisions.js";
+import { byRef, sensitivity, uniqueRefs } from "./LoomDecisions.js";
 import {
   active,
-  ask,
   currentCard,
   displayState,
   dueLabel,
   getWork,
+  handEdits,
+  sensitivityNotes,
   inputFacts,
   inputOriginal,
   inputWork,
@@ -67,7 +70,7 @@ const proposed = z.object({
       advice: advice.nullish(),
       filePlans: z.array(z.unknown()).max(10).nullish(),
       replyDrafts: z.array(z.unknown()).max(12).nullish(),
-      sensitive: z.string().max(400).nullish(),
+      sensitive: sensitivity(400),
     }),
   }),
 });
@@ -132,7 +135,7 @@ export function saveCard(
 }
 export async function prepareWork(store: LoomLiteDb, io: LiteIO, w: Work) {
   const db = store.db;
-  check(active(w) && permitted(db, w), "工作材料仅本机可用或已失效");
+  check(active(w) && reviewable(db, w), "工作材料仅本机可用或已失效");
   const refs = refsOf(w);
   const originals = materials(db, w.domain, refs);
   const s = steps(w);
@@ -154,17 +157,21 @@ export async function prepareWork(store: LoomLiteDb, io: LiteIO, w: Work) {
   }
   const current = currentCard(db, w.work_id);
   const previous =
-    current &&
-    current.facets_json !== "{}" &&
-    !!current.initial_snap_json &&
-    current.initial_snap_json !== "{}"
+    current && current.facets_json !== "{}" && current.initial_snap_json && current.initial_snap_json !== "{}"
       ? current
       : (db
           .prepare(
             "SELECT * FROM work_cards WHERE work_id=? AND card_id<>? ORDER BY created_at DESC,rowid DESC LIMIT 1"
           )
           .get(w.work_id, current?.card_id ?? "") as unknown as Card | undefined);
-  const prior = previous && permitted(db, previous) ? parse<LiteFacets>(previous.facets_json) : undefined;
+  if (current && !reviewable(db, current)) {
+    const edited = handEdits(parse<LiteFacets>(current.facets_json));
+    check(!edited, "手稿依赖的来源暂不可用，已保留原稿");
+  }
+  const previousFacets =
+    previous && reviewable(db, previous) ? parse<LiteFacets>(previous.facets_json) : undefined;
+  const prior = previous === current || !previousFacets ? previousFacets : handEdits(previousFacets);
+  const edits = prior?.replyDrafts?.some((d) => d.edited) || prior?.filePlans?.some((p) => p.edited);
   const replyTargets = originals.flatMap((o, i) =>
     ["mail", "cli", "mcp"].includes(o.category) &&
     o.active &&
@@ -189,7 +196,7 @@ export async function prepareWork(store: LoomLiteDb, io: LiteIO, w: Work) {
       const same = String(target?.account ?? "");
       const rows = db
         .prepare(
-          "SELECT o.*,s.category FROM originals o JOIN sources_cursor s USING(source_id) WHERE o.domain=? AND s.access_tier='full' AND s.collection_state IN ('active','paused') AND o.origin_class='owner' AND o.recipient_scope=? AND o.active=1 AND (o.source_id=? OR (?<>'' AND json_extract(o.metadata_json,'$.mail.account')=?)) ORDER BY occurred_at DESC LIMIT 3"
+          "SELECT o.*,s.category FROM originals o JOIN sources_cursor s USING(source_id) WHERE o.domain=? AND s.access_tier='full' AND s.collection_state='active' AND o.domain=s.domain AND o.origin_class='owner' AND o.recipient_scope=? AND o.active=1 AND (o.source_id=? OR (?<>'' AND json_extract(o.metadata_json,'$.mail.account')=?)) ORDER BY occurred_at DESC LIMIT 3"
         )
         .all(w.domain, who, person.source_id, same, same);
       voice.push(...(rows as unknown as Original[]));
@@ -208,29 +215,67 @@ export async function prepareWork(store: LoomLiteDb, io: LiteIO, w: Work) {
         JSON.stringify(refs.map((r) => r.factId).filter(Boolean)),
         w.topic_key
       ) as unknown as Fact[]
-  ).filter((f) => permitted(db, f));
+  ).filter((f) => reviewable(db, f));
+  // Re-check after asynchronous file reads and before every continuation.
+  const checkInputs = () => {
+    check(getWork(db, w.work_id)?.revision === w.revision && reviewable(db, w), "工作依据已变化");
+    if (previous && previousFacets) check(reviewable(db, previous), "旧稿权限已变化");
+    check(
+      facts.every(
+        (f) =>
+          reviewable(db, f) &&
+          db
+            .prepare("SELECT 1 FROM narrative_facts WHERE fact_id=? AND recorded_until IS NULL")
+            .get(f.fact_id)
+      ),
+      "记忆依据已变化"
+    );
+    check(
+      voice.every((o) =>
+        db
+          .prepare(
+            "SELECT 1 FROM originals o JOIN sources_cursor s USING(source_id) WHERE original_id=? AND o.active=1 AND o.domain=s.domain AND o.domain=? AND s.access_tier='full' AND s.collection_state='active'"
+          )
+          .get(o.original_id, w.domain)
+      ),
+      "口吻样本的权限已变化"
+    );
+  };
   const model = proposed.parse(
-    await ask(io, "S3", instruction, {
-      work: inputWork(w, "W1"),
-      neededFacets: [...needs],
-      replyTargets,
-      originals: originals.map((o, i) => inputOriginal(o, "O" + (i + 1))),
-      files,
-      gaps,
-      voice: voice.map((o) => ({ to: o.recipient_scope, text: o.raw_text.slice(0, 650) })),
-      facts: inputFacts(facts),
-      requested: s.requested,
-      previous: prior && {
-        advice: prior.advice,
-        replies: prior.replyDrafts?.map((d) => ({
-          recipient: d.recipient,
-          bodyText: d.bodyText,
-          manual: d.edited,
-        })),
-        files: prior.filePlans?.map((p) => p.preview),
-        choice: prior.chosenOptionId,
+    await askDraft(
+      {
+        ...io,
+        infer: (request) => {
+          checkInputs();
+          return io.infer(request);
+        },
       },
-    })
+      instruction,
+      {
+        work: inputWork(w, "W1"),
+        neededFacets: [...needs],
+        replyTargets,
+        originals: originals.map((o, i) => inputOriginal(o, "O" + (i + 1))),
+        files,
+        gaps,
+        voice: voice.map((o) => ({ to: o.recipient_scope, text: o.raw_text.slice(0, 650) })),
+        facts: inputFacts(facts),
+        requested: s.requested,
+        previous: prior && {
+          advice: prior.advice,
+          replies: prior.replyDrafts
+            ?.filter((d) => d.deliveryAvailable !== false)
+            .map((d) => ({
+              recipient: d.recipient,
+              bodyText: d.bodyText,
+              manual: d.edited,
+            })),
+          files: prior.filePlans?.filter((p) => !p.error).map((p) => p.preview),
+          choice: prior.chosenOptionId,
+        },
+      },
+      originals
+    )
   );
   const { advice: a, sensitive } = model.card.facets;
   const filePlans = (model.card.facets.filePlans ?? []).flatMap((v) => {
@@ -279,6 +324,7 @@ export async function prepareWork(store: LoomLiteDb, io: LiteIO, w: Work) {
     replyDrafts: [],
     filePlans: [],
   };
+  if (edits) result.sensitive = sensitivityNotes(prior?.sensitive, s.sensitive, result.sensitive);
   if (!needs.has("filePlans") && current === previous) result.filePlans = prior?.filePlans;
   if (!needs.has("replyDrafts") && current === previous) result.replyDrafts = prior?.replyDrafts;
   if ((!a || !needs.has("advice")) && current === previous) result.advice = prior?.advice;
@@ -354,12 +400,19 @@ export async function prepareWork(store: LoomLiteDb, io: LiteIO, w: Work) {
     }
   for (const draft of prior?.replyDrafts ?? [])
     if (draft.edited && !result.replyDrafts?.some((n) => n.id === draft.id)) {
-      if (current === previous) result.replyDrafts?.push(draft);
-      else gaps.push("旧手稿仍在历史记录中，新材料需重新核对");
+      (result.replyDrafts ??= []).push(draft);
+      if (draft.deliveryAvailable === false) gaps.push("已保留手稿，请先核对新依据和收件人");
     }
+  for (const plan of prior?.filePlans ?? [])
+    if (plan.edited && !result.filePlans?.some((p) => p.id === plan.id)) (result.filePlans ??= []).push(plan);
   if (needs.has("replyDrafts") && !result.replyDrafts?.length) gaps.push("暂未生成可核实的回信");
   io.signal?.throwIfAborted();
-  const all = uniqueRefs([...refs, ...voice.map((o) => ({ originalId: o.original_id })), ...activeFacts]);
+  const all = uniqueRefs([
+    ...refs,
+    ...(edits && previous ? refsOf(previous) : []),
+    ...voice.map((o) => ({ originalId: o.original_id, use: "voice" })),
+    ...activeFacts,
+  ]);
   const summary = [
     result.advice ? "建议与依据" : "",
     result.filePlans?.length
@@ -378,7 +431,8 @@ export async function prepareWork(store: LoomLiteDb, io: LiteIO, w: Work) {
         live?.facets_json === current?.facets_json,
       "工作卡已被修改"
     );
-    check(permitted(db, { domain: w.domain, citations_json: JSON.stringify(all) }), "材料权限已变化");
+    checkInputs();
+    check(reviewable(db, { domain: w.domain, citations_json: JSON.stringify(all) }), "材料权限已变化");
     const fresh = getWork(db, w.work_id)!;
     const data = steps(fresh);
     data.prepareAt = undefined;
@@ -387,7 +441,7 @@ export async function prepareWork(store: LoomLiteDb, io: LiteIO, w: Work) {
       data.retry = 1;
       data.prepareAt = io.now + 1800000;
     }
-    if (!data.reason) data.reason = model.proactiveMessageMd ?? undefined;
+    if (!data.reason && data.notifyAt != null) data.reason = model.proactiveMessageMd ?? undefined;
     saveCard(
       store,
       w,

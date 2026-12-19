@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import { connectorReadGrantSchema } from "../../../shared/src/ConnectorReadTypes.js";
+import { eventBatchLimits } from "@veloom/shared/LoomCoreTypes.js";
 import type {
   CoreProgress,
   CoreRevision,
@@ -9,7 +10,7 @@ import type {
   LoomDomain,
   SourceKind,
   SourceCoverage,
-} from "../../../shared/src/LoomCoreTypes.js";
+} from "@veloom/shared/LoomCoreTypes.js";
 
 const id = z.string().trim().min(1).max(256);
 const text = z.string().trim().min(1).max(200);
@@ -22,6 +23,10 @@ export const selectionSchema = z.strictObject({
     .strictObject({
       cadence: z.enum(["manual", "daily", "weekly"]),
       events: z.boolean(),
+      eventBatchLimit: z.literal(eventBatchLimits).optional(),
+      allowQuietOverride: z.boolean().optional(),
+      crossDomain: z.boolean().optional(),
+      publicResearch: z.boolean().optional(),
       independent: z.boolean(),
       notifications: z.boolean(),
       digestTime: z
@@ -124,8 +129,14 @@ export interface Original {
     params?: Record<string, string | number | boolean>;
   };
 }
-/** Content-free version hints for an overlapping listing. Never accept a hint without rechecking membership. */
-export type ReadIndex = Array<{ id: string; object: string; version: string; stamp?: string }> & {
+/** Version hints and optional titles for an overlapping listing. Never accept a hint without rechecking membership. */
+export type ReadIndex = Array<{
+  id: string;
+  object: string;
+  version: string;
+  stamp?: string;
+  title?: string;
+}> & {
   /** Passed with the first pull by structured clone, never a model input. */
   capture?: { cleared: number; through: number };
 };

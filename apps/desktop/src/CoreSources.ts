@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { constants } from "node:fs";
 import { lstat, open, readdir, realpath } from "node:fs/promises";
+import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import {
   type Binding,
@@ -13,13 +14,13 @@ import {
   type ReadIndex,
   type ReadPage,
 } from "../../../packages/context-loom/src/core/Contracts.js";
-import { dayMs, windowStart } from "../../../packages/context-loom/src/core/WindowAging.js";
 import { eventDigest } from "../../../packages/context-loom/src/core/ReadPlan.js";
-import { homedir } from "node:os";
+import { dayMs, windowStart } from "../../../packages/context-loom/src/core/WindowAging.js";
 import { isLoomExport } from "../../../packages/shared/src/LoomExport.js";
-import { isExportedFile } from "./CoreExportOrigins.js";
 import { resolveProjectPath } from "../../../packages/shared/src/ProjectFiles.js";
+import { isExportedFile } from "./CoreExportOrigins.js";
 import { maxOfficeBytes, officeStamp, officeTypes, officeWarning, readOfficeText } from "./CoreOffice.js";
+
 export { captureBinding, readCaptures } from "./CoreCaptures.js";
 
 const blocked =
@@ -124,11 +125,13 @@ async function fileContent(
   root: string,
   path: string,
   officeSignal?: AbortSignal,
-  exportOrigins?: ReadonlySet<string>
+  exportOrigins?: ReadonlySet<string>,
+  guard?: { live: () => void; identity: string }
 ) {
   const office = !!officeSignal && officeTypes.test(path);
   check(!path.split(/[\\/]/).some(disallowed) && (supported.test(path) || office), "文件不在允许读取的范围");
   const abs = await resolveProjectPath(root, path);
+  guard?.live();
   const handle = await open(abs, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
     const info = await handle.stat();
@@ -137,7 +140,12 @@ async function fileContent(
       info.isFile() && info.nlink === 1 && info.size <= (office ? maxOfficeBytes : maxFileBytes),
       "文件过大、类型不受支持或含硬链接"
     );
+    if (guard) {
+      check(guard.identity === fileIdentity(info), "临时关注的文件已被替换");
+      guard.live();
+    }
     const { buffer, bytesRead } = await handle.read(Buffer.alloc(info.size + 1), 0, info.size + 1, 0);
+    guard?.live();
     const final = await handle.stat();
     const current = await lstat(abs);
     check(
@@ -155,8 +163,10 @@ async function fileContent(
         workspaceFileStamp(current) === workspaceFileStamp(info),
       "读取时文件版本改变"
     );
+    guard?.live();
     if (office) {
       const { text, partial } = await readOfficeText(path, raw, officeSignal);
+      guard?.live();
       const stamp = officeStamp + workspaceFileStamp(info) + (partial ? ":partial" : "");
       const version = hash(stamp, createHash("sha256").update(raw).digest("hex"), text);
       check(
@@ -183,6 +193,71 @@ async function fileContent(
   } finally {
     await handle.close();
   }
+}
+
+const fileIdentity = (s: { dev: number; ino: number; birthtimeMs: number }) =>
+  key(s.dev, s.ino, s.birthtimeMs);
+
+// The same exclusion checks as a normal workspace read without listing any directory.
+// Probe only legacy safety markers and metadata on the explicitly authorized path.
+export async function temporaryFile(
+  project: Project,
+  path: string,
+  excludedRoot: string,
+  exportOrigins: ReadonlySet<string> | undefined,
+  live: () => void
+) {
+  live();
+  check(
+    !isAbsolute(path) &&
+      !path.split(/[\\/]/).some((p) => !p || disallowed(p) || p.startsWith("~$")) &&
+      (supported.test(path) || officeTypes.test(path)),
+    "文件不在允许读取的范围"
+  );
+  const abs = await resolveProjectPath(project.path, path);
+  live();
+  check(!excludedLocation(abs, excludedRoot) && !(await legacyChild(abs)), "来源属于排除目录");
+  const exists = async (dir: string, name: string) => {
+    live();
+    try {
+      await lstat(join(dir, name));
+      return true;
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
+      return false;
+    }
+  };
+  for (let dir = dirname(abs); ; dir = dirname(dir)) {
+    check(
+      !(await exists(dir, "loom.sqlite")) &&
+        !(
+          (await exists(dir, "notes")) &&
+          ((await exists(dir, "summary.md")) ||
+            (await exists(dir, "index.md")) ||
+            (await exists(dir, "SUMMARY.md")) ||
+            (await exists(dir, "INDEX.md")))
+        ),
+      "不能读取旧脉络目录"
+    );
+    if (dir === resolve(project.path)) break;
+    check(dir !== dirname(dir), "项目路径变更");
+  }
+  live();
+  const info = await lstat(abs);
+  check(
+    info.isFile() &&
+      info.nlink === 1 &&
+      !isExportedFile(info, exportOrigins) &&
+      info.size <= (officeTypes.test(path) ? maxOfficeBytes : maxFileBytes),
+    "文件范围不可用"
+  );
+  const identity = fileIdentity(info);
+  return {
+    identity,
+    stamp: workspaceFileStamp(info),
+    modified: info.mtimeMs,
+    read: (signal: AbortSignal) => fileContent(project.path, path, signal, exportOrigins, { live, identity }),
+  };
 }
 
 export async function verifyWorkspaceVersion(

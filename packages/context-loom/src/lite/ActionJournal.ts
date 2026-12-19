@@ -1,9 +1,10 @@
+import { ActionMandates } from "./ActionMandates.js";
 import { randomUUID } from "node:crypto";
 import { chmodSync, lstatSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { DeliveryReceipt, DeliverySelection, DeliveryStatus } from "@veloom/shared/LoomDelivery.js";
-import { check, date, hash, iso, requireItem } from "../core/Contracts.js";
+import { check, date, hash, iso, requireItem, type Authorization } from "../core/Contracts.js";
 import type { DeliveryCommand, DeliveryResult, Verification } from "../core/Delivery.js";
 import { deliveryKeys } from "../core/DeliveryGuards.js";
 import { receiptCutoff } from "../core/DeliveryTrail.js";
@@ -53,12 +54,15 @@ function publicEntry(e: Entry): DeliveryReceipt {
     detail:
       e.plugin && (status === "accepted" || status === "verified")
         ? "已取得插件响应，未核实最终送达。请在目标平台核对，不会自动重发。"
-        : detail[status],
+        : status === "rejected" && !e.submitted && item.id.startsWith("mandate:")
+          ? "本次在提交前中断。后续执行须按有效委托重新核验。"
+          : detail[status],
   };
 }
 
 export class ActionJournal {
   private readonly db: DatabaseSync;
+  readonly mandates: ActionMandates;
   constructor(
     directory: string,
     private readonly history: DatabaseSync,
@@ -80,8 +84,14 @@ export class ActionJournal {
           "CREATE INDEX IF NOT EXISTS idx_approval ON actions(json_extract(data,'$.action'));" +
           "CREATE INDEX IF NOT EXISTS idx_destination ON actions(json_extract(data,'$.destination'));"
       );
+      this.mandates = new ActionMandates(this.db);
       this.transaction(() => {
-        for (const entry of this.pending()) if (entry.status === "attempting") this.set(entry, "unknown");
+        for (const entry of this.pending()) {
+          // A mandate cannot reuse a stale draft after restart. Only a durable
+          // permit can have crossed the transport's submission boundary.
+          if (entry.item.id.startsWith("mandate:") && !entry.submitted) this.set(entry, "revoked");
+          else if (entry.status === "attempting") this.set(entry, "unknown");
+        }
       });
     } catch (error) {
       this.db.close();
@@ -172,7 +182,14 @@ export class ActionJournal {
       m.destination,
       m.output
     );
+    // Identical text can be authorized again in another explicit time window.
+    // Only a different, closed occurrence of this very mandate is exempt.
+    const earlier =
+      prior.length && m.standaloneMail
+        ? this.mandates.earlierMailActions(m.item.id, m.action, this.now())
+        : undefined;
     for (const entry of prior) {
+      if (earlier?.has(entry.action) && !active(entry) && entry.status !== "unknown") continue;
       if (active(entry)) this.current(entry, material);
       check(!active(entry) && !entry.submitted && entry.status !== "unknown", duplicate);
     }
@@ -202,13 +219,22 @@ export class ActionJournal {
     }
     throw new Error("无法核对文件原位置。");
   }
+  private revokePending() {
+    for (const e of this.pending()) this.set(e, e.submitted ? "unknown" : "revoked");
+  }
+  reconfigure(previous?: Authorization, next?: Authorization) {
+    return this.transaction(() => {
+      this.revokePending();
+      return this.mandates.reconfigure(this.now(), previous, next);
+    });
+  }
   handle(command: DeliveryCommand, material: Material, attachmentOutput?: string): Result {
     return this.transaction(() => {
       if (command.op === "list" || command.op === "invalidate") {
-        for (const e of this.pending()) {
-          if (command.op === "invalidate") this.set(e, e.submitted ? "unknown" : "revoked");
-          else this.current(e, material);
-        }
+        if (command.op === "invalidate") {
+          this.mandates.invalidate();
+          this.revokePending();
+        } else for (const e of this.pending()) this.current(e, material);
         // Discard retired, unused grants. Receipts which prevent replay survive.
         this.db.exec(
           "DELETE FROM actions WHERE ticket IN (SELECT ticket FROM actions WHERE json_extract(data,'$.status') IN ('expired','changed','revoked','rejected') AND json_extract(data,'$.submitted') IS NOT 1 ORDER BY rowid DESC LIMIT -1 OFFSET 128)"

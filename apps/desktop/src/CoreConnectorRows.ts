@@ -305,7 +305,14 @@ function lineage(
   const thread = field(item, paths.threadPath || "threadId|chatId|conversationId");
   if (scope) ensure(thread === scope, "无法确认原件在选定的范围内");
   if (when < input.from || when > input.until) return null;
-  return { id, when, timeDeferred, revision: field(item, revPaths), thread, taskState: task?.taskState };
+  return {
+    id,
+    when,
+    timeDeferred,
+    revision: field(item, paths.versionPath || revPaths),
+    thread,
+    taskState: task?.taskState,
+  };
 }
 
 type ReadOutcome = Original | { object: string; deferred: true } | { object: string; unchanged: string };
@@ -359,7 +366,7 @@ async function original(
         ensure(parsedDetailTime === when, "详情与列表时间不符");
       }
     }
-    detailVersion = field(detail, revPaths);
+    detailVersion = field(detail, cap.paths.versionPath || revPaths);
     if (revision && detailVersion) ensure(revision === detailVersion, "详情与列表版本不符");
     text = textOf(detail, cap.paths.detailTextPath || "text|content|body");
     if (proof && field(detail, "version|revision|etag") === token) {
@@ -441,7 +448,8 @@ export async function* readRows(
   until: string,
   known: ReadIndex,
   session: Session,
-  priority?: string[]
+  priority?: string[],
+  capture?: ReadonlyMap<string, string>
 ): AsyncGenerator<ReadPage> {
   const from = windowStart(until);
   const recent = Date.parse(until) - 7 * dayMs;
@@ -468,6 +476,7 @@ export async function* readRows(
         const row = lineage(raw, cap.paths, query, binding.account, cap.scope, Boolean(cap.detail));
         if (!row) continue;
         const object = key(binding.source, row.id);
+        if (capture && capture.get(object) !== hash(object, row.revision, row.when)) continue;
         ensure(!objects.has(object), "插件分页中出现重复或冲突对象");
         objects.add(object);
         const fresh = Date.parse(row.when) > recent;
@@ -617,9 +626,10 @@ export async function metadata(
   until: string,
   session: Session,
   windows?: MetadataWindows,
-  lower?: string
+  lower?: string,
+  projectedList = false
 ): Promise<ConnectorChangeSet> {
-  ensure(cap.option.events, "该来源未提供只读变化元数据");
+  ensure(cap.option.events || projectedList, "该来源未提供只读变化元数据");
   const now = Date.parse(until);
   const from = new Date(
     Math.max(now - 7 * dayMs, Math.min(now, lower ? Date.parse(lower) : now - dayMs))
@@ -630,7 +640,8 @@ export async function metadata(
     binding.fingerprint,
     binding.domain,
     cap.scope,
-    cap.paths
+    cap.paths,
+    projectedList
   );
   const prior = windows?.get(binding.source);
   // A failed or expired plugin token is discarded. Recovery starts from the
@@ -645,7 +656,7 @@ export async function metadata(
       : undefined;
   const { query, seen, count, cursors }: Resume = resume ?? {
     scope,
-    query: { from, until, cursor: "", page: 1, metadataOnly: true },
+    query: { from, until, cursor: "", page: 1, metadataOnly: !projectedList, probing: true },
     seen: new Set(),
     count: { received: 0 },
     cursors: new Set(),
@@ -654,7 +665,7 @@ export async function metadata(
   const fields = [
     cap.paths.idPath || idPaths,
     cap.paths.timePath || timePaths,
-    revPaths,
+    cap.paths.versionPath || revPaths,
     cap.paths.threadPath || "threadId|chatId|conversationId",
     "account|accountId|account_id|profile",
   ]
@@ -664,11 +675,12 @@ export async function metadata(
   for (let i = 0; ; i++) {
     const result = pageResult(await cap.list(query), cap, query, count);
     for (const item of result.items) {
-      metadataFields(item, fields);
-      const row = lineage(item, cap.paths, query, binding.account, cap.scope);
+      if (!projectedList) metadataFields(item, fields);
+      // Use the signal contract even for projected lists. Never derive status or relevance from content.
+      const row = lineage(item, cap.paths, { ...query, metadataOnly: true }, binding.account, cap.scope);
       if (!row) continue;
       ensure(row.revision, "插件变化元数据缺少版本");
-      const object = key(binding.source, row.id);
+      const object = cap.objectForId?.(binding.source, row.id) ?? key(binding.source, row.id);
       ensure(!seen.has(object), "插件变化列表出现重复对象");
       seen.add(object);
       changes.push({ object, version: hash(object, row.revision, row.when), when: row.when });
@@ -739,4 +751,34 @@ export async function historicalDetail(
     "原件版本、范围或内容已改变"
   );
   return { text, when, version };
+}
+
+/** A declared detail call only. Never enumerate a group to discover an item. */
+export async function temporaryDetail(cap: Capability, binding: Binding, id: string, until: string) {
+  ensure(
+    cap.detail && !cap.autonomous && /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/.test(id),
+    "缺少单对象只读能力"
+  );
+  const raw = await cap.detail(id, { from: until, until, page: 1, cursor: "", metadataOnly: false });
+  const row = payload(raw);
+  for (const part of [raw, row]) {
+    accountOf(part, binding.account);
+    completeRecord(part);
+  }
+  ensure(record(row) && !Array.isArray(row.items) && !Array.isArray(row.results), "详情返回多个对象");
+  const returned = field(row, cap.paths.idPath || idPaths) || field(row, idPaths);
+  const thread = field(row, cap.paths.threadPath || "threadId|chatId|conversationId");
+  const text = textOf(row, cap.paths.detailTextPath || "text|content|body").replace(
+    secretUrl,
+    "[签名链接已省略]"
+  );
+  ensure(
+    returned === id &&
+      (!cap.scope || thread === cap.scope) &&
+      text &&
+      text.length <= 256000 &&
+      !text.includes("\0"),
+    "对象、读取范围或详情与授权不一致"
+  );
+  return { text, version: hash(binding.source, id, field(row, revPaths), text) };
 }

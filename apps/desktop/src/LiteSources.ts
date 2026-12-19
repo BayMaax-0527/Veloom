@@ -14,6 +14,7 @@ import {
 } from "@veloom/context-loom/core/Contracts";
 import { dayMs, windowStart } from "@veloom/context-loom/core/WindowAging";
 import { pairedTargets, readResource, runLanes } from "@veloom/context-loom/core/ReadPlan";
+import { validLiteOriginalId } from "@veloom/context-loom/lite/LoomOriginalVersions";
 import type { LiteOriginal, LoomLiteDb } from "@veloom/context-loom/lite/LoomLiteDb";
 import type { CoreCall } from "@veloom/shared/LoomCoreTypes.js";
 import type { ReadSession } from "./CoreAccess.js";
@@ -76,22 +77,31 @@ export function toLiteOriginal(
 function readIndex(store: LoomLiteDb, b: Binding, until: string, mark: SourceCursor) {
   const rows = store.db
     .prepare(
-      "SELECT original_id,external_object,version_stamp,json_extract(metadata_json,'$.stamp') stamp FROM originals WHERE active=1 AND source_id=? AND occurred_at BETWEEN ? AND ?"
+      "SELECT original_id,external_object,version_stamp,title,observed_at,occurred_at,json_extract(metadata_json,'$.occurrenceNonce') occurrenceNonce,json_extract(metadata_json,'$.stamp') stamp FROM originals WHERE active=1 AND source_id=? AND occurred_at BETWEEN ? AND ?"
     )
     .all(b.source, date(windowStart(until)), date(until));
   const known: ReadIndex = [];
+  // Readers compare source-version keys. Keep local occurrence IDs private to this snapshot.
+  const local = new Map<string, string>();
   for (const row of rows) {
-    const id = String(row.original_id),
-      object = String(row.external_object),
+    const object = String(row.external_object),
       version = String(row.version_stamp);
-    if (id === liteOriginalId(b, object, version))
-      known.push({ id, object, version, stamp: typeof row.stamp === "string" ? row.stamp : undefined });
+    if (!validLiteOriginalId(b, row)) continue;
+    const id = liteOriginalId(b, object, version);
+    local.set(id, String(row.original_id));
+    known.push({
+      id,
+      object,
+      version,
+      title: b.localOnly ? undefined : String(row.title).slice(0, 120),
+      stamp: typeof row.stamp === "string" ? row.stamp : undefined,
+    });
   }
   if (b.category === "capture") {
     const cleared = mark.cleared ?? 0;
     known.capture = { cleared, through: Math.max(cleared, mark.through ?? 0) };
   }
-  return known;
+  return { known, local };
 }
 
 function request(session: ReadSession, query: HostQuery, signal = session.controller.signal) {
@@ -159,7 +169,14 @@ export async function collectLiteSources(
   const signal = session.controller.signal;
   signal.throwIfAborted();
   check(access.enabled, "脉络已停用");
-  const only = focus ? new Set(pairedTargets(bindings, focus)) : undefined;
+  const only = focus
+    ? new Set(
+        pairedTargets(
+          bindings.filter((b) => !selection.paused?.includes(b.source)),
+          focus
+        )
+      )
+    : undefined;
   if (only)
     for (const id of only)
       check(bindings.some((b) => b.source === id) && !selection.paused?.includes(id), "来源不在本轮授权内");
@@ -179,8 +196,9 @@ export async function collectLiteSources(
   await runLanes(selected, readResource, signal, async (b) => {
     const source = b.source;
     const marker = sourceCursor(store, b);
-    const known = readIndex(store, b, until, marker);
+    const { known, local } = readIndex(store, b, until, marker);
     const hints = new Map(known.map((k) => [k.id, k]));
+    const stillActive = store.db.prepare("SELECT 1 FROM originals WHERE original_id=? AND active=1");
     const seen = new Set<string>(),
       objects = new Set<string>(),
       pages = new Set<string>(),
@@ -224,6 +242,7 @@ export async function collectLiteSources(
           for (const id of page.unchanged ?? []) {
             const hint = hints.get(id);
             check(hint && !objects.has(hint.object), "增量依据失效或来源分页重复");
+            check(stillActive.get(local.get(id)!), "增量读取期间原件已变化");
             objects.add(hint.object);
             seen.add(id);
           }
@@ -235,26 +254,22 @@ export async function collectLiteSources(
               continue;
             }
             const row = toLiteOriginal(b, item, now);
-            const existing = store.db
-              .prepare("SELECT active,external_object FROM originals WHERE original_id=?")
-              .get(row.original_id);
-            if (existing && !existing.external_object) {
+            if (page.priority?.includes(row.original_id)) row.fast_wake = 1;
+            const outcome = store.ingestVersion(row, "current");
+            if (outcome.cleared) {
               mark.skipped = (mark.skipped ?? 0) + 1;
               continue;
             }
-            if (existing && !existing.active) {
-              addGap(gaps, "来源返回已失效的旧版本，保留当前记录待核实");
+            if (outcome.gap) {
+              addGap(gaps, outcome.gap);
               continue;
             }
-            if (!existing) {
-              if (page.priority?.includes(row.original_id)) row.fast_wake = 1;
-              store.ingest(row);
-              count++;
-            }
+            if (outcome.added) count++;
             seen.add(row.original_id);
           }
           const closed = page.complete && !gaps.size;
-          if (closed) for (const item of known) if (!seen.has(item.id)) store.retire(item.id, now);
+          if (closed)
+            for (const item of known) if (!seen.has(item.id)) store.retire(local.get(item.id)!, now);
           if (!page.next && !page.captureIncomplete && page.captureThrough !== undefined)
             mark.through = page.captureThrough;
           mark.next = page.next || undefined;
@@ -284,6 +299,18 @@ export async function collectLiteSources(
 
 type LookupResult = { originalId: string; text?: string; gap?: string };
 
+// The host limits a single page of I/O. The model may request subsequent
+// pages within the same session and budget, with the same scope on every read.
+export async function lookupRequestedOriginals(store: LoomLiteDb, session: ReadSession, ids: string[]) {
+  const requested = [...new Set(ids)];
+  const results: LookupResult[] = [];
+  for (let i = 0; i < requested.length; i += lookupLimit) {
+    session.controller.signal.throwIfAborted();
+    results.push(...(await lookupLiteOriginals(store, session, requested.slice(i, i + lookupLimit))));
+  }
+  return results;
+}
+
 /** Only known IDs, never a path, client-supplied address, generated search query or command. */
 export async function lookupLiteOriginals(
   store: LoomLiteDb,
@@ -310,7 +337,7 @@ export async function lookupLiteOriginals(
         version = String(row.version_stamp);
       const when = iso(Number(row.occurred_at)),
         text = String(row.raw_text);
-      check(text && originalId === liteOriginalId(binding, object, version), "原件身份无效");
+      check(text && validLiteOriginalId(binding, row), "原件身份无效");
       if (date(when) >= date(until) - 30 * dayMs) {
         output.push({ originalId, text });
         continue;
@@ -324,7 +351,7 @@ export async function lookupLiteOriginals(
         object,
         version,
         when,
-        origin: originalId,
+        origin: liteOriginalId(binding, object, version),
         stamp,
         ...(binding.category === "cli" || binding.category === "mcp" ? { detailId } : {}),
         start: 0,
@@ -335,10 +362,14 @@ export async function lookupLiteOriginals(
       const response = await request(session, { kind: "lookback", binding, target, until });
       session.controller.signal.throwIfAborted();
       check(
-        response && "quote" in response && response.origin === originalId && response.quote === quote,
+        response && "quote" in response && response.origin === target.origin && response.quote === quote,
         "原件版本已变化"
       );
       sourceCursor(store, binding);
+      check(
+        store.db.prepare("SELECT 1 FROM originals WHERE original_id=? AND active=1").get(originalId),
+        "原件已失效"
+      );
       output.push(
         compacted
           ? { originalId, text: response.quote, gap: "该历史原件已精简，仅保留前 420 字摘要" }

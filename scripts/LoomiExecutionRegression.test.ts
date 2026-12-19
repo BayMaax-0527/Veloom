@@ -454,3 +454,221 @@ test("switching the model account while awaiting a tool call prevents even a man
   const root = join(rt.dataDir, "loomi-products");
   for (const id of await readdir(root)) assert.deepEqual(await readdir(join(root, id)), []);
 });
+
+for (const withTool of [true, false])
+  test(
+    withTool
+      ? "Loomi 在工具轮次接收同域重要变化，模型自行修正答复，工具不会重放"
+      : "末轮收到更正时无工具复核，修正直接进入答复",
+    async (t) => {
+      const { agent, access } = await setup(t);
+      const { runLoom } = await import("@veloom/context-loom/lite/LoomUnderstand");
+      const observed: string[] = [];
+      net.fetch = async (_, init) => {
+        observed.push(String(init?.body));
+        if (observed.length === 1) {
+          const s = agent.store;
+          s.source({
+            source_id: "approval",
+            category: "mail",
+            collection_state: "active",
+            access_tier: "full",
+          });
+          const now = Date.now();
+          s.ingest({
+            source_id: "approval",
+            external_object: "object",
+            version_stamp: "2",
+            origin_class: "direct",
+            locator: "accounting",
+            raw_text: "审定收入增补 4267",
+            occurred_at: now,
+            observed_at: now,
+          });
+          const r = await runLoom(s, {
+            now,
+            owner: "用户",
+            role: "财务",
+            authRevision: access.auth.revision,
+            infer: async (req) => {
+              assert.match(req.system, /foregroundRefs/);
+              assert.doesNotMatch(req.input, /前台原话/);
+              return JSON.stringify({ foregroundRefs: ["O1"] });
+            },
+          });
+          assert.deepEqual(r.issues, []);
+          if (!withTool) return completion("本轮收入已初步核实");
+          return invoke("veloom_loom_work", { query: "财务" });
+        }
+        assert.match(observed.at(-1)!, /审定收入增补 4267/);
+        if (!withTool) {
+          const body = JSON.parse(observed.at(-1)!);
+          assert.match(observed.at(-1)!, /本轮收入已初步核实/);
+          assert.equal(body.tools, undefined);
+          return completion(JSON.stringify({ note: "本轮收入需按审定金额增补 4267。" }), {
+            model: profile.defaultModel,
+          });
+        }
+        return completion("已按新口径核对。");
+      };
+      const result = await agent.command({
+        op: "chat",
+        text: "前台原话，分析本月收入",
+        requestId: "newEvidence",
+      });
+      const id = reply(result);
+      assert.match(result.turns.find((t) => t.id === id)!.text, withTool ? /新口径/ : /审定金额增补 4267/);
+      assert.equal(observed.length, 2);
+    }
+  );
+
+test("同轮后到证据逐批进入工具和结果复核，临时草稿不会凭旧依据继续提交", async (t) => {
+  const { agent, access } = await setup(t);
+  const { runLoom } = await import("@veloom/context-loom/lite/LoomUnderstand");
+  const s = agent.store;
+  const push = async (i: number, text: string) => {
+    if (i === 1)
+      s.source({ source_id: "approval", category: "mail", collection_state: "active", access_tier: "full" });
+    const now = Date.now();
+    s.ingest({
+      source_id: "approval",
+      external_object: "approval" + i,
+      version_stamp: "1",
+      origin_class: "direct",
+      locator: "accounting",
+      raw_text: text,
+      occurred_at: now,
+      observed_at: now,
+    });
+    const r = await runLoom(s, {
+      now,
+      owner: "用户",
+      role: "财务",
+      authRevision: access.auth.revision,
+      infer: async (req) => {
+        assert.match(req.system, /foregroundRefs/);
+        return JSON.stringify({ foregroundRefs: ["O1"] });
+      },
+    });
+    assert.deepEqual(r.issues, []);
+  };
+  const inputs: string[] = [];
+  net.fetch = async (_, init) => {
+    const body = String(init?.body);
+    inputs.push(body);
+    if (inputs.length === 1) {
+      await push(1, "第一笔已核实 4267");
+      return invoke("veloom_loom_work", { query: "财务" });
+    }
+    if (inputs.length === 2) {
+      assert.match(body, /第一笔已核实 4267/);
+      await push(2, "第二笔调整到 9981");
+      return invoke("veloom_present", {
+        title: "回复",
+        facets: {
+          replyDrafts: [{ subject: "给财务的草稿", bodyText: "第二笔仍为 9111" }],
+          sensitive: "限内部",
+        },
+      });
+    }
+    if (inputs.length === 3) {
+      assert.match(body, /第二笔调整到 9981/);
+      await push(3, "第三笔已撤回 4781");
+      return completion("草稿已经写好");
+    }
+    assert.equal(JSON.parse(body).tools, undefined);
+    assert.match(body, /第二笔仍为 9111/);
+    assert.match(body, /第三笔已撤回 4781/);
+    return completion(JSON.stringify({ note: "第二笔金额已变更，第三笔已撤回。", affectedDrafts: [1] }), {
+      model: profile.defaultModel,
+    });
+  };
+  const view = await agent.command({ op: "chat", text: "请起草本次金额核对回复", requestId: "twice" });
+  const id = reply(view);
+  assert.equal(inputs.length, 4, JSON.stringify(view.turns));
+  assert.match(view.turns.find((t) => t.id === id)!.text, /第三笔已撤回/);
+  const card = view.cards.find((c) => c.turnId === id)!;
+  assert.equal(card.facets.replyDrafts?.[0].deliveryAvailable, false);
+  assert.equal(card.facets.replyDrafts?.[0].bodyText, "第二笔仍为 9111");
+  assert.equal(card.facets.sensitive, "限内部");
+});
+
+test("末轮复核仅停用模型明确列出的旧版，保留本人手稿和落盘文件，不暴露路径", async () => {
+  const { reviewProducts, applyReview } = await import("../apps/desktop/src/LoomiRecheck.js");
+  const facets: LiteFacets = {
+    replyDrafts: ["手稿", "无关回复"].map((bodyText, i) => ({
+      id: "d" + i,
+      revision: 7,
+      edited: true,
+      subject: "报价",
+      bodyText,
+      channel: "email",
+      sourceRef: "s",
+      deliveryAvailable: true,
+    })),
+    filePlans: [
+      {
+        id: "f",
+        revision: 2,
+        fileRef: "f1",
+        verified: true,
+        seal: "internalSecret",
+        intent: { op: "replace_text", before: "甲", after: "乙" },
+      },
+    ],
+    artifacts: [
+      {
+        kind: "document",
+        id: "doc",
+        title: "核对.docx",
+        summary: "送审版",
+        filePath: "/hidden/user/核对.docx",
+      },
+    ],
+  };
+  const body = JSON.stringify(reviewProducts(facets));
+  assert.match(body, /手稿/);
+  assert.match(body, /送审版/);
+  assert.doesNotMatch(body, /hidden|internalSecret/);
+  const orig = structuredClone(facets);
+  assert.throws(() => applyReview(facets, { note: "", affectedPlans: [2], affectedDrafts: [1] }));
+  assert.deepEqual(facets, orig);
+  applyReview(facets, { note: "已更正", affectedDrafts: [1], affectedPlans: [1] });
+  assert.equal(facets.replyDrafts![0].deliveryAvailable, false);
+  assert.equal(facets.replyDrafts![0].bodyText, "手稿");
+  assert.deepEqual(facets.replyDrafts![1], orig.replyDrafts![1]);
+  assert.equal(facets.filePlans![0].verified, false);
+  assert.equal(facets.filePlans![0].seal, undefined);
+  assert.deepEqual(facets.artifacts, orig.artifacts);
+});
+
+test("主窗口可查看与停止临时关注，小窗、旧编号或错域不能触发停止", async (t) => {
+  const { agent } = await setup(t);
+  const id = "temporary:01234567";
+  agent.store.source({
+    source_id: id,
+    domain: "personal",
+    category: "temporary",
+    collection_state: "active",
+    access_tier: "local_only",
+    plan_cache_json: JSON.stringify({
+      purpose: "航班时间变更",
+      project: "旅行",
+      target: "行程.xlsx",
+      until: Date.now() + 3600000,
+      retain: false,
+      instruction: "仅本人可见的完整指令",
+    }),
+  });
+  const main = await agent.command({ op: "view" });
+  assert.ok("grants" in main && main.grants?.[0].title === "旅行 / 行程.xlsx");
+  assert.doesNotMatch(JSON.stringify(main), /仅本人可见的完整指令/);
+  const popup = await agent.command({ op: "view" }, true);
+  assert.equal("grants" in popup, false);
+  const revoke = { op: "revokeGrant", kind: "temporary", id, domain: "personal" } as const;
+  await assert.rejects(agent.command(revoke, true), /主窗口/);
+  await assert.rejects(agent.command({ ...revoke, domain: "work" }), /已结束/);
+  const stopped = await agent.command(revoke);
+  assert.ok("grants" in stopped && stopped.grants?.length === 0);
+  await assert.rejects(agent.command(revoke), /已结束/);
+});

@@ -5,7 +5,6 @@ import { randomUUID } from "node:crypto";
 import {
   check,
   hash,
-  lookupLimit,
   matchesReportedModel,
   PIPELINE_MAX_CALLS,
   requireItem,
@@ -41,6 +40,7 @@ import {
   readConnector,
 } from "./CoreConnectors.js";
 import { sourceFor } from "./CoreConnectorSession.js";
+import { trustedIdentityPlugins } from "./CoreConnectorCli.js";
 import { discoverOwnerIdentity, type DiscoveredIdentity } from "./CoreAutonomousSensor.js";
 import { program, safeConnectorCustomEnv } from "./CoreConnectorProcess.js";
 import { managedConnectorSearchDirs } from "./ManagedConnectorCli.js";
@@ -53,7 +53,7 @@ export { invalidateCoreAcpProviderCache };
 
 const identityCache = new WeakMap<object, { expiresAt: number; value: DiscoveredIdentity | null }>();
 
-async function cachedAcpProviders(rt: MainRuntime): Promise<ProviderInfo[]> {
+export async function cachedAcpProviders(rt: MainRuntime): Promise<ProviderInfo[]> {
   if (!rt.cliAgentInstaller) return [];
   const sig = JSON.stringify([
     rt.cachedPreferences?.cliOverrides ?? null,
@@ -92,7 +92,7 @@ export async function cachedSuggestedIdentity(
       ? await rt.configStore.listPlugins().catch(() => [])
       : [];
   const autoPlugins = await autoDetectedLocalCliPlugins(rt, allPlugins).catch(() => []);
-  const plugins = [...allPlugins, ...autoPlugins];
+  const plugins = await trustedIdentityPlugins(rt, [...allPlugins, ...autoPlugins]);
   const value = await discoverOwnerIdentity({
     mailAccounts: accounts,
     plugins,
@@ -490,6 +490,9 @@ export class ReadSession {
   private readonly pendingSourceCalls = new Map<string, CoreCall[]>();
   private visionCalls = 0;
   private totalCalls = 0;
+  get remainingCalls() {
+    return Math.max(0, PIPELINE_MAX_CALLS - this.totalCalls);
+  }
   constructor(
     private readonly rt: MainRuntime,
     readonly access: Access,
@@ -605,6 +608,14 @@ export class ReadSession {
         });
       return readConnector(rt, b, grant, until, signal, known, () => this.revalidate(signal), priority, {
         ownerName,
+        events:
+          !b.localOnly && access.auth.selection.automation?.events
+            ? {
+                revision: access.auth.revision,
+                cadence: access.auth.selection.automation.cadence,
+                rules: access.auth.selection.rules,
+              }
+            : undefined,
         coveredBuiltInSources,
         complete: (req, callSignal) =>
           this.complete({ ...req, source: b.source }, callSignal, undefined, false, b.source),
@@ -637,6 +648,41 @@ export class ReadSession {
       throw new Error("身份、范围或模型配置已经改变，旧授权失效");
     }
   }
+  async *thread(source: string, target: string, start: number, until: string, clearedAt?: number) {
+    const signal = this.controller.signal;
+    const binding = requireItem(this.access.auth.bindings.find((b) => b.source === source));
+    const category = binding.category;
+    check(
+      (category === "mail" || category === "sent") &&
+        !binding.localOnly &&
+        this.trigger === "event" &&
+        Date.parse(until) <= Date.now(),
+      "线程不在本轮范围"
+    );
+    const live = () => {
+      signal.throwIfAborted();
+      check(this.includesSource(source) && Date.now() < this.expires, "来源已暂停或授权已失效");
+    };
+    live();
+    await this.revalidate(signal);
+    const accounts = await this.rt.configStore.listMailAccountsWithSecrets();
+    const account = requireItem(
+      accounts.find((a) => a.enabled && mailBinding(a, category).source === source)
+    );
+    for await (const page of readMailbox(account, binding, until, signal, [], {
+      kind: "thread",
+      target,
+      start,
+      live,
+      sentThread: true,
+      clearedAt,
+    })) {
+      await this.revalidate(signal);
+      live();
+      this.touch();
+      yield page;
+    }
+  }
   includesSource(source: string) {
     return (
       (!this.focus || this.focus.includes(source)) && !this.access.auth.selection.paused?.includes(source)
@@ -660,7 +706,8 @@ export class ReadSession {
         "历史原件不在当前授权内"
       );
       check(!selected.localOnly && this.includesSource(selected.source), "来源已暂停或不在本轮范围");
-      check(this.reviewed.size < lookupLimit && !this.reviewed.has(target.origin), "已达到本轮定向核对上限");
+      check(!this.reviewed.has(target.origin), "该版本已定向核对");
+      check(this.reviewed.size + this.totalCalls < PIPELINE_MAX_CALLS, "本轮定向核对预算已用完");
       this.reviewed.add(target.origin);
       const part = AbortSignal.any([signal, AbortSignal.timeout(10000)]);
       const result = await reviewOriginal(rt, access, selected, target, until, part, () =>

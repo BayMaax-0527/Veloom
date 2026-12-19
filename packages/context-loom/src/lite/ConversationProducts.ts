@@ -1,3 +1,4 @@
+import { mailAddress } from "./ActionAddress.js";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import type {
@@ -203,7 +204,9 @@ export async function present(
           (source.category !== "mail" ? source.locator : "") ||
           source.actor_name ||
           source.actor_id
-        : d.recipient?.trim().toLowerCase();
+        : d.recipient
+          ? mailAddress(d.recipient.trim())
+          : undefined;
       const attachments = (d.attachmentRefs ?? []).map((id) => {
         const o = byRef(ctx.os, "O", id);
         check(o.category === "workspace", "附件未核实");

@@ -83,6 +83,7 @@ export async function deliveryServices(t: TestContext, extraHeaders: string[]) {
     smtpConnections: 0,
     validity: 99,
     specialSent: true,
+    literalSent: false,
     wrongUid: false,
     appendSent: true,
     response: "250 accepted\r\n",
@@ -112,15 +113,36 @@ export async function deliveryServices(t: TestContext, extraHeaders: string[]) {
           finish(login);
         } else if (!login) finish(false);
         else if (command === 'LIST "" "*"') {
-          if (events.specialSent) socket.write('* LIST (\\Sent) "/" "Sent"\r\n');
+          if (events.specialSent && events.literalSent) socket.write('* LIST (\\Sent) "/" {9}\r\n已发送\r\n');
+          else if (events.specialSent) socket.write('* LIST (\\Sent) "/" "Sent"\r\n');
           finish(true);
-        } else if (/^EXAMINE "(INBOX|Sent)"$/.test(command)) {
-          folder = command.split('"')[1];
+        } else if (/^EXAMINE "(INBOX|Sent|已发送)"$/.test(command)) {
+          folder = command.split('"')[1].replace("已发送", "Sent");
           socket.write("* OK [UIDVALIDITY " + events.validity + "] valid\r\n");
           finish(true);
         } else if (folder && command.startsWith("UID SEARCH SINCE ")) {
           socket.write("* SEARCH" + messages.map((_, i) => " " + (i + 1)).join("") + "\r\n");
           finish(true);
+        } else if (
+          folder &&
+          /^UID FETCH \d+ \(UID BODY\.PEEK\[HEADER\.FIELDS \((FROM|TO)\)\]\)$/.test(command)
+        ) {
+          const uid = Number(command.split(" ")[2]);
+          const raw = messages[uid - 1];
+          const field = command.includes("(FROM)") ? "FROM" : "TO";
+          const header = (raw?.match(new RegExp("^" + field + ": .+$", "im"))?.[0] ?? "") + "\r\n\r\n";
+          socket.write(
+            "* 1 FETCH (UID " +
+              uid +
+              " BODY[HEADER.FIELDS (" +
+              field +
+              ")] {" +
+              Buffer.byteLength(header) +
+              "}\r\n" +
+              header +
+              ")\r\n"
+          );
+          finish(!!raw);
         } else if (folder === "INBOX" && command.startsWith("UID SEARCH OR ")) {
           events.threadSearch.push(command);
           const terms = [...command.matchAll(/HEADER (In-Reply-To|References) "(<[^"]+>)"/g)];
@@ -161,17 +183,25 @@ export async function deliveryServices(t: TestContext, extraHeaders: string[]) {
           finish(true);
         } else if (
           folder &&
-          /^UID FETCH \d+(?:,\d+)* \(UID RFC822\.SIZE BODY\.PEEK\[HEADER\.FIELDS \(DATE\)\]\)$/.test(command)
+          /^UID FETCH \d+(?:,\d+)* \(UID RFC822\.SIZE BODY\.PEEK\[HEADER\.FIELDS \(DATE\)\](?: INTERNALDATE)?\)$/.test(
+            command
+          )
         ) {
           for (const id of command.split(" ")[2].split(",").map(Number)) {
             const raw = messages[id - 1];
             if (!raw) continue;
             const date = raw.match(/^Date: .+$/m)![0] + "\r\n\r\n";
+            const internal =
+              new Date(date.slice(6).trim())
+                .toUTCString()
+                .slice(5, 25)
+                .replace(/^(\d+) (\w+) /, "$1-$2-") + " +0000";
             socket.write(
               "* " +
                 id +
                 " FETCH (UID " +
                 id +
+                (command.includes(" INTERNALDATE") ? ' INTERNALDATE "' + internal + '"' : "") +
                 " RFC822.SIZE " +
                 Buffer.byteLength(raw) +
                 " BODY[HEADER.FIELDS (DATE)] {" +

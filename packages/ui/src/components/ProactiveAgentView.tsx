@@ -206,7 +206,7 @@ function Timeline({
                 (turn.role === "user" ? (
                   <div className={styles.bubble}>{turn.text}</div>
                 ) : (
-                  <div className={turn.text.length > 480 ? styles.article : styles.bubble}>
+                  <div className={styles.bubble}>
                     <MarkdownView passive content={turn.text} />
                   </div>
                 ))}

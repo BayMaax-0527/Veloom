@@ -175,22 +175,38 @@ export function connectSocket(
   host: string,
   port: number,
   useTls: boolean,
-  timeoutMs = 12_000
+  timeoutMs = 12_000,
+  signal?: AbortSignal
 ): Promise<LineSocket> {
   return new Promise((resolve, reject) => {
+    signal?.throwIfAborted();
+    const dispose = () => {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", abort);
+    };
+    const abort = () => {
+      dispose();
+      sock.destroy();
+      reject(signal?.reason);
+    };
+    const onReady = () => {
+      dispose();
+      if (!sock.destroyed) resolve(new LineSocket(sock));
+    };
+    const sock = useTls
+      ? tls.connect(
+          { host, port, servername: net.isIP(host) ? undefined : host, rejectUnauthorized: true },
+          onReady
+        )
+      : net.connect({ host, port }, onReady);
     const timer = setTimeout(() => {
+      dispose();
       sock.destroy();
       reject(new Error(`连接邮件服务器 ${host}:${port} 超时`));
     }, timeoutMs);
-    const onReady = () => {
-      clearTimeout(timer);
-      resolve(new LineSocket(sock));
-    };
-    const sock = useTls
-      ? tls.connect({ host, port, servername: host, rejectUnauthorized: true }, onReady)
-      : net.connect({ host, port }, onReady);
+    signal?.addEventListener("abort", abort, { once: true });
     sock.once("error", (e) => {
-      clearTimeout(timer);
+      dispose();
       reject(e);
     });
   });

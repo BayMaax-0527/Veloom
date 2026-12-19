@@ -19,6 +19,7 @@ import {
   readingsLite,
   syncLiteSources,
   lookupLiteOriginals,
+  lookupRequestedOriginals,
   toLiteOriginal,
   importLiteClear,
 } from "../apps/desktop/src/LiteSources.js";
@@ -89,6 +90,13 @@ test("Lite reads overlapping workspace pages once, retires absent records only o
     const found = await lookupLiteOriginals(store, session, [id, ...hits.map((h) => h.id)]);
     assert.equal(found.length, 3);
     assert.equal(found[0].text, body);
+    const requested = hits.filter((h) => h.text !== "采购资料 5").map((h) => h.id);
+    const pages = await lookupRequestedOriginals(store, session, [...requested, requested[0]]);
+    assert.deepEqual(
+      pages.map((r) => r.originalId),
+      requested
+    );
+    assert.ok(pages.length > 3 && pages.every((r) => r.text && !r.gap));
   } finally {
     session.close();
   }
@@ -97,6 +105,13 @@ test("Lite reads overlapping workspace pages once, retires absent records only o
     const [found] = await lookupLiteOriginals(store, limited, [hits[0].id]);
     assert.ok(found.gap);
     assert.equal(found.text, undefined);
+    const denied = await lookupRequestedOriginals(
+      store,
+      limited,
+      hits.map((h) => h.id)
+    );
+    assert.equal(denied.length, hits.length);
+    assert.ok(denied.every((r) => r.gap && !r.text));
   } finally {
     limited.close();
   }
@@ -462,4 +477,169 @@ test("Lite capture consent narrows to the typed note and re-enabling does not re
   const { next } = withoutSource(full.options, full.auth.bindings[0].source, full.auth.bindings);
   assert.equal(next.captureAttachments, undefined);
   assert.equal((await findAccess(rt, next, 0, false, full.auth)).auth.bindings.length, 0);
+});
+
+test("同一 UID 从完整列表消失再出现，仅重新核实一次，旧引用保持失效", async (t) => {
+  const { runLoom } = await import("@veloom/context-loom/lite/LoomUnderstand");
+  const { actionInputs } = await import("@veloom/context-loom/lite/ActionMaterial");
+  const { originalEvent } = await import("@veloom/context-loom/lite/LoomOriginalVersions");
+  const server = await mailboxServer();
+  t.after(() => server.close());
+  const { rt, selection } = await runtime(t, server.account.imapPort);
+  Object.assign(rt.configStore, {
+    listMailAccounts: async () => [server.account],
+    listMailAccountsWithSecrets: async () => [server.account],
+  });
+  const row = { id: "quote", title: "报价", body: "已批复报价42元", when: iso(Date.now() - dayMs) };
+  const access = await findAccess(rt, { ...selection, projectIds: [] }, 0, true);
+  const store = memory(t);
+  const read = async (added: number, changes: unknown[]) => {
+    const result = await collect(store, rt, access);
+    assert.deepEqual(result.gaps, []);
+    assert.equal(result.added, added);
+    const observed: unknown[] = [];
+    const response = await runLoom(store, {
+      now: Date.now(),
+      owner: "",
+      role: "",
+      infer: async (req) => {
+        const { newCount, materials } = JSON.parse(req.input).context;
+        observed.push(
+          ...materials
+            .slice(0, newCount)
+            .map((o: { active: boolean; change?: string }) => [o.active, o.change])
+        );
+        return "{}";
+      },
+    });
+    assert.deepEqual(response.issues, []);
+    assert.deepEqual(observed, changes);
+  };
+  const active = () => store.db.prepare("SELECT * FROM originals WHERE active=1").get()!;
+  const verified = (originalId: string) =>
+    actionInputs(store.db, access.auth, "work", [{ originalId }], true, Date.now()).refs.get(originalId);
+  server.inbox.push(row);
+  await read(1, [[true, undefined]]);
+  const first = active(),
+    before = String(first.original_id);
+  const check = verified(before);
+  const event = originalEvent(store.db, before);
+  server.inbox.length = 0;
+  await read(0, [[false, "unavailable"]]);
+  assert.equal(active(), undefined);
+  server.inbox.push(row);
+  await read(1, [[true, undefined]]);
+  const restored = active(),
+    after = String(restored.original_id);
+  assert.notEqual(after, before);
+  assert.equal(restored.occurred_at, first.occurred_at);
+  assert.equal(restored.version_stamp, first.version_stamp);
+  assert.deepEqual(originalEvent(store.db, after), event);
+  assert.throws(() => verified(before), /已变化/);
+  assert.deepEqual(verified(after), check);
+  const session = new ReadSession(rt, access);
+  try {
+    const [old, current] = await lookupLiteOriginals(store, session, [before, after]);
+    assert.ok(old.gap);
+    assert.equal(current.text, restored.raw_text);
+  } finally {
+    session.close();
+  }
+  const k = server.commands.length;
+  await read(0, []);
+  assert.ok(!server.commands.slice(k).some((command) => command.startsWith("UID FETCH")));
+  assert.equal(active().original_id, after);
+  server.inbox.push(row);
+  await read(1, [[true, undefined]]);
+  assert.equal(store.db.prepare("SELECT count(*) n FROM originals WHERE active=1").get()?.n, 2);
+  store.db
+    .prepare(
+      "UPDATE originals SET metadata_json=json_remove(metadata_json,'$.occurrenceNonce') WHERE original_id=?"
+    )
+    .run(after);
+  assert.throws(() => verified(after), /已变化/);
+});
+
+test("重新出现的旧文件仍按来源版本回读，旧编号不可执行", async (t) => {
+  const { readLiteFile } = await import("../apps/desktop/src/LiteFile.js");
+  const { rt, selection } = await runtime(t);
+  const access = await findAccess(rt, selection, 0, true),
+    b = access.auth.bindings[0];
+  const store = memory(t);
+  syncLiteSources(store, access);
+  const dir = access.options.projects[0].path;
+  const path = join(dir, "restored.txt"),
+    body = "历史版本";
+  await writeFile(path, body);
+  const previous = new Date(Date.now() - 180 * dayMs);
+  await utimes(path, previous, previous);
+  const info = await stat(path),
+    stamp = workspaceFileStamp(info);
+  const item = original(body, "restored.txt", { stamp, when: iso(info.mtimeMs), version: hash(body, stamp) });
+  const before = store.ingest(toLiteOriginal(b, item));
+  store.retire(before);
+  const { id: after } = store.ingestVersion(toLiteOriginal(b, item), "current");
+  assert.notEqual(before, after);
+  const session = new ReadSession(rt, access);
+  try {
+    const [old, restored] = await lookupLiteOriginals(store, session, [before, after]);
+    assert.ok(old.gap);
+    assert.deepEqual(restored, { originalId: after, text: body });
+  } finally {
+    session.close();
+  }
+  await assert.rejects(readLiteFile(access, store.db, before), /当前文件版本/);
+  assert.equal((await readLiteFile(access, store.db, after)).text, body);
+});
+
+test("复现原件跨重启保持顺序，原有卡片和事实不会复活", async (t) => {
+  const path = join(isolatedRoot(t), "loom.sqlite");
+  const b = { ...workspace, category: "cli" as const, source: "cli:ledger" };
+  const access = { enabled: true, auth: { bindings: [b], selection: {} } } as Access;
+  const start = Date.now() - dayMs;
+  const input = (version: string, n: number) =>
+    toLiteOriginal(b, original(version, "payee", { version, when: iso(start + n) }), start + n);
+  const first = new LoomLiteDb(path);
+  t.after(() => first.close());
+  syncLiteSources(first, access);
+  const a = first.ingest(input("A", 1));
+  const citations_json = JSON.stringify([{ originalId: a }]);
+  first.fact(
+    {
+      fact_kind: "event",
+      basis_kind: "evidence",
+      topic_key: "报价",
+      narrative: "历史报价",
+      valid_from: start,
+      citations_json,
+    },
+    start + 1
+  );
+  first.card(
+    { domain: "work", dedupe_key: "card", title: "报价", prepared_summary: "原报价", citations_json },
+    start + 1
+  );
+  first.ingest(input("B", 2));
+  const next = first.ingest(input("A", 3));
+  assert.notEqual(next, a);
+  first.close();
+  const store = new LoomLiteDb(path);
+  t.after(() => store.close());
+  assert.equal(store.ingest(input("A", 3)), next);
+  assert.equal(store.ingest(input("A", 1)), a);
+  assert.equal(store.db.prepare("SELECT card_state FROM work_cards").get()?.card_state, "superseded");
+  assert.equal(
+    store.db.prepare("SELECT recorded_until FROM narrative_facts").get()?.recorded_until,
+    start + 2
+  );
+  assert.equal(store.db.prepare("SELECT original_id FROM originals WHERE active=1").get()?.original_id, next);
+  store.retire(next, start + 4);
+  const repeated = store.ingestVersion({ ...input("A", 3), observed_at: start + 5 }, "signal");
+  assert.ok(repeated.gap && !repeated.added);
+  assert.equal(store.db.prepare("SELECT count(*) n FROM originals WHERE active=1").get()?.n, 0);
+  const last = store.ingest(input("A", 6));
+  assert.notEqual(last, next);
+  const corrupt = store.ingestVersion({ ...input("A", 7), raw_text: "矛盾正文" }, "current");
+  assert.ok(corrupt.gap && !corrupt.added);
+  assert.equal(store.db.prepare("SELECT original_id FROM originals WHERE active=1").get()?.original_id, last);
 });

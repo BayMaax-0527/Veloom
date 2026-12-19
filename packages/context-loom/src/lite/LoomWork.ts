@@ -17,9 +17,18 @@ export interface LiteIO {
   role: string;
   rules?: string;
   infer: (request: Request) => Promise<string>;
-  readFile?: (id: string) => Promise<unknown>;
+  remainingCalls?: () => number;
+  readFile?: (id: string, offset?: number) => Promise<unknown>;
   verifyPlan?: (plan: LiteFilePlan) => Promise<LiteFilePlan>;
   lookup?: (ids: string[]) => Promise<Array<{ originalId: string; text?: string; gap?: string }>>;
+  eventQuota?: import("@veloom/shared/LoomCoreTypes.js").EventQuota;
+  allowQuietOverride?: boolean;
+  quietEnd?: string;
+  sourceEvents?: import("@veloom/shared/LoomCoreTypes.js").SourceEvent[];
+  crossDomain?: boolean;
+  authRevision?: number;
+  onUrgentPublished?: (override: boolean) => void;
+  publicResearch?: import("./LoomResearch.js").PublicResearch;
   review?: boolean;
   quiet?: boolean;
   digestTime?: string;
@@ -27,12 +36,21 @@ export interface LiteIO {
   /** Limit a source retry to the selected inputs. It never grants additional read rights. */
   focus?: string[];
   checkedSources?: string[];
+  onReviewed?: (source: string) => void;
+  watch?: {
+    sources: string[];
+    ids: string[];
+    threads: string[];
+    checked: string[];
+    gaps: { domain: string; note: string }[];
+  };
   /** Sources with explicit per-source S1 reader overrides from SettingsLoomiReaders. */
   readerSources?: ReadonlySet<string>;
   /** True when a dedicated global S1 screening model is configured separately from S2. */
   hasLightModel?: boolean;
-  gaps?: (domain: LiteDomain) => string[];
+  gaps?: (domain: LiteDomain, source?: string) => string[];
   clock?: boolean;
+  localAlarmClock?: boolean;
   batched?: boolean;
   onChange?: () => void;
 }
@@ -69,10 +87,20 @@ export interface Steps {
   paths?: string[];
   sensitive?: string;
   notifyAt?: number;
+  alarmAt?: number;
   prepareAt?: number;
   checkAt?: number;
   condition?: string;
   urgent?: boolean;
+  quietOverride?: boolean;
+  invalidated?: boolean;
+  userSchedule?: boolean;
+  endAt?: number;
+  interim?: boolean;
+  ownerTitle?: boolean;
+  ownerDue?: boolean;
+  ownerNote?: boolean;
+  watch?: { source: string; object?: string; thread?: string; until: number };
   facets?: string[];
   reason?: string;
   requested?: string;
@@ -178,12 +206,25 @@ function localStamp(t: number) {
     hm(Math.abs(offset) % 60)
   );
 }
+const channelNames: Record<Original["channel_kind"], string> = {
+  human: "普通消息",
+  system_notice: "系统通知",
+  bulk_marketing: "营销群发标记",
+};
 export function inputOriginal(o: Original, id: string, max = 4800) {
+  const meta = JSON.parse(o.metadata_json || "{}");
   return {
+    object: key(o.source_id, o.external_object),
+    version: key(o.version_stamp),
+    active: Boolean(o.active),
+    change: o.active ? undefined : (meta.retiredReason ?? "unavailable"),
+    changedAt: meta.retiredAt ? localStamp(meta.retiredAt) : undefined,
+    observedAt: localStamp(o.observed_at),
+    length: o.raw_text.length,
     id,
     kind: o.category,
     origin: o.origin_class,
-    channel: o.channel_kind,
+    channel: channelNames[o.channel_kind],
     title: o.title,
     actor: o.actor_name || o.actor_id,
     recipient: o.recipient_scope,
@@ -205,6 +246,15 @@ export function inputWork(w: Work, id: string) {
     due: dueLabel(w),
     note: w.progress_note,
     condition: steps(w).condition,
+    ownerScheduled: w.origin === "manual" || steps(w).userSchedule,
+    muted: !!w.muted,
+    ownerEdited: { title: steps(w).ownerTitle, due: steps(w).ownerDue, note: steps(w).ownerNote },
+    watchUntil: steps(w).watch ? localStamp(steps(w).watch!.until) : undefined,
+    evidenceChanged: !!steps(w).invalidated,
+    checkAt: steps(w).checkAt ? localStamp(steps(w).checkAt!) : undefined,
+    endAt: steps(w).endAt ? localStamp(steps(w).endAt!) : undefined,
+    lastNotified: w.last_notified_at ? localStamp(w.last_notified_at) : undefined,
+    notificationCount: w.notify_count,
     updated: new Date(w.updated_at).toISOString(),
   };
 }
@@ -222,6 +272,8 @@ export function inputFacts(rows: Fact[], maxNarrative = 1200, maxTotalChars = 32
       id: "F" + (i + 1),
       kind: f.fact_kind,
       basis: f.basis_kind,
+      ownerCorrection: !!f.correction_note,
+      review: f.review_json ? JSON.parse(f.review_json) : undefined,
       topic: f.topic_key,
       target: f.scope_target,
       dimension: f.supersession_key,
@@ -232,6 +284,33 @@ export function inputFacts(rows: Fact[], maxNarrative = 1200, maxTotalChars = 32
   }
   return out;
 }
+// A new work revision has no grant to reuse an earlier product. Retain
+// the user's exact text and original routing references for inspection only.
+export function handEdits(facets: LiteFacets): LiteFacets | undefined {
+  const replyDrafts = facets.replyDrafts
+    ?.filter((d) => d.edited)
+    .map((d) => ({
+      ...d,
+      revision: d.revision + 1,
+      deliveryAvailable: false,
+    }));
+  const filePlans = facets.filePlans
+    ?.filter((p) => p.edited)
+    .map((p) => ({
+      ...p,
+      revision: p.revision + 1,
+      seal: undefined,
+      verified: undefined,
+      error: "依据已变化，请重新核验手改方案",
+    }));
+  if (!replyDrafts?.length && !filePlans?.length) return;
+  return { replyDrafts, filePlans, sensitive: facets.sensitive };
+}
+
+export function sensitivityNotes(...notes: Array<string | undefined | null>) {
+  return [...new Set(notes.flatMap((s) => s?.split("\n").filter(Boolean) ?? []))].join("\n") || undefined;
+}
+
 export function productSnapshot(facets: LiteFacets) {
   return { filePlans: facets.filePlans, replyDrafts: facets.replyDrafts };
 }
@@ -271,4 +350,50 @@ export function scheduleDue(due: number | null, now: number) {
   if (!due || due <= now) return;
   const early = due - 24 * 3600000;
   return early > now ? early : due;
+}
+
+// Refresh an unread report in place. Keep every other card and the order used by
+// numbered replies. Read messages are history and may require a separate correction.
+export function refreshUnread(db: DatabaseSync, turnId: string) {
+  rebuildReport(db, turnId, false);
+}
+
+export function rebuildReport(db: DatabaseSync, turnId: string, pruning: boolean) {
+  const turn = db
+    .prepare(
+      "SELECT content_md,unread FROM agent_turns WHERE turn_id=? AND (unread=1 OR ?) AND role='assistant_proactive'"
+    )
+    .get(turnId, Number(pruning));
+  if (!turn) return;
+  const rows = db
+    .prepare(`SELECT c.work_id,c.card_state,c.title,c.prepared_summary,c.citations_json,w.next_steps_json
+    FROM work_cards c LEFT JOIN work_items w USING(work_id)
+    WHERE c.turn_id=? AND c.card_state NOT IN ('dismissed','prepared')
+    AND (c.card_state!='superseded' OR c.work_id IS NULL OR NOT EXISTS (
+      SELECT 1 FROM work_cards n WHERE n.work_id=c.work_id AND n.turn_id=c.turn_id AND n.card_state='open'))
+    ORDER BY c.created_at,c.rowid`)
+    .all(turnId);
+  if (!rows.length && pruning) {
+    db.prepare("DELETE FROM agent_turns WHERE turn_id=? AND role='assistant_proactive'").run(turnId);
+    return;
+  }
+  const labels = rows.map((c, i) => {
+    const s: Steps = JSON.parse(String(c.next_steps_json ?? "{}"));
+    const text =
+      c.card_state === "open"
+        ? c.work_id
+          ? (s.reason || c.prepared_summary || c.title) + (s.sensitive ? "（含敏感信息）" : "")
+          : c.prepared_summary
+        : c.card_state === "handled"
+          ? "已处理"
+          : "依据已变化，原提醒已撤回。";
+    return (rows.length > 1 ? i + 1 + ". " : "") + text;
+  });
+  const prefix = String(turn.content_md).startsWith("每日汇总\n") ? "每日汇总\n" : "";
+  db.prepare("UPDATE agent_turns SET unread=?,content_md=?,citations_json=? WHERE turn_id=?").run(
+    Number(turn.unread && rows.some((c) => c.card_state === "open")),
+    prefix + labels.join("\n"),
+    JSON.stringify(rows.flatMap((c) => JSON.parse(String(c.citations_json)))),
+    turnId
+  );
 }

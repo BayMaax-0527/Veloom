@@ -90,27 +90,19 @@
     --loomi-bubble-radius: calc((var(--vl-radius-lg) + var(--vl-radius-xl)) / 2);
     max-width: 90%;
     border-radius: var(--loomi-bubble-radius);
+    corner-shape: round;
     overflow-x: auto;
   }
-  .article,
   .turn .bubble:has(pre, table) {
     width: 100%;
     max-width: 100%;
-    padding: 4px 2px;
-    background: none;
-    overflow-x: auto;
-    user-select: text;
   }
   .bubble > :first-child,
-  .bubble > :first-child > :first-child,
-  .article > :first-child,
-  .article > :first-child > :first-child {
+  .bubble > :first-child > :first-child {
     margin-top: 0;
   }
   .bubble > :last-child,
-  .bubble > :last-child > :last-child,
-  .article > :last-child,
-  .article > :last-child > :last-child {
+  .bubble > :last-child > :last-child {
     margin-bottom: 0;
   }
   [data-palette="sky"] {

@@ -200,7 +200,8 @@ export function showDesktopNotification(
   title: string,
   body: string,
   onClick?: () => void,
-  onFailed?: () => void
+  onFailed?: () => void,
+  override?: { authorized: boolean; modelDecision: boolean }
 ): void {
   let notified = false;
   let cleanup = () => {};
@@ -213,7 +214,8 @@ export function showDesktopNotification(
   try {
     if (
       process.env.VELOOM_SMOKE_TEST === "1" ||
-      isWithinQuietHours(activeQuietHours) ||
+      (isWithinQuietHours(activeQuietHours) &&
+        !(override?.authorized === true && override.modelDecision === true)) ||
       !Notification.isSupported()
     ) {
       failed();

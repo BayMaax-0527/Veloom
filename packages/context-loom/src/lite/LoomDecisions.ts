@@ -1,3 +1,6 @@
+import { commitMemory } from "./LoomMemory.js";
+export { repairMemoryEvidence } from "./LoomMemory.js";
+import { researchFields } from "./ResearchContract.js";
 import { z } from "zod";
 import { setting } from "./LoomSettings.js";
 import { check, key } from "../core/Contracts.js";
@@ -5,6 +8,10 @@ import type { LiteCitation, LiteDomain } from "@veloom/shared/LoomLite.js";
 import type { LoomLiteDb } from "./LoomLiteDb.js";
 import {
   getWork,
+  currentCard,
+  handEdits,
+  sensitivityNotes,
+  refreshUnread,
   nextCheck,
   original,
   permitted,
@@ -60,10 +67,22 @@ const memory = z.object({
   scopeTarget: id.nullish(),
   supersessionKey: z.string().max(300).nullish(),
   previousFactId: id.nullish(),
+  verifyAt: moment,
+  outcome: z.enum(["supported", "mistake", "changed", "prevented", "unknown", "missed"]).nullish(),
+  changeNotice: text.nullish(),
   validFrom: effective,
   invalidAt: effective,
   citations: refs,
 });
+// A boolean flag still carries the model's disclosure decision. Never render
+// a bare "true", or let a missing explanation suppress the warning.
+export const sensitivity = (limit: number) =>
+  z
+    .union([
+      z.string().trim().max(limit),
+      z.boolean().transform((v) => (v ? "可能包含敏感信息，请核对外发范围。" : undefined)),
+    ])
+    .nullish();
 const work = z.object({
   op: z.enum(["upsert", "update", "add"]).default("upsert"),
   existingWorkId: id.nullish(),
@@ -80,14 +99,23 @@ const work = z.object({
   citations: refs,
   factRefs: z.array(id).max(16).nullish(),
   checkAt: moment,
+  endAt: moment,
+  watch: z
+    .object({
+      originalId: id,
+      by: z.enum(["object", "thread", "source"]),
+      until: z.iso.datetime({ offset: true }),
+    })
+    .nullish(),
   condition: z.string().max(500).nullish(),
-  sensitive: z.string().max(300).nullish(),
+  sensitive: sensitivity(300),
 });
 const decision = z.object({
   workIndex: z.number().int().min(0),
   notify: z.object({
     when: z.enum(["now", "next_digest", "later", "never"]),
     at: moment,
+    quietOverride: z.boolean().optional(),
     urgency: z.enum(["normal", "urgent"]).default("normal"),
     reason: z.string().max(800).nullish(),
   }),
@@ -101,6 +129,7 @@ const decision = z.object({
   }),
 });
 export const decisions = z.object({
+  ...researchFields,
   memoryOps: z.array(memory).max(100).default([]),
   workOps: z.array(work).max(64).default([]),
   workDecisions: z.array(decision).max(64).default([]),
@@ -108,7 +137,14 @@ export const decisions = z.object({
   setting: setting.nullish(),
   factRefs: z.array(id).max(30).default([]),
   citations: refs,
-  lookup: z.array(id).max(3).default([]),
+  lookup: z.array(id).default([]),
+  readMore: z.array(z.object({ id, offset: z.number().int().nonnegative().default(0) })).default([]),
+  readingNote: z.string().max(2400).nullish(),
+  foregroundRefs: z.array(id).optional(),
+  challenge: z.string().max(800).nullish(),
+  supplement: z.unknown().optional(),
+  quietOverride: z.boolean().optional(),
+  alertWindow: z.iso.datetime({ offset: true }).nullish(),
   alert: z.string().max(1200).nullish(),
 });
 export type Outcome = z.infer<typeof decisions>;
@@ -121,17 +157,27 @@ export interface Context {
   works: Work[];
   pending: Original[];
   user?: string;
+  directory?: Original[];
+  partialRead?: boolean;
+  reviewIncomplete?: boolean;
+  shownWorks?: number;
+  shownFacts?: number;
+  shownOriginals?: number;
+  shownText?: string[][];
+  evidenceIssue?: string;
+  review?: unknown;
+  events?: unknown;
 }
-export function byRef<T>(items: T[], prefix: string, k: string) {
+export function byRef<T>(items: T[], prefix: string, k: string, shown = items.length) {
   const n = Number(k.slice(1));
   const match = items[n - 1];
-  check(k === prefix + n && Number.isInteger(n) && match, "模型引用的编号不在本次材料中");
+  check(k === prefix + n && Number.isInteger(n) && n <= shown && match, "模型引用的编号不在本次材料中");
   return match;
 }
 export function collectRefs(ctx: Context, list: z.infer<typeof refs>, facts: string[] = []): LiteCitation[] {
   const items: LiteCitation[] = [];
   for (const r of list) {
-    const o = byRef(ctx.os, "O", r.originalId);
+    const o = byRef(ctx.os, "O", r.originalId, ctx.shownOriginals);
     const quote = r.quote?.trim();
     items.push({
       originalId: o.original_id,
@@ -139,7 +185,7 @@ export function collectRefs(ctx: Context, list: z.infer<typeof refs>, facts: str
     });
   }
   for (const ref of facts) {
-    const f = byRef(ctx.facts, "F", ref);
+    const f = byRef(ctx.facts, "F", ref, ctx.shownFacts);
     for (const r of refsOf(f)) items.push({ ...r, factId: f.fact_id });
   }
   return uniqueRefs(items);
@@ -149,12 +195,12 @@ export function uniqueRefs(items: LiteCitation[]) {
   for (const ref of items) {
     if (!ref.originalId) continue;
     const id = key(ref.originalId, ref.factId);
-    if (!map.has(id) || ref.quote) map.set(id, ref);
+    const prior = map.get(id);
+    if (!prior || ref.quote || ("use" in prior && !("use" in ref))) map.set(id, ref);
   }
   return [...map.values()];
 }
 const time = (s?: string | null) => (s == null ? undefined : Date.parse(s));
-const day = 86400000;
 export function commitDecisions(store: LoomLiteDb, ctx: Context, out: Outcome) {
   const { db } = store;
   const { now, domain } = ctx;
@@ -163,108 +209,49 @@ export function commitDecisions(store: LoomLiteDb, ctx: Context, out: Outcome) {
     for (const o of ctx.pending) {
       const live = original(db, o.original_id, domain);
       check(
-        live?.active && live.ingest_status === "pending" && live.version_stamp === o.version_stamp,
+        live &&
+          live.active === o.active &&
+          live.ingest_status === "pending" &&
+          live.version_stamp === o.version_stamp,
         "原件已变化，请刷新"
       );
     }
     for (const o of ctx.os)
       check(original(db, o.original_id, domain)?.active === o.active, "原件已变化或读取授权已失效");
     for (const d of out.workDecisions) check(d.workIndex < out.workOps.length, "准备或提醒指向不存在的工作");
-    for (const w of ctx.works) {
-      if (out.workOps.some((item) => item.existingWorkId === "W" + (ctx.works.indexOf(w) + 1)))
-        check(getWork(db, w.work_id)?.revision === w.revision, "工作在处理时已更新");
+    // Snapshot user edits after checking the live revision and before memory
+    // changes in this same transaction retire the old work/card.
+    const cards = new Map<string, Card>();
+    for (const item of out.workOps) {
+      if (!item.existingWorkId) continue;
+      const w = byRef(ctx.works, "W", item.existingWorkId, ctx.shownWorks);
+      check(getWork(db, w.work_id)?.revision === w.revision, "工作在处理时已更新");
+      const card = currentCard(db, w.work_id);
+      if (card && card.work_revision === w.revision) cards.set(w.work_id, card);
     }
-    for (const f of out.memoryOps) {
-      const citations = collectRefs(ctx, f.citations);
-      check(citations.length, "缺少记忆原件");
-      const prev = f.previousFactId ? byRef(ctx.facts, "F", f.previousFactId) : undefined;
-      const basis = ctx.os.filter((o) => citations.some((r) => r.originalId === o.original_id));
-      const owner = basis.some((o) => o.origin_class === "owner");
-      const since = time(f.validFrom) ?? Math.max(...basis.map((o) => o.occurred_at));
-      const rawUntil = time(f.invalidAt);
-      const until = rawUntil !== undefined && rawUntil > since ? rawUntil : undefined;
-      if (f.op === "withdraw") {
-        check(prev && prev.recorded_until == null, "待撤回的记忆版本无效");
-        if (prev.basis_kind === "owner" && !owner) continue;
-        if (prev.fact_kind === "hypothesis" || prev.basis_kind === "inferred") {
-          db.prepare(
-            "UPDATE narrative_facts SET recorded_until=? WHERE fact_id=? AND recorded_until IS NULL"
-          ).run(now, prev.fact_id);
-          for (const row of db
-            .prepare(
-              "SELECT card_id,citations_json FROM work_cards WHERE domain=? AND work_id IS NULL AND card_state IN ('open','prepared')"
-            )
-            .all(domain)) {
-            if (parseRefs(row.citations_json).some((r) => r.factId === prev.fact_id))
-              db.prepare("UPDATE work_cards SET card_state='superseded',updated_at=? WHERE card_id=?").run(
-                now,
-                String(row.card_id)
-              );
-          }
-        }
-        continue;
-      }
-      const inferred =
-        f.factKind === "hypothesis" || f.basisKind === "inferred" || (f.factKind === "preference" && !owner);
-      const dimension =
-        prev?.supersession_key || f.supersessionKey || (prev ? key("replaces", prev.fact_id) : null);
-      if (prev && !prev.supersession_key && dimension && !inferred && prev.fact_kind === f.factKind)
-        db.prepare(
-          "UPDATE narrative_facts SET supersession_key=? WHERE fact_id=? AND recorded_until IS NULL"
-        ).run(dimension, prev.fact_id);
-      const previousScope = dimension
-        ? db
-            .prepare(
-              "SELECT scope_target FROM narrative_facts WHERE domain=? AND fact_kind=? AND supersession_key=? AND topic_key=? AND valid_from=? AND recorded_until IS NULL AND EXISTS (SELECT 1 FROM json_each(citations_json) WHERE json_extract(value,'$.originalId')=?) LIMIT 1"
-            )
-            .get(domain, f.factKind, dimension, f.topicKey, since, citations[0].originalId)
-        : undefined;
-      const scope = prev?.scope_target || String(previousScope?.scope_target || f.scopeTarget || "*");
-      if (
-        inferred &&
-        dimension &&
-        db
-          .prepare(
-            "SELECT 1 FROM narrative_facts WHERE domain=? AND supersession_key=? AND scope_target=? AND basis_kind='owner' AND recorded_until IS NULL AND (invalid_at IS NULL OR invalid_at>?)"
-          )
-          .get(domain, dimension, scope, now)
-      )
-        continue;
-      const factId = key(domain, f.factKind, f.narrative, since, citations);
-      if (db.prepare("SELECT 1 FROM narrative_facts WHERE fact_id=?").get(factId)) continue;
-      if (f.op === "correct" && prev && ctx.user && owner) {
-        store.correct(prev.fact_id, f.narrative, since, now);
-      } else {
-        store.fact(
-          {
-            fact_id: factId,
-            domain,
-            fact_kind: f.factKind,
-            basis_kind: inferred ? "inferred" : owner && f.basisKind === "owner" ? "owner" : "evidence",
-            topic_key: f.topicKey,
-            scope_target: scope,
-            supersession_key: dimension,
-            narrative: f.narrative,
-            tags_text: f.tagsText ?? "",
-            valid_from: since,
-            invalid_at: until,
-            citations_json: JSON.stringify(citations),
-          },
-          now
-        );
-      }
-    }
+    commitMemory(store, ctx, out, collectRefs);
     for (const [i, item] of out.workOps.entries()) {
-      const referenced = item.existingWorkId ? byRef(ctx.works, "W", item.existingWorkId) : undefined;
+      const referenced = item.existingWorkId
+        ? byRef(ctx.works, "W", item.existingWorkId, ctx.shownWorks)
+        : undefined;
       const old = referenced ? getWork(db, referenced.work_id) : undefined;
       check(!referenced || (old && permitted(db, old)), "工作已变更或超出本次授权");
+      const prev = old ? steps(old) : {};
+      if (old && !ctx.user && ["done", "cancelled"].includes(old.progress_state)) continue;
       const fresh = collectRefs(ctx, item.citations, item.factRefs ?? []);
       check(fresh.length > 0, "工作缺少可核对的依据");
       const cited = ctx.os.filter((o) => fresh.some((r) => r.originalId === o.original_id));
       const point = item.counterpartyRef
-        ? byRef(ctx.os, "O", item.counterpartyRef)
-        : cited.find((o) => o.origin_class !== "owner" && o.category !== "workspace");
-      const file = item.fileRef ? byRef(ctx.os, "O", item.fileRef) : undefined;
+        ? byRef(ctx.os, "O", item.counterpartyRef, ctx.shownOriginals)
+        : cited.find((o) => o.active && o.origin_class !== "owner" && o.category !== "workspace");
+      const file = item.fileRef ? byRef(ctx.os, "O", item.fileRef, ctx.shownOriginals) : undefined;
+      if (file) check(file.active && file.category === "workspace", "文件版本已失效");
+      if (item.counterpartyRef) check(point?.active, "沟通对象的依据已失效");
+      if (!["done", "cancelled"].includes(item.progressState))
+        check(
+          fresh.some((ref) => original(db, ref.originalId, domain)?.active),
+          "不能仅根据失效版本执行工作"
+        );
       const priorRefs = old
         ? refsOf(old).filter((r) => {
             const current = original(db, r.originalId, domain);
@@ -289,22 +276,64 @@ export function commitDecisions(store: LoomLiteDb, ctx: Context, out: Outcome) {
       if (!old && ["done", "cancelled"].includes(item.progressState)) continue;
       const bareDueDate = typeof item.dueAt === "string" && bareDateRe.test(item.dueAt) ? item.dueAt : null;
       const due =
-        item.dueAt === undefined && item.dueText === undefined
+        prev.ownerDue && !ctx.user
           ? (old?.due_at ?? null)
-          : bareDueDate
-            ? null
-            : (time(item.dueAt) ?? null);
+          : item.dueAt === undefined && item.dueText === undefined
+            ? (old?.due_at ?? null)
+            : bareDueDate
+              ? null
+              : (time(item.dueAt) ?? null);
       const zone = safeTimeZone(item.timeZone, old?.time_zone);
-      const title = old?.origin === "manual" && !ctx.user ? old.title : item.title;
+      const title = old && (old.origin === "manual" || prev.ownerTitle) && !ctx.user ? old.title : item.title;
       const change = out.workDecisions.find((d) => d.workIndex === i);
-      const prev = old ? steps(old) : {};
-      const checkAt = time(item.checkAt) ?? scheduleDue(due, now);
+      const endAt =
+        !ctx.user && prev.userSchedule && prev.endAt
+          ? prev.endAt
+          : item.endAt === null
+            ? undefined
+            : (time(item.endAt) ?? prev.endAt);
+      if (
+        !ctx.user &&
+        old &&
+        old.item_kind === "standing_watch" &&
+        endAt &&
+        endAt <= now &&
+        prev.userSchedule
+      )
+        item.progressState = "done";
+      const plan = time(item.checkAt);
+      const checkAt = plan && plan > now ? plan : scheduleDue(due, now);
       const s: Steps = {
         ...prev,
         condition: item.condition ?? prev.condition,
-        checkAt,
-        sensitive: item.sensitive || prev.sensitive || undefined,
+        invalidated: undefined,
+        userSchedule: prev.userSchedule || !!ctx.user,
+        endAt,
+        interim:
+          item.itemKind === "standing_watch" && !ctx.user && !prev.userSchedule && old?.origin !== "manual",
+        checkAt: endAt && endAt > now ? Math.min(endAt, checkAt ?? Infinity) : checkAt,
+        sensitive: sensitivityNotes(prev.sensitive, item.sensitive),
       };
+      if (item.watch === null || (s.watch && s.watch.until <= now)) s.watch = undefined;
+      if (item.watch) {
+        const target = byRef(ctx.os, "O", item.watch.originalId, ctx.shownOriginals);
+        const until = Math.min(Date.parse(item.watch.until), endAt ?? Infinity);
+        if (
+          until > now &&
+          target.active &&
+          target.category !== "agent_decision" &&
+          target.category !== "temporary" &&
+          (item.watch.by !== "thread" || target.thread_key)
+        ) {
+          s.watch = {
+            source: target.source_id,
+            object: item.watch.by === "object" ? target.external_object : undefined,
+            thread: item.watch.by === "thread" ? target.thread_key : undefined,
+            until,
+          };
+          s.checkAt = Math.min(s.checkAt ?? Infinity, until);
+        }
+      }
       const same =
         old &&
         old.progress_state === item.progressState &&
@@ -313,8 +342,9 @@ export function commitDecisions(store: LoomLiteDb, ctx: Context, out: Outcome) {
       const terminal = ["done", "cancelled"].includes(item.progressState);
       if (change) {
         const { notify, prepare } = change;
-        s.reason = notify.reason || undefined;
+        s.reason = notify.when === "never" ? undefined : notify.reason || undefined;
         s.urgent = notify.urgency === "urgent";
+        s.quietOverride = s.urgent && notify.quietOverride === true;
         s.notifyAt =
           notify.when === "never"
             ? undefined
@@ -326,12 +356,29 @@ export function commitDecisions(store: LoomLiteDb, ctx: Context, out: Outcome) {
         s.facets = prepare.neededFacets;
         s.retry = 0;
       }
+      if (s.condition && s.notifyAt !== undefined && s.notifyAt > now) {
+        s.checkAt = Math.min(s.checkAt ?? Infinity, s.notifyAt);
+        s.notifyAt = undefined;
+      }
       if (s.condition && item.condition === null) {
         s.condition = undefined;
         s.checkAt = scheduleDue(due, now);
       }
+      if (ctx.user && (change || item.dueAt !== undefined || item.condition !== undefined)) {
+        if (!change && s.alarmAt != null && s.notifyAt === s.alarmAt) s.notifyAt = undefined;
+        s.alarmAt =
+          change?.notify.when === "later" && !s.condition && s.notifyAt != null && s.notifyAt > now
+            ? s.notifyAt
+            : undefined;
+      } else if (!ctx.user && prev.alarmAt != null && !prev.condition && !prev.invalidated) {
+        s.alarmAt = s.notifyAt = prev.alarmAt;
+        s.condition = undefined;
+        s.reason = prev.reason;
+      }
       if (ctx.user && s.prepareAt != null) s.requested = ctx.user;
       if (terminal) {
+        s.alarmAt = undefined;
+        s.watch = undefined;
         s.notifyAt = undefined;
         s.checkAt = undefined;
         s.prepareAt = undefined;
@@ -347,11 +394,15 @@ export function commitDecisions(store: LoomLiteDb, ctx: Context, out: Outcome) {
         point?.thread_key || old?.thread_key || "",
         file?.locator || old?.target_file_path || "",
         due,
-        item.dueText ?? bareDueDate ?? (item.dueAt === undefined ? (old?.due_text ?? "") : ""),
+        prev.ownerDue && !ctx.user
+          ? (old?.due_text ?? "")
+          : (item.dueText ?? bareDueDate ?? (item.dueAt === undefined ? (old?.due_text ?? "") : "")),
         zone,
         nextCheck(s),
         JSON.stringify(s),
-        item.progressNote ?? old?.progress_note ?? "",
+        prev.ownerNote && !ctx.user
+          ? (old?.progress_note ?? "")
+          : (item.progressNote ?? old?.progress_note ?? ""),
         same ? old.notify_count : 0,
         same ? old.last_notified_at : null,
         JSON.stringify(refs),
@@ -359,16 +410,27 @@ export function commitDecisions(store: LoomLiteDb, ctx: Context, out: Outcome) {
         now,
       ];
       if (old) {
-        const published = db
-          .prepare("SELECT turn_id FROM work_cards WHERE work_id=? AND card_state='open'")
-          .get(id);
+        const published =
+          currentCard(db, id) ??
+          cards.get(id) ??
+          (prev.invalidated
+            ? (db
+                .prepare(
+                  "SELECT * FROM work_cards WHERE rowid=(SELECT max(rowid) FROM work_cards WHERE work_id=?) AND card_state='superseded'"
+                )
+                .get(id) as unknown as Card | undefined)
+            : undefined);
+        const edits =
+          published && permitted(db, published, false)
+            ? handEdits(JSON.parse(published.facets_json))
+            : undefined;
         db.prepare(
           "UPDATE work_items SET revision=revision+1,item_kind=?,progress_state=?,title=?,topic_key=?,counterparty_id=?,counterparty_name=?,thread_key=?,target_file_path=?,due_at=?,due_text=?,time_zone=?,next_check_at=?,next_steps_json=?,progress_note=?,notify_count=?,last_notified_at=?,citations_json=?,evidence_orig_id=?,updated_at=? WHERE work_id=?"
         ).run(...vals, id);
         db.prepare(
           "UPDATE work_cards SET card_state=?,updated_at=? WHERE work_id=? AND card_state IN ('open','prepared')"
         ).run(terminal ? "handled" : "superseded", now, id);
-        if (published?.turn_id && !terminal && !ctx.user) {
+        if (published && !terminal && ((published.turn_id && !ctx.user && !prev.invalidated) || edits)) {
           const revision = old.revision + 1;
           store.card(
             {
@@ -376,16 +438,22 @@ export function commitDecisions(store: LoomLiteDb, ctx: Context, out: Outcome) {
               domain,
               work_revision: revision,
               title,
-              status_badge: "已更新",
-              turn_id: String(published.turn_id),
-              card_state: "open",
+              status_badge: edits ? "手稿待核对" : "已更新",
+              turn_id: published.turn_id,
+              card_state: published.turn_id ? "open" : "prepared",
+              facets_json: JSON.stringify({
+                ...edits,
+                sensitive: sensitivityNotes(edits?.sensitive, s.sensitive),
+              }),
+              initial_snap_json: edits ? published.initial_snap_json : "{}",
               dedupe_key: key(domain, id, revision),
-              citations_json: JSON.stringify(refs),
-              prepared_summary: item.progressNote || title,
+              citations_json: edits ? published.citations_json : JSON.stringify(refs),
+              prepared_summary: prev.ownerNote ? old.progress_note || title : item.progressNote || title,
             },
             now
           );
         }
+        if (published?.turn_id) refreshUnread(db, String(published.turn_id));
       } else {
         db.prepare(
           "INSERT INTO work_items(item_kind,progress_state,title,topic_key,counterparty_id,counterparty_name,thread_key,target_file_path,due_at,due_text,time_zone,next_check_at,next_steps_json,progress_note,notify_count,last_notified_at,citations_json,evidence_orig_id,updated_at,work_id,domain,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"
@@ -400,18 +468,16 @@ export function commitDecisions(store: LoomLiteDb, ctx: Context, out: Outcome) {
   });
   return changes;
 }
-function parseRefs(value: unknown) {
-  return JSON.parse(String(value)) as LiteCitation[];
-}
 
 // Brief numbering belongs to the snapshot the user saw. Do not retarget a stale
 // instruction by position or let it undo successful changes to other items.
 export function commitBrief(store: LoomLiteDb, ctx: Context, out: Outcome, cards: Card[]) {
-  const changed: string[] = [];
+  const workOps: Outcome["workOps"] = [];
+  const workDecisions: Outcome["workDecisions"] = [];
   const skipped = new Set<string>();
   const seen = new Set<string>();
   for (const d of out.workDecisions) check(d.workIndex < out.workOps.length, "准备或提醒指向不存在的工作");
-  commitDecisions(store, ctx, { ...out, workOps: [], workDecisions: [] });
+  // Validate the numbered snapshot before committing any part of the batch.
   for (const [i, op] of out.workOps.entries()) {
     const ref = op.existingWorkId;
     const work = ref ? byRef(ctx.works, "W", ref) : undefined;
@@ -441,11 +507,11 @@ export function commitBrief(store: LoomLiteDb, ctx: Context, out: Outcome, cards
       skipped.add("「" + card.title + "」");
       continue;
     }
-    const workDecisions = out.workDecisions
-      .filter((d) => d.workIndex === i)
-      .map((d) => ({ ...d, workIndex: 0 }));
-    changed.push(...commitDecisions(store, ctx, { ...out, memoryOps: [], workOps: [op], workDecisions }));
+    const workIndex = workOps.length;
+    workOps.push(op);
+    for (const d of out.workDecisions) if (d.workIndex === i) workDecisions.push({ ...d, workIndex });
   }
+  const changed = commitDecisions(store, ctx, { ...out, workOps, workDecisions });
   return {
     changed,
     notice: skipped.size

@@ -366,3 +366,35 @@ test("desktop banners share a rolling limit across restarts, old databases and b
   assert.ok(emit(1441));
   assert.equal(viewLoom(store.db, true).turns.length, 7);
 });
+
+test("本人定时横幅不挤占普通限额，仍尊重用户开关、系统拒绝和一次投递", async (t) => {
+  const { notifyLoomReply } = await import("../apps/desktop/src/LoomNotification.js");
+  const { rt } = await runtime(t);
+  const mode = Notification.mode;
+  t.after(() => {
+    Notification.mode = mode;
+  });
+  const s = new LoomLiteDb(":memory:");
+  t.after(() => s.close());
+  const { publishAlarms } = await import("@veloom/context-loom/lite/LoomSchedule");
+  let clicked = 0;
+  rt.openBrief = () => {
+    clicked++;
+  };
+  for (const [i, outcome] of ["disabled", "unsupported", "success"].entries()) {
+    const time = at + i * minute;
+    createManual(s, { op: "create", requestId: outcome, title: "本人定时", dueAt: time }, now);
+    assert.equal(publishAlarms(s, time), 1);
+    assert.equal(publishAlarms(s, time), 0);
+    Notification.mode = outcome === "disabled" ? "success" : outcome;
+    const release = reserveBanner(s, time, time);
+    assert.ok(release);
+    notifyLoomReply(rt, { notifications: outcome !== "disabled" }, release);
+    assert.equal(clicked, Number(outcome === "success"));
+    const saved = s.db.prepare("SELECT desktop_at FROM agent_turns WHERE created_at=?").get(time);
+    assert.equal(saved?.desktop_at, outcome === "success" ? time : null);
+  }
+  insertTurn(s.db, "report", "work", "assistant_proactive", "普通汇报", at + 3 * minute, []);
+  assert.ok(reserveBanner(s, at + 3 * minute, at + 3 * minute));
+  assert.equal(viewLoom(s.db, true).turns.length, 4);
+});

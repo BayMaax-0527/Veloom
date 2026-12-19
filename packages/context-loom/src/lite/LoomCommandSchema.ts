@@ -62,6 +62,12 @@ export const liteCommand = z.discriminatedUnion("op", [
     revision: z.number().int().positive(),
   }),
   z.strictObject({ op: z.literal("stop"), requestId: token }),
+  z.strictObject({
+    op: z.literal("revokeGrant"),
+    kind: z.enum(["temporary", "delegation"]),
+    domain: z.enum(["work", "personal"]),
+    id: token,
+  }),
   z.strictObject({ op: z.literal("view"), limit: z.number().int().positive().max(5000).optional() }),
   z.strictObject({ op: z.literal("read"), turnIds: z.array(token).max(5000) }),
   z.strictObject({

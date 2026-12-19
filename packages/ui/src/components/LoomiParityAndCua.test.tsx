@@ -658,4 +658,31 @@ describe("Loomi Phase 1 互通与 Phase 2 Computer Use UI", () => {
     expect(screen.getByText("系统设置 · 不可记住")).toBeTruthy();
     expect(screen.getAllByRole("button", { name: "仅允许本次" }).length).toBeGreaterThanOrEqual(2);
   });
+
+  it("Loomi 超过 480 字的长回答依然保持对话气泡容器样式", async () => {
+    const longReply = `已完成一次全面核查，结果如下：\n\n${"- 检查条目与完整说明，包含多行正文与结构化要点。\n".repeat(25)}`;
+    expect(longReply.length).toBeGreaterThan(480);
+    const lite = vi.fn(async () => ({
+      ...baseView,
+      turns: [
+        {
+          id: "t-long",
+          role: "assistant_reply" as const,
+          domain: "work" as const,
+          text: longReply,
+          createdAt: Date.now(),
+          unread: false,
+        },
+      ],
+    }));
+    restore = installMockVeloomClient({
+      loom2: { core: { lite } },
+    }).restore;
+
+    render(<TestHost />);
+    const heading = await screen.findByText(/已完成一次全面核查/);
+    const container = heading.closest("article")?.querySelector("div");
+    expect(container?.className).toMatch(/bubble/);
+    expect(container?.className).not.toMatch(/article/);
+  });
 });

@@ -1,3 +1,4 @@
+import { getLoomiDisplayName } from "@veloom/shared/LoomiTypes";
 import { useCallback } from "react";
 import type { CoreState } from "../../../shared/src/LoomCoreTypes.js";
 import type {
@@ -92,7 +93,8 @@ export function SettingsView({
     section === "loomi" || section === "providers",
     loomState,
     onRefreshLoom,
-    handleNotice
+    handleNotice,
+    getLoomiDisplayName(preferences.loomiAppearance)
   );
 
   const updateChatPreferences = async (patch: AppPreferencesPatch) => {

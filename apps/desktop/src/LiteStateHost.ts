@@ -16,6 +16,9 @@ import { deliveryGuards, restoreDeliveryGuards } from "@veloom/context-loom/core
 import { verifiedModels } from "@veloom/context-loom/core/ModelScope";
 import {
   controlPulse,
+  discardPulse,
+  newPulseBatch,
+  pulseContext,
   pulseCursor,
   pulsePriorities,
   resetPulse,
@@ -40,6 +43,11 @@ const CLEAR_PREFIX = "clear:v1:";
 export class LiteStateHost {
   readonly db: CoreDatabase;
   private closed = false;
+  private active?: NonNullable<Parameters<WireApi["priorities"]>[0]> & {
+    pulseCursor: number;
+    focus?: string[];
+    charge?: boolean;
+  };
 
   constructor(root: string) {
     this.db = new CoreDatabase(root);
@@ -165,22 +173,40 @@ export class LiteStateHost {
         return this.authorize(args[0] as Authorization, args[1] as number) as Awaited<ReturnType<WireApi[K]>>;
       case "pulse":
         return controlPulse(this.pulseAdapter(), args[0] as PulseCommand) as Awaited<ReturnType<WireApi[K]>>;
-      case "priorities":
+      case "priorities": {
+        const now = Date.now();
+        const cursor = pulseCursor(this.db);
+        const context = pulseContext(this.db, now);
+        const batch = args[0] as Parameters<WireApi["priorities"]>[0];
+        let charge: boolean | undefined;
+        if (batch) {
+          check(batch.revision === this.db.auth.revision, "后台范围已改变");
+          const focus = batch.clock ? [...new Set(context.retryEvents?.map((e) => e.source))] : batch.targets;
+          if (!batch.clock && focus) charge = newPulseBatch(this.db, focus, now);
+          this.active = { ...batch, focus, pulseCursor: cursor, charge };
+        }
         return {
-          cursor: pulseCursor(this.db),
-          priority: pulsePriorities(this.db, Date.now()),
+          ...context,
+          cursor,
+          charge,
+          priority: pulsePriorities(this.db, now),
         } as Awaited<ReturnType<WireApi[K]>>;
+      }
       case "settled": {
         const result = args[0] as CoreProgress;
         const cursor = args[1] as number | undefined;
-        if (result.scopeRevision === this.db.auth.revision) {
+        const active = this.active;
+        if (active && active.runId !== result.runId) return undefined as Awaited<ReturnType<WireApi[K]>>;
+        this.active = undefined;
+        if (result.status !== "cancelled" && result.scopeRevision === this.db.auth.revision) {
           this.db.tx(() =>
             settlePulse(
               this.db,
-              { trigger: result.trigger, pulseCursor: cursor },
+              { trigger: result.trigger, pulseCursor: cursor, focus: active?.focus, charge: active?.charge },
               result,
               Date.now(),
-              new Set(result.sources?.filter((x) => x.status === "complete").map((x) => x.source))
+              new Set(result.sources?.filter((x) => x.status === "complete").map((x) => x.source)),
+              args[2] as { confirmed: string[]; clock: boolean } | undefined
             )
           );
         }
@@ -295,8 +321,29 @@ export class LiteStateHost {
         return this.restoreBackup(args[0] as CoreBackup, args[1] as boolean | undefined) as Awaited<
           ReturnType<WireApi[K]>
         >;
-      case "cancel":
+      case "cancel": {
+        const active = this.active;
+        this.active = undefined;
+        this.db.tx(() => {
+          const now = Date.now();
+          if (active) {
+            if (active.trigger !== "manual" && active.trigger !== "retry") discardPulse(this.db, active, now);
+            return;
+          }
+          // The user may cancel while the scheduler is still opening a run.
+          const revision = this.db.auth.revision;
+          const { batch } = controlPulse({ db: this.db, now: () => now } as never, { op: "view", revision });
+          if (batch)
+            discardPulse(
+              this.db,
+              { revision, trigger: batch.trigger, focus: batch.targets, pulseCursor: pulseCursor(this.db) },
+              now
+            );
+        });
+        return undefined as Awaited<ReturnType<WireApi[K]>>;
+      }
       case "interruptRun":
+        this.active = undefined;
         return undefined as Awaited<ReturnType<WireApi[K]>>;
       default:
         throw new Error("旧版归档命令在精简运行时已停用: " + String(operation));

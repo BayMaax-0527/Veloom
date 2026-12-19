@@ -1,3 +1,4 @@
+import { mailAddress } from "@veloom/context-loom/lite/ActionAddress";
 import {
   attachFiles,
   attachmentOutput,
@@ -16,7 +17,7 @@ import {
 } from "../../../packages/context-loom/src/core/DeliveryPrimitives.js";
 import type { DeliveryOutcome, Verification } from "../../../packages/context-loom/src/core/Delivery.js";
 import { normalizeMailConnection, type MailAccountConfig } from "@veloom/shared/OfficeConnectorTypes.js";
-import { mailBinding, parseOriginal } from "./CoreMail.js";
+import { mailBinding, parseOriginal, sentMailbox } from "./CoreMail.js";
 import {
   buildRfc822Mail,
   connectSocket,
@@ -88,7 +89,7 @@ async function openMailbox<T>(
   use: (query: Command, namespace: string) => Promise<T>
 ) {
   signal.throwIfAborted();
-  const socket = await connectSocket(a.imapHost, a.imapPort || 993, a.imapTls);
+  const socket = await connectSocket(a.imapHost, a.imapPort || 993, a.imapTls, undefined, signal);
   const close = () => socket.close();
   signal.addEventListener("abort", close, { once: true });
   try {
@@ -110,11 +111,7 @@ async function openMailbox<T>(
     let folder = "INBOX";
     if (sent) {
       const list = await query('LIST "" "*"');
-      const names = list.lines.filter((line) => /^\* LIST \([^)]*\\Sent(?:\s|\))/i.test(line));
-      const match = names[0]?.match(/(?:\s"([^"]+)"|\s([^\s"]+))$/);
-      check(names.length === 1 && match, "无法确认唯一的已发送目录");
-      folder = match[1] || match[2];
-      check(!/^(?:INBOX|Drafts|Trash)$/i.test(folder), "已发送目录无法核实");
+      folder = sentMailbox(list);
     }
     const selected = await query("EXAMINE " + imapQuote(folder));
     const ids = selected.lines.join(" ").match(/\[UIDVALIDITY\s+\d+\]/gi);
@@ -200,15 +197,15 @@ function strictHeaders(raw: string) {
   return headers;
 }
 
-export function singleAddress(value = "") {
+export function singleAddress(value = "", preserveLocal = false) {
   const stripped = value
     .replace(/"(?:\\.|[^"\\])*"/g, " ")
     .replace(/\([^()]*\)/g, " ")
     .trim();
   check(!/["():;,]/.test(stripped), "邮件标头中不是唯一的收件对象");
-  const address = (stripped.match(/^[^<>@]*<([^<>]+)>$/)?.[1] ?? stripped).trim().toLowerCase();
+  const address = (stripped.match(/^[^<>@]*<([^<>]+)>$/)?.[1] ?? stripped).trim();
   check(mailbox(address), "邮件标头中不是唯一的收件对象");
-  return address;
+  return preserveLocal ? mailAddress(address) : address.toLowerCase();
 }
 
 // Only the signed original and its unambiguous immediate parent are anchors. A sibling
@@ -343,8 +340,8 @@ function readOutput(source: string, expectedId: string, allowStandalone = false)
     parsed.textBody === text.trim() && Buffer.from(text).toString("base64") === encoded,
     "已发送邮件的正文不完整"
   );
-  const fromAddr = singleAddress(h.get("from"));
-  const toAddr = singleAddress(h.get("to"));
+  const fromAddr = singleAddress(h.get("from"), !thread);
+  const toAddr = singleAddress(h.get("to"), !thread);
   return attachmentOutput(
     thread
       ? mailOutput(fromAddr, toAddr, parsed.subject, thread, text)
@@ -384,7 +381,10 @@ export async function appendSentCopyBestEffort(
 ): Promise<boolean> {
   const bounded = AbortSignal.any([outerSignal, AbortSignal.timeout(5000)]);
   if (bounded.aborted || !a.imapHost) return false;
-  const socket = await connectSocket(a.imapHost, a.imapPort || 993, a.imapTls);
+  const socket = await connectSocket(a.imapHost, a.imapPort || 993, a.imapTls, undefined, bounded).catch(
+    () => undefined
+  );
+  if (!socket) return false;
   const close = () => socket.close();
   bounded.addEventListener("abort", close, { once: true });
   try {
@@ -402,11 +402,7 @@ export async function appendSentCopyBestEffort(
     if (loginRes.status !== "OK") return false;
     const list = await cmd('LIST "" "*"');
     if (list.status !== "OK") return false;
-    const names = list.lines.filter((line) => /^\* LIST \([^)]*\\Sent(?:\s|\))/i.test(line));
-    const match = names[0]?.match(/(?:\s"([^"]+)"|\s([^\s"]+))$/);
-    if (names.length !== 1 || !match) return false;
-    const folder = match[1] || match[2];
-    if (/^(?:INBOX|Drafts|Trash)$/i.test(folder)) return false;
+    const folder = sentMailbox(list);
     const sel = await cmd("SELECT " + imapQuote(folder));
     if (sel.status !== "OK") return false;
     const existing = await cmd("UID SEARCH HEADER Message-ID " + imapQuote(messageId));
@@ -632,7 +628,14 @@ export async function submitStandaloneMail(
     files
   );
   const outputHash = attachmentOutput(
-    hash("mail-standalone", input.from, toList, ccList, input.subject, input.body),
+    hash(
+      "mail-standalone",
+      mailAddress(input.from),
+      toList.map(mailAddress),
+      ccList.map(mailAddress),
+      input.subject,
+      input.body
+    ),
     files
   );
   check(

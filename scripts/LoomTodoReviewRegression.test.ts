@@ -17,6 +17,15 @@ import { libraryCase } from "./scripts/fixtures/LibraryCatalogCases";
 const { state, review } = libraryCase();
 const root = createRoot(document.getElementById("app"));
 const wait = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+const waitFor = async (pick, timeoutMs = 4000) => {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const val = pick();
+    if (val) return val;
+    if (Date.now() >= deadline) return undefined;
+    await wait();
+  }
+};
 const query = selector => document.querySelector(selector);
 const button = text => [...document.querySelectorAll("button")].find(b => b.innerText.trim() === text);
 const editor = () => query('textarea[aria-label="待审正文"]');
@@ -120,9 +129,12 @@ test(
       const hidden = !editor() && !document.body.innerText.includes("预算") && document.body.innerText.includes("灵犀留档");
       const held = !await flushAllAutoSaves("todo") && !edits.length;
       visible = true; render(); await wait();
-      button("恢复编辑")?.click(); await wait();
-      const restored = editor()?.value === text;
-      button("完成编辑").click(); await wait(); await wait();
+      const resumeBtn = await waitFor(() => button("恢复编辑"));
+      resumeBtn?.click(); await wait();
+      const restoredEditor = await waitFor(() => editor());
+      const restored = restoredEditor?.value === text;
+      const doneBtn = await waitFor(() => button("完成编辑"));
+      doneBtn.click(); await wait(); await wait();
       return { focus, hidden, held, restored, saved: !editor() && query('#lc-south .lc-draft')?.textContent === text,
         edits: edits.map(e => [e.id,e.revision,e.proposal,e.body === text]) };
     };

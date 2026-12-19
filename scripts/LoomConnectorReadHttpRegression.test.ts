@@ -444,3 +444,15 @@ test("C disconnection, response 401 and tool announcements abort without retry, 
   await assert.rejects(changing.collect());
   assert.equal(other.calls.length, 1);
 });
+
+test("全部工具缺少只读声明时，名称和独立元数据字段均不能授权后台调用", async (t) => {
+  const fixture = await serve(t);
+  const read = await fixture.authorize();
+  fixture.config.tools = [
+    { ...tool(root), annotations: {} },
+    { ...tool("list_readonly"), annotations: undefined },
+  ];
+  assert.ok((await fixture.inspect()).every((entry) => !entry.grant));
+  await assert.rejects(read.collect());
+  assert.equal(fixture.calls.length, 0);
+});

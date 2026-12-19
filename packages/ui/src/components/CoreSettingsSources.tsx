@@ -23,12 +23,13 @@ import { CoreSettingsSection } from "./CoreSettingsSection.js";
 
 export type ScopeCategory = "workspace" | "mail" | "capture" | "calendar" | "chat" | "plugins";
 interface SourceProps extends ScopeProps {
+  loomiName?: string;
   category?: ScopeCategory;
   hideAutoChatToggle?: boolean;
   actions?(id: string, grant?: ConnectorReadGrant): React.ReactNode;
 }
 
-function WorkspaceSources({ form, options, patch, category, actions }: SourceProps) {
+function WorkspaceSources({ loomiName = "Loomi", form, options, patch, category, actions }: SourceProps) {
   return (
     <>
       {(!category || category === "workspace") && (
@@ -116,7 +117,7 @@ function WorkspaceSources({ form, options, patch, category, actions }: SourcePro
         </CoreSettingsSection>
       )}
       {(!category || category === "capture") && (
-        <CoreSettingsSection title="Loomi 记录" icon={Inbox}>
+        <CoreSettingsSection title={`${loomiName} 记录`} icon={Inbox}>
           <div className="lc-check">
             <label>
               <input
@@ -129,7 +130,7 @@ function WorkspaceSources({ form, options, patch, category, actions }: SourcePro
             {form.captures && (
               <select
                 className="vl-settings-select"
-                aria-label="Loomi 记录读取范围"
+                aria-label={`${loomiName} 记录读取范围`}
                 value={form.captureAttachments ?? "text"}
                 onChange={(e) =>
                   patch({
@@ -224,7 +225,14 @@ function CalendarSources({ form, options, patch, actions }: SourceProps) {
   );
 }
 
-function ConversationSources({ form, options, patch, hideAutoChatToggle, actions }: SourceProps) {
+function ConversationSources({
+  loomiName = "Loomi",
+  form,
+  options,
+  patch,
+  hideAutoChatToggle,
+  actions,
+}: SourceProps) {
   const [search, setSearch] = useState("");
   const chats = options.chats ?? [];
   const needle = search.trim().toLocaleLowerCase();
@@ -238,7 +246,7 @@ function ConversationSources({ form, options, patch, hideAutoChatToggle, actions
   return (
     <CoreSettingsSection title="对话" icon={MessagesSquare}>
       <p className="lc-settings-hint">
-        仅列出开启了 Loomi 引用的对话。只读取你输入的文字，排除模型回复和附件。
+        仅列出开启了 {loomiName} 引用的对话。只读取你输入的文字，排除模型回复和附件。
       </p>
       {!hideAutoChatToggle && (
         <div className="lc-source-choice">
@@ -251,7 +259,7 @@ function ConversationSources({ form, options, patch, hideAutoChatToggle, actions
               />
               <span>
                 自动纳入已授权项目的对话
-                <small>已授权项目内开启 Loomi 引用的新旧对话自动生效，沿用项目归属</small>
+                <small>已授权项目内开启 {loomiName} 引用的新旧对话自动生效，沿用项目归属</small>
               </span>
             </label>
           </div>
@@ -361,7 +369,6 @@ function Connector({
     if (inFlight.current) return;
     inFlight.current = true;
     setPending(true);
-    setResults([]);
     setError("");
     try {
       const checked = inspectedGrants(
@@ -371,6 +378,7 @@ function Connector({
       setResults(checked);
       if (!checked.length) setError("没有可用的只读工具，请核对插件设置和登录状态。");
     } catch (e) {
+      setResults([]);
       setError(formatIpcError(e, "未能检查这项连接"));
     } finally {
       inFlight.current = false;
@@ -388,7 +396,7 @@ function Connector({
       const prior = defaults.find((r) => r.grant && grantIdentity(r.grant) === grantIdentity(old));
       catalog.set(grantIdentity(old), {
         grant: old,
-        issue: results ? "本次未能核实，仍可移除" : prior?.unavailable,
+        issue: pending || error ? undefined : results ? "本次未能核实，仍可移除" : prior?.unavailable,
       });
     }
   const cleanBase = cleanConnectorLabel(base.label);
@@ -418,12 +426,11 @@ function Connector({
           </button>
         )}
       </div>
-      {notes.map((note) => (
-        <small key={note}>{note}</small>
-      ))}
+      {!pending && !error && notes.map((note) => <small key={note}>{note}</small>)}
       {error && (
         <small role="alert" className="lc-warn">
           {error}
+          {!!granted.length && " 已有授权仍可移除。"}
         </small>
       )}
       {(() => {
@@ -448,12 +455,12 @@ function Connector({
                   <input
                     type="checkbox"
                     checked={!!chosen}
-                    disabled={pending || (!!issue && !chosen)}
+                    disabled={!chosen && (pending || !!error || !!issue)}
                     onChange={(e) => patch(chooseGrant(form, grant, e.target.checked))}
                   />
                   <span>
                     {label}
-                    {issue && <small>{issue}</small>}
+                    {!pending && !error && issue && <small>{issue}</small>}
                     {changed && <small>工具版本已变化，请撤销授权，重新检查后再授权。</small>}
                   </span>
                 </label>
@@ -465,6 +472,42 @@ function Connector({
                   />
                 )}
               </div>
+              {chosen &&
+                !changed &&
+                [
+                  ...new Set([
+                    ...(chosen.readEffects ?? []),
+                    ...[...(results ?? []), ...defaults].flatMap((row) =>
+                      row.grant && grantIdentity(row.grant) === id && row.grant.revision === chosen.revision
+                        ? (row.effects ?? [])
+                        : []
+                    ),
+                  ]),
+                ].map((effect) => (
+                  <label className="lc-check lc-child-choice" key={effect}>
+                    <input
+                      type="checkbox"
+                      checked={!!chosen.readEffects?.includes(effect)}
+                      disabled={(pending || !!error) && !chosen.readEffects?.includes(effect)}
+                      onChange={(e) => {
+                        const others = chosen.readEffects?.filter((v) => v !== effect) ?? [];
+                        const readEffects = e.target.checked ? [...others, effect] : others;
+                        patch(
+                          chooseGrant(
+                            form,
+                            { ...chosen, readEffects: readEffects.length ? readEffects : undefined },
+                            true
+                          )
+                        );
+                      }}
+                    />
+                    <span>
+                      {effect === "markRead"
+                        ? "允许此工具将消息标为已读，可能发出已读回执"
+                        : "允许此工具留下他人可能看见的访问记录"}
+                    </span>
+                  </label>
+                ))}
               {chosen && actions?.(base.instance, chosen)}
             </div>
           );
@@ -490,7 +533,10 @@ function Connector({
                     type="checkbox"
                     aria-label={"授权账户 " + account + " 的全部只读能力"}
                     checked={accountChecked}
-                    disabled={pending || (!healthyGrants.length && !chosenGrants.length)}
+                    disabled={
+                      ((pending || !!error) && !accountChecked) ||
+                      (!healthyGrants.length && !chosenGrants.length)
+                    }
                     onChange={(e) =>
                       patch(
                         chooseAccountGrants(

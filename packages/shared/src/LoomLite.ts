@@ -184,7 +184,16 @@ export type LiteProductPreview =
   | { kind: "sheet"; data: import("./WorkspaceTypes.js").SpreadsheetPreviewData }
   | { kind: "office"; data: import("./WorkspaceTypes.js").OfficePreviewData }
   | { kind: "text" | "mindmap"; text: string };
+export interface LiteGrant {
+  id: string;
+  domain: LiteDomain;
+  kind: "temporary" | "delegation";
+  title: string;
+  detail: string;
+  until: number;
+}
 export interface LiteView {
+  grants?: LiteGrant[];
   preview?: LiteProductPreview;
   executions?: LiteExecution[];
   models?: { providerId: string; modelId?: string; label: string }[];
@@ -205,6 +214,7 @@ export type LiteRequest =
   | { op: "openProduct"; cardId: string; productId: string; revision: number }
   | { op: "saveProduct"; cardId: string; productId: string; revision: number }
   | { op: "stop"; requestId: string }
+  | ({ op: "revokeGrant" } & Pick<LiteGrant, "kind" | "id" | "domain">)
   | { op: "view"; limit?: number }
   | { op: "read"; turnIds: string[] }
   | { op: "create"; requestId: string; title: string; paths?: string[]; dueAt?: number; domain?: LiteDomain }

@@ -1,5 +1,7 @@
 import type { LookbackReply, LookbackTarget } from "../../../packages/context-loom/src/core/Lookback.js";
 import type {
+  EventQuota,
+  SourceEvent,
   CoreDecision,
   CoreEdit,
   CorePreviewEdit,
@@ -8,6 +10,7 @@ import type {
   CoreRevision,
   LoomCoreBridge,
   MatterRecheck,
+  RunTrigger,
 } from "../../../packages/shared/src/LoomCoreTypes.js";
 import type { LoomActionItem } from "../../../packages/shared/src/LoomTypes.js";
 import type {
@@ -38,8 +41,25 @@ export type WireApi = import("../../../packages/context-loom/src/core/Brief.js")
     clearWatermarks(): Promise<Record<string, number>>;
     guardKeys(): Promise<string[]>;
     handover(): Promise<import("../../../packages/context-loom/src/core/Snapshot.js").Personal[]>;
-    priorities(): Promise<{ cursor: number; priority?: Record<string, string[]> }>;
-    settled(run: CoreProgress, cursor: number): Promise<void>;
+    priorities(batch?: {
+      runId: string;
+      revision: number;
+      trigger: RunTrigger;
+      targets?: string[];
+      clock: boolean;
+    }): Promise<{
+      charge?: boolean;
+      eventQuota?: EventQuota;
+      sourceEvents?: SourceEvent[];
+      retryEvents?: SourceEvent[];
+      cursor: number;
+      priority?: Record<string, string[]>;
+    }>;
+    settled(
+      run: CoreProgress,
+      cursor: number,
+      judgment?: { confirmed: string[]; clock: boolean }
+    ): Promise<void>;
     planJournal(
       command: import("./CorePlanJournal.js").PlanJournal
     ): Promise<import("./CorePlanJournal.js").PlanProgress | undefined>;

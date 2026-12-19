@@ -28,7 +28,11 @@ const mimeStamp = "mime-v3";
 // Unsupported group and obsolete address syntax cannot establish responsibility or a receipt.
 const safeId = (s?: string) => s?.trim().match(/^<[^<>\s@]+@[^<>\s@]+>$/)?.[0] ?? "";
 const addr = /^[a-z\d.!#$%&'*+/=?^_{|}~+-]+@[\w-]+(?:\.[\w-]+)+$/i;
-function addresses(header: string) {
+function canonicalAddress(value: string) {
+  const at = value.lastIndexOf("@");
+  return at < 0 ? value : value.slice(0, at) + value.slice(at).toLowerCase();
+}
+function addresses(header: string, exactLocal = false) {
   const withoutNames = header.replace(/"(?:\\.|[^"\\])*"/g, " ").replace(/\([^()]*\)/g, " ");
   if (/["():;]/.test(withoutNames)) return [];
   const values: string[] = [];
@@ -36,7 +40,7 @@ function addresses(header: string) {
     const text = part.trim();
     const mailbox = text.match(/^[^<>@]*<([^<>]+)>$/)?.[1]?.trim() ?? text;
     if (!addr.test(mailbox)) return [];
-    values.push(mailbox.toLowerCase());
+    values.push(exactLocal ? canonicalAddress(mailbox) : mailbox.toLowerCase());
   }
   return values;
 }
@@ -151,9 +155,9 @@ export function parseOriginal(
 }
 
 // UID SEARCH SINCE uses INTERNALDATE. Imported archives may all have today's INTERNALDATE,
-// so request only the Date header and byte count before fetching any whole message.
+// so verify both dates and the byte count before fetching any whole message.
 function declaredMessages({ lines, literals }: { lines: string[]; literals: string[] }) {
-  const messages = new Map<number, { bytes: number; when: number } | null>();
+  const messages = new Map<number, { bytes: number; when: number; arrival: number } | null>();
   let index = 0;
   for (const [i, line] of lines.entries()) {
     // imapCommand keeps one literal for each nonempty {n}. A UID may follow the literal.
@@ -168,6 +172,10 @@ function declaredMessages({ lines, literals }: { lines: string[]; literals: stri
     const attrs = (head[1] + " " + tail[1])
       .replace(/\b(?:FLAGS\s+\([^()]*\)|MODSEQ\s+\(\d+\))/gi, " ")
       .trim();
+    const internal = attrs.match(
+      /(?:^|\s)INTERNALDATE "([ \d]\d)-([A-Z]{3})-(\d{4}) (\d{2}:\d{2}:\d{2} [+-]\d{4})"(?=\s|$)/i
+    );
+    const arrival = internal ? mailTime(internal.slice(1).join(" ")) : NaN;
     const ids = Array.from(attrs.matchAll(/(?:^|\s)UID\s+(\d+)(?=\s|$)/gi));
     if (ids.length !== 1) continue;
     const uid = Number(ids[0][1]);
@@ -176,13 +184,14 @@ function declaredMessages({ lines, literals }: { lines: string[]; literals: stri
     const when = header ? mailTime(header[1]) : NaN;
     const valid =
       !messages.has(uid) &&
-      attrs.split(/\s+/).length === 4 &&
+      Number.isFinite(arrival) &&
+      attrs.replace(internal![0], " ").trim().split(/\s+/).length === 4 &&
       Number.isSafeInteger(bytes) &&
       bytes > 0 &&
       Number.isFinite(when) &&
       Buffer.byteLength(raw) === length &&
       bytes >= length;
-    messages.set(uid, valid ? { bytes, when } : null);
+    messages.set(uid, valid ? { bytes, when, arrival } : null);
   }
   return messages;
 }
@@ -201,17 +210,125 @@ function buildImapXoauth2(username: string, accessToken: string): string {
 
 const OVERSIZED_MARKER = "\n\n[邮件过大，剩余附件内容已跳过]";
 
-/** Only IMAP EXAMINE + metadata + BODY.PEEK. No command, folder, flag or sender is accepted from inference. */
+export type MailRestriction = {
+  kind: "sender" | "thread" | "recipient";
+  cursor?: { namespace: string; uid: number };
+  onCursor?(cursor: { namespace: string; uid: number }): void;
+  clearedAt?: number;
+  target: string;
+  start: number;
+  live: () => void;
+  sentThread?: true;
+};
+
+export function validMailRestriction(kind: MailRestriction["kind"], target: string) {
+  return kind === "sender" || kind === "recipient"
+    ? addr.test(target)
+    : /^<[a-z0-9_.+~-]+@[a-z0-9.-]+>$/i.test(target);
+}
+
+// IMAP FROM and HEADER use substring search. Confirm a single exact address / root
+// on the immutable UID before asking for a body, including when a display name matches.
+function inScope(raw: string, restriction: MailRestriction) {
+  const fields = parseMimeHeadersMap(raw);
+  const one = (name: string) => (raw.match(new RegExp("^" + name + "\\s*:", "gim")) ?? []).length <= 1;
+  if (restriction.kind === "sender" || restriction.kind === "recipient") {
+    const sender = restriction.kind === "sender";
+    const field = sender ? "from" : "to";
+    const candidates = addresses(fields.get(field) || "", true);
+    if (!one(field) || !candidates.length || (sender && candidates.length !== 1)) return undefined;
+    return candidates.includes(canonicalAddress(restriction.target));
+  }
+  const root = fields.get("references")?.split(/\s+/, 1)[0] ?? fields.get("in-reply-to");
+  return one("references") && one("in-reply-to") && safeId(root) === restriction.target;
+}
+
+async function restrictedUID(
+  uid: number,
+  restriction: MailRestriction,
+  command: (line: string, error: string) => Promise<{ lines: string[]; literals: string[] }>
+) {
+  const fields =
+    restriction.kind === "sender"
+      ? "FROM"
+      : restriction.kind === "recipient"
+        ? "TO"
+        : "IN-REPLY-TO REFERENCES";
+  const result = await command(
+    "UID FETCH " + uid + " (UID BODY.PEEK[HEADER.FIELDS (" + fields + ")])",
+    "无法按授权对象核实邮件标识"
+  );
+  const [line, tail] = result.lines;
+  const header = result.literals[0];
+  const head = line?.match(/^\* \d+ FETCH \((.*?)BODY\[HEADER\.FIELDS \(([^)]*)\)\] \{(\d+)\}$/i);
+  check(
+    head &&
+      tail?.endsWith(")") &&
+      result.literals.length === 1 &&
+      head[2].replaceAll('"', "").toUpperCase() === fields &&
+      (head[1] + " " + tail.slice(0, -1)).trim().toUpperCase() === "UID " + uid &&
+      Buffer.byteLength(header) === Number(head[3]),
+    "邮件标识或响应范围不一致"
+  );
+  return inScope(header, restriction);
+}
+
+// Keep the server's wire name intact (including IMAP4rev1 modified UTF-7).
+// LIST may use a quoted string with escapes, an atom, or an octet-counted literal.
+export function sentMailbox(list: { lines: string[]; literals: string[] }) {
+  let literal = 0;
+  let folder: string | undefined;
+  for (const line of list.lines) {
+    const length = Number(line.match(/\{(\d+)\}$/)?.[1]);
+    const value = length ? list.literals[literal++] : undefined;
+    const attrs = line
+      .match(/^\* LIST \(([^)]*)\) /i)?.[1]
+      .toLowerCase()
+      .split(/\s+/);
+    if (!attrs?.includes("\\sent")) continue;
+    check(folder === undefined, "存在多个已发送目录");
+    check(!attrs.includes("\\noselect"), "已发送目录不可用");
+    const match = line.match(
+      /^\* LIST \([^)]*\) (?:NIL|"(?:[^"\\]|\\["\\])") (?:"((?:[^"\\]|\\["\\])*)"|([^\s"{}()]+)|\{\d+\})(?: \(.*\))?$/i
+    );
+    check(match, "无法解析已发送目录");
+    folder = match[1]?.replace(/\\(["\\])/g, "$1") ?? match[2] ?? value;
+    check(
+      folder &&
+        (!length || Buffer.byteLength(folder) === length) &&
+        !/[\r\n\0\uFFFD]/.test(folder) &&
+        !/^(INBOX|Drafts|Trash)$/i.test(folder),
+      "已发送目录无法确认"
+    );
+  }
+  check(folder, "服务器未明确标识已发送目录");
+  return folder;
+}
+
+/** Only IMAP EXAMINE + metadata + BODY.PEEK. A restricted search uses a verified address or message ID, never a raw IMAP expression. */
 export async function* readMailbox(
   account: MailAccountConfig,
   binding: Binding,
   until: string,
   signal: AbortSignal,
-  known: ReadIndex = []
+  known: ReadIndex = [],
+  restriction?: MailRestriction,
+  onVersion?: (value: string) => void
 ): AsyncGenerator<ReadPage> {
   signal.throwIfAborted();
   const sent = binding.category === "sent";
-  const from = windowStart(until);
+  if (restriction) {
+    restriction.live();
+    check(
+      (sent
+        ? restriction.kind === "recipient" || (restriction.sentThread && restriction.kind === "thread")
+        : restriction.kind === "sender" || restriction.kind === "thread") &&
+        validMailRestriction(restriction.kind, restriction.target) &&
+        Number.isSafeInteger(restriction.start),
+      "仅允许精确收件对象"
+    );
+  }
+  const from = restriction ? iso(restriction.start) : windowStart(until);
   const cred = mailReadSecret(account);
   check(
     account.enabled &&
@@ -223,7 +340,13 @@ export async function* readMailbox(
     "邮箱身份或授权已变更"
   );
   check(account.imapTls || ["127.0.0.1", "::1"].includes(account.imapHost), "邮箱只读连接需要 TLS");
-  const socket = await connectSocket(account.imapHost, account.imapPort || 993, account.imapTls);
+  const socket = await connectSocket(
+    account.imapHost,
+    account.imapPort || 993,
+    account.imapTls,
+    undefined,
+    signal
+  );
   const abort = () => socket.close();
   signal.addEventListener("abort", abort, { once: true });
   try {
@@ -231,7 +354,9 @@ export async function* readMailbox(
     let seq = 0;
     const command = async (line: string, error: string) => {
       signal.throwIfAborted();
+      restriction?.live();
       const res = await imapCommand(socket, "A" + ++seq, line);
+      signal.throwIfAborted();
       check(res.status === "OK", error);
       return res;
     };
@@ -247,41 +372,61 @@ export async function* readMailbox(
     let folder = "INBOX";
     if (sent) {
       const list = await command('LIST "" "*"', "无法核实已发送目录");
-      const special = list.lines.filter((line) => /^\* LIST \([^)]*\\Sent(?:\s|\))/i.test(line));
-      check(special.length <= 1, "存在多个已发送目录");
-      // A successful EXAMINE of an arbitrary folder named Sent does not prove it stores sent messages.
-      check(special.length === 1, "服务器未明确标识已发送目录");
-      const match = special[0]?.match(/(?:\s"([^"]+)"|\s([^\s"]+))$/);
-      check(match && (match[1] || match[2]), "无法解析已发送目录");
-      folder = match[1] || match[2];
-      check(!/^(INBOX|Drafts|Trash)$/i.test(folder), "已发送目录无法确认");
+      folder = sentMailbox(list);
     }
     const selected = await command("EXAMINE " + imapQuote(folder), "无法只读打开" + binding.label);
     const validity = selected.lines.join(" ").match(/\[UIDVALIDITY\s+(\d+)\]/i)?.[1];
     check(validity, "缺少邮箱 UIDVALIDITY");
     // UIDVALIDITY has mailbox-local scope, including when SPECIAL-USE points to a replacement folder.
     const namespace = sent ? key(folder) + "/" + validity : validity;
+    if (onVersion) {
+      const next = selected.lines.join(" ").match(/\[UIDNEXT\s+(\d+)\]/i)?.[1];
+      const count = selected.lines.find((line) => /^\* \d+ EXISTS$/i.test(line));
+      if (next && count) {
+        onVersion(key(namespace, next, count));
+        return;
+      }
+    }
     const since = new Date(date(from) - dayMs);
     const sinceDay = [since.getUTCDate(), monthNames[since.getUTCMonth()], since.getUTCFullYear()].join("-");
-    const search = await command("UID SEARCH SINCE " + sinceDay, "查询邮件范围失败");
+    const saved = restriction?.cursor;
+    const lastUid = saved?.namespace === namespace ? saved.uid : 0;
+    check(Number.isSafeInteger(lastUid) && lastUid >= 0 && lastUid <= 0xffffffff, "邮箱游标无效");
+    const after = lastUid && lastUid < 0xffffffff ? " UID " + (lastUid + 1) + ":*" : "";
+    const match = restriction && imapQuote(restriction.target);
+    const by = !restriction
+      ? ""
+      : restriction.kind === "sender"
+        ? " FROM " + match
+        : restriction.kind === "recipient"
+          ? " TO " + match
+          : " OR HEADER IN-REPLY-TO " + match + " HEADER REFERENCES " + match;
+    const search = await command("UID SEARCH SINCE " + sinceDay + by + after, "查询邮件范围失败");
     const result = search.lines.filter((x) => /^\* SEARCH(?: |$)/i.test(x));
     check(result.length === 1 && /^\* SEARCH(?: \d+)*\s*$/i.test(result[0]), "邮件查询结果不完整");
-    const ids = result[0]
+    const matches = result[0]
       .trim()
       .split(/\s+/)
       .slice(2)
       .map(Number)
-      .sort((a, b) => b - a);
+      .sort((a, b) => (restriction ? a - b : b - a));
     check(
-      ids.every((uid) => Number.isSafeInteger(uid) && uid > 0 && uid <= 0xffffffff),
+      matches.every((uid) => Number.isSafeInteger(uid) && uid > 0 && uid <= 0xffffffff),
       "邮箱 UID 无效"
     );
-    check(new Set(ids).size === ids.length, "邮件范围含有重复标识");
+    check(new Set(matches).size === matches.length, "邮件范围含有重复标识");
+    // N:* can also match the previous highest UID when the mailbox has no UID >= N.
+    const ids = matches.filter((id) => id > lastUid);
+    if (onVersion) {
+      onVersion(key(namespace, ids));
+      return;
+    }
     // RFC 9051 identifies an immutable message by mailbox + UIDVALIDITY + UID. Re-list even on a no-op run.
     const reuse = new Map(
       known.filter((entry) => entry.stamp === mimeStamp).map((entry) => [entry.object, entry.id])
     );
     let cursor = "";
+    let deferred = false;
     const gaps: string[] = [];
     for (let offset = 0; offset < Math.max(1, ids.length); offset += 16) {
       const items: Original[] = [];
@@ -290,13 +435,19 @@ export async function* readMailbox(
       for (const uid of ids.slice(offset, offset + 16)) {
         const stored = reuse.get(namespace + "/" + uid);
         if (stored) unchanged.push(stored);
-        else pending.push(uid);
+        else {
+          const matched = !restriction || (await restrictedUID(uid, restriction, command));
+          if (matched) pending.push(uid);
+          else if (matched === undefined) gaps.push("UID " + uid + " 邮件对象无法确认");
+        }
       }
       // Do not ask the shared IMAP reader to drain an entire attachment it cannot retain.
       const metadata = pending.length
         ? declaredMessages(
             await command(
-              "UID FETCH " + pending.join(",") + " (UID RFC822.SIZE BODY.PEEK[HEADER.FIELDS (DATE)])",
+              "UID FETCH " +
+                pending.join(",") +
+                " (UID RFC822.SIZE BODY.PEEK[HEADER.FIELDS (DATE)] INTERNALDATE)",
               "未能核实邮件日期和大小，正文未读取"
             )
           )
@@ -308,10 +459,34 @@ export async function* readMailbox(
           gaps.push("UID " + uid + " 日期或大小未核实，正文未读取");
           continue;
         }
-        const { bytes, when } = entry;
-        if (when < date(from) || when > date(until)) continue;
+        const { bytes, when, arrival } = entry;
+        const delivery = sent ? when : arrival;
+        if (delivery > date(until)) {
+          deferred = true;
+          continue;
+        }
+        // Incoming scoped observations follow delivery, not the sender's clock.
+        // Never pull imported archives outside the normal lookback or revive a cleared header.
+        if (
+          delivery < date(from) ||
+          when <= (restriction?.clearedAt ?? 0) ||
+          (!sent && when < Math.min(date(from), date(windowStart(until))))
+        )
+          continue;
+        const accept = (item: Original) => {
+          check(date(item.when) === when, "邮件日期与元数据不一致");
+          if (delivery !== when) {
+            // Keep the ordinary history timestamp for the journal's clear watermark.
+            if (restriction || when > date(until)) {
+              item.locator += " · 信头日期 " + item.when;
+              item.when = iso(delivery);
+            } else item.locator += " · 到达时间 " + iso(delivery);
+          }
+          if (restriction?.kind === "sender") item.actor = canonicalAddress(restriction.target);
+          items.push(item);
+        };
         if (bytes > IMAP_LITERAL_KEEP_BYTES) {
-          if (!sent && bytes <= 10 * 1024 * 1024) {
+          if (!restriction && !sent && bytes <= 10 * 1024 * 1024) {
             const partial = await imapCommand(
               socket,
               "A" + ++seq,
@@ -329,8 +504,7 @@ export async function* readMailbox(
                     ? partial.literals[0].slice(0, -OVERSIZED_MARKER.length)
                     : partial.literals[0];
                   const item = parseOriginal(rawSlice, binding, namespace, uid, true);
-                  check(date(item.when) === when, "邮件日期与元数据不一致");
-                  items.push(item);
+                  accept(item);
                   gaps.push("UID " + uid + " 附件较大，已仅核实邮件正文部分");
                   continue;
                 } catch {
@@ -342,6 +516,7 @@ export async function* readMailbox(
           gaps.push("UID " + uid + " 邮件过大，正文未读取");
           continue;
         }
+        restriction?.live();
         const msg = await imapCommand(socket, "A" + ++seq, "UID FETCH " + uid + " (UID BODY.PEEK[])");
         // A tagged NO rejects one UID. A broken connection or protocol error is unsafe to resume in-place.
         if (msg.status === "NO") {
@@ -365,14 +540,26 @@ export async function* readMailbox(
           continue;
         }
         try {
+          if (restriction)
+            check(inScope(msg.literals[0].split(/\r?\n\r?\n/, 1)[0], restriction), "邮件对象与只读授权不符");
           const item = parseOriginal(msg.literals[0], binding, namespace, uid);
-          check(date(item.when) === when, "邮件日期与元数据不一致");
-          items.push(item);
+          if (restriction?.kind === "recipient") {
+            const fields = parseMimeHeadersMap(msg.literals[0].split(/\r?\n\r?\n/, 1)[0]);
+            const sender = addresses(fields.get("from") ?? "", true);
+            check(
+              sender.length === 1 && sender[0] === canonicalAddress(account.email.trim()) && item.mail,
+              "无法核实发件账号"
+            );
+            item.mail.recipient = addresses(fields.get("to") ?? "", true).join(", ");
+          }
+          accept(item);
         } catch {
           gaps.push("UID " + uid + " 日期或正文不完整");
         }
       }
       const next = ids[offset + 16] ? namespace + "/" + ids[offset + 16] : "";
+      signal.throwIfAborted();
+      restriction?.live();
       yield {
         source: binding.source,
         fingerprint: binding.fingerprint,
@@ -386,10 +573,40 @@ export async function* readMailbox(
           gaps.length <= 20 ? [...gaps] : [...gaps.slice(0, 19), "另有 " + (gaps.length - 19) + " 封未读"],
         complete: !next && !gaps.length,
       };
+      // The consumer has accepted this whole page. A gap or a future UID blocks the watermark.
+      signal.throwIfAborted();
+      restriction?.live();
+      if (restriction?.onCursor && !deferred && !gaps.length) {
+        const uid = ids[Math.min(offset + 16, ids.length) - 1];
+        if (uid) restriction.onCursor({ namespace, uid });
+      }
       cursor = next;
     }
+  } catch (error) {
+    signal.throwIfAborted();
+    throw error;
   } finally {
     signal.removeEventListener("abort", abort);
     socket.close();
   }
+}
+
+// Same read-only session and identity checks as collection. Never FETCH a message.
+export async function mailboxChanges(
+  account: MailAccountConfig,
+  binding: Binding,
+  until: string,
+  signal: AbortSignal
+) {
+  let version = "";
+  const probe = readMailbox(account, binding, until, signal, [], undefined, (value) => {
+    version = value;
+  });
+  const result = await probe.next();
+  check(result.done && version, "未取得邮箱变化标识");
+  signal.throwIfAborted();
+  return {
+    status: "complete" as const,
+    changes: [{ object: key(binding.source, "mailbox"), version, when: until }],
+  };
 }

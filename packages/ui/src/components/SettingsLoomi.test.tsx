@@ -3,6 +3,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { AppPreferencesPatch, ProviderInfo } from "@veloom/shared/CoreTypes";
 import type { CoreSelection, CoreState } from "@veloom/shared/LoomCoreTypes";
+import { DEFAULT_LOOMI_APPEARANCE } from "@veloom/shared/LoomiTypes";
 import { GLOBAL_LOOM_ID } from "@veloom/shared/LoomTypes";
 import {
   createEmptyCoreState,
@@ -36,7 +37,7 @@ function Harness({ current, ...props }: ComponentProps<typeof SettingsView> & { 
   );
 }
 
-function setup(section: SettingsSection, requestedDate?: string) {
+function setup(section: SettingsSection, requestedDate?: string, name?: string) {
   const initial = createEmptyCoreState();
   const account = "a@example.invalid";
   const group = { account, selectionId: "mail", domain: "work" as const };
@@ -123,7 +124,12 @@ function setup(section: SettingsSection, requestedDate?: string) {
   });
   restore = client.restore;
   const update = vi.fn(async (patch: AppPreferencesPatch) => client.client.settings.setPreferences(patch));
-  const prefs = { ...MOCK_DEFAULT_PREFERENCES, defaultProviderId: provider.id, defaultModelId: "large" };
+  const prefs = {
+    ...MOCK_DEFAULT_PREFERENCES,
+    ...(name ? { loomiAppearance: { ...DEFAULT_LOOMI_APPEARANCE, name } } : {}),
+    defaultProviderId: provider.id,
+    defaultModelId: "large",
+  };
   render(
     <Harness
       current={() => live}
@@ -330,4 +336,72 @@ it("SettingsModal renders the 3-group 7-item nav and jumps directly via live sea
   const hit = screen.getByRole("button", { name: /网络代理/ });
   fireEvent.click(hit);
   expect(onNavigate).toHaveBeenCalledWith("data", { providersTab: undefined, dataTab: "network" });
+});
+
+it("changes rolling collection quota and separate opt-ins without implicitly granting notifications or reads", async () => {
+  const { configure, settings } = setup("loomi");
+  const group = within(screen.getByRole("group", { name: "每日事件采集上限" }));
+  expect(group.getByText("均衡 24 批").closest("button")?.getAttribute("aria-pressed")).toBe("true");
+  expect(screen.getByLabelText("允许重大风险提醒突破勿扰").getAttribute("aria-checked")).toBe("false");
+  expect(screen.getByLabelText("允许联网求证").getAttribute("aria-checked")).toBe("false");
+  fireEvent.click(group.getByText("节省 8 批"));
+  await waitFor(() =>
+    expect(group.getByText("节省 8 批").closest("button")?.getAttribute("aria-pressed")).toBe("true")
+  );
+  fireEvent.click(group.getByText("积极 48 批"));
+  await waitFor(() =>
+    expect(group.getByText("积极 48 批").closest("button")?.getAttribute("aria-pressed")).toBe("true")
+  );
+  fireEvent.click(screen.getByLabelText("允许重大风险提醒突破勿扰"));
+  await waitFor(() =>
+    expect(screen.getByLabelText("允许重大风险提醒突破勿扰").getAttribute("aria-checked")).toBe("true")
+  );
+  expect(configure).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      automation: { ...settings.selection.automation, eventBatchLimit: 48, allowQuietOverride: true },
+    }),
+    9
+  );
+  fireEvent.click(screen.getByLabelText("允许联网求证"));
+  await waitFor(() =>
+    expect(configure).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        automation: {
+          ...settings.selection.automation,
+          eventBatchLimit: 48,
+          allowQuietOverride: true,
+          publicResearch: true,
+        },
+      }),
+      10
+    )
+  );
+
+  const toggle = screen.getByLabelText("关联工作与个人资料");
+  expect(toggle.getAttribute("aria-checked")).toBe("false");
+  await waitFor(() => expect(toggle.hasAttribute("disabled")).toBe(false));
+  fireEvent.click(toggle);
+  await waitFor(() => expect(toggle.getAttribute("aria-checked")).toBe("true"));
+  expect(configure).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      automation: expect.objectContaining({ publicResearch: true, crossDomain: true, eventBatchLimit: 48 }),
+    }),
+    11
+  );
+});
+
+it("个人设置和授权开关沿用当前助理名称", () => {
+  setup("loomi", undefined, "小夏");
+  for (const label of [
+    "新对话默认开启 小夏 引用",
+    "禁止 小夏 外发消息和邮件",
+    "退出 Veloom 后继续运行 小夏",
+    "小夏 桌面提醒",
+  ])
+    expect(screen.getByLabelText(label)).toBeTruthy();
+});
+it("通知总开关沿用当前助理名称，并说明关闭对高优先级提醒的影响", () => {
+  setup("notifications", undefined, "小夏");
+  expect(screen.getByLabelText("后台对话完成与 小夏 提醒")).toBeTruthy();
+  expect(screen.getByText(/包括已允许突破勿扰的提醒/)).toBeTruthy();
 });

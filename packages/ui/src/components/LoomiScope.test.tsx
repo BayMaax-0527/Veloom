@@ -4,7 +4,7 @@ import type { CoreOptions, CoreSelection, CoreState, SourceOption } from "@veloo
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createEmptyCoreState, installMockVeloomClient } from "../services/VeloomClient.js";
 import { registerAutoSaveFlush } from "./AutoSaveRegistry.js";
-import { cleanConnectorLabel } from "./CoreSettingsSources.js";
+import { cleanConnectorLabel, CoreSettingsSources } from "./CoreSettingsSources.js";
 import type { InstalledPluginEntry } from "./PluginsSidebar.js";
 import { SettingsLoomiScopeSections } from "./SettingsLoomiScopeSections.js";
 import { LoomiScope } from "./LoomiScope.js";
@@ -53,7 +53,8 @@ function setup(
   request = 1,
   coverage: CoreState["coverage"] = [],
   activeProject: { id: string; name: string; path: string } | null = null,
-  installedPlugins?: readonly InstalledPluginEntry[]
+  installedPlugins?: readonly InstalledPluginEntry[],
+  grants?: import("@veloom/shared/LoomLite").LiteGrant[]
 ) {
   let snapshot: CoreState = {
     ...createEmptyCoreState(),
@@ -95,8 +96,12 @@ function setup(
     calls: [],
   }));
   const setEnabled = vi.fn(async () => {});
+  const lite = vi.fn(async (request: import("@veloom/shared/LoomLite").LiteRequest) => {
+    if (request.op === "revokeGrant") grants = grants?.filter((g) => g.id !== request.id);
+    return { turns: [], cards: [], work: [], gaps: [], grants };
+  });
   restore = installMockVeloomClient({
-    loom2: { core: { configure, overview, clearSource, inspectConnector, retry, setEnabled } },
+    loom2: { core: { configure, overview, clearSource, inspectConnector, retry, setEnabled, lite } },
   }).restore;
   const run = vi.fn();
   const onSettings = vi.fn();
@@ -104,6 +109,7 @@ function setup(
   function view(signal = request) {
     return (
       <LoomiScope
+        grants={grants}
         snapshot={snapshot}
         activeProject={activeProject}
         installedPlugins={installedPlugins}
@@ -121,6 +127,7 @@ function setup(
   const refresh = vi.fn(async () => result.rerender(view()));
   const result = render(view());
   return {
+    lite,
     getSnapshot: () => snapshot,
     configure,
     overview,
@@ -144,6 +151,33 @@ function toggleSwitch(name: string | RegExp) {
 }
 
 describe("Loomi 视野（轻量控制中心卡片 + 设置页完整治理）", () => {
+  it("仅有授权时显示管理入口，逐个停止而不改变常规来源", async () => {
+    const until = Date.now() + 3600000;
+    const { lite, configure } = setup({}, 1, [], null, undefined, [
+      {
+        kind: "temporary",
+        domain: "personal",
+        id: "temporary:efefefef",
+        title: "出行 / 机票",
+        detail: "确认出票",
+        until,
+      },
+      { kind: "delegation", domain: "work", id: "abc", title: "进展周报", detail: "每周五", until },
+    ]);
+    fireEvent.click(screen.getByText("持续委托与临时关注 · 2"));
+    click("停止关注 出行 / 机票");
+    await screen.findByText("持续委托与临时关注 · 1");
+    expect(lite).toHaveBeenCalledWith({
+      op: "revokeGrant",
+      kind: "temporary",
+      domain: "personal",
+      id: "temporary:efefefef",
+    });
+    click("撤销委托 进展周报");
+    await waitFor(() => expect(screen.queryByText(/持续委托与临时关注/)).toBeNull());
+    expect(lite).toHaveBeenCalledWith({ op: "revokeGrant", kind: "delegation", domain: "work", id: "abc" });
+    expect(configure).not.toHaveBeenCalled();
+  });
   it("剥离插件内部包名与 MCP 十六进制后缀，不在轻量浮层暴露未授权调试行", () => {
     expect(cleanConnectorLabel("GitHub · mcp-89d12e85b65eb13cef202702")).toBe("GitHub");
     expect(cleanConnectorLabel("示例 · app.connector.demo")).toBe("示例");
@@ -446,6 +480,31 @@ describe("Loomi 视野（轻量控制中心卡片 + 设置页完整治理）", (
     await waitFor(() => expect(retry).toHaveBeenCalledWith(["in"]));
   });
 
+  it("实际有读取影响才出现单工具授权，访问历史与已读回执分开并可撤回", async () => {
+    const { configure, getSnapshot } = setup(
+      {
+        selection: { ...selection, connectors: [grant] },
+        connectors: [plugin, { ...plugin, grant, effects: ["accessLog", "markRead"] }],
+      },
+      0
+    );
+    cleanup();
+    const view = () => (
+      <SettingsLoomiScopeSections state={getSnapshot()} onRefresh={async () => r.rerender(view())} />
+    );
+    const r = render(view());
+    const access = () => screen.getByRole("checkbox", { name: /允许此工具留下/ });
+    const mark = () => screen.getByRole("checkbox", { name: /允许此工具将消息标为已读/ });
+    fireEvent.click(access());
+    await waitFor(() => expect(configure).toHaveBeenCalledTimes(1));
+    expect(configure.mock.calls[0][0].connectors).toEqual([{ ...grant, readEffects: ["accessLog"] }]);
+    await waitFor(() => expect((access() as HTMLInputElement).checked).toBe(true));
+    expect((mark() as HTMLInputElement).checked).toBe(false);
+    fireEvent.click(access());
+    await waitFor(() => expect(configure).toHaveBeenCalledTimes(2));
+    expect(configure.mock.calls[1][0].connectors).toEqual([grant]);
+  });
+
   it("设置页完整治理区承载插件工具发现、单来源暂停/清除、建议身份填入与覆盖诊断", async () => {
     const grantB = { ...grant, tool: "read.calendar" } as const;
     const row = {
@@ -515,4 +574,35 @@ describe("Loomi 视野（轻量控制中心卡片 + 设置页完整治理）", (
     click(/补查 1 个未完成的来源/);
     await waitFor(() => expect(retry).toHaveBeenCalledWith(["in"]));
   });
+});
+
+it("连接检查期间保留既有授权，失败时只有一条解释且仍可移除", async () => {
+  const { getSnapshot, inspectConnector } = setup({}, 0);
+  let reject!: (e: Error) => void;
+  const promise = new Promise<ConnectorReadOption[]>((_, fail) => {
+    reject = fail;
+  });
+  inspectConnector.mockImplementationOnce(() => promise);
+  const patch = vi.fn();
+  render(
+    <CoreSettingsSources
+      category="plugins"
+      form={{ ...selection, connectors: [grant] }}
+      options={getSnapshot().options!}
+      patch={patch}
+    />
+  );
+  click(/检查 .* 的账户与工具/);
+  expect(screen.queryByText(/本次未能核实/)).toBeNull();
+  expect(screen.queryByRole("alert")).toBeNull();
+  const checkbox = () => screen.getByRole("checkbox", { name: /team · read.tasks/ }) as HTMLInputElement;
+  expect(checkbox().checked).toBe(true);
+  expect(checkbox().disabled).toBe(false);
+  reject(new Error("当前未连接"));
+  const alert = await screen.findByRole("alert");
+  expect(alert.textContent).toContain("已有授权仍可移除");
+  expect(screen.queryByText(/本次未能核实/)).toBeNull();
+  fireEvent.click(checkbox());
+  expect(patch).toHaveBeenCalledTimes(1);
+  expect(patch.mock.calls[0][0].connectors ?? []).toEqual([]);
 });

@@ -14,6 +14,7 @@ import { scopeTime, LoomiIdentity, LoomiReadReview, LoomiSourceActions } from ".
 import { permissionReview, type ReadReview } from "./LoomiScopePermissions.js";
 
 interface Props {
+  loomiName?: string;
   state: CoreState | null;
   onRefresh?: () => Promise<void>;
 }
@@ -36,7 +37,7 @@ const STATUS_META = {
   disabled: { label: "未启用", cls: "" },
 } as const;
 
-export function SettingsLoomiScopeSections({ state, onRefresh }: Props) {
+export function SettingsLoomiScopeSections({ state, onRefresh, loomiName }: Props) {
   const options = state?.options;
   const [category, setCategory] = useState<"all" | ScopeCategory>("all");
   const [change, setChange] = useState<{
@@ -191,6 +192,7 @@ export function SettingsLoomiScopeSections({ state, onRefresh }: Props) {
             <fieldset className={styles.fieldset} disabled={!enabled || locked}>
               <div className={`${styles.sourceHost} lc-config`}>
                 <CoreSettingsSources
+                  loomiName={loomiName}
                   category={category === "all" ? undefined : category}
                   form={form}
                   options={options}

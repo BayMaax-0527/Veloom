@@ -137,6 +137,15 @@ test("real chat storage and settings dispatch separate model intent from host re
   assert.match(await h.run({ op: "undo" }, "撤销", "personal"), /没有可以/);
   assert.match(await send("撤销刚才设置", { setting: { op: "undo" } }, { approved: true }), /已撤销/);
   assert.equal(h.get().selection.automation?.digestTime, undefined);
+  h.get().selection.blockOutbound = false;
+  const ban = { setting: { op: "profile", blockOutbound: true } };
+  assert.equal(setting.safeParse({ op: "profile", blockOutbound: false }).success, false);
+  assert.match(await send("帮我翻译禁止 Loomi 外发", ban, { approved: false }), /保留/);
+  assert.equal(h.get().selection.blockOutbound, false);
+  assert.match(await send("禁止 Loomi 对外发送任何消息和邮件", ban, { approved: true }), /已禁止/);
+  assert.equal(h.get().selection.blockOutbound, true);
+  assert.match(await h.run({ op: "undo" }, "撤销"), /没有可以/);
+  assert.equal(h.get().selection.blockOutbound, true);
   assert.equal(
     store.db
       .prepare("SELECT count(*) n FROM originals WHERE json_extract(metadata_json,'$.question') IS NOT 1")
@@ -214,4 +223,44 @@ test("an unrelated edit cannot consent to a different automatic reader", async (
   assert.throws(() => reviewAutomation(before, current, "invalid"));
   reviewAutomation(before, current, before.options.automationReview);
   assert.equal(current.auth.automaticEngine, current.auth.engine);
+});
+
+test("only a reviewed owner request changes event quota, without granting notification or network access", async (t) => {
+  const h = setup(),
+    store = new LoomLiteDb(":memory:");
+  t.after(() => store.close());
+  const send = async (text: string, approved: boolean) => {
+    const answers = [{ setting: { op: "timing", eventBatchLimit: 48 } }, { approved }];
+    const io: LiteIO = {
+      now: Date.now(),
+      owner: "小夏",
+      role: "项目主管",
+      infer: async (r) => {
+        if (answers.length === 1) assert.match(r.system, /eventBatchLimit/);
+        return JSON.stringify(answers.shift());
+      },
+    };
+    const id = await chat(store, io, { op: "chat", domain: "work", text }, false, (a) => h.run(a, text));
+    return viewLoom(store.db, true).turns.find((turn) => turn.id === id)?.text ?? "";
+  };
+  assert.match(await h.run({ op: "inspect", topic: "timing" }), /均衡档.*24 批/);
+  assert.match(await send("比如我把事件采集调成积极？", false), /保留/);
+  assert.equal(h.writes.length, 0);
+  const before = h.get().selection.automation;
+  assert.match(await send("请把事件采集上限调为积极档", true), /积极档.*48 批/);
+  assert.deepEqual(h.get().selection.automation, { ...before, eventBatchLimit: 48 });
+  await h.run({ op: "undo" });
+  assert.deepEqual(h.get().selection.automation, before);
+  for (const invalid of [
+    { eventBatchLimit: 12 },
+    { eventBatchLimit: "8" },
+    { publicResearch: true },
+    { allowQuietOverride: true },
+  ])
+    assert.equal(setting.safeParse({ op: "timing", ...invalid }).success, false);
+  assert.equal(
+    selectionSchema.safeParse({ ...h.get().selection, automation: { ...before, eventBatchLimit: 16 } })
+      .success,
+    false
+  );
 });

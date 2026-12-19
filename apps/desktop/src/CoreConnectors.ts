@@ -3,6 +3,7 @@ import { basename, isAbsolute, join, relative, sep } from "node:path";
 import {
   hash,
   key,
+  type Original,
   type Binding,
   type ReadIndex,
   type ReadPage,
@@ -19,7 +20,19 @@ import type { PluginManifest } from "../../../packages/shared/src/PluginMarketpl
 import { AUTONOMOUS_SKILLS_TOOL, openCli, prepareCli, type CliTarget } from "./CoreConnectorCli.js";
 import { openMcp, prepareMcp, validateMcp, verifyMcpToken, type McpTarget } from "./CoreConnectorMcp.js";
 import { program, safeConnectorCustomEnv } from "./CoreConnectorProcess.js";
-import { historicalDetail, metadata, readRows } from "./CoreConnectorRows.js";
+import {
+  adaptProbe,
+  invalidateProbe,
+  nextProbe,
+  planProbe,
+  probeFor,
+  requireTraceConsent,
+  scanProbe,
+  type ProbeContext,
+  type ProbePolicy,
+} from "./CoreConnectorProbe.js";
+import { watchProbe } from "./CoreConnectorWatch.js";
+import { historicalDetail, metadata, readRows, temporaryDetail } from "./CoreConnectorRows.js";
 import { managedConnectorSearchDirs } from "./ManagedConnectorCli.js";
 import {
   loadSkillGuidesForCli,
@@ -39,6 +52,7 @@ import {
   type Instance,
 } from "./CoreConnectorSession.js";
 
+export { confirmConnectorCapture } from "./CoreConnectorProbe.js";
 export type { ConnectorChangeSet, ConnectorReadGrant, ConnectorReadOption };
 type Target = CliTarget | McpTarget;
 type Entry = Omit<Instance, "local"> & {
@@ -254,6 +268,7 @@ export async function listConnectorReads(rt: ConnectorHost, grants: ConnectorRea
         );
         saved.label = checkGrant(target, grant);
         saved.events = grant.revision.endsWith(".1");
+        saved.effects = probeFor(rt, bindingFor(grant, saved.label).source).effects;
         bindings.push(bindingFor(grant, saved.label));
       } catch (e) {
         saved.unavailable = issueText(e);
@@ -421,6 +436,7 @@ export async function* readConnector(
   priority?: string[],
   autonomous?: {
     complete: AutonomousCollectorComplete;
+    events?: ProbePolicy;
     ownerName?: string;
     coveredBuiltInSources?: readonly string[];
   }
@@ -429,6 +445,9 @@ export async function* readConnector(
   const { session } = run;
   try {
     const capability = await selectedCapability(binding, grant, until, run);
+    const policy = autonomous?.events;
+    const probe = probeFor(rt, binding.source, policy?.revision);
+    requireTraceConsent(probe, grant, capability.option.effects);
     if (capability.autonomous) {
       ensure(autonomous?.complete, "技能自主只读采集需要可用的推理模型，请先在模型设置中配置引擎");
       const from = windowStart(until);
@@ -441,6 +460,7 @@ export async function* readConnector(
         ownerName: autonomous.ownerName,
         coveredBuiltInSources: autonomous.coveredBuiltInSources,
         guides: capability.autonomous.guides,
+        reads: capability.autonomous.reads,
         chatDispatch: capability.autonomous.chatDispatch,
         from,
         until,
@@ -448,7 +468,25 @@ export async function* readConnector(
         complete: autonomous.complete,
         verifyActor: capability.autonomous.verifyActor,
         planCache: hostPlanCache(rt),
+        checkEffects: (effects) => requireTraceConsent(probe, grant, effects),
       });
+      if (policy) {
+        const entries = [
+          ...known,
+          ...items.map(({ object, version, title }) => ({ object, version, title, id: "" })),
+        ];
+        await planProbe(
+          probe,
+          capability,
+          policy,
+          entries,
+          autonomous.complete,
+          session,
+          until,
+          hostPlanCache(rt).get(binding.source)
+        );
+        requireTraceConsent(probe, grant);
+      }
       const hints = new Map(known.map((item) => [item.object, item]));
       const freshItems = [];
       const unchanged: string[] = [];
@@ -472,9 +510,20 @@ export async function* readConnector(
       };
       return;
     }
-    for await (const page of readRows(capability, binding, until, known, session, priority)) {
-      session.check();
-      yield page;
+    if (policy && autonomous) {
+      await planProbe(probe, capability, policy, known, autonomous.complete, session, until);
+      requireTraceConsent(probe, grant);
+    }
+    try {
+      const reader = policy ? adaptProbe(capability, probe, session) : capability;
+      for await (const page of readRows(reader, binding, until, known, session, priority)) {
+        session.check();
+        if (page.gaps.length && policy) invalidateProbe(probe, "原件字段或分页无法核实");
+        yield page;
+      }
+    } catch (error) {
+      if (policy && !signal.aborted) invalidateProbe(probe, issueText(error));
+      throw error;
     }
   } catch (e) {
     throw publicIssue(e);
@@ -483,7 +532,7 @@ export async function* readConnector(
   }
 }
 
-export async function connectorChanges(
+export function connectorChanges(
   rt: ConnectorHost,
   binding: Binding,
   grant: ConnectorReadGrant,
@@ -492,20 +541,108 @@ export async function connectorChanges(
   guard?: ConnectorGuard,
   windows?: import("./CoreConnectorRows.js").MetadataWindows,
   lower?: string
-): Promise<ConnectorChangeSet> {
-  const run = operation(rt, grant.instance, signal, true, grant, guard);
-  const { session } = run;
+): Promise<ConnectorChangeSet>;
+export function connectorChanges(
+  rt: ConnectorHost,
+  binding: Binding,
+  grant: ConnectorReadGrant,
+  until: string,
+  signal: AbortSignal,
+  guard: ConnectorGuard | undefined,
+  windows: import("./CoreConnectorRows.js").MetadataWindows | undefined,
+  lower: string | undefined,
+  context: ProbeContext
+): Promise<ConnectorChangeSet<Original>>;
+export async function connectorChanges(
+  rt: ConnectorHost,
+  binding: Binding,
+  grant: ConnectorReadGrant,
+  until: string,
+  signal: AbortSignal,
+  guard?: ConnectorGuard,
+  windows?: import("./CoreConnectorRows.js").MetadataWindows,
+  lower?: string,
+  context?: ProbeContext
+): Promise<ConnectorChangeSet<Original>> {
+  const probe = probeFor(rt, binding.source, context?.revision);
+  const plan = probe.plan;
+  if (context) {
+    await guard?.();
+    signal.throwIfAborted();
+    context.listenerSignal.throwIfAborted();
+    if (plan?.mode === "review" && probe.reviewAt && probe.reviewAt > Date.parse(until)) {
+      return { status: "limited", changes: [], nextProbeAt: new Date(probe.reviewAt).toISOString() };
+    }
+    if (plan?.mode === "off")
+      return {
+        status: "limited",
+        changes: [],
+        nextProbeAt: new Date(Date.parse(until) + 86400000).toISOString(),
+      };
+    if (!plan || probe.expires <= Date.parse(until) || plan.mode === "review") {
+      const expires = plan && probe.expires <= Date.parse(until);
+      if (expires) invalidateProbe(probe, "临时计划已到期，请复核频率、读取对象和继续关注的依据");
+      const nextProbeAt = nextProbe(probe, context, until);
+      if (plan?.mode === "review")
+        invalidateProbe(probe, "按计划低频复核，检查是否有更可靠信号或可结束专项复查");
+      return { status: "limited", changes: [], review: "due", nextProbeAt };
+    }
+  }
+  const read = async (
+    time: string,
+    part: AbortSignal,
+    check: ConnectorGuard | undefined,
+    live?: ProbeContext,
+    push = false
+  ) => {
+    const run = operation(rt, grant.instance, part, true, grant, check);
+    try {
+      ensure(live || grant.revision.endsWith(".1"), "该来源未声明独立元数据，不触发后台读取");
+      const cap = await selectedCapability(binding, grant, time, run);
+      requireTraceConsent(probe, grant, cap.option.effects);
+      const result = live
+        ? await scanProbe(cap, probe, binding, time, run.session, live, push ? undefined : windows, lower)
+        : await metadata(cap, binding, time, run.session, windows, lower);
+      await run.session.verify();
+      return result;
+    } finally {
+      run.session.close();
+    }
+  };
   try {
-    ensure(grant.revision.endsWith(".1"), "该来源未声明独立元数据，不触发后台读取");
-    const capability = await selectedCapability(binding, grant, until, run);
-    const result = await metadata(capability, binding, until, session, windows, lower);
-    session.check();
+    if (context && plan?.mode === "push" && !probe.stop) {
+      const check = async () => {
+        await context.guardListener();
+      };
+      const listener = operation(rt, grant.instance, context.listenerSignal, false, grant, check);
+      await watchProbe(
+        probe,
+        context,
+        listener.session,
+        async () => {
+          const cap = await selectedCapability(binding, grant, until, listener);
+          requireTraceConsent(probe, grant, cap.option.effects);
+          return cap;
+        },
+        (eventQuota) =>
+          read(new Date().toISOString(), listener.session.signal, check, { ...context, eventQuota }, true),
+        signal
+      );
+    }
+    const result: ConnectorChangeSet<Original> = await read(until, signal, guard, context);
+    if (context && probe.listening) result.listening = true;
     return result;
   } catch (e) {
-    if (signal.aborted) throw publicIssue(e);
-    return { status: "limited", changes: [], reason: issueText(e) };
-  } finally {
-    session.close();
+    if (signal.aborted || context?.listenerSignal.aborted) throw publicIssue(e);
+    if (context && plan === probe.plan) invalidateProbe(probe, issueText(e));
+    return {
+      status: "limited",
+      changes: [],
+      reason: issueText(e),
+      ...(context
+        ? { review: "failed" as const, nextProbeAt: new Date(Date.parse(until) + 60000).toISOString() }
+        : {}),
+    };
   }
 }
 
@@ -521,7 +658,34 @@ export async function historicalConnector(
   const run = operation(rt, grant.instance, signal, false, grant, guard);
   try {
     const cap = await selectedCapability(binding, grant, until, run);
+    requireTraceConsent(probeFor(rt, binding.source), grant, cap.option.effects);
     const item = await historicalDetail(cap, binding, target);
+    await run.session.verify();
+    return item;
+  } catch (e) {
+    throw publicIssue(e);
+  } finally {
+    run.session.close();
+  }
+}
+
+export async function temporaryConnector(
+  rt: ConnectorHost,
+  binding: Binding,
+  grant: ConnectorReadGrant,
+  id: string,
+  until: string,
+  signal: AbortSignal,
+  guard: ConnectorGuard,
+  inspect: boolean
+) {
+  const run = operation(rt, grant.instance, signal, false, grant, guard);
+  try {
+    const cap = await selectedCapability(binding, grant, until, run);
+    ensure(cap.detail && !cap.autonomous, "该来源不能按对象读取");
+    requireTraceConsent(probeFor(rt, binding.source), grant, cap.option.effects);
+    if (inspect) return;
+    const item = await temporaryDetail(cap, binding, id, until);
     await run.session.verify();
     return item;
   } catch (e) {

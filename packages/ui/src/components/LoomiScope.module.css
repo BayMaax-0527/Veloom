@@ -225,6 +225,32 @@
     margin-top: 10px;
   }
 
+  .grants {
+    margin-bottom: 8px;
+    background: var(--vl-subtle);
+    border-radius: var(--vl-radius-md);
+    padding: 0 12px;
+    font-size: var(--vl-text-xs);
+  }
+
+  .grants summary {
+    cursor: pointer;
+    padding: 8px 0;
+    font-weight: var(--vl-weight-medium);
+  }
+
+  .grantInfo {
+    display: grid;
+    gap: 4px;
+    min-width: 0;
+    padding: 8px 0;
+  }
+
+  .grantInfo small {
+    font-size: var(--vl-text-2xs);
+    color: var(--vl-muted);
+  }
+
   .details {
     min-width: 0;
     padding: 0;

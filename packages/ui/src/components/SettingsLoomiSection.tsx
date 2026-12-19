@@ -174,7 +174,7 @@ export function SettingsLoomiSection({
         </div>
       </section>
 
-      <SettingsLoomiScopeSections state={loomState} onRefresh={onRefreshLoom} />
+      <SettingsLoomiScopeSections loomiName={loomiName} state={loomState} onRefresh={onRefreshLoom} />
 
       <section className="vl-settings-section vl-loomi-models">
         <header>
@@ -220,16 +220,16 @@ export function SettingsLoomiSection({
 
           <div className="vl-settings-row">
             <div>
-              <div className="vl-setting-label">新对话默认开启「Loomi」引用</div>
+              <div className="vl-setting-label">新对话默认开启「{loomiName}」引用</div>
               <p>允许新对话按需查询已授权的记忆和工作进展，采集对话内容需另行授权。</p>
             </div>
             <Switch.Root
               className="switch-root"
-              aria-label="新对话默认开启 Loomi 引用"
+              aria-label={`新对话默认开启 ${loomiName} 引用`}
               checked={Boolean(preferences.defaultLoomReferenceEnabled)}
               onCheckedChange={(checked) =>
                 void updatePreferences({ defaultLoomReferenceEnabled: checked }).catch((error) =>
-                  onNotice(formatIpcError(error, "无法保存 Loomi 引用偏好"))
+                  onNotice(formatIpcError(error, `无法保存 ${loomiName} 引用偏好`))
                 )
               }
             >
@@ -266,14 +266,14 @@ export function SettingsLoomiSection({
 
           <div className="vl-settings-row">
             <div>
-              <div className="vl-setting-label">禁止 Loomi 外发消息和邮件</div>
-              <p>开启后仅准备草稿；关闭后仍需你本人逐条签发，并遵守已有的外发限制。</p>
-              {loomi?.options && !loomi.options.enabled && <p>请先启用 Loomi。</p>}
+              <div className="vl-setting-label">禁止 {loomiName} 外发消息和邮件</div>
+              <p>开启后仅准备草稿。关闭后，只有你明确授权的持续委托可以按约自动发送，其他外发仍需你签发。</p>
+              {loomi?.options && !loomi.options.enabled && <p>请先启用 {loomiName}。</p>}
               {loomi?.options?.scopeIssue && <p>请先在「视野」核对已变化的来源。</p>}
             </div>
             <Switch.Root
               className="switch-root"
-              aria-label="禁止 Loomi 外发消息和邮件"
+              aria-label={`禁止 ${loomiName} 外发消息和邮件`}
               disabled={!canConfigureLoomi(loomi)}
               checked={!!loomi?.options?.selection.blockOutbound}
               onCheckedChange={(blockOutbound) => void loomi?.save({ blockOutbound })}
