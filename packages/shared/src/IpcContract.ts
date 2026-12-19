@@ -92,6 +92,7 @@ export interface VeloomInvokeContractMap {
   "veloom:cua:bringWindowToFront": FnContract<VeloomApi["computerUse"]["bringWindowToFront"]>;
   "veloom:cua:revokeSessionGrant": FnContract<VeloomApi["computerUse"]["revokeSessionGrant"]>;
   "veloom:cua:setOverlayVisible": FnContract<VeloomApi["computerUse"]["setOverlayVisible"]>;
+  "veloom:cua:dismissMonitor": FnContract<VeloomApi["computerUse"]["dismissMonitor"]>;
 
   // Context Loom Core (all 25 LoomCoreBridge methods)
   "veloom:core:overview": FnContract<VeloomApi["loom2"]["core"]["overview"]>;

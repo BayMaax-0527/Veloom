@@ -234,6 +234,28 @@ test("ComputerUseMonitorHub aggregates steps, normalizes coordinates, tracks gra
     assert.equal(snap.phase, "stopped");
     assert.equal(snap.pointerCue, null);
     assert.ok(pushedSnapshots.length >= 4);
+
+    // Dismissing after finished/stopped must immediately clear monitor back to idle
+    const prevRunId = snap.runId ?? 0;
+    hub.dismissMonitor();
+    snap = hub.getSnapshot();
+    assert.equal(snap.phase, "idle");
+    assert.equal(snap.windows.length, 0);
+    assert.equal(snap.steps.length, 0);
+
+    // Starting a new run increments runId and ignores dismiss while actively running
+    hub.onRunActivity("sess-1", "start", "新一轮桌面操控");
+    snap = hub.getSnapshot();
+    assert.equal(snap.phase, "running");
+    assert.ok((snap.runId ?? 0) > prevRunId);
+    hub.dismissMonitor();
+    assert.equal(hub.getSnapshot().phase, "running");
+
+    // Ending run transitions to done, then dismiss clears cleanly to idle
+    hub.onRunActivity("sess-1", "end");
+    assert.equal(hub.getSnapshot().phase, "done");
+    hub.dismissMonitor();
+    assert.equal(hub.getSnapshot().phase, "idle");
   } finally {
     hub.dispose();
     ks.dispose();

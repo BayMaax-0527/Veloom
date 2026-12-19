@@ -671,6 +671,7 @@ export interface VeloomApi {
     }) => Promise<{ ok: boolean; error?: string }>;
     revokeSessionGrant: (appKey: string) => Promise<{ ok: boolean }>;
     setOverlayVisible: (visible: boolean) => Promise<{ ok: boolean }>;
+    dismissMonitor: () => Promise<{ ok: boolean }>;
     onMonitorSnapshot: (
       listener: (snapshot: import("./ComputerUseTypes.js").ComputerUseMonitorSnapshot) => void
     ) => () => void;

@@ -483,15 +483,17 @@ describe("Loomi Phase 1 互通与 Phase 2 Computer Use UI", () => {
     expect(trigger.getAttribute("aria-label")).toContain("OpenCode · opencode/claude-sonnet-5");
   });
 
-  it("ComputerUseLiveOverlay 支持多窗口切换、步骤抽屉展开、一键唤到前台、收起胶囊与急停", async () => {
+  it("ComputerUseLiveOverlay 支持多窗口切换、步骤抽屉展开、一键唤到前台、收起胶囊、真正关闭与急停", async () => {
     const bringWindowToFront = vi.fn(async () => ({ ok: true }));
     const emergencyStop = vi.fn(async () => ({ ok: true, abortedCount: 1 }));
     const setOverlayVisible = vi.fn(async () => ({ ok: true }));
+    const dismissMonitor = vi.fn(async () => ({ ok: true }));
     restore = installMockVeloomClient({
-      computerUse: { bringWindowToFront, emergencyStop, setOverlayVisible },
+      computerUse: { bringWindowToFront, emergencyStop, setOverlayVisible, dismissMonitor },
     }).restore;
 
     const snap: ComputerUseMonitorSnapshot = {
+      runId: 1,
       sessionId: "sess-cua-ui",
       phase: "running",
       activeWindowId: "w-cal",
@@ -570,7 +572,7 @@ describe("Loomi Phase 1 互通与 Phase 2 Computer Use UI", () => {
       updatedAt: 2000,
     };
 
-    render(<ComputerUseLiveOverlay snapshot={snap} />);
+    const { rerender } = render(<ComputerUseLiveOverlay snapshot={snap} />);
     expect(screen.getByLabelText("Computer Use 实时监控")).toBeTruthy();
     expect(screen.getByText("⌘ + S")).toBeTruthy();
     await waitFor(() => expect(setOverlayVisible).toHaveBeenCalledWith(true));
@@ -586,18 +588,35 @@ describe("Loomi Phase 1 互通与 Phase 2 Computer Use UI", () => {
       })
     );
 
-    // Toggle step history drawer
+    // Toggle step history drawer (verifies elapsed step timestamps)
     fireEvent.click(screen.getByRole("button", { name: /拖拽/ }));
     expect(screen.getByText("点击新建按钮")).toBeTruthy();
+    expect(screen.getByText("01s")).toBeTruthy();
 
     // Emergency stop
     fireEvent.click(screen.getByRole("button", { name: "停止" }));
     await waitFor(() => expect(emergencyStop).toHaveBeenCalledTimes(1));
 
-    // Collapse to compact review pill
+    // Collapse to compact review pill, then close directly from pill
     fireEvent.click(screen.getByRole("button", { name: "收起浮窗" }));
     expect(screen.getByRole("button", { name: /展开/ })).toBeTruthy();
     await waitFor(() => expect(setOverlayVisible).toHaveBeenCalledWith(false));
+
+    // Re-expand from mini pill, then truly close via × (must NOT leave a mini pill!)
+    fireEvent.click(screen.getByRole("button", { name: /展开/ }));
+    expect(screen.getByLabelText("Computer Use 实时监控")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "关闭浮窗" }));
+    expect(screen.queryByLabelText("Computer Use 实时监控")).toBeNull();
+    expect(screen.queryByRole("button", { name: /展开/ })).toBeNull();
+
+    // New execution run re-opens overlay cleanly; done state shows 关闭 and calls dismissMonitor
+    rerender(<ComputerUseLiveOverlay snapshot={{ ...snap, runId: 2, phase: "running" }} />);
+    expect(screen.getByLabelText("Computer Use 实时监控")).toBeTruthy();
+    rerender(<ComputerUseLiveOverlay snapshot={{ ...snap, runId: 2, phase: "done" }} />);
+    fireEvent.click(screen.getByRole("button", { name: "关闭" }));
+    expect(screen.queryByLabelText("Computer Use 实时监控")).toBeNull();
+    expect(screen.queryByRole("button", { name: /展开/ })).toBeNull();
+    await waitFor(() => expect(dismissMonitor).toHaveBeenCalledTimes(1));
   });
 
   it("ComputerUseAuthCard 与 LoomiPermissionCard 清晰区分普通桌面授权与高危单次确认", async () => {
@@ -609,14 +628,15 @@ describe("Loomi Phase 1 互通与 Phase 2 Computer Use UI", () => {
       title: "允许桌面操控「日历」",
       summary: "请求访问日历窗口",
       options: [
-        { optionId: "allow_once", name: "仅允许本次", kind: "allow_once" as const },
-        { optionId: "allow_always", name: "本会话记住", kind: "allow_always" as const },
+        { optionId: "allow_once", name: "本次允许", kind: "allow_once" as const },
+        { optionId: "allow_always", name: "本会话同类操作始终允许", kind: "allow_always" as const },
         { optionId: "reject", name: "拒绝", kind: "reject_once" as const },
       ],
     };
     expect(isComputerUsePermissionRequest(stdReq)).toBe(true);
     const { rerender } = render(<ComputerUseAuthCard request={stdReq} onDecision={chatDecision} />);
     expect(screen.getByText("桌面操控授权")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "本会话记住" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "仅允许本次" }));
     expect(chatDecision).toHaveBeenCalledWith("allow_once");
 
@@ -625,16 +645,17 @@ describe("Loomi Phase 1 互通与 Phase 2 Computer Use UI", () => {
       requestId: "r2",
       title: "高危确认：操控「系统设置」",
       options: [
-        { optionId: "allow_once", name: "仅允许本次", kind: "allow_once" as const },
+        { optionId: "allow_once", name: "本次允许", kind: "allow_once" as const },
         { optionId: "reject", name: "拒绝", kind: "reject_once" as const },
       ],
     };
     rerender(<ComputerUseAuthCard request={riskReq} onDecision={chatDecision} />);
-    expect(screen.getByText("高敏 · 仅限本次")).toBeTruthy();
+    expect(screen.getByText("高敏系统 · 仅限本次")).toBeTruthy();
 
     const loomiRespond = vi.fn(async () => {});
     render(<LoomiPermissionCard request={riskReq} onRespond={loomiRespond} />);
     expect(screen.getByText("高危单次确认")).toBeTruthy();
-    expect(screen.getByText("桌面高敏 · 不可记住")).toBeTruthy();
+    expect(screen.getByText("系统设置 · 不可记住")).toBeTruthy();
+    expect(screen.getAllByRole("button", { name: "仅允许本次" }).length).toBeGreaterThanOrEqual(2);
   });
 });

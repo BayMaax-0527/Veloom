@@ -15,81 +15,150 @@ import {
   ShieldCheck,
   X,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { getVeloomClient } from "../services/VeloomClient.js";
 import styles from "./ComputerUseLiveOverlay.module.css";
 
 export interface ComputerUseLiveOverlayProps {
   snapshot: ComputerUseMonitorSnapshot;
+  rightOffset?: number;
 }
 
 const DEFAULT_WIDTH = 312;
 const MIN_WIDTH = 260;
 const MAX_WIDTH = 640;
-const AUTO_MINIMIZE_AFTER_DONE_MS = 15_000;
+const AUTO_CLOSE_AFTER_DONE_MS = 15_000;
+const AUTO_CLOSE_AFTER_STOPPED_MS = 6_000;
+
+interface PointerVisualState {
+  id: string;
+  x: number;
+  y: number;
+  clicking: boolean;
+  ripple: { key: string; x: number; y: number } | null;
+}
 
 function stepIcon(step: ComputerUseMonitorStep) {
   switch (step.category) {
     case "pointer":
-      return <MousePointerClick size={12} />;
+      return <MousePointerClick size={11} />;
     case "keyboard":
-      return <Keyboard size={12} />;
+      return <Keyboard size={11} />;
     case "screenshot":
-      return <Camera size={12} />;
+      return <Camera size={11} />;
     case "auth":
-      return <ShieldCheck size={12} />;
+      return <ShieldCheck size={11} />;
     default:
-      return <Monitor size={12} />;
+      return <Monitor size={11} />;
   }
 }
 
-export function ComputerUseLiveOverlay({ snapshot }: ComputerUseLiveOverlayProps) {
+function formatStepElapsed(stepAt: number, baseAt: number): string {
+  const sec = Math.max(0, Math.round((stepAt - baseAt) / 1000));
+  return `${String(sec).padStart(2, "0")}s`;
+}
+
+export function ComputerUseLiveOverlay({ snapshot, rightOffset = 20 }: ComputerUseLiveOverlayProps) {
   const client = getVeloomClient();
   const [minimized, setMinimized] = useState(false);
-  const [dismissedSession, setDismissedSession] = useState<string | null>(null);
+  const [dismissedRunKey, setDismissedRunKey] = useState<string | null>(null);
   const [selectedWindowId, setSelectedWindowId] = useState<string | null>(null);
   const [stepsOpen, setStepsOpen] = useState(false);
   const [width, setWidth] = useState(DEFAULT_WIDTH);
   const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
+  const [hovered, setHovered] = useState(false);
   const [keyVisible, setKeyVisible] = useState(false);
-  const [doneCountdown, setDoneCountdown] = useState<number | null>(null);
+  const [closeCountdown, setCloseCountdown] = useState<number | null>(null);
+  const [pointerVisual, setPointerVisual] = useState<PointerVisualState | null>(null);
   const pipRef = useRef<HTMLElement | null>(null);
-  const lastSessionRef = useRef<string | null>(null);
-  const lastPhaseRef = useRef<string>("idle");
+  const lastRunKeyRef = useRef<string | null>(null);
 
-  // Re-open automatically when a new session starts running.
+  const currentRunKey = `${snapshot.sessionId || "cua"}:${snapshot.runId ?? 0}`;
+  const hasContent =
+    snapshot.phase !== "idle" &&
+    (snapshot.windows.length > 0 || snapshot.steps.length > 0 || Boolean(snapshot.pendingAuth));
+  const isRunning = snapshot.phase === "running";
+  const isPending = snapshot.phase === "pending_auth";
+  const isStopped = snapshot.phase === "stopped";
+  const isDone = snapshot.phase === "done";
+  const isFinished = isDone || isStopped;
+
+  const handleClose = useCallback(() => {
+    setDismissedRunKey(currentRunKey);
+    setMinimized(false);
+    setStepsOpen(false);
+    setCloseCountdown(null);
+    if (isFinished) {
+      void client?.computerUse?.dismissMonitor?.().catch(() => {});
+    }
+  }, [client, currentRunKey, isFinished]);
+
+  // Reset local visibility state on idle or when a brand-new execution run starts.
   useEffect(() => {
-    if (snapshot.sessionId && snapshot.sessionId !== lastSessionRef.current) {
-      lastSessionRef.current = snapshot.sessionId;
-      setDismissedSession(null);
+    if (snapshot.phase === "idle") {
+      lastRunKeyRef.current = null;
+      setDismissedRunKey(null);
+      setMinimized(false);
+      setSelectedWindowId(null);
+      setStepsOpen(false);
+      setCloseCountdown(null);
+      setPointerVisual(null);
+      return;
+    }
+    if (currentRunKey !== lastRunKeyRef.current && (isRunning || isPending)) {
+      lastRunKeyRef.current = currentRunKey;
+      setDismissedRunKey(null);
       setSelectedWindowId(null);
       setMinimized(false);
       setStepsOpen(false);
     }
-    if (snapshot.phase === "running" && lastPhaseRef.current !== "running") {
-      setMinimized(false);
-    }
-    lastPhaseRef.current = snapshot.phase;
-  }, [snapshot.phase, snapshot.sessionId]);
+  }, [currentRunKey, isPending, isRunning, snapshot.phase]);
 
-  // Auto-collapse to compact review pill 15s after turn finishes.
+  // Clamp dragged position inside viewport when window resizes.
   useEffect(() => {
-    if (snapshot.phase !== "done" || minimized) {
-      setDoneCountdown(null);
+    if (!pos) return;
+    const onResize = () => {
+      const el = pipRef.current;
+      const rectW = el?.offsetWidth ?? width;
+      const rectH = el?.offsetHeight ?? 260;
+      const maxLeft = Math.max(12, window.innerWidth - rectW - 12);
+      const maxTop = Math.max(48, window.innerHeight - rectH - 12);
+      setPos((prev) =>
+        prev
+          ? {
+              left: Math.min(Math.max(12, prev.left), maxLeft),
+              top: Math.min(Math.max(48, prev.top), maxTop),
+            }
+          : null
+      );
+    };
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, [pos, width]);
+
+  const isDismissed = Boolean(dismissedRunKey && dismissedRunKey === currentRunKey);
+  const shouldRenderExpanded = hasContent && !minimized && !isDismissed;
+  const shouldRenderMini = hasContent && minimized && !isDismissed;
+
+  // Auto-close cleanly after done (15s) or stopped (6s); pause while pointer hovers expanded PiP.
+  useEffect(() => {
+    if (!hasContent || !isFinished || isDismissed || (hovered && !minimized)) {
+      setCloseCountdown(null);
       return;
     }
-    const deadline = Date.now() + AUTO_MINIMIZE_AFTER_DONE_MS;
-    setDoneCountdown(15);
+    const durationMs = isStopped ? AUTO_CLOSE_AFTER_STOPPED_MS : AUTO_CLOSE_AFTER_DONE_MS;
+    const deadline = Date.now() + durationMs;
+    setCloseCountdown(Math.ceil(durationMs / 1000));
     const interval = window.setInterval(() => {
       const rem = Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
-      setDoneCountdown(rem);
+      setCloseCountdown(rem);
       if (rem <= 0) {
         window.clearInterval(interval);
-        setMinimized(true);
+        handleClose();
       }
     }, 1000);
     return () => window.clearInterval(interval);
-  }, [minimized, snapshot.phase]);
+  }, [handleClose, hasContent, hovered, isDismissed, isFinished, isStopped, minimized]);
 
   // Brief visibility window for keycap / redacted text badge.
   useEffect(() => {
@@ -102,14 +171,7 @@ export function ComputerUseLiveOverlay({ snapshot }: ComputerUseLiveOverlayProps
     return () => window.clearTimeout(timer);
   }, [snapshot.keyCue]);
 
-  const hasContent =
-    snapshot.phase !== "idle" &&
-    (snapshot.windows.length > 0 || snapshot.steps.length > 0 || Boolean(snapshot.pendingAuth));
-  const isDismissed = Boolean(dismissedSession && dismissedSession === snapshot.sessionId);
-  const shouldRenderExpanded = hasContent && !minimized && !isDismissed;
-  const shouldRenderMini = hasContent && (minimized || isDismissed);
-
-  // Inform Main process so the top floating bar avoids double-displaying when PiP is expanded.
+  // Inform Main process about expanded PiP state.
   useEffect(() => {
     void client?.computerUse?.setOverlayVisible?.(shouldRenderExpanded).catch(() => {});
   }, [client, shouldRenderExpanded]);
@@ -133,12 +195,65 @@ export function ComputerUseLiveOverlay({ snapshot }: ComputerUseLiveOverlayProps
     return snapshot.windows[0] ?? null;
   }, [selectedWindowId, snapshot.activeWindowId, snapshot.windows]);
 
-  if (!hasContent) return null;
+  const pointerCue =
+    snapshot.pointerCue &&
+    isRunning &&
+    (!activeWindow || snapshot.pointerCue.windowId === activeWindow.windowId)
+      ? snapshot.pointerCue
+      : null;
 
-  const isRunning = snapshot.phase === "running";
-  const isPending = snapshot.phase === "pending_auth";
-  const isStopped = snapshot.phase === "stopped";
-  const isDone = snapshot.phase === "done";
+  // Two-phase simulated pointer motion: glide to origin, press + dual-ring ripple, then drag/release.
+  useEffect(() => {
+    if (!pointerCue) {
+      setPointerVisual(null);
+      return;
+    }
+    const timers: number[] = [];
+    const { id, normX, normY, normToX, normToY, gesture } = pointerCue;
+    setPointerVisual({ id, x: normX, y: normY, clicking: false, ripple: null });
+
+    if (gesture.kind === "click") {
+      timers.push(
+        window.setTimeout(() => {
+          setPointerVisual({
+            id,
+            x: normX,
+            y: normY,
+            clicking: true,
+            ripple: { key: id, x: normX, y: normY },
+          });
+        }, 140)
+      );
+      timers.push(
+        window.setTimeout(() => {
+          setPointerVisual((prev) => (prev && prev.id === id ? { ...prev, clicking: false } : prev));
+        }, 380)
+      );
+    } else if (gesture.kind === "drag" && typeof normToX === "number" && typeof normToY === "number") {
+      const releaseDelay = 160 + Math.min(820, Math.max(340, gesture.durationMs || 420));
+      timers.push(
+        window.setTimeout(() => {
+          setPointerVisual({
+            id,
+            x: normToX,
+            y: normToY,
+            clicking: true,
+            ripple: { key: id, x: normX, y: normY },
+          });
+        }, 160)
+      );
+      timers.push(
+        window.setTimeout(() => {
+          setPointerVisual((prev) => (prev && prev.id === id ? { ...prev, clicking: false } : prev));
+        }, releaseDelay)
+      );
+    }
+    return () => {
+      for (const t of timers) window.clearTimeout(t);
+    };
+  }, [pointerCue]);
+
+  if (!hasContent || isDismissed) return null;
 
   const dotClass = `${styles.dot} ${
     isRunning
@@ -157,12 +272,7 @@ export function ComputerUseLiveOverlay({ snapshot }: ComputerUseLiveOverlayProps
   const appLabel = activeWindow?.appName || snapshot.activeAppName || "桌面应用";
   const winTitleTooltip = activeWindow?.title ? `${appLabel} · ${activeWindow.title}` : appLabel;
   const recentSteps = snapshot.steps.slice(-12);
-  const pointerCue =
-    snapshot.pointerCue &&
-    isRunning &&
-    (!activeWindow || snapshot.pointerCue.windowId === activeWindow.windowId)
-      ? snapshot.pointerCue
-      : null;
+  const firstStepAt = recentSteps[0]?.at ?? Date.now();
   const showKeyCue =
     keyVisible &&
     snapshot.keyCue &&
@@ -172,9 +282,11 @@ export function ComputerUseLiveOverlay({ snapshot }: ComputerUseLiveOverlayProps
   const stageChip = isPending
     ? "等待授权"
     : isStopped
-      ? "已停止"
-      : isDone && doneCountdown !== null
-        ? `${doneCountdown}s 后收起`
+      ? closeCountdown !== null
+        ? `已停止 · ${closeCountdown}s 后关闭`
+        : "已停止"
+      : isDone && closeCountdown !== null
+        ? `${closeCountdown}s 后关闭`
         : null;
 
   function handleStartDrag(e: React.PointerEvent<HTMLDivElement>) {
@@ -234,9 +346,9 @@ export function ComputerUseLiveOverlay({ snapshot }: ComputerUseLiveOverlayProps
       .catch(() => {});
   }
 
-  async function handleEmergencyStop() {
-    if (isDone) {
-      setMinimized(true);
+  async function handleFooterAction() {
+    if (isFinished) {
+      handleClose();
       return;
     }
     await client?.computerUse?.emergencyStop?.().catch(() => {});
@@ -244,25 +356,30 @@ export function ComputerUseLiveOverlay({ snapshot }: ComputerUseLiveOverlayProps
 
   if (shouldRenderMini) {
     return (
-      <button
-        type="button"
-        className={styles.miniPill}
-        data-cua-live-mini="true"
-        onClick={() => {
-          setDismissedSession(null);
-          setMinimized(false);
-        }}
-      >
-        <span className={dotClass} />
-        <span>
-          {isDone
-            ? `回看桌面操控 · ${appLabel}`
-            : isPending
-              ? `等待授权 · ${appLabel}`
-              : `操控中 · ${appLabel}`}
-        </span>
-        <span className={styles.miniExpand}>展开</span>
-      </button>
+      <div className={styles.miniPillWrap} data-cua-live-mini="true" style={{ right: `${rightOffset}px` }}>
+        <button type="button" className={styles.miniPillMain} onClick={() => setMinimized(false)}>
+          <span className={dotClass} />
+          <span>
+            {isDone
+              ? `回看桌面操控 · ${appLabel}`
+              : isStopped
+                ? `已停止 · ${appLabel}`
+                : isPending
+                  ? `等待授权 · ${appLabel}`
+                  : `操控中 · ${appLabel}`}
+          </span>
+          <span className={styles.miniExpand}>展开</span>
+        </button>
+        <button
+          type="button"
+          className={styles.miniCloseBtn}
+          aria-label="关闭监控胶囊"
+          title="关闭桌面监控浮窗"
+          onClick={handleClose}
+        >
+          <X size={12} />
+        </button>
+      </div>
     );
   }
 
@@ -275,9 +392,13 @@ export function ComputerUseLiveOverlay({ snapshot }: ComputerUseLiveOverlayProps
       className={pipClass}
       data-cua-live-overlay="true"
       aria-label="Computer Use 实时监控"
+      onMouseEnter={() => setHovered(true)}
+      onMouseLeave={() => setHovered(false)}
       style={{
         width: `${width}px`,
-        ...(pos ? { left: `${pos.left}px`, top: `${pos.top}px`, right: "auto", bottom: "auto" } : {}),
+        ...(pos
+          ? { left: `${pos.left}px`, top: `${pos.top}px`, right: "auto", bottom: "auto" }
+          : { right: `${rightOffset}px` }),
       }}
     >
       <div className={styles.resizeHandle} title="拖拉缩放浮窗大小" onPointerDown={handleStartResize} />
@@ -333,9 +454,9 @@ export function ComputerUseLiveOverlay({ snapshot }: ComputerUseLiveOverlayProps
           <button
             type="button"
             className={styles.iconBtn}
-            title="本会话关闭浮窗（顶部急停条持续兜底）"
+            title="关闭浮窗（运行中由顶部急停条持续兜底）"
             aria-label="关闭浮窗"
-            onClick={() => setDismissedSession(snapshot.sessionId || "cua")}
+            onClick={handleClose}
           >
             <X size={14} />
           </button>
@@ -385,25 +506,29 @@ export function ComputerUseLiveOverlay({ snapshot }: ComputerUseLiveOverlayProps
               </svg>
             )}
 
-          {pointerCue && (pointerCue.gesture.kind === "click" || pointerCue.gesture.kind === "drag") && (
+          {pointerVisual?.ripple && (
             <div
-              key={pointerCue.id}
+              key={pointerVisual.ripple.key}
               className={styles.rippleWrap}
-              style={{ left: `${pointerCue.normX * 100}%`, top: `${pointerCue.normY * 100}%` }}
+              style={{
+                left: `${pointerVisual.ripple.x * 100}%`,
+                top: `${pointerVisual.ripple.y * 100}%`,
+              }}
             >
               <div className={styles.rippleRing} />
               <div className={styles.rippleRingOuter} />
             </div>
           )}
 
-          {pointerCue && (
+          {pointerVisual && (
             <div
-              className={`${styles.pointer} ${pointerCue.gesture.kind !== "move" ? styles.pointerClick : ""}`}
+              className={`${styles.pointer} ${pointerVisual.clicking ? styles.pointerClick : ""}`}
               style={{
-                left: `${(pointerCue.gesture.kind === "drag" && typeof pointerCue.normToX === "number" ? pointerCue.normToX : pointerCue.normX) * 100}%`,
-                top: `${(pointerCue.gesture.kind === "drag" && typeof pointerCue.normToY === "number" ? pointerCue.normToY : pointerCue.normY) * 100}%`,
+                left: `${pointerVisual.x * 100}%`,
+                top: `${pointerVisual.y * 100}%`,
               }}
             >
+              <span className={styles.pointerHalo} />
               <svg viewBox="0 0 24 24" width="20" height="20" fill="none">
                 <path
                   d="M5.5 3.2L19.2 12.1L12.6 13.7L9.3 19.8L5.5 3.2Z"
@@ -429,16 +554,19 @@ export function ComputerUseLiveOverlay({ snapshot }: ComputerUseLiveOverlayProps
 
       {stepsOpen && recentSteps.length > 0 && (
         <div className={styles.stepsDrawer} data-cua-steps-drawer="true">
-          {recentSteps.map((step, idx) => (
-            <div
-              key={step.id}
-              className={`${styles.stepRow} ${idx === recentSteps.length - 1 && isRunning ? styles.stepRowActive : ""}`}
-            >
-              {stepIcon(step)}
-              <span className={styles.stepApp}>{step.appName}</span>
-              <span className={styles.stepLabel}>{step.label}</span>
-            </div>
-          ))}
+          {recentSteps.map((step, idx) => {
+            const isActiveStep = idx === recentSteps.length - 1 && isRunning;
+            return (
+              <div key={step.id} className={`${styles.stepRow} ${isActiveStep ? styles.stepRowActive : ""}`}>
+                <span className={`${styles.stepIcon} ${isActiveStep ? styles.stepIconActive : ""}`}>
+                  {stepIcon(step)}
+                </span>
+                <span className={styles.stepApp}>{step.appName}</span>
+                <span className={styles.stepLabel}>{step.label}</span>
+                <span className={styles.stepTime}>{formatStepElapsed(step.at, firstStepAt)}</span>
+              </div>
+            );
+          })}
         </div>
       )}
 
@@ -456,12 +584,12 @@ export function ComputerUseLiveOverlay({ snapshot }: ComputerUseLiveOverlayProps
         </button>
         <button
           type="button"
-          className={`${styles.stopBtn} ${isDone ? styles.stopBtnDone : ""}`}
-          title={isDone ? "收起为回看胶囊" : `立即停止桌面操控 (${shortcutHint})`}
-          onClick={() => void handleEmergencyStop()}
+          className={`${styles.stopBtn} ${isFinished ? styles.stopBtnDone : ""}`}
+          title={isFinished ? "关闭桌面监控浮窗" : `立即停止桌面操控 (${shortcutHint})`}
+          onClick={() => void handleFooterAction()}
         >
-          {!isDone && <span className={styles.stopSquare} />}
-          <span>{isDone ? "收起" : "停止"}</span>
+          {!isFinished && <span className={styles.stopSquare} />}
+          <span>{isFinished ? "关闭" : "停止"}</span>
         </button>
       </div>
     </section>

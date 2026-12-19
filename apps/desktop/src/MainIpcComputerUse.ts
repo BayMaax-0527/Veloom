@@ -203,4 +203,14 @@ export function registerComputerUseIpc(rt: MainRuntime): void {
     },
     { argsSchema: z.tuple([z.boolean()]) }
   );
+
+  handle(
+    "veloom:cua:dismissMonitor",
+    async (): Promise<{ ok: boolean }> => {
+      const hub = getComputerUseMonitorHub(rt);
+      hub?.dismissMonitor();
+      return { ok: true };
+    },
+    { argsSchema: z.tuple([]) }
+  );
 }

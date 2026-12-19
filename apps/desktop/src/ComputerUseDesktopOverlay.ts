@@ -36,13 +36,15 @@ html,body{width:100vw;height:100vh;background:transparent;overflow:hidden;user-s
 .tag{position:absolute;top:-11px;left:14px;height:22px;padding:0 9px;border-radius:999px;background:#2563eb;color:#fff;font-size:10.5px;font-weight:600;display:inline-flex;align-items:center;gap:5px;box-shadow:0 4px 12px rgba(37,99,235,.42)}
 .tag.pending{background:#d97706}
 .tag.stopped{background:#dc2626}
+.tag.done{background:rgba(37,99,235,.86)}
 .tag-dot{width:6px;height:6px;border-radius:50%;background:rgba(255,255,255,.82)}
 .stage{position:absolute;inset:0;border-radius:14px;overflow:hidden}
 .drag-svg{position:absolute;inset:0;width:100%;height:100%}
 .cursor{position:absolute;left:50%;top:50%;transform:translate(-4px,-3px);transition:left .34s cubic-bezier(.22,1,.36,1),top .34s cubic-bezier(.22,1,.36,1),opacity .2s;opacity:0;filter:drop-shadow(0 3px 6px rgba(15,23,42,.42));display:flex;align-items:flex-start;gap:4px}
 .cursor.visible{opacity:1}
 .cursor.clicking svg{transform:scale(.82);transition:transform .12s ease}
-.halo{position:absolute;left:-6px;top:-6px;width:16px;height:16px;border-radius:50%;background:radial-gradient(circle,rgba(59,113,235,.55) 0%,rgba(59,113,235,0) 70%)}
+.halo{position:absolute;left:-6px;top:-6px;width:16px;height:16px;border-radius:50%;background:radial-gradient(circle,rgba(59,113,235,.55) 0%,rgba(59,113,235,0) 70%);animation:pointerGlow 1.6s ease-in-out infinite}
+@keyframes pointerGlow{0%,100%{transform:scale(.9);opacity:.65}50%{transform:scale(1.45);opacity:1}}
 .ctag{margin-top:14px;padding:2px 7px;border-radius:999px;background:#2563eb;color:#fff;font-size:10px;font-weight:600;box-shadow:0 2px 8px rgba(37,99,235,.4);white-space:nowrap}
 .ripple{position:absolute;width:0;height:0}
 .r1,.r2{position:absolute;left:-24px;top:-24px;width:48px;height:48px;border-radius:50%;border:2px solid #3b71eb;background:rgba(59,113,235,.22);opacity:0}
@@ -82,7 +84,7 @@ window.__veloomCuaOverlayUpdate = function(d) {
 
   const phaseCls = d.phase === "pending_auth" ? "pending" : d.phase === "stopped" ? "stopped" : d.phase === "done" ? "done" : "";
   ring.className = "ring" + (phaseCls ? " " + phaseCls : "");
-  tag.className = "tag" + (phaseCls === "pending" || phaseCls === "stopped" ? " " + phaseCls : "");
+  tag.className = "tag" + (phaseCls ? " " + phaseCls : "");
   tagTxt.textContent = d.phase === "stopped" ? "已紧急停止" : d.phase === "pending_auth" ? ("等待授权 · " + d.appName) : d.phase === "done" ? ("已完成 · " + d.appName) : ("Veloom 操控中 · " + d.appName);
 
   const ptr = d.pointerCue;

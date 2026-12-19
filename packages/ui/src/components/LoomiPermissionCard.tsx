@@ -1,6 +1,11 @@
 import type { PermissionRequestPayload } from "@veloom/shared/Types";
 import { ShieldAlert, ShieldCheck } from "lucide-react";
 import { useState } from "react";
+import {
+  extractCuaTargetAppName,
+  formatCuaPermissionOptionLabel,
+  isComputerUsePermissionRequest,
+} from "./ComputerUseAuthCard.js";
 import styles from "./LoomiCards.module.css";
 
 export interface LoomiPermissionCardProps {
@@ -9,7 +14,8 @@ export interface LoomiPermissionCardProps {
   onRespond: (sessionId: string, requestId: string, optionId: string | null) => Promise<void>;
 }
 
-function optionLabel(opt: PermissionRequestPayload["options"][number]): string {
+function optionLabel(opt: PermissionRequestPayload["options"][number], isCuaRequest: boolean): string {
+  if (isCuaRequest) return formatCuaPermissionOptionLabel(opt);
   if (opt.name?.trim()) return opt.name;
   if (opt.kind === "allow_once") return "仅允许本次";
   if (opt.kind === "allow_always") return "本会话记住";
@@ -26,10 +32,15 @@ function optionButtonClass(kind: string): string {
 export function LoomiPermissionCard({ request, queueCount = 1, onRespond }: LoomiPermissionCardProps) {
   const [submitting, setSubmitting] = useState(false);
   const isHighRisk = request.title.startsWith("高危确认");
-  const isCuaRequest =
-    isHighRisk ||
-    request.title.startsWith("允许桌面操控") ||
-    request.title.startsWith("允许本会话执行桌面操控");
+  const isCuaRequest = isHighRisk || isComputerUsePermissionRequest(request);
+  const targetApp = isCuaRequest ? extractCuaTargetAppName(request.title) : null;
+  const displaySummary = request.summary
+    ? request.summary
+        .split("\n")
+        .map((line) => line.trim())
+        .filter(Boolean)
+        .join(" ")
+    : "";
 
   async function decide(optionId: string | null) {
     if (submitting) return;
@@ -43,7 +54,7 @@ export function LoomiPermissionCard({ request, queueCount = 1, onRespond }: Loom
 
   return (
     <section
-      className={styles.card}
+      className={`${styles.card} ${isHighRisk ? styles.cardHighRisk : ""}`}
       aria-label={`需要确认：${request.title}`}
       data-loomi-permission-card="true"
       data-loomi-permission-high-risk={isHighRisk ? "true" : undefined}
@@ -60,15 +71,19 @@ export function LoomiPermissionCard({ request, queueCount = 1, onRespond }: Loom
               {isHighRisk ? "高危单次确认" : "需要确认"}
             </span>
             {isCuaRequest && (
-              <span className={styles.tag}>{isHighRisk ? "桌面高敏 · 不可记住" : "桌面操控"}</span>
+              <span className={styles.tag}>
+                {isHighRisk
+                  ? `${targetApp || "桌面高敏"} · 不可记住`
+                  : `${targetApp || "桌面应用"} · 桌面操控`}
+              </span>
             )}
             {queueCount > 1 && <span className={styles.tag}>待确认 1/{queueCount}</span>}
           </div>
         </div>
       </div>
-      {request.summary && (
+      {displaySummary && (
         <div className={styles.body}>
-          <div className={styles.summary2L}>{request.summary}</div>
+          <div className={styles.summary2L}>{displaySummary}</div>
         </div>
       )}
       <div className={styles.foot}>
@@ -84,7 +99,7 @@ export function LoomiPermissionCard({ request, queueCount = 1, onRespond }: Loom
                 className={optionButtonClass(opt.kind)}
                 onClick={() => void decide(isReject ? null : opt.optionId)}
               >
-                {optionLabel(opt)}
+                {optionLabel(opt, isCuaRequest)}
               </button>
             );
           })}

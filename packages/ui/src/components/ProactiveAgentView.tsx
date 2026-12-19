@@ -241,9 +241,13 @@ function Timeline({
             (cuaMonitor!.sessionId === "loomi:" + execution.requestId ||
               Boolean(cuaMonitor!.sessionId?.startsWith("loomi-scope:")));
           const liveActivityLabel = isLiveCuaForLoomi
-            ? cuaMonitor!.activeAppName && cuaMonitor!.activeLabel
-              ? `正在操控「${cuaMonitor!.activeAppName}」· ${cuaMonitor!.activeLabel}`
-              : cuaMonitor!.activeLabel || execution.label
+            ? cuaMonitor!.phase === "pending_auth"
+              ? `等待你确认操控「${cuaMonitor!.pendingAuth?.appName || cuaMonitor!.activeAppName || "桌面应用"}」…`
+              : cuaMonitor!.activeAppName && cuaMonitor!.activeLabel
+                ? cuaMonitor!.activeLabel.includes(cuaMonitor!.activeAppName)
+                  ? `正在操控 · ${cuaMonitor!.activeLabel}`
+                  : `正在操控「${cuaMonitor!.activeAppName}」· ${cuaMonitor!.activeLabel}`
+                : cuaMonitor!.activeLabel || execution.label
             : execution.label;
           return (
             <article className={styles.turn} key={execution.requestId}>
