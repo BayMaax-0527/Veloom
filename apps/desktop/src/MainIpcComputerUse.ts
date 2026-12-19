@@ -1,15 +1,26 @@
-import { shell } from "electron";
+import {
+  type ComputerUseMonitorSnapshot,
+  type ComputerUseStatusSnapshot,
+  EMPTY_COMPUTER_USE_MONITOR_SNAPSHOT,
+} from "@veloom/shared/ComputerUseTypes.js";
+import { clipboard, shell } from "electron";
 import { z } from "zod";
-import type { ComputerUseStatusSnapshot } from "@veloom/shared/ComputerUseTypes.js";
-import { ensureComputerUseApprovalBridge, getComputerUseKillSwitch } from "./ComputerUseApprovalBridge.js";
+import {
+  ensureComputerUseApprovalBridge,
+  evaluateComputerUseTargetPolicy,
+  getComputerUseKillSwitch,
+  getComputerUseMonitorHub,
+} from "./ComputerUseApprovalBridge.js";
+import { closeDshNativeMacPermissionGuide } from "./ComputerUseNativeMacHelper.js";
 import {
   DSH_NPM_PACKAGE,
   getComputerUseStatus,
+  readComputerUsePolicy,
   removeComputerUseAppRule,
   setComputerUseRoutePolicy,
   upsertComputerUseAppRule,
 } from "./ComputerUseRuntime.js";
-import { closeAllLiveSessions, revokeExtensionConnections, type MainRuntime } from "./MainRuntime.js";
+import { closeAllLiveSessions, type MainRuntime, revokeExtensionConnections } from "./MainRuntime.js";
 import { installManagedNpmCliPackageForRuntime } from "./PluginRuntimePrerequisites.js";
 import { createScopedIpcRegistrar } from "./SecureIpc.js";
 
@@ -41,14 +52,23 @@ export function registerComputerUseIpc(rt: MainRuntime): void {
 
   handle(
     "veloom:cua:openPermissionSettings",
-    async (_e, kind: "accessibility" | "screen"): Promise<{ ok: boolean }> => {
+    async (_e, kind: "accessibility" | "screen"): Promise<{ ok: boolean; copiedPath?: string }> => {
       if (process.platform === "darwin") {
+        // Dismiss any previously opened upstream floating bar (incompatible with macOS 27's non-droppable list)
+        // and instead stage the real LaunchServices DSH Computer Use.app, copy its exact path to clipboard,
+        // and open the matching System Settings privacy pane cleanly.
+        closeDshNativeMacPermissionGuide();
+        const status = await getComputerUseStatus(rt);
+        const copiedPath = status.helperAppPath ?? undefined;
+        if (copiedPath) {
+          clipboard.writeText(copiedPath);
+        }
         const url =
           kind === "screen"
             ? "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"
             : "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility";
         await shell.openExternal(url).catch(() => {});
-        return { ok: true };
+        return { ok: true, copiedPath };
       }
       if (process.platform === "win32") {
         await shell.openExternal("ms-settings:privacy").catch(() => {});
@@ -116,5 +136,71 @@ export function registerComputerUseIpc(rt: MainRuntime): void {
       return { ok: true, abortedCount };
     },
     { argsSchema: z.tuple([]) }
+  );
+
+  handle(
+    "veloom:cua:getMonitorSnapshot",
+    async (): Promise<ComputerUseMonitorSnapshot> => {
+      const hub = getComputerUseMonitorHub(rt);
+      return hub ? hub.getSnapshot() : { ...EMPTY_COMPUTER_USE_MONITOR_SNAPSHOT };
+    },
+    { argsSchema: z.tuple([]) }
+  );
+
+  handle(
+    "veloom:cua:bringWindowToFront",
+    async (
+      _e,
+      input: { appId?: string; appName: string; windowId?: string }
+    ): Promise<{ ok: boolean; error?: string }> => {
+      const policy = await readComputerUsePolicy(rt.dataDir);
+      const verdict = evaluateComputerUseTargetPolicy({
+        appName: input.appName,
+        rawMessage: input.appId,
+        selfPid: process.pid,
+        selfBundleId: "com.veloom.desktop",
+        appRules: policy.appRules,
+      });
+      if (verdict.decision === "hard_block" || verdict.decision === "deny") {
+        return { ok: false, error: verdict.reason };
+      }
+      const host = await ensureComputerUseApprovalBridge(rt).catch(() => null);
+      if (!host) return { ok: false, error: "桌面监控桥接未就绪" };
+      return host.monitorHub.bringWindowToFront(input);
+    },
+    {
+      argsSchema: z.tuple([
+        z.strictObject({
+          appId: z.string().max(1024).optional(),
+          appName: z.string().trim().min(1).max(256),
+          windowId: z.string().max(128).optional(),
+        }),
+      ]),
+    }
+  );
+
+  handle(
+    "veloom:cua:revokeSessionGrant",
+    async (_e, appKey: string): Promise<{ ok: boolean }> => {
+      const hub = getComputerUseMonitorHub(rt);
+      if (hub) {
+        await hub.revokeSessionGrant(appKey);
+      } else {
+        await removeComputerUseAppRule(rt.dataDir, appKey).catch(() => {});
+        await revokeExtensionConnections(rt, { preserveActiveTurns: true }).catch(() => {});
+      }
+      return { ok: true };
+    },
+    { argsSchema: z.tuple([z.string().trim().min(1).max(256)]) }
+  );
+
+  handle(
+    "veloom:cua:setOverlayVisible",
+    async (_e, visible: boolean): Promise<{ ok: boolean }> => {
+      const hub = getComputerUseMonitorHub(rt);
+      hub?.setInAppOverlayVisible(visible);
+      return { ok: true };
+    },
+    { argsSchema: z.tuple([z.boolean()]) }
   );
 }

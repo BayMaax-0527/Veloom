@@ -35,6 +35,8 @@ const {
   setComputerUseRoutePolicy,
   upsertComputerUseAppRule,
 } = await import("../apps/desktop/src/ComputerUseRuntime.js");
+const { buildNativePermissionRequestParams, probeDshNativeMacPermissions, resolveNativeMacHelperBinary } =
+  await import("../apps/desktop/src/ComputerUseNativeMacHelper.js");
 const { getCliPluginSearchDirs } = await import("../apps/desktop/src/LibreOfficeRuntime.js");
 const { managedConnectorSearchDirs } = await import("../apps/desktop/src/ManagedConnectorCli.js");
 const {
@@ -866,4 +868,22 @@ test("Marketplace curated catalog defines top 6 Recommended essentials including
   const speechCard = recommended[0]!;
   assert.equal(speechCard.installSpec.kind, "speech_runtime");
   assert.ok(speechCard.logoUrl?.startsWith("data:image/svg+xml;base64,"));
+});
+
+test("Native macOS CUA helper permission protocol params match dsh-cua-native schema and fail closed without binary", async (t) => {
+  const accParams = buildNativePermissionRequestParams("accessibility");
+  assert.equal(accParams.permission, "accessibility");
+  assert.ok(accParams.instruction.includes("{application}"));
+  assert.equal(accParams.pollIntervalMs, 1000);
+
+  const screenParams = buildNativePermissionRequestParams("screen");
+  assert.equal(screenParams.permission, "screenRecording");
+  assert.ok(screenParams.settingsMessage.includes("屏幕录制"));
+
+  const fakeDir = await mkdtemp(join(tmpdir(), "veloom-cua-fake-helper-"));
+  t.after(async () => {
+    await moveToSystemTrash(fakeDir);
+  });
+  assert.equal(await resolveNativeMacHelperBinary(join(fakeDir, "Missing.app")), null);
+  assert.equal(await probeDshNativeMacPermissions(join(fakeDir, "Missing.app")), null);
 });

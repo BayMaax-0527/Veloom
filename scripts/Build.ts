@@ -1,8 +1,8 @@
-import { buildWorkspaceMcp } from "./BuildWorkspaceMcp.js";
-import { build } from "esbuild";
 import { mkdir } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { build } from "esbuild";
+import { buildWorkspaceMcp } from "./BuildWorkspaceMcp.js";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -87,8 +87,17 @@ await Promise.all([
     target: "node24",
     sourcemap: true,
   }),
+  build({
+    entryPoints: [join(root, "apps/desktop/src/ComputerUseObserverEntry.ts")],
+    outfile: join(root, "dist/desktop/cua-observer.mjs"),
+    bundle: true,
+    platform: "node",
+    format: "esm",
+    target: "node24",
+    sourcemap: true,
+  }),
 ]);
 
 console.log(
-  "Built Veloom backend bundles (main.js, CoreWorker.cjs, CoreOfficeWorker.js, preload.cjs, speech-worker.cjs, cua-proxy.js, workspace-mcp/server.js)"
+  "Built Veloom backend bundles (main.js, CoreWorker.cjs, CoreOfficeWorker.js, preload.cjs, speech-worker.cjs, cua-proxy.js, cua-observer.mjs, workspace-mcp/server.js)"
 );

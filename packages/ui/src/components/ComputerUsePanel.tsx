@@ -5,6 +5,7 @@ import {
   type ComputerUseStatusSnapshot,
 } from "@veloom/shared";
 import {
+  Copy,
   Download,
   ExternalLink,
   FolderSearch,
@@ -120,6 +121,26 @@ export function ComputerUsePanel({ mode, onNotice }: ComputerUsePanelProps) {
       onNotice?.(err instanceof Error ? err.message : "独立运行时安装失败", "error");
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function handleOpenPermission(kind: "accessibility" | "screen") {
+    const res = await client.computerUse.openPermissionSettings(kind);
+    if (res.copiedPath) {
+      onNotice?.(
+        "已打开系统设置并复制 DSH Computer Use.app 路径：点列表左下角「+」→ 按 ⌘⇧G → ⌘V 粘贴选中即可"
+      );
+    }
+  }
+
+  async function handleCopyHelperPath() {
+    const target = status?.helperAppPath;
+    if (!target) return;
+    try {
+      await navigator.clipboard.writeText(target);
+      onNotice?.("已复制 DSH Computer Use.app 路径，可在系统设置「+」弹窗按 ⌘⇧G 粘贴定位");
+    } catch {
+      onNotice?.("复制路径失败，请点击「在访达中定位」查看", "error");
     }
   }
 
@@ -273,23 +294,28 @@ export function ComputerUsePanel({ mode, onNotice }: ComputerUsePanelProps) {
           <div className={styles.cardHead}>
             <div className={styles.titleRow}>
               <ShieldAlert size={15} />
-              <strong>macOS 系统权限三步引导</strong>
+              <strong>macOS 系统权限引导（DSH Computer Use.app）</strong>
             </div>
             <span className={styles.mutedHint}>返回窗口后自动复检</span>
+          </div>
+          <div className={styles.mutedHint}>
+            点击「去授权」将自动打开系统设置并复制 DSH Computer Use.app 路径：在列表左下角点「+」→ 按 ⌘⇧G → ⌘V
+            粘贴 → 回车选中并点「打开」即可。
           </div>
           <div className={styles.lightGrid}>
             <div className={styles.lightItem}>
               <span className={`${styles.dot} ${accLight.cls}`} />
               <div className={styles.lightText}>
-                <strong>辅助功能（Accessibility）</strong>
+                <strong>辅助功能（系统与 App 保护覆盖）</strong>
                 <span>{accLight.text}</span>
               </div>
               <button
                 type="button"
-                className={styles.ghostBtn}
-                onClick={() => void client.computerUse.openPermissionSettings("accessibility")}
+                className={status?.accessibility === "granted" ? styles.ghostBtn : styles.primaryBtn}
+                disabled={busy || !status?.helperAppPath}
+                onClick={() => void handleOpenPermission("accessibility")}
               >
-                打开设置
+                {status?.accessibility === "granted" ? "打开设置" : "去授权"}
               </button>
             </div>
             <div className={styles.lightItem}>
@@ -300,10 +326,11 @@ export function ComputerUsePanel({ mode, onNotice }: ComputerUsePanelProps) {
               </div>
               <button
                 type="button"
-                className={styles.ghostBtn}
-                onClick={() => void client.computerUse.openPermissionSettings("screen")}
+                className={status?.screenRecording === "granted" ? styles.ghostBtn : styles.primaryBtn}
+                disabled={busy || !status?.helperAppPath}
+                onClick={() => void handleOpenPermission("screen")}
               >
-                打开设置
+                {status?.screenRecording === "granted" ? "打开设置" : "去授权"}
               </button>
             </div>
           </div>
@@ -311,11 +338,20 @@ export function ComputerUsePanel({ mode, onNotice }: ComputerUsePanelProps) {
             <button
               type="button"
               className={styles.ghostBtn}
+              disabled={!status?.helperAppPath}
+              onClick={() => void handleCopyHelperPath()}
+            >
+              <Copy size={13} />
+              <span>复制 Helper 路径</span>
+            </button>
+            <button
+              type="button"
+              className={styles.ghostBtn}
               disabled={!status?.helperAppPath && !status?.cliPath}
               onClick={() => void client.computerUse.revealHelper()}
             >
               <FolderSearch size={13} />
-              <span>在访达中定位原生 Helper</span>
+              <span>在访达中定位 DSH Computer Use.app</span>
             </button>
           </div>
         </div>

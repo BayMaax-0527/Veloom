@@ -38,3 +38,116 @@ export interface ComputerUseStatusSnapshot {
   activeKillSwitch: boolean;
   officialDownloadUrl: string;
 }
+
+export type ComputerUseActionCategory = "pointer" | "keyboard" | "screenshot" | "window" | "auth";
+
+export interface ComputerUseWindowBounds {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export type ComputerUsePointerGesture =
+  | { kind: "move" }
+  | { kind: "click"; count: number; holdMs: number }
+  | { kind: "drag"; toX: number; toY: number; durationMs: number };
+
+export interface ComputerUsePointerCue {
+  id: string;
+  windowId: string;
+  normX: number;
+  normY: number;
+  normToX?: number;
+  normToY?: number;
+  pointX: number;
+  pointY: number;
+  pointToX?: number;
+  pointToY?: number;
+  gesture: ComputerUsePointerGesture;
+  at: number;
+}
+
+export interface ComputerUseKeyCue {
+  id: string;
+  windowId?: string;
+  label: string;
+  badge: string;
+  at: number;
+}
+
+export interface ComputerUseMonitorStep {
+  id: string;
+  sessionId: string;
+  at: number;
+  category: ComputerUseActionCategory;
+  method: string;
+  appName: string;
+  windowId?: string;
+  label: string;
+  status: "running" | "done" | "error" | "pending_auth";
+}
+
+export interface ComputerUseMonitorWindow {
+  windowId: string;
+  appId: string;
+  appName: string;
+  title: string;
+  bounds: ComputerUseWindowBounds | null;
+  frameDataUrl: string | null;
+  frameWidth: number;
+  frameHeight: number;
+  frameUpdatedAt: number;
+  lastActiveAt: number;
+  isTarget: boolean;
+}
+
+export interface ComputerUseSessionGrant {
+  appKey: string;
+  appName: string;
+  scope: "once" | "session" | "always";
+  grantedAt: number;
+}
+
+export interface ComputerUsePendingAuthSummary {
+  sessionId: string;
+  appName: string;
+  appKey: string;
+  summary: string;
+  highRiskOnceOnly: boolean;
+  requestedAt: number;
+}
+
+export type ComputerUseMonitorPhase = "idle" | "running" | "pending_auth" | "done" | "stopped";
+
+export interface ComputerUseMonitorSnapshot {
+  sessionId: string | null;
+  phase: ComputerUseMonitorPhase;
+  activeWindowId: string | null;
+  activeAppName: string | null;
+  activeLabel: string;
+  windows: ComputerUseMonitorWindow[];
+  steps: ComputerUseMonitorStep[];
+  pointerCue: ComputerUsePointerCue | null;
+  keyCue: ComputerUseKeyCue | null;
+  sessionGrants: ComputerUseSessionGrant[];
+  pendingAuth: ComputerUsePendingAuthSummary | null;
+  foregroundWindowId: string | null;
+  updatedAt: number;
+}
+
+export const EMPTY_COMPUTER_USE_MONITOR_SNAPSHOT: ComputerUseMonitorSnapshot = {
+  sessionId: null,
+  phase: "idle",
+  activeWindowId: null,
+  activeAppName: null,
+  activeLabel: "",
+  windows: [],
+  steps: [],
+  pointerCue: null,
+  keyCue: null,
+  sessionGrants: [],
+  pendingAuth: null,
+  foregroundWindowId: null,
+  updatedAt: 0,
+};

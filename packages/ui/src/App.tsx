@@ -8,6 +8,7 @@ import { buildProjectReference, LOOM_OVERVIEW_PATH } from "./app/AppTypes.js";
 import { AppUnifiedSidebar } from "./app/AppUnifiedSidebar.js";
 import { AppPluginsPage, ProactiveAgentView, SchedulesView, SpaceView } from "./app/LazyAppViews.js";
 import { useAppState } from "./app/UseAppState.js";
+import { ComputerUseLiveOverlay } from "./components/ComputerUseLiveOverlay.js";
 import { ErrorBoundary } from "./components/ErrorBoundary.js";
 import { FloatingToastViewport } from "./components/FloatingToast.js";
 import { MatterCorrectionProvider } from "./components/MatterCorrection.js";
@@ -318,6 +319,7 @@ export function App() {
                 respond={stream.respondToVelo}
                 permissions={stream.veloPermissions}
                 respondPermission={stream.respondPermissionToVelo}
+                cuaMonitor={app.cuaMonitor}
                 defaultModelId={prefs.preferences.defaultModelId}
                 agent={agent}
                 snapshot={loom.loom2Snapshot}
@@ -471,6 +473,9 @@ export function App() {
           />
         </ErrorBoundary>
 
+        <ErrorBoundary variant="inline" resetKey="cua-live-overlay" title="桌面监控浮窗异常">
+          <ComputerUseLiveOverlay snapshot={app.cuaMonitor} />
+        </ErrorBoundary>
         <ErrorBoundary variant="inline" resetKey="modals-host" title="弹层视图异常">
           <AppModalsHost app={app} />
         </ErrorBoundary>

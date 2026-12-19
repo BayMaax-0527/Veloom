@@ -1,0 +1,549 @@
+@layer tokens, base, vendor, components, themes, overrides;
+
+@layer components {
+  .pip {
+    position: fixed;
+    right: 20px;
+    bottom: 76px;
+    width: 312px;
+    border-radius: var(--vl-radius-lg);
+    background: var(--vl-surface);
+    border: var(--vl-border-width) solid var(--vl-border-l2);
+    box-shadow: var(--vl-float-card-shadow);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    z-index: var(--vl-z-popover);
+    user-select: none;
+    transition:
+      border-color var(--vl-duration-normal) var(--vl-ease),
+      box-shadow var(--vl-duration-normal) var(--vl-ease);
+  }
+
+  .pipRunning {
+    border-color: var(--vl-accent-border);
+  }
+
+  .pipPending {
+    border-color: var(--vl-warn-border);
+  }
+
+  .pipStopped {
+    border-color: var(--vl-danger-border);
+  }
+
+  .resizeHandle {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 14px;
+    height: 14px;
+    cursor: nwse-resize;
+    z-index: var(--vl-z-raised);
+  }
+
+  .resizeHandle::after {
+    content: "";
+    position: absolute;
+    top: 4px;
+    left: 4px;
+    width: 6px;
+    height: 6px;
+    border-top: 2px solid var(--vl-caption);
+    border-left: 2px solid var(--vl-caption);
+    border-top-left-radius: var(--vl-radius-xs);
+    opacity: 0;
+    transition: opacity var(--vl-duration-fast) var(--vl-ease);
+  }
+
+  .pip:hover .resizeHandle::after {
+    opacity: 0.72;
+  }
+
+  .head {
+    height: 34px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--vl-space-1-5);
+    padding: 0 var(--vl-space-1-5) 0 var(--vl-space-2);
+    background: var(--vl-surface);
+    border-bottom: var(--vl-border-width) solid var(--vl-border-l1);
+    cursor: grab;
+  }
+
+  .head:active {
+    cursor: grabbing;
+  }
+
+  .headLeft {
+    display: flex;
+    align-items: center;
+    gap: var(--vl-space-1-5);
+    min-width: 0;
+    flex: 1;
+    overflow: hidden;
+  }
+
+  .dot {
+    width: 6px;
+    height: 6px;
+    border-radius: var(--vl-radius-pill);
+    background: var(--vl-accent);
+    flex: none;
+    position: relative;
+  }
+
+  .dotRunning::after {
+    content: "";
+    position: absolute;
+    inset: -3px;
+    border-radius: var(--vl-radius-pill);
+    border: 1.5px solid var(--vl-accent);
+    opacity: 0.55;
+    animation: cuaDotPulse 1.4s ease-out infinite;
+  }
+
+  .dotPending {
+    background: var(--vl-warn);
+  }
+
+  .dotDone {
+    background: var(--vl-success);
+  }
+
+  .dotStopped {
+    background: var(--vl-danger);
+  }
+
+  @keyframes cuaDotPulse {
+    0% {
+      transform: scale(0.8);
+      opacity: 0.7;
+    }
+    100% {
+      transform: scale(2);
+      opacity: 0;
+    }
+  }
+
+  .singleTitle {
+    font-size: var(--vl-text-xs);
+    font-weight: var(--vl-weight-semibold);
+    color: var(--vl-ink);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .tabs {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--vl-space-0-5);
+    padding: var(--vl-space-0-5);
+    border-radius: var(--vl-radius-pill);
+    background: var(--vl-subtle);
+    border: var(--vl-border-width) solid var(--vl-border-l1);
+    min-width: 0;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .tabs::-webkit-scrollbar {
+    display: none;
+  }
+
+  .tab {
+    border: 0;
+    background: transparent;
+    color: var(--vl-muted);
+    font: inherit;
+    font-size: var(--vl-text-2xs);
+    font-weight: var(--vl-weight-medium);
+    height: var(--vl-control-xs);
+    padding: 0 var(--vl-space-2);
+    border-radius: var(--vl-radius-pill);
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: var(--vl-space-1);
+    white-space: nowrap;
+    transition:
+      background-color var(--vl-duration-fast) var(--vl-ease),
+      color var(--vl-duration-fast) var(--vl-ease);
+  }
+
+  .tab:hover {
+    color: var(--vl-ink);
+  }
+
+  .tabActive {
+    background: var(--vl-surface);
+    color: var(--vl-ink);
+    box-shadow: var(--vl-capsule-thumb-shadow);
+  }
+
+  .tabDot {
+    width: 4px;
+    height: 4px;
+    border-radius: var(--vl-radius-pill);
+    background: var(--vl-accent);
+    flex: none;
+  }
+
+  .headActions {
+    display: flex;
+    align-items: center;
+    gap: var(--vl-space-0-5);
+    flex: none;
+  }
+
+  .iconBtn {
+    width: var(--vl-control-sm);
+    height: var(--vl-control-sm);
+    border-radius: var(--vl-radius-sm);
+    border: 0;
+    background: transparent;
+    color: var(--vl-muted);
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    transition:
+      background-color var(--vl-duration-fast) var(--vl-ease),
+      color var(--vl-duration-fast) var(--vl-ease);
+  }
+
+  .iconBtn:hover {
+    background: var(--vl-hover);
+    color: var(--vl-ink);
+  }
+
+  .stage {
+    position: relative;
+    width: 100%;
+    aspect-ratio: 16 / 10;
+    background: var(--vl-media-stage-bg);
+    overflow: hidden;
+  }
+
+  .frameImg {
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    display: block;
+  }
+
+  .stagePlaceholder {
+    width: 100%;
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: var(--vl-space-1-5);
+    background: var(--vl-subtle);
+    color: var(--vl-muted);
+    font-size: var(--vl-text-xs);
+    padding: var(--vl-space-3);
+    text-align: center;
+  }
+
+  .overlayLayer {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    overflow: hidden;
+  }
+
+  .dragSvg {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    color: var(--vl-accent);
+  }
+
+  .pointer {
+    position: absolute;
+    width: 20px;
+    height: 20px;
+    transform: translate(-3px, -2px);
+    transition:
+      left 280ms cubic-bezier(0.22, 1, 0.36, 1),
+      top 280ms cubic-bezier(0.22, 1, 0.36, 1),
+      opacity var(--vl-duration-normal) var(--vl-ease);
+    color: var(--vl-accent);
+  }
+
+  .pointerClick {
+    transform: translate(-3px, -2px) scale(0.84);
+  }
+
+  .rippleWrap {
+    position: absolute;
+    width: 0;
+    height: 0;
+    pointer-events: none;
+  }
+
+  .rippleRing,
+  .rippleRingOuter {
+    position: absolute;
+    left: -14px;
+    top: -14px;
+    width: 28px;
+    height: 28px;
+    border-radius: var(--vl-radius-pill);
+    border: 2px solid var(--vl-accent);
+    background: var(--vl-accent-soft);
+    animation: cuaRipple 560ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  }
+
+  .rippleRingOuter {
+    border-width: 1.5px;
+    background: transparent;
+    animation-delay: 80ms;
+    animation-duration: 720ms;
+  }
+
+  @keyframes cuaRipple {
+    0% {
+      transform: scale(0.35);
+      opacity: 0.92;
+    }
+    100% {
+      transform: scale(1.8);
+      opacity: 0;
+    }
+  }
+
+  .keyBadge {
+    position: absolute;
+    left: 50%;
+    bottom: 8px;
+    transform: translateX(-50%);
+    padding: var(--vl-space-1) var(--vl-space-2);
+    border-radius: var(--vl-radius-pill);
+    background: var(--vl-tooltip-bg);
+    color: var(--vl-tooltip-fg);
+    border: var(--vl-border-width) solid var(--vl-tooltip-border);
+    box-shadow: var(--vl-tooltip-shadow);
+    font-size: var(--vl-text-2xs);
+    font-weight: var(--vl-weight-medium);
+    display: inline-flex;
+    align-items: center;
+    gap: var(--vl-space-1-5);
+    white-space: nowrap;
+  }
+
+  .keyBadgeKbd {
+    font-family: var(--mono);
+    font-size: var(--vl-text-2xs);
+    padding: 0 var(--vl-space-1);
+    border-radius: var(--vl-radius-xs);
+    background: var(--vl-accent-soft);
+    color: var(--vl-tooltip-fg);
+  }
+
+  .statusChip {
+    position: absolute;
+    top: 8px;
+    right: 8px;
+    padding: var(--vl-space-0-5) var(--vl-space-2);
+    border-radius: var(--vl-radius-pill);
+    background: var(--vl-tooltip-bg);
+    color: var(--vl-tooltip-fg);
+    border: var(--vl-border-width) solid var(--vl-tooltip-border);
+    font-size: var(--vl-text-2xs);
+    font-weight: var(--vl-weight-medium);
+  }
+
+  .stepsDrawer {
+    max-height: 120px;
+    overflow-y: auto;
+    padding: var(--vl-space-1-5) var(--vl-space-2);
+    border-top: var(--vl-border-width) solid var(--vl-border-l1);
+    background: var(--vl-card-fill);
+    display: flex;
+    flex-direction: column;
+    gap: var(--vl-space-0-5);
+  }
+
+  .stepRow {
+    display: flex;
+    align-items: center;
+    gap: var(--vl-space-1-5);
+    padding: var(--vl-space-1) var(--vl-space-1-5);
+    border-radius: var(--vl-radius-xs);
+    font-size: var(--vl-text-2xs);
+    color: var(--vl-ink-2);
+  }
+
+  .stepRowActive {
+    background: var(--vl-accent-soft);
+    color: var(--vl-ink);
+    font-weight: var(--vl-weight-medium);
+  }
+
+  .stepApp {
+    font-size: var(--vl-text-2xs);
+    padding: 0 var(--vl-space-1-5);
+    border-radius: var(--vl-radius-pill);
+    background: var(--vl-subtle);
+    color: var(--vl-muted);
+    flex: none;
+  }
+
+  .stepLabel {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    min-width: 0;
+    flex: 1;
+  }
+
+  .foot {
+    height: 34px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--vl-space-1-5);
+    padding: 0 var(--vl-space-2);
+    border-top: var(--vl-border-width) solid var(--vl-border-l1);
+    background: var(--vl-surface);
+  }
+
+  .actionBtn {
+    flex: 1;
+    min-width: 0;
+    height: var(--vl-control-sm);
+    border: 0;
+    background: transparent;
+    color: var(--vl-ink-2);
+    font: inherit;
+    font-size: var(--vl-text-2xs);
+    text-align: left;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    gap: var(--vl-space-1);
+    padding: 0 var(--vl-space-1);
+    border-radius: var(--vl-radius-xs);
+    transition:
+      background-color var(--vl-duration-fast) var(--vl-ease),
+      color var(--vl-duration-fast) var(--vl-ease);
+  }
+
+  .actionBtn:hover {
+    background: var(--vl-hover);
+    color: var(--vl-ink);
+  }
+
+  .actionText {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    min-width: 0;
+    flex: 1;
+  }
+
+  .stepCount {
+    font-family: var(--mono);
+    font-size: var(--vl-text-2xs);
+    color: var(--vl-caption);
+    flex: none;
+  }
+
+  .stopBtn {
+    border: var(--vl-border-width) solid var(--vl-danger-border);
+    background: var(--vl-danger-soft);
+    color: var(--vl-danger);
+    font: inherit;
+    font-size: var(--vl-text-2xs);
+    font-weight: var(--vl-weight-semibold);
+    height: 22px;
+    padding: 0 var(--vl-space-2);
+    border-radius: var(--vl-radius-pill);
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: var(--vl-space-1);
+    white-space: nowrap;
+    flex: none;
+    transition:
+      background-color var(--vl-duration-fast) var(--vl-ease),
+      color var(--vl-duration-fast) var(--vl-ease),
+      border-color var(--vl-duration-fast) var(--vl-ease);
+  }
+
+  .stopBtn:hover {
+    background: var(--vl-danger);
+    color: var(--vl-on-vivid);
+    border-color: var(--vl-danger);
+  }
+
+  .stopBtnDone {
+    border-color: var(--vl-border-l2);
+    background: var(--vl-subtle);
+    color: var(--vl-ink-2);
+  }
+
+  .stopBtnDone:hover {
+    background: var(--vl-hover);
+    color: var(--vl-ink);
+    border-color: var(--vl-border-l3);
+  }
+
+  .stopSquare {
+    width: 6px;
+    height: 6px;
+    border-radius: var(--vl-radius-xs);
+    background: currentColor;
+  }
+
+  .miniPill {
+    position: fixed;
+    right: 20px;
+    bottom: 76px;
+    height: var(--vl-control-lg);
+    padding: 0 var(--vl-space-3);
+    border-radius: var(--vl-radius-pill);
+    background: var(--vl-surface);
+    border: var(--vl-border-width) solid var(--vl-border-l2);
+    box-shadow: var(--vl-capsule-shadow);
+    display: inline-flex;
+    align-items: center;
+    gap: var(--vl-space-2);
+    font: inherit;
+    font-size: var(--vl-text-xs);
+    font-weight: var(--vl-weight-medium);
+    color: var(--vl-ink);
+    cursor: pointer;
+    z-index: var(--vl-z-popover);
+    transition:
+      border-color var(--vl-duration-fast) var(--vl-ease),
+      box-shadow var(--vl-duration-fast) var(--vl-ease);
+  }
+
+  .miniPill:hover {
+    border-color: var(--vl-accent-border);
+    box-shadow: var(--vl-capsule-shadow-hover);
+  }
+
+  .miniExpand {
+    color: var(--vl-caption);
+    font-size: var(--vl-text-2xs);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .dotRunning::after,
+    .rippleRing,
+    .rippleRingOuter {
+      animation: none;
+    }
+    .pointer {
+      transition: none;
+    }
+  }
+}

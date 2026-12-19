@@ -1,6 +1,6 @@
 # Veloom 开发待办与路线清单（TODO）
 
-> **更新日期**：2026-12-18 · **当前基线**：`Loomi & Loom Lite v2 + Full Audit Hardening`
+> **更新日期**：2026-12-19 · **当前基线**：`Loomi & Loom Lite v2 + Computer Use Live Monitor`
 > **权威文档**：[架构与安全总纲](architecture.md) · [Loomi 互通与桌面操控方案](LoomiParityAndComputerUse.md) · [主动式轻量脉络 v2](LoomProactiveArchitecture.md) · [脉络历史设计与迁移](LoomDesign.md) · [连续历史回放规范](LoomReplay.md) · [前端工程约定](FrontendConventions.md) · [四轮用户旅程双盲审计总报告](UserJourneyAudit.md) · [工程铁则](../AGENTS.md)
 
 ---
@@ -23,7 +23,11 @@
 
 - [x] **VEL-ATT-01 · 附件固定截断与续读提前结束**。移除首轮 16,000 字符、8 张文档图等应用层固定截断，修复独立图片载荷丢失、Excel 源行列不可达和分页误报结束。由模型根据任务自主分段，直连 API、原生 CLI、普通对话与 Loomi 共用读取和覆盖校验。见[实测与修复设计](VeloAgentArchitecture.md#2-先修共享附件读取缺陷)及[验收 R01–R06](VeloAgentArchitecture.md#9-验收矩阵)。
 - [ ] 按[实施核对记录](LoomiExecutionVerification.md)继续验证真实原生 CLI、视觉模型和跨天复合交付，保留各渠道的独立验收结论。
-- [x] **VEL-LOOMI-CUA · Loomi 与常规对话能力全互通及独立 Computer Use 插件**。已按 [LoomiParityAndComputerUse.md](LoomiParityAndComputerUse.md) 完成两阶段全部落地与回归覆盖（[LoomiParityAndComputerUseRegression.test.ts](../scripts/LoomiParityAndComputerUseRegression.test.ts)、[VeloParityAndCua.test.tsx](../packages/ui/src/components/VeloParityAndCua.test.tsx)）：Phase 1 完成前台空间/右栏画布与后台采集视野解耦（含 `localOnly` 云端确认护栏与当前工作区轻提示）、对话流与 `⌥Space` 小窗内联 `VeloPermissionCard` / `ElicitationCard` 审批队列（移除 `dialog.showMessageBox`）、`velo-scope:<scope>` ACP 热保活池（串行排队 + 10 分钟空闲回收）以及 `VeloComposer` `@` 文件引用、`/` 技能补全与剪贴板贴图视觉校验；Phase 2 完成 `deepseek-flash` 模型注册、Direct API 懒启动热复用 MCP 池（[SessionMcpPool.ts](../apps/desktop/src/SessionMcpPool.ts)）、分级超时、动态 CUA 轮次预算与最近 3 帧截图滑动窗口、主包 0 MB 增量的独立 `veloom.tool.computer-use` 插件与 `ComputerUseBackendAdapter` 可插拔后端、协议层 MCP `elicitation/create` 审批代理桥（`cua-proxy.js` + 鉴权 Socket/Named Pipe）、防自我审批与高敏应用护栏、`⌘⇧Esc` 全局急停与不抢焦点悬浮停机条、定时任务硬禁止、四重原生 CUA 活探测退让及双端视觉门控。
+- [x] **VEL-LOOMI-CUA · Loomi 与常规对话能力全互通及独立 Computer Use 插件**。已按 [LoomiParityAndComputerUse.md](LoomiParityAndComputerUse.md) 完成三阶段全部落地与回归覆盖（[LoomiParityAndComputerUseRegression.test.ts](../scripts/LoomiParityAndComputerUseRegression.test.ts)、[ComputerUseLiveMonitorRegression.test.ts](../scripts/ComputerUseLiveMonitorRegression.test.ts)、[VeloParityAndCua.test.tsx](../packages/ui/src/components/VeloParityAndCua.test.tsx)）：Phase 1 完成前台空间/右栏画布与后台采集视野解耦（含 `localOnly` 云端确认护栏与当前工作区轻提示）、对话流与 `⌥Space` 小窗内联 `VeloPermissionCard` / `ElicitationCard` 审批队列（移除 `dialog.showMessageBox`）、`velo-scope:<scope>` ACP 热保活池（串行排队 + 10 分钟空闲回收）以及 `VeloComposer` `@` 文件引用、`/` 技能补全与剪贴板贴图视觉校验；Phase 2 完成 `deepseek-flash` 模型注册、Direct API 懒启动热复用 MCP 池（[SessionMcpPool.ts](../apps/desktop/src/SessionMcpPool.ts)）、分级超时、动态 CUA 轮次预算与最近 3 帧截图滑动窗口、主包 0 MB 增量的独立 `veloom.tool.computer-use` 插件与 `ComputerUseBackendAdapter` 可插拔后端、协议层 MCP `elicitation/create` 审批代理桥（`cua-proxy.js` + 鉴权 Socket/Named Pipe）、防自我审批与高敏应用护栏、`⌘⇧Esc` 全局急停与不抢焦点悬浮停机条、定时任务硬禁止、四重原生 CUA 活探测退让及双端视觉门控；Phase 2.5 完成零侵入 Cordis 观察插件（`cua-observer.mjs`）、应用内 `312 px` 紧凑实时画中画浮窗、放到台前时的钴蓝发光外框/模拟鼠标指针/双环波纹、顶部运行授权（可展开撤销）与急停条、常规对话与 Loomi 实时单步流及双轨授权卡。
+- [ ] **VEL-CUA-STREAM-15FPS · 正式封包前补齐 Computer Use 画中画 15 fps 实时视频流**（正式发布封包前置项）。
+  - **背景**：当前开发验证期为规避重复折腾未签名构建的 macOS 录屏权限，画中画一期采用复用 `DSH Computer Use.app` 授权的「操作后瞬时刷新 + ~2 fps 轮询 + 60 fps 虚拟光标/波纹叠层」方案。
+  - **目标**：在正式提供签名封包版本前，将 [ComputerUseMonitorHub.ts](../apps/desktop/src/ComputerUseMonitorHub.ts) 的可插拔帧源升级为原生 **15 fps 实时窗口视频流**（macOS `ScreenCaptureKit` / Windows WGC），补齐画中画流畅度短板。
+  - **权限边界（强制）**：Veloom 自身平时**不触发、不申请**系统屏幕录制权限；仅当用户主动安装 `veloom.tool.computer-use` 插件时，在插件安装与配置引导流程中一并引导完成 Veloom 的录屏授权；未授权时自动降级回现有 DSH Helper 截图通道，不影响核心桌面操控。
 
 ---
 
@@ -67,7 +71,8 @@
 - [ ] **工作区扫描 PDF 与非 macOS 识图补齐**：为工作区纯扫描 PDF 增加可选本机 OCR / 识图回退；为 Windows / Linux 的 QuickInbox 截图与扫描 PDF 提供统一转码与识图支持。
 - [ ] **多平台安装包签名与分发验证**：
   - macOS Apple Silicon `.dmg` 正式签名、Apple 公证、图标及开机自启打包态验证；
-  - Windows（`.cmd` CLI/MCP runner、进程树 `taskkill`、凭据存储）与 Linux 打包及端到端回归实测。
+  - Windows（`.cmd` CLI/MCP runner、进程树 `taskkill`、凭据存储）与 Linux 打包及端到端回归实测；
+  - 正式封包放行前同步完成 **VEL-CUA-STREAM-15FPS**（画中画 15 fps 实时流及仅随 Computer Use 插件配置触发的 Veloom 录屏授权引导）。
 
 ---
 

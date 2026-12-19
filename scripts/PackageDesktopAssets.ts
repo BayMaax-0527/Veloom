@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
-import { build } from "esbuild";
-import { existsSync, lstatSync, readFileSync, realpathSync, readdirSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { basename, join, posix, resolve } from "node:path";
+import { build } from "esbuild";
 
 export const desktopEntries = [
   "dist/desktop/main.js",
@@ -10,6 +10,7 @@ export const desktopEntries = [
   "dist/desktop/CoreOfficeWorker.js",
   "dist/desktop/speech-worker.cjs",
   "dist/desktop/cua-proxy.js",
+  "dist/desktop/cua-observer.mjs",
   "dist/workspace-mcp/server.js",
   "dist/workspace-mcp/relay.js",
 ];

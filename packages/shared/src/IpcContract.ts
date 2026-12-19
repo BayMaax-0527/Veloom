@@ -16,6 +16,7 @@ export interface VeloomPushEventMap {
   "veloom:tray:navigate": ListenerPayload<VeloomApi["loom2"]["onTrayNavigate"]>;
   "veloom:speech:installProgress": ListenerPayload<VeloomApi["speech"]["onInstallProgress"]>;
   "veloom:speech:event": ListenerPayload<VeloomApi["speech"]["onSessionEvent"]>;
+  "veloom:cua:monitor": ListenerPayload<VeloomApi["computerUse"]["onMonitorSnapshot"]>;
 }
 
 export type VeloomPushChannel = keyof VeloomPushEventMap;
@@ -87,6 +88,10 @@ export interface VeloomInvokeContractMap {
   "veloom:cua:setAppRule": FnContract<VeloomApi["computerUse"]["setAppRule"]>;
   "veloom:cua:removeAppRule": FnContract<VeloomApi["computerUse"]["removeAppRule"]>;
   "veloom:cua:emergencyStop": FnContract<VeloomApi["computerUse"]["emergencyStop"]>;
+  "veloom:cua:getMonitorSnapshot": FnContract<VeloomApi["computerUse"]["getMonitorSnapshot"]>;
+  "veloom:cua:bringWindowToFront": FnContract<VeloomApi["computerUse"]["bringWindowToFront"]>;
+  "veloom:cua:revokeSessionGrant": FnContract<VeloomApi["computerUse"]["revokeSessionGrant"]>;
+  "veloom:cua:setOverlayVisible": FnContract<VeloomApi["computerUse"]["setOverlayVisible"]>;
 
   // Context Loom Core (all 25 LoomCoreBridge methods)
   "veloom:core:overview": FnContract<VeloomApi["loom2"]["core"]["overview"]>;

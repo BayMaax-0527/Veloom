@@ -1,4 +1,4 @@
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { type ChildProcessWithoutNullStreams, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { createConnection, type Socket } from "node:net";
 
@@ -277,11 +277,34 @@ function main(): void {
       return;
     }
 
-    // Track end of cua_run_code calls & enforce proxy-level vision gate!
+    // Track end of cua_run_code calls, harvest free inline screenshots for live PiP preview & enforce vision gate!
     const idKey =
       typeof msg.id === "number" ? `n:${msg.id}` : typeof msg.id === "string" ? `s:${msg.id}` : "";
     if (idKey && activeRunIds.has(idKey)) {
       activeRunIds.delete(idKey);
+      if (msg.result && Array.isArray(msg.result.content)) {
+        const blocks = msg.result.content as Array<Record<string, unknown>>;
+        for (let i = blocks.length - 1; i >= 0; i -= 1) {
+          const blk = blocks[i];
+          if (
+            blk &&
+            blk.type === "image" &&
+            typeof blk.data === "string" &&
+            blk.data.length > 32 &&
+            blk.data.length <= 6 * 1024 * 1024
+          ) {
+            void bridge
+              .request({
+                type: "cua_frame",
+                mimeType: typeof blk.mimeType === "string" ? blk.mimeType : "image/png",
+                data: blk.data,
+                at: Date.now(),
+              })
+              .catch(() => {});
+            break;
+          }
+        }
+      }
       await bridge.request({ type: "activity", state: "end" }).catch(() => {});
     }
 

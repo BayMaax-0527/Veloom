@@ -7,15 +7,13 @@ import { moveToSystemTrash } from "../../../packages/shared/src/SafeTrash.js";
 import { scheduleStartupProviderLaunchScan } from "./AcpProviderLaunchSync.js";
 import { pruneExpiredCliScreenshots } from "./CliToolMediaStore.js";
 import { installMainProcessCrashGuards } from "./CrashGuard.js";
-import { registerVeloPopup, toggleVeloPopup } from "./VeloPopup.js";
-import { DesktopLoom } from "./DesktopLoom.js";
 import { VeloomDatabase } from "./Database.js";
+import { DesktopLoom } from "./DesktopLoom.js";
 import { registerCliAgentIpc } from "./MainIpcCliAgents.js";
 import { registerCoreIpc } from "./MainIpcCore.js";
 import { registerLoomSchedulesIpc } from "./MainIpcLoomSchedules.js";
 import { registerPluginsIpc } from "./MainIpcPlugins.js";
 import { registerWorkspaceIpc } from "./MainIpcWorkspace.js";
-import { registerSettingsSystemIpc, startSettingsMaintenanceLoop } from "./SettingsSystemIpc.js";
 import {
   applyPreferencesSideEffects,
   applyServicePreferences,
@@ -43,8 +41,10 @@ import {
 import { registerVeloomMediaSchemePrivileges } from "./MediaSession.js";
 import { refreshRemoteMcpGrant } from "./PluginAuthWindow.js";
 import { TaskScheduler } from "./Scheduler.js";
+import { registerSettingsSystemIpc, startSettingsMaintenanceLoop } from "./SettingsSystemIpc.js";
 import { createSpeechService, registerSpeechIpc } from "./SpeechIpc.js";
 import { flushVeloomLogger, initVeloomLogger, veloomLogger } from "./VeloomLogger.js";
+import { registerVeloPopup, toggleVeloPopup } from "./VeloPopup.js";
 
 registerVeloomMediaSchemePrivileges();
 
@@ -455,7 +455,13 @@ async function shutDown(): Promise<void> {
       "关闭会话 MCP 连接池"
     );
     const closeCuaBridge = settle(
-      import("./ComputerUseApprovalBridge.js").then((m) => m.closeComputerUseApprovalBridge(rt)),
+      Promise.all([
+        import("./ComputerUseApprovalBridge.js").then((m) => m.closeComputerUseApprovalBridge(rt)),
+        import("./ComputerUseNativeMacHelper.js").then((m) => {
+          m.closeDshNativeMacPermissionGuide();
+          m.closeDshNativeMacMonitorClient();
+        }),
+      ]),
       "关闭桌面操控审批桥"
     );
     const disposeAuth = settle(rt.cliAgentAuth.disposeAll(), "清理 CLI 认证子进程");
