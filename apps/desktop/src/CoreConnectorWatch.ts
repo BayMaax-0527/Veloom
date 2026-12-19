@@ -1,0 +1,98 @@
+import type { ConnectorChangeSet } from "@veloom/shared/ConnectorReadTypes.js";
+import type { Original } from "../../../packages/context-loom/src/core/Contracts.js";
+import { ensure, type Capability, type Session } from "./CoreConnectorSession.js";
+import type { Probe, ProbeContext } from "./CoreConnectorProbe.js";
+
+/** The long-lived session only receives invalidations. Re-open a short, guarded read
+ * for each burst to verify current credentials, tool revision, account and quota. */
+export async function watchProbe(
+  probe: Probe,
+  context: ProbeContext,
+  session: Session,
+  open: () => Promise<Capability>,
+  read: (eventQuota: ProbeContext["eventQuota"]) => Promise<ConnectorChangeSet<Original>>,
+  openingSignal: AbortSignal
+) {
+  const plan = probe.plan;
+  let deliberate = false,
+    active = false,
+    queued = false,
+    running = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let next = 0;
+  const stop = () => {
+    deliberate = true;
+    session.close();
+  };
+  function track(task: Promise<void>) {
+    void (context.trackListener?.(task) ?? task).catch(() => {});
+  }
+  const fail = async () => {
+    if (context.listenerSignal.aborted || probe.plan !== plan || deliberate) return;
+    await context.publish({
+      status: "limited",
+      review: "failed",
+      changes: [],
+      reason: "原生监听中断，将重连并补查",
+      nextProbeAt: new Date(Date.now() + 30000).toISOString(),
+    });
+  };
+  probe.stop = stop;
+  const run = async () => {
+    if (!active || running || session.signal.aborted) return;
+    running = true;
+    queued = false;
+    next = Date.now() + 1000;
+    try {
+      if (Date.now() >= probe.expires) return stop();
+      const quota = await context.guardListener();
+      session.check();
+      const result = await read(quota);
+      session.check();
+      await context.publish(result);
+    } catch {
+      session.close();
+    } finally {
+      running = false;
+      if (queued) schedule();
+    }
+  };
+  function schedule() {
+    queued = true;
+    if (!active || running || timer || session.signal.aborted) return;
+    timer = setTimeout(
+      () => {
+        timer = undefined;
+        track(run());
+      },
+      Math.max(0, next - Date.now())
+    ).unref();
+  }
+  session.onClose(() => {
+    clearTimeout(timer);
+    if (probe.stop !== stop) return;
+    probe.stop = undefined;
+    probe.listening = false;
+    context.onListening?.(false);
+    if (active) track(fail());
+    active = false;
+  });
+  openingSignal.addEventListener("abort", stop, { once: true });
+  try {
+    openingSignal.throwIfAborted();
+    const cap = await open();
+    ensure(cap.subscribe && plan === probe.plan, "插件已不支持指定订阅");
+    await session.wait(() => cap.subscribe!(schedule), 15000);
+    await session.verify();
+    session.check();
+    ensure(probe.stop === stop && plan === probe.plan, "订阅计划已更新");
+    probe.listening = active = true;
+    context.onListening?.(true);
+    if (queued) schedule();
+  } catch (error) {
+    stop();
+    throw error;
+  } finally {
+    openingSignal.removeEventListener("abort", stop);
+  }
+}

@@ -1,7 +1,10 @@
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { SSEClientTransport } from "@modelcontextprotocol/sdk/client/sse.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import { ToolListChangedNotificationSchema } from "@modelcontextprotocol/sdk/types.js";
+import {
+  ResourceUpdatedNotificationSchema,
+  ToolListChangedNotificationSchema,
+} from "@modelcontextprotocol/sdk/types.js";
 import type { FetchLike, Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import { hash } from "../../../packages/context-loom/src/core/Contracts.js";
 import type { McpReadServer } from "../../../packages/config-store/src/StoreMcp.js";
@@ -284,16 +287,10 @@ const fixedInputs: Record<string, keyof Query> = {
 };
 const writes =
   /(?:^|[^a-z\d])(?:send|post|create|write|edit|update|patch|delete|remove|drop|archive|publish|reply|upload|invite|approve|reject|cancel|exec(?:ute)?|run|shell|mutate|modify|set|put|upsert|append|move|submit|merge|assign|deploy|grant|enable|disable|flush|purge|reset|import|dispatch|notify|transfer|pay|trigger|install|save|commit|push|trash|close|reopen|forward|share)(?:$|[^a-z\d])/i;
-const readOnlyNamePattern =
-  /(?:^|[^a-z\d])(?:get|list|read|search|find|query|fetch|show|describe|inspect|lookup|browse|check|view|count|stat|status|me|whoami|profile|inbox|events|messages|files|docs|items|tasks|todos|calendar|contacts|recent)(?:$|[^a-z\d])/i;
 const dangerousArgName =
   /^(?:action|operation|method|command|cmd|mode|script|sql|mutation|tool|url|args|argv|shell|eval)$/i;
 
-function safeRequiredReadDefault(
-  name: string,
-  schema: unknown,
-  allowQueryFallback: boolean
-): string | number | boolean | undefined {
+function safeRequiredReadDefault(name: string, schema: unknown): string | number | boolean | undefined {
   if (
     record(schema) &&
     (typeof schema.default === "string" ||
@@ -307,13 +304,6 @@ function safeRequiredReadDefault(
   const normalized = name.replace(/([a-z\d])([A-Z])/g, "$1_$2").toLowerCase();
   if ((normalized === "calendar_id" || normalized === "calendar") && isSchemaType(schema, "string")) {
     return "primary";
-  }
-  if (
-    allowQueryFallback &&
-    (normalized === "query" || normalized === "q" || normalized === "search" || normalized === "keyword") &&
-    isSchemaType(schema, "string")
-  ) {
-    return "";
   }
   if (
     ["limit", "max_results", "page_size", "per_page", "count", "top", "size"].includes(normalized) &&
@@ -356,14 +346,11 @@ const rootConditional = [
   "patternProperties",
 ];
 
-function argumentsFor(tool: Tool, serverUsesReadOnlyAnnotations: boolean) {
+function argumentsFor(tool: Tool) {
   const normalizedName = tool.name.replace(/([a-z\d])([A-Z])/g, "$1_$2");
-  const explicitlyReadOnly = tool.annotations?.readOnlyHint === true;
-  const explicitlyNotReadOnly = tool.annotations?.readOnlyHint === false;
-  const inferredReadOnly =
-    !serverUsesReadOnlyAnnotations && !explicitlyNotReadOnly && readOnlyNamePattern.test(normalizedName);
+  // A name or the absence of annotations on sibling tools is never authority.
   ensure(
-    (explicitlyReadOnly || inferredReadOnly) &&
+    tool.annotations?.readOnlyHint === true &&
       tool.annotations?.destructiveHint !== true &&
       tool.execution?.taskSupport !== "required" &&
       !writes.test(normalizedName),
@@ -374,8 +361,6 @@ function argumentsFor(tool: Tool, serverUsesReadOnlyAnnotations: boolean) {
     !rootConditional.some((key) => Object.hasOwn(schemaRoot, key)) && !Object.hasOwn(schemaRoot, "default"),
     "工具的条件参数无法核对"
   );
-  const hasExplicitReadMeta = tool._meta?.["io.veloom/read"] !== undefined;
-  const allowQueryFallback = !hasExplicitReadMeta && !serverUsesReadOnlyAnnotations;
   const { properties = {}, required = [] } = schemaRoot;
   const input = new Map<keyof Query, string>();
   const staticDefaults = new Map<string, string | number | boolean>();
@@ -386,7 +371,7 @@ function argumentsFor(tool: Tool, serverUsesReadOnlyAnnotations: boolean) {
       const unsafeDefault = typeof defaultVal === "string" && writes.test(defaultVal);
       ensure(!dangerousArgName.test(name) && !unsafeDefault, "需要额外参数或未授权的默认操作");
       if (required.includes(name)) {
-        const fallbackDefault = safeRequiredReadDefault(name, schema, allowQueryFallback);
+        const fallbackDefault = safeRequiredReadDefault(name, schema);
         ensure(fallbackDefault !== undefined, "需要额外参数或未授权的默认操作");
         staticDefaults.set(name, fallbackDefault);
       }
@@ -420,6 +405,8 @@ function argumentsFor(tool: Tool, serverUsesReadOnlyAnnotations: boolean) {
   return {
     account,
     hasExplicitDeclaration,
+    resource: declaration?.resourceUri,
+    effects: declaration?.readEffects,
     events,
     numbered: input.has("page"),
     cursor: input.has("cursor"),
@@ -462,6 +449,7 @@ function normalizeMcpTextReply(toolName: string, input: Query, texts: string[]):
   try {
     return json(combined);
   } catch {
+    ensure(!input.probing, "纯文本返回没有可核实的变化标识，请安排低频复查");
     // Many real-world MCP servers (Notion, Linear, Drive, etc.) return readable Markdown/plain text.
     return {
       items: [
@@ -512,13 +500,10 @@ export async function openMcp(target: McpTarget, session: Session) {
   ensure(client.getServerCapabilities()?.tools, "插件没有可核实的工具目录");
   const entries = await tools(client, session);
   const safe = checkEchoes(target.server);
-  const serverUsesReadOnlyAnnotations = [...entries.values()].some(
-    (t) => t.annotations?.readOnlyHint === true
-  );
   const capabilities: Capability[] = [];
   for (const tool of entries.values()) {
     try {
-      const shape = argumentsFor(tool, serverUsesReadOnlyAnnotations);
+      const shape = argumentsFor(tool);
       // If a renewable OAuth server declares io.veloom/read metadata, enforce its explicit account binding.
       // For standard OAuth MCP servers without Veloom metadata, derive stable account identity from readAuth.identity.
       ensure(
@@ -531,8 +516,40 @@ export async function openMcp(target: McpTarget, session: Session) {
       const account = shape.account || oauthAccount || "instance-" + target.instance.slice(4, 16);
       safe([tool.name, account]);
       const view = option(target, tool.name, account, { version, tool }, shape.events);
+      if (shape.effects !== undefined) {
+        ensure(
+          Array.isArray(shape.effects) &&
+            shape.effects.length <= 2 &&
+            shape.effects.every((e) => e === "accessLog" || e === "markRead"),
+          "读取影响声明无效"
+        );
+        view.effects = shape.effects;
+      }
+      const uri = shape.resource;
+      const subscription =
+        typeof uri === "string" &&
+        /^[a-z][a-z0-9+.-]*:[^\s?#@]{1,512}$/i.test(uri) &&
+        client.getServerCapabilities()?.resources?.subscribe === true;
+      const description = [tool.description ?? "", JSON.stringify(tool.outputSchema ?? {})]
+        .join("\n")
+        .slice(0, 4000);
+      safe(description);
       capabilities.push({
         option: view,
+        description,
+        ...(subscription
+          ? {
+              async subscribe(changed: () => void) {
+                // A subscription is pinned by the same tool revision as the read. Never dereference the URI.
+                client.onclose = () => session.close(new ConnectorIssue("插件订阅已中断"));
+                client.onerror = () => session.close(new ConnectorIssue("插件订阅连接失败"));
+                client.setNotificationHandler(ResourceUpdatedNotificationSchema, ({ params }) => {
+                  if (params.uri === uri && !session.signal.aborted) changed();
+                });
+                await session.call((signal) => client.subscribeResource({ uri }, { signal }), 15000);
+              },
+            }
+          : {}),
         paths: {},
         cursor: shape.cursor,
         numbered: shape.numbered,

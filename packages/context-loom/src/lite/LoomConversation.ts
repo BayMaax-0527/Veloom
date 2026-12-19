@@ -85,7 +85,13 @@ export function createManual(
     if (getWork(store.db, id)) return id;
     const d = r.domain ?? "work";
     const ref = ownerOriginal(store, d, r.title, opts.note || r.title, now, id, opts.projectId, opts.local);
-    const s: Steps = { paths: r.paths, checkAt: r.dueAt };
+    const s: Steps = {
+      paths: r.paths,
+      notifyAt: r.dueAt,
+      userSchedule: true,
+      ownerDue: r.dueAt != null,
+      ownerNote: !!opts.note,
+    };
     const done = opts.state === "done" || opts.state === "cancelled";
     store.db
       .prepare(
@@ -130,9 +136,14 @@ export function updateWork(
     const changed =
       r.title !== undefined || r.dueAt !== undefined || r.progress !== undefined || note !== undefined;
     if (changed) {
+      if (r.title !== undefined) s.ownerTitle = true;
+      if (r.dueAt !== undefined) s.ownerDue = true;
+      if (note !== undefined) s.ownerNote = true;
+      if (done) s.watch = undefined;
       s.notifyAt = undefined;
       s.prepareAt = undefined;
-      s.checkAt = done ? undefined : (due ?? undefined);
+      s.checkAt = done || (w.origin === "manual" && !s.condition) ? undefined : (due ?? undefined);
+      if (!done && w.origin === "manual" && !s.condition) s.notifyAt = due ?? undefined;
       db.prepare(
         "UPDATE work_cards SET card_state=?,updated_at=? WHERE work_id=? AND card_state IN ('open','prepared')"
       ).run(done ? "handled" : "superseded", now, r.workId);
@@ -336,7 +347,7 @@ export async function actOnCard(
     if (steps(w).prepareAt === io.now) {
       try {
         await prepareWork(store, io, w);
-      } catch (e) {
+      } catch {
         const latest = currentCard(db, w.work_id);
         if (latest?.card_id === c.card_id && latest.facets_json === JSON.stringify(f)) {
           f.replyDrafts = f.replyDrafts?.filter((d) => d.edited);
@@ -397,78 +408,15 @@ export async function chat(
         )
         .get(domain)
     );
-  const lowerText = r.text.toLowerCase();
+  // A restored archive has no active grants. Its matches must stay local,
+  // even when the host also provides a conversational settings handler.
   const mayConfigure =
     Boolean(configure) &&
-    !focus &&
-    !brief &&
-    !w &&
-    [
-      "设置",
-      "配置",
-      "视野",
-      "权限",
-      "授权",
-      "撤权",
-      "暂停",
-      "恢复",
-      "停掉",
-      "停用",
-      "关闭",
-      "开启",
-      "打开",
-      "加入",
-      "移除",
-      "清除",
-      "日历",
-      "邮箱",
-      "项目",
-      "工作区",
-      "速记",
-      "插件",
-      "对话",
-      "汇总",
-      "提醒",
-      "通知",
-      "频率",
-      "定期",
-      "每天",
-      "每周",
-      "模型",
-      "初筛",
-      "身份",
-      "职责",
-      "规则",
-      "撤销",
-      "loomi",
-      "mcp",
-      "cli",
-      "setting",
-      "config",
-      "scope",
-      "permission",
-      "pause",
-      "resume",
-      "disable",
-      "enable",
-      "remove",
-      "clear",
-      "calendar",
-      "mail",
-      "email",
-      "project",
-      "workspace",
-      "plugin",
-      "digest",
-      "notify",
-      "notification",
-      "schedule",
-      "model",
-      "reader",
-      "role",
-      "rule",
-      "undo",
-    ].some((cue) => lowerText.includes(cue));
+    local.some((h) =>
+      h.sourceIds.some((id) =>
+        db.prepare("SELECT 1 FROM sources_cursor WHERE source_id=? AND collection_state='active'").get(id)
+      )
+    );
   const localRefs = uniqueRefs(
     local.flatMap((h) =>
       h.citations.flatMap((c) =>
@@ -556,7 +504,7 @@ export async function chat(
       "UPDATE originals SET metadata_json=json_set(metadata_json,'$.question',1) WHERE original_id=?"
     ).run(o);
     const item = requireItem(original(db, o, domain));
-    ctx = makeContext(store, io, domain, [item], r.text);
+    ctx = { ...makeContext(store, io, domain, [item], r.text), user: r.text, pending: [] };
     selected = focus
       ? [focus]
       : brief
@@ -624,7 +572,7 @@ export async function chat(
   try {
     if (driver) {
       result = await driver.execute({
-        ctx: { ...ctx, pending: [] },
+        ctx,
         selected,
         links,
         history,
@@ -634,22 +582,17 @@ export async function chat(
       io.signal?.throwIfAborted();
       out = result.outcome;
     } else
-      out = await evaluate(
-        store,
-        io,
-        { ...ctx, pending: [] },
-        {
-          instruction:
-            "这是用户主动对话。O1 是本次本人原话。顶层 answer 必须简明直接答复。询问、引用、假设、试写与问答不能生成工作或记忆。结合链接中简报顺序和 W 编号，逐一执行用户明确安排或新承诺，有歧义先保留。显式纠偏用 correct 和 previousFactId。修改建议或草稿为对应工作指定 prepare now，notify never。不要声称已发送或改写文件。涉及记忆时在顶层列出相关 factRefs 和 citations。" +
-            (standalone ? "\n" + settingsInstruction : ""),
-          body: {
-            text: r.text,
-            links,
-            work: w ? "W" + (ctx.works.findIndex((row) => row.work_id === w.work_id) + 1) : undefined,
-            history: history.map((h) => ({ role: h.role, text: h.content_md.slice(0, 1600) })),
-          },
-        }
-      );
+      out = await evaluate(store, io, ctx, {
+        instruction:
+          "这是用户主动对话。O1 是本次本人原话。顶层 answer 必须简明直接答复。询问、引用、假设、试写与问答不能生成工作或记忆。结合链接中简报顺序和 W 编号，逐一执行用户明确安排或新承诺，有歧义先保留。显式纠偏用 correct 和 previousFactId。修改建议或草稿为对应工作指定 prepare now，notify never。不要声称已发送或改写文件。涉及记忆时在顶层列出相关 factRefs 和 citations。" +
+          (standalone ? "\n" + settingsInstruction : ""),
+        body: {
+          text: r.text,
+          links,
+          work: w ? "W" + (ctx.works.findIndex((row) => row.work_id === w.work_id) + 1) : undefined,
+          history: history.map((h) => ({ role: h.role, text: h.content_md.slice(0, 1600) })),
+        },
+      });
   } catch (err) {
     dropOrphanOwnerOriginal();
     throw err;
@@ -763,7 +706,15 @@ export async function chat(
   for (const workId of changed) {
     const fresh = getWork(db, workId);
     if (!fresh || ["done", "cancelled"].includes(fresh.progress_state)) continue;
-    saveCard(store, fresh, io.now, {}, refsOf(fresh), fresh.progress_note);
+    if (!currentCard(db, workId))
+      saveCard(
+        store,
+        fresh,
+        io.now,
+        { sensitive: steps(fresh).sensitive },
+        refsOf(fresh),
+        fresh.progress_note
+      );
     const c = currentCard(db, workId);
     if (!c) continue;
     db.prepare("UPDATE work_cards SET turn_id=?,card_state='open' WHERE card_id=?").run(id, c.card_id);

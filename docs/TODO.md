@@ -33,12 +33,12 @@
 
 ## Loomi 后台判断与事件触发
 
-- [ ] **VEL-LOOMI-01 · 到点检查会绕过模型的静默决定**。程序只负责唤醒模型和执行必要约束。是否满足业务条件、是否提醒以及提醒内容均由模型决定。复查 [`checkDue`](../packages/context-loom/src/lite/LoomSchedule.ts#L269) 将检查时间转为通知时间的逻辑，以及 [`notify.when` 的写入](../packages/context-loom/src/lite/LoomDecisions.ts#L301)。
+- [x] **VEL-LOOMI-01 · 到点检查会绕过模型的静默决定**。已将[条件复核](../packages/context-loom/src/lite/LoomReview.ts)与[通知投递](../packages/context-loom/src/lite/LoomSchedule.ts)分离，覆盖模型失败续判、未读撤回、已收件、缺页和旧库迁移。见[回归](../scripts/LoomReassessmentRegression.test.ts)。
   - **复现**（`857e3ec`，内存 SQLite、模拟模型，观察会话内主动消息）。模型给出 `notify.when = never` 后，等待报价确认到检查时间、提交报价到截止时间两例均在零次新推理下各发布一条提醒。完成回复已入队但推理失败时仍发布“提交报价已到期”。对照组中新审批推理失败，原件保持 `pending`，未发布消息。
-  - **待核对**。[架构总纲 §1.2](LoomProactiveArchitecture.md#L27) 与 [§3.1 过滤及条件检查](LoomProactiveArchitecture.md#L270)、[§3.2 准备失败时的提醒](LoomProactiveArchitecture.md#L310)、[§6.1 宿主排时示例](LoomProactiveArchitecture.md#L513) 的职责边界需统一。区分已获决定的投递和新业务判断。另查 [营销标记跳过处理](../packages/context-loom/src/lite/LoomLiteDb.ts#L219) 的适用路径，当前未证实桌面采集会设置该标记。
+  - **已核对**。同步更新[架构说明](LoomProactiveArchitecture.md)。既有营销标记在升级时重新进入理解队列。
   - **验收**。复核[到点收件测试](../scripts/LiteAgentRegression.test.ts#L153)中把零推理与条件结论绑定的断言。覆盖上述四例、缺页、恢复后重查与防重。检查时间只能触发复核，模型不可用时保留进度，恢复后依最新证据判断。保留用户已明确指定的定时投递和无变化时零调用的保障。
 
-- [ ] **VEL-LOOMI-02 · 合并唤醒时漏掉已采集的中间版本**。按第 46 题决定，在授权范围内保留尚未交给模型理解的变化过程，当前有效版本与历史证据分开标识。
+- [x] **VEL-LOOMI-02 · 合并唤醒时漏掉已采集的中间版本**。按第 46 题决定，在授权范围内保留尚未交给模型理解的变化过程，当前有效版本与历史证据分开标识。 见[合并与重启用例](../scripts/LoomReassessmentRegression.test.ts)和[事件额度回归](../scripts/LoomEventQuotaRegression.test.ts)。
   - **复现**（`857e3ec`，内存 SQLite、模拟模型）。同一收款资料每分钟入库一个版本，账户依次为 A → B → A。第 5 分钟运行 `runLoom`，三版都在库中，前两版仍为 `pending`，模型只收到最后的 A。[入库时旧版失效](../packages/context-loom/src/lite/LoomLiteDb.ts#L212)，[待处理查询只选有效版本](../packages/context-loom/src/lite/LoomUnderstand.ts#L256)。
   - **验收**。合并唤醒后模型仍能核对三次记录的顺序和内容，明确当前账户为 A。大文件可先给出版本和可核验差异，按需读取。失败后可续查，旧版本不得恢复执行资格。由模型判断记忆价值，按现有权限和保留规则清退。来源只返回变更信号时标明缺失版本，禁止推测中间内容。
 

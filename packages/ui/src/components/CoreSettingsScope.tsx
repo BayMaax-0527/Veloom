@@ -240,7 +240,7 @@ export function sameScope(a: CoreSelection, b: CoreSelection) {
         form.paused,
       ].map((v) => [...(v ?? [])].sort()),
       grants: (form.connectors ?? [])
-        .map((g) => JSON.stringify([grantIdentity(g), g.revision, g.domain]))
+        .map((g) => JSON.stringify([grantIdentity(g), g.revision, g.domain, g.readEffects]))
         .sort(),
       readers: (form.readers ?? [])
         .map((r) => JSON.stringify([r.source, r.provider, r.model, r.thoughtLevel]))

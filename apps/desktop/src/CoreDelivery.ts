@@ -64,6 +64,7 @@ import {
   submitMcpPluginDispatch,
 } from "./CoreDeliveryPlugin.js";
 
+import { mailAddress } from "@veloom/context-loom/lite/ActionAddress";
 import { autoDetectedLocalCliPlugins } from "./CoreConnectors.js";
 import type { SkillInfo } from "@veloom/shared/Types.js";
 
@@ -142,7 +143,7 @@ export async function reviewedFiles(access: DeliveryAccess, m: ActionMaterial): 
   return files;
 }
 
-function remote(accounts: MailAccountConfig[], access: DeliveryAccess, binding: Binding) {
+export function remote(accounts: MailAccountConfig[], access: DeliveryAccess, binding: Binding) {
   const kind = binding.category;
   check(kind === "mail" || kind === "sent", noGrant);
   const matches = accounts.filter(
@@ -340,6 +341,7 @@ export class DesktopDelivery implements LoomDeliveryBridge {
     }
     const account = remote(accounts, access, binding);
     if (m.standaloneMail) {
+      if (m.item.id.startsWith("mandate:")) check(mailAddress(account.email) === m.from, stale);
       return {
         kind: "standalone-mail" as const,
         route: mailRoute(account, binding),
@@ -349,6 +351,40 @@ export class DesktopDelivery implements LoomDeliveryBridge {
       };
     }
     return { kind: "draft" as const, route: mailRoute(account, binding), account, binding, target: m.target };
+  }
+
+  // Main-process only. The writer can reconstruct this exact one-use payload
+  // only while a live mandate and its independently checked evidence are present.
+  protected async dispatchDelegation(
+    m: ActionMaterial,
+    expectedRoute: string,
+    expires: number,
+    beforePermit?: () => Promise<void>
+  ) {
+    const signal = this.epoch.signal;
+    check(
+      !this.suspended &&
+        !this.closed &&
+        ((m.kind === "draft" && m.standaloneMail) || (m.kind === "patch" && (m.patch || m.officePlan))),
+      noGrant
+    );
+    const target = await this.route(m, signal);
+    check(
+      (target.kind === "standalone-mail" || target.kind === "patch") &&
+        target.route === expectedRoute &&
+        !signal.aborted,
+      stale
+    );
+    const now = this.now();
+    const receipt = await this.receipt({
+      op: "authorize",
+      item: m.item,
+      seal: m.seal,
+      route: expectedRoute,
+      window: { notBefore: iso(now), expiresAt: iso(Math.min(now + 60000, expires)) },
+    });
+    if (signal.aborted) return this.receipt({ op: "revoke", ticket: receipt.ticket });
+    return this.execute(receipt, beforePermit);
   }
 
   private async preview(item: DeliverySelection, signal: AbortSignal) {
@@ -578,7 +614,7 @@ export class DesktopDelivery implements LoomDeliveryBridge {
     return receipt;
   }
 
-  private execute(receipt: DeliveryReceipt) {
+  private execute(receipt: DeliveryReceipt, beforePermit?: () => Promise<void>) {
     const { ticket, expiresAt } = receipt;
     const existing = this.active.get(ticket);
     if (existing) return existing.result;
@@ -586,7 +622,7 @@ export class DesktopDelivery implements LoomDeliveryBridge {
     const timeout = AbortSignal.timeout(Math.max(1, Math.min(60000, date(expiresAt) - this.now())));
     const signal = AbortSignal.any([this.epoch.signal, cancel.signal, timeout]);
     check(!this.suspended && !this.closed, noGrant);
-    const result = this.attempt(ticket, signal).finally(() => {
+    const result = this.attempt(ticket, signal, beforePermit).finally(() => {
       this.active.delete(ticket);
       this.notify();
     });
@@ -594,7 +630,11 @@ export class DesktopDelivery implements LoomDeliveryBridge {
     return result;
   }
 
-  private async attempt(ticket: string, signal: AbortSignal): Promise<DeliveryReceipt> {
+  private async attempt(
+    ticket: string,
+    signal: AbortSignal,
+    beforePermit?: () => Promise<void>
+  ): Promise<DeliveryReceipt> {
     const prepared = await this.call({ op: "prepare", ticket });
     if (prepared.receipt) return prepared.receipt;
     const m: ActionMaterial = requireItem(prepared.material);
@@ -627,6 +667,8 @@ export class DesktopDelivery implements LoomDeliveryBridge {
           ),
         stale
       );
+      signal.throwIfAborted();
+      if (beforePermit) await beforePermit();
       signal.throwIfAborted();
       const grant = await this.call({ op: "permit", ticket, seal, route, nonce });
       check(grant.nonce === nonce && !submitted, noGrant);
@@ -751,12 +793,15 @@ export class DesktopDelivery implements LoomDeliveryBridge {
       .catch(() => this.notify());
   }
 
-  async invalidate() {
+  protected resetApprovals() {
     this.clock++;
     clearTimeout(this.timer);
     this.epoch.abort();
     this.epoch = new AbortController();
     this.reviews.clear();
+  }
+  async invalidate() {
+    this.resetApprovals();
     await this.call({ op: "invalidate" });
   }
 

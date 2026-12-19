@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import { basename } from "node:path";
 import type { PluginManifest, SkillInfo } from "@veloom/shared/Types.js";
 import { hash, type ModelResponse, type Request } from "../../../packages/context-loom/src/core/Contracts.js";
+import type { ConnectorReadEffect } from "@veloom/shared/ConnectorReadTypes.js";
 import type { ConnectorHost } from "./CoreConnectorSession.js";
 
 function includesAnyTerm(text: string, terms: readonly string[]): boolean {
@@ -205,8 +206,15 @@ const UNSAFE_FLAGS = new Set([
  * Deterministic read-only argv guard for Skill-guided autonomous CLI collection.
  * Rejects empty args, shell metacharacters, `=` flag bypasses, raw HTTP methods, and any mutating verb/subcommand.
  */
-export function isSafeReadOnlyCliArgv(argv: readonly string[], expectedCommandName?: string): boolean {
+export function isSafeReadOnlyCliArgv(
+  argv: readonly string[],
+  expectedCommandName?: string,
+  authorized: readonly (readonly string[])[] = []
+): boolean {
   if (!Array.isArray(argv) || argv.length === 0 || argv.length > MAX_ARGC) return false;
+  // Command names, installed skill text and previous success cannot grant access.
+  if (!authorized.some((args) => args.length === argv.length && args.every((arg, i) => argv[i] === arg)))
+    return false;
   const normalizedCmd = expectedCommandName ? basename(expectedCommandName).toLowerCase() : "";
   for (let i = 0; i < argv.length; i += 1) {
     const raw = argv[i];
@@ -485,10 +493,28 @@ export function skillGuidesFingerprint(guides: readonly SkillGuideEntry[]): stri
   );
 }
 
+export interface AutonomousRead {
+  label: string;
+  argvTemplate: string[];
+  effects?: ConnectorReadEffect[];
+}
+
+export function authorizedRead(
+  reads: readonly AutonomousRead[],
+  command: string,
+  args: string[],
+  from: string,
+  until: string
+) {
+  return reads.find((read) =>
+    isSafeReadOnlyCliArgv(args, command, [materializeArgv(read.argvTemplate, from, until)])
+  );
+}
+
 export interface AutonomousPlanCacheEntry {
   fingerprint: string;
   expiresAt: number;
-  commands: Array<{ argvTemplate: string[]; purpose: string }>;
+  commands: Array<{ argvTemplate: string[]; purpose: string; effects: ConnectorReadEffect[] }>;
 }
 
 const VALUE_FLAGS = new Set([
@@ -522,11 +548,6 @@ const VALUE_FLAGS = new Set([
 ]);
 
 const META_INSPECTION_SUBCOMMANDS = new Set(["help", "schema", "version", "man"]);
-const START_TIME_FLAGS = new Set(["--from", "--start", "--since", "--start-time"]);
-const END_TIME_FLAGS = new Set(["--to", "--end", "--until", "--end-time"]);
-const ISO_TS_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?$/i;
-const DATE_ONLY_RE = /^\d{4}-\d{2}-\d{2}$/;
-
 export function stableCommandCategory(argv: readonly string[], profileFlag?: string): string {
   const tokens: string[] = [];
   const pFlag = profileFlag?.toLowerCase();
@@ -553,51 +574,6 @@ export function isMetaInspectionCommand(argv: readonly string[], profileFlag?: s
   if (argv.some((a) => /^(?:--help|-h|--version)$/i.test(a))) return true;
   const first = stableCommandCategory(argv, profileFlag).split(":")[0];
   return Boolean(first && META_INSPECTION_SUBCOMMANDS.has(first));
-}
-
-export function templateizeArgv(argv: readonly string[], from: string, until: string): string[] {
-  const fromDate = from.slice(0, 10);
-  const untilDate = until.slice(0, 10);
-  const out: string[] = [];
-  let pendingRole: "from" | "until" | null = null;
-  for (const arg of argv) {
-    const lower = arg.toLowerCase();
-    const eqIdx = arg.indexOf("=");
-    if (eqIdx > 0) {
-      const flag = lower.slice(0, eqIdx);
-      const val = arg.slice(eqIdx + 1);
-      if (START_TIME_FLAGS.has(flag) && (ISO_TS_RE.test(val) || DATE_ONLY_RE.test(val))) {
-        out.push(`${arg.slice(0, eqIdx + 1)}${DATE_ONLY_RE.test(val) ? "{{fromDate}}" : "{{fromIso}}"}`);
-        pendingRole = null;
-        continue;
-      }
-      if (END_TIME_FLAGS.has(flag) && (ISO_TS_RE.test(val) || DATE_ONLY_RE.test(val))) {
-        out.push(`${arg.slice(0, eqIdx + 1)}${DATE_ONLY_RE.test(val) ? "{{untilDate}}" : "{{untilIso}}"}`);
-        pendingRole = null;
-        continue;
-      }
-    }
-    if (pendingRole && (ISO_TS_RE.test(arg) || DATE_ONLY_RE.test(arg))) {
-      out.push(
-        pendingRole === "from"
-          ? DATE_ONLY_RE.test(arg)
-            ? "{{fromDate}}"
-            : "{{fromIso}}"
-          : DATE_ONLY_RE.test(arg)
-            ? "{{untilDate}}"
-            : "{{untilIso}}"
-      );
-      pendingRole = null;
-      continue;
-    }
-    pendingRole = START_TIME_FLAGS.has(lower) ? "from" : END_TIME_FLAGS.has(lower) ? "until" : null;
-    if (arg === from) out.push("{{fromIso}}");
-    else if (arg === until) out.push("{{untilIso}}");
-    else if (arg === fromDate) out.push("{{fromDate}}");
-    else if (arg === untilDate) out.push("{{untilDate}}");
-    else out.push(arg);
-  }
-  return out;
 }
 
 export function materializeArgv(argvTemplate: readonly string[], from: string, until: string): string[] {

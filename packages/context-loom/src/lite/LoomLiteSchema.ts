@@ -40,9 +40,13 @@ CREATE TABLE IF NOT EXISTS originals (
 CREATE INDEX IF NOT EXISTS idx_originals_buffer ON originals(ingest_status, domain, fast_wake DESC, observed_at ASC)
   WHERE ingest_status = 'pending' AND active = 1;
 CREATE INDEX IF NOT EXISTS idx_originals_source ON originals(source_id, external_object, active);
+CREATE INDEX IF NOT EXISTS idx_originals_occurrence ON originals(source_id, external_object, version_stamp, occurred_at);
 CREATE INDEX IF NOT EXISTS idx_originals_thread ON originals(thread_key, occurred_at DESC);
 CREATE INDEX IF NOT EXISTS idx_originals_voice ON originals(origin_class, recipient_scope, occurred_at DESC);
 CREATE INDEX IF NOT EXISTS idx_originals_domain_time ON originals(domain, active, occurred_at DESC);
+
+CREATE INDEX IF NOT EXISTS idx_originals_research ON originals(json_extract(metadata_json,'$.publicInvestigation.at')) WHERE json_extract(metadata_json,'$.publicInvestigation.at') IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_originals_unread_versions ON originals(domain,observed_at) WHERE ingest_status='pending';
 
 CREATE VIRTUAL TABLE IF NOT EXISTS originals_fts USING fts5(
   title,
@@ -86,12 +90,15 @@ CREATE TABLE IF NOT EXISTS narrative_facts (
   citations_json    TEXT NOT NULL DEFAULT '[]',
   created_at        INTEGER NOT NULL,
   recorded_until    INTEGER,
+  review_at         INTEGER,
+  review_json       TEXT,
   CHECK (invalid_at IS NULL OR valid_from < invalid_at),
   CHECK (recorded_until IS NULL OR created_at <= recorded_until)
 );
 
 CREATE INDEX IF NOT EXISTS idx_facts_active_kind ON narrative_facts(domain, invalid_at, fact_kind, topic_key);
 CREATE INDEX IF NOT EXISTS idx_facts_supersession ON narrative_facts(domain, supersession_key, invalid_at);
+CREATE INDEX IF NOT EXISTS idx_facts_history ON narrative_facts(domain, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_facts_scope ON narrative_facts(fact_kind, scope_target, invalid_at);
 
 CREATE VIRTUAL TABLE IF NOT EXISTS facts_fts USING fts5(
@@ -162,7 +169,8 @@ CREATE TABLE IF NOT EXISTS agent_turns (
   citations_json    TEXT NOT NULL DEFAULT '[]',
   unread            INTEGER NOT NULL DEFAULT 0,
   desktop_at        INTEGER,
-  created_at        INTEGER NOT NULL
+  created_at        INTEGER NOT NULL,
+  execution_json    TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_agent_turns_time ON agent_turns(created_at DESC);
@@ -187,6 +195,7 @@ CREATE TABLE IF NOT EXISTS work_cards (
   CHECK ((work_id IS NULL AND work_revision IS NULL) OR (work_id IS NOT NULL AND work_revision IS NOT NULL AND work_revision > 0))
 );
 
+CREATE INDEX IF NOT EXISTS idx_cards_work ON work_cards(work_id);
 CREATE INDEX IF NOT EXISTS idx_cards_turn ON work_cards(turn_id);
 CREATE INDEX IF NOT EXISTS idx_cards_open ON work_cards(card_state, updated_at DESC);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_cards_one_current ON work_cards(work_id)

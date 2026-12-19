@@ -1,3 +1,5 @@
+import { activeGrants, revokeGrant } from "./LiteGrants.js";
+import { collectWatched, watchTargets } from "./LiteWatch.js";
 import { LoomiRuns } from "./LoomiRuns.js";
 import { foregroundModel, foregroundModels, executeLoomi } from "./LoomiExecution.js";
 import { handleProduct } from "./LoomiFiles.js";
@@ -14,9 +16,14 @@ import {
   parseCommand,
   updateWork,
 } from "@veloom/context-loom/lite/LoomConversation";
-import { dueWork, nextWake, publishDigest, reserveBanner } from "@veloom/context-loom/lite/LoomSchedule";
+import {
+  nextWake,
+  publishDigest,
+  reserveBanner,
+  publishAlarms,
+} from "@veloom/context-loom/lite/LoomSchedule";
 import { viewLoom, visibleWork } from "@veloom/context-loom/lite/LoomView";
-import { getWork, steps, saveSteps, refsOf, permitted, type Work } from "@veloom/context-loom/lite/LoomWork";
+import { getWork, steps, saveSteps, permitted, type Work } from "@veloom/context-loom/lite/LoomWork";
 import { base, command, type TaskOperation } from "@veloom/context-loom/core/TaskContract";
 import {
   check,
@@ -26,7 +33,11 @@ import {
   requireItem,
   type ModelResponse,
 } from "@veloom/context-loom/core/Contracts";
-import { getLoomiDisplayName } from "@veloom/shared";
+import { nextResearchCheck } from "@veloom/context-loom/lite/LoomResearch";
+import { createPublicResearch } from "./LiteResearch.js";
+import { handleTemporaryScope, nextTemporaryWake, runTemporaryScopes } from "./LiteTemporaryScope.js";
+import { purgeLegacyTemporaryBuffers, releaseTemporaryBuffers } from "./LiteTemporaryBuffer.js";
+import { notifyLoomReply } from "./LoomNotification.js";
 import type { CoreProgress, CoreState, RunTrigger } from "@veloom/shared/LoomCoreTypes.js";
 import type { LiteRequest } from "@veloom/shared/LoomLite.js";
 import type { LoomActionItem } from "@veloom/shared/LoomTypes.js";
@@ -34,7 +45,7 @@ import { parseSnapshot, type CoreBackup, type Personal } from "@veloom/context-l
 import type { CoreWorkerClient } from "./CoreWorkerClient.js";
 import { isWithinQuietHours } from "./BackupDiagnostics.js";
 import type { MainRuntime } from "./MainRuntime.js";
-import { showDesktopNotification } from "./MainRuntime.js";
+
 import { sendTypedRendererEvent } from "./SecureIpcPush.js";
 import { ReadSession, type Access } from "./CoreAccess.js";
 import { selectedReader } from "./CoreRoutes.js";
@@ -42,7 +53,7 @@ import { coreRoute } from "./CoreProvider.js";
 import {
   collectLiteSources,
   importLiteClear,
-  lookupLiteOriginals,
+  lookupRequestedOriginals,
   readingsLite,
   syncLiteSources,
 } from "./LiteSources.js";
@@ -71,6 +82,7 @@ function action(w: Work): LoomActionItem {
 }
 export class LiteAssistant {
   readonly store: LoomLiteDb;
+  delivery?: import("./ActionDelivery.js").ActionDelivery;
   private readonly runs: LoomiRuns;
   private models: ReturnType<typeof foregroundModels> = [];
   state(popup = false) {
@@ -89,7 +101,6 @@ export class LiteAssistant {
   private readonly settings: LoomiSettings;
   progress?: CoreProgress;
   private readonly foreground = new Set<ReadSession>();
-  private retryAfter = 0;
   private lastPrune = 0;
   constructor(
     private readonly rt: MainRuntime,
@@ -98,6 +109,7 @@ export class LiteAssistant {
   ) {
     this.settings = new LoomiSettings(rt);
     this.store = new LoomLiteDb(join(rt.dataDir, "loom-core", "loom-lite.sqlite"));
+    purgeLegacyTemporaryBuffers(this.store);
     this.runs = new LoomiRuns(rt, this.store, () => this.notify("execution"));
   }
   async open(worker: CoreWorkerClient) {
@@ -160,6 +172,7 @@ export class LiteAssistant {
   }
   close() {
     this.cancel();
+    releaseTemporaryBuffers(this.store);
     this.store.close();
   }
   glossaryTerms(limit = 36): string[] {
@@ -270,12 +283,18 @@ export class LiteAssistant {
       signal,
       quiet: isWithinQuietHours(this.rt.cachedPreferences.quietHours),
       digestTime: sel.automation?.digestTime,
+      allowQuietOverride: sel.automation?.allowQuietOverride === true,
+      quietEnd: this.rt.cachedPreferences.quietHours?.end,
+      publicResearch: createPublicResearch(session),
+      authRevision: access.auth.revision,
+      crossDomain: sel.automation?.crossDomain === true,
       readerSources: new Set(access.routes.approved.keys()),
       hasLightModel: Boolean(access.routes.primary.light),
       onChange: () => this.notify("progress"),
-      readFile: (id) => readLiteFile(access, this.store.db, id),
+      remainingCalls: () => session.remainingCalls,
+      readFile: (id, offset) => readLiteFile(access, this.store.db, id, offset),
       verifyPlan: (p) => verifyLitePlan(access, this.store.db, p),
-      lookup: (ids) => lookupLiteOriginals(this.store, session, ids),
+      lookup: (ids) => lookupRequestedOriginals(this.store, session, ids),
       infer: async (request) => {
         const route =
           request.stage === "S1"
@@ -336,13 +355,21 @@ export class LiteAssistant {
   }
   async command(raw: LiteRequest, popup = false) {
     const r = parseCommand(raw);
+    if (r.op === "revokeGrant") revokeGrant(this.store, this.delivery?.delegations, r, popup);
     if (r.op === "stop") this.runs.cancel(r.requestId, popup);
     const access = await this.access();
     const { store } = this;
     syncLiteSources(store, access);
     this.models = foregroundModels(access);
-    const view = (limit?: number) => ({ ...viewLoom(store.db, access.enabled, limit), ...this.state(popup) });
-    if (r.op === "view" || r.op === "stop") return view(r.op === "view" ? r.limit : undefined);
+    const view = (limit?: number) => ({
+      ...viewLoom(store.db, access.enabled, limit),
+      ...(access.enabled && !popup
+        ? { grants: activeGrants(store, access.auth, this.delivery?.delegations) }
+        : {}),
+      ...this.state(popup),
+    });
+    if (r.op === "view" || r.op === "stop" || r.op === "revokeGrant")
+      return view(r.op === "view" ? r.limit : undefined);
     if (r.op === "previewProduct") {
       check(access.enabled && !popup, "请在主窗口打开成果");
       const preview = await handleProduct(this.rt, store, r, access);
@@ -393,10 +420,45 @@ export class LiteAssistant {
           if (r.op === "chat") {
             let changed = false;
             const model = foregroundModel(this.rt, r, access);
-            const configure: import("@veloom/context-loom/lite/LoomSettings").ConfigureLoomi = (action) => {
-              changed = action.op !== "inspect" && !popup;
-              return this.settings.handle(action, access.options, r.domain ?? "work", r.text, popup);
-            };
+            const configure =
+              (
+                signal: AbortSignal | undefined,
+                userId?: string
+              ): import("@veloom/context-loom/lite/LoomSettings").ConfigureLoomi =>
+              async (action) => {
+                signal?.throwIfAborted();
+                if (action.op === "temporary" || action.op === "delegation") {
+                  const current = await this.access();
+                  signal?.throwIfAborted();
+                  check(
+                    current.enabled && current.auth.revision === access.auth.revision,
+                    "授权已更新，请重新核对范围"
+                  );
+                  if (action.op === "temporary")
+                    return handleTemporaryScope(
+                      store,
+                      current,
+                      r.domain ?? "work",
+                      r.text,
+                      action,
+                      popup,
+                      this.rt.db,
+                      signal,
+                      this.rt,
+                      this.access
+                    );
+                  return requireItem(this.delivery).delegations.configure(
+                    action,
+                    r.domain ?? "work",
+                    r.text,
+                    popup,
+                    signal,
+                    requireItem(userId, "请在 Loomi 对话中明确委托")
+                  );
+                }
+                changed = action.op !== "inspect" && !popup;
+                return this.settings.handle(action, access.options, r.domain ?? "work", r.text, popup);
+              };
             if (!model && r.attachments?.length) throw new Error("请选择可用的对话模型，附件尚未发送");
             const replyId = model
               ? await this.runs.run(r, popup, async (run) => {
@@ -405,7 +467,7 @@ export class LiteAssistant {
                     now: Date.now(),
                     signal: AbortSignal.any([session.controller.signal, run.signal]),
                   };
-                  return chat(store, live, r, false, configure, {
+                  return chat(store, live, r, false, configure(live.signal, run.userId), {
                     userId: run.userId,
                     replyId: run.replyId,
                     finish: run.finish,
@@ -414,7 +476,7 @@ export class LiteAssistant {
                       executeLoomi(this.rt, store, live, r, run, input, access, this.access, model, popup),
                   });
                 })
-              : await chat(store, io, r, true, configure);
+              : await chat(store, io, r, true, configure(io.signal));
             if (changed) syncLiteSources(store, await this.access());
             return { ...view(), replyId };
           } else await actOnCard(store, r, io);
@@ -438,19 +500,45 @@ export class LiteAssistant {
       this.foreground.delete(session);
     }
   }
-  private banner(created: number, digest = false) {
-    if (this.rt.isQuitting || isWithinQuietHours(this.rt.cachedPreferences.quietHours)) return;
-    const release = reserveBanner(this.store, created, Date.now());
-    if (!release) return;
-    const count = this.store.db
-      .prepare("SELECT count(*) n FROM agent_turns WHERE role='assistant_proactive' AND created_at=?")
-      .get(created)?.n;
-    showDesktopNotification(
-      getLoomiDisplayName(this.rt.cachedPreferences.loomiAppearance),
-      (digest ? "今日汇总" : "有新进展") + " · " + count + " 条汇报，点击查看",
-      this.rt.openBrief,
-      release
-    );
+  private banner(
+    created: number,
+    settings: NonNullable<Access["auth"]["selection"]["automation"]>,
+    urgent = false,
+    override = false,
+    turnIds?: string[]
+  ) {
+    if (this.rt.isQuitting || !settings.notifications) return;
+    const release = reserveBanner(this.store, created, Date.now(), urgent, turnIds);
+    if (release)
+      notifyLoomReply(
+        this.rt,
+        settings,
+        release,
+        override,
+        turnIds?.length ??
+          Number(
+            this.store.db
+              .prepare("SELECT count(*) n FROM agent_turns WHERE role='assistant_proactive' AND created_at=?")
+              .get(created)?.n
+          )
+      );
+  }
+  alarms(access: Access) {
+    const settings = access.auth.selection.automation;
+    if (
+      !access.enabled ||
+      !settings ||
+      this.rt.isQuitting ||
+      isWithinQuietHours(this.rt.cachedPreferences.quietHours)
+    )
+      return;
+    syncLiteSources(this.store, access);
+    const now = Date.now();
+    const ids: string[] = [];
+    if (publishAlarms(this.store, now, ids)) {
+      this.notify("digest");
+      if (settings.notifications) this.banner(now, settings, false, false, ids);
+    }
   }
   digest(access: Access, at: number) {
     const settings = access.auth.selection.automation;
@@ -463,36 +551,34 @@ export class LiteAssistant {
       return false;
     syncLiteSources(this.store, access);
     const now = Date.now();
-    if (publishDigest(this.store, at, now, settings.digestTime)) {
+    const ids: string[] = [];
+    if (publishDigest(this.store, at, now, settings.digestTime, ids)) {
       this.notify("digest");
-      if (settings.notifications) this.banner(now, true);
+      if (settings.notifications) this.banner(now, settings, false, false, ids);
     }
     return true;
   }
+  directDue(now: number): boolean {
+    return (
+      nextTemporaryWake(this.store.db) <= now ||
+      nextResearchCheck(this.store, now) <= now ||
+      !!this.delivery?.delegations.due(now)
+    );
+  }
   due(digestTime?: string) {
     const now = Date.now();
-    if (nextWake(this.store.db, digestTime) > now) return;
-    const due = dueWork(this.store.db, now, digestTime);
-    if (this.retryAfter > now && !due.length) return;
-    const targets = new Set<string>();
-    const find = this.store.db.prepare("SELECT source_id FROM originals WHERE original_id=?");
-    for (const w of due) {
-      const s = steps(w);
-      if (!s.condition || (s.checkAt ?? Infinity) > now) continue;
-      for (const r of refsOf(w)) {
-        const src = find.get(r.originalId)?.source_id;
-        if (src) targets.add(String(src));
-      }
-    }
-    this.retryAfter = now + 60000;
-    return [...targets];
+    const direct = this.directDue(now);
+    if (!direct && nextWake(this.store.db, digestTime, true) > now) return;
+    // Failures defer individual originals or checks in their durable records.
+    return [...watchTargets(this.store, now, digestTime).keys()];
   }
   async run(
     session: ReadSession,
     trigger: RunTrigger,
     worker: CoreWorkerClient,
     focus?: string[],
-    clock = false
+    clock = false,
+    targets = focus
   ) {
     const { access } = session;
     const progress: CoreProgress = {
@@ -507,13 +593,27 @@ export class LiteAssistant {
     };
     this.progress = progress;
     sendTypedRendererEvent(this.rt.mainWindow, "veloom:core:progress", progress);
-    const { cursor, priority } = await worker.call("priorities");
+    const { cursor, priority, eventQuota, sourceEvents, retryEvents, charge } = await worker.call(
+      "priorities",
+      {
+        runId: session.token,
+        revision: access.auth.revision,
+        trigger,
+        targets,
+        clock,
+      }
+    );
+    const confirmed = new Set<string>();
     try {
+      session.controller.signal.throwIfAborted();
       syncLiteSources(this.store, access);
       const result =
         clock && !focus?.length
           ? { added: 0, sources: [], calls: [], gaps: [] }
-          : await collectLiteSources(this.store, session, focus, priority);
+          : clock && focus
+            ? await collectWatched(this.store, session, focus, priority)
+            : await collectLiteSources(this.store, session, focus, priority);
+      const watch = "watch" in result ? (result.watch as LiteIO["watch"]) : undefined;
       progress.issues.push(...result.gaps);
       progress.calls.push(...result.calls);
       const coverage = readingsLite(this.store, access);
@@ -527,32 +627,66 @@ export class LiteAssistant {
           pages: 1,
         }));
       const io = this.io(session, progress);
-      const response = await runLoom(this.store, {
+      const batched = !clock && ["chat", "event", "capture"].includes(trigger);
+      const working: LiteIO = {
         ...io,
-        gaps: (domain) =>
-          coverage
-            .filter((c) =>
-              access.auth.bindings.some((b) => b.source === c.source && b.domain === domain && !b.localOnly)
-            )
-            .flatMap((c) => c.gaps.map((note) => c.label + " · " + note))
-            .slice(0, 24),
-        checkedSources: progress.sources.filter((s) => s.status === "complete").map((s) => s.source),
+        eventQuota: eventQuota
+          ? {
+              ...eventQuota,
+              remaining: Math.max(0, eventQuota.remaining - Number(batched && charge !== false)),
+            }
+          : undefined,
+        sourceEvents: clock
+          ? retryEvents
+          : sourceEvents?.filter((e) => !targets || targets.includes(e.source)),
+        onReviewed: (source) => confirmed.add(source),
+        localAlarmClock: true,
+        watch,
+        gaps: (domain, source) =>
+          [
+            ...(watch?.gaps.filter((g) => g.domain === domain).map((g) => g.note) ?? []),
+            ...coverage
+              .filter((c) => !source || c.source === source)
+              .filter((c) =>
+                access.auth.bindings.some((b) => b.source === c.source && b.domain === domain && !b.localOnly)
+              )
+              .flatMap((c) => c.gaps.map((note) => c.label + " · " + note)),
+          ].slice(0, 24),
+        checkedSources: [
+          ...(watch?.checked ?? []),
+          ...progress.sources.filter((s) => s.status === "complete").map((s) => s.source),
+        ],
         focus: clock ? undefined : focus,
         clock,
-        batched: !clock && ["chat", "event", "capture"].includes(trigger),
+        batched,
         review: trigger === "periodic" || trigger === "manual",
-      });
-      progress.issues.push(...response.issues);
-      if (response.issues.length) this.retryAfter = Date.now() + 1800000;
+      };
+      const temporary = await runTemporaryScopes(
+        this.store,
+        access,
+        working,
+        this.rt.db,
+        this.rt,
+        this.access
+      );
+      const response = await runLoom(this.store, working);
+      response.published += temporary.published;
+      progress.issues.push(...temporary.issues, ...response.issues);
+      if (this.delivery)
+        progress.issues.push(
+          ...(await this.delivery.delegations.run(this.store, working, () => {
+            response.published++;
+          }))
+        );
       if (
         response.published &&
         !io.digestTime &&
-        !io.quiet &&
+        (!io.quiet || response.quietOverride) &&
         access.auth.selection.automation?.notifications &&
         trigger !== "manual" &&
         trigger !== "retry"
       ) {
-        this.banner(io.now);
+        this.banner(io.now, access.auth.selection.automation, response.urgent, response.quietOverride);
       }
       if (Date.now() - this.lastPrune >= 86400000) {
         this.store.prune();
@@ -564,7 +698,8 @@ export class LiteAssistant {
       if (progress.status === "failed") progress.issues.push(e instanceof Error ? e.message : "更新未完成");
     } finally {
       progress.finishedAt = iso(Date.now());
-      if (!clock && !session.controller.signal.aborted) await worker.call("settled", progress, cursor);
+      if (session.controller.signal.aborted) progress.status = "cancelled";
+      await worker.call("settled", progress, cursor, { confirmed: [...confirmed], clock });
       sendTypedRendererEvent(this.rt.mainWindow, "veloom:core:progress", progress);
     }
     return progress;

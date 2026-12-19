@@ -3,6 +3,9 @@ import { registerHooks } from "node:module";
 import test, { type TestContext } from "node:test";
 import type { Access } from "../apps/desktop/src/CoreAccess.js";
 import type { MainRuntime } from "../apps/desktop/src/MainRuntime.js";
+import { LoomLiteDb } from "@veloom/context-loom/lite/LoomLiteDb";
+import { createManual } from "@veloom/context-loom/lite/LoomConversation";
+import { nextAlarm, publishAlarms } from "@veloom/context-loom/lite/LoomSchedule";
 import { Pipeline } from "../packages/context-loom/src/core/Pipeline.js";
 import { controlPulse, type PulseCommand } from "../packages/context-loom/src/core/Pulse.js";
 import type { Binding } from "../packages/context-loom/src/core/Contracts.js";
@@ -224,5 +227,133 @@ for (const mode of ["disabled", "stop", "close", "events-off"] as const) {
     } finally {
       await h.continuity.close();
     }
+  });
+}
+
+test("quiet hours keep the real background queue running and manual pause still wins", async (t) => {
+  const h = await setup(t);
+  try {
+    const rt = h.continuity["rt"];
+    t.mock.method(Date, "now", () => h.journal.now());
+    const hour = new Date().getHours();
+    rt.cachedPreferences.quietHours = { enabled: true, start: hour + ":00", end: ((hour + 1) % 24) + ":00" };
+    await h.record();
+    h.advance(minute);
+    await h.tick();
+    assert.equal(h.runs.length, 1);
+    assert.equal(h.view().status.eventQuota?.remaining, 23);
+    await h.continuity.control("pause");
+    h.advance(6 * minute);
+    await h.tick();
+    assert.equal(h.runs.length, 1);
+    assert.equal(h.continuity.status.running, false);
+  } finally {
+    await h.continuity.close();
+  }
+});
+
+test("an explicitly authorized, temporary-only clock can run during quiet hours, then pause or expire", async (t) => {
+  const h = await setup(t);
+  const port = h.continuity["port"];
+  const rt = h.continuity["rt"];
+  const hour = new Date().getHours();
+  rt.cachedPreferences.quietHours = { enabled: true, start: hour + ":00", end: ((hour + 1) % 24) + ":00" };
+  const auth = h.db.auth;
+  const selection = {
+    ...auth.selection,
+    automation: {
+      ...auth.selection.automation!,
+      events: false,
+      digestTime: "09:00",
+    },
+  };
+  h.journal.configure({ ...auth, selection, bindings: [] }, auth.revision);
+  let checks = 0,
+    active = true;
+  port.temporaryWake = () => (active ? 0 : Infinity);
+  port.due = async () => {
+    checks++;
+    return true;
+  };
+  port.digest = () => assert.fail("quiet digest was delivered");
+  try {
+    await h.sync();
+    await h.tick();
+    assert.equal(checks, 1);
+    assert.equal(h.view().status.running, false);
+    await h.continuity.control("pause");
+    await h.tick();
+    assert.equal(checks, 1);
+    await h.continuity.control("resume");
+    await h.tick();
+    assert.equal(checks, 2);
+    active = false;
+    await h.tick();
+    assert.equal(checks, 2);
+    assert.equal(h.continuity.status.running, false);
+    assert.equal(h.runs.length, 0);
+  } finally {
+    await h.continuity.close();
+  }
+});
+
+for (const mode of ["unavailable", "budget", "busy", "paused", "stopped", "engine-change"] as const) {
+  test("local alarm timer checks the live pause independently of inference: " + mode, async (t) => {
+    const h = await setup(t);
+    const store = new LoomLiteDb(":memory:");
+    t.after(async () => {
+      await h.continuity.close();
+      store.close();
+    });
+    t.mock.method(Date, "now", () => h.journal.now());
+    const port = h.continuity["port"];
+    const access = port.access;
+    if (mode === "unavailable")
+      port.access = async () => {
+        const a = await access();
+        return { ...a, options: { ...a.options, unavailable: "模型不可用" } };
+      };
+    if (mode === "budget") h.budget(2);
+    if (mode === "busy") port.busy = () => true;
+    if (mode === "engine-change") {
+      const auth = h.db.auth;
+      h.journal.configure({ ...auth, automaticEngine: "replaced", bindings: [] }, auth.revision);
+    }
+    let deliveries = 0;
+    port.alarmWake = () => nextAlarm(store.db);
+    port.alarms = () => {
+      deliveries += publishAlarms(store, Date.now());
+    };
+    port.due = async () => assert.fail("an alarm cannot require model scheduling");
+    const start = Date.now();
+    createManual(
+      store,
+      { op: "create", requestId: "alarm", title: "本人定时", dueAt: start + minute },
+      start
+    );
+    await h.sync();
+    if (mode === "paused") await h.continuity.control("pause");
+    if (mode === "stopped") await h.continuity.control("stop");
+    if (mode === "budget" || mode === "unavailable") {
+      await h.tick();
+      assert.ok(h.continuity.status.pausedUntil);
+      assert.equal(h.continuity.status.userPaused, undefined);
+    }
+    assert.equal(deliveries, 0);
+    h.advance(minute);
+    t.mock.timers.tick(minute);
+    await h.continuity["ringing"];
+    await h.continuity["ticking"];
+    if (mode === "paused") {
+      assert.equal(deliveries, 0);
+      assert.equal(nextAlarm(store.db), Date.now());
+      await h.continuity.control("resume");
+      t.mock.timers.tick(1);
+      await h.continuity["ringing"];
+    }
+    assert.equal(deliveries, Number(mode !== "stopped"));
+    assert.equal(nextAlarm(store.db), mode === "stopped" ? Date.now() : Infinity);
+    assert.equal(store.db.prepare("SELECT count(*) n FROM agent_turns WHERE unread=1").get()?.n, deliveries);
+    assert.equal(h.runs.length, 0);
   });
 }

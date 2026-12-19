@@ -316,13 +316,23 @@ test("Stage 3A: Anthropic, Gemini, OpenAI-compatible and ready ACP CLI engines w
 
 test("Stage 3A: Skill-aware autonomous sensor blocks mutating CLI args, executes safe read-only skill plan and discovers identity", async (t) => {
   // Deterministic read-only guard tests
-  assert.equal(isSafeReadOnlyCliArgv(["contact", "+me", "-f", "json"], "dws"), true);
-  assert.equal(isSafeReadOnlyCliArgv(["todo", "task", "list", "--format", "json"], "dws"), true);
-  assert.equal(isSafeReadOnlyCliArgv(["todo", "task", "create", "--title", "hi"], "dws"), false);
-  assert.equal(isSafeReadOnlyCliArgv(["chat", "send", "--text", "hello"], "dws"), false);
-  assert.equal(isSafeReadOnlyCliArgv(["todo", "task", "+delete", "--id", "1"], "dws"), false);
-  assert.equal(isSafeReadOnlyCliArgv(["contact", "+me; rm -rf /"], "dws"), false);
-  assert.equal(isSafeReadOnlyCliArgv(["-c", "echo pwned"], "dws"), false);
+  const authorized = [
+    ["contact", "+me", "-f", "json"],
+    ["todo", "task", "list", "--format", "json"],
+    ["todo", "list", "-f", "json"],
+  ];
+  assert.equal(isSafeReadOnlyCliArgv(["contact", "+me", "-f", "json"], "dws"), false);
+  assert.equal(
+    isSafeReadOnlyCliArgv(["todo", "task", "list", "--format", "json", "--extra"], "dws", authorized),
+    false
+  );
+  assert.equal(isSafeReadOnlyCliArgv(["contact", "+me", "-f", "json"], "dws", authorized), true);
+  assert.equal(isSafeReadOnlyCliArgv(["todo", "task", "list", "--format", "json"], "dws", authorized), true);
+  assert.equal(isSafeReadOnlyCliArgv(["todo", "task", "create", "--title", "hi"], "dws", authorized), false);
+  assert.equal(isSafeReadOnlyCliArgv(["chat", "send", "--text", "hello"], "dws", authorized), false);
+  assert.equal(isSafeReadOnlyCliArgv(["todo", "task", "+delete", "--id", "1"], "dws", authorized), false);
+  assert.equal(isSafeReadOnlyCliArgv(["contact", "+me; rm -rf /"], "dws", authorized), false);
+  assert.equal(isSafeReadOnlyCliArgv(["-c", "echo pwned"], "dws", authorized), false);
 
   // Create a mock executable `dws` script inside temp dir
   const dir = await mkdtemp(join(tmpdir(), "veloom-dws-mock-"));
@@ -376,6 +386,7 @@ if (args[0] === "contact" && args[1] === "+me") {
     binding,
     programSpec: spec,
     commandBase: "dws",
+    reads: authorized.map((argvTemplate) => ({ label: argvTemplate[0], argvTemplate })),
     guides,
     from: "2026-12-01T00:00:00.000Z",
     until: "2026-12-14T00:00:00.000Z",

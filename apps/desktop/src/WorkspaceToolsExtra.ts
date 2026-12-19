@@ -543,6 +543,7 @@ export async function fetchPublicWebPage(params: {
   fetchImpl?: typeof fetch;
   lookupImpl?: LookupAddressesFn;
   pinResolvedIp?: boolean;
+  allowRedirects?: boolean;
   allowProxyDnsFallback?: boolean;
   signal?: AbortSignal;
 }): Promise<{
@@ -593,6 +594,7 @@ export async function fetchPublicWebPage(params: {
         status = pinnedRes.status;
         respHeaders = pinnedRes.headers;
         if (status >= 300 && status < 400) {
+          if (params.allowRedirects === false) throw new Error("本次读取不允许重定向");
           const location = respHeaders.get("location");
           if (!location || hop === WEB_FETCH_MAX_REDIRECTS) {
             throw new Error(`重定向次数过多或缺少目标地址 (${status})`);
@@ -621,6 +623,7 @@ export async function fetchPublicWebPage(params: {
       if (res.status >= 300 && res.status < 400) {
         const location = res.headers.get("location");
         await res.body?.cancel?.().catch(() => {});
+        if (params.allowRedirects === false) throw new Error("本次读取不允许重定向");
         if (!location || hop === WEB_FETCH_MAX_REDIRECTS) {
           throw new Error(`重定向次数过多或缺少目标地址 (${res.status})`);
         }

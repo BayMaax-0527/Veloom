@@ -11,6 +11,8 @@ export interface MailSample {
   to?: string;
   sender?: string;
   when?: string;
+  arrived?: string;
+  internalDate?: string;
   literalBytes?: number;
   uidAfterBody?: boolean;
   dateHeader?: string;
@@ -19,7 +21,8 @@ export interface MailSample {
 }
 
 /** A loopback IMAP test service. Any attempt to change state or speak SMTP is a test failure. */
-export async function mailboxServer() {
+export async function mailboxServer(sentName = "Sent", literalName = false) {
+  const quoted = '"' + sentName.replaceAll("\\", "\\\\").replaceAll('"', '\\"') + '"';
   const inbox: MailSample[] = [];
   const sent: MailSample[] = [];
   const commands: string[] = [];
@@ -89,10 +92,11 @@ export async function mailboxServer() {
           finish(login);
         } else if (!login) finish(false);
         else if (verb === "LIST") {
-          socket.write(specialSent ? '* LIST (\\Sent) "/" "Sent"\r\n' : '* LIST () "/" "Sent"\r\n');
+          const mailbox = literalName ? "{" + Buffer.byteLength(sentName) + "}\r\n" + sentName : quoted;
+          socket.write("* LIST (" + (specialSent ? "\\Sent" : "") + ') "/" ' + mailbox + "\r\n");
           finish(true);
         } else if (verb === "EXAMINE") {
-          folder = command === 'EXAMINE "Sent"' ? "sent" : "inbox";
+          folder = command === "EXAMINE " + quoted ? "sent" : "inbox";
           socket.write("* OK [UIDVALIDITY " + validity + "] valid\r\n");
           finish(folder !== "sent" || !failSent);
         } else if (folder && command.startsWith("UID SEARCH SINCE ")) {
@@ -103,7 +107,42 @@ export async function mailboxServer() {
           finish(true);
         } else if (
           folder &&
-          /^UID FETCH \d+(?:,\d+){0,15} \(UID RFC822\.SIZE BODY\.PEEK\[HEADER\.FIELDS \(DATE\)\]\)$/.test(
+          /^UID FETCH \d+ \(UID BODY\.PEEK\[HEADER\.FIELDS \((FROM|TO|IN-REPLY-TO REFERENCES)\)\]\)$/.test(
+            command
+          )
+        ) {
+          const uid = Number(command.split(" ")[2]);
+          const item = (folder === "sent" ? sent : inbox)[uid - 1];
+          if (!item) {
+            finish(false);
+            continue;
+          }
+          const fields = command.includes("(FROM)")
+            ? "FROM"
+            : command.includes("(TO)")
+              ? "TO"
+              : "IN-REPLY-TO REFERENCES";
+          const header =
+            render(item, folder === "sent")
+              .split("\r\n\r\n")[0]
+              .split("\r\n")
+              .filter((line) => fields.split(" ").includes(line.split(":")[0].toUpperCase()))
+              .join("\r\n") + "\r\n\r\n";
+          socket.write(
+            "* 1 FETCH (UID " +
+              uid +
+              " BODY[HEADER.FIELDS (" +
+              fields +
+              ")] {" +
+              Buffer.byteLength(header) +
+              "}\r\n" +
+              header +
+              ")\r\n"
+          );
+          finish(true);
+        } else if (
+          folder &&
+          /^UID FETCH \d+(?:,\d+){0,15} \(UID RFC822\.SIZE BODY\.PEEK\[HEADER\.FIELDS \(DATE\)\] INTERNALDATE\)$/.test(
             command
           )
         ) {
@@ -115,7 +154,11 @@ export async function mailboxServer() {
             if (!item || missingSize.has(uid)) continue;
             const bytes = item.literalBytes ?? Buffer.byteLength(render(item, outgoing));
             const header = item.dateHeader ?? "Date: " + mailDate(item, outgoing) + "\r\n\r\n";
-            const identifier = "UID " + (item.metadataUid ?? uid);
+            const arrival = new Date(item.arrived ?? mailDate(item, outgoing)).toUTCString();
+            const internal =
+              item.internalDate ??
+              arrival.slice(5, 16).replaceAll(" ", "-") + " " + arrival.slice(17, 25) + " +0000";
+            const identifier = "UID " + (item.metadataUid ?? uid) + ' INTERNALDATE "' + internal + '"';
             const literal =
               (uid % 2 ? 'BODY[HEADER.FIELDS ("Date")]' : "BODY[HEADER.FIELDS (DATE)]") +
               " {" +

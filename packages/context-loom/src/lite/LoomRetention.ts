@@ -1,3 +1,5 @@
+import { normalizeRetirements } from "./LoomOriginalVersions.js";
+import { rebuildReport } from "./LoomWork.js";
 import type { DatabaseSync } from "node:sqlite";
 import { check, hash } from "../core/Contracts.js";
 import type { LiteCitation } from "./LoomSearch.js";
@@ -35,9 +37,20 @@ function snapshotRow(table: Table, row: RecordRow) {
   }
   if (table === "originals") {
     if (row.ingest_status === "pending") row.ingest_status = "processed";
-    const { stamp, mail, taskState, calendar, origin, compacted, question } = JSON.parse(
-      String(row.metadata_json)
-    );
+    const {
+      stamp,
+      mail,
+      taskState,
+      calendar,
+      origin,
+      compacted,
+      question,
+      publicEvidence,
+      retiredAt,
+      legacyRetirement,
+      retiredReason,
+      occurrenceNonce,
+    } = JSON.parse(String(row.metadata_json));
     // Whitelist addressing information, without exporting transport parameters.
     const safeMail =
       mail &&
@@ -59,12 +72,29 @@ function snapshotRow(table: Table, row: RecordRow) {
     row.metadata_json = JSON.stringify({
       stamp,
       mail: safeMail,
+      retiredReason: ["unavailable", "withdrawn", "superseded", "unverified"].includes(retiredReason)
+        ? retiredReason
+        : undefined,
+      legacyRetirement: legacyRetirement === 1 ? 1 : undefined,
+      retiredAt: Number.isSafeInteger(retiredAt) ? retiredAt : undefined,
+      occurrenceNonce:
+        typeof occurrenceNonce === "string" && /^[a-f0-9]{32}$/.test(occurrenceNonce)
+          ? occurrenceNonce
+          : undefined,
       taskState,
       calendar,
       origin,
       compacted,
+      publicEvidence,
       question,
     });
+  }
+  if (table === "narrative_facts") {
+    row.review_at = null;
+    if (row.review_json) {
+      const { outcome, since } = JSON.parse(String(row.review_json));
+      row.review_json = outcome || since ? JSON.stringify({ outcome, since }) : null;
+    }
   }
   if (table === "work_items") {
     const { paths, sensitive } = JSON.parse(String(row.next_steps_json));
@@ -255,6 +285,7 @@ export function restoreLite(db: DatabaseSync, snapshot: unknown) {
       insert.run(...values);
     }
   }
+  normalizeRetirements(db);
   check(!db.prepare("PRAGMA foreign_key_check").get(), "备份缺少引用");
   for (const table of ["originals_fts", "facts_fts"]) {
     db.exec(
@@ -384,6 +415,12 @@ export function storageUsage(db: DatabaseSync) {
     indexBytes,
     rawBytes: n("SELECT sum(octet_length(raw_text)) AS n FROM originals"),
     messageBytes: n("SELECT sum(octet_length(content_md)) AS n FROM agent_turns"),
+    archivedFactBytes: n(
+      "SELECT sum(octet_length(narrative)+octet_length(tags_text)+octet_length(citations_json)) AS n FROM narrative_facts WHERE recorded_until IS NOT NULL"
+    ),
+    terminalCardBytes: n(
+      "SELECT sum(octet_length(facets_json)+octet_length(citations_json)+octet_length(prepared_summary)) AS n FROM work_cards WHERE card_state IN ('handled','superseded','dismissed')"
+    ),
     snapshotBytes: n("SELECT sum(octet_length(initial_snap_json)) AS n FROM work_cards"),
   };
 }
@@ -391,7 +428,7 @@ export function storageUsage(db: DatabaseSync) {
 export function pruneLite(db: DatabaseSync, now: number) {
   const cold = now - 180 * day;
   const stale = db
-    .prepare(`SELECT fact_id FROM narrative_facts AS f WHERE fact_kind='hypothesis' AND basis_kind!='owner' AND created_at<=?
+    .prepare(`SELECT fact_id FROM narrative_facts AS f WHERE fact_kind='hypothesis' AND basis_kind!='owner' AND coalesce(json_extract(review_json,'$.since'),created_at)<=?
     AND NOT EXISTS(SELECT 1 FROM narrative_facts nf,json_each(nf.citations_json) j WHERE json_extract(j.value,'$.factId')=f.fact_id)
     AND NOT EXISTS(SELECT 1 FROM work_items w WHERE w.domain=f.domain AND (
       (w.progress_state NOT IN ('done','cancelled') AND w.topic_key=f.topic_key AND w.topic_key<>'')
@@ -406,11 +443,16 @@ export function pruneLite(db: DatabaseSync, now: number) {
     const staleIds = JSON.stringify(stale.map((r) => r.fact_id));
     const links =
       "EXISTS (SELECT 1 FROM json_each(citations_json) WHERE json_extract(value,'$.factId') IN (SELECT value FROM json_each(?)))";
-    db.prepare(
-      "DELETE FROM agent_turns WHERE role='assistant_proactive' AND NOT EXISTS (SELECT 1 FROM work_cards wc WHERE wc.turn_id=agent_turns.turn_id AND wc.work_id IS NOT NULL) AND " +
-        links
-    ).run(staleIds);
+    const affected = db
+      .prepare(
+        "SELECT turn_id FROM agent_turns WHERE role='assistant_proactive' AND " +
+          links +
+          " UNION SELECT turn_id FROM work_cards WHERE turn_id IS NOT NULL AND work_id IS NULL AND " +
+          links
+      )
+      .all(staleIds, staleIds);
     db.prepare("DELETE FROM work_cards WHERE work_id IS NULL AND " + links).run(staleIds);
+    for (const row of affected) rebuildReport(db, String(row.turn_id), true);
     db.prepare("DELETE FROM narrative_facts WHERE fact_id IN (SELECT value FROM json_each(?))").run(staleIds);
   }
   // Cold, independently re-readable evidence can be compacted. Never truncate an active citation.
@@ -428,7 +470,8 @@ export function pruneLite(db: DatabaseSync, now: number) {
    UPDATE originals SET raw_text=substr(raw_text,1,420),metadata_json=json_set(metadata_json,'$.compacted',json('true'))
    WHERE original_id IN (SELECT original_id FROM batch WHERE processed<4194304)`).run(cold);
   db.prepare(
-    "UPDATE work_cards SET initial_snap_json='{}' WHERE updated_at<? AND card_state IN ('handled','superseded','dismissed') AND initial_snap_json<>'{}'"
+    `UPDATE work_cards SET initial_snap_json='{}' WHERE updated_at<? AND card_state IN ('handled','superseded','dismissed') AND initial_snap_json<>'{}'
+      AND NOT EXISTS(SELECT 1 FROM json_tree(facets_json) WHERE key='edited' AND value=1)`
   ).run(cold);
   db.prepare(
     "DELETE FROM agent_turns WHERE role='assistant_proactive' AND unread=0 AND created_at<? AND citations_json='[]' AND NOT EXISTS (SELECT 1 FROM work_cards WHERE work_cards.turn_id=agent_turns.turn_id)"

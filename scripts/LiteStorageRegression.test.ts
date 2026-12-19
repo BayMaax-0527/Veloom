@@ -492,3 +492,184 @@ test("Lite WAL NORMAL 同步级别与双字倒排索引增删改一致性", (t) 
   s.clearOriginals(["hit_2char"], true);
   assert.deepEqual(searchLoom(db, "张总", scope), []);
 });
+
+for (const path of ["legacy", "upgraded", "restore"]) {
+  for (const status of ["pending", "processed"] as const) {
+    test("旧原件缺少下线原因需当前读取才能恢复，清除和明确撤回不可重放 " + path + " " + status, async (t) => {
+      const { isolatedRoot } = await import("./fixtures/CoreSamples.js");
+      const file = join(isolatedRoot(t), "upgrade.sqlite");
+      const old = seed(t, file);
+      old.ingest({ ...input("old"), ingest_status: status });
+      old.fact(fact("previous", 1, 120, "old"), 1);
+      work(old, "w", refs("old"));
+      old.card(activeCard(refs("old")), 2);
+      old.db.exec("UPDATE originals SET active=0,metadata_json='{}' WHERE original_id='old'");
+      old.retire("a", 3, "withdrawn");
+      old.clearOriginals(["b"]);
+      const next = {
+        ...input("next"),
+        external_object: "old",
+        version_stamp: "v2",
+        occurred_at: 4,
+        observed_at: 4,
+      };
+      const snapshot = old.backup();
+      if (path === "legacy")
+        old.db.exec(
+          "DROP INDEX idx_facts_review;ALTER TABLE narrative_facts DROP COLUMN review_at;ALTER TABLE narrative_facts DROP COLUMN review_json;ALTER TABLE agent_turns DROP COLUMN execution_json;"
+        );
+      old.close();
+      const s = new LoomLiteDb(path === "restore" ? ":memory:" : file);
+      t.after(() => s.close());
+      if (path === "restore") {
+        s.restore(snapshot);
+        assert.throws(() => s.ingestVersion(next, "current"), /未获授权/);
+        for (const [source_id, category] of [
+          ["mail", "mail"],
+          ["private", "chat"],
+        ])
+          s.source({ source_id, category, collection_state: "active" });
+      }
+      assert.equal(s.db.prepare("SELECT active FROM originals WHERE original_id='old'").get()?.active, 0);
+      assert.equal(
+        s.db.prepare("SELECT count(*) n FROM narrative_facts WHERE recorded_until IS NULL").get()?.n,
+        0
+      );
+      assert.equal(s.db.prepare("SELECT card_state FROM work_cards").get()?.card_state, "superseded");
+      if (path === "restore")
+        assert.equal(s.db.prepare("SELECT next_check_at FROM work_items").get()?.next_check_at, null);
+      assert.ok(s.ingestVersion(next, "signal").gap);
+      assert.ok(s.ingestVersion({ ...next, observed_at: 0 }, "current").gap);
+      assert.equal(s.ingestVersion(next, "current").added, true);
+      assert.equal(
+        s.ingestVersion(
+          { ...next, original_id: "third", version_stamp: "v3", observed_at: 5, occurred_at: 5 },
+          "current"
+        ).added,
+        true
+      );
+      assert.equal(
+        s.ingestVersion(
+          { ...input("a", "mail", "星海扩容方案，请林岚核对。"), occurred_at: 6, observed_at: 6 },
+          "current"
+        ).added,
+        false
+      );
+      assert.equal(s.ingestVersion(input("b", "private"), "current").cleared, true);
+      assert.ok(
+        s.db.prepare("SELECT 1 FROM pragma_table_info('agent_turns') WHERE name='execution_json'").get()
+      );
+      assert.equal(s.db.prepare("SELECT COUNT(*) n FROM originals WHERE active=1").get()?.n, 1);
+    });
+  }
+}
+
+test("交错写入的旧时钟可替换、回溯更正和撤销，事实记录区间不得倒置", async (t) => {
+  const { isolatedRoot } = await import("./fixtures/CoreSamples.js");
+  const file = join(isolatedRoot(t), "race.sqlite");
+  const first = seed(t, file);
+  const second = new LoomLiteDb(file);
+  t.after(() => second.close());
+  first.fact(fact("v1", 10, 120), 100);
+  second.fact(fact("v2", 20, 150), 90);
+  const version = first.correct("v2", "修正金额", 15, 80);
+  second.undoCorrection(version, 70);
+  assert.equal(
+    first.db.prepare("SELECT count(*) n FROM narrative_facts WHERE recorded_until<created_at").get()?.n,
+    0
+  );
+  assert.equal(
+    first.db.prepare("SELECT recorded_until FROM narrative_facts WHERE fact_id='v1'").get()?.recorded_until,
+    100
+  );
+  assert.equal(
+    first.db.prepare("SELECT recorded_until FROM narrative_facts WHERE fact_id=?").get(version)
+      ?.recorded_until,
+    80
+  );
+  assert.deepEqual(first.db.prepare("PRAGMA foreign_key_check").all(), []);
+});
+
+test("仅本机和多项目更正保留关联复核位置，不向外部模型重放本人决定", async (t) => {
+  const { nextWake } = await import("@veloom/context-loom/lite/LoomSchedule");
+  for (const mixed of [false, true]) {
+    const s = seed(t);
+    if (mixed)
+      s.source({ source_id: "private", category: "chat", project_scope_id: "p2", access_tier: "full" });
+    const citations_json = mixed ? refs("a", "b") : refs("b");
+    s.fact({ ...fact("f1", 10, 120), citations_json }, 10);
+    work(s, "w", citations_json);
+    const id = s.correct("f1", "采购预算上限 130", 5, 25);
+    const next = () => s.db.prepare("SELECT next_check_at FROM work_items").get()?.next_check_at;
+    assert.equal(next(), 25);
+    assert.equal(nextWake(s.db), Infinity);
+    s.undoCorrection(id, 35);
+    assert.equal(next(), 35);
+    assert.equal(nextWake(s.db), Infinity);
+  }
+});
+
+test("批量卡片历史按领域和引文归属限量，长期清退保留历史及本人编辑依据", async (t) => {
+  const { viewLoom } = await import("@veloom/context-loom/lite/LoomView");
+  const s = seed(t);
+  for (let i = 0; i < 120; i++) s.fact(fact("version" + i, i + 1, 100 + i), i + 1);
+  s.fact({ ...fact("other", 123, 42, "b"), supersession_key: "other" }, 123);
+  for (let i = 0; i < 60; i++) {
+    work(s, String(i), refs(i % 2 ? "b" : "a"));
+    s.card(
+      {
+        ...activeCard(refs(i % 2 ? "b" : "a")),
+        work_id: String(i),
+        dedupe_key: "work" + i,
+        initial_snap_json: JSON.stringify({ draft: "初稿" }),
+        facets_json: JSON.stringify(
+          i === 0 ? { replyDrafts: [{ id: "d", edited: true, bodyText: "手稿" }] } : {}
+        ),
+      },
+      124
+    );
+  }
+  const cards = viewLoom(s.db, true).cards;
+  assert.equal(cards.length, 60);
+  for (const c of cards) {
+    assert.equal(c.facts.length, Number(c.workId) % 2 ? 1 : 32);
+    assert.equal(c.facts[0].id, Number(c.workId) % 2 ? "other" : "version119");
+  }
+  s.db.exec("UPDATE work_cards SET card_state='handled'");
+  const before = s.usage();
+  s.prune(300 * day);
+  const after = s.usage();
+  assert.ok(after.archivedFactBytes > 0 && after.terminalCardBytes > 0);
+  assert.equal(after.archivedFactBytes, before.archivedFactBytes);
+  assert.equal(after.terminalCardBytes, before.terminalCardBytes);
+  assert.ok(after.snapshotBytes > 0 && after.snapshotBytes < before.snapshotBytes);
+  assert.match(
+    String(
+      s.db.prepare("SELECT initial_snap_json FROM work_cards WHERE work_id='0'").get()?.initial_snap_json
+    ),
+    /初稿/
+  );
+});
+
+test("已升级旧库中丢失复核时钟的未结工作只恢复复核，备份不重放", async (t) => {
+  const { isolatedRoot } = await import("./fixtures/CoreSamples.js");
+  const file = join(isolatedRoot(t), "review.sqlite");
+  const old = seed(t, file);
+  work(old);
+  const due = Date.now() + day;
+  old.db
+    .prepare(`UPDATE work_items SET due_at=?,next_check_at=NULL,next_steps_json='{"invalidated":1}'`)
+    .run(due);
+  const archived = old.backup();
+  old.close();
+  const reopened = new LoomLiteDb(file);
+  t.after(() => reopened.close());
+  const live = reopened.db.prepare("SELECT next_check_at,next_steps_json FROM work_items").get()!;
+  assert.equal(live.next_check_at, due);
+  assert.deepEqual(JSON.parse(String(live.next_steps_json)), { invalidated: 1, checkAt: due });
+  reopened.restore(archived);
+  reopened.close();
+  const restored = new LoomLiteDb(file);
+  t.after(() => restored.close());
+  assert.equal(restored.db.prepare("SELECT next_check_at FROM work_items").get()?.next_check_at, null);
+});

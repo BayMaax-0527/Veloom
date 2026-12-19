@@ -1,3 +1,4 @@
+import { activeEvidence, nextVisibleFactReview, reviewable } from "./LoomFactReview.js";
 import type { DatabaseSync } from "node:sqlite";
 import { key } from "../core/Contracts.js";
 import type { LiteCitation, LiteDomain } from "@veloom/shared/LoomLite.js";
@@ -8,66 +9,157 @@ import {
   insertTurn,
   permitted,
   refsOf,
+  refreshUnread,
   saveSteps,
-  scheduleDue,
   steps,
   type Card,
   type LiteIO,
   type Work,
 } from "./LoomWork.js";
 import { saveCard, prepareWork } from "./LoomPrepare.js";
-import { citedSources } from "./LoomSearch.js";
 import type { LoomLiteDb } from "./LoomLiteDb.js";
 
 const minute = 60000,
   day = 1440 * minute;
-// With a digest, notifyAt and standalone observations belong exclusively to
-// the local report clock. They must never wake collection or inference.
+// User alarms have their own clock. Other notifications belong to the report
+// clock when a digest is enabled, and cannot wake collection or inference.
 const pending =
   " FROM work_items WHERE progress_state IN ('open','acknowledged','in_progress') AND next_check_at IS NOT NULL";
 const checkAt = "json_extract(next_steps_json,'$.checkAt')";
 const prepareAt = "json_extract(next_steps_json,'$.prepareAt')";
 const workTime =
   "min(coalesce(" + checkAt + "," + prepareAt + "),coalesce(" + prepareAt + "," + checkAt + "))";
-export function dueWork(db: DatabaseSync, now: number, digestTime?: string) {
-  const time = digestTime ? workTime : "next_check_at";
-  return (
-    db
-      .prepare("SELECT *" + pending + " AND " + time + "<=? ORDER BY " + time + " LIMIT 100")
-      .all(now) as unknown as Work[]
-  ).filter((w) => permitted(db, w, false));
+function alarmTime(w: Work, s = steps(w)) {
+  if (s.invalidated || s.condition) return;
+  if (s.notifyAt != null) {
+    if (
+      s.notifyAt === s.deferred ||
+      s.notifyAt === s.alarmAt ||
+      (w.origin === "manual" && w.due_at === s.notifyAt)
+    )
+      return s.notifyAt;
+  } else if (w.origin === "manual" && !s.userSchedule && w.due_at != null && s.checkAt === w.due_at) {
+    // Older databases recorded a manual alarm as a check.
+    return w.due_at;
+  }
 }
-export function nextWake(db: DatabaseSync, digestTime?: string) {
-  const when = db
-    .prepare("SELECT min(" + (digestTime ? workTime : "next_check_at") + ") t" + pending)
-    .get()?.t;
-  const waiting = digestTime
-    ? undefined
-    : db
-        .prepare("SELECT min(updated_at) t FROM work_cards WHERE work_id IS NULL AND card_state='prepared'")
-        .get()?.t;
+
+function* alarms(db: DatabaseSync, cutoff = Infinity) {
+  const rows = db
+    .prepare(
+      "SELECT *" +
+        pending +
+        ` AND muted=0 AND next_check_at<=?
+    AND (origin='manual' OR json_extract(next_steps_json,'$.alarmAt') IS NOT NULL
+      OR json_extract(next_steps_json,'$.deferred') IS NOT NULL)
+    ORDER BY next_check_at`
+    )
+    .iterate(cutoff) as unknown as Iterable<Work>;
+  for (const w of rows) {
+    const at = alarmTime(w);
+    if (at === undefined || at > cutoff || !activeEvidence(db, w)) continue;
+    const card = currentCard(db, w.work_id);
+    if (!card || activeEvidence(db, card)) yield { w, at };
+  }
+}
+
+export function nextAlarm(db: DatabaseSync) {
+  let when = Infinity;
+  for (const { w, at } of alarms(db)) {
+    when = Math.min(when, at);
+    if (w.next_check_at != null && w.next_check_at >= when) break;
+  }
+  return when;
+}
+
+function* scheduled(db: DatabaseSync, digestTime?: string, cutoff = Infinity) {
+  const time = digestTime ? workTime : "next_check_at";
+  const rows = db
+    .prepare("SELECT *," + time + " AS wake" + pending + " AND " + time + "<=? ORDER BY wake")
+    .iterate(cutoff);
+  for (const row of rows) {
+    const w = row as unknown as Work;
+    if (!permitted(db, w, false)) continue;
+    const s = steps(w);
+    const alarm = alarmTime(w, s);
+    if (alarm != null) {
+      const at = Math.min(s.prepareAt ?? Infinity, s.checkAt === alarm ? Infinity : (s.checkAt ?? Infinity));
+      if (Number.isFinite(at) && at <= cutoff && reviewable(db, w)) yield { w, at };
+    } else if (reviewable(db, w)) yield { w, at: Number(row.wake) };
+    else if (
+      !digestTime &&
+      !s.invalidated &&
+      s.notifyAt != null &&
+      s.notifyAt <= cutoff &&
+      s.notifyAt < (s.checkAt ?? Infinity)
+    )
+      yield { w, at: s.notifyAt };
+  }
+}
+export function dueWork(db: DatabaseSync, now: number, digestTime?: string) {
+  const result: Work[] = [];
+  for (const { w } of scheduled(db, digestTime, now)) {
+    result.push(w);
+    if (result.length === 100) break;
+  }
+  return result;
+}
+export function nextWake(db: DatabaseSync, digestTime?: string, localAlarmClock = false) {
+  let when = localAlarmClock ? Infinity : nextAlarm(db);
+  for (const { w, at } of scheduled(db, digestTime)) {
+    when = Math.min(when, at);
+    if (w.next_check_at != null && w.next_check_at >= when) break;
+  }
+  if (!digestTime) {
+    for (const row of db
+      .prepare(
+        "SELECT * FROM work_cards WHERE work_id IS NULL AND card_state='prepared' AND updated_at<? ORDER BY updated_at"
+      )
+      .iterate(when)) {
+      if (!permitted(db, row as unknown as Card, false) || stoppedAlert(db, row as unknown as Card)) continue;
+      when = Number(row.updated_at);
+      break;
+    }
+  }
+  const review = nextVisibleFactReview(db);
   const buf = db
     .prepare(
-      "SELECT min(o.observed_at+CASE WHEN fast_wake=1 THEN 90000 ELSE 1500000 END) t FROM originals o JOIN sources_cursor s USING(source_id) WHERE s.collection_state='active' AND s.access_tier='full' AND o.active=1 AND o.ingest_status='pending'"
+      "SELECT min(max(coalesce(json_extract(o.metadata_json,'$.deferredUntil'),0),coalesce(json_extract(o.metadata_json,'$.queuedAt'),o.observed_at)+CASE WHEN fast_wake=1 THEN 90000 ELSE 300000 END)) t FROM originals o JOIN sources_cursor s USING(source_id) WHERE o.domain=s.domain AND o.external_object<>'' AND s.collection_state='active' AND s.access_tier='full' AND (o.active=1 OR json_extract(o.metadata_json,'$.retiredAt') IS NOT NULL) AND o.ingest_status='pending'"
     )
     .get()?.t;
-  return Math.min(Number(when ?? Infinity), Number(buf ?? Infinity), Number(waiting ?? Infinity));
+  return Math.min(Number(review ?? Infinity), when, Number(buf ?? Infinity));
 }
 
 // Limit the OS banner, never the underlying reports or the user's own alarms.
-export function reserveBanner(store: LoomLiteDb, created: number, now: number) {
+export function reserveBanner(
+  store: LoomLiteDb,
+  created: number,
+  now: number,
+  urgent = false,
+  turnIds?: string[]
+) {
   const { db } = store;
   const id = store.tx(() => {
-    const usage = db
-      .prepare("SELECT count(*) n,max(desktop_at) last FROM agent_turns WHERE desktop_at>?")
-      .get(now - day);
-    if (Number(usage?.n) >= 2 || (usage?.last != null && now - Number(usage.last) < 180 * minute)) return;
     const turn = db
       .prepare(
-        "SELECT turn_id FROM agent_turns WHERE role='assistant_proactive' AND created_at=? ORDER BY rowid DESC LIMIT 1"
+        `SELECT turn_id FROM agent_turns WHERE role='assistant_proactive' AND created_at=?
+          AND (? IS NULL OR turn_id IN (SELECT value FROM json_each(?)))
+          ORDER BY (turn_id GLOB 'alarm:*') DESC, rowid DESC LIMIT 1`
       )
-      .get(created);
+      .get(created, turnIds ? JSON.stringify(turnIds) : null, turnIds ? JSON.stringify(turnIds) : null);
     if (!turn) return;
+    if (!String(turn.turn_id).startsWith("alarm:")) {
+      const usage = db
+        .prepare(
+          "SELECT count(*) n,max(desktop_at) last FROM agent_turns WHERE desktop_at>? AND turn_id NOT GLOB 'alarm:*'"
+        )
+        .get(now - day);
+      if (
+        Number(usage?.n) >= (urgent ? 4 : 2) ||
+        (usage?.last != null && now - Number(usage.last) < (urgent ? 5 : 180) * minute)
+      )
+        return;
+    }
     const claimed = db
       .prepare("UPDATE agent_turns SET desktop_at=? WHERE turn_id=? AND desktop_at IS NULL")
       .run(now, turn.turn_id);
@@ -83,18 +175,25 @@ export function reserveBanner(store: LoomLiteDb, created: number, now: number) {
 function slot(db: DatabaseSync, now: number) {
   const start = dayStart(now);
   const sent = db
-    .prepare("SELECT count(*) n FROM agent_turns WHERE role='assistant_proactive' AND created_at>=?")
+    .prepare(
+      "SELECT count(*) n FROM agent_turns WHERE role='assistant_proactive' AND created_at>=? AND turn_id NOT GLOB 'alarm:*'"
+    )
     .get(start);
   if (Number(sent?.n) < 4) return now;
   const next = new Date(start);
   next.setDate(next.getDate() + 1);
   return next.getTime();
 }
-function notify(db: DatabaseSync, io: Pick<LiteIO, "now" | "quiet">, w: Work, digestAt?: number) {
+function notify(
+  db: DatabaseSync,
+  io: Pick<LiteIO, "now" | "quiet" | "allowQuietOverride" | "onUrgentPublished">,
+  w: Work,
+  digestAt?: number
+) {
   const s = steps(w);
   const cutoff = digestAt ?? io.now;
-  if ((s.notifyAt ?? Infinity) > cutoff) return false;
-  if (w.muted || w.notify_count >= 3) {
+  if ((s.notifyAt ?? Infinity) > cutoff || s.invalidated || (s.checkAt ?? Infinity) <= cutoff) return false;
+  if (w.muted || w.notify_count >= (s.urgent ? 4 : 3)) {
     s.notifyAt = undefined;
   } else if (digestAt !== undefined) {
     if (w.last_notified_at == null || dayStart(w.last_notified_at) < dayStart(digestAt)) return true;
@@ -103,8 +202,8 @@ function notify(db: DatabaseSync, io: Pick<LiteIO, "now" | "quiet">, w: Work, di
     s.notifyAt = nextDay.getTime();
   } else {
     const allowed = Math.max(
-      io.quiet ? io.now + 15 * minute : 0,
-      (w.last_notified_at ?? -day) + day,
+      io.quiet && !(s.urgent && s.quietOverride && io.allowQuietOverride) ? io.now + 15 * minute : 0,
+      (w.last_notified_at ?? -day) + (s.urgent ? 5 * minute : day),
       s.urgent ? 0 : slot(db, io.now)
     );
     if (allowed <= io.now) return true;
@@ -113,33 +212,43 @@ function notify(db: DatabaseSync, io: Pick<LiteIO, "now" | "quiet">, w: Work, di
   saveSteps(db, w, s);
   return false;
 }
-function activeEvidence(db: DatabaseSync, row: Work | Card) {
-  return citedSources(db, row.citations_json, { domain: row.domain })?.every(
-    (s) => s.collection_state === "active"
-  );
-}
 function observations(db: DatabaseSync, domain: LiteDomain, at: number, digest = false) {
+  const limit = digest ? 100 : 8;
   const rows = db
     .prepare(
-      "SELECT * FROM work_cards WHERE domain=? AND card_state='prepared' AND work_id IS NULL AND updated_at<=? ORDER BY created_at,rowid LIMIT ?"
+      "SELECT * FROM work_cards WHERE domain=? AND card_state='prepared' AND work_id IS NULL AND updated_at<=? ORDER BY created_at,rowid"
     )
-    .all(domain, at, digest ? 100 : 8) as unknown as Card[];
-  return rows.filter((row) => (digest ? activeEvidence(db, row) : permitted(db, row, false)));
+    .iterate(domain, at) as unknown as Iterable<Card>;
+  const selected: Card[] = [];
+  for (const row of rows) {
+    if (stoppedAlert(db, row)) continue;
+    if (digest ? activeEvidence(db, row) : permitted(db, row, false)) selected.push(row);
+    if (selected.length === limit) break;
+  }
+  return selected;
 }
 
 // Consume work and observation cards in the same transaction as their unread
 // turn. A worker crash between this commit and its clock acknowledgement is safe.
-function publishTurns(store: LoomLiteDb, io: Pick<LiteIO, "now" | "quiet">, digestAt?: number) {
+function publishTurns(
+  store: LoomLiteDb,
+  io: Pick<LiteIO, "now" | "quiet" | "allowQuietOverride" | "onUrgentPublished">,
+  digestAt?: number,
+  alarmBatch?: Work[],
+  turnIds?: string[]
+) {
   const { db } = store;
   const at = digestAt ?? io.now;
   let published = 0;
   store.tx(() => {
-    const all = dueWork(db, at);
+    const all = alarmBatch ?? dueWork(db, at);
     for (const domain of ["work", "personal"] as const) {
       const digestId = digestAt === undefined ? undefined : key("digest", domain, at);
       if (digestId && db.prepare("SELECT 1 FROM agent_turns WHERE turn_id=?").get(digestId)) continue;
       const list = all.filter((w) => {
-        if (w.domain !== domain || (steps(w).notifyAt ?? Infinity) > at) return false;
+        if (w.domain !== domain) return false;
+        if (alarmBatch) return true;
+        if (alarmTime(w) != null || (steps(w).notifyAt ?? Infinity) > at) return false;
         if (digestId) {
           const card = currentCard(db, w.work_id);
           if (!activeEvidence(db, w) || (card && !activeEvidence(db, card))) return false;
@@ -150,11 +259,12 @@ function publishTurns(store: LoomLiteDb, io: Pick<LiteIO, "now" | "quiet">, dige
       if (!list.length && !alerts.length) continue;
       const id =
         digestId ??
-        key(
-          "brief",
-          domain,
-          list.map((w) => [w.work_id, w.revision, w.notify_count])
-        );
+        (alarmBatch ? "alarm:" : "") +
+          key(
+            "brief",
+            domain,
+            list.map((w) => [w.work_id, w.revision, w.notify_count])
+          );
       const entries = list.map((w) => {
         const s = steps(w);
         const present = currentCard(db, w.work_id);
@@ -185,61 +295,154 @@ function publishTurns(store: LoomLiteDb, io: Pick<LiteIO, "now" | "quiet">, dige
         "UPDATE work_cards SET turn_id=?,card_state='open',updated_at=? WHERE card_id IN (SELECT value FROM json_each(?))"
       ).run(id, io.now, JSON.stringify([...labels.keys()]));
       for (const { w, s } of entries) {
+        if (alarmBatch) {
+          if (s.checkAt === alarmTime(w)) {
+            s.checkAt = undefined;
+            s.userSchedule = true;
+          }
+          s.alarmAt = undefined;
+        } else if (s.urgent) io.onUrgentPublished?.(!!s.quietOverride && !!io.allowQuietOverride);
         s.notifyAt = undefined;
         db.prepare(
           "UPDATE work_items SET last_notified_at=?,notify_count=notify_count+1 WHERE work_id=?"
         ).run(io.now, w.work_id);
         saveSteps(db, w, s);
       }
+      turnIds?.push(id);
       published++;
     }
   });
   return published;
 }
+// No source reads, inference or queue acknowledgements. Consume the alarm and
+// create its receipt in one transaction, even after sleep or a worker restart.
+export function publishAlarms(store: LoomLiteDb, now: number, turnIds?: string[]) {
+  return store.tx(() => {
+    const batch: Work[] = [];
+    for (const { w } of alarms(store.db, now)) {
+      batch.push(w);
+      if (batch.length === 100) break;
+    }
+    return batch.length ? publishTurns(store, { now }, undefined, batch, turnIds) : 0;
+  });
+}
+
 export function publish(store: LoomLiteDb, io: LiteIO) {
-  if (io.digestTime) return 0;
-  const published = publishTurns(store, io);
+  const local = io.localAlarmClock || io.quiet ? 0 : publishAlarms(store, io.now);
+  const published = local + (io.digestTime ? 0 : publishTurns(store, io));
   if (published) io.onChange?.();
   return published;
 }
+// Keep the original dedupe key for the first alert and all pre-upgrade cards.
+// An escalation reuses the same evidence, never an invented work item. Only
+// four distinct stages can be published, independent of title and phrasing.
+function alertKeys(group: string) {
+  return [group, ...[1, 2, 3].map((n) => key("escalation", group, n))];
+}
+
+function stoppedAlert(db: DatabaseSync, card: Pick<Card, "domain" | "facets_json" | "citations_json">) {
+  const { alertGroup } = JSON.parse(card.facets_json);
+  if (!alertGroup) return false;
+  if (!activeEvidence(db, card)) return true;
+  if (
+    db
+      .prepare(`SELECT 1 FROM work_cards WHERE dedupe_key IN (SELECT value FROM json_each(?))
+      AND card_state IN ('dismissed','handled','superseded')`)
+      .get(JSON.stringify(alertKeys(alertGroup)))
+  )
+    return true;
+  // Also honour an explicit response on work supported by the same originals,
+  // including a decision recorded while an escalation was waiting for delivery.
+  return !!db
+    .prepare(`SELECT 1 FROM work_items w WHERE w.domain=? AND
+      (muted=1 OR progress_state IN ('done','cancelled','acknowledged'))
+      AND NOT EXISTS (SELECT 1 FROM json_each(?) a WHERE NOT EXISTS (
+        SELECT 1 FROM json_each(w.citations_json) b
+        WHERE json_extract(b.value,'$.originalId')=json_extract(a.value,'$.originalId')))`)
+    .get(card.domain, card.citations_json);
+}
+
 export function publishObservation(
   store: LoomLiteDb,
   io: LiteIO,
   domain: LiteDomain,
   text: string,
-  refs: LiteCitation[]
+  refs: LiteCitation[],
+  quietOverride = false,
+  eventId?: string,
+  alertWindow?: number
 ) {
   if (!refs.length) return 0;
   const { db } = store;
-  const dedupe = key("observation", domain, refs.map((r) => r.originalId).sort());
-  if (db.prepare("SELECT 1 FROM work_cards WHERE dedupe_key=?").get(dedupe)) return 0;
-  store.card(
-    {
-      domain,
-      dedupe_key: dedupe,
-      title: text.slice(0, 64),
-      prepared_summary: text,
-      status_badge: "值得关注",
-      citations_json: JSON.stringify(refs),
-      facets_json: JSON.stringify({ advice: { summary: text } }),
-    },
-    io.now
-  );
+  const group = eventId
+    ? key("observation", domain, eventId)
+    : key("observation", domain, [...new Set(refs.map((r) => r.originalId))].sort());
+  const keys = alertKeys(group);
+  const history = db
+    .prepare(`SELECT c.*, t.unread, t.created_at AS sent
+    FROM work_cards c LEFT JOIN agent_turns t USING(turn_id)
+    WHERE c.dedupe_key IN (SELECT value FROM json_each(?)) ORDER BY c.created_at,c.rowid`)
+    .all(JSON.stringify(keys)) as unknown as (Card & { unread: number | null; sent: number | null })[];
+  const previous = history.at(-1);
+  const window =
+    alertWindow != null && Number.isFinite(alertWindow) && alertWindow <= io.now ? alertWindow : undefined;
+  const facets = {
+    advice: { summary: text },
+    quietOverride: quietOverride || undefined,
+    alertWindow: window,
+    alertGroup: previous ? group : undefined,
+  };
+  const card = {
+    domain,
+    title: text.slice(0, 64),
+    prepared_summary: text,
+    status_badge: "值得关注",
+    citations_json: JSON.stringify(refs),
+    facets_json: JSON.stringify(facets),
+  };
+  let at = io.now;
+  if (previous) {
+    if (eventId || io.now <= previous.created_at || stoppedAlert(db, card)) return 0;
+    // The model identifies the new intervention window. An older model may
+    // instead promote an ordinary alert to a quiet-hours emergency once.
+    const last = JSON.parse(previous.facets_json);
+    if (window != null) {
+      if (window <= Math.max(previous.sent ?? previous.created_at, last.alertWindow ?? 0)) return 0;
+    } else if (alertWindow != null || !quietOverride || last.quietOverride || last.alertWindow != null)
+      return 0;
+    const sent = history.filter((row) => row.sent != null).at(-1)?.sent;
+    if (sent != null) at = Math.max(at, sent + 5 * minute);
+    if (previous.card_state === "prepared" || previous.unread) {
+      // Replace a pending copy instead of delivering two versions together.
+      db.prepare(
+        `UPDATE work_cards SET title=?,prepared_summary=?,facets_json=?,updated_at=? WHERE card_id=?`
+      ).run(card.title, text, JSON.stringify({ ...last, ...facets }), at, previous.card_id);
+      if (previous.turn_id) refreshUnread(db, previous.turn_id);
+      return 0;
+    }
+    if (history.length >= keys.length) return 0;
+  }
+  store.card({ ...card, dedupe_key: keys[history.length], updated_at: at }, io.now);
   return 1;
 }
 export function publishObservations(store: LoomLiteDb, io: LiteIO) {
   if (io.digestTime) return 0;
   const { db } = store;
-  const at = io.quiet ? io.now + 15 * minute : slot(db, io.now);
-  if (at > io.now) {
-    db.prepare(
-      "UPDATE work_cards SET updated_at=? WHERE work_id IS NULL AND card_state='prepared' AND updated_at<=?"
-    ).run(at, io.now);
-    return 0;
-  }
   let n = 0;
   for (const domain of ["work", "personal"] as const) {
-    if (slot(db, io.now) > io.now) continue;
+    const at = io.quiet ? io.now + 15 * minute : slot(db, io.now);
+    if (at > io.now) {
+      const exception = io.quiet
+        ? "(?=1 AND json_extract(facets_json,'$.quietOverride') IS 1)"
+        : "(?=1 AND (json_extract(facets_json,'$.quietOverride') IS 1 OR json_extract(facets_json,'$.alertWindow') IS NOT NULL))";
+      db.prepare(`UPDATE work_cards SET updated_at=? WHERE work_id IS NULL AND domain=?
+        AND card_state='prepared' AND updated_at<=? AND NOT ${exception}`).run(
+        at,
+        domain,
+        io.now,
+        Number(!io.quiet || !!io.allowQuietOverride)
+      );
+    }
     const visible = observations(db, domain, io.now);
     if (!visible.length) continue;
     store.tx(() => {
@@ -262,73 +465,48 @@ export function publishObservations(store: LoomLiteDb, io: LiteIO) {
           String(r.card_id)
         );
     });
+    for (const card of visible) {
+      const facets = JSON.parse(card.facets_json);
+      if (facets.quietOverride || facets.alertWindow != null)
+        io.onUrgentPublished?.(!!facets.quietOverride && !!io.allowQuietOverride);
+    }
     n++;
   }
   return n;
 }
-function checkDue(db: DatabaseSync, io: Pick<LiteIO, "now" | "checkedSources" | "digestTime">) {
-  for (const w of dueWork(db, io.now, io.digestTime)) {
-    const s = steps(w);
-    if ((s.checkAt ?? Infinity) > io.now) continue;
-    if (w.muted || w.notify_count >= 3) {
-      s.checkAt = undefined;
-      s.notifyAt = undefined;
-      saveSteps(db, w, s);
-      continue;
-    }
-    const coverage = db.prepare(
-      "SELECT s.category,s.source_id,s.last_gap_note,s.collection_state,s.last_synced_at,o.thread_key FROM sources_cursor s JOIN originals o USING(source_id) WHERE o.original_id=?"
-    );
-    const required = refsOf(w)
-      .map((ref) => coverage.get(ref.originalId))
-      .filter((src) => src?.category !== "agent_decision");
-    const uncertain =
-      s.condition &&
-      (!required.length ||
-        required.some((src) => {
-          if (
-            !src ||
-            src.last_gap_note ||
-            src.collection_state !== "active" ||
-            (io.checkedSources
-              ? !io.checkedSources.includes(String(src.source_id))
-              : Number(src.last_synced_at ?? 0) <= 0)
-          )
-            return true;
-          return !!db
-            .prepare(
-              "SELECT 1 FROM originals WHERE source_id=? AND active=1 AND ingest_status='pending' AND (thread_key=? OR ?='') LIMIT 1"
-            )
-            .get(String(src.source_id), w.thread_key, w.thread_key);
-        }));
-    s.reason = uncertain
-      ? "暂时无法核实进展，请留意「" + w.title + "」"
-      : s.condition
-        ? w.title + "，目前未见满足条件的回复"
-        : w.title + (w.due_at && w.due_at <= io.now ? "已到期" : "即将到期");
-    const scheduled = s.checkAt;
-    s.checkAt = uncertain ? io.now + 3600000 : scheduleDue(w.due_at, io.now);
-    if (w.item_kind === "standing_watch" && !s.condition && !w.due_at) {
-      s.notifyAt = undefined;
-    } else s.notifyAt = io.digestTime ? scheduled : io.now;
-    saveSteps(db, w, s);
-  }
-}
-
-export function publishDigest(store: LoomLiteDb, at: number, now: number, digestTime: string) {
+export function publishDigest(
+  store: LoomLiteDb,
+  at: number,
+  now: number,
+  digestTime: string,
+  turnIds?: string[]
+) {
   if (at > now) return 0;
-  return store.tx(() => {
-    checkDue(store.db, { now: at, digestTime });
-    return publishTurns(store, { now }, at);
-  });
+  return store.tx(
+    () => publishAlarms(store, now, turnIds) + publishTurns(store, { now }, at, undefined, turnIds)
+  );
 }
 export async function runSchedule(store: LoomLiteDb, io: LiteIO, issues: string[]) {
   const { db } = store;
-  checkDue(db, io);
+  const muted = db
+    .prepare("SELECT *" + pending + " AND muted=1 AND next_check_at<=?")
+    .all(io.now) as unknown as Work[];
+  for (const w of muted) {
+    const s = steps(w);
+    if (s.checkAt == null && s.notifyAt == null) continue;
+    s.checkAt = s.notifyAt = s.alarmAt = undefined;
+    saveSteps(db, w, s);
+  }
   const published = publish(store, io) + publishObservations(store, io);
   for (const w of dueWork(db, io.now, io.digestTime)) {
     const s = steps(w);
-    if ((s.prepareAt ?? Infinity) > io.now) continue;
+    if (
+      (s.prepareAt ?? Infinity) > io.now ||
+      s.invalidated ||
+      (s.checkAt ?? Infinity) <= io.now ||
+      !permitted(db, w)
+    )
+      continue;
     try {
       issues.push(...(await prepareWork(store, io, w)));
       io.onChange?.();
@@ -337,9 +515,12 @@ export async function runSchedule(store: LoomLiteDb, io: LiteIO, issues: string[
       issues.push(e instanceof Error ? e.message : "准备未完成");
       const live = getWork(db, w.work_id);
       if (live?.revision !== w.revision) continue;
-      s.prepareAt = (s.retry ?? 0) < 1 ? io.now + 30 * minute : undefined;
-      s.retry = (s.retry ?? 0) + 1;
-      saveSteps(db, w, s);
+      // A local alarm can complete during preparation without changing the
+      // work revision. Never copy its old notifyAt into a preparation retry.
+      const current = steps(live);
+      current.prepareAt = (current.retry ?? 0) < 1 ? io.now + 30 * minute : undefined;
+      current.retry = (current.retry ?? 0) + 1;
+      saveSteps(db, live, current);
     }
   }
   return published;

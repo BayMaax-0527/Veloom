@@ -96,12 +96,15 @@ export function ownerProhibitsMail(rules: string, recipient: string, subject: st
     .some((value) => {
       const clause = value.trim().replace(/[ \t]+/g, " ");
       const rule = clause.replace(/ /g, "");
+      // Legacy owner rules also used the product name. Normalize it only
+      // for the complete, unconditional policy grammar, never quoted text or addresses.
+      const directive = rule.replace(/loomi/gi, "脉络");
       if (
         /^(?:本账号|本账户|脉络)?(?:(?:全部|任何|所有|一切)(?:内容|信息|资料|文件|邮件|数据|材料))?(?:一律)?(?:严禁|禁止|不得|不准|不允许)(?:通过脉络)?(?:外发|外传|对外发送|发送(?:任何|所有)?邮件|发邮件)$/.test(
-          rule
+          directive
         ) ||
         /^(?:严禁|禁止|不得|不准|不允许)(?:外发|外传|对外发送)(?:全部|任何|所有|一切)(?:内容|信息|资料|文件|邮件|数据|材料)$/.test(
-          rule
+          directive
         )
       )
         return true;

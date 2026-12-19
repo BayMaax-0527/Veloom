@@ -1,3 +1,4 @@
+import { getLoomiDisplayName } from "@veloom/shared/LoomiTypes";
 import * as Switch from "@radix-ui/react-switch";
 import { ArrowUpRight } from "lucide-react";
 import type { AppPreferences, AppPreferencesPatch } from "../../../shared/src/Types.js";
@@ -14,6 +15,7 @@ export function SettingsNotificationsSection({
   onUpdatePreferences,
   onOpenLoomi,
 }: SettingsNotificationsSectionProps) {
+  const name = getLoomiDisplayName(preferences.loomiAppearance);
   return (
     <div className="vl-settings-stack">
       <header className="vl-settings-page-head">
@@ -27,12 +29,15 @@ export function SettingsNotificationsSection({
         <div className="vl-settings-list">
           <div className="vl-settings-row">
             <div>
-              <div className="vl-setting-label">后台长对话完成时通知</div>
-              <p>当 Veloom 处于后台或未聚焦状态时，AI 完成回复后发送桌面提醒</p>
+              <div className="vl-setting-label">后台对话完成与 {name} 提醒</div>
+              <p>
+                Veloom 在后台时，通知你查看已完成的回复。关闭后也会停止 {name}
+                的桌面提醒，包括已允许突破勿扰的提醒。
+              </p>
             </div>
             <Switch.Root
               className="switch-root"
-              aria-label="后台长对话完成时通知"
+              aria-label={`后台对话完成与 ${name} 提醒`}
               checked={preferences.notifications.chatCompletedInBackground}
               onCheckedChange={(checked) =>
                 void onUpdatePreferences({ notifications: { chatCompletedInBackground: checked } })
@@ -99,7 +104,7 @@ export function SettingsNotificationsSection({
         <header>
           <h3>勿扰时段</h3>
           <p className="vl-settings-section-note">
-            勿扰时段内暂停桌面提醒，Loomi 的后台检查与自动更新也会自动推迟。
+            勿扰时段内暂停普通桌面提醒。{name} 仍可在原预算内工作，重大风险提醒需在 {name} 设置中单独授权。
           </p>
         </header>
         <div className="vl-settings-list">
@@ -138,11 +143,13 @@ export function SettingsNotificationsSection({
           {onOpenLoomi && (
             <div className="vl-settings-row">
               <div>
-                <div className="vl-setting-label">Loomi 提醒节拍与桌面提醒</div>
-                <p>及时提醒、每日汇总时间与 Loomi 桌面提醒已在「Loomi」页面集中管理</p>
+                <div className="vl-setting-label">{name} 提醒节拍与桌面提醒</div>
+                <p>
+                  及时提醒、每日汇总时间与 {name} 桌面提醒已在「{name}」页面集中管理
+                </p>
               </div>
               <button type="button" className="vl-modal-text-btn" onClick={onOpenLoomi}>
-                <span>前往 Loomi 设置</span>
+                <span>前往 {name} 设置</span>
                 <ArrowUpRight size={12} />
               </button>
             </div>

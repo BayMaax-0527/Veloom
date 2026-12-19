@@ -4,6 +4,8 @@ import { join } from "node:path";
 import { LoomLiteDb } from "@veloom/context-loom/lite/LoomLiteDb";
 import { runLoom, type LiteIO } from "@veloom/context-loom/lite/LoomUnderstand";
 import { viewLoom } from "@veloom/context-loom/lite/LoomView";
+import { actionMaterial } from "@veloom/context-loom/lite/ActionMaterial";
+import { emptySelection } from "@veloom/context-loom/core/Contracts";
 import { combineHistory } from "@veloom/context-loom/lite/LoomRetention";
 import { getWork, steps } from "@veloom/context-loom/lite/LoomWork";
 import { nextWake } from "@veloom/context-loom/lite/LoomSchedule";
@@ -166,14 +168,36 @@ for (const coverage of ["complete", "missing", "received"]) {
     });
     assert.deepEqual(await runLoom(s, start.io), { issues: [], published: 0 });
     if (coverage === "received") add(s, "confirmation", now + hour, mail, "报价已由对方确认");
-    const clock = model(now + hour, { workOps: [{ ...task, existingWorkId: "W1", progressState: "done" }] });
+    const clock = model(
+      now + hour,
+      coverage === "received"
+        ? { workOps: [{ ...task, existingWorkId: "W1", progressState: "done" }] }
+        : {
+            workOps: [{ ...task, existingWorkId: "W1", itemKind: "awaiting_other" }],
+            workDecisions: [
+              {
+                ...asap,
+                notify: {
+                  when: "now",
+                  reason: coverage === "missing" ? "读取不全，无法核实" : "已查完，未见回复",
+                },
+              },
+            ],
+          }
+    );
     const result = await runLoom(s, { ...clock.io, checkedSources: coverage === "missing" ? [] : [mail] });
     assert.equal(result.published, coverage === "received" ? 0 : 1);
     const v = viewLoom(s.db, true);
     if (coverage === "received") assert.equal(v.work[0].progress, "done");
     else {
       assert.match(v.turns[0].text, coverage === "missing" ? /无法核实/ : /未见/);
-      assert.equal(clock.calls.length, 0);
+      assert.equal(clock.calls.length, 1);
+      const input = JSON.parse(clock.calls[0]).context;
+      assert.equal(input.conversation.coverage[0].sources[0].checked, coverage === "complete");
+      assert.equal(input.works[0].condition, "等待报价确认");
+      const idle = model(now + hour + 100);
+      assert.equal((await runLoom(s, idle.io)).published, 0);
+      assert.equal(idle.calls.length, 0);
     }
   });
 }
@@ -432,3 +456,443 @@ test("仅本机忙闲日历命中时不阻断外部问答与对话配置，且�
   assert.ok(cfgModel.calls.every((payload) => !payload.includes("PRIVATE_SLOT_99")));
   assert.match(viewLoom(onlyLocal.db, true).turns.at(-1)?.text ?? "", /已暂停读取/);
 });
+
+const day = 24 * hour;
+const iso = (n: number) => new Date(n).toISOString();
+const cap = {
+  factKind: "constraint",
+  topicKey: "预算",
+  narrative: "采购限额120万",
+  supersessionKey: "cap",
+  citations: [{ originalId: "O1" }],
+};
+const activeFacts = (s: LoomLiteDb) =>
+  s.db.prepare("SELECT * FROM narrative_facts WHERE recorded_until IS NULL").all();
+
+for (const mode of ["mismatch", "missing", "repaired", "unavailable"]) {
+  test("本人纠正需有效新引文，补判只接收失败的记忆，独立工作继续 " + mode, async (t) => {
+    const s = seed(t);
+    add(s, "base", now, mail, "采购限额120万");
+    await runLoom(s, model(now, { memoryOps: [cap] }).io);
+    const owner = s.correct(String(activeFacts(s)[0].fact_id), "采购限额125万", now, now + 1);
+    await runLoom(s, model(now + 2).io);
+    const notice = "采购限额已提高到150万";
+    const basis = mode === "repaired" ? "正式批准采购限额150万" : "本周项目茶歇照常举行";
+    add(s, "follow", now + 3, mail, basis);
+    add(s, "other", now + 4);
+    const bad = {
+      ...cap,
+      narrative: notice,
+      previousFactId: "F1",
+      changeNotice: notice,
+      citations: [{ originalId: "O1", quote: mode === "missing" ? undefined : notice }],
+    };
+    const corrected = {
+      ...bad,
+      citations: [{ originalId: "O1", quote: mode === "repaired" ? basis : notice }],
+    };
+    const independent = { ...task, citations: [{ originalId: "O2", quote: "报价确认" }] };
+    const first = { memoryOps: [bad], workOps: [independent] };
+    const second = {
+      memoryOps: [corrected],
+      workOps: [{ ...task, title: "不应执行补判附带工作" }],
+      alert: "额外提醒",
+    };
+    const m = model(now + 4, first, ...(mode === "unavailable" ? [] : [second]));
+    const result = await runLoom(s, m.io);
+    assert.equal(m.calls.length, 2);
+    assert.equal(JSON.parse(m.calls[1]).context.extra.failures.length, 1);
+    assert.deepEqual(
+      viewLoom(s.db, true).work.map((w) => w.title),
+      [task.title]
+    );
+    const live = activeFacts(s).filter((f) => f.invalid_at == null || Number(f.invalid_at) > now + 4);
+    assert.equal(live.length, 1);
+    assert.equal(result.published, Number(mode === "repaired"));
+    if (mode === "repaired") {
+      assert.equal(live[0].narrative, notice);
+      assert.equal(activeFacts(s).find((r) => r.narrative === "采购限额125万")?.invalid_at, now + 3);
+      assert.equal(JSON.parse(String(live[0].citations_json))[0].quote, basis);
+      assert.deepEqual(
+        viewLoom(s.db, true).turns.map((t) => t.text),
+        [notice]
+      );
+    } else {
+      assert.match(result.issues.join(), /引文/);
+      assert.equal(activeFacts(s)[0].fact_id, owner);
+      assert.equal(activeFacts(s)[0].narrative, "采购限额125万");
+      assert.equal(viewLoom(s.db, true).turns.length, 0);
+    }
+  });
+}
+
+test("有效独立依据可以写当前记忆，失效材料只留历史，不能替换本人决定", async (t) => {
+  const s = seed(t);
+  add(s, "a", now, mail, "旧账户1");
+  await runLoom(s, model(now, {}).io);
+  s.retire("a", now + 1, "withdrawn");
+  add(s, "b", now + 2, mail, "付款账户2");
+  const event = { ...cap, factKind: "event", narrative: "付款账户1" };
+  const fresh = { ...event, narrative: "付款账户2", citations: [{ originalId: "O2", quote: "付款账户2" }] };
+  await runLoom(s, model(now + 2, { memoryOps: [event, { ...event, factKind: "hypothesis" }, fresh] }).io);
+  const hits = (history: boolean) =>
+    searchLoom(s.db, "付款账户", { domain: "work", at: now + 2, knownAt: now + 2, history }).filter(
+      (x) => x.kind === "fact"
+    );
+  assert.deepEqual(
+    hits(false).map((x) => x.text),
+    ["付款账户2"]
+  );
+  assert.equal(hits(true).find((x) => x.text === "付款账户1")?.recordedUntil, now + 2);
+  const decision = "坚持按原决定执行";
+  await chat(
+    s,
+    model(now + 3, {
+      answer: "已记下",
+      memoryOps: [
+        { ...cap, factKind: "decision", basisKind: "owner", supersessionKey: "owner", narrative: decision },
+      ],
+    }).io,
+    { op: "chat", text: decision }
+  );
+  add(s, "c", now + 4, mail, "改为新方案");
+  const attempt = {
+    ...cap,
+    factKind: "decision",
+    supersessionKey: "owner",
+    changeNotice: "改为新方案",
+    previousFactId: "F1",
+    narrative: "改为新方案",
+    citations: [{ originalId: "O1", quote: "改为新方案" }],
+  };
+  const m = model(now + 4, { memoryOps: [attempt] });
+  await runLoom(s, m.io);
+  assert.equal(JSON.parse(m.calls[0]).context.facts[0].text, decision);
+  assert.ok(activeFacts(s).some((f) => f.narrative === decision));
+  assert.ok(!activeFacts(s).some((f) => f.narrative === attempt.narrative));
+});
+
+test("同文、同引文按对象和维度独立检索，重放不增加版本", async (t) => {
+  const s = seed(t);
+  add(s, "policy", now, mail, "甲分公司与乙分公司采购限额均为120万");
+  const policy = {
+    memoryOps: [
+      { ...cap, scopeTarget: "甲分公司" },
+      { ...cap, scopeTarget: "乙分公司" },
+      { ...cap, scopeTarget: "乙分公司", supersessionKey: "annual" },
+    ],
+  };
+  await runLoom(s, model(now, policy).io);
+  const replay = model(now + day, policy);
+  await runLoom(s, { ...replay.io, review: true });
+  assert.equal(replay.calls.length, 1);
+  assert.equal(s.db.prepare("SELECT count(*) n FROM narrative_facts").get()!.n, 3);
+  for (const company of ["甲分公司", "乙分公司"]) {
+    const found = searchLoom(s.db, company, { domain: "work", knownAt: now + day, at: now + day }).filter(
+      (h) => h.kind === "fact"
+    )[0];
+    assert.equal(activeFacts(s).find((r) => r.fact_id === found?.id)?.scope_target, company);
+  }
+});
+
+test("同文复核能改结果、时钟与有效期，历史查询和假设原始寿命不变", async (t) => {
+  const s = seed(t);
+  add(s, "risk", now, mail, "文件尚未齐全，可能延期");
+  const risk = { ...cap, factKind: "hypothesis", narrative: "交付有延期风险", verifyAt: iso(now + day) };
+  await runLoom(s, model(now, { memoryOps: [risk] }).io);
+  const old = activeFacts(s)[0];
+  const check = {
+    ...risk,
+    op: "update",
+    previousFactId: "F1",
+    outcome: "unknown",
+    verifyAt: iso(now + 2 * day),
+  };
+  assert.equal(nextWake(s.db), now + day);
+  await runLoom(s, model(now + day, { memoryOps: [check] }).io);
+  assert.equal(nextWake(s.db), now + 2 * day);
+  assert.equal(activeFacts(s)[0].fact_id, old.fact_id);
+  assert.equal(JSON.parse(String(activeFacts(s)[0].review_json)).outcome, "unknown");
+  const until = now + 4 * day;
+  const due = model(now + 2 * day, {
+    memoryOps: [{ ...check, outcome: "supported", verifyAt: null, invalidAt: iso(until) }],
+  });
+  await runLoom(s, due.io);
+  assert.equal(due.calls.length, 1);
+  assert.equal(nextWake(s.db), until);
+  assert.equal(activeFacts(s).length, 1);
+  assert.equal(JSON.parse(String(activeFacts(s)[0].review_json)).since, now);
+  assert.equal(activeFacts(s)[0].invalid_at, until);
+  const find = (knownAt: number) =>
+    searchLoom(s.db, "交付有延期风险", { domain: "work", at: until, knownAt }).filter(
+      (h) => h.kind === "fact"
+    );
+  assert.equal(find(now + day)[0].id, old.fact_id);
+  assert.equal(find(until).length, 0);
+  s.prune(now + 91 * day);
+  assert.equal(activeFacts(s).length, 0);
+});
+
+for (const mode of ["update", "regenerate", "editing", "retire", "unpublished"]) {
+  test("后台换版保留本人手稿与披露范围，旧稿无法发送 " + mode, async (t) => {
+    const s = seed(t);
+    add(s);
+    const prepare = { when: "now", neededFacets: ["replyDrafts"] };
+    const cardOutput = {
+      card: { title: "报价确认", facets: { replyDrafts: [{ sourceRef: "O1", bodyText: "初稿" }] } },
+    };
+    await runLoom(
+      s,
+      model(
+        now,
+        {
+          workOps: [{ ...task, counterpartyRef: "O1", sensitive: "仅采购组可见" }],
+          workDecisions: [
+            { ...asap, notify: mode === "unpublished" ? { when: "never" } : asap.notify, prepare },
+          ],
+        },
+        cardOutput
+      ).io
+    );
+    const card = viewLoom(s.db, true).cards[0],
+      draft = card.facets.replyDrafts![0];
+    const bodyText = "本人手改，先确认税率";
+    const edit = () =>
+      actOnCard(
+        s,
+        { op: "edit", cardId: card.id, productId: draft.id, revision: draft.revision, bodyText },
+        model(now + 1).io
+      );
+    if (mode !== "editing") await edit();
+    const retire = mode === "retire" || mode === "unpublished";
+    if (retire) s.retire("m1", now + 2, "withdrawn");
+    else {
+      add(s, "m2", now + hour, mail, "进度更新，报价确认仍按原计划");
+      const next = model(
+        now + hour,
+        {
+          workOps: [{ ...task, existingWorkId: "W1", progressNote: "按原计划推进" }],
+          workDecisions: [
+            {
+              ...asap,
+              notify: { when: "never", reason: "不必再次打扰" },
+              ...(mode === "regenerate" ? { prepare } : {}),
+            },
+          ],
+        },
+        cardOutput
+      );
+      const infer = next.io.infer;
+      if (mode === "editing")
+        next.io.infer = async (req) => {
+          await edit();
+          return infer(req);
+        };
+      assert.equal((await runLoom(s, next.io)).published, 0);
+      assert.equal(next.calls.length, mode === "regenerate" ? 2 : 1);
+    }
+    const visible = viewLoom(s.db, true);
+    assert.equal(visible.cards.length, 1);
+    const current = visible.cards[0];
+    assert.equal(current.state, retire ? "superseded" : "open");
+    const edited = current.facets.replyDrafts![0];
+    assert.equal(edited.bodyText, bodyText);
+    assert.equal(edited.deliveryAvailable, false);
+    assert.equal(current.facets.sensitive, "仅采购组可见");
+    assert.doesNotMatch(visible.turns.map((t) => t.text).join(), /不必再次打扰/);
+    assert.throws(
+      () =>
+        actionMaterial(
+          s.db,
+          { selection: emptySelection, revision: 1, engine: "test", bindings: [] },
+          { id: current.id, proposal: edited.id, revision: edited.revision }
+        ),
+      retire ? /已变化/ : /最新内容/
+    );
+    s.remove(mail);
+    assert.equal(viewLoom(s.db, true).cards.length, 0);
+  });
+}
+
+for (const read of [true, false]) {
+  test("清退混合消息中的假设仅更新剩余卡片和引文，保持已读状态 " + read, async (t) => {
+    const s = seed(t);
+    add(s, "risk", now, mail, "可能延期");
+    const alert = {
+      alert: "可能延期",
+      citations: [{ originalId: "O1" }],
+      memoryOps: [{ ...cap, factKind: "hypothesis", narrative: "可能延期" }],
+    };
+    await runLoom(s, { ...model(now, alert).io, quiet: true });
+    add(s, "approved", now + 1, mail, "采购已获批准");
+    await runLoom(s, {
+      ...model(now + 1, { alert: "采购已获批准", citations: [{ originalId: "O1" }] }).io,
+      quiet: true,
+    });
+    await runLoom(s, model(now + hour).io);
+    const before = viewLoom(s.db, true);
+    assert.equal(before.cards.length, 2);
+    assert.equal(before.turns.length, 1);
+    if (read) s.db.exec("UPDATE agent_turns SET unread=0");
+    s.prune(now + 91 * day);
+    const after = viewLoom(s.db, true);
+    assert.equal(after.turns.length, 1);
+    assert.equal(after.turns[0].id, before.turns[0].id);
+    assert.equal(after.turns[0].unread, !read);
+    assert.equal(after.turns[0].text, "采购已获批准");
+    assert.equal(after.cards.length, 1);
+    assert.equal(after.cards[0].title, "采购已获批准");
+    assert.equal(
+      s.db.prepare("SELECT citations_json FROM agent_turns").get()?.citations_json,
+      '[{"originalId":"approved"}]'
+    );
+    assert.deepEqual(s.db.prepare("PRAGMA foreign_key_check").all(), []);
+    assert.equal((await runLoom(s, model(now + 91 * day).io)).published, 0);
+  });
+}
+
+test("最后一项过期才移除整条主动消息，仍关联长期工作的假设保留", async (t) => {
+  for (const linked of [true, false]) {
+    const s = seed(t);
+    add(s, "risk", now, mail, "采购可能延期");
+    const response = {
+      memoryOps: [{ ...cap, factKind: "hypothesis", narrative: "采购可能延期" }],
+      alert: "采购可能延期",
+      citations: cap.citations,
+      workOps: linked
+        ? [{ ...task, itemKind: "standing_watch", topicKey: cap.topicKey, citations: cap.citations }]
+        : [],
+    };
+    assert.equal((await runLoom(s, model(now, response).io)).published, 1);
+    s.prune(now + 91 * day);
+    const visible = viewLoom(s.db, true);
+    assert.equal(visible.turns.length, Number(linked));
+    assert.equal(visible.cards.length, Number(linked));
+    assert.equal(activeFacts(s).length, Number(linked));
+    assert.deepEqual(s.db.prepare("PRAGMA foreign_key_check").all(), []);
+  }
+});
+
+for (const mode of ["chat", "combined", "brief"]) {
+  test("对话及简报同轮更新记忆与工作，保留用户原文，旧稿不可发送 " + mode, async (t) => {
+    const s = seed(t);
+    add(s);
+    const instruction = { ...task, counterpartyRef: "O1", sensitive: "仅采购组可见" };
+    const plan = {
+      memoryOps: [cap],
+      workOps: [instruction],
+      workDecisions: [{ ...asap, prepare: { when: "now", neededFacets: ["replyDrafts"] } }],
+    };
+    const reply = {
+      card: { title: "报价确认", facets: { replyDrafts: [{ sourceRef: "O1", bodyText: "初稿" }] } },
+    };
+    await runLoom(s, model(now, plan, reply).io);
+    const card = viewLoom(s.db, true).cards[0],
+      draft = card.facets.replyDrafts![0];
+    const bodyText = "本人手改，先确认税率";
+    await actOnCard(
+      s,
+      { op: "edit", cardId: card.id, productId: draft.id, revision: draft.revision, bodyText },
+      model(now + 1).io
+    );
+    const next = {
+      answer: "已更新进度",
+      memoryOps: mode === "chat" ? [] : [{ ...cap, narrative: "采购限额150万", previousFactId: "F1" }],
+      workOps: [
+        { ...task, citations: [{ originalId: "O1" }], existingWorkId: "W1", progressNote: "按原计划推进" },
+      ],
+      workDecisions: [{ ...asap, notify: { when: "never" } }],
+    };
+    const m = model(now + hour, next);
+    if (mode === "brief") {
+      const { commitBrief, decisions } = await import("@veloom/context-loom/lite/LoomDecisions");
+      const { makeContext } = await import("@veloom/context-loom/lite/LoomUnderstand");
+      const { original, currentCard } = await import("@veloom/context-loom/lite/LoomWork");
+      add(s, "m2", now + hour);
+      const ctx = makeContext(s, m.io, "work", [original(s.db, "m2", "work")!]);
+      const result = commitBrief(s, ctx, decisions.parse(next), [currentCard(s.db, card.workId!)!]);
+      assert.deepEqual(result.changed, [card.workId]);
+      assert.equal(result.notice, undefined);
+    } else
+      await chat(s, m.io, {
+        op: "chat",
+        text: "报价确认，更新进度为按原计划推进，采购限额150万",
+        workId: card.workId,
+      });
+    const visible = viewLoom(s.db, true);
+    const current = visible.cards.find((c) => c.state === "open")!;
+    assert.notEqual(current.id, card.id);
+    assert.equal(current.facets.sensitive, "仅采购组可见");
+    assert.equal(current.facets.replyDrafts?.[0].bodyText, bodyText);
+    assert.equal(current.facets.replyDrafts?.[0].deliveryAvailable, false);
+    assert.equal(visible.work[0].note, "按原计划推进");
+    assert.equal(
+      s.db.prepare("SELECT card_state FROM work_cards WHERE card_id=?").get(card.id)?.card_state,
+      "superseded"
+    );
+    assert.equal(s.db.prepare("SELECT count(*) n FROM work_cards WHERE card_state='open'").get()?.n, 1);
+    if (mode !== "chat") assert.ok(activeFacts(s).some((f) => f.narrative === "采购限额150万"));
+  });
+}
+
+for (const state of ["active", "paused", "removed", "pauseAfter", "clearAfter", "revokeDuring"]) {
+  test("口吻参考独立于简报资格，引用仍受撤权与清除约束 " + state, async (t) => {
+    const s = seed(t);
+    add(s);
+    const meta = JSON.stringify({ mail: { account: "me@example.test" } });
+    s.db.prepare("update originals set metadata_json=? where original_id='m1'").run(meta);
+    s.source({ source_id: "out", category: "sent", collection_state: "active", access_tier: "full" });
+    s.ingest({
+      source_id: "out",
+      original_id: "sent1",
+      external_object: "sent1",
+      version_stamp: "1",
+      locator: "sent1",
+      raw_text: "本人历史口吻样本",
+      recipient_scope: "lan@example.org",
+      origin_class: "owner",
+      metadata_json: meta,
+      ingest_status: "processed",
+      observed_at: now - 1,
+      occurred_at: now - 1,
+    });
+    const setState = (status: string) =>
+      s.db.prepare("update sources_cursor set collection_state=? where source_id='out'").run(status);
+    if (state === "paused" || state === "removed") setState(state);
+    const plan = {
+      workOps: [task],
+      workDecisions: [{ ...asap, prepare: { when: "now", neededFacets: ["replyDrafts"] } }],
+    };
+    const reply = {
+      card: { title: "报价确认", facets: { replyDrafts: [{ sourceRef: "O1", bodyText: "初稿" }] } },
+    };
+    const m = model(now, plan, reply);
+    const infer = m.io.infer;
+    if (state === "revokeDuring")
+      m.io.infer = async (request) => {
+        if (request.stage === "S3") setState("removed");
+        return infer(request);
+      };
+    await runLoom(s, { ...m.io, digestTime: "10:00" });
+    const voice = JSON.parse(m.calls.at(-1)!).context.voice;
+    assert.equal(voice.length, Number(state !== "paused" && state !== "removed"));
+    const cards = viewLoom(s.db, true).cards;
+    assert.ok(cards.every((c) => c.citations.every((r) => r.originalId !== "sent1")));
+    if (state === "revokeDuring") {
+      assert.ok(!cards.some((c) => c.facets.replyDrafts?.length));
+      return;
+    }
+    if (state === "clearAfter") {
+      const backup = s.backup();
+      assert.match(JSON.stringify(backup.data.work_cards), /voice/);
+      s.restore(backup);
+      s.clear("out");
+      assert.equal(s.db.prepare("SELECT count(*) n FROM work_cards").get()?.n, 0);
+      assert.equal(s.db.prepare("SELECT count(*) n FROM work_items").get()?.n, 1);
+      return;
+    }
+    if (state === "pauseAfter") setState("paused");
+    const { publishDigest } = await import("@veloom/context-loom/lite/LoomSchedule");
+    assert.equal(publishDigest(s, now + 2 * hour, now + 2 * hour, "10:00"), 1);
+  });
+}

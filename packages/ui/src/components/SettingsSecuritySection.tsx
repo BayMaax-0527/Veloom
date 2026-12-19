@@ -386,7 +386,10 @@ export function SettingsSecuritySection({ onOpenLoomi, onNotice }: SettingsSecur
           <div className="vl-settings-row">
             <div>
               <div className="vl-setting-label">外发与写入类 MCP 操作始终要求确认</div>
-              <p>开启后，通过 MCP 发送消息或修改外部数据时需逐次确认。Loomi 的外发草稿仍需你审阅并签发。</p>
+              <p>
+                开启后，通过 MCP 发送消息或修改外部数据时需逐次确认。除已明确授权的持续委托外，Loomi
+                的外发草稿仍需你审阅并签发。
+              </p>
             </div>
             <Switch.Root
               className="switch-root"

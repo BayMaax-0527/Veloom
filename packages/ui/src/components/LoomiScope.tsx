@@ -103,6 +103,7 @@ export function useLoomiChanges(onRefresh: Refresh) {
 }
 
 type ScopeProps = {
+  grants?: import("@veloom/shared/LoomLite").LiteGrant[];
   snapshot: CoreState | null;
   activeProject?: Pick<ProjectRecord, "id" | "path" | "name"> | null;
   installedPlugins?: readonly InstalledPluginEntry[];
@@ -230,6 +231,7 @@ function QuickReviewCard({
 }
 
 export function LoomiScope({
+  grants,
   snapshot,
   activeProject,
   installedPlugins,
@@ -525,6 +527,40 @@ export function LoomiScope({
               </button>
             </div>
           )}
+
+          {enabled && grants?.length ? (
+            <details className={styles.grants}>
+              <summary>持续委托与临时关注 · {grants.length}</summary>
+              {grants.map(({ id, kind, title, domain, detail, until }) => {
+                const action = kind === "temporary" ? "停止关注" : "撤销委托";
+                return (
+                  <div className={styles.row} key={id}>
+                    <div className={styles.grantInfo}>
+                      <span>{title}</span>
+                      <small>{detail}</small>
+                      <small>
+                        {domain === "work" ? "工作" : "个人"} ·{" "}
+                        {until <= Date.now() ? "正在收尾" : "至 " + scopeTime(new Date(until).toISOString())}
+                      </small>
+                    </div>
+                    <button
+                      type="button"
+                      className={styles.stripAction}
+                      aria-label={action + " " + title}
+                      disabled={changes.saving}
+                      onClick={() =>
+                        void changes.commit(async () => {
+                          await getVeloomClient().loom2.core.lite({ op: "revokeGrant", id, kind, domain });
+                        })
+                      }
+                    >
+                      {action}
+                    </button>
+                  </div>
+                );
+              })}
+            </details>
+          ) : null}
 
           {enabled && change && (
             <QuickReviewCard

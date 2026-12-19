@@ -339,6 +339,7 @@ export interface PluginDispatchActionSpec {
  * Allows any CLI plugin to feed Context Loom deterministically with zero vendor TypeScript in host code.
  */
 export interface PluginSenseSourceSpec {
+  readEffects?: ("accessLog" | "markRead")[];
   senseId: string;
   label: string;
   description?: string;

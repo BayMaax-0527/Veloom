@@ -13,6 +13,7 @@ import {
   listConnectorReads,
   readConnector,
 } from "../apps/desktop/src/CoreConnectors.js";
+import { trustedIdentityPlugins } from "../apps/desktop/src/CoreConnectorCli.js";
 import type { ConnectorHost } from "../apps/desktop/src/CoreConnectorSession.js";
 import { isolatedRoot, noon } from "./fixtures/CoreSamples.js";
 import { setUp } from "./fixtures/CoreHarness.js";
@@ -270,9 +271,19 @@ test("C CLI cancellation tears down the active child, and a rejected budget cann
   const attempt = entry.read(controller.signal).next();
   let child: number | undefined;
   try {
+    // The four identity probes run in separate processes before the hung read.
+    // Wait for each fixture readiness signal before timing the chat command itself.
+    for (const [i, expected] of ["--version", "profile", "auth", "auth"].entries()) {
+      let probe: Trace | undefined;
+      for (let n = 0; n < 80 && !probe; n++) {
+        await delay(25);
+        probe = (await h.trace())[count + i];
+      }
+      assert.equal(probe?.args[0], expected);
+    }
     for (let i = 0; i < 80 && !child; i++) {
       await delay(25);
-      child = (await h.trace()).find((r) => r.args[0] === "chat")?.pid;
+      child = (await h.trace()).slice(count).find((r) => r.args[0] === "chat")?.pid;
     }
     assert.ok(child);
   } finally {
@@ -354,4 +365,66 @@ test("Historical connector review contacts the one versioned read-only detail, n
   const calls = (await h.trace()).slice(n).filter((r) => r.args[0] === "minutes");
   assert.equal(calls.length, 2);
   assert.ok(calls.every((r) => r.args[1] === "get" && r.args.includes("task-0")));
+});
+
+test("技能只从宿主已核实的只读声明选取，账号由宿主绑定，技能文本与模型不得增加参数或群范围", async (t) => {
+  const h = await setup(t);
+  const path = join(h.runtime.dataDir, "Guide.md");
+  await writeFile(path, "dws minutes +search\ndws chat +chat-messages --group team-b");
+  h.runtime.configStore.listSkills = async () => [
+    { path, name: "dingtalk-minutes", description: "dws minutes", scope: "global" },
+  ];
+  const scope = await h.grant("autonomous_skills");
+  const pages = [];
+  const at = (await h.trace()).length;
+  for await (const page of readConnector(
+    h.runtime,
+    scope.binding,
+    scope.selected,
+    noon,
+    live(),
+    [],
+    undefined,
+    undefined,
+    {
+      async complete(request) {
+        assert.ok(request.input.includes("Approved reads:"));
+        const text = JSON.stringify({
+          commands: [
+            { commandIndex: 1, effects: [] },
+            { commandIndex: 1, argv: ["minutes", "+search", "--extra"], effects: [] },
+            { argv: ["chat", "+chat-messages", "--group", "team-b"], effects: [] },
+            { argv: ["minutes", "+search", "--profile", "org:bob"], effects: [] },
+          ],
+        });
+        return { text, reported: "mock" };
+      },
+    }
+  ))
+    pages.push(page);
+  const calls = (await h.trace())
+    .slice(at)
+    .filter(({ args }) => !["profile", "auth", "--version"].includes(args[0]));
+  assert.equal(calls.length, 1, JSON.stringify(pages));
+  assert.deepEqual(calls[0].args.slice(0, 4), ["minutes", "+search", "--scope", "mine"]);
+  assert.ok(calls[0].args.includes("org:alice"));
+  assert.ok(!calls[0].args.includes("--extra"));
+  await writeFile(path, "dws minutes +search\ndws todo list");
+  assert.equal((await listConnectorReads(h.runtime, [scope.selected])).bindings.length, 0);
+});
+
+test("后台身份探测仅接受内置声明和安全配置的账号参数", async (t) => {
+  const h = await setup(t);
+  const allowed = await trustedIdentityPlugins(h.runtime, [h.plugin]);
+  assert.equal(allowed.length, 1);
+  assert.deepEqual(allowed[0].cli?.identityArgs, h.plugin.cli?.identityArgs);
+  const altered = structuredClone(h.plugin);
+  altered.cli!.identityArgs = ["unclassified"];
+  const invalid = structuredClone(h.plugin);
+  invalid.settings!.defaultProfile = "--unknown";
+  const other = structuredClone(h.plugin);
+  other.cli!.command = join(h.runtime.dataDir, "dws");
+  await copyFile(allowed[0].cli!.command, other.cli!.command);
+  assert.deepEqual(await trustedIdentityPlugins(h.runtime, [altered, invalid, other]), []);
+  assert.deepEqual(await h.trace(), []);
 });

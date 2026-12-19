@@ -1,3 +1,5 @@
+import { openLoomiTask } from "@veloom/context-loom/lite/LoomCoordination";
+import { recheckAnswer } from "./LoomiRecheck.js";
 import { basename } from "node:path";
 import { check, requireItem, hash } from "@veloom/context-loom/core/Contracts";
 import type { LiteIO } from "@veloom/context-loom/lite/LoomWork";
@@ -184,9 +186,25 @@ export async function executeLoomi(
   const instructions =
     context.instructions +
     (managed ? "\n当前是应用托管的临时目录。成果可直接在此生成，不冒充已保存到用户项目。" : "");
+  const task = openLoomiTask(store, ctx.domain, access.auth.revision);
+  let changedAfterStaging = false;
+  const updates = (includeStaged = false) => {
+    const changes = task.take(ctx, includeStaged);
+    if (changes)
+      for (const o of changes) {
+        const originalId = ctx.os[Number(o.id.slice(1)) - 1].original_id;
+        if (!context.sources.some((s) => s.originalId === originalId)) context.sources.push({ originalId });
+      }
+    return changes;
+  };
+  const attachUpdate = (output: string) => {
+    const fresh = updates();
+    if (fresh && (submitted || written.length)) changedAfterStaging = true;
+    return !fresh ? output : output + "\n" + JSON.stringify({ loomiChanges: fresh });
+  };
   const loom = async (name: string, query: string) => {
     await verify();
-    return context.loom(name, query);
+    return attachUpdate(await context.loom(name, query));
   };
   const common = { rt, sessionId, project, trimmed: r.text, signal, sessionAuthorizedPaths, documentScopes };
   const written: string[] = [];
@@ -248,7 +266,9 @@ export async function executeLoomi(
             if (name === presentTool.name) {
               try {
                 submitted = context.validate(args);
-                return { outputText: "已暂存。请简短总结，不要重复列出成果。尚未执行任何交付或外发。" };
+                return {
+                  outputText: attachUpdate("已暂存。请简短总结，不要重复列出成果。尚未执行任何交付或外发。"),
+                };
               } catch (e) {
                 return { isError: true, outputText: e instanceof Error ? e.message : "成果格式无效" };
               }
@@ -260,7 +280,7 @@ export async function executeLoomi(
             for (const path of saved) run.receipt("已写入 " + basename(path));
             if (saved.length && managed && !context.focus?.execution)
               run.saved(await writtenProducts(rt, project, saved));
-            return output;
+            return { ...output, outputText: attachUpdate(output.outputText) };
           },
           callbacks: {
             onTextDelta: (t) => {
@@ -403,6 +423,28 @@ export async function executeLoomi(
       });
       output = await present(store, io, ctx, access.auth, raw, artifacts);
     }
+    const late = !raw.setting && updates(changedAfterStaging && !!output.facets);
+    if (late) {
+      let note = "";
+      try {
+        note = await recheckAnswer(
+          rt,
+          model,
+          selectedProfile,
+          r.text,
+          raw.answer ?? "",
+          late,
+          output.facets,
+          signal,
+          verify
+        );
+      } catch {
+        signal.throwIfAborted();
+        note = "处理期间收到新材料，尚未核对其对本次结果的影响。";
+      }
+      if (updates()) note = [note, "复核期间又有新材料，尚未计入本次结果。"].filter(Boolean).join("\n");
+      if (note) raw.answer = [raw.answer, note].filter(Boolean).join("\n");
+    }
     if (output.facets) {
       retainedOutput = true;
       output.facets.execution = {
@@ -415,6 +457,7 @@ export async function executeLoomi(
     await verify();
     return { ...output, outcome: raw, title: raw.title };
   } finally {
+    task.close();
     if (managed && !operated && !written.length && !retainedOutput && !context.focus?.execution) {
       releaseEmptyWorkspace(rt, project);
     }

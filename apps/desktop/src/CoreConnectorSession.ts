@@ -13,6 +13,7 @@ import type {
 } from "../../../packages/shared/src/PluginMarketplaceTypes.js";
 import type { SkillInfo } from "../../../packages/shared/src/Types.js";
 import type { Program } from "./CoreConnectorProcess.js";
+import type { AutonomousRead } from "./CoreAutonomousSkillGuard.js";
 import type { SkillGuideEntry } from "./CoreAutonomousSensor.js";
 
 export interface ChatDispatchBindingSpec {
@@ -58,8 +59,15 @@ export type Instance = {
   label: string;
   local: string;
 };
-export type Query = { from: string; until: string; cursor: string; page: number; metadataOnly: boolean };
-export type RecordPaths = Partial<
+export type Query = {
+  from: string;
+  until: string;
+  cursor: string;
+  page: number;
+  metadataOnly: boolean;
+  probing?: boolean;
+};
+export type RecordPaths = { versionPath?: string } & Partial<
   Pick<
     PluginSenseSourceSpec,
     | "itemsPath"
@@ -76,6 +84,10 @@ export type RecordPaths = Partial<
 export interface Capability {
   option: ConnectorReadOption;
   paths: RecordPaths;
+  description?: string;
+  objectForId?(source: string, id: string): string;
+  /** Only a host-bound resource, never a model-supplied URI. */
+  subscribe?(changed: () => void): Promise<void>;
   maxPages: number;
   numbered: boolean;
   cursor: boolean;
@@ -90,6 +102,7 @@ export interface Capability {
     profile?: string;
     profileFlag?: string;
     guides: SkillGuideEntry[];
+    reads: AutonomousRead[];
     chatDispatch?: ChatDispatchBindingSpec;
     verifyActor?: () => Promise<void>;
   };
@@ -139,7 +152,9 @@ export function option(
   return { kind, instance, events, label: source.label + " · " + account + " · " + label, grant };
 }
 export function sourceFor(grant: ConnectorReadGrant) {
-  const fingerprint = hash("read-scope-v1", grant);
+  // Trace consent changes the authorization stamp, not the source's archival identity.
+  const { readEffects: _effects, ...scope } = grant;
+  const fingerprint = hash("read-scope-v1", scope);
   return { source: grant.kind + ":" + key(fingerprint), fingerprint };
 }
 export function bindingFor(grant: ConnectorReadGrant, label: string) {

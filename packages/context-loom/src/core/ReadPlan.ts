@@ -138,12 +138,16 @@ export function pairedTargets(bindings: Binding[], ids: string[]) {
   const accounts = new Set(
     bindings
       .filter((b) => ids.includes(b.source) && (b.category === "mail" || b.category === "sent"))
-      .map((b) => b.account)
+      .map((b) => key(b.domain, b.fingerprint, b.account))
   );
   return unique([
     ...ids,
     ...bindings
-      .filter((b) => accounts.has(b.account) && (b.category === "mail" || b.category === "sent"))
+      .filter(
+        (b) =>
+          accounts.has(key(b.domain, b.fingerprint, b.account)) &&
+          (b.category === "mail" || b.category === "sent")
+      )
       .map((b) => b.source),
   ]);
 }

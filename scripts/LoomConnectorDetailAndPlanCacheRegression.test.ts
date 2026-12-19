@@ -195,6 +195,11 @@ console.log(JSON.stringify({ items: [] }));
         binding,
         programSpec: spec,
         commandBase: "work-cli",
+        reads: [
+          { label: "mentions", argvTemplate: ["chat", "mentions", "-f", "json"] },
+          { label: "docs", argvTemplate: ["drive", "recent-docs", "--start", "{{fromIso}}", "-f", "json"] },
+          { label: "unavailable", argvTemplate: ["chat", "broken-scan", "-f", "json"] },
+        ],
         ownerName: "林致远",
         guides,
         from: windowStart(until),
@@ -267,6 +272,11 @@ console.log(JSON.stringify({ items: [] }));
         binding,
         programSpec: spec,
         commandBase: "work-cli",
+        reads: [
+          { label: "mentions", argvTemplate: ["chat", "mentions", "-f", "json"] },
+          { label: "docs", argvTemplate: ["drive", "recent-docs", "--start", "{{fromIso}}", "-f", "json"] },
+          { label: "unavailable", argvTemplate: ["chat", "broken-scan", "-f", "json"] },
+        ],
         ownerName: "林致远",
         guides,
         from: windowStart(until),
@@ -318,4 +328,11 @@ console.log(JSON.stringify({ items: [] }));
   const c1Map = new Map(c1.items.map((i) => [i.object, i.version]));
   const c2Map = new Map(c2.items.map((i) => [i.object, i.version]));
   assert.deepEqual([...c2Map.entries()].sort(), [...c1Map.entries()].sort());
+
+  // Previously successful plans still require an exact match to the current host declaration.
+  planCache.get(binding.source)!.commands[0].argvTemplate.push("--unknown");
+  const c3 = await runWithCache("2026-12-08T07:00:00.000Z");
+  assert.ok(llmCalls > callsBeforeRun2);
+  assert.equal(c3.items.length, 2);
+  assert.ok(!planCache.get(binding.source)!.commands[0].argvTemplate.includes("--unknown"));
 });

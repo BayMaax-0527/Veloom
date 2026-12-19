@@ -3,6 +3,8 @@ import { chmodSync, lstatSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { check, hash } from "../core/Contracts.js";
+import { refreshUnread } from "./LoomWork.js";
+import { normalizeRetirements, resolveVersion, type VersionEvidence } from "./LoomOriginalVersions.js";
 import { liteSchema } from "./LoomLiteSchema.js";
 import { citedSources, isVisible, type LiteCitation } from "./LoomSearch.js";
 import {
@@ -69,6 +71,8 @@ export interface LiteFact {
   citations_json?: string;
   created_at?: number;
   recorded_until?: number | null;
+  review_at?: number | null;
+  review_json?: string | null;
 }
 export interface LiteCard {
   card_id?: string;
@@ -96,10 +100,21 @@ const activeCard = "card_state IN ('prepared','open')";
 function mergedRefs(left: string, right: string) {
   const all: LiteCitation[] = [...JSON.parse(left), ...JSON.parse(right)];
   return JSON.stringify([
-    ...new Map(all.map((c) => [JSON.stringify([c.originalId, c.factId, c.sourceId]), c])).values(),
+    ...new Map(
+      all.map((c) => [JSON.stringify([c.originalId, c.factId, c.sourceId, "use" in c ? c.use : null]), c])
+    ).values(),
   ]);
 }
 type FactRow = Required<LiteFact>;
+
+export function nextFactReview(from: number, until: number | null, now: number, json?: string | null) {
+  const at = json ? JSON.parse(json).verifyAt : null;
+  return (
+    [from, until, at]
+      .filter((t): t is number => Number.isSafeInteger(t) && t > now && (until === null || t <= until))
+      .sort((a, b) => a - b)[0] ?? null
+  );
+}
 
 export class LoomLiteDb {
   readonly db: DatabaseSync;
@@ -127,6 +142,41 @@ export class LoomLiteDb {
           this.db.exec("ALTER TABLE agent_turns ADD COLUMN execution_json TEXT");
         if (!this.db.prepare("SELECT 1 FROM pragma_table_info('agent_turns') WHERE name='desktop_at'").get())
           this.db.exec("ALTER TABLE agent_turns ADD COLUMN desktop_at INTEGER");
+        if (
+          !this.db.prepare("SELECT 1 FROM pragma_table_info('narrative_facts') WHERE name='review_at'").get()
+        ) {
+          this.db.exec(`
+            ALTER TABLE narrative_facts ADD COLUMN review_at INTEGER;
+            ALTER TABLE narrative_facts ADD COLUMN review_json TEXT;
+            UPDATE narrative_facts SET review_at=CASE WHEN valid_from>created_at THEN valid_from ELSE invalid_at END WHERE recorded_until IS NULL;
+            UPDATE originals SET ingest_status='pending' WHERE ingest_status='skipped_marketing' AND active=1;
+            UPDATE work_items SET
+              next_check_at=min(coalesce(next_check_at,json_extract(next_steps_json,'$.notifyAt')),json_extract(next_steps_json,'$.notifyAt')),
+              next_steps_json=json_set(json_remove(next_steps_json,'$.notifyAt'),'$.checkAt',
+                min(coalesce(json_extract(next_steps_json,'$.checkAt'),json_extract(next_steps_json,'$.notifyAt')),json_extract(next_steps_json,'$.notifyAt')))
+              WHERE json_extract(next_steps_json,'$.condition') IS NOT NULL
+                AND json_extract(next_steps_json,'$.notifyAt') IS NOT NULL AND progress_state NOT IN ('done','cancelled');
+          `);
+          this.db
+            .prepare(`UPDATE narrative_facts SET recorded_until=max(created_at,?) WHERE recorded_until IS NULL AND EXISTS
+            (SELECT 1 FROM json_each(citations_json) j JOIN originals o ON o.original_id=json_extract(j.value,'$.originalId') WHERE o.active=0)`)
+            .run(Date.now());
+        }
+        const retired = normalizeRetirements(this.db);
+        if (retired) this.invalidate(retired.facts, retired.originals, retired.now, undefined, true);
+        // Earlier builds could consume the review marker on an empty decision.
+        // Restore only an existing future checkpoint; restored backups have
+        // neither invalidation metadata nor live schedules.
+        this.db
+          .prepare(`UPDATE work_items SET next_check_at=due_at,
+          next_steps_json=json_set(next_steps_json,'$.checkAt',due_at)
+          WHERE next_check_at IS NULL AND due_at>? AND muted=0 AND progress_state NOT IN ('done','cancelled')
+          AND json_extract(next_steps_json,'$.invalidated')=1
+          AND json_extract(next_steps_json,'$.checkAt') IS NULL`)
+          .run(Date.now());
+        this.db.exec(
+          "CREATE INDEX IF NOT EXISTS idx_facts_review ON narrative_facts(review_at) WHERE review_at IS NOT NULL AND recorded_until IS NULL"
+        );
         this.db.exec(
           "INSERT INTO originals_fts(originals_fts,rank) VALUES('secure-delete',1); INSERT INTO facts_fts(facts_fts,rank) VALUES('secure-delete',1);"
         );
@@ -187,56 +237,146 @@ export class LoomLiteDb {
     this.insert("sources_cursor", input);
   }
   ingest(input: LiteOriginal): string {
+    return this.ingestVersion(input, "direct").id;
+  }
+  ingestVersion(original: LiteOriginal, evidence: VersionEvidence) {
     return this.tx(() => {
-      const source = this.db.prepare("SELECT * FROM sources_cursor WHERE source_id=?").get(input.source_id);
+      const source = this.db
+        .prepare("SELECT * FROM sources_cursor WHERE source_id=?")
+        .get(original.source_id);
       check(
-        source?.collection_state === "active" && (!input.domain || input.domain === source.domain),
+        source?.collection_state === "active" && (!original.domain || original.domain === source.domain),
         "来源已暂停或未获授权"
       );
-      check(input.external_object && input.version_stamp, "原件身份不完整");
-      const id = input.original_id ?? hash(input.source_id, input.external_object, input.version_stamp);
-      const existing = this.db
-        .prepare("SELECT source_id,external_object,version_stamp FROM originals WHERE original_id=?")
-        .get(id);
-      if (existing) {
-        check(
-          existing.source_id === input.source_id &&
-            (existing.external_object === "" ||
-              (existing.external_object === input.external_object &&
-                existing.version_stamp === input.version_stamp)),
-          "原件编号冲突"
-        );
-        return id;
+      check(original.external_object && original.version_stamp, "原件身份不完整");
+      valid(original.metadata_json);
+      const {
+        id,
+        insert: input,
+        gap,
+        cleared,
+      } = resolveVersion(this.db, original, evidence, source.category === "cli" || source.category === "mcp");
+      if (gap && evidence !== "current" && !String(source.last_gap_note).split("\n").includes(gap)) {
+        this.db
+          .prepare("UPDATE sources_cursor SET last_gap_note=? WHERE source_id=?")
+          .run([source.last_gap_note, gap].filter(Boolean).join("\n"), original.source_id);
       }
-      valid(input.metadata_json);
+      const result = { id, added: !!input, gap, cleared };
+      if (!input) return result;
       if (input.active !== 0) {
         for (const old of this.db
           .prepare("SELECT original_id FROM originals WHERE source_id=? AND external_object=? AND active=1")
           .all(input.source_id, input.external_object)) {
-          this.retire(String(old.original_id), input.observed_at);
+          this.retire(String(old.original_id), input.observed_at, "superseded");
         }
       }
       const ingest_status =
-        input.origin_class === "system"
-          ? "system_ignored"
-          : (input.ingest_status ??
-            (input.channel_kind === "bulk_marketing" ? "skipped_marketing" : "pending"));
-      this.insert("originals", { ...input, original_id: id, domain: source.domain, ingest_status });
-      return id;
+        input.ingest_status === "system_ignored" || input.ingest_status === "processed"
+          ? input.ingest_status
+          : "pending";
+      // Use only the exact object, thread or source selected by the model. The match
+      // advances the wake time, never a decision, priority or permission.
+      const watched =
+        ingest_status === "pending" &&
+        !!this.db
+          .prepare(`SELECT 1 FROM work_items
+          WHERE domain=? AND progress_state NOT IN ('done','cancelled') AND muted=0
+            AND json_extract(next_steps_json,'$.watch.source')=?
+            AND json_extract(next_steps_json,'$.watch.until')>?
+            AND coalesce(json_extract(next_steps_json,'$.watch.object'),?)=?
+            AND coalesce(json_extract(next_steps_json,'$.watch.thread'),?)=? LIMIT 1`)
+          .get(
+            source.domain,
+            input.source_id,
+            input.observed_at,
+            input.external_object,
+            input.external_object,
+            input.thread_key ?? "",
+            input.thread_key ?? ""
+          );
+      this.insert("originals", {
+        ...input,
+        original_id: id,
+        domain: source.domain,
+        ingest_status,
+        fast_wake: watched ? 1 : input.fast_wake,
+      });
+      return result;
     });
   }
-  retire(originalId: string, now = Date.now()) {
+  retire(
+    originalId: string,
+    now = Date.now(),
+    reason: "unavailable" | "withdrawn" | "superseded" = "unavailable"
+  ) {
     this.tx(() => {
       const changed = this.db
-        .prepare("UPDATE originals SET active=0 WHERE original_id=? AND active=1")
-        .run(originalId).changes;
-      if (changed) this.invalidate([], [originalId], now);
+        .prepare(`UPDATE originals SET active=0,
+        metadata_json=json_set(metadata_json,'$.queuedAt',CASE WHEN ingest_status='pending' THEN observed_at ELSE ? END,'$.retiredAt',?,'$.retiredReason',?),
+        ingest_status=CASE WHEN ingest_status='system_ignored' THEN ingest_status ELSE 'pending' END
+        WHERE original_id=? AND active=1`)
+        .run(now, now, reason, originalId).changes;
+      if (!changed) return;
+      // Withdraw a derived claim as a current answer until the model checks the surviving evidence.
+      // The original and its historical claims remain readable at their previous knowledge time.
+      const ids = this.db
+        .prepare(`UPDATE narrative_facts SET recorded_until=max(created_at,?),review_at=NULL
+        WHERE recorded_until IS NULL AND EXISTS(SELECT 1 FROM json_each(citations_json)
+          WHERE json_extract(value,'$.originalId')=?) RETURNING fact_id`)
+        .all(now, originalId);
+      this.invalidate(
+        ids.map((r) => String(r.fact_id)),
+        [originalId],
+        now,
+        undefined,
+        true
+      );
     });
   }
-  private invalidate(factIds: string[], originalIds: string[], now: number, add?: LiteCitation) {
+  withdrawFact(id: string, now: number) {
+    const row = this.db
+      .prepare(
+        "UPDATE narrative_facts SET recorded_until=max(created_at,?),review_at=NULL WHERE fact_id=? AND recorded_until IS NULL RETURNING citations_json"
+      )
+      .get(now, id);
+    if (row)
+      this.invalidate(
+        [id],
+        JSON.parse(String(row.citations_json))
+          .map((r: LiteCitation) => r.originalId)
+          .filter(Boolean),
+        now
+      );
+  }
+  // A change in applicability has to reach existing work even when a source is silent.
+  activateFact(row: FactRow, now: number) {
+    const prior = this.db
+      .prepare("SELECT fact_id,citations_json FROM narrative_facts WHERE superseded_by=?")
+      .all(row.fact_id);
+    if (row.invalid_at != null && row.invalid_at <= now)
+      prior.push({ fact_id: row.fact_id, citations_json: row.citations_json });
+    if (!prior.length) return;
+    const related = prior.flatMap((r) =>
+      (JSON.parse(String(r.citations_json)) as LiteCitation[]).flatMap((c) =>
+        c.originalId ? [c.originalId] : []
+      )
+    );
+    this.invalidate(
+      prior.map((r) => String(r.fact_id)),
+      related,
+      now
+    );
+  }
+  private invalidate(
+    factIds: string[],
+    originalIds: string[],
+    now: number,
+    add?: LiteCitation,
+    allVersions = false
+  ) {
     if (!factIds.length && !originalIds.length) return;
     // When a work cites a specific fact, sibling facts from the same document remain independent.
-    const fallback = factIds.length ? "json_extract(value,'$.factId') IS NULL AND " : "";
+    const fallback = factIds.length && !allVersions ? "json_extract(value,'$.factId') IS NULL AND " : "";
     const refs =
       "EXISTS (SELECT 1 FROM json_each(citations_json) WHERE json_extract(value,'$.factId') IN (SELECT value FROM json_each(?)) OR (" +
       fallback +
@@ -244,27 +384,45 @@ export class LoomLiteDb {
     const args = [JSON.stringify(factIds), JSON.stringify(originalIds)];
     const work = this.db
       .prepare(
-        "SELECT work_id,citations_json FROM work_items WHERE progress_state NOT IN ('cancelled','done') AND (" +
+        "SELECT work_id,citations_json,next_steps_json FROM work_items WHERE progress_state NOT IN ('cancelled','done') AND (" +
           refs +
           " OR (citations_json='[]' AND evidence_orig_id IN (SELECT value FROM json_each(?))))"
       )
       .all(...args, args[1]);
     const update = this.db.prepare(
-      "UPDATE work_items SET revision=revision+1,next_check_at=NULL,next_steps_json=json_remove(next_steps_json,'$.notifyAt','$.prepareAt','$.checkAt','$.condition','$.requested','$.reason','$.retry','$.deferred'),citations_json=?,updated_at=? WHERE work_id=?"
+      "UPDATE work_items SET revision=revision+1,next_check_at=?,next_steps_json=json_set(json_remove(next_steps_json,'$.notifyAt','$.prepareAt','$.checkAt','$.reason','$.retry'),'$.checkAt',?,'$.invalidated',1),citations_json=?,updated_at=? WHERE work_id=?"
     );
     for (const row of work) {
       const citations = String(row.citations_json);
-      update.run(add ? JSON.stringify([...JSON.parse(citations), add]) : citations, now, row.work_id);
+      const plan = JSON.parse(String(row.next_steps_json));
+      if (!add && plan.invalidated && plan.checkAt != null && plan.checkAt <= now) continue;
+      // Full-access owner decisions already have a pending review. Local-only
+      // decisions must retain a checkpoint without waking an external model.
+      const queued =
+        add &&
+        this.db
+          .prepare(`SELECT 1 FROM originals o JOIN sources_cursor s USING(source_id)
+        WHERE o.original_id=? AND o.ingest_status='pending' AND s.access_tier='full' AND s.collection_state='active'`)
+          .get(add.originalId!);
+      const when = queued ? null : now;
+      update.run(
+        when,
+        when,
+        add ? JSON.stringify([...JSON.parse(citations), add]) : citations,
+        now,
+        row.work_id
+      );
     }
-    this.db
+    const affected = this.db
       .prepare(
         "UPDATE work_cards SET card_state='superseded',updated_at=? WHERE " +
           activeCard +
           " AND (" +
           refs +
-          " OR work_id IN (SELECT value FROM json_each(?)))"
+          " OR work_id IN (SELECT value FROM json_each(?))) RETURNING turn_id"
       )
-      .run(now, ...args, JSON.stringify(work.map((r) => r.work_id)));
+      .all(now, ...args, JSON.stringify(work.map((r) => r.work_id)));
+    for (const id of new Set(affected.map((c) => c.turn_id))) if (id) refreshUnread(this.db, String(id));
   }
 
   fact(input: LiteFact, now = input.created_at ?? Date.now(), opts?: { invalidate?: boolean }): string {
@@ -345,12 +503,15 @@ export class LoomLiteDb {
       scope_target: scope,
       created_at: now,
       invalid_at: end,
+      review_at: nextFactReview(start, end, now, input.review_json),
       recorded_until: null,
       superseded_by: null,
     });
     for (const prior of changed) {
       this.db
-        .prepare("UPDATE narrative_facts SET recorded_until=?,superseded_by=? WHERE fact_id=?")
+        .prepare(
+          "UPDATE narrative_facts SET recorded_until=max(created_at,?),superseded_by=? WHERE fact_id=?"
+        )
         .run(now, id, prior.fact_id);
       if (prior.valid_from < start) this.slice(prior, prior.valid_from, start, now);
       if (end !== null && (prior.invalid_at === null || prior.invalid_at > end))
@@ -373,11 +534,15 @@ export class LoomLiteDb {
   }
   private slice(row: FactRow, from: number, to: number | null, now: number) {
     const id = randomUUID();
+    const review = JSON.parse(row.review_json ?? "{}");
+    if (row.fact_kind === "hypothesis") review.since ??= row.created_at;
     this.insert("narrative_facts", {
       ...row,
       fact_id: id,
       valid_from: from,
       invalid_at: to,
+      review_at: nextFactReview(from, to, now, row.review_json),
+      review_json: row.fact_kind === "hypothesis" ? JSON.stringify(review) : row.review_json,
       created_at: now,
       recorded_until: null,
       superseded_by: null,
@@ -431,7 +596,9 @@ export class LoomLiteDb {
       // version's business interval intact for historical reads and for undo.
       if (start < old.valid_from) {
         this.db
-          .prepare("UPDATE narrative_facts SET recorded_until=?,superseded_by=NULL WHERE fact_id=?")
+          .prepare(
+            "UPDATE narrative_facts SET recorded_until=max(created_at,?),superseded_by=NULL WHERE fact_id=?"
+          )
           .run(now, factId);
       }
       const replacement = { originalId, factId: id };
@@ -489,11 +656,20 @@ export class LoomLiteDb {
         .all(old.citations_json, old.domain, old.citations_json) as unknown as FactRow[];
       const restored: string[] = [];
       for (const row of current) {
-        this.db.prepare("UPDATE narrative_facts SET recorded_until=? WHERE fact_id=?").run(now, row.fact_id);
+        this.db
+          .prepare("UPDATE narrative_facts SET recorded_until=max(created_at,?) WHERE fact_id=?")
+          .run(now, row.fact_id);
         for (const r of prev) {
           const start = Math.max(row.valid_from, r.valid_from);
           const end = Math.min(row.invalid_at ?? Infinity, r.invalid_at ?? Infinity);
-          if (start < end && isVisible(this.db, r.citations_json, { domain: r.domain }))
+          if (
+            start < end &&
+            isVisible(this.db, r.citations_json, { domain: r.domain }) &&
+            !this.db
+              .prepare(`SELECT 1 FROM json_each(?) j JOIN originals o ON o.original_id=json_extract(j.value,'$.originalId')
+              WHERE o.active=0 LIMIT 1`)
+              .get(r.citations_json)
+          )
             restored.push(this.slice(r, start, Number.isFinite(end) ? end : null, now));
         }
       }
@@ -502,7 +678,9 @@ export class LoomLiteDb {
       );
       const source = citedSources(this.db, old.citations_json, { domain: old.domain })?.[0];
       this.db
-        .prepare("UPDATE originals SET active=0 WHERE original_id IN (SELECT value FROM json_each(?))")
+        .prepare(
+          "UPDATE originals SET active=0,ingest_status='processed' WHERE original_id IN (SELECT value FROM json_each(?))"
+        )
         .run(JSON.stringify(originals));
       // Track the owner's undo separately. Never put the withdrawn statement back in the model context.
       const undo =
@@ -635,11 +813,33 @@ export class LoomLiteDb {
       const ids = this.db
         .prepare("SELECT original_id FROM originals WHERE source_id=? AND external_object<>''")
         .all(sourceId);
-      this.clearOriginals(ids.map((row) => String(row.original_id)));
+      if (ids.length)
+        clearOriginals(
+          this.db,
+          ids.map((row) => String(row.original_id)),
+          true
+        );
     });
   }
   clearOriginals(ids: string[], keepMarker = true) {
-    if (ids.length) this.tx(() => clearOriginals(this.db, ids, keepMarker));
+    if (!ids.length) return;
+    this.tx(() => {
+      // Clearing one citation must also erase copies of that source version. The
+      // canonical blank marker prevents a later listing from recreating any copy.
+      const copies = keepMarker
+        ? this.db
+            .prepare(`SELECT DISTINCT copy.original_id FROM json_each(?) j
+        JOIN originals o ON o.original_id=j.value JOIN originals copy ON copy.source_id=o.source_id
+          AND copy.external_object=o.external_object AND copy.version_stamp=o.version_stamp
+        WHERE o.external_object<>''`)
+            .all(JSON.stringify(ids))
+        : [];
+      clearOriginals(
+        this.db,
+        [...new Set([...ids, ...copies.map((r) => String(r.original_id))])],
+        keepMarker
+      );
+    });
   }
   resetClear(sourceId: string) {
     this.db

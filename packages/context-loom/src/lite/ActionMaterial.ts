@@ -1,3 +1,4 @@
+import { mailAddress } from "./ActionAddress.js";
 import type { DatabaseSync } from "node:sqlite";
 import { basename, isAbsolute } from "node:path";
 import type { DeliverySelection } from "@veloom/shared/LoomDelivery.js";
@@ -7,7 +8,6 @@ import {
   hash,
   iso,
   key,
-  liteOriginalId,
   requireItem,
   unique,
   type Authorization,
@@ -25,6 +25,7 @@ import {
 import { dayMs } from "../core/WindowAging.js";
 import { allowsIsolatedNonTargetGaps } from "../core/SourceVerification.js";
 import { bodyWarning, disclosure, ownerProhibitsMail } from "../core/Disclosure.js";
+import { validLiteOriginalId } from "./LoomOriginalVersions.js";
 import { sentBindings, turnAuthority } from "./ActionScope.js";
 export { standaloneRecipient, standaloneSender, standaloneSnapshot } from "./ActionScope.js";
 
@@ -33,7 +34,7 @@ const changed = "工作、所用依据或产物已变化，请重新核对。";
 const gap = "相关来源、目标或已发送记录尚未完整核实，请先更新。";
 const hidden = /[\0-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u061c\u200b\u200e\u200f\u202a-\u202e\u2066-\u2069\uFEFF]/u;
 
-function inputs(
+export function actionInputs(
   db: DatabaseSync,
   auth: Authorization,
   domain: string,
@@ -92,7 +93,7 @@ function inputs(
     check(
       b.domain === domain &&
         b.category === o.category &&
-        id === liteOriginalId(b, object, version) &&
+        validLiteOriginalId(b, o) &&
         !(outgoing && b.localOnly),
       changed
     );
@@ -173,7 +174,7 @@ export function actionMaterial(
     ...attachmentIds.map((originalId) => ({ originalId })),
     ...deps,
   ];
-  const { refs, owners, facts, coverage } = inputs(
+  const { refs, owners, facts, coverage } = actionInputs(
     db,
     auth,
     String(card.domain),
@@ -226,7 +227,7 @@ export function actionMaterial(
     origin: turn?.sender ? String(card.turn_id) : origin,
     grant: auth.revision,
     destination: turn?.sender
-      ? hash("mailbox", binding.account, turn.to.toLowerCase())
+      ? hash("mailbox", binding.account, turn.to)
       : hash(binding.source, requireItem(refs.get(origin), changed).object),
     refs: [...refs.values()],
   };
@@ -337,7 +338,7 @@ export function actionMaterial(
           mailbox(from) &&
           mailbox(to) &&
           to.toLowerCase() !== from.toLowerCase() &&
-          (!product.recipient || product.recipient === to),
+          (!product.recipient || mailAddress(product.recipient) === mailAddress(to)),
         changed
       );
       const matches = sentBindings(auth, binding);

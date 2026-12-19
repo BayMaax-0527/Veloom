@@ -47,6 +47,7 @@ function appendCancelledNoticeBlock(blocks: TimelineBlock[]): TimelineBlock[] {
     },
   ];
 }
+import { notifyCompletedReply } from "./LoomNotification.js";
 
 import { scopedTools } from "./LiteTools.js";
 import { ensureLiveSession } from "./MainAcpSession.js";
@@ -60,7 +61,6 @@ import {
   type LiveSessionEntry,
   type MainRuntime,
   sendEvent,
-  showDesktopNotification,
   syncNewDraftsFromDisk,
 } from "./MainRuntime.js";
 import { sendAppNavigate } from "./MainWindow.js";
@@ -619,15 +619,10 @@ async function executeReservedChatTurn(
           (maxContextUsed / maxContextSize) * 100 >=
             (rt.cachedPreferences.agent?.autoCompactThresholdPercent ?? 80)
       );
-      if (
-        !brief &&
-        rt.cachedPreferences.notifications.chatCompletedInBackground &&
-        (!rt.mainWindow || rt.mainWindow.isDestroyed() || !rt.mainWindow.isFocused())
-      ) {
-        showDesktopNotification("Veloom 对话已完成", sess.title || "AI 已生成回复", () =>
+      if (!brief)
+        notifyCompletedReply(rt, sess.title || "AI 已生成回复", () =>
           sendAppNavigate(rt, { tab: "chat", projectId: sess.projectId, sessionId })
         );
-      }
       return { ok: true, outcome: "completed", shouldAutoCompact };
     } catch (error) {
       if (tokensReported || accInputTokens > 0 || accOutputTokens > 0 || accTotalTokens > 0) {
@@ -754,14 +749,9 @@ async function executeReservedChatTurn(
       stopReason: result.stopReason,
       message: saved,
     });
-    if (
-      rt.cachedPreferences.notifications.chatCompletedInBackground &&
-      (!rt.mainWindow || rt.mainWindow.isDestroyed() || !rt.mainWindow.isFocused())
-    ) {
-      showDesktopNotification("Veloom 对话已完成", sess.title || "AI 已生成回复", () =>
-        sendAppNavigate(rt, { tab: "chat", projectId: sess.projectId, sessionId })
-      );
-    }
+    notifyCompletedReply(rt, sess.title || "AI 已生成回复", () =>
+      sendAppNavigate(rt, { tab: "chat", projectId: sess.projectId, sessionId })
+    );
     return { ok: true, outcome: "completed" };
   } catch (error) {
     if (entry) {

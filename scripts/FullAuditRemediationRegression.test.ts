@@ -350,10 +350,12 @@ test("P0-12, P0-13 & P0-15: singleAddress RFC 5322 parsing, XOAUTH2 + >512KB IMA
               : `* SEARCH${sentStore.map((_, i) => " " + (i + 1)).join("")}\r\n`
           );
           socket.write(`${tag} OK search\r\n`);
-        } else if (cmd.startsWith("UID FETCH 1 (UID RFC822.SIZE BODY.PEEK[HEADER.FIELDS (DATE)])")) {
+        } else if (
+          cmd.startsWith("UID FETCH 1 (UID RFC822.SIZE BODY.PEEK[HEADER.FIELDS (DATE)] INTERNALDATE)")
+        ) {
           const dateHeader = "Date: Thu, 10 Dec 2026 04:00:00 GMT\r\n\r\n";
           socket.write(
-            `* 1 FETCH (UID 1 RFC822.SIZE ${Buffer.byteLength(oversizedMime)} BODY[HEADER.FIELDS (DATE)] {${Buffer.byteLength(dateHeader)}}\r\n${dateHeader})\r\n`
+            `* 1 FETCH (UID 1 INTERNALDATE "10-Dec-2026 04:00:00 +0000" RFC822.SIZE ${Buffer.byteLength(oversizedMime)} BODY[HEADER.FIELDS (DATE)] {${Buffer.byteLength(dateHeader)}}\r\n${dateHeader})\r\n`
           );
           socket.write(`${tag} OK meta\r\n`);
         } else if (cmd.startsWith(`UID FETCH 1 (UID BODY.PEEK[]<0.${IMAP_LITERAL_KEEP_BYTES}>)`)) {

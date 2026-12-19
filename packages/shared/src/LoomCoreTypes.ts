@@ -35,7 +35,25 @@ export interface SourceRun {
   model?: string;
   provider?: string;
 }
+export const eventBatchLimits = [8, 24, 48] as const;
+export type EventBatchLimit = (typeof eventBatchLimits)[number];
+export const defaultEventBatchLimit: EventBatchLimit = 24;
+export const eventBatchNames = { 8: "节省", 24: "均衡", 48: "积极" } as const;
+export interface EventQuota {
+  limit: EventBatchLimit;
+  remaining: number;
+  nextAvailableAt?: string;
+}
+export interface SourceEvent {
+  source: string;
+  kind: "due" | "failed" | "recovered";
+  at: string;
+}
 export interface CoreAutomation {
+  eventBatchLimit?: EventBatchLimit;
+  allowQuietOverride?: boolean;
+  crossDomain?: boolean;
+  publicResearch?: boolean;
   cadence: "manual" | "daily" | "weekly";
   events: boolean;
   independent: boolean;
@@ -45,6 +63,7 @@ export interface CoreAutomation {
 }
 
 export interface BackgroundStatus {
+  eventQuota?: EventQuota;
   running: boolean;
   independent: boolean;
   waiting: number;

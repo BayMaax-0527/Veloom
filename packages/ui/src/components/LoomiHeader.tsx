@@ -126,6 +126,7 @@ export function LoomiHeader({
       )}
       <div className={styles.tools}>
         <LoomiScope
+          grants={agent.view?.grants}
           snapshot={snapshot}
           activeProject={project}
           installedPlugins={installedPlugins}

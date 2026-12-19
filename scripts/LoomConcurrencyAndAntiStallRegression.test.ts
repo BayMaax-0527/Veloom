@@ -368,6 +368,17 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
         binding,
         programSpec: spec,
         commandBase: "dws",
+        reads: [
+          {
+            label: "calendar",
+            argvTemplate: ["--profile", "corp", "calendar", "+list", "--limit", limitArg, "-f", "json"],
+          },
+          {
+            label: "drive",
+            argvTemplate: ["--profile", "corp", "drive", "+recent", "--limit", limitArg, "-f", "json"],
+          },
+          { label: "me", argvTemplate: ["--profile", "corp", "contact", "+me", "-f", "json"] },
+        ],
         profile: "corp",
         profileFlag: "--profile",
         coveredBuiltInSources: ["我的钉钉听记 (minutes_mine)", "钉钉未完成待办 (todos)"],
