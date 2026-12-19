@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
@@ -538,6 +538,11 @@ test("4. Legacy 0.2.0 DingTalk connector plugin in user dir backfills template 0
     await moveToSystemTrash(root);
   });
   const bundledPluginsDir = resolve(process.cwd(), "plugins");
+  const fakeBinDir = join(root, "bin");
+  await mkdir(fakeBinDir, { recursive: true });
+  const fakeDwsPath = join(fakeBinDir, process.platform === "win32" ? "dws.exe" : "dws");
+  await writeFile(fakeDwsPath, "#!/bin/sh\necho 0.3.0\n", "utf8");
+  await chmod(fakeDwsPath, 0o755);
   const userDingtalkDir = join(root, "plugins", "veloom.connector.dingtalk");
   await mkdir(userDingtalkDir, { recursive: true });
   await writeFile(
@@ -550,7 +555,7 @@ test("4. Legacy 0.2.0 DingTalk connector plugin in user dir backfills template 0
         description: "legacy 0.2.0 manifest without authProbe or senseSources",
         category: "connector",
         defaultEnabled: false,
-        settings: { cliCommand: "dws" },
+        settings: { cliCommand: fakeDwsPath },
         cli: { command: "dws", versionArgs: ["--version"] },
         skills: [],
         mcpServers: [],
@@ -562,7 +567,10 @@ test("4. Legacy 0.2.0 DingTalk connector plugin in user dir backfills template 0
   );
   await writeFile(
     join(root, "plugins.state.json"),
-    JSON.stringify({ enabled: { "veloom.connector.dingtalk": true }, settings: {} }),
+    JSON.stringify({
+      enabled: { "veloom.connector.dingtalk": true },
+      settings: { "veloom.connector.dingtalk": { cliCommand: fakeDwsPath } },
+    }),
     "utf8"
   );
 
