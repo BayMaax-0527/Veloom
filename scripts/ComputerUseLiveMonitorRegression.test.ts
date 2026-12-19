@@ -329,3 +329,16 @@ test("bindPoolEventSession maps Loomi pool keys to live turn IDs and clearComput
   assert.equal(fakeRuntime.apiSessionApprovedPermissions.get("loomi-scope:abc")?.has("other_perm"), true);
   assert.equal(fakeRuntime.apiSessionApprovedPermissions.get("chat-1")?.has("cua_app::日历"), false);
 });
+
+test("Computer Use skill and lazy tool schema enforce background-first execution without unsolicited app.activate()", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const { COMPUTER_USE_LAZY_TOOLS } = await import("../apps/desktop/src/ComputerUseRuntime.js");
+  const skillText = await readFile("plugins/templates/computeruse/skills/computeruse-cli/SKILL.md", "utf8");
+  assert.match(skillText, /默认全程后台静默操控/);
+  assert.match(skillText, /app\.activate\(\)/);
+  assert.match(skillText, /FOREGROUND_REQUIRED/);
+  const runTool = COMPUTER_USE_LAZY_TOOLS.find((t) => t.name === "cua_run_code");
+  assert.ok(runTool, "cua_run_code tool definition must exist");
+  assert.match(runTool.description ?? "", /background by default/i);
+  assert.match(runTool.description ?? "", /app\.activate\(\)/);
+});

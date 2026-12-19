@@ -36,7 +36,7 @@ export const COMPUTER_USE_LAZY_TOOLS: McpLazyToolDef[] = [
   {
     name: "cua_run_code",
     description:
-      "Run a short TypeScript program (5-20s per step) using the global `cua` object to observe and operate native desktop applications via Accessibility/UIA first and window screenshots as fallback.",
+      "Run a short TypeScript program (5-20s per step) using the global `cua` object to observe and operate native desktop applications via Accessibility/UIA first and window screenshots as fallback. Keep operations in the background by default; do not call `app.activate()` unless a background action fails with FOREGROUND_REQUIRED/WINDOW_OBSCURED or does not take effect.",
     inputSchema: {
       type: "object",
       properties: {
