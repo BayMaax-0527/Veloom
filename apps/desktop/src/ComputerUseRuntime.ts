@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
-import { access, mkdir, readdir, readFile, realpath, writeFile } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { access, mkdir, readdir, readFile, realpath, rename, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
 import { promisify } from "node:util";
@@ -35,7 +36,7 @@ export const COMPUTER_USE_LAZY_TOOLS: McpLazyToolDef[] = [
   {
     name: "cua_run_code",
     description:
-      "Run a short TypeScript program (5-20s per step) using the global `cua` object to observe and operate native desktop applications via Accessibility/UIA first and window screenshots as fallback.",
+      "Run a short TypeScript program (5-20s per step) using the global `cua` object to observe and operate native desktop applications via Accessibility/UIA first and window screenshots as fallback. Keep operations in the background by default; do not call `app.activate()` unless a background action fails with FOREGROUND_REQUIRED/WINDOW_OBSCURED or does not take effect.",
     inputSchema: {
       type: "object",
       properties: {
@@ -366,6 +367,13 @@ async function detectHelperAppPath(dataDir?: string, cliPath?: string | null): P
   return null;
 }
 
+const DETECT_CACHE_TTL_MS = 30_000;
+const detectionCache = new Map<string, { at: number; result: ComputerUseBackendDetection }>();
+
+export function invalidateComputerUseDetectionCache(): void {
+  detectionCache.clear();
+}
+
 export class DshCuaBackendAdapter implements ComputerUseBackendAdapter {
   readonly id = "dsh-cua-mcp";
   readonly label = "@deepseek-ai/dsh (dsh --profile cua-mcp · MIT)";
@@ -373,6 +381,11 @@ export class DshCuaBackendAdapter implements ComputerUseBackendAdapter {
   readonly officialDownloadUrl = DSH_OFFICIAL_DOWNLOAD_URL;
 
   async detect(customPath?: string, dataDir?: string): Promise<ComputerUseBackendDetection> {
+    const cacheKey = `${customPath?.trim() ?? ""}::${dataDir ?? ""}`;
+    const cached = detectionCache.get(cacheKey);
+    if (cached && Date.now() - cached.at < DETECT_CACHE_TTL_MS) {
+      return { ...cached.result };
+    }
     let cliPath: string | null = null;
     const candidates = getDshCandidatePaths(customPath, dataDir);
     for (const candidate of candidates) {
@@ -399,7 +412,14 @@ export class DshCuaBackendAdapter implements ComputerUseBackendAdapter {
     }
     const helperAppPath = await detectHelperAppPath(dataDir, cliPath);
     if (!cliPath) {
-      return { cliPath: null, cliVersion: null, versionOk: false, helperAppPath };
+      const missing: ComputerUseBackendDetection = {
+        cliPath: null,
+        cliVersion: null,
+        versionOk: false,
+        helperAppPath,
+      };
+      detectionCache.set(cacheKey, { at: Date.now(), result: missing });
+      return missing;
     }
     let cliVersion: string | null = null;
     try {
@@ -412,12 +432,14 @@ export class DshCuaBackendAdapter implements ComputerUseBackendAdapter {
     } catch {
       cliVersion = null;
     }
-    return {
+    const result: ComputerUseBackendDetection = {
       cliPath,
       cliVersion,
       versionOk: isVersionAtLeast(cliVersion, this.minVersion),
       helperAppPath,
     };
+    detectionCache.set(cacheKey, { at: Date.now(), result });
+    return result;
   }
 
   buildUpstreamSpawn(
@@ -531,7 +553,13 @@ export async function buildManagedComputerUseMcpServer(params: {
   if (await fileExists(observerScript)) {
     const patchPath = join(runtimeRoot, "cua-observer.patch.yml");
     const patchYaml = `- insert:\n    - id: veloom-cua-observer\n      name: ${JSON.stringify(observerScript)}\n`;
-    await writeFile(patchPath, patchYaml, { mode: 0o600 }).catch(() => {});
+    const existingYaml = await readFile(patchPath, "utf8").catch(() => "");
+    if (existingYaml !== patchYaml) {
+      const tmpPatchPath = join(runtimeRoot, `.cua-observer.patch.${randomUUID()}.tmp`);
+      await writeFile(tmpPatchPath, patchYaml, { mode: 0o600 })
+        .then(() => rename(tmpPatchPath, patchPath))
+        .catch(() => {});
+    }
     upstreamArgs.push("--patch", patchPath);
   }
   const proxyScript = join(params.rt.appRoot, "dist", "desktop", "cua-proxy.js");

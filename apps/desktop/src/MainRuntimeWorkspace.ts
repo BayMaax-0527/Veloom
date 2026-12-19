@@ -18,6 +18,34 @@ import type {
 } from "@veloom/shared/Types.js";
 import type { MainRuntime } from "./MainRuntime.js";
 
+const activeEventSessionByPool = new WeakMap<MainRuntime, Map<string, string>>();
+
+export function bindPoolEventSession(
+  rt: MainRuntime,
+  poolSessionKey: string,
+  eventSessionId: string
+): () => void {
+  let map = activeEventSessionByPool.get(rt);
+  if (!map) {
+    map = new Map();
+    activeEventSessionByPool.set(rt, map);
+  }
+  map.set(poolSessionKey, eventSessionId);
+  return () => {
+    if (map?.get(poolSessionKey) === eventSessionId) {
+      map.delete(poolSessionKey);
+    }
+  };
+}
+
+export function resolvePoolEventSession(rt: MainRuntime, rawSessionId: string): string {
+  const mapped = activeEventSessionByPool.get(rt)?.get(rawSessionId);
+  if (mapped) return mapped;
+  const liveEventId = rt.liveSessions?.get(rawSessionId)?.activeEventSessionId;
+  if (liveEventId) return liveEventId;
+  return rawSessionId;
+}
+
 export function sendEvent(rt: MainRuntime, event: StreamEvent): void {
   if (
     "sessionId" in event &&

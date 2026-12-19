@@ -121,7 +121,7 @@ export async function openDirectWorkspace({
             typeof cuaPlugin.settings?.cliCommand === "string" ? cuaPlugin.settings.cliCommand : undefined;
           const cuaServer = await buildManagedComputerUseMcpServer({
             rt,
-            sessionId,
+            sessionId: approvalCacheKey ?? sessionId,
             visionEnabled,
             bridgeEndpoint: bridge.endpoint,
             bridgeToken: bridge.token,

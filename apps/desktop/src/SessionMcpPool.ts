@@ -115,6 +115,36 @@ export async function disposeAllSessionMcpPools(): Promise<void> {
   );
 }
 
+/**
+ * Evicts all pooled Computer Use MCP bridges immediately so subsequent calls spawn a fresh proxy,
+ * while optionally delaying `bridge.dispose()` briefly so an in-flight emergency-stop `cua_reset`
+ * can finish flushing to the killed upstream process.
+ */
+export function invalidateComputerUseMcpPools(disposeDelayMs = 1100): void {
+  const stale: ExternalMcpBridge[] = [];
+  for (const [k, entry] of [...sessionLazyPools.entries()]) {
+    if (!isComputerUseMcpServer({ id: entry.serverId, name: "" })) continue;
+    clearIdle(entry);
+    sessionLazyPools.delete(k);
+    if (entry.bridge) {
+      stale.push(entry.bridge);
+      entry.bridge = null;
+    }
+  }
+  if (stale.length === 0) return;
+  const disposeAll = () => {
+    for (const bridge of stale) {
+      void bridge.dispose().catch(() => {});
+    }
+  };
+  if (disposeDelayMs <= 0) {
+    disposeAll();
+    return;
+  }
+  const timer = setTimeout(disposeAll, disposeDelayMs);
+  timer.unref?.();
+}
+
 export function getSessionMcpPoolStats(): { count: number; connected: number } {
   let connected = 0;
   for (const entry of sessionLazyPools.values()) {
@@ -306,7 +336,28 @@ export class SessionMcpBridgeAdapter {
     entry.activeCalls += 1;
     clearIdle(entry);
     try {
-      return await entry.bridge.callTool(actualExposed, args, signal);
+      const result = await entry.bridge.callTool(actualExposed, args, signal);
+      if (
+        result.isError &&
+        /not connected|closed|epipe|broken pipe|eof|transport/i.test(result.outputText) &&
+        sessionLazyPools.get(key) === entry
+      ) {
+        clearIdle(entry);
+        sessionLazyPools.delete(key);
+        const dead = entry.bridge;
+        entry.bridge = null;
+        void dead?.dispose().catch(() => {});
+      }
+      return result;
+    } catch (err) {
+      if (sessionLazyPools.get(key) === entry) {
+        clearIdle(entry);
+        sessionLazyPools.delete(key);
+        const dead = entry.bridge;
+        entry.bridge = null;
+        void dead?.dispose().catch(() => {});
+      }
+      throw err;
     } finally {
       entry.activeCalls = Math.max(0, entry.activeCalls - 1);
       if (sessionLazyPools.get(key) === entry) {

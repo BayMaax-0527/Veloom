@@ -11,6 +11,7 @@ import type {
 } from "@veloom/shared/Types.js";
 import type { MainRuntime } from "./MainRuntime.js";
 import { clearTurnPermissions, closeLiveSession, showDesktopNotification } from "./MainRuntime.js";
+import { bindPoolEventSession } from "./MainRuntimeWorkspace.js";
 export type ChatInput = Extract<LiteRequest, { op: "chat" }>;
 export interface ForegroundRun {
   id: string;
@@ -245,7 +246,9 @@ export class LoomiRuns {
         boundPoolSessionKey = loomSessionKey;
         rt.activeTurns.set(loomSessionKey, controller);
         rt.loomiStreams?.set(loomSessionKey, auth);
+        const unbindEvent = bindPoolEventSession(rt, loomSessionKey, sessionId);
         return () => {
+          unbindEvent();
           if (boundPoolSessionKey === loomSessionKey) boundPoolSessionKey = null;
           if (rt.activeTurns.get(loomSessionKey) === controller) {
             rt.activeTurns.delete(loomSessionKey);

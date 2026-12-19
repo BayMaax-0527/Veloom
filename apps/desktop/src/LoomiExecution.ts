@@ -221,6 +221,7 @@ export async function executeLoomi(
         model: modelId,
       });
       run.update("正在连接模型");
+      const unbindDirectPool = run.bindSession(loomSessionKey);
       const { toolset, systemParts } = await openDirectWorkspace({
         ...common,
         approvalCacheKey: loomSessionKey,
@@ -306,6 +307,7 @@ export async function executeLoomi(
         if ((!written.length && !submitted) || signal.aborted) throw e;
         notices.push("总结未完成，已保留生成的成果");
       } finally {
+        unbindDirectPool();
         await toolset.dispose().catch(() => {});
       }
     } else {

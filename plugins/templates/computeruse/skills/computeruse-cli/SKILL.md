@@ -7,8 +7,9 @@ description: 使用 Computer Use（无障碍树语义操作优先、单窗口截
 
 当用户明确要求你在本机桌面应用中查看界面或执行操作时，按以下规则使用 `cua_get_api_reference`、`cua_run_code` 与 `cua_reset`：
 
-## 1. 启动与拆步原则
+## 1. 启动、后台静默与拆步原则
 - **首步必读 API 文档**：每次新会话调用 `cua_run_code` 前，先调用 `cua_get_api_reference` 确认当前平台的完整 `cua` 方法签名与能力。
+- **默认全程后台静默操控（禁止无故抢前台）**：优先使用后台无打扰操作（`cua.getApp` 后台定位/启动 → `getWindows` → `getAccessibilityTree` → `invoke` / `setValue` / 后台窗口级 `click`），窗口最小化需恢复时优先使用不抢焦点的 `window.show()` / `app.show()`。**严禁起手或非必要时主动调用 `app.activate()` 把目标应用拉到前台**；仅当后台操作明确返回 `FOREGROUND_REQUIRED` / `WINDOW_OBSCURED` 或后台点击/输入经观察确认无效时，才允许调用 `app.activate()` 切到前台并在步骤说明中告知用户。
 - **小步短脚本（每步 5~20 秒）**：将复杂桌面流程拆分为短小、可观察的增量步骤；不要编写长达数分钟的巨型单体脚本（既避免外部 ACP CLI 60s 调用超时，也便于用户随时急停）。
 - **无障碍树优先**：优先使用 `cua.getCapabilities()`、无障碍树节点读取与语义操作（`invoke` / `setValue` / `selectText`），仅在控件无语义信息时截取目标单窗口局部图；纯文本模型严格只使用无障碍树 API，不依赖截图。
 

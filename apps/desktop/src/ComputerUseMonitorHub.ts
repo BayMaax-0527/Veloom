@@ -168,7 +168,13 @@ function clamp01(n: number): number {
 async function compressBase64FrameToJpegDataUrl(
   base64Data: string,
   fallbackMime: string
-): Promise<{ dataUrl: string; width: number; height: number } | null> {
+): Promise<{
+  dataUrl: string;
+  width: number;
+  height: number;
+  sourceWidth: number;
+  sourceHeight: number;
+} | null> {
   try {
     const buf = Buffer.from(base64Data, "base64");
     if (buf.length < 32) return null;
@@ -190,18 +196,24 @@ async function compressBase64FrameToJpegDataUrl(
         dataUrl: `data:image/jpeg;base64,${jpeg.toString("base64")}`,
         width: outSize.width,
         height: outSize.height,
+        sourceWidth: size.width,
+        sourceHeight: size.height,
       };
     }
     return {
       dataUrl: `data:${fallbackMime};base64,${base64Data}`,
       width: size.width,
       height: size.height,
+      sourceWidth: size.width,
+      sourceHeight: size.height,
     };
   } catch {
     return {
       dataUrl: `data:${fallbackMime};base64,${base64Data}`,
       width: 0,
       height: 0,
+      sourceWidth: 0,
+      sourceHeight: 0,
     };
   }
 }
@@ -375,6 +387,17 @@ export class ComputerUseMonitorHub {
     this.sessionGrants.delete(normalized);
     await this.onRevokeGrantCallback(normalized).catch(() => {});
     this.broadcast();
+  }
+
+  dropSessionGrantLocal(appKey: string): void {
+    const normalized = normalizeAppKey(appKey);
+    if (this.sessionGrants.delete(normalized)) {
+      this.broadcast();
+    }
+  }
+
+  invalidateHelperCache(): void {
+    this.cachedHelperAppPath = null;
   }
 
   onObserverSubmit(sessionId: string, payload: ObserverSubmitPayload): void {
@@ -563,8 +586,8 @@ export class ComputerUseMonitorHub {
     const now = Date.now();
     if (existing) {
       existing.frameDataUrl = compressed.dataUrl;
-      existing.frameWidth = compressed.width || existing.frameWidth;
-      existing.frameHeight = compressed.height || existing.frameHeight;
+      existing.frameWidth = compressed.sourceWidth || compressed.width || existing.frameWidth;
+      existing.frameHeight = compressed.sourceHeight || compressed.height || existing.frameHeight;
       existing.frameUpdatedAt = now;
       existing.lastActiveAt = now;
     } else {
@@ -572,8 +595,8 @@ export class ComputerUseMonitorHub {
       const created = this.windows.get(targetId);
       if (created) {
         created.frameDataUrl = compressed.dataUrl;
-        created.frameWidth = compressed.width;
-        created.frameHeight = compressed.height;
+        created.frameWidth = compressed.sourceWidth || compressed.width;
+        created.frameHeight = compressed.sourceHeight || compressed.height;
         created.frameUpdatedAt = now;
       }
     }
@@ -833,8 +856,8 @@ export class ComputerUseMonitorHub {
           target.title = res.data.title || target.title;
           target.bounds = res.data.bounds;
           target.frameDataUrl = compressed.dataUrl;
-          target.frameWidth = compressed.width || res.data.pixelWidth;
-          target.frameHeight = compressed.height || res.data.pixelHeight;
+          target.frameWidth = res.data.pixelWidth || compressed.sourceWidth || compressed.width;
+          target.frameHeight = res.data.pixelHeight || compressed.sourceHeight || compressed.height;
           target.frameUpdatedAt = Date.now();
           this.broadcast();
         }

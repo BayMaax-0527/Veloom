@@ -20,16 +20,23 @@ import {
 } from "./ComputerUseRuntime.js";
 import { requestDirectPermission } from "./DirectPermission.js";
 import { type MainRuntime, revokeExtensionConnections } from "./MainRuntime.js";
+import { resolvePoolEventSession } from "./MainRuntimeWorkspace.js";
+import { invalidateComputerUseMcpPools } from "./SessionMcpPool.js";
 import { veloomLogger } from "./VeloomLogger.js";
 
 const SELF_PROTECTED_TOKENS = ["veloom", "com.veloom.desktop", "com.veloom.app", "veloom helper"];
 
 const HARD_BLOCKED_SENSITIVE_APPS = [
   "1password",
+  "com.1password",
   "bitwarden",
+  "com.bitwarden",
   "keepassxc",
   "keepass",
   "keychain access",
+  "com.apple.keychainaccess",
+  "com.apple.passwords",
+  "apple passwords",
   "lastpass",
   "dashlane",
   "enpass",
@@ -38,9 +45,13 @@ const HARD_BLOCKED_SENSITIVE_APPS = [
   "钥匙串",
 ];
 
+// Exact normalized app-name blocks that must not trigger on arbitrary Chinese/English prose substrings.
+const HARD_BLOCKED_EXACT_APP_NAMES = new Set(["passwords", "passwords.app", "密码", "密码.app"]);
+
 const HIGH_RISK_CONFIRM_ONCE_APPS = [
   "system settings",
   "system preferences",
+  "com.apple.systempreferences",
   "privacy & security",
   "windows security",
   "apple pay",
@@ -67,25 +78,35 @@ export interface ParsedCuaElicitation {
 export function parseDshElicitationMessage(message: string): ParsedCuaElicitation {
   const clean = message.trim();
   const lower = clean.toLowerCase();
+  // Always extract an explicit target application name first so apps whose name/description
+  // mentions "Keyboard" or "Mouse" are never misclassified as generic pointer consent.
+  const appMatch =
+    /control\s+([^?\n]+?)\?/i.exec(clean) ?? /access\s+(?:to\s+)?["“]?([^?"”\n]+?)["”]?\?/i.exec(clean);
+  if (appMatch?.[1]) {
+    const extracted = appMatch[1].trim();
+    const extractedLower = extracted.toLowerCase();
+    const isSystemInputTarget =
+      /^(?:of\s+)?(?:the\s+)?(?:system\s+(?:input|pointer|mouse(?:\s+pointer)?|keyboard)|physical\s+(?:mouse|keyboard)|mouse\s+(?:pointer|and\s+keyboard)|pointer(?:\s+and\s+keyboard)?)$/i.test(
+        extractedLower
+      );
+    if (!isSystemInputTarget) {
+      return {
+        appName: extracted,
+        actionSummary: clean.split("\n")[0] || clean,
+        isPointerConsent: false,
+      };
+    }
+  }
   if (
+    lower.includes("system input") ||
     lower.includes("pointer") ||
     lower.includes("mouse") ||
-    lower.includes("keyboard") ||
-    lower.includes("system input")
+    lower.includes("keyboard")
   ) {
     return {
       appName: "系统物理键鼠输入",
       actionSummary: clean.split("\n")[0] || clean,
       isPointerConsent: true,
-    };
-  }
-  const appMatch =
-    /control\s+([^?\n]+?)\?/i.exec(clean) ?? /access\s+(?:to\s+)?["“]?([^?"”\n]+?)["”]?\?/i.exec(clean);
-  if (appMatch?.[1]) {
-    return {
-      appName: appMatch[1].trim(),
-      actionSummary: clean.split("\n")[0] || clean,
-      isPointerConsent: false,
     };
   }
   return {
@@ -124,8 +145,11 @@ export function evaluateComputerUseTargetPolicy(params: {
     };
   }
 
-  // 2. Password managers & OS keychains: hard-blocked by default.
-  if (HARD_BLOCKED_SENSITIVE_APPS.some((tok) => hay.includes(tok))) {
+  // 2. Password managers & OS keychains (including Apple Passwords): hard-blocked by default.
+  if (
+    HARD_BLOCKED_EXACT_APP_NAMES.has(appKey) ||
+    HARD_BLOCKED_SENSITIVE_APPS.some((tok) => hay.includes(tok))
+  ) {
     return {
       decision: "hard_block",
       reason: `安全护栏：已默认拦截对高敏凭据应用「${appName}」的自动操控。`,
@@ -203,6 +227,19 @@ export function getComputerUseMonitorHub(rt: MainRuntime): ComputerUseMonitorHub
   return monitorHubByRuntime.get(rt) ?? null;
 }
 
+/**
+ * Revokes an application's in-memory session approval cache, top-bar grant badge,
+ * and active CUA MCP connections so denied/revoked rules take effect immediately.
+ */
+export async function clearComputerUseAppGrantState(rt: MainRuntime, appKeyOrName: string): Promise<void> {
+  const normalized = normalizeAppKey(appKeyOrName);
+  for (const set of rt.apiSessionApprovedPermissions.values()) {
+    set.delete(`cua_app::${normalized}`);
+  }
+  getComputerUseMonitorHub(rt)?.dropSessionGrantLocal(normalized);
+  await revokeExtensionConnections(rt, { preserveActiveTurns: true }).catch(() => {});
+}
+
 const killSwitchByRuntime = new WeakMap<MainRuntime, ComputerUseKillSwitch>();
 const monitorHubByRuntime = new WeakMap<MainRuntime, ComputerUseMonitorHub>();
 
@@ -233,15 +270,13 @@ async function createBridgeHost(rt: MainRuntime): Promise<ComputerUseBridgeHost>
   const killSwitch = new ComputerUseKillSwitch();
   killSwitchByRuntime.set(rt, killSwitch);
   const monitorHub = new ComputerUseMonitorHub(rt, killSwitch, async (appKey) => {
-    for (const set of rt.apiSessionApprovedPermissions.values()) {
-      set.delete(`cua_app::${appKey}`);
-    }
     await removeComputerUseAppRule(rt.dataDir, appKey).catch(() => {});
-    await revokeExtensionConnections(rt, { preserveActiveTurns: true }).catch(() => {});
+    await clearComputerUseAppGrantState(rt, appKey);
   });
   monitorHubByRuntime.set(rt, monitorHub);
   killSwitch.onKill(() => {
     monitorHub.onEmergencyStop();
+    invalidateComputerUseMcpPools(1100);
   });
 
   const dir = process.platform === "win32" ? null : await mkdtemp(join(tmpdir(), "vl-cua-"));
@@ -302,10 +337,11 @@ async function createBridgeHost(rt: MainRuntime): Promise<ComputerUseBridgeHost>
       socket.destroy();
       return;
     }
-    const sessionId = typeof msg.sessionId === "string" && msg.sessionId ? msg.sessionId : "cua";
+    const poolSessionId = typeof msg.sessionId === "string" && msg.sessionId ? msg.sessionId : "cua";
+    const eventSessionId = resolvePoolEventSession(rt, poolSessionId);
 
     if (msg.type === "cua_submit") {
-      monitorHub.onObserverSubmit(sessionId, {
+      monitorHub.onObserverSubmit(eventSessionId, {
         opId: msg.opId,
         method: msg.method || "unknown",
         target: msg.target,
@@ -316,7 +352,7 @@ async function createBridgeHost(rt: MainRuntime): Promise<ComputerUseBridgeHost>
     }
 
     if (msg.type === "cua_finish") {
-      monitorHub.onObserverFinish(sessionId, {
+      monitorHub.onObserverFinish(eventSessionId, {
         opId: msg.opId,
         method: msg.method || "unknown",
         target: msg.target,
@@ -327,7 +363,7 @@ async function createBridgeHost(rt: MainRuntime): Promise<ComputerUseBridgeHost>
     }
 
     if (msg.type === "cua_prepare") {
-      monitorHub.onObserverPrepare(sessionId, {
+      monitorHub.onObserverPrepare(eventSessionId, {
         method: msg.method || "unknown",
         windowId: msg.windowId,
         input: msg.input,
@@ -338,7 +374,7 @@ async function createBridgeHost(rt: MainRuntime): Promise<ComputerUseBridgeHost>
 
     if (msg.type === "cua_frame") {
       if (typeof msg.data === "string" && msg.data) {
-        void monitorHub.onFreeProxyFrame(sessionId, msg.mimeType || "image/png", msg.data);
+        void monitorHub.onFreeProxyFrame(eventSessionId, msg.mimeType || "image/png", msg.data);
       }
       send({ id: msg.id, ok: true });
       return;
@@ -346,32 +382,40 @@ async function createBridgeHost(rt: MainRuntime): Promise<ComputerUseBridgeHost>
 
     if (msg.type === "activity") {
       if (msg.state === "start") {
-        proxySocketsBySession.set(sessionId, socket);
-        killSwitch.startActivity(sessionId, msg.label || "正在操控桌面", () => {
-          rt.activeTurns.get(sessionId)?.abort(new Error("已触发桌面操控紧急停止"));
-          send({ type: "kill", sessionId });
+        proxySocketsBySession.set(poolSessionId, socket);
+        killSwitch.startActivity(poolSessionId, msg.label || "正在操控桌面", () => {
+          const liveEventId = resolvePoolEventSession(rt, poolSessionId);
+          const err = new Error("已触发桌面操控紧急停止");
+          rt.activeTurns.get(liveEventId)?.abort(err);
+          if (liveEventId !== poolSessionId) {
+            rt.activeTurns.get(poolSessionId)?.abort(err);
+          }
+          send({ type: "kill", sessionId: poolSessionId });
         });
-        monitorHub.onRunActivity(sessionId, "start", msg.label);
+        monitorHub.onRunActivity(eventSessionId, "start", msg.label);
       } else {
-        killSwitch.endActivity(sessionId);
-        monitorHub.onRunActivity(sessionId, "end");
+        killSwitch.endActivity(poolSessionId);
+        monitorHub.onRunActivity(eventSessionId, "end");
       }
       send({ id: msg.id, ok: true });
       return;
     }
 
     if (msg.type === "session_fallback_confirm") {
+      const turnSignal =
+        rt.activeTurns.get(eventSessionId)?.signal ?? rt.activeTurns.get(poolSessionId)?.signal;
       const granted = await requestDirectPermission(
         rt,
-        sessionId,
+        eventSessionId,
         {
           kind: "execute",
           title: "允许本会话执行桌面操控脚本",
           summary: msg.description || "执行桌面自动化操作",
-          permKey: `cua_session_fallback::${sessionId}`,
+          permKey: `cua_session_fallback::${poolSessionId}`,
           onceOnly: false,
         },
-        rt.activeTurns.get(sessionId)?.signal
+        turnSignal,
+        poolSessionId
       );
       send({ id: msg.id, ok: granted, decision: granted ? "Allow for this session" : "Deny" });
       return;
@@ -400,14 +444,21 @@ async function createBridgeHost(rt: MainRuntime): Promise<ComputerUseBridgeHost>
 
       if (verdict.decision === "allow_session") {
         // Always return session-scoped approval to upstream so Veloom remains the revocable source of truth.
-        monitorHub.onAuthResolved(sessionId, normalizeAppKey(parsed.appName), parsed.appName, true, "always");
+        monitorHub.onAuthResolved(
+          eventSessionId,
+          normalizeAppKey(parsed.appName),
+          parsed.appName,
+          true,
+          "always"
+        );
         send({ id: msg.id, ok: true, decision: "Allow for this session" });
         return;
       }
 
       const permKey = `cua_app::${verdict.appKey}`;
-      const turnSignal = rt.activeTurns.get(sessionId)?.signal;
-      const beforeApproved = new Set(rt.apiSessionApprovedPermissions.get(sessionId) ?? []);
+      const turnSignal =
+        rt.activeTurns.get(eventSessionId)?.signal ?? rt.activeTurns.get(poolSessionId)?.signal;
+      const beforeApproved = new Set(rt.apiSessionApprovedPermissions.get(poolSessionId) ?? []);
       const title = verdict.highRiskOnceOnly
         ? `高危确认：操控「${verdict.appName}」`
         : `允许桌面操控「${verdict.appName}」`;
@@ -415,8 +466,8 @@ async function createBridgeHost(rt: MainRuntime): Promise<ComputerUseBridgeHost>
         ? `${parsed.actionSummary}\n注意：该应用属于系统安全或支付高敏范围，仅允许本次授权，不可记住为始终允许。`
         : `${parsed.actionSummary}\n（授权后可在「设置 → 权限与安全」随时撤销）`;
 
-      monitorHub.onPendingAuth(sessionId, {
-        sessionId,
+      monitorHub.onPendingAuth(eventSessionId, {
+        sessionId: eventSessionId,
         appName: verdict.appName,
         appKey: verdict.appKey,
         summary: parsed.actionSummary,
@@ -426,7 +477,7 @@ async function createBridgeHost(rt: MainRuntime): Promise<ComputerUseBridgeHost>
 
       const granted = await requestDirectPermission(
         rt,
-        sessionId,
+        eventSessionId,
         {
           kind: "execute",
           title,
@@ -434,17 +485,18 @@ async function createBridgeHost(rt: MainRuntime): Promise<ComputerUseBridgeHost>
           permKey,
           onceOnly: verdict.highRiskOnceOnly || parsed.isPointerConsent,
         },
-        turnSignal
+        turnSignal,
+        poolSessionId
       );
 
       if (!granted) {
-        monitorHub.onAuthResolved(sessionId, verdict.appKey, verdict.appName, false, "once");
+        monitorHub.onAuthResolved(eventSessionId, verdict.appKey, verdict.appName, false, "once");
         send({ id: msg.id, ok: false, decision: "Deny" });
         return;
       }
 
-      // If user clicked "本会话同类操作始终允许", also persist to Veloom's revocable per-app allowlist.
-      const afterApproved = rt.apiSessionApprovedPermissions.get(sessionId);
+      // If user clicked "本会话记住", also persist to Veloom's revocable per-app allowlist.
+      const afterApproved = rt.apiSessionApprovedPermissions.get(poolSessionId);
       const remembered =
         !verdict.highRiskOnceOnly &&
         !parsed.isPointerConsent &&
@@ -455,7 +507,7 @@ async function createBridgeHost(rt: MainRuntime): Promise<ComputerUseBridgeHost>
       }
 
       monitorHub.onAuthResolved(
-        sessionId,
+        eventSessionId,
         verdict.appKey,
         verdict.appName,
         true,

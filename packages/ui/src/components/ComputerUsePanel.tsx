@@ -125,11 +125,19 @@ export function ComputerUsePanel({ mode, onNotice }: ComputerUsePanelProps) {
   }
 
   async function handleOpenPermission(kind: "accessibility" | "screen") {
-    const res = await client.computerUse.openPermissionSettings(kind);
-    if (res.copiedPath) {
-      onNotice?.(
-        "已打开系统设置并复制 DSH Computer Use.app 路径：点列表左下角「+」→ 按 ⌘⇧G → ⌘V 粘贴选中即可"
-      );
+    if (busy) return;
+    setBusy(true);
+    try {
+      const res = await client.computerUse.openPermissionSettings(kind);
+      if (res.copiedPath) {
+        onNotice?.(
+          "已打开系统设置并复制 DSH Computer Use.app 路径：点列表左下角「+」→ 按 ⌘⇧G → ⌘V 粘贴选中即可"
+        );
+      }
+    } catch {
+      onNotice?.("打开系统权限设置失败，请手动前往系统设置检查", "error");
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -153,6 +161,8 @@ export function ComputerUsePanel({ mode, onNotice }: ComputerUsePanelProps) {
         res.abortedCount > 0 ? `已紧急停止 ${res.abortedCount} 个桌面操控会话` : "当前无活跃桌面操控会话"
       );
       await refresh();
+    } catch {
+      onNotice?.("紧急停止请求失败，请直接按全局快捷键中断", "error");
     } finally {
       setBusy(false);
     }

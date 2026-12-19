@@ -104,8 +104,23 @@ class BridgeClient {
     if (this.socket && !this.socket.destroyed) return this.socket;
     if (this.connecting) return this.connecting;
     this.connecting = new Promise<Socket>((resolve, reject) => {
+      let connected = false;
       const sock = createConnection(this.endpoint);
+      const failPending = () => {
+        if (this.socket === sock) this.socket = null;
+        for (const [, resolver] of this.pending) resolver({ ok: false, decision: "Deny" });
+        this.pending.clear();
+      };
+      sock.on("error", (err) => {
+        if (!connected) {
+          this.connecting = null;
+          reject(err);
+          return;
+        }
+        failPending();
+      });
       sock.once("connect", () => {
+        connected = true;
         this.socket = sock;
         this.connecting = null;
         sock.on("data", (chunk) => {
@@ -132,28 +147,37 @@ class BridgeClient {
             }
           }
         });
-        sock.on("close", () => {
-          if (this.socket === sock) this.socket = null;
-          for (const [, resolver] of this.pending) resolver({ ok: false, decision: "Deny" });
-          this.pending.clear();
-        });
+        sock.on("close", failPending);
         resolve(sock);
-      });
-      sock.once("error", (err) => {
-        this.connecting = null;
-        reject(err);
       });
     });
     return this.connecting;
   }
 
-  async request(payload: Record<string, unknown>): Promise<Record<string, unknown>> {
+  async request(payload: Record<string, unknown>, timeoutMs = 0): Promise<Record<string, unknown>> {
     if (!this.endpoint || !this.token) return { ok: false, decision: "Deny" };
     const id = randomUUID();
     const sock = await this.ensureSocket();
     return new Promise((resolve) => {
-      this.pending.set(id, resolve);
-      sock.write(`${JSON.stringify({ ...payload, id, token: this.token, sessionId })}\n`);
+      let timer: ReturnType<typeof setTimeout> | null = null;
+      const done = (reply: Record<string, unknown>) => {
+        if (timer) {
+          clearTimeout(timer);
+          timer = null;
+        }
+        this.pending.delete(id);
+        resolve(reply);
+      };
+      if (timeoutMs > 0) {
+        timer = setTimeout(() => done({ ok: false, decision: "Deny" }), timeoutMs);
+        timer.unref?.();
+      }
+      this.pending.set(id, done);
+      try {
+        sock.write(`${JSON.stringify({ ...payload, id, token: this.token, sessionId })}\n`);
+      } catch {
+        done({ ok: false, decision: "Deny" });
+      }
     });
   }
 
@@ -210,11 +234,18 @@ function main(): void {
     activeRunIds.clear();
     setTimeout(() => {
       try {
-        child.kill("SIGTERM");
+        if (!child.killed) child.kill("SIGTERM");
       } catch {
         // ignore
       }
-      killing = false;
+      setTimeout(() => {
+        try {
+          if (child.exitCode === null && !child.killed) child.kill("SIGKILL");
+        } catch {
+          // ignore
+        }
+        killing = false;
+      }, 2500).unref();
     }, 800).unref();
   });
 
@@ -294,18 +325,21 @@ function main(): void {
             blk.data.length <= 6 * 1024 * 1024
           ) {
             void bridge
-              .request({
-                type: "cua_frame",
-                mimeType: typeof blk.mimeType === "string" ? blk.mimeType : "image/png",
-                data: blk.data,
-                at: Date.now(),
-              })
+              .request(
+                {
+                  type: "cua_frame",
+                  mimeType: typeof blk.mimeType === "string" ? blk.mimeType : "image/png",
+                  data: blk.data,
+                  at: Date.now(),
+                },
+                5000
+              )
               .catch(() => {});
             break;
           }
         }
       }
-      await bridge.request({ type: "activity", state: "end" }).catch(() => {});
+      await bridge.request({ type: "activity", state: "end" }, 5000).catch(() => {});
     }
 
     if (typeof msg.id === "string" && msg.id.startsWith("veloom-kill-reset-")) {
@@ -403,7 +437,7 @@ function main(): void {
         const idKey =
           typeof msg.id === "number" ? `n:${msg.id}` : typeof msg.id === "string" ? `s:${msg.id}` : "";
         if (idKey) activeRunIds.set(idKey, description);
-        void bridge.request({ type: "activity", state: "start", label: description }).catch(() => {});
+        void bridge.request({ type: "activity", state: "start", label: description }, 5000).catch(() => {});
       }
     }
 

@@ -395,6 +395,13 @@ async function resolveMonitorAppHandle(
   return null;
 }
 
+function evictMonitorAppHandles(state: MonitorConnectionState, selectors: readonly string[]): void {
+  for (const sel of selectors) {
+    const trimmed = sel.trim();
+    if (trimmed) state.appHandles.delete(trimmed);
+  }
+}
+
 export async function getDshNativeMacWindowInfo(
   helperAppPath: string | null,
   selectors: readonly string[],
@@ -452,9 +459,11 @@ export async function captureDshNativeMacWindowPreview(
         windows.find((w) => w.bounds.width >= 80 && w.bounds.height >= 80) ??
         windows[0] ??
         null;
+    } else {
+      evictMonitorAppHandles(state, selectors);
     }
   } catch {
-    for (const sel of selectors) state.appHandles.delete(sel.trim());
+    evictMonitorAppHandles(state, selectors);
     return { status: "unavailable" };
   }
   const targetWinId = preferredWindowId || winInfo?.windowId;
@@ -484,6 +493,7 @@ export async function captureDshNativeMacWindowPreview(
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     if (/busy|capture/i.test(msg)) return { status: "busy" };
+    evictMonitorAppHandles(state, selectors);
     return { status: "unavailable" };
   }
 }
@@ -501,23 +511,29 @@ export async function bringDshNativeMacWindowToFront(
 }> {
   const state = await ensureNativeMacMonitorConn(helperAppPath);
   if (!state) return { ok: false, error: "未检测到原生 DSH Computer Use Helper" };
-  const appHandle = await resolveMonitorAppHandle(state, selectors);
-  if (!appHandle) return { ok: false, error: "未能定位目标应用进程" };
-  try {
-    if (windowId) {
-      await sendNativeRpc(state.socket, "show", { appHandle, windowId }, 4000).catch(() => {});
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const appHandle = await resolveMonitorAppHandle(state, selectors);
+    if (!appHandle) return { ok: false, error: "未能定位目标应用进程" };
+    try {
+      if (windowId) {
+        await sendNativeRpc(state.socket, "show", { appHandle, windowId }, 4000).catch(() => {});
+      }
+      await sendNativeRpc(state.socket, "activate", { appHandle }, 4000);
+      const info = await getDshNativeMacWindowInfo(helperAppPath, selectors, windowId);
+      return {
+        ok: true,
+        windowId: info?.windowId ?? windowId,
+        title: info?.title,
+        bounds: info?.bounds,
+      };
+    } catch (err) {
+      evictMonitorAppHandles(state, selectors);
+      if (attempt === 1) {
+        return { ok: false, error: err instanceof Error ? err.message : String(err) };
+      }
     }
-    await sendNativeRpc(state.socket, "activate", { appHandle }, 4000);
-    const info = await getDshNativeMacWindowInfo(helperAppPath, selectors, windowId);
-    return {
-      ok: true,
-      windowId: info?.windowId ?? windowId,
-      title: info?.title,
-      bounds: info?.bounds,
-    };
-  } catch (err) {
-    return { ok: false, error: err instanceof Error ? err.message : String(err) };
   }
+  return { ok: false, error: "唤出目标窗口失败" };
 }
 
 export async function launchDshNativeMacPermissionGuide(
