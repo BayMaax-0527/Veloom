@@ -1,17 +1,17 @@
-import React, { createContext, useContext } from "react";
 import {
   type AppPreferences,
   type BudgetStatusSnapshot,
   DEFAULT_VELO_APPEARANCE,
+  normalizeVeloAppearance,
   type PermissionPolicy,
   type RuntimeEnvProbeResult,
   type StorageBreakdownResult,
   type UsageRange,
   type UsageStatsSummary,
   type VeloomApi,
-  normalizeVeloAppearance,
 } from "@veloom/shared";
 import type { CoreState } from "@veloom/shared/LoomCoreTypes";
+import React, { createContext, useContext } from "react";
 
 let injectedClient: VeloomApi | null = null;
 
@@ -472,6 +472,25 @@ export function createMockVeloomClient(overrides: VeloomClientOverrides = {}): V
           },
         }),
         emergencyStop: async () => ({ ok: true, abortedCount: 0 }),
+        getMonitorSnapshot: async () => ({
+          sessionId: null,
+          phase: "idle",
+          activeWindowId: null,
+          activeAppName: null,
+          activeLabel: "",
+          windows: [],
+          steps: [],
+          pointerCue: null,
+          keyCue: null,
+          sessionGrants: [],
+          pendingAuth: null,
+          foregroundWindowId: null,
+          updatedAt: 0,
+        }),
+        bringWindowToFront: async () => ({ ok: true }),
+        revokeSessionGrant: async () => ({ ok: true }),
+        setOverlayVisible: async () => ({ ok: true }),
+        onMonitorSnapshot: () => () => {},
       },
       overrides.computerUse
     ),

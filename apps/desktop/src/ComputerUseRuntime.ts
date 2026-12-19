@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { access, mkdir, readdir, readFile, realpath } from "node:fs/promises";
+import { access, mkdir, readdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
 import { promisify } from "node:util";
@@ -12,8 +12,8 @@ import {
   type ComputerUseRoutePolicy,
   type ComputerUseStatusSnapshot,
 } from "@veloom/shared/ComputerUseTypes.js";
-import type { McpLazyToolDef, McpServerConfig } from "@veloom/shared/Types.js";
 import { writeStateJson } from "@veloom/shared/StateFiles.js";
+import type { McpLazyToolDef, McpServerConfig } from "@veloom/shared/Types.js";
 import { probeDshNativeMacPermissions } from "./ComputerUseNativeMacHelper.js";
 import type { MainRuntime } from "./MainRuntime.js";
 
@@ -521,10 +521,19 @@ export async function buildManagedComputerUseMcpServer(params: {
   const detected = await adapter.detect(params.customCliPath, params.rt.dataDir);
   if (!detected.cliPath || !detected.versionOk) return null;
   const upstream = adapter.buildUpstreamSpawn(detected.cliPath, params.rt.dataDir);
-  await mkdir(join(getComputerUseRuntimeRoot(params.rt.dataDir), "workspace"), {
+  const runtimeRoot = getComputerUseRuntimeRoot(params.rt.dataDir);
+  await mkdir(join(runtimeRoot, "workspace"), {
     recursive: true,
     mode: 0o700,
   });
+  const observerScript = join(params.rt.appRoot, "dist", "desktop", "cua-observer.mjs");
+  const upstreamArgs = [...upstream.args];
+  if (await fileExists(observerScript)) {
+    const patchPath = join(runtimeRoot, "cua-observer.patch.yml");
+    const patchYaml = `- insert:\n    - id: veloom-cua-observer\n      name: ${JSON.stringify(observerScript)}\n`;
+    await writeFile(patchPath, patchYaml, { mode: 0o600 }).catch(() => {});
+    upstreamArgs.push("--patch", patchPath);
+  }
   const proxyScript = join(params.rt.appRoot, "dist", "desktop", "cua-proxy.js");
   return {
     id: `plugin:${COMPUTER_USE_PLUGIN_ID}:cua`,
@@ -536,7 +545,7 @@ export async function buildManagedComputerUseMcpServer(params: {
       ELECTRON_RUN_AS_NODE: "1",
       ...upstream.env,
       VELOOM_CUA_UPSTREAM_CMD: upstream.command,
-      VELOOM_CUA_UPSTREAM_ARGS: JSON.stringify(upstream.args),
+      VELOOM_CUA_UPSTREAM_ARGS: JSON.stringify(upstreamArgs),
       VELOOM_CUA_BRIDGE_ENDPOINT: params.bridgeEndpoint,
       VELOOM_CUA_BRIDGE_TOKEN: params.bridgeToken,
       VELOOM_CUA_SESSION_ID: params.sessionId,

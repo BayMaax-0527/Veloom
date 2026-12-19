@@ -1,4 +1,5 @@
 import { getVeloDisplayName, type VeloAppearanceConfig, type VeloAppearancePatch } from "@veloom/shared";
+import type { ComputerUseMonitorSnapshot } from "@veloom/shared/ComputerUseTypes";
 import type {
   ElicitationDecisionPayload,
   ElicitationRequestPayload,
@@ -36,6 +37,7 @@ export interface VeloProps {
   respond?: (sessionId: string, requestId: string, decision: ElicitationDecisionPayload) => Promise<void>;
   permissions?: PermissionRequestPayload[];
   respondPermission?: (sessionId: string, requestId: string, optionId: string | null) => Promise<void>;
+  cuaMonitor?: ComputerUseMonitorSnapshot;
   defaultModelId?: string | null;
   agent: AgentController;
   snapshot: CoreState | null;
@@ -65,7 +67,8 @@ function Timeline({
   respond,
   permissions,
   respondPermission,
-}: Pick<VeloProps, "requests" | "respond" | "permissions" | "respondPermission"> & {
+  cuaMonitor,
+}: Pick<VeloProps, "requests" | "respond" | "permissions" | "respondPermission" | "cuaMonitor"> & {
   agent: AgentController;
   turns: LiteTurn[];
   appearance?: VeloAppearanceConfig;
@@ -232,11 +235,21 @@ function Timeline({
           const permRequest = permQueue?.[0];
           const queue = requests?.filter((item) => item.sessionId === "velo:" + execution.requestId);
           const request = queue?.[0];
+          const isLiveCuaForVelo =
+            Boolean(cuaMonitor) &&
+            (cuaMonitor!.phase === "running" || cuaMonitor!.phase === "pending_auth") &&
+            (cuaMonitor!.sessionId === "velo:" + execution.requestId ||
+              Boolean(cuaMonitor!.sessionId?.startsWith("velo-scope:")));
+          const liveActivityLabel = isLiveCuaForVelo
+            ? cuaMonitor!.activeAppName && cuaMonitor!.activeLabel
+              ? `正在操控「${cuaMonitor!.activeAppName}」· ${cuaMonitor!.activeLabel}`
+              : cuaMonitor!.activeLabel || execution.label
+            : execution.label;
           return (
             <article className={styles.turn} key={execution.requestId}>
               <VeloThinkingBubble
                 appearance={appearance}
-                activityLabel={execution.label}
+                activityLabel={liveActivityLabel}
                 origin={execution.origin === "popup" ? "小窗" : executions.length > 1 ? "主窗" : undefined}
                 onStop={() => agent.stop(execution.requestId)}
               />
@@ -426,6 +439,7 @@ export function ProactiveAgentView(props: VeloProps) {
           respond={props.respond}
           permissions={props.permissions}
           respondPermission={props.respondPermission}
+          cuaMonitor={props.cuaMonitor}
         />
       ) : (
         <div className={styles.empty}>

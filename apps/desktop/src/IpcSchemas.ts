@@ -1,7 +1,7 @@
 import { liteCommand, popupForegroundOptions } from "@veloom/context-loom/lite/LoomConversation";
 import { VELO_ICON_STYLES, VELO_MOUTH_STYLES, VELO_PALETTE_IDS, VELO_SPECIES_IDS } from "@veloom/shared";
-import { z } from "zod";
 import { validCalendarSources } from "@veloom/shared/ScheduledCalendars.js";
+import { z } from "zod";
 
 const nonEmptyStr = z.string().min(1);
 const boundedId = z.string().min(1).max(512);
@@ -834,6 +834,16 @@ export const DEFAULT_IPC_ARGS_SCHEMAS: Readonly<Record<string, z.ZodType>> = {
   ]),
   "veloom:cua:removeAppRule": z.tuple([z.string().trim().min(1).max(256)]),
   "veloom:cua:emergencyStop": emptyTuple,
+  "veloom:cua:getMonitorSnapshot": emptyTuple,
+  "veloom:cua:bringWindowToFront": z.tuple([
+    z.strictObject({
+      appId: z.string().max(1024).optional(),
+      appName: z.string().trim().min(1).max(256),
+      windowId: z.string().max(128).optional(),
+    }),
+  ]),
+  "veloom:cua:revokeSessionGrant": z.tuple([z.string().trim().min(1).max(256)]),
+  "veloom:cua:setOverlayVisible": z.tuple([z.boolean()]),
   "veloom:quickInbox:pickFiles": emptyTuple,
   "veloom:sessions:exportDocx": z.tuple([
     z.looseObject({

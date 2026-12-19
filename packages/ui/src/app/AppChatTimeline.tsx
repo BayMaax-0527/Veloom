@@ -1,7 +1,7 @@
-import { getVeloomClient } from "../services/VeloomClient.js";
+import { AlertTriangle, ArrowDown, Check, Copy, GitFork, Pencil, RotateCcw, ShieldAlert } from "lucide-react";
 import type React from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AlertTriangle, ArrowDown, Check, Copy, GitFork, Pencil, RotateCcw, ShieldAlert } from "lucide-react";
+import type { ComputerUseMonitorSnapshot } from "../../../shared/src/ComputerUseTypes.js";
 import { getRenderableBlocks } from "../../../shared/src/Timeline.js";
 import type {
   ElicitationDecisionPayload,
@@ -11,6 +11,7 @@ import type {
   ProjectRecord,
   ProviderId,
   SessionRecord,
+  TimelineBlock,
   UsageInfo,
 } from "../../../shared/src/Types.js";
 import {
@@ -21,8 +22,10 @@ import {
 } from "../components/ChatAttachments.js";
 import { ChatInPageSearchBar } from "../components/ChatInPageSearchBar.js";
 import { ChatTurnNavigator, type ChatTurnRailItem } from "../components/ChatTurnNavigator.js";
+import { ComputerUseAuthCard, isComputerUsePermissionRequest } from "../components/ComputerUseAuthCard.js";
 import { ElicitationCard } from "../components/ElicitationCard.js";
 import { MessageTimeline } from "../components/MessageTimeline.js";
+import { getVeloomClient } from "../services/VeloomClient.js";
 import { buildChatTurnRailItems, type LiveTurnState } from "./AppTypes.js";
 
 export interface AppChatTimelineProps {
@@ -35,6 +38,7 @@ export interface AppChatTimelineProps {
   pendingPermission: PermissionRequestPayload | null;
   pendingElicitation: ElicitationRequestPayload | null;
   pendingElicitationCount?: number;
+  cuaMonitor?: ComputerUseMonitorSnapshot;
   isStreaming: boolean;
   loomEnabled: boolean;
   sessionToast: string | null;
@@ -75,6 +79,7 @@ export function AppChatTimeline(props: AppChatTimelineProps) {
     pendingPermission,
     pendingElicitation,
     pendingElicitationCount = 1,
+    cuaMonitor,
     isStreaming,
     loomEnabled,
     sessionToast,
@@ -463,51 +468,85 @@ export function AppChatTimeline(props: AppChatTimelineProps) {
             )
           )}
 
-          {activeLiveTurn && (
-            <div className="msg-row">
-              <MessageTimeline
-                blocks={activeLiveTurn.blocks}
-                providerLabel={getProviderLabel(activeLiveTurn.providerId)}
-                isStreaming
-                isLatest
-                stage={activeLiveTurn.stage}
-                stageLabel={activeLiveTurn.stageLabel}
-                startedAt={activeLiveTurn.startedAt}
-                usage={activeUsage}
-                projectRoot={activeProject?.path ?? null}
-                onOpenLocalFile={onOpenLocalFile}
-                onOpenWebUrl={onOpenWebUrl}
-                onPreviewArtifact={onPreviewArtifact}
-                onPreviewImage={onPreviewMessageImage}
-                onOpenLoomDoc={onOpenLoomDoc}
-              />
-            </div>
-          )}
+          {activeLiveTurn &&
+            (() => {
+              const matchesSession =
+                Boolean(cuaMonitor) &&
+                cuaMonitor!.steps.length > 0 &&
+                (cuaMonitor!.phase === "running" || cuaMonitor!.phase === "pending_auth") &&
+                (!cuaMonitor!.sessionId || !activeSession?.id || cuaMonitor!.sessionId === activeSession.id);
+              const liveBlocks: TimelineBlock[] = matchesSession
+                ? [
+                    ...activeLiveTurn.blocks,
+                    ...cuaMonitor!.steps.slice(-8).map(
+                      (step): TimelineBlock => ({
+                        id: `cua-live-${step.id}`,
+                        type: "tool",
+                        tool: {
+                          toolCallId: `cua-live-${step.id}`,
+                          name: `cua:${step.method}`,
+                          title: `${step.appName} · ${step.label}`,
+                          kind: "execute",
+                          status:
+                            step.status === "done"
+                              ? "completed"
+                              : step.status === "error"
+                                ? "failed"
+                                : "in_progress",
+                        },
+                      })
+                    ),
+                  ]
+                : activeLiveTurn.blocks;
+              return (
+                <div className="msg-row">
+                  <MessageTimeline
+                    blocks={liveBlocks}
+                    providerLabel={getProviderLabel(activeLiveTurn.providerId)}
+                    isStreaming
+                    isLatest
+                    stage={activeLiveTurn.stage}
+                    stageLabel={activeLiveTurn.stageLabel}
+                    startedAt={activeLiveTurn.startedAt}
+                    usage={activeUsage}
+                    projectRoot={activeProject?.path ?? null}
+                    onOpenLocalFile={onOpenLocalFile}
+                    onOpenWebUrl={onOpenWebUrl}
+                    onPreviewArtifact={onPreviewArtifact}
+                    onPreviewImage={onPreviewMessageImage}
+                    onOpenLoomDoc={onOpenLoomDoc}
+                  />
+                </div>
+              );
+            })()}
 
-          {pendingPermission && (
-            <div className="perm-card">
-              <div className="perm-title">
-                <ShieldAlert size={16} />
-                <span>需要你的确认：{pendingPermission.title}</span>
-              </div>
-              <div className="perm-summary">{pendingPermission.summary}</div>
-              <div className="perm-actions">
-                {pendingPermission.options.map((opt) => (
-                  <button
-                    type="button"
-                    key={opt.optionId}
-                    className={opt.kind.startsWith("allow") ? "btn-primary" : "btn-ghost"}
-                    onClick={() => onPermissionDecision(opt.optionId)}
-                  >
-                    {opt.name}
+          {pendingPermission &&
+            (isComputerUsePermissionRequest(pendingPermission) ? (
+              <ComputerUseAuthCard request={pendingPermission} onDecision={onPermissionDecision} />
+            ) : (
+              <div className="perm-card">
+                <div className="perm-title">
+                  <ShieldAlert size={16} />
+                  <span>需要你的确认：{pendingPermission.title}</span>
+                </div>
+                <div className="perm-summary">{pendingPermission.summary}</div>
+                <div className="perm-actions">
+                  {pendingPermission.options.map((opt) => (
+                    <button
+                      type="button"
+                      key={opt.optionId}
+                      className={opt.kind.startsWith("allow") ? "btn-primary" : "btn-ghost"}
+                      onClick={() => onPermissionDecision(opt.optionId)}
+                    >
+                      {opt.name}
+                    </button>
+                  ))}
+                  <button type="button" className="btn-ghost" onClick={() => onPermissionDecision(null)}>
+                    取消本次
                   </button>
-                ))}
-                <button type="button" className="btn-ghost" onClick={() => onPermissionDecision(null)}>
-                  取消本次
-                </button>
+                </div>
               </div>
-            </div>
-          )}
+            ))}
 
           {pendingElicitation && (
             <ElicitationCard

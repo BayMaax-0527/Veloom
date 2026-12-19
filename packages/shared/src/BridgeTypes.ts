@@ -1,4 +1,3 @@
-import type { MatterTurnTarget } from "./MatterAttachment.js";
 import type {
   CliAuthEvent,
   CliAuthStartResult,
@@ -18,7 +17,6 @@ import type {
   ElicitationDecisionPayload,
   ElicitationRequestPayload,
   GlobalSearchItem,
-  SpreadsheetSearchLocation,
   LocalAttachmentIntakeResult,
   MessageRecord,
   PermissionPolicy,
@@ -30,8 +28,10 @@ import type {
   ProviderInfo,
   ProviderMentionContext,
   SessionRecord,
+  SpreadsheetSearchLocation,
   ThemePreference,
 } from "./CoreTypes.js";
+import type { MatterTurnTarget } from "./MatterAttachment.js";
 import type {
   CliPluginCreateInput,
   CliProbeResult,
@@ -663,6 +663,17 @@ export interface VeloomApi {
     ) => Promise<import("./ComputerUseTypes.js").ComputerUseStatusSnapshot>;
     removeAppRule: (appKey: string) => Promise<import("./ComputerUseTypes.js").ComputerUseStatusSnapshot>;
     emergencyStop: () => Promise<{ ok: boolean; abortedCount: number }>;
+    getMonitorSnapshot: () => Promise<import("./ComputerUseTypes.js").ComputerUseMonitorSnapshot>;
+    bringWindowToFront: (input: {
+      appId?: string;
+      appName: string;
+      windowId?: string;
+    }) => Promise<{ ok: boolean; error?: string }>;
+    revokeSessionGrant: (appKey: string) => Promise<{ ok: boolean }>;
+    setOverlayVisible: (visible: boolean) => Promise<{ ok: boolean }>;
+    onMonitorSnapshot: (
+      listener: (snapshot: import("./ComputerUseTypes.js").ComputerUseMonitorSnapshot) => void
+    ) => () => void;
   };
   diagnostics?: {
     reportRendererError: (payload: {

@@ -1,7 +1,3 @@
-import { movedPrompt } from "./ProjectPathChanges.js";
-import type React from "react";
-import { useCallback, useMemo, useRef, useState } from "react";
-import { pushFloatingToast } from "../components/FloatingToast.js";
 import type {
   ConversationOrganization,
   MessageRecord,
@@ -10,12 +6,16 @@ import type {
   ProviderInfo,
   SessionRecord,
 } from "@veloom/shared";
+import type React from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
+import { pushFloatingToast } from "../components/FloatingToast.js";
 import {
+  type AppNavTab,
   DEFAULT_ORG,
   FALLBACK_PROVIDER_LABELS,
   resolveProviderDisplayLabel,
-  type AppNavTab,
 } from "./AppTypes.js";
+import { movedPrompt } from "./ProjectPathChanges.js";
 import { useAppKeyboardShortcuts } from "./UseAppKeyboardShortcuts.js";
 import { useAppNavigation } from "./UseAppNavigation.js";
 import { useAppPreferences } from "./UseAppPreferences.js";
@@ -26,15 +26,16 @@ import {
   useProjectDraftState,
   useWorkspaceSessionSync,
 } from "./UseAppRestoreSync.js";
-import { useProactiveAgent } from "./UseProactiveAgent.js";
 import { useChatActions } from "./UseChatActions.js";
-import { useChatSessionMemory, useChatText } from "./UseChatSessionMemory.js";
 import { useChatScroll } from "./UseChatScroll.js";
+import { useChatSessionMemory, useChatText } from "./UseChatSessionMemory.js";
 import { useChatStreamEvents } from "./UseChatStreamEvents.js";
+import { useComputerUseMonitor } from "./UseComputerUseMonitor.js";
 import { useExtensionsState } from "./UseExtensionsState.js";
 import { useLoomState } from "./UseLoomState.js";
-import { useMatterDrafts, useChatInputBindings } from "./UseMatterDrafts.js";
+import { useChatInputBindings, useMatterDrafts } from "./UseMatterDrafts.js";
 import { useOverlayModals, useQuickChatDropHandler } from "./UseOverlayModals.js";
+import { useProactiveAgent } from "./UseProactiveAgent.js";
 import { useRightPaneHandlers, useRightPaneState } from "./UseRightPaneState.js";
 import { useWorkspaceBootstrap } from "./UseWorkspaceBootstrap.js";
 import { loadPersistedWorkspace } from "./WorkspaceSessionStorage.js";
@@ -232,6 +233,7 @@ export function useAppState() {
     loom.loom2RefreshSignal,
     activeProjectId
   );
+  const cuaMonitor = useComputerUseMonitor();
   const nav = useAppNavigation({
     agent,
     navTab,
@@ -638,6 +640,7 @@ export function useAppState() {
     handleDropFilesToQuick,
     getProviderLabel,
     shellStyle,
+    cuaMonitor,
   };
 }
 

@@ -161,9 +161,70 @@
 
 - 在 [ModelRegistry.ts](../packages/shared/src/ModelRegistry.ts) 与 [ApiProviderCatalog.ts](../packages/ui/src/components/ApiProviderCatalog.ts) 的 DeepSeek 家族中新增 `deepseek-flash`（别名含 `deepseek-v4.1-flash`、`deepseek-ai/deepseek-v4.1-flash-1214`），开启 `supportsVision: true`、`supportsReasoning: true`、`supportsTools: true` 并配置对应上下文窗口与参考单价，并回归验证 `reasoning_content` 在多轮并行工具调用中的透传兼容性。
 
+### 3.8 Phase 2.5：Computer Use 实时可视化监控（应用内画中画浮窗 + 对话流实时单步动作）
+
+> **定稿决策（2026-12-19）**：采用「**应用内紧凑画中画浮窗（默认 312px）+ 放到台前时的钴蓝外框/波纹/模拟指针 + 顶部运行授权与急停条 + 对话流实时单步动作与双轨授权卡**」、保持「**默认后台不打扰 + 浮窗一键唤到前台**」、第一期画面源走「**零额外系统权限路线**（复用 `DSH Computer Use.app` 已有录屏授权：操作后瞬时刷新 + 低抢占 ~2 fps 轮询 + 前端 60 fps 虚拟光标与交互叠层）」。
+
+#### 1. 为什么需要这一层
+- 原版 `@deepseek-ai/dsh-cua-macos` 默认以无障碍树 + SkyLight 进程级后台事件静默操控目标应用，且 `dsh --profile cua-mcp` 剥离了桌面端的可视化插件（`dsh-app-cast`、`dsh-cua-animations`），导致用户在 Veloom 中测试时体感接近“无头模式”，且 `cua_run_code` 执行 5–20 秒期间对话流看不到单步进展。
+- 本阶段在不修改任何上游 `dsh` 代码、不向用户二次索要 macOS 屏幕录制权限的前提下，同时打通 **Direct API 与外部 ACP CLI（Codex / OpenCode / Claude Code 等）**，以及 **常规对话与 Loomi** 双模式。
+
+#### 2. 底层数据与帧采集链路（零上游修改 · 零新增权限）
+
+1. **Cordis 观察插件（`ComputerUseObserverEntry.ts` → `dist/desktop/cua-observer.mjs`）**：
+   - Veloom 启动 `dsh --profile cua-mcp` 时通过官方内置 `--patch <cua-observer.patch.yml>` 注入轻量纯 JS Cordis 插件（利用 `dsh-app-boot` 对本地模块绝对路径 / `file://` URL 的原生支持；若加载失败不阻断 `cua-mcp` 核心工具）。
+   - 在 `cua-mcp` 进程内监听：
+     - `cua/operation-submit`：提取 `sessionId`、`method`、`target: { appId, appName, windowId }`、`useSystemInput`，并在 `finished` 兑现后上报完成事件及 `activate`/`show` 返回的新 `windowId`；
+     - `cua/operation-prepare`：**同步非阻塞**上报窗口点坐标（macOS window points，与 `window.bounds` 同坐标系）下的 `pointer`（`move` / `click(count, holdMs)` / `drag(toX, toY, durationMs)`）、`key`（含 `modifiers`）与脱敏后的 `text` 事件，确保对上游原生操控 **0 ms 阻塞延迟**；
+     - 密码与敏感文本脱敏：对 `typeText` / `paste` 事件默认**不向前端或日志明文广播长文本/密码内容**（仅展示字符数或脱敏摘要，如「输入文本（12 字符）」或低敏短标签，且绝不落盘）。
+   - 通过环境变量传入的 `VELOOM_CUA_BRIDGE_ENDPOINT` + `VELOOM_CUA_BRIDGE_TOKEN` 将事件以 NDJSON 实时推回 Veloom 主进程 [ComputerUseApprovalBridge.ts](../apps/desktop/src/ComputerUseApprovalBridge.ts)。
+2. **主进程监控中枢与帧采集器（`ComputerUseMonitorHub.ts` + 扩展 `ComputerUseNativeMacHelper.ts`）**：
+   - **三类帧源协同（全部 0 token 消耗、不进模型上下文、不写磁盘）**：
+     1. **免费复用帧**：拦截 `cua-proxy.js` 返回的 `cua_run_code` 内联 `image` 块，直接同步为对应窗口最新帧；
+     2. **操作后瞬时刷新**：每当 `cua/operation-submit` 的 `finished` 兑现后约 `80 ms`，通过 `DSH Computer Use.app` 共享 Unix Socket（`getApp` + `listWindows` + `screenshot`）抓取该 `windowId` 的最新画面与 `bounds`；
+     3. **温和心跳轮询**：当会话有活跃 CUA 操作且画中画处于展开态时，按 `~600 ms` 间隔低抢占拉帧；若上游 `cua_run_code` 正在执行 `screenshot` 或返回 `CAPTURE_BUSY`，立即静默退让，绝不争抢上游唯一截屏槽位。
+   - **图像压缩与坐标归一化**：主进程使用 Electron `nativeImage` 将 PNG 等比缩放到长边 `≤ 960 px` 的 JPEG（质量 `78`），连同窗口点坐标 `bounds: { x, y, width, height }` 一并推送；前端将 `prepare` 事件的 `pointer.x / bounds.width` 与 `pointer.y / bounds.height` 归一化到 `[0, 1]` 渲染，彻底消除 Retina 2x 缩放偏移。
+   - **一键「唤到前台」能力**：主进程新增 `computerUse:bringWindowToFront({ appId, appName, windowId })` 安全 IPC，调用 `dsh-cua-native` 的 `show` + `activate`（且强制通过防自控与黑名单护栏校验），把当前正在后台操控的真实窗口一键拉到屏幕最前。
+   - **可插拔帧源预留**：将帧采集抽象为 `ComputerUseFrameProvider` 接口，一期实现 `DshHelperSnapshotFrameProvider`（零额外权限，macOS/Windows 均支持 fallback 复用截图），未来可无缝平滑切换 15 fps 实时视频流。
+
+#### 3. 前端双轨实时展示设计
+
+1. **应用内「实时监控画中画浮窗」（`ComputerUseLiveOverlay.tsx` + `.module.css`）**：
+   - **挂载位置**：挂在主应用根壳层（常规对话与 Loomi 主视图共享，遵循 Veloom 三层 Design Token，严禁裸写色值或左侧粗彩条）。
+   - **紧凑默认尺寸 + 自由缩放**：默认在右下角（避让底部输入栏）以紧凑画中画尺寸 **宽 `312 px`（总高约 `258 px`）** 浮出，减少对对话阅读区的遮挡；画面区采用无额外白边衬垫的贴边 `16:10` 视口以放大有效可视面积；支持顶栏拖拽定位与左上角等比缩放（`260 px–640 px`，自动约束在视口内）。
+   - **融合式单行顶栏（`34 px`）**：左侧为状态脉动点 + 当前应用名（同会话涉及多窗口时，直接在顶栏左侧内联轻量切换胶囊，不额外叠一层标签栏；窗口副标题通过悬停提示展示）；右侧收敛为 3 个紧凑图标按钮：**「唤到前台」**（外弹窗口图标 + 悬停提示）、**「收起为胶囊」**、**「关闭」**。
+   - **60 fps 虚拟叠加层**：
+     - 虚拟光标以弹簧缓动轨迹移向归一化坐标 `(normX, normY)`；
+     - `click` 触发点击缩放 + 扩散波纹，`drag` 绘制起终点虚线轨迹与按压态，`key`/`text` 在画面底部居中弹出短时按键胶囊（如 `⌘ + S`、`输入文本 · 12 字`），完整尊重 `prefers-reduced-motion`；
+     - 画面区不常驻多余帧率角标，仅在等待审批、已停止或空闲倒计时态展示轻量角标；外框边线采用轻量状态语义提示（操作中=品牌蓝微光、等待审批=琥珀色、已急停=警示红）。
+   - **精简底栏（`34 px`）**：左侧为单行滚动微动作条（点击展开本轮最近 12 步紧凑动作抽屉）；右侧为紧凑 **「■ 停止」** 急停胶囊（快捷键 `⌘⇧Esc` 收纳至悬停提示，给动作播报留出充足横向空间）。
+   - **放到台前时的钴蓝外框、模拟指针与波纹（`ComputerUseDesktopOverlay.ts`）**：当用户点击「唤到前台」或目标应用被 `activate()` 带到桌面台前时，紧贴 `window.bounds` 叠加一层点击穿透（`setIgnoreMouseEvents(true)`）且开启防入镜（`setContentProtection(true)`）的透明原生覆盖层，绘制**钴蓝色呼吸发光外框**、**60 fps 模拟鼠标指针**、**点击波纹**与**拖拽虚线轨迹**（若本机已安装 `dsh-cua-animator` 亦可按需复用），窗口切回后台、最小化或轮次结束时平滑淡出。
+   - **顶部「运行授权 & 急停」系统悬浮条升级（升级 [ComputerUseKillSwitch.ts](../apps/desktop/src/ComputerUseKillSwitch.ts)）**：
+     - 展示脉冲状态点 + **本会话已授权应用胶囊**（如 `已授权：备忘录 · 日历`，悬停/点击可查看清单或一键撤销单个应用并立即重审） + 当前单行实时动作 + 醒目 **「■ 停止 ⌘⇧Esc」** 按钮；
+     - 当出现待审批请求且 Veloom 不在最前时，顶部条自动切换为琥珀色提示态（`等待授权：「日历」· 切回审批 / 拒绝`）；
+     - 当 Veloom 窗口聚焦且画中画展开时隐藏顶部冗余急停条，切到台前视图或收起画中画时自动无缝接管。
+   - **生命周期**：轮次结束后画中画保持 15 秒供复核，随后自动折叠为右下角轻量「回看桌面操控」小胶囊（可随时点开查看最后一帧与操作步骤，切换会话或手动关闭后清理）。
+
+2. **对话流内「实时单步动作折叠条」与双轨授权卡**：
+   - **常规对话**：扩展 [MessageTimeline.tsx](../packages/ui/src/components/MessageTimeline.tsx) / [MessageTimelineItems.tsx](../packages/ui/src/components/MessageTimelineItems.tsx) 折叠过程栏，在 `cua_run_code` 运行期间实时接收当前会话的 `cua` 微动作事件，将原本 10–20 秒静止的“执行桌面操控中”升级为**实时单行滚动微动作**（带 4 类语义图标：光标 / 键盘 / 截图 / 窗口，如 `点击 · 备忘录 (196, 62)`），点击展开即可查看本轮全部单步动作与关联的画中画唤起入口；CUA 权限确认卡（`.perm-card`）展示目标应用图标与名称、请求范围摘要与三态操作按钮（`允许本次` / `本会话记住` / `拒绝`，高危系统设置与支付应用强制锁定仅单次确认并带警示标识）。
+   - **Loomi**：保持零工具块噪音原则，仅将最新微动作映射为 [VeloThinkingBubble.tsx](../packages/ui/src/components/VeloThinkingBubble.tsx) 的单行实时微状态（如 `正在操控「备忘录」· 点击新建按钮`），与右下角画中画浮窗协同工作；权限确认沿用 [VeloPermissionCard.tsx](../packages/ui/src/components/VeloPermissionCard.tsx) 统一卡片语法（`toneAction` / 高危 `toneEvent` 图标、`需要确认` 标签、队列计数与清晰三态按钮）。
+
+#### 4. 模块拆分与行数预算（严格满足单文件 ≤ 950 行）
+
+| 新增 / 变更文件 | 职责 | 预估行数 |
+| :--- | :--- | :--- |
+| `packages/shared/src/ComputerUseTypes.ts` | 扩展实时监控事件、窗口帧快照、虚拟指针手势与动作步骤类型 | ~130 行 |
+| `packages/shared/src/BridgeTypes.ts` | 新增 `onMonitorEvent` 订阅与 `bringWindowToFront` / `setOverlayVisibility` IPC 契约 | ~700 行 |
+| `apps/desktop/src/ComputerUseObserverEntry.ts` | 独立构建产物 `dist/desktop/cua-observer.mjs`：通过 `--patch` 注入 `cua-mcp` 的纯 JS Cordis 观察插件 | ~180 行 |
+| `apps/desktop/src/ComputerUseMonitorHub.ts` | 主进程实时监控中枢：维护会话窗口表、单步时间线、帧调度（复用+操作后瞬刷+防冲突退让）与 JPEG 缩放 | ~340 行 |
+| `apps/desktop/src/ComputerUseNativeMacHelper.ts` | 扩展共享连接复用：`captureWindowPreview`、`listAppWindows`、`bringWindowToFront` | ~470 行 |
+| `apps/desktop/src/ComputerUseProxyEntry.ts` & `ComputerUseRuntime.ts` & `ComputerUseApprovalBridge.ts` | 传入 `--patch` 与 observer 凭据；透传 `cua_run_code` 免费截图帧；接入 `ComputerUseMonitorHub` | 各 < 600 行 |
+| `packages/ui/src/components/ComputerUseLiveOverlay.tsx` + `.module.css` | 应用内画中画浮窗、拖拽/等比缩放、多窗口切换、60fps 虚拟光标/波纹/拖拽线/按键徽章、步进抽屉与最小化胶囊 | ~450 + ~260 行 |
+| `packages/ui/src/components/MessageTimeline.tsx` & `VeloThinkingBubble.tsx` | 常规对话折叠条接入实时 CUA 单步动作流；Loomi 单行微状态接入当前操控动作 | 增量 ~60 行 |
+
 ## 4. 分阶段实施顺序与验收标准
 
-按**零返工依赖序**分两阶段推进（先打通会话热保活与内联审批底座，再接入有状态的 Computer Use 插件以一次性点亮常规对话、Loomi 主界面与 `⌥Space` 小窗）：
+按**零返工依赖序**分阶段推进（先打通会话热保活与内联审批底座，再接入有状态的 Computer Use 插件，再补齐实时可视化监控）：
 
 1. **Phase 1 · 落地 Loomi 与常规对话能力全互通**
    - 完成前台对话空间/右栏画布与后台采集视野解耦，保留 `localOnly` 护栏与当前工作区轻提示；
@@ -175,6 +236,11 @@
    - 完成 `deepseek-flash` 模型注册、Direct API 懒启动热复用 MCP 池、分级连接/调用超时、CUA 轮次预算与历史截图滑动窗口；
    - 完成 `veloom.tool.computer-use` 市场卡片、后端可插拔抽象、`rt.dataDir` 隔离、macOS 双权限三步状态灯引导；
    - 完成基于 MCP `elicitation` 拦截 + 本地 Socket/Named Pipe 鉴权桥的逐应用审批、防自我审批与高敏应用黑名单、全局急停热键与悬浮停机条、后台定时任务硬禁止、四重原生 CUA 活探测退让与 Proxy 层强制视觉门控，并补齐单元测试与全量门禁回归（`npm run check:rules`、`npm run typecheck`、`npm run test:ui`、`npm run test:e2e`、`npm run test:audit`、`npm run check:bundle`）。
+3. **Phase 2.5 · 落地 Computer Use 实时可视化监控（画中画浮窗 + 实时单步动作流）**
+   - 实测验证 `dsh --profile cua-mcp --patch` 加载 `cua-observer.mjs` 后 `cua/operation-submit` 与 `cua/operation-prepare` 实时到达且 stdout MCP JSON-RPC 零污染；
+   - 落地 `ComputerUseMonitorHub`（三源帧调度、防 `CAPTURE_BUSY` 退让、Retina 坐标归一化、密码脱敏与一键「唤到前台」）；
+   - 落地 `ComputerUseLiveOverlay`（亮/暗双主题三层 Token 零违规、可拖拽/缩放、多窗口切换、60fps 虚拟光标/点击波纹/拖拽线/按键浮标、15s 自动折叠为回看胶囊、与全局急停条互斥协调）及常规对话/Loomi 实时单步播报；
+   - 补齐单元测试、交互 UI 测试与全量强制门禁验证。
 
 ## 5. 实施与验收记录
 
@@ -185,4 +251,8 @@
   - 实测本机 `dsh 0.3.0-rc.3`（`dsh --profile cua-mcp` + `DSH_CUA_CONSENT=elicit`），确认工具清单（`cua_get_api_reference` / `cua_run_code` / `cua_reset`）及真实 `elicitation/create` 表单契约；
   - [ComputerUseRuntime.ts](../apps/desktop/src/ComputerUseRuntime.ts)、[ComputerUseApprovalBridge.ts](../apps/desktop/src/ComputerUseApprovalBridge.ts)、[ComputerUseKillSwitch.ts](../apps/desktop/src/ComputerUseKillSwitch.ts)、[ComputerUseProxyEntry.ts](../apps/desktop/src/ComputerUseProxyEntry.ts)、[MainIpcComputerUse.ts](../apps/desktop/src/MainIpcComputerUse.ts)、[NativeCuaDetector.ts](../apps/desktop/src/NativeCuaDetector.ts)、[SessionMcpPool.ts](../apps/desktop/src/SessionMcpPool.ts)：实现可插拔后端、鉴权 Socket/Named Pipe 审批桥、防自我审批与高敏黑名单、全局 `⌘⇧Esc` / `Ctrl+Shift+Esc` 急停与非聚焦悬浮停机条、Direct API 懒启动热复用 MCP 池、CUA 36 轮预算与最近 3 帧截图滑动窗口、四重原生 CUA 活探测退让与 Proxy 层强制视觉门控；
   - [plugin.json](../plugins/templates/computeruse/plugin.json)、[SKILL.md](../plugins/templates/computeruse/skills/computeruse-cli/SKILL.md)、[ComputerUsePanel.tsx](../packages/ui/src/components/ComputerUsePanel.tsx)、[ModelRegistry.ts](../packages/shared/src/ModelRegistry.ts)：独立零闭源内嵌插件模板与市场条目、`deepseek-flash` 模型注册、插件详情与「设置 → 权限与安全」双入口管理面板。
-- **回归与门禁验证**：新增 [LoomiParityAndComputerUseRegression.test.ts](../scripts/LoomiParityAndComputerUseRegression.test.ts) 与 [VeloParityAndCua.test.tsx](../packages/ui/src/components/VeloParityAndCua.test.tsx)，14 项强制门禁全部零违规通过。
+- **Phase 2.5 实时可视化监控落地**：
+  - [ComputerUseObserverEntry.ts](../apps/desktop/src/ComputerUseObserverEntry.ts)（构建产物 `dist/desktop/cua-observer.mjs`）通过 `dsh --profile cua-mcp --patch` 零侵入挂载 Cordis 观察插件，实机验证在 macOS 27.3 上实时捕获 `cua/operation-submit` / `cua/operation-prepare` 与 `finished` 且对密码/文本输入强制脱敏（仅回传字数）、零阻塞原生操作；
+  - [ComputerUseMonitorHub.ts](../apps/desktop/src/ComputerUseMonitorHub.ts)、[ComputerUseNativeMacHelper.ts](../apps/desktop/src/ComputerUseNativeMacHelper.ts)、[ComputerUseDesktopOverlay.ts](../apps/desktop/src/ComputerUseDesktopOverlay.ts)、[ComputerUseKillSwitch.ts](../apps/desktop/src/ComputerUseKillSwitch.ts)：实现零额外录屏权限的三源帧采集与 JPEG 压缩、坐标归一化、台前钴蓝呼吸发光外框 + 60fps 模拟指针/双环波纹/拖拽虚线原生覆盖层、升级顶部运行授权（可展开撤销单应用）与急停悬浮条；
+  - [ComputerUseLiveOverlay.tsx](../packages/ui/src/components/ComputerUseLiveOverlay.tsx)、[ComputerUseAuthCard.tsx](../packages/ui/src/components/ComputerUseAuthCard.tsx)、[VeloPermissionCard.tsx](../packages/ui/src/components/VeloPermissionCard.tsx)、[AppChatTimeline.tsx](../packages/ui/src/app/AppChatTimeline.tsx)、[ProactiveAgentView.tsx](../packages/ui/src/components/ProactiveAgentView.tsx)：实现默认 `312 px` 紧凑可拖拽/缩放画中画浮窗、常规对话折叠条实时单步动作流、Loomi 单行实时微状态以及常规对话/Loomi 双轨 CUA 授权卡片。
+- **回归与门禁验证**：新增 [ComputerUseLiveMonitorRegression.test.ts](../scripts/ComputerUseLiveMonitorRegression.test.ts)、[LoomiParityAndComputerUseRegression.test.ts](../scripts/LoomiParityAndComputerUseRegression.test.ts) 与 [VeloParityAndCua.test.tsx](../packages/ui/src/components/VeloParityAndCua.test.tsx)，全量强制门禁零违规通过。

@@ -1,5 +1,5 @@
 import type { PermissionRequestPayload } from "@veloom/shared/Types";
-import { ShieldCheck } from "lucide-react";
+import { ShieldAlert, ShieldCheck } from "lucide-react";
 import { useState } from "react";
 import styles from "./VeloCards.module.css";
 
@@ -25,6 +25,11 @@ function optionButtonClass(kind: string): string {
 
 export function VeloPermissionCard({ request, queueCount = 1, onRespond }: VeloPermissionCardProps) {
   const [submitting, setSubmitting] = useState(false);
+  const isHighRisk = request.title.startsWith("高危确认");
+  const isCuaRequest =
+    isHighRisk ||
+    request.title.startsWith("允许桌面操控") ||
+    request.title.startsWith("允许本会话执行桌面操控");
 
   async function decide(optionId: string | null) {
     if (submitting) return;
@@ -41,18 +46,22 @@ export function VeloPermissionCard({ request, queueCount = 1, onRespond }: VeloP
       className={styles.card}
       aria-label={`需要确认：${request.title}`}
       data-velo-permission-card="true"
+      data-velo-permission-high-risk={isHighRisk ? "true" : undefined}
     >
       <div className={styles.head}>
-        <span className={`${styles.icon} ${styles.toneAction}`}>
-          <ShieldCheck size={15} />
+        <span className={`${styles.icon} ${isHighRisk ? styles.toneEvent : styles.toneAction}`}>
+          {isHighRisk ? <ShieldAlert size={15} /> : <ShieldCheck size={15} />}
         </span>
         <div className={styles.headMain}>
           <span className={styles.title}>{request.title}</span>
           <div className={styles.metaRow}>
-            <span className={`${styles.tag} ${styles.tagAccent}`}>
+            <span className={`${styles.tag} ${isHighRisk ? styles.tagWarn : styles.tagAccent}`}>
               <span className={styles.statusDot} />
-              需要确认
+              {isHighRisk ? "高危单次确认" : "需要确认"}
             </span>
+            {isCuaRequest && (
+              <span className={styles.tag}>{isHighRisk ? "桌面高敏 · 不可记住" : "桌面操控"}</span>
+            )}
             {queueCount > 1 && <span className={styles.tag}>待确认 1/{queueCount}</span>}
           </div>
         </div>
@@ -63,7 +72,7 @@ export function VeloPermissionCard({ request, queueCount = 1, onRespond }: VeloP
         </div>
       )}
       <div className={styles.foot}>
-        <div className={styles.footLeft}>确认前不会执行该操作</div>
+        <div className={styles.footLeft}>{isHighRisk ? "单次授权后立即失效" : "确认前不会执行该操作"}</div>
         <div className={styles.footRight}>
           {request.options.map((opt) => {
             const isReject = opt.kind === "reject_once" || opt.kind === "reject_always";

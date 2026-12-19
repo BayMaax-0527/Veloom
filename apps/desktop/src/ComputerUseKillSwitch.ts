@@ -1,7 +1,15 @@
+import type {
+  ComputerUseMonitorPhase,
+  ComputerUsePendingAuthSummary,
+  ComputerUseSessionGrant,
+} from "@veloom/shared/ComputerUseTypes.js";
 import type { BrowserWindow } from "electron";
 import { veloomLogger } from "./VeloomLogger.js";
 
 const KILL_SHORTCUT = "CommandOrControl+Shift+Escape";
+const TOP_BAR_WIDTH = 660;
+const TOP_BAR_HEIGHT_COLLAPSED = 46;
+const TOP_BAR_HEIGHT_EXPANDED = 220;
 
 interface ActiveCuaEntry {
   sessionId: string;
@@ -10,26 +18,159 @@ interface ActiveCuaEntry {
   onKill: () => void | Promise<void>;
 }
 
-function buildOverlayDataUrl(label: string): string {
-  const safeLabel = label.replace(/[<>&"']/g, "");
+export interface KillSwitchBarState {
+  phase: ComputerUseMonitorPhase;
+  label: string;
+  sessionGrants: ComputerUseSessionGrant[];
+  pendingAuth: ComputerUsePendingAuthSummary | null;
+  foregroundActive: boolean;
+}
+
+export interface KillSwitchCallbacks {
+  onFocusVeloom?: () => void;
+  onRevokeGrant?: (appKey: string) => void | Promise<void>;
+  isMainWindowFocused?: () => boolean;
+}
+
+function buildTopBarHtml(): string {
   const shortcutText = process.platform === "darwin" ? "⌘⇧Esc" : "Ctrl+Shift+Esc";
-  const html = `<!doctype html><meta charset="utf-8"><title>Veloom CUA</title><style>
-*{box-sizing:border-box;margin:0;padding:0;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",sans-serif}
+  const html = `<!doctype html><meta charset="utf-8"><title>Veloom CUA Bar</title><style>
+*{box-sizing:border-box;margin:0;padding:0;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","Segoe UI",sans-serif}
 html,body{background:transparent;overflow:hidden;user-select:none}
-.pill{display:flex;align-items:center;justify-content:space-between;gap:10px;height:38px;padding:0 10px 0 14px;border-radius:999px;background:rgba(20,23,28,0.92);color:#f5f7fa;border:1px solid rgba(255,255,255,0.14);box-shadow:0 6px 20px rgba(0,0,0,0.28)}
-.dot{width:8px;height:8px;border-radius:50%;background:#34d399;flex:none}
-.txt{font-size:12px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:145px}
-.stop{border:0;height:26px;padding:0 10px;border-radius:999px;background:#dc2626;color:#fff;font-size:11px;font-weight:600;cursor:pointer;white-space:nowrap}
+.wrap{display:flex;flex-direction:column;align-items:center;gap:6px;padding:4px 8px}
+.bar{height:36px;padding:0 7px 0 11px;border-radius:999px;background:rgba(22,24,29,.92);color:#f5f7fa;border:1px solid rgba(255,255,255,.16);box-shadow:0 10px 28px rgba(0,0,0,.34),0 0 0 1px rgba(59,113,235,.22);display:inline-flex;align-items:center;gap:8px;font-size:12px;max-width:640px;white-space:nowrap}
+.bar.pending{border-color:rgba(245,158,11,.5);box-shadow:0 10px 28px rgba(0,0,0,.34),0 0 0 1px rgba(245,158,11,.42)}
+.bar.stopped{border-color:rgba(242,90,90,.5)}
+.dot{width:7px;height:7px;border-radius:50%;background:#3b71eb;flex:none;box-shadow:0 0 0 3px rgba(59,113,235,.28)}
+.dot.pending{background:#f59e0b;box-shadow:0 0 0 3px rgba(245,158,11,.28)}
+.dot.stopped{background:#f25a5a;box-shadow:none}
+.dot.done{background:#22c55e;box-shadow:none}
+.btn-soft{border:1px solid rgba(255,255,255,.15);background:rgba(255,255,255,.08);color:#f5f7fa;font:inherit;font-size:11px;font-weight:500;height:24px;padding:0 9px;border-radius:999px;cursor:pointer;display:inline-flex;align-items:center;gap:5px}
+.btn-soft:hover{background:rgba(255,255,255,.16)}
+.btn-soft.pending{background:rgba(245,158,11,.18);border-color:rgba(245,158,11,.45);color:#ffd08a}
+.sep{width:1px;height:14px;background:rgba(255,255,255,.16);flex:none}
+.txt{font-size:11.5px;color:rgba(245,247,250,.85);max-width:190px;overflow:hidden;text-overflow:ellipsis}
+.btn-go{border:0;height:24px;padding:0 10px;border-radius:999px;background:#3b71eb;color:#fff;font:inherit;font-size:11px;font-weight:600;cursor:pointer}
+.btn-go:hover{background:#2c62db}
+.stop{border:0;height:24px;padding:0 10px;border-radius:999px;background:#dc2626;color:#fff;font:inherit;font-size:11px;font-weight:600;cursor:pointer;display:inline-flex;align-items:center;gap:5px}
 .stop:hover{background:#b91c1c}
-</style><div class="pill"><span class="dot"></span><span class="txt">${safeLabel || "正在操控桌面"}</span><button class="stop" type="button" onclick="document.title='VELOOM_CUA_KILL_'+Date.now()">紧急停止 (${shortcutText})</button></div>`;
+.sq{width:6px;height:6px;border-radius:1.5px;background:#fff;display:inline-block}
+.stop kbd{font-family:ui-monospace,Menlo,monospace;font-size:10px;opacity:.85;font-weight:500}
+.pop{display:none;width:280px;padding:9px;border-radius:14px;background:rgba(24,26,32,.96);border:1px solid rgba(255,255,255,.15);box-shadow:0 14px 32px rgba(0,0,0,.44);color:#f5f7fa;flex-direction:column;gap:5px}
+.pop.open{display:flex}
+.pop-head{display:flex;justify-content:space-between;font-size:11px;color:rgba(255,255,255,.62);padding:0 4px 4px;border-bottom:1px solid rgba(255,255,255,.1)}
+.g-row{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:5px 6px;border-radius:8px;background:rgba(255,255,255,.06);font-size:12px}
+.g-scope{font-size:10px;color:#93c5fd;display:block}
+.g-rev{border:1px solid rgba(242,90,90,.35);background:rgba(242,90,90,.15);color:#fca5a5;font:inherit;font-size:10.5px;padding:2px 8px;border-radius:999px;cursor:pointer}
+.g-rev:hover{background:#dc2626;color:#fff;border-color:#dc2626}
+</style>
+<div class="wrap">
+  <div class="bar" id="bar">
+    <button class="btn-soft" id="backBtn" type="button" style="display:none" onclick="document.title='VELOOM_CUA_FOCUS_'+Date.now()">← 返回 Veloom</button>
+    <span class="dot" id="dot"></span>
+    <button class="btn-soft" id="authBtn" type="button" onclick="togglePop()">
+      <span id="authTxt">桌面操控中</span><span style="opacity:.65;font-size:10px">▾</span>
+    </button>
+    <span class="sep"></span>
+    <span class="txt" id="actTxt">正在操控桌面</span>
+    <button class="btn-go" id="goBtn" type="button" style="display:none" onclick="document.title='VELOOM_CUA_FOCUS_'+Date.now()">去审批</button>
+    <button class="stop" type="button" onclick="document.title='VELOOM_CUA_KILL_'+Date.now()"><span class="sq"></span><span>停止</span><kbd>${shortcutText}</kbd></button>
+  </div>
+  <div class="pop" id="pop">
+    <div class="pop-head"><span>本会话运行授权（点击可撤销）</span><span id="cntTxt">0</span></div>
+    <div id="list"></div>
+  </div>
+</div>
+<script>
+let popOpen = false;
+function togglePop(){
+  popOpen = !popOpen;
+  document.getElementById("pop").classList.toggle("open", popOpen);
+  document.title = (popOpen ? "VELOOM_CUA_POP_OPEN_" : "VELOOM_CUA_POP_CLOSE_") + Date.now();
+}
+window.__veloomCuaBarUpdate = function(s){
+  const bar = document.getElementById("bar");
+  const dot = document.getElementById("dot");
+  const backBtn = document.getElementById("backBtn");
+  const authBtn = document.getElementById("authBtn");
+  const authTxt = document.getElementById("authTxt");
+  const actTxt = document.getElementById("actTxt");
+  const goBtn = document.getElementById("goBtn");
+  const list = document.getElementById("list");
+  const cntTxt = document.getElementById("cntTxt");
+
+  const isPending = Boolean(s.pendingAuth) || s.phase === "pending_auth";
+  bar.className = "bar" + (isPending ? " pending" : s.phase === "stopped" ? " stopped" : "");
+  dot.className = "dot" + (isPending ? " pending" : s.phase === "stopped" ? " stopped" : s.phase === "done" ? " done" : "");
+  backBtn.style.display = s.foregroundActive ? "" : "none";
+  goBtn.style.display = isPending ? "" : "none";
+
+  const grants = Array.isArray(s.sessionGrants) ? s.sessionGrants : [];
+  if (isPending && s.pendingAuth) {
+    authBtn.className = "btn-soft pending";
+    authTxt.textContent = (s.pendingAuth.highRiskOnceOnly ? "待高危确认：" : "待授权：") + s.pendingAuth.appName;
+  } else {
+    authBtn.className = "btn-soft";
+    const names = grants.map(g => g.appName).slice(0, 3).join(" · ");
+    authTxt.textContent = names ? ("已授权：" + names) : "桌面操控授权";
+  }
+  actTxt.textContent = s.label || "正在操控桌面";
+  cntTxt.textContent = grants.length + " 个应用";
+  list.textContent = "";
+  if (grants.length === 0) {
+    const empty = document.createElement("div");
+    empty.style.cssText = "font-size:11px;color:rgba(255,255,255,.55);padding:4px";
+    empty.textContent = "当前会话暂无持久化应用授权";
+    list.appendChild(empty);
+  } else {
+    for (const g of grants) {
+      const row = document.createElement("div");
+      row.className = "g-row";
+      const meta = document.createElement("div");
+      const nameEl = document.createElement("span");
+      nameEl.textContent = g.appName;
+      const scopeEl = document.createElement("span");
+      scopeEl.className = "g-scope";
+      scopeEl.textContent = g.scope === "always" ? "始终允许" : g.scope === "once" ? "仅本次允许" : "本会话允许";
+      meta.appendChild(nameEl);
+      meta.appendChild(scopeEl);
+      const rev = document.createElement("button");
+      rev.type = "button";
+      rev.className = "g-rev";
+      rev.textContent = "撤销";
+      rev.onclick = () => {
+        document.title = "VELOOM_CUA_REVOKE_" + encodeURIComponent(g.appKey) + "_" + Date.now();
+      };
+      row.appendChild(meta);
+      row.appendChild(rev);
+      list.appendChild(row);
+    }
+  }
+};
+</script>`;
   return `data:text/html;charset=utf-8,${encodeURIComponent(html)}`;
 }
 
 export class ComputerUseKillSwitch {
   private readonly active = new Map<string, ActiveCuaEntry>();
   private overlay: BrowserWindow | null = null;
+  private overlayLoaded = false;
+  private popoverOpen = false;
+  private inAppOverlayVisible = false;
   private shortcutRegistered = false;
   private readonly killListeners = new Set<(reason: string) => void>();
+  private callbacks: KillSwitchCallbacks = {};
+  private barState: KillSwitchBarState = {
+    phase: "idle",
+    label: "正在操控桌面",
+    sessionGrants: [],
+    pendingAuth: null,
+    foregroundActive: false,
+  };
+
+  setCallbacks(callbacks: KillSwitchCallbacks): void {
+    this.callbacks = callbacks;
+  }
 
   isActive(): boolean {
     return this.active.size > 0;
@@ -40,6 +181,17 @@ export class ComputerUseKillSwitch {
     return () => this.killListeners.delete(listener);
   }
 
+  setInAppOverlayVisible(visible: boolean): void {
+    this.inAppOverlayVisible = visible;
+    this.reconcileOverlayVisibility();
+  }
+
+  updateBarState(next: Partial<KillSwitchBarState>): void {
+    this.barState = { ...this.barState, ...next };
+    this.reconcileOverlayVisibility();
+    this.pushBarState();
+  }
+
   startActivity(sessionId: string, label: string, onKill: () => void | Promise<void>): void {
     this.active.set(sessionId, {
       sessionId,
@@ -47,18 +199,37 @@ export class ComputerUseKillSwitch {
       startedAt: Date.now(),
       onKill,
     });
+    this.barState = {
+      ...this.barState,
+      phase: this.barState.pendingAuth ? "pending_auth" : "running",
+      label: label || "正在操控桌面",
+    };
     this.ensureShortcut();
-    this.showOverlay(label || "正在操控桌面");
+    this.reconcileOverlayVisibility();
+    this.pushBarState();
   }
 
   endActivity(sessionId: string): void {
     this.active.delete(sessionId);
     if (this.active.size === 0) {
       this.releaseShortcut();
-      this.hideOverlay();
+      this.barState = {
+        ...this.barState,
+        phase: "idle",
+        pendingAuth: null,
+      };
+      this.popoverOpen = false;
+      if (!this.barState.foregroundActive) {
+        this.hideOverlay();
+      } else {
+        this.pushBarState();
+      }
     } else {
       const next = this.active.values().next().value;
-      if (next) this.showOverlay(next.label);
+      if (next) {
+        this.barState = { ...this.barState, label: next.label };
+        this.pushBarState();
+      }
     }
   }
 
@@ -66,6 +237,14 @@ export class ComputerUseKillSwitch {
     const entries = [...this.active.values()];
     this.active.clear();
     this.releaseShortcut();
+    this.popoverOpen = false;
+    this.barState = {
+      ...this.barState,
+      phase: "stopped",
+      pendingAuth: null,
+      foregroundActive: false,
+      label: "已触发紧急停止",
+    };
     this.hideOverlay();
     veloomLogger.warn("computer-use-kill-switch", "已触发桌面操控紧急停止", {
       reason,
@@ -98,6 +277,27 @@ export class ComputerUseKillSwitch {
       this.overlay.destroy();
     }
     this.overlay = null;
+    this.overlayLoaded = false;
+  }
+
+  private shouldShowTopBar(): boolean {
+    const hasWork =
+      this.active.size > 0 || Boolean(this.barState.pendingAuth) || this.barState.foregroundActive;
+    if (!hasWork) return false;
+    // Show top system bar whenever: a target app is in foreground, approval is pending,
+    // Veloom main window is unfocused, or the in-app PiP overlay is hidden/minimized.
+    if (this.barState.foregroundActive || this.barState.pendingAuth) return true;
+    const mainFocused = this.callbacks.isMainWindowFocused?.() ?? false;
+    if (!mainFocused) return true;
+    return !this.inAppOverlayVisible;
+  }
+
+  private reconcileOverlayVisibility(): void {
+    if (this.shouldShowTopBar()) {
+      this.showOverlay();
+    } else {
+      this.hideOverlay();
+    }
   }
 
   private ensureShortcut(): void {
@@ -126,14 +326,16 @@ export class ComputerUseKillSwitch {
       });
   }
 
-  private showOverlay(label: string): void {
+  private showOverlay(): void {
     void import("electron")
       .then(({ BrowserWindow: ElectronWindow, screen }) => {
-        if (this.active.size === 0) return;
+        if (!this.shouldShowTopBar()) return;
+        const height = this.popoverOpen ? TOP_BAR_HEIGHT_EXPANDED : TOP_BAR_HEIGHT_COLLAPSED;
         if (!this.overlay || this.overlay.isDestroyed()) {
+          this.overlayLoaded = false;
           const win = new ElectronWindow({
-            width: 320,
-            height: 44,
+            width: TOP_BAR_WIDTH,
+            height,
             show: false,
             frame: false,
             transparent: true,
@@ -153,6 +355,7 @@ export class ComputerUseKillSwitch {
               webviewTag: false,
             },
           });
+          win.setContentProtection(true);
           if (process.platform === "darwin") {
             win.setAlwaysOnTop(true, "screen-saver");
             win.setVisibleOnAllWorkspaces(true, {
@@ -160,26 +363,66 @@ export class ComputerUseKillSwitch {
               skipTransformProcessType: true,
             });
           }
+          win.webContents.once("did-finish-load", () => {
+            this.overlayLoaded = true;
+            this.pushBarState();
+          });
           win.webContents.on("page-title-updated", (_event, title) => {
             if (title.startsWith("VELOOM_CUA_KILL_")) {
               void this.trigger("overlay");
+            } else if (title.startsWith("VELOOM_CUA_FOCUS_")) {
+              this.callbacks.onFocusVeloom?.();
+            } else if (title.startsWith("VELOOM_CUA_POP_OPEN_")) {
+              this.popoverOpen = true;
+              this.positionOverlay(screen);
+            } else if (title.startsWith("VELOOM_CUA_POP_CLOSE_")) {
+              this.popoverOpen = false;
+              this.positionOverlay(screen);
+            } else if (title.startsWith("VELOOM_CUA_REVOKE_")) {
+              const body = title.slice("VELOOM_CUA_REVOKE_".length);
+              const lastUnderscore = body.lastIndexOf("_");
+              const encodedKey = lastUnderscore > 0 ? body.slice(0, lastUnderscore) : body;
+              try {
+                const appKey = decodeURIComponent(encodedKey);
+                if (appKey) void this.callbacks.onRevokeGrant?.(appKey);
+              } catch {
+                // ignore malformed title token
+              }
             }
           });
           win.on("closed", () => {
-            if (this.overlay === win) this.overlay = null;
+            if (this.overlay === win) {
+              this.overlay = null;
+              this.overlayLoaded = false;
+            }
           });
           this.overlay = win;
+          void win.loadURL(buildTopBarHtml());
         }
-        const { workArea } = screen.getPrimaryDisplay();
-        const x = Math.round(workArea.x + Math.max(0, (workArea.width - 320) / 2));
-        const y = Math.round(workArea.y + 10);
-        this.overlay.setBounds({ x, y, width: 320, height: 44 }, false);
-        void this.overlay.loadURL(buildOverlayDataUrl(label));
+        this.positionOverlay(screen);
         this.overlay.showInactive();
+        this.pushBarState();
       })
       .catch(() => {
         // Headless / test environments without display server skip overlay silently.
       });
+  }
+
+  private positionOverlay(screen: typeof import("electron").screen): void {
+    if (!this.overlay || this.overlay.isDestroyed()) return;
+    const { workArea } = screen.getPrimaryDisplay();
+    const height = this.popoverOpen ? TOP_BAR_HEIGHT_EXPANDED : TOP_BAR_HEIGHT_COLLAPSED;
+    const x = Math.round(workArea.x + Math.max(0, (workArea.width - TOP_BAR_WIDTH) / 2));
+    const y = Math.round(workArea.y + 8);
+    this.overlay.setBounds({ x, y, width: TOP_BAR_WIDTH, height }, false);
+  }
+
+  private pushBarState(): void {
+    if (!this.overlay || this.overlay.isDestroyed() || !this.overlayLoaded) return;
+    const json = JSON.stringify(this.barState);
+    void this.overlay.webContents
+      .executeJavaScript(`window.__veloomCuaBarUpdate && window.__veloomCuaBarUpdate(${json});`, true)
+      .catch(() => {});
   }
 
   private hideOverlay(): void {

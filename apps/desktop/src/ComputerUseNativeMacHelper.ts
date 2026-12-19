@@ -6,7 +6,7 @@ import { createConnection, type Socket } from "node:net";
 import { userInfo } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import type { ComputerUsePermissionLight } from "@veloom/shared/ComputerUseTypes.js";
+import type { ComputerUsePermissionLight, ComputerUseWindowBounds } from "@veloom/shared/ComputerUseTypes.js";
 
 const execFileAsync = promisify(execFile);
 const NATIVE_GUIDE_IDLE_MS = 10 * 60 * 1000;
@@ -270,6 +270,253 @@ export async function probeDshNativeMacPermissions(
         // ignore
       }
     }
+  }
+}
+
+export interface NativeMacWindowRecord {
+  windowId: string;
+  appName: string;
+  title: string;
+  bounds: ComputerUseWindowBounds;
+  isOnScreen: boolean;
+  onCurrentSpace: boolean | null;
+}
+
+export interface NativeMacWindowPreviewResult {
+  windowId: string;
+  appName: string;
+  title: string;
+  bounds: ComputerUseWindowBounds;
+  pngBase64: string;
+  pixelWidth: number;
+  pixelHeight: number;
+}
+
+interface MonitorConnectionState {
+  binaryPath: string;
+  socket: Socket;
+  appHandles: Map<string, string>;
+  idleTimer: ReturnType<typeof setTimeout>;
+}
+
+const MONITOR_IDLE_MS = 2 * 60 * 1000;
+let monitorConn: MonitorConnectionState | null = null;
+let monitorConnecting: Promise<MonitorConnectionState | null> | null = null;
+
+export function closeDshNativeMacMonitorClient(): void {
+  if (!monitorConn) return;
+  const current = monitorConn;
+  monitorConn = null;
+  clearTimeout(current.idleTimer);
+  try {
+    current.socket.end();
+    current.socket.destroy();
+  } catch {
+    // ignore cleanup errors
+  }
+}
+
+function bumpMonitorIdleTimer(state: MonitorConnectionState): void {
+  clearTimeout(state.idleTimer);
+  state.idleTimer = setTimeout(() => {
+    if (monitorConn === state) closeDshNativeMacMonitorClient();
+  }, MONITOR_IDLE_MS);
+  state.idleTimer.unref?.();
+}
+
+async function ensureNativeMacMonitorConn(
+  helperAppPath: string | null
+): Promise<MonitorConnectionState | null> {
+  const nativeBinary = await resolveNativeMacHelperBinary(helperAppPath);
+  if (!nativeBinary) return null;
+  if (monitorConn && !monitorConn.socket.destroyed && monitorConn.binaryPath === nativeBinary) {
+    bumpMonitorIdleTimer(monitorConn);
+    return monitorConn;
+  }
+  if (monitorConn) closeDshNativeMacMonitorClient();
+  if (monitorConnecting) return monitorConnecting;
+  monitorConnecting = (async () => {
+    try {
+      const socket = await openSharedNativeSocket(nativeBinary);
+      const state: MonitorConnectionState = {
+        binaryPath: nativeBinary,
+        socket,
+        appHandles: new Map(),
+        idleTimer: setTimeout(() => {
+          if (monitorConn === state) closeDshNativeMacMonitorClient();
+        }, MONITOR_IDLE_MS),
+      };
+      state.idleTimer.unref?.();
+      socket.once("close", () => {
+        if (monitorConn === state) {
+          clearTimeout(state.idleTimer);
+          monitorConn = null;
+        }
+      });
+      socket.on("error", () => {
+        if (monitorConn === state) closeDshNativeMacMonitorClient();
+      });
+      monitorConn = state;
+      return state;
+    } catch {
+      return null;
+    } finally {
+      monitorConnecting = null;
+    }
+  })();
+  return monitorConnecting;
+}
+
+async function resolveMonitorAppHandle(
+  state: MonitorConnectionState,
+  selectors: readonly string[]
+): Promise<string | null> {
+  const unique = Array.from(new Set(selectors.map((s) => s.trim()).filter(Boolean)));
+  for (const sel of unique) {
+    const cached = state.appHandles.get(sel);
+    if (cached) return cached;
+  }
+  for (const sel of unique) {
+    try {
+      const res = await sendNativeRpc<{ appHandle?: string }>(
+        state.socket,
+        "getApp",
+        { selector: sel },
+        4000
+      );
+      if (typeof res?.appHandle === "string" && res.appHandle) {
+        for (const s of unique) state.appHandles.set(s, res.appHandle);
+        return res.appHandle;
+      }
+    } catch {
+      // try next selector
+    }
+  }
+  return null;
+}
+
+export async function getDshNativeMacWindowInfo(
+  helperAppPath: string | null,
+  selectors: readonly string[],
+  preferredWindowId?: string
+): Promise<NativeMacWindowRecord | null> {
+  const state = await ensureNativeMacMonitorConn(helperAppPath);
+  if (!state) return null;
+  const appHandle = await resolveMonitorAppHandle(state, selectors);
+  if (!appHandle) return null;
+  try {
+    const windows = await sendNativeRpc<NativeMacWindowRecord[]>(
+      state.socket,
+      "listWindows",
+      { appHandle },
+      4000
+    );
+    if (!Array.isArray(windows) || windows.length === 0) return null;
+    if (preferredWindowId) {
+      const exact = windows.find((w) => w.windowId === preferredWindowId);
+      if (exact) return exact;
+    }
+    return (
+      windows.find((w) => w.isOnScreen && w.bounds.width >= 80 && w.bounds.height >= 80) ??
+      windows.find((w) => w.bounds.width >= 80 && w.bounds.height >= 80) ??
+      windows[0] ??
+      null
+    );
+  } catch {
+    for (const sel of selectors) state.appHandles.delete(sel.trim());
+    return null;
+  }
+}
+
+export async function captureDshNativeMacWindowPreview(
+  helperAppPath: string | null,
+  selectors: readonly string[],
+  preferredWindowId?: string
+): Promise<{ status: "ok"; data: NativeMacWindowPreviewResult } | { status: "busy" | "unavailable" }> {
+  const state = await ensureNativeMacMonitorConn(helperAppPath);
+  if (!state) return { status: "unavailable" };
+  const appHandle = await resolveMonitorAppHandle(state, selectors);
+  if (!appHandle) return { status: "unavailable" };
+  let winInfo: NativeMacWindowRecord | null = null;
+  try {
+    const windows = await sendNativeRpc<NativeMacWindowRecord[]>(
+      state.socket,
+      "listWindows",
+      { appHandle },
+      3500
+    );
+    if (Array.isArray(windows) && windows.length > 0) {
+      winInfo =
+        (preferredWindowId ? windows.find((w) => w.windowId === preferredWindowId) : undefined) ??
+        windows.find((w) => w.isOnScreen && w.bounds.width >= 80 && w.bounds.height >= 80) ??
+        windows.find((w) => w.bounds.width >= 80 && w.bounds.height >= 80) ??
+        windows[0] ??
+        null;
+    }
+  } catch {
+    for (const sel of selectors) state.appHandles.delete(sel.trim());
+    return { status: "unavailable" };
+  }
+  const targetWinId = preferredWindowId || winInfo?.windowId;
+  if (!targetWinId) return { status: "unavailable" };
+  try {
+    const shot = await sendNativeRpc<{
+      data?: string;
+      pixelWidth?: number;
+      pixelHeight?: number;
+      windowId?: string;
+      bounds?: ComputerUseWindowBounds;
+    }>(state.socket, "screenshot", { appHandle, windowId: targetWinId }, 4500);
+    if (typeof shot?.data !== "string" || !shot.data) return { status: "unavailable" };
+    const bounds = shot.bounds ?? winInfo?.bounds ?? { x: 0, y: 0, width: 1280, height: 800 };
+    return {
+      status: "ok",
+      data: {
+        windowId: shot.windowId || targetWinId,
+        appName: winInfo?.appName || selectors[0] || "桌面应用",
+        title: winInfo?.title || "",
+        bounds,
+        pngBase64: shot.data,
+        pixelWidth: typeof shot.pixelWidth === "number" ? shot.pixelWidth : Math.round(bounds.width),
+        pixelHeight: typeof shot.pixelHeight === "number" ? shot.pixelHeight : Math.round(bounds.height),
+      },
+    };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (/busy|capture/i.test(msg)) return { status: "busy" };
+    return { status: "unavailable" };
+  }
+}
+
+export async function bringDshNativeMacWindowToFront(
+  helperAppPath: string | null,
+  selectors: readonly string[],
+  windowId?: string
+): Promise<{
+  ok: boolean;
+  windowId?: string;
+  title?: string;
+  bounds?: ComputerUseWindowBounds;
+  error?: string;
+}> {
+  const state = await ensureNativeMacMonitorConn(helperAppPath);
+  if (!state) return { ok: false, error: "未检测到原生 DSH Computer Use Helper" };
+  const appHandle = await resolveMonitorAppHandle(state, selectors);
+  if (!appHandle) return { ok: false, error: "未能定位目标应用进程" };
+  try {
+    if (windowId) {
+      await sendNativeRpc(state.socket, "show", { appHandle, windowId }, 4000).catch(() => {});
+    }
+    await sendNativeRpc(state.socket, "activate", { appHandle }, 4000);
+    const info = await getDshNativeMacWindowInfo(helperAppPath, selectors, windowId);
+    return {
+      ok: true,
+      windowId: info?.windowId ?? windowId,
+      title: info?.title,
+      bounds: info?.bounds,
+    };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
   }
 }
 

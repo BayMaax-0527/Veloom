@@ -202,6 +202,7 @@ export function renderAppTimeline(app: AppState, inline = false): React.ReactNod
         pendingPermission={pendingPermission}
         pendingElicitation={pendingElicitation}
         pendingElicitationCount={pendingElicitationCount}
+        cuaMonitor={app.cuaMonitor}
         isStreaming={isStreaming}
         loomEnabled={loom.loomEnabled}
         sessionToast={sessionToast}

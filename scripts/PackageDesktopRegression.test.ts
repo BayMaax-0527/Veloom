@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { isolatedRoot } from "./fixtures/CoreSamples.js";
 import { outputPath, runtimeManifest } from "./PackageDesktop.js";
 import {
   allowedDependency,
@@ -15,9 +16,8 @@ import {
   requireFile,
   uiFiles,
 } from "./PackageDesktopAssets.js";
-import { packageRelease } from "./PackageRelease.js";
 import { developmentName, prepareDevelopmentSession, profilePath } from "./PackageDesktopProfile.js";
-import { isolatedRoot } from "./fixtures/CoreSamples.js";
+import { packageRelease } from "./PackageRelease.js";
 
 const root = realpathSync(resolve(dirname(fileURLToPath(import.meta.url)), ".."));
 
@@ -71,6 +71,7 @@ test("development package traces referenced Vite workers and lazy chunks without
 test("packaged roots cover Office, MCP, bundled connectors and their skills", () => {
   assert.ok(desktopEntries.includes("dist/desktop/CoreOfficeWorker.js"));
   assert.ok(desktopEntries.includes("dist/desktop/cua-proxy.js"));
+  assert.ok(desktopEntries.includes("dist/desktop/cua-observer.mjs"));
   assert.ok(desktopEntries.includes("dist/workspace-mcp/relay.js"));
   assert.equal(bundledPlugins.filter((file) => file.endsWith("/plugin.json")).length, 8);
   assert.equal(bundledPlugins.filter((file) => file.endsWith("/SKILL.md")).length, 6);
