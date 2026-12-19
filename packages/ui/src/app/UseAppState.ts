@@ -538,7 +538,7 @@ export function useAppState() {
     activeProjectId,
     setNavTab: nav.setNavTab,
     setShowRightPane: rightPane.setShowRightPane,
-    onToggleVeloRightPane: () => {
+    onToggleLoomiRightPane: () => {
       nav.setRightFullscreen(false);
       if (nav.rightbarVisible) {
         agent.focus();

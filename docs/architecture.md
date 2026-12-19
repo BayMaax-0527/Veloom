@@ -16,7 +16,7 @@ Veloom 的全部架构与功能决策均围绕以下闭环展开：
 
 ```mermaid
 flowchart LR
-  SENSE["1. 多源只读采集（Sense）<br/>工作区 · Office/PDF · 邮箱 · 日历<br/>对话 · Velo 记录 · CLI/Skill · MCP"]
+  SENSE["1. 多源只读采集（Sense）<br/>工作区 · Office/PDF · 邮箱 · 日历<br/>对话 · Loomi 记录 · CLI/Skill · MCP"]
   SYNTH["2. 脉络归纳与记忆（Synthesize）<br/>增量原件 → 分域理解与事实更新<br/>按适用时间、来源与权限召回"]
   PREP["3. 责任判断与预制（Reason & Prepare）<br/>分别决定工作进度、通知与准备<br/>按需生成建议、文件预览或回信"]
   DELIVER["4. 审阅签发与受控交付（Review & Deliver）<br/>用户核对正文、版本与披露风险<br/>明示授权后经原通道执行并回收回执"]
@@ -29,13 +29,13 @@ flowchart LR
 
 | 模块 | 角色 | 职责边界 |
 | :--- | :--- | :--- |
-| **Velo（主动助理）** | 持续对话与受控交付 | 一个入口承接主动汇报、手动记录、静默工作和跟进（含自定义云灵形象与快捷小窗）。右栏核对建议、依据、文件修订与草稿。每一项交付独立核验和签发。 |
+| **Loomi（主动助理）** | 持续对话与受控交付 | 一个入口承接主动汇报、手动记录、静默工作和跟进（含自定义云灵形象与快捷小窗）。右栏核对建议、依据、文件修订与草稿。每一项交付独立核验和签发。 |
 | **脉络内核** | 原件、记忆与工作 | [Lite v2](LoomProactiveArchitecture.md) 按授权来源增量读取，六表和两份全文索引保存历史。项目对话和定时任务共用检索权限。定时任务不能登记关注。 |
 | **对话（Chat & Quick Chat）** | 多引擎深度协作入口 | 平等支持原生官方 CLI（ACP：Antigravity / Codex / Claude Code / OpenCode 等）与直连 API（OpenAI 兼容 / Anthropic / Gemini）；支持快捷输入条、内联语音转文字、按需引用脉络（实例钉扎与原地重发）、历史分支 Fork 与会话自动命名。 |
 | **空间（Space & Canvas）** | 本地资产与编辑落地点 | 项目文件树、高保真预览（Markdown 双态编辑 / 思维导图 / PDF / Word / Excel / PPT / 代码 / 媒体）、定点 Diff 修订、Office 成品生成与原地编辑（防 Zip Bomb 限额）、全格式正文检索。 |
 | **插件工作台（Skill + MCP + CLI）** | 感官与手脚 | 统一管理标准 Agent Skills（兼容 `~/.agents`、`~/.claude`、`~/.codex`、`~/.gemini`、项目级及软链接目录）、远程/本地 MCP（含 PKCE OAuth 授权窗口）与本机 CLI 连接器（内置邮箱/日历，模板支持钉钉/飞书/企微/火山，并自动发现本机 `dws` + 技能）。 |
 | **定时任务（Schedules）** | 无人值守自动化 | 基于严格 Cron 的项目级定时任务（支持 ACP 与直连 API 双通道），具备全局并发槽位限流（默认 2）、完整 `PermissionPolicy` 与美元预算计费接入、非侵入桌面通知引导与崩溃恢复。 |
-| **Velo 对话与记录** | 连续对话和本机记录 | 全局快捷键唤出轻量对话小窗，主窗口保留原页面。通过「记一条」保存文字、图片与文件，按授权范围整理，复制到项目需要明确选择。 |
+| **Loomi 对话与记录** | 连续对话和本机记录 | 全局快捷键唤出轻量对话小窗，主窗口保留原页面。通过「记一条」保存文字、图片与文件，按授权范围整理，复制到项目需要明确选择。 |
 | **媒体入口 / 语音输入 / 设置与预算** | 轻量基础设施 | 原生挂载官方图片/视频入口并自动归档；按需从官方源下载且经哈希校验的离线/云端语音转文字；纯本地明暗双主题设置、代理配置、安全权限策略与多币种用量预算熔断。 |
 
 ### 1.3 不可逾越的红线与非目标
@@ -69,7 +69,7 @@ flowchart LR
 
 ```mermaid
 flowchart TB
-  UI["表现层 (packages/ui)<br/>React 19 + Radix UI<br/>对话 · Velo · 空间 · 定时任务 · 插件 · 设置"]
+  UI["表现层 (packages/ui)<br/>React 19 + Radix UI<br/>对话 · Loomi · 空间 · 定时任务 · 插件 · 设置"]
   DESKTOP["Electron 主进程 (apps/desktop)<br/>IPC 帧校验 · 安全工具集 · 连接器与受控交付 · 调度与预算熔断"]
   STATE["LiteStateHost (进程内)<br/>维护 loom-core/state.sqlite (v3)<br/>范围授权 · 事件调度 · 导出防重"]
   LITE["LiteAssistant · ActionDelivery<br/>loom-lite.sqlite · actions.sqlite"]

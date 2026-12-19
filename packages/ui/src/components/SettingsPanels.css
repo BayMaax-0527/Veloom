@@ -636,12 +636,12 @@
     flex-shrink: 0;
   }
 
-  /* ── Settings Velo Hero Card & Swatches ── */
-  .vl-velo-hero-row {
+  /* ── Settings Loomi Hero Card & Swatches ── */
+  .vl-loomi-hero-row {
     gap: 16px;
   }
 
-  .vl-velo-hero-lead {
+  .vl-loomi-hero-lead {
     display: flex;
     align-items: center;
     gap: 14px;
@@ -649,7 +649,7 @@
     flex: 1;
   }
 
-  .vl-velo-hero-avatar {
+  .vl-loomi-hero-avatar {
     width: 48px;
     height: 48px;
     border-radius: var(--vl-radius-lg);
@@ -661,19 +661,19 @@
     flex-shrink: 0;
   }
 
-  .vl-velo-hero-copy {
+  .vl-loomi-hero-copy {
     min-width: 0;
     flex: 1;
   }
 
-  .vl-velo-hero-title {
+  .vl-loomi-hero-title {
     display: inline-flex;
     align-items: center;
     gap: 8px;
     flex-wrap: wrap;
   }
 
-  .vl-velo-hero-actions {
+  .vl-loomi-hero-actions {
     display: inline-flex;
     align-items: center;
     gap: 10px;
@@ -698,14 +698,14 @@
     color: var(--vl-success-ink);
   }
 
-  .vl-velo-swatch-row {
+  .vl-loomi-swatch-row {
     display: inline-flex;
     align-items: center;
     gap: 8px;
     flex-shrink: 0;
   }
 
-  .vl-velo-swatch-btn {
+  .vl-loomi-swatch-btn {
     padding: 0;
     border: 0;
     background: transparent;

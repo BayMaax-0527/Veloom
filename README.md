@@ -194,7 +194,7 @@ npm run check:bundle       # 主进程/前端产物包体积预算检查
 - [AGENTS.md](AGENTS.md) — 工程铁则（单文件 ≤ 950 行 / PascalCase 无 `-` 命名 / 仅废纸篓清理）与提交门禁
 - [docs/architecture.md](docs/architecture.md) — 系统架构、模块边界与安全纵深防御总纲
 - [docs/LoomProactiveArchitecture.md](docs/LoomProactiveArchitecture.md) — 主动式轻量脉络（Loom Lite v2）架构与存储设计
-- [docs/VeloAgentArchitecture.md](docs/VeloAgentArchitecture.md) — Loomi 与常规对话共享执行与无截断材料读取方案
+- [docs/LoomiAgentArchitecture.md](docs/LoomiAgentArchitecture.md) — Loomi 与常规对话共享执行与无截断材料读取方案
 - [docs/FrontendConventions.md](docs/FrontendConventions.md) — 三层视觉 Token、对比度与组件样式规范
 - [docs/LoomReplay.md](docs/LoomReplay.md) — 脉络连续历史回放评测规范
 - [docs/LoomDesign.md](docs/LoomDesign.md) — 脉络历史设计演进与迁移记录

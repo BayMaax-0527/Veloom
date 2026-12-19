@@ -20,7 +20,7 @@ function broadcastSpeechChannel<C extends "veloom:speech:installProgress" | "vel
   payload: VeloomPushEventMap[C]
 ): void {
   sendTypedRendererEvent(rt.mainWindow, channel, payload);
-  sendTypedRendererEvent(rt.veloPopup, channel, payload);
+  sendTypedRendererEvent(rt.loomiPopup, channel, payload);
 }
 
 async function resolveMicPermission(request: boolean): Promise<{
@@ -69,10 +69,10 @@ export function registerSpeechIpc(rt: MainRuntime): void {
     const isMain = Boolean(
       rt.mainWindow && !rt.mainWindow.isDestroyed() && webContents.id === rt.mainWindow.webContents.id
     );
-    const isVelo = Boolean(
-      rt.veloPopup && !rt.veloPopup.isDestroyed() && webContents.id === rt.veloPopup.webContents.id
+    const isLoomi = Boolean(
+      rt.loomiPopup && !rt.loomiPopup.isDestroyed() && webContents.id === rt.loomiPopup.webContents.id
     );
-    return isMain || isVelo;
+    return isMain || isLoomi;
   };
   const ALLOWED_HOST_PERMISSIONS = new Set(["media", "clipboard-read", "clipboard-sanitized-write"]);
 
@@ -86,7 +86,7 @@ export function registerSpeechIpc(rt: MainRuntime): void {
   session.defaultSession.setDevicePermissionHandler(() => false);
 
   const handleMain = createScopedIpcRegistrar(rt, "main-only");
-  const handleShared = createScopedIpcRegistrar(rt, "main-or-velo");
+  const handleShared = createScopedIpcRegistrar(rt, "main-or-loomi");
   const sessionIdArg = z.tuple([z.string().min(1)]);
 
   handleShared("veloom:speech:getStatus", () => rt.speechService.getStatus());
@@ -103,20 +103,20 @@ export function registerSpeechIpc(rt: MainRuntime): void {
   handleMain("veloom:speech:uninstall", () => rt.speechService.uninstall());
 
   handleShared("veloom:speech:checkMicPermission", async (event, request = false) => {
-    const popup = rt.veloPopup?.webContents === event.sender;
-    if (popup && request) rt.veloPopupRecording = true;
+    const popup = rt.loomiPopup?.webContents === event.sender;
+    if (popup && request) rt.loomiPopupRecording = true;
     try {
       return await resolveMicPermission(Boolean(request));
     } finally {
-      if (popup && request) rt.veloPopupRecording = false;
+      if (popup && request) rt.loomiPopupRecording = false;
     }
   });
 
   handleShared("veloom:speech:startSession", async (event, input?: SpeechStartSessionInput) => {
-    const popup = rt.veloPopup?.webContents === event.sender;
-    if (popup) rt.veloPopupRecording = true;
+    const popup = rt.loomiPopup?.webContents === event.sender;
+    if (popup) rt.loomiPopupRecording = true;
     const res = await rt.speechService.startSession(input);
-    if (popup && !res.ok) rt.veloPopupRecording = false;
+    if (popup && !res.ok) rt.loomiPopupRecording = false;
     return res;
   });
 
@@ -132,7 +132,7 @@ export function registerSpeechIpc(rt: MainRuntime): void {
       try {
         return await rt.speechService.stopSession(sessionId);
       } finally {
-        if (rt.veloPopup?.webContents === event.sender) rt.veloPopupRecording = false;
+        if (rt.loomiPopup?.webContents === event.sender) rt.loomiPopupRecording = false;
       }
     },
     { argsSchema: sessionIdArg }
@@ -144,14 +144,14 @@ export function registerSpeechIpc(rt: MainRuntime): void {
       try {
         return await rt.speechService.cancelSession(sessionId);
       } finally {
-        if (rt.veloPopup?.webContents === event.sender) rt.veloPopupRecording = false;
+        if (rt.loomiPopup?.webContents === event.sender) rt.loomiPopupRecording = false;
       }
     },
     { argsSchema: sessionIdArg }
   );
 
   handleShared("veloom:speech:openSettings", () => {
-    rt.veloPopup?.hide();
+    rt.loomiPopup?.hide();
     sendAppNavigate(rt, { settingsSection: "speech" });
     return { ok: true };
   });

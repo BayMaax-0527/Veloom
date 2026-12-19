@@ -1,7 +1,7 @@
 # Loomi 与常规对话能力互通及独立 Computer Use 插件架构方案
 
 > **制定日期**：2026-12-18（已实施并验收） · **适用范围**：`apps/desktop` · `packages/acp-gateway` · `packages/context-loom` · `packages/shared` · `packages/ui` · `packages/workspace-mcp`
-> **关联文档**：[架构与安全总纲](architecture.md) · [Loomi 共享执行底座](VeloAgentArchitecture.md) · [前台执行与交付核对记录](LoomiExecutionVerification.md) · [开发待办与路线清单](TODO.md) · [开源协议](../LICENSE)
+> **关联文档**：[架构与安全总纲](architecture.md) · [Loomi 共享执行底座](LoomiAgentArchitecture.md) · [前台执行与交付核对记录](LoomiExecutionVerification.md) · [开发待办与路线清单](TODO.md) · [开源协议](../LICENSE)
 
 ## 1. 背景与总体架构原则
 
@@ -21,18 +21,18 @@
 
 ### 2.1 现存四道隔离断点定位
 
-经源码核查，[VeloExecution.ts](../apps/desktop/src/VeloExecution.ts) 虽已接入 `openDirectWorkspace` 与 `executeNative`，但仍存在以下结构性断点：
+经源码核查，[LoomiExecution.ts](../apps/desktop/src/LoomiExecution.ts) 虽已接入 `openDirectWorkspace` 与 `executeNative`，但仍存在以下结构性断点：
 
 1. **前台工作区与右栏活跃画布被后台视野门控切断**：
-   - 在 [VeloExecution.ts](../apps/desktop/src/VeloExecution.ts) 中，若主窗口当前打开的项目尚未手动勾入 `Loomi 视野`（或处于暂停/跨域态），会话会丢弃 `projectId` 并退回空的 `velo:<uuid>` 临时沙箱目录；
-   - 在 [SharedTurn.ts](../apps/desktop/src/SharedTurn.ts) 与 [MainAcpConfig.ts](../apps/desktop/src/MainAcpConfig.ts) 中，`velo:` 前缀会话直接将 `canvasFile` 与 `draftsDir` 置空，导致 Loomi 无法感知用户在右栏正在查看的文档、表格或思维导图选区，成品也无法直接落盘当前空间并在右栏联动预览。
+   - 在 [LoomiExecution.ts](../apps/desktop/src/LoomiExecution.ts) 中，若主窗口当前打开的项目尚未手动勾入 `Loomi 视野`（或处于暂停/跨域态），会话会丢弃 `projectId` 并退回空的 `loomi:<uuid>` 临时沙箱目录；
+   - 在 [SharedTurn.ts](../apps/desktop/src/SharedTurn.ts) 与 [MainAcpConfig.ts](../apps/desktop/src/MainAcpConfig.ts) 中，`loomi:` 前缀会话直接将 `canvasFile` 与 `draftsDir` 置空，导致 Loomi 无法感知用户在右栏正在查看的文档、表格或思维导图选区，成品也无法直接落盘当前空间并在右栏联动预览。
 2. **权限确认退化为系统原生阻塞框且缺失内联表单**：
-   - [VeloRuns.ts](../apps/desktop/src/VeloRuns.ts) 拦截 `permission_request` 后调用 Electron 原生 `dialog.showMessageBox`（仅保留「拒绝 / 仅允许本次」，且在 [MainAcpSession.ts](../apps/desktop/src/MainAcpSession.ts) 中强制关闭了 `rememberSessionApprovals`）；
+   - [LoomiRuns.ts](../apps/desktop/src/LoomiRuns.ts) 拦截 `permission_request` 后调用 Electron 原生 `dialog.showMessageBox`（仅保留「拒绝 / 仅允许本次」，且在 [MainAcpSession.ts](../apps/desktop/src/MainAcpSession.ts) 中强制关闭了 `rememberSessionApprovals`）；
    - 遇到 MCP `elicitation_request` 时仅更新文字状态为“等待在主窗填写”，Loomi 对话流内无对应表单承载。
 3. **ACP 会话每轮强制销毁导致高频冷启动与状态丢失**：
-   - [VeloRuns.ts](../apps/desktop/src/VeloRuns.ts) 每轮都会生成全新 `sessionId = "velo:" + requestId`，并在 `finally` 中无条件执行 `closeLiveSession`，导致连续对话每轮都要承受 3~5 秒子进程冷启动，也切断了有状态 MCP 服务的会话上下文。
+   - [LoomiRuns.ts](../apps/desktop/src/LoomiRuns.ts) 每轮都会生成全新 `sessionId = "loomi:" + requestId`，并在 `finally` 中无条件执行 `closeLiveSession`，导致连续对话每轮都要承受 3~5 秒子进程冷启动，也切断了有状态 MCP 服务的会话上下文。
 4. **输入栏多模态与快捷指令能力不对称**：
-   - [VeloComposer.tsx](../packages/ui/src/components/VeloComposer.tsx) 尚未对齐常规对话输入栏的剪贴板 `⌘V` 直接粘贴图片（含纯文本模型前置视觉门控提示）、`@` 当前空间文件引用、`/` 技能唤起与思考深度协同。
+   - [LoomiComposer.tsx](../packages/ui/src/components/LoomiComposer.tsx) 尚未对齐常规对话输入栏的剪贴板 `⌘V` 直接粘贴图片（含纯文本模型前置视觉门控提示）、`@` 当前空间文件引用、`/` 技能唤起与思考深度协同。
 
 ### 2.2 互通改造设计
 
@@ -41,26 +41,26 @@
    - **隐私与防误改护栏**：
      - 前台单轮对话获权读写当前聚焦项目，**绝不等于**后台定期巡检自动收录该项目；只有用户在 `Loomi 视野` 显式勾选的来源才会进入 `collectLiteSources` 后台增量归纳库。
      - 若项目被用户显式标记为 `localOnly`（仅本机），当当前对话使用云端模型时保留二次确认/明确提示，不静默外发。
-     - 在 [VeloComposer.tsx](../packages/ui/src/components/VeloComposer.tsx) 或微状态栏轻提示当前挂载的工作区项目名，防止用户切换项目后误改错目录文件。
-2. **对话流原地 `VeloConfirmCard` 替代系统阻塞灰框**：
-   - 移除 [VeloRuns.ts](../apps/desktop/src/VeloRuns.ts) 中的 `dialog.showMessageBox`，将 `permission_request`（开放「允许本次 / 本会话记住 / 拒绝」）与 `elicitation_request` 结构化表单推入 Loomi 对话流，由 [VeloRichCards.tsx](../packages/ui/src/components/VeloRichCards.tsx) 原地渲染交互卡片。
+     - 在 [LoomiComposer.tsx](../packages/ui/src/components/LoomiComposer.tsx) 或微状态栏轻提示当前挂载的工作区项目名，防止用户切换项目后误改错目录文件。
+2. **对话流原地 `LoomiConfirmCard` 替代系统阻塞灰框**：
+   - 移除 [LoomiRuns.ts](../apps/desktop/src/LoomiRuns.ts) 中的 `dialog.showMessageBox`，将 `permission_request`（开放「允许本次 / 本会话记住 / 拒绝」）与 `elicitation_request` 结构化表单推入 Loomi 对话流，由 [LoomiRichCards.tsx](../packages/ui/src/components/LoomiRichCards.tsx) 原地渲染交互卡片。
    - 支持并行多工具触发时的审批队列有序呈现，并在页面切换、用户取消或应用退出时自动安全拒绝未决审批；仅当 `⌥Space` 小窗处于失焦隐藏态时发桌面通知引导用户点选。
 3. **拆分 `requestId` 与会话键，构建按 `scope` 复用的 ACP 热保活池**：
-   - 将 [VeloRuns.ts](../apps/desktop/src/VeloRuns.ts) 中原本合二为一的 `sessionId = "velo:" + requestId` 拆分为：
-     - **稳定会话键** `loomSessionKey = "velo-scope:" + scope`（`scope` 由 `providerId + projectPath + domain + bindingsHash` 计算）：用于索引 `rt.liveSessions` 实现热保活复用；
+   - 将 [LoomiRuns.ts](../apps/desktop/src/LoomiRuns.ts) 中原本合二为一的 `sessionId = "loomi:" + requestId` 拆分为：
+     - **稳定会话键** `loomSessionKey = "loomi-scope:" + scope`（`scope` 由 `providerId + projectPath + domain + bindingsHash` 计算）：用于索引 `rt.liveSessions` 实现热保活复用；
      - **单轮请求键** `requestId`：仅用于单轮并发锁、审批归属、取消信号与落盘审计。
    - **同会话串行排队**：若连续两轮请求命中同一个热保活 ACP 会话，通过会话级串行队列顺序执行，避免 ACP 单会话并发 `prompt` 造成协议错乱。
    - **自动安全回收**：空闲超时（默认 10 分钟无新轮次）、用户切换模型/项目或权限版本 `liveSessionRevision` 变更时，自动优雅关闭并回收对应会话。
-4. **补齐 `VeloComposer` 轻量多模态与技能入口**：
+4. **补齐 `LoomiComposer` 轻量多模态与技能入口**：
    - 在保持 `32px` 紧凑轴线外观不变的前提下，支持 `⌘V` 粘贴截图/文件（结合 [ModelRegistry.ts](../packages/shared/src/ModelRegistry.ts) `modelSupportsVision` 前置校验）、输入 `@` 检索当前项目文件、输入 `/` 唤起已启用技能及跟随思考深度设置。
 
 ### 2.3 双轨呈现与记忆沉淀对照契约
 
-底层能力拉齐后，通过系统提示词（[VeloContext.ts](../apps/desktop/src/VeloContext.ts)）与前端渲染层严格维持双轨分野：
+底层能力拉齐后，通过系统提示词（[LoomiContext.ts](../apps/desktop/src/LoomiContext.ts)）与前端渲染层严格维持双轨分野：
 
 | 维度 | 常规对话（Chat） | Loomi（主视图 & `⌥Space` 小窗） |
 | :--- | :--- | :--- |
-| **中间过程展示** | 默认单行滚动折叠的思维与工具过程条，点击可展开明细、终端输出与内联代码 Diff | **零工具噪音**：不渲染思维链与原始工具块，所有工具动作仅映射为 [VeloThinkingBubble.tsx](../packages/ui/src/components/VeloThinkingBubble.tsx) 单行微状态 |
+| **中间过程展示** | 默认单行滚动折叠的思维与工具过程条，点击可展开明细、终端输出与内联代码 Diff | **零工具噪音**：不渲染思维链与原始工具块，所有工具动作仅映射为 [LoomiThinkingBubble.tsx](../packages/ui/src/components/LoomiThinkingBubble.tsx) 单行微状态 |
 | **气泡正文形态** | 不限篇幅的流式 Markdown 正文、代码块与长篇分析 | **1~3 句高管简报正文**：直给结论与状态；超过 900 字的正文自动收拢为下方文档成果卡 |
 | **结构化成果承载** | 聊天流文件芯片 + 右栏编辑器/预览标签 | 经 `veloom_present`（[ConversationProducts.ts](../packages/context-loom/src/lite/ConversationProducts.ts)）生成数据表卡、文档/脑图/HTML 成果卡、回信草稿卡、日程提议卡、文件改稿计划卡，并同步归集至右栏「事项」面板 |
 | **脉络与记忆写入** | 不主动改写脉络待办与长期偏好（除非显式调用脉络工具） | 仅当用户存在明确托付的后续责任或显式纠偏（强制校验 `O1` 本人原话引用）时才写入 `workOps` / `memoryOps`；普通问答、翻译与试稿零副作用 |
@@ -207,7 +207,7 @@
 
 2. **对话流内「实时单步动作折叠条」与双轨授权卡**：
    - **常规对话**：扩展 [MessageTimeline.tsx](../packages/ui/src/components/MessageTimeline.tsx) / [MessageTimelineItems.tsx](../packages/ui/src/components/MessageTimelineItems.tsx) 折叠过程栏，在 `cua_run_code` 运行期间实时接收当前会话的 `cua` 微动作事件，将原本 10–20 秒静止的“执行桌面操控中”升级为**实时单行滚动微动作**（带 4 类语义图标：光标 / 键盘 / 截图 / 窗口，如 `点击 · 备忘录 (196, 62)`），点击展开即可查看本轮全部单步动作与关联的画中画唤起入口；CUA 权限确认卡（`.perm-card`）展示目标应用图标与名称、请求范围摘要与三态操作按钮（`允许本次` / `本会话记住` / `拒绝`，高危系统设置与支付应用强制锁定仅单次确认并带警示标识）。
-   - **Loomi**：保持零工具块噪音原则，仅将最新微动作映射为 [VeloThinkingBubble.tsx](../packages/ui/src/components/VeloThinkingBubble.tsx) 的单行实时微状态（如 `正在操控「备忘录」· 点击新建按钮`），与右下角画中画浮窗协同工作；权限确认沿用 [VeloPermissionCard.tsx](../packages/ui/src/components/VeloPermissionCard.tsx) 统一卡片语法（`toneAction` / 高危 `toneEvent` 图标、`需要确认` 标签、队列计数与清晰三态按钮）。
+   - **Loomi**：保持零工具块噪音原则，仅将最新微动作映射为 [LoomiThinkingBubble.tsx](../packages/ui/src/components/LoomiThinkingBubble.tsx) 的单行实时微状态（如 `正在操控「备忘录」· 点击新建按钮`），与右下角画中画浮窗协同工作；权限确认沿用 [LoomiPermissionCard.tsx](../packages/ui/src/components/LoomiPermissionCard.tsx) 统一卡片语法（`toneAction` / 高危 `toneEvent` 图标、`需要确认` 标签、队列计数与清晰三态按钮）。
 
 #### 4. 模块拆分与行数预算（严格满足单文件 ≤ 950 行）
 
@@ -220,7 +220,7 @@
 | `apps/desktop/src/ComputerUseNativeMacHelper.ts` | 扩展共享连接复用：`captureWindowPreview`、`listAppWindows`、`bringWindowToFront` | ~470 行 |
 | `apps/desktop/src/ComputerUseProxyEntry.ts` & `ComputerUseRuntime.ts` & `ComputerUseApprovalBridge.ts` | 传入 `--patch` 与 observer 凭据；透传 `cua_run_code` 免费截图帧；接入 `ComputerUseMonitorHub` | 各 < 600 行 |
 | `packages/ui/src/components/ComputerUseLiveOverlay.tsx` + `.module.css` | 应用内画中画浮窗、拖拽/等比缩放、多窗口切换、60fps 虚拟光标/波纹/拖拽线/按键徽章、步进抽屉与最小化胶囊 | ~450 + ~260 行 |
-| `packages/ui/src/components/MessageTimeline.tsx` & `VeloThinkingBubble.tsx` | 常规对话折叠条接入实时 CUA 单步动作流；Loomi 单行微状态接入当前操控动作 | 增量 ~60 行 |
+| `packages/ui/src/components/MessageTimeline.tsx` & `LoomiThinkingBubble.tsx` | 常规对话折叠条接入实时 CUA 单步动作流；Loomi 单行微状态接入当前操控动作 | 增量 ~60 行 |
 
 ## 4. 分阶段实施顺序与验收标准
 
@@ -228,9 +228,9 @@
 
 1. **Phase 1 · 落地 Loomi 与常规对话能力全互通**
    - 完成前台对话空间/右栏画布与后台采集视野解耦，保留 `localOnly` 护栏与当前工作区轻提示；
-   - 完成 `VeloDialog` / `ProactiveAgentView` 内联 `VeloConfirmCard` 权限队列与 `elicitation` 审批闭环，移除 [VeloRuns.ts](../apps/desktop/src/VeloRuns.ts) 中的 `dialog.showMessageBox`；
-   - 完成 `requestId` 与 `velo-scope:<scope>` 会话键拆分、Loomi ACP 热保活池（含同会话串行队列与空闲回收）；
-   - 完成 `VeloComposer` 剪贴板贴图、`@` 文件引用、`/` 技能唤起及简报输出契约回归测试。
+   - 完成 `LoomiDialog` / `ProactiveAgentView` 内联 `LoomiConfirmCard` 权限队列与 `elicitation` 审批闭环，移除 [LoomiRuns.ts](../apps/desktop/src/LoomiRuns.ts) 中的 `dialog.showMessageBox`；
+   - 完成 `requestId` 与 `loomi-scope:<scope>` 会话键拆分、Loomi ACP 热保活池（含同会话串行队列与空闲回收）；
+   - 完成 `LoomiComposer` 剪贴板贴图、`@` 文件引用、`/` 技能唤起及简报输出契约回归测试。
 2. **Phase 2 · 落地独立可安装 Computer Use 插件与安全/退让体系**
    - 先实测验证 `dsh --profile cua-mcp` 的 `DSH_CUA_CONSENT=elicit` 真实 payload 结构；
    - 完成 `deepseek-flash` 模型注册、Direct API 懒启动热复用 MCP 池、分级连接/调用超时、CUA 轮次预算与历史截图滑动窗口；
@@ -245,8 +245,8 @@
 ## 5. 实施与验收记录
 
 - **Phase 1 核心落地**：
-  - [VeloSessionPool.ts](../apps/desktop/src/VeloSessionPool.ts)、[VeloExecution.ts](../apps/desktop/src/VeloExecution.ts)、[VeloRuns.ts](../apps/desktop/src/VeloRuns.ts)、[VeloFiles.ts](../apps/desktop/src/VeloFiles.ts)、[VeloPopup.ts](../apps/desktop/src/VeloPopup.ts)：解耦前台工作区/右栏活跃画布与后台采集视野（保留 `localOnly` 云端拦截）、移除原生 `dialog.showMessageBox`、拆分 `requestId` 与 `velo-scope:<scope>` 热保活会话池与同会话 FIFO 串行排队；
-  - [VeloPermissionCard.tsx](../packages/ui/src/components/VeloPermissionCard.tsx)、[VeloComposerMenu.tsx](../packages/ui/src/components/VeloComposerMenu.tsx)、[VeloComposer.tsx](../packages/ui/src/components/VeloComposer.tsx)、[ProactiveAgentView.tsx](../packages/ui/src/components/ProactiveAgentView.tsx)、[VeloDialog.tsx](../packages/ui/src/components/VeloDialog.tsx)：主窗与 `⌥Space` 小窗双端内联审批与 `ElicitationCard`、剪贴板贴图（含视觉能力预检）、`@` 文件引用、`/` 技能唤起及当前工作区轻提示。
+  - [LoomiSessionPool.ts](../apps/desktop/src/LoomiSessionPool.ts)、[LoomiExecution.ts](../apps/desktop/src/LoomiExecution.ts)、[LoomiRuns.ts](../apps/desktop/src/LoomiRuns.ts)、[LoomiFiles.ts](../apps/desktop/src/LoomiFiles.ts)、[LoomiPopup.ts](../apps/desktop/src/LoomiPopup.ts)：解耦前台工作区/右栏活跃画布与后台采集视野（保留 `localOnly` 云端拦截）、移除原生 `dialog.showMessageBox`、拆分 `requestId` 与 `loomi-scope:<scope>` 热保活会话池与同会话 FIFO 串行排队；
+  - [LoomiPermissionCard.tsx](../packages/ui/src/components/LoomiPermissionCard.tsx)、[LoomiComposerMenu.tsx](../packages/ui/src/components/LoomiComposerMenu.tsx)、[LoomiComposer.tsx](../packages/ui/src/components/LoomiComposer.tsx)、[ProactiveAgentView.tsx](../packages/ui/src/components/ProactiveAgentView.tsx)、[LoomiDialog.tsx](../packages/ui/src/components/LoomiDialog.tsx)：主窗与 `⌥Space` 小窗双端内联审批与 `ElicitationCard`、剪贴板贴图（含视觉能力预检）、`@` 文件引用、`/` 技能唤起及当前工作区轻提示。
 - **Phase 2 核心落地**：
   - 实测本机 `dsh 0.3.0-rc.3`（`dsh --profile cua-mcp` + `DSH_CUA_CONSENT=elicit`），确认工具清单（`cua_get_api_reference` / `cua_run_code` / `cua_reset`）及真实 `elicitation/create` 表单契约；
   - [ComputerUseRuntime.ts](../apps/desktop/src/ComputerUseRuntime.ts)、[ComputerUseApprovalBridge.ts](../apps/desktop/src/ComputerUseApprovalBridge.ts)、[ComputerUseKillSwitch.ts](../apps/desktop/src/ComputerUseKillSwitch.ts)、[ComputerUseProxyEntry.ts](../apps/desktop/src/ComputerUseProxyEntry.ts)、[MainIpcComputerUse.ts](../apps/desktop/src/MainIpcComputerUse.ts)、[NativeCuaDetector.ts](../apps/desktop/src/NativeCuaDetector.ts)、[SessionMcpPool.ts](../apps/desktop/src/SessionMcpPool.ts)：实现可插拔后端、鉴权 Socket/Named Pipe 审批桥、防自我审批与高敏黑名单、全局 `⌘⇧Esc` / `Ctrl+Shift+Esc` 急停与非聚焦悬浮停机条、Direct API 懒启动热复用 MCP 池、CUA 36 轮预算与最近 3 帧截图滑动窗口、四重原生 CUA 活探测退让与 Proxy 层强制视觉门控；
@@ -254,5 +254,5 @@
 - **Phase 2.5 实时可视化监控落地**：
   - [ComputerUseObserverEntry.ts](../apps/desktop/src/ComputerUseObserverEntry.ts)（构建产物 `dist/desktop/cua-observer.mjs`）通过 `dsh --profile cua-mcp --patch` 零侵入挂载 Cordis 观察插件，实机验证在 macOS 27.3 上实时捕获 `cua/operation-submit` / `cua/operation-prepare` 与 `finished` 且对密码/文本输入强制脱敏（仅回传字数）、零阻塞原生操作；
   - [ComputerUseMonitorHub.ts](../apps/desktop/src/ComputerUseMonitorHub.ts)、[ComputerUseNativeMacHelper.ts](../apps/desktop/src/ComputerUseNativeMacHelper.ts)、[ComputerUseDesktopOverlay.ts](../apps/desktop/src/ComputerUseDesktopOverlay.ts)、[ComputerUseKillSwitch.ts](../apps/desktop/src/ComputerUseKillSwitch.ts)：实现零额外录屏权限的三源帧采集与 JPEG 压缩、坐标归一化、台前钴蓝呼吸发光外框 + 60fps 模拟指针/双环波纹/拖拽虚线原生覆盖层、升级顶部运行授权（可展开撤销单应用）与急停悬浮条；
-  - [ComputerUseLiveOverlay.tsx](../packages/ui/src/components/ComputerUseLiveOverlay.tsx)、[ComputerUseAuthCard.tsx](../packages/ui/src/components/ComputerUseAuthCard.tsx)、[VeloPermissionCard.tsx](../packages/ui/src/components/VeloPermissionCard.tsx)、[AppChatTimeline.tsx](../packages/ui/src/app/AppChatTimeline.tsx)、[ProactiveAgentView.tsx](../packages/ui/src/components/ProactiveAgentView.tsx)：实现默认 `312 px` 紧凑可拖拽/缩放画中画浮窗、常规对话折叠条实时单步动作流、Loomi 单行实时微状态以及常规对话/Loomi 双轨 CUA 授权卡片。
-- **回归与门禁验证**：新增 [ComputerUseLiveMonitorRegression.test.ts](../scripts/ComputerUseLiveMonitorRegression.test.ts)、[LoomiParityAndComputerUseRegression.test.ts](../scripts/LoomiParityAndComputerUseRegression.test.ts) 与 [VeloParityAndCua.test.tsx](../packages/ui/src/components/VeloParityAndCua.test.tsx)，全量强制门禁零违规通过。
+  - [ComputerUseLiveOverlay.tsx](../packages/ui/src/components/ComputerUseLiveOverlay.tsx)、[ComputerUseAuthCard.tsx](../packages/ui/src/components/ComputerUseAuthCard.tsx)、[LoomiPermissionCard.tsx](../packages/ui/src/components/LoomiPermissionCard.tsx)、[AppChatTimeline.tsx](../packages/ui/src/app/AppChatTimeline.tsx)、[ProactiveAgentView.tsx](../packages/ui/src/components/ProactiveAgentView.tsx)：实现默认 `312 px` 紧凑可拖拽/缩放画中画浮窗、常规对话折叠条实时单步动作流、Loomi 单行实时微状态以及常规对话/Loomi 双轨 CUA 授权卡片。
+- **回归与门禁验证**：新增 [ComputerUseLiveMonitorRegression.test.ts](../scripts/ComputerUseLiveMonitorRegression.test.ts)、[LoomiParityAndComputerUseRegression.test.ts](../scripts/LoomiParityAndComputerUseRegression.test.ts) 与 [LoomiParityAndCua.test.tsx](../packages/ui/src/components/LoomiParityAndCua.test.tsx)，全量强制门禁零违规通过。

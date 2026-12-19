@@ -5,8 +5,8 @@ import { sendAppNavigate } from "./MainWindow.js";
 import { type MainRuntime, sendEvent, showDesktopNotification } from "./MainRuntime.js";
 import { evaluateShellCommandPolicy, isProtectedSensitiveFile } from "./SecurityRules.js";
 
-function isVeloSessionId(sessionId?: string | null): boolean {
-  return Boolean(sessionId && (sessionId.startsWith("velo:") || sessionId.startsWith("velo-scope:")));
+function isLoomiSessionId(sessionId?: string | null): boolean {
+  return Boolean(sessionId && (sessionId.startsWith("loomi:") || sessionId.startsWith("loomi-scope:")));
 }
 export async function requestDirectPermission(
   rt: MainRuntime,
@@ -17,7 +17,7 @@ export async function requestDirectPermission(
 ): Promise<boolean> {
   const policy = await rt.configStore.getPermissionPolicy();
   const cacheKey = approvalCacheKey ?? sessionId;
-  const isVelo = isVeloSessionId(sessionId);
+  const isLoomi = isLoomiSessionId(sessionId);
   if (rt.activeTurns.get(sessionId)?.signal.aborted || connectorSignal?.aborted) return false;
   const isMcpCall = params.permKey.startsWith('["mcp",');
   if (isMcpCall) {
@@ -32,7 +32,7 @@ export async function requestDirectPermission(
       return true;
     }
     if (
-      !isVelo &&
+      !isLoomi &&
       !params.onceOnly &&
       params.kind === "edit" &&
       params.permKey.startsWith("edit::") &&
@@ -49,7 +49,7 @@ export async function requestDirectPermission(
         : params.title;
       const verdict = evaluateShellCommandPolicy(cmd, policy);
       if (verdict.decision === "deny") return false;
-      if (verdict.decision === "allow" && !isVelo) return true;
+      if (verdict.decision === "allow" && !isLoomi) return true;
     }
   }
   const approvedSet = rt.apiSessionApprovedPermissions.get(cacheKey) ?? new Set<string>();
@@ -87,7 +87,7 @@ export async function requestDirectPermission(
   });
   sendEvent(rt, { type: "permission_request", sessionId, request: payload });
   if (
-    !isVelo &&
+    !isLoomi &&
     rt.cachedPreferences.notifications.permissionNeededInBackground &&
     (!rt.mainWindow || rt.mainWindow.isDestroyed() || !rt.mainWindow.isFocused())
   ) {

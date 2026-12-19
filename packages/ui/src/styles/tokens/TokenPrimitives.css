@@ -61,52 +61,52 @@
   --vl-palette-teal-300: #5eead4;
   --vl-palette-teal-700: #0f766e;
 
-  /* Velo Spirit Frosted Sea-Glass Palette Primitives */
-  --vl-palette-velo-sky-0: #ebf4ff;
-  --vl-palette-velo-sky-1: #b4d3ff;
-  --vl-palette-velo-sky-2: #4b82f4;
-  --vl-palette-velo-sky-eye: #1d3770;
-  --vl-palette-velo-sky-inner: #7eb1ff;
-  --vl-palette-velo-sky-shadow: #3b6fe8;
-  --vl-palette-velo-sky-cheek: #ff9bb8;
+  /* Loomi Spirit Frosted Sea-Glass Palette Primitives */
+  --vl-palette-loomi-sky-0: #ebf4ff;
+  --vl-palette-loomi-sky-1: #b4d3ff;
+  --vl-palette-loomi-sky-2: #4b82f4;
+  --vl-palette-loomi-sky-eye: #1d3770;
+  --vl-palette-loomi-sky-inner: #7eb1ff;
+  --vl-palette-loomi-sky-shadow: #3b6fe8;
+  --vl-palette-loomi-sky-cheek: #ff9bb8;
 
-  --vl-palette-velo-mint-0: #e8fff4;
-  --vl-palette-velo-mint-1: #a0e8d0;
-  --vl-palette-velo-mint-2: #35af98;
-  --vl-palette-velo-mint-eye: #164a42;
-  --vl-palette-velo-mint-inner: #6fd4bc;
-  --vl-palette-velo-mint-shadow: #2ba38c;
-  --vl-palette-velo-mint-cheek: #ffa4ae;
+  --vl-palette-loomi-mint-0: #e8fff4;
+  --vl-palette-loomi-mint-1: #a0e8d0;
+  --vl-palette-loomi-mint-2: #35af98;
+  --vl-palette-loomi-mint-eye: #164a42;
+  --vl-palette-loomi-mint-inner: #6fd4bc;
+  --vl-palette-loomi-mint-shadow: #2ba38c;
+  --vl-palette-loomi-mint-cheek: #ffa4ae;
 
-  --vl-palette-velo-iris-0: #f0ecff;
-  --vl-palette-velo-iris-1: #c4bdff;
-  --vl-palette-velo-iris-2: #686af0;
-  --vl-palette-velo-iris-eye: #2c276b;
-  --vl-palette-velo-iris-inner: #9b96ff;
-  --vl-palette-velo-iris-shadow: #5c5ce6;
-  --vl-palette-velo-iris-cheek: #ffa3c7;
+  --vl-palette-loomi-iris-0: #f0ecff;
+  --vl-palette-loomi-iris-1: #c4bdff;
+  --vl-palette-loomi-iris-2: #686af0;
+  --vl-palette-loomi-iris-eye: #2c276b;
+  --vl-palette-loomi-iris-inner: #9b96ff;
+  --vl-palette-loomi-iris-shadow: #5c5ce6;
+  --vl-palette-loomi-iris-cheek: #ffa3c7;
 
-  --vl-palette-velo-peach-0: #fff1ec;
-  --vl-palette-velo-peach-1: #ffc7b6;
-  --vl-palette-velo-peach-2: #ea7868;
-  --vl-palette-velo-peach-eye: #632924;
-  --vl-palette-velo-peach-inner: #ffa494;
-  --vl-palette-velo-peach-shadow: #df6d5e;
-  --vl-palette-velo-peach-cheek: #ff7d8c;
+  --vl-palette-loomi-peach-0: #fff1ec;
+  --vl-palette-loomi-peach-1: #ffc7b6;
+  --vl-palette-loomi-peach-2: #ea7868;
+  --vl-palette-loomi-peach-eye: #632924;
+  --vl-palette-loomi-peach-inner: #ffa494;
+  --vl-palette-loomi-peach-shadow: #df6d5e;
+  --vl-palette-loomi-peach-cheek: #ff7d8c;
 
-  --vl-palette-velo-beak: #f2b45a;
-  --vl-palette-velo-sprout-stem: #42b883;
-  --vl-palette-velo-sprout-leaf: #6ee0ad;
-  --vl-palette-velo-sprout-bud: #9af0c8;
+  --vl-palette-loomi-beak: #f2b45a;
+  --vl-palette-loomi-sprout-stem: #42b883;
+  --vl-palette-loomi-sprout-leaf: #6ee0ad;
+  --vl-palette-loomi-sprout-bud: #9af0c8;
 
-  /* Velo Card Luminous Semantic Primitives (Aligned with Speech Capsule & Prototypes) */
-  --vl-palette-velo-blue-500: #3b71eb;
-  --vl-palette-velo-green-600: #169648;
-  --vl-palette-velo-red-600: #dc2626;
-  --vl-palette-velo-purple-500: #7c5cff;
-  --vl-palette-velo-teal-600: #0f9d90;
-  --vl-palette-velo-dark-card: #202024;
-  --vl-palette-velo-dark-inset: #1a1a1e;
+  /* Loomi Card Luminous Semantic Primitives (Aligned with Speech Capsule & Prototypes) */
+  --vl-palette-loomi-blue-500: #3b71eb;
+  --vl-palette-loomi-green-600: #169648;
+  --vl-palette-loomi-red-600: #dc2626;
+  --vl-palette-loomi-purple-500: #7c5cff;
+  --vl-palette-loomi-teal-600: #0f9d90;
+  --vl-palette-loomi-dark-card: #202024;
+  --vl-palette-loomi-dark-inset: #1a1a1e;
 
   /* ── Spacing Scale (4/8px Grid) ── */
   --vl-space-0-5: 2px;

@@ -745,9 +745,9 @@ test("T7 only manual tasks offer deadline notifications, even when legacy remind
       return next(specifier, context);
     },
   });
-  const [{ SettingsNotificationsSection }, { SettingsVeloSection }] = await Promise.all([
+  const [{ SettingsNotificationsSection }, { SettingsLoomiSection }] = await Promise.all([
     import("../packages/ui/src/components/SettingsNotificationsSection.js"),
-    import("../packages/ui/src/components/SettingsVeloSection.js"),
+    import("../packages/ui/src/components/SettingsLoomiSection.js"),
   ]).finally(() => hooks.deregister());
   const preferences = {
     ...DEFAULT_APP_PREFERENCES,
@@ -761,17 +761,17 @@ test("T7 only manual tasks offer deadline notifications, even when legacy remind
   assert.doesNotMatch(notifUi, /脉络提炼出|后台整理发现/);
   assert.doesNotMatch(notifUi, /脉络建议只在应用内显示/);
 
-  const veloUi = renderToStaticMarkup(
-    createElement(SettingsVeloSection, {
+  const loomiUi = renderToStaticMarkup(
+    createElement(SettingsLoomiSection, {
       preferences,
       providers: [],
       onUpdatePreferences: async () => {},
       onNotice: () => {},
     })
   );
-  assert.match(veloUi, /提醒节拍.*及时提醒.*每天汇总.*Loomi 桌面提醒.*仅展示重要变化数量/);
-  assert.match(veloUi, /aria-checked="false"[^>]*aria-label="Loomi 桌面提醒"/);
-  assert.match(veloUi, /至少间隔 3 小时.*24 小时内最多 2 次/);
+  assert.match(loomiUi, /提醒节拍.*及时提醒.*每天汇总.*Loomi 桌面提醒.*仅展示重要变化数量/);
+  assert.match(loomiUi, /aria-checked="false"[^>]*aria-label="Loomi 桌面提醒"/);
+  assert.match(loomiUi, /至少间隔 3 小时.*24 小时内最多 2 次/);
 });
 
 test("T7 mail configuration explains read scope and requires separate signature for a restricted reply", () => {

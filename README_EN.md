@@ -196,7 +196,7 @@ Current version: **`0.1.0-alpha.1`**. The core Sense → Synthesize → Prepare 
 - [AGENTS.md](AGENTS.md) — Mandatory engineering iron rules (≤ 950 lines/file, PascalCase without `-`, OS Trash only) & pre-commit gates
 - [docs/architecture.md](docs/architecture.md) — System architecture, module boundaries & defense-in-depth overview
 - [docs/LoomProactiveArchitecture.md](docs/LoomProactiveArchitecture.md) — Proactive Loom Lite v2 architecture & SQLite schema
-- [docs/VeloAgentArchitecture.md](docs/VeloAgentArchitecture.md) — Shared Loomi/Chat execution & adaptive material reading design
+- [docs/LoomiAgentArchitecture.md](docs/LoomiAgentArchitecture.md) — Shared Loomi/Chat execution & adaptive material reading design
 - [docs/FrontendConventions.md](docs/FrontendConventions.md) — Three-tier design tokens, WCAG AA contrast & CSS rules
 - [docs/LoomReplay.md](docs/LoomReplay.md) — Continuous history replay evaluation protocol
 - [docs/LoomDesign.md](docs/LoomDesign.md) — Historical Context Loom design evolution & migration notes

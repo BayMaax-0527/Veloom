@@ -29,7 +29,7 @@ import type {
 } from "../../../shared/src/Types.js";
 import { API_VENDOR_CATALOG, type ApiVendorPreset } from "./ApiProviderCatalog.js";
 import { LightUsageSection } from "./LightUsageSection.js";
-import type { VeloSettings } from "./SettingsVeloControls.js";
+import type { LoomiSettings } from "./SettingsLoomiControls.js";
 import { ProviderBrandIcon } from "./ProviderBrandIcon.js";
 import { SettingsApiProfileForm } from "./SettingsApiProfileForm.js";
 import { SettingsCliAddDialog } from "./SettingsCliAddDialog.js";
@@ -52,7 +52,7 @@ interface SettingsProvidersSectionProps {
   initialTab?: ProvidersSubTab;
   repairProfileId?: string;
   onCredentialsSaved?: () => void;
-  velo?: VeloSettings;
+  loomi?: LoomiSettings;
   project?: ProjectRecord | null;
   preferences: AppPreferences;
   onUpdatePreferences: (patch: AppPreferencesPatch) => Promise<AppPreferences | void>;
@@ -68,18 +68,18 @@ export function SettingsProvidersSection({
   project = null,
   preferences,
   onUpdatePreferences: updatePreferences,
-  velo,
+  loomi,
   providers,
   onRefreshProviders: refreshProviders,
   onNotice,
 }: SettingsProvidersSectionProps) {
   const onRefreshProviders = async () => {
     await refreshProviders();
-    await velo?.refresh?.();
+    await loomi?.refresh?.();
   };
   const onUpdatePreferences = async (patch: AppPreferencesPatch) => {
     const result = await updatePreferences(patch);
-    await velo?.refresh?.();
+    await loomi?.refresh?.();
     return result;
   };
   const [subTab, setSubTab] = useState<ProvidersSubTab>(initialTab);

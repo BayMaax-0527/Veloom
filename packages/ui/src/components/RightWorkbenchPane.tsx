@@ -34,7 +34,7 @@ import {
 export type { ArtifactPreviewRequest, WorkbenchTabs } from "./RightWorkbenchTypes.js";
 
 interface RightWorkbenchPaneProps {
-  veloAgent?: { agent: AgentController; refreshSignal: number; veloName?: string };
+  loomiAgent?: { agent: AgentController; refreshSignal: number; loomiName?: string };
   agentTab?: { body: React.ReactNode };
   initialState?: WorkbenchTabs;
   onTabsChange: (state: WorkbenchTabs) => void;
@@ -76,7 +76,7 @@ interface RightWorkbenchPaneProps {
 }
 
 export function RightWorkbenchPane({
-  veloAgent,
+  loomiAgent,
   agentTab,
   initialState,
   onTabsChange,
@@ -144,12 +144,12 @@ export function RightWorkbenchPane({
     tabSendActionRef.current = fn;
   }, []);
 
-  const veloMode = Boolean(veloAgent);
-  const wasVeloModeRef = useRef(false);
+  const loomiMode = Boolean(loomiAgent);
+  const wasLoomiModeRef = useRef(false);
   useEffect(() => {
-    const enteredVelo = veloMode && !wasVeloModeRef.current;
-    wasVeloModeRef.current = veloMode;
-    if (!enteredVelo) return;
+    const enteredLoomi = loomiMode && !wasLoomiModeRef.current;
+    wasLoomiModeRef.current = loomiMode;
+    if (!enteredLoomi) return;
     if (requestedFilePath || requestedWebUrl || requestedArtifact) return;
     const existingGuide = tabsRef.current.find((t) => t.kind === "guide");
     if (existingGuide) {
@@ -159,7 +159,7 @@ export function RightWorkbenchPane({
       setTabs((prev) => [g, ...prev]);
       setActiveTabId(g.id);
     }
-  }, [veloMode, requestedFilePath, requestedWebUrl, requestedArtifact]);
+  }, [loomiMode, requestedFilePath, requestedWebUrl, requestedArtifact]);
 
   // Expanding an empty rightbar installs the default Start Page (Guide) automatically
   useEffect(() => {
@@ -600,7 +600,7 @@ export function RightWorkbenchPane({
       {/* 40px Shell Top-Chrome Dockkit Tab Strip */}
       {!agentTab && (
         <RightWorkbenchTabStrip
-          veloMode={veloMode}
+          loomiMode={loomiMode}
           tabs={visibleTabs}
           activeTabId={activeTabId}
           visible={visible}
@@ -637,7 +637,7 @@ export function RightWorkbenchPane({
 
           {/* Tab Content Host (keepMounted for live browser, preview editors, catalog, and file tree) */}
           <RightWorkbenchTabBody
-            veloAgent={veloAgent}
+            loomiAgent={loomiAgent}
             tabs={visibleTabs}
             activeTabId={activeTabId}
             visible={visible && !agentTab}

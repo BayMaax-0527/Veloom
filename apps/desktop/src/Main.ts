@@ -24,7 +24,7 @@ import {
   electronFetch,
   readDraftsFromDisk,
   sendEvent,
-  setVeloShortcutHandler,
+  setLoomiShortcutHandler,
   showDesktopNotification,
   stopActiveFileWatcher,
   unregisterGlobalShortcuts,
@@ -44,7 +44,7 @@ import { TaskScheduler } from "./Scheduler.js";
 import { registerSettingsSystemIpc, startSettingsMaintenanceLoop } from "./SettingsSystemIpc.js";
 import { createSpeechService, registerSpeechIpc } from "./SpeechIpc.js";
 import { flushVeloomLogger, initVeloomLogger, veloomLogger } from "./VeloomLogger.js";
-import { registerVeloPopup, toggleVeloPopup } from "./VeloPopup.js";
+import { registerLoomiPopup, toggleLoomiPopup } from "./LoomiPopup.js";
 
 registerVeloomMediaSchemePrivileges();
 
@@ -74,7 +74,7 @@ function registerIpcHandlers(): void {
   registerLoomSchedulesIpc(rt);
   registerSettingsSystemIpc(rt);
   registerSpeechIpc(rt);
-  registerVeloPopup(rt);
+  registerLoomiPopup(rt);
 }
 
 const primaryInstance = app.requestSingleInstanceLock();
@@ -116,7 +116,7 @@ async function start() {
   }
   await applyServicePreferences(rt.cachedPreferences);
   rt.openBrief = () => sendAppNavigate(rt, { tab: "todo", openBrief: true });
-  rt.openVeloTarget = (target) => sendAppNavigate(rt, { tab: "loom", ...target });
+  rt.openLoomiTarget = (target) => sendAppNavigate(rt, { tab: "loom", ...target });
   await rt.loomCore.start(service).catch((error) => veloomLogger.error("loom", "Loomi 已暂停", { error }));
   if (service) {
     // Never bootstrap a background capability from a command line argument.
@@ -156,9 +156,9 @@ async function start() {
 
 async function openInteractive() {
   rt.speechService = createSpeechService(rt);
-  rt.toggleVeloPopup = () => toggleVeloPopup(rt);
-  setVeloShortcutHandler(() => {
-    toggleVeloPopup(rt);
+  rt.toggleLoomiPopup = () => toggleLoomiPopup(rt);
+  setLoomiShortcutHandler(() => {
+    toggleLoomiPopup(rt);
   });
   await applyPreferencesSideEffects(rt.cachedPreferences, false);
   nativeTheme.on("updated", () => {
@@ -422,7 +422,7 @@ async function shutDown(): Promise<void> {
   try {
     stopBackgroundLoops?.();
     unregisterGlobalShortcuts();
-    rt.veloPopup?.destroy();
+    rt.loomiPopup?.destroy();
     rt.speechService?.dispose();
     rt.pluginAuthManager?.dispose();
     rt.cliAgentInstaller.disposeAll();

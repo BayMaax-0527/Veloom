@@ -1,8 +1,8 @@
 import {
   type AppPreferences,
   type BudgetStatusSnapshot,
-  DEFAULT_VELO_APPEARANCE,
-  normalizeVeloAppearance,
+  DEFAULT_LOOMI_APPEARANCE,
+  normalizeLoomiAppearance,
   type PermissionPolicy,
   type RuntimeEnvProbeResult,
   type StorageBreakdownResult,
@@ -83,7 +83,7 @@ export const MOCK_DEFAULT_PREFERENCES: AppPreferences = {
     scheduleCompleted: true,
     permissionNeededInBackground: true,
   },
-  veloAppearance: { ...DEFAULT_VELO_APPEARANCE },
+  loomiAppearance: { ...DEFAULT_LOOMI_APPEARANCE },
 };
 
 export const MOCK_DEFAULT_PERMISSION_POLICY: PermissionPolicy = {
@@ -350,12 +350,12 @@ export function createMockVeloomClient(overrides: VeloomClientOverrides = {}): V
             ...currentPrefs,
             ...patch,
             notifications: { ...currentPrefs.notifications, ...(patch.notifications ?? {}) },
-            veloAppearance: patch.veloAppearance
-              ? normalizeVeloAppearance(
-                  patch.veloAppearance,
-                  normalizeVeloAppearance(currentPrefs.veloAppearance)
+            loomiAppearance: patch.loomiAppearance
+              ? normalizeLoomiAppearance(
+                  patch.loomiAppearance,
+                  normalizeLoomiAppearance(currentPrefs.loomiAppearance)
                 )
-              : currentPrefs.veloAppearance,
+              : currentPrefs.loomiAppearance,
           } as AppPreferences;
           return currentPrefs;
         },
@@ -398,14 +398,14 @@ export function createMockVeloomClient(overrides: VeloomClientOverrides = {}): V
       },
       overrides.loom2 ? { ...overrides.loom2, core: coreBridge } : undefined
     ),
-    veloPopup: makeNamespaceProxy<VeloomApi["veloPopup"]>(
+    loomiPopup: makeNamespaceProxy<VeloomApi["loomiPopup"]>(
       {
         respondPermission: async () => ({ ok: true }),
         respondElicitation: async () => ({ ok: true }),
         listProjectFiles: async () => [],
         onEvent: () => () => {},
       },
-      overrides.veloPopup
+      overrides.loomiPopup
     ),
     quickInbox: makeNamespaceProxy<VeloomApi["quickInbox"]>(
       {

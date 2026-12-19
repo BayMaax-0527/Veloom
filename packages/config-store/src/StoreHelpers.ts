@@ -1,7 +1,7 @@
 import { readFile, realpath, stat } from "node:fs/promises";
 import { isAbsolute, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { DEFAULT_VELO_APPEARANCE, normalizeVeloAppearance } from "@veloom/shared";
+import { DEFAULT_LOOMI_APPEARANCE, normalizeLoomiAppearance } from "@veloom/shared";
 import { isMissingFile } from "../../shared/src/ProjectFiles.js";
 import type {
   AppPreferences,
@@ -257,7 +257,7 @@ export const DEFAULT_APP_PREFERENCES: AppPreferences = {
     cloudModel: "",
     injectLoomGlossary: true,
   },
-  veloAppearance: { ...DEFAULT_VELO_APPEARANCE },
+  loomiAppearance: { ...DEFAULT_LOOMI_APPEARANCE },
   onboardingCompleted: false,
 };
 
@@ -681,7 +681,10 @@ export function sanitizePreferences(raw: Partial<AppPreferences> | null | undefi
         typeof raw?.speech?.cloudModel === "string" ? raw.speech.cloudModel.trim().slice(0, 120) : "",
       injectLoomGlossary: raw?.speech?.injectLoomGlossary !== false,
     },
-    veloAppearance: normalizeVeloAppearance(raw?.veloAppearance),
+    loomiAppearance: normalizeLoomiAppearance(
+      raw?.loomiAppearance ??
+        (raw as { veloAppearance?: Partial<AppPreferences["loomiAppearance"]> } | undefined)?.veloAppearance
+    ),
     onboardingCompleted: Boolean(raw?.onboardingCompleted),
   };
 }

@@ -497,11 +497,11 @@ test("speech silence auto-stop fires after 5s of silence and mic volume fill is 
 });
 
 test("SpeechVoiceCapsule renders space-style inline capsule without legacy status strip text across all inputs", async () => {
-  const [barSrc, composerSrc, composerFooterSrc, veloSrc, cssSrc] = await Promise.all([
+  const [barSrc, composerSrc, composerFooterSrc, loomiSrc, cssSrc] = await Promise.all([
     readFile("packages/ui/src/components/SpeechVoiceBar.tsx", "utf8"),
     readFile("packages/ui/src/components/Composer.tsx", "utf8"),
     readFile("packages/ui/src/components/ComposerInputFooter.tsx", "utf8"),
-    readFile("packages/ui/src/components/VeloComposer.tsx", "utf8"),
+    readFile("packages/ui/src/components/LoomiComposer.tsx", "utf8"),
     readFile("packages/ui/src/styles/theme/ThemeSpeechInput.css", "utf8"),
   ]);
   const combinedComposerSrc = `${composerSrc}\n${composerFooterSrc}`;
@@ -519,7 +519,7 @@ test("SpeechVoiceCapsule renders space-style inline capsule without legacy statu
     combinedComposerSrc,
     /<SpeechVoiceCapsule speech=\{speech\} size=\{isQuickPanel \? "panel" : "default"\}/
   );
-  assert.match(veloSrc, /<SpeechVoiceCapsule speech=\{speech\} size="panel"/);
+  assert.match(loomiSrc, /<SpeechVoiceCapsule speech=\{speech\} size="panel"/);
 
   assert.match(cssSrc, /\.vl-speech-capsule\s*\{[\s\S]*width:\s*190px;/);
   assert.match(

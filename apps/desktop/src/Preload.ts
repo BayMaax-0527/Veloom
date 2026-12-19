@@ -501,19 +501,19 @@ const api: VeloomApi = {
       return () => ipcRenderer.off("veloom:tray:navigate", wrapped);
     },
   },
-  veloPopup: {
-    hide: () => invokeContract("veloom:velo:hide"),
-    setPinned: (pinned) => invokeContract("veloom:velo:setPinned", pinned),
-    context: () => invokeContract("veloom:velo:context"),
-    chat: (text, domain, options) => invokeContract("veloom:velo:chat", text, domain, options),
-    stop: (requestId) => invokeContract("veloom:velo:stop", requestId),
-    createTodo: (input) => invokeContract("veloom:velo:createTodo", input),
-    open: (target) => invokeContract("veloom:velo:open", target),
+  loomiPopup: {
+    hide: () => invokeContract("veloom:loomi:hide"),
+    setPinned: (pinned) => invokeContract("veloom:loomi:setPinned", pinned),
+    context: () => invokeContract("veloom:loomi:context"),
+    chat: (text, domain, options) => invokeContract("veloom:loomi:chat", text, domain, options),
+    stop: (requestId) => invokeContract("veloom:loomi:stop", requestId),
+    createTodo: (input) => invokeContract("veloom:loomi:createTodo", input),
+    open: (target) => invokeContract("veloom:loomi:open", target),
     respondPermission: (requestId, optionId, sessionId) =>
-      invokeContract("veloom:velo:respondPermission", requestId, optionId, sessionId),
+      invokeContract("veloom:loomi:respondPermission", requestId, optionId, sessionId),
     respondElicitation: (requestId, decision, sessionId) =>
-      invokeContract("veloom:velo:respondElicitation", requestId, decision, sessionId),
-    listProjectFiles: () => invokeContract("veloom:velo:listProjectFiles"),
+      invokeContract("veloom:loomi:respondElicitation", requestId, decision, sessionId),
+    listProjectFiles: () => invokeContract("veloom:loomi:listProjectFiles"),
     onEvent: (listener) => subscribePushEvent("veloom:event", listener),
   },
   quickInbox: {
@@ -530,7 +530,7 @@ const api: VeloomApi = {
           // ignore non-host file
         }
       }
-      if (paths.length) void invokeContract("veloom:velo:drop", paths).catch(() => {});
+      if (paths.length) void invokeContract("veloom:loomi:drop", paths).catch(() => {});
       return paths;
     },
     submit: (input) => ipcRenderer.invoke("veloom:quickInbox:submit", input),
@@ -591,13 +591,13 @@ const api: VeloomApi = {
   },
 };
 
-const popup = process.argv.includes("--veloom-velo-popup");
+const popup = process.argv.includes("--veloom-loomi-popup");
 const { pickFiles, submit, getDroppedFilePaths } = api.quickInbox;
 contextBridge.exposeInMainWorld(
   "veloom",
   popup
     ? {
-        veloPopup: api.veloPopup,
+        loomiPopup: api.loomiPopup,
         quickInbox: { pickFiles, submit, getDroppedFilePaths },
         speech: api.speech,
       }

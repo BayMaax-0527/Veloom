@@ -7,7 +7,7 @@ import { searchLoom, isVisible } from "./LoomSearch.js";
 import { commitBrief, collectRefs, commitDecisions, uniqueRefs } from "./LoomDecisions.js";
 import { savePresentation, verifyFocus, rows, type ConversationExecution } from "./ConversationProducts.js";
 import { evaluate, makeContext } from "./LoomUnderstand.js";
-import { settingsInstruction, resolveSetting, type ConfigureVelo } from "./LoomSettings.js";
+import { settingsInstruction, resolveSetting, type ConfigureLoomi } from "./LoomSettings.js";
 import { prepareWork, saveCard } from "./LoomPrepare.js";
 import {
   ask,
@@ -357,7 +357,7 @@ export async function chat(
   io: LiteIO,
   r: Extract<LiteRequest, { op: "chat" }>,
   offline = false,
-  configure?: ConfigureVelo,
+  configure?: ConfigureLoomi,
   driver?: ConversationExecution
 ) {
   const { db } = store;
@@ -441,7 +441,6 @@ export async function chat(
       "规则",
       "撤销",
       "loomi",
-      "velo",
       "mcp",
       "cli",
       "setting",

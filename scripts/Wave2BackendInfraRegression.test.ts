@@ -163,7 +163,7 @@ test("SecureIpc enforces fail-closed window scope, blocks prototype pollution, v
 
   const rt = {
     mainWindow: { isDestroyed: () => mainDestroyed, webContents: mainWebContents },
-    veloPopup: { isDestroyed: () => false, webContents: quickWebContents },
+    loomiPopup: { isDestroyed: () => false, webContents: quickWebContents },
   } as unknown as MainRuntime;
 
   const mainEvent = { sender: mainWebContents, senderFrame: mainFrame };
@@ -183,7 +183,7 @@ test("SecureIpc enforces fail-closed window scope, blocks prototype pollution, v
     { argsSchema: z.tuple([z.string().min(1), z.number().int()]) }
   );
 
-  const handleShared = createScopedIpcRegistrar(rt, "main-or-velo");
+  const handleShared = createScopedIpcRegistrar(rt, "main-or-loomi");
   handleShared("veloom:test:quick", (_e, payload: { note: string }) => payload.note);
 
   let denyFallbackCalls = 0;
@@ -210,14 +210,14 @@ test("SecureIpc enforces fail-closed window scope, blocks prototype pollution, v
   await assert.rejects(() => secretHandler(rogueEvent, "veloom", 1), /未授权窗口/);
   assert.equal(secretCalls, 1);
 
-  // Only the main window and Velo dialog can share the narrow note channels.
+  // Only the main window and Loomi dialog can share the narrow note channels.
   assert.equal(await quickHandler(mainEvent, { note: "captured" }), "captured");
   assert.equal(await quickHandler(quickEvent, { note: "captured" }), "captured");
   await assert.rejects(
     () => quickHandler({ ...quickEvent, senderFrame: {} }, { note: "sub-frame" }),
     /未授权窗口/
   );
-  const handlePopup = createScopedIpcRegistrar(rt, "velo-only");
+  const handlePopup = createScopedIpcRegistrar(rt, "loomi-only");
   handlePopup("veloom:test:chat", () => true);
   const popup = handlers.get("veloom:test:chat")!;
   assert.equal(await popup(quickEvent), true);

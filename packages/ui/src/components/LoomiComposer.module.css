@@ -1,0 +1,289 @@
+@layer tokens, base, vendor, components, themes, overrides;
+@layer components {
+  .wrap {
+    width: min(100%, calc(var(--vl-chat-content-width, 748px) + 40px));
+    margin-inline: auto;
+    padding: 8px 20px 20px;
+    flex: none;
+  }
+  .box {
+    position: relative;
+    min-width: 0;
+    min-height: 48px;
+    padding: 8px 10px;
+    background: var(--vl-capsule-bg);
+    border: var(--vl-border-width) solid var(--vl-capsule-stroke);
+    border-radius: var(--vl-radius-pill);
+    corner-shape: round;
+    box-shadow: var(--vl-capsule-shadow);
+    transition:
+      box-shadow 160ms ease,
+      border-color var(--vl-duration-normal) ease,
+      background-color var(--vl-duration-normal) ease;
+  }
+  .box:hover {
+    box-shadow: var(--vl-capsule-shadow-hover);
+  }
+  .box:not(.dragActive):focus-within {
+    border-color: var(--vl-border-strong);
+    box-shadow: var(--vl-capsule-shadow-hover);
+  }
+  .box.dragActive {
+    border-color: var(--vl-ink);
+    border-style: dashed;
+    background: var(--vl-subtle);
+  }
+  .box:has(> .context),
+  .box:has(> .files),
+  .boxExpanded {
+    border-radius: var(--vl-radius-xl);
+    corner-shape: var(--vl-corner-shape, round);
+  }
+  .files,
+  .file,
+  .files button,
+  .mode,
+  .choose,
+  .send,
+  .scope,
+  .context,
+  .leading,
+  .trailing {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    min-width: 0;
+  }
+  .line {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-areas: "leading input trailing";
+    align-items: center;
+    column-gap: 4px;
+    min-width: 0;
+  }
+  .lineNoLeading {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas: "input trailing";
+  }
+  .lineExpanded {
+    grid-template-areas:
+      "input input input"
+      "leading . trailing";
+    row-gap: 8px;
+  }
+  .lineNoLeading.lineExpanded {
+    grid-template-areas:
+      "input input"
+      ". trailing";
+  }
+  .leading {
+    grid-area: leading;
+  }
+  .trailing {
+    grid-area: trailing;
+    justify-content: flex-end;
+  }
+  .line textarea {
+    grid-area: input;
+    width: 100%;
+    border: 0;
+    outline: none;
+    resize: none;
+    min-width: 0;
+    margin: 0;
+    min-height: var(--vl-control-lg);
+    max-height: 160px;
+    font: inherit;
+    font-size: var(--vl-content-font-size);
+    line-height: 20px;
+    color: var(--vl-ink);
+    caret-color: var(--vl-accent);
+    background: transparent;
+    padding: 6px 8px;
+    overflow: auto;
+  }
+  .line textarea::placeholder {
+    color: var(--vl-muted);
+  }
+  .mode,
+  .send,
+  .choose,
+  .scope,
+  .files button {
+    border: 0;
+    color: var(--vl-ink-2);
+    background: none;
+    height: var(--vl-control-lg);
+    border-radius: var(--vl-radius-pill);
+    corner-shape: round;
+    font-size: var(--vl-text-xs);
+    padding: 0 8px;
+    cursor: pointer;
+    justify-content: center;
+    flex: none;
+    transition:
+      background-color var(--vl-duration-fast) ease,
+      color var(--vl-duration-fast) ease,
+      opacity var(--vl-duration-fast) ease;
+  }
+  .mode {
+    color: var(--vl-icon);
+    width: var(--vl-control-lg);
+    padding: 0;
+  }
+  .line :global(.vl-speech-mic-btn) {
+    width: var(--vl-control-lg);
+    height: var(--vl-control-lg);
+    color: var(--vl-icon);
+  }
+  .line :global(.vl-speech-mic-btn:hover:not(:disabled)) {
+    background: var(--vl-hover);
+    color: var(--vl-ink);
+  }
+  .scope {
+    color: var(--vl-ink-2);
+    gap: 4px;
+  }
+  .choose {
+    background: var(--vl-bg);
+    color: var(--vl-ink);
+    font-weight: var(--vl-weight-medium);
+    padding: 0 10px;
+    gap: 4px;
+    box-shadow: var(--vl-capsule-thumb-shadow);
+  }
+  .choose > svg:first-child {
+    color: var(--vl-icon);
+  }
+  .choose > svg:last-child,
+  .scope > svg {
+    color: var(--vl-muted);
+  }
+  .mode:hover:not(:disabled),
+  .scope:hover:not(:disabled),
+  .files button:hover:not(:disabled) {
+    background: var(--vl-hover);
+    color: var(--vl-ink);
+  }
+  .choose:hover:not(:disabled) {
+    background: var(--vl-hover-solid);
+    color: var(--vl-ink);
+  }
+  .send {
+    width: var(--vl-control-lg);
+    padding: 0;
+    border-radius: 50%;
+    corner-shape: round;
+    background: var(
+      --loomi-send-bg,
+      color-mix(in srgb, var(--vl-loomi-sky-shadow) 95%, var(--vl-loomi-sky-eye))
+    );
+    color: var(--vl-on-vivid);
+  }
+  .send:hover:not(:disabled) {
+    background: var(
+      --loomi-send-hover,
+      color-mix(in srgb, var(--vl-loomi-sky-shadow) 80%, var(--vl-loomi-sky-eye))
+    );
+  }
+  .send:disabled {
+    opacity: 0.38;
+    cursor: default;
+  }
+  .mode:disabled {
+    opacity: 0.45;
+    cursor: default;
+  }
+  .context,
+  .files {
+    margin: 2px 6px 8px;
+    max-height: 100px;
+    overflow: auto;
+    color: var(--vl-ink-2);
+    font-size: var(--vl-text-xs);
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .context {
+    justify-content: space-between;
+    padding: 2px 6px;
+  }
+  .context > span,
+  .focusLabel {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .context > .scope {
+    max-width: 100%;
+    background: var(--vl-subtle);
+  }
+  .files > button,
+  .file {
+    background: var(--vl-bg);
+    box-shadow: inset 0 0 0 var(--vl-border-width) var(--vl-border-l2);
+  }
+  .files > button {
+    height: 28px;
+    padding: 0 10px;
+    color: var(--vl-ink);
+  }
+  .file {
+    height: 28px;
+    border-radius: var(--vl-radius-sm);
+    padding-left: 8px;
+    padding-right: 2px;
+    max-width: 100%;
+    color: var(--vl-ink);
+  }
+  .file > svg {
+    color: var(--vl-icon);
+    flex: none;
+  }
+  .file button {
+    height: 24px;
+    padding: 0 6px;
+  }
+  .files img {
+    height: 28px;
+    width: 40px;
+    object-fit: cover;
+    border-radius: var(--vl-radius-xs);
+  }
+  .file span,
+  .file button {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .file span {
+    max-width: 200px;
+  }
+  .file button {
+    max-width: 180px;
+  }
+  .file button[aria-pressed="true"] {
+    color: var(--vl-accent);
+  }
+  @container (max-width: 440px) {
+    .wrap {
+      padding-inline: 8px;
+    }
+    .line {
+      column-gap: 2px;
+    }
+    .leading,
+    .trailing {
+      gap: 2px;
+    }
+    .scope,
+    .choose {
+      padding-inline: 6px;
+    }
+  }
+  .line button:focus-visible,
+  .files button:focus-visible {
+    outline: 2px solid var(--vl-focus-ring);
+  }
+}

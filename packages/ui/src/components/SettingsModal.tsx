@@ -15,7 +15,7 @@ import {
 } from "lucide-react";
 import type { CoreState } from "../../../shared/src/LoomCoreTypes.js";
 import {
-  getVeloDisplayName,
+  getLoomiDisplayName,
   type AppPreferences,
   type AppPreferencesPatch,
   type ProjectRecord,
@@ -29,7 +29,7 @@ import {
   type SettingsSection,
 } from "./SettingsSectionMeta.js";
 import { SettingsView, type ProvidersSubTab, type SettingsNavigateOptions } from "./SettingsView.js";
-import { VeloNavIcon } from "./VeloNavIcon.js";
+import { LoomiNavIcon } from "./LoomiNavIcon.js";
 
 interface SettingsModalProps {
   open: boolean;
@@ -44,7 +44,7 @@ interface SettingsModalProps {
   loomRefreshSignal?: number;
   onRefreshLoom?: () => Promise<void>;
   onNavigateSection?: (section: SettingsSection, opts?: SettingsNavigateOptions) => void;
-  onOpenVeloScope?: () => void;
+  onOpenLoomiScope?: () => void;
   themePreference: ThemePreference;
   onChangeThemePreference: (next: ThemePreference) => void;
   preferences: AppPreferences;
@@ -70,7 +70,7 @@ const NAV_GROUPS: ReadonlyArray<{ label: string; items: ReadonlyArray<NavItem> }
     label: "偏好",
     items: [
       { id: "general", label: "常规", Icon: SlidersHorizontal },
-      { id: "velo", label: "Loomi" },
+      { id: "loomi", label: "Loomi" },
       { id: "chat", label: "对话与输入", Icon: MessageSquare },
     ],
   },
@@ -105,7 +105,7 @@ export function SettingsModal({
   loomRefreshSignal,
   onRefreshLoom,
   onNavigateSection,
-  onOpenVeloScope,
+  onOpenLoomiScope,
   themePreference,
   onChangeThemePreference,
   preferences,
@@ -119,7 +119,7 @@ export function SettingsModal({
 }: SettingsModalProps) {
   const optionsRef = useRef<HTMLDivElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
-  const veloName = getVeloDisplayName(preferences.veloAppearance);
+  const loomiName = getLoomiDisplayName(preferences.loomiAppearance);
   const [searchQuery, setSearchQuery] = useState("");
 
   useLayoutEffect(() => {
@@ -239,7 +239,7 @@ export function SettingsModal({
                   <div className="vl-settings-nav-group-label">{group.label}</div>
                   {group.items.map(({ id, label, Icon }) => {
                     const active = !trimmedQuery && section === id;
-                    const navLabel = id === "velo" ? veloName : label;
+                    const navLabel = id === "loomi" ? loomiName : label;
                     return (
                       <button
                         key={id}
@@ -249,15 +249,15 @@ export function SettingsModal({
                         onClick={() => handleNavigate(id)}
                       >
                         <span className="vl-settings-nav-icon">
-                          {id === "velo" ? (
-                            <VeloNavIcon appearance={preferences.veloAppearance} size={15} />
+                          {id === "loomi" ? (
+                            <LoomiNavIcon appearance={preferences.loomiAppearance} size={15} />
                           ) : Icon ? (
                             <Icon size={15} />
                           ) : null}
                         </span>
                         <span className="vl-settings-nav-label">{navLabel}</span>
-                        {id === "velo" && loomState?.options.enabled && (
-                          <span className="vl-settings-nav-dot" aria-label={`${veloName} 运行中`} />
+                        {id === "loomi" && loomState?.options.enabled && (
+                          <span className="vl-settings-nav-dot" aria-label={`${loomiName} 运行中`} />
                         )}
                       </button>
                     );
@@ -329,11 +329,11 @@ export function SettingsModal({
                 loomRefreshSignal={loomRefreshSignal}
                 onRefreshLoom={onRefreshLoom}
                 onNavigateSection={handleNavigate}
-                onOpenVeloScope={
-                  onOpenVeloScope
+                onOpenLoomiScope={
+                  onOpenLoomiScope
                     ? () => {
                         onOpenChange(false);
-                        onOpenVeloScope();
+                        onOpenLoomiScope();
                       }
                     : undefined
                 }

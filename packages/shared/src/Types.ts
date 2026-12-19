@@ -26,7 +26,7 @@ export type {
 } from "./QuickInboxTypes.js";
 export * from "./OfficeConnectorTypes.js";
 export * from "./SpeechTypes.js";
-export * from "./VeloTypes.js";
+export * from "./LoomiTypes.js";
 export * from "./ModelRegistry.js";
 export * from "./StructuredLogger.js";
 export * from "./LlmResilience.js";

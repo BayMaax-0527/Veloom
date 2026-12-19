@@ -1,7 +1,7 @@
 import * as Switch from "@radix-ui/react-switch";
 import { ChevronRight, Monitor, Moon, Sparkles, Sun } from "lucide-react";
 import type { AppPreferences, AppPreferencesPatch, ThemePreference } from "../../../shared/src/Types.js";
-import { formatAcceleratorLabel } from "./VeloShortcut.js";
+import { formatAcceleratorLabel } from "./LoomiShortcut.js";
 
 interface SettingsGeneralSectionProps {
   themePreference: ThemePreference;
@@ -29,9 +29,9 @@ export function SettingsGeneralSection({
   onUpdatePreferences,
   onReopenOnboarding,
 }: SettingsGeneralSectionProps) {
-  const veloShortcutLabel = formatAcceleratorLabel(preferences.globalShortcut);
+  const loomiShortcutLabel = formatAcceleratorLabel(preferences.globalShortcut);
   const shortcutSummary = preferences.globalShortcut
-    ? `⌘K 搜索 · ⌘N 新对话 · ${veloShortcutLabel} 呼出 Loomi`
+    ? `⌘K 搜索 · ⌘N 新对话 · ${loomiShortcutLabel} 呼出 Loomi`
     : "⌘K 搜索 · ⌘N 新对话 · ⌘, 设置";
 
   return (
@@ -225,7 +225,7 @@ export function SettingsGeneralSection({
               {SHORTCUT_CHEATSHEET.map((item) => (
                 <div className="vl-shortcut-item" key={item.label}>
                   <span>{item.label}</span>
-                  <kbd>{item.label === "Loomi 对话小窗" ? veloShortcutLabel : item.keys}</kbd>
+                  <kbd>{item.label === "Loomi 对话小窗" ? loomiShortcutLabel : item.keys}</kbd>
                 </div>
               ))}
             </div>

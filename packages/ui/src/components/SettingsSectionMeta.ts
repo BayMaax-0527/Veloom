@@ -1,5 +1,5 @@
 export type SettingsSection =
-  "general" | "velo" | "chat" | "providers" | "security" | "notifications" | "data";
+  "general" | "loomi" | "chat" | "providers" | "security" | "notifications" | "data";
 
 export type SettingsModelsTab = "channels" | "usage";
 export type SettingsDataTab = "storage" | "network";
@@ -21,7 +21,7 @@ export interface SettingsSearchEntry {
 }
 
 export function normalizeSettingsSection(raw?: string | null): SettingsSection {
-  if (raw === "loomi" || raw === "velo" || raw === "loom") return "velo";
+  if (raw === "loomi" || raw === "velo" || raw === "loom") return "loomi";
   if (raw === "engines" || raw === "providers" || raw === "models" || raw === "usage") return "providers";
   if (raw === "agent" || raw === "chat" || raw === "speech") return "chat";
   if (raw === "network" || raw === "data") return "data";
@@ -72,51 +72,51 @@ export const SETTINGS_SEARCH_INDEX: ReadonlyArray<SettingsSearchEntry> = [
     keywords: "onboarding wizard guide 首次 引导 向导 欢迎",
   },
   {
-    id: "velo-status",
+    id: "loomi-status",
     title: "Loomi 总开关、灵体配色与形象",
-    section: "velo",
+    section: "loomi",
     sectionLabel: "Loomi",
-    keywords: "loomi velo loom avatar spirit species palette 脉络 智能体 形象 头像 启用 灵体",
+    keywords: "loomi loom avatar spirit species palette 脉络 智能体 形象 头像 启用 灵体",
   },
   {
-    id: "velo-models",
+    id: "loomi-models",
     title: "Loomi 初筛模型、整理模型与按来源路由",
-    section: "velo",
+    section: "loomi",
     sectionLabel: "Loomi",
-    keywords: "loomi velo model screen organize reader 初筛 整理 模型 来源 路由",
+    keywords: "loomi model screen organize reader 初筛 整理 模型 来源 路由",
   },
   {
-    id: "velo-shortcut",
+    id: "loomi-shortcut",
     title: "Loomi 对话小窗全局快捷键",
-    section: "velo",
+    section: "loomi",
     sectionLabel: "Loomi",
     keywords: "shortcut quick chat ⌥Space 小窗 热键 快捷键 速记",
   },
   {
-    id: "velo-background",
+    id: "loomi-background",
     title: "退出 Veloom 后独立后台运行 Loomi",
-    section: "velo",
+    section: "loomi",
     sectionLabel: "Loomi",
     keywords: "background independent 后台 驻留 常驻 独立",
   },
   {
-    id: "velo-reminders",
+    id: "loomi-reminders",
     title: "Loomi 提醒节拍（及时提醒 / 每天汇总）与桌面提醒",
-    section: "velo",
+    section: "loomi",
     sectionLabel: "Loomi",
     keywords: "digest reminder notification 简报 汇总 提醒 推送 节拍",
   },
   {
-    id: "velo-ref-domain",
+    id: "loomi-ref-domain",
     title: "新对话默认开启 Loomi 引用与快捷待办默认归属域",
-    section: "velo",
+    section: "loomi",
     sectionLabel: "Loomi",
     keywords: "reference todo domain work personal 引用 待办 归属域 工作 个人",
   },
   {
-    id: "velo-outbound",
+    id: "loomi-outbound",
     title: "禁止 Loomi 外发消息和邮件",
-    section: "velo",
+    section: "loomi",
     sectionLabel: "Loomi",
     keywords: "outbound block mail draft 外发 邮件 草稿 禁止 安全",
   },

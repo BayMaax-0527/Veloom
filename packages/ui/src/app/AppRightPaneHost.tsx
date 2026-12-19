@@ -1,4 +1,4 @@
-import { getVeloDisplayName } from "@veloom/shared";
+import { getLoomiDisplayName } from "@veloom/shared";
 import { RightWorkbenchPane } from "../components/RightWorkbenchPane.js";
 import { tryGetVeloomClient } from "../services/VeloomClient.js";
 import { addReference } from "./AppTypes.js";
@@ -33,7 +33,7 @@ export function AppRightPaneHost({ app }: { app: AppState }) {
 
   const agentPage = app.navTab === "loom" || app.navTab === "todo";
   const { agent } = app;
-  const veloName = getVeloDisplayName(app.prefs.preferences.veloAppearance);
+  const loomiName = getLoomiDisplayName(app.prefs.preferences.loomiAppearance);
   return (
     <RightWorkbenchPane
       key={activeProjectId || "no-project"}
@@ -43,7 +43,7 @@ export function AppRightPaneHost({ app }: { app: AppState }) {
       projectId={activeProjectId}
       projectRoot={activeProject?.path ?? null}
       projectName={activeProject?.name ?? null}
-      veloAgent={agentPage ? { agent, refreshSignal: loom.loom2RefreshSignal, veloName } : undefined}
+      loomiAgent={agentPage ? { agent, refreshSignal: loom.loom2RefreshSignal, loomiName } : undefined}
       agentTab={
         agentPage && agent.selection && !agent.selection.inWorkbench
           ? {
@@ -58,7 +58,7 @@ export function AppRightPaneHost({ app }: { app: AppState }) {
                     setShowRightPane(true);
                   }}
                   project={activeProject}
-                  veloName={veloName}
+                  loomiName={loomiName}
                   onOpenFile={(filePath) => {
                     const normFile = filePath.replaceAll("\\", "/");
                     const rootPrefix = activeProject?.path

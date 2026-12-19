@@ -53,21 +53,21 @@ export function OnboardingEngineStep({
   const [savingChoice, setSavingChoice] = useState(false);
   const [choiceError, setChoiceError] = useState("");
   const dedicated = preferences?.loomBackgroundProviderId;
-  const shareEngineWithVelo = !dedicated && !preferences?.loomBackgroundDeferred;
+  const shareEngineWithLoomi = !dedicated && !preferences?.loomBackgroundDeferred;
 
   const visibleProviders = useMemo(() => providers.filter((p) => !p.hidden), [providers]);
   const readyProviders = useMemo(() => visibleProviders.filter((p) => p.ready), [visibleProviders]);
   const selectedProviderId = preferences?.defaultProviderId;
   const organizer = visibleProviders.find(
-    (p) => p.id === (shareEngineWithVelo ? selectedProviderId : dedicated)
+    (p) => p.id === (shareEngineWithLoomi ? selectedProviderId : dedicated)
   );
   const config = useProviderOptions(active ? organizer : undefined)?.config;
-  const model = shareEngineWithVelo ? preferences?.defaultModelId : preferences?.loomBackgroundModelId;
+  const model = shareEngineWithLoomi ? preferences?.defaultModelId : preferences?.loomBackgroundModelId;
   const defaultModel =
     (organizer?.kind === "api" && organizer.cliVersion) || config?.currentModelId || "引擎默认模型";
   const summary = organizer?.ready
     ? organizer.label + " · " + (model || defaultModel)
-    : dedicated || (selectedProviderId && shareEngineWithVelo)
+    : dedicated || (selectedProviderId && shareEngineWithLoomi)
       ? "所选引擎不可用，整理已暂停"
       : "选择整理模型前，依赖模型的整理将暂停";
 
@@ -292,7 +292,7 @@ export function OnboardingEngineStep({
               <Switch.Root
                 className="vl-switch"
                 aria-label="同时用于 Loomi 主动整理"
-                checked={shareEngineWithVelo}
+                checked={shareEngineWithLoomi}
                 disabled={savingChoice}
                 onCheckedChange={(checked) =>
                   void choose(modelChoice("organize", "provider", checked ? "" : DEFER_ORGANIZING))
@@ -301,7 +301,7 @@ export function OnboardingEngineStep({
                 <Switch.Thumb className="vl-switch-thumb" />
               </Switch.Root>
             </div>
-            {!shareEngineWithVelo && (
+            {!shareEngineWithLoomi && (
               <div className="vl-onboarding-row is-compact">
                 <select
                   className="vl-onboarding-input"

@@ -406,13 +406,13 @@ test("Todo sort modes, due/snooze presets, and in-chat message search match accu
   assert.deepEqual(findMatchingChatMessageIds([], "   "), []);
 });
 
-test("Velo shortcut preserves the main window and no floating capture bridge survives", async () => {
+test("Loomi shortcut preserves the main window and no floating capture bridge survives", async () => {
   const [main, preload, popup] = await Promise.all(
-    ["Main", "Preload", "VeloPopup"].map((file) =>
+    ["Main", "Preload", "LoomiPopup"].map((file) =>
       readFile(join(process.cwd(), "apps/desktop/src", file + ".ts"), "utf8")
     )
   );
-  assert.match(main, /setVeloShortcutHandler[\s\S]*toggleVeloPopup\(rt\)/);
+  assert.match(main, /setLoomiShortcutHandler[\s\S]*toggleLoomiPopup\(rt\)/);
   assert.doesNotMatch(popup, /sendAppNavigate|showMainWindow|\.mainWindow/);
   assert.doesNotMatch(
     main + preload,

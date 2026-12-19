@@ -59,12 +59,12 @@ const {
   shouldPreferOfficialOverGenericMcp,
 } = await import("../apps/desktop/src/StdioMcpPathResolver.js");
 const {
-  configureVeloSessionPoolForTest,
-  disposeVeloSessionPool,
+  configureLoomiSessionPoolForTest,
+  disposeLoomiSessionPool,
   isLocalOnlyModelEndpoint,
-  runInVeloScopePool,
-  veloScopeSessionKey,
-} = await import("../apps/desktop/src/VeloSessionPool.js");
+  runInLoomiScopePool,
+  loomiScopeSessionKey,
+} = await import("../apps/desktop/src/LoomiSessionPool.js");
 
 test("ModelRegistry registers deepseek-flash with vision, reasoning, tools and aliases", () => {
   for (const id of [
@@ -85,7 +85,7 @@ test("ModelRegistry registers deepseek-flash with vision, reasoning, tools and a
   assert.equal(modelSupportsVision("deepseek-reasoner"), false);
 });
 
-test("VeloSessionPool serializes turns in the same scope, runs distinct scopes concurrently, and evicts idle sessions", async () => {
+test("LoomiSessionPool serializes turns in the same scope, runs distinct scopes concurrently, and evicts idle sessions", async () => {
   const closed: string[] = [];
   const rt = {
     liveSessions: new Map<string, { client: { close: () => Promise<void> } }>(),
@@ -94,15 +94,15 @@ test("VeloSessionPool serializes turns in the same scope, runs distinct scopes c
     deferredSessionReloads: new Set<string>(),
     apiSessionApprovedPermissions: new Map<string, Set<string>>(),
   } as unknown as import("../apps/desktop/src/MainRuntime.js").MainRuntime;
-  configureVeloSessionPoolForTest(rt, { idleTimeoutMs: 40, maxSessions: 2 });
+  configureLoomiSessionPoolForTest(rt, { idleTimeoutMs: 40, maxSessions: 2 });
 
-  const keyA = veloScopeSessionKey("scope-a");
-  const keyB = veloScopeSessionKey("scope-b");
+  const keyA = loomiScopeSessionKey("scope-a");
+  const keyB = loomiScopeSessionKey("scope-b");
   const order: string[] = [];
   const gate1 = deferred();
   const gateB = deferred();
 
-  const t1 = runInVeloScopePool(rt, keyA, new AbortController().signal, async () => {
+  const t1 = runInLoomiScopePool(rt, keyA, new AbortController().signal, async () => {
     order.push("a1-start");
     rt.liveSessions.set(keyA, {
       client: {
@@ -116,12 +116,12 @@ test("VeloSessionPool serializes turns in the same scope, runs distinct scopes c
     return "r1";
   });
 
-  const t2 = runInVeloScopePool(rt, keyA, new AbortController().signal, async () => {
+  const t2 = runInLoomiScopePool(rt, keyA, new AbortController().signal, async () => {
     order.push("a2-start");
     return "r2";
   });
 
-  const tB = runInVeloScopePool(rt, keyB, new AbortController().signal, async () => {
+  const tB = runInLoomiScopePool(rt, keyB, new AbortController().signal, async () => {
     order.push("b1-start");
     gateB.done();
     return "rb";
@@ -134,7 +134,7 @@ test("VeloSessionPool serializes turns in the same scope, runs distinct scopes c
 
   // Cancelling a third queued turn aborts immediately without affecting active t1.
   const c3 = new AbortController();
-  const t3 = runInVeloScopePool(rt, keyA, c3.signal, async () => "never");
+  const t3 = runInLoomiScopePool(rt, keyA, c3.signal, async () => "never");
   c3.abort(new Error("cancelled-while-queued"));
   await assert.rejects(t3, /cancelled-while-queued/);
 
@@ -149,7 +149,7 @@ test("VeloSessionPool serializes turns in the same scope, runs distinct scopes c
   await new Promise((r) => setTimeout(r, 90));
   assert.equal(rt.liveSessions.has(keyA), false);
   assert.ok(closed.includes(keyA));
-  await disposeVeloSessionPool(rt);
+  await disposeLoomiSessionPool(rt);
 });
 
 test("Loomi foreground workspace decouples from paused background scope while preserving localOnly cloud confirmation", async (t) => {
@@ -157,7 +157,7 @@ test("Loomi foreground workspace decouples from paused background scope while pr
   const emittedPermissions: Array<{ sessionId: string; title: string; requestId: string }> = [];
   Object.assign(rt, {
     activeTurns: new Map(),
-    veloStreams: new Map(),
+    loomiStreams: new Map(),
     liveSessions: new Map(),
     pendingPermissions: new Map(),
     pendingElicitations: new Map(),
@@ -186,7 +186,7 @@ test("Loomi foreground workspace decouples from paused background scope while pr
       isVisible: () => true,
       isFocused: () => true,
     },
-    veloPopup: { webContents: { send() {} }, isDestroyed: () => false },
+    loomiPopup: { webContents: { send() {} }, isDestroyed: () => false },
     activeProjectId: "demo",
   });
   Object.assign(rt.cachedPreferences, {
@@ -269,7 +269,7 @@ test("Loomi foreground workspace decouples from paused background scope while pr
     clearInterval(denyWatcher);
   }
   assert.ok(
-    emittedPermissions.some((p) => p.sessionId === "velo:local-only-deny" && p.title.includes("仅本机"))
+    emittedPermissions.some((p) => p.sessionId === "loomi:local-only-deny" && p.title.includes("仅本机"))
   );
 });
 

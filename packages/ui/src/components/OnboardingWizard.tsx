@@ -3,23 +3,23 @@ import * as Dialog from "@radix-ui/react-dialog";
 import * as Switch from "@radix-ui/react-switch";
 import { ArrowRight, Check, CheckCircle2, FolderOpen, Sparkles, UserCheck } from "lucide-react";
 import {
-  normalizeVeloAppearance,
+  normalizeLoomiAppearance,
   type AppPreferences,
   type AppPreferencesPatch,
   type LoomDomainScope,
   type ProjectRecord,
   type ProviderInfo,
   type ThemePreference,
-  type VeloAppearancePatch,
+  type LoomiAppearancePatch,
 } from "@veloom/shared";
 import type { CoreOptions } from "@veloom/shared/LoomCoreTypes";
 import { formatIpcError } from "../app/ErrorMessages.js";
 import { useVeloomClient } from "../services/VeloomClient.js";
 import { OnboardingEngineStep } from "./OnboardingEngineStep.js";
 import { TimePickerPopover } from "./TimePickerPopover.js";
-import { VeloAvatar, VeloSwatch } from "./VeloAvatar.js";
-import { VELO_MOUTH_CATALOG, VELO_PALETTE_CATALOG, VELO_SPECIES_CATALOG } from "./VeloCatalog.js";
-import { formatAcceleratorLabel } from "./VeloShortcut.js";
+import { LoomiAvatar, LoomiSwatch } from "./LoomiAvatar.js";
+import { LOOMI_MOUTH_CATALOG, LOOMI_PALETTE_CATALOG, LOOMI_SPECIES_CATALOG } from "./LoomiCatalog.js";
+import { formatAcceleratorLabel } from "./LoomiShortcut.js";
 
 const FEATURED_SPECIES_IDS = ["miu", "puff", "koko", "pip"] as const;
 
@@ -37,7 +37,7 @@ interface OnboardingWizardProps {
   onPickProject: () => Promise<void>;
   onComplete: () => Promise<void>;
   onFirstEnableRun?: () => void;
-  onOpenVelo?: () => void;
+  onOpenLoomi?: () => void;
   onClose: () => void;
 }
 
@@ -55,7 +55,7 @@ export function OnboardingWizard({
   onPickProject,
   onComplete,
   onFirstEnableRun,
-  onOpenVelo,
+  onOpenLoomi,
   onClose,
 }: OnboardingWizardProps) {
   const veloom = useVeloomClient();
@@ -74,7 +74,7 @@ export function OnboardingWizard({
     preferences?.enterKeyMode ?? "enter"
   );
   const [localAppearance, setLocalAppearance] = useState(() =>
-    normalizeVeloAppearance(preferences?.veloAppearance)
+    normalizeLoomiAppearance(preferences?.loomiAppearance)
   );
 
   const [saving, setSaving] = useState(false);
@@ -89,7 +89,7 @@ export function OnboardingWizard({
   const readyProviders = useMemo(() => providers.filter((p) => !p.hidden && p.ready), [providers]);
   const featuredSpecies = useMemo(
     () =>
-      FEATURED_SPECIES_IDS.map((id) => VELO_SPECIES_CATALOG.find((s) => s.id === id)).filter(
+      FEATURED_SPECIES_IDS.map((id) => LOOMI_SPECIES_CATALOG.find((s) => s.id === id)).filter(
         (s): s is NonNullable<typeof s> => Boolean(s)
       ),
     []
@@ -98,8 +98,8 @@ export function OnboardingWizard({
   const effectiveTheme = onChangeThemePreference ? themePreference : localTheme;
   const effectiveFontSize = preferences ? preferences.contentFontSize : localFontSize;
   const effectiveEnterMode = preferences ? preferences.enterKeyMode : localEnterMode;
-  const appearance = preferences ? normalizeVeloAppearance(preferences.veloAppearance) : localAppearance;
-  const veloShortcutLabel = formatAcceleratorLabel(preferences?.globalShortcut ?? "Alt+Space");
+  const appearance = preferences ? normalizeLoomiAppearance(preferences.loomiAppearance) : localAppearance;
+  const loomiShortcutLabel = formatAcceleratorLabel(preferences?.globalShortcut ?? "Alt+Space");
 
   useEffect(() => {
     if (!open) {
@@ -157,14 +157,14 @@ export function OnboardingWizard({
     );
   }, [open, activeProjectId, loaded]);
 
-  function handlePatchAppearance(patch: VeloAppearancePatch) {
-    setLocalAppearance((prev) => normalizeVeloAppearance({ ...prev, ...patch }));
-    void onUpdatePreferences?.({ veloAppearance: patch });
+  function handlePatchAppearance(patch: LoomiAppearancePatch) {
+    setLocalAppearance((prev) => normalizeLoomiAppearance({ ...prev, ...patch }));
+    void onUpdatePreferences?.({ loomiAppearance: patch });
   }
 
-  async function handleFinish(opts?: { skip?: boolean; openVeloAfter?: boolean }) {
+  async function handleFinish(opts?: { skip?: boolean; openLoomiAfter?: boolean }) {
     const skip = Boolean(opts?.skip);
-    const openVeloAfter = Boolean(opts?.openVeloAfter);
+    const openLoomiAfter = Boolean(opts?.openLoomiAfter);
     const current = generation.current;
     setSaving(true);
     setError("");
@@ -229,7 +229,7 @@ export function OnboardingWizard({
       if (current === generation.current) {
         await onComplete();
         if (triggerFirstRun) onFirstEnableRun?.();
-        if (openVeloAfter && !skip) onOpenVelo?.();
+        if (openLoomiAfter && !skip) onOpenLoomi?.();
       }
     } catch (err) {
       if (current === generation.current) setError(formatIpcError(err, "保存引导设置失败"));
@@ -239,9 +239,9 @@ export function OnboardingWizard({
   }
 
   const domainEnabled = Boolean(activeProject) && includeWorkspaceInLoom;
-  const currentSpeciesName = VELO_SPECIES_CATALOG.find((s) => s.id === appearance.species)?.name ?? "云猫";
+  const currentSpeciesName = LOOMI_SPECIES_CATALOG.find((s) => s.id === appearance.species)?.name ?? "云猫";
   const currentPaletteLabel =
-    VELO_PALETTE_CATALOG.find((p) => p.id === appearance.palette)?.label ?? "海雾蓝";
+    LOOMI_PALETTE_CATALOG.find((p) => p.id === appearance.palette)?.label ?? "海雾蓝";
 
   const panelProps = (id: 1 | 2 | 3) => ({
     className: `vl-onboarding-panel${step === id ? " is-active" : ""}`,
@@ -509,7 +509,7 @@ export function OnboardingWizard({
                     <Dialog.Title className="vl-onboarding-title">遇见你的 Loomi</Dialog.Title>
                     <Dialog.Description className="vl-onboarding-desc">
                       挑一个喜欢的灵体伙伴，定好提醒节奏，随时按{" "}
-                      <kbd className="vl-onboarding-kbd">{veloShortcutLabel}</kbd> 呼出小窗。
+                      <kbd className="vl-onboarding-kbd">{loomiShortcutLabel}</kbd> 呼出小窗。
                     </Dialog.Description>
                   </>
                 ) : (
@@ -517,28 +517,28 @@ export function OnboardingWizard({
                     <h2 className="vl-onboarding-title">遇见你的 Loomi</h2>
                     <p className="vl-onboarding-desc">
                       挑一个喜欢的灵体伙伴，定好提醒节奏，随时按{" "}
-                      <kbd className="vl-onboarding-kbd">{veloShortcutLabel}</kbd> 呼出小窗。
+                      <kbd className="vl-onboarding-kbd">{loomiShortcutLabel}</kbd> 呼出小窗。
                     </p>
                   </>
                 )}
               </div>
 
-              <div className="vl-onboarding-group vl-onboarding-velo-card">
-                <div className="vl-onboarding-velo-stage">
-                  <div className="vl-onboarding-velo-preview">
-                    <VeloAvatar
+              <div className="vl-onboarding-group vl-onboarding-loomi-card">
+                <div className="vl-onboarding-loomi-stage">
+                  <div className="vl-onboarding-loomi-preview">
+                    <LoomiAvatar
                       species={appearance.species}
                       palette={appearance.palette}
                       mouth={appearance.mouth}
                       size={52}
                       showShadow={false}
                     />
-                    <span className="vl-onboarding-velo-caption">
+                    <span className="vl-onboarding-loomi-caption">
                       {currentSpeciesName} · {currentPaletteLabel}
                     </span>
                   </div>
 
-                  <div className="vl-onboarding-velo-picker">
+                  <div className="vl-onboarding-loomi-picker">
                     <div
                       className="vl-onboarding-species-grid"
                       role="radiogroup"
@@ -555,7 +555,7 @@ export function OnboardingWizard({
                             className={`vl-onboarding-species-btn${active ? " is-active" : ""}`}
                             onClick={() => handlePatchAppearance({ species: sp.id })}
                           >
-                            <VeloAvatar
+                            <LoomiAvatar
                               species={sp.id}
                               palette={appearance.palette}
                               mouth={appearance.mouth}
@@ -569,9 +569,9 @@ export function OnboardingWizard({
                       })}
                     </div>
 
-                    <div className="vl-onboarding-velo-bar">
+                    <div className="vl-onboarding-loomi-bar">
                       <div className="vl-onboarding-swatches" role="radiogroup" aria-label="选择 Loomi 配色">
-                        {VELO_PALETTE_CATALOG.map((pal) => (
+                        {LOOMI_PALETTE_CATALOG.map((pal) => (
                           <button
                             key={pal.id}
                             type="button"
@@ -582,13 +582,13 @@ export function OnboardingWizard({
                             className="vl-onboarding-swatch-btn"
                             onClick={() => handlePatchAppearance({ palette: pal.id })}
                           >
-                            <VeloSwatch palette={pal.id} selected={appearance.palette === pal.id} />
+                            <LoomiSwatch palette={pal.id} selected={appearance.palette === pal.id} />
                           </button>
                         ))}
                       </div>
 
                       <div className="vl-onboarding-segmented" role="tablist" aria-label="选择 Loomi 表情">
-                        {VELO_MOUTH_CATALOG.map((m) => (
+                        {LOOMI_MOUTH_CATALOG.map((m) => (
                           <button
                             key={m.id}
                             type="button"
@@ -735,7 +735,7 @@ export function OnboardingWizard({
                       type="button"
                       className="vl-modal-pill-btn vl-onboarding-nav-btn"
                       disabled={saving}
-                      onClick={() => void handleFinish({ openVeloAfter: false })}
+                      onClick={() => void handleFinish({ openLoomiAfter: false })}
                     >
                       先去对话
                     </button>
@@ -744,7 +744,7 @@ export function OnboardingWizard({
                     type="button"
                     className="vl-modal-pill-btn is-primary vl-onboarding-nav-btn"
                     disabled={saving}
-                    onClick={() => void handleFinish({ openVeloAfter: enableLoom })}
+                    onClick={() => void handleFinish({ openLoomiAfter: enableLoom })}
                   >
                     {activeProject ? <UserCheck size={14} /> : <Sparkles size={14} />}
                     <span>{saving ? "正在保存…" : enableLoom ? "和 Loomi 打个招呼" : "完成并开始使用"}</span>

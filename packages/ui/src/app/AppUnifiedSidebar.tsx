@@ -3,7 +3,7 @@ import type {
   ConversationOrganization,
   ProjectRecord,
   SessionRecord,
-  VeloAppearanceConfig,
+  LoomiAppearanceConfig,
 } from "../../../shared/src/Types.js";
 import { UnifiedSidebar } from "../components/UnifiedSidebar.js";
 import type { AppNavTab } from "./AppTypes.js";
@@ -12,7 +12,7 @@ export interface AppUnifiedSidebarProps {
   navTab: AppNavTab;
   pendingTodoCount: number;
   loomRunningCycle: boolean;
-  veloAppearance?: VeloAppearanceConfig;
+  loomiAppearance?: LoomiAppearanceConfig;
   theme: "light" | "dark";
   settingsOpen: boolean;
   projects: ProjectRecord[];
@@ -44,7 +44,7 @@ export function AppUnifiedSidebar(props: AppUnifiedSidebarProps) {
     navTab,
     pendingTodoCount,
     loomRunningCycle,
-    veloAppearance,
+    loomiAppearance,
     theme,
     settingsOpen,
     projects,
@@ -76,7 +76,7 @@ export function AppUnifiedSidebar(props: AppUnifiedSidebarProps) {
       navTab={navTab}
       pendingTodoCount={pendingTodoCount}
       loomRunningCycle={loomRunningCycle}
-      veloAppearance={veloAppearance}
+      loomiAppearance={loomiAppearance}
       theme={theme}
       settingsOpen={settingsOpen}
       projects={projects}

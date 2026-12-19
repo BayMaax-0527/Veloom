@@ -111,7 +111,7 @@ function fake(prefs: Partial<AppPreferences> = {}, initial = [primary, secondary
   };
 }
 
-test("Deferring Velo routing survives IPC and reload, suppresses fallback and leaves chat defaults intact", async () => {
+test("Deferring Loomi routing survives IPC and reload, suppresses fallback and leaves chat defaults intact", async () => {
   const h = fake({ loomLightProviderId: "api:other" });
   assert.equal((await h.access()).provider, "api:chosen");
   await h.set({ loomBackgroundDeferred: true });

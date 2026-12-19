@@ -46,7 +46,7 @@
 - **修复方案**：将 `prefs.defaultProviderId === undefined` 修正为 `!prefs.defaultProviderId` 并纳入已认证就绪的 CLI 引擎回退；在设置页实时回显实际命中的目标模型，且严守“单会话临时切模型不静默改写后台全局默认引擎”的隐私边界。
 
 ### P0-6 · 快捷收集浮窗（`Alt+Space` / `⌘⇧L`）附带本地文件提交 100% 触发 Zod IPC 校验拒绝（Gemini `P0-6` ∩ ChatGPT 首轮 `03`）
-- **定位代码**：[QuickInboxTypes.ts](../packages/shared/src/QuickInboxTypes.ts)、原 `QuickCaptureFloatingApp.tsx`（现已并入 [VeloComposer.tsx](../packages/ui/src/components/VeloComposer.tsx)）、[QuickInbox.ts](../apps/desktop/src/QuickInbox.ts) vs [IpcSchemas.ts](../apps/desktop/src/IpcSchemas.ts)（第 288–309 行错写 `sourcePath` 与 `name`）。
+- **定位代码**：[QuickInboxTypes.ts](../packages/shared/src/QuickInboxTypes.ts)、原 `QuickCaptureFloatingApp.tsx`（现已并入 [LoomiComposer.tsx](../packages/ui/src/components/LoomiComposer.tsx)）、[QuickInbox.ts](../apps/desktop/src/QuickInbox.ts) vs [IpcSchemas.ts](../apps/desktop/src/IpcSchemas.ts)（第 288–309 行错写 `sourcePath` 与 `name`）。
 - **修复方案**：将 `quickInboxSubmitSchema` 严格对齐 `QuickInboxSubmitInput` 并补齐经 [SecureIpc.ts](../apps/desktop/src/SecureIpc.ts) 的集成回归测试。
 
 ### P0-7 · 【ChatGPT 首轮新增】画布/内联改写自动注入的空间文档与脑图摘录混入 `user` 消息，撤销空间授权后仍经 `chat` 流入脉络并被错标为「本人输入」

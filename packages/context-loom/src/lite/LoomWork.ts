@@ -27,7 +27,7 @@ export interface LiteIO {
   /** Limit a source retry to the selected inputs. It never grants additional read rights. */
   focus?: string[];
   checkedSources?: string[];
-  /** Sources with explicit per-source S1 reader overrides from SettingsVeloReaders. */
+  /** Sources with explicit per-source S1 reader overrides from SettingsLoomiReaders. */
   readerSources?: ReadonlySet<string>;
   /** True when a dedicated global S1 screening model is configured separately from S2. */
   hasLightModel?: boolean;

@@ -56,13 +56,13 @@ export async function buildMcpServersForSession(
     {
       name: "VELOOM_CANVAS_STATE_FILE",
       value:
-        task || Boolean(project.id?.startsWith("velo:"))
+        task || Boolean(project.id?.startsWith("loomi:"))
           ? ""
           : projectCanvasFile(rt.canvasRuntimeDir, project.path),
     },
     {
       name: "VELOOM_DRAFTS_DIR",
-      value: task || Boolean(project.id?.startsWith("velo:")) ? "" : rt.draftsDir,
+      value: task || Boolean(project.id?.startsWith("loomi:")) ? "" : rt.draftsDir,
     },
     { name: "VELOOM_MCP_STATE_FILE", value: "" },
     { name: "VELOOM_DATA_DIR", value: rt.dataDir },

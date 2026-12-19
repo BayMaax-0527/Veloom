@@ -1,0 +1,418 @@
+@layer tokens, base, vendor, components, themes, overrides;
+
+@layer components {
+  .root {
+    --loomi-s0: var(--vl-loomi-sky-s0);
+    --loomi-s1: var(--vl-loomi-sky-s1);
+    --loomi-s2: var(--vl-loomi-sky-s2);
+    --loomi-eye: var(--vl-loomi-sky-eye);
+    --loomi-cheek: var(--vl-loomi-sky-cheek);
+    --loomi-inner: var(--vl-loomi-sky-inner);
+    --loomi-shadow: var(--vl-loomi-sky-shadow);
+
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    line-height: 0;
+  }
+
+  .paletteSky {
+    --loomi-s0: var(--vl-loomi-sky-s0);
+    --loomi-s1: var(--vl-loomi-sky-s1);
+    --loomi-s2: var(--vl-loomi-sky-s2);
+    --loomi-eye: var(--vl-loomi-sky-eye);
+    --loomi-cheek: var(--vl-loomi-sky-cheek);
+    --loomi-inner: var(--vl-loomi-sky-inner);
+    --loomi-shadow: var(--vl-loomi-sky-shadow);
+  }
+
+  .paletteMint {
+    --loomi-s0: var(--vl-loomi-mint-s0);
+    --loomi-s1: var(--vl-loomi-mint-s1);
+    --loomi-s2: var(--vl-loomi-mint-s2);
+    --loomi-eye: var(--vl-loomi-mint-eye);
+    --loomi-cheek: var(--vl-loomi-mint-cheek);
+    --loomi-inner: var(--vl-loomi-mint-inner);
+    --loomi-shadow: var(--vl-loomi-mint-shadow);
+  }
+
+  .paletteIris {
+    --loomi-s0: var(--vl-loomi-iris-s0);
+    --loomi-s1: var(--vl-loomi-iris-s1);
+    --loomi-s2: var(--vl-loomi-iris-s2);
+    --loomi-eye: var(--vl-loomi-iris-eye);
+    --loomi-cheek: var(--vl-loomi-iris-cheek);
+    --loomi-inner: var(--vl-loomi-iris-inner);
+    --loomi-shadow: var(--vl-loomi-iris-shadow);
+  }
+
+  .palettePeach {
+    --loomi-s0: var(--vl-loomi-peach-s0);
+    --loomi-s1: var(--vl-loomi-peach-s1);
+    --loomi-s2: var(--vl-loomi-peach-s2);
+    --loomi-eye: var(--vl-loomi-peach-eye);
+    --loomi-cheek: var(--vl-loomi-peach-cheek);
+    --loomi-inner: var(--vl-loomi-peach-inner);
+    --loomi-shadow: var(--vl-loomi-peach-shadow);
+  }
+
+  .svg {
+    display: block;
+    overflow: visible;
+  }
+
+  .body {
+    transform-origin: 32px 34px;
+  }
+
+  .shadow + .body {
+    filter: drop-shadow(0 2px 4px color-mix(in srgb, var(--loomi-shadow) 12%, transparent));
+  }
+
+  .face {
+    transform-origin: 32px 33px;
+  }
+
+  .eye {
+    transform-box: fill-box;
+    transform-origin: center;
+  }
+
+  .shadow {
+    transform-origin: 32px 57px;
+  }
+
+  .earRight {
+    transform-origin: 38px 22px;
+  }
+
+  .wingLeft {
+    transform-origin: 15px 35px;
+  }
+
+  .wingRight {
+    transform-origin: 49px 35px;
+  }
+
+  .sprout {
+    transform-origin: 32px 18px;
+  }
+
+  .tail {
+    transform-origin: 48px 42px;
+  }
+
+  .spoutDrop {
+    transform-origin: 30px 10px;
+  }
+
+  .tendrils {
+    transform-origin: 32px 43px;
+  }
+
+  .alertBadge {
+    opacity: 0;
+    transform: scale(0.5);
+    transform-origin: 52px 13px;
+    transition:
+      opacity var(--vl-duration-slow) var(--vl-ease),
+      transform var(--vl-duration-slow) var(--vl-ease);
+  }
+
+  .alertRing {
+    transform-box: fill-box;
+    transform-origin: center;
+  }
+
+  /* Idle living animations */
+  .stateIdle .body {
+    animation: loomiFloat 3.4s ease-in-out infinite;
+  }
+
+  .stateIdle .shadow {
+    animation: loomiShadow 3.4s ease-in-out infinite;
+  }
+
+  .stateIdle .eye {
+    animation: loomiBlink 4.4s ease-in-out infinite;
+  }
+
+  .stateIdle .earRight {
+    animation: loomiEarWiggle 3.8s ease-in-out infinite;
+  }
+
+  .stateIdle .sprout {
+    animation: loomiSproutSway 3.2s ease-in-out infinite;
+  }
+
+  .stateIdle .tail {
+    animation: loomiTailWag 3.6s ease-in-out infinite;
+  }
+
+  .stateIdle .spoutDrop {
+    animation: loomiSpout 3s ease-in-out infinite;
+  }
+
+  .stateIdle .tendrils {
+    animation: loomiJellyWave 3s ease-in-out infinite;
+  }
+
+  /* Thinking animations */
+  .stateThinking .body {
+    animation: loomiThink 1.45s ease-in-out infinite;
+  }
+
+  .stateThinking .shadow {
+    animation: loomiShadow 1.45s ease-in-out infinite;
+  }
+
+  .stateThinking .face {
+    animation: loomiGlance 1.6s ease-in-out infinite;
+  }
+
+  .stateThinking .earRight {
+    animation: loomiEarWiggle 0.9s ease-in-out infinite;
+  }
+
+  .stateThinking .wingLeft {
+    animation: loomiWingLeft 0.55s ease-in-out infinite;
+  }
+
+  .stateThinking .wingRight {
+    animation: loomiWingRight 0.55s ease-in-out infinite;
+  }
+
+  .stateThinking .sprout {
+    animation: loomiSproutSway 0.95s ease-in-out infinite;
+  }
+
+  .stateThinking .tail {
+    animation: loomiTailWag 0.8s ease-in-out infinite;
+  }
+
+  .stateThinking .spoutDrop {
+    animation: loomiSpout 0.9s ease-in-out infinite;
+  }
+
+  .stateThinking .tendrils {
+    animation: loomiJellyWave 1s ease-in-out infinite;
+  }
+
+  /* Alert animations */
+  .stateAlert .body {
+    animation: loomiHop 1.35s ease-in-out infinite;
+  }
+
+  .stateAlert .shadow {
+    animation: loomiShadow 1.35s ease-in-out infinite;
+  }
+
+  .stateAlert .wingLeft {
+    animation: loomiWingLeft 0.45s ease-in-out infinite;
+  }
+
+  .stateAlert .wingRight {
+    animation: loomiWingRight 0.45s ease-in-out infinite;
+  }
+
+  .stateAlert .tail {
+    animation: loomiTailWag 0.65s ease-in-out infinite;
+  }
+
+  .stateAlert .alertBadge {
+    opacity: 1;
+    transform: scale(1);
+  }
+
+  .stateAlert .alertRing {
+    animation: loomiPing 1.5s cubic-bezier(0, 0, 0.2, 1) infinite;
+  }
+
+  /* Static / reduced motion override */
+  .static .body,
+  .static .shadow,
+  .static .eye,
+  .static .face,
+  .static .earRight,
+  .static .wingLeft,
+  .static .wingRight,
+  .static .sprout,
+  .static .tail,
+  .static .spoutDrop,
+  .static .tendrils,
+  .static .alertRing {
+    animation: none;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .body,
+    .shadow,
+    .eye,
+    .face,
+    .earRight,
+    .wingLeft,
+    .wingRight,
+    .sprout,
+    .tail,
+    .spoutDrop,
+    .tendrils,
+    .alertRing {
+      animation: none;
+    }
+  }
+
+  @keyframes loomiFloat {
+    0%,
+    100% {
+      transform: translateY(0) rotate(-1.2deg);
+    }
+    50% {
+      transform: translateY(-3.2px) rotate(1.4deg);
+    }
+  }
+
+  @keyframes loomiThink {
+    0%,
+    100% {
+      transform: translateY(0) rotate(-3.5deg);
+    }
+    50% {
+      transform: translateY(-3px) rotate(3.5deg);
+    }
+  }
+
+  @keyframes loomiHop {
+    0%,
+    100% {
+      transform: translateY(0) scale(1, 1);
+    }
+    28% {
+      transform: translateY(-5.2px) scale(0.97, 1.04);
+    }
+    56% {
+      transform: translateY(0) scale(1.03, 0.97);
+    }
+  }
+
+  @keyframes loomiBlink {
+    0%,
+    44%,
+    49%,
+    100% {
+      transform: scaleY(1);
+    }
+    46.5% {
+      transform: scaleY(0.12);
+    }
+  }
+
+  @keyframes loomiGlance {
+    0%,
+    100% {
+      transform: translate(0, 0);
+    }
+    30% {
+      transform: translate(2.2px, -0.8px);
+    }
+    70% {
+      transform: translate(-2.2px, -0.8px);
+    }
+  }
+
+  @keyframes loomiEarWiggle {
+    0%,
+    100% {
+      transform: rotate(0deg);
+    }
+    50% {
+      transform: rotate(7deg);
+    }
+  }
+
+  @keyframes loomiWingLeft {
+    0%,
+    100% {
+      transform: rotate(0deg);
+    }
+    50% {
+      transform: rotate(-14deg);
+    }
+  }
+
+  @keyframes loomiWingRight {
+    0%,
+    100% {
+      transform: rotate(0deg);
+    }
+    50% {
+      transform: rotate(14deg);
+    }
+  }
+
+  @keyframes loomiSproutSway {
+    0%,
+    100% {
+      transform: rotate(-4deg);
+    }
+    50% {
+      transform: rotate(7deg);
+    }
+  }
+
+  @keyframes loomiTailWag {
+    0%,
+    100% {
+      transform: rotate(-4deg);
+    }
+    50% {
+      transform: rotate(9deg);
+    }
+  }
+
+  @keyframes loomiSpout {
+    0%,
+    100% {
+      transform: translateY(0) scale(0.92);
+      opacity: 0.75;
+    }
+    50% {
+      transform: translateY(-3.5px) scale(1.12);
+      opacity: 1;
+    }
+  }
+
+  @keyframes loomiJellyWave {
+    0%,
+    100% {
+      transform: translateY(0) skewX(-3deg);
+    }
+    50% {
+      transform: translateY(1.6px) skewX(4deg);
+    }
+  }
+
+  @keyframes loomiShadow {
+    0%,
+    100% {
+      transform: scaleX(1);
+      opacity: 0.25;
+    }
+    50% {
+      transform: scaleX(0.82);
+      opacity: 0.13;
+    }
+  }
+
+  @keyframes loomiPing {
+    0% {
+      transform: scale(1);
+      opacity: 0.85;
+    }
+    75%,
+    100% {
+      transform: scale(2.2);
+      opacity: 0;
+    }
+  }
+}

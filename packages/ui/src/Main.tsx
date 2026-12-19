@@ -1,7 +1,7 @@
 import React from "react";
 import { createRoot } from "react-dom/client";
 import "./styles/Theme.css";
-import { VeloDialog } from "./components/VeloDialog.js";
+import { LoomiDialog } from "./components/LoomiDialog.js";
 import { App } from "./App.js";
 import { ErrorBoundary } from "./components/ErrorBoundary.js";
 import { GlobalCapsuleGlide } from "./components/GlobalCapsuleGlide.js";
@@ -32,15 +32,15 @@ window.addEventListener("unhandledrejection", (event) => {
     .catch(() => {});
 });
 
-const popup = window.location.hash === "#velo";
-if (popup) document.documentElement.dataset.veloPopup = "true";
+const popup = window.location.hash === "#loomi";
+if (popup) document.documentElement.dataset.loomiPopup = "true";
 const rootEl = document.getElementById("root");
 if (rootEl) {
   createRoot(rootEl).render(
     <React.StrictMode>
       <VeloomClientProvider>
         <ErrorBoundary variant="page" title={popup ? "Loomi 对话遇到异常" : "Veloom 主界面遇到异常"}>
-          {popup ? <VeloDialog /> : <App />}
+          {popup ? <LoomiDialog /> : <App />}
           <GlobalCapsuleGlide />
           <GlobalOpticalTooltip />
         </ErrorBoundary>

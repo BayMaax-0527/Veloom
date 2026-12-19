@@ -25,22 +25,22 @@ import {
   X,
 } from "lucide-react";
 import {
-  getVeloDisplayName,
+  getLoomiDisplayName,
   type ConversationGroup,
   type ConversationOrganization,
   type ProjectRecord,
   type SessionRecord,
-  type VeloAppearanceConfig,
+  type LoomiAppearanceConfig,
 } from "../../../shared/src/Types.js";
 import type { AppNavTab } from "../app/AppTypes.js";
 import { ConversationSidebarDialogs } from "./ConversationSidebarDialogs.js";
-import { VeloNavIcon } from "./VeloNavIcon.js";
+import { LoomiNavIcon } from "./LoomiNavIcon.js";
 
 export interface UnifiedSidebarProps {
   navTab: AppNavTab;
   pendingTodoCount: number;
   loomRunningCycle: boolean;
-  veloAppearance?: VeloAppearanceConfig;
+  loomiAppearance?: LoomiAppearanceConfig;
   theme: "light" | "dark";
   settingsOpen: boolean;
   projects: ProjectRecord[];
@@ -122,7 +122,7 @@ export function UnifiedSidebar(props: UnifiedSidebarProps) {
     navTab,
     pendingTodoCount,
     loomRunningCycle,
-    veloAppearance,
+    loomiAppearance,
     theme,
     settingsOpen,
     projects,
@@ -211,7 +211,7 @@ export function UnifiedSidebar(props: UnifiedSidebarProps) {
 
   const sections = useMemo(() => buildSections(sessions, organization), [sessions, organization]);
   const allEmpty = sections.every((s) => s.rows.length === 0);
-  const veloName = getVeloDisplayName(veloAppearance);
+  const loomiName = getLoomiDisplayName(loomiAppearance);
 
   return (
     <aside className="vl-unified-sidebar" ref={sidebarRef} aria-label="主导航与项目列表">
@@ -232,17 +232,17 @@ export function UnifiedSidebar(props: UnifiedSidebarProps) {
           type="button"
           className="vl-sidebar-nav-item"
           aria-current={navTab === "loom" || navTab === "todo" ? "page" : undefined}
-          title={`${veloName}（主动助理 · ⌘2）`}
+          title={`${loomiName}（主动助理 · ⌘2）`}
           onClick={() => onSelectNavTab("loom")}
         >
-          <VeloNavIcon appearance={veloAppearance} size={16} strokeWidth={1.75} />
-          <span className="vl-sidebar-nav-label">{veloName}</span>
+          <LoomiNavIcon appearance={loomiAppearance} size={16} strokeWidth={1.75} />
+          <span className="vl-sidebar-nav-label">{loomiName}</span>
           {pendingTodoCount > 0 && (
             <span className="vl-sidebar-nav-badge" aria-label={`${pendingTodoCount} 条待处理待办`}>
               {pendingTodoCount > 99 ? "99+" : pendingTodoCount}
             </span>
           )}
-          {loomRunningCycle && <span className="vl-sidebar-nav-dot" title={`${veloName} 正在整理更新中`} />}
+          {loomRunningCycle && <span className="vl-sidebar-nav-dot" title={`${loomiName} 正在整理更新中`} />}
         </button>
 
         <button

@@ -35,8 +35,8 @@ export const setting = z.discriminatedUnion("op", [
   }),
   z.strictObject({ op: z.literal("undo") }),
 ]);
-export type VeloSetting = z.infer<typeof setting>;
-export type ConfigureVelo = (action: VeloSetting) => Promise<string>;
+export type LoomiSetting = z.infer<typeof setting>;
+export type ConfigureLoomi = (action: LoomiSetting) => Promise<string>;
 
 // Only the user's own standalone chat turn has a host handler. Ingest, document and card
 // prompts never receive a settings interface or a serialized list of accounts.
@@ -50,7 +50,7 @@ export const settingsInstruction = [
 
 /** Check an actual mutation separately from untrusted content. No files, previous messages,
  * owner profile or connected accounts are included in this small verification call. */
-export async function resolveSetting(io: LiteIO, text: string, action: VeloSetting, apply: ConfigureVelo) {
+export async function resolveSetting(io: LiteIO, text: string, action: LoomiSetting, apply: ConfigureLoomi) {
   if (action.op !== "inspect") {
     const review = await ask(
       { ...io, owner: "", role: "", rules: "" },

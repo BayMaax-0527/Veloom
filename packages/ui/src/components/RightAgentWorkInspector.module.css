@@ -116,22 +116,22 @@
     max-width: none;
   }
   .cardFocused {
-    border-color: var(--vl-velo-blue-border);
+    border-color: var(--vl-loomi-blue-border);
     box-shadow:
-      0 0 0 1px var(--vl-velo-blue-border),
-      var(--vl-velo-card-shadow-hover);
+      0 0 0 1px var(--vl-loomi-blue-border),
+      var(--vl-loomi-card-shadow-hover);
   }
   .cardSynced {
-    animation: veloCardSync 650ms ease;
+    animation: loomiCardSync 650ms ease;
   }
-  @keyframes veloCardSync {
+  @keyframes loomiCardSync {
     0% {
-      border-color: var(--vl-velo-blue-ink);
-      box-shadow: 0 0 0 2px var(--vl-velo-blue-soft);
+      border-color: var(--vl-loomi-blue-ink);
+      box-shadow: 0 0 0 2px var(--vl-loomi-blue-soft);
     }
     100% {
       border-color: var(--vl-border-l2);
-      box-shadow: var(--vl-velo-card-shadow);
+      box-shadow: var(--vl-loomi-card-shadow);
     }
   }
   @media (prefers-reduced-motion: reduce) {
@@ -205,11 +205,11 @@
     border-color: transparent;
   }
   .subTabIconBlue {
-    color: var(--vl-velo-blue-ink);
+    color: var(--vl-loomi-blue-ink);
     flex: none;
   }
   .subTabIconGreen {
-    color: var(--vl-velo-green-ink);
+    color: var(--vl-loomi-green-ink);
     flex: none;
   }
   .subDotBadge {
@@ -217,7 +217,7 @@
     height: 6px;
     border-radius: 50%;
     corner-shape: round;
-    background: var(--vl-velo-amber-ink);
+    background: var(--vl-loomi-amber-ink);
     flex: none;
   }
 
@@ -275,17 +275,17 @@
     flex: none;
   }
   .statusMenuDotOpen {
-    background: var(--vl-velo-blue-ink);
+    background: var(--vl-loomi-blue-ink);
   }
   .statusMenuDotProgress {
-    background: var(--vl-velo-amber-ink);
+    background: var(--vl-loomi-amber-ink);
   }
   .statusMenuDotDone {
-    background: var(--vl-velo-green-ink);
+    background: var(--vl-loomi-green-ink);
   }
   .statusMenuCheck {
     margin-left: auto;
-    color: var(--vl-velo-blue-ink);
+    color: var(--vl-loomi-blue-ink);
     flex: none;
   }
 
@@ -327,7 +327,7 @@
     padding: 0 10px;
     border-radius: var(--vl-radius-pill);
     corner-shape: round;
-    background: var(--vl-velo-card-inset);
+    background: var(--vl-loomi-card-inset);
     border: var(--vl-border-width) solid var(--vl-border-l2);
     color: var(--vl-ink-2);
     font-size: var(--vl-text-2xs);
@@ -343,7 +343,7 @@
     gap: 8px;
     padding: 10px 12px;
     border-radius: var(--vl-radius-sm);
-    background: var(--vl-velo-card-inset);
+    background: var(--vl-loomi-card-inset);
     border: var(--vl-border-width) solid var(--vl-border-l1);
   }
   .proofDetails {
@@ -365,8 +365,8 @@
     gap: 4px;
   }
   .dangerGhostBtn:hover:not(:disabled) {
-    background: var(--vl-velo-red-soft);
-    color: var(--vl-velo-red-ink);
+    background: var(--vl-loomi-red-soft);
+    color: var(--vl-loomi-red-ink);
   }
   .cardFootMeta {
     width: 100%;
@@ -424,8 +424,8 @@
     width: var(--vl-control-sm);
     height: var(--vl-control-sm);
     border-radius: var(--vl-radius-sm);
-    background: var(--vl-velo-teal-soft);
-    color: var(--vl-velo-teal-ink);
+    background: var(--vl-loomi-teal-soft);
+    color: var(--vl-loomi-teal-ink);
     display: grid;
     place-items: center;
     flex: none;
@@ -446,7 +446,7 @@
   .evFactCard {
     padding: 10px 12px;
     border-radius: var(--vl-radius-sm);
-    background: var(--vl-velo-card-inset);
+    background: var(--vl-loomi-card-inset);
     border: var(--vl-border-width) solid var(--vl-border-l1);
     display: flex;
     flex-direction: column;
@@ -484,24 +484,24 @@
     padding: 8px 10px;
     border-radius: var(--vl-radius-sm);
     border: var(--vl-border-width) solid var(--vl-border-l2);
-    background: var(--vl-velo-card-inset);
+    background: var(--vl-loomi-card-inset);
     font-size: var(--vl-text-xs);
     font-variant-numeric: tabular-nums;
     text-align: left;
     width: 100%;
   }
   .calSlotConflict {
-    background: var(--vl-velo-amber-soft);
-    border-color: var(--vl-velo-amber-border);
+    background: var(--vl-loomi-amber-soft);
+    border-color: var(--vl-loomi-amber-border);
   }
   .calSlotFree {
-    background: var(--vl-velo-green-soft);
-    border-color: var(--vl-velo-green-border);
+    background: var(--vl-loomi-green-soft);
+    border-color: var(--vl-loomi-green-border);
     cursor: pointer;
     transition: border-color var(--vl-duration-fast) ease;
   }
   .calSlotFree:hover {
-    border-color: var(--vl-velo-green-ink);
+    border-color: var(--vl-loomi-green-ink);
   }
   .calSlotTime {
     width: 84px;

@@ -2,7 +2,7 @@ import type { LiteTurn, LiteDomain, LiteRequest, LiteView, LiteWorkView } from "
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getVeloomClient } from "../services/VeloomClient.js";
 import { formatIpcError } from "./ErrorMessages.js";
-import { useVeloDrafts } from "./UseVeloDrafts.js";
+import { useLoomiDrafts } from "./UseLoomiDrafts.js";
 
 export type AgentFilter = "all" | "owner_todo" | "deliverables" | "advice" | "awaiting_other";
 export type AgentSelection = {
@@ -172,7 +172,7 @@ export function useProactiveAgent(active: boolean, refreshSignal: number, projec
           brief?.cardIds,
         ])
       : "chat";
-  const drafts = useVeloDrafts(projectId, chatKey);
+  const drafts = useLoomiDrafts(projectId, chatKey);
   const { setMode } = drafts;
   const focus = useCallback(
     (target?: AgentSelection) => {

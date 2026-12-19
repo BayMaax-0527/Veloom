@@ -1,4 +1,4 @@
-import { getVeloDisplayName, type VeloAppearanceConfig } from "@veloom/shared";
+import { getLoomiDisplayName, type LoomiAppearanceConfig } from "@veloom/shared";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   BarChart3,
@@ -21,7 +21,7 @@ import {
   Sparkles,
   Sun,
 } from "lucide-react";
-import { VeloNavIcon } from "./VeloNavIcon.js";
+import { LoomiNavIcon } from "./LoomiNavIcon.js";
 import type {
   GlobalSearchItem,
   ProjectContentSearchResult,
@@ -63,7 +63,7 @@ interface CommandPaletteProps {
   projectId: string | null;
   projectRoot?: string | null;
   projectName?: string;
-  veloAppearance?: VeloAppearanceConfig;
+  loomiAppearance?: LoomiAppearanceConfig;
   initialMode?: CommandPaletteMode;
   initialQuery?: string;
   theme: "light" | "dark";
@@ -126,8 +126,8 @@ function splitRelativePath(relPath: string): { dir: string; name: string } {
   return { dir: relPath.slice(0, slash + 1), name: relPath.slice(slash + 1) };
 }
 
-function searchKindMeta(item: GlobalSearchItem, veloName: string): string | null {
-  if (item.kind === "loom_note" || item.kind === "todo") return veloName;
+function searchKindMeta(item: GlobalSearchItem, loomiName: string): string | null {
+  if (item.kind === "loom_note" || item.kind === "todo") return loomiName;
   if (item.kind === "quick_inbox") return "本机记录";
   if (item.kind === "file" && item.path) {
     const m = /\.([a-zA-Z0-9]+)$/.exec(item.path);
@@ -136,14 +136,14 @@ function searchKindMeta(item: GlobalSearchItem, veloName: string): string | null
   return null;
 }
 
-function resultGroup(entry: PaletteEntry, veloName: string) {
+function resultGroup(entry: PaletteEntry, loomiName: string) {
   if (entry.kind === "recent") return "最近访问";
   if (entry.kind === "action") return entry.action.group || "快捷动作";
   if (entry.groupOverride) return entry.groupOverride;
-  if (entry.item.kind === "todo") return `${veloName} 待办`;
+  if (entry.item.kind === "todo") return `${loomiName} 待办`;
   if (entry.item.kind === "file") return "空间文件";
   if (entry.item.kind === "loom_note")
-    return entry.item.targetId.startsWith("doc:") ? `${veloName} 文档` : `${veloName} 事项`;
+    return entry.item.targetId.startsWith("doc:") ? `${loomiName} 文档` : `${loomiName} 事项`;
   if (entry.item.kind === "quick_inbox") return "本机记录";
   return "历史对话";
 }
@@ -151,11 +151,11 @@ function resultGroup(entry: PaletteEntry, veloName: string) {
 function ActionIcon({
   icon,
   theme,
-  veloAppearance,
+  loomiAppearance,
 }: {
   icon: PaletteActionIcon;
   theme: "light" | "dark";
-  veloAppearance?: VeloAppearanceConfig;
+  loomiAppearance?: LoomiAppearanceConfig;
 }) {
   switch (icon) {
     case "new-chat":
@@ -166,7 +166,7 @@ function ActionIcon({
     case "project":
       return <FolderOpen size={16} />;
     case "loom":
-      return <VeloNavIcon appearance={veloAppearance} size={16} />;
+      return <LoomiNavIcon appearance={loomiAppearance} size={16} />;
     case "loom-toggle":
       return <Sparkles size={16} />;
     case "loom-refresh":
@@ -188,10 +188,10 @@ function ActionIcon({
 
 function RecentIcon({
   kind,
-  veloAppearance,
+  loomiAppearance,
 }: {
   kind: RecentPaletteRecord["kind"];
-  veloAppearance?: VeloAppearanceConfig;
+  loomiAppearance?: LoomiAppearanceConfig;
 }) {
   switch (kind) {
     case "todo":
@@ -199,7 +199,7 @@ function RecentIcon({
     case "file":
       return <FileText size={16} />;
     case "loom":
-      return <VeloNavIcon appearance={veloAppearance} size={16} />;
+      return <LoomiNavIcon appearance={loomiAppearance} size={16} />;
     case "schedule":
       return <Clock size={16} />;
     case "session":
@@ -214,7 +214,7 @@ export function CommandPalette({
   projectId,
   projectRoot = null,
   projectName,
-  veloAppearance,
+  loomiAppearance,
   initialMode = "all",
   initialQuery = "",
   theme,
@@ -224,7 +224,7 @@ export function CommandPalette({
   onOpenRecentItem,
   onOpenSearchItem,
 }: CommandPaletteProps) {
-  const veloName = getVeloDisplayName(veloAppearance);
+  const loomiName = getLoomiDisplayName(loomiAppearance);
   const [mode, setMode] = useState<CommandPaletteMode>("all");
   const [query, setQuery] = useState("");
   const [caseSensitive, setCaseSensitive] = useState(false);
@@ -550,7 +550,7 @@ export function CommandPalette({
             placeholder={
               mode === "content"
                 ? `在「${projectName || "当前空间"}」代码、配置与文档正文中搜索…`
-                : `搜索对话、文件、${veloName} 事项或命令…`
+                : `搜索对话、文件、${loomiName} 事项或命令…`
             }
             value={query}
             onChange={(e) => {
@@ -654,12 +654,12 @@ export function CommandPalette({
                 const item = entry.kind === "search" ? entry.item : null;
                 const action = entry.kind === "action" ? entry.action : null;
                 const recent = entry.kind === "recent" ? entry.recent : null;
-                const group = resultGroup(entry, veloName);
+                const group = resultGroup(entry, loomiName);
                 const isContentHit = entry.kind === "search" && Boolean(entry.lineTag);
-                const showGroupHead = idx === 0 || resultGroup(entries[idx - 1], veloName) !== group;
+                const showGroupHead = idx === 0 || resultGroup(entries[idx - 1], loomiName) !== group;
                 const fileParts =
                   entry.kind === "search" && entry.fileRelPath ? splitRelativePath(entry.fileRelPath) : null;
-                const metaLabel = action?.badge ?? (item ? searchKindMeta(item, veloName) : null);
+                const metaLabel = action?.badge ?? (item ? searchKindMeta(item, loomiName) : null);
 
                 return (
                   <React.Fragment key={entry.id}>
@@ -699,9 +699,9 @@ export function CommandPalette({
                       ) : (
                         <span className="cmdk-item-icon">
                           {action ? (
-                            <ActionIcon icon={action.icon} theme={theme} veloAppearance={veloAppearance} />
+                            <ActionIcon icon={action.icon} theme={theme} loomiAppearance={loomiAppearance} />
                           ) : recent ? (
-                            <RecentIcon kind={recent.kind} veloAppearance={veloAppearance} />
+                            <RecentIcon kind={recent.kind} loomiAppearance={loomiAppearance} />
                           ) : item?.kind === "todo" ? (
                             <CheckSquare size={16} />
                           ) : item?.kind === "quick_inbox" ? (
@@ -709,7 +709,7 @@ export function CommandPalette({
                           ) : item?.kind === "file" ? (
                             <FileText size={16} />
                           ) : item?.kind === "loom_note" ? (
-                            <VeloNavIcon appearance={veloAppearance} size={16} />
+                            <LoomiNavIcon appearance={loomiAppearance} size={16} />
                           ) : (
                             <MessageSquare size={16} />
                           )}

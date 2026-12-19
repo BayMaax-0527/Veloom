@@ -1,4 +1,4 @@
-import { DEFAULT_VELO_APPEARANCE } from "@veloom/shared";
+import { DEFAULT_LOOMI_APPEARANCE } from "@veloom/shared";
 import { matterSelectionKey } from "../../../shared/src/MatterAttachment.js";
 import { isSensitiveMatter } from "../components/CoreOverview.js";
 import { libraryAttachment, matchesLibraryPin } from "../../../shared/src/LibraryAccess.js";
@@ -165,7 +165,7 @@ export const DEFAULT_PREFERENCES: AppPreferences = {
     monthlyLimitUsd: null,
     pauseBackgroundOnLimit: false,
   },
-  veloAppearance: { ...DEFAULT_VELO_APPEARANCE },
+  loomiAppearance: { ...DEFAULT_LOOMI_APPEARANCE },
 };
 
 /** Drafts retain an ID only. Revoked titles and old raw references cannot survive an overview refresh. */
@@ -363,7 +363,7 @@ export function buildInlineAiStatusMap(
 
 export function buildCommandPaletteActions(params: {
   theme: "light" | "dark";
-  veloName?: string;
+  loomiName?: string;
   onNewSession: () => void;
   onSelectTab: (tab: AppNavTab) => void;
   onOpenPluginHome: () => void;
@@ -373,7 +373,7 @@ export function buildCommandPaletteActions(params: {
 }): PaletteAction[] {
   const {
     theme,
-    veloName = "Loomi",
+    loomiName = "Loomi",
     onNewSession,
     onSelectTab,
     onOpenPluginHome,
@@ -394,9 +394,9 @@ export function buildCommandPaletteActions(params: {
     },
     {
       id: "open-loom",
-      label: `打开 ${veloName}`,
-      subtitle: `查看 ${veloName} 动态、待办事项与工作进展`,
-      keywords: `${veloName} loomi velo loom memory todo agent 智能体 脉络 待办 草稿`,
+      label: `打开 ${loomiName}`,
+      subtitle: `查看 ${loomiName} 动态、待办事项与工作进展`,
+      keywords: `${loomiName} loomi loom memory todo agent 智能体 脉络 待办 草稿`,
       icon: "loom",
       badge: "⌘2",
       onRun: () => onSelectTab("loom"),

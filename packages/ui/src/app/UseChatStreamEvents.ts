@@ -440,24 +440,24 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
     },
     [pendingElicitationQueue, submitElicitation]
   );
-  const veloElicitations = useMemo(
+  const loomiElicitations = useMemo(
     () =>
       Object.entries(pendingElicitationsBySession).flatMap(([sessionId, queue]) =>
-        sessionId.startsWith("velo:") ? queue.filter((item) => item.sessionId === sessionId) : []
+        sessionId.startsWith("loomi:") ? queue.filter((item) => item.sessionId === sessionId) : []
       ),
     [pendingElicitationsBySession]
   );
-  const veloPermissions = useMemo(
+  const loomiPermissions = useMemo(
     () =>
       Object.entries(pendingPermissionsBySession).flatMap(([sessionId, queue]) =>
-        sessionId.startsWith("velo:") ? queue.filter((item) => item.sessionId === sessionId) : []
+        sessionId.startsWith("loomi:") ? queue.filter((item) => item.sessionId === sessionId) : []
       ),
     [pendingPermissionsBySession]
   );
-  const respondToVelo = useCallback(
+  const respondToLoomi = useCallback(
     async (sessionId: string, requestId: string, decision: ElicitationDecisionPayload) => {
       if (
-        !sessionId.startsWith("velo:") ||
+        !sessionId.startsWith("loomi:") ||
         !pendingElicitationsBySession[sessionId]?.some(
           (item) => item.sessionId === sessionId && item.requestId === requestId
         )
@@ -467,10 +467,10 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
     },
     [pendingElicitationsBySession, submitElicitation]
   );
-  const respondPermissionToVelo = useCallback(
+  const respondPermissionToLoomi = useCallback(
     async (sessionId: string, requestId: string, optionId: string | null) => {
       if (
-        !sessionId.startsWith("velo:") ||
+        !sessionId.startsWith("loomi:") ||
         !pendingPermissionsBySession[sessionId]?.some(
           (item) => item.sessionId === sessionId && item.requestId === requestId
         )
@@ -501,10 +501,10 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
 
   return {
     liveTurns,
-    veloElicitations,
-    veloPermissions,
-    respondToVelo,
-    respondPermissionToVelo,
+    loomiElicitations,
+    loomiPermissions,
+    respondToLoomi,
+    respondPermissionToLoomi,
     sessionUsages,
     pendingPermissionsBySession,
     setPendingPermissionsBySession,

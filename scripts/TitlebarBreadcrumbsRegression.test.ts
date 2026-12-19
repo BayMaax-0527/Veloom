@@ -247,13 +247,16 @@ test("AppTitlebar mounts after .vl-workbench in DOM order so collapsed leading b
   assert.ok(modalsStart > titlebarStart, "AppModalsHost must remain after AppTitlebar in DOM order");
   assert.match(
     shellCss,
-    /\.vl-shell\[data-velo\] \.vl-window-chrome\s*\{[^}]*z-index:\s*var\(--vl-z-chrome\)/
+    /\.vl-shell\[data-loomi\] \.vl-window-chrome\s*\{[^}]*z-index:\s*var\(--vl-z-chrome\)/
   );
   assert.match(
     shellCss,
-    /\.vl-shell\[data-velo\]\[data-sidebar-collapsed="true"\] \.vl-window-chrome\s*\{[^}]*grid-column:\s*1 \/ -1/
+    /\.vl-shell\[data-loomi\]\[data-sidebar-collapsed="true"\] \.vl-window-chrome\s*\{[^}]*grid-column:\s*1 \/ -1/
   );
-  assert.match(shellCss, /\.vl-shell\[data-rightbar-docked="true"\]:not\(\[data-velo\]\) \.vl-window-chrome/);
+  assert.match(
+    shellCss,
+    /\.vl-shell\[data-rightbar-docked="true"\]:not\(\[data-loomi\]\) \.vl-window-chrome/
+  );
   assert.match(
     shellCss,
     /\.vl-shell\[data-sidebar-collapsed="true"\] \.vl-window-leading\s*\{[^}]*-webkit-app-region:\s*no-drag/

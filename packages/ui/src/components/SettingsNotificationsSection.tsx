@@ -6,13 +6,13 @@ import { TimePickerPopover } from "./TimePickerPopover.js";
 interface SettingsNotificationsSectionProps {
   preferences: AppPreferences;
   onUpdatePreferences: (patch: AppPreferencesPatch) => Promise<AppPreferences | void>;
-  onOpenVelo?: () => void;
+  onOpenLoomi?: () => void;
 }
 
 export function SettingsNotificationsSection({
   preferences,
   onUpdatePreferences,
-  onOpenVelo,
+  onOpenLoomi,
 }: SettingsNotificationsSectionProps) {
   return (
     <div className="vl-settings-stack">
@@ -135,13 +135,13 @@ export function SettingsNotificationsSection({
             </div>
           </div>
 
-          {onOpenVelo && (
+          {onOpenLoomi && (
             <div className="vl-settings-row">
               <div>
                 <div className="vl-setting-label">Loomi 提醒节拍与桌面提醒</div>
                 <p>及时提醒、每日汇总时间与 Loomi 桌面提醒已在「Loomi」页面集中管理</p>
               </div>
-              <button type="button" className="vl-modal-text-btn" onClick={onOpenVelo}>
+              <button type="button" className="vl-modal-text-btn" onClick={onOpenLoomi}>
                 <span>前往 Loomi 设置</span>
                 <ArrowUpRight size={12} />
               </button>
