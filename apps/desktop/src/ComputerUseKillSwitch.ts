@@ -38,13 +38,16 @@ function buildTopBarHtml(): string {
 *{box-sizing:border-box;margin:0;padding:0;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","Segoe UI",sans-serif}
 html,body{background:transparent;overflow:hidden;user-select:none}
 .wrap{display:flex;flex-direction:column;align-items:center;gap:6px;padding:4px 8px}
-.bar{height:36px;padding:0 7px 0 11px;border-radius:999px;background:rgba(22,24,29,.92);color:#f5f7fa;border:1px solid rgba(255,255,255,.16);box-shadow:0 10px 28px rgba(0,0,0,.34),0 0 0 1px rgba(59,113,235,.22);display:inline-flex;align-items:center;gap:8px;font-size:12px;max-width:640px;white-space:nowrap}
-.bar.pending{border-color:rgba(245,158,11,.5);box-shadow:0 10px 28px rgba(0,0,0,.34),0 0 0 1px rgba(245,158,11,.42)}
-.bar.stopped{border-color:rgba(242,90,90,.5)}
-.dot{width:7px;height:7px;border-radius:50%;background:#3b71eb;flex:none;box-shadow:0 0 0 3px rgba(59,113,235,.28)}
-.dot.pending{background:#f59e0b;box-shadow:0 0 0 3px rgba(245,158,11,.28)}
-.dot.stopped{background:#f25a5a;box-shadow:none}
-.dot.done{background:#22c55e;box-shadow:none}
+.bar{height:36px;padding:0 7px 0 11px;border-radius:999px;background:rgba(22,24,29,.90);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);color:#f5f7fa;border:1px solid rgba(255,255,255,.16);box-shadow:0 12px 32px rgba(0,0,0,.34),0 0 0 1px rgba(59,113,235,.22);display:inline-flex;align-items:center;gap:8px;font-size:12px;max-width:640px;white-space:nowrap}
+.bar.pending{border-color:rgba(245,158,11,.48);box-shadow:0 12px 32px rgba(0,0,0,.34),0 0 0 1px rgba(245,158,11,.45)}
+.bar.stopped{border-color:rgba(242,90,90,.48);box-shadow:0 12px 32px rgba(0,0,0,.34),0 0 0 1px rgba(242,90,90,.36)}
+.dot{width:6px;height:6px;border-radius:50%;background:#3b71eb;flex:none;position:relative}
+.dot.running::after{content:"";position:absolute;inset:-3px;border-radius:50%;border:1.5px solid #3b71eb;opacity:.55;animation:dotPulse 1.4s ease-out infinite}
+.dot.pending{background:#f59e0b}
+.dot.pending::after{content:"";position:absolute;inset:-3px;border-radius:50%;border:1.5px solid #f59e0b;opacity:.6;animation:dotPulse 1.4s ease-out infinite}
+.dot.stopped{background:#f25a5a}
+.dot.done{background:#22c55e}
+@keyframes dotPulse{0%{transform:scale(.8);opacity:.7}100%{transform:scale(2);opacity:0}}
 .btn-soft{border:1px solid rgba(255,255,255,.15);background:rgba(255,255,255,.08);color:#f5f7fa;font:inherit;font-size:11px;font-weight:500;height:24px;padding:0 9px;border-radius:999px;cursor:pointer;display:inline-flex;align-items:center;gap:5px}
 .btn-soft:hover{background:rgba(255,255,255,.16)}
 .btn-soft.pending{background:rgba(245,158,11,.18);border-color:rgba(245,158,11,.45);color:#ffd08a}
@@ -56,7 +59,7 @@ html,body{background:transparent;overflow:hidden;user-select:none}
 .stop:hover{background:#b91c1c}
 .sq{width:6px;height:6px;border-radius:1.5px;background:#fff;display:inline-block}
 .stop kbd{font-family:ui-monospace,Menlo,monospace;font-size:10px;opacity:.85;font-weight:500}
-.pop{display:none;width:280px;padding:9px;border-radius:14px;background:rgba(24,26,32,.96);border:1px solid rgba(255,255,255,.15);box-shadow:0 14px 32px rgba(0,0,0,.44);color:#f5f7fa;flex-direction:column;gap:5px}
+.pop{display:none;width:280px;padding:10px;border-radius:14px;background:rgba(26,28,34,.96);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);border:1px solid rgba(255,255,255,.15);box-shadow:0 16px 36px rgba(0,0,0,.42);color:#f5f7fa;flex-direction:column;gap:6px}
 .pop.open{display:flex}
 .pop-head{display:flex;justify-content:space-between;font-size:11px;color:rgba(255,255,255,.62);padding:0 4px 4px;border-bottom:1px solid rgba(255,255,255,.1)}
 .g-row{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:5px 6px;border-radius:8px;background:rgba(255,255,255,.06);font-size:12px}
@@ -67,14 +70,15 @@ html,body{background:transparent;overflow:hidden;user-select:none}
 <div class="wrap">
   <div class="bar" id="bar">
     <button class="btn-soft" id="backBtn" type="button" style="display:none" onclick="document.title='VELOOM_CUA_FOCUS_'+Date.now()">← 返回 Veloom</button>
-    <span class="dot" id="dot"></span>
+    <span class="dot running" id="dot"></span>
     <button class="btn-soft" id="authBtn" type="button" onclick="togglePop()">
+      <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 1.8l5 2v4.1c0 3.3-2.1 5.6-5 6.5-2.9-.9-5-3.2-5-6.5V3.8l5-2z"/><path d="M5.8 8.2l1.5 1.5 3-3.2"/></svg>
       <span id="authTxt">桌面操控中</span><span style="opacity:.65;font-size:10px">▾</span>
     </button>
     <span class="sep"></span>
     <span class="txt" id="actTxt">正在操控桌面</span>
     <button class="btn-go" id="goBtn" type="button" style="display:none" onclick="document.title='VELOOM_CUA_FOCUS_'+Date.now()">去审批</button>
-    <button class="stop" type="button" onclick="document.title='VELOOM_CUA_KILL_'+Date.now()"><span class="sq"></span><span>停止</span><kbd>${shortcutText}</kbd></button>
+    <button class="stop" type="button" onclick="document.title='VELOOM_CUA_KILL_'+Date.now()"><span class="sq"></span><span>紧急停止</span><kbd>${shortcutText}</kbd></button>
   </div>
   <div class="pop" id="pop">
     <div class="pop-head"><span>本会话运行授权（点击可撤销）</span><span id="cntTxt">0</span></div>
@@ -101,7 +105,7 @@ window.__veloomCuaBarUpdate = function(s){
 
   const isPending = Boolean(s.pendingAuth) || s.phase === "pending_auth";
   bar.className = "bar" + (isPending ? " pending" : s.phase === "stopped" ? " stopped" : "");
-  dot.className = "dot" + (isPending ? " pending" : s.phase === "stopped" ? " stopped" : s.phase === "done" ? " done" : "");
+  dot.className = "dot" + (isPending ? " pending" : s.phase === "stopped" ? " stopped" : s.phase === "done" ? " done" : " running");
   backBtn.style.display = s.foregroundActive ? "" : "none";
   goBtn.style.display = isPending ? "" : "none";
 
@@ -184,6 +188,10 @@ export class ComputerUseKillSwitch {
   setInAppOverlayVisible(visible: boolean): void {
     this.inAppOverlayVisible = visible;
     this.reconcileOverlayVisibility();
+  }
+
+  isInAppOverlayVisible(): boolean {
+    return this.inAppOverlayVisible;
   }
 
   updateBarState(next: Partial<KillSwitchBarState>): void {
@@ -281,15 +289,9 @@ export class ComputerUseKillSwitch {
   }
 
   private shouldShowTopBar(): boolean {
-    const hasWork =
-      this.active.size > 0 || Boolean(this.barState.pendingAuth) || this.barState.foregroundActive;
-    if (!hasWork) return false;
-    // Show top system bar whenever: a target app is in foreground, approval is pending,
-    // Veloom main window is unfocused, or the in-app PiP overlay is hidden/minimized.
-    if (this.barState.foregroundActive || this.barState.pendingAuth) return true;
-    const mainFocused = this.callbacks.isMainWindowFocused?.() ?? false;
-    if (!mainFocused) return true;
-    return !this.inAppOverlayVisible;
+    // Keep the top run-authorization & emergency-stop bar visible throughout active CUA execution,
+    // pending approvals, and foreground highlight mode, then hide cleanly once finished.
+    return this.active.size > 0 || Boolean(this.barState.pendingAuth) || this.barState.foregroundActive;
   }
 
   private reconcileOverlayVisibility(): void {
@@ -411,7 +413,9 @@ export class ComputerUseKillSwitch {
   private positionOverlay(screen: typeof import("electron").screen): void {
     if (!this.overlay || this.overlay.isDestroyed()) return;
     const { workArea } = screen.getPrimaryDisplay();
-    const height = this.popoverOpen ? TOP_BAR_HEIGHT_EXPANDED : TOP_BAR_HEIGHT_COLLAPSED;
+    const grantRows = Math.max(1, this.barState.sessionGrants.length);
+    const expandedHeight = Math.min(280, Math.max(TOP_BAR_HEIGHT_EXPANDED, 108 + grantRows * 46));
+    const height = this.popoverOpen ? expandedHeight : TOP_BAR_HEIGHT_COLLAPSED;
     const x = Math.round(workArea.x + Math.max(0, (workArea.width - TOP_BAR_WIDTH) / 2));
     const y = Math.round(workArea.y + 8);
     this.overlay.setBounds({ x, y, width: TOP_BAR_WIDTH, height }, false);

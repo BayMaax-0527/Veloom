@@ -121,6 +121,7 @@ export interface ComputerUsePendingAuthSummary {
 export type ComputerUseMonitorPhase = "idle" | "running" | "pending_auth" | "done" | "stopped";
 
 export interface ComputerUseMonitorSnapshot {
+  runId?: number;
   sessionId: string | null;
   phase: ComputerUseMonitorPhase;
   activeWindowId: string | null;
@@ -137,6 +138,7 @@ export interface ComputerUseMonitorSnapshot {
 }
 
 export const EMPTY_COMPUTER_USE_MONITOR_SNAPSHOT: ComputerUseMonitorSnapshot = {
+  runId: 0,
   sessionId: null,
   phase: "idle",
   activeWindowId: null,

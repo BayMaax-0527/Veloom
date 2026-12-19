@@ -22,6 +22,9 @@
 
   .pipRunning {
     border-color: var(--vl-accent-border);
+    box-shadow:
+      var(--vl-float-card-shadow),
+      0 0 0 1px var(--vl-accent-soft);
   }
 
   .pipPending {
@@ -106,6 +109,16 @@
 
   .dotPending {
     background: var(--vl-warn);
+  }
+
+  .dotPending::after {
+    content: "";
+    position: absolute;
+    inset: -3px;
+    border-radius: var(--vl-radius-pill);
+    border: 1.5px solid var(--vl-warn);
+    opacity: 0.6;
+    animation: cuaDotPulse 1.4s ease-out infinite;
   }
 
   .dotDone {
@@ -242,8 +255,9 @@
     align-items: center;
     justify-content: center;
     gap: var(--vl-space-1-5);
-    background: var(--vl-subtle);
-    color: var(--vl-muted);
+    background: var(--vl-media-stage-bg);
+    color: var(--vl-tooltip-fg);
+    opacity: 0.78;
     font-size: var(--vl-text-xs);
     padding: var(--vl-space-3);
     text-align: center;
@@ -270,14 +284,42 @@
     height: 20px;
     transform: translate(-3px, -2px);
     transition:
-      left 280ms cubic-bezier(0.22, 1, 0.36, 1),
-      top 280ms cubic-bezier(0.22, 1, 0.36, 1),
+      left 320ms cubic-bezier(0.22, 1, 0.36, 1),
+      top 320ms cubic-bezier(0.22, 1, 0.36, 1),
       opacity var(--vl-duration-normal) var(--vl-ease);
     color: var(--vl-accent);
+    filter: drop-shadow(0 3px 6px var(--vl-border-l3));
   }
 
-  .pointerClick {
-    transform: translate(-3px, -2px) scale(0.84);
+  .pointer svg {
+    transition: transform var(--vl-duration-fast) var(--vl-ease);
+  }
+
+  .pointerClick svg {
+    transform: scale(0.82);
+  }
+
+  .pointerHalo {
+    position: absolute;
+    left: -6px;
+    top: -6px;
+    width: 16px;
+    height: 16px;
+    border-radius: var(--vl-radius-pill);
+    background: radial-gradient(circle, var(--vl-accent-border) 0%, transparent 72%);
+    animation: cuaPointerGlow 1.6s ease-in-out infinite;
+  }
+
+  @keyframes cuaPointerGlow {
+    0%,
+    100% {
+      transform: scale(0.9);
+      opacity: 0.65;
+    }
+    50% {
+      transform: scale(1.45);
+      opacity: 1;
+    }
   }
 
   .rippleWrap {
@@ -386,6 +428,23 @@
     font-weight: var(--vl-weight-medium);
   }
 
+  .stepIcon {
+    width: 16px;
+    height: 16px;
+    border-radius: var(--vl-radius-xs);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background: var(--vl-subtle);
+    color: var(--vl-ink-2);
+    flex: none;
+  }
+
+  .stepIconActive {
+    background: var(--vl-accent);
+    color: var(--vl-on-vivid);
+  }
+
   .stepApp {
     font-size: var(--vl-text-2xs);
     padding: 0 var(--vl-space-1-5);
@@ -401,6 +460,14 @@
     white-space: nowrap;
     min-width: 0;
     flex: 1;
+  }
+
+  .stepTime {
+    margin-left: auto;
+    font-family: var(--mono);
+    font-size: var(--vl-text-2xs);
+    color: var(--vl-caption);
+    flex: none;
   }
 
   .foot {
@@ -502,16 +569,35 @@
     background: currentColor;
   }
 
-  .miniPill {
+  .miniPillWrap {
     position: fixed;
     right: 20px;
     bottom: 76px;
     height: var(--vl-control-lg);
-    padding: 0 var(--vl-space-3);
+    padding: 0 var(--vl-space-1-5) 0 var(--vl-space-3);
     border-radius: var(--vl-radius-pill);
     background: var(--vl-surface);
     border: var(--vl-border-width) solid var(--vl-border-l2);
     box-shadow: var(--vl-capsule-shadow);
+    display: inline-flex;
+    align-items: center;
+    gap: var(--vl-space-1);
+    z-index: var(--vl-z-popover);
+    transition:
+      border-color var(--vl-duration-fast) var(--vl-ease),
+      box-shadow var(--vl-duration-fast) var(--vl-ease);
+  }
+
+  .miniPillWrap:hover {
+    border-color: var(--vl-accent-border);
+    box-shadow: var(--vl-capsule-shadow-hover);
+  }
+
+  .miniPillMain {
+    border: 0;
+    background: transparent;
+    padding: 0 var(--vl-space-1) 0 0;
+    height: 100%;
     display: inline-flex;
     align-items: center;
     gap: var(--vl-space-2);
@@ -520,15 +606,27 @@
     font-weight: var(--vl-weight-medium);
     color: var(--vl-ink);
     cursor: pointer;
-    z-index: var(--vl-z-popover);
-    transition:
-      border-color var(--vl-duration-fast) var(--vl-ease),
-      box-shadow var(--vl-duration-fast) var(--vl-ease);
   }
 
-  .miniPill:hover {
-    border-color: var(--vl-accent-border);
-    box-shadow: var(--vl-capsule-shadow-hover);
+  .miniCloseBtn {
+    width: var(--vl-control-xs);
+    height: var(--vl-control-xs);
+    border: 0;
+    border-radius: var(--vl-radius-pill);
+    background: transparent;
+    color: var(--vl-muted);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    transition:
+      background-color var(--vl-duration-fast) var(--vl-ease),
+      color var(--vl-duration-fast) var(--vl-ease);
+  }
+
+  .miniCloseBtn:hover {
+    background: var(--vl-hover);
+    color: var(--vl-ink);
   }
 
   .miniExpand {
@@ -538,6 +636,8 @@
 
   @media (prefers-reduced-motion: reduce) {
     .dotRunning::after,
+    .dotPending::after,
+    .pointerHalo,
     .rippleRing,
     .rippleRingOuter {
       animation: none;

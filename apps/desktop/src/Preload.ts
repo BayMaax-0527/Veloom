@@ -584,6 +584,7 @@ const api: VeloomApi = {
     bringWindowToFront: (input) => invokeContract("veloom:cua:bringWindowToFront", input),
     revokeSessionGrant: (appKey) => invokeContract("veloom:cua:revokeSessionGrant", appKey),
     setOverlayVisible: (visible) => invokeContract("veloom:cua:setOverlayVisible", visible),
+    dismissMonitor: () => invokeContract("veloom:cua:dismissMonitor"),
     onMonitorSnapshot: (listener) => subscribePushEvent("veloom:cua:monitor", listener),
   },
   diagnostics: {

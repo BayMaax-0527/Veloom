@@ -473,6 +473,7 @@ export function createMockVeloomClient(overrides: VeloomClientOverrides = {}): V
         }),
         emergencyStop: async () => ({ ok: true, abortedCount: 0 }),
         getMonitorSnapshot: async () => ({
+          runId: 0,
           sessionId: null,
           phase: "idle",
           activeWindowId: null,
@@ -490,6 +491,7 @@ export function createMockVeloomClient(overrides: VeloomClientOverrides = {}): V
         bringWindowToFront: async () => ({ ok: true }),
         revokeSessionGrant: async () => ({ ok: true }),
         setOverlayVisible: async () => ({ ok: true }),
+        dismissMonitor: async () => ({ ok: true }),
         onMonitorSnapshot: () => () => {},
       },
       overrides.computerUse

@@ -24,6 +24,10 @@
   .cardWide {
     width: min(580px, 100%);
   }
+  .cardHighRisk,
+  .cardHighRisk:hover {
+    border-color: var(--vl-warn-border);
+  }
   .cardDone {
     background: var(--vl-loomi-card-inset);
   }

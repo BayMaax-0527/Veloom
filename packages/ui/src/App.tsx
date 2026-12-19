@@ -474,7 +474,10 @@ export function App() {
         </ErrorBoundary>
 
         <ErrorBoundary variant="inline" resetKey="cua-live-overlay" title="桌面监控浮窗异常">
-          <ComputerUseLiveOverlay snapshot={app.cuaMonitor} />
+          <ComputerUseLiveOverlay
+            snapshot={app.cuaMonitor}
+            rightOffset={nav.rightbarDocked || nav.quickDocked ? nav.columns.right + 28 : 20}
+          />
         </ErrorBoundary>
         <ErrorBoundary variant="inline" resetKey="modals-host" title="弹层视图异常">
           <AppModalsHost app={app} />

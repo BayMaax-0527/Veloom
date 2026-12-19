@@ -473,7 +473,9 @@ export function AppChatTimeline(props: AppChatTimelineProps) {
               const matchesSession =
                 Boolean(cuaMonitor) &&
                 cuaMonitor!.steps.length > 0 &&
-                (cuaMonitor!.phase === "running" || cuaMonitor!.phase === "pending_auth") &&
+                (cuaMonitor!.phase === "running" ||
+                  cuaMonitor!.phase === "pending_auth" ||
+                  cuaMonitor!.phase === "done") &&
                 (!cuaMonitor!.sessionId || !activeSession?.id || cuaMonitor!.sessionId === activeSession.id);
               const liveBlocks: TimelineBlock[] = matchesSession
                 ? [

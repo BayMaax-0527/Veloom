@@ -28,6 +28,9 @@ const MAX_WINDOWS = 6;
 const MAX_STEPS = 24;
 const PREVIEW_MAX_LONG_EDGE = 960;
 const POLL_INTERVAL_MS = 650;
+const AUTO_CLEAR_DONE_MS = 16_000;
+const AUTO_CLEAR_STOPPED_MS = 7_000;
+const FOREGROUND_DONE_HIDE_MS = 2_500;
 
 export interface ObserverSubmitPayload {
   opId?: string;
@@ -204,6 +207,7 @@ async function compressBase64FrameToJpegDataUrl(
 }
 
 export class ComputerUseMonitorHub {
+  private runId = 0;
   private sessionId: string | null = null;
   private phase: ComputerUseMonitorPhase = "idle";
   private activeWindowId: string | null = null;
@@ -222,6 +226,8 @@ export class ComputerUseMonitorHub {
   private cachedHelperAppPath: string | null = null;
   private pollTimer: ReturnType<typeof setInterval> | null = null;
   private postActionTimer: ReturnType<typeof setTimeout> | null = null;
+  private autoClearTimer: ReturnType<typeof setTimeout> | null = null;
+  private foregroundDoneTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly desktopOverlay = new ComputerUseDesktopOverlay();
   private mainFocusListenersBound = false;
 
@@ -243,9 +249,10 @@ export class ComputerUseMonitorHub {
 
   getSnapshot(): ComputerUseMonitorSnapshot {
     if (this.phase === "idle" && this.windows.size === 0 && this.steps.length === 0 && !this.pendingAuth) {
-      return { ...EMPTY_COMPUTER_USE_MONITOR_SNAPSHOT };
+      return { ...EMPTY_COMPUTER_USE_MONITOR_SNAPSHOT, runId: this.runId };
     }
     return {
+      runId: this.runId,
       sessionId: this.sessionId,
       phase: this.phase,
       activeWindowId: this.activeWindowId,
@@ -266,13 +273,23 @@ export class ComputerUseMonitorHub {
     this.killSwitch.setInAppOverlayVisible(visible);
   }
 
+  dismissMonitor(): void {
+    this.killSwitch.setInAppOverlayVisible(false);
+    if (this.activeRunCount > 0 || this.pendingAuth) return;
+    this.clearToIdle();
+  }
+
   onRunActivity(sessionId: string, state: "start" | "end", label?: string): void {
     this.bindMainWindowFocusSync();
     if (state === "start") {
-      if (this.sessionId && this.sessionId !== sessionId && this.activeRunCount === 0) {
+      this.cancelAutoClearTimers();
+      const startingFresh = this.phase === "idle" || this.phase === "stopped";
+      if (startingFresh || (this.sessionId && this.sessionId !== sessionId && this.activeRunCount === 0)) {
         this.resetSessionState(sessionId);
+        this.runId += 1;
       } else {
         this.sessionId = sessionId;
+        if (this.phase === "done") this.runId += 1;
       }
       this.activeRunCount += 1;
       if (!this.pendingAuth) this.phase = "running";
@@ -286,14 +303,22 @@ export class ComputerUseMonitorHub {
         this.stopPolling();
         if (this.foregroundWindowId) {
           this.syncDesktopOverlay();
+          this.scheduleForegroundDoneHide();
         }
+        this.scheduleAutoClear(AUTO_CLEAR_DONE_MS);
       }
     }
     this.broadcast();
   }
 
   onPendingAuth(sessionId: string, pending: ComputerUsePendingAuthSummary): void {
-    this.sessionId = sessionId;
+    this.cancelAutoClearTimers();
+    if (this.phase === "idle" || this.phase === "stopped") {
+      this.resetSessionState(sessionId);
+      this.runId += 1;
+    } else {
+      this.sessionId = sessionId;
+    }
     this.pendingAuth = pending;
     this.phase = "pending_auth";
     this.activeAppName = pending.appName;
@@ -339,6 +364,7 @@ export class ComputerUseMonitorHub {
     }
     if (this.phase === "pending_auth") {
       this.phase = this.activeRunCount > 0 ? "running" : granted ? "done" : "idle";
+      if (this.phase === "done") this.scheduleAutoClear(AUTO_CLEAR_DONE_MS);
     }
     if (sessionId) this.sessionId = sessionId;
     this.broadcast();
@@ -352,8 +378,14 @@ export class ComputerUseMonitorHub {
   }
 
   onObserverSubmit(sessionId: string, payload: ObserverSubmitPayload): void {
-    if (this.sessionId && this.sessionId !== sessionId && this.activeRunCount === 0) {
+    this.cancelAutoClearTimers();
+    if (
+      this.phase === "idle" ||
+      this.phase === "stopped" ||
+      (this.sessionId && this.sessionId !== sessionId && this.activeRunCount === 0)
+    ) {
       this.resetSessionState(sessionId);
+      this.runId += 1;
     } else {
       this.sessionId = sessionId;
     }
@@ -415,6 +447,7 @@ export class ComputerUseMonitorHub {
     }
     if (method === "activate" && settledWindowId) {
       this.foregroundWindowId = settledWindowId;
+      this.schedulePostActionCapture(60);
     }
     if (sessionId) this.sessionId = sessionId;
     this.broadcast();
@@ -565,6 +598,7 @@ export class ComputerUseMonitorHub {
     } else {
       this.desktopOverlay.hideSoon(0);
     }
+    this.scheduleAutoClear(AUTO_CLEAR_STOPPED_MS);
     this.broadcast();
   }
 
@@ -609,8 +643,58 @@ export class ComputerUseMonitorHub {
   }
 
   dispose(): void {
+    this.cancelAutoClearTimers();
     this.stopPolling();
     this.desktopOverlay.dispose();
+  }
+
+  private cancelAutoClearTimers(): void {
+    if (this.autoClearTimer) {
+      clearTimeout(this.autoClearTimer);
+      this.autoClearTimer = null;
+    }
+    if (this.foregroundDoneTimer) {
+      clearTimeout(this.foregroundDoneTimer);
+      this.foregroundDoneTimer = null;
+    }
+  }
+
+  private scheduleForegroundDoneHide(): void {
+    if (this.foregroundDoneTimer) clearTimeout(this.foregroundDoneTimer);
+    this.foregroundDoneTimer = setTimeout(() => {
+      this.foregroundDoneTimer = null;
+      if (this.activeRunCount > 0 || this.pendingAuth) return;
+      this.foregroundWindowId = null;
+      this.desktopOverlay.hideSoon(0);
+      this.broadcast();
+    }, FOREGROUND_DONE_HIDE_MS);
+    this.foregroundDoneTimer.unref?.();
+  }
+
+  private scheduleAutoClear(delayMs: number): void {
+    if (this.autoClearTimer) clearTimeout(this.autoClearTimer);
+    this.autoClearTimer = setTimeout(() => {
+      this.autoClearTimer = null;
+      if (this.activeRunCount > 0 || this.pendingAuth) return;
+      this.clearToIdle();
+    }, delayMs);
+    this.autoClearTimer.unref?.();
+  }
+
+  private clearToIdle(): void {
+    this.cancelAutoClearTimers();
+    this.stopPolling();
+    this.phase = "idle";
+    this.windows.clear();
+    this.steps = [];
+    this.pointerCue = null;
+    this.keyCue = null;
+    this.activeWindowId = null;
+    this.activeAppName = null;
+    this.activeLabel = "";
+    this.foregroundWindowId = null;
+    this.desktopOverlay.hideSoon(0);
+    this.broadcast();
   }
 
   private resetSessionState(nextSessionId: string): void {

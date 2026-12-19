@@ -72,6 +72,15 @@
     color: var(--vl-warning-ink);
   }
 
+  .subMeta {
+    font-size: var(--vl-text-2xs);
+    font-family: var(--mono);
+    color: var(--vl-muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
   .summary {
     font-size: var(--vl-text-xs);
     line-height: var(--vl-leading-snug);

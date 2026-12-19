@@ -844,6 +844,7 @@ export const DEFAULT_IPC_ARGS_SCHEMAS: Readonly<Record<string, z.ZodType>> = {
   ]),
   "veloom:cua:revokeSessionGrant": z.tuple([z.string().trim().min(1).max(256)]),
   "veloom:cua:setOverlayVisible": z.tuple([z.boolean()]),
+  "veloom:cua:dismissMonitor": emptyTuple,
   "veloom:quickInbox:pickFiles": emptyTuple,
   "veloom:sessions:exportDocx": z.tuple([
     z.looseObject({
