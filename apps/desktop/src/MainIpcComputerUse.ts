@@ -2,6 +2,7 @@ import { shell } from "electron";
 import { z } from "zod";
 import type { ComputerUseStatusSnapshot } from "@veloom/shared/ComputerUseTypes.js";
 import { ensureComputerUseApprovalBridge, getComputerUseKillSwitch } from "./ComputerUseApprovalBridge.js";
+import { launchDshNativeMacPermissionGuide } from "./ComputerUseNativeMacHelper.js";
 import {
   DSH_NPM_PACKAGE,
   getComputerUseStatus,
@@ -43,11 +44,19 @@ export function registerComputerUseIpc(rt: MainRuntime): void {
     "veloom:cua:openPermissionSettings",
     async (_e, kind: "accessibility" | "screen"): Promise<{ ok: boolean }> => {
       if (process.platform === "darwin") {
+        const status = await getComputerUseStatus(rt);
+        if (status.helperAppPath) {
+          const guided = await launchDshNativeMacPermissionGuide(status.helperAppPath, kind);
+          if (guided.ok) return { ok: true };
+        }
         const url =
           kind === "screen"
             ? "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"
             : "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility";
         await shell.openExternal(url).catch(() => {});
+        if (status.helperAppPath) {
+          shell.showItemInFolder(status.helperAppPath);
+        }
         return { ok: true };
       }
       if (process.platform === "win32") {

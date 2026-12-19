@@ -273,9 +273,13 @@ export function ComputerUsePanel({ mode, onNotice }: ComputerUsePanelProps) {
           <div className={styles.cardHead}>
             <div className={styles.titleRow}>
               <ShieldAlert size={15} />
-              <strong>macOS 系统权限三步引导</strong>
+              <strong>macOS 系统权限引导（DSH Computer Use.app）</strong>
             </div>
             <span className={styles.mutedHint}>返回窗口后自动复检</span>
+          </div>
+          <div className={styles.mutedHint}>
+            点击「引导授权」将自动打开系统设置并呼出原生拖拽引导条，直接把 DSH Computer Use
+            拖入列表开启开关即可。
           </div>
           <div className={styles.lightGrid}>
             <div className={styles.lightItem}>
@@ -286,10 +290,11 @@ export function ComputerUsePanel({ mode, onNotice }: ComputerUsePanelProps) {
               </div>
               <button
                 type="button"
-                className={styles.ghostBtn}
+                className={status?.accessibility === "granted" ? styles.ghostBtn : styles.primaryBtn}
+                disabled={busy || !status?.helperAppPath}
                 onClick={() => void client.computerUse.openPermissionSettings("accessibility")}
               >
-                打开设置
+                {status?.accessibility === "granted" ? "打开设置" : "引导授权"}
               </button>
             </div>
             <div className={styles.lightItem}>
@@ -300,10 +305,11 @@ export function ComputerUsePanel({ mode, onNotice }: ComputerUsePanelProps) {
               </div>
               <button
                 type="button"
-                className={styles.ghostBtn}
+                className={status?.screenRecording === "granted" ? styles.ghostBtn : styles.primaryBtn}
+                disabled={busy || !status?.helperAppPath}
                 onClick={() => void client.computerUse.openPermissionSettings("screen")}
               >
-                打开设置
+                {status?.screenRecording === "granted" ? "打开设置" : "引导授权"}
               </button>
             </div>
           </div>
@@ -315,7 +321,7 @@ export function ComputerUsePanel({ mode, onNotice }: ComputerUsePanelProps) {
               onClick={() => void client.computerUse.revealHelper()}
             >
               <FolderSearch size={13} />
-              <span>在访达中定位原生 Helper</span>
+              <span>在访达中定位 DSH Computer Use.app</span>
             </button>
           </div>
         </div>

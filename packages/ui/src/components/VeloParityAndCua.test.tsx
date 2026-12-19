@@ -269,6 +269,8 @@ describe("Loomi Phase 1 互通与 Phase 2 Computer Use UI", () => {
     await screen.findByText(/已就绪 · v0\.3\.0-rc\.3/);
     expect(screen.getByText("已授权")).toBeTruthy();
     expect(screen.getByText("未授权")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "引导授权" }));
+    await waitFor(() => expect(openPermissionSettings).toHaveBeenCalledExactlyOnceWith("screen"));
 
     fireEvent.click(screen.getByRole("radio", { name: /仅 Direct API 模式启用/ }));
     await waitFor(() => expect(setRoutePolicy).toHaveBeenCalledExactlyOnceWith("direct_only"));

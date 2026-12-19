@@ -14,6 +14,7 @@ import {
 } from "@veloom/shared/ComputerUseTypes.js";
 import type { McpLazyToolDef, McpServerConfig } from "@veloom/shared/Types.js";
 import { writeStateJson } from "@veloom/shared/StateFiles.js";
+import { probeDshNativeMacPermissions } from "./ComputerUseNativeMacHelper.js";
 import type { MainRuntime } from "./MainRuntime.js";
 
 const execFileAsync = promisify(execFile);
@@ -459,37 +460,17 @@ export function setComputerUseBackendAdapterForTest(adapter: ComputerUseBackendA
   activeBackendAdapter = adapter;
 }
 
-export async function probeMacOsComputerUsePermissions(): Promise<{
+export async function probeMacOsComputerUsePermissions(helperAppPath?: string | null): Promise<{
   accessibility: ComputerUsePermissionLight;
   screenRecording: ComputerUsePermissionLight;
+  launchAppPath: string | null;
 }> {
   if (process.platform !== "darwin") {
-    return { accessibility: "unsupported", screenRecording: "unsupported" };
+    return { accessibility: "unsupported", screenRecording: "unsupported", launchAppPath: null };
   }
-  try {
-    const electronMod = (await import("electron")) as {
-      systemPreferences?: {
-        isTrustedAccessibilityClient?: (prompt: boolean) => boolean;
-        getMediaAccessStatus?: (mediaType: "screen" | "microphone" | "camera") => string;
-      };
-    };
-    const sp = electronMod.systemPreferences;
-    const acc = sp?.isTrustedAccessibilityClient
-      ? sp.isTrustedAccessibilityClient(false)
-        ? "granted"
-        : "denied"
-      : "unknown";
-    const screenRaw = sp?.getMediaAccessStatus?.("screen");
-    const screen: ComputerUsePermissionLight =
-      screenRaw === "granted"
-        ? "granted"
-        : screenRaw === "denied" || screenRaw === "restricted" || screenRaw === "not-determined"
-          ? "denied"
-          : "unknown";
-    return { accessibility: acc, screenRecording: screen };
-  } catch {
-    return { accessibility: "unknown", screenRecording: "unknown" };
-  }
+  const nativeProbe = await probeDshNativeMacPermissions(helperAppPath ?? null);
+  if (nativeProbe) return nativeProbe;
+  return { accessibility: "unknown", screenRecording: "unknown", launchAppPath: null };
 }
 
 export async function getComputerUseStatus(
@@ -501,11 +482,11 @@ export async function getComputerUseStatus(
   const customPath =
     typeof plugin?.settings?.cliCommand === "string" ? plugin.settings.cliCommand : undefined;
   const adapter = getComputerUseBackendAdapter();
-  const [detected, perms, policy] = await Promise.all([
+  const [detected, policy] = await Promise.all([
     adapter.detect(customPath, rt.dataDir),
-    probeMacOsComputerUsePermissions(),
     readComputerUsePolicy(rt.dataDir),
   ]);
+  const perms = await probeMacOsComputerUsePermissions(detected.helperAppPath);
   return {
     pluginId: COMPUTER_USE_PLUGIN_ID,
     installed: Boolean(plugin),
@@ -516,7 +497,7 @@ export async function getComputerUseStatus(
     cliPath: detected.cliPath,
     cliVersion: detected.cliVersion,
     versionOk: detected.versionOk,
-    helperAppPath: detected.helperAppPath,
+    helperAppPath: perms.launchAppPath ?? detected.helperAppPath,
     dataDirRoot: getComputerUseRuntimeRoot(rt.dataDir),
     platform: process.platform,
     accessibility: perms.accessibility,

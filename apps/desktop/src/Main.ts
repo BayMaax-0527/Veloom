@@ -455,7 +455,10 @@ async function shutDown(): Promise<void> {
       "关闭会话 MCP 连接池"
     );
     const closeCuaBridge = settle(
-      import("./ComputerUseApprovalBridge.js").then((m) => m.closeComputerUseApprovalBridge(rt)),
+      Promise.all([
+        import("./ComputerUseApprovalBridge.js").then((m) => m.closeComputerUseApprovalBridge(rt)),
+        import("./ComputerUseNativeMacHelper.js").then((m) => m.closeDshNativeMacPermissionGuide()),
+      ]),
       "关闭桌面操控审批桥"
     );
     const disposeAuth = settle(rt.cliAgentAuth.disposeAll(), "清理 CLI 认证子进程");
