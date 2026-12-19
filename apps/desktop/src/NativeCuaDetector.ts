@@ -278,6 +278,7 @@ export async function resolveAcpExtraMcpServersWithCua(params: {
   officialToolKeys: ReadonlySet<string>;
   extraMcpServers: ReadonlyArray<acp.McpServer>;
   env?: Record<string, string | undefined>;
+  isScheduledTask?: boolean;
 }): Promise<acp.McpServer[]> {
   const { rt, providerId, cliPath, sessionId, modelId, agentCapabilities } = params;
   const liveHandshakeCua = detectNativeCuaFromHandshake({ agentCapabilities });
@@ -302,6 +303,7 @@ export async function resolveAcpExtraMcpServersWithCua(params: {
     const cuaPlugin = plugins.find((p) => p.id === COMPUTER_USE_PLUGIN_ID && p.enabled);
     const decision = evaluateAcpComputerUseInjectionDecision({
       pluginEnabled: Boolean(cuaPlugin),
+      isScheduledTask: params.isScheduledTask,
       routePolicy: cuaPolicy.routePolicy,
       officialToolKeys: params.officialToolKeys,
       cachedNativeSignal,

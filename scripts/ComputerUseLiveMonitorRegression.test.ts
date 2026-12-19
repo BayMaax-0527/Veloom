@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { moveToSystemTrash } from "@veloom/shared/SafeTrash.js";
+import "./LoomCoreWorkerTestHarness.js";
 import { ComputerUseKillSwitch } from "../apps/desktop/src/ComputerUseKillSwitch.js";
 import {
   ComputerUseMonitorHub,
@@ -17,6 +18,10 @@ import {
   sanitizePrepareInput,
 } from "../apps/desktop/src/ComputerUseObserverEntry.js";
 import type { MainRuntime } from "../apps/desktop/src/MainRuntime.js";
+import { bindPoolEventSession, resolvePoolEventSession } from "../apps/desktop/src/MainRuntimeWorkspace.js";
+
+const { clearComputerUseAppGrantState, evaluateComputerUseTargetPolicy, parseDshElicitationMessage } =
+  await import("../apps/desktop/src/ComputerUseApprovalBridge.js");
 
 test("sanitizePrepareInput preserves pointer/key cues and strictly redacts raw typed/pasted text", () => {
   const ptr = sanitizePrepareInput({
@@ -260,4 +265,67 @@ test("ComputerUseMonitorHub aggregates steps, normalizes coordinates, tracks gra
     hub.dispose();
     ks.dispose();
   }
+});
+
+test("parseDshElicitationMessage prioritizes explicit app names and blocks Apple Passwords without false positives", () => {
+  const keyboardApp = parseDshElicitationMessage("Allow DeepSeek Harness to control Logi Options+ Keyboard?");
+  assert.equal(keyboardApp.appName, "Logi Options+ Keyboard");
+  assert.equal(keyboardApp.isPointerConsent, false);
+
+  const systemInput = parseDshElicitationMessage(
+    "Allow DeepSeek Harness to use physical mouse and keyboard system input?"
+  );
+  assert.equal(systemInput.appName, "系统物理键鼠输入");
+  assert.equal(systemInput.isPointerConsent, true);
+
+  for (const blockedApp of ["Passwords", "密码", "com.apple.Passwords", "Keychain Access"]) {
+    const verdict = evaluateComputerUseTargetPolicy({ appName: blockedApp, appRules: [] });
+    assert.equal(verdict.decision, "hard_block", `${blockedApp} must be hard blocked`);
+  }
+
+  // Ordinary browser prose mentioning password must NOT false-positive as Apple Passwords app
+  const safariVerdict = evaluateComputerUseTargetPolicy({
+    appName: "Safari",
+    rawMessage: "Allow control Safari? 页面包含密码提示文案",
+    appRules: [],
+  });
+  assert.equal(safariVerdict.decision, "prompt");
+  assert.equal(safariVerdict.highRiskOnceOnly, false);
+
+  const sysPrefVerdict = evaluateComputerUseTargetPolicy({
+    appName: "com.apple.systempreferences",
+    appRules: [],
+  });
+  assert.equal(sysPrefVerdict.decision, "prompt");
+  assert.equal(sysPrefVerdict.highRiskOnceOnly, true);
+});
+
+test("bindPoolEventSession maps Loomi pool keys to live turn IDs and clearComputerUseAppGrantState purges cached approvals", async () => {
+  const fakeRuntime = {
+    liveSessions: new Map([["loomi-scope:live", { activeEventSessionId: "loomi:live-req" }]]),
+    apiSessionApprovedPermissions: new Map([
+      ["loomi-scope:abc", new Set(["cua_app::日历", "other_perm"])],
+      ["chat-1", new Set(["cua_app::日历"])],
+    ]),
+    extensionConnections: new AbortController(),
+  } as unknown as MainRuntime;
+
+  const unbind = bindPoolEventSession(fakeRuntime, "loomi-scope:abc", "loomi:req-1");
+  assert.equal(resolvePoolEventSession(fakeRuntime, "loomi-scope:abc"), "loomi:req-1");
+  assert.equal(resolvePoolEventSession(fakeRuntime, "loomi-scope:live"), "loomi:live-req");
+  assert.equal(resolvePoolEventSession(fakeRuntime, "chat-1"), "chat-1");
+
+  // Re-binding turn 2 cleanly updates live mapping
+  const unbind2 = bindPoolEventSession(fakeRuntime, "loomi-scope:abc", "loomi:req-2");
+  assert.equal(resolvePoolEventSession(fakeRuntime, "loomi-scope:abc"), "loomi:req-2");
+  // Old unbind must NOT clobber turn 2's binding
+  unbind();
+  assert.equal(resolvePoolEventSession(fakeRuntime, "loomi-scope:abc"), "loomi:req-2");
+  unbind2();
+  assert.equal(resolvePoolEventSession(fakeRuntime, "loomi-scope:abc"), "loomi-scope:abc");
+
+  await clearComputerUseAppGrantState(fakeRuntime, "日历");
+  assert.equal(fakeRuntime.apiSessionApprovedPermissions.get("loomi-scope:abc")?.has("cua_app::日历"), false);
+  assert.equal(fakeRuntime.apiSessionApprovedPermissions.get("loomi-scope:abc")?.has("other_perm"), true);
+  assert.equal(fakeRuntime.apiSessionApprovedPermissions.get("chat-1")?.has("cua_app::日历"), false);
 });

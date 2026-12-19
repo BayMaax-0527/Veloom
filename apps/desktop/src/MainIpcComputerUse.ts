@@ -6,6 +6,7 @@ import {
 import { clipboard, shell } from "electron";
 import { z } from "zod";
 import {
+  clearComputerUseAppGrantState,
   ensureComputerUseApprovalBridge,
   evaluateComputerUseTargetPolicy,
   getComputerUseKillSwitch,
@@ -15,12 +16,13 @@ import { closeDshNativeMacPermissionGuide } from "./ComputerUseNativeMacHelper.j
 import {
   DSH_NPM_PACKAGE,
   getComputerUseStatus,
+  invalidateComputerUseDetectionCache,
   readComputerUsePolicy,
   removeComputerUseAppRule,
   setComputerUseRoutePolicy,
   upsertComputerUseAppRule,
 } from "./ComputerUseRuntime.js";
-import { closeAllLiveSessions, type MainRuntime, revokeExtensionConnections } from "./MainRuntime.js";
+import { closeAllLiveSessions, type MainRuntime } from "./MainRuntime.js";
 import { installManagedNpmCliPackageForRuntime } from "./PluginRuntimePrerequisites.js";
 import { createScopedIpcRegistrar } from "./SecureIpc.js";
 
@@ -30,6 +32,7 @@ export function registerComputerUseIpc(rt: MainRuntime): void {
   handle(
     "veloom:cua:getStatus",
     async (): Promise<ComputerUseStatusSnapshot> => {
+      invalidateComputerUseDetectionCache();
       const ks = getComputerUseKillSwitch(rt);
       return getComputerUseStatus(rt, Boolean(ks?.isActive()));
     },
@@ -40,6 +43,8 @@ export function registerComputerUseIpc(rt: MainRuntime): void {
     "veloom:cua:installRuntime",
     async (): Promise<{ ok: boolean; status: ComputerUseStatusSnapshot; error?: string }> => {
       const res = await installManagedNpmCliPackageForRuntime(rt, DSH_NPM_PACKAGE);
+      invalidateComputerUseDetectionCache();
+      getComputerUseMonitorHub(rt)?.invalidateHelperCache();
       if (res.ok) {
         await closeAllLiveSessions(rt, { preserveActiveTurns: true }).catch(() => {});
       }
@@ -110,6 +115,9 @@ export function registerComputerUseIpc(rt: MainRuntime): void {
       decision: "always_allow" | "always_deny"
     ): Promise<ComputerUseStatusSnapshot> => {
       await upsertComputerUseAppRule(rt.dataDir, appName, decision);
+      if (decision === "always_deny") {
+        await clearComputerUseAppGrantState(rt, appName);
+      }
       const ks = getComputerUseKillSwitch(rt);
       return getComputerUseStatus(rt, Boolean(ks?.isActive()));
     },
@@ -120,8 +128,8 @@ export function registerComputerUseIpc(rt: MainRuntime): void {
     "veloom:cua:removeAppRule",
     async (_e, appKey: string): Promise<ComputerUseStatusSnapshot> => {
       await removeComputerUseAppRule(rt.dataDir, appKey);
-      // Revoke active CUA MCP connections so revoked app permissions cannot persist in an open REPL.
-      await revokeExtensionConnections(rt, { preserveActiveTurns: true }).catch(() => {});
+      // Clear in-memory approvals, top-bar grants, and active CUA MCP sessions immediately.
+      await clearComputerUseAppGrantState(rt, appKey);
       const ks = getComputerUseKillSwitch(rt);
       return getComputerUseStatus(rt, Boolean(ks?.isActive()));
     },
@@ -187,7 +195,7 @@ export function registerComputerUseIpc(rt: MainRuntime): void {
         await hub.revokeSessionGrant(appKey);
       } else {
         await removeComputerUseAppRule(rt.dataDir, appKey).catch(() => {});
-        await revokeExtensionConnections(rt, { preserveActiveTurns: true }).catch(() => {});
+        await clearComputerUseAppGrantState(rt, appKey);
       }
       return { ok: true };
     },

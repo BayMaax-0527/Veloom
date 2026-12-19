@@ -739,7 +739,7 @@ export async function ensureLiveSession(
       rt,
       providerId: sess.providerId,
       cliPath: provider.cliPath,
-      sessionId: entry.activeEventSessionId ?? sessionId,
+      sessionId,
       modelId: sess.modelId,
       agentCapabilities: initialized.agentCapabilities,
       officialToolKeys: preparedLaunch.officialToolKeys,

@@ -87,11 +87,25 @@ html,body{background:transparent;overflow:hidden;user-select:none}
 </div>
 <script>
 let popOpen = false;
-function togglePop(){
-  popOpen = !popOpen;
+function setPopOpen(next){
+  if (popOpen === next) return;
+  popOpen = next;
   document.getElementById("pop").classList.toggle("open", popOpen);
   document.title = (popOpen ? "VELOOM_CUA_POP_OPEN_" : "VELOOM_CUA_POP_CLOSE_") + Date.now();
 }
+function togglePop(){
+  setPopOpen(!popOpen);
+}
+window.__veloomCuaBarResetPop = function(){
+  popOpen = false;
+  document.getElementById("pop").classList.remove("open");
+};
+document.addEventListener("click", (ev) => {
+  if (!popOpen) return;
+  const target = ev.target;
+  if (target && typeof target.closest === "function" && (target.closest("#bar") || target.closest("#pop"))) return;
+  setPopOpen(false);
+});
 window.__veloomCuaBarUpdate = function(s){
   const bar = document.getElementById("bar");
   const dot = document.getElementById("dot");
@@ -430,7 +444,13 @@ export class ComputerUseKillSwitch {
   }
 
   private hideOverlay(): void {
+    this.popoverOpen = false;
     if (this.overlay && !this.overlay.isDestroyed()) {
+      if (this.overlayLoaded) {
+        void this.overlay.webContents
+          .executeJavaScript("window.__veloomCuaBarResetPop && window.__veloomCuaBarResetPop();", true)
+          .catch(() => {});
+      }
       this.overlay.hide();
     }
   }
