@@ -361,7 +361,7 @@ export function startSettingsMaintenanceLoop(rt: MainRuntime): () => void {
           if (!key.endsWith(`:${dayStamp}`)) notifiedDueKeys.delete(key);
         }
         for (const item of actions) {
-          // Velo's proactive reminders use the user's reporting window. Explicit personal alarms remain separate.
+          // Loomi's proactive reminders use the user's reporting window. Explicit personal alarms remain separate.
           if (item.origin !== "user") continue;
           if (item.status !== "pending" && item.status !== "draft_saved" && item.status !== "plan_saved")
             continue;

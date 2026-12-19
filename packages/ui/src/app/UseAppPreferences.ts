@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import {
-  normalizeVeloAppearance,
+  normalizeLoomiAppearance,
   type AppPreferences,
   type AppPreferencesPatch,
   type ThemePreference,
@@ -85,13 +85,13 @@ export function useAppPreferences(params: { onTogglePalette: () => void; onToggl
 
   const handleUpdatePreferences = useCallback(
     async (patch: AppPreferencesPatch) => {
-      if (patch.veloAppearance) {
-        const appearancePatch = patch.veloAppearance;
+      if (patch.loomiAppearance) {
+        const appearancePatch = patch.loomiAppearance;
         setPreferences((prev) => ({
           ...prev,
-          veloAppearance: normalizeVeloAppearance(
+          loomiAppearance: normalizeLoomiAppearance(
             appearancePatch,
-            normalizeVeloAppearance(prev.veloAppearance)
+            normalizeLoomiAppearance(prev.loomiAppearance)
           ),
         }));
       }

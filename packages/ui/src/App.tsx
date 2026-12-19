@@ -106,11 +106,11 @@ export function App() {
         if (!payload.tab) return;
       }
       if (!payload.tab) return;
-      const hasVeloTarget = Boolean(
+      const hasLoomiTarget = Boolean(
         (payload.tab === "todo" || payload.tab === "loom") &&
           (payload.cardId || payload.workId || payload.productId || payload.actionId)
       );
-      const targetTab = hasVeloTarget && payload.tab === "todo" ? "loom" : payload.tab;
+      const targetTab = hasLoomiTarget && payload.tab === "todo" ? "loom" : payload.tab;
       if (!(await nav.setNavTab(targetTab, payload.projectId))) return;
       if (payload.projectId && payload.projectId !== activeProjectId) {
         if (payload.sessionId) pendingJumpSessionIdRef.current = payload.sessionId;
@@ -167,7 +167,7 @@ export function App() {
     <MatterCorrectionProvider app={app}>
       <div
         className={`vl-shell ${nav.draggingSide ? "vl-resizing" : ""}`}
-        data-velo={navTab === "loom" || navTab === "todo" || undefined}
+        data-loomi={navTab === "loom" || navTab === "todo" || undefined}
         data-sidebar-collapsed={nav.sidebarCollapsed ? "true" : undefined}
         data-rightbar-docked={nav.rightbarDocked ? "true" : undefined}
         data-rightbar-fullscreen={nav.rightbarFullscreen ? "true" : undefined}
@@ -180,7 +180,7 @@ export function App() {
               navTab={navTab}
               pendingTodoCount={loom.pendingTodoCount}
               loomRunningCycle={loom.loom2RunningCycle}
-              veloAppearance={prefs.preferences.veloAppearance}
+              loomiAppearance={prefs.preferences.loomiAppearance}
               theme={prefs.theme}
               settingsOpen={settingsOpen}
               projects={projects}
@@ -315,10 +315,10 @@ export function App() {
             )}
             {(navTab === "loom" || navTab === "todo") && (
               <ProactiveAgentView
-                requests={stream.veloElicitations}
-                respond={stream.respondToVelo}
-                permissions={stream.veloPermissions}
-                respondPermission={stream.respondPermissionToVelo}
+                requests={stream.loomiElicitations}
+                respond={stream.respondToLoomi}
+                permissions={stream.loomiPermissions}
+                respondPermission={stream.respondPermissionToLoomi}
                 cuaMonitor={app.cuaMonitor}
                 defaultModelId={prefs.preferences.defaultModelId}
                 agent={agent}
@@ -327,9 +327,9 @@ export function App() {
                 defaultDomain={prefs.preferences.agent?.defaultTodoDomain ?? "work"}
                 enterKeyMode={prefs.preferences.enterKeyMode}
                 running={loom.loom2RunningCycle}
-                veloAppearance={prefs.preferences.veloAppearance}
-                onUpdateVeloAppearance={(patch) =>
-                  void prefs.handleUpdatePreferences({ veloAppearance: patch })
+                loomiAppearance={prefs.preferences.loomiAppearance}
+                onUpdateLoomiAppearance={(patch) =>
+                  void prefs.handleUpdatePreferences({ loomiAppearance: patch })
                 }
                 rightPaneOpen={nav.rightbarVisible}
                 onToggleRightPane={() => {
@@ -348,7 +348,7 @@ export function App() {
                 onOpenPluginDetail={(itemKey) => void nav.openPluginView({ kind: "detail", itemKey })}
                 onSettings={(tab) => {
                   if (tab === "plugins") void nav.openPluginHome();
-                  else if (tab === "models") app.openSettings("velo");
+                  else if (tab === "models") app.openSettings("loomi");
                   else if (tab === "records") app.openSettings("data");
                   else app.requestScope((value) => value + 1);
                 }}
@@ -431,7 +431,7 @@ export function App() {
         </section>
 
         {/* Rendered after .vl-workbench in DOM order so Electron/Blink -webkit-app-region: drag
-            headers inside the workbench (VeloHeader, rightbar tabstrip, fullscreen work topbar)
+            headers inside the workbench (LoomiHeader, rightbar tabstrip, fullscreen work topbar)
             never overwrite the collapsed top-left no-drag buttons on macOS. */}
         <ErrorBoundary variant="inline" resetKey={navTab} title="标题栏异常">
           <AppTitlebar

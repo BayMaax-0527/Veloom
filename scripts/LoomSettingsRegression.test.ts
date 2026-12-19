@@ -23,12 +23,12 @@ import {
 } from "../packages/ui/src/components/CoreSettingsScope.js";
 import { CoreSettingsSources, inspectedGrants } from "../packages/ui/src/components/CoreSettingsSources.js";
 import {
-  VeloBackground,
-  VeloCadenceRows,
-  VeloReminders,
-  type VeloSettings,
-} from "../packages/ui/src/components/SettingsVeloControls.js";
-import { SettingsVeloReaders } from "../packages/ui/src/components/SettingsVeloReaders.js";
+  LoomiBackground,
+  LoomiCadenceRows,
+  LoomiReminders,
+  type LoomiSettings,
+} from "../packages/ui/src/components/SettingsLoomiControls.js";
+import { SettingsLoomiReaders } from "../packages/ui/src/components/SettingsLoomiReaders.js";
 import { CoreSettingsModels, modelChoice } from "../packages/ui/src/components/CoreSettingsModels.js";
 
 const hooks = registerHooks({
@@ -38,9 +38,9 @@ const hooks = registerHooks({
       : next(specifier, context);
   },
 });
-const [{ VeloSourceActions }, { useVeloChanges }] = await Promise.all([
-  import("../packages/ui/src/components/VeloScopeDetails.js"),
-  import("../packages/ui/src/components/VeloScope.js"),
+const [{ LoomiSourceActions }, { useLoomiChanges }] = await Promise.all([
+  import("../packages/ui/src/components/LoomiScopeDetails.js"),
+  import("../packages/ui/src/components/LoomiScope.js"),
 ]).finally(() => hooks.deregister());
 
 const form: CoreSelection = {
@@ -288,7 +288,7 @@ test("C connector discovery is foreground-only, rejects mismatched instances, an
 
 test("C scheduling, independent process and desktop reminders are separate choices, all off before opt-in", () => {
   let patch: Partial<CoreSelection> = {};
-  const velo: VeloSettings = {
+  const loomi: LoomiSettings = {
     options: { ...options, selection: form },
     saving: false,
     refresh: async () => {},
@@ -297,12 +297,12 @@ test("C scheduling, independent process and desktop reminders are separate choic
       return true;
     },
   };
-  const node = VeloCadenceRows({ velo });
+  const node = LoomiCadenceRows({ loomi });
   const html = renderToStaticMarkup(node);
   assert.doesNotMatch(html, /\schecked=|aria-checked="true"/);
   assert.match(html, /aria-pressed="true"[^>]*><span>手动<\/span>/);
-  const background = VeloBackground({ velo });
-  const reminders = VeloReminders({ velo });
+  const background = LoomiBackground({ loomi });
+  const reminders = LoomiReminders({ loomi });
   assert.match(renderToStaticMarkup(background), /退出 Veloom 后继续运行 Loomi.*开机自动启动需另行开启/);
   assert.doesNotMatch(
     renderToStaticMarkup(background) + renderToStaticMarkup(reminders),
@@ -323,8 +323,8 @@ test("C scheduling, independent process and desktop reminders are separate choic
   weeklyBtn!.props.onClick!();
   assert.deepEqual(patch, { automation: { ...manualOnly, cadence: "weekly" } });
   const active = renderToStaticMarkup(
-    createElement(VeloCadenceRows, {
-      velo: { ...velo, options: { ...options, selection: { ...form, ...patch } } },
+    createElement(LoomiCadenceRows, {
+      loomi: { ...loomi, options: { ...options, selection: { ...form, ...patch } } },
       status: {
         running: true,
         independent: true,
@@ -361,7 +361,7 @@ test("D saved sources link one mailbox's inbox and sent. Pending edits gate clea
   const html = groups
     .map((group) =>
       renderToStaticMarkup(
-        createElement(VeloSourceActions, { ...props, group, disabled: true, async clear() {} })
+        createElement(LoomiSourceActions, { ...props, group, disabled: true, async clear() {} })
       )
     )
     .join("");
@@ -370,8 +370,8 @@ test("D saved sources link one mailbox's inbox and sent. Pending edits gate clea
   assert.equal(html.match(/清除 .*? 的 Loomi 数据" disabled/g)?.length, 4);
   assert.match(html, /清除 主邮箱 · a@sample.invalid 的 Loomi 数据" disabled/);
   const readers = renderToStaticMarkup(
-    createElement(SettingsVeloReaders, {
-      velo: { options, saving: false, save: async () => false, refresh: async () => {} },
+    createElement(SettingsLoomiReaders, {
+      loomi: { options, saving: false, save: async () => false, refresh: async () => {} },
     })
   );
   assert.match(readers, /主邮箱 · a@sample.invalid · 收件箱的初筛模型/);
@@ -400,8 +400,8 @@ test("D saved sources link one mailbox's inbox and sent. Pending edits gate clea
     },
   };
   const autoChatReaders = renderToStaticMarkup(
-    createElement(SettingsVeloReaders, {
-      velo: { options: autoChatOptions, saving: false, save: async () => false, refresh: async () => {} },
+    createElement(SettingsLoomiReaders, {
+      loomi: { options: autoChatOptions, saving: false, save: async () => false, refresh: async () => {} },
     })
   );
   assert.match(autoChatReaders, /自动纳入会话/);
@@ -417,12 +417,12 @@ test("D Loomi scope flushes edits before sending clear to the host and preserves
       return { cleared: accept, matters: 0 };
     },
   });
-  let changes!: ReturnType<typeof useVeloChanges>;
+  let changes!: ReturnType<typeof useLoomiChanges>;
   const view = capture(() => {
-    changes = useVeloChanges(async () => {
+    changes = useLoomiChanges(async () => {
       refreshed++;
     });
-    return createElement(VeloSourceActions, {
+    return createElement(LoomiSourceActions, {
       ...props,
       group: [inbox, sent],
       disabled: changes.saving,
@@ -514,9 +514,9 @@ test("C source edits use a single pinned revision, keep a matching source assign
     ...configured,
     readers: [...configured.readers!, { source: calendar.source, provider: "api:other", model: "hidden" }],
   };
-  let changes!: ReturnType<typeof useVeloChanges>;
+  let changes!: ReturnType<typeof useLoomiChanges>;
   capture(() => {
-    changes = useVeloChanges(async () => {
+    changes = useLoomiChanges(async () => {
       committed = true;
     });
     return createElement("div");

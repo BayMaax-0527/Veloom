@@ -20,8 +20,8 @@ import {
   type SettingsSection,
 } from "./SettingsSectionMeta.js";
 import { SettingsSecuritySection } from "./SettingsSecuritySection.js";
-import { useVeloSettings } from "./SettingsVeloControls.js";
-import { SettingsVeloSection } from "./SettingsVeloSection.js";
+import { useLoomiSettings } from "./SettingsLoomiControls.js";
+import { SettingsLoomiSection } from "./SettingsLoomiSection.js";
 
 export type { ProvidersSubTab };
 export { normalizeSettingsSection, normalizeSettingsTarget, type SettingsDataTab, type SettingsSection };
@@ -45,7 +45,7 @@ interface Props {
   loomRefreshSignal?: number;
   onRefreshLoom?: () => Promise<void>;
   onNavigateSection?: (section: SettingsSection, opts?: SettingsNavigateOptions) => void;
-  onOpenVeloScope?: () => void;
+  onOpenLoomiScope?: () => void;
   themePreference: ThemePreference;
   onChangeThemePreference: (theme: ThemePreference) => void;
   preferences: AppPreferences;
@@ -69,7 +69,7 @@ export function SettingsView({
   loomRefreshSignal = 0,
   onRefreshLoom,
   onNavigateSection,
-  onOpenVeloScope,
+  onOpenLoomiScope,
   themePreference,
   onChangeThemePreference,
   preferences,
@@ -88,8 +88,8 @@ export function SettingsView({
     [toast]
   );
 
-  const velo = useVeloSettings(
-    section === "velo" || section === "providers",
+  const loomi = useLoomiSettings(
+    section === "loomi" || section === "providers",
     loomState,
     onRefreshLoom,
     handleNotice
@@ -98,7 +98,7 @@ export function SettingsView({
   const updateChatPreferences = async (patch: AppPreferencesPatch) => {
     const next = await onUpdatePreferences(patch);
     if ("defaultProviderId" in patch || "defaultModelId" in patch || "defaultThoughtLevel" in patch) {
-      await velo.refresh?.();
+      await loomi.refresh?.();
     }
     return next;
   };
@@ -116,9 +116,9 @@ export function SettingsView({
           />
         )}
 
-        {section === "velo" && (
-          <SettingsVeloSection
-            velo={velo}
+        {section === "loomi" && (
+          <SettingsLoomiSection
+            loomi={loomi}
             loomState={loomState}
             onRefreshLoom={onRefreshLoom}
             preferences={preferences}
@@ -127,7 +127,7 @@ export function SettingsView({
             onOpenProviders={
               onNavigateSection ? () => onNavigateSection("providers", { providersTab: "acp" }) : undefined
             }
-            onOpenVeloScope={onOpenVeloScope}
+            onOpenLoomiScope={onOpenLoomiScope}
             onNotice={handleNotice}
           />
         )}
@@ -148,7 +148,7 @@ export function SettingsView({
 
         {section === "providers" && (
           <SettingsProvidersSection
-            velo={velo}
+            loomi={loomi}
             project={project}
             initialTab={providersTab}
             repairProfileId={repairProfileId}
@@ -163,7 +163,7 @@ export function SettingsView({
 
         {section === "security" && (
           <SettingsSecuritySection
-            onOpenVelo={onNavigateSection ? () => onNavigateSection("velo") : undefined}
+            onOpenLoomi={onNavigateSection ? () => onNavigateSection("loomi") : undefined}
             onNotice={handleNotice}
           />
         )}
@@ -172,7 +172,7 @@ export function SettingsView({
           <SettingsNotificationsSection
             preferences={preferences}
             onUpdatePreferences={onUpdatePreferences}
-            onOpenVelo={onNavigateSection ? () => onNavigateSection("velo") : undefined}
+            onOpenLoomi={onNavigateSection ? () => onNavigateSection("loomi") : undefined}
           />
         )}
 

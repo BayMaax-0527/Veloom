@@ -1,5 +1,5 @@
 import { liteCommand, popupForegroundOptions } from "@veloom/context-loom/lite/LoomConversation";
-import { VELO_ICON_STYLES, VELO_MOUTH_STYLES, VELO_PALETTE_IDS, VELO_SPECIES_IDS } from "@veloom/shared";
+import { LOOMI_ICON_STYLES, LOOMI_MOUTH_STYLES, LOOMI_PALETTE_IDS, LOOMI_SPECIES_IDS } from "@veloom/shared";
 import { validCalendarSources } from "@veloom/shared/ScheduledCalendars.js";
 import { z } from "zod";
 
@@ -334,12 +334,12 @@ const appPreferencesPatchSchema = z.looseObject({
       injectLoomGlossary: z.boolean().optional(),
     })
     .optional(),
-  veloAppearance: z
+  loomiAppearance: z
     .looseObject({
-      species: z.enum(VELO_SPECIES_IDS).optional(),
-      palette: z.enum(VELO_PALETTE_IDS).optional(),
-      mouth: z.enum(VELO_MOUTH_STYLES).optional(),
-      iconStyle: z.enum(VELO_ICON_STYLES).optional(),
+      species: z.enum(LOOMI_SPECIES_IDS).optional(),
+      palette: z.enum(LOOMI_PALETTE_IDS).optional(),
+      mouth: z.enum(LOOMI_MOUTH_STYLES).optional(),
+      iconStyle: z.enum(LOOMI_ICON_STYLES).optional(),
       name: z.string().max(64).optional(),
     })
     .optional(),
@@ -789,13 +789,13 @@ export const DEFAULT_IPC_ARGS_SCHEMAS: Readonly<Record<string, z.ZodType>> = {
   "veloom:files:generateOffice": z.tuple([generateOfficeSchema]),
 
   // --- MainIpcUsability ---
-  "veloom:velo:hide": emptyTuple,
-  "veloom:velo:setPinned": z.tuple([z.boolean()]),
-  "veloom:velo:context": emptyTuple,
-  "veloom:velo:drop": z.tuple([z.array(z.string().min(1).max(4096))]),
-  "veloom:velo:stop": z.tuple([boundedId]),
-  "veloom:velo:chat": z.tuple([z.string().trim(), domainScopeEnum, popupForegroundOptions.optional()]),
-  "veloom:velo:createTodo": z.tuple([
+  "veloom:loomi:hide": emptyTuple,
+  "veloom:loomi:setPinned": z.tuple([z.boolean()]),
+  "veloom:loomi:context": emptyTuple,
+  "veloom:loomi:drop": z.tuple([z.array(z.string().min(1).max(4096))]),
+  "veloom:loomi:stop": z.tuple([boundedId]),
+  "veloom:loomi:chat": z.tuple([z.string().trim(), domainScopeEnum, popupForegroundOptions.optional()]),
+  "veloom:loomi:createTodo": z.tuple([
     z.strictObject({
       requestId: boundedId,
       title: z.string().trim().min(1).max(500),
@@ -803,7 +803,7 @@ export const DEFAULT_IPC_ARGS_SCHEMAS: Readonly<Record<string, z.ZodType>> = {
       paths: z.array(z.string().max(4096)).max(40).optional(),
     }),
   ]),
-  "veloom:velo:open": z.tuple([
+  "veloom:loomi:open": z.tuple([
     z
       .strictObject({
         cardId: boundedId.optional(),
@@ -813,8 +813,8 @@ export const DEFAULT_IPC_ARGS_SCHEMAS: Readonly<Record<string, z.ZodType>> = {
       })
       .optional(),
   ]),
-  "veloom:velo:respondPermission": z.tuple([boundedId, z.string().nullable(), boundedId.optional()]),
-  "veloom:velo:respondElicitation": z.tuple([
+  "veloom:loomi:respondPermission": z.tuple([boundedId, z.string().nullable(), boundedId.optional()]),
+  "veloom:loomi:respondElicitation": z.tuple([
     boundedId,
     z.looseObject({
       action: z.enum(["accept", "decline", "cancel"]),
@@ -822,7 +822,7 @@ export const DEFAULT_IPC_ARGS_SCHEMAS: Readonly<Record<string, z.ZodType>> = {
     }),
     boundedId.optional(),
   ]),
-  "veloom:velo:listProjectFiles": emptyTuple,
+  "veloom:loomi:listProjectFiles": emptyTuple,
   "veloom:cua:getStatus": emptyTuple,
   "veloom:cua:installRuntime": emptyTuple,
   "veloom:cua:openPermissionSettings": z.tuple([z.enum(["accessibility", "screen"])]),

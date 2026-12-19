@@ -270,7 +270,7 @@ test("paused and withdrawn evidence, completed work and empty windows do not gen
   assert.equal(nextWake(store.db, digestTime), Infinity);
 });
 
-test("the independent todo maintenance loop only sends manual alarms and never duplicates Velo reports", async (t) => {
+test("the independent todo maintenance loop only sends manual alarms and never duplicates Loomi reports", async (t) => {
   const { startSettingsMaintenanceLoop } = await import("../apps/desktop/src/SettingsSystemIpc.js");
   const { rt } = await runtime(t);
   t.mock.timers.enable({ apis: ["setTimeout", "setInterval", "Date"], now });

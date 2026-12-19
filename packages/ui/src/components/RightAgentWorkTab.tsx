@@ -35,10 +35,10 @@ import {
 } from "./RightAgentWorkEditors.js";
 import { RightAgentWorkEvidence } from "./RightAgentWorkEvidence.js";
 import insp from "./RightAgentWorkInspector.module.css";
-import cardStyles from "./VeloCards.module.css";
-import { VeloDuePill } from "./VeloDuePill.js";
-import { VeloOutcomeList, VersionLinks } from "./VeloOutcomeList.js";
-import { products } from "./VeloProducts.js";
+import cardStyles from "./LoomiCards.module.css";
+import { LoomiDuePill } from "./LoomiDuePill.js";
+import { LoomiOutcomeList, VersionLinks } from "./LoomiOutcomeList.js";
+import { products } from "./LoomiProducts.js";
 
 const progress: Record<LiteState, string> = {
   open: "待处理",
@@ -56,7 +56,7 @@ interface Props {
   onShowWorkbench?(): void;
   onClose?(): void;
   project?: { id: string; path: string } | null;
-  veloName?: string;
+  loomiName?: string;
   onOpenFile?(filePath: string): void;
   onRevealFile?(filePath: string): void;
 }
@@ -249,7 +249,7 @@ function AgentDetails({
   onOpenFile,
   onRevealFile,
   project,
-  veloName,
+  loomiName,
 }: Props) {
   const { card, work, run, selection } = agent;
   const [editingWork, setEditingWork] = useState(false);
@@ -431,7 +431,7 @@ function AgentDetails({
           </span>
         ))}
       {work && !stale && unfinished(work) ? (
-        <VeloDuePill
+        <LoomiDuePill
           dueLabel={due}
           hasDue={Boolean(work.dueAt || due)}
           disabled={!!agent.pending}
@@ -549,7 +549,7 @@ function AgentDetails({
           card={card}
           originals={originals}
           stale={stale}
-          veloName={veloName}
+          loomiName={loomiName}
           onOpenFile={onOpenFile}
         />
       ) : (
@@ -667,7 +667,7 @@ function AgentDetails({
                   </div>
                 )}
 
-                {card && <VeloOutcomeList agent={agent} card={card} overview />}
+                {card && <LoomiOutcomeList agent={agent} card={card} overview />}
                 {hasMasterFooter && (
                   <div className={cardStyles.foot}>
                     <div className={insp.cardFootBar}>

@@ -62,7 +62,7 @@ import {
   recordNativeCuaSignal,
   resolveAcpExtraMcpServersWithCua,
 } from "./NativeCuaDetector.js";
-import { isVeloSessionId } from "./VeloSessionPool.js";
+import { isLoomiSessionId } from "./LoomiSessionPool.js";
 
 function pickAllowOption(options: acp.PermissionOption[]): acp.PermissionOption | undefined {
   return (
@@ -563,7 +563,7 @@ export async function ensureLiveSession(
       emitStage(rt, eventSessionId, entry, "waiting_permission", `等待你的确认：${verdict.title}`);
       sendEvent(rt, { type: "permission_request", sessionId: eventSessionId, request: payload });
       if (
-        !isVeloSessionId(eventSessionId) &&
+        !isLoomiSessionId(eventSessionId) &&
         rt.cachedPreferences.notifications.permissionNeededInBackground &&
         (!rt.mainWindow || rt.mainWindow.isDestroyed() || !rt.mainWindow.isFocused())
       ) {
@@ -668,7 +668,7 @@ export async function ensureLiveSession(
       emitStage(rt, eventSessionId, entry, "waiting_permission", `等待你的输入：${payload.title}`);
       sendEvent(rt, { type: "elicitation_request", sessionId: eventSessionId, request: payload });
       if (
-        !isVeloSessionId(eventSessionId) &&
+        !isLoomiSessionId(eventSessionId) &&
         rt.cachedPreferences.notifications.permissionNeededInBackground &&
         (!rt.mainWindow || rt.mainWindow.isDestroyed() || !rt.mainWindow.isFocused())
       ) {

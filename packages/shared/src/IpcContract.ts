@@ -66,17 +66,17 @@ export interface VeloomInvokeContractMap {
   // Schedules, QuickInbox & Speech
   "veloom:schedules:list": FnContract<VeloomApi["schedules"]["list"]>;
   "veloom:schedules:upsert": FnContract<VeloomApi["schedules"]["upsert"]>;
-  "veloom:velo:hide": FnContract<VeloomApi["veloPopup"]["hide"]>;
-  "veloom:velo:setPinned": FnContract<VeloomApi["veloPopup"]["setPinned"]>;
-  "veloom:velo:context": FnContract<VeloomApi["veloPopup"]["context"]>;
-  "veloom:velo:drop": { args: [string[]]; result: void };
-  "veloom:velo:stop": FnContract<VeloomApi["veloPopup"]["stop"]>;
-  "veloom:velo:chat": FnContract<VeloomApi["veloPopup"]["chat"]>;
-  "veloom:velo:createTodo": FnContract<VeloomApi["veloPopup"]["createTodo"]>;
-  "veloom:velo:open": FnContract<VeloomApi["veloPopup"]["open"]>;
-  "veloom:velo:respondPermission": FnContract<NonNullable<VeloomApi["veloPopup"]["respondPermission"]>>;
-  "veloom:velo:respondElicitation": FnContract<NonNullable<VeloomApi["veloPopup"]["respondElicitation"]>>;
-  "veloom:velo:listProjectFiles": FnContract<NonNullable<VeloomApi["veloPopup"]["listProjectFiles"]>>;
+  "veloom:loomi:hide": FnContract<VeloomApi["loomiPopup"]["hide"]>;
+  "veloom:loomi:setPinned": FnContract<VeloomApi["loomiPopup"]["setPinned"]>;
+  "veloom:loomi:context": FnContract<VeloomApi["loomiPopup"]["context"]>;
+  "veloom:loomi:drop": { args: [string[]]; result: void };
+  "veloom:loomi:stop": FnContract<VeloomApi["loomiPopup"]["stop"]>;
+  "veloom:loomi:chat": FnContract<VeloomApi["loomiPopup"]["chat"]>;
+  "veloom:loomi:createTodo": FnContract<VeloomApi["loomiPopup"]["createTodo"]>;
+  "veloom:loomi:open": FnContract<VeloomApi["loomiPopup"]["open"]>;
+  "veloom:loomi:respondPermission": FnContract<NonNullable<VeloomApi["loomiPopup"]["respondPermission"]>>;
+  "veloom:loomi:respondElicitation": FnContract<NonNullable<VeloomApi["loomiPopup"]["respondElicitation"]>>;
+  "veloom:loomi:listProjectFiles": FnContract<NonNullable<VeloomApi["loomiPopup"]["listProjectFiles"]>>;
   "veloom:quickInbox:submit": FnContract<VeloomApi["quickInbox"]["submit"]>;
   "veloom:speech:getStatus": FnContract<VeloomApi["speech"]["getStatus"]>;
   "veloom:speech:startSession": FnContract<VeloomApi["speech"]["startSession"]>;

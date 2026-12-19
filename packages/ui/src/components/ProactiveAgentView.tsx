@@ -1,4 +1,4 @@
-import { getVeloDisplayName, type VeloAppearanceConfig, type VeloAppearancePatch } from "@veloom/shared";
+import { getLoomiDisplayName, type LoomiAppearanceConfig, type LoomiAppearancePatch } from "@veloom/shared";
 import type { ComputerUseMonitorSnapshot } from "@veloom/shared/ComputerUseTypes";
 import type {
   ElicitationDecisionPayload,
@@ -19,11 +19,11 @@ import { ElicitationCard } from "./ElicitationCard.js";
 import { MarkdownView } from "./MarkdownView.js";
 import type { InstalledPluginEntry } from "./PluginsSidebar.js";
 import styles from "./ProactiveAgentView.module.css";
-import { VeloTurnCards } from "./VeloCards.js";
-import { attachFiles, VeloComposer } from "./VeloComposer.js";
-import { stamp, VeloFace, VeloHeader } from "./VeloHeader.js";
-import { VeloPermissionCard } from "./VeloPermissionCard.js";
-import { VeloThinkingBubble } from "./VeloThinkingBubble.js";
+import { LoomiTurnCards } from "./LoomiCards.js";
+import { attachFiles, LoomiComposer } from "./LoomiComposer.js";
+import { stamp, LoomiFace, LoomiHeader } from "./LoomiHeader.js";
+import { LoomiPermissionCard } from "./LoomiPermissionCard.js";
+import { LoomiThinkingBubble } from "./LoomiThinkingBubble.js";
 
 const EMPTY_STARTERS = [
   "整理今天工作区的重点进展",
@@ -32,7 +32,7 @@ const EMPTY_STARTERS = [
   "盘点目前未完成的待办",
 ] as const;
 
-export interface VeloProps {
+export interface LoomiProps {
   requests?: ElicitationRequestPayload[];
   respond?: (sessionId: string, requestId: string, decision: ElicitationDecisionPayload) => Promise<void>;
   permissions?: PermissionRequestPayload[];
@@ -46,8 +46,8 @@ export interface VeloProps {
   project?: Pick<ProjectRecord, "id" | "path" | "name"> | null;
   enterKeyMode: EnterKeyMode;
   running: boolean;
-  veloAppearance?: VeloAppearanceConfig;
-  onUpdateVeloAppearance?: (patch: VeloAppearancePatch) => void;
+  loomiAppearance?: LoomiAppearanceConfig;
+  onUpdateLoomiAppearance?: (patch: LoomiAppearancePatch) => void;
   rightPaneOpen?: boolean;
   onToggleRightPane?: () => void;
   scopeRequest?: number;
@@ -62,17 +62,17 @@ function Timeline({
   agent,
   turns,
   appearance,
-  veloName,
+  loomiName,
   requests,
   respond,
   permissions,
   respondPermission,
   cuaMonitor,
-}: Pick<VeloProps, "requests" | "respond" | "permissions" | "respondPermission" | "cuaMonitor"> & {
+}: Pick<LoomiProps, "requests" | "respond" | "permissions" | "respondPermission" | "cuaMonitor"> & {
   agent: AgentController;
   turns: LiteTurn[];
-  appearance?: VeloAppearanceConfig;
-  veloName: string;
+  appearance?: LoomiAppearanceConfig;
+  loomiName: string;
 }) {
   const client = useVeloomClient();
   const core = client.loom2.core;
@@ -166,7 +166,7 @@ function Timeline({
       ref={host}
       className={styles.scroll}
       role="log"
-      aria-label={`${veloName} 对话`}
+      aria-label={`${loomiName} 对话`}
       onScroll={(e) => {
         const el = e.currentTarget;
         pinned.current = el.scrollHeight - el.scrollTop - el.clientHeight < 56;
@@ -213,7 +213,7 @@ function Timeline({
               {turn.role === "user" && !!turn.attachments?.length && (
                 <small className={styles.meta}>{turn.attachments.map((a) => a.name).join(" · ")}</small>
               )}
-              <VeloTurnCards cards={cards} agent={agent} turn={turn} />
+              <LoomiTurnCards cards={cards} agent={agent} turn={turn} />
             </article>
           );
         })}
@@ -231,30 +231,30 @@ function Timeline({
           </article>
         )}
         {executions.map((execution) => {
-          const permQueue = permissions?.filter((item) => item.sessionId === "velo:" + execution.requestId);
+          const permQueue = permissions?.filter((item) => item.sessionId === "loomi:" + execution.requestId);
           const permRequest = permQueue?.[0];
-          const queue = requests?.filter((item) => item.sessionId === "velo:" + execution.requestId);
+          const queue = requests?.filter((item) => item.sessionId === "loomi:" + execution.requestId);
           const request = queue?.[0];
-          const isLiveCuaForVelo =
+          const isLiveCuaForLoomi =
             Boolean(cuaMonitor) &&
             (cuaMonitor!.phase === "running" || cuaMonitor!.phase === "pending_auth") &&
-            (cuaMonitor!.sessionId === "velo:" + execution.requestId ||
-              Boolean(cuaMonitor!.sessionId?.startsWith("velo-scope:")));
-          const liveActivityLabel = isLiveCuaForVelo
+            (cuaMonitor!.sessionId === "loomi:" + execution.requestId ||
+              Boolean(cuaMonitor!.sessionId?.startsWith("loomi-scope:")));
+          const liveActivityLabel = isLiveCuaForLoomi
             ? cuaMonitor!.activeAppName && cuaMonitor!.activeLabel
               ? `正在操控「${cuaMonitor!.activeAppName}」· ${cuaMonitor!.activeLabel}`
               : cuaMonitor!.activeLabel || execution.label
             : execution.label;
           return (
             <article className={styles.turn} key={execution.requestId}>
-              <VeloThinkingBubble
+              <LoomiThinkingBubble
                 appearance={appearance}
                 activityLabel={liveActivityLabel}
                 origin={execution.origin === "popup" ? "小窗" : executions.length > 1 ? "主窗" : undefined}
                 onStop={() => agent.stop(execution.requestId)}
               />
               {permRequest && respondPermission && (
-                <VeloPermissionCard
+                <LoomiPermissionCard
                   key={permRequest.requestId}
                   request={permRequest}
                   queueCount={permQueue.length}
@@ -278,12 +278,17 @@ function Timeline({
   );
 }
 
-const firstVisitKey = "veloom.velo.firstHintSeen";
+const firstVisitKey = "veloom.loomi.firstHintSeen";
+const legacyFirstVisitKey = "veloom.velo.firstHintSeen";
 let seenWithoutStorage = false;
 
 function firstVisit() {
   try {
-    return !seenWithoutStorage && !window.localStorage.getItem(firstVisitKey);
+    return (
+      !seenWithoutStorage &&
+      !window.localStorage.getItem(firstVisitKey) &&
+      !window.localStorage.getItem(legacyFirstVisitKey)
+    );
   } catch {
     return !seenWithoutStorage;
   }
@@ -314,8 +319,8 @@ function FirstHint() {
   return show ? <p>启用后，直接告诉我跟进什么、何时汇报。</p> : null;
 }
 
-export function ProactiveAgentView(props: VeloProps) {
-  const { agent, snapshot, running, onRun, onRefresh, onSettings, veloAppearance, loadError } = props;
+export function ProactiveAgentView(props: LoomiProps) {
+  const { agent, snapshot, running, onRun, onRefresh, onSettings, loomiAppearance, loadError } = props;
   const client = useVeloomClient();
   const { view } = agent;
   const [drop, setDrop] = useState(false);
@@ -375,13 +380,13 @@ export function ProactiveAgentView(props: VeloProps) {
       setChanging(false);
     }
   }
-  const veloName = getVeloDisplayName(veloAppearance);
+  const loomiName = getLoomiDisplayName(loomiAppearance);
   const empty = !view?.turns.length && !agent.pendingChat && !view?.executions?.length;
   const issue = agent.error || loadError || (enabled && (snapshot.options.unavailable || view?.gaps[0]));
   return (
     <div
       className={styles.page}
-      data-palette={veloAppearance?.palette ?? "sky"}
+      data-palette={loomiAppearance?.palette ?? "sky"}
       data-drop={drop || undefined}
       onDragOver={(event) => {
         if (event.dataTransfer.types.includes("Files")) {
@@ -408,7 +413,7 @@ export function ProactiveAgentView(props: VeloProps) {
         document.getElementById("agent-input")?.focus();
       }}
     >
-      <VeloHeader {...props} busy={busy} changing={changing} run={update} empty={empty} />
+      <LoomiHeader {...props} busy={busy} changing={changing} run={update} empty={empty} />
       {issue && (
         <div role="alert" className={styles.alert} data-has-face={!empty || undefined}>
           <span>{issue}</span>
@@ -433,8 +438,8 @@ export function ProactiveAgentView(props: VeloProps) {
         <Timeline
           agent={agent}
           turns={view.turns}
-          appearance={veloAppearance}
-          veloName={veloName}
+          appearance={loomiAppearance}
+          loomiName={loomiName}
           requests={props.requests}
           respond={props.respond}
           permissions={props.permissions}
@@ -443,7 +448,7 @@ export function ProactiveAgentView(props: VeloProps) {
         />
       ) : (
         <div className={styles.empty}>
-          <VeloFace {...props} empty busy={busy} />
+          <LoomiFace {...props} empty busy={busy} />
           {snapshot && !issue && !returning && !busy && <FirstHint />}
           {snapshot && (!enabled || !ready) && (
             <Button
@@ -452,7 +457,7 @@ export function ProactiveAgentView(props: VeloProps) {
               disabled={changing || busy}
               onClick={() => (enabled ? onSettings("sources") : void update())}
             >
-              {enabled ? "选择读取范围" : `启用 ${veloName}`}
+              {enabled ? "选择读取范围" : `启用 ${loomiName}`}
             </Button>
           )}
           {snapshot && enabled && ready && !busy && (
@@ -485,7 +490,7 @@ export function ProactiveAgentView(props: VeloProps) {
           )}
         </div>
       )}
-      <VeloComposer
+      <LoomiComposer
         {...props}
         enabled={!!enabled}
         readsRecords={snapshot?.options.selection.captures}

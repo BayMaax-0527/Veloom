@@ -87,9 +87,9 @@
     user-select: text;
   }
   .bubble {
-    --velo-bubble-radius: calc((var(--vl-radius-lg) + var(--vl-radius-xl)) / 2);
+    --loomi-bubble-radius: calc((var(--vl-radius-lg) + var(--vl-radius-xl)) / 2);
     max-width: 90%;
-    border-radius: var(--velo-bubble-radius);
+    border-radius: var(--loomi-bubble-radius);
     overflow-x: auto;
   }
   .article,
@@ -114,27 +114,27 @@
     margin-bottom: 0;
   }
   [data-palette="sky"] {
-    --velo-tint: var(--vl-velo-sky-s2);
-    --velo-send-bg: color-mix(in srgb, var(--vl-velo-sky-shadow) 95%, var(--vl-velo-sky-eye));
-    --velo-send-hover: color-mix(in srgb, var(--vl-velo-sky-shadow) 80%, var(--vl-velo-sky-eye));
+    --loomi-tint: var(--vl-loomi-sky-s2);
+    --loomi-send-bg: color-mix(in srgb, var(--vl-loomi-sky-shadow) 95%, var(--vl-loomi-sky-eye));
+    --loomi-send-hover: color-mix(in srgb, var(--vl-loomi-sky-shadow) 80%, var(--vl-loomi-sky-eye));
   }
   [data-palette="mint"] {
-    --velo-tint: var(--vl-velo-mint-s2);
-    --velo-send-bg: color-mix(in srgb, var(--vl-velo-mint-shadow) 65%, var(--vl-velo-mint-eye));
-    --velo-send-hover: color-mix(in srgb, var(--vl-velo-mint-shadow) 52%, var(--vl-velo-mint-eye));
+    --loomi-tint: var(--vl-loomi-mint-s2);
+    --loomi-send-bg: color-mix(in srgb, var(--vl-loomi-mint-shadow) 65%, var(--vl-loomi-mint-eye));
+    --loomi-send-hover: color-mix(in srgb, var(--vl-loomi-mint-shadow) 52%, var(--vl-loomi-mint-eye));
   }
   [data-palette="iris"] {
-    --velo-tint: var(--vl-velo-iris-s2);
-    --velo-send-bg: color-mix(in srgb, var(--vl-velo-iris-shadow) 95%, var(--vl-velo-iris-eye));
-    --velo-send-hover: color-mix(in srgb, var(--vl-velo-iris-shadow) 82%, var(--vl-velo-iris-eye));
+    --loomi-tint: var(--vl-loomi-iris-s2);
+    --loomi-send-bg: color-mix(in srgb, var(--vl-loomi-iris-shadow) 95%, var(--vl-loomi-iris-eye));
+    --loomi-send-hover: color-mix(in srgb, var(--vl-loomi-iris-shadow) 82%, var(--vl-loomi-iris-eye));
   }
   [data-palette="peach"] {
-    --velo-tint: var(--vl-velo-peach-s2);
-    --velo-send-bg: color-mix(in srgb, var(--vl-velo-peach-shadow) 70%, var(--vl-velo-peach-eye));
-    --velo-send-hover: color-mix(in srgb, var(--vl-velo-peach-shadow) 56%, var(--vl-velo-peach-eye));
+    --loomi-tint: var(--vl-loomi-peach-s2);
+    --loomi-send-bg: color-mix(in srgb, var(--vl-loomi-peach-shadow) 70%, var(--vl-loomi-peach-eye));
+    --loomi-send-hover: color-mix(in srgb, var(--vl-loomi-peach-shadow) 56%, var(--vl-loomi-peach-eye));
   }
   .user .bubble {
-    background: color-mix(in srgb, var(--velo-tint, var(--vl-accent)) 13%, var(--vl-subtle));
+    background: color-mix(in srgb, var(--loomi-tint, var(--vl-accent)) 13%, var(--vl-subtle));
     color: var(--vl-ink);
     max-width: 82%;
     white-space: pre-wrap;
@@ -163,9 +163,12 @@
     height: 6px;
     border-radius: 50%;
     corner-shape: round;
-    background: var(--velo-send-bg, color-mix(in srgb, var(--vl-velo-sky-s2) 55%, var(--vl-velo-sky-shadow)));
+    background: var(
+      --loomi-send-bg,
+      color-mix(in srgb, var(--vl-loomi-sky-s2) 55%, var(--vl-loomi-sky-shadow))
+    );
     opacity: 0.35;
-    animation: veloThinkingWave 1.25s ease-in-out infinite;
+    animation: loomiThinkingWave 1.25s ease-in-out infinite;
   }
   .thinkingDot:nth-child(2) {
     animation-delay: 0.18s;
@@ -180,7 +183,7 @@
     color: var(--vl-ink-2);
     white-space: nowrap;
   }
-  @keyframes veloThinkingWave {
+  @keyframes loomiThinkingWave {
     0%,
     80%,
     100% {
@@ -508,7 +511,7 @@
     gap: 6px;
     border: var(--vl-border-width) solid var(--vl-border-l2);
     border-radius: var(--vl-radius-sm);
-    background: var(--vl-velo-card-inset);
+    background: var(--vl-loomi-card-inset);
     padding: 8px 12px;
     margin: 0;
     white-space: pre-wrap;
@@ -595,7 +598,7 @@
   .starter:hover:not(:disabled) > svg,
   .presetChip:hover:not(:disabled) > svg,
   .pathPill:hover:not(:disabled) > svg {
-    color: var(--vl-velo-blue-ink);
+    color: var(--vl-loomi-blue-ink);
   }
   .presetChip {
     padding: 4px 10px;
@@ -619,7 +622,7 @@
     padding: 14px;
     border-radius: var(--vl-radius-md);
     border: var(--vl-border-width) solid var(--vl-border-l2);
-    background: var(--vl-velo-card-inset);
+    background: var(--vl-loomi-card-inset);
   }
   .inlineCard .presetChip {
     background: var(--vl-input-major);

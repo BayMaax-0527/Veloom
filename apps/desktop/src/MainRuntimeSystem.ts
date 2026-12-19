@@ -9,7 +9,7 @@ let activeQuietHours: AppPreferences["quietHours"] = DEFAULT_APP_PREFERENCES.qui
 let registeredGlobalShortcut: string | null = null;
 let shortcutTriggerCallback: (() => void) | null = null;
 
-export function setVeloShortcutHandler(cb: () => void): void {
+export function setLoomiShortcutHandler(cb: () => void): void {
   shortcutTriggerCallback = cb;
 }
 

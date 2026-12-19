@@ -505,18 +505,18 @@
   gap: 6px;
 }
 
-/* Step 3 Compact Velo Live Customizer */
-.vl-onboarding-velo-card {
+/* Step 3 Compact Loomi Live Customizer */
+.vl-onboarding-loomi-card {
   padding: 10px 12px;
 }
 
-.vl-onboarding-velo-stage {
+.vl-onboarding-loomi-stage {
   display: flex;
   align-items: stretch;
   gap: 12px;
 }
 
-.vl-onboarding-velo-preview {
+.vl-onboarding-loomi-preview {
   width: 88px;
   padding: 8px 4px;
   border-radius: var(--vl-radius-md);
@@ -530,13 +530,13 @@
   flex-shrink: 0;
 }
 
-.vl-onboarding-velo-caption {
+.vl-onboarding-loomi-caption {
   font-size: var(--vl-text-2xs);
   color: var(--vl-muted);
   white-space: nowrap;
 }
 
-.vl-onboarding-velo-picker {
+.vl-onboarding-loomi-picker {
   flex: 1;
   min-width: 0;
   display: flex;
@@ -578,7 +578,7 @@
   background: var(--vl-accent-soft);
 }
 
-.vl-onboarding-velo-bar {
+.vl-onboarding-loomi-bar {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -757,10 +757,10 @@
   .vl-onboarding-cli-grid {
     grid-template-columns: 1fr;
   }
-  .vl-onboarding-velo-stage {
+  .vl-onboarding-loomi-stage {
     flex-direction: column;
   }
-  .vl-onboarding-velo-preview {
+  .vl-onboarding-loomi-preview {
     width: 100%;
     flex-direction: row;
     gap: 10px;

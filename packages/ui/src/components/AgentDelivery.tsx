@@ -27,7 +27,7 @@ import {
   type Schedule,
 } from "./CoreDeliveryReviewParts.js";
 import styles from "./ProactiveAgentView.module.css";
-import { products, productName, ProductIcon } from "./VeloProducts.js";
+import { products, productName, ProductIcon } from "./LoomiProducts.js";
 
 type Product = LiteFilePlan | LiteReplyDraft;
 function title(p: Product) {

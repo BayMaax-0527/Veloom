@@ -1,4 +1,4 @@
-import { getVeloDisplayName } from "@veloom/shared";
+import { getLoomiDisplayName } from "@veloom/shared";
 import { dialog, nativeTheme, shell } from "electron";
 import { z } from "zod";
 import type {
@@ -82,7 +82,7 @@ export function registerCoreSettingsIpc(rt: MainRuntime): void {
     const previous = rt.cachedPreferences;
     rt.cachedPreferences = updated;
     await applyPreferencesSideEffects(updated, false);
-    if (getVeloDisplayName(previous.veloAppearance) !== getVeloDisplayName(updated.veloAppearance)) {
+    if (getLoomiDisplayName(previous.loomiAppearance) !== getLoomiDisplayName(updated.loomiAppearance)) {
       rt.refreshTray?.();
     }
     const cliEnvChanged =

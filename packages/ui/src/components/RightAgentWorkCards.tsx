@@ -16,8 +16,8 @@ import { AgentDelivery, type useDeliveryHistory } from "./AgentDelivery.js";
 import { pushFloatingToast } from "./FloatingToast.js";
 import type { WorkProduct as Product, WorkProductEdit as ProductEdit } from "./RightAgentWorkEditors.js";
 import insp from "./RightAgentWorkInspector.module.css";
-import cardStyles from "./VeloCards.module.css";
-import { openCard, productName, Workbook } from "./VeloProducts.js";
+import cardStyles from "./LoomiCards.module.css";
+import { openCard, productName, Workbook } from "./LoomiProducts.js";
 
 export interface DeliverableCardProps {
   agent: AgentController;

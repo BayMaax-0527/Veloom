@@ -237,19 +237,19 @@ export class DesktopLoom implements LoomCoreBridge, SnapshotPort {
     if (name === "veloom_loom_watch") this.notify("watch");
     return answer;
   }
-  get veloEnabled() {
+  get loomiEnabled() {
     return this.authorized && !this.closing && !this.failure;
   }
-  get veloReadsRecords() {
-    return this.veloEnabled && this.readsRecords;
+  get loomiReadsRecords() {
+    return this.loomiEnabled && this.readsRecords;
   }
   popupState() {
     return this.assistant?.state(true) ?? {};
   }
-  isPopupVeloSession(sessionId: string) {
+  isPopupLoomiSession(sessionId: string) {
     return this.assistant?.isPopupSession(sessionId) ?? false;
   }
-  get veloUnavailable() {
+  get loomiUnavailable() {
     return this.modelUnavailable;
   }
   async lite(request: LiteRequest, popup = false) {

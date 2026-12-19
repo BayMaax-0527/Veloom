@@ -531,7 +531,7 @@ export interface VeloomApi {
       }) => void
     ) => () => void;
   };
-  veloPopup: {
+  loomiPopup: {
     stop: (requestId: string) => Promise<void>;
     hide: () => Promise<void>;
     setPinned: (pinned: boolean) => Promise<{ pinned: boolean }>;
@@ -562,7 +562,7 @@ export interface VeloomApi {
       contentFontSize?: number;
       codeFontSize?: number;
       enterKeyMode: AppPreferences["enterKeyMode"];
-      appearance: AppPreferences["veloAppearance"];
+      appearance: AppPreferences["loomiAppearance"];
       domain: "work" | "personal";
       project: Pick<ProjectRecord, "id" | "path" | "name"> | null;
     }>;

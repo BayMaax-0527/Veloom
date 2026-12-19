@@ -21,9 +21,9 @@ import type { MainRuntime } from "./MainRuntime.js";
 export function sendEvent(rt: MainRuntime, event: StreamEvent): void {
   if (
     "sessionId" in event &&
-    (event.sessionId?.startsWith("velo:") || event.sessionId?.startsWith("velo-scope:"))
+    (event.sessionId?.startsWith("loomi:") || event.sessionId?.startsWith("loomi-scope:"))
   ) {
-    rt.veloStreams?.get(event.sessionId)?.(event);
+    rt.loomiStreams?.get(event.sessionId)?.(event);
     if (
       event.type !== "elicitation_request" &&
       event.type !== "elicitation_resolved" &&
@@ -32,8 +32,8 @@ export function sendEvent(rt: MainRuntime, event: StreamEvent): void {
     ) {
       return;
     }
-    if (rt.veloPopup && !rt.veloPopup.isDestroyed()) {
-      sendTypedRendererEvent(rt.veloPopup, "veloom:event", event);
+    if (rt.loomiPopup && !rt.loomiPopup.isDestroyed()) {
+      sendTypedRendererEvent(rt.loomiPopup, "veloom:event", event);
     }
   }
   sendTypedRendererEvent(rt.mainWindow, "veloom:event", event);

@@ -5,10 +5,10 @@ import { StrictMode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { useProactiveAgent } from "../app/UseProactiveAgent.js";
 import { createEmptyCoreState, installMockVeloomClient } from "../services/VeloomClient.js";
-import { ProactiveAgentView, type VeloProps } from "./ProactiveAgentView.js";
+import { ProactiveAgentView, type LoomiProps } from "./ProactiveAgentView.js";
 import { RightAgentWorkTab } from "./RightAgentWorkTab.js";
-import { VeloDialog } from "./VeloDialog.js";
-import { VeloMattersPanel } from "./VeloMattersPanel.js";
+import { LoomiDialog } from "./LoomiDialog.js";
+import { LoomiMattersPanel } from "./LoomiMattersPanel.js";
 
 const snapshot = createEmptyCoreState();
 snapshot.options.enabled = true;
@@ -16,10 +16,10 @@ snapshot.background = { running: true, independent: false, waiting: 0 };
 
 type HostProps = { active?: boolean; signal?: number } & Partial<
   Pick<
-    VeloProps,
+    LoomiProps,
     | "snapshot"
-    | "veloAppearance"
-    | "onUpdateVeloAppearance"
+    | "loomiAppearance"
+    | "onUpdateLoomiAppearance"
     | "rightPaneOpen"
     | "onToggleRightPane"
     | "onSettings"
@@ -51,7 +51,7 @@ function Host({ active = true, signal = 0, ...props }: HostProps) {
         />
       ) : (
         props.rightPaneOpen && (
-          <VeloMattersPanel
+          <LoomiMattersPanel
             agent={agent}
             refreshSignal={signal}
             onOpenFiles={() => {}}
@@ -169,7 +169,7 @@ afterEach(() => {
   cleanup();
   restore?.();
   vi.restoreAllMocks();
-  window.localStorage.removeItem("veloom.velo.firstHintSeen");
+  window.localStorage.removeItem("veloom.loomi.firstHintSeen");
 });
 function setup(view = current, props: HostProps = {}) {
   const lite = vi.fn(async (_: LiteRequest) => view);
@@ -227,11 +227,11 @@ const firstHint = "启用后，直接告诉我跟进什么、何时汇报。";
 describe("Loomi 初次启用与轻量浮层", () => {
   it("等待状态和对话加载，严格模式重放与普通刷新保留当次提示，重开不再展示", async () => {
     const disabled = createEmptyCoreState();
-    const onUpdateVeloAppearance = vi.fn();
+    const onUpdateLoomiAppearance = vi.fn();
     const { rerender, setEnabled } = setup(empty, { active: false });
-    const page = (state: VeloProps["snapshot"], active = true) => (
+    const page = (state: LoomiProps["snapshot"], active = true) => (
       <StrictMode>
-        <Host active={active} snapshot={state} onUpdateVeloAppearance={onUpdateVeloAppearance} />
+        <Host active={active} snapshot={state} onUpdateLoomiAppearance={onUpdateLoomiAppearance} />
       </StrictMode>
     );
     rerender(page(null));
@@ -286,8 +286,8 @@ describe("Loomi 初次启用与轻量浮层", () => {
   });
 
   it.each([empty, current])("两种头像入口都只打开同一层形象选项 %#", async (view) => {
-    const onUpdateVeloAppearance = vi.fn();
-    const { controlBackground, deliveryIssue, setEnabled } = setup(view, { onUpdateVeloAppearance });
+    const onUpdateLoomiAppearance = vi.fn();
+    const { controlBackground, deliveryIssue, setEnabled } = setup(view, { onUpdateLoomiAppearance });
     const face = await screen.findByRole("button", { name: "自定义 Loomi 形象" });
     const bar = within(screen.getByRole("banner"));
     expect(bar.getAllByRole("button")).toHaveLength(view.turns.length ? 2 : 1);
@@ -304,7 +304,7 @@ describe("Loomi 初次启用与轻量浮层", () => {
     fireEvent.click(picker.getByRole("radio", { name: "暖云桃" }));
     fireEvent.click(picker.getByRole("radio", { name: "精致小嘴" }));
     fireEvent.click(picker.getByRole("button", { name: /切换侧栏图标/ }));
-    expect(onUpdateVeloAppearance.mock.calls).toEqual([
+    expect(onUpdateLoomiAppearance.mock.calls).toEqual([
       [{ species: "foxy" }],
       [{ palette: "peach" }],
       [{ mouth: "cat" }],
@@ -359,7 +359,7 @@ describe("Loomi 初次启用与轻量浮层", () => {
       <Host
         rightPaneOpen
         onToggleRightPane={onToggleRightPane}
-        veloAppearance={{ species: "miu", palette: "mint", mouth: "smile", iconStyle: "eyes" }}
+        loomiAppearance={{ species: "miu", palette: "mint", mouth: "smile", iconStyle: "eyes" }}
       />
     );
     expect(document.querySelector('[data-palette="mint"]')).toBeTruthy();
@@ -483,7 +483,7 @@ describe("私有动态与工作右栏", () => {
     const chat = vi.fn(async () => ({ text: "这是这次的回复" }));
     const mock = installMockVeloomClient({
       loom2: { core: { lite } },
-      veloPopup: {
+      loomiPopup: {
         hide,
         chat,
         context: async () => ({
@@ -497,7 +497,7 @@ describe("私有动态与工作右栏", () => {
       },
     });
     restore = mock.restore;
-    render(<VeloDialog />);
+    render(<LoomiDialog />);
     const input = (await screen.findByLabelText("给 Loomi 发消息")) as HTMLTextAreaElement;
     fireEvent.change(input, { target: { value: "进展如何" } });
     fireEvent.keyDown(input, { key: "Enter", isComposing: true });
@@ -746,7 +746,7 @@ describe("私有动态与工作右栏", () => {
       target: { cardId: "card-1", productId: "draft-1", label: "在主窗口审阅回信草稿" },
     }));
     const mock = installMockVeloomClient({
-      veloPopup: {
+      loomiPopup: {
         hide: async () => {},
         setPinned,
         open,
@@ -765,7 +765,7 @@ describe("私有动态与工作右栏", () => {
       },
     });
     restore = mock.restore;
-    render(<VeloDialog />);
+    render(<LoomiDialog />);
 
     const input = (await screen.findByLabelText("给 Loomi 发消息")) as HTMLTextAreaElement;
     fireEvent.click(screen.getByRole("button", { name: "钉住小窗" }));
@@ -857,12 +857,12 @@ describe("私有动态与工作右栏", () => {
     expect(input.value).toBe("如果网络断了呢");
   });
 
-  it("VeloDialog composer expands on multiline input, collapses when cleared, and highlights file drag-over", async () => {
+  it("LoomiDialog composer expands on multiline input, collapses when cleared, and highlights file drag-over", async () => {
     const mock = installMockVeloomClient({
       quickInbox: {
         getDroppedFilePaths: vi.fn(() => ["/tmp/demo-brief.pdf"]),
       },
-      veloPopup: {
+      loomiPopup: {
         context: vi.fn().mockResolvedValue({
           enabled: true,
           readsRecords: true,
@@ -876,7 +876,7 @@ describe("私有动态与工作右栏", () => {
       },
     });
     restore = mock.restore;
-    render(<VeloDialog />);
+    render(<LoomiDialog />);
 
     const input = (await screen.findByLabelText("给 Loomi 发消息")) as HTMLTextAreaElement;
     const line = input.parentElement as HTMLElement;
@@ -907,8 +907,8 @@ describe("私有动态与工作右栏", () => {
   });
 
   it("自定义伙伴名称实时同步到顶栏状态胶囊、输入框提示与视野标题", async () => {
-    const onUpdateVeloAppearance = vi.fn();
-    const { rerender } = setup(current, { onUpdateVeloAppearance });
+    const onUpdateLoomiAppearance = vi.fn();
+    const { rerender } = setup(current, { onUpdateLoomiAppearance });
     const face = await screen.findByRole("button", { name: "自定义 Loomi 形象" });
     fireEvent.click(face);
     const picker = within(screen.getByRole("dialog", { name: "Loomi 形象" }));
@@ -916,11 +916,17 @@ describe("私有动态与工作右栏", () => {
     const input = picker.getByRole("textbox", { name: "修改伙伴名称" });
     fireEvent.change(input, { target: { value: "BayMax" } });
     fireEvent.keyDown(input, { key: "Enter" });
-    expect(onUpdateVeloAppearance).toHaveBeenLastCalledWith({ name: "BayMax" });
+    expect(onUpdateLoomiAppearance).toHaveBeenLastCalledWith({ name: "BayMax" });
     rerender(
       <Host
-        onUpdateVeloAppearance={onUpdateVeloAppearance}
-        veloAppearance={{ species: "miu", palette: "sky", mouth: "smile", iconStyle: "eyes", name: "BayMax" }}
+        onUpdateLoomiAppearance={onUpdateLoomiAppearance}
+        loomiAppearance={{
+          species: "miu",
+          palette: "sky",
+          mouth: "smile",
+          iconStyle: "eyes",
+          name: "BayMax",
+        }}
       />
     );
     expect(screen.getByRole("button", { name: "自定义 BayMax 形象" }).textContent).toContain("BayMax");

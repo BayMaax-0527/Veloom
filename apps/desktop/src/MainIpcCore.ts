@@ -29,7 +29,7 @@ import { detectDesktopAcpProviders } from "./MainIpcCliAgents.js";
 import { registerSearchAndUsageIpc } from "./MainIpcSearchUsage.js";
 import { registerUsabilityIpc } from "./MainIpcUsability.js";
 import { disposeSessionMcpPool } from "./SessionMcpPool.js";
-import { ensureDefaultPersonalProject } from "./VeloSessionPool.js";
+import { ensureDefaultPersonalProject } from "./LoomiSessionPool.js";
 import {
   assertInsideProject,
   buildCliSpawnEnv,

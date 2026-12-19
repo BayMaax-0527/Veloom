@@ -33,7 +33,7 @@ const { SettingsSpeechSection } = await import("../packages/ui/src/components/Se
 const { SettingsNotificationsSection } = await import(
   "../packages/ui/src/components/SettingsNotificationsSection.js"
 );
-const { SettingsVeloSection } = await import("../packages/ui/src/components/SettingsVeloSection.js");
+const { SettingsLoomiSection } = await import("../packages/ui/src/components/SettingsLoomiSection.js");
 const { SettingsApiProfileForm } = await import("../packages/ui/src/components/SettingsApiProfileForm.js");
 hooks.deregister();
 
@@ -44,8 +44,9 @@ test("normalizeSettingsSection and normalizeSettingsTarget map legacy section id
   assert.equal(normalizeSettingsSection("agent"), "chat");
   assert.equal(normalizeSettingsSection("chat"), "chat");
   assert.equal(normalizeSettingsSection("speech"), "chat");
-  assert.equal(normalizeSettingsSection("loom"), "velo");
-  assert.equal(normalizeSettingsSection("velo"), "velo");
+  assert.equal(normalizeSettingsSection("loom"), "loomi");
+  assert.equal(normalizeSettingsSection("velo"), "loomi");
+  assert.equal(normalizeSettingsSection("loomi"), "loomi");
   assert.equal(normalizeSettingsSection("network"), "data");
   assert.equal(normalizeSettingsSection("data"), "data");
   assert.equal(normalizeSettingsSection("unknown"), "general");
@@ -53,17 +54,17 @@ test("normalizeSettingsSection and normalizeSettingsTarget map legacy section id
 
   assert.deepEqual(normalizeSettingsTarget("usage"), { section: "providers", modelsTab: "usage" });
   assert.deepEqual(normalizeSettingsTarget("network"), { section: "data", dataTab: "network" });
-  assert.deepEqual(normalizeSettingsTarget("loom"), { section: "velo" });
+  assert.deepEqual(normalizeSettingsTarget("loom"), { section: "loomi" });
 });
 
-test("SettingsVeloSection hosts expanded Loomi models, appearance, reminders, domain default, and outbound lock", () => {
+test("SettingsLoomiSection hosts expanded Loomi models, appearance, reminders, domain default, and outbound lock", () => {
   const html = renderToStaticMarkup(
-    createElement(SettingsVeloSection, {
+    createElement(SettingsLoomiSection, {
       preferences: DEFAULT_APP_PREFERENCES,
       providers: [],
       onUpdatePreferences: async () => {},
       onOpenProviders: () => {},
-      onOpenVeloScope: () => {},
+      onOpenLoomiScope: () => {},
       onNotice: () => {},
     })
   );
@@ -163,7 +164,7 @@ test("SettingsGeneralSection stays focused on appearance/window/shortcuts; Speec
     createElement(SettingsNotificationsSection, {
       preferences: DEFAULT_APP_PREFERENCES,
       onUpdatePreferences: async () => {},
-      onOpenVelo: () => {},
+      onOpenLoomi: () => {},
     })
   );
   assert.match(notifHtml, /桌面事件通知/);

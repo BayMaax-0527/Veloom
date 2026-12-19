@@ -25,7 +25,7 @@ export {
   sendTypedRendererEvent,
 };
 
-export type IpcTrustScope = "main-only" | "velo-only" | "main-or-velo";
+export type IpcTrustScope = "main-only" | "loomi-only" | "main-or-loomi";
 
 export interface SecureIpcOptions {
   scope?: IpcTrustScope;
@@ -59,8 +59,8 @@ export function isTrustedIpcEvent(
   scope: IpcTrustScope = "main-only"
 ): boolean {
   return (
-    ((scope === "main-only" || scope === "main-or-velo") && isWindowMainFrame(rt, rt.mainWindow, event)) ||
-    ((scope === "velo-only" || scope === "main-or-velo") && isWindowMainFrame(rt, rt.veloPopup, event))
+    ((scope === "main-only" || scope === "main-or-loomi") && isWindowMainFrame(rt, rt.mainWindow, event)) ||
+    ((scope === "loomi-only" || scope === "main-or-loomi") && isWindowMainFrame(rt, rt.loomiPopup, event))
   );
 }
 

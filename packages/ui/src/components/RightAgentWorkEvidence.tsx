@@ -9,7 +9,7 @@ import {
   WorkSources as Sources,
 } from "./RightAgentWorkEditors.js";
 import insp from "./RightAgentWorkInspector.module.css";
-import cardStyles from "./VeloCards.module.css";
+import cardStyles from "./LoomiCards.module.css";
 
 interface RightAgentWorkEvidenceProps {
   agent: AgentController;

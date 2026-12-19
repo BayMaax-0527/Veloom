@@ -1,4 +1,4 @@
-import { getVeloDisplayName } from "@veloom/shared";
+import { getLoomiDisplayName } from "@veloom/shared";
 import { useEffect, useLayoutEffect, useMemo, useState } from "react";
 import { AttachmentImageLightbox } from "../components/ChatAttachments.js";
 import { CommandPalette, type PaletteAction } from "../components/CommandPalette.js";
@@ -75,13 +75,13 @@ export function AppModalsHost({ app }: { app: AppState }) {
   }, [paletteOpen, loom.loom2Snapshot]);
 
   const loomRefOn = activeSession ? Boolean(activeSession.loomReferenceEnabled) : draftLoomRef;
-  const veloAppearance = prefs.preferences.veloAppearance;
-  const veloName = getVeloDisplayName(veloAppearance);
+  const loomiAppearance = prefs.preferences.loomiAppearance;
+  const loomiName = getLoomiDisplayName(loomiAppearance);
 
   const paletteActions = useMemo<PaletteAction[]>(() => {
     const base = buildCommandPaletteActions({
       theme: prefs.theme,
-      veloName,
+      loomiName,
       onNewSession: () => void actions.handleNewSession(),
       onSelectTab: nav.setNavTab,
       onOpenPluginHome: nav.openPluginHome,
@@ -93,23 +93,23 @@ export function AppModalsHost({ app }: { app: AppState }) {
     const quickUtilityActions: PaletteAction[] = [
       {
         id: "toggle-loom-ref",
-        label: loomRefOn ? `关闭当前会话的 ${veloName} 引用` : `开启当前会话的 ${veloName} 引用`,
+        label: loomRefOn ? `关闭当前会话的 ${loomiName} 引用` : `开启当前会话的 ${loomiName} 引用`,
         subtitle: loomRefOn
-          ? `停止向当前模型提供 ${veloName} 查询`
-          : `允许当前模型按需查询本项目获准的 ${veloName} 记忆和工作进展`,
-        keywords: `${veloName} loomi velo loom reference memory context toggle 脉络 引用 开关 记忆`,
+          ? `停止向当前模型提供 ${loomiName} 查询`
+          : `允许当前模型按需查询本项目获准的 ${loomiName} 记忆和工作进展`,
+        keywords: `${loomiName} loomi loom reference memory context toggle 脉络 引用 开关 记忆`,
         icon: "loom-toggle",
         group: "快捷动作",
         badge: loomRefOn ? "已开启" : "已关闭",
         onRun: () => {
           if (isStreaming) {
-            pushFloatingToast(`当前对话正在运行中，请等待回复完成后再切换 ${veloName} 引用`);
+            pushFloatingToast(`当前对话正在运行中，请等待回复完成后再切换 ${loomiName} 引用`);
             return;
           }
           void actions.handleToggleLoomReference().then((ok) => {
             if (ok && !activeSessionId) {
               pushFloatingToast(
-                loomRefOn ? `已关闭当前会话 ${veloName} 引用` : `已开启当前会话 ${veloName} 引用`
+                loomRefOn ? `已关闭当前会话 ${loomiName} 引用` : `已开启当前会话 ${loomiName} 引用`
               );
             }
           });
@@ -117,18 +117,18 @@ export function AppModalsHost({ app }: { app: AppState }) {
       },
       {
         id: "refresh-loom-cycle",
-        label: `让 ${veloName} 检查更新`,
+        label: `让 ${loomiName} 检查更新`,
         subtitle: "仅整理已允许读取的材料，核对需要本人处理的事项",
-        keywords: `${veloName} loomi velo loom refresh sync distill update 脉络 检查 更新 整理 同步`,
+        keywords: `${loomiName} loomi loom refresh sync distill update 脉络 检查 更新 整理 同步`,
         icon: "loom-refresh",
         group: "快捷动作",
         onRun: () => {
           if (loom.loom2RunningCycle) {
-            pushFloatingToast(`${veloName} 已在后台检查更新…`);
+            pushFloatingToast(`${loomiName} 已在后台检查更新…`);
             return;
           }
           void loom.handleRunLoom2FastCycle();
-          pushFloatingToast(`${veloName} 正在检查更新…`);
+          pushFloatingToast(`${loomiName} 正在检查更新…`);
         },
       },
       {
@@ -144,13 +144,13 @@ export function AppModalsHost({ app }: { app: AppState }) {
         },
       },
       {
-        id: "open-settings-velo",
-        label: `打开设置：${veloName} 与模型`,
-        subtitle: `配置 ${veloName} 形象、初筛与整理模型、小窗热键、提醒节拍与外发保护`,
-        keywords: `${veloName} loomi velo loom avatar model shortcut reminder digest 脉络 形象 模型 快捷键 提醒`,
+        id: "open-settings-loomi",
+        label: `打开设置：${loomiName} 与模型`,
+        subtitle: `配置 ${loomiName} 形象、初筛与整理模型、小窗热键、提醒节拍与外发保护`,
+        keywords: `${loomiName} loomi loom avatar model shortcut reminder digest 脉络 形象 模型 快捷键 提醒`,
         icon: "settings",
         group: "快捷动作",
-        onRun: () => openSettings("velo"),
+        onRun: () => openSettings("loomi"),
       },
       {
         id: "open-settings-providers",
@@ -172,9 +172,9 @@ export function AppModalsHost({ app }: { app: AppState }) {
       },
       {
         id: "open-settings-loom",
-        label: `打开 ${veloName} 视野`,
+        label: `打开 ${loomiName} 视野`,
         subtitle: "查看或调整读取来源、身份规则与自动更新",
-        keywords: `${veloName} loomi velo loom sources scope automation 脉络 设置 来源 范围 视野`,
+        keywords: `${loomiName} loomi loom sources scope automation 脉络 设置 来源 范围 视野`,
         icon: "loom",
         group: "快捷动作",
         onRun: async () => {
@@ -245,7 +245,7 @@ export function AppModalsHost({ app }: { app: AppState }) {
     providers,
     setSettingsOpen,
     setSettingsSection,
-    veloName,
+    loomiName,
   ]);
 
   async function handleOpenRecentItem(rec: RecentPaletteRecord) {
@@ -291,7 +291,7 @@ export function AppModalsHost({ app }: { app: AppState }) {
         projectId={activeProjectId}
         projectRoot={activeProject?.path ?? null}
         projectName={activeProject?.name}
-        veloAppearance={veloAppearance}
+        loomiAppearance={loomiAppearance}
         initialMode={app.paletteInitialMode}
         initialQuery={app.paletteInitialQuery}
         theme={prefs.theme}
@@ -361,7 +361,7 @@ export function AppModalsHost({ app }: { app: AppState }) {
           setOnboardingOpen(false);
         }}
         onFirstEnableRun={() => void loom.handleRunLoom2FastCycle()}
-        onOpenVelo={() => void nav.setNavTab("loom")}
+        onOpenLoomi={() => void nav.setNavTab("loom")}
         onClose={() => {
           setOnboardingInitialStep(1);
           setOnboardingOpen(false);
@@ -396,7 +396,7 @@ export function AppModalsHost({ app }: { app: AppState }) {
           loom.setLoom2RefreshSignal((n) => n + 1);
         }}
         onNavigateSection={navigateSettings}
-        onOpenVeloScope={() => {
+        onOpenLoomiScope={() => {
           void nav.setNavTab("loom").then((ok) => {
             if (ok) requestScope((value) => value + 1);
           });

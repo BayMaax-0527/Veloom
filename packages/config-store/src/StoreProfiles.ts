@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { apiCredentialIssue } from "../../shared/src/CoreTypes.js";
-import { normalizeVeloAppearance } from "@veloom/shared";
+import { normalizeLoomiAppearance } from "@veloom/shared";
 import { writeStateJson } from "../../shared/src/StateFiles.js";
 import type {
   ApiProviderProfile,
@@ -221,9 +221,9 @@ export function setAppPreferencesOp(
             injectLoomGlossary: patch.speech.injectLoomGlossary ?? current.speech?.injectLoomGlossary ?? true,
           }
         : current.speech,
-      veloAppearance: patch.veloAppearance
-        ? normalizeVeloAppearance(patch.veloAppearance, normalizeVeloAppearance(current.veloAppearance))
-        : current.veloAppearance,
+      loomiAppearance: patch.loomiAppearance
+        ? normalizeLoomiAppearance(patch.loomiAppearance, normalizeLoomiAppearance(current.loomiAppearance))
+        : current.loomiAppearance,
       cliOverrides: nextCliOverrides,
     });
     const change = prepare?.(merged);

@@ -32,7 +32,7 @@ const DAY_MS = 86_400_000;
 const CLEAR_PREFIX = "clear:v1:";
 
 /**
- * Lightweight in-process metadata store for Velo / Loom Lite (`auth`, `pulse:v1`,
+ * Lightweight in-process metadata store for Loomi / Loom Lite (`auth`, `pulse:v1`,
  * `exportOrigins`, `clearWatermarks`, `deliveryGuards`, `personal` handover).
  * Eliminates spawning a permanent 4 MB `CoreWorker` V8 isolate thread on startup while
  * preserving 100% compatibility with `state.sqlite` format and `CoreWorkerClient.call`.

@@ -1,6 +1,6 @@
 # Loomi 前台执行与交付核对记录
 
-2026-12-18，独立分支 `codex/velo-shared-execution`，主线基线 `3365985`。本文对应[共享执行方案的 18 项验收](VeloAgentArchitecture.md#9-验收矩阵)。各项只列已经验证的行为和仍需核实的边界。线上测试在该基线的开发工作树进行，之后又补了审批复核、简报部分更新和中断恢复。自动化回归覆盖最终整合版本。
+2026-12-18，独立分支 `codex/loomi-shared-execution`，主线基线 `3365985`。本文对应[共享执行方案的 18 项验收](LoomiAgentArchitecture.md#9-验收矩阵)。各项只列已经验证的行为和仍需核实的边界。线上测试在该基线的开发工作树进行，之后又补了审批复核、简报部分更新和中断恢复。自动化回归覆盖最终整合版本。
 
 ## 用户现在可以做什么
 
@@ -46,7 +46,7 @@
 ## 回归入口
 
 - [附件编译与重放](../scripts/DocumentPromptCoverageRegression.test.ts)、[文档与真实 MCP](../scripts/DocumentReaderRegression.test.ts)、[API 传输](../scripts/ApiMaterialTransportRegression.test.ts)
-- [前台执行、简报与恢复](../scripts/VeloExecutionRegression.test.ts)、[Office 并发与权限](../scripts/EngineAuditRegression.test.ts)、[独立交付](../scripts/ActionDeliveryRegression.test.ts)
-- [成果交互](../packages/ui/src/components/VeloOutcomes.test.tsx)、[输入与小窗](../packages/ui/src/components/VeloComposer.test.tsx)
+- [前台执行、简报与恢复](../scripts/LoomiExecutionRegression.test.ts)、[Office 并发与权限](../scripts/EngineAuditRegression.test.ts)、[独立交付](../scripts/ActionDeliveryRegression.test.ts)
+- [成果交互](../packages/ui/src/components/LoomiOutcomes.test.tsx)、[输入与小窗](../packages/ui/src/components/LoomiComposer.test.tsx)
 
 本次本地工作树的 `.runtime/verification/` 保存脱敏请求摘要、合成工作簿、截图与门禁日志，不随源码提交。截图中的“小窗核对完成。”是模拟模型回复。实际在线调用与界面模拟分别留证。

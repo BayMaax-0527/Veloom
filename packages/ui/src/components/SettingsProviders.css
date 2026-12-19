@@ -1,7 +1,7 @@
 @layer components {
   /* =========================================================
    Unified Settings Navigation Groups, Top Capsule Sub-Tabs,
-   Inline Direct API Vendor Picker & Velo Models
+   Inline Direct API Vendor Picker & Loomi Models
    ========================================================= */
 
   .vl-settings-nav-group {
@@ -487,8 +487,8 @@
     overflow-y: auto;
   }
 
-  .vl-velo-shortcut-controls,
-  .vl-velo-reminder-controls {
+  .vl-loomi-shortcut-controls,
+  .vl-loomi-reminder-controls {
     display: flex;
     align-items: center;
     flex-wrap: wrap;
@@ -496,31 +496,31 @@
     gap: 8px;
   }
 
-  .vl-velo-route-controls {
+  .vl-loomi-route-controls {
     display: grid;
     gap: 8px;
     min-width: 0;
     max-width: 100%;
   }
 
-  .vl-velo-models .vl-settings-row,
-  .vl-velo-models .vl-setting-label {
+  .vl-loomi-models .vl-settings-row,
+  .vl-loomi-models .vl-setting-label {
     overflow-wrap: anywhere;
   }
 
-  .vl-velo-models .vl-settings-row {
+  .vl-loomi-models .vl-settings-row {
     flex-wrap: wrap;
   }
 
-  .vl-velo-models .vl-settings-row > div:first-child {
+  .vl-loomi-models .vl-settings-row > div:first-child {
     flex-basis: 180px;
   }
 
-  .vl-velo-models .vl-settings-select {
+  .vl-loomi-models .vl-settings-select {
     text-overflow: ellipsis;
   }
 
-  .vl-velo-models .vl-settings-row .vl-velo-warning {
+  .vl-loomi-models .vl-settings-row .vl-loomi-warning {
     color: var(--vl-warning-ink);
   }
 

@@ -126,7 +126,7 @@ function RoutePicker({
           </p>
         )}
         {unavailable && (
-          <p role="status" className="vl-velo-warning">
+          <p role="status" className="vl-loomi-warning">
             所选引擎不可用，不会自动换用其他模型。
           </p>
         )}
@@ -137,7 +137,7 @@ function RoutePicker({
         {independent && effective?.enabled && !id && !unavailable && <p>暂无来源使用此初筛设置。</p>}
         {options && !cfg && <p role="status">无法读取模型列表，已保留原有选择。</p>}
       </div>
-      <div className="vl-velo-route-controls">
+      <div className="vl-loomi-route-controls">
         <select
           className="text-input vl-settings-select"
           aria-label={prefix + "引擎"}

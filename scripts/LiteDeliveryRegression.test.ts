@@ -173,7 +173,7 @@ async function sample(t: TestContext, office = false) {
   };
 }
 
-test("Velo outbound restriction blocks signing a reply but preserves the draft and local preview", async (t) => {
+test("Loomi outbound restriction blocks signing a reply but preserves the draft and local preview", async (t) => {
   const h = await sample(t);
   h.access.auth.selection.blockOutbound = true;
   await assert.rejects(h.desktop.deliveryReview(draft), /外发已在权限与安全中禁用/);

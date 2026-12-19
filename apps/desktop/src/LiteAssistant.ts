@@ -1,6 +1,6 @@
-import { VeloRuns } from "./VeloRuns.js";
-import { foregroundModel, foregroundModels, executeVelo } from "./VeloExecution.js";
-import { handleProduct } from "./VeloFiles.js";
+import { LoomiRuns } from "./LoomiRuns.js";
+import { foregroundModel, foregroundModels, executeLoomi } from "./LoomiExecution.js";
+import { handleProduct } from "./LoomiFiles.js";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { combineHistory } from "@veloom/context-loom/lite/LoomRetention";
@@ -26,7 +26,7 @@ import {
   requireItem,
   type ModelResponse,
 } from "@veloom/context-loom/core/Contracts";
-import { getVeloDisplayName } from "@veloom/shared";
+import { getLoomiDisplayName } from "@veloom/shared";
 import type { CoreProgress, CoreState, RunTrigger } from "@veloom/shared/LoomCoreTypes.js";
 import type { LiteRequest } from "@veloom/shared/LoomLite.js";
 import type { LoomActionItem } from "@veloom/shared/LoomTypes.js";
@@ -48,7 +48,7 @@ import {
 } from "./LiteSources.js";
 import { readLiteFile, verifyLitePlan } from "./LiteFile.js";
 import { extractLiteGlossaryTerms } from "./LoomGlossaryTerms.js";
-import { VeloSettings } from "./VeloSettings.js";
+import { LoomiSettings } from "./LoomiSettings.js";
 import type { AppliedProduct } from "./ActionDelivery.js";
 
 function action(w: Work): LoomActionItem {
@@ -71,7 +71,7 @@ function action(w: Work): LoomActionItem {
 }
 export class LiteAssistant {
   readonly store: LoomLiteDb;
-  private readonly runs: VeloRuns;
+  private readonly runs: LoomiRuns;
   private models: ReturnType<typeof foregroundModels> = [];
   state(popup = false) {
     const prompts = popup ? this.runs.pendingPrompts(true) : undefined;
@@ -86,7 +86,7 @@ export class LiteAssistant {
   isPopupSession(sessionId: string): boolean {
     return this.runs.isPopupSession(sessionId);
   }
-  private readonly settings: VeloSettings;
+  private readonly settings: LoomiSettings;
   progress?: CoreProgress;
   private readonly foreground = new Set<ReadSession>();
   private retryAfter = 0;
@@ -96,9 +96,9 @@ export class LiteAssistant {
     private readonly access: () => Promise<Access>,
     private readonly notify: (reason: string) => void
   ) {
-    this.settings = new VeloSettings(rt);
+    this.settings = new LoomiSettings(rt);
     this.store = new LoomLiteDb(join(rt.dataDir, "loom-core", "loom-lite.sqlite"));
-    this.runs = new VeloRuns(rt, this.store, () => this.notify("execution"));
+    this.runs = new LoomiRuns(rt, this.store, () => this.notify("execution"));
   }
   async open(worker: CoreWorkerClient) {
     importLiteClear(this.store, await worker.call("clearWatermarks"));
@@ -393,7 +393,7 @@ export class LiteAssistant {
           if (r.op === "chat") {
             let changed = false;
             const model = foregroundModel(this.rt, r, access);
-            const configure: import("@veloom/context-loom/lite/LoomSettings").ConfigureVelo = (action) => {
+            const configure: import("@veloom/context-loom/lite/LoomSettings").ConfigureLoomi = (action) => {
               changed = action.op !== "inspect" && !popup;
               return this.settings.handle(action, access.options, r.domain ?? "work", r.text, popup);
             };
@@ -411,7 +411,7 @@ export class LiteAssistant {
                     finish: run.finish,
                     auth: access.auth,
                     execute: (input) =>
-                      executeVelo(this.rt, store, live, r, run, input, access, this.access, model, popup),
+                      executeLoomi(this.rt, store, live, r, run, input, access, this.access, model, popup),
                   });
                 })
               : await chat(store, io, r, true, configure);
@@ -446,7 +446,7 @@ export class LiteAssistant {
       .prepare("SELECT count(*) n FROM agent_turns WHERE role='assistant_proactive' AND created_at=?")
       .get(created)?.n;
     showDesktopNotification(
-      getVeloDisplayName(this.rt.cachedPreferences.veloAppearance),
+      getLoomiDisplayName(this.rt.cachedPreferences.loomiAppearance),
       (digest ? "今日汇总" : "有新进展") + " · " + count + " 条汇报，点击查看",
       this.rt.openBrief,
       release

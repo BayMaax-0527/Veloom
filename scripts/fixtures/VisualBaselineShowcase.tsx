@@ -8,7 +8,7 @@ import { DisclosureNotice } from "../../packages/ui/src/components/CoreRedaction
 import { LoomCoverageCard } from "../../packages/ui/src/components/LoomCoverageCard.js";
 import { OnboardingWizard } from "../../packages/ui/src/components/OnboardingWizard.js";
 import { SettingsModal } from "../../packages/ui/src/components/SettingsModal.js";
-import { VeloNavIcon } from "../../packages/ui/src/components/VeloNavIcon.js";
+import { LoomiNavIcon } from "../../packages/ui/src/components/LoomiNavIcon.js";
 import {
   Badge,
   Button,
@@ -74,7 +74,7 @@ function SceneShellAndChat() {
               <span className="vl-sidebar-nav-badge">3</span>
             </button>
             <button type="button" className="vl-sidebar-nav-item">
-              <VeloNavIcon size={16} strokeWidth={1.75} />
+              <LoomiNavIcon size={16} strokeWidth={1.75} />
               <span className="vl-sidebar-nav-label">Loomi</span>
             </button>
             <button type="button" className="vl-sidebar-nav-item">

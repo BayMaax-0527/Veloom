@@ -38,25 +38,25 @@
   user-select: none;
 }
 
-.vl-shell[data-velo] .vl-window-chrome {
+.vl-shell[data-loomi] .vl-window-chrome {
   grid-column: 1;
   justify-self: start;
   width: max-content;
   z-index: var(--vl-z-chrome);
   padding-inline-end: 0;
 }
-.vl-shell[data-velo][data-sidebar-collapsed="true"] .vl-window-chrome {
+.vl-shell[data-loomi][data-sidebar-collapsed="true"] .vl-window-chrome {
   grid-column: 1 / -1;
 }
-.vl-shell[data-velo] .vl-window-location,
-.vl-shell[data-velo] .vl-window-actions {
+.vl-shell[data-loomi] .vl-window-location,
+.vl-shell[data-loomi] .vl-window-actions {
   display: none;
 }
-.vl-shell[data-velo] .vl-main {
+.vl-shell[data-loomi] .vl-main {
   grid-row: 1 / -1;
 }
 /* When rightbar is docked in split mode, chat chrome stops cleanly at the rightbar seam */
-.vl-shell[data-rightbar-docked="true"]:not([data-velo]) .vl-window-chrome {
+.vl-shell[data-rightbar-docked="true"]:not([data-loomi]) .vl-window-chrome {
   margin-inline-end: var(--vl-right-width, 0px);
   padding-inline-end: 10px;
 }

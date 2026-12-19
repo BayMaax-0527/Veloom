@@ -88,7 +88,7 @@ test("CrashGuard enforces host URL confinement, transient classification, and re
   assert.equal(isAllowedMainWindowUrl("file:///Applications/Veloom/index.html"), true);
   assert.equal(
     isAllowedMainWindowUrl(
-      "file:///Applications/Veloom/dist/ui/index.html#velo-dialog",
+      "file:///Applications/Veloom/dist/ui/index.html#loomi-dialog",
       undefined,
       "file:///Applications/Veloom/dist/ui/index.html"
     ),

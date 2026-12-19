@@ -1,0 +1,292 @@
+import { readOfficePreviewData } from "./OfficePreview.js";
+import { readSpreadsheetPreview } from "./Spreadsheet.js";
+import { parseMindMapJson, serializeMindMapToPlaybook } from "@veloom/shared/Mindmap.js";
+import type { LiteProductPreview } from "@veloom/shared/LoomLite.js";
+import { basename, extname, join, relative } from "node:path";
+import { createHash, randomUUID } from "node:crypto";
+import { lstat, mkdir, readFile, readdir, realpath, writeFile } from "node:fs/promises";
+import { dialog, shell } from "electron";
+import { check, requireItem } from "@veloom/context-loom/core/Contracts";
+import { permitted, parse, type Card } from "@veloom/context-loom/lite/LoomWork";
+import type { LoomLiteDb } from "@veloom/context-loom/lite/LoomLiteDb";
+import type { LiteRequest, LiteFacets, LiteArtifactView } from "@veloom/shared/LoomLite.js";
+import type { PromptAttachment } from "@veloom/shared/CoreTypes.js";
+import { readEditableText, resolveProjectPath, projectFileIdentity } from "@veloom/shared/ProjectFiles.js";
+import { documentIdentity } from "@veloom/shared/DocumentReader.js";
+import { inspectHostPathsForChat } from "./ChatAttachments.js";
+import { restoreChatImageAttachments, bindDocumentScopes } from "./ChatImageHistory.js";
+import { assertMindMapBranches } from "./DocumentPromptCompiler.js";
+import { isBlockedSensitiveHostPath } from "./SecurityRules.js";
+import type { Access } from "./CoreAccess.js";
+import type { MainRuntime } from "./MainRuntime.js";
+import type { ChatInput } from "./LoomiRuns.js";
+
+type Selected = { identity: string; real: string; selectedAt: number };
+const SELECTION_TTL_MS = 30 * 60 * 1000;
+const MAX_SELECTIONS_PER_WINDOW = 256;
+const selections = new WeakMap<object, Map<string, Promise<Selected | null>>>();
+// The renderer can request only files from this window's picker or native drop.
+export function selectFiles(sender: object, paths: string[]) {
+  const selected = selections.get(sender) ?? new Map();
+  selections.set(sender, selected);
+  const now = Date.now();
+  for (const p of paths) {
+    selected.delete(p);
+    selected.set(
+      p,
+      realpath(p)
+        .then(async (real) => ({ identity: await projectFileIdentity(real), real, selectedAt: now }))
+        .catch(() => null)
+    );
+    while (selected.size > MAX_SELECTIONS_PER_WINDOW) {
+      const oldest = selected.keys().next().value;
+      if (oldest === undefined) break;
+      selected.delete(oldest);
+    }
+  }
+}
+// Only plain questions without tools or retained products may return their empty
+// working directory. Pop synchronously so overlapping windows never share it.
+export const LOOMI_WORKSPACE_PREFIX = "loomi:";
+
+export function parseManagedLoomiWorkspaceId(workspace?: string | null): string | undefined {
+  if (!workspace) return undefined;
+  if (workspace.startsWith(LOOMI_WORKSPACE_PREFIX)) return workspace.slice(LOOMI_WORKSPACE_PREFIX.length);
+  if (workspace.startsWith("velo:")) return workspace.slice(5);
+  return undefined;
+}
+
+const idle = new WeakMap<MainRuntime, string[]>();
+export function releaseEmptyWorkspace(rt: MainRuntime, project: Project) {
+  const workspaceId = parseManagedLoomiWorkspaceId(project.id);
+  if (!workspaceId) return;
+  const ids = idle.get(rt) ?? [];
+  ids.push(workspaceId);
+  idle.set(rt, ids);
+}
+async function managed(rt: MainRuntime, id?: string) {
+  const folder = join(rt.dataDir, "loomi-products");
+  await mkdir(folder, { recursive: true, mode: 0o700 });
+  check((await lstat(folder)).isDirectory(), "成果目录不可用");
+  if (!id) {
+    const available = idle.get(rt)?.pop();
+    if (available) {
+      const path = join(folder, available);
+      if ((await lstat(path).catch(() => null))?.isDirectory() && (await readdir(path)).length === 0)
+        id = available;
+    }
+  }
+  if (!id) {
+    id = randomUUID();
+    await mkdir(join(folder, id), { mode: 0o700 });
+  }
+  check(/^[a-f0-9-]{36}$/.test(id), "原成果目录不存在");
+  let targetDir = join(folder, id);
+  const currentExists = (await lstat(targetDir).catch(() => null))?.isDirectory();
+  if (!currentExists) {
+    const legacyDir = join(rt.dataDir, "velo-products", id);
+    if ((await lstat(legacyDir).catch(() => null))?.isDirectory()) {
+      targetDir = legacyDir;
+    }
+  }
+  check((await lstat(targetDir).catch(() => null))?.isDirectory(), "原成果目录不存在");
+  return { id: LOOMI_WORKSPACE_PREFIX + id, name: "临时成果", path: await realpath(targetDir) };
+}
+export async function turnProject(rt: MainRuntime, r: ChatInput, prior?: LiteFacets, _popup = false) {
+  const execution = prior?.execution;
+  const projectId = execution?.projectId ?? (execution?.workspace ? undefined : r.projectId);
+  if (!projectId) return managed(rt, execution?.workspace);
+  const project = requireItem(
+    rt.db.listProjects().find((p) => p.id === projectId),
+    "原项目不可用，未访问其他同名项目"
+  );
+  if (!execution?.projectId && rt.activeProjectId !== null) {
+    check(projectId === rt.activeProjectId, "当前项目已变化，请重新选择");
+  }
+  return project;
+}
+export type Project = Awaited<ReturnType<typeof turnProject>>;
+export const assertInside = (path: string, root: string) => resolveProjectPath(root, path);
+
+export async function prepareFiles(
+  rt: MainRuntime,
+  project: Project,
+  input: ChatInput,
+  popup: boolean,
+  signal: AbortSignal
+) {
+  const sender = (popup ? rt.loomiPopup : rt.mainWindow)?.webContents;
+  const selected = sender && selections.get(sender);
+  const selectedForTurn = new Map<string, Promise<Selected | null>>();
+  const sessionAuthorizedPaths = new Set<string>();
+  const policy = await rt.configStore.getPermissionPolicy();
+  const protectedFilePatterns = policy.protectedFilePatterns;
+  const items: PromptAttachment[] = [];
+  for (const raw of input.attachments ?? []) {
+    signal.throwIfAborted();
+    if (raw.path) {
+      const selection = selected?.get(raw.path);
+      if (selection) selectedForTurn.set(raw.path, selection);
+      const item = await selection;
+      check(
+        item &&
+          Date.now() - item.selectedAt <= SELECTION_TTL_MS &&
+          (await realpath(raw.path)) === item.real &&
+          item.identity === (await projectFileIdentity(item.real)),
+        "文件未由本窗口选择或已变化，请重新选择"
+      );
+      const intake = await inspectHostPathsForChat({
+        rawPaths: [item.real],
+        projectRoot: project.path,
+        authorizedLocalPaths: sessionAuthorizedPaths,
+        dataDir: rt.dataDir,
+        allowedDataSubdirs: [project.path],
+        protectedFilePatterns,
+      });
+      const file = requireItem(intake.attachments[0], intake.warnings[0] ?? "无法读取附件");
+      check(file.path === item.real && !file.isDirectory, "请选择单个文件");
+      items.push({ ...file, id: raw.id, nodeIds: raw.nodeIds });
+    } else if (raw.kind === "image" && raw.dataBase64) {
+      items.push({
+        id: raw.id,
+        name: raw.name,
+        kind: "image",
+        dataBase64: raw.dataBase64,
+        mimeType: raw.mimeType,
+      });
+    } else if (raw.kind === "pasted_text" && raw.previewText) {
+      items.push({ id: raw.id, name: raw.name, kind: "pasted_text", previewText: raw.previewText });
+    } else throw new Error("附件内容缺失，请重新选择");
+  }
+  const access = {
+    projectRoot: project.path,
+    authorizedLocalPaths: sessionAuthorizedPaths,
+    assertInsideProject: assertInside,
+    signal,
+    dataDir: rt.dataDir,
+    protectedFilePatterns,
+  };
+  await assertMindMapBranches(items, access);
+  const safeAttachments = await restoreChatImageAttachments(items, access);
+  check(
+    !safeAttachments.some((a) => a.kind === "image" && !a.dataBase64),
+    "图片编码不支持，请换用 PNG 或 JPEG"
+  );
+  const documentScopes = await bindDocumentScopes(safeAttachments, access);
+  const release = () => {
+    for (const [path, grant] of selectedForTurn) if (selected?.get(path) === grant) selected.delete(path);
+  };
+  return { sessionAuthorizedPaths, safeAttachments, documentScopes, protectedFilePatterns, release };
+}
+export async function writtenProducts(rt: MainRuntime, project: Project, paths: string[]) {
+  const out: LiteArtifactView[] = [];
+  const seen = new Set<string>();
+  const policy = await rt.configStore.getPermissionPolicy();
+  for (const p of paths) {
+    const path = await resolveProjectPath(project.path, p).catch(() => null);
+    if (!path || seen.has(path)) continue;
+    seen.add(path);
+    if (
+      isBlockedSensitiveHostPath({
+        realTargetPath: path,
+        dataDir: rt.dataDir,
+        allowedDataSubdirs: [project.path],
+        protectedFilePatterns: policy.protectedFilePatterns,
+      }).blocked
+    )
+      continue;
+    const identity = await documentIdentity(path).catch(() => null);
+    if (!identity) continue;
+    out.push({
+      id: randomUUID(),
+      revision: 1,
+      title: basename(path),
+      meta: relative(project.path, path),
+      filePath: path,
+      kind: path.endsWith(".vmap") ? "mindmap" : "document",
+      digest: identity.revision,
+      projectId: project.id.startsWith("loomi:") ? undefined : project.id,
+    });
+  }
+  return out;
+}
+
+export async function handleProduct(
+  rt: MainRuntime,
+  store: LoomLiteDb,
+  r: Extract<LiteRequest, { op: "openProduct" | "saveProduct" | "previewProduct" }>,
+  access?: Access
+): Promise<LiteProductPreview | undefined> {
+  const load = () => {
+    const card = store.db
+      .prepare("SELECT * FROM work_cards WHERE card_id=?")
+      .get(r.cardId) as unknown as Card;
+    check(card && card.card_state === "open" && permitted(store.db, card, false), "成果不可用或已是旧版本");
+    const f = parse<LiteFacets>(card.facets_json);
+    const p = f.artifacts?.find((x) => x.id === r.productId);
+    check(p?.revision === r.revision && p.filePath && p.digest && f.execution, "请重新打开当前成果");
+    return { file: p.filePath, digest: p.digest, f, domain: card.domain };
+  };
+  const { file, digest, f } = load();
+  const project = await turnProject(rt, { op: "chat", text: "" }, f);
+  void access;
+  const current = async () => {
+    const [actual] = await writtenProducts(rt, project, [file]);
+    check(
+      actual?.filePath === file && actual.digest === digest && load().digest === digest,
+      "文件已变化，无法使用旧版"
+    );
+  };
+  await current();
+  if (r.op === "previewProduct") {
+    let preview: LiteProductPreview;
+    const ext = extname(file).toLowerCase();
+    if ([".xlsx", ".xlsm", ".csv", ".tsv"].includes(ext))
+      preview = { kind: "sheet", data: await readSpreadsheetPreview(file, r.target) };
+    else if ([".pdf", ".docx", ".pptx"].includes(ext))
+      preview = {
+        kind: "office",
+        data: await readOfficePreviewData(file, join(rt.dataDir, "preview-cache")),
+      };
+    else {
+      const { content } = await readEditableText(file);
+      preview =
+        ext === ".vmap"
+          ? { kind: "mindmap", text: serializeMindMapToPlaybook(parseMindMapJson(content)) }
+          : { kind: "text", text: content };
+    }
+    await current();
+    return preview;
+  }
+  if (r.op === "openProduct") {
+    if (
+      ![
+        ".pdf",
+        ".txt",
+        ".md",
+        ".docx",
+        ".xlsx",
+        ".xlsm",
+        ".pptx",
+        ".png",
+        ".jpg",
+        ".jpeg",
+        ".webp",
+        ".csv",
+      ].includes(extname(file).toLowerCase())
+    ) {
+      shell.showItemInFolder(file);
+      return;
+    }
+    const error = await shell.openPath(file);
+    check(!error, error);
+  } else {
+    const choice = await dialog.showSaveDialog({ title: "保存成果副本", defaultPath: basename(file) });
+    if (!choice.filePath || choice.canceled) return;
+    check(extname(choice.filePath).toLowerCase() === extname(file).toLowerCase(), "另存时请保留原文件格式");
+    await current();
+    const bytes = await readFile(file);
+    check(createHash("sha256").update(bytes).digest("hex") === digest, "文件已变化，请重新打开");
+    await writeFile(choice.filePath, bytes, { flag: "wx", mode: 0o600 });
+  }
+}

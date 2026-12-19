@@ -19,11 +19,11 @@ import { RightContentCatalog } from "./RightContentCatalog.js";
 import { ArtifactPreviewTab, LoomNoteRightTab } from "./RightWorkbenchArtifacts.js";
 import { RightWorkbenchGuide } from "./RightWorkbenchGuide.js";
 import { buildFileEntryFromPath, type RightTabItem } from "./RightWorkbenchTypes.js";
-import { VeloMattersPanel } from "./VeloMattersPanel.js";
+import { LoomiMattersPanel } from "./LoomiMattersPanel.js";
 import { WorkspaceFileTree } from "./WorkspaceFileTree.js";
 
 interface RightWorkbenchTabBodyProps {
-  veloAgent?: { agent: AgentController; refreshSignal: number; veloName?: string };
+  loomiAgent?: { agent: AgentController; refreshSignal: number; loomiName?: string };
   hidden?: boolean;
   tabs: RightTabItem[];
   activeTabId: string;
@@ -80,7 +80,7 @@ interface RightWorkbenchTabBodyProps {
 }
 
 export function RightWorkbenchTabBody({
-  veloAgent,
+  loomiAgent,
   hidden,
   tabs,
   activeTabId,
@@ -131,13 +131,13 @@ export function RightWorkbenchTabBody({
         const isTabActive = visible && activeTabId === tab.id;
 
         if (tab.kind === "guide") {
-          if (veloAgent) {
+          if (loomiAgent) {
             return (
-              <VeloMattersPanel
+              <LoomiMattersPanel
                 key={tab.id}
-                agent={veloAgent.agent}
-                refreshSignal={veloAgent.refreshSignal}
-                veloName={veloAgent.veloName}
+                agent={loomiAgent.agent}
+                refreshSignal={loomiAgent.refreshSignal}
+                loomiName={loomiAgent.loomiName}
                 active={activeTabId === tab.id}
                 pendingDraftsCount={pendingDrafts.length}
                 onOpenFiles={() => onOpenFiles()}

@@ -27,7 +27,7 @@ export function isBenignTransientError(error: unknown): boolean {
 
 /**
  * Verifies whether a navigation target is permitted inside Veloom's own
- * trusted Electron host windows (main window / Velo dialog).
+ * trusted Electron host windows (main window / Loomi dialog).
  */
 export function isAllowedMainWindowUrl(
   rawUrl: string,

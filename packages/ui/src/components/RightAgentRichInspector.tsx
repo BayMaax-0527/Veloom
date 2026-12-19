@@ -12,16 +12,16 @@ import type { AgentController } from "../app/UseProactiveAgent.js";
 import { Button } from "../primitives/Button.js";
 import { Input } from "../primitives/Input.js";
 import { pushFloatingToast } from "./FloatingToast.js";
-import { VeloFilePreview } from "./VeloFilePreview.js";
+import { LoomiFilePreview } from "./LoomiFilePreview.js";
 import { MarkdownView } from "./MarkdownView.js";
 import common from "./ProactiveAgentView.module.css";
 import { ProductEditDialog, type WorkProductEdit } from "./RightAgentWorkEditors.js";
-import { type EditableTable, VeloTableEditor } from "./VeloTableEditor.js";
-import { artifactLabel } from "./VeloOutcomeList.js";
+import { type EditableTable, LoomiTableEditor } from "./LoomiTableEditor.js";
+import { artifactLabel } from "./LoomiOutcomeList.js";
 import { RightAgentWorkEvidence } from "./RightAgentWorkEvidence.js";
 import insp from "./RightAgentWorkInspector.module.css";
-import cardStyles from "./VeloCards.module.css";
-import { formatEventSpan, tableToMarkdown } from "./VeloRichCards.js";
+import cardStyles from "./LoomiCards.module.css";
+import { formatEventSpan, tableToMarkdown } from "./LoomiRichCards.js";
 
 const clockFmt = new Intl.DateTimeFormat("zh-CN", { hour: "2-digit", minute: "2-digit" });
 
@@ -182,7 +182,7 @@ export function TableInspector({
             </div>
           </div>
         </article>
-        {editing && <VeloTableEditor edit={editing} agent={agent} close={() => setEditing(undefined)} />}
+        {editing && <LoomiTableEditor edit={editing} agent={agent} close={() => setEditing(undefined)} />}
         <RightAgentWorkEvidence agent={agent} card={card} originals={originals} stale={stale} />
       </div>
     </div>
@@ -388,7 +388,7 @@ export function ArtifactInspector({
   stale,
   onOpenFile,
   project,
-  veloName = "Loomi",
+  loomiName = "Loomi",
 }: {
   artifact: LiteArtifactView;
   agent: AgentController;
@@ -397,7 +397,7 @@ export function ArtifactInspector({
   stale: boolean;
   onOpenFile?: (filePath: string) => void;
   project?: { id: string; path: string } | null;
-  veloName?: string;
+  loomiName?: string;
 }) {
   const [htmlMode, setHtmlMode] = useState<"preview" | "code">("preview");
   const [editing, setEditing] = useState<WorkProductEdit>();
@@ -482,12 +482,12 @@ export function ArtifactInspector({
 
           <div className={cardStyles.body}>
             {artifact.filePath && pinned && !stale && card?.state === "open" && artifact.digest ? (
-              <VeloFilePreview
+              <LoomiFilePreview
                 key={JSON.stringify(pinned)}
                 pin={pinned}
                 title={artifact.title}
                 agent={agent}
-                veloName={veloName}
+                loomiName={loomiName}
               />
             ) : isHtml && safeHtml ? (
               htmlMode === "preview" ? (

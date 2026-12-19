@@ -46,7 +46,7 @@ import { sendTypedRendererEvent } from "./SecureIpcPush.js";
 import { validateCliProbeRequest } from "./SecurityRules.js";
 import { disposeAllSessionMcpPools } from "./SessionMcpPool.js";
 import type { SpeechService } from "./SpeechService.js";
-import { disposeVeloSessionPool } from "./VeloSessionPool.js";
+import { disposeLoomiSessionPool } from "./LoomiSessionPool.js";
 
 export { extractAcpPromptUsage } from "./AcpPromptUsage.js";
 export {
@@ -63,7 +63,7 @@ export {
   applyServicePreferences,
   createElectronSecretCodec,
   prepareGlobalShortcut,
-  setVeloShortcutHandler,
+  setLoomiShortcutHandler,
   showDesktopNotification,
   syncGlobalShortcut,
   testNetworkProxy,
@@ -138,7 +138,7 @@ export interface MainRuntime {
   readonly knownDraftIds: Set<string>;
   readonly resolvingDrafts: Set<string>;
   readonly liveSessions: Map<string, LiveSessionEntry>;
-  readonly veloStreams?: Map<string, (event: import("@veloom/shared/Types.js").StreamEvent) => void>;
+  readonly loomiStreams?: Map<string, (event: import("@veloom/shared/Types.js").StreamEvent) => void>;
   readonly activeTurns: Map<string, AbortController>;
   readonly apiSessionApprovedPermissions: Map<string, Set<string>>;
   readonly pendingPermissions: Map<string, { sessionId: string; resolve: (optionId: string | null) => void }>;
@@ -155,16 +155,16 @@ export interface MainRuntime {
   readonly pluginIconCache: PluginIconCache;
   readonly llmCircuitBreaker: EndpointCircuitBreaker;
   mainWindow: BrowserWindow | null;
-  veloPopup: BrowserWindow | null;
-  pickingVeloFile: boolean;
-  veloPopupPinned: boolean;
-  veloPopupRecording: boolean;
+  loomiPopup: BrowserWindow | null;
+  pickingLoomiFile: boolean;
+  loomiPopupPinned: boolean;
+  loomiPopupRecording: boolean;
   activeProjectId: string | null;
   pluginAuthManager: PluginAuthWindowManager | null;
   tray: Tray | null;
   refreshTray?: () => void;
-  toggleVeloPopup?: () => void;
-  openVeloTarget?: (target?: {
+  toggleLoomiPopup?: () => void;
+  openLoomiTarget?: (target?: {
     cardId?: string;
     workId?: string;
     productId?: string;
@@ -209,7 +209,7 @@ export function createMainRuntime(appRoot: string): MainRuntime {
     knownDraftIds: new Set<string>(),
     resolvingDrafts: new Set<string>(),
     liveSessions: new Map<string, LiveSessionEntry>(),
-    veloStreams: new Map(),
+    loomiStreams: new Map(),
     activeTurns: new Map<string, AbortController>(),
     apiSessionApprovedPermissions: new Map<string, Set<string>>(),
     pendingPermissions: new Map<string, { sessionId: string; resolve: (optionId: string | null) => void }>(),
@@ -229,10 +229,10 @@ export function createMainRuntime(appRoot: string): MainRuntime {
     }),
     llmCircuitBreaker: new EndpointCircuitBreaker({ failureThreshold: 5, cooldownMs: 30_000 }),
     mainWindow: null,
-    veloPopup: null,
-    pickingVeloFile: false,
-    veloPopupPinned: false,
-    veloPopupRecording: false,
+    loomiPopup: null,
+    pickingLoomiFile: false,
+    loomiPopupPinned: false,
+    loomiPopupRecording: false,
     activeProjectId: null,
     pluginAuthManager: null,
     tray: null,
@@ -345,7 +345,7 @@ export async function closeAllLiveSessions(
   invalidateProviderLaunchCache();
   const preserveActive = options?.preserveActiveTurns === true;
   if (!preserveActive) {
-    await disposeVeloSessionPool(rt).catch(() => {});
+    await disposeLoomiSessionPool(rt).catch(() => {});
   }
   await Promise.all(
     [...rt.liveSessions.keys()].map((id) => {

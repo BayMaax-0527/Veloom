@@ -1,4 +1,4 @@
-import { selectFiles } from "./VeloFiles.js";
+import { selectFiles } from "./LoomiFiles.js";
 import { realpath, writeFile } from "node:fs/promises";
 import { isAbsolute, join, relative, sep } from "node:path";
 import { dialog, shell } from "electron";
@@ -95,12 +95,12 @@ export function registerUsabilityIpc(rt: MainRuntime): void {
     { argsSchema: z.tuple([z.string().nullable()]) }
   );
 
-  const handleShared = createScopedIpcRegistrar(rt, "main-or-velo");
+  const handleShared = createScopedIpcRegistrar(rt, "main-or-loomi");
   handleShared("veloom:quickInbox:pickFiles", async (event) => {
-    const popup = rt.veloPopup?.webContents === event.sender;
-    const parent = popup ? rt.veloPopup : rt.mainWindow;
+    const popup = rt.loomiPopup?.webContents === event.sender;
+    const parent = popup ? rt.loomiPopup : rt.mainWindow;
     if (!parent || parent.isDestroyed()) return [];
-    if (popup) rt.pickingVeloFile = true;
+    if (popup) rt.pickingLoomiFile = true;
     try {
       const picked = await dialog.showOpenDialog(parent, {
         title: "选择文件",
@@ -110,12 +110,12 @@ export function registerUsabilityIpc(rt: MainRuntime): void {
       selectFiles(event.sender, picked.filePaths);
       return picked.filePaths;
     } finally {
-      if (popup) rt.pickingVeloFile = false;
+      if (popup) rt.pickingLoomiFile = false;
     }
   });
   handleShared("veloom:quickInbox:submit", async (event, input: QuickInboxSubmitInput) => {
     if (
-      rt.veloPopup?.webContents === event.sender &&
+      rt.loomiPopup?.webContents === event.sender &&
       input.projectId &&
       input.projectId !== rt.activeProjectId
     )

@@ -250,78 +250,78 @@
   --vl-html-frame-shadow: var(--vl-doc-paper-shadow);
   --vl-doc-ai-ready-signal: var(--vl-success);
 
-  /* ── Component Tokens: Velo Companion Spirit Avatars (Dark) ── */
-  --vl-velo-sky-s0: var(--vl-palette-velo-sky-0);
-  --vl-velo-sky-s1: var(--vl-palette-velo-sky-1);
-  --vl-velo-sky-s2: var(--vl-palette-velo-sky-2);
-  --vl-velo-sky-eye: var(--vl-palette-velo-sky-eye);
-  --vl-velo-sky-cheek: var(--vl-palette-velo-sky-cheek);
-  --vl-velo-sky-inner: var(--vl-palette-velo-sky-inner);
-  --vl-velo-sky-shadow: var(--vl-palette-velo-sky-shadow);
+  /* ── Component Tokens: Loomi Companion Spirit Avatars (Dark) ── */
+  --vl-loomi-sky-s0: var(--vl-palette-loomi-sky-0);
+  --vl-loomi-sky-s1: var(--vl-palette-loomi-sky-1);
+  --vl-loomi-sky-s2: var(--vl-palette-loomi-sky-2);
+  --vl-loomi-sky-eye: var(--vl-palette-loomi-sky-eye);
+  --vl-loomi-sky-cheek: var(--vl-palette-loomi-sky-cheek);
+  --vl-loomi-sky-inner: var(--vl-palette-loomi-sky-inner);
+  --vl-loomi-sky-shadow: var(--vl-palette-loomi-sky-shadow);
 
-  --vl-velo-mint-s0: var(--vl-palette-velo-mint-0);
-  --vl-velo-mint-s1: var(--vl-palette-velo-mint-1);
-  --vl-velo-mint-s2: var(--vl-palette-velo-mint-2);
-  --vl-velo-mint-eye: var(--vl-palette-velo-mint-eye);
-  --vl-velo-mint-cheek: var(--vl-palette-velo-mint-cheek);
-  --vl-velo-mint-inner: var(--vl-palette-velo-mint-inner);
-  --vl-velo-mint-shadow: var(--vl-palette-velo-mint-shadow);
+  --vl-loomi-mint-s0: var(--vl-palette-loomi-mint-0);
+  --vl-loomi-mint-s1: var(--vl-palette-loomi-mint-1);
+  --vl-loomi-mint-s2: var(--vl-palette-loomi-mint-2);
+  --vl-loomi-mint-eye: var(--vl-palette-loomi-mint-eye);
+  --vl-loomi-mint-cheek: var(--vl-palette-loomi-mint-cheek);
+  --vl-loomi-mint-inner: var(--vl-palette-loomi-mint-inner);
+  --vl-loomi-mint-shadow: var(--vl-palette-loomi-mint-shadow);
 
-  --vl-velo-iris-s0: var(--vl-palette-velo-iris-0);
-  --vl-velo-iris-s1: var(--vl-palette-velo-iris-1);
-  --vl-velo-iris-s2: var(--vl-palette-velo-iris-2);
-  --vl-velo-iris-eye: var(--vl-palette-velo-iris-eye);
-  --vl-velo-iris-cheek: var(--vl-palette-velo-iris-cheek);
-  --vl-velo-iris-inner: var(--vl-palette-velo-iris-inner);
-  --vl-velo-iris-shadow: var(--vl-palette-velo-iris-shadow);
+  --vl-loomi-iris-s0: var(--vl-palette-loomi-iris-0);
+  --vl-loomi-iris-s1: var(--vl-palette-loomi-iris-1);
+  --vl-loomi-iris-s2: var(--vl-palette-loomi-iris-2);
+  --vl-loomi-iris-eye: var(--vl-palette-loomi-iris-eye);
+  --vl-loomi-iris-cheek: var(--vl-palette-loomi-iris-cheek);
+  --vl-loomi-iris-inner: var(--vl-palette-loomi-iris-inner);
+  --vl-loomi-iris-shadow: var(--vl-palette-loomi-iris-shadow);
 
-  --vl-velo-peach-s0: var(--vl-palette-velo-peach-0);
-  --vl-velo-peach-s1: var(--vl-palette-velo-peach-1);
-  --vl-velo-peach-s2: var(--vl-palette-velo-peach-2);
-  --vl-velo-peach-eye: var(--vl-palette-velo-peach-eye);
-  --vl-velo-peach-cheek: var(--vl-palette-velo-peach-cheek);
-  --vl-velo-peach-inner: var(--vl-palette-velo-peach-inner);
-  --vl-velo-peach-shadow: var(--vl-palette-velo-peach-shadow);
+  --vl-loomi-peach-s0: var(--vl-palette-loomi-peach-0);
+  --vl-loomi-peach-s1: var(--vl-palette-loomi-peach-1);
+  --vl-loomi-peach-s2: var(--vl-palette-loomi-peach-2);
+  --vl-loomi-peach-eye: var(--vl-palette-loomi-peach-eye);
+  --vl-loomi-peach-cheek: var(--vl-palette-loomi-peach-cheek);
+  --vl-loomi-peach-inner: var(--vl-palette-loomi-peach-inner);
+  --vl-loomi-peach-shadow: var(--vl-palette-loomi-peach-shadow);
 
-  --vl-velo-rim: rgba(255, 255, 255, 0.86);
-  --vl-velo-specular: var(--vl-palette-white);
-  --vl-velo-beak: var(--vl-palette-velo-beak);
-  --vl-velo-sprout-stem: var(--vl-palette-velo-sprout-stem);
-  --vl-velo-sprout-leaf: var(--vl-palette-velo-sprout-leaf);
-  --vl-velo-sprout-bud: var(--vl-palette-velo-sprout-bud);
-  --vl-velo-alert-dot: var(--vl-accent);
+  --vl-loomi-rim: rgba(255, 255, 255, 0.86);
+  --vl-loomi-specular: var(--vl-palette-white);
+  --vl-loomi-beak: var(--vl-palette-loomi-beak);
+  --vl-loomi-sprout-stem: var(--vl-palette-loomi-sprout-stem);
+  --vl-loomi-sprout-leaf: var(--vl-palette-loomi-sprout-leaf);
+  --vl-loomi-sprout-bud: var(--vl-palette-loomi-sprout-bud);
+  --vl-loomi-alert-dot: var(--vl-accent);
 
-  /* ── Component Tokens: Velo Unified Cards & Right-Pane Inspector (Dark) ── */
-  --vl-velo-card-bg: var(--vl-palette-velo-dark-card);
-  --vl-velo-card-inset: var(--vl-palette-velo-dark-inset);
-  --vl-velo-card-inset-hover: var(--vl-palette-gray-800);
-  --vl-velo-card-foot-bg: color-mix(in srgb, var(--vl-palette-velo-dark-inset) 70%, transparent);
-  --vl-velo-card-shadow: 0 1px 3px rgba(0, 0, 0, 0.28), 0 4px 12px -4px rgba(0, 0, 0, 0.34);
-  --vl-velo-card-shadow-hover: 0 3px 8px rgba(0, 0, 0, 0.38), 0 8px 22px -6px rgba(0, 0, 0, 0.48);
+  /* ── Component Tokens: Loomi Unified Cards & Right-Pane Inspector (Dark) ── */
+  --vl-loomi-card-bg: var(--vl-palette-loomi-dark-card);
+  --vl-loomi-card-inset: var(--vl-palette-loomi-dark-inset);
+  --vl-loomi-card-inset-hover: var(--vl-palette-gray-800);
+  --vl-loomi-card-foot-bg: color-mix(in srgb, var(--vl-palette-loomi-dark-inset) 70%, transparent);
+  --vl-loomi-card-shadow: 0 1px 3px rgba(0, 0, 0, 0.28), 0 4px 12px -4px rgba(0, 0, 0, 0.34);
+  --vl-loomi-card-shadow-hover: 0 3px 8px rgba(0, 0, 0, 0.38), 0 8px 22px -6px rgba(0, 0, 0, 0.48);
 
-  --vl-velo-blue-ink: var(--vl-palette-blue-400);
-  --vl-velo-blue-soft: color-mix(in srgb, var(--vl-palette-blue-400) 16%, var(--vl-bg));
-  --vl-velo-blue-border: color-mix(in srgb, var(--vl-palette-blue-400) 36%, transparent);
+  --vl-loomi-blue-ink: var(--vl-palette-blue-400);
+  --vl-loomi-blue-soft: color-mix(in srgb, var(--vl-palette-blue-400) 16%, var(--vl-bg));
+  --vl-loomi-blue-border: color-mix(in srgb, var(--vl-palette-blue-400) 36%, transparent);
 
-  --vl-velo-green-ink: var(--vl-palette-green-400);
-  --vl-velo-green-soft: var(--vl-palette-green-950);
-  --vl-velo-green-border: color-mix(in srgb, var(--vl-palette-green-400) 32%, transparent);
+  --vl-loomi-green-ink: var(--vl-palette-green-400);
+  --vl-loomi-green-soft: var(--vl-palette-green-950);
+  --vl-loomi-green-border: color-mix(in srgb, var(--vl-palette-green-400) 32%, transparent);
 
-  --vl-velo-amber-ink: var(--vl-palette-amber-400);
-  --vl-velo-amber-soft: var(--vl-palette-amber-950);
-  --vl-velo-amber-border: color-mix(in srgb, var(--vl-palette-amber-400) 32%, transparent);
+  --vl-loomi-amber-ink: var(--vl-palette-amber-400);
+  --vl-loomi-amber-soft: var(--vl-palette-amber-950);
+  --vl-loomi-amber-border: color-mix(in srgb, var(--vl-palette-amber-400) 32%, transparent);
 
-  --vl-velo-red-ink: var(--vl-palette-red-400);
-  --vl-velo-red-soft: color-mix(in srgb, var(--vl-palette-red-400) 16%, var(--vl-bg));
-  --vl-velo-red-border: color-mix(in srgb, var(--vl-palette-red-400) 36%, transparent);
+  --vl-loomi-red-ink: var(--vl-palette-red-400);
+  --vl-loomi-red-soft: color-mix(in srgb, var(--vl-palette-red-400) 16%, var(--vl-bg));
+  --vl-loomi-red-border: color-mix(in srgb, var(--vl-palette-red-400) 36%, transparent);
 
-  --vl-velo-purple-ink: var(--vl-palette-purple-300);
-  --vl-velo-purple-soft: color-mix(in srgb, var(--vl-palette-purple-300) 15%, var(--vl-bg));
-  --vl-velo-purple-border: color-mix(in srgb, var(--vl-palette-purple-300) 34%, transparent);
+  --vl-loomi-purple-ink: var(--vl-palette-purple-300);
+  --vl-loomi-purple-soft: color-mix(in srgb, var(--vl-palette-purple-300) 15%, var(--vl-bg));
+  --vl-loomi-purple-border: color-mix(in srgb, var(--vl-palette-purple-300) 34%, transparent);
 
-  --vl-velo-teal-ink: var(--vl-palette-teal-300);
-  --vl-velo-teal-soft: color-mix(in srgb, var(--vl-palette-teal-300) 14%, var(--vl-bg));
-  --vl-velo-teal-border: color-mix(in srgb, var(--vl-palette-teal-300) 34%, transparent);
+  --vl-loomi-teal-ink: var(--vl-palette-teal-300);
+  --vl-loomi-teal-soft: color-mix(in srgb, var(--vl-palette-teal-300) 14%, var(--vl-bg));
+  --vl-loomi-teal-border: color-mix(in srgb, var(--vl-palette-teal-300) 34%, transparent);
 
   /* ── Legacy Semantic Aliases ── */
   --status-ready: #4ed17e;

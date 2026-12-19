@@ -11,7 +11,7 @@ export function useAppKeyboardShortcuts(opts: {
   activeProjectId: string | null;
   setNavTab: (tab: AppNavTab) => Promise<boolean> | void;
   setShowRightPane: React.Dispatch<React.SetStateAction<boolean>>;
-  onToggleVeloRightPane?: () => void;
+  onToggleLoomiRightPane?: () => void;
   handleNewSession: () => Promise<void> | void;
   openPaletteWith: (opts?: { mode?: "all" | "content"; query?: string }) => void;
 }) {
@@ -20,7 +20,7 @@ export function useAppKeyboardShortcuts(opts: {
     activeProject,
     setNavTab,
     setShowRightPane,
-    onToggleVeloRightPane,
+    onToggleLoomiRightPane,
     handleNewSession,
     openPaletteWith,
   } = opts;
@@ -35,8 +35,8 @@ export function useAppKeyboardShortcuts(opts: {
       } else if (!e.shiftKey && !e.altKey && key === "\\") {
         e.preventDefault();
         if (navTab === "chat") setShowRightPane((v) => !v);
-        else if ((navTab === "loom" || navTab === "todo") && onToggleVeloRightPane) {
-          onToggleVeloRightPane();
+        else if ((navTab === "loom" || navTab === "todo") && onToggleLoomiRightPane) {
+          onToggleLoomiRightPane();
         }
       } else if (e.shiftKey && !e.altKey && key === "f") {
         e.preventDefault();
@@ -56,7 +56,7 @@ export function useAppKeyboardShortcuts(opts: {
     activeProject,
     setNavTab,
     setShowRightPane,
-    onToggleVeloRightPane,
+    onToggleLoomiRightPane,
     handleNewSession,
     openPaletteWith,
   ]);

@@ -93,8 +93,8 @@ export async function openDirectWorkspace({
     documentScopes,
     authorizedLocalPaths: sessionAuthorizedPaths,
     dataDir: rt.dataDir,
-    canvasFile: project.id.startsWith("velo:") ? "" : projectCanvasFile(rt.canvasRuntimeDir, project.path),
-    draftsDir: project.id.startsWith("velo:") ? "" : rt.draftsDir,
+    canvasFile: project.id.startsWith("loomi:") ? "" : projectCanvasFile(rt.canvasRuntimeDir, project.path),
+    draftsDir: project.id.startsWith("loomi:") ? "" : rt.draftsDir,
     permissionPolicy,
     runtimeEnv: rt.cachedPreferences.runtimeEnv,
     authorize: async (permission, connectorSignal) => {
