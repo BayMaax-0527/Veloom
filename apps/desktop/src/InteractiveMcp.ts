@@ -1,8 +1,14 @@
-import { dirname, join } from "node:path";
+import { dirname, join, relative } from "node:path";
 import type { McpServerConfig } from "@veloom/shared/Types.js";
 import { openDesktopMcp } from "./ScheduledMcp.js";
 import { requestDirectPermission } from "./DirectPermission.js";
-import { electronFetch, sendEvent, type MainRuntime, type LiveSessionEntry } from "./MainRuntime.js";
+import {
+  electronFetch,
+  markAppWritten,
+  sendEvent,
+  type MainRuntime,
+  type LiveSessionEntry,
+} from "./MainRuntime.js";
 
 /** Bind the approval to the current turn, even when a native session serves multiple Loomi requests. */
 export async function attachInteractiveMcp(
@@ -46,12 +52,21 @@ export async function attachInteractiveMcp(
         };
       },
     },
-    electronFetch
+    electronFetch,
+    {
+      root: entry.projectPath,
+      writable: true,
+      dataDir: rt.dataDir,
+      getProtectedFilePatterns: () =>
+        rt.configStore.getPermissionPolicy().then((policy) => policy.protectedFilePatterns),
+      onWrite: (writtenPath) => {
+        markAppWritten(rt, writtenPath);
+        rt.loomCore?.workspaceSaved?.(writtenPath);
+        const rel = relative(entry.projectPath, writtenPath);
+        if (rel && !rel.startsWith("..")) entry.turnWrittenFiles.add(rel);
+      },
+    }
   );
-  const closeApproval = entry.closeSessionBridges;
-  entry.closeSessionBridges = async () => {
-    await Promise.all([closeApproval?.(), relay.close()]);
-  };
 
   if (relay.warnings.length)
     sendEvent(rt, {
@@ -61,5 +76,17 @@ export async function attachInteractiveMcp(
       title: "部分外部 MCP 服务未连接",
       description: relay.warnings.join("；"),
     });
+
+  if (!relay.toolNames.length) {
+    await relay.close();
+    return undefined;
+  }
+
+  entry.mcpRelayAlive = relay.isAlive;
+  const closeApproval = entry.closeSessionBridges;
+  entry.closeSessionBridges = async () => {
+    await Promise.all([closeApproval?.(), relay.close()]);
+  };
+
   return relay;
 }

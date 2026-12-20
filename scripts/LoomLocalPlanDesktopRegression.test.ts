@@ -39,7 +39,7 @@ test(
       bundle: true,
       format: "cjs",
       outfile: out,
-      external: ["electron"],
+      external: ["electron", "@napi-rs/canvas"],
       logLevel: "silent",
     });
     const result = await promisify(execFile)(

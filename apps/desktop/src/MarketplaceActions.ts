@@ -263,3 +263,56 @@ export function nativeMcpHeaderKey(servers: McpServerConfig[]) {
 export function agyModelsConfirmed(output: string) {
   return output.split(/\r?\n/).some((line) => /^[a-z\d]+(?:[-._:/][a-z\d]+)+\s+\S/i.test(line.trim()));
 }
+
+export async function probeHostCliAuthStatus(params: {
+  pluginKey: string;
+  codex: boolean;
+  command: string | null;
+  env?: Record<string, string | undefined>;
+  runExec: (
+    file: string,
+    args: string[],
+    opts: { timeout: number; maxBuffer: number; env: NodeJS.ProcessEnv }
+  ) => Promise<{ stdout: string; stderr: string }>;
+}): Promise<{
+  pluginKey: string;
+  state: "ready" | "needs_login" | "needs_config" | "error";
+  detail: string;
+  canOpenLoginWindow?: boolean;
+}> {
+  const { pluginKey, codex, command, env, runExec } = params;
+  const label = codex ? "Codex" : "Antigravity";
+  if (!command) return { pluginKey, state: "needs_config", detail: `本机未找到 ${label} CLI` };
+  try {
+    const result = await runExec(command, codex ? ["login", "status"] : ["models"], {
+      timeout: 8000,
+      maxBuffer: 256 * 1024,
+      env: { ...process.env, ...env },
+    });
+    const output = (result.stdout || result.stderr).replace(/\x1b\[[0-9;]*m/g, "").trim();
+    const loggedIn = codex ? codexLoginConfirmed(output) : agyModelsConfirmed(output);
+    if (loggedIn) {
+      return { pluginKey, state: "ready", detail: `${label} 宿主已就绪，具体连接器授权可在宿主中查看` };
+    }
+    if (!/not logged|unauthenticat|not authenticated|log.?in|登录/i.test(output)) {
+      return { pluginKey, state: "error", detail: `${label} CLI 未返回可验证的宿主登录状态` };
+    }
+  } catch (reason) {
+    const details = reason as { stderr?: string; stdout?: string };
+    if (
+      !/not logged|unauthenticat|not authenticated|log.?in|登录|\b401\b/i.test(
+        `${details.stderr ?? ""} ${details.stdout ?? ""}`
+      )
+    ) {
+      return { pluginKey, state: "error", detail: `无法检测 ${label} 宿主状态，请检查 CLI 与网络` };
+    }
+  }
+  return {
+    pluginKey,
+    state: "needs_login",
+    detail: codex
+      ? "尚未登录 Codex 宿主账号，请点击「浏览器登录」拉起默认浏览器完成授权"
+      : "尚未登录 Antigravity 宿主账号，请点击「浏览器登录」在默认浏览器完成授权",
+    canOpenLoginWindow: true,
+  };
+}

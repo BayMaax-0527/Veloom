@@ -675,3 +675,46 @@ it("连接检查期间保留既有授权，失败时只有一条解释且仍可�
   expect(patch).toHaveBeenCalledTimes(1);
   expect(patch.mock.calls[0][0].connectors ?? []).toEqual([]);
 });
+
+it("工作区工具型 MCP 插件（如数据图表）不会被标为 Loomi 后台采集来源", () => {
+  const chartEntry: InstalledPluginEntry = {
+    key: "veloom:veloom.tool.charts",
+    name: "Airy Modern 数据图表",
+    displayName: "Airy Modern 数据图表",
+    shortDescription: "18 类数据图表引擎",
+    category: "workspace",
+    sourceName: "Veloom 插件",
+    enabled: true,
+    authState: "ready",
+    sourceKind: "veloom",
+    engineScope: "all",
+    capabilities: ["mcp", "skill"],
+    skills: [{ name: "veloom-charts", description: "charts", path: "/tmp/SKILL.md" }],
+    manifest: {
+      id: "veloom.tool.charts",
+      name: "Airy Modern 数据图表",
+      version: "1.0.0",
+      description: "charts",
+      category: "workspace",
+      path: "/tmp/plugin.json",
+      enabled: true,
+      bundled: false,
+      skillsCount: 1,
+      mcpServersCount: 1,
+      engineScope: "all",
+      capabilities: ["mcp", "skill"],
+    },
+    mcpServer: {
+      id: "plugin:veloom.tool.charts:charts",
+      name: "veloom.tool.charts/veloom-charts",
+      transport: "stdio",
+      command: "node",
+      args: ["./mcp/ChartsMcpServer.mjs"],
+      enabled: true,
+      source: "plugin",
+    },
+  };
+  const scope = describeInstalledPluginScope(chartEntry);
+  expect(scope.canEnterLoomiScope).toBe(false);
+  expect(scope.invocationBadge).toBe("仅对话");
+});

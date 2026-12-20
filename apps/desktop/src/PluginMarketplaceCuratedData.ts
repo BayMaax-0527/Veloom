@@ -1,5 +1,9 @@
 import type { MarketplacePluginItem } from "../../../packages/shared/src/Types.js";
-import { SPEECH_MARKETPLACE_ITEM_ID } from "../../../packages/shared/src/PluginMarketplaceTypes.js";
+import {
+  SPEECH_MARKETPLACE_ITEM_ID,
+  VELOOM_CHARTS_MARKETPLACE_ITEM_ID,
+  VELOOM_CHARTS_PLUGIN_ID,
+} from "../../../packages/shared/src/PluginMarketplaceTypes.js";
 import { COMPUTER_USE_PLUGIN_ID } from "../../../packages/shared/src/ComputerUseTypes.js";
 import { DSH_NPM_PACKAGE, DSH_OFFICIAL_DOWNLOAD_URL } from "./ComputerUseRuntime.js";
 import {
@@ -801,7 +805,7 @@ export const CURATED_OPEN_MCP_CATALOG: ReadonlyArray<CuratedPluginSeed> = [
       installCommandPreview: getLibreOfficeInstallPreview(),
     },
     featured: true,
-    recommendedRank: 3,
+    recommendedRank: 4,
     benchmarkAligned: true,
     curatedScoreFloor: 375,
   },
@@ -839,9 +843,67 @@ export const CURATED_OPEN_MCP_CATALOG: ReadonlyArray<CuratedPluginSeed> = [
       installCommandPreview: `npm install -g ${DSH_NPM_PACKAGE}`,
     },
     featured: true,
-    recommendedRank: 2,
+    recommendedRank: 3,
     benchmarkAligned: true,
     curatedScoreFloor: 365,
+  },
+  {
+    id: VELOOM_CHARTS_MARKETPLACE_ITEM_ID,
+    name: "veloom-airy-charts",
+    displayName: "Airy Modern 数据图表",
+    shortDescription:
+      "Evercalc 同源 18 类专业统计与业务分析图表，宿主统一 Oklab 配色并支持对话、画布与 Word/PPT 直出",
+    longDescription:
+      "移植自 Evercalc 的 Airy Modern 数据可视化体系，覆盖折线、面积（独立/堆叠）、柱形、条形（含零轴正负偏差图）、双轴组合、饼图、环图、排行榜、转化漏斗、增减瀑布、二维热力图、层级矩形树图、帕累托、箱线图、频数直方图、象限散点、多维雷达与仪表盘进度图共 18 类图表。所有配色与版式由宿主按 Oklab 感知对比度确定性接管，通过 MCP 工具与 Skill 同时赋能全部 ACP CLI、直连大模型与 Loomi，并同步支持对话内联交互卡片、.vchart 右栏画布预览及 Word (.docx) / PowerPoint (.pptx) 2x Retina 高清图表嵌入。",
+    developer: "Veloom 官方仓库插件",
+    category: "数据与数据库",
+    engineScope: "all",
+    capabilities: ["mcp", "skill"],
+    capabilityLabels: ["18 类图表", "Oklab 统一规范", "Word/PPT 直出"],
+    brandColor: "#518DDC",
+    logoUrl:
+      "data:image/svg+xml;base64," +
+      Buffer.from(
+        `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" fill="none">` +
+          `<defs><linearGradient id="chBg" x1="4" y1="4" x2="44" y2="44" gradientUnits="userSpaceOnUse"><stop stop-color="#518DDC"/><stop offset="1" stop-color="#32B090"/></linearGradient></defs>` +
+          `<rect x="3" y="3" width="42" height="42" rx="11" fill="url(#chBg)"/>` +
+          `<rect x="12" y="25" width="5.5" height="11" rx="2.2" fill="#FFFFFF" fill-opacity="0.82"/>` +
+          `<rect x="21.25" y="18" width="5.5" height="18" rx="2.2" fill="#FFFFFF" fill-opacity="0.92"/>` +
+          `<rect x="30.5" y="13" width="5.5" height="23" rx="2.2" fill="#FFFFFF"/>` +
+          `<path d="M13 20.5L23.5 14.5L34 11" stroke="#FFF4D6" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>` +
+          `<circle cx="34" cy="11" r="2.6" fill="#FFF4D6"/>` +
+          `</svg>`,
+        "utf8"
+      ).toString("base64"),
+    homepageUrl: "https://github.com/BayMaax-0527/Veloom",
+    defaultPrompts: [
+      "把当前工作空间里的季度经营数据生成双轴组合图和增减瀑布图",
+      "分析这份转化漏斗数据，在对话里展示漏斗图并导出带高清图表的汇报 PPT",
+    ],
+    skills: [
+      {
+        name: "veloom-charts",
+        description: "Airy Modern 18 类数据图表选型矩阵、数据不变量校验与对话/画布/Office 三端交付规范",
+      },
+    ],
+    installSpec: {
+      kind: "repo_plugin",
+      pluginId: VELOOM_CHARTS_PLUGIN_ID,
+      templateName: "charts",
+      repoUrl: "https://github.com/BayMaax-0527/Veloom",
+      repoBranch: "main",
+      repoSubdir: "plugins/templates/charts",
+      files: [
+        "plugin.json",
+        "skills/veloom-charts/SKILL.md",
+        "mcp/ChartsMcpValidator.mjs",
+        "mcp/ChartsMcpServer.mjs",
+      ],
+    },
+    featured: true,
+    recommendedRank: 2,
+    benchmarkAligned: true,
+    curatedScoreFloor: 655,
   },
   {
     id: SPEECH_MARKETPLACE_ITEM_ID,

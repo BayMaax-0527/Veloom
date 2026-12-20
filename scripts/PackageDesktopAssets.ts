@@ -58,6 +58,7 @@ export const RUNTIME_VERIFICATION_MODULES = [
   "@modelcontextprotocol/sdk/server/mcp.js",
   "@xmldom/xmldom",
   "zod",
+  "docx",
   "exceljs",
   "jszip",
   "mammoth",
@@ -120,6 +121,10 @@ const dynamicEntries = [
 export const bundledPlugins = [
   "connectors/calendar/plugin.json",
   "connectors/mail/plugin.json",
+  "templates/charts/plugin.json",
+  "templates/charts/skills/veloom-charts/SKILL.md",
+  "templates/charts/mcp/ChartsMcpValidator.mjs",
+  "templates/charts/mcp/ChartsMcpServer.mjs",
   ...["computeruse", "dingtalk", "feishu", "libreoffice", "volcengine", "wecom"].flatMap((id) => [
     "templates/" + id + "/plugin.json",
     "templates/" + id + "/skills/" + (id === "dingtalk" ? "dingtalk-distill" : id + "-cli") + "/SKILL.md",

@@ -1,3 +1,4 @@
+import { checkChartFiles, type ChartWorkspace } from "./ChartWorkspace.js";
 import type { ExternalMcpBridge, ApiToolExecResult } from "../../../packages/acp-gateway/src/Index.js";
 
 export interface ToolPermission {
@@ -40,6 +41,7 @@ export async function callExternalTool(
   options: {
     scheduled: boolean;
     managedComputerUse?: boolean;
+    workspace?: ChartWorkspace;
     authorize?: (request: ToolPermission, signal?: AbortSignal) => Promise<boolean>;
     signal?: AbortSignal;
   }
@@ -49,6 +51,13 @@ export async function callExternalTool(
   options.signal?.throwIfAborted();
   // The reviewed arguments are also the arguments dispatched after approval.
   const payload = structuredClone(args);
+  // Fail fast on illegal workspace paths or disallowed writes before prompting the user.
+  try {
+    await checkChartFiles(route.serverId, route.originalToolName, payload, options.workspace);
+  } catch (error) {
+    return { outputText: error instanceof Error ? error.message : String(error), isError: true };
+  }
+  options.signal?.throwIfAborted();
   // Veloom's managed Computer Use proxy enforces un-bypassable protocol-level MCP elicitation
   // approval (per-app + self-block + high-risk guard + Kill Switch) inside ComputerUseApprovalBridge.
   const managedCuaProxy =
@@ -71,5 +80,16 @@ export async function callExternalTool(
     if (!approved) return { outputText: "本次外部操作未获授权", isError: true };
   }
   options.signal?.throwIfAborted();
-  return bridge.callTool(name, payload, options.signal);
+  let checked: { savePath?: string };
+  try {
+    checked = await checkChartFiles(route.serverId, route.originalToolName, payload, options.workspace);
+  } catch (error) {
+    return { outputText: error instanceof Error ? error.message : String(error), isError: true };
+  }
+  options.signal?.throwIfAborted();
+  const result = await bridge.callTool(name, payload, options.signal);
+  if (!result.isError && checked.savePath) {
+    options.workspace?.onWrite?.(checked.savePath);
+  }
+  return result;
 }

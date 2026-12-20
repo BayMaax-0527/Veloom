@@ -42,7 +42,7 @@ interface MessageTimelineProps {
   onOpenLocalFile?: (filePath: string, line?: number) => void;
   onOpenWebUrl?: (url: string) => void;
   onOpenInSpace?: (filePath: string) => void;
-  onPreviewArtifact?: (lang: "html" | "svg", code: string) => void;
+  onPreviewArtifact?: (lang: "html" | "svg" | "veloom-chart", code: string, title?: string) => void;
   onPreviewImage?: (img: { src: string; alt: string }) => void;
   onRegenerate?: () => void;
   onForkFromMessage?: () => void;

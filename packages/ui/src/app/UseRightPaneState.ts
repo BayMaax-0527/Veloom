@@ -96,10 +96,10 @@ export function useRightPaneHandlers(opts: {
   );
 
   const handlePreviewArtifact = useCallback(
-    async (lang: "html" | "svg", code: string) => {
+    async (lang: "html" | "svg" | "veloom-chart", code: string, title?: string) => {
       if (!(await setNavTab("chat"))) return;
       setShowRightPane(true);
-      setRequestedArtifact({ lang, code, seq: Date.now() });
+      setRequestedArtifact({ lang, code, title, seq: Date.now() });
     },
     [setNavTab, setShowRightPane, setRequestedArtifact]
   );

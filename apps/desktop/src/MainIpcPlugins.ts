@@ -42,9 +42,8 @@ import {
 } from "./MainRuntime.js";
 import {
   MarketplaceActionIndex,
-  agyModelsConfirmed,
   cliPluginArgument,
-  codexLoginConfirmed,
+  probeHostCliAuthStatus,
   registerMarketplaceMcp,
 } from "./MarketplaceActions.js";
 import { PluginAuthWindowManager, probeHttpMcpAuthState } from "./PluginAuthWindow.js";
@@ -339,58 +338,43 @@ export function registerPluginsIpc(rt: MainRuntime): void {
     if (input.targetKind === "codex_plugin" || input.targetKind === "agy_plugin") {
       const codex = input.targetKind === "codex_plugin";
       const cli = await officialPluginCli(codex ? "codex" : "antigravity");
-      const label = codex ? "Codex" : "Antigravity";
-      if (!cli.command)
-        return { pluginKey: input.pluginKey, state: "needs_config", detail: `本机未找到 ${label} CLI` };
-      try {
-        const result = await execFileAsync(cli.command, codex ? ["login", "status"] : ["models"], {
-          timeout: 8000,
-          maxBuffer: 256 * 1024,
-          env: { ...process.env, ...cli.env },
-        });
-        const output = (result.stdout || result.stderr).replace(/\x1b\[[0-9;]*m/g, "").trim();
-        const loggedIn = codex ? codexLoginConfirmed(output) : agyModelsConfirmed(output);
-        if (loggedIn)
-          return {
-            pluginKey: input.pluginKey,
-            state: "ready",
-            detail: `${label} 宿主已就绪，具体连接器授权可在宿主中查看`,
-          };
-        if (!/not logged|unauthenticat|not authenticated|log.?in|登录/i.test(output)) {
-          return {
-            pluginKey: input.pluginKey,
-            state: "error",
-            detail: `${label} CLI 未返回可验证的宿主登录状态`,
-          };
-        }
-      } catch (reason) {
-        const details = reason as { stderr?: string; stdout?: string; message?: string };
-        if (
-          !/not logged|unauthenticat|not authenticated|log.?in|登录|\b401\b/i.test(
-            `${details.stderr ?? ""} ${details.stdout ?? ""}`
-          )
-        ) {
-          return {
-            pluginKey: input.pluginKey,
-            state: "error",
-            detail: `无法检测 ${label} 宿主状态，请检查 CLI 与网络`,
-          };
-        }
+      return probeHostCliAuthStatus({
+        pluginKey: input.pluginKey,
+        codex,
+        command: cli.command,
+        env: cli.env,
+        runExec: execFileAsync,
+      });
+    }
+
+    const plugin = (await rt.configStore.listPlugins(true)).find((p) => `veloom:${p.id}` === input.pluginKey);
+    if (!plugin) return { pluginKey: input.pluginKey, state: "needs_config", detail: "未找到该已安装插件" };
+    if (!plugin.enabled) return { pluginKey: input.pluginKey, state: "disabled", detail: "已停用" };
+    if (!plugin.cli) {
+      const enabledServers = (plugin.mcpServers ?? []).filter((srv) => srv.enabled !== false);
+      if (!enabledServers.length)
+        return { pluginKey: input.pluginKey, state: "ready", detail: "技能插件已启用就绪" };
+      const details: string[] = [];
+      for (const srv of enabledServers) {
+        const res =
+          srv.transport === "http" && srv.url
+            ? await probeHttpMcpAuthState({
+                pluginKey: input.pluginKey,
+                target: srv,
+                tested: await probeInstalledMcp(srv, electronFetch),
+                fetchImpl: electronFetch,
+                authOptional: input.authOptional,
+              })
+            : await probeLocalMcp(input.pluginKey, srv, electronFetch);
+        if (res.state !== "ready") return res;
+        if (res.detail) details.push(res.detail);
       }
       return {
         pluginKey: input.pluginKey,
-        state: "needs_login",
-        detail: codex
-          ? "尚未登录 Codex 宿主账号，请点击「浏览器登录」拉起默认浏览器完成授权"
-          : "尚未登录 Antigravity 宿主账号，请点击「浏览器登录」在默认浏览器完成授权",
-        canOpenLoginWindow: true,
+        state: "ready",
+        detail: details.join("；") || "本机插件 MCP 服务已就绪",
       };
     }
-
-    const plugin = (await rt.configStore.listPlugins()).find((p) => `veloom:${p.id}` === input.pluginKey);
-    if (!plugin?.cli)
-      return { pluginKey: input.pluginKey, state: "needs_config", detail: "未找到该本机 CLI 插件" };
-    if (!plugin.enabled) return { pluginKey: input.pluginKey, state: "disabled", detail: "已停用" };
     if (plugin.id === LIBREOFFICE_PLUGIN_ID) syncLibreOfficePluginPreference(plugin);
     const cmd = plugin.settings?.cliCommand?.trim() || plugin.cli.command;
     const probed = await probeLocalCliCommand(
@@ -825,6 +809,20 @@ export function registerPluginsIpc(rt: MainRuntime): void {
             installedPluginId: imported.importedPluginId,
             authProbe: { pluginKey: item.id, state: "ready", detail: "已导入并启用" },
           };
+        }
+        if (spec.kind === "repo_plugin") {
+          await confirm();
+          const installed = await rt.configStore.installRepoPlugin(spec, electronFetch);
+          marketIndex.itemChanged(item);
+          if (installed.created || installed.enabledChanged) {
+            await closeAllLiveSessions(rt, { preserveActiveTurns: true });
+          }
+          await rt.loomCore?.sourceChanged?.("plugin");
+          const pluginKey = `veloom:${installed.installedPluginId}`;
+          const authProbe = await probePluginAuthState({ pluginKey, targetKind: "cli" }).catch(
+            (e): PluginAuthProbeResult => ({ pluginKey, state: "error", detail: String(e) })
+          );
+          return { ok: true, installedPluginId: installed.installedPluginId, authProbe };
         }
         if (spec.kind === "speech_runtime") {
           const res = await rt.speechService.install();

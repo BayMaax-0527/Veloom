@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
+  BarChart3,
   FileDiff,
   FileText,
   FolderOpen,
@@ -12,7 +13,7 @@ import {
   X,
 } from "lucide-react";
 import type { FileEntry, LoomDocSummaryCard } from "@veloom/shared";
-import { isMindMapFileName } from "@veloom/shared/AttachmentTypes";
+import { isChartFileName, isMindMapFileName } from "@veloom/shared/AttachmentTypes";
 import { tryGetVeloomClient } from "../services/VeloomClient.js";
 
 /** Retained for compatibility with any tab strip icon reference. */
@@ -32,7 +33,7 @@ export function GuideCompassGlyph({ size = 16, className }: { size?: number; cla
 }
 
 const LOCAL_FILE_EXT_RE =
-  /\.(?:md|markdown|vmap|json|jsonc|jsonl|ts|tsx|js|jsx|mjs|cjs|css|scss|html|htm|py|go|rs|java|c|cpp|h|sh|sql|yaml|yml|toml|xml|txt|log|csv|tsv|xlsx?|docx?|pptx?|pdf|png|jpe?g|webp|gif|svg|mp4|mov|mp3|wav)$/i;
+  /\.(?:md|markdown|vmap|vchart|json|jsonc|jsonl|ts|tsx|js|jsx|mjs|cjs|css|scss|html|htm|py|go|rs|java|c|cpp|h|sh|sql|yaml|yml|toml|xml|txt|log|csv|tsv|xlsx?|docx?|pptx?|pdf|png|jpe?g|webp|gif|svg|mp4|mov|mp3|wav)$/i;
 
 function looksLikeUrl(raw: string): boolean {
   const s = raw.trim();
@@ -318,6 +319,8 @@ export function RightWorkbenchGuide({
                       <Search size={14} />
                     ) : isMindMapFileName(item.entry.name) ? (
                       <GitBranch size={14} />
+                    ) : isChartFileName(item.entry.name) ? (
+                      <BarChart3 size={14} />
                     ) : (
                       <FileText size={14} />
                     )}

@@ -2,7 +2,7 @@ import { movedEntry, movedPath, useProjectPathChange } from "../app/ProjectPathC
 import { spaceSelection } from "./SpaceSelection.js";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { FolderOpen } from "lucide-react";
-import { isMarkdownExt, isTextReviewableExt } from "../../../shared/src/AttachmentTypes.js";
+import { isChartFileName, isMarkdownExt, isTextReviewableExt } from "../../../shared/src/AttachmentTypes.js";
 import type {
   ActiveCanvasState,
   CanvasDraftRecord,
@@ -402,15 +402,19 @@ export function SpaceView({
           throw new Error(`「${entry.name}」已移动、被替换或无法读取，请在文件列表中重新选择。`);
         }
         const kind = classifyFileEntry(entry);
+        const isChart = isChartFileName(entry.name);
         const isSvg = entry.ext.toLowerCase() === ".svg";
         const text =
+          isChart ||
           kind === "mindmap" ||
           (kind !== "spreadsheet" &&
             kind !== "office" &&
             (isSvg || kind !== "media") &&
             (canReviewDraftFile(entry.ext) || isTextReviewableExt(entry.ext)));
         const nextSpreadsheet =
-          kind === "spreadsheet" ? await window.veloom.files.readSpreadsheet(entry.path, projectRoot) : null;
+          !isChart && kind === "spreadsheet"
+            ? await window.veloom.files.readSpreadsheet(entry.path, projectRoot)
+            : null;
         const nextOffice =
           kind === "office" ? await window.veloom.files.readOfficePreview(entry.path, projectRoot) : null;
         const snapshot = text ? await window.veloom.files.readText(entry.path, projectRoot) : null;

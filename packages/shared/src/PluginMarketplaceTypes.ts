@@ -69,6 +69,8 @@ export const TENCENT_LOCATION_MCP_URL = "https://mcp.map.qq.com/sse";
 export const DEFAULT_STATIC_OAUTH_CALLBACK_PORT = 38472;
 export const PLUGIN_ICON_PROXY_ORIGIN = "veloom-media://plugin-icon";
 export const SPEECH_MARKETPLACE_ITEM_ID = "runtime:speech";
+export const VELOOM_CHARTS_PLUGIN_ID = "veloom.tool.charts";
+export const VELOOM_CHARTS_MARKETPLACE_ITEM_ID = "plugin:veloom-charts";
 export const RECOMMENDED_MARKETPLACE_CATEGORY_ID = "__recommended__";
 export const RECOMMENDED_MARKETPLACE_CATEGORY_TITLE = "精品推荐";
 
@@ -213,6 +215,16 @@ export type MarketplaceInstallSpec =
   | {
       kind: "builtin";
       pluginId: string;
+    }
+  | {
+      kind: "repo_plugin";
+      pluginId: string;
+      templateName: string;
+      repoUrl: string;
+      repoBranch: string;
+      repoSubdir: string;
+      files: string[];
+      fileSha256?: Record<string, string>;
     }
   | {
       kind: "speech_runtime";

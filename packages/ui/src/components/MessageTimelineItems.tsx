@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import {
   AlertCircle,
+  BarChart3,
   Brain,
   Check,
   CheckCircle2,
@@ -149,12 +150,12 @@ export function extractDeliverables(
     if (block.type === "tool") {
       const { tool } = block;
       const toolLabel = `${tool.name || ""} ${tool.title || ""}`;
-      const isGenerate = /generate|create/i.test(toolLabel);
+      const isGenerate = /generate|create|chart_render/i.test(toolLabel);
       const isEditKind =
         tool.kind === "edit" ||
         tool.kind === "move" ||
         Boolean(tool.diffs && tool.diffs.length > 0) ||
-        /write|create|edit|generate|propose_edit/i.test(toolLabel);
+        /write|create|edit|generate|propose_edit|chart_render/i.test(toolLabel);
 
       if (tool.diffs && tool.diffs.length > 0) {
         for (const diff of tool.diffs) {
@@ -196,6 +197,9 @@ export function extractDeliverables(
 export function DeliverableIcon({ ext, name }: { ext: string; name?: string }) {
   if (ext === ".vmap" || (name ?? "").toLowerCase().endsWith(".vmap")) {
     return <GitBranch size={18} />;
+  }
+  if (ext === ".vchart" || (name ?? "").toLowerCase().endsWith(".vchart")) {
+    return <BarChart3 size={18} />;
   }
   if (ext === ".xlsx" || ext === ".xlsm" || ext === ".xls" || ext === ".csv" || ext === ".tsv")
     return <FileSpreadsheet size={18} />;

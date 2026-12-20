@@ -358,6 +358,9 @@ export function PluginsWorkbenchDetail({
   const endpointLabel =
     entry?.mcpServer?.url ??
     (market?.installSpec.kind === "mcp_http" ? market.installSpec.url : undefined) ??
+    (market?.installSpec.kind === "repo_plugin"
+      ? `${market.installSpec.repoUrl}/tree/${market.installSpec.repoBranch}/${market.installSpec.repoSubdir}`
+      : undefined) ??
     entry?.mcpServer?.command ??
     entry?.manifest?.cli?.command ??
     (market?.installSpec.kind === "cli_connector"

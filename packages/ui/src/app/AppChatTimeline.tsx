@@ -55,7 +55,7 @@ export interface AppChatTimelineProps {
   onOpenLocalFile: (filePath: string, line?: number) => void;
   onOpenWebUrl: (url: string) => void;
   onOpenInSpace: (filePath: string) => void;
-  onPreviewArtifact: (lang: "html" | "svg", code: string) => void;
+  onPreviewArtifact: (lang: "html" | "svg" | "veloom-chart", code: string, title?: string) => void;
   onRegenerate: (messageId: string) => void;
   onEditResend: (messageId: string, nextText: string) => Promise<boolean>;
   onForkFromMessage?: (messageId: string) => void;

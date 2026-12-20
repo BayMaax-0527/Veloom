@@ -108,6 +108,7 @@ export interface LiveSessionEntry {
   approvedPermissionKeys: Set<string>;
   nativeCommands: Set<string>;
   connectorTurn?: AbortController;
+  mcpRelayAlive?: () => boolean;
   closeSessionBridges?: () => Promise<void>;
   currentBlocks: TimelineBlock[];
   turnWrittenFiles: Set<string>;

@@ -2,6 +2,7 @@ import { useProjectPathChange } from "../app/ProjectPathChanges.js";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AtSign,
+  BarChart3,
   ChevronDown,
   ChevronRight,
   ChevronsDownUp,
@@ -28,6 +29,7 @@ import {
   X,
 } from "lucide-react";
 import {
+  isChartFileName,
   isMindMapFileName,
   MINDMAP_DEFAULT_EXT,
   stripMindMapExt,
@@ -112,6 +114,7 @@ function FileIcon({ entry, expanded }: { entry: FileEntry; expanded?: boolean })
     return expanded ? <FolderOpen size={14} /> : <Folder size={14} />;
   }
   if (isMindMapName(entry.name)) return <GitBranch size={14} />;
+  if (isChartFileName(entry.name)) return <BarChart3 size={14} />;
   if (entry.ext === ".xlsx" || entry.ext === ".xlsm" || entry.ext === ".csv" || entry.ext === ".tsv")
     return <FileSpreadsheet size={14} />;
   if (entry.ext === ".pptx" || entry.ext === ".ppt") return <Presentation size={14} />;

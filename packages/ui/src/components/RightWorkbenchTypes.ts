@@ -1,8 +1,10 @@
 import type { FileEntry, SearchLocation } from "../../../shared/src/Types.js";
 import type { MarkdownEditorMode } from "./MarkdownEditor.js";
 
+export type ArtifactPreviewLang = "html" | "svg" | "veloom-chart";
+
 export interface ArtifactPreviewRequest {
-  lang: "html" | "svg";
+  lang: ArtifactPreviewLang;
   code: string;
   title?: string;
   seq: number;
@@ -52,7 +54,7 @@ export type RightTabItem =
   | {
       id: string;
       kind: "artifact";
-      lang: "html" | "svg";
+      lang: ArtifactPreviewLang;
       code: string;
       title: string;
     };

@@ -1,4 +1,5 @@
 import {
+  BarChart3,
   CheckSquare,
   Eye,
   FileDiff,
@@ -17,7 +18,7 @@ import {
   X,
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { isMindMapFileName } from "../../../shared/src/AttachmentTypes.js";
+import { isChartFileName, isMindMapFileName } from "../../../shared/src/AttachmentTypes.js";
 import { IMAGE_EXTS, type RightTabItem } from "./RightWorkbenchTypes.js";
 
 type StripTab = RightTabItem | { kind: "agent"; id: "agent"; title: string };
@@ -42,10 +43,13 @@ function TabIcon({ tab, loomiMode }: { tab: StripTab; loomiMode?: boolean }) {
     case "loom2_action":
       return <CheckSquare size={13} />;
     case "artifact":
-      return <Eye size={13} />;
+      return tab.lang === "veloom-chart" ? <BarChart3 size={13} /> : <Eye size={13} />;
     case "preview": {
       if (isMindMapFileName(tab.entry.name)) {
         return <GitBranch size={13} />;
+      }
+      if (isChartFileName(tab.entry.name)) {
+        return <BarChart3 size={13} />;
       }
       if (IMAGE_EXTS.has(tab.entry.ext)) return <FileImage size={13} />;
       return <FileText size={13} />;

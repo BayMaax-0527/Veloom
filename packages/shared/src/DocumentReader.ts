@@ -12,7 +12,8 @@ import {
 } from "./DocumentReadContract.js";
 import { readOffice } from "./DocumentOffice.js";
 import { readSpreadsheet } from "./DocumentSpreadsheet.js";
-import { readMap, readText } from "./DocumentText.js";
+import { isChartFileName } from "./AttachmentTypes.js";
+import { readChart, readMap, readText } from "./DocumentText.js";
 import { loadImageFile, readPdf, selectImages } from "./DocumentVisual.js";
 import { MAX_OFFICE_ARCHIVE_BYTES } from "./SafeOfficeZip.js";
 import { resolveProjectPath } from "./ProjectFiles.js";
@@ -137,7 +138,13 @@ export interface StructuredDocumentReadResult {
   images: DocumentImage[];
 }
 
-function assertSelectors(opts: DocumentReadOptions, ext: string, map: boolean, image: boolean) {
+function assertSelectors(
+  opts: DocumentReadOptions,
+  ext: string,
+  map: boolean,
+  chart: boolean,
+  image: boolean
+) {
   if (opts.allowedNodeIds !== undefined && !map) throw new Error("分支授权不能用于其他文件类型");
   if (opts.nodeIds && !map) throw new Error("该文件不支持导图节点选择");
   if ((opts.startPage || opts.endPage) && ![".pdf", ".pptx"].includes(ext))
@@ -151,7 +158,10 @@ function assertSelectors(opts: DocumentReadOptions, ext: string, map: boolean, i
     throw new Error("该文件不支持工作表或单元格操作");
   if (
     (opts.startLine || opts.endLine) &&
-    (map || image || [".pdf", ".pptx", ".docx", ".doc", ".xlsx", ".xlsm", ".csv", ".tsv"].includes(ext))
+    (map ||
+      chart ||
+      image ||
+      [".pdf", ".pptx", ".docx", ".doc", ".xlsx", ".xlsm", ".csv", ".tsv"].includes(ext))
   )
     throw new Error("仅纯文本支持行号选择");
   if (opts.mode === "search" && !opts.query) throw new Error("请提供检索词 query");
@@ -202,6 +212,7 @@ export async function readStructuredDocument(
   const { path, ...selectors } = documentReadSchema.parse({ ...params, path: filePath });
   const ext = extname(path).toLowerCase();
   const map = ext === ".vmap" || path.toLowerCase().endsWith(".mindmap.json");
+  const chart = isChartFileName(path);
   const image = [".png", ".jpg", ".jpeg", ".webp", ".gif"].includes(ext);
   const mode = selectors.mode ?? (selectors.query ? "search" : "read");
   const layer =
@@ -218,11 +229,11 @@ export async function readStructuredDocument(
     onImageReference: params.onImageReference,
     signal,
   };
-  assertSelectors(opts, ext, map, image);
+  assertSelectors(opts, ext, map, chart, image);
   const info = await stat(path);
   if ([".xlsx", ".xlsm", ".docx", ".pptx"].includes(ext) && info.size > MAX_OFFICE_ARCHIVE_BYTES)
     throw new Error("Office 文档超出安全解压范围");
-  if ((map || ext === ".doc") && info.size > MAX_WHOLE_DOCUMENT_BYTES)
+  if ((map || chart || ext === ".doc") && info.size > MAX_WHOLE_DOCUMENT_BYTES)
     throw new Error("当前格式需要整体解码，超出安全装载范围");
   const { stamp } = await documentStamp(path);
   const identity = await documentIdentity(path, signal);
@@ -308,6 +319,7 @@ export async function readStructuredDocument(
   if ([".docx", ".doc", ".pptx"].includes(ext)) return consume(await readOffice(opts, ext));
   if ([".xlsx", ".xlsm", ".csv", ".tsv"].includes(ext)) return consume(await readSpreadsheet(opts, ext));
   if (map) return consume(await readMap(opts));
+  if (chart) return consume(await readChart(opts));
   if (image)
     return consume({
       kind: "image",

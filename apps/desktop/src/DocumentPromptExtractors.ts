@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import {
   extractLowerExt,
   formatAttachmentKindLabel,
+  isChartFileName,
   isMarkdownExt,
   isMindMapFileName,
   isOfficeDocExt,
@@ -231,7 +232,13 @@ export function createImageCollector(params: LinkAccess & { startIndex?: number 
 
 async function linkedContent(filePath: string, signal?: AbortSignal) {
   const ext = extractLowerExt(filePath);
-  if (!isOfficeDocExt(ext) && !isSpreadsheetExt(ext) && !isTextReviewableExt(ext)) return;
+  if (
+    !isOfficeDocExt(ext) &&
+    !isSpreadsheetExt(ext) &&
+    !isTextReviewableExt(ext) &&
+    !isChartFileName(filePath)
+  )
+    return;
   // Linked mind maps never inherit a grant to read other branches.
   if (isMindMapFilePath(filePath)) return;
   try {

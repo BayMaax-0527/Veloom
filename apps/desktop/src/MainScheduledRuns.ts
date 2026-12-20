@@ -303,7 +303,17 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
           join(dirname(rt.workspaceMcpScript), "relay.js"),
           connectorSignal,
           (request, callSignal) => confirmScheduledExternal(rt, task, request, callSignal ?? signal),
-          electronFetch
+          electronFetch,
+          {
+            root: project.path,
+            writable: task.permissions.projectWrites,
+            dataDir: rt.dataDir,
+            protectedFilePatterns: permissionPolicy.protectedFilePatterns,
+            onWrite: (writtenPath) => {
+              markAppWritten(rt, writtenPath);
+              rt.loomCore?.workspaceSaved?.(writtenPath);
+            },
+          }
         );
         servers.push(guardedMcp.definition);
         if (guardedMcp.warnings.length) {

@@ -856,14 +856,22 @@ test("Standalone @deepseek-ai/dsh detection, search dirs, Electron-Node spawn, a
   assert.equal(spawnSpec.env.DSH_CUA_CONSENT, "elicit");
 });
 
-test("Marketplace curated catalog defines top 6 Recommended essentials including standalone speech runtime", () => {
+test("Marketplace curated catalog defines top 7 Recommended essentials including standalone speech runtime and EverCalc charts", () => {
   const recommended = ALL_CURATED_MARKETPLACE_CATALOG.filter(
     (item) => typeof item.recommendedRank === "number"
   ).sort((a, b) => (a.recommendedRank ?? 99) - (b.recommendedRank ?? 99));
 
   assert.deepEqual(
     recommended.map((item) => item.id),
-    ["runtime:speech", "cli:computer-use", "cli:libreoffice", "cli:dingtalk", "cli:feishu", "cli:wecom"]
+    [
+      "runtime:speech",
+      "plugin:veloom-charts",
+      "cli:computer-use",
+      "cli:libreoffice",
+      "cli:dingtalk",
+      "cli:feishu",
+      "cli:wecom",
+    ]
   );
   const speechCard = recommended[0]!;
   assert.equal(speechCard.installSpec.kind, "speech_runtime");

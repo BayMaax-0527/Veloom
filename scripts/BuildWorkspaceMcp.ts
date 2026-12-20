@@ -9,7 +9,16 @@ export function buildWorkspaceMcp(root: string, outfile: string) {
     platform: "node",
     format: "esm",
     target: "node24",
-    external: ["@modelcontextprotocol/sdk", "zod", "exceljs", "jszip", "mammoth", "pdfjs-dist"],
+    external: [
+      "@modelcontextprotocol/sdk",
+      "zod",
+      "docx",
+      "exceljs",
+      "jszip",
+      "mammoth",
+      "pdfjs-dist",
+      "@napi-rs/canvas",
+    ],
     sourcemap: true,
   });
 }

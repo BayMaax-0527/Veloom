@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
+  BarChart3,
   ChevronLeft,
   ChevronRight,
   FileArchive,
@@ -22,7 +23,7 @@ import { MindMapBranchLabel } from "./mindmap/MindMapBranchSelection.js";
 import { ChatCorrection } from "./MatterCorrection.js";
 import { matterCaption } from "./CoreOverview.js";
 import { LoomGraphIcon } from "./LoomGraphIcon.js";
-import { isMindMapFileName } from "../../../shared/src/AttachmentTypes.js";
+import { isChartFileName, isMindMapFileName } from "../../../shared/src/AttachmentTypes.js";
 import { matterAttachmentHandle, matterSelectionKey } from "../../../shared/src/MatterAttachment.js";
 import type { MessageRecord, PromptAttachment } from "../../../shared/src/Types.js";
 
@@ -60,6 +61,7 @@ export function attachmentCategory(att: PromptAttachment): string {
   if (att.kind === "image") return "image";
   const lower = att.name.toLowerCase();
   if (isMindMapFileName(att.name)) return "mindmap";
+  if (isChartFileName(att.name)) return "chart";
   if (lower.endsWith(".pdf")) return "pdf";
   if (/\.(xlsx?|csv|tsv|numbers)$/.test(lower)) return "sheet";
   if (/\.(docx?|rtf|pages)$/.test(lower)) return "doc";
@@ -99,6 +101,8 @@ export function AttachmentTypeGlyph({
       return <Folder size={size} />;
     case "mindmap":
       return <GitBranch size={size} />;
+    case "chart":
+      return <BarChart3 size={size} />;
     case "sheet":
       return <FileSpreadsheet size={size} />;
     case "slides":

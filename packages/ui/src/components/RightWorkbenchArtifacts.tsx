@@ -1,7 +1,10 @@
-import { useEffect, useState } from "react";
-import { Eye } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { BarChart3, Eye } from "lucide-react";
 import { injectSrcDocCsp } from "../../../shared/src/HtmlPreviewCsp.js";
+import type { ArtifactPreviewLang } from "./RightWorkbenchTypes.js";
 import { ViewFilterStrip } from "./ViewFilterStrip.js";
+import { VeloomChartCard, VeloomChartErrorCard, tryPrepareVeloomChart } from "./charts/VeloomChartCard.js";
+import chartStyles from "./charts/VeloomChartCard.module.css";
 
 export function ArtifactPreviewTab({
   lang,
@@ -11,7 +14,7 @@ export function ArtifactPreviewTab({
   onRegisterSendAction,
   onSendToChat,
 }: {
-  lang: "html" | "svg";
+  lang: ArtifactPreviewLang;
   code: string;
   title: string;
   active: boolean;
@@ -19,13 +22,17 @@ export function ArtifactPreviewTab({
   onSendToChat?: (prompt: string) => void;
 }) {
   const [mode, setMode] = useState<"preview" | "source">("preview");
+  const isChart = lang === "veloom-chart";
+  const badgeText = isChart ? "CHART" : lang.toUpperCase();
+  const chartParsed = useMemo(() => (isChart ? tryPrepareVeloomChart(code) : null), [isChart, code]);
 
   useEffect(() => {
     if (!onRegisterSendAction) return;
     if (active && onSendToChat) {
       onRegisterSendAction(() => {
+        const label = isChart ? "数据图表" : `${lang.toUpperCase()} 原型`;
         onSendToChat(
-          `参考当前预览的 ${lang.toUpperCase()} 原型「${title}」：\n\`\`\`${lang}\n${code.slice(0, 4000)}\n\`\`\`\n\n请按以下要求继续迭代优化：`
+          `参考当前预览的${label}「${title}」：\n\`\`\`${lang}\n${code.slice(0, 4000)}\n\`\`\`\n\n请按以下要求继续迭代优化：`
         );
         return true;
       });
@@ -35,7 +42,7 @@ export function ArtifactPreviewTab({
     return () => {
       if (active) onRegisterSendAction(null);
     };
-  }, [active, lang, code, title, onRegisterSendAction, onSendToChat]);
+  }, [active, isChart, lang, code, title, onRegisterSendAction, onSendToChat]);
 
   const svgSrc = lang === "svg" ? `data:image/svg+xml;charset=utf-8,${encodeURIComponent(code)}` : "";
 
@@ -44,9 +51,9 @@ export function ArtifactPreviewTab({
       <header className="rp-subtoolbar" role="toolbar" aria-label="原型预览工具栏">
         <div className="editor-header-start">
           <span className="vl-capsule-pill vl-capsule-identity editor-identity" title={title}>
-            <Eye size={13} />
+            {isChart ? <BarChart3 size={13} /> : <Eye size={13} />}
             <strong>{title}</strong>
-            <span className="vl-capsule-count">{lang.toUpperCase()}</span>
+            <span className="vl-capsule-count">{badgeText}</span>
           </span>
         </div>
         <div className="rp-subtoolbar-actions">
@@ -78,6 +85,28 @@ export function ArtifactPreviewTab({
           >
             {code}
           </pre>
+        ) : isChart && chartParsed ? (
+          <div className={chartStyles.canvasStage}>
+            <div className={chartStyles.canvasInner}>
+              {chartParsed.ok ? (
+                <VeloomChartCard
+                  block={chartParsed.block}
+                  flush
+                  defaultWidth={560}
+                  onAskAiAboutHotspot={
+                    onSendToChat
+                      ? (hs) =>
+                          onSendToChat(
+                            `关于当前预览图表「${chartParsed.block.title}」中的数据项（${hs.summaryText}），请继续分析或调整：`
+                          )
+                      : undefined
+                  }
+                />
+              ) : (
+                <VeloomChartErrorCard rawCode={code} errorMessage={chartParsed.error} />
+              )}
+            </div>
+          </div>
         ) : lang === "html" ? (
           <iframe
             className="vl-html-preview-frame"
@@ -95,9 +124,9 @@ export function ArtifactPreviewTab({
       </div>
       <footer className="vl-viewer-statusbar">
         <span className="vl-viewer-statusbar-left">
-          <Eye size={12} />
+          {isChart ? <BarChart3 size={12} /> : <Eye size={12} />}
           <span>
-            {lang.toUpperCase()} · {mode === "source" ? "源码视图" : "可视化预览"}
+            {badgeText} · {mode === "source" ? "源码视图" : "可视化预览"}
           </span>
         </span>
         <span className="vl-viewer-statusbar-right">只读预览</span>

@@ -1,9 +1,11 @@
 import { readFile, stat } from "node:fs/promises";
 import {
+  isChartFileName,
   isMindMapFileName,
   isOfficeDocExt,
   isSpreadsheetExt,
 } from "../../../packages/shared/src/AttachmentTypes.js";
+import { parseVeloomChartBlock, summarizeVeloomChartText } from "@veloom/shared/ChartEngine.js";
 import { parseMindMapJson } from "../../../packages/shared/src/Mindmap.js";
 import type {
   ProjectContentSearchFileGroup,
@@ -54,7 +56,7 @@ const textCache = new Map<string, CachedRichDoc>();
 let cacheWeight = 0;
 
 export function isBinaryOfficeOrRichFile(name: string, ext: string): boolean {
-  return isOfficeDocExt(ext) || isSpreadsheetExt(ext) || isMindMapFileName(name);
+  return isOfficeDocExt(ext) || isSpreadsheetExt(ext) || isMindMapFileName(name) || isChartFileName(name);
 }
 
 export function isRichIndexableFile(name: string, ext: string): boolean {
@@ -118,6 +120,15 @@ async function readBlocks(file: SearchFile): Promise<SearchBlock[]> {
         if (blocks.length >= MAX_BLOCKS_PER_FILE) break;
       }
     }
+  } else if (isChartFileName(file.name)) {
+    const raw = await readFile(file.path, "utf8");
+    const chart = parseVeloomChartBlock(raw);
+    const summaryLines = (chart ? summarizeVeloomChartText(chart) : raw)
+      .split(/\r?\n/)
+      .slice(0, MAX_BLOCKS_PER_FILE);
+    summaryLines.forEach((text, i) => {
+      if (text.trim()) blocks.push({ text, location: { kind: "line", line: i + 1, column: 1 } });
+    });
   } else if (!isOfficeDocExt(file.ext)) {
     const lines = (await readFile(file.path, "utf8")).split(/\r?\n/).slice(0, MAX_BLOCKS_PER_FILE);
     lines.forEach((text, i) => blocks.push({ text, location: { kind: "line", line: i + 1, column: 1 } }));
@@ -175,7 +186,13 @@ function describeLocation(
       return ["思维导图", `节点 ${location.nodeId}`, blockNumber];
     case "line":
       return [
-        file.ext === ".vtt" || file.ext === ".srt" ? "字幕稿" : file.ext === ".txt" ? "文档" : "Markdown",
+        isChartFileName(file.name)
+          ? "图表"
+          : file.ext === ".vtt" || file.ext === ".srt"
+            ? "字幕稿"
+            : file.ext === ".txt"
+              ? "文档"
+              : "Markdown",
         `第 ${location.line} 行`,
         location.line,
       ];

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import {
+  BarChart3,
   Check,
   FileArchive,
   FileAudio,
@@ -74,6 +75,8 @@ export function AttachmentKindIcon({
   switch (kind) {
     case "mindmap":
       return <GitBranch size={size} className={className} aria-hidden="true" />;
+    case "chart":
+      return <BarChart3 size={size} className={className} aria-hidden="true" />;
     case "ppt":
       return <Presentation size={size} className={className} aria-hidden="true" />;
     case "spreadsheet":

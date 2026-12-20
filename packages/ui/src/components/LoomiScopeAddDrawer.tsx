@@ -72,7 +72,8 @@ export function describeInstalledPluginScope(
     (inspectedCli ||
       (entry.manifest?.category !== "workspace" &&
         ((entry.manifest?.skillsCount ?? 0) > 0 || entry.skills.length > 0)));
-  const hasMcp = Boolean(entry.mcpServer) || entry.capabilities.includes("mcp");
+  const isWorkspaceUtilityOnly = entry.manifest?.category === "workspace" && !hasDeclarativeSense;
+  const hasMcp = !isWorkspaceUtilityOnly && (Boolean(entry.mcpServer) || entry.capabilities.includes("mcp"));
   const hasLoomiReadMechanism =
     isBuiltinSource || hasMcp || Boolean(entry.manifest?.cli && (hasDeclarativeSense || hasCliSkills));
 

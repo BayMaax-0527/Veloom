@@ -129,7 +129,8 @@ export async function ensureLiveSession(
       !deferredReload &&
       existing.providerId === sess.providerId &&
       existing.client.isConnected &&
-      existing.mcpHeaderKey === mcpHeaderKey
+      existing.mcpHeaderKey === mcpHeaderKey &&
+      (!existing.mcpRelayAlive || existing.mcpRelayAlive())
   );
   if (baseMatch && existing!.launchFingerprint === currentLaunchFingerprint) {
     if (foreground) {

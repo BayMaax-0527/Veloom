@@ -3,6 +3,7 @@ import { isImageMediaExt, isPreviewableMediaExt, isVideoMediaExt } from "./Media
 export type AttachmentKind =
   | "markdown"
   | "mindmap"
+  | "chart"
   | "pdf"
   | "word"
   | "ppt"
@@ -102,6 +103,17 @@ export function stripMindMapExt(name: string): string {
   return name.replace(/\.vmap$/i, "");
 }
 
+export const CHART_DEFAULT_EXT = ".vchart";
+
+export function isChartFileName(nameOrPath: string): boolean {
+  const clean = (nameOrPath || "").trim().split(/[?#]/)[0] || "";
+  return clean.toLowerCase().endsWith(CHART_DEFAULT_EXT);
+}
+
+export function stripChartExt(name: string): string {
+  return name.replace(/\.vchart$/i, "");
+}
+
 export function isMarkdownExt(ext: string): boolean {
   return MARKDOWN_EXTS.has(ext.toLowerCase());
 }
@@ -128,6 +140,7 @@ export function isTextReviewableExt(ext: string): boolean {
 
 export function classifyAttachmentKind(nameOrPath: string): AttachmentKind {
   if (isMindMapFileName(nameOrPath)) return "mindmap";
+  if (isChartFileName(nameOrPath)) return "chart";
   const ext = extractLowerExt(nameOrPath);
   if (isMarkdownExt(ext)) return "markdown";
   if (PDF_EXTS.has(ext)) return "pdf";
@@ -159,6 +172,7 @@ export function classifyAttachmentPickerCategory(
     case "ppt":
       return "office";
     case "spreadsheet":
+    case "chart":
       return "spreadsheet";
     case "html":
     case "code":
@@ -173,6 +187,7 @@ export function classifyAttachmentPickerCategory(
 
 export function isPreviewableAttachment(nameOrPath: string): boolean {
   if (isMindMapFileName(nameOrPath)) return true;
+  if (isChartFileName(nameOrPath)) return true;
   const ext = extractLowerExt(nameOrPath);
   return (
     isMarkdownExt(ext) ||
@@ -235,6 +250,8 @@ export function formatAttachmentKindLabel(nameOrPath: string): string {
       return "Markdown";
     case "mindmap":
       return "思维导图";
+    case "chart":
+      return "图表";
     case "pdf":
       return "PDF";
     case "word":

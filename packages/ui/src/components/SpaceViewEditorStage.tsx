@@ -11,7 +11,8 @@ import {
   ZoomIn,
   ZoomOut,
 } from "lucide-react";
-import { isMarkdownExt, isTextReviewableExt } from "../../../shared/src/AttachmentTypes.js";
+import { isChartFileName, isMarkdownExt, isTextReviewableExt } from "../../../shared/src/AttachmentTypes.js";
+import { ChartPreviewCanvas } from "./charts/ChartPreviewCanvas.js";
 import { buildLocalMediaUrl, isImageMediaExt, isVideoMediaExt } from "../../../shared/src/MediaPortals.js";
 import type {
   CanvasDraftRecord,
@@ -126,8 +127,10 @@ export function SpaceViewEditorStage({
   } | null>(null);
   const csvSourceActive = Boolean(isCsvOrTsv && csvSourceState?.path === openFile.path);
   const kind = classifyFileEntry(openFile);
+  const isChart = isChartFileName(openFile.name);
   const isSvg = openFile.ext.toLowerCase() === ".svg";
   const editable =
+    !isChart &&
     (canReviewDraftFile(openFile.ext) || isTextReviewableExt(openFile.ext)) &&
     kind !== "mindmap" &&
     kind !== "office" &&
@@ -135,6 +138,7 @@ export function SpaceViewEditorStage({
     (isSvg || kind !== "media");
   const isMarkdownFile = editable && isMarkdownExt(openFile.ext);
   const hasDocumentToolbar =
+    isChart ||
     kind === "mindmap" ||
     editable ||
     (kind === "office" && Boolean(officeData)) ||
@@ -433,6 +437,17 @@ export function SpaceViewEditorStage({
               }
             }}
             onOpenLocalFile={handleOpenLocalFilePath}
+          />
+        ) : isChart ? (
+          <ChartPreviewCanvas
+            fileName={openFile.name}
+            filePath={openFile.path}
+            relativePath={openFile.relativePath}
+            rawContent={fileContent}
+            fileActions={fileActions}
+            onBack={onReturnToDirectory}
+            onAnchorChange={(summary) => onRecordAnchor({ selectedText: summary || undefined })}
+            onAskAiForSelection={(prompt) => onAskAiInChat(prompt, openFile.path)}
           />
         ) : kind === "office" && officeData ? (
           <OfficeDocPreview

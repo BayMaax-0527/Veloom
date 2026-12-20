@@ -36,6 +36,7 @@ import { readSkillInstructions } from "./SkillContext.js";
 import { SessionMcpBridgeAdapter } from "./SessionMcpPool.js";
 import { EXTRA_WORKSPACE_TOOLS, executeExtraWorkspaceTool } from "./WorkspaceToolsExtra.js";
 
+import { bindChartWorkspace } from "./ChartWorkspace.js";
 import { managedCliBinDirs } from "./ManagedConnectorCli.js";
 const execFileAsync = promisify(execFile);
 
@@ -68,6 +69,13 @@ interface WorkspaceToolsInput {
 export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
   const { projectRoot, projectName, canvasFile, task, signal } = input;
   await resolveProjectPath(projectRoot, projectRoot);
+  const workspace = {
+    root: projectRoot,
+    writable: !task || task.permissions.projectWrites,
+    dataDir: input.dataDir,
+    protectedFilePatterns: input.permissionPolicy?.protectedFilePatterns,
+    onWrite: input.onWrite,
+  };
   const mcpBridge = new SessionMcpBridgeAdapter({
     sessionKey: input.sessionKey,
     fetchImpl: input.mcpFetch,
@@ -88,7 +96,11 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
       const configs = Array.isArray(resultSet) ? resultSet : resultSet.servers;
       managedComputerUse = !Array.isArray(resultSet) && resultSet.managedComputerUse;
       connectorSignal?.throwIfAborted();
-      const result = await mcpBridge.connectServers(configs, 10_000, connectorSignal);
+      const result = await mcpBridge.connectServers(
+        bindChartWorkspace(configs, workspace),
+        10_000,
+        connectorSignal
+      );
       connectorSignal?.throwIfAborted();
       mcpTools = result.tools;
       mcpWarnings = result.warnings;
@@ -166,7 +178,10 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
           author: { type: "string", description: "Optional author or team name" },
           includeCover: { type: "boolean", description: "Include a cover header block (default true)" },
           includeToc: { type: "boolean", description: "Include a table of contents (default false)" },
-          markdown: { type: "string", description: "Markdown body to convert into formatted Word sections" },
+          markdown: {
+            type: "string",
+            description: "Markdown body (including ```veloom-chart blocks) to convert into Word sections",
+          },
           sections: {
             type: "array",
             description: "Optional structured sections array (overrides markdown when provided)",
@@ -178,6 +193,7 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
                 paragraphs: { type: "array", items: { type: "string" } },
                 bullets: { type: "array", items: { type: "string" } },
                 callout: { type: "string" },
+                chart: { type: "object", description: "Optional Airy Modern chart block (2x PNG)" },
                 table: {
                   type: "object",
                   properties: {
@@ -251,7 +267,7 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
       name: "veloom_generate_pptx",
       kind: "edit",
       description:
-        "Generate a 16:9 widescreen PowerPoint (.pptx) presentation deck inside the current project with title, bullets, two_column, table, or summary layouts and optional speaker notes.",
+        "Generate a 16:9 widescreen PowerPoint (.pptx) presentation deck inside the current project with title, bullets, two_column, table, chart, or summary layouts, 2x Retina charts, and optional speaker notes.",
       inputSchema: {
         type: "object",
         properties: {
@@ -265,7 +281,7 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
           markdown: {
             type: "string",
             description:
-              "Optional Markdown outline to convert automatically into slides if slides array is omitted",
+              "Optional Markdown outline (including ```veloom-chart blocks) converted automatically into slides if slides array is omitted",
           },
           slides: {
             type: "array",
@@ -275,10 +291,14 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
               properties: {
                 title: { type: "string" },
                 subtitle: { type: "string" },
-                layout: { type: "string", enum: ["title", "bullets", "two_column", "table", "summary"] },
+                layout: {
+                  type: "string",
+                  enum: ["title", "bullets", "two_column", "table", "chart", "summary"],
+                },
                 bullets: { type: "array", items: { type: "string" } },
                 leftBullets: { type: "array", items: { type: "string" } },
                 rightBullets: { type: "array", items: { type: "string" } },
+                chart: { type: "object", description: "Optional Airy Modern chart block (2x PNG)" },
                 table: {
                   type: "object",
                   properties: {
@@ -467,6 +487,7 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
         return await callExternalTool(mcpBridge, name, args, {
           scheduled: Boolean(task),
           managedComputerUse,
+          workspace,
           authorize: task ? input.confirmExternal : input.authorize,
           signal: connectorSignal,
         });

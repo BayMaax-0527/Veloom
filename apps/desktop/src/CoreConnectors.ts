@@ -190,6 +190,8 @@ async function catalog(rt: ConnectorHost, selected: string[], cliOnly = false) {
     const owners = plugins.filter((p) => p.mcpServers?.some((m) => m.enabled && m.id === server.id));
     // Do not resolve a hidden plugin server through a colliding user registration.
     const owner = server.source === "plugin" && owners.length === 1 ? owners[0] : undefined;
+    // Pure workspace utility plugins (e.g. charts) without declared senseSources are chat tools, not Loomi background sources.
+    if (owner?.category === "workspace" && !owner.senseSources?.length) continue;
     entries.push({
       instance: mcpInstance(server.id, server.source),
       kind: "mcp",

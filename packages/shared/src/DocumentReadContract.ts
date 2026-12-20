@@ -82,7 +82,7 @@ export interface DocumentFigure {
   load: () => Promise<Buffer>;
 }
 export interface DocumentContent {
-  kind: "pdf" | "word" | "ppt" | "spreadsheet" | "mindmap" | "text" | "image";
+  kind: "pdf" | "word" | "ppt" | "spreadsheet" | "mindmap" | "chart" | "text" | "image";
   text: string;
   location: string;
   catalog: string[];
