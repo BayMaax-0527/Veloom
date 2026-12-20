@@ -2,7 +2,7 @@
   "id": "veloom.tool.charts",
   "name": "Airy Modern 数据图表",
   "version": "1.0.0",
-  "description": "Evercalc 同源 18 类专业统计与业务分析图表引擎：宿主确定性 Oklab 配色与严格业务不变量校验，同步支持对话内联交互卡片、.vchart 右栏画布及 Word/PPT 2x 高清图表直出。",
+  "description": "内置 18 类专业统计与业务分析图表引擎，统一亮暗配色、版式与数据校验，支持对话交互卡片、.vchart 画布预览及 Word/PPT 2x 高清图表直出。",
   "category": "workspace",
   "defaultEnabled": false,
   "skills": [

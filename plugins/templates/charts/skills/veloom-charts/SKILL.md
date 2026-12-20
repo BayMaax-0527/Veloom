@@ -1,6 +1,6 @@
 ---
 name: veloom-charts
-description: 使用 Evercalc 同源 Airy Modern 18 类数据图表规范在对话内联卡片、工作空间 .vchart 画布及 Word/PPT 报告中生成高水准可视化图表。
+description: 使用 18 类专业数据图表规范，在对话交互卡片、工作空间 .vchart 画布及 Word/PPT 报告中生成清晰美观的可视化图表。
 ---
 
 # Veloom Airy Modern 数据图表规范（18 类标准范式）
