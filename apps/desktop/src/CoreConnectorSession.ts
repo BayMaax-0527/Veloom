@@ -45,10 +45,10 @@ export interface ConnectorHost {
   db?: { listProjects?: () => Array<{ id: string; name: string; path: string }> };
   configStore: {
     listPlugins(): Promise<PluginManifest[]>;
-    listMcpServers(): Promise<McpServerConfig[]>;
-    listSkills?(projectPath?: string): Promise<SkillInfo[]>;
+    listMcpServers(providerId?: string): Promise<McpServerConfig[]>;
+    listSkills?(projectPath?: string, providerId?: string): Promise<SkillInfo[]>;
     /** Local sealed configuration only. Never refresh an unrelated OAuth grant here. */
-    listMcpServersForRead?(select?: McpReadFilter): Promise<McpReadServer[]>;
+    listMcpServersForRead?(select?: McpReadFilter, providerId?: string): Promise<McpReadServer[]>;
     renewMcpServerForRead?(id: string, identity: string, signal: AbortSignal): Promise<Renewal>;
   };
 }

@@ -20,6 +20,7 @@ import {
 } from "@veloom/shared/ProjectFiles.js";
 import type {
   FileEntry,
+  PluginManifest,
   McpServerConfig,
   PermissionPolicy,
   RuntimeEnvConfig,
@@ -35,6 +36,7 @@ import { readSkillInstructions } from "./SkillContext.js";
 import { SessionMcpBridgeAdapter } from "./SessionMcpPool.js";
 import { EXTRA_WORKSPACE_TOOLS, executeExtraWorkspaceTool } from "./WorkspaceToolsExtra.js";
 
+import { managedCliBinDirs } from "./ManagedConnectorCli.js";
 const execFileAsync = promisify(execFile);
 
 import { loomTools, type LoomToolCall } from "@veloom/shared/LoomTools";
@@ -50,7 +52,8 @@ interface WorkspaceToolsInput {
   dataDir?: string | null;
   canvasFile?: string;
   draftsDir: string;
-  listMcpServers: () => Promise<McpServerConfig[]>;
+  listMcpServers: () => Promise<McpServerConfig[] | { servers: McpServerConfig[]; managedComputerUse: true }>;
+  cliPlugins?: PluginManifest[];
   permissionPolicy?: PermissionPolicy;
   runtimeEnv?: RuntimeEnvConfig;
   authorize?: (permission: ToolPermission, signal?: AbortSignal) => Promise<boolean>;
@@ -76,11 +79,14 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
     void mcpBridge.dispose();
   };
   connectorSignal?.addEventListener("abort", closeConnectors, { once: true });
+  let managedComputerUse = false;
   let mcpTools: ApiToolDefinition[] = [];
   let mcpWarnings: string[] = [];
   if (!task || (!task.dingtalk && task.permissions.externalMcp)) {
     try {
-      const configs = await input.listMcpServers();
+      const resultSet = await input.listMcpServers();
+      const configs = Array.isArray(resultSet) ? resultSet : resultSet.servers;
+      managedComputerUse = !Array.isArray(resultSet) && resultSet.managedComputerUse;
       connectorSignal?.throwIfAborted();
       const result = await mcpBridge.connectServers(configs, 10_000, connectorSignal);
       connectorSignal?.throwIfAborted();
@@ -460,6 +466,7 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
       if (mcpBridge.hasTool(name)) {
         return await callExternalTool(mcpBridge, name, args, {
           scheduled: Boolean(task),
+          managedComputerUse,
           authorize: task ? input.confirmExternal : input.authorize,
           signal: connectorSignal,
         });
@@ -724,11 +731,14 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
         )
           return denied();
         signal?.throwIfAborted();
+        connectorSignal?.throwIfAborted();
         await resolveProjectPath(projectRoot, runCwd);
         try {
           const pathSep = platformAdapter.pathDelimiter;
           const extraPath = (input.runtimeEnv?.extraPathDirs ?? []).filter(Boolean).join(pathSep);
           const mergedPath = [
+            ...(input.dataDir ? managedCliBinDirs(input.dataDir, input.cliPlugins ?? []) : []),
+            input.runtimeEnv?.customVars?.PATH ?? input.runtimeEnv?.customVars?.Path,
             extraPath,
             process.env.PATH ?? process.env.Path ?? "",
             ...platformAdapter.extraSystemBinDirs(),

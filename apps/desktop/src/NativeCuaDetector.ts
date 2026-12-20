@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import type * as acp from "@agentclientprotocol/sdk";
 import { COMPUTER_USE_PLUGIN_ID, type ComputerUseRoutePolicy } from "@veloom/shared/ComputerUseTypes.js";
+import { isPluginCompatibleWithEngine } from "@veloom/shared/Types.js";
 import { modelSupportsVision } from "@veloom/shared/ModelRegistry.js";
 import { writeStateJson } from "@veloom/shared/StateFiles.js";
 import { ensureComputerUseApprovalBridge } from "./ComputerUseApprovalBridge.js";
@@ -13,7 +14,7 @@ import {
   readComputerUsePolicy,
 } from "./ComputerUseRuntime.js";
 import type { MainRuntime } from "./MainRuntime.js";
-import { CAP_COMPUTER_USE } from "./StdioMcpPathResolver.js";
+import { collectOfficialKeysFromNames, CAP_COMPUTER_USE } from "./StdioMcpPathResolver.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -220,7 +221,7 @@ export interface AcpCuaInjectionDecision {
 }
 
 /**
- * Layer 1–4 unified decision engine for ACP CLI sessions:
+ * Only session-bound servers and explicit live handshake signals influence automatic routing.
  * Decides whether Veloom should inject its managed `veloom.tool.computer-use` MCP proxy
  * or cleanly back off to the host CLI's native Computer Use driver.
  */
@@ -244,11 +245,11 @@ export function evaluateAcpComputerUseInjectionDecision(params: {
   if (params.routePolicy === "force_inject") {
     return { inject: true, reason: "policy_force_inject" };
   }
-  // Auto mode: Layer 1 (exact official capability family) + Layer 2/3 (protocol/binary cache).
+  // Only a live capability or a server included in this session can replace the proxy.
   if (params.officialToolKeys?.has(CAP_COMPUTER_USE)) {
     return { inject: false, reason: "backed_off_layer1_official_mcp" };
   }
-  if (params.liveHandshakeDetected || params.cachedNativeSignal?.hasNativeCua) {
+  if (params.liveHandshakeDetected) {
     return { inject: false, reason: "backed_off_layer2_or_3_native_signal" };
   }
   return { inject: true, reason: "injected_gap_fill" };
@@ -275,7 +276,6 @@ export async function resolveAcpExtraMcpServersWithCua(params: {
   sessionId: string;
   modelId?: string | null;
   agentCapabilities?: acp.AgentCapabilities | null;
-  officialToolKeys: ReadonlySet<string>;
   extraMcpServers: ReadonlyArray<acp.McpServer>;
   env?: Record<string, string | undefined>;
   isScheduledTask?: boolean;
@@ -295,18 +295,21 @@ export async function resolveAcpExtraMcpServersWithCua(params: {
   }
   const out: acp.McpServer[] = [...params.extraMcpServers];
   try {
-    const [plugins, cuaPolicy, cachedNativeSignal] = await Promise.all([
+    const [plugins, cuaPolicy] = await Promise.all([
       rt.configStore.listPlugins(),
       readComputerUsePolicy(rt.dataDir),
-      readCachedNativeCuaSignal({ dataDir: rt.dataDir, providerId, cliPath }),
     ]);
-    const cuaPlugin = plugins.find((p) => p.id === COMPUTER_USE_PLUGIN_ID && p.enabled);
+    const cuaPlugin = plugins.find(
+      (p) =>
+        p.id === COMPUTER_USE_PLUGIN_ID &&
+        p.enabled &&
+        isPluginCompatibleWithEngine(p.engineScope, providerId)
+    );
     const decision = evaluateAcpComputerUseInjectionDecision({
       pluginEnabled: Boolean(cuaPlugin),
       isScheduledTask: params.isScheduledTask,
       routePolicy: cuaPolicy.routePolicy,
-      officialToolKeys: params.officialToolKeys,
-      cachedNativeSignal,
+      officialToolKeys: collectOfficialKeysFromNames(params.extraMcpServers.map((s) => s.name)),
       liveHandshakeDetected: liveHandshakeCua.detected,
     });
     if (decision.inject && cuaPlugin) {

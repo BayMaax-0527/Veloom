@@ -43,6 +43,7 @@ export function formatRuntimePrerequisiteGuidance(
         detailLower.includes(`${cmdName}: not found`) ||
         detailLower.includes(`'${cmdName}' is not recognized`) ||
         detail.includes(`未找到 ${cmdName}`) ||
+        detail.includes("找不到启动命令") ||
         detail.includes("未找到可执行文件")));
   if (!isMissingBinary) return null;
 

@@ -1,3 +1,4 @@
+import { distinguishMcpInstances } from "@veloom/shared/Types.js";
 import { isApiProviderId } from "../../../packages/acp-gateway/src/Index.js";
 import type {
   MarketplacePluginItem,
@@ -14,7 +15,7 @@ import {
 import { detectDesktopAcpProviders } from "./MainIpcCliAgents.js";
 import type { MainRuntime } from "./MainRuntime.js";
 import { engineSpawnEnv } from "./MainRuntimeEnv.js";
-import { collectOfficialKeysFromNames, shouldPreferOfficialOverGenericMcp } from "./StdioMcpPathResolver.js";
+
 import {
   discoverAntigravityPlugins,
   discoverClaudeInstalledPlugins,
@@ -210,7 +211,7 @@ export async function listProviderMentionContext(
     collectProviderRules(providerId, projectRoot),
     discoverNativePluginsForProvider(rt, providerId),
     rt.configStore.listPlugins().catch(() => [] as PluginManifest[]),
-    rt.configStore.listMcpServers().catch(() => [] as McpServerConfig[]),
+    rt.configStore.listMcpServers(providerId).catch(() => [] as McpServerConfig[]),
   ]);
 
   const rawPlugins: MentionPluginCandidate[] = [];
@@ -220,40 +221,18 @@ export async function listProviderMentionContext(
     rawPlugins.push(item);
   }
 
-  const officialNativeKeys = collectOfficialKeysFromNames(
-    nativePlugins
-      .filter((item) => item.capabilities.includes("mcp"))
-      .flatMap((item) => [item.name, item.displayName])
-  );
-
   for (const plugin of veloomPlugins) {
+    for (const srv of plugin.mcpServers ?? []) ownedMcpIds.add(srv.id);
     if (!plugin.enabled) continue;
     if (plugin.category === "memory" || plugin.id === "context-loom") continue;
     if (!isPluginCompatibleWithEngine(plugin.engineScope, providerId)) continue;
-    // Align @mention visibility with runtime official-first MCP precedence for MCP-only Veloom plugins
-    const isMcpOnlyPlugin =
-      (plugin.mcpServers?.length ?? 0) > 0 && (plugin.skillsCount ?? 0) === 0 && !plugin.cli;
-    if (
-      isMcpOnlyPlugin &&
-      plugin.mcpServers!.every((srv) =>
-        shouldPreferOfficialOverGenericMcp(srv.name, srv.id, officialNativeKeys)
-      )
-    ) {
-      for (const srv of plugin.mcpServers ?? []) {
-        ownedMcpIds.add(srv.id);
-      }
-      continue;
-    }
     rawPlugins.push(mapVeloomPluginToMentionPlugin(plugin));
-    for (const srv of plugin.mcpServers ?? []) {
-      ownedMcpIds.add(srv.id);
-    }
   }
 
-  for (const srv of mcpServers) {
+  for (const srv of distinguishMcpInstances(mcpServers)) {
     if (!srv.enabled || srv.name.trim().toLowerCase() === "veloom-workspace") continue;
     if (srv.source === "plugin" && ownedMcpIds.has(srv.id)) continue;
-    if (shouldPreferOfficialOverGenericMcp(srv.name, srv.id, officialNativeKeys)) continue;
+
     rawPlugins.push(mapMcpToMentionPlugin(srv));
   }
 

@@ -335,6 +335,7 @@ async function executeReservedChatTurn(
           label: `正在连接 ${profile.name} 与扩展工具…`,
         });
         const workspace = await openDirectWorkspace({
+          providerId: sess.providerId,
           rt,
           sessionId,
           modelId: sess.modelId || profile.defaultModel || profile.models[0] || null,
@@ -419,6 +420,7 @@ async function executeReservedChatTurn(
 
       const executeDirectTurn = (turnMessages: typeof history) =>
         executeDirect(rt, sess, profile, {
+          chatSessionKey: sessionId,
           systemPrompt: systemParts.join("\n\n"),
           messages: turnMessages,
           tools: toolset?.tools,

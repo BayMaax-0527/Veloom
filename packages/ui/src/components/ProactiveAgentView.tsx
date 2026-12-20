@@ -38,6 +38,7 @@ export interface LoomiProps {
   permissions?: PermissionRequestPayload[];
   respondPermission?: (sessionId: string, requestId: string, optionId: string | null) => Promise<void>;
   cuaMonitor?: ComputerUseMonitorSnapshot;
+  defaultProviderId?: string | null;
   defaultModelId?: string | null;
   agent: AgentController;
   snapshot: CoreState | null;

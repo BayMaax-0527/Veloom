@@ -8,6 +8,10 @@ import type {
   MarketplaceSourceConfig,
   McpServerConfig,
 } from "../packages/shared/src/Types.js";
+import { registryDefaults, stdioInstallId } from "../packages/config-store/src/McpPackageDefaults.js";
+import { apiSessionProfile } from "../packages/acp-gateway/src/ApiClientStream.js";
+import { probeHttpMcpAuthState } from "../apps/desktop/src/PluginOAuth.js";
+import { probeLocalMcp } from "../apps/desktop/src/PluginMcpProbe.js";
 import { ConfigStore } from "../packages/config-store/src/Store.js";
 import { ExternalMcpBridge, testMcpConnection } from "../packages/acp-gateway/src/McpBridge.js";
 import {
@@ -133,6 +137,22 @@ test("market registration preserves legacy credentials, coalesces simultaneous r
     enabled: false,
     headers: { "X-Tenant": "one" },
   });
+  const oldArgs = ["-y", "@microsoft/fabric-mcp@1.4.0", "server", "start"];
+  const oldId = stdioInstallId("npx", oldArgs);
+  await store.upsertMcpServer({
+    id: oldId,
+    name: "old",
+    enabled: false,
+    command: "npx",
+    args: oldArgs,
+    transport: "stdio",
+  });
+  const corrected = registryDefaults({ kind: "mcp_stdio", command: "npx", args: oldArgs });
+  const previous = await registerMarketplaceMcp(corrected, "Fabric", store);
+  assert.equal(previous.created, false);
+  assert.equal(previous.server.id, oldId);
+  assert.equal(previous.server.enabled, false);
+  assert.deepEqual(previous.server.args, [...oldArgs, "--mode", "all"]);
   const legacy = await registerMarketplaceMcp(
     { kind: "mcp_http", url: "https://old.invalid/MCP", headers: { "x-tenant": "one" } },
     "Same",
@@ -328,4 +348,89 @@ test("native sessions detect rotated HTTP grants without putting credentials in 
   assert.equal(agyModelsConfirmed("Failed to load models"), false);
   assert.equal(agyModelsConfirmed("Model ID    Description"), false);
   assert.equal(agyModelsConfirmed("gemini-3-pro  General-purpose model"), true);
+});
+
+test("package fixes are pinned, idempotent and never select a demo database", async () => {
+  for (const [command, initial, final] of [
+    ["npx", ["-y", "lelu-mcp@0.1.9"], ["-y", "lelu-mcp@0.1.9", "start"]],
+    ["uvx", ["fhir-mcp-server@0.11.0"], ["fhir-mcp-server@0.11.0", "--transport", "stdio"]],
+    ["uvx", ["markitdown-mcp@0.0.1a4"], ["--with", "pydantic==2.11.10", "markitdown-mcp@0.0.1a4"]],
+  ] as [string, string[], string[]][]) {
+    const spec = { kind: "mcp_stdio" as const, command, args: initial };
+    const adjusted = registryDefaults(spec);
+    assert.deepEqual(adjusted.args, final);
+    assert.deepEqual(registryDefaults(adjusted), adjusted);
+    const custom = [...initial, "--custom"];
+    assert.deepEqual(registryDefaults({ ...spec, args: custom }).args, custom);
+  }
+  const db = registryDefaults({ kind: "mcp_stdio", command: "npx", args: ["-y", "@bytebase/dbhub@2.3.0"] });
+  assert.deepEqual(db.envKeys, ["DSN"]);
+  assert.ok(!db.args.includes("--demo"));
+  const result = await probeLocalMcp(
+    "db",
+    {
+      id: "d",
+      transport: "stdio",
+      command: "missing",
+      env: { DSN: "" },
+      source: "user",
+      enabled: true,
+      name: "db",
+    },
+    fetch
+  );
+  assert.deepEqual(result.missingConfigKeys, ["DSN"]);
+});
+
+test("empty MCP listings, failed health checks and unverified credentials stay distinct", async () => {
+  const tested = await testMcpConnection(http, fixtureFetch().fetchImpl, async () => false);
+  assert.equal(tested.ok, false);
+  assert.equal(tested.connected, true);
+  assert.equal(tested.tools.length, 2);
+  const probe = await probeHttpMcpAuthState({
+    pluginKey: "p",
+    target: http,
+    tested: { ok: true, latencyMs: 1, tools: [] },
+    fetchImpl: fixtureFetch().fetchImpl,
+  });
+  assert.equal(probe.state, "needs_config");
+  const clean = await testMcpConnection({ ...http, id: "auth-test" }, fixtureFetch().fetchImpl);
+  const session = await probeHttpMcpAuthState({
+    pluginKey: "p",
+    target: http,
+    tested: clean,
+    fetchImpl: fixtureFetch().fetchImpl,
+  });
+  assert.doesNotMatch(session.detail ?? "", /已授权/);
+  assert.match(session.detail ?? "", /尚未验证/);
+  const local: McpServerConfig = {
+    enabled: true,
+    name: "broken",
+    source: "user",
+    id: "test",
+    transport: "stdio",
+    command: process.execPath,
+    args: ["-e", "console.error('ImportError: credential abc-private')"],
+  };
+  const broken = await testMcpConnection(local);
+  assert.equal(broken.ok, false);
+  assert.doesNotMatch(broken.error ?? "", /abc-private/);
+  assert.match(broken.error ?? "", /依赖/);
+});
+
+test("OpenCode Go uses a single opaque session marker, keeping manual headers and other endpoints unchanged", () => {
+  const profile = {
+    id: "go",
+    baseUrl: "https://opencode.ai/inference/go/openai/v1",
+  } as import("../packages/shared/src/Types.js").ApiProviderProfile;
+  const value = (key: string) => apiSessionProfile(profile, key).headers?.["x-opencode-session"];
+  assert.ok(value("chat-one"));
+  assert.notEqual(value("chat-one"), "chat-one");
+  assert.equal(value("chat-one"), value("chat-one"));
+  assert.notEqual(value("chat-one"), value("chat-two"));
+  assert.equal(profile.headers, undefined);
+  const explicit = { ...profile, headers: { "X-Opencode-Session": "mine" } };
+  assert.equal(apiSessionProfile(explicit), explicit);
+  const other = { ...profile, baseUrl: "https://opencode.ai.example.org/inference/go/openai/v1" };
+  assert.equal(apiSessionProfile(other), other);
 });

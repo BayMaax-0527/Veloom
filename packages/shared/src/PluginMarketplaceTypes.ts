@@ -1,8 +1,35 @@
 export interface McpTestResult {
+  connected?: boolean;
+  lastSuccessfulCallAt?: number;
   ok: boolean;
   latencyMs: number;
   tools: Array<{ name: string; description?: string }>;
   error?: string;
+}
+
+export function mcpProbeSummary(result: McpTestResult) {
+  if (!result.ok || !result.tools.length)
+    return result.error ?? "服务已连接，但没有返回任何工具。请检查授权或配置。";
+  const last = result.lastSuccessfulCallAt;
+  return (
+    "已连接，发现 " +
+    result.tools.length +
+    " 个工具（" +
+    result.latencyMs +
+    "ms）" +
+    (last ? "，最近一次调用成功于 " + new Date(last).toLocaleString() : "，尚未验证实际调用")
+  );
+}
+
+export function distinguishMcpInstances(servers: McpServerConfig[]) {
+  const counts = new Map<string, number>();
+  for (const s of servers) {
+    const key = s.name.trim().toLowerCase();
+    if (s.enabled) counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  return servers.map((s) =>
+    (counts.get(s.name.trim().toLowerCase()) ?? 0) > 1 ? { ...s, name: s.name + " · " + s.id } : s
+  );
 }
 
 export interface McpLazyToolDef {
@@ -88,6 +115,7 @@ export function resolvedMcpHttpMode(server: Pick<McpServerConfig, "httpMode" | "
 }
 
 export interface SkillInfo {
+  engineScope?: PluginEngineScope;
   name: string;
   description: string;
   path: string;
@@ -96,7 +124,18 @@ export interface SkillInfo {
 }
 
 export type PluginCapability = "skill" | "mcp" | "cli";
-export type PluginEngineScope = "all" | "antigravity" | "codex" | "claude" | "gemini";
+export const PLUGIN_ENGINE_SCOPES = ["all", "antigravity", "codex", "claude", "gemini"] as const;
+export type PluginEngineScope = (typeof PLUGIN_ENGINE_SCOPES)[number];
+export function isPluginEngineScope(value: unknown): value is PluginEngineScope {
+  return PLUGIN_ENGINE_SCOPES.some((scope) => scope === value);
+}
+/** Omit the engine for inventory only. All execution paths pass the active provider. */
+export function isPluginCompatibleWithEngine(
+  scope: PluginEngineScope | undefined,
+  providerId?: string | null
+) {
+  return !providerId || scope === undefined || scope === "all" || scope === providerId;
+}
 export type PluginAuthState = "ready" | "needs_login" | "needs_config" | "disabled" | "checking" | "error";
 export type MarketplaceSourceKind =
   "mcp_registry" | "codex" | "dingtalk" | "antigravity" | "claude" | "gemini" | "custom_json";

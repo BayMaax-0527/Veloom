@@ -1,5 +1,6 @@
 import { projectCanvasFile } from "@veloom/shared/CanvasState.js";
 import { COMPUTER_USE_PLUGIN_ID } from "@veloom/shared/ComputerUseTypes.js";
+import { isPluginCompatibleWithEngine } from "@veloom/shared/Types.js";
 import { modelSupportsVision } from "@veloom/shared/ModelRegistry.js";
 import { resolveProjectPath } from "@veloom/shared/ProjectFiles.js";
 import type { ContentBlock } from "@agentclientprotocol/sdk";
@@ -60,6 +61,7 @@ export async function openDirectWorkspace({
   rt,
   sessionId,
   approvalCacheKey,
+  providerId,
   modelId,
   project,
   trimmed,
@@ -71,6 +73,7 @@ export async function openDirectWorkspace({
   verify,
   turnWrittenFiles,
 }: TurnInput & {
+  providerId: string;
   approvalCacheKey?: string;
   modelId?: string | null;
   verify?: () => Promise<void>;
@@ -79,14 +82,16 @@ export async function openDirectWorkspace({
   turnWrittenFiles: string[];
 }) {
   const systemParts: string[] = [];
+  const mcpSignal = rt.extensionConnections.signal;
   const skillContext = await loadSkillContext(rt.configStore, project.path, trimmed, {
     allowCommands: true,
+    providerId,
   });
   const permissionPolicy = await rt.configStore.getPermissionPolicy();
   const toolset = await buildApiWorkspaceToolset({
     sessionKey: approvalCacheKey ?? sessionId,
     mcpFetch: electronFetch,
-    mcpSignal: rt.extensionConnections.signal,
+    mcpSignal,
     projectRoot: project.path,
     projectName: project.name,
     loom,
@@ -108,12 +113,18 @@ export async function openDirectWorkspace({
       return granted;
     },
     skills: skillContext.skills,
+    cliPlugins: skillContext.cli,
     listMcpServers: async () => {
-      const configured = await rt.configStore.listMcpServersWithAuth();
+      const configured = await rt.configStore.listMcpServersWithAuth(providerId);
       try {
         const plugins = await rt.configStore.listPlugins();
-        const cuaPlugin = plugins.find((p) => p.id === COMPUTER_USE_PLUGIN_ID && p.enabled);
-        if (cuaPlugin) {
+        const cuaPlugin = plugins.find(
+          (p) =>
+            p.id === COMPUTER_USE_PLUGIN_ID &&
+            p.enabled &&
+            isPluginCompatibleWithEngine(p.engineScope, providerId)
+        );
+        if (cuaPlugin && !configured.some((s) => s.id === "plugin:veloom.tool.computer-use:cua")) {
           const { ensureComputerUseApprovalBridge } = await import("./ComputerUseApprovalBridge.js");
           const bridge = await ensureComputerUseApprovalBridge(rt);
           const visionEnabled = modelId ? modelSupportsVision(modelId) !== false : true;
@@ -127,7 +138,7 @@ export async function openDirectWorkspace({
             bridgeToken: bridge.token,
             customCliPath,
           });
-          if (cuaServer) return [...configured, cuaServer];
+          if (cuaServer) return { servers: [...configured, cuaServer], managedComputerUse: true };
         }
       } catch {
         // Ignore CUA probe failures so non-CUA turns are never blocked.
@@ -171,6 +182,7 @@ export function executeDirect(
   model: TurnModel,
   profile: ApiProviderProfile,
   params: {
+    chatSessionKey: string;
     systemPrompt: string;
     messages: ApiChatTurnMessage[];
     tools?: ApiToolDefinition[];
@@ -220,6 +232,7 @@ export async function executeNative({
   instructions?: string;
 }) {
   entry.inTurn = false;
+  const connectorTurn = new AbortController();
   entry.currentBlocks = [];
   entry.turnWrittenFiles.clear();
   entry.mediaWorkQueue = Promise.resolve();
@@ -240,7 +253,11 @@ export async function executeNative({
 
   const skillContext = nativeCommand
     ? null
-    : await loadSkillContext(rt.configStore, project.path, trimmed, { allowCommands: true, native: true });
+    : await loadSkillContext(rt.configStore, project.path, trimmed, {
+        allowCommands: true,
+        providerId: entry.providerId,
+        native: true,
+      });
   const customInstructions = rt.cachedPreferences.agent?.customInstructions?.trim();
   const customPrefix =
     !nativeCommand && customInstructions && !entry.customInstructionsInjected
@@ -281,6 +298,7 @@ export async function executeNative({
       async () => {
         if (matters) await matters.assertCurrent();
         await verifyAcp?.();
+        entry.connectorTurn = connectorTurn;
         entry.inTurn = true;
       },
       onMaterialProgress
@@ -290,6 +308,8 @@ export async function executeNative({
 
     return result;
   } finally {
+    connectorTurn.abort();
+    entry.connectorTurn = undefined;
     await entry.mediaWorkQueue.catch(() => {});
     entry.inTurn = false;
     entry.activeDocumentScopes = undefined;

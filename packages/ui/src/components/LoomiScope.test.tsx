@@ -7,6 +7,7 @@ import { registerAutoSaveFlush } from "./AutoSaveRegistry.js";
 import { cleanConnectorLabel, CoreSettingsSources } from "./CoreSettingsSources.js";
 import type { InstalledPluginEntry } from "./PluginsSidebar.js";
 import { SettingsLoomiScopeSections } from "./SettingsLoomiScopeSections.js";
+import { describeInstalledPluginScope, matchInstalledEntry } from "./LoomiScopeAddDrawer.js";
 import { LoomiScope } from "./LoomiScope.js";
 
 let restore: () => void;
@@ -335,6 +336,74 @@ describe("Loomi 视野（轻量控制中心卡片 + 设置页完整治理）", (
     // 3. 待登录插件点击「去配置」精准跳进该插件自己的详情页，而非盲跳市场首页
     click("去配置 GitHub");
     expect(onOpenPluginDetail).toHaveBeenCalledWith("mcp:mcp-998877665544");
+  });
+
+  it("同名来源只打开对应的插件，宿主专用工具与已停用服务不标为后台候选", () => {
+    const row: InstalledPluginEntry = {
+      key: "mcp:one",
+      name: "data",
+      displayName: "data",
+      shortDescription: "",
+      category: "",
+      sourceName: "",
+      sourceKind: "mcp",
+      engineScope: "all",
+      capabilities: ["mcp"],
+      enabled: true,
+      authState: "ready",
+      skills: [],
+    };
+    const other = { ...row, key: "mcp:two", authState: "needs_login" as const };
+    const native = {
+      ...row,
+      engineScope: "codex" as const,
+      key: "ext:codex:data",
+      sourceKind: "codex" as const,
+    };
+    const installed = [native, row, other];
+    const option: ConnectorReadOption = {
+      instance: "mcp:" + "e".repeat(32),
+      kind: "mcp",
+      pluginKey: other.key,
+      label: "data",
+      inspect: true,
+    };
+    expect(matchInstalledEntry({ ...option, pluginKey: "mcp:removed" }, installed)).toBeUndefined();
+    expect(describeInstalledPluginScope(native).canEnterLoomiScope).toBe(false);
+    expect(describeInstalledPluginScope({ ...row, enabled: false }).canEnterLoomiScope).toBe(false);
+    expect(describeInstalledPluginScope(row).canEnterLoomiScope).toBe(true);
+    const workspace: InstalledPluginEntry = {
+      ...row,
+      key: "veloom:tool.workspace",
+      sourceKind: "veloom",
+      capabilities: ["cli", "skill"],
+      manifest: {
+        id: "tool.workspace",
+        name: "Workspace",
+        version: "1",
+        description: "",
+        enabled: true,
+        bundled: true,
+        category: "workspace",
+        path: "/p",
+        skillsCount: 1,
+        mcpServersCount: 0,
+        cli: { command: "tool" },
+      },
+    };
+    expect(describeInstalledPluginScope(workspace).canEnterLoomiScope).toBe(false);
+    expect(describeInstalledPluginScope(workspace, true).canEnterLoomiScope).toBe(true);
+    const { onOpenPluginDetail, inspectConnector } = setup(
+      { provider: "codex", connectors: [option] },
+      1,
+      [],
+      null,
+      installed
+    );
+    click(/添加来源/);
+    click("去配置 data");
+    expect(onOpenPluginDetail).toHaveBeenCalledWith(other.key);
+    expect(inspectConnector).not.toHaveBeenCalled();
   });
 
   it("关闭 Loomi 前先核对编辑，停用不会重写来源", async () => {

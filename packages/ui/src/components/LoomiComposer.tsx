@@ -1,3 +1,4 @@
+import { isPluginCompatibleWithEngine, type SkillInfo } from "@veloom/shared/Types.js";
 import { getLoomiDisplayName, modelSupportsVision } from "@veloom/shared";
 import {
   ArrowUp,
@@ -38,8 +39,9 @@ type ComposerProps = Pick<LoomiProps, "enterKeyMode" | "defaultDomain" | "projec
   enabled: boolean;
   readsRecords?: boolean;
   models?: LiteView["models"];
+  defaultProviderId?: string | null;
   defaultModelId?: string | null;
-  skills?: Array<{ name: string; description: string }>;
+  skills?: Array<Pick<SkillInfo, "name" | "description" | "engineScope">>;
   listProjectFiles?: () => Promise<Array<{ name: string; relativePath: string }>>;
   unavailable?: boolean;
   onSpeechActiveChange?: (active: boolean) => void;
@@ -104,6 +106,7 @@ export function LoomiComposer({
   enabled,
   readsRecords,
   models,
+  defaultProviderId,
   defaultModelId,
   skills: propSkills,
   listProjectFiles,
@@ -130,7 +133,9 @@ export function LoomiComposer({
   const [menuDismissed, setMenuDismissed] = useState(false);
   const [menuIndex, setMenuIndex] = useState(0);
   const [projectFiles, setProjectFiles] = useState<Array<{ name: string; relativePath: string }>>([]);
-  const [loadedSkills, setLoadedSkills] = useState<Array<{ name: string; description: string }>>([]);
+  const [loadedSkills, setLoadedSkills] = useState<
+    Array<Pick<SkillInfo, "name" | "description" | "engineScope">>
+  >([]);
   const filesLoadedForRef = useRef<string | null>(null);
   const skillsLoadedForRef = useRef<string | null>(null);
   const collapsedWidthRef = useRef<number>(0);
@@ -226,7 +231,7 @@ export function LoomiComposer({
     void Promise.resolve(client.extensions?.listSkills?.(project?.path))
       .then((list) => {
         if (active && Array.isArray(list)) {
-          setLoadedSkills(list.map((s) => ({ name: s.name, description: s.description })));
+          setLoadedSkills(list);
         }
       })
       .catch(() => {});
@@ -253,6 +258,12 @@ export function LoomiComposer({
       const q = slashTrigger.query.trim().toLowerCase();
       const source = propSkills ?? loadedSkills;
       return source
+        .filter((skill) =>
+          isPluginCompatibleWithEngine(
+            skill.engineScope,
+            model.choice?.providerId || defaultProviderId || "unknown"
+          )
+        )
         .filter((s) => !q || s.name.toLowerCase().includes(q) || s.description.toLowerCase().includes(q))
         .slice(0, 8)
         .map((s) => ({
@@ -264,7 +275,15 @@ export function LoomiComposer({
         }));
     }
     return [];
-  }, [atTrigger, slashTrigger, projectFiles, propSkills, loadedSkills]);
+  }, [
+    atTrigger,
+    slashTrigger,
+    projectFiles,
+    propSkills,
+    loadedSkills,
+    model.choice?.providerId,
+    defaultProviderId,
+  ]);
   useEffect(() => {
     setMenuIndex(0);
   }, [menuKind, atTrigger?.query, slashTrigger?.query]);

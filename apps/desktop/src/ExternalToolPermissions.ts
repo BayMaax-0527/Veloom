@@ -39,6 +39,7 @@ export async function callExternalTool(
   args: Record<string, unknown>,
   options: {
     scheduled: boolean;
+    managedComputerUse?: boolean;
     authorize?: (request: ToolPermission, signal?: AbortSignal) => Promise<boolean>;
     signal?: AbortSignal;
   }
@@ -50,7 +51,10 @@ export async function callExternalTool(
   const payload = structuredClone(args);
   // Veloom's managed Computer Use proxy enforces un-bypassable protocol-level MCP elicitation
   // approval (per-app + self-block + high-risk guard + Kill Switch) inside ComputerUseApprovalBridge.
-  const managedCuaProxy = !options.scheduled && route.serverId === "plugin:veloom.tool.computer-use:cua";
+  const managedCuaProxy =
+    options.managedComputerUse &&
+    !options.scheduled &&
+    route.serverId === "plugin:veloom.tool.computer-use:cua";
   if (!managedCuaProxy) {
     const approved = await options.authorize?.(
       {

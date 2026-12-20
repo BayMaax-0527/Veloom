@@ -1,4 +1,5 @@
 import {
+  apiSessionProfile,
   anthropicUsage,
   mapAnthropicBudget,
   openAiUsage,
@@ -452,7 +453,7 @@ export async function coreCompletion(
   resilience?: CoreResilienceOptions
 ): Promise<ModelResponse> {
   signal.throwIfAborted();
-  const { url, headers, protocol } = coreApiTarget(profile, model);
+  const { url, headers, protocol } = coreApiTarget(apiSessionProfile(profile), model);
   let imageMime: "image/jpeg" | "image/png" | "image/webp" = "image/jpeg";
   if (jpeg !== undefined) {
     const detected = detectBase64ImageMime(jpeg);

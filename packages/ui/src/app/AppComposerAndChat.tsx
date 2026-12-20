@@ -1,3 +1,4 @@
+import { isPluginCompatibleWithEngine } from "@veloom/shared/Types.js";
 import type React from "react";
 import { AuthAlertPill } from "../components/AuthAlertPill.js";
 import { ChatWelcomeHero } from "../components/ChatWelcomeHero.js";
@@ -132,7 +133,9 @@ export function renderAppComposer(
             ? stream.commandsBySession[activeSessionId]!.commands
             : (currentProviderConfig?.commands ?? [])
         }
-        skills={ext.skills}
+        skills={ext.skills.filter((skill) =>
+          isPluginCompatibleWithEngine(skill.engineScope, currentProviderId)
+        )}
         sessions={sessions}
         activeSessionId={activeSessionId}
         providers={providers}

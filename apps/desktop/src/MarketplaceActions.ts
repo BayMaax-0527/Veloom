@@ -242,9 +242,14 @@ export async function registerMarketplaceMcp(
 
 export function nativeMcpHeaderKey(servers: McpServerConfig[]) {
   const connections = servers
-    .filter((server) => server.enabled && server.transport === "http")
+    .filter((server) => server.enabled)
     .map((server) => [
       server.id,
+      server.source,
+      server.name,
+      server.command,
+      server.args,
+      Object.entries(server.env ?? {}).sort(),
       server.url,
       server.httpMode,
       Object.entries(server.headers ?? {})

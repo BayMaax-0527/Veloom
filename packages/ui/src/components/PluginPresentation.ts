@@ -293,5 +293,15 @@ export function buildInstalledPluginEntries(params: {
     });
   }
 
+  // Keep persisted names intact. Both rows must remain identifiable while one is disabled.
+  const byName = new Map<string, number>();
+  for (const { mcpServer, displayName } of entries) {
+    const key = displayName.trim().toLowerCase();
+    if (mcpServer) byName.set(key, (byName.get(key) ?? 0) + 1);
+  }
+  for (const entry of entries) {
+    if (entry.mcpServer && (byName.get(entry.displayName.trim().toLowerCase()) ?? 0) > 1)
+      entry.displayName += " · " + entry.mcpServer.id;
+  }
   return entries;
 }

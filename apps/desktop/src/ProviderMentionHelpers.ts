@@ -1,4 +1,4 @@
-import { readdir, readFile, realpath, stat } from "node:fs/promises";
+import { readdir, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type {
@@ -6,6 +6,8 @@ import type {
   ProviderMentionPluginItem,
   ProviderMentionRuleItem,
 } from "../../../packages/shared/src/Types.js";
+
+import { cleanText, inspectAntigravityPlugin, readJsonSafe } from "./PluginMarketplaceCommon.js";
 
 const RULE_FILE_EXT_RE = /\.(md|mdc|rules|txt)$/i;
 const MAX_RULES_PER_DIR = 30;
@@ -190,38 +192,32 @@ function getProviderGlobalRuleSpecs(
 }
 
 export async function scanAntigravityPluginsFallback(home = homedir()): Promise<ProviderMentionPluginItem[]> {
-  const pluginsRoot = join(home, ".gemini", "config", "plugins");
+  const root = join(home, ".gemini", "config");
+  const pluginsRoot = join(root, "plugins");
+  const config = await readJsonSafe<{ plugins?: Record<string, { enabled?: boolean }> }>(
+    join(root, "config.json"),
+    root
+  );
   const entries = await readdir(pluginsRoot, { withFileTypes: true }).catch(() => []);
   const out: ProviderMentionPluginItem[] = [];
   for (const entry of entries) {
     if (!entry.isDirectory() || entry.name.startsWith(".")) continue;
     const dir = join(pluginsRoot, entry.name);
-    let manifest: Record<string, unknown> | null = null;
-    try {
-      const raw = await readFile(join(dir, "plugin.json"), "utf8");
-      manifest = JSON.parse(raw) as Record<string, unknown>;
-    } catch {
+    const { manifest, skills, capabilities } = await inspectAntigravityPlugin(dir);
+    if (!manifest) continue;
+    const name = cleanText(manifest.name, entry.name);
+    if (config?.plugins?.[name]?.enabled === false || config?.plugins?.[entry.name]?.enabled === false)
       continue;
-    }
-    const name =
-      typeof manifest?.name === "string" && manifest.name.trim() ? manifest.name.trim() : entry.name;
-    const displayName =
-      typeof manifest?.displayName === "string" && manifest.displayName.trim()
-        ? manifest.displayName.trim()
-        : name;
-    const description =
-      typeof manifest?.description === "string" && manifest.description.trim()
-        ? manifest.description.trim()
-        : `${displayName}（Antigravity 插件）`;
-    const skillDirs = await readdir(join(dir, "skills"), { withFileTypes: true }).catch(() => []);
-    const skillNames = skillDirs.filter((d) => d.isDirectory() && !d.name.startsWith(".")).map((d) => d.name);
+    const displayName = cleanText(manifest.displayName, name);
+    const description = cleanText(manifest.description, displayName + "（Antigravity 插件）");
+    const skillNames = skills.map((s) => s.name);
     out.push({
       id: `plugin:agy:${name}`,
       name,
       displayName,
       description,
       sourceLabel: "Antigravity 本机已装",
-      capabilities: skillNames.length > 0 ? ["skill"] : ["mcp"],
+      capabilities,
       skillNames: skillNames.length > 0 ? skillNames : undefined,
       targetId: `agy:${name}`,
     });

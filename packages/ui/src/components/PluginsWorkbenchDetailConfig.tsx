@@ -250,7 +250,7 @@ export function PluginsWorkbenchDetailConfig({
       }
       await onReloadExtensions();
       recheckWithSavedConfig(entry.key);
-      showNotice(`已同步本机 GitHub CLI 登录态，「${entry.displayName}」已就绪。`);
+      showNotice(`已同步本机 GitHub CLI 登录态，「${entry.displayName}」已保存凭据，请检测连接。`);
     } catch (err) {
       showNotice(errorMessage(err), "error");
     } finally {
@@ -412,7 +412,7 @@ export function PluginsWorkbenchDetailConfig({
                     .slice(0, 6)
                     .map((t) => t.name)
                     .join("、")}`
-                : `连接失败：${mcpTestResult.error || "未知错误"}`}
+                : mcpTestResult.error || "连接失败"}
             </div>
           )}
         </div>

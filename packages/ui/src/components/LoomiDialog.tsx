@@ -484,6 +484,7 @@ export function LoomiDialog() {
             defaultDomain={context.domain}
             enterKeyMode={context.enterKeyMode}
             project={context.project}
+            defaultProviderId={context.defaultProviderId}
             defaultModelId={context.defaultModelId}
             skills={context.skills}
             listProjectFiles={loomiPopup.listProjectFiles}

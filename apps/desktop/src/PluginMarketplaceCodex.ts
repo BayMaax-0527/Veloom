@@ -13,6 +13,7 @@ import {
   displayOnly,
   execCliJson,
   inside,
+  inspectAntigravityPlugin,
   pathExists,
   readJsonSafe,
   readResponseJson,
@@ -465,6 +466,7 @@ interface RawAgyPluginEntry {
   source?: string;
   path?: string;
   skills?: string[];
+  mcpServers?: string[];
 }
 
 export async function discoverAntigravityPlugins(params: {
@@ -491,23 +493,11 @@ export async function discoverAntigravityPlugins(params: {
   for (const entry of res.data) {
     if (!cleanText(entry?.name)) continue;
     const dir = cleanText(entry.path);
-    const manifest = dir ? await readJsonSafe<Record<string, unknown>>(join(dir, "plugin.json"), dir) : null;
-    const skills = dir ? await scanSkillsInsideDir(dir) : [];
-    const hasMcpJson = dir
-      ? (await pathExists(join(dir, ".mcp.json"))) || (await pathExists(join(dir, "mcp.json")))
-      : false;
-    const hasAuthDir = dir ? await pathExists(join(dir, "auth")) : false;
-    const hasBinDir = dir ? await pathExists(join(dir, "bin")) : false;
-    // Plugins with Antigravity-managed auth/wrapper binaries (like gmail) are host-bound; pure skill/MCP packs are cross-engine.
-    const isAgyExclusive = hasAuthDir || (hasBinDir && !hasMcpJson) || entry.name === "gmail";
-    const engineScope: PluginEngineScope = "antigravity";
-
-    const capabilities: PluginCapability[] = [];
-    if (skills.length > 0 || (entry.skills?.length ?? 0) > 0) capabilities.push("skill");
-    if (hasMcpJson) capabilities.push("mcp");
-    if (hasBinDir) capabilities.push("cli");
-    if (capabilities.length === 0) capabilities.push("skill");
-
+    const { manifest, skills, capabilities, capabilityLabels } = await inspectAntigravityPlugin(
+      dir,
+      entry.skills,
+      Boolean(entry.mcpServers?.length)
+    );
     const displayName = cleanText(manifest?.displayName) || entry.name;
     const shortDescription = cleanText(manifest?.description) || `${displayName}（Antigravity 插件）`;
     const logoUrl = dir
@@ -528,9 +518,9 @@ export async function discoverAntigravityPlugins(params: {
       sourceId: "antigravity",
       sourceName: "Antigravity 本机已装",
       sourceKind: "antigravity",
-      engineScope,
+      engineScope: "antigravity",
       capabilities,
-      capabilityLabels: isAgyExclusive ? ["Antigravity 托管授权"] : ["Skill", ...(hasMcpJson ? ["MCP"] : [])],
+      capabilityLabels,
       installed: true,
       enabled: entry.enabled !== false,
       authState: entry.enabled === false ? "disabled" : "ready",
@@ -540,7 +530,7 @@ export async function discoverAntigravityPlugins(params: {
             .filter((s): s is string => typeof s === "string")
             .slice(0, 4)
         : undefined,
-      skills: skills.length > 0 ? skills : (entry.skills ?? []).map((s) => ({ name: s, description: "" })),
+      skills,
       installSpec: {
         kind: "agy_plugin",
         target: entry.name,

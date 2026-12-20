@@ -78,7 +78,9 @@ export function registerLoomiPopup(rt: MainRuntime) {
         (await ensureDefaultPersonalProject(rt).catch(() => null));
       const skills = await rt.configStore
         .listSkills(project?.path)
-        .then((list) => list.slice(0, 60).map((s) => ({ name: s.name, description: s.description })))
+        .then((list) =>
+          list.map((s) => ({ name: s.name, description: s.description, engineScope: s.engineScope }))
+        )
         .catch(() => []);
       const theme =
         prefs.theme === "dark"
@@ -95,6 +97,7 @@ export function registerLoomiPopup(rt: MainRuntime) {
         unavailable: rt.loomCore.loomiUnavailable,
         pinned: rt.loomiPopupPinned,
         skills,
+        defaultProviderId: prefs.defaultProviderId,
         defaultModelId: prefs.defaultModelId ?? null,
         contentFontSize: prefs.contentFontSize,
         codeFontSize: prefs.codeFontSize,

@@ -54,6 +54,7 @@ export interface PersistedPluginState {
 }
 
 export interface RawPluginJson {
+  engineScope?: import("../../shared/src/PluginMarketplaceTypes.js").PluginEngineScope;
   id: string;
   name: string;
   version: string;

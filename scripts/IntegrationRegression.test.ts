@@ -1,14 +1,18 @@
 import assert from "node:assert/strict";
 import { EventEmitter, once } from "node:events";
-import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { ConfigStore } from "../packages/config-store/src/Store.js";
+import { scanAntigravityPluginsFallback } from "../apps/desktop/src/ProviderMentionHelpers.js";
+import { inspectAntigravityPlugin } from "../apps/desktop/src/PluginMarketplaceCommon.js";
+import { managedCliBinDirs } from "../apps/desktop/src/ManagedConnectorCli.js";
 import { VeloomDatabase } from "../apps/desktop/src/Database.js";
-import { openScheduledMcp } from "../apps/desktop/src/ScheduledMcp.js";
+import { openDesktopMcp, openScheduledMcp } from "../apps/desktop/src/ScheduledMcp.js";
 import { TaskScheduler } from "../apps/desktop/src/Scheduler.js";
 import { loadSkillContext } from "../apps/desktop/src/SkillContext.js";
 import {
@@ -331,4 +335,204 @@ test("existing native schedules without consent are paused and manual runs expla
   } finally {
     await scheduler.stop();
   }
+});
+
+test("interactive ACP uses the current approval for each call, disambiguates instances and discards late decisions", async (t) => {
+  const { root } = await fixture(t);
+  const session = new AbortController();
+  let turn: AbortController | undefined;
+  const record: ToolPermission[] = [];
+  let accept = false;
+  let pending: (() => void) | undefined;
+  const source = (id: string): McpServerConfig => ({
+    id,
+    name: "Amber",
+    enabled: true,
+    source: "user",
+    transport: "stdio",
+    command: process.execPath,
+    args: [fileURLToPath(new URL("./fixtures/ReviewConnector.ts", import.meta.url))],
+  });
+  const relay = await openDesktopMcp(
+    [source("one"), source("two"), { ...source("missing"), command: join(root, "missing") }],
+    fileURLToPath(new URL("../packages/workspace-mcp/src/Relay.ts", import.meta.url)),
+    session.signal,
+    {
+      scheduled: false,
+      currentTurn: () =>
+        turn && {
+          signal: turn.signal,
+          authorize: async (r, signal) => {
+            record.push(r);
+            if (pending) {
+              const start = pending;
+              pending = undefined;
+              const abort = once(signal!, "abort");
+              start();
+              await abort;
+              return true;
+            }
+            return accept || Boolean(r.isReadOnly);
+          },
+        },
+    }
+  );
+  const client = new Client({ name: "interactive", version: "1" });
+  t.after(async () => {
+    session.abort();
+    await client.close();
+    await relay.close();
+  });
+  assert.ok(relay.warnings[0].includes("missing"));
+  assert.ok(!JSON.stringify(relay.definition).includes("ReviewConnector"));
+  await client.connect(
+    new StdioClientTransport({ command: relay.definition.command, args: relay.definition.args })
+  );
+  const { tools } = await client.listTools();
+  assert.equal(tools.length, 6);
+  const call = async (id: string, name = "record", content = "data") => {
+    const result = await client.callTool({
+      name: "mcp__" + id + "__" + name,
+      arguments: name === "list_receipts" ? {} : { target: id, content },
+    });
+    return { failed: !!result.isError, text: (result.content as { text: string }[])[0].text };
+  };
+  assert.equal((await call("one")).failed, true);
+  assert.equal(record.length, 0);
+  turn = new AbortController();
+  assert.equal((await call("one", "unclassified")).failed, true);
+  assert.equal(record[0].onceOnly, true);
+  assert.equal(record[0].isReadOnly, false);
+  accept = true;
+  assert.equal((await call("one")).failed, false);
+  accept = false;
+  assert.equal((await call("one")).failed, true);
+  assert.equal((await call("two")).failed, true);
+  assert.notEqual(record[2].title, record[3].title);
+  assert.notEqual(record[2].permKey, record[3].permKey);
+  for (const reason of [new Error("cancelled"), new DOMException("timeout", "TimeoutError")]) {
+    const requested = new Promise<void>((r) => {
+      pending = r;
+    });
+    const late = call("two", "record", "must never arrive");
+    await requested;
+    turn.abort(reason);
+    turn = new AbortController();
+    assert.equal((await late).failed, true);
+  }
+  assert.equal((await call("one", "list_receipts")).text, '["one/data"]');
+  assert.equal((await call("two", "list_receipts")).text, "[]");
+  session.abort();
+  assert.equal((await call("one")).failed, true);
+});
+
+test("Antigravity fallback keeps mixed CLI, skill and MCP capabilities and ignores disabled plugins", async (t) => {
+  const { root } = await fixture(t);
+  const config = join(root, ".gemini", "config");
+  const dir = join(config, "plugins", "mixed");
+  const skill = join(dir, "skills", "tool");
+  await mkdir(skill, { recursive: true });
+  await writeFile(join(skill, "SKILL.md"), "---\nname: tool\ndescription: inspect\n---\n");
+  await writeFile(join(dir, "plugin.json"), JSON.stringify({ name: "mixed" }));
+  for (const file of ["mcp_config.json", "auth.json", "binaries.json"])
+    await writeFile(join(dir, file), "{}");
+  const installed = await inspectAntigravityPlugin(dir);
+  assert.deepEqual(installed.capabilityLabels, ["Skill", "MCP", "CLI", "Antigravity 托管授权"]);
+  const [mention] = await scanAntigravityPluginsFallback(root);
+  assert.deepEqual(mention.capabilities, ["skill", "mcp", "cli"]);
+  assert.deepEqual(mention.skillNames, ["tool"]);
+  await writeFile(join(config, "config.json"), JSON.stringify({ plugins: { mixed: { enabled: false } } }));
+  assert.deepEqual(await scanAntigravityPluginsFallback(root), []);
+});
+
+test("importing an engine-only bundle preserves skill, CLI and MCP scope after restart", async (t) => {
+  const { root } = await fixture(t);
+  const folder = join(root, "bundle");
+  const skills = join(folder, "skills", "scopeexample");
+  await mkdir(skills, { recursive: true });
+  await writeFile(
+    join(skills, "SKILL.md"),
+    "---\nname: scopeexample\ndescription: example\n---\nScoped instructions"
+  );
+  const file = join(folder, "plugin.json");
+  const manifest = {
+    id: "scope.demo",
+    name: "Scope example",
+    version: "1",
+    engineScope: "codex",
+    defaultEnabled: true,
+    skills: ["skills/scopeexample"],
+    cli: { command: "test-scoped-cli" },
+    mcpServers: [{ id: "mytool", name: "test", command: process.execPath }],
+  };
+  await writeFile(file, JSON.stringify(manifest));
+  const createStore = () => new ConfigStore(join(root, "cfg"), join(root, "bundled"));
+  const store = createStore();
+  await store.importPluginFromDir(folder);
+  await store.togglePlugin(manifest.id, true);
+  const after = createStore();
+  assert.equal((await after.listPlugins()).find((p) => p.id === manifest.id)?.engineScope, "codex");
+  for (const providerId of ["api:test", "antigravity", "veloom", "codex"]) {
+    const expected = providerId === "codex";
+    const data = await loadSkillContext(after, root, "/scopeexample", { providerId, allowCommands: true });
+    assert.equal(
+      data.skills.some((s) => s.name === "scopeexample"),
+      expected
+    );
+    assert.equal(Boolean(data.prompt?.includes("Scoped instructions")), expected);
+    assert.equal(Boolean(data.prompt?.includes("test-scoped-cli")), expected);
+    for (const servers of [
+      await after.listMcpServers(providerId),
+      await after.listMcpServersWithAuth(providerId),
+      await after.listMcpServersForRead(undefined, providerId),
+    ])
+      assert.equal(
+        servers.some((s) => s.id === "plugin:scope.demo:mytool"),
+        expected
+      );
+  }
+  await after.togglePlugin(manifest.id, false);
+  assert.equal((await after.listMcpServersWithAuth("codex")).length, 0);
+  await writeFile(file, JSON.stringify({ ...manifest, id: "scope.bad", engineScope: "typo" }));
+  await assert.rejects(store.importPluginFromDir(folder), /engineScope/);
+});
+
+test("managed CLI resolves before a homonym only while the registered connector is enabled", async (t) => {
+  if (process.platform === "win32") return t.skip("POSIX fixture");
+  const { root, workspace } = await fixture(t);
+  const bin = join(root, "plugin-cli-runtime", "packages", "feishu", "node_modules", ".bin");
+  const system = join(root, "system");
+  async function script(dir: string, out: string) {
+    await mkdir(dir, { recursive: true });
+    const file = join(dir, "lark-cli");
+    await writeFile(file, "#!/bin/sh\necho " + out + "\n");
+    await chmod(file, 0o755);
+  }
+  await script(system, "other");
+  const plugin = {
+    id: "veloom.connector.feishu",
+    name: "test",
+    cli: { command: "lark-cli" },
+    enabled: true,
+  } as import("../packages/shared/src/Types.js").PluginManifest;
+  assert.deepEqual(managedCliBinDirs(root, [plugin]), []);
+  await script(bin, "managed");
+  const run = async (enabled: boolean) => {
+    const ws = await buildApiWorkspaceToolset({
+      ...workspace,
+      dataDir: root,
+      cliPlugins: [{ ...plugin, enabled }],
+      runtimeEnv: { extraPathDirs: [system], customVars: {} },
+      authorize: async () => true,
+    });
+    try {
+      return await ws.executeTool("veloom_run_command", { command: "lark-cli --version" });
+    } finally {
+      await ws.dispose();
+    }
+  };
+  assert.match((await run(true)).outputText, /managed/);
+  assert.match((await run(false)).outputText, /other/);
+  await script(bin, "upgraded");
+  assert.match((await run(true)).outputText, /upgraded/);
 });
