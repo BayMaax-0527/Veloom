@@ -18,7 +18,7 @@ import { formatIpcError } from "../app/ErrorMessages.js";
 import { getVeloomClient } from "../services/VeloomClient.js";
 import { chooseAccountGrants, grantIdentity } from "./CoreSettingsScope.js";
 import { cleanConnectorLabel, inspectedGrants } from "./CoreSettingsSources.js";
-import { type InstalledPluginEntry, matchesEngineScope } from "./PluginsSidebar.js";
+import type { InstalledPluginEntry } from "./PluginsSidebar.js";
 import styles from "./LoomiScope.module.css";
 
 const ENGINE_SHORT_NAMES: Record<Exclude<PluginEngineScope, "all">, string> = {
@@ -51,7 +51,10 @@ export function describeLoomiModelMode(options: CoreOptions): {
   };
 }
 
-export function describeInstalledPluginScope(entry: InstalledPluginEntry): {
+export function describeInstalledPluginScope(
+  entry: InstalledPluginEntry,
+  inspectedCli = false
+): {
   invocationBadge: string;
   invocationCardBadge: string;
   invocationTip: string;
@@ -66,7 +69,9 @@ export function describeInstalledPluginScope(entry: InstalledPluginEntry): {
   const hasCliSkills =
     Boolean(entry.manifest?.cli) &&
     !hasDeclarativeSense &&
-    ((entry.manifest?.skillsCount ?? 0) > 0 || entry.skills.length > 0);
+    (inspectedCli ||
+      (entry.manifest?.category !== "workspace" &&
+        ((entry.manifest?.skillsCount ?? 0) > 0 || entry.skills.length > 0)));
   const hasMcp = Boolean(entry.mcpServer) || entry.capabilities.includes("mcp");
   const hasLoomiReadMechanism =
     isBuiltinSource || hasMcp || Boolean(entry.manifest?.cli && (hasDeclarativeSense || hasCliSkills));
@@ -76,8 +81,8 @@ export function describeInstalledPluginScope(entry: InstalledPluginEntry): {
     return {
       invocationBadge: `仅 ${cliName}`,
       invocationCardBadge: `仅 ${cliName} CLI`,
-      invocationTip: `受调用协议约束，仅在 ${cliName} CLI 引擎下可用；API 直连或其他 CLI 引擎不可调用`,
-      canEnterLoomiScope: hasLoomiReadMechanism,
+      invocationTip: "仅在 " + cliName + " 对话中可用，无法用作 Loomi 后台来源。",
+      canEnterLoomiScope: false,
       isMemoryInternal,
       isSkillDrivenRead: hasCliSkills,
     };
@@ -86,7 +91,7 @@ export function describeInstalledPluginScope(entry: InstalledPluginEntry): {
   if (!hasLoomiReadMechanism) {
     return {
       invocationBadge: "仅对话",
-      invocationCardBadge: "对话技能",
+      invocationCardBadge: entry.manifest?.cli ? "对话工具" : "对话技能",
       invocationTip: "在主对话中按需触发指令或动作，无后台定时只读数据源",
       canEnterLoomiScope: false,
       isMemoryInternal,
@@ -99,7 +104,7 @@ export function describeInstalledPluginScope(entry: InstalledPluginEntry): {
       invocationBadge: "技能采集",
       invocationCardBadge: "API & CLI 通用",
       invocationTip: "由 Loomi 推理模型按本地技能指南规划只读命令采集，API 直连与 CLI 引擎均支持",
-      canEnterLoomiScope: true,
+      canEnterLoomiScope: entry.enabled,
       isMemoryInternal,
       isSkillDrivenRead: true,
     };
@@ -108,16 +113,19 @@ export function describeInstalledPluginScope(entry: InstalledPluginEntry): {
   return {
     invocationBadge: "通用",
     invocationCardBadge: "API & CLI 通用",
-    invocationTip: "由 Veloom 宿主安全直读，API 直连模型与 CLI 引擎均可使用",
-    canEnterLoomiScope: true,
+    invocationTip: "API 直连与 CLI 对话均支持。后台读取需单独核对并授权。",
+    canEnterLoomiScope: entry.enabled,
     isMemoryInternal,
     isSkillDrivenRead: false,
   };
 }
 
-function connectorRawId(rawLabel: string): string | undefined {
-  const idx = rawLabel.lastIndexOf(" · ");
-  return idx > 0 ? rawLabel.slice(idx + 3).trim() : undefined;
+function connectorPluginKey(base: ConnectorReadOption): string {
+  if (base.pluginKey) return base.pluginKey;
+  // Older catalogs have just the registration ID in the label.
+  const idx = base.label.lastIndexOf(" · ");
+  const id = idx > 0 ? base.label.slice(idx + 3).trim() : base.label;
+  return (base.kind === "mcp" ? "mcp:" : "veloom:") + id;
 }
 
 export function matchInstalledEntry(
@@ -125,12 +133,8 @@ export function matchInstalledEntry(
   installedPlugins?: readonly InstalledPluginEntry[]
 ): InstalledPluginEntry | undefined {
   if (!installedPlugins?.length) return undefined;
-  const suffixId = connectorRawId(base.label);
-  const cleanName = cleanConnectorLabel(base.label);
-  return installedPlugins.find((entry) => {
-    if (suffixId && (entry.manifest?.id === suffixId || entry.mcpServer?.id === suffixId)) return true;
-    return entry.displayName === cleanName || entry.name === cleanName;
-  });
+  const key = connectorPluginKey(base);
+  return installedPlugins.find((entry) => entry.key === key);
 }
 
 function isWriteOnlyToolIssue(message: string): boolean {
@@ -184,7 +188,7 @@ export function summarizeAddableSources(
       restrictedCount += 1;
       continue;
     }
-    if (entry && !matchesEngineScope(entry.engineScope, (options.provider || null) as never)) {
+    if (entry && entry.engineScope !== "all") {
       restrictedCount += 1;
       continue;
     }
@@ -377,26 +381,22 @@ export function LoomiScopeAddDrawer({
       continue;
     }
 
-    if (entry && !matchesEngineScope(entry.engineScope, (options.provider || null) as never)) {
-      const cliName = entry.engineScope === "all" ? entry.engineScope : ENGINE_SHORT_NAMES[entry.engineScope];
+    if (entry && entry.engineScope !== "all") {
+      const meta = describeInstalledPluginScope(entry);
       restrictedRows.push({
         id: base.instance,
         title,
-        badge: `仅 ${cliName}`,
-        reason: `当前 Loomi 为 ${modelMode.modeLabel}，切换至 ${cliName} CLI 引擎后可调用`,
+        badge: meta.invocationBadge,
+        reason: meta.invocationTip,
         detailKey: entry.key,
       });
       continue;
     }
 
-    const scopeMeta = entry ? describeInstalledPluginScope(entry) : null;
+    const scopeMeta = entry ? describeInstalledPluginScope(entry, base.kind === "cli" && base.inspect) : null;
     const issue = probeIssues[base.instance] || base.unavailable;
     const authNeedsSetup =
       entry?.authState === "needs_login" || entry?.authState === "needs_config" || Boolean(base.unavailable);
-    const suffixId = connectorRawId(base.label);
-    const inferredKey =
-      entry?.key ?? (suffixId ? (base.kind === "mcp" ? `mcp:${suffixId}` : `veloom:${suffixId}`) : undefined);
-
     addableRows.push({
       id: base.instance,
       icon: "plug",
@@ -405,7 +405,7 @@ export function LoomiScopeAddDrawer({
       scopeTip: scopeMeta?.invocationTip ?? "由 Veloom 宿主安全读取，API 直连模型与 CLI 引擎均可用",
       issue,
       needsConfig: authNeedsSetup || Boolean(probeIssues[base.instance]),
-      detailKey: inferredKey,
+      detailKey: connectorPluginKey(base),
       connector: base,
     });
   }
@@ -422,13 +422,12 @@ export function LoomiScopeAddDrawer({
         reason: "插件当前处于停用状态，启用后可核对范围",
         detailKey: entry.key,
       });
-    } else if (!matchesEngineScope(entry.engineScope, (options.provider || null) as never)) {
-      const cliName = entry.engineScope === "all" ? entry.engineScope : ENGINE_SHORT_NAMES[entry.engineScope];
+    } else if (entry.engineScope !== "all") {
       restrictedRows.push({
         id: entry.key,
         title: entry.displayName,
         badge: meta.invocationBadge,
-        reason: `当前 Loomi 为 ${modelMode.modeLabel}，仅在 ${cliName} CLI 引擎下可用`,
+        reason: meta.invocationTip,
         detailKey: entry.key,
       });
     } else {

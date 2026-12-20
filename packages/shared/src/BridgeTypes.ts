@@ -554,7 +554,8 @@ export interface VeloomApi {
       models?: import("./LoomLite.js").LiteView["models"];
       pendingPermissions?: PermissionRequestPayload[];
       pendingElicitations?: ElicitationRequestPayload[];
-      skills?: Array<{ name: string; description: string }>;
+      skills?: Array<Pick<SkillInfo, "name" | "description" | "engineScope">>;
+      defaultProviderId?: string | null;
       defaultModelId?: string | null;
       readsRecords?: boolean;
       unavailable?: boolean;

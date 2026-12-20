@@ -174,8 +174,10 @@ export class ConfigStore {
     return this.serialize(() => invalidateMcpGrants(this.mcpTokensPath, [id]));
   }
 
-  listMcpServers(): Promise<McpServerConfig[]> {
-    return this.serialize(() => readRegisteredMcpServersOp(this.mcpContext(), "public"));
+  listMcpServers(providerId?: string): Promise<McpServerConfig[]> {
+    return this.serialize(() =>
+      readRegisteredMcpServersOp(this.mcpContext(), "public", undefined, providerId)
+    );
   }
 
   /** Main-process install matching needs configured header values but must not refresh or attach an OAuth grant. */
@@ -184,8 +186,8 @@ export class ConfigStore {
   }
 
   /** Read stored credentials only. Inspecting a source must never start a fleet-wide refresh. */
-  listMcpServersForRead(select?: McpReadFilter): Promise<McpReadServer[]> {
-    return this.serialize(() => readRegisteredMcpServersOp(this.mcpContext(), "read", select));
+  listMcpServersForRead(select?: McpReadFilter, providerId?: string): Promise<McpReadServer[]> {
+    return this.serialize(() => readRegisteredMcpServersOp(this.mcpContext(), "read", select, providerId));
   }
 
   /** The identity must come from this instance's local snapshot. No interactive login. */
@@ -193,8 +195,8 @@ export class ConfigStore {
     return renewMcpServerForReadOp(this.mcpContext(), id, identity, signal);
   }
 
-  listMcpServersWithAuth(): Promise<McpServerConfig[]> {
-    return listMcpServersWithAuthOp(this.mcpContext());
+  listMcpServersWithAuth(providerId?: string): Promise<McpServerConfig[]> {
+    return listMcpServersWithAuthOp(this.mcpContext(), providerId);
   }
 
   upsertMcpServer(server: Omit<McpServerConfig, "source">): Promise<McpServerConfig[]> {
@@ -250,8 +252,8 @@ export class ConfigStore {
     return this.listPlugins();
   }
 
-  listSkills(projectPath?: string): Promise<SkillInfo[]> {
-    return listSkillsOp(this.pluginContext(), projectPath);
+  listSkills(projectPath?: string, providerId?: string): Promise<SkillInfo[]> {
+    return listSkillsOp(this.pluginContext(), projectPath, providerId);
   }
 
   getPermissionPolicy(): Promise<PermissionPolicy> {

@@ -7,7 +7,7 @@ import {
   type ApiToolDefinition,
   type ApiToolExecResult,
 } from "@veloom/acp-gateway";
-import type { McpLazyToolDef, McpServerConfig } from "@veloom/shared/Types.js";
+import { distinguishMcpInstances, type McpLazyToolDef, type McpServerConfig } from "@veloom/shared/Types.js";
 
 const DEFAULT_LAZY_IDLE_MS = 10 * 60 * 1000;
 let lazyIdleTimeoutMs = DEFAULT_LAZY_IDLE_MS;
@@ -191,7 +191,7 @@ export class SessionMcpBridgeAdapter {
     const eagerServers: McpServerConfig[] = [];
     const lazyServers: McpServerConfig[] = [];
 
-    for (const srv of enabled) {
+    for (const srv of distinguishMcpInstances(enabled)) {
       if (srv.sessionScopedLazy && this.sessionKey && !this.scheduled && srv.lazyToolDefs?.length) {
         lazyServers.push(srv);
       } else {

@@ -317,16 +317,18 @@ export function PluginsWorkbenchDetail({
       );
     }
 
+    const hostManaged = entry.key.startsWith("ext:");
+    const readyLabel = hostManaged ? "已启用" : entry.mcpServer ? "已连接" : "已就绪";
     return (
       <button
         type="button"
         className="vl-mp-ready-btn"
         disabled={isChecking || busyKeys.has(entry.key)}
-        title="点击重新探测连接与授权状态"
+        title={hostManaged ? "检测宿主状态。具体账号与操作权限由引擎管理。" : "点击重新探测连接与授权状态"}
         onClick={() => void onRunAuthProbe(entry)}
       >
         {isChecking ? <Loader2 size={14} className="spin" /> : <CheckCircle2 size={14} />}
-        <span>{isChecking ? "检测中…" : "已就绪"}</span>
+        <span>{readyLabel}</span>
       </button>
     );
   }
@@ -477,9 +479,7 @@ export function PluginsWorkbenchDetail({
                         >
                           <LogIn size={14} />
                           <span>
-                            {entry.mcpServer?.hasOAuthToken || activeProbe?.state === "ready"
-                              ? "在默认浏览器重新登录"
-                              : "在默认浏览器登录"}
+                            {entry.mcpServer?.hasOAuthToken ? "在默认浏览器重新登录" : "在默认浏览器登录"}
                           </span>
                         </button>
                       )}
@@ -714,6 +714,18 @@ export function PluginsWorkbenchDetail({
             <dd>{category}</dd>
             <dt>来源</dt>
             <dd>{sourceName}</dd>
+            {entry?.manifest && detailSkills.length > 0 && (
+              <>
+                <dt>停用范围</dt>
+                <dd>仅停用此插件。单独安装的同名技能仍可使用。</dd>
+              </>
+            )}
+            {entry?.key.startsWith("ext:") ? (
+              <>
+                <dt>操作确认</dt>
+                <dd>引擎自带工具由对应引擎管理权限。</dd>
+              </>
+            ) : null}
             {version && (
               <>
                 <dt>版本</dt>

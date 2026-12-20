@@ -16,7 +16,10 @@ import {
   type ConnectorReadGrant,
   type ConnectorReadOption,
 } from "../../../packages/shared/src/ConnectorReadTypes.js";
-import type { PluginManifest } from "../../../packages/shared/src/PluginMarketplaceTypes.js";
+import {
+  isPluginCompatibleWithEngine,
+  type PluginManifest,
+} from "../../../packages/shared/src/PluginMarketplaceTypes.js";
 import { AUTONOMOUS_SKILLS_TOOL, openCli, prepareCli, type CliTarget } from "./CoreConnectorCli.js";
 import { openMcp, prepareMcp, validateMcp, verifyMcpToken, type McpTarget } from "./CoreConnectorMcp.js";
 import { program, safeConnectorCustomEnv } from "./CoreConnectorProcess.js";
@@ -61,12 +64,13 @@ type Entry = Omit<Instance, "local"> & {
   hasSkills?: boolean;
 };
 const mcpInstance = (id: string, source: McpReadServer["source"]) => "mcp:" + key("mcp", source, id);
+function visible(v: string): string {
+  return v
+    .replace(/[\p{Cc}\p{Cf}]/gu, "")
+    .replace(/https?:\/\/\S+/gi, "插件")
+    .slice(0, 120);
+}
 function label(name: string, id: string) {
-  const visible = (v: string) =>
-    v
-      .replace(/[\p{Cc}\p{Cf}]/gu, "")
-      .replace(/https?:\/\/\S+/gi, "插件")
-      .slice(0, 120);
   return visible(name) + (name === id ? "" : " · " + visible(id));
 }
 function insideDir(root: string, target: string): boolean {
@@ -113,7 +117,7 @@ export async function autoDetectedLocalCliPlugins(
       continue;
     }
     const rawCmd = raw?.cli?.command?.trim();
-    if (!raw?.id || !rawCmd) continue;
+    if (!raw?.id || !rawCmd || !isPluginCompatibleWithEngine(raw.engineScope, "veloom")) continue;
     const cmdBase = basename(rawCmd).toLowerCase();
     if (installedIds.has(raw.id) || installedCmds.has(cmdBase)) continue;
     const customEnv = safeConnectorCustomEnv(
@@ -151,19 +155,27 @@ export async function autoDetectedLocalCliPlugins(
 async function catalog(rt: ConnectorHost, selected: string[], cliOnly = false) {
   const store = rt.configStore;
   const allPlugins = typeof store.listPlugins === "function" ? await store.listPlugins() : [];
-  const plugins = allPlugins.filter((p) => p.enabled);
+  // Autonomous discovery runs in the desktop without a native engine session.
+  const plugins = allPlugins.filter(
+    (p) => p.enabled && isPluginCompatibleWithEngine(p.engineScope, "veloom")
+  );
   const autoPlugins = await autoDetectedLocalCliPlugins(rt, allPlugins);
   plugins.push(...autoPlugins);
   const servers =
     cliOnly || typeof store.listMcpServers !== "function"
       ? []
       : selected.length && store.listMcpServersForRead
-        ? await store.listMcpServersForRead((id, source) => selected.includes(mcpInstance(id, source)))
-        : await store.listMcpServers();
+        ? await store.listMcpServersForRead(
+            (id, source) => selected.includes(mcpInstance(id, source)),
+            "veloom"
+          )
+        : await store.listMcpServers("veloom");
   const entries: Entry[] = [];
   for (const plugin of plugins) {
     if (plugin.cli) {
       const guides = await loadSkillGuidesForCli(rt, plugin).catch(() => []);
+      // Workspace tools can ship chat instructions without providing any autonomous read operation.
+      if (plugin.category === "workspace" && !plugin.senseSources?.length && !guides.length) continue;
       entries.push({
         instance: "cli:" + key("cli", plugin.id),
         kind: "cli",
@@ -248,6 +260,10 @@ export async function listConnectorReads(rt: ConnectorHost, grants: ConnectorRea
     if (distinct.has(instance)) continue;
     distinct.add(instance);
     const root: ConnectorReadOption = { instance, kind, label };
+    if (entry.plugin && visible(entry.plugin.id) === entry.plugin.id)
+      root.pluginKey = "veloom:" + entry.plugin.id;
+    else if (entry.server?.source === "user" && visible(entry.server.id) === entry.server.id)
+      root.pluginKey = "mcp:" + entry.server.id;
     const chosen = selected.filter((g) => g.instance === instance);
     let target: Target | undefined;
     try {

@@ -144,12 +144,9 @@ export function PluginsInstalledGroupView({
                 {scopeMeta.invocationCardBadge}
               </span>
             )}
-            {!scopeMeta.isMemoryInternal && scopeMeta.canEnterLoomiScope && (
-              <span
-                className="vl-mp-scope-tag"
-                title="具备只读数据源，可在 Loomi「视野 -> 添加来源」中一键接入"
-              >
-                可入 Loomi 视野
+            {!scopeMeta.isMemoryInternal && scopeMeta.canEnterLoomiScope && !needsConfig && !needsLogin && (
+              <span className="vl-mp-scope-tag" title="在 Loomi 视野中核对只读能力和账号，授权后才能读取。">
+                Loomi 来源候选
               </span>
             )}
             {!entry.enabled && <span className="vl-mp-scope-tag">已停用</span>}

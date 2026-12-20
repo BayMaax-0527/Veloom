@@ -1,3 +1,4 @@
+import { createHash, randomUUID } from "node:crypto";
 import { resolveModelContextWindow } from "../../shared/src/ModelRegistry.js";
 import type {
   ApiProtocol,
@@ -83,6 +84,7 @@ export interface ApiTurnCallbacks {
 }
 
 export interface RunApiTurnOptions {
+  chatSessionKey?: string;
   profile: ApiProviderProfile;
   modelId: string | null;
   thoughtLevel: string | null;
@@ -181,6 +183,24 @@ export function sanitizeApiBaseUrl(raw: string, protocol: ApiProtocol): { url: s
     }
   }
   return { url: clean };
+}
+
+/** OpenCode Go needs the same opaque identifier on every model request in a conversation. */
+export function apiSessionProfile(profile: ApiProviderProfile, session?: string) {
+  const base = URL.parse(profile.baseUrl);
+  const headers = profile.headers ?? {};
+  if (
+    base?.origin !== "https://opencode.ai" ||
+    !base.pathname.startsWith("/inference/go/") ||
+    Object.keys(headers).some((k) => k.toLowerCase() === "x-opencode-session")
+  )
+    return profile;
+  const marker = session
+    ? createHash("sha256")
+        .update(JSON.stringify([profile.id, session]))
+        .digest("hex")
+    : randomUUID();
+  return { ...profile, headers: { ...headers, "x-opencode-session": marker } };
 }
 
 export function buildOpenAiUrl(baseUrl: string, path: string): string {

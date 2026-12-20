@@ -161,7 +161,9 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
     };
 
     const { prompt, checkCalendarAccess } = await buildScheduledPrompt(context, rt);
+    const mcpSignal = rt.extensionConnections.signal;
     const skillContext = await loadSkillContext(rt.configStore, project.path, task.prompt, {
+      providerId: task.providerId,
       allowCommands: task.permissions.commands,
       allowExternalMcp: task.permissions.externalMcp,
       allowLoom: false,
@@ -169,7 +171,7 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
     const toolset = await buildApiWorkspaceToolset({
       loom: rt.loomCore ? scopedTools(rt, project.id, undefined, signal) : undefined,
       mcpFetch: electronFetch,
-      mcpSignal: rt.extensionConnections.signal,
+      mcpSignal,
       projectRoot: project.path,
       projectName: project.name,
       dataDir: rt.dataDir,
@@ -178,10 +180,11 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
       runtimeEnv: rt.cachedPreferences.runtimeEnv,
       draftsDir: rt.draftsDir,
       signal,
-      listMcpServers: () => rt.configStore.listMcpServersWithAuth(),
+      listMcpServers: () => rt.configStore.listMcpServersWithAuth(task.providerId),
       confirmExternal: (request, callSignal) =>
         confirmScheduledExternal(rt, task, request, callSignal ?? signal),
       skills: skillContext.skills,
+      cliPlugins: skillContext.cli,
       onDraft: () => syncNewDraftsFromDisk(rt),
       onWrite: (writtenPath) => {
         markAppWritten(rt, writtenPath);
@@ -286,11 +289,13 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
         scopedTools(rt, project.id, undefined, signal)
       );
     }
-    const servers = await buildMcpServersForSession(rt, project, task, undefined, loomBridge?.endpoint);
+    const servers = await buildMcpServersForSession(rt, project, task, loomBridge?.endpoint);
     const workspaceServer = servers[0];
     if (task.permissions.externalMcp) {
       const connectorSignal = AbortSignal.any([signal, rt.extensionConnections.signal]);
-      const configs = (await rt.configStore.listMcpServersWithAuth()).filter((server) => server.enabled);
+      const configs = (await rt.configStore.listMcpServersWithAuth(task.providerId)).filter(
+        (server) => server.enabled
+      );
       connectorSignal.throwIfAborted();
       if (configs.length) {
         guardedMcp = await openScheduledMcp(
@@ -313,6 +318,7 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
       }
     }
     const skillContext = await loadSkillContext(rt.configStore, project.path, task.prompt, {
+      providerId: task.providerId,
       allowCommands: task.permissions.commands,
       allowExternalMcp: task.permissions.externalMcp,
       allowLoom: false,

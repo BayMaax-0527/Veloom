@@ -1,7 +1,9 @@
+import { installedDefaults } from "./McpPackageDefaults.js";
 import { randomUUID } from "node:crypto";
 import { writeStateJson } from "../../shared/src/StateFiles.js";
 import {
   normalizeOAuthCallbackPort,
+  isPluginCompatibleWithEngine,
   type McpServerConfig,
   type PluginManifest,
 } from "../../shared/src/Types.js";
@@ -291,11 +293,22 @@ export async function renewMcpServerForReadOp(
   );
 }
 
-export async function listMcpServersWithAuthOp(ctx: StoreMcpContext): Promise<McpServerConfig[]> {
+export async function listMcpServersWithAuthOp(
+  ctx: StoreMcpContext,
+  providerId?: string
+): Promise<McpServerConfig[]> {
   if (ctx.refreshMcpGrant) {
     const due = await ctx.serialize(async () => {
       const tokens = await readMcpTokens(ctx.mcpTokensPath);
+      const live = Object.keys(tokens).length
+        ? new Set(
+            (await readRegisteredMcpServersOp(ctx, "public", undefined, providerId))
+              .filter((s) => s.enabled)
+              .map((s) => s.id)
+          )
+        : new Set<string>();
       return Object.entries(tokens).flatMap(([id, entry]) => {
+        if (!live.has(id)) return [];
         if (!entry || typeof entry === "string" || !entry.secret) return [];
         const grant = unsealGrant(ctx.secretCodec, entry);
         return grant?.refreshToken && grant.expiresAt !== undefined && grant.expiresAt <= Date.now() + 30_000
@@ -309,13 +322,14 @@ export async function listMcpServersWithAuthOp(ctx: StoreMcpContext): Promise<Mc
       )
     );
   }
-  return ctx.serialize(() => readRegisteredMcpServersOp(ctx, "connection"));
+  return ctx.serialize(() => readRegisteredMcpServersOp(ctx, "connection", undefined, providerId));
 }
 
 export async function readRegisteredMcpServersOp(
   ctx: StoreMcpContext,
   mode: "public" | "connection" | "marketplace" | "read",
-  select?: McpReadFilter
+  select?: McpReadFilter,
+  providerId?: string
 ): Promise<McpReadServer[]> {
   const includeHeaders = mode !== "public";
   const selected = (id: string, source: McpServerConfig["source"]) =>
@@ -338,6 +352,7 @@ export async function readRegisteredMcpServersOp(
     ) {
       migrateConfig = true;
     }
+    const defaults = cfg.transport !== "http" ? installedDefaults(id, cfg.command, cfg.args) : undefined;
     const reveal = mode === "connection" || selected(id, "user");
     const oauthClientId = cfg.oauthClientId?.trim() || undefined;
     const oauthScopes = cfg.oauthScopes?.trim() || undefined;
@@ -353,7 +368,7 @@ export async function readRegisteredMcpServersOp(
       id,
       name: typeof cfg.name === "string" && cfg.name.trim() ? cfg.name.trim() : id,
       transport: cfg.transport ?? (cfg.url ? "http" : "stdio"),
-      args: cfg.args ?? [],
+      args: defaults?.args ?? cfg.args ?? [],
       headers:
         reveal || mode === "marketplace"
           ? decryptRecord(ctx.secretCodec, cfg.headers)
@@ -363,13 +378,18 @@ export async function readRegisteredMcpServersOp(
       ...(oauthScopes ? { oauthScopes } : {}),
       ...(oauthCallbackPort ? { oauthCallbackPort } : {}),
       ...(hasOAuthClientSecret ? { hasOAuthClientSecret: true } : {}),
-      env: (reveal ? decryptRecord(ctx.secretCodec, cfg.env) : maskRecord(cfg.env)) ?? {},
+      env: {
+        ...Object.fromEntries((defaults?.envKeys ?? []).map((k) => [k, ""])),
+        ...(reveal ? decryptRecord(ctx.secretCodec, cfg.env) : maskRecord(cfg.env)),
+      },
       enabled: cfg.enabled !== false,
       source: "user",
     };
   });
   const registered = new Set(servers.map((server) => server.id));
-  for (const plugin of plugins.filter((plugin) => plugin.enabled)) {
+  for (const plugin of plugins.filter(
+    (plugin) => plugin.enabled && isPluginCompatibleWithEngine(plugin.engineScope, providerId)
+  )) {
     for (const server of plugin.mcpServers ?? [])
       if (server.enabled && !registered.has(server.id)) servers.push(server);
   }

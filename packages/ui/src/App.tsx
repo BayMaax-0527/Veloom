@@ -320,6 +320,7 @@ export function App() {
                 permissions={stream.loomiPermissions}
                 respondPermission={stream.respondPermissionToLoomi}
                 cuaMonitor={app.cuaMonitor}
+                defaultProviderId={prefs.preferences.defaultProviderId}
                 defaultModelId={prefs.preferences.defaultModelId}
                 agent={agent}
                 snapshot={loom.loom2Snapshot}

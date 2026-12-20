@@ -1,3 +1,4 @@
+import { isPreviousInstall, stdioInstallId } from "../../../packages/config-store/src/McpPackageDefaults.js";
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { open, readdir, realpath, stat } from "node:fs/promises";
@@ -12,7 +13,7 @@ import type {
   MarketplaceInstallSpec,
   MarketplacePluginItem,
   McpServerConfig,
-  PluginEngineScope,
+  PluginCapability,
 } from "../../../packages/shared/src/Types.js";
 
 const execFileAsync = promisify(execFile);
@@ -135,6 +136,7 @@ export function marketplaceMcpInstallKey(spec: MarketplaceInstallSpec): string |
 }
 
 export function marketplaceMcpInstallId(spec: McpInstallSpec): string {
+  if (spec.kind === "mcp_stdio" && spec.command.trim()) return stdioInstallId(spec.command, spec.args ?? []);
   const key = marketplaceMcpInstallKey(spec);
   if (!key) throw new Error("MCP 安装配置缺少有效的地址或命令");
   return `mcp-${createHash("sha256").update(key).digest("hex").slice(0, 24)}`;
@@ -144,7 +146,12 @@ export function marketplaceMcpMatches(spec: McpInstallSpec, server: McpServerCon
   if (spec.kind === "mcp_http" && resolvedMcpHttpMode(spec) !== resolvedMcpHttpMode(server)) return false;
   const transport = marketplaceMcpIdentity(spec);
   if (!transport || transport !== marketplaceMcpIdentity(server)) return false;
-  if (/^mcp-[0-9a-f]{24}$/.test(server.id) && server.id !== marketplaceMcpInstallId(spec)) return false;
+  if (
+    /^mcp-[0-9a-f]{24}$/.test(server.id) &&
+    server.id !== marketplaceMcpInstallId(spec) &&
+    !(spec.kind === "mcp_stdio" && isPreviousInstall(server.id, spec))
+  )
+    return false;
   if (spec.kind !== "mcp_http" || !spec.headers) return true;
   const configured = httpHeaderMap(server.headers);
   return Object.entries(spec.headers).every(([name, value]) => configured.get(name.toLowerCase()) === value);
@@ -559,6 +566,24 @@ export async function scanSkillsInsideDir(
   }
 }
 
+// The marketplace and @ fallback must describe the same host plugin, even if the CLI times out.
+export async function inspectAntigravityPlugin(dir: string, listedSkills: string[] = [], listedMcp = false) {
+  const files = new Set(dir ? await readdir(dir).catch(() => []) : []);
+  const manifest = files.has("plugin.json")
+    ? await readJsonSafe<Record<string, unknown>>(join(dir, "plugin.json"), dir)
+    : null;
+  const scanned = files.has("skills") ? await scanSkillsInsideDir(dir) : [];
+  const skills = scanned.length ? scanned : listedSkills.map((name) => ({ name, description: "" }));
+  const capabilities: PluginCapability[] = [];
+  if (skills.length) capabilities.push("skill");
+  if (listedMcp || files.has(".mcp.json") || files.has("mcp.json") || files.has("mcp_config.json"))
+    capabilities.push("mcp");
+  if (files.has("bin") || files.has("binaries.json")) capabilities.push("cli");
+  const capabilityLabels = capabilities.map((c) => (c === "skill" ? "Skill" : c.toUpperCase()));
+  if (files.has("auth") || files.has("auth.json")) capabilityLabels.push("Antigravity 托管授权");
+  return { manifest, skills, capabilities, capabilityLabels };
+}
+
 export function buildExecEnv(extraEnv?: Record<string, string | undefined>): NodeJS.ProcessEnv {
   return {
     ...process.env,
@@ -625,14 +650,7 @@ export async function runExternalPluginCliAction(params: {
   }
 }
 
-export function isPluginCompatibleWithEngine(
-  engineScope: PluginEngineScope | undefined,
-  activeProviderId: string | null | undefined
-): boolean {
-  if (!engineScope || engineScope === "all" || !activeProviderId) return true;
-  if (activeProviderId.startsWith("api:")) return false;
-  return engineScope === activeProviderId;
-}
+export { isPluginCompatibleWithEngine } from "../../../packages/shared/src/PluginMarketplaceTypes.js";
 
 export function normalizeMarketplaceSourceName(url: string, explicitName?: string): string {
   if (explicitName?.trim()) return explicitName.trim();

@@ -54,11 +54,36 @@ async function inspect(runtime: ConnectorHost, id: string) {
   assert.ok(grant, JSON.stringify(inspected));
   return grant;
 }
+test("a workspace CLI with chat instructions alone is not a background source", async (t) => {
+  const workspace: PluginManifest = {
+    id: "tool.workspace",
+    name: "workspace",
+    version: "1",
+    description: "",
+    enabled: true,
+    bundled: true,
+    category: "workspace",
+    path: "/p",
+    skillsCount: 1,
+    mcpServersCount: 0,
+    cli: { command: "tool" },
+  };
+  const runtime = host(isolatedRoot(t), [], [workspace]);
+  assert.deepEqual((await listConnectorReads(runtime)).options, []);
+  workspace.senseSources = [{ senseId: "tasks", label: "Tasks", argsTemplate: ["list"] }];
+  assert.equal((await listConnectorReads(runtime)).options[0].pluginKey, "veloom:tool.workspace");
+});
 test("C stdio grants bind the original tool to one instance, give opaque changes, replay through S0 and never probe other instances", async (t) => {
   const servers = [stdio("first"), stdio("second")];
   servers[1].args = [join(isolatedRoot(t), "must-not-start.mjs")];
   const runtime = host(isolatedRoot(t), servers);
   const first = await inspect(runtime, "first");
+  const catalog = (await listConnectorReads(runtime)).options;
+  assert.deepEqual(
+    catalog.map((o) => o.pluginKey),
+    ["mcp:first", "mcp:second"]
+  );
+  assert.equal("pluginKey" in first, false);
   assert.equal(first.tool, "records.list");
   assert.equal(first.account, "fixture-user");
   assert.equal(connectorReadGrantSchema.safeParse({ ...first, argv: ["anything"] }).success, false);

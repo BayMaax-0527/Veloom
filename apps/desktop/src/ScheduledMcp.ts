@@ -10,12 +10,27 @@ import { ExternalMcpBridge } from "../../../packages/acp-gateway/src/Index.js";
 import type { McpServerConfig } from "../../../packages/shared/src/Types.js";
 import { callExternalTool, type ToolPermission } from "./ExternalToolPermissions.js";
 
-/** ACP engines use stdio. Keep the upstream clients and the per-call approval in the desktop process. */
-export async function openScheduledMcp(
+type Authorization = (request: ToolPermission, signal?: AbortSignal) => Promise<boolean>;
+type InteractiveTurn = { signal: AbortSignal; authorize: Authorization };
+
+export function openScheduledMcp(
   configs: McpServerConfig[],
   relayScript: string,
   signal: AbortSignal,
-  authorize: (request: ToolPermission, signal?: AbortSignal) => Promise<boolean>,
+  authorize: Authorization,
+  mcpFetch?: typeof fetch
+) {
+  return openDesktopMcp(configs, relayScript, signal, { scheduled: true, authorize }, mcpFetch);
+}
+
+/** The ACP host receives only the local stdio endpoint. All upstream requests stay in the desktop. */
+export async function openDesktopMcp(
+  configs: McpServerConfig[],
+  relayScript: string,
+  signal: AbortSignal,
+  policy:
+    | { scheduled: true; authorize: Authorization }
+    | { scheduled: false; currentTurn: () => InteractiveTurn | undefined; startup?: AbortSignal },
   mcpFetch?: typeof fetch
 ) {
   const upstream = new ExternalMcpBridge(mcpFetch);
@@ -48,8 +63,9 @@ export async function openScheduledMcp(
     }
   }
   try {
-    const { tools, warnings } = await upstream.connectServers(configs, 10_000, signal);
-    signal.throwIfAborted();
+    const start = !policy.scheduled && policy.startup ? AbortSignal.any([signal, policy.startup]) : signal;
+    const { tools, warnings } = await upstream.connectServers(configs, 10_000, start);
+    start.throwIfAborted();
     server.setRequestHandler(ListToolsRequestSchema, async () => ({
       tools: tools.map((tool) => ({
         name: tool.name,
@@ -59,12 +75,29 @@ export async function openScheduledMcp(
       })),
     }));
     server.setRequestHandler(CallToolRequestSchema, async (request, extra) => {
+      // Resolve on every request. Loomi reuses a session across distinct foreground turns.
+      const turn = policy.scheduled ? { signal, authorize: policy.authorize } : policy.currentTurn();
+      if (!turn) return { content: [{ type: "text", text: "当前对话未授权此操作" }], isError: true };
+      const callSignal = AbortSignal.any([signal, turn.signal, disconnected.signal, extra.signal]);
       const result = await callExternalTool(upstream, request.params.name, request.params.arguments ?? {}, {
-        scheduled: true,
-        authorize,
-        signal: AbortSignal.any([signal, disconnected.signal, extra.signal]),
+        scheduled: policy.scheduled,
+        authorize: turn.authorize,
+        signal: callSignal,
+      }).catch((error) => {
+        if (!callSignal.aborted) throw error;
+        return { outputText: "外部操作已取消", isError: true, images: [] };
       });
-      return { content: [{ type: "text", text: result.outputText }], isError: result.isError };
+      return {
+        content: [
+          { type: "text", text: result.outputText },
+          ...(result.images ?? []).map((image) => ({
+            type: "image" as const,
+            mimeType: image.mimeType,
+            data: image.dataBase64,
+          })),
+        ],
+        isError: result.isError,
+      };
     });
     // mkdtemp creates a private 0700 directory for this run's single client.
     if (process.platform !== "win32") directory = await mkdtemp(join(tmpdir(), "vl-mcp-"));

@@ -3,7 +3,7 @@ import { homedir } from "node:os";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { dialog, nativeImage, shell } from "electron";
 import { z } from "zod";
-import { testMcpConnection } from "../../../packages/acp-gateway/src/McpBridge.js";
+import { probeLocalMcp, probeInstalledMcp } from "./PluginMcpProbe.js";
 import { testSingleCliProvider } from "../../../packages/acp-gateway/src/Index.js";
 import type {
   CliPluginCreateInput,
@@ -47,11 +47,7 @@ import {
   codexLoginConfirmed,
   registerMarketplaceMcp,
 } from "./MarketplaceActions.js";
-import {
-  findMissingStdioEnvKeys,
-  PluginAuthWindowManager,
-  probeHttpMcpAuthState,
-} from "./PluginAuthWindow.js";
+import { PluginAuthWindowManager, probeHttpMcpAuthState } from "./PluginAuthWindow.js";
 import {
   aggregateMarketplaceCatalog,
   loadMoreOfficialMcpRegistry,
@@ -127,7 +123,7 @@ export function registerPluginsIpc(rt: MainRuntime): void {
       if (!target) {
         return { ok: false, latencyMs: 0, tools: [], error: "未找到该 MCP 服务配置" };
       }
-      return testMcpConnection(target, electronFetch);
+      return probeInstalledMcp(target, electronFetch);
     },
     { argsSchema: idArg }
   );
@@ -328,7 +324,7 @@ export function registerPluginsIpc(rt: MainRuntime): void {
             detail: "请在服务 URL 的 key 参数填写腾讯位置服务 WebService Key",
           };
         }
-        const tested = await testMcpConnection(target, electronFetch);
+        const tested = await probeInstalledMcp(target, electronFetch);
         return probeHttpMcpAuthState({
           pluginKey: input.pluginKey,
           target,
@@ -337,29 +333,7 @@ export function registerPluginsIpc(rt: MainRuntime): void {
           authOptional: input.authOptional,
         });
       }
-      const missingEnvKeys = findMissingStdioEnvKeys(target.env);
-      if (missingEnvKeys.length > 0) {
-        return {
-          pluginKey: input.pluginKey,
-          state: "needs_config",
-          missingConfigKeys: missingEnvKeys,
-          detail: `请先在「配置」中填写必填环境变量：${missingEnvKeys.join("、")}`,
-        };
-      }
-      const tested = await testMcpConnection(target, electronFetch);
-      if (tested.ok) {
-        return {
-          pluginKey: input.pluginKey,
-          state: "ready",
-          detail: `本机 MCP 已就绪，可用工具 ${tested.tools.length} 项`,
-        };
-      }
-      const runtimeHint = formatRuntimePrerequisiteGuidance(target.command, tested.error);
-      return {
-        pluginKey: input.pluginKey,
-        state: "needs_config",
-        detail: runtimeHint ?? tested.error ?? "本机 MCP 启动失败，请检查命令或环境变量",
-      };
+      return probeLocalMcp(input.pluginKey, target, electronFetch);
     }
 
     if (input.targetKind === "codex_plugin" || input.targetKind === "agy_plugin") {

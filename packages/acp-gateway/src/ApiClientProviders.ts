@@ -140,6 +140,12 @@ async function requestOpenAi(options: ProviderRequest): Promise<ApiCompletion> {
       },
     });
   let res = await sendRequest();
+  if (res.status === 402)
+    throw new Error(
+      profile.name +
+        " 需要可用的计费额度（402），请核对所选服务地址、套餐或余额。" +
+        (await readErrorBody(res))
+    );
   if (options.features.streamUsage && (res.status === 400 || res.status === 422)) {
     const detail = await readErrorBody(res);
     if (!/\b(stream_options|include_usage)\b/i.test(detail)) {

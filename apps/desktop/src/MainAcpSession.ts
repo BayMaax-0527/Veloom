@@ -31,6 +31,7 @@ import {
 } from "./CliToolMediaStore.js";
 import { computeRuntimeProviderFingerprint } from "./AcpProviderLaunchSync.js";
 import { invalidateProviderMentionCache } from "./ProviderMentionContext.js";
+import { attachInteractiveMcp } from "./InteractiveMcp.js";
 import { requestDirectPermission } from "./DirectPermission.js";
 export { requestDirectPermission };
 import {
@@ -111,7 +112,11 @@ export async function ensureLiveSession(
   const scope = rt.providerConfigCache.scope(sess.providerId, project.path);
 
   await resolveProjectPath(project.path, project.path);
-  const configuredServers = await rt.configStore.listMcpServersWithAuth();
+  const extensionSignal = rt.extensionConnections.signal;
+  const configuredServers = (await rt.configStore.listMcpServersWithAuth(sess.providerId)).filter(
+    (s) => s.enabled
+  );
+  extensionSignal.throwIfAborted();
   const mcpHeaderKey = nativeMcpHeaderKey(configuredServers);
   const currentLaunchFingerprint = await computeRuntimeProviderFingerprint(rt, sess.providerId);
   if (revision !== rt.liveSessionRevision || sessionRev !== (rt.sessionRevisions.get(sessionId) ?? 0)) {
@@ -485,7 +490,7 @@ export async function ensureLiveSession(
       } catch {
         return { outcome: { outcome: "cancelled" } };
       }
-      if (params._meta?.is_mcp_tool_approval === true) {
+      if (params._meta?.is_mcp_tool_approval === true || sess.providerId !== "codex") {
         const delegated = officeGuard.permission(params);
         if (delegated?.outcome.outcome === "selected") return delegated;
       }
@@ -742,7 +747,6 @@ export async function ensureLiveSession(
       sessionId,
       modelId: sess.modelId,
       agentCapabilities: initialized.agentCapabilities,
-      officialToolKeys: preparedLaunch.officialToolKeys,
       extraMcpServers: preparedLaunch.extraMcpServers,
       env: preparedLaunch.env,
     });
@@ -786,20 +790,21 @@ export async function ensureLiveSession(
         );
       }
     );
-    entry.closeOfficeApproval = approval.close;
-    const mcpServers = await buildMcpServersForSession(
+    entry.closeSessionBridges = approval.close;
+    const mcpServers = await buildMcpServersForSession(rt, project, undefined, approval.endpoint, {
+      authorizationFile: entry.authorizationFile,
+      extraMcpServers: extraMcpWithCua,
+    });
+    const relay = await attachInteractiveMcp(
       rt,
-      project,
-      undefined,
+      sessionId,
+      entry,
       configuredServers,
-      approval.endpoint,
-      {
-        authorizationFile: entry.authorizationFile,
-        officialToolKeys: preparedLaunch.officialToolKeys,
-        extraMcpServers: extraMcpWithCua,
-      }
+      extensionSignal,
+      turnSignal
     );
-    const installedSkills = await rt.configStore.listSkills(project.path);
+    if (relay?.toolNames.length) mcpServers.push(relay.definition);
+    const installedSkills = await rt.configStore.listSkills(project.path, sess.providerId);
     const additionalDirectories = [...new Set(installedSkills.map((skill) => dirname(skill.path)))];
     const capabilities = initialized.agentCapabilities?.mcpCapabilities;
     const unsupported: string[] = [];
@@ -838,6 +843,7 @@ export async function ensureLiveSession(
       });
     }
     officeGuard.bind(created.sessionId, "veloom-workspace", OFFICE_TOOL_NAMES);
+    if (relay) officeGuard.bind(created.sessionId, relay.definition.name, relay.toolNames);
     entry.configState = extractProviderConfigState(sess.providerId, created.configOptions, created.modes, {
       ...entry.configState,
       commands: entry.configState.commands ?? scope.state?.commands,
@@ -907,7 +913,7 @@ export async function ensureLiveSession(
     return entry;
   } catch (error) {
     turnSignal?.removeEventListener("abort", onStartupAbort);
-    await Promise.all([client.close(), entry.closeOfficeApproval?.()]);
+    await Promise.all([client.close(), entry.closeSessionBridges?.()]);
     throw error;
   }
 }

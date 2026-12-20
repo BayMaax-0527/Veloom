@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
-import { isAbsolute, join } from "node:path";
+import { dirname, isAbsolute, join } from "node:path";
 import { promisify } from "node:util";
 import type { MarketplaceInstallSpec, PluginManifest } from "../../../packages/shared/src/Types.js";
 import { CURATED_OPEN_MCP_CATALOG } from "./PluginMarketplaceCuratedData.js";
@@ -25,6 +25,25 @@ export function managedConnectorSearchDirs(dataDir: string): string[] {
     ...npmConnectors.map((spec) => packagePrefix(dataDir, spec.templateName)),
     join(dataDir, "plugin-cli-runtime"),
   ];
+}
+
+/** Use the same executable selection in ACP and API. Only published connectors add a PATH entry. */
+export function managedCliBinDirs(dataDir: string, plugins: readonly PluginManifest[]): string[] {
+  const dirs = new Set<string>();
+  for (const spec of npmConnectors) {
+    if (!plugins.some((p) => p.enabled && p.id === spec.pluginId && p.cli?.command === spec.command))
+      continue;
+    const path = managedBinary(dataDir, spec);
+    if (path) dirs.add(dirname(path));
+  }
+  return [...dirs];
+}
+
+function managedBinary(dataDir: string, spec: (typeof npmConnectors)[number]) {
+  const binary = process.platform === "win32" ? spec.command + ".cmd" : spec.command;
+  return [packagePrefix(dataDir, spec.templateName), join(dataDir, "plugin-cli-runtime")]
+    .map((root) => join(root, "node_modules", ".bin", binary))
+    .find((file) => existsSync(file));
 }
 
 export function installManagedConnectorCli(
@@ -54,12 +73,10 @@ export function withTerminalLoginCommand(plugin: PluginManifest, dataDir: string
   const cli = plugin.cli;
   const spec = npmConnectors.find((item) => item.pluginId === plugin.id);
   if (!cli?.loginCommand || !spec) return plugin;
-  const binary = process.platform === "win32" ? spec.command + ".cmd" : spec.command;
-  const paths = [packagePrefix(dataDir, spec.templateName), join(dataDir, "plugin-cli-runtime")];
   const executable = isAbsolute(cli.command)
     ? cli.command
     : cli.command === spec.command
-      ? paths.map((root) => join(root, "node_modules", ".bin", binary)).find((file) => existsSync(file))
+      ? managedBinary(dataDir, spec)
       : undefined;
   if (!executable) return plugin;
   const quoted =

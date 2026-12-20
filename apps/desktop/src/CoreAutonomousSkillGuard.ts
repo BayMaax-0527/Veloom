@@ -448,8 +448,10 @@ export async function loadSkillGuidesForCli(
       ?.map((p) => p.path)
       .filter(Boolean) ?? [];
   const skillLists = await Promise.all([
-    host.configStore.listSkills().catch(() => [] as SkillInfo[]),
-    ...projectPaths.slice(0, 8).map((p) => host.configStore.listSkills!(p).catch(() => [] as SkillInfo[])),
+    host.configStore.listSkills(undefined, "veloom").catch(() => [] as SkillInfo[]),
+    ...projectPaths
+      .slice(0, 8)
+      .map((p) => host.configStore.listSkills!(p, "veloom").catch(() => [] as SkillInfo[])),
   ]);
   const deduped = new Map<string, SkillInfo>();
   for (const list of skillLists) {

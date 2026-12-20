@@ -10,9 +10,7 @@ import {
   isApiProviderId,
 } from "../../../packages/acp-gateway/src/Index.js";
 import { projectCanvasFile } from "../../../packages/shared/src/CanvasState.js";
-import { resolvedMcpHttpMode } from "../../../packages/shared/src/PluginMarketplaceTypes.js";
 import type {
-  McpServerConfig,
   ProviderConfigState,
   ProviderId,
   ScheduledTaskRecord,
@@ -31,10 +29,8 @@ export async function buildMcpServersForSession(
   rt: MainRuntime,
   project: { id?: string; name: string; path: string },
   task?: ScheduledTaskRecord,
-  configuredServers?: McpServerConfig[],
   officeApprovalEndpoint?: string,
   vendorLaunch?: {
-    officialToolKeys?: ReadonlySet<string>;
     extraMcpServers?: acp.McpServer[];
     authorizationFile?: string;
   }
@@ -88,43 +84,14 @@ export async function buildMcpServersForSession(
           },
         ]
       : [];
-  // Scheduled sessions receive the desktop-mediated connector separately.
-  if (task) return baseServers;
-  const genericServers: Array<{ id?: string; server: acp.McpServer }> = [];
-  for (const srv of configuredServers ?? (await rt.configStore.listMcpServersWithAuth())) {
-    if (!srv.enabled || srv.name.trim().toLowerCase() === "veloom-workspace") continue;
-    const name = srv.source === "plugin" ? srv.name.replace(/[^a-zA-Z0-9_-]+/g, "-") : srv.name;
-    if (srv.transport === "stdio" && srv.command) {
-      genericServers.push({
-        id: srv.id,
-        server: {
-          name,
-          command: srv.command,
-          args: srv.args ?? [],
-          env: Object.entries(srv.env ?? {}).map(([envName, value]) => ({ name: envName, value })),
-        },
+  // User-configured servers are connected only through the desktop permission relay.
+  return task
+    ? baseServers
+    : mergeInteractiveMcpServersWithOfficialPrecedence({
+        baseServers,
+        extraVendorServers: vendorLaunch?.extraMcpServers,
+        genericServers: [],
       });
-    } else if (srv.transport === "http" && srv.url) {
-      genericServers.push({
-        id: srv.id,
-        server: {
-          type: resolvedMcpHttpMode(srv) === "sse" ? "sse" : "http",
-          name,
-          url: srv.url,
-          headers: Object.entries(srv.headers ?? {}).map(([headerName, value]) => ({
-            name: headerName,
-            value,
-          })),
-        },
-      });
-    }
-  }
-  return mergeInteractiveMcpServersWithOfficialPrecedence({
-    baseServers,
-    extraVendorServers: vendorLaunch?.extraMcpServers,
-    genericServers,
-    officialToolKeys: vendorLaunch?.officialToolKeys,
-  });
 }
 
 export async function probeProviderConfig(

@@ -6,10 +6,11 @@ import {
   expandSearchBinDirs,
   getProxyTargetUrlForProvider,
 } from "../../../packages/acp-gateway/src/Index.js";
-import type { ProviderInfo } from "../../../packages/shared/src/Types.js";
+import { isPluginCompatibleWithEngine, type ProviderInfo } from "../../../packages/shared/src/Types.js";
 import type { MainRuntime } from "./MainRuntime.js";
 import { sendEvent } from "./MainRuntimeWorkspace.js";
 import { systemCliProxy } from "./MarketplaceActions.js";
+import { managedConnectorSearchDirs, managedCliBinDirs } from "./ManagedConnectorCli.js";
 import { platformAdapter } from "./PlatformAdapter.js";
 import { validateElectronFetchUrl } from "./SecurityRules.js";
 
@@ -101,9 +102,10 @@ export function buildCliSpawnEnv(
 
 export async function engineSpawnEnv(rt: MainRuntime, provider: Pick<ProviderInfo, "id" | "cliPath">) {
   const runtimeEnv = rt.cachedPreferences?.runtimeEnv;
+  const managed = new Set(managedConnectorSearchDirs(rt.dataDir));
   const searchDirs = [
     ...(runtimeEnv?.extraPathDirs ?? []),
-    ...(rt.cliAgentInstaller?.getSearchDirs?.() ?? []),
+    ...(rt.cliAgentInstaller?.getSearchDirs?.() ?? []).filter((dir) => !managed.has(dir)),
   ];
   const customVars = runtimeEnv?.customVars ?? {};
   const customPath = customVars.PATH || customVars.Path;
@@ -111,6 +113,12 @@ export async function engineSpawnEnv(rt: MainRuntime, provider: Pick<ProviderInf
     ...customVars,
     ...buildCliSpawnEnv(provider.cliPath, searchDirs, customPath),
   };
+  const plugins = await rt.configStore.listPlugins();
+  const managedDirs = managedCliBinDirs(
+    rt.dataDir,
+    plugins.filter((p) => isPluginCompatibleWithEngine(p.engineScope, provider.id))
+  );
+  if (managedDirs.length) env.PATH = [...managedDirs, env.PATH].join(platformAdapter.pathDelimiter);
   const destination =
     providerProxyTargets[provider.id] ?? getProxyTargetUrlForProvider(provider.id) ?? undefined;
   const proxyKeys = ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"];
@@ -146,5 +154,5 @@ export async function closeLiveSession(rt: MainRuntime, sessionId: string): Prom
   rt.deferredSessionReloads.delete(sessionId);
   if (!existing) return;
   rt.liveSessions.delete(sessionId);
-  await Promise.all([existing.client.close(), existing.closeOfficeApproval?.()]);
+  await Promise.all([existing.client.close(), existing.closeSessionBridges?.()]);
 }

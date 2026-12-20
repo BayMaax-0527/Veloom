@@ -1,3 +1,7 @@
+import {
+  isPluginCompatibleWithEngine,
+  isPluginEngineScope,
+} from "../../shared/src/PluginMarketplaceTypes.js";
 import { sharedLogger } from "../../shared/src/StructuredLogger.js";
 import { createHash } from "node:crypto";
 import type { Dirent } from "node:fs";
@@ -286,7 +290,8 @@ export async function listPluginsOp(
   const loadOne = async (filePath: string, bundled: boolean): Promise<PluginManifest | null> => {
     try {
       const raw = JSON.parse(await readFile(filePath, "utf8")) as RawPluginJson;
-      if (!raw.id || !raw.name) return null;
+      if (!raw.id || !raw.name || (raw.engineScope !== undefined && !isPluginEngineScope(raw.engineScope)))
+        return null;
       // Context Loom has been promoted to a first-class core framework capability and is never listed as a plugin.
       if (raw.id === "veloom.context-loom") return null;
       const tpl = !bundled ? templateById.get(raw.id) : undefined;
@@ -399,6 +404,7 @@ export async function listPluginsOp(
           (!raw.cli.authProbe || !raw.senseSources?.length)
       );
       const baseManifest: PluginManifest = {
+        engineScope: raw.engineScope ?? tpl?.engineScope,
         id: raw.id,
         name: raw.name,
         version: templateBackfilled ? tpl!.version! : (raw.version ?? "0.1.0"),
@@ -453,7 +459,9 @@ export async function listPluginsOp(
         cli: cliConfig,
         dispatchActions,
         senseSources,
-        skills: scannedSkills,
+        skills: scannedSkills.map((skill) =>
+          baseManifest.engineScope ? { ...skill, engineScope: baseManifest.engineScope } : skill
+        ),
         mcpServers: includeMcpSecrets
           ? parsedMcp
           : parsedMcp.map((server) => ({
@@ -496,7 +504,11 @@ export function togglePluginOp(
   });
 }
 
-export async function listSkillsOp(ctx: StorePluginContext, projectPath?: string): Promise<SkillInfo[]> {
+export async function listSkillsOp(
+  ctx: StorePluginContext,
+  projectPath?: string,
+  providerId?: string
+): Promise<SkillInfo[]> {
   const home = homedir();
   const dirs: Array<{ dir: string; scope: SkillInfo["scope"] }> = [];
   if (projectPath) {
@@ -515,12 +527,16 @@ export async function listSkillsOp(ctx: StorePluginContext, projectPath?: string
   );
   const plugins = await ctx.listPlugins();
   const lists = await Promise.all(dirs.map(({ dir, scope }) => scanSkillsDir(dir, scope)));
-  lists.push(...plugins.filter((plugin) => plugin.enabled).map((plugin) => plugin.skills ?? []));
+  lists.push(
+    ...plugins
+      .filter((plugin) => plugin.enabled && isPluginCompatibleWithEngine(plugin.engineScope, providerId))
+      .map((plugin) => plugin.skills ?? [])
+  );
   const seen = new Set<string>();
   const merged: SkillInfo[] = [];
   for (const list of lists) {
     for (const skill of list) {
-      const key = `${skill.scope}:${skill.name}`;
+      const key = [skill.scope, skill.name, skill.engineScope ?? "all"].join(":");
       if (!seen.has(key)) {
         seen.add(key);
         merged.push(skill);
@@ -551,6 +567,8 @@ async function installImportedPlugin(
     if (manifest?.id !== id || typeof manifest.name !== "string" || !manifest.name) {
       throw new Error("插件清单在导入过程中发生变化，请重试");
     }
+    if (manifest.engineScope !== undefined && !isPluginEngineScope(manifest.engineScope))
+      throw new Error("插件声明的适用引擎无效，请检查 engineScope");
     const servers = parsePluginMcpServers({ id, path: join(targetDir, "plugin.json") }, manifest);
     if (servers.length) {
       const { mcpServers } = await readMcpFile(ctx.mcpFilePath);

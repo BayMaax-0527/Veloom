@@ -1,5 +1,6 @@
 import { buildDiscoveryUrls, extractWWWAuthenticateParams } from "@modelcontextprotocol/sdk/client/auth.js";
 import { checkResourceAllowed } from "@modelcontextprotocol/sdk/shared/auth-utils.js";
+import { mcpProbeSummary } from "@veloom/shared/Types.js";
 import type { McpOAuthGrant } from "../../../packages/config-store/src/Store.js";
 import type {
   McpServerConfig,
@@ -487,12 +488,14 @@ export async function probeHttpMcpAuthState(params: {
         ([k, v]) => k.toLowerCase() === "authorization" && Boolean(v.trim())
       )
   );
+  if ((tested.ok || tested.connected) && !tested.tools.length)
+    return { pluginKey, state: "needs_config", detail: mcpProbeSummary(tested) };
   if (tested.ok) {
     if (hasCredentials) {
       return {
         pluginKey,
         state: "ready",
-        detail: `已连接并已授权，可用工具 ${tested.tools.length} 项（${tested.latencyMs}ms）`,
+        detail: "已携带凭据，" + mcpProbeSummary(tested),
       };
     }
     const disc = await discoverRemoteMcpOAuth(url, fetchImpl, undefined, target.headers, {
@@ -503,14 +506,14 @@ export async function probeHttpMcpAuthState(params: {
       return {
         pluginKey,
         state: "ready",
-        detail: `已连接，可用工具 ${tested.tools.length} 项（${tested.latencyMs}ms）`,
+        detail: mcpProbeSummary(tested),
       };
     }
     if (authOptional) {
       return {
         pluginKey,
         state: "ready",
-        detail: `已连接，可用工具 ${tested.tools.length} 项（支持登录账号提升额度）`,
+        detail: mcpProbeSummary(tested) + "（支持登录账号提升额度）",
         authUrl: disc.oauth?.authorizationEndpoint ?? disc.staticOAuth?.authorizationEndpoint,
         canOpenLoginWindow: Boolean(disc.oauth),
         oauthScopesSupported: disc.oauth?.scopesSupported ?? disc.staticOAuth?.scopesSupported,

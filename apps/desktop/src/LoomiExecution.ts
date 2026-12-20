@@ -241,6 +241,7 @@ export async function executeLoomi(
       run.update("正在连接模型");
       const unbindDirectPool = run.bindSession(loomSessionKey);
       const { toolset, systemParts } = await openDirectWorkspace({
+        providerId: model.providerId,
         ...common,
         approvalCacheKey: loomSessionKey,
         modelId,
@@ -252,6 +253,7 @@ export async function executeLoomi(
       try {
         if (toolset.mcpWarnings.length) notices.push("部分外部工具未连接");
         const result = await executeDirect(rt, model, profile, {
+          chatSessionKey: loomSessionKey,
           systemPrompt: [...systemParts, instructions].join("\n\n"),
           messages: [apiPrompt(blocks)],
           tools: [...toolset.tools, presentTool],

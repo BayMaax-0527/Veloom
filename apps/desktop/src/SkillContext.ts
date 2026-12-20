@@ -1,5 +1,9 @@
 import type { ConfigStore } from "../../../packages/config-store/src/Store.js";
-import type { SkillInfo } from "../../../packages/shared/src/Types.js";
+import {
+  isPluginCompatibleWithEngine,
+  type PluginManifest,
+  type SkillInfo,
+} from "../../../packages/shared/src/Types.js";
 import { readEditableText } from "../../../packages/shared/src/ProjectFiles.js";
 
 export async function readSkillInstructions(skills: SkillInfo[], name: string): Promise<string> {
@@ -12,9 +16,18 @@ export async function loadSkillContext(
   store: Pick<ConfigStore, "listSkills" | "listPlugins">,
   projectRoot: string,
   text: string,
-  options: { allowCommands: boolean; allowExternalMcp?: boolean; allowLoom?: boolean; native?: boolean }
-): Promise<{ skills: SkillInfo[]; prompt: string | null }> {
-  const [available, plugins] = await Promise.all([store.listSkills(projectRoot), store.listPlugins()]);
+  options: {
+    providerId?: string;
+    allowCommands: boolean;
+    allowExternalMcp?: boolean;
+    allowLoom?: boolean;
+    native?: boolean;
+  }
+): Promise<{ skills: SkillInfo[]; cli: PluginManifest[]; prompt: string | null }> {
+  const [available, plugins] = await Promise.all([
+    store.listSkills(projectRoot, options.providerId),
+    store.listPlugins(),
+  ]);
   const scopeOrder = { project: 0, plugin: 1, global: 2 };
   const unavailable = new Set<string>();
   for (const plugin of plugins) {
@@ -24,7 +37,8 @@ export async function loadSkillContext(
       (!needsCli && !needsMcp) ||
       (needsCli && options.allowCommands) ||
       (needsMcp && options.allowExternalMcp !== false);
-    if (!plugin.enabled || !usable) for (const skill of plugin.skills ?? []) unavailable.add(skill.path);
+    if (!plugin.enabled || !isPluginCompatibleWithEngine(plugin.engineScope, options.providerId) || !usable)
+      for (const skill of plugin.skills ?? []) unavailable.add(skill.path);
   }
   const seen = new Set<string>();
   const skills = [...available]
@@ -35,8 +49,15 @@ export async function loadSkillContext(
       seen.add(name);
       return true;
     });
-  const cli = options.allowCommands ? plugins.filter((plugin) => plugin.enabled && plugin.cli?.command) : [];
-  if (!skills.length && !cli.length) return { skills, prompt: null };
+  const cli = options.allowCommands
+    ? plugins.filter(
+        (plugin) =>
+          plugin.enabled &&
+          isPluginCompatibleWithEngine(plugin.engineScope, options.providerId) &&
+          plugin.cli?.command
+      )
+    : [];
+  if (!skills.length && !cli.length) return { skills, cli, prompt: null };
   const lines = ["<veloom_active_skills>"];
   for (const plugin of cli)
     lines.push(`CLI · ${plugin.name} (${plugin.cli!.command}) · ${plugin.description}`);
@@ -55,5 +76,5 @@ export async function loadSkillContext(
       lines.push(`当前选用技能「${selected.name}」`, await readSkillInstructions(skills, selected.name));
   }
   lines.push("</veloom_active_skills>");
-  return { skills, prompt: lines.join("\n") };
+  return { skills, cli, prompt: lines.join("\n") };
 }

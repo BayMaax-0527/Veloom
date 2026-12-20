@@ -107,7 +107,8 @@ export interface LiveSessionEntry {
   customInstructionsInjected: boolean;
   approvedPermissionKeys: Set<string>;
   nativeCommands: Set<string>;
-  closeOfficeApproval?: () => Promise<void>;
+  connectorTurn?: AbortController;
+  closeSessionBridges?: () => Promise<void>;
   currentBlocks: TimelineBlock[];
   turnWrittenFiles: Set<string>;
   mediaWorkQueue: Promise<void>;

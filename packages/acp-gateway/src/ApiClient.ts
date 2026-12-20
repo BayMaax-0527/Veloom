@@ -7,6 +7,7 @@ import type {
   ProviderInfo,
 } from "../../shared/src/Types.js";
 import {
+  apiSessionProfile,
   buildAnthropicUrl,
   buildGeminiUrl,
   buildOpenAiUrl,
@@ -256,5 +257,5 @@ export async function runApiTurn(options: RunApiTurnOptions): Promise<{ stopReas
       `模型服务「${options.profile.name}」凭据不可用，请在「设置 → 模型与用量 → 直连 API」补齐密钥和请求头。`
     );
   }
-  return runModelLoop(options);
+  return runModelLoop({ ...options, profile: apiSessionProfile(options.profile, options.chatSessionKey) });
 }

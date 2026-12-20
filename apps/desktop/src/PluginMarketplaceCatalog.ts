@@ -1,3 +1,4 @@
+import { registryDefaults } from "../../../packages/config-store/src/McpPackageDefaults.js";
 import type {
   MarketplacePluginItem,
   McpServerConfig,
@@ -431,6 +432,8 @@ export function decorateInstalledStatus(
   }
 
   return items.map((item) => {
+    if (item.sourceKind === "mcp_registry" && item.installSpec.kind === "mcp_stdio")
+      item = { ...item, installSpec: registryDefaults(item.installSpec) };
     const spec = item.installSpec;
     if (spec.kind === "mcp_http" || spec.kind === "mcp_stdio") {
       const matches = servers

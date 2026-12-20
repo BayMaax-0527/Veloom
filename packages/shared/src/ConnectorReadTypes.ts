@@ -23,6 +23,8 @@ export const connectorReadGrantSchema = z
 
 export type ConnectorReadGrant = z.infer<typeof connectorReadGrantSchema>;
 export interface ConnectorReadOption {
+  /** Navigation only. Permissions bind to the instance, never the plugin card or label. */
+  pluginKey?: string;
   instance: string;
   kind: "cli" | "mcp";
   label: string;

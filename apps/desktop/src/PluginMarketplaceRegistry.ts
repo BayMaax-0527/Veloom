@@ -1,3 +1,4 @@
+import { registryDefaults } from "../../../packages/config-store/src/McpPackageDefaults.js";
 import { join, resolve } from "node:path";
 import type {
   MarketplaceInstallSpec,
@@ -145,7 +146,13 @@ function registryInstallSpec(srv: RegistryRow, serverName: string): MarketplaceI
       continue;
     }
     const envKeys = env.filter((e) => e.isRequired === true).map((e) => cleanText(e.name));
-    return { kind: "mcp_stdio", command, args, serverName, ...(envKeys.length ? { envKeys } : {}) };
+    return registryDefaults({
+      kind: "mcp_stdio",
+      command,
+      args,
+      serverName,
+      ...(envKeys.length ? { envKeys } : {}),
+    });
   }
   return { kind: "manual", reason };
 }

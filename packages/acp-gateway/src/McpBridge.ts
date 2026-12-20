@@ -10,7 +10,7 @@ import {
   StreamableHTTPError,
 } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import type { McpServerConfig, McpTestResult } from "../../shared/src/Types.js";
-import { resolvedMcpHttpMode } from "../../shared/src/PluginMarketplaceTypes.js";
+import { distinguishMcpInstances, resolvedMcpHttpMode } from "../../shared/src/PluginMarketplaceTypes.js";
 import type { ApiToolDefinition, ApiToolExecResult } from "./ApiClient.js";
 
 export function mcpConnectionError(error: unknown) {
@@ -56,6 +56,29 @@ function collectExtraUnixBinDirs(): string[] {
   return dirs;
 }
 
+// Classify a bounded stderr tail. Never forward raw process output, arguments or environment.
+const diagnostics = new WeakMap<StdioClientTransport, () => string>();
+function startupError(transport: ReturnType<typeof createMcpClientTransport>, error: unknown) {
+  if (!(transport instanceof StdioClientTransport)) return mcpConnectionError(error);
+  const tail = diagnostics.get(transport)?.().toLowerCase() ?? "";
+  const code = (error as NodeJS.ErrnoException)?.code;
+  if (code === "ENOENT" || tail.includes("command not found")) return "找不到启动命令，请检查安装和命令路径";
+  if (code === "EACCES" || tail.includes("permission denied")) return "没有运行此命令的权限";
+  if (tail.includes("database connection configuration is required")) return "请配置数据库连接字符串 DSN";
+  if (
+    tail.includes("importerror") ||
+    tail.includes("modulenotfounderror") ||
+    tail.includes("cannot find module")
+  )
+    return "依赖缺失或版本不兼容，请检查软件包和运行环境";
+  if (tail.includes("usage:") || tail.includes("unknown option")) return "启动参数无效，请检查命令和传输方式";
+  if (tail.includes("eaddrinuse")) return "服务端口已被占用";
+  if (tail.includes("is required") || tail.includes("missing required"))
+    return "缺少必需的启动参数或环境变量";
+  if (error instanceof Error && error.name === "TimeoutError") return "MCP 启动超时";
+  return "本机 MCP 未完成连接，请检查启动命令、依赖和环境变量";
+}
+
 export function createMcpClientTransport(
   server: McpServerConfig,
   fetchImpl?: typeof fetch,
@@ -84,12 +107,18 @@ export function createMcpClientTransport(
       ...new Set([...(env.PATH ?? "").split(delimiter).filter(Boolean), ...collectExtraUnixBinDirs()]),
     ].join(delimiter);
   }
-  return new StdioClientTransport({
+  const transport = new StdioClientTransport({
     command: server.command.trim(),
     args: server.args ?? [],
     env: { ...env, ...server.env },
-    stderr: "ignore",
+    stderr: "pipe",
   });
+  let tail = "";
+  transport.stderr?.on("data", (data: Buffer) => {
+    tail = (tail + data.toString("utf8")).slice(-4096);
+  });
+  diagnostics.set(transport, () => tail);
+  return transport;
 }
 
 function shouldFallbackToSse(server: McpServerConfig, err: unknown): boolean {
@@ -114,6 +143,7 @@ async function connectMcpWithFallback(
   } catch (err) {
     await primary.close().catch(() => {});
     if (!shouldFallbackToSse(server, err) || options.signal.aborted) {
+      if (primary instanceof StdioClientTransport) throw new Error(startupError(primary, err));
       throw err;
     }
     const sse = createMcpClientTransport(server, fetchImpl, "sse");
@@ -187,9 +217,29 @@ async function connectMcpWithSignal(
   }
 }
 
+const lastCalls = new Map<string, number>();
+const noTools = "服务已连接，但没有返回任何工具。请检查授权、启动模式或配置。";
+function connectionKey(server: McpServerConfig) {
+  return createHash("sha256")
+    .update(
+      JSON.stringify([
+        server.id,
+        server.transport,
+        server.command,
+        server.args,
+        server.env,
+        server.url,
+        server.httpMode,
+        server.headers,
+      ])
+    )
+    .digest("hex");
+}
+
 export async function testMcpConnection(
   srv: McpServerConfig,
-  fetchImpl?: typeof fetch
+  fetchImpl?: typeof fetch,
+  checkHealth?: (client: McpClient, signal: AbortSignal) => Promise<boolean>
 ): Promise<McpTestResult> {
   const started = Date.now();
   const client = new McpClient({ name: "veloom-mcp-tester", version: "0.1.0" });
@@ -198,8 +248,16 @@ export async function testMcpConnection(
     const options = { timeout: 25_000, signal: AbortSignal.timeout(25_000) };
     transport = await connectMcpWithFallback(client, srv, options, fetchImpl);
     const tools = await listMcpTools(client, options);
+    if (!tools.length)
+      return { ok: false, connected: true, latencyMs: Date.now() - started, tools: [], error: noTools };
+    const healthy = checkHealth ? await checkHealth(client, options.signal).catch(() => false) : undefined;
     return {
-      ok: true,
+      connected: true,
+      lastSuccessfulCallAt: lastCalls.get(connectionKey(srv)),
+      ok: healthy !== false,
+      ...(healthy === false
+        ? { error: "已发现工具，但后端引擎未就绪。请检查引擎下载、网络或本地服务配置。" }
+        : {}),
       latencyMs: Date.now() - started,
       tools: tools.map((t) => ({
         name: t.name,
@@ -211,7 +269,7 @@ export async function testMcpConnection(
       ok: false,
       latencyMs: Date.now() - started,
       tools: [],
-      error: mcpConnectionError(err),
+      error: transport ? startupError(transport, err) : mcpConnectionError(err),
     };
   } finally {
     try {
@@ -234,6 +292,7 @@ interface ConnectedMcpServer {
 }
 
 interface RoutedMcpTool {
+  connectionKey: string;
   exposedName: string;
   serverId: string;
   serverName: string;
@@ -421,7 +480,7 @@ export class ExternalMcpBridge {
     if (this.disposed || signal?.aborted) {
       return { tools: [], warnings: [] };
     }
-    const enabled = servers.filter((s) => s.enabled !== false);
+    const enabled = distinguishMcpInstances(servers.filter((s) => s.enabled !== false));
     const tools: ApiToolDefinition[] = [];
     const warnings: string[] = [];
     const usedNames = new Set<string>();
@@ -467,7 +526,7 @@ export class ExternalMcpBridge {
           }
           return {
             srv,
-            error: mcpConnectionError(err),
+            error: transport ? startupError(transport, err) : mcpConnectionError(err),
           };
         }
       })
@@ -489,6 +548,8 @@ export class ExternalMcpBridge {
         continue;
       }
       if (!item.client || !item.transport) continue;
+      if (!item.tools?.length) warnings.push("MCP「" + item.srv.name + "」" + noTools);
+      const key = connectionKey(item.srv);
       this.connections.push({
         server: item.srv,
         client: item.client,
@@ -504,6 +565,7 @@ export class ExternalMcpBridge {
 
         this.routes.set(exposedName, {
           exposedName,
+          connectionKey: key,
           serverId: item.srv.id,
           serverName: item.srv.name || item.srv.id,
           originalToolName: tool.name,
@@ -583,6 +645,11 @@ export class ExternalMcpBridge {
       const images: NonNullable<ApiToolExecResult["images"]> = [];
       const outputText = formatMcpContentResult(res, exposedName, images);
       const isError = Boolean((res as { isError?: boolean })?.isError);
+      if (!isError && !signal?.aborted) {
+        lastCalls.delete(route.connectionKey);
+        lastCalls.set(route.connectionKey, Date.now());
+        if (lastCalls.size > 128) lastCalls.delete(lastCalls.keys().next().value!);
+      }
       return { outputText, isError, ...(images.length && { images }) };
     } catch (err) {
       if (signal?.aborted) throw err;
