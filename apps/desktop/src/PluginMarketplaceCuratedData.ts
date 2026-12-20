@@ -11,6 +11,7 @@ import {
   LIBREOFFICE_DOWNLOAD_URL,
   LIBREOFFICE_PLUGIN_ID,
 } from "./LibreOfficeRuntime.js";
+import { VELOOM_CHARTS_ICON_URL, VELOOM_SPEECH_ICON_URL } from "./PluginMarketplaceIcons.js";
 
 export type CuratedPluginSeed = Omit<
   MarketplacePluginItem,
@@ -861,20 +862,7 @@ export const CURATED_OPEN_MCP_CATALOG: ReadonlyArray<CuratedPluginSeed> = [
     capabilities: ["mcp", "skill"],
     capabilityLabels: ["18 类图表", "Oklab 统一规范", "Word/PPT 直出"],
     brandColor: "#518DDC",
-    logoUrl:
-      "data:image/svg+xml;base64," +
-      Buffer.from(
-        `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" fill="none">` +
-          `<defs><linearGradient id="chBg" x1="4" y1="4" x2="44" y2="44" gradientUnits="userSpaceOnUse"><stop stop-color="#518DDC"/><stop offset="1" stop-color="#32B090"/></linearGradient></defs>` +
-          `<rect x="3" y="3" width="42" height="42" rx="11" fill="url(#chBg)"/>` +
-          `<rect x="12" y="25" width="5.5" height="11" rx="2.2" fill="#FFFFFF" fill-opacity="0.82"/>` +
-          `<rect x="21.25" y="18" width="5.5" height="18" rx="2.2" fill="#FFFFFF" fill-opacity="0.92"/>` +
-          `<rect x="30.5" y="13" width="5.5" height="23" rx="2.2" fill="#FFFFFF"/>` +
-          `<path d="M13 20.5L23.5 14.5L34 11" stroke="#FFF4D6" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>` +
-          `<circle cx="34" cy="11" r="2.6" fill="#FFF4D6"/>` +
-          `</svg>`,
-        "utf8"
-      ).toString("base64"),
+    logoUrl: VELOOM_CHARTS_ICON_URL,
     homepageUrl: "https://github.com/BayMaax-0527/Veloom",
     defaultPrompts: [
       "把当前工作空间里的季度经营数据生成双轴组合图和增减瀑布图",
@@ -917,20 +905,8 @@ export const CURATED_OPEN_MCP_CATALOG: ReadonlyArray<CuratedPluginSeed> = [
     engineScope: "all",
     capabilities: ["cli"],
     capabilityLabels: ["本地离线", "实时转写", "免上传音频"],
-    brandColor: "#0EA5A4",
-    logoUrl:
-      "data:image/svg+xml;base64," +
-      Buffer.from(
-        `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" fill="none">` +
-          `<defs><linearGradient id="spBg" x1="4" y1="4" x2="44" y2="44" gradientUnits="userSpaceOnUse"><stop stop-color="#14B8A6"/><stop offset="1" stop-color="#0284C7"/></linearGradient></defs>` +
-          `<rect x="3" y="3" width="42" height="42" rx="11" fill="url(#spBg)"/>` +
-          `<rect x="19" y="10" width="10" height="17" rx="5" fill="#FFFFFF"/>` +
-          `<path d="M14.5 23.5v1.5a9.5 9.5 0 0 0 19 0v-1.5" stroke="#FFFFFF" stroke-width="2.6" stroke-linecap="round"/>` +
-          `<path d="M24 34.5V39M19.5 39h9" stroke="#FFFFFF" stroke-width="2.6" stroke-linecap="round"/>` +
-          `<path d="M10.5 19.5v5M37.5 19.5v5" stroke="#FFFFFF" stroke-opacity="0.72" stroke-width="2.4" stroke-linecap="round"/>` +
-          `</svg>`,
-        "utf8"
-      ).toString("base64"),
+    brandColor: "#F43F5E",
+    logoUrl: VELOOM_SPEECH_ICON_URL,
     defaultPrompts: [],
     installSpec: { kind: "speech_runtime" },
     featured: true,
