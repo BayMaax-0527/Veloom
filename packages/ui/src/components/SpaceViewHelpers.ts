@@ -1,4 +1,5 @@
 import {
+  isChartFileName,
   isMarkdownExt,
   isMindMapFileName,
   isOfficeDocExt,
@@ -58,7 +59,7 @@ export function classifyFileEntry(entry: FileEntry): SpaceFileCategory {
   }
   if (isMarkdownExt(entry.ext)) return "markdown";
   if (isOfficeDocExt(entry.ext)) return "office";
-  if (isSpreadsheetExt(entry.ext)) return "spreadsheet";
+  if (isSpreadsheetExt(entry.ext) || isChartFileName(entry.name)) return "spreadsheet";
   if (isPreviewableMediaExt(entry.ext)) return "media";
   return "other";
 }

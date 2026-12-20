@@ -178,9 +178,16 @@ function parsePluginMcpServers(
       id,
       name: `${plugin.id}/${name}`,
       transport,
-      command: command.startsWith("./") ? resolve(dirname(plugin.path), command) : command || undefined,
+      command:
+        command === "$VELOOM_NODE"
+          ? process.execPath
+          : command.startsWith("./")
+            ? resolve(dirname(plugin.path), command)
+            : command || undefined,
       args: Array.isArray(entry.args)
-        ? entry.args.filter((arg): arg is string => typeof arg === "string")
+        ? entry.args
+            .filter((arg): arg is string => typeof arg === "string")
+            .map((arg) => (arg.startsWith("./") ? resolve(dirname(plugin.path), arg) : arg))
         : [],
       url: url || undefined,
       httpMode: transport === "http" && entry.httpMode === "sse" ? "sse" : undefined,
@@ -191,10 +198,16 @@ function parsePluginMcpServers(
         !Array.isArray(entry.headers)
           ? Object.fromEntries(Object.entries(entry.headers).filter(([, value]) => typeof value === "string"))
           : undefined,
-      env:
-        entry.env && typeof entry.env === "object" && !Array.isArray(entry.env)
-          ? Object.fromEntries(Object.entries(entry.env).filter(([, value]) => typeof value === "string"))
-          : undefined,
+      env: (() => {
+        const rawEnv =
+          entry.env && typeof entry.env === "object" && !Array.isArray(entry.env)
+            ? Object.fromEntries(Object.entries(entry.env).filter(([, value]) => typeof value === "string"))
+            : {};
+        if (command === "$VELOOM_NODE") {
+          return { ELECTRON_RUN_AS_NODE: "1", ...rawEnv };
+        }
+        return Object.keys(rawEnv).length > 0 ? rawEnv : undefined;
+      })(),
       enabled: entry.enabled !== false,
       source: "plugin",
       ...(typeof entry.connectTimeoutMs === "number" ? { connectTimeoutMs: entry.connectTimeoutMs } : {}),
@@ -530,7 +543,7 @@ export async function listSkillsOp(ctx: StorePluginContext, projectPath?: string
   return merged.sort((a, b) => a.name.localeCompare(b.name));
 }
 
-async function installImportedPlugin(
+export async function installImportedPlugin(
   ctx: StorePluginContext,
   id: string,
   dirName: string,
@@ -856,68 +869,6 @@ export function createOrUpdateCliPluginOp(
           sharedLogger.warn("config-store", "旧的 CLI 插件说明已停用，清理失败", { error });
       }
     }
-    return ctx.listPlugins();
-  });
-}
-
-export function installConnectorTemplateOp(
-  ctx: StorePluginContext,
-  templateName: string,
-  expectedPluginId?: string
-): Promise<{ installedPluginId: string; created: boolean; plugins: PluginManifest[] }> {
-  return ctx.serialize(async () => {
-    const cleanTemplate = templateName.trim();
-    if (!/^[a-z0-9_]+$/i.test(cleanTemplate)) {
-      throw new Error("无效的连接器模板标识");
-    }
-    const templateDir = join(ctx.bundledPluginsDir, "templates", cleanTemplate);
-    const rawText = await readFile(join(templateDir, "plugin.json"), "utf8").catch(() => {
-      throw new Error(`未找到官方连接器模板「${cleanTemplate}」`);
-    });
-    const parsed = JSON.parse(rawText) as Partial<RawPluginJson>;
-    if (typeof parsed.id !== "string" || !parsed.id || typeof parsed.name !== "string" || !parsed.name) {
-      throw new Error("连接器模板缺少有效的 id 或 name 字段");
-    }
-    if (expectedPluginId && parsed.id !== expectedPluginId) {
-      throw new Error("连接器模板标识与市场条目不匹配");
-    }
-    const existing = (await ctx.listPlugins()).find((plugin) => plugin.id === parsed.id);
-    if (existing) {
-      const before = await readPluginState(ctx.pluginStatePath);
-      if (!existing.enabled) {
-        await writePluginState(ctx.pluginStatePath, {
-          ...before,
-          enabled: { ...before.enabled, [parsed.id]: true },
-        });
-      }
-      return { installedPluginId: parsed.id, created: false, plugins: await ctx.listPlugins() };
-    }
-    const dirName = parsed.id.replace(/[^a-zA-Z0-9._-]+/g, "-");
-    const installed = await installImportedPlugin(ctx, parsed.id, dirName, undefined, (stage) =>
-      cp(templateDir, stage, { recursive: true, force: false, errorOnExist: true })
-    );
-    return { installedPluginId: installed.importedPluginId, created: true, plugins: installed.plugins };
-  });
-}
-
-export function deleteUserPluginOp(ctx: StorePluginContext, id: string): Promise<PluginManifest[]> {
-  return ctx.serialize(async () => {
-    const plugins = await ctx.listPlugins();
-    const target = plugins.find((p) => p.id === id);
-    if (!target) return plugins;
-    if (target.bundled) throw new Error("内置插件不能删除，仅支持关闭停用");
-    const userPluginsRoot = resolve(join(ctx.configDir, "plugins"));
-    const pluginDir = resolve(dirname(target.path));
-    const rel = relative(userPluginsRoot, pluginDir);
-    if (!rel || rel === ".." || rel.startsWith(`..${sep}`)) {
-      throw new Error("目标插件路径超出用户插件目录范围");
-    }
-    await invalidateMcpGrants(ctx.mcpTokensPath, await pluginMcpIds(ctx, target));
-    await moveToSystemTrash(pluginDir);
-    const state = await readPluginState(ctx.pluginStatePath);
-    delete state.enabled[id];
-    delete state.settings[id];
-    await writePluginState(ctx.pluginStatePath, state);
     return ctx.listPlugins();
   });
 }

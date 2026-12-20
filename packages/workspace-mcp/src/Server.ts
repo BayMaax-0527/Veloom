@@ -382,7 +382,7 @@ if (projectRoot && canOfferOfficeTools()) {
     {
       title: "Generate Word (.docx) Deliverable",
       description:
-        "Generate a formatted Word (.docx) document inside the current Veloom workspace from Markdown or structured sections.",
+        "Generate a formatted Word (.docx) document inside the current Veloom workspace from Markdown (including ```veloom-chart blocks) or structured sections (including sections[].chart).",
       inputSchema: {
         path: z.string().describe("Relative output path inside project (e.g. reports/方案.docx)"),
         title: z.string().describe("Document title"),
@@ -460,7 +460,7 @@ if (projectRoot && canOfferOfficeTools()) {
     {
       title: "Generate PowerPoint (.pptx) Presentation",
       description:
-        "Generate a 16:9 PowerPoint (.pptx) deck with structured layouts and speaker notes inside the current Veloom workspace.",
+        "Generate a 16:9 PowerPoint (.pptx) deck with structured layouts, 2x Retina Airy Modern charts (via ```veloom-chart in markdown or slides[].chart), and speaker notes inside the current Veloom workspace.",
       inputSchema: {
         path: z.string().describe("Relative output path inside project (e.g. slides/汇报.pptx)"),
         title: z.string().describe("Presentation title"),

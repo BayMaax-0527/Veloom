@@ -101,7 +101,12 @@ export async function buildMcpServersForSession(
           name,
           command: srv.command,
           args: srv.args ?? [],
-          env: Object.entries(srv.env ?? {}).map(([envName, value]) => ({ name: envName, value })),
+          env: Object.entries({
+            ...(srv.source === "plugin" && !srv.env?.VELOOM_PROJECT_ROOT
+              ? { VELOOM_PROJECT_ROOT: project.path }
+              : {}),
+            ...(srv.env ?? {}),
+          }).map(([envName, value]) => ({ name: envName, value })),
         },
       });
     } else if (srv.transport === "http" && srv.url) {

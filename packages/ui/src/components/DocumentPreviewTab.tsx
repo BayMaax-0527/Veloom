@@ -13,11 +13,13 @@ import {
   ZoomOut,
 } from "lucide-react";
 import {
+  isChartFileName,
   isMarkdownExt,
   isMindMapFileName,
   isOfficeDocExt,
   isSpreadsheetExt,
 } from "../../../shared/src/AttachmentTypes.js";
+import { ChartPreviewCanvas } from "./charts/ChartPreviewCanvas.js";
 import { buildLocalMediaUrl, isImageMediaExt, isVideoMediaExt } from "../../../shared/src/MediaPortals.js";
 import type {
   CanvasDraftRecord,
@@ -122,13 +124,14 @@ function DocumentPreviewFile({
   const toast = useFloatingToast();
 
   const isMap = isMindMapFileName(entry.name);
+  const isChart = isChartFileName(entry.name);
   const isSheet = isSpreadsheetExt(entry.ext);
   const isOffice = isOfficeDocExt(entry.ext);
   const isSvg = entry.ext.toLowerCase() === ".svg";
   const isImage = !isSvg && isImageMediaExt(entry.ext);
   const isVideo = isVideoMediaExt(entry.ext);
   const isTextEditable =
-    !isMap && !isSheet && !isOffice && !isImage && !isVideo && canReviewDraftFile(entry.ext);
+    !isMap && !isChart && !isSheet && !isOffice && !isImage && !isVideo && canReviewDraftFile(entry.ext);
   const isMarkdownDoc = isTextEditable && isMarkdownExt(entry.ext);
 
   const dirtyChangeRef = useRef(onDirtyChange);
@@ -142,7 +145,7 @@ function DocumentPreviewFile({
   const loadContent = useCallback(
     async (discardLocalDraft = false) => {
       const sequence = ++loadSequence.current;
-      const replaceEditor = discardLocalDraft && (isMap || isTextEditable);
+      const replaceEditor = discardLocalDraft && (isMap || isChart || isTextEditable);
       if (replaceEditor) {
         reloadingRef.current = true;
         setDiskReloadPending(true);
@@ -152,7 +155,7 @@ function DocumentPreviewFile({
       }
       setErrorText(null);
       try {
-        if (isMap || isTextEditable) {
+        if (isMap || isChart || isTextEditable) {
           const res = await window.veloom.files.readText(entry.path, projectRoot);
           if (sequence !== loadSequence.current) return;
           if (replaceEditor) {
@@ -227,6 +230,7 @@ function DocumentPreviewFile({
       isImage,
       isCsvOrTsv,
       isMap,
+      isChart,
       isOffice,
       isSheet,
       isTextEditable,
@@ -258,7 +262,7 @@ function DocumentPreviewFile({
     if (!active || loading || errorText) return;
     const canvasKind = isMap
       ? "mindmap"
-      : isSheet
+      : isChart || isSheet
         ? "spreadsheet"
         : isOffice
           ? (officeData?.kind ?? "office")
@@ -273,7 +277,7 @@ function DocumentPreviewFile({
         targetId: entry.relativePath,
         title: entry.name,
         kind: canvasKind,
-        revision: isMap || isTextEditable ? revision : undefined,
+        revision: isMap || isChart || isTextEditable ? revision : undefined,
       })
       .catch(() => {});
   }, [
@@ -285,6 +289,7 @@ function DocumentPreviewFile({
     entry.name,
     entry.ext,
     isMap,
+    isChart,
     isOffice,
     isSheet,
     isTextEditable,
@@ -512,7 +517,11 @@ function DocumentPreviewFile({
   };
 
   const hasOwnHeader =
-    (isMap || isTextEditable || (isOffice && Boolean(officeData)) || (isSheet && Boolean(spreadsheetData))) &&
+    (isMap ||
+      isChart ||
+      isTextEditable ||
+      (isOffice && Boolean(officeData)) ||
+      (isSheet && Boolean(spreadsheetData))) &&
     !loading &&
     !errorText;
 
@@ -689,6 +698,29 @@ function DocumentPreviewFile({
             }}
             onOpenLocalFile={onOpenLocalFile}
             onOpenWebUrl={onOpenWebUrl}
+          />
+        ) : isChart ? (
+          <ChartPreviewCanvas
+            fileName={entry.name}
+            filePath={entry.path}
+            relativePath={entry.relativePath}
+            rawContent={content}
+            compact
+            fileActions={fileActions}
+            onAnchorChange={(summary) => {
+              if (!active) return;
+              void window.veloom.files
+                .setActiveCanvas(projectRoot, {
+                  filePath: entry.path,
+                  targetId: entry.relativePath,
+                  title: entry.name,
+                  kind: "spreadsheet",
+                  selectedText: summary ?? undefined,
+                  revision,
+                })
+                .catch(() => {});
+            }}
+            onAskAiForSelection={onAskAiForSelection}
           />
         ) : isSheet && csvSourceMode ? (
           <CodeFileEditor

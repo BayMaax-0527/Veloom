@@ -49,11 +49,9 @@ import {
 } from "./StoreMcp.js";
 import {
   createOrUpdateCliPluginOp,
-  deleteUserPluginOp,
   importPluginFromDirOp,
   importSkillFromDirOp,
   importSmartPluginFromDirOp,
-  installConnectorTemplateOp,
   listPluginsOp,
   readPluginState,
   listSkillsOp,
@@ -61,6 +59,12 @@ import {
   writePluginSettingOp,
   type StorePluginContext,
 } from "./StorePlugins.js";
+import {
+  deleteUserPluginOp,
+  installConnectorTemplateOp,
+  installRepoPluginOp,
+  type RepoPluginInstallInput,
+} from "./StorePluginTemplates.js";
 import {
   addMarketplaceSourceOp,
   deleteApiProfileOp,
@@ -317,6 +321,18 @@ export class ConfigStore {
     expectedPluginId?: string
   ): Promise<{ installedPluginId: string; created: boolean; plugins: PluginManifest[] }> {
     return installConnectorTemplateOp(this.pluginContext(), templateName, expectedPluginId);
+  }
+
+  installRepoPlugin(
+    spec: RepoPluginInstallInput,
+    fetchImpl?: typeof fetch
+  ): Promise<{
+    installedPluginId: string;
+    created: boolean;
+    source: "remote" | "template_fallback" | "existing";
+    plugins: PluginManifest[];
+  }> {
+    return installRepoPluginOp(this.pluginContext(), spec, fetchImpl);
   }
 
   deleteUserPlugin(id: string): Promise<PluginManifest[]> {

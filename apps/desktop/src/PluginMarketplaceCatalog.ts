@@ -338,7 +338,13 @@ function dedupeBucketKey(item: MarketplacePluginItem, curated?: CuratedPluginSee
 }
 
 function installSpecPriority(spec: MarketplacePluginItem["installSpec"]): number {
-  if (spec.kind === "mcp_http" || spec.kind === "cli_connector" || spec.kind === "speech_runtime") return 3;
+  if (
+    spec.kind === "mcp_http" ||
+    spec.kind === "cli_connector" ||
+    spec.kind === "repo_plugin" ||
+    spec.kind === "speech_runtime"
+  )
+    return 3;
   if (spec.kind === "mcp_stdio") return 2;
   if (spec.kind === "local_dir") return 1;
   return 0;
@@ -457,7 +463,7 @@ export function decorateInstalledStatus(
       return { ...item, installed: true, enabled: match.enabled, installedMcpId: match.id, authState };
     }
     const match =
-      spec.kind === "builtin" || spec.kind === "cli_connector"
+      spec.kind === "builtin" || spec.kind === "cli_connector" || spec.kind === "repo_plugin"
         ? installedPlugins.find((p) => p.id === spec.pluginId)
         : spec.kind === "local_dir"
           ? installedPlugins.find((p) => !p.bundled && p.settings?.marketplaceDirectory === spec.dirPath)

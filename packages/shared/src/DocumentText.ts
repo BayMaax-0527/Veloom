@@ -1,6 +1,7 @@
 import { createReadStream } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { basename } from "node:path";
+import { parseVeloomChartBlock, summarizeVeloomChartText } from "./charts/ChartSchema.js";
 import type { DocumentContent, DocumentReadOptions } from "./DocumentReadContract.js";
 import { linkedFigure } from "./DocumentVisual.js";
 import {
@@ -199,5 +200,23 @@ export async function readText(opts: DocumentReadOptions, markdown: boolean) {
   content.location = n ? `lines:${start}-${opts.endLine ?? n}` : "empty";
   content.catalog.unshift(`${n} lines, selection: ${chars} UTF-16 characters`);
   if (isRead || opts.mode === "search") output.finish(content);
+  return content;
+}
+
+export async function readChart(opts: DocumentReadOptions) {
+  const content = empty("chart");
+  const raw = await readFile(opts.filePath, { encoding: "utf8", signal: opts.signal });
+  const parsed = parseVeloomChartBlock(raw);
+  content.location = "chart:1";
+  if (parsed) {
+    content.catalog.push(
+      `chart:${parsed.definition.type} ${parsed.title}`,
+      ...parsed.data.fields.map((f) => `field:${f.id} ${f.name} (${f.type})`)
+    );
+    content.text = summarizeVeloomChartText(parsed);
+  } else {
+    content.catalog.push(`chart:raw ${basename(opts.filePath)}`);
+    content.text = raw;
+  }
   return content;
 }

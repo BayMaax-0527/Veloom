@@ -80,7 +80,12 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
   let mcpWarnings: string[] = [];
   if (!task || (!task.dingtalk && task.permissions.externalMcp)) {
     try {
-      const configs = await input.listMcpServers();
+      const rawConfigs = await input.listMcpServers();
+      const configs = rawConfigs.map((cfg) =>
+        cfg.source === "plugin" && cfg.transport === "stdio" && !cfg.env?.VELOOM_PROJECT_ROOT
+          ? { ...cfg, env: { VELOOM_PROJECT_ROOT: projectRoot, ...(cfg.env ?? {}) } }
+          : cfg
+      );
       connectorSignal?.throwIfAborted();
       const result = await mcpBridge.connectServers(configs, 10_000, connectorSignal);
       connectorSignal?.throwIfAborted();
@@ -147,7 +152,7 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
       name: "veloom_generate_docx",
       kind: "edit",
       description:
-        "Generate a formatted Word (.docx) deliverable inside the current project with cover page, optional table of contents, headings, tables, and callout boxes. Pass either structured `sections` or rich `markdown`.",
+        "Generate a formatted Word (.docx) deliverable inside the current project with cover page, optional table of contents, headings, tables, callout boxes, and 2x Retina Airy Modern charts (via ```veloom-chart fenced blocks in `markdown` or `sections[].chart`).",
       inputSchema: {
         type: "object",
         properties: {
@@ -172,6 +177,11 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
                 paragraphs: { type: "array", items: { type: "string" } },
                 bullets: { type: "array", items: { type: "string" } },
                 callout: { type: "string" },
+                chart: {
+                  type: "object",
+                  description:
+                    "Optional VeloomChartBlock spec ({ title, subtitle?, definition, data }) rasterized at 2x Retina PNG",
+                },
                 table: {
                   type: "object",
                   properties: {
@@ -245,7 +255,7 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
       name: "veloom_generate_pptx",
       kind: "edit",
       description:
-        "Generate a 16:9 widescreen PowerPoint (.pptx) presentation deck inside the current project with title, bullets, two_column, table, or summary layouts and optional speaker notes.",
+        "Generate a 16:9 widescreen PowerPoint (.pptx) presentation deck inside the current project with title, bullets, two_column, table, chart, or summary layouts, 2x Retina Airy Modern charts (via ```veloom-chart blocks in `markdown` or `slides[].chart`), and optional speaker notes.",
       inputSchema: {
         type: "object",
         properties: {
@@ -269,7 +279,15 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
               properties: {
                 title: { type: "string" },
                 subtitle: { type: "string" },
-                layout: { type: "string", enum: ["title", "bullets", "two_column", "table", "summary"] },
+                layout: {
+                  type: "string",
+                  enum: ["title", "bullets", "two_column", "table", "summary", "chart"],
+                },
+                chart: {
+                  type: "object",
+                  description:
+                    "Optional VeloomChartBlock spec ({ title, subtitle?, definition, data }) embedded as a 2x Retina slide chart",
+                },
                 bullets: { type: "array", items: { type: "string" } },
                 leftBullets: { type: "array", items: { type: "string" } },
                 rightBullets: { type: "array", items: { type: "string" } },

@@ -11,7 +11,14 @@ import type {
 } from "mdast";
 import type { MdxJsxFlowElement, MdxJsxTextElement } from "mdast-util-mdx-jsx";
 import { formatAttachmentKindLabel } from "../../../shared/src/AttachmentTypes.js";
+import { EVERCALC_COMPAT_FENCE_LANG, VELOOM_CHART_FENCE_LANG } from "@veloom/shared/ChartEngine.js";
 import { AttachmentKindIcon } from "./WorkspaceAttachmentPicker.js";
+import {
+  VeloomChartCard,
+  VeloomChartErrorCard,
+  VeloomChartStreamingCard,
+  tryPrepareVeloomChart,
+} from "./charts/VeloomChartCard.js";
 import {
   isBlockAnchor,
   isRelativeDocumentImage,
@@ -33,25 +40,58 @@ interface MarkdownViewProps extends RenderContext {
 interface RenderContext {
   /** Quoted material can use formatting but must not open files or load resources. */
   passive?: boolean;
+  isStreaming?: boolean;
   trackSourcePositions?: boolean;
   documentFilePath?: string;
   projectRoot?: string;
   onOpenLocalFile?: (filePath: string, line?: number) => void;
   onOpenWebUrl?: (url: string) => void;
-  onPreviewArtifact?: (lang: "html" | "svg", code: string) => void;
+  onPreviewArtifact?: (lang: "html" | "svg" | "veloom-chart", code: string, title?: string) => void;
 }
 
 function CodeBlock({
   code,
   lang,
+  isStreaming = false,
   onPreviewArtifact,
 }: {
   code: string;
   lang?: string;
-  onPreviewArtifact?: (lang: "html" | "svg", code: string) => void;
+  isStreaming?: boolean;
+  onPreviewArtifact?: (lang: "html" | "svg" | "veloom-chart", code: string, title?: string) => void;
 }) {
   const [copied, setCopied] = useState(false);
   const lowerLang = (lang || "").trim().toLowerCase();
+  const isChartFence = lowerLang === VELOOM_CHART_FENCE_LANG || lowerLang === EVERCALC_COMPAT_FENCE_LANG;
+  const chartResult = useMemo(
+    () => (isChartFence ? tryPrepareVeloomChart(code) : null),
+    [isChartFence, code]
+  );
+
+  if (isChartFence && chartResult) {
+    if (chartResult.ok) {
+      return (
+        <VeloomChartCard
+          block={chartResult.block}
+          onPreviewInWorkbench={
+            onPreviewArtifact
+              ? () =>
+                  onPreviewArtifact(
+                    "veloom-chart",
+                    JSON.stringify(chartResult.block, null, 2),
+                    chartResult.block.title
+                  )
+              : undefined
+          }
+        />
+      );
+    }
+    if (isStreaming) {
+      return <VeloomChartStreamingCard rawCode={code} />;
+    }
+    return <VeloomChartErrorCard rawCode={code} errorMessage={chartResult.error} />;
+  }
+
   const artifactLang: "html" | "svg" | null =
     lowerLang === "html" || lowerLang === "htm" ? "html" : lowerLang === "svg" ? "svg" : null;
 
@@ -404,6 +444,7 @@ function renderBlockNodes(nodes: Nodes[], keyPrefix: string, ctx: RenderContext)
             key={key}
             code={c.value}
             lang={c.lang ?? undefined}
+            isStreaming={Boolean(ctx.isStreaming && idx === nodes.length - 1)}
             onPreviewArtifact={ctx.onPreviewArtifact}
           />
         );
@@ -585,7 +626,7 @@ export function MarkdownBlocks({ content, ...ctx }: RenderContext & { content: s
 export function MarkdownView({ className = "", trailingCursor = false, ...props }: MarkdownViewProps) {
   return (
     <div className={`vl-markdown ${className}`}>
-      <MarkdownBlocks {...props} />
+      <MarkdownBlocks {...props} isStreaming={props.isStreaming ?? trailingCursor} />
       {trailingCursor && <span className="stream-caret" aria-hidden="true" />}
     </div>
   );

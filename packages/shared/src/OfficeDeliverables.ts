@@ -16,6 +16,8 @@ import {
 } from "docx";
 import ExcelJS from "exceljs";
 import JSZip from "jszip";
+import { rasterizeVeloomChartToPng } from "./ChartRasterizer.js";
+import type { FlexibleChartInput, VeloomChartBlock } from "./charts/ChartSchema.js";
 import { markdownToDocxSections } from "./OfficeMarkdown.js";
 export { markdownToDocxSections, markdownToPptxSlides } from "./OfficeMarkdown.js";
 
@@ -29,6 +31,7 @@ export interface DocxSectionSpec {
     height: number;
     alt: string;
   };
+  chart?: VeloomChartBlock | FlexibleChartInput;
   paragraphs?: string[];
   bullets?: string[];
   callout?: string;
@@ -67,7 +70,15 @@ export interface XlsxGenerationInput {
 }
 
 export interface PptxSlideSpec {
-  layout?: "title" | "bullets" | "two_column" | "table" | "summary";
+  layout?: "title" | "bullets" | "two_column" | "table" | "summary" | "chart";
+  image?: {
+    format: "png" | "jpg";
+    bytes: Uint8Array;
+    width: number;
+    height: number;
+    alt?: string;
+  };
+  chart?: VeloomChartBlock | FlexibleChartInput;
   title: string;
   subtitle?: string;
   bullets?: string[];
@@ -225,11 +236,24 @@ export async function generateDocxBuffer(input: DocxGenerationInput): Promise<Bu
       );
     }
 
-    if (sec.image) {
-      const { format, bytes, width, height, alt } = sec.image;
-      const scale = Math.min(1, 600 / width, 760 / height);
+    const resolvedDocxImage =
+      sec.image ??
+      (sec.chart
+        ? await rasterizeVeloomChartToPng(sec.chart, { width: 640, scale: 2 }).then((r) => ({
+            format: "png" as const,
+            bytes: r.pngBytes,
+            width: r.width,
+            height: r.height,
+            alt: r.alt,
+          }))
+        : undefined);
+
+    if (resolvedDocxImage) {
+      const { format, bytes, width, height, alt } = resolvedDocxImage;
+      const scale = Math.min(1, 580 / width, 740 / height);
       children.push(
         new Paragraph({
+          spacing: { before: 120, after: 160 },
           children: [
             new ImageRun({
               type: format,
@@ -495,7 +519,37 @@ function buildPptTableXml(id: number, headers: string[], rows: string[][], accen
   return `<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="${id}" name="Table"/><p:cNvGraphicFramePr><a:graphicFrameLocks noGrp="1"/></p:cNvGraphicFramePr><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x="640000" y="1650000"/><a:ext cx="${totalWidth}" cy="4400000"/></p:xfrm><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/table"><a:tbl><a:tblPr firstRow="1" bandRow="1"/><a:tblGrid>${gridCols}</a:tblGrid>${trXml}</a:tbl></a:graphicData></a:graphic></p:graphicFrame>`;
 }
 
-function buildSlideXml(slide: PptxSlideSpec, index: number, total: number, accentHex: string): string {
+function buildPptPictureXml(opts: {
+  id: number;
+  name: string;
+  descr: string;
+  rId: string;
+  boxX: number;
+  boxY: number;
+  boxCx: number;
+  boxCy: number;
+  imgW: number;
+  imgH: number;
+}): string {
+  const aspect = opts.imgW > 0 && opts.imgH > 0 ? opts.imgW / opts.imgH : 16 / 10;
+  let cx = opts.boxCx;
+  let cy = Math.round(cx / aspect);
+  if (cy > opts.boxCy) {
+    cy = opts.boxCy;
+    cx = Math.round(cy * aspect);
+  }
+  const x = opts.boxX + Math.max(0, Math.round((opts.boxCx - cx) / 2));
+  const y = opts.boxY + Math.max(0, Math.round((opts.boxCy - cy) / 2));
+  return `<p:pic><p:nvPicPr><p:cNvPr id="${opts.id}" name="${xmlEsc(opts.name)}" descr="${xmlEsc(opts.descr)}"/><p:cNvPicPr><a:picLocks noChangeAspect="1"/></p:cNvPicPr><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed="${opts.rId}"/><a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr><a:xfrm><a:off x="${x}" y="${y}"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:pic>`;
+}
+
+function buildSlideXml(
+  slide: PptxSlideSpec,
+  index: number,
+  total: number,
+  accentHex: string,
+  imageRelId?: string
+): string {
   const shapes: string[] = [];
   let shapeId = 2;
 
@@ -535,7 +589,57 @@ function buildSlideXml(slide: PptxSlideSpec, index: number, total: number, accen
       })
     );
 
-    if (slide.layout === "table" && slide.table) {
+    if (imageRelId && slide.image) {
+      const hasBullets = Boolean(slide.bullets && slide.bullets.length > 0);
+      if (hasBullets) {
+        shapes.push(
+          buildTextShapeXml({
+            id: shapeId++,
+            name: "ChartBullets",
+            x: 640000,
+            y: 1480000,
+            cx: 4160000,
+            cy: 4680000,
+            fillHex: "F8FAFC",
+            paragraphs: (slide.bullets ?? []).map((b) => ({
+              text: b,
+              size: 1650,
+              bullet: true,
+              color: "1E293B",
+            })),
+          })
+        );
+        shapes.push(
+          buildPptPictureXml({
+            id: shapeId++,
+            name: "SlideChart",
+            descr: slide.image.alt || slide.title,
+            rId: imageRelId,
+            boxX: 5020000,
+            boxY: 1440000,
+            boxCx: 6530000,
+            boxCy: 4740000,
+            imgW: slide.image.width,
+            imgH: slide.image.height,
+          })
+        );
+      } else {
+        shapes.push(
+          buildPptPictureXml({
+            id: shapeId++,
+            name: "SlideChart",
+            descr: slide.image.alt || slide.title,
+            rId: imageRelId,
+            boxX: 640000,
+            boxY: 1400000,
+            boxCx: 10900000,
+            boxCy: 4820000,
+            imgW: slide.image.width,
+            imgH: slide.image.height,
+          })
+        );
+      }
+    } else if (slide.layout === "table" && slide.table) {
       shapes.push(buildPptTableXml(shapeId++, slide.table.headers, slide.table.rows, accentHex));
     } else if (slide.layout === "two_column") {
       shapes.push(
@@ -639,7 +743,30 @@ export async function generatePptxBuffer(input: PptxGenerationInput): Promise<Bu
     }
   }
 
+  for (let i = 0; i < allSlides.length; i += 1) {
+    const sl = allSlides[i]!;
+    if (!sl.image && sl.chart) {
+      const hasBullets = Boolean(sl.bullets && sl.bullets.length > 0);
+      const rendered = await rasterizeVeloomChartToPng(sl.chart, {
+        width: hasBullets ? 580 : 760,
+        scale: 2,
+      });
+      allSlides[i] = {
+        ...sl,
+        image: {
+          format: "png",
+          bytes: rendered.pngBytes,
+          width: rendered.width,
+          height: rendered.height,
+          alt: rendered.alt,
+        },
+      };
+    }
+  }
+
   const zip = new JSZip();
+  let hasPngMedia = false;
+  let hasJpgMedia = false;
   const slideContentTypes: string[] = [];
   const notesContentTypes: string[] = [];
   const presRels: string[] = [
@@ -657,11 +784,21 @@ export async function generatePptxBuffer(input: PptxGenerationInput): Promise<Bu
       `<Relationship Id="${rId}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide${n}.xml"/>`
     );
     sldIdLst.push(`<p:sldId id="${255 + n}" r:id="${rId}"/>`);
-    zip.file(`ppt/slides/slide${n}.xml`, buildSlideXml(slide, idx, allSlides.length, accentHex));
-
     const slideRels: string[] = [
       `<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout" Target="../slideLayouts/slideLayout1.xml"/>`,
     ];
+    let imageRelId: string | undefined;
+    if (slide.image) {
+      imageRelId = "rIdImg1";
+      const mediaExt = slide.image.format === "jpg" ? "jpg" : "png";
+      if (mediaExt === "jpg") hasJpgMedia = true;
+      else hasPngMedia = true;
+      zip.file(`ppt/media/slideImage${n}.${mediaExt}`, slide.image.bytes);
+      slideRels.push(
+        `<Relationship Id="${imageRelId}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/slideImage${n}.${mediaExt}"/>`
+      );
+    }
+    zip.file(`ppt/slides/slide${n}.xml`, buildSlideXml(slide, idx, allSlides.length, accentHex, imageRelId));
     if (slide.notes?.trim()) {
       notesContentTypes.push(
         `<Override PartName="/ppt/notesSlides/notesSlide${n}.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.notesSlide+xml"/>`
@@ -690,6 +827,8 @@ export async function generatePptxBuffer(input: PptxGenerationInput): Promise<Bu
 <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
   <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
   <Default Extension="xml" ContentType="application/xml"/>
+  ${hasPngMedia ? '<Default Extension="png" ContentType="image/png"/>' : ""}
+  ${hasJpgMedia ? '<Default Extension="jpg" ContentType="image/jpeg"/>' : ""}
   <Override PartName="/ppt/presentation.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml"/>
   <Override PartName="/ppt/slideMasters/slideMaster1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slideMaster+xml"/>
   <Override PartName="/ppt/slideLayouts/slideLayout1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slideLayout+xml"/>

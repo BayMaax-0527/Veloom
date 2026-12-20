@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   AtSign,
+  BarChart3,
   Check,
   ChevronDown,
   FileText,
@@ -19,7 +20,7 @@ import {
   X,
 } from "lucide-react";
 import { LoomGraphIcon } from "./LoomGraphIcon.js";
-import { isMindMapFileName } from "../../../shared/src/AttachmentTypes.js";
+import { isChartFileName, isMindMapFileName } from "../../../shared/src/AttachmentTypes.js";
 import type { PromptAttachment } from "../../../shared/src/Types.js";
 import { attachmentDedupKey, type MentionOption, type SlashOption } from "./ComposerHelpers.js";
 
@@ -308,6 +309,8 @@ export function ComposerContextBar({
                               <span className="vl-ref-menu-ico">
                                 {isMindMapFileName(opt.name) ? (
                                   <GitBranch size={13} />
+                                ) : isChartFileName(opt.name) ? (
+                                  <BarChart3 size={13} />
                                 ) : (
                                   <FileText size={13} />
                                 )}
@@ -418,6 +421,7 @@ export function ComposerAutocompletePopover({
     if (opt.kind === "conversation") return <MessageSquare size={14} />;
     if (opt.isDirectory) return <Folder size={14} />;
     if (isMindMapFileName(opt.name)) return <GitBranch size={14} />;
+    if (isChartFileName(opt.name)) return <BarChart3 size={14} />;
     return <FileText size={14} />;
   };
 

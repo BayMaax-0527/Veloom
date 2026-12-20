@@ -73,8 +73,15 @@ test("packaged roots cover Office, MCP, bundled connectors and their skills", ()
   assert.ok(desktopEntries.includes("dist/desktop/cua-proxy.js"));
   assert.ok(desktopEntries.includes("dist/desktop/cua-observer.mjs"));
   assert.ok(desktopEntries.includes("dist/workspace-mcp/relay.js"));
-  assert.equal(bundledPlugins.filter((file) => file.endsWith("/plugin.json")).length, 8);
-  assert.equal(bundledPlugins.filter((file) => file.endsWith("/SKILL.md")).length, 6);
+  const existing = bundledPlugins.filter((file) => !file.startsWith("plugins/templates/charts/"));
+  assert.equal(existing.filter((file) => file.endsWith("/plugin.json")).length, 8);
+  assert.deepEqual(bundledPlugins.filter((file) => !existing.includes(file)).sort(), [
+    "plugins/templates/charts/mcp/ChartsMcpServer.mjs",
+    "plugins/templates/charts/mcp/ChartsMcpValidator.mjs",
+    "plugins/templates/charts/plugin.json",
+    "plugins/templates/charts/skills/veloom-charts/SKILL.md",
+  ]);
+  assert.equal(existing.filter((file) => file.endsWith("/SKILL.md")).length, 6);
   for (const file of bundledPlugins) assert.ok(existsSync(requireFile(root, file)));
   for (const file of ["../package.json", "/etc/hosts", ".git/config", "plugins", "dist/../package.json"]) {
     assert.throws(() => requireFile(root, file));

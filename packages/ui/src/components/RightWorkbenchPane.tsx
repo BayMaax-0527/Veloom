@@ -360,7 +360,12 @@ export function RightWorkbenchPane({
     if (!requestedArtifact) return;
     const id = `artifact:${requestedArtifact.seq}`;
     const title =
-      requestedArtifact.title || (requestedArtifact.lang === "svg" ? "SVG 预览" : "HTML 原型预览");
+      requestedArtifact.title ||
+      (requestedArtifact.lang === "veloom-chart"
+        ? "图表预览"
+        : requestedArtifact.lang === "svg"
+          ? "SVG 预览"
+          : "HTML 原型预览");
     const nextTab: RightTabItem = {
       id,
       kind: "artifact",

@@ -349,6 +349,15 @@
   --vl-loomi-teal-soft: color-mix(in srgb, var(--vl-palette-loomi-teal-600) 10%, var(--vl-palette-white));
   --vl-loomi-teal-border: color-mix(in srgb, var(--vl-palette-loomi-teal-600) 28%, transparent);
 
+  /* ── Component Tokens: Airy Modern Chart Cards & Stage (Light) ── */
+  --vl-chart-card-bg: var(--vl-layer-1);
+  --vl-chart-card-border: var(--vl-border-l2);
+  --vl-chart-card-shadow: var(--vl-loomi-card-shadow);
+  --vl-chart-stage-bg: var(--vl-card-fill);
+  --vl-chart-swatch: var(--vl-accent);
+  --vl-chart-tip-x: 50%;
+  --vl-chart-tip-y: 0%;
+
   /* ── Legacy Semantic Aliases (backwards compatibility) ── */
   --bg-canvas: var(--vl-bg);
   --bg-surface: var(--vl-surface);
