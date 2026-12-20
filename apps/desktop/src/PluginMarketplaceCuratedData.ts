@@ -853,14 +853,14 @@ export const CURATED_OPEN_MCP_CATALOG: ReadonlyArray<CuratedPluginSeed> = [
     name: "veloom-airy-charts",
     displayName: "Airy Modern 数据图表",
     shortDescription:
-      "Evercalc 同源 18 类专业统计与业务分析图表，宿主统一 Oklab 配色并支持对话、画布与 Word/PPT 直出",
+      "18 类专业统计与业务分析图表，统一亮暗配色与版式，支持对话卡片、交互画布与 Word/PPT 高清直出",
     longDescription:
-      "移植自 Evercalc 的 Airy Modern 数据可视化体系，覆盖折线、面积（独立/堆叠）、柱形、条形（含零轴正负偏差图）、双轴组合、饼图、环图、排行榜、转化漏斗、增减瀑布、二维热力图、层级矩形树图、帕累托、箱线图、频数直方图、象限散点、多维雷达与仪表盘进度图共 18 类图表。所有配色与版式由宿主按 Oklab 感知对比度确定性接管，通过 MCP 工具与 Skill 同时赋能全部 ACP CLI、直连大模型与 Loomi，并同步支持对话内联交互卡片、.vchart 右栏画布预览及 Word (.docx) / PowerPoint (.pptx) 2x Retina 高清图表嵌入。",
+      "内置 18 类专业统计与业务分析图表，覆盖折线、面积（独立/堆叠）、柱形、条形（含正负偏差对比）、双轴组合、饼图、环图、排行榜、转化漏斗、增减瀑布、热力图、矩形树图、帕累托、箱线图、直方图、象限散点、多维雷达与进度仪表盘。所有图表由 Veloom 统一接管亮暗主题配色、排版与数据校验，避免杂乱样式和误导性绘图；安装后可在全部接入的模型引擎与 Loomi 中直接读取 CSV/Excel/JSON 生成对话交互卡片、保存为 .vchart 文件在空间与右栏预览导出（SVG/PNG），并自动以 2x 高清图嵌入 Word (.docx) 与 PowerPoint (.pptx) 报告。",
     developer: "Veloom 官方仓库插件",
     category: "数据与数据库",
     engineScope: "all",
     capabilities: ["mcp", "skill"],
-    capabilityLabels: ["18 类图表", "Oklab 统一规范", "Word/PPT 直出"],
+    capabilityLabels: ["18 类图表", "交互画布", "Word/PPT 直出"],
     brandColor: "#518DDC",
     logoUrl: VELOOM_CHARTS_ICON_URL,
     homepageUrl: "https://github.com/BayMaax-0527/Veloom",
@@ -871,7 +871,8 @@ export const CURATED_OPEN_MCP_CATALOG: ReadonlyArray<CuratedPluginSeed> = [
     skills: [
       {
         name: "veloom-charts",
-        description: "Airy Modern 18 类数据图表选型矩阵、数据不变量校验与对话/画布/Office 三端交付规范",
+        description:
+          "18 类业务与统计图表选型指南、数据校验规范，以及对话卡片、.vchart 画布与 Word/PPT 导出说明",
       },
     ],
     installSpec: {
