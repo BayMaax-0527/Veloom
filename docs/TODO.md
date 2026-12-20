@@ -27,7 +27,7 @@
   - **权限边界（强制）**：Veloom 自身平时**不触发、不申请**系统屏幕录制权限；仅当用户主动安装 `veloom.tool.computer-use` 插件时，在插件安装与配置引导流程中一并引导完成 Veloom 的录屏授权；未授权时自动降级回现有 DSH Helper 截图通道，不影响核心桌面操控。
 - [ ] **多平台安装包签名与分发验证**：
   - macOS Apple Silicon `.dmg` 正式签名、Apple 公证、图标及开机自启打包态验证；
-  - Windows（`.cmd` CLI/MCP runner、进程树 `taskkill`、凭据存储）与 Linux 打包及端到端回归实测。
+  - Windows（`.cmd` CLI/MCP runner、进程树 `taskkill`、凭据存储）与 Linux 打包及端到端回归实测（按需补齐非 macOS 本机离线系统 OCR 及无 `pdftoppm` 时的扫描 PDF 转图）。
 
 ---
 
@@ -41,17 +41,11 @@
 
 ---
 
-## 三、可选能力增强（P2）
-
-- [ ] **工作区扫描 PDF 与非 macOS 识图补齐**：为工作区纯扫描 PDF 增加可选本机 OCR / 识图回退；为 Windows / Linux 的 QuickInbox 截图与扫描 PDF 提供统一转码与识图支持。
-
----
-
-## 四、已完成里程碑归档
+## 三、已完成里程碑归档
 
 - [x] **插件运行时统一整改、桌面审批中继闭环与 18 类数据图表插件（2026-12-20，main @ d01bdb7）**：全量打通 ACP CLI 与直连 API 外部 MCP 桌面审批中继（消除绕过路径并支持工作区路径/符号链接/权限预检）、引擎作用域隔离（`engineScope`）、本机 MCP/HTTP 探测与托管 CLI 路径解析、Loomi 后台来源与工作区工具隔离及市场安装参数校验；上线 `veloom.tool.charts` 18 类专业统计与业务分析图表插件（支持 GitHub 远端 SHA-256 校验安装、对话内联交互卡片、`.vchart` 空间/右栏画布预览及 Word/PPT 2x 高清图表直出），并重绘离线语音与数据图表无底框透明矢量图标；完成全量 14 项工程回归、GitHub Actions 跨平台 CI（Ubuntu + Windows）及隔离 Electron 真机端到端验收。
 - [x] **VEL-LOOMI-01 / VEL-LOOMI-02 · Loomi 事件触发、条件复核与持续委托内核升级**：分离[条件复核](../packages/context-loom/src/lite/LoomReview.ts)与[通知投递](../packages/context-loom/src/lite/LoomSchedule.ts)，保留合并唤醒期间中间版本与事件额度防重（见[LoomProactiveArchitecture.md](LoomProactiveArchitecture.md)、[LoomReassessmentRegression.test.ts](../scripts/LoomReassessmentRegression.test.ts)、[LoomEventQuotaRegression.test.ts](../scripts/LoomEventQuotaRegression.test.ts)）。
-- [x] **VEL-ATT-01 & VEL-LOOMI-CUA · 共享附件读取修复、Loomi 全互通与独立 Computer Use 插件**：解除首轮固定截断与图片数量上限（见[LoomiAgentArchitecture.md](LoomiAgentArchitecture.md)），并按 [LoomiParityAndComputerUse.md](LoomiParityAndComputerUse.md) 完成三阶段落地（前后台解耦、内联审批卡、`loomi-scope` 热池、独立 `veloom.tool.computer-use` 插件与协议层审批代理桥、全局急停、零侵入实时画中画浮窗与台前蓝框/模拟光标）。
+- [x] **VEL-ATT-01 & VEL-LOOMI-CUA · 共享附件/扫描 PDF 识别修复、Loomi 全互通与独立 Computer Use 插件**：解除首轮固定截断与图片数量上限，补齐工作区纯扫描 PDF 三级回退（macOS PDFKit/Apple Vision、`pdftoppm`、`sips`/`qlmanage`）与非视觉模型本机 OCR 回退（见[LoomiAgentArchitecture.md](LoomiAgentArchitecture.md)），并按 [LoomiParityAndComputerUse.md](LoomiParityAndComputerUse.md) 完成三阶段落地（前后台解耦、内联审批卡、`loomi-scope` 热池、独立 `veloom.tool.computer-use` 插件与协议层审批代理桥、全局急停、零侵入实时画中画浮窗与台前蓝框/模拟光标）。
 - [x] **M0–M6.5**：ACP + 直连 API 统一网关、空间多格式预览与 Diff 修订、Cron 定时任务、官方图片/视频入口、极简双主题视觉、多币种用量账本与前两轮审计加固。
 - [x] **M8–M9**：统一插件市场（含 19 项国内官方插件与原地 OAuth 登录闭环）、真 Office 生成与原地编辑、全局快捷速记、全格式正文检索、按需官方源离线/云端语音转文字（含内联声波胶囊与静音自动停录）、CLI 厂商工具与截图隔离。
 - [x] **脉络核心重写（50 项讨论 + 三项补充定稿）**：退役旧 CoALA 与目录落盘内核；落地独立 Worker SQLite v3、文档先于推演的段落记忆与星图联动、本人手写承诺、收集箱附件/识图、主动恢复备份、批量审阅与离线 30 天历史回放框架。
