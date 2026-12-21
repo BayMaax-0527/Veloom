@@ -130,7 +130,6 @@ export async function autoDetectedLocalCliPlugins(
     }).catch(() => null);
     if (!bin) continue;
 
-    if (!raw.senseSources?.length) continue;
     installedIds.add(raw.id);
     installedCmds.add(cmdBase);
     detected.push({

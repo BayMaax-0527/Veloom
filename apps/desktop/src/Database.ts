@@ -291,17 +291,9 @@ export class VeloomDatabase {
         .get(projectId) as { min_order: number };
       const minOrder = Number(minRow?.min_order ?? 0);
       const nextOrder = reused.sortOrder <= minOrder ? reused.sortOrder : minOrder - 1;
-      if (reused.providerId !== providerId) {
-        this.db
-          .prepare(
-            "UPDATE sessions SET provider_id = ?, model_id = NULL, thought_level = NULL, mode_id = NULL, acp_session_id = NULL, sort_order = ?, updated_at = ? WHERE id = ?"
-          )
-          .run(providerId, nextOrder, now, reused.id);
-      } else {
-        this.db
-          .prepare("UPDATE sessions SET sort_order = ?, updated_at = ? WHERE id = ?")
-          .run(nextOrder, now, reused.id);
-      }
+      this.db
+        .prepare("UPDATE sessions SET sort_order = ?, updated_at = ? WHERE id = ?")
+        .run(nextOrder, now, reused.id);
       return this.getSession(reused.id)!;
     });
   }

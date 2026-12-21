@@ -74,10 +74,11 @@ export function macSnapshot(raw: string, range: Range) {
   let skippedInvalid = 0;
   for (const rawRow of parsed.rows) {
     const res = rowSchema.safeParse(rawRow);
-    if (!res.success || res.data.end < res.data.start) {
+    if (!res.success) {
       skippedInvalid += 1;
       continue;
     }
+    check(res.data.end >= res.data.start, "系统日历返回的日程时段无效");
     const { uid, occurrence, ...row } = res.data;
     if (
       row.changed > range.asOf ||

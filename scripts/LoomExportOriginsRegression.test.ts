@@ -185,13 +185,8 @@ test("D failed or revoked registration writes no document bytes, and a concurren
     );
     assert.equal(during, 0);
     assert.equal(result.status, "failed");
-    if (process.platform === "darwin") {
-      assert.equal(result.issue, reason);
-      assert.deepEqual(await readdir(root), []);
-    } else {
-      assert.equal(result.issue, "unverified");
-      assert.equal((await lstat(published(reason))).size, 0);
-    }
+    assert.equal(result.issue, reason);
+    assert.deepEqual(await readdir(root), []);
     assert.doesNotMatch(JSON.stringify(result), /私有|正文/);
   }
   const target = published("测试");
