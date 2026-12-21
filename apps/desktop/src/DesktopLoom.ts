@@ -537,6 +537,35 @@ export class DesktopLoom implements LoomCoreBridge, SnapshotPort {
   exportDocuments(input: import("../../../packages/shared/src/LoomExport.js").ExportRequest) {
     return exportDocuments(this.rt, input, () => this.overview(), this.recordOrigin);
   }
+  async previewBriefExport(
+    input: import("@veloom/shared/LoomBriefExportTypes.js").LoomBriefExportPreviewRequest
+  ) {
+    if (!this.assistant || this.closing)
+      return { ok: false as const, error: "脉络暂不可用", reason: "unavailable" as const };
+    const { previewLoomiBriefExport } = await import("./LoomiBriefExport.js");
+    return previewLoomiBriefExport(this.assistant.store.db, input);
+  }
+  async exportBrief(input: import("@veloom/shared/LoomBriefExportTypes.js").LoomBriefExportRequest) {
+    const empty = { writtenFiles: [], failedItems: [], unverifiedItems: [] };
+    if (!this.assistant || this.closing)
+      return {
+        status: "failed" as const,
+        format: input.format,
+        isCompiledDaily: input.scope.mode === "compiled_daily",
+        ...empty,
+        error: "脉络暂不可用",
+      };
+    const { exportLoomiBriefInteractive } = await import("./LoomiBriefExport.js");
+    return exportLoomiBriefInteractive(
+      this.rt,
+      {
+        db: this.assistant.store.db,
+        record: this.recordOrigin,
+        isAuthorized: () => !this.closing && Boolean(this.assistant),
+      },
+      input
+    );
+  }
   async arrange(input: BriefCommand) {
     this.requireArchive();
     const stale = new Set<string>();

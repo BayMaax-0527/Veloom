@@ -8,10 +8,11 @@ import type {
   PermissionRequestPayload,
   ProjectRecord,
 } from "@veloom/shared/CoreTypes";
+import type { LoomBriefExportScope } from "@veloom/shared/LoomBriefExportTypes.js";
 import type { CoreProgress, CoreState } from "@veloom/shared/LoomCoreTypes";
 import type { LiteCardView, LiteDomain, LiteTurn } from "@veloom/shared/LoomLite";
 import { computeQuoteVersionDigest, quoteAttachmentTitle } from "@veloom/shared/SelectionQuote.js";
-import { RefreshCw, Sparkles } from "lucide-react";
+import { FileDown, RefreshCw, Sparkles } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { formatIpcError } from "../app/ErrorMessages.js";
 import type { AgentController } from "../app/UseProactiveAgent.js";
@@ -25,11 +26,20 @@ import type { InstalledPluginEntry } from "./PluginsSidebar.js";
 import styles from "./ProactiveAgentView.module.css";
 import { LoomiTurnCards } from "./LoomiCards.js";
 import { attachFiles, LoomiComposer } from "./LoomiComposer.js";
+import { LoomiExportDialog } from "./LoomiExportDialog.js";
 import { stamp, LoomiFace, LoomiHeader } from "./LoomiHeader.js";
 import { LoomiPermissionCard } from "./LoomiPermissionCard.js";
 import { LoomiThinkingBubble } from "./LoomiThinkingBubble.js";
 import { LoomiTimelineSearchBar } from "./LoomiTimelineSearchBar.js";
 import { SelectionActionPopover } from "./SelectionActionPopover.js";
+
+function formatLocalYmd(ts: number): string {
+  const d = new Date(ts);
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
 
 const EMPTY_STARTERS = [
   "整理今天工作区的重点进展",
@@ -72,6 +82,8 @@ function Timeline({
   loomiName,
   defaultDomain,
   projectId,
+  onExportTurn,
+  onExportBrief,
   requests,
   respond,
   permissions,
@@ -84,6 +96,8 @@ function Timeline({
   loomiName: string;
   defaultDomain: LiteDomain;
   projectId?: string;
+  onExportTurn: (turn: LiteTurn) => void;
+  onExportBrief: (turn: LiteTurn) => void;
 }) {
   const client = useVeloomClient();
   const core = client.loom2.core;
@@ -276,7 +290,25 @@ function Timeline({
               {turn.role === "user" && !!turn.attachments?.length && (
                 <small className={styles.meta}>{turn.attachments.map((a) => a.name).join(" · ")}</small>
               )}
-              <LoomiTurnCards cards={cards} agent={agent} turn={turn} />
+              <LoomiTurnCards cards={cards} agent={agent} turn={turn} onExportBrief={onExportBrief} />
+              {turn.role !== "user" && (turn.text || cards.length > 0) && (
+                <div className={styles.turnActions}>
+                  <button type="button" className={styles.turnActionBtn} onClick={() => onExportTurn(turn)}>
+                    <FileDown size={12} />
+                    <span>{t("export.turn")}</span>
+                  </button>
+                  {turn.role === "assistant_proactive" && cards.length <= 1 && (
+                    <button
+                      type="button"
+                      className={styles.turnActionBtn}
+                      onClick={() => onExportBrief(turn)}
+                    >
+                      <FileDown size={12} />
+                      <span>{t("export.brief")}</span>
+                    </button>
+                  )}
+                </div>
+              )}
             </article>
           );
         })}
@@ -449,6 +481,10 @@ export function ProactiveAgentView(props: LoomiProps) {
   const [drop, setDrop] = useState(false);
   const [liveReport, setLiveReport] = useState<CoreProgress>();
   const [changing, setChanging] = useState(false);
+  const [exportTarget, setExportTarget] = useState<{
+    scope: LoomBriefExportScope;
+    compileDateFallback?: string;
+  } | null>(null);
   useEffect(
     () =>
       client.loom2.onProgress((report) => setLiveReport(report.status === "running" ? report : undefined)),
@@ -617,6 +653,18 @@ export function ProactiveAgentView(props: LoomiProps) {
           loomiName={loomiName}
           defaultDomain={props.defaultDomain}
           projectId={props.project?.id}
+          onExportTurn={(turn) =>
+            setExportTarget({
+              scope: { mode: "turn", turnId: turn.id },
+              compileDateFallback: formatLocalYmd(turn.createdAt),
+            })
+          }
+          onExportBrief={(turn) =>
+            setExportTarget({
+              scope: { mode: "brief", turnId: turn.id },
+              compileDateFallback: formatLocalYmd(turn.createdAt),
+            })
+          }
           requests={props.requests}
           respond={props.respond}
           permissions={props.permissions}
@@ -673,6 +721,14 @@ export function ProactiveAgentView(props: LoomiProps) {
         readsRecords={snapshot?.options.selection.captures}
         models={view?.models}
         unavailable={!!snapshot?.options.unavailable}
+      />
+      <LoomiExportDialog
+        scope={exportTarget?.scope ?? null}
+        compileDateFallback={exportTarget?.compileDateFallback}
+        onSwitchScope={(next) =>
+          setExportTarget((prev) => (prev ? { ...prev, scope: next } : { scope: next }))
+        }
+        onClose={() => setExportTarget(null)}
       />
     </div>
   );

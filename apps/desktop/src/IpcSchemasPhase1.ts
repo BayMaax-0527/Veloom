@@ -22,3 +22,42 @@ export const selectionQuoteSaveRequestSchema = z.strictObject({
   projectId: boundedId.optional(),
   quote: selectionQuoteSchema,
 });
+
+const loomBriefExportScopeSchema = z.discriminatedUnion("mode", [
+  z.strictObject({
+    mode: z.literal("turn"),
+    turnId: boundedId,
+  }),
+  z.strictObject({
+    mode: z.literal("brief"),
+    turnId: boundedId,
+  }),
+  z.strictObject({
+    mode: z.literal("compiled_daily"),
+    date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+    domain: z.enum(["work", "personal", "all"]).optional(),
+    turnIds: z.array(boundedId).max(200).optional(),
+  }),
+]);
+
+const loomBriefExportIncludeSchema = z.strictObject({
+  body: z.boolean(),
+  tables: z.boolean(),
+  artifacts: z.boolean(),
+  charts: z.boolean(),
+  events: z.boolean(),
+  sources: z.boolean(),
+  replyDrafts: z.boolean(),
+});
+
+export const loomBriefExportPreviewRequestSchema = z.strictObject({
+  scope: loomBriefExportScopeSchema,
+});
+
+export const loomBriefExportRequestSchema = z.strictObject({
+  scope: loomBriefExportScopeSchema,
+  versionDigest: z.string().min(4).max(128),
+  format: z.enum(["markdown", "docx", "pdf"]),
+  include: loomBriefExportIncludeSchema,
+  selectedItemIds: z.array(boundedId).max(500).optional(),
+});

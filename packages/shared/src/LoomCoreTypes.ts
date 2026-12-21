@@ -434,4 +434,10 @@ export interface LoomCoreBridge extends LoomDeliveryBridge {
   saveQuote(
     input: import("./SelectionQuote.js").SelectionQuoteSaveRequest
   ): Promise<import("./SelectionQuote.js").SelectionQuoteSaveResult>;
+  previewBriefExport(
+    input: import("./LoomBriefExportTypes.js").LoomBriefExportPreviewRequest
+  ): Promise<import("./LoomBriefExportTypes.js").LoomBriefExportPreview>;
+  exportBrief(
+    input: import("./LoomBriefExportTypes.js").LoomBriefExportRequest
+  ): Promise<import("./LoomBriefExportTypes.js").LoomBriefExportResult>;
 }

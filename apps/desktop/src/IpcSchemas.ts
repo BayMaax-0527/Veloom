@@ -3,7 +3,12 @@ import { liteCommand, popupForegroundOptions } from "@veloom/context-loom/lite/L
 import { LOOMI_ICON_STYLES, LOOMI_MOUTH_STYLES, LOOMI_PALETTE_IDS, LOOMI_SPECIES_IDS } from "@veloom/shared";
 import { validCalendarSources } from "@veloom/shared/ScheduledCalendars.js";
 import { z } from "zod";
-import { selectionQuoteSaveRequestSchema, selectionQuoteSchema } from "./IpcSchemasPhase1.js";
+import {
+  loomBriefExportPreviewRequestSchema,
+  loomBriefExportRequestSchema,
+  selectionQuoteSaveRequestSchema,
+  selectionQuoteSchema,
+} from "./IpcSchemasPhase1.js";
 
 const nonEmptyStr = z.string().min(1);
 const boundedId = z.string().min(1).max(512);
@@ -606,6 +611,8 @@ export const DEFAULT_IPC_ARGS_SCHEMAS: Readonly<Record<string, z.ZodType>> = {
   ]),
   "veloom:core:checkPreview": z.tuple([nonEmptyStr, finiteNum, nonEmptyStr]),
   "veloom:core:saveQuote": z.tuple([selectionQuoteSaveRequestSchema]),
+  "veloom:core:previewBriefExport": z.tuple([loomBriefExportPreviewRequestSchema]),
+  "veloom:core:exportBrief": z.tuple([loomBriefExportRequestSchema]),
   "veloom:core:manual": z.tuple([manualTaskCommandSchema]),
 
   // --- MainIpcCore & MainIpcSearchUsage ---

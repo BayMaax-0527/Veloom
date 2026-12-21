@@ -48,6 +48,8 @@ export function registerCoreLoomIpc(rt: MainRuntime) {
   handle("editPreview", core.editPreview);
   handle("checkPreview", core.checkPreview);
   handle("saveQuote", core.saveQuote);
+  handle("previewBriefExport", core.previewBriefExport);
+  handle("exportBrief", core.exportBrief);
   registerSecureIpc(rt, "veloom:core:manual", (_event, command: TaskOperation) => core.update(command), {
     scope: "main-only",
     denyMessage: "该窗口不能访问脉络",

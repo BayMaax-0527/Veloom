@@ -248,6 +248,19 @@ export function createMockVeloomClient(overrides: VeloomClientOverrides = {}): V
         id: `mock-quote-${input.requestId}`,
         title: input.quote.text.slice(0, 32),
       }),
+      previewBriefExport: async () => ({
+        ok: false,
+        error: "暂无可导出的内容",
+        reason: "empty",
+      }),
+      exportBrief: async (input) => ({
+        status: "canceled",
+        format: input.format,
+        isCompiledDaily: input.scope.mode === "compiled_daily",
+        writtenFiles: [],
+        failedItems: [],
+        unverifiedItems: [],
+      }),
     },
     overrides.loom2?.core
   );

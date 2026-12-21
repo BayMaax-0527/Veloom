@@ -685,9 +685,38 @@
       box-shadow 200ms ease,
       background 200ms ease;
   }
+  .turnActions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-top: 4px;
+    opacity: 0.72;
+    transition: opacity 140ms ease;
+  }
+  .turn:hover .turnActions,
+  .turn:focus-within .turnActions {
+    opacity: 1;
+  }
+  .turnActionBtn {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 4px 8px;
+    border-radius: var(--vl-radius-sm);
+    border: var(--vl-border-width) solid var(--vl-border-l2);
+    background: var(--vl-subtle);
+    color: var(--vl-ink-2);
+    font-size: var(--vl-text-xs);
+    cursor: pointer;
+  }
+  .turnActionBtn:hover {
+    background: var(--vl-hover);
+    color: var(--vl-ink);
+  }
   @media (prefers-reduced-motion: reduce) {
     .turn[data-search-hit="true"] .bubble,
-    .user[data-search-hit="true"] .bubble {
+    .user[data-search-hit="true"] .bubble,
+    .turnActions {
       transition: none;
     }
   }
