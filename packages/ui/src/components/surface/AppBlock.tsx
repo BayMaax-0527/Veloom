@@ -1,7 +1,8 @@
 import { Code2, Download, PanelRightOpen, Play, Square } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { z } from "zod";
-import { getVeloomClient } from "../../services/VeloomClient.js";
+import { getVeloomClient, tryGetVeloomClient } from "../../services/VeloomClient.js";
+import { fingerprint, type SurfaceLocation } from "./SurfaceSession.js";
 import styles from "./AppBlock.module.css";
 
 const intentSchema = z.strictObject({ type: z.enum(["ask", "copy", "expand"]), text: z.string().max(1500) });
@@ -13,9 +14,20 @@ function syncTheme(target: Window | null) {
   const root = document.documentElement;
   const values = getComputedStyle(root);
   const tokens = Object.fromEntries(
-    ["bg", "surface", "ink", "muted", "border", "accent", "radius-sm"].map((name) => [
+    [
+      "bg",
+      "surface",
+      "subtle",
+      "hover-solid",
+      "ink",
+      "muted",
+      "border",
+      "border-l2",
+      "accent",
+      "radius-sm",
+    ].map((name) => [
       name === "ink" ? "--vl-text" : "--vl-" + name,
-      values.getPropertyValue("--vl-" + name),
+      values.getPropertyValue("--vl-" + name).trim(),
     ])
   );
   target?.postMessage(
@@ -29,26 +41,41 @@ export default function AppBlock({
   active,
   expand,
   prefill,
+  location,
+  draftKey,
   embedded = false,
 }: {
   code: string;
   active: boolean;
   expand?: (title: string) => void;
-  prefill?: (text: string) => void;
+  prefill?: (text: string) => void | boolean | Promise<void | boolean>;
+  location?: SurfaceLocation;
+  draftKey?: string;
   embedded?: boolean;
 }) {
   const frame = useRef<HTMLIFrameElement>(null);
   const [url, setUrl] = useState("");
   const [source, setSource] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [accepting, setAccepting] = useState(false);
   const [status, setStatus] = useState("");
   const [intent, setIntent] = useState<z.infer<typeof intentSchema>>();
   const version = useRef(0);
   const lastRequest = useRef(0);
+  const acceptingRef = useRef(false);
+  const latest = useRef({ prefill, draftKey });
+  useEffect(() => {
+    latest.current = { prefill, draftKey };
+  });
+  useEffect(() => {
+    setIntent(undefined);
+  }, [draftKey]);
   const stop = useCallback(() => {
     version.current++;
+    acceptingRef.current = false;
     setUrl("");
     setBusy(false);
+    setAccepting(false);
     setIntent(undefined);
     setStatus("");
   }, []);
@@ -85,6 +112,7 @@ export default function AppBlock({
       }
       if (
         !active ||
+        acceptingRef.current ||
         Date.now() - lastRequest.current < 1000 ||
         (data.type === "expand" && !expand) ||
         (data.type === "ask" && !prefill)
@@ -123,17 +151,63 @@ export default function AppBlock({
     }
   };
   const accept = async () => {
-    if (!intent) return;
-    setIntent(undefined);
-    if (intent.type === "copy") {
-      try {
-        await navigator.clipboard.writeText(intent.text);
-        setStatus("已复制");
-      } catch {
-        setStatus("无法写入剪贴板");
+    if (!intent || acceptingRef.current) return;
+    const pending = intent;
+    const runVersion = version.current;
+    const startDraftKey = latest.current.draftKey;
+    if (pending.type === "expand") {
+      setIntent(undefined);
+      expand?.("离线应用");
+      return;
+    }
+    acceptingRef.current = true;
+    setAccepting(true);
+    try {
+      if (pending.type === "copy") {
+        try {
+          await navigator.clipboard.writeText(pending.text);
+          if (runVersion === version.current) setStatus("已复制");
+        } catch {
+          if (runVersion === version.current) setStatus("无法写入剪贴板");
+        }
+        return;
       }
-    } else if (intent.type === "ask") prefill?.("离线应用建议的追问：" + intent.text);
-    else expand?.("离线应用");
+      if (location?.owner.kind === "loomi") {
+        const surfaceApi = tryGetVeloomClient()?.surface;
+        if (!surfaceApi) {
+          if (runVersion === version.current) setStatus("当前应用仅可在本机使用");
+          return;
+        }
+        try {
+          const digest = await fingerprint(code);
+          const record = await surfaceApi.state({ owner: location.owner, slot: location.slot, digest });
+          if (runVersion !== version.current || startDraftKey !== latest.current.draftKey) return;
+          if (!record.canShare) {
+            setStatus("当前应用仅可在本机使用");
+            return;
+          }
+        } catch {
+          if (runVersion === version.current) setStatus("当前应用仅可在本机使用");
+          return;
+        }
+      }
+      if (runVersion !== version.current || startDraftKey !== latest.current.draftKey) return;
+      const prefillFn = latest.current.prefill;
+      if (!prefillFn) return;
+      try {
+        const accepted = await prefillFn("离线应用建议的追问：" + pending.text);
+        if (runVersion !== version.current) return;
+        setStatus(accepted === false ? "未填入，请核对当前草稿范围" : "已填入草稿，可编辑后发送");
+      } catch {
+        if (runVersion === version.current) setStatus("未能填入草稿");
+      }
+    } finally {
+      if (runVersion === version.current) {
+        acceptingRef.current = false;
+        setAccepting(false);
+        setIntent(undefined);
+      }
+    }
   };
   const download = () => {
     const a = document.createElement("a");
@@ -239,11 +313,17 @@ export default function AppBlock({
               <button
                 type="button"
                 className={`${styles.btn} ${styles.btnPrimary}`}
+                disabled={accepting}
                 onClick={() => void accept()}
               >
                 {intent.type === "ask" ? "填入草稿" : intent.type === "copy" ? "复制到剪贴板" : "在右栏打开"}
               </button>
-              <button type="button" className={styles.btn} onClick={() => setIntent(undefined)}>
+              <button
+                type="button"
+                className={styles.btn}
+                disabled={accepting}
+                onClick={() => setIntent(undefined)}
+              >
                 忽略
               </button>
             </div>

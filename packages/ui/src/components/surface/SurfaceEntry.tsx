@@ -81,7 +81,9 @@ export function SurfaceEntry({
             expand={expand}
             active={active}
             embedded={embedded}
-            prefill={bridge.location?.owner.kind === "loomi" ? undefined : bridge.prefill}
+            location={bridge.location}
+            draftKey={bridge.draftKey}
+            prefill={bridge.prefill}
           />
         )}
       </Suspense>
