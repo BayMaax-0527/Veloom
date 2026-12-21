@@ -27,6 +27,7 @@ import { useSpeechRecorder } from "./UseSpeechRecorder.js";
 import styles from "./LoomiComposer.module.css";
 import { LoomiComposerMenu, type LoomiComposerMenuItem } from "./LoomiComposerMenu.js";
 import { useLoomiModel } from "./LoomiModelChoice.js";
+import { SelectionQuoteBar } from "./SelectionQuoteBar.js";
 
 type Drafts = ReturnType<typeof useLoomiDrafts> &
   Pick<AgentController, "setError" | "pending"> &
@@ -546,6 +547,15 @@ export function LoomiComposer({
         }}
       >
         {chat && !submittingChat && <SurfaceReferenceBar scope={loomiScope(key, domain)} />}
+        {chat && !submittingChat && (
+          <SelectionQuoteBar
+            items={attachments.flatMap((a) => (a.kind === "quote" ? [{ id: a.id, quote: a.quote }] : []))}
+            disabled={busy}
+            onRemove={(id) =>
+              agent.edit(key, (prev) => ({ attachments: prev.attachments.filter((a) => a.id !== id) }))
+            }
+          />
+        )}
         {menuKind && menuItems.length > 0 && (
           <LoomiComposerMenu
             kind={menuKind}
@@ -599,10 +609,11 @@ export function LoomiComposer({
             {model.hint && <span>{model.hint}</span>}
           </div>
         )}
-        {!submittingChat && attachments.length > 0 && (
+        {!submittingChat && attachments.some((item) => item.kind !== "quote") && (
           <div className={styles.files}>
             {chat && <span>本轮使用{project && !focused ? " · " + project.name : ""}</span>}
             {attachments.map((item) => {
+              if (item.kind === "quote") return null;
               if (item.kind === "image")
                 return (
                   <button
@@ -651,7 +662,7 @@ export function LoomiComposer({
                 </div>
               );
             })}
-            {chat && attachments.length > 0 && (
+            {chat && attachments.some((item) => item.kind !== "quote") && (
               <>
                 {agent.create && !images.length && (
                   <button type="button" disabled={busy} onClick={() => transfer("todo")}>

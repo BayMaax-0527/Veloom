@@ -10,6 +10,7 @@ import type {
 } from "@veloom/shared/CoreTypes";
 import type { CoreProgress, CoreState } from "@veloom/shared/LoomCoreTypes";
 import type { LiteCardView, LiteDomain, LiteTurn } from "@veloom/shared/LoomLite";
+import { computeQuoteVersionDigest, quoteAttachmentTitle } from "@veloom/shared/SelectionQuote.js";
 import { RefreshCw, Sparkles } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { formatIpcError } from "../app/ErrorMessages.js";
@@ -17,6 +18,7 @@ import type { AgentController } from "../app/UseProactiveAgent.js";
 import { Button } from "../primitives/Button.js";
 import { useVeloomClient } from "../services/VeloomClient.js";
 import { ElicitationCard } from "./ElicitationCard.js";
+import { pushFloatingToast } from "./FloatingToast.js";
 import { loomiSurface } from "./surface/LoomiSurface.js";
 import { MarkdownView } from "./MarkdownView.js";
 import type { InstalledPluginEntry } from "./PluginsSidebar.js";
@@ -27,6 +29,7 @@ import { stamp, LoomiFace, LoomiHeader } from "./LoomiHeader.js";
 import { LoomiPermissionCard } from "./LoomiPermissionCard.js";
 import { LoomiThinkingBubble } from "./LoomiThinkingBubble.js";
 import { LoomiTimelineSearchBar } from "./LoomiTimelineSearchBar.js";
+import { SelectionActionPopover } from "./SelectionActionPopover.js";
 
 const EMPTY_STARTERS = [
   "整理今天工作区的重点进展",
@@ -67,6 +70,8 @@ function Timeline({
   turns,
   appearance,
   loomiName,
+  defaultDomain,
+  projectId,
   requests,
   respond,
   permissions,
@@ -77,6 +82,8 @@ function Timeline({
   turns: LiteTurn[];
   appearance?: LoomiAppearanceConfig;
   loomiName: string;
+  defaultDomain: LiteDomain;
+  projectId?: string;
 }) {
   const client = useVeloomClient();
   const core = client.loom2.core;
@@ -223,6 +230,7 @@ function Timeline({
             !prev ||
             turn.createdAt - prev.createdAt >= 15 * 60000 ||
             new Date(prev.createdAt).toDateString() !== new Date(turn.createdAt).toDateString();
+          const turnQuoteVersion = turn.text ? computeQuoteVersionDigest(turn.text) : undefined;
           return (
             <article
               key={turn.id}
@@ -235,9 +243,25 @@ function Timeline({
               {turn.domain === "personal" && <small className={styles.meta}>个人</small>}
               {turn.text &&
                 (turn.role === "user" ? (
-                  <div className={styles.bubble}>{turn.text}</div>
+                  <div
+                    className={styles.bubble}
+                    data-quotable-source="loomi_turn"
+                    data-quote-id={turn.id}
+                    data-quote-domain={turn.domain}
+                    data-quote-title="我的消息"
+                    data-quote-version={turnQuoteVersion}
+                  >
+                    {turn.text}
+                  </div>
                 ) : (
-                  <div className={styles.bubble}>
+                  <div
+                    className={styles.bubble}
+                    data-quotable-source="loomi_turn"
+                    data-quote-id={turn.id}
+                    data-quote-domain={turn.domain}
+                    data-quote-title={loomiName}
+                    data-quote-version={turnQuoteVersion}
+                  >
                     <MarkdownView
                       passive
                       content={turn.text}
@@ -317,6 +341,61 @@ function Timeline({
           );
         })}
       </div>
+      <SelectionActionPopover
+        containerRef={host}
+        defaultDomain={defaultDomain}
+        onQuoteFollowUp={(quotes) => {
+          agent.setMode("chat");
+          agent.edit(agent.chatKey, (prev) => {
+            const existing = new Set(
+              prev.attachments.flatMap((item) =>
+                item.kind === "quote"
+                  ? [
+                      `${item.quote.sourceKind}:${item.quote.sourceId}:${item.quote.startOffset}:${item.quote.endOffset}:${item.quote.versionDigest}`,
+                    ]
+                  : []
+              )
+            );
+            const additions = quotes
+              .filter(
+                (q) =>
+                  !existing.has(
+                    `${q.sourceKind}:${q.sourceId}:${q.startOffset}:${q.endOffset}:${q.versionDigest}`
+                  )
+              )
+              .map((q) => ({
+                id: `quote-${crypto.randomUUID()}`,
+                kind: "quote" as const,
+                name: quoteAttachmentTitle(q),
+                quote: q,
+              }));
+            return {
+              attachments: additions.length ? [...prev.attachments, ...additions] : prev.attachments,
+              domain: prev.domain ?? quotes[0]?.domain ?? defaultDomain,
+            };
+          });
+          requestAnimationFrame(() => document.getElementById("agent-input")?.focus());
+        }}
+        onSaveQuote={async (quote, target, domain) => {
+          const res = await core.saveQuote({
+            requestId: crypto.randomUUID(),
+            target,
+            domain,
+            projectId,
+            quote,
+          });
+          if (!res.ok) {
+            agent.setError(res.error || "转存失败，请重新选择");
+            return;
+          }
+          await agent.refresh();
+          pushFloatingToast(
+            target === "todo"
+              ? `已将选中片段记为${domain === "personal" ? "个人" : "工作"}待办`
+              : `已将选中片段存入${domain === "personal" ? "个人" : "工作"} Loomi`
+          );
+        }}
+      />
     </div>
   );
 }
@@ -536,6 +615,8 @@ export function ProactiveAgentView(props: LoomiProps) {
           turns={view.turns}
           appearance={loomiAppearance}
           loomiName={loomiName}
+          defaultDomain={props.defaultDomain}
+          projectId={props.project?.id}
           requests={props.requests}
           respond={props.respond}
           permissions={props.permissions}

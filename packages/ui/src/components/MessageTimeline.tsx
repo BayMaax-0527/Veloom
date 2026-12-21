@@ -1,5 +1,6 @@
 import type { SurfaceBridge } from "./surface/SurfaceSession.js";
 import type { PreviewArtifact } from "./RightWorkbenchTypes.js";
+import { computeQuoteVersionDigest } from "@veloom/shared/SelectionQuote.js";
 import { useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
@@ -33,6 +34,7 @@ import {
 
 interface MessageTimelineProps {
   surface?: SurfaceBridge & { sessionId?: string; messageId?: string };
+  quotable?: { sessionId: string; messageId: string; title?: string };
   blocks: TimelineBlock[];
   providerLabel: string;
   isStreaming?: boolean;
@@ -94,6 +96,7 @@ function summarizeProcessStep(block: TimelineBlock, preferLatestLine: boolean): 
 
 export function MessageTimeline({
   surface,
+  quotable,
   blocks,
   providerLabel,
   isStreaming = false,
@@ -164,6 +167,12 @@ export function MessageTimeline({
         .join("\n\n")
         .trim(),
     [blocks]
+  );
+
+  const quoteVersion = useMemo(
+    () =>
+      quotable && !isStreaming && plainReplyText ? computeQuoteVersionDigest(plainReplyText) : undefined,
+    [quotable, isStreaming, plainReplyText]
   );
 
   // Fold thinking, tool calls, and any interleaved intermediate output up through the last
@@ -371,22 +380,31 @@ export function MessageTimeline({
             </div>
           )}
 
-          {trailingBlocks.map((block, index) => {
-            const isLast = index === trailingBlocks.length - 1;
-            const prev = index > 0 ? trailingBlocks[index - 1] : null;
-            const needsResponseGap =
-              (block.type === "text" && prev && prev.type !== "text") ||
-              (block.type !== "text" && prev && prev.type === "text");
-            return (
-              <div
-                key={block.id}
-                className={`tl-flow-item${needsResponseGap ? " has-response-gap" : ""}`}
-                data-block-type={block.type}
-              >
-                {renderSingleBlock(block, isLast)}
-              </div>
-            );
-          })}
+          <div
+            data-quotable-source={quotable && !isStreaming && quoteVersion ? "chat_message" : undefined}
+            data-quotable-streaming={isStreaming ? "true" : undefined}
+            data-quote-id={quotable?.messageId}
+            data-quote-session={quotable?.sessionId}
+            data-quote-title={quotable?.title ?? providerLabel}
+            data-quote-version={quoteVersion}
+          >
+            {trailingBlocks.map((block, index) => {
+              const isLast = index === trailingBlocks.length - 1;
+              const prev = index > 0 ? trailingBlocks[index - 1] : null;
+              const needsResponseGap =
+                (block.type === "text" && prev && prev.type !== "text") ||
+                (block.type !== "text" && prev && prev.type === "text");
+              return (
+                <div
+                  key={block.id}
+                  className={`tl-flow-item${needsResponseGap ? " has-response-gap" : ""}`}
+                  data-block-type={block.type}
+                >
+                  {renderSingleBlock(block, isLast)}
+                </div>
+              );
+            })}
+          </div>
         </div>
       )}
 

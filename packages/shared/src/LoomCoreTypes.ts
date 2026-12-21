@@ -431,4 +431,7 @@ export interface LoomCoreBridge extends LoomDeliveryBridge {
   editPreview(input: CorePreviewEdit): Promise<CoreRevision>;
   inspect(id: string, ref: string): Promise<{ content: string; start: number; end: number; label: string }>;
   checkPreview(id: string, revision: number, proposal: string): Promise<{ valid: boolean; message: string }>;
+  saveQuote(
+    input: import("./SelectionQuote.js").SelectionQuoteSaveRequest
+  ): Promise<import("./SelectionQuote.js").SelectionQuoteSaveResult>;
 }

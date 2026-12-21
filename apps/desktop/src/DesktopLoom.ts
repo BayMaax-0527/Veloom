@@ -612,6 +612,18 @@ export class DesktopLoom implements LoomCoreBridge, SnapshotPort {
     if (!this.assistant || this.closing || !access.enabled) throw Error("脉络不可用");
     return surfaceRecord(this.assistant.store.db, request, "loomi");
   }
+  get loomDb() {
+    return this.assistant?.store.db;
+  }
+  async saveQuote(input: import("@veloom/shared/SelectionQuote.js").SelectionQuoteSaveRequest) {
+    if (!this.assistant || this.closing) {
+      return { ok: false, target: input.target, domain: input.domain, error: "脉络暂不可用" };
+    }
+    const { saveVerifiedSelectionQuote } = await import("./SelectionQuoteHost.js");
+    const result = await saveVerifiedSelectionQuote(this.rt, this.assistant.store, input);
+    if (result.ok) await this.changed("quote");
+    return result;
+  }
   async searchLite(query: string) {
     if (!this.assistant || this.closing) return [];
     const access = await this.access();

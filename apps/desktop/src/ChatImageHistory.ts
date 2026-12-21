@@ -1,3 +1,4 @@
+import { buildQuotedMaterialPromptText } from "@veloom/shared/SelectionQuote.js";
 import { createHash } from "node:crypto";
 import { constants } from "node:fs";
 import { open } from "node:fs/promises";
@@ -142,6 +143,12 @@ function summarizeNonImageAttachments(attachments: PromptAttachment[], pastedLim
       const safeName = (att.name || "粘贴文本").replace(/"/g, "'");
       const clipped = clipHistoricalText(att.previewText, pastedLimit);
       parts.push(`<veloom_pasted_text name="${safeName}">\n${clipped}\n</veloom_pasted_text>`);
+    } else if (att.kind === "quote" && att.quote) {
+      const clippedQuote = {
+        ...att.quote,
+        text: clipHistoricalText(att.quote.text, pastedLimit),
+      };
+      parts.push(buildQuotedMaterialPromptText(clippedQuote));
     } else if (att.kind === "file") {
       const label = att.relativePath || att.name || att.path || "文件";
       const ref = att.documentRef

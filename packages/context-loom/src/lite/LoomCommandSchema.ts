@@ -6,15 +6,29 @@ const title = z.string().trim().min(1).max(500);
 const date = z.number().int().nonnegative().max(8640000000000000);
 const domain = z.enum(["work", "personal"]).optional();
 
+const selectionQuoteSchema = z.strictObject({
+  sourceKind: z.enum(["chat_message", "loomi_turn"]),
+  sourceId: token,
+  sessionId: token.optional(),
+  domain: z.enum(["work", "personal"]).optional(),
+  sourceTitle: z.string().max(256).optional(),
+  startOffset: z.number().int().nonnegative().max(2_000_000),
+  endOffset: z.number().int().nonnegative().max(2_000_000),
+  text: z.string().min(1).max(4000),
+  versionDigest: z.string().min(4).max(128),
+  truncated: z.boolean().optional(),
+});
+
 const foregroundAttachmentSchema = z.strictObject({
   id: z.string().min(1).max(8192),
   name: z.string().min(1).max(1024),
-  kind: z.enum(["file", "image", "pasted_text"]),
+  kind: z.enum(["file", "image", "pasted_text", "quote"]),
   path: z.string().min(1).max(4096).optional(),
   mimeType: z.string().max(256).optional(),
   size: z.number().nonnegative().optional(),
   dataBase64: z.string().optional(),
   previewText: z.string().optional(),
+  quote: selectionQuoteSchema.optional(),
   nodeIds: z.array(token).optional(),
   relativePath: z.string().max(4096).optional(),
   isExternal: z.boolean().optional(),

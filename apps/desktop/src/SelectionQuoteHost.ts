@@ -1,0 +1,226 @@
+import type { LoomLiteDb } from "@veloom/context-loom/lite/LoomLiteDb";
+import { createManual } from "@veloom/context-loom/lite/LoomConversation";
+import { permitted } from "@veloom/context-loom/lite/LoomWork";
+import type { LiteDomain } from "@veloom/shared/LoomLite.js";
+import { GLOBAL_LOOM_ID } from "@veloom/shared/LoomTypes.js";
+import {
+  computeQuoteVersionDigest,
+  extractChatMessageQuotableText,
+  isValidQuoteSelectionText,
+  normalizeQuoteSourceText,
+  quoteAttachmentTitle,
+  type SelectionQuotePayload,
+  type SelectionQuoteSaveRequest,
+  type SelectionQuoteSaveResult,
+} from "@veloom/shared/SelectionQuote.js";
+import type { MessageRecord, PromptAttachment } from "@veloom/shared/Types.js";
+import type { MainRuntime } from "./MainRuntime.js";
+import { saveQuickInboxCapture } from "./QuickInbox.js";
+
+export interface QuoteVerificationContext {
+  chatDb?: {
+    getSession(id: string): { id: string; projectId: string; archived?: boolean } | null | undefined;
+    listMessages(sessionId: string): MessageRecord[];
+  };
+  loomDb?: LoomLiteDb["db"];
+  /** When provided, regular chat quote attachments must belong to this active session. */
+  activeSessionId?: string;
+  /** True when the quote is about to leave the device to a cloud/external model. */
+  externalModel: boolean;
+}
+
+export type QuoteVerificationResult =
+  | { ok: true; sourceText: string; domain?: LiteDomain }
+  | { ok: false; reason: "revoked" | "version_changed" | "invalid"; message: string };
+
+interface TurnQuoteRow {
+  turn_id: string;
+  domain: LiteDomain;
+  role: string;
+  content_md: string;
+  citations_json: string;
+}
+
+/**
+ * Re-verifies a user-selected quote against live desktop state before sending to a model
+ * or saving to todos/Loomi. Never leaks restricted source text in error messages.
+ */
+export function verifySelectionQuote(
+  ctx: QuoteVerificationContext,
+  quote: SelectionQuotePayload
+): QuoteVerificationResult {
+  if (!quote || !isValidQuoteSelectionText(quote.text)) {
+    return { ok: false, reason: "invalid", message: "引用片段无效或长度不足，请重新划词选择。" };
+  }
+  if (quote.endOffset < quote.startOffset) {
+    return { ok: false, reason: "invalid", message: "引用选区范围无效，请重新划词选择。" };
+  }
+
+  if (quote.sourceKind === "chat_message") {
+    const sessionId = quote.sessionId?.trim();
+    if (!sessionId || !ctx.chatDb) {
+      return { ok: false, reason: "revoked", message: "所引用对话已不可用，请移除引用后重试。" };
+    }
+    if (ctx.activeSessionId && sessionId !== ctx.activeSessionId) {
+      return {
+        ok: false,
+        reason: "revoked",
+        message: "引用来自其他会话，不能跨会话直接附带，请移除引用后重试。",
+      };
+    }
+    const session = ctx.chatDb.getSession(sessionId);
+    if (!session) {
+      return { ok: false, reason: "revoked", message: "所引用会话已删除或不可用，请移除引用后重试。" };
+    }
+    const message = ctx.chatDb.listMessages(sessionId).find((item) => item.id === quote.sourceId);
+    if (!message) {
+      return { ok: false, reason: "revoked", message: "所引用消息已删除或不可用，请移除引用后重试。" };
+    }
+    const currentText = extractChatMessageQuotableText(message);
+    if (computeQuoteVersionDigest(currentText) !== quote.versionDigest) {
+      return {
+        ok: false,
+        reason: "version_changed",
+        message: "所引用原文已变更，请重新划词选择后再发送。",
+      };
+    }
+    return { ok: true, sourceText: currentText };
+  }
+
+  if (quote.sourceKind === "loomi_turn") {
+    if (!ctx.loomDb) {
+      return { ok: false, reason: "revoked", message: "所引用记录的来源已不可用，请移除引用后重试。" };
+    }
+    const row = ctx.loomDb
+      .prepare("SELECT turn_id, domain, role, content_md, citations_json FROM agent_turns WHERE turn_id=?")
+      .get(quote.sourceId) as TurnQuoteRow | undefined;
+    if (!row || !permitted(ctx.loomDb, row, false)) {
+      return {
+        ok: false,
+        reason: "revoked",
+        message: "所引用内容的来源权限已撤回或已清除，请移除引用后重试。",
+      };
+    }
+    if (ctx.externalModel && !permitted(ctx.loomDb, row, true)) {
+      return {
+        ok: false,
+        reason: "revoked",
+        message: "所引用内容仅限本机查看，无法随消息发给所选模型。",
+      };
+    }
+    const currentText = normalizeQuoteSourceText(String(row.content_md ?? ""));
+    if (computeQuoteVersionDigest(currentText) !== quote.versionDigest) {
+      return {
+        ok: false,
+        reason: "version_changed",
+        message: "所引用原文已变更，请重新划词选择后再发送。",
+      };
+    }
+    return { ok: true, sourceText: currentText, domain: row.domain };
+  }
+
+  return { ok: false, reason: "invalid", message: "不支持的引用来源类型。" };
+}
+
+export function assertVerifiedQuoteAttachments(
+  ctx: QuoteVerificationContext,
+  attachments: readonly PromptAttachment[] | undefined
+): void {
+  if (!attachments?.length) return;
+  for (const att of attachments) {
+    if (att.kind !== "quote") continue;
+    if (!att.quote) {
+      throw new Error("引用附件缺少原文定位信息，请重新划词选择。");
+    }
+    const verdict = verifySelectionQuote(ctx, att.quote);
+    if (!verdict.ok) {
+      throw new Error(verdict.message);
+    }
+  }
+}
+
+export async function saveVerifiedSelectionQuote(
+  rt: MainRuntime,
+  store: LoomLiteDb,
+  input: SelectionQuoteSaveRequest
+): Promise<SelectionQuoteSaveResult> {
+  const verdict = verifySelectionQuote(
+    {
+      chatDb: rt.db,
+      loomDb: store.db,
+      externalModel: false,
+    },
+    input.quote
+  );
+  if (!verdict.ok) {
+    return {
+      ok: false,
+      target: input.target,
+      domain: input.domain,
+      error: verdict.message,
+      reason: verdict.reason,
+    };
+  }
+
+  const excerpt = input.quote.text.trim();
+  const title = quoteAttachmentTitle(input.quote);
+  const now = Date.now();
+
+  if (input.target === "todo") {
+    const workId = createManual(
+      store,
+      {
+        op: "create",
+        requestId: input.requestId,
+        title,
+        domain: input.domain,
+      },
+      now,
+      {
+        note: excerpt,
+        projectId: input.projectId,
+        local: true,
+      }
+    );
+    return {
+      ok: true,
+      target: "todo",
+      domain: input.domain,
+      id: workId,
+      title,
+    };
+  }
+
+  const workspace = input.projectId ? rt.db.getProject(input.projectId) : null;
+  const policy = await rt.configStore.getPermissionPolicy().catch(() => null);
+  const { result } = await saveQuickInboxCapture({
+    dataDir: rt.dataDir,
+    projectId: GLOBAL_LOOM_ID,
+    projectRoot: workspace?.path ?? null,
+    workspaceId: workspace?.id ?? null,
+    allowedDataSubdirs: rt.db.listProjects().map((p) => p.path),
+    protectedFilePatterns: policy?.protectedFilePatterns,
+    input: {
+      projectId: input.projectId,
+      domainScope: input.domain,
+      text: excerpt,
+    },
+    ownerPrincipal: null,
+  });
+  if (!result.ok) {
+    return {
+      ok: false,
+      target: "loomi",
+      domain: input.domain,
+      error: result.error || "存入 Loomi 失败",
+    };
+  }
+  rt.loomCore.captureSaved(input.domain, result.entryId);
+  return {
+    ok: true,
+    target: "loomi",
+    domain: input.domain,
+    id: result.entryId,
+    title,
+  };
+}

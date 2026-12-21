@@ -30,6 +30,7 @@ import type { MessageInput } from "./Database.js";
 import { CANCELLED_ASSISTANT_NOTICE_TITLE, FAILED_USER_TURN_BLOCK_ID } from "./DatabaseMessages.js";
 import { assertMindMapBranches } from "./DocumentPromptCompiler.js";
 import { assertProjectFileIdentities } from "./ProjectFileIdentity.js";
+import { assertVerifiedQuoteAttachments } from "./SelectionQuoteHost.js";
 import { apiPrompt, executeDirect, executeNative, openDirectWorkspace } from "./SharedTurn.js";
 
 function appendCancelledNoticeBlock(blocks: TimelineBlock[]): TimelineBlock[] {
@@ -191,6 +192,15 @@ async function executeReservedChatTurn(
   };
   await assertProjectFileIdentities(handles, imageAccess);
   await assertMindMapBranches(handles, imageAccess);
+  assertVerifiedQuoteAttachments(
+    {
+      chatDb: rt.db,
+      loomDb: rt.loomCore?.loomDb,
+      activeSessionId: sessionId,
+      externalModel: true,
+    },
+    handles
+  );
   const resolveMentions = createChatMentionResolver(rt.db, sess.providerId, project.path, project.id);
   const safeAttachments = brief
     ? handles

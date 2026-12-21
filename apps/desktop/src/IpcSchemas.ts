@@ -3,6 +3,7 @@ import { liteCommand, popupForegroundOptions } from "@veloom/context-loom/lite/L
 import { LOOMI_ICON_STYLES, LOOMI_MOUTH_STYLES, LOOMI_PALETTE_IDS, LOOMI_SPECIES_IDS } from "@veloom/shared";
 import { validCalendarSources } from "@veloom/shared/ScheduledCalendars.js";
 import { z } from "zod";
+import { selectionQuoteSaveRequestSchema, selectionQuoteSchema } from "./IpcSchemasPhase1.js";
 
 const nonEmptyStr = z.string().min(1);
 const boundedId = z.string().min(1).max(512);
@@ -170,6 +171,7 @@ const promptAttachmentSchema = z.looseObject({
     "plugin",
     "pasted_text",
     "schedule_run",
+    "quote",
   ]),
   name: z.string().max(1024).optional(),
   path: z.string().max(4096).optional(),
@@ -179,6 +181,7 @@ const promptAttachmentSchema = z.looseObject({
   sourceLabel: z.string().max(512).optional(),
   mimeType: z.string().max(256).optional(),
   size: z.number().nonnegative().optional(),
+  quote: selectionQuoteSchema.optional(),
 });
 
 const matterTurnTargetSchema = z
@@ -602,6 +605,7 @@ export const DEFAULT_IPC_ARGS_SCHEMAS: Readonly<Record<string, z.ZodType>> = {
     }),
   ]),
   "veloom:core:checkPreview": z.tuple([nonEmptyStr, finiteNum, nonEmptyStr]),
+  "veloom:core:saveQuote": z.tuple([selectionQuoteSaveRequestSchema]),
   "veloom:core:manual": z.tuple([manualTaskCommandSchema]),
 
   // --- MainIpcCore & MainIpcSearchUsage ---

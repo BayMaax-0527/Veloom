@@ -156,6 +156,8 @@ export async function prepareFiles(
       });
     } else if (raw.kind === "pasted_text" && raw.previewText) {
       items.push({ id: raw.id, name: raw.name, kind: "pasted_text", previewText: raw.previewText });
+    } else if (raw.kind === "quote" && raw.quote) {
+      items.push({ id: raw.id, name: raw.name, kind: "quote", quote: raw.quote });
     } else throw new Error("附件内容缺失，请重新选择");
   }
   const access = {

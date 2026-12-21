@@ -298,8 +298,19 @@ export interface PromptAttachment {
   brief?: { signal: string; scope: number; revision: number; position: number };
   /** An explicit document or one suggested paragraph. No text, paths or source data. */
   library?: { revision: number; anchor?: string; paragraphRevision?: number; digest?: string };
+  /** Explicit user-selected quote metadata for B3-02 follow-up without mixing into handwritten text. */
+  quote?: import("./SelectionQuote.js").SelectionQuotePayload;
   id: string;
-  kind: "image" | "file" | "loom_note" | "rule" | "conversation" | "plugin" | "pasted_text" | "schedule_run";
+  kind:
+    | "image"
+    | "file"
+    | "loom_note"
+    | "rule"
+    | "conversation"
+    | "plugin"
+    | "pasted_text"
+    | "schedule_run"
+    | "quote";
   name: string;
   path?: string;
   relativePath?: string;

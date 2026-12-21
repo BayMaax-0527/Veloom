@@ -126,6 +126,7 @@ export interface VeloomInvokeContractMap {
   "veloom:core:decide": FnContract<VeloomApi["loom2"]["core"]["decide"]>;
   "veloom:core:editPreview": FnContract<VeloomApi["loom2"]["core"]["editPreview"]>;
   "veloom:core:checkPreview": FnContract<VeloomApi["loom2"]["core"]["checkPreview"]>;
+  "veloom:core:saveQuote": FnContract<VeloomApi["loom2"]["core"]["saveQuote"]>;
 }
 
 export type VeloomTypedInvokeChannel = keyof VeloomInvokeContractMap;

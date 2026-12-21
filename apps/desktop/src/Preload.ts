@@ -442,6 +442,7 @@ const api: VeloomApi = {
       editPreview: (input) => ipcRenderer.invoke("veloom:core:editPreview", input),
       checkPreview: (id, revision, proposal) =>
         ipcRenderer.invoke("veloom:core:checkPreview", id, revision, proposal),
+      saveQuote: (input) => ipcRenderer.invoke("veloom:core:saveQuote", input),
     },
     createManualTodo: (input) => ipcRenderer.invoke("veloom:core:manual", { ...input, op: "create" }),
     updateManualTodo: (input) => ipcRenderer.invoke("veloom:core:manual", { ...input, op: "update" }),

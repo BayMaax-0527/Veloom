@@ -49,6 +49,7 @@ import {
   type SlashOption,
 } from "./ComposerHelpers.js";
 import { ComposerAutocompletePopover, ComposerContextBar } from "./ComposerMenus.js";
+import { SelectionQuoteBar } from "./SelectionQuoteBar.js";
 import { SpeechInlineOverlays } from "./SpeechVoiceBar.js";
 import { useSpeechRecorder } from "./UseSpeechRecorder.js";
 
@@ -763,9 +764,17 @@ export function Composer({
               )
           )}
 
+        <SelectionQuoteBar
+          items={attachments.flatMap((a) =>
+            a.kind === "quote" && a.quote ? [{ id: a.id, quote: a.quote }] : []
+          )}
+          disabled={sending}
+          onRemove={(id) => onChangeAttachments(attachments.filter((a) => a.id !== id))}
+        />
+
         <ComposerAttachmentRail
           allowCorrection={loomEnabled && loomReferenceEnabled}
-          attachments={attachments}
+          attachments={attachments.filter((a) => a.kind !== "quote")}
           onRemove={(id) => onChangeAttachments(attachments.filter((a) => matterSelectionKey(a) !== id))}
           onExpandPastedText={(att) => {
             onChangeAttachments(attachments.filter((a) => a.id !== att.id));

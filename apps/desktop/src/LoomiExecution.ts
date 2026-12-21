@@ -44,6 +44,7 @@ import {
   releaseEmptyWorkspace,
 } from "./LoomiFiles.js";
 import { buildPromptBlocks } from "./MainPromptBuilder.js";
+import { assertVerifiedQuoteAttachments } from "./SelectionQuoteHost.js";
 
 export function foregroundModels(access: Access): LiteView["models"] {
   return (access.options.engines ?? []).flatMap((e) =>
@@ -163,6 +164,10 @@ export async function executeLoomi(
     }
   };
   await verifyCardArtifacts(context.focus);
+  assertVerifiedQuoteAttachments(
+    { chatDb: rt.db, loomDb: store.db, externalModel: isCloudModel },
+    r.attachments
+  );
   if (r.attachments?.length) run.update("正在读取 " + r.attachments[0].name);
   const files = await prepareFiles(rt, project, r, popup, signal);
   const { documentScopes, sessionAuthorizedPaths } = files;
@@ -170,6 +175,10 @@ export async function executeLoomi(
   const settings = rt.liveSessionRevision;
   const verify = async () => {
     signal.throwIfAborted();
+    assertVerifiedQuoteAttachments(
+      { chatDb: rt.db, loomDb: store.db, externalModel: isCloudModel },
+      r.attachments
+    );
     const current = await latest();
     check(
       current.enabled &&

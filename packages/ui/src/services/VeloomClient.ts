@@ -241,6 +241,13 @@ export function createMockVeloomClient(overrides: VeloomClientOverrides = {}): V
       lite: async () => ({ turns: [], cards: [], work: [], gaps: [] }),
       history: async () => [],
       deliveryList: async () => [],
+      saveQuote: async (input) => ({
+        ok: true,
+        target: input.target,
+        domain: input.domain,
+        id: `mock-quote-${input.requestId}`,
+        title: input.quote.text.slice(0, 32),
+      }),
     },
     overrides.loom2?.core
   );
