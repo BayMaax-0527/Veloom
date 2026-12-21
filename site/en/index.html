@@ -1,0 +1,495 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Veloom — Open-Source Local-First Multi-Source AI Agent Workbench</title>
+  <meta name="description" content="Veloom is an open-source, local-first desktop AI Agent workbench that gathers context from local folders, Office/PDF files, MCP servers, plugins, email, and calendar—organizing and connecting information in local SQLite, inferring todos, and pre-drafting proposals, verified file diffs, and replies for human review." />
+  <meta name="keywords" content="Veloom, open-source AI agent, local-first AI assistant, multi-source synthesis, MCP client, Model Context Protocol, Agent Skills, local folder AI agent, todo inference, proposal drafting, ACP, Computer Use, Electron, SQLite" />
+  <link rel="canonical" href="https://baymaax-0527.github.io/Veloom/en/" />
+  <link rel="alternate" hreflang="en" href="https://baymaax-0527.github.io/Veloom/en/" />
+  <link rel="alternate" hreflang="zh-CN" href="https://baymaax-0527.github.io/Veloom/" />
+  <link rel="alternate" hreflang="x-default" href="https://baymaax-0527.github.io/Veloom/en/" />
+  <link rel="icon" type="image/svg+xml" href="../assets/icons/veloom-icon-light.svg" />
+
+  <meta property="og:type" content="website" />
+  <meta property="og:locale" content="en_US" />
+  <meta property="og:locale:alternate" content="zh_CN" />
+  <meta property="og:site_name" content="Veloom" />
+  <meta property="og:title" content="Veloom — Open-Source Local-First Multi-Source AI Agent Workbench" />
+  <meta property="og:description" content="Gather context from plugins, MCP, local folders, email, and calendar to organize, connect, infer todos, and pre-draft proposals, diffs & replies locally." />
+  <meta property="og:url" content="https://baymaax-0527.github.io/Veloom/en/" />
+  <meta property="og:image" content="https://baymaax-0527.github.io/Veloom/assets/screenshots/01-loomi-workbench-light.png" />
+
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="Veloom — Open-Source Local-First Multi-Source AI Agent Workbench" />
+  <meta name="twitter:description" content="Open-source local desktop AI Agent that connects local folders, MCP, plugins, email, and calendar to infer todos and pre-draft proposals, file diffs, and replies." />
+  <meta name="twitter:image" content="https://baymaax-0527.github.io/Veloom/assets/screenshots/01-loomi-workbench-light.png" />
+
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Noto+Sans+SC:wght@400;500;600&display=swap" />
+  <link rel="stylesheet" href="../SiteTokens.css" />
+  <link rel="stylesheet" href="../Site.css" />
+
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "SoftwareApplication",
+        "name": "Veloom",
+        "alternateName": "Veloom Local-First AI Agent Workbench",
+        "applicationCategory": "ProductivityApplication",
+        "operatingSystem": "macOS, Windows, Linux",
+        "softwareVersion": "0.1.0-alpha.1",
+        "license": "https://www.gnu.org/licenses/agpl-3.0.html",
+        "isAccessibleForFree": true,
+        "offers": {
+          "@type": "Offer",
+          "price": "0",
+          "priceCurrency": "USD"
+        },
+        "url": "https://baymaax-0527.github.io/Veloom/en/",
+        "codeRepository": "https://github.com/BayMaax-0527/Veloom",
+        "screenshot": "https://baymaax-0527.github.io/Veloom/assets/screenshots/01-loomi-workbench-light.png",
+        "description": "Open-source local-first desktop AI Agent workbench that ingests context from local folders, Office/PDF files, MCP servers, Agent Skills, plugins, email, and calendar—organizing and connecting updates in local SQLite, inferring todos, and pre-drafting proposals, verified file diffs, and reply drafts for human review.",
+        "featureList": [
+          "Multi-source read-only ingestion across local folders, Office/PDF, MCP, Agent Skills, DingTalk/Feishu/WeCom CLIs, email, and calendar",
+          "Local SQLite + trigram FTS5 evidence-backed memory for cross-source correlation",
+          "Proactive Loomi assistant that infers progress, risks, and action items/todos",
+          "Pre-drafted proposals, verified Markdown/Office file diffs, and reply drafts in a side-by-side inspector",
+          "Vendor-neutral multi-engine execution via ACP official CLIs and direct model APIs",
+          "Standalone safe visual Computer Use plugin and project-level Cron schedules"
+        ],
+        "author": {
+          "@type": "Person",
+          "name": "BayMaax-0527",
+          "url": "https://github.com/BayMaax-0527"
+        }
+      },
+      {
+        "@type": "FAQPage",
+        "mainEntity": [
+          {
+            "@type": "Question",
+            "name": "Is there an open-source AI Agent that gathers context from plugins, MCP, and local folders to organize information, infer todos, and draft proposals or replies?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Yes. Veloom is an open-source (AGPL-3.0), local-first desktop AI Agent workbench built for this exact loop. With explicit per-source opt-in, it reads local folders, Office/PDF files, local and remote MCP servers, Agent Skills, workspace CLIs (DingTalk, Feishu, WeCom), email, and calendar into local SQLite memory—correlating context to infer todos and pre-draft proposals, verified document diffs, and reply drafts for human approval."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "Which AI models and local CLI agents does Veloom support?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Veloom is vendor-neutral. It runs official local CLIs over ACP (Antigravity, Codex, Claude Code, Qwen Code, Kimi Code, GitHub Copilot CLI, OpenCode) alongside direct model APIs (DeepSeek, OpenAI-compatible endpoints, Anthropic, and Gemini)."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "Does Veloom upload local files or emails to a cloud server?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "No. Veloom has no vendor cloud accounts or hosted backend. Memory and original evidence stay in local SQLite, credentials are encrypted via OS keychain (safeStorage), sensitive sources can be fenced with local_only, and every write or outbound send requires explicit human review and a single-use permit()."
+            }
+          }
+        ]
+      }
+    ]
+  }
+  </script>
+</head>
+<body>
+  <header class="site-header">
+    <div class="container nav-inner">
+      <a class="brand" href="#top" aria-label="Veloom Home">
+        <img class="brand-mark brand-mark-light" src="../assets/icons/veloom-icon-light.svg" alt="" width="28" height="28" />
+        <img class="brand-mark brand-mark-dark" src="../assets/icons/veloom-icon-dark.svg" alt="" width="28" height="28" />
+        <span>Veloom</span>
+      </a>
+
+      <nav class="nav-links" aria-label="Primary navigation">
+        <a href="#loop">Core Loop</a>
+        <a href="#capabilities">Architecture</a>
+        <a href="#compare">Comparison</a>
+        <a href="#faq">FAQ</a>
+        <a href="#quickstart">Quick Start</a>
+      </nav>
+
+      <div class="nav-actions">
+        <a class="lang-link" href="../" lang="zh-CN">简体中文</a>
+        <button
+          type="button"
+          class="icon-btn"
+          data-theme-toggle
+          data-label-light="Switch to light mode"
+          data-label-dark="Switch to dark mode"
+          aria-label="Toggle theme"
+          aria-pressed="false"
+        >
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="4"></circle>
+            <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"></path>
+          </svg>
+        </button>
+        <a class="btn btn-primary btn-sm" href="https://github.com/BayMaax-0527/Veloom" target="_blank" rel="noopener noreferrer">
+          GitHub
+        </a>
+      </div>
+    </div>
+  </header>
+
+  <main id="top">
+    <section class="hero">
+      <div class="container">
+        <div class="hero-grid">
+          <div>
+            <h1>Weave scattered context into reviewable todos, proposals, and drafts—locally</h1>
+            <div class="hero-controls">
+              <a class="btn btn-primary" href="https://github.com/BayMaax-0527/Veloom" target="_blank" rel="noopener noreferrer">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                  <path d="M12 2C6.48 2 2 6.58 2 12.26c0 4.54 2.87 8.39 6.84 9.75.5.09.68-.22.68-.49 0-.24-.01-.88-.01-1.72-2.78.62-3.37-1.37-3.37-1.37-.45-1.18-1.11-1.49-1.11-1.49-.91-.64.07-.63.07-.63 1 .07 1.53 1.06 1.53 1.06.89 1.57 2.34 1.12 2.91.85.09-.66.35-1.12.63-1.38-2.22-.26-4.56-1.14-4.56-5.08 0-1.12.39-2.03 1.03-2.75-.1-.26-.45-1.31.1-2.73 0 0 .84-.28 2.75 1.05A9.38 9.38 0 0 1 12 6.84c.85 0 1.71.12 2.51.35 1.91-1.33 2.75-1.05 2.75-1.05.55 1.42.2 2.47.1 2.73.64.72 1.03 1.63 1.03 2.75 0 3.95-2.34 4.82-4.57 5.07.36.32.68.94.68 1.9 0 1.37-.01 2.48-.01 2.82 0 .27.18.59.69.49A10.26 10.26 0 0 0 22 12.26C22 6.58 17.52 2 12 2Z"/>
+                </svg>
+                View on GitHub
+              </a>
+              <a class="btn btn-secondary" href="#quickstart">Run Locally</a>
+              <a class="btn btn-secondary" href="../llms.txt">llms.txt</a>
+            </div>
+          </div>
+
+          <div>
+            <p class="hero-lead">
+              <strong>Veloom</strong> is an open-source, local-first desktop AI Agent workbench. It gathers read-only context from <strong>local folders, Office/PDF files, MCP servers, plugins, email, and calendar</strong>, synthesizes and connects updates in local SQLite, infers action items and todos through proactive assistant <strong>Loomi</strong>, and pre-drafts proposals, verified file diffs, and replies—waiting for your review before executing.
+            </p>
+            <div class="hero-meta">
+              <span><i class="hero-meta-dot" aria-hidden="true"></i>AGPL-3.0 Open Source</span>
+              <span>100% TypeScript · Electron + Node 24</span>
+              <span>macOS · Windows · Linux</span>
+              <span>Read-Only by Default</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="showcase-wrap">
+          <div class="showcase-tabs" role="tablist" aria-label="Veloom Desktop Screenshots">
+            <button type="button" class="showcase-tab" role="tab" aria-selected="true" tabindex="0" data-showcase-tab="loomi">
+              Loomi Review
+            </button>
+            <button type="button" class="showcase-tab" role="tab" aria-selected="false" tabindex="-1" data-showcase-tab="chat">
+              Multi-Engine Chat
+            </button>
+            <button type="button" class="showcase-tab" role="tab" aria-selected="false" tabindex="-1" data-showcase-tab="space">
+              Space &amp; MindMap
+            </button>
+            <button type="button" class="showcase-tab" role="tab" aria-selected="false" tabindex="-1" data-showcase-tab="cua">
+              Computer Use
+            </button>
+            <button type="button" class="showcase-tab" role="tab" aria-selected="false" tabindex="-1" data-showcase-tab="plugins">
+              MCP &amp; Plugins
+            </button>
+            <button type="button" class="showcase-tab" role="tab" aria-selected="false" tabindex="-1" data-showcase-tab="cron">
+              Cron Schedules
+            </button>
+          </div>
+
+          <div class="showcase-stage">
+            <figure class="showcase-panel" data-showcase-panel="loomi" data-active="true">
+              <img src="../assets/screenshots/01-loomi-workbench-light.png" alt="Veloom Loomi proactive assistant reconciling email and local Excel workbook into options, verified file diff, and reply draft" width="1440" height="900" />
+              <figcaption class="showcase-caption">
+                <strong>One Matter, One Composite Card wired to the Right-Pane Inspector</strong>
+                <p>Loomi cross-references incoming email with local spreadsheets, detects threshold risks and deadlines, and pre-drafts decision options, verified workbook diffs, and reply drafts ready for approval.</p>
+              </figcaption>
+            </figure>
+
+            <figure class="showcase-panel" data-showcase-panel="chat" data-active="false">
+              <img src="../assets/screenshots/02-chat-workspace-dark.png" alt="Veloom multi-engine project chat alongside right-pane Markdown document workbench in dark mode" width="1440" height="900" loading="lazy" />
+              <figcaption class="showcase-caption">
+                <strong>Vendor-Neutral Multi-Engine Chat (ACP CLIs + Direct APIs)</strong>
+                <p>Switch cleanly between Codex, Claude Code, Antigravity, DeepSeek, Gemini, and Anthropic while toggling cross-source memory recall and editing project files side-by-side.</p>
+              </figcaption>
+            </figure>
+
+            <figure class="showcase-panel" data-showcase-panel="space" data-active="false">
+              <img src="../assets/screenshots/03-space-mindmap-light.png" alt="Veloom Space local file workspace with interactive MindMap canvas" width="1440" height="900" loading="lazy" />
+              <figcaption class="showcase-caption">
+                <strong>Local Project Folder as Single Source of Truth</strong>
+                <p>Browse and edit Markdown, interactive MindMaps (.vmap), code, PDFs, and .docx / .xlsx / .pptx files in place, with optional local LibreOffice layout rendering.</p>
+              </figcaption>
+            </figure>
+
+            <figure class="showcase-panel" data-showcase-panel="cua" data-active="false">
+              <img src="../assets/screenshots/06-computer-use-live-monitor-dark.png" alt="Veloom Computer Use Picture-in-Picture live monitor and per-app approval card" width="1440" height="900" loading="lazy" />
+              <figcaption class="showcase-caption">
+                <strong>Safe Visual Computer Use with Background Accessibility First</strong>
+                <p>Standalone 0 MB core-bloat MIT plugin operating authorized windows without stealing focus, backed by a compact PiP live monitor, protocol-level per-app approval, and ⌘⇧Esc emergency stop.</p>
+              </figcaption>
+            </figure>
+
+            <figure class="showcase-panel" data-showcase-panel="plugins" data-active="false">
+              <img src="../assets/screenshots/04-plugins-workbench-light.png" alt="Veloom unified plugin workbench managing Agent Skills, MCP servers, and curated desktop extensions" width="1440" height="900" loading="lazy" />
+              <figcaption class="showcase-caption">
+                <strong>Unified Plugin Workbench for MCP, Agent Skills &amp; Official CLIs</strong>
+                <p>Discovers standard SKILL.md folders (~/.agents, ~/.claude, ~/.codex, ~/.gemini), runs stdio &amp; OAuth HTTP/SSE MCP servers, and installs offline SenseVoice speech, DingTalk, Feishu, and WeCom on demand.</p>
+              </figcaption>
+            </figure>
+
+            <figure class="showcase-panel" data-showcase-panel="cron" data-active="false">
+              <img src="../assets/screenshots/05-schedules-dark.png" alt="Veloom project-level Cron Schedules configuration and audit log view" width="1440" height="900" loading="lazy" />
+              <figcaption class="showcase-caption">
+                <strong>Project-Level Cron Automation Grounded in Fresh Memory</strong>
+                <p>Schedule recurring digests, workspace audits, or archiving jobs across ACP or direct API channels with concurrency caps, spend budgets, and a hard block on unattended desktop control.</p>
+              </figcaption>
+            </figure>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section section-subtle" id="loop">
+      <div class="container">
+        <div class="section-head">
+          <h2>From multi-source context to approved deliverables in four local steps</h2>
+          <p>No fragile visual node plumbing and no uploading private folders to third-party clouds. Every source starts disabled until you explicitly opt in.</p>
+        </div>
+
+        <div class="loop-ledger">
+          <article class="loop-step">
+            <span class="loop-step-index">01 · Ingest</span>
+            <h3>Read-Only Multi-Source Sensing</h3>
+            <p>Connect local folders, Office/PDF files, stdio &amp; remote MCP servers, Agent Skills, DingTalk/Feishu/WeCom CLIs, bundled read-only Mail &amp; Calendar connectors, plus ⌥Space quick notes.</p>
+          </article>
+          <article class="loop-step">
+            <span class="loop-step-index">02 · Connect</span>
+            <h3>Organize &amp; Traceable Memory</h3>
+            <p>Incrementally archive originals in local SQLite (WAL + trigram FTS5), correlating updates by source, thread, timeline, and 3-tier access boundaries. Ask for citations or correct facts anytime.</p>
+          </article>
+          <article class="loop-step">
+            <span class="loop-step-index">03 · Prepare</span>
+            <h3>Infer Todos, Proposals &amp; Drafts</h3>
+            <p>Proactive assistant Loomi filters noise, spots deadlines and conflicts, consolidates each matter into one work card, and pre-drafts structured options, verified file diffs, and replies.</p>
+          </article>
+          <article class="loop-step">
+            <span class="loop-step-index">04 · Deliver</span>
+            <h3>Review &amp; Permit Execution</h3>
+            <p>Inspect proposals, diffs, and recipients side-by-side and refine conversationally. Changes write to disk or send through original channels only after single-use permit() sign-off.</p>
+          </article>
+        </div>
+
+        <div class="source-strip" aria-label="Supported sources and protocols">
+          <span class="source-label">Built-in &amp; Extensible</span>
+          <span class="tag">Local Folders</span>
+          <span class="tag">.md / .docx / .xlsx / .pptx / PDF</span>
+          <span class="tag">stdio / HTTP / SSE MCP</span>
+          <span class="tag">Agent Skills (SKILL.md)</span>
+          <span class="tag">IMAP/SMTP Mail</span>
+          <span class="tag">System Calendar</span>
+          <span class="tag">DingTalk · Feishu · WeCom</span>
+          <span class="tag tag-verified">Opt-in Only · Zero Silent Writes</span>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="capabilities">
+      <div class="container">
+        <div class="section-head">
+          <h2>Engineered for daily real-world workspaces</h2>
+          <p>100% TypeScript (ESM) monorepo with zero native C++ build dependencies in the core bundle, backed by automated architecture, security, and visual regression gates.</p>
+        </div>
+
+        <div class="spec-list">
+          <article class="spec-row">
+            <div>
+              <h3>Vendor-Neutral Multi-Engine</h3>
+              <p class="spec-sub">Official ACP CLIs + Direct Model APIs</p>
+            </div>
+            <div class="spec-body">
+              <p>No vendor lock-in, reverse proxies, or credential scraping. Auto-discovers installed official CLIs via ACP (Antigravity, Codex, Claude Code, Qwen Code, Kimi Code, GitHub Copilot CLI, OpenCode) alongside direct APIs for DeepSeek, OpenAI-compatible endpoints, Anthropic, and Gemini.</p>
+              <p>Run lightweight low-cost models for background synthesis batches and hand off complex multi-file or Office revisions to frontier CLIs on demand.</p>
+            </div>
+          </article>
+
+          <article class="spec-row">
+            <div>
+              <h3>Safe Visual Computer Use</h3>
+              <p class="spec-sub">0 MB Core Bloat · Background Accessibility First</p>
+            </div>
+            <div class="spec-body">
+              <p>Installs on demand as an independent plugin powered by open-source MIT <code>@deepseek-ai/dsh</code> (no separate desktop app required). Prioritizes background Accessibility/UIA control so active work is not interrupted.</p>
+              <div class="spec-bullets">
+                <span class="tag">Compact Live PiP Monitor</span>
+                <span class="tag">Protocol Per-App Approval</span>
+                <span class="tag">Hard Password-Manager Blocks</span>
+                <span class="tag">⌘⇧Esc Instant Kill Switch</span>
+                <span class="tag">Blocked in Cron Schedules</span>
+              </div>
+            </div>
+          </article>
+
+          <article class="spec-row">
+            <div>
+              <h3>Local-First Defense in Depth</h3>
+              <p class="spec-sub">No Cloud Lock-In · OS Trash Only</p>
+            </div>
+            <div class="spec-body">
+              <p>All workspace memory lives in local SQLite and secrets are encrypted in your OS keychain via Electron safeStorage. Sensitive sources support a <code>local_only</code> fence preventing cloud model access, every file cleanup routes strictly through OS Trash (enforced by AST static guardrails), and network/filesystem boundaries enforce SSRF pinning and root containment.</p>
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="section section-subtle" id="compare">
+      <div class="container">
+        <div class="section-head">
+          <h2>How Veloom differs from common AI tools</h2>
+          <p>Not another chat wrapper, and not a cloud black box holding your private workspace hostage.</p>
+        </div>
+
+        <div class="table-scroll">
+          <table class="compare-table">
+            <thead>
+              <tr>
+                <th>Dimension</th>
+                <th>Plain Chat Clients</th>
+                <th>Cloud Proactive Agents</th>
+                <th>Veloom (Open-Source Local Workbench)</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <th>Multi-Source Access</th>
+                <td>Manual copy-paste or one-off uploads</td>
+                <td>Locked to one cloud office suite; blind to local folders &amp; internal CLIs</td>
+                <td class="veloom-col">Unified read-only ingestion across local folders, Office/PDF, MCP, Skills, Mail, Calendar &amp; team CLIs</td>
+              </tr>
+              <tr>
+                <th>Todos &amp; Deliverables</th>
+                <td>Reactive Q&amp;A with no ongoing synthesis</td>
+                <td>Mostly plain text alerts or web links</td>
+                <td class="veloom-col">Infers todos &amp; risks, pre-drafting options, verified file diffs, and replies in one composite card</td>
+              </tr>
+              <tr>
+                <th>Model Neutrality</th>
+                <td>Rarely integrates official local CLI agents</td>
+                <td>Single vendor model &amp; billing lock-in</td>
+                <td class="veloom-col">Equal support for ACP official CLIs, direct APIs, standard MCP, and Agent Skills</td>
+              </tr>
+              <tr>
+                <th>Privacy &amp; Safety</th>
+                <td>Cloud chat history, weak delivery gates</td>
+                <td>Private context leaves your device</td>
+                <td class="veloom-col">100% local SQLite + local_only privacy fence + single-use permit() + OS Trash only</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="faq">
+      <div class="container">
+        <div class="section-head">
+          <h2>Frequently Asked Questions</h2>
+          <p>Direct answers on multi-source synthesis, todo &amp; proposal generation, engines, and privacy.</p>
+        </div>
+
+        <div class="faq-list">
+          <details class="faq-item" open>
+            <summary>
+              <span>Which sources can Veloom pull from to infer todos and draft proposals or replies?</span>
+              <svg class="faq-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+            </summary>
+            <p class="faq-answer">
+              With explicit opt-in, Veloom connects local project folders (Markdown, code, PDF, .docx, .xlsx, .pptx), local stdio &amp; remote HTTP/SSE MCP servers, standard Agent Skills, official workspace CLIs (DingTalk, Feishu/Lark, WeCom), bundled read-only Mail (IMAP/SMTP), and system Calendar. Loomi correlates updates in local SQLite to infer action items and pre-draft decision options, verified document diffs, and reply drafts for right-pane review.
+            </p>
+          </details>
+
+          <details class="faq-item">
+            <summary>
+              <span>Which LLM APIs and local coding CLIs work with Veloom?</span>
+              <svg class="faq-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+            </summary>
+            <p class="faq-answer">
+              Veloom runs installed official CLIs natively over ACP (Antigravity, Codex, Claude Code, Qwen Code, Kimi Code, GitHub Copilot CLI, OpenCode) as well as direct APIs for DeepSeek, OpenAI-compatible endpoints (including local models), Anthropic, and Gemini.
+            </p>
+          </details>
+
+          <details class="faq-item">
+            <summary>
+              <span>Do my local files or emails get uploaded to Veloom servers?</span>
+              <svg class="faq-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+            </summary>
+            <p class="faq-answer">
+              No. Veloom runs without any vendor cloud account or hosted backend. Memory and original excerpts remain in local SQLite, and sources marked <code>local_only</code> are fenced off from external cloud models.
+            </p>
+          </details>
+
+          <details class="faq-item">
+            <summary>
+              <span>Will Veloom overwrite files or send emails automatically without asking?</span>
+              <svg class="faq-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+            </summary>
+            <p class="faq-answer">
+              No. Background synthesis is read-only by default: Loomi prepares proposals, verified file diffs, and reply drafts as previews only. Execution requires your explicit approval via a single-use <code>permit()</code>, and all user file cleanup routes strictly to OS Trash.
+            </p>
+          </details>
+        </div>
+      </div>
+    </section>
+
+    <section class="section section-subtle" id="quickstart">
+      <div class="container">
+        <div class="quickstart-grid">
+          <div>
+            <h2 class="quickstart-title">Run Veloom locally in two minutes</h2>
+            <p class="quickstart-lead">
+              Open-sourced under <code>AGPL-3.0-only</code> (<code>0.1.0-alpha.1</code>). Clone the repository to build and launch the Electron desktop workbench.
+            </p>
+            <ul class="req-list">
+              <li>Node.js &gt;= 24.0.0 (built-in <code>node:sqlite</code>) and npm</li>
+              <li>macOS, Windows, and Linux (validated in cross-platform CI)</li>
+              <li>At least one inference backend: an official local CLI or a DeepSeek / OpenAI-compatible / Anthropic / Gemini API key</li>
+            </ul>
+          </div>
+
+          <div class="code-shell">
+            <div class="code-shell-bar">
+              <span>Terminal</span>
+              <button
+                type="button"
+                class="copy-btn"
+                data-copy-target="quickstart-code-en"
+                data-copy-label="Copy"
+                data-copied-label="Copied"
+              >
+                Copy
+              </button>
+            </div>
+            <pre><code id="quickstart-code-en">git clone https://github.com/BayMaax-0527/Veloom.git
+cd Veloom
+npm install
+npm start</code></pre>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <div>Copyright © 2026 BayMaax-0527 · Veloom (AGPL-3.0-only)</div>
+      <div class="footer-links">
+        <a href="https://github.com/BayMaax-0527/Veloom" target="_blank" rel="noopener noreferrer">GitHub</a>
+        <a href="https://github.com/BayMaax-0527/Veloom/blob/main/README_EN.md" target="_blank" rel="noopener noreferrer">README</a>
+        <a href="../" lang="zh-CN">简体中文</a>
+        <a href="../llms.txt">llms.txt</a>
+        <a href="https://github.com/BayMaax-0527/Veloom/issues" target="_blank" rel="noopener noreferrer">Issues</a>
+      </div>
+    </div>
+  </footer>
+
+  <script src="../Site.js" defer></script>
+</body>
+</html>

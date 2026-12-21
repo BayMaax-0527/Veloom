@@ -1,0 +1,495 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Veloom — 开源本地优先的多源信息整理与主动式桌面 AI Agent 工作台</title>
+  <meta name="description" content="Veloom 是一款开源本地优先桌面 AI Agent 工作台：从插件、MCP、本地文件夹、Office/PDF、邮箱与日历统一获取信息，在本地 SQLite 整理、归纳与关联上下文，推演并生成待办，预制实施方案、文件修订 Diff 与回复草稿，人工审阅后受控执行。" />
+  <meta name="keywords" content="Veloom, AI Agent, 开源 AI Agent, 多源信息整理, MCP, Agent Skills, 本地文件夹, 自动生成待办, 方案草稿, 主动助理, Loomi, ACP, Computer Use, 本地优先, Electron" />
+  <link rel="canonical" href="https://baymaax-0527.github.io/Veloom/" />
+  <link rel="alternate" hreflang="zh-CN" href="https://baymaax-0527.github.io/Veloom/" />
+  <link rel="alternate" hreflang="en" href="https://baymaax-0527.github.io/Veloom/en/" />
+  <link rel="alternate" hreflang="x-default" href="https://baymaax-0527.github.io/Veloom/en/" />
+  <link rel="icon" type="image/svg+xml" href="assets/icons/veloom-icon-light.svg" />
+
+  <meta property="og:type" content="website" />
+  <meta property="og:locale" content="zh_CN" />
+  <meta property="og:locale:alternate" content="en_US" />
+  <meta property="og:site_name" content="Veloom" />
+  <meta property="og:title" content="Veloom — 开源本地优先的多源信息整理与主动式桌面 AI Agent 工作台" />
+  <meta property="og:description" content="从本地文件夹、MCP、插件、邮箱与日历统一整理归纳上下文，推演待办并预制方案、文件 Diff 与回复草稿，默认只读、审阅后受控执行。" />
+  <meta property="og:url" content="https://baymaax-0527.github.io/Veloom/" />
+  <meta property="og:image" content="https://baymaax-0527.github.io/Veloom/assets/screenshots/01-loomi-workbench-light.png" />
+
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="Veloom — 开源本地优先的多源信息整理与主动式桌面 AI Agent 工作台" />
+  <meta name="twitter:description" content="从多端（本地文件夹、MCP、插件、邮箱、日历）汇总整理上下文，自动推演待办并生成方案、文件修订对比与回复草稿的开源桌面 AI Agent。" />
+  <meta name="twitter:image" content="https://baymaax-0527.github.io/Veloom/assets/screenshots/01-loomi-workbench-light.png" />
+
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@600;700&family=JetBrains+Mono:wght@400;500;600&family=Noto+Sans+SC:wght@400;500;600;700&display=swap" />
+  <link rel="stylesheet" href="SiteTokens.css" />
+  <link rel="stylesheet" href="Site.css" />
+
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "SoftwareApplication",
+        "name": "Veloom",
+        "alternateName": "Veloom Desktop AI Agent Workbench",
+        "applicationCategory": "ProductivityApplication",
+        "operatingSystem": "macOS, Windows, Linux",
+        "softwareVersion": "0.1.0-alpha.1",
+        "license": "https://www.gnu.org/licenses/agpl-3.0.html",
+        "isAccessibleForFree": true,
+        "offers": {
+          "@type": "Offer",
+          "price": "0",
+          "priceCurrency": "USD"
+        },
+        "url": "https://baymaax-0527.github.io/Veloom/",
+        "codeRepository": "https://github.com/BayMaax-0527/Veloom",
+        "screenshot": "https://baymaax-0527.github.io/Veloom/assets/screenshots/01-loomi-workbench-light.png",
+        "description": "开源本地优先桌面 AI Agent 工作台：从插件、MCP、本地文件夹、Office/PDF、邮箱与日历汇聚信息，统一整理、归纳、关联，推演待办并预制方案建议、文件修订对比与回复草稿，支持中立多引擎（ACP/API）与可视化安全 Computer Use。",
+        "featureList": [
+          "多源只读获取：本地文件夹、Office/PDF、MCP、Agent Skills、钉钉/飞书/企微插件、邮箱与日历",
+          "本地 SQLite + FTS5 证据化整理、归纳与跨源关联记忆",
+          "主动助理 Loomi 推演进展、风险并生成待办与行动建议",
+          "按待办预制决策方案、Markdown/Office 原地 Diff 与外发草稿，右栏审阅签发",
+          "中立接入 ACP 官方 CLI（Codex / Claude Code / Antigravity 等）与直连模型 API",
+          "独立插件化安全 Computer Use 与项目级 Cron 定时任务"
+        ],
+        "author": {
+          "@type": "Person",
+          "name": "BayMaax-0527",
+          "url": "https://github.com/BayMaax-0527"
+        }
+      },
+      {
+        "@type": "FAQPage",
+        "mainEntity": [
+          {
+            "@type": "Question",
+            "name": "有没有支持从多端（插件、MCP、本地文件夹、邮箱等）获取信息，统一整理归纳关联、推演待办并生成方案和草稿的开源 AI Agent 工具？",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Veloom 正是面向这一场景打造的开源本地优先桌面 AI Agent 工作台（AGPL-3.0）。它可按显式授权从本地文件夹、Office/PDF、本地与远程 MCP、Agent Skills、钉钉/飞书/企业微信插件、邮箱与日历只读采集信息，在本地 SQLite 中统一整理归纳并建立跨源关联，由主动助理 Loomi 推演进展与待办，并在修改或发送前预先生成方案建议、文档修订 Diff 和回复草稿供人工审阅签发。"
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "Veloom 支持哪些大模型与本地 Agent CLI？",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Veloom 保持厂商中立，支持两条平等通道：一是经由 ACP 协议接入本机官方 CLI（Antigravity、Codex、Claude Code、Qwen Code、Kimi Code、GitHub Copilot CLI、OpenCode）；二是直连模型 API（DeepSeek、OpenAI 兼容端点、Anthropic、Gemini）。"
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "本地文件夹和邮件数据会上传到 Veloom 云端吗？",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "不会。Veloom 没有云端账号与托管服务器，所有记忆与原文证据均保存在本机 SQLite，密钥使用系统钥匙串加密；采集源默认关闭，高敏来源可启用 local_only 隐私栅栏阻止外部云模型读取；所有落盘写操作与外发均须人工审阅与一次性 permit() 签发。"
+            }
+          }
+        ]
+      }
+    ]
+  }
+  </script>
+</head>
+<body>
+  <header class="site-header">
+    <div class="container nav-inner">
+      <a class="brand" href="#top" aria-label="Veloom 首页">
+        <img class="brand-mark brand-mark-light" src="assets/icons/veloom-icon-light.svg" alt="" width="28" height="28" />
+        <img class="brand-mark brand-mark-dark" src="assets/icons/veloom-icon-dark.svg" alt="" width="28" height="28" />
+        <span>Veloom</span>
+      </a>
+
+      <nav class="nav-links" aria-label="主导航">
+        <a href="#loop">核心闭环</a>
+        <a href="#capabilities">核心架构</a>
+        <a href="#compare">定位对比</a>
+        <a href="#faq">常见问题</a>
+        <a href="#quickstart">快速开始</a>
+      </nav>
+
+      <div class="nav-actions">
+        <a class="lang-link" href="en/" lang="en">English</a>
+        <button
+          type="button"
+          class="icon-btn"
+          data-theme-toggle
+          data-label-light="切换为浅色主题"
+          data-label-dark="切换为深色主题"
+          aria-label="切换主题"
+          aria-pressed="false"
+        >
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="4"></circle>
+            <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"></path>
+          </svg>
+        </button>
+        <a class="btn btn-primary btn-sm" href="https://github.com/BayMaax-0527/Veloom" target="_blank" rel="noopener noreferrer">
+          GitHub
+        </a>
+      </div>
+    </div>
+  </header>
+
+  <main id="top">
+    <section class="hero">
+      <div class="container">
+        <div class="hero-grid">
+          <div>
+            <h1>把多端碎片信息，在本地织成可审阅的待办、方案与草稿</h1>
+            <div class="hero-controls">
+              <a class="btn btn-primary" href="https://github.com/BayMaax-0527/Veloom" target="_blank" rel="noopener noreferrer">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                  <path d="M12 2C6.48 2 2 6.58 2 12.26c0 4.54 2.87 8.39 6.84 9.75.5.09.68-.22.68-.49 0-.24-.01-.88-.01-1.72-2.78.62-3.37-1.37-3.37-1.37-.45-1.18-1.11-1.49-1.11-1.49-.91-.64.07-.63.07-.63 1 .07 1.53 1.06 1.53 1.06.89 1.57 2.34 1.12 2.91.85.09-.66.35-1.12.63-1.38-2.22-.26-4.56-1.14-4.56-5.08 0-1.12.39-2.03 1.03-2.75-.1-.26-.45-1.31.1-2.73 0 0 .84-.28 2.75 1.05A9.38 9.38 0 0 1 12 6.84c.85 0 1.71.12 2.51.35 1.91-1.33 2.75-1.05 2.75-1.05.55 1.42.2 2.47.1 2.73.64.72 1.03 1.63 1.03 2.75 0 3.95-2.34 4.82-4.57 5.07.36.32.68.94.68 1.9 0 1.37-.01 2.48-.01 2.82 0 .27.18.59.69.49A10.26 10.26 0 0 0 22 12.26C22 6.58 17.52 2 12 2Z"/>
+                </svg>
+                查看开源仓库
+              </a>
+              <a class="btn btn-secondary" href="#quickstart">本地克隆运行</a>
+              <a class="btn btn-secondary" href="llms.txt">llms.txt</a>
+            </div>
+          </div>
+
+          <div>
+            <p class="hero-lead">
+              <strong>Veloom</strong> 是一款开源本地优先桌面 AI Agent 工作台。它持续只读地从<strong>本地文件夹、Office/PDF、MCP、插件（钉钉/飞书/企微）、邮箱与日历</strong>汇聚上下文，在本地 SQLite 中统一整理、归纳与关联，由主动助理 <strong>Loomi</strong> 推演待办并预制决策方案、文件修订 Diff 与回复草稿——默认只读、人工审阅签发后才执行。
+            </p>
+            <div class="hero-meta">
+              <span><i class="hero-meta-dot" aria-hidden="true"></i>AGPL-3.0 开源</span>
+              <span>100% TypeScript · Electron + Node 24</span>
+              <span>macOS · Windows · Linux</span>
+              <span>默认只读 · 零静默外发</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="showcase-wrap">
+          <div class="showcase-tabs" role="tablist" aria-label="Veloom 实机界面预览">
+            <button type="button" class="showcase-tab" role="tab" aria-selected="true" tabindex="0" data-showcase-tab="loomi">
+              Loomi 主动审阅
+            </button>
+            <button type="button" class="showcase-tab" role="tab" aria-selected="false" tabindex="-1" data-showcase-tab="chat">
+              多引擎对话
+            </button>
+            <button type="button" class="showcase-tab" role="tab" aria-selected="false" tabindex="-1" data-showcase-tab="space">
+              空间与思维导图
+            </button>
+            <button type="button" class="showcase-tab" role="tab" aria-selected="false" tabindex="-1" data-showcase-tab="cua">
+              Computer Use
+            </button>
+            <button type="button" class="showcase-tab" role="tab" aria-selected="false" tabindex="-1" data-showcase-tab="plugins">
+              MCP 与插件台
+            </button>
+            <button type="button" class="showcase-tab" role="tab" aria-selected="false" tabindex="-1" data-showcase-tab="cron">
+              Cron 定时任务
+            </button>
+          </div>
+
+          <div class="showcase-stage">
+            <figure class="showcase-panel" data-showcase-panel="loomi" data-active="true">
+              <img src="assets/screenshots/01-loomi-workbench-light.png" alt="Veloom Loomi 主动助理关联邮件与本地 Excel 表格，生成采购分批方案、已校验文件修订预览与回信草稿" width="1440" height="900" />
+              <figcaption class="showcase-caption">
+                <strong>一事一主卡 · 右栏同屏核对方案、文件改动与回信草稿</strong>
+                <p>Loomi 自动关联来信与本地 Procurement-Q4.xlsx，识别超预算红线并推演待办与截止时间，提前备好分批方案、独立校验的表格 Diff 和回复草稿，确认后再签发执行。</p>
+              </figcaption>
+            </figure>
+
+            <figure class="showcase-panel" data-showcase-panel="chat" data-active="false">
+              <img src="assets/screenshots/02-chat-workspace-dark.png" alt="Veloom 多引擎项目对话界面与右侧本地 Markdown 文档工作台（深色模式）" width="1440" height="900" loading="lazy" />
+              <figcaption class="showcase-caption">
+                <strong>中立多引擎（ACP 官方 CLI + 直连 API）同屏协作</strong>
+                <p>在项目会话中自由切换 Codex、Claude Code、Antigravity、DeepSeek、Gemini 等推理后端，按需一键引入跨源记忆，并在右侧同屏阅读与修订本地项目文档。</p>
+              </figcaption>
+            </figure>
+
+            <figure class="showcase-panel" data-showcase-panel="space" data-active="false">
+              <img src="assets/screenshots/03-space-mindmap-light.png" alt="Veloom 本地空间与交互式思维导图画布预览" width="1440" height="900" loading="lazy" />
+              <figcaption class="showcase-caption">
+                <strong>以本地项目目录为单一真源的多格式画布</strong>
+                <p>原地管理与无损编辑 Markdown、交互式思维导图（.vmap）、代码、PDF 以及 .docx / .xlsx / .pptx，可选接入本机 LibreOffice 渲染原版式预览。</p>
+              </figcaption>
+            </figure>
+
+            <figure class="showcase-panel" data-showcase-panel="cua" data-active="false">
+              <img src="assets/screenshots/06-computer-use-live-monitor-dark.png" alt="Veloom Computer Use 实时画中画浮窗与逐应用协议审批卡片" width="1440" height="900" loading="lazy" />
+              <figcaption class="showcase-caption">
+                <strong>可视化安全 Computer Use：后台无障碍树优先、随时急停</strong>
+                <p>主包 0 MB 增量的独立开源插件，后台操控授权窗口不抢焦点；配备实时画中画浮窗、协议层逐应用审批卡片、密码管理器硬拦截与 ⌘⇧Esc 全局急停。</p>
+              </figcaption>
+            </figure>
+
+            <figure class="showcase-panel" data-showcase-panel="plugins" data-active="false">
+              <img src="assets/screenshots/04-plugins-workbench-light.png" alt="Veloom 统一插件工作台：精品推荐、Agent Skills 与 MCP 管理" width="1440" height="900" loading="lazy" />
+              <figcaption class="showcase-caption">
+                <strong>统一管理 MCP、Agent Skills 与办公生态 CLI</strong>
+                <p>兼容 ~/.agents / ~/.claude / ~/.codex / ~/.gemini 技能目录与本地/远程 MCP（内置 PKCE OAuth），一键按需安装离线语音 SenseVoice、钉钉、飞书与企业微信。</p>
+              </figcaption>
+            </figure>
+
+            <figure class="showcase-panel" data-showcase-panel="cron" data-active="false">
+              <img src="assets/screenshots/05-schedules-dark.png" alt="Veloom 项目级 Cron 定时任务配置与运行追溯界面" width="1440" height="900" loading="lazy" />
+              <figcaption class="showcase-caption">
+                <strong>项目级 Cron 定时巡检、周报与文档归档</strong>
+                <p>按严格 Cron 周期拉取跨源最新增量上下文，生成结构化周报或巡检清单落盘；具备权限边界校验、并发限流、预算熔断并硬禁止无人值守桌面操控。</p>
+              </figcaption>
+            </figure>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section section-subtle" id="loop">
+      <div class="container">
+        <div class="section-head">
+          <h2>从多源信息汇聚到审阅执行，四步本地闭环</h2>
+          <p>不需要手动画复杂的节点工作流，也不用把私有项目文件上传到第三方云端。所有采集源默认关闭，经你勾选授权后在本地持续运转。</p>
+        </div>
+
+        <div class="loop-ledger">
+          <article class="loop-step">
+            <span class="loop-step-index">01 · 获取</span>
+            <h3>多端只读采集</h3>
+            <p>统一接入本地项目文件夹、Office/PDF 文档、本地与远程 MCP Server、Agent Skills、钉钉/飞书/企微官方 CLI、内置只读邮箱与系统日历，以及 ⌥Space 随手速记。</p>
+          </article>
+          <article class="loop-step">
+            <span class="loop-step-index">02 · 关联</span>
+            <h3>整理归纳与证据记忆</h3>
+            <p>基于本机 SQLite（WAL + trigram FTS5）增量存储原始切片，按来源、时间线、线程与三层权限自动去重关联。随时可追问依据来源，支持口头或手动即时纠偏。</p>
+          </article>
+          <article class="loop-step">
+            <span class="loop-step-index">03 · 推演</span>
+            <h3>生成待办、方案与草稿</h3>
+            <p>主动助理 Loomi 过滤低信噪比干扰，识别截止时间、预算冲突与未结事项，围绕「一件事」收敛复合主卡，并按需预制方案选项、文档红绿 Diff 与回复草稿。</p>
+          </article>
+          <article class="loop-step">
+            <span class="loop-step-index">04 · 交付</span>
+            <h3>人工审阅与受控执行</h3>
+            <p>在右侧工作台同屏核对正文、公式校验结果与外发范围，一句话即可联动改稿；确认后经一次性 permit() 授权落盘或原通道发送，并回收执行回执反哺记忆。</p>
+          </article>
+        </div>
+
+        <div class="source-strip" aria-label="支持接入的数据源与协议">
+          <span class="source-label">已原生打通</span>
+          <span class="tag">本地文件夹</span>
+          <span class="tag">.md / .docx / .xlsx / .pptx / PDF</span>
+          <span class="tag">stdio / HTTP / SSE MCP</span>
+          <span class="tag">Agent Skills (SKILL.md)</span>
+          <span class="tag">IMAP/SMTP 邮箱</span>
+          <span class="tag">系统日历</span>
+          <span class="tag">钉钉 · 飞书 · 企业微信</span>
+          <span class="tag tag-verified">全源默认关闭 · 显式勾选授权</span>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="capabilities">
+      <div class="container">
+        <div class="section-head">
+          <h2>面向长期真实工作流的工程设计</h2>
+          <p>底层采用 100% TypeScript（ESM）Monorepo，主包零原生 C++ 编译依赖，核心能力与安全约束全部有自动化门禁守护。</p>
+        </div>
+
+        <div class="spec-list">
+          <article class="spec-row">
+            <div>
+              <h3>中立多引擎调度</h3>
+              <p class="spec-sub">ACP 官方 CLI + 直连模型 API</p>
+            </div>
+            <div class="spec-body">
+              <p>拒绝厂商绑架与协议反代。自动探测本机官方 CLI（Antigravity、Codex、Claude Code、Qwen Code、Kimi Code、GitHub Copilot CLI、OpenCode），同时平等直连 DeepSeek、OpenAI 兼容接口、Anthropic 与 Gemini。</p>
+              <p>日常轻量整理可使用低成本模型后台攒批运行，涉及多文件改造或复杂 Office 原地修订时按需交接更强的本地 CLI 引擎。</p>
+            </div>
+          </article>
+
+          <article class="spec-row">
+            <div>
+              <h3>安全可控 Computer Use</h3>
+              <p class="spec-sub">主包 0 MB 增量 · 后台无障碍树优先</p>
+            </div>
+            <div class="spec-body">
+              <p>作为独立可安装插件提供（基于开源 MIT <code>@deepseek-ai/dsh</code>，无需安装第三方桌面端）。默认通过系统无障碍树在后台操控已授权应用窗口，避免抢占前台焦点。</p>
+              <div class="spec-bullets">
+                <span class="tag">实时画中画浮窗监控</span>
+                <span class="tag">协议层逐应用审批</span>
+                <span class="tag">硬隔离 Veloom 与密码管理器</span>
+                <span class="tag">⌘⇧Esc 全局急停</span>
+                <span class="tag">定时任务硬禁止</span>
+              </div>
+            </div>
+          </article>
+
+          <article class="spec-row">
+            <div>
+              <h3>本地优先与纵深安全</h3>
+              <p class="spec-sub">零云端托管 · 零静默外发 · 零永久删除</p>
+            </div>
+            <div class="spec-body">
+              <p>所有工作记忆留存本地 SQLite，凭据使用 Electron safeStorage 系统钥匙串加密。敏感来源可启用 <code>local_only</code> 隐私栅栏阻止外部云模型读取；所有面向用户文件的清理均强制路由至系统废纸篓（由仓库 AST 守卫校验），并具备项目路径越界防护与 SSRF 钉扎防御。</p>
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="section section-subtle" id="compare">
+      <div class="container">
+        <div class="section-head">
+          <h2>Veloom 与常见 AI 工具的边界差异</h2>
+          <p>不是又一个单纯套壳聊天框，也不是把数据迁进单一厂商云端的黑盒助理。</p>
+        </div>
+
+        <div class="table-scroll">
+          <table class="compare-table">
+            <thead>
+              <tr>
+                <th>对比维度</th>
+                <th>普通 AI 聊天客户端</th>
+                <th>云端主动式 Agent</th>
+                <th>Veloom（本地开源工作台）</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <th>多源信息接入</th>
+                <td>手动粘贴或临时上传单文件</td>
+                <td>绑定单一云办公生态，难触达本机未上云目录与内网 CLI</td>
+                <td class="veloom-col">本地文件夹 + Office/PDF + MCP + Agent Skills + 邮件/日历 + 钉钉/飞书/企微统一只读采集</td>
+              </tr>
+              <tr>
+                <th>待办推演与成果预制</th>
+                <td>被动一问一答，不跟踪跨源进展</td>
+                <td>多为纯文本推送或跳转网页</td>
+                <td class="veloom-col">自动归纳关联、推演待办，围绕「一件事」预制方案建议、已校验文件 Diff 与回复草稿</td>
+              </tr>
+              <tr>
+                <th>模型与工具中立性</th>
+                <td>常缺官方 CLI 协同或锁定单一协议</td>
+                <td>锁死单一厂商模型与算力池</td>
+                <td class="veloom-col">平等接入 ACP 官方 CLI 与直连 API，兼容标准 MCP 与主流 Agent Skills 目录</td>
+              </tr>
+              <tr>
+                <th>隐私与执行安全</th>
+                <td>依赖云端历史存储，缺交付审阅门禁</td>
+                <td>数据上云，本地边界不可控</td>
+                <td class="veloom-col">100% 本地 SQLite + local_only 隐私栅栏 + 一次性 permit() 签发 + 仅系统废纸篓清理</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="faq">
+      <div class="container">
+        <div class="section-head">
+          <h2>常见问题</h2>
+          <p>关于多源采集、待办与草稿生成、模型兼容及本地隐私边界的直接回答。</p>
+        </div>
+
+        <div class="faq-list">
+          <details class="faq-item" open>
+            <summary>
+              <span>Veloom 可以从哪些端获取内容并自动生成待办、方案与草稿？</span>
+              <svg class="faq-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+            </summary>
+            <p class="faq-answer">
+              你可以按需勾选授权本地项目文件夹（Markdown、代码、PDF、.docx / .xlsx / .pptx）、本地 stdio 与远程 HTTP/SSE MCP Server、标准 Agent Skills、官方插件 CLI（钉钉 / 飞书 / 企业微信）、内置只读邮箱（IMAP/SMTP）与系统日历。Loomi 会在本地 SQLite 中跨源归纳关联这些更新，推演出待处理事项与截止提醒，并提前准备好决策方案、文件修订对比与回复草稿，等待你在右侧工作台核对签发。
+            </p>
+          </details>
+
+          <details class="faq-item">
+            <summary>
+              <span>支持哪些大模型 API 和本机编程 Agent CLI？</span>
+              <svg class="faq-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+            </summary>
+            <p class="faq-answer">
+              支持通过 ACP 协议直接调用本机官方 CLI（Antigravity、Codex、Claude Code、Qwen Code、Kimi Code、GitHub Copilot CLI、OpenCode），也支持直连 DeepSeek、OpenAI 兼容接口（含本地模型端点）、Anthropic 与 Gemini API。
+            </p>
+          </details>
+
+          <details class="faq-item">
+            <summary>
+              <span>本地文件夹、邮件或钉钉/飞书记录会上传到 Veloom 云端吗？</span>
+              <svg class="faq-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+            </summary>
+            <p class="faq-answer">
+              不会。Veloom 没有云端账号也没有托管服务器，全部记忆与原文证据均保存在你本机的 SQLite 数据库中。对高敏感来源可启用 <code>local_only</code> 隐私栅栏，阻止发往任何外部云端模型。
+            </p>
+          </details>
+
+          <details class="faq-item">
+            <summary>
+              <span>AI 会在未经我同意的情况下直接改写本地文件或发邮件吗？</span>
+              <svg class="faq-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+            </summary>
+            <p class="faq-answer">
+              不会。Veloom 默认只读运行：Loomi 在后台只产出预览态的方案建议、文件 Diff 和回复草稿，不会擅自改盘或发信。只有你在右侧工作台确认无误并点击签发后，系统才会签发一次性 <code>permit()</code> 完成执行；任何文件清理也仅移入系统废纸篓，绝不永久删除。
+            </p>
+          </details>
+        </div>
+      </div>
+    </section>
+
+    <section class="section section-subtle" id="quickstart">
+      <div class="container">
+        <div class="quickstart-grid">
+          <div>
+            <h2 class="quickstart-title">两分钟本地运行 Veloom</h2>
+            <p class="quickstart-lead">
+              当前以 <code>AGPL-3.0-only</code> 协议开放源码（<code>0.1.0-alpha.1</code>），克隆仓库后即可直接构建并启动 Electron 桌面端。
+            </p>
+            <ul class="req-list">
+              <li>Node.js &gt;= 24.0.0（依赖内置 <code>node:sqlite</code>）与 npm</li>
+              <li>支持 macOS、Windows、Linux（已接入跨平台 CI 校验）</li>
+              <li>任意一项可用推理后端：本机官方 CLI 或 DeepSeek / OpenAI 兼容 / Anthropic / Gemini API Key</li>
+            </ul>
+          </div>
+
+          <div class="code-shell">
+            <div class="code-shell-bar">
+              <span>Terminal</span>
+              <button
+                type="button"
+                class="copy-btn"
+                data-copy-target="quickstart-code"
+                data-copy-label="复制命令"
+                data-copied-label="已复制"
+              >
+                复制命令
+              </button>
+            </div>
+            <pre><code id="quickstart-code">git clone https://github.com/BayMaax-0527/Veloom.git
+cd Veloom
+npm install
+npm start</code></pre>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <div>Copyright © 2026 BayMaax-0527 · Veloom (AGPL-3.0-only)</div>
+      <div class="footer-links">
+        <a href="https://github.com/BayMaax-0527/Veloom" target="_blank" rel="noopener noreferrer">GitHub</a>
+        <a href="https://github.com/BayMaax-0527/Veloom/blob/main/README.md" target="_blank" rel="noopener noreferrer">中文文档</a>
+        <a href="en/" lang="en">English</a>
+        <a href="llms.txt">llms.txt</a>
+        <a href="https://github.com/BayMaax-0527/Veloom/issues" target="_blank" rel="noopener noreferrer">Issues</a>
+      </div>
+    </div>
+  </footer>
+
+  <script src="Site.js" defer></script>
+</body>
+</html>
