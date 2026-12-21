@@ -771,17 +771,30 @@
     display: inline-flex;
     align-items: center;
     gap: 4px;
-    padding: 4px 8px;
-    border-radius: var(--vl-radius-sm);
-    border: var(--vl-border-width) solid var(--vl-border-l2);
-    background: var(--vl-subtle);
-    color: var(--vl-ink-2);
+    height: 24px;
+    padding: 0 10px;
+    border-radius: var(--vl-radius-pill);
+    corner-shape: round;
+    border: var(--vl-border-width) solid transparent;
+    background: transparent;
+    color: var(--vl-muted);
+    font: inherit;
     font-size: var(--vl-text-xs);
+    font-weight: var(--vl-weight-medium);
     cursor: pointer;
+    transition:
+      background-color var(--vl-duration-fast) ease,
+      color var(--vl-duration-fast) ease,
+      border-color var(--vl-duration-fast) ease;
   }
   .turnActionBtn:hover {
     background: var(--vl-hover);
+    border-color: var(--vl-border-l2);
     color: var(--vl-ink);
+  }
+  .turnActionBtn:focus-visible {
+    outline: 2px solid var(--vl-focus-ring);
+    outline-offset: 2px;
   }
   @media (prefers-reduced-motion: reduce) {
     .turn[data-search-hit="true"] .bubble,

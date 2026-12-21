@@ -451,21 +451,29 @@ export function LoomiDialog() {
               </button>
             )}
             {reply?.risk && <span className={common.warning}>可能含敏感信息。{reply.risk}</span>}
-            {reply?.text && (
-              <div className={common.turn} aria-label={`${loomiName} 回复`}>
-                <div className={common.bubble}>
-                  <MarkdownView
-                    passive
-                    content={reply.text}
-                    surface={
-                      reply.turnId && reply.domain
-                        ? loomiSurface(agent, reply.turnId, reply.domain)
-                        : undefined
-                    }
-                  />
-                </div>
-              </div>
-            )}
+            {reply?.text &&
+              (() => {
+                const surface =
+                  reply.turnId && reply.domain ? loomiSurface(agent, reply.turnId, reply.domain) : undefined;
+                const splitRichCards = Boolean(
+                  surface &&
+                    /(?:^|\n)[ \t]*(?:`{3,}|~{3,})[ \t]*(?:veloom-ui|veloom-app|veloom-chart|evercalc-chart)\b/i.test(
+                      reply.text
+                    )
+                );
+                return (
+                  <div className={common.turn} aria-label={`${loomiName} 回复`}>
+                    <div className={splitRichCards ? common.turnContent : common.bubble}>
+                      <MarkdownView
+                        passive
+                        content={reply.text}
+                        proseGroupClassName={splitRichCards ? common.bubble : undefined}
+                        surface={surface}
+                      />
+                    </div>
+                  </div>
+                );
+              })()}
             {reply?.target && (
               <div className={styles.jumpRow}>
                 <button
