@@ -499,6 +499,7 @@ export function LoomiDialog() {
             defaultProviderId={context.defaultProviderId}
             defaultModelId={context.defaultModelId}
             skills={context.skills}
+            promptTemplates={context.promptTemplates ?? []}
             listProjectFiles={loomiPopup.listProjectFiles}
             loomiAppearance={context.appearance}
             cancelSpeechRef={cancelSpeechRef}

@@ -62,6 +62,7 @@ export interface LoomiProps {
   defaultDomain: LiteDomain;
   project?: Pick<ProjectRecord, "id" | "path" | "name"> | null;
   enterKeyMode: EnterKeyMode;
+  promptTemplates?: readonly import("@veloom/shared/PromptTemplates.js").PromptTemplateItem[];
   running: boolean;
   loomiAppearance?: LoomiAppearanceConfig;
   onUpdateLoomiAppearance?: (patch: LoomiAppearancePatch) => void;

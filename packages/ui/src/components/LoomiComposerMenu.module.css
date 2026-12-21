@@ -83,4 +83,20 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
+
+  .sourceTag {
+    margin-left: auto;
+    flex-shrink: 0;
+    padding: 2px 6px;
+    border-radius: var(--vl-radius-sm);
+    border: var(--vl-border-width) solid var(--vl-border-l2);
+    background: var(--vl-subtle);
+    color: var(--vl-ink-2);
+    font-size: var(--vl-text-xs);
+  }
+
+  .conflictTag {
+    color: var(--vl-warning-ink);
+    border-color: var(--vl-border-strong);
+  }
 }

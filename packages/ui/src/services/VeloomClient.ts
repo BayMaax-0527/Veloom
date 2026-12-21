@@ -59,6 +59,11 @@ export function useVeloomClient(): VeloomApi {
   return getVeloomClient();
 }
 
+export function useOptionalVeloomClient(): VeloomApi | null {
+  const fromContext = useContext(VeloomClientContext);
+  return fromContext ?? tryGetVeloomClient();
+}
+
 export type VeloomClientOverrides = {
   [K in keyof VeloomApi]?: K extends "loom2"
     ? Partial<Omit<VeloomApi["loom2"], "core">> & { core?: Partial<VeloomApi["loom2"]["core"]> }

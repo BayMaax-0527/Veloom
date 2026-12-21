@@ -102,6 +102,7 @@ export function registerLoomiPopup(
         unavailable: rt.loomCore.loomiUnavailable,
         pinned: rt.loomiPopupPinned,
         skills,
+        promptTemplates: prefs.promptTemplates ?? [],
         defaultProviderId: prefs.defaultProviderId,
         defaultModelId: prefs.defaultModelId ?? null,
         contentFontSize: prefs.contentFontSize,

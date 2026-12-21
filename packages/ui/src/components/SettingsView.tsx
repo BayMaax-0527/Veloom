@@ -141,6 +141,7 @@ export function SettingsView({
           <SettingsChatAgentSection
             preferences={preferences}
             providers={providers}
+            projectPath={project?.path ?? null}
             onUpdatePreferences={updateChatPreferences}
             onOpenProviders={
               onNavigateSection

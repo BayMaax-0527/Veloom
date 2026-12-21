@@ -543,6 +543,8 @@ export interface AppPreferences {
   loomCadence?: LoomAutoCadenceConfig;
   speech?: import("./SpeechTypes.js").SpeechPreferences;
   loomiAppearance?: import("./LoomiTypes.js").LoomiAppearanceConfig;
+  promptTemplates?: import("./PromptTemplates.js").PromptTemplateItem[];
+  promptTemplatesCustomized?: boolean;
   onboardingCompleted?: boolean;
 }
 

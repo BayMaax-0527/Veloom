@@ -61,3 +61,13 @@ export const loomBriefExportRequestSchema = z.strictObject({
   include: loomBriefExportIncludeSchema,
   selectedItemIds: z.array(boundedId).max(500).optional(),
 });
+
+export const promptTemplateItemSchema = z.strictObject({
+  id: boundedId,
+  trigger: z.string().min(1).max(64),
+  title: z.string().min(1).max(120),
+  description: z.string().max(400),
+  body: z.string().min(1).max(8000),
+  builtInId: z.enum(["weekly", "polish_email", "contract_review"]).optional(),
+  updatedAt: z.string().max(64),
+});

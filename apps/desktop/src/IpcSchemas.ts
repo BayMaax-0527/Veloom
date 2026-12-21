@@ -6,6 +6,7 @@ import { z } from "zod";
 import {
   loomBriefExportPreviewRequestSchema,
   loomBriefExportRequestSchema,
+  promptTemplateItemSchema,
   selectionQuoteSaveRequestSchema,
   selectionQuoteSchema,
 } from "./IpcSchemasPhase1.js";
@@ -264,6 +265,8 @@ const appPreferencesPatchSchema = z.looseObject({
   hiddenCliProviders: z.array(z.string().max(256)).max(100).optional(),
   cliInstallDir: z.string().max(4096).nullish(),
   globalShortcut: z.string().max(128).nullish(),
+  promptTemplates: z.array(promptTemplateItemSchema).max(100).optional(),
+  promptTemplatesCustomized: z.boolean().optional(),
   onboardingCompleted: z.boolean().optional(),
   cliOverrides: z.record(z.string(), cliOverridePatchEntrySchema).optional(),
   notifications: z

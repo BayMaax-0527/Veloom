@@ -1,4 +1,11 @@
+import { t } from "@veloom/shared/I18n.js";
 import { modelSupportsVision } from "@veloom/shared/ModelRegistry.js";
+import {
+  KNOWN_BUILTIN_SLASH_COMMANDS,
+  normalizePromptTemplateTrigger,
+  parseLeadingSlashCommand,
+  type PromptTemplateItem,
+} from "@veloom/shared/PromptTemplates.js";
 import type { QuickSourceItem } from "../app/AppTypes.js";
 import { accessibleLibrary, libraryAttachment } from "../../../shared/src/LibraryAccess.js";
 import type { CoreState } from "../../../shared/src/LoomCoreTypes.js";
@@ -51,15 +58,24 @@ export interface MentionCandidateGroups {
 }
 
 export interface SlashOption {
-  /** Raw invocation token inserted after `/` (e.g. `plan`, `$impeccable`) */
+  /** Raw invocation token inserted after `/` (e.g. `plan`, `$impeccable`, `weekly`) */
   name: string;
   /** Clean display title without redundant `$` or duplicate `foo:foo` namespace */
   displayName: string;
   description: string;
   hint?: string;
-  category: "command" | "skill";
-  source: "acp" | "skill";
+  category: "command" | "skill" | "template";
+  source: "acp" | "skill" | "template";
   sourceLabel?: string;
+  template?: PromptTemplateItem;
+  hasConflict?: boolean;
+}
+
+export interface TemplateUndoSnapshot {
+  scopeKey: string;
+  expandedText: string;
+  previousText: string;
+  previousCaret: number;
 }
 
 const LOOM_ROLE_LABELS: Record<string, string> = {
@@ -70,45 +86,6 @@ const LOOM_ROLE_LABELS: Record<string, string> = {
   method: "方法与套路",
   playbook: "方法与流程",
 };
-
-const KNOWN_BUILTIN_CLI_COMMANDS = new Set([
-  "plan",
-  "compact",
-  "goal",
-  "schedule",
-  "browser",
-  "grill-me",
-  "teamwork",
-  "learn",
-  "boost",
-  "btw",
-  "review",
-  "review-branch",
-  "review-commit",
-  "mcp",
-  "skills",
-  "status",
-  "rename",
-  "logout",
-  "login",
-  "help",
-  "clear",
-  "init",
-  "diff",
-  "rewind",
-  "context",
-  "agents",
-  "permissions",
-  "theme",
-  "cost",
-  "usage",
-  "doctor",
-  "memory",
-  "config",
-  "model",
-  "fast",
-  "fork",
-]);
 
 const SKILL_DESCRIPTION_HINT_RE =
   /(\buse when\b|\buse to\b|\buse for\b|\buse this skill\b|\buse skill when\b|\bcomprehensive guide\b|\bguides debugging\b|\buses chrome devtools\b|\bactivate this skill\b|\btrigger this skill\b|\bdo not use for\b)/i;
@@ -372,7 +349,8 @@ export function buildSlashOptions(
   rawQuery: string,
   availableCommands: AvailableCommandItem[],
   skills: SkillInfo[],
-  providerPluginSkillNames: string[] = []
+  providerPluginSkillNames: string[] = [],
+  promptTemplates: readonly PromptTemplateItem[] = []
 ): SlashOption[] {
   const q = rawQuery.trim().toLowerCase();
   const qNorm = q.replace(/^[/$]+/, "");
@@ -397,7 +375,7 @@ export function buildSlashOptions(
     const displayName = formatSlashDisplayName(rawClean);
     const hasDollarPrefix = rawClean.startsWith("$");
     const hasNamespace = rawClean.includes(":");
-    const isKnownBuiltin = KNOWN_BUILTIN_CLI_COMMANDS.has(key);
+    const isKnownBuiltin = KNOWN_BUILTIN_SLASH_COMMANDS.has(key);
     const isSkill =
       hasDollarPrefix ||
       hasNamespace ||
@@ -440,6 +418,37 @@ export function buildSlashOptions(
     });
   }
 
+  const conflictLabel = t("template.conflictBadge");
+  const templateOptions: SlashOption[] = [];
+  for (const tpl of promptTemplates) {
+    const key = normalizePromptTemplateTrigger(tpl.trigger);
+    if (!key) continue;
+    const colliding = dedup.get(key);
+    const hasConflict = Boolean(colliding) || KNOWN_BUILTIN_SLASH_COMMANDS.has(key);
+    if (colliding && !colliding.hasConflict) {
+      colliding.hasConflict = true;
+      colliding.sourceLabel = colliding.sourceLabel
+        ? `${colliding.sourceLabel} · ${conflictLabel}`
+        : conflictLabel;
+    }
+    const matchesQuery =
+      !qNorm ||
+      key.includes(qNorm) ||
+      tpl.title.toLowerCase().includes(qNorm) ||
+      tpl.description.toLowerCase().includes(qNorm);
+    if (!matchesQuery) continue;
+    templateOptions.push({
+      name: key,
+      displayName: `${key} · ${tpl.title}`,
+      description: tpl.description || tpl.title,
+      category: "template",
+      source: "template",
+      sourceLabel: hasConflict ? t("template.sourceConflict") : t("template.sourcePersonal"),
+      template: tpl,
+      hasConflict,
+    });
+  }
+
   const matched = Array.from(dedup.values()).filter((item) => {
     if (!qNorm) return true;
     return (
@@ -451,7 +460,36 @@ export function buildSlashOptions(
 
   const commands = matched.filter((item) => item.category === "command");
   const skillItems = matched.filter((item) => item.category === "skill");
-  return [...commands, ...skillItems].slice(0, 60);
+  return [...commands, ...skillItems, ...templateOptions].slice(0, 60);
+}
+
+export function extractExplicitSelectionFromAttachments(
+  attachments: ReadonlyArray<{ kind: string; quote?: { text?: string } }>
+): string {
+  return attachments
+    .filter((att) => att.kind === "quote" && typeof att.quote?.text === "string" && att.quote.text.trim())
+    .map((att) => att.quote!.text!.trim())
+    .join("\n\n");
+}
+
+export function resolveDirectTemplateEnter(
+  input: string,
+  promptTemplates: readonly PromptTemplateItem[],
+  conflictingKeys: ReadonlySet<string>
+):
+  | { kind: "none" }
+  | { kind: "conflict"; tokenEnd: number }
+  | { kind: "expand"; template: PromptTemplateItem; trailing: string } {
+  const parsed = parseLeadingSlashCommand(input);
+  if (!parsed) return { kind: "none" };
+  const matched = promptTemplates.find(
+    (tpl) => normalizePromptTemplateTrigger(tpl.trigger) === parsed.trigger
+  );
+  if (!matched) return { kind: "none" };
+  if (conflictingKeys.has(parsed.trigger) || KNOWN_BUILTIN_SLASH_COMMANDS.has(parsed.trigger)) {
+    return { kind: "conflict", tokenEnd: parsed.tokenEnd };
+  }
+  return { kind: "expand", template: matched, trailing: parsed.trailing };
 }
 
 export function attachmentDedupKey(att: PromptAttachment): string {

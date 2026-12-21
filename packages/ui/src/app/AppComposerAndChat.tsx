@@ -145,6 +145,7 @@ export function renderAppComposer(
         skills={ext.skills.filter((skill) =>
           isPluginCompatibleWithEngine(skill.engineScope, currentProviderId)
         )}
+        promptTemplates={prefs.preferences.promptTemplates ?? []}
         sessions={sessions}
         activeSessionId={activeSessionId}
         providers={providers}
