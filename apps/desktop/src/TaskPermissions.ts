@@ -173,7 +173,8 @@ export async function scheduledAcpPermission(
   task: ScheduledTaskRecord,
   projectRoot: string,
   request: acp.RequestPermissionRequest,
-  permissionPolicy?: PermissionPolicy
+  permissionPolicy?: PermissionPolicy,
+  authorizedReadPaths?: readonly string[]
 ): Promise<acp.RequestPermissionResponse> {
   // The native engine has OS-level access. These decisions cover ACP permission requests.
   const call = request.toolCall;
@@ -205,6 +206,26 @@ export async function scheduledAcpPermission(
             const rel = relative(projectRoot, resolved);
             return !isProtectedSensitiveFile(rel, protectedPatterns).protected;
           } catch {
+            if (call.kind !== "read" || !authorizedReadPaths?.length) return false;
+            for (const extra of authorizedReadPaths) {
+              if (!extra) continue;
+              try {
+                const resolved = await resolveProjectPath(extra, candidatePath, false);
+                const rel = relative(extra, resolved);
+                if (!isProtectedSensitiveFile(rel, protectedPatterns).protected) return true;
+              } catch {
+                // If extra is a single authorized file rather than a directory, allow exact realpath match
+                try {
+                  const [realCandidate, realExtra] = await Promise.all([
+                    import("node:fs/promises").then((fs) => fs.realpath(candidatePath)),
+                    import("node:fs/promises").then((fs) => fs.realpath(extra)),
+                  ]);
+                  if (realCandidate === realExtra) return true;
+                } catch {
+                  // try next authorized path
+                }
+              }
+            }
             return false;
           }
         })

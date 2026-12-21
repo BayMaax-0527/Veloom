@@ -1,23 +1,14 @@
-import { veloomLogger } from "./VeloomLogger.js";
 import { createHash } from "node:crypto";
 import { dirname, join } from "node:path";
+import { AcpGatewaySession, extractApiProfileId, isApiProviderId, runApiTurn } from "@veloom/acp-gateway";
+import type { ScheduledTaskRecord, UsageInfo } from "@veloom/shared/Types.js";
+import { OFFICE_TOOL_NAMES, openOfficeWriteApproval } from "@veloom/workspace-mcp/OfficeWriteApproval.js";
 import { dialog, shell } from "electron";
-import {
-  AcpGatewaySession,
-  extractApiProfileId,
-  isApiProviderId,
-  runApiTurn,
-} from "../../../packages/acp-gateway/src/Index.js";
 import { prepareInteractiveProviderLaunch } from "./AcpProviderLaunchRegistry.js";
-import { detectDesktopAcpProviders } from "./MainIpcCliAgents.js";
-import type { ScheduledTaskRecord, UsageInfo } from "../../../packages/shared/src/Types.js";
 import { approveScheduledExternal, type ToolPermission } from "./ExternalToolPermissions.js";
 import { scopedTools } from "./LiteTools.js";
-import {
-  OFFICE_TOOL_NAMES,
-  openOfficeWriteApproval,
-} from "../../../packages/workspace-mcp/src/OfficeWriteApproval.js";
 import { buildMcpServersForSession } from "./MainAcpSession.js";
+import { detectDesktopAcpProviders } from "./MainIpcCliAgents.js";
 import {
   electronFetch,
   engineSpawnEnv,
@@ -27,11 +18,14 @@ import {
   showDesktopNotification,
   syncNewDraftsFromDisk,
 } from "./MainRuntime.js";
-import { createScheduledAcpRelayGuard } from "./ScheduledAcpRelay.js";
 import { assertApiProfileCredentialsAvailable } from "./PluginRuntimePrerequisites.js";
+import { createScheduledAcpRelayGuard } from "./ScheduledAcpRelay.js";
 import { buildScheduledPrompt } from "./ScheduledContext.js";
 import { openScheduledMcp } from "./ScheduledMcp.js";
 import type { ScheduledRunContext } from "./Scheduler.js";
+import { isBackgroundPausedByBudget } from "./SecurityRules.js";
+import { isComputerUseMcpServer } from "./SessionMcpPool.js";
+import { computeBudgetStatus } from "./SettingsSystemIpc.js";
 import { loadSkillContext } from "./SkillContext.js";
 import {
   lacksNativeAuthorization,
@@ -40,9 +34,8 @@ import {
   scheduleBlockReason,
 } from "./TaskPermissions.js";
 import { acpTurnEvent, apiTurnEvents } from "./TurnEvents.js";
+import { veloomLogger } from "./VeloomLogger.js";
 import { buildApiWorkspaceToolset } from "./WorkspaceTools.js";
-import { isBackgroundPausedByBudget } from "./SecurityRules.js";
-import { computeBudgetStatus } from "./SettingsSystemIpc.js";
 
 export async function discardCollectionCheckpoint(rt: MainRuntime, taskId: string): Promise<void> {
   try {
@@ -113,6 +106,7 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
     let maxSize = 0;
     let accCostAmount = 0;
     let accCostCurrency: string | null = null;
+    let usageRecorded = false;
     const captureUsage = (u: UsageInfo) => {
       tokensReported = true;
       if (u.inputTokens) accInput += u.inputTokens;
@@ -136,6 +130,8 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
       }
     };
     const recordScheduleApiUsage = () => {
+      if (usageRecorded) return;
+      usageRecorded = true;
       try {
         rt.db.recordUsageEvent({
           sessionId: run.id,
@@ -178,6 +174,7 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
       task,
       permissionPolicy,
       runtimeEnv: rt.cachedPreferences.runtimeEnv,
+      proxyEnabled: Boolean(rt.cachedPreferences.networkProxy?.enabled),
       draftsDir: rt.draftsDir,
       signal,
       listMcpServers: () => rt.configStore.listMcpServersWithAuth(task.providerId),
@@ -191,6 +188,7 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
         rt.loomCore?.workspaceSaved?.(writtenPath);
       },
     });
+    let turnStarted = false;
     try {
       if (toolset.mcpWarnings.length) {
         emit({
@@ -202,6 +200,7 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
         });
       }
       const baseCallbacks = apiTurnEvents(run.id, emit);
+      turnStarted = true;
       const result = await runApiTurn({
         profile,
         modelId: task.modelId,
@@ -229,8 +228,8 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
         },
       });
       if (result.stopReason === "cancelled") throw new Error("引擎已停止执行");
-      recordScheduleApiUsage();
     } finally {
+      if (turnStarted || tokensReported || accCostAmount > 0) recordScheduleApiUsage();
       await toolset.dispose();
     }
     return;
@@ -249,6 +248,10 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
   }
   signal.throwIfAborted();
   let lastUsage: UsageInfo | null = null;
+  let promptResult: Awaited<ReturnType<AcpGatewaySession["prompt"]>> | null = null;
+  let resolvedModelId: string | null = task.modelId ?? null;
+  let acpPromptStarted = false;
+  let authorizedReadPaths: string[] = [...additionalDirectories, ...task.externalPaths];
   const relayGuard = createScheduledAcpRelayGuard(task.providerId);
   const baseEnv = await engineSpawnEnv(rt, provider);
   const preparedLaunch = await prepareInteractiveProviderLaunch({
@@ -265,7 +268,7 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
       signal.aborted
         ? { outcome: { outcome: "cancelled" } }
         : (relayGuard.permission(params) ??
-          scheduledAcpPermission(task, project.path, params, permissionPolicy)),
+          scheduledAcpPermission(task, project.path, params, permissionPolicy, authorizedReadPaths)),
     onEvent: (event, update) => {
       if (update) relayGuard.observe(update);
       if (event.type === "usage_update") lastUsage = event.usage;
@@ -282,19 +285,25 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
   signal.addEventListener("abort", stop, { once: true });
   try {
     await client.connect();
-    if (rt.loomCore && task.permissions.nativeAgent && !scheduleBlockReason(task)) {
+    const canRunNative = task.permissions.nativeAgent && !scheduleBlockReason(task);
+    if ((rt.loomCore || task.permissions.projectWrites) && canRunNative) {
       loomBridge = await openOfficeWriteApproval(
         async () => false,
-        undefined,
-        scopedTools(rt, project.id, undefined, signal)
+        (writtenPath) => {
+          markAppWritten(rt, writtenPath);
+          rt.loomCore?.workspaceSaved?.(writtenPath);
+        },
+        rt.loomCore ? scopedTools(rt, project.id, undefined, signal) : undefined
       );
     }
-    const servers = await buildMcpServersForSession(rt, project, task, loomBridge?.endpoint);
+    const servers = await buildMcpServersForSession(rt, project, task, loomBridge?.endpoint, {
+      loomToolsEnabled: Boolean(rt.loomCore && loomBridge),
+    });
     const workspaceServer = servers[0];
     if (task.permissions.externalMcp) {
       const connectorSignal = AbortSignal.any([signal, rt.extensionConnections.signal]);
       const configs = (await rt.configStore.listMcpServersWithAuth(task.providerId)).filter(
-        (server) => server.enabled
+        (server) => server.enabled && !isComputerUseMcpServer(server)
       );
       connectorSignal.throwIfAborted();
       if (configs.length) {
@@ -337,40 +346,45 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
     const directories = [
       ...new Set([...additionalDirectories, ...skillContext.skills.map((skill) => dirname(skill.path))]),
     ];
+    authorizedReadPaths = [...new Set([...directories, ...task.externalPaths])];
     const created = await client.createSession({
       cwd: project.path,
       mcpServers: servers,
       additionalDirectories: directories,
     });
     if (workspaceServer) {
-      const tools: string[] = [];
+      const tools: string[] = ["veloom_read_document"];
       if (task.permissions.projectWrites) tools.push(...OFFICE_TOOL_NAMES);
-      if (loomBridge) tools.push("veloom_loom_search", "veloom_loom_work");
+      if (rt.loomCore && loomBridge) tools.push("veloom_loom_search", "veloom_loom_work");
       relayGuard.bind(created.sessionId, workspaceServer.name, tools);
     }
     if (guardedMcp) relayGuard.bind(created.sessionId, guardedMcp.definition.name, guardedMcp.toolNames);
     const config = await client.applySessionPreferences(task, created.configOptions);
+    resolvedModelId = task.modelId || config.currentModelId || null;
     signal.throwIfAborted();
     await checkCalendarAccess?.();
-    const result = await client.prompt([skillContext.prompt, prompt].filter(Boolean).join("\n\n"));
-    if (result.stopReason === "cancelled") throw new Error("引擎已停止执行");
-    try {
-      const extracted = extractAcpPromptUsage(result, lastUsage);
-      rt.db.recordUsageEvent({
-        sessionId: run.id,
-        projectId: project.id,
-        source: "schedule",
-        providerId: task.providerId,
-        modelId: task.modelId || config.currentModelId || null,
-        ...extracted,
-        costAmount: client.sessionId ? extracted.costAmount : null,
-        cumulativeCostSessionId: client.sessionId,
-        durationMs: Date.now() - runStartedAt,
-      });
-    } catch {
-      // ignore ledger error
-    }
+    acpPromptStarted = true;
+    promptResult = await client.prompt([skillContext.prompt, prompt].filter(Boolean).join("\n\n"));
+    if (promptResult.stopReason === "cancelled") throw new Error("引擎已停止执行");
   } finally {
+    if (acpPromptStarted || promptResult || lastUsage) {
+      try {
+        const extracted = extractAcpPromptUsage(promptResult ?? { stopReason: "cancelled" }, lastUsage);
+        rt.db.recordUsageEvent({
+          sessionId: run.id,
+          projectId: project.id,
+          source: "schedule",
+          providerId: task.providerId,
+          modelId: resolvedModelId,
+          ...extracted,
+          costAmount: client.sessionId ? extracted.costAmount : null,
+          cumulativeCostSessionId: client.sessionId,
+          durationMs: Date.now() - runStartedAt,
+        });
+      } catch {
+        // ignore ledger error
+      }
+    }
     signal.removeEventListener("abort", stop);
     try {
       await (abortClose ?? client.close());

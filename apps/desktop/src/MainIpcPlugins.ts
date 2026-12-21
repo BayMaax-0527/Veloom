@@ -1,10 +1,9 @@
 import { randomUUID } from "node:crypto";
+import { realpath } from "node:fs/promises";
 import { homedir } from "node:os";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
-import { dialog, nativeImage, shell } from "electron";
-import { z } from "zod";
-import { probeLocalMcp, probeInstalledMcp } from "./PluginMcpProbe.js";
-import { testSingleCliProvider } from "../../../packages/acp-gateway/src/Index.js";
+import { testSingleCliProvider } from "@veloom/acp-gateway";
+import { tencentLocationEndpoint } from "@veloom/shared/PluginMarketplaceTypes.js";
 import type {
   CliPluginCreateInput,
   MarketplacePluginItem,
@@ -12,23 +11,19 @@ import type {
   McpServerConfig,
   McpTestResult,
   PluginAuthProbeResult,
-} from "../../../packages/shared/src/Types.js";
-import { tencentLocationEndpoint } from "../../../packages/shared/src/PluginMarketplaceTypes.js";
+  PluginManifest,
+} from "@veloom/shared/Types.js";
+import { dialog, nativeImage, shell } from "electron";
+import { z } from "zod";
 import { syncProviderAfterLifecycleChange } from "./AcpProviderLaunchSync.js";
-import { executePluginCliBrowserLogin } from "./PluginBrowserAuthHelpers.js";
-import { probeDeclarativeCliAuth } from "./PluginCliAuth.js";
 import {
   getCliPluginSearchDirs,
   installOfficialLibreOfficeCli,
   LIBREOFFICE_PLUGIN_ID,
   syncLibreOfficePluginPreference,
 } from "./LibreOfficeRuntime.js";
-import { withTerminalLoginCommand } from "./ManagedConnectorCli.js";
-import {
-  formatRuntimePrerequisiteGuidance,
-  installManagedNpmCliPackageForRuntime,
-} from "./PluginRuntimePrerequisites.js";
-import { isDiscoveredHostSkillPath } from "./PluginMarketplaceCodex.js";
+import { registerComputerUseIpc } from "./MainIpcComputerUse.js";
+import { registerPluginConnectorAuthIpc } from "./MainIpcPluginConnectors.js";
 import {
   buildCliSpawnEnv,
   closeAllLiveSessions,
@@ -40,13 +35,16 @@ import {
   revokeExtensionConnections,
   sendEvent,
 } from "./MainRuntime.js";
+import { withTerminalLoginCommand } from "./ManagedConnectorCli.js";
 import {
-  MarketplaceActionIndex,
   cliPluginArgument,
+  MarketplaceActionIndex,
   probeHostCliAuthStatus,
   registerMarketplaceMcp,
 } from "./MarketplaceActions.js";
 import { PluginAuthWindowManager, probeHttpMcpAuthState } from "./PluginAuthWindow.js";
+import { executePluginCliBrowserLogin } from "./PluginBrowserAuthHelpers.js";
+import { probeDeclarativeCliAuth } from "./PluginCliAuth.js";
 import {
   aggregateMarketplaceCatalog,
   loadMoreOfficialMcpRegistry,
@@ -55,11 +53,15 @@ import {
   resolveMarketplaceLocalDirectory,
   runExternalPluginCliAction,
 } from "./PluginMarketplace.js";
-
+import { isDiscoveredHostSkillPath } from "./PluginMarketplaceCodex.js";
 import type { OfficialBenchmarkSnapshot } from "./PluginMarketplaceOfficialSources.js";
+import { probeInstalledMcp, probeLocalMcp } from "./PluginMcpProbe.js";
+import {
+  formatRuntimePrerequisiteGuidance,
+  installManagedNpmCliPackageForRuntime,
+} from "./PluginRuntimePrerequisites.js";
 import { createScopedIpcRegistrar } from "./SecureIpc.js";
-import { registerComputerUseIpc } from "./MainIpcComputerUse.js";
-import { registerPluginConnectorAuthIpc } from "./MainIpcPluginConnectors.js";
+import { invalidateComputerUseMcpPools, isComputerUseMcpServer } from "./SessionMcpPool.js";
 
 export function registerPluginsIpc(rt: MainRuntime): void {
   registerComputerUseIpc(rt);
@@ -127,9 +129,10 @@ export function registerPluginsIpc(rt: MainRuntime): void {
     { argsSchema: idArg }
   );
 
-  handle("veloom:ext:listPlugins", async () =>
-    (await rt.configStore.listPlugins()).map((plugin) => withTerminalLoginCommand(plugin, rt.dataDir))
-  );
+  const decoratePlugins = (list: PluginManifest[]) =>
+    list.map((plugin) => withTerminalLoginCommand(plugin, rt.dataDir));
+
+  handle("veloom:ext:listPlugins", async () => decoratePlugins(await rt.configStore.listPlugins()));
   handle(
     "veloom:ext:togglePlugin",
     async (_e, id: string, enabled: boolean) => {
@@ -141,7 +144,7 @@ export function registerPluginsIpc(rt: MainRuntime): void {
       marketIndex.registrationChanged("installedPluginId", id);
       if (enabled) await closeAllLiveSessions(rt, { preserveActiveTurns: true });
       else await revokeExtensionConnections(rt);
-      return updated;
+      return decoratePlugins(updated);
     },
     { argsSchema: idAndBoolArgs }
   );
@@ -150,8 +153,10 @@ export function registerPluginsIpc(rt: MainRuntime): void {
     async (_e, id: string, key: string, value: string) => {
       const updated = await rt.configStore.updatePluginSetting(id, key, value);
       if (id === LIBREOFFICE_PLUGIN_ID) syncLibreOfficePluginPreference(updated.find((p) => p.id === id));
+      if (isComputerUseMcpServer({ id, name: "" })) invalidateComputerUseMcpPools(0);
       await rt.loomCore?.sourceChanged?.("plugin");
-      return updated;
+      await closeAllLiveSessions(rt, { preserveActiveTurns: true });
+      return decoratePlugins(updated);
     },
     { argsSchema: z.tuple([z.string().min(1), z.string().min(1), z.string()]) }
   );
@@ -164,7 +169,7 @@ export function registerPluginsIpc(rt: MainRuntime): void {
       return { ok: false };
     }
     try {
-      const plugins = await rt.configStore.importPluginFromDir(result.filePaths[0]);
+      const plugins = decoratePlugins(await rt.configStore.importPluginFromDir(result.filePaths[0]));
       await rt.loomCore?.sourceChanged?.("plugin");
       await closeAllLiveSessions(rt, { preserveActiveTurns: true });
       return { ok: true, plugins };
@@ -184,14 +189,14 @@ export function registerPluginsIpc(rt: MainRuntime): void {
       const imported = await rt.configStore.importSmartPluginFromDir(result.filePaths[0]);
       await rt.loomCore?.sourceChanged?.("plugin");
       await closeAllLiveSessions(rt, { preserveActiveTurns: true });
-      return { ok: true, kind: imported.kind, plugins: imported.plugins };
+      return { ok: true, kind: imported.kind, plugins: decoratePlugins(imported.plugins) };
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : String(err) };
     }
   });
   handle("veloom:ext:createCliPlugin", async (_e, input: CliPluginCreateInput) => {
     try {
-      const plugins = await rt.configStore.createOrUpdateCliPlugin(input);
+      const plugins = decoratePlugins(await rt.configStore.createOrUpdateCliPlugin(input));
       await rt.loomCore?.sourceChanged?.("plugin");
       await closeAllLiveSessions(rt, { preserveActiveTurns: true });
       return { ok: true, plugins };
@@ -203,7 +208,7 @@ export function registerPluginsIpc(rt: MainRuntime): void {
     "veloom:ext:deletePlugin",
     async (_e, id: string) => {
       try {
-        const plugins = await rt.configStore.deleteUserPlugin(id);
+        const plugins = decoratePlugins(await rt.configStore.deleteUserPlugin(id));
         if (id === LIBREOFFICE_PLUGIN_ID) syncLibreOfficePluginPreference(undefined);
         marketIndex.registrationChanged("installedPluginId", id);
         await rt.loomCore?.sourceChanged?.("plugin");
@@ -236,17 +241,23 @@ export function registerPluginsIpc(rt: MainRuntime): void {
   handle(
     "veloom:ext:revealExtensionPath",
     async (_e, targetPath: string) => {
-      const resolved = resolve(targetPath);
-      const allowedRoots = [
-        resolve(rt.bundledPluginsDir),
-        resolve(rt.dataDir),
-        resolve(join(homedir(), ".agents", "skills")),
-        resolve(join(homedir(), ".codex", "plugins")),
-        resolve(join(homedir(), ".codex", ".tmp", "bundled-marketplaces")),
-        resolve(join(homedir(), ".cache", "codex-runtimes")),
-        resolve(join(homedir(), ".gemini", "config", "plugins")),
-        ...rt.db.listProjects().map((p) => resolve(p.path)),
-      ];
+      const resolved = await realpath(resolve(targetPath)).catch(() => resolve(targetPath));
+      const home = homedir();
+      const allowedRoots = await Promise.all(
+        [
+          resolve(rt.bundledPluginsDir),
+          resolve(rt.dataDir),
+          resolve(join(home, ".agents", "skills")),
+          resolve(join(home, ".claude", "skills")),
+          resolve(join(home, ".codex", "skills")),
+          resolve(join(home, ".gemini", "skills")),
+          resolve(join(home, ".codex", "plugins")),
+          resolve(join(home, ".codex", ".tmp", "bundled-marketplaces")),
+          resolve(join(home, ".cache", "codex-runtimes")),
+          resolve(join(home, ".gemini", "config", "plugins")),
+          ...rt.db.listProjects().map((p) => resolve(p.path)),
+        ].map((root) => realpath(root).catch(() => root))
+      );
       const allowed = allowedRoots.some((root) => {
         const rel = relative(root, resolved);
         return rel === "" || (!rel.startsWith(`..${sep}`) && rel !== ".." && !isAbsolute(rel));

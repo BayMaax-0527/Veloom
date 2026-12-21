@@ -32,6 +32,8 @@ interface PooledLazyBridge {
   fingerprint: string;
   bridge: ExternalMcpBridge | null;
   connecting: Promise<ExternalMcpBridge> | null;
+  connectAbort: AbortController | null;
+  evicted: boolean;
   idleTimer: ReturnType<typeof setTimeout> | null;
   activeCalls: number;
   exposedByOriginal: Map<string, string>;
@@ -72,10 +74,11 @@ function clearIdle(entry: PooledLazyBridge): void {
 
 function scheduleIdle(key: string, entry: PooledLazyBridge): void {
   clearIdle(entry);
-  if (entry.activeCalls > 0 || !entry.bridge) return;
+  if (entry.activeCalls > 0 || !entry.bridge || entry.evicted) return;
   entry.idleTimer = setTimeout(() => {
     entry.idleTimer = null;
     if (entry.activeCalls > 0) return;
+    entry.evicted = true;
     if (sessionLazyPools.get(key) === entry) {
       sessionLazyPools.delete(key);
     }
@@ -83,6 +86,26 @@ function scheduleIdle(key: string, entry: PooledLazyBridge): void {
     entry.bridge = null;
   }, lazyIdleTimeoutMs);
   entry.idleTimer.unref?.();
+}
+
+function evictEntry(entry: PooledLazyBridge, disposeNow: boolean): ExternalMcpBridge | null {
+  clearIdle(entry);
+  entry.evicted = true;
+  entry.connectAbort?.abort(new Error("MCP 连接池已驱逐"));
+  entry.connectAbort = null;
+  const bridge = entry.bridge;
+  entry.bridge = null;
+  if (entry.connecting) {
+    void entry.connecting.then(
+      (late) => late.dispose().catch(() => {}),
+      () => {}
+    );
+  }
+  if (disposeNow && bridge) {
+    void bridge.dispose().catch(() => {});
+    return null;
+  }
+  return bridge;
 }
 
 export async function disposeSessionMcpPool(sessionKey: string): Promise<void> {
@@ -93,10 +116,8 @@ export async function disposeSessionMcpPool(sessionKey: string): Promise<void> {
   }
   await Promise.all(
     matching.map(async ([k, entry]) => {
-      clearIdle(entry);
       sessionLazyPools.delete(k);
-      const bridge = entry.bridge;
-      entry.bridge = null;
+      const bridge = evictEntry(entry, false);
       await bridge?.dispose().catch(() => {});
     })
   );
@@ -107,9 +128,7 @@ export async function disposeAllSessionMcpPools(): Promise<void> {
   sessionLazyPools.clear();
   await Promise.all(
     entries.map(async ([, entry]) => {
-      clearIdle(entry);
-      const bridge = entry.bridge;
-      entry.bridge = null;
+      const bridge = evictEntry(entry, false);
       await bridge?.dispose().catch(() => {});
     })
   );
@@ -118,18 +137,15 @@ export async function disposeAllSessionMcpPools(): Promise<void> {
 /**
  * Evicts all pooled Computer Use MCP bridges immediately so subsequent calls spawn a fresh proxy,
  * while optionally delaying `bridge.dispose()` briefly so an in-flight emergency-stop `cua_reset`
- * can finish flushing to the killed upstream process.
+ * and proxy SIGTERM->SIGKILL teardown can finish cleanly without leaving orphan upstream processes.
  */
-export function invalidateComputerUseMcpPools(disposeDelayMs = 1100): void {
+export function invalidateComputerUseMcpPools(disposeDelayMs = 3800): void {
   const stale: ExternalMcpBridge[] = [];
   for (const [k, entry] of [...sessionLazyPools.entries()]) {
     if (!isComputerUseMcpServer({ id: entry.serverId, name: "" })) continue;
-    clearIdle(entry);
     sessionLazyPools.delete(k);
-    if (entry.bridge) {
-      stale.push(entry.bridge);
-      entry.bridge = null;
-    }
+    const bridge = evictEntry(entry, false);
+    if (bridge) stale.push(bridge);
   }
   if (stale.length === 0) return;
   const disposeAll = () => {
@@ -251,14 +267,15 @@ export class SessionMcpBridgeAdapter {
   }
 
   private async ensureLazyBridge(server: McpServerConfig, signal?: AbortSignal): Promise<PooledLazyBridge> {
+    if (signal?.aborted) {
+      throw signal.reason instanceof Error ? signal.reason : new Error("已取消 MCP 连接");
+    }
     const key = poolKey(this.sessionKey || "default", server.id);
     const fp = serverFingerprint(server);
     let entry = sessionLazyPools.get(key);
     if (entry && entry.fingerprint !== fp) {
-      clearIdle(entry);
-      const stale = entry.bridge;
-      entry.bridge = null;
       sessionLazyPools.delete(key);
+      const stale = evictEntry(entry, false);
       await stale?.dispose().catch(() => {});
       entry = undefined;
     }
@@ -269,6 +286,8 @@ export class SessionMcpBridgeAdapter {
         fingerprint: fp,
         bridge: null,
         connecting: null,
+        connectAbort: null,
+        evicted: false,
         idleTimer: null,
         activeCalls: 0,
         exposedByOriginal: new Map(),
@@ -279,14 +298,23 @@ export class SessionMcpBridgeAdapter {
     if (entry.bridge) return entry;
     if (!entry.connecting) {
       const targetEntry = entry;
+      const connectAbort = new AbortController();
+      targetEntry.connectAbort = connectAbort;
+      const combinedSignal = signal ? AbortSignal.any([signal, connectAbort.signal]) : connectAbort.signal;
       targetEntry.connecting = (async () => {
         const bridge = new ExternalMcpBridge(this.fetchImpl);
         const timeout =
           server.connectTimeoutMs && server.connectTimeoutMs > 0 ? server.connectTimeoutMs : 120_000;
-        const connected = await bridge.connectServers([server], timeout, signal);
-        if (connected.warnings.length > 0 && connected.tools.length === 0) {
+        const connected = await bridge.connectServers([server], timeout, combinedSignal);
+        if (combinedSignal.aborted || targetEntry.evicted || sessionLazyPools.get(key) !== targetEntry) {
           await bridge.dispose().catch(() => {});
-          throw new Error(connected.warnings[0]);
+          throw combinedSignal.reason instanceof Error
+            ? combinedSignal.reason
+            : new Error("MCP 连接已取消或被重置");
+        }
+        if (connected.tools.length === 0) {
+          await bridge.dispose().catch(() => {});
+          throw new Error(connected.warnings[0] || `MCP「${server.name || server.id}」未返回可用工具`);
         }
         targetEntry.exposedByOriginal.clear();
         for (const t of connected.tools) {
@@ -299,12 +327,19 @@ export class SessionMcpBridgeAdapter {
     }
     try {
       await entry.connecting;
+      if (entry.evicted || !entry.bridge || sessionLazyPools.get(key) !== entry) {
+        throw new Error("MCP 连接已被重置");
+      }
       return entry;
     } catch (err) {
-      if (sessionLazyPools.get(key) === entry) sessionLazyPools.delete(key);
+      if (sessionLazyPools.get(key) === entry) {
+        sessionLazyPools.delete(key);
+        evictEntry(entry, true);
+      }
       throw err;
     } finally {
       entry.connecting = null;
+      entry.connectAbort = null;
     }
   }
 

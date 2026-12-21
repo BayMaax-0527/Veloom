@@ -1,34 +1,18 @@
-import {
-  isPluginCompatibleWithEngine,
-  isPluginEngineScope,
-} from "../../shared/src/PluginMarketplaceTypes.js";
-import { sharedLogger } from "../../shared/src/StructuredLogger.js";
 import { createHash } from "node:crypto";
-import type { Dirent } from "node:fs";
-import {
-  cp,
-  mkdir,
-  mkdtemp,
-  readdir,
-  readFile,
-  realpath,
-  rm,
-  rmdir,
-  stat,
-  writeFile,
-} from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, join, relative, sep } from "node:path";
+import { isPluginCompatibleWithEngine, isPluginEngineScope } from "@veloom/shared/PluginMarketplaceTypes.js";
 import {
   isExistingFile,
   moveProjectEntryExclusive,
   resolveProjectPath,
-} from "../../shared/src/ProjectFiles.js";
-import { moveToSystemTrash } from "../../shared/src/SafeTrash.js";
-import { writeStateJson } from "../../shared/src/StateFiles.js";
+} from "@veloom/shared/ProjectFiles.js";
+import { moveToSystemTrash } from "@veloom/shared/SafeTrash.js";
+import { writeStateJson } from "@veloom/shared/StateFiles.js";
+import { sharedLogger } from "@veloom/shared/StructuredLogger.js";
 import type {
   CliPluginCreateInput,
-  McpServerConfig,
   PluginCapability,
   PluginCliConfig,
   PluginDispatchActionSpec,
@@ -36,16 +20,23 @@ import type {
   PluginSenseSourceSpec,
   PluginSettingFieldSpec,
   SkillInfo,
-} from "../../shared/src/Types.js";
+} from "@veloom/shared/Types.js";
 import {
   dirExists,
   isLocalCliManifest,
   maskRecord,
-  readJson,
   type PersistedPluginState,
   type RawPluginJson,
+  readJson,
 } from "./StoreHelpers.js";
 import { invalidateMcpGrants, readMcpFile } from "./StoreMcp.js";
+import {
+  assertNoSymlinksUnder,
+  findPluginJsonFiles,
+  parsePluginMcpServers,
+  parseSkillFrontmatter,
+  scanSkillsDir,
+} from "./StorePluginFs.js";
 
 export interface StorePluginContext {
   configDir: string;
@@ -55,191 +46,6 @@ export interface StorePluginContext {
   mcpTokensPath: string;
   serialize: <T>(operation: () => Promise<T>) => Promise<T>;
   listPlugins: (includeMcpSecrets?: boolean) => Promise<PluginManifest[]>;
-}
-
-function parseSkillFrontmatter(
-  markdown: string,
-  fallbackName: string
-): { name: string; description: string } {
-  const match = /^---\r?\n([\s\S]*?)\r?\n---/.exec(markdown);
-  if (!match) return { name: fallbackName, description: "" };
-  const body = match[1];
-  const nameMatch = /^name:\s*(.+)$/m.exec(body);
-  const clean = (s?: string) => (s ?? "").trim().replace(/^["']|["']$/g, "");
-  let description = "";
-  const lines = body.split(/\r?\n/);
-  for (let i = 0; i < lines.length; i += 1) {
-    const descLine = /^description:\s*(.*)$/.exec(lines[i]);
-    if (!descLine) continue;
-    const inline = descLine[1].trim();
-    if (inline && !/^[>|][-+]?$/.test(inline)) {
-      description = clean(inline);
-    } else {
-      const folded: string[] = [];
-      for (let j = i + 1; j < lines.length; j += 1) {
-        if (/^[ \t]+/.test(lines[j])) {
-          folded.push(lines[j].trim());
-        } else if (lines[j].trim() === "") {
-        } else {
-          break;
-        }
-      }
-      description = folded.join(" ").trim();
-    }
-    break;
-  }
-  return {
-    name: clean(nameMatch?.[1]) || fallbackName,
-    description,
-  };
-}
-
-async function scanSkillsDir(dir: string, scope: SkillInfo["scope"]): Promise<SkillInfo[]> {
-  try {
-    const entries = await readdir(dir, { withFileTypes: true });
-    const skills: SkillInfo[] = [];
-    for (const entry of entries) {
-      let isDir = entry.isDirectory();
-      if (!isDir && entry.isSymbolicLink()) {
-        isDir = await stat(join(dir, entry.name))
-          .then((s) => s.isDirectory())
-          .catch(() => false);
-      }
-      if (!isDir) continue;
-      const skillFile = join(dir, entry.name, "SKILL.md");
-      try {
-        const content = await readFile(skillFile, "utf8");
-        const meta = parseSkillFrontmatter(content, entry.name);
-        skills.push({
-          name: meta.name,
-          description: meta.description.slice(0, 220),
-          path: skillFile,
-          scope,
-        });
-      } catch {
-        // skip directories without SKILL.md
-      }
-    }
-    return skills;
-  } catch {
-    return [];
-  }
-}
-
-async function findPluginJsonFiles(
-  rootDir: string,
-  maxDepth = 3,
-  skipTopLevelDirs?: ReadonlySet<string>
-): Promise<string[]> {
-  const found: string[] = [];
-  async function walk(dir: string, depth: number): Promise<void> {
-    if (depth > maxDepth) return;
-    let entries: Dirent[];
-    try {
-      entries = await readdir(dir, { withFileTypes: true });
-    } catch {
-      return;
-    }
-    for (const entry of entries) {
-      const full = join(dir, entry.name);
-      if (entry.isFile() && entry.name === "plugin.json") {
-        found.push(full);
-      } else if (
-        entry.isDirectory() &&
-        entry.name !== "node_modules" &&
-        !(depth === 0 && skipTopLevelDirs?.has(entry.name))
-      ) {
-        await walk(full, depth + 1);
-      }
-    }
-  }
-  await walk(rootDir, 0);
-  return found;
-}
-
-function resolvePluginRelativePath(pluginDir: string, rawPath: string): string {
-  const baseDir = resolve(pluginDir);
-  const candidate = resolve(baseDir, rawPath);
-  const rel = relative(baseDir, candidate);
-  if (!rel || rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel)) {
-    throw new Error(`插件相对路径超出插件目录范围：${rawPath}`);
-  }
-  return candidate;
-}
-
-function parsePluginMcpServers(
-  plugin: Pick<PluginManifest, "id" | "path">,
-  manifest: RawPluginJson
-): McpServerConfig[] {
-  const servers = new Map<string, McpServerConfig>();
-  const pluginDir = dirname(plugin.path);
-  for (const definition of Array.isArray(manifest.mcpServers) ? manifest.mcpServers : []) {
-    if (!definition || typeof definition !== "object") continue;
-    const entry = definition as Partial<McpServerConfig>;
-    const key =
-      typeof entry.id === "string"
-        ? entry.id.trim()
-        : typeof entry.name === "string"
-          ? entry.name.trim()
-          : "";
-    if (!key) continue;
-    const name = typeof entry.name === "string" && entry.name.trim() ? entry.name.trim() : key;
-    const transport = entry.transport ?? (entry.url ? "http" : "stdio");
-    const command = typeof entry.command === "string" ? entry.command.trim() : "";
-    const url = typeof entry.url === "string" ? entry.url.trim() : "";
-    if (transport === "stdio" ? !command : transport !== "http" || !/^https?:\/\//i.test(url)) continue;
-    let resolvedCommand: string | undefined;
-    let resolvedArgs: string[];
-    try {
-      resolvedCommand =
-        command === "$VELOOM_NODE"
-          ? process.execPath
-          : command.startsWith("./")
-            ? resolvePluginRelativePath(pluginDir, command)
-            : command || undefined;
-      resolvedArgs = Array.isArray(entry.args)
-        ? entry.args
-            .filter((arg): arg is string => typeof arg === "string")
-            .map((arg) => (arg.startsWith("./") ? resolvePluginRelativePath(pluginDir, arg) : arg))
-        : [];
-    } catch {
-      continue;
-    }
-    const id = `plugin:${plugin.id}:${key}`;
-    servers.set(id, {
-      id,
-      name: `${plugin.id}/${name}`,
-      transport,
-      command: resolvedCommand,
-      args: resolvedArgs,
-      url: url || undefined,
-      httpMode: transport === "http" && entry.httpMode === "sse" ? "sse" : undefined,
-      headers:
-        transport === "http" &&
-        entry.headers &&
-        typeof entry.headers === "object" &&
-        !Array.isArray(entry.headers)
-          ? Object.fromEntries(Object.entries(entry.headers).filter(([, value]) => typeof value === "string"))
-          : undefined,
-      env: (() => {
-        const rawEnv =
-          entry.env && typeof entry.env === "object" && !Array.isArray(entry.env)
-            ? Object.fromEntries(Object.entries(entry.env).filter(([, value]) => typeof value === "string"))
-            : {};
-        if (command === "$VELOOM_NODE") {
-          return { ...rawEnv, ELECTRON_RUN_AS_NODE: "1" };
-        }
-        return Object.keys(rawEnv).length > 0 ? rawEnv : undefined;
-      })(),
-      enabled: entry.enabled !== false,
-      source: "plugin",
-      ...(typeof entry.connectTimeoutMs === "number" ? { connectTimeoutMs: entry.connectTimeoutMs } : {}),
-      ...(typeof entry.toolTimeoutMs === "number" ? { toolTimeoutMs: entry.toolTimeoutMs } : {}),
-      ...(entry.sessionScopedLazy ? { sessionScopedLazy: true } : {}),
-      ...(Array.isArray(entry.lazyToolDefs) ? { lazyToolDefs: entry.lazyToolDefs } : {}),
-    });
-  }
-  return [...servers.values()];
 }
 
 export async function readPluginState(pluginStatePath: string): Promise<PersistedPluginState> {
@@ -519,21 +325,27 @@ export async function listPluginsOp(
   return [...unique.values()];
 }
 
+export async function togglePluginUnlocked(
+  ctx: StorePluginContext,
+  id: string,
+  enabled: boolean
+): Promise<PluginManifest[]> {
+  const state = await readPluginState(ctx.pluginStatePath);
+  if (!enabled) {
+    const plugin = (await ctx.listPlugins()).find((item) => item.id === id && item.enabled);
+    if (plugin) await invalidateMcpGrants(ctx.mcpTokensPath, await pluginMcpIds(ctx, plugin), true);
+  }
+  state.enabled[id] = enabled;
+  await writePluginState(ctx.pluginStatePath, state);
+  return ctx.listPlugins();
+}
+
 export function togglePluginOp(
   ctx: StorePluginContext,
   id: string,
   enabled: boolean
 ): Promise<PluginManifest[]> {
-  return ctx.serialize(async () => {
-    const state = await readPluginState(ctx.pluginStatePath);
-    if (!enabled) {
-      const plugin = (await ctx.listPlugins()).find((item) => item.id === id && item.enabled);
-      if (plugin) await invalidateMcpGrants(ctx.mcpTokensPath, await pluginMcpIds(ctx, plugin), true);
-    }
-    state.enabled[id] = enabled;
-    await writePluginState(ctx.pluginStatePath, state);
-    return ctx.listPlugins();
-  });
+  return ctx.serialize(() => togglePluginUnlocked(ctx, id, enabled));
 }
 
 export async function listSkillsOp(
@@ -636,6 +448,7 @@ export async function installImportedPlugin(
 }
 
 async function importPluginBundle(ctx: StorePluginContext, sourceDir: string, marketplaceDirectory?: string) {
+  await assertNoSymlinksUnder(sourceDir);
   const rawText = await readFile(join(sourceDir, "plugin.json"), "utf8").catch(() => {
     throw new Error("所选文件夹根目录未找到标准 plugin.json 清单文件");
   });
@@ -659,6 +472,7 @@ export async function importSkillFromDirOp(
   sourceDir: string,
   projectPath?: string
 ): Promise<SkillInfo[]> {
+  await assertNoSymlinksUnder(sourceDir);
   const skillMdPath = join(sourceDir, "SKILL.md");
   await stat(skillMdPath).catch(() => {
     throw new Error("所选文件夹根目录未找到标准 SKILL.md 文件");
@@ -695,6 +509,7 @@ export async function importSmartPluginFromDirOp(
   importedPluginId: string;
   plugins: PluginManifest[];
 }> {
+  await assertNoSymlinksUnder(sourceDir);
   const hasPluginJson = await stat(join(sourceDir, "plugin.json"))
     .then((s) => s.isFile())
     .catch(() => false);
@@ -899,7 +714,9 @@ export function createOrUpdateCliPluginOp(
           true
         );
         await moveToSystemTrash(old);
-        await rmdir(dirname(old));
+        const oldDir = dirname(old);
+        const remaining = await readdir(oldDir).catch(() => ["non-empty"]);
+        if (remaining.length === 0) await moveToSystemTrash(oldDir);
       } catch (error) {
         const code = (error as NodeJS.ErrnoException).code;
         if (code !== "ENOTEMPTY" && code !== "ENOENT")

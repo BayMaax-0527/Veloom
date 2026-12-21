@@ -1,5 +1,5 @@
 import {
-  type chartColorScale,
+  chartColorScale,
   chartIdentityLineDash,
   chartPaletteForScheme,
   chartSchemeColor,
@@ -14,6 +14,7 @@ import {
   chartValueSuffix,
   escapeSvgXml,
   fitChartLabel,
+  formatScaledBigInt,
   sumExactValues,
 } from "./ChartFormat.js";
 import {
@@ -49,7 +50,24 @@ export function renderSeriesChartBody(
   const unit = chartValueSuffix(definition.unit, primaryField?.type);
   const compact = width < 380;
 
-  const pickRowColor = (row: (typeof rows)[number], ramp?: ReturnType<typeof chartColorScale>): string => {
+  const semanticRampVals =
+    definition.colorMeaning === "magnitude" || definition.colorMeaning === "deviation"
+      ? rows.flatMap((r) => (typeof r.colorValue === "number" ? [r.colorValue] : []))
+      : [];
+  const semanticRamp = semanticRampVals.length
+    ? chartColorScale(
+        [Math.min(...semanticRampVals), Math.max(...semanticRampVals)],
+        definition.colorMeaning === "deviation" ? definition.center : undefined,
+        scheme
+      )
+    : undefined;
+  const useSemanticRowColor = definition.colorMeaning !== "category";
+
+  const pickRowColor = (
+    row: (typeof rows)[number],
+    fallbackColor?: string,
+    ramp: ReturnType<typeof chartColorScale> | undefined = semanticRamp
+  ): string => {
     if (
       (definition.colorMeaning === "deviation" || definition.colorMeaning === "magnitude") &&
       ramp &&
@@ -61,7 +79,7 @@ export function renderSeriesChartBody(
       const role = definition.statusRoles?.[String(row.colorValue ?? "")] ?? "neutral";
       return chartStatusColors[scheme][role];
     }
-    return chartSchemeColor(colorMap[row.category] ?? palette[0]!, scheme);
+    return fallbackColor ?? chartSchemeColor(colorMap[row.category] ?? palette[0]!, scheme);
   };
 
   // === COMBO (Dual-Axis Left/Right Bars + Lines/Areas + Final Value Badge) ===
@@ -159,16 +177,17 @@ export function renderSeriesChartBody(
         if (r.y === null) return;
         const xi = xDomain.indexOf(r.xLabel);
         if (xi < 0) return;
+        const barCol = useSemanticRowColor ? pickRowColor(r, col) : col;
         const isLast = xi === xDomain.length - 1;
         const gradId = `cmbBar-${bi}-${rowIdx}`;
         defs.push(
-          `<linearGradient id="${gradId}" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="${col}" stop-opacity="${isLast ? (dark ? 0.8 : 0.7) : dark ? 0.48 : 0.36}"/><stop offset="100%" stop-color="${col}" stop-opacity="${isLast ? (dark ? 0.32 : 0.28) : dark ? 0.18 : 0.15}"/></linearGradient>`
+          `<linearGradient id="${gradId}" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="${barCol}" stop-opacity="${isLast ? (dark ? 0.8 : 0.7) : dark ? 0.48 : 0.36}"/><stop offset="100%" stop-color="${barCol}" stop-opacity="${isLast ? (dark ? 0.32 : 0.28) : dark ? 0.18 : 0.15}"/></linearGradient>`
         );
         const cx = padL + (xi + 0.5) * slot - groupW / 2 + bi * barW + barW / 2;
         const vy = sySide(r.y, side);
         const yTop = Math.min(zeroY, vy);
         const bh = Math.max(1.5, Math.abs(zeroY - vy));
-        const strokeCol = mixHex(paint.surface, col, isLast ? (dark ? 0.74 : 0.62) : dark ? 0.5 : 0.42);
+        const strokeCol = mixHex(paint.surface, barCol, isLast ? (dark ? 0.74 : 0.62) : dark ? 0.5 : 0.42);
         els.push(
           `<path d="${topRoundedBarPath(cx - barW / 2, yTop, Math.max(2, barW - 1.5), bh, 4.5, r.y < 0)}" fill="url(#${gradId})" stroke="${strokeCol}" stroke-width="1"/>`
         );
@@ -180,7 +199,7 @@ export function renderSeriesChartBody(
           width: barW,
           height: Math.max(10, bh),
           title: r.xLabel,
-          color: col,
+          color: barCol,
           items: [{ name: sName, value: r.valueLabel }],
           summaryText: `${r.xLabel} · ${sName}：${r.valueLabel}`,
         });
@@ -216,12 +235,14 @@ export function renderSeriesChartBody(
         `<path d="${linePath}" fill="none" stroke="${col}" stroke-width="2.35" stroke-linecap="round" stroke-linejoin="round"/>`
       );
       const last = pts.at(-1)!;
+      const lastCol = useSemanticRowColor ? pickRowColor(last.row, col) : col;
       els.push(
-        `<circle cx="${last.x.toFixed(2)}" cy="${last.y.toFixed(2)}" r="8" fill="${col}" fill-opacity="0.18"/>`
+        `<circle cx="${last.x.toFixed(2)}" cy="${last.y.toFixed(2)}" r="8" fill="${lastCol}" fill-opacity="0.18"/>`
       );
       for (const pt of pts) {
+        const ptCol = useSemanticRowColor ? pickRowColor(pt.row, col) : col;
         els.push(
-          `<circle cx="${pt.x.toFixed(2)}" cy="${pt.y.toFixed(2)}" r="3.5" fill="${paint.surface}" stroke="${col}" stroke-width="2"/>`
+          `<circle cx="${pt.x.toFixed(2)}" cy="${pt.y.toFixed(2)}" r="3.5" fill="${paint.surface}" stroke="${ptCol}" stroke-width="2"/>`
         );
         hotspots.push({
           id: `cmb-l-${li}-${pt.row.rowIndex}`,
@@ -230,7 +251,7 @@ export function renderSeriesChartBody(
           y: pt.y,
           r: 9,
           title: pt.row.xLabel,
-          color: col,
+          color: ptCol,
           items: [{ name: sName, value: pt.row.valueLabel }],
           summaryText: `${pt.row.xLabel} · ${sName}：${pt.row.valueLabel}`,
         });
@@ -397,7 +418,7 @@ export function renderSeriesChartBody(
     }
     if (lastRows.length > 0 && xValues.length >= 2) {
       const totalScaled = sumExactValues(lastRows.map((r) => r.rawValue));
-      const totalStr = `合计 ${chartRichNumberFormat(Number(totalScaled) / 1e12, precision, isPctField ? "percent" : "number")}${unit}`;
+      const totalStr = `合计 ${formatScaledBigInt(totalScaled, precision, isPctField ? "percent" : "number")}${unit}`;
       const endX = sx(xValues.length - 1);
       const topY = sy(posBase[xValues.length - 1]!);
       if (chartLabelWidth(totalStr, 10.5) < width * 0.48) {
@@ -526,17 +547,19 @@ export function renderSeriesChartBody(
       );
 
       const last = pts.at(-1)!;
+      const lastCol = useSemanticRowColor ? pickRowColor(last.row, col) : col;
       if (definition.type === "line") {
         els.push(
-          `<circle cx="${last.x.toFixed(2)}" cy="${last.y.toFixed(2)}" r="8" fill="${col}" fill-opacity="${dark ? 0.24 : 0.18}"/>`
+          `<circle cx="${last.x.toFixed(2)}" cy="${last.y.toFixed(2)}" r="8" fill="${lastCol}" fill-opacity="${dark ? 0.24 : 0.18}"/>`
         );
       }
-      const showIntermediate = categories.length <= 5 && pts.length <= plotW / 16;
+      const showIntermediate = useSemanticRowColor || (categories.length <= 5 && pts.length <= plotW / 16);
       pts.forEach((pt, pi) => {
         const isLast = pi === pts.length - 1;
+        const ptCol = useSemanticRowColor ? pickRowColor(pt.row, col) : col;
         if (showIntermediate || isLast) {
           els.push(
-            `<circle cx="${pt.x.toFixed(2)}" cy="${pt.y.toFixed(2)}" r="${isLast ? 3.8 : 2.8}" fill="${paint.surface}" stroke="${col}" stroke-width="${isLast ? 2.1 : 1.6}"/>`
+            `<circle cx="${pt.x.toFixed(2)}" cy="${pt.y.toFixed(2)}" r="${isLast ? 3.8 : 2.8}" fill="${paint.surface}" stroke="${ptCol}" stroke-width="${isLast ? 2.1 : 1.6}"/>`
           );
         }
         hotspots.push({
@@ -546,7 +569,7 @@ export function renderSeriesChartBody(
           y: pt.y,
           r: 9,
           title: pt.row.xLabel,
-          color: col,
+          color: ptCol,
           items: [
             {
               name: multiSeries ? cat : (definition.yLabel ?? primaryField?.name ?? "数值"),

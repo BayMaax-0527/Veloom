@@ -221,6 +221,7 @@ export function matchScopedMcpPermissionRequest(
 ): boolean {
   const call = request.toolCall;
   if (Array.isArray(call.locations) && call.locations.length > 0) return false;
+  if (call.kind === "delete" || call.kind === "move") return false;
   const rawInput =
     call.rawInput && typeof call.rawInput === "object" && !Array.isArray(call.rawInput)
       ? (call.rawInput as Record<string, unknown>)
@@ -234,6 +235,9 @@ export function matchScopedMcpPermissionRequest(
   if (rawServer) {
     return rawServer === serverName && Boolean(rawTool) && allowedTools.has(rawTool);
   }
+
+  // Without an explicit MCP server field in rawInput, never auto-approve native execute/edit calls by title prefix alone.
+  if (call.kind === "execute" || call.kind === "edit") return false;
 
   const titleStr = (call.title ?? "").trim();
   const extractedFromTitle = titleStr.startsWith(`mcp__${serverName}__`)

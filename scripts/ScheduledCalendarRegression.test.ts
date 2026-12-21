@@ -51,6 +51,8 @@ async function loadRunner() {
     "./SkillContext.js",
     "./MainAcpSession.js",
     "./WorkspaceTools.js",
+    "@veloom/acp-gateway",
+    "@veloom/workspace-mcp/OfficeWriteApproval.js",
     "../../../packages/acp-gateway/src/Index.js",
     "../../../packages/workspace-mcp/src/OfficeWriteApproval.js",
   ]);

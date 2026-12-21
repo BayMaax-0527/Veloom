@@ -182,7 +182,7 @@ export class TaskScheduler {
       const current = this.deps.db.getScheduledTask(task.id);
       if (!current || current.retiredReason) throw new Error(current?.retiredReason ?? "定时任务不存在");
       await this.deps.execute({
-        task,
+        task: current,
         project,
         run,
         signal: deadline,

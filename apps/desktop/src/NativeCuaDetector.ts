@@ -280,19 +280,8 @@ export async function resolveAcpExtraMcpServersWithCua(params: {
   env?: Record<string, string | undefined>;
   isScheduledTask?: boolean;
 }): Promise<acp.McpServer[]> {
-  const { rt, providerId, cliPath, sessionId, modelId, agentCapabilities } = params;
+  const { rt, providerId, sessionId, modelId, agentCapabilities } = params;
   const liveHandshakeCua = detectNativeCuaFromHandshake({ agentCapabilities });
-  if (liveHandshakeCua.detected) {
-    void recordNativeCuaSignal({
-      dataDir: rt.dataDir,
-      providerId,
-      cliPath,
-      hasNativeCua: true,
-      source: "handshake",
-    });
-  } else {
-    scheduleBackgroundBinaryCuaSniff({ dataDir: rt.dataDir, providerId, cliPath, env: params.env });
-  }
   const out: acp.McpServer[] = [...params.extraMcpServers];
   try {
     const [plugins, cuaPolicy] = await Promise.all([

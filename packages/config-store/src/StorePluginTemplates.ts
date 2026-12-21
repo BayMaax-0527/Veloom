@@ -1,15 +1,16 @@
 import { createHash } from "node:crypto";
 import { cp, mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join, relative, resolve, sep } from "node:path";
-import { moveToSystemTrash } from "../../shared/src/SafeTrash.js";
-import { sharedLogger } from "../../shared/src/StructuredLogger.js";
-import type { PluginManifest } from "../../shared/src/Types.js";
+import { moveToSystemTrash } from "@veloom/shared/SafeTrash.js";
+import { sharedLogger } from "@veloom/shared/StructuredLogger.js";
+import type { PluginManifest } from "@veloom/shared/Types.js";
 import type { RawPluginJson } from "./StoreHelpers.js";
 import { invalidateMcpGrants, readMcpFile } from "./StoreMcp.js";
 import {
   installImportedPlugin,
   readPluginState,
   togglePluginOp,
+  togglePluginUnlocked,
   writePluginState,
   type StorePluginContext,
 } from "./StorePlugins.js";
@@ -23,7 +24,12 @@ export function installConnectorTemplateOp(
   ctx: StorePluginContext,
   templateName: string,
   expectedPluginId?: string
-): Promise<{ installedPluginId: string; created: boolean; plugins: PluginManifest[] }> {
+): Promise<{
+  installedPluginId: string;
+  created: boolean;
+  enabledChanged: boolean;
+  plugins: PluginManifest[];
+}> {
   return ctx.serialize(async () => {
     const cleanTemplate = templateName.trim();
     if (!/^[a-z0-9_]+$/i.test(cleanTemplate)) {
@@ -43,19 +49,30 @@ export function installConnectorTemplateOp(
     const existing = (await ctx.listPlugins()).find((plugin) => plugin.id === parsed.id);
     if (existing) {
       const before = await readPluginState(ctx.pluginStatePath);
-      if (!existing.enabled) {
+      const enabledChanged = !existing.enabled;
+      if (enabledChanged) {
         await writePluginState(ctx.pluginStatePath, {
           ...before,
           enabled: { ...before.enabled, [parsed.id]: true },
         });
       }
-      return { installedPluginId: parsed.id, created: false, plugins: await ctx.listPlugins() };
+      return {
+        installedPluginId: parsed.id,
+        created: false,
+        enabledChanged,
+        plugins: await ctx.listPlugins(),
+      };
     }
     const dirName = parsed.id.replace(/[^a-zA-Z0-9._-]+/g, "-");
     const installed = await installImportedPlugin(ctx, parsed.id, dirName, undefined, (stage) =>
       cp(templateDir, stage, { recursive: true, force: false, errorOnExist: true })
     );
-    return { installedPluginId: installed.importedPluginId, created: true, plugins: installed.plugins };
+    return {
+      installedPluginId: installed.importedPluginId,
+      created: true,
+      enabledChanged: true,
+      plugins: installed.plugins,
+    };
   });
 }
 
@@ -194,16 +211,19 @@ export async function installRepoPluginOp(
       const again = (await ctx.listPlugins()).find((p) => p.id === cleanId);
       if (again) {
         let enabledChanged = false;
+        let plugins: PluginManifest[];
         if (!again.enabled) {
-          await togglePluginOp(ctx, cleanId, true);
+          plugins = await togglePluginUnlocked(ctx, cleanId, true);
           enabledChanged = true;
+        } else {
+          plugins = await ctx.listPlugins();
         }
         return {
           installedPluginId: cleanId,
           created: false,
           enabledChanged,
           source: "existing" as const,
-          plugins: await ctx.listPlugins(),
+          plugins,
         };
       }
       const dirName = cleanId.replace(/[^a-zA-Z0-9._-]+/g, "-");
@@ -228,7 +248,7 @@ export async function installRepoPluginOp(
   return {
     installedPluginId: fallback.installedPluginId,
     created: fallback.created,
-    enabledChanged: true,
+    enabledChanged: fallback.enabledChanged,
     source: "template_fallback",
     plugins: fallback.plugins,
   };

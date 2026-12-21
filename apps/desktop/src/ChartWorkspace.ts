@@ -55,6 +55,7 @@ export async function checkChartFiles(
     const guard = isBlockedSensitiveHostPath({
       realTargetPath: safe,
       dataDir: workspace.dataDir,
+      allowedDataSubdirs: [workspace.root],
       protectedFilePatterns: patterns,
     });
     if (guard.blocked) throw new Error(guard.reason);

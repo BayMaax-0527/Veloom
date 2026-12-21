@@ -151,7 +151,8 @@ export async function fetchApiModels(
     if (anthropic && key) headers["x-api-key"] = key;
     const models = new Set<string>();
     const cursors = new Set<string>();
-    for (;;) {
+    const MAX_MODEL_LIST_PAGES = 50;
+    for (let pageCount = 0; pageCount < MAX_MODEL_LIST_PAGES; pageCount += 1) {
       const res = await fetchImpl(url.toString(), { method: "GET", headers, signal: controller.signal });
       if (!res.ok) return { ok: false, models: [], error: await readErrorBody(res) };
       let next: string | undefined;

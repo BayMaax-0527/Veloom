@@ -206,18 +206,45 @@ export function validateAndPrepareChart(input) {
   const rawFields = Array.isArray(input.fields) ? input.fields : Array.isArray(input.data?.fields) ? input.data.fields : null;
   const keys = [];
   const seen = new Set();
-  for (const r of rows) {
-    for (const k of Object.keys(r || {})) {
+  const VALID_FIELD_TYPES = new Set([
+    "text",
+    "identifier",
+    "number",
+    "integer",
+    "decimal",
+    "currency",
+    "percentage",
+    "boolean",
+    "date",
+  ]);
+  const isChartCellPrimitive = (v) =>
+    v === null || v === undefined || typeof v === "string" || typeof v === "boolean" || (typeof v === "number" && Number.isFinite(v));
+
+  for (let i = 0; i < rows.length; i++) {
+    const r = rows[i];
+    if (!r || typeof r !== "object" || Array.isArray(r)) {
+      throw new Error(`第 ${i + 1} 行数据必须为对象记录`);
+    }
+    for (const [k, v] of Object.entries(r)) {
+      if (!isChartCellPrimitive(v)) {
+        throw new Error(`第 ${i + 1} 行字段“${k}”包含不支持的嵌套对象、数组或非有限数值，请展平为字符串、数字或布尔值`);
+      }
       if (!seen.has(k)) { seen.add(k); keys.push(k); }
     }
   }
   const fields = rawFields && rawFields.length > 0
-    ? rawFields.map((f) => ({
-        id: String(f.id),
-        name: String(f.name || f.id).trim(),
-        type: f.type || (numericHints.has(f.id) ? "number" : "text"),
-        ...(f.unitLabel ? { unitLabel: String(f.unitLabel) } : {}),
-      }))
+    ? rawFields.map((f) => {
+        const resolvedType = f.type || (numericHints.has(f.id) ? "number" : "text");
+        if (!VALID_FIELD_TYPES.has(resolvedType)) {
+          throw new Error(`字段“${f.id}”的类型“${resolvedType}”无效。允许类型：${[...VALID_FIELD_TYPES].join("、")}`);
+        }
+        return {
+          id: String(f.id),
+          name: String(f.name || f.id).trim(),
+          type: resolvedType,
+          ...(f.unitLabel ? { unitLabel: String(f.unitLabel) } : {}),
+        };
+      })
     : keys.map((k) => {
         const vals = rows.map((r) => r?.[k]).filter((v) => v !== null && v !== undefined);
         const allBool = vals.length > 0 && vals.every((v) => typeof v === "boolean");
@@ -580,7 +607,8 @@ function parseXlsxRows(buf, requestedSheet, maxRows) {
   const shared = [];
   const sstXml = zip.get("xl/sharedStrings.xml")?.toString("utf8") || "";
   for (const si of sstXml.matchAll(/<si\b[^>]*>([\s\S]*?)<\/si>/g)) {
-    const parts = [...si[1].matchAll(/<t\b[^>]*>([\s\S]*?)<\/t>/g)].map((m) => decodeXmlEntities(m[1]));
+    const cleanedSi = si[1].replace(/<rPh\b[^>]*>[\s\S]*?<\/rPh>/g, "");
+    const parts = [...cleanedSi.matchAll(/<t\b[^>]*>([\s\S]*?)<\/t>/g)].map((m) => decodeXmlEntities(m[1]));
     shared.push(parts.join(""));
   }
   const wbXml = zip.get("xl/workbook.xml")?.toString("utf8") || "";
@@ -621,14 +649,20 @@ function parseXlsxRows(buf, requestedSheet, maxRows) {
   const matrix = [];
   for (const rm of wsXml.matchAll(/<row\b[^>]*>([\s\S]*?)<\/row>/g)) {
     const rowArr = [];
-    for (const cm of rm[1].matchAll(/<c\b([^>]*)>([\s\S]*?)<\/c>/g)) {
-      const attrs = cm[1], inner = cm[2];
+    for (const cm of rm[1].matchAll(/<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g)) {
+      const attrs = cm[1], inner = cm[2] ?? "";
       const ref = /\br="([A-Z]+\d+)"/i.exec(attrs)?.[1] || "A1";
       const cIdx = colLettersToIndex(ref);
       const cellType = /\bt="([^"]+)"/.exec(attrs)?.[1] || "";
       let val = null;
+      if (!inner) {
+        rowArr[cIdx] = null;
+        continue;
+      }
       if (cellType === "inlineStr") {
-        val = [...inner.matchAll(/<t\b[^>]*>([\s\S]*?)<\/t>/g)].map((m) => decodeXmlEntities(m[1])).join("");
+        val = [...inner.replace(/<rPh\b[^>]*>[\s\S]*?<\/rPh>/g, "").matchAll(/<t\b[^>]*>([\s\S]*?)<\/t>/g)]
+          .map((m) => decodeXmlEntities(m[1]))
+          .join("");
       } else {
         const rawV = /<v>([\s\S]*?)<\/v>/.exec(inner)?.[1];
         if (rawV !== undefined) {

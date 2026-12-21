@@ -210,8 +210,10 @@ async function connectMcpWithSignal(
     if (options.signal.aborted) onAbort();
     else options.signal.addEventListener("abort", onAbort, { once: true });
   });
+  const connecting = client.connect(transport, options);
+  connecting.catch(() => {});
   try {
-    await Promise.race([client.connect(transport, options), aborted]);
+    await Promise.race([connecting, aborted]);
   } finally {
     if (onAbort) options.signal.removeEventListener("abort", onAbort);
   }

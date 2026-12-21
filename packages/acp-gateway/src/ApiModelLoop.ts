@@ -61,6 +61,13 @@ async function execute(
     try {
       result = await executeTool(name, parsed.args);
     } catch (err) {
+      if (options.signal?.aborted) {
+        throw options.signal.reason instanceof Error
+          ? options.signal.reason
+          : err instanceof Error
+            ? err
+            : new Error("已手动停止生成");
+      }
       result = {
         isError: true,
         outputText: err instanceof Error ? err.message : String(err || "工具执行失败"),
@@ -68,6 +75,9 @@ async function execute(
     }
   } else {
     result = { isError: true, outputText: parsed.ok ? "当前执行未开放此工具" : parsed.error };
+  }
+  if (options.signal?.aborted) {
+    throw options.signal.reason instanceof Error ? options.signal.reason : new Error("已手动停止生成");
   }
   callbacks?.onToolCallUpdate?.({
     toolCallId: id,
