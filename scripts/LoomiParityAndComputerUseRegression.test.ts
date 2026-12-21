@@ -610,7 +610,10 @@ test("Compiled Computer Use MCP Proxy enforces elicitation interception, self-bl
   t.after(() => moveToSystemTrash(workDir).catch(() => {}));
 
   const token = randomBytes(16).toString("hex");
-  const endpoint = join(workDir, "bridge.sock");
+  const endpoint =
+    process.platform === "win32"
+      ? `\\\\.\\pipe\\veloom-cua-proxy-test-${process.pid}-${Date.now()}`
+      : join(workDir, "bridge.sock");
   const bridgeEvents: Array<Record<string, unknown>> = [];
   const sockets = new Set<import("node:net").Socket>();
   const server = createServer((sock) => {

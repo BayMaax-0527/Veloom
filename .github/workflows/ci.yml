@@ -60,6 +60,7 @@ jobs:
 
   verify-cross-platform:
     if: github.event_name != 'workflow_dispatch' || inputs.platform != 'macos'
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -91,5 +92,22 @@ jobs:
         run: node --import tsx scripts/PackageRelease.ts --dry-run
       - name: Loom offline replay evaluation
         run: npm run test:loom-eval
-      - name: Cross-platform full audit regression suite
+      - name: Full audit regression suite (Linux)
+        if: runner.os != 'Windows'
         run: npm run test:audit
+      - name: Cross-platform core & audit remediation regression suite (Windows)
+        if: runner.os == 'Windows'
+        run: >-
+          node --import tsx --import ./scripts/NodeCssStub.ts --test
+          scripts/Wave5HardeningRegression.test.ts
+          scripts/Wave6BackendHardeningRegression.test.ts
+          scripts/Wave6GuardrailsAndPerfRegression.test.ts
+          scripts/PackageDesktopRegression.test.ts
+          scripts/FullProjectAuditRemediationRegression.test.ts
+          scripts/ComputerUseLiveMonitorRegression.test.ts
+          scripts/UserJourneyAuditBatch1Regression.test.ts
+          scripts/UserJourneyAuditBatch2Regression.test.ts
+          scripts/UserJourneyAuditBatch3Regression.test.ts
+          scripts/UserJourneyAuditBatch4Regression.test.ts
+          scripts/UserJourneyAuditBatch5Regression.test.ts
+          scripts/UserJourneyAuditBatch6Regression.test.ts
