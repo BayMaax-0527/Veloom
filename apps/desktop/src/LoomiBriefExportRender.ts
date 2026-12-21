@@ -207,7 +207,16 @@ export async function rasterizeExportCharts(
   for (const chart of charts) {
     const png = await rasterizeVeloomChartToPng(chart.block, { scale: 2, scheme: "light", width: 640 });
     const fields = chart.block.data.fields;
-    const dataHeaders = fields.map((f) => (f.unitLabel ? `${f.name} (${f.unitLabel})` : f.name));
+    const labelByField = new Map<string, string>();
+    for (const yf of chart.block.definition.yFields ?? []) {
+      if (yf.field && yf.label?.trim()) labelByField.set(yf.field, yf.label.trim());
+    }
+    const dataHeaders = fields.map((f) => {
+      const displayName = f.name === f.id ? (labelByField.get(f.id) ?? f.name) : f.name;
+      return f.unitLabel && !displayName.includes(f.unitLabel)
+        ? `${displayName} (${f.unitLabel})`
+        : displayName;
+    });
     const dataRows = chart.block.data.rows.map((row) =>
       fields.map((f) => {
         const val = row[f.id];
@@ -461,26 +470,130 @@ function escapeHtml(raw: string): string {
     .replace(/'/g, "&#39;");
 }
 
-function markdownTextToHtmlParagraphs(md: string): string {
-  const blocks = md.split(/\n{2,}/).filter((b) => b.trim().length > 0);
-  return blocks
-    .map((block) => {
-      const trimmed = block.trim();
-      const heading = /^(#{1,3})\s+(.+)$/.exec(trimmed);
-      if (heading) {
-        const level = Math.min(4, heading[1]!.length + 1);
-        return `<h${level}>${escapeHtml(heading[2]!)}</h${level}>`;
+function renderInlineMarkdownHtml(raw: string): string {
+  const segments = raw.split(/(`[^`\n]+`)/g);
+  return segments
+    .map((seg) => {
+      if (seg.length >= 2 && seg.startsWith("`") && seg.endsWith("`")) {
+        return `<code>${escapeHtml(seg.slice(1, -1))}</code>`;
       }
-      if (trimmed.startsWith(">")) {
-        const quoteText = trimmed
-          .split("\n")
-          .map((l) => l.replace(/^>\s?/, ""))
-          .join("<br>");
-        return `<blockquote>${escapeHtml(quoteText).replace(/&lt;br&gt;/g, "<br>")}</blockquote>`;
-      }
-      return `<p>${escapeHtml(trimmed).replace(/\n/g, "<br>")}</p>`;
+      let safe = escapeHtml(seg);
+      safe = safe.replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>");
+      safe = safe.replace(/(^|[^*])\*([^*\n]+)\*(?!\*)/g, "$1<em>$2</em>");
+      return safe;
     })
-    .join("\n");
+    .join("");
+}
+
+function parsePipeRow(line: string): string[] {
+  const trimmed = line.trim().replace(/^\|/, "").replace(/\|$/, "");
+  return trimmed.split("|").map((cell) => cell.trim());
+}
+
+function isPipeSeparatorLine(line: string): boolean {
+  return /^\s*\|?(?:\s*:?-{3,}:?\s*\|)+\s*:?-{3,}:?\s*\|?\s*$/.test(line);
+}
+
+function markdownTextToHtmlParagraphs(md: string): string {
+  const lines = md.replace(/\r\n?/g, "\n").split("\n");
+  const out: string[] = [];
+  let i = 0;
+
+  while (i < lines.length) {
+    const line = lines[i] ?? "";
+    const trimmed = line.trim();
+    if (!trimmed) {
+      i += 1;
+      continue;
+    }
+
+    if (trimmed.startsWith("```")) {
+      const codeLines: string[] = [];
+      i += 1;
+      while (i < lines.length && !(lines[i] ?? "").trim().startsWith("```")) {
+        codeLines.push(lines[i] ?? "");
+        i += 1;
+      }
+      if (i < lines.length) i += 1;
+      out.push(`<pre><code>${escapeHtml(codeLines.join("\n"))}</code></pre>`);
+      continue;
+    }
+
+    const heading = /^(#{1,4})\s+(.+)$/.exec(trimmed);
+    if (heading) {
+      const level = Math.min(4, heading[1]!.length + 1);
+      out.push(`<h${level}>${renderInlineMarkdownHtml(heading[2]!)}</h${level}>`);
+      i += 1;
+      continue;
+    }
+
+    if (trimmed.includes("|") && i + 1 < lines.length && isPipeSeparatorLine(lines[i + 1] ?? "")) {
+      const headers = parsePipeRow(line);
+      const rows: string[][] = [];
+      i += 2;
+      while (i < lines.length) {
+        const rowLine = lines[i] ?? "";
+        if (!rowLine.trim() || !rowLine.includes("|")) break;
+        rows.push(parsePipeRow(rowLine));
+        i += 1;
+      }
+      out.push(renderHtmlTable(headers, rows));
+      continue;
+    }
+
+    if (trimmed.startsWith(">")) {
+      const quoteLines: string[] = [];
+      while (i < lines.length && (lines[i] ?? "").trim().startsWith(">")) {
+        quoteLines.push(renderInlineMarkdownHtml((lines[i] ?? "").trim().replace(/^>\s?/, "")));
+        i += 1;
+      }
+      out.push(`<blockquote>${quoteLines.join("<br>")}</blockquote>`);
+      continue;
+    }
+
+    if (/^[-*+]\s+/.test(trimmed)) {
+      const items: string[] = [];
+      while (i < lines.length && /^[-*+]\s+/.test((lines[i] ?? "").trim())) {
+        items.push(`<li>${renderInlineMarkdownHtml((lines[i] ?? "").trim().replace(/^[-*+]\s+/, ""))}</li>`);
+        i += 1;
+      }
+      out.push(`<ul>${items.join("")}</ul>`);
+      continue;
+    }
+
+    if (/^\d+\.\s+/.test(trimmed)) {
+      const items: string[] = [];
+      while (i < lines.length && /^\d+\.\s+/.test((lines[i] ?? "").trim())) {
+        items.push(`<li>${renderInlineMarkdownHtml((lines[i] ?? "").trim().replace(/^\d+\.\s+/, ""))}</li>`);
+        i += 1;
+      }
+      out.push(`<ol>${items.join("")}</ol>`);
+      continue;
+    }
+
+    const paraLines: string[] = [];
+    while (i < lines.length) {
+      const cur = (lines[i] ?? "").trim();
+      if (
+        !cur ||
+        cur.startsWith("```") ||
+        /^(#{1,4})\s+/.test(cur) ||
+        cur.startsWith(">") ||
+        /^[-*+]\s+/.test(cur) ||
+        /^\d+\.\s+/.test(cur) ||
+        (cur.includes("|") && i + 1 < lines.length && isPipeSeparatorLine(lines[i + 1] ?? ""))
+      ) {
+        break;
+      }
+      paraLines.push(renderInlineMarkdownHtml(cur));
+      i += 1;
+    }
+    if (paraLines.length > 0) {
+      out.push(`<p>${paraLines.join("<br>")}</p>`);
+    }
+  }
+
+  return out.join("\n");
 }
 
 function renderHtmlTable(headers: string[], rows: string[][]): string {
@@ -589,6 +702,12 @@ export function renderBriefPdfHtml(
     h1 { font-size: 20px; margin: 0 0 8px; break-after: avoid; }
     h2 { font-size: 15px; margin: 20px 0 8px; padding-bottom: 4px; border-bottom: 1px solid #d4d4d8; break-after: avoid; }
     h3 { font-size: 13.5px; margin: 12px 0 6px; break-after: avoid; }
+    p { margin: 6px 0 10px; }
+    ul, ol { margin: 6px 0 10px; padding-left: 20px; }
+    li { margin: 3px 0; }
+    code { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 12px; background: #f4f4f5; color: #1e40af; padding: 1px 4px; border-radius: 3px; }
+    pre { margin: 8px 0 12px; padding: 10px 12px; background: #f4f4f5; border: 1px solid #e4e4e7; border-radius: 6px; overflow-x: auto; break-inside: avoid; }
+    pre code { background: transparent; color: #18181b; padding: 0; }
     .meta { font-size: 12px; color: #52525b; padding: 8px 10px; background: #f4f4f5; border-radius: 6px; margin-bottom: 14px; }
     blockquote { margin: 8px 0; padding: 6px 12px; border-left: 3px solid #2563eb; background: #f8fafc; color: #334155; }
     table { width: 100%; border-collapse: collapse; margin: 10px 0 14px; font-size: 12px; }

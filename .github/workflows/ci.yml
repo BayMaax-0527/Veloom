@@ -105,6 +105,11 @@ jobs:
           scripts/PackageDesktopRegression.test.ts
           scripts/FullProjectAuditRemediationRegression.test.ts
           scripts/ComputerUseLiveMonitorRegression.test.ts
+          scripts/AuditSearchRegression.test.ts
+          scripts/SelectionQuoteRegression.test.ts
+          scripts/LoomBriefExportRegression.test.ts
+          scripts/LoomExportOriginsRegression.test.ts
+          scripts/PromptTemplatesRegression.test.ts
           scripts/UserJourneyAuditBatch1Regression.test.ts
           scripts/UserJourneyAuditBatch2Regression.test.ts
           scripts/UserJourneyAuditBatch3Regression.test.ts

@@ -31,7 +31,7 @@ registerHooks({
         shortCircuit: true,
         format: "module",
         source: `
-          export const app = { getPath: () => "/tmp" };
+          export const app = { getPath: () => process.env.TEMP || process.env.TMPDIR || "/tmp" };
           export const shell = { trashItem: async () => {} };
           export const dialog = {
             showOpenDialog: async () => globalThis.__veloomBriefExportDialogMock(),
@@ -404,6 +404,8 @@ test("B4-02 zero-LLM offline export produces verified Markdown (+portable 2x PNG
   assert.equal(pdfRes.status, "written", pdfRes.error);
   assert.match(capturedPdfHtml, /thead\s*\{\s*display:\s*table-header-group;/);
   assert.match(capturedPdfHtml, /data:image\/png;base64,/);
+  assert.match(capturedPdfHtml, /<strong>38 万元<\/strong>/);
+  assert.doesNotMatch(capturedPdfHtml, /\*\*38 万元\*\*/);
   assert.match(capturedPdfHtml, /条目-24/);
   assert.doesNotMatch(capturedPdfHtml, /<(?:img|script|link|iframe)[^>]+https?:\/\//i);
   assert.doesNotMatch(capturedPdfHtml, /sk-test-123456|HIDDEN_INITIAL_SNAP_888|SENSITIVE_ONLY_MARKER_991/);
