@@ -5,21 +5,23 @@
   .item button {
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: var(--vl-space-1-5);
     min-width: 0;
   }
   .bar {
     flex-wrap: wrap;
-    margin: 4px 8px 8px;
+    padding: var(--vl-space-2) var(--vl-space-3) var(--vl-space-1);
   }
   .item {
     max-width: 100%;
-    background: var(--vl-selected);
-    border-radius: var(--vl-radius-md);
-    padding: 4px 4px 4px 8px;
+    background: var(--vl-subtle);
+    border: var(--vl-border-width) solid var(--vl-border-l2);
+    border-radius: var(--vl-radius-pill);
+    corner-shape: round;
+    padding: var(--vl-space-0-5) var(--vl-space-1) var(--vl-space-0-5) var(--vl-space-2);
     color: var(--vl-ink);
     font-size: var(--vl-text-xs);
-    line-height: 1.5;
+    line-height: var(--vl-leading-snug);
   }
   .item > svg {
     color: var(--vl-accent);
@@ -32,18 +34,31 @@
   }
   .item button {
     flex: none;
-    width: 24px;
-    height: 24px;
+    width: var(--vl-control-xs);
+    height: var(--vl-control-xs);
     padding: 0;
     justify-content: center;
     background: transparent;
     border: 0;
-    border-radius: var(--vl-radius-sm);
+    border-radius: var(--vl-radius-pill);
+    corner-shape: round;
     color: var(--vl-ink-2);
     cursor: pointer;
+    transition:
+      background-color var(--vl-duration-fast) var(--vl-ease),
+      color var(--vl-duration-fast) var(--vl-ease);
   }
   .item button:hover {
-    background: var(--vl-surface);
+    background: var(--vl-hover);
     color: var(--vl-ink);
+  }
+  .item button:focus-visible {
+    outline: 2px solid var(--vl-focus-ring);
+    outline-offset: 1px;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .item button {
+      transition: none;
+    }
   }
 }

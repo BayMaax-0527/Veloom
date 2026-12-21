@@ -4,19 +4,23 @@
   .app,
   .request {
     display: grid;
-    gap: 12px;
+    gap: var(--vl-space-3);
     grid-template-columns: minmax(0, 1fr);
-    margin-block: 12px;
-    padding: 12px;
-    border: 1px solid var(--vl-border);
-    border-radius: var(--vl-radius-md);
+    margin-block: var(--vl-space-3);
+    padding: var(--vl-space-4);
+    border: var(--vl-border-width) solid var(--vl-border-l2);
+    border-radius: var(--vl-radius-lg);
+    corner-shape: round;
     color: var(--vl-ink);
-    background: var(--vl-surface);
+    background: var(--vl-loomi-card-bg);
+    box-shadow: var(--vl-loomi-card-shadow);
     overflow-wrap: anywhere;
     font-size: var(--vl-text-sm);
+    line-height: var(--vl-leading-normal);
   }
   .app iframe {
     border: none;
+    border-radius: var(--vl-radius-sm);
     width: 100%;
     min-height: 120px;
     max-height: 640px;
@@ -30,19 +34,37 @@
     display: flex;
     align-items: center;
     flex-wrap: wrap;
-    gap: 8px;
+    gap: var(--vl-space-2);
   }
   .row strong {
     margin-inline-end: auto;
+    font-weight: var(--vl-weight-medium);
     color: var(--vl-ink);
   }
-  .app pre,
+  .app pre {
+    margin: 0;
+    padding: var(--vl-space-3);
+    max-height: 280px;
+    overflow: auto;
+    white-space: pre-wrap;
+    background: var(--vl-code-bg);
+    border: var(--vl-border-width) solid var(--vl-border-l2);
+    border-radius: var(--vl-radius-sm);
+    font-family: var(--mono);
+    font-size: var(--vl-code-font-size);
+    line-height: var(--vl-leading-normal);
+    color: var(--vl-ink);
+  }
+  .request {
+    margin-block: 0;
+    padding: var(--vl-space-3);
+    border-radius: var(--vl-radius-md);
+    background: var(--vl-loomi-card-inset);
+    box-shadow: none;
+  }
   .request > div:first-of-type {
     max-height: 280px;
     overflow: auto;
     white-space: pre-wrap;
-  }
-  .request {
-    background: var(--vl-subtle);
   }
 }

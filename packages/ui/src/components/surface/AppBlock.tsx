@@ -146,21 +146,21 @@ export default function AppBlock({
       <div className={styles.row}>
         <strong>离线应用</strong>
         {url ? (
-          <Button size="sm" onClick={stop}>
-            <Square size={12} />
+          <Button size="sm" variant="secondary" onClick={stop}>
+            <Square size={12} strokeWidth={1.75} />
             停止
           </Button>
         ) : (
           <Button
             size="sm"
-            variant="primary"
+            variant="secondary"
             disabled={busy || !active || code.length > 262144}
             onClick={() => {
               setSource(false);
               void start();
             }}
           >
-            <Play size={13} />
+            <Play size={13} strokeWidth={1.75} />
             运行
           </Button>
         )}
@@ -172,7 +172,7 @@ export default function AppBlock({
           aria-pressed={source}
           onClick={() => setSource(!source)}
         >
-          <Code2 size={15} />
+          <Code2 size={15} strokeWidth={1.75} />
         </Button>
         {expand && (
           <Button
@@ -182,7 +182,7 @@ export default function AppBlock({
             aria-label="在右栏打开应用"
             onClick={() => expand("离线应用")}
           >
-            <PanelRightOpen size={15} />
+            <PanelRightOpen size={15} strokeWidth={1.75} />
           </Button>
         )}
       </div>
@@ -192,8 +192,8 @@ export default function AppBlock({
             <code>{code}</code>
           </pre>
           <div className={styles.row}>
-            <Button size="sm" onClick={download}>
-              <Download size={14} />
+            <Button size="sm" variant="secondary" onClick={download}>
+              <Download size={14} strokeWidth={1.75} />
               下载 HTML
             </Button>
             在外部打开将脱离本机沙箱

@@ -1,6 +1,7 @@
 import { useDeferredValue, useMemo, type ReactNode } from "react";
 import { surfacePrefix } from "@veloom/shared/surface/SurfaceStream.js";
 import { surfaceOutline } from "@veloom/shared/surface/SurfaceProtocol.js";
+import { Badge } from "../../primitives/Badge.js";
 import styles from "./Surface.module.css";
 
 export default function SurfacePreview({ code, fallback }: { code: string; fallback: ReactNode }) {
@@ -17,9 +18,9 @@ export default function SurfacePreview({ code, fallback }: { code: string; fallb
       {outline.labels.length > 0 && (
         <div className={styles.row}>
           {outline.labels.map((label, i) => (
-            <span key={i} className={styles.badge}>
+            <Badge key={i} size="md">
               {label}
-            </span>
+            </Badge>
           ))}
         </div>
       )}

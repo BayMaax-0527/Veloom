@@ -18,6 +18,8 @@ import {
   type SurfacePlan,
   type SurfaceState,
 } from "@veloom/shared/surface/SurfaceProtocol.js";
+import { ChevronRight } from "lucide-react";
+import { Badge } from "../../primitives/Badge.js";
 import { Button } from "../../primitives/Button.js";
 import { Input } from "../../primitives/Input.js";
 import { Switch } from "../../primitives/Switch.js";
@@ -121,7 +123,7 @@ function Node({ element, children }: ComponentRenderProps<{ id: string }>) {
       const heading = (
         <>
           {title && <strong className={styles.title}>{title}</strong>}
-          {badge && <span className={styles.badge}>{badge}</span>}
+          {badge && <Badge size="md">{badge}</Badge>}
         </>
       );
       const body = (
@@ -132,7 +134,10 @@ function Node({ element, children }: ComponentRenderProps<{ id: string }>) {
       );
       return collapsible ? (
         <details data-tone={tone} className={styles.card} open>
-          <summary className={styles.summary}>{heading}</summary>
+          <summary className={styles.summary}>
+            <span className={styles.summaryMain}>{heading}</span>
+            <ChevronRight size={15} strokeWidth={1.75} className={styles.chevron} aria-hidden="true" />
+          </summary>
           <div className={styles.cardBody}>{body}</div>
         </details>
       ) : (
@@ -180,9 +185,9 @@ function Node({ element, children }: ComponentRenderProps<{ id: string }>) {
       );
     case "Badge":
       return (
-        <span data-tone={tone} className={styles.badge}>
+        <Badge tone={tone ?? "neutral"} size="md" data-tone={tone}>
           {widget.props.label}
-        </span>
+        </Badge>
       );
     case "Callout":
       return (

@@ -1,4 +1,11 @@
-import { Code2, MessageSquarePlus, PanelRightOpen, RotateCcw, SlidersHorizontal } from "lucide-react";
+import {
+  ChevronRight,
+  Code2,
+  MessageSquarePlus,
+  PanelRightOpen,
+  RotateCcw,
+  SlidersHorizontal,
+} from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   parseSurfaceReply,
@@ -102,7 +109,7 @@ function Panel({
     <section className={styles.panel} aria-label={plan.title} data-veloom-surface="ui">
       <header className={styles.toolbar}>
         <span>
-          <SlidersHorizontal size={14} />
+          <SlidersHorizontal size={14} strokeWidth={1.75} />
           交互面板
         </span>
         <div className={styles.tools}>
@@ -118,7 +125,7 @@ function Panel({
             }}
             disabled={status === "loading" || source}
           >
-            <RotateCcw size={14} />
+            <RotateCcw size={14} strokeWidth={1.75} />
           </Button>
           <Button
             size="sm"
@@ -129,7 +136,7 @@ function Panel({
             aria-pressed={source}
             onClick={() => setSource(!source)}
           >
-            <Code2 size={15} />
+            <Code2 size={15} strokeWidth={1.75} />
           </Button>
           {expand && (
             <Button
@@ -140,7 +147,7 @@ function Panel({
               title="在右栏打开面板"
               onClick={() => expand(plan.title)}
             >
-              <PanelRightOpen size={15} />
+              <PanelRightOpen size={15} strokeWidth={1.75} />
             </Button>
           )}
         </div>
@@ -167,7 +174,7 @@ function Panel({
         </small>
         {ask && !source && (
           <Button variant="ghost" size="sm" onClick={() => void ask("请按当前参数继续分析。")}>
-            <MessageSquarePlus size={14} />
+            <MessageSquarePlus size={14} strokeWidth={1.75} />
             引用到草稿
           </Button>
         )}
@@ -186,7 +193,10 @@ export default function SurfaceCard(props: SurfaceProps) {
   if (typeof parsed === "string")
     return (
       <details className={styles.error}>
-        <summary>{parsed} · 查看源码</summary>
+        <summary className={styles.errorSummary}>
+          <span>{parsed} · 查看源码</span>
+          <ChevronRight size={14} strokeWidth={1.75} className={styles.chevron} aria-hidden="true" />
+        </summary>
         <pre className={styles.source}>
           <code>{props.code}</code>
         </pre>

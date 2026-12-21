@@ -52,6 +52,7 @@ export function SurfaceChart({
   return (
     <VeloomChartCard
       block={chart}
+      flush
       onAskAiAboutHotspot={ask ? (hs) => ask("请分析所选数据项 " + hs.summaryText.slice(0, 120)) : undefined}
     />
   );
@@ -91,7 +92,7 @@ function Copy({ text }: { text: string }) {
         }
       }}
     >
-      {done ? <Check size={14} /> : <Clipboard size={14} />}
+      {done ? <Check size={14} strokeWidth={1.75} /> : <Clipboard size={14} strokeWidth={1.75} />}
       {done ? "已复制" : "复制"}
     </Button>
   );
@@ -243,7 +244,7 @@ export function SurfaceSuggestion({
   return (
     <section className={styles.proposal} aria-label={title}>
       <div className={styles.row}>
-        <Icon size={16} />
+        <Icon size={16} strokeWidth={1.75} />
         <strong>{title}</strong>
         <small>模拟建议</small>
       </div>
