@@ -79,25 +79,60 @@ export function resolveWidget(
   }
 }
 
-export function parseSurfaceSpec(code: string): SurfacePlan {
+function readSurface(code: string) {
   if (code.length > 128 * 1024) throw new Error("面板内容过大");
   let raw: unknown;
   try {
     raw = JSON.parse(code);
   } catch {
-    throw new Error("面板需要完整的 JSON");
+    throw new SyntaxError("面板需要完整的 JSON");
   }
   inspect(raw);
   const parsed = surfaceSchema.safeParse(raw);
   if (!parsed.success) throw new Error("面板结构或字段不符合规范");
   const source = parsed.data;
-  const { root, state, elements } = source;
+  const { state, elements } = source;
   if (
     Object.keys(elements).length > 128 ||
     Object.keys(state).length > 64 ||
     new TextEncoder().encode(JSON.stringify(state)).length > 32768
   )
     throw new Error("面板节点或参数过多");
+  return source;
+}
+
+// A streaming preview is a static outline, never a renderer or a persistence owner.
+export function surfaceOutline(code: string) {
+  try {
+    const { root, state, elements } = readSurface(code);
+    if (!Object.hasOwn(elements, root)) return;
+    const labels: string[] = [];
+    for (const element of Object.values(elements)) {
+      if (!controls.has(element.type)) continue;
+      const control = resolveWidget(element, state);
+      if (!control) continue;
+      if (control.type === "Slider") {
+        const { label, bind, unit } = control.props;
+        labels.push(label + " " + state[bind.slice(1)] + (unit ?? ""));
+      } else if (control.type === "Checklist") labels.push(control.props.items.length + " 项清单");
+      else if (control.type === "Tabs") labels.push(control.props.items.map((t) => t.label).join(" / "));
+      else if ("label" in control.props && control.type !== "Button") labels.push(control.props.label);
+      if (labels.length === 6) break;
+    }
+    const title = elements[root].props.title;
+    return {
+      title: typeof title === "string" ? title.slice(0, 96) : "交互面板",
+      labels,
+      count: Object.keys(elements).length,
+    };
+  } catch {
+    return;
+  }
+}
+
+export function parseSurfaceSpec(code: string): SurfacePlan {
+  const source = readSurface(code);
+  const { root, state, elements } = source;
   const tree: Spec = { root, elements: {} };
   const bindings = new Map<string, Widget>();
   let charts = 0;
@@ -123,6 +158,53 @@ export function parseSurfaceSpec(code: string): SurfacePlan {
     throw new Error("面板包含未连接的组件");
   const title = elements[root].props.title;
   return { source, tree, bindings, title: typeof title === "string" ? title.slice(0, 96) : "交互面板" };
+}
+
+// Only for closed Markdown fences. A missing or repeated final brace is
+// unambiguous if the entire remaining document passes strict validation.
+// Never edit fields, values, expressions or the original model output.
+export function parseSurfaceReply(code: string) {
+  try {
+    return { plan: parseSurfaceSpec(code), completed: false };
+  } catch (original) {
+    if (original instanceof SyntaxError && code.trimEnd().endsWith("}")) {
+      for (const candidate of [code + "}", code.trimEnd().slice(0, -1)]) {
+        try {
+          const plan = parseSurfaceSpec(candidate);
+          const state = plan.source.state;
+          const shared = shareableSurfaceState(plan, state);
+          if (Object.values(plan.source.elements).every((node) => resolveWidget(node, state, shared)))
+            return { plan, completed: true };
+        } catch {
+          /* Preserve the original diagnostic and source. */
+        }
+      }
+    }
+    throw original;
+  }
+}
+
+// Retain at most one validated result per node, scoped to one panel instance.
+// State values are immutable. Both branches of a conditional are dependencies.
+export function createWidgetResolver(node: Element) {
+  const names = new Set<string>();
+  function collect(value: unknown) {
+    if (!value || typeof value !== "object") return;
+    for (const [key, child] of Object.entries(value)) {
+      if ((key === "$state" || key === "bind") && typeof child === "string" && child.startsWith("/"))
+        names.add(child.slice(1));
+      else collect(child);
+    }
+  }
+  collect(node.props);
+  const keys = [...names];
+  let cached: { values: unknown[]; result: Widget | null } | undefined;
+  return (state: SurfaceState, shared: SurfaceState) => {
+    const values = keys.flatMap((key) => [state[key], shared[key]]);
+    if (cached && values.every((value, i) => Object.is(value, cached?.values[i]))) return cached.result;
+    cached = { values, result: resolveWidget(node, state, shared) };
+    return cached.result;
+  };
 }
 
 export function applySurfaceState(plan: SurfacePlan, previous: SurfaceState, changes: SurfaceState) {

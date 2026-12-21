@@ -33,6 +33,7 @@
     border-style: dashed;
     background: var(--vl-subtle);
   }
+  .box:has(> [data-surface-references]),
   .box:has(> .context),
   .box:has(> .files),
   .boxExpanded {

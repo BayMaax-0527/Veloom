@@ -1,8 +1,8 @@
-import { Children, createContext, useContext, useState, type ReactNode } from "react";
+import { Children, createContext, useContext, useMemo, useState, type ReactNode } from "react";
 import { JSONUIProvider, Renderer, type ComponentRenderProps } from "@json-render/react";
 import { diffLines } from "diff";
 import {
-  resolveWidget,
+  createWidgetResolver,
   shareableSurfaceState,
   type SurfacePlan,
   type SurfaceState,
@@ -57,10 +57,11 @@ function NumberField({
 
 function Node({ element, children }: ComponentRenderProps<{ id: string }>) {
   const ctx = useContext(Context);
-  if (!ctx) return null;
-  const { state, plan, update, ask, bridge } = ctx;
-  const raw = plan.source.elements[element.props.id];
-  const widget = resolveWidget(raw, state, ctx.publishable);
+  const raw = ctx?.plan.source.elements[element.props.id];
+  const resolve = useMemo(() => raw && createWidgetResolver(raw), [raw]);
+  if (!ctx || !raw || !resolve) return null;
+  const { state, update, ask, bridge } = ctx;
+  const widget = resolve(state, ctx.publishable);
   if (!widget)
     return (
       <div className={styles.stack}>

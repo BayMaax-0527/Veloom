@@ -102,7 +102,12 @@ app.once("browser-window-created", (_, win) => {
         await set(2, 15);
         await until('document.body.innerText.includes("335.07")');
         await read('document.querySelector("[data-veloom-surface]").scrollIntoView({block:"start"})');
+        const reference = 'document.querySelector("[data-surface-references]")';
+        await until(reference + '?.innerText.includes("200") && ' + reference + '?.innerText.includes("15")');
         await shot("DesktopPanel");
+        await click("[data-surface-references] button");
+        assert.equal(await read("!!" + reference), false);
+        assert.equal(await read('document.querySelector("input[type=range]").value'), "200");
         await click('[aria-label="在右栏打开面板"]');
         await until('document.querySelectorAll("input[type=range]").length===6');
         const values = () => read('Array.from(document.querySelectorAll("input[type=range]"),el=>el.value)');
@@ -110,8 +115,10 @@ app.once("browser-window-created", (_, win) => {
         await set(3, 250);
         assert.deepEqual(await values(), ["250", "3.5", "15", "250", "3.5", "15"]);
         console.log("synced", await values());
+        await until(reference + '?.innerText.includes("250")');
         await shot("DesktopSide");
         await button("引用到草稿");
+        assert.equal(await read("!!" + reference), false);
         console.log("drafts", await read('Array.from(document.querySelectorAll("textarea"),t=>t.value)'));
         await until(
           'Array.from(document.querySelectorAll("textarea")).some(t=>t.value.includes("250")&&t.value.includes("15"))'
@@ -155,6 +162,7 @@ app.once("browser-window-created", (_, win) => {
           'Array.from(document.querySelectorAll("input[type=range]"),el=>el.value)'
         );
         assert.deepEqual(restored, ["250", "3.5", "15"]);
+        assert.equal(await read('!!document.querySelector("[data-surface-references]")'), false);
         console.log("restored", restored);
       }
       await button("转为 Loomi 待办");
@@ -165,7 +173,14 @@ app.once("browser-window-created", (_, win) => {
       await until('document.querySelector("[role=log] [data-chart-type]")!==null');
       assert.equal(await read('!!document.querySelector("[role=log] [data-veloom-surface=app]")'), true);
       if (step === "exercise") {
-        await click("[role=log] [data-veloom-surface] input[type=checkbox]");
+        const toggle = "[role=log] [data-veloom-surface] input[type=checkbox]";
+        await click(toggle);
+        await until('document.querySelector("[data-surface-references]")?.innerText.includes("核实成本")');
+        await shot("LoomiReference");
+        await click("[data-surface-references] button");
+        assert.equal(await read('!!document.querySelector("[data-surface-references]")'), false);
+        await click(toggle);
+        await click(toggle);
         await button("引用到草稿");
         await until('document.querySelector("#agent-input").value.includes("cost")');
         await until('document.querySelector("[aria-label=选择范围，当前为个人]")!==null');

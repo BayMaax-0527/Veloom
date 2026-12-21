@@ -12,10 +12,18 @@ import { moveToSystemTrash } from "../packages/shared/src/SafeTrash.js";
 import { surfaceRequest, type SurfaceRequest } from "../packages/shared/src/surface/SurfaceStorage.js";
 import {
   parseSurfaceSpec,
+  parseSurfaceReply,
+  surfaceOutline,
+  createWidgetResolver,
   resolveWidget,
   applySurfaceState,
   buildSurfaceStateDiff,
 } from "../packages/shared/src/surface/SurfaceProtocol.js";
+import {
+  surfacePrefix,
+  surfaceProgress,
+  hasInlineSurface,
+} from "../packages/shared/src/surface/SurfaceStream.js";
 import { resolveSurfaceProps } from "../packages/shared/src/surface/SurfaceExpressions.js";
 
 const examples = Array.from(
@@ -63,6 +71,14 @@ test("Surface examples compile and recompute interest using percent units withou
   const result = resolveWidget(p.source.elements.totals!, adjusted);
   assert.ok(result?.type === "MetricRow");
   assert.equal(result.props.items[0]?.value, "335.07");
+  assert.equal(result.props.items[1]?.value, "135.07");
+  const round = (...args: unknown[]) => resolveSurfaceProps({ value: { $math: ["round", ...args] } }, {});
+  assert.deepEqual(round(1.005, 2), { value: 1.01 });
+  assert.deepEqual(round(-2.5), { value: -2 });
+  assert.deepEqual(round({ $math: ["compoundGain", 250, 3.5, 15] }, 2), { value: 168.84 });
+  for (const digits of [-1, 1.25, 9, "2"]) assert.throws(() => round(1, digits));
+  assert.throws(() => round(1, 2, 3));
+  assert.throws(() => resolveSurfaceProps({ value: { $math: ["compoundGain", 1, 5, 2.5] } }, {}));
   const series = resolveWidget(p.source.elements.trend!, adjusted);
   assert.ok(series?.type === "VeloomChart" && "seriesExpr" in series.props);
   assert.equal(series.props.seriesExpr.length, 16);
@@ -172,4 +188,63 @@ test("Loomi snapshots respect turn role, domain and live source grants; never gr
   } finally {
     store.close();
   }
+});
+test("Loomi keeps long inline panels in the answer and never mistakes a quoted or incomplete example for one", () => {
+  const answer = "简要说明\n\n" + "\x60\x60\x60veloom-ui\n" + examples[0] + "\n\x60\x60\x60";
+  assert.ok(answer.length > 900);
+  assert.ok(hasInlineSurface(answer));
+  assert.ok(hasInlineSurface(answer.replaceAll("\x60", "~")));
+  assert.ok(!hasInlineSurface("普通长答复".repeat(500)));
+  assert.ok(!hasInlineSurface(answer.slice(0, -1)));
+  assert.ok(!hasInlineSurface("\x60\x60\x60\x60md\n" + answer + "\n\x60\x60\x60\x60"));
+  assert.ok(
+    !hasInlineSurface(
+      answer
+        .split("\n")
+        .map((s) => "> " + s)
+        .join("\n")
+    )
+  );
+  const progress = surfaceProgress();
+  assert.equal(progress("前言\n\x60\x60\x60vel"), undefined);
+  assert.equal(progress('oom-ui\n{"title":"PRIVATE'), "正在生成交互面板");
+  assert.match(progress("x".repeat(300)) ?? "", /已接收 256/);
+  assert.equal(progress("\n\x60\x60\x60"), "正在核对交互面板");
+});
+test("preview uses complete members only and ignores braces in strings; recovery never bypasses validation", () => {
+  const code = examples[0]!.replace("复利收益测算", '测试 }}} \\"');
+  const chunk = code.slice(0, code.indexOf('"totals":{"type"') + 11);
+  const preview = surfaceOutline(surfacePrefix(chunk)!);
+  assert.equal(preview?.count, 5);
+  assert.equal(preview?.labels.length, 3);
+  assert.throws(() => parseSurfaceReply(chunk));
+  const missing = code.slice(0, -1).trimEnd();
+  assert.throws(() => parseSurfaceSpec(missing));
+  assert.ok(parseSurfaceReply(missing).completed);
+  assert.equal(parseSurfaceReply(code).completed, false);
+  assert.ok(parseSurfaceReply(code + "\n}").completed);
+  assert.throws(() => parseSurfaceReply(code + "}}"));
+  assert.throws(() => parseSurfaceReply(code.replace('"$format":[', '"$format":[' + "}")));
+  assert.throws(() => parseSurfaceReply(missing.slice(0, -1)));
+  assert.throws(() => parseSurfaceReply(missing.replace("Slider", "Unsupported")));
+  assert.throws(() => parseSurfaceReply(missing.replace('"version":1', '"verified":true')));
+  assert.throws(() => parseSurfaceReply("root: panel\nelements: {}"));
+  assert.throws(() => parseSurfaceReply(code + "\n" + code));
+});
+test("unrelated edits reuse validated series and conditional fields are reevaluated on changes", () => {
+  const plan = parseSurfaceSpec(examples[0]!);
+  const resolve = createWidgetResolver(plan.source.elements.trend!);
+  const before = plan.source.state;
+  const result = resolve(before, before);
+  const unrelated = { ...before, other: "changed" };
+  assert.equal(resolve(unrelated, unrelated), result);
+  const adjusted = { ...before, years: 15 };
+  assert.notEqual(resolve(adjusted, adjusted), result);
+  const conditional = createWidgetResolver({
+    type: "Text",
+    props: { content: { $if: [{ $state: "/flag" }, { $state: "/a" }, { $state: "/b" }] } },
+  });
+  const state = { flag: false, a: "old", b: "other" };
+  assert.deepEqual(conditional(state, state)?.props, { content: "other" });
+  assert.deepEqual(conditional({ ...state, flag: true, a: "new" }, state)?.props, { content: "new" });
 });

@@ -1,3 +1,4 @@
+import { surfaceProgress } from "@veloom/shared/surface/SurfaceStream.js";
 import { randomUUID } from "node:crypto";
 import type { ApiMaterialProgress } from "@veloom/acp-gateway";
 import { check, key } from "@veloom/context-loom/core/Contracts";
@@ -288,7 +289,13 @@ export class LoomiRuns {
       finish: (reply) =>
         save(Object.values(coverage).some((p) => !p.complete) ? "partial" : "completed", reply),
     };
+    const panel = surfaceProgress();
     const auth = (ev: StreamEvent) => {
+      if (ev.type === "text_delta" && !permissions.size && !elicitations.size) {
+        const label = panel(ev.text);
+        if (label) update(label);
+        return;
+      }
       if (ev.type === "turn_stage") {
         const labels: Record<string, string> = {
           waiting_permission: "等待你的确认",

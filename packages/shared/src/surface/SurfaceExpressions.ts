@@ -6,13 +6,31 @@ function invalid(): never {
 function numeric(value: unknown): number {
   return typeof value === "number" && Number.isFinite(value) ? value : invalid();
 }
+// Match Math.round ties while shifting decimal places without a binary
+// multiply (e.g. 1.005 * 100 can be slightly less than 100.5).
+const rounding = new Map<number, Intl.NumberFormat>();
+function round(value: number, digits = 0) {
+  if (!Number.isInteger(digits) || digits < 0 || digits > 8) invalid();
+  if (!digits) return Math.round(value);
+  let formatter = rounding.get(digits);
+  if (!formatter) {
+    formatter = new Intl.NumberFormat("en-US", {
+      useGrouping: false,
+      maximumFractionDigits: digits,
+      roundingMode: "halfCeil",
+    });
+    rounding.set(digits, formatter);
+  }
+  return numeric(Number(formatter.format(value)));
+}
 function compute([op, ...args]: unknown[]) {
   const [a, b, c] = args.map(numeric);
   if (op === "abs" && args.length === 1) return Math.abs(a);
-  if (op === "round" && args.length === 1) return Math.round(a);
-  if (op === "powMul" || op === "compoundSeries") {
+  if (op === "round" && (args.length === 1 || args.length === 2)) return round(a, b);
+  if (op === "powMul" || op === "compoundGain" || op === "compoundSeries") {
     if (args.length !== 3 || !Number.isInteger(c) || c < 0 || c > 100 || b < -100) invalid();
     const amount = (year: number) => numeric(a * (1 + b / 100) ** year);
+    if (op === "compoundGain") return numeric(amount(c) - a);
     return op === "powMul"
       ? amount(c)
       : Array.from({ length: c + 1 }, (_, year) => ({ year: String(year), amount: amount(year) }));

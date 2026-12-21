@@ -452,7 +452,9 @@ function renderBlockNodes(nodes: Nodes[], keyPrefix: string, ctx: RenderContext)
           const complete =
             open && end > start && close.length >= open.length && close === open[0].repeat(close.length);
           if (ctx.isStreaming || complete) {
-            const location = surface.owner ? { owner: surface.owner, slot: idx } : undefined;
+            const location = surface.owner
+              ? { owner: surface.owner, slot: idx, ...(surface.quick ? { quick: true } : {}) }
+              : undefined;
             return (
               <SurfaceEntry
                 key={key}

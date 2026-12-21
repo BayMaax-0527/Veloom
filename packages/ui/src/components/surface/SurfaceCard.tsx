@@ -1,14 +1,16 @@
 import { Code2, MessageSquarePlus, PanelRightOpen, RotateCcw, SlidersHorizontal } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  parseSurfaceSpec,
+  parseSurfaceReply,
   buildSurfaceStateDiff,
+  type SurfaceState,
   type SurfacePlan,
 } from "@veloom/shared/surface/SurfaceProtocol.js";
 import { Button } from "../../primitives/Button.js";
 import { ErrorBoundary } from "../ErrorBoundary.js";
 import { SurfaceRegistry } from "./SurfaceRegistry.js";
 import { type SurfaceBridge, useSurfaceSession } from "./SurfaceSession.js";
+import { chatScope, stageReference } from "./SurfaceReferences.js";
 import styles from "./Surface.module.css";
 
 interface SurfaceProps {
@@ -16,7 +18,13 @@ interface SurfaceProps {
   bridge: SurfaceBridge;
   expand?: (title: string) => void;
 }
-function Panel({ plan, code, bridge, expand }: SurfaceProps & { plan: SurfacePlan }) {
+function Panel({
+  plan,
+  code,
+  bridge,
+  expand,
+  completed,
+}: SurfaceProps & { plan: SurfacePlan; completed: boolean }) {
   const { session, state, status, canShare } = useSurfaceSession(plan, bridge.location);
   const [source, setSource] = useState(false);
   const [notice, setNotice] = useState("");
@@ -33,6 +41,25 @@ function Panel({ plan, code, bridge, expand }: SurfaceProps & { plan: SurfacePla
   }, []);
   const diff = buildSurfaceStateDiff(plan, state);
   const changed = Object.keys(diff.fields).length > 0 || diff.omitted > 0;
+  function stage(changes: SurfaceState) {
+    const request = session.source;
+    if (!request || !canShare) return;
+    const editing = Object.keys(changes).length > 0;
+    const scope =
+      request.owner.kind === "chat"
+        ? chatScope(request.owner.sessionId, bridge.location?.quick)
+        : bridge.referenceScope?.(editing);
+    if (scope) {
+      if (!stageReference(scope, request, plan, changes)) setNotice("参数过长，未自动引用");
+    } else if (editing) setNotice("仅本地调整，请切回对应范围后引用");
+  }
+  function update(changes?: SurfaceState) {
+    const snapshot = session.update(changes);
+    if (snapshot) {
+      setNotice("");
+      stage(snapshot);
+    }
+  }
   const allow = async () => {
     const current = latest.current;
     const ok = await session.allowShare();
@@ -54,6 +81,7 @@ function Panel({ plan, code, bridge, expand }: SurfaceProps & { plan: SurfacePla
               "。" +
               prompt
           );
+          if (accepted !== false) stage({});
           setNotice(accepted === false ? "未填入，请核对当前草稿范围" : "已填入草稿，可编辑后发送");
         }
       : undefined;
@@ -84,7 +112,7 @@ function Panel({ plan, code, bridge, expand }: SurfaceProps & { plan: SurfacePla
             aria-label="恢复初始值"
             title="恢复初始值"
             onClick={() => {
-              session.update();
+              update();
               setNotice("");
             }}
             disabled={status === "loading" || source}
@@ -124,11 +152,12 @@ function Panel({ plan, code, bridge, expand }: SurfaceProps & { plan: SurfacePla
         <div role="status">正在恢复参数…</div>
       ) : (
         <ErrorBoundary variant="inline" resetKey={code} title="面板无法显示">
-          <SurfaceRegistry plan={plan} state={state} update={session.update} bridge={actions} ask={ask} />
+          <SurfaceRegistry plan={plan} state={state} update={update} bridge={actions} ask={ask} />
         </ErrorBoundary>
       )}
       <footer className={styles.footer}>
         <small role="status">
+          {completed && "已校正 JSON 末尾括号 · "}
           {status === "failed"
             ? "无法同步，当前修改仅本次有效"
             : status === "pending"
@@ -148,7 +177,7 @@ function Panel({ plan, code, bridge, expand }: SurfaceProps & { plan: SurfacePla
 export default function SurfaceCard(props: SurfaceProps) {
   const parsed = useMemo(() => {
     try {
-      return parseSurfaceSpec(props.code);
+      return parseSurfaceReply(props.code);
     } catch (e) {
       return e instanceof Error ? e.message : "面板解析失败";
     }
@@ -162,5 +191,12 @@ export default function SurfaceCard(props: SurfaceProps) {
         </pre>
       </details>
     );
-  return <Panel key={JSON.stringify(props.bridge.location) + props.code} plan={parsed} {...props} />;
+  return (
+    <Panel
+      key={JSON.stringify(props.bridge.location) + props.code}
+      plan={parsed.plan}
+      completed={parsed.completed}
+      {...props}
+    />
+  );
 }

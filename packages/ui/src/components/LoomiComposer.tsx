@@ -1,3 +1,5 @@
+import { SurfaceReferenceBar } from "./surface/SurfaceReferenceBar.js";
+import { loomiScope, references, removeReferences, withReferences } from "./surface/SurfaceReferences.js";
 import { isPluginCompatibleWithEngine, type SkillInfo } from "@veloom/shared/Types.js";
 import { getLoomiDisplayName, modelSupportsVision } from "@veloom/shared";
 import {
@@ -473,10 +475,14 @@ export function LoomiComposer({
         if (agent.selection?.productId && !agent.product)
           return agent.setError("这份成果已不可用，请重新选择。");
         setSubmittingChatKey(key);
+        const scope = loomiScope(key, domain);
+        const items = references(scope);
+        const prompt = input.trim() || "请查看这些材料，概括主要内容。";
+        const text = items.length ? await withReferences(prompt, items, scope) : prompt;
         const ok = await agent.run({
           op: "chat",
           requestId: crypto.randomUUID(),
-          text: input.trim() || "请查看这些材料，概括主要内容。",
+          text,
           ...(attachments.length ? { attachments } : {}),
           ...(project ? { projectId: project.id } : {}),
           ...(agent.product ? { productId: agent.product.id, productRevision: agent.product.revision } : {}),
@@ -491,6 +497,7 @@ export function LoomiComposer({
           setSubmittingChatKey(null);
           return;
         }
+        removeReferences(scope, items);
         model.reset();
         if (brief) agent.setBrief?.((old) => (old === brief ? undefined : old));
       }
@@ -538,6 +545,7 @@ export function LoomiComposer({
           if (dragActive) setDragActive(false);
         }}
       >
+        {chat && !submittingChat && <SurfaceReferenceBar scope={loomiScope(key, domain)} />}
         {menuKind && menuItems.length > 0 && (
           <LoomiComposerMenu
             kind={menuKind}

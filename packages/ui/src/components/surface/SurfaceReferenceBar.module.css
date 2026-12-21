@@ -1,0 +1,49 @@
+@layer tokens, base, vendor, components, themes, overrides;
+@layer components {
+  .bar,
+  .item,
+  .item button {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+  .bar {
+    flex-wrap: wrap;
+    margin: 4px 8px 8px;
+  }
+  .item {
+    max-width: 100%;
+    background: var(--vl-selected);
+    border-radius: var(--vl-radius-md);
+    padding: 4px 4px 4px 8px;
+    color: var(--vl-ink);
+    font-size: var(--vl-text-xs);
+    line-height: 1.5;
+  }
+  .item > svg {
+    color: var(--vl-accent);
+    flex: none;
+  }
+  .item span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .item button {
+    flex: none;
+    width: 24px;
+    height: 24px;
+    padding: 0;
+    justify-content: center;
+    background: transparent;
+    border: 0;
+    border-radius: var(--vl-radius-sm);
+    color: var(--vl-ink-2);
+    cursor: pointer;
+  }
+  .item button:hover {
+    background: var(--vl-surface);
+    color: var(--vl-ink);
+  }
+}

@@ -514,3 +514,63 @@ describe("Loomi 的草稿与提交回执", () => {
     expect(createTodo).toHaveBeenCalledTimes(1);
   });
 });
+it("面板引用跟随工作或个人草稿，失败保留，成功只发送一次，取消时保留本地值", async () => {
+  const text =
+    '\x60\x60\x60veloom-ui\n{"root":"n","state":{"n":1},"elements":{"n":{"type":"Slider","props":{"label":"份数","bind":"/n","min":1,"max":10}}}}\n\x60\x60\x60';
+  const reply: LiteView = {
+    ...view,
+    turns: [
+      {
+        id: "scope-reply",
+        domain: "personal",
+        text,
+        role: "assistant_reply",
+        unread: false,
+        createdAt: Date.now(),
+      },
+    ],
+  };
+  const sent: string[] = [];
+  const lite = vi.fn(async (req: LiteRequest) => {
+    if (req.op === "chat") {
+      sent.push(req.text);
+      if (sent.length === 1) throw Error("测试拒绝");
+    }
+    return reply;
+  });
+  restore = installMockVeloomClient({
+    loom2: { core: { lite } },
+    surface: { state: async () => ({ canShare: true, revision: 0, changes: {} }) },
+  }).restore;
+  const host = render(<Host />);
+  const slider = await screen.findByRole("slider", { name: "份数" });
+  fireEvent.change(slider, { target: { value: "6" } });
+  expect(screen.getByText(/将引用 · 交互面板 · 份数 6/)).toBeTruthy();
+  expect(sent).toHaveLength(0);
+  expect(input().value).toBe("");
+  click("选择范围，当前为个人");
+  fireEvent.click(screen.getByText("工作"));
+  expect(screen.queryByText(/将引用/)).toBeNull();
+  host.rerender(<Host projectId="b" defaultDomain="personal" />);
+  expect(screen.queryByText(/将引用/)).toBeNull();
+  host.rerender(<Host />);
+  click("选择范围，当前为工作");
+  fireEvent.click(screen.getByRole("menuitemcheckbox", { name: /个人/ }));
+  expect(screen.getByText(/将引用/)).toBeTruthy();
+  write("按现在的值算");
+  click("发送给 Loomi");
+  await screen.findByText(/测试拒绝/);
+  expect(screen.getByText(/将引用/)).toBeTruthy();
+  expect(input().value).toBe("按现在的值算");
+  click("发送给 Loomi");
+  await waitFor(() => expect(sent).toHaveLength(2));
+  expect(sent[1]).toBe(sent[0]);
+  expect(sent[1]).toContain('"n":6');
+  expect(screen.queryByText(/将引用/)).toBeNull();
+  fireEvent.change(screen.getByRole("slider"), { target: { value: "8" } });
+  fireEvent.click(screen.getByLabelText(/^取消引用 /));
+  write("独立问题");
+  click("发送给 Loomi");
+  await waitFor(() => expect(sent[2]).toBe("独立问题"));
+  expect((screen.getByRole("slider") as HTMLInputElement).value).toBe("8");
+});

@@ -4,6 +4,8 @@ import { ArtifactPreviewTab } from "../RightWorkbenchArtifacts.js";
 import { MarkdownView } from "../MarkdownView.js";
 import { createMockVeloomClient, resetVeloomClient, setVeloomClient } from "../../services/VeloomClient.js";
 import type { SurfaceRequest, SurfaceRecord } from "@veloom/shared/surface/SurfaceStorage.js";
+import { SurfaceReferenceBar } from "./SurfaceReferenceBar.js";
+import { chatScope, loomiScope, references, removeReferences, withReferences } from "./SurfaceReferences.js";
 import { loomiSurface } from "./LoomiSurface.js";
 
 const owner = { kind: "chat" as const, sessionId: "chat", messageId: "reply", blockId: "text" };
@@ -37,6 +39,8 @@ const content = wrap(panel);
 afterEach(() => {
   cleanup();
   resetVeloomClient();
+  const scope = chatScope(owner.sessionId);
+  removeReferences(scope, references(scope));
 });
 describe("Veloom Surface", () => {
   it("isolates malformed nodes and only shares visible, non-text changes on an explicit action", async () => {
@@ -284,5 +288,146 @@ describe("Veloom Surface", () => {
     rerender(<MarkdownView surface={{ allowApp: true }} content={raw.slice(0, -3)} />);
     expect(container.querySelector("pre")).toBeTruthy();
     expect(app).toHaveBeenCalledOnce();
+  });
+});
+describe("参数引用", () => {
+  const scope = chatScope(owner.sessionId);
+  const record = { revision: 0, changes: {}, canShare: true };
+  const slider = () => screen.getAllByRole("slider")[0] as HTMLInputElement;
+  const adjust = (value: string) => fireEvent.change(slider(), { target: { value } });
+  it("只展示当前草稿的可分享变化，取消不改动面板，重置和手动引用不留下重复项", async () => {
+    const state = vi.fn(async () => record);
+    const prefill = vi.fn();
+    setVeloomClient(createMockVeloomClient({ surface: { state } }));
+    const host = (key: string) => (
+      <>
+        <MarkdownView surface={{ owner, prefill }} content={content} />
+        <SurfaceReferenceBar scope={key} />
+      </>
+    );
+    const { rerender } = render(host(scope));
+    await screen.findByRole("slider");
+    adjust("210");
+    adjust("250");
+    fireEvent.click(screen.getByLabelText("核实成本"));
+    fireEvent.change(screen.getByLabelText("备注"), { target: { value: "SECRET" } });
+    expect(screen.getByText(/将引用 · 收益试算 · 本金 250 · 核实成本/)).toBeTruthy();
+    expect(state).toHaveBeenCalledOnce();
+    expect(prefill).not.toHaveBeenCalled();
+    const items = references(scope);
+    expect(items.length).toBe(1);
+    const text = await withReferences("继续", items, scope);
+    expect(text).toContain('"amount":250');
+    expect(text).not.toContain("SECRET");
+    expect(text).not.toContain("210");
+    for (const other of [chatScope("other"), chatScope(owner.sessionId, true), loomiScope(scope, "work")]) {
+      rerender(host(other));
+      expect(screen.queryByText(/将引用/)).toBeNull();
+    }
+    rerender(host(scope));
+    fireEvent.click(screen.getByLabelText(/^取消引用 /));
+    expect(slider().value).toBe("250");
+    expect(references(scope)).toHaveLength(0);
+    fireEvent.change(screen.getByLabelText("备注"), { target: { value: "PRIVATE" } });
+    expect(references(scope)).toHaveLength(0);
+    adjust("300");
+    fireEvent.click(screen.getByLabelText("恢复初始值"));
+    expect(references(scope)).toHaveLength(0);
+    adjust("320");
+    adjust("100");
+    expect(references(scope)).toHaveLength(0);
+    adjust("310");
+    fireEvent.click(screen.getByText("引用到草稿"));
+    await waitFor(() => expect(prefill).toHaveBeenCalledOnce());
+    expect(references(scope)).toHaveLength(0);
+  });
+  it("发送前复核授权，异步期间取消或调整都不能误发，旧回执不消费新版本", async () => {
+    const state = vi.fn(async () => record);
+    setVeloomClient(createMockVeloomClient({ surface: { state } }));
+    render(
+      <>
+        <MarkdownView surface={{ owner }} content={content} />
+        <SurfaceReferenceBar scope={scope} />
+      </>
+    );
+    await screen.findByRole("slider");
+    adjust("250");
+    const first = references(scope);
+    state.mockResolvedValueOnce({ ...record, canShare: false });
+    await expect(withReferences("继续", first, scope)).rejects.toThrow("不可用");
+    expect(references(scope)).toBe(first);
+    const stale = withReferences("继续", first, scope);
+    adjust("260");
+    await expect(stale).rejects.toThrow("已变更");
+    removeReferences(scope, first);
+    expect(references(scope)[0]?.summary).toContain("260");
+    const cancel = withReferences("继续", references(scope), scope);
+    fireEvent.click(screen.getByLabelText(/^取消引用 /));
+    await expect(cancel).rejects.toThrow("已变更");
+    expect(await withReferences("继续", references(scope), scope)).toBe("继续");
+  });
+  it("最近两个面板分别取消，排队快照不随之后的调整漂移", async () => {
+    setVeloomClient(createMockVeloomClient({ surface: { state: async () => record } }));
+    render(
+      <>
+        {["a", "b", "c"].map((messageId) => (
+          <MarkdownView key={messageId} surface={{ owner: { ...owner, messageId } }} content={content} />
+        ))}
+        <SurfaceReferenceBar scope={scope} />
+      </>
+    );
+    await waitFor(() => expect(screen.getAllByRole("slider")).toHaveLength(3));
+    screen.getAllByRole("slider").forEach((s, i) => {
+      fireEvent.change(s, { target: { value: String(210 + i) } });
+    });
+    expect(references(scope).map((item) => item.summary)).toEqual([
+      "收益试算 · 本金 211",
+      "收益试算 · 本金 212",
+    ]);
+    const queued = references(scope);
+    fireEvent.click(screen.getByLabelText(/取消引用 .*211/));
+    expect(references(scope)).toHaveLength(1);
+    adjust("333");
+    const sent = await withReferences("继续", queued);
+    expect(sent).toContain("211");
+    expect(sent).not.toContain("333");
+    expect(new TextEncoder().encode(sent).length).toBeLessThanOrEqual(200);
+  });
+  it("源数据仅限本机或草稿范围冲突时不附加参数", async () => {
+    const edit = vi.fn();
+    const bridge = loomiSurface(
+      {
+        read: () => ({ text: "个人草稿", domain: "personal", attachments: [], copies: {} }),
+        edit,
+        chatKey: "chat",
+        create: vi.fn(),
+        setError: vi.fn(),
+        setMode: vi.fn(),
+      },
+      "turn",
+      "work"
+    );
+    expect(bridge.referenceScope(true)).toBeUndefined();
+    expect(edit).not.toHaveBeenCalled();
+    setVeloomClient(
+      createMockVeloomClient({ surface: { state: async () => ({ ...record, canShare: false }) } })
+    );
+    render(<MarkdownView surface={{ ...bridge, referenceScope: () => scope }} content={content} />);
+    await screen.findByRole("slider");
+    adjust("310");
+    expect(references(scope)).toHaveLength(0);
+  });
+  it("流式预览只展示已完成的字段，不能操作或持久化", async () => {
+    const state = vi.fn(async () => record);
+    setVeloomClient(createMockVeloomClient({ surface: { state } }));
+    const { rerender } = render(
+      <MarkdownView isStreaming surface={{ owner }} content={content.split('"total":{"type"')[0]!} />
+    );
+    expect(await screen.findByText("本金 100")).toBeTruthy();
+    expect(screen.queryByRole("slider")).toBeNull();
+    expect(state).not.toHaveBeenCalled();
+    rerender(<MarkdownView surface={{ owner }} content={content} />);
+    await screen.findByRole("slider");
+    expect(state).toHaveBeenCalledOnce();
   });
 });

@@ -1,3 +1,4 @@
+import { loomiScope } from "./SurfaceReferences.js";
 import type { AgentController } from "../../app/UseProactiveAgent.js";
 import type { LiteDomain } from "@veloom/shared/LoomLite.js";
 
@@ -13,6 +14,18 @@ export function loomiSurface(
     domain,
     draftKey: agent.chatKey,
     allowApp: true,
+    referenceScope: (editing: boolean) => {
+      const draft = agent.read(agent.chatKey);
+      if (editing) {
+        if (
+          (agent.focusedDomain && agent.focusedDomain !== domain) ||
+          (draft.domain !== domain && (draft.text || draft.attachments.length))
+        )
+          return;
+        if (draft.domain !== domain) agent.edit(agent.chatKey, { domain });
+      }
+      return loomiScope(agent.chatKey, domain);
+    },
     prefill: (text: string) => {
       const draft = agent.read(agent.chatKey);
       if (

@@ -1,3 +1,9 @@
+import {
+  chatScope,
+  references,
+  removeReferences,
+  withReferences,
+} from "../components/surface/SurfaceReferences.js";
 import { runInlineAiRewriteAction } from "./UseChatInlineRewrite.js";
 import { createSendingSession } from "./ChatSendSession.js";
 import { useSyncDraftProvider } from "./UseAppRestoreSync.js";
@@ -484,7 +490,7 @@ export function useChatActions(params: UseChatActionsParams) {
     if (displayedProjectId.current !== activeProjectId || activeSessionRef.current !== activeSessionId)
       return;
     if (activeSessionId && params.activeSession?.projectId !== activeProjectId) return;
-    const text = (inline ? quickPrompt() : input || matterSuggestion || "").trim();
+    let text = (inline ? quickPrompt() : input || matterSuggestion || "").trim();
     const sentAttachments = (
       inline
         ? quickSources.reduce((list, source) => addReference(list, source.reference), quickAttachments)
@@ -602,6 +608,12 @@ export function useChatActions(params: UseChatActionsParams) {
         setActiveProjectId(ensuredProject.id);
       }
 
+      const scope = chatScope(sessionId, inline);
+      const selected = !brief && !text.startsWith("/") ? references(scope) : [];
+      if (selected.length) {
+        text = await withReferences(text, selected, scope);
+        if (displayedProjectId.current !== projectId || activeSessionRef.current !== sessionId) return;
+      }
       const optimisticUser: MessageRecord = {
         id: `local-${Date.now()}`,
         sessionId,
@@ -626,7 +638,10 @@ export function useChatActions(params: UseChatActionsParams) {
       }
       setErrorText(null);
       stopWatching = window.veloom.chat.onEvent((event) => {
-        if (event.type === "turn_started" && event.sessionId === sessionId) started = true;
+        if (event.type === "turn_started" && event.sessionId === sessionId) {
+          started = true;
+          removeReferences(scope, selected);
+        }
         if (event.type === "turn_released" && event.sessionId === sessionId) stopWatching?.();
       });
       const result = expected
@@ -637,6 +652,7 @@ export function useChatActions(params: UseChatActionsParams) {
             sentAttachments.length ? sentAttachments : undefined
           );
       if (!result.ok) throw new Error(result.error || "发送失败");
+      removeReferences(scope, selected);
     } catch (error) {
       if (
         (displayedProjectId.current === projectId || displayedProjectId.current === activeProjectId) &&

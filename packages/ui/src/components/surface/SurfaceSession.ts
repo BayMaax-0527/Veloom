@@ -8,11 +8,13 @@ import {
 import type { SurfaceOwner, SurfaceRequest } from "@veloom/shared/surface/SurfaceStorage.js";
 import { tryGetVeloomClient } from "../../services/VeloomClient.js";
 
-export type SurfaceLocation = { owner: SurfaceOwner; slot: number };
+export type SurfaceLocation = { owner: SurfaceOwner; slot: number; quick?: boolean };
 export interface SurfaceBridge {
   location?: SurfaceLocation;
   prefill?: (draft: string) => void | boolean;
   draftKey?: string;
+  quick?: boolean;
+  referenceScope?: (editing: boolean) => string | undefined;
   allowChatTodo?: boolean;
   promote?: (title: string, domain: "work" | "personal") => Promise<boolean>;
   domain?: "work" | "personal";
@@ -34,6 +36,9 @@ class SurfaceSession {
   private listeners = new Set<() => void>();
   private snapshot: Snapshot;
   private request?: SurfaceRequest;
+  get source() {
+    return this.request;
+  }
   private revision = 0;
   private timer?: ReturnType<typeof setTimeout>;
   private writing = false;
@@ -77,7 +82,11 @@ class SurfaceSession {
     this.loading = true;
     try {
       if (!this.client) throw Error();
-      this.request = { ...this.location, digest: await fingerprint(JSON.stringify(this.plan.source)) };
+      this.request = {
+        owner: this.location.owner,
+        slot: this.location.slot,
+        digest: await fingerprint(JSON.stringify(this.plan.source)),
+      };
       const record = await this.client.state(this.request);
       this.revision = record.revision;
       this.publish({
@@ -110,17 +119,17 @@ class SurfaceSession {
     const state = changes
       ? applySurfaceState(this.plan, this.snapshot.state, changes)
       : this.plan.source.state;
-    const persist =
-      this.location &&
-      this.snapshot.status !== "failed" &&
-      JSON.stringify(surfaceSnapshot(this.plan, state)) !==
-        JSON.stringify(surfaceSnapshot(this.plan, this.snapshot.state));
+    const snapshot = surfaceSnapshot(this.plan, state);
+    const changed =
+      JSON.stringify(snapshot) !== JSON.stringify(surfaceSnapshot(this.plan, this.snapshot.state));
+    const persist = this.location && this.snapshot.status !== "failed" && changed;
     this.publish({ state, ...(persist ? { status: "pending" } : {}) });
     if (persist) {
       this.dirty = true;
       clearTimeout(this.timer);
       this.timer = setTimeout(this.flush, 300);
     }
+    return changed || !changes ? snapshot : undefined;
   };
   private flush = () => {
     clearTimeout(this.timer);
@@ -150,7 +159,7 @@ export function useSurfaceSession(plan: SurfacePlan, location?: SurfaceLocation)
   // Both views may mount in the same commit. Acquire at subscription time so
   // abandoned renders do not populate the cache and the second view joins the first.
   const [store] = useState(() => {
-    const key = JSON.stringify([location, plan.source]);
+    const key = JSON.stringify([location?.owner, location?.slot, plan.source]);
     const fallback = new SurfaceSession(key, plan, location);
     const get = () => sessions.get(key) ?? fallback;
     return {

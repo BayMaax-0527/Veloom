@@ -1,3 +1,5 @@
+import { SurfaceReferenceBar } from "../components/surface/SurfaceReferenceBar.js";
+import { chatScope } from "../components/surface/SurfaceReferences.js";
 import { isPluginCompatibleWithEngine } from "@veloom/shared/Types.js";
 import type React from "react";
 import { AuthAlertPill } from "../components/AuthAlertPill.js";
@@ -69,7 +71,12 @@ export function renderAppComposer(
       <Composer
         variant={hero ? "hero" : "docked"}
         quickMode={quickMode}
-        quickSourcesSlot={quickSlots?.sources}
+        quickSourcesSlot={
+          <>
+            {quickSlots?.sources}
+            {activeSessionId && <SurfaceReferenceBar scope={chatScope(activeSessionId, inline)} />}
+          </>
+        }
         quickOptionsSlot={quickSlots?.options}
         quickCollapseSlot={quickSlots?.collapse}
         followUpQueueSlot={
@@ -222,6 +229,7 @@ export function renderAppTimeline(app: AppState, inline = false): React.ReactNod
         onOpenInSpace={nav.openSpaceFile}
         onPreviewArtifact={handlePreviewArtifact}
         surface={{
+          quick: inline,
           draftKey: inline ? app.quickDraftScopeKey : app.draftScopeKey,
           prefill: (text) => {
             if (app.activeSessionRef.current !== activeSession?.id) return false;

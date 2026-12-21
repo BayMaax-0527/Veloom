@@ -2,6 +2,7 @@ import { lazy, Suspense } from "react";
 import { ErrorBoundary } from "../ErrorBoundary.js";
 import type { SurfaceBridge } from "./SurfaceSession.js";
 
+const SurfacePreview = lazy(() => import("./SurfacePreview.js"));
 const SurfaceCard = lazy(() => import("./SurfaceCard.js"));
 const AppBlock = lazy(() => import("./AppBlock.js"));
 
@@ -28,7 +29,14 @@ export function SurfaceEntry({
       </div>
     </div>
   );
-  if (pending) return loading;
+  if (pending)
+    return kind === "veloom-ui" && code ? (
+      <Suspense fallback={loading}>
+        <SurfacePreview code={code} fallback={loading} />
+      </Suspense>
+    ) : (
+      loading
+    );
   return (
     <ErrorBoundary variant="inline" resetKey={code} title="无法打开交互内容">
       <Suspense fallback={loading}>
