@@ -12,6 +12,12 @@
     flex-wrap: wrap;
     padding: var(--vl-space-2) var(--vl-space-3) var(--vl-space-1);
   }
+  .notice {
+    flex-basis: 100%;
+    color: var(--vl-ink-2);
+    font-size: var(--vl-text-xs);
+    overflow-wrap: anywhere;
+  }
   .item {
     max-width: 100%;
     background: var(--vl-subtle);

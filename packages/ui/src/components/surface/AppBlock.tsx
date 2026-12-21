@@ -2,7 +2,8 @@ import { Code2, Download, PanelRightOpen, Play, Square } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { z } from "zod";
 import { getVeloomClient, tryGetVeloomClient } from "../../services/VeloomClient.js";
-import { fingerprint, type SurfaceLocation } from "./SurfaceSession.js";
+import type { SurfaceBridge } from "./SurfaceSession.js";
+import { fingerprint } from "./SurfaceDigest.js";
 import styles from "./AppBlock.module.css";
 
 const intentSchema = z.strictObject({ type: z.enum(["ask", "copy", "expand"]), text: z.string().max(1500) });
@@ -48,8 +49,8 @@ export default function AppBlock({
   code: string;
   active: boolean;
   expand?: (title: string) => void;
-  prefill?: (text: string) => void | boolean | Promise<void | boolean>;
-  location?: SurfaceLocation;
+  prefill?: SurfaceBridge["prefill"];
+  location?: SurfaceBridge["location"];
   draftKey?: string;
   embedded?: boolean;
 }) {
@@ -114,12 +115,16 @@ export default function AppBlock({
         !active ||
         acceptingRef.current ||
         Date.now() - lastRequest.current < 1000 ||
-        (data.type === "expand" && !expand) ||
-        (data.type === "ask" && !prefill)
+        (data.type === "expand" && !expand)
       )
         return;
       lastRequest.current = Date.now();
-      setIntent(data);
+      if (data.type === "ask" && !prefill) {
+        setStatus("当前视图无法填入草稿，请在原回复中操作。");
+        return;
+      }
+      setStatus("");
+      setIntent((previous) => previous ?? data);
     };
     const observer = new MutationObserver(() => syncTheme(frame.current?.contentWindow ?? null));
     observer.observe(document.documentElement, {
@@ -175,7 +180,7 @@ export default function AppBlock({
       if (location?.owner.kind === "loomi") {
         const surfaceApi = tryGetVeloomClient()?.surface;
         if (!surfaceApi) {
-          if (runVersion === version.current) setStatus("当前应用仅可在本机使用");
+          if (runVersion === version.current) setStatus("无法验证原回复权限，未填入草稿。");
           return;
         }
         try {
@@ -183,17 +188,20 @@ export default function AppBlock({
           const record = await surfaceApi.state({ owner: location.owner, slot: location.slot, digest });
           if (runVersion !== version.current || startDraftKey !== latest.current.draftKey) return;
           if (!record.canShare) {
-            setStatus("当前应用仅可在本机使用");
+            setStatus("当前应用仅可在本机使用，未填入草稿。");
             return;
           }
         } catch {
-          if (runVersion === version.current) setStatus("当前应用仅可在本机使用");
+          if (runVersion === version.current) setStatus("无法验证原回复权限，未填入草稿。");
           return;
         }
       }
       if (runVersion !== version.current || startDraftKey !== latest.current.draftKey) return;
       const prefillFn = latest.current.prefill;
-      if (!prefillFn) return;
+      if (!prefillFn) {
+        setStatus("当前草稿不可用，请核对所属范围。");
+        return;
+      }
       try {
         const accepted = await prefillFn("离线应用建议的追问：" + pending.text);
         if (runVersion !== version.current) return;

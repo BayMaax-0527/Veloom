@@ -76,7 +76,7 @@ export function SurfaceEntry({
           <SurfaceCard code={code} bridge={bridge} expand={expand} embedded={embedded} />
         ) : (
           <AppBlock
-            key={JSON.stringify(bridge.location) + code}
+            key={JSON.stringify([bridge.location, bridge.draftKey]) + code}
             code={code}
             expand={expand}
             active={active}

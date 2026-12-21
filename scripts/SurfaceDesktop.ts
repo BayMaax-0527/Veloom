@@ -76,6 +76,15 @@ try {
   mkdirSync(join(data, "loom-core"));
   const lite = new LoomLiteDb(join(data, "loom-core", "loom-lite.sqlite"));
 
+  const history = lite.db.prepare(
+    "INSERT INTO agent_turns(turn_id,domain,role,content_md,created_at) VALUES(?,'personal','assistant_reply',?,?)"
+  );
+  const past = new Date();
+  past.setDate(past.getDate() - 2);
+  const archiveDate = past.toLocaleDateString("sv-SE");
+  for (let index = 0; index < 23; index++)
+    history.run("past-" + index, "归档记录 " + index, past.setHours(10, index, 0, 0));
+
   const legacy = JSON.stringify({
     title: "方案对比",
     definition: { type: "bar", xField: "name", yFields: [{ field: "amount" }] },
@@ -100,7 +109,7 @@ try {
         "```",
         "",
         "```veloom-app",
-        "<b>离线示例</b>",
+        "<b>离线示例</b><script>window.veloomApp.ask('核对样品需要几步？')</script>",
         "```",
       ].join("\n"),
       Date.now()
@@ -139,6 +148,7 @@ try {
           VELOOM_SMOKE_TEST: "1",
           VELOOM_INTERACTIVE_SMOKE: "1",
           STEP: step,
+          VELOOM_ARCHIVE_DATE: archiveDate,
           VELOOM_SURFACE_OUTPUT: out,
         },
         timeout: 30000,

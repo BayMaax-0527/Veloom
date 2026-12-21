@@ -13,7 +13,7 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import type { Widget, SurfaceState } from "@veloom/shared/surface/SurfaceProtocol.js";
-import { prepareVeloomChartBlock } from "@veloom/shared/ChartEngine.js";
+import { prepareSurfaceChart } from "@veloom/shared/surface/SurfaceChart.js";
 import { Input } from "../../primitives/Input.js";
 import { VeloomChartCard } from "../charts/VeloomChartCard.js";
 import { pushFloatingToast } from "../FloatingToast.js";
@@ -65,25 +65,7 @@ export function SurfaceChart({
   const deferred = useDeferredValue(data);
   const chart = useMemo(() => {
     try {
-      const block =
-        "block" in deferred
-          ? deferred.block
-          : "seriesExpr" in deferred
-            ? {
-                title: deferred.title,
-                fields: [
-                  { id: "year", name: "年份", type: "text" as const },
-                  { id: "amount", name: deferred.yLabel ?? "数值", type: "number" as const },
-                ],
-                definition: {
-                  type: deferred.chartType,
-                  xField: "year",
-                  yFields: [{ field: "amount", label: deferred.yLabel ?? "数值" }],
-                },
-                rows: deferred.seriesExpr,
-              }
-            : deferred;
-      return prepareVeloomChartBlock(block);
+      return prepareSurfaceChart(deferred);
     } catch {
       return null;
     }

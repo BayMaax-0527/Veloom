@@ -385,13 +385,17 @@ describe("参数引用", () => {
       "收益试算 · 本金 211",
       "收益试算 · 本金 212",
     ]);
+    expect(screen.getByText(/最多引用 2 个面板.*收益试算 · 本金 210/)).toBeTruthy();
     const queued = references(scope);
     fireEvent.click(screen.getByLabelText(/取消引用 .*211/));
     expect(references(scope)).toHaveLength(1);
+    expect(screen.queryByText(/最多引用/)).toBeNull();
     adjust("333");
     const sent = await withReferences("继续", queued);
     expect(sent).toContain("211");
     expect(sent).not.toContain("333");
+    expect(sent).not.toContain("210");
+    expect(sent).not.toContain("最多引用");
     expect(new TextEncoder().encode(sent).length).toBeLessThanOrEqual(200);
   });
   it("源数据仅限本机或草稿范围冲突时不附加参数", async () => {

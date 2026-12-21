@@ -1,3 +1,4 @@
+import { fingerprint } from "./SurfaceDigest.js";
 import { useState, useSyncExternalStore } from "react";
 import {
   applySurfaceState,
@@ -25,12 +26,6 @@ type Snapshot = {
   canShare: boolean;
 };
 const sessions = new Map<string, SurfaceSession>();
-
-export async function fingerprint(code: string) {
-  const bytes = new TextEncoder().encode(code);
-  const digest = await crypto.subtle.digest("SHA-256", bytes);
-  return Array.from(new Uint8Array(digest), (v) => v.toString(16).padStart(2, "0")).join("");
-}
 
 class SurfaceSession {
   private listeners = new Set<() => void>();

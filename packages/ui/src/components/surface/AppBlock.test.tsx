@@ -57,7 +57,18 @@ describe("AppBlock Loomi 离线应用", () => {
     const iframe = (await view.findByTitle("应用预览")) as HTMLIFrameElement;
     const { fakeWin } = mountFakeFrame(iframe);
 
-    emitFromFrame(fakeWin, { type: "ask", text: "U68 请核对预算差额" });
+    // 0. Dismissing an ask intent never invokes surface.state or prefill
+    emitFromFrame(fakeWin, { type: "ask", text: "忽略此条请求" });
+    await view.findByText("忽略此条请求");
+    fireEvent.click(view.getByRole("button", { name: "忽略" }));
+    expect(state).not.toHaveBeenCalled();
+    expect(edit).not.toHaveBeenCalled();
+    fireEvent.click(view.getByRole("button", { name: "停止" }));
+
+    fireEvent.click(await view.findByText("运行"));
+    const nextFrame = (await view.findByTitle("应用预览")) as HTMLIFrameElement;
+    const { fakeWin: nextWin } = mountFakeFrame(nextFrame);
+    emitFromFrame(nextWin, { type: "ask", text: "U68 请核对预算差额" });
     await view.findByText("应用请求");
     expect(view.getByText("U68 请核对预算差额")).toBeTruthy();
 
@@ -109,7 +120,7 @@ describe("AppBlock Loomi 离线应用", () => {
     const { fakeWin: win1 } = mountFakeFrame(firstFrame);
     emitFromFrame(win1, { type: "ask", text: "本机限定内容" });
     fireEvent.click(await firstView.findByRole("button", { name: "填入草稿" }));
-    await firstView.findByText("当前应用仅可在本机使用");
+    await firstView.findByText("当前应用仅可在本机使用，未填入草稿。");
     expect(prefill).not.toHaveBeenCalled();
 
     // 2. surface.state rejects
@@ -127,8 +138,18 @@ describe("AppBlock Loomi 离线应用", () => {
     const { fakeWin: win2 } = mountFakeFrame(secondFrame);
     emitFromFrame(win2, { type: "ask", text: "已失效回复" });
     fireEvent.click(await secondView.findByRole("button", { name: "填入草稿" }));
-    await secondView.findByText("当前应用仅可在本机使用");
+    await secondView.findByText("无法验证原回复权限，未填入草稿。");
     expect(prefill).not.toHaveBeenCalled();
+
+    // 3. View without prefill explains why draft cannot be populated
+    const readOnly = document.createElement("div");
+    render(<MarkdownView surface={{ allowApp: true }} content={APP_MD} />, { container: readOnly });
+    const roView = within(readOnly);
+    fireEvent.click(await roView.findByText("运行"));
+    const roFrame = (await roView.findByTitle("应用预览")) as HTMLIFrameElement;
+    const { fakeWin: roWin } = mountFakeFrame(roFrame);
+    emitFromFrame(roWin, { type: "ask", text: "无草稿视图" });
+    await roView.findByText("当前视图无法填入草稿，请在原回复中操作。");
   });
 
   it("Loomi 工作/个人草稿域冲突时拒绝混入并提示核对范围；异步期间切换草稿不误填", async () => {
