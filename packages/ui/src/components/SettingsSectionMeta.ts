@@ -135,6 +135,13 @@ export const SETTINGS_SEARCH_INDEX: ReadonlyArray<SettingsSearchEntry> = [
     keywords: "prompt system instructions preset 全局 指令 提示词 预设",
   },
   {
+    id: "chat-prompt-templates",
+    title: "常用提示词模板（/trigger 快捷展开与变量槽位）",
+    section: "chat",
+    sectionLabel: "对话与输入",
+    keywords: "prompt template slash trigger weekly email contract 常用 提示词 模板 周报 邮件 合同 快捷",
+  },
+  {
     id: "chat-speech",
     title: "语音输入（本机离线 SenseVoice / 云端直连转写）",
     section: "chat",

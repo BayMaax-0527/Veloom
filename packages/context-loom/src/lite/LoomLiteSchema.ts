@@ -173,6 +173,13 @@ CREATE TABLE IF NOT EXISTS agent_turns (
   execution_json    TEXT
 );
 
+CREATE TABLE IF NOT EXISTS surface_states (
+  owner_id TEXT NOT NULL REFERENCES agent_turns(turn_id) ON DELETE CASCADE,
+  block_id TEXT NOT NULL, slot INTEGER NOT NULL, digest TEXT NOT NULL,
+  revision INTEGER NOT NULL, changes TEXT NOT NULL,
+  PRIMARY KEY(owner_id,block_id,slot)
+);
+
 CREATE INDEX IF NOT EXISTS idx_agent_turns_time ON agent_turns(created_at DESC);
 
 CREATE TABLE IF NOT EXISTS work_cards (
@@ -200,4 +207,59 @@ CREATE INDEX IF NOT EXISTS idx_cards_turn ON work_cards(turn_id);
 CREATE INDEX IF NOT EXISTS idx_cards_open ON work_cards(card_state, updated_at DESC);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_cards_one_current ON work_cards(work_id)
   WHERE work_id IS NOT NULL AND card_state IN ('prepared', 'open');
+
+CREATE INDEX IF NOT EXISTS idx_agent_turns_domain_time ON agent_turns(domain, created_at DESC, turn_id DESC);
+
+CREATE TABLE IF NOT EXISTS lite_search_meta (
+  key   TEXT PRIMARY KEY NOT NULL,
+  value TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS lite_search_dirty (
+  kind   TEXT NOT NULL CHECK (kind IN ('turn', 'card')),
+  row_id INTEGER NOT NULL,
+  PRIMARY KEY (kind, row_id)
+) WITHOUT ROWID;
+
+CREATE VIRTUAL TABLE IF NOT EXISTS turns_fts USING fts5(
+  content_md,
+  tokenize='trigram'
+);
+
+CREATE VIRTUAL TABLE IF NOT EXISTS cards_fts USING fts5(
+  title,
+  summary,
+  display_text,
+  tokenize='trigram'
+);
+
+CREATE VIRTUAL TABLE IF NOT EXISTS turns_short_fts USING fts5(
+  tokens,
+  tokenize='unicode61'
+);
+
+CREATE VIRTUAL TABLE IF NOT EXISTS cards_short_fts USING fts5(
+  tokens,
+  tokenize='unicode61'
+);
+
+CREATE TRIGGER IF NOT EXISTS turns_search_ai AFTER INSERT ON agent_turns BEGIN
+  INSERT OR IGNORE INTO lite_search_dirty(kind, row_id) VALUES ('turn', new.rowid);
+END;
+CREATE TRIGGER IF NOT EXISTS turns_search_au AFTER UPDATE OF content_md, domain, citations_json ON agent_turns BEGIN
+  INSERT OR IGNORE INTO lite_search_dirty(kind, row_id) VALUES ('turn', new.rowid);
+END;
+CREATE TRIGGER IF NOT EXISTS turns_search_ad AFTER DELETE ON agent_turns BEGIN
+  INSERT OR IGNORE INTO lite_search_dirty(kind, row_id) VALUES ('turn', old.rowid);
+END;
+
+CREATE TRIGGER IF NOT EXISTS cards_search_ai AFTER INSERT ON work_cards BEGIN
+  INSERT OR IGNORE INTO lite_search_dirty(kind, row_id) VALUES ('card', new.rowid);
+END;
+CREATE TRIGGER IF NOT EXISTS cards_search_au AFTER UPDATE OF title, prepared_summary, due_label, status_badge, facets_json, card_state, domain, citations_json, turn_id ON work_cards BEGIN
+  INSERT OR IGNORE INTO lite_search_dirty(kind, row_id) VALUES ('card', new.rowid);
+END;
+CREATE TRIGGER IF NOT EXISTS cards_search_ad AFTER DELETE ON work_cards BEGIN
+  INSERT OR IGNORE INTO lite_search_dirty(kind, row_id) VALUES ('card', old.rowid);
+END;
 `;

@@ -254,7 +254,7 @@ test("SecureIpc enforces fail-closed window scope, blocks prototype pollution, v
 test("DatabaseMigrations upgrades fresh and legacy DBs with hot-backup, checksum tracking, atomic rollback, and trash pruning", async (t) => {
   const dir = makeTempDir(t, "veloom-migrations-");
 
-  // 1. Fresh DB creates schema_migrations & sets user_version=2 without creating a pre-migration backup
+  // 1. Fresh DB creates schema_migrations & sets user_version=3 without creating a pre-migration backup
   const freshPath = join(dir, "fresh", "veloom.sqlite");
   const freshDb = new VeloomDatabase(freshPath);
   try {
@@ -264,7 +264,7 @@ test("DatabaseMigrations upgrades fresh and legacy DBs with hot-backup, checksum
       applied.map((m) => m.version),
       DESKTOP_MIGRATIONS.map((m) => m.version)
     );
-    assert.equal(getDatabaseUserVersion(raw), 2);
+    assert.equal(getDatabaseUserVersion(raw), 3);
     assert.equal(
       existsSync(getMigrationBackupDir(freshPath)),
       false,
@@ -294,8 +294,8 @@ test("DatabaseMigrations upgrades fresh and legacy DBs with hot-backup, checksum
     assert.equal(upgraded.listProjects()[0]?.name, "Legacy Project");
     assert.equal(upgraded.listMessages("s1")[0]?.content, "Legacy hello");
     const raw = upgraded["db"] as DatabaseSync;
-    assert.equal(getDatabaseUserVersion(raw), 2);
-    assert.equal(getAppliedMigrations(raw).length, 2);
+    assert.equal(getDatabaseUserVersion(raw), 3);
+    assert.equal(getAppliedMigrations(raw).length, 3);
     assert.ok(existsSync(backupDir), "Legacy DB upgrade must create pre-migration backup directory");
     const backupsAfterFirstOpen = readdirSync(backupDir).filter((f) => f.endsWith(".sqlite"));
     assert.equal(backupsAfterFirstOpen.length, 1);
@@ -313,9 +313,9 @@ test("DatabaseMigrations upgrades fresh and legacy DBs with hot-backup, checksum
         steps: [
           ...DESKTOP_MIGRATIONS,
           {
-            version: 3,
+            version: 4,
             name: "failing_step",
-            checksumSource: "v3-fail",
+            checksumSource: "v4-fail",
             up(db) {
               db.exec("CREATE TABLE should_rollback (id TEXT PRIMARY KEY)");
               throw new Error("simulated migration crash");
@@ -325,8 +325,8 @@ test("DatabaseMigrations upgrades fresh and legacy DBs with hot-backup, checksum
       });
     }, /simulated migration crash/);
 
-    assert.equal(getDatabaseUserVersion(raw), 2, "PRAGMA user_version must roll back on failure");
-    assert.equal(getAppliedMigrations(raw).length, 2, "schema_migrations must roll back on failure");
+    assert.equal(getDatabaseUserVersion(raw), 3, "PRAGMA user_version must roll back on failure");
+    assert.equal(getAppliedMigrations(raw).length, 3, "schema_migrations must roll back on failure");
     const rolledBackTable = raw
       .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'should_rollback'")
       .get();

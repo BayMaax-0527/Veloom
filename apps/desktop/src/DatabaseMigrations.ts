@@ -1,3 +1,4 @@
+import { chatSurfaceSchema } from "./SurfaceStorage.js";
 import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, readdirSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -62,6 +63,12 @@ export const DESKTOP_MIGRATIONS: readonly DesktopMigrationStep[] = [
     name: "scheduled_task_triggers_and_cleanup",
     checksumSource: SCHEMA_V2_FINGERPRINT,
     up: applyScheduledTaskTriggersAndCleanup,
+  },
+  {
+    version: 3,
+    name: "local_surface_states",
+    checksumSource: chatSurfaceSchema,
+    up: (db) => db.exec(chatSurfaceSchema),
   },
 ];
 

@@ -7,6 +7,7 @@ import { refreshUnread } from "./LoomWork.js";
 import { normalizeRetirements, resolveVersion, type VersionEvidence } from "./LoomOriginalVersions.js";
 import { liteSchema } from "./LoomLiteSchema.js";
 import { citedSources, isVisible, type LiteCitation } from "./LoomSearch.js";
+import { initTurnCardSearchIndex } from "./LoomTurnSearchIndex.js";
 import {
   backupLite,
   restoreLite,
@@ -135,6 +136,9 @@ export class LoomLiteDb {
         "PRAGMA trusted_schema=OFF; PRAGMA busy_timeout=4000; PRAGMA foreign_keys=ON; PRAGMA auto_vacuum=INCREMENTAL; PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA secure_delete=ON;"
       );
       this.tx(() => {
+        const hadTurnsFts = Boolean(
+          this.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='turns_fts'").get()
+        );
         this.db.exec(liteSchema);
         if (
           !this.db.prepare("SELECT 1 FROM pragma_table_info('agent_turns') WHERE name='execution_json'").get()
@@ -180,6 +184,7 @@ export class LoomLiteDb {
         this.db.exec(
           "INSERT INTO originals_fts(originals_fts,rank) VALUES('secure-delete',1); INSERT INTO facts_fts(facts_fts,rank) VALUES('secure-delete',1);"
         );
+        initTurnCardSearchIndex(this.db, hadTurnsFts);
       });
     } catch (err) {
       this.db.close();

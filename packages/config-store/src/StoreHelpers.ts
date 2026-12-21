@@ -2,6 +2,14 @@ import { readFile, realpath, stat } from "node:fs/promises";
 import { isAbsolute, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { DEFAULT_LOOMI_APPEARANCE, normalizeLoomiAppearance } from "@veloom/shared";
+import {
+  cloneDefaultPromptTemplates,
+  MAX_PROMPT_TEMPLATE_BODY_CHARS,
+  MAX_PROMPT_TEMPLATES,
+  normalizePromptTemplateTrigger,
+  type BuiltInPromptTemplateId,
+  type PromptTemplateItem,
+} from "@veloom/shared/PromptTemplates.js";
 import { isMissingFile } from "../../shared/src/ProjectFiles.js";
 import type {
   AppPreferences,
@@ -259,6 +267,8 @@ export const DEFAULT_APP_PREFERENCES: AppPreferences = {
     injectLoomGlossary: true,
   },
   loomiAppearance: { ...DEFAULT_LOOMI_APPEARANCE },
+  promptTemplates: cloneDefaultPromptTemplates(),
+  promptTemplatesCustomized: false,
   onboardingCompleted: false,
 };
 
@@ -686,6 +696,56 @@ export function sanitizePreferences(raw: Partial<AppPreferences> | null | undefi
       raw?.loomiAppearance ??
         (raw as { veloAppearance?: Partial<AppPreferences["loomiAppearance"]> } | undefined)?.veloAppearance
     ),
+    ...sanitizePromptTemplatesState(raw?.promptTemplates, raw?.promptTemplatesCustomized),
     onboardingCompleted: Boolean(raw?.onboardingCompleted),
+  };
+}
+
+function sanitizePromptTemplatesState(
+  rawList: unknown,
+  rawCustomized: unknown
+): { promptTemplates: PromptTemplateItem[]; promptTemplatesCustomized: boolean } {
+  const customized = rawCustomized === true || Array.isArray(rawList);
+  if (!customized) {
+    return {
+      promptTemplates: cloneDefaultPromptTemplates(),
+      promptTemplatesCustomized: false,
+    };
+  }
+  const source = Array.isArray(rawList) ? rawList : [];
+  const seenTriggers = new Set<string>();
+  const seenIds = new Set<string>();
+  const out: PromptTemplateItem[] = [];
+  for (const item of source) {
+    if (!item || typeof item !== "object" || out.length >= MAX_PROMPT_TEMPLATES) continue;
+    const rec = item as Partial<PromptTemplateItem>;
+    const trigger = typeof rec.trigger === "string" ? normalizePromptTemplateTrigger(rec.trigger) : "";
+    const title = typeof rec.title === "string" ? rec.title.trim().slice(0, 120) : "";
+    const body = typeof rec.body === "string" ? rec.body.slice(0, MAX_PROMPT_TEMPLATE_BODY_CHARS) : "";
+    if (!trigger || !title || !body.trim() || seenTriggers.has(trigger)) continue;
+    const rawId = typeof rec.id === "string" ? rec.id.trim().slice(0, 120) : "";
+    const id = rawId && !seenIds.has(rawId) ? rawId : `tpl-${trigger}-${out.length + 1}`;
+    seenTriggers.add(trigger);
+    seenIds.add(id);
+    const builtInId: BuiltInPromptTemplateId | undefined =
+      rec.builtInId === "weekly" || rec.builtInId === "polish_email" || rec.builtInId === "contract_review"
+        ? rec.builtInId
+        : undefined;
+    out.push({
+      id,
+      trigger,
+      title,
+      description: typeof rec.description === "string" ? rec.description.trim().slice(0, 400) : "",
+      body,
+      ...(builtInId ? { builtInId } : {}),
+      updatedAt:
+        typeof rec.updatedAt === "string" && rec.updatedAt.trim()
+          ? rec.updatedAt.trim().slice(0, 64)
+          : new Date().toISOString(),
+    });
+  }
+  return {
+    promptTemplates: out,
+    promptTemplatesCustomized: true,
   };
 }

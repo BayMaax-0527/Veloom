@@ -374,6 +374,7 @@ export function RightWorkbenchPane({
       kind: "artifact",
       lang: requestedArtifact.lang,
       code: requestedArtifact.code,
+      location: requestedArtifact.location,
       title,
     };
     setTabs((prev) => {

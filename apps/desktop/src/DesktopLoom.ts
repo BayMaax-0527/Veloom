@@ -1,3 +1,5 @@
+import type { SurfaceRequest } from "@veloom/shared/surface/SurfaceStorage.js";
+import { surfaceRecord } from "./SurfaceStorage.js";
 import { dialog } from "electron";
 import { GLOBAL_LOOM_ID, type LoomActionItem } from "../../../packages/shared/src/LoomTypes.js";
 import type {
@@ -535,6 +537,35 @@ export class DesktopLoom implements LoomCoreBridge, SnapshotPort {
   exportDocuments(input: import("../../../packages/shared/src/LoomExport.js").ExportRequest) {
     return exportDocuments(this.rt, input, () => this.overview(), this.recordOrigin);
   }
+  async previewBriefExport(
+    input: import("@veloom/shared/LoomBriefExportTypes.js").LoomBriefExportPreviewRequest
+  ) {
+    if (!this.assistant || this.closing)
+      return { ok: false as const, error: "脉络暂不可用", reason: "unavailable" as const };
+    const { previewLoomiBriefExport } = await import("./LoomiBriefExport.js");
+    return previewLoomiBriefExport(this.assistant.store.db, input);
+  }
+  async exportBrief(input: import("@veloom/shared/LoomBriefExportTypes.js").LoomBriefExportRequest) {
+    const empty = { writtenFiles: [], failedItems: [], unverifiedItems: [] };
+    if (!this.assistant || this.closing)
+      return {
+        status: "failed" as const,
+        format: input.format,
+        isCompiledDaily: input.scope.mode === "compiled_daily",
+        ...empty,
+        error: "脉络暂不可用",
+      };
+    const { exportLoomiBriefInteractive } = await import("./LoomiBriefExport.js");
+    return exportLoomiBriefInteractive(
+      this.rt,
+      {
+        db: this.assistant.store.db,
+        record: this.recordOrigin,
+        isAuthorized: () => !this.closing && Boolean(this.assistant),
+      },
+      input
+    );
+  }
   async arrange(input: BriefCommand) {
     this.requireArchive();
     const stale = new Set<string>();
@@ -604,6 +635,23 @@ export class DesktopLoom implements LoomCoreBridge, SnapshotPort {
   }
   async actions() {
     return (await this.project()).actions;
+  }
+  async surface(request: SurfaceRequest) {
+    const access = await this.access();
+    if (!this.assistant || this.closing || !access.enabled) throw Error("脉络不可用");
+    return surfaceRecord(this.assistant.store.db, request, "loomi");
+  }
+  get loomDb() {
+    return this.assistant?.store.db;
+  }
+  async saveQuote(input: import("@veloom/shared/SelectionQuote.js").SelectionQuoteSaveRequest) {
+    if (!this.assistant || this.closing) {
+      return { ok: false, target: input.target, domain: input.domain, error: "脉络暂不可用" };
+    }
+    const { saveVerifiedSelectionQuote } = await import("./SelectionQuoteHost.js");
+    const result = await saveVerifiedSelectionQuote(this.rt, this.assistant.store, input);
+    if (result.ok) await this.changed("quote");
+    return result;
   }
   async searchLite(query: string) {
     if (!this.assistant || this.closing) return [];

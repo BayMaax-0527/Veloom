@@ -1,3 +1,5 @@
+import type { SurfaceRequest } from "@veloom/shared/surface/SurfaceStorage.js";
+import { surfaceRecord } from "./SurfaceStorage.js";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, renameSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
@@ -433,6 +435,10 @@ export class VeloomDatabase {
         .run(groupId, projectId);
       return this.getOrganization(projectId);
     });
+  }
+
+  surface(request: SurfaceRequest) {
+    return surfaceRecord(this.db, request, "chat");
   }
 
   updateSessionConfig(

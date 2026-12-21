@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, writeFile, readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -46,6 +46,12 @@ async function main() {
   const workDir = await mkdtemp(join(tmpdir(), "veloom-visual-baseline-"));
 
   try {
+    const guide = await readFile(
+      join(repoRoot, "plugins/intelligent-ui/skills/veloom-intelligent-ui/SKILL.md"),
+      "utf8"
+    );
+    const panels = Array.from(guide.matchAll(/```veloom-ui\r?\n([\s\S]+?)\r?\n```/g), (m) => m[1]);
+    if (panels.length !== 3) throw Error("交互面板技能缺少示例");
     const fixtureEntry = join(scriptDir, "fixtures/VisualBaselineShowcase.tsx");
     await build({
       entryPoints: [fixtureEntry],
@@ -53,7 +59,7 @@ async function main() {
       platform: "browser",
       format: "iife",
       outfile: join(workDir, "showcase.js"),
-      define: { "process.env.NODE_ENV": '"development"' },
+      define: { VELOOM_SURFACE_EXAMPLES: JSON.stringify(panels), "process.env.NODE_ENV": '"development"' },
     });
 
     await writeFile(
@@ -79,6 +85,7 @@ const VIEWPORT_HEIGHT = 800;
 const scenes = [
   "shell_chat",
   "timeline_right",
+  "surface",
   "settings_general",
   "settings_usage",
   "loom_plugins",

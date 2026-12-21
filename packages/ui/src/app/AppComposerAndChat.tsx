@@ -1,3 +1,5 @@
+import { SurfaceReferenceBar } from "../components/surface/SurfaceReferenceBar.js";
+import { chatScope } from "../components/surface/SurfaceReferences.js";
 import { isPluginCompatibleWithEngine } from "@veloom/shared/Types.js";
 import type React from "react";
 import { AuthAlertPill } from "../components/AuthAlertPill.js";
@@ -6,6 +8,8 @@ import { Composer } from "../components/Composer.js";
 import { ComposerFollowUpQueue } from "../components/ComposerFollowUpQueue.js";
 import { ErrorBoundary } from "../components/ErrorBoundary.js";
 import { LibrarySuggestion } from "../components/LibrarySuggestion.js";
+import { pushFloatingToast } from "../components/FloatingToast.js";
+import { getVeloomClient } from "../services/VeloomClient.js";
 import { AppChatTimeline } from "./AppChatTimeline.js";
 import type { AppState } from "./UseAppState.js";
 
@@ -69,7 +73,12 @@ export function renderAppComposer(
       <Composer
         variant={hero ? "hero" : "docked"}
         quickMode={quickMode}
-        quickSourcesSlot={quickSlots?.sources}
+        quickSourcesSlot={
+          <>
+            {quickSlots?.sources}
+            {activeSessionId && <SurfaceReferenceBar scope={chatScope(activeSessionId, inline)} />}
+          </>
+        }
         quickOptionsSlot={quickSlots?.options}
         quickCollapseSlot={quickSlots?.collapse}
         followUpQueueSlot={
@@ -136,6 +145,7 @@ export function renderAppComposer(
         skills={ext.skills.filter((skill) =>
           isPluginCompatibleWithEngine(skill.engineScope, currentProviderId)
         )}
+        promptTemplates={prefs.preferences.promptTemplates ?? []}
         sessions={sessions}
         activeSessionId={activeSessionId}
         providers={providers}
@@ -221,6 +231,18 @@ export function renderAppTimeline(app: AppState, inline = false): React.ReactNod
         onOpenWebUrl={handleOpenWebUrl}
         onOpenInSpace={nav.openSpaceFile}
         onPreviewArtifact={handlePreviewArtifact}
+        surface={{
+          quick: inline,
+          draftKey: inline ? app.quickDraftScopeKey : app.draftScopeKey,
+          prefill: (text) => {
+            if (app.activeSessionRef.current !== activeSession?.id) return false;
+            (inline ? app.setQuickInput : app.setInput)((prev) => (prev ? prev + "\n" + text : text));
+            requestAnimationFrame(() =>
+              document.querySelector<HTMLTextAreaElement>(".vl-main .composer-textarea")?.focus()
+            );
+          },
+          allowChatTodo: loom.loomEnabled,
+        }}
         onRegenerate={(id) => void actions.handleRegenerate(id)}
         onEditResend={actions.handleEditResend}
         onForkFromMessage={(id) => void actions.handleForkFromMessage(id)}
@@ -244,6 +266,59 @@ export function renderAppTimeline(app: AppState, inline = false): React.ReactNod
         onCreateTodoFromMessage={(content, title, domain) =>
           void loom.handleCreateTodoFromMessage(content, title, domain)
         }
+        defaultQuoteDomain={app.prefs.preferences.agent?.defaultTodoDomain ?? "work"}
+        onQuoteFollowUp={(quotes) => {
+          const setter = inline ? app.setQuickAttachments : app.setAttachments;
+          setter((prev) => {
+            const existing = new Set(
+              prev.flatMap((item) =>
+                item.kind === "quote" && item.quote
+                  ? [
+                      `${item.quote.sourceKind}:${item.quote.sourceId}:${item.quote.startOffset}:${item.quote.endOffset}:${item.quote.versionDigest}`,
+                    ]
+                  : []
+              )
+            );
+            const additions = quotes
+              .filter(
+                (q) =>
+                  !existing.has(
+                    `${q.sourceKind}:${q.sourceId}:${q.startOffset}:${q.endOffset}:${q.versionDigest}`
+                  )
+              )
+              .map((q) => ({
+                id: `quote-${crypto.randomUUID()}`,
+                kind: "quote" as const,
+                name: q.text.split("\n")[0]?.slice(0, 36) || q.sourceTitle || "划词引文",
+                quote: q,
+              }));
+            return additions.length ? [...prev, ...additions] : prev;
+          });
+          requestAnimationFrame(() =>
+            document.querySelector<HTMLTextAreaElement>(".vl-main .composer-textarea")?.focus()
+          );
+        }}
+        onSaveQuote={async (quote, target, domain) => {
+          const client = getVeloomClient();
+          const res = await client.loom2.core.saveQuote({
+            requestId: crypto.randomUUID(),
+            target,
+            domain,
+            projectId: activeProject?.id,
+            quote,
+          });
+          if (!res.ok) {
+            pushFloatingToast(res.error || "转存失败，请重新选择");
+            return;
+          }
+          void loom.refreshLoom2State();
+          void app.agent.refresh();
+          pushFloatingToast(
+            target === "todo"
+              ? `已将选中片段记为${domain === "personal" ? "个人" : "工作"}待办`
+              : `已将选中片段存入${domain === "personal" ? "个人" : "工作"} Loomi`
+          );
+        }}
         onPermissionDecision={(optionId) => void actions.handlePermissionDecision(optionId)}
         onElicitationDecision={handleElicitationDecision}
         onOpenExternalUrl={async (url) => {

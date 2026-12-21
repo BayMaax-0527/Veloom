@@ -1,3 +1,10 @@
+import {
+  chatScope,
+  references,
+  removeReferences,
+  restoreReferences,
+  withReferences,
+} from "../components/surface/SurfaceReferences.js";
 import { movedAttachment, movedPrompt, useProjectPathChange } from "./ProjectPathChanges.js";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { PromptAttachment, SessionRecord } from "../../../shared/src/Types.js";
@@ -108,11 +115,17 @@ type FollowUp = QueuedFollowUpItem & {
   expected?: MatterTurnTarget;
   configuredModel?: string | null;
 };
+function sendQueued(sessionId: string, item: FollowUp) {
+  return item.expected
+    ? window.veloom.chat.send(sessionId, item.text.trim(), item.attachments, item.expected)
+    : window.veloom.chat.send(sessionId, item.text.trim(), item.attachments);
+}
 function pause(item: FollowUp): FollowUp {
   return {
     id: item.id,
     projectId: item.projectId,
     review: "reselect",
+    panels: item.panels,
     text: item.suggested ? "" : item.text,
     attachments: item.attachments.filter((a) => a.kind !== "loom_note"),
   };
@@ -242,9 +255,11 @@ export function useChatSessionMemory({
           attempt.started = false;
           attempt.outcome = undefined;
           try {
-            const result = item.expected
-              ? await window.veloom.chat.send(sessionId, item.text.trim(), item.attachments, item.expected)
-              : await window.veloom.chat.send(sessionId, item.text.trim(), item.attachments);
+            const outbound = item.panels?.length
+              ? { ...item, text: await withReferences(item.text.trim(), item.panels) }
+              : item;
+            if (!mounted) break;
+            const result = await sendQueued(sessionId, outbound);
             if (!result.ok) throw new Error(result.error || "发送失败");
             if (attempt.outcome === "cancelled" || attempt.outcome === "error") {
               if (mounted) pausePendingQueue(sessionId);
@@ -254,7 +269,11 @@ export function useChatSessionMemory({
             if (mounted) {
               // A started turn owns its message in history. A refused selection becomes edit-only.
               if (!attempt.started) {
-                const failed = item.expected ? pause(item) : item;
+                const failed = item.expected
+                  ? pause(item)
+                  : item.panels?.length
+                    ? { ...item, review: "draft" as const }
+                    : item;
                 replaceQueue(sessionId, [failed, ...(queuedRef.current[sessionId] ?? [])]);
               }
               pushFloatingToast(
@@ -336,6 +355,11 @@ export function useChatSessionMemory({
         ...(instanceId && { instanceId }),
       };
     }
+    const scope = chatScope(activeSessionId);
+    if (!text.trim().startsWith("/") && references(scope).length) {
+      item.panels = references(scope);
+      removeReferences(scope, item.panels);
+    }
     replaceQueue(activeSessionId, [...(queuedRef.current[activeSessionId] ?? []), item]);
     setInput("");
     setAttachments([]);
@@ -395,6 +419,7 @@ export function useChatSessionMemory({
       )
         return;
       removeQueuedFollowUp(item.id);
+      if (item.panels) restoreReferences(chatScope(activeSessionId), item.panels);
       if (!item.suggested && item.text) setInput((prev) => (prev ? `${prev}\n${item.text}` : item.text));
       if (item.attachments.length > 0) {
         setAttachments((prev) => [...prev, ...item.attachments], item.suggested ? item.text : undefined);

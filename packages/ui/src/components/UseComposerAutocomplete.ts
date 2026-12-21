@@ -1,0 +1,322 @@
+import { expandPromptTemplate, type PromptTemplateItem } from "@veloom/shared/PromptTemplates.js";
+import type {
+  AvailableCommandItem,
+  EnterKeyMode,
+  PromptAttachment,
+  SkillInfo,
+} from "@veloom/shared/Types.js";
+import type React from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  attachmentDedupKey,
+  buildMentionOptions,
+  buildSlashOptions,
+  detectAtTrigger,
+  detectSlashTrigger,
+  extractExplicitSelectionFromAttachments,
+  type MentionCandidateGroups,
+  type MentionOption,
+  normalizeSlashCommandKey,
+  resolveDirectTemplateEnter,
+  type SlashOption,
+  type TemplateUndoSnapshot,
+} from "./ComposerHelpers.js";
+
+export interface UseComposerAutocompleteParams {
+  value: string;
+  onChange: (value: string) => void;
+  draftScopeKey?: string;
+  textareaRef: React.RefObject<HTMLTextAreaElement | null>;
+  attachments: PromptAttachment[];
+  onChangeAttachments: (next: PromptAttachment[]) => void;
+  projectName: string | null;
+  mentionCandidates: MentionCandidateGroups;
+  providerPluginSkillNames: string[];
+  availableCommands: AvailableCommandItem[];
+  skills: SkillInfo[];
+  promptTemplates: readonly PromptTemplateItem[];
+  enterKeyMode: EnterKeyMode;
+  isStreaming: boolean;
+  canSend: boolean;
+  canQueue: boolean;
+  isSpeechRecording: boolean;
+  onCancelSpeech: () => void;
+  onSend: () => void;
+  onQueueSend?: () => void;
+}
+
+export function useComposerAutocomplete({
+  value,
+  onChange,
+  draftScopeKey,
+  textareaRef,
+  attachments,
+  onChangeAttachments,
+  projectName,
+  mentionCandidates,
+  providerPluginSkillNames,
+  availableCommands,
+  skills,
+  promptTemplates,
+  enterKeyMode,
+  isStreaming,
+  canSend,
+  canQueue,
+  isSpeechRecording,
+  onCancelSpeech,
+  onSend,
+  onQueueSend,
+}: UseComposerAutocompleteParams) {
+  const templateUndoRef = useRef<TemplateUndoSnapshot | null>(null);
+  const [caretPos, setCaretPos] = useState(0);
+  const [highlightIdx, setHighlightIdx] = useState(0);
+  const [popoverDismissed, setPopoverDismissed] = useState(false);
+
+  const atTrigger = useMemo(
+    () => (popoverDismissed ? null : detectAtTrigger(value, caretPos)),
+    [value, caretPos, popoverDismissed]
+  );
+  const slashTrigger = useMemo(
+    () => (popoverDismissed || atTrigger ? null : detectSlashTrigger(value, caretPos)),
+    [value, caretPos, popoverDismissed, atTrigger]
+  );
+
+  const mentionOptions = useMemo<MentionOption[]>(
+    () => (atTrigger ? buildMentionOptions(atTrigger.query, mentionCandidates) : []),
+    [atTrigger, mentionCandidates]
+  );
+
+  const slashOptions = useMemo<SlashOption[]>(
+    () =>
+      slashTrigger
+        ? buildSlashOptions(
+            slashTrigger.query,
+            availableCommands,
+            skills,
+            providerPluginSkillNames,
+            promptTemplates
+          )
+        : [],
+    [slashTrigger, availableCommands, skills, providerPluginSkillNames, promptTemplates]
+  );
+
+  const slashConflictKeys = useMemo(() => {
+    const keys = new Set<string>();
+    for (const cmd of availableCommands) {
+      const k = normalizeSlashCommandKey(cmd.name);
+      if (k) keys.add(k);
+    }
+    for (const sk of skills) {
+      const k = normalizeSlashCommandKey(sk.name);
+      if (k) keys.add(k);
+    }
+    for (const name of providerPluginSkillNames) {
+      const k = normalizeSlashCommandKey(name);
+      if (k) keys.add(k);
+    }
+    return keys;
+  }, [availableCommands, skills, providerPluginSkillNames]);
+
+  const activePopoverMode: "at" | "slash" | null = atTrigger ? "at" : slashTrigger ? "slash" : null;
+
+  useEffect(() => {
+    setHighlightIdx(0);
+  }, [activePopoverMode, atTrigger?.query, slashTrigger?.query]);
+
+  function handleSelectMention(opt: MentionOption) {
+    if (!atTrigger) return;
+    const before = value.slice(0, atTrigger.start);
+    const after = value.slice(caretPos);
+    const nextText = `${before}${after}`;
+    onChange(nextText);
+
+    const nextAttachment: PromptAttachment = {
+      id: opt.id,
+      kind: opt.kind,
+      name: opt.name,
+      path: opt.path,
+      relativePath: opt.relativePath,
+      sessionId: opt.sessionId,
+      pluginId: opt.pluginId,
+      sourceLabel: opt.sourceLabel,
+      library: opt.library,
+      previewText: opt.previewText,
+      isDirectory: opt.isDirectory,
+    };
+    const nextKey = attachmentDedupKey(nextAttachment);
+    const exists = attachments.some((a) => attachmentDedupKey(a) === nextKey);
+    if (!exists) {
+      onChangeAttachments([...attachments, nextAttachment]);
+    }
+    setCaretPos(before.length);
+    requestAnimationFrame(() => {
+      textareaRef.current?.focus();
+      textareaRef.current?.setSelectionRange(before.length, before.length);
+    });
+  }
+
+  function applyExpandedTemplate(template: PromptTemplateItem, trailingText: string) {
+    const expanded = expandPromptTemplate(template, {
+      trailingText,
+      projectName,
+      explicitSelection: extractExplicitSelectionFromAttachments(attachments),
+    });
+    templateUndoRef.current = {
+      scopeKey: draftScopeKey ?? "__default__",
+      expandedText: expanded.text,
+      previousText: value,
+      previousCaret: caretPos,
+    };
+    onChange(expanded.text);
+    setCaretPos(expanded.selectionStart);
+    setPopoverDismissed(true);
+    requestAnimationFrame(() => {
+      textareaRef.current?.focus();
+      textareaRef.current?.setSelectionRange(expanded.selectionStart, expanded.selectionEnd);
+    });
+  }
+
+  function handleSelectSlash(opt: SlashOption) {
+    if (opt.category === "template" && opt.template) {
+      applyExpandedTemplate(opt.template, value.slice(caretPos));
+      return;
+    }
+    const after = value.slice(caretPos).trimStart();
+    const nextText = after ? `/${opt.name} ${after}` : `/${opt.name} `;
+    const nextCaret = `/${opt.name} `.length;
+    onChange(nextText);
+    setCaretPos(nextCaret);
+    setPopoverDismissed(true);
+    requestAnimationFrame(() => {
+      textareaRef.current?.focus();
+      textareaRef.current?.setSelectionRange(nextCaret, nextCaret);
+    });
+  }
+
+  function triggerShortcutPrefix(prefix: "@" | "/") {
+    setPopoverDismissed(false);
+    const el = textareaRef.current;
+    if (prefix === "/") {
+      const next = value.startsWith("/") ? value : `/${value}`;
+      onChange(next);
+      setCaretPos(1);
+      requestAnimationFrame(() => {
+        el?.focus();
+        el?.setSelectionRange(1, 1);
+      });
+      return;
+    }
+    const pos = el?.selectionStart ?? value.length;
+    const needsSpace = pos > 0 && !/\s/.test(value[pos - 1]);
+    const insert = needsSpace ? " @" : "@";
+    const next = `${value.slice(0, pos)}${insert}${value.slice(pos)}`;
+    const nextCaret = pos + insert.length;
+    onChange(next);
+    setCaretPos(nextCaret);
+    requestAnimationFrame(() => {
+      el?.focus();
+      el?.setSelectionRange(nextCaret, nextCaret);
+    });
+  }
+
+  function handleKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {
+    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+
+    if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "z") {
+      const snap = templateUndoRef.current;
+      const scope = draftScopeKey ?? "__default__";
+      if (snap && snap.scopeKey === scope && value === snap.expandedText) {
+        e.preventDefault();
+        templateUndoRef.current = null;
+        onChange(snap.previousText);
+        setCaretPos(snap.previousCaret);
+        requestAnimationFrame(() => {
+          textareaRef.current?.focus();
+          textareaRef.current?.setSelectionRange(snap.previousCaret, snap.previousCaret);
+        });
+        return;
+      }
+    }
+
+    if (e.key === "Escape" && isSpeechRecording) {
+      e.preventDefault();
+      onCancelSpeech();
+      return;
+    }
+
+    if (activePopoverMode) {
+      const listLen = activePopoverMode === "at" ? mentionOptions.length : slashOptions.length;
+      if (listLen > 0) {
+        if (e.key === "ArrowDown") {
+          e.preventDefault();
+          setHighlightIdx((i) => (i + 1) % listLen);
+          return;
+        }
+        if (e.key === "ArrowUp") {
+          e.preventDefault();
+          setHighlightIdx((i) => (i - 1 + listLen) % listLen);
+          return;
+        }
+        if (e.key === "Enter" || e.key === "Tab") {
+          e.preventDefault();
+          if (activePopoverMode === "at") {
+            const picked = mentionOptions[highlightIdx];
+            if (picked) handleSelectMention(picked);
+          } else {
+            const picked = slashOptions[highlightIdx];
+            if (picked) handleSelectSlash(picked);
+          }
+          return;
+        }
+      }
+      if (e.key === "Escape") {
+        e.preventDefault();
+        setPopoverDismissed(true);
+        return;
+      }
+    }
+
+    if (e.key === "Enter") {
+      const direct = resolveDirectTemplateEnter(value, promptTemplates, slashConflictKeys);
+      if (direct.kind === "expand" && !e.shiftKey && !e.altKey) {
+        e.preventDefault();
+        applyExpandedTemplate(direct.template, direct.trailing);
+        return;
+      }
+      if (direct.kind === "conflict" && !e.shiftKey && !e.altKey) {
+        e.preventDefault();
+        setPopoverDismissed(false);
+        setCaretPos(direct.tokenEnd);
+        requestAnimationFrame(() => {
+          textareaRef.current?.focus();
+          textareaRef.current?.setSelectionRange(direct.tokenEnd, direct.tokenEnd);
+        });
+        return;
+      }
+      const shouldSend = enterKeyMode === "cmd_enter" ? e.metaKey || e.ctrlKey : !e.shiftKey && !e.altKey;
+      if (shouldSend) {
+        e.preventDefault();
+        if (isStreaming) {
+          if (canQueue) onQueueSend?.();
+        } else if (canSend) {
+          onSend();
+        }
+      }
+    }
+  }
+
+  return {
+    atTrigger,
+    activePopoverMode,
+    mentionOptions,
+    slashOptions,
+    highlightIdx,
+    setHighlightIdx,
+    setCaretPos,
+    setPopoverDismissed,
+    handleSelectMention,
+    handleSelectSlash,
+    triggerShortcutPrefix,
+    handleKeyDown,
+  };
+}

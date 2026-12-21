@@ -1,4 +1,5 @@
 import { getLoomiDisplayName, type LoomiAppearanceConfig, type LoomiAppearancePatch } from "@veloom/shared";
+import { t } from "@veloom/shared/I18n.js";
 import type { ComputerUseMonitorSnapshot } from "@veloom/shared/ComputerUseTypes";
 import type {
   ElicitationDecisionPayload,
@@ -7,23 +8,38 @@ import type {
   PermissionRequestPayload,
   ProjectRecord,
 } from "@veloom/shared/CoreTypes";
+import type { LoomBriefExportScope } from "@veloom/shared/LoomBriefExportTypes.js";
 import type { CoreProgress, CoreState } from "@veloom/shared/LoomCoreTypes";
 import type { LiteCardView, LiteDomain, LiteTurn } from "@veloom/shared/LoomLite";
-import { RefreshCw, Sparkles } from "lucide-react";
+import { computeQuoteVersionDigest, quoteAttachmentTitle } from "@veloom/shared/SelectionQuote.js";
+import { FileDown, RefreshCw, Sparkles } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { formatIpcError } from "../app/ErrorMessages.js";
 import type { AgentController } from "../app/UseProactiveAgent.js";
 import { Button } from "../primitives/Button.js";
 import { useVeloomClient } from "../services/VeloomClient.js";
 import { ElicitationCard } from "./ElicitationCard.js";
+import { pushFloatingToast } from "./FloatingToast.js";
+import { loomiSurface } from "./surface/LoomiSurface.js";
 import { MarkdownView } from "./MarkdownView.js";
 import type { InstalledPluginEntry } from "./PluginsSidebar.js";
 import styles from "./ProactiveAgentView.module.css";
 import { LoomiTurnCards } from "./LoomiCards.js";
 import { attachFiles, LoomiComposer } from "./LoomiComposer.js";
+import { LoomiExportDialog } from "./LoomiExportDialog.js";
 import { stamp, LoomiFace, LoomiHeader } from "./LoomiHeader.js";
 import { LoomiPermissionCard } from "./LoomiPermissionCard.js";
 import { LoomiThinkingBubble } from "./LoomiThinkingBubble.js";
+import { LoomiTimelineSearchBar } from "./LoomiTimelineSearchBar.js";
+import { SelectionActionPopover } from "./SelectionActionPopover.js";
+
+function formatLocalYmd(ts: number): string {
+  const d = new Date(ts);
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
 
 const EMPTY_STARTERS = [
   "整理今天工作区的重点进展",
@@ -46,6 +62,7 @@ export interface LoomiProps {
   defaultDomain: LiteDomain;
   project?: Pick<ProjectRecord, "id" | "path" | "name"> | null;
   enterKeyMode: EnterKeyMode;
+  promptTemplates?: readonly import("@veloom/shared/PromptTemplates.js").PromptTemplateItem[];
   running: boolean;
   loomiAppearance?: LoomiAppearanceConfig;
   onUpdateLoomiAppearance?: (patch: LoomiAppearancePatch) => void;
@@ -64,6 +81,10 @@ function Timeline({
   turns,
   appearance,
   loomiName,
+  defaultDomain,
+  projectId,
+  onExportTurn,
+  onExportBrief,
   requests,
   respond,
   permissions,
@@ -74,6 +95,10 @@ function Timeline({
   turns: LiteTurn[];
   appearance?: LoomiAppearanceConfig;
   loomiName: string;
+  defaultDomain: LiteDomain;
+  projectId?: string;
+  onExportTurn: (turn: LiteTurn) => void;
+  onExportBrief: (turn: LiteTurn) => void;
 }) {
   const client = useVeloomClient();
   const core = client.loom2.core;
@@ -81,6 +106,7 @@ function Timeline({
   const pinned = useRef(true);
   const older = useRef<{ top: number; height: number } | undefined>(undefined);
   const { view } = agent;
+  const isHistorical = view?.window?.mode === "around";
   const rows = useMemo(() => {
     const byTurn = new Map<string, LiteCardView[]>();
     for (const c of view?.cards ?? []) {
@@ -116,24 +142,47 @@ function Timeline({
         !view?.executions?.length)
     )
       return;
+    if (isHistorical) {
+      pinned.current = false;
+      return;
+    }
     if (older.current) {
       el.scrollTop = older.current.top + el.scrollHeight - older.current.height;
       older.current = undefined;
     } else if (pinned.current || pendingChat) el.scrollTop = el.scrollHeight;
-  }, [turns, pendingChat, requests?.length, permissions?.length, view?.executions?.length]);
+  }, [turns, pendingChat, requests?.length, permissions?.length, view?.executions?.length, isHistorical]);
+
+  useEffect(() => {
+    const targetId = agent.highlightedTurnId;
+    const el = host.current;
+    if (!targetId || !el || !turns.some((item) => item.id === targetId)) return;
+    const node = Array.from(el.querySelectorAll<HTMLElement>("[data-turn-id]")).find(
+      (candidate) => candidate.dataset.turnId === targetId
+    );
+    if (!node) return;
+    pinned.current = false;
+    const reduced =
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (typeof node.scrollIntoView === "function") {
+      node.scrollIntoView({ behavior: reduced ? "auto" : "smooth", block: "center" });
+    }
+  }, [agent.highlightedTurnId, turns]);
+
   useLayoutEffect(() => {
     const el = host.current;
     if (!el || !window.ResizeObserver) return;
     const resize = new ResizeObserver(() => {
-      if (pinned.current && !older.current) el.scrollTop = el.scrollHeight;
+      if (pinned.current && !older.current && !isHistorical) el.scrollTop = el.scrollHeight;
     });
     resize.observe(el);
     if (el.firstElementChild) resize.observe(el.firstElementChild);
     return () => resize.disconnect();
-  }, []);
+  }, [isHistorical]);
   useEffect(() => {
     const el = host.current;
-    if (!el || !turns.some((t) => t.unread) || !window.IntersectionObserver) return;
+    // Never batch-mark unrelated surrounding turns as read while inspecting a historical jump window.
+    if (!el || isHistorical || !turns.some((t) => t.unread) || !window.IntersectionObserver) return;
     const visibleUnread = new Set<string>();
     const flushVisible = () => {
       if (document.hidden || !document.hasFocus() || !visibleUnread.size) return;
@@ -161,20 +210,21 @@ function Timeline({
       window.removeEventListener("focus", flushVisible);
       document.removeEventListener("visibilitychange", flushVisible);
     };
-  }, [turns, core]);
+  }, [turns, core, isHistorical]);
   return (
     <div
       ref={host}
+      tabIndex={-1}
       className={styles.scroll}
       role="log"
       aria-label={`${loomiName} 对话`}
       onScroll={(e) => {
         const el = e.currentTarget;
-        pinned.current = el.scrollHeight - el.scrollTop - el.clientHeight < 56;
+        pinned.current = !isHistorical && el.scrollHeight - el.scrollTop - el.clientHeight < 56;
       }}
     >
       <div className={styles.timeline}>
-        {view?.more && (
+        {view?.more && !isHistorical && (
           <Button
             size="sm"
             variant="ghost"
@@ -195,9 +245,12 @@ function Timeline({
             !prev ||
             turn.createdAt - prev.createdAt >= 15 * 60000 ||
             new Date(prev.createdAt).toDateString() !== new Date(turn.createdAt).toDateString();
+          const turnQuoteVersion = turn.text ? computeQuoteVersionDigest(turn.text) : undefined;
           return (
             <article
               key={turn.id}
+              data-turn-id={turn.id}
+              data-search-hit={agent.highlightedTurnId === turn.id ? "true" : undefined}
               data-unread={turn.unread ? turn.id : undefined}
               className={turn.role === "user" ? styles.user : styles.turn}
             >
@@ -205,16 +258,58 @@ function Timeline({
               {turn.domain === "personal" && <small className={styles.meta}>个人</small>}
               {turn.text &&
                 (turn.role === "user" ? (
-                  <div className={styles.bubble}>{turn.text}</div>
+                  <div
+                    className={styles.bubble}
+                    data-quotable-source="loomi_turn"
+                    data-quote-id={turn.id}
+                    data-quote-domain={turn.domain}
+                    data-quote-title="我的消息"
+                    data-quote-version={turnQuoteVersion}
+                  >
+                    {turn.text}
+                  </div>
                 ) : (
-                  <div className={styles.bubble}>
-                    <MarkdownView passive content={turn.text} />
+                  <div
+                    className={styles.bubble}
+                    data-quotable-source="loomi_turn"
+                    data-quote-id={turn.id}
+                    data-quote-domain={turn.domain}
+                    data-quote-title={loomiName}
+                    data-quote-version={turnQuoteVersion}
+                  >
+                    <MarkdownView
+                      passive
+                      content={turn.text}
+                      surface={
+                        turn.role === "assistant_reply"
+                          ? loomiSurface(agent, turn.id, turn.domain)
+                          : undefined
+                      }
+                    />
                   </div>
                 ))}
               {turn.role === "user" && !!turn.attachments?.length && (
                 <small className={styles.meta}>{turn.attachments.map((a) => a.name).join(" · ")}</small>
               )}
-              <LoomiTurnCards cards={cards} agent={agent} turn={turn} />
+              <LoomiTurnCards cards={cards} agent={agent} turn={turn} onExportBrief={onExportBrief} />
+              {turn.role !== "user" && (turn.text || cards.length > 0) && (
+                <div className={styles.turnActions}>
+                  <button type="button" className={styles.turnActionBtn} onClick={() => onExportTurn(turn)}>
+                    <FileDown size={12} />
+                    <span>{t("export.turn")}</span>
+                  </button>
+                  {turn.role === "assistant_proactive" && cards.length <= 1 && (
+                    <button
+                      type="button"
+                      className={styles.turnActionBtn}
+                      onClick={() => onExportBrief(turn)}
+                    >
+                      <FileDown size={12} />
+                      <span>{t("export.brief")}</span>
+                    </button>
+                  )}
+                </div>
+              )}
             </article>
           );
         })}
@@ -279,6 +374,61 @@ function Timeline({
           );
         })}
       </div>
+      <SelectionActionPopover
+        containerRef={host}
+        defaultDomain={defaultDomain}
+        onQuoteFollowUp={(quotes) => {
+          agent.setMode("chat");
+          agent.edit(agent.chatKey, (prev) => {
+            const existing = new Set(
+              prev.attachments.flatMap((item) =>
+                item.kind === "quote"
+                  ? [
+                      `${item.quote.sourceKind}:${item.quote.sourceId}:${item.quote.startOffset}:${item.quote.endOffset}:${item.quote.versionDigest}`,
+                    ]
+                  : []
+              )
+            );
+            const additions = quotes
+              .filter(
+                (q) =>
+                  !existing.has(
+                    `${q.sourceKind}:${q.sourceId}:${q.startOffset}:${q.endOffset}:${q.versionDigest}`
+                  )
+              )
+              .map((q) => ({
+                id: `quote-${crypto.randomUUID()}`,
+                kind: "quote" as const,
+                name: quoteAttachmentTitle(q),
+                quote: q,
+              }));
+            return {
+              attachments: additions.length ? [...prev.attachments, ...additions] : prev.attachments,
+              domain: prev.domain ?? quotes[0]?.domain ?? defaultDomain,
+            };
+          });
+          requestAnimationFrame(() => document.getElementById("agent-input")?.focus());
+        }}
+        onSaveQuote={async (quote, target, domain) => {
+          const res = await core.saveQuote({
+            requestId: crypto.randomUUID(),
+            target,
+            domain,
+            projectId,
+            quote,
+          });
+          if (!res.ok) {
+            agent.setError(res.error || "转存失败，请重新选择");
+            return;
+          }
+          await agent.refresh();
+          pushFloatingToast(
+            target === "todo"
+              ? `已将选中片段记为${domain === "personal" ? "个人" : "工作"}待办`
+              : `已将选中片段存入${domain === "personal" ? "个人" : "工作"} Loomi`
+          );
+        }}
+      />
     </div>
   );
 }
@@ -328,14 +478,39 @@ export function ProactiveAgentView(props: LoomiProps) {
   const { agent, snapshot, running, onRun, onRefresh, onSettings, loomiAppearance, loadError } = props;
   const client = useVeloomClient();
   const { view } = agent;
+  const pageRef = useRef<HTMLDivElement>(null);
   const [drop, setDrop] = useState(false);
   const [liveReport, setLiveReport] = useState<CoreProgress>();
   const [changing, setChanging] = useState(false);
+  const [exportTarget, setExportTarget] = useState<{
+    scope: LoomBriefExportScope;
+    compileDateFallback?: string;
+  } | null>(null);
   useEffect(
     () =>
       client.loom2.onProgress((report) => setLiveReport(report.status === "running" ? report : undefined)),
     [client]
   );
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey) return;
+      if (event.key.toLowerCase() !== "f") return;
+      const root = pageRef.current;
+      const active = document.activeElement;
+      if (!root || !(active instanceof Node) || !root.contains(active)) return;
+      if (
+        active instanceof HTMLElement &&
+        active.closest(".cm-editor, .mdxeditor, [data-pdf-viewer], [data-code-editor], [role='dialog']")
+      ) {
+        return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+      agent.setSearchOpen(true);
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [agent]);
   const live = Boolean(liveReport);
   const busy = live || running || snapshot?.progress?.status === "running";
   const enabled = snapshot?.options.enabled;
@@ -388,8 +563,11 @@ export function ProactiveAgentView(props: LoomiProps) {
   const loomiName = getLoomiDisplayName(loomiAppearance);
   const empty = !view?.turns.length && !agent.pendingChat && !view?.executions?.length;
   const issue = agent.error || loadError || (enabled && (snapshot.options.unavailable || view?.gaps[0]));
+  const isHistorical = view?.window?.mode === "around";
+  const newerCount = view?.window?.newerCount ?? 0;
   return (
     <div
+      ref={pageRef}
       className={styles.page}
       data-palette={loomiAppearance?.palette ?? "sky"}
       data-drop={drop || undefined}
@@ -419,6 +597,35 @@ export function ProactiveAgentView(props: LoomiProps) {
       }}
     >
       <LoomiHeader {...props} busy={busy} changing={changing} run={update} empty={empty} />
+      {agent.searchOpen && (
+        <LoomiTimelineSearchBar
+          agent={agent}
+          onClose={() => {
+            agent.setSearchOpen(false);
+            pageRef.current?.querySelector<HTMLElement>("[role='log']")?.focus();
+          }}
+          onOpenRightPane={
+            props.onToggleRightPane && !props.rightPaneOpen ? props.onToggleRightPane : undefined
+          }
+        />
+      )}
+      {isHistorical && (
+        <div role="status" className={styles.historyBanner} data-testid="loomi-history-banner">
+          <span>{t("loom.search.viewingHistory")}</span>
+          <div className={styles.historyBannerActions}>
+            {agent.canReturnOrigin && (
+              <button type="button" className={styles.historyBtn} onClick={() => void agent.returnToOrigin()}>
+                {t("loom.search.returnOrigin")}
+              </button>
+            )}
+            <button type="button" className={styles.historyBtn} onClick={() => void agent.returnToLatest()}>
+              {newerCount > 0
+                ? t("loom.search.returnLatestWithCount", { count: newerCount })
+                : t("loom.search.returnLatest")}
+            </button>
+          </div>
+        </div>
+      )}
       {issue && (
         <div role="alert" className={styles.alert} data-has-face={!empty || undefined}>
           <span>{issue}</span>
@@ -445,6 +652,20 @@ export function ProactiveAgentView(props: LoomiProps) {
           turns={view.turns}
           appearance={loomiAppearance}
           loomiName={loomiName}
+          defaultDomain={props.defaultDomain}
+          projectId={props.project?.id}
+          onExportTurn={(turn) =>
+            setExportTarget({
+              scope: { mode: "turn", turnId: turn.id },
+              compileDateFallback: formatLocalYmd(turn.createdAt),
+            })
+          }
+          onExportBrief={(turn) =>
+            setExportTarget({
+              scope: { mode: "brief", turnId: turn.id },
+              compileDateFallback: formatLocalYmd(turn.createdAt),
+            })
+          }
           requests={props.requests}
           respond={props.respond}
           permissions={props.permissions}
@@ -501,6 +722,14 @@ export function ProactiveAgentView(props: LoomiProps) {
         readsRecords={snapshot?.options.selection.captures}
         models={view?.models}
         unavailable={!!snapshot?.options.unavailable}
+      />
+      <LoomiExportDialog
+        scope={exportTarget?.scope ?? null}
+        compileDateFallback={exportTarget?.compileDateFallback}
+        onSwitchScope={(next) =>
+          setExportTarget((prev) => (prev ? { ...prev, scope: next } : { scope: next }))
+        }
+        onClose={() => setExportTarget(null)}
       />
     </div>
   );

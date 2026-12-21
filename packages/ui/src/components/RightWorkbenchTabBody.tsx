@@ -283,6 +283,7 @@ export function RightWorkbenchTabBody({
             <ArtifactPreviewTab
               key={tab.id}
               lang={tab.lang}
+              location={tab.location}
               code={tab.code}
               title={tab.title}
               active={isTabActive}

@@ -1,0 +1,348 @@
+import { Children, createContext, useContext, useMemo, useState, type ReactNode } from "react";
+import { JSONUIProvider, Renderer, type ComponentRenderProps } from "@json-render/react";
+import { diffLines } from "diff";
+import {
+  createWidgetResolver,
+  shareableSurfaceState,
+  type SurfacePlan,
+  type SurfaceState,
+} from "@veloom/shared/surface/SurfaceProtocol.js";
+import { Button } from "../../primitives/Button.js";
+import { Input } from "../../primitives/Input.js";
+import { Switch } from "../../primitives/Switch.js";
+import { Tabs, TabsList, TabsTrigger, TabsContent } from "../../primitives/Tabs.js";
+import { SurfaceChart, SurfaceSuggestion } from "./SurfaceWidgets.js";
+import type { SurfaceBridge } from "./SurfaceSession.js";
+import styles from "./Surface.module.css";
+
+interface Runtime {
+  plan: SurfacePlan;
+  state: SurfaceState;
+  update: (patch?: SurfaceState) => void;
+  ask?: (prompt: string) => void;
+  bridge: SurfaceBridge;
+}
+const Context = createContext<(Runtime & { publishable: SurfaceState }) | null>(null);
+
+function NumberField({
+  label,
+  value,
+  placeholder,
+  change,
+}: {
+  label: string;
+  value: number;
+  placeholder?: string;
+  change: (n: number) => void;
+}) {
+  const [empty, setEmpty] = useState(false);
+  return (
+    <Input
+      aria-label={label}
+      type="number"
+      step="any"
+      size="sm"
+      value={empty ? "" : value}
+      autoComplete="off"
+      placeholder={placeholder}
+      onBlur={() => setEmpty(false)}
+      onChange={(event) => {
+        const next = event.target.valueAsNumber;
+        setEmpty(!Number.isFinite(next));
+        if (Number.isFinite(next)) change(next);
+      }}
+    />
+  );
+}
+
+function Node({ element, children }: ComponentRenderProps<{ id: string }>) {
+  const ctx = useContext(Context);
+  const raw = ctx?.plan.source.elements[element.props.id];
+  const resolve = useMemo(() => raw && createWidgetResolver(raw), [raw]);
+  if (!ctx || !raw || !resolve) return null;
+  const { state, update, ask, bridge } = ctx;
+  const widget = resolve(state, ctx.publishable);
+  if (!widget)
+    return (
+      <div className={styles.stack}>
+        <div className={styles.error} role="status">
+          {raw.type} 的参数无法显示
+        </div>
+        {children}
+      </div>
+    );
+  const field = "bind" in widget.props ? widget.props.bind.slice(1) : "";
+  const value = state[field];
+  const p = widget.props;
+  const tone = "tone" in p ? p.tone : undefined;
+  switch (widget.type) {
+    case "Card": {
+      const { title, subtitle, badge, collapsible } = widget.props;
+      const heading = (
+        <>
+          {title && <strong className={styles.title}>{title}</strong>}
+          {badge && <span className={styles.badge}>{badge}</span>}
+        </>
+      );
+      const body = (
+        <>
+          {subtitle && <span className={styles.hint}>{subtitle}</span>}
+          {children}
+        </>
+      );
+      return collapsible ? (
+        <details className={styles.card} open>
+          <summary>{heading}</summary>
+          {body}
+        </details>
+      ) : (
+        <div data-tone={tone} className={styles.card}>
+          {(title || badge) && <div className={styles.row}>{heading}</div>}
+          {body}
+        </div>
+      );
+    }
+    case "Grid":
+      return (
+        <div className={styles.grid} data-cols={widget.props.cols} data-gap={widget.props.gap}>
+          {children}
+        </div>
+      );
+    case "Stack":
+      return (
+        <div
+          className={styles.stack}
+          data-direction={widget.props.direction}
+          data-wrap={widget.props.wrap}
+          data-align={widget.props.align}
+          data-gap={widget.props.gap}
+        >
+          {children}
+        </div>
+      );
+    case "Text":
+      return (
+        <span data-tone={tone} data-variant={widget.props.variant} className={styles.body}>
+          {String(widget.props.content)}
+        </span>
+      );
+    case "MetricRow":
+      return (
+        <div className={styles.metrics}>
+          {widget.props.items.map((m, i) => (
+            <div className={styles.metric} key={i}>
+              <span>{m.label}</span>
+              <strong data-tone={m.tone}>{String(m.value)}</strong>
+              {m.delta !== undefined && <small data-tone={m.tone}>{String(m.delta)}</small>}
+            </div>
+          ))}
+        </div>
+      );
+    case "Badge":
+      return (
+        <span data-tone={tone} className={styles.badge}>
+          {widget.props.label}
+        </span>
+      );
+    case "Callout":
+      return (
+        <div data-tone={tone} className={styles.callout}>
+          {widget.props.title && <strong>{widget.props.title}</strong>}
+          <div>{widget.props.body}</div>
+        </div>
+      );
+    case "Steps": {
+      const { steps, activeBind } = widget.props;
+      return (
+        <ol className={styles.steps}>
+          {steps.map((s, i) => (
+            <li key={i} aria-current={activeBind && state[activeBind.slice(1)] === i ? "step" : undefined}>
+              <strong>{s.title}</strong> {s.status}
+              <div>{s.detail}</div>
+            </li>
+          ))}
+        </ol>
+      );
+    }
+    case "DiffView": {
+      const { before, after, mode } = widget.props;
+      return (
+        <div className={styles.diff} data-mode={mode}>
+          {mode === "split" ? (
+            <>
+              <del>{before}</del>
+              <ins>{after}</ins>
+            </>
+          ) : (
+            (diffLines(before, after, { maxEditLength: 500 })?.map((line, i) =>
+              line.added ? (
+                <ins key={i}>{line.value}</ins>
+              ) : line.removed ? (
+                <del key={i}>{line.value}</del>
+              ) : (
+                <span key={i}>{line.value}</span>
+              )
+            ) ?? (
+              <>
+                <del>{before}</del>
+                <ins>{after}</ins>
+              </>
+            ))
+          )}
+        </div>
+      );
+    }
+    case "Tabs": {
+      const tabs = widget.props.items;
+      const panels: ReactNode[] = Children.toArray(children);
+      return (
+        <Tabs value={String(value)} onValueChange={(v) => update({ [field]: v })} variant="compact">
+          <TabsList aria-label="切换面板">
+            {tabs.map((t) => (
+              <TabsTrigger key={t.id} value={t.id}>
+                {t.label}
+              </TabsTrigger>
+            ))}
+          </TabsList>
+          {tabs.map((t, i) => (
+            <TabsContent key={t.id} value={t.id}>
+              {panels[i]}
+            </TabsContent>
+          ))}
+        </Tabs>
+      );
+    }
+    case "Slider": {
+      const { label, min, max, step, unit } = widget.props;
+      return (
+        <label className={styles.control}>
+          <span>
+            {label}
+            <b>
+              {String(value)}
+              {unit}
+            </b>
+          </span>
+          <input
+            aria-label={label}
+            type="range"
+            min={min}
+            max={max}
+            step={step}
+            value={Number(value)}
+            onChange={(e) => update({ [field]: e.target.valueAsNumber })}
+          />
+        </label>
+      );
+    }
+    case "Switch":
+      return (
+        <div className={styles.row}>
+          <Switch
+            size="sm"
+            aria-label={widget.props.label}
+            checked={value === true}
+            onCheckedChange={(checked) => update({ [field]: checked })}
+          />
+          <span>{widget.props.label}</span>
+          <small>{widget.props.description}</small>
+        </div>
+      );
+    case "Select":
+      return (
+        <label className={styles.control}>
+          {widget.props.label}
+          <select value={String(value)} onChange={(e) => update({ [field]: e.target.value })}>
+            {widget.props.options.map((o) => (
+              <option key={o.value} value={o.value}>
+                {o.label}
+              </option>
+            ))}
+          </select>
+        </label>
+      );
+    case "Input": {
+      const { type, label, placeholder } = widget.props;
+      return (
+        <div className={styles.control}>
+          {label}
+          {type === "number" ? (
+            <NumberField
+              label={label}
+              value={Number(value)}
+              placeholder={placeholder}
+              change={(n) => update({ [field]: n })}
+            />
+          ) : (
+            <Input
+              aria-label={label}
+              type="text"
+              size="sm"
+              placeholder={placeholder}
+              value={String(value)}
+              autoComplete="off"
+              maxLength={1000}
+              onChange={(e) => update({ [field]: e.target.value })}
+            />
+          )}
+          {type === "text" && <small>仅本次使用，不保存或随参数发送</small>}
+        </div>
+      );
+    }
+    case "Checklist": {
+      const checked = Array.isArray(value) ? value : [];
+      return (
+        <div className={styles.stack} data-gap="sm">
+          {widget.props.items.map((it) => (
+            <label className={styles.row} key={it.id}>
+              <input
+                type="checkbox"
+                checked={checked.includes(it.id)}
+                onChange={(e) =>
+                  update({
+                    [field]: e.target.checked ? [...checked, it.id] : checked.filter((x) => x !== it.id),
+                  })
+                }
+              />
+              {it.label}
+              <small>{it.meta}</small>
+            </label>
+          ))}
+        </div>
+      );
+    }
+    case "Button": {
+      const { label, variant, onClick } = widget.props;
+      if (onClick.type === "prefill" && !ask) return null;
+      return (
+        <Button
+          size="sm"
+          variant={variant === "soft" ? "secondary" : variant}
+          onClick={() => {
+            if (onClick.type === "reset") update();
+            if (onClick.type === "setState") update({ [onClick.bind.slice(1)]: onClick.value });
+            if (onClick.type === "prefill") ask?.(onClick.text);
+          }}
+        >
+          {label}
+          {onClick.type === "prefill" ? " · 填入草稿" : ""}
+        </Button>
+      );
+    }
+    case "VeloomChart":
+      return <SurfaceChart data={widget.props} ask={ask} />;
+    default:
+      return <SurfaceSuggestion node={widget} state={state} update={update} bridge={bridge} ask={ask} />;
+  }
+}
+
+const registry = { SurfaceNode: Node };
+export function SurfaceRegistry(props: Runtime) {
+  return (
+    <Context.Provider value={{ ...props, publishable: shareableSurfaceState(props.plan, props.state) }}>
+      <JSONUIProvider registry={registry}>
+        <Renderer registry={registry} spec={props.plan.tree} />
+      </JSONUIProvider>
+    </Context.Provider>
+  );
+}

@@ -9,7 +9,12 @@ import {
   openOfficeWriteApproval,
   queryDesktopLoom,
 } from "../packages/workspace-mcp/src/OfficeWriteApproval.js";
-import { exportFolder, writeMarkdown } from "../apps/desktop/src/CoreExportFiles.js";
+import {
+  exportFolder,
+  exportSubdir,
+  writeExportBinary,
+  writeMarkdown,
+} from "../apps/desktop/src/CoreExportFiles.js";
 import {
   exportOrigin,
   exportOrigins,
@@ -488,4 +493,76 @@ test("D desktop single writer reloads exclusions before scanning, with no change
   } finally {
     await loom.close();
   }
+});
+
+test("B4-02 writeExportBinary and exportSubdir register anti-reflow origins for Markdown, binary documents, and sibling chart PNGs without overwriting", async (t) => {
+  const project = { id: "bin-exp", name: "二进制导出验证", path: isolatedRoot(t) };
+  const binding = await projectBinding(project);
+  const db = new CoreDatabase(isolatedRoot(t));
+  t.after(() => db.close());
+  const index = new Set(exportOrigins(db));
+  const record = async (digest: string) => {
+    recordExportOrigin(db, digest);
+    retainExportOrigin(index, digest);
+  };
+
+  const rootDir = await exportFolder(project.path);
+  const sub = await exportSubdir(rootDir, "季度图表_assets");
+  const pngBytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00]);
+  const pngRes = await writeExportBinary(
+    sub.dir,
+    { title: "chart-1", ext: ".png", bytes: pngBytes, includePrefix: false },
+    () => true,
+    record
+  );
+  assert.equal(pngRes.status, "written");
+  const md1 = await writeExportBinary(
+    rootDir,
+    {
+      title: "季度简报",
+      ext: ".md",
+      bytes: Buffer.from(`# 季度简报\n\n![图表](./${sub.subdirName}/${pngRes.file})\n`, "utf8"),
+      includePrefix: true,
+    },
+    () => true,
+    record
+  );
+  assert.equal(md1.status, "written");
+  const md2 = await writeExportBinary(
+    rootDir,
+    {
+      title: "季度简报",
+      ext: ".md",
+      bytes: Buffer.from("# 季度简报（第二份）\n", "utf8"),
+      includePrefix: true,
+    },
+    () => true,
+    record
+  );
+  assert.equal(md2.status, "written");
+  assert.notEqual(md1.file, md2.file, "duplicate title must not overwrite existing export");
+  assert.match(md2.file, /（2）\.md$/);
+
+  const pngDigest = exportOrigin(await lstat(join(project.path, sub.subdirName, pngRes.file)));
+  const md1Digest = exportOrigin(await lstat(join(project.path, md1.file)));
+  const md2Digest = exportOrigin(await lstat(join(project.path, md2.file)));
+  assert.equal(exportOrigins(db).length, 3);
+  assert.ok(index.has(pngDigest) && index.has(md1Digest) && index.has(md2Digest));
+
+  // Even if renamed inside project, readProject must exclude all exported files and assets
+  await rename(join(project.path, md1.file), join(project.path, "改名后的简报.md"));
+  const items: string[] = [];
+  for await (const page of readProject(
+    binding,
+    project,
+    new Date(Date.now() + 1000).toISOString(),
+    signal,
+    [],
+    "",
+    false,
+    index
+  )) {
+    items.push(...page.items.map((item) => item.object));
+  }
+  assert.deepEqual(items, []);
 });

@@ -298,8 +298,19 @@ export interface PromptAttachment {
   brief?: { signal: string; scope: number; revision: number; position: number };
   /** An explicit document or one suggested paragraph. No text, paths or source data. */
   library?: { revision: number; anchor?: string; paragraphRevision?: number; digest?: string };
+  /** Explicit user-selected quote metadata for B3-02 follow-up without mixing into handwritten text. */
+  quote?: import("./SelectionQuote.js").SelectionQuotePayload;
   id: string;
-  kind: "image" | "file" | "loom_note" | "rule" | "conversation" | "plugin" | "pasted_text" | "schedule_run";
+  kind:
+    | "image"
+    | "file"
+    | "loom_note"
+    | "rule"
+    | "conversation"
+    | "plugin"
+    | "pasted_text"
+    | "schedule_run"
+    | "quote";
   name: string;
   path?: string;
   relativePath?: string;
@@ -532,6 +543,8 @@ export interface AppPreferences {
   loomCadence?: LoomAutoCadenceConfig;
   speech?: import("./SpeechTypes.js").SpeechPreferences;
   loomiAppearance?: import("./LoomiTypes.js").LoomiAppearanceConfig;
+  promptTemplates?: import("./PromptTemplates.js").PromptTemplateItem[];
+  promptTemplatesCustomized?: boolean;
   onboardingCompleted?: boolean;
 }
 
@@ -605,6 +618,13 @@ export interface GlobalSearchItem {
   sessionId?: string;
   snippet?: string;
   domainScope?: "work" | "personal";
+  turnId?: string;
+  cardId?: string;
+  workId?: string;
+  productId?: string;
+  productKind?: string;
+  productTitle?: string;
+  createdAt?: number;
 }
 
 export interface MessageRecord {

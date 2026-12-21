@@ -59,6 +59,11 @@ export function useVeloomClient(): VeloomApi {
   return getVeloomClient();
 }
 
+export function useOptionalVeloomClient(): VeloomApi | null {
+  const fromContext = useContext(VeloomClientContext);
+  return fromContext ?? tryGetVeloomClient();
+}
+
 export type VeloomClientOverrides = {
   [K in keyof VeloomApi]?: K extends "loom2"
     ? Partial<Omit<VeloomApi["loom2"], "core">> & { core?: Partial<VeloomApi["loom2"]["core"]> }
@@ -241,6 +246,26 @@ export function createMockVeloomClient(overrides: VeloomClientOverrides = {}): V
       lite: async () => ({ turns: [], cards: [], work: [], gaps: [] }),
       history: async () => [],
       deliveryList: async () => [],
+      saveQuote: async (input) => ({
+        ok: true,
+        target: input.target,
+        domain: input.domain,
+        id: `mock-quote-${input.requestId}`,
+        title: input.quote.text.slice(0, 32),
+      }),
+      previewBriefExport: async () => ({
+        ok: false,
+        error: "暂无可导出的内容",
+        reason: "empty",
+      }),
+      exportBrief: async (input) => ({
+        status: "canceled",
+        format: input.format,
+        isCompiledDaily: input.scope.mode === "compiled_daily",
+        writtenFiles: [],
+        failedItems: [],
+        unverifiedItems: [],
+      }),
     },
     overrides.loom2?.core
   );
@@ -304,6 +329,16 @@ export function createMockVeloomClient(overrides: VeloomClientOverrides = {}): V
         previewCron: async () => ({ valid: true, nextRunAt: null }),
       },
       overrides.schedules
+    ),
+    surface: makeNamespaceProxy<VeloomApi["surface"]>(
+      {
+        state: async (r) => ({
+          revision: r.save ? r.save.revision + 1 : 0,
+          changes: r.save?.changes ?? {},
+          canShare: true,
+        }),
+      },
+      overrides.surface
     ),
     sessions: makeNamespaceProxy<VeloomApi["sessions"]>(
       {

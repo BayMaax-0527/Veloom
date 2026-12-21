@@ -1,3 +1,5 @@
+import { chatScope, references, removeReferences, stageReference } from "./surface/SurfaceReferences.js";
+import { parseSurfaceSpec } from "@veloom/shared/surface/SurfaceProtocol.js";
 import { useState } from "react";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -483,7 +485,9 @@ describe("Veloom production UI components (Wave 5)", () => {
   it("useChatSessionMemory pauses queued follow-ups on cancelled/error turn_released and auto-dispatches on completed", async () => {
     let eventListener: ((ev: any) => void) | null = null;
     const sendSpy = vi.fn(async () => ({ ok: true }));
+    let canShare = true;
     const { restore } = installMockVeloomClient({
+      surface: { state: async () => ({ revision: 0, changes: {}, canShare }) },
       chat: {
         send: sendSpy,
         onEvent: (cb: (ev: any) => void) => {
@@ -530,6 +534,17 @@ describe("Veloom production UI components (Wave 5)", () => {
           <button type="button" onClick={mem.enqueueFollowUp}>
             入队
           </button>
+          <button type="button" onClick={() => setInput("继续")}>
+            追问
+          </button>
+          <button
+            type="button"
+            onClick={() =>
+              mem.editQueuedFollowUp(mem.activeQueuedItems.find((item) => item.text === "继续")!)
+            }
+          >
+            取回
+          </button>
           <span data-testid="queue-state">
             {mem.activeQueuedItems.map((i) => `${i.text}:${i.review ?? "ready"}`).join("|")}
           </span>
@@ -549,6 +564,40 @@ describe("Veloom production UI components (Wave 5)", () => {
         expect(screen.getByTestId("queue-state").textContent).toBe("排队追问一:draft");
       });
       expect(sendSpy).not.toHaveBeenCalled();
+      const scope = chatScope("s-queue");
+      const panel = parseSurfaceSpec(
+        '{"root":"n","state":{"n":1},"elements":{"n":{"type":"Slider","props":{"label":"份数","bind":"/n","min":1,"max":10}}}}'
+      );
+      const adjust = (n: number) =>
+        stageReference(
+          scope,
+          {
+            owner: { kind: "chat", sessionId: "s-queue", messageId: "reply", blockId: "text" },
+            slot: 0,
+            digest: "a".repeat(64),
+          },
+          panel,
+          { n }
+        );
+      adjust(4);
+      fireEvent.click(screen.getByText("追问"));
+      fireEvent.click(screen.getByText("入队"));
+      expect(references(scope)).toHaveLength(0);
+      adjust(8);
+      eventListener!({ type: "turn_released", sessionId: "s-queue", outcome: "completed" });
+      await waitFor(() =>
+        expect(sendSpy).toHaveBeenCalledWith("s-queue", expect.stringContaining('"n":4'), [])
+      );
+      expect(references(scope)[0]?.summary).toContain("8");
+      fireEvent.click(screen.getByText("追问"));
+      fireEvent.click(screen.getByText("入队"));
+      canShare = false;
+      eventListener!({ type: "turn_released", sessionId: "s-queue", outcome: "completed" });
+      await waitFor(() => expect(screen.getByTestId("queue-state").textContent).toContain("继续:draft"));
+      expect(sendSpy).toHaveBeenCalledOnce();
+      fireEvent.click(screen.getByText("取回"));
+      expect(references(scope)[0]?.summary).toContain("8");
+      removeReferences(scope, references(scope));
     } finally {
       restore();
     }

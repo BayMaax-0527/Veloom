@@ -35,11 +35,12 @@ test("bundled plugins keep mail and calendar while moving DingTalk and CLI conne
 
   const bundledRoot = resolve("plugins");
 
-  // 1. Fresh user profile only receives Mail + Calendar as bundled plugins (Context Loom is promoted into the core framework, never listed as a plugin)
+  // 1. Fresh user profile receives Mail, Calendar and the Surface skill as bundled plugins (Context Loom is promoted into the core framework, never listed as a plugin)
   const freshStore = new ConfigStore(freshDir, bundledRoot, createMockCodec());
   const freshPlugins = await freshStore.listPlugins();
   const freshIds = freshPlugins.map((p) => p.id).sort();
-  assert.deepEqual(freshIds, ["veloom.connector.calendar", "veloom.connector.mail"]);
+  assert.deepEqual(freshIds, ["veloom.connector.calendar", "veloom.connector.mail", "veloom.tool.surface"]);
+  assert.equal(freshPlugins.find((p) => p.id === "veloom.tool.surface")?.enabled, true);
   assert.equal((await freshStore.loomSwitches()).enabled, false);
   await freshStore.setLoomEnabled(true);
   assert.equal((await freshStore.loomSwitches()).enabled, true);

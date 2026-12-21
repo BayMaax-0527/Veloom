@@ -1,0 +1,48 @@
+@layer tokens, base, vendor, components, themes, overrides;
+
+@layer components {
+  .app,
+  .request {
+    display: grid;
+    gap: 12px;
+    grid-template-columns: minmax(0, 1fr);
+    margin-block: 12px;
+    padding: 12px;
+    border: 1px solid var(--vl-border);
+    border-radius: var(--vl-radius-md);
+    color: var(--vl-ink);
+    background: var(--vl-surface);
+    overflow-wrap: anywhere;
+    font-size: var(--vl-text-sm);
+  }
+  .app iframe {
+    border: none;
+    width: 100%;
+    min-height: 120px;
+    max-height: 640px;
+  }
+  .app small,
+  .row {
+    color: var(--vl-ink-2);
+    font-size: var(--vl-text-xs);
+  }
+  .row {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .row strong {
+    margin-inline-end: auto;
+    color: var(--vl-ink);
+  }
+  .app pre,
+  .request > div:first-of-type {
+    max-height: 280px;
+    overflow: auto;
+    white-space: pre-wrap;
+  }
+  .request {
+    background: var(--vl-subtle);
+  }
+}

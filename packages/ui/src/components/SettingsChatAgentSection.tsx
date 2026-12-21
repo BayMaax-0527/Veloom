@@ -11,6 +11,7 @@ import type {
 } from "../../../shared/src/Types.js";
 import { thoughtLevelsForModel } from "../../../shared/src/CoreTypes.js";
 import { useDebouncedAutoSave } from "./AutoSaveRegistry.js";
+import { SettingsPromptTemplatesSection } from "./SettingsPromptTemplatesSection.js";
 import type { ProvidersSubTab } from "./SettingsProvidersSection.js";
 import { SettingsSpeechSection } from "./SettingsSpeechSection.js";
 
@@ -32,6 +33,7 @@ const INSTRUCTION_PRESETS: ReadonlyArray<{ label: string; text: string }> = [
 interface SettingsChatAgentSectionProps {
   preferences: AppPreferences;
   providers: ProviderInfo[];
+  projectPath?: string | null;
   onUpdatePreferences: (patch: AppPreferencesPatch) => Promise<AppPreferences | void>;
   onOpenProviders?: (tab?: ProvidersSubTab) => void;
   onNotice?: (message: string | null) => void;
@@ -40,6 +42,7 @@ interface SettingsChatAgentSectionProps {
 export function SettingsChatAgentSection({
   preferences,
   providers,
+  projectPath = null,
   onUpdatePreferences,
   onOpenProviders,
   onNotice,
@@ -363,6 +366,14 @@ export function SettingsChatAgentSection({
           </details>
         </div>
       </section>
+
+      <SettingsPromptTemplatesSection
+        preferences={preferences}
+        onUpdatePreferences={onUpdatePreferences}
+        projectPath={projectPath}
+        engineCommands={defaultProviderCfg?.commands}
+        onNotice={onNotice}
+      />
 
       <SettingsSpeechSection
         embedded

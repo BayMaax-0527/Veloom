@@ -63,7 +63,7 @@ export function buildHostWindowCsp(options?: { devUrl?: string | null }): string
     "media-src 'self' data: blob: veloom-media:",
     "font-src 'self' data:",
     "worker-src 'self' blob:",
-    "frame-src 'self' blob: data:",
+    "frame-src 'self' blob: data: veloom-app://sandbox",
     `connect-src ${connectSrc}`,
     "object-src 'none'",
     "base-uri 'self'",

@@ -455,6 +455,7 @@ export function useAppState() {
     setSelectedTodoActionId: loom.setSelectedTodoActionId,
     focusTodoAction: agent.focusWork,
     focusLoomSelection: agent.focus,
+    focusLoomTurn: agent.jumpToTurn,
     setTodoFilter: loom.setTodoFilter,
     rightTabsByProject: rightPane.rightTabsByProject,
     spacesByProject: nav.spacesByProject,

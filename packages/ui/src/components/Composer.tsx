@@ -30,26 +30,22 @@ import {
   type ComposerInputAreaProps,
 } from "./ComposerInputFooter.js";
 import { useFloatingToast } from "./FloatingToast.js";
+import type { PromptTemplateItem } from "@veloom/shared/PromptTemplates.js";
 import {
   MAX_IMAGE_BYTES,
-  attachmentDedupKey,
   buildFileMentionCandidates,
   buildLoomMentionCandidates,
-  buildMentionOptions,
   buildProviderMentionCandidates,
-  buildSlashOptions,
   computeNextQuickBarExpanded,
-  detectAtTrigger,
   getVisionIncompatibleNotice,
   hasChatPayload,
-  detectSlashTrigger,
   mergePromptAttachments,
   readFileAsImageAttachment,
-  type MentionOption,
-  type SlashOption,
 } from "./ComposerHelpers.js";
 import { ComposerAutocompletePopover, ComposerContextBar } from "./ComposerMenus.js";
+import { SelectionQuoteBar } from "./SelectionQuoteBar.js";
 import { SpeechInlineOverlays } from "./SpeechVoiceBar.js";
+import { useComposerAutocomplete } from "./UseComposerAutocomplete.js";
 import { useSpeechRecorder } from "./UseSpeechRecorder.js";
 
 interface ComposerProps {
@@ -83,6 +79,7 @@ interface ComposerProps {
   onToggleLoomReference?: () => void;
   availableCommands: AvailableCommandItem[];
   skills: SkillInfo[];
+  promptTemplates?: readonly PromptTemplateItem[];
   sessions?: SessionRecord[];
   activeSessionId?: string | null;
   providers: ProviderInfo[];
@@ -138,6 +135,7 @@ export function Composer({
   onToggleLoomReference,
   availableCommands,
   skills,
+  promptTemplates = [],
   sessions = [],
   activeSessionId = null,
   providers,
@@ -227,11 +225,8 @@ export function Composer({
     const minH = nextExpanded ? 36 : 28;
     el.style.height = `${Math.min(180, Math.max(minH, scrollH))}px`;
   }, [value, isQuickBar, quickBarExpanded]);
-  const [caretPos, setCaretPos] = useState(0);
   const [projectFiles, setProjectFiles] = useState<FileEntry[]>([]);
   const [mentionContext, setMentionContext] = useState<ProviderMentionContext | null>(null);
-  const [highlightIdx, setHighlightIdx] = useState(0);
-  const [popoverDismissed, setPopoverDismissed] = useState(false);
   const [dragActive, setDragActive] = useState(false);
   const attachmentsRef = useRef(attachments);
   attachmentsRef.current = attachments;
@@ -250,15 +245,6 @@ export function Composer({
   });
   const isSpeechCapsuleActive = speech.phase === "recording" || speech.phase === "finalizing";
 
-  const atTrigger = useMemo(
-    () => (popoverDismissed ? null : detectAtTrigger(value, caretPos)),
-    [value, caretPos, popoverDismissed]
-  );
-  const slashTrigger = useMemo(
-    () => (popoverDismissed || atTrigger ? null : detectSlashTrigger(value, caretPos)),
-    [value, caretPos, popoverDismissed, atTrigger]
-  );
-
   // Refresh project file index whenever project changes, @ opens, or ReferencePicker opens
   useEffect(() => {
     if (!projectRoot) {
@@ -273,17 +259,6 @@ export function Composer({
       cancelled = true;
     };
   }, [projectRoot]);
-
-  useEffect(() => {
-    if ((!atTrigger && !refMenuOpen) || !projectRoot) return;
-    let current = true;
-    void window.veloom.files.listProjectFiles(projectRoot).then((list) => {
-      if (current) setProjectFiles(list);
-    });
-    return () => {
-      current = false;
-    };
-  }, [Boolean(atTrigger), refMenuOpen, projectRoot]);
 
   useEffect(() => {
     if (typeof window.veloom?.providers?.listMentionContext !== "function") return;
@@ -326,40 +301,56 @@ export function Composer({
     [scopedMentionContext, sessions, activeSessionId]
   );
 
-  const mentionOptions = useMemo<MentionOption[]>(
-    () =>
-      atTrigger
-        ? buildMentionOptions(atTrigger.query, {
-            loom: allLoomCandidates,
-            rules: allRuleCandidates,
-            plugins: allPluginCandidates,
-            conversations: allConversationCandidates,
-            files: allFileCandidates,
-          })
-        : [],
-    [
-      atTrigger,
-      allLoomCandidates,
-      allRuleCandidates,
-      allPluginCandidates,
-      allConversationCandidates,
-      allFileCandidates,
-    ]
+  const mentionCandidates = useMemo(
+    () => ({
+      loom: allLoomCandidates,
+      rules: allRuleCandidates,
+      plugins: allPluginCandidates,
+      conversations: allConversationCandidates,
+      files: allFileCandidates,
+    }),
+    [allLoomCandidates, allRuleCandidates, allPluginCandidates, allConversationCandidates, allFileCandidates]
   );
 
-  const slashOptions = useMemo<SlashOption[]>(
-    () =>
-      slashTrigger
-        ? buildSlashOptions(slashTrigger.query, availableCommands, skills, providerPluginSkillNames)
-        : [],
-    [slashTrigger, availableCommands, skills, providerPluginSkillNames]
-  );
+  const hasPayload = hasChatPayload(value, attachments, contextSources);
+  const canSend = !sending && !speech.active && hasPayload;
+  const canQueue = Boolean(onQueueSend) && isStreaming && !speech.active && hasPayload;
 
-  const activePopoverMode: "at" | "slash" | null = atTrigger ? "at" : slashTrigger ? "slash" : null;
+  const autocomplete = useComposerAutocomplete({
+    value,
+    onChange,
+    draftScopeKey,
+    textareaRef,
+    attachments,
+    onChangeAttachments,
+    projectName,
+    mentionCandidates,
+    providerPluginSkillNames,
+    availableCommands,
+    skills,
+    promptTemplates,
+    enterKeyMode,
+    isStreaming,
+    canSend,
+    canQueue,
+    isSpeechRecording: speech.phase === "recording",
+    onCancelSpeech: () => {
+      void speech.cancel();
+    },
+    onSend,
+    onQueueSend,
+  });
 
   useEffect(() => {
-    setHighlightIdx(0);
-  }, [activePopoverMode, atTrigger?.query, slashTrigger?.query]);
+    if ((!autocomplete.atTrigger && !refMenuOpen) || !projectRoot) return;
+    let current = true;
+    void window.veloom.files.listProjectFiles(projectRoot).then((list) => {
+      if (current) setProjectFiles(list);
+    });
+    return () => {
+      current = false;
+    };
+  }, [Boolean(autocomplete.atTrigger), refMenuOpen, projectRoot]);
 
   const showToast = useCallback(
     (text: string) => {
@@ -470,128 +461,6 @@ export function Composer({
     });
   }, [acceptDocumentDrop, canAcceptDrop, intakeFiles]);
 
-  function handleSelectMention(opt: MentionOption) {
-    if (!atTrigger) return;
-    const before = value.slice(0, atTrigger.start);
-    const after = value.slice(caretPos);
-    const nextText = `${before}${after}`;
-    onChange(nextText);
-
-    const nextAttachment: PromptAttachment = {
-      id: opt.id,
-      kind: opt.kind,
-      name: opt.name,
-      path: opt.path,
-      relativePath: opt.relativePath,
-      sessionId: opt.sessionId,
-      pluginId: opt.pluginId,
-      sourceLabel: opt.sourceLabel,
-      library: opt.library,
-      previewText: opt.previewText,
-      isDirectory: opt.isDirectory,
-    };
-    const nextKey = attachmentDedupKey(nextAttachment);
-    const exists = attachments.some((a) => attachmentDedupKey(a) === nextKey);
-    if (!exists) {
-      onChangeAttachments([...attachments, nextAttachment]);
-    }
-    setCaretPos(before.length);
-    requestAnimationFrame(() => {
-      textareaRef.current?.focus();
-      textareaRef.current?.setSelectionRange(before.length, before.length);
-    });
-  }
-
-  function handleSelectSlash(opt: SlashOption) {
-    const nextText = `/${opt.name} `;
-    onChange(nextText);
-    setCaretPos(nextText.length);
-    requestAnimationFrame(() => {
-      textareaRef.current?.focus();
-      textareaRef.current?.setSelectionRange(nextText.length, nextText.length);
-    });
-  }
-
-  function triggerShortcutPrefix(prefix: "@" | "/") {
-    setPopoverDismissed(false);
-    const el = textareaRef.current;
-    if (prefix === "/") {
-      const next = value.startsWith("/") ? value : `/${value}`;
-      onChange(next);
-      setCaretPos(1);
-      requestAnimationFrame(() => {
-        el?.focus();
-        el?.setSelectionRange(1, 1);
-      });
-      return;
-    }
-    const pos = el?.selectionStart ?? value.length;
-    const needsSpace = pos > 0 && !/\s/.test(value[pos - 1]);
-    const insert = needsSpace ? " @" : "@";
-    const next = `${value.slice(0, pos)}${insert}${value.slice(pos)}`;
-    const nextCaret = pos + insert.length;
-    onChange(next);
-    setCaretPos(nextCaret);
-    requestAnimationFrame(() => {
-      el?.focus();
-      el?.setSelectionRange(nextCaret, nextCaret);
-    });
-  }
-
-  function handleKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {
-    if (e.nativeEvent.isComposing) return;
-
-    if (e.key === "Escape" && speech.phase === "recording") {
-      e.preventDefault();
-      void speech.cancel();
-      return;
-    }
-
-    if (activePopoverMode) {
-      const listLen = activePopoverMode === "at" ? mentionOptions.length : slashOptions.length;
-      if (listLen > 0) {
-        if (e.key === "ArrowDown") {
-          e.preventDefault();
-          setHighlightIdx((i) => (i + 1) % listLen);
-          return;
-        }
-        if (e.key === "ArrowUp") {
-          e.preventDefault();
-          setHighlightIdx((i) => (i - 1 + listLen) % listLen);
-          return;
-        }
-        if (e.key === "Enter" || e.key === "Tab") {
-          e.preventDefault();
-          if (activePopoverMode === "at") {
-            const picked = mentionOptions[highlightIdx];
-            if (picked) handleSelectMention(picked);
-          } else {
-            const picked = slashOptions[highlightIdx];
-            if (picked) handleSelectSlash(picked);
-          }
-          return;
-        }
-      }
-      if (e.key === "Escape") {
-        e.preventDefault();
-        setPopoverDismissed(true);
-        return;
-      }
-    }
-
-    if (e.key === "Enter") {
-      const shouldSend = enterKeyMode === "cmd_enter" ? e.metaKey || e.ctrlKey : !e.shiftKey && !e.altKey;
-      if (shouldSend) {
-        e.preventDefault();
-        if (isStreaming) {
-          if (canQueue) onQueueSend?.();
-        } else if (canSend) {
-          onSend();
-        }
-      }
-    }
-  }
-
   function handlePaste(e: React.ClipboardEvent<HTMLTextAreaElement>) {
     const items = e.clipboardData?.items;
     const files: File[] = [];
@@ -644,10 +513,6 @@ export function Composer({
     }
   }
 
-  const hasPayload = hasChatPayload(value, attachments, contextSources);
-  const canSend = !sending && !speech.active && hasPayload;
-  const canQueue = Boolean(onQueueSend) && isStreaming && !speech.active && hasPayload;
-
   const sharedInputProps: ComposerInputAreaProps = {
     textareaRef,
     value,
@@ -662,17 +527,17 @@ export function Composer({
     setAddOpen,
     onBeforeOpenAdd: () => {
       setRefMenuOpen(false);
-      setPopoverDismissed(true);
+      autocomplete.setPopoverDismissed(true);
     },
     onPickLocalFiles: () => void handlePickLocalFiles(),
-    onTriggerShortcut: triggerShortcutPrefix,
+    onTriggerShortcut: autocomplete.triggerShortcutPrefix,
     onInputChange: (next, caret) => {
-      setPopoverDismissed(false);
+      autocomplete.setPopoverDismissed(false);
       onChange(next);
-      setCaretPos(caret);
+      autocomplete.setCaretPos(caret);
     },
-    onCaretChange: setCaretPos,
-    onKeyDown: handleKeyDown,
+    onCaretChange: autocomplete.setCaretPos,
+    onKeyDown: autocomplete.handleKeyDown,
     onPaste: handlePaste,
     providers,
     providerId,
@@ -737,20 +602,20 @@ export function Composer({
         }}
         onDrop={handleBoxDrop}
       >
-        {activePopoverMode && (
+        {autocomplete.activePopoverMode && (
           <ComposerAutocompletePopover
-            mode={activePopoverMode}
-            mentionOptions={mentionOptions}
-            slashOptions={slashOptions}
-            highlightIdx={highlightIdx}
-            onHighlightChange={setHighlightIdx}
-            onSelectMention={handleSelectMention}
-            onSelectSlash={handleSelectSlash}
+            mode={autocomplete.activePopoverMode}
+            mentionOptions={autocomplete.mentionOptions}
+            slashOptions={autocomplete.slashOptions}
+            highlightIdx={autocomplete.highlightIdx}
+            onHighlightChange={autocomplete.setHighlightIdx}
+            onSelectMention={autocomplete.handleSelectMention}
+            onSelectSlash={autocomplete.handleSelectSlash}
           />
         )}
 
         {quickSourcesSlot}
-        {!activePopoverMode && loomEnabled && loomReferenceEnabled && librarySuggestion}
+        {!autocomplete.activePopoverMode && loomEnabled && loomReferenceEnabled && librarySuggestion}
         {quickMode &&
           loomEnabled &&
           loomReferenceEnabled &&
@@ -763,9 +628,17 @@ export function Composer({
               )
           )}
 
+        <SelectionQuoteBar
+          items={attachments.flatMap((a) =>
+            a.kind === "quote" && a.quote ? [{ id: a.id, quote: a.quote }] : []
+          )}
+          disabled={sending}
+          onRemove={(id) => onChangeAttachments(attachments.filter((a) => a.id !== id))}
+        />
+
         <ComposerAttachmentRail
           allowCorrection={loomEnabled && loomReferenceEnabled}
-          attachments={attachments}
+          attachments={attachments.filter((a) => a.kind !== "quote")}
           onRemove={(id) => onChangeAttachments(attachments.filter((a) => matterSelectionKey(a) !== id))}
           onExpandPastedText={(att) => {
             onChangeAttachments(attachments.filter((a) => a.id !== att.id));

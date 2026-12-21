@@ -324,6 +324,7 @@ export function App() {
                 loadError={loom.loom2Error}
                 defaultDomain={prefs.preferences.agent?.defaultTodoDomain ?? "work"}
                 enterKeyMode={prefs.preferences.enterKeyMode}
+                promptTemplates={prefs.preferences.promptTemplates ?? []}
                 running={loom.loom2RunningCycle}
                 loomiAppearance={prefs.preferences.loomiAppearance}
                 onUpdateLoomiAppearance={(patch) =>

@@ -34,3 +34,6 @@ export * from "./IpcContract.js";
 export * from "./I18n.js";
 export * from "./PluginTokenGuides.js";
 export * from "./ComputerUseTypes.js";
+export * from "./SelectionQuote.js";
+export * from "./LoomBriefExportTypes.js";
+export * from "./PromptTemplates.js";

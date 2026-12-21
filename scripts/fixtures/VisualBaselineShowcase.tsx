@@ -1,3 +1,4 @@
+import SurfaceCard from "../../packages/ui/src/components/surface/SurfaceCard.js";
 import { StrictMode, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { Bell, CheckCircle2, Settings, Sparkles } from "lucide-react";
@@ -567,7 +568,32 @@ function ScenePrimitivesShowcase() {
   );
 }
 
+declare const VELOOM_SURFACE_EXAMPLES: string[];
+function SurfaceScene() {
+  return (
+    <main
+      style={{
+        display: "grid",
+        gridTemplateColumns: "minmax(0,1fr) 332px",
+        gap: 24,
+        padding: "12px 48px",
+        height: "100%",
+        overflow: "auto",
+        background: "var(--vl-side)",
+      }}
+    >
+      <div className="vl-markdown">
+        <SurfaceCard code={VELOOM_SURFACE_EXAMPLES[0]!} bridge={{ prefill: noop }} expand={noop} />
+      </div>
+      <aside className="vl-markdown">
+        <SurfaceCard code={VELOOM_SURFACE_EXAMPLES[1]!} bridge={{}} />
+        <SurfaceCard code={VELOOM_SURFACE_EXAMPLES[2]!} bridge={{}} />
+      </aside>
+    </main>
+  );
+}
 type SceneId =
+  | "surface"
   | "shell_chat"
   | "timeline_right"
   | "settings_general"
@@ -596,6 +622,7 @@ function SceneOnboarding() {
 
 const SCENE_REQUIRED_PROBES: Record<SceneId, string[]> = {
   shell_chat: [".vl-window-chrome", ".vl-welcome-card", ".composer-box"],
+  surface: ["[data-veloom-surface]", "[data-chart-type]", "aside [data-veloom-surface]"],
   timeline_right: [".md-code-block", ".dp-subbar", ".vl-floating-toast"],
   settings_general: [".vl-settings-panel", ".vl-settings-active-title"],
   settings_usage: [".vl-settings-panel"],
@@ -625,6 +652,8 @@ window.renderVisualScene = async (scene, theme, fontScale = 1) => {
   const node =
     scene === "shell_chat" ? (
       <SceneShellAndChat />
+    ) : scene === "surface" ? (
+      <SurfaceScene />
     ) : scene === "timeline_right" ? (
       <SceneTimelineAndRightPane />
     ) : scene === "settings_general" ? (
@@ -653,6 +682,9 @@ window.renderVisualScene = async (scene, theme, fontScale = 1) => {
   }
 
   const probes = [
+    "[data-veloom-surface]",
+    "[data-chart-type]",
+    "aside [data-veloom-surface]",
     ".vl-window-chrome",
     ".vl-sidebar-nav-item",
     ".vl-welcome-card",

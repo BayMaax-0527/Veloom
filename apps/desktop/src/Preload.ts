@@ -257,6 +257,11 @@ const api: VeloomApi = {
     listRuns: (taskId: string) => ipcRenderer.invoke("veloom:schedules:listRuns", taskId),
     listProjectRuns: (projectId: string) => ipcRenderer.invoke("veloom:schedules:listProjectRuns", projectId),
   },
+  surface: {
+    promote: (input) => invokeContract("veloom:surface:promote", input),
+    app: (html) => invokeContract("veloom:surface:app", html),
+    state: (request) => invokeContract("veloom:surface:state", request),
+  },
   sessions: {
     list: (projectId: string, query?: string) => ipcRenderer.invoke("veloom:sessions:list", projectId, query),
     create: (projectId: string, providerId: ProviderId, title?: string, mode?: "fresh") =>
@@ -437,6 +442,9 @@ const api: VeloomApi = {
       editPreview: (input) => ipcRenderer.invoke("veloom:core:editPreview", input),
       checkPreview: (id, revision, proposal) =>
         ipcRenderer.invoke("veloom:core:checkPreview", id, revision, proposal),
+      saveQuote: (input) => ipcRenderer.invoke("veloom:core:saveQuote", input),
+      previewBriefExport: (input) => ipcRenderer.invoke("veloom:core:previewBriefExport", input),
+      exportBrief: (input) => ipcRenderer.invoke("veloom:core:exportBrief", input),
     },
     createManualTodo: (input) => ipcRenderer.invoke("veloom:core:manual", { ...input, op: "create" }),
     updateManualTodo: (input) => ipcRenderer.invoke("veloom:core:manual", { ...input, op: "update" }),
@@ -628,6 +636,7 @@ contextBridge.exposeInMainWorld(
   popup
     ? {
         loomiPopup: api.loomiPopup,
+        surface: { app: api.surface.app, state: api.surface.state },
         quickInbox: { pickFiles, submit, getDroppedFilePaths },
         speech: api.speech,
         files: { openExternalUrl: api.files.openExternalUrl },

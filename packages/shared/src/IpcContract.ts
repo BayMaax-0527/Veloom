@@ -32,6 +32,9 @@ type FnContract<TFn extends (...args: never[]) => unknown> = {
  * bridges to these channel entries so signature drift fails `typecheck` immediately.
  */
 export interface VeloomInvokeContractMap {
+  "veloom:surface:app": FnContract<VeloomApi["surface"]["app"]>;
+  "veloom:surface:promote": FnContract<VeloomApi["surface"]["promote"]>;
+  "veloom:surface:state": FnContract<VeloomApi["surface"]["state"]>;
   // Providers
   "veloom:providers:list": FnContract<VeloomApi["providers"]["list"]>;
   "veloom:providers:getConfig": FnContract<VeloomApi["providers"]["getConfig"]>;
@@ -123,6 +126,9 @@ export interface VeloomInvokeContractMap {
   "veloom:core:decide": FnContract<VeloomApi["loom2"]["core"]["decide"]>;
   "veloom:core:editPreview": FnContract<VeloomApi["loom2"]["core"]["editPreview"]>;
   "veloom:core:checkPreview": FnContract<VeloomApi["loom2"]["core"]["checkPreview"]>;
+  "veloom:core:saveQuote": FnContract<VeloomApi["loom2"]["core"]["saveQuote"]>;
+  "veloom:core:previewBriefExport": FnContract<VeloomApi["loom2"]["core"]["previewBriefExport"]>;
+  "veloom:core:exportBrief": FnContract<VeloomApi["loom2"]["core"]["exportBrief"]>;
 }
 
 export type VeloomTypedInvokeChannel = keyof VeloomInvokeContractMap;

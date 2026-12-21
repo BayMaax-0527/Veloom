@@ -1,3 +1,6 @@
+import type { SurfaceBridge } from "./surface/SurfaceSession.js";
+import type { PreviewArtifact } from "./RightWorkbenchTypes.js";
+import { computeQuoteVersionDigest } from "@veloom/shared/SelectionQuote.js";
 import { useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
@@ -30,6 +33,8 @@ import {
 } from "./MessageTimelineItems.js";
 
 interface MessageTimelineProps {
+  surface?: SurfaceBridge & { sessionId?: string; messageId?: string };
+  quotable?: { sessionId: string; messageId: string; title?: string };
   blocks: TimelineBlock[];
   providerLabel: string;
   isStreaming?: boolean;
@@ -42,7 +47,7 @@ interface MessageTimelineProps {
   onOpenLocalFile?: (filePath: string, line?: number) => void;
   onOpenWebUrl?: (url: string) => void;
   onOpenInSpace?: (filePath: string) => void;
-  onPreviewArtifact?: (lang: "html" | "svg" | "veloom-chart", code: string, title?: string) => void;
+  onPreviewArtifact?: PreviewArtifact;
   onPreviewImage?: (img: { src: string; alt: string }) => void;
   onRegenerate?: () => void;
   onForkFromMessage?: () => void;
@@ -90,6 +95,8 @@ function summarizeProcessStep(block: TimelineBlock, preferLatestLine: boolean): 
 }
 
 export function MessageTimeline({
+  surface,
+  quotable,
   blocks,
   providerLabel,
   isStreaming = false,
@@ -160,6 +167,12 @@ export function MessageTimeline({
         .join("\n\n")
         .trim(),
     [blocks]
+  );
+
+  const quoteVersion = useMemo(
+    () =>
+      quotable && !isStreaming && plainReplyText ? computeQuoteVersionDigest(plainReplyText) : undefined,
+    [quotable, isStreaming, plainReplyText]
   );
 
   // Fold thinking, tool calls, and any interleaved intermediate output up through the last
@@ -274,6 +287,23 @@ export function MessageTimeline({
       >
         <MarkdownView
           content={block.text}
+          surface={
+            !inProcessGroup && surface
+              ? {
+                  ...surface,
+                  allowApp: true,
+                  owner:
+                    surface.sessionId && surface.messageId
+                      ? {
+                          kind: "chat",
+                          sessionId: surface.sessionId,
+                          messageId: surface.messageId,
+                          blockId: block.id,
+                        }
+                      : undefined,
+                }
+              : undefined
+          }
           isStreaming={Boolean(isStreaming && isLast && !inProcessGroup)}
           projectRoot={projectRoot ?? undefined}
           trailingCursor={Boolean(isStreaming && isLast && !inProcessGroup)}
@@ -350,22 +380,31 @@ export function MessageTimeline({
             </div>
           )}
 
-          {trailingBlocks.map((block, index) => {
-            const isLast = index === trailingBlocks.length - 1;
-            const prev = index > 0 ? trailingBlocks[index - 1] : null;
-            const needsResponseGap =
-              (block.type === "text" && prev && prev.type !== "text") ||
-              (block.type !== "text" && prev && prev.type === "text");
-            return (
-              <div
-                key={block.id}
-                className={`tl-flow-item${needsResponseGap ? " has-response-gap" : ""}`}
-                data-block-type={block.type}
-              >
-                {renderSingleBlock(block, isLast)}
-              </div>
-            );
-          })}
+          <div
+            data-quotable-source={quotable && !isStreaming && quoteVersion ? "chat_message" : undefined}
+            data-quotable-streaming={isStreaming ? "true" : undefined}
+            data-quote-id={quotable?.messageId}
+            data-quote-session={quotable?.sessionId}
+            data-quote-title={quotable?.title ?? providerLabel}
+            data-quote-version={quoteVersion}
+          >
+            {trailingBlocks.map((block, index) => {
+              const isLast = index === trailingBlocks.length - 1;
+              const prev = index > 0 ? trailingBlocks[index - 1] : null;
+              const needsResponseGap =
+                (block.type === "text" && prev && prev.type !== "text") ||
+                (block.type !== "text" && prev && prev.type === "text");
+              return (
+                <div
+                  key={block.id}
+                  className={`tl-flow-item${needsResponseGap ? " has-response-gap" : ""}`}
+                  data-block-type={block.type}
+                >
+                  {renderSingleBlock(block, isLast)}
+                </div>
+              );
+            })}
+          </div>
         </div>
       )}
 

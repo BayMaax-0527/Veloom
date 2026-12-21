@@ -407,10 +407,15 @@ export function ComposerAutocompletePopover({
     const skillItems = slashOptions
       .map((opt, idx) => ({ opt, idx }))
       .filter(({ opt }) => opt.category === "skill");
+    const templateItems = slashOptions
+      .map((opt, idx) => ({ opt, idx }))
+      .filter(({ opt }) => opt.category === "template");
     const sections: Array<{ key: string; label: string; entries: Array<{ opt: SlashOption; idx: number }> }> =
       [];
     if (commands.length > 0) sections.push({ key: "command", label: "引擎内置命令", entries: commands });
     if (skillItems.length > 0) sections.push({ key: "skill", label: "技能", entries: skillItems });
+    if (templateItems.length > 0)
+      sections.push({ key: "template", label: "常用提示词模板", entries: templateItems });
     return sections;
   }, [mode, slashOptions]);
 
@@ -469,7 +474,7 @@ export function ComposerAutocompletePopover({
               {slashSections.length > 1 && <div className="composer-popover-group">{section.label}</div>}
               {section.entries.map(({ opt, idx }) => (
                 <button
-                  key={`${opt.category}:${opt.name}`}
+                  key={`${opt.category}:${opt.template?.id ?? opt.name}`}
                   type="button"
                   role="option"
                   aria-selected={idx === highlightIdx}
@@ -481,7 +486,13 @@ export function ComposerAutocompletePopover({
                   }}
                 >
                   <span className="composer-popover-icon">
-                    {opt.category === "command" ? <Terminal size={14} /> : <Sparkles size={14} />}
+                    {opt.category === "command" ? (
+                      <Terminal size={14} />
+                    ) : opt.category === "template" ? (
+                      <FileText size={14} />
+                    ) : (
+                      <Sparkles size={14} />
+                    )}
                   </span>
                   <span className="composer-popover-title">{opt.displayName}</span>
                   {opt.hint && <span className="composer-popover-hint">{opt.hint}</span>}
@@ -492,7 +503,7 @@ export function ComposerAutocompletePopover({
             </React.Fragment>
           ))
         ) : (
-          <div className="composer-popover-empty">当前引擎暂无匹配的技能或命令</div>
+          <div className="composer-popover-empty">当前引擎暂无匹配的技能、模板或命令</div>
         )}
       </div>
     </div>

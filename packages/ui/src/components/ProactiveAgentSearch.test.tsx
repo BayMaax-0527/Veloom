@@ -1,0 +1,292 @@
+import type { CoreState } from "@veloom/shared/LoomCoreTypes";
+import type { LiteRequest, LiteSearchResult, LiteTurn, LiteView } from "@veloom/shared/LoomLite";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { useProactiveAgent } from "../app/UseProactiveAgent.js";
+import { createMockVeloomClient, installMockVeloomClient } from "../services/VeloomClient.js";
+import { ProactiveAgentView } from "./ProactiveAgentView.js";
+
+function makeSnapshot(): CoreState {
+  return {
+    options: {
+      enabled: true,
+      revision: 1,
+      selection: {
+        name: "林岚",
+        role: "产品负责人",
+        rules: "",
+        projectIds: [],
+        chatIds: [],
+        captures: true,
+        paused: [],
+        mailIds: [],
+        calendarIds: [],
+        connectors: [],
+      },
+      sources: [],
+      projects: [],
+      mail: [],
+      calendars: [],
+      connectors: [],
+      provider: "openai",
+      model: "gpt-4.1",
+      unavailable: "",
+    },
+    coverage: [],
+    documents: [],
+    actions: [],
+  };
+}
+
+function Harness({ onRightPane }: { onRightPane?: () => void }) {
+  const agent = useProactiveAgent(true, 0);
+  return (
+    <ProactiveAgentView
+      agent={agent}
+      snapshot={makeSnapshot()}
+      defaultDomain="work"
+      enterKeyMode="enter"
+      running={false}
+      onToggleRightPane={onRightPane}
+      onSettings={() => {}}
+      onRun={async () => {}}
+      onRefresh={async () => {}}
+    />
+  );
+}
+
+describe("B4-01 ProactiveAgentView timeline search & historical positioning", () => {
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
+
+  it("opens in-timeline search on Cmd/Ctrl+F only when Loomi has focus, supports keyboard nav, layered Esc, history banner, and revoked-hit cleanup", async () => {
+    const latestTurns: LiteTurn[] = [
+      {
+        id: "turn-latest-1",
+        role: "assistant_proactive",
+        text: "最新简报内容",
+        createdAt: 1700500000000,
+        domain: "work",
+        unread: false,
+      },
+    ];
+    const historyTurns: LiteTurn[] = [
+      {
+        id: "turn-old-09",
+        role: "assistant_proactive",
+        text: "前一条未读历史",
+        createdAt: 1700000000000,
+        domain: "work",
+        unread: true,
+      },
+      {
+        id: "turn-old-10",
+        role: "assistant_proactive",
+        text: "采购预算 38 万顺延至二期",
+        createdAt: 1700000060000,
+        domain: "work",
+        unread: true,
+      },
+    ];
+    const readCalls: string[][] = [];
+    const lite = vi.fn(async (req: LiteRequest): Promise<LiteView> => {
+      if (req.op === "read") {
+        readCalls.push(req.turnIds);
+        return { turns: latestTurns, cards: [], work: [], gaps: [] };
+      }
+      if (req.op === "search") {
+        const search: LiteSearchResult = {
+          hits: [
+            {
+              id: "loom2:turn:turn-old-10",
+              kind: "turn",
+              targetId: "turn:turn-old-10",
+              turnId: "turn-old-10",
+              cardId: "card-10",
+              productId: "tbl-1",
+              domain: "work",
+              createdAt: 1700000060000,
+              title: "星海采购对比",
+              subtitle: "预算拆分表 · 工作",
+              snippet: "二期顺延 38万元",
+              hasDeliverables: true,
+            },
+            {
+              id: "loom2:turn:turn-revoked",
+              kind: "turn",
+              targetId: "turn:turn-revoked",
+              turnId: "turn-revoked",
+              domain: "work",
+              createdAt: 1700000050000,
+              title: "已撤权记录",
+              subtitle: "脉络动态 · 工作",
+              snippet: "撤权测试",
+              hasDeliverables: false,
+            },
+          ],
+          indexing: {
+            complete: true,
+            indexedTurns: 20,
+            totalTurns: 20,
+            indexedCards: 2,
+            totalCards: 2,
+            pendingDirty: 0,
+          },
+        };
+        return { turns: [], cards: [], work: [], gaps: [], search };
+      }
+      if (req.op === "view" && req.aroundTurnId) {
+        if (req.aroundTurnId === "turn-revoked") {
+          return {
+            turns: [],
+            cards: [],
+            work: [],
+            gaps: [],
+            window: {
+              mode: "around",
+              anchorTurnId: req.aroundTurnId,
+              anchorFound: false,
+              hasOlder: false,
+              hasNewer: false,
+              newerCount: 0,
+            },
+          };
+        }
+        return {
+          turns: historyTurns,
+          cards: [],
+          work: [],
+          gaps: [],
+          window: {
+            mode: "around",
+            anchorTurnId: req.aroundTurnId,
+            anchorFound: true,
+            hasOlder: true,
+            hasNewer: true,
+            newerCount: 4,
+          },
+        };
+      }
+      return { turns: latestTurns, cards: [], work: [], gaps: [] };
+    });
+
+    const mock = createMockVeloomClient();
+    mock.loom2.core.lite = lite;
+    installMockVeloomClient(mock);
+
+    const onRightPane = vi.fn();
+    render(
+      <div>
+        <div className="cm-editor">
+          <input aria-label="外部编辑器" />
+        </div>
+        <Harness onRightPane={onRightPane} />
+      </div>
+    );
+
+    await waitFor(() => expect(screen.getByText("最新简报内容")).toBeTruthy());
+
+    // Pressing Cmd+F while focus is outside Loomi (in an editor) must NOT hijack shortcut
+    const editorInput = screen.getByLabelText("外部编辑器");
+    editorInput.focus();
+    fireEvent.keyDown(editorInput, { key: "f", metaKey: true });
+    expect(screen.queryByTestId("loomi-timeline-search")).toBeNull();
+
+    // Focus the Loomi timeline and press Cmd+F -> opens in-timeline search
+    const timeline = screen.getByRole("log");
+    timeline.focus();
+    fireEvent.keyDown(timeline, { key: "f", metaKey: true });
+    const searchBox = await screen.findByTestId("loomi-timeline-search");
+    expect(searchBox).toBeTruthy();
+
+    // Wait for search results
+    await waitFor(() => expect(screen.getByText("星海采购对比")).toBeTruthy());
+
+    // ArrowDown to second (revoked) hit + Enter -> removes revoked hit and shows alert without losing view
+    const input = screen.getByRole("searchbox");
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() =>
+      expect(screen.getByText("该记录的来源权限已撤回或内容已清除，已从结果中移除。")).toBeTruthy()
+    );
+    expect(screen.queryByText("已撤权记录")).toBeNull();
+
+    // Jump to first hit -> loads historical window, highlights turn, opens right pane, and does NOT batch-mark unread
+    fireEvent.click(screen.getByText("星海采购对比"));
+    await waitFor(() => expect(screen.getByTestId("loomi-history-banner")).toBeTruthy());
+    expect(screen.getByText("有 4 条新消息 · 回到最新")).toBeTruthy();
+    expect(screen.getByText("返回原位置")).toBeTruthy();
+    expect(onRightPane).toHaveBeenCalledTimes(1);
+    const hitArticle = document.querySelector("[data-turn-id='turn-old-10']");
+    expect(hitArticle?.getAttribute("data-search-hit")).toBe("true");
+    expect(readCalls).toEqual([]);
+
+    // Layered Esc: first clears highlight, second closes search bar
+    fireEvent.keyDown(input, { key: "Escape" });
+    await waitFor(() => expect(hitArticle?.getAttribute("data-search-hit")).toBeNull());
+    expect(screen.getByTestId("loomi-timeline-search")).toBeTruthy();
+    fireEvent.keyDown(input, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByTestId("loomi-timeline-search")).toBeNull());
+
+    // Clicking "回到最新" restores latest timeline
+    fireEvent.click(screen.getByText("有 4 条新消息 · 回到最新"));
+    await waitFor(() => expect(screen.queryByTestId("loomi-history-banner")).toBeNull());
+    expect(screen.getByText("最新简报内容")).toBeTruthy();
+  });
+
+  it("shows indexing progress banner and never reports 'no results' while batched migration is incomplete", async () => {
+    const lite = vi.fn(async (req: LiteRequest): Promise<LiteView> => {
+      if (req.op === "search") {
+        return {
+          turns: [],
+          cards: [],
+          work: [],
+          gaps: [],
+          search: {
+            hits: [],
+            indexing: {
+              complete: false,
+              indexedTurns: 500,
+              totalTurns: 2000,
+              indexedCards: 40,
+              totalCards: 160,
+              pendingDirty: 12,
+            },
+          },
+        };
+      }
+      return {
+        turns: [
+          {
+            id: "t1",
+            role: "assistant_proactive",
+            text: "测试",
+            createdAt: 1700500000000,
+            domain: "work",
+            unread: false,
+          },
+        ],
+        cards: [],
+        work: [],
+        gaps: [],
+      };
+    });
+    const mock = createMockVeloomClient();
+    mock.loom2.core.lite = lite;
+    installMockVeloomClient(mock);
+
+    render(<Harness />);
+    await waitFor(() => expect(screen.getByText("测试")).toBeTruthy());
+
+    await act(async () => {
+      const timeline = screen.getByRole("log");
+      timeline.focus();
+      fireEvent.keyDown(timeline, { key: "f", ctrlKey: true });
+    });
+
+    await waitFor(() => expect(screen.getByText(/历史索引正在分批构建（已索引 540 \/ 2160）/)).toBeTruthy());
+    expect(screen.queryByText("未找到匹配的可见记录")).toBeNull();
+  });
+});

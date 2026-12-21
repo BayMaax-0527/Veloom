@@ -1,3 +1,4 @@
+import { hasInlineSurface, surfaceProgress } from "@veloom/shared/surface/SurfaceStream.js";
 import { openLoomiTask } from "@veloom/context-loom/lite/LoomCoordination";
 import { recheckAnswer } from "./LoomiRecheck.js";
 import { basename } from "node:path";
@@ -43,6 +44,7 @@ import {
   releaseEmptyWorkspace,
 } from "./LoomiFiles.js";
 import { buildPromptBlocks } from "./MainPromptBuilder.js";
+import { assertVerifiedQuoteAttachments } from "./SelectionQuoteHost.js";
 
 export function foregroundModels(access: Access): LiteView["models"] {
   return (access.options.engines ?? []).flatMap((e) =>
@@ -162,6 +164,10 @@ export async function executeLoomi(
     }
   };
   await verifyCardArtifacts(context.focus);
+  assertVerifiedQuoteAttachments(
+    { chatDb: rt.db, loomDb: store.db, externalModel: isCloudModel },
+    r.attachments
+  );
   if (r.attachments?.length) run.update("正在读取 " + r.attachments[0].name);
   const files = await prepareFiles(rt, project, r, popup, signal);
   const { documentScopes, sessionAuthorizedPaths } = files;
@@ -169,6 +175,10 @@ export async function executeLoomi(
   const settings = rt.liveSessionRevision;
   const verify = async () => {
     signal.throwIfAborted();
+    assertVerifiedQuoteAttachments(
+      { chatDb: rt.db, loomDb: store.db, externalModel: isCloudModel },
+      r.attachments
+    );
     const current = await latest();
     check(
       current.enabled &&
@@ -256,6 +266,7 @@ export async function executeLoomi(
       });
       try {
         if (toolset.mcpWarnings.length) notices.push("部分外部工具未连接");
+        const panel = surfaceProgress();
         const result = await executeDirect(rt, model, profile, {
           chatSessionKey: run.sessionId,
           systemPrompt: [...systemParts, instructions].join("\n\n"),
@@ -291,6 +302,8 @@ export async function executeLoomi(
           callbacks: {
             onTextDelta: (t) => {
               text += t;
+              const label = panel(t);
+              if (label) run.update(label);
             },
             onToolCall: () => {
               text = "";
@@ -406,7 +419,7 @@ export async function executeLoomi(
     }
     if (!raw.answer && !raw.setting) raw.answer = raw.facets || artifacts.length ? "成果已整理好。" : "";
     if (!raw.answer && !raw.setting) throw new Error("模型未返回可用结果");
-    if (raw.answer && raw.answer.length > 900) {
+    if (raw.answer && raw.answer.length > 900 && !hasInlineSurface(raw.answer)) {
       const result = (raw.facets ??= {});
       if (!result.artifacts?.some((p) => p.content === raw.answer))
         (result.artifacts ??= []).push({ kind: "document", title: "完整答复", content: raw.answer });

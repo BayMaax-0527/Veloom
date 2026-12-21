@@ -1,3 +1,4 @@
+import type { SurfaceReference } from "./surface/SurfaceReferences.js";
 import { Clock, CornerDownLeft, Pencil, X } from "lucide-react";
 import type { PromptAttachment } from "../../../shared/src/Types.js";
 
@@ -5,6 +6,7 @@ export interface QueuedFollowUpItem {
   id: string;
   text: string;
   suggested?: boolean;
+  panels?: readonly SurfaceReference[];
   review?: "reselect" | "draft";
   attachments: PromptAttachment[];
 }
@@ -42,6 +44,11 @@ export function ComposerFollowUpQueue({ items, onEdit, onRemove }: ComposerFollo
               >
                 {[notice, snippet].filter(Boolean).join(" · ")}
               </span>
+              {item.panels?.length ? (
+                <span className="vl-followup-queue-att" title={item.panels.map((p) => p.summary).join("\n")}>
+                  +{item.panels.length} 面板
+                </span>
+              ) : null}
               {item.attachments.length > 0 && (
                 <span className="vl-followup-queue-att">+{item.attachments.length} 附件</span>
               )}
