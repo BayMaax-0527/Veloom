@@ -136,7 +136,12 @@ export const catalog = {
   VeloomChart: z.union([
     chart,
     z.strictObject({ block: chart }),
-    z.strictObject({ title: label, chartType: z.literal("line"), seriesExpr: rows }),
+    z.strictObject({
+      title: label,
+      chartType: z.literal("line"),
+      seriesExpr: rows,
+      yLabel: label.optional(),
+    }),
   ]),
   LoomiDataTable: z.strictObject({
     title: label,

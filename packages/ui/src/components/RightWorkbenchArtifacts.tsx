@@ -1,6 +1,6 @@
 import { SurfaceEntry } from "./surface/SurfaceEntry.js";
 import type { SurfaceLocation } from "./surface/SurfaceSession.js";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useState } from "react";
 import { BarChart3, Eye } from "lucide-react";
 import { injectSrcDocCsp } from "../../../shared/src/HtmlPreviewCsp.js";
 import type { ArtifactPreviewLang } from "./RightWorkbenchTypes.js";
@@ -9,25 +9,34 @@ import { VeloomChartCard, VeloomChartErrorCard, tryPrepareVeloomChart } from "./
 import chartStyles from "./charts/VeloomChartCard.module.css";
 
 export function ArtifactPreviewTab({
+  tabId,
   lang,
   location,
   code,
   title,
   active,
+  allowChatTodo = false,
   onRegisterSendAction,
   onSendToChat,
 }: {
+  tabId?: string;
   lang: ArtifactPreviewLang;
   location?: SurfaceLocation;
   code: string;
   title: string;
   active: boolean;
+  allowChatTodo?: boolean;
   onRegisterSendAction?: (fn: (() => Promise<boolean> | boolean) | null) => void;
-  onSendToChat?: (prompt: string) => void;
+  onSendToChat?: (prompt: string) => void | boolean | Promise<void | boolean>;
 }) {
+  const fallbackGroupId = useId();
   const [mode, setMode] = useState<"preview" | "source">("preview");
   const isChart = lang === "veloom-chart";
   const surface = lang === "veloom-ui" || lang === "veloom-app";
+  const workbenchLocation = useMemo(
+    () => (location ? { owner: location.owner, slot: location.slot } : undefined),
+    [location]
+  );
   const badgeText = isChart ? "CHART" : lang.toUpperCase();
   const chartParsed = useMemo(() => (isChart ? tryPrepareVeloomChart(code) : null), [isChart, code]);
 
@@ -64,7 +73,7 @@ export function ArtifactPreviewTab({
         <div className="rp-subtoolbar-actions">
           <ViewFilterStrip
             ariaLabel="预览或源码"
-            groupKey={`artifact-mode:${title}`}
+            groupKey={`artifact-mode:${tabId ?? fallbackGroupId}`}
             items={[
               {
                 id: "preview",
@@ -93,7 +102,16 @@ export function ArtifactPreviewTab({
         ) : surface ? (
           <div className={chartStyles.canvasStage}>
             <div className={chartStyles.canvasInner}>
-              <SurfaceEntry kind={lang} code={code} bridge={{ location }} active={active} />
+              <SurfaceEntry
+                kind={lang}
+                code={code}
+                bridge={{
+                  location: workbenchLocation,
+                  allowChatTodo: allowChatTodo && workbenchLocation?.owner.kind === "chat",
+                  prefill: onSendToChat ? async (draft) => (await onSendToChat(draft)) !== false : undefined,
+                }}
+                active={active}
+              />
             </div>
           </div>
         ) : isChart && chartParsed ? (

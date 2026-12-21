@@ -74,13 +74,14 @@ function Panel({
           if (!(await allow())) return;
           const parameters = changed ? "，调整值 " + JSON.stringify(diff.fields) : "";
           if (!latest.current.prefill) return;
-          const accepted = latest.current.prefill(
+          const accepted = await latest.current.prefill(
             (plan.title === "交互面板" ? "参考这张交互面板" : "参考交互面板「" + plan.title + "」") +
               parameters +
               (diff.omitted ? "（部分参数未引用）" : "") +
               "。" +
               prompt
           );
+          if (!active.current) return;
           if (accepted !== false) stage({});
           setNotice(accepted === false ? "未填入，请核对当前草稿范围" : "已填入草稿，可编辑后发送");
         }

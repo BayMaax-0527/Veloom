@@ -52,11 +52,14 @@ export default function AppBlock({
     setStatus("");
   }, []);
   useEffect(() => {
-    if (!active) stop();
-    return () => {
+    if (active && url) syncTheme(frame.current?.contentWindow ?? null);
+  }, [active, url]);
+  useEffect(
+    () => () => {
       version.current++;
-    };
-  }, [active, stop]);
+    },
+    []
+  );
   useEffect(() => {
     if (!url) return;
     let resize = 0;
@@ -80,27 +83,32 @@ export default function AppBlock({
         return;
       }
       if (
+        !active ||
         Date.now() - lastRequest.current < 1000 ||
         (data.type === "expand" && !expand) ||
         (data.type === "ask" && !prefill)
       )
         return;
       lastRequest.current = Date.now();
-      setIntent((previous) => previous ?? data);
+      setIntent(data);
     };
     const observer = new MutationObserver(() => syncTheme(frame.current?.contentWindow ?? null));
-    observer.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+    observer.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["data-theme", "data-palette", "data-accent", "style"],
+    });
     window.addEventListener("message", receive);
     return () => {
       cancelAnimationFrame(resize);
       observer.disconnect();
       window.removeEventListener("message", receive);
     };
-  }, [url, expand, prefill]);
+  }, [url, active, expand, prefill]);
   const start = async () => {
     const current = ++version.current;
     lastRequest.current = 0;
     setBusy(true);
+    setIntent(undefined);
     setStatus("");
     try {
       const prepared = await getVeloomClient().surface.app(code);
@@ -199,13 +207,13 @@ export default function AppBlock({
             : "由模型生成，点击后在隔离页面中执行。请勿输入敏感信息。"}
         </small>
       )}
-      {url && active && (
+      {url && (
         <iframe
           ref={frame}
           title="应用预览"
           src={url}
           sandbox="allow-scripts"
-          hidden={source}
+          hidden={source || !active}
           height="240"
           referrerPolicy="no-referrer"
           onLoad={() => syncTheme(frame.current?.contentWindow ?? null)}

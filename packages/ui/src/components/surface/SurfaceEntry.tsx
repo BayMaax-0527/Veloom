@@ -21,11 +21,21 @@ export function SurfaceEntry({
   pending?: boolean;
   active?: boolean;
 }) {
+  const lineCount = pending && code ? code.split("\n").length : 0;
+  const progressText =
+    pending && code ? (lineCount > 1 ? `已接收 ${lineCount} 行` : `已接收 ${code.length} 字符`) : "";
+  const loadingLabel = pending
+    ? kind === "veloom-ui"
+      ? "正在生成交互面板…"
+      : "正在准备离线应用…"
+    : kind === "veloom-ui"
+      ? "正在加载交互面板…"
+      : "正在加载离线应用…";
   const loading = (
     <div className="md-code-block" role="status" aria-busy="true">
       <div className="md-code-head">
-        {kind === "veloom-ui" ? "正在生成交互面板…" : "正在准备离线应用…"}
-        {pending && code && <span>已接收 {code.split("\n").length} 行</span>}
+        {loadingLabel}
+        {progressText && <span>{progressText}</span>}
       </div>
     </div>
   );

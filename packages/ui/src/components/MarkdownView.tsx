@@ -460,7 +460,7 @@ function renderBlockNodes(nodes: Nodes[], keyPrefix: string, ctx: RenderContext)
                 key={key}
                 kind={lang}
                 code={c.value}
-                pending={!!ctx.isStreaming}
+                pending={Boolean(ctx.isStreaming && !complete)}
                 bridge={{ ...surface, location }}
                 expand={
                   ctx.onPreviewArtifact

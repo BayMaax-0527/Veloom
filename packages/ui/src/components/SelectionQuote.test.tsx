@@ -240,4 +240,62 @@ describe("B3-02 SelectionActionPopover & SelectionQuoteBar", () => {
     expect(savedTarget).toBe("todo");
     expect(savedDomain).toBe("personal");
   });
+
+  it("ignores selections inside Veloom Surface panels and omits surface text when spanning across them", async () => {
+    const onQuote = vi.fn();
+    function SurfaceIsolationHarness() {
+      const containerRef = useRef<HTMLDivElement>(null);
+      return (
+        <div>
+          <div ref={containerRef} data-testid="surface-timeline">
+            <div
+              data-quotable-source="chat_message"
+              data-quote-id="msg-surface"
+              data-quote-session="s1"
+              data-quote-title="AI 助手"
+              data-quote-version={computeQuoteVersionDigest("前言结论\n\n结尾说明")}
+            >
+              <p data-testid="before-surface">前言结论</p>
+              <section data-veloom-surface="ui">
+                <span data-testid="surface-secret">PRIVATE_VOLATILE_TEXT</span>
+              </section>
+              <div data-surface-preview="">
+                <span data-testid="surface-preview-text">流式预览组件</span>
+              </div>
+              <p data-testid="after-surface">结尾说明</p>
+            </div>
+          </div>
+          <SelectionActionPopover containerRef={containerRef} onQuoteFollowUp={onQuote} />
+        </div>
+      );
+    }
+
+    render(<SurfaceIsolationHarness />);
+    const timeline = screen.getByTestId("surface-timeline");
+
+    // 1. Selecting inside [data-veloom-surface] must NOT open SelectionActionPopover
+    const secretNode = screen.getByTestId("surface-secret").firstChild!;
+    selectNodes(secretNode, 0, secretNode, 10);
+    fireEvent.mouseUp(timeline);
+    expect(screen.queryByRole("toolbar", { name: "选区操作" })).toBeNull();
+
+    // 2. Selecting inside [data-surface-preview] must NOT open SelectionActionPopover
+    const previewNode = screen.getByTestId("surface-preview-text").firstChild!;
+    selectNodes(previewNode, 0, previewNode, 4);
+    fireEvent.mouseUp(timeline);
+    expect(screen.queryByRole("toolbar", { name: "选区操作" })).toBeNull();
+
+    // 3. Spanning across the surface panel excludes private surface content from the extracted quote
+    const beforeNode = screen.getByTestId("before-surface").firstChild!;
+    const afterNode = screen.getByTestId("after-surface").firstChild!;
+    selectNodes(beforeNode, 0, afterNode, 4);
+    fireEvent.mouseUp(timeline);
+    fireEvent.click(await screen.findByRole("button", { name: "引用追问" }));
+    expect(onQuote).toHaveBeenCalledOnce();
+    const extracted = onQuote.mock.calls[0]![0][0].text;
+    expect(extracted).toContain("前言结论");
+    expect(extracted).toContain("结尾说明");
+    expect(extracted).not.toContain("PRIVATE_VOLATILE_TEXT");
+    expect(extracted).not.toContain("流式预览组件");
+  });
 });

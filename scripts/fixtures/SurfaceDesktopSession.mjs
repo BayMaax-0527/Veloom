@@ -110,6 +110,11 @@ app.once("browser-window-created", (_, win) => {
         assert.equal(await read('document.querySelector("input[type=range]").value'), "200");
         await click('[aria-label="在右栏打开面板"]');
         await until('document.querySelectorAll("input[type=range]").length===6');
+        // Clicking open-in-workbench again must deduplicate the Surface tab and hide the dead left-edge Send-to-AI pill
+        const tabCountBefore = await read('document.querySelectorAll(".rp-tab").length');
+        await click('[aria-label="在右栏打开面板"]');
+        assert.equal(await read('document.querySelectorAll(".rp-tab").length'), tabCountBefore);
+        assert.equal(await read('!!document.querySelector(".rp-send-ai-btn")'), false);
         const values = () => read('Array.from(document.querySelectorAll("input[type=range]"),el=>el.value)');
         assert.deepEqual(await values(), ["200", "3.5", "15", "200", "3.5", "15"]);
         await set(3, 250);
@@ -117,7 +122,11 @@ app.once("browser-window-created", (_, win) => {
         console.log("synced", await values());
         await until(reference + '?.innerText.includes("250")');
         await shot("DesktopSide");
-        await button("引用到草稿");
+        // Verify right-workbench panel itself provides working "引用到草稿" action
+        await read(
+          'Array.from(document.querySelectorAll(".right-pane button")).find(b=>b.textContent.trim()==="引用到草稿")?.click()'
+        );
+        await wait(160);
         assert.equal(await read("!!" + reference), false);
         console.log("drafts", await read('Array.from(document.querySelectorAll("textarea"),t=>t.value)'));
         await until(

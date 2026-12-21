@@ -40,7 +40,7 @@ function isEditableOrIgnoredTarget(node: Node | null): boolean {
   if (!el) return false;
   return Boolean(
     el.closest(
-      "input, textarea, select, [contenteditable='true'], .cm-editor, .mdxeditor, [role='dialog'], [data-selection-popover='true'], [data-surface-root]"
+      "input, textarea, select, [contenteditable='true'], .cm-editor, .mdxeditor, [role='dialog'], [data-selection-popover='true'], [data-veloom-surface], [data-surface-preview]"
     )
   );
 }
@@ -59,7 +59,13 @@ function serializeFragmentStructured(root: Node): string {
     if (node.nodeType === Node.ELEMENT_NODE) {
       const el = node as Element;
       const tag = el.tagName.toUpperCase();
-      if (tag === "SCRIPT" || tag === "STYLE" || el.getAttribute("aria-hidden") === "true") {
+      if (
+        tag === "SCRIPT" ||
+        tag === "STYLE" ||
+        el.getAttribute("aria-hidden") === "true" ||
+        el.hasAttribute("data-veloom-surface") ||
+        el.hasAttribute("data-surface-preview")
+      ) {
         return;
       }
       if (tag === "BR") {

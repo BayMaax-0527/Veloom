@@ -42,7 +42,10 @@ export function RightWorkbenchSendToAiPill({
     (activeTab.kind === "loom2_action" && Boolean(onAskAiForSelection)) ||
     (activeTab.kind === "changes" && Boolean(onAskAiForSelection)) ||
     (activeTab.kind === "terminal" && Boolean(onAskAiForSelection)) ||
-    (activeTab.kind === "artifact" && Boolean(onAskAiForSelection)) ||
+    (activeTab.kind === "artifact" &&
+      activeTab.lang !== "veloom-ui" &&
+      activeTab.lang !== "veloom-app" &&
+      Boolean(onAskAiForSelection)) ||
     (activeTab.kind === "browser" &&
       Boolean(activeTab.currentUrl || activeTab.initialUrl) &&
       Boolean(onAskAiForSelection));

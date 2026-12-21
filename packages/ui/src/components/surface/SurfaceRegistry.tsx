@@ -1,8 +1,19 @@
-import { Children, createContext, useContext, useMemo, useState, type ReactNode } from "react";
+import {
+  Children,
+  createContext,
+  useContext,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { JSONUIProvider, Renderer, type ComponentRenderProps } from "@json-render/react";
 import { diffLines } from "diff";
 import {
   createWidgetResolver,
+  formatSurfaceUnit,
   shareableSurfaceState,
   type SurfacePlan,
   type SurfaceState,
@@ -25,37 +36,66 @@ interface Runtime {
 const Context = createContext<(Runtime & { publishable: SurfaceState }) | null>(null);
 
 function NumberField({
+  id,
   label,
   value,
   placeholder,
   change,
 }: {
+  id: string;
   label: string;
   value: number;
   placeholder?: string;
   change: (n: number) => void;
 }) {
-  const [empty, setEmpty] = useState(false);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const [draft, setDraft] = useState<{ base: number; text: string } | null>(null);
+  const display = draft && draft.base === value ? draft.text : String(value);
+  useEffect(() => {
+    setDraft((prev) => (prev && prev.base !== value ? null : prev));
+    const el = inputRef.current;
+    if (el && el.validity?.badInput && (!draft || draft.base !== value)) {
+      el.value = String(value);
+    }
+  }, [value, draft]);
   return (
     <Input
+      ref={inputRef}
+      id={id}
       aria-label={label}
       type="number"
       step="any"
       size="sm"
-      value={empty ? "" : value}
+      value={display}
       autoComplete="off"
       placeholder={placeholder}
-      onBlur={() => setEmpty(false)}
+      onBlur={() => {
+        if (inputRef.current?.validity?.badInput) {
+          inputRef.current.value = String(value);
+        }
+        setDraft(null);
+      }}
       onChange={(event) => {
-        const next = event.target.valueAsNumber;
-        setEmpty(!Number.isFinite(next));
-        if (Number.isFinite(next)) change(next);
+        const raw = event.target.value;
+        if (raw === "" && event.target.validity?.badInput) return;
+        if (raw.trim() === "") {
+          setDraft({ base: value, text: "" });
+          return;
+        }
+        const parsed = Number(raw);
+        if (Number.isFinite(parsed)) {
+          setDraft({ base: parsed, text: raw });
+          change(parsed);
+        } else {
+          setDraft({ base: value, text: raw });
+        }
       }}
     />
   );
 }
 
 function Node({ element, children }: ComponentRenderProps<{ id: string }>) {
+  const controlId = useId();
   const ctx = useContext(Context);
   const raw = ctx?.plan.source.elements[element.props.id];
   const resolve = useMemo(() => raw && createWidgetResolver(raw), [raw]);
@@ -91,9 +131,9 @@ function Node({ element, children }: ComponentRenderProps<{ id: string }>) {
         </>
       );
       return collapsible ? (
-        <details className={styles.card} open>
-          <summary>{heading}</summary>
-          {body}
+        <details data-tone={tone} className={styles.card} open>
+          <summary className={styles.summary}>{heading}</summary>
+          <div className={styles.cardBody}>{body}</div>
         </details>
       ) : (
         <div data-tone={tone} className={styles.card}>
@@ -218,10 +258,7 @@ function Node({ element, children }: ComponentRenderProps<{ id: string }>) {
         <label className={styles.control}>
           <span>
             {label}
-            <b>
-              {String(value)}
-              {unit}
-            </b>
+            <b>{formatSurfaceUnit(value, unit)}</b>
           </span>
           <input
             aria-label={label}
@@ -239,13 +276,16 @@ function Node({ element, children }: ComponentRenderProps<{ id: string }>) {
       return (
         <div className={styles.row}>
           <Switch
+            id={controlId}
             size="sm"
             aria-label={widget.props.label}
             checked={value === true}
             onCheckedChange={(checked) => update({ [field]: checked })}
           />
-          <span>{widget.props.label}</span>
-          <small>{widget.props.description}</small>
+          <label htmlFor={controlId} className={styles.switchLabel}>
+            {widget.props.label}
+          </label>
+          {widget.props.description && <small>{widget.props.description}</small>}
         </div>
       );
     case "Select":
@@ -265,9 +305,10 @@ function Node({ element, children }: ComponentRenderProps<{ id: string }>) {
       const { type, label, placeholder } = widget.props;
       return (
         <div className={styles.control}>
-          {label}
+          <label htmlFor={controlId}>{label}</label>
           {type === "number" ? (
             <NumberField
+              id={controlId}
               label={label}
               value={Number(value)}
               placeholder={placeholder}
@@ -275,6 +316,7 @@ function Node({ element, children }: ComponentRenderProps<{ id: string }>) {
             />
           ) : (
             <Input
+              id={controlId}
               aria-label={label}
               type="text"
               size="sm"

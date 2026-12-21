@@ -1,4 +1,4 @@
-import { useDeferredValue, useMemo, useState } from "react";
+import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { CalendarDays, Check, Clipboard, FileText, ListTodo, NotebookPen, Table2 } from "lucide-react";
 import type { Widget, SurfaceState } from "@veloom/shared/surface/SurfaceProtocol.js";
 import { prepareVeloomChartBlock } from "@veloom/shared/ChartEngine.js";
@@ -26,10 +26,14 @@ export function SurfaceChart({
           : "seriesExpr" in deferred
             ? {
                 title: deferred.title,
+                fields: [
+                  { id: "year", name: "年份", type: "text" as const },
+                  { id: "amount", name: deferred.yLabel ?? "数值", type: "number" as const },
+                ],
                 definition: {
                   type: deferred.chartType,
                   xField: "year",
-                  yFields: [{ field: "amount", label: "金额（万）" }],
+                  yFields: [{ field: "amount", label: deferred.yLabel ?? "数值" }],
                 },
                 rows: deferred.seriesExpr,
               }
@@ -55,6 +59,20 @@ export function SurfaceChart({
 
 function Copy({ text }: { text: string }) {
   const [done, setDone] = useState(false);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => {
+    setDone(false);
+    if (timerRef.current) {
+      clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+  }, [text]);
+  useEffect(
+    () => () => {
+      if (timerRef.current) clearTimeout(timerRef.current);
+    },
+    []
+  );
   return (
     <Button
       size="sm"
@@ -63,6 +81,11 @@ function Copy({ text }: { text: string }) {
         try {
           await navigator.clipboard.writeText(text);
           setDone(true);
+          if (timerRef.current) clearTimeout(timerRef.current);
+          timerRef.current = setTimeout(() => {
+            setDone(false);
+            timerRef.current = null;
+          }, 1800);
         } catch {
           pushFloatingToast("请手动复制所选内容", { tone: "error" });
         }
@@ -77,14 +100,22 @@ function Copy({ text }: { text: string }) {
 function Table({ data }: { data: PropsFor<"LoomiDataTable"> }) {
   const [filter, setFilter] = useState("");
   const [sort, setSort] = useState({ key: "", direction: 1 });
-  const visible = data.rows.filter((row) =>
-    data.columns.some((c) => String(row[c.key] ?? "").includes(filter))
+  const indexedRows = useMemo(() => data.rows.map((row, idx) => ({ row, idx })), [data.rows]);
+  const query = filter.trim().toLowerCase();
+  const visible = indexedRows.filter(
+    ({ row }) =>
+      !query ||
+      data.columns.some((c) =>
+        String(row[c.key] ?? "")
+          .toLowerCase()
+          .includes(query)
+      )
   );
   if (sort.key)
     visible.sort(
       (a, b) =>
         sort.direction *
-        String(a[sort.key] ?? "").localeCompare(String(b[sort.key] ?? ""), "zh-CN", { numeric: true })
+        String(a.row[sort.key] ?? "").localeCompare(String(b.row[sort.key] ?? ""), "zh-CN", { numeric: true })
     );
   return (
     <>
@@ -99,7 +130,7 @@ function Table({ data }: { data: PropsFor<"LoomiDataTable"> }) {
         <Copy
           text={[
             data.columns.map((c) => c.label),
-            ...visible.map((row) => data.columns.map((c) => String(row[c.key] ?? ""))),
+            ...visible.map(({ row }) => data.columns.map((c) => String(row[c.key] ?? ""))),
           ]
             .map((cols) => cols.join("\t"))
             .join("\n")}
@@ -129,8 +160,8 @@ function Table({ data }: { data: PropsFor<"LoomiDataTable"> }) {
             </tr>
           </thead>
           <tbody>
-            {visible.map((row, i) => (
-              <tr key={i}>
+            {visible.map(({ row, idx }) => (
+              <tr key={idx}>
                 {data.columns.map((c) => (
                   <td key={c.key}>{String(row[c.key] ?? "")}</td>
                 ))}
@@ -138,7 +169,7 @@ function Table({ data }: { data: PropsFor<"LoomiDataTable"> }) {
             ))}
           </tbody>
         </table>
-        {!visible.length && <span>没有匹配的数据</span>}
+        {!visible.length && <span className={styles.emptyTable}>没有匹配的数据</span>}
       </div>
     </>
   );
@@ -240,8 +271,8 @@ export function SurfaceSuggestion({
           {node.type === "LoomiConfirm" && (
             <>
               <small>仅供比较，未提交任何操作</small>
-              {node.props.impacts.map((x) => (
-                <span key={x}>{x}</span>
+              {node.props.impacts.map((x, idx) => (
+                <span key={`${idx}:${x}`}>{x}</span>
               ))}
             </>
           )}

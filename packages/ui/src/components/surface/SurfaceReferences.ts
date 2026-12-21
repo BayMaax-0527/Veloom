@@ -1,5 +1,9 @@
 import type { SurfaceRequest } from "@veloom/shared/surface/SurfaceStorage.js";
-import type { SurfacePlan, SurfaceState } from "@veloom/shared/surface/SurfaceProtocol.js";
+import {
+  formatSurfaceUnit,
+  type SurfacePlan,
+  type SurfaceState,
+} from "@veloom/shared/surface/SurfaceProtocol.js";
 import { tryGetVeloomClient } from "../../services/VeloomClient.js";
 
 // Pending references belong to one composer in this renderer. A restored snapshot
@@ -65,7 +69,9 @@ export function stageReference(
   let omitted = 0;
   for (const [key, value] of Object.entries(changes)) {
     const control = plan.bindings.get(key);
-    if (!control || (control.type === "Input" && control.props.type === "text")) continue;
+    const action = control ? undefined : plan.actionStates.get(key);
+    if (!control && !action) continue;
+    if (control?.type === "Input" && control.props.type === "text") continue;
     if (typeof value === "string" && /[\p{Cc}\p{Cf}<>]/u.test(value)) {
       omitted++;
       continue;
@@ -74,21 +80,26 @@ export function stageReference(
       omitted++;
       continue;
     }
-    const p = control.props;
-    const label =
-      "label" in p ? clean(p.label) : control.type === "LoomiTodo" ? clean(control.props.title) : "";
+    let label = "";
     let display = typeof value === "boolean" ? (value ? "开" : "关") : String(value);
-    if (control.type === "Slider" && control.props.unit) display += " " + clean(control.props.unit);
-    if (control.type === "Tabs")
-      display = control.props.items.find((item) => item.id === value)?.label ?? display;
-    if (control.type === "Select")
-      display = control.props.options.find((item) => item.value === value)?.label ?? display;
-    if (control.type === "Checklist" && Array.isArray(value))
-      display =
-        control.props.items
-          .filter((item) => value.includes(item.id))
-          .map((item) => item.label)
-          .join("、") || "未勾选";
+    if (control) {
+      const p = control.props;
+      label = "label" in p ? clean(p.label) : control.type === "LoomiTodo" ? clean(control.props.title) : "";
+      if (control.type === "Slider" && control.props.unit)
+        display = formatSurfaceUnit(value, clean(control.props.unit));
+      if (control.type === "Tabs")
+        display = control.props.items.find((item) => item.id === value)?.label ?? display;
+      if (control.type === "Select")
+        display = control.props.options.find((item) => item.value === value)?.label ?? display;
+      if (control.type === "Checklist" && Array.isArray(value))
+        display =
+          control.props.items
+            .filter((item) => value.includes(item.id))
+            .map((item) => item.label)
+            .join("、") || "未勾选";
+    } else if (action) {
+      display = action.labels.get(JSON.stringify(value)) ?? display;
+    }
     fields[key] = value;
     labels.push([label, clean(display)].filter(Boolean).join(" "));
   }

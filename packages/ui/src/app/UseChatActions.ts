@@ -43,6 +43,7 @@ import type { useChatText, useChatSessionMemory } from "./UseChatSessionMemory.j
 import { invalidMindMapBranch } from "../components/mindmap/MindMapBranchSelection.js";
 import { MIND_MAP_BRANCH_ERROR } from "../../../shared/src/Mindmap.js";
 import { hasChatPayload } from "../components/ComposerHelpers.js";
+import { pushFloatingToast } from "../components/FloatingToast.js";
 
 export interface UseChatActionsParams {
   activeSession: SessionRecord | null;
@@ -642,11 +643,13 @@ export function useChatActions(params: UseChatActionsParams) {
       if (!result.ok) throw new Error(result.error || "发送失败");
       removeReferences(scope, selected);
     } catch (error) {
+      const errorMessage = error instanceof Error ? error.message : String(error);
       if (
         (displayedProjectId.current === projectId || displayedProjectId.current === activeProjectId) &&
         activeSessionRef.current === sessionId
       ) {
-        setErrorText(error instanceof Error ? error.message : String(error));
+        setErrorText(errorMessage);
+        if (inline) pushFloatingToast(errorMessage, { tone: "error" });
         if (optimisticId) setMessages((previous) => previous.filter((m) => m.id !== optimisticId));
       }
       if (optimisticId && !started) {

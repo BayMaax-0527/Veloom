@@ -26,11 +26,24 @@ const surfaceSchema = z.strictObject({
 });
 type Document = z.infer<typeof surfaceSchema>;
 type Element = Document["elements"][string];
+export interface SurfaceActionBinding {
+  values: StateValue[];
+  labels: Map<string, string>;
+}
 export interface SurfacePlan {
   tree: Spec;
   source: Document;
   bindings: Map<string, Widget>;
+  actionStates: Map<string, SurfaceActionBinding>;
   title: string;
+}
+
+export function formatSurfaceUnit(value: StateValue, unit?: string): string {
+  const text = String(value);
+  if (!unit) return text;
+  const trimmed = unit.trim();
+  if (!trimmed) return text;
+  return /^[%‰°′″]/.test(trimmed) ? text + trimmed : text + " " + trimmed;
 }
 
 const privileged = new Set([
@@ -72,6 +85,12 @@ export function resolveWidget(
     if (!parsed.success) return null;
     const result = { type, props: parsed.data } as Widget;
     if ("bind" in result.props && !acceptsValue(result, state[result.props.bind.slice(1)])) return null;
+    if (
+      result.type === "Button" &&
+      result.props.onClick.type === "setState" &&
+      !Object.hasOwn(state, result.props.onClick.bind.slice(1))
+    )
+      return null;
     if (result.type === "Tabs" && result.props.items.length !== node.children?.length) return null;
     return result;
   } catch {
@@ -135,6 +154,8 @@ export function parseSurfaceSpec(code: string): SurfacePlan {
   const { root, state, elements } = source;
   const tree: Spec = { root, elements: {} };
   const bindings = new Map<string, Widget>();
+  const actionStates = new Map<string, SurfaceActionBinding>();
+  const buttonActions: Array<{ field: string; value: StateValue; label: string }> = [];
   let charts = 0;
   function visit(id: string, depth: number) {
     if (!isSafeName(id) || depth > 12 || Object.hasOwn(tree.elements, id) || !Object.hasOwn(elements, id))
@@ -149,6 +170,12 @@ export function parseSurfaceSpec(code: string): SurfacePlan {
         const field = control.props.bind.slice(1);
         if (bindings.has(field)) throw new Error("每个参数只能由一个输入控件修改");
         bindings.set(field, control);
+      } else if (control?.type === "Button" && control.props.onClick.type === "setState") {
+        buttonActions.push({
+          field: control.props.onClick.bind.slice(1),
+          value: control.props.onClick.value,
+          label: control.props.label,
+        });
       }
     }
     for (const child of node.children ?? []) visit(child, depth + 1);
@@ -156,8 +183,25 @@ export function parseSurfaceSpec(code: string): SurfacePlan {
   visit(root, 0);
   if (Object.keys(tree.elements).length !== Object.keys(elements).length || !validateSpec(tree).valid)
     throw new Error("面板包含未连接的组件");
+  for (const act of buttonActions) {
+    if (bindings.has(act.field) || !Object.hasOwn(state, act.field)) continue;
+    let entry = actionStates.get(act.field);
+    if (!entry) {
+      entry = { values: [state[act.field]!], labels: new Map() };
+      actionStates.set(act.field, entry);
+    }
+    const serialized = JSON.stringify(act.value);
+    if (!entry.values.some((v) => JSON.stringify(v) === serialized)) entry.values.push(act.value);
+    if (!entry.labels.has(serialized)) entry.labels.set(serialized, act.label);
+  }
   const title = elements[root].props.title;
-  return { source, tree, bindings, title: typeof title === "string" ? title.slice(0, 96) : "交互面板" };
+  return {
+    source,
+    tree,
+    bindings,
+    actionStates,
+    title: typeof title === "string" ? title.slice(0, 96) : "交互面板",
+  };
 }
 
 // Only for closed Markdown fences. A missing or repeated final brace is
@@ -207,11 +251,23 @@ export function createWidgetResolver(node: Element) {
   };
 }
 
+function acceptsActionValue(binding: SurfaceActionBinding, value: StateValue | undefined) {
+  if (value === undefined) return false;
+  const serialized = JSON.stringify(value);
+  return binding.values.some((allowed) => JSON.stringify(allowed) === serialized);
+}
+
 export function applySurfaceState(plan: SurfacePlan, previous: SurfaceState, changes: SurfaceState) {
   const next = { ...previous };
   for (const [key, value] of Object.entries(changes)) {
+    if (!stateValue.safeParse(value).success) continue;
     const node = plan.bindings.get(key);
-    if (node && stateValue.safeParse(value).success && acceptsValue(node, value)) next[key] = value;
+    if (node) {
+      if (acceptsValue(node, value)) next[key] = value;
+      continue;
+    }
+    const action = plan.actionStates.get(key);
+    if (action && acceptsActionValue(action, value)) next[key] = value;
   }
   return new TextEncoder().encode(JSON.stringify(next)).length <= 32768 ? next : previous;
 }
@@ -231,6 +287,11 @@ export function surfaceSnapshot(plan: SurfacePlan, state: SurfaceState) {
     if (node.type === "Input" && node.props.type === "text") continue;
     const value = state[key];
     if (acceptsValue(node, value) && JSON.stringify(value) !== JSON.stringify(plan.source.state[key]))
+      result[key] = value;
+  }
+  for (const [key, action] of plan.actionStates) {
+    const value = state[key];
+    if (acceptsActionValue(action, value) && JSON.stringify(value) !== JSON.stringify(plan.source.state[key]))
       result[key] = value;
   }
   return result;

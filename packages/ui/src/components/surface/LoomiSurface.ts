@@ -19,7 +19,7 @@ export function loomiSurface(
       if (editing) {
         if (
           (agent.focusedDomain && agent.focusedDomain !== domain) ||
-          (draft.domain !== domain && (draft.text || draft.attachments.length))
+          (draft.domain && draft.domain !== domain && (draft.text || draft.attachments.length))
         )
           return;
         if (draft.domain !== domain) agent.edit(agent.chatKey, { domain });
