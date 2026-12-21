@@ -868,4 +868,28 @@ describe("参数引用", () => {
     await waitFor(() => expect(writeText).toHaveBeenCalledOnce());
     expect(writeText.mock.calls[0]![0]).toContain("| --- | ---: |");
   });
+  it("Loomi 混合正文与交互面板时按块分离气泡与独立卡片，且不改变面板 slot 索引", async () => {
+    const preview = vi.fn();
+    const { container } = render(
+      <MarkdownView
+        passive
+        proseGroupClassName="loomi-prose-bubble"
+        surface={{ owner }}
+        content={content}
+        onPreviewArtifact={preview}
+      />
+    );
+    await screen.findByRole("slider", { name: "本金" });
+    const bubbles = container.querySelectorAll(".loomi-prose-bubble");
+    expect(bubbles).toHaveLength(2);
+    expect(bubbles[0]?.textContent).toContain("说明正文");
+    expect(bubbles[1]?.textContent).toContain("末尾说明");
+    // Surface card must NOT be nested inside any prose bubble
+    const card = container.querySelector("[data-veloom-surface='ui']");
+    expect(card).toBeTruthy();
+    expect(card?.closest(".loomi-prose-bubble")).toBeNull();
+    // Preserves original top-level AST block slot (index 1, after leading paragraph at 0)
+    fireEvent.click(screen.getByLabelText("在右栏打开面板"));
+    expect(preview.mock.calls[0]?.[3]).toEqual({ owner, slot: 1 });
+  });
 });

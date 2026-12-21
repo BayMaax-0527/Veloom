@@ -3,20 +3,27 @@
   .bar {
     width: min(100%, calc(var(--vl-chat-content-width, 748px) + 40px));
     margin-inline: auto;
-    padding: 8px 20px 10px;
+    padding: 8px 20px 6px;
     display: flex;
     flex-direction: column;
     gap: 8px;
     z-index: var(--vl-z-sticky);
+    flex: none;
+  }
+  .bar[data-has-face] {
+    margin-top: 48px;
   }
   .shell {
+    --vl-corner-shape: round;
     display: flex;
     flex-direction: column;
     gap: 8px;
     padding: 10px 12px;
-    border-radius: var(--vl-radius-md);
+    border-radius: var(--vl-radius-lg);
+    corner-shape: round;
     border: var(--vl-border-width) solid var(--vl-border-l2);
-    background: var(--vl-surface);
+    background: var(--vl-loomi-card-bg);
+    box-shadow: var(--vl-loomi-card-shadow);
   }
   .topRow {
     display: flex;

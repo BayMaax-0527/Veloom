@@ -45,6 +45,8 @@ interface MarkdownViewProps extends RenderContext {
 interface RenderContext {
   surface?: SurfaceBridge & { owner?: SurfaceOwner; allowApp?: boolean };
   sourceLines?: string[];
+  /** Optional class wrapping consecutive prose blocks while leaving Surface/Chart cards standalone. */
+  proseGroupClassName?: string;
   /** Quoted material can use formatting but must not open files or load resources. */
   passive?: boolean;
   isStreaming?: boolean;
@@ -419,181 +421,231 @@ function renderInlineNodes(
   });
 }
 
-function renderBlockNodes(nodes: Nodes[], keyPrefix: string, ctx: RenderContext): React.ReactNode {
-  return nodes.map((node, idx) => {
-    const key = `${keyPrefix}-${idx}`;
-    switch (node.type) {
-      case "heading": {
-        const h = node as MdastHeading;
-        const depth = Math.min(6, Math.max(1, h.depth));
-        const content = renderInlineNodes(h.children as Nodes[], key, ctx);
-        if (depth === 1) return <h1 key={key}>{content}</h1>;
-        if (depth === 2) return <h2 key={key}>{content}</h2>;
-        if (depth === 3) return <h3 key={key}>{content}</h3>;
-        if (depth === 4) return <h4 key={key}>{content}</h4>;
-        if (depth === 5) return <h5 key={key}>{content}</h5>;
-        return <h6 key={key}>{content}</h6>;
-      }
-      case "paragraph":
-        return <p key={key}>{renderInlineNodes(node.children as Nodes[], key, ctx)}</p>;
-      case "blockquote":
-        return <blockquote key={key}>{renderBlockNodes(node.children as Nodes[], key, ctx)}</blockquote>;
-      case "code": {
-        const c = node as MdastCode;
-        const lang = c.lang?.toLowerCase();
-        const surface = keyPrefix === "md" ? ctx.surface : undefined;
-        const allowChart =
-          surface && (lang === VELOOM_CHART_FENCE_LANG || lang === EVERCALC_COMPAT_FENCE_LANG);
-        if (surface && (lang === "veloom-ui" || (lang === "veloom-app" && surface.allowApp))) {
-          const start = c.position?.start.line ?? 0;
-          const end = c.position?.end.line ?? 0;
-          const open = ctx.sourceLines?.[start - 1]?.trimStart().match(/^(`{3,}|~{3,})/)?.[0];
-          const close = ctx.sourceLines?.[end - 1]?.trim() ?? "";
-          const complete =
-            open && end > start && close.length >= open.length && close === open[0].repeat(close.length);
-          if (ctx.isStreaming || complete) {
-            const location = surface.owner
-              ? { owner: surface.owner, slot: idx, ...(surface.quick ? { quick: true } : {}) }
-              : undefined;
-            return (
-              <SurfaceEntry
-                key={key}
-                kind={lang}
-                code={c.value}
-                pending={Boolean(ctx.isStreaming && !complete)}
-                bridge={{ ...surface, location }}
-                expand={
-                  ctx.onPreviewArtifact
-                    ? (title) => ctx.onPreviewArtifact?.(lang, c.value, title, location)
-                    : undefined
-                }
-              />
-            );
-          }
-        }
-        if (ctx.passive && !allowChart)
+function isStandaloneCardNode(node: Nodes, ctx: RenderContext): boolean {
+  if (node.type !== "code") return false;
+  const c = node as MdastCode;
+  const lang = c.lang?.toLowerCase();
+  if (ctx.surface && (lang === "veloom-ui" || (lang === "veloom-app" && ctx.surface.allowApp))) {
+    const start = c.position?.start.line ?? 0;
+    const end = c.position?.end.line ?? 0;
+    const open = ctx.sourceLines?.[start - 1]?.trimStart().match(/^(`{3,}|~{3,})/)?.[0];
+    const close = ctx.sourceLines?.[end - 1]?.trim() ?? "";
+    const complete = Boolean(
+      open && end > start && close.length >= open.length && close === open[0].repeat(close.length)
+    );
+    return Boolean(ctx.isStreaming || complete);
+  }
+  if (lang === VELOOM_CHART_FENCE_LANG || lang === EVERCALC_COMPAT_FENCE_LANG) {
+    return Boolean(ctx.surface || !ctx.passive);
+  }
+  return false;
+}
+
+function renderBlockNode(
+  node: Nodes,
+  idx: number,
+  totalCount: number,
+  keyPrefix: string,
+  ctx: RenderContext
+): React.ReactNode {
+  const key = `${keyPrefix}-${idx}`;
+  switch (node.type) {
+    case "heading": {
+      const h = node as MdastHeading;
+      const depth = Math.min(6, Math.max(1, h.depth));
+      const content = renderInlineNodes(h.children as Nodes[], key, ctx);
+      if (depth === 1) return <h1 key={key}>{content}</h1>;
+      if (depth === 2) return <h2 key={key}>{content}</h2>;
+      if (depth === 3) return <h3 key={key}>{content}</h3>;
+      if (depth === 4) return <h4 key={key}>{content}</h4>;
+      if (depth === 5) return <h5 key={key}>{content}</h5>;
+      return <h6 key={key}>{content}</h6>;
+    }
+    case "paragraph":
+      return <p key={key}>{renderInlineNodes(node.children as Nodes[], key, ctx)}</p>;
+    case "blockquote":
+      return <blockquote key={key}>{renderBlockNodes(node.children as Nodes[], key, ctx)}</blockquote>;
+    case "code": {
+      const c = node as MdastCode;
+      const lang = c.lang?.toLowerCase();
+      const surface = keyPrefix === "md" ? ctx.surface : undefined;
+      const allowChart = surface && (lang === VELOOM_CHART_FENCE_LANG || lang === EVERCALC_COMPAT_FENCE_LANG);
+      if (surface && (lang === "veloom-ui" || (lang === "veloom-app" && surface.allowApp))) {
+        const start = c.position?.start.line ?? 0;
+        const end = c.position?.end.line ?? 0;
+        const open = ctx.sourceLines?.[start - 1]?.trimStart().match(/^(`{3,}|~{3,})/)?.[0];
+        const close = ctx.sourceLines?.[end - 1]?.trim() ?? "";
+        const complete =
+          open && end > start && close.length >= open.length && close === open[0].repeat(close.length);
+        if (ctx.isStreaming || complete) {
+          const location = surface.owner
+            ? { owner: surface.owner, slot: idx, ...(surface.quick ? { quick: true } : {}) }
+            : undefined;
           return (
-            <pre key={key}>
-              <code>{c.value}</code>
-            </pre>
+            <SurfaceEntry
+              key={key}
+              kind={lang}
+              code={c.value}
+              pending={Boolean(ctx.isStreaming && !complete)}
+              bridge={{ ...surface, location }}
+              expand={
+                ctx.onPreviewArtifact
+                  ? (title) => ctx.onPreviewArtifact?.(lang, c.value, title, location)
+                  : undefined
+              }
+            />
           );
-        return (
-          <CodeBlock
-            key={key}
-            code={c.value}
-            lang={c.lang ?? undefined}
-            isStreaming={Boolean(ctx.isStreaming && idx === nodes.length - 1)}
-            onPreviewArtifact={ctx.onPreviewArtifact}
-          />
-        );
+        }
       }
-      case "thematicBreak":
-        return <hr key={key} />;
-      case "list": {
-        const list = node as MdastList;
-        const ListTag = list.ordered ? "ol" : "ul";
-        const hasTask = list.children.some((item) => typeof item.checked === "boolean");
+      if (ctx.passive && !allowChart)
         return (
-          <ListTag
-            key={key}
-            className={hasTask ? "md-task-list" : undefined}
-            start={list.ordered && typeof list.start === "number" ? list.start : undefined}
-          >
-            {list.children.map((item, i) => {
-              const isTask = typeof item.checked === "boolean";
-              return (
-                <li key={`${key}-li-${i}`} className={isTask ? "md-task-item" : undefined}>
-                  {isTask && (
-                    <input
-                      type="checkbox"
-                      checked={Boolean(item.checked)}
-                      readOnly
-                      className="md-task-check"
-                    />
-                  )}
-                  <div className={isTask ? "md-task-body" : undefined}>
-                    {renderBlockNodes(item.children as Nodes[], `${key}-li-${i}`, ctx)}
-                  </div>
-                </li>
-              );
-            })}
-          </ListTag>
+          <pre key={key}>
+            <code>{c.value}</code>
+          </pre>
         );
-      }
-      case "table": {
-        const tbl = node as MdastTable;
-        const aligns = tbl.align ?? [];
-        const [headRow, ...bodyRows] = tbl.children;
-        const colCount = Math.max(headRow?.children.length ?? 0, ...bodyRows.map((r) => r.children.length));
-        const tableWrapClass = colCount >= 4 ? "md-table-wrap md-table-wide" : "md-table-wrap md-table-fill";
-        return (
-          <div className={tableWrapClass} key={key} tabIndex={colCount >= 4 ? 0 : undefined}>
-            <table className="md-table">
-              {headRow && (
-                <thead>
-                  <tr>
-                    {headRow.children.map((cell, ci) => (
-                      <th
-                        key={`${key}-th-${ci}`}
+      return (
+        <CodeBlock
+          key={key}
+          code={c.value}
+          lang={c.lang ?? undefined}
+          isStreaming={Boolean(ctx.isStreaming && idx === totalCount - 1)}
+          onPreviewArtifact={ctx.onPreviewArtifact}
+        />
+      );
+    }
+    case "thematicBreak":
+      return <hr key={key} />;
+    case "list": {
+      const list = node as MdastList;
+      const ListTag = list.ordered ? "ol" : "ul";
+      const hasTask = list.children.some((item) => typeof item.checked === "boolean");
+      return (
+        <ListTag
+          key={key}
+          className={hasTask ? "md-task-list" : undefined}
+          start={list.ordered && typeof list.start === "number" ? list.start : undefined}
+        >
+          {list.children.map((item, i) => {
+            const isTask = typeof item.checked === "boolean";
+            return (
+              <li key={`${key}-li-${i}`} className={isTask ? "md-task-item" : undefined}>
+                {isTask && (
+                  <input type="checkbox" checked={Boolean(item.checked)} readOnly className="md-task-check" />
+                )}
+                <div className={isTask ? "md-task-body" : undefined}>
+                  {renderBlockNodes(item.children as Nodes[], `${key}-li-${i}`, ctx)}
+                </div>
+              </li>
+            );
+          })}
+        </ListTag>
+      );
+    }
+    case "table": {
+      const tbl = node as MdastTable;
+      const aligns = tbl.align ?? [];
+      const [headRow, ...bodyRows] = tbl.children;
+      const colCount = Math.max(headRow?.children.length ?? 0, ...bodyRows.map((r) => r.children.length));
+      const tableWrapClass = colCount >= 4 ? "md-table-wrap md-table-wide" : "md-table-wrap md-table-fill";
+      return (
+        <div className={tableWrapClass} key={key} tabIndex={colCount >= 4 ? 0 : undefined}>
+          <table className="md-table">
+            {headRow && (
+              <thead>
+                <tr>
+                  {headRow.children.map((cell, ci) => (
+                    <th
+                      key={`${key}-th-${ci}`}
+                      style={aligns[ci] ? { textAlign: aligns[ci] ?? undefined } : undefined}
+                    >
+                      {renderInlineNodes(cell.children as Nodes[], `${key}-th-${ci}`, ctx)}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+            )}
+            {bodyRows.length > 0 && (
+              <tbody>
+                {bodyRows.map((row, ri) => (
+                  <tr key={`${key}-tr-${ri}`}>
+                    {row.children.map((cell, ci) => (
+                      <td
+                        key={`${key}-td-${ri}-${ci}`}
                         style={aligns[ci] ? { textAlign: aligns[ci] ?? undefined } : undefined}
                       >
-                        {renderInlineNodes(cell.children as Nodes[], `${key}-th-${ci}`, ctx)}
-                      </th>
+                        {renderInlineNodes(cell.children as Nodes[], `${key}-td-${ri}-${ci}`, ctx)}
+                      </td>
                     ))}
                   </tr>
-                </thead>
-              )}
-              {bodyRows.length > 0 && (
-                <tbody>
-                  {bodyRows.map((row, ri) => (
-                    <tr key={`${key}-tr-${ri}`}>
-                      {row.children.map((cell, ci) => (
-                        <td
-                          key={`${key}-td-${ri}-${ci}`}
-                          style={aligns[ci] ? { textAlign: aligns[ci] ?? undefined } : undefined}
-                        >
-                          {renderInlineNodes(cell.children as Nodes[], `${key}-td-${ri}-${ci}`, ctx)}
-                        </td>
-                      ))}
-                    </tr>
-                  ))}
-                </tbody>
-              )}
-            </table>
-          </div>
-        );
-      }
-      case "mdxJsxFlowElement": {
-        const el = node as MdxJsxFlowElement;
-        const align = parseAlignmentStyle(getJsxAttr(el, "style"));
-        const rawId = getJsxAttr(el, "id");
-        const safeId = !ctx.passive && isBlockAnchor(rawId) ? rawId : undefined;
-        const inner = renderBlockNodes(el.children as Nodes[], key, ctx);
-        return align || safeId ? (
-          <div key={key} id={safeId} style={align ? { textAlign: align } : undefined}>
-            {inner}
-          </div>
-        ) : (
-          <React.Fragment key={key}>{inner}</React.Fragment>
-        );
-      }
-      case "definition":
-        return ctx.passive ? (
-          <p key={key}>
-            [{node.label}] {node.url}
-          </p>
-        ) : null;
-      case "html":
-        return <p key={key}>{node.value}</p>;
-      default:
-        if ("children" in node && Array.isArray(node.children)) {
-          return (
-            <React.Fragment key={key}>{renderBlockNodes(node.children as Nodes[], key, ctx)}</React.Fragment>
-          );
-        }
-        return null;
+                ))}
+              </tbody>
+            )}
+          </table>
+        </div>
+      );
     }
-  });
+    case "mdxJsxFlowElement": {
+      const el = node as MdxJsxFlowElement;
+      const align = parseAlignmentStyle(getJsxAttr(el, "style"));
+      const rawId = getJsxAttr(el, "id");
+      const safeId = !ctx.passive && isBlockAnchor(rawId) ? rawId : undefined;
+      const inner = renderBlockNodes(el.children as Nodes[], key, ctx);
+      return align || safeId ? (
+        <div key={key} id={safeId} style={align ? { textAlign: align } : undefined}>
+          {inner}
+        </div>
+      ) : (
+        <React.Fragment key={key}>{inner}</React.Fragment>
+      );
+    }
+    case "definition":
+      return ctx.passive ? (
+        <p key={key}>
+          [{node.label}] {node.url}
+        </p>
+      ) : null;
+    case "html":
+      return <p key={key}>{node.value}</p>;
+    default:
+      if ("children" in node && Array.isArray(node.children)) {
+        return (
+          <React.Fragment key={key}>{renderBlockNodes(node.children as Nodes[], key, ctx)}</React.Fragment>
+        );
+      }
+      return null;
+  }
+}
+
+function renderBlockNodes(nodes: Nodes[], keyPrefix: string, ctx: RenderContext): React.ReactNode {
+  return nodes.map((node, idx) => renderBlockNode(node, idx, nodes.length, keyPrefix, ctx));
+}
+
+function renderTopLevelBlocks(nodes: Nodes[], ctx: RenderContext): React.ReactNode {
+  if (!ctx.proseGroupClassName) return renderBlockNodes(nodes, "md", ctx);
+  const out: React.ReactNode[] = [];
+  let proseRun: React.ReactNode[] = [];
+  let proseStart = 0;
+  const flushProse = () => {
+    if (!proseRun.length) return;
+    out.push(
+      <div key={`md-prose-${proseStart}`} className={ctx.proseGroupClassName}>
+        {proseRun}
+      </div>
+    );
+    proseRun = [];
+  };
+  for (let idx = 0; idx < nodes.length; idx += 1) {
+    const node = nodes[idx]!;
+    if (isStandaloneCardNode(node, ctx)) {
+      flushProse();
+      out.push(renderBlockNode(node, idx, nodes.length, "md", ctx));
+    } else {
+      if (!proseRun.length) proseStart = idx;
+      proseRun.push(renderBlockNode(node, idx, nodes.length, "md", ctx));
+    }
+  }
+  flushProse();
+  return out;
 }
 
 const COMPACT_TABLE_SEP_RE = /^\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)+\|?\s*$/;
@@ -664,9 +716,13 @@ export function MarkdownBlocks({ content, ...ctx }: RenderContext & { content: s
   }, [content, ctx.trackSourcePositions, hasSurface]);
   return (
     <>
-      {nodes.blocks.length
-        ? renderBlockNodes(nodes.blocks, "md", { ...ctx, sourceLines: nodes.sourceLines })
-        : content}
+      {nodes.blocks.length ? (
+        renderTopLevelBlocks(nodes.blocks, { ...ctx, sourceLines: nodes.sourceLines })
+      ) : ctx.proseGroupClassName && content ? (
+        <div className={ctx.proseGroupClassName}>{content}</div>
+      ) : (
+        content
+      )}
     </>
   );
 }

@@ -200,6 +200,7 @@ describe("B4-01 ProactiveAgentView timeline search & historical positioning", ()
     fireEvent.keyDown(timeline, { key: "f", metaKey: true });
     const searchBox = await screen.findByTestId("loomi-timeline-search");
     expect(searchBox).toBeTruthy();
+    expect(searchBox.getAttribute("data-has-face")).toBe("true");
 
     // Wait for search results
     await waitFor(() => expect(screen.getByText("星海采购对比")).toBeTruthy());
@@ -229,6 +230,8 @@ describe("B4-01 ProactiveAgentView timeline search & historical positioning", ()
     expect(screen.getByTestId("loomi-timeline-search")).toBeTruthy();
     fireEvent.keyDown(input, { key: "Escape" });
     await waitFor(() => expect(screen.queryByTestId("loomi-timeline-search")).toBeNull());
+    // Once search closes, history banner takes over Loomi face clearance
+    expect(screen.getByTestId("loomi-history-banner").getAttribute("data-has-face")).toBe("true");
 
     // Clicking "回到最新" restores latest timeline
     fireEvent.click(screen.getByText("有 4 条新消息 · 回到最新"));

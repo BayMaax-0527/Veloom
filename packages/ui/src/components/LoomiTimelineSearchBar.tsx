@@ -16,11 +16,17 @@ function localTodayIso(): string {
 
 export interface LoomiTimelineSearchBarProps {
   agent: AgentController;
+  hasFace?: boolean;
   onClose: () => void;
   onOpenRightPane?: () => void;
 }
 
-export function LoomiTimelineSearchBar({ agent, onClose, onOpenRightPane }: LoomiTimelineSearchBarProps) {
+export function LoomiTimelineSearchBar({
+  agent,
+  hasFace = false,
+  onClose,
+  onOpenRightPane,
+}: LoomiTimelineSearchBarProps) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState("");
   const [domain, setDomain] = useState<LiteDomain | "all">("all");
@@ -156,6 +162,7 @@ export function LoomiTimelineSearchBar({ agent, onClose, onOpenRightPane }: Loom
       className={styles.bar}
       role="search"
       aria-label={t("loom.search.open")}
+      data-has-face={hasFace || undefined}
       data-testid="loomi-timeline-search"
       onKeyDown={handleKeyDown}
     >
