@@ -1,15 +1,29 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
+import {
+  isBlockedApiBaseUrl,
+  isBlockedCliCommand,
+  isBlockedCliProviderId,
+} from "@veloom/shared/BlockedProviders.js";
 import type { CliInstallOption } from "../../shared/src/Types.js";
 
 export const ACP_REGISTRY_URL = "https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json";
 export const ACP_REGISTRY_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
 
 /**
- * Retired CLI Agent IDs that are no longer supported (e.g. Gemini CLI now redirects
- * into Antigravity) and must not resurface from dynamic ACP Registry pulls or stale overrides.
+ * Retired or blocked CLI Agent IDs that must never resurface from dynamic ACP Registry pulls
+ * or stale local overrides (Gemini CLI redirects into Antigravity; Claude CLI is blocked by policy).
  */
-export const RETIRED_ACP_REGISTRY_IDS: ReadonlySet<string> = new Set(["gemini", "gemini-cli"]);
+export const RETIRED_ACP_REGISTRY_IDS: ReadonlySet<string> = new Set([
+  "gemini",
+  "gemini-cli",
+  "claude",
+  "claude-code",
+  "claude-acp",
+  "claude-agent-acp",
+  "anthropic",
+  "anthropic-claude",
+]);
 
 export interface CliLoginCommandSpec {
   args: string[];
@@ -174,50 +188,6 @@ export const CURATED_CLI_RECIPES: ReadonlyArray<CuratedCliRecipe> = [
         supportsCustomDir: false,
         packageName: "codex",
         adapterPackage: "@agentclientprotocol/codex-acp",
-      },
-    ],
-  },
-  {
-    id: "claude",
-    label: "Claude Code",
-    vendor: "Anthropic",
-    description: "Anthropic 官方 Claude Code CLI，通过官方 claude-agent-acp 适配器接入",
-    protocol: "acp-adapter",
-    probeCommand: "claude",
-    launchCommand: "claude-agent-acp",
-    launchArgs: [],
-    versionArgs: ["--version"],
-    adapterPackage: "@agentclientprotocol/claude-agent-acp",
-    adapterBin: "claude-agent-acp",
-    registryAliases: ["claude-acp", "claude-code", "claude"],
-    website: "https://docs.anthropic.com/en/docs/claude-code",
-    repository: "https://github.com/anthropics/claude-code",
-    proxyTargetUrl: "https://api.anthropic.com",
-    loginHint: "点击“登录授权”将启动官方 claude auth login 并在系统浏览器完成 Anthropic 授权",
-    loginCommands: [
-      { args: ["auth", "login"], label: "官方浏览器登录 (claude auth login)" },
-      { args: ["setup-token"], label: "配置授权令牌 (claude setup-token)", interactive: true },
-    ],
-    authCheckArgs: ["auth", "status"],
-    installOptions: [
-      {
-        id: "claude-npm",
-        label: "npm 官方包（推荐）",
-        kind: "npm_global",
-        commandPreview: "npm install -g @anthropic-ai/claude-code @agentclientprotocol/claude-agent-acp",
-        supportsCustomDir: true,
-        defaultSelected: true,
-        packageName: "@anthropic-ai/claude-code",
-        adapterPackage: "@agentclientprotocol/claude-agent-acp",
-      },
-      {
-        id: "claude-script",
-        label: "Anthropic 官方安装脚本",
-        kind: "script",
-        commandPreview: "curl -fsSL https://claude.ai/install.sh | bash",
-        supportsCustomDir: false,
-        scriptUrl: "https://claude.ai/install.sh",
-        adapterPackage: "@agentclientprotocol/claude-agent-acp",
       },
     ],
   },
@@ -473,6 +443,15 @@ export function buildCuratedWithRegistryEnrichment(
     const rawId = agent.id.trim();
     if (!isSafeRegistryId(rawId)) continue;
     if (RETIRED_ACP_REGISTRY_IDS.has(rawId.toLowerCase())) continue;
+    if (
+      isBlockedCliProviderId(rawId) ||
+      isBlockedCliProviderId(agent.name) ||
+      isBlockedApiBaseUrl(agent.website) ||
+      isBlockedApiBaseUrl(agent.repository) ||
+      (Array.isArray(agent.authors) && agent.authors.some((a) => /\banthropic\b/i.test(String(a))))
+    ) {
+      continue;
+    }
     const matchedCuratedId = aliasToCuratedId.get(rawId.toLowerCase());
     const isLegacyEntry = isLegacyOrArchivedRegistryAgent(agent);
     const rawBinTarget = agent.distribution?.binary?.[platformKey];
@@ -487,6 +466,14 @@ export function buildCuratedWithRegistryEnrichment(
     const npxSpec = rawNpxSpec?.package && isSafePackageSpec(rawNpxSpec.package) ? rawNpxSpec : undefined;
     const rawUvxSpec = agent.distribution?.uvx;
     const uvxSpec = rawUvxSpec?.package && isSafePackageSpec(rawUvxSpec.package) ? rawUvxSpec : undefined;
+    if (
+      (binTarget &&
+        (isBlockedCliCommand(binTarget.cmd, binTarget.args) || isBlockedApiBaseUrl(binTarget.archive))) ||
+      (npxSpec && isBlockedCliCommand("npx", [npxSpec.package, ...(npxSpec.args ?? [])])) ||
+      (uvxSpec && isBlockedCliCommand("uvx", [uvxSpec.package, ...(uvxSpec.args ?? [])]))
+    ) {
+      continue;
+    }
     const iconUrl = sanitizeRegistryIconUrl(agent.icon);
 
     if (matchedCuratedId) {

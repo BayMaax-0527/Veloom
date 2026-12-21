@@ -41,7 +41,7 @@ Information is scattered across local project folders, email threads, team chats
 2. **Unified Organization, Synthesis & Cross-Source Correlation**: Incrementally stores original evidence excerpts in local `SQLite (WAL + trigram FTS5)`, deduplicating and linking updates by source, timeline, thread, and 3-tier privacy boundaries. Every conclusion links back to original excerpts and can be questioned or corrected anytime.
 3. **Progress Inference, Action Items & Todos**: Proactive assistant **Loomi** evaluates whether incoming updates should be remembered, change current status, create or advance work, or surface deadline/budget risks—filtering out noise and consolidating each matter into a single composite work card and todo status instead of spamming notifications.
 4. **Pre-Drafted Proposals, Document Diffs & Replies**: Before mutating any file or sending any message, Veloom prepares **structured decision options and recommendations**, **independently verified `.md` / `.docx` / `.xlsx` / `.pptx` file diffs**, and **recipient-specific email or message reply drafts**. Open any work card to inspect everything side-by-side in the right workbench and refine with one follow-up sentence.
-5. **Human-in-the-Loop Review & Controlled Execution**: Once approved, changes execute via single-use `permit()` authorization through the original channel with full audit receipts. For heavy coding or cross-app execution, hand off seamlessly to **ACP official CLIs (Codex, Claude Code, Antigravity, etc.)**, direct APIs, or guarded **Computer Use**.
+5. **Human-in-the-Loop Review & Controlled Execution**: Once approved, changes execute via single-use `permit()` authorization through the original channel with full audit receipts. For heavy coding or cross-app execution, hand off seamlessly to **ACP official CLIs (Codex, Antigravity, OpenCode, etc.)**, direct APIs, or guarded **Computer Use**.
 
 ### Why Veloom?
 
@@ -49,7 +49,7 @@ Information is scattered across local project folders, email threads, team chats
 | :--- | :--- |
 | **Multi-Source Synthesis & Pre-Drafting** | More than a chat client: proactive assistant **Loomi** connects local folders, MCP, plugins, email, and calendar to organize context, infer todos, and pre-draft proposals, verified file diffs, and reply drafts—paired with FTS5 history search and zero-LLM offline exports |
 | **Veloom Surface (LoomSurface)** | Inline declarative interactive panels (`veloom-ui`: sliders, checklists, parameter-linked charts & 7 structured Loomi suggestion cards) plus offline CSP sandboxed apps (`veloom-app`) across Chat & Loomi, with local SQLite state persistence, bidirectional right-pane sync, and permission-checked follow-up references |
-| **Vendor-Neutral Multi-Engine** | Run official native CLIs via **ACP** (Antigravity, Codex, Claude Code, Qwen Code, Kimi Code, Copilot CLI, OpenCode) alongside direct **APIs** (DeepSeek, OpenAI-compatible, Anthropic, Gemini)—no reverse proxies, traffic sniffing, or credential scraping |
+| **Vendor-Neutral Multi-Engine** | Run official native CLIs via **ACP** (Antigravity, Codex, Qwen Code, Kimi Code, Copilot CLI, OpenCode) alongside direct **APIs** (DeepSeek, OpenAI-compatible, Gemini)—no reverse proxies, traffic sniffing, or credential scraping; Claude CLI and Anthropic / Claude models are explicitly disabled by project policy |
 | **Safe Visual Computer Use** | Standalone **0 MB core-bloat** plugin powered by open-source `@deepseek-ai/dsh` (MIT) with no desktop client prerequisite; background Accessibility/UIA first, real-time PiP live monitor, protocol-level per-app approval, and `⌘⇧Esc` instant kill switch |
 | **Local-First Restraint** | Zero cloud account lock-in, OS keychain encryption (`safeStorage`), `local_only` privacy fence, single-use `permit()` delivery gates, and AST-enforced OS-Trash-only deletion |
 
@@ -60,7 +60,7 @@ Information is scattered across local project folders, email threads, team chats
 - **Cross-Reference Email & Local Spreadsheets into Proposals, Diffs, and Reply Drafts**: When an incoming email changes a project procurement or budget scope, Loomi correlates it against local `.xlsx` workbooks and Markdown roadmaps, detects threshold violations and deadlines, and prepares side-by-side options (e.g., phased order vs. full approval), an independently verified spreadsheet diff, and a reply draft ready for one-click review.
 - **Turn Fragmented Multi-Channel Updates into Traceable Local Memory**: Consolidate meeting notes, specs, emails, calendar events, and DingTalk/Feishu/WeCom threads into a local SQLite evidence store—then ask *"what are the open blockers and unclosed todos from last week?"* with direct citations back to original excerpts.
 - **Automated Recurring Briefings & Workspace Audits**: Schedule project-level Cron jobs that pull fresh cross-source memory increments to write weekly digests, risk checklists, or updated Markdown drafts directly into local folders.
-- **Multi-Engine Local Editing & Guarded Desktop Automation**: Collaborate across Markdown, interactive MindMaps (`.vmap`), code, PDFs, and Office documents using Codex, Claude Code, Gemini, or DeepSeek side-by-side, invoking guarded Computer Use only when native desktop UI control is required.
+- **Multi-Engine Local Editing & Guarded Desktop Automation**: Collaborate across Markdown, interactive MindMaps (`.vmap`), code, PDFs, and Office documents using Codex, Antigravity, Gemini, or DeepSeek side-by-side, invoking guarded Computer Use only when native desktop UI control is required.
 
 ---
 
@@ -89,7 +89,7 @@ Powered by the standalone open-source `@deepseek-ai/dsh` (MIT) plugin (no separa
 ![Computer Use live PiP monitor and protocol-level per-app authorization card in Dark Mode](docs/assets/screenshots/06-computer-use-live-monitor-dark.png)
 
 ### 5. Unified Plugin Workbench & Recommended Essentials (Light Mode)
-A dedicated **Recommended** shelf puts essential desktop capabilities up front (offline SenseVoice speech-to-text, Computer Use, LibreOffice layout engine, DingTalk, Feishu/Lark, WeCom), unified with standard **Agent Skills** (`SKILL.md`, compatible with `~/.agents`, `~/.claude`, `~/.codex`, `~/.gemini`, and project folders), local/remote **MCP** servers (with PKCE OAuth), and the curated marketplace.
+A dedicated **Recommended** shelf puts essential desktop capabilities up front (offline SenseVoice speech-to-text, Computer Use, LibreOffice layout engine, DingTalk, Feishu/Lark, WeCom), unified with standard **Agent Skills** (`SKILL.md`, compatible with `~/.agents`, `~/.codex`, `~/.gemini`, and project folders), local/remote **MCP** servers (with PKCE OAuth), and the curated marketplace.
 
 ![Unified Plugin Workbench and Recommended Essentials marketplace](docs/assets/screenshots/04-plugins-workbench-light.png)
 
@@ -131,8 +131,8 @@ flowchart LR
 - **Offline CSP Sandboxed Apps (`veloom-app`)**: Run custom Canvas, visualization, or mini-tool HTML on demand inside an opaque-origin `veloom-app://sandbox/` iframe with strict offline CSP (zero network or local file access), live light/dark theme token sync, and zero-specificity default UI styling. Any `ask` / `copy` / workbench request requires explicit host confirmation and fail-closed permission verification before prefilling a draft.
 
 ### 3. Multi-Engine Chat & Everyday Workflow Upgrades (ACP + Direct APIs)
-- **Official Native CLIs via ACP**: Auto-discovers installed official CLIs including **Antigravity, Codex, Claude Code, Qwen Code, Kimi Code, GitHub Copilot CLI, and OpenCode** with isolated process-group cleanup. Strictly official interfaces only—no reverse proxies, traffic sniffing, or credential scraping.
-- **Direct Model APIs**: First-class support for **DeepSeek (including `deepseek-flash` vision), OpenAI-compatible, Anthropic, and Gemini** endpoints with streaming, single-line collapsible reasoning/tool progress bars, warm-reused MCP session pools, exponential backoff & endpoint circuit breakers, conversation branching/forking, auto-titling, on-demand cross-source memory recall, and multi-currency spend budgets.
+- **Official Native CLIs via ACP**: Auto-discovers installed official CLIs including **Antigravity, Codex, Qwen Code, Kimi Code, GitHub Copilot CLI, and OpenCode** with isolated process-group cleanup. Strictly official interfaces only—no reverse proxies, traffic sniffing, or credential scraping.
+- **Direct Model APIs**: First-class support for **DeepSeek (including `deepseek-flash` vision), OpenAI-compatible, and Gemini** endpoints with streaming, single-line collapsible reasoning/tool progress bars, warm-reused MCP session pools, exponential backoff & endpoint circuit breakers, conversation branching/forking, auto-titling, on-demand cross-source memory recall, and multi-currency spend budgets.
 - **Selection Quote Follow-Up & Prompt Templates**: Highlight text in completed Chat or Loomi replies to trigger an inline popover for **Quote Follow-Up**, **Create Todo**, or **Save to Loomi** with verified provenance and version checks; manage reusable personal prompt templates with CRUD settings and `/tpl` quick expansion.
 
 ### 4. Safe, Visually Monitored Computer Use
@@ -147,7 +147,7 @@ flowchart LR
 
 ### 6. Unified Plugin Workbench (Agent Skills · MCP · Official CLIs)
 - **Recommended Essentials Shelf**: Highlights high-impact desktop extensions right at the top of the marketplace—**Offline Speech Input (SenseVoice)**, **Computer Use**, **LibreOffice Layout Engine**, **DingTalk (`dws`)**, **Feishu/Lark (`@larksuite/cli`)**, and **WeCom (`@wecom/cli`)**—installable on demand with zero core bloat.
-- **Standard Agent Skills**: Discovers and manages `SKILL.md` directories across `~/.agents`, `~/.claude`, `~/.codex`, `~/.gemini`, symlinks, and project-local folders.
+- **Standard Agent Skills**: Discovers and manages `SKILL.md` directories across `~/.agents`, `~/.codex`, `~/.gemini`, symlinks, and project-local folders (explicitly excluding `~/.claude`).
 - **Local & Remote MCP + Built-in Connectors**: Supports stdio MCP servers, remote HTTP/SSE MCP with PKCE OAuth authorization windows, a built-in local Workspace MCP server, plus bundled read-only Mail (IMAP/SMTP) and system Calendar connectors. Collection is off by default until explicitly enabled per source.
 
 ### 7. Automation & Desktop Foundations
@@ -163,6 +163,7 @@ flowchart LR
 - **Least-Privilege Computer Use & Global Kill Switch**: Non-bypassable protocol-level per-app approval, hard isolation from Veloom itself and password managers / Apple Passwords, once-only confirmation for high-risk system settings, `⌘⇧Esc` / `Ctrl+Shift+Esc` instant abort, and strict prohibition in unattended Cron schedules.
 - **System Trash Only (Zero Permanent Delete)**: Every user-facing file/folder cleanup routes through OS Trash (`SafeTrash` / `shell.trashItem` / `/usr/bin/trash`), enforced repo-wide by an AST static guardrail.
 - **Defense in Depth**: Strict project root containment (`O_NOFOLLOW` + protected file patterns), shell command injection defense, `web_fetch` DNS-rebinding SSRF pinning, and a 100% typed Zod IPC gateway (`IpcContract.ts` + `SecureIpc.ts`).
+- **Claude / Anthropic Prohibition Policy**: This repository prohibits reading or crawling by Claude / Anthropic via `CLAUDE.md`, `.claude/settings.json`, and `site/robots.txt`, and hard-blocks Claude CLI, the Anthropic API protocol, Anthropic domains, `claude` / `anthropic/` model invocations, `~/.claude` scanning, and the Claude official plugin marketplace in application code.
 
 ---
 
@@ -175,7 +176,7 @@ Veloom is an open-source, local-first desktop AI Agent workbench. It pulls read-
 Unlike plain chat UIs, Veloom maintains persistent cross-source local memory and proactively prepares actionable cards before you ask. Unlike visual node builders, you do not have to hand-wire fragile pipelines for every task. Unlike cloud-hosted proactive agents, Veloom keeps all data local in SQLite with `local_only` fences, connects directly to local project folders and CLIs, and supports multiple model vendors neutrally.
 
 **Which AI models and local CLIs does Veloom support?**  
-Veloom natively connects to installed official CLIs via ACP (Antigravity, Codex, Claude Code, Qwen Code, Kimi Code, GitHub Copilot CLI, OpenCode) as well as direct model APIs (DeepSeek, OpenAI-compatible endpoints, Anthropic, and Gemini).
+Veloom natively connects to installed official CLIs via ACP (Antigravity, Codex, Qwen Code, Kimi Code, GitHub Copilot CLI, OpenCode) as well as direct model APIs (DeepSeek, OpenAI-compatible endpoints, and Gemini). By project policy, Claude CLI and Anthropic / Claude models are explicitly blocked.
 
 **Does Veloom upload my local folders or emails to a cloud server?**  
 No. Veloom runs completely locally with zero vendor cloud accounts. All memory, original evidence slices, and settings remain in local SQLite and your OS keychain. Every ingestion source is opt-in, and sources marked `local_only` are blocked from being sent to external cloud models.
@@ -195,7 +196,7 @@ Veloom/
 ├── apps/
 │   └── desktop/                  # Electron main process, preload, SecureIpc, Loomi host, Computer Use monitor/approval bridge, scheduler & Office tools
 ├── packages/
-│   ├── acp-gateway/              # Unified engine gateway (ACP CLI process pool + DeepSeek/OpenAI/Anthropic/Gemini APIs)
+│   ├── acp-gateway/              # Unified engine gateway (ACP CLI process pool + DeepSeek/OpenAI-compatible/Gemini APIs)
 │   ├── config-store/             # Atomic serialized config, OS keychain codec, Skills/MCP/CLI registry
 │   ├── context-loom/             # Lightweight Context Loom kernel (SQLite WAL + FTS5, synthesis, todo inference, prep & delivery)
 │   ├── shared/                   # Shared contracts, IpcContract, ComputerUseTypes, SafeTrash, LLM resilience, redacted logger & I18n
@@ -218,7 +219,7 @@ Veloom/
 
 - **Node.js `>= 24.0.0`** (required for built-in `node:sqlite`) and `npm`
 - **OS**: macOS (primary development and local verification target), Windows, or Linux (all validated in CI)
-- At least one inference backend: an installed official CLI (`codex`, `claude`, `agy`, `opencode`, etc.) or a DeepSeek / OpenAI-compatible / Anthropic / Gemini API key
+- At least one inference backend: an installed official CLI (`codex`, `agy`, `opencode`, etc.) or a DeepSeek / OpenAI-compatible / Gemini API key
 
 ### Run Locally
 

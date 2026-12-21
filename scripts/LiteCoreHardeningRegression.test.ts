@@ -561,49 +561,34 @@ test("P2-2 + P2-4: chat leaves no orphan original on error/settings, supports En
   assert.equal(Number(s.db.prepare("SELECT count(*) n FROM originals").get()?.n ?? 0), beforeCount);
 });
 
-test("P2-1 + P1-9: Anthropic 400 thinking fallback strips thinking cleanly, and LiteStateHost.handover retires active legacy deliveries", async (t) => {
-  const seenPayloads: Array<Record<string, unknown>> = [];
-  const res = await coreCompletion(
-    {
-      id: "anthropic-test",
-      name: "Anthropic Proxy",
-      protocol: "anthropic",
-      baseUrl: "https://api.anthropic.com",
-      apiKey: "sk-ant-test",
-      defaultModel: "claude-3-5-sonnet",
-      enabled: true,
-      models: ["claude-3-5-sonnet"],
-    },
-    "claude-3-5-sonnet",
-    { stage: "S2", system: "sys", input: "hello", hash: "h1" },
-    new AbortController().signal,
-    async (_url, init) => {
-      const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
-      seenPayloads.push(body);
-      if ("thinking" in body) {
-        return new Response(
-          JSON.stringify({ error: { message: "thinking is not supported on this model" } }),
-          {
-            status: 400,
-            headers: { "content-type": "application/json" },
-          }
-        );
-      }
-      return Response.json({
-        model: "claude-3-5-sonnet",
-        role: "assistant",
-        stop_reason: "end_turn",
-        content: [{ type: "text", text: '{"ok":true}' }],
-        usage: { input_tokens: 10, output_tokens: 5 },
-      });
-    },
-    undefined,
-    "high"
+test("P2-1 + P1-9: CoreModel blocks legacy Anthropic/Claude profiles, and LiteStateHost.handover retires active legacy deliveries", async (t) => {
+  let calls = 0;
+  await assert.rejects(
+    () =>
+      coreCompletion(
+        {
+          id: "anthropic-test",
+          name: "Anthropic Proxy",
+          protocol: "anthropic" as unknown as "openai-compatible",
+          baseUrl: "https://api.anthropic.com",
+          apiKey: "sk-ant-test",
+          defaultModel: "claude-3-5-sonnet",
+          enabled: true,
+          models: ["claude-3-5-sonnet"],
+        },
+        "claude-3-5-sonnet",
+        { stage: "S2", system: "sys", input: "hello", hash: "h1" },
+        new AbortController().signal,
+        async () => {
+          calls += 1;
+          return Response.json({});
+        },
+        undefined,
+        "high"
+      ),
+    /已禁用/
   );
-  assert.equal(seenPayloads.length, 2);
-  assert.ok("thinking" in seenPayloads[0]);
-  assert.ok(!("thinking" in seenPayloads[1]));
-  assert.equal(res.text, '{"ok":true}');
+  assert.equal(calls, 0);
 
   // P1-9: LiteStateHost.handover retires legacy authorized/attempting deliveries
   const root = isolatedRoot(t);

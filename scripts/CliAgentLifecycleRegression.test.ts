@@ -107,9 +107,9 @@ test("ACP catalog deduplicates flagship vendors and enriches curated binary inst
     "darwin-aarch64"
   );
 
-  assert.equal(CURATED_CLI_RECIPES.length, 7);
+  assert.equal(CURATED_CLI_RECIPES.length, 6);
   assert.equal(
-    CURATED_CLI_RECIPES.some((r) => r.id === "gemini"),
+    CURATED_CLI_RECIPES.some((r) => r.id === "gemini" || r.id === "claude"),
     false
   );
   const agyExtras = curatedInstallExtras.get("antigravity") ?? [];
@@ -321,7 +321,7 @@ test("parseAuthSignals strips ANSI/OSC escapes, captures official OAuth URL & de
   assert.equal(isSafeExternalAuthUrl("file:///etc/passwd"), false);
 });
 
-test("probeCliAuthStatus classifies official codex and claude login status accurately", async () => {
+test("probeCliAuthStatus classifies official codex login status and blocks claude by policy", async () => {
   const workDir = await mkdtemp(join(tmpdir(), "veloom-cli-auth-probe-"));
   try {
     const codexLoggedIn = await makeMockExecutable(workDir, "codex-ok", 'echo "Logged in using ChatGPT"');
@@ -343,12 +343,13 @@ test("probeCliAuthStatus classifies official codex and claude login status accur
     });
     assert.equal(resNo.authStatus, "needs_login");
 
-    const claudeNo = await probeCliAuthStatus({
+    const claudeBlocked = await probeCliAuthStatus({
       id: "claude",
       cliInstalled: true,
       cliPath: claudeLoggedOut,
     });
-    assert.equal(claudeNo.authStatus, "needs_login");
+    assert.equal(claudeBlocked.authStatus, "unknown");
+    assert.match(claudeBlocked.detail ?? "", /已禁用/);
   } finally {
     await rm(workDir, { recursive: true, force: true });
   }

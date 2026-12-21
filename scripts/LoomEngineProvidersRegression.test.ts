@@ -150,12 +150,15 @@ test("C a revoked or unsupported route blocks the plan without promoting another
     assert.throws(() => routing.coreRoute(plan, "S1"));
     assert.throws(() => routing.coreRoute(plan, "S4"));
   }
-  // Anthropic and Gemini direct API protocols are first-class supported alongside OpenAI-compatible
-  for (const proto of ["anthropic", "gemini"] as const) {
-    const plan = routing.coreProvider(split, [primary, { ...secondary, protocol: proto }]);
-    assert.equal(plan.unavailable, undefined);
-    assert.equal(routing.coreRoute(plan, "S1").profile?.protocol, proto);
-  }
+  // Gemini direct API protocol is first-class supported alongside OpenAI-compatible; Anthropic is blocked by policy
+  const geminiPlan = routing.coreProvider(split, [primary, { ...secondary, protocol: "gemini" }]);
+  assert.equal(geminiPlan.unavailable, undefined);
+  assert.equal(routing.coreRoute(geminiPlan, "S1").profile?.protocol, "gemini");
+  const blockedAnthropicPlan = routing.coreProvider(split, [
+    primary,
+    { ...secondary, protocol: "anthropic" as unknown as ApiProviderProfile["protocol"] },
+  ]);
+  assert.ok(blockedAnthropicPlan.unavailable);
   const local = routing.coreProvider(defaults, [
     { ...primary, apiKey: "", baseUrl: "http://localhost:8021" },
   ]);

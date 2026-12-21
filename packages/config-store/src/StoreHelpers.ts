@@ -3,6 +3,12 @@ import { isAbsolute, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { DEFAULT_LOOMI_APPEARANCE, normalizeLoomiAppearance } from "@veloom/shared";
 import {
+  isBlockedApiBaseUrl,
+  isBlockedCliCommand,
+  isBlockedCliProviderId,
+  isBlockedModelId,
+} from "@veloom/shared/BlockedProviders.js";
+import {
   cloneDefaultPromptTemplates,
   MAX_PROMPT_TEMPLATE_BODY_CHARS,
   MAX_PROMPT_TEMPLATES,
@@ -482,15 +488,28 @@ export function sanitizePreferences(raw: Partial<AppPreferences> | null | undefi
   if (raw?.cliOverrides && typeof raw.cliOverrides === "object") {
     for (const [k, v] of Object.entries(raw.cliOverrides)) {
       const cleanKey = k.trim();
-      if (!cleanKey) continue;
+      if (!cleanKey || isBlockedCliProviderId(cleanKey)) continue;
       const cleanEntry = sanitizeCliOverrideEntry(v);
-      if (cleanEntry) {
+      if (
+        cleanEntry &&
+        !isBlockedCliProviderId(cleanEntry.label) &&
+        !isBlockedApiBaseUrl(cleanEntry.website) &&
+        !isBlockedCliCommand(cleanEntry.cliPath, cleanEntry.launchArgs) &&
+        !isBlockedCliCommand(cleanEntry.launchCommand, cleanEntry.launchArgs) &&
+        !isBlockedCliCommand(cleanEntry.binaryCmd, cleanEntry.launchArgs)
+      ) {
         cliOverrides[cleanKey] = cleanEntry;
       }
     }
   }
   const hiddenCliProviders = Array.isArray(raw?.hiddenCliProviders)
-    ? Array.from(new Set(raw.hiddenCliProviders.map((id) => String(id ?? "").trim()).filter(Boolean)))
+    ? Array.from(
+        new Set(
+          raw.hiddenCliProviders
+            .map((id) => String(id ?? "").trim())
+            .filter((id) => Boolean(id) && !isBlockedCliProviderId(id))
+        )
+      )
     : [];
   const cliInstallDir =
     typeof raw?.cliInstallDir === "string" && raw.cliInstallDir.trim() ? raw.cliInstallDir.trim() : null;
@@ -499,26 +518,35 @@ export function sanitizePreferences(raw: Partial<AppPreferences> | null | undefi
     for (const [k, v] of Object.entries(raw.defaultModesByProvider)) {
       const cleanK = k.trim();
       const cleanV = typeof v === "string" ? v.trim() : "";
-      if (cleanK && cleanV) defaultModesByProvider[cleanK] = cleanV;
+      if (cleanK && cleanV && !isBlockedCliProviderId(cleanK)) defaultModesByProvider[cleanK] = cleanV;
     }
   }
+  const sanitizeProviderRef = (val: unknown): AppPreferences["defaultProviderId"] => {
+    if (typeof val !== "string") return null;
+    const trimmed = val.trim();
+    if (!trimmed || isBlockedCliProviderId(trimmed)) return null;
+    return trimmed as AppPreferences["defaultProviderId"];
+  };
+  const sanitizeModelRef = (val: unknown): string | null => {
+    if (typeof val !== "string") return null;
+    const trimmed = val.trim();
+    if (!trimmed || isBlockedModelId(trimmed)) return null;
+    return trimmed;
+  };
   const rawProxy = raw?.networkProxy;
   const proxyUrl = typeof rawProxy?.url === "string" ? rawProxy.url.trim() : "";
   const proxyBypass =
     typeof rawProxy?.bypass === "string" && rawProxy.bypass.trim()
       ? rawProxy.bypass.trim()
       : "localhost,127.0.0.1,::1";
+  const loomBackgroundProviderId = sanitizeProviderRef(raw?.loomBackgroundProviderId);
   return {
     theme,
     contentFontSize,
     codeFontSize,
     enterKeyMode,
-    defaultProviderId:
-      typeof raw?.defaultProviderId === "string" && raw.defaultProviderId.trim()
-        ? (raw.defaultProviderId.trim() as AppPreferences["defaultProviderId"])
-        : null,
-    defaultModelId:
-      typeof raw?.defaultModelId === "string" && raw.defaultModelId.trim() ? raw.defaultModelId.trim() : null,
+    defaultProviderId: sanitizeProviderRef(raw?.defaultProviderId),
+    defaultModelId: sanitizeModelRef(raw?.defaultModelId),
     defaultThoughtLevel:
       typeof raw?.defaultThoughtLevel === "string" && raw.defaultThoughtLevel.trim()
         ? raw.defaultThoughtLevel.trim()
@@ -530,30 +558,15 @@ export function sanitizePreferences(raw: Partial<AppPreferences> | null | undefi
       typeof raw?.loomBackgroundThoughtLevel === "string"
         ? raw.loomBackgroundThoughtLevel.trim() || null
         : null,
-    loomLightProviderId:
-      typeof raw?.loomLightProviderId === "string"
-        ? (raw.loomLightProviderId.trim() as AppPreferences["loomLightProviderId"]) || null
-        : null,
-    loomLightModelId: typeof raw?.loomLightModelId === "string" ? raw.loomLightModelId.trim() || null : null,
+    loomLightProviderId: sanitizeProviderRef(raw?.loomLightProviderId),
+    loomLightModelId: sanitizeModelRef(raw?.loomLightModelId),
     loomLightThoughtLevel:
       typeof raw?.loomLightThoughtLevel === "string" ? raw.loomLightThoughtLevel.trim() || null : null,
-    loomBackgroundDeferred:
-      raw?.loomBackgroundDeferred === true &&
-      !(typeof raw.loomBackgroundProviderId === "string" && raw.loomBackgroundProviderId.trim()),
-    loomBackgroundProviderId:
-      typeof raw?.loomBackgroundProviderId === "string" && raw.loomBackgroundProviderId.trim()
-        ? (raw.loomBackgroundProviderId.trim() as AppPreferences["loomBackgroundProviderId"])
-        : null,
-    loomBackgroundModelId:
-      typeof raw?.loomBackgroundModelId === "string" && raw.loomBackgroundModelId.trim()
-        ? raw.loomBackgroundModelId.trim()
-        : null,
-    summaryProviderId:
-      typeof raw?.summaryProviderId === "string" && raw.summaryProviderId.trim()
-        ? (raw.summaryProviderId.trim() as AppPreferences["summaryProviderId"])
-        : null,
-    summaryModelId:
-      typeof raw?.summaryModelId === "string" && raw.summaryModelId.trim() ? raw.summaryModelId.trim() : null,
+    loomBackgroundDeferred: raw?.loomBackgroundDeferred === true && !loomBackgroundProviderId,
+    loomBackgroundProviderId,
+    loomBackgroundModelId: sanitizeModelRef(raw?.loomBackgroundModelId),
+    summaryProviderId: sanitizeProviderRef(raw?.summaryProviderId),
+    summaryModelId: sanitizeModelRef(raw?.summaryModelId),
     closeBehavior,
     openAtLogin: Boolean(raw?.openAtLogin),
     notifications: {

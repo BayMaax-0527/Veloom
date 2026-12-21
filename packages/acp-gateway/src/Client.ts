@@ -1,6 +1,12 @@
 import { execFile, spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { realpathSync } from "node:fs";
 import { Readable, Writable } from "node:stream";
 import * as acp from "@agentclientprotocol/sdk";
+import {
+  assertAllowedCliProvider,
+  BLOCKED_CLAUDE_POLICY_REASON,
+  isBlockedModelId,
+} from "@veloom/shared/BlockedProviders.js";
 import type {
   AvailableCommandItem,
   PlanEntryItem,
@@ -90,11 +96,18 @@ export function extractProviderConfigState(
     modes = previous.modes;
   }
 
+  const allowedModels =
+    modelOpt && modelOpt.type === "select"
+      ? flattenSelectOptions(modelOpt.options).filter((opt) => !isBlockedModelId(opt.value))
+      : [];
+  const rawCurrentModelId = modelOpt && modelOpt.type === "select" ? modelOpt.currentValue : null;
+  const currentModelId = rawCurrentModelId && !isBlockedModelId(rawCurrentModelId) ? rawCurrentModelId : null;
+
   return {
     providerId,
     modelConfigId: modelOpt?.id ?? null,
-    currentModelId: modelOpt && modelOpt.type === "select" ? modelOpt.currentValue : null,
-    models: modelOpt && modelOpt.type === "select" ? flattenSelectOptions(modelOpt.options) : [],
+    currentModelId,
+    models: allowedModels,
     thoughtConfigId: thoughtOpt?.id ?? null,
     currentThoughtLevel: thoughtOpt && thoughtOpt.type === "select" ? thoughtOpt.currentValue : null,
     thoughtLevels: thoughtOpt && thoughtOpt.type === "select" ? flattenSelectOptions(thoughtOpt.options) : [],
@@ -460,6 +473,17 @@ export class AcpGatewaySession {
 
   async connect(): Promise<acp.InitializeResponse> {
     if (this.child) throw new Error("ACP connection already started");
+    let resolvedCommand: string | null = null;
+    try {
+      resolvedCommand = realpathSync(this.command);
+    } catch {
+      resolvedCommand = null;
+    }
+    assertAllowedCliProvider({
+      command: this.command,
+      args: this.args,
+      resolvedPath: resolvedCommand,
+    });
     const lifecycle = new AbortController();
     this.lifecycle = lifecycle;
     const childEnv: NodeJS.ProcessEnv = { ...process.env };
@@ -607,6 +631,9 @@ export class AcpGatewaySession {
     if (!this.connection || !this.sessionId) {
       throw new Error("ACP session not created");
     }
+    if (isBlockedModelId(value)) {
+      throw new Error(BLOCKED_CLAUDE_POLICY_REASON);
+    }
     return await this.waitForRequest(
       this.connection.agent.request(acp.methods.agent.session.setConfigOption, {
         sessionId: this.sessionId,
@@ -642,9 +669,23 @@ export class AcpGatewaySession {
     options: acp.NewSessionResponse["configOptions"],
     modes?: acp.NewSessionResponse["modes"]
   ): Promise<ProviderConfigState> {
+    if (prefs.modelId && isBlockedModelId(prefs.modelId)) {
+      throw new Error(BLOCKED_CLAUDE_POLICY_REASON);
+    }
     let config = extractProviderConfigState(prefs.providerId, options, modes);
-    if (prefs.modelId && config.modelConfigId && prefs.modelId !== config.currentModelId) {
-      const updated = await this.setConfigOption(config.modelConfigId, prefs.modelId);
+    const rawModelOpt = Array.isArray(options)
+      ? options.find((o) => o.type === "select" && (o.category === "model" || o.id === "model"))
+      : undefined;
+    const bootedWithBlockedModel = Boolean(
+      rawModelOpt && rawModelOpt.type === "select" && isBlockedModelId(rawModelOpt.currentValue)
+    );
+    const targetModelId =
+      prefs.modelId || (bootedWithBlockedModel ? (config.models[0]?.value ?? null) : null);
+    if (bootedWithBlockedModel && !targetModelId) {
+      throw new Error(BLOCKED_CLAUDE_POLICY_REASON);
+    }
+    if (targetModelId && config.modelConfigId && targetModelId !== config.currentModelId) {
+      const updated = await this.setConfigOption(config.modelConfigId, targetModelId);
       config = extractProviderConfigState(prefs.providerId, updated.configOptions, undefined, config);
     }
     if (prefs.thoughtLevel && config.thoughtConfigId && prefs.thoughtLevel !== config.currentThoughtLevel) {

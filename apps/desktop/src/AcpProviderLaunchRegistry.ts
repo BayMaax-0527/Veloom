@@ -5,7 +5,8 @@ import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import { promisify } from "node:util";
 import type * as acp from "@agentclientprotocol/sdk";
-import type { ProviderInfo } from "../../../packages/shared/src/Types.js";
+import { isBlockedCliProviderId } from "@veloom/shared/BlockedProviders.js";
+import type { ProviderInfo } from "@veloom/shared/Types.js";
 import {
   cleanSpawnEnv,
   mergeCodexConfigEnv,
@@ -493,120 +494,10 @@ const antigravityAdapter: AcpProviderLaunchAdapter = {
   },
 };
 
-function isClaudePluginDisabledInSettings(
-  pluginKey: string,
-  enabledPluginsMap: Record<string, unknown> | null
-): boolean {
-  if (!enabledPluginsMap) return false;
-  if (Object.hasOwn(enabledPluginsMap, pluginKey) && enabledPluginsMap[pluginKey] === false) {
-    return true;
-  }
-  const short = pluginKey.split("@")[0];
-  if (short && Object.hasOwn(enabledPluginsMap, short) && enabledPluginsMap[short] === false) {
-    return true;
-  }
-  return false;
-}
-
-const claudeAdapter: AcpProviderLaunchAdapter = {
-  id: "claude",
-  getFingerprintTargets(_providerId, opts) {
-    const home = opts.homeDir ?? homedir();
-    return [
-      { path: join(home, ".claude", "plugins", "installed_plugins.json"), scanDepth: 0 },
-      { path: join(home, ".claude", "plugins"), scanDepth: 2 },
-      { path: join(home, ".claude", "settings.json"), scanDepth: 0 },
-      { path: join(home, ".claude.json"), scanDepth: 0 },
-    ];
-  },
-  async resolveInteractive(ctx) {
-    const home = ctx.homeDir ?? homedir();
-    const claudeDir = join(home, ".claude");
-    const pluginsRoot = join(claudeDir, "plugins");
-    const officialNames: string[] = [];
-    const repairedServers: acp.McpServer[] = [];
-    const binDirs: string[] = [];
-
-    const settingsRaw = await readJsonSafeBounded(join(claudeDir, "settings.json"), claudeDir);
-    const enabledPluginsMap =
-      isRecord(settingsRaw) && isRecord(settingsRaw.enabledPlugins) ? settingsRaw.enabledPlugins : null;
-
-    const normalizedProjectPath = ctx.projectPath ? resolve(ctx.projectPath) : null;
-    const installedDoc = await readJsonSafeBounded(join(pluginsRoot, "installed_plugins.json"), pluginsRoot);
-    if (isRecord(installedDoc)) {
-      const pluginMap = isRecord(installedDoc.plugins) ? installedDoc.plugins : installedDoc;
-      for (const [pluginKey, val] of Object.entries(pluginMap)) {
-        if (!Object.hasOwn(pluginMap, pluginKey)) continue;
-        if (isClaudePluginDisabledInSettings(pluginKey, enabledPluginsMap)) continue;
-        const records = Array.isArray(val) ? val : isRecord(val) ? [val] : [];
-        const applicable = records.filter((r): r is Record<string, unknown> => {
-          if (!isRecord(r) || r.enabled === false) return false;
-          if (typeof r.installPath !== "string" || !r.installPath.trim()) return false;
-          const scope = typeof r.scope === "string" ? r.scope.trim().toLowerCase() : "user";
-          if (scope === "user" || !scope) return true;
-          if (
-            (scope === "project" || scope === "local") &&
-            typeof r.projectPath === "string" &&
-            normalizedProjectPath
-          ) {
-            return resolve(r.projectPath) === normalizedProjectPath;
-          }
-          return false;
-        });
-        const chosen = applicable[applicable.length - 1];
-        if (!chosen) continue;
-        const installPath = String(chosen.installPath).trim();
-        if (!isAbsolute(installPath) || !(await isExistingDir(installPath))) continue;
-        // Require plugin installPath to reside within ~/.claude/plugins to block arbitrary host dir injection.
-        if (!(await isRealPathContainedInside(pluginsRoot, installPath))) continue;
-        const inspected = await inspectPluginMcpDir(installPath, {
-          hostSupportsPlaceholders: true,
-          env: ctx.baseEnv,
-          extraSearchDirs: ctx.extraSearchDirs,
-        });
-        officialNames.push(...inspected.officialNames);
-        repairedServers.push(...inspected.repairedServers);
-        binDirs.push(...inspected.binDirs);
-      }
-    }
-
-    // Read ONLY `mcpServers` keys from ~/.claude.json and ~/.claude/settings.json (never touch auth fields).
-    const claudeConfigs: Array<{ doc: Record<string, unknown> | null; baseDir: string }> = [
-      {
-        doc: extractOnlyMcpServersDoc(await readJsonSafeBounded(join(home, ".claude.json"), home)),
-        baseDir: home,
-      },
-      {
-        doc: extractOnlyMcpServersDoc(settingsRaw),
-        baseDir: claudeDir,
-      },
-    ];
-    for (const { doc, baseDir } of claudeConfigs) {
-      if (!doc) continue;
-      const inspected = await inspectMcpConfigObject(doc, {
-        baseDir,
-        strictWrapper: true,
-        hostSupportsPlaceholders: true,
-        env: ctx.baseEnv,
-        extraSearchDirs: ctx.extraSearchDirs,
-      });
-      officialNames.push(...inspected.officialNames);
-      repairedServers.push(...inspected.repairedServers);
-    }
-
-    return {
-      binDirs,
-      extraMcpServers: dedupeMcpServers(repairedServers),
-      officialToolKeys: collectOfficialKeysFromNames(officialNames),
-      cacheable: true,
-    };
-  },
-};
-
 const genericFallbackAdapter: AcpProviderLaunchAdapter = {
   id: "*",
   getFingerprintTargets(providerId, opts) {
-    if (!isSafeProviderDotDirId(providerId)) return [];
+    if (isBlockedCliProviderId(providerId) || !isSafeProviderDotDirId(providerId)) return [];
     const home = opts.homeDir ?? homedir();
     const dotDir = join(home, `.${providerId}`);
     const targets: FingerprintTarget[] = [
@@ -625,7 +516,7 @@ const genericFallbackAdapter: AcpProviderLaunchAdapter = {
   },
   async resolveInteractive(ctx) {
     const providerId = ctx.provider.id;
-    if (!isSafeProviderDotDirId(providerId)) {
+    if (isBlockedCliProviderId(providerId) || !isSafeProviderDotDirId(providerId)) {
       return { binDirs: [], extraMcpServers: [], officialToolKeys: new Set(), cacheable: true };
     }
     const home = ctx.homeDir ?? homedir();
@@ -698,7 +589,6 @@ const genericFallbackAdapter: AcpProviderLaunchAdapter = {
 const adapters = new Map<string, AcpProviderLaunchAdapter>([
   [codexAdapter.id, codexAdapter],
   [antigravityAdapter.id, antigravityAdapter],
-  [claudeAdapter.id, claudeAdapter],
 ]);
 
 function getAdapter(providerId: string): AcpProviderLaunchAdapter {
@@ -719,6 +609,7 @@ export async function computeProviderLaunchFingerprint(
   providerId: string,
   options: ProviderFingerprintOptions = {}
 ): Promise<string> {
+  if (isBlockedCliProviderId(providerId)) return "";
   const adapter = getAdapter(providerId);
   const targets = [...adapter.getFingerprintTargets(providerId, options)];
   if (options.cliPath && isAbsolute(options.cliPath) && (await isExistingFile(options.cliPath))) {
@@ -780,6 +671,16 @@ function applyAdapterResolution(
 export async function prepareInteractiveProviderLaunch(
   ctx: ProviderLaunchContext
 ): Promise<PreparedProviderLaunch> {
+  if (isBlockedCliProviderId(ctx.provider.id)) {
+    return {
+      env: ctx.baseEnv,
+      args: [...ctx.provider.launchArgs],
+      extraMcpServers: [],
+      officialToolKeys: new Set(),
+      fingerprint: "",
+      effectiveSignature: "blocked",
+    };
+  }
   const fingerprintOptions: ProviderFingerprintOptions = {
     homeDir: ctx.homeDir,
     codexHome: ctx.baseEnv.CODEX_HOME,

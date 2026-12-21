@@ -68,13 +68,13 @@
 
 ### 3.1 全引擎平等支持与并发分工
 
-- **支持的后台引擎**：所有已启用的直连 API（**OpenAI 兼容**、**Anthropic `/v1/messages`**、**Gemini `:generateContent`**）与已就绪的原生 **ACP CLI 引擎**（Antigravity、Codex、Claude Code、OpenCode 等）在 S0–S4 享有完全平等的调度地位。
+- **支持的后台引擎**：所有已启用的直连 API（**OpenAI 兼容**、**Gemini `:generateContent`**）与已就绪的原生 **ACP CLI 引擎**（Antigravity、Codex、OpenCode 等；已全链路封禁 Claude CLI 与 Anthropic/Claude 模型）在 S0–S4 享有完全平等的调度地位。
 - **按来源分工与并发**：用户可在「设置 → 模型与引擎」配置整理模型与全局初筛模型，也可在「脉络 → 范围 → 来源管理」为不同来源单独指派初筛引擎（例如工作区 → Antigravity、钉钉 → Codex、邮箱 → 直连 API）。不同凭据/引擎在 S1 阶段自动分配至独立并发通道并行执行，全部封存后再由整理模型统一执行 S2–S4。
 - **不擅自降级与静默换型**：主模型或全局初筛不可用时中止整轮并明确提示原因；单来源指定模型不可用时仅标记该来源缺口，绝不把材料改派给未获授权的其他模型。
 - **协议兼容与型号核验（`CoreModel.ts` / `CoreAcpModel.ts` / `Contracts.ts`）**：
   - OpenAI 推理模型（`o1`/`o3`/`o4`/`gpt-5*`）自动切换 `max_completion_tokens`，第三方兼容网关遇 HTTP 400 自动回退不兼容的 `reasoning_effort`/`max_tokens` 参数；Gemini 自动纳入思考预算并累加 `thoughtsTokenCount`。
   - ACP CLI 通过 `CoreAcpModel.ts` 进程池（45s 空闲回收，在 `DesktopLoom.close()` 与 `settingsChanged()` 中主动清理）运行于隔离空沙箱（`.mcp.json` 置空 + 禁工具 `AGENTS.md` + `VELOOM_LOOM_ISOLATED=1`），所有权限请求 fail-closed 取消。
-  - `matchesReportedModel()` 允许 ACP `"default"`/`"auto"`、多段日期/预览后缀及跨厂商/Bedrock 前缀，同时严格拦截任何降级替换（如 `mini`/`flash`/`haiku`/`lite`）。
+  - `matchesReportedModel()` 允许 ACP `"default"`/`"auto"`、多段日期/预览后缀及跨厂商前缀，同时严格拦截任何降级替换（如 `mini`/`flash`/`lite`）。
   - ACP 探针列表具备 15s TTL 缓存（`CoreAccess.ts`，设置变更时立即失效），且每次推理发包前仍通过 `beforeSend: () => this.revalidate(signal)` 复核权限与美元预算上限；累计费用报告（`cumulative: true`）绝不误计入单次预算。
 
 ### 3.2 全来源只读采集边界
@@ -135,7 +135,7 @@
 | **05** | 低打扰桌面提醒 | 桌面提醒共享 3 小时冷却、24 小时 2 批上限、合并与免打扰；重复输入零提醒。 | `Brief.ts`、`CoreContinuity.ts` |
 | **06** | 文档先于推演 | 多源先归纳为可见文档段落，再跨篇推演事项与行动建议；个人工作区开放清单自动进入待办与追踪。 | `NativeSynthesis.ts`、`NativeStore.ts` |
 | **07** | 模型语义程序守边界 | 模型负责语义归纳、分组、关联与待办推演，程序严格把守出处白名单、权限、人工编辑保护与受控交付边界。 | `Pipeline.ts`、`NativeStore.ts`、`DeliveryMaterial.ts` |
-| **08** | 多引擎平等与分工 | 单模型可走通；API（OpenAI/Anthropic/Gemini）与就绪 ACP CLI 平等支持并发分工，失败绝不擅自改派。 | `CoreProvider.ts`、`CoreRoutes.ts`、`CoreAcpModel.ts` |
+| **08** | 多引擎平等与分工 | 单模型可走通；API（OpenAI 兼容/Gemini）与就绪 ACP CLI 平等支持并发分工（已全链路禁用 Anthropic/Claude），失败绝不擅自改派。 | `CoreProvider.ts`、`CoreRoutes.ts`、`CoreAcpModel.ts` |
 | **09** | 记忆召回不增信 | 历史按相关性、时效与可信度取舍，单纯召回或重放不提升可信度。 | `MemoryRecall.ts`、`MemoryRetention.ts` |
 | **10** | 总量控制与整理 | 主动增改同主题原篇、保留人工编辑段落并清理已删原件的陈旧模型段落；后台记忆仅入 SQLite。 | `LibraryRetention.ts`、`NativeStore.ts` |
 | **11** | 价值分层存留 | 按长期价值、有效期与原件可恢复性存留；保护规律、分母、反证、人工修改、规则与未结责任。 | `LibraryRetention.ts`、`LibraryStorage.ts` |

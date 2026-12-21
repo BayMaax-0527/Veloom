@@ -211,7 +211,7 @@ test("aggregator merges Official MCP Registry, offline fallback, custom marketpl
     assert.equal(wiki.sourceKind, "custom_json");
     assert.equal(wiki.installSpec.kind, "mcp_http");
 
-    // Verify custom parser also handles Claude/Codex nested interface metadata
+    // Verify custom parser also handles Codex nested interface metadata
     const parsedDirect = parseCustomMarketplaceJson(
       {
         name: "demo",

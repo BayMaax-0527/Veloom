@@ -45,7 +45,8 @@ test("ModelRegistry resolves canonical IDs, aliases, provider prefixes, context 
   assert.equal(resolveModelContextWindow("models/gemini-2.5-pro-latest"), 1_048_576);
   assert.equal(resolveModelContextWindow("unknown-custom-model", 64_000), 64_000);
 
-  assert.deepEqual(resolveModelThoughtLevels("claude-sonnet-4-5-20250929"), ["off", "low", "medium", "high"]);
+  assert.equal(findModelSpec("claude-sonnet-4-5-20250929"), null);
+  assert.deepEqual(resolveModelThoughtLevels("gemini-2.5-flash"), ["off", "low", "medium", "high"]);
   assert.deepEqual(resolveModelThoughtLevels("custom-model", "gemini"), ["off", "low", "medium", "high"]);
   assert.deepEqual(resolveModelThoughtLevels("custom-model", "openai-compatible"), []);
 

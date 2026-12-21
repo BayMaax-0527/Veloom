@@ -85,7 +85,6 @@ export const electronFetch: typeof fetch = async (input, init) => {
 const providerProxyTargets: Record<string, string> = {
   codex: "https://chatgpt.com",
   antigravity: "https://cloudcode-pa.googleapis.com",
-  claude: "https://api.anthropic.com",
 };
 
 export function buildCliSpawnEnv(

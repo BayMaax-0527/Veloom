@@ -14,11 +14,9 @@ export const GITHUB_MCP_REGISTRY_URL = "https://api.mcp.github.com/v0.1/servers"
 export const OPENAI_OFFICIAL_MARKETPLACE_URL =
   "https://raw.githubusercontent.com/openai/plugins/main/.agents/plugins/marketplace.json";
 export const OPENAI_OFFICIAL_PLUGIN_RAW_BASE = "https://raw.githubusercontent.com/openai/plugins/main";
-export const CLAUDE_OFFICIAL_MARKETPLACE_URL =
-  "https://raw.githubusercontent.com/anthropics/claude-plugins-official/main/.claude-plugin/marketplace.json";
 
 const BENCHMARK_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
-const BENCHMARK_CACHE_VERSION = 2;
+const BENCHMARK_CACHE_VERSION = 3;
 const FETCH_CONCURRENCY = 16;
 
 export const CURATED_MIN_ORG_STARS = 100;
@@ -32,34 +30,7 @@ const GENERIC_DOMAINS = new Set([
   "pypi.org",
   "openai.com",
   "chatgpt.com",
-  "anthropic.com",
-  "claude.ai",
-  "claude.com",
   "modelcontextprotocol.io",
-]);
-
-const GENERIC_ORGS = new Set(["openai", "anthropics", "modelcontextprotocol"]);
-
-const INTERNAL_BENCHMARK_SLUGS = new Set([
-  "fakechat",
-  "plugin-dev",
-  "plugin-eval",
-  "hookify",
-  "ralph-loop",
-  "claude-code-setup",
-  "claude-md-management",
-  "commit-commands",
-  "code-review",
-  "code-simplifier",
-  "feature-dev",
-  "frontend-design",
-  "security-guidance",
-  "pr-review-toolkit",
-  "explanatory-output-style",
-  "learning-output-style",
-  "playground",
-  "codex-security",
-  "openai-developers",
 ]);
 
 export interface GithubRegistryPublisherMeta {
@@ -279,55 +250,6 @@ async function fetchJsonWithTimeout(
   }
 }
 
-function collectClaudeBenchmarkSignals(
-  raw: unknown,
-  domains: Set<string>,
-  orgs: Set<string>,
-  slugs: Set<string>
-) {
-  if (!raw || typeof raw !== "object") return;
-  const plugins = (raw as { plugins?: unknown[] }).plugins;
-  if (!Array.isArray(plugins)) return;
-
-  for (const entry of plugins) {
-    if (!entry || typeof entry !== "object") continue;
-    const rec = entry as Record<string, unknown>;
-    const name = cleanText(rec.name).toLowerCase();
-    if (!name || INTERNAL_BENCHMARK_SLUGS.has(name)) continue;
-
-    const source = rec.source;
-    const isInternalOnly = typeof source === "string" && source.startsWith("./plugins/");
-    if (isInternalOnly) continue;
-
-    slugs.add(name);
-    const homepage = cleanText(rec.homepage);
-    const domain = homepage ? normalizeApexDomain(homepage) : null;
-    if (domain) domains.add(domain);
-
-    const urlsToInspect = [
-      homepage,
-      typeof source === "object" && source ? cleanText((source as Record<string, unknown>).url) : "",
-    ];
-    for (const candidateUrl of urlsToInspect) {
-      const slug = extractGithubRepoSlug(candidateUrl);
-      if (slug) {
-        const org = slug.split("/")[0];
-        if (org && !GENERIC_ORGS.has(org)) orgs.add(org);
-      }
-      const d = candidateUrl ? normalizeApexDomain(candidateUrl) : null;
-      if (d) domains.add(d);
-    }
-
-    if (typeof source === "object" && source) {
-      const repoField = cleanText((source as Record<string, unknown>).repo);
-      if (repoField && repoField.includes("/")) {
-        const org = repoField.split("/")[0].toLowerCase();
-        if (org && !GENERIC_ORGS.has(org)) orgs.add(org);
-      }
-    }
-  }
-}
-
 async function fetchOpenAiOfficialOpenMcps(
   raw: unknown,
   fetchImpl: typeof fetch,
@@ -463,19 +385,13 @@ export async function loadOfficialBenchmarkSnapshot(params: {
 
   if (cacheValid) return cached;
 
-  const [openaiRaw, claudeRaw] = await Promise.all([
-    fetchJsonWithTimeout(params.fetchImpl, OPENAI_OFFICIAL_MARKETPLACE_URL, 8000),
-    fetchJsonWithTimeout(params.fetchImpl, CLAUDE_OFFICIAL_MARKETPLACE_URL, 8000),
-  ]);
+  const openaiRaw = await fetchJsonWithTimeout(params.fetchImpl, OPENAI_OFFICIAL_MARKETPLACE_URL, 8000);
 
   const hasValidOpenAi = Boolean(
     openaiRaw && typeof openaiRaw === "object" && Array.isArray((openaiRaw as { plugins?: unknown }).plugins)
   );
-  const hasValidClaude = Boolean(
-    claudeRaw && typeof claudeRaw === "object" && Array.isArray((claudeRaw as { plugins?: unknown }).plugins)
-  );
 
-  if (!hasValidOpenAi && !hasValidClaude) {
+  if (!hasValidOpenAi) {
     return cached && cached.version === BENCHMARK_CACHE_VERSION ? cached : emptyOfficialBenchmarkSnapshot();
   }
 
@@ -483,12 +399,7 @@ export async function loadOfficialBenchmarkSnapshot(params: {
   const orgs = new Set<string>();
   const slugs = new Set<string>();
 
-  if (hasValidClaude) {
-    collectClaudeBenchmarkSignals(claudeRaw, domains, orgs, slugs);
-  }
-  const openaiMcpItems = hasValidOpenAi
-    ? await fetchOpenAiOfficialOpenMcps(openaiRaw, params.fetchImpl, domains, slugs)
-    : [];
+  const openaiMcpItems = await fetchOpenAiOfficialOpenMcps(openaiRaw, params.fetchImpl, domains, slugs);
 
   const snapshot: OfficialBenchmarkSnapshot = {
     version: BENCHMARK_CACHE_VERSION,
@@ -519,7 +430,7 @@ export function passesCuratedAdmissionGate(params: {
   if (params.isCuratedKnown) return true;
   // Synthetic or non-GitHub rows without GitHub star telemetry pass through (keeps unit fixtures & custom registries intact).
   if (typeof params.githubStars !== "number") return true;
-  // 1) Official partner aligned with Claude / OpenAI official catalogs (must be published by a verified org).
+  // 1) Official partner aligned with OpenAI official catalogs (must be published by a verified org).
   if (params.benchmarkAligned && params.isOfficialOrg) return true;
   // 2) Verified organization server with meaningful community adoption (>= 100 stars).
   if (params.isOfficialOrg && params.githubStars >= CURATED_MIN_ORG_STARS) return true;

@@ -4,7 +4,6 @@ export type ProviderBrandId =
   | "antigravity"
   | "gemini"
   | "openai"
-  | "anthropic"
   | "deepseek"
   | "qwen"
   | "kimi"
@@ -44,10 +43,6 @@ const CLI_ID_BRAND_MAP: Record<string, ProviderBrandId> = {
   codex: "openai",
   "codex-acp": "openai",
   openai: "openai",
-  claude: "anthropic",
-  "claude-code": "anthropic",
-  "claude-acp": "anthropic",
-  anthropic: "anthropic",
   deepseek: "deepseek",
   qwen: "qwen",
   "qwen-code": "qwen",
@@ -91,7 +86,6 @@ function matchBrandByUrl(rawUrl?: string | null): ProviderBrandId | null {
 
   if (hostMatches(host, "deepseek.com")) return "deepseek";
   if (hostMatches(host, "openai.com") || hostMatches(host, "openai.azure.com")) return "openai";
-  if (hostMatches(host, "anthropic.com") || hostMatches(host, "claude.ai")) return "anthropic";
   if (hostMatches(host, "antigravity.google")) return "antigravity";
   if (
     hostMatches(host, "googleapis.com") ||
@@ -155,7 +149,6 @@ function matchBrandByText(text?: string | null): ProviderBrandId | null {
   if (/\bcopilot\b/.test(s)) return "copilot";
   if (/\bopencode\b/.test(s)) return "opencode";
   if (/\bcursor\b/.test(s)) return "cursor";
-  if (/\bclaude\b|\banthropic\b/.test(s)) return "anthropic";
   if (/\bgemini\b/.test(s)) return "gemini";
   if (/\bopenai\b|\bcodex\b|\bchatgpt\b/.test(s)) return "openai";
   if (/\bqwen\b|\bdashscope\b|通义千问|千问/.test(s)) return "qwen";
@@ -178,7 +171,7 @@ export function matchBrandByModelId(modelId?: string | null): ProviderBrandId | 
   const raw = modelId.trim().toLowerCase();
   if (!raw) return null;
 
-  // Handle vendor-prefixed IDs such as "deepseek/deepseek-r1" or "anthropic/claude-sonnet-4"
+  // Handle vendor-prefixed IDs such as "deepseek/deepseek-r1" or "openai/gpt-4.1"
   const slashIdx = raw.indexOf("/");
   if (slashIdx > 0) {
     const prefix = raw.slice(0, slashIdx);
@@ -192,7 +185,6 @@ export function matchBrandByModelId(modelId?: string | null): ProviderBrandId | 
 
   const tail = slashIdx > 0 ? raw.slice(slashIdx + 1) : raw;
   if (/^deepseek/.test(tail)) return "deepseek";
-  if (/^claude/.test(tail)) return "anthropic";
   if (/^gemini|^gemma/.test(tail)) return "gemini";
   if (/^(gpt-|o1\b|o1-|o3\b|o3-|o4\b|o4-|chatgpt-|codex)/.test(tail)) return "openai";
   if (/^(qwen|qwq|qvq)/.test(tail)) return "qwen";
@@ -240,7 +232,6 @@ export function resolveProviderBrand(
   if (byBaseUrl) return byBaseUrl;
 
   // 2. Native vendor-specific API protocol
-  if (input.protocol === "api-anthropic" || input.protocol === "anthropic") return "anthropic";
   if (input.protocol === "api-gemini" || input.protocol === "gemini") return "gemini";
 
   // 3. Profile display name (e.g. "DeepSeek 中转", "Kimi 代理")

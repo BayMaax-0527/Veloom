@@ -26,7 +26,7 @@ function makeReq(stage: Request["stage"] = "S1", input = '{"blocks":[]}'): Reque
   };
 }
 
-test("CoreModel omits artificial max_tokens for OpenAI-compatible & Gemini unregistered models, falls back on Anthropic cap, and detects context overflow", async () => {
+test("CoreModel omits artificial max_tokens for OpenAI-compatible & Gemini unregistered models, blocks Anthropic/Claude, and detects context overflow", async () => {
   resetCoreModelCircuitBreaker();
 
   // 1. OpenAI-compatible unregistered reasoning model (e.g. deepseek-v4.1-flash): no max_tokens / max_completion_tokens
@@ -90,45 +90,26 @@ test("CoreModel omits artificial max_tokens for OpenAI-compatible & Gemini unreg
     undefined
   );
 
-  // 3. Anthropic requires max_tokens and automatically lowers on HTTP 400 model max_tokens error
-  const anthropicProfile: ApiProviderProfile = {
-    id: "anthropic-test",
-    name: "Anthropic",
-    protocol: "anthropic",
-    baseUrl: "https://anthropic.example.test/v1",
-    apiKey: "sk-ant-test",
-    models: ["claude-legacy-custom"],
-    defaultModel: "claude-legacy-custom",
-    enabled: true,
-  };
-  const anthropicMaxSeen: number[] = [];
-  const anthropicReply = await coreCompletion(
-    anthropicProfile,
-    "claude-legacy-custom",
-    makeReq(),
-    new AbortController().signal,
-    async (_url, init) => {
-      const body = JSON.parse(String(init?.body)) as { max_tokens: number };
-      anthropicMaxSeen.push(body.max_tokens);
-      if (anthropicMaxSeen.length === 1) {
-        return new Response(
-          JSON.stringify({
-            type: "error",
-            error: { type: "invalid_request_error", message: "max_tokens: 16384 > 8192" },
-          }),
-          { status: 400 }
-        );
+  // 3. Blocked Anthropic protocol / Claude models fail closed before any network request
+  let blockedCalls = 0;
+  await assert.rejects(
+    coreCompletion(
+      {
+        ...openAiProfile,
+        protocol: "anthropic" as unknown as ApiProviderProfile["protocol"],
+        baseUrl: "https://api.anthropic.com/v1",
+      },
+      "claude-sonnet-4",
+      makeReq(),
+      new AbortController().signal,
+      async () => {
+        blockedCalls += 1;
+        return Response.json({});
       }
-      return Response.json({
-        model: "claude-legacy-custom",
-        role: "assistant",
-        stop_reason: "end_turn",
-        content: [{ type: "text", text: '{"ok":true}' }],
-      });
-    }
+    ),
+    /已禁用/
   );
-  assert.equal(anthropicReply.text, '{"ok":true}');
-  assert.deepEqual(anthropicMaxSeen, [16384, 8192]);
+  assert.equal(blockedCalls, 0);
 
   // 4. HTTP 400 context_length_exceeded and HTTP 413 map cleanly to sanitized overflow error without leaking body
   await assert.rejects(

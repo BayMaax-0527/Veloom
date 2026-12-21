@@ -175,13 +175,15 @@ function installInMemoryImapIntercept(
   });
 }
 
-test("P0-1 & P0-4: matchesReportedModel supports default/auto, vendor/Bedrock prefixes, multi-segment snapshots and blocks downgrades", () => {
-  assert.equal(matchesReportedModel("default", "claude-3-7-sonnet-20250219"), true);
+test("P0-1 & P0-4: matchesReportedModel supports default/auto, vendor/region prefixes, multi-segment snapshots and blocks downgrades and Claude", () => {
+  assert.equal(matchesReportedModel("default", "gpt-4.1-2025-04-14"), true);
+  assert.equal(matchesReportedModel("default", "claude-3-7-sonnet-20250219"), false);
   assert.equal(matchesReportedModel("auto", "gemini-2.5-pro-preview-05-06"), true);
   assert.equal(
     matchesReportedModel("anthropic/claude-3.7-sonnet", "us.anthropic.claude-3-7-sonnet-20250219-v1:0"),
-    true
+    false
   );
+  assert.equal(matchesReportedModel("openai/gpt-4.1", "us.openai.gpt-4-1-2025-04-14"), true);
   assert.equal(matchesReportedModel("google/gemini-2.5-pro", "models/gemini-2.5-pro-preview-06-05"), true);
   assert.equal(matchesReportedModel("openai/gpt-4.1-mini", "gpt-4.1-mini-2025-04-14"), true);
   assert.equal(matchesReportedModel("claude-3-7-sonnet", "claude-3-5-haiku-20241022"), false);

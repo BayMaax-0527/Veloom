@@ -45,6 +45,7 @@ npm run test:audit         # 全量回归测试（内含铁则/视觉/架构/IPC
 
 ## 其他协作约束
 
+- **禁止 Claude / Anthropic 访问与集成**：本仓库通过根目录 [CLAUDE.md](CLAUDE.md)、`.claude/settings.json` 与 `site/robots.txt` 明确禁止 Claude / Claude Code / Anthropic 读取、索引或修改本项目；产品代码以 [packages/shared/src/BlockedProviders.ts](packages/shared/src/BlockedProviders.ts) 为单一策略真源，严禁重新引入 Claude CLI、Anthropic API 协议、`claude` / `anthropic/` 模型调用、`~/.claude` 本地目录扫描或 `claude-plugins-official` 官方市场拉取。
 - 后续开发均基于最新 `main` 主支新建特性分支，完成后在主支完成审计、修复并合并。
 - 本地提交优先，未经用户明确要求不推送远端仓库。
 - 参考对标项目 `evercalc-next` 仅作只读参考，禁止修改。

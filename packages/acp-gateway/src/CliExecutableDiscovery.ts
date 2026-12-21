@@ -287,40 +287,6 @@ export async function runCliAuthStatusProbe(params: {
     };
   }
 
-  if (provider.id === "claude") {
-    const res = await runCliSafe(cliPath, ["auth", "status"], 5000, env);
-    const out = stripAnsiAndSpinner(`${res.stdout}\n${res.stderr}`).trim();
-    if (
-      /"loggedIn"\s*:\s*true|logged\s+in|authenticated/i.test(out) &&
-      !/"loggedIn"\s*:\s*false|not\s+logged/i.test(out)
-    ) {
-      return {
-        cacheable: true,
-        result: {
-          providerId: provider.id,
-          authStatus: "authenticated",
-          detail: "已登录 Claude 账号",
-          checkedAt,
-        },
-      };
-    }
-    if (/"loggedIn"\s*:\s*false|not\s+logged|unauthenticated/i.test(out)) {
-      return {
-        cacheable: true,
-        result: {
-          providerId: provider.id,
-          authStatus: "needs_login",
-          detail: "需要登录 Claude 账号",
-          checkedAt,
-        },
-      };
-    }
-    return {
-      cacheable: true,
-      result: { providerId: provider.id, authStatus: "unknown", detail: null, checkedAt },
-    };
-  }
-
   if (provider.id === "copilot") {
     const res = await runCliSafe(cliPath, ["auth", "status"], 5000, env);
     const out = stripAnsiAndSpinner(`${res.stdout}\n${res.stderr}`).trim();

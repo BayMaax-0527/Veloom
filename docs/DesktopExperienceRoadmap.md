@@ -126,20 +126,19 @@
 
 ### 4.2 原生搜索按协议验收
 
-[当前网关](../packages/acp-gateway/src/ApiClientProviders.ts)分别处理 Chat Completions、Anthropic Messages 和 Gemini。新增 `ApiNativeSearch.ts` 管理能力、请求声明和流式来源事件。能力缓存绑定协议、端点、模型版本及工具组合。保留来源对应的文本位置、标题、链接、提供商和展示约束。正文行内标注可点击，底部可补来源清单。只打开安全的 HTTP(S) 链接。
+[当前网关](../packages/acp-gateway/src/ApiClientProviders.ts)分别处理 Chat Completions 和 Gemini（Anthropic 协议与 Claude 模型已全链路封禁）。新增 `ApiNativeSearch.ts` 管理能力、请求声明和流式来源事件。能力缓存绑定协议、端点、模型版本及工具组合。保留来源对应的文本位置、标题、链接、提供商和展示约束。正文行内标注可点击，底部可补来源清单。只打开安全的 HTTP(S) 链接。
 
 | 服务 | 需要单独实现和验证的部分 |
 | --- | --- |
 | [OpenAI](https://developers.openai.com/api/docs/guides/tools-web-search) | 兼容的 Chat Completions 模型用 `web_search_options`。Responses 另接请求、流式事件和工具结果，使用 `web_search`。保留 `url_citation` 的行内位置，验证工具费用 |
 | [Gemini](https://ai.google.dev/gemini-api/docs/google-search) | 按目标 API 版本处理 `googleSearch`、`groundingChunks`、`groundingSupports` 与搜索建议。验证与函数工具混用。[服务条款](https://ai.google.dev/gemini-api/terms)涉及展示、留存和自动再利用，未核准的内容不得进入持久索引、脉络、备份或自动导出。不能满足展示条件时禁用该通道 |
-| [Anthropic](https://platform.claude.com/docs/en/agents-and-tools/tool-use/web-search-tool) | 使用目标模型支持的版本化工具，首轮建议 `max_uses=5`。识别 `server_tool_use`、`web_search_tool_result` 与引用增量。HTTP 200 也要区分工具失败、无结果和成功，避免再次调用本地工具 |
 | [Perplexity](https://docs.perplexity.ai/docs/agent-api/migrate-from-sonar/how-to) 与兼容端点 | 分别验证 Sonar、Agent API 和自定义网关的搜索默认值、关闭语义、引用与费用。仅凭模型名或省略工具字段无法证明已关闭 |
 
 降级只处理已确认的能力不兼容，并且须在没有输出、工具执行或计费不明的情况下进行。只有用户已允许备用服务，才可重新构建工具清单并重试一次。其他情况展示「未能联网核实」及可用选择。拒绝、鉴权失败、超时、限流和结果未知不得触发自动改投。记录搜索次数、模型用量和可确认费用，未知费用按现有预算规则处理。
 
 | 编号 | 验收证据 |
 | --- | --- |
-| B1-01 | Gemini 与 Anthropic 分别实测实时问题。核对请求、流式正文、行内引用、厂商展示要求和账本。OpenAI 与 Perplexity 按实际开通的协议各留一份同类证据 |
+| B1-01 | Gemini 与 OpenAI 分别实测实时问题。核对请求、流式正文、行内引用、厂商展示要求和账本。Perplexity 与兼容端点按实际开通的协议各留一份同类证据 |
 | B1-02 | DeepSeek 无搜索 MCP 时，分别用已配置的搜索源和未配置额外 Key 的新环境验证。拒绝时不发查询，批准后返回标题、摘要和网址，再单独批准精读。无可用服务时显示配置入口，免 Key 用例仍待验 |
 | B1-03 | 已连接 Tavily 或 Brave MCP 时只开放选中的路径。模拟已安装但未登录、同名工具、断连和会话中撤权，均不能静默改投 |
 | B1-04 | 在普通对话、Loomi 主窗与小窗、仅本机项目、定时任务和模型连通性测试核对工具清单与实际请求。关闭后受控路径零搜索请求，后台授权互不继承 |

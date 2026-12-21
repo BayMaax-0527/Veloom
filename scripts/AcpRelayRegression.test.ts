@@ -87,7 +87,7 @@ test("a native preflight requires both Codex markers and the registered server, 
   unbound.observe(start("a"));
   assert.deepEqual(unbound.permission(preflight("a")), cancelled);
 
-  // Non-Codex ACP providers (e.g. antigravity / claude / gemini) also support scheduled relay preflight
+  // Non-Codex ACP providers (e.g. antigravity / opencode / gemini) also support scheduled relay preflight
   // when properly bound, and remain fail-closed when unbound or unregistered.
   const otherProvider = boundGuard("antigravity");
   otherProvider.observe(start("a"));

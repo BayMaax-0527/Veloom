@@ -16,11 +16,8 @@ import { detectDesktopAcpProviders } from "./MainIpcCliAgents.js";
 import type { MainRuntime } from "./MainRuntime.js";
 import { engineSpawnEnv } from "./MainRuntimeEnv.js";
 
-import {
-  discoverAntigravityPlugins,
-  discoverClaudeInstalledPlugins,
-  discoverCodexMarketplace,
-} from "./PluginMarketplaceCodex.js";
+import { isBlockedCliProviderId } from "@veloom/shared/BlockedProviders.js";
+import { discoverAntigravityPlugins, discoverCodexMarketplace } from "./PluginMarketplaceCodex.js";
 import { isPluginCompatibleWithEngine } from "./PluginMarketplaceCommon.js";
 import {
   collectProviderRules,
@@ -64,7 +61,7 @@ async function discoverNativePluginsForProvider(
   rt: MainRuntime,
   providerId: ProviderId
 ): Promise<ProviderMentionPluginItem[]> {
-  if (isApiProviderId(providerId)) return [];
+  if (isApiProviderId(providerId) || isBlockedCliProviderId(providerId)) return [];
   const fingerprint = await computeProviderLaunchFingerprint(providerId, {
     codexHome: rt.cachedPreferences?.runtimeEnv?.customVars?.CODEX_HOME,
     installDir: rt.cachedPreferences?.cliOverrides?.[providerId]?.installDir ?? null,
@@ -120,13 +117,6 @@ async function discoverNativePluginsForProvider(
             .map(mapMarketplaceToMentionPlugin);
         }
       }
-    } else if (providerId === "claude") {
-      authoritative = true;
-      items = (await discoverClaudeInstalledPlugins())
-        .filter(
-          (item) => item.enabled !== false && isPluginCompatibleWithEngine(item.engineScope, providerId)
-        )
-        .map(mapMarketplaceToMentionPlugin);
     }
   } catch {
     if (providerId === "antigravity") {

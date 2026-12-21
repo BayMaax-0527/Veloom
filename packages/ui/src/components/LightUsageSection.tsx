@@ -31,7 +31,6 @@ import {
 const ENGINE_COLORS: Record<string, string> = {
   antigravity: "#3B82F6",
   codex: "#10B981",
-  claude: "#D97706",
   gemini: "#8B5CF6",
 };
 const API_COLORS = ["#0891B2", "#DB2777", "#6366F1", "#0D9488", "#EA580C"];

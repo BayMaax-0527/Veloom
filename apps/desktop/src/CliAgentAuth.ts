@@ -10,6 +10,7 @@ import {
   probeCliAuthStatus,
   stripAnsiAndControls,
 } from "@veloom/acp-gateway";
+import { BLOCKED_CLAUDE_POLICY_REASON, isBlockedCliProviderId } from "@veloom/shared/BlockedProviders.js";
 import type { CliAuthEvent, CliAuthStartResult, CliAuthStatusResult, ProviderInfo } from "@veloom/shared";
 import {
   cliOutputAnnouncedBrowser,
@@ -47,6 +48,9 @@ export class CliAgentAuthManager {
   ) {}
 
   async startAuth(providerId: string): Promise<CliAuthStartResult> {
+    if (isBlockedCliProviderId(providerId)) {
+      return { ok: false, providerId, error: BLOCKED_CLAUDE_POLICY_REASON };
+    }
     const existingSessionId = this.activeSessionByProvider.get(providerId);
     if (existingSessionId) {
       await this.cancelAuth(existingSessionId);
@@ -469,6 +473,14 @@ export class CliAgentAuthManager {
   private readonly lastCheckedAuthStatus = new Map<string, CliAuthStatusResult["authStatus"]>();
 
   async checkAuth(providerId: string): Promise<CliAuthStatusResult> {
+    if (isBlockedCliProviderId(providerId)) {
+      return {
+        providerId,
+        authStatus: "unknown",
+        detail: BLOCKED_CLAUDE_POLICY_REASON,
+        checkedAt: new Date().toISOString(),
+      };
+    }
     const providers = await this.detectProvidersFn();
     const provider = providers.find((p) => p.id === providerId);
     if (!provider || !provider.cliInstalled) {

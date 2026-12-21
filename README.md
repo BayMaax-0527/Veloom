@@ -41,7 +41,7 @@ Veloom 将 **主动式个人助理 Loomi（跨源整理、待办推演与方案/
 2. **统一整理、归纳与跨源关联**：通过本机 `SQLite (WAL + trigram FTS5)` 增量留存原始证据切片，按来源、时间线、主题线程与三层权限自动去重、归类并建立跨文件/跨消息关联；所有结论均锚定原文出处，随时可追问依据或口头/手动纠偏。
 3. **推演进展并生成待办与行动建议**：主动助理 **Loomi** 结合历史上下文判断是否值得记住、是否改变当前状态、是否产生新工作或临近截止风险（如预算超限、审批依赖、待确认事项），过滤噪音，围绕「一件事」聚合为复合工作卡与待办列表，而非用碎片消息刷屏。
 4. **按待办预制方案、文件修订与回复草稿**：在真正修改文件或发信之前，主动按需产出**多套决策方案对比与推荐建议**、**本地表格/文档/Markdown 原地修订 Diff（经独立校验）** 以及**面向不同对象的邮件或消息回复草稿**；点开工作卡即可在右侧工作台同屏核对，一句话联动重算与修改。
-5. **人工审阅签发与受控执行**：确认无误后通过一次性 `permit()` 授权经原通道执行并回收回执；重度研发或跨文件任务可无缝调用 **ACP 官方 CLI（Codex / Claude Code / Antigravity 等）**、直连模型 API 或受控 **Computer Use** 桌面自动操控。
+5. **人工审阅签发与受控执行**：确认无误后通过一次性 `permit()` 授权经原通道执行并回收回执；重度研发或跨文件任务可无缝调用 **ACP 官方 CLI（Codex / Antigravity / OpenCode 等）**、直连模型 API 或受控 **Computer Use** 桌面自动操控。
 
 ### 为什么选择 Veloom？
 
@@ -49,7 +49,7 @@ Veloom 将 **主动式个人助理 Loomi（跨源整理、待办推演与方案/
 | :--- | :--- |
 | **多源整理与主动预制** | 不止是聊天框：主动助理 **Loomi** 贯通本地文件夹、MCP、插件、邮件与日历，自动归纳关联、推演待办，并围绕「一件事」预制方案建议、文件改动 Diff 与外发草稿，支持 FTS5 历史检索定位与零 LLM 离线多格式导出 |
 | **Veloom Surface（LoomSurface）** | 常规对话与 Loomi 原生内嵌声明式交互面板（`veloom-ui`：滑块/清单/参数联动图表/7 类 Loomi 建议卡）与离线 CSP 沙箱应用（`veloom-app`），交互状态落盘 SQLite、支持右栏双向同步与带权限复核的参数引用追问 |
-| **中立多引擎（不锁厂商）** | 平等接入本机官方 CLI（ACP：Antigravity / Codex / Claude Code / Qwen Code / Kimi Code / Copilot CLI / OpenCode）与直连 API（DeepSeek / OpenAI 兼容 / Anthropic / Gemini），不反代、不偷读凭证 |
+| **中立多引擎（不锁厂商）** | 平等接入本机官方 CLI（ACP：Antigravity / Codex / Qwen Code / Kimi Code / Copilot CLI / OpenCode）与直连 API（DeepSeek / OpenAI 兼容 / Gemini），不反代、不偷读凭证；按项目政策全面禁用 Claude CLI 与 Anthropic / Claude 模型 |
 | **可视化安全 Computer Use** | 主包 **0 MB 增量**的独立可安装插件，免装第三方桌面端即可通过后台无障碍树操控本地应用；配备实时画中画浮窗、模拟指针与点击波纹、协议层逐应用审批及 `⌘⇧Esc` 全局急停 |
 | **本地优先与安全克制** | 零云端账号托管、系统钥匙串加密、`local_only` 隐私栅栏、外发一次性 `permit()` 签发、以及 AST 强制的「仅系统废纸篓、零永久删除」铁则 |
 
@@ -60,7 +60,7 @@ Veloom 将 **主动式个人助理 Loomi（跨源整理、待办推演与方案/
 - **跨邮件与本地表格自动核对并生成采购/预算方案与草稿**：当新邮件或群消息提及某项目预算变更时，Loomi 自动关联本地项目目录里的 `.xlsx` / `.md` 路线图与预算红线，推演出待确认事项与截止时间，提前生成“分批执行 vs 全量追加审批”两套方案建议、已核验的表格修改预览和回复邮件草稿，等你核对后再一键应用与发送。
 - **多端碎片信息归纳为可追溯工作记忆**：将分散在钉钉、飞书、邮箱、日历和本地项目文件夹中的会议纪要、需求文档与聊天结论统一归纳到本机 SQLite 证据库，随时在对话中追问“上周各方对 X 方案的分歧是什么、有哪些待办尚未收口”，并附带可点击的原文定位。
 - **项目级定时巡检与周报自动汇总**：通过 Cron 定时任务按周或按日自动读取多源最新增量上下文，整理成结构化周报、风险待办清单或文档草稿落盘到指定本地目录。
-- **本地多格式办公与多引擎协作**：在同一个窗口内用 Codex / Claude Code / Gemini / DeepSeek 协同阅读与修订代码、Markdown、思维导图（`.vmap`）、PDF 及 `.docx` / `.xlsx` / `.pptx`，需要跨桌面软件操作时按需启用受控 Computer Use。
+- **本地多格式办公与多引擎协作**：在同一个窗口内用 Codex / Antigravity / Gemini / DeepSeek 协同阅读与修订代码、Markdown、思维导图（`.vmap`）、PDF 及 `.docx` / `.xlsx` / `.pptx`，需要跨桌面软件操作时按需启用受控 Computer Use。
 
 ---
 
@@ -84,12 +84,12 @@ Loomi 持续只读地梳理已授权的邮件、本地工作区表格与多端�
 ![空间交互式思维导图画布](docs/assets/screenshots/03-space-mindmap-light.png)
 
 ### 4. Computer Use 桌面自动操控：实时画中画监控与逐应用授权（深色主题）
-基于开源 MIT 协议的独立 `@deepseek-ai/dsh` 插件（无需安装 DSH 桌面端），默认通过后台无障碍树静默操作已授权桌面窗口、避免打断当前工作。右下角常驻紧凑实时画中画浮窗（多窗口切换、模拟指针与双环波纹、快捷键提示、可展开步骤抽屉、一键放到台前与停止），对话流内联呈现协议层逐应用授权卡片，随时可撤销或 `⌘⇧Esc` 全局急停。
+基于开源 MIT 协议的独立 `@deepseek-ai/dsh` 插件（无需安装 DSH 桌面端），默认通过后台无障碍树静默操作已授权桌面窗口、避免打断当前工作。右下角常驻紧凑实时画中画浮窗（多窗口切换、模拟指针与双环波纹、快捷键徽章、可展开步骤抽屉、一键放到台前与停止），对话流内联呈现协议层逐应用授权卡片，随时可撤销或 `⌘⇧Esc` 全局急停。
 
 ![Computer Use 实时画中画监控与协议层逐应用授权卡片（深色主题）](docs/assets/screenshots/06-computer-use-live-monitor-dark.png)
 
 ### 5. 统一插件工作台与「精品推荐」生态市场（浅色主题）
-顶部置顶「精品推荐」精选常用增强能力（本地离线语音输入 SenseVoice、Computer Use、LibreOffice 版式引擎、钉钉、飞书、企业微信），同时在一个界面内统一管理标准 Agent Skills（兼容 `~/.agents`、`~/.claude`、`~/.codex`、`~/.gemini` 与项目级目录）、本地/远程 MCP（内置 PKCE OAuth 授权窗）与开放生态市场。
+顶部置顶「精品推荐」精选常用增强能力（本地离线语音输入 SenseVoice、Computer Use、LibreOffice 版式引擎、钉钉、飞书、企业微信），同时在一个界面内统一管理标准 Agent Skills（兼容 `~/.agents`、`~/.codex`、`~/.gemini` 与项目级目录）、本地/远程 MCP（内置 PKCE OAuth 授权窗）与开放生态市场。
 
 ![统一插件工作台与精品推荐插件市场](docs/assets/screenshots/04-plugins-workbench-light.png)
 
@@ -131,8 +131,8 @@ flowchart LR
 - **离线 CSP 沙箱应用（`veloom-app`）**：面对 Canvas/交互演示/轻量工具等场景，通过自定义协议 `veloom-app://sandbox/` 在不透明源 + 严格离线 CSP（零外联、零本地文件读取）的隔离 iframe 中按需运行，自动同步宿主明暗主题变量并提供零权重默认控件样式；应用发起的追问/复制/右栏打开请求均由宿主二次确认并按 `canShare` 与草稿域 fail-closed 复核后才填入草稿。
 
 ### 3. 多引擎平等对话与高效复用体验（ACP + 直连 API）
-- **原生官方 CLI（ACP 协议）**：自动探测并接入本机官方 CLI，支持 **Antigravity、Codex、Claude Code、Qwen Code、Kimi Code、GitHub Copilot CLI、OpenCode** 等引擎；进程组隔离管理，严禁反代、抓包或偷读厂商认证凭证。
-- **直连模型 API**：平等支持 **DeepSeek（含 `deepseek-flash` 视觉模型）、OpenAI 兼容、Anthropic、Gemini** 多端点配置，内置流式输出、默认单行折叠的多步思考/工具执行条、热复用 MCP 池、指数退避与端点熔断、会话分支 Fork、自动命名、按需引用跨源记忆与多币种用量/预算熔断。
+- **原生官方 CLI（ACP 协议）**：自动探测并接入本机官方 CLI，支持 **Antigravity、Codex、Qwen Code、Kimi Code、GitHub Copilot CLI、OpenCode** 等引擎；进程组隔离管理，严禁反代、抓包或偷读厂商认证凭证。
+- **直连模型 API**：平等支持 **DeepSeek（含 `deepseek-flash` 视觉模型）、OpenAI 兼容、Gemini** 多端点配置，内置流式输出、默认单行折叠的多步思考/工具执行条、热复用 MCP 池、指数退避与端点熔断、会话分支 Fork、自动命名、按需引用跨源记忆与多币种用量/预算熔断。
 - **划词引用追问与个人提示词模板**：常规对话与 Loomi 正文均支持选区浮层一键「引用追问」「记为待办」「存入 Loomi」（保留出处与版本核对，不拼入本人手写正文）；支持提示词模板 CRUD 与 `/tpl` 快捷展开，提升高频汇报与核对效率。
 
 ### 4. 安全可控的 Computer Use（桌面自动操控）
@@ -147,7 +147,7 @@ flowchart LR
 
 ### 6. 统一插件工作台（Agent Skills · MCP · 官方 CLI）
 - **「精品推荐」置顶精选**：在插件市场首页集中提供高频桌面增强能力——**本地离线语音输入（SenseVoice）**、**桌面自动操控（Computer Use）**、**LibreOffice 版式引擎**、**钉钉（`dws`）**、**飞书（`@larksuite/cli`）** 与 **企业微信（`@wecom/cli`）**，按需一键安装，保持主包精简。
-- **标准 Agent Skills**：统一发现与管理 `SKILL.md` 技能目录，原生兼容 `~/.agents`、`~/.claude`、`~/.codex`、`~/.gemini`、项目级目录与软链接。
+- **标准 Agent Skills**：统一发现与管理 `SKILL.md` 技能目录，原生兼容 `~/.agents`、`~/.codex`、`~/.gemini`、项目级目录与软链接（不扫描 `~/.claude`）。
 - **本地 / 远程 MCP 与内置连接器**：同时支持本地 stdio MCP、远程 HTTP/SSE MCP（内置独立 PKCE OAuth 授权窗）、内置本地工作区 MCP Server，以及内置邮箱（IMAP/SMTP）与系统日历只读连接器；所有采集默认关闭，需在视野设置中显式勾选授权。
 
 ### 7. 定时任务与桌面基础设施
@@ -163,6 +163,7 @@ flowchart LR
 - **Computer Use 最小权限与随时急停**：逐应用协议层审批不可绕过，硬隔离 Veloom 自身及密码管理器/Apple 密码，系统安全与支付场景仅限单次确认，支持 `⌘⇧Esc` / `Ctrl+Shift+Esc` 随时中止全部桌面操控，且定时任务硬禁止调用。
 - **系统废纸篓铁则（零永久删除）**：所有面向用户文件与目录的清理均调用系统废纸篓（`SafeTrash` / `shell.trashItem` / `/usr/bin/trash`），并由仓库 AST 守卫强制禁止永久删除调用。
 - **纵深沙箱防御**：项目路径越界与 `O_NOFOLLOW` 防护、受保护文件规则拦截、Shell 注入防御、`web_fetch` SSRF 首跳钉扎、强类型 Zod IPC 契约网关（`IpcContract.ts` + `SecureIpc.ts`）。
+- **Claude / Anthropic 访问限制政策**：本仓库通过 `CLAUDE.md`、`.claude/settings.json` 与 `site/robots.txt` 禁止 Claude / Anthropic 读取与抓取本项目，并在产品代码层全面禁用 Claude CLI、Anthropic 协议、Anthropic 域名与任何 `claude` / `anthropic/` 模型调用，同时停止读取 `~/.claude` 目录与官方插件市场。
 
 ---
 
@@ -175,7 +176,7 @@ flowchart LR
 普通聊天客户端只负责一问一答；工作流编排工具需要手工拖节点拼管道；云端主动 Agent 绑定单一厂商生态且无法安全触达本机未上云项目文件与内网 CLI。Veloom 是完全本地运行的开源桌面工作台：自带多源采集与证据化本地记忆、支持中立多模型/多 CLI 引擎、以“一事一主卡 + 右栏原地文档 Diff / 草稿审阅”交付结果，并内建零静默外发与废纸篓保护。
 
 **Veloom 支持哪些大模型和本地 Agent CLI？**  
-支持两种平等接入方式：① 通过 ACP 协议直接接入本机已安装的官方 CLI（Antigravity、Codex、Claude Code、Qwen Code、Kimi Code、GitHub Copilot CLI、OpenCode）；② 直连模型 API（DeepSeek、OpenAI 兼容接口、Anthropic、Gemini，包括本地或私有 OpenAI 兼容端点）。
+支持两种平等接入方式：① 通过 ACP 协议直接接入本机已安装的官方 CLI（Antigravity、Codex、Qwen Code、Kimi Code、GitHub Copilot CLI、OpenCode 等）；② 直连模型 API（DeepSeek、OpenAI 兼容接口、Gemini，包括本地或私有 OpenAI 兼容端点）。按项目政策不支持且已屏蔽 Claude CLI 与 Anthropic / Claude 系列模型。
 
 **我的本地文件和邮件数据会上传到 Veloom 服务器吗？**  
 不会。Veloom 没有云端账号和托管服务器，所有记忆、原文索引与配置均保存在本机 SQLite 与系统钥匙串中；所有采集源默认关闭，高敏来源可标记 `local_only` 隐私栅栏，从架构层禁止发往外部云端模型。
@@ -195,7 +196,7 @@ Veloom/
 ├── apps/
 │   └── desktop/                  # Electron 主进程、Preload、SecureIpc、Loomi 宿主、Computer Use 监控/审批桥、调度器与办公工具
 ├── packages/
-│   ├── acp-gateway/              # 统一引擎网关（ACP CLI 进程池 + DeepSeek/OpenAI/Anthropic/Gemini 直连 API）
+│   ├── acp-gateway/              # 统一引擎网关（ACP CLI 进程池 + DeepSeek/OpenAI 兼容/Gemini 直连 API）
 │   ├── config-store/             # 原子串行配置、系统钥匙串加密、插件/Skill/MCP 注册表
 │   ├── context-loom/             # 轻量脉络内核（SQLite WAL + FTS5、综合理解、待办推演、方案与草稿准备及受控交付）
 │   ├── shared/                   # 跨包契约、IpcContract、ComputerUseTypes、SafeTrash、LLM 韧性、脱敏日志与 I18n
@@ -218,7 +219,7 @@ Veloom/
 
 - **Node.js `>= 24.0.0`**（需要内置 `node:sqlite`）与 `npm`
 - **操作系统**：macOS（当前主力开发与本地验证平台）、Windows、Linux（均已接入 CI 校验）
-- 至少一项可用推理后端：本机官方 CLI（如 `codex`、`claude`、`agy`、`opencode` 等）或任意 DeepSeek / OpenAI 兼容 / Anthropic / Gemini API Key
+- 至少一项可用推理后端：本机官方 CLI（如 `codex`、`agy`、`opencode` 等）或任意 DeepSeek / OpenAI 兼容 / Gemini API Key
 
 ### 本地运行
 

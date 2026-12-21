@@ -1,7 +1,7 @@
 export type AcpProviderId = string;
 export type ProviderId = AcpProviderId | `api:${string}`;
 
-export type ApiProtocol = "openai-compatible" | "anthropic" | "gemini";
+export type ApiProtocol = "openai-compatible" | "gemini";
 
 export interface ApiProviderProfile {
   id: string;
@@ -54,7 +54,7 @@ export interface ProviderInfo {
   id: ProviderId;
   label: string;
   vendor: string;
-  protocol: "acp-native" | "acp-adapter" | "api-openai" | "api-anthropic" | "api-gemini";
+  protocol: "acp-native" | "acp-adapter" | "api-openai" | "api-gemini";
   kind?: "acp" | "api";
   apiProfileId?: string;
   credentialsUnavailable?: boolean;

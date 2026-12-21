@@ -40,7 +40,7 @@ const images: ApiMaterialImage[] = Array.from({ length: 11 }, (_, i) => ({
   mimeType: "image/png",
   dataBase64: png((i + 1) * 20),
 }));
-const protocols = ["openai-compatible", "anthropic", "gemini"] as const;
+const protocols = ["openai-compatible", "gemini"] as const;
 const options = (protocol: ApiProtocol): RunApiTurnOptions => ({
   profile: {
     id: protocol,
@@ -64,26 +64,11 @@ function events(...frames: object[]) {
   });
 }
 function answer(protocol: ApiProtocol, value: string) {
-  if (protocol === "anthropic")
-    return events(
-      { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } },
-      { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: value } },
-      { type: "message_stop" }
-    );
   if (protocol === "gemini")
     return events({ candidates: [{ finishReason: "STOP", content: { parts: [{ text: value }] } }] });
   return Response.json({ choices: [{ message: { content: value }, finish_reason: "stop" }] });
 }
 function calls(protocol: ApiProtocol, names: string[]) {
-  if (protocol === "anthropic")
-    return events(
-      ...names.map((name, index) => ({
-        type: "content_block_start",
-        index,
-        content_block: { type: "tool_use", id: "tc" + index, name, input: { path: "a.pdf" } },
-      })),
-      { type: "message_stop" }
-    );
   if (protocol === "gemini")
     return events({
       candidates: [
@@ -200,10 +185,6 @@ for (const protocol of protocols) {
               ["tool", "tool", "user"]
             );
             assert.ok(data.messages.at(-1).content.some((p: { text?: string }) => p.text?.includes("tc1")));
-          } else if (protocol === "anthropic") {
-            const results = data.messages.at(-1).content;
-            assert.equal(results[1].tool_use_id, "tc1");
-            assert.equal(results[1].content.at(-1).type, "image");
           } else {
             const results = data.contents.at(-1).parts;
             assert.equal(results[1].functionResponse.id, "tc1");

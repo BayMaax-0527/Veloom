@@ -24,11 +24,13 @@ const RESERVED_HOME_DOTDIR_IDS = new Set([
   "bashrc",
   "zshrc",
   "Trash",
+  "claude",
+  "anthropic",
 ]);
 
-const NATIVE_PLUGIN_PLACEHOLDER_RE = /\$\{(?:CLAUDE_PLUGIN_ROOT|EXTENSION_PATH|extensionPath)\}/g;
+const NATIVE_PLUGIN_PLACEHOLDER_RE = /\$\{(?:EXTENSION_PATH|extensionPath)\}/g;
 const GENERIC_PLUGIN_PLACEHOLDER_RE = /\$\{PLUGIN_ROOT\}/g;
-const ANY_PLUGIN_PLACEHOLDER_RE = /\$\{(?:CLAUDE_PLUGIN_ROOT|PLUGIN_ROOT|EXTENSION_PATH|extensionPath)\}/g;
+const ANY_PLUGIN_PLACEHOLDER_RE = /\$\{(?:PLUGIN_ROOT|EXTENSION_PATH|extensionPath)\}/g;
 const MAX_FINGERPRINT_ENTRIES_PER_DIR = 128;
 
 export function isRecord(value: unknown): value is Record<string, unknown> {
@@ -173,7 +175,7 @@ export function normalizeMcpCanonicalKey(raw: string): string {
   const trimmed = raw.trim().toLowerCase();
   if (!trimmed) return "";
   let base = trimmed
-    .replace(/^(?:agy|antigravity|codex|claude|gemini|veloom|mcp|plugin|native):/i, "")
+    .replace(/^(?:agy|antigravity|codex|gemini|veloom|mcp|plugin|native):/i, "")
     .replace(/^@[^/]+\//, "")
     .replace(/@[^/]+$/, "");
   base = base.replace(/[^a-z0-9\u4e00-\u9fa5]+/g, "-").replace(/^-+|-+$/g, "");

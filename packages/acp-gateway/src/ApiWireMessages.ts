@@ -29,9 +29,7 @@ function parts(protocol: ApiProtocol, { text, images }: Payload, toolCallId?: st
   for (const img of images) {
     addText(`[图片数据] ${label(img, toolCallId)}`);
     const mime = img.mimeType || "image/png";
-    if (protocol === "anthropic")
-      blocks.push({ type: "image", source: { type: "base64", media_type: mime, data: img.dataBase64 } });
-    else if (protocol === "gemini") blocks.push({ inline_data: { mime_type: mime, data: img.dataBase64 } });
+    if (protocol === "gemini") blocks.push({ inline_data: { mime_type: mime, data: img.dataBase64 } });
     else blocks.push({ type: "image_url", image_url: { url: `data:${mime};base64,${img.dataBase64}` } });
   }
   return blocks;
@@ -45,18 +43,6 @@ export function chatMessage(protocol: ApiProtocol, role: "user" | "assistant", p
 
 /** Keep every parallel call paired with its result before adding any user-level vision content. */
 export function toolMessages(protocol: ApiProtocol, model: string, replies: Reply[]): Wire[] {
-  if (protocol === "anthropic") {
-    const content = replies.map(({ call, payload, error }) => {
-      const result = payload();
-      return {
-        type: "tool_result",
-        tool_use_id: call.id,
-        is_error: error,
-        content: !error && result.images.length ? parts(protocol, result, call.id) : result.text,
-      };
-    });
-    return [{ role: "user", content }];
-  }
   const messages: Wire[] = [];
   const visuals: Wire[] = [];
   for (const { call, payload, error } of replies) {

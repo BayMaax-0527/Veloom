@@ -1,12 +1,13 @@
 import { spawn, type ChildProcess } from "node:child_process";
-import { accessSync, constants as fsConstants } from "node:fs";
+import { accessSync, constants as fsConstants, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { stripAnsiAndControls } from "@veloom/acp-gateway";
+import { assertAllowedCliProvider } from "@veloom/shared/BlockedProviders.js";
 import { platformAdapter } from "@veloom/shared/PlatformAdapter.js";
 
 /**
  * Zero-shell-injection POSIX PTY runner for interactive CLI authentication
- * (e.g. `opencode auth login`, `claude setup-token`). Executes the exact
+ * (e.g. `opencode auth login`, `codex login`). Executes the exact
  * JSON-encoded argv directly via `os.execvp` with full raw-mode keystrokes,
  * window resize (`TIOCSWINSZ`), process-group cleanup, and exit-code propagation.
  */
@@ -180,6 +181,13 @@ export function spawnCliAuthProcess(params: {
   rows?: number;
 }): SpawnedCliAuthHandle {
   const { cliPath, args, env, preferPty, cols = 80, rows = 20 } = params;
+  let resolvedCliPath: string | null = null;
+  try {
+    resolvedCliPath = realpathSync(cliPath);
+  } catch {
+    resolvedCliPath = null;
+  }
+  assertAllowedCliProvider({ command: cliPath, args, resolvedPath: resolvedCliPath });
   const pythonBin = preferPty ? findPython3() : null;
   const usePty = Boolean(pythonBin);
   const safeCols = Math.max(20, Math.min(400, Math.floor(cols)));

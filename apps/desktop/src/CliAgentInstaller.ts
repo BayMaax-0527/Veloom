@@ -15,6 +15,11 @@ import {
   stripAnsiAndControls,
   type DynamicCliAgentRecipe,
 } from "@veloom/acp-gateway";
+import {
+  assertAllowedCliProvider,
+  BLOCKED_CLAUDE_POLICY_REASON,
+  isBlockedCliProviderId,
+} from "@veloom/shared/BlockedProviders.js";
 import { isContainedPath } from "@veloom/shared/SecurityRules.js";
 import type {
   CliCatalogItem,
@@ -245,6 +250,9 @@ export class CliAgentInstaller {
   async installAdapter(
     providerId: string
   ): Promise<{ ok: boolean; provider?: ProviderInfo; error?: string }> {
+    if (isBlockedCliProviderId(providerId)) {
+      return { ok: false, error: BLOCKED_CLAUDE_POLICY_REASON };
+    }
     const recipe = getCuratedCliRecipe(providerId);
     if (!recipe?.adapterPackage) {
       return { ok: false, error: `引擎 ${providerId} 无需额外 ACP 适配器` };
@@ -292,6 +300,9 @@ export class CliAgentInstaller {
   ): Promise<{ ok: boolean; provider?: ProviderInfo; error?: string }> {
     const providerId = req.providerId.trim();
     if (!providerId) return { ok: false, error: "未指定要安装的 CLI 引擎" };
+    if (isBlockedCliProviderId(providerId)) {
+      return { ok: false, error: BLOCKED_CLAUDE_POLICY_REASON };
+    }
     if (this.running.has(providerId)) {
       return { ok: false, error: "该引擎正在安装中，请稍候" };
     }
@@ -735,6 +746,12 @@ export class CliAgentInstaller {
     stdinText?: string
   ): Promise<void> {
     return new Promise((resolvePromise, rejectPromise) => {
+      try {
+        assertAllowedCliProvider({ providerId, command, args });
+      } catch (err) {
+        rejectPromise(err);
+        return;
+      }
       const childEnv: NodeJS.ProcessEnv = { ...process.env };
       for (const [k, v] of Object.entries(env)) {
         if (v === undefined) delete childEnv[k];

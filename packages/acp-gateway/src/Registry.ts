@@ -1,10 +1,16 @@
 import { execFile } from "node:child_process";
-import { access, stat } from "node:fs/promises";
+import { access, realpath, stat } from "node:fs/promises";
 import { constants } from "node:fs";
 import { homedir } from "node:os";
 import { basename, delimiter, dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import {
+  BLOCKED_CLAUDE_POLICY_REASON,
+  isBlockedApiBaseUrl,
+  isBlockedCliCommand,
+  isBlockedCliProviderId,
+} from "@veloom/shared/BlockedProviders.js";
 import type {
   AcpProviderId,
   CliAuthStatusResult,
@@ -311,7 +317,22 @@ export function getProviderDefinitions(
   if (Array.isArray(dynamicRecipes)) {
     for (const dyn of dynamicRecipes) {
       if (!dyn?.id || seen.has(dyn.id)) continue;
+      if (
+        RETIRED_ACP_REGISTRY_IDS.has(dyn.id.toLowerCase()) ||
+        isBlockedCliProviderId(dyn.id) ||
+        isBlockedCliProviderId(dyn.label) ||
+        isBlockedApiBaseUrl(dyn.website) ||
+        isBlockedApiBaseUrl(dyn.repository) ||
+        isBlockedCliCommand(dyn.launchCommand, dyn.launchArgs) ||
+        isBlockedCliCommand(dyn.probeCommand)
+      ) {
+        continue;
+      }
       const override = cliOverrides?.[dyn.id];
+      const command = override?.launchCommand || dyn.launchCommand;
+      const args = override?.launchArgs ?? [...dyn.launchArgs];
+      const probeCommand = override?.binaryCmd || dyn.probeCommand;
+      if (isBlockedCliCommand(command, args) || isBlockedCliCommand(probeCommand)) continue;
       defs.push({
         id: dyn.id,
         label: override?.label || dyn.label,
@@ -321,10 +342,10 @@ export function getProviderDefinitions(
         iconUrl: override?.iconUrl || dyn.iconUrl || undefined,
         catalogSource: "acp_registry",
         protocol: dyn.protocol,
-        command: override?.launchCommand || dyn.launchCommand,
+        command,
         fallbackCommand: dyn.probeCommand !== dyn.launchCommand ? dyn.probeCommand : undefined,
-        args: override?.launchArgs ?? [...dyn.launchArgs],
-        probeCommand: override?.binaryCmd || dyn.probeCommand,
+        args,
+        probeCommand,
         versionArgs: ["--version"],
         loginSupported: true,
       });
@@ -334,9 +355,24 @@ export function getProviderDefinitions(
 
   if (cliOverrides && typeof cliOverrides === "object") {
     for (const [id, ov] of Object.entries(cliOverrides)) {
-      if (!id || seen.has(id) || !ov || RETIRED_ACP_REGISTRY_IDS.has(id.toLowerCase())) continue;
+      if (
+        !id ||
+        seen.has(id) ||
+        !ov ||
+        RETIRED_ACP_REGISTRY_IDS.has(id.toLowerCase()) ||
+        isBlockedCliProviderId(id) ||
+        isBlockedCliProviderId(ov.label) ||
+        isBlockedApiBaseUrl(ov.website)
+      ) {
+        continue;
+      }
       if (!ov.cliPath && !ov.launchCommand && !ov.addedByUser) continue;
       const probeCmd = ov.cliPath || ov.binaryCmd || ov.launchCommand || id;
+      const launchCmd = ov.launchCommand || probeCmd;
+      const launchArgs = ov.launchArgs ?? [];
+      if (isBlockedCliCommand(probeCmd, launchArgs) || isBlockedCliCommand(launchCmd, launchArgs)) {
+        continue;
+      }
       defs.push({
         id,
         label: ov.label || id,
@@ -346,9 +382,9 @@ export function getProviderDefinitions(
         iconUrl: ov.iconUrl,
         catalogSource: ov.catalogSource || "acp_registry",
         protocol: ov.protocol || "acp-native",
-        command: ov.launchCommand || probeCmd,
+        command: launchCmd,
         fallbackCommand: ov.binaryCmd || undefined,
-        args: ov.launchArgs ?? [],
+        args: launchArgs,
         probeCommand: probeCmd,
         versionArgs: ["--version"],
         loginSupported: true,
@@ -366,6 +402,14 @@ export async function probeCliAuthStatus(
   forceRefresh = false
 ): Promise<CliAuthStatusResult> {
   const checkedAt = new Date().toISOString();
+  if (isBlockedCliProviderId(provider.id) || isBlockedCliCommand(provider.cliPath)) {
+    return {
+      providerId: provider.id,
+      authStatus: "unknown",
+      detail: BLOCKED_CLAUDE_POLICY_REASON,
+      checkedAt,
+    };
+  }
   if (!provider.cliInstalled || !provider.cliPath) {
     return { providerId: provider.id, authStatus: "unknown", detail: null, checkedAt };
   }
@@ -474,6 +518,18 @@ export async function detectProviders(
           (def.fallbackCommand ? await resolveExecutable(def.fallbackCommand, env, searchDirs) : null);
       }
 
+      const resolvedCliPath = cliPath ? await realpath(cliPath).catch(() => cliPath) : null;
+      const resolvedLaunchPath = launchPath ? await realpath(launchPath).catch(() => launchPath) : null;
+      const effectiveArgs = ov?.launchArgs ?? def.args;
+      if (
+        (cliPath && isBlockedCliCommand(cliPath, effectiveArgs, resolvedCliPath)) ||
+        (launchPath && isBlockedCliCommand(launchPath, effectiveArgs, resolvedLaunchPath))
+      ) {
+        cliPath = null;
+        cliVersion = null;
+        launchPath = null;
+      }
+
       const hidden = hiddenSet.has(def.id);
       const managedByVeloom = Boolean(ov?.installDir || ov?.addedByUser);
 
@@ -488,7 +544,7 @@ export async function detectProviders(
         cliVersion,
         adapterAvailable: Boolean(launchPath),
         launchCommand: launchPath,
-        launchArgs: ov?.launchArgs ?? def.args,
+        launchArgs: effectiveArgs,
         ready: Boolean(cliPath && launchPath),
         hidden,
         managedByVeloom,
@@ -536,6 +592,19 @@ export async function testSingleCliProvider(
   } = {}
 ): Promise<CliTestResult> {
   const started = Date.now();
+  const trimmedCustom = customPath?.trim() || null;
+  const resolvedCustom = trimmedCustom ? await realpath(trimmedCustom).catch(() => trimmedCustom) : null;
+  if (isBlockedCliProviderId(providerId) || isBlockedCliCommand(trimmedCustom, [], resolvedCustom)) {
+    return {
+      ok: false,
+      providerId,
+      cliPath: null,
+      launchCommand: null,
+      version: null,
+      latencyMs: Date.now() - started,
+      error: BLOCKED_CLAUDE_POLICY_REASON,
+    };
+  }
   const def = getProviderDefinitions(appRoot, options.cliOverrides, options.dynamicRecipes).find(
     (d) => d.id === providerId
   );
@@ -550,9 +619,8 @@ export async function testSingleCliProvider(
       error: `未知的 CLI 引擎：${providerId}`,
     };
   }
-  const trimmedCustom = customPath?.trim() || null;
   const searchDirs = expandSearchBinDirs([
-    ...(trimmedCustom?.includes("/") ? [dirname(trimmedCustom)] : []),
+    ...(trimmedCustom?.includes("/") || trimmedCustom?.includes("\\") ? [dirname(trimmedCustom)] : []),
     ...(options.cliOverrides?.[providerId]?.installDir ? [options.cliOverrides[providerId].installDir!] : []),
     ...(options.extraSearchDirs ?? []),
   ]);
@@ -586,12 +654,36 @@ export async function testSingleCliProvider(
         : `未在系统 PATH、应用内置路径或自定义目录中检测到 ${def.probeCommand}`,
     };
   }
+  const resolvedCliPath = await realpath(cliPath).catch(() => cliPath);
+  if (isBlockedCliCommand(cliPath, def.args, resolvedCliPath)) {
+    return {
+      ok: false,
+      providerId,
+      cliPath: null,
+      launchCommand: null,
+      version: null,
+      latencyMs: Date.now() - started,
+      error: BLOCKED_CLAUDE_POLICY_REASON,
+    };
+  }
   const launchCommand =
     def.protocol === "acp-native" && (trimmedCustom || def.command === def.probeCommand)
       ? cliPath
       : (await resolveExecutable(def.command, env, searchDirs)) ||
         (def.fallbackCommand ? await resolveExecutable(def.fallbackCommand, env, searchDirs) : null) ||
         (def.protocol === "acp-native" ? cliPath : null);
+  const resolvedLaunchPath = launchCommand ? await realpath(launchCommand).catch(() => launchCommand) : null;
+  if (launchCommand && isBlockedCliCommand(launchCommand, def.args, resolvedLaunchPath)) {
+    return {
+      ok: false,
+      providerId,
+      cliPath: null,
+      launchCommand: null,
+      version: null,
+      latencyMs: Date.now() - started,
+      error: BLOCKED_CLAUDE_POLICY_REASON,
+    };
+  }
 
   const verRes = await runCliSafe(cliPath, def.versionArgs, 6000, env);
   const cleaned = stripAnsiAndSpinner(verRes.stdout || verRes.stderr).trim();

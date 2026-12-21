@@ -86,7 +86,7 @@
             "name": "Which AI models and local CLI agents does Veloom support?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "Veloom is vendor-neutral. It runs official local CLIs over ACP (Antigravity, Codex, Claude Code, Qwen Code, Kimi Code, GitHub Copilot CLI, OpenCode) alongside direct model APIs (DeepSeek, OpenAI-compatible endpoints, Anthropic, and Gemini)."
+              "text": "Veloom is vendor-neutral. It runs official local CLIs over ACP (Antigravity, Codex, Qwen Code, Kimi Code, GitHub Copilot CLI, OpenCode) alongside direct model APIs (DeepSeek, OpenAI-compatible endpoints, and Gemini). By project policy, Claude CLI and Anthropic / Claude models are explicitly blocked."
             }
           },
           {
@@ -209,7 +209,7 @@
               <img src="../assets/screenshots/02-chat-workspace-dark.png" alt="Veloom multi-engine project chat alongside right-pane Markdown document workbench in dark mode" width="1440" height="900" loading="lazy" />
               <figcaption class="showcase-caption">
                 <strong>Vendor-Neutral Multi-Engine Chat (ACP CLIs + Direct APIs)</strong>
-                <p>Switch cleanly between Codex, Claude Code, Antigravity, DeepSeek, Gemini, and Anthropic while toggling cross-source memory recall and editing project files side-by-side.</p>
+                <p>Switch cleanly between Codex, Antigravity, DeepSeek, and Gemini while toggling cross-source memory recall and editing project files side-by-side.</p>
               </figcaption>
             </figure>
 
@@ -233,7 +233,7 @@
               <img src="../assets/screenshots/04-plugins-workbench-light.png" alt="Veloom unified plugin workbench managing Agent Skills, MCP servers, and curated desktop extensions" width="1440" height="900" loading="lazy" />
               <figcaption class="showcase-caption">
                 <strong>Unified Plugin Workbench for MCP, Agent Skills &amp; Official CLIs</strong>
-                <p>Discovers standard SKILL.md folders (~/.agents, ~/.claude, ~/.codex, ~/.gemini), runs stdio &amp; OAuth HTTP/SSE MCP servers, and installs offline SenseVoice speech, DingTalk, Feishu, and WeCom on demand.</p>
+                <p>Discovers standard SKILL.md folders (~/.agents, ~/.codex, ~/.gemini), runs stdio &amp; OAuth HTTP/SSE MCP servers, and installs offline SenseVoice speech, DingTalk, Feishu, and WeCom on demand.</p>
               </figcaption>
             </figure>
 
@@ -325,7 +325,7 @@
               <p class="spec-sub">Official ACP CLIs + Direct Model APIs</p>
             </div>
             <div class="spec-body">
-              <p>No vendor lock-in, reverse proxies, or credential scraping. Auto-discovers installed official CLIs via ACP (Antigravity, Codex, Claude Code, Qwen Code, Kimi Code, GitHub Copilot CLI, OpenCode) alongside direct APIs for DeepSeek, OpenAI-compatible endpoints, Anthropic, and Gemini.</p>
+              <p>No vendor lock-in, reverse proxies, or credential scraping. Auto-discovers installed official CLIs via ACP (Antigravity, Codex, Qwen Code, Kimi Code, GitHub Copilot CLI, OpenCode) alongside direct APIs for DeepSeek, OpenAI-compatible endpoints, and Gemini.</p>
               <p>Run lightweight low-cost models for background synthesis batches and hand off complex multi-file or Office revisions to frontier CLIs on demand.</p>
             </div>
           </article>
@@ -432,7 +432,7 @@
               <svg class="faq-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
             </summary>
             <p class="faq-answer">
-              Veloom runs installed official CLIs natively over ACP (Antigravity, Codex, Claude Code, Qwen Code, Kimi Code, GitHub Copilot CLI, OpenCode) as well as direct APIs for DeepSeek, OpenAI-compatible endpoints (including local models), Anthropic, and Gemini.
+              Veloom runs installed official CLIs natively over ACP (Antigravity, Codex, Qwen Code, Kimi Code, GitHub Copilot CLI, OpenCode) as well as direct APIs for DeepSeek, OpenAI-compatible endpoints (including local models), and Gemini. By project policy, Claude CLI and Anthropic / Claude models are explicitly blocked.
             </p>
           </details>
 
@@ -470,7 +470,7 @@
             <ul class="req-list">
               <li>Node.js &gt;= 24.0.0 (built-in <code>node:sqlite</code>) and npm</li>
               <li>macOS, Windows, and Linux (validated in cross-platform CI)</li>
-              <li>At least one inference backend: an official local CLI or a DeepSeek / OpenAI-compatible / Anthropic / Gemini API key</li>
+              <li>At least one inference backend: an official local CLI or a DeepSeek / OpenAI-compatible / Gemini API key</li>
             </ul>
           </div>
 

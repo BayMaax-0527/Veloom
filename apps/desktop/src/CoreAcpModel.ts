@@ -1,6 +1,7 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { AcpGatewaySession } from "../../../packages/acp-gateway/src/Index.js";
+import { assertAllowedCliProvider } from "@veloom/shared/BlockedProviders.js";
 import { extractStructuredJson, isContextOverflowError } from "@veloom/shared/LlmResilience.js";
 import type { ProviderConfigState, ProviderInfo, UsageInfo } from "../../../packages/shared/src/Types.js";
 import {
@@ -175,7 +176,7 @@ async function acquirePooledClient(
 
 /**
  * Execute one isolated, zero-tool completion on any ready ACP CLI provider
- * (Antigravity, Codex, Claude Code, OpenCode, etc.).
+ * (Antigravity, Codex, OpenCode, etc.).
  */
 export async function runCoreAcpCompletion(
   rt: MainRuntime,
@@ -188,6 +189,11 @@ export async function runCoreAcpCompletion(
   signal.throwIfAborted();
   check(jpeg === undefined, "ACP CLI 引擎暂不支持直接传入图片帧，请对识图来源选用支持视觉的直连 API 模型");
   const provider: ProviderInfo | undefined = route.acpProvider;
+  assertAllowedCliProvider({
+    providerId: route.provider,
+    command: provider?.launchCommand,
+    args: provider?.launchArgs,
+  });
   check(
     provider && provider.ready && provider.launchCommand,
     `CLI 引擎「${route.provider}」尚未就绪，请在模型设置中核对安装与登录状态`
@@ -200,7 +206,6 @@ export async function runCoreAcpCompletion(
   const env: Record<string, string | undefined> = {
     ...baseEnv,
     VELOOM_LOOM_ISOLATED: "1",
-    CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
   };
   const idleController = new AbortController();
   let idleTimer: ReturnType<typeof setTimeout> | undefined;

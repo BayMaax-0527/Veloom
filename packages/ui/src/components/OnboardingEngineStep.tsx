@@ -15,10 +15,9 @@ import { API_VENDOR_CATALOG } from "./ApiProviderCatalog.js";
 import { DEFER_ORGANIZING, modelChoice, useProviderOptions } from "./CoreSettingsModels.js";
 import { VeloomBrandMark } from "./VeloomBrandMark.js";
 
-const QUICK_VENDOR_IDS = ["deepseek", "openai", "anthropic", "gemini", "ollama"] as const;
+const QUICK_VENDOR_IDS = ["deepseek", "openai", "gemini", "ollama"] as const;
 const CLI_PROBE_TARGETS = [
   { id: "codex", label: "Codex" },
-  { id: "claude", label: "Claude Code" },
   { id: "gemini", label: "Gemini CLI" },
 ] as const;
 

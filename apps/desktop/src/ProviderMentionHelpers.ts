@@ -27,7 +27,7 @@ export function normalizePluginDedupKey(raw: string): string {
   const cleaned = raw
     .trim()
     .toLowerCase()
-    .replace(/^(agy|antigravity|codex|claude|gemini|veloom|mcp|plugin):/i, "")
+    .replace(/^(agy|antigravity|codex|gemini|veloom|mcp|plugin):/i, "")
     .replace(/@[^/]+$/, "")
     .replace(/[-_\s]+(plugin|mcp|server|extension)$/i, "")
     .replace(/[^a-z0-9\u4e00-\u9fa5]+/g, "");
@@ -151,14 +151,6 @@ function getProviderGlobalRuleSpecs(
       dirs: [join(home, ".codex", "rules")],
     };
   }
-  if (providerId === "claude") {
-    return {
-      label: "Claude 全局规则",
-      root: join(home, ".claude"),
-      files: [join(home, ".claude", "CLAUDE.md")],
-      dirs: [join(home, ".claude", "rules")],
-    };
-  }
   if (providerId === "qwen") {
     return {
       label: "Qwen 全局规则",
@@ -237,7 +229,6 @@ export async function collectProviderRules(
     const root = resolve(projectRoot);
     const workspaceRootFiles = [
       join(root, "AGENTS.md"),
-      join(root, "CLAUDE.md"),
       join(root, "GEMINI.md"),
       join(root, ".cursorrules"),
       join(root, ".github", "copilot-instructions.md"),
@@ -249,7 +240,6 @@ export async function collectProviderRules(
       join(root, ".veloom", "rules"),
       join(root, ".agents", "rules"),
       join(root, ".gemini", "rules"),
-      join(root, ".claude", "rules"),
       join(root, ".cursor", "rules"),
     ];
     for (const dirPath of workspaceRuleDirs) {

@@ -1,15 +1,18 @@
-import {
-  buildAnthropicUrl,
-  buildGeminiUrl,
-  buildOpenAiUrl,
-} from "../../../packages/acp-gateway/src/ApiClientStream.js";
+import { assertAllowedApiRequest } from "@veloom/shared/BlockedProviders.js";
+import { buildGeminiUrl, buildOpenAiUrl } from "../../../packages/acp-gateway/src/ApiClientStream.js";
 import { check } from "../../../packages/context-loom/src/core/Contracts.js";
 import type { ApiProtocol, ApiProviderProfile } from "../../../packages/shared/src/CoreTypes.js";
 
-const SUPPORTED_PROTOCOLS = new Set<ApiProtocol>(["openai-compatible", "anthropic", "gemini"]);
+const SUPPORTED_PROTOCOLS = new Set<ApiProtocol>(["openai-compatible", "gemini"]);
 
 /** Shared by the plan preflight and the final transport. Never serialize the returned headers. */
 export function coreApiTarget(profile: ApiProviderProfile, model: string) {
+  assertAllowedApiRequest({
+    protocol: profile.protocol as string | undefined,
+    baseUrl: profile.baseUrl,
+    modelId: model,
+    headers: profile.headers,
+  });
   check(
     profile.enabled && SUPPORTED_PROTOCOLS.has(profile.protocol),
     "所选模型接口未启用或协议不受支持，未切换引擎"
@@ -18,9 +21,7 @@ export function coreApiTarget(profile: ApiProviderProfile, model: string) {
   check(model.trim(), "请在模型设置中指定要使用的模型");
   check(profile.baseUrl.trim(), "请在设置中填写所选模型的服务地址");
   let rawUrl: string;
-  if (profile.protocol === "anthropic") {
-    rawUrl = buildAnthropicUrl(profile.baseUrl, "/v1/messages");
-  } else if (profile.protocol === "gemini") {
+  if (profile.protocol === "gemini") {
     rawUrl = buildGeminiUrl(
       profile.baseUrl,
       `/models/${encodeURIComponent(model.trim())}:generateContent`,
@@ -35,6 +36,12 @@ export function coreApiTarget(profile: ApiProviderProfile, model: string) {
   } catch {
     throw new Error("所选模型的服务地址无效");
   }
+  assertAllowedApiRequest({
+    protocol: profile.protocol,
+    baseUrl: url.toString(),
+    modelId: model,
+    headers: profile.headers,
+  });
   check(
     url.protocol === "https:" || (url.protocol === "http:" && isTrustedLocalOrLanHttpHost(url.hostname)),
     "模型需要使用 HTTPS、本机或局域网服务"
@@ -45,10 +52,7 @@ export function coreApiTarget(profile: ApiProviderProfile, model: string) {
     headers = new Headers(profile.headers);
     headers.set("Content-Type", "application/json");
     const apiKey = profile.apiKey.trim();
-    if (profile.protocol === "anthropic") {
-      if (!headers.has("anthropic-version")) headers.set("anthropic-version", "2023-06-01");
-      if (apiKey) headers.set("x-api-key", apiKey);
-    } else if (profile.protocol === "gemini") {
+    if (profile.protocol === "gemini") {
       if (apiKey) headers.set("x-goog-api-key", apiKey);
     } else if (apiKey) {
       headers.set("Authorization", "Bearer " + apiKey);

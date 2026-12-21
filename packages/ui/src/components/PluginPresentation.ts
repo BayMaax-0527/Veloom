@@ -63,7 +63,6 @@ export function getInstalledGroupLabel(groupId: string, providers: readonly Prov
   if (matched) return matched.label;
   if (groupId === "antigravity") return "Antigravity";
   if (groupId === "codex") return "Codex";
-  if (groupId === "claude") return "Claude Code";
   if (groupId === "gemini") return "Gemini";
   return groupId;
 }

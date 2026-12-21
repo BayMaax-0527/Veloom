@@ -61,7 +61,7 @@
           "按待办预制决策方案、Markdown/Office 原地 Diff 与外发草稿，右栏审阅签发",
           "Veloom Surface（LoomSurface）：对话与 Loomi 内嵌声明式交互面板、参数联动图表与离线 CSP 沙箱应用",
           "桌面体验升级：FTS5 历史轮次全文检索定位、划词引用追问、零 LLM 离线导出（Markdown/Word/PDF）与提示词模板",
-          "中立接入 ACP 官方 CLI（Codex / Claude Code / Antigravity 等）与直连模型 API",
+          "中立接入 ACP 官方 CLI（Codex / Antigravity / OpenCode 等）与直连模型 API",
           "独立插件化安全 Computer Use 与项目级 Cron 定时任务"
         ],
         "author": {
@@ -86,7 +86,7 @@
             "name": "Veloom 支持哪些大模型与本地 Agent CLI？",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "Veloom 保持厂商中立，支持两条平等通道：一是经由 ACP 协议接入本机官方 CLI（Antigravity、Codex、Claude Code、Qwen Code、Kimi Code、GitHub Copilot CLI、OpenCode）；二是直连模型 API（DeepSeek、OpenAI 兼容端点、Anthropic、Gemini）。"
+              "text": "Veloom 保持厂商中立，支持两条平等通道：一是经由 ACP 协议接入本机官方 CLI（Antigravity、Codex、Qwen Code、Kimi Code、GitHub Copilot CLI、OpenCode）；二是直连模型 API（DeepSeek、OpenAI 兼容端点、Gemini）。按项目政策不支持且已屏蔽 Claude CLI 与 Anthropic / Claude 模型。"
             }
           },
           {
@@ -209,7 +209,7 @@
               <img src="assets/screenshots/02-chat-workspace-dark.png" alt="Veloom 多引擎项目对话界面与右侧本地 Markdown 文档工作台（深色模式）" width="1440" height="900" loading="lazy" />
               <figcaption class="showcase-caption">
                 <strong>中立多引擎（ACP 官方 CLI + 直连 API）同屏协作</strong>
-                <p>在项目会话中自由切换 Codex、Claude Code、Antigravity、DeepSeek、Gemini 等推理后端，按需一键引入跨源记忆，并在右侧同屏阅读与修订本地项目文档。</p>
+                <p>在项目会话中自由切换 Codex、Antigravity、DeepSeek、Gemini 等推理后端，按需一键引入跨源记忆，并在右侧同屏阅读与修订本地项目文档。</p>
               </figcaption>
             </figure>
 
@@ -233,7 +233,7 @@
               <img src="assets/screenshots/04-plugins-workbench-light.png" alt="Veloom 统一插件工作台：精品推荐、Agent Skills 与 MCP 管理" width="1440" height="900" loading="lazy" />
               <figcaption class="showcase-caption">
                 <strong>统一管理 MCP、Agent Skills 与办公生态 CLI</strong>
-                <p>兼容 ~/.agents / ~/.claude / ~/.codex / ~/.gemini 技能目录与本地/远程 MCP（内置 PKCE OAuth），一键按需安装离线语音 SenseVoice、钉钉、飞书与企业微信。</p>
+                <p>兼容 ~/.agents / ~/.codex / ~/.gemini 技能目录与本地/远程 MCP（内置 PKCE OAuth），一键按需安装离线语音 SenseVoice、钉钉、飞书与企业微信。</p>
               </figcaption>
             </figure>
 
@@ -325,7 +325,7 @@
               <p class="spec-sub">ACP 官方 CLI + 直连模型 API</p>
             </div>
             <div class="spec-body">
-              <p>拒绝厂商绑架与协议反代。自动探测本机官方 CLI（Antigravity、Codex、Claude Code、Qwen Code、Kimi Code、GitHub Copilot CLI、OpenCode），同时平等直连 DeepSeek、OpenAI 兼容接口、Anthropic 与 Gemini。</p>
+              <p>拒绝厂商绑架与协议反代。自动探测本机官方 CLI（Antigravity、Codex、Qwen Code、Kimi Code、GitHub Copilot CLI、OpenCode），同时平等直连 DeepSeek、OpenAI 兼容接口与 Gemini。</p>
               <p>日常轻量整理可使用低成本模型后台攒批运行，涉及多文件改造或复杂 Office 原地修订时按需交接更强的本地 CLI 引擎。</p>
             </div>
           </article>
@@ -432,7 +432,7 @@
               <svg class="faq-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
             </summary>
             <p class="faq-answer">
-              支持通过 ACP 协议直接调用本机官方 CLI（Antigravity、Codex、Claude Code、Qwen Code、Kimi Code、GitHub Copilot CLI、OpenCode），也支持直连 DeepSeek、OpenAI 兼容接口（含本地模型端点）、Anthropic 与 Gemini API。
+              支持通过 ACP 协议直接调用本机官方 CLI（Antigravity、Codex、Qwen Code、Kimi Code、GitHub Copilot CLI、OpenCode），也支持直连 DeepSeek、OpenAI 兼容接口（含本地模型端点）与 Gemini API。按项目政策不支持且已屏蔽 Claude CLI 与 Anthropic / Claude 模型。
             </p>
           </details>
 
@@ -470,7 +470,7 @@
             <ul class="req-list">
               <li>Node.js &gt;= 24.0.0（依赖内置 <code>node:sqlite</code>）与 npm</li>
               <li>支持 macOS、Windows、Linux（已接入跨平台 CI 校验）</li>
-              <li>任意一项可用推理后端：本机官方 CLI 或 DeepSeek / OpenAI 兼容 / Anthropic / Gemini API Key</li>
+              <li>任意一项可用推理后端：本机官方 CLI 或 DeepSeek / OpenAI 兼容 / Gemini API Key</li>
             </ul>
           </div>
 

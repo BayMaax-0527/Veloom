@@ -2,7 +2,6 @@ import type { ApiProtocol } from "./CoreTypes.js";
 
 export type ModelFamily =
   | "openai"
-  | "anthropic"
   | "gemini"
   | "deepseek"
   | "qwen"
@@ -91,59 +90,6 @@ export const MODEL_REGISTRY: readonly ModelSpec[] = [
     supportsTools: true,
     thoughtLevels: ["low", "medium", "high"],
     pricingPerMillionUsd: { input: 1.1, output: 4.4, cachedInput: 0.55 },
-  },
-
-  // Anthropic Claude
-  {
-    id: "claude-sonnet-4-5",
-    aliases: ["claude-sonnet-4", "claude-4-sonnet"],
-    family: "anthropic",
-    protocol: "anthropic",
-    contextWindow: 200_000,
-    maxOutputTokens: 64_000,
-    supportsReasoning: true,
-    supportsVision: true,
-    supportsTools: true,
-    thoughtLevels: ["off", "low", "medium", "high"],
-    pricingPerMillionUsd: { input: 3.0, output: 15.0, cachedInput: 0.3 },
-  },
-  {
-    id: "claude-opus-4-1",
-    aliases: ["claude-opus-4", "claude-4-opus"],
-    family: "anthropic",
-    protocol: "anthropic",
-    contextWindow: 200_000,
-    maxOutputTokens: 32_000,
-    supportsReasoning: true,
-    supportsVision: true,
-    supportsTools: true,
-    thoughtLevels: ["off", "low", "medium", "high"],
-    pricingPerMillionUsd: { input: 15.0, output: 75.0, cachedInput: 1.5 },
-  },
-  {
-    id: "claude-3-7-sonnet",
-    aliases: ["claude-3-7-sonnet-latest", "claude-3-5-sonnet"],
-    family: "anthropic",
-    protocol: "anthropic",
-    contextWindow: 200_000,
-    maxOutputTokens: 64_000,
-    supportsReasoning: true,
-    supportsVision: true,
-    supportsTools: true,
-    thoughtLevels: ["off", "low", "medium", "high"],
-    pricingPerMillionUsd: { input: 3.0, output: 15.0, cachedInput: 0.3 },
-  },
-  {
-    id: "claude-haiku-4-5",
-    aliases: ["claude-3-5-haiku"],
-    family: "anthropic",
-    protocol: "anthropic",
-    contextWindow: 200_000,
-    maxOutputTokens: 16_384,
-    supportsReasoning: false,
-    supportsVision: true,
-    supportsTools: true,
-    pricingPerMillionUsd: { input: 0.8, output: 4.0, cachedInput: 0.08 },
   },
 
   // Google Gemini
@@ -392,7 +338,7 @@ export function resolveModelThoughtLevels(
 ): string[] {
   const spec = findModelSpec(modelId);
   if (spec?.thoughtLevels) return [...spec.thoughtLevels];
-  if (protocol === "anthropic" || protocol === "gemini") {
+  if (protocol === "gemini") {
     return ["off", "low", "medium", "high"];
   }
   return [];

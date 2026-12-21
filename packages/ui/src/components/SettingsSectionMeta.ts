@@ -125,7 +125,7 @@ export const SETTINGS_SEARCH_INDEX: ReadonlyArray<SettingsSearchEntry> = [
     title: "默认对话引擎、模型、思考强度与 ACP 模式",
     section: "chat",
     sectionLabel: "对话与输入",
-    keywords: "default provider model thought codex claude gemini deepseek 默认 引擎 模型 思考",
+    keywords: "default provider model thought codex gemini deepseek 默认 引擎 模型 思考",
   },
   {
     id: "chat-instructions",
@@ -161,7 +161,7 @@ export const SETTINGS_SEARCH_INDEX: ReadonlyArray<SettingsSearchEntry> = [
     section: "providers",
     sectionLabel: "模型与用量",
     modelsTab: "channels",
-    keywords: "acp cli api key openai anthropic deepseek ollama 模型 服务 通道 密钥",
+    keywords: "acp cli api key openai gemini deepseek ollama 模型 服务 通道 密钥",
   },
   {
     id: "providers-usage",

@@ -37,16 +37,7 @@ import { SettingsCliAuthPanel } from "./SettingsCliAuthPanel.js";
 
 export type ProvidersSubTab = "acp" | "api" | "usage";
 
-const QUICK_START_VENDOR_IDS = [
-  "deepseek",
-  "qwen",
-  "zhipu",
-  "openai",
-  "anthropic",
-  "gemini",
-  "openrouter",
-  "ollama",
-];
+const QUICK_START_VENDOR_IDS = ["deepseek", "qwen", "zhipu", "openai", "gemini", "openrouter", "ollama"];
 
 interface SettingsProvidersSectionProps {
   initialTab?: ProvidersSubTab;

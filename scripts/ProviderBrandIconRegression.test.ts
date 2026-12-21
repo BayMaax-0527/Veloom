@@ -18,7 +18,7 @@ import { ProviderBrandIcon } from "../packages/ui/src/components/ProviderBrandIc
 test("resolveProviderBrand maps curated CLI agents and ACP Registry vendors accurately", () => {
   assert.equal(resolveProviderBrand({ id: "antigravity", kind: "acp", vendor: "Google" }), "antigravity");
   assert.equal(resolveProviderBrand({ id: "codex", kind: "acp", vendor: "OpenAI" }), "openai");
-  assert.equal(resolveProviderBrand({ id: "claude", kind: "acp", vendor: "Anthropic" }), "anthropic");
+  assert.equal(resolveProviderBrand({ id: "claude", kind: "acp", vendor: "Anthropic" }), null);
   assert.equal(resolveProviderBrand({ id: "qwen", kind: "acp", vendor: "Alibaba Cloud" }), "qwen");
   assert.equal(resolveProviderBrand({ id: "kimi", kind: "acp", vendor: "Moonshot AI" }), "kimi");
   assert.equal(resolveProviderBrand({ id: "copilot", kind: "acp", vendor: "GitHub" }), "copilot");
@@ -69,16 +69,26 @@ test("resolveProviderBrand resolves API profiles by Base URL, native protocol, p
   });
   assert.equal(resolveProviderBrand(ollamaInfo), "ollama");
 
-  // Native Anthropic protocol on custom proxy domain still resolves to anthropic
+  // Native Gemini protocol on custom proxy domain resolves to gemini; blocked Anthropic protocol resolves to null
   assert.equal(
     resolveProviderBrand({
       id: "api:corp-proxy",
       kind: "api",
       label: "Company Gateway",
+      protocol: "api-gemini",
+      cliPath: "https://gateway.internal.example/gemini",
+    }),
+    "gemini"
+  );
+  assert.equal(
+    resolveProviderBrand({
+      id: "api:blocked-proxy",
+      kind: "api",
+      label: "Company Gateway",
       protocol: "api-anthropic",
       cliPath: "https://gateway.internal.example/anthropic",
     }),
-    "anthropic"
+    null
   );
 
   // Named relay resolves by label
@@ -114,7 +124,7 @@ test("resolveProviderBrand resolves API profiles by Base URL, native protocol, p
       cliPath: "https://relay.example.com/v1",
       modelId: "claude-sonnet-4-5",
     }),
-    "anthropic"
+    null
   );
   assert.equal(matchBrandByModelId("gpt-4.1"), "openai");
   assert.equal(matchBrandByModelId("google/gemini-2.5-pro"), "gemini");
