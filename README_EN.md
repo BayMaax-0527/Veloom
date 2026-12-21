@@ -221,12 +221,23 @@ cd Veloom
 # 2. Install dependencies
 npm install
 
+# 2.1 If npm 11 skipped install scripts and did not download Electron automatically (also checked by npm start)
+node node_modules/electron/install.js
+# or: npm run electron:install (or allow electron install scripts via allow-scripts / --foreground-scripts)
+
 # 3. (Recommended) Enable local pre-commit guardrails
 npm run prepare
 
-# 4. Build backend & frontend and launch Electron
+# 4. Build backend & frontend and launch Electron (includes Electron binary & Linux sandbox preflight)
 npm start
 ```
+
+> **Linux Source-Launch Sandbox Note**: On Ubuntu 24.04 (`kernel.apparmor_restrict_unprivileged_userns=1`) or Linux hosts restricting unprivileged user namespaces, `node_modules/electron/dist/chrome-sandbox` lacks `setuid` ownership/permissions by default, which causes Chromium to abort on launch. `npm start` automatically detects this and prints exact instructions. **Recommended** (keeps the OS sandbox enabled):
+> ```bash
+> sudo chown root:root node_modules/electron/dist/chrome-sandbox
+> sudo chmod 4755 node_modules/electron/dist/chrome-sandbox
+> ```
+> For local development troubleshooting only, you may explicitly run `npm start -- --no-sandbox` (disables the Chromium OS sandbox; do not use with untrusted content).
 
 > **Optional Recommended Extensions**: Once running, open **Plugins → Recommended** to install **Offline Speech Input (SenseVoice)**, **Computer Use**, **LibreOffice Layout Engine**, and **DingTalk / Feishu / WeCom** connectors on demand. Computer Use requires no separate DSH desktop client—just grant OS Accessibility permission when guided after installation.
 

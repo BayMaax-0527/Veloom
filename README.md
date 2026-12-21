@@ -221,12 +221,23 @@ cd Veloom
 # 2. 安装依赖
 npm install
 
+# 2.1 若使用 npm 11（默认跳过安装脚本）导致未自动下载 Electron 二进制，可手动补齐（npm start 也会自动检测）
+node node_modules/electron/install.js
+# 或: npm run electron:install（也可在安装时为 electron 启用 allow-scripts / 使用 --foreground-scripts）
+
 # 3. （推荐）激活本地 pre-commit 门禁钩子
 npm run prepare
 
-# 4. 构建后端与前端并启动桌面端
+# 4. 构建后端与前端并启动桌面端（内置 Electron 二进制与 Linux 沙箱预检）
 npm start
 ```
+
+> **Linux 源码启动沙箱说明**：在 Ubuntu 24.04（默认启用 AppArmor `kernel.apparmor_restrict_unprivileged_userns=1`）或禁用非特权 user namespace 的 Linux 环境下，源码目录中的 `chrome-sandbox` 默认未设置 `setuid` 权限，直接启动可能因沙箱权限中止。`npm start` 会在启动前自动检测并提示修复命令——**推荐**保持 Chromium 沙箱开启：
+> ```bash
+> sudo chown root:root node_modules/electron/dist/chrome-sandbox
+> sudo chmod 4755 node_modules/electron/dist/chrome-sandbox
+> ```
+> 若仅作本地开发临时调试，也可显式传入 `npm start -- --no-sandbox`（会关闭 Chromium OS 沙箱，请勿用于不可信内容）。
 
 > **按需启用推荐增强能力**：启动后进入左侧 **插件 → 精品推荐**，即可按需一键安装 **本地离线语音输入（SenseVoice）**、**桌面自动操控（Computer Use）**、**LibreOffice 版式引擎** 以及 **钉钉 / 飞书 / 企业微信** 官方连接器。其中 Computer Use 无需预装 DSH 桌面端，安装后按引导完成系统辅助功能权限配置即可使用。
 
