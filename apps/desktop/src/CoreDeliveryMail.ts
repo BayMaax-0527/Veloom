@@ -21,6 +21,7 @@ import { mailBinding, parseOriginal, sentMailbox } from "./CoreMail.js";
 import {
   buildRfc822Mail,
   connectSocket,
+  IMAP_LITERAL_KEEP_BYTES,
   imapCommand,
   imapQuote,
   parseMimeHeadersMap,
@@ -31,6 +32,8 @@ type Account = MailAccountConfig;
 export type SubmitGate = () => Promise<void>;
 export type Outcome = { status: DeliveryOutcome; result?: string };
 const loopback = (host: string) => host === "127.0.0.1" || host === "::1";
+const VERIFY_SENT_KEEP_BYTES = 1024 * 1024;
+const OVERSIZED_MARKER = "\n\n[邮件过大，剩余附件内容已跳过]";
 
 function mailSecret(a: Account): { mode: "xoauth2" | "password"; secret: string } {
   if (a.authType === "xoauth2" && a.oauthAccessToken?.trim()) {
@@ -75,7 +78,7 @@ export function mailRoute(a: Account, b: Binding) {
 }
 
 const msgId = (ticket: string, from: string) => "<veloom." + ticket + "@" + from.split("@")[1] + ">";
-type Command = (line: string) => Promise<Awaited<ReturnType<typeof imapCommand>>>;
+type Command = (line: string, keepBytes?: number) => Promise<Awaited<ReturnType<typeof imapCommand>>>;
 
 function uid(value: string) {
   check(/^[1-9]\d{0,9}$/.test(value) && Number(value) <= 0xffffffff, "邮箱定位无效");
@@ -94,9 +97,9 @@ async function openMailbox<T>(
   signal.addEventListener("abort", close, { once: true });
   try {
     let seq = 0;
-    const query: Command = async (line) => {
+    const query: Command = async (line, keepBytes) => {
       signal.throwIfAborted();
-      const reply = await imapCommand(socket, "D" + ++seq, line);
+      const reply = await imapCommand(socket, "D" + ++seq, line, keepBytes);
       check(reply.status === "OK", "未取得邮箱只读核验结果");
       return reply;
     };
@@ -124,16 +127,47 @@ async function openMailbox<T>(
   }
 }
 
-async function fetchUid(query: Command, id: string) {
-  const { lines, literals } = await query("UID FETCH " + uid(id) + " (UID BODY.PEEK[])");
+async function fetchUid(
+  query: Command,
+  id: string,
+  options: { keepBytes?: number; allowPartialFallback?: boolean } = {}
+) {
+  const keepBytes = options.keepBytes ?? IMAP_LITERAL_KEEP_BYTES;
+  const { lines, literals } = await query("UID FETCH " + uid(id) + " (UID BODY.PEEK[])", keepBytes);
   const n = lines.findIndex((line) => /^\*\s+\d+\s+FETCH\s+\(.*\bBODY\[\]\s+\{\d+\}$/i.test(line));
   const response = n >= 0 ? lines.slice(n, n + 2).join(" ") : "";
   const ids = Array.from(response.matchAll(/\bUID\s+(\d+)\b/gi));
+  const declaredLen = Number(response.match(/\{(\d+)\}/)?.[1]);
+  if (
+    options.allowPartialFallback &&
+    ids.length === 1 &&
+    ids[0][1] === id &&
+    declaredLen > keepBytes &&
+    declaredLen <= 10 * 1024 * 1024
+  ) {
+    const partial = await query(`UID FETCH ${uid(id)} (UID BODY.PEEK[]<0.${keepBytes}>)`, keepBytes);
+    const pIdx = partial.lines.findIndex((line) =>
+      /^\*\s+\d+\s+FETCH\s+\(.*\bBODY\[\]<0>\s+\{\d+\}$/i.test(line)
+    );
+    const pResp = pIdx >= 0 ? partial.lines.slice(pIdx, pIdx + 2).join(" ") : "";
+    const pIds = Array.from(pResp.matchAll(/\bUID\s+(\d+)\b/gi));
+    const pLen = Number(pResp.match(/\{(\d+)\}/)?.[1]);
+    if (pIds.length === 1 && pIds[0][1] === id && partial.literals.length === 1 && pLen === keepBytes) {
+      const rawSlice = partial.literals[0].endsWith(OVERSIZED_MARKER)
+        ? partial.literals[0].slice(0, -OVERSIZED_MARKER.length)
+        : partial.literals[0];
+      check(
+        Buffer.byteLength(rawSlice) === keepBytes && !rawSlice.includes("\ufffd"),
+        "原邮件定位或内容无法核实"
+      );
+      return rawSlice;
+    }
+  }
   check(
     ids.length === 1 &&
       ids[0][1] === id &&
       literals.length === 1 &&
-      Number(response.match(/\{(\d+)\}/)?.[1]) === Buffer.byteLength(literals[0]) &&
+      declaredLen === Buffer.byteLength(literals[0]) &&
       !literals[0].includes("\ufffd"),
     "原邮件定位或内容无法核实"
   );
@@ -183,6 +217,7 @@ function strictHeaders(raw: string) {
   for (const key of [
     "from",
     "to",
+    "cc",
     "sender",
     "reply-to",
     "message-id",
@@ -206,6 +241,18 @@ export function singleAddress(value = "", preserveLocal = false) {
   const address = (stripped.match(/^[^<>@]*<([^<>]+)>$/)?.[1] ?? stripped).trim();
   check(mailbox(address), "邮件标头中不是唯一的收件对象");
   return preserveLocal ? mailAddress(address) : address.toLowerCase();
+}
+
+function addressList(value = "", preserveLocal = false): string[] {
+  const stripped = value
+    .replace(/"(?:\\.|[^"\\])*"/g, " ")
+    .replace(/\([^()]*\)/g, " ")
+    .trim();
+  if (!stripped) return [];
+  check(!/["():;]/.test(stripped), "邮件收件人或抄送标头格式无效");
+  const parts = stripped.split(",");
+  check(parts.length > 0 && parts.every((part) => part.trim().length > 0), "邮件收件人或抄送标头格式无效");
+  return parts.map((part) => singleAddress(part, preserveLocal));
 }
 
 // Only the signed original and its unambiguous immediate parent are anchors. A sibling
@@ -274,7 +321,7 @@ export async function verifyMailSource(
         ref.source === b.source && ref.object === namespace + "/" + id && ref.stamp,
         "邮箱目录版本已改变"
       );
-      const raw = await fetchUid(query, id);
+      const raw = await fetchUid(query, id, { allowPartialFallback: b.category === "mail" });
       check(hash(ref.stamp, raw) === ref.version, "原邮件版本已改变");
       if (!thread) continue;
       const h = ref === m.refs[0] ? strictHeaders(raw) : parseMimeHeadersMap(raw.split(/\r?\n\r?\n/, 1)[0]);
@@ -306,7 +353,7 @@ export async function verifyMailSource(
       const ids = await search(query, "HEADER In-Reply-To " + imapQuote(thread.message));
       check(ids.length === thread.knownReplies.length, "原邮件的回复情况已变化，请先更新脉络");
       for (const id of ids) {
-        const raw = await fetchUid(query, id);
+        const raw = await fetchUid(query, id, { keepBytes: VERIFY_SENT_KEEP_BYTES });
         check(
           thread.knownReplies.includes(hash(namespace + "/" + id, hash(m.refs[0].stamp, raw))),
           "原邮件已有未核实的新回复"
@@ -326,7 +373,7 @@ function readOutput(source: string, expectedId: string, allowStandalone = false)
   check(
     h.get("message-id") === expectedId &&
       validThread &&
-      !h.has("cc") &&
+      (Boolean(!thread && allowStandalone) || !h.has("cc")) &&
       !h.has("bcc") &&
       !h.has("reply-to") &&
       !h.has("sender") &&
@@ -341,13 +388,14 @@ function readOutput(source: string, expectedId: string, allowStandalone = false)
     "已发送邮件的正文不完整"
   );
   const fromAddr = singleAddress(h.get("from"), !thread);
-  const toAddr = singleAddress(h.get("to"), !thread);
-  return attachmentOutput(
-    thread
-      ? mailOutput(fromAddr, toAddr, parsed.subject, thread, text)
-      : hash("mail-standalone", fromAddr, [toAddr], [], parsed.subject, text),
-    files
-  );
+  if (thread) {
+    const toAddr = singleAddress(h.get("to"), false);
+    return attachmentOutput(mailOutput(fromAddr, toAddr, parsed.subject, thread, text), files);
+  }
+  const toAddrs = addressList(h.get("to"), true);
+  check(toAddrs.length > 0, "已发送邮件缺少有效收件人");
+  const ccAddrs = h.has("cc") ? addressList(h.get("cc"), true) : [];
+  return attachmentOutput(hash("mail-standalone", fromAddr, toAddrs, ccAddrs, parsed.subject, text), files);
 }
 
 export async function verifyMailResult(a: Account, b: Binding, v: Verification, signal: AbortSignal) {
@@ -356,7 +404,7 @@ export async function verifyMailResult(a: Account, b: Binding, v: Verification, 
   return openMailbox(a, true, signal, async (query) => {
     const found = await search(query, "HEADER Message-ID " + imapQuote(id));
     check(found.length === 1, "原邮箱暂未找到唯一的发送回执，请稍后复查，不会重发");
-    return readOutput(await fetchUid(query, found[0]), id, true);
+    return readOutput(await fetchUid(query, found[0], { keepBytes: VERIFY_SENT_KEEP_BYTES }), id, true);
   });
 }
 
@@ -644,9 +692,7 @@ export async function submitStandaloneMail(
   );
   if (expectedOutput !== undefined || files.length > 0) {
     check(expectedOutput === outputHash, "附件或邮件正文与审阅内容不一致");
-    if (files.length > 0 || (toList.length === 1 && ccList.length === 0)) {
-      check(readOutput(payload, id, true) === expectedOutput, "附件或邮件正文与审阅内容不一致");
-    }
+    check(readOutput(payload, id, true) === expectedOutput, "附件或邮件正文与审阅内容不一致");
   }
   signal.throwIfAborted();
   const tlsEndpoint = {

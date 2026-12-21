@@ -13,6 +13,7 @@ import type { LiteCard, LiteOriginal, LiteFact } from "./LoomLiteDb.js";
 
 export interface LiteIO {
   now: number;
+  refreshNow?: () => void;
   owner: string;
   role: string;
   rules?: string;

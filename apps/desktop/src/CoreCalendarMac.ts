@@ -46,26 +46,23 @@ function run(args) {
 }`;
 
 const stamp = z.number().int().positive();
+const rowSchema = z.strictObject({
+  uid: z.string().min(1).max(1024),
+  occurrence: stamp.nullable(),
+  start: stamp,
+  end: stamp,
+  changed: z.number().int().nonnegative(),
+  cancelled: z.boolean(),
+  allDay: z.boolean(),
+  tentative: z.boolean(),
+  free: z.boolean(),
+  title: z.string(),
+  description: z.string(),
+  location: z.string(),
+});
 const snapshot = z.strictObject({
   calendar: z.string().min(1).max(1024),
-  rows: z
-    .array(
-      z.strictObject({
-        uid: z.string().min(1).max(1024),
-        occurrence: stamp.nullable(),
-        start: stamp,
-        end: stamp,
-        changed: z.number().int().nonnegative(),
-        cancelled: z.boolean(),
-        allDay: z.boolean(),
-        tentative: z.boolean(),
-        free: z.boolean(),
-        title: z.string().max(1000),
-        description: z.string().max(24000),
-        location: z.string().max(2000),
-      })
-    )
-    .max(2000),
+  rows: z.array(z.unknown()).max(2000),
 });
 
 export function macSnapshot(raw: string, range: Range) {
@@ -73,8 +70,15 @@ export function macSnapshot(raw: string, range: Range) {
   check(raw.trim() !== "ambiguous", "找不到唯一同名日历，请核对完整名称");
   const parsed = snapshot.parse(JSON.parse(raw));
   const items: CalendarInstance[] = [];
-  for (const { uid, occurrence, ...row } of parsed.rows) {
-    check(row.end >= row.start, "本机日程时段无效");
+  const gaps: string[] = [];
+  let skippedInvalid = 0;
+  for (const rawRow of parsed.rows) {
+    const res = rowSchema.safeParse(rawRow);
+    if (!res.success || res.data.end < res.data.start) {
+      skippedInvalid += 1;
+      continue;
+    }
+    const { uid, occurrence, ...row } = res.data;
     if (
       row.changed > range.asOf ||
       row.start >= range.until ||
@@ -83,6 +87,9 @@ export function macSnapshot(raw: string, range: Range) {
       continue;
     items.push({
       ...row,
+      title: row.title.slice(0, 1000),
+      description: row.description.slice(0, 24000),
+      location: row.location.slice(0, 2000),
       uid: JSON.stringify([parsed.calendar, uid]),
       instance: String(occurrence ?? "single"),
       attendees: [],
@@ -91,7 +98,10 @@ export function macSnapshot(raw: string, range: Range) {
       private: false,
     });
   }
-  return { items, gaps: [] as string[], removed: [] as CalendarRemoval[] };
+  if (skippedInvalid > 0) {
+    gaps.push(`本机日历跳过 ${skippedInvalid} 条格式或时段异常的日程`);
+  }
+  return { items, gaps, removed: [] as CalendarRemoval[] };
 }
 
 export async function macCalendar(name: string, range: Range, signal: AbortSignal) {

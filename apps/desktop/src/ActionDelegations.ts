@@ -372,7 +372,7 @@ export class ActionDelegations {
       );
       if (interrupted && receipt.status === "rejected") throw interrupted;
       const status = receipt.status;
-      if (!this.records.active(this.now()).some((v) => v.id === m.id)) return;
+      if (!this.records.hasUnrevoked(m.id)) return;
       if (
         ["changed", "rejected", "expired", "revoked"].includes(status) &&
         !this.records.delivery(m, occurrence.key)
@@ -398,10 +398,7 @@ export class ActionDelegations {
       if (interrupted && interrupted === error) throw error;
       const durable = this.records.delivery(m, occurrence.key);
       if (!durable) throw error;
-      if (
-        !this.records.progress(m.id, occurrence.key)?.completed &&
-        this.records.active(this.now()).some((v) => v.id === m.id)
-      ) {
+      if (!this.records.progress(m.id, occurrence.key)?.completed && this.records.hasUnrevoked(m.id)) {
         finish(durable);
         if (durable !== "accepted" && durable !== "verified") report(failed);
       }
@@ -489,8 +486,14 @@ export class ActionDelegations {
           );
           mandateRequest(this.db, m);
         };
+        const liveAfterFinish = () => {
+          io.signal?.throwIfAborted();
+          check(this.records.hasUnrevoked(m.id), changed);
+          mandateRequest(this.db, m);
+        };
         const read = this.checkMail(store, m, live, io.signal);
-        const refresh = () => refreshMandateFile(store, m, this.access, this.now, live, io.signal);
+        const refresh = (postWrite = false) =>
+          refreshMandateFile(store, m, this.access, this.now, postWrite ? liveAfterFinish : live, io.signal);
         const inspect = async () => {
           live();
           const snapshot = await read(since, until, previous);
@@ -517,7 +520,7 @@ export class ActionDelegations {
                   if (
                     (m.grant.quiet && !requiresPermission) ||
                     io.signal?.aborted ||
-                    !this.records.active(this.now()).some((v) => v.id === m.id)
+                    !this.records.hasUnrevoked(m.id)
                   )
                     return;
                   report(m, message, key, job.originals);
@@ -532,7 +535,7 @@ export class ActionDelegations {
                 this.records.progress(m.id, key)?.result === "verified"
               ) {
                 try {
-                  await refresh();
+                  await refresh(true);
                 } catch {
                   io.signal?.throwIfAborted();
                   issues.push("文件已写入并核验，当前版本同步未完成。下期会重新读取。");

@@ -625,6 +625,11 @@ export class DesktopLoom implements LoomCoreBridge, SnapshotPort {
   async actions() {
     return (await this.project()).actions;
   }
+  async searchLite(query: string) {
+    if (!this.assistant || this.closing) return [];
+    const access = await this.access();
+    return this.assistant.searchLite(query, access.enabled);
+  }
   async checkPreview(id: string, revision: number, proposal: string) {
     this.requireArchive();
     // A final focus event can reach the patch card while the storage worker drains.
@@ -907,14 +912,15 @@ export class DesktopLoom implements LoomCoreBridge, SnapshotPort {
     try {
       await this.stopRun("interruptRun", true);
       const restore = this.assistant?.prepareRestore(value);
+      const hasLitePayload = Boolean(restore && value.data.lite);
       await this.delivery?.invalidate();
-      const result = await this.client.call("restore", value, !!restore);
+      const result = await this.client.call("restore", value, hasLitePayload);
       this.delivery?.importGuards(value.data.deliveryGuards ?? []);
       restore?.();
       this.epoch++;
       this.glossaryTerms = [];
       this.cachedActions = [];
-      return restore ? "历史记录已恢复到本机。重新选择来源后才会采集新内容，旧预约不会执行。" : result;
+      return hasLitePayload ? "历史记录已恢复到本机。重新选择来源后才会采集新内容，旧预约不会执行。" : result;
     } finally {
       this.syncDelivery();
     }

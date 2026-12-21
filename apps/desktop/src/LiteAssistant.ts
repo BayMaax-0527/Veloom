@@ -59,6 +59,7 @@ import {
 } from "./LiteSources.js";
 import { readLiteFile, verifyLitePlan } from "./LiteFile.js";
 import { extractLiteGlossaryTerms } from "./LoomGlossaryTerms.js";
+import { projectLiteDocuments, searchLiteRecords } from "./LiteProjection.js";
 import { LoomiSettings } from "./LoomiSettings.js";
 import type { AppliedProduct } from "./ActionDelivery.js";
 
@@ -152,9 +153,15 @@ export class LiteAssistant {
   }
   prepareRestore(value: CoreBackup) {
     parseSnapshot(value);
+    if (!value.data.lite) {
+      return () => {
+        this.importPersonal(value.data.personal);
+        this.progress = undefined;
+      };
+    }
     const scratch = new LoomLiteDb(":memory:");
     try {
-      if (value.data.lite) scratch.restore(value.data.lite);
+      scratch.restore(value.data.lite);
       const history = combineHistory(this.store.backup(), scratch.backup());
       scratch.restore(history);
       return () => {
@@ -208,15 +215,16 @@ export class LiteAssistant {
     return {
       options: access.options,
       coverage: access.enabled ? readingsLite(this.store, access) : [],
-      documents: [],
-      library: [],
-      matters: [],
+      documents: projectLiteDocuments(this.store.db, access.enabled),
       actions: visibleWork(this.store.db, access.enabled)
         .filter((w) => w.item_kind === "owner_todo" && !w.muted)
         .map(action),
       progress:
         access.enabled && access.auth.revision === this.progress?.scopeRevision ? this.progress : undefined,
     };
+  }
+  searchLite(query: string, enabled: boolean) {
+    return searchLiteRecords(this.store.db, enabled, query);
   }
   legacy(raw: TaskOperation, enabled: boolean) {
     const r = command.parse(raw);
@@ -278,8 +286,11 @@ export class LiteAssistant {
     const send = () => {
       if (progress) sendTypedRendererEvent(this.rt.mainWindow, "veloom:core:progress", progress);
     };
-    return {
+    const ctx: LiteIO = {
       now: Date.now(),
+      refreshNow() {
+        ctx.now = Date.now();
+      },
       owner: sel.name || access.options.suggestedIdentity?.name || "",
       role: sel.role,
       rules: sel.rules,
@@ -355,6 +366,7 @@ export class LiteAssistant {
         }
       },
     };
+    return ctx;
   }
   async command(raw: LiteRequest, popup = false) {
     const r = parseCommand(raw);

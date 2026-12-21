@@ -469,7 +469,8 @@ export const IMAP_LITERAL_KEEP_BYTES = 512 * 1024;
 export async function imapCommand(
   conn: LineSocket,
   tag: string,
-  command: string
+  command: string,
+  keepBytes = IMAP_LITERAL_KEEP_BYTES
 ): Promise<{ status: "OK" | "NO" | "BAD"; lines: string[]; literals: string[] }> {
   conn.write(`${tag} ${command}\r\n`);
   const lines: string[] = [];
@@ -492,7 +493,7 @@ export async function imapCommand(
         if (len > 32 * 1024 * 1024) {
           throw new Error(`IMAP 邮件正文过大 (${Math.round(len / (1024 * 1024))} MB)，超出读取保护上限`);
         }
-        const { text, truncated } = await conn.readBytesCapped(len, IMAP_LITERAL_KEEP_BYTES);
+        const { text, truncated } = await conn.readBytesCapped(len, keepBytes);
         literals.push(truncated ? `${text}\n\n[邮件过大，剩余附件内容已跳过]` : text);
       }
     }

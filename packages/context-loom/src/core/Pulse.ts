@@ -162,7 +162,7 @@ export function resetPulse(db: CoreDatabase, now: number, previous?: Authorizati
   ) {
     next.periodic = old.periodic;
   }
-  if (time && backgroundAllowed(auth)) {
+  if (time && backgroundAllowed(auth, true)) {
     next.digestSince =
       previous?.selection.automation?.digestTime === time && old?.revision === previous.revision
         ? (old.digestSince ?? now)

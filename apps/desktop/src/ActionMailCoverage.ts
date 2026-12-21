@@ -44,7 +44,7 @@ export function mailCoverage(
       const account = remote(await rt.configStore.listMailAccountsWithSecrets(), a, sender);
       live();
       check(
-        mailAddress(account.email) === mailAddress(grant.from) && mailRoute(account, sender) === m.route,
+        account.email.toLowerCase() === grant.from.toLowerCase() && mailRoute(account, sender) === m.route,
         "发件账号已变化"
       );
       const sent = a.auth.bindings.find((b) => b.source === sentSource);

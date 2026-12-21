@@ -262,8 +262,8 @@ export async function removeSource(
   );
   if (store && before)
     check(clearLiteImpact(store, binding).seal === before.seal, "确认期间来源内容已变化，请重新核对");
-  await client.call("forget", remaining.auth, impact);
   if (store) clearLiteScope(store, binding);
+  await client.call("forget", remaining.auth, impact);
   return { cleared: true, matters: impact.matters };
 }
 

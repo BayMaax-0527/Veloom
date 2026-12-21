@@ -130,11 +130,7 @@ export async function autoDetectedLocalCliPlugins(
     }).catch(() => null);
     if (!bin) continue;
 
-    const hasReadOrAuth = Boolean(raw.senseSources?.length || raw.cli?.authProbe?.statusArgs?.length);
-    if (!hasReadOrAuth) {
-      const guides = await loadSkillGuidesForCli(rt, raw).catch(() => []);
-      if (!guides.length) continue;
-    }
+    if (!raw.senseSources?.length) continue;
     installedIds.add(raw.id);
     installedCmds.add(cmdBase);
     detected.push({
@@ -173,9 +169,9 @@ async function catalog(rt: ConnectorHost, selected: string[], cliOnly = false) {
   const entries: Entry[] = [];
   for (const plugin of plugins) {
     if (plugin.cli) {
-      const guides = await loadSkillGuidesForCli(rt, plugin).catch(() => []);
       // Workspace tools can ship chat instructions without providing any autonomous read operation.
-      if (plugin.category === "workspace" && !plugin.senseSources?.length && !guides.length) continue;
+      if (plugin.category === "workspace" && !plugin.senseSources?.length) continue;
+      const guides = await loadSkillGuidesForCli(rt, plugin).catch(() => []);
       entries.push({
         instance: "cli:" + key("cli", plugin.id),
         kind: "cli",
@@ -205,7 +201,7 @@ async function catalog(rt: ConnectorHost, selected: string[], cliOnly = false) {
 function basic(entry: Entry, entries: Entry[], masked: boolean) {
   ensure(entries.filter((e) => e.instance === entry.instance).length === 1, "插件实例标识重复");
   if (entry.kind === "cli") {
-    ensure(entry.plugin?.senseSources?.length || entry.hasSkills, "此插件尚未声明可独立读取的来源或本地技能");
+    ensure(entry.plugin?.senseSources?.length, "此插件尚未声明可独立读取的只读来源");
   } else {
     const server = entry.server!;
     ensure(server.source !== "plugin" || entry.plugin, "无法确认 MCP 服务所属插件");
@@ -486,7 +482,7 @@ export async function* readConnector(
         complete: autonomous.complete,
         verifyActor: capability.autonomous.verifyActor,
         planCache: hostPlanCache(rt),
-        checkEffects: (effects) => requireTraceConsent(probe, grant, effects),
+        checkEffects: (effects) => requireTraceConsent(probe, grant, effects, false),
       });
       if (policy) {
         const entries = [

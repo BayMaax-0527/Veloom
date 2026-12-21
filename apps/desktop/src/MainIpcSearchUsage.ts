@@ -220,8 +220,22 @@ export function registerSearchAndUsageIpc(rt: MainRuntime): void {
 
       if (ownsLoomFrame(rt, _e)) {
         try {
-          const state = await rt.loomCore.overview();
-          if (ownsLoomFrame(rt, _e)) results.push(...searchCore(state, q));
+          const [state, liteHits] = await Promise.all([
+            rt.loomCore.overview(),
+            typeof rt.loomCore.searchLite === "function"
+              ? rt.loomCore.searchLite(q).catch(() => [])
+              : Promise.resolve([]),
+          ]);
+          if (ownsLoomFrame(rt, _e)) {
+            const coreHits = searchCore(state, q);
+            const seenLoomTargets = new Set(coreHits.map((item) => item.targetId));
+            results.push(...coreHits);
+            for (const hit of liteHits) {
+              if (seenLoomTargets.has(hit.targetId)) continue;
+              seenLoomTargets.add(hit.targetId);
+              results.push(hit);
+            }
+          }
         } catch {
           // Keep unrelated results available when Loom is offline.
         }

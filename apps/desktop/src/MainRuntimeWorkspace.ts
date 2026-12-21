@@ -60,7 +60,11 @@ export function sendEvent(rt: MainRuntime, event: StreamEvent): void {
     ) {
       return;
     }
-    if (rt.loomiPopup && !rt.loomiPopup.isDestroyed()) {
+    if (
+      rt.loomiPopup &&
+      !rt.loomiPopup.isDestroyed() &&
+      rt.loomCore?.isPopupLoomiSession?.(resolvePoolEventSession(rt, event.sessionId))
+    ) {
       sendTypedRendererEvent(rt.loomiPopup, "veloom:event", event);
     }
   }

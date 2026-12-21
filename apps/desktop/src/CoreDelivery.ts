@@ -64,7 +64,6 @@ import {
   submitMcpPluginDispatch,
 } from "./CoreDeliveryPlugin.js";
 
-import { mailAddress } from "@veloom/context-loom/lite/ActionAddress";
 import { autoDetectedLocalCliPlugins } from "./CoreConnectors.js";
 import type { SkillInfo } from "@veloom/shared/Types.js";
 
@@ -227,7 +226,12 @@ export class DesktopDelivery implements LoomDeliveryBridge {
       if (b.category === "mail" || b.category === "sent") remote(accounts, access, b);
       if (b.category === "calendar")
         check(access.options.selection.calendarIds?.includes(b.account), noGrant);
-      if (b.category === "chat") check(access.options.selection.chatIds?.includes(b.account), noGrant);
+      if (b.category === "chat")
+        check(
+          Boolean(access.options.selection.chatIds?.includes(b.account)) ||
+            Boolean(access.options.selection.autoProjectChats),
+          noGrant
+        );
       if (b.category === "cli" || b.category === "mcp") {
         check(
           access.options.selection.connectors?.some(
@@ -341,7 +345,8 @@ export class DesktopDelivery implements LoomDeliveryBridge {
     }
     const account = remote(accounts, access, binding);
     if (m.standaloneMail) {
-      if (m.item.id.startsWith("mandate:")) check(mailAddress(account.email) === m.from, stale);
+      if (m.item.id.startsWith("mandate:"))
+        check(account.email.toLowerCase() === m.from.toLowerCase(), stale);
       return {
         kind: "standalone-mail" as const,
         route: mailRoute(account, binding),
@@ -644,7 +649,8 @@ export class DesktopDelivery implements LoomDeliveryBridge {
     try {
       target = await this.route(m, signal, true);
       check(target.route === route && !signal.aborted, stale);
-    } catch {
+    } catch (error) {
+      if (signal.aborted || this.closed || this.suspended) throw error;
       return this.receipt({ op: "changed", ticket });
     }
     const claimed = await this.call({ op: "claim", ticket, seal, route });
@@ -765,29 +771,42 @@ export class DesktopDelivery implements LoomDeliveryBridge {
     this.reviews.clear();
   }
   private schedule() {
-    if (!this.started || this.closed) return;
+    if (!this.started || this.closed || this.suspended) return;
     clearTimeout(this.timer);
     const clock = ++this.clock;
     void this.call({ op: "list" })
       .then(({ list }) => {
-        if (clock !== this.clock || this.closed) return;
-        const next = list
-          ?.filter((r) => r.status === "authorized")
-          .sort((a, b) => date(a.notBefore) - date(b.notBefore))[0];
-        if (!next) return;
+        if (clock !== this.clock || this.closed || this.suspended) return;
+        const pending = (list ?? [])
+          .filter((r) => r.status === "authorized" && !this.active.has(r.ticket))
+          .sort((a, b) => date(a.notBefore) - date(b.notBefore));
+        if (!pending.length) return;
+        const nowMs = this.now();
+        const launch = (item: DeliveryReceipt) => {
+          void this.execute(item)
+            .catch(() => {
+              /* execute error is surfaced via receipt or notify */
+            })
+            .finally(() => {
+              this.notify();
+              if (!this.closed && !this.suspended) this.schedule();
+            });
+        };
+        const due = pending.filter((r) => date(r.notBefore) <= nowMs);
+        for (const item of due) launch(item);
+        const nextFuture = pending.find((r) => date(r.notBefore) > nowMs);
+        if (!nextFuture) return;
+        const nextAt = date(nextFuture.notBefore);
+        const nextBatch = pending.filter((r) => date(r.notBefore) <= nextAt && date(r.notBefore) > nowMs);
         this.timer = setTimeout(
           () => {
-            if (clock !== this.clock || this.closed) return;
-            void this.execute(next)
-              .catch(() => {
-                /* execute error is surfaced via receipt or notify */
-              })
-              .finally(() => {
-                this.notify();
-                if (!this.closed && !this.suspended) this.schedule();
-              });
+            if (clock !== this.clock || this.closed || this.suspended) return;
+            for (const item of nextBatch) {
+              if (!this.active.has(item.ticket)) launch(item);
+            }
+            this.schedule();
           },
-          Math.max(0, date(next.notBefore) - this.now())
+          Math.max(1, nextAt - this.now())
         ).unref();
       })
       .catch(() => this.notify());

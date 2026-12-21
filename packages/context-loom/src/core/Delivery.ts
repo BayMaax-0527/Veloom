@@ -98,7 +98,7 @@ function detail(e: Entry) {
   }
 }
 
-function publicEntry(e: Entry, journal?: Journal): DeliveryReceipt {
+export function publicEntry(e: Entry, journal?: Journal): DeliveryReceipt {
   const { ticket, item, kind, status, notBefore, expiresAt, updatedAt, proof } = e;
   const receipt: DeliveryReceipt = {
     ticket,
