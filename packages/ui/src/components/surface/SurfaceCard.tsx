@@ -8,12 +8,13 @@ import {
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  parseSurfaceReply,
   buildSurfaceStateDiff,
-  type SurfaceState,
+  parseSurfaceReply,
+  resolveWidget,
+  shareableSurfaceState,
   type SurfacePlan,
+  type SurfaceState,
 } from "@veloom/shared/surface/SurfaceProtocol.js";
-import { Button } from "../../primitives/Button.js";
 import { ErrorBoundary } from "../ErrorBoundary.js";
 import { SurfaceRegistry } from "./SurfaceRegistry.js";
 import { type SurfaceBridge, useSurfaceSession } from "./SurfaceSession.js";
@@ -24,12 +25,14 @@ interface SurfaceProps {
   code: string;
   bridge: SurfaceBridge;
   expand?: (title: string) => void;
+  embedded?: boolean;
 }
 function Panel({
   plan,
   code,
   bridge,
   expand,
+  embedded = false,
   completed,
 }: SurfaceProps & { plan: SurfacePlan; completed: boolean }) {
   const { session, state, status, canShare } = useSurfaceSession(plan, bridge.location);
@@ -48,6 +51,24 @@ function Panel({
   }, []);
   const diff = buildSurfaceStateDiff(plan, state);
   const changed = Object.keys(diff.fields).length > 0 || diff.omitted > 0;
+  const publishable = useMemo(() => shareableSurfaceState(plan, state), [plan, state]);
+  const rootRaw = plan.source.elements[plan.tree.root];
+  const rootCard = useMemo(() => {
+    if (!rootRaw || rootRaw.type !== "Card") return null;
+    const resolved = resolveWidget(rootRaw, state, publishable);
+    return resolved?.type === "Card" && !resolved.props.collapsible ? resolved.props : null;
+  }, [rootRaw, state, publishable]);
+  const hoistRootCard = Boolean(rootCard);
+  const displayTitle = rootCard?.title ?? "交互面板";
+  const rootTone = rootCard?.tone;
+  const iconToneCls =
+    rootTone === "warn"
+      ? styles.headIconWarn
+      : rootTone === "danger"
+        ? styles.headIconDanger
+        : rootTone === "success"
+          ? styles.headIconSuccess
+          : "";
   function stage(changes: SurfaceState) {
     const request = session.source;
     if (!request || !canShare) return;
@@ -105,18 +126,36 @@ function Panel({
           }
         : undefined,
   };
+  const statusTagCls = status === "failed" ? styles.tagWarn : changed ? styles.tagSuccess : styles.tagAccent;
+  const statusTagText = status === "failed" ? "仅本次有效" : changed ? "已调参" : "交互面板";
+
   return (
-    <section className={styles.panel} aria-label={plan.title} data-veloom-surface="ui">
-      <header className={styles.toolbar}>
-        <span>
-          <SlidersHorizontal size={14} strokeWidth={1.75} />
-          交互面板
+    <section
+      className={styles.panel}
+      aria-label={plan.title}
+      data-veloom-surface="ui"
+      data-tone={rootTone}
+      data-embedded={embedded ? "true" : undefined}
+    >
+      <header className={styles.head}>
+        <span className={`${styles.headIcon} ${iconToneCls}`} aria-hidden="true">
+          <SlidersHorizontal size={15} strokeWidth={1.75} />
         </span>
-        <div className={styles.tools}>
-          <Button
-            size="sm"
-            variant="ghost"
-            iconOnly
+        <div className={styles.headMain}>
+          <span className={styles.headTitle}>{displayTitle}</span>
+          <div className={styles.metaRow}>
+            <span className={`${styles.tag} ${statusTagCls}`}>
+              <span className={styles.statusDot} />
+              {statusTagText}
+            </span>
+            {rootCard?.badge && <span className={styles.tag}>{rootCard.badge}</span>}
+            {completed && <span>已校正括号</span>}
+          </div>
+        </div>
+        <div className={styles.headTools}>
+          <button
+            type="button"
+            className={styles.iconBtn}
             aria-label="恢复初始值"
             title="恢复初始值"
             onClick={() => {
@@ -126,57 +165,77 @@ function Panel({
             disabled={status === "loading" || source}
           >
             <RotateCcw size={14} strokeWidth={1.75} />
-          </Button>
-          <Button
-            size="sm"
-            variant="ghost"
-            iconOnly
-            aria-label={source ? "返回面板" : "查看源码"}
-            title={source ? "返回面板" : "查看源码"}
-            aria-pressed={source}
-            onClick={() => setSource(!source)}
-          >
-            <Code2 size={15} strokeWidth={1.75} />
-          </Button>
+          </button>
+          {!embedded && (
+            <button
+              type="button"
+              className={styles.iconBtn}
+              aria-label={source ? "返回面板" : "查看源码"}
+              title={source ? "返回面板" : "查看源码"}
+              aria-pressed={source}
+              onClick={() => setSource(!source)}
+            >
+              <Code2 size={14} strokeWidth={1.75} />
+            </button>
+          )}
           {expand && (
-            <Button
-              size="sm"
-              variant="ghost"
-              iconOnly
+            <button
+              type="button"
+              className={styles.iconBtn}
               aria-label="在右栏打开面板"
               title="在右栏打开面板"
               onClick={() => expand(plan.title)}
             >
-              <PanelRightOpen size={15} strokeWidth={1.75} />
-            </Button>
+              <PanelRightOpen size={14} strokeWidth={1.75} />
+            </button>
           )}
         </div>
       </header>
-      {source ? (
-        <pre className={styles.source}>
-          <code>{code}</code>
-        </pre>
-      ) : status === "loading" ? (
-        <div role="status">正在恢复参数…</div>
-      ) : (
-        <ErrorBoundary variant="inline" resetKey={code} title="面板无法显示">
-          <SurfaceRegistry plan={plan} state={state} update={update} bridge={actions} ask={ask} />
-        </ErrorBoundary>
-      )}
-      <footer className={styles.footer}>
-        <small role="status">
-          {completed && "已校正 JSON 末尾括号 · "}
-          {status === "failed"
-            ? "无法同步，当前修改仅本次有效"
-            : status === "pending"
-              ? "正在保存…"
-              : notice || (changed && bridge.location ? "参数已在本机保存" : "本地计算")}
-        </small>
+      <div className={styles.panelBody}>
+        {source ? (
+          <pre className={styles.source}>
+            <code>{code}</code>
+          </pre>
+        ) : status === "loading" ? (
+          <div role="status" className={styles.loadingHint}>
+            正在恢复参数…
+          </div>
+        ) : (
+          <ErrorBoundary variant="inline" resetKey={code} title="面板无法显示">
+            {rootCard?.subtitle && <p className={styles.headSub}>{rootCard.subtitle}</p>}
+            <SurfaceRegistry
+              plan={plan}
+              state={state}
+              update={update}
+              bridge={actions}
+              ask={ask}
+              hoistRootCard={hoistRootCard}
+            />
+          </ErrorBoundary>
+        )}
+      </div>
+      <footer className={styles.foot}>
+        <div className={styles.footLeft}>
+          <small role="status" className={styles.footHint}>
+            {completed && "已校正 JSON 末尾括号 · "}
+            {status === "failed"
+              ? "无法同步，当前修改仅本次有效"
+              : status === "pending"
+                ? "正在保存…"
+                : notice || (changed && bridge.location ? "参数已在本机保存" : "本地计算")}
+          </small>
+        </div>
         {ask && !source && (
-          <Button variant="ghost" size="sm" onClick={() => void ask("请按当前参数继续分析。")}>
-            <MessageSquarePlus size={14} strokeWidth={1.75} />
-            引用到草稿
-          </Button>
+          <div className={styles.footRight}>
+            <button
+              type="button"
+              className={`${styles.footBtn} ${changed ? styles.footBtnAccent : styles.footBtnSoft}`}
+              onClick={() => void ask("请按当前参数继续分析。")}
+            >
+              <MessageSquarePlus size={13} strokeWidth={1.75} />
+              引用到草稿
+            </button>
+          </div>
         )}
       </footer>
     </section>

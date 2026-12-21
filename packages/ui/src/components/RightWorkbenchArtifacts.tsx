@@ -105,6 +105,7 @@ export function ArtifactPreviewTab({
               <SurfaceEntry
                 kind={lang}
                 code={code}
+                embedded
                 bridge={{
                   location: workbenchLocation,
                   allowChatTodo: allowChatTodo && workbenchLocation?.owner.kind === "chat",

@@ -93,9 +93,16 @@
     corner-shape: round;
     overflow-x: auto;
   }
-  .turn .bubble:has(pre, table, [data-veloom-surface], [data-chart-type]) {
+  .turn .bubble:has(pre, table, [data-veloom-surface], [data-surface-preview], [data-chart-type]) {
     width: 100%;
     max-width: 100%;
+  }
+  .turn:not([data-search-hit="true"])
+    .bubble:has([data-veloom-surface], [data-surface-preview], [data-chart-type]) {
+    background: transparent;
+    padding: 0;
+    border-radius: 0;
+    overflow: visible;
   }
   .bubble > :first-child,
   .bubble > :first-child > :first-child {

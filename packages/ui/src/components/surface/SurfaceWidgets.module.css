@@ -1,0 +1,484 @@
+@layer tokens, base, vendor, components, themes, overrides;
+
+@layer components {
+  /* ── Unified Loomi 3-Zone Card Skeleton for Ephemeral Suggestion Cards ── */
+  .card {
+    --vl-corner-shape: round;
+    background: var(--vl-loomi-card-bg);
+    border: var(--vl-border-width) solid var(--vl-border-l2);
+    border-radius: var(--vl-radius-lg);
+    corner-shape: round;
+    box-shadow: var(--vl-loomi-card-shadow);
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    transition:
+      border-color var(--vl-duration-normal) ease,
+      box-shadow var(--vl-duration-normal) ease,
+      background-color var(--vl-duration-normal) ease;
+  }
+  .card:hover {
+    border-color: var(--vl-border-l3);
+    box-shadow: var(--vl-loomi-card-shadow-hover);
+  }
+  .cardHighRisk,
+  .cardHighRisk:hover {
+    border-color: var(--vl-warn-border);
+  }
+  .cardDone {
+    background: var(--vl-loomi-card-inset);
+  }
+  .cardDone .title {
+    text-decoration: line-through;
+    color: var(--vl-muted);
+  }
+
+  /* ── Zone 1: Card Header ── */
+  .head {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    padding: 12px 14px 10px;
+    min-width: 0;
+  }
+  .icon {
+    width: var(--vl-control-md);
+    height: var(--vl-control-md);
+    border-radius: var(--vl-radius-sm);
+    display: grid;
+    place-items: center;
+    flex: none;
+    background: var(--vl-subtle);
+    color: var(--vl-icon);
+  }
+  .toneComm {
+    background: var(--vl-loomi-blue-soft);
+    color: var(--vl-loomi-blue-ink);
+  }
+  .toneEvent {
+    background: var(--vl-loomi-amber-soft);
+    color: var(--vl-loomi-amber-ink);
+  }
+  .toneSheet {
+    background: var(--vl-loomi-green-soft);
+    color: var(--vl-loomi-green-ink);
+  }
+  .toneMemory {
+    background: var(--vl-loomi-teal-soft);
+    color: var(--vl-loomi-teal-ink);
+  }
+  .toneDoc {
+    background: var(--vl-subtle);
+    color: var(--vl-ink-2);
+  }
+
+  /* ── 22px Loomi Circular Todo Check ── */
+  .checkWrap {
+    position: relative;
+    width: 22px;
+    height: 22px;
+    margin: 2px 4px 2px 2px;
+    flex: none;
+    display: grid;
+    place-items: center;
+  }
+  .checkInput {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    opacity: 0;
+    cursor: pointer;
+  }
+  .checkCircle {
+    width: 22px;
+    height: 22px;
+    border-radius: 50%;
+    corner-shape: round;
+    border: 1.5px solid var(--vl-border-strong);
+    background: var(--vl-loomi-card-bg);
+    color: transparent;
+    display: grid;
+    place-items: center;
+    pointer-events: none;
+    transition:
+      border-color var(--vl-duration-fast) ease,
+      background-color var(--vl-duration-fast) ease,
+      color var(--vl-duration-fast) ease;
+  }
+  .checkWrap:hover .checkCircle {
+    border-color: var(--vl-loomi-blue-ink);
+    background: var(--vl-loomi-blue-soft);
+  }
+  .checkInput:checked + .checkCircle {
+    border-color: var(--vl-success);
+    background: var(--vl-success);
+    color: var(--vl-on-vivid);
+  }
+  .checkWrap:hover .checkInput:checked + .checkCircle {
+    border-color: var(--vl-loomi-green-ink);
+    background: var(--vl-loomi-green-ink);
+    color: var(--vl-on-vivid);
+  }
+  .checkInput:focus-visible + .checkCircle {
+    outline: 2px solid var(--vl-focus-ring);
+    outline-offset: 2px;
+  }
+
+  .headMain {
+    flex: 1;
+    min-width: 0;
+  }
+  .title {
+    display: block;
+    font-size: var(--vl-text-md);
+    font-weight: var(--vl-weight-medium);
+    line-height: 1.45;
+    color: var(--vl-ink);
+    overflow-wrap: anywhere;
+    transition: color var(--vl-duration-fast) ease;
+  }
+  .metaRow {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 4px;
+    font-size: var(--vl-text-xs);
+    color: var(--vl-muted);
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* ── Luminous Status Tags (1:1 LoomiCards.module.css) ── */
+  .tag {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    height: var(--vl-control-xs);
+    padding: 0 8px;
+    border-radius: var(--vl-radius-pill);
+    corner-shape: round;
+    font-size: var(--vl-text-2xs);
+    font-weight: var(--vl-weight-medium);
+    background: var(--vl-subtle);
+    color: var(--vl-ink-2);
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+  }
+  .statusDot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    corner-shape: round;
+    background: currentColor;
+    flex: none;
+  }
+  .tagAccent {
+    background: var(--vl-loomi-blue-soft);
+    color: var(--vl-loomi-blue-ink);
+  }
+  .tagSuccess {
+    background: var(--vl-loomi-green-soft);
+    color: var(--vl-loomi-green-ink);
+  }
+  .tagWarn {
+    background: var(--vl-loomi-amber-soft);
+    color: var(--vl-loomi-amber-ink);
+  }
+  .tagTeal {
+    background: var(--vl-loomi-teal-soft);
+    color: var(--vl-loomi-teal-ink);
+  }
+
+  /* ── Zone 2: Structured Body ── */
+  .body {
+    padding: 0 14px 12px;
+    font-size: var(--vl-text-sm);
+    color: var(--vl-ink-2);
+    line-height: 1.55;
+    display: flex;
+    flex-direction: column;
+    gap: var(--vl-space-2);
+  }
+  .bodyIndented {
+    padding-left: 52px;
+  }
+  .bodyText {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    color: var(--vl-ink-2);
+    font-size: var(--vl-text-sm);
+    line-height: 1.55;
+  }
+  .mailExcerpt {
+    padding: 8px 10px;
+    border-radius: var(--vl-radius-sm);
+    background: var(--vl-loomi-card-inset);
+    border: var(--vl-border-width) solid var(--vl-border-l1);
+    font-size: var(--vl-text-sm);
+    color: var(--vl-ink);
+    line-height: 1.55;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+  .calBox {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 8px 10px;
+    border-radius: var(--vl-radius-sm);
+    background: var(--vl-loomi-card-inset);
+    border: var(--vl-border-width) solid var(--vl-border-l1);
+    font-size: var(--vl-text-xs);
+    color: var(--vl-ink-2);
+    font-variant-numeric: tabular-nums;
+  }
+  .calRow {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+  }
+  .calRow > svg {
+    color: var(--vl-muted);
+    flex: none;
+  }
+  .impactList {
+    margin: 0;
+    padding: 8px 10px;
+    list-style: none;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    border-radius: var(--vl-radius-sm);
+    background: var(--vl-loomi-card-inset);
+    border: var(--vl-border-width) solid var(--vl-border-l1);
+    font-size: var(--vl-text-xs);
+  }
+  .impactItem {
+    display: flex;
+    align-items: baseline;
+    gap: 6px;
+    color: var(--vl-ink);
+    line-height: 1.5;
+  }
+  .impactIdx {
+    color: var(--vl-muted);
+    font-variant-numeric: tabular-nums;
+    flex: none;
+  }
+  .riskBar {
+    display: flex;
+    align-items: flex-start;
+    gap: 6px;
+    padding: 8px 10px;
+    border-radius: var(--vl-radius-sm);
+    border: var(--vl-border-width) solid var(--vl-warn-border);
+    background: var(--vl-warn-soft);
+    color: var(--vl-warning-ink);
+    font-size: var(--vl-text-xs);
+    line-height: 1.5;
+  }
+  .riskBar > svg {
+    flex: none;
+    margin-top: 2px;
+  }
+  .factRow {
+    padding: 8px 10px;
+    border-radius: var(--vl-radius-sm);
+    background: var(--vl-loomi-card-inset);
+    border: var(--vl-border-width) solid var(--vl-border-l1);
+  }
+  .factText {
+    font-size: var(--vl-text-sm);
+    color: var(--vl-ink);
+    line-height: 1.5;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+  .factMeta {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--vl-space-2);
+    margin-top: 4px;
+    font-size: var(--vl-text-2xs);
+    color: var(--vl-muted);
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* ── Data Table Preview (Aligned with LoomiDataTableCard) ── */
+  .tableToolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--vl-space-2);
+    flex-wrap: wrap;
+  }
+  .tableSearch {
+    flex: 1 1 160px;
+    min-width: 0;
+  }
+  .tableWrap {
+    border-radius: var(--vl-radius-sm);
+    border: var(--vl-border-width) solid var(--vl-border-l2);
+    background: var(--vl-loomi-card-inset);
+    overflow: auto;
+    max-height: 360px;
+  }
+  .table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: var(--vl-text-xs);
+    font-variant-numeric: tabular-nums;
+  }
+  .table th {
+    position: sticky;
+    top: 0;
+    z-index: var(--vl-z-above);
+    text-align: left;
+    font-weight: var(--vl-weight-medium);
+    font-size: var(--vl-text-2xs);
+    color: var(--vl-muted);
+    padding: 6px 10px;
+    background: var(--vl-subtle);
+    border-bottom: var(--vl-border-width) solid var(--vl-border-l2);
+    white-space: nowrap;
+  }
+  .table td {
+    padding: 6px 10px;
+    color: var(--vl-ink);
+    border-top: var(--vl-border-width) solid var(--vl-border-l1);
+  }
+  .table tbody tr:first-child td {
+    border-top: 0;
+  }
+  .table tbody tr:hover td {
+    background: var(--vl-card-fill-hover);
+  }
+  .cellRight {
+    text-align: right;
+    white-space: nowrap;
+  }
+  .sortHeading {
+    border: none;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    padding: 2px 0;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    white-space: nowrap;
+  }
+  .sortHeading:hover {
+    color: var(--vl-ink);
+  }
+  .sortHeading:focus-visible {
+    outline: 2px solid var(--vl-focus-ring);
+    outline-offset: 2px;
+    border-radius: var(--vl-radius-xs);
+  }
+  .emptyTable {
+    display: block;
+    padding: var(--vl-space-3) var(--vl-space-2);
+    color: var(--vl-ink-2);
+    font-size: var(--vl-text-xs);
+    text-align: center;
+  }
+
+  /* ── Zone 3: Unified Split Card Footer ── */
+  .foot {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--vl-space-2);
+    padding: 8px 12px;
+    border-top: var(--vl-border-width) solid var(--vl-border-l1);
+    background: var(--vl-loomi-card-foot-bg);
+    flex-wrap: wrap;
+  }
+  .footLeft,
+  .footRight {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+  .footHint {
+    font-size: var(--vl-text-2xs);
+    color: var(--vl-muted);
+    font-variant-numeric: tabular-nums;
+  }
+  .btn {
+    height: 26px;
+    padding: 0 10px;
+    border-radius: var(--vl-radius-pill);
+    corner-shape: round;
+    border: var(--vl-border-width) solid transparent;
+    background: transparent;
+    color: var(--vl-ink-2);
+    font: inherit;
+    font-size: var(--vl-text-xs);
+    font-weight: var(--vl-weight-medium);
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    white-space: nowrap;
+    cursor: pointer;
+    user-select: none;
+    transition:
+      background-color var(--vl-duration-fast) ease,
+      border-color var(--vl-duration-fast) ease,
+      color var(--vl-duration-fast) ease;
+  }
+  .btn:hover:not(:disabled) {
+    background: var(--vl-hover);
+    color: var(--vl-ink);
+  }
+  .btn:focus-visible {
+    outline: 2px solid var(--vl-focus-ring);
+    outline-offset: 2px;
+  }
+  .btn:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+  .btnSoft {
+    background: var(--vl-loomi-card-bg);
+    border-color: var(--vl-border-l2);
+    color: var(--vl-ink);
+  }
+  .btnSoft:hover:not(:disabled) {
+    background: var(--vl-hover-solid);
+    border-color: var(--vl-border-strong);
+  }
+  .btnAccent {
+    background: var(--vl-loomi-blue-soft);
+    border-color: var(--vl-loomi-blue-border);
+    color: var(--vl-loomi-blue-ink);
+  }
+  .btnAccent:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--vl-loomi-blue-ink) 16%, transparent);
+    color: var(--vl-loomi-blue-ink);
+  }
+  .promoteGroup {
+    display: inline-flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    font-size: var(--vl-text-xs);
+    color: var(--vl-ink-2);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .card,
+    .title,
+    .checkCircle,
+    .btn {
+      transition: none;
+    }
+  }
+}

@@ -1,7 +1,6 @@
 import { Code2, Download, PanelRightOpen, Play, Square } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { z } from "zod";
-import { Button } from "../../primitives/Button.js";
 import { getVeloomClient } from "../../services/VeloomClient.js";
 import styles from "./AppBlock.module.css";
 
@@ -30,11 +29,13 @@ export default function AppBlock({
   active,
   expand,
   prefill,
+  embedded = false,
 }: {
   code: string;
   active: boolean;
   expand?: (title: string) => void;
   prefill?: (text: string) => void;
+  embedded?: boolean;
 }) {
   const frame = useRef<HTMLIFrameElement>(null);
   const [url, setUrl] = useState("");
@@ -141,99 +142,154 @@ export default function AppBlock({
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   };
+  const oversized = code.length > 262144;
+
   return (
-    <section className={styles.app} data-veloom-surface="app" aria-label="离线应用">
-      <div className={styles.row}>
-        <strong>离线应用</strong>
-        {url ? (
-          <Button size="sm" variant="secondary" onClick={stop}>
-            <Square size={12} strokeWidth={1.75} />
-            停止
-          </Button>
-        ) : (
-          <Button
-            size="sm"
-            variant="secondary"
-            disabled={busy || !active || code.length > 262144}
-            onClick={() => {
-              setSource(false);
-              void start();
-            }}
-          >
-            <Play size={13} strokeWidth={1.75} />
-            运行
-          </Button>
-        )}
-        <Button
-          size="sm"
-          variant="ghost"
-          iconOnly
-          aria-label="查看应用源码"
-          aria-pressed={source}
-          onClick={() => setSource(!source)}
-        >
+    <section
+      className={styles.app}
+      data-veloom-surface="app"
+      data-embedded={embedded ? "true" : undefined}
+      aria-label="离线应用"
+    >
+      <header className={styles.head}>
+        <span className={styles.icon} aria-hidden="true">
           <Code2 size={15} strokeWidth={1.75} />
-        </Button>
-        {expand && (
-          <Button
-            size="sm"
-            variant="ghost"
-            iconOnly
-            aria-label="在右栏打开应用"
-            onClick={() => expand("离线应用")}
-          >
-            <PanelRightOpen size={15} strokeWidth={1.75} />
-          </Button>
+        </span>
+        <div className={styles.headMain}>
+          <span className={styles.title}>离线应用</span>
+          <div className={styles.metaRow}>
+            <span className={`${styles.tag} ${styles.tagPurple}`}>HTML 交互视图</span>
+            <span className={`${styles.tag} ${url ? styles.tagSuccess : styles.tagTeal}`}>
+              <span className={styles.statusDot} />
+              {url ? "运行中" : "CSP 沙箱隔离"}
+            </span>
+          </div>
+        </div>
+        {(!embedded || expand) && (
+          <div className={styles.headTools}>
+            {!embedded && (
+              <button
+                type="button"
+                className={styles.iconBtn}
+                aria-label="查看应用源码"
+                title={source ? "返回视图" : "查看应用源码"}
+                aria-pressed={source}
+                onClick={() => setSource(!source)}
+              >
+                <Code2 size={14} strokeWidth={1.75} />
+              </button>
+            )}
+            {expand && (
+              <button
+                type="button"
+                className={styles.iconBtn}
+                aria-label="在右栏打开应用"
+                title="在右栏打开应用"
+                onClick={() => expand("离线应用")}
+              >
+                <PanelRightOpen size={14} strokeWidth={1.75} />
+              </button>
+            )}
+          </div>
         )}
-      </div>
-      {source && (
-        <>
+      </header>
+
+      <div className={styles.body}>
+        {source && (
           <pre>
             <code>{code}</code>
           </pre>
-          <div className={styles.row}>
-            <Button size="sm" variant="secondary" onClick={download}>
-              <Download size={14} strokeWidth={1.75} />
-              下载 HTML
-            </Button>
-            在外部打开将脱离本机沙箱
+        )}
+        {!source && !url && (
+          <div className={styles.stage}>
+            <div className={styles.stageChrome}>
+              <span>VeloomApp.html</span>
+              <span>安全沙箱</span>
+            </div>
+            <div className={styles.stageNotice}>
+              {oversized
+                ? "内容超过大小限制，请查看源码"
+                : "由模型生成，点击后在隔离页面中执行。请勿输入敏感信息。"}
+            </div>
           </div>
-        </>
-      )}
-      {!source && !url && (
-        <small>
-          {code.length > 262144
-            ? "内容超过大小限制，请查看源码"
-            : "由模型生成，点击后在隔离页面中执行。请勿输入敏感信息。"}
-        </small>
-      )}
-      {url && (
-        <iframe
-          ref={frame}
-          title="应用预览"
-          src={url}
-          sandbox="allow-scripts"
-          hidden={source || !active}
-          height="240"
-          referrerPolicy="no-referrer"
-          onLoad={() => syncTheme(frame.current?.contentWindow ?? null)}
-        />
-      )}
-      {intent && (
-        <div className={styles.request}>
-          <strong>应用请求</strong>
-          <div>{intent.text}</div>
-          <div className={styles.row}>
-            <Button size="sm" onClick={() => void accept()}>
-              {intent.type === "ask" ? "填入草稿" : intent.type === "copy" ? "复制到剪贴板" : "在右栏打开"}
-            </Button>
-            <Button size="sm" variant="ghost" onClick={() => setIntent(undefined)}>
-              忽略
-            </Button>
+        )}
+        {url && (
+          <div className={styles.stage} hidden={source || !active}>
+            <div className={styles.stageChrome}>
+              <span>VeloomApp.html</span>
+              <span>隔离运行中</span>
+            </div>
+            <iframe
+              ref={frame}
+              title="应用预览"
+              src={url}
+              sandbox="allow-scripts"
+              hidden={source || !active}
+              height="240"
+              referrerPolicy="no-referrer"
+              onLoad={() => syncTheme(frame.current?.contentWindow ?? null)}
+            />
           </div>
+        )}
+        {intent && (
+          <div className={styles.request}>
+            <span className={styles.requestTitle}>应用请求</span>
+            <div className={styles.requestBody}>{intent.text}</div>
+            <div className={styles.requestActions}>
+              <button
+                type="button"
+                className={`${styles.btn} ${styles.btnPrimary}`}
+                onClick={() => void accept()}
+              >
+                {intent.type === "ask" ? "填入草稿" : intent.type === "copy" ? "复制到剪贴板" : "在右栏打开"}
+              </button>
+              <button type="button" className={styles.btn} onClick={() => setIntent(undefined)}>
+                忽略
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+
+      <footer className={styles.foot}>
+        <div className={styles.footLeft}>
+          {source ? (
+            <>
+              <button type="button" className={`${styles.btn} ${styles.btnSoft}`} onClick={download}>
+                <Download size={13} strokeWidth={1.75} />
+                下载 HTML
+              </button>
+              <span className={styles.footHint}>在外部打开将脱离本机沙箱</span>
+            </>
+          ) : (
+            <small role="status" className={styles.footHint}>
+              {status ||
+                (url ? "仅在离线沙箱内执行，无法访问网络或本地文件" : "按需启动，未点击前不执行脚本")}
+            </small>
+          )}
         </div>
-      )}
-      {status && <small role="status">{status}</small>}
+        <div className={styles.footRight}>
+          {url ? (
+            <button type="button" className={`${styles.btn} ${styles.btnSoft}`} onClick={stop}>
+              <Square size={11} strokeWidth={1.75} />
+              停止
+            </button>
+          ) : (
+            <button
+              type="button"
+              className={`${styles.btn} ${styles.btnPrimary}`}
+              disabled={busy || !active || oversized}
+              onClick={() => {
+                setSource(false);
+                void start();
+              }}
+            >
+              <Play size={12} strokeWidth={1.75} />
+              运行
+            </button>
+          )}
+        </div>
+      </footer>
     </section>
   );
 }

@@ -793,4 +793,79 @@ describe("参数引用", () => {
     expect(bridge.referenceScope(true)).toBe(loomiScope("chat", "personal"));
     expect(edit).toHaveBeenCalledWith("chat", { domain: "personal" });
   });
+  it("对齐 Loomi 三区卡片骨架：根卡片标题提干不重复、右栏隐藏重复源码按钮、Loomi* 建议卡呈现结构化语义", async () => {
+    const promote = vi.fn(async () => true);
+    const writeText = vi.fn(async (_text: string) => {});
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    // 1. Root non-collapsible Card title hoisted once into Zone 1 header (not rendered twice)
+    const { unmount } = render(<MarkdownView surface={{ prefill: vi.fn() }} content={content} />);
+    await screen.findByRole("slider", { name: "本金" });
+    expect(screen.getAllByText("收益试算")).toHaveLength(1);
+    unmount();
+
+    // 2. Right-workbench ArtifactPreviewTab embeds Surface without duplicate inner source toggles
+    setVeloomClient(
+      createMockVeloomClient({
+        surface: { state: async () => ({ revision: 0, changes: {}, canShare: true }) },
+      })
+    );
+    const wb = render(
+      <ArtifactPreviewTab active lang="veloom-ui" code={JSON.stringify(panel)} title="收益试算" />
+    );
+    await screen.findByRole("slider", { name: "本金" });
+    expect(screen.queryByLabelText("查看源码")).toBeNull();
+    wb.unmount();
+
+    const wbApp = render(
+      <ArtifactPreviewTab active lang="veloom-app" code="<canvas></canvas>" title="离线应用" />
+    );
+    await screen.findByText("运行");
+    expect(screen.queryByLabelText("查看应用源码")).toBeNull();
+    wbApp.unmount();
+
+    // 3. Loomi* suggestion cards render Loomi metadata, circular todo check, and Markdown table copy
+    const suggestionsSpec = {
+      root: "stack",
+      state: { todoOk: false },
+      elements: {
+        stack: { type: "Stack", children: ["todo", "tbl", "ev", "draft", "confirm", "mem", "art"] },
+        todo: { type: "LoomiTodo", props: { title: "核对报价单", body: "确认含税口径", bind: "/todoOk" } },
+        tbl: {
+          type: "LoomiDataTable",
+          props: {
+            title: "报价汇总",
+            columns: [
+              { key: "name", label: "项目" },
+              { key: "cost", label: "金额" },
+            ],
+            rows: [
+              { name: "一期", cost: 120 },
+              { name: "二期", cost: 38 },
+            ],
+          },
+        },
+        ev: { type: "LoomiEvent", props: { title: "预算沟通", time: "周五 14:00", location: "线上" } },
+        draft: { type: "LoomiDraft", props: { title: "回复财务", body: "按分批方案推进。" } },
+        confirm: { type: "LoomiConfirm", props: { title: "变更审批", impacts: ["延后二期"] } },
+        mem: { type: "LoomiMemory", props: { title: "预算红线", body: "120 万免批", source: "制度" } },
+        art: { type: "LoomiArtifact", props: { title: "决策备忘", body: "已同步采购方。" } },
+      },
+    };
+    const { container } = render(
+      <MarkdownView surface={{ promote, prefill: vi.fn() }} content={wrap(suggestionsSpec)} />
+    );
+    await screen.findByText("数据表 · 2 列 × 2 行");
+    expect(container.querySelectorAll("[data-loomi-suggestion]")).toHaveLength(7);
+    expect(screen.getByText("待办建议")).toBeTruthy();
+    fireEvent.click(screen.getByLabelText("完成 核对报价单"));
+    expect(screen.getByText("已完成")).toBeTruthy();
+    expect(screen.getByText("取消本地完成")).toBeTruthy();
+    // Numeric column aligns right and copies Markdown table
+    const tableCopy = within(
+      container.querySelector('[data-loomi-suggestion="LoomiDataTable"]') as HTMLElement
+    ).getByRole("button", { name: "复制" });
+    fireEvent.click(tableCopy);
+    await waitFor(() => expect(writeText).toHaveBeenCalledOnce());
+    expect(writeText.mock.calls[0]![0]).toContain("| --- | ---: |");
+  });
 });

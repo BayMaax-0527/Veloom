@@ -577,7 +577,7 @@ const SURFACE_CATALOG_SPEC = JSON.stringify({
     panel: {
       type: "Card",
       props: { title: "采购核验面板", badge: "试算", tone: "warn", collapsible: true },
-      children: ["badges", "kpis", "form", "sw", "warnBox", "dangerBox", "steps", "diff", "tbl"],
+      children: ["badges", "kpis", "form", "sw", "warnBox", "dangerBox", "steps", "diff"],
     },
     badges: {
       type: "Stack",
@@ -627,6 +627,26 @@ const SURFACE_CATALOG_SPEC = JSON.stringify({
       type: "DiffView",
       props: { before: "原交期：10 个工作日", after: "新交期：7 个工作日", mode: "split" },
     },
+  },
+});
+const SURFACE_SUGGESTIONS_SPEC = JSON.stringify({
+  root: "wrap",
+  state: { todoDone: false },
+  elements: {
+    wrap: {
+      type: "Card",
+      props: { title: "Loomi 建议卡集" },
+      children: ["todo", "ev", "confirm", "tbl", "draft", "mem"],
+    },
+    todo: {
+      type: "LoomiTodo",
+      props: { title: "确认二期采购预算", body: "周五前反馈财务口径", bind: "/todoDone" },
+    },
+    ev: { type: "LoomiEvent", props: { title: "采购评审会", time: "周四 15:00", location: "302 会议室" } },
+    confirm: {
+      type: "LoomiConfirm",
+      props: { title: "切换分批下单方案", impacts: ["二期延后至 Q1", "免除额外财务审批"] },
+    },
     tbl: {
       type: "LoomiDataTable",
       props: {
@@ -641,6 +661,14 @@ const SURFACE_CATALOG_SPEC = JSON.stringify({
         ],
       },
     },
+    draft: {
+      type: "LoomiDraft",
+      props: { title: "回复采购中心", body: "一期按 120 万分批下单，备用节点顺延。" },
+    },
+    mem: {
+      type: "LoomiMemory",
+      props: { title: "历史免批红线", body: "单季免批上限 120 万元", source: "财务制度" },
+    },
   },
 });
 function SurfaceScene() {
@@ -648,9 +676,9 @@ function SurfaceScene() {
     <main
       style={{
         display: "grid",
-        gridTemplateColumns: "minmax(0,1fr) 360px",
-        gap: 24,
-        padding: "12px 48px",
+        gridTemplateColumns: "minmax(0, 1.15fr) minmax(0, 0.95fr) minmax(0, 0.95fr)",
+        gap: 16,
+        padding: "12px 20px",
         height: "100%",
         overflow: "auto",
         background: "var(--vl-side)",
@@ -658,12 +686,15 @@ function SurfaceScene() {
     >
       <div className="vl-markdown">
         <SurfaceCard code={VELOOM_SURFACE_EXAMPLES[0]!} bridge={{ prefill: noop }} expand={noop} />
-        <SurfaceCard code={SURFACE_CATALOG_SPEC} bridge={{ prefill: noop }} />
-      </div>
-      <aside className="vl-markdown">
         <SurfaceCard code={VELOOM_SURFACE_EXAMPLES[1]!} bridge={{}} />
+      </div>
+      <div className="vl-markdown">
+        <SurfaceCard code={SURFACE_CATALOG_SPEC} bridge={{ prefill: noop }} />
         <SurfaceCard code={VELOOM_SURFACE_EXAMPLES[2]!} bridge={{}} />
         <AppBlock code="<div>离线应用预览</div>" active expand={noop} />
+      </div>
+      <aside className="vl-markdown">
+        <SurfaceCard code={SURFACE_SUGGESTIONS_SPEC} bridge={{ prefill: noop, promote: async () => true }} />
       </aside>
     </main>
   );
@@ -698,7 +729,12 @@ function SceneOnboarding() {
 
 const SCENE_REQUIRED_PROBES: Record<SceneId, string[]> = {
   shell_chat: [".vl-window-chrome", ".vl-welcome-card", ".composer-box"],
-  surface: ["[data-veloom-surface]", "[data-chart-type]", "aside [data-veloom-surface]"],
+  surface: [
+    "[data-veloom-surface]",
+    "[data-chart-type]",
+    "aside [data-veloom-surface]",
+    "[data-loomi-suggestion]",
+  ],
   timeline_right: [".md-code-block", ".dp-subbar", ".vl-floating-toast"],
   settings_general: [".vl-settings-panel", ".vl-settings-active-title"],
   settings_usage: [".vl-settings-panel"],
@@ -761,6 +797,7 @@ window.renderVisualScene = async (scene, theme, fontScale = 1) => {
     "[data-veloom-surface]",
     "[data-chart-type]",
     "aside [data-veloom-surface]",
+    "[data-loomi-suggestion]",
     ".vl-window-chrome",
     ".vl-sidebar-nav-item",
     ".vl-welcome-card",
